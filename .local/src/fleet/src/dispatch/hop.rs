@@ -11,7 +11,7 @@ use crate::hosts;
 /// another. With no holder known it is answered here, as no
 /// machine has fresher numbers.
 pub(super) fn reads_here() -> bool {
-    sys::var("FLEET_DISPATCH_HOP").is_some() || !hosts::lease_elsewhere()
+    crate::env_set("FLEET_DISPATCH_HOP").is_some() || !hosts::lease_elsewhere()
 }
 
 /// Run `verb` on the fleet lease holder and answer with its output and exit. Exit 2 when no other
@@ -29,7 +29,7 @@ pub(super) fn holder_hop(verb: &str, args: &[String]) -> i32 {
     words.extend(args.iter().map(String::as_str));
     // Twice the caller's deadline (0 is none): the holder's verb ends its own worker calls by one,
     // so a wedged worker there reads as that worker, never as the holder.
-    let deadline = sys::var("FLEET_SSH_DEADLINE").and_then(|d| d.parse::<u64>().ok());
+    let deadline = crate::env_set("FLEET_SSH_DEADLINE").and_then(|d| d.parse::<u64>().ok());
     let deadline = (deadline.unwrap_or(0) * 2).to_string();
     let opt = Opt {
         capture_err: true,

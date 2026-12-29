@@ -6,7 +6,7 @@
 
 use super::prs::{canon_ref, repo_name, PrsIn};
 use super::review::{epoch, number};
-use super::vals::{n, str_or_empty};
+use super::vals::n;
 use crate::json::Value;
 
 const LANE: &str = "Landing lane";
@@ -29,7 +29,7 @@ fn holder(p: &Value) -> Option<u64> {
         }
     });
     let lane = pending.next()?;
-    let text = str_or_empty(lane, "description");
+    let text = crate::json::field(lane, "description");
     let n = text
         .split_once("waiting for lane, #")?
         .1
@@ -175,8 +175,8 @@ mod tests {
         let out = super::super::prs::prs(AT, &r).unwrap();
         let class = |p: &Value| {
             (
-                str_or_empty(p, "ref").to_owned(),
-                str_or_empty(p, "class").to_owned(),
+                crate::json::field(p, "ref").to_owned(),
+                crate::json::field(p, "class").to_owned(),
             )
         };
         out.at("prs").items().iter().map(class).collect()

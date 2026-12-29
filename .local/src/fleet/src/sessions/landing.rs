@@ -172,15 +172,6 @@ pub struct Ask<'a> {
     pub me: &'a str,
 }
 
-/// A value as jq's `. // "" | tostring` reads it.
-fn or_text(v: &Value) -> String {
-    if v.truthy() {
-        v.text()
-    } else {
-        String::new()
-    }
-}
-
 /// One queue item owns the PR as `a` asks, by owners.rs's rule (`owns_pr`; this session's own
 /// item, `of_session`, owns nothing for it unless queued); Err where jq's read of it would fail
 /// (an item that is no object, a slug or `sessions:` that is no string), which ends the lookup
@@ -191,7 +182,7 @@ fn owns(item: &Value, a: &Ask) -> Result<bool, ()> {
         Value::Obj(_) => {}
         _ => return Err(()),
     }
-    let state = or_text(item.at("state"));
+    let state = json::truthy_text(item.at("state"));
     let kept = match a.keep {
         Keep::NotDone => state != "done",
         Keep::Live => crate::queue::store::ACTIVE.contains(&state.as_str()),

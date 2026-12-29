@@ -22,7 +22,7 @@ pub const OWNERS: [&str; 2] = ["human", "agent"];
 pub const TREE: &str = "tree";
 
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
-use agent_core::board_count::STARTED;
+use agent_core::board_count::{BLOCKED, READY, SCHEDULED, STARTED};
 
 pub use agent_core::board_count::RowGroup;
 pub use agent_core::board_feed::{ProfileTotal, Project, Sprint, Totals};
@@ -285,8 +285,8 @@ impl Row {
     }
 
     /// What a board draws beside the row, the same words on every surface: a closed row's day
-    /// and PRs (`11-07 pr 63`), else its queue item's state and its forecast day (`queued
-    /// ~11-12`).
+    /// and PRs (`11-07 pr 63`), else what it waits on (`waiting on another row: ar-12`), its queue
+    /// item's state and its forecast day (`queued ~11-12`).
     pub fn when(&self) -> String {
         self.when_with(self.forecast.as_deref())
     }
@@ -304,9 +304,9 @@ impl Row {
                 .chain(prs)
                 .collect()
         } else {
-            let held = self.held_words();
+            let why = self.waits_on().or_else(|| self.held_words());
             let at = forecast.map(|f| format!("~{}", short_day(f)));
-            held.into_iter()
+            why.into_iter()
                 .chain(self.queue.clone())
                 .chain(at)
                 .collect()
@@ -352,6 +352,35 @@ impl Row {
     /// Open, and its `#at/` gate is still ahead: dispatch holds it until `held_until`.
     pub fn held(&self) -> bool {
         self.state == "open" && self.held_until.is_some()
+    }
+
+    /// The group of an open agent row that is not started, `ready`, `blocked` or `scheduled`; None
+    /// on any other row, and on one dispatch has not sorted.
+    pub fn waits(&self) -> Option<&str> {
+        let g = self.group.as_ref().map(|g| g.group.as_str());
+        g.filter(|g| self.on_agent_board() && matches!(*g, READY | BLOCKED | SCHEDULED))
+    }
+
+    /// Why a blocked or scheduled row has not started, None on any other.
+    fn waits_on(&self) -> Option<String> {
+        self.waits()?;
+        self.group
+            .as_ref()
+            .map(RowGroup::words)
+            .filter(|w| !w.is_empty())
+    }
+
+    /// The STATE cell: an agent row's group, `held` or `parked` for an open row in none, else the
+    /// sheet's state.
+    pub fn state_word(&self) -> &str {
+        match self.waits() {
+            Some(group) => group,
+            // Its queue item is live and the sheet does not say so yet.
+            None if self.state == "open" && self.started() => "doing",
+            None if self.held() => "held",
+            None if self.parked && self.state == "open" => "parked",
+            None => &self.state,
+        }
     }
 
     /// `held to 12-01 02:00`: what a board draws for a held row, None for any other.
@@ -419,11 +448,13 @@ impl crate::table::Row for Row {
     const STATES: &'static [&'static str] = &[
         "mine",
         "agents",
+        READY,
+        BLOCKED,
+        SCHEDULED,
         "epics",
         TREE,
         "all",
         "in progress",
-        "held",
         "filed today",
         "urgent",
         "requested",
@@ -447,12 +478,7 @@ impl crate::table::Row for Row {
             "priority" => text(&self.priority),
             "project" => some(self.project.as_deref()),
             "owner" => text(self.who()),
-            // Its queue item is live and the sheet does not say so yet: the count has it started.
-            "state" if self.state == "open" && self.started() => text("doing"),
-            "state" if self.held() => text("held"),
-            // An open row the human parked is no more open work than a held one.
-            "state" if self.parked && self.state == "open" => text("parked"),
-            "state" => text(&self.state),
+            "state" => text(self.state_word()),
             "id" => some(self.id.as_deref()),
             "version" => some(self.version.as_deref()),
             "size" => some(self.size.as_deref()),
@@ -497,7 +523,7 @@ impl crate::table::Row for Row {
 
     /// `mine`, the view Board opens on: the open tasks the human owns. Every chip but `epics` and
     /// `tree` lists tasks: an epic is a deliverable, listed on its own chip with what hangs under
-    /// it. A held row is not work that can start, so it lists on `held`. An `id:=` term still finds
+    /// it. A held row is not work that can start, so it lists on `all`. An `id:=` term still finds
     /// any row, epic, held or agent's, on this chip (`PIN`).
     fn in_default(&self) -> bool {
         // A row `all` built is on the Tasks tab, whose default is every task at every stage: only
@@ -512,13 +538,13 @@ impl crate::table::Row for Row {
         match s {
             // The open tasks an agent owns, open or started.
             "agents" => self.on_agent_board(),
+            // The parts of that count which are not started (`Totals::board`).
+            READY | BLOCKED | SCHEDULED => self.waits() == Some(s),
             "epics" => self.is_epic(),
             // Every open row, epics and held ones too, in `tree` order: epic, story, subtask.
             TREE => self.state != "done",
-            "all" => !self.is_epic() && !self.held(),
+            "all" => !self.is_epic(),
             "in progress" => self.doing() && !self.is_epic(),
-            // Open rows dispatch holds until their `#at/` date: off the default chip, here.
-            "held" => self.held() && !self.is_epic(),
             "filed today" => self.filed_today && !self.is_epic(),
             // Asks of work still open: a closed row is Done's, not the chip's.
             "urgent" => self.state != "done" && self.priority == "urgent" && !self.is_epic(),
@@ -527,6 +553,17 @@ impl crate::table::Row for Row {
             "done" => self.state == "done",
             _ => false,
         }
+    }
+
+    /// The three groups are dispatch's: with its record unread no row has one, and a 0 on each
+    /// chip would say the board is clear.
+    fn counted(rows: &[&Self], chip: &str) -> bool {
+        !matches!(chip, READY | BLOCKED | SCHEDULED)
+            || rows.iter().any(|r| r.waits().is_some())
+            // A queue item with no row, or an inbox line, is on no sheet and in no group.
+            || !(rows.iter()).any(|r| {
+                !r.sheet.is_empty() && r.on_agent_board() && !r.doing() && r.group.is_none()
+            })
     }
 
     /// A bare word searches where the row lives and its whole line, so `#tag` still finds it.
@@ -741,6 +778,25 @@ impl Feed {
             })
             .map(|p| p.inbox)
             .sum()
+    }
+
+    /// What this board could not read, as a view says it.
+    pub fn unread(&self) -> Vec<Shown> {
+        let feed =
+            (self.errors.iter()).map(|e| Shown::note_led("no forecast or queue state", e.full()));
+        feed.chain(self.uncounted()).collect()
+    }
+
+    /// Why the three groups carry no count, so their missing chips are never read as a clear board.
+    pub fn uncounted(&self) -> Option<Shown> {
+        let board = self.totals.as_ref()?.board.as_ref()?;
+        let why = board.why.as_deref();
+        board.sorted.is_none().then(|| {
+            Shown::note_led(
+                "ready, blocked and scheduled are not counted",
+                why.unwrap_or("dispatch has not sorted the rows"),
+            )
+        })
     }
 
     /// The tiers line in the CLI's words ([`Tiers`]): every project's from the feed's `tiers`, one
@@ -1025,14 +1081,6 @@ pub struct Write {
     pub verb: Verb,
 }
 
-/// A profile or project name: what `notes` itself names them, so nothing else reaches argv.
-fn is_name(s: &str) -> bool {
-    !s.is_empty()
-        && !s.starts_with('-')
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-}
-
 fn one_line(s: &str) -> bool {
     !s.trim().is_empty() && !s.contains(['\n', '\r'])
 }
@@ -1073,7 +1121,7 @@ pub fn is_row_id(s: &str) -> bool {
 }
 
 /// A value a form left blank is no value.
-fn given(v: &Option<String>) -> Option<&str> {
+pub fn given(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|s| !s.is_empty())
 }
 
@@ -1096,7 +1144,7 @@ fn move_flags(
     }
     let mut a: Vec<String> = vec!["--exact".into(), "move".into()];
     if let Some(p) = project {
-        if !is_name(p) {
+        if !crate::projects::safe_name(p) {
             return Err("that is not a project name".into());
         }
         a.extend(["--project".into(), p.into()]);
@@ -1201,7 +1249,7 @@ fn lane_argv(mut a: Vec<String>, owner: &str, id: &str) -> Result<Vec<String>, S
 /// The argv for one write, or why it is refused. Every free-text value goes after `--`, so a
 /// row's `- [ ]` and a text starting with `-` stay values; Start's is the value of `--raw`.
 pub fn argv(w: &Write) -> Result<Vec<String>, String> {
-    if !is_name(&w.profile) || !is_name(&w.project) {
+    if !crate::projects::safe_name(&w.profile) || !crate::projects::safe_name(&w.project) {
         return Err("pick a project".into());
     }
     if !OWNERS.contains(&w.owner.as_str()) {

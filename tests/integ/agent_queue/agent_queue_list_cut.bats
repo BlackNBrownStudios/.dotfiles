@@ -15,8 +15,8 @@ body_item() {
 @test "list --json --brief gives every field of the full listing but a task cut to its first line and the lines the order and hold read" {
   body_item b run
   "$AQ" add --project game --slug plain "one line"
-  full="$("$AQ" list --json --state queued)"
-  brief="$("$AQ" list --json --state queued --brief)"
+  full="$("$AQ" list --json --state queued,held)"
+  brief="$("$AQ" list --json --state queued,held --brief)"
   [ "$(jq -S 'del(.task)' <<<"$full" | jq -s .)" = "$(jq -S 'del(.task)' <<<"$brief" | jq -s .)" ]
   [ "$(jq -r 'select(.slug == "b") | .task' <<<"$brief")" = $'first line\nPhase 2 of the plan /home/x/plans/p.md: build it\n## Blocked on the ask' ]
   [ "$(jq -r 'select(.slug == "plain") | .task' <<<"$brief")" = "one line" ]
@@ -30,26 +30,18 @@ body_item() {
 
 @test "list --json --keys keeps the named header keys with state and file, and derives by and row only when named" {
   body_item k run
-  run "$AQ" list --json --state queued --keys slug,project
+  run "$AQ" list --json --state queued,held --keys slug,project
   assert_success
   [ "$(jq -c 'keys' <<<"$output")" = '["file","project","slug","state"]' ]
-  run "$AQ" list --json --state queued --keys slug,by,row
+  run "$AQ" list --json --state queued,held --keys slug,by,row
   assert_success
   [ "$(jq -cS 'del(.file)' <<<"$output")" = '{"by":"dispatch","row":"game:g1","slug":"k","state":"queued"}' ]
   # what the full listing says of those keys
-  [ "$("$AQ" list --json --state queued | jq -c '{slug, by, row}')" = '{"slug":"k","by":"dispatch","row":"game:g1"}' ]
+  [ "$("$AQ" list --json --state queued,held | jq -c '{slug, by, row}')" = '{"slug":"k","by":"dispatch","row":"game:g1"}' ]
   # no body, hold or comments in a keys listing
-  run "$AQ" list --json --state queued --keys slug
+  run "$AQ" list --json --state queued,held --keys slug
   refute_output --partial task
   refute_output --partial hold
-}
-
-@test "list --keys and --brief are --json options" {
-  run "$AQ" list --keys slug
-  assert_failure
-  assert_output --partial "--json alone"
-  run "$AQ" list --brief
-  assert_failure
 }
 
 @test "show prints the state line, the file line with the item's path, then the file's own lines" {

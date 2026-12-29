@@ -66,24 +66,6 @@ load 'fleet_dispatch_run_holds'
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
 }
 
-@test "unpark of preempted sessions draws on the wake budget: 3 a settle window, the rest wait for a later pass" {
-  mkdir -p "$PARKED_DIR"
-  local i
-  for i in 1 2 3 4 5; do
-    printf '%s\n' "session=s$i" server=lab why=preempt "parked=$i" > "$PARKED_DIR/lab:s$i"
-  done
-  stub claude-acct 'echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"'
-  preempt_items() { :; }
-  item_sessions() { :; }
-  DRY=0
-  run unpark_preempted
-  assert_success
-  assert_equal "$(grep -c 'claude-acct unpark' "$NOTES_FIXTURE/calls.log")" 3
-  assert_called 'claude-acct unpark lab:s3'
-  assert_not_called 'claude-acct unpark lab:s4'
-  assert_output --partial 'unpark lab:s4 waits for the wake budget'
-}
-
 # 2026-12-18 (ar-4935, the human): load and cost are the only limits on how many start; the project share cap went.
 # A project that took most of the day's starts still starts its next item when the room is free.
 @test "a project over its old share still starts when room is free" {

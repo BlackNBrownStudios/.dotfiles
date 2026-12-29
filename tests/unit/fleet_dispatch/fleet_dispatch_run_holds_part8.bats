@@ -89,7 +89,7 @@ load 'fleet_dispatch_run_holds'
   assert_output --partial 'queued game: '
   assert_output --partial '(infra: k3s nodes red'
   assert_not_called 'wt new'
-  local slug; slug=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.project == "game") | .slug')
+  local slug; slug=$(agent-queue list --json --state queued,held 2>/dev/null | jq -r 'select(.project == "game") | .slug')
   [ -n "$slug" ] || fail "the row a hold would keep stayed on the board"
   # Negative control: once the cluster clears the item starts.
   stub fleet-shepherd 'true'
@@ -108,8 +108,8 @@ load 'fleet_dispatch_run_holds'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   assert_success
   local old fresh
-  old=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("load")) | .slug')
-  fresh=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("save")) | .slug')
+  old=$(agent-queue list --json --state queued,held 2>/dev/null | jq -r 'select(.title | test("load")) | .slug')
+  fresh=$(agent-queue list --json --state queued,held 2>/dev/null | jq -r 'select(.title | test("save")) | .slug')
   [ -n "$old" ] && [ -n "$fresh" ] || fail "the fill queued no item for each row"
   sed -i 's/^queued: .*/queued: 2026-01-01T00:00:00Z/' "$(qitem queued "$old")"
   export DISPATCH_STARVED_MIN=60
@@ -122,5 +122,5 @@ load 'fleet_dispatch_run_holds'
   [ -n "$(qitem queued "$old")" ] || fail "the item held past DISPATCH_STARVED_MIN went back to its row"
   [ -n "$(qitem queued "$fresh")" ] || fail "the fresh item left the queue"
   # What stays queued records the hold as its outside hold, so the queued age skips it (ar-4554).
-  [ "$(agent-queue list --json --state queued 2>/dev/null | jq -r --arg s "$old" 'select(.slug == $s) | "\(.outside_hold) \(.ready)"')" = "cluster infra: k3s nodes red null" ] || fail "the held item kept its ready behind the hold"
+  [ "$(agent-queue list --json --state queued,held 2>/dev/null | jq -r --arg s "$old" 'select(.slug == $s) | "\(.outside_hold) \(.ready)"')" = "cluster infra: k3s nodes red null" ] || fail "the held item kept its ready behind the hold"
 }

@@ -3,7 +3,7 @@
 //! an attended session gives to record the human's answer, and `said`, the same check for a command
 //! that takes the human's word for something no ask carries (agent-hold set --by human).
 
-use super::answer::{self, first, session_sets, BAD_BY, BY};
+use super::answer::{self, session_sets, BAD_BY, BY};
 use super::due::SHEET_Q;
 use super::reply::quote_picks;
 use super::sys::{self, Env, Opt, EX_NO_RUN};
@@ -401,7 +401,10 @@ fn relay(env: &Env, c: &Caller, id: &str, words: &[String], quote: &str) -> i32 
         return rc;
     }
     let sid = c.session.as_str();
-    let note = format!("relayed in session {sid}: {note}{}", first(quote, 300));
+    let note = format!(
+        "relayed in session {sid}: {note}{}",
+        crate::store::text::cut(quote, 300)
+    );
     sys::fm_set(&f, &[("relayed_by", sid), ("answer_note", &note)]);
     0
 }

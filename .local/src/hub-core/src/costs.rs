@@ -37,6 +37,8 @@ use crate::table::{self, Keys, Row, Summary, Val, View};
 
 mod evals;
 pub use evals::{evals_of, summed, Summed};
+mod page;
+pub use page::{page, page_of, part_key, sort_mark, Opts};
 
 /// A day in seconds: the unit the fleet, cost and outbound pages count windows and ages in.
 pub const DAY: i64 = 24 * 3600;
@@ -313,7 +315,7 @@ impl Paths {
         Paths {
             calls: crate::fleet::Paths::from_env().calls,
             notes_state: crate::fleet::Paths::from_env().notes_state,
-            headroom: crate::boards::dispatch_dir().join("headroom.json"),
+            headroom: agent_core::store::dispatch_dir().join("headroom.json"),
             tokens: crate::boards::token_usage_dir(),
             fleet_cost: crate::boards::fleet_cost(),
             budget: crate::boards::budget(),

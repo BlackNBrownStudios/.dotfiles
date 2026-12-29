@@ -103,8 +103,6 @@ cmd_scorecard() {
     echo
     kpi_table "$kpis"
     echo
-    forecast_section "$t"
-    echo
     wakes_lines
     report_line "$BENCH_TOKENS_CMD" tokens
     report_line "$BENCH_WEEK_CMD" week
@@ -157,31 +155,6 @@ cmd_scorecard() {
     bench_store rules | sed 's/^\([a-z_]*\)=/- \1: /; /^- /!s/^/- /'
   } > "$out.tmp" && mv "$out.tmp" "$out" && cp "$out" "$BENCH_SCORECARD_DIR/latest.md" || return 1
   echo "$out"
-}
-
-# forecast_section <now>: when the live work should be done and in what order, then the newest
-# baseline frozen at least an hour earlier (yesterday's daily one, at the 06:45 run) against what
-# happened since. Markdown bullets of the same lines forecast and vs print.
-forecast_section() {
-  local t="$1" f b label
-  echo "## Forecast"
-  echo
-  echo "Every open phase scheduled from its session's newest estimate, in plan order; the slow end is the last ${BENCH_WINDOW_H}h scored ratio. Inflow and the drain come from \`fleet-bench flow\`. Formulas: the fleet-bench skill."
-  echo
-  if f=$(BENCH_READ_CACHE="${BENCH_READ_CACHE:-}" BENCH_NOW=$t "$SPLIT_BIN/fleet-bench" forecast 2>/dev/null); then
-    sed 's/^    /  - /; t; s/^  /- /' <<<"$f"
-  else
-    echo "- ? the forecast could not be made (fleet-bench forecast)"
-  fi
-  [ -s "$FORECASTS" ] || return 0
-  label=$(bench_store forecast-label --file "$FORECASTS" --now "$t")
-  [ -n "$label" ] || return 0
-  echo
-  if b=$(BENCH_NOW=$t "$SPLIT_BIN/fleet-bench" vs "$label" 2>/dev/null); then
-    sed 's/^    /  - /; t; s/^  /- /' <<<"$b"
-  else
-    echo "- ? baseline $label could not be compared (fleet-bench vs $label)"
-  fi
 }
 
 # windows_section: per project its release window, scored against the rows it committed at

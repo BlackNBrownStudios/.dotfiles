@@ -12,11 +12,6 @@ use std::path::{Path, PathBuf};
 /// The bash entry's `EX_CONFIG`. // mechanism: sysexits.h's code for a conf fault, no operator choice
 pub const EX_CONFIG: i32 = 78;
 
-/// DIR: dispatch's synced store, `$FLEET_DISPATCH_DIR` else the agent store's `dispatch` dir.
-pub fn dir() -> PathBuf {
-    agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch")
-}
-
 pub struct Conf {
     file: PathBuf,
     /// The live overrides first, then the conf's lines, each in order: the first of a key wins.
@@ -150,7 +145,7 @@ pub fn fleet_started(origin: &str) -> bool {
 
 /// The dispatch store's verdicts file.
 pub fn verdicts_file() -> PathBuf {
-    dir().join("verdicts.jsonl")
+    agent_core::store::dispatch_dir().join("verdicts.jsonl")
 }
 
 #[cfg(test)]

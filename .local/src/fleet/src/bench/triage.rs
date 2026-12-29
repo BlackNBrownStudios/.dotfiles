@@ -9,7 +9,6 @@
 use super::routes::{is_space, lines_of, listed, tab_read, watch_key, Ctx};
 use super::watch::{self, Sed};
 use crate::board_keys::BOARD_KEY_ERE;
-use crate::clock::c_space;
 use crate::ere::Ere;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -107,7 +106,10 @@ fn sample(line: &[u8]) -> Vec<u8> {
     if s.first() == Some(&b'[') {
         if let Some(end) = s.iter().position(|&b| b == b']') {
             s = &s[end + 1..];
-            let skip = s.iter().take_while(|&&b| c_space(b)).count();
+            let skip = s
+                .iter()
+                .take_while(|&&b| crate::text::blank(b))
+                .count();
             s = &s[skip..];
         }
     }

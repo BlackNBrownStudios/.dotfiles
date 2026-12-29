@@ -453,9 +453,9 @@ load 'main'
   fill
   assert_success
   assert_output --partial 'queued unity-core-playground:'
-  run agent-queue list --json --state queued
+  run agent-queue list --json --state queued,held
   assert_equal "$(jq -r '"\(.project) \(.tags)"' <<<"$output" | paste -sd,)" 'unity-core-playground tier3'
-  run item_brief "$(agent-queue list --json --state queued | jq -c 'select(.project == "unity-core-playground")')"
+  run item_brief "$(agent-queue list --json --state queued,held | jq -c 'select(.project == "unity-core-playground")')"
   assert_output --partial 'fix(ci): retry the flaky runner probe'
   assert_output --partial 'agent-land refuses a tier-3 PR without that line'
   refute_output --partial -- '--pr-only'

@@ -1,6 +1,6 @@
 //! Shell idioms the ported bash read by, one copy for every tool: `$(cat f)`, the `none` an empty
-//! list prints, `grep -F` in bytes ([`find`]) and a shell text read without its comments
-//! ([`uncomment`]).
+//! list prints, `grep -F` in bytes ([`find`]), a shell text read without its comments
+//! ([`uncomment`]), `[[:space:]]` ([`blank`]), a name byte ([`ident`]) and awk's records.
 
 use std::path::Path;
 
@@ -77,8 +77,45 @@ fn code_of(line: &[u8]) -> Option<&[u8]> {
 }
 
 /// POSIX `[[:space:]]` in the C locale: space, tab, newline, vertical tab, form feed, carriage return.
-fn blank(b: u8) -> bool {
+pub fn blank(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
+
+/// `[A-Za-z0-9_]`: a byte a shell or C name goes on with.
+pub fn ident(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// The string, or `-` for an empty one.
+pub fn dash(s: &str) -> &str {
+    if s.is_empty() {
+        "-"
+    } else {
+        s
+    }
+}
+
+/// What follows the first `/`: a branch without its remote, a tmux target without its server.
+pub fn after_slash(s: &str) -> &str {
+    s.split_once('/').map_or(s, |(_, rest)| rest)
+}
+
+/// ` (note)` after a line's main text, nothing for an empty note.
+pub fn paren(note: &str) -> String {
+    if note.is_empty() {
+        String::new()
+    } else {
+        format!(" ({note})")
+    }
+}
+
+/// The records of `text` as awk reads them: split on `\n` alone, so a `\r` stays and a blank one is
+/// kept; none of an empty text.
+pub fn records(text: &str) -> impl Iterator<Item = &str> {
+    text.strip_suffix('\n')
+        .unwrap_or(text)
+        .split('\n')
+        .filter(move |_| !text.is_empty())
 }
 
 #[cfg(test)]

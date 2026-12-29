@@ -27,7 +27,7 @@ const MAX_WAITING: f64 = 2.0;
 /// shared_read (pace.sh) for a read this process makes: the answer kept under PICK_SHARE for the
 /// round of picks, in the files that function keeps, so a bash reader and this one share one read.
 fn shared(key: &str, read: impl FnOnce() -> Ran) -> Ran {
-    let Some(dir) = sys::var("PICK_SHARE") else {
+    let Some(dir) = crate::env_set("PICK_SHARE") else {
         return read();
     };
     let base = Path::new(&dir).join(key.replace('/', "%"));
@@ -67,7 +67,7 @@ impl Sources {
         Sources {
             map: ladder::harness_map(&file),
             file,
-            rows: sys::var("ACCT_ROWS")
+            rows: crate::env_set("ACCT_ROWS")
                 .and_then(|t| json::parse(&t))
                 .unwrap_or(Value::Null),
             ladders: RefCell::default(),
@@ -256,7 +256,7 @@ pub(super) fn names(verdict: &Value, key: &str, pair: &str) -> bool {
 /// is unreadable. One read of the active items serves a round of picks.
 fn waiting(h: &str) -> Option<usize> {
     let r = shared("active-queue", || {
-        let (code, out) = super::snap::active(&sys::var("SCRATCH").unwrap_or_default());
+        let (code, out) = super::snap::active(&crate::env_set("SCRATCH").unwrap_or_default());
         Ran {
             code,
             out,

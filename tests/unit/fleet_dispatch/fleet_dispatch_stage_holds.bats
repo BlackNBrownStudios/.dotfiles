@@ -17,7 +17,7 @@ a_ready_row() {
   row game agent "$1" "- [ ] fix(game): wire the keys $1 $T #rbw/infra/x <!-- id:$1 -->"
 }
 
-queued_slugs() { agent-queue list --state queued --json | jq -r .slug | sort | paste -sd' '; }
+queued_slugs() { agent-queue list --state queued,held --json | jq -r .slug | sort | paste -sd' '; }
 
 setup_rows() {
   project game beta "$SANDBOX/repos/game"

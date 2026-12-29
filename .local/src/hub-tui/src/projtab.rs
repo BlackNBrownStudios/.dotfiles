@@ -789,19 +789,18 @@ pub(crate) fn sec_head(title: &str, says: &str, keys: &str, p: Palette, w: usize
 }
 
 /// The systems table's columns, agent-web's `P_SYS_HEAD`.
-const SYS_HEADER: [&str; 8] = [
+const SYS_HEADER: [&str; 7] = [
     "SYSTEM",
     "DONE",
     "FEATURES",
     "STANDARD",
     "OPEN ROWS",
-    "BEHIND",
     "CRITERIA",
     "CURRENT WAVE",
 ];
 
 /// One system's cells, the same words as agent-web's systems row.
-fn sys_row(s: &System, p: Palette) -> Vec<Cell> {
+fn sys_row(s: &System) -> Vec<Cell> {
     let n = |v: usize| {
         if v == 0 {
             "-".to_string()
@@ -837,7 +836,6 @@ fn sys_row(s: &System, p: Palette) -> Vec<Cell> {
         .into(),
         n(s.standing).into(),
         n(s.open_rows as usize).into(),
-        cell(n(s.behind), warn_if(s.behind > 0, p)),
         match (s.criteria_met, s.criteria_total) {
             (Some(m), Some(t)) => format!("{m} of {t}"),
             _ => "-".to_string(),
@@ -1097,8 +1095,8 @@ fn row(c: &Card, p: Palette) -> Vec<Cell> {
 /// How many deliverables show at once; the rest scroll under the selection once `d` has the keys.
 const DELIVERABLE_ROWS: usize = 12;
 
-const DHEADER: [&str; 10] = [
-    "PROJECT", "EPIC", "SYS", "STEP", "BRIEF", "PLAN", "DONE", "PRS", "ETA", "TRACK",
+const DHEADER: [&str; 9] = [
+    "PROJECT", "EPIC", "SYS", "STEP", "BRIEF", "PLAN", "DONE", "PRS", "LEFT",
 ];
 
 /// The coverage line: the count, the projects with no feature epic when some lack one, the legend.
@@ -1158,8 +1156,8 @@ fn deliverables(
                     shown.iter().skip(top).take(DELIVERABLE_ROWS).collect();
                 let mut t = Table {
                     header: DHEADER.to_vec(),
-                    rows: seen.iter().map(|r| drow(r, p)).collect(),
-                    keep: vec![1, 0, 9, 6, 8, 2, 3, 5, 4, 7],
+                    rows: seen.iter().map(|r| drow(r)).collect(),
+                    keep: vec![1, 0, 8, 6, 2, 3, 5, 4, 7],
                     right: vec![5, 6, 7, 8],
                     cap: vec![(0, 16), (1, 44)],
                     mark: dv.mark::<Deliverable>(),
@@ -1184,7 +1182,7 @@ fn deliverables(
 }
 
 /// One deliverable's cells, the same words as agent-web's row.
-fn drow(r: &Deliverable, p: Palette) -> Vec<Cell> {
+fn drow(r: &Deliverable) -> Vec<Cell> {
     let dash = |s: &str| {
         if s.is_empty() {
             "-".to_string()
@@ -1201,8 +1199,7 @@ fn drow(r: &Deliverable, p: Palette) -> Vec<Cell> {
         dash(r.plan_says.text()).into(),
         r.done_says.text().into(),
         r.prs.to_string().into(),
-        dash(&r.eta_day).into(),
-        cell(dash(&r.track), warn_if(r.track == "behind", p)),
+        r.left.to_string().into(),
     ]
 }
 

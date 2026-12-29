@@ -164,7 +164,7 @@ if ! toolchain_ready; then
   exec 9>&-
 fi
 
-# Named crates (the pre-push hook's changed crates) or, with none, every tracked crate.
+# Named crates (the pre-push hook's changed crates, tests/rust-changed.sh) or, with none, every tracked crate.
 if [ $# -gt 0 ]; then
   CRATES=("$@")
 else

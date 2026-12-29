@@ -64,8 +64,10 @@ pub mod store;
 pub mod streaks;
 pub mod switches;
 pub mod text;
+pub mod timeline;
 pub mod triage_files;
 pub mod usage;
+pub mod version_notes;
 
 /// The usage error (sysexits EX_USAGE), every front's: at the crate root, so naming it pulls in no
 /// other module.
@@ -165,6 +167,11 @@ pub(crate) fn rc_of(s: std::process::ExitStatus) -> i32 {
 /// `${K:-default}`.
 pub(crate) fn var_or(k: &str, default: &str) -> String {
     env_set(k).unwrap_or_else(|| default.into())
+}
+
+/// The default a `(NAME, default)` settings table gives `name`, None for a name it does not list.
+pub(crate) fn table_default(table: &[(&str, &'static str)], name: &str) -> Option<&'static str> {
+    table.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
 }
 
 /// A variable as bash's `${NAME:-}` reads it: empty is unset.

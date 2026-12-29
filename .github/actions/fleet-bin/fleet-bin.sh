@@ -37,6 +37,7 @@ inputs() {
   # tests/rust-inputs.txt lists for them (unit/ci_front_inputs.bats).
   # One path a line, sorted, so two PRs that each add one rarely edit the same line.
   cat <<'PATHS'
+.config/agent-ask
 .config/agent-panel
 .config/agent-stores/stores.json
 .config/fleet-bench/canary-harvest.json
@@ -47,6 +48,7 @@ inputs() {
 .local/lib/agent-proof.sh
 .local/lib/board-keys.sh
 .local/lib/chain-kpis.conf
+.local/lib/cpu-temp.sh
 .local/lib/dotfiles-repos.sh
 .local/lib/end-reasons.conf
 .local/lib/fleet-hosts.sh

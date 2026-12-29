@@ -104,7 +104,7 @@ load 'fleet_dispatch_run_holds'
   assert_line 'blocker: fleet-dispatch/game:oom-killed-here-fix-crash'
   assert_equal "$(item | jq -r .tags)" "ask:$id=retry+close"
   assert_equal "$(item | jq -r .oom)" razer-laptop
-  run agent-queue list --json --state queued
+  run agent-queue list --json --state queued,held
   assert_output --partial "ask:$id=retry+close (pending)"
   # A later round of the same pass still holds the item as it was: no new ask.
   pick_item "$stale" && fail "the stale item started here"
@@ -167,7 +167,6 @@ load 'fleet_dispatch_run_holds'
   kick_yields() { return 1; }
   acct_rows() { echo '{}'; }
   start_units() { :; }
-  preempt_pick() { return 1; }
   pick_stop() { echo "$PICK_WHY" > "$SANDBOX/stop.why"; }
   # The pick of w-1 (a worker's) keeps the units urgent-1 waits on: the pool after it holds urgent-1, not held-1.
   start_item_prep() { printf '%s\n' "$pool" > "$SANDBOX/pool.$1"; return 1; }

@@ -164,7 +164,7 @@ STUB
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/orphan.md" --project level --from auto:plans
   assert_success
   refute_output --partial "only the board fills the queue"
-  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("orphan-")) | "\(.slug)=\(.row)=\(.hold // "")") | join(" ")')" "orphan-p1=level:lv-20="
+  assert_equal "$("$AQ" list --state queued,held --json | jq -rs 'map(select(.slug | startswith("orphan-")) | "\(.slug)=\(.row)=\(.hold // "")") | join(" ")')" "orphan-p1=level:lv-20="
   assert_line "held orphan-p2 -> level:lv-21 (#after/lv-20)"
   # full and the first phase can start; the held second phase is a row, not an item.
   assert_equal "$("$AQ" admission --json | jq -r .runnable)" 2
@@ -181,7 +181,7 @@ STUB
   printf '# Q\n\n## Phases\n\n- [ ] three\n' > "$SANDBOX/off.md"
   AGENT_ADMISSION_FILE="$SANDBOX/admission-off.json" AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/off.md" --project level --from auto:plans
   assert_output --partial "only the board fills the queue"
-  [ -z "$("$AQ" list --state queued --json | jq -r 'select(.slug | startswith("off-")) | .slug')" ]
+  [ -z "$("$AQ" list --state queued,held --json | jq -r 'select(.slug | startswith("off-")) | .slug')" ]
 }
 
 @test "add --plan from a session whose own plan is another file turns that file into a pointer at the queued plan (ar-5445)" {

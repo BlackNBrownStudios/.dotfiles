@@ -483,7 +483,7 @@ SH
   body=$(head -c 2000 /dev/zero | tr '\0' x)
   for i in $(seq 1 80); do queued_item "big-$i" low "$new"; printf '%s\n' "$body" >> "$AGENT_QUEUE_DIR/queued/20261103-100000-big-$i.md"; done
   mkdir -p "$FLEET_DISPATCH_DIR"
-  [ "$(agent-queue list --json --state queued | wc -c)" -gt 131072 ] || skip "agent-queue list --json no longer carries the body"
+  [ "$(agent-queue list --json --state queued,held | wc -c)" -gt 131072 ] || skip "agent-queue list --json no longer carries the body"
   run dispatch_stats
   assert_success
   assert_equal "$(jq -r .runnable <<<"$output")" 80

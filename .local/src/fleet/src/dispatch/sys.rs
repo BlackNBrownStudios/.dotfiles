@@ -16,17 +16,12 @@ use std::path::PathBuf;
 pub const TOOL: &str = "fleet-dispatch";
 pub(crate) const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf that is missing or lost a key
 
-/// `${VAR:-default}`: the variable when it is set and not empty.
-pub fn var(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
-}
-
 fn under_home(rel: &str) -> String {
     agent_core::session::home().join(rel).display().to_string()
 }
 
 pub(super) fn or_home(name: &str, rel: &str) -> String {
-    var(name).unwrap_or_else(|| under_home(rel))
+    crate::env_set(name).unwrap_or_else(|| under_home(rel))
 }
 
 /// `${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}`: this machine's dispatch state.
@@ -74,7 +69,7 @@ pub fn harnesses() -> String {
 
 /// DISPATCH_AGY_RUNS: each agy run's log (agent-agy), srt settings and tmp.
 pub fn agy_runs() -> String {
-    var("DISPATCH_AGY_RUNS").unwrap_or_else(|| {
+    crate::env_set("DISPATCH_AGY_RUNS").unwrap_or_else(|| {
         agent_core::store::path("agy")
             .join("runs")
             .display()
@@ -84,7 +79,7 @@ pub fn agy_runs() -> String {
 
 /// DISPATCH_RUN_TYPES: the run-type profiles, the checkout's own file by default (run-types.sh).
 pub fn run_types() -> String {
-    var("DISPATCH_RUN_TYPES").unwrap_or_else(|| {
+    crate::env_set("DISPATCH_RUN_TYPES").unwrap_or_else(|| {
         crate::front::local()
             .map(|l| l.join("../.config/fleet-dispatch/run-types.json"))
             .unwrap_or_default()
@@ -101,11 +96,34 @@ pub(crate) fn end_lists() -> Result<Ends, String> {
         .map_err(|e| format!("cannot read {}: {e}", p.display()))
 }
 
-pub use crate::dispatch_conf::dir;
+pub use agent_core::store::dispatch_dir as dir;
 
 /// TRAINEE_DIR: each trainee run's patch and base.
 pub fn trainee_dir() -> String {
     format!("{}/trainee", state())
+}
+
+/// LANE_CACHE: the lane verdict of each item no source could take, `$DIR/lane-cache` (held.rs).
+pub fn lane_cache() -> String {
+    crate::env_set("LANE_CACHE").unwrap_or_else(|| dir().join("lane-cache").display().to_string())
+}
+
+/// ITEM_SKIPS: the gate each held queue item last had a skipped event for (core.sh item_skip).
+pub fn item_skips() -> String {
+    crate::env_set("ITEM_SKIPS").unwrap_or_else(|| format!("{}/item-skips.tsv", state()))
+}
+
+/// DISPATCH_GRANT_CACHE: the forge bot's grant on each checkout, as the last probe read them
+/// (grants.rs), this machine's.
+pub fn grant_cache() -> String {
+    or_home("DISPATCH_GRANT_CACHE", ".cache/fleet-dispatch/bot-grants")
+}
+
+/// DISPATCH_TRAINEE_REPOS: the checkouts a trainee may work in, space-separated. Its provider is a
+/// free one that sees the row and the repo, so the public dotfiles checkout alone (dotfiles-repos.sh
+/// PUB: `$DOTFILES`, else `~/.dotfiles`).
+pub fn trainee_repos() -> String {
+    crate::env_set("DISPATCH_TRAINEE_REPOS").unwrap_or_else(|| or_home("DOTFILES", ".dotfiles"))
 }
 
 /// PROVIDER_ENDS: the provider-ends ledger provider_hold_scan writes.
@@ -115,7 +133,7 @@ pub fn provider_ends() -> String {
 
 /// LANE_RUNS and LANE_EVENTS: model-lane's run log and its demote events.
 pub fn lane_log(name: &str, file: &str) -> String {
-    var(name).unwrap_or_else(|| {
+    crate::env_set(name).unwrap_or_else(|| {
         agent_core::store::path("model-lane")
             .join(file)
             .display()
@@ -336,21 +354,20 @@ pub fn harness_word(w: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-pub fn id_word(w: &str) -> bool {
-    !w.is_empty()
-        && w.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn words_are_the_harness_and_session_id_shapes() {
-        assert!(harness_word("opencode-go") && id_word("ses_A-1"));
+        assert!(harness_word("opencode-go") && crate::queue::asks::is_id("ses_A-1"));
         // NEGATIVE CONTROL
-        assert!(!harness_word("Codex") && !harness_word("") && !id_word("a b") && !id_word("../x"));
+        assert!(
+            !harness_word("Codex")
+                && !harness_word("")
+                && !crate::queue::asks::is_id("a b")
+                && !crate::queue::asks::is_id("../x")
+        );
     }
 
     #[test]

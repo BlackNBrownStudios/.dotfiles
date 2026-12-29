@@ -5,7 +5,7 @@
 //! `crate::streaks`, shared with fleet-bench.
 
 use super::git::{self, pass_fill, NO_LAZY_FETCH};
-use super::gitfacts::{after_slash, has_commit};
+use super::gitfacts::has_commit;
 use super::pass::Pass;
 use super::runs;
 use crate::clock;
@@ -230,7 +230,7 @@ fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> Strin
     stuck_fill(p, dir, repo, r);
     let base = git::default_base(dir, &p.base());
     let unknown = format!("UNKNOWN\t-\t-\t{repo}\n");
-    let reds = match runs::branch_runs(p, dir, after_slash(&base)) {
+    let reds = match runs::branch_runs(p, dir, crate::text::after_slash(&base)) {
         Err(4) => return format!("UNKNOWN\t-\t-\t{repo}\tledger\n"),
         Err(_) => return unknown,
         Ok(text) => match reds(&text, r.partial, r.stale_hours) {

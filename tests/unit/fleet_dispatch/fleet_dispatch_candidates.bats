@@ -445,7 +445,7 @@ load 'main'
   assert_output --partial "pull-after ga-1: ga-3 is low priority, so a pass starts it in its turn"
   assert_output --partial "pull-after ga-1: ga-7 is normal priority, so a pass starts it in its turn"
   assert_equal "$(cat "$NOTES_FIXTURE/started")" "start --item ga-2"
-  assert_equal "$(agent-queue list --state queued --json | jq -r .slug | sort | paste -sd,)" "ga-2,ga-3,ga-7"
+  assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug | sort | paste -sd,)" "ga-2,ga-3,ga-7"
   assert_output --partial "skip game: ga-4 waits on rbw infra/x"
   # The row it could not queue is in the log, which outlives the closing session's stderr; ga-2 is not.
   run grep -c 'pull-after ga-1: row ga-4 was not queued: skip game: ga-4 waits on rbw infra/x' "$FLEET_DISPATCH_JOURNAL"
@@ -463,14 +463,14 @@ load 'main'
   stub agent-hold '[ "$2" = dispatch ] && { echo "held: dispatch since 2026-12-01T09:00 by human: audit"; exit 1; }; exit 0'
   run cmd_pull_after ga-1
   assert_success
-  assert_equal "$(agent-queue list --state queued --json | jq -r 'select(.slug == "ga-6") | .slug')" ga-6
+  assert_equal "$(agent-queue list --state queued,held --json | jq -r 'select(.slug == "ga-6") | .slug')" ga-6
   assert_equal "$(cat "$NOTES_FIXTURE/started")" ''
   row game agent ga-8 "- [ ] feat(game): the porch $T #high #after/ga-1 <!-- id:ga-8 -->"
   stub agent-hold '[ "$2" = promote ] && { echo "held: promote since 2026-12-01T09:00 by human: audit"; exit 1; }; exit 0'
   run cmd_pull_after ga-1
   assert_success
   assert_output --partial "pull-after ga-1: promote is held, so the rows after it stay on the board (promote since 2026-12-01T09:00 by human: audit)"
-  [ -z "$(agent-queue list --state queued --json | jq -r 'select(.slug == "ga-8") | .slug')" ]
+  [ -z "$(agent-queue list --state queued,held --json | jq -r 'select(.slug == "ga-8") | .slug')" ]
 }
 
 @test "pull-after: a row whose needs: line asks N days after its fix merged waits on #at/ that long after the fix's close, and starts once it passes (ar-9405)" {
@@ -494,7 +494,7 @@ load 'main'
   run grep -c "ptask game --owner agent tag --add at/$at --remove after/ga-1 ga-2" "$NOTES_FIXTURE/calls.log"
   assert_output 1
   assert_equal "$(awk -F'\t' '$1 == "ga-2" { print $2 }' "$NOTES_FIXTURE/rows.game.agent")" "- [ ] check(game): two days of runs $T #high #at/$at <!-- id:ga-2 -->"
-  assert_equal "$(agent-queue list --state queued --json | jq -r .slug | paste -sd,)" ga-3
+  assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug | paste -sd,)" ga-3
   # A pass while that time is ahead skips it on the #at/ (the feed fixture is static: it is told the row's tags now).
   local needs='["needs: the fix merged, and start no sooner than 2 days after its merge"]'
   : > "$NOTES_FIXTURE/board.rows"; board_row game agent ga-2 "[\"high\", \"at/$at\"]" "$needs"
@@ -542,11 +542,11 @@ load 'main'
   # The first pass records what waits; nothing has cleared, so nothing is pulled.
   GATES_LOADED=''; load_gates; pull_closed_after
   assert_equal "$(sort "$AFTER_PENDING" | paste -sd,)" "ga-1,ga-8"
-  [ -z "$(agent-queue list --state queued --json)" ]
+  [ -z "$(agent-queue list --state queued,held --json)" ]
   # ga-1 is closed by hand (no item ran pull_after); ga-8 is still open: the negative control.
   notes ptask game --owner agent done ga-1
   GATES_LOADED=''; load_gates; pull_closed_after
-  assert_equal "$(agent-queue list --state queued --json | jq -r .slug | paste -sd,)" "ga-2"
+  assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug | paste -sd,)" "ga-2"
   assert_equal "$(cat "$AFTER_PENDING")" "ga-8"
   # The next pass does not pull ga-1 again.
   GATES_LOADED=''; load_gates; run pull_closed_after
@@ -561,7 +561,7 @@ load 'main'
   DISPATCH_OFF_PROJECTS=game run cmd_pull_after ga-1
   assert_success
   [ ! -e "$NOTES_FIXTURE/started" ]
-  [ -z "$(agent-queue list --state queued --json)" ]
+  [ -z "$(agent-queue list --state queued,held --json)" ]
   run grep -c 'pull-after ga-1: row ga-2 was not queued: skip game: ga-2: no worker covers game: it is on DISPATCH_OFF_PROJECTS' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   # Negative control: back on, the same close queues and starts it.
@@ -577,12 +577,12 @@ load 'main'
   assert_output --partial 'skip game: ga-1: no worker covers game: it is on DISPATCH_OFF_PROJECTS'
   run grep -c 'ptask game --owner agent --exact start' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  [ -z "$(agent-queue list --state queued --json)" ]
+  [ -z "$(agent-queue list --state queued,held --json)" ]
   # start --now is the human's word past the switch, and the log says so.
   export DISPATCH_OFF_PROJECTS=game
   START_NOW=1 run promote '{"profile": "bnb", "project": "game", "owner": "agent", "key": "ga-1"}' '' 'fix(game): wire the keys'
   assert_success
-  assert_equal "$(agent-queue list --state queued --json | jq -r .slug)" ga-1
+  assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug)" ga-1
   run grep -c 'human start past #dispatch/off: game ga-1' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
 }
@@ -592,7 +592,7 @@ load 'main'
   row game agent ga-1 "- [ ] fix(game): wire the keys $T <!-- id:ga-1 -->"
   DISPATCH_OFF_PROJECTS='' run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys $T <!-- id:ga-1 -->"
   assert_success
-  assert_equal "$(agent-queue list --state queued --json | jq -r .slug)" ga-1
+  assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug)" ga-1
 }
 
 @test "promote --raw finds a row aimed past the open release, as triage's every-release board read does (ar-7282)" {
@@ -609,12 +609,12 @@ load 'main'
   run cmd_promote --project game --agent --raw "- [ ] fix(game): the watch is red $T #v2.0.0 <!-- id:ga-1 -->"
   assert_success
   refute_output --partial 'not on the game agent board as given'
-  assert_equal "$(agent-queue list --state queued --json | jq -r .slug)" ga-1
+  assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug)" ga-1
   # --row goes through the same row_line, so a later row given by its id promotes too.
   row game agent ga-2 "- [ ] fix(game): the other watch $T #v2.0.0 <!-- id:ga-2 -->"
   run cmd_promote --project game --agent --row ga-2
   assert_success
-  assert_equal "$(agent-queue list --state queued --json | jq -r .slug | sort | paste -sd,)" ga-1,ga-2
+  assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug | sort | paste -sd,)" ga-1,ga-2
 }
 
 @test "pull-after --queue-only queues the rows gated on the closed row and starts none" {
@@ -624,7 +624,7 @@ load 'main'
   cmd_start() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
   run cmd_pull_after --queue-only ga-1
   assert_success
-  assert_equal "$(agent-queue list --state queued --json | jq -r .slug | paste -sd,)" "ga-2"
+  assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug | paste -sd,)" "ga-2"
   [ ! -e "$NOTES_FIXTURE/started" ]
 }
 
@@ -639,7 +639,7 @@ load 'main'
   run cmd_pull_after ga-1
   assert_success
   assert_equal "$(paste -sd, "$NOTES_FIXTURE/started")" "start --item ga-2,start --item ga-4"
-  assert_equal "$(agent-queue list --state queued --json | jq -r .slug | sort | paste -sd,)" "ga-2,ga-3,ga-4"
+  assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug | sort | paste -sd,)" "ga-2,ga-3,ga-4"
 }
 
 @test "row gates: cleared gates commit an agent row only, the human's row still needs its verdict, and a gated row keeps its verdict's area, which holds nothing" {

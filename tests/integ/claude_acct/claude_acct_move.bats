@@ -428,7 +428,7 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   run "$ACCT" unpark hub/dotfiles:2
   assert_success; assert_output --partial 'claude-acct: unparked dotfiles:%6 on alt'
   [ ! -e "$(PARKED_LEDGER dotfiles:%6)" ]; [ -e "$(PARKED_LEDGER dotfiles:%8)" ]
-  # unpark takes the ledger's own name, which fleet-dispatch's preempt resume passes
+  # unpark takes the ledger's own name, which fleet-dispatch's PR-wait resume passes
   run "$ACCT" unpark hub/dotfiles:%8
   assert_success; assert_output --partial 'claude-acct: unparked dotfiles:%8 on alt'
 }
@@ -513,20 +513,20 @@ PARKED_LEDGER() { printf '%s' "$HOME/.agent/parked/$1"; }
   [ "$(parked_files)" = agent-1 ]
 }
 
-@test "park --why and --for land in the ledger and the page, and a preempt resume says why it was parked" {
+@test "park --why and --for land in the ledger and the page, and a resume says why it was parked" {
   session lab agent-1 %5 100 101 idle ""
-  run "$ACCT" park agent-1 --server lab --why preempt --for now-one
+  run "$ACCT" park agent-1 --server lab --why budget --for now-one
   assert_success
-  assert_called 'agent-notify -p low -t park: agent-1 parked on main (idle), preempt for now-one (by '
+  assert_called 'agent-notify -p low -t park: agent-1 parked on main (idle), budget for now-one (by '
   run cat "$(PARKED_LEDGER agent-1)"
-  assert_line 'why=preempt'
+  assert_line 'why=budget'
   assert_line 'for=now-one'
   run "$ACCT" unpark agent-1
   assert_success
   run cat "$FIX/started"
-  assert_output --partial 'so\ an\ urgent\ queue\ item\ could\ take\ its\ run\ unit'
+  assert_output --partial 'at\ a\ budget\ checkpoint'
   # move and a bad word are refused before tmux is touched
-  run "$ACCT" move agent-1 --server lab --why preempt
+  run "$ACCT" move agent-1 --server lab --why budget
   assert_failure 2
   assert_output 'claude-acct: move: --why is for park'
   run "$ACCT" park agent-1 --server lab --for 'two words'
@@ -840,7 +840,7 @@ trust_prompt() {
 
 @test "unpark drops a ledger whose tmux session is gone once its item has left running, and keeps one still running" {
   mkdir -p "$HOME/.agent/parked"
-  printf '%s\n' session=ghost server=lab pane=%1 direct=1 pid=1 session_id=sid-4 "cwd=$HOME/wt" status=idle why=preempt item=land-1 'resume=claude --resume sid-4' > "$(PARKED_LEDGER ghost)"
+  printf '%s\n' session=ghost server=lab pane=%1 direct=1 pid=1 session_id=sid-4 "cwd=$HOME/wt" status=idle why=budget item=land-1 'resume=claude --resume sid-4' > "$(PARKED_LEDGER ghost)"
   for st in running ''; do   # still running, or an item the queue does not hold: kept
     rm -rf "$HOME/.agent/queue"
     [ -z "$st" ] || queue_item land-1 "$st" claude
@@ -938,9 +938,9 @@ trust_prompt() {
   assert_output --partial 'parked\ by\ the\ human'
 }
 
-@test "unpark --all leaves a preempt park to fleet-dispatch and a budget park to an unpark by name" {
+@test "unpark --all leaves a human park and a budget park to an unpark by name" {
   session lab a1 %5 100 101 idle ""
-  "$ACCT" park a1 --server lab --why preempt --for now-one
+  "$ACCT" park a1 --server lab --why human
   session lab a2 %6 110 111 idle ""
   "$ACCT" park a2 --server lab --why budget
   session lab a3 %7 120 121 idle ""
@@ -948,9 +948,9 @@ trust_prompt() {
   run "$ACCT" unpark --all
   assert_success
   assert_line --partial 'claude-acct: unparked a3 on alt'
-  assert_line 'claude-acct: unpark: left to its owner: a1 (preempt: fleet-dispatch resumes it)'
+  assert_line 'claude-acct: unpark: left to its owner: a1 (human: claude-acct unpark a1)'
   assert_line 'claude-acct: unpark: left to its owner: a2 (budget: claude-acct unpark a2)'
-  [ -e "$(PARKED_LEDGER a1)" ] || fail "--all resumed fleet-dispatch's preempt"
+  [ -e "$(PARKED_LEDGER a1)" ] || fail "--all resumed a human park"
   [ -e "$(PARKED_LEDGER a2)" ] || fail "--all resumed a budget park"
   # By name it is the caller's choice, and the resume says why it was parked.
   run "$ACCT" unpark a2

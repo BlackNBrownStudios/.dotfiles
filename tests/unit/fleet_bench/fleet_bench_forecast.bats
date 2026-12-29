@@ -510,22 +510,6 @@ rowp() {
   assert_output real
 }
 
-@test "scorecard Forecast section carries the forecast and the newest baseline an hour or more old against since" {
-  export BENCH_SCORECARD_DIR="$HOME/lab/bench"
-  { rowp a lab/game-agent-1:1 0 3 pa; rowp b lab/game-agent-2:1 0 2 pb; } > "$SNAP"; sample_at 0
-  BENCH_NOW=$T0 "$SUBJECT" forecast --baseline daily-1 2>/dev/null >/dev/null
-  { rowp a lab/game-agent-1:1 1 3 pa; rowp b lab/game-agent-2:1 1 2 pb; } > "$SNAP"; sample_at 3600
-  BENCH_NOW=$((T0 + 3600)) "$SUBJECT" forecast --baseline fresh 2>/dev/null >/dev/null
-  BENCH_NOW=$((T0 + 3660)) "$SUBJECT" scorecard
-  run sed -n '/^## Forecast/,/^## Bottlenecks/p' "$BENCH_SCORECARD_DIR/latest.md"
-  assert_line --regexp '^forecast .*: 2 sessions with a plan, 3 phases open$'
-  assert_line --regexp '^- all done by: median '
-  assert_line --regexp '^  - .* game-agent-1:1  phase 3$'
-  # fresh is under an hour old, so the comparison is against daily-1
-  assert_line --regexp '^vs baseline daily-1 '
-  assert_line --partial '- ticked: 2 of the 2 phases expected by now'
-}
-
 # epics_fixture: one project, game, with a brief and two ideas; a plan for gm-1 with two open
 # phases and a plan with no epic line; gm-1 open with a done row, a queued row, and a row two
 # levels down; gm-9 open with nothing filed; gm-5 closed and verified; two rows with no epic.

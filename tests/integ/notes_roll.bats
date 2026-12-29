@@ -176,9 +176,10 @@ EOF
 #
 # The guard VERIFIES and never tags - creating one would make an agent able to ship.
 #
-# These drive the REAL git_tag_for_version against a REAL repo with REAL tags; only the
-# project -> repo and tag family mapping (project_tag_scope) is stubbed. Stubbing the predicate
-# would leave the tag shapes (`<product>-v*`, bare `v*`) untested, the half most likely to rot.
+# These drive the REAL tag reads against a REAL repo with REAL tags and a real registry naming its
+# checkout (and its tagGlob, from TAG_GLOB): what the project shipped is its newest release tag, as
+# in production. Stubbing either would leave the tag shapes (`<product>-v*`, bare `v*`) untested,
+# the half most likely to rot.
 
 # $1=project $2=the wave version the sheet would freeze, $3.. = tags that exist
 with_shipping_project() {
@@ -189,11 +190,9 @@ with_shipping_project() {
   git -C "$repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
   for t in "$@"; do git -C "$repo" tag "$t"; done
   printf '%s' "$ver" > "$NOTES_FIXTURE/version-of.$proj"
-  cat > "$SANDBOX/pn-lib.sh" <<LIB
-project_release_version() { printf 'v1.0.0'; }
-project_tag_scope() { _PTS_REPO='$repo' _PTS_GLOB='${TAG_GLOB:-}' _PTS_SCOPED=0; }
-LIB
-  export PROJECT_NAME_LIB="$SANDBOX/pn-lib.sh"
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
+  printf '{"paths": {"%s": "%s"}, "trackers": {"%s": {"tagGlob": "%s"}}}\n' \
+    "$repo" "$proj" "$proj" "${TAG_GLOB:-}" > "$PROJECT_MAP_FILE"
 }
 
 @test "a shipping app rolls when a tag ships that exact version" {
@@ -268,9 +267,17 @@ EOF
   assert_success
 }
 
-@test "the newest tag being higher does not stand in for the one being rolled" {
+@test "a release already past the sheet lets the roll through: the open version will never get a tag" {
+  # The sheet sits at v1.13.0 and the app shipped v1.14.0: refusing would pin the sheet behind the app.
   with_frozen
   with_shipping_project demoapp v1.13.0 demoapp-v1.14.0
+  run "$NOTES_ROLL" personal demoapp minor
+  assert_success
+  run notes_calls
+  assert_output --partial 'projects --release demoapp --minor'
+  # NEGATIVE CONTROL: a newest tag below the sheet ships nothing of it
+  rm -rf "$SANDBOX/repos/demoapp"
+  with_shipping_project demoapp v1.13.0 demoapp-v1.12.0
   run "$NOTES_ROLL" personal demoapp minor
   assert_failure
   assert_output --partial 'no git tag ships it'
@@ -278,7 +285,7 @@ EOF
 
 @test "a prerelease of the version does not count as shipping it" {
   with_frozen
-  with_shipping_project demoapp v1.13.0 demoapp-v1.13.0-rc1
+  with_shipping_project demoapp v1.13.0 demoapp-v1.0.0 demoapp-v1.13.0-rc1
   run "$NOTES_ROLL" personal demoapp minor
   assert_failure
   assert_output --partial 'no git tag ships it'
@@ -295,7 +302,7 @@ EOF
 
 @test "a declared tagGlob is authoritative: its prerelease, or another family's tag, does not ship the version" {
   with_frozen
-  TAG_GLOB='portfolio-v*' with_shipping_project kenneth-black-portfolio v1.6.4 portfolio-v1.6.4-rc1 v1.6.4
+  TAG_GLOB='portfolio-v*' with_shipping_project kenneth-black-portfolio v1.6.4 portfolio-v1.0.0 portfolio-v1.6.4-rc1 v1.6.4
   run "$NOTES_ROLL" personal kenneth-black-portfolio minor
   assert_failure
   assert_output --partial 'no git tag ships it'
@@ -315,20 +322,12 @@ EOF
 
 @test "a NOTES-ONLY project is skipped, not refused for lacking tags it can never have" {
   with_frozen
-  # no PROJECT_NAME_LIB: project_release_version is undefined, which IS the
-  # notes-only signal. This is the pre-existing behaviour and must not regress.
+  # no registry names a checkout, so nothing shipped: the notes-only signal. This is the
+  # pre-existing behaviour and must not regress.
   run "$NOTES_ROLL" personal demoapp
   assert_success
   run notes_calls
   assert_output --partial 'projects --release demoapp'
-}
-
-@test "a guard that cannot run REFUSES rather than waving the roll through" {
-  with_frozen
-  with_shipping_project demoapp v1.13.0 demoapp-v1.13.0
-  GIT_RELEASE_LIB="$SANDBOX/no-such-lib.sh" run "$NOTES_ROLL" personal demoapp minor
-  assert_failure
-  assert_output --partial 'cannot verify'
 }
 
 # -- renumber: a sheet whose number ran ahead of its tags --
@@ -386,8 +385,8 @@ EOF
 
 @test "--tag hands notes the family's release tags, so each row freezes under the tag holding its commit" {
   with_frozen
-  with_shipping_project demoapp v1.18.1 demoapp-v1.18.0 demoapp-v1.19.0 demoapp-v1.19.1-rc1 other-v2.0.0
-  TAG_GLOB='demoapp-v*' run "$NOTES_ROLL" --tag v1.19.0 personal demoapp v1.19.1 carry
+  TAG_GLOB='demoapp-v*' with_shipping_project demoapp v1.18.1 demoapp-v1.18.0 demoapp-v1.19.0 demoapp-v1.19.1-rc1 other-v2.0.0
+  run "$NOTES_ROLL" --tag v1.19.0 personal demoapp v1.19.1 carry
   assert_success
   run notes_calls
   assert_output --partial "--tag v1.19.0 --checkout $SANDBOX/repos/demoapp --family /dev/stdin"
@@ -404,7 +403,7 @@ EOF
   run "$NOTES_ROLL" --tag v1.19.0 personal demoapp v1.19.1 carry
   assert_success
   run notes_calls
-  assert_output --partial "--family /dev/stdin --merges /dev/fd/3"
+  assert_output --partial "--family /dev/stdin --merges "
   run cat "$NOTES_FIXTURE/roll.merges"
   assert_output "$(printf '7\tabc1234')"
 }

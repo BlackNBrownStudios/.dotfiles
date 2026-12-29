@@ -16,6 +16,8 @@ load 'real_notes'
   awk '{ print } $0 == "## Waiting" { print "- [ ] feat(menu): the credits #low #owner/agent #v2.0.0 #after/gm-1 <!-- id:gm-7 -->" }' \
     "$dir/README.md" >"$dir/README.new" && mv "$dir/README.new" "$dir/README.md"
   notes --profile personal ptask game --owner agent "done" gm-1 --proof pr:o/r#42 >/dev/null
+  # its item closes with it: both phases name the plan file, which the item would else still have
+  "$AQ" drop menu-p1 --why "landed" >/dev/null
   for id in gm-2 gm-3 gm-7; do [[ " $(gm_ids waiting) " == *" $id "* ]] || fail "$id is not in Waiting: $(cat "$dir/README.md")"; done
 
   # A refused add puts the row back in Waiting, un-started, its gate still on it. promote runs the add in
