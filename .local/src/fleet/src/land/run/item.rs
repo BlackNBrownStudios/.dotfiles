@@ -709,3 +709,6 @@ mod tests {
         assert_eq!(it.str_at("pr"), "o/r#1 o/s#2"); // out of step: settle_prior stops on it
     }
 }
+
+#[cfg(test)]
+mod gates;
