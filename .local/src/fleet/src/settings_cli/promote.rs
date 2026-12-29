@@ -379,24 +379,27 @@ impl<'a> Promote<'a> {
                 self.fail(format!("cannot open the PR on {} ({why}): {branch} is pushed from {}; open it with the forgejo-ops Pull requests recipe", r.fj, wt.display()))
             })
         } else {
-            let (rc, url) = crate::code_and_out(Command::new("gh").current_dir(&wt).args([
-                "pr",
-                "create",
-                "--title",
-                &self.title,
-                "--body",
-                &body,
-            ]));
-            let url = url.trim();
-            if rc != 0 || url.is_empty() {
-                return self.fail(format!("cannot open the PR: {branch} is pushed from {}; open it by hand with gh pr create there", wt.display()));
-            }
-            Ok(url.to_string())
+            gh_pr(&wt, &self.title, &body).or_else(|_| {
+                self.fail(format!("cannot open the PR: {branch} is pushed from {}; open it by hand with gh pr create there", wt.display()))
+            })
         }
     }
 }
 
-/// A path's last part, as basename prints it.
+/// Open a PR with gh from the worktree `wt`: its URL, or Err when gh printed none.
+fn gh_pr(wt: &Path, title: &str, body: &str) -> Result<String, ()> {
+    let (rc, url) = crate::code_and_out(
+        Command::new("gh")
+            .current_dir(wt)
+            .args(["pr", "create", "--title", title, "--body", body]),
+    );
+    let url = url.trim();
+    if rc != 0 || url.is_empty() {
+        return Err(());
+    }
+    Ok(url.to_string())
+}
+
 /// Open a PR on the Forgejo repo `fj`: its URL, or why it was not opened.
 fn forgejo_pr(fj: &str, [title, body, head, base]: [&str; 4]) -> Result<String, String> {
     let data = Value::obj(vec![
@@ -429,6 +432,7 @@ fn forgejo_pr(fj: &str, [title, body, head, base]: [&str; 4]) -> Result<String, 
     }
 }
 
+/// A path's last part, as basename prints it.
 fn base_name(p: &str) -> String {
     Path::new(p)
         .file_name()

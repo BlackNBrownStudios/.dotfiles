@@ -225,24 +225,7 @@ impl Cx {
         }
         let now = self.now;
         if until.is_empty() && dur.is_empty() {
-            if !from.is_empty() {
-                return die("--from needs --until or --for: a standing override starts now");
-            }
-            if let Some(why) = s.needs_end(key, value) {
-                return die(why); // gate: settings-raise-needs-end
-            }
-            self.write(|t| {
-                Ok(w::put_standing(
-                    &self.kept(&s, t, key),
-                    key,
-                    value,
-                    now,
-                    &by,
-                ))
-            })?;
-            self.log("set", key, value, &now.to_string(), "", &by);
-            println!("{key}: {value}, standing, until settings end {key}");
-            return Ok(0);
+            return self.set_standing(&s, [key, value, from], now, &by);
         }
         let from = if from.is_empty() {
             now
@@ -275,6 +258,26 @@ impl Cx {
             at(&u),
             Self::in_force(&s, key)
         );
+        Ok(0)
+    }
+
+    /// `set` with no window end: a standing override from now.
+    fn set_standing(
+        &self,
+        s: &Settings,
+        [key, value, from]: [&str; 3],
+        now: i64,
+        by: &str,
+    ) -> Done {
+        if !from.is_empty() {
+            return die("--from needs --until or --for: a standing override starts now");
+        }
+        if let Some(why) = s.needs_end(key, value) {
+            return die(why); // gate: settings-raise-needs-end
+        }
+        self.write(|t| Ok(w::put_standing(&self.kept(s, t, key), key, value, now, by)))?;
+        self.log("set", key, value, &now.to_string(), "", by);
+        println!("{key}: {value}, standing, until settings end {key}");
         Ok(0)
     }
 
