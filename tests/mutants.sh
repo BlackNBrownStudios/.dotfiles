@@ -100,16 +100,16 @@ fi
 shard_args=()
 [ -z "$shard" ] || shard_args=(--shard "$shard" --sharding round-robin)
 
-# mutants <package or --workspace>: this scope's mutants, as cargo-mutants' --list --json (nothing at
-# all when the diff touches no function, so readers slurp).
+# mutants <package or --workspace> [shard args]: this scope's mutants, as cargo-mutants' --list --json
+# (nothing at all when the diff touches no function, so readers slurp).
 mutants() {
   local pkg=(--workspace)
   [ "$1" = --workspace ] || pkg=(--package "$1")
-  cargo mutants --list --json -d "$SRC" "${pkg[@]}" "${scope[@]}" "${shard_args[@]}"
+  cargo mutants --list --json -d "$SRC" "${pkg[@]}" "${scope[@]}" "${@:2}"
 }
 
 if [ "$verb" = list ]; then
-  mutants --workspace | jq -s 'map(length) | add // 0'
+  mutants --workspace "${shard_args[@]}" | jq -s 'map(length) | add // 0'
   exit
 fi
 
@@ -130,9 +130,12 @@ lib_only() {
   ! jq -r '.[]' "$out/bins.json" | xargs -r grep -lE '#\[(cfg\()?test' >/dev/null
 }
 
+# The packages come from the whole scope, not this shard: each package's list is sharded on its own
+# below, so a package with nothing in the workspace's shard K can still have mutants in its own.
+packages=$(mutants --workspace | jq -rs 'add // [] | map(.package) | unique[]')
 rc=0
-for pkg in $(mutants --workspace | jq -rs 'add // [] | map(.package) | unique[]'); do
-  n=$(mutants "$pkg" | jq -s 'map(length) | add // 0')
+for pkg in $packages; do
+  n=$(mutants "$pkg" "${shard_args[@]}" | jq -s 'map(length) | add // 0')
   [ "$n" -gt 0 ] || continue
   args=()
   ! lib_only "$pkg" || args=(--cargo-arg=--lib)
