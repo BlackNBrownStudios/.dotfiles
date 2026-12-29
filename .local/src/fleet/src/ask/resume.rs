@@ -202,17 +202,9 @@ fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str) -> i32 {
     }
 }
 
-/// The detached child's argv: a `run:` command under bash (a start command alone, any other with
-/// the ask id as its $1), or this binary's close-out verb around the model run.
-fn detach_words(
-    shell: Option<String>,
-    start: bool,
-    id: &str,
-    cmd: &str,
-    slug: &str,
-    sid: &str,
-) -> Vec<String> {
-    // Under a systemd unit, its own scope: the unit's stop would kill a child left in its cgroup.
+/// What detaches the child: under a systemd unit, its own scope, since the unit's stop would kill a
+/// child left in its cgroup.
+fn detacher() -> Vec<String> {
     let detacher: &[&str] = if std::env::var("INVOCATION_ID").is_ok_and(|v| !v.is_empty()) {
         &[
             "systemd-run",
@@ -226,7 +218,21 @@ fn detach_words(
     } else {
         &["setsid", "-f"]
     };
-    let mut words: Vec<String> = detacher.iter().map(|w| w.to_string()).collect();
+    detacher.iter().map(|w| w.to_string()).collect()
+}
+
+/// The detached child's argv: a `run:` command under bash (a start command alone, any other with
+/// the ask id as its $1), or this binary's close-out verb around the model run.
+fn detach_words(
+    shell: Option<String>,
+    start: bool,
+    id: &str,
+    cmd: &str,
+    slug: &str,
+    sid: &str,
+) -> Vec<String> {
+    let mut words = detacher();
+
     match shell {
         // Detached, a start would read as the human's own, so it names the ask: a hand origin would
         // lend its session their trust.

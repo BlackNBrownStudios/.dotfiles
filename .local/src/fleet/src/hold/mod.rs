@@ -264,6 +264,22 @@ fn hold_root() -> Result<PathBuf, String> {
     }
 }
 
+/// release, and on a release of a stop hold the answers it kept back.
+fn release_verb(ctx: &Ctx, rest: &[String]) -> Run {
+    let run = release::release(ctx, rest, false);
+    // A release of a stop hold starts what it kept back, the answers given while held,
+    // whatever surface released it, so no answer waits on somebody typing --all.
+    let r = rest.first().map_or("", String::as_str);
+    if run == Ok(0)
+        && (r == "dispatch" || r == "runners" || r.starts_with("runners."))
+        && crate::store::shared(&ctx.root)
+    {
+        group::store_fresh();
+        group::resume_answers();
+    }
+    run
+}
+
 pub fn main(args: &[String]) -> i32 {
     let (verb, rest) = args
         .split_first()
@@ -286,20 +302,7 @@ pub fn main(args: &[String]) -> i32 {
         "claim" => write::claim(&ctx, rest),
         "grant" => write::grant(&ctx, rest),
         "lower" => lower::lower(&ctx, rest),
-        "release" => {
-            let run = release::release(&ctx, rest, false);
-            // A release of a stop hold starts what it kept back, the answers given while held,
-            // whatever surface released it, so no answer waits on somebody typing --all.
-            let r = rest.first().map_or("", String::as_str);
-            if run == Ok(0)
-                && (r == "dispatch" || r == "runners" || r.starts_with("runners."))
-                && crate::store::shared(&ctx.root)
-            {
-                group::store_fresh();
-                group::resume_answers();
-            }
-            run
-        }
+        "release" => release_verb(&ctx, rest),
         "check" => Ok(read::check_verb(&ctx, rest)),
         "grants" => read::grants(&ctx, rest),
         "list" => read::list(&ctx, rest),

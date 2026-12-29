@@ -83,40 +83,8 @@ fn main(args: &[String]) -> i32 {
         rc = 1;
         eprintln!("agent-hold: this machine could not read the newest holds first, so one set elsewhere may be missing here");
     }
-    for r in &members {
-        let f = ctx.file(r);
-        let mut a = vec![r.clone()];
-        a.extend(rest.iter().cloned());
-        match verb {
-            "set" => {
-                // The human's own standing hold stays as it is: a re-set would drop its grants. One with an
-                // end is set again, or that stage would start by itself while the rest stay held.
-                if f.is_file() && field(&f, "by") == "human" && field(&f, "until").is_empty() {
-                    println!("already held: {r}");
-                    continue;
-                }
-                if write::set(&ctx, &a) != Ok(0) {
-                    rc = 1;
-                }
-            }
-            "release" => {
-                if !f.is_file() {
-                    continue;
-                }
-                if field(&f, "by") != "human" && !expired(&f) {
-                    println!(
-                        "kept: {r}, held by {}: {} (kblab hold release {r})",
-                        field(&f, "by"),
-                        field(&f, "reason")
-                    );
-                    continue;
-                }
-                if release::release(&ctx, &a, false) != Ok(0) {
-                    rc = 1;
-                }
-            }
-            _ => {}
-        }
+    if !each(&ctx, verb, &members, rest) {
+        rc = 1;
     }
     if verb == "show" {
         return if report(&ctx, &members, "read") {
@@ -134,6 +102,47 @@ fn main(args: &[String]) -> i32 {
     rc
 }
 
+/// The verb over each member; false when one refused.
+fn each(ctx: &Ctx, verb: &str, members: &[String], rest: &[String]) -> bool {
+    let mut ok = true;
+    for r in members {
+        let f = ctx.file(r);
+        let mut a = vec![r.clone()];
+        a.extend(rest.iter().cloned());
+        match verb {
+            "set" => {
+                // The human's own standing hold stays as it is: a re-set would drop its grants. One with an
+                // end is set again, or that stage would start by itself while the rest stay held.
+                if f.is_file() && field(&f, "by") == "human" && field(&f, "until").is_empty() {
+                    println!("already held: {r}");
+                    continue;
+                }
+                if write::set(ctx, &a) != Ok(0) {
+                    ok = false;
+                }
+            }
+            "release" => {
+                if !f.is_file() {
+                    continue;
+                }
+                if field(&f, "by") != "human" && !expired(&f) {
+                    println!(
+                        "kept: {r}, held by {}: {} (kblab hold release {r})",
+                        field(&f, "by"),
+                        field(&f, "reason")
+                    );
+                    continue;
+                }
+                if release::release(ctx, &a, false) != Ok(0) {
+                    ok = false;
+                }
+            }
+            _ => {}
+        }
+    }
+    ok
+}
+
 /// The members held in `list`, `agent-hold list` lines, sorted and space-separated.
 fn held_in(list: &str, members: &[String]) -> String {
     let mut held: Vec<&str> = list
@@ -146,6 +155,15 @@ fn held_in(list: &str, members: &[String]) -> String {
     held.join(" ")
 }
 
+/// What a machine reads of the group, as its report line says it.
+fn word(held: &str) -> String {
+    if held.is_empty() {
+        "released".to_string()
+    } else {
+        format!("held: {held}")
+    }
+}
+
 /// One line per machine, what it reads of the group; false when one did not answer or reads other than
 /// this machine does.
 fn report(ctx: &Ctx, members: &[String], how: &str) -> bool {
@@ -156,13 +174,6 @@ fn report(ctx: &Ctx, members: &[String], how: &str) -> bool {
         .map(|f| format!("{}\t\n", super::name_of(f)))
         .collect();
     let want = held_in(&here, members);
-    let word = |held: &str| {
-        if held.is_empty() {
-            "released".to_string()
-        } else {
-            format!("held: {held}")
-        }
-    };
     println!("{:<20} {}", hosts::this_host(), word(&want));
     let peers = match hosts::peers(&hosts::Cfg::from_env()) {
         Ok(p) => p,
@@ -176,8 +187,35 @@ fn report(ctx: &Ctx, members: &[String], how: &str) -> bool {
         eprintln!("agent-hold: the roster names no other machine, so none was asked");
         return false;
     }
+    let answers = ask_peers(&peers, how);
+    let mut ok = true;
+    for (p, got) in peers.iter().zip(answers) {
+        let Some(list) = got else {
+            println!(
+                "{p:<20} no answer; it reads the change on its next sync, within 15 minutes of being up"
+            );
+            ok = false;
+            continue;
+        };
+        let got = held_in(&list, members);
+        if got == want {
+            println!("{p:<20} {}", word(&got));
+        } else {
+            println!(
+                "{p:<20} {} (behind; it catches up on its next sync)",
+                word(&got)
+            );
+            ok = false;
+        }
+    }
+    ok
+}
+
+/// Each peer's `agent-hold list`, after a sync there when HOW is sync, asked all at once; None for one
+/// that did not answer.
+fn ask_peers(peers: &[String], how: &str) -> Vec<Option<String>> {
     let bin = hosts::host_run();
-    let answers: Vec<Option<String>> = std::thread::scope(|s| {
+    std::thread::scope(|s| {
         let calls: Vec<_> = peers
             .iter()
             .map(|p| {
@@ -204,28 +242,7 @@ fn report(ctx: &Ctx, members: &[String], how: &str) -> bool {
             })
             .collect();
         calls.into_iter().map(|c| c.join().ok().flatten()).collect()
-    });
-    let mut ok = true;
-    for (p, got) in peers.iter().zip(answers) {
-        let Some(list) = got else {
-            println!(
-                "{p:<20} no answer; it reads the change on its next sync, within 15 minutes of being up"
-            );
-            ok = false;
-            continue;
-        };
-        let got = held_in(&list, members);
-        if got == want {
-            println!("{p:<20} {}", word(&got));
-        } else {
-            println!(
-                "{p:<20} {} (behind; it catches up on its next sync)",
-                word(&got)
-            );
-            ok = false;
-        }
-    }
-    ok
+    })
 }
 
 /// Push this machine's holds now, so the machines asked next can pull them.
