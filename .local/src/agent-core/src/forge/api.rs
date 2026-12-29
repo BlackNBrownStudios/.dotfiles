@@ -359,6 +359,12 @@ impl<N: Net> Client<N> {
         Ok(out)
     }
 
+    /// Every comment on PR `n`, oldest first, all pages ([`Comment`]).
+    pub fn comments(&mut self, repo: &str, n: &str) -> Result<Vec<Comment>, Fail> {
+        let all = self.pages(repo, &format!("issues/{n}/comments"), None)?;
+        Ok(all.iter().map(Comment::from_api).collect())
+    }
+
     /// Every commit status on `sha`, all pages.
     pub fn statuses(&mut self, repo: &str, sha: &str) -> Result<Vec<Value>, Fail> {
         self.pages(repo, &format!("commits/{sha}/statuses"), None)
@@ -375,7 +381,7 @@ fn field(v: &Value, k: &str) -> Value {
 }
 
 /// A Forgejo PR in the JSON shape gh's PR view prints for state, headRefName, headRefOid, body,
-/// createdAt, mergedAt, additions, deletions, changedFiles, mergeCommit, baseRefName, url,
+/// createdAt, mergedAt, closedAt, additions, deletions, changedFiles, mergeCommit, baseRefName, url,
 /// isCrossRepository, mergeable and labels: so_pr_view's Forgejo side (fleet-forge pr) and
 /// agent-land's pr-view (fleet land/pr.rs), the one copy of that shape. headRefName is `#N`, the
 /// branch the run ledger files a Forgejo PR's runs under (schedules-sync forgejo_rows): the API's
@@ -391,6 +397,7 @@ pub struct Pr {
     pub body: Value,
     pub created_at: Value,
     pub merged_at: Value,
+    pub closed_at: Value,
     pub additions: Value,
     pub deletions: Value,
     pub changed_files: Value,
@@ -447,6 +454,7 @@ impl Pr {
             },
             created_at: field(v, "created_at"),
             merged_at: field(v, "merged_at"),
+            closed_at: field(v, "closed_at"),
             additions: field(v, "additions"),
             deletions: field(v, "deletions"),
             changed_files: field(v, "changed_files"),
@@ -481,6 +489,27 @@ impl Pr {
     pub fn with_branch(mut self) -> Pr {
         self.head_ref_name = std::mem::take(&mut self.head_branch);
         self
+    }
+}
+
+/// One PR comment in the shape gh's `pr view --json comments` gives the fields fleet-dispatch's
+/// adopt_close_decision reads: body ("" for a null one, as gh prints it) and createdAt.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Comment {
+    pub body: Value,
+    pub created_at: Value,
+}
+
+impl Comment {
+    pub fn from_api(v: &Value) -> Comment {
+        Comment {
+            body: match field(v, "body") {
+                Value::Null => Value::String(String::new()),
+                b => b,
+            },
+            created_at: field(v, "created_at"),
+        }
     }
 }
 
@@ -800,12 +829,12 @@ mod tests {
     #[test]
     fn a_pr_reads_in_ghs_shape() {
         let api = json!({"number": 12, "merged": true, "state": "closed", "head": {"sha": "abc", "ref": "refs/pull/12/head"},
-            "body": "b", "created_at": "c", "merged_at": "m", "additions": 3, "deletions": 4, "changed_files": 2, "merge_commit_sha": "def"});
+            "body": "b", "created_at": "c", "merged_at": "m", "closed_at": "z", "additions": 3, "deletions": 4, "changed_files": 2, "merge_commit_sha": "def"});
         let mut c = client(vec![reply(0, &api.to_string(), "")]);
         let (pr, _) = c.pr(REPO, "12").unwrap();
         assert_eq!(
             serde_json::to_string(&pr).unwrap(),
-            r##"{"state":"MERGED","headRefName":"#12","headRefOid":"abc","body":"b","createdAt":"c","mergedAt":"m","additions":3,"deletions":4,"changedFiles":2,"mergeCommit":{"oid":"def"},"baseRefName":null,"url":null,"isCrossRepository":false,"mergeable":"UNKNOWN","labels":[]}"##
+            r##"{"state":"MERGED","headRefName":"#12","headRefOid":"abc","body":"b","createdAt":"c","mergedAt":"m","closedAt":"z","additions":3,"deletions":4,"changedFiles":2,"mergeCommit":{"oid":"def"},"baseRefName":null,"url":null,"isCrossRepository":false,"mergeable":"UNKNOWN","labels":[]}"##
         );
         let open = Pr::from_api(
             &json!({"number": 1, "merged": false, "state": "open", "merge_commit_sha": null}),
@@ -827,7 +856,7 @@ mod tests {
         assert_eq!(pr.head_ref_name, "#7", "fleet-forge keeps the ledger's #N");
         assert_eq!(
             serde_json::to_string(&pr.with_branch()).unwrap(),
-            r#"{"state":"OPEN","headRefName":"fix-x","headRefOid":"abc","body":"","createdAt":"t","mergedAt":null,"additions":null,"deletions":null,"changedFiles":null,"mergeCommit":null,"baseRefName":"main","url":"u","isCrossRepository":true,"mergeable":"UNKNOWN","labels":[{"name":"x"}]}"#
+            r#"{"state":"OPEN","headRefName":"fix-x","headRefOid":"abc","body":"","createdAt":"t","mergedAt":null,"closedAt":null,"additions":null,"deletions":null,"changedFiles":null,"mergeCommit":null,"baseRefName":"main","url":"u","isCrossRepository":true,"mergeable":"UNKNOWN","labels":[{"name":"x"}]}"#
         );
         let same = Pr::from_api(
             &json!({"merged": true, "mergeable": true, "merge_commit_sha": "m",
@@ -843,6 +872,43 @@ mod tests {
             (bare.head_ref_name.as_str(), bare.is_cross_repository),
             ("", false)
         );
+    }
+
+    #[test]
+    fn comments_read_every_page_of_the_issue_in_ghs_shape() {
+        // ar-10706: adopt_close_decision finds the close comment by body and createdAt.
+        let full: Vec<Value> = (0..PAGE)
+            .map(|i| json!({"id": i, "body": "x", "created_at": "t", "user": {"login": "u"}}))
+            .collect();
+        let last = json!([{"id": 99, "body": "Superseded by #3608.", "created_at": "2026-11-28T14:25:04Z"},
+            {"id": 100, "body": null, "created_at": "2026-11-28T14:25:09Z"}]);
+        let mut c = client(vec![
+            reply(0, &Value::Array(full).to_string(), ""),
+            reply(0, &last.to_string(), ""),
+        ]);
+        let got = c.comments(REPO, "12").unwrap();
+        assert_eq!(got.len(), PAGE + 2);
+        assert_eq!(
+            serde_json::to_string(&got[PAGE..]).unwrap(),
+            r#"[{"body":"Superseded by #3608.","createdAt":"2026-11-28T14:25:04Z"},{"body":"","createdAt":"2026-11-28T14:25:09Z"}]"#
+        );
+        let urls: Vec<String> = c
+            .net
+            .calls
+            .iter()
+            .map(|(a, _)| a.last().unwrap().clone())
+            .collect();
+        assert!(
+            urls[0].ends_with("/issues/12/comments?limit=50&page=1"),
+            "{urls:?}"
+        );
+        assert!(
+            urls[1].ends_with("/issues/12/comments?limit=50&page=2"),
+            "{urls:?}"
+        );
+        // NEGATIVE CONTROL: a failed page fails the read, never a short list
+        let mut bad = client(vec![reply(22, "", "curl: (22) 500\n")]);
+        assert_eq!(bad.comments(REPO, "12").unwrap_err().rc, 1);
     }
 
     #[test]
