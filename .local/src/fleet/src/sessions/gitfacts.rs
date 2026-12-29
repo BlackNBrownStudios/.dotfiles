@@ -156,7 +156,7 @@ fn store_rows(p: &Pass, dir: &str) -> Option<Vec<String>> {
 
 /// The PR-store row of the PR that holds this clone's HEAD, or None; never one headed by the
 /// default branch (`store_rows`). A PR the session owns (`own`: its
-/// items record it or its transcript opened it, `own-prs`) whose head holds HEAD wins first:
+/// items record it or its transcript opened it, `proof::own_prs`) whose head holds HEAD wins first:
 /// stacked PRs of two sessions share commits, and only ownership says whose a shared HEAD is
 /// (ar-10315, `prs::head_row`). Else a PR whose head commit is
 /// HEAD wins whatever its head branch is: a slot branch is reused and its work can go out on
@@ -501,7 +501,7 @@ pub struct Checkout<'a> {
     pub chain: &'a str,
     /// 1 for a repo the session edited that is not its cwd (dirty_paths).
     pub foreign: &'a str,
-    /// The session's own PR numbers, space-separated (`own-prs`): pr_of_head reads them first.
+    /// The session's own PR numbers, space-separated (`proof::own_prs`): pr_of_head reads them first.
     pub own: &'a str,
     /// The stores' roots, ":<root>:<root>:" (store_tops): work in one lands on its own.
     pub tops: &'a str,
@@ -767,10 +767,12 @@ mod tests {
         assert!(!merged_inpr("OPEN", "0", "1"));
         assert!(!merged_inpr("MERGED", "2", "1"));
         assert!(!merged_inpr("MERGED", "0", ""));
+        assert!(!merged_inpr("MERGED", "0", "0"));
         assert!(!merged_inpr("", "0", "1"));
+        assert!(!merged_inpr("-", "0", "1"));
     }
 
-    fn git(dir: &str, args: &[&str]) {
+    pub(super) fn git(dir: &str, args: &[&str]) {
         let ok = crate::status(
             Command::new("git")
                 .arg("-C")
@@ -785,13 +787,13 @@ mod tests {
         assert!(ok, "git {args:?}");
     }
 
-    fn commit(dir: &str, file: &str) {
+    pub(super) fn commit(dir: &str, file: &str) {
         std::fs::write(Path::new(dir).join(file), file).unwrap();
         git(dir, &["add", file]);
         git(dir, &["commit", "-qm", file]);
     }
 
-    fn repo(name: &str) -> (Scratch, String) {
+    pub(super) fn repo(name: &str) -> (Scratch, String) {
         let s = Scratch::new(name);
         let dir = s.0.to_string_lossy().into_owned();
         git(&dir, &["init", "-q", "-b", "main"]);
@@ -883,16 +885,16 @@ mod tests {
 
     /// A repo on `topic` with three commits (b, c, d over main's a), HEAD detached at b; the
     /// shas of b, c, d, and a commit on its own branch `other`.
-    struct Stack {
+    pub(super) struct Stack {
         _repo: Scratch,
         _cache: Scratch,
-        dir: String,
-        cache: String,
-        shas: [String; 3],
-        other: String,
+        pub(super) dir: String,
+        pub(super) cache: String,
+        pub(super) shas: [String; 3],
+        pub(super) other: String,
     }
 
-    fn stack(name: &str, rows: impl Fn(&[String; 3], &str) -> String) -> Stack {
+    pub(super) fn stack(name: &str, rows: impl Fn(&[String; 3], &str) -> String) -> Stack {
         let (repo, dir) = repo(&format!("{name}-r"));
         git(
             &dir,
@@ -924,14 +926,14 @@ mod tests {
         }
     }
 
-    fn rows(shas: &[String; 3], other: &str) -> String {
+    pub(super) fn rows(shas: &[String; 3], other: &str) -> String {
         format!(
             "feat-top\t3\tOPEN\t-\t{}\t-\nfeat-mid\t2\tOPEN\t-\t{}\t-\nold\t1\tCLOSED\t-\t{other}\t-\n",
             shas[2], shas[1]
         )
     }
 
-    fn pass(s: &Stack) -> Pass<'_> {
+    pub(super) fn pass(s: &Stack) -> Pass<'_> {
         super::super::fills::tests::pass(&s.cache, "")
     }
 
@@ -1470,3 +1472,6 @@ mod tests {
         assert_eq!(after_slash("main"), "main");
     }
 }
+
+#[cfg(test)]
+mod head_tests;

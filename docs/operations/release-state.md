@@ -83,7 +83,7 @@ Every tag, Deployment, pin, live value and row carries one `provenance`, so a re
 
 | Value | When |
 |---|---|
-| `flow` | At or after the project's `releaseFrom`, and either tagged by its cut workflow (the tagger is the `cut_workflow` on the project's own key in the release-cut registry, `~/.config/release-cut/projects.json`, else on its repo's key, as a playground game takes `cut.yml`) or of the `releaseFrom` version's own x.y.z, which keeps the line's first release and its builds (`v0.5.3`, `v0.5.3-dodginballs5`) |
+| `flow` | At or after the project's `releaseFrom`, and either tagged by its cut workflow (the tagger is the `cut_workflow` on the project's own key in the release-cut registry, `~/.config/release-cut/projects.json`, else on its repo's key, as a playground game takes `cut.yml`) or of the `releaseFrom` version's own x.y.z, which keeps the line's first release and its builds (`v0.5.3`, `v0.5.3-dodginballs5`), or, on an owner-tagged line (its cut row says `tags_by: "owner"`: a dry-run cut, and the owner's lightweight tag names no tagger), of an x.y.z whose cut the lane recorded as passed: its cuts mark `cuts/<key>@<version>` under `$RELEASE_CUT_STATE`, else `~/.local/state/agentctl/release-window`, reads `passed` (ship row filed) or `tagged` in its fifth field (`agentctl-release-cut`, cut_state). A version the lane never passed stays `outside` |
 | `legacy` | Before `releaseFrom`, or on a project with none. Grey (`Level::Neutral`): never red, never trips a check |
 | `outside` | After the line starts and not made by the flow: a hand tag, or a value with no x.y.z (a sha, `latest`), unless it is a Deployment recorded before the line starts (below). At least amber |
 

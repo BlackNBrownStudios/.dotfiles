@@ -1,12 +1,12 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
-//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op) and agent-land's git reads of
-//! the checkout (`git ls-tree`, `git rev-parse --show-toplevel`; `land::run::git_read`) made on its thread answers from
-//! the script in place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call and each
-//! wait is logged in order, as `<program> <args>` and `sleep <secs>`. A variable the script sets ([`Script::env`]) is
-//! what `crate::var` reads on that thread, as a bats `VAR=x run` set it for one run; agent-land's handoffs store sits
-//! under the script's `AGENT_STORE_DIR`. A reply may also run a side effect, as a stub that writes a file does
-//! (`gh run download`). A thread with no script runs everything for real, so tests on other threads
-//! are untouched.
+//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op), agent-land's git reads of
+//! the checkout (`git ls-tree`, `git rev-parse --show-toplevel`; `land::run::git_read`) and its board reads and closes
+//! (`notes`, `land::run::record`) made on its thread answers from the script in place of running, and agent-land's
+//! waits (`land::pr::pause`) return at once. Each call and each wait is logged in order, as `<program> <args>` and
+//! `sleep <secs>`. A variable the script sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats
+//! `VAR=x run` set it for one run; agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A reply may
+//! also run a side effect, as a stub that writes a file does (`gh run download`). A thread with no script runs
+//! everything for real, so tests on other threads are untouched.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
