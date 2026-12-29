@@ -304,7 +304,7 @@ impl Gate {
             harnesses_file,
             kinds: Kinds::load(std::path::Path::new(&kinds_file))?,
             kinds_text: read_kinds(&kinds_file),
-            repos: crate::env_set("DISPATCH_TRAINEE_REPOS").unwrap_or_default(),
+            repos: sys::trainee_repos(),
             cleanup_projects: crate::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default(),
             cleanup_not: crate::env_set("DISPATCH_CLEANUP_NOT").unwrap_or_default(),
             projects,
