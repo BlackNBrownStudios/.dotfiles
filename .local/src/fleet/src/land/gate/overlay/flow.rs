@@ -722,7 +722,7 @@ fn an_agent_core_build_that_fails_fails_the_gate_naming_the_rev_and_cargos_last_
 
 #[test]
 fn an_agent_core_build_with_no_room_in_time_is_refused_not_failed() {
-    // ar-11029: the wait for room is build-scope's, given here as AGENT_LAND_OVERLAY_ROOM_SECS.
+    // ar-11029: the wait for room is build-scope's, given here as conf.room.
     let mut f = Fx::new("ov-no-room");
     core_head(&f);
     let s = Script::new();
