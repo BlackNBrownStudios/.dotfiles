@@ -9,7 +9,7 @@
 //! T is item_ask's `<id>[=<option>[+<option>]]`.
 
 use super::closers::{tell, Did};
-use super::heldrows::{active, row_home, Queue, PENDING_ASK};
+use super::heldrows::{active, boards, row_home, Queue, PENDING_ASK};
 use super::key_text;
 use super::op::{int, item, text_out, verdict, Ops};
 use super::sys::{self, TOOL};
@@ -62,7 +62,8 @@ impl Wait<'_> {
     }
 }
 
-/// ask_home: with a board row that can carry the wait (row_carries) the item goes back to it gated
+/// ask_home: with a board row that can carry the wait (row_carries; one the return files for an item
+/// with none counts) the item goes back to it gated
 /// `#ask/<id>[/<option>...]`, its PR, pushed branch or salvage kept on the returned item, which the
 /// row's promote reopens (ar-11992); else it is queued on the ask. None when neither took it, or when
 /// the ask's gate read clear or dead (answered or closed meanwhile: the next pass settles it).
@@ -102,7 +103,7 @@ fn ask_home(slug: &str, it: &Value, wait: &Wait, why: &str) -> Option<String> {
 /// Whether the item's board row can carry its wait on the human: it has one (row_home), and each queued
 /// item after it, which the return takes along, may go back to its own (Queue::followers_carried).
 fn row_carries(it: &Value) -> bool {
-    if !row_home(it) {
+    if !row_home(it, &boards()) {
         return false;
     }
     // Fail closed: no slug or an unread queue counts as followers, so the item is never returned blind.
@@ -192,9 +193,17 @@ mod tests {
 
     #[test]
     fn a_row_carries_an_item_with_a_row_and_its_work() {
+        let row_home = |it: &Value| row_home(it, &|p| p != "nosheet");
         assert!(row_home(&v(r#"{"slug":"s","row":"p:1"}"#)));
         assert!(row_home(&v(r#"{"slug":"s","from":"board:p:1"}"#)));
         assert!(!row_home(&v(r#"{"slug":"s","from":"auto:red"}"#)));
+        // no row yet, but the return behind the ask files one (ar-12008)
+        assert!(row_home(&v(r#"{"slug":"s","from":"session"}"#)));
+        assert!(row_home(&v(r#"{"slug":"s","from":"auto:validate"}"#)));
+        assert!(row_home(&v(r#"{"slug":"s","from":"auto:adopt"}"#)));
+        // unless its project has no lab sheet
+        let nosheet = r#"{"slug":"s","from":"session","project":"nosheet"}"#;
+        assert!(!row_home(&v(nosheet)));
         // its PR, branch or salvage stays on the returned item (ar-11992)
         for kept in ["pr", "branch", "salvage"] {
             assert!(row_home(&v(&format!(r#"{{"row":"p:1","{kept}":"x"}}"#))));

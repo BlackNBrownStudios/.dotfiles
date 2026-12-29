@@ -923,7 +923,7 @@ pub(crate) fn calls_of(
             c.recent.reverse();
             durs.sort_unstable();
             // As judge-eval's p95.
-            c.p95_ms = nearest_rank(&durs, 95);
+            c.p95_ms = agent_core::percentile(&durs, 95).copied();
             (k, c)
         })
         .collect()
@@ -1087,13 +1087,7 @@ fn usual(mut lengths: Vec<i64>) -> Option<i64> {
         return None;
     }
     lengths.sort_unstable();
-    nearest_rank(&lengths, 90)
-}
-
-/// The nearest-rank `pct`th percentile of `sorted`, None when it is empty.
-fn nearest_rank<T: Copy>(sorted: &[T], pct: usize) -> Option<T> {
-    let rank = (sorted.len() * pct).div_ceil(100);
-    sorted.get(rank.saturating_sub(1)).copied()
+    agent_core::percentile(&lengths, 90).copied()
 }
 
 /// The verdicts tail: the newest first, and counts by verdict for the day and the week before

@@ -52,9 +52,9 @@ The rules:
    still has bash (rule 2's lines) is held to rule 2's terms: a `fix` title may add a case for its live bash, and with no
    title it is skipped. A case that proves the command line itself takes the place of one a Rust test covers. Why: 4,174
    cases drove eight Rust tools through a shell and took 112 of the full run's 192 test-minutes (2026-12-28).
-5. size: a change that deletes bash code lines (net, under .local, the tools of rule 3's `port` lines left out) and adds
+5. size: a change that deletes script code lines (bash or Python, net, under .local, the tools of rule 3's `port` lines left out) and adds
    `floor` Rust code lines or more (under .local/src, tests left out) fails when it adds more than `size` (RATIO_CONF)
-   Rust lines per bash line deleted. Covers every port PR, since rule 3 sees only the tool dirs of its `port` lines. A
+   Rust lines per script line deleted. Covers every port PR, since rule 3 sees only the tool dirs of its `port` lines. A
    change that deletes no bash is no port and is not measured. Why: the parked ports repeated helpers and kept bash, and
    rule 3 did not see them (plan how-is-our-bash-misty-quasar, 2026-12-29).
 6. oversize: OVERSIZE, the bash files over 40 code lines that are not bootstrap with each one's code lines, may not
@@ -119,6 +119,13 @@ def is_shell(path, text):
         return True
     first = text.split("\n", 1)[0]
     return first.startswith("#!") and re.search(r"\b(?:ba)?sh\b", first) is not None
+
+
+def is_python(path, text):
+    if path.endswith(".py"):
+        return True
+    first = text.split("\n", 1)[0]
+    return first.startswith("#!") and "python" in first
 
 
 def code_line(line):
@@ -250,8 +257,9 @@ def port_counts(root, files, rev, ports):
 
 
 def pr_size(root, files, rev, ports):
-    """(Rust code lines under .local/src, shell code lines under .local) of <files> at <rev>, leaving out
-    the tools a `port` line names (rule 3 holds those) and test code."""
+    """(Rust code lines under .local/src, shell and Python code lines under .local) of <files> at <rev>,
+    leaving out the tools a `port` line names (rule 3 holds those) and test code. A Python helper a port
+    deletes is the script it replaces as much as a bash one is (agent-usage-budget.py, ar-11026)."""
     crates = [d for _, _, d in ports.values()]
     rust = sum(1 for p, _ in crate_code_lines(root, files, rev, ".local/src/") if not any(p.startswith(d) for d in crates))
     bash = 0
@@ -262,7 +270,7 @@ def pr_size(root, files, rev, ports):
         if len(parts) > 2 and parts[1] in ("src", "bin") and parts[2] in ports:
             continue
         text = read_at(root, path, rev)
-        if text is not None and is_shell(path, text):
+        if text is not None and (is_shell(path, text) or is_python(path, text)):
             bash += sum(1 for ln in text.splitlines() if code_line(ln))
     return rust, bash
 
@@ -290,8 +298,8 @@ def ratio_findings(root, base, files, now_c, then_c):
         (rust_now, bash_now), (rust_then, bash_then) = pr_size(root, now_c, None, ports), pr_size(root, then_c, base, ports)
         added, gone = rust_now - rust_then, bash_then - bash_now
         if gone > 0 and added >= floor and added > size * gone:
-            out.append(f"size: Rust +{added} code lines against bash -{gone}, {added / gone:.1f}x here, over {size:g}x. A port deletes "
-                       f"the bash it replaces and writes at most {size:g} Rust lines per bash line; cut the Rust (use the agent-core and fleet helpers) or delete more bash")
+            out.append(f"size: Rust +{added} code lines against script -{gone}, {added / gone:.1f}x here, over {size:g}x. A port deletes "
+                       f"the script it replaces and writes at most {size:g} Rust lines per script line; cut the Rust (use the agent-core and fleet helpers) or delete more bash")
     ports = {t: v for t, v in ports.items() if any(p.startswith(v[2]) for p in now_c + then_c)}
     head, cut_now, cut_then = (port_counts(root, files, None, ports), port_counts(root, now_c, None, ports),
                                port_counts(root, then_c, base, ports))
@@ -380,9 +388,18 @@ def size_controls(put, commit, against, run, code):
     put(ors, code(60) + code(50, "h"))
     rc, out = run("--base", "HEAD")
     checks.append(("size: a change porting over the bar fails, naming both counts",
-                   rc == 1 and "size: Rust +50 code lines against bash -10, 5.0x here" in out))
+                   rc == 1 and "size: Rust +50 code lines against script -10, 5.0x here" in out))
     put(ors, code(60) + code(40, "h"))
     checks.append(("size: a change porting at the bar passes", against() == 0))
+    opy = ".local/lib/o.py"
+    put(opy, "".join(f"x{i} = {i}\n" for i in range(10)))
+    commit("python helper")
+    put(opy, "# a comment is no code line\n")
+    put(osh, sh(9))
+    put(ors, code(60) + code(40, "h") + code(40, "p"))
+    checks.append(("size: a deleted Python helper counts as script ported (40 against 1 shell + 10 Python)", against() == 0))
+    put(opy, "".join(f"x{i} = {i}\n" for i in range(10)))
+    put(osh, sh(10))
     put(ors, code(60) + code(9, "h"))
     put(osh, sh(1))
     checks.append(("size: Rust under the floor passes", against() == 0))
