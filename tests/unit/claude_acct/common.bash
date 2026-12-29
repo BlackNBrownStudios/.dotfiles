@@ -13,10 +13,8 @@ setup() {
   # The host's own claude processes count as live sessions, which now move the rank.
   export CLAUDE_ACCT_PROC="$SANDBOX/proc"
   export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
-  # every test source alerts over pace (settings.bats pins the row format)
-  # (source.ALERT all: the registry default names the shipped sources, not these)
+  # no live override: a test that needs one writes its own row (settings.bats pins the row format)
   export SETTINGS_OVERRIDES="$SANDBOX/overrides" SETTINGS_BIN="$REPO_ROOT/.local/bin/settings"
-  printf 'source.ALERT|all|0||test\n' > "$SETTINGS_OVERRIDES"
   # the verdicts below are at 5 points of slack and 10 kept back, held in a copy of pace.conf so a
   # verdict's arithmetic does not move when the shipped numbers do (10 and 7 since 2026-12-08)
   sed -e 's/^PACE_SLACK_PCT=.*/PACE_SLACK_PCT=5/' -e 's/^RESERVE_PCT=.*/RESERVE_PCT=10/' \

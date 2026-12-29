@@ -8,7 +8,7 @@ use super::fetch::Reader;
 use super::launch;
 use super::report::{self, Refused};
 use super::route::Probe;
-use super::sources::{self, Source};
+use super::sources::Source;
 use super::textfile;
 use super::usage;
 use crate::call::emit;
@@ -42,8 +42,8 @@ const VERBS: [&str; 9] = [
     "cost",
 ];
 
-/// The pace settings, in the order Env reads them; the first two must be set.
-const PACE: [&str; 3] = ["pace.PACE_SLACK_PCT", "pace.RESERVE_PCT", "source.ALERT"];
+/// The pace settings, in the order Env reads them; each must be set.
+const PACE: [&str; 2] = ["pace.PACE_SLACK_PCT", "pace.RESERVE_PCT"];
 
 /// The settings layer of the checkout whose `.local` is `local`, read in process; None having
 /// said why.
@@ -96,22 +96,15 @@ fn xdg(kind: &str, dot: &str, home: &Path) -> PathBuf {
     env_set(&format!("XDG_{kind}_HOME")).map_or_else(|| home.join(dot), PathBuf::from)
 }
 
-/// The pace settings in PACE's order (each but the last readable, else exit 1), where
-/// the slack comes from, and the live source.* overrides as key=value lines (sources.rs reads
-/// them so).
-fn pace_settings(local: &Path) -> Result<(Vec<String>, String, String), i32> {
+/// The pace settings in PACE's order (each readable, else exit 1), and where the slack comes from.
+fn pace_settings(local: &Path) -> Result<(Vec<String>, String), i32> {
     let s = settings_of(local).ok_or(1)?;
     let v = values(&s, &PACE);
-    if v[..PACE.len() - 1].iter().any(String::is_empty) {
+    if v.iter().any(String::is_empty) {
         return Err(1);
     }
-    let overrides = s.overrides("source").map_err(|e| {
-        say("claude-acct", &e);
-        1
-    })?;
-    let overrides: Vec<String> = overrides.iter().map(|(k, v)| format!("{k}={v}")).collect();
     let src = s.source("pace.PACE_SLACK_PCT").unwrap_or_default();
-    Ok((v, src, overrides.join("\n")))
+    Ok((v, src))
 }
 
 /// Where the report verbs read and write and the settings they judge by, read once: the
@@ -128,9 +121,8 @@ pub struct Env {
     pub local: PathBuf,
     /// The pace settings in PACE's order.
     pace: Vec<String>,
-    /// Where the slack comes from ([`Env::limits`]), and the live source.* overrides.
+    /// Where the slack comes from ([`Env::limits`]).
     limit_src: String,
-    overrides: String,
     rate_ttl: i64,
 }
 
@@ -172,7 +164,7 @@ impl Env {
             now,
         };
         let rate_ttl = seconds("CLAUDE_ACCT_RATE_TTL", RATE_TTL).map_err(fail)?;
-        let (v, limit_src, overrides) = pace_settings(local)?;
+        let (v, limit_src) = pace_settings(local)?;
         Ok(Env {
             probe,
             sources,
@@ -183,7 +175,6 @@ impl Env {
             local: local.to_path_buf(),
             pace: v,
             limit_src,
-            overrides,
             rate_ttl,
         })
     }
@@ -204,8 +195,6 @@ impl Env {
             home: self.home.clone(),
             slack: self.pace("pace.PACE_SLACK_PCT").into(),
             reserve: self.pace("pace.RESERVE_PCT").into(),
-            overrides: self.overrides.clone(),
-            alert: self.pace("source.ALERT").into(),
             rate_ttl: self.rate_ttl,
         }
     }
@@ -659,14 +648,6 @@ fn check(env: &mut Env, what: &str, names: &[String]) -> i32 {
         "pace" => {
             // A source past its line is the room verdict's own words, never a second formula; the
             // Claude accounts are one pool (usage::fleet). report.rs says the rest.
-            let rows = env.reader().source_rows().0;
-            match sources::alert_ready(env.pace("source.ALERT"), &env.sources, &rows) {
-                Ok(warn) => warn.iter().for_each(|w| eprintln!("{w}")),
-                Err(why) => {
-                    eprintln!("{why}");
-                    return 2;
-                }
-            }
             let Ok(rows) = env.rows(true, true, "") else {
                 return 2;
             };

@@ -28,7 +28,7 @@ const MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
 
 /// What the readers work from: the probe (cache, TTL, harnesses.json, fleet-host-run, the Prometheus reader, the clock),
 /// the sources file and this host's name, the process table and home, and the settings cli.rs's
-/// `Env` read from pace.conf and the live overrides.
+/// `Env` read from pace.conf.
 pub struct Reader<'a> {
     pub probe: &'a Probe,
     pub sources: String,
@@ -38,8 +38,6 @@ pub struct Reader<'a> {
     /// PACE_SLACK_PCT and RESERVE_PCT as written, scaled by the machine-mode level per pass.
     pub slack: String,
     pub reserve: String,
-    pub overrides: String,
-    pub alert: String,
     /// How long a measured session rate is kept, seconds.
     pub rate_ttl: i64,
 }
@@ -464,8 +462,6 @@ impl Reader<'_> {
             path: &self.sources,
             accounts: &names,
             home: &home,
-            overrides: &self.overrides,
-            alert: &self.alert,
         };
         sources::parse(&text, &conf)
     }
@@ -813,8 +809,6 @@ mod tests {
             home: "/no/home".into(),
             slack: "5".into(),
             reserve: "10".into(),
-            overrides: String::new(),
-            alert: "all".into(),
             rate_ttl: 3600,
         }
     }

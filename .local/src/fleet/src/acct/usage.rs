@@ -761,6 +761,34 @@ mod tests {
     }
 
     #[test]
+    fn a_week_with_no_five_hour_window_is_still_paced() {
+        // the shape read.rs gives a Pro rollout: the week alone, no 5h window
+        let pro = |used: f64| {
+            usage(&format!(
+                r#"{{"plan":"prolite","five_hour":null,"seven_day":{{"utilization":{},"resets_at":"{}"}},"reached":false}}"#,
+                json::num(used),
+                clock::utc_z(NOW + 84 * 3600)
+            ))
+        };
+        let r = row(&inputs(pro(30.0)));
+        assert_eq!(text(&r, "five_hour"), "null");
+        assert_eq!(text(&r, "week_used"), "30");
+        assert_eq!(text(r.at("room"), "ok"), "true");
+        // past its pace line (90 used, half the week gone) it is refused for pace, not let through
+        let r = row(&inputs(pro(90.0)));
+        assert_eq!(text(r.at("room"), "ok"), "false");
+        assert!(text(r.at("room"), "reasons").contains("\"pace\""));
+        // a 5h window with no week has no week reading
+        let five = usage(&format!(
+            r#"{{"five_hour":{{"utilization":20,"resets_at":"{}"}},"seven_day":null,"reached":false}}"#,
+            clock::utc_z(NOW + 3600)
+        ));
+        let r = row(&inputs(five));
+        assert_eq!(text(&r, "five_hour"), "20");
+        assert_eq!(text(&r, "week_used"), "null");
+    }
+
+    #[test]
     fn a_heavy_burn_alone_refuses_no_start() {
         // twenty working sessions on an account 20% used: what they may use later is no refusal
         let mut i = inputs(week(20.0, 100));

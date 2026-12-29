@@ -6,24 +6,8 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
-  REPO="$BATS_TEST_DIRNAME/../.."
-  GUARD="$REPO/.claude/hooks/hand_methods.py"
-  export CLAUDE_SKILLS="$BATS_TEST_TMPDIR/skills" XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
-  mkdir -p "$CLAUDE_SKILLS"
-  ln -s "$REPO/.claude/skills/monitoring/fleet-pace" "$CLAUDE_SKILLS/fleet-pace"
-}
-
-# decision <command>: deny, or allow when the guard prints nothing.
-decision() {
-  local out
-  out=$(jq -nc --arg c "$1" '{tool_name:"Bash", cwd:"/home/u/wt", tool_input:{command:$c}}' | python3 "$GUARD")
-  if [ -z "$out" ]; then echo allow; else jq -r .hookSpecificOutput.permissionDecision <<<"$out"; fi
-}
-
-# reason <command>: the deny reason the guard prints.
-reason() {
-  jq -nc --arg c "$1" '{tool_name:"Bash", cwd:"/home/u/wt", tool_input:{command:$c}}' | python3 "$GUARD" \
-    | jq -r .hookSpecificOutput.permissionDecisionReason
+  load '../helpers/hand_methods'
+  replaces_fixture monitoring/fleet-pace
 }
 
 @test "the rows parse with no lint problem" {
