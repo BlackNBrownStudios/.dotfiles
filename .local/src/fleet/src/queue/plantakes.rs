@@ -12,11 +12,13 @@ use std::collections::{HashMap, HashSet};
 
 /// One phase item that takes board rows or is marked `(urgent)`: the ids, the priority it carries, the
 /// tags it inherits, and the gates that hold any of those rows in Waiting (`held`), which hold the phase
-/// too (ar-11151).
+/// too (ar-11151). `rows` is each taken row still open or started, as `<board>:<id>`: the key a live
+/// item that works it is found by (ar-11954).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Rank {
     pub slug: String,
     pub ids: String,
+    pub rows: Vec<String>,
     pub prio: String,
     pub needs: String,
     pub held: String,
@@ -57,6 +59,7 @@ pub(super) fn rank(
 fn inherit(rows: &[Value], slug: &str, ids: Vec<String>, plan_prio: &str) -> Rank {
     let (mut p0, mut needs) = (plan_prio.to_string(), String::new());
     let mut held: Vec<&str> = Vec::new();
+    let mut found = Vec::new();
     // A row someone already works is not the phase's to land, so a gate on it still holds.
     let open = |id: &str| {
         rows.iter()
@@ -71,6 +74,7 @@ fn inherit(rows: &[Value], slug: &str, ids: Vec<String>, plan_prio: &str) -> Ran
             eprintln!("agent-queue: {slug} takes {rid}, which is not an open row on any board: no priority or tag to inherit from it");
             continue;
         };
+        found.push(format!("{}:{rid}", row.at("project").text()));
         let tags = match row.at("tags_cased") {
             Value::Null => row.at("tags"),
             t => t,
@@ -91,6 +95,7 @@ fn inherit(rows: &[Value], slug: &str, ids: Vec<String>, plan_prio: &str) -> Ran
     Rank {
         slug: slug.to_string(),
         ids: ids.join(" "),
+        rows: found,
         prio: p0,
         needs: needs.trim_start().to_string(),
         held: held.join(" "),
@@ -115,6 +120,11 @@ pub(super) fn ids<'a>(ranked: &'a [Rank], slug: &str) -> &'a str {
     of(ranked, slug).map_or("", |r| r.ids.as_str())
 }
 
+/// The open or started rows the phase takes, as `<board>:<id>`.
+pub(super) fn rows<'a>(ranked: &'a [Rank], slug: &str) -> &'a [String] {
+    of(ranked, slug).map_or(&[], |r| r.rows.as_slice())
+}
+
 /// The gates that hold a row the phase takes in Waiting, space-separated, empty with none.
 pub(super) fn held<'a>(ranked: &'a [Rank], slug: &str) -> &'a str {
     of(ranked, slug).map_or("", |r| r.held.as_str())
@@ -136,6 +146,7 @@ pub(super) fn mark(ranked: &mut Vec<Rank>, slug: &str, to: &str, plan_prio: &str
             ranked.push(Rank {
                 slug: slug.to_string(),
                 ids: String::new(),
+                rows: Vec::new(),
                 prio: plan_prio.to_string(),
                 needs: String::new(),
                 held: String::new(),
@@ -254,7 +265,7 @@ mod tests {
 
     #[test]
     fn a_taken_rows_priority_and_needs_raise_the_phase() {
-        let board = r#"{"rows":[{"id":"ar-5","state":"open","priority":"urgent","tags":["needs/cluster"]}]}"#;
+        let board = r#"{"rows":[{"id":"ar-5","project":"ar","state":"open","priority":"urgent","tags":["needs/cluster"]}]}"#;
         let n = Fake::new(&[("board --json", 0, board)]);
         let r = rank(&n, &items(), "normal", "/p.md").unwrap();
         assert_eq!(
@@ -262,6 +273,7 @@ mod tests {
             vec![Rank {
                 slug: "p-p2".into(),
                 ids: "ar-5".into(),
+                rows: vec!["ar:ar-5".into()],
                 prio: "urgent".into(),
                 needs: "needs:cluster".into(),
                 held: String::new()

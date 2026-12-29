@@ -106,6 +106,26 @@ taken_board() {
   ! grep -qE 'ptask level( --owner agent)? (run|start) lv-4' "$NOTES_FIXTURE/calls.log" || fail "a queued phase started its taken row: $(cat "$NOTES_FIXTURE/calls.log")"
 }
 
+@test "add --plan files no item for a phase whose taken row a live item works, and one some of whose rows are worked waits after it (ar-11954)" {
+  story_notes; echo 7 > "$NOTES_FIXTURE/story.seq"
+  jq -n '{rows: [{project: "level", id: "lv-1", state: "open", priority: "low"},
+                 {project: "level", id: "lv-2", state: "open", priority: "low"},
+                 {project: "level", id: "lv-4", state: "open", priority: "low"}]}' > "$NOTES_FIXTURE/board.json"
+  "$AQ" add --running --project level --session hub:level-agent-1 --slug works-lv1 --takes lv-1 "Work lv-1"
+  printf '## Phases\n\n- [ ] P1 close out lv-1 (takes lv-1) (independent)\n- [ ] P2 Both (independent), takes lv-1 and takes lv-2\n- [ ] P3 Other (independent), takes lv-4\n' > "$SANDBOX/tw.md"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/tw.md" --project level --priority high
+  assert_success
+  assert_output --partial "works-lv1 (a live item) already works: no second item"
+  # The phase whose one row works-lv1 works is that item's: no second session starts for it.
+  [ -z "$(item queued tw-p1)" ] || fail "a phase was queued beside the item that works its row: $(item queued tw-p1)"
+  # A phase with a row nobody works is filed, and waits after the item that works its other row.
+  [ "$(field "$(item queued tw-p2)" after)" = works-lv1 ]
+  [ "$(field "$(item queued tw-p2)" takes)" = "level:lv-2" ]
+  # NEGATIVE CONTROL: a phase whose rows nobody works is queued as before, waiting on nothing.
+  [ "$(field "$(item queued tw-p3)" takes)" = "level:lv-4" ]
+  [ -z "$(field "$(item queued tw-p3)" after)" ]
+}
+
 @test "add --plan holds a phase on the gates of a row it takes in Waiting: filed as that row with its brief, never queued beside it (ar-11151)" {
   story_notes; echo 7 > "$NOTES_FIXTURE/story.seq"
   jq -n '{rows: [{project: "level", id: "lv-1", state: "open", owner: "agent", section: "tasks", priority: "low"},

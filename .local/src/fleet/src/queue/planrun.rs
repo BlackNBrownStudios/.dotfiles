@@ -110,6 +110,9 @@ pub(super) struct Run<'a> {
     /// What landed each phase, by its number.
     pub landed: HashMap<String, By>,
     pub holder: HashMap<String, String>,
+    /// The live items that work some, not all, of the rows a fresh phase takes, by its slug: it waits
+    /// after them, so it never runs beside one (ar-11954).
+    pub taken_by: HashMap<String, Vec<String>>,
     pub unpicked: HashMap<String, String>,
     pub narrow: Vec<(String, String)>,
     pub nbrief: HashMap<String, String>,
@@ -198,6 +201,7 @@ impl<'a> Run<'a> {
             rowfiled: HashMap::new(),
             landed: HashMap::new(),
             holder: HashMap::new(),
+            taken_by: HashMap::new(),
             unpicked: HashMap::new(),
             narrow: Vec::new(),
             nbrief: HashMap::new(),
@@ -775,6 +779,15 @@ impl<'a> Run<'a> {
             filed: &self.filed,
         }
         .of(&r.dep, &tk);
+        let wait = self.taken_by.get(s).map_or(wait.clone(), |by| {
+            let mut w: Vec<&str> = wait.split(',').filter(|w| !w.is_empty()).collect();
+            w.extend(
+                by.iter()
+                    .map(String::as_str)
+                    .filter(|b| !wait.split(',').any(|x| x == *b)),
+            );
+            w.join(",")
+        });
         self.pend = pend;
         if let Some(by) = self.holder.get(s).cloned().filter(|b| !b.is_empty()) {
             self.kept_holder(s, &by, ph);

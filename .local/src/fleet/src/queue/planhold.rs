@@ -7,10 +7,12 @@ use super::addops;
 use super::cli;
 use super::gate;
 use super::hold;
+use super::owners;
 use super::plan;
 use super::planfile;
 use super::planrun::{By, Run, R};
 use super::planscan;
+use super::plantakes;
 use super::store;
 use super::story;
 use super::writers;
@@ -195,6 +197,54 @@ impl Run<'_> {
             )));
         }
         self.promoted_holder(r, phases)
+    }
+
+    /// The live item that works every row a phase takes holds the phase: filed beside it, the phase
+    /// started a second session on the same work while it ran (ar-11954). Some rows worked, not all: the
+    /// phase stays fresh and waits after their items (`taken_by`). Empty when no taken row is worked.
+    fn taken_holder(&mut self, slug: &str, phases: &str) -> R<String> {
+        let rows = plantakes::rows(&self.ranked, slug).to_vec();
+        let me = add::env("AGENT_QUEUE_ITEM").unwrap_or_default();
+        let mut by: Vec<String> = Vec::new();
+        let mut all = !rows.is_empty();
+        let items = if rows.is_empty() {
+            Vec::new()
+        } else {
+            owners::active_items(&self.s.dir)
+        };
+        for row in &rows {
+            match story::row_owner(&items, row, "").map_err(addops::die)? {
+                Some(o) if o != slug => {
+                    if !by.contains(&o) {
+                        by.push(o);
+                    }
+                }
+                _ => all = false,
+            }
+        }
+        if all && by.len() == 1 {
+            let o = by.remove(0);
+            let who = if o == me {
+                "this session's own item"
+            } else {
+                "a live item"
+            };
+            eprintln!(
+                "agent-queue: phase {phases} of {} takes {}, which {o} ({who}) already works: no second item",
+                self.planf,
+                rows.join(" ")
+            );
+            return Ok(o);
+        }
+        if !by.is_empty() {
+            eprintln!(
+                "agent-queue: phase {phases} of {} takes rows that {} already work: it waits after them",
+                self.planf,
+                by.join(" ")
+            );
+            self.taken_by.insert(slug.to_string(), by);
+        }
+        Ok(String::new())
     }
 
     /// plan_claimless_holder: the live item `slug` holds the one phase its slug stands for, though it claims
@@ -409,6 +459,9 @@ impl Run<'_> {
         let mut by = self.phases_holder(ph)?;
         if by.is_empty() {
             by = self.phase_row_holder(s, ph)?;
+        }
+        if by.is_empty() {
+            by = self.taken_holder(s, ph)?;
         }
         if !by.is_empty() {
             self.holder.insert(s.clone(), by);
