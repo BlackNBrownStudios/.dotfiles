@@ -93,23 +93,7 @@ fn run(log: &str, cmd: &[String]) -> std::io::Result<i32> {
         .stdout(Stdio::piped())
         .stderr(std::fs::File::create(&err)?);
     let mut out = OpenOptions::new().append(true).open(log)?;
-    let rc = match crate::spawn(&mut c) {
-        Ok(mut child) => {
-            // A log write error still waits for CMD and writes what it can: the exit line is the record.
-            if let Err(e) = pump(
-                child.stdout.take().expect("piped"),
-                &mut out,
-                &mut std::io::stdout(),
-            ) {
-                eprintln!("agent-agy: {log}: {e}");
-            }
-            child.wait().map_or(1, rc_of)
-        }
-        Err(e) => {
-            eprintln!("agent-agy: {}: {e}", cmd[0]);
-            crate::exec_rc(&e)
-        }
-    };
+    let rc = wait_logged(&mut c, log, &mut out);
     let text = std::fs::read_to_string(&err).unwrap_or_default();
     for l in text
         .strip_suffix('\n')
@@ -130,6 +114,27 @@ fn run(log: &str, cmd: &[String]) -> std::io::Result<i32> {
         event("exit", &format!(",\"rc\":{rc},\"at\":{}", now()))
     )?;
     Ok(rc)
+}
+
+/// Run `c`, its stdout pumped into `out` and the pane, and give its exit. A log write error still
+/// waits for CMD, so the caller writes what it can: the exit line is the record.
+fn wait_logged(c: &mut Command, log: &str, out: &mut std::fs::File) -> i32 {
+    match crate::spawn(c) {
+        Ok(mut child) => {
+            if let Err(e) = pump(
+                child.stdout.take().expect("piped"),
+                out,
+                &mut std::io::stdout(),
+            ) {
+                eprintln!("agent-agy: {log}: {e}");
+            }
+            child.wait().map_or(1, rc_of)
+        }
+        Err(e) => {
+            eprintln!("agent-agy: {}: {e}", c.get_program().to_string_lossy());
+            crate::exec_rc(&e)
+        }
+    }
 }
 
 /// CMD's stdout into the log as written, each line shown readable on `pane` as it comes.
