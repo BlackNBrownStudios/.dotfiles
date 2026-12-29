@@ -16,7 +16,6 @@ use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::queue::{hold, humanwork};
-use agent_core::store::dispatch_dir;
 use std::collections::{HashMap, HashSet};
 
 /// The hold of an item a pending ask holds, group 1 the ask's tag.
@@ -394,7 +393,7 @@ fn reap() -> i32 {
     }
     let items = json::values(&read.out);
     for (slug, why) in Queue::of(&items, clock::now()).roots() {
-        let stamp = dispatch_dir().join("held-rows-failed").join(&slug);
+        let stamp = sys::dir().join("held-rows-failed").join(&slug);
         let back =
             format!("held in the queue ({why}): it waits on its board row, which carries its gate");
         let ran = sys::queue(&["return", &slug, "--why", &back])

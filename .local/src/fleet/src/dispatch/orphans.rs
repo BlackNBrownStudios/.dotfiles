@@ -18,7 +18,6 @@ use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::links_rules::{gated_rows, row_key, row_owned};
-use agent_core::store::dispatch_dir;
 use agent_core::{files, paths};
 use std::collections::HashMap;
 
@@ -309,7 +308,7 @@ fn unstart_orphans(limits: &Limits, gated_re: &str) {
     owners.extend(gated_rows(&board, gated_re));
     let done = by_finished(done);
     let landed = landed(&done);
-    let file = dispatch_dir().join("orphans.tsv");
+    let file = sys::dir().join("orphans.tsv");
     let before = std::fs::read_to_string(&file).unwrap_or_default();
     let (now, mut seen) = (clock::now(), String::new());
     for row in orphans(&board, &owners) {
@@ -331,7 +330,7 @@ fn unstart_orphans(limits: &Limits, gated_re: &str) {
             time_out(&row, limits.row_hours);
         }
     }
-    let wrote = std::fs::create_dir_all(dispatch_dir()).and_then(|()| files::replace(&file, &seen));
+    let wrote = std::fs::create_dir_all(sys::dir()).and_then(|()| files::replace(&file, &seen));
     if let Err(e) = wrote {
         say(TOOL, &format!("unstart_orphans: {}: {e}", file.display()));
     }

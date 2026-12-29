@@ -19,7 +19,6 @@ use crate::call::{emit, need, say, Call};
 use crate::dispatch_conf::{fleet_started, Conf, EX_CONFIG};
 use crate::json::{self, Value};
 use agent_core::conf::shell_quote as q;
-use agent_core::store::dispatch_dir;
 
 /// A start's launch line and what its caller records of it.
 #[derive(Default)]
@@ -371,7 +370,7 @@ fn replay_record(c: &Call) -> Result<i32, String> {
     if h == "claude" || Sources::load().text(h, "sandbox").is_empty() {
         return Ok(0);
     }
-    let dir = dispatch_dir().join("replay");
+    let dir = sys::dir().join("replay");
     let row = format!(
         "{server}\t{session}\t{}\n",
         c.flag("--host").unwrap_or_default()

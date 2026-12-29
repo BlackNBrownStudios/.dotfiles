@@ -20,7 +20,6 @@ use super::trainee_gate::repo_path;
 use crate::call::need;
 use crate::json::{self, Value};
 use agent_core::forge::remote::origin_repo;
-use agent_core::store::dispatch_dir;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
@@ -63,7 +62,7 @@ pub(crate) const OPS: &Ops = &[
 /// Why: "done by other work" was no way to close, so a session cancelled the item and the cancel guard
 /// asked the human "drop the duplicate?", 7 of 11 asks on 2026-12-01 (ar-7266).
 fn settle_landed(items: &[Value], fields: &str) {
-    let waits_dir = dispatch_dir().join("landed-wait");
+    let waits_dir = sys::dir().join("landed-wait");
     let mut lists: HashMap<String, Vec<Value>> = HashMap::new();
     let mut waits: HashSet<String> = HashSet::new();
     let map = sys::project_map();
@@ -196,7 +195,7 @@ fn landed(slug: &str, st: &str, prs: &str, oids: &str) {
         }
         return;
     }
-    let _ = std::fs::remove_file(dispatch_dir().join("landed-wait").join(slug));
+    let _ = std::fs::remove_file(sys::dir().join("landed-wait").join(slug));
     sys::logline(&format!(
         "queue item {slug} done: its phases were landed by {prs} (end_reason landed_by_other)"
     ));

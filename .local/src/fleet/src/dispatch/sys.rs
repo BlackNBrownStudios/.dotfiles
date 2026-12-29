@@ -96,7 +96,7 @@ pub(crate) fn end_lists() -> Result<Ends, String> {
         .map_err(|e| format!("cannot read {}: {e}", p.display()))
 }
 
-pub use agent_core::store::dispatch_dir;
+pub use agent_core::store::dispatch_dir as dir;
 
 /// TRAINEE_DIR: each trainee run's patch and base.
 pub fn trainee_dir() -> String {

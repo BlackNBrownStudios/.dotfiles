@@ -29,7 +29,6 @@ use crate::call::say;
 use crate::dispatch::key_text;
 use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::json::{self, Value};
-use agent_core::store::dispatch_dir;
 
 /// What the verb reads before it adopts anything: the try cap its note names, the off projects
 /// and the watches it rechecks.
@@ -149,7 +148,7 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
 /// every pass (adopt_due reads its time). A dir it cannot make or a stamp it cannot write is the
 /// next pass's adoption again, as the bash's `mkdir -p && touch` under `|| :` was.
 fn stamp_probe() {
-    let dir = dispatch_dir();
+    let dir = sys::dir();
     let _ = std::fs::create_dir_all(&dir);
     let f = std::fs::File::options()
         .create(true)
@@ -463,10 +462,7 @@ pub fn row_key(it: &Value) -> String {
 /// after the rechecks, so they are no new probe for adopt_due. A unit still running from an
 /// earlier pass makes the start fail: that recheck covers this one.
 fn recheck(watches: &str) {
-    let stamp = dispatch_dir()
-        .join("adopt-prs")
-        .to_string_lossy()
-        .into_owned();
+    let stamp = sys::dir().join("adopt-prs").to_string_lossy().into_owned();
     let path = format!(
         "--setenv=PATH={}",
         std::env::var("PATH").unwrap_or_default()

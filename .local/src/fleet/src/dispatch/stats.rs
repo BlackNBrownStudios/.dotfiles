@@ -15,7 +15,6 @@ use crate::clock;
 use crate::dispatch_constants::{DISPATCH_ASK_FRESH_H, DISPATCH_FLAP_MOVES, DISPATCH_STARVED_MIN};
 use crate::json::{self, count, Value};
 use crate::queue::hub;
-use agent_core::store::dispatch_dir;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -50,7 +49,7 @@ fn headroom(dir: &Path) -> Option<Value> {
 /// makes no hop; `{}` when the record is stale.
 pub fn room() -> String {
     let hr = if hop::reads_here() {
-        headroom(&dispatch_dir())
+        headroom(&sys::dir())
     } else {
         let state = worker::setting("XDG_STATE_HOME", || {
             let home = agent_core::session::home();
@@ -277,7 +276,7 @@ fn stats(t: &Tuning) -> Result<Value, String> {
     let (queued, active) = (items("queued")?, items("active")?);
     let q = locks::read(&queued, &active, |_| None)?.kept;
     let env = crate::proof::Env::from_env();
-    let hr = headroom(&dispatch_dir()).unwrap_or(Value::Null);
+    let hr = headroom(&sys::dir()).unwrap_or(Value::Null);
     let held = crate::proof::held(&env, sys::TOOL);
     let held = held.and_then(|h| h.split(' ').next()?.parse::<i64>().ok());
     let pass = std::fs::metadata(env.state_dir.join("fleet-dispatch/last-outcome"));
@@ -287,7 +286,7 @@ fn stats(t: &Tuning) -> Result<Value, String> {
     let (events, fault) = records::hour_events(&log, now - 3600, REAP_BY);
     let recorded = r.ok() && !cut_short && fault.is_none();
     let text = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
-    let cut = pass_log::steps_cut(&text(dispatch_dir().join("pass-steps.jsonl")));
+    let cut = pass_log::steps_cut(&text(sys::dir().join("pass-steps.jsonl")));
     let focus = rowfacts::focus_projects(&sys::read(&["notes", "projects", "--prios"], None).out);
 
     let mut out = Value::obj(runnable(&q, now, t.fresh_h)?);

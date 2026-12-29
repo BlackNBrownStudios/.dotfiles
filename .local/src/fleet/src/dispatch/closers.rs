@@ -26,7 +26,6 @@ use crate::json::{self, Value};
 use crate::queue::itemevent::chain_event;
 use crate::runtypes::RunTypes;
 use agent_core::merge_proof;
-use agent_core::store::dispatch_dir;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -193,7 +192,7 @@ pub(super) fn started(line: &str) -> bool {
 
 /// reap_unstuck: the item settled, so its stuck mark goes.
 fn unstuck(slug: &str) {
-    let _ = std::fs::remove_file(dispatch_dir().join("stuck").join(slug));
+    let _ = std::fs::remove_file(sys::dir().join("stuck").join(slug));
 }
 
 /// The first word of an item's space-joined list (`pr:` and `merged:` are lists in step, one PR per repo).
