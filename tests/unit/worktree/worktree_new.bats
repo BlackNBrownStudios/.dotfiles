@@ -454,6 +454,21 @@ make_unfilled_submodule() {
   assert_output ''
 }
 
+@test "recycling checks out a submodule cloned but never checked out, though update skips it" {
+  # The trunk records the unfilled module's own HEAD, so `submodule update` has nothing to do.
+  make_unfilled_submodule
+  git -C "$MAIN/sub" fetch --quiet origin c3
+  git -C "$MAIN/sub" checkout --quiet FETCH_HEAD
+  git -C "$MAIN" commit --quiet -am 'sub at c3'
+  git -C "$MAIN" push --quiet origin main
+  git -C "$WT" fetch --quiet origin
+  run wt_recycle "$WT" 1 origin/main
+  assert_success
+  assert [ -f "$WT/sub/f.txt" ]
+  run git -C "$WT" status --porcelain
+  assert_output ''
+}
+
 @test "a recycle that leaves a submodule empty fails and names it" {
   make_unfillable_submodule
   run wt_recycle "$WT" 1 origin/main

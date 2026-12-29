@@ -248,10 +248,24 @@ wt_recycle() {
     git fetch --quiet --no-tags "$WT_MAIN/$displaypath" "+$sha1:refs/wt/main" >/dev/null 2>&1 || true' >&2
   # Over the host's own credentials (host_creds): a submodule's clone reads none of its
   # superproject's config, so on razer-laptop every recycle of a tree with an empty submodule failed.
-  if ! host_creds env GIT_LFS_SKIP_SMUDGE=1 git -C "$path" submodule update --recursive --quiet >&2; then
-    empty=$(wt_empty_submodules "$path")
-    [ -n "$empty" ] || panel_warn "submodules in $path are not at $base; run git submodule update there"
-  fi
+  local updated=1 sub l kept
+  host_creds env GIT_LFS_SKIP_SMUDGE=1 git -C "$path" submodule update --recursive --quiet >&2 || updated=0
+  # A module cloned but never checked out (wt_submodule_unfilled) reads as idle to wt_dirty_count,
+  # and `update` skips it when its HEAD is already the recorded commit, rc 0 and still empty. Check
+  # it out here, and drop it from <heads> so the LFS step below gives it the full checkout. Only
+  # at that recorded commit: a clone that lacks it (HEAD on its default branch) stays empty.
+  while IFS=$'\t' read -r _ sub; do
+    wt_submodule_unfilled "$path/$sub" || continue
+    [ "$(git -C "$path/$sub" rev-parse -q --verify HEAD)" = "$(git -C "$path" rev-parse -q --verify "HEAD:$sub")" ] || continue
+    GIT_LFS_SKIP_SMUDGE=1 git -C "$path/$sub" reset --quiet --hard HEAD >&2 || continue
+    kept=''
+    while IFS= read -r l; do
+      [ "${l% *}" = "$sub" ] || kept+="$l"$'\n'
+    done <<<"$heads"
+    heads=$kept
+  done < <(wt_submodule_list "$path")
+  empty=$(wt_empty_submodules "$path")
+  [ "$updated" = 1 ] || [ -n "$empty" ] || panel_warn "submodules in $path are not at $base; run git submodule update there"
   if panel_have git-lfs; then
     WT_SUB_HEADS="$heads" git -C "$path" submodule foreach --quiet --recursive '
       old=$(printf "%s\n" "$WT_SUB_HEADS" | while IFS= read -r l; do
@@ -267,7 +281,7 @@ wt_recycle() {
     git -C "$main" branch -d "$old" >/dev/null 2>&1 ||
       panel_warn "kept branch $old: git will not safely delete it"
   fi
-  [ -z "$empty" ] || panel_fail "$path has empty submodules: ${empty//$'\n'/, } (see the git error above)" || return 1
+  [ -z "$empty" ] || panel_fail "$path has empty submodules: ${empty//$'\n'/, } (see any git error above)" || return 1
   return 0
 }
 
