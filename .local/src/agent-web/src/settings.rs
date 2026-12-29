@@ -212,7 +212,7 @@ pub(crate) fn live_written() {
     LIVE.clear();
 }
 
-/// The page, and Costs' allowance line, read afresh. The Projects tab's focus write calls it too, because the page's projects group shows the focus.
+/// The page, and Costs, which shows the runners' budgets, read afresh. The Projects tab's focus write calls it too, because the page's projects group shows the focus.
 pub(crate) fn written() {
     LAST.clear();
     PROJECTS.clear();

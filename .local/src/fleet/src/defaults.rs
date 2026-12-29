@@ -5,6 +5,11 @@ use crate::env_set;
 use agent_core::paths;
 use std::path::PathBuf;
 
+/// The close timer both close readers share, fleet-sessions' close verdict (sessions/close.rs) and the
+/// shepherd's close pass, so it sits below both tools: a session quiet this many minutes with nothing to
+/// land closes; the human asked for 60m on everything but a chat (2026-11-18). The env wins.
+pub const IDLE_CLOSE: Defaults = Defaults("FLEET_IDLE_CLOSE_MIN=60\n");
+
 /// The text of a defaults.conf, `include_str!`ed by the tool that owns it.
 pub struct Defaults(pub &'static str);
 

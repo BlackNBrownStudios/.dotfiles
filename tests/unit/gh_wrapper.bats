@@ -10,7 +10,6 @@ setup() {
   load '../vendor/bats-assert/load'
   WRAP="$BATS_TEST_DIRNAME/../../.local/bin/gh"
   GHAPP="$BATS_TEST_DIRNAME/../../.local/bin/gh-app"
-  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" # gh.BUDGET_RESERVE, read when a read could wait
   STUB="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$STUB"
   # The real gh: records the token it was given and its args, reads stdin when told to, exits $REAL_RC.
@@ -49,7 +48,7 @@ SH
   printf '#!/usr/bin/env bash\necho "u:x:1000:1000::%s:/bin/bash"\n' "$HOME" > "$STUB/getent"
   chmod +x "$STUB/real-gh" "$STUB/gh-app" "$STUB/getent"
   export PATH="$STUB:$PATH" GH_REAL="$STUB/real-gh" GH_CALLS_DIR="$BATS_TEST_TMPDIR/calls" BATS_TEST_TMPDIR
-  unset GH_TOKEN GITHUB_TOKEN GH_REPO GH_WRAPPED AGENT_QUEUE_ITEM
+  unset GH_TOKEN GITHUB_TOKEN GH_REPO GH_WRAPPED AGENT_QUEUE_ITEM GH_BUDGET_RESERVE
   export GH_RETRY_BASE_S=0 # a retry's backoff is a real sleep; the tests check the count, not the wait
   # The reserve programs the tests name, so a suite run under a real one (a night lane) still sees its waits.
   export GH_RESERVE_CALLERS="gate-line.py ci-gate.sh agent-land"
@@ -333,22 +332,20 @@ gh_calls() { { grep -vc '^none|api rate_limit' "$BATS_TEST_TMPDIR/real.log" || t
   assert_equal "$(gh_calls)" 1
 }
 
-@test "budget: the reserve is the gh.BUDGET_RESERVE setting, GH_BUDGET_RESERVE wins, and an unreadable one defers nothing and says so" {
+@test "budget: the reserve is lib/gh-budget.sh's, GH_BUDGET_RESERVE wins, and one not a number defers nothing and says so" {
   echo "40 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
-  # the setting (the fixture's 1000) is read when the env names none: 40 calls left is under it
+  # the lib's 1000 holds when the env names none: 40 calls left is under it
   run -75 as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
   assert_output --partial 'under the 1000 kept'
-  # a standing override of 10 puts 40 above the reserve, so the read goes through
-  printf 'gh.BUDGET_RESERVE|10|0||t\n' > "$BATS_TEST_TMPDIR/overrides"
-  SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides" run as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
+  # the env wins: 10 puts 40 above the reserve, so the read goes through
+  GH_BUDGET_RESERVE=10 run as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
   assert_success
-  # the env wins over the setting
   GH_BUDGET_RESERVE=100 run -75 as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
   assert_output --partial 'under the 100 kept'
-  # no registry to read and no env: no read waits, and stderr says why
-  SETTINGS_REGISTRY="$BATS_TEST_TMPDIR/none.json" run --separate-stderr as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
+  # not a number: no read waits, and stderr says why
+  GH_BUDGET_RESERVE=lots run --separate-stderr as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
   assert_success
-  [[ "$stderr" == *"gh.BUDGET_RESERVE is not a whole number"* ]] || fail "$stderr"
+  [[ "$stderr" == *"GH_BUDGET_RESERVE is not a whole number"* ]] || fail "$stderr"
 }
 
 @test "budget: a reserve program anywhere above the read counts, through timeout, bash -c and bash -o" {

@@ -70,9 +70,7 @@ fn the_card_read_runs_no_fleet_bench_and_names_only_the_cards_errors() {
         cpu: d.join("cpu.jsonl"),
     };
     let spy = Spy(RefCell::default());
-    let c = read_card(&spy, &paths, NOW);
-    let ran = spy.0.borrow().clone();
-    assert!(ran.iter().all(|a| !a.starts_with("fleet-bench")), "{ran:?}");
+    let c = read_card(&paths, NOW);
     assert!(
         c.errors
             .iter()

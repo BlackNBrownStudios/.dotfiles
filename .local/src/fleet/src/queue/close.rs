@@ -37,7 +37,6 @@ use super::{board, gate, hold, setverbs, store};
 use crate::call::Call;
 use crate::clock;
 use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::store::set::write_header;
 use std::path::Path;
 
@@ -158,21 +157,20 @@ fn validate_open(dir: &Path, f: &Path, slug: &str) -> Option<String> {
 }
 
 /// The open phases of a phase item closed ok with no `pr:` and no `report:`, as "N M" and its plan; none
-/// when it is done there. A phase item has plan: and phases: (phase_keys: when add --plan filed it, which
-/// the caller's phases_resolve has found again, so a line moved or reworded is judged by its key), else
-/// carries add_plan's brief, "Phase N of the plan <path>:". Closed with its box open, the phase has no
-/// item left to run it (ar-8827, ar-9064); a legit no-PR phase ticks it "(no PR: <why>)" first. A line
-/// not found, keys that are not a list, or a plan that is gone is not judged.
+/// when it is done there. A phase item has plan: and phases:, else carries add_plan's brief, "Phase N of the
+/// plan <path>:"; one that works a board row is judged by the lines that carry the row's id, so a line moved
+/// or reworded is still its own. Closed with its box open, the phase has no item left to run it (ar-8827,
+/// ar-9064); a legit no-PR phase ticks it "(no PR: <why>)" first. A row no line carries, or a plan that is
+/// gone, is not judged.
 fn open_phase(f: &Path, glue: &str) -> Option<(String, String)> {
     let get = |k: &str| store::field(f, k);
     if !get("pr").is_empty() || !get("report").is_empty() {
         return None;
     }
     let mut plan = get("plan");
-    let (mut ph, mut keys) = (String::new(), String::new());
+    let mut ph = String::new();
     if !plan.is_empty() {
         ph = get("phases");
-        keys = get("phase_keys");
     }
     if ph.is_empty() {
         let body = hold::body(f);
@@ -185,11 +183,8 @@ fn open_phase(f: &Path, glue: &str) -> Option<(String, String)> {
         return None;
     }
     let list = plan_list(glue, &plan)?;
-    let keys = match keys.as_str() {
-        "" => Value::Null,
-        k => json::parse(k)?,
-    };
-    let open = plan::open_of(&list, &ph.replace(',', " "), &keys)?;
+    let row = hold::item_row(&f.to_string_lossy());
+    let open = plan::open_of(&list, &ph.replace(',', " "), &row)?;
     (!open.is_empty()).then_some((open, plan))
 }
 
@@ -703,12 +698,12 @@ mod tests {
             0,
             "a no-PR phase owes no why: it closes as a check"
         );
-        let keyed = format!("plan: {}\nphases: 1\nphase_keys: [\"zzz\"]\n", w.plan);
-        let f = w.item("running", "pk", &keyed, "t");
+        let rowed = format!("plan: {}\nphases: 1\nrow: p:zz-9\n", w.plan);
+        let f = w.item("running", "pk", &rowed, "t");
         assert_eq!(
             w.exit("", &["close-check", &f]),
             0,
-            "keys that find no open line judge nothing"
+            "a row no line carries judges nothing"
         );
     }
 

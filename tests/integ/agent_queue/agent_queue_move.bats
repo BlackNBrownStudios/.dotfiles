@@ -49,10 +49,10 @@ load 'common'
 # ar-10491: the 12-18 cleanup returned a close-out chain plan_file_loose had filed serially, and its rows took
 # that order as #after gates: ar-10164 got #after/ar-10140, which closed a cycle with the rows' own gates.
 @test "return gives a close-out phase's row its real gates, never its plan's serial chain, and refuses a gate that closes a cycle (ar-10491)" {
-  closeout() { legacy "$1" "${3:+after: $3\n}${4:+$4\n}phase_keys: [\"P${1##*-p} close out $2: work $2 (takes $2)\"]" --project game --from shepherd "close out $2"
-    "$AQ" set "$1" row="game:$2" >/dev/null; }
-  "$AQ" add --project game --running --from shepherd --slug up "upstream" >/dev/null
-  "$AQ" set up row=game:gm-9 >/dev/null
+  lp="$SANDBOX/lp.md"; printf '## Phases\n\n' > "$lp"  # each close-out line carries its row's id, which finds it
+  closeout() { printf -- '- [ ] P%s close out %s: work %s (takes %s) <!-- row:%s -->\n' "${1##*-p}" "$2" "$2" "$2" "$2" >> "$lp"
+    legacy "$1" "${3:+after: $3\n}${4:+$4\n}plan: $lp" --project game --from shepherd "close out $2"; "$AQ" set "$1" row="game:$2" >/dev/null; }
+  "$AQ" add --project game --running --from shepherd --slug up "upstream" >/dev/null; "$AQ" set up row=game:gm-9 >/dev/null
   closeout lp-p11 gm-1
   closeout lp-p12 gm-2 lp-p11
   closeout lp-p13 gm-3 "lp-p12 up"
