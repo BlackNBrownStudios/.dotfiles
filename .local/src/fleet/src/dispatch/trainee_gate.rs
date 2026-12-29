@@ -369,7 +369,6 @@ impl Gate {
         let kind = self.row_kind(&text);
         let holds = super::rowfacts::Holds {
             skip: "",
-            words: "",
             cleanup_not: &self.cleanup_not,
             scopes: "",
             repo: "",

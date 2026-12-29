@@ -37,7 +37,7 @@ contract_board() {
   row arc agent ar-1 "- [ ] fix(arc): the cabinet light $T <!-- id:ar-1 -->"
   row game agent go-1 "- [/] fix(game): started with no item $T <!-- id:go-1 -->"
   row game agent go-3 "- [ ] design(game): a new menu look $T #low <!-- id:go-3 -->"
-  row game agent go-4 "- [ ] fix(game): a playtest tier no worker takes #tier/3 <!-- id:go-4 -->"
+  row game agent go-4 "- [ ] fix(game): a playtest tier no worker takes #tier/3 #needs/human-merge <!-- id:go-4 -->"
   row game agent go-5 "- [ ] fix(game): after a row that is gone $T #after/gx-404 <!-- id:go-5 -->"
   row game agent go-6 "- [ ] fix(game): a key nobody asked for $T #rbw/infra/key2 <!-- id:go-6 -->"
   # go-7's waits skip names an open row, and the judge read the rest as one it would start: route gates it on that row.
@@ -88,9 +88,9 @@ contract_board() {
   assert_line '  ar-1 (arc): project off, owner its project line on the decision sheet, by route: no worker covers arc: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human [unowned]'
   # A started row no live item names: its item ended during the pass, so route runs reap's settle on it (ar-8999).
   assert_line '  go-1 (game): started, owner reap, by route: started with no live queue item [unowned]'
-  # A kind the lane turns off, and a row no worker takes for a DISPATCH_T3_SKIP word, go to the human sheet.
+  # A kind the lane turns off, and a row no worker takes for a DISPATCH_T3_SKIP tag, go to the human sheet.
   assert_line '  go-3 (game): human, owner the decision sheet, by route: kind design is off, so no worker or judge reads it on the lane [unowned]'
-  assert_line '  go-4 (game): human, owner the decision sheet, by route: its text names playtest, on the human-merge list (DISPATCH_T3_SKIP) [unowned]'
+  assert_line '  go-4 (game): human, owner the decision sheet, by route: its row is tagged needs/human-merge, on the human-merge list (DISPATCH_T3_SKIP) [unowned]'
   # A gate on a row never filed: route takes it off, and the judge reads the row again (plan mighty-dawn P13).
   assert_line '  go-5 (game): waits, owner the judge, by route: #after/gx-404 waits on a row dropped or never filed: route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work) [unowned]'
   # An #rbw/ gate no ask names joins the decision sheet, whose line puts the secret to the human (mighty-dawn P12).
@@ -600,7 +600,9 @@ lab_states() {
   assert_success
   local s="$HOME/.agent/asks/game/sheet1.md"
   grep -q ' - gd-1 (leave): kind design is off' "$s" || fail "$(cat "$s")"
-  grep -q ' - gd-2 (leave): its text names playtest, on the human-merge list' "$s" || fail "$(cat "$s")"
+  # NEGATIVE CONTROL: a title word (playtest, auth) puts no row on the list (ask RZ6TvB, ar-12034)
+  run grep -q ' - gd-2 ' "$s"
+  assert_failure
   grep -q ' - gd-3 (leave): its row is tagged needs/human-merge, on the human-merge list' "$s" || fail "$(cat "$s")"
   # NEGATIVE CONTROL: a skip naming a capabilities.md key keeps its sheet recommendation and the key
   grep -q ' - gr-2 (sheet, capability: physical): ' "$s" || fail "$(cat "$s")"
@@ -612,7 +614,6 @@ lab_states() {
   run grep -E 'owner gd-[123] human' "$NOTES_FIXTURE/calls.log"
   assert_failure
   grep -q '#ask/sheet1/left <!-- id:gd-1 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
-  grep -q '#ask/sheet1/left <!-- id:gd-2 -->' "$NOTES_FIXTURE/rows.game.agent"
   grep -q '#ask/sheet1/left <!-- id:gd-3 -->' "$NOTES_FIXTURE/rows.game.agent"
 }
 

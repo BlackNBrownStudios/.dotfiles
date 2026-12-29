@@ -411,33 +411,26 @@ J
   assert_output --partial 'Merge with agent-land <N>'
 }
 
-# hc-2205: a human-merge row held for its auth words alone, which the judge dispatched under auth-pr, starts PR-only
-@test "auth-pr: only an auth-only row judged under auth-pr passes the tier-3 gate, and promote tags it" {
+# hc-2205: the judge names auth-pr from what a row changes; since ask RZ6TvB an auth word alone holds no row (ar-12034)
+@test "auth-pr: an auth word holds no row, the judge reads it, and promote tags a dispatch under auth-pr" {
   pr_lane_ready
   echo '- (auth-pr) login or access-control work' >> "$DISPATCH_POLICY"
   row agent-runtime agent 'auth judged' '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3'
-  row agent-runtime agent 'auth fits' '- [ ] feat(web): a logout link beside the oauth2 button #tier/3'
   row agent-runtime agent 'auth unjudged' '- [ ] feat(web): show the user name after auth #tier/3'
-  row agent-runtime agent 'auth secret' '- [ ] feat(web): move the auth secret into config #tier/3'
-  pr_lane_verdict 'auth judged' web; pr_lane_verdict 'auth fits' web2; pr_lane_verdict 'auth secret' web3
-  jq -c 'if .key == "auth judged" or .key == "auth secret" then .rule = "auth-pr" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  pr_lane_verdict 'auth judged' web
+  jq -c 'if .key == "auth judged" then .rule = "auth-pr" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 
+  # Both rows reach the tier-3 walk: the word "auth" puts neither on the human-merge list.
   run walk_store t3 ''
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'auth judged'
-  # The judge's walk sees the unjudged auth row too, so it can name auth-pr; a secret word beside auth keeps it out.
-  run walk_store t3 '' judging
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth fits,auth judged,auth unjudged'
-  # NEGATIVE CONTROL: the row with no auth-pr verdict still reads as the human's to merge
-  # (the walk names the auth-pr line for a row a word holds; the t3 walk above takes it only under the verdict)
-  assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3')" '|tier3 skip: auth|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
-  assert_equal "$(walk_of '- [ ] feat(web): show the user name after auth #tier/3')" '|tier3 skip: auth|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
-  # auth-pr lets through words alone: the same auth-pr row tagged #needs/human-merge stays the human's (P5, ar-10077)
-  assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge')" '|tier3 skip: #needs/human-merge|'
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth judged,auth unjudged'
+  assert_equal "$(walk_of '- [ ] feat(web): show the user name after auth #tier/3')" '|tier3 only: the tier-3 gate takes it'
+  # NEGATIVE CONTROL: the same row tagged #needs/human-merge stays the human's, whatever its verdict (P5, ar-10077)
+  assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge')" '|tier3 skip: #needs/human-merge'
   sed -i 's|src/auth.rs #tier/3$|& #needs/human-merge|' "$NOTES_FIXTURE/rows.agent-runtime.agent"
   run walk_store t3 ''
   assert_success
-  assert_output ''
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'auth unjudged'
   sed -i 's| #needs/human-merge$||' "$NOTES_FIXTURE/rows.agent-runtime.agent"
 
   # The unjudged auth row reaches the judge, which here skips it, so it stays off the queue.
@@ -449,23 +442,6 @@ J
   assert_equal "$(pr_lane_keys)" 'auth judged'
   run agent-queue list --json --state queued
   assert_output --partial 'auth-pr'
-}
-
-@test "auth-pr: every auth word is a skip_words word, and a key or secret word beside one keeps the row off auth-pr" {
-  pr_lane_ready
-  local w i=0
-  for w in auth oauth oauth2 authn authz authentication authorization; do
-    grep -qiE "$DISPATCH_T3_SKIP_WORDS" <<<"fix the $w check" || fail "$w is no skip word"
-    row agent-runtime agent "auth $((i += 1))" "- [ ] feat(web): fix the $w check #tier/3"
-  done
-  # NEGATIVE CONTROL: other words of the list are never auth-pr's
-  for w in 'the auth token secret' 'auth for prod' 'auth api key' 'the auth billing page' 'the sudo prompt'; do
-    row agent-runtime agent "no $((i += 1))" "- [ ] feat(web): fix $w #tier/3"
-  done
-  # The judge's walk passes any row that names auth words alone, so it lists those and no other.
-  run walk_store t3 '' judging
-  assert_success
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth 1,auth 2,auth 3,auth 4,auth 5,auth 6,auth 7'
 }
 
 @test "auth-pr: the brief runs --pr-only with a security-engineer review and parks the PR with pr_owner human" {
