@@ -7,6 +7,7 @@
 
 use crate::config::Profile;
 use crate::md;
+use agent_core::forge::remote::git;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
@@ -102,7 +103,11 @@ fn row_home(
 ) -> (PathBuf, Option<chrono::NaiveDate>) {
     let scope = scope.strip_prefix(vault).unwrap_or(scope);
     let grep = ["grep", "-l", "--untracked", "-E", marker, "--"];
-    let found = git(vault, &grep, &[scope.to_path_buf()]);
+    let scope_arg = scope.to_string_lossy();
+    let found = git(
+        &vault.to_string_lossy(),
+        &[&grep[..], &[&*scope_arg]].concat(),
+    );
     let Some(hit) = found.as_deref().and_then(|o| o.lines().next()) else {
         return (scope.to_path_buf(), None);
     };
@@ -201,7 +206,8 @@ fn item_slugs(store: &Path, id: &str) -> Vec<String> {
         &takes,
         "--",
     ];
-    let found = git(store, &grep, &[PathBuf::from("queue")]).unwrap_or_default();
+    let found =
+        git(&store.to_string_lossy(), &[&grep[..], &["queue"]].concat()).unwrap_or_default();
     let mut slugs: Vec<String> = found
         .lines()
         .filter_map(|l| item_of(l).map(|(_, s)| s.to_string()))
@@ -214,14 +220,17 @@ fn item_slugs(store: &Path, id: &str) -> Vec<String> {
 
 /// `done:<status>` from the item file as commit `sha` added it, `done` when it names none.
 fn done_stage(store: &Path, sha: &str, path: &str) -> String {
-    git(store, &["show", &format!("{sha}:{path}")], &[])
-        .and_then(|f| {
-            f.lines()
-                .find_map(|l| l.strip_prefix("status:"))
-                .map(|s| s.trim().to_string())
-        })
-        .filter(|s| !s.is_empty())
-        .map_or_else(|| "done".to_string(), |s| format!("done:{s}"))
+    git(
+        &store.to_string_lossy(),
+        &["show", &format!("{sha}:{path}")],
+    )
+    .and_then(|f| {
+        f.lines()
+            .find_map(|l| l.strip_prefix("status:"))
+            .map(|s| s.trim().to_string())
+    })
+    .filter(|s| !s.is_empty())
+    .map_or_else(|| "done".to_string(), |s| format!("done:{s}"))
 }
 
 /// `git log --no-merges <args> -- <paths>` in `repo`, one `(sha, author time, host, body)` per
@@ -230,7 +239,9 @@ fn commits(repo: &Path, args: &[&str], paths: &[PathBuf]) -> Vec<(String, String
     let mut all = vec!["log", "--no-merges", "--format=%x1e%h%x1f%aI%x1f%s"];
     all.extend(args);
     all.push("--");
-    let out = git(repo, &all, paths).unwrap_or_default();
+    let paths: Vec<_> = paths.iter().map(|p| p.to_string_lossy()).collect();
+    all.extend(paths.iter().map(|p| &**p));
+    let out = git(&repo.to_string_lossy(), &all).unwrap_or_default();
     out.split('\x1e')
         .filter_map(|c| {
             let (head, body) = c.split_once('\n').unwrap_or((c, ""));
@@ -311,20 +322,6 @@ fn regex_escape(id: &str) -> String {
             meta.then_some('\\').into_iter().chain([c])
         })
         .collect()
-}
-
-/// `git -C <repo> <args> <paths>`, its stdout when it exits 0.
-pub(crate) fn git(repo: &Path, args: &[&str], paths: &[PathBuf]) -> Option<String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .args(paths)
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 #[cfg(test)]
