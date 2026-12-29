@@ -700,4 +700,23 @@ mod tests {
         assert!(out.contains("memory: unread") && out.contains(", ? room"));
         assert_eq!(out.lines().count(), 4);
     }
+
+    #[test]
+    fn acct_room_is_room_none_with_its_why_or_unread() {
+        let rows = |s: &str| json::parse(s).unwrap();
+        let picked = rows(r#"{"pick":"a","accounts":[{"name":"a","dir":"/a"}]}"#);
+        assert_eq!(acct_room(&picked, ""), (0, String::new()));
+        let spent = rows(
+            r#"{"pick":null,"why":"all spent","accounts":[{"name":"a","state":"ok","room":{"reasons":["pace"]}}]}"#,
+        );
+        assert_eq!(acct_room(&spent, ""), (1, "all spent".into()));
+        // the class floor lifts a pace-only refusal: room on it, none without it
+        assert_eq!(acct_room(&spent, "class").0, 0);
+        let unread = rows(r#"{"pick":null,"accounts":[{"name":"a","state":"unread"}]}"#);
+        assert_eq!(acct_room(&unread, "").0, 2);
+        assert_eq!(
+            acct_room(&Value::Null, ""),
+            (2, "claude-acct room --json gave no answer".into())
+        );
+    }
 }
