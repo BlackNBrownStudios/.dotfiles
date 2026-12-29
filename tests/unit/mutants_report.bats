@@ -72,3 +72,11 @@ outcomes() {
   assert_failure 2
   assert_output --partial "no such directory 'gone'"
 }
+
+@test "a sampled run lists a function whose tried breaks were all missed and passes: an untried one may be caught" {
+  outcomes "$BATS_TEST_TMPDIR/r" blind:10:MissedMutant some:20:CaughtMutant some:20:MissedMutant
+  run "$MUT" report --sampled "$BATS_TEST_TMPDIR/r"
+  assert_success
+  assert_line '1 function(s) with no break noticed of those tried (a sample, so not red), 1 with some:'
+  assert_line --partial '| **fleet/src/a.rs:10 blind** | 1 of 1 |'
+}

@@ -7,14 +7,16 @@
 # Usage, from the repo root inside the test image (tests/docker.sh --run tests/mutants.sh ...):
 #   tests/mutants.sh list [scope] [--shard K/N]          how many mutants the scope holds (one number)
 #   tests/mutants.sh run  [scope] [--shard K/N] [--out DIR]
-#   tests/mutants.sh report DIR...                       the summary of runs' outcomes, as markdown
+#   tests/mutants.sh report [--sampled] DIR...           the summary of runs' outcomes, as markdown
 # scope, relative to .local/src:
 #   --base REV    the functions changed since REV's merge base with HEAD (the default: origin/main)
 #   --file GLOB   every function in the files GLOB matches, e.g. 'fleet/src/dispatch/**'
 # --shard K/N takes every N-th mutant from the K-th (cargo-mutants round-robin), so a sample of
 # 1/N is shard 0/N and N jobs cover the whole scope.
 #
-# report exits 1 when some function had every viable break missed: no test looks at it at all.
+# report exits 1 when some function had every viable break missed: no test looks at it at all. With
+# --sampled (the run tried only some of the scope's breaks) it lists them and passes: an untried
+# break of the same function may have been caught.
 # A single missed break in a function that other breaks were caught in is listed, not red: some
 # breaks change nothing a test could see. Name one of those in .local/src/.cargo/mutants.toml
 # (exclude_re), with the reason on the line above it.
@@ -29,12 +31,13 @@ die() { echo "mutants.sh: $*" >&2; exit 2; }
 
 # summarize DIR...: every outcomes.json under the DIRs, one table of functions with a missed break.
 summarize() {
+  local sampled=false d files
+  [ "${1:-}" != --sampled ] || { sampled=true; shift; }
   [ $# -gt 0 ] || die "report needs a directory of run results"
-  local d files
   for d; do [ -d "$d" ] || die "report: no such directory '$d'"; done
   mapfile -t files < <(find "$@" -name outcomes.json -path '*mutants.out/*' | sort)
   [ "${#files[@]}" -gt 0 ] || { echo "No mutants ran: the scope changed no Rust function."; return 0; }
-  jq -rs --arg runs "${#files[@]}" '
+  jq -rs --arg runs "${#files[@]}" --argjson sampled "$sampled" '
     [ .[].outcomes[] | select(.scenario | type == "object") | .scenario.Mutant + { summary } ] as $m
     | ($m | map(select(.summary != "Unviable"))) as $v
     | ($v | group_by([.package, .file, (.function.function_name // "-"), (.function.span.start.line // 0)])
@@ -48,14 +51,14 @@ summarize() {
       "\($m | length) breaks over \($runs) run(s): \($v | map(select(.summary == "CaughtMutant")) | length) caught, \($v | map(select(.summary == "MissedMutant")) | length) missed, \($v | map(select(.summary == "Timeout")) | length) timed out (counted caught), \($m | length - ($v | length)) did not build.",
       "",
       (if ($gaps | length) == 0 then "No break went unnoticed." else
-        "\($blind | length) function(s) with no break noticed (red), \($gaps | length - ($blind | length)) with some:",
+        "\($blind | length) function(s) with no break noticed\(if $sampled then " of those tried (a sample, so not red)" else " (red)" end), \($gaps | length - ($blind | length)) with some:",
         "",
         "| Function | Missed of tried | Missed breaks |",
         "| --- | --- | --- |",
         ($gaps | sort_by((.missed | length) != .tried, .fn)[]
           | "| \(if (.missed | length) == .tried then "**\(.fn)**" else .fn end) | \(.missed | length) of \(.tried) | \(.missed | map(gsub("\\|"; "\\|") | "`\(.)`") | join(", ")) |")
       end),
-      "BLIND=\($blind | length)"
+      "BLIND=\(if $sampled then 0 else $blind | length end)"
   ' "${files[@]}" | awk '/^BLIND=/ { blind = substr($0, 7); next } { print } END { exit (blind > 0) }'
 }
 

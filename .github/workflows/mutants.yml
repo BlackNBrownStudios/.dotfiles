@@ -5,7 +5,7 @@ name: mutants
 # (gh workflow run mutants.yml --ref <branch>) on a branch's diff against main, or with `file` on every
 # function in a glob. Never on the merge path: no pull_request or merge_group trigger, and
 # .config/ci/run-classes.toml classes it maintenance, so no gate reading counts it. Red only when some
-# function had every break missed; single misses are listed in the run summary (~/.local/src/docs/ci.md).
+# function had every break missed, on a run that tried them all; single misses are listed in the run summary (~/.local/src/docs/ci.md).
 on:
   schedule:
     - cron: '41 5 * * *'   # 05:41 UTC, after the 04:17 full suite
@@ -52,6 +52,7 @@ jobs:
       scope: ${{ steps.plan.outputs.scope }}
       shards: ${{ steps.plan.outputs.shards }}
       of: ${{ steps.plan.outputs.of }}
+      sampled: ${{ steps.plan.outputs.sampled }}
       week: ${{ steps.week.outputs.week }}
     steps:
       - id: week
@@ -111,6 +112,8 @@ jobs:
           ((of >= jobs * SAMPLE)) || of=$((jobs * SAMPLE))
           echo "shards=$(jq -cn --argjson n "$jobs" '[range($n)]')" >>"$GITHUB_OUTPUT"  # bounded: MAX_JOBS
           echo "of=$of" >>"$GITHUB_OUTPUT"
+          # Fewer jobs than shards: some of a function's breaks go untried, so report does not judge it.
+          echo "sampled=$( ((jobs < of)) && echo true || echo false)" >>"$GITHUB_OUTPUT"
           echo "${scope[*]}: $count mutants; $jobs job(s), shards 0 to $((jobs - 1)) of $of ($(((count * jobs + of - 1) / of)) mutants)" | tee -a "$GITHUB_STEP_SUMMARY"
 
   run:
@@ -175,12 +178,15 @@ jobs:
           path: ${{ runner.temp }}/mutants
       - env:
           RUN: ${{ needs.run.result }}
+          SAMPLED: ${{ needs.plan.outputs.sampled }}
           SHARDS: ${{ needs.plan.outputs.shards }}
           DIR: ${{ runner.temp }}/mutants
         run: |
           set -o pipefail   # the default shell has none, and report's exit is the verdict
           rc=0
-          tests/mutants.sh report "$DIR" | tee -a "$GITHUB_STEP_SUMMARY" || rc=1
+          sampled=()
+          [ "$SAMPLED" != true ] || sampled=(--sampled)
+          tests/mutants.sh report "${sampled[@]}" "$DIR" | tee -a "$GITHUB_STEP_SUMMARY" || rc=1
           for s in $(jq -r '.[]' <<<"$SHARDS"); do
             [ -d "$DIR/mutants-$s" ] || { echo "Shard $s left no results." | tee -a "$GITHUB_STEP_SUMMARY"; rc=1; }
           done
