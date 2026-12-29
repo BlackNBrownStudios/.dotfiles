@@ -639,6 +639,8 @@ impl Land {
 #[cfg(test)]
 pub(super) mod flow;
 #[cfg(test)]
+mod forgejo;
+#[cfg(test)]
 mod handoff;
 #[cfg(test)]
 mod none;

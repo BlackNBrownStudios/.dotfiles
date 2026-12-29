@@ -3,10 +3,10 @@
 //! itself (components, an unreadable page) is `land::outage`'s, tested in `land/outage/tests.rs`.
 
 use super::super::base::catchup::{BEHIND, FETCH};
-use super::super::tests::scripted;
+use super::super::tests::{scripted, TREE};
 use super::super::Land;
 use super::flow::{checks_failed, HEAD_RUNS, LISTED, OPEN_COUNT, WATCH};
-use super::none::{NONE, OUTAGE, TREE, WORKFLOWS};
+use super::none::{NONE, OUTAGE, WORKFLOWS};
 use crate::test_util::calls::Script;
 
 const INCIDENT: &str = "Actions delayed (major)\n";
