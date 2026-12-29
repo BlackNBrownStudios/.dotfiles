@@ -12,7 +12,6 @@ use super::suggest::{by_row, rank, row_id, Facts};
 use crate::call::emit;
 use crate::json::{self, field, Value};
 use crate::var;
-use std::cell::OnceCell;
 
 pub(super) const OPS: &Ops = &[
     ("picks", &["--room"], 0, |c| {
@@ -40,7 +39,7 @@ pub(super) const OPS: &Ops = &[
 /// Every row of `given` picks may take and every tier-3 row, in rank order before the
 /// one-row-an-area cut, so the first of an area is the one the fill starts; exit 1 when a read failed.
 pub(super) fn day_ranked(input: Input, given: Vec<Value>) -> Result<(i32, Vec<Value>), String> {
-    let (walked, mut rows) = input.walk(&[Mode::T3], false, false, OnceCell::new())?;
+    let (walked, mut rows) = input.walk(&[Mode::T3], false)?;
     rows.extend(given.into_iter().map(|r| (Mode::Open, r)));
     let (rc, ranked) = ready(rows)?;
     Ok((i32::from(walked != 0 || rc != 0), ranked))
@@ -49,8 +48,7 @@ pub(super) fn day_ranked(input: Input, given: Vec<Value>) -> Result<(i32, Vec<Va
 /// The day picks of a pass's frame (gates, idle pools): every open row a session may take, one an
 /// area, in rank order, and the exit of a read that failed.
 pub(super) fn day_rows(text: &str) -> Result<(i32, Vec<Value>), String> {
-    let (walked, rows) =
-        Input::parse(text).walk(&[Mode::T3, Mode::Open], false, false, OnceCell::new())?;
+    let (walked, rows) = Input::parse(text).walk(&[Mode::T3, Mode::Open], false)?;
     let (rc, ranked) = ready(rows)?;
     Ok((walked.max(rc), one_an_area(ranked)))
 }
@@ -63,15 +61,14 @@ pub(super) fn unjudged_rows(text: &str) -> Result<(i32, Vec<Value>), String> {
         return Ok((1, Vec::new()));
     };
     let input = Input::parse(text).holding(judged);
-    let (rc, rows) = input.walk(&[Mode::T3, Mode::Open], true, false, OnceCell::new())?;
+    let (rc, rows) = input.walk(&[Mode::T3, Mode::Open], false)?;
     Ok((rc, once_each(rows)))
 }
 
 /// The rows a pass would pick off the board over a walk's stdin, at most `room`, as `all_open`
 /// then `picks --room` list them: no verdict holds a row out of the walk. Err when a read failed.
 pub(super) fn open_picks(text: &str, room: usize) -> Result<Vec<Value>, String> {
-    let (rc, rows) =
-        Input::parse(text).walk(&[Mode::Open], false, false, OnceCell::from(Vec::new()))?;
+    let (rc, rows) = Input::parse(text).walk(&[Mode::Open], false)?;
     if rc != 0 {
         return Err("the open rows could not be read".into());
     }
