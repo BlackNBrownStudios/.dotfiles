@@ -13,6 +13,7 @@ mod head;
 mod item;
 mod main;
 pub(super) mod one;
+mod order;
 mod outage;
 mod place;
 mod record;
@@ -189,6 +190,8 @@ struct Land {
     /// The item's row, and one an item returned unfinished left started.
     row: Option<record::Row>,
     part_row: Option<record::PartRow>,
+    /// The gates of the factory definition this landing runs on, read once its project is known.
+    gates: Option<agent_core::factory::Gates>,
 }
 
 /// SECS as a refusal says it: seconds under two minutes, else whole minutes.
