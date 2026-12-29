@@ -529,9 +529,14 @@ mod tests {
         assert_eq!(runner_value_in(&dir, "shepherd", "X").unwrap(), "60");
         // negative controls: no line, an empty line and no conf are errors naming the file
         let e = runner_value_in(&dir, "shepherd", "Y").unwrap_err();
-        assert!(e.contains("shepherd.conf") && e.contains("sets no Y"), "{e}");
+        assert!(
+            e.contains("shepherd.conf") && e.contains("sets no Y"),
+            "{e}"
+        );
         assert!(runner_value_in(&dir, "shepherd", "E").is_err());
-        assert!(runner_value_in(&dir, "gone", "X").unwrap_err().contains("gone.conf"));
+        assert!(runner_value_in(&dir, "gone", "X")
+            .unwrap_err()
+            .contains("gone.conf"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
