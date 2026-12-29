@@ -385,14 +385,10 @@ pub fn sweep_cancel(ctx: &Ctx, fact: &str) -> i32 {
         return say(format!("sweep-cancel: gh run cancel {id} -R {slug} failed"));
     }
     let url = format!("https://github.com/{slug}/actions/runs/{id}");
-    sys::quiet(sys::cmd(&[
-        "fleet-bench",
-        "respond",
-        fact,
-        "shepherd",
-        "cancelled",
-        &url,
-    ]));
+    // The run is cancelled either way, so a lost response does not fail the verb.
+    if let Err(e) = crate::bench_store::respond(fact, "shepherd", "cancelled", &url) {
+        eprintln!("fleet-shepherd: sweep-cancel: its response was not recorded: {e}");
+    }
     ledger::note(ctx, &format!("cancelled sweep run {id} ({branch}): it held {held} of {busy} {pool} runners and {tally}"));
     println!("cancelled {url}: held {held} of {busy} {pool} runners, {tally}");
     println!("tell the session on {branch}: its sweep run {id} was cancelled because it held pool {pool} with {failed} of {finished} jobs failed; fix the failure before rerunning it");
