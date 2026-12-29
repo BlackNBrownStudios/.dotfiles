@@ -4,13 +4,17 @@
 # which defines confs, call_last and held_by (cmd_list's maps), the conf and systemd readers these call, and fmt_dur.
 
 # list_hold_lead <name>... -> while a runners hold stands, its line and the CRITICAL runners among
-# <name>s that still start through it; nothing while none does.
+# <name>s that still start through it, and the HOLD_SELF ones that read it themselves; nothing while none does.
 list_hold_lead() {
-    local held n crit=()
+    local held n crit=() self=()
     held=$(runners_held) || return 0
-    printf '%s - no oneshot runner starts until: agent-hold release %s\n' "$held" "$(runners_held_res "$held")"
-    for n in "$@"; do [ "$(agent_field "$n" CRITICAL)" = yes ] && crit+=("$n"); done
+    printf '%s - no oneshot runner starts until: kblab hold release %s\n' "$held" "$(runners_held_res "$held")"
+    for n in "$@"; do
+        [ "$(agent_field "$n" CRITICAL)" = yes ] && crit+=("$n")
+        [ "$(agent_field "$n" HOLD_SELF)" = yes ] && self+=("$n")
+    done
     [ "${#crit[@]}" -eq 0 ] || printf 'still starting (CRITICAL=yes): %s\n' "${crit[*]}"
+    [ "${#self[@]}" -eq 0 ] || printf 'still starting, reading the hold itself (HOLD_SELF=yes): %s\n' "${self[*]}"
 }
 
 # _list_call_last: when cmd_list's confs hold a KIND=call agent, fill its call_last map with

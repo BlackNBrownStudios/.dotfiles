@@ -41,3 +41,46 @@ load 'common'
   n=$(grep -c 'canary-idle' "$SANDBOX/dispatch.err" || true)
   [ "$n" = 0 ] || fail "a pass with no idle stamp logged $n stderr line(s) about reading it"
 }
+
+# 2026-12-24: the runners hold skipped every fleet-dispatch fire, the reap with it, so the sessions the pause ended read
+# Running for 12 hours. fleet-dispatch now runs under it (HOLD_SELF=yes) and only settles them (ar-11644).
+@test "a pass under a runners hold settles ended sessions and starts nothing: no promote, judge or start (ar-11644)" {
+  game_ready
+  started_item gone lab:game-agent-1
+  stub agent-hold '[ "$2" = runners ] || exit 0; echo "held: runners since 2026-12-24T08:00:00-0800 by human: pause"; exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'paused (held: runners): settled ended sessions, starting nothing'
+  assert_equal "$(outcome)" NOOP
+  assert_not_called 'wt new'
+  assert_not_called 'judge called'
+  [ -n "$(qitem queued gone)" ] || fail "the ended session's item did not go back to the queue: $(ls -R "$AGENT_QUEUE_DIR")"
+  assert_equal "$(find "$AGENT_QUEUE_DIR/queued" -name '*.md' | wc -l)" 1
+  # Negative control: released, the same pass promotes and starts.
+  stub agent-hold 'exit 0'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_called 'wt new'
+}
+
+# 2026-12-28: five week-52 canaries filled DISPATCH_CANARY_KEEP=5 into week 53, so the top-up wanted 0 and never asked the
+# queue verb, which alone retires them and reads canary-pair-due; the 12 due pair runs never queued (ar-11649).
+@test "canary top-up: an earlier week's queued canaries hold no keep slot, so the queue verb (its retire and pair runs) is asked" {
+  project game beta "$SANDBOX/repos/game"
+  export ACCT_FLEET_CAP=6
+  fleet_state 8
+  old=$(date -d '-7 days' +%Gw%V) week=$(date +%Gw%V)
+  for t in a b c d e; do agent-queue add --project game --slug "old-$t" --priority low --from canary --tags canary "check(canary): $t $old" >/dev/null; done
+  stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 5 queued for $week'"
+  : > "$SANDBOX/bench.calls"   # an empty log, so a pass that asks nothing fails the assert, not a cat of no file
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 5'
+  assert_output --partial 'canary top-up (keep 5, 0 queued, 5 wanted)'
+  # Negative control: five of this week's canaries fill the keep, and nothing is asked.
+  : > "$SANDBOX/bench.calls"
+  for t in a b c d e; do agent-queue drop "old-$t" --why test >/dev/null; agent-queue add --project game --slug "now-$t" --priority low --from canary --tags canary "check(canary): $t $week" >/dev/null; done
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  [ ! -s "$SANDBOX/bench.calls" ] || fail "a keep of this week's canaries asked: $(cat "$SANDBOX/bench.calls")"
+}

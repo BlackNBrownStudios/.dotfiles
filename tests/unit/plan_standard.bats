@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # plan-standard.sh: the gate reads planning.md, so these run against the real doc. It checks the
-# Epic, Phases, Chain, Owners and Removes rules only; a plan with thin or missing sections passes.
+# Epic, Phases, Chain, Owners, Removes and Rejected rules only; a plan with thin or missing sections passes.
 
 load '../vendor/bats-support/load'
 load '../vendor/bats-assert/load'
@@ -268,9 +268,6 @@ edit() { # edit <file> <old> <new>: an Edit payload, as the tool sends it
   printf '# p\n\n## Phases\n\n- [ ] P1 one (independent)\n- [ ] P2 two (after 1; needs it)\n' > "$plan"
   run edit "$plan" 'not in the file' '- [-] P1 one'
   assert_output ''
-  printf 'hook.plan-standard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
-  run edit "$plan" '- [ ] P1 one' '- [-] P1 one'
-  assert_success; assert_output ''
 }
 
 # write <file> <content> -> the hook's answer to a Write of that plan file.
@@ -517,6 +514,39 @@ owned() {
   assert_output --partial 'has no Owners: line'
 }
 
+# rejected <changes> <line> -> a base plan with <changes> on Adds: and <line> for its Rejected: line.
+rejected() { base | sed "s|^Adds: .*|Adds: $1|" | L="$2" awk '/^Rejected: / { if (ENVIRON["L"] != "") print ENVIRON["L"]; next } 1'; }
+
+@test "a plan changing code needs a filled Rejected: line under ## Approach (the Rejected rule)" {
+  local l
+  for l in '' 'Rejected:' 'Rejected: none' 'Rejected: none: this is the only way' 'Rejected: n/a'; do
+    run gate untyped "$(rejected '`src/foo.ts` (20 lines).' "$l")"
+    assert_output --partial 'plan-standard: 1 gap'
+    assert_output --partial '## Changes names src/foo.ts but ## Approach has no filled Rejected: line'
+  done
+  run gate untyped "$(rejected '`src/foo.ts`.' 'Rejected: a null guard at the caller, which leaves the bad write.')"
+  assert_output ''
+  run gate untyped "$(rejected '`src/foo.ts`.' "$(printf 'Rejected:\n\n- a retry, which hides the race')")"
+  assert_output ''
+  # Code by its extension, or by its place when it has none.
+  for l in .zshrc.d/x.zsh game/Player.gd web/App.vue src/main.cpp .githooks/pre-commit scripts/release/deploy; do
+    run gate untyped "$(rejected "a guard in \`$l\`." '')"
+    assert_output --partial "## Changes names $l but ## Approach has no filled Rejected: line"
+  done
+  # A plan that changes only docs or data needs none.
+  for l in docs/foo.md scripts/README.md .githooks/sensitive-tokens.txt app/config.json '~/.claude/transcripts/archive'; do
+    run gate untyped "$(rejected "\`$l\` (4 lines)." '')"
+    assert_output ''
+  done
+  # Nor does docs or data in the script tree (the Owners rule still reads it), but code beside it does.
+  for l in .local/src/agent-queue/docs/contract.md .local/src/hub-core/prose-fields.txt; do
+    run gate untyped "$(rejected "\`$l\` (4 lines)." '')"
+    refute_output --partial 'no filled Rejected: line'
+    run gate untyped "$(rejected "\`$l\`, \`.local/bin/foo\`." '')"
+    assert_output --partial '## Changes names .local/bin/foo but ## Approach has no filled Rejected: line'
+  done
+}
+
 @test "the Owners rule reads a bare directory, a wrapped line and a private writer path" {
   run gate untyped "$(owned 'a helper in .local/bin (30 lines).' '')"
   assert_output --partial 'names .local/bin but'
@@ -729,14 +759,4 @@ SH
   run gate aninfra ''
   assert_success
   assert_output ''
-}
-
-@test "hook.plan-standard.MODE: off skips the gate" {
-  bad="$(base; printf '\nRun with /one-shot, one phase after another in this session.\n'; phases 2)"
-  printf 'hook.plan-standard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
-  run gate untyped "$bad"
-  assert_success; assert_output ''
-  rm -f "$SETTINGS_OVERRIDES"
-  run gate untyped "$bad"
-  assert_output --partial 'plan-standard: 1 gap'
 }

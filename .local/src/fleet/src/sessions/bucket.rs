@@ -29,7 +29,7 @@ pub struct Rule {
 ///                <main_red: workflows this session's merged PR is a suspect for, or -> \
 ///                <phases: - (no plan file) | missing (a recorded plan file that is nowhere) | none (no checklist) | done/total> <next phase|-> \
 ///                <conflicts: yes|no|- (merging the default branch in would conflict)> \
-///                <open job: gate|queue|test|build|checkout|agent|human|jobs|none|hung|wait|ended|- (agent-panel's open_job, or a live gate/test/build process in the worktree or under its claude: live_wait; hung: self_wait, a shell waiting on itself; wait: self_wait, a tail --pid on another process or a gh event listen; ended: watched_gate, a pgrep loop on a gate that no longer runs; - unknown)> \
+///                <open job: gate|queue|marked|test|build|checkout|agent|human|jobs|none|hung|wait|ended|- (agent-panel's open_job, or a live gate/test/build process in the worktree or under its claude: live_wait, marked a gate-test-run; hung: self_wait, a shell waiting on itself; wait: self_wait, a tail --pid on another process or a gh event listen; ended: watched_gate, a pgrep loop on a gate that no longer runs; - unknown)> \
 ///                <dirty names: the first dirty paths, shown beside the count, or -> \
 ///                <landed: this session's own PRs ("#N,#M") when its transcript names a merged one,
 ///                 none open and every state known (a closed one was replaced or dropped), else
@@ -51,6 +51,7 @@ pub struct Rule {
 ///                [<detached: an idle session's gate, test or queue process (probes.rs detached_gate) runs detached: the session's next
 ///                 wake-up (wakes.rs wake_facts' wake, not tied to the gate's end), none when it has none, or - when no such process runs>]
 ///                [<landers: its own running items own_parked_pr stamped pr_owner: land (handoffs.rs item_landers), comma-separated, or ->]
+///                [<asked: 1 when its last turn ended asking the human (the panel's asks_human: a question, a step for them, an open dialog), else 0 or ->]
 ///   -> "<bucket> <reason>"
 /// ```
 ///
@@ -183,6 +184,9 @@ impl Facts {
     }
     fn carried(&self) -> &str {
         self.or_dash(24)
+    }
+    fn asked(&self) -> &str {
+        self.raw(27)
     }
     fn landers(&self) -> &str {
         self.or_dash(26)
@@ -534,9 +538,25 @@ pub fn session_bucket(f: &Facts, rule: &Rule) -> String {
         "shell" => shell_note(f, rule, cn),
         _ => Continue(String::new()),
     };
-    match note {
+    let b = match note {
         Break(b) => b,
         Continue(note) => format!("{}{cn}{note}", bucket_facts(f, rule)),
+    };
+    asked_bucket(f, b)
+}
+
+/// A stall whose last turn handed the human a question or a step waits on them, filed as an ask or
+/// not: hub %1014 slippi (2026-12-22) handed the human a sudo install step, filed no ask and read
+/// STALLED for 14h, drawing nudges its busy prompt refused and tripping fleet-bottleneck. Only a
+/// stall turns, and only with no subagent or detached job running: working, finished and conflict
+/// facts stay what they were, and the stall's reason rides along.
+fn asked_bucket(f: &Facts, b: String) -> String {
+    let running = f.job() == "agent" || f.or_dash(25) != "-";
+    match b.strip_prefix("STALLED").and_then(|r| r.strip_prefix(' ')) {
+        Some(why) if f.status() == "idle" && f.asked() == "1" && !running => {
+            format!("NEEDS its last turn hands you a question or a step ({why})")
+        }
+        _ => b,
     }
 }
 
@@ -613,11 +633,15 @@ fn idle_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
     if detached == "-" || job == "agent" {
         return Continue(note);
     }
-    let what = if job == "test" { "test" } else { "gate" };
+    let what = if matches!(job, "test" | "marked") {
+        "test"
+    } else {
+        "gate"
+    };
     if ge(idle, rule.idle_min) && session_finished(f, rule) {
         return Continue(format!(", detached {what} still running"));
     }
-    if !(lt(idle, stale) || job == "queue") {
+    if !(lt(idle, stale) || matches!(job, "queue" | "marked")) {
         return Continue(format!(", detached {what} idle over {stale}m"));
     }
     // A wait the facts name (CI running, a train, the landing queue) says more.
@@ -650,8 +674,9 @@ fn shell_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
     } else if quiet && (job == "jobs" || job == "none") {
         // Only a gate, test, build, checkout, subagent or event wait is work worth 120m.
         ", background shell is not a gate or test".into()
-    } else if lt(idle, stale) || job == "queue" {
-        // queue: a live landing-queue gate outlasts the threshold by design (ar-2346).
+    } else if lt(idle, stale) || matches!(job, "queue" | "marked") {
+        // queue: a live landing-queue gate outlasts the threshold by design (ar-2346); marked: a
+        // gate-test-run the session marked, which its own cap ends (ar-11860).
         return Break(format!("WORKING shell{cn}"));
     } else {
         // The threshold, not the minutes: a reason that changed every pass would re-nudge.
@@ -835,10 +860,10 @@ fn plan_blockers(f: &Facts, w: &mut Blockers) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn rule() -> Rule {
+    pub(crate) fn rule() -> Rule {
         Rule {
             idle_min: 10,
             stale_min: 120,
@@ -849,7 +874,7 @@ mod tests {
     }
 
     /// Facts from bash-style words: `b idle 0 0 0 30 1 ...`.
-    fn f(words: &str) -> Facts {
+    pub(crate) fn f(words: &str) -> Facts {
         Facts::new(
             &words
                 .split(' ')
@@ -1206,6 +1231,46 @@ mod tests {
         let carried = run.with(24, "ucp-1");
         assert_eq!(session_bucket(&carried, &r), "WORKING clean, nothing on the branch, no plan file, its item coord is carried by live items: ucp-1");
         assert!(!session_finished(&carried, &r));
+    }
+
+    #[test]
+    fn a_turn_handing_the_human_a_step_reads_needs_not_stalled() {
+        // hub %1014 slippi, 2026-12-23: idle 4.2h, clean, its item running, its last turn handing
+        // the human a sudo install step with no ask filed; the prompt took no keys.
+        let r = rule();
+        let slippi = at(
+            "idle 0 0 0 252 1 0 0 - - - 1",
+            &[
+                (17, "none"),
+                (20, "own:set-up-slippi-melee-online-and-the-gamec"),
+            ],
+        );
+        assert!(session_bucket(&slippi, &r).starts_with("STALLED "));
+        let asked = slippi.with(27, "1");
+        assert_eq!(
+            session_bucket(&asked, &r),
+            "NEEDS its last turn hands you a question or a step (clean, nothing on the branch, no plan file, its item set-up-slippi-melee-online-and-the-gamec is running here)"
+        );
+        // A filed ask still says so; a busy turn is still working; the work half is unchanged.
+        assert_eq!(
+            session_bucket(&asked.with(3, "1"), &r),
+            "NEEDS 1 pending ask(s)"
+        );
+        assert_eq!(session_bucket(&asked.with(1, "busy"), &r), "WORKING busy");
+        assert_eq!(session_finished(&asked, &r), session_finished(&slippi, &r));
+        // Only a stall turns: a running subagent, a detached gate or a chat session keeps its
+        // bucket, and an ask carrying on past one keeps its suffix.
+        let sub = asked.with(5, "30").with(17, "agent");
+        assert!(session_bucket(&sub, &r).starts_with("WORKING subagent"));
+        // Past FLEET_SHELL_STALE_MIN a subagent or detached gate still running stalls, and stays one.
+        assert!(session_bucket(&asked.with(17, "agent"), &r).starts_with("STALLED "));
+        assert!(session_bucket(&asked.with(25, "none"), &r).starts_with("STALLED "));
+        let chat = at("idle 0 0 0 252 1 0 0 - - - 1", &[(27, "1")]);
+        assert!(session_bucket(&chat, &r).starts_with("CHAT "));
+        assert_eq!(
+            session_bucket(&sub.with(3, "1"), &r),
+            "NEEDS 1 pending ask(s), carrying on"
+        );
     }
 
     #[test]

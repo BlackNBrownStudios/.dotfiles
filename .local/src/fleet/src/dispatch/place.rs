@@ -12,6 +12,8 @@
 //! own-runs HARNESS                 exit 0 when this machine runs the harness
 //! workers-free                     the run units free on the workers that take a session now
 //! remote-open                      exit 0 when some worker takes a session now
+//! hand-host-why NAME ITEM          why a hand start of the item (its JSON) would overfill that worker, from a probe of it now (the table's maps are not read)
+//! host-lacks-clone NAME DIR        exit 0 when the roster lists DIR for the worker and its probe found no checkout there
 //! store-split-why                  why no worker can see what this machine writes to the store now, or nothing
 //! booked                           `hub booked --json` as one line, or the line saying why it is unread
 
@@ -127,7 +129,7 @@ impl Table {
             .then(|| format!("the cluster's pod bookings are unread ({b})"))
     }
 
-    /// The room after a probe, `<slots> <young> <memory share %> <sessions|-> <why>`: the lesser of
+    /// The room after a probe, `<slots> <unseen cores> <memory share %> <sessions|-> <why>`: the lesser of
     /// what the machine's memory and its pace hold, the sessions it holds (`-` when it reported no
     /// memory) and what bounds them. Measured, not counted: a set number held razer-laptop at 15
     /// sessions with 18 GB free, load 3.5 on 16 threads (2026-12-08).
@@ -143,14 +145,13 @@ impl Table {
         let cores = self
             .agent_cores(name)
             .map_or(cores.to_string(), |n| n.to_string());
-        let (k, y) = (&self.knobs, r.young);
-        if let Some(slots) =
-            cpu_slots(num(load), num(&cores), cpu.f(), y as f64, k).filter(|slots| *slots < r.slots)
-        {
+        let k = &self.knobs;
+        let slots = cpu_slots(num(load), num(&cores), cpu.f(), r.unseen, k);
+        if slots < r.slots {
             r.slots = slots;
             r.why = format!(
-                "load {load}, {} cores its k3s pods book and {y} young {} at {} each, under the {} pace on {cores} cores: {slots} {}",
-                cpu.text(), session_noun(y), k.start_load, k.max_load, session_noun(slots)
+                "load {load}, {} cores its k3s pods book and {:.1} for new sessions it does not show yet, under the {} pace on {cores} cores: {slots} {}",
+                cpu.text(), r.unseen, k.max_load, session_noun(slots)
             );
         }
         let held = (!mem.is_empty()).then(|| sessions(mem));
@@ -252,7 +253,7 @@ impl Table {
     ///
     /// This machine's row is held by its own pace where the caller read it (SELF_PACE), and takes
     /// the lesser of its memory's room and the pace target's run units (UNITS_FREE). A worker's pace
-    /// is this runner's over its own load plus the CPU its pods book and its young sessions' starts,
+    /// is this runner's over its own load plus the CPU its pods book and its new sessions' unseen cores,
     /// on its agent cores; its room is the sessions its measured memory and pace hold.
     pub fn why(&self, name: &str, need: i64) -> Option<String> {
         if name == self.me {
@@ -348,20 +349,20 @@ impl Table {
     }
 
     fn over_pace(&self, name: &str, load: &str, cores: &str) -> Option<String> {
-        let (start, max) = (&self.knobs.start_load, &self.knobs.max_load);
-        let young: i64 = self.room_word(name, 1).parse().unwrap_or(0);
+        let max = &self.knobs.max_load;
+        let unseen = num(self.room_word(name, 1));
         let (cpu, _) = self.booking(name);
         let (count, kind) = match self.agent_cores(name) {
             Some(n) => (n.to_string(), "agent cores"),
             None => (cores.to_string(), "cores"),
         };
         let on = format!("{count} {kind}");
-        let pending = (cpu.f() + young as f64 * num(start)).to_string();
+        let pending = (cpu.f() + unseen).to_string();
         over_pace(load, &count, &pending, max).then(|| {
             if cpu.f() > 0.0 {
                 format!("{name}: load {load} plus the {} cores its k3s pods book (hub booked), on {on}, is over the {max} pace", cpu.text())
-            } else if young > 0 {
-                format!("{name}: load {load} plus {young} young {} at {start} each, on {on}, is over the {max} pace", session_noun(young))
+            } else if unseen > 0.0 {
+                format!("{name}: load {load} plus {unseen} for new sessions it does not show yet, on {on}, is over the {max} pace")
             } else {
                 format!("{name}: load {load} on {on} is over the {max} pace")
             }
@@ -402,10 +403,10 @@ impl Table {
     }
 }
 
-/// `<slots> <young> <memory share %> <sessions|-> <why>`, as room_word and room_why read it.
+/// `<slots> <unseen cores> <memory share %> <sessions|-> <why>`, as room_word and room_why read it.
 fn room_text(r: &Room, held: Option<usize>) -> String {
     let held = held.map_or("-".into(), |n| n.to_string());
-    format!("{} {} {} {held} {}", r.slots, r.young, r.share, r.why)
+    format!("{} {:.1} {} {held} {}", r.slots, r.unseen, r.share, r.why)
 }
 
 fn sessions(mem: &str) -> usize {
@@ -452,7 +453,49 @@ fn rooms(t: &Table, own: bool) -> Vec<(String, String)> {
     out
 }
 
+/// Why a hand start of an item of `need` run units on `host` would overfill it, or none: a pass's start is
+/// placed by `why` already, so only a hand start asks, from a probe of that one worker now, as a pass reads
+/// it. About 29 hand starts OOM-rebooted razer-laptop 2026-12-05, when only a pass checked its room (ar-8162).
+/// This machine's own row is the table's as given.
+fn hand_why(t: &mut Table, host: &str, need: i64) -> Option<String> {
+    if host != t.me {
+        for (map, rows) in super::probe::one(&t.roster, host) {
+            t.maps.entry(map).or_default().extend(rows);
+        }
+        t.maps
+            .entry("var".into())
+            .or_default()
+            .insert("booked".into(), read_booked());
+        let r: Vec<_> = rooms(t, false);
+        t.maps.entry("room".into()).or_default().extend(r);
+    }
+    t.why(host, need)
+}
+
+/// The roster lists `dir` for the worker, and its probe found no checkout there: the play that clones it has
+/// not run or failed, and a start would die in the worker's wt ("not a directory"), leaving the item queued
+/// for the next pass to try again (razer-laptop, unity-core-playground, 2026-11-24, ar-5245). A worker the
+/// probe could not reach lacks nothing.
+fn lacks_clone(t: &Table, name: &str, dir: &str) -> bool {
+    t.get("missing", name)
+        .is_some_and(|m| m.lines().any(|l| l == dir))
+}
+
 pub(crate) const OPS: &Ops = &[
+    ("hand-host-why", &[], 2, |c| {
+        let mut t = Table::load(c)?;
+        let it = json::parse(c.word(1, "an item")?.trim()).unwrap_or(Value::Null);
+        let need = i64::from(super::startrows::item_units(&it));
+        Ok(line(hand_why(&mut t, c.word(0, "a machine")?, need)))
+    }),
+    ("host-lacks-clone", &[], 2, |c| {
+        let t = Table::load(c)?;
+        Ok(verdict(lacks_clone(
+            &t,
+            c.word(0, "a machine")?,
+            c.word(1, "a directory")?,
+        )))
+    }),
     ("host-rooms", &["--own"], 0, |c| {
         for (name, room) in rooms(&Table::load(c)?, c.flag("--own").is_some()) {
             print!("{name}\0{room}\0");
@@ -501,9 +544,9 @@ pub(crate) mod tests {
             knobs: Knobs {
                 floor_pct: "20".into(),
                 burst_mib: 1024.0,
+                young_mib: 0.0,
                 settle_s: 300.0,
                 max_load: "0.7".into(),
-                start_load: "2".into(),
             },
             crit: "100".into(),
             sandbox: String::new(),
@@ -537,6 +580,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_checkout_the_probe_missed_is_lacked_and_an_unreached_worker_lacks_nothing() {
+        let mut t = table();
+        t.set("missing", "w1", "/r/app\n/r/x");
+        assert!(lacks_clone(&t, "w1", "/r/app") && lacks_clone(&t, "w1", "/r/x"));
+        // NEGATIVE CONTROL: a path that only opens a missing one, a clone that is there, a worker never probed
+        assert!(!lacks_clone(&t, "w1", "/r") && !lacks_clone(&t, "w1", "/r/dot"));
+        assert!(!lacks_clone(&t, "w2", "/r/app"));
+    }
+
+    #[test]
+    fn this_machine_s_hand_start_is_the_table_s_own_answer_and_no_probe_runs() {
+        let mut t = table();
+        t.set("var", "self_pace", "paced");
+        assert_eq!(hand_why(&mut t, "here", 1).as_deref(), Some("paced"));
+    }
+
+    #[test]
     fn the_entry_s_maps_read_back_by_name_a_value_s_newlines_kept() {
         let m = maps("probe\0w1\x001 2 3\0missing\0w1\0/a\n/b\0var\0units_free\0\0");
         assert_eq!(m["probe"]["w1"], "1 2 3");
@@ -564,7 +624,7 @@ pub(crate) mod tests {
             ("kit", "srt ghwf ", "w1 reports no harness it runs"),
             ("room", "0 0 0 - ", "w1 did not report its memory"),
             ("room", "0 0 0 2 no room", "w1 has room for 0 more sessions (no room)"),
-            ("room", "4 5 50 2 x", "w1: load 2.0 plus 5 young sessions at 2 each, on 16 agent cores, is over the 0.7 pace"),
+            ("room", "4 9.5 50 2 x", "w1: load 2.0 plus 9.5 for new sessions it does not show yet, on 16 agent cores, is over the 0.7 pace"),
         ] {
             let got = with(map, value);
             assert!(got.starts_with(want), "{map} {value}: {got}");
@@ -683,13 +743,13 @@ pub(crate) mod tests {
         t.set("mem", "w1", "mem 33554432 29360128 - - - 0\ns 1048576 3600");
         t.set("mem", "w2", "");
         let got = rooms(&t, false);
-        assert_eq!(got[0].1, "4 0 84 1 load 2.0, 0 cores its k3s pods book and 0 young sessions at 2 each, under the 0.7 pace on 16 cores: 4 sessions");
-        assert!(got[1].1.starts_with("0 0 0 - reported no memory"));
+        assert_eq!(got[0].1, "9 0.0 84 1 load 2.0, 0 cores its k3s pods book and 0.0 for new sessions it does not show yet, under the 0.7 pace on 16 cores: 9 sessions");
+        assert!(got[1].1.starts_with("0 0.0 0 - reported no memory"));
         t.set("probe", "w1", "0 64 1 60 0 1");
         t.roster[1].put("agent_cpus", Value::Null);
         assert!(rooms(&t, false)[0]
             .1
-            .starts_with("21 0 84 1 28.0 GiB available"));
+            .starts_with("21 0.0 84 1 28.0 GiB available"));
         t.set("probe", "w1", UNREACHABLE);
         assert_eq!(rooms(&t, false)[0].1, "0 0 0 -");
     }

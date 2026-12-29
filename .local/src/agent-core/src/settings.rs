@@ -1,7 +1,7 @@
 //! The settings layer in Rust, for every caller: bash runs it as `agent-core settings <verb>`, the
 //! fleet crate's shepherd, agent-ask, claude-acct and the wake budget call it in process. A
-//! setting's metadata is a row of the registry (`SETTINGS_REGISTRY`), its default the conf line,
-//! json or yaml path, opts token or row `default` the registry names, and an override from
+//! setting's metadata is a row of the registry (`SETTINGS_REGISTRY`), its default the conf line
+//! or row `default` the registry names, and an override from
 //! `SETTINGS_OVERRIDES` (`key|value|from|until|by`, a set `until` a window) lays over it: a window in
 //! force now, else the standing override, else the default. The writer of the overrides file is the
 //! `settings` CLI (its filter is jq); the format and the rules are in
@@ -11,10 +11,9 @@
 //! readers, and the writer of the history, are in `ops`.
 
 mod ops;
-mod ordered;
-pub use ops::{agent_session, live_rows, log, path_of_file, stale, AGENT_ENV};
+pub use ops::{agent_session, live_rows, log, stale, AGENT_ENV};
 
-use crate::{digits, truthy};
+use crate::digits;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -69,21 +68,12 @@ pub fn say(tool: &str, e: &str) {
     }
 }
 
-/// A conf's form past the plain `NAME=value` lines.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Form {
-    Json,
-    Yaml,
-    Opts,
-}
-
 #[derive(Default, Debug)]
 struct Conf {
     path: String,
     env: String,
     dir: String,
     file: String,
-    form: Option<Form>,
     prefix: String,
 }
 
@@ -95,7 +85,6 @@ struct Row {
     values: String,
     conf: String,
     default: Option<String>,
-    path: String,
     who: String,
     rule: String,
     file: String,
@@ -138,7 +127,6 @@ fn switch_row() -> Row {
         values: SWITCH_VALUES.join(","),
         conf: RUNNER.into(),
         default: None,
-        path: String::new(),
         who: "any".into(),
         rule: "settings-who-any".into(),
         file: String::new(),
@@ -204,65 +192,6 @@ fn among(values: &str, v: &str) -> bool {
     format!(",{values},").contains(&format!(",{v},"))
 }
 
-/// The path of the dot path `p` in `doc`, an array's element taken by its `name`
-/// (SETTINGS_JQ_PATH's `path_of`); None when a step before the last is not in `doc`.
-fn path_of(doc: &Value, p: &str) -> Option<Vec<Value>> {
-    let steps: Vec<&str> = p.split('.').collect();
-    let mut q: Vec<Value> = Vec::new();
-    for (i, step) in steps.iter().enumerate() {
-        match get_path(doc, &q) {
-            Some(Value::Array(a)) => {
-                let n = a
-                    .iter()
-                    .position(|e| e.get("name").and_then(Value::as_str) == Some(step))?;
-                q.push(Value::from(n));
-            }
-            Some(Value::Object(o)) if i == steps.len() - 1 || o.contains_key(*step) => {
-                q.push(Value::from(*step));
-            }
-            _ => return None,
-        }
-    }
-    Some(q)
-}
-
-fn get_path<'a>(doc: &'a Value, q: &[Value]) -> Option<&'a Value> {
-    q.iter().try_fold(doc, |cur, k| match k {
-        Value::String(name) => cur.get(name.as_str()),
-        Value::Number(n) => cur.get(n.as_u64()? as usize),
-        _ => None,
-    })
-}
-
-/// The value at dot path `name` of `doc` as jq's `tostring` prints it; empty when none.
-fn json_default(doc: &Value, name: &str) -> String {
-    path_of(doc, name)
-        .and_then(|q| get_path(doc, &q))
-        .filter(|v| !v.is_null())
-        .map(|v| match v {
-            Value::String(t) => t.clone(),
-            v => v.to_string(),
-        })
-        .unwrap_or_default()
-}
-
-/// A yaml conf as JSON, through python3 and its yaml module (no yaml crate
-/// is a dependency of this layer); None, with the one line naming the file and why on stderr.
-fn yaml_json(file: &Path) -> Option<Value> {
-    const PY: &str = "import json, sys\ntry:\n    import yaml\n    with open(sys.argv[1]) as f:\n        json.dump(yaml.safe_load(f), sys.stdout)\nexcept Exception as e:\n    sys.exit(f\"settings: cannot read the yaml conf {sys.argv[1]}: {e}\")";
-    let o = std::process::Command::new("python3")
-        .args(["-I", "-c", PY])
-        .arg(file)
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::inherit())
-        .output()
-        .ok()?;
-    o.status
-        .success()
-        .then(|| serde_json::from_slice(&o.stdout).ok())
-        .flatten()
-}
-
 /// The value of FILE's first `NAME=` line, the characters of `drop` taken out; None when it has no such line or cannot be read.
 fn conf_line(file: &Path, name: &str, drop: &[char]) -> Option<String> {
     let lead = format!("{name}=");
@@ -307,20 +236,11 @@ fn row_shape(k: &str, v: &str, f: &str, u: &str) -> bool {
 impl Conf {
     /// One `confs` entry of the registry.
     fn of(c: &Value) -> Conf {
-        let form = [
-            ("json", Form::Json),
-            ("yaml", Form::Yaml),
-            ("opts", Form::Opts),
-        ]
-        .into_iter()
-        .find(|(k, _)| truthy(c.get(*k)))
-        .map(|(_, f)| f);
         Conf {
             path: s(c.get("path")),
             env: s(c.get("env")),
             dir: s(c.get("dir")),
             file: s(c.get("file")),
-            form,
             prefix: s(c.get("prefix")),
         }
     }
@@ -339,7 +259,6 @@ impl Row {
                 .as_object()
                 .filter(|o| o.contains_key("default"))
                 .map(|o| s(o.get("default"))),
-            path: s(r.get("path")),
             who: s(r.get("who")),
             rule: s(r.get("rule")),
             file: s(r.get("file")),
@@ -682,9 +601,6 @@ impl Settings {
         let Some(r) = self.row(key).filter(|r| !r.conf.is_empty()) else {
             return String::new();
         };
-        if !r.path.is_empty() {
-            return r.path.clone();
-        }
         self.conf_key(&r.conf, key)
     }
 
@@ -700,40 +616,11 @@ impl Settings {
             return String::new();
         };
         let name = self.conf_name(key);
-        let form = self.confs.get(&r.conf).and_then(|c| c.form);
         let file = Path::new(&file);
         if self.implicit(key) {
             return conf_switch(file);
         }
-        match form {
-            Some(Form::Json) => std::fs::read_to_string(file)
-                .ok()
-                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-                .map(|d| json_default(&d, &name))
-                .unwrap_or_default(),
-            Some(Form::Yaml) => yaml_json(file)
-                .map(|d| json_default(&d, &name))
-                .unwrap_or_default(),
-            Some(Form::Opts) => {
-                let (src, opt) = name
-                    .rsplit_once('.')
-                    .unwrap_or((name.as_str(), name.as_str()));
-                let opt = format!("{opt}=");
-                std::fs::read_to_string(file)
-                    .ok()
-                    .and_then(|t| {
-                        t.lines().find_map(|l| {
-                            let w: Vec<&str> = l.split_whitespace().collect();
-                            (w.first() == Some(&src))
-                                .then(|| w.iter().skip(3).find_map(|t| t.strip_prefix(&opt)))
-                                .flatten()
-                                .map(str::to_string)
-                        })
-                    })
-                    .unwrap_or_default()
-            }
-            None => conf_line(file, &name, &['"', '\'']).unwrap_or_default(),
-        }
+        conf_line(file, &name, &['"', '\'']).unwrap_or_default()
     }
 
     /// The value in force, typed; Err names the key and the file when it is not a setting, is
@@ -796,8 +683,6 @@ mod tests {
       "confs": {
         "pace": {"path": "pace.conf"},
         "runner": {"dir": "RUNNERS", "file": "{id}.conf"},
-        "classes": {"path": "classes.json", "json": true},
-        "source": {"path": "sources", "opts": true},
         "dispatch": {"path": "dispatch.conf", "prefix": "DISPATCH_"}
       },
       "settings": [
@@ -806,11 +691,8 @@ mod tests {
         {"key": "pace.CAP", "type": "int", "default": 10, "raise_needs_end": true},
         {"key": "runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN", "type": "int", "conf": "runner"},
         {"key": "runner.shepherd.ENABLED", "type": "enum", "values": ["yes", "no"], "conf": "runner"},
-        {"key": "classes.window_days", "type": "int", "min": 1, "max": 90, "conf": "classes"},
-        {"key": "classes.bug.share", "type": "float", "conf": "classes", "path": "classes.bug.share"},
-        {"key": "source.codex.reserve", "type": "int", "conf": "source"},
         {"key": "dispatch.MAX_LOAD", "type": "int", "conf": "dispatch"},
-        {"key": "source.ALERT", "type": "list", "values": ["a", "b", "c"], "default": "a,b"},
+        {"key": "pace.NAMES", "type": "list", "values": ["a", "b", "c"], "default": "a,b"},
         {"key": "session.IDLE", "type": "int", "default": 60},
         {"key": "safety.SWITCH", "type": "locked", "reason": "It guards the gate.", "file": "x.conf", "rule": "r1"}
       ]
@@ -830,11 +712,6 @@ mod tests {
             "runners/shepherd.conf",
             "FLEET_SHEPHERD_DEBOUNCE_MIN=30\nENABLED='no '\n",
         );
-        w(
-            "classes.json",
-            r#"{"window_days": 14, "classes": [{"name": "bug", "share": 0.25}]}"#,
-        );
-        w("sources", "codex host x reserve=7 cap=3\nclaude host y\n");
         w("dispatch.conf", "DISPATCH_MAX_LOAD=24\n");
         w("overrides", overrides);
         let paths = Paths {
@@ -863,7 +740,7 @@ mod tests {
     }
 
     #[test]
-    fn each_conf_form_reads_its_default() {
+    fn each_conf_reads_its_default() {
         let (_f, s) = fx("forms", "");
         assert_eq!(s.get("pace.WAKE_SETTLE_MIN").unwrap(), "3");
         assert_eq!(s.get("pace.SLACK").unwrap(), "0.5");
@@ -872,11 +749,8 @@ mod tests {
                 .unwrap(),
             "30"
         );
-        assert_eq!(s.get("classes.window_days").unwrap(), "14");
-        assert_eq!(s.get("classes.bug.share").unwrap(), "0.25");
-        assert_eq!(s.get("source.codex.reserve").unwrap(), "7");
         assert_eq!(s.get("dispatch.MAX_LOAD").unwrap(), "24");
-        assert_eq!(s.get("source.ALERT").unwrap(), "a,b");
+        assert_eq!(s.get("pace.NAMES").unwrap(), "a,b");
         assert_eq!(s.get("session.IDLE").unwrap(), "60");
         assert_eq!(s.source("pace.WAKE_SETTLE_MIN").as_deref(), Some("default"));
     }
@@ -885,19 +759,19 @@ mod tests {
     fn a_window_beats_the_standing_override_and_an_ended_one_falls_back() {
         let (_f, s) = fx(
             "layers",
-            "pace.WAKE_SETTLE_MIN|5|1||me\npace.WAKE_SETTLE_MIN|1|900|1100|me\nsource.ALERT|c|1|999|me\n",
+            "pace.WAKE_SETTLE_MIN|5|1||me\npace.WAKE_SETTLE_MIN|1|900|1100|me\npace.NAMES|c|1|999|me\n",
         );
         assert_eq!(s.get("pace.WAKE_SETTLE_MIN").unwrap(), "1");
         assert_eq!(
             s.source("pace.WAKE_SETTLE_MIN").as_deref(),
             Some("window 1100")
         );
-        assert_eq!(s.get("source.ALERT").unwrap(), "a,b");
+        assert_eq!(s.get("pace.NAMES").unwrap(), "a,b");
         assert_eq!(
             s.overrides("pace").unwrap(),
             vec![("pace.WAKE_SETTLE_MIN".into(), "1".into())]
         );
-        assert_eq!(s.override_of("source.ALERT").unwrap(), None);
+        assert_eq!(s.override_of("pace.NAMES").unwrap(), None);
     }
 
     #[test]
@@ -946,7 +820,7 @@ mod tests {
     }
 
     #[test]
-    fn check_holds_types_bounds_and_the_class_pair() {
+    fn check_holds_types_and_bounds() {
         let (_f, s) = fx("check", "");
         assert!(s.check("pace.WAKE_SETTLE_MIN", "6").is_ok());
         assert_eq!(
@@ -962,11 +836,11 @@ mod tests {
         );
         assert!(s.check("pace.SLACK", "-0.5").is_ok());
         assert!(s.check("pace.SLACK", "1.").is_err());
-        assert!(s.check("source.ALERT", "a,c,").is_ok());
-        assert!(s.check("source.ALERT", "a,,c").is_err());
+        assert!(s.check("pace.NAMES", "a,c,").is_ok());
+        assert!(s.check("pace.NAMES", "a,,c").is_err());
         assert_eq!(
-            s.check("source.ALERT", "d").unwrap_err(),
-            "source.ALERT takes a comma-separated list of a, b, c, not 'd'"
+            s.check("pace.NAMES", "d").unwrap_err(),
+            "pace.NAMES takes a comma-separated list of a, b, c, not 'd'"
         );
         assert_eq!(
             s.check("runner.shepherd.ENABLED", "maybe").unwrap_err(),
