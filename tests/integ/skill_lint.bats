@@ -916,6 +916,22 @@ listing_report() {
   refute_output --partial "ARGSUB"
 }
 
+@test "BARECLAUDE: a child started as the bare claude binary fails; claude-acct run and prose pass" {
+  d=$(mkskill ops child)
+  printf '%s\n' 'A child runs `~/.local/bin/claude -p --mcp-config x.json`.' \
+    'timeout 1200 "$HOME/.local/bin/claude" --model haiku --print < prompt.md' >> "$d/SKILL.md"
+  lint
+  assert_failure
+  assert_output --partial "BARECLAUDE"
+  assert_output --partial "SKILL.md:14,15"
+  d=$(mkskill ops child)
+  printf '%s\n' 'A child runs `~/.local/bin/claude-acct run -p --mcp-config x.json`.' \
+    'A `claude -p` child has no terminal. The binary is `~/.local/bin/claude`.' \
+    'Never `~/.local/bin/claude -p`: it has no token.' >> "$d/SKILL.md"
+  lint
+  assert_success
+}
+
 @test "GHWATCH: a skill that hands a session a gh watch fails and names the lines; naming the form passes" {
   d=$(mkskill ops watcher)
   printf '%s\n' 'Wait on it (`gh run watch <id> --exit-status`).' 'gh run watch "$(gh run list -L 1)"' \

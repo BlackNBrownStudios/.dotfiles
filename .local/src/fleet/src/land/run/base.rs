@@ -36,7 +36,7 @@ pub(super) struct Policy {
 }
 
 /// `<key> <value>` lines, a key left out keeping its default.
-fn policy_of(lines: &str) -> Policy {
+pub(super) fn policy_of(lines: &str) -> Policy {
     let of = |key: &str| {
         let line = lines.lines().rfind(|l| l.split(' ').next() == Some(key));
         line.map(|l| l[key.len()..].trim())
@@ -118,6 +118,15 @@ impl Land {
         self.c.fj.is_empty() && (self.policy().queue || self.policy().unread)
     }
 
+    /// The `base` gate, before the checks: an outage landing's own gate, else the base caught up with.
+    pub(super) fn base_gate(&mut self) -> Gate {
+        if self.c.outage {
+            self.outage_gate()
+        } else {
+            self.catch_up_before()
+        }
+    }
+
     /// Whether the merge goes through the base's merge queue. Its merge_group run tests the head merged with the base
     /// and the PRs ahead of it, so no merge-up is pushed before or after the checks, and landers take no turns: the
     /// queue orders them (~/.local/src/docs/ci.md, Gate correctness).
@@ -143,13 +152,7 @@ impl Land {
 
     /// Whether HEAD merges with the base cleanly.
     fn merges(&self) -> bool {
-        git_ok(&[
-            "merge-tree",
-            "--write-tree",
-            "--quiet",
-            "HEAD",
-            &self.c.onto(),
-        ])
+        trial_merge(".", "HEAD", &self.c.onto()).0 == 0
     }
 
     /// On a queue base, a head whose merge with the base conflicts stops with exit 3, nothing merged or pushed: GitHub
@@ -162,8 +165,7 @@ impl Land {
             return Ok(());
         }
         let onto = self.c.onto();
-        let args = ["merge-tree", "--write-tree", "--quiet", "HEAD", &onto];
-        let (rc, out, err) = run(std::process::Command::new("git").args(args));
+        let (rc, out, err) = trial_merge(".", "HEAD", &onto);
         match rc {
             0 => {
                 println!("fetch: {onto} moved on by {behind}; {}'s merge queue tests the head merged with it, so no merge-up", self.c.base);
@@ -412,6 +414,33 @@ impl Land {
         Ok(())
     }
 
+    /// Before the checks: a queue base only refuses a head that conflicts with it, and any other base is merged into a
+    /// head behind it, unless the head's own checks are live (head_checks_live).
+    pub(super) fn catch_up_before(&mut self) -> Gate {
+        if self.queue_base() {
+            return self.queue_conflict();
+        }
+        if !self.head_checks_live() {
+            self.catch_up(Up::Before)?;
+        }
+        Ok(())
+    }
+
+    /// The checks, then the base that moved during them: a queue base only refuses a conflict, and any other is caught
+    /// up with, each merged-up head waiting on its own checks.
+    pub(super) fn checks_caught_up(&mut self) -> Gate {
+        self.wait_checks()?;
+        if self.queue_base() {
+            return self.queue_conflict();
+        }
+        let mut waits = self.before_waits;
+        while self.catch_up(Up::After(waits))? {
+            self.wait_checks()?;
+            waits += 1;
+        }
+        Ok(())
+    }
+
     /// Merge the base into a head behind it and push; true once pushed, false when nothing was merged. Before and after
     /// may land or wait behind a move that cannot touch the head.
     pub(super) fn catch_up(&mut self, when: Up) -> Gate<bool> {
@@ -500,9 +529,56 @@ impl Land {
     }
 }
 
+/// `git merge-tree --write-tree HEAD ONTO` in DIR (HEAD the head given), as [`run`] answers it: 0 clean, 1 a conflict (or a ref git cannot read), else a failure.
+/// Never `--quiet`: git 2.56.1 exits 0 with it on a real content conflict (ar-11547).
+fn trial_merge(dir: &str, head: &str, onto: &str) -> (i32, String, String) {
+    run(std::process::Command::new("git").args([
+        "-C",
+        dir,
+        "merge-tree",
+        "--write-tree",
+        head,
+        onto,
+    ]))
+}
+
+#[cfg(test)]
+pub(in crate::land::run) mod catchup;
+#[cfg(test)]
+mod forgejo;
+#[cfg(test)]
+mod moves;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::Scratch;
+
+    #[test]
+    fn a_trial_merge_is_1_on_a_content_conflict_and_0_when_clean() {
+        let s = Scratch::new("land-trial-merge");
+        let d = s.0.to_string_lossy().to_string();
+        let g = |args: &[&str]| {
+            let mut all = vec!["-C", &d, "-c", "user.name=t", "-c", "user.email=t@t"];
+            all.extend(args);
+            git(&all).unwrap()
+        };
+        g(&["init", "-q", "-b", "main"]);
+        let commit = |text: &str, file: &str| {
+            std::fs::write(format!("{d}/{file}"), text).unwrap();
+            g(&["add", file]);
+            g(&["commit", "-q", "-m", text]);
+        };
+        commit("base\n", "f");
+        g(&["checkout", "-q", "-b", "side"]);
+        commit("side\n", "f");
+        g(&["checkout", "-q", "main"]);
+        commit("main\n", "f");
+        assert_eq!(trial_merge(&d, "side", "main").0, 1);
+        g(&["checkout", "-q", "-b", "other", "main~1"]);
+        commit("other\n", "g");
+        assert_eq!(trial_merge(&d, "other", "main").0, 0);
+    }
 
     #[test]
     fn a_policy_not_read_is_strict_and_requires_nothing() {

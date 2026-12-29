@@ -22,6 +22,9 @@ pub const OWNERS: [&str; 2] = ["human", "agent"];
 pub const TREE: &str = "tree";
 
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
+use agent_core::board_count::STARTED;
+
+pub use agent_core::board_count::RowGroup;
 pub use agent_core::board_feed::{ProfileTotal, Project, Sprint, Totals};
 
 /// The rows under an epic: open ones and closed ones, counted over the whole feed.
@@ -58,8 +61,11 @@ pub struct Row {
     /// before then (notes-cli `at_gate::held_until`, read off the tag on each feed).
     pub held_until: Option<String>,
     /// An open row nothing is working and dispatch will not take: parked by the human's
-    /// `#hold/row-<id>` (notes-cli `dispatch_hold`). The AGENTS chip leaves it out.
+    /// `#hold/row-<id>` (notes-cli `dispatch_hold`).
     pub parked: bool,
+    /// An open agent row's place in the board's one count (`Totals::board`): started, ready,
+    /// blocked or scheduled, and why. None on any other row, and while dispatch's record is unread.
+    pub group: Option<RowGroup>,
     pub priority: String,
     pub tier: Option<u8>,
     pub worker: Option<String>,
@@ -123,7 +129,7 @@ pub struct Row {
     /// The state of the queue item whose `row:` names it (`queued`, `running`, `waiting`,
     /// `review`), set by `queue_states`.
     pub queue: Option<String>,
-    /// Where the task sits in the flow: a `flow.json` state id (`inbox`, `backlog`, `queued`,
+    /// Where the task sits in the flow: a pipeline state id (`inbox`, `backlog`, `queued`,
     /// `running`, `waiting`, `review`, `done`). Set by [`all`], empty on a row read straight from
     /// the feed.
     pub stage: String,
@@ -320,14 +326,21 @@ impl Row {
     }
 
     /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
-    /// started, never an epic nor held, or an agent row on the agent board.
+    /// started, never an epic nor held, or an agent row on the agent board, one that cannot start
+    /// yet included.
     /// The Tasks card ranks its late and requested rows over these, so its parts sum to `open`.
     pub fn on_board(&self) -> bool {
         match self.who() {
             "human" => self.state != "done" && !self.is_epic() && !self.held(),
-            "agent" => self.state != "done" && !self.is_epic() && !self.held() && !self.parked,
+            "agent" => self.on_agent_board(),
             _ => false,
         }
+    }
+
+    /// An open row an agent owns: what `Totals::board` counts and the `agents` chip lists
+    /// (notes-cli `FeedRow::on_agent_board`).
+    pub fn on_agent_board(&self) -> bool {
+        self.who() == OWNERS[1] && self.state != "done" && !self.is_epic()
     }
 
     /// An epic: a row the sweep lays out in the `epics` section. It lists on its own chip, never
@@ -373,6 +386,11 @@ impl Row {
         (self.stage == "done" || self.state == "done")
             .then(|| self.finished.as_deref().or(self.closed.as_deref()))
             .flatten()
+    }
+
+    /// In the group dispatch calls started, whatever its sheet says.
+    fn started(&self) -> bool {
+        self.group.as_ref().is_some_and(|g| g.group == STARTED)
     }
 
     /// Started (`[/]`).
@@ -429,6 +447,8 @@ impl crate::table::Row for Row {
             "priority" => text(&self.priority),
             "project" => some(self.project.as_deref()),
             "owner" => text(self.who()),
+            // Its queue item is live and the sheet does not say so yet: the count has it started.
+            "state" if self.state == "open" && self.started() => text("doing"),
             "state" if self.held() => text("held"),
             // An open row the human parked is no more open work than a held one.
             "state" if self.parked && self.state == "open" => text("parked"),
@@ -491,13 +511,7 @@ impl crate::table::Row for Row {
     fn in_state(&self, s: &str) -> bool {
         match s {
             // The open tasks an agent owns, open or started.
-            "agents" => {
-                self.who() == OWNERS[1]
-                    && self.state != "done"
-                    && !self.is_epic()
-                    && !self.held()
-                    && !self.parked
-            }
+            "agents" => self.on_agent_board(),
             "epics" => self.is_epic(),
             // Every open row, epics and held ones too, in `tree` order: epic, story, subtask.
             TREE => self.state != "done",
@@ -857,6 +871,12 @@ pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {
     for r in &mut f.rows {
         r.filed_today = r.filed.as_deref() == Some(f.day.as_str());
     }
+    groups::fill(
+        &mut f,
+        runner,
+        crate::holder::broker,
+        chrono::Utc::now().timestamp(),
+    );
     f.titles(&crate::plans::home());
     for r in focus {
         match f.focus.iter_mut().find(|c| c.profile == r.profile) {
@@ -1287,6 +1307,8 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
 
 mod action;
 pub mod count;
+mod groups;
+pub use groups::entries;
 mod join;
 #[cfg(test)]
 mod one_type;
@@ -1298,6 +1320,8 @@ mod sprints;
 pub use sprints::*;
 #[cfg(test)]
 mod active_tests;
+#[cfg(test)]
+mod board_tests;
 #[cfg(test)]
 mod lane_tests;
 #[cfg(test)]

@@ -118,6 +118,7 @@ mod tests {
             ADMIT_WALK,
             PLAN_APPROVED_EPIC,
             ADMIT_PLAN_PHASE,
+            ADMIT_LANDED,
         ] {
             assert!(t.on(id), "{id} is no active row of the fixture");
         }

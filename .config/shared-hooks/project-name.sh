@@ -283,8 +283,7 @@ project_release_lib() {
 project_tag_scope() {
   local repo not
   _PTS_REPO="$(project_repo_path "$1")"
-  [ -n "$_PTS_REPO" ] && [ -d "$_PTS_REPO/.git" ] || return 1
-  project_release_lib || return 1
+  project_release_lib && git_checkout "$_PTS_REPO" || return 1
   repo="$(project_repo_name "$1")"
   _PTS_GLOB="$(project_field "$1" tagGlob)"
   { IFS= read -r _PTS_BUILDS; IFS= read -r not; } < <(jq -r --arg n "$1" --arg r "$repo" '
@@ -549,3 +548,4 @@ project_known() {
 
 # resolve_project_name <dir> -> the project <dir> belongs to (Registry::project_for_path).
 resolve_project_name() { _pn_core for-path "$1"; }
+# Rust or bash: Rust: lessons scoring and the project registry lookups and checks over the sheets and the board | carried by: outbox: lessons, quarantine-expiry and the project registry checks in Rust | system: dispatch

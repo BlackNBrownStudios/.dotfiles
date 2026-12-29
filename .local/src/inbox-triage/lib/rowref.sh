@@ -186,3 +186,4 @@ known_lines() {
   ROWREF_REST="$VALIDATE_REST"
   return "$rc"
 }
+# Rust or bash: Rust, notes-cli | carried by: outbox: inbox-triage routing in Rust | system: notes

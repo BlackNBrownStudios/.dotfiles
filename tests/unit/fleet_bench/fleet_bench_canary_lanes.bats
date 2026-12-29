@@ -493,7 +493,7 @@ echo "$2: room"; exit 0
   assert_line --partial $'codex/sol@high\t1 runs'
 }
 
-@test "canary lanes: list --by harness,model compares lanes on outcome rows and with claude on their shared tasks, and the canary_ KPIs read the claude lane alone" {
+@test "canary lanes: list --by harness,model compares lanes on outcome rows and with claude on their shared tasks, and its sessions leave the human KPIs" {
   kpi_setup; kpi_fixture; canary_fixture
   out_row game '{session_id: "c1", project: "game", updated_epoch: ($t - 86400), cost_usd: 3, duration_s: 600, activity: {api_messages: 40}}'
   out_row game '{session_id: "x1", project: "game", updated_epoch: ($t - 86400), duration_s: 1200, tokens_total: 3000000, activity: {api_messages: 90}}'
@@ -545,15 +545,14 @@ echo "$2: room"; exit 0
   assert_output --partial 'is not a task (id, project, base, merge or oracle.script with oracle.answer, task, pts,'
   rm "$BENCH_CANARY_DIR/big.json" "$BENCH_CANARY_DIR/nopts.json"
   mv "$SANDBOX/canary.before" "$FLEET_BENCH_DIR/canary.jsonl"
-  # Both codex sessions leave the human KPIs too (an eval is not work), but only the claude baseline scores canary_:
-  # the haiku lane pins an effort, so it is a lane beside claude, not a claude run; so is a claude run on a context
-  # condition, whose failed run moves no canary_ KPI and lists as a lane of its own.
+  # Both codex sessions leave the human KPIs too (an eval is not work). A claude run on a context condition lists as
+  # a lane of its own.
   jq -cn --argjson t "$T0" '{epoch: ($t - 86000), run: "m", id: "greet", session_id: "c9", context: "minimal", pass: false}' >> "$FLEET_BENCH_DIR/canary.jsonl"
   run "$SUBJECT" canary list --by harness,model
   assert_line --partial $'claude/-#minimal\t'
   run "$SUBJECT" kpi --json
-  run jq -c '[.sessions["7d"], .canary_runs["7d"], .canary_pass_rate["7d"], .canary_cost_per_task["7d"]]' <<<"$output"
-  assert_output '[1,1,1,3]'
+  run jq -c '.sessions["7d"]' <<<"$output"
+  assert_output 1
 }
 
 @test "canary score: an item whose first run scored not run scores again when it is queued again; a run that scored is refused a second score" {
@@ -621,9 +620,6 @@ echo "$2: room"; exit 0
   assert_line --partial $'go/glm\t2 runs (+2 not run)\t1 tasks\tpass 0.5'
   run "$SUBJECT" canary list
   assert_output $'greet\to/r#7\t6 runs\tg4: not run (timeout)\t2 pts'
-  run "$SUBJECT" kpi --json
-  run jq -c '[.canary_runs["7d"], .canary_pass_rate["7d"]]' <<<"$output"
-  assert_output '[1,1]'
 }
 
 @test "canary score: a queue item's row records its harness and model, the launcher's own when the item has none yet; an item with no model is refused before the oracle runs; verdict reads the run's row" {
@@ -840,7 +836,7 @@ echo "$2: room"; exit 0
   export BENCH_CANARY_PAIRS="$SANDBOX/pairs.json" BENCH_CANARY_LANES="$SANDBOX/no-lanes" BENCH_ROOM_CMD=room-stub BENCH_CLAUDE_VERSION_CMD=version-stub
   printf '#!/usr/bin/env bash\necho room\n' > "$SANDBOX/bin/room-stub"; chmod +x "$SANDBOX/bin/room-stub"
   printf '#!/usr/bin/env bash\necho "${CC_V:-2.1.357} (Claude Code)"\n' > "$SANDBOX/bin/version-stub"; chmod +x "$SANDBOX/bin/version-stub"
-  echo '{"effort":"medium","models":["claude-opus-5-5","claude-opus-5-6"],"tasks":["greet"]}' > "$BENCH_CANARY_PAIRS"
+  echo '{"sets":[{"effort":"medium","models":["claude-opus-5-5","claude-opus-5-6"],"tasks":["greet"]}]}' > "$BENCH_CANARY_PAIRS"
   lane() { jq -c --arg t "check(canary): greet $week claude/$1@medium" 'select(.title == $t) | [.model, .effort, .priority]' "$CQ"/*.json; }
   run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
@@ -874,12 +870,12 @@ echo "$2: room"; exit 0
   CC_V=2.1.358 run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
   refute_output --partial 'claude/claude-opus'
-  echo '{"effort":"medium","models":["claude-sonnet-5-5"],"tasks":["greet"]}' > "$BENCH_CANARY_PAIRS"
+  echo '{"sets":[{"effort":"medium","models":["claude-sonnet-5-5"],"tasks":["greet"]}]}' > "$BENCH_CANARY_PAIRS"
   jq -cn '{epoch: 340, run: "p5", id: "greet", harness: "claude", model: "claude-sonnet-5-5", effort: "medium", pass: true, rc: 0}' >> "$FLEET_BENCH_DIR/canary.jsonl"
   run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
   assert_equal "$(lane claude-sonnet-5-5)" '["claude-sonnet-5-5","medium","low"]'
-  echo '{"effort":"medium","models":["claude-opus-5-5","claude-opus-5-6"],"tasks":["greet"]}' > "$BENCH_CANARY_PAIRS"
+  echo '{"sets":[{"effort":"medium","models":["claude-opus-5-5","claude-opus-5-6"],"tasks":["greet"]}]}' > "$BENCH_CANARY_PAIRS"
   # An unknown version or a model named by alias is said, queues no pair, and fails no other lane.
   rm "$CQ"/*.json
   BENCH_CLAUDE_VERSION_CMD=false run "$SUBJECT_TRIAGE" canary queue --max 9
@@ -887,14 +883,14 @@ echo "$2: room"; exit 0
   assert_line "fleet-bench: canary: the Claude Code version is unknown (false printed none), so no pair run is queued"
   assert_equal "$(ls "$CQ"/*.json | wc -l)" 1
   rm "$CQ"/*.json
-  echo '{"effort":"medium","models":["opus"],"tasks":["greet"]}' > "$BENCH_CANARY_PAIRS"
+  echo '{"sets":[{"effort":"medium","models":["opus"],"tasks":["greet"]}]}' > "$BENCH_CANARY_PAIRS"
   run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
-  assert_output --partial 'needs models (full Claude ids), tasks (ids) and an effort, so no pair run is queued'
+  assert_output --partial 'needs sets, each with models (full Claude ids), tasks (ids) and an effort, so no pair run is queued'
   assert_equal "$(ls "$CQ"/*.json | wc -l)" 1
   # A pair lane that cannot be queued (a task with no file) is said and fails no pass, as a bad ablation set does.
   rm "$CQ"/*.json
-  echo '{"effort":"medium","models":["claude-opus-5-6"],"tasks":["nosuch"]}' > "$BENCH_CANARY_PAIRS"
+  echo '{"sets":[{"effort":"medium","models":["claude-opus-5-6"],"tasks":["nosuch"]}]}' > "$BENCH_CANARY_PAIRS"
   run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
   assert_output --partial 'nosuch'

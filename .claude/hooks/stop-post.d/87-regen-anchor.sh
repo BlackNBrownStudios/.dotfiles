@@ -55,3 +55,4 @@ ANCHORS="$(store_dir anchors)" || exit 0
 timeout 20 "$REGEN" "$PROJECT_NAME" >/dev/null 2>&1 || true
 
 exit 0
+# Rust or bash: Bash: glue, a Claude hook that reads its payload and calls our tools as programs | carried by: stays | system: notes

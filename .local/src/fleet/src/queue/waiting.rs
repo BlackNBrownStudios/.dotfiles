@@ -2,7 +2,7 @@
 //! Waiting row whose gates all read clear, by the gate verb's own evaluation, to the top of its sheet's
 //! Tasks through `notes ptask release`; `held-tasks` checks that no open Tasks row, a later release's
 //! included, waits on an `after/`, `at/` or `ask/` gate. Both say so when the board cannot be read, and
-//! neither reads a held queue item: that is `dispatch-held`'s.
+//! neither reads a held queue item.
 
 use super::board::{self, Row};
 use super::gate::{Line, Taken};
@@ -18,7 +18,7 @@ pub struct Said {
 }
 
 /// The exit of a board or gate that could not be read.
-pub const EX_UNREAD: i32 = 2; // mechanism: an exit contract, as gate and dispatch-held read it
+pub const EX_UNREAD: i32 = 2; // mechanism: an exit contract, as gate reads it
 
 /// The gate families a row waits in Waiting for, which no open Tasks row may carry unclear.
 pub(crate) const WAITING_GATES: [&str; 3] = ["after/", "at/", "ask/"];

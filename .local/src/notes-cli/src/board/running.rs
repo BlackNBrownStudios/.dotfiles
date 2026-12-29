@@ -11,20 +11,12 @@ impl FeedRow {
     }
 }
 
-/// Fill `t.running` and `t.queued` over the rows `doing` counts (a task either owner
-/// holds, never an epic), and `agent_running` and `agent_queued` over the agent board, whose other
-/// rows are open and wait.
+/// Fill `t.running` and `t.queued` over the rows `doing` counts: a task either owner holds, never
+/// an epic.
 pub(super) fn count_running(t: &mut Totals, rows: &[FeedRow]) {
     let doing = |r: &&FeedRow| r.state == "doing" && r.on_board();
     t.running = rows.iter().filter(doing).filter(|r| r.is_running()).count();
     t.queued = t.doing - t.running;
-    let board = || {
-        rows.iter()
-            .filter(|r| r.on_agent_board() && r.state == "doing")
-    };
-    t.agent_running = board().filter(|r| r.is_running()).count();
-    t.agent_queued = board().count() - t.agent_running;
-    t.backlog = (t.agent.saturating_sub(t.agent_running)).saturating_sub(t.agent_queued);
 }
 
 #[cfg(test)]
@@ -53,8 +45,7 @@ mod tests {
     }
 
     // A `doing` row is running only with `run:` in its marker; without it a queue item holds the
-    // row and nothing works it. The totals split `doing` that way, and the agent board's split
-    // rides beside them so a bar can read running, queued and waiting apart.
+    // row and nothing works it. The totals split `doing` that way.
     #[test]
     fn doing_rows_split_into_running_and_queued() {
         let dir = sheet(
@@ -87,11 +78,6 @@ mod tests {
             (t.doing, t.running, t.queued),
             (4, 2, 2),
             "running and queued split doing"
-        );
-        assert_eq!(
-            (t.agent, t.agent_running, t.agent_queued),
-            (5, 2, 1),
-            "the agent board: 2 running, 1 queued, 2 open rows waiting"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

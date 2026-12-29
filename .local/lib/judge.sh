@@ -48,3 +48,4 @@ _judge_core() {
 # judge_ask_docs <asks root>: every ask file under <root>/<project>/ as one JSON object a line of
 # its `key: value` fields, the first line of a key winning (agent-ask's `field`).
 judge_ask_docs() { _judge_core ask-docs "$1"; }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: sessions

@@ -1,5 +1,5 @@
 //! Ops that each replace one fleet-dispatch bash function whole, its body now one call to the op
-//! (bash-callgraph's band 0 of settle, status, adopt, reconcile, fill, queue and pass, plan P127).
+//! (the call graph's band 0 of settle, status, adopt, reconcile, fill, queue and pass, plan P127).
 //! The logic lives in its domain module; an arm here reads the flags and stdin and prints.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
@@ -49,16 +49,6 @@ fn print(text: &str) -> Result<i32, String> {
     }
 }
 
-/// `text` through a temp file beside `path` and a rename, so a reader never sees half of it.
-fn replace(path: &str, text: &str) -> std::io::Result<()> {
-    let tmp = format!("{path}.{}", std::process::id());
-    std::fs::write(&tmp, text)
-        .and_then(|()| std::fs::rename(&tmp, path))
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(&tmp);
-        })
-}
-
 /// held-why --full 0|1 --chit N --mhit N --head <list> --waits <line>, the cause lines on stdin:
 /// a held pass's PICK_WHY (queue.sh pick_items).
 fn held_why(c: &Call) -> Result<i32, String> {
@@ -92,7 +82,7 @@ fn record_marks(c: &Call, marks: &str) -> Result<i32, String> {
         .filter(|d| !d.as_os_str().is_empty());
     let wrote = dir
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| replace(path, &(rec.to_json() + "\n")));
+        .and_then(|()| agent_core::files::replace(Path::new(path), rec.to_json() + "\n"));
     wrote.map(|()| 0).or_else(|e| {
         eprintln!("fleet-dispatch: store: {}: {path}: {e}", c.op);
         Ok(1)

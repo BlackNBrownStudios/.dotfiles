@@ -1,20 +1,7 @@
-//! The one-line records two fleet-bench verbs append (plan P146): a response to a finding
-//! (`respond`, verbs.rs) and a harvest decision (canary harvest, `canary_cmd::harvest_run`). The
-//! caller appends the line.
+//! The one-line record of a harvest decision (canary harvest, `canary_cmd::harvest_run`, plan P146).
+//! The caller appends the line.
 
 use crate::json::Value;
-
-/// A response row: who did what about one finding episode, and when.
-pub fn respond(epoch: Value, fact: &str, actor: &str, action: &str, rf: &str) -> Value {
-    let s = |t: &str| Value::Str(t.into());
-    Value::obj(vec![
-        ("epoch", epoch),
-        ("fact", s(fact)),
-        ("actor", s(actor)),
-        ("action", s(action)),
-        ("ref", s(rf)),
-    ])
-}
 
 /// One harvest decision about a merged PR, with `retry: true` when harvest_seen should try it again.
 pub struct Harvest<'a> {
@@ -53,10 +40,6 @@ mod tests {
     #[test]
     fn records_keep_jqs_key_order_and_the_retry_flag_only_when_set() {
         let n = || json::parse("1766170000").unwrap();
-        assert_eq!(
-            respond(n(), "stale-board agent-runtime @1766", "human", "fixed", "").to_json(),
-            r#"{"epoch":1766170000,"fact":"stale-board agent-runtime @1766","actor":"human","action":"fixed","ref":""}"#
-        );
         let h = |retry| Harvest {
             epoch: n(),
             week: "2026w51",

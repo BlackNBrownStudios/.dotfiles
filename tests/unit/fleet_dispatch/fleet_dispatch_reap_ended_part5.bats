@@ -207,7 +207,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   echo '{"ts":"2026-11-23T22:30:00-08:00","action":"done","pr":"Me/.dotfiles#6"}' >> "$NOTES_INGEST"
   INVOCATION_ID=abc pull_read "$dir"
   assert_success
-  assert_called "systemd-run --user --scope --quiet --collect $SANDBOX/bin/autopull --now $pub --bg"
+  assert_called "systemd-run --user --scope --expand-environment=no --quiet --collect $SANDBOX/bin/autopull --now $pub --bg"
   assert_called "scope TMPDIR=unset RUNTIME_DIRECTORY=unset"
   # A TMPDIR of the unit's own choosing outside its runtime dir stays.
   export RUNTIME_DIRECTORY="$SANDBOX/run/fleet-state" TMPDIR="$SANDBOX/tmp/own"

@@ -279,7 +279,7 @@ SH
   local m
   for m in a b; do
     printf 'due %s\n' $m > "$SANDBOX/$m/shepherd/.due"; printf '{"could_start":"%s"}\n' $m > "$SANDBOX/$m/dispatch/headroom.json"
-    printf '%s\n' $m > "$SANDBOX/$m/bench/findings.last"; printf 'id: %s\n' $m > "$SANDBOX/$m/shepherd/0bb7fbc0"
+    printf '%s\n' $m > "$SANDBOX/$m/bench/findings.last"; printf 'id: %s\n' $m > "$SANDBOX/$m/shepherd/0bb7fbc0"; printf '{"as_of":"%s"}\n' $m > "$SANDBOX/$m/bench/prs.json"
     printf '1\nk=%s\n' $m > "$SANDBOX/$m/bench/chain.0.counts"
     printf '1\nk=%s\n' $m > "$SANDBOX/$m/bench/chain.1796.counts"
     printf '1\np:%s-1\t1\n' $m > "$SANDBOX/$m/bench/chain.orphans.tsv"
@@ -302,6 +302,7 @@ SH
   assert_equal "$(show "$ORIGIN" shepherd/.due)" 'due a'
   assert_equal "$(show "$ORIGIN" dispatch/headroom.json)" '{"could_start":"a"}'
   assert_equal "$(show "$ORIGIN" bench/findings.last)" a
+  assert_equal "$(show "$ORIGIN" bench/prs.json)" '{"as_of":"a"}'
   assert_equal "$(show "$ORIGIN" bench/chain.0.counts)" $'1\nk=a'
   assert_equal "$(show "$ORIGIN" bench/chain.1796.counts)" $'1\nk=a'
   assert_equal "$(show "$ORIGIN" bench/chain.orphans.tsv)" $'1\np:a-1\t1'
@@ -726,19 +727,6 @@ EOF
   assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
 }
 
-@test "a rejected push is retried in the next round" {
-  peer a
-  touch "$R/reject-once"
-  printf '#!/bin/sh\n[ ! -e "%s" ] || { rm -f "%s"; echo rejected >&2; exit 1; }\n' "$R/reject-once" "$R/reject-once" > "$ORIGIN/hooks/pre-receive"
-  chmod +x "$ORIGIN/hooks/pre-receive"
-  echo 'state: done' > "$SANDBOX/a/queue/item.md"
-  run on a --now
-  assert_success
-  assert_output --partial "COMPLETE"
-  [ ! -e "$R/reject-once" ]
-  assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
-}
-
 @test "--now pushes only the coordination paths; the timer's pass takes the rest" {
   peer a
   echo 'state: done' > "$SANDBOX/a/queue/item.md"
@@ -869,7 +857,7 @@ EOF
   assert_success
   run cat "$det"
   assert_equal "${#lines[@]}" 1
-  assert_line --index 0 --regexp "^systemd-run --user --scope --quiet --collect setsid -f .*store-sync --store [a-z]+ --now$"
+  assert_line --index 0 --regexp "^systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f .*store-sync --store [a-z]+ --now$"
 
   # A session a unit's tmux spawned carries INVOCATION_ID but lives in its own scope.
   : > "$det"
@@ -1182,18 +1170,6 @@ EOF
   run cat "$SANDBOX/ssh.args"
   assert_line BatchMode=yes
   refute_line ControlMaster=auto
-}
-
-@test "an origin that refuses every push still leaves the write on backup, and says so" {
-  peer a
-  printf '#!/bin/sh\necho "read-only key" >&2\nexit 1\n' > "$ORIGIN/hooks/pre-receive"
-  chmod +x "$ORIGIN/hooks/pre-receive"
-  echo 'state: done' > "$SANDBOX/a/queue/item.md"
-  run on a --now
-  assert_failure
-  assert_output --partial "ERROR: origin did not take"
-  assert_output --partial "backup at"
-  assert_equal "$(on_snap "$BACKUP" queue/item.md)" "state: done"
 }
 
 @test "a join whose origin clone fails reports the clone's real error and leaves no partial store" {

@@ -198,3 +198,6 @@ impl Land {
         got.out.lines().map(str::to_string).collect()
     }
 }
+
+#[cfg(test)]
+mod tests;

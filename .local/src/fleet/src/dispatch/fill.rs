@@ -782,7 +782,7 @@ fn held_record_op(c: &Call) -> Result<i32, String> {
     if let Some(d) = file.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    if ledgers::write_whole(&file, &next).is_err() {
+    if agent_core::files::replace(&file, &next).is_err() {
         say(
             sys::TOOL,
             &format!("fill: could not write {}", file.display()),

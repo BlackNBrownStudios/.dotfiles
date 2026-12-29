@@ -1,6 +1,6 @@
 //! A return's chain (was settle.sh return_chain, return_row_back, filed_afters and return_file_row): the item and
 //! the queued items after it close cancelled with end_reason: returned, each with what it still waits on, and then,
-//! the lock let go, each goes back to its board row, or to a new row when it has none, gated the same: a close-out
+//! the lock let go, each goes back to its board row, or to a new row when it has none (its item then names it as row:), gated the same: a close-out
 //! phase without its plan's serial order (real_after), and never by a gate that closes a cycle (acyclic, ar-10491). The native
 //! `return` verb (returnverbs.rs) and settle-after (settleafter.rs) run it under their own lock.
 //!
@@ -13,16 +13,16 @@ use super::cancelverbs::{close, dead_cause, guard, Close};
 use super::close::cancel_why;
 use super::hold::{self, World};
 use super::humanwork::return_files_row;
-use super::moveverbs::{fatal, op_call};
+use super::moveverbs::{fatal, op_call, write};
 use super::setrows::{self, unstart_row};
-use super::setverbs::who;
+use super::setverbs::{exclusive, who};
 use super::story::Real;
 use super::storyfile::Filing;
 use super::storyops::file_with;
 use super::writers::{self, Pending};
 use super::{plan, store, takes, waitpath};
 use crate::ere::digits;
-use crate::json;
+use crate::store::set::pair;
 use project_map::Registry;
 use std::collections::HashMap;
 use std::fs::File;
@@ -153,7 +153,8 @@ fn link(s: &Setting, r: &Ret, slug: &str, f: &str) -> Link {
         lane: field("owner"),
         taken: takes::item_takes(f),
         after: real_after(&file, slug),
-        fresh: !r.drop && return_files_row(s, f),
+        // Only the root goes behind the ask the return names; its followers wait on its row.
+        fresh: !r.drop && return_files_row(s, f, slug == r.slug && hold::ask_gated(r.gates)),
         gates: String::new(),
         file,
     }
@@ -166,9 +167,13 @@ fn link(s: &Setting, r: &Ret, slug: &str, f: &str) -> Link {
 /// the rows as #after/ar-10140 on ar-10164, a cycle (ar-10491). Each wait left behind is said.
 fn real_after(f: &Path, slug: &str) -> String {
     let after = store::field(f, "after");
-    let first = json::parse(&store::field(f, "phase_keys"))
-        .and_then(|k| k.items().first().and_then(|v| v.as_str().map(String::from)));
-    let close_out = first.as_deref().and_then(plan::close_out_row).is_some();
+    let row = hold::item_row(&f.to_string_lossy());
+    let id = row.rsplit(':').next().unwrap_or_default();
+    let list = plan::of_file(&store::field(f, "plan"));
+    let close_out = !id.is_empty()
+        && list
+            .iter()
+            .any(|p| p.row.as_deref() == Some(id) && plan::close_out_row(&p.name).is_some());
     let Some((prefix, _)) = slug.rsplit_once("-p").filter(|_| close_out) else {
         return after;
     };
@@ -379,7 +384,11 @@ fn file_row(s: &Setting, f: &Path, gates: &str) -> Result<(String, bool), i32> {
             format!(", waiting on {gates}")
         };
         eprintln!("agent-queue: {slug} is returned to its new board row {id} on {board}{wait}");
-        return Ok((id.to_string(), true));
+        // The returned item names its new row, so the row's promote reopens it with its PR, branch or
+        // salvage (addrun returned_work reads row:, ar-12003) instead of adding a new item without them.
+        let named =
+            exclusive(s).and_then(|_lock| write(f, &[pair("row", &format!("{board}:{id}"))], &[]));
+        return Ok((id.to_string(), named.is_ok()));
     }
     if out.starts_with("inbox") {
         eprintln!(

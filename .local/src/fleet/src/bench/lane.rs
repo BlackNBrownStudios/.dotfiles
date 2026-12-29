@@ -289,6 +289,13 @@ mod tests {
         let wait = ("guard", PR, 11, "QUEUED", "null");
         assert_eq!(state(&rolled(&[old, wait])), Some("PENDING"));
         assert_eq!(class(&[old, wait]), "blocked");
+        // .dotfiles#6869's gate guard pair beside a check still queued: pending, not red (ar-11383)
+        let pair = [
+            ("gate guard", PR, 51049080115, DONE, CUT),
+            ("gate guard", PR, 51049210448, DONE, PASS),
+            ("tests", PR, 51049210448, "QUEUED", "null"),
+        ];
+        assert_eq!(state(&rolled(&pair)), Some("PENDING"));
         // a newer red, a lone cancel and a cancel after a pass stay red
         assert_eq!(class(&[old, ("guard", PR, 11, DONE, FAIL)]), "blocked");
         assert_eq!(class(&[old]), "blocked");

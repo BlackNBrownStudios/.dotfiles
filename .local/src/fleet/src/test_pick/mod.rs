@@ -681,8 +681,8 @@ impl Judge {
         add
     }
 
-    /// The code of each shared helper the test loads (`load ../helpers/<rel>`): settings_seed.bash
-    /// reads `$SETTINGS_REGISTRY` for the tests that load it ([`FIXTURE_READERS`]).
+    /// The code of each shared helper the test loads (`load ../helpers/<rel>`), so a helper that
+    /// reads `$SETTINGS_REGISTRY` counts for the tests that load it ([`FIXTURE_READERS`]).
     fn helpers_loaded(&self, code: &[u8]) -> Vec<u8> {
         let mut out = vec![];
         for l in lines(code) {

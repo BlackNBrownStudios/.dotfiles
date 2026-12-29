@@ -11,7 +11,6 @@ import json
 import os
 import re
 import sys
-import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # a heredoc opener: `<<WORD`, `<<-'WORD'`, never a `<<<` here-string
@@ -38,6 +37,36 @@ def bash_command(data, words=()):
 def cwd_of(data):
     """The directory the payload's command runs in."""
     return data.get("cwd") or os.getcwd()
+
+
+_SCRATCH = None  # the scratch roots, normalised and resolved, built on first need
+
+
+def scratch(p):
+    """True when path p sits under a scratch root (the global scratch rule): /tmp, /var/tmp, /dev,
+    ~/.cache, $TMPDIR and $XDG_CACHE_HOME, as written or resolved."""
+    global _SCRATCH
+    if _SCRATCH is None:
+        roots = ["/tmp", "/var/tmp", "/dev", os.path.expanduser("~/.cache")]
+        roots += [os.environ[k] for k in ("TMPDIR", "XDG_CACHE_HOME") if os.environ.get(k)]
+        _SCRATCH = {f(r).rstrip("/") + "/" for r in roots for f in (os.path.normpath, os.path.realpath)}
+    return any((c + "/").startswith(r) for c in (p, os.path.realpath(p)) for r in _SCRATCH)
+
+
+def scratch_repo(d):
+    """True when d is in a git repo whose common git dir is scratch. A linked worktree in /tmp of a
+    real clone shares that clone's stash, config and hooks, so it is not; nor is a dir with no repo,
+    or one git cannot answer for (fail closed: the guard keeps its deny)."""
+    if not d or not os.path.isdir(d):
+        return False
+    import subprocess
+    try:
+        r = subprocess.run(["git", "-C", d, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    common = r.stdout.strip() if r.returncode == 0 else ""
+    return bool(common) and scratch(common)
 
 
 CONFIG_VALUE_OPTS = {"-f", "--file", "--blob", "--type", "--default", "--comment", "--value"}
@@ -90,79 +119,13 @@ def context(text, event="PostToolUse"):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
 
 
-_STORE = {}
-_WARNED = []
-
-
-def _settings_store(name):
-    """<settings store>/<name> through agent_store, or None when the helper or its registry cannot be
-    read: the overrides then read as none, as for any unreadable file."""
-    lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", ".local", "lib")
-    if lib not in sys.path:
-        sys.path.append(lib)
-    try:
-        import agent_store
-        return os.path.join(agent_store.store_dir("settings"), name)
-    except Exception as e:  # ImportError, or agent_store.StoreError for a registry it cannot read
-        if not _WARNED:
-            _WARNED.append(1)
-            print(f"hooklib: no settings store ({e})", file=sys.stderr)
-        return None
-
-
-def _store():
-    """The registry's rows by key and the overrides file's lines, read once per process."""
-    if not _STORE:
-        home = os.path.expanduser("~")
-        reg = os.environ.get("SETTINGS_REGISTRY") or os.path.join(home, ".config/agentctl/settings.json")
-        ov = os.environ.get("SETTINGS_OVERRIDES") or _settings_store("overrides")
-        try:
-            with open(reg) as f:
-                rows = {r.get("key"): r for r in json.load(f).get("settings", [])}
-        except (OSError, ValueError, AttributeError):
-            rows = {}
-        try:
-            with open(ov or "") as f:
-                lines = [ln.rstrip("\n").split("|") for ln in f]
-        except OSError:
-            lines = []
-        _STORE.update(rows=rows, lines=lines)
-    return _STORE
-
-
-def hook_mode(name):
-    """deny or off for hook.<name>.MODE, the value `agent-core settings get` would give: a window running now,
-    else the standing override, else the row's default. A hook with no row, a locked row or an unreadable
-    value is deny: a hook never relaxes by accident. `agent-core settings hook-mode` is the shell side."""
-    key = "hook.%s.MODE" % name
-    st = _store()
-    row = st["rows"].get(key)
-    if not row or row.get("type") == "locked":
-        return "deny"
-    now = int(os.environ.get("SETTINGS_NOW") or time.time())
-    std = win = None
-    for p in st["lines"]:
-        if len(p) < 4 or p[0] != key:
-            continue
-        try:
-            if p[3] == "":
-                std = p[1]
-            elif int(p[2]) <= now < int(p[3]):
-                win = p[1]
-        except ValueError:
-            continue
-    v = win if win is not None else std if std is not None else row.get("default")
-    return "off" if v == "off" else "deny"
-
-
-def run(decide, name=None, emit=deny):
+def run(decide, emit=deny):
     """A hook's entry point: deny (or another `emit`, such as context) when decide(payload) returns a
-    reason. Fail-open, always exit 0. With `name`, hook.<name>.MODE off skips decide."""
+    reason. Fail-open, always exit 0."""
     try:
-        if not (name and hook_mode(name) == "off"):
-            r = decide(json.load(sys.stdin))
-            if r:
-                emit(r)
+        r = decide(json.load(sys.stdin))
+        if r:
+            emit(r)
     except Exception:
         pass
     sys.exit(0)

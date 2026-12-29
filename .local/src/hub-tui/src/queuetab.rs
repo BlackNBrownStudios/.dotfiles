@@ -814,8 +814,7 @@ fn folds(
     cand_at.or(inbox_at.map(|a| a + top))
 }
 
-/// The Candidates fold: its heading counts the agent backlog (`Candidates::backlog`, the Flow
-/// rail's count too) and how many a worker takes; open,
+/// The Candidates fold: its heading counts how many a worker takes; open,
 /// it lists the first `CANDIDATES_SHOWN` in rank order and says how many more there are.
 fn candidates(
     above: usize,
@@ -834,7 +833,7 @@ fn candidates(
         None => (String::new(), "reading".to_string()),
         Some(Err(_)) => (String::new(), String::new()),
         Some(Ok(c)) => (
-            format!(" ({}, {} auto)", c.backlog(), c.auto),
+            format!(" ({} auto)", c.auto),
             match c.as_of(chrono::Local::now()).as_str() {
                 "" => hint.into(),
                 t => format!("as of {t}  {hint}"),

@@ -111,7 +111,7 @@ pub fn harnesses(conf: &Value, runs: &str) -> Vec<String> {
 
 /// A trainee's run: the task, done in its worktree and left there. The sandbox lets it neither commit
 /// nor reach the queue, gh or the human, so its diff goes to review. `trees` names the directories
-/// holding a Cargo.toml or package.json (trainee_gate::manifests), comma-joined.
+/// holding a crate's Cargo.toml (one with a [package] table) or a package.json (trainee_gate::manifests), comma-joined.
 pub fn brief(it: &Value, trees: &str) -> String {
     let trees = if trees.is_empty() {
         String::new()
@@ -124,8 +124,8 @@ pub fn brief(it: &Value, trees: &str) -> String {
     format!(
         "{}\n\n\
 You run in a sandbox that sees this worktree alone: no skills, agent-queue, gh, push or human. Ignore any step above that needs one.\n\
-Make the smallest change in this worktree that fully does the task, run the repo's own tests for what you changed where they run here, and stop.\n\
-Edit only markdown files (anywhere) and shell or bats scripts (.sh, .bash, .zsh, .bats, or no extension with a shell shebang) in no directory holding a Cargo.toml or package.json{trees}, and leave no scratch file: the sandbox builds nothing else, and a diff touching any other file is rejected, however right it is. If the task needs another file, change nothing and write blocked in .no-diff.\n\
+Do the whole task in this worktree: fix the cause in the module that owns it and touch nothing the task does not need. Run the repo's own tests for what you changed where they run here, and stop.\n\
+Edit only markdown files (anywhere) and shell or bats scripts (.sh, .bash, .zsh, .bats, or no extension with a shell shebang) in no directory holding a crate's Cargo.toml (one with a [package] table) or a package.json{trees}, and leave no scratch file: the sandbox builds nothing else, and a diff touching any other file is rejected, however right it is. If the task needs another file, change nothing and write blocked in .no-diff.\n\
 Do not commit, push or open a pull request: leave your edits in the working tree. They are checked and landed, or the task is sent back, after you stop.\n\
 Before you stop, the worktree holds one of two things: your edits, or a file named .no-diff whose first line is already-fixed (the code already does what the task asks) or blocked (the task cannot be done without a decision from the human or access you lack). Your final message is thrown away: a run that stops with neither is rejected as a failure, even when its message says the task is done or cannot be done. Run each command in the foreground and wait for it: the run ends when you stop replying, so a test left running, or a check you plan to make later, is lost.\n",
         it.at("task").text()
@@ -302,7 +302,7 @@ not json
     fn brief_leads_with_the_task_and_names_the_trees() {
         let b = brief(&v(r#"{"task":"fix x\nsecond line"}"#), "a, b");
         assert!(b.starts_with("fix x\nsecond line\n\nYou run in a sandbox"));
-        assert!(b.contains("holding a Cargo.toml or package.json (a, b), and leave"));
+        assert!(b.contains("holding a crate's Cargo.toml (one with a [package] table) or a package.json (a, b), and leave"));
         assert_eq!(b.lines().count(), 8);
         // NEGATIVE CONTROL: no trees adds no parenthesis; no task prints null as jq -r did
         let b = brief(&v("{}"), "");

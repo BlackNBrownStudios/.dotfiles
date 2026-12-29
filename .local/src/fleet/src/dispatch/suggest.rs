@@ -158,7 +158,7 @@ pub(super) struct Facts {
     board: String,
     /// The titles of its keyed rows, reds apart, that a route queues.
     routed: HashSet<String>,
-    /// TRIAGE_SPENT_FILE, when a triage pass wrote it in the last TRIAGE_SPENT_STALE_MIN.
+    /// TRIAGE_SPENT_FILE, when a triage pass wrote it in the last `triage_files::SPENT_STALE_MIN`.
     spent: String,
 }
 
@@ -199,10 +199,13 @@ impl Facts {
             .filter(|t| triage_files::route_of(&table, t) == Some("agent"))
             .map(str::to_string)
             .collect();
-        let stale = var("TRIAGE_SPENT_STALE_MIN").parse().unwrap_or(0);
         let spent = var("TRIAGE_SPENT_FILE");
-        let spent =
-            triage_files::fresh(Path::new(&spent), stale, SystemTime::now()).unwrap_or_default();
+        let spent = triage_files::fresh(
+            Path::new(&spent),
+            triage_files::SPENT_STALE_MIN,
+            SystemTime::now(),
+        )
+        .unwrap_or_default();
         let facts = Facts {
             sig: verbs::sig()?,
             rules: crate::judge::rules(&verbs::judge_files()?.0),

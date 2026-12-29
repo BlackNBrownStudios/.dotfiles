@@ -35,3 +35,4 @@ claude_end() {
   tail -n 100 "$1" | jq -nRr "$CLAUDE_END_JQ"'[inputs | fromjson?] | transcript_end | select(. != null)
       | [.reason, (if .code == "" then "-" else .code end), .at] | @tsv' 2>/dev/null || true
 }
+# Rust or bash: Rust: a Rust twin already holds the rule, so the lib goes with its last bash reader | carried by: outbox: delete each shared rule lib with a Rust twin | system: telemetry

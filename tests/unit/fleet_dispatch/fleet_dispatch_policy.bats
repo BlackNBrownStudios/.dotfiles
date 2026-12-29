@@ -51,13 +51,13 @@ load 'main'
   assert_output --partial 'stale: policy changed'
 }
 
-@test "tier3 gate: only rows tier 3 alone holds back; a requested row goes, decisions, devices, the human's machine and lower tiers stay out" {
+@test "tier3 gate: only rows tier 3 alone holds back; a requested row goes, decisions, #needs/human-merge rows and lower tiers stay out" {
   pr_lane_ready
   row agent-runtime agent 'requested row' '- [ ] fix the requested row #requested #tier/3'
   row agent-runtime agent 'decide(app): fold it' '- [ ] decide(app): fold it #tier/3'
   row agent-runtime agent 'typed decide' '- [ ] decide(board): fold it #tier/3'
-  row agent-runtime agent 'pad run' '- [ ] fix the pad controller switch #tier/3'
-  row agent-runtime agent 'waybar row' '- [ ] waybar: fix pulse colours #tier/3'
+  row agent-runtime agent 'pad run' '- [ ] fix the pad controller switch #tier/3 #needs/human-merge'
+  row agent-runtime agent 'waybar row' '- [ ] waybar: fix pulse colours #tier/3 #needs/human-merge'
   row agent-runtime agent 'tier two' '- [ ] fix the tier two row #tier/2'
   row agent-runtime agent 'unclear' '- [ ] fix something somewhere #tier/3'
   row agent-runtime agent 'started' '- [/] fix the started row #tier/3'
@@ -268,15 +268,15 @@ J
   acct
   echo '99.00 99.00 99.00 1/1 1' > "$DISPATCH_LOADAVG"
   run gate
-  assert_output --regexp '^no account has room under its weekly pace and after its live sessions, and no other source has room; load 99.00 on [0-9]+ cores is over the [0-9.]+ pace$'
+  assert_output --regexp '^no account has room under its weekly pace, and no other source has room; load 99.00 on [0-9]+ cores is over the [0-9.]+ pace$'
   stub claude-acct 'exit 2'
   run gate
   assert_output --partial 'account usage unreadable (claude-acct room --json gave no answer); load 99.00'
   # A check that prints no hold line (the real one always prints it on exit 1) is a switch nobody can read.
-  stub agent-hold 'exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'
   run gate
   assert_output 'held (agent-hold dispatch) by agent-hold: agent-hold check dispatch failed, so the switch cannot be read'
-  stub agent-hold 'echo "held: dispatch since 2026-11-12T09:04:57-0800 by binks: load 72.9; no new sessions"; exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; echo "held: dispatch since 2026-11-12T09:04:57-0800 by binks: load 72.9; no new sessions"; exit 1'
   run gate
   assert_output 'held (agent-hold dispatch) by binks: load 72.9; no new sessions'
 }
@@ -409,34 +409,21 @@ J
   assert_output --partial 'Merge with agent-land <N>'
 }
 
-# hc-2205: a human-merge row held for its auth words alone, which the judge dispatched under auth-pr, starts PR-only
-@test "auth-pr: only an auth-only row judged under auth-pr passes the tier-3 gate, and promote tags it" {
+# hc-2205: login or access-control work the judge dispatched under auth-pr starts PR-only
+@test "auth-pr: promote tags a row judged under auth-pr, an unjudged one reaches the judge, and a #needs/human-merge tag holds one whatever its verdict" {
   pr_lane_ready
   echo '- (auth-pr) login or access-control work' >> "$DISPATCH_POLICY"
   row agent-runtime agent 'auth judged' '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3'
-  row agent-runtime agent 'auth fits' '- [ ] feat(web): a logout link beside the oauth2 button #tier/3'
   row agent-runtime agent 'auth unjudged' '- [ ] feat(web): show the user name after auth #tier/3'
-  row agent-runtime agent 'auth secret' '- [ ] feat(web): move the auth secret into config #tier/3'
-  pr_lane_verdict 'auth judged' web; pr_lane_verdict 'auth fits' web2; pr_lane_verdict 'auth secret' web3
-  jq -c 'if .key == "auth judged" or .key == "auth secret" then .rule = "auth-pr" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  row agent-runtime agent 'auth tagged' '- [ ] feat(web): move the auth secret into config #tier/3 #needs/human-merge'
+  pr_lane_verdict 'auth judged' web; pr_lane_verdict 'auth tagged' web3
+  jq -c '.rule = "auth-pr"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 
+  # NEGATIVE CONTROL: the tagged row stays the human's under the same verdict (P5, ar-10077)
   run walk_store t3 ''
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'auth judged'
-  # The judge's walk sees the unjudged auth row too, so it can name auth-pr; a secret word beside auth keeps it out.
-  run walk_store t3 '' judging
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth fits,auth judged,auth unjudged'
-  # NEGATIVE CONTROL: the row with no auth-pr verdict still reads as the human's to merge
-  # (the walk names the auth-pr line for a row a word holds; the t3 walk above takes it only under the verdict)
-  assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3')" '|tier3 skip: auth|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
-  assert_equal "$(walk_of '- [ ] feat(web): show the user name after auth #tier/3')" '|tier3 skip: auth|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
-  # auth-pr lets through words alone: the same auth-pr row tagged #needs/human-merge stays the human's (P5, ar-10077)
-  assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge')" '|tier3 skip: #needs/human-merge|'
-  sed -i 's|src/auth.rs #tier/3$|& #needs/human-merge|' "$NOTES_FIXTURE/rows.agent-runtime.agent"
-  run walk_store t3 ''
-  assert_success
-  assert_output ''
-  sed -i 's| #needs/human-merge$||' "$NOTES_FIXTURE/rows.agent-runtime.agent"
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth judged,auth unjudged'
+  assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge')" '|tier3 skip: #needs/human-merge'
 
   # The unjudged auth row reaches the judge, which here skips it, so it stays off the queue.
   stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; cat "$NOTES_FIXTURE/judge.out"'
@@ -447,23 +434,6 @@ J
   assert_equal "$(pr_lane_keys)" 'auth judged'
   run agent-queue list --json --state queued
   assert_output --partial 'auth-pr'
-}
-
-@test "auth-pr: every auth word is a skip_words word, and a key or secret word beside one keeps the row off auth-pr" {
-  pr_lane_ready
-  local w i=0
-  for w in auth oauth oauth2 authn authz authentication authorization; do
-    grep -qiE "$DISPATCH_T3_SKIP_WORDS" <<<"fix the $w check" || fail "$w is no skip word"
-    row agent-runtime agent "auth $((i += 1))" "- [ ] feat(web): fix the $w check #tier/3"
-  done
-  # NEGATIVE CONTROL: other words of the list are never auth-pr's
-  for w in 'the auth token secret' 'auth for prod' 'auth api key' 'the auth billing page' 'the sudo prompt'; do
-    row agent-runtime agent "no $((i += 1))" "- [ ] feat(web): fix $w #tier/3"
-  done
-  # The judge's walk passes any row that names auth words alone, so it lists those and no other.
-  run walk_store t3 '' judging
-  assert_success
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth 1,auth 2,auth 3,auth 4,auth 5,auth 6,auth 7'
 }
 
 @test "auth-pr: the brief runs --pr-only with a security-engineer review and parks the PR with pr_owner human" {
@@ -625,7 +595,7 @@ J
   assert_success
   # A dispatch hold is on purpose: nothing trips, and the clock restarts.
   age_sightings 61
-  stub agent-hold 'exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'
   run cmd_sprint_stalled
   assert_success
   assert_output --partial 'dispatch is held (agent-hold)'
@@ -718,7 +688,7 @@ J
   DISPATCH_OFF_PROJECTS='' run cmd_requested_stalled
   assert_failure 1
   assert_output --regexp '  gm-1 \(game, [0-9]+h\): '
-  stub agent-hold 'exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'
   run cmd_requested_stalled
   assert_success
   assert_output --partial 'dispatch is held (agent-hold)'

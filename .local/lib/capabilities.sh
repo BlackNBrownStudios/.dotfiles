@@ -5,3 +5,4 @@
 
 # capability_keys <doc>: the keys of that table, one per line.
 capability_keys() { agent-core capabilities keys "$1"; }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: sessions

@@ -165,3 +165,4 @@ priority_pass() {
                   or ($reasons == 1 and (.state == "open" or .state == "doing") and ((.prio_why // "") == ""))))]' <<<"$board")" || { feed_failed "the priority rows"; return 1; }
   lane_batches priority_batch "$rows"
 }
+# Rust or bash: Rust, notes-cli: the router parses and files board lines, which notes-cli owns, and repeats that parse in jq | carried by: outbox: inbox-triage asks and backlog passes in Rust | system: notes

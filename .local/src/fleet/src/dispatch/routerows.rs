@@ -488,8 +488,10 @@ fn shape_brief(m: &Move) -> String {
     } else {
         format!("Split it into agent rows each #size/s or #size/m with a brief (notes ptask {p} --owner agent split {id} --as ...), or, when it is one piece of work, rewrite the row in place to S or M with a brief.")
     };
+    // The judge reads a brief cut to DISPATCH_DETAIL_CHARS, so a brief whose goal or check sits past it is skipped as unclear (ar-11438).
+    let chars = crate::dispatch_constants::DISPATCH_DETAIL_CHARS;
     format!(
-        "Shape agent row {id} of {p}, which no worker can take as it reads ({}). {how} Change no code. A row kept in place: agent-queue return {id} --why \"shaped in place\", so dispatch picks it; a split: agent-queue move {id} done --status ok. Row: {}\n",
+        "Shape agent row {id} of {p}, which no worker can take as it reads ({}). {how} The judge reads only the first {chars} characters of a brief, so put goal, do and check inside them and any history after them. Change no code. A row kept in place: agent-queue return {id} --why \"shaped in place\", so dispatch picks it; a split: agent-queue move {id} done --status ok. Row: {}\n",
         m.why, m.raw
     )
 }
@@ -571,6 +573,9 @@ mod tests {
         assert!(dup.starts_with("Shape agent row a-1 of p, "));
         // a split closes the shaping item with a close agent-queue takes (ar-8832)
         assert!(dup.contains("a split: agent-queue move a-1 done --status ok"));
+        // the session is told the judge's cut, read from the constant the judge cuts by, not copied (ar-11438)
+        let cut = crate::dispatch_constants::DISPATCH_DETAIL_CHARS;
+        assert!(dup.contains(&format!("The judge reads only the first {cut} characters of a brief")));
         assert!(shape_brief(&m(false, "-", "judge: duplicate: ar-1")).contains("--dup-of"));
         assert!(shape_brief(&m(true, "ask", "x")).contains("never a sheet line"));
         assert!(shape_brief(&m(false, "-", "x")).starts_with(

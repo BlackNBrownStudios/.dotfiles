@@ -16,13 +16,24 @@ pub(crate) fn stages() -> Stages {
     Stages::of(Ok(agent_core::stages::fixture()), &Holds::default())
 }
 
+/// An agent board of `not_started` rows, all under a hold but the 5 that are ready.
+pub(crate) fn agents(not_started: usize) -> BoardCount {
+    let blocked = not_started - 5;
+    serde_json::from_value(serde_json::json!({
+        "started": 70, "not_started": not_started,
+        "sorted": {"as_of": 1, "ready": 5, "blocked": blocked,
+            "reasons": [{"reason": "hold", "says": "under a hold", "n": blocked}]},
+    }))
+    .unwrap()
+}
+
 /// The board feed's two counts the fixture rails draw: 4 lines waiting, 312 agent rows on Board.
 /// The fixture snapshot's inbox and backlog steps carry the same figures, so a test that reads
 /// them still lines up; `the_inbox_and_backlog_read_the_feed_never_the_snapshot` tells them apart.
 pub(crate) fn fed() -> Board {
     Board {
         inbox: Some(4),
-        backlog: Some(312),
+        agents: Some(agents(312)),
     }
 }
 
@@ -109,7 +120,7 @@ fn stuck() -> Pipeline {
     d.moves_24h = Some(1068);
     (d.score, d.measure, d.measure_bound) = (Some(1.06), Some(64.0), Some(60.0));
     d.held = Some(Shown::note("slots, 41 live sessions over the target of 40"));
-    d.held_kind = Some("pace".into());
+    d.held_kind = Some("units".into());
     d.clears = Some(Shown::next("Clears when a session ends"));
     d.why = vec![
         Reason {
@@ -569,7 +580,7 @@ fn a_stage_the_human_holds_is_held_and_neutral_and_no_other_is() {
     assert_eq!(mv("running", "requeue"), (Some("dispatch".into()), false));
     assert_eq!(mv("running", "ask"), (None, false));
     let stop = promote.stop.as_ref().map(|s| s.full()).unwrap();
-    assert!(stop.contains("agent-hold release promote"), "{stop}");
+    assert!(stop.contains("kblab hold release promote"), "{stop}");
     assert_eq!(
         r.links.iter().filter(|l| l.state != LinkState::On).count(),
         1
@@ -723,7 +734,7 @@ fn a_move_that_leaves_no_state_is_named_not_drawn_under_the_inbox() {
     assert!(r.nodes.iter().all(|n| n.moves.iter().all(|m| m.id != id)));
     assert_eq!(
         r.stages_error,
-        Some(Shown::note(&format!("no from in flow.json: {id}")))
+        Some(Shown::note(&format!("no from in the pipeline: {id}")))
     );
     // NEGATIVE CONTROL: the registry as it is seats every move and says nothing.
     assert_eq!(build(None, None, &stages()).stages_error, None);
@@ -756,7 +767,7 @@ fn unread_holds_hold_every_link_and_an_unread_registry_says_why() {
     assert_eq!(r.nodes.len(), 6);
     assert_eq!(
         r.stages_error.as_ref().map(|s| s.full()),
-        Some("no state in flow.json has a chip")
+        Some("no state in the pipeline has a chip")
     );
 }
 
@@ -1198,7 +1209,7 @@ fn drain_is_added_against_finished_over_six_hours() {
     assert_eq!(drain(&r(5, 5)), "6h +5/-5 steady");
 }
 
-/// Each problem with the homes `flow.json` names for its states and arrows: a `table` that is no
+/// Each problem with the homes the pipeline names for its states and arrows: a `table` that is no
 /// section of its layout tab, an action no action row is (plan can-we-do-a-frolicking-mitten P2).
 fn home_problems(reg: &serde_json::Value) -> Vec<String> {
     let mut bad = Vec::new();
@@ -1243,11 +1254,7 @@ fn home_problems(reg: &serde_json::Value) -> Vec<String> {
 }
 
 fn registry_json() -> serde_json::Value {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../tests/fixtures/flow/flow.json"
-    );
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    agent_core::stages::fixture_value()
 }
 
 #[test]

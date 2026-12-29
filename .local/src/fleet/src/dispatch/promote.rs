@@ -240,7 +240,6 @@ impl Rules {
         };
         let holds = Holds {
             skip: "",
-            words: "",
             cleanup_not: &self.cleanup_not,
             scopes: "",
             repo: "",
@@ -685,7 +684,7 @@ pub(super) fn to_agent_lane(prof: &str, project: &str, id: &str, what: &str, own
     false
 }
 
-/// A promoted row's two records: the promote stage's step on the chain log (flow.json; the pipeline view counts
+/// A promoted row's two records: the promote stage's step on the chain log (the pipeline; the pipeline view counts
 /// promotions there) and the activity line. A chain that filed every phase on its own row promoted nothing here.
 fn record(r: &Row, lane: &str, slug: &str, item: &NewItem) {
     let (project, id) = (&r.project, item.id.as_str());

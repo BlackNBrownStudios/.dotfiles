@@ -312,9 +312,11 @@ settle_answered_gates() {
         [ "$rc" = 1 ] && ! settle_routed_gate "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn" "$t" "$board" || continue 2
         settle_cancelled_gate "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn" "$t" "$board" "$sheet"
         continue 2
-      else
-        [ "$st" = answered ] || continue
-      fi
+      # An open ask the gate can never match (#ask/JishZD/done on an ask offering run or skip): no answer will
+      # settle it, so it goes on the sheet now, not after the answer (ar-11937). An unread ask is no verdict.
+      elif [ "$st" = pending ]; then [[ ${GATE_WHY[$g]:-} == *'could not be read'* ]] ||
+        sheet_leave "$prof" "$p" "$id" "$g" "ask $aid is open, but $(tr -cd ' -~' <<<"${GATE_WHY[$g]:-its gate reads dead}" | tr -d '#<>' | cut -c1-200)" "$board"; continue 2
+      elif [ "$st" != answered ]; then continue; fi
       if [ -n "$sheet" ]; then settle_sheet_line "$prof" "$p" "$id" "$g" "$aid" "$ask" "$t" "$board"
       else settle_other_answer "$prof" "$p" "$id" "$g" "$aid" "$ask" "$board"; fi
       continue 2
@@ -474,7 +476,8 @@ repose_ask() {
   return 0
 }
 
-# reconcile_plans files, every pass and with no daily cap, the loose rows (reconcile_loose) and then each orphan of
+# reconcile_plans ticks the phases each orphan's taken rows already closed (plan_tick_taken, every orphan, old or new),
+# then files, every pass and with no daily cap, the loose rows (reconcile_loose) and then each orphan of
 # every plan approved since PLAN_CUTOVER_EPOCH that no session holds (plans_unheld), the newest first. plan-approved.sh
 # files a chain at approval, so the orphans that reach this are a plan whose epic: new proposal held that add, and a
 # plan approved in a session the hook could not file from. A plan approved before the cutover files only by hand
@@ -484,8 +487,10 @@ repose_ask() {
 reconcile_plans() {
   local unheld orphans c plan project out rc board rows open loose_filed=""
   unheld=$(plans_unheld) || return 0
-  unheld=$(jq -c --argjson t "$PLAN_CUTOVER_EPOCH" 'select((.epoch // 0) >= $t)' <<<"$unheld") || return 0   # bounded: one epoch integer
-  [ -n "$unheld" ] || return 0
+  # Every orphan, old or new, first has the phases its rows already closed ticked (plan_tick_taken); then only the
+  # plans approved since the cutover go on.
+  plans_orphaned <(printf '%s\n' "$unheld") | plan_tick_taken | while IFS= read -r c; do logline "$c"; echo "$c"; done
+  unheld=$(jq -c --argjson t "$PLAN_CUTOVER_EPOCH" 'select((.epoch // 0) >= $t)' <<<"$unheld") && [ -n "$unheld" ] || return 0   # bounded: one epoch integer
   # The orphans are read before the loose rows are filed, and a plan reconcile_loose handed on (loose_filed) is
   # skipped below: its add ran this pass, and one that failed is filed by the next pass, not twice in this one.
   if orphans=$(plans_orphaned <(printf '%s\n' "$unheld")); then plan_fix_retire "$unheld" "$orphans"; else orphans=""; fi
@@ -672,3 +677,4 @@ archive_mark() {
   [ -z "$1" ] || { mkdir -p "${1%/*}" && : >"$1"; } ||
     logline "reap: could not write the archive mark $1; the next pass tries that tree again"
 }
+# Rust or bash: Rust, `src/dispatch/` | carried by: ar-8104 (P30) | system: dispatch

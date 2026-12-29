@@ -25,3 +25,4 @@ note_stop_reason() {
 # failed), so the next unplanned stop is not read as this planned one. A blocking restart that failed may
 # still be stopping the unit, so it keeps the file and leaves it to the reader's age check.
 drop_stop_reason() { rm -f "$(stop_reason_file "$1")"; }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: sessions

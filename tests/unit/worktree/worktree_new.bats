@@ -197,6 +197,27 @@ make_unfillable_submodule() {
   [ ! -s "$SANDBOX/work.log" ] || fail "git work check ran on a live slot: $(cat "$SANDBOX/work.log")"
 }
 
+@test "under the repo lock the pick re-checks only who occupies the listed slots, never their git work (ar-11782)" {
+  # The whole scan ran under the lock: 34s on dotfiles at load 20, and starts queued on the lock
+  # failed past WT_LOCK_WAIT. The list (wt_slot_candidates) is taken before the lock.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-2" -b agent-2 origin/main
+  wt_work_reason() { echo "$1" >>"$SANDBOX/work.log"; }
+  # agent-1's session opened after the list was taken: the pick moves to agent-2.
+  rm -f "$NOTES_FIXTURE/tmux.no-session"
+  printf 'platform-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions"
+  run wt_next_slot platform "$MAIN" $'1\n2'
+  assert_success
+  assert_output "2${PANEL_TAB}recycle"
+  [ ! -s "$SANDBOX/work.log" ] || fail "the git work check ran under the lock: $(cat "$SANDBOX/work.log")"
+  # NEGATIVE CONTROL: with no list given, the pick takes one itself, work check and all.
+  run wt_next_slot platform "$MAIN"
+  assert_success
+  assert_output "2${PANEL_TAB}recycle"
+  [ -s "$SANDBOX/work.log" ] || fail "the scan without a list ran no work check"
+}
+
 @test "a pane on ANOTHER tmux server inside a worktree keeps it from being recycled" {
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
@@ -358,6 +379,43 @@ make_unfillable_submodule() {
   assert_output 'dirty (1 uncommitted)'
 }
 
+# make_drifted_submodule, with agent-1's submodule cloned but never checked out: its HEAD a
+# commit holding a file (pushed, unless `unpushed`), no index, nothing in it but .git.
+make_unfilled_submodule() {
+  make_drifted_submodule
+  printf 'x\n' >"$WT/sub/f.txt"
+  git -C "$WT/sub" add f.txt
+  git -C "$WT/sub" commit --quiet -m c3
+  [ "${1:-}" = unpushed ] || git -C "$WT/sub" push --quiet origin HEAD:refs/heads/c3
+  rm -f "$(git -C "$WT/sub" rev-parse --path-format=absolute --git-path index)" "$WT/sub/f.txt"
+}
+
+@test "a submodule cloned but never checked out, its HEAD pushed, does not make a worktree dirty" {
+  # ar-12006: a recycle whose fill failed leaves this, and it held trees past 7 days.
+  make_unfilled_submodule
+  run git -C "$WT" status --porcelain=v2
+  assert_output --regexp '^1 \.M SCM\. .* sub$' # the fixture really is in the unfilled state
+  run wt_dirty_count "$WT"
+  assert_output '0'
+  run wt_reap_reason "$WT"
+  assert_success
+}
+
+@test "an unfilled submodule on an UNPUSHED commit still pins the worktree" {
+  make_unfilled_submodule unpushed
+  run wt_reap_reason "$WT"
+  assert_failure
+  assert_output 'dirty (1 uncommitted)'
+}
+
+@test "an untracked file in an unfilled submodule still pins the worktree" {
+  make_unfilled_submodule
+  printf 'wip\n' >"$WT/sub/wip.txt"
+  run wt_reap_reason "$WT"
+  assert_failure
+  assert_output 'dirty (1 uncommitted)'
+}
+
 @test "a worktree whose git status FAILS is held, never recycled or listed reapable" {
   # Refusal first. A canary run on razer-laptop left a submodule .git holding a bare sha, so
   # every status there died; read as zero lines, the tree was idle and dispatch tried to
@@ -392,6 +450,21 @@ make_unfillable_submodule() {
   assert_success
   run git -C "$WT/sub" rev-parse HEAD
   assert_output "$C2"
+  run git -C "$WT" status --porcelain
+  assert_output ''
+}
+
+@test "recycling checks out a submodule cloned but never checked out, though update skips it" {
+  # The trunk records the unfilled module's own HEAD, so `submodule update` has nothing to do.
+  make_unfilled_submodule
+  git -C "$MAIN/sub" fetch --quiet origin c3
+  git -C "$MAIN/sub" checkout --quiet FETCH_HEAD
+  git -C "$MAIN" commit --quiet -am 'sub at c3'
+  git -C "$MAIN" push --quiet origin main
+  git -C "$WT" fetch --quiet origin
+  run wt_recycle "$WT" 1 origin/main
+  assert_success
+  assert [ -f "$WT/sub/f.txt" ]
   run git -C "$WT" status --porcelain
   assert_output ''
 }

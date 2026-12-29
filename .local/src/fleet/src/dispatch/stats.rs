@@ -2,7 +2,8 @@
 //! number will do, because mqtt2prom keeps nothing else. What could not be read is left out, so a
 //! chip reads - and never 0; only an unreadable queue fails the verb.
 //!
-//! `--room` prints the pace target alone, from the headroom file: fleet-bench wants the slot count,
+//! `--room` prints the fleet's slot count alone (`room_slots`, headroom's `fleet_max`: the live sessions plus every free
+//! run unit, this machine's and the placed workers'), from the headroom file: fleet-bench wants the slot count,
 //! not the queue, board and log reads behind the rest, which took 2.4 s of its read (ar-1737).
 //! `--kick` is kick.rs. The starved verdict is not here: the queue-starved watch publishes it, and
 //! computing it again made stats take 18 s of the publisher's lock (ar-2310). Its record is read.
@@ -56,8 +57,8 @@ pub fn room() -> String {
         });
         headroom(&Path::new(&state).join("agentctl/dispatch"))
     };
-    let target = |h: Value| ("room_max_live", h.at("max_live").clone());
-    Value::obj(hr.map(target).into_iter().collect()).to_json()
+    let slots = |h: Value| ("room_slots", h.at("fleet_max").clone());
+    Value::obj(hr.map(slots).into_iter().collect()).to_json()
 }
 
 /// The queue's flow by the hour, from `notes log --steps`: arrivals at queued, running and done over
@@ -221,7 +222,7 @@ fn runnable(q: &[Value], now: i64, h: f64) -> Result<Vec<(&'static str, Value)>,
 fn room_fields(hr: &Value) -> Vec<(String, Value)> {
     let keys = [
         "live_runs",
-        "max_live",
+        "units_max",
         "live_hand",
         "load",
         "load_cap",
@@ -273,7 +274,7 @@ fn counts(active: &[Value]) -> Vec<(&'static str, Value)> {
 fn stats(t: &Tuning) -> Result<Value, String> {
     let now = clock::now();
     let (queued, active) = (items("queued")?, items("active")?);
-    let q = locks::read(&queued, &active)?.kept;
+    let q = locks::read(&queued, &active, |_| None)?.kept;
     let env = crate::proof::Env::from_env();
     let hr = headroom(&sys::dir()).unwrap_or(Value::Null);
     let held = crate::proof::held(&env, sys::TOOL);
@@ -440,11 +441,122 @@ mod tests {
     }
 
     #[test]
+    fn runnable_urgent_counts_only_urgent_items_a_start_would_take() {
+        let now = 1_800_000_000;
+        let old = clock::utc_z(now - 3 * 3600);
+        let it = |slug: &str, prio: &str, extra: &str| {
+            js(&format!(
+                r#"{{"slug":"{slug}","priority":"{prio}","agent":"claude","queued":"{old}"{extra}}}"#
+            ))
+        };
+        // read: runnable_urgent, runnable_high, oldest_urgent_s and oldest_high_s, as the verb splits the queue.
+        let read = |q: &[Value]| {
+            let kept = super::locks::split(q, &[], &Default::default(), |_| None).kept;
+            let doc = obj(runnable(&kept, now, DISPATCH_ASK_FRESH_H as f64).unwrap());
+            let keys = [
+                "runnable_urgent",
+                "runnable_high",
+                "oldest_urgent_s",
+                "oldest_high_s",
+            ];
+            keys.map(|k| js(&doc).at(k).to_json()).join(" ")
+        };
+        let mut q = vec![
+            it("urgent-ok", "urgent", ""),
+            it("urgent-chained", "urgent", r#","hold":"after never-done""#),
+            it("high-a", "high", ""),
+            it("high-b", "high", ""),
+            it("urgent-gateway", "urgent", ""),
+        ];
+        q[4].put("agent", Value::Str("opencode".into()));
+        assert_eq!(read(&q), "2 2 10800 10800");
+        // No urgent item a start would take: none counted and no age, not the high ones' age.
+        q.retain(|i| !matches!(i.at("slug").as_str(), Some("urgent-ok" | "urgent-gateway")));
+        assert_eq!(read(&q), "0 2 null 10800");
+        // A fresh ask counts as urgent and not as high, since it runs now as one does (runs_now, ar-3468).
+        let high_a = q
+            .iter_mut()
+            .find(|i| i.at("slug").as_str() == Some("high-a"));
+        let high_a = high_a.unwrap();
+        high_a.put("asked", Value::Str(clock::utc_z(now)[..10].into()));
+        high_a.put("tags", Value::Str("requested".into()));
+        assert!(read(&q).starts_with("1 1 "));
+    }
+
+    #[test]
+    fn board_projects_is_each_projects_open_rows_shipped_and_days_left() {
+        let b = js(r#"{"today":"2026-11-30","totals":{"open":5,"agent":4},
+          "rows":[{"owner":"agent","project":"ops","state":"open","filed":"2026-11-30","since":null},
+                  {"owner":"agent","project":"ops","state":"doing","filed":null,"since":"2026-11-20"},
+                  {"owner":"agent","project":"game","state":"open","filed":null,"since":"2026-11-01"},
+                  {"owner":"agent","project":null,"state":"open"},
+                  {"owner":"human","project":"ops","state":"open","filed":"2026-11-30"}],
+          "done":[{"owner":"agent","project":"ops","state":"done","filed":"2026-11-30","closed":"2026-11-30","prs":["o/r#1"]},
+                  {"owner":"agent","project":"ops","state":"done","filed":null,"since":"2026-11-10","closed":"2026-11-24","prs":["o/r#2"]},
+                  {"owner":"agent","project":"ops","state":"done","closed":"2026-11-30","prs":[],"dup":"ops-1"},
+                  {"owner":"human","project":"game","state":"done","closed":"2026-11-30","prs":["o/r#3"]}]}"#);
+        let doc = js(&obj(board(&b)));
+        assert_eq!(
+            doc.at("board_projects").to_json(),
+            r#"{"-":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"game":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"ops":{"open":2,"filed_today":2,"closed_today":1,"closed_7d":2,"days_left":7}}"#
+        );
+        let open: f64 = match doc.at("board_projects") {
+            Value::Obj(kv) => kv.iter().filter_map(|(_, p)| p.at("open").as_f64()).sum(),
+            _ => 0.0,
+        };
+        assert_eq!(Some(open), doc.at("board_agent").as_f64());
+        // No row shipped in the window: days_left is null, the counts stay.
+        let b = js(
+            r#"{"today":"2026-11-30","totals":{"open":1,"agent":1},"rows":[{"owner":"agent","project":"ops","state":"open"}],"done":[{"owner":"agent","project":"ops","state":"done","closed":"2026-11-28","prs":[]}]}"#,
+        );
+        assert_eq!(
+            js(&obj(board(&b))).at("board_projects").at("ops").to_json(),
+            r#"{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null}"#
+        );
+        // NEGATIVE CONTROL: no `today` (an older notes) leaves the key out, so a reader shows -, never 0.
+        let b = js(
+            r#"{"totals":{"open":1,"agent":1},"rows":[{"owner":"agent","project":"ops","state":"open"}]}"#,
+        );
+        assert_eq!(obj(board(&b)), r#"{"board_agent":1}"#);
+    }
+
+    #[test]
+    fn sprints_is_one_object_per_open_sprint() {
+        let b = js(
+            r#"{"today":"2026-11-27","totals":{"open":4,"agent":2},"sprints":[
+          {"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30","opened":"2026-11-25","queued":false,"uncommitted":["gm-9"],"tasks":[]},
+          {"project":"web","version":"v2","committed":3,"done":0,"due":"2026-12-10","opened":"2026-12-01","queued":true,"uncommitted":[],"tasks":[]},
+          {"project":"ops","version":"v3","committed":1,"done":1,"due":null,"opened":"2026-11-20","queued":false,"uncommitted":[],"tasks":[]}]}"#,
+        );
+        assert_eq!(
+            js(&obj(board(&b))).at("sprints").to_json(),
+            r#"[{"project":"game","version":"v1","size":5,"rows_in":1,"rows_out":2,"opened":"2026-11-25","due":"2026-11-30","days_left":3},{"project":"ops","version":"v3","size":1,"rows_in":0,"rows_out":1,"opened":"2026-11-20","due":null,"days_left":null}]"#
+        );
+        // No `today`, or a due day that is not a plain date, costs only that sprint's days_left: the totals stay.
+        let b = js(
+            r#"{"totals":{"open":4,"agent":2},"sprints":[{"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30T10:00","opened":"2026-11-25","queued":false,"uncommitted":[],"tasks":[]}]}"#,
+        );
+        let doc = js(&obj(board(&b)));
+        assert_eq!(
+            [
+                doc.at("board_agent"),
+                doc.at("sprints").items()[0].at("size"),
+                doc.at("sprints").items()[0].at("days_left")
+            ]
+            .map(Value::to_json),
+            ["2", "5", "null"]
+        );
+        // NEGATIVE CONTROL: a board without sprints leaves the key out: a reader shows -, never 0.
+        let b = js(r#"{"today":"2026-11-27","totals":{"open":4,"agent":2}}"#);
+        assert_eq!(obj(board(&b)), r#"{"board_agent":2}"#);
+    }
+
+    #[test]
     fn the_rooms_hold_is_a_flag_a_gate() {
-        let kv = room_fields(&js(r#"{"max_live":5,"held_kind":"pace"}"#));
+        let kv = room_fields(&js(r#"{"units_max":5,"held_kind":"pace"}"#));
         let on = |k: &str| kv.iter().find(|(n, _)| n == k).unwrap().1.to_json();
         assert_eq!(
-            (on("room_max_live"), on("room_load")),
+            (on("room_units_max"), on("room_load")),
             ("5".into(), "null".into())
         );
         assert_eq!(

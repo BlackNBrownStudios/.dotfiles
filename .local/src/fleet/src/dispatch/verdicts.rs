@@ -3,7 +3,6 @@
 //! yields, the rows it left out, and the error line of a row it gave no verdict. Called from
 //! judging.rs, the judge itself.
 
-use crate::ere::Ere;
 use crate::json::{self, Value};
 
 /// jq's `a + b` where `b` is an object: null is `b`, an object takes each key of `b`.
@@ -251,19 +250,6 @@ pub fn acts_block(acts: &[(String, String)]) -> String {
     )
 }
 
-/// auth_words_only: the text names a DISPATCH_T3_SKIP_WORDS word (`skip`, matched without case as
-/// `grep -oiE` does, line by line) and every one it names is a DISPATCH_T3_AUTHPR word: login or
-/// access-control work with no secret, key, prod, money or release word beside it. Either list
-/// empty is no.
-pub fn auth_words_only(text: &str, skip: &str, authpr: &str) -> bool {
-    if skip.is_empty() || authpr.is_empty() {
-        return false;
-    }
-    let (skip, auth) = (Ere::icase(skip), Ere::icase(authpr));
-    let words: Vec<String> = text.lines().flat_map(|l| skip.each(l)).collect();
-    !words.is_empty() && words.iter().all(|w| auth.is_match(w))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,16 +453,5 @@ mod tests {
         );
         // NEGATIVE CONTROL: no acts, no block
         assert_eq!(acts_block(&[]), "");
-    }
-
-    #[test]
-    fn auth_words_only_passes_auth_words_alone() {
-        let (skip, auth) = ("auth|login|secret|prod", "^(auth|login)$");
-        assert!(auth_words_only("fix the Login page\nauth flow", skip, auth));
-        // NEGATIVE CONTROL: a secret beside the auth word, no skip word, an empty list
-        assert!(!auth_words_only("login with the SECRET", skip, auth));
-        assert!(!auth_words_only("tidy the docs", skip, auth));
-        assert!(!auth_words_only("login", "", auth));
-        assert!(!auth_words_only("login", skip, ""));
     }
 }

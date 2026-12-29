@@ -1,7 +1,7 @@
 //! The flow rail: where work sits between a captured thought and a landed PR, as the six main states
 //! (`inbox`, `agent backlog`, `up next`, `running`, `on a PR`, `done today`) with a link per stage
 //! between them (`intake`, `promote`, `dispatch`, `land`). Both come from the stage registry
-//! (`stage_switch::Stages`): a state with a `chip` in `flow.json` is a main state, in registry order,
+//! (`stage_switch::Stages`): a state with a `chip` in the pipeline is a main state, in registry order,
 //! and a state with none is a part of the state the first loop into it leaves (else the main state
 //! before it), said under it as `N <label>`. The Flow tab draws it on agent-web (`flow.js`) and the
 //! hub TUI (`flowline.rs`), and the bar's chain (`chain.rs`) counts each state from it, so no two
@@ -9,7 +9,7 @@
 //!
 //! Where each number comes from: up next, running and on a PR are the live queue; done is
 //! the items shipped since local midnight (`Queue::done_today`); inbox and the agent backlog are
-//! the board feed's `inbox.total` and `totals.backlog` ([`Board`], notes-cli's one count each),
+//! the board feed's `inbox.total` and `totals.board` ([`Board`], notes-cli's one count each),
 //! read by the caller at draw time, never fleet-bench's 10-minute snapshot of them, so the bar
 //! and the inbox page cannot disagree; a link's count is the snapshot's 24h moves of its stage.
 //! A number its source did not give reads `-`, never 0. agent-web's Flow tab hands its own
@@ -36,6 +36,7 @@ use crate::settings_live::HoldRow;
 use crate::stage_switch::Stages;
 use crate::tasks::SOURCED;
 use crate::vocab::Level;
+use agent_core::board_count::BoardCount;
 use agent_core::stages::{MoveDef, StateDef};
 
 /// The tab a click opens, as a tab or `tab/inner` (`tasks`, the agent backlog on Tasks),
@@ -228,7 +229,7 @@ pub struct Move {
     pub path: String,
     /// The main state a loop feeds, for its link; None for an exit.
     pub to: Option<String>,
-    /// The arrow whose switch governs it (flow.json `governed_by`); None for a move no arrow owns.
+    /// The arrow whose switch governs it (pipeline `governed_by`); None for a move no arrow owns.
     pub switch: Option<String>,
     /// That arrow's hold stands.
     pub held: bool,
@@ -258,7 +259,7 @@ pub struct Node {
     pub table: Option<Target>,
     /// Why nothing can leave it.
     pub stop: Option<Shown>,
-    /// What the state is for, in a sentence (flow.json `states[].question`).
+    /// What the state is for, in a sentence (pipeline `states[].question`).
     pub question: Option<Shown>,
     /// The panel's lines: the ages against the limit, then what is particular to the state.
     pub facts: Vec<Fact>,
@@ -285,7 +286,7 @@ pub struct Link {
     pub path: String,
     /// Who moves work along it: what its hold stops.
     pub owner: String,
-    /// What goes through while it is held (flow.json `passes`), when anything does.
+    /// What goes through while it is held (pipeline `passes`), when anything does.
     pub passes: Option<Shown>,
     /// The snapshot's 24h moves; None reads `-`.
     pub count: Option<u64>,
@@ -303,7 +304,7 @@ pub struct Link {
     pub held: Option<HoldRow>,
     /// Past its bound: amber.
     pub hot: bool,
-    /// What the stage is for, in a sentence (flow.json `arrows[].question`).
+    /// What the stage is for, in a sentence (pipeline `arrows[].question`).
     pub question: Option<Shown>,
     pub facts: Vec<Fact>,
     pub problems_n: usize,
@@ -400,7 +401,7 @@ pub struct Rail {
     pub absent: bool,
     /// Why the stage registry or the holds could not be read, or that no state has a chip.
     pub stages_error: Option<Shown>,
-    /// The registry's actions on a row in each state (`flow.json` `actions`), by state id, which
+    /// The registry's actions on a row in each state (pipeline `actions`), by state id, which
     /// the Flow table's opened row draws. Every state with any, a part with no node too.
     pub actions: BTreeMap<String, Vec<String>>,
 }
@@ -608,7 +609,7 @@ fn moves_note(p: Option<&Pipeline>, has_moves: bool) -> Option<Shown> {
 /// state chip, or a move no state could seat.
 fn stages_error(stages: &Stages, unseated: Option<String>) -> Option<Shown> {
     let no_chip = (!stages.states.is_empty() && stages.states.iter().all(|s| s.chip.is_empty()))
-        .then(|| "no state in flow.json has a chip".to_string());
+        .then(|| "no state in the pipeline has a chip".to_string());
     (stages.error.clone()).or_else(|| no_chip.or(unseated).map(|e| Shown::note(&e)))
 }
 
@@ -616,7 +617,7 @@ fn stages_error(stages: &Stages, unseated: Option<String>) -> Option<Shown> {
 fn sourced(
     id: &str,
     queue: Option<&Queue>,
-    board: Board,
+    board: &Board,
     now: i64,
 ) -> (Option<String>, Option<Target>, Option<Target>) {
     let n = |s: State| {
@@ -631,10 +632,10 @@ fn sourced(
             target(QUEUE, "", INBOX_TABLE),
             target(QUEUE, "", INBOX_TABLE),
         ),
-        // Agent rows no item has picked up yet (the board feed's `totals.backlog`): the Tasks
-        // table on its `agents` chip.
+        // Agent rows not started (the board feed's `Totals::board`): the Tasks table on its
+        // `agents` chip.
         "backlog" => (
-            board.backlog.map(|n| n.to_string()),
+            board.agents.as_ref().map(|b| b.not_started.to_string()),
             target("tasks", "agents", ""),
             target(QUEUE, "", "candidates"),
         ),
@@ -657,25 +658,25 @@ fn sourced(
 
 /// The two counts notes-cli owns that the rail draws: `inbox` is what waits on the human (the
 /// board feed's `inbox.total`, the outbox plus every sheet's `## Inbox`, the inbox page's `N
-/// waiting`) and `backlog` the agent rows no item has picked up (`totals.backlog`, the Board
-/// count). The chain, Home, tmux, the phone, agent-web's cards and the bar's Projects chip all
-/// draw these, read from the feed when they draw, so no surface recounts them or shows
+/// waiting`) and `agents` the agent board's one count (`Totals::board`), whose rows not started are
+/// the Board count. The chain, Home, tmux, the phone, agent-web's cards and the bar's Projects chip
+/// all draw these, read from the feed when they draw, so no surface recounts them or shows
 /// fleet-bench's older copy. Each is None when the feed is unread or carries no `inbox` or
-/// `totals` object, which every surface draws as `-` or `?`, never 0. Inside `totals` a missing
-/// `backlog` reads 0 (serde default): notes-cli writes the one agent-core `Totals`, so its feed
-/// always carries it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// `totals` object, which every surface draws as `-` or `?`, never 0.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Board {
     pub inbox: Option<u64>,
-    pub backlog: Option<u64>,
+    pub agents: Option<BoardCount>,
 }
 
 impl Board {
-    /// The two counts of a board feed read; both None with no feed.
+    /// `feed` as the caller read it, None when the read failed.
     pub fn of(feed: Option<&crate::tasks::Feed>) -> Board {
         Board {
-            inbox: (feed.and_then(|f| f.waiting.as_ref())).map(|w| w.total as u64),
-            backlog: (feed.and_then(|f| f.totals.as_ref())).map(|t| t.backlog as u64),
+            inbox: feed
+                .and_then(|f| f.waiting.as_ref())
+                .map(|w| w.total as u64),
+            agents: (feed.and_then(|f| f.totals.as_ref())).and_then(|t| t.board.clone()),
         }
     }
 }
@@ -687,6 +688,7 @@ fn state_facts(
     first: bool,
     s: Option<&Step>,
     q: Option<&Queue>,
+    board: Option<&BoardCount>,
     loops_in: &[(String, Option<u64>)],
     now: i64,
 ) -> Vec<Fact> {
@@ -724,11 +726,27 @@ fn state_facts(
                 facts.push(fact("Closed with no merge", format!("{checks} {noun}")));
             }
         }
+        "backlog" => {
+            facts.extend(board.map(board_facts).unwrap_or_default());
+            facts.extend(s.and_then(|s| why_line(id, s)));
+        }
         // Running's ended reasons and the inbox's exits are its moves; the rest say their reasons.
         "inbox" => {}
         _ => facts.extend(s.and_then(|s| why_line(id, s))),
     }
     facts.extend(s.and_then(clears));
+    facts
+}
+
+/// The rows not started by group (`0 ready, 79 blocked, 18 scheduled`) and why the blocked ones
+/// are, or why the groups are not known.
+fn board_facts(b: &BoardCount) -> Vec<Fact> {
+    let Some(words) = b.words() else {
+        let why = b.why.as_deref().unwrap_or("dispatch's row record");
+        return vec![fact("Groups", format!("{NOT_READ} ({why})"))];
+    };
+    let mut facts = vec![fact("Groups", words)];
+    facts.extend(b.reasons().map(|r| fact("Blocked", r)));
     facts
 }
 
@@ -991,7 +1009,7 @@ impl Ctx<'_> {
     /// and tmux's one figure, while a table lists every close (failed, checks, closed rows) or
     /// every live line and row (ar-8396, ar-8423).
     fn sourced(&self, id: &str) -> (Option<String>, Option<Target>, Option<Target>) {
-        let (count, to, table) = sourced(id, self.queue, self.board, self.now);
+        let (count, to, table) = sourced(id, self.queue, &self.board, self.now);
         let count = match self.counts {
             Some(c) if !SOURCED.contains(&id) => c.get(id).map(u64::to_string),
             _ => count,
@@ -1049,7 +1067,15 @@ impl Ctx<'_> {
             table,
             stop: stop.map(|s| Shown::note(&s)),
             question: st.question.as_deref().map(Shown::note),
-            facts: state_facts(&st.id, is_first, s, self.listed(), &loops_in, self.now),
+            facts: state_facts(
+                &st.id,
+                is_first,
+                s,
+                self.listed(),
+                self.board.agents.as_ref(),
+                &loops_in,
+                self.now,
+            ),
             problems_n,
             problems,
             moves: vec![],
@@ -1073,6 +1099,12 @@ impl Ctx<'_> {
         }
         if let Some(s) = self.step("review").filter(|_| n.key == "review") {
             n.subs.extend(land_failed_subs(s));
+        }
+        if let Some(b) = self.board.agents.as_ref().filter(|_| n.key == "backlog") {
+            n.subs.push(match &b.sorted {
+                Some(s) => Sub::note(&format!("{} ready", s.ready), false),
+                None => Sub::note("? ready", true),
+            });
         }
         let Some(q) = self.listed() else { return };
         let at_time = chrono::DateTime::from_timestamp(self.now, 0).unwrap_or_default();
@@ -1126,7 +1158,7 @@ impl Ctx<'_> {
     /// Where work piles up (ar-10157): the most items the newest pass held on one cause, on up
     /// next, or the in-flight step past its bound whose 24h out fell furthest below its in, so a
     /// day's ordinary growth is no pile; whichever is more items, a tie to the held cause, which
-    /// names its gate. Its owner is the `owner` of the arrow that drains the state (flow.json).
+    /// names its gate. Its owner is the `owner` of the arrow that drains the state (the pipeline).
     /// Amber, under a hold or a stop. None when no pass held an item and no step past its bound
     /// let out less than came in.
     /// `Bottleneck: up next, 9 held: hold. Owner: fleet-dispatch run, kick, start.`
@@ -1198,7 +1230,7 @@ impl Ctx<'_> {
                 });
             }
         }
-        (!unseated.is_empty()).then(|| format!("no from in flow.json: {}", unseated.join(", ")))
+        (!unseated.is_empty()).then(|| format!("no from in the pipeline: {}", unseated.join(", ")))
     }
 
     /// A link per stage: held while its hold stands, paused while a gate stopped its last pass.
@@ -1288,7 +1320,7 @@ impl Ctx<'_> {
     }
 }
 
-/// Each state's registry actions (`flow.json` `actions`), by state id; a state with none is left out.
+/// Each state's registry actions (pipeline `actions`), by state id; a state with none is left out.
 fn state_actions(stages: &Stages) -> BTreeMap<String, Vec<String>> {
     (stages.states.iter())
         .filter(|s| !s.actions.is_empty())

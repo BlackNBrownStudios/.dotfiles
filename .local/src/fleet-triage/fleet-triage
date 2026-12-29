@@ -18,7 +18,7 @@
 #                                user unit, Sentinel watch tripped past TRIAGE_WATCH_AFTER, runner
 #                                stderr error signature recurring in BENCH_GUARD_RECUR runs and
 #                                cc:red_now item nothing here reads, plus one per red that started
-#                                within HOLD_HOURS after a cleanup merge; TRIAGE_ROUTES decides where
+#                                within 24h after a cleanup merge; TRIAGE_ROUTES decides where
 #                                each one goes, and an agent route or any watch route but a human's
 #                                queues a red fix. Rows of one cause are one row (a runner's failed unit
 #                                and a liveness hold's watch trip are symptom lines on it); --dry-run
@@ -28,7 +28,8 @@
 #                                tags it files the fix with and its key (fix-red step 5 tags a fix
 #                                queued by hand with them); --coverage lists each standing watch,
 #                                runner and the hold row no line resolves, each owned:<row> route
-#                                whose row is not open, and each runner whose SKILL names nothing; --backs prints a
+#                                whose row is not open, each watch on a `pass` route below high (its row
+#                                never passes the intake gate), and each runner whose SKILL names nothing; --backs prints a
 #                                cause's closes in TRIAGE_FIX_DAYS before <epoch> (slug, PR or -,
 #                                finished), the earlier closes a cause item's brief lists, then
 #                                the watch's probe output file when given its watch; given an
@@ -62,3 +63,4 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   scratch_open fleet-triage || exit 1   # scratch.sh, sourced with fleet-bench
   triage_main "$@"
 fi
+# Rust or bash: Rust, `src/bench/`: fleet-triage's libs and entry | carried by: hamster P23 | system: telemetry

@@ -271,7 +271,7 @@ tag() { git -C "$REPO" tag "$1"; }
   assert_output ''
 }
 
-# git_tags / git_prev_tag / git_tag_changes
+# git_tags
 
 @test "git_tags: the line's tags newest first; a scoped product never lists a sibling's" {
   commit a; tag app-v1.9.0
@@ -299,8 +299,6 @@ tag() { git -C "$REPO" tag "$1"; }
   assert_output "$(printf 'v1.1.0\nv1.0.0')"
   run git_latest_tag "$REPO" repo 'v* !v1.1*'
   assert_output 'v1.0.0'
-  run git_prev_tag "$REPO" repo 0 'v* !v*-game* !v1.0*' v1.1.0
-  assert_output ''
   # Only a subtraction lists nothing, never every other tag.
   run git_tags "$REPO" repo 0 '!v*-game*'
   assert_output ''
@@ -318,96 +316,6 @@ tag() { git -C "$REPO" tag "$1"; }
   # A prerelease is not the version, and a tag outside the family does not count.
   run git_tag_for_version "$REPO" kenneth-black-portfolio v1.7.0 'portfolio-v*'
   assert_output ''
-}
-
-@test "git_prev_tag: a release skips its own candidates; a candidate follows what came before it" {
-  commit a; tag v1.9.0
-  commit b; tag v1.10.0-rc1
-  commit c; tag v1.10.0
-  run git_prev_tag "$REPO" proj 0 '' v1.10.0
-  assert_output 'v1.9.0'
-  run git_prev_tag "$REPO" proj 0 '' v1.10.0-rc1
-  assert_output 'v1.9.0'
-  run git_prev_tag "$REPO" proj 0 '' v1.9.0
-  assert_output ''
-}
-
-@test "git_prev_tag, git_latest_tag: a long tag list writes no broken pipe when SIGPIPE is ignored" {
-  # Under a launcher that ignores SIGPIPE (the agentctl unit did until ar-10085) a `printf | head -1` over more tags than one
-  # write holds left printf an EPIPE, logged into release-state.stderr.log (ar-2384).
-  commit a; sha=$(git -C "$REPO" rev-parse HEAD)
-  for i in $(seq 1 20000); do printf '%s refs/tags/v1.0.%s\n' "$sha" "$i"; done > "$REPO/.git/packed-refs"
-  commit b; tag v2.0.0
-  trap '' PIPE
-  run --separate-stderr git_prev_tag "$REPO" proj 0 '' v2.0.0
-  assert_output 'v1.0.20000'
-  assert_equal "$stderr" ''
-  run --separate-stderr git_latest_tag "$REPO" proj
-  assert_output 'v2.0.0'
-  assert_equal "$stderr" ''
-}
-
-@test "git_tag_changes: PR-numbered subjects between two tags, under a path filter" {
-  commit base; tag v1.0.0
-  commit "web change (#1)" apps/web/f.txt
-  commit "api change (#2)" apps/api/f.txt
-  commit "Merge pull request #3" apps/web/g.txt
-  tag v1.1.0
-  run git_tag_changes "$REPO" v1.0.0 v1.1.0
-  assert_output "$(printf 'api change (#2)\nweb change (#1)')"
-  run git_tag_changes "$REPO" v1.0.0 v1.1.0 apps/web
-  assert_output 'web change (#1)'
-  # Negative control: no previous tag means the whole history, not nothing.
-  run git_tag_changes "$REPO" '' v1.1.0
-  assert_output "$(printf 'api change (#2)\nweb change (#1)')"
-}
-
-# train_land: a merge train as the forge cuts it. Member #5 (feat/a, touching apps/alpha) merges
-# into train/t1 as `Merge #5 (...) into train/...`; the train lands on main as PR #6.
-train_land() {
-  git -C "$REPO" checkout -q -b feat/a main
-  commit 'feat: alpha, no number in the subject' apps/alpha/x.txt
-  git -C "$REPO" checkout -q -b train/t1 main
-  git -C "$REPO" merge -q --no-ff -m 'Merge #5 (feat/a) into train/t1' feat/a
-  git -C "$REPO" checkout -q main
-  commit 'fix: direct (#7)' apps/beta/y.txt
-  git -C "$REPO" merge -q --no-ff -m 'Merge pull request #6 from acme/train/t1' train/t1
-}
-
-@test "git_tag_prs: a tag's PRs include the merge train's member and the train itself" {
-  commit base; tag v1.0.0
-  train_land; tag v1.1.0
-  run git_tag_prs "$REPO" v1.0.0 v1.1.0
-  assert_success
-  assert_output "$(printf '7\n6\n5')"
-  # Negative control: the changelog's human read sees only the (#N) subject.
-  run git_tag_changes "$REPO" v1.0.0 v1.1.0
-  assert_output 'fix: direct (#7)'
-}
-
-@test "git_tag_prs: under a path filter the train still counts, the off-path PR does not" {
-  commit base; tag v1.0.0
-  train_land; tag v1.1.0
-  run git_tag_prs "$REPO" v1.0.0 v1.1.0 apps/alpha
-  assert_success
-  assert_output "$(printf '6\n5')"
-  # Negative control: without --full-history the path filter prunes both merges as TREESAME.
-  run git -C "$REPO" log --merges --pretty=%s v1.0.0..v1.1.0 -- apps/alpha
-  assert_output ''
-}
-
-@test "git_tag_prs: the limit caps the whole list, and a release/ member is left out as the changelog leaves it" {
-  commit base; tag v1.0.0
-  train_land
-  git -C "$REPO" checkout -q -b release/1.1 main
-  commit 'chore: bump' version.txt
-  git -C "$REPO" checkout -q main
-  git -C "$REPO" merge -q --no-ff -m 'Merge #8 (release/1.1) into train/t2' release/1.1
-  tag v1.1.0
-  run git_tag_prs "$REPO" v1.0.0 v1.1.0
-  assert_output "$(printf '7\n6\n5')"
-  run git_tag_prs "$REPO" v1.0.0 v1.1.0 '' 2
-  assert_output "$(printf '7\n6')"
 }
 
 @test "git_version_ge: compares numerically across tag and bare shapes" {
@@ -432,15 +340,9 @@ train_land() {
   assert_output ''
 }
 
-@test "git_tag_at and git_tag_date: the tagged commit and git's creatordate" {
+@test "git_tag_date: the day of git's creatordate" {
   at() { GIT_COMMITTER_DATE="@$1 +0000" git -C "$REPO" tag -a -m "$2" "$2"; }
   commit a; at 86400 v1.0.0
-  run git_tag_at "$REPO" v1.0.0
-  assert_output "$(git -C "$REPO" rev-parse HEAD) 86400 $(git -C "$REPO" config user.name)"
-  # A lightweight tag has no tagger: the line ends at the date
-  git -C "$REPO" tag v1.0.1
-  run git_tag_at "$REPO" v1.0.1
-  assert_output "$(git -C "$REPO" rev-parse HEAD) $(git -C "$REPO" log -1 --format=%ct)"
   run git_tag_date "$REPO" v1.0.0
   assert_output '1970-01-02'
   # NEGATIVE CONTROL: a missing tag is empty, never a date
@@ -471,4 +373,18 @@ train_land() {
     if [ "$want" = yes ]; then assert_success; yes=$((yes + 1)); else assert_failure; no=$((no + 1)); fi
   done < "$REPO_ROOT/tests/fixtures/version-next-ok.tsv"
   [ "$yes" -gt 0 ] && [ "$no" -gt 0 ]
+}
+
+@test "git_checkout: a submodule is a checkout, a worktree of it or of a repo is not" {
+  git_checkout "$REPO"
+  commit "one"
+  git -C "$REPO" worktree add -q "$BATS_TEST_TMPDIR/wt"
+  run ! git_checkout "$BATS_TEST_TMPDIR/wt"
+  git init -q "$BATS_TEST_TMPDIR/parent"
+  git -C "$BATS_TEST_TMPDIR/parent" -c protocol.file.allow=always submodule add -q "$REPO" sub
+  git_checkout "$BATS_TEST_TMPDIR/parent/sub"
+  git -C "$BATS_TEST_TMPDIR/parent/sub" worktree add -q "$BATS_TEST_TMPDIR/subwt"
+  run ! git_checkout "$BATS_TEST_TMPDIR/subwt"
+  run ! git_checkout "$BATS_TEST_TMPDIR"
+  run ! git_checkout ""
 }

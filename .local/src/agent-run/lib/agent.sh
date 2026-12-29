@@ -74,7 +74,7 @@ add a KIND=call conf for it - see ~/.config/agentctl/README.md, \"What an agent 
 
 # agent_enabled_check <name>: a call whose runner.<name>.ENABLED is no is not made: exit EX_OFF, the
 # code a caller already reads as "not called, ask again later" (EX_BUDGET), so no caller holds a
-# second one. A malformed override row refuses too, as budget_conf closes a budget on one. The switch
+# second one. A malformed override row refuses too, never reverting to the conf's yes. The switch
 # is the one `agentctl enable|disable <name>` and the Settings page write (agent-core settings runner-enabled).
 agent_enabled_check() {
   local v
@@ -143,3 +143,4 @@ agent_otel_runner() {
   a=$(agent-core telemetry attr "$OTEL_RESOURCE_ATTRIBUTES" "agentctl.runner=$1") || return 0
   export OTEL_RESOURCE_ATTRIBUTES="$a"
 }
+# Rust or bash: Bash: the launcher builds one environment and execs the harness; role, route and budget turn conf files into that environment and read no store, and harness is glue | carried by: stays | system: dispatch

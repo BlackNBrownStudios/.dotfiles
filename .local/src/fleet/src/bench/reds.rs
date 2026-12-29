@@ -358,12 +358,11 @@ fn p90(reds: &[Value], samples: f64) -> Option<f64> {
         .iter()
         .filter_map(|r| r.at("fix_min").as_f64())
         .collect();
-    m.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
-    let n = m.len() as f64;
-    if m.is_empty() || n < samples {
+    if (m.len() as f64) < samples {
         return None;
     }
-    m.get(((n * 0.9).ceil() - 1.0) as usize).copied()
+    m.sort_by(f64::total_cmp);
+    agent_core::percentile(&m, 90).copied()
 }
 
 /// `(.k | ep) // 0`: an epoch, 0 for no time.
@@ -549,7 +548,7 @@ pub fn rows(items: &Value, f: &Facts) -> R<Vec<Value>> {
 
 /// The reds KPI lines over `rows`: merged fixes whose red is back or never went and that
 /// nothing owns (owners), finished since `fix` (`?` when `partial`, a hold or the board unread),
-/// and the median minutes from queued to merged.
+/// and the median minutes from queued to merged, `-` when no fix merged.
 pub fn counts(rows: &[Value], fix: f64, partial: bool) -> R<String> {
     let unfixed = if partial {
         "?".to_string()
@@ -576,7 +575,7 @@ pub fn counts(rows: &[Value], fix: f64, partial: bool) -> R<String> {
     m.sort_by(|a, b| json::cmp(a, b));
     let p50 = m
         .get(m.len().saturating_sub(1) / 2)
-        .map_or("?".to_string(), |v| v.text());
+        .map_or("-".to_string(), |v| v.text());
     Ok(format!("reds_unfixed={unfixed}\nred_fix_min_p50={p50}\n"))
 }
 
@@ -1238,7 +1237,7 @@ not json
         );
         assert_eq!(
             counts(&[], 0.0, false).unwrap(),
-            "reds_unfixed=0\nred_fix_min_p50=?\n"
+            "reds_unfixed=0\nred_fix_min_p50=-\n"
         );
         assert_eq!(
             table(&rows, "7", 2.0).unwrap(),
@@ -1247,6 +1246,33 @@ not json
              | a | r a | still red | 2026-12-08T10:00 | 60 | o/r#1 |\n\
              | b | r b | fixed | - | 10 | - |\n\
              | c | cleanup c | held | - | - | - |\n"
+        );
+    }
+
+    #[test]
+    fn only_a_still_red_or_came_back_fix_unowned_and_finished_since_the_cut_is_unfixed() {
+        let rows = [
+            v(r#"{"slug":"a","outcome":"owned","finished":"2026-12-08T11:00:00Z"}"#),
+            v(r#"{"slug":"b","outcome":"alert route","finished":"2026-12-08T11:00:00Z"}"#),
+            v(r#"{"slug":"c","outcome":"still red","finished":"2026-12-08T11:00:00Z"}"#),
+            v(
+                r#"{"slug":"d","outcome":"came back","finished":"2026-12-08T11:00:00Z","owner":"row:ar-1"}"#,
+            ),
+            v(r#"{"slug":"e","outcome":"came back","finished":"2026-12-08T11:00:00Z"}"#),
+        ];
+        let n = |fix: f64| counts(&rows, fix, false).unwrap();
+        let fin = ep(&v(r#""2026-12-08T11:00:00Z""#)).unwrap().unwrap();
+        assert!(
+            n(0.0).starts_with("reds_unfixed=2\n"),
+            "owned, routed and row-owned fixes are left out"
+        );
+        assert!(
+            n(fin).starts_with("reds_unfixed=2\n"),
+            "finished at the cut still counts"
+        );
+        assert!(
+            n(fin + 1.0).starts_with("reds_unfixed=0\n"),
+            "a cut after every finish counts none"
         );
     }
 

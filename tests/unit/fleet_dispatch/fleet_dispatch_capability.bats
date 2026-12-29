@@ -157,7 +157,7 @@ approved_fixture() {
   row game human gh-2 "- [ ] feat(game): the roof #ask/bare1 <!-- id:gh-2 -->"
   row game human gh-3 "- [ ] feat(game): the door #ask/wait1/a <!-- id:gh-3 -->"
   row game human gh-4 "- [ ] feat(game): the shed #ask/no1/a <!-- id:gh-4 -->"
-  row game human gh-5 "- [ ] feat(game): rotate the prod credentials #ask/ok1/a <!-- id:gh-5 -->"
+  row game human gh-5 "- [ ] feat(game): rotate the prod credentials #ask/ok1/a #needs/human-merge <!-- id:gh-5 -->"
   row idea human gi-1 "- [ ] feat(idea): the porch #ask/ok1/a <!-- id:gi-1 -->"
   mkdir -p "$FLEET_DISPATCH_DIR"
 }

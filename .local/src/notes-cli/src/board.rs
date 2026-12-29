@@ -331,37 +331,10 @@ pub fn write(log: &Logger) -> Result<Option<PathBuf>> {
     let human = board_path(&active);
     if let Some(p) = agent_board_path(&active) {
         write_one(log, &p, Lane::Agent)?;
-        retire_ai_board(log, &p);
     }
     match human {
         Some(p) => write_one(log, &p, Lane::Human).map(Some),
         None => Ok(None),
-    }
-}
-
-/// Delete the pre-rename `ai-board.md` once `agent-board.md` has been written in its place.
-///
-/// Without this the vault keeps a second board that nothing regenerates and nothing links: a
-/// stale copy of the agent lane, frozen at whatever the last old binary wrote, indistinguishable
-/// at a glance from the live one. That is the drift this whole layout exists to avoid.
-///
-/// Guarded on the `id: ai-board` line so it can only ever remove a file THIS code generated.
-/// A best-effort cleanup, never fatal: a board that wrote fine must not fail the run (and
-/// `notes today` calls this) because an old sibling could not be unlinked.
-fn retire_ai_board(log: &Logger, agent_board: &std::path::Path) {
-    let legacy = agent_board.with_file_name("ai-board.md");
-    let Ok(content) = fs::read_to_string(&legacy) else {
-        return;
-    };
-    if !content.lines().any(|l| l.trim() == "id: ai-board") {
-        return;
-    }
-    match fs::remove_file(&legacy) {
-        Ok(()) => log.info("board", &format!("retired {}", legacy.display())),
-        Err(e) => log.info(
-            "board",
-            &format!("could not retire {}: {e}", legacy.display()),
-        ),
     }
 }
 
@@ -523,8 +496,10 @@ struct FeedRow {
     held_until: Option<String>,
     /// An open row dispatch will not take and nobody is working: the human's `#hold/row-<id>` is on
     /// it ([`crate::dispatch_hold`]). Never a started row.
-    /// Neither the AGENTS chip nor its count lists it, since it cannot move.
     parked: bool,
+    /// Where dispatch has the row on the agent board and why ([`agent_board::sort`]). `None` on a
+    /// row off that board, and on an open one while dispatch's record cannot be read.
+    group: Option<agent_core::board_count::RowGroup>,
     /// `<!-- id:<code>-<n> -->`: the row's stable id, which every `ptask` verb takes as a query.
     id: Option<String>,
     /// The `type(area):` prefix split out; `None` on a row without a well-formed one.
@@ -620,8 +595,9 @@ struct FeedProject {
 
 /// The board's one count ([`Totals`], agent-core's, which hub-core reads), counted here: every
 /// open task (open or doing) on the project sheets of every profile, never an epic, a
-/// Focus or a closed row, nor a held or parked one ([`FeedRow::on_board`]); `agent` is the agent
-/// board dispatch pulls from ([`FeedRow::on_agent_board`]), and `sprint` the windows of the
+/// Focus or a closed row, nor a human row held to a later date ([`FeedRow::on_board`]); `agent` is
+/// the agent board dispatch pulls from ([`FeedRow::on_agent_board`]), whose split in `board`
+/// [`agent_board::sort`] fills, and `sprint` the windows of the
 /// projects that run sprints summed ([`tiers`]: `Sprint O/C | Today N | Release epics E | Epic
 /// backlog B`).
 fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
@@ -641,9 +617,8 @@ fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
     {
         t.sprint += s;
     }
-    // `open` is `agent + human` by one rule each ([`FeedRow::on_board`]): a row held to a
-    // future `#at/` date, a parked one and an epic are in the feed (their chips list them)
-    // and in no count.
+    // `open` is `agent + human` by one rule each ([`FeedRow::on_board`]): a human row held to a
+    // future `#at/` date and an epic are in the feed (their chips list them) and in no count.
     for r in rows.iter().filter(|r| r.on_board()) {
         if r.owner == Some("human") {
             t.human += 1;
@@ -981,6 +956,11 @@ fn sheet_section(line: &str) -> &'static str {
     }
 }
 
+/// A day as the feed writes it.
+fn ymd(d: chrono::NaiveDate) -> String {
+    d.format("%Y-%m-%d").to_string()
+}
+
 /// The feed row for one open task `line`. Priority is the line's tag, else the rank's default
 /// (`md::default_priority`) with `untriaged` set, so a reader orders it and triage still finds it. `tags` are the hashtags no other field already
 /// carries: not the priority, tier, worker, requested, size, release tag or created tag
@@ -1028,6 +1008,7 @@ fn feed_row(
         ask,
         held_until: crate::at_gate::feed_label(line, today),
         parked: crate::dispatch_hold::parks(row_state(line), &tags),
+        group: None,
         id: md::row_id(line),
         r#type: ty,
         area,
@@ -1037,7 +1018,7 @@ fn feed_row(
         tags,
         tags_cased,
         marker: md::marker_of(line),
-        since: md::find_since(line, today).map(|d| d.format("%Y-%m-%d").to_string()),
+        since: md::find_since(line, today).map(ymd),
         filed: project_tasks::filed_on(line),
         sheet: o.sheet.display().to_string(),
         line: line_no,
@@ -1051,14 +1032,11 @@ fn feed_row(
         section: o.sheet_row.then(|| sheet_section(line)),
         rank: rank.key(),
         fault: rank.fault == 0,
-        due: md::find_due(line, today).map(|d| d.format("%Y-%m-%d").to_string()),
-        release_due: o
-            .aim
-            .and_then(|a| a.due_of(line))
-            .map(|d| d.format("%Y-%m-%d").to_string()),
+        due: md::find_due(line, today).map(ymd),
+        release_due: o.aim.and_then(|a| a.due_of(line)).map(ymd),
         parent: crate::epics::parent_of(line),
         weight: crate::projects::size_weight(line),
-        closed: project_tasks::done_on(line).map(|d| d.format("%Y-%m-%d").to_string()),
+        closed: project_tasks::done_on(line).map(ymd),
         prs: md::pr_refs(line),
         dup: md::marker_token(line, "dup:")
             .filter(|d| md::is_row_id(d))
