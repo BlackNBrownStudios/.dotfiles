@@ -133,15 +133,16 @@ fn after_a_refused_queue_handoff_the_second_wait_reads_the_first_enqueues_since_
 ) {
     let w = world("ship", &[(HANDED_OFF, ""), (1, &format!("{RED}\n"))]);
     w.s.on(HANDOFF, 2, "", REFUSED);
+    // each read of the clock a second on, so a --since taken again for the second run would read later
+    w.s.clock(1797292920);
     assert_eq!(
         landing(&w.s, false).merge(),
         Err(Stop::Fail("merge", RED.into()))
     );
     let m = merges(&w.s);
     assert_eq!(m.len(), 2, "{m:?}");
-    let since = flag(&m[0], "--since");
-    assert!(since.is_some_and(|s| s.parse::<i64>().is_ok()), "{}", m[0]);
-    assert_eq!(flag(&m[1], "--since"), since, "{}", m[1]);
+    assert_eq!(flag(&m[0], "--since"), Some("1797292920"), "{}", m[0]);
+    assert_eq!(flag(&m[1], "--since"), Some("1797292920"), "{}", m[1]);
 }
 
 /// A --partial landing handed off would merge with partial unset (mark_partial), and reap would close the item.
