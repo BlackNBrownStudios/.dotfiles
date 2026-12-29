@@ -372,12 +372,19 @@ def pr_checks(forge, repo, rows):
     pr_checks_all([(forge, repo, rows)])
 
 
-def cancel_gives_way(r, twin):
-    """Whether cancelled run `r` leaves its workflow's verdict on the head to `twin`, a run created no later:
-    one still running, or one that finished after `r` started. Concurrency can cancel either of two twin runs
-    (ar-11108), and a rerun keeps its run's created_at, so creation does not order them (ucp runs 47916461713
-    and 47916470594, ar-11519). A run cancelled once its twin had finished is the verdict."""
-    if not twin or r.get("conclusion") != "cancelled" or twin.get("conclusion") == "cancelled":
+def gives_way(r, twin):
+    """Whether run `r` leaves its workflow's verdict on the head to `twin`, a run created no later. A cancelled
+    `r` gives way to a twin still running, or to one that finished after `r` started and did not skip every
+    job: concurrency can cancel either of two twin runs (ar-11108), and a rerun keeps its run's created_at, so
+    creation does not order them (ucp runs 47916461713 and 47916470594, ar-11519). A run cancelled once its
+    twin had finished is the verdict. A skipped run (every job skipped) never clears a cancelled twin of the same
+    second, whatever the ids: fleet src/pr_ci.rs `outweighed` lets only a twin with a passed job clear a cancel
+    (ar-11535). A skipped run created later is the newest, as each check context counts only its newest run there."""
+    if not twin:
+        return False
+    if r.get("conclusion") == "skipped":
+        return twin.get("conclusion") == "cancelled" and twin.get("created_at") == r.get("created_at")
+    if r.get("conclusion") != "cancelled" or twin.get("conclusion") in ("cancelled", "skipped"):
         return False
     if twin.get("status") != "completed":
         return True
@@ -410,7 +417,7 @@ def pr_checks_all(groups):
         by_wf = {}  # sha -> workflow file -> its newest run
         for r in sorted(newest.values(), key=lambda r: (r.get("created_at") or "", r["id"])):
             wf, k = by_wf.setdefault(r["sha"], {}), r.get("path") or r.get("workflow")
-            if not cancel_gives_way(r, wf.get(k)):
+            if not gives_way(r, wf.get(k)):
                 wf[k] = r
         for i, p in enumerate(rows):
             runs = list(by_wf.get(p.get("head_sha"), {}).values())

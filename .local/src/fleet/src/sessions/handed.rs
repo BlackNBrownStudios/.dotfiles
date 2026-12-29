@@ -550,6 +550,19 @@ mod tests {
             "a path no merge changed"
         );
         assert!(!superseded_here(&q, "y", &d, "a", &now));
+        assert!(!superseded_here(&q, "x", &d, "", &now), "no ahead path");
+        assert!(!superseded_here(&q, "x", "-", "a", &now), "no checkout");
+        assert!(!superseded_here(&q, "x", &d, "a", ""), "no head time");
+        let failed = q.replace(r#""outcome":"landed""#, r#""outcome":"failed""#);
+        assert!(
+            !superseded_here(&failed, "x", &d, "a", &now),
+            "a failed item"
+        );
+        let unmerged = r#"{"slug":"x","outcome":"landed"}"#;
+        assert!(
+            !superseded_here(unmerged, "x", &d, "a", &now),
+            "no merge recorded"
+        );
         let gone = r#"{"slug":"x","outcome":"landed","merged":"0123456789abcdef0123456789abcdef01234567"}"#;
         assert!(
             !superseded_here(gone, "x", &d, "a", &now),

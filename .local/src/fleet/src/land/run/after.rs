@@ -17,6 +17,8 @@ const AFTER_MERGE_FILE: &str = ".agent-land/after-merge";
 const ROLE_TARGETS_FILE: &str = ".agent-land/role-targets";
 /// What a step says where it wants the roles the merge changed.
 const ROLE: &str = "{role}";
+/// The role a change no single role's stands for: every play of the repo.
+const ALL_ROLES: &str = "all";
 /// ssh(1)'s option letters that take a value.
 const SSH_VALUED: &str = "BbcDEeFIiJLlmOoPpQRSWw";
 
@@ -195,7 +197,7 @@ fn roles_of(files: &str, paths: &[&str]) -> Vec<String> {
             };
             match role {
                 Some(r) => out.push(r.to_string()),
-                None => return vec!["all".into()],
+                None => return vec![ALL_ROLES.into()],
             }
             break;
         }
@@ -239,11 +241,11 @@ fn uncovered(
             .is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     };
     for (q, have) in queued.iter().filter(|(q, _)| of_step(q)) {
-        if have == "all" {
+        if have == ALL_ROLES {
             return (Vec::new(), vec![q.clone()]);
         }
         let before = left.len();
-        left.retain(|r| r == "all" || !have.split_whitespace().any(|h| h == r));
+        left.retain(|r| r == ALL_ROLES || !have.split_whitespace().any(|h| h == r));
         if left.len() < before {
             by.push(q.clone());
         }
@@ -264,6 +266,9 @@ struct AfterMerge<'a> {
     known: Option<Vec<(String, Target)>>,
     /// The items in the queue that apply this merge: added, already queued, or an earlier merge's that covers a role.
     applies: Vec<String>,
+    /// The all items that only check (a Roles: all with a Command:, ar-10930): they carry the merge but apply nothing,
+    /// so no After deploy: job waits on them. A dirty host makes one FAILED, and a wait on a failed item is dead.
+    checks: Vec<String>,
 }
 
 impl AfterMerge<'_> {
@@ -280,11 +285,23 @@ impl AfterMerge<'_> {
         let Some(roles) = self.roles(&ps, step, &sha) else {
             return;
         };
-        if roles.is_empty() || roles == ["all"] {
+        if roles.is_empty() || roles == [ALL_ROLES] {
             let (role, slug) = (roles.join(" "), format!("after-merge-{sha}-{pr}-{repo}"));
+            // ar-10930: the all item checks every host with the command role-targets gives `all`, when it gives one.
+            let cmd = match roles.is_empty() {
+                true => None,
+                false => self.target(ALL_ROLES),
+            };
+            let cmd = match cmd {
+                Some(Target::Cmd(c)) => c.clone(),
+                _ => String::new(),
+            };
             let step = step.replace(ROLE, &role);
-            self.applies
-                .extend(land.add_after_merge(&self.project, slug, &step, &task, &role, ""));
+            let added = land.add_after_merge(&self.project, slug, &step, &task, &role, &cmd);
+            if !cmd.is_empty() {
+                self.checks.extend(added.iter().cloned());
+            }
+            self.applies.extend(added);
             return;
         }
         for r in &roles {
@@ -299,7 +316,7 @@ impl AfterMerge<'_> {
         }
         let changed = Some(roles_of(&self.files, paths))
             .filter(|r| !r.is_empty())
-            .unwrap_or_else(|| vec!["all".into()]);
+            .unwrap_or_else(|| vec![ALL_ROLES.into()]);
         let (left, by) = uncovered(&changed, &self.queued, sha);
         self.applies.extend(by.iter().cloned());
         if !left.is_empty() {
@@ -318,19 +335,26 @@ impl AfterMerge<'_> {
     fn role(&mut self, r: &str, sha: &str, step: &str, task: &str) {
         let (land, repo, pr) = (self.land, &self.repo, &self.land.c.pr);
         let slug = format!("after-merge-{sha}-{pr}-{}-{repo}", hash(r, 5));
-        let known = self
-            .known
-            .get_or_insert_with(|| land.role_targets(&self.files));
-        let cmd = match known.iter().find(|(n, _)| n == r) {
-            Some((_, Target::NoHost(why))) => {
+        let cmd = match self.target(r) {
+            Some(Target::NoHost(why)) => {
                 println!("after-merge: {r} reaches no host ({why}), so #{pr} adds no item for it");
                 return;
             }
-            Some((_, Target::Cmd(c))) => c.as_str(),
-            None => "",
+            Some(Target::Cmd(c)) => c.clone(),
+            None => String::new(),
         };
-        let added = land.add_after_merge(&self.project, slug, &step.replace(ROLE, r), task, r, cmd);
+        let added =
+            land.add_after_merge(&self.project, slug, &step.replace(ROLE, r), task, r, &cmd);
         self.applies.extend(added);
+    }
+
+    /// What role-targets says of role R, run once a step needs it.
+    fn target(&mut self, r: &str) -> Option<&Target> {
+        let land = self.land;
+        let known = self
+            .known
+            .get_or_insert_with(|| land.role_targets(&self.files));
+        known.iter().find(|(n, _)| n == r).map(|(_, t)| t)
     }
 }
 
@@ -428,9 +452,11 @@ impl Land {
     /// started carries this merge only when its Roles cover every role it changed (one queued again after a start may
     /// have read an older base, hc-1875); otherwise a new item names the roles not yet covered (ar-5918). Each such role
     /// gets its own item, with the command role-targets gives it, so each apply names its hosts and tags and closes on
-    /// its own (hc-1185); "all" stays one item.
+    /// its own (hc-1185); "all" stays one item, a check-only job when role-targets prints a command for `all`
+    /// (ar-10930), else a session.
     ///
-    /// Returns the items in the queue that apply this merge, each once, for deploy_steps to wait on.
+    /// Returns the items in the queue that apply this merge, each once, for deploy_steps to wait on; an all item that
+    /// only checks is none of them.
     pub(super) fn after_merge_steps(&self) -> Vec<String> {
         let (pr, repo) = (
             &self.c.pr,
@@ -455,9 +481,11 @@ impl Land {
             }
         };
         let project = super::place::registry().map_or(repo.clone(), |r| r.canonical(&repo));
+        let (queued, checks) = self.queued_roles(&project);
         let mut after = AfterMerge {
             land: self,
-            queued: self.queued_roles(&project),
+            queued,
+            checks,
             repo,
             project,
             files,
@@ -478,35 +506,43 @@ impl Land {
             };
             after.line(paths, step);
         }
+        after.applies.retain(|a| !after.checks.contains(a));
         crate::queue::takes::word_list(&after.applies.join(" "))
     }
 
-    /// Each queued item of PROJECT that never started, with the roles its task says it applies.
-    fn queued_roles(&self, project: &str) -> Vec<(String, String)> {
+    /// Each queued item of PROJECT that never started, with the roles its task says it applies, and the slugs of
+    /// those that are all items which only check (a Command: line).
+    fn queued_roles(&self, project: &str) -> (Vec<(String, String)>, Vec<String>) {
         let r = self.c.aq(&["list", "--json", "--state", "queued"]);
         if r.rc != 0 {
             eprintln!("after-merge: could not read the queue, so a {ROLE} step still queued may be added again");
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
         let fresh = |i: &json::Value| {
             let at = |k: &str| i.str_at(k).is_empty();
             i.str_at("project") == project && !at("slug") && at("requeued") && at("first_started")
         };
         let items = json::values(&r.out);
-        let of = items.iter().filter(|i| fresh(i)).map(|i| {
-            let roles = i
-                .str_at("task")
+        let (mut of, mut checks) = (Vec::new(), Vec::new());
+        for i in items.iter().filter(|i| fresh(i)) {
+            let task = i.str_at("task");
+            let roles = task
                 .lines()
                 .find_map(|l| l.strip_prefix("Roles: "))
                 .unwrap_or("");
-            (i.str_at("slug").to_string(), roles.to_string())
-        });
-        of.collect()
+            let slug = i.str_at("slug").to_string();
+            if roles == ALL_ROLES && task.lines().any(|l| l.starts_with("Command: ")) {
+                checks.push(slug.clone());
+            }
+            of.push((slug, roles.to_string()));
+        }
+        (of, checks)
     }
 
     /// An item with a command is a deploy-step job: the runner fast-forwards the checkout on the tools host to the
     /// base's tip, runs it with --check --diff and, only when that exits 0, without; a failed run files one session with
-    /// its output. With no command and no roles, a step that is itself one command line is a job too, run once as
+    /// its output. The all item's command is checked only, and a session is filed for the hosts it would change
+    /// (ar-10930): an apply of every play from a job would reach hosts nobody read the diff of. With no command and no roles, a step that is itself one command line is a job too, run once as
     /// written, so it carries its own check. Any other stays a session, which works out what to apply (ar-10524,
     /// ar-10657). The slug is put in the form the queue files it (a repo name with a dot), so `--run` and `--after` find
     /// it; returns it when the item is in the queue.
@@ -524,7 +560,9 @@ impl Land {
             "{task} {step}{}",
             crate::land::gate::ctx::opt("\nRoles: ", role)
         );
-        if !cmd.is_empty() {
+        if role == ALL_ROLES && !cmd.is_empty() {
+            body += &format!("\nCommand: {cmd}\n({ROLE_TARGETS_FILE} at {} printed it for all. Check only: deploy-step runs it with --check --diff on every host and applies nothing; a host its PLAY RECAP shows changed, failed or unreachable is a session's to apply, with --limit)", json::head(&self.oid, 12));
+        } else if !cmd.is_empty() {
             body += &format!("\nCommand: {cmd}\n({ROLE_TARGETS_FILE} at {} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)", json::head(&self.oid, 12));
         }
         body += &format!("\nRun it at the base's tip when you start, so it carries every merge since, and prove what it changed.\nIf it carries a cause: tag (a red handed to it), close it ok only after `agent-queue set {slug} proves_at=<UTC the red's probe next reads the hosts>`, or triage queues a retry first (ar-8336).");
@@ -639,9 +677,9 @@ impl Land {
         let _ = std::fs::remove_file(&tar);
         let mut out = Vec::new();
         if unpacked {
-            let limit = crate::var_or("AGENT_LAND_ROLE_TARGETS_TIMEOUT", "120"); // mechanism: a read of an inventory, seconds
             let mut call = Command::new("timeout");
-            call.args([&limit, "bash", "-c", cmd])
+            // mechanism: a read of an inventory, seconds
+            call.args(["120", "bash", "-c", cmd])
                 .current_dir(&dir)
                 .env("PWD", &dir);
             match piped(&mut call, &format!("{files}\n")) {

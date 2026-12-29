@@ -495,6 +495,10 @@ mod tests {
         let mut idle = row("idle", "test");
         idle.me = true;
         assert_eq!(job(&idle, None, None, Some("hung")), "none");
+        // a subagent makes no Bash call, so it is never the asking one: it stays
+        let mut agent = row("busy", "agent");
+        agent.me = true;
+        assert_eq!(job(&agent, None, None, None), "agent");
     }
 
     fn ask_pass() -> AskPass {

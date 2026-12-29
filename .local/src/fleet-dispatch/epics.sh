@@ -87,7 +87,7 @@ epic_gaps_live() {
 
 # epic_verify_slug <profile> <epic id> <done> -- sets reconcile_epics' `slug` to the epic's next verify slug,
 # and `again` to the one before it when that one closed ok (epic_again_note); fails when the slug is spent.
-# A slug the queue ever held is spent, with two exceptions, which share DISPATCH_FIX_TRIES runs as a board
+# A slug the queue ever held is spent, with three exceptions, which share DISPATCH_FIX_TRIES runs as a board
 # row does, each under its own slug (verify-<epic>-<done>-t<N>), so the count needs no history read. One
 # lookup per try of a landed epic, active or done: the whole queue is seconds to read every pass.
 # 1. Its session ended with no PR (the head of its note is settle_item's REAP_DIED_NOTE; an older run's,
@@ -95,16 +95,19 @@ epic_gaps_live() {
 # 2. It closed ok with the epic open, and nothing live carries its gaps (epic_gaps_live): they closed
 #    unlanded (dropped at intake, refused, returned to an Inbox and gone), so no landing raises the count
 #    and nothing else would check the epic again (ar-6520: 16 epics sat in landed_unverified so).
-# A hand return or cancel, any other close, an active item, or a show that answers but does not parse
+# 3. It was returned to its row by hand (cancelled, end returned), and nothing live carries the epic's gaps:
+#    its story row is closed or gone, so the return queued no check and nothing would (ar-11962: ar-7292 and
+#    db-129 sat in landed_unverified so). An open story row refuses the add (AQ_EX_OWNED, not a try): dispatch starts that row.
+# A hand cancel, any other close, an active item, or a show that answers but does not parse
 # keeps the slug spent. It fails 1 with `slug` the last try's, which epic-spent-ask reads.
 epic_verify_slug() {
   local try=1 it st
   slug="verify-$2-$3"; again=
   while it=$(agent-queue show "$slug" --json 2>/dev/null </dev/null); do
     try=$((try + 1)); [ "$try" -le "$DISPATCH_FIX_TRIES" ] || return 1
-    st=$(jq -r '"\(.state // "") \(.status // "")"' <<<"$it" 2>/dev/null)
-    if [ "${st#* }" = failed ] && [[ "$(note_head "$it")" == "session "*"$REAP_DIED_NOTE"* ]]; then again=
-    elif [ "$st" = "done ok" ] && ! epic_gaps_live "$1" "$2"; then again=$slug
+    st=$(jq -r '"\(.state // "") \(.status // "") \(.end_reason // "")"' <<<"$it" 2>/dev/null); st=${st% }
+    if [[ "$st" == "done failed"* && "$(note_head "$it")" == "session "*"$REAP_DIED_NOTE"* ]] || { [ "$st" = "done cancelled returned" ] && ! epic_gaps_live "$1" "$2"; }; then again=
+    elif [[ "$st" == "done ok"* ]] && ! epic_gaps_live "$1" "$2"; then again=$slug
     else return 1; fi
     slug="verify-$2-$3-t$try"
   done

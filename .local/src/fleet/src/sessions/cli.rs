@@ -23,26 +23,20 @@
 //! - The wakes (wakes): `pending-wakes -- TX SINCE NOW`, `wake-phrase` (its lines on stdin).
 //! - A row's item reads: `plan-facts --store S --cache C -- HOST SLUGS STARTED PLAN INPLAN` (the row's
 //!   plan, its counts, phases word and phase list, merged with a queued copy; `\x1f`-separated).
-//! - PR proof (proof): `pr-made-here -- DIR N BRANCH PRS TRANSCRIPT PLAN [OTHERS]` (exit 1 for no),
-//!   `own-prs --dir DIR --prs JSON SLUGS`: the session's PR numbers in DIR's repo from its items (queue
-//!   lines on stdin) and its `session_prs` JSON.
+//! - PR proof (proof): `pr-made-here -- DIR N BRANCH PRS TRANSCRIPT PLAN [OTHERS]` (exit 1 for no).
 //! - Over a pass, each taking `--cache C [--close-self SID]`:
 //!   - the run ledger reads (runs): `branch-runs -- DIR BRANCH` (exit 1 for a read that failed, 4 for a
 //!     ledger down), `gate-ci -- DIR BRANCH OID CI [JOBS [SHELL]]`;
-//!   - the PR rows of a checkout (gitfacts): `pr-of-head -- DIR BRANCH [HEAD UP OWN]`, `pr-for-head -- DIR BRANCH AHEAD [HEAD UP OWN]`, `pr-holding-head -- DIR
-//!     [HEAD]`;
+//!   - the PR rows of a checkout (gitfacts): `pr-of-head -- DIR BRANCH [HEAD UP OWN]`;
 //!   - `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW` (health).
-//! - `superseded-here [PASS FLAGS] -- SLUG CLONE PATHS HEAD_AT` over the queue lines on stdin
-//!   (handed; exit 1 for no), which reads no pass and ignores its flags.
-//! - The rest read no pass: `dirty-names -- PATHS`, `merged-inpr -- STATE
-//!   AHEAD BASED` (1 or 0), `phases-word -- PLAN INPLAN DONE TOTAL`, and over run ledger rows on stdin
+//! - The rest read no pass: `phases-word -- PLAN INPLAN DONE TOTAL`, and over run ledger rows on stdin
 //!   `main-state` and `pr-stuck`.
 
 use super::bucket::{self, Facts};
 use super::conf::Conf;
 use super::pass::Pass;
 use super::runs;
-use super::{collect, driver, git, gitfacts, handed, health, items, proof};
+use super::{collect, driver, gitfacts, health, items, proof};
 use super::{probes, tasks, tick, verbs, waits, wakes};
 use crate::call::{emit, front, need, Call};
 use crate::hosts;
@@ -107,8 +101,8 @@ pub fn run(args: &[String]) -> i32 {
 /// The op's exit code, or why the call is refused.
 fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
-        "dirty-names" | "merged-inpr" | "phases-word" => facts_op(c),
-        "pr-made-here" | "own-prs" => proof_op(c),
+        "phases-word" => facts_op(c),
+        "pr-made-here" => proof_op(c),
         "plan-facts" => items_op(c),
         "self-wait" => {
             only(c, &[])?;
@@ -133,8 +127,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "main-state" | "pr-stuck" | "activity" => with_conf(c, health_op),
         "collect" => with_conf(c, collect_op),
         "branch-runs" | "gate-ci" => with_conf(c, runs_op),
-        "superseded-here" => superseded_op(c),
-        "pr-of-head" | "pr-for-head" | "pr-holding-head" => with_conf(c, gitfacts_op),
+        "pr-of-head" => with_conf(c, gitfacts_op),
         op => Err(format!("no op {op}")),
     }
 }
@@ -183,15 +176,6 @@ fn overdue_op(c: &Call) -> Result<i32, String> {
 fn facts_op(c: &Call) -> Result<i32, String> {
     only(c, &[])?;
     match c.op.as_str() {
-        "dirty-names" => {
-            let [paths] = words(c)?;
-            emit(gitfacts::dirty_names(paths));
-        }
-        "merged-inpr" => {
-            let [state, ahead, based] = words(c)?;
-            let held = gitfacts::merged_inpr(state, ahead, based);
-            emit(if held { "1" } else { "0" });
-        }
         "phases-word" => {
             let [plan, inplan, done, total] = words(c)?;
             emit(health::phases_word(plan, inplan, done, total));
@@ -203,17 +187,6 @@ fn facts_op(c: &Call) -> Result<i32, String> {
 
 fn proof_op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
-        "own-prs" => {
-            only(c, &["--dir", "--prs"])?;
-            let [slugs] = words(c)?;
-            let repo = git::origin_repo(need(c, "--dir")?);
-            let n = proof::own_prs(&c.stdin_text()?, slugs, need(c, "--prs")?, &repo);
-            let n: Vec<String> = n.iter().map(u64::to_string).collect();
-            if !n.is_empty() {
-                emit(n.join(" "));
-            }
-            Ok(0)
-        }
         "pr-made-here" => {
             only(c, &[])?;
             Ok(yes(proof::pr_made_here(&claim_of(c)?)))
@@ -391,15 +364,6 @@ fn runs_op(c: &Call, conf: &Conf) -> Result<i32, String> {
     Ok(0)
 }
 
-/// Whether a session's PR was handed on: superseded by a later item's work in its clone.
-/// It reads no pass, so it takes the pass flags its callers send and ignores them.
-fn superseded_op(c: &Call) -> Result<i32, String> {
-    only(c, PASS_FLAGS)?;
-    let [slug, dir, paths, head_at] = words(c)?;
-    let q = c.stdin_text()?;
-    Ok(yes(handed::superseded_here(&q, slug, dir, paths, head_at)))
-}
-
 /// The git facts that read a pass (its fetch, its PR store).
 fn gitfacts_op(c: &Call, conf: &Conf) -> Result<i32, String> {
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
@@ -413,23 +377,6 @@ fn gitfacts_op(c: &Call, conf: &Conf) -> Result<i32, String> {
         "pr-of-head" => {
             between(c, 2, 5)?;
             row(gitfacts::pr_of_head(&p, w(0), w(1), w(2), w(3), w(4)));
-        }
-        "pr-for-head" => {
-            between(c, 3, 6)?;
-            row(gitfacts::pr_for_head(
-                &p,
-                w(0),
-                w(1),
-                w(2),
-                w(3),
-                w(4),
-                w(5),
-            ));
-        }
-        "pr-holding-head" => {
-            between(c, 1, 2)?;
-            let head = if w(1).is_empty() { "HEAD" } else { w(1) };
-            row(gitfacts::pr_holding_head(&p, w(0), head));
         }
         op => return Err(format!("no op {op}")),
     }
@@ -448,7 +395,7 @@ mod tests {
     fn an_unknown_op_a_stray_flag_and_a_missing_value_are_refused() {
         assert_eq!(run_args(&[]), EX_USAGE);
         assert_eq!(run_args(&["nope"]), EX_USAGE);
-        assert_eq!(run_args(&["dirty-names", "--key", "k", "x"]), EX_USAGE);
+        assert_eq!(run_args(&["phases-word", "--key", "k", "x"]), EX_USAGE);
         assert_eq!(run_args(&["self-wait"]), EX_USAGE, "no pid");
         assert_eq!(run_args(&["plan-facts", "--store", "s"]), EX_USAGE);
         // an op the bash held: the pass reads it in process, so no call names it
@@ -461,7 +408,7 @@ mod tests {
         assert_eq!(run_args(&made), EX_USAGE);
         assert_eq!(run_args(&[&made[..], &["-"]].concat()), NO_ANSWER);
         assert_eq!(
-            run_args(&["dirty-names", "--", "-a"]),
+            run_args(&["phases-word", "--", "-a", "0", "1", "2"]),
             0,
             "a word that opens with - after --"
         );

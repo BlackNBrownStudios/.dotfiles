@@ -131,25 +131,25 @@ pass_steps_record() {
     --secs "$SECONDS" --open "$(( SECONDS - PASS_MARK ))" --steps "$PASS_TIMES" "${2:-}" || :
 }
 
-# pass_steps_end <ran> [held] -- the end of a pass: the TERM trap off, so a stop now records no finished pass as stopped, and for a
+# pass_steps_end <ran> [held] -- the end of a pass: its stop work off, so a stop now records no finished pass as stopped, and for a
 # pass that ran (<ran> non-empty) the pass steps line said and, unless dry, recorded.
 pass_steps_end() {
-  signal_exit TERM
+  stop_work ''
   [ -n "$1" ] || return 0
   say "pass steps: $PASS_TIMES; ${SECONDS}s in all"
   [ "$DRY" = 1 ] || pass_steps_record 0 "${2:-}"
 }
 
-# pass_stopped -- a real pass's TERM trap (main; cmd_run arms it once it holds the lock): the unit's RuntimeMaxSec stops a
+# pass_stopped -- a real pass's stop work (stop_work; cmd_run sets it once it holds the lock): the unit's RuntimeMaxSec stops a
 # pass that runs past it, and the pass steps line is said only at the end, so a stopped pass named no step. It says how far
-# it got, records it, exits 143.
+# it got and records it. A pass that dies before its end (an unbound variable) is one too; one that refused its config, or
+# that a person's Ctrl-C or hangup ended, is not, as neither ran out of time.
 pass_stopped() {
-  signal_exit TERM
+  case "${EXIT_RC:-}" in "$EX_CONFIG" | 129 | 130) return 0 ;; esac
   room_flush 143   # stopped mid-read: what its picks would have done is unknown, so what fit stays owed
   [ -z "${PICK_SHARE:-}" ] || rm -rf "$PICK_SHARE"   # stopped in a round's picks: its share (start_round_pick)
   say "pass stopped after ${SECONDS}s, $(( SECONDS - PASS_MARK ))s into the step after: ${PASS_TIMES:-no step done}"
   pass_steps_record 1
-  exit 143
 }
 
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
@@ -190,7 +190,7 @@ pass_room() {
   room_parts=$parts
 }
 
-# serve_events -- run what the queue asked for (src/dispatch/events.rs), without the kick's lock fd (9), which a session it starts would keep; a failure stops no pass
+# serve_events -- a pass's resync of what the queue asked for (src/dispatch/events.rs; fleet-dispatch-events.path serves it on the write, beside any kick round, ar-11126), without the lock fd (9), which a session it starts would keep; a failure stops no pass
 serve_events() { "$SPLIT_BIN/fleet-dispatch" serve-events </dev/null 9>&- || :; }
 
 # cmd_kick -- the fast path an event runs: start what is already queued against the room, all of it at once (start_items).
@@ -203,7 +203,7 @@ cmd_kick() {
   KICK=1 DRY=0
   local KICK_BEGIN=$EPOCHSECONDS   # every line this kick settles names it (settle, ar-9151)
   mkdir -p "$DIR"
-  kick_wake; serve_events   # before the lock, so a stand-down names the wake it leaves to the pass, and what the queue asked for waits on no pass
+  kick_wake   # before the lock, so a stand-down names the wake it leaves to the pass
   exec 9>"$DIR/.lock"
   local locked=1
   if ! flock -n 9; then
@@ -229,7 +229,7 @@ cmd_kick() {
   PASS_TIMES='' PASS_MARK=$SECONDS GATES_LOADED=''
   rm -f "$(kick_cache live)" "$(kick_cache acct-room)"   # what this kick's reads keep for its later rounds (kick_cache)
   for ((round = 0; round < rounds; round++)); do
-    KICK_ROUND=""; [ "$round" = 0 ] || { KICK_ROUND="round $((round + 1)): "; kick_wake; serve_events; }
+    KICK_ROUND=""; [ "$round" = 0 ] || { KICK_ROUND="round $((round + 1)): "; kick_wake; }
     dispatch_wake_note "$DIR" "$KICK_SEEN"   # this round's queue read serves it; the unit's stop rewakes for a later one
     kick_start; start_failed_end $?; rc=$?
     [ -z "$kick_yielded" ] || break
@@ -459,7 +459,7 @@ kick_serve() {
   # The round's own per-pass state (pass_reset) is its, not the serve's.
   local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' CHECKOUT_HELD='' NO_ROOM=''
   local -a NO_ROUTE=()
-  ! pass_waiting || return 1; serve_events
+  ! pass_waiting || return 1
   ! stage_held dispatch >/dev/null || return 1
   # The round's launches until this wake, so the serve's own marks time only its reads and starts.
   pass_mark "${round_of}launches until a wake"
@@ -563,7 +563,7 @@ cmd_run() {
   # started beside the last pass included: only its starts wait on that kick (beside_shut). A pass that stood down
   # on it here reaped nothing while its exits still wrote the row state, so the rows of items cancelled meanwhile
   # read unowned with no move for 50 min of back-to-back kicks and tripped queue-starved (2026-12-12, ar-5747).
-  beside_mark; [ "$DRY" = 1 ] || trap pass_stopped TERM; ! run_paused || return 0   # past its lock, a stopped pass says and records how far it got; a paused one only reaps
+  beside_mark; [ "$DRY" = 1 ] || stop_work pass_stopped; ! run_paused || return 0   # past its lock, a stopped pass says and records how far it got; a paused one only reaps
 
   [ "$DRY" = 1 ] || { cmd_reap; provider_hold_scan; pass_mark scan; }   # the scan reads the runs the reap just closed
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns

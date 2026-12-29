@@ -626,6 +626,34 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   # NEGATIVE CONTROL: the item for all roles carries no command, so it is a session
   run cat "$SANDBOX/aq.add"
   refute_output --partial -- '--mode job'
+  # ar-10930: a group_vars change is the all item too; when role-targets prints a command for all, it is a check-only
+  # deploy-step job, not a session per merge
+  : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs" >"$SANDBOX/aq.task"
+  printf '%s\n' "ansible/roles/,ansible/group_vars/ $tpl" >"$NOTES_FIXTURE/after-merge"
+  printf '%s\n' 'echo "cd ansible && ./play playbooks/site.yml  # all"' >"$NOTES_FIXTURE/tree/all.sh"
+  printf '%s\n' 'bash all.sh' >"$NOTES_FIXTURE/role-targets"
+  printf '%s\n' ansible/group_vars/all.yml >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: added after-merge-$sha-42-r as a job (deploy-step after-merge-$sha-42-r): apply ansible role all"
+  run cat "$SANDBOX/aq.add"
+  assert_output "add --project r --priority high --from item:ship --slug after-merge-$sha-42-r --tags needs:cluster --mode job --run deploy-step after-merge-$sha-42-r check(deploy): apply ansible role all (left by o/r#42)"
+  run grep -cx 'Command: cd ansible && ./play playbooks/site.yml' "$SANDBOX/aq.task"
+  assert_output 1
+  run grep -c 'Check only: deploy-step runs it with --check --diff on every host and applies nothing' "$SANDBOX/aq.task"
+  assert_output 1
+  # an After deploy: job does not wait on the all check, added or still queued: it applies nothing, and a dirty host
+  # closes it failed, which would hold the job dead
+  local sd
+  sd=after-deploy-42-$(printf '%s' true | sha1sum | cut -c1-7)-r
+  printf '%s\n' 'The change.' '' 'After deploy: true' 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: after-merge-$sha-42-r already queued: apply ansible role all"
+  assert_line "deploy: added $sd as a job (deploy-step $sd): true"
+  printf 'The change and why.\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  rm "$NOTES_FIXTURE/role-targets"
+  printf '%s\n' "ansible/roles/,ansible/inventory.yml $tpl" >"$NOTES_FIXTURE/after-merge"
   # a queued item with no Roles line (one filed by hand) covers no role, so the merge still gets its item
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
   "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-40-r" 'check(deploy): by hand' >/dev/null

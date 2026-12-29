@@ -340,12 +340,15 @@ route_faults() {
   assert_output 0
 }
 
-@test "fleet-agent.yml's image job runs where the &pool anchor says" {
+@test "fleet-agent.yml's plan job runs where the &pool anchor says, and the image job where the plan picks (ar-11876)" {
   local pool fa="$BATS_TEST_DIRNAME/../../.github/workflows/fleet-agent.yml"
   pool=$(sed -nE 's/^    runs-on: &pool (\$\{\{ fromJSON\(.*\) \}\})$/\1/p' "$WF")
   [ -n "$pool" ] || fail "no expression read from the &pool anchor"
   run grep -cxF -- "    runs-on: $pool" "$fa"
   assert_output 1
+  run awk '/^  [a-z]+:$/ { job = $1 } /^    runs-on: / { print job, $0 }' "$fa"
+  assert_line --index 0 "plan:     runs-on: $pool"
+  assert_line --index 1 'image:     runs-on: ${{ fromJSON(needs.plan.outputs.runs-on) }}'
   # Negative control: a copy whose fork test drifted is not the anchor's.
   sed "/^    runs-on: /s/head.repo.full_name == github.repository/head.repo.fork == false/" "$fa" >"$BATS_TEST_TMPDIR/drift.yml"
   run grep -cxF -- "    runs-on: $pool" "$BATS_TEST_TMPDIR/drift.yml"
