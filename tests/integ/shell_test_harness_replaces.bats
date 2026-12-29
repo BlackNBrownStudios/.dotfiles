@@ -36,6 +36,9 @@ SUITES=(
   'env FOO=1 bats x' 'sudo -E bats x' 'bats tests/unit/*.bats' 'bats -r tests' 'bats $f/*.bats'
   'for f in tests/unit/*.bats; do bats $f; done' 'for f in tests/integ/*; do echo $f; tests/run-bats.sh "$f"; done'
   'if bats x; then :; fi' 'xargs bats < list' 'find . -name x | xargs -r bats' 'FOO=$(date) bats tests/unit'
+  'bats $(ls tests/unit)' 'bats `git ls-files tests/unit`' 'tests/run-bats.sh $(git ls-files tests/integ)'
+  $'for f in tests/unit/*.bats\ndo\n  bats "$f"\ndone' "for f in \$(find tests -name '*.bats' | sort); do bats \$f; done"
+  'ls tests/unit/*.bats | while read f; do bats "$f"; done' 'git ls-files tests | while read -r f; do tests/run-bats.sh $f; done'
   '! bats x' 'bash -x tests/run-bats.sh tests/unit' 'bash -c "bats tests/unit"' 'bash -c "make -C tests test-pr"' 'bats $(ls tests/unit/*.bats)'
   'tests/docker.sh test-container' 'tests/docker.sh' 'bash tests/docker.sh test-fast' 'tests/rust.sh'
   'sh -x tests/rust.sh' 'tests/fleet-agent-smoke.sh img' '~/.dotfiles/tests/docker.sh'

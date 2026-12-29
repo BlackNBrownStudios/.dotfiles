@@ -63,7 +63,7 @@ BOUNDED_WAIT_S = 600
 SEQ = re.compile(r"\w+\s+in\s+(?:\$\(|`)\s*seq\s+(-?\d+)(?:\s+(-?\d+))?(?:\s+(-?\d+))?\s*(?:\)|`)\s*;?\s*$")
 BRACE = re.compile(r"\w+\s+in\s+\{(\d+)\.\.(\d+)\}\s*;?\s*$")
 WORDS = re.compile(r"\w+\s+in((?:\s+[\w.,:@%+=/-]+)+)\s*;?\s*$")
-CSTYLE = re.compile(r"\(\(\s*\w+\s*=\s*(\d+)\s*;\s*\w+\s*(<=?)\s*(\d+)\s*;[^)]*\)\)\s*;?\s*$")
+CSTYLE = re.compile(r"\(\(\s*(\w+)\s*=\s*(\d+)\s*;\s*\1\s*(<=?)\s*(\d+)\s*;\s*(?:\1\s*\+\+|\+\+\s*\1|\1\s*\+=\s*1)\s*\)\)\s*;?\s*$")
 SLEEP_ARG = re.compile(SEP + r"sleep\s+([^\s;&|)}]+)")
 SECONDS = re.compile(r"(\d+(?:\.\d+)?)([smh]?)")
 UNIT = {"": 1, "s": 1, "m": 60, "h": 3600}
@@ -201,7 +201,7 @@ def iterations(cond):
     if m := BRACE.match(cond.strip()):
         return abs(int(m.group(2)) - int(m.group(1))) + 1
     if m := CSTYLE.match(cond.strip()):
-        first, op, last = int(m.group(1)), m.group(2), int(m.group(3))
+        first, op, last = int(m.group(2)), m.group(3), int(m.group(4))
         return max(0, last - first + (op == "<="))
     if m := WORDS.match(cond.strip()):
         return len(m.group(1).split())
@@ -210,13 +210,16 @@ def iterations(cond):
 
 def sleep_seconds(body, text):
     """The seconds one pass of body sleeps, or None when a sleep's length is not in the text. A
-    `$NAME` or `${NAME}` length counts when text sets NAME to a number."""
+    `$NAME` or `${NAME}` length counts when text sets NAME to one number and changes it nowhere."""
     total = 0.0
     for arg in SLEEP_ARG.findall(body):
         var = re.fullmatch(r"\$\{?(\w+)\}?", arg)
         if var:
-            sets = re.findall(r"(?:^|[;&|\s])" + var.group(1) + r"=(\S+?)(?=[;&|\s]|$)", text)
-            arg = sets[-1] if len(set(sets)) == 1 else ""
+            name = var.group(1)
+            sets = re.findall(r"(?:^|[;&|\s])" + name + r"=(\S+?)(?=[;&|\s]|$)", text)
+            changed = re.search(r"\b%s\s*(?:[-+*/%%]=|\+\+|--)|(?:\+\+|--)\s*%s\b|\blet\b[^;&|\n]*\b%s\b"
+                                r"|\(\([^)]*\b%s\s*=|\bread\b[^;&|\n]*\b%s\b" % ((name,) * 5), text)
+            arg = sets[-1] if len(set(sets)) == 1 and not changed else ""
         m = SECONDS.fullmatch(arg)
         if not m:
             return None
@@ -225,7 +228,10 @@ def sleep_seconds(body, text):
 
 
 def bounded(cond, body, text):
-    """True when a for loop's whole wait is counted in the text and fits BOUNDED_WAIT_S."""
+    """True when a for loop's whole wait is counted in the text and fits BOUNDED_WAIT_S. A loop
+    nested in the body multiplies the wait, so it is not counted."""
+    if KEYWORD.search(body):
+        return False
     n, each = iterations(cond), sleep_seconds(body, text)
     return n is not None and each is not None and n * each <= BOUNDED_WAIT_S
 

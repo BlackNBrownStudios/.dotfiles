@@ -83,6 +83,17 @@ allowed() { assert_success; assert_output ""; }
   denied
   run fg 'for f in *; do x && break; sleep 1; done'
   denied
+  # A nested loop multiplies the count, and a sleep that changes per pass is not one length.
+  run fg 'for i in $(seq 1 30); do for j in $(seq 1 30); do x && break; sleep 10; done; done'
+  denied
+  run fg 'for ((i=0; i<30; i--)); do x && break; sleep 1; done'
+  denied
+  run fg 'for ((i=0; i<30; )); do x && break; sleep 1; done'
+  denied
+  run fg 'W=1; for i in 1 2 3; do x && break; sleep $W; ((W*=100)); done'
+  denied
+  run fg 'W=1; for i in 1 2 3; do x && break; sleep $W; W+=0; done'
+  denied
 }
 
 # The Monitor tool reaches the hook as a Bash call that carries Monitor's own timeout_ms.
