@@ -19,7 +19,7 @@ setup() {
   export CHAIN_CACHE="$FX/cache"
   G="#a6e34a" Y="#ffcc2f" R="#ef5734" D="#7f7f7f"
   : > "$FX/msgs"
-  factory_with '.states |= map(.chip = ({inbox: "In", done: "Done"}[.id] // .chip))'
+  factory_with '.states |= map(if .id == "queued" then del(.chip) else .chip = ({inbox: "In", done: "Done"}[.id] // .chip) end)'
   # The broker (tests/helpers/stubs/mosquitto_sub): each line of $FX/msgs is one retained message,
   # `<topic> <payload>`; it logs its arguments to $FX/msgs.args.
   export MQTT_SUB_FIXTURE="$FX/msgs"

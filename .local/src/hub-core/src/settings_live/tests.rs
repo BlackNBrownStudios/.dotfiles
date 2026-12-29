@@ -113,8 +113,11 @@ fn a_stage_hold_is_on_flow_and_out_of_the_holds_list() {
         .collect();
     assert_eq!(rows, ["unity"], "a stage's hold is its switch on Flow");
     assert_eq!(live.holds.on_flow, ["promote"]);
-    // Negative control: with no registry to say which holds are stages, every hold stays listed.
-    std::fs::remove_file(&p.stages).unwrap();
+    // Negative control: with no definition to say which holds are stages, every hold stays listed.
+    let p = Paths {
+        stages: root.join("no-factory"),
+        ..p
+    };
     let live = read_at(&fake(MODE_JSON), &p, NOW);
     assert_eq!(live.holds.rows.len(), 2);
     assert!(live.holds.on_flow.is_empty());
