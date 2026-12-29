@@ -59,7 +59,7 @@ pub fn proposals_dir() -> PathBuf {
     agent_core::store::env_dir("AGENT_PROPOSE_DIR", "proposals")
 }
 
-/// mkt's outbound ledger, one `<project>/<YYYY-MM>.jsonl` per product and month, where mkt resolves it.
+/// The outbound ledger, one `<project>/<YYYY-MM>.jsonl` per product and month.
 pub fn outbound_dir() -> PathBuf {
     agent_core::store::env_dir("MKT_LEDGER_DIR", "outbound")
 }
