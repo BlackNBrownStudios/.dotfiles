@@ -7,7 +7,7 @@ use crate::land::gate::Stop;
 
 pub(super) const HANDED_OFF: i32 = 6; // mechanism: the exit one-shot and the wind-down read as handed off
 /// A repo's own gate and landing, which takes the seat its landing lane reads.
-const REPO_LAND_WRAPPER: &str = include_str!("repo-wrapper.txt");
+pub(super) const REPO_LAND_WRAPPER: &str = include_str!("repo-wrapper.txt");
 
 /// S as `printf %q` writes it: bare when plain, else each special character behind a backslash.
 fn word_of(s: &str) -> String {
