@@ -66,6 +66,8 @@ import re
 import subprocess
 import sys
 
+from ratchet_git import ratchet_git
+
 SCOPE = (".local/bin", ".local/lib", ".local/src")
 SHELL_DEFAULT = re.compile(r"\$\{([A-Z_][A-Z0-9_]*):[-=][0-9]+(?:\.[0-9]+)?\}")
 RUST_CONST = re.compile(r"^\s*(?:pub(?:\([a-z]+\))?\s+)?const\s+([A-Z_][A-Z0-9_]*)\s*:\s*(?:[iu](?:8|16|32|64|128|size)|f32|f64)\s*=")
@@ -111,10 +113,6 @@ EXPORT = re.compile(r"\bexport\s+((?:-[a-z]+\s+)?(?:[A-Z_][A-Z0-9_]*(?:=\S*)?[ \
 SET_BY = re.compile(r"(?:#|//)\s*set-by:\s*\S")
 # The files that hold this lint's planted lines, which set nothing.
 PLANTS = ("tests/unit/lint_policy_defaults.bats", "tests/lint.sh")
-
-
-def git_stdout(root, *args):
-    return subprocess.run(["git", "-C", root, *args], check=True, capture_output=True, text=True).stdout
 
 
 def tool_of(path):
@@ -244,11 +242,11 @@ def setters(texts):
 def tree_texts(root, rev=None):
     """(path, path, text) for each tracked text file, at REV when given (a file unchanged since REV read
     from the work tree)."""
-    files = git_stdout(root, "-c", "core.quotePath=false", "ls-files", "-z").split("\0")
+    files = ratchet_git(root, "-c", "core.quotePath=false", "ls-files", "-z").split("\0")
     changed = set()
     if rev:
-        changed = set(git_stdout(root, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", rev).splitlines())
-        files = git_stdout(root, "-c", "core.quotePath=false", "ls-tree", "-r", "-z", "--name-only", rev).split("\0")
+        changed = set(ratchet_git(root, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", rev).splitlines())
+        files = ratchet_git(root, "-c", "core.quotePath=false", "ls-tree", "-r", "-z", "--name-only", rev).split("\0")
     for path in filter(None, files):
         if path in PLANTS:
             continue
@@ -320,9 +318,9 @@ def head_texts(root, files, whole):
 def base_texts(root, base, head):
     """(path, rel, text) for each file to scan at BASE: one changed since BASE read at BASE, the rest as
     the work tree has them (unchanged, they read the same), so only the changed files cost a git call."""
-    changed = set(git_stdout(root, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", base).splitlines())
+    changed = set(ratchet_git(root, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", base).splitlines())
     now = {path: (rel, text) for path, rel, text in head}
-    for entry in git_stdout(root, "-c", "core.quotePath=false", "ls-tree", "-r", base, "--", *SCOPE).splitlines():
+    for entry in ratchet_git(root, "-c", "core.quotePath=false", "ls-tree", "-r", base, "--", *SCOPE).splitlines():
         meta, path = entry.split("\t", 1)
         if path.endswith(".md"):
             continue
@@ -374,10 +372,10 @@ def bad_gates(path):
 
 def grown_since(root, base, baseline_path, baseline):
     """The baseline lines BASE's baseline did not have; None when BASE has no baseline yet."""
-    git_stdout(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
+    ratchet_git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
     rel = os.path.relpath(os.path.abspath(baseline_path), root)
     try:
-        before = parse_baseline(git_stdout(root, "show", f"{base}:{rel}"))
+        before = parse_baseline(ratchet_git(root, "show", f"{base}:{rel}"))
     except subprocess.CalledProcessError:
         return None
     return baseline - before
@@ -458,7 +456,7 @@ def main():
     try:
         with open(a.registry or os.path.join(root, reg_rel), encoding="utf-8") as f:
             rows = registry_rows(f.read())
-        files = git_stdout(root, "ls-files", "--", *SCOPE).splitlines() if whole else a.files
+        files = ratchet_git(root, "ls-files", "--", *SCOPE).splitlines() if whole else a.files
         # An empty listing is a broken gate, not a clean tree.
         if whole and not files:
             raise ValueError(f"no file listed under {', '.join(SCOPE)}")
@@ -468,11 +466,11 @@ def main():
         s_gates = bad_gates(gates) if gates else []
         base_open, base_unclassed = collections.Counter(), collections.Counter()
         if whole and a.base:
-            git_stdout(root, "rev-parse", "--verify", "--quiet", f"{a.base}^{{commit}}")
+            ratchet_git(root, "rev-parse", "--verify", "--quiet", f"{a.base}^{{commit}}")
             base_rows = rows
             if not a.registry:
                 try:
-                    base_rows = registry_rows(git_stdout(root, "show", f"{a.base}:{reg_rel}"))
+                    base_rows = registry_rows(ratchet_git(root, "show", f"{a.base}:{reg_rel}"))
                 except subprocess.CalledProcessError:
                     pass  # a base older than the registry: its rows are the work tree's
             base_open, base_unclassed, _, _ = scan_defaults(base_texts(root, a.base, head), base_rows)
