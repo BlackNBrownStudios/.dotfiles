@@ -550,9 +550,10 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
     > "$FLEET_BENCH_DIR/canary.jsonl"
   run "$SUBJECT" kpi --json
   assert_success
-  run jq -c '[.sessions, .merged_prs] | map([.["7d"], .["28d"]])' <<<"$output"
+  local kpi="$output"
+  run jq -c '[.sessions, .merged_prs] | map([.["7d"], .["28d"]])' <<<"$kpi"
   assert_output '[[1,2],[2,3]]'
-  run jq -c '[keys[] | select(startswith("canary"))]' <<<"$output"
+  run jq -c '[keys[] | select(startswith("canary"))]' <<<"$kpi"
   assert_output '[]'
 }
 
