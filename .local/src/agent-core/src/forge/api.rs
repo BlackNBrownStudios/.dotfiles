@@ -318,9 +318,23 @@ impl<N: Net> Client<N> {
         Ok((Pr::from_api(&v), err))
     }
 
-    /// Every path PR `n` changes, a rename's old path after its new one. A file with no name fails the
-    /// read: a caller locks or gates on the list, so a short one must not read as whole.
+    /// Every path PR `n` changes, a rename's old path after its new one.
     pub fn pr_files(&mut self, repo: &str, n: &str) -> Result<Vec<String>, Fail> {
+        Ok(self
+            .pr_file_lines(repo, n)?
+            .into_iter()
+            .map(|(_, p)| p)
+            .collect())
+    }
+
+    /// Every path PR `n` changes with the lines its change adds and deletes (a rename's old path
+    /// after its new one, with the same count; None when the forge sends no count). A file with no
+    /// name fails the read: a caller locks or gates on the list, so a short one must not read as whole.
+    pub fn pr_file_lines(
+        &mut self,
+        repo: &str,
+        n: &str,
+    ) -> Result<Vec<(Option<u64>, String)>, Fail> {
         let path = format!("pulls/{n}/files");
         let mut out = Vec::new();
         for f in self.pages(repo, &path, None)? {
@@ -335,8 +349,12 @@ impl<N: Net> Client<N> {
                     format!("{host}: {path} has a file with no name\n"),
                 ));
             };
-            out.push(new);
-            out.extend(name("previous_filename"));
+            let count = |k: &str| f.get(k).and_then(Value::as_u64);
+            let lines = count("additions")
+                .zip(count("deletions"))
+                .map(|(a, d)| a + d);
+            out.push((lines, new));
+            out.extend(name("previous_filename").map(|old| (lines, old)));
         }
         Ok(out)
     }
@@ -751,6 +769,16 @@ mod tests {
         let mut c = client(vec![reply(0, r#"[{"filename":"a"},{}]"#, "")]);
         let err = c.pr_files(REPO, "7").unwrap_err().err;
         assert!(err.contains("a file with no name"), "{err}");
+    }
+
+    #[test]
+    fn pr_file_lines_counts_what_each_change_adds_and_deletes() {
+        let page = r#"[{"filename":"a","additions":1,"deletions":0},{"filename":"b","previous_filename":"c","additions":3,"deletions":4},{"filename":"d"}]"#;
+        let mut c = client(vec![reply(0, page, "")]);
+        let files = c.pr_file_lines(REPO, "7").unwrap();
+        let want: [(Option<u64>, &str); 4] =
+            [(Some(1), "a"), (Some(7), "b"), (Some(7), "c"), (None, "d")];
+        assert_eq!(files, want.map(|(n, p)| (n, p.to_string())));
     }
 
     #[test]

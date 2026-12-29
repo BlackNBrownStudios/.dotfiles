@@ -371,27 +371,6 @@ clock_sleep() {
 twin_entry() { printf '{"name":"%s","workflowName":"%s","status":"COMPLETED","conclusion":"%s","detailsUrl":"https://github.com/o/r/actions/runs/%s/job/%s"}' "$@"; }   # <name> <workflow> <conclusion> <run> <job>
 twin_rollup() { printf '{"statusCheckRollup":[%s]}\n' "$(IFS=,; echo "$*")" >"$NOTES_FIXTURE/checks.rollup"; }
 
-# loose gate: a row a phase's item filed is the plan's work (planning.md, Found work:), so the phase lands only once
-# a phase line takes it. ship files ar-77 (inbox-triage, #from/ship) and ar-78 (a direct add); ar-79 is another
-# item's, ar-80 a phase row of a chain, ar-81 closed and ar-82 the human's, so none of those holds it.
-loose_fixture() {
-  printf '%s\n' '# plan' '' '## Phases' '' '- [x] 1. first (#1)' '- [ ] 2. last' >"$PLAN"
-  "$SANDBOX/bin/agent-queue" set ship "plan=$PLAN" >/dev/null
-  jq -nc '{action: "filed", id: "ar-77", lane: "agent", by: "inbox-triage", to: "agent-runtime", text: "the blocker #from/ship #size/s"},
-    {action: "added", id: "ar-78", lane: "agent", by: "ship", to: "agent-runtime", text: "a second blocker"},
-    {action: "filed", id: "ar-79", lane: "agent", by: "inbox-triage", to: "agent-runtime", text: "not ours #from/shipper"},
-    {action: "added", id: "ar-80", lane: "agent", by: "ship", to: "agent-runtime", text: "a phase row"},
-    {action: "added", id: "ar-81", lane: "agent", by: "ship", to: "agent-runtime", text: "closed already"},
-    {action: "added", id: "ar-82", lane: "human", by: "ship", to: "agent-runtime", text: "the human'"'"'s"},
-    {action: "added", lane: "agent", by: "ship", text: "an outbox add has no id"}' >"$NOTES_FIXTURE/log.jsonl"
-  jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-77", state: "open"},
-    {project: "agent-runtime", owner: "agent", id: "ar-78", state: "open"},
-    {project: "agent-runtime", owner: "agent", id: "ar-79", state: "open"},
-    {project: "agent-runtime", owner: "agent", id: "ar-80", state: "open", details: ["Phase 3 of the plan /x/other.md: three."]},
-    {project: "agent-runtime", owner: "human", id: "ar-82", state: "open"}],
-    done: [{project: "agent-runtime", owner: "agent", id: "ar-81", state: "done"}]}' >"$NOTES_FIXTURE/board.json"
-}
-
 # repo_map -> a registry where o/r's checkout is the project `tools` and `level` is a game inside repo `game`
 repo_map() {
   export PROJECT_MAP_FILE="$SANDBOX/map.json"
@@ -495,46 +474,8 @@ EOF
   chmod +x "$SANDBOX/bin/rbw" "$SANDBOX/bin/curl"
 }
 
-# sub_fixture: real git, no stubs. A superproject on branch pr pins sub at c1 with its checkout there,
-# then merges a main that pins c2, a commit pushed to sub's origin only after sub was cloned, so the
-# move has to fetch it, as a merge of a busy base does. PRE is the head before that merge. c1 brings
-# a.txt, so a test can dirty the checkout.
-sub_fixture() {
-  export PATH="${PATH#"$SANDBOX/bin:"}"
-  # file:// submodules are refused by default since git 2.38.1; this sandbox is all local.
-  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
-  local w="$SANDBOX/subwork"
-  git init -q --bare -b main "$SANDBOX/sub.git"
-  git clone -q "$SANDBOX/sub.git" "$w" 2>/dev/null
-  echo one >"$w/a.txt" && git -C "$w" add a.txt && git -C "$w" commit -q -m c1
-  C1=$(git -C "$w" rev-parse HEAD)
-  git -C "$w" push -q origin main
-  SUP="$SANDBOX/super"
-  git init -q -b main "$SUP"
-  cd "$SUP"
-  git submodule add -q "$SANDBOX/sub.git" sub
-  # Detached, as `git submodule update --init` (wt new) leaves every agent worktree's checkout.
-  git -C sub checkout -q --detach
-  git commit -q -m 'sub at c1'
-  git -C "$w" commit -q --allow-empty -m c2
-  C2=$(git -C "$w" rev-parse HEAD)
-  git -C "$w" push -q origin main
-  git checkout -q -b pr
-  git commit -q --allow-empty -m 'pr work'
-  PRE=$(git rev-parse HEAD)
-  git update-index --cacheinfo "160000,$C2,sub"
-  git commit -q -m 'sub at c2'
-  git branch -q -f main HEAD
-  git reset -q --hard "$PRE"
-  [ "$(git -C sub rev-parse HEAD)" = "$C1" ]
-  export C1 C2 PRE SUP
-}
-
 # gate_alone <landing json> <name> [word...]: one gate of the shipped agent-land over this checkout (fleet src/land/run/one.rs).
 gate_alone() { "$LAND" store gate -- "${@:2}" <<<"$1"; }
-
-follow() { git merge -q --no-edit main && gate_alone '{}' submodules "$PRE"; }
 
 # lock_busy <verb> <n>: the sandbox agent-queue answers its next <n> <verb> calls with exit 75, what
 # the real one exits when its lock wait runs out, then runs for real.

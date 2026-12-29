@@ -76,6 +76,10 @@ gh_head() {
   assert_equal "$(agent-queue show pr-o-game-21 --json | jq -r .tags)" "adopt needs:workflow-scope"
   assert_equal "$(agent-queue show pr-o-game-22 --json | jq -r .tags)" "adopt"
   assert_equal "$(agent-queue show pr-o-game-23 --json | jq -r .tags)" "adopt needs:workflow-scope"
+  # --lines reads the same diff with each file's count of lines added and deleted (fleet-dispatch's file locks)
+  run so_gh_pr_files --lines o/game 23 "$SANDBOX/repos/game"
+  assert_success
+  assert_output "$(printf '0\t.github/workflows/ci.yml')"
 }
 
 @test "so_gh_pr_files: each failure with nothing to list says why on stdout: a too-big diff with no checkout, no base and head, an unreadable checkout, an empty error body (ar-9057)" {

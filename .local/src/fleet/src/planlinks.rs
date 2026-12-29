@@ -53,6 +53,7 @@ pub const BOARD_ARGV: [&str; 3] = ["notes", "board", "--json"];
 /// The reads as commands off PATH.
 pub struct Commands;
 
+/// ARGV's stdout, None when it failed. A test's held script answers it through `crate::output` (test_util::calls).
 fn stdout_of(argv: &[&str]) -> Option<String> {
     let mut cmd = Command::new(argv[0]);
     cmd.args(&argv[1..])

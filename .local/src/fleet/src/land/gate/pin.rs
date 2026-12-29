@@ -218,4 +218,137 @@ mod tests {
         assert!(m(Pin::Back).contains(", an ancestor of origin/main's "));
         assert!(m(Pin::Unread).contains("git submodule update --init -- sub"));
     }
+
+    /// The pin gate on PR 42 against base main, run in the superproject's AT with origin/main at main; CLONE says the
+    /// checkout is agent-land's own. A commit the checkout lacks is fetched from the submodule's remote, as forge-pr does.
+    fn pins_back(x: &crate::test_util::sub::Sub, at: &str, clone: bool) -> Gate {
+        x.at("", &["update-ref", "refs/remotes/origin/main", "main"]);
+        let tool = x.s.0.join("forge-pr");
+        std::fs::write(&tool, "#!/bin/sh\ngit -C \"$2\" fetch -q origin\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _c = x.script(at);
+        gate(&Ctx {
+            base: "main".into(),
+            pr: "42".into(),
+            remote: "origin".into(),
+            land_bin: x.s.0.display().to_string(),
+            clone,
+            ..Ctx::default()
+        })
+    }
+
+    /// The pin gate's failure line, "" when it passed.
+    fn failed(g: Gate) -> String {
+        match g {
+            Ok(()) => String::new(),
+            Err(super::super::Stop::Fail("pin", why)) => why,
+            Err(_) => panic!("a stop that is no pin failure"),
+        }
+    }
+
+    /// The PR merges main, then commits the stale checkout it left on C1, as `git add -A` would.
+    fn stale_pin(x: &crate::test_util::sub::Sub) {
+        x.at("", &["merge", "-q", "--no-edit", "main"]);
+        x.at("", &["add", "sub"]);
+        x.at("", &["commit", "-q", "-m", "stale pin"]);
+    }
+
+    #[test]
+    fn a_pr_that_moves_a_pin_back_or_aside_is_refused_naming_both_pins_8166() {
+        use crate::test_util::sub::Sub;
+        let x = Sub::new("pin-back");
+        stale_pin(&x);
+        let back = format!("sub pins {}, an ancestor of origin/main's {}; merged, the PR would undo submodule work main landed", cut(&x.c1), cut(&x.c2));
+        assert!(failed(pins_back(&x, "", false)).starts_with(&back));
+        // run from a subdirectory, the pin is still read from the toplevel
+        std::fs::create_dir(x.top.join("deep")).unwrap();
+        assert!(failed(pins_back(&x, "deep", false)).starts_with(&back));
+        // a pin beside main's, neither containing the other
+        let x = Sub::new("pin-apart");
+        x.at("sub", &["commit", "-q", "--allow-empty", "-m", "side"]);
+        x.at("", &["add", "sub"]);
+        x.at("", &["commit", "-q", "-m", "sub on a side commit"]);
+        let why = failed(pins_back(&x, "", false));
+        assert!(
+            why.contains(&format!(
+                "which does not contain origin/main's {}",
+                cut(&x.c2)
+            )),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn a_branch_behind_mains_pin_or_one_moving_it_forward_passes_8166() {
+        use crate::test_util::sub::{git, Sub};
+        let x = Sub::new("pin-behind");
+        assert_eq!(failed(pins_back(&x, "", false)), "");
+        // forward past main's pin, to a commit the checkout has not fetched yet
+        let x = Sub::new("pin-forward");
+        git(&x.work, &["commit", "-q", "--allow-empty", "-m", "c3"]);
+        git(&x.work, &["push", "-q", "origin", "main"]);
+        let c3 = git(&x.work, &["rev-parse", "HEAD"]);
+        x.at("", &["merge", "-q", "--no-edit", "main"]);
+        x.at(
+            "",
+            &["update-index", "--cacheinfo", &format!("160000,{c3},sub")],
+        );
+        x.at("", &["commit", "-q", "-m", "sub at c3"]);
+        assert_eq!(failed(pins_back(&x, "", false)), "");
+        x.at("sub", &["cat-file", "-e", &format!("{c3}^{{commit}}")]);
+    }
+
+    #[test]
+    fn a_moved_pin_with_no_checkout_to_compare_in_is_inited_only_in_agent_lands_own_clone_8499_11102(
+    ) {
+        use crate::test_util::sub::Sub;
+        let unread = "its checkout cannot compare them (git submodule update --init -- sub)";
+        // someone's checkout is left as it was
+        let x = Sub::new("pin-deinit");
+        stale_pin(&x);
+        x.at("", &["submodule", "deinit", "-q", "-f", "sub"]);
+        let why = failed(pins_back(&x, "", false));
+        assert!(why.contains(unread), "{why}");
+        assert!(!x.top.join("sub/.git").exists());
+        // agent-land's own clone or worktree initialises it, then compares
+        let why = failed(pins_back(&x, "", true));
+        assert!(
+            why.starts_with(&format!(
+                "sub pins {}, an ancestor of origin/main's {}",
+                cut(&x.c1),
+                cut(&x.c2)
+            )),
+            "{why}"
+        );
+        assert!(x.top.join("sub/.git").exists());
+        // and one that cannot be initialised is refused, naming the init
+        let x = Sub::new("pin-noinit");
+        stale_pin(&x);
+        x.at("", &["submodule", "deinit", "-q", "-f", "sub"]);
+        std::fs::remove_dir_all(x.top.join(".git/modules/sub")).unwrap();
+        let missing = x.s.0.join("missing.git").display().to_string();
+        x.at(
+            "",
+            &["config", "-f", ".gitmodules", "submodule.sub.url", &missing],
+        );
+        let why = failed(pins_back(&x, "", true));
+        assert!(why.contains(unread), "{why}");
+    }
+
+    #[test]
+    fn a_base_the_head_shares_no_history_with_stops_the_landing() {
+        use crate::test_util::sub::Sub;
+        let x = Sub::new("pin-lone");
+        x.at("", &["checkout", "-q", "--orphan", "lone"]);
+        x.at("", &["commit", "-q", "--allow-empty", "-m", "lone"]);
+        x.at("", &["branch", "-q", "-f", "main", "lone"]);
+        x.at("", &["checkout", "-q", "pr"]);
+        let why = failed(pins_back(&x, "", false));
+        assert!(
+            why.starts_with(
+                "no merge base of origin/main and HEAD, so the pins HEAD moves cannot be read"
+            ),
+            "{why}"
+        );
+    }
 }
