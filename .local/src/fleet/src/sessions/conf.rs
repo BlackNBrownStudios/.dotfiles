@@ -32,7 +32,7 @@ mod vocab {
 /// a model, each with an effort's first two letters. canary_open (bucket.rs) tests it, for the
 /// bucket's wording and the item's `canary` in the state document (row.rs row_item), which the
 /// shepherd's takeover reads.
-const CANARY_SLUG_RE: &str = r"^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$";
+pub(crate) const CANARY_SLUG_RE: &str = r"^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$";
 
 /// The Playwright browsers the tick closes (browsers.rs): idle this long, then the least recently used
 /// beyond AGENT_BROWSER_CAP. Idle is the newest write to the profile's history, cookies or

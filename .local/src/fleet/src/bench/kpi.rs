@@ -9,7 +9,8 @@
 //! token KPIs are sums over the nightly token-usage snapshots of the whole days in the window, all
 //! sessions (start_context_median is the median of those days' first-turn medians, a
 //! hand_*_to_compact one median over every session they list), so a token lever gets the same kpi,
-//! improve and effect verdicts as a process one.
+//! improve and effect verdicts as a process one. A canary session is an eval, not work: an outcome
+//! row whose items hold a canary slug leaves the human KPIs (it read canary.jsonl until ar-12044).
 //! The rework KPIs are shares of merged PRs (session_outcomes `run::rework`) that a fix rewrote within
 //! 7 days (candidate) or within 30 days and named (verified). Each reads the cohort that has had its
 //! whole window: sessions that ended the lag before the window, counting only PRs observed that long
@@ -20,6 +21,8 @@ use super::kpi_why::{self, read, Read, Reads};
 use super::tokens;
 use super::vals::{cnt, kv_text};
 use crate::clock;
+use crate::ere::Ere;
+use crate::sessions::conf::CANARY_SLUG_RE;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -118,7 +121,7 @@ pub struct Rows {
     o: Vec<Value>,
     c: Vec<Value>,
     tk: Vec<Value>,
-    /// the entry's `bots`: runner sessions
+    /// the entry's `bots`: runner sessions and canary evals (an item slug of `CANARY_SLUG_RE`)
     bots: HashSet<String>,
 }
 
@@ -138,6 +141,7 @@ const OUTCOME: Keep = Keep::Keys(&[
     ("session_id", Keep::All),
     ("runner", Keep::All),
     ("project", Keep::All),
+    ("items", Keep::All),
     ("updated_epoch", Keep::All),
     ("prs_merged", Keep::All),
     ("reverted_7d", Keep::All),
@@ -194,8 +198,12 @@ impl Rows {
     }
 
     fn of_slim(o: Vec<Value>, c: Vec<Value>, tk: Vec<Value>) -> Rows {
+        let canary = Ere::new(CANARY_SLUG_RE);
         let runner = |r: &&Value| {
-            r.at("runner") == &Value::Bool(true) || r.at("project").as_str() == Some("_runner")
+            r.at("runner") == &Value::Bool(true)
+                || r.at("project").as_str() == Some("_runner")
+                || matches!(r.at("items"), Value::Arr(xs)
+                    if xs.iter().any(|x| x.as_str().is_some_and(|x| canary.captures(x).is_some())))
         };
         let bots = o
             .iter()
@@ -763,11 +771,12 @@ mod tests {
     }
 
     #[test]
-    fn a_window_reads_human_sessions_and_leaves_runners_out() {
+    fn a_window_reads_human_sessions_and_leaves_runners_and_canaries_out() {
         let o = vs(&[
             r#"{"session_id":"h1","updated_epoch":1764999000,"prs_merged":2,"cost_usd":3,"reverted_7d":1}"#,
             r#"{"session_id":"h2","updated_epoch":1764990000,"prs_merged":0,"cost_usd":1}"#,
             r#"{"session_id":"r1","runner":true,"updated_epoch":1764999000,"prs_merged":5,"cost_usd":9}"#,
+            r#"{"session_id":"k1","items":["canary-a-2026w52-claude-dom"],"updated_epoch":1764999000,"prs_merged":4,"cost_usd":9}"#,
             r#"{"session_id":"old","updated_epoch":1700000000,"prs_merged":7}"#,
         ]);
         let c = vs(&[
