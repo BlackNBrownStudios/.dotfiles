@@ -61,3 +61,14 @@ outcomes() {
   assert_success
   assert_output --partial 'No mutants ran'
 }
+
+@test "report reads a directory relative to the caller and refuses one that is not there" {
+  outcomes "$BATS_TEST_TMPDIR/r" blind:10:MissedMutant
+  cd "$BATS_TEST_TMPDIR"
+  run "$MUT" report r
+  assert_failure 1
+  assert_line --partial '**fleet/src/a.rs:10 blind**'
+  run "$MUT" report gone
+  assert_failure 2
+  assert_output --partial "no such directory 'gone'"
+}

@@ -24,15 +24,14 @@
 # .local/src with uncommitted changes and restores it on exit, so an interrupted run leaves no
 # break behind.
 set -euo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
-SRC=.local/src
 
 die() { echo "mutants.sh: $*" >&2; exit 2; }
 
 # summarize DIR...: every outcomes.json under the DIRs, one table of functions with a missed break.
 summarize() {
   [ $# -gt 0 ] || die "report needs a directory of run results"
-  local files
+  local d files
+  for d; do [ -d "$d" ] || die "report: no such directory '$d'"; done
   mapfile -t files < <(find "$@" -name outcomes.json -path '*mutants.out/*' | sort)
   [ "${#files[@]}" -gt 0 ] || { echo "No mutants ran: the scope changed no Rust function."; return 0; }
   jq -rs --arg runs "${#files[@]}" '
@@ -68,6 +67,9 @@ case "$verb" in
   list | run) ;;
   *) die "unknown verb '$verb': list, run or report" ;;
 esac
+# report reads the caller's paths; list and run work from the repo root.
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+SRC=.local/src
 
 base=origin/main glob='' shard='' out=tests/artifacts/mutants
 while [ $# -gt 0 ]; do

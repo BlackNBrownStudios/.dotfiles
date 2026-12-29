@@ -7,7 +7,6 @@ name: mutants
 # .config/ci/run-classes.toml classes it maintenance, so no gate reading counts it. Red only when some
 # function had every break missed; single misses are listed in the run summary (~/.local/src/docs/ci.md).
 on:
-  pull_request:
   schedule:
     - cron: '41 5 * * *'   # 05:41 UTC, after the 04:17 full suite
   workflow_dispatch:
@@ -35,10 +34,13 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: 20
   TEST_IMAGE_KIND: rust     # the toolchain and cargo-mutants (tests/Dockerfile)
   DOCKER_NETWORK: bridge    # cargo fetches the crates a cold registry lacks
-  # Sized by the pilot (PR body, ar-12030): the mutants one job runs inside its step guard, and the
-  # most jobs a run starts; a bigger scope runs an even sample of it, which the plan step says.
-  MUTANTS_PER_JOB: 20
-  MAX_JOBS: 8
+  # The mutants one job runs, and the most jobs a run starts; a bigger scope runs an even sample of
+  # it, which the plan step says. measured: pilot run 52587180057 (1/100 of fleet/src/dispatch, 85
+  # mutants on 5 hosted jobs): 22 s a mutant on average, 35 s the slowest, 75 s the slowest baseline,
+  # so 60 mutants take about 23 min and at worst 37, inside the step's 60. 16 jobs: up to 960
+  # mutants a night, about a day's Rust merges; the full dispatch tree (8,143) runs about a 1/8 sample.
+  MUTANTS_PER_JOB: 60
+  MAX_JOBS: 16
 
 jobs:
   # Counts the scope's mutants and splits them into jobs. GitHub-hosted throughout: hours of cargo a
@@ -77,12 +79,10 @@ jobs:
           week: ${{ steps.week.outputs.week }}
       - id: plan
         env:
-          EVENT: ${{ github.event_name }}
           BASE: ${{ inputs.base }}
           FILE: ${{ inputs.file }}
           SAMPLE: ${{ inputs.sample || '1' }}
         run: |
-          if [ "$EVENT" = pull_request ]; then FILE='fleet/src/dispatch/**' SAMPLE=100; fi
           if [ -n "$FILE" ]; then
             scope=(--file "$FILE")
           elif [ -n "$BASE" ]; then
@@ -117,7 +117,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.shards != '[]'
     runs-on: ubuntu-24.04
-    timeout-minutes: 330
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -134,9 +134,10 @@ jobs:
         with:
           key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-${{ hashFiles('.local/src/Cargo.lock', '.local/src/*/Cargo.lock', 'tests/rust.sh') }}
           restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-
-      # The step guard leaves the job time to upload what finished, so a slow shard still reports.
+      # The step guard leaves the job time to upload what finished, so a slow shard still reports. A
+      # shard with several packages builds a baseline for each (75 s each at most, MUTANTS_PER_JOB).
       - name: Break the code
-        timeout-minutes: 300
+        timeout-minutes: 60
         env:
           SCOPE: ${{ needs.plan.outputs.scope }}
           SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.of }}
@@ -177,6 +178,7 @@ jobs:
           SHARDS: ${{ needs.plan.outputs.shards }}
           DIR: ${{ runner.temp }}/mutants
         run: |
+          set -o pipefail   # the default shell has none, and report's exit is the verdict
           rc=0
           tests/mutants.sh report "$DIR" | tee -a "$GITHUB_STEP_SUMMARY" || rc=1
           for s in $(jq -r '.[]' <<<"$SHARDS"); do
