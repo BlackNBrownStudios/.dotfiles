@@ -641,14 +641,13 @@ PS
 }
 
 @test "blocked_pick: most blocked threads first, and the age floor is FLEET_BLOCKED_MIN_AGE" {
-  FLEET_BLOCKED_MIN_AGE=5
   run blocked_pick <<'PS'
-10 1 6 D
-20 1 6 D
-20 1 6 D
-30 1 4 D
+10 1 600 D
+20 1 600 D
+20 1 600 D
+30 1 299 D
 PS
-  assert_output $'20 2 6\n10 1 6'
+  assert_output $'20 2 600\n10 1 600'
 }
 
 @test "d_threads counts every non-kernel thread in D state" {
@@ -854,7 +853,7 @@ rows_with() {
   classify() { printf 'shell\t-\t-\n'; }
   worktree_of() { echo wt; }
   ps() { printf '%s\n' "$PS_TABLE"; }
-  FLEET_ROW_CPU=50 rows
+  rows
 }
 
 @test "rows: a runner whose children are each under the line shows with its subtree CPU (ar-231)" {
@@ -1060,9 +1059,9 @@ gate_ledger() {
   run busy_line <<<$'workstation 0.96\nms-a2 0.50'
   assert_failure
   assert_output 'fleet: OVER 90% busy: workstation (workstation 96%; of 2 hosts)'
-  FLEET_HOST_BUSY_MAX=95 run busy_line <<<$'workstation 0.949'
+  run busy_line <<<$'workstation 0.899'
   assert_success
-  assert_output 'fleet: no host over 95% busy (1 hosts; busiest workstation 94%)'
+  assert_output 'fleet: no host over 90% busy (1 hosts; busiest workstation 89%)'
 }
 
 @test "busy_line: a CI-only host with its pool queued (ms-a2 97%) is counted, never judged (ar-8355)" {
