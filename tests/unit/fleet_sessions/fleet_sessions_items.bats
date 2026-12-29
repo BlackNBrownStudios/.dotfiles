@@ -795,7 +795,7 @@ load 'common'
 @test "end to end: a red PR on a red base that another live item claims waits on that item, not STALLED CI red (ar-1513)" {
   # platform#1493 sat red behind develop's Android E2E red while fix-ci-android-mobile-e2e-red-on-develop worked it.
   landed_fixture
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  export MAIN_CACHE="$SANDBOX/cache"
   local tip repo q="$HOME/.agent/queue"
   tip="$(git -C "$SANDBOX/wt" rev-parse origin/main)"
   # A ref names <owner>/<repo>, which the sandbox path (with its space) is not: the clone reads as a GitHub one.
