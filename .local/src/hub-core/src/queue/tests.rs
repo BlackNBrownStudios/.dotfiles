@@ -89,7 +89,7 @@ fn table() -> Queue {
             "\n",
             r#"{"slug":"c","state":"done","project":"dotfiles","type":"feat","size":"m","account":"k2","started":"2026-11-06T08:00:00Z","finished":"2026-11-06T10:00:00Z","task":"feat(hub): timing"}"#,
             "\n",
-            r#"{"slug":"d","state":"queued","tags":"ask:x1","project":"dotfiles","type":"fix","started":"2026-11-06T10:00:00Z","task":"fix(ask): pick one"}"#,
+            r#"{"slug":"d","state":"queued","tags":"ask:x1","hold":"ask:x1 (pending)","project":"dotfiles","type":"fix","started":"2026-11-06T10:00:00Z","task":"fix(ask): pick one"}"#,
         )),
         ..Queue::default()
     }

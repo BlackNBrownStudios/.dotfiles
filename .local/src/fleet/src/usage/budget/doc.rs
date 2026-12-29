@@ -197,10 +197,6 @@ pub(super) fn carry_unread(lines: &mut [Line], prev: Option<&Value>, now: &Now) 
     }
 }
 
-fn opt_num(v: Option<f64>) -> Value {
-    v.map_or(Value::Null, Value::Num)
-}
-
 fn opt_str(v: &Option<String>) -> Value {
     v.as_ref().map_or(Value::Null, |s| Value::Str(s.clone()))
 }
@@ -225,10 +221,10 @@ fn line_value(x: &Line, now: &Now) -> Value {
         ("lane", opt_str(&b.lane)),
         ("account", opt_str(&b.account)),
         ("budget", opt_str(&b.budget)),
-        ("cap", opt_num(x.cap)),
-        ("spent", opt_num(x.spent)),
-        ("projected", opt_num(x.projected)),
-        ("list_usd", opt_num(x.list_usd)),
+        ("cap", json::num_or_null(x.cap)),
+        ("spent", json::num_or_null(x.spent)),
+        ("projected", json::num_or_null(x.projected)),
+        ("list_usd", json::num_or_null(x.list_usd)),
         ("status", Value::Str(x.status.into())),
         ("note", Value::Str(x.note.clone())),
     ]);
@@ -278,7 +274,7 @@ fn others_pay(lines: &[Line]) -> Value {
                 Value::obj(vec![
                     ("name", Value::Str(x.bill.name.clone())),
                     ("paid_by", opt_str(&x.bill.paid_by)),
-                    ("spent", opt_num(x.spent)),
+                    ("spent", json::num_or_null(x.spent)),
                 ])
             })
             .collect(),
@@ -306,7 +302,10 @@ pub(super) fn document(lines: &[Line], work: &Work, cells: &Cells, now: &Now) ->
         ("as_of_epoch", Value::Num(now.epoch as f64)),
         ("day", Value::Num(d as f64)),
         ("days", Value::Num(now.days_in_month() as f64)),
-        ("elapsed", Value::Num(super::round_to(now.frac(), 4))),
+        (
+            "elapsed",
+            Value::Num(agent_core::fmt::round_to(now.frac(), 4)),
+        ),
         (
             "list_days",
             Value::obj(vec![

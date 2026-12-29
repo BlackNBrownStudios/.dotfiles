@@ -27,9 +27,11 @@ fn pr_of_head_the_pr_holding_head_wins_then_the_branchs_or_upstreams_no_prs_or_n
     assert_eq!(n("agent-69", "main").as_deref(), Some("9"));
     // With no open one holding HEAD, the newest of the names is still it.
     let key = runs::prs_key(&s.dir, &s.cache).unwrap();
+    // A head no object has, in full: a short one like 3333 is read as an object prefix and, when a
+    // test commit's sha starts with it, names that commit (a flake, PR run 52625406108).
     std::fs::write(
         &key,
-        "agent-69\t9\tMERGED\tPASS\t9999\t-\nfeat/y\t3\tOPEN\tPASS\t3333\t-\n",
+        "agent-69\t9\tMERGED\tPASS\t9999\t-\nfeat/y\t3\tOPEN\tPASS\t3333333333333333333333333333333333333333\t-\n",
     )
     .unwrap();
     assert_eq!(n("agent-69", "feat/y").as_deref(), Some("9"));
