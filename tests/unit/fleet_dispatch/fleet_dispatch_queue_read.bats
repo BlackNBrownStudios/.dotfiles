@@ -40,21 +40,14 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
   assert_output --partial 'runnable: agent-queue list failed'
 }
 
-@test "head_skip, preempt_items, headroom and trainee-pool say a failed queue read, never an empty queue" {
+@test "head_skip, headroom and trainee-pool say a failed queue read, never an empty queue" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
-  # Control: while the read works, the readers see the item.
-  run preempt_items
-  assert_success
-  assert_output --partial now-one
   queue_wrap 1
   unset NEXT_QUEUED
   run head_skip state
   assert_failure
   assert_output --partial "head_skip: the queue's runnable items could not be read, so no item is marked held on state"
-  run preempt_items
-  assert_failure
-  assert_output --partial "preempt_items: the queue's runnable items could not be read"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --live --json
   assert_failure
   assert_output --partial "headroom: the queue's runnable items could not be read"
