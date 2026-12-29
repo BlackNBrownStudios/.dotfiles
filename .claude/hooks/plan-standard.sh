@@ -4,7 +4,7 @@
 #   UserPromptSubmit in plan mode: inject those rules.
 #   PreToolUse on ExitPlanMode: deny, naming each gap, before the human sees the plan.
 #   PreToolUse on Edit, Write or MultiEdit of a plan file: deny an edit that breaks its Phases checklist,
-#   or that leaves open a phase a done item landed there (a new plan on a used path gets a fresh name).
+#   or that leaves open a phase already ticked there (a new plan on a used path gets a fresh name).
 # The doc's Sections table is the written standard and is not checked here (the human released
 # that gate, 2026-11-22). A rule that must be recalled at a trigger does not hold, which is why
 # these six are a check. Fails open: a missing doc or an empty plan passes. "plan-standard:"
@@ -47,12 +47,8 @@ marker_error() {
 # not apply (the tool refuses it anyway) or a jq error allows.
 if [ -n "$edit_path" ]; then
   [ "$(jq -r '.hook_event_name // "PreToolUse"' <<<"$INPUT" 2>/dev/null)" = PreToolUse ] || exit 0
-  # A Write may make a file: one whose path a done item still names (an archived plan) is checked
-  # below as an empty one. An edit of a missing file the tool refuses anyway.
+  # An edit of a missing file the tool refuses anyway, and a Write that makes one has no box to keep.
   cur=$edit_path
-  if [ ! -e "$edit_path" ] && [ "$(jq -r '.tool_name' <<<"$INPUT")" = Write ]; then
-    cur=/dev/null
-  fi
   [ -r "$cur" ] || exit 0
   # The text after the edit: Write's content, or Edit's and MultiEdit's replacements applied in order,
   # matched as literal strings (split/join) as the tools match them.
@@ -71,21 +67,25 @@ if [ -n "$edit_path" ]; then
   tmpd=$(mktemp -d) || exit 0
   trap 'rm -rf "$tmpd"' EXIT
   printf '%s\n' "$after" > "$tmpd/after.md"
-  # A phase a done item landed on this path, ticked here now and open after the write, would point
-  # that item at the new text's open box and trip queue-plan-drift: what happened when a session wrote
-  # a second plan to its one plan file (Claude Code keeps one per session, ar-10607). A revision that
-  # keeps each landed box ticked passes, and a box already open is plan-drift's to report, not this edit's.
-  # Its stdout is the drift lines only (exit 1 with any); a failure prints none, so the check fails open.
-  reopened=''
-  [ ! -x "$aq" ] || reopened=$("$aq" plan-drift --plan "$edit_path" --after "$tmpd/after.md" 2>/dev/null) || true
+  # A box is ticked only by the close of the item that landed it (agent-queue move done, plantick.rs), so a
+  # ticked box is a landed phase. A write that leaves one open or gone, by its place in the checklist, would
+  # have dispatch read the new text's phase there as landed: what happened when a session wrote a second
+  # plan to its one plan file (Claude Code keeps one per session, ar-10607). A revision that keeps each
+  # ticked box ticked at its number passes.
+  reopened=$(awk '
+    FNR == 1 {file++; n = 0; inp = 0; f = 0}
+    /^```/ {f = !f; next}
+    f {next}
+    /^## / {inp = ($0 ~ /^## Phases[ \t]*$/); next}
+    inp && /^[-*] \[[ xX-]\] / {n++; if (substr($0, 4, 1) ~ /[xX]/) box[file, n] = 1; if (n > max) max = n}
+    END {for (i = 1; i <= max; i++) if ((1, i) in box && !((2, i) in box)) printf "%sP%d", (s++ ? ", " : ""), i}
+  ' "$cur" "$tmpd/after.md")
   if [ -n "$reopened" ]; then
     fresh=${edit_path%.md} n=2
     while [ -e "$fresh-$n.md" ]; do n=$((n + 1)); done
     fresh="$fresh-$n.md"
-    phases=$(awk -F'\t' '{printf "%s%s (%s)", sep, $2, $3; sep = ", "}' <<<"$reopened")
-    deny "plan-standard: done items landed $phases of the plan at $edit_path, and this write leaves those boxes open, so the items would point at a different plan and trip queue-plan-drift (ar-10607). If this is a new plan, write it to $fresh. In plan mode, ExitPlanMode shows only this file, so either add the new work as new phases after the landed ones and keep their boxes ticked, or ask the human to start a fresh session (it gets a new plan file). If this is the same plan, keep each landed phase's box ticked and its number."
+    deny "plan-standard: the plan at $edit_path has $reopened ticked as landed, and this write leaves those boxes open, so dispatch would read the new text's phases there as landed (ar-10607). If this is a new plan, write it to $fresh. In plan mode, ExitPlanMode shows only this file, so either add the new work as new phases after the landed ones and keep their boxes ticked, or ask the human to start a fresh session (it gets a new plan file). If this is the same plan, keep each landed phase's box ticked and its number."
   fi
-  [ "$cur" = "$edit_path" ] || exit 0
   awk '/^```/ {f = !f} !f && /^## Phases[ \t]*$/ {found = 1} END {exit !found}' <<<"$after" || exit 0
   broke=$(marker_error "$tmpd/after.md")
   [ -n "$broke" ] || exit 0

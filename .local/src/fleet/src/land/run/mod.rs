@@ -191,8 +191,6 @@ struct Land {
     /// The item's row, and one an item returned unfinished left started.
     row: Option<record::Row>,
     part_row: Option<record::PartRow>,
-    /// Each plan phase this landing finishes, as (plan, N).
-    land_phases: Vec<(String, String)>,
 }
 
 /// SECS as a refusal says it: seconds under two minutes, else whole minutes.

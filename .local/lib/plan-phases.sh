@@ -105,7 +105,7 @@ _md_path() {
 # plan a line: a first line opening "P6 of <plan>" or "Phase 6 of the plan <plan>", or carrying "Plan: <plan> phase P3";
 # else each line opening "Phase 6 of the plan <plan>" or "Phases 6 and 7 of the plan <plan>" (add_plan's brief, and the
 # line add --plan writes on a phase's board row). A follow-up that cites a phase inside a line is not that phase. The
-# one parse of that brief: plan_landed and agent-land's landed_phases read it; fleet's owners.rs task_plan_phase is
+# one parse of that brief: plan_landed and the close's tick read it; fleet's owners.rs task_plan_phase is
 # its Rust twin. A path is as written (a leading ~ unexpanded).
 task_plan_phases() {
   local first=${1%%$'\n'*} line p n end='[.,;:) ]|$'
