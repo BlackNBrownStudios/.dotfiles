@@ -3,7 +3,7 @@
 //! these sections is written here; hub-tui's `pagedraw.rs` and agent-web's `page.js` only draw it.
 //! The pool page's machines table is the same table (`machines_table`).
 
-use agent_core::fmt::{age, dur_secs};
+use agent_core::fmt::{age, dur_secs, pct};
 
 use super::Infra;
 use crate::display::Shown;
@@ -149,7 +149,34 @@ fn space(sp: &Space, v: &View) -> Vec<Part> {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(", ");
-    // A class slot no class fills has no label, so it is not a column.
+    let cols = space_cols(sp);
+    let rows = space_rows(sp, &shown, &t, &cols);
+    let mut parts = vec![Part::table(Table {
+        pre: pre("space"),
+        id: table_id("space").unwrap_or_default(),
+        hint: "search, or state:runaway",
+        head: head(
+            "Space",
+            &t,
+            Tone::warn_if(sp.other_warn, Tone::Plain),
+            Some(&says),
+        ),
+        cols,
+        rows,
+        empty: Some(Shown::note_kept("No machine reports its cores.")),
+        view: Some(t),
+        ..Table::default()
+    })];
+    parts.extend(Part::lines(
+        [&sp.notes, &sp.no_split_note, &sp.no_owner_note].map(Shown::full),
+        Tone::Dim,
+    ));
+    parts
+}
+
+/// Space's columns: the classes the series name and the fixed ones, in the order narrowing drops
+/// them. A class slot no class fills has no label, so it is not a column.
+fn space_cols(sp: &Space) -> Vec<Col> {
     let mut cols: Vec<Col> = HostSpace::COLUMNS
         .iter()
         .filter_map(|k| {
@@ -175,13 +202,18 @@ fn space(sp: &Space, v: &View) -> Vec<Part> {
             _ => 0,
         };
     }
+    cols
+}
+
+/// Space's rows, a hot cell amber and other's cell saying what it holds on hover.
+fn space_rows(sp: &Space, shown: &[&HostSpace], t: &Summary, cols: &[Col]) -> Vec<Row> {
     let other_tip = sp
         .columns
         .iter()
         .find(|c| c.key == "other")
         .map(|c| c.note.clone())
         .filter(|n| !n.is_empty());
-    let rows = shown
+    shown
         .iter()
         .enumerate()
         .map(|(i, h)| {
@@ -191,7 +223,7 @@ fn space(sp: &Space, v: &View) -> Vec<Part> {
                         let v = h.cells.get(c.key).cloned().unwrap_or_else(|| "-".into());
                         let mut cell =
                             Cell::tone(&v, Tone::warn_if(h.hot.contains(&c.key), Tone::Plain));
-                        cell.href = link(&t, i, c.key);
+                        cell.href = link(t, i, c.key);
                         if c.key == "other" {
                             cell.tip = other_tip.clone();
                         }
@@ -200,33 +232,7 @@ fn space(sp: &Space, v: &View) -> Vec<Part> {
                     .collect(),
             )
         })
-        .collect();
-    let mut parts = vec![Part::table(Table {
-        pre: pre("space"),
-        id: table_id("space").unwrap_or_default(),
-        hint: "search, or state:runaway",
-        head: head(
-            "Space",
-            &t,
-            Tone::warn_if(sp.other_warn, Tone::Plain),
-            Some(&says),
-        ),
-        cols,
-        rows,
-        empty: Some(Shown::note_kept("No machine reports its cores.")),
-        view: Some(t),
-        ..Table::default()
-    })];
-    parts.extend(Part::lines(
-        [&sp.notes, &sp.no_split_note, &sp.no_owner_note].map(Shown::full),
-        Tone::Dim,
-    ));
-    parts
-}
-
-/// A share as a whole percent, `-` unread.
-fn pct(v: Option<f64>) -> String {
-    v.map_or("-".into(), |v| format!("{:.0}%", v * 100.0))
+        .collect()
 }
 
 /// `39 of 64G`, or no data unless both are read.
@@ -290,9 +296,9 @@ pub fn machines_table(rows: &[Machine], v: &View, now: i64, name: Option<&str>) 
     }
 }
 
-fn machine_row(m: &Machine, href: Option<String>, now: i64) -> Row {
-    let lv = m.levels();
-    let state = Cell::tone(
+/// A machine's state, amber after a recent boot or in any state but up, muted with no reading.
+fn state_cell(m: &Machine) -> Cell {
+    Cell::tone(
         &m.rebooted
             .as_ref()
             .map_or(m.state.clone(), |r| format!("{}, {}", m.state, r.full())),
@@ -302,20 +308,28 @@ fn machine_row(m: &Machine, href: Option<String>, now: i64) -> Row {
             NO_DATA => Tone::Dim,
             _ => Tone::Warn,
         },
-    );
+    )
+}
+
+/// What a machine's job pods book, with its meter and the split by class on hover.
+fn booked_cell(m: &Machine, l: Level) -> Cell {
     let mut booked = m.booked_cell();
     if m.off > 0 {
         booked += &format!(" +{} off", m.off);
     }
-    let booked = Cell {
+    Cell {
         meter: m.booked.map(|b| Meter {
             frac: b.share(),
             mark: None,
             hue: Some("c1"),
         }),
         tip: (!m.split.is_empty()).then(|| Shown::note_kept(&Shown::joined(&m.split, "\n"))),
-        ..Cell::tone(&booked, Tone::level(lv.booked))
-    };
+        ..Cell::tone(&booked, Tone::level(l))
+    }
+}
+
+fn machine_row(m: &Machine, href: Option<String>, now: i64) -> Row {
+    let lv = m.levels();
     let load = match m.load {
         None => Cell::new("-"),
         Some(l) => Cell::tone(
@@ -346,8 +360,8 @@ fn machine_row(m: &Machine, href: Option<String>, now: i64) -> Row {
             href,
             ..Cell::new(&m.host)
         },
-        state,
-        booked,
+        state_cell(m),
+        booked_cell(m, lv.booked),
         metered(m.cpu, lv.cpu, "c1"),
         Cell::new(&pct(m.cpu6h)),
         load,

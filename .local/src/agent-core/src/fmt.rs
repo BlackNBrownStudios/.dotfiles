@@ -118,6 +118,11 @@ pub fn age(secs: i64) -> String {
     }
 }
 
+/// A ratio as a whole percent, or - when it is unread.
+pub fn pct(v: Option<f64>) -> String {
+    v.map_or("-".into(), |v| format!("{:.0}%", v * 100.0))
+}
+
 /// The noun for `n`: `fix` for one, else its own plural (`fixes`), for text that puts words
 /// between the number and the noun (`3 beta checks`).
 pub fn noun<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {

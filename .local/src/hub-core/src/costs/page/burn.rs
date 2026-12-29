@@ -45,12 +45,11 @@ pub(super) fn burn(b: &Board) -> Built {
         pre: "a",
         id: "costs-burn",
         hint: "search, or kind:claude",
-        head: None,
         view: u.table.clone(),
         cols: burn_cols(),
         rows,
         empty: Some(Shown::note_kept(u.no_data.full())),
-        more: None,
+        ..Default::default()
     }));
     out.extend(burn_lines(&top, u.keys.as_ref()));
     (h, out)

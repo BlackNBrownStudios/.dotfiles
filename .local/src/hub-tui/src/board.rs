@@ -132,7 +132,7 @@ pub fn infra(
     ci.extend(crate::infratables::ci_machines(infra, p, w));
     ci.push(blank());
     ci.extend(table("runners"));
-    let mut sections = machines(infra, p, now, w, tables, inner);
+    let mut sections = machines(tables, inner, infra, now, p, w);
     sections.extend([
         ("ci", ci),
         ("waiting", table("queued")),
@@ -147,12 +147,12 @@ pub fn infra(
 /// The sections `hub_core::infra::page` describes (Machines and Job kinds), each table under its
 /// own view, the one with the table keys marked with its query and its picked row.
 fn machines(
-    infra: &Infra,
-    p: Palette,
-    now: i64,
-    w: usize,
     tables: &InfraTables,
     inner: &str,
+    infra: &Infra,
+    now: i64,
+    p: Palette,
+    w: usize,
 ) -> Vec<Section> {
     use hub_core::infra::page::{self, Opts};
     use hub_core::table::View;

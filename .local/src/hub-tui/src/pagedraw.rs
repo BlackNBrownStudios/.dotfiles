@@ -268,19 +268,52 @@ impl Draw<'_> {
         }
     }
 
+    /// What a table with no row says: that none matches when a view narrowed a headed one, else
+    /// its own empty words, if any.
+    fn empty(&self, t: &Table) -> Option<Line<'static>> {
+        let narrowed = t.view.as_ref().is_some_and(|v| v.total > 0);
+        let says = match &t.empty {
+            _ if narrowed && t.head.is_some() => "no row matches (/ query, f state, x clears)",
+            Some(e) => e.full(),
+            None => return None,
+        };
+        Some(self.line(vec![Span::styled(says.to_string(), self.p.dim())]))
+    }
+
+    /// A table's rows on the shared fitter: its columns drop in their order (the first never),
+    /// numbers align right, a capped column keeps its cap, and the sorted one wears its mark.
+    fn fitted(t: &Table, rows: Vec<Vec<Cell>>) -> fit::Table {
+        let mut keep: Vec<usize> = (0..t.cols.len()).collect();
+        keep.sort_by_key(|&i| (i != 0, t.cols[i].drop));
+        let mark = t
+            .view
+            .as_ref()
+            .and_then(hub_core::costs::sort_mark)
+            .and_then(|(k, asc)| {
+                let at = t.cols.iter().position(|c| c.key == k)?;
+                Some((at, if asc { " ^" } else { " v" }))
+            });
+        fit::Table {
+            header: t.cols.iter().map(|c| c.name).collect(),
+            rows,
+            keep,
+            right: (0..t.cols.len()).filter(|&i| t.cols[i].num).collect(),
+            cap: (0..t.cols.len())
+                .filter(|&i| t.cols[i].cap > 0)
+                .map(|i| (i, t.cols[i].cap))
+                .collect(),
+            mark,
+            ..fit::Table::default()
+        }
+    }
+
     fn table(&self, t: &Table, out: &mut Vec<Line<'static>>) {
         if let Some(h) = &t.head {
             self.table_head(t, h, out);
         }
         out.extend(self.query(t));
         if t.rows.is_empty() {
-            let narrowed = t.view.as_ref().is_some_and(|v| v.total > 0);
-            let says = match &t.empty {
-                _ if narrowed && t.head.is_some() => "no row matches (/ query, f state, x clears)",
-                Some(e) => e.full(),
-                None => return,
-            };
-            out.push(self.line(vec![Span::styled(says.to_string(), self.p.dim())]));
+            out.extend(self.empty(t));
             return;
         }
         let shown = t.rows.len().min(FOLD_ROWS);
@@ -306,38 +339,17 @@ impl Draw<'_> {
                 .nth(c)
                 .map(|(i, _)| i)
         });
-        let mut keep: Vec<usize> = (0..t.cols.len()).collect();
-        keep.sort_by_key(|&i| (i != 0, t.cols[i].drop));
-        let mark = t
-            .view
-            .as_ref()
-            .and_then(hub_core::costs::sort_mark)
-            .and_then(|(k, asc)| {
-                let at = t.cols.iter().position(|c| c.key == k)?;
-                Some((at, if asc { " ^" } else { " v" }))
-            });
         out.extend(
-            fit::Table {
-                header: t.cols.iter().map(|c| c.name).collect(),
-                rows,
-                keep,
-                right: (0..t.cols.len()).filter(|&i| t.cols[i].num).collect(),
-                cap: (0..t.cols.len())
-                    .filter(|&i| t.cols[i].cap > 0)
-                    .map(|i| (i, t.cols[i].cap))
-                    .collect(),
-                mark,
-                ..fit::Table::default()
-            }
-            .fit(self.w, self.p.head())
-            .into_iter()
-            .enumerate()
-            // The picked row's line wears the pick too, so a key that moves it scrolls it into view
-            // (`datatable::ROW`).
-            .map(|(i, l)| match picked {
-                Some(p) if i == p + 1 => l.style(self.p.sel()),
-                _ => l,
-            }),
+            Self::fitted(t, rows)
+                .fit(self.w, self.p.head())
+                .into_iter()
+                .enumerate()
+                // The picked row's line wears the pick too, so a key that moves it scrolls it into view
+                // (`datatable::ROW`).
+                .map(|(i, l)| match picked {
+                    Some(p) if i == p + 1 => l.style(self.p.sel()),
+                    _ => l,
+                }),
         );
         out.extend(older(t.rows.len(), shown, self.p));
         if let Some(m) = &t.more {
