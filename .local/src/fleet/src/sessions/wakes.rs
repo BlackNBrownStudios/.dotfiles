@@ -763,8 +763,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_wakes_an_armed_monitor_waits_until_it_expires_or_its_task_notification_or_task_stop_ends_it(
-    ) {
+    fn pending_wakes_an_armed_monitor_waits_until_it_expires_or_a_notice_or_task_stop_ends_it() {
         // ar-3598, ar-4158
         let (start, now) = (&stamp("2026-11-20T10:00:00Z"), at("2026-11-20T12:10:00Z"));
         let armed = |w: &[String]| w.iter().any(|l| l.starts_with("monitor\tblf2qpuvu"));
@@ -819,7 +818,12 @@ mod tests {
             "{}",
         );
         assert!(pending_wakes(&bare, start, now).is_empty());
-        // a persistent Monitor has no expiry, so it holds 7 days, as a recurring cron does
+    }
+
+    #[test]
+    fn pending_wakes_a_persistent_monitor_holds_7_days_as_a_recurring_cron_does() {
+        // ar-3598: a persistent Monitor has no expiry
+        let start = &stamp("2026-11-20T10:00:00Z");
         let mut p = result(
             "2026-11-20T12:00:00Z",
             "Monitor started (task p1p1p1p1, persistent).",
