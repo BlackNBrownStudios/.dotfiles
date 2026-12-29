@@ -340,7 +340,17 @@ pub(super) fn check(files: &[PathBuf], newest: &Value, b: &Bands) -> (i32, Strin
         .filter(|d| !d.at("lanes").items().is_empty() && d.str_at("date") >= b.from.as_str())
         .collect();
     if newest.at("lanes").items().is_empty() {
-        // Quiet only while no snapshot has the breakdown yet; after that an empty one is a failed read.
+        // A day every reader and peer answered for and the bill counts no session on is idle (2026-12-27); otherwise
+        // an empty breakdown after the first one is a failed read. The bill prices the same scan, so an unread peer
+        // (in errors) can zero it too.
+        if newest.at("fleet_cost").at("total").at("sessions").as_f64() == Some(0.0)
+            && newest.at("errors").items().is_empty()
+        {
+            return (
+                0,
+                format!("{date}: no session that day, nothing to compare"),
+            );
+        }
         return (
             if days.is_empty() { 0 } else { 2 },
             format!("{date}: no cost by model in this snapshot"),

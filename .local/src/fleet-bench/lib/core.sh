@@ -93,16 +93,6 @@ outcomes_by_session() {
   (set -o pipefail; bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" | jq -cn 'reduce (inputs | [.session_id, ('"$1"')]) as [$k, $v] ({}; .[$k] = $v)')
 }
 
-# outcomes_latest -> the newest outcome row of each session, one line each, cut to session_id and what models_json
-# reads, which folds the lines of the sessions its items name (ar-9434). prs keeps each PR's
-# escape facts as session-outcomes recorded them: reverted (its PR index), fixed (rework.verified: a later fix
-# that rewrote its lines and names it), state (MERGED is a PR those facts were read for) and final (the row's,
-# read once the session was SO_FINAL_DAYS old, so past the window a revert is looked for in). A field only one
-# other reader needs is that reader's own keep: carried here, activity alone added 64 MB to the models slurp (ar-8478).
-outcomes_latest() {
-  (set -o pipefail; bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" | bench_store outcomes-latest)
-}
-
 # ci_claimed -> the pr-ci rows a session claims; a repo with sections also holds every other merged
 # PR, and only `sections` and the review itself read those
 ci_claimed() { [ ! -s "$CI" ] || jq -c "$JQ_LIB"'select(claimed)' "$CI"; }
@@ -143,11 +133,7 @@ kpi_now() {
   kpi_json "$1" "$(cat "$PAR/counts")" "$(cat "$PAR/live")"
 }
 
-# kpi_lines -> the bars of KPI_THRESHOLDS as name=value lines, each under its live kpi.<name> setting (agent-core settings kpi-lines): the one
-# reading of them; nothing for an unreadable file, so a caller keeps its no-bars path
-kpi_lines() { agent-core settings kpi-lines "$KPI_THRESHOLDS"; }
-
-# kpi_limits -> the bars as one object (kpi_lines | store kv-json), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
+# kpi_limits -> the bars as one object (the name=value lines of KPI_THRESHOLDS, its one home, through store kv-json), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
 kpi_limits() { bench_store kpi-limits; }
 
 effect_lines() { cat "$EFFECT" 2>/dev/null || true; }
@@ -179,7 +165,7 @@ watch_since() { bench_store triage-watch-since --watch-state "$TRIAGE_WATCH_STAT
 failed_units() { bench_store failed-units; }
 # triage_rows -> the runner, failed-unit (less TRIAGE_GONE's) and watch rows: key, text and priority
 triage_rows() { TRIAGE_GONE=${TRIAGE_GONE:-} bench_store triage-rows; }
-# log_lines and triage_log_rows -> the error lines of the runs of the last TRIAGE_LOG_HOURS and their rows; in a triage pass (TRIAGE_LOG_READ set) from its one read, TRIAGE_LOG_LINES
+# log_lines and triage_log_rows -> the error lines of the runs of the last 24 hours and their rows; in a triage pass (TRIAGE_LOG_READ set) from its one read, TRIAGE_LOG_LINES
 log_lines() { bench_store log-lines ${TRIAGE_LOG_READ:+--read "$TRIAGE_LOG_READ"} <<<"${TRIAGE_LOG_LINES:-}"; }
 triage_log_rows() { bench_store log-rows ${TRIAGE_LOG_READ:+--read "$TRIAGE_LOG_READ"} <<<"${TRIAGE_LOG_LINES:-}"; }
 # bench_red_items <epoch> -> the cc:red_now items red now and TRIAGE_WATCH_AFTER ago; rc 1 when unread
@@ -220,8 +206,6 @@ main() {
     rules) shift; kept rules "$@" ;;
     kept-step) kept_step ;;
     kpi) shift; kept kpi "$@" ;;
-    effect) shift; cmd_effect "$@" ;;
-    models) shift; cmd_models "$@" ;;
     -h | --help) usage ;;
     *) usage >&2; return 2 ;;
   esac

@@ -8,6 +8,7 @@ pub mod acct;
 pub mod ancestry;
 pub mod ask;
 pub mod bench;
+pub mod bench_store;
 pub mod board_keys;
 pub mod budget;
 pub mod call;
@@ -24,6 +25,7 @@ pub mod dispatch_constants;
 pub mod ere;
 pub mod forge;
 pub mod hash;
+pub mod host_ssh;
 pub mod hosts;
 pub mod json;
 pub mod jsonl;
@@ -420,6 +422,8 @@ pub mod front {
 
 #[cfg(test)]
 pub(crate) mod test_util {
+    pub mod calls;
+
     use std::fs;
     use std::path::{Path, PathBuf};
 

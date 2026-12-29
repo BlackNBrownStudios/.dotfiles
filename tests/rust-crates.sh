@@ -26,9 +26,9 @@ git rev-parse --git-dir >/dev/null 2>&1 || {
   exit 1
 }
 
-# The dotfiles workspace (.local/src/Cargo.toml, ar-10965) is no root: its members are picked, linted and
-# formatted one by one, so a hub-tui change does not gate fleet; the picked ones share one `cargo test`
-# (tests/rust.sh, ar-11425). Its own Cargo.toml and Cargo.lock reach every
+# The dotfiles workspace (.local/src/Cargo.toml, ar-10965) is no root: each member is picked on its own,
+# so a hub-tui change does not pick fleet. The picked members share one `cargo test` (cargo_runs in
+# tests/rust.sh, ar-11425, names the few that run alone); clippy and fmt still take each member alone. Its own Cargo.toml and Cargo.lock reach every
 # member through tests/rust-inputs.txt. timebox stays one root: a workspace of its own, excluded there.
 mapfile -t manifests < <(git ls-files '*Cargo.toml' | grep -vxF .local/src/Cargo.toml | sort)
 

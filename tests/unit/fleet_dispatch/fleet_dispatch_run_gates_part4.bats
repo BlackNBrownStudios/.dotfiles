@@ -7,11 +7,11 @@ load 'common'
 
 @test "a pass's own earlier start counts against the load room too" {
   two_items
-  export DISPATCH_START_LOAD="$(nproc)"
+  echo '27.90 27.90 27.90 1/1 1' > "$DISPATCH_LOADAVG"   # a tenth of a core under the pace: one start fills it
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(grep -c 'wt new' "$NOTES_FIXTURE/calls.log")" 1
-  assert_output --partial 'for 1 started in the last 5 min on'
+  assert_output --partial 'it does not show yet of the 1 started in the last 5 min on'
   assert_output --partial 'the pass stops after 1 started'
 }
 
@@ -52,8 +52,8 @@ load 'common'
   echo "$(( $(date +%s) - 3600 ))" > "$HOME/.local/state/agentctl/fleet-dispatch/held_since"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_failure
-  assert_line --index 0 --regexp '^Dispatch stopped 1h[0-9]{2}m: held by dotfiles: until the queue is set up\. Clears with agent-hold release dispatch\.$'
-  assert_line 'Dispatch held since 2026-11-12T09:04:57-0800 by dotfiles: until the queue is set up. Clears with agent-hold release dispatch.'
+  assert_line --index 0 --regexp '^Dispatch stopped 1h[0-9]{2}m: held by dotfiles: until the queue is set up\. Clears with kblab hold release dispatch\.$'
+  assert_line 'Dispatch held since 2026-11-12T09:04:57-0800 by dotfiles: until the queue is set up. Clears with kblab hold release dispatch.'
   assert_not_called 'wt new'
 }
 

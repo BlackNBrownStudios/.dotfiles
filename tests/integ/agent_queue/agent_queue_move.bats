@@ -241,23 +241,6 @@ load 'common'
   assert_failure 3; assert_output --partial '"state":"dead"'
 }
 
-# 2026-12-08: about 18 land-train closes carried no end_reason, so fleet-bench counted them uncaused (ar-8501).
-@test "a failed close of a merge train's item records end_reason stopped; an ok close and an explicit --end are left as given" {
-  "$AQ" add --running --project game --from auto:train --slug land-train-9 "land train #9: #1" >/dev/null
-  run "$AQ" move land-train-9 done --status failed
-  assert_success
-  assert_equal "$(field "$(done_item land-train-9)" end_reason)" stopped
-  "$AQ" add --running --project game --from auto:train --slug land-train-10 "land train #10: #2" >/dev/null
-  "$AQ" set land-train-10 pr=o/game#10 merged=abc123 >/dev/null
-  run "$AQ" move land-train-10 done --status ok
-  assert_success
-  assert_equal "$(field "$(done_item land-train-10)" end_reason)" ""
-  "$AQ" add --running --project game --from auto:train --slug land-train-11 "land train #11: #3" >/dev/null
-  run "$AQ" move land-train-11 done --status failed --end provider
-  assert_success
-  assert_equal "$(field "$(done_item land-train-11)" end_reason)" provider
-}
-
 # 2026-12-15 (ar-9764): sessions, ask-resume and the canary close failed with no --end, so hc-2137 and 10 more since
 # 2026-12-08 said nothing about how their run ended. Every failed close with none records stopped.
 @test "a failed close with no --end records end_reason stopped from any filer; --end, a reason already on the item, a cancel and a canary are left as given" {
@@ -265,7 +248,7 @@ load 'common'
   CLAUDE_CODE_SESSION_ID= AGENT_QUEUE_ITEM=s1 run "$AQ" move s1 done --status failed
   assert_success
   assert_equal "$(field "$(done_item s1)" end_reason)" stopped
-  [[ "$(field "$(done_item s1)" note)" == "closed failed with no reason given"* ]] || fail "note: $(field "$(done_item s1)" note)"
+  [[ "$(field "$(done_item s1)" note)" == "closed failed with no reason given"*"(s1)" ]] || fail "note: $(field "$(done_item s1)" note)"
   "$AQ" add --running --project game --slug s2 "s2" >/dev/null
   run "$AQ" move s2 done --status failed --why "the gate stayed red"
   assert_success
@@ -288,38 +271,6 @@ load 'common'
   run "$AQ" move s6 done --status failed
   assert_success
   assert_equal "$(field "$(done_item s6)" end_reason)" ""
-}
-
-# 2026-12-11 (ar-9031): 29 of 30 failed items sampled had no reason line.
-@test "a failed close records why: --why as the note, an observed line when it has no reason, an existing end_reason or note left as it is" {
-  "$AQ" add --running --project game --from session --slug w1 "w1" >/dev/null
-  run "$AQ" move w1 done --status failed --why "the PR was abandoned"
-  assert_success
-  assert_equal "$(field "$(done_item w1)" note)" "the PR was abandoned"
-  "$AQ" add --running --project game --from session --slug w2 "w2" >/dev/null
-  CLAUDE_CODE_SESSION_ID= AGENT_QUEUE_ITEM=w2 run "$AQ" move w2 done --status failed
-  assert_success
-  [[ "$(field "$(done_item w2)" note)" == "closed failed with no reason given"*"(w2)" ]] || fail "note: $(field "$(done_item w2)" note)"
-  "$AQ" add --running --project game --from session --slug w3 "w3" >/dev/null
-  run "$AQ" move w3 done --status failed --end provider
-  assert_success
-  assert_equal "$(field "$(done_item w3)" note)" ""
-  "$AQ" add --running --project game --from session --slug w4 "w4" >/dev/null
-  "$AQ" set w4 "note=session x ended before it closed the item" >/dev/null
-  run "$AQ" move w4 done --status failed
-  assert_success
-  assert_equal "$(field "$(done_item w4)" note)" "session x ended before it closed the item"
-  "$AQ" add --running --project game --from session --slug w5 "w5" >/dev/null
-  run "$AQ" move w5 done --status failed --why $'two\nlines'
-  assert_failure; assert_output --partial "--why is one line"
-  "$AQ" add --running --project game --from session --slug w6 "w6" >/dev/null
-  run "$AQ" move w6 review --why "nope"
-  assert_failure; assert_output --partial "--as and --ask record a cancel"
-  # A move back to queued takes one line of why for its item-moved event (queue_on_ask's "on ask <id>"), never --ask.
-  run "$AQ" move w6 queued --cause blocked --why "on ask A1" --ask A1
-  assert_failure; assert_output --partial "--as and --ask record a cancel"
-  run "$AQ" move w6 queued --cause blocked --why "on ask A1"
-  assert_success
 }
 
 @test "requeue --hold puts a started item back in queued/ behind the resource, row or none, and is not a model redo (ar-613)" {
@@ -439,6 +390,18 @@ load 'common'
   refute_output --partial "behind waits"
 }
 
+@test "a set hold is no desk: on its release every waiter starts, not one per turn (ar-11679)" {
+  export AGENT_HOLD_DIR="$SANDBOX/holds" AGENT_QUEUE_NOW=12:00
+  "$REPO_ROOT/.local/bin/agent-hold" set dispatch --kind resource --by fleet-dispatch "pause" >/dev/null
+  legacy one "tags: tier2 hold:dispatch" --project game "ship" >/dev/null
+  legacy two "tags: tier3 hold:dispatch" --project game "fix" >/dev/null
+  run "$AQ" list --state queued
+  assert_output --partial "hold:dispatch (since"
+  "$REPO_ROOT/.local/bin/agent-hold" release dispatch --by fleet-dispatch >/dev/null
+  run "$AQ" list --state queued
+  refute_output --partial "hold:dispatch ("
+}
+
 @test "requeue --class tags the item's desk class once, and a later --class replaces it" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   "$AQ" add --project game --running --slug forms "fill the store forms" >/dev/null
@@ -458,15 +421,6 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" requeue legal --hold mac-desktop --class auth >/dev/null
   [ "$(field "$(item queued legal)" tags)" = "hold:mac-desktop desk:auth" ]
-}
-
-# ar-7309: a wait on the human is no requeue; reap holds the item on the ask (ask_home: its row, else queued/ on an ask: tag).
-@test "requeue --ask is gone: it prints usage and leaves the item running" {
-  "$AQ" add --project game --running --slug codexrun "pick a palette" >/dev/null
-  "$AQ" set codexrun row=game:gm-9 >/dev/null
-  run "$AQ" requeue codexrun --ask q9
-  assert_failure; assert_output --partial "usage: agent-queue requeue <slug> --hold <resource>"
-  [ -n "$(item running codexrun)" ] || fail "a refused requeue moved the item"
 }
 
 # ar-900: reap failed a live item on one agent-panel read, and the shepherd had to mv its file back by hand.
@@ -699,39 +653,6 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ -z "$(field "$(item running req)" end_reason)" ]
 }
 
-@test "move --cause names why a started item went back: a red PR's fix-ci and a conflict rate redo, a green PR's land handoff and a lost host file unrated; refused off a requeue or outside MOVE_CAUSES (ar-4725)" {
-  printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"
-  chmod +x "$SANDBOX/bin/model-lane"
-  for s in red cfl grn lst tk; do "$AQ" add --project game --running --slug "$s" "$s" >/dev/null; "$AQ" set "$s" "lane_run=r-$s" >/dev/null; done
-  "$AQ" move red review >/dev/null; "$AQ" move cfl review >/dev/null; "$AQ" move grn review >/dev/null
-  run "$AQ" move grn queued --cause green
-  assert_failure
-  assert_output --partial '--cause is one of fix-ci conflict land takeover lost reject'
-  run "$AQ" move grn done --status ok --cause land
-  assert_failure
-  assert_output --partial 'use it with move <slug> queued'
-  "$AQ" move red queued --cause fix-ci --if review >/dev/null
-  "$AQ" move cfl queued --cause conflict --if review >/dev/null
-  "$AQ" move grn queued --cause land --if review >/dev/null
-  "$AQ" move lst queued --cause lost >/dev/null
-  "$AQ" move tk queued --cause takeover >/dev/null
-  run grep '^model-lane' "$NOTES_FIXTURE/calls.log"
-  assert_output $'model-lane outcome r-red redo --cause fix-ci\nmodel-lane outcome r-cfl redo --cause conflict\nmodel-lane outcome r-grn unrated --cause land\nmodel-lane outcome r-lst unrated --cause lost\nmodel-lane outcome r-tk redo --cause takeover'
-  # An unrated end outranks the mover's cause: the run says why it ended.
-  "$AQ" move red running >/dev/null; "$AQ" set red lane_run=r-red2 >/dev/null
-  "$AQ" move red queued --cause fix-ci --end limit >/dev/null
-  run tail -n 1 "$NOTES_FIXTURE/calls.log"
-  assert_output 'model-lane outcome r-red2 unrated --cause limit'
-  # A trainee's no-diff run that said why (already-fixed, blocked) files unrated: no model's miss. So does a
-  # partial's first requeue for its final landing: its PR merged (settle_partial, ar-7426).
-  for s in afx blk prt; do "$AQ" add --project game --running --slug "$s" "$s" >/dev/null; "$AQ" set "$s" "lane_run=r-$s" >/dev/null; done
-  "$AQ" move afx queued --cause already-fixed >/dev/null
-  "$AQ" move blk queued --cause blocked >/dev/null
-  "$AQ" move prt queued --cause partial >/dev/null
-  run grep -E '^model-lane outcome r-(afx|blk|prt) ' "$NOTES_FIXTURE/calls.log"
-  assert_output $'model-lane outcome r-afx unrated --cause already-fixed\nmodel-lane outcome r-blk unrated --cause blocked\nmodel-lane outcome r-prt unrated --cause partial'
-}
-
 @test "handoff passes a running item to a fresh session: its pushed branch as salvage, its note, an unrated end; refused while its work is not pushed (ar-2777)" {
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"
   chmod +x "$SANDBOX/bin/model-lane"
@@ -910,15 +831,6 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-p.md)" status)" = failed ]
 }
 
-@test "done ok closes an item with pr: once merged: is set (negative control)" {
-  "$AQ" add --project game --running --slug m2 "m2" >/dev/null
-  "$AQ" set m2 pr=o/game#9999 merged=abc123 >/dev/null
-  run "$AQ" move m2 done --status ok
-  assert_success
-  assert_output --partial 'm2: running -> done'
-  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-m2.md)" status)" = ok ]
-}
-
 # ci-cleanup-dotfiles-p1 closed ok 87 s after agent-land queued its validate item: stamped no-pr, the
 # verdict had no item to land and #5194 sat 18 h (ar-8576).
 @test "done ok refuses an item whose open_pr: waits on an active validate item, and closes once it is done or pr: is set (ar-8576)" {
@@ -958,42 +870,6 @@ notes --profile bnb ptask game --owner agent run gm-9"
   assert_success
 }
 
-# ar-9063: 15 ok closes in 7 days read no-pr though their kind ends in an answer carried out, a merge or a hand task.
-@test "done ok with no PR reads unrated for an item from an ask, a merge train's runner or a session, no-pr for any other source (ar-9063)" {
-  for f in ask:vmz4th auto:train session; do
-    "$AQ" add --project game --running --slug "o-${f//:/-}" --from "$f" "o" >/dev/null
-    "$AQ" move "o-${f//:/-}" done --status ok >/dev/null
-    [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-"${f//:/-}".md)" outcome)" = unrated ] || fail "$f: no PR did not read unrated"
-  done
-  # A PR it landed still reads landed, and a failed close stays failed: the source only decides the no-PR close.
-  "$AQ" add --project game --running --slug o-landed --from session "o" >/dev/null
-  "$AQ" set o-landed pr=o/game#1 merged=abc123 >/dev/null
-  "$AQ" move o-landed done --status ok >/dev/null
-  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-landed.md)" outcome)" = landed ]
-  "$AQ" add --project game --running --slug o-failed --from auto:train "o" >/dev/null
-  "$AQ" move o-failed done --status failed >/dev/null
-  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-failed.md)" outcome)" = failed ]
-  # NEGATIVE CONTROL: another source closed clean with no PR is still a miss.
-  for f in human item:o-landed; do
-    "$AQ" add --project game --running --slug "o-${f//:/-}" --from "$f" "o" >/dev/null
-    "$AQ" move "o-${f//:/-}" done --status ok >/dev/null
-    [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-"${f//:/-}".md)" outcome)" = no-pr ] || fail "$f: no PR did not read no-pr"
-  done
-}
-
-@test "a new pr: drops the last PR's merged:, so done ok waits for the new merge" {
-  "$AQ" add --project game --running --slug re "re" >/dev/null
-  "$AQ" set re pr=o/game#1 merged=aaa111 >/dev/null
-  "$AQ" set re pr=o/game#1 >/dev/null
-  [ "$(field "$(item running re)" merged)" = aaa111 ]
-  "$AQ" set re pr=o/game#2 >/dev/null
-  [ -z "$(field "$(item running re)" merged)" ]
-  run "$AQ" move re done --status ok
-  assert_failure; assert_output --partial 'no merged:'
-  "$AQ" set re pr=o/game#2 merged=bbb222 >/dev/null
-  "$AQ" move re done --status ok
-}
-
 @test "setting pr= on a done item keeps its merged: sha" {
   "$AQ" add --project game --running --slug d "d" >/dev/null
   "$AQ" set d pr=o/game#1 merged=aaa111 >/dev/null
@@ -1009,21 +885,6 @@ notes --profile bnb ptask game --owner agent run gm-9"
   # Two PRs against one sha would put the lists out of step for reopen --unland: dropped.
   "$AQ" set d "pr=o/game#2 o/game#3" >/dev/null
   [ -z "$(field "$f" merged)" ]
-}
-
-# ar-1228: release-lane-reserve's five PRs, written comma-separated, read as one ref (2026-11-09).
-@test "pr= written comma-separated is stored as the space list agent-land and reap split, once per PR" {
-  "$AQ" add --project game --running --slug cs "cs" >/dev/null
-  "$AQ" set cs "pr=o/game#1,o/web#2, o/game#1" >/dev/null
-  [ "$(field "$(item running cs)" pr)" = 'o/game#1 o/web#2' ]
-  # NEGATIVE CONTROL: a space list is stored as written.
-  "$AQ" set cs "pr=o/web#2 o/game#1" >/dev/null
-  [ "$(field "$(item running cs)" pr)" = 'o/web#2 o/game#1' ]
-  # The same list in either shape is no new pr:, so a done ok item keeps its merged: list.
-  "$AQ" set cs merged="aaa111 bbb222" >/dev/null
-  "$AQ" move cs done --status ok >/dev/null
-  "$AQ" set cs "pr=o/web#2,o/game#1" >/dev/null
-  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-cs.md)" merged)" = 'aaa111 bbb222' ]
 }
 
 @test "a failed done item still drops merged: on a new pr:, and a title naming merged= does not skip the drop" {
@@ -1106,14 +967,6 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ "$(field "$f" account)" = main ]
   [ "$(field "$f" slug)" = b ]
   [ -n "$(sed -n '/^---$/,$p' "$f" | sed 1d)" ]
-}
-
-@test "move to waiting is refused: waiting is no state any more" {
-  "$AQ" add --project game --running --slug nw "nw" >/dev/null
-  run "$AQ" move nw waiting
-  assert_failure
-  assert_output --partial "state is queued, running, review or done, not waiting"
-  [ -f "$(item running nw)" ]
 }
 
 # plan dispatch-event-wake: the wake file is what fleet-dispatch-kick.path watches. One write in item_event

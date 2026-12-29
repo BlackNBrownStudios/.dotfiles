@@ -716,6 +716,37 @@ mod tests {
     }
 
     #[test]
+    fn a_phase_item_is_refused_while_any_of_its_boxes_is_open_and_no_pr_landed() {
+        let w = world("close-phases");
+        w.lines(&[
+            ("open", "P1 build it", 1),
+            ("done", "P2 rows (no PR: board only)", 2),
+        ]);
+        let head1 = format!("plan: {}\nphases: 1\n", w.plan);
+        let two = format!("Phases 1 and 2 of the plan {}: build it", w.plan);
+        let f = w.item("running", "pt", "", &two);
+        assert_eq!(
+            w.exit("", &["close-check", &f]),
+            EX_PHASE_OPEN,
+            "one open phase of two refuses"
+        );
+        let landed = format!("{head1}pr: o/r#12\nmerged: 0123abcd\n");
+        let f = w.item("running", "pm", &landed, "t");
+        assert_eq!(
+            w.exit("", &["close-check", &f]),
+            0,
+            "an open box with a landed PR closes"
+        );
+        let head_gone = format!("plan: {}.gone\nphases: 1\n", w.plan);
+        let f = w.item("running", "pg", &head_gone, "t");
+        assert_eq!(
+            w.exit("", &["close-check", &f]),
+            0,
+            "a plan that is gone is not judged"
+        );
+    }
+
+    #[test]
     fn a_split_row_excuses_its_open_phase_only_with_the_stamp_and_an_open_child() {
         let parent = |m: &str| {
             board::parse(&format!(
@@ -992,6 +1023,16 @@ mod tests {
         assert_eq!(
             (head(&f, "note"), head(&f, "end_reason")),
             ("".into(), "crashed".into())
+        );
+        // ar-8501, ar-9031: a note the session wrote, or an end the run recorded, is left as it is.
+        let f = w.item("running", "j", "note: session x ended\n", "t");
+        assert_eq!(w.exit("", &["close-stamp", &f, "--status", "failed"]), 0);
+        assert_eq!(head(&f, "note"), "session x ended");
+        let f = w.item("running", "k", "end_reason: limit\n", "t");
+        assert_eq!(w.exit("", &["close-stamp", &f, "--status", "failed"]), 0);
+        assert_eq!(
+            (head(&f, "note"), head(&f, "end_reason")),
+            ("".into(), "limit".into())
         );
     }
 

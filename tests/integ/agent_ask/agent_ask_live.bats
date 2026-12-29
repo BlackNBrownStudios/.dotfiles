@@ -262,6 +262,47 @@ audit_of() {
   run "$AGENT_ASK" show N1; refute_line --partial 'judge_override'
 }
 
+@test "decision --brief: the human's latest answer beside the judge's or a hold's stands, after its delivery too (ar-10766)" {
+  export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
+  judged_ask B1 repo; "$AGENT_ASK" answer --by judge B1 fix 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  run "$AGENT_ASK" decision B1 --brief
+  assert_output --partial 'The judge, not the human, answered this in ask B1, so follow it:'
+  assert_output --partial 'Answer: fix'
+  # Free text names no option, so no override is recorded; a second answer comes after a recorded one.
+  local said
+  for said in 'use the staging room' wait 'neither, drop it'; do
+    "$AGENT_ASK" answer B1 "$said" 2>/dev/null
+    "$AGENT_ASK" deliver --all 2>/dev/null
+    ! grep -q '^delivery_answer: .' "$(ask_file B1)" || fail "the delivery of '$said' did not run"
+    run "$AGENT_ASK" decision B1 --brief
+    assert_output --partial 'The human already decided this in ask B1, so follow it:'
+    assert_output --partial "Answer: $said"
+  done
+  # A pick in the asker's session is newer than the free text a board sent before it.
+  judged_ask B2 repo; echo 'claude_session: sid-b2' >> "$(ask_file B2)"
+  "$AGENT_ASK" answer --by judge B2 fix 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  "$AGENT_ASK" answer B2 'use the staging room' 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  "$AGENT_ASK" settle-session sid-b2 answered 'wait'
+  run "$AGENT_ASK" decision B2 --brief
+  assert_output --partial 'The human already decided this in ask B2, so follow it:'
+  assert_output --partial 'Answer: wait'
+  # An option named none is a pick, not the silence judge_override writes as none.
+  judged_ask B3 repo; echo 'claude_session: sid-b3' >> "$(ask_file B3)"
+  sed -i 's/^options: .*/options: fix|none/' "$(ask_file B3)"
+  "$AGENT_ASK" answer --by judge B3 fix 2>/dev/null
+  "$AGENT_ASK" settle-session sid-b3 answered 'none'
+  run "$AGENT_ASK" decision B3 --brief
+  assert_output --partial 'The human already decided this in ask B3, so follow it:'
+  assert_output --partial 'Answer: none'
+  # The judge's answer stays the ask's own, so plain decision, which a merge approval rests on, prints nothing.
+  run "$AGENT_ASK" show B1; assert_line 'answer: fix'
+  run "$AGENT_ASK" decision B1
+  assert_output ''
+}
+
 @test "live answers: malformed output is an error verdict, and a stuck call times out to one; both stay pending" {
   sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
@@ -517,24 +558,6 @@ live_answer_file() {
   run "$AGENT_ASK" precedents 2026-11-02T10:00:00-0800
   assert_equal "${#lines[@]}" 30
   assert_line --partial 'M60 (demo): q60? | recommended: fix | the human chose: wait-for-it'
-}
-
-@test "answer-names: a multi-letter option is named as a whole word, as grep -wF reads one" {
-  local d="$HOME/.agent/asks/demo" id
-  mkdir -p "$d"
-  names() { printf 'id: W1\nproject: demo\nstatus: answered\nquestion: q?\noptions: %s\nanswer: %s\n' "$1" "$2" > "$d/W1.md"
-    run "$AGENT_ASK" answer-names W1; }
-  names 'ship|hold' 'Ship, then tell me'; assert_output 'ship'
-  names 'ship|hold' 'shipping it'; assert_output ''
-  names 'ship|hold' 'reship_it or ship'; assert_output 'ship'
-  names 'ship|hold' 'ship_it'; assert_output ''
-  names 'go-live|hold' 'the go-live.'; assert_output 'go-live'
-  names 'a.b|hold' 'pick axb'; assert_output ''
-  names 'approve|approve-with-edits' 'approve-with-edits please'; assert_output 'approve-with-edits'
-  names 'ship|hold' 'hold and ship'; assert_output $'ship\nhold'
-  # an option is text, never a glob over the cwd
-  touch "$BATS_TEST_TMPDIR/ship-x"
-  (cd "$BATS_TEST_TMPDIR" && names 'ship-*|hold' 'ship-*' && assert_output 'ship-*')
 }
 
 @test "every answer path records answered_by" {

@@ -84,28 +84,9 @@ dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' 
   assert_failure
 }
 
-@test "classes.json is marked json, and kinds.json and workers.json have no registry row: each file is the one home of its values" {
-  [ "$(jq -r '.confs.classes.json' "$REG")" = true ]
-  run jq -r '[.settings[] | select((.conf | IN("kinds", "workers")) or (.key | startswith("kinds.") or startswith("workers.") or startswith("human.")))] | length' "$REG"
-  assert_output 0
-  [ "$(jq -r '.confs | has("kinds") or has("workers")' "$REG")" = false ]
-}
-
-# classes.json: its top-level numbers and, per class, share and (where the class has one) min_live. A row's `path` names the element, an array's by its `name`.
-classes_keys() {
-  jq -r '"classes.on", "classes.window_days",
-    (.classes[] | .name as $n | "classes.\($n).share", (select(.min_live != null) | "classes.\($n).min_live"))' "$REPO_ROOT/.config/fleet-dispatch/classes.json" | sort
-}
-
-@test "every class of classes.json has its share row (and min_live row when it sets one), and no row is left over" {
-  run diff <(classes_keys) <(jq -r '.settings[] | select(.conf == "classes") | .key' "$REG" | sort)
-  assert_success
-  # a per-class row names its path, which is its key
-  run jq -r '.settings[] | select(.conf == "classes" and (.key | split(".") | length) == 3) | select(.path != .key) | "\(.key): path \(.path)"' "$REG"
+@test "a source, class, kind, worker or model lane has no registry row: its own file is the one home of its values" {
+  run jq -r '[.settings[], (.confs | keys[] | {key: "\(.).", conf: .}) | select((.key | split(".")[0]) | IN("source", "classes", "kinds", "workers", "human", "model")) | .key] | join(" ")' "$REG"
   assert_output ''
-  # negative control: a class with no row is caught
-  run diff <({ classes_keys; echo classes.newclass.share; } | sort) <(jq -r '.settings[] | select(.conf == "classes") | .key' "$REG" | sort)
-  assert_failure
 }
 
 # The runner group: its confs are the private agents/*.conf, which this repo's CI cannot see, so the
@@ -185,17 +166,19 @@ classes_keys() {
 
 @test "the fixture is the private registry, byte for byte" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO; queue-doc.yml runs it)"
-  run cmp "$REG" "$SETTINGS_PRIVATE_REPO/.config/agentctl/settings.json"
+  # diff, not cmp: every drifted row is in the output, so agent-land's overlay gate reads more drift as a new red (ar-11865).
+  run diff "$REG" "$SETTINGS_PRIVATE_REPO/.config/agentctl/settings.json"
   assert_success
 }
 
-# The private half of settings_coverage.bats (which checks the public surfaces): every runner conf line and every
-# KPI bar has a registry row, settable or locked, or an entry in the registry's `pending` list, and each pending
-# runner or kpi entry still matches a line with no row, so the list only shrinks.
+# The surfaces settings cover (settings.md, "Coverage"): every runner conf line has a
+# registry row, settable or locked, or an entry in the registry's `pending` list, and each pending runner or
+# dispatch entry still matches a line with no row, so the list only shrinks. The KPI bars are no surface: their
+# one home is kpi-thresholds, changed by a PR (ar-11681).
 
 # private_surfaces -> one line per private switch, `<key> <file>:<name>`: each agents/*.conf line as
-# runner.<id>.<NAME> (a fleet-dispatch DISPATCH_ line as dispatch.<NAME>) and each kpi-thresholds bar as
-# kpi.<name>. The key is what a pending entry names; the file:name is what a row's conf resolves to.
+# runner.<id>.<NAME> (a fleet-dispatch DISPATCH_ line as dispatch.<NAME>). The key is what a pending entry
+# names; the file:name is what a row's conf resolves to.
 private_surfaces() {
   local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl" c id k pre
   pre=$(jq -r '.confs.dispatch.prefix' "$REG")
@@ -206,16 +189,15 @@ private_surfaces() {
       else echo "runner.$id.$k $c:$k"; fi
     done
   done
-  for k in $(grep -oE '^[a-z][a-z0-9_]*=' "$dir/kpi-thresholds" | tr -d =); do echo "kpi.$k $dir/kpi-thresholds:$k"; done
 }
 
-@test "every runner conf line and KPI bar has a row or a pending entry, and no pending runner or kpi entry is stale" {
+@test "every runner conf line has a row or a pending entry, and no pending runner or dispatch entry is stale" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
   export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" AGENTCTL_KPI_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
   local s at k n p bad="" uncovered=""
   local -A rows=()
-  # a row covers the conf line its default resolves to, whatever its group (notify.buzzes_per_day_max
-  # is the kpi bar buzzes_per_day_max); a runner ENABLED row with a registry default covers by its key.
+  # a row covers the conf line its default resolves to, whatever its group; a runner ENABLED row with a
+  # registry default covers by its key.
   # A set, looked up once per surface: under bats each shell command is costly.
   while IFS= read -r k; do
     n=$(agent-core settings conf-name "$k")
@@ -229,19 +211,8 @@ private_surfaces() {
   [[ -z "$bad" ]] || fail "$bad(add the row, or while its phase is open a pending entry, in the registry)"
   while IFS= read -r p; do
     grep -qx -- "$(sed 's/[.]/\\./g; s/\*/.*/g' <<<"$p")" <<<"$uncovered" || bad+="pending $p matches no conf line without a row: delete it"$'\n'
-  done < <(jq -r '.pending[] | select(startswith("runner.") or startswith("kpi.") or startswith("dispatch."))' "$REG")
+  done < <(jq -r '.pending[] | select(startswith("runner.") or startswith("dispatch."))' "$REG")
   [[ -z "$bad" ]] || fail "$bad"
-}
-
-# The model group (P14): each lane of model-lane's lanes.yaml that runs a trial split has its model.TRIAL_SHARE row, so a
-# lane added with a trial_share is settable too (the default check above proves each row's path is a line the file has).
-@test "every lanes.yaml lane with a trial_share has its model.TRIAL_SHARE.<lane> row" {
-  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
-  local lane bad=""
-  while IFS= read -r lane; do
-    jq -e --arg k "model.TRIAL_SHARE.$lane" '.settings[] | select(.key == $k and .conf == "model")' "$REG" >/dev/null || bad+="$lane "
-  done < <(python3 -I -c 'import sys, yaml; [print(k) for k, v in yaml.safe_load(open(sys.argv[1]))["lanes"].items() if "trial_share" in v]' "$SETTINGS_PRIVATE_REPO/.claude/skills/ops/model-lane/lanes.yaml")
-  [[ -z "$bad" ]] || fail "lanes with a trial_share and no model.TRIAL_SHARE row: $bad"
 }
 
 # A locked row is a safety switch under an invariant rule or a tuned bar under a provisional one (model-lane's promote

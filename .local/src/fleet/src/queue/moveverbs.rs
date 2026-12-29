@@ -39,7 +39,7 @@ const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers 
 /// launches a fresh session and records it, and until then a stale `session:` points shepherd and
 /// fleet-sessions at a window that no longer works it. `sessions:` stays: it is the history of who worked
 /// the item. lane_run goes too, as the next start logs a run of its own, and host:, since the next start may
-/// run it here, and pos, a place in the queue (ar-8246).
+/// run it here (queued_stamps keeps it as `ran_on:`), and pos, a place in the queue (ar-8246).
 pub(super) const REQUEUE_DROPS: [&str; 9] = [
     "session",
     "window",
@@ -531,7 +531,7 @@ pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<M
 }
 
 /// The move's checks before any write, under the lock: a start's holds, a cancel's guard and row refusal,
-/// a close ok's partial landing and close-check. Ok is the why the move records (a cancel's names its ask).
+/// a failed close's guard, a close ok's partial landing and close-check. Ok is the why the move records (a cancel's names its ask).
 fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Result<String, i32> {
     let (slug, fs) = (&m.slug, f.to_string_lossy().into_owned());
     if m.to == "running" {
@@ -549,6 +549,9 @@ fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Resul
             .trim_end_matches('\n')
             .to_string();
     }
+    if m.to == "done" && m.status == "failed" {
+        super::cancelverbs::failed_guard(&world(s)?, f)?;
+    }
     let close_ok = m.to == "done" && m.status == "ok";
     if close_ok && store::field(f, "partial") == "yes" {
         return Err(die(format!("{slug} has a partial landing; finish with agent-land <N> without --partial before closing it ok")));
@@ -562,10 +565,17 @@ fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Resul
 /// The stamps of a move to queued. `requeued` is when it went back: the items engine (items.rs) reads its
 /// ready time from there, since `started` is gone and a restart a week later would otherwise read as a week
 /// of waiting since the predecessor finished. `first_started` keeps the first start, set once: stats
-/// measures a chain handoff to it (ar-4436). An item never started gets neither.
+/// measures a chain handoff to it (ar-4436). An item never started gets neither. `ran_on` keeps the host
+/// its last run was on, which the requeue drops: a start on another machine asks that host whether the
+/// run still lives there (startload.rs remote_why). Why: ucp-4835's session lived on the workstation
+/// while razer-laptop, holding the lease, read only its own and started a second (ar-11526).
 pub(super) fn queued_stamps(f: &Path, now: &str) -> Vec<Pair> {
     let st = store::field(f, "started");
     let mut pairs = Vec::new();
+    let host = store::field(f, "host");
+    if !host.is_empty() {
+        pairs.push(pair("ran_on", &host));
+    }
     if !st.is_empty() {
         pairs.push(pair("requeued", now));
         if store::field(f, "first_started").is_empty() {
@@ -888,7 +898,16 @@ pub(super) fn judge_start(s: &Setting, slug: &str) -> Result<Option<Judged>, i32
     let fix = format!("dispatch starts it once that clears, or clear it first: an after: or tag wait by agent-queue set {slug} after= or tags= without it, a `takes <row>` gate by that row's tags, a row wait by closing the item it names");
     let (after, tags) = (store::field(&f, "after"), store::field(&f, "tags"));
     let rows = gate::taken_keys(&fs);
-    let refused = writers::start_gate(&world(s)?, slug, &after, &tags, "start", &fix, &fs).err();
+    let refused = writers::start_gate(
+        hold::Eval::new(&world(s)?),
+        slug,
+        &after,
+        &tags,
+        "start",
+        &fix,
+        &fs,
+    )
+    .err();
     Ok(Some(Judged {
         after,
         tags,
@@ -1063,7 +1082,17 @@ mod tests {
                 .starts_with("--why, --as and --ask record a cancel")
         );
         assert!(close_flags(&m(&["a", "queued", "--as", "moot"]), "").is_err());
+        assert!(close_flags(&m(&["a", "done", "--status", "failed", "--as", "moot"]), "").is_err());
         assert!(close_flags(&m(&["a", "running", "--why", "x"]), "").is_err());
+        assert!(close_flags(&m(&["a", "review", "--why", "x"]), "").is_err());
+        assert!(close_flags(&m(&["a", "queued", "--why", "x", "--ask", "q1"]), "").is_err());
+        assert_eq!(
+            close_flags(
+                &m(&["a", "done", "--status", "failed", "--why", "two\nlines"]),
+                ""
+            ),
+            Err("--why is one line".into())
+        );
         assert!(close_flags(&m(&["a", "running"]), "").is_ok());
         assert!(close_flags(
             &m(&[
@@ -1120,6 +1149,33 @@ mod tests {
     }
 
     #[test]
+    fn a_requeue_keeps_the_host_its_run_was_on_as_ran_on() {
+        let f = std::env::temp_dir().join(format!("moveverbs-ran-on-{}.q", std::process::id()));
+        let stamps = |head: &str| -> Vec<(String, String)> {
+            std::fs::write(&f, format!("slug: s\n{head}---\nx\n")).unwrap();
+            queued_stamps(&f, "now")
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        let p = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert_eq!(
+            stamps("host: cachyos-x8664-main\nstarted: then\n"),
+            [
+                p("ran_on", "cachyos-x8664-main"),
+                p("requeued", "now"),
+                p("first_started", "then")
+            ]
+        );
+        assert_eq!(
+            stamps("started: then\nfirst_started: before\n"),
+            [p("requeued", "now")]
+        );
+        assert_eq!(stamps(""), []);
+        std::fs::remove_file(&f).unwrap();
+    }
+
+    #[test]
     fn lane_outcomes_file_as_the_bash_filed_them() {
         let e = ends();
         let of = |from: &str, to: &str, st: &str, end: &str, cause: &str, item: &str| {
@@ -1173,6 +1229,24 @@ mod tests {
         assert_eq!(of("queued", "running", "", "", "", ""), None);
         assert_eq!(of("running", "review", "", "handoff", "", ""), None);
         assert_eq!(of("queued", "queued", "", "", "", ""), None);
+    }
+
+    #[test]
+    fn a_requeue_is_rated_by_its_end_then_by_its_cause() {
+        let e = ends();
+        let back = |end: &str, cause: &str| {
+            lane_outcome(&e, "r1", "running", "queued", "", end, cause, "", "")
+        };
+        let t = |o: &str, c: &str, w: &str| Some((o.to_string(), c.to_string(), w.to_string()));
+        // ar-4725, ar-7426: an unrated end outranks the mover's cause; a cause that is no model's miss
+        // (a no-diff run that said why, a partial's requeue) is unrated, a redo is not.
+        assert_eq!(back("limit", "fix-ci"), t("unrated", "limit", ""));
+        for c in ["lost", "already-fixed", "blocked", "partial"] {
+            assert_eq!(back("", c), t("unrated", c, ""), "{c}");
+        }
+        for c in ["conflict", "takeover"] {
+            assert_eq!(back("", c), t("redo", c, ""), "{c}");
+        }
     }
 
     // ar-11125: the gates are read before the lock, so the lock holds a start to the headers they were read for.

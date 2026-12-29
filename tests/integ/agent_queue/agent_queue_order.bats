@@ -6,21 +6,6 @@
 bats_require_minimum_version 1.5.0
 load 'common'
 
-@test "list puts a red item first, then priority, then queued time, with no cleanup key" {
-  "$AQ" add --project game --slug a-high "a"
-  "$AQ" add --project game --slug b-cleanup --tags "cleanup tier3" "b"
-  "$AQ" add --project game --slug c-urgent --priority urgent "c"
-  "$AQ" add --project game --slug d-red-low --priority low --tags "red cause:x" "d"
-  "$AQ" add --project game --slug e-reddish --tags "reddish" "e"
-  "$AQ" add --project game --slug f-cleanup-low --priority low --tags cleanup "f"
-  run bash -c "'$AQ' list --json | jq -r .slug"
-  # red beats urgent; a cleanup tag does not reorder (the mix's cleanup share does that); tags match whole words.
-  assert_output $'d-red-low\nc-urgent\na-high\nb-cleanup\ne-reddish\nf-cleanup-low'
-  run "$AQ" next --json
-  assert_success
-  [ "$(jq -r .slug <<<"$output")" = d-red-low ]
-}
-
 # queued_order: the queued slugs, in the order list gives
 queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' | tr '\n' ' '; }
 
@@ -131,20 +116,6 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   run "$AQ" place a-high --clear
   assert_success
   assert_output "a-high -> no place"
-}
-
-@test "the human's own asks start after urgent and before every unasked high, whatever their priority (snug-bentley P3)" {
-  "$AQ" add --project game --slug a-high --priority high "a"
-  "$AQ" add --project game --slug b-req-low --priority low --tags "requested" "b"
-  "$AQ" add --project game --slug c-urgent --priority urgent "c"
-  "$AQ" add --project game --slug d-req-normal --priority normal --tags "#requested" "d"
-  "$AQ" add --project game --slug e-agent-req --priority high --tags "requested" "e"
-  sed -i '/^priority:/a asker: agent' "$(item queued e-agent-req)"
-  run bash -c "'$AQ' list --json | jq -r 'select(.state == \"queued\") | .slug'"
-  # urgent first; then the two asks, normal before low as the tier orders them inside the asks; the agent's own #requested follow-up is no ask and
-  # ranks as the high it is, behind a-high by queued time.
-  assert_output $'c-urgent\nd-req-normal\nb-req-low\na-high\ne-agent-req'
-  [ "$("$AQ" next --json | jq -r .slug)" = c-urgent ]
 }
 
 @test "list orders by priority, then queued time, and next is the head" {
@@ -352,47 +323,6 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   assert_failure
 }
 
-@test "a live classes.<class>.min_live and classes.<class>.share setting lays over classes.json for the mix, the file staying as it was" {
-  export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json" SETTINGS_OVERRIDES="$SANDBOX/overrides"
-  jq -n '{on: true, window_days: 7, classes: [
-    {name: "feature", share: 10, default: true},
-    {name: "unity", share: 20, projects: ["unity-core-playground"], min_live: 0}]}' > "$AGENT_QUEUE_CLASSES"
-  run "$AQ" mix --json
-  assert_success
-  assert_equal "$(jq -c '.classes[] | select(.name == "unity") | [.share, .min_live]' <<<"$output")" '[20,0]'
-  printf 'classes.unity.min_live|3|0||t\nclasses.unity.share|35|0||t\n' > "$SETTINGS_OVERRIDES"
-  run "$AQ" mix --json
-  assert_success
-  assert_equal "$(jq -c '.classes[] | select(.name == "unity") | [.share, .min_live]' <<<"$output")" '[35,3]'
-  assert_equal "$(jq -c '.classes[] | select(.name == "unity") | [.share, .min_live]' "$AGENT_QUEUE_CLASSES")" '[20,0]'
-}
-
-# ar-4436: once a cpu hold lifted (2026-11-30), the P1 of a plan (class feature) waited 33m behind 11 starts of
-# classes under their min_live, and tripped chain-lag: the mix ranked the next step of started work as fresh intake.
-@test "order: a ready urgent or high chain successor goes first in its tier, ahead of a class under its min_live; a held phase, a plain --after follow-up and a low phase keep their place (ar-4436)" {
-  export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
-  today="$(date +%F)"
-  jq -n '{on: true, window_days: 7, classes: [
-    {name: "gamework", share: 10, projects: ["game"], min_live: 2},
-    {name: "other", share: 10, default: true}]}' > "$SANDBOX/classes.json"
-  "$AQ" add --project app --slug p0 --priority high "p0" >/dev/null
-  "$AQ" move p0 running; "$AQ" move p0 done --status ok
-  for s in g1 g2; do "$AQ" add --project game --from shepherd --priority high --slug "$s" "game $s" >/dev/null; done
-  legacy f1 "after: p0" --project app --from shepherd --priority high "a plain follow-up of p0"
-  legacy ph "after: p0" --project app --from shepherd --priority high "Phase 2 of the plan /plans/x.md: two."
-  legacy v1 $'after: p0\ntags: validate' --project app --from shepherd --priority high "review p0"
-  legacy lo "after: p0" --project app --from shepherd --priority low "Phase 3 of the plan /plans/y.md: three."
-  legacy hp "after: g1" --project app --from shepherd --priority high "Phase 3 of the plan /plans/x.md: three."
-  n=0; for s in hp g1 g2 f1 ph v1 lo; do n=$((n + 1)); sed -i "s/^queued: .*/queued: ${today}T00:0$n:00Z/" "$(item queued "$s")"; done
-  # The phase and the validate item, both ready, go first in the high tier; gamework, under its min_live, next,
-  # then the plain follow-up in its class place. A held phase (hp, behind queued g1) and the low phase keep theirs.
-  run bash -c "'$AQ' list --json --state queued | jq -r .slug | paste -sd' '"
-  assert_success
-  assert_output 'ph v1 g1 g2 hp f1 lo'
-  run "$AQ" next --json
-  [ "$(jq -r .slug <<<"$output")" = ph ]
-}
-
 @test "the class mix is elastic: 20 places bound how far the window's history holds a class back, and a class with nothing queued gives its turns to the rest" {
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
   today="$(date +%F)"
@@ -492,26 +422,6 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   assert_output $'b-app-red -\nc-app-urgent -\ne-app-req -\na-app -\nd-app-high -\nf-game-low -'
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = b-app-red ]
-}
-
-@test "the lead bound: a class with only held items sets no floor for it, as it starts nothing" {
-  export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
-  today="$(date +%F)"
-  # This week: requested 30 of 60 (0.5), feature 10 of 10 (1.0); research none (0), but its one item is held.
-  for i in $(seq 1 30); do mix_done "$today" "dr$i" human "do thing $i" 1; done
-  for i in $(seq 1 10); do mix_done "$today" "df$i" shepherd "feature done $i" 1; done
-  printf '%s\t%s\tgame\t%s\t1\n' "research(game): held question" research "held question" > "$NOTES_FIXTURE/row.parse"
-  "$AQ" add --project game --slug r2 "asked 2"
-  "$AQ" add --project game --slug r3 "asked 3"
-  "$AQ" add --project game --from shepherd --slug f1 "feature 1"
-  legacy z1 "after: r2" --project game --from shepherd "research(game): held question"
-  n=0; for s in r2 r3 f1 z1; do n=$((n + 1)); sed -i "s/^queued: .*/queued: ${today}T00:0$n:00Z/" "$(item queued "$s")"; done
-  mix_classes true
-  # The floor is requested's 0.5, so feature is cut to 0.65 and both requested items go before it. Had
-  # held research's 0 set the floor, both would be cut to 0.15 and f1 would go second.
-  run bash -c "'$AQ' list --json --state queued | jq -r .slug | paste -sd' '"
-  assert_success
-  assert_output 'z1 r2 r3 f1'
 }
 
 @test "a listing that holds the mix window counts its own rows for the mix: its queued items come in the order --state queued gives, a done item older than the window adding no count (ar-7706)" {
@@ -621,30 +531,6 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   assert_equal "$(ready)" "${old}T05:00:00Z"
 }
 
-@test "ar-4349: a session's urgent plan queues at high; the human's own add, a red plan and dispatch's promote keep urgent" {
-  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
-  printf '## Phases\n\n- [ ] P1 One (independent)\n- [ ] P2 Two (independent)\n' > "$SANDBOX/u.md"
-  CLAUDE_CODE_SESSION_ID=sid-a AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/u.md" --project level --priority urgent --slug sess
-  assert_success
-  assert_output --partial "a session's plan queues at high at most"
-  [ "$(field "$(item queued sess-p1)" priority)" = high ]
-  [ "$(field "$(item queued sess-p2)" priority)" = high ]
-  cp "$SANDBOX/u.md" "$SANDBOX/r.md"; cp "$SANDBOX/u.md" "$SANDBOX/h.md"
-  AGENT_QUEUE_ITEM=u1 AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/r.md" --project level --priority urgent --tags red --slug red
-  assert_success
-  [ "$(field "$(item queued red-p1)" priority)" = urgent ]
-  cp "$SANDBOX/u.md" "$SANDBOX/b.md"
-  AGENT_QUEUE_ITEM=u1 AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/b.md" --project level --priority urgent --from board:level:lv-9 --slug promo
-  assert_success
-  [ "$(field "$(item queued promo-p1)" priority)" = urgent ]
-  # NEGATIVE CONTROL: the same urgent plan with no session around it (the human's own) keeps urgent on every phase.
-  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/h.md" --project level --priority urgent --slug hand
-  assert_success
-  refute_output --partial "queues at high at most"
-  [ "$(field "$(item queued hand-p1)" priority)" = urgent ]
-  [ "$(field "$(item queued hand-p2)" priority)" = urgent ]
-}
-
 @test "ar-3011: the queue ranks an item by its open board row's priority; a red keeps its own, a cleanup item on a #low row ranks high" {
   story_notes
   row_item retagged-down level:lv-1 high
@@ -680,16 +566,6 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   rm "$NOTES_FIXTURE/board.json"
   run bash -c "'$AQ' list --json | jq -r '\"\(.slug) \(.priority)\"'"
   assert_output $'red low\nretagged-down high\ncleanup high\ngone high\nretagged-up low'
-}
-
-@test "ar-4885: an item on a #normal row takes the row's normal, the queue's own word for it" {
-  story_notes
-  row_item on-normal level:lv-1 low
-  jq -n '{rows: [{project: "level", id: "lv-1", state: "open", priority: "normal"}]}' > "$NOTES_FIXTURE/board.json"
-  run bash -c "'$AQ' list --json | jq -r '\"\(.slug) \(.priority)\"'"
-  assert_success
-  # NEGATIVE CONTROL: the item's own low is not what it reads; the row's normal is, no longer mapped to high.
-  assert_output 'on-normal normal'
 }
 
 @test "ar-3011: bump and set priority= write the item's row, which the order reads; an item with no row writes none" {

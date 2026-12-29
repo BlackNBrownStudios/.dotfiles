@@ -5,7 +5,9 @@
       "locate_then_read": 2,
       "reread_same_lines": 1,
       "locate_then_read_ctx": 30,
-      "reread_same_lines_ctx": 10
+      "reread_same_lines_ctx": 10,
+      "work_sessions": 8,
+      "hub_open_sessions": 1
     }
   },
   "groups": {
