@@ -569,7 +569,7 @@ fn a_stage_the_human_holds_is_held_and_neutral_and_no_other_is() {
     assert_eq!(mv("running", "requeue"), (Some("dispatch".into()), false));
     assert_eq!(mv("running", "ask"), (None, false));
     let stop = promote.stop.as_ref().map(|s| s.full()).unwrap();
-    assert!(stop.contains("agent-hold release promote"), "{stop}");
+    assert!(stop.contains("kblab hold release promote"), "{stop}");
     assert_eq!(
         r.links.iter().filter(|l| l.state != LinkState::On).count(),
         1

@@ -116,7 +116,7 @@ pub fn stalled_most(counts: &str) -> Option<String> {
 
 /// stage_stopped's line for one `<stage>\t<stage_held output>` row (`held: <res> since <since>
 /// <why>`, read as bash's `read -r _ res _ since why`): "Promote held since <since> <why>. Clears
-/// with agent-hold release <res>.", or None for a row with no tab.
+/// with kblab hold release <res>.", or None for a row with no tab.
 pub fn stage_line(row: &str) -> Option<String> {
     let (s, out) = row.split_once('\t')?;
     let mut first = s.chars();
@@ -137,7 +137,7 @@ pub fn stage_line(row: &str) -> Option<String> {
     let clears = if since == "-" {
         "Clears once its switch can be read.".to_string()
     } else {
-        format!("Clears with agent-hold release {res}.")
+        format!("Clears with kblab hold release {res}.")
     };
     let why = if why.is_empty() {
         "by nobody named"
@@ -237,7 +237,7 @@ mod tests {
     fn a_held_stage_says_since_when_and_what_clears_it() {
         assert_eq!(
             stage_line("promote\theld: promote since 2026-12-20T10:00 by agent-9: a red").as_deref(),
-            Some("Promote held since 2026-12-20T10:00 by agent-9: a red. Clears with agent-hold release promote.")
+            Some("Promote held since 2026-12-20T10:00 by agent-9: a red. Clears with kblab hold release promote.")
         );
         assert_eq!(
             stage_line("registry\theld: registry since - by stage-registry: names no hold").as_deref(),
@@ -245,7 +245,7 @@ mod tests {
         );
         assert_eq!(
             stage_line("land\theld: land since 2026-12-20T10:00").as_deref(),
-            Some("Land held since 2026-12-20T10:00 by nobody named. Clears with agent-hold release land.")
+            Some("Land held since 2026-12-20T10:00 by nobody named. Clears with kblab hold release land.")
         );
         // NEGATIVE CONTROL: a row with no tab is no stage
         assert_eq!(stage_line("promote held: promote since - x"), None);

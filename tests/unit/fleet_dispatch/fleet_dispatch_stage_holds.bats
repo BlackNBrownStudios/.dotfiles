@@ -159,8 +159,8 @@ setup_rows() {
   hold_stages promote land
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
-  assert_line 'Promote held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release promote.'
-  assert_line 'Land held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release land.'
+  assert_line 'Promote held since 2026-12-01T09:00:00Z by human: board audit. Clears with kblab hold release promote.'
+  assert_line 'Land held since 2026-12-01T09:00:00Z by human: board audit. Clears with kblab hold release land.'
   refute_line --partial 'Intake held'
   # --json is the pass's line alone: Home shows each hold already.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped --json

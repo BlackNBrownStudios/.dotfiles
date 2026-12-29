@@ -457,7 +457,7 @@ fn cmd_starved(f: &Facts, r: &mut Run) -> i32 {
             return 0;
         }
         r.mark(&["hold", "item"]);
-        r.say(format!("dispatch is {}; the human's urgent items wait on it (agent-hold release dispatch clears it):", f.gate));
+        r.say(format!("dispatch is {}; the human's urgent items wait on it (kblab hold release dispatch clears it):", f.gate));
         r.indent(&human);
         return 1;
     }
