@@ -1,7 +1,7 @@
 //! One project's dev timeline, the Timeline fold of its opened record on the Projects tab (both
 //! surfaces): its commits, PRs, CI runs, release tags and deploys of the last `DAYS` days, newest
 //! first. Read when the record opens (docs/dashboards.md rule 10), never for every card.
-//! `project-timeline` resolves the project and fetches the facts (`Facts`); the deploys are the
+//! `agent-core project timeline` (fleet's `timeline.rs`) resolves the project and fetches the facts (`Facts`); the deploys are the
 //! project's channels from the page's one `releases::read`. This module only joins them and says
 //! the words.
 //!
@@ -56,7 +56,7 @@ pub struct Tag {
     pub at: i64,
 }
 
-/// What `project-timeline` printed: the commits under the project's path or prFilter (`scoped`
+/// What `agent-core project timeline` printed: the commits under the project's path or prFilter (`scoped`
 /// when it has either), its PRs (those updated in the window, from the PR store, `schedules-sync prs`), the
 /// origin repo's runs from `schedules-sync runs` (unscoped) and its release tags, all in the
 /// window; `notes` names a source the project does not have, `errors` one that failed.
@@ -290,19 +290,26 @@ fn says(f: &Facts, ci_red: usize, runs: usize, red: usize, deploys: usize) -> St
 }
 
 /// The timeline for `name` (already a safe name) and its `channels`, and an error line per source
-/// that failed: the rest still shows. None only when `project-timeline` gave nothing to read.
+/// that failed: the rest still shows. None only when the timeline facts gave nothing to read.
 pub fn read(
     runner: &dyn Runner,
     name: &str,
     channels: Vec<Release>,
     now: i64,
 ) -> (Option<Timeline>, Vec<String>) {
-    let argv: Vec<String> = ["project-timeline", "--days", &DAYS.to_string(), name]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let argv: Vec<String> = [
+        "agent-core",
+        "project",
+        "timeline",
+        "--days",
+        &DAYS.to_string(),
+        name,
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
     let facts = runner.run(&argv).and_then(|o| {
-        serde_json::from_str::<Facts>(&o).map_err(|e| format!("project-timeline: {e}"))
+        serde_json::from_str::<Facts>(&o).map_err(|e| format!("timeline facts: {e}"))
     });
     match facts {
         Ok(mut f) => {
@@ -310,7 +317,7 @@ pub fn read(
             let errors = f.errors.iter().map(|e| format!("timeline: {e}")).collect();
             (Some(build(&f, now)), errors)
         }
-        Err(e) => (None, vec![format!("project-timeline: {e}")]),
+        Err(e) => (None, vec![format!("timeline facts: {e}")]),
     }
 }
 
@@ -520,7 +527,10 @@ mod tests {
     struct Fake(Result<String, String>);
     impl Runner for Fake {
         fn run(&self, argv: &[String]) -> Result<String, String> {
-            assert_eq!(argv, ["project-timeline", "--days", "7", "web"]);
+            assert_eq!(
+                argv,
+                ["agent-core", "project", "timeline", "--days", "7", "web"]
+            );
             self.0.clone()
         }
     }
@@ -533,6 +543,6 @@ mod tests {
         assert_eq!(e, ["timeline: schedules-sync prs: stale"]);
         let (t, e) = read(&Fake(Err("exit 2".into())), "web", vec![], 2);
         assert!(t.is_none());
-        assert_eq!(e, ["project-timeline: exit 2"]);
+        assert_eq!(e, ["timeline facts: exit 2"]);
     }
 }

@@ -2,14 +2,21 @@
 # fleet-dispatch lib/core.sh: The shared vocabulary every other concern uses: the conf load, say and logline, repo and item lookups, the harness and canary predicates, runnable and next_items, the lease guard and the main verb dispatch (item-tier).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# dispatch_conf_load -- load compiled constants, then retained tuning from its environment, live setting or
-# conf line (dispatch_conf_pairs). Exit 78 when any DISPATCH_CONF_KEYS key is unset or an override is malformed.
-dispatch_conf_load() {
-  local k v pairs missing=()
+# dispatch_constants_load -- the compiled constants and the start's settings (each the environment's value, else
+# its Rust default: fleet src/dispatch_constants.rs), from the constants op. A worker verb loads these and no conf.
+dispatch_constants_load() {
+  local k v pairs
   pairs=$(dispatch_store constants) || exit "$EX_CONFIG"
   while IFS=$'\t' read -r k v; do
     [ -z "$k" ] || printf -v "$k" '%s' "$v"
   done <<<"$pairs"
+}
+
+# dispatch_conf_load -- dispatch_constants_load, then retained tuning from its environment, live setting or
+# conf line (dispatch_conf_pairs). Exit 78 when any DISPATCH_CONF_KEYS key is unset or an override is malformed.
+dispatch_conf_load() {
+  local k v pairs missing=()
+  dispatch_constants_load
   pairs=$(dispatch_conf_pairs "$DISPATCH_CONF") || exit "$EX_CONFIG"
   while IFS='=' read -r k v; do
     [ -z "$k" ] || [ -n "${!k+x}" ] || printf -v "$k" '%s' "$v"

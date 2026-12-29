@@ -32,6 +32,7 @@ pub(crate) mod grants;
 pub(crate) mod greenreap;
 pub mod held;
 pub mod heldrows;
+pub mod holding;
 pub mod hop;
 pub mod hostlive;
 mod hostrows;

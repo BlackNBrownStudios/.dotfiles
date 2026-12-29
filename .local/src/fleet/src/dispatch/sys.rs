@@ -103,6 +103,29 @@ pub fn trainee_dir() -> String {
     format!("{}/trainee", state())
 }
 
+/// LANE_CACHE: the lane verdict of each item no source could take, `$DIR/lane-cache` (held.rs).
+pub fn lane_cache() -> String {
+    crate::env_set("LANE_CACHE").unwrap_or_else(|| dir().join("lane-cache").display().to_string())
+}
+
+/// ITEM_SKIPS: the gate each held queue item last had a skipped event for (core.sh item_skip).
+pub fn item_skips() -> String {
+    crate::env_set("ITEM_SKIPS").unwrap_or_else(|| format!("{}/item-skips.tsv", state()))
+}
+
+/// DISPATCH_GRANT_CACHE: the forge bot's grant on each checkout, as the last probe read them
+/// (grants.rs), this machine's.
+pub fn grant_cache() -> String {
+    or_home("DISPATCH_GRANT_CACHE", ".cache/fleet-dispatch/bot-grants")
+}
+
+/// DISPATCH_TRAINEE_REPOS: the checkouts a trainee may work in, space-separated. Its provider is a
+/// free one that sees the row and the repo, so the public dotfiles checkout alone (dotfiles-repos.sh
+/// PUB: `$DOTFILES`, else `~/.dotfiles`).
+pub fn trainee_repos() -> String {
+    crate::env_set("DISPATCH_TRAINEE_REPOS").unwrap_or_else(|| or_home("DOTFILES", ".dotfiles"))
+}
+
 /// PROVIDER_ENDS: the provider-ends ledger provider_hold_scan writes.
 pub fn provider_ends() -> String {
     format!("{}/provider-ends.tsv", state())

@@ -4,13 +4,11 @@
 //!
 //! - `outcomes-newest --dir DIR [--rows FILE]`: the newest outcome line of each session in
 //!   `DIR/*/*.jsonl`, one a line, sorted by session id; with `--rows`, only the sessions FILE names.
-//! - `board-json --cache DIR --oldest N --now EPOCH`: board's report over board_reads' files in DIR.
 //! - `skills-json`, `landed-json`, `skills-table`, `landed-table`: cli/report.rs.
 //! - The red routes (routes.rs), each taking the settings lib/core.sh routes_store passes (`--routes --watches
 //!   --state --skills --system-skills --alert-watch --notes --key-ere --reserved-ere`):
 //!   `watch-fault W`, `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage
 //!   --agents DIR --skill-cmd CMD [--count]`.
-//! - `finding-limits --kpi FILE`: findings::DEFAULTS with each kpi-thresholds `finding_<name>=<number>` of FILE over them.
 //! - `findings-run --now EPOCH --dir DIR --kpi FILE --prom FILE --merges FILE
 //!   --progress FILE`: one evaluation, from the three snapshots, merge-rows' text and the progress
 //!   samples: the rows firing, stamped, appended to DIR/findings.jsonl, and the pass, when it read
@@ -256,13 +254,6 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
                 let _ = out.write_all(text.as_bytes());
                 let _ = out.write_all(b"\n");
             }
-        }
-        "board-json" => {
-            flags_only(c, &["--cache", "--oldest", "--now"])?;
-            let (oldest, t) = (whole::<usize>(c, "--oldest")?, whole::<i64>(c, "--now")?);
-            let reads = board::Reads::load(Path::new(need(c, "--cache")?)).map_err(Fail::Read)?;
-            let r = board::report(&reads, t, oldest).map_err(Fail::Read)?;
-            print(&(r.to_pretty() + "\n"))?;
         }
         _ if findings_cmd::op(c)? || forecast_verbs_cmd::op(c)? => {}
         _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? || band2::op(c)? => {}
@@ -803,15 +794,6 @@ mod tests {
             EX_USAGE
         );
         assert_eq!(run_args(&["outcomes-newest", "x", "--dir", "/d"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["board-json", "--cache", "/d", "--now", "1"]),
-            EX_USAGE,
-            "needs --oldest"
-        );
-        assert_eq!(
-            run_args(&["board-json", "--cache", "/d", "--oldest", "x", "--now", "1"]),
-            EX_USAGE
-        );
         assert_eq!(run_args(&["new-scores", "--progress", "/p"]), EX_USAGE);
         assert_eq!(
             run_args(&[

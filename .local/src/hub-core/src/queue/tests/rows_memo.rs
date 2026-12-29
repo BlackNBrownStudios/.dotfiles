@@ -209,51 +209,65 @@ fn stuck_is_a_sub_count_of_running_and_never_of_a_pr() {
     );
 }
 
+/// Queued items as agent-queue lists them: a dated one, a red held from outside dispatch with its ask answered, one on an
+/// ask nobody answered, one whose ask is answered (the tag stays, the hold is gone) and a plain one.
+fn mixed_queue() -> Queue {
+    Queue {
+        items: parse(
+            r#"{"slug":"plain","state":"queued","hold":null}
+               {"slug":"dated","state":"queued","hold":"at:2027-01-05T09:00","tags":"at:2027-01-05T09:00"}
+               {"slug":"red","state":"queued","hold":null,"outside_hold":"red main (since 10:20)","tags":"ask:A3=go"}
+               {"slug":"asked","state":"queued","hold":"ask:A1 (pending)","tags":"ask:A1"}
+               {"slug":"answered","state":"queued","hold":null,"tags":"ask:A2=go+stop"}"#,
+        ),
+        ..Queue::default()
+    }
+}
+
 #[test]
-fn the_queued_state_is_one_count_whole_ready_and_held() {
-    let queued = |n: usize| -> Vec<Item> {
-        (0..n)
-            .map(|i| Item {
-                slug: format!("q{i}"),
-                state: State::Queued,
-                ..Item::default()
-            })
-            .collect()
+fn only_an_item_that_can_start_reads_as_ready_and_the_count_is_its_list() {
+    let q = mixed_queue();
+    let rows = q.rows(at("2026-12-29T12:00:00Z"));
+    let of = |chip: &str| -> Vec<&str> {
+        (rows
+            .iter()
+            .filter(|r| crate::table::Row::in_state(*r, chip)))
+        .map(|r| r.item.slug.as_str())
+        .collect()
     };
-    let sitting = |queued, runnable| Stats {
-        sitting: Some(Sitting {
-            queued,
-            runnable,
-            ..Sitting::default()
-        }),
-        ..Stats::default()
-    };
-    let q = Queue {
-        items: queued(5),
-        stats: Some(sitting(5, 3)),
+    assert_eq!(of("ready"), ["plain", "answered"]);
+    assert_eq!(of("held"), ["asked", "dated", "red"]);
+    assert_eq!(of("needs you"), ["asked"], "an answered ask needs nobody");
+    assert_eq!(q.queued_counts(), Some(Queued { ready: 2, held: 3 }));
+    let unread = Queue {
+        errors: vec![Shown::note(LIST_FAILED)],
         ..Queue::default()
     };
     assert_eq!(
-        q.queued_counts(),
-        Queued {
-            all: 5,
-            ready: Some(3),
-            held: Some(2)
-        }
+        unread.queued_counts(),
+        None,
+        "an unread list is no count, never 0"
     );
-    // NEGATIVE CONTROL: an agent-queue with no sitting stats has no ready or held count, never 0.
-    let old = Queue {
-        items: queued(5),
-        ..Queue::default()
+    // The start order numbers what can start and nothing else.
+    let started: Vec<_> = (rows.iter())
+        .filter_map(|r| Some((r.start?, r.item.slug.as_str())))
+        .collect();
+    assert_eq!(started, [(1, "plain"), (2, "answered")]);
+    let cell = |slug: &str| {
+        let r = rows.iter().find(|r| r.item.slug == slug).unwrap();
+        (r.state_word(), r.item.waits_for())
     };
-    assert_eq!(
-        old.queued_counts(),
-        Queued {
-            all: 5,
-            ready: None,
-            held: None
-        }
-    );
+    let held = |why: &str| ("held", Some(why.to_string()));
+    assert_eq!(cell("dated"), held("at:2027-01-05T09:00"));
+    assert_eq!(cell("red"), held("red main (since 10:20)"));
+    assert_eq!(cell("asked"), ("needs", Some("ask A1".to_string())));
+    assert_eq!(cell("plain"), ("ready", None));
+}
+
+#[test]
+fn a_hold_left_on_an_item_that_started_holds_nothing() {
+    let q = parse(r#"{"slug":"r","state":"running","hold":"at:2027-01-05T09:00"}"#);
+    assert_eq!(q[0].held_by(), None);
 }
 
 #[test]
@@ -362,12 +376,18 @@ fn the_hold_cell_says_what_every_held_or_review_row_waits_on() {
         i
     };
     let cell = |i: &Item| i.waits_for();
+    let asked = |i: &mut Item| i.tags = "night ask:OBAJTo=a".into();
     assert_eq!(
-        cell(&item(State::Queued, &|i| i.tags = "night ask:OBAJTo=a".into())).as_deref(),
+        cell(&item(State::Queued, &|i| {
+            asked(i);
+            i.extra
+                .insert("hold".into(), "ask:OBAJTo=a (pending)".into());
+        }))
+        .as_deref(),
         Some("ask OBAJTo")
     );
-    // NEGATIVE CONTROL: a queued item with no ask tag waits on nothing.
-    assert_eq!(cell(&item(State::Queued, &|_| {})), None);
+    // NEGATIVE CONTROL: an answered ask leaves its tag and no hold, so the item waits on nothing.
+    assert_eq!(cell(&item(State::Queued, &asked)), None);
     assert_eq!(
         cell(&item(State::Review, &|_| {})).as_deref(),
         Some("merge")
@@ -376,16 +396,16 @@ fn the_hold_cell_says_what_every_held_or_review_row_waits_on() {
         cell(&item(State::Review, &|i| i.partial_flag = Some("yes".into()))).as_deref(),
         Some("landing")
     );
-    // NEGATIVE CONTROLS: a hold line left from an older agent-queue neither hides a review
-    // item's wait nor gives a queued item one: work with a gate is a board row.
-    let old_hold = |i: &mut Item| {
+    // A queued item says its hold in agent-queue's words; the same line left on an item in review
+    // does not hide that item's own wait.
+    let after = |i: &mut Item| {
         i.extra.insert("hold".into(), "after a b".into());
     };
+    assert_eq!(cell(&item(State::Review, &after)).as_deref(), Some("merge"));
     assert_eq!(
-        cell(&item(State::Review, &old_hold)).as_deref(),
-        Some("merge")
+        cell(&item(State::Queued, &after)).as_deref(),
+        Some("after a b")
     );
-    assert_eq!(cell(&item(State::Queued, &old_hold)), None);
     // NEGATIVE CONTROLS: a ready, a running and a done item wait on nothing.
     for st in [State::Queued, State::Running, State::Done] {
         assert_eq!(cell(&item(st, &|_| {})), None, "{st:?}");
@@ -438,6 +458,7 @@ fn the_queue_filters_sorts_and_counts_on_the_shared_table() {
             ("running", 1),
             ("on a PR", 0),
             ("ready", 0),
+            ("held", 1),
             ("stuck", 0),
             ("done", 1),
             ("cancelled", 0),
@@ -465,7 +486,7 @@ fn the_table_opens_in_exceptions_first_order() {
             "\n",
             r#"{"slug":"new","state":"done","finished":"2026-11-06T11:00:00Z","task":"t"}"#,
             "\n",
-            r#"{"slug":"need","state":"queued","tags":"ask:a1","started":"2026-11-06T09:30:00Z","task":"t"}"#,
+            r#"{"slug":"need","state":"queued","tags":"ask:a1","hold":"ask:a1 (pending)","started":"2026-11-06T09:30:00Z","task":"t"}"#,
         )),
         ..Queue::default()
     };
@@ -487,14 +508,14 @@ fn hash_is_the_start_order_of_the_queued_items_and_every_field_filters() {
     use crate::table::{Row, Val, View};
     let q = Queue {
         items: parse(concat!(
-            // An older agent-queue's hold line rides along unread: the item has a place.
-            r#"{"slug":"old","state":"queued","priority":"urgent","hold":"ask:pHqQtl=repro+location (pending)","from":"human","task":"t"}"#,
+            // Held on another item: urgent and listed first, and still no place in the start order.
+            r#"{"slug":"after","state":"queued","priority":"urgent","hold":"after first","from":"human","task":"t"}"#,
             "\n",
             r#"{"slug":"first","state":"queued","priority":"urgent","from":"board:apociseum:apo-120","row":"apociseum:apo-120","task":"apo-120: base UI screens"}"#,
             "\n",
             r#"{"slug":"second","state":"queued","priority":"low","from":"human","task":"Diversity p5"}"#,
             "\n",
-            r#"{"slug":"ask","state":"queued","priority":"high","tags":"ask:pHqQtl=a","from":"item:x","task":"t"}"#,
+            r#"{"slug":"ask","state":"queued","priority":"high","tags":"ask:pHqQtl=a","hold":"ask:pHqQtl (pending)","from":"item:x","task":"t"}"#,
             "\n",
             r#"{"slug":"run","state":"running","priority":"urgent","from":"human","task":"t"}"#,
         )),
@@ -514,11 +535,8 @@ fn hash_is_the_start_order_of_the_queued_items_and_every_field_filters() {
         .map(|r| (r.item.slug.as_str(), r.start))
         .filter(|(_, n)| n.is_some())
         .collect();
-    assert_eq!(
-        starts,
-        [("old", Some(1)), ("first", Some(2)), ("second", Some(3))]
-    );
-    assert_eq!(get("old", "state"), "ready");
+    assert_eq!(starts, [("first", Some(1)), ("second", Some(2))]);
+    assert_eq!(get("after", "state"), "held");
     assert_eq!(get("run", "#"), "-");
     let by_hash: Vec<&str> = View::new::<QueueRow>("", "", "#", "")
         .apply(&rows)
@@ -528,17 +546,17 @@ fn hash_is_the_start_order_of_the_queued_items_and_every_field_filters() {
         .collect();
     assert_eq!(
         by_hash,
-        ["old", "first"],
+        ["first", "second"],
         "the first click on # reads what starts next"
     );
-    let holds: Vec<String> = ["ask", "old", "first"]
+    let holds: Vec<String> = ["ask", "after", "first"]
         .iter()
         .map(|s| get(s, "hold"))
         .collect();
     assert_eq!(
         holds,
-        ["ask pHqQtl", "-", "-"],
-        "a queued item waits on nothing"
+        ["ask pHqQtl", "after first", "-"],
+        "a held item says what holds it, a ready one waits on nothing"
     );
     assert_eq!(get("first", "from"), "board");
     assert_eq!(get("ask", "from"), "item");
@@ -562,13 +580,12 @@ fn hash_is_the_start_order_of_the_queued_items_and_every_field_filters() {
     };
     assert_eq!(slugs("hold:ask", ""), ["ask"]);
     assert_eq!(slugs("from:board priority:urgent", ""), ["first"]);
-    assert_eq!(slugs("", "ready"), ["old", "first", "second"]);
-    // NEGATIVE CONTROL: `held` is no chip; a saved `?s=held` opens the default, every active item.
-    assert_eq!(slugs("", "held"), slugs("", ""));
+    assert_eq!(slugs("", "ready"), ["first", "second"]);
+    assert_eq!(slugs("", "held"), ["ask", "after"]);
     assert_eq!(
         slugs("pHqQtl", ""),
         ["ask"],
-        "a bare word finds the ask tag, never the old hold line"
+        "a bare word finds the ask by its id"
     );
     let facets = View::default().facets(&rows);
     let keys: Vec<&str> = facets.iter().map(|f| &*f.key).collect();

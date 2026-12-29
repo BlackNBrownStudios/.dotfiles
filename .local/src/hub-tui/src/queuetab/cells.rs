@@ -15,7 +15,7 @@ fn state(r: &QueueRow, p: Palette) -> Cell {
         State::Running => cell("running", p.good()),
         State::Review => r.state_word().into(),
         State::Queued if r.needs() => cell("needs you", p.warn()),
-        State::Queued => "ready".into(),
+        State::Queued => r.state_word().into(),
         State::Done => {
             let st = i.status.clone().unwrap_or_else(|| "done".into());
             let style = if st == "ok" || st == "done" {
