@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn the_note_picks_the_recommendation_and_is_quoted_in_the_context() {
-        assert_eq!(recommend("Found a gap: no replay button", true).0, "refile");
+        assert_eq!(recommend("Found a gap: replay button missing", true).0, "refile");
         assert_eq!(recommend("all parts work, no gap", true).0, "close");
         assert_eq!(recommend("verified, no remaining gaps", true).0, "close");
         assert_eq!(recommend("", true).0, "close");
