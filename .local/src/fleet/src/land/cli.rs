@@ -19,6 +19,7 @@ use super::outage;
 use super::pr;
 use super::protected;
 use super::queue;
+pub(super) use crate::call::takes_words as words;
 use crate::call::{front, Call};
 
 /// The op's answer is "no".
