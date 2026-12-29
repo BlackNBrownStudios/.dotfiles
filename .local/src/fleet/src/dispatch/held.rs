@@ -16,7 +16,7 @@ use super::op::{int, line, lines, Ops};
 use crate::call::{emit, need, Call};
 use crate::clock;
 use crate::json::{self, Value};
-use crate::sha256;
+use agent_core::sha256;
 
 /// `pass-held`: the last record of each runnable item in PASS_HELD (`<slug>\t<gate id>[\t<cause>]`
 /// lines, `rec`), counted by gate id and cause as `[{kind, cause, n}]` in jq's order of
