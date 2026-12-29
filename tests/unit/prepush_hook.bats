@@ -21,13 +21,17 @@ setup() {
   export AGENT_HOLD_DIR="$BATS_TEST_TMPDIR/holds" # no hold in force unless a test stubs one
   # The suite HOME is a throwaway one: the toolchains are the account's (RUSTUP_HOME, CARGO_HOME; rustup proxies need both).
   export RUSTUP_HOME="${RUSTUP_HOME:-${ACCOUNT_HOME:-$HOME}/.rustup}" CARGO_HOME="${CARGO_HOME:-${ACCOUNT_HOME:-$HOME}/.cargo}"
+  # The rust step's build slot and slice are fixtures (helpers/slice.bash): a slice with no limit, no user bus, no CPU pin.
+  load '../helpers/slice'
+  export DOTFILES_AUTOPULL_BUILD_DIR="$BATS_TEST_TMPDIR/build" XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR" FLEET_CAP_DROPIN_DIR="$BATS_TEST_TMPDIR/dropins"
+  slice_fixture "$BATS_TEST_TMPDIR/cg" max 0
 }
 
 # mkrepo: an empty repo with the hook, one commit, and origin/main at it.
 mkrepo() {
   mkdir -p "$W/.githooks" "$W/tests/unit" "$W/.local/lib"
   cp "$HOOK" "$W/.githooks/pre-push"
-  cp "$REPO/.local/lib/machine-role.sh" "$W/.local/lib/"
+  cp "$REPO/.local/lib/machine-role.sh" "$REPO/.local/lib/build-scope.sh" "$W/.local/lib/"
   git -C "$W" init -q -b main
   git -C "$W" config user.name t && git -C "$W" config user.email t@t
   printf 'x\n' >"$W/README"
@@ -71,7 +75,6 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
 
 @test "the steps the hook runs are the commands tests.yml runs" {
   grep -q 'tests/docker.sh lint' "$WF"
-  grep -q 'tests/pick.sh rust' "$WF"
   grep -q 'tests/docker.sh test-rust' "$WF"
   grep -q 'tests/lint.sh --only' "$HOOK"
   grep -q 'tests/rust.sh' "$HOOK"
@@ -96,6 +99,49 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   assert_success
   run cat "$CALLS"
   assert_line "rust CLIPPY=1 RUST_TESTS=0 .local/src/c1"
+}
+
+@test "the rust step builds in the host's build slot with a job cap, and is left to CI while another build holds it, the slice has no room or its cap killed it (ar-11404)" {
+  mkrepo; stubs
+  stub tests/rust.sh 'echo "rust jobs=$CARGO_BUILD_JOBS $*" >>"$CALLS"'
+  export STUB_CRATES=.local/src/c1
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  assert_success
+  run cat "$CALLS"
+  assert_output --regexp '^rust jobs=[1-9][0-9]* \.local/src/c1$'
+
+  : >"$CALLS"
+  mkdir -p "$DOTFILES_AUTOPULL_BUILD_DIR"
+  exec 8>"$DOTFILES_AUTOPULL_BUILD_DIR/build.lock"
+  flock 8
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  exec 8>&-
+  assert_success
+  [[ "$stderr" == *"rust left to CI (another build held the build slot"* ]] || fail "$stderr"
+  [ ! -s "$CALLS" ]
+
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  assert_success
+  [[ "$stderr" == *"rust left to CI (the user slice had no room for a build"* ]] || fail "$stderr"
+  [ ! -s "$CALLS" ]
+
+  # killed at its scope's cap: nothing said of the sources; any other red still refuses
+  slice_fixture "$BATS_TEST_TMPDIR/cg" max 0
+  stub tests/rust.sh 'exit 137'
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  assert_success
+  [[ "$stderr" == *"rust left to CI (killed at its scope's memory cap, exit 137)"* ]] || fail "$stderr"
+  stub tests/rust.sh 'echo "clippy: c1 FAILED"; exit 1'
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  assert_failure 1
+  [[ "$stderr" == *"rust fmt+clippy FAILED"* && "$stderr" == *"clippy: c1 FAILED"* ]] || fail "$stderr"
+
+  # a slot that cannot be taken says why and refuses
+  rm -rf "$DOTFILES_AUTOPULL_BUILD_DIR" && : >"$DOTFILES_AUTOPULL_BUILD_DIR"
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  assert_failure 1
+  [[ "$stderr" == *"rust: the build slot could not be taken (exit 1)"* ]] || fail "$stderr"
 }
 
 @test "a load hold leaves clippy to CI while fmt and lint still run, and with none clippy runs (ar-11753)" {

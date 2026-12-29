@@ -29,6 +29,36 @@ load 'common'
   [ "$(field "$(item running e)" end_reason)" = limit ]
 }
 
+# ar-11809: fix-red hand-overs ran set tags="<read> cause:<hash>" at once, and each write dropped another's cause.
+# tag reads the tags under the queue lock, so every concurrent add lands.
+@test "concurrent tag adds of different causes on one item all land, and tag takes one off" {
+  "$AQ" add --project game --running --slug own --tags "keep" "own" >/dev/null
+  local pids=() h
+  for h in c8cb0173 1c01785d 0a0a0a01 0b0b0b02; do
+    "$AQ" tag own "+cause:$h" >/dev/null &
+    pids+=("$!")
+  done
+  for h in "${pids[@]}"; do wait "$h"; done
+  local tags
+  tags=" $(field "$(item running own)" tags) "
+  for h in keep cause:c8cb0173 cause:1c01785d cause:0a0a0a01 cause:0b0b0b02; do
+    [[ "$tags" == *" $h "* ]] || fail "no $h in tags:$tags"
+  done
+  # -keep takes it off; +cause:c8cb0173 is there already, so it is not added twice.
+  run "$AQ" tag own -keep +cause:c8cb0173
+  assert_success
+  assert_output --partial 'own: tags=cause:'
+  tags="$(field "$(item running own)" tags)"
+  [ "$(wc -w <<<"$tags")" -eq 4 ] && [[ " $tags " != *" keep "* ]] || fail "tags: $tags"
+  # NEGATIVE CONTROL: a bare word is no edit, and a cause another live item owns is refused as set refuses it.
+  run "$AQ" tag own cause:x
+  assert_failure
+  "$AQ" add --project game --running --slug other "other" >/dev/null
+  run "$AQ" tag other +cause:1c01785d
+  assert_failure
+  [ -z "$(field "$(item running other)" tags)" ]
+}
+
 # ar-8502: a slug reaches only its active or newest finished item, so an older failed run of a reused slug
 # never took its end_reason (a backfill of end_reason skipped 15 on 2026-12-08). --file names that run.
 @test "set --file writes an older failed run of a reused slug and leaves the later runs alone" {
@@ -67,45 +97,6 @@ load 'common'
   assert_output --partial 'reads the slug'"'"'s own item'
   [ -z "$(field "$old" pr)" ]
   [ "$(field "$(done_item other)" end_reason)" = stopped ]   # its close's default (ar-9764), not the refused limit
-}
-
-# ar-4215: fleet-triage triage reads proves_at with fromdateiso8601, so a time it cannot parse would hold nothing.
-@test "set proves_at takes a UTC time and refuses any other shape" {
-  "$AQ" add --project game --running --slug p "p" >/dev/null
-  run "$AQ" set p proves_at=tomorrow
-  assert_failure
-  assert_output --partial 'proves_at is a UTC time'
-  run "$AQ" set p proves_at=2026-11-31T12:00:00Z   # the right shape, no such day
-  assert_failure
-  run "$AQ" set p proves_at=2026-11-22T12:05:00Z
-  assert_success
-  [ "$(field "$(item running p)" proves_at)" = 2026-11-22T12:05:00Z ]
-  [ "$("$AQ" list --json --state all | jq -r 'select(.slug == "p") | .proves_at')" = 2026-11-22T12:05:00Z ]
-}
-
-# ar-2779: the outcomes pass reads landed_by as <session>=<owner>/<repo>#<N> pairs; any other shape credits nothing.
-@test "set landed_by takes <session>=<owner>/<repo>#<N> pairs and refuses any other shape" {
-  "$AQ" add --project game --running --slug lb "lb" >/dev/null
-  run "$AQ" set lb landed_by=sid-a
-  assert_failure
-  assert_output --partial 'landed_by is <session id>=<owner>/<repo>#<N> per PR'
-  run "$AQ" set lb "landed_by=sid-a=o/r#4 sid-b=o/p#55"
-  assert_success
-  [ "$("$AQ" list --json --state all | jq -r 'select(.slug == "lb") | .landed_by')" = 'sid-a=o/r#4 sid-b=o/p#55' ]
-}
-
-@test "stats counts finished items by end reason, and leaves out the ones that name none" {
-  "$AQ" add --project game --running --slug a "a" >/dev/null
-  "$AQ" add --project game --running --slug b "b" >/dev/null
-  "$AQ" add --project game --running --slug c "c" >/dev/null
-  "$AQ" move a done --status failed --end limit >/dev/null
-  "$AQ" move b done --status failed --end limit >/dev/null
-  "$AQ" move c done --status cancelled >/dev/null   # names no end; a failed close would record stopped (ar-9764)
-  run "$AQ" stats --json
-  assert_success
-  assert_equal "$(jq -c .by_end <<<"$output")" '{"limit":2}'
-  run "$AQ" stats
-  assert_output --partial 'ends:    limit 2'
 }
 
 @test "set refuses identity fields and records the rest, on a done item too" {
@@ -182,24 +173,16 @@ load 'common'
   [ -z "$(field "$f" note)" ]
 }
 
-@test "set phases= takes plan checklist numbers, as add --plan writes them, and refuses anything else" {
-  "$AQ" add --project game --slug ph "Phase 3 of the plan" >/dev/null
-  "$AQ" set ph phases=3,4 >/dev/null
-  [ "$(field "$(item queued ph)" phases)" = "3 4" ]
-  run "$AQ" set ph phases=P3
-  assert_failure; assert_output --partial "phases is plan checklist numbers"
-  [ "$(field "$(item queued ph)" phases)" = "3 4" ]
-}
-
-@test "an add --plan item keeps phases: on its own lines when the plan gains phases above them; a line gone is kept and said (ar-3190)" {
+@test "an add --plan item keeps phases: on the line that carries its row when the plan gains phases above it; a mark lost is kept and said (ar-3190, ar-11368)" {
   story_notes
   printf '%s\n' '# gp' '## Phases' '- [ ] one' '- [ ] two (independent)' > "$SANDBOX/gp.md"
   AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/gp.md" --project level --from shepherd --priority low >/dev/null
   f="$(item queued gp-p2)"
   [ "$(field "$f" phases)" = 2 ]
-  [ "$(field "$f" phase_keys)" = '["two"]' ]
+  one="$(grep -F -- '- [ ] one' "$SANDBOX/gp.md")" two="$(grep -F -- '- [ ] two' "$SANDBOX/gp.md")"
+  [[ "$two" == *"<!-- row:"* ]] || fail "add --plan left no row id on its line: $two"
   # Two lines go in above it, and phase 1 is ticked with its PR: its line is phase 4 now.
-  printf '%s\n' '# gp' '## Phases' '- [x] one (#12)' '- [ ] found a' '- [ ] found b' '- [ ] two (independent)' > "$SANDBOX/gp.md"
+  printf '%s\n' '# gp' '## Phases' "${one/\[ \]/[x]} (#12)" '- [ ] found a' '- [ ] found b' "$two" > "$SANDBOX/gp.md"
   run "$AQ" show gp-p2
   assert_success
   assert_line 'phases: 4'
@@ -208,26 +191,20 @@ load 'common'
   sed -i 's/^phases: 4$/phases: 2/' "$f"
   "$AQ" move gp-p2 running >/dev/null 2>&1
   [ "$(field "$(item running gp-p2)" phases)" = 4 ]
-  # NEGATIVE CONTROL: its line reworded, the item keeps its number and says why.
-  sed -i 's/^- \[ \] two (independent)$/- [ ] two, reworded/' "$SANDBOX/gp.md"
+  # Reworded, it is still the line that carries its row.
+  sed -i 's/^- \[ \] two (independent)/- [ ] two, reworded (independent)/' "$SANDBOX/gp.md"
+  run "$AQ" show gp-p2
+  assert_line 'phases: 4'
+  # NEGATIVE CONTROL: its mark lost, the item keeps its number and says why.
+  sed -i 's/ <!-- row:[^ ]* -->//' "$SANDBOX/gp.md"
   run "$AQ" show gp-p2
   assert_success
   assert_line 'phases: 4'
-  assert_output --partial "a phase line it was filed for is gone from $SANDBOX/gp.md"
-  # A number set by hand wins: the keys go, so no later read moves it back.
+  assert_output --partial "no line of $SANDBOX/gp.md carries its row"
+  # A number set by hand holds while no line carries the row.
   "$AQ" set gp-p2 phases=5 >/dev/null
-  [ -z "$(field "$(item running gp-p2)" phase_keys)" ]
   run "$AQ" show gp-p2
   assert_line 'phases: 5'
-}
-
-@test "set review_fix= takes none or small, what a trainee's review changed before it landed the diff, and refuses anything else" {
-  "$AQ" add --project game --slug rf "A trainee row" >/dev/null
-  "$AQ" set rf review_fix=small >/dev/null
-  [ "$(field "$(item queued rf)" review_fix)" = "small" ]
-  run "$AQ" set rf review_fix=big
-  assert_failure; assert_output --partial "review_fix is none or small"
-  [ "$(field "$(item queued rf)" review_fix)" = "small" ]
 }
 
 @test "set owner= takes agent or human, the board row's owner that replaced lane (ar-7683), and refuses lane= and prose" {

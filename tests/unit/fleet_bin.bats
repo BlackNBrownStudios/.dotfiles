@@ -72,13 +72,32 @@ base_key() { (cd "$REPO" && "$SUBJECT" base-key "$@"); }
   # A curl stub stands in for a registry with no repo yet: tags/list answers 404.
   mkdir -p "$BATS_TEST_TMPDIR/bin"
   printf '#!/bin/sh\nprintf 404\n' >"$BATS_TEST_TMPDIR/bin/curl"
-  chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+  printf '#!/bin/sh\necho "$1" >>"%s/slept"\n' "$BATS_TEST_TMPDIR" >"$BATS_TEST_TMPDIR/bin/sleep"
+  chmod +x "$BATS_TEST_TMPDIR/bin/curl" "$BATS_TEST_TMPDIR/bin/sleep"
   export REGISTRY=registry.test:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   run "$SUBJECT" fetch "$REPO" fleet-bench
   assert_failure 1
   assert_output --partial '::error::fleet-bin: the registry holds no fronts for'
   assert_output --partial "$(key)"
   refute_output --partial 'could not read'
+  # bounded: it asked again for a key main-fronts.yml may still be saving, then gave up
+  assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/slept")" 15
+}
+
+@test "fetch waits for fronts main-fronts.yml is still saving, and takes them once they land" {
+  local act="$BATS_TEST_TMPDIR/actions" n="$BATS_TEST_TMPDIR/asked"
+  mkdir -p "$BATS_TEST_TMPDIR/bin" "$act/fleet-bin" "$act/cargo-cache" "$REPO/.local/src/target/release"
+  cp "$SUBJECT" "$act/fleet-bin/"
+  # The cache answers no copy twice, then a hit.
+  printf '#!/bin/sh\necho x >>"%s"\n[ "$(grep -c x "%s")" -lt 3 ] || echo cache-hit=true >>"$GITHUB_OUTPUT"\n' "$n" "$n" >"$act/cargo-cache/cargo-cache.sh"
+  printf '#!/bin/sh\nexit 0\n' >"$BATS_TEST_TMPDIR/bin/sleep"
+  printf '#!/bin/sh\necho bench 1\n' >"$REPO/.local/src/target/release/fleet-bench"
+  chmod +x "$act/cargo-cache/cargo-cache.sh" "$BATS_TEST_TMPDIR/bin/sleep" "$REPO/.local/src/target/release/fleet-bench"
+  export REGISTRY=registry.test:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  run "$act/fleet-bin/fleet-bin.sh" fetch "$REPO" fleet-bench
+  assert_success
+  assert_line 'bench 1'
+  assert_equal "$(grep -c x "$n")" 3
 }
 
 @test "fetch from a registry it cannot reach names the runner and the cause, and a bad call is a usage error" {
@@ -110,4 +129,34 @@ base_key() { (cd "$REPO" && "$SUBJECT" base-key "$@"); }
   assert_output "own-key-$(git -C "$REPO" rev-parse --short HEAD)"
   run base_key
   assert_failure 2
+}
+
+# main_fronts_ok <workflow>: main-fronts.yml runs on each push to main, and when the registry has no fronts
+# for the pushed tip and no queue run tested it (a merge around the queue), it starts tests.yml on main,
+# whose manual run saves them, and only then.
+main_fronts_ok() {
+  local wf=$1 step
+  { grep -qE '^  push:$' "$wf" && grep -qF 'branches: [main]' "$wf"; } || { echo "no push trigger on main"; return 1; }
+  grep -qE '^  actions: write' "$wf" || { echo "no actions: write for the dispatch"; return 1; }
+  [ "$(grep -cE '^ +gh workflow run' "$wf")" -eq 1 ] || { echo "a merge around the queue does not start tests.yml on main"; return 1; }
+  step=$(grep -B6 -E '^ +gh workflow run' "$wf")
+  [[ $step == *"if: steps.bin.outputs.cache-hit != 'true' && steps.run.outputs.id == ''"* ]] || { echo "tests.yml is started outside a miss with no queue run"; return 1; }
+  [[ $step == *'gh workflow run tests.yml --repo "$GITHUB_REPOSITORY" --ref main'* ]] || { echo "the dispatch is not tests.yml on main"; return 1; }
+}
+
+@test "a merge around the queue that left no fronts starts the tests.yml run that stores them (ar-11871)" {
+  local wf="$BATS_TEST_DIRNAME/../../.github/workflows/main-fronts.yml"
+  run main_fronts_ok "$wf"
+  assert_success
+  # The run it starts stores them: queue-bin-save saves on a manual run.
+  grep -qE '^  workflow_dispatch:' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
+  # Negative controls: no dispatch, and a dispatch on every miss, queue run or not.
+  sed '/gh workflow run tests.yml/d' "$wf" >"$BATS_TEST_TMPDIR/nodispatch.yml"
+  run main_fronts_ok "$BATS_TEST_TMPDIR/nodispatch.yml"
+  assert_failure
+  assert_output 'a merge around the queue does not start tests.yml on main'
+  sed "s/ && steps.run.outputs.id == ''//" "$wf" >"$BATS_TEST_TMPDIR/always.yml"
+  run main_fronts_ok "$BATS_TEST_TMPDIR/always.yml"
+  assert_failure
+  assert_output 'tests.yml is started outside a miss with no queue run'
 }

@@ -142,34 +142,64 @@ pub fn claim(body: &str) -> Result<Claim, String> {
     Ok(Claim::Names(names))
 }
 
-/// The names of NAMES that `git diff -U0 --no-renames` output DIFF neither deletes a line of nor
-/// deletes a file by. A file is gone by its `diff --git a/<p>` header and `deleted file mode` line, which
-/// a binary or empty file has too (it prints no `---`/`+++` pair); with no renames, a moved file's old path
-/// is a deletion. A `-` line counts only inside a hunk, so a deleted `-- x` line is not taken for a header.
-pub fn not_gone<'a>(names: &'a [String], diff: &str) -> Vec<&'a str> {
+/// The names of NAMES that `git diff -U0 --no-renames` output DIFF does not remove, TREE being the
+/// `git ls-tree -r --name-only` paths of the base. A name that is a path of TREE (a file, a directory from the
+/// root, or a `/<name>` tail with a dot or slash in it) is gone only when DIFF deletes its files or leaves them
+/// with fewer lines: a deleted caller line that mentions a kept file does not remove it (ar-11173). Any other
+/// name is gone when a deleted line mentions it. A file is gone by its `diff --git a/<p>` header and `deleted
+/// file mode` line, which a binary or empty file has too (it prints no `---`/`+++` pair); with no renames, a
+/// moved file's old path is a deletion. A `-` or `+` line counts only inside a hunk, so a deleted `-- x` line
+/// is not taken for a header.
+pub fn not_gone<'a>(names: &'a [String], diff: &str, tree: &str) -> Vec<&'a str> {
     let (mut deleted_lines, mut deleted_files) = (Vec::new(), Vec::new());
+    let mut net: Vec<(&str, i64)> = Vec::new();
     let (mut old, mut in_hunk) = ("", false);
     for l in diff.lines() {
         if let Some(h) = l.strip_prefix("diff --git a/") {
             old = h.rsplit_once(" b/").map_or(h, |(a, _)| a);
             in_hunk = false;
+            net.push((old, 0));
         } else if !in_hunk && l.starts_with("deleted file mode ") {
             deleted_files.push(old);
         } else if l.starts_with("@@ ") {
             in_hunk = true;
         } else if in_hunk && l.starts_with('-') {
             deleted_lines.push(l);
+            if let Some((_, n)) = net.last_mut() {
+                *n -= 1;
+            }
+        } else if in_hunk && l.starts_with('+') {
+            if let Some((_, n)) = net.last_mut() {
+                *n += 1;
+            }
         }
     }
-    let file_gone = |n: &str| {
-        deleted_files
+    let under = |f: &str, n: &str| {
+        f == n
+            || f.starts_with(&format!("{n}/"))
+            || (n.contains(['.', '/']) && f.ends_with(&format!("/{n}")))
+    };
+    let gone = |n: &str| {
+        let tail = format!("/{n}");
+        if deleted_files
             .iter()
-            .any(|f| *f == n || f.starts_with(&format!("{n}/")) || f.ends_with(&format!("/{n}")))
+            .any(|f| under(f, n) || f.ends_with(&tail))
+        {
+            return true;
+        }
+        if !tree.lines().any(|f| under(f, n)) {
+            return deleted_lines.iter().any(|l| l.contains(n));
+        }
+        net.iter()
+            .filter(|(f, _)| under(f, n))
+            .map(|(_, d)| d)
+            .sum::<i64>()
+            < 0
     };
     names
         .iter()
         .map(String::as_str)
-        .filter(|n| !deleted_lines.iter().any(|l| l.contains(n)) && !file_gone(n))
+        .filter(|n| !gone(n))
         .collect()
 }
 
@@ -259,12 +289,13 @@ pub(super) fn removed(
     let mut args: Vec<&str> = DIFF.split(' ').collect();
     args.extend([mb.trim(), "HEAD", "--", ":/"]);
     let diff = git(&args)?;
-    let miss = not_gone(&names, &diff);
+    let tree = git(&["ls-tree", "-r", "--name-only", "--full-tree", mb.trim()])?;
+    let miss = not_gone(&names, &diff, &tree);
     if miss.is_empty() {
         return Ok(format!("{} gone", names.join(", ")));
     }
     Err(format!(
-        "\"Removed:\" names {} but this change deletes no line or file of it: delete it here, or name only what went on that line (what moved or stays goes on another line). {REMOVED_FIX}",
+        "\"Removed:\" names {} but this change deletes no line of it, or neither deletes nor shrinks its file: delete it here, or name only what went on that line (what moved or stays goes on another line). {REMOVED_FIX}",
         miss.join(", ")
     ))
 }
@@ -613,15 +644,35 @@ mod tests {
         let diff = "diff --git a/lib/old.sh b/lib/old.sh\ndeleted file mode 100644\n--- a/lib/old.sh\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n\
                     diff --git a/a.sh b/a.sh\n--- a/a.sh\n+++ b/a.sh\n@@ -3 +3 @@\n-old_fn() { :; }\n+new_fn() { :; }\n";
         let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert!(not_gone(&n(&["old_fn", "lib/old.sh", "old.sh", "lib"]), diff).is_empty());
-        // A binary or empty file deleted prints only its header; a deleted `-- x` line is a deletion.
+        let tree = "lib/old.sh\na.sh\nimg/old.png\nq.sql\nlib/kept.sh\n";
+        assert!(not_gone(&n(&["old_fn", "lib/old.sh", "old.sh", "lib"]), diff, tree).is_empty());
+        // A binary or empty file deleted prints only its header; a deleted `-- x` line is a deletion, and a
+        // file left with fewer lines is gone too.
         let bin = "diff --git a/img/old.png b/img/old.png\ndeleted file mode 100644\nindex 1..0\nBinary files a/img/old.png and /dev/null differ\n\
                    diff --git a/q.sql b/q.sql\n--- a/q.sql\n+++ b/q.sql\n@@ -2 +1,0 @@\n-- old_view\n";
-        assert!(not_gone(&n(&["img/old.png", "old.png", "old_view"]), bin).is_empty());
-        assert_eq!(not_gone(&n(&["q.sql"]), bin), vec!["q.sql"]);
+        assert!(not_gone(
+            &n(&["img/old.png", "old.png", "old_view", "q.sql"]),
+            bin,
+            tree
+        )
+        .is_empty());
         assert_eq!(
-            not_gone(&n(&["new_fn", "a.sh", "kept"]), diff),
+            not_gone(&n(&["new_fn", "a.sh", "kept"]), diff, tree),
             vec!["new_fn", "a.sh", "kept"]
+        );
+        // ar-11173: the only caller of lib/kept.sh moves off it and the file stays; the deleted caller line
+        // names it, but the file is the path, so it is not gone.
+        let moved = "diff --git a/main.sh b/main.sh\n--- a/main.sh\n+++ b/main.sh\n@@ -1 +1 @@\n-. lib/kept.sh\n+. lib/new.sh\n";
+        assert_eq!(
+            not_gone(&n(&["lib/kept.sh", "kept.sh", "lib"]), moved, tree),
+            vec!["lib/kept.sh", "kept.sh", "lib"]
+        );
+        // A name that is no path of the tree keeps the deleted-line rule: on a deleted line it is gone, on an
+        // added one it is not.
+        assert!(not_gone(&n(&["lib/kept"]), moved, tree).is_empty());
+        assert_eq!(
+            not_gone(&n(&["lib/new.sh"]), moved, tree),
+            vec!["lib/new.sh"]
         );
     }
 

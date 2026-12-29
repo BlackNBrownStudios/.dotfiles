@@ -6,30 +6,11 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/preflight'
   sandbox_init basic
-
-  gh_script 'exit 1'
+  preflight_fixture
   unset GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR XDG_CONFIG_HOME
 
-  REPO="$SANDBOX/repo"
-  mkdir -p "$REPO"
-  git -C "$REPO" init -q .
-  git -C "$REPO" config user.email t@example.com
-  git -C "$REPO" config user.name tester
-  echo hello > "$REPO/a.txt"
-  git -C "$REPO" add -A
-  git -C "$REPO" commit -qm "first commit"
-  export CLAUDE_PROJECT_DIR="$REPO"
-
-  DEPLOY="$SANDBOX/shared-hooks"
-  mkdir -p "$DEPLOY"
-  cp "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" "$DEPLOY/"
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$DEPLOY/"
-}
-
-context() {
-  bash "$DEPLOY/session-preflight.sh" </dev/null 2>/dev/null \
-    | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null
 }
 
 @test "no github.com login in hosts.yml: turn 1 says gh is signed out and only the human redoes it" {

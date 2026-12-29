@@ -1,10 +1,11 @@
 # Files outside a crate's directory that its build or its tests read: <crate dir> <path or dir/>.
-# tests/pick.sh rust picks the crate when a pull request touches one. integ/tree_scans.bats fails when a
+# tests/pick.sh rust (the pre-push hook) picks the crate when a pull request touches one. integ/tree_scans.bats fails when a
 # crate source names an outside path (include_str!, include_bytes!, CARGO_MANIFEST_DIR) not listed.
 .local/src/agent-core  .config/agent-panel/time-use.conf
 .local/src/agent-core  .config/agent-panel/typed-prefixes.conf
 .local/src/agent-core  .config/agent-panel/harness-prefixes.conf
 .local/src/agent-core  tests/fixtures/flow/flow.json
+.local/src/agent-core  tests/fixtures/factory/factory/factory.json
 .local/src/agent-core  .config/agent-panel/edit-tools.conf
 .local/src/agent-core  tests/fixtures/typed-prompts.tsv
 .local/src/agent-core  tests/fixtures/time-use-commands.tsv
@@ -30,6 +31,7 @@
 .local/src/agent-core  tests/fixtures/merge-proof-refs.tsv
 .local/src/hub-core    .config/comms-lint/
 .local/src/hub-core    .config/areas/groups
+.local/src/hub-core    .config/agent-hold/groups.conf
 .local/src/hub-core    .local/bin/comms-lint
 .local/src/hub-core    tests/fixtures/fix-human-stamp.tsv
 .local/src/hub-core    tests/fixtures/flow/flow.json

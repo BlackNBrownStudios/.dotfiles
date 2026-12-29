@@ -27,9 +27,9 @@ trainee_harnesses() {
 route_store() {
   (export DISPATCH_KINDS DISPATCH_TRAINEE_REPOS DISPATCH_CLEANUP_PROJECTS DISPATCH_CLEANUP_NOT DISPATCH_PROJECT_MAP PROJECT_MAP_FILE \
      DISPATCH_RUN_TYPES DISPATCH_SANDBOX_PROFILE DISPATCH_SANDBOX_GH_TOKEN_FILE FLEET_DISPATCH_STATE SCRATCH PICK_SHARE \
-     ACCT_ROWS ACCT_RC ACCT_DIR CLAUDE_FULL GATEWAY_DOWN TRAINEE_CONF TRAINEE_PASS TRAINEE_HARNESS \
+     ACCT_ROWS ACCT_RC ACCT_DIR GATEWAY_DOWN TRAINEE_CONF TRAINEE_PASS TRAINEE_HARNESS \
      FLEET_HOST FLEET_HOSTS_GROUP FLEET_HOSTS_JSON FLEET_SSH_WEDGED_DIR FLEET_SSH_DEADLINE FLEET_CRIT_TCTL MAX_LOAD WAKE_SETTLE_MIN \
-     DISPATCH_START_LOAD DISPATCH_HOST_MEM_MIN_PCT DISPATCH_SLICE_BURST_MIB ALERTS_WATCH TRIAGE_WATCH_STATE \
+     DISPATCH_HOST_MEM_MIN_PCT DISPATCH_SLICE_BURST_MIB DISPATCH_YOUNG_SESSION_MIB ALERTS_WATCH TRIAGE_WATCH_STATE \
      DISPATCH_CLUSTER_PROJECTS DISPATCH_CLUSTER_WORDS DISPATCH_FLEET_SSH_WORDS DISPATCH_FORGE_BOT DISPATCH_GRANT_CACHE DISPATCH_GRANT_READ_S \
      LANE_CACHE LANE_FALLBACK_TTL DISPATCH_HARNESSES="$HARNESSES" DISPATCH_LANE_RUNS="$LANE_RUNS" DISPATCH_AGY_RUNS="$AGY_RUNS" \
      DISPATCH_CODEX_SESSIONS="$CODEX_SESSIONS" BENCH_MATRIX="$MATRIX"
@@ -38,11 +38,11 @@ route_store() {
 trainee_store() { trainee_load; route_store "$@"; }
 
 # trainee_waiting -> the rows whose diff waits for a batch review, as item JSON lines: in review, a
-# trainee's, their patch in TRAINEE_DIR, and no PR yet (an approved row whose PR has not merged is no
-# new diff). A run on a fleet worker left its patch in the worker's TRAINEE_DIR, so it is fetched here
-# first (trainee_fetch).
+# trainee's, their patch in TRAINEE_DIR, and no PR yet, open or merged (an approved row whose PR waits
+# on CI is no new diff: ar-11529). A run on a fleet worker left its patch in the worker's TRAINEE_DIR,
+# so it is fetched here first (trainee_fetch).
 trainee_waiting() {
-  active_items | jq -c 'select(.state == "review" and (.trainee // "") != "" and ((.pr // "") == ""))' |
+  active_items | jq -c 'select(.state == "review" and (.trainee // "") != "" and ((.pr // "") + (.open_pr // "") == ""))' |
     while IFS= read -r it; do
       [ -s "$TRAINEE_DIR/$(jq -r .slug <<<"$it").patch" ] || trainee_fetch "$it" || continue
       echo "$it"
@@ -203,11 +203,12 @@ trainee_floor_record() {
 }
 
 # trainee_floor_start -- keep the trainee slots busy (each source's room, lanes.yaml max_waiting) past the
-# pace target: the free keys sat at 0% on 11-18 while every pass ran over it. First the owner of a
+# full run units: the free keys sat at 0% on 11-18 while every pass ran over it. First the owner of a
 # trainee's PR (trainee_land_start), else the batch review (trainee_batch_start), one trainee review
 # live at a time, then one start a pass on each trainee harness with a slot, least recently run first (trainee_harnesses): the first queued
 # row it takes (trainee_queued_pick), else the top-ranked board row it takes (trainee_board_pick),
-# promoted and started in the same step, so no promoted row waits in the queue. The gate still holds
+# promoted and started in the same step, so no promoted row waits in the queue; a pick that does not start
+# gives way to the harness's next queued one, and one board row at most is promoted a harness a pass. The gate still holds
 # it, route still needs the trainee's source room, and each pass says why the floor is shut when it
 # is (trainee_floor_log): a silent starved floor goes unseen. Rc FLOOR_SHUT when nothing started.
 # Off with lanes.yaml trainee `candidates: []`.
@@ -235,31 +236,19 @@ trainee_floor_start() {
   # A shut floor is no dry pool: its hold or gate is what starved and the Stopped line name.
   [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; [ "${STARTED:-0}" -gt "$before" ] || return "$FLOOR_SHUT"; return 0; }   # mechanism: an unset STARTED is no start yet
   pass_queue && queued=$NEXT_QUEUED || { trainee_floor_log "the queue's runnable items could not be read"; settle FAILED "trainee floor: the queue's runnable items could not be read"; return 1; }
-  local nb refused; refused=$(scratch_mktemp) || return 1
+  local nb refused hq slug sb promoted hs0; refused=$(scratch_mktemp) || return 1
   for h in "${hs[@]}"; do
     why=$(trainee_pass_why "$h") || { shut+=("$why"); continue; }
-    it=$(trainee_queued_pick "$h" "$queued")
-    if [ -z "$it" ]; then
-      [ "$bread" = 1 ] || { board=$(trainee_rows) || { trainee_floor_log "the board read failed"; bfail=1; }; bread=1; }
-      : >"$refused"
-      c=$(trainee_board_pick "$h" "$board" "$refused")
-      if [ -s "$refused" ]; then
-        # a failed filter keeps the board as read: an empty one would mark every later harness dry
-        if nb=$(jq -c --rawfile r "$refused" '($r | split("\n") | map(select(. != "") | {(.): true}) | add // {}) as $x
-          | select($x[(.project // "") + "\t" + (.key // "")] | not)' <<<"$board"); then board=$nb
-        else say "trainee floor: the refused-row filter failed; the board stays as read"; fi
-      fi
-      [ -n "$c" ] || { shut+=("$h has a slot, and no queued or board row is one it takes"); dry+=("$h"); continue; }
-      key=$(jq -r .key <<<"$c")
-      board=$(jq -c --arg k "$key" --arg p "$(jq -r .project <<<"$c")" 'select(.key != $k or .project != $p)' <<<"$board")
-      if [ "$DRY" = 1 ]; then say "trainee floor: would promote $(jq -r .project <<<"$c") row $key and start it on $h"; continue; fi
-      PROMOTED=''
-      promote "$c" "$(jq -r '[if .cleanup == 0 then "cleanup" else empty end, if .tier then "tier\(.tier)" else empty end] | join(" ")' <<<"$c")" >/dev/null && [ -n "$PROMOTED" ] || { shut+=("$h: could not promote row $key"); continue; }
-      it=$(agent-queue show "$PROMOTED" --json --points)
-      say "trainee floor: promoted row $key to queue item $PROMOTED for $h"
-    fi
-    trainee_start_one "$h" "$it" || { rc=$?; rm -f "$refused"; return "$rc"; }
-    queued=$(jq -c --arg s "$(jq -r .slug <<<"$it")" 'select(.slug != $s)' <<<"$queued")
+    # A pick route refuses (its pair held on the class, say) gives way to the harness's next queued one, to the end
+    # of the pass's queue, then one board row: nim refused ar-10762 46 times in 27 hours with its slot empty
+    # (ar-11528). The refusals are said only when the harness starts nothing.
+    hq=$queued promoted=0 hs0=${#shut[@]}
+    while it=$(trainee_queued_pick "$h" "$hq"); [ -n "$it" ] || { [ "$promoted" = 0 ] && promoted=1 && trainee_floor_promote "$h"; }; do
+      slug=$(jq -r .slug <<<"$it") sb=${STARTED:-0}   # mechanism: an unset STARTED is no start yet
+      trainee_start_one "$h" "$it" || { rc=$?; rm -f "$refused"; return "$rc"; }
+      [ "${STARTED:-0}" -gt "$sb" ] || [ "$DRY" = 1 ] || { hq=$(jq -c --arg s "$slug" 'select(.slug != $s)' <<<"$hq"); continue; }   # mechanism: an unset STARTED is no start yet
+      queued=$(jq -c --arg s "$slug" 'select(.slug != $s)' <<<"$queued"); shut=("${shut[@]:0:$hs0}"); break
+    done
   done
   rm -f "$refused"
   [ "${#shut[@]}" -eq 0 ] || { why=$(printf '%s; ' "${shut[@]}"); trainee_floor_log "${why%; }"; }
@@ -269,6 +258,25 @@ trainee_floor_start() {
   # 2026-11-23 it ran dry at 06:21 with free slots on go and ocfree, and nothing said so (ar-4739).
   [ "$DRY" = 1 ] || [ "$bfail" = 1 ] || trainee_dry_mark "${dry[@]}"
   [ "${STARTED:-0}" -gt "$before" ] || return "$FLOOR_SHUT"
+}
+
+# trainee_floor_promote <harness> -- trainee_floor_start's board pick: the top-ranked board row the harness takes,
+# promoted, its item in the caller's `it`; each row no trainee takes leaves the caller's board. Rc 1 when none
+# starts: no row (the harness marked dry unless a refusal this pass said why), a failed promote, or a dry run.
+trainee_floor_promote() {
+  [ "$bread" = 1 ] || { board=$(trainee_rows) || { trainee_floor_log "the board read failed"; bfail=1; }; bread=1; }
+  : >"$refused"; c=$(trainee_board_pick "$1" "$board" "$refused")
+  if [ -s "$refused" ]; then
+    # a failed filter keeps the board as read: an empty one would mark every later harness dry
+    if nb=$(jq -c --rawfile r "$refused" '($r | split("\n") | map(select(. != "") | {(.): true}) | add // {}) as $x
+      | select($x[(.project // "") + "\t" + (.key // "")] | not)' <<<"$board"); then board=$nb
+    else say "trainee floor: the refused-row filter failed; the board stays as read"; fi
+  fi
+  [ -n "$c" ] || { [ "${#shut[@]}" -gt "$hs0" ] || { shut+=("$1 has a slot, and no queued or board row is one it takes"); dry+=("$1"); }; return 1; }
+  key=$(jq -r .key <<<"$c"); board=$(jq -c --arg k "$key" --arg p "$(jq -r .project <<<"$c")" 'select(.key != $k or .project != $p)' <<<"$board")
+  if [ "$DRY" = 1 ]; then say "trainee floor: would promote $(jq -r .project <<<"$c") row $key and start it on $1"; return 1; fi
+  PROMOTED=''; promote "$c" "$(jq -r '[if .cleanup == 0 then "cleanup" else empty end, if .tier then "tier\(.tier)" else empty end] | join(" ")' <<<"$c")" >/dev/null && [ -n "$PROMOTED" ] || { shut+=("$1: could not promote row $key"); return 1; }
+  it=$(agent-queue show "$PROMOTED" --json --points); say "trainee floor: promoted row $key to queue item $PROMOTED for $1"
 }
 
 # trainee_start_one <harness> <item json> -- start the harness's pick (start_items); a pick that did not start adds
@@ -359,23 +367,26 @@ cmd_trainee_pool() {
 # no slot and no diff stalls on a short batch: state read each pass, no timer. No other is filed while a
 # batch item is open, nor while a trainee PR's owner runs (trainee_review_live). A batch item still
 # queued (its start failed, say no account had room) is started here again each pass, never left to the
-# normal queue, whose cap would hold it behind the pace target. Its brief is made from
+# normal queue, whose cap would hold it behind the run units. Its brief is made from
 # the waiting patches as it is filed (trainee_batch_task); it runs on claude at the reviewer lane's model
 # while an account has room, else on lanes.yaml trainee `reviewer_fallback` (trainee_reviewer_pin, asked
 # again each pass it is started). A row whose fix landed on main since its trainee's base is dropped before
-# a new batch counts it (trainee_drop_landed). Rc FLOOR_SHUT when none is due.
+# a new batch counts it (trainee_drop_landed). An open batch that no longer runs and names (its `## Queue
+# item <slug>` parts) no row still waiting only waits on its approved PRs to merge, so it holds no new
+# batch: on 2026-12-22 two approved diffs on a slow CI queue held the floor 16 hours (ar-11529). Rc
+# FLOOR_SHUT when none is due.
 trainee_batch_start() {
   local waiting n want max full='' h open slug model live oldest age=-1 aged why='' batch
   waiting=$(trainee_waiting); n=$(grep -c . <<<"$waiting" || true)
   [ "$n" -gt 0 ] || return "$FLOOR_SHUT"
   batch=$(agent-queue list --json --points --state active 2>/dev/null | jq -c 'select((" " + (.tags // "") + " ") | contains(" trainee-batch "))')
-  if [ -n "$batch" ] && jq -se 'any(.[]; .state != "queued")' <<<"$batch" >/dev/null; then
+  if [ -n "$batch" ] && jq -se --slurpfile w <(jq -c .slug <<<"$waiting") 'any(.[]; .state == "running" or (.state != "queued" and any((.task // "") | scan("(?:^|\\n)## Queue item (\\S+)") | .[0]; IN($w[]))))' <<<"$batch" >/dev/null; then
     trainee_floor_log "$n diff(s) wait for the batch review already open"; return "$FLOOR_SHUT"
   fi
   live=$(trainee_review_live)
   [ -z "$live" ] || { trainee_floor_log "$n diff(s) wait while $live, the trainee review running, finishes"; return "$FLOOR_SHUT"; }
-  if [ -n "$batch" ]; then
-    batch=$(head -n 1 <<<"$batch"); slug=$(jq -r .slug <<<"$batch")
+  batch=$(jq -sc 'map(select(.state == "queued"))[0] // empty' <<<"$batch"); if [ -n "$batch" ]; then
+    slug=$(jq -r .slug <<<"$batch")
     if [ "$DRY" = 1 ]; then trainee_floor_log "would start $slug, the batch review still queued"; return "$FLOOR_SHUT"; fi
     local before=${STARTED:-0} rc
     # Started as the pin leaves it: the item read above predates it.
@@ -437,7 +448,7 @@ trainee_reviewer_pin() {
 
 # trainee_review_live -> the slug of the trainee review session running now, or nothing: a batch review,
 # or the lander or fix-ci session of a trainee's PR (own_parked_pr stamps its pr_owner). The trainee
-# floor runs one at a time past the pace target, so Claude spends at most one session on trainee output.
+# floor runs one at a time past full run units, so Claude spends at most one session on trainee output.
 trainee_review_live() {
   agent-queue list --json --state running 2>/dev/null |
     jq -rn 'first(inputs | select(((" " + (.tags // "") + " ") | contains(" trainee-batch ")) or ((.trainee // "") != "" and (.pr_owner // "") != ""))) | .slug'
@@ -450,9 +461,9 @@ trainee_land_items() {
 }
 
 # trainee_land_start -- start one queued lander or fix-ci session of a trainee's PR, the first nothing
-# holds (own_parked_pr requeued it), on the trainee floor, past the pace target as the batch review is,
+# holds (own_parked_pr requeued it), on the trainee floor, past full run units as the batch review is,
 # while no trainee review runs (trainee_review_live): #2639, a green trainee PR, waited a day behind the old
-# queue cap and the target, and no trainee run counts until its PR lands. Rc FLOOR_SHUT when none starts.
+# queue cap and full run units, and no trainee run counts until its PR lands. Rc FLOOR_SHUT when none starts.
 trainee_land_start() {
   local items live
   items=$(trainee_land_items)

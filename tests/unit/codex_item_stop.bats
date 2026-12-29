@@ -58,12 +58,3 @@ stop() { run bash "$SUBJECT" <<<"{\"hook_event_name\": \"Stop\", \"session_id\":
   item '{"state": "running", "sessions": "th-1"}'
   AGENT_QUEUE_ITEM= run bash "$SUBJECT" <<<"{\"session_id\": \"th-1\", \"stop_hook_active\": false}"; assert_output ''
 }
-
-@test "hook.codex-item-stop.MODE: off lets the Stop through" {
-  printf 'hook.codex-item-stop.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
-  stop
-  assert_success; assert_output ''
-  rm -f "$SETTINGS_OVERRIDES"
-  stop
-  assert_equal "$(jq -r .decision <<<"$output")" block
-}

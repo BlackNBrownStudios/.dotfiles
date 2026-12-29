@@ -313,23 +313,21 @@ pub(super) fn prio_list() -> String {
 }
 
 /// The plan context of a phase add, which add --plan (planadd.rs) hands each add it runs in this
-/// process: the plan, the phases the item holds, their keys, the rows filed so far, the rows the
+/// process: the plan, the phases the item holds, the rows filed so far, the rows the
 /// phase takes and the gates holding one of those in Waiting.
 #[derive(Default)]
 pub(super) struct Phase {
     pub(super) plan: String,
     pub(super) phases: String,
-    pub(super) keys: String,
     pub(super) rows: String,
     pub(super) takes: String,
     pub(super) held: String,
 }
 
 /// The environment add --plan sets for the notes calls a phase's add makes (filing.rs reads it).
-pub(super) const PHASE_ENV: [&str; 5] = [
+pub(super) const PHASE_ENV: [&str; 4] = [
     "AQ_ITEM_PLAN",
     "AQ_ITEM_PHASES",
-    "AQ_ITEM_PHASE_KEYS",
     "AQ_ROWS_FILED",
     "AQ_ITEM_TAKES",
 ];
@@ -834,7 +832,6 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ("--me", env("AGENT_QUEUE_ITEM").unwrap_or_default()),
         ("--plan", phase.plan.clone()),
         ("--phases", phase.phases.clone()),
-        ("--phase-keys", phase.keys.clone()),
         ("--item-takes", phase.takes.clone()),
         ("--item-held", phase.held.clone()),
         ("--why", a.why.clone()),
@@ -973,6 +970,21 @@ mod tests {
         assert!(!from_known("bot"));
         assert!(item_line("item: ar-1.p2"));
         assert!(!item_line("item: Ar-1"));
+    }
+
+    #[test]
+    fn a_promotes_brief_loses_its_item_lines_and_another_adds_task_keeps_them() {
+        let text = |from: &str| {
+            let a = Args {
+                mode: "oneshot".into(),
+                from: from.into(),
+                task: words(&["Paint it.\nitem: old-item"]),
+                ..Args::default()
+            };
+            task_text(&a).unwrap()
+        };
+        assert_eq!(text("board:game:g-9"), "Paint it.");
+        assert_eq!(text("human"), "Paint it.\nitem: old-item");
     }
 
     #[test]

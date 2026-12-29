@@ -6,6 +6,8 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/gh_annotations'
+  ANN_DIR=$BATS_TEST_TMPDIR
   # shellcheck source=../../.local/lib/pr-ci.sh
   . "$BATS_TEST_DIRNAME/../../.local/lib/pr-ci.sh"
 }
@@ -78,12 +80,6 @@ reading() {
   assert_output 'PASS false -'
 }
 
-# ann <job id> <message>... -> the failure annotations gh api answers for that check run, the runner's own
-# "Process completed" line after them, as GitHub adds it to every failed step
-ann() {
-  local id=$1; shift
-  { printf '%s\n' "$@" "Process completed with exit code 1."; } | jq -Rsc 'split("\n")[:-1] | map({annotation_level: "failure", message: .})' > "$BATS_TEST_TMPDIR/ann.$id"
-}
 # A job's own read (gh api .../actions/jobs/<id> --jq <filter>) answers $BATS_TEST_TMPDIR/job.<id>, which steps writes.
 gh() {
   echo "gh $*" >> "$BATS_TEST_TMPDIR/calls.log"

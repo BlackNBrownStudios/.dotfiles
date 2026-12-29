@@ -91,8 +91,9 @@ impl Land {
                 ("--sha", &self.oid),
             ],
         );
-        self.deploy_steps();
-        self.after_merge_steps();
+        // After-merge first: a deploy job waits (--after) on the items it files (hc-2345).
+        let applies = self.after_merge_steps();
+        self.deploy_steps(&applies);
         if !self.outage.line.is_empty() {
             self.outage_record();
         }
@@ -285,13 +286,14 @@ impl Land {
             // The rows the item takes close before the move: it pulls the rows gated #after/ the item's own row, as
             // add --plan gates a phase's other rows, so one still open could start as a session of its own (ar-11160).
             self.close_rows(&self.taken_rows());
-            self.set_item(&crate::call::strs(&[
-                "move",
-                &self.c.item,
-                "done",
-                "--status",
-                "ok",
-            ]))?;
+            // A close that goes through still says its warnings, such as a proves_at it could not set (ar-10954).
+            let r = self.c.aq(&["move", &self.c.item, "done", "--status", "ok"]);
+            if r.rc != 0 {
+                return fail("item", crate::land::gate::ctx::last(&r));
+            }
+            if !r.err.trim().is_empty() {
+                eprintln!("{}", r.err.trim_end());
+            }
         }
         Ok(credited)
     }
