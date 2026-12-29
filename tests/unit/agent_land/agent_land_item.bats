@@ -4,38 +4,6 @@
 
 load 'common'
 
-# These two stay in bats: own_item's repo check reads the project map through project_map::map_path, a process-wide
-# variable (PROJECT_MAP_FILE) a scripted test cannot set for its own thread. The rest of the named-item cases are
-# land/run/item/named.rs.
-@test "an item taken from the session refuses a PR in another repo, before anything is touched" {
-  repo_map
-  ITEM_PROJECT=level item store 'board:level:store page' agent
-  AGENT_QUEUE_ITEM=store run "$LAND" 42
-  assert_failure 2
-  assert_output --partial '#42 is in o/r (tools), and store, taken from $AGENT_QUEUE_ITEM, is a level item in game'
-  assert_output --partial 'Pass --item store if this PR is that item'
-  run grep -c 'pr edit\|pr checks\|pr merge\|^notes' <(not_recorded)
-  assert_output 0
-  run agent-queue show store --json
-  assert_equal "$(jq -r '.state + " " + (.pr // "")' <<<"$output")" 'running '
-}
-
-@test "the same PR lands on that item when --item names it, and an item in the PR's repo needs no --item" {
-  repo_map
-  ITEM_PROJECT=level item store 'board:level:store page' agent
-  AGENT_QUEUE_ITEM=other run "$LAND" 42 --item store
-  assert_success
-  assert_output --partial 'item: store done with pr:o/r#42'
-  ITEM_PROJECT=tools item tool 'board:tools:tool fix' agent
-  printf 'https://github.com/o/r/pull/43\n' >"$NOTES_FIXTURE/url"
-  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
-  # #43 is another PR, with its own body: #42's carries "Item: store" now.
-  printf 'The change and why.\n\nItem: tool\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  AGENT_QUEUE_ITEM=tool run "$LAND" 43
-  assert_success
-  assert_output --partial 'item: tool done with pr:o/r#43'
-}
-
 @test "--supersedes: another session's merged PR lands the item whose own PR it replaced, which leaves pr: (bk-3)" {
   # 2026-11-11 unity-core-playground agent-17 closed #2271 for agent-5's merged #2276, whose body named agent-5's item.
   item other 'board:dotfiles:the other item'

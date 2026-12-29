@@ -414,12 +414,6 @@ loose_fixture() {
     done: [{project: "agent-runtime", owner: "agent", id: "ar-81", state: "done"}]}' >"$NOTES_FIXTURE/board.json"
 }
 
-# repo_map -> a registry where o/r's checkout is the project `tools` and `level` is a game inside repo `game`
-repo_map() {
-  export PROJECT_MAP_FILE="$SANDBOX/map.json"
-  jq -n '{paths: {"/x/r": "tools", "/x/game": "game"}, trackers: {level: {repo: "game", path: "Assets/Level"}, tools: {}}}' >"$PROJECT_MAP_FILE"
-}
-
 # untouched <slug> -> asserts nothing past the refusal ran: no body edit, check, merge or board write, and the item has no PR
 untouched() {
   run grep -c 'pr edit\|pr checks\|pr merge' "$LOG"

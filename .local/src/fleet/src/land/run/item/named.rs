@@ -443,3 +443,61 @@ fn a_done_item_with_a_bare_pr_re_runs_on_its_number_and_takes_no_pr_from_another
     );
     assert!(s.log().is_empty(), "{:?}", s.log());
 }
+
+/// The project map of the bats `repo_map`: o/r is tools' checkout, and level is a tracker in game's repo. Its path is
+/// set for this thread's script; the file goes when the returned guard drops.
+struct Map(std::path::PathBuf);
+
+impl Drop for Map {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn repo_map(s: &Script, name: &str) -> Map {
+    let path = std::env::temp_dir().join(format!("named-map-{}-{name}.json", std::process::id()));
+    let map = r#"{"paths":{"/x/r":"tools","/x/game":"game"},"trackers":{"level":{"repo":"game","path":"Assets/Level"},"tools":{}}}"#;
+    std::fs::write(&path, map).unwrap();
+    s.env("PROJECT_MAP_FILE", path.to_str().unwrap())
+        .env("AGENT_QUEUE_PROJECT_MAP", "");
+    Map(path)
+}
+
+#[test]
+fn an_item_taken_from_the_session_refuses_a_pr_in_another_repo_before_anything_is_touched() {
+    let s = quiet();
+    let _map = repo_map(&s, "refuses");
+    let mut l = on(
+        "store",
+        r#"{"state":"running","project":"level","row":"level:store page","owner":"agent"}"#,
+    );
+    l.implied = "$AGENT_QUEUE_ITEM".into();
+    let why = refused(l.own_item());
+    assert!(why.starts_with("#42 is in o/r (tools), and store, taken from $AGENT_QUEUE_ITEM, is a level item in game"), "{why}");
+    assert!(
+        why.contains("Pass --item store if this PR is that item"),
+        "{why}"
+    );
+    // nothing was read or written
+    assert!(s.log().is_empty(), "{:?}", s.log());
+}
+
+#[test]
+fn the_same_pr_lands_on_that_item_when_item_names_it_and_an_item_in_the_prs_repo_needs_no_item() {
+    let s = quiet();
+    let _map = repo_map(&s, "lands");
+    // NEGATIVE CONTROL: --item names it, so nothing is implied.
+    let mut l = on("store", r#"{"state":"running","project":"level"}"#);
+    assert_eq!(l.own_item(), Ok(()));
+    assert!(s.log().is_empty(), "{:?}", s.log());
+    // an item of the PR's own repo, taken from the session, takes the PR its body names it on
+    s.ok(
+        "pr-view",
+        "The change and why.\n\nItem: tool\nRemoved: none, a test body\n",
+    );
+    let mut l = on("tool", r#"{"state":"running","project":"tools"}"#);
+    as_pr(&mut l, "43", "o/r#43");
+    l.implied = "$AGENT_QUEUE_ITEM".into();
+    assert_eq!(l.own_item(), Ok(()));
+    assert_eq!(s.count("pr-view"), 1);
+}
