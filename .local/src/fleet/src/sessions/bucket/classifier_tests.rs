@@ -785,3 +785,21 @@ fn a_next_phase_a_live_cron_runs_reads_working_not_landed() {
         "DONE",
     );
 }
+
+#[test]
+fn a_parked_session_is_parked_whatever_its_facts_so_it_is_never_nudged() {
+    // An ask, dirty files, a conflicting open PR and an unfinished plan all lose to the park.
+    assert_eq!(
+        b(&conf(), "parked 0 2 1 99 1 4 0 9 OPEN PASS 1 - 1/3 x yes"),
+        "PARKED claude exited to save usage; claude-acct unpark resumes it"
+    );
+}
+
+#[test]
+fn a_headless_runs_replay_is_done_whatever_its_facts_until_reap_closes_it() {
+    // agent-core status done: the same loaded facts lose to the finished run's replay.
+    assert_eq!(
+        b(&conf(), "done 0 2 1 99 1 4 0 9 OPEN PASS 1 - 1/3 x yes"),
+        "DONE headless run ended; its window shows the transcript until fleet-dispatch reap closes it"
+    );
+}
