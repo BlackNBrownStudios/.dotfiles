@@ -219,6 +219,8 @@ struct Add<'a> {
     srow: String,
     overlap: String,
     intake: String,
+    /// notes' own line when the board's intake refused the add's row (story::Said's `refused`).
+    refused: String,
 }
 
 impl Add<'_> {
@@ -412,21 +414,22 @@ impl Add<'_> {
         if rc > 1 {
             return Ok(rc);
         }
-        let kept = self.keep()?;
-        let said = admit::overflow_said(&kept, &self.r.project, &self.r.slug, gates);
+        let (kept, why) = self.keep()?;
+        let said = admit::overflow_said(&kept, &self.r.project, &self.r.slug, gates, &why);
         keep_said(&said);
         let rc = admitops::say(&said);
         Ok(if rc == 0 { admit::EX_HELD } else { rc })
     }
 
-    /// overflow_row: the add's row kept on the board, gated by its gates; its lines as file_story said them.
-    fn keep(&self) -> Step<String> {
+    /// overflow_row: the add's row kept on the board, gated by its gates; its lines as file_story said
+    /// them, and notes' refusal line.
+    fn keep(&self) -> Step<(String, String)> {
         let want = match self.f("--want") {
             "" if tags::requested(self.f("--tags")) => "human",
             w => w,
         };
         let Some(reg) = &self.reg else {
-            return Ok(String::new());
+            return Ok(Default::default());
         };
         let f = Filing {
             keep: "keep",
@@ -436,7 +439,7 @@ impl Add<'_> {
         match file_with(self.c, self.dir, reg, self.n, &f) {
             Ok(said) => {
                 said.err.iter().for_each(|l| eprintln!("{l}"));
-                Ok(said.out.join("\n"))
+                Ok((said.out.join("\n"), said.refused))
             }
             Err(e) => die(&e),
         }
@@ -513,7 +516,14 @@ impl Add<'_> {
             }
         }
         self.story = kept.join("\n");
-        if let Some(msg) = admit::story_refused(&self.story, &self.r.slug) {
+        if admit::refused_row_queues(&self.story, &self.from) {
+            eprintln!(
+                "agent-queue: {} queues with no board row of its own: a second agent's review is a landing's gate, which the board's intake does not hold",
+                self.r.slug
+            );
+            self.story.clear();
+        }
+        if let Some(msg) = admit::story_refused(&self.story, &self.r.slug, &self.refused) {
             eprintln!("{msg}");
             return exit(admit::EX_GATED);
         }
@@ -590,6 +600,7 @@ impl Add<'_> {
             };
             said.err.iter().for_each(|l| eprintln!("{l}"));
             story = said.out.join("\n");
+            self.refused = said.refused;
         }
         self.priority_given = false;
         Ok((story, false))
@@ -918,6 +929,7 @@ impl<'a> Add<'a> {
             srow: String::new(),
             overlap: String::new(),
             intake: String::new(),
+            refused: String::new(),
             text,
         })
     }

@@ -10,7 +10,6 @@
 //! item closes cancelled with that output as its why, and the next canary top-up files the task again.
 
 use super::sys::{self, TOOL};
-use crate::ask::sys::{run, Opt};
 use crate::call::say;
 use crate::queue::moveverbs::Ends;
 use crate::runtypes::RunTypes;
@@ -104,15 +103,20 @@ fn queue_again(slug: &str, end: &str) -> i32 {
 
 /// fleet-bench's verdict closes the item: fail as failed, any other as ok; no score leaves it open.
 fn by_verdict(slug: &str) -> i32 {
-    let v = run(&["fleet-bench", "canary", "verdict", slug], &Opt::default());
-    if !v.ok() {
-        say(
-            TOOL,
-            &format!("canary-close: {slug} has no score, so it stays open"),
-        );
-        return 1;
-    }
-    if v.out.trim_end_matches('\n') == "fail" {
+    let why_none = match crate::bench_store::canary::scored(slug) {
+        Ok(Some((word, _))) => return close_scored(slug, word),
+        Ok(None) => "has no score".to_string(),
+        Err(e) => format!("has no readable score ({e})"),
+    };
+    say(
+        TOOL,
+        &format!("canary-close: {slug} {why_none}, so it stays open"),
+    );
+    1
+}
+
+fn close_scored(slug: &str, word: &str) -> i32 {
+    if word == "fail" {
         let why = format!("fleet-bench canary verdict {slug} reported fail");
         sys::queue_shown(&["move", slug, "done", "--status", "failed", "--why", &why])
     } else {

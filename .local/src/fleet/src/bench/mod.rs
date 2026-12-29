@@ -51,7 +51,6 @@ pub mod ready;
 pub mod records;
 pub mod reds;
 pub mod reds_ops;
-pub mod requests;
 pub mod review;
 pub mod routes;
 pub mod rules;
