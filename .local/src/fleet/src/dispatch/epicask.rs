@@ -64,7 +64,7 @@ fn spent_ask(e: &Epic, last: &Value) -> Option<String> {
         .unwrap_or_else(|| e.project.to_string());
     let note = key_text(last, "note");
     let (context, resume) = texts(e, &key_text(last, "slug"), &note);
-    let (recommend, why) = recommend(&note);
+    let (recommend, why) = recommend(&note, key_text(last, "status") == "ok");
     let question = format!("{key} and no gap open: close it, refile its gaps, or drop it?");
     let posted = (crate::ask::forqueue::TOOL.post)(&Post {
         root: &asks,
@@ -121,19 +121,25 @@ fn asked(root: &Path, key: &str) -> bool {
 /// How much of the last check's note the context quotes.
 const NOTE_CHARS: usize = 800; // mechanism: a quote length that keeps the ask readable, no operator choice
 
-/// The answer to recommend and why: refile when the note names a gap (a mention that is not "no gap"),
-/// else close, since nothing is left to refile.
-fn recommend(note: &str) -> (&'static str, String) {
+/// The answer to recommend and why, or none: only a last check that closed ok has an answer to take. Its
+/// note names a gap (the word, with no negation beside it) -> refile; else close, since nothing is left to
+/// refile. A check that failed, died or was cancelled recommends nothing, so the human decides.
+fn recommend(note: &str, ok: bool) -> (&'static str, String) {
+    if !ok {
+        return ("", String::new());
+    }
     let low = note.to_lowercase();
-    let named = low
-        .replace("no gaps", "")
-        .replace("no gap", "")
-        .replace("without gap", "")
-        .contains("gap");
-    if named {
+    let negated = ["no ", "none", "zero", "without", "-free", "not "]
+        .iter()
+        .any(|n| low.contains(n));
+    if low.contains("gap") && !negated {
         ("refile", "the last check's note names a gap that no row carries now, so file it again under the epic".into())
     } else {
-        ("close", "the last check's note names no gap, so nothing is left to refile and the epic stands as delivered".into())
+        (
+            "close",
+            "the last check closed ok and its note names no gap, so nothing is left to refile"
+                .into(),
+        )
     }
 }
 
@@ -143,7 +149,7 @@ fn quoted(note: &str) -> String {
     if one.is_empty() {
         return "The last check left no note.".into();
     }
-    let cut: String = one.chars().take(NOTE_CHARS).collect();
+    let cut: String = one.replace('"', "'").chars().take(NOTE_CHARS).collect();
     let dots = if one.chars().count() > NOTE_CHARS {
         "..."
     } else {
@@ -228,12 +234,23 @@ mod tests {
 
     #[test]
     fn the_note_picks_the_recommendation_and_is_quoted_in_the_context() {
-        assert_eq!(recommend("Found a gap: no replay button").0, "refile");
-        assert_eq!(recommend("all parts work, no gap").0, "close");
-        assert_eq!(recommend("").0, "close");
-        assert!(!recommend("").1.is_empty());
-        let (context, _) = texts(&EPIC, "s", "line one\n  line two");
-        assert!(context.contains("note: \"line one line two\""));
+        assert_eq!(recommend("Found a gap: no replay button", true).0, "refile");
+        assert_eq!(recommend("all parts work, no gap", true).0, "close");
+        assert_eq!(recommend("verified, no remaining gaps", true).0, "close");
+        assert_eq!(recommend("", true).0, "close");
+        // a check that failed or died recommends nothing, never close
+        assert_eq!(
+            recommend("session died with no PR", false),
+            ("", String::new())
+        );
+        assert!(!recommend("", true).1.is_empty());
+        let (context, _) = texts(
+            &EPIC,
+            "s",
+            "line one
+  say \"x\"",
+        );
+        assert!(context.contains("note: \"line one say 'x'\""));
         let (empty, _) = texts(&EPIC, "s", " ");
         assert!(empty.contains("left no note"));
         assert!(quoted(&"x".repeat(NOTE_CHARS + 1)).ends_with("...\"."));
