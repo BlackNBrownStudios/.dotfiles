@@ -156,10 +156,24 @@ fn log(slug: &str, it: &Value, run: &Run, verdict: &Value) {
             "model-lane log failed for queue item {slug}; {why}"
         ));
     }
-    let stamp = format!("lane_run={}", id.out);
-    if sys::queue_quiet(sys::queue(&["set", slug, &stamp])) != 0 {
-        logline(&format!("could not stamp {stamp} on queue item {slug}"));
+    let stamps = stamps(&r.lane, &id.out);
+    let mut set = vec!["set", slug];
+    set.extend(stamps.iter().map(String::as_str));
+    if sys::queue_quiet(sys::queue(&set)) != 0 {
+        let stamps = stamps.join(" ");
+        logline(&format!("could not stamp {stamps} on queue item {slug}"));
     }
+}
+
+/// The run id's headers on the item: `lane_run`, which the next start replaces, and for a run logged
+/// under lane trainee `trainee_run` too, which stays: an approved diff is landed by a later Claude
+/// start, and the close rates the trainee's run by it (agent-queue move, trainee_outcome; ar-11913).
+fn stamps(lane: &str, id: &str) -> Vec<String> {
+    let mut s = vec![format!("lane_run={id}")];
+    if lane == "trainee" {
+        s.push(format!("trainee_run={id}"));
+    }
+    s
 }
 
 #[cfg(test)]
@@ -201,6 +215,12 @@ mod tests {
     fn a_trainee_pair_logs_under_trainee_with_the_verdicts_class() {
         assert_eq!(lane("nim", true, V), rec("trainee", "rule", "ran", "fix/s"));
         assert_eq!(lane("nim", true, ""), rec("trainee", "rule", "ran", ""));
+    }
+
+    #[test]
+    fn a_trainee_run_keeps_its_id_past_the_next_start() {
+        assert_eq!(stamps("sonnet", "r1"), ["lane_run=r1"]);
+        assert_eq!(stamps("trainee", "t1"), ["lane_run=t1", "trainee_run=t1"]);
     }
 
     #[test]

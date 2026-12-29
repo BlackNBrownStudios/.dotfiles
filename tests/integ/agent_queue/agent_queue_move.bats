@@ -1197,7 +1197,7 @@ EOS
 
 # ar-10925's fix merged and closed with no proves_at at 05:05Z on 2026-12-21; its CronJob next ran a day later, and triage
 # queued the red again at 05:47Z.
-@test "move done ok on a merged red alert item stamps proves_at from its CronJob's next run; its own proves_at stays, and another subject or an unread Prometheus stamps none (ar-10954)" {
+@test "move done ok on a merged red alert item stamps proves_at from its CronJob's next run; its own later proves_at stays, an earlier one gives way to the run, and another subject or an unread Prometheus stamps none (ar-10954)" {
   bats_require_minimum_version 1.5.0
   export CC_PROM_URL=http://prom.test
   cat > "$SANDBOX/bin/curl" <<'EOS'
@@ -1227,15 +1227,21 @@ EOS
   assert_success
   assert_equal "$(field "$(item running cron)" proves_at)$(field "$(item running cron)" proves_run)" ''
   rm "$(item running cron)"   # it holds the cause, so no other item of it could be reopened
-  # NEGATIVE CONTROLS: the fixer's own time stands, the job's run beside it, and an alert on no CronJob gets neither.
-  alert_item own pg-backup "${merged}"$'proves_at: 2026-12-22T04:00:00Z\n'
+  # NEGATIVE CONTROLS: the fixer's own time, later than the job's run, stands, the run beside it, and an alert on no CronJob gets neither.
+  alert_item own pg-backup "${merged}"$'proves_at: 2026-12-29T04:00:00Z\n'
   run "$AQ" move own done --status ok
   assert_success
-  assert_equal "$(field "$(done_item own)" proves_at) $(field "$(done_item own)" proves_run)" '2026-12-22T04:00:00Z 2026-12-23T03:20:00Z'
+  assert_equal "$(field "$(done_item own)" proves_at) $(field "$(done_item own)" proves_run)" '2026-12-29T04:00:00Z 2026-12-23T03:20:00Z'
   # Taking its PR off drops the job's run alone: no close would set the fixer's time again.
   run "$AQ" reopen own --unland o/game#12
   assert_success
-  assert_equal "$(field "$(item running own)" proves_at) $(field "$(item running own)" proves_run)" '2026-12-22T04:00:00Z '
+  assert_equal "$(field "$(item running own)" proves_at) $(field "$(item running own)" proves_run)" '2026-12-29T04:00:00Z '
+  rm "$(item running own)"
+  # A fixer's time at or before the run, one a slow merge queue let pass, gives way to the run (ar-11525).
+  alert_item early pg-backup "${merged}"$'proves_at: 2026-12-22T04:00:00Z\n'
+  run "$AQ" move early done --status ok
+  assert_success
+  assert_equal "$(field "$(done_item early)" proves_at) $(field "$(done_item early)" proves_run)" '2026-12-23T03:20:00Z 2026-12-23T03:20:00Z'
   alert_item node deskslim-1 "$merged"
   run --separate-stderr "$AQ" move node done --status ok
   assert_success
