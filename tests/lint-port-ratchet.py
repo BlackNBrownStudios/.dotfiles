@@ -52,9 +52,10 @@ The rules:
    still has bash (rule 2's lines) is held to rule 2's terms: a `fix` title may add a case for its live bash, and with no
    title it is skipped. A case that proves the command line itself takes the place of one a Rust test covers. Why: 4,174
    cases drove eight Rust tools through a shell and took 112 of the full run's 192 test-minutes (2026-12-28).
-5. oversize: OVERSIZE, the bash files over 40 code lines that are not bootstrap, may not name a path it does not
-   name at REV, whatever the title; no list at REV skips the rule and says so. Why: tests/integ/tree_scans.bats
-   lets a listed file be long, so a new long file listed there would pass it; the list only shrinks (ar-11685).
+5. oversize: OVERSIZE, the bash files over 40 code lines that are not bootstrap with each one's code lines, may not
+   name a path it does not name at REV or raise a path's count, whatever the title; no list at REV skips the rule and
+   says so. Why: tests/integ/tree_scans.bats lets a listed file be as long as its count, so a path added or a count
+   raised would let bash grow; the list only shrinks (ar-11685).
 
 What retires each site left is the port plan's business (its phases), not this file's. --self-test runs
 the negative controls (self_test). Exit 0 clean, 1 on a finding, 2 on a usage or read error, a missing
@@ -343,7 +344,7 @@ def self_test():
     deleted fails where the same Rust with bash deleted, Rust under the floor, test code and a lowered
     ratio pass; over the bar, a change porting over it fails though the ratio falls; a change writing a
     bad conf line fails, and a bad or missing conf at the base skips. Rule 5: a path added to the oversize
-    list fails, a dropped one passes, and no list at the base skips."""
+    list or a count raised fails, a dropped path or lowered count passes, and no list at the base skips."""
     import shutil
     import tempfile
     me = os.path.abspath(__file__)
@@ -471,8 +472,13 @@ def self_test():
 
 
 def oversize_paths(text):
-    """The paths OVERSIZE names: each line that is not blank or a comment."""
-    return {ln.strip() for ln in (text or "").splitlines() if ln.strip() and not ln.startswith("#")}
+    """OVERSIZE's `<path> <count>` lines -> {path: count}; a line with no number counts as unbounded."""
+    out = {}
+    for ln in (text or "").splitlines():
+        w = ln.split()
+        if w and not ln.startswith("#"):
+            out[w[0]] = int(w[1]) if len(w) > 1 and w[1].isdigit() else float("inf")
+    return out
 
 
 def oversize_finding(root, base):
@@ -480,9 +486,10 @@ def oversize_finding(root, base):
     was = read_at(root, OVERSIZE, base)
     if was is None:
         return None, f"no {OVERSIZE} at {base}, the oversize rule skipped"
-    added = sorted(oversize_paths(read_at(root, OVERSIZE)) - oversize_paths(was))
-    if added:
-        return (f"oversize: {OVERSIZE} gains {', '.join(added)}. The list only shrinks: "
+    now, then = oversize_paths(read_at(root, OVERSIZE)), oversize_paths(was)
+    grew = sorted(p for p, n in now.items() if n > then.get(p, -1))
+    if grew:
+        return (f"oversize: {OVERSIZE} gains or raises {', '.join(grew)}. The list only shrinks: "
                 "write the file in Rust, cut it to 40 code lines, or mark it bootstrap"), None
     return None, None
 
@@ -491,13 +498,18 @@ def oversize_cases(put, run, against, commit, checks):
     """self_test's cases for rule 5."""
     rc, out = run("--base", "HEAD")
     checks.append(("no oversize list at the base skips rule 5, saying so", rc == 0 and "the oversize rule skipped" in out))
-    put(OVERSIZE, "# long files\n.local/bin/a\n.local/bin/b\n")
+    put(OVERSIZE, "# long files\n.local/bin/a 50\n.local/bin/b 60\n")
     commit("list")
-    put(OVERSIZE, "# long files\n.local/bin/a\n.local/bin/b\n.local/bin/c\n")
+    put(OVERSIZE, "# long files\n.local/bin/a 50\n.local/bin/b 60\n.local/bin/c 41\n")
     rc, out = run("--base", "HEAD", "--title", "fix: x")
-    checks.append(("a path added to the oversize list fails, a fix too", rc == 1 and "gains .local/bin/c" in out))
-    put(OVERSIZE, "# long files, fewer\n.local/bin/b\n")
-    checks.append(("a path dropped from the oversize list passes", against() == 0))
+    checks.append(("a path added to the oversize list fails, a fix too", rc == 1 and "raises .local/bin/c" in out))
+    put(OVERSIZE, "# long files\n.local/bin/a 51\n.local/bin/b 60\n")
+    rc, out = run("--base", "HEAD")
+    checks.append(("a count raised on the oversize list fails", rc == 1 and "raises .local/bin/a" in out))
+    put(OVERSIZE, "# long files\n.local/bin/a\n.local/bin/b 60\n")
+    checks.append(("a count dropped from a line fails", against() == 1))
+    put(OVERSIZE, "# long files, fewer\n.local/bin/b 55\n")
+    checks.append(("a path dropped or a count lowered passes", against() == 0))
 
 
 def storeop_tool(key):
