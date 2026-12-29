@@ -1,6 +1,5 @@
-//! The outbound ledger `mkt` writes: append-only events in
-//! `~/.agent/outbound/<project>/<YYYY-MM>.jsonl`, folded by id into one item each, the same
-//! fold as mkt's `FOLD` (docs/operations/mkt.md). The Marketing tab lists them, and agent-web
+//! The outbound ledger, kept after `mkt` was deleted (ar-11906): append-only events in
+//! `~/.agent/outbound/<project>/<YYYY-MM>.jsonl`, folded by id into one item each. The Marketing tab lists them, and agent-web
 //! serves an ask's preview image only when it lies under this dir.
 
 use std::borrow::Cow;
@@ -51,7 +50,7 @@ pub struct Item {
     pub sent: Option<i64>,
     /// draft, review, approved, revise, skipped or sent: the last step it reached.
     pub state: Cow<'static, str>,
-    /// What `mkt metrics` last recorded for a sent item (docs/operations/mkt.md "Verbs"), one line
+    /// What a ledger event last recorded for a sent item, one line
     /// for the web and the TUI: "4 search clicks 7d, 9 wishlist adds 7d", "so far" until its week is read.
     #[serde(deserialize_with = "crate::display::read::note")]
     pub results: crate::display::Shown,
