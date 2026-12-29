@@ -452,8 +452,10 @@ enum Hand {
     Unread(String),
 }
 
-/// The failed-or-timed-out jobs of a run, as `gh run view -q` joins them.
-const RED_JOBS: &str = r#"[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name] | join(", ")"#;
+/// The failed-or-timed-out jobs of a run, as `gh run view -q` joins them. A job whose first step that did not pass
+/// is "Set up job" or a checkout never ran the PR's code: a GitHub fetch stall, the runner's fault, not a red
+/// (#7345, run 52595474957, job 162749126405).
+const RED_JOBS: &str = r#"[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | select(([.steps[]? | select(.conclusion != "success" and .conclusion != "skipped") | .name] | first // "") | test("^(Set up job|Run actions/checkout|Checkout)"; "i") | not) | .name] | join(", ")"#;
 
 /// The failed jobs of a removed run, cancelled ones too.
 const FAILED_JOBS: &str = r#"[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | .name] | join(", ")"#;

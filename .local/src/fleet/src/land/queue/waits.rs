@@ -427,6 +427,65 @@ fn a_removal_is_refused_on_any_of_its_entrys_runs_not_only_the_newest() {
     );
 }
 
+/// ar-12081: a job that failed in checkout (a GitHub fetch stall, #7345 run 52595474957 job 162749126405) never ran
+/// the PR's code, so it is no code red; a job that failed any later step, or timed out mid-step, still is.
+#[test]
+fn a_job_that_failed_before_checkout_finished_is_not_a_code_red() {
+    let step = |name: &str, c: &str| format!(r#"{{"name":"{name}","conclusion":"{c}"}}"#);
+    let job = |name: &str, c: &str, steps: &[String]| {
+        format!(
+            r#"{{"name":"{name}","conclusion":"{c}","steps":[{}]}}"#,
+            steps.join(",")
+        )
+    };
+    let jobs = format!(
+        "{{\"jobs\":[{}]}}",
+        [
+            job(
+                "stalled",
+                "failure",
+                &[
+                    step("Set up job", "success"),
+                    step("Run actions/checkout@v4", "failure"),
+                    step("Run tests", "skipped")
+                ]
+            ),
+            job(
+                "unit",
+                "failure",
+                &[
+                    step("Set up job", "success"),
+                    step("Run actions/checkout@v4", "success"),
+                    step("Run tests", "failure")
+                ]
+            ),
+            job(
+                "slow",
+                "timed_out",
+                &[
+                    step("Set up job", "success"),
+                    step("Run actions/checkout@v4", "success"),
+                    step("Run tests", "cancelled")
+                ]
+            ),
+            job("passed", "success", &[step("Set up job", "success")]),
+        ]
+        .join(",")
+    );
+    let out = std::process::Command::new("jq")
+        .args(["-r", RED_JOBS])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut c| {
+            use std::io::Write;
+            c.stdin.take().unwrap().write_all(jobs.as_bytes())?;
+            c.wait_with_output()
+        })
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "unit, slow");
+}
+
 /// A shard that ran out its deadline is a red of the code, never the runner's (docs/ci.md).
 #[test]
 fn a_timed_out_job_is_read_as_red_not_infra() {
