@@ -101,10 +101,12 @@ pub(super) const FLAGS: [&str; 41] = [
     "--wake-lib",
 ];
 
-/// How a step ends the add: with an exit it has said, or a failure the caller reports.
+/// How a step ends the add: with an exit it has said, a failure the caller reports, or the row's returned
+/// item (its slug and row) to reopen in place of a new one (returned_work).
 pub(super) enum End {
     Exit(i32),
     Fail(String),
+    Reopen(String, String),
 }
 
 impl From<String> for End {
@@ -381,6 +383,9 @@ impl Add<'_> {
             let rc = self.board_hold(lock)?;
             return exit(rc);
         }
+        if let Some((slug, row)) = self.returned_work() {
+            return Err(End::Reopen(slug, row));
+        }
         let takes = format!("{} {}", self.f("--takes"), self.phase_takes());
         let own = waitpath::added(&self.r.slug, self.f("--row"), &self.from, &takes);
         if let Err(e) = writers::check_add_after(self.dir, &self.sprof, &self.after, &own) {
@@ -398,6 +403,23 @@ impl Add<'_> {
         }
         drop(lock);
         Ok(clock::utc_z(clock::now()))
+    }
+
+    /// A promote's row whose newest item went back to it holding work a new item would lose (a PR, a pushed
+    /// branch, a salvage): that item, which the add reopens instead (reopen_promoted, ar-11992). `--repeat` asks
+    /// for new work, so it files a new one.
+    fn returned_work(&self) -> Option<(String, String)> {
+        let row = self.from.strip_prefix("board:")?;
+        if on(self.c, "--repeat") {
+            return None;
+        }
+        let f = owners::row_last_done(self.dir, row)?;
+        let field = |k: &str| store::field(&f, k);
+        let work = ["pr", "branch", "salvage"]
+            .iter()
+            .any(|k| !field(k).is_empty());
+        let returned = field("status") == "cancelled" && field("end_reason") == "returned";
+        (returned && work).then(|| (field("slug"), row.to_string()))
     }
 
     /// add_board_hold: an add that is not the queue's to pull, or that waits on a board row, is logged
