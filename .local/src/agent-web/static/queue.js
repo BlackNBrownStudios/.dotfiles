@@ -9,7 +9,7 @@
 // the durations are its `timing` minutes. Running and on a PR carry `[all N] [stuck M]`, the stuck
 // rows amber; an up-next item an ask holds (`ask:<id>` tag) leads the up-next list as "needs you". A
 // row that is an item carries the item's view (`detail`); it opens in place with everything the
-// table cuts, with the row actions flow.json names for its state (actbar.js) and re-rank for an
+// table cuts, with the row actions the pipeline names for its state (actbar.js) and re-rank for an
 // active one; one an ask holds draws the answer card of the Needs you row that stands for it
 // (waiting.js `needAnswer`), so Answer and Park work here and Home's Needs you stays the one list.
 // The done chip lists what finished today, and Log what came before. The page never writes the
@@ -17,7 +17,7 @@
 // Design: ~/.config/agentctl/QUEUE.md.
 // The agent backlog's panel is its own table (/api/tasks/backlog: the agent board's open rows with
 // fleet-dispatch's ranking, `as of` its snapshot's time) under its own view keys (cq, cs, csort,
-// cdir, cpg), each row with the board verbs flow.json's backlog names (Start, Sooner, Later,
+// cdir, cpg), each row with the board verbs the pipeline's backlog names (Start, Sooner, Later,
 // Priority, Drop). Its rows are read only while that panel is picked (dashboards rule 10). The
 // inbox's panel is the waiting lines with their triage (triage.js, /api/tasks/inbox), the intake
 // link's is its gates and hours (flow-intake.js), and the dispatch link's its controls
@@ -71,7 +71,7 @@ const qItemArg = () => (INNER_TABS.flow.tabs.some((t) => t[0] === st.arg) ? "" :
 // The states the one table lists, by their chip, each with the stage its read is under
 // (`/api/tasks/<stage>`), and back. The keys are one per
 // stage, since query.js keys a read by its path. Active is every in-progress stage together
-// (hub-core `tasks::ACTIVE`), no flow.json state, so no rail node: its chip sits under the rail.
+// (hub-core `tasks::ACTIVE`), no pipeline state, so no rail node: its chip sits under the rail.
 const Q_STAGE = { ready: "queued", running: "running", "on a PR": "review", done: "done", active: "active" };
 const Q_ACTIVE = "active";
 // The active chip as a rail entry, so a pick, the URL and the panel treat it as a state's.
@@ -370,7 +370,7 @@ const Q_COLS = {
   done: { title: ["title"], project: ["project"], status: ["closed"], pr: ["pr"], run: ["run", "n"] },
   active: { title: ["title"], project: ["project"], stage: ["stage"], run: ["run", "n"], hold: ["waiting on"], in: ["in state", "n"], pr: ["pr"], ci: ["ci"] },
 };
-// The stage cell's words: the rail node's label (flow.json's), a stage with no node by its id.
+// The stage cell's words: the rail node's label (the pipeline's), a stage with no node by its id.
 const qStageWord = (s) => shownFull(qfl.data?.line?.nodes.find((n) => n.key === s)?.label) || s;
 // The columns the picked state draws.
 const qColSet = () => Q_COLS[qst.state] || Q_COLS.ready;
@@ -498,7 +498,7 @@ function qDetail(i) {
     ]) + `<div class="q">${esc(i.task || "")}</div>`, qst.open) + qHist(i) + acts + `</div>`;
 }
 
-// The registry's row actions for a state (flow.json `actions`, served by state on the rail).
+// The registry's row actions for a state (pipeline `actions`, served by state on the rail).
 const qActs = (state) => qfl.data?.line?.actions?.[state] || [];
 
 // An opened row's actions, each on its record: an item row on the slug, the repo hold on the
@@ -683,7 +683,7 @@ const qInboxShown = () => qWorkPick() === "inbox";
 const qIntakeShown = () => qWorkPick() === "intake";
 const qDispatchShown = () => qWorkPick() === "dispatch";
 
-// The board verbs on a candidate row, as flow.json's backlog `actions` name them: Start queues it,
+// The board verbs on a candidate row, as the pipeline's backlog `actions` name them: Start queues it,
 // Sooner and Later are the board's promote and demote (one release), Priority re-ranks it, and
 // Drop asks why before it posts.
 const CAND_ACTS = { start: "Start", promote: "Sooner", demote: "Later", drop: "Drop" };

@@ -18,9 +18,11 @@
 // captures' too (`captures-restore`, `notes inbox restore`), and restores them through the same CLI action table.
 
 // The quiet wait before a pushed event re-reads the review: a UI debounce, not a poll. The outbox
-// autosaves every 1.5s while typing and each save is an event. The kinds below are the ones that drop
-// the server's copy (outbox.rs REVIEW_KINDS); change both together. A resync reads at once (flowQ).
+// autosaves every 1.5s while typing and each save is an event. A resync reads at once (flowQ).
 const TRI_EVENT_IDLE_MS = 5000;
+// The kinds that drop the server's copy: outbox.rs REVIEW_KINDS, written here by agent-web's
+// the_mirrored_declarations test (`AGENT_WEB_REGEN=1`), which fails when this drifts.
+const TRI_EVENT_KINDS = ["outbox", "settings"];
 // The columns drawn, by the tasks row's keys (hub_core::tasks::Row): `title` is the line, `since`
 // its day, `hold` why it is held and `answer` the kept answer; `owner` is not drawn, so its facet
 // sits in the bar. The approve box leads the line, the buttons follow the answer.
@@ -277,7 +279,7 @@ const TRIAGE = {
   },
   show() { TRIAGE.bind(); return triRead(); },
   onEvent(ev) {
-    if (ev.kind !== "outbox" && ev.kind !== "settings") return;
+    if (!TRI_EVENT_KINDS.includes(ev.kind)) return;
     clearTimeout(tri.timer); tri.timer = setTimeout(triRead, TRI_EVENT_IDLE_MS);
   },
 };

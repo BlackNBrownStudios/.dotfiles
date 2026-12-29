@@ -9,7 +9,6 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use axum::extract::{Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -302,16 +301,10 @@ pub(crate) fn append(f: &Path, hit: &serde_json::Value) -> std::io::Result<()> {
 /// Writes the hit whole, through a temp file of its own, so two widgets that refresh at once
 /// never leave a torn file.
 pub(crate) fn record(f: &Path, hit: &serde_json::Value) -> std::io::Result<()> {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
     if let Some(dir) = f.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = f.with_extension(format!("tmp.{}", SEQ.fetch_add(1, Ordering::Relaxed)));
-    let wrote = std::fs::write(&tmp, hit.to_string()).and_then(|()| std::fs::rename(&tmp, f));
-    if wrote.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    wrote
+    agent_core::files::replace(f, hit.to_string())
 }
 
 #[cfg(test)]

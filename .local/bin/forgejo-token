@@ -40,3 +40,4 @@ tok=$("${FORGEJO_TOKEN_RBW:-rbw}" get "$entry" 2>/dev/null) || tok=""
 [ -n "$tok" ] && { printf '%s\n' "$tok"; exit 0; }
 echo "forgejo-token: no token: FORGEJO_TOKEN unset, $file missing or empty, rbw $entry unread" >&2
 exit 1
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

@@ -1,0 +1,387 @@
+use super::*;
+use serde_json::json;
+
+const FIXTURE: &str = include_str!("../../../../../tests/fixtures/factory/factory/factory.json");
+
+fn names() -> Names {
+    Names {
+        roles: BTreeSet::from(["build".into(), "review".into()]),
+        harnesses: BTreeSet::from(["claude".into(), "codex".into()]),
+    }
+}
+
+/// The fixture with `patch` laid over it, typed and validated.
+fn with(patch: Value) -> Result<Factory, String> {
+    let mut v: Value = serde_json::from_str(FIXTURE).unwrap();
+    lay(
+        &mut v,
+        patch.as_object().unwrap(),
+        "",
+        "p",
+        &mut BTreeMap::new(),
+    )?;
+    let f = serde_path(&v)?;
+    validate(&f, &names()).map(|()| f)
+}
+
+/// `patch` is refused with a line holding `says`.
+fn refused(patch: Value, says: &str) {
+    let e = with(patch.clone()).expect_err(&format!("{patch} was taken"));
+    assert!(e.contains(says), "{patch}: {e:?} does not say {says:?}");
+}
+
+fn order_without(gone: &str) -> Value {
+    let v: Value = serde_json::from_str(FIXTURE).unwrap();
+    let order = v["gates"]["order"].as_array().unwrap();
+    let kept: Vec<_> = order.iter().filter(|g| *g != gone).collect();
+    json!({"gates": {"order": kept}})
+}
+
+#[test]
+fn the_base_definition_is_valid() {
+    let f = with(json!({})).unwrap();
+    assert_eq!(f.gates.order.iter().filter(|g| *g == "hold").count(), 2);
+    assert!(f.stages["land"].worker.is_none());
+}
+
+#[test]
+fn a_required_gate_cannot_be_dropped_moved_before_the_checks_or_made_conditional() {
+    for g in REQUIRED {
+        refused(order_without(g), &format!("{g} is required after checks"));
+        refused(
+            json!({"gates": {"when": {*g: {"tier": [3]}}}}),
+            "takes no when",
+        );
+    }
+    refused(order_without(CHECKS), "checks must be in the order once");
+    refused(
+        json!({"gates": {"order": ["hold", "pin", "quarantine", "protected", "redmain", "checks"]}}),
+        "hold is required after checks",
+    );
+}
+
+#[test]
+fn an_optional_gate_can_be_dropped_and_two_can_swap() {
+    assert!(with(order_without("dups")).is_ok());
+    let order = [
+        "pin",
+        "shape",
+        "checks",
+        "redmain",
+        "protected",
+        "quarantine",
+        "pin",
+        "hold",
+    ];
+    let f = with(json!({"gates": {"order": order, "when": {"review-line": null}}})).unwrap();
+    assert_eq!(f.gates.order, order);
+}
+
+#[test]
+fn an_unknown_name_is_refused() {
+    refused(json!({"extra": 1}), "extra");
+    refused(json!({"stages": {"land": {"workr": "x"}}}), "stages.land");
+    refused(
+        json!({"stages": {"plan": {"worker": "ghost"}}}),
+        "no worker \"ghost\"",
+    );
+    refused(
+        json!({"stages": {"plan": {"prompt": "ghost"}}}),
+        "prompt \"ghost\"",
+    );
+    refused(
+        json!({"stages": {"plan": {"to": [{"stage": "ghost"}]}}}),
+        "\"ghost\", which is no stage",
+    );
+    refused(
+        json!({"workers": {"builder": {"role": "ghost"}}}),
+        "no role",
+    );
+    refused(
+        json!({"workers": {"builder": {"harness": "ghost"}}}),
+        "no harness",
+    );
+    refused(
+        json!({"workers": {"builder": {"effort": "ghost"}}}),
+        "effort",
+    );
+    refused(json!({"workers": {"builder": {"floor": "ghost"}}}), "floor");
+    refused(
+        json!({"gates": {"order": ["ghost", "checks"]}}),
+        "no gate \"ghost\"",
+    );
+    refused(
+        json!({"entry": [{"stage": "build", "when": {"mood": ["bad"]}}]}),
+        "mood",
+    );
+    refused(
+        json!({"workers": {"spare": {"role": "build", "harness": "auto", "model": "auto", "effort": "auto"}}}),
+        "spare works no stage",
+    );
+    refused(json!({"stages": {"ghost": null}}), "the base does not have");
+}
+
+#[test]
+fn split_leads_the_order_or_is_left_out() {
+    assert!(with(order_without("split")).is_ok());
+    let v: Value = serde_json::from_str(FIXTURE).unwrap();
+    let mut order: Vec<Value> = v["gates"]["order"].as_array().unwrap().clone();
+    order.swap(0, 1);
+    refused(
+        json!({"gates": {"order": order}}),
+        "split runs when the item is owned",
+    );
+}
+
+#[test]
+fn a_gates_when_reads_only_what_agent_land_knows_before_its_first_gate() {
+    for when in [
+        json!({"paths": [".github/"]}),
+        json!({"verdict": ["pass"]}),
+        json!({"sample": 4}),
+    ] {
+        refused(
+            json!({"gates": {"when": {"dups": when}}}),
+            "reads only project, tier, forge",
+        );
+    }
+    refused(json!({"gates": {"when": {"dups": {}}}}), "names no fact");
+    assert!(with(
+        json!({"gates": {"when": {"dups": {"project": ["dotfiles"], "forge": ["github"]}}}})
+    )
+    .is_ok());
+}
+
+#[test]
+fn a_rule_holds_when_each_fact_it_names_has_a_listed_value() {
+    let tier3 = When {
+        tier: Some(vec![3]),
+        ..When::default()
+    };
+    let on = |tier| Facts {
+        tier,
+        ..Facts::default()
+    };
+    assert!(tier3.holds(&on(Some(3))));
+    assert!(!tier3.holds(&on(Some(2))));
+    assert!(!tier3.holds(&on(None)), "an unread fact holds for no list");
+    assert!(When::default().holds(&on(None)));
+    let both = When {
+        project: Some(vec!["dotfiles".into()]),
+        forge: Some(vec![Forge::Github]),
+        ..When::default()
+    };
+    let f = Facts {
+        project: Some("dotfiles".into()),
+        tier: None,
+        forge: Some(Forge::Forgejo),
+    };
+    assert!(!both.holds(&f));
+    assert!(both.holds(&Facts {
+        forge: Some(Forge::Github),
+        ..f
+    }));
+    assert_eq!(both.reads(), ["forge", "project"]);
+}
+
+#[test]
+fn a_stage_nothing_reaches_or_that_never_ends_is_refused() {
+    refused(
+        json!({"stages": {"orphan": {"outputs": ["x"], "to": [{"stage": "done"}]}}}),
+        "orphan is never reached",
+    );
+    refused(
+        json!({
+            "stages": {"review": null, "land": {"to": [{"stage": "land"}], "max_runs": 2}},
+            "workers": {"reviewer": null},
+        }),
+        "never reaches done",
+    );
+}
+
+#[test]
+fn a_loop_with_no_limit_is_refused() {
+    refused(
+        json!({"stages": {"review": {"max_runs": null}}}),
+        "a loop through land, review has no limit",
+    );
+    refused(
+        json!({"stages": {"build": {"max_runs": null}}}),
+        "has no limit",
+    );
+    refused(
+        json!({"stages": {"build": {"max_runs": 0}}}),
+        "stages.build",
+    );
+}
+
+#[test]
+fn every_verdict_is_routed_and_every_rule_can_hold() {
+    refused(
+        json!({"stages": {"review": {"to": [{"stage": "land", "when": {"verdict": ["pass"]}}]}}}),
+        "ends on \"fail\" can match no rule",
+    );
+    refused(
+        json!({"stages": {"review": {"outputs": ["pass"]}}}),
+        "verdict \"fail\", which is no output",
+    );
+    refused(
+        json!({"entry": [{"stage": "build", "when": {"size": ["s"]}}]}),
+        "an item no rule matches",
+    );
+    refused(
+        json!({"entry": [{"stage": "plan", "when": {"size": []}}, {"stage": "build"}]}),
+        "never holds",
+    );
+    refused(
+        json!({"entry": [{"stage": "plan", "when": {"tier": [4]}}, {"stage": "build"}]}),
+        "tier 4",
+    );
+}
+
+#[test]
+fn a_rule_the_ones_before_it_always_beat_is_refused() {
+    refused(
+        json!({"entry": [{"stage": "build"}, {"stage": "plan", "when": {"size": ["l"]}}]}),
+        "entry: the rule to plan is never taken",
+    );
+    refused(
+        json!({"stages": {"build": {"to": [{"stage": "build"}, {"stage": "done"}]}}}),
+        "the rule to done is never taken",
+    );
+    let split = json!([
+        {"stage": "land", "when": {"verdict": ["pass"]}},
+        {"stage": "build", "when": {"verdict": ["fail"]}},
+        {"stage": "done", "when": {"verdict": ["pass", "fail"], "tier": [3]}},
+    ]);
+    refused(
+        json!({"stages": {"review": {"to": split}}}),
+        "the rule to done is never taken",
+    );
+}
+
+#[test]
+fn a_pipeline_a_view_cannot_draw_is_refused_and_only_the_base_sets_it() {
+    let f = with(json!({})).unwrap();
+    assert_eq!(
+        f.pipeline.states.first().map(|s| s.id.as_str()),
+        Some("inbox")
+    );
+    refused(
+        json!({"pipeline": {"states": []}}),
+        "pipeline: it lists no states",
+    );
+    refused(
+        json!({"pipeline": {"arrows": [{"id": "land", "from": "review", "to": "dnoe"}]}}),
+        "pipeline: arrow \"land\" feeds \"dnoe\"",
+    );
+    let dir = tree("pipeline", r#"{"pipeline": {"loops": []}}"#);
+    assert!(load(&dir, None).is_ok());
+    let e = load(&dir, Some("p")).unwrap_err();
+    assert!(
+        e.contains("projects/p.json") && e.contains("cannot set pipeline"),
+        "{e}"
+    );
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
+/// A passed head goes on to done before any rule can send it back to the review it passed.
+#[test]
+fn a_reviewed_head_is_not_reviewed_again() {
+    let to = &with(json!({})).unwrap().stages["land"].to;
+    let at = |f: &dyn Fn(&Route) -> bool| to.iter().position(f).unwrap();
+    let passed = at(&|r| r.stage == DONE && r.when.reviewed == Some(true));
+    assert!(at(&|r| r.stage == "build") < passed);
+    assert!(passed < at(&|r| r.stage == "review"));
+}
+
+/// A factory directory with the fixture as its base and `own` as project p's file.
+fn tree(name: &str, own: &str) -> PathBuf {
+    let top = std::env::temp_dir().join(format!("factory-{name}-{}", std::process::id()));
+    let dir = top.join("factory");
+    std::fs::create_dir_all(dir.join("projects")).unwrap();
+    std::fs::create_dir_all(top.join("roles")).unwrap();
+    std::fs::write(top.join("roles/build.role"), "").unwrap();
+    std::fs::write(
+        top.join("harnesses.json"),
+        r#"{"harnesses": {"codex": {}}}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("factory.json"), FIXTURE).unwrap();
+    std::fs::write(dir.join("projects/p.json"), own).unwrap();
+    dir
+}
+
+#[test]
+fn a_project_file_changes_only_its_own_project_and_is_named_for_what_it_set() {
+    let own =
+        r#"{"stages": {"review": {"max_runs": 2}}, "workers": {"reviewer": {"harness": "codex"}}}"#;
+    let dir = tree("own", own);
+    let (base, p) = (load(&dir, None).unwrap(), load(&dir, Some("p")).unwrap());
+    let other = load(&dir, Some("q")).unwrap();
+    assert_eq!(other.factory, base.factory);
+    let changed: Vec<_> = diff(&base.value, &p.value)
+        .into_iter()
+        .map(|(k, a, b)| (k, a.unwrap(), b.unwrap()))
+        .collect();
+    assert_eq!(
+        changed,
+        [
+            ("stages.review.max_runs".to_string(), json!(5), json!(2)),
+            (
+                "workers.reviewer.harness".into(),
+                json!("auto"),
+                json!("codex")
+            ),
+        ]
+    );
+    let set: Vec<_> = p
+        .set_by
+        .iter()
+        .filter(|(_, f)| *f == "projects/p.json")
+        .map(|(k, _)| k.as_str())
+        .collect();
+    assert_eq!(set, ["stages.review.max_runs", "workers.reviewer.harness"]);
+    assert_eq!(
+        p.set_by.keys().collect::<Vec<_>>(),
+        leaves(&p.value).keys().collect::<Vec<_>>()
+    );
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn a_bad_project_file_is_an_error_naming_it_and_the_base_still_loads() {
+    let dir = tree("bad", r#"{"gates": {"order": ["checks"]}}"#);
+    assert!(load(&dir, None).is_ok());
+    let e = load(&dir, Some("p")).unwrap_err();
+    assert!(
+        e.contains("projects/p.json") && e.contains("hold is required"),
+        "{e}"
+    );
+    std::fs::write(dir.join("projects/p.json"), "{").unwrap();
+    assert!(load(&dir, Some("p"))
+        .unwrap_err()
+        .contains("projects/p.json"));
+    std::fs::remove_file(dir.join("factory.json")).unwrap();
+    assert!(load(&dir, None).unwrap_err().contains("factory.json"));
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn check_names_each_bad_project_file_and_passes_a_good_tree() {
+    let dir = tree("check", "{}");
+    let known = |p: &str| Ok::<_, String>(p.to_string());
+    assert!(view::check(&dir, known, false).0);
+    let (ok, said) = view::check(&dir, |_| Ok("other".into()), false);
+    assert!(
+        !ok && said[0].contains("the project's name is other"),
+        "{said:?}"
+    );
+    std::fs::write(dir.join("projects/z.json"), r#"{"nope": 1}"#).unwrap();
+    let (ok, said) = view::check(&dir, known, false);
+    assert!(
+        !ok && said.len() == 1 && said[0].contains("projects/z.json"),
+        "{said:?}"
+    );
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}

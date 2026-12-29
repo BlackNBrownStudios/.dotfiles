@@ -76,3 +76,6 @@ impl Land {
         fail("head", format!("HEAD {} is {}'s {}, but the PR still reads {seen} after {tries} polls: re-run once {forge} catches up", cut(&here), self.c.remote, self.c.head_ref))
     }
 }
+
+#[cfg(test)]
+mod own;

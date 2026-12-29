@@ -143,9 +143,7 @@ fn section(t: i64) -> Result<String, String> {
 /// The bar `name` in KPI_THRESHOLDS.
 fn bound(name: &str) -> Result<Value, String> {
     let bars = conf::get("KPI_THRESHOLDS");
-    let lines = crate::front::settings()
-        .and_then(|s| s.kpi_lines(Path::new(&bars)))
-        .unwrap_or_default();
+    let lines = vals::bars(Path::new(&bars));
     vals::kv_last(&lines, name)
         .and_then(json::parse)
         .ok_or_else(|| format!("no {name} in {bars}"))

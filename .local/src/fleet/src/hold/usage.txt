@@ -64,6 +64,11 @@ a message.
                                   --expired lists only the holds past their until, which
                                   release ends (the shepherd's pace line names them)
   agent-hold show <resource>      print the hold file
+  agent-hold set|release|show <group>   a group of `.config/agent-hold/groups.conf` (fleet: kblab fleet hold,
+                                  release, show): set holds each member the human does not hold yet, release
+                                  ends each one the human holds and names the rest, and both then sync every
+                                  machine in the roster and print what each reads; exit 1 when one did not confirm.
+                                  A session passes --by human --quote '<their words>', and the words may name the group
   agent-hold scopes               resource<TAB>repo<TAB>path<TAB>granted, one line per --scope entry of
                                   each hold in force (path - for a whole repo, granted comma-separated)
   agent-hold covers <repo> [--for <id>...] < changed paths   exit 1, one held: line each, while a hold

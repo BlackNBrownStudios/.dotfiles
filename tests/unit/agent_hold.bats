@@ -1258,3 +1258,160 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
   [ ! -e "$AGENT_HOLD_DIR/human-Ab12Cd" ]
   refute grep -q '^released' "$SANDBOX/ask.log"
 }
+
+# -- groups: agent-hold set|release|show fleet (kblab fleet hold, release, show) --
+
+# group_fleet <host>...: a roster of this machine (here) and these peers, each a store of its own under $SANDBOX/peers
+# that a `sync` call copies this one into, as store-sync does. A name in $SANDBOX/down does not answer; one in
+# $SANDBOX/late never syncs. fleet-host-run runs the stub fleet_host_run of FLEET_HOSTS_LIB.
+group_fleet() {
+  local p
+  export GROUP_SBX="$SANDBOX" FLEET_HOSTS_LIB="$SANDBOX/fleet-hosts.sh" HOLD FLEET_HOST=here FLEET_INVENTORY="$SANDBOX/inventory.yml"
+  {
+    printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        here:\n          fleet_place: false\n'
+    for p in "$@"; do printf '        %s:\n          ansible_host: 192.0.2.40\n' "$p"; done
+  } > "$FLEET_INVENTORY"
+  : > "$SANDBOX/calls"; : > "$SANDBOX/down"; : > "$SANDBOX/late"
+  rm -f "$SANDBOX/bin/store-sync" "$SANDBOX/bin/ask-resume"
+  printf '#!/usr/bin/env bash\necho "store-sync $*" >> "%s"\n[ "$1" != fresh ] || [ ! -e "%s" ] || exit 1\n' \
+    "$SANDBOX/calls" "$SANDBOX/offline" > "$SANDBOX/bin/store-sync"
+  printf '#!/usr/bin/env bash\necho "ask-resume $*" >> "%s"\n[ ! -e "%s" ]\n' "$SANDBOX/calls" "$SANDBOX/noresume" > "$SANDBOX/bin/ask-resume"
+  chmod +x "$SANDBOX/bin/store-sync" "$SANDBOX/bin/ask-resume"
+  cat > "$FLEET_HOSTS_LIB" <<'EOF'
+fleet_host_run() {
+  local h=$1; shift
+  ! grep -qx "$h" "$GROUP_SBX/down" || return 255
+  local how=$5 root="$GROUP_SBX/peers/$h"
+  mkdir -p "$root"
+  if [ "$how" = sync ] && ! grep -qx "$h" "$GROUP_SBX/late"; then rm -rf "$root"; cp -r "$AGENT_HOLD_DIR" "$root"; fi
+  AGENT_HOLD_DIR="$root" "$HOLD" list
+}
+EOF
+}
+
+@test "set fleet holds each member and release fleet ends them, every machine confirmed" {
+  group_fleet peer1 peer2
+  run "$HOLD" set fleet --by human --until released "paused until I confirm"
+  assert_success
+  assert_line --regexp '^here +held: dispatch promote runners$'
+  assert_line --regexp '^peer1 +held: dispatch promote runners$'
+  assert_line --regexp '^peer2 +held: dispatch promote runners$'
+  run grep -h '^reason:' "$AGENT_HOLD_DIR"/{dispatch,runners,promote}
+  assert_output "$(printf 'reason: paused until I confirm\n%.0s' 1 2 3)"
+  run "$HOLD" check land
+  assert_success
+  run "$HOLD" show fleet
+  assert_success
+  assert_line --regexp '^peer2 +held: dispatch promote runners$'
+  run "$HOLD" release fleet --by human
+  assert_success
+  assert_line --regexp '^here +released$'
+  assert_line --regexp '^peer2 +released$'
+  # The answers given while held are picked up, once for the whole group.
+  run grep -c 'ask-resume --all' "$SANDBOX/calls"
+  assert_output 1
+  # Nothing held is no error, so a second release tries again what the first could not resume.
+  touch "$SANDBOX/noresume"
+  run "$HOLD" release fleet --by human
+  assert_failure 1
+  assert_output --partial 'did not resume'
+}
+
+@test "set fleet keeps the human's standing hold with its grants, and sets one with an end again" {
+  group_fleet peer1
+  "$HOLD" set dispatch --kind resource --by human --until released "mine"
+  sed -i 's/^granted: .*/granted: agent-7/' "$AGENT_HOLD_DIR/dispatch"   # a grant on their hold takes an ask, tested above
+  "$HOLD" set runners --by human --until '+1 hour' "an hour"
+  run "$HOLD" set fleet --by human --until released "all of it"
+  assert_success
+  assert_line 'already held: dispatch'
+  run grep -E '^(granted|reason):' "$AGENT_HOLD_DIR/dispatch"
+  assert_output "$(printf 'granted: agent-7\nreason: mine')"
+  run grep -E '^(until|reason):' "$AGENT_HOLD_DIR/runners"
+  assert_output 'reason: all of it'
+}
+
+@test "release fleet keeps a hold someone else set, and names it" {
+  group_fleet peer1
+  "$HOLD" set fleet --by human --until released "pause"
+  "$HOLD" release promote --by human
+  "$HOLD" set promote --by coordinator "a red"
+  run "$HOLD" release fleet --by human
+  assert_success
+  assert_line --partial 'kept: promote, held by coordinator: a red'
+  assert_line --regexp '^peer1 +held: promote$'
+}
+
+@test "a machine that does not answer or reads behind is named, and the exit is 1" {
+  group_fleet peer1 peer2 peer3
+  echo peer2 > "$SANDBOX/down"; echo peer3 > "$SANDBOX/late"
+  bats_require_minimum_version 1.5.0
+  run --separate-stderr "$HOLD" set fleet --by human --until released "pause"
+  assert_failure 1
+  # The whole report is on stderr, the one stream kblab shows of a failure.
+  assert_output ''
+  output=$stderr; mapfile -t lines <<<"$stderr"
+  assert_line --regexp '^peer1 +held: dispatch promote runners$'
+  assert_line --regexp '^peer2 +no answer; it reads the change on its next sync'
+  assert_line --regexp '^peer3 +released \(behind; it catches up on its next sync\)$'
+  run "$HOLD" check dispatch
+  assert_failure 1
+}
+
+@test "a roster that names no machine, or an origin that did not read, is a failure and not a confirmed pause" {
+  group_fleet
+  run "$HOLD" show fleet
+  assert_failure 1
+  assert_output --partial 'the roster names no other machine'
+  group_fleet peer1
+  touch "$SANDBOX/offline"
+  run "$HOLD" show fleet
+  assert_failure 1
+  assert_output --partial 'could not read the newest holds first'
+  run head -n 1 "$SANDBOX/calls"
+  assert_output 'store-sync fresh'
+}
+
+@test "set fleet over someone else's hold keeps it under, through a re-set, and release fleet puts it back" {
+  group_fleet peer1
+  "$HOLD" set promote --by coordinator --scope home-config "a red"
+  "$HOLD" set dispatch --kind load --by fleet-pace "hot"
+  cp "$AGENT_HOLD_DIR/promote" "$SANDBOX/before"
+  run "$HOLD" set fleet --by human --until '+1 hour' "pause"
+  assert_success
+  assert_line --partial 'covered: promote, held by coordinator: a red'
+  assert_line --partial 'covered: dispatch, held by fleet-pace: hot'
+  "$HOLD" set fleet --by human --until released "longer"
+  run "$HOLD" list
+  refute_output --partial 'coordinator'
+  run "$HOLD" release fleet --by human
+  assert_success
+  assert_line --partial 'kept: promote, held by coordinator: a red'
+  assert_line --partial 'kept: dispatch, held by fleet-pace: hot'
+  assert_line --regexp '^peer1 +held: dispatch promote$'
+  run diff "$SANDBOX/before" "$AGENT_HOLD_DIR/promote"
+  assert_success
+}
+
+@test "a covered hold whose until has passed is not put back" {
+  group_fleet peer1
+  "$HOLD" set promote --by coordinator --until '+1 hour' --kind resource "a red"
+  sed -i 's/^until: .*/until: 2020-01-01T00:00:00+0000/' "$AGENT_HOLD_DIR/promote"
+  under="$(base64 < "$AGENT_HOLD_DIR/promote" | tr -d '\n')"
+  "$HOLD" set fleet --by human --until released "pause"
+  printf 'under: %s\n' "$under" >> "$AGENT_HOLD_DIR/promote"
+  run "$HOLD" release fleet --by human
+  assert_success
+  assert_line 'released: promote'
+}
+
+@test "any release of dispatch or runners picks up the answers given while held, and of another resource none" {
+  group_fleet
+  "$HOLD" set land --by ops "x"; "$HOLD" release land --by ops
+  run grep -c ask-resume "$SANDBOX/calls"
+  assert_output 0
+  "$HOLD" set runners --by ops "x"; "$HOLD" release runners --by ops
+  "$HOLD" set dispatch --by ops "x"; "$HOLD" release dispatch --by ops
+  run grep -c 'ask-resume --all' "$SANDBOX/calls"
+  assert_output 2
+}

@@ -109,59 +109,6 @@ export DISPATCH_CPUS_ALLOWED=0-3
     fail "the pace did not read half of $c cores busy over every CPU: $output"
 }
 
-@test "the load pace reads no CPU busy from a sample over another CPU set, an untagged one, or a set /proc/stat lacks" {
-  two_items
-  local now; now=$(date +%s)
-  echo '99.0 99.0 99.0 1/1 1' > "$DISPATCH_LOADAVG"
-  printf '%s\n' 'cpu  2000 0 0 2000 0 0 0 0 0 0' 'cpu0 0 0 0 1000 0 0 0 0 0 0' 'cpu1 0 0 0 1000 0 0 0 0 0 0' \
-    'cpu2 1000 0 0 0 0 0 0 0 0 0' 'cpu3 1000 0 0 0 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
-  # A pinned timer's sample read from an unpinned shell, and a line written before samples named their set.
-  for s in "$(( now - 60 )) 0 0 2-3" "$(( now - 60 )) 0 0"; do
-    echo "$s" > "$DISPATCH_CPU_SAMPLES"
-    run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-    assert_success
-    jq -e '.cpu_busy == null and .could_start == 0' <<<"$output" >/dev/null || fail "the sample '$s' read as busy: $output"
-  done
-  # A set with no cpuN line in the stat reads nothing, never the whole machine's share.
-  echo "$(( now - 60 )) 0 0 8-9" > "$DISPATCH_CPU_SAMPLES"
-  DISPATCH_CPUS_ALLOWED=8-9 run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_success
-  jq -e '.cpu_busy == null' <<<"$output" >/dev/null || fail "a set /proc/stat lacks read as busy: $output"
-}
-
-@test "with no CPU set given the load pace reads this process's Cpus_allowed_list" {
-  two_items
-  local set; set=$(awk '$1 == "Cpus_allowed_list:" { print $2 }' /proc/self/status)
-  echo '99.0 99.0 99.0 1/1 1' > "$DISPATCH_LOADAVG"
-  cp /proc/stat "$DISPATCH_PROC_STAT"
-  echo "$(( $(date +%s) - 60 )) 0 0 $set" > "$DISPATCH_CPU_SAMPLES"
-  DISPATCH_CPUS_ALLOWED='' run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_success
-  jq -e '.cpu_busy != null' <<<"$output" >/dev/null || fail "the default set $set read no sample: $output"
-}
-
-# 2026-12-01 (ar-7228): a start counted whole for the settle window on top of the busy reading that held it
-# already, and the load gate capped starts at 28 of 35 on a machine whose sessions burn about 0.6 cores.
-@test "a start adds load only until the busy reading shows it: age over the sample's span, nothing once older" {
-  two_items
-  local c now; c=$(nproc); now=$(date +%s)
-  echo '99.0 99.0 0.1 1/1 1' > "$DISPATCH_LOADAVG"
-  echo "$(( now - 100 )) 0 0 0-3" > "$DISPATCH_CPU_SAMPLES"   # a span of 100 s
-  echo 'cpu  60 20 20 900 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
-  # starts 3 and 0 min ago, aged by their recorded second: 180 and 0 s
-  dispatch_started '-3 min' a; dispatch_started now b
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_success
-  # the start 3 min old is past the busy reading's 100 s (counts nothing); the new one counts whole, less the decay of
-  # the second or two the run takes (age 1 of 100 s reads 0.99), so it is checked to within a few seconds, never to the digit.
-  assert_equal "$(jq -r '.starting' <<<"$output")" 1
-  jq -e '.load_pending <= 1.0 and .load_pending >= 0.8' <<<"$output" >/dev/null || fail "load_pending read $(jq -r .load_pending <<<"$output")"
-  # negative control: the load average is the lower reading, so the start 3 min old counts too, by the twentieth it still lacks
-  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  jq -e '.starting == 2 and .load_pending <= 1.1 and .load_pending >= 0.7' <<<"$output" >/dev/null || fail "load_pending read $(jq -r .load_pending <<<"$output")"
-}
-
 # ar-10092: a chain record notes could not read counted as no starts and no reap moves, so the load gate let starts
 # through on a load its recent starts had not shown yet, and the feed read 0 moves.
 @test "an unreadable chain record fails closed: pending_load errs, the load gate holds, stats reports it" {

@@ -104,35 +104,64 @@ setup() {
   assert_success
 }
 
-# docs/architecture.md "Rust or bash" gives every agent-system bash file a verdict and an owner
-# (ar-8548, widened by ar-10973): each .local/src/<tool>/lib/*.sh, and each bash file (a .sh name
-# or a sh or bash shebang) in .local/src, .local/src/<dir>, .local/bin, .local/lib, .claude/hooks
-# and .config/shared-hooks; a file outside the agent system has a row saying so. A row's first
-# cell is a tool (it names files in that tool's lib/) or a repo dir starting with a dot (files
-# under it). A file added with no row, or a row left naming a file a port deleted, fails here,
-# so the PR that changes the files edits the map. A file in two rows is a second verdict, and fails too.
-@test "Rust or bash: every agent-system bash file has one row in docs/architecture.md, and every row names a file" {
-  local map tree missing stale twice f
-  map=$(awk '/^### Rust or bash$/ { on = 1; next } on && /^#/ { exit } on && /^\| `/' "$REPO_ROOT/docs/architecture.md" |
-    awk -F'|' '{ where = $2; gsub(/[` ]/, "", where); n = split($3, a, "`")
-      for (i = 2; i <= n; i += 2) print (where ~ /^\./ ? where "/" a[i] : ".local/src/" where "/lib/" a[i]) }' | sort)
+# rust_or_bash_gaps <root>: prints each agent-system bash file under <root> whose verdict line is
+# missing, doubled or malformed. Every bash file the scan covers (each .local/src/<tool>/lib/*.sh, and
+# each .sh name or sh/bash shebang in .local/src, .local/src/<dir>, .local/bin, .local/lib,
+# .claude/hooks and .config/shared-hooks) carries one line
+#   # Rust or bash: <Rust or Bash verdict> | carried by: <row, phase or stays> | system: <system>
+# (docs/architecture.md "Rust or bash" holds the rule; ar-8548, ar-10973, ar-10692). The verdict
+# lives in the file, so a port that deletes a file deletes its verdict and edits no shared doc.
+rust_or_bash_gaps() {
+  local root=$1 f n
   # Symlinks (mode 120000) point at a file listed under its own path; a submodule (160000, gungan)
   # has its own repo.
-  tree=$(git -C "$REPO_ROOT" ls-files -s -- ':(glob).local/src/*/lib/*.sh' ':(glob).local/src/*' ':(glob).local/src/*/*' \
+  git -C "$root" ls-files -s -- ':(glob).local/src/*/lib/*.sh' ':(glob).local/src/*' ':(glob).local/src/*/*' \
     .local/bin .local/lib .claude/hooks .config/shared-hooks | awk '$1 != 120000 && $1 != 160000 { print $4 }' |
     while read -r f; do
-      [[ "$f" == *.sh ]] || grep -qE '^#!.*[/ ](ba)?sh( |$)' <<<"$(head -n 1 "$REPO_ROOT/$f" | tr -d '\0')" && echo "$f"
-    done | sort -u)
-  # An empty read on either side is a broken parse, not a clean map.
-  [ "$(grep -c . <<<"$map")" -gt 300 ] || fail "read $(grep -c . <<<"$map") files from the Rust or bash table; its heading or row shape changed"
-  [ "$(grep -c . <<<"$tree")" -gt 300 ] || fail "git ls-files found $(grep -c . <<<"$tree") bash files in the scanned dirs"
-  missing=$(comm -13 <(sort -u <<<"$map") - <<<"$tree")
-  stale=$(comm -23 <(sort -u <<<"$map") - <<<"$tree")
-  twice=$(uniq -d <<<"$map")
-  [ -z "$missing$stale$twice" ] || fail "docs/architecture.md \"Rust or bash\" is out of date: give each file one row (verdict, carried by, system)
-no row: ${missing:-none}
-no file: ${stale:-none}
-in two rows: ${twice:-none}"
+      # A tracked file the checkout left out (CI's sparse fonts) has no text to scan.
+      [ -f "$root/$f" ] || continue
+      [[ "$f" == *.sh ]] || grep -qE '^#!.*[/ ](ba)?sh( |$)' <<<"$(head -n 1 "$root/$f" | tr -d '\0')" || continue
+      echo "file:$f"
+      n=$(grep -c '^# Rust or bash: ' "$root/$f")
+      if [ "$n" = 0 ]; then echo "no verdict line: $f"
+      elif [ "$n" -gt 1 ]; then echo "$n verdict lines: $f"
+      else grep -qE '^# Rust or bash: (Rust|Bash)[,:] .+ \| carried by: .+ \| system: [a-z-]+$' "$root/$f" ||
+        echo "malformed verdict line (Rust|Bash ... | carried by: ... | system: ...): $f"
+      fi
+    done
+}
+
+@test "Rust or bash: every agent-system bash file carries one well-formed verdict line" {
+  run rust_or_bash_gaps "$REPO_ROOT"
+  assert_success
+  # An empty scan is a broken read, not a clean tree.
+  [ "$(grep -c '^file:' <<<"$output")" -gt 300 ] || fail "git ls-files found $(grep -c '^file:' <<<"$output") bash files in the scanned dirs"
+  local gaps
+  gaps=$(grep -v '^file:' <<<"$output" || true)
+  [ -z "$gaps" ] || fail "give each file one last line '# Rust or bash: <verdict> | carried by: <owner> | system: <system>' (docs/architecture.md \"Rust or bash\"):"$'\n'"$gaps"
+}
+
+# The negative control: a lib with no line, one with two and one malformed fail; a well-formed lib
+# passes, and a deleted lib leaves nothing to fix.
+@test "the Rust or bash check fails a lib with no, two or a malformed verdict line, and passes once it is deleted" {
+  local fix="$BATS_TEST_TMPDIR/repo" ok='# Rust or bash: Bash: glue | carried by: stays | system: dispatch'
+  mkdir -p "$fix/.local/src/t/lib"
+  printf '%s\n' 'x=1' "$ok" >"$fix/.local/src/t/lib/good.sh"
+  printf '%s\n' 'x=1' >"$fix/.local/src/t/lib/none.sh"
+  printf '%s\n' "$ok" "$ok" >"$fix/.local/src/t/lib/two.sh"
+  printf '%s\n' '# Rust or bash: maybe' >"$fix/.local/src/t/lib/bad.sh"
+  git -C "$fix" init -q -b main
+  git -C "$fix" add -A
+  run rust_or_bash_gaps "$fix"
+  assert_success
+  assert_output --partial 'no verdict line: .local/src/t/lib/none.sh'
+  assert_output --partial '2 verdict lines: .local/src/t/lib/two.sh'
+  assert_output --partial 'malformed verdict line (Rust|Bash ... | carried by: ... | system: ...): .local/src/t/lib/bad.sh'
+  [ "$(grep -vc '^file:' <<<"$output")" = 3 ] || fail "$output"
+  git -C "$fix" rm -qf .local/src/t/lib/none.sh .local/src/t/lib/two.sh .local/src/t/lib/bad.sh
+  run rust_or_bash_gaps "$fix"
+  assert_success
+  assert_output 'file:.local/src/t/lib/good.sh'
 }
 
 # rust_inputs_missing <root>: prints each outside path a crate source under <root> names that

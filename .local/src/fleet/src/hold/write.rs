@@ -165,8 +165,38 @@ fn set_until(a: &SetArgs) -> Result<(bool, Option<i64>, i64), i32> {
     Ok((released, u, now))
 }
 
+/// The `under:` value of the hold about to replace `f`. A group set covers another holder's hold, a
+/// claim aside (it may end first, and that stage would start alone): the covered one is kept whole,
+/// and the release that ends the cover puts it back (release's end_hold). A re-set of a cover carries
+/// it on.
+fn cover(ctx: &Ctx, f: &Path) -> String {
+    let under = field(f, "under");
+    if !under.is_empty()
+        || ctx.group.is_empty()
+        || !f.is_file()
+        || field(f, "by") == "human"
+        || hold_kind(f) == "claim"
+        || expired(f)
+    {
+        return under;
+    }
+    let kept: String = fs::read_to_string(f)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.starts_with("lowered: "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    eprintln!(
+        "covered: {}, held by {}: {}; it stands again on release",
+        super::name_of(f),
+        field(f, "by"),
+        field(f, "reason")
+    );
+    crate::base64::encode(kept.as_bytes())
+}
+
 /// The new hold file.
-fn set_body(f: &Path, resource: &str, a: &SetArgs, by: &str, u: Option<i64>) -> String {
+fn set_body(ctx: &Ctx, f: &Path, resource: &str, a: &SetArgs, by: &str, u: Option<i64>) -> String {
     // A re-set keeps what `lower` changed, so the release that ends it still restores it, and its
     // since, while it stays the same kind of hold: it has stood since it was first set, which is
     // what hold-age ages. A new kind is a new hold (a load hold re-set as a human's lockdown, a set
@@ -191,6 +221,7 @@ fn set_body(f: &Path, resource: &str, a: &SetArgs, by: &str, u: Option<i64>) -> 
             ("lowered", lowered),
             ("until", u.map(clock::local_iso).unwrap_or_default()),
             ("quote", crate::store::text::cut(&a.quote, 300)),
+            ("under", cover(ctx, f)),
         ]),
         oneline(&a.reason)
     )
@@ -247,7 +278,7 @@ pub(super) fn set(ctx: &Ctx, args: &[String]) -> Run {
     if field(&f, "by") == "human" && !expired(&f) && by != "human" {
         return Err(die(1, format!("agent-hold set: the human set {resource}, so a re-set by {by} is refused (its grants would need no ask); ask the human, or release it on their word")));
     }
-    let body = set_body(&f, resource, &a, &by, u);
+    let body = set_body(ctx, &f, resource, &a, &by, u);
     // Re-setting an existing hold replaces it (new reason, new roster, no grants, the same since),
     // atomically, so a reader never sees half a file.
     // gate: none
@@ -259,7 +290,7 @@ pub(super) fn set(ctx: &Ctx, args: &[String]) -> Run {
 }
 
 /// `body` written to a hidden temp beside `f`, renamed over it under the holds' lock.
-fn replace(f: &Path, body: &str) -> std::io::Result<()> {
+pub(super) fn replace(f: &Path, body: &str) -> std::io::Result<()> {
     let tmp = agent_core::files::temp_beside(f);
     let r = fs::OpenOptions::new()
         .write(true)

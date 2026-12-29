@@ -33,6 +33,8 @@ human<->agent loop, and the piece that was missing.
   ask-resume --dry-run     print what would run, run nothing
 
 Without this, an answer is only a field on disk: an agent posts a gate, you answer";
+/// The turns a model resume runs for.
+const MAX_TURNS: &str = "60"; // limit(fact): the bash's own cap on a resume run
 /// The hidden verb the detached model run re-enters this binary with.
 const CLOSE_VERB: &str = "__close-out";
 /// `agent-queue move` exits: the item has a PR (7), its plan phase box is still open (9).
@@ -105,22 +107,25 @@ fn parse(args: &[String]) -> Result<(bool, String), i32> {
     Ok((dry, target))
 }
 
-/// Resume every line of `resumable --all`, counting the ones a switched-off runner did not hold.
+/// Resume every line of `resumable --all`, counting the ones that ran; exit 1 when one could not
+/// start (one a hold or a switched-off runner kept is no failure: the release or the switch picks it up).
 fn resume_all(env: &Env, dry: bool, list: &str) -> i32 {
-    let mut n = 0;
+    let (mut n, mut failed) = (0, 0);
     for line in list.lines() {
         let (id, project, cmd) = fields(line);
         if id.is_empty() {
             continue;
         }
-        if run_resume(env, dry, &id, &project, &cmd) != EX_TEMPFAIL {
-            n += 1;
+        match run_resume(env, dry, &id, &project, &cmd) {
+            0 => n += 1,
+            EX_TEMPFAIL => {}
+            _ => failed = 1,
         }
     }
     if n > 0 {
         eprintln!("{TOOL}: resumed {n}");
     }
-    0
+    failed
 }
 
 /// A `resumable` line's id, project and command, its tabs read as `read` with IFS=tab reads them:
@@ -159,7 +164,11 @@ fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str) -> i32 {
         }
     }
     let shell = cmd.strip_prefix("run:").map(str::to_string);
-    if shell.is_none() && model_resume_off(env, id) {
+    let off = match shell {
+        Some(_) => start_held(id, &cmd, &RealQueue(q)),
+        None => model_resume_off(env, id),
+    };
+    if off {
         return EX_TEMPFAIL;
     }
     let mut slug = format!("{TOOL}-{id}");
@@ -209,6 +218,7 @@ fn detach_words(
             "systemd-run",
             "--user",
             "--scope",
+            "--expand-environment=no",
             "--quiet",
             "setsid",
             "-f",
@@ -218,7 +228,16 @@ fn detach_words(
     };
     let mut words: Vec<String> = detacher.iter().map(|w| w.to_string()).collect();
     match shell {
-        Some(s) if start => words.extend(["bash".into(), "-c".into(), s, TOOL.into()]),
+        // Detached, a start would read as the human's own, so it names the ask: a hand origin would
+        // lend its session their trust.
+        Some(s) if start => words.extend([
+            "env".into(),
+            "START_ORIGIN=ask".into(),
+            "bash".into(),
+            "-c".into(),
+            s,
+            TOOL.into(),
+        ]),
         Some(s) => words.extend([
             "bash".into(),
             "-c".into(),
@@ -230,10 +249,6 @@ fn detach_words(
             let exe = crate::front::own_exe()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| TOOL.into());
-            let turns = std::env::var("ASK_RESUME_MAX_TURNS")
-                .ok()
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| "60".into());
             words.extend([
                 "env".into(),
                 format!("AGENT_QUEUE_ITEM={slug}"),
@@ -242,7 +257,7 @@ fn detach_words(
                 exe,
                 CLOSE_VERB.into(),
                 cmd.to_string(),
-                turns,
+                MAX_TURNS.into(),
                 slug.to_string(),
                 sid.to_string(),
             ]);
@@ -278,12 +293,61 @@ fn model_item(
 /// A switched-off runner starts no MODEL resume and marks none resumed: agentctl-run would refuse the
 /// call after the mark, and the answer would go nowhere with its "resumed_at is empty" signal gone.
 fn model_resume_off(env: &Env, id: &str) -> bool {
+    // The runners hold stops them too, so a fleet pause needs no switch of its own here.
+    if let Some(held) = runners_held() {
+        eprintln!("{TOOL}: {id}: {held}; nothing resumed (the release picks it up)");
+        return true;
+    }
     if !env.runner_off(TOOL) {
         return false;
     }
     eprintln!(
         "{TOOL}: {id}: runner.{TOOL}.ENABLED is not yes; nothing resumed (agentctl enable {TOOL})"
     );
+    true
+}
+
+/// agent-hold's check in this process: its exit and stdout line. Only exit 1 is a hold.
+fn hold_check(args: &[&str]) -> (i32, String) {
+    let r = crate::kept::Tool::new("agent-hold", crate::hold::main)
+        .call(args)
+        .run();
+    (r.rc, r.out.trim_end().to_string())
+}
+
+/// The held line of the runners hold in force here (the fleet's, else this machine's), if one stands.
+fn runners_held() -> Option<String> {
+    let mine = format!("runners.{}", crate::hosts::short_name());
+    ["runners", mine.as_str()].iter().find_map(|r| {
+        let (rc, out) = hold_check(&["check", r, "--no-caller"]);
+        if rc > 1 {
+            eprintln!("agent-hold check {r} failed (exit {rc})");
+        }
+        (rc == 1).then_some(out)
+    })
+}
+
+/// A dispatch hold stands and grants neither the item a `run:` start opens nor its row, so the start
+/// waits, unmarked, for the release: it opens a session, which is what the hold stops.
+fn start_held(id: &str, cmd: &str, q: &dyn Queue) -> bool {
+    let Some(slug) = start_slug(cmd) else {
+        return false;
+    };
+    let v = q
+        .show(&slug)
+        .and_then(|o| json::parse(o.trim()))
+        .unwrap_or_default();
+    let row = field(&v, "row");
+    let row = row.rsplit(':').next().unwrap_or_default();
+    let mut args = vec!["check", "dispatch", "--no-caller", "--for", slug.as_str()];
+    if !row.is_empty() {
+        args.push(row);
+    }
+    let (rc, held) = hold_check(&args);
+    if rc != 1 {
+        return false;
+    }
+    eprintln!("{TOOL}: {id}: {held}; nothing started (the release picks it up)");
     true
 }
 

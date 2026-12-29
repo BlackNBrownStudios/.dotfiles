@@ -93,3 +93,4 @@ machine_level() {
 # back 0. A level the levels file does not list scales nothing and says so on stderr: a bad hand
 # edit must not stop dispatch (machine_level.bats checks the real files agree).
 level_scale() { _mm_core scale "$@"; }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

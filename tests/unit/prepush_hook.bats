@@ -21,13 +21,17 @@ setup() {
   export AGENT_HOLD_DIR="$BATS_TEST_TMPDIR/holds" # no hold in force unless a test stubs one
   # The suite HOME is a throwaway one: the toolchains are the account's (RUSTUP_HOME, CARGO_HOME; rustup proxies need both).
   export RUSTUP_HOME="${RUSTUP_HOME:-${ACCOUNT_HOME:-$HOME}/.rustup}" CARGO_HOME="${CARGO_HOME:-${ACCOUNT_HOME:-$HOME}/.cargo}"
+  # The rust step's build slot and slice are fixtures (helpers/slice.bash): a slice with no limit, no user bus, no CPU pin.
+  load '../helpers/slice'
+  export DOTFILES_AUTOPULL_BUILD_DIR="$BATS_TEST_TMPDIR/build" XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR" FLEET_CAP_DROPIN_DIR="$BATS_TEST_TMPDIR/dropins"
+  slice_fixture "$BATS_TEST_TMPDIR/cg" max 0
 }
 
 # mkrepo: an empty repo with the hook, one commit, and origin/main at it.
 mkrepo() {
   mkdir -p "$W/.githooks" "$W/tests/unit" "$W/.local/lib"
   cp "$HOOK" "$W/.githooks/pre-push"
-  cp "$REPO/.local/lib/machine-role.sh" "$W/.local/lib/"
+  cp "$REPO/.local/lib/machine-role.sh" "$REPO/.local/lib/build-scope.sh" "$W/.local/lib/"
   git -C "$W" init -q -b main
   git -C "$W" config user.name t && git -C "$W" config user.email t@t
   printf 'x\n' >"$W/README"
@@ -95,6 +99,49 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   assert_success
   run cat "$CALLS"
   assert_line "rust CLIPPY=1 RUST_TESTS=0 .local/src/c1"
+}
+
+@test "the rust step builds in the host's build slot with a job cap, and is left to CI while another build holds it, the slice has no room or its cap killed it (ar-11404)" {
+  mkrepo; stubs
+  stub tests/rust.sh 'echo "rust jobs=$CARGO_BUILD_JOBS $*" >>"$CALLS"'
+  export STUB_CRATES=.local/src/c1
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  assert_success
+  run cat "$CALLS"
+  assert_output --regexp '^rust jobs=[1-9][0-9]* \.local/src/c1$'
+
+  : >"$CALLS"
+  mkdir -p "$DOTFILES_AUTOPULL_BUILD_DIR"
+  exec 8>"$DOTFILES_AUTOPULL_BUILD_DIR/build.lock"
+  flock 8
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  exec 8>&-
+  assert_success
+  [[ "$stderr" == *"rust left to CI (another build held the build slot"* ]] || fail "$stderr"
+  [ ! -s "$CALLS" ]
+
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  assert_success
+  [[ "$stderr" == *"rust left to CI (the user slice had no room for a build"* ]] || fail "$stderr"
+  [ ! -s "$CALLS" ]
+
+  # killed at its scope's cap: nothing said of the sources; any other red still refuses
+  slice_fixture "$BATS_TEST_TMPDIR/cg" max 0
+  stub tests/rust.sh 'exit 137'
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  assert_success
+  [[ "$stderr" == *"rust left to CI (killed at its scope's memory cap, exit 137)"* ]] || fail "$stderr"
+  stub tests/rust.sh 'echo "clippy: c1 FAILED"; exit 1'
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  assert_failure 1
+  [[ "$stderr" == *"rust fmt+clippy FAILED"* && "$stderr" == *"clippy: c1 FAILED"* ]] || fail "$stderr"
+
+  # a slot that cannot be taken says why and refuses
+  rm -rf "$DOTFILES_AUTOPULL_BUILD_DIR" && : >"$DOTFILES_AUTOPULL_BUILD_DIR"
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  assert_failure 1
+  [[ "$stderr" == *"rust: the build slot could not be taken (exit 1)"* ]] || fail "$stderr"
 }
 
 @test "a load hold leaves clippy to CI while fmt and lint still run, and with none clippy runs (ar-11753)" {
@@ -264,14 +311,17 @@ realrepo() {
   mkrepo
   mkdir -p "$W/.local/src/tmux" "$W/.local/src/neg/src"
   mkdir -p "$W/tests/fixtures/settings"
-  for f in lint.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-waiting-state.py lint-dead-code.py lint-port-ratchet.py ratchet_git.py lint-old-names.py lint-layers.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json pick.sh rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
+  for f in lint.sh cpus.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-dead-code.py lint-port-ratchet.py ratchet_git.py lint-old-names.py lint-layers.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json pick.sh rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
   cp "$REPO/.shellcheckrc" "$W/"
   # the tree files the real lint reads: test-pick's libs, and skill-drift with its retired list (RULE 6)
-  local lib=(.config/fleet-dispatch/gates.tsv .local/lib/test-pick.sh .local/lib/uncomment.sh .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired)
+  local lib=(.config/fleet-dispatch/gates.tsv .local/lib/test-pick.sh .local/lib/uncomment.sh .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired .local/bin/repo-layout-check)
   for f in "${lib[@]}"; do mkdir -p "$W/$(dirname "$f")"; cp "$REPO/$f" "$W/$f"; done
   : >"$W/tests/broad.txt"
+  # the layout table (RULE 19): one glob row for whatever a test puts at the root
+  mkdir -p "$W/docs"
+  printf '## Layout\n\n| Path | Holds |\n| --- | --- |\n| `*` | the fixture |\n' >"$W/docs/architecture.md"
   # the layer lint's conf (RULE 18): one tool and its module, so the rule reads a tree here too
   mkdir -p "$W/.config/shape-grow" "$W/.local/src/fleet/src"
   printf 'layer 1 agent-queue\nmodule agent-queue queue\n' >"$W/.config/shape-grow/coupling.conf"
@@ -353,16 +403,34 @@ realrepo() {
   [[ "$stderr" == *"NOT INSTALLED, and this run requires it"* && "$stderr" == *"pacman -S shellcheck"* ]]
 }
 
-@test "lint.sh runs shellcheck in batches, and one failing batch fails the gate (ar-8476)" {
+@test "lint.sh runs shellcheck in batches, and one failing or killed batch fails the gate (ar-8476, ar-11787)" {
   realrepo
-  local sc="$BATS_TEST_TMPDIR/sc" calls="$BATS_TEST_TMPDIR/sc-calls" files=() i
-  # one line per process: how many files it got; the second process fails
-  printf '#!/bin/sh\nn=0; for a; do case $a in -*) ;; *) n=$((n+1));; esac; done\necho "$n" >>"%s"\n[ "$(wc -l <"%s")" -ne 2 ]\n' "$calls" "$calls" >"$sc"
+  local sc="$BATS_TEST_TMPDIR/sc" calls="$BATS_TEST_TMPDIR/sc-calls" files=() i how
+  # one line per process: how many files it got; the process that gets cpus.sh, in the last batch, fails or kills its job
+  printf '#!/bin/sh\nn=0; hit=; for a; do case $a in -*) ;; *) n=$((n+1));; esac; case $a in */cpus.sh) hit=1;; esac; done\necho "$n" >>"%s"\n[ -z "$hit" ] || eval "$SC_HIT"\n' "$calls" >"$sc"
   chmod +x "$sc"
-  for i in $(seq 1 30); do files+=("$W/tests/lint.sh"); done
-  LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$W/tests/lint.sh" --only "${files[@]}"
-  [ "$(paste -sd, "$calls")" = "25,5" ]
-  [[ "$stderr" == *"shellcheck: FAILED at severity=error (30 files)"* ]]
+  for i in $(seq 1 24); do files+=("$W/tests/lint.sh"); done
+  files+=("$W/tests/cpus.sh")
+  # only the shellcheck lines are asserted: the house rules scan the whole tree and may fail for their own reasons
+  for how in 'exit 1' 'kill -9 $PPID'; do
+    : >"$calls"
+    SC_HIT=$how LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$W/tests/lint.sh" --only "${files[@]}"
+    assert_failure 1
+    [ "$(sort -n "$calls" | paste -sd,)" = "5,10,10" ]
+    [[ "$stderr" == *"shellcheck: FAILED at severity=error (25 files)"* ]] || fail "$how: $stderr"
+  done
+  [[ "$stderr" == *"lint: shellcheck-20 did not finish"* ]] || fail "$stderr"
+}
+
+@test "lint.sh fails on a listed rule with no function, and on a rule function no list names (ar-11787)" {
+  realrepo
+  cd "$W"
+  run tests/lint.sh --only tests/lint.sh
+  refute_output --partial 'the rule lists'
+  sed -i.orig 's/^rule_layers()/rule_strays()/' tests/lint.sh
+  run tests/lint.sh --only tests/lint.sh
+  assert_failure
+  assert_output --partial 'the rule lists and the rule_ functions differ: layers strays'
 }
 
 @test "lint.sh stops the shellcheck pass at LINT_DEADLINE, naming how far it got and the pod's CPU (ar-10331)" {
@@ -378,9 +446,35 @@ realrepo() {
   [[ "$stderr" == *"shellcheck: FAILED at severity=error (30 files)"* ]]
   # Negative control: a deadline still ahead runs every batch, under its cap, and passes.
   LINT_DEADLINE=$(($(date +%s) + 3600)) LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$W/tests/lint.sh" --only "${files[@]}"
-  [ "$(wc -l <"$calls")" -eq 2 ]
+  [ "$(wc -l <"$calls")" -eq 3 ]
   [[ "$output" == *"shellcheck: clean at severity=error (30 files)"* ]]
   [[ "$stderr" != *"STOPPED"* ]]
+}
+
+@test "lint.sh ends a stalled rule at LINT_DEADLINE, names it and prints the others' reports (ar-11787)" {
+  realrepo
+  cd "$W"
+  stub sc 'exit 0'
+  # one job at a time, so the shellcheck batch is still waiting behind the stalled rule at the deadline
+  printf '#!/bin/sh\necho 1\n' >tests/cpus.sh
+  sed -i.orig 's/^rule_layers() {$/&\n  read -rt 120 _ <> <(:)/' tests/lint.sh
+  LINT_DEADLINE=$(($(date +%s) + 10)) LINT_SHELLCHECK_BIN="$W/sc" run --separate-stderr tests/lint.sh --only tests/cpus.sh
+  assert_failure 1
+  assert_line 'house-rules: every tmux script has a source guard'
+  [[ "$stderr" == *"lint: layers did not finish"* ]] || fail "$stderr"
+  # a batch that never started is not counted as checked
+  [[ "$stderr" == *"shellcheck: STOPPED at the lint deadline, 0 of 1 files checked"* ]] || fail "$stderr"
+}
+
+@test "lint.sh started past LINT_DEADLINE starts no rule, so a stalled one cannot hold the job (ar-11787)" {
+  realrepo
+  cd "$W"
+  stub sc 'exit 0'
+  sed -i.orig 's/^rule_layers() {$/&\n  read -rt 120 _ <> <(:)/' tests/lint.sh
+  LINT_DEADLINE=$(($(date +%s) - 1)) LINT_SHELLCHECK_BIN="$W/sc" run --separate-stderr timeout 60 tests/lint.sh --only tests/cpus.sh
+  assert_failure 1
+  [[ "$stderr" == *"lint: layers did not finish"* ]] || fail "$stderr"
+  [[ "$stderr" == *"lint: sed-subjects did not finish"* ]] || fail "$stderr"
 }
 
 @test "the lint job's LINT_GUARD is its timeout-minutes in seconds and its clock starts after the queue check (ar-10331)" {

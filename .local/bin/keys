@@ -201,6 +201,7 @@ wrap_tmux() {
     local sock dir n
     sock="$(tmux_socket)" || return 0
     dir="$(mktemp -d "${TMPDIR:-/tmp}/keys-wrap.XXXXXX")" || return 0
+    trap 'rm -rf "$dir"' EXIT
     tmux_binds "$sock" > "$dir/before"
     tmux_bind_lines wrap < "$dir/before" > "$dir/wrapped"
     if [ -s "$dir/wrapped" ]; then
@@ -229,7 +230,7 @@ wrap_tmux() {
                 "keys: $n bind(s) not counted, kept as they were: $(cut -f2 "$dir/bad" | paste -sd' ')"
         fi
     fi
-    rm -rf "$dir"
+    rm -rf "$dir"; trap - EXIT
 }
 
 # usage [days]: every key of each layer the log has presses for, least used first: presses, days
@@ -353,3 +354,4 @@ case "${1:-}" in
     -*) echo "keys: unknown argument '$1' (try --help)" >&2; exit 2 ;;
     *) sheet "$1" ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

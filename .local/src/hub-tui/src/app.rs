@@ -436,6 +436,8 @@ pub enum Msg {
     ReleaseFile,
     /// One project's changelog for the ask numbered first, or why it could not be read.
     Changelog(Result<Changelog, String>),
+    /// The opened project's Changelog tab: the read asked for (`App::read_proj_changelog`).
+    ProjChangelog(String, Result<Changelog, String>),
     /// One app's checks (`hub_core::app_status`), for the project named.
     AppStatus(String, Box<Result<hub_core::app_status::AppStatus, String>>),
     /// A release or version page read (`ReleasesView::answer`).
@@ -824,6 +826,7 @@ pub struct App {
 /// The Sessions tab's open detail, as a section `seek` goes to.
 const DETAIL: &str = "detail";
 
+mod changelog;
 mod read;
 
 mod acts;
@@ -844,9 +847,9 @@ mod trader;
 pub struct InnerOn {
     /// Reports: Today or Archive.
     pub reports: &'static str,
-    /// Settings: Fleet, Bars or Switches.
+    /// Settings: Fleet or Switches.
     pub settings: &'static str,
-    /// Settings' Fleet and Bars table views (`settingstab::Tables`).
+    /// Settings' Fleet table view (`settingstab::Tables`).
     pub tables: crate::settingstab::Tables,
 }
 

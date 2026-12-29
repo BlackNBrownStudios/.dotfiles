@@ -634,7 +634,9 @@ mod tests {
         for (slug, origin) in [
             ("fleet", "origin: run\n"),
             ("own", ""),
+            // A fleet item resumed once: a human's own resume records no origin (ar-11643).
             ("back", "origin: resume\n"),
+            ("scratch", "origin: scratch\n"),
         ] {
             write(
                 &s.0.join(format!("running/20261223-110302-{slug}.md")),
@@ -646,11 +648,14 @@ mod tests {
             Ok(Conf::from(Path::new("/nonexistent"), live))
         };
         let pin = |slug: &str| model_pin(&s.0, slug, conf).unwrap();
-        assert_eq!(
-            pin("fleet"),
-            "ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 "
-        );
-        for slug in ["own", "back", "gone", ""] {
+        for slug in ["fleet", "back"] {
+            assert_eq!(
+                pin(slug),
+                "ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ",
+                "{slug}"
+            );
+        }
+        for slug in ["own", "scratch", "gone", ""] {
             assert_eq!(pin(slug), "", "{slug}");
         }
     }
@@ -710,6 +715,25 @@ mod tests {
             got[0].cmd
         );
         assert!(bg_shells(&s.0, "77").is_empty());
+    }
+
+    #[test]
+    fn a_shell_listing_is_its_pid_and_command_cut_at_100_characters() {
+        let long = "x".repeat(150);
+        let shells = [
+            Shell {
+                pid: "302".into(),
+                cmd: "scripts/test/suite.sh'".into(),
+            },
+            Shell {
+                pid: "303".into(),
+                cmd: long,
+            },
+        ];
+        let got = shell_lines(&shells, "  shell ");
+        assert_eq!(got[0], "  shell 302  scripts/test/suite.sh'");
+        assert_eq!(got[1], format!("  shell 303  {}", "x".repeat(95)));
+        assert!(shell_lines(&[], "    ").is_empty());
     }
 
     #[test]

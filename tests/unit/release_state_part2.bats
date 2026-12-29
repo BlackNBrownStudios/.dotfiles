@@ -67,12 +67,28 @@ load 'release_state/common'
   assert_equal "$(row web-prod | jq -c '[.pinned.provenance, .provenance]')" '["outside","outside"]'
 }
 
+@test "provenance: a monorepo app's tags are held to the cut workflow on its own key, before its repo's (ar-11678)" {
+  ship "start (#2)" web-v1.0.0
+  commit_tag "cut (#3)" web-v1.0.1 cut-web.yml
+  commit_tag "repo cut (#4)" web-v1.0.2 cut.yml
+  # The lane keys a monorepo app by project, as bnb-studios in bnb-platform: no infra row.
+  printf '{"web": {"cut_workflow": "cut-web.yml"}}' > "$RELEASE_CUT_CONF"
+  run "$RS" provenance web
+  assert_success
+  assert_equal "$(jq -sc 'map([.tag, .provenance])' <<<"$output")" '[["web-v1.0.2","outside"],["web-v1.0.1","flow"],["web-v1.0.0","flow"]]'
+  # Negative control: with only the repo's row, the repo's workflow is the cutter, as a playground game's.
+  printf '{"infra": {"cut_workflow": "cut.yml"}}' > "$RELEASE_CUT_CONF"
+  run "$RS" provenance web
+  assert_success
+  assert_equal "$(jq -sc 'map([.tag, .provenance])' <<<"$output")" '[["web-v1.0.2","flow"],["web-v1.0.1","outside"],["web-v1.0.0","flow"]]'
+}
+
 @test "provenance: a started line with no cut workflow in the release-cut registry says so" {
   ship "start (#2)" web-v1.0.0
   export RELEASE_CUT_CONF="$SANDBOX/no-such.json"
   run "$RS" refresh web
   assert_success
-  assert_equal "$(jq -r '.releases.web.note' "$RELEASE_STATE_DIR/state.json")" "no cut_workflow for infra in $SANDBOX/no-such.json"
+  assert_equal "$(jq -r '.releases.web.note' "$RELEASE_STATE_DIR/state.json")" "no cut_workflow for web or its repo infra in $SANDBOX/no-such.json"
   # Negative control: with no releaseFrom there is no line to hold, so no note.
   jq 'del(.trackers.web.releaseFrom)' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
   run "$RS" refresh web
@@ -129,7 +145,7 @@ load 'release_state/common'
   local d; d="$(row shop-prod | jq -c .deploys)"
   assert_equal "$(jq -c '.history | map(.provenance)' <<<"$d")" '["outside","legacy","legacy"]'
   assert_equal "$(jq '[.. | objects | select(has("recorded"))] | length' <<<"$d")" 0
-  # The door release-legacy-archive reads: <value> <epoch> pairs, the same rule.
+  # The door refresh reads for a Deployment: <value> <epoch> pairs, the same rule.
   run "$RS" provenance --dated shop abc1234 1794830400 abc1234 1795701600 1.2.0 1794830400
   assert_success
   assert_equal "$(jq -sc 'map(.provenance)' <<<"$output")" '["legacy","outside","outside"]'

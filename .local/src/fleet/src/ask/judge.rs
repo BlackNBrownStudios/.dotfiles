@@ -813,6 +813,25 @@ mod tests {
     }
 
     #[test]
+    fn a_question_takes_the_judges_answer_then_the_recommendation_and_else_stays_the_humans() {
+        let call = |ask: &str, answerable: &str, answer: &str| {
+            let v = |k: &str| match k {
+                "rule" => "t".to_string(),
+                "answerable" => answerable.to_string(),
+                "answer" => answer.to_string(),
+                _ => String::new(),
+            };
+            first_call(&Ask::parse(ask), &v)
+        };
+        let t = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let rec = "recommend: yes\n";
+        assert_eq!(call(rec, "true", "no"), t("answer:no", "t"));
+        assert_eq!(call(rec, "true", ""), t("take-recommend", "t"));
+        assert_eq!(call("", "true", ""), t("human", "grounded"));
+        assert_eq!(call(rec, "false", "no"), t("human", "t"));
+    }
+
+    #[test]
     fn open_reads_a_pending_line_anywhere() {
         assert!(open(&Ask::parse("id: a\nstatus: pending\n")));
         assert!(!open(&Ask::parse("id: a\nstatus: answered\n")));

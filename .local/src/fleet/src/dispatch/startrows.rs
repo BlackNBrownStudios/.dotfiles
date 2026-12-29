@@ -4,7 +4,7 @@
 //! agent-queue writes around them stay bash.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); an item op reads the item on stdin:
-//! start-harness                          the harness a start of the item runs: its pinned agent, else claude (start.sh)
+//! start-opens [--harness H --origin O]   `<harness>\x1f<origin>` a start of the item records, each the caller's word, else its default (start.sh)
 //! item-units                             the run units the item's start holds: 2 for heavy, else 1 (queue.sh, hosts.sh)
 //! pick-stop --why W --started N [--unrouted 1 --no-room T --quiet 1 --full 1 --falls 1]   `<act>\x1f<why>` of a round no pick could add to; stdin the NO_ROUTE entries (queue.sh pick_stop)
 //! no-route-list                          the NO_ROUTE entries on stdin as one clause, the first three and a count of the rest (queue.sh)
@@ -14,6 +14,7 @@ use super::start::handoff_line;
 use super::{key_text, shell_text};
 use crate::call::{emit, need, Call};
 use crate::json::{self, Value};
+use crate::store::caller::Caller;
 
 /// The handoff line of a start on a parked PR, only when the handoff was agent-land's (`awaiting:`,
 /// agent-queue handoff --await): a fix or land brief reads it after the comments. A plain handoff's
@@ -23,6 +24,17 @@ pub(crate) fn awaiting_line(it: &Value) -> Option<String> {
         None
     } else {
         handoff_line(it)
+    }
+}
+
+/// The `origin:` a start records when its caller names none: `hand` only for the human, since it lends
+/// the session their trust (agent-core caller.rs). An agent's own start, or one whose caller cannot be
+/// read, is a `run`.
+fn start_origin(caller: &Caller) -> &'static str {
+    if caller.human() {
+        "hand"
+    } else {
+        "run"
     }
 }
 
@@ -339,10 +351,14 @@ fn pick_stop_op(c: &Call) -> Result<i32, String> {
 }
 
 pub(crate) const OPS: &Ops = &[
-    ("start-harness", &[], 0, |c| {
+    ("start-opens", &["--harness", "--origin"], 0, |c| {
         // jq -e read a text that is no JSON as no pin
         let it = json::parse(c.stdin_text()?.trim()).unwrap_or(Value::Null);
-        Ok(text_out(&start_harness(&it)))
+        let said = |k: &str| c.flag(k).filter(|v| !v.is_empty()).map(String::from);
+        let harness = said("--harness").unwrap_or_else(|| start_harness(&it));
+        let origin = said("--origin").unwrap_or_else(|| start_origin(&Caller::load()).into());
+        emit(format!("{harness}\x1f{origin}"));
+        Ok(0)
     }),
     ("item-units", &[], 0, |c| {
         // jq read a text that is no JSON as no weight: one unit, never none
@@ -386,6 +402,19 @@ mod tests {
         // NEGATIVE CONTROL: a plain handoff, or an await with no handoff note, gives none
         assert_eq!(awaiting_line(&v(r#"{"handoff":"/n.md"}"#)), None);
         assert_eq!(awaiting_line(&v(r#"{"awaiting":"o/r#5"}"#)), None);
+    }
+
+    #[test]
+    fn a_start_is_a_hand_one_only_when_the_human_ran_it() {
+        let of = |c: &str| start_origin(&Caller::parse(c));
+        assert_eq!(of(r#"{"kind":"human"}"#), "hand");
+        for c in [
+            r#"{"kind":"session","claude":true}"#,
+            r#"{"kind":"machine"}"#,
+            "",
+        ] {
+            assert_eq!(of(c), "run", "{c}");
+        }
     }
 
     #[test]

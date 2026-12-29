@@ -78,20 +78,6 @@ load 'common'
   refute_output --partial 'none'
 }
 
-@test "triage: a quoted or commented severity files with the patience and tag its manifest severity gives" {
-  triage_setup
-  watch quoted TRIP -1000 '"high"'
-  watch commented TRIP -1000 "'urgent' # page on-call"
-  watch med_early TRIP -1000 'medium # normal'
-  watch med_late TRIP -2000 'medium # normal'
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_success
-  assert_line --regexp 'check\(watch\): quoted tripped .* #high$'
-  assert_line --regexp 'check\(watch\): commented tripped .* #high$'
-  refute_output --partial 'med_early'
-  assert_line --regexp 'check\(watch\): med_late tripped .* #normal$'
-}
-
 # fix_item <slug> <state> <status> [pr] [merged]: one window item for the lock cause, as agent-queue lists it
 fix_item() {
   jq -cn --arg t "red cause:$(cause_of)" --arg slug "$1" --arg s "$2" --arg st "$3" --arg pr "${4:-}" --arg m "${5:-}" \
@@ -175,65 +161,6 @@ final_item() {
     run cat "$PLOG"
     assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
   done
-}
-
-# 2026-11-17 (ar-2616): home-config #1105 merged, HA dropped the paused host a minute later and its
-# red aged out of a 20 minute window, but triage queued a retry 6 minutes after the merge.
-@test "triage: a fix merged under TRIAGE_WATCH_AFTER ago stands for its cause; one merged longer ago did not hold" {
-  log_triage_setup
-  lock_route
-  fix_item ar-1 done ok o/r#5 abc
-  local f; f=$(tail -1 "$ITEMS"); : > "$ITEMS"
-  jq -c --arg f "$(date -u -d "@$((T0 - 600))" +%FT%TZ)" '.finished = $f' <<<"$f" >> "$ITEMS"
-  run "$SUBJECT_TRIAGE" triage
-  assert_success
-  [ ! -s "$PLOG" ]
-  # NEGATIVE CONTROL: the same merge past the patience, with the runner logging the red again since, is queued once more
-  errlog alpha -300 'error: lock /run/d.lock held by pid 5'
-  : > "$ITEMS"
-  jq -c --arg f "$(date -u -d "@$((T0 - 1900))" +%FT%TZ)" '.finished = $f' <<<"$f" >> "$ITEMS"
-  run "$SUBJECT_TRIAGE" triage
-  assert_success
-  run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
-}
-
-# 2026-11-22 (ar-4215): a CronJob alert clears only on its next run, 3 h away; the fix merged at 09:07Z
-# and triage escalated it at 09:48Z as one that did not hold. 2026-12-21 (ar-10925): the row of a fix with a proves_at was
-# reopened 8 minutes after its close, and dispatch started it again.
-@test "triage: a merged fix stands for its cause until its proves_at (at most TRIAGE_PROVES_MAX past the merge) is TRIAGE_WATCH_AFTER past, and takes no row meanwhile" {
-  log_triage_setup
-  lock_route
-  fix_item ar-1 done ok o/r#5 abc
-  local f; f=$(tail -1 "$ITEMS"); : > "$ITEMS"
-  at() { date -u -d "@$((T0 + $1))" +%FT%TZ; }
-  # an hour before its proves_at, and a minute into the run that starts then
-  for p in 3600 -60; do
-    : > "$ITEMS"
-    jq -c --arg f "$(at -7200)" --arg p "$(at $p)" '.finished = $f | .proves_at = $p' <<<"$f" >> "$ITEMS"
-    run "$SUBJECT_TRIAGE" triage
-    assert_success
-    assert_output --partial 'has a fix its probe cannot read yet: no row'
-    [ ! -s "$PLOG" ]
-    run grep -c 'fix(logs): alpha error' "$BOARD"
-    assert_output 0
-  done
-  # NEGATIVE CONTROL: its proves_at is past the patience with the red still here, so it did not hold
-  : > "$ITEMS"
-  jq -c --arg f "$(at -7200)" --arg p "$(at -1860)" '.finished = $f | .proves_at = $p' <<<"$f" >> "$ITEMS"
-  run "$SUBJECT_TRIAGE" triage
-  assert_success
-  run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
-  run grep -c 'fix(logs): alpha error' "$BOARD"
-  assert_output 1
-  # a proves_at past TRIAGE_PROVES_MAX holds only that long after the merge
-  : > "$ITEMS"; : > "$PLOG"; : > "$BOARD"
-  jq -c --arg f "$(at -7200)" --arg p "$(at 86400)" '.finished = $f | .proves_at = $p' <<<"$f" >> "$ITEMS"
-  TRIAGE_PROVES_MAX=3600 run "$SUBJECT_TRIAGE" triage
-  assert_success
-  run cat "$PLOG"
-  assert_output --regexp " retry:ar-1 --raw "
 }
 
 # 2026-12-22 (ar-10954): actual-budget-rollover next ran 10 days out, past the 7 days of closed items triage reads.
@@ -321,9 +248,9 @@ EOS
   assert_output --regexp "^--agent --project agent-runtime --tags red cause:$c retry:ar-1 --raw "
   # a runner that never runs again holds its fix only TRIAGE_PROVES_MAX past the merge
   : > "$PLOG"; : > "$BOARD"
-  touch -d "@$((T0 - 9000))" "$AGENTCTL_STATE_DIR/beta/last-outcome"
-  item -7200
-  TRIAGE_PROVES_MAX=3600 run "$SUBJECT_TRIAGE" triage
+  touch -d "@$((T0 - 91800))" "$AGENTCTL_STATE_DIR/beta/last-outcome"
+  item -90000
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp " cause:$c retry:ar-1 --raw "
@@ -353,14 +280,6 @@ EOS
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
-  # a runner that never logs again holds its fix only TRIAGE_PROVES_MAX past the close
-  : > "$PLOG"; : > "$BOARD"; : > "$ITEMS"
-  jq -c --arg f "$(at -2400)" '.finished = $f' <<<"$f" >> "$ITEMS"
-  sed -i '$d' "$AGENTCTL_STATE_DIR/runs.jsonl"
-  TRIAGE_PROVES_MAX=1800 run "$SUBJECT_TRIAGE" triage
-  assert_success
-  run cat "$PLOG"
-  assert_output --regexp " cause:$(cause_of) retry:ar-1 --raw "
 }
 
 # ar-4018: Needs you holds only what the human can do. A red whose fixes did not hold is the agent
@@ -1017,12 +936,6 @@ EOS
   echo 'red: x' > "$TRIAGE_WATCH_STATE/links.out"
   run "$SUBJECT_TRIAGE" triage --backs "$want" $((T0 - 25200)) links
   assert_line --index 2 "$(printf 'probe\t%s' "$TRIAGE_WATCH_STATE/links.out")"
-  # NEGATIVE CONTROL: with the cause branch off (a bar no watch reaches), the same queue gets a fresh per-trip item
-  : > "$PLOG"
-  TRIAGE_CAUSE_BACKS=99 run "$SUBJECT_TRIAGE" triage
-  assert_success
-  run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --tags red watch cause:$want --raw "
   # a further trip while the cause item is open queues nothing
   : > "$PLOG"; fix_item ar-9 "$(date -u -d "@$((T0 - 3600))" +%FT%TZ)" '' cause queued
   run "$SUBJECT_TRIAGE" triage

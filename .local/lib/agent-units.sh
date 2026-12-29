@@ -6,3 +6,4 @@
 AGENT_PANE_SCOPES=('tmux-spawn-*.scope' 'agent-*.scope')
 AGENT_BATCH_UNITS=("${AGENT_PANE_SCOPES[@]}" 'agentctl@*.service')
 
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: sessions

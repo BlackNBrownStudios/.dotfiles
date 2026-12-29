@@ -33,11 +33,8 @@ HELD_SPAN=12
 HELD_RE='-eq "?5"?|-eq "?\$AQ_EX_HELD"?|^[[:space:]]*5\)|\^held '
 
 # The callers the code cannot classify by itself. <file>|<fixed string on the call line>|<class>|<proof>|<why>
-#   pull   <proof> is <file>:<fixed string>, the call in a fleet-dispatch or agent-land tool that runs this one (the process
-#          tree puts that tool above it, so agent-panel caller reads kind dispatch or land)
 #   human  <proof> is a string the call line must not hold: with no --from the add is the human's
 KNOWN=(
-  'canary-queue.sh|$BENCH_CANARY_QUEUE_CMD add|pull|fleet-dispatch:fleet-triage canary queue --max|dispatch tops the canaries up as its own pull'
 )
 
 # calls <root> -> "<file>\t<line>\t<text>" for each line under <root>/.local/bin, or in a split tool's folder
@@ -65,7 +62,6 @@ classify() {
     IFS='|' read -r kf ks kc kp _ <<<"$e"
     [ "$kf" = "$base" ] && [[ "$text" == *"$ks"* ]] || continue
     case "$kc" in
-      pull) grep -qF -- "${kp#*:}" <<<"$(cat "$root/.local/bin/${kp%%:*}" "$root/.local/src/${kp%%:*}"/lib/*.sh 2>/dev/null)" && echo pull ;;
       human) [[ "$text" != *"$kp"* ]] && echo human ;;
     esac
     return
@@ -115,19 +111,6 @@ check_callers() { # <root>...
   printf '%s\n' '#!/bin/sh' 'out=$(agent-queue add --project p --from auto:x "t")' 'rc=$?; [ "$rc" -eq 5 ] && echo held' > "$root/.local/bin/filer"
   run check_callers "$root"
   assert_success
-}
-
-@test "negative control: a pull caller whose fleet-dispatch call is gone fails" {
-  local root="$BATS_TEST_TMPDIR/root"
-  mkdir -p "$root/.local/bin" "$root/.local/src/fleet-dispatch/lib" "$root/.local/src/fleet-triage/lib"
-  cp "$REPO_ROOT/.local/src/fleet-triage/lib/canary-queue.sh" "$root/.local/src/fleet-triage/lib/"
-  cp "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch" "$root/.local/src/fleet-dispatch/"
-  for f in "$REPO_ROOT"/.local/src/fleet-dispatch/lib/*.sh; do
-    sed 's/fleet-triage canary queue --max/fleet-triage canary gone --max/' "$f" > "$root/.local/src/fleet-dispatch/lib/${f##*/}"
-  done
-  run check_callers "$root"
-  assert_failure
-  assert_output --partial '.local/src/fleet-triage/lib/canary-queue.sh:'
 }
 
 # --- (b) and (c): pull_ok and the caller predicates against QUEUE.md and ADMIT ------------------

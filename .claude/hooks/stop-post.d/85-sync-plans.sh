@@ -121,3 +121,4 @@ while IFS= read -r f; do
 done < <(find "$SRC_DIR" -maxdepth 1 -type f -name '*.md' -mtime -1 2>/dev/null)
 
 exit 0
+# Rust or bash: Bash: glue, a Claude hook that reads its payload and calls our tools as programs | carried by: stays | system: dispatch

@@ -26,3 +26,4 @@ edit_tools() {
 edit_tools_re() { local t; t="$(edit_tools)" || return 1; printf '%s' "${t//$'\n'/|}"; }
 
 edit_tools_json() { local t; t="$(edit_tools)" || return 1; t="${t//$'\n'/\",\"}"; printf '["%s"]' "$t"; }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: sessions

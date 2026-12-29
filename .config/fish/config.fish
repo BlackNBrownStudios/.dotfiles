@@ -99,7 +99,6 @@ abbr e "exit"
 abbr vi "nvim --listen /tmp/nvim-server.pipe"
 abbr ct "kitty @ set-tab-title"
 abbr lg "lazygit"
-abbr sysz "$HOME/.bin/sysz"
 abbr python "/usr/bin/python3"
 
 # --- Functions ---

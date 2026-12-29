@@ -16,10 +16,11 @@ fn agent_ask() -> String {
 }
 
 /// Exit unless the quote, relayed by an agent session, names `res` and is words the human typed in
-/// this session in the last HUMAN_QUOTE_SECS (agent-ask said, the relay's check).
-fn quote_is_human(verb: &str, res: &str, quote: &str, now: i64) -> Result<(), i32> {
+/// this session in the last HUMAN_QUOTE_SECS (agent-ask said, the relay's check). A group's run
+/// takes words that name the group ("hold the fleet") for each of its members.
+fn quote_is_human(verb: &str, res: &str, group: &str, quote: &str, now: i64) -> Result<(), i32> {
     // The words must be about this hold, so a stray "the" or "yes" from any message cannot stand for it.
-    if !text::names_word(res, quote) {
+    if !text::names_word(res, quote) && (group.is_empty() || !text::names_word(group, quote)) {
         return Err(die(
             1,
             format!("agent-hold {verb}: the quote does not name {res}; quote the human's words that {verb} it"),
@@ -85,7 +86,7 @@ pub(super) fn human_word(
             format!("agent-hold {verb}: an agent session runs {verb} --by human only with --quote '<their words>', typed in this session; a hold of its own goes under its own name"),
         ));
     }
-    quote_is_human(verb, res, quote, now)
+    quote_is_human(verb, res, &ctx.group, quote, now)
 }
 
 /// Ask `id`'s answered_at when the human answered it `verb` after the hold's since and it names

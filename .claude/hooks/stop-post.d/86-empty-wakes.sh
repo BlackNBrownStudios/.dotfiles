@@ -96,3 +96,4 @@ jq -n --argjson n "$n" --argjson coord "$coord" '{decision: "block", reason: (
   + "Waiting on the human: the pending ask carries the answer (agent-ask reopen-on-answer <id> if the window may close). "
   + "Waiting on a run or a PR: a background Bash command that exits on its end wakes you once, with no expiry. Then end the turn with no message.")}'
 exit 0
+# Rust or bash: Rust: joins over the session registry, its transcripts and the stores a session starts from | carried by: outbox: the session registry readers in Rust | system: sessions

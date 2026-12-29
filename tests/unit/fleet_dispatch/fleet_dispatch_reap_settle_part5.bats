@@ -6,9 +6,10 @@ load 'common'
 
 
 # ar-10197: on 2026-12-17, 20 queued items were held on an at: days out.
-# NEGATIVE CONTROLS: an at: within a day, an item with no row, one with its own PR, a red item, an
+# An item with its own PR returns too: the PR stays on its returned item (ar-11992).
+# NEGATIVE CONTROLS: an at: within a day, an item with no row, a red item, an
 # after-deploy step another item filed, and one whose row another live item shares stay queued.
-@test "reap: a queued item held on an at: over a day out goes back to its board row; a near at:, no row, a PR, red or a filed step keeps it (ar-10197)" {
+@test "reap: a queued item held on an at: over a day out goes back to its board row; an item with a PR returns too; a near at:, no row, red or a filed step keeps it (ar-10197)" {
   project game beta "$SANDBOX/repos/game"
   # q <slug> <row id or -> [tags]
   q() {
@@ -34,13 +35,13 @@ load 'common'
   assert_success
   grep -q "reap: held item later returned to its board row (held until $far)" "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the at: return"
   grep -q "tag --add at/.* gm-2" "$NOTES_FIXTURE/calls.log" || fail "the at: row was not gated #at/"
-  for s in later; do assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md)" end_reason)" returned; done
-  for s in soon norow owned redi step shared; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
+  for s in later owned; do assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md)" end_reason)" returned; done
+  for s in soon norow redi step shared; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
 }
 
 
 # ar-10197: the queue holds only work that can start now, so starved trips on a held item a row could carry.
-@test "starved: a queued item with a row held over the window trips the held branch; a near at:, a wait on a PR or no row does not (ar-10197)" {
+@test "starved: a queued item with a row held over the window trips the held branch; a near at: or no row does not (ar-10197)" {
   project game beta "$SANDBOX/repos/game"
   q() {
     agent-queue add --project game --slug "$1" "work $1" >/dev/null
@@ -54,10 +55,6 @@ load 'common'
   agent-queue set base open_pr=o/game#4 >/dev/null
   q stacked gm-5
   agent-queue set stacked after=base >/dev/null
-  # An item with a PR waits queued on its pending ask by design (ar-10131): no reap step moves it, so it is no trip.
-  ask=$(agent-ask post --project game --task asked --options 'a=go|b=stop' "which way for asked?")
-  q asked gm-6 "ask:$ask=a+b"
-  agent-queue set asked open_pr=o/game#6 >/dev/null
   cut=$(date +%s)
   run dispatch_store held-queued --cut "$cut"
   assert_success
@@ -65,8 +62,10 @@ load 'common'
   q later gm-2 "at:2099-01-01T09:00"
   run dispatch_store held-queued --cut "$cut"
   assert_output 'later (at:2099-01-01T09:00, queued 2026-11-01T10:00:00Z)'
-  # One whose row can carry the ask is what reap_ask_held returns, so it trips once over the window.
-  agent-queue set asked open_pr= >/dev/null
+  # An item with a PR whose row can carry its ask is what reap_ask_held returns (ar-11992), so it trips once over the window.
+  ask=$(agent-ask post --project game --task asked --options 'a=go|b=stop' "which way for asked?")
+  q asked gm-6 "ask:$ask=a+b"
+  agent-queue set asked open_pr=o/game#6 >/dev/null
   run dispatch_store held-queued --cut "$cut"
   assert_output --partial "asked (ask:$ask=a+b (pending)"
   run starved_run
@@ -154,4 +153,46 @@ load 'common'
   run cat "$brief"
   assert_line '- [x] P2 two (o/game#12)'
   grep -qF 'done gm-9 --proof pr:o/game#12' "$NOTES_FIXTURE/calls.log" || fail "the finished plan's row did not close"
+}
+
+@test "reap: a PR GitHub merged with no session ticks the plan its item never named, the one kept under the item's name (ar-11443)" {
+  local plan="$HOME/.agent/plans/_live/fix-crash.md"
+  pr_item MERGED
+  mkdir -p "${plan%/*}"
+  printf '# p\n\n## Phases\n\n- [ ] the crash is fixed\n' > "$plan"
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .status] | join("|")')" 'done|ok'
+  run cat "$plan"
+  assert_line '- [x] the crash is fixed (o/game#12)'
+}
+
+# 2026-12-24: a pause ended 51 sessions, and their items read Running for 12 hours; a reap then would have closed each
+# one failed, a stop the human chose counted as a failed try (ar-11644).
+@test "reap under a pause requeues an item whose session ended with no PR, tries unchanged; a live one stays; no pause fails it (ar-11644)" {
+  project game beta "$SANDBOX/repos/game"
+  started_item paused-gone lab:game-agent-1
+  started_item paused-live lab:game-agent-2
+  sed -i '/^mode:/a takeover_tries: 1' "$(qitem running paused-gone)"
+  printf 'game-agent-2\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  stub agent-hold '[ "$2" = runners ] || exit 0; echo "held: runners since 2026-12-24T08:00:00-0800 by human: pause"; exit 1'
+  run cmd_reap
+  assert_success
+  assert_output --partial 'requeued queue item paused-gone (game-agent-1 ended: the fleet is paused (runners since 2026-12-24T08:00:00-0800 by human: pause))'
+  f=$(qitem queued paused-gone)
+  [ -n "$f" ] || fail "the paused item did not go back to the queue: $(ls -R "$AGENT_QUEUE_DIR")"
+  assert_equal "$(qfield "$f" takeover_tries)" 1
+  [ -n "$(qitem running paused-live)" ] || fail "an item on a live session left running"
+  # The dispatch hold is a pause too.
+  started_item dispatch-gone lab:game-agent-3
+  stub agent-hold '[ "$2" = dispatch ] || exit 0; echo "held: dispatch since 2026-12-24T08:00:00-0800 by human: pause"; exit 1'
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem queued dispatch-gone)" ] || fail "an item ended under the dispatch hold did not go back to the queue"
+  # Negative control: with no hold, an ended item with no PR fails as before.
+  started_item free-gone lab:game-agent-4
+  stub agent-hold 'exit 0'
+  run cmd_reap
+  assert_success
+  assert_output --partial 'failed queue item free-gone (game-agent-4 ended without closing it, end_reason stopped)'
 }

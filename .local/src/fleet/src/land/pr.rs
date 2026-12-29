@@ -149,9 +149,14 @@ impl GhFail {
 /// of the error (ar-9819). The PR's repo is in GH_REPO for it, as the checkout named it before, unless
 /// one is set (`-R`, when the caller passes it, still wins).
 pub(super) fn reaped(cmd: &mut Command, pr: &Pr) {
-    if std::env::current_dir().is_err() {
+    from_root(cmd, pr, std::env::current_dir().is_err());
+}
+
+/// [`reaped`] of a cwd that is GONE or not.
+fn from_root(cmd: &mut Command, pr: &Pr, gone: bool) {
+    if gone {
         cmd.current_dir("/");
-        let held = std::env::var("GH_REPO").is_ok_and(|v| !v.is_empty());
+        let held = !crate::var("GH_REPO").is_empty();
         if pr.owner_repo().contains('/') && pr.pr_ref.contains('#') && !held {
             cmd.env("GH_REPO", pr.owner_repo());
         }
@@ -161,6 +166,16 @@ pub(super) fn reaped(cmd: &mut Command, pr: &Pr) {
 /// gh, its stdout on success (a warning on stderr is dropped), else what
 /// it printed. From a reaped cwd it runs from /, with the PR's repo in GH_REPO unless one is set.
 pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u8>, GhFail> {
+    #[cfg(test)]
+    if let Some(r) = crate::test_util::calls::answer_in("gh", args, input) {
+        return match r.rc {
+            0 => Ok(r.out.into_bytes()),
+            _ => Err(GhFail {
+                out: r.out.into_bytes(),
+                err: r.err,
+            }),
+        };
+    }
     let mut cmd = Command::new("gh");
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     reaped(&mut cmd, pr);
@@ -786,6 +801,10 @@ fn head_checks(pr: &Pr, sha: &str) -> i32 {
 /// Wait `secs`: agent-land's one sleep. `AGENT_LAND_SLEEP` is a test's program run with them in its place, so a
 /// suite reads the waits and moves AGENT_LAND_CLOCK without spending them. A signal the landing catches ends it.
 pub(super) fn pause(secs: u64) {
+    #[cfg(test)]
+    if crate::test_util::calls::napped(secs) {
+        return;
+    }
     match crate::var("AGENT_LAND_SLEEP") {
         stand_in if stand_in.is_empty() => crate::signals::sleep(Duration::from_secs(secs)),
         stand_in => {
@@ -852,6 +871,44 @@ mod tests {
 
     fn v(s: &str) -> Value {
         json::parse(s).unwrap()
+    }
+
+    /// Where CMD runs and its GH_REPO, as `from_root` left it.
+    fn placed(gone: bool, pr_ref: &str) -> (Option<String>, Option<String>) {
+        let pr = Pr {
+            n: "42".into(),
+            repo: String::new(),
+            fj: String::new(),
+            pr_ref: pr_ref.into(),
+        };
+        let mut cmd = Command::new("gh");
+        from_root(&mut cmd, &pr, gone);
+        let dir = cmd.get_current_dir().map(|d| d.display().to_string());
+        let repo = cmd
+            .get_envs()
+            .find(|(k, _)| *k == "GH_REPO")
+            .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
+        (dir, repo)
+    }
+
+    /// ar-9819: every sh or bash gh starts in a cwd reaped under the landing (the fleet's gh wrapper, an rm guard on
+    /// PATH) prints a "shell-init: ... getcwd" warning, which a failed read's last line named in place of gh's error and a
+    /// good read's parse choked on (#5627's landing). The checks watch's `timeout gh` goes through the same `reaped`.
+    #[test]
+    fn gh_from_a_reaped_cwd_runs_from_root_with_the_prs_repo_unless_gh_repo_is_set_ar_9819() {
+        let s = crate::test_util::calls::Script::new();
+        // with no -R the repo comes from the PR's ref, since / has no checkout for gh to read it from
+        assert_eq!(
+            placed(true, "o/r#42"),
+            (Some("/".into()), Some("o/r".into()))
+        );
+        // a set GH_REPO wins, and a ref with no repo names none
+        s.env("GH_REPO", "x/y");
+        assert_eq!(placed(true, "o/r#42"), (Some("/".into()), None));
+        s.env("GH_REPO", "");
+        assert_eq!(placed(true, "42"), (Some("/".into()), None));
+        // NEGATIVE CONTROL: a live cwd is left alone
+        assert_eq!(placed(false, "o/r#42"), (None, None));
     }
 
     #[test]

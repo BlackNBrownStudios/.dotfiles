@@ -198,8 +198,7 @@ pub(super) fn list(ctx: &Ctx, args: &[String]) -> Run {
 /// human chose for a hold they keep on purpose, where a day's page would be noise (ar-7723).
 const HUMAN_RELEASED_AGE_DAYS: &str = "7";
 
-/// aged: one line per standing hold set N days ago or longer (--days, else AGENT_HOLD_AGE_DAYS,
-/// else 1), then how to end it and `page: high`; exit 1 when any. A standing hold is one only the
+/// aged: one line per standing hold set N days ago or longer (--days, else 1), then how to end it and `page: high`; exit 1 when any. A standing hold is one only the
 /// human ends: a resource hold, or any hold by: human. A load hold (the shepherd lifts it) and a
 /// claim (it ends with its skill) are exempt, and so is a hold with an until: it ends on its own. A
 /// hold by: human with no until was set --until released, and ages to 7 days before it pages. It
@@ -207,9 +206,8 @@ const HUMAN_RELEASED_AGE_DAYS: &str = "7";
 /// never a timeout (ask GwQIYE, 2026-11-21). Event-free by necessity: a hold growing old has no
 /// event, so the hold-age watch samples it.
 pub(super) fn aged(ctx: &Ctx, args: &[String]) -> Run {
-    let env = crate::env_set("AGENT_HOLD_AGE_DAYS");
-    let mut days = env.clone().unwrap_or_else(|| "1".into());
-    let mut hdays = env.unwrap_or_else(|| HUMAN_RELEASED_AGE_DAYS.into());
+    let mut days = "1".to_string();
+    let mut hdays = HUMAN_RELEASED_AGE_DAYS.to_string();
     match args.first().map(String::as_str) {
         None | Some("") => {}
         Some("--days") => {

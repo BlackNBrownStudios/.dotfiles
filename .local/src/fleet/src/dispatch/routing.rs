@@ -5,9 +5,8 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), under the settings
 //! trainee.sh exports (trainee_store):
 //! cloud-routed SLUG                      exit 0 when the item is claude's, names no model but cloud, and is tagged cloud-ok (start.sh, queue.sh)
-//! resume-thread H                        "<thread id> <rollout file>" when a start of the item on stdin on H resumes its last run, or nothing (start.sh, hosts.sh)
 
-use super::op::{item, text_out, verdict, Ops};
+use super::op::{verdict, Ops};
 use super::source_gate::{names, Sources};
 use super::trainee_gate::{cksum, Gate};
 use super::{key_text, ladder, launch, sys, trainee};
@@ -30,7 +29,6 @@ enum Excluded {
 /// What the start's caller settled before it routes.
 #[cfg_attr(test, derive(Default))]
 pub(super) struct Pass {
-    pub claude_full: bool,
     pub account_room: bool,
     pub account_dir: String,
     pub gateway_down: Option<String>,
@@ -42,7 +40,6 @@ impl Pass {
     pub(super) fn load() -> Pass {
         let is = |k: &str, v: &str| sys::var(k).is_some_and(|x| x == v);
         Pass {
-            claude_full: sys::var("CLAUDE_FULL").is_some_and(|x| x != "0"),
             account_room: is("ACCT_RC", "0"),
             account_dir: sys::var("ACCT_DIR").unwrap_or_default(),
             gateway_down: sys::var("GATEWAY_DOWN"),
@@ -466,9 +463,7 @@ impl Router {
         let (mut ok, mut why, mut excluded) = (Vec::new(), Vec::new(), None);
         for (h, m) in self.ordered(&cands, &pass.account_dir) {
             let (no, model) = if h == "claude" {
-                let no = if pass.claude_full {
-                    Some("the Claude pace target is full".into())
-                } else if !pass.account_room {
+                let no = if !pass.account_room {
                     Some("no account has room".into())
                 } else {
                     None
@@ -497,19 +492,10 @@ fn cloud_routed(it: &Value) -> bool {
     own && matches!(key_text(it, "model").as_str(), "" | "cloud") && tagged(it, "cloud-ok")
 }
 
-pub(crate) const OPS: &Ops = &[
-    ("cloud-routed", &[], 1, |c| {
-        let it = sys::show(c.word(0, "a queue item")?);
-        Ok(verdict(it.is_some_and(|it| cloud_routed(&it))))
-    }),
-    ("resume-thread", &[], 1, |c| {
-        let (it, h) = (item(c)?, c.word(0, "a harness")?);
-        let t = Router::resume_thread(&Sources::load(), &it, h);
-        Ok(text_out(&t.map_or(String::new(), |(id, f)| {
-            format!("{id} {}", f.display())
-        })))
-    }),
-];
+pub(crate) const OPS: &Ops = &[("cloud-routed", &[], 1, |c| {
+    let it = sys::show(c.word(0, "a queue item")?);
+    Ok(verdict(it.is_some_and(|it| cloud_routed(&it))))
+})];
 
 #[cfg(test)]
 impl Router {
@@ -555,7 +541,6 @@ mod tests {
 
     fn pass() -> Pass {
         Pass {
-            claude_full: false,
             account_room: true,
             account_dir: String::new(),
             gateway_down: None,
@@ -600,21 +585,13 @@ mod tests {
         let (ok, why) = routed(&r, ITEM, &[("claude", 0), ("gw", 0), ("codex", 1)], &none);
         assert_eq!(ok, ["codex m"]);
         assert_eq!(why, "claude: no account has room; gw: the gateway is down");
-        let full = Pass {
-            claude_full: true,
-            ..pass()
-        };
-        assert_eq!(
-            routed(&r, ITEM, &[("claude", 0)], &full).1,
-            "claude: the Claude pace target is full"
-        );
         // Claude the one candidate is its own answer (exit 2), and one more candidate is not.
-        assert!(r.route(&v(ITEM), &Value::Null, &full).claude_only);
+        assert!(r.route(&v(ITEM), &Value::Null, &none).claude_only);
         assert!(
             !r.route(
                 &v(ITEM),
                 &v(r#"{"candidates":[{"harness":"codex","model":"m"}]}"#),
-                &full
+                &none
             )
             .claude_only
         );

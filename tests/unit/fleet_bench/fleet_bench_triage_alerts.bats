@@ -31,6 +31,8 @@ bats_require_minimum_version 1.5.0
 # alert_setup: the aggregate Alertmanager watch tripped, its evidence one alert a line
 alert_setup() {
   log_triage_setup
+  # these tests count readings; the clear hold has its own test
+  export TRIAGE_CLEAR_HOLD=0
   : > "$TRIAGE_ROUTES"; route '^check\(alert\): ([^ ]+ [^ ]+) firing' agent fix-red 'fix this alert' -
   route '^check\(watch\): alertmanager-fleet tripped' agent fix-red 'fallback' -
   watch alertmanager-fleet TRIP -25200 high
@@ -264,30 +266,30 @@ EOS
   [ ! -s "$PLOG" ]
 }
 
-@test "triage: an alert row files at the trip's level, not the watch's fixed severity" {
+# ar-11998: triage cut a key to 60 characters in its log lines, so a longer alert's lost "firing", fleet-bench's log
+# reader no longer took it for a key, and the "Failed" in HomelabCronJobFailed filed a fix(logs) red about the red.
+@test "triage: a red's key longer than 60 characters is said whole in each line that names it" {
   alert_setup
-  printf 'normal' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.level"
-  run "$SUBJECT_TRIAGE" triage --dry-run
+  local o="$TRIAGE_WATCH_STATE/alertmanager-fleet.out" cause key='check(alert): HomelabCronJobFailed nas/trader-kalshi-demo-drill firing'
+  [ "${#key}" -gt 60 ]
+  printf 'TRIP exit 1 (want 0)\nHomelabCronJobFailed nas/trader-kalshi-demo-drill\nsince: %s HomelabCronJobFailed nas/trader-kalshi-demo-drill\n' "$((T0 - 7200))" > "$o"
+  cause=$("$SUBJECT_TRIAGE" triage --causes | awk -F'\t' '/trader-kalshi/ { sub(/.*cause:/, "", $1); print $1 }')
+  [ -n "$cause" ]
+  # a fix merged and proving at the job's next run
+  at() { date -u -d "@$((T0 + $1))" +%FT%TZ; }
+  jq -cn --arg t "red alert cause:$cause" --arg q "$(at -4200)" --arg f "$(at -3600)" --arg p "$(at 86400)" \
+    '{slug: "ar-1", tags: $t, state: "done", status: "ok", queued: $q, finished: $f, pr: "o/r#5", merged: "abc", proves_at: $p, proves_run: $p}' > "$ITEMS"
+  run "$SUBJECT_TRIAGE" triage
   assert_success
-  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing since [0-9-]+, .*#normal \(agent\)$'
-  refute_output --partial '#high'
-  # negative control: a level word outside the four is no level, so the manifest's high stands
-  printf 'bogus' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.level"
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing since [0-9-]+, .*#high \(agent\)$'
-}
-
-@test "triage: a trip's level sets the row's priority, not its patience, which stays the manifest's severity" {
-  log_triage_setup
-  # 20 minutes in: past the 15m a high watch waits, short of the 30m a normal one does
-  watch paged TRIP -1200 high
-  printf 'low' > "$TRIAGE_WATCH_STATE/paged.level"
-  watch quiet TRIP -1200 normal
-  printf 'high' > "$TRIAGE_WATCH_STATE/quiet.level"
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_success
-  assert_line --regexp '^check\(watch\): paged tripped since .*#low'
-  refute_output --partial 'check(watch): quiet'
+  assert_output --partial "triage: $cause ($key) has a fix its probe cannot read yet: no row"
+  # no fix, and the board holds the row back: the pass says the whole key has no row
+  : > "$ITEMS"
+  printf '#!/usr/bin/env bash\nif [ "$5" = add ] && [[ "$6" == *"trader-kalshi"* ]]; then echo "inboxed earlier: #from/fleet-bench $6"; exit 4; fi\nexec notes "$@"\n' > "$SANDBOX/bin/notes-held"
+  chmod +x "$SANDBOX/bin/notes-held"
+  BENCH_NOTES_CMD=notes-held run "$SUBJECT_TRIAGE" triage
+  assert_output --partial "triage: $key has no open board row, so no red item yet"
+  # notes' own reply names the row, so it is said whole too: here the key ends past its 100th character
+  assert_output --partial "held, notes says 'inboxed earlier: #from/fleet-bench $key"
 }
 
 @test "triage: a cleared alert's row closes while the others stay" {
@@ -340,6 +342,23 @@ EOS
   alert_rows 0 'ForgejoJobQueuedTooLong build'
 }
 
+@test "triage: an alert row stays while a silenced HomeMetricsMissing is on, with the watch OK and no red filed (ar-11354)" {
+  alert_setup
+  board_row ' ' 'check(alert): ForgejoJobQueuedTooLong lint firing, x #high'
+  alert_seen 'check(alert): forgejojobqueuedtoolong lint firing'
+  # the probe reads OK (a silenced alert never trips it) and leaves the silenced name beside the state
+  alert_list
+  printf 'HomeMetricsMissing\n' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.silenced"
+  for m in 0 15 30; do alert_pass "$m"; alert_rows 1 'ForgejoJobQueuedTooLong lint'; done
+  alert_rows 0 'HomeMetricsMissing'
+  assert_equal "$(cat "$TRIAGE_WATCH_STATE/alertmanager-fleet.state")" OK
+  # the silence ends: the last blind reading (30) holds the row for TRIAGE_ALERT_BLIND_HOLD (90m), then it closes
+  rm "$TRIAGE_WATCH_STATE/alertmanager-fleet.silenced"
+  for m in 45 60 75 90 105; do alert_pass "$m"; alert_rows 1 'ForgejoJobQueuedTooLong lint'; done
+  alert_pass 125
+  alert_rows 0 'ForgejoJobQueuedTooLong lint'
+}
+
 @test "triage: a cause group's row led by a cleared unit stays while its alert member's series are gone (ar-11297)" {
   alert_setup
   board_row ' ' 'fix(unit): agentctl@gc.service failed: exit-code <!-- id:ar-7001 -->'
@@ -354,7 +373,7 @@ EOS
   assert_output --partial 'retire: fix(unit): agentctl@gc'
 }
 
-@test "triage: a cleared alert's row waits for three readings, not for time or for passes in a burst, and a dry run is none" {
+@test "triage: a dry run records no alert reading, and passes in a burst keep the cleared alert's row (the count is settle.rs's tests)" {
   alert_setup
   board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
   alert_pass 0 --dry-run
@@ -362,13 +381,6 @@ EOS
   # passes minutes apart may read the same evidence: one reading
   alert_pass 0; alert_pass 5; alert_pass 10
   alert_rows 1 'NodeDown windows-media-ci'
-  # a day with no pass on this host (dispatch paused, the lease elsewhere) is not a day of clear readings
-  alert_pass 1440
-  alert_rows 1 'NodeDown windows-media-ci'
-  alert_pass 1455
-  alert_rows 1 'NodeDown windows-media-ci'
-  alert_pass 1470
-  alert_rows 0 'NodeDown windows-media-ci'
 }
 
 @test "triage: evidence that lists no alert leaves the aggregate watch's own row" {
@@ -410,7 +422,7 @@ EOS
 
 @test "triage --coverage: the alert watch needs a check(alert) line as well as its watch line" {
   coverage_setup
-  printf 'name: alertmanager-fleet\n' > "$TRIAGE_WATCHES/alertmanager-fleet.yaml"
+  printf 'name: alertmanager-fleet\nseverity: high\n' > "$TRIAGE_WATCHES/alertmanager-fleet.yaml"
   route '^check\(watch\): alertmanager-fleet tripped' agent fix-red 'fallback' -
   run "$SUBJECT_TRIAGE" triage --coverage
   assert_failure
@@ -418,4 +430,18 @@ EOS
   route '^check\(alert\): ([^ ]+ [^ ]+) firing' agent fix-red 'fix this alert' -
   run "$SUBJECT_TRIAGE" triage --coverage
   assert_success
+}
+
+@test "triage: a cleared alert's row stays on clear readings under TRIAGE_CLEAR_HOLD and closes past it (ar-11671)" {
+  alert_setup
+  export TRIAGE_CLEAR_HOLD=3600
+  board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
+  alert_list 'NodeDown windows-media-ci'
+  alert_pass 0
+  alert_list
+  # three clear readings, under the hour since the alert was last listed
+  for m in 15 30 45 60; do alert_pass "$m"; alert_rows 1 'NodeDown windows-media-ci'; done
+  # clear since the reading at 15, past the hold at 75: it closes
+  alert_pass 75
+  alert_rows 0 'NodeDown windows-media-ci'
 }

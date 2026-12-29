@@ -55,3 +55,4 @@ caller_pull() { caller_load; [ "$CALLER_KIND" = dispatch ] || caller_land || cal
 
 # caller_start -> the human running the dispatcher by hand (`fleet-dispatch start`, `promote`): kind human, tool fleet-dispatch.
 caller_start() { caller_load; [ "$CALLER_KIND" = human ] && [ "$CALLER_TOOL" = fleet-dispatch ]; }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: sessions

@@ -176,6 +176,42 @@ fn released(ctx: &Ctx, resource: &str, reason: &str, note: &str) {
     audit(&default_by(), "hold.released", resource, &to);
 }
 
+/// Remove the hold; when it covered one still in force (write's cover), that one stands again in
+/// its place, and the line naming it is returned.
+fn end_hold(f: &Path, resource: &str, was: &str, note: &str) -> Option<String> {
+    let under = crate::base64::decode(&field(f, "under"))
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .filter(|t| super::text::field_of(t, "resource") == resource)
+        .filter(|t| {
+            let u = super::text::field_of(t, "until");
+            !super::text::expired_at(&u, crate::clock::epoch_of(&u), crate::clock::now())
+        });
+    if let Some(text) = under {
+        if super::write::replace(f, &text).is_ok() {
+            let (by, reason) = (field(f, "by"), field(f, "reason"));
+            notify(&["clear", "-i", &format!("hold:{resource}")]);
+            let note = match note.strip_prefix(' ').unwrap_or(note) {
+                "" => String::new(),
+                n => format!("{n}; "),
+            };
+            audit(
+                &default_by(),
+                "hold.released",
+                resource,
+                &format!("{note}{by}'s hold stands again; was: {was}"),
+            );
+            return Some(format!(
+                "kept: {resource}, held by {by}: {reason} (kblab hold release {resource})"
+            ));
+        }
+    }
+    let _ = crate::store::set::locked(f, false, || match std::fs::remove_file(f) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    });
+    None
+}
+
 /// Exit 1 on a claim in force the caller does not hold, unless --force. `quiet`: print nothing on
 /// stdout (a claim's takeover of a hold past its until).
 pub(super) fn release(ctx: &Ctx, args: &[String], quiet: bool) -> Run {
@@ -205,10 +241,10 @@ pub(super) fn release(ctx: &Ctx, args: &[String], quiet: bool) -> Run {
         eprintln!("agent-hold release: could not restore {failed}; {resource} stays held, release it again");
         return Ok(1);
     }
-    let _ = crate::store::set::locked(&f, false, || match std::fs::remove_file(&f) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    });
+    if let Some(kept) = end_hold(&f, resource, &reason, &note) {
+        say(kept);
+        return Ok(0);
+    }
     released(ctx, resource, &reason, &note);
     say(format!("released: {resource}"));
     // Printed so the caller can send GO to exactly the sessions that were told to stop.

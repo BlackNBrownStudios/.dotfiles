@@ -221,25 +221,20 @@ impl Land {
     }
 
     /// `--admin` and `--outage` are the human's. The caller is what the process tree derives, whatever its environment
-    /// claims, and the item's own origin is a second fact: an item dispatch or an ask started never skips a review. A
-    /// dispatched session refused for want of one found `--admin` in the help and merged a client's PR (ar-6083).
+    /// claims, and the item's own origin is a second fact: an item dispatch or an ask started, resumed or not (`resume`),
+    /// never skips a review. A dispatched session refused for want of one found `--admin` in the help and merged a
+    /// client's PR (ar-6083).
     pub(super) fn admin_human(&self) -> Gate {
         if !self.admin {
             return Ok(());
         }
         let origin = self.c.of("origin");
         let caller = crate::store::caller::Caller::load();
-        if caller.human() && ["", "hand", "resume"].contains(&origin.as_str()) {
-            return Ok(());
+        match not_human(self.c.outage, &self.c.item, &origin, &caller) {
+            None => Ok(()),
+            // gate: al-admin-human
+            Some(why) => die(why),
         }
-        // gate: al-admin-human
-        die(format!(
-            "{} is the human's: queue item {}{}, caller kind {}; only a session the human opened may skip a review, so nothing merged. A PR waiting on a required review waits for the human: agent-ask post, then stop",
-            if self.c.outage { "--outage" } else { "--admin" },
-            self.c.item,
-            crate::land::gate::ctx::opt(" is origin ", &origin),
-            caller.kind
-        ))
     }
 
     /// Put an item returned to its board row back to running, its row started again, and claim it for this session, so
@@ -288,15 +283,18 @@ impl Land {
     }
 }
 
-/// One tier-3 item in how many waits on a fresh review: `land.REVIEW_SHARE`, or the env's for a test. Only a landing
-/// reads it, so one gate on its own needs no settings registry.
+/// One tier-3 item in how many waits on a fresh review: REVIEW_SHARE, or the env's for a test.
+// mechanism: a sampling rate for the second-agent review, never changed while it was a setting; a change is a PR (P4, ar-11760)
+const REVIEW_SHARE: &str = "10";
+
+/// `REVIEW_SHARE`, or `AGENT_LAND_REVIEW_SHARE` when set.
 pub(super) fn review_share() -> Result<String, String> {
     let share = match crate::var("AGENT_LAND_REVIEW_SHARE") {
-        s if s.is_empty() => crate::front::settings()?.get("land.REVIEW_SHARE")?,
+        s if s.is_empty() => REVIEW_SHARE.to_string(),
         s => s,
     };
     if !digits(&share) || share.starts_with('0') {
-        return Err(format!("the tier-3 review share '{share}' is not a whole number above 0 (AGENT_LAND_REVIEW_SHARE, else settings get land.REVIEW_SHARE)"));
+        return Err(format!("the tier-3 review share '{share}' is not a whole number above 0 (AGENT_LAND_REVIEW_SHARE)"));
     }
     Ok(share)
 }
@@ -338,6 +336,24 @@ pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
         tries,
         ..Ctx::default()
     })
+}
+
+/// Why `--admin` (or `--outage`, OUTAGE) is refused to CALLER on ITEM of ORIGIN; None for the human's own session.
+fn not_human(
+    outage: bool,
+    item: &str,
+    origin: &str,
+    caller: &crate::store::caller::Caller,
+) -> Option<String> {
+    if caller.human() && ["", "hand"].contains(&origin) {
+        return None;
+    }
+    Some(format!(
+        "{} is the human's: queue item {item}{}, caller kind {}; only a session the human opened may skip a review, so nothing merged. A PR waiting on a required review waits for the human: agent-ask post, then stop",
+        if outage { "--outage" } else { "--admin" },
+        crate::land::gate::ctx::opt(" is origin ", origin),
+        caller.kind
+    ))
 }
 
 #[cfg(test)]
@@ -409,5 +425,55 @@ mod tests {
         }
         assert!(stop_of(&["1", "--supersedes", "1"]).starts_with("--supersedes takes the number"));
         assert_eq!(stop_of(&["--help"]), "Exit(2)");
+    }
+
+    /// --outage merges past the gate, so a validate item's verdict, which waits for the checks, never takes it.
+    #[test]
+    fn an_outage_land_takes_no_verdict() {
+        let words = ["42", "--outage", "--verdict", "pass", "--note", "n"];
+        assert!(stop_of(&words).starts_with("--outage merges past the gate"));
+    }
+
+    /// Only a session the human opened by hand may skip the gate: a dispatched item, resumed or not, or any caller that
+    /// is not the human, is refused, naming what it was. admin_human checks it at setup, before the checkout or a PR read.
+    #[test]
+    fn admin_and_outage_are_the_humans_alone() {
+        let human = crate::store::caller::Caller::parse(r#"{"kind":"human"}"#);
+        let agent = crate::store::caller::Caller::parse(r#"{"kind":"agent"}"#);
+        for origin in ["", "hand"] {
+            assert_eq!(not_human(true, "it", origin, &human), None, "{origin}");
+        }
+        assert!(not_human(true, "it", "resume", &human).is_some());
+        assert_eq!(
+            not_human(true, "it", "dispatch", &human).as_deref(),
+            Some("--outage is the human's: queue item it is origin dispatch, caller kind human; only a session the human opened may skip a review, so nothing merged. A PR waiting on a required review waits for the human: agent-ask post, then stop")
+        );
+        let why = not_human(false, "it", "", &agent).unwrap();
+        assert!(
+            why.starts_with("--admin is the human's: queue item it, caller kind agent;"),
+            "{why}"
+        );
+    }
+
+    /// The refusal reads only who the caller is: no status page, no worker, no PR, no merge (setup runs it before the
+    /// checkout). The caller reads human, so the item's origin alone refuses it.
+    #[test]
+    fn a_dispatched_outage_land_is_refused_before_any_call() {
+        let s = crate::test_util::calls::Script::new();
+        let mut l = super::super::tests::scripted(&s, "");
+        s.ok("agent-panel caller --json", r#"{"kind":"human"}"#);
+        let before = s.log().len() + 1;
+        (l.admin, l.c.outage) = (true, true);
+        l.c.item = "it".into();
+        l.c.it = crate::json::parse(r#"{"origin":"dispatch"}"#).unwrap();
+        let why = match l.admin_human() {
+            Err(crate::land::gate::Stop::Die(why)) => why,
+            other => panic!("{other:?}"),
+        };
+        assert!(
+            why.starts_with("--outage is the human's: queue item it is origin dispatch"),
+            "{why}"
+        );
+        assert_eq!(s.log().len(), before, "{:?}", s.log());
     }
 }

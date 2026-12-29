@@ -574,18 +574,16 @@ fn flow_rows(
     flow
 }
 
-/// The room the last dispatch pass had, as parts: sessions against the target (amber once the run
-/// units fill it, the gates and not the count decide when the machine is full) and load against its
-/// cap (amber from 80%, red past it; none when the pass sent no load; held on load, the load the gate
+/// The room the last dispatch pass had, as parts: run units in use of the ones its memory holds
+/// (amber once full) and load against its cap (amber from 80%, red past it; none when the pass sent no load; held on load, the load the gate
 /// judged), and how many projects are on focus (each runs its release windows as sprints). None
 /// without a pass.
 fn room(mut c: Card, v: &crate::queue_verdict::Verdict) -> Card {
     let d = |k: &str| v.get(&format!("dispatch.{k}"));
-    if let Some(cap) = d("room_max_live") {
+    if let Some(cap) = d("room_units_max") {
         let units = d("room_live_runs").unwrap_or(0);
-        let total = d("room_total_live").map_or("-".into(), |n| n.to_string());
         let ul = if units >= cap { Level::Warn } else { Level::Ok };
-        c = c.part("Sessions", format!("{total} of {cap}"), ul);
+        c = c.part("Run units", format!("{units} of {cap}"), ul);
         let f = |k: &str| v.fact(&format!("dispatch.{k}"));
         // Held on load, the load is the one the gate judged, as the pause line says it: the
         // feed carries room_load_at_hold only when the machine gate held on load.

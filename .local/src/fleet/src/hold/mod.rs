@@ -4,6 +4,7 @@
 //! gate, the preflight and the coordinator all read this one file. The verbs and the history behind
 //! each rule: `usage.txt`; how to use it: the fleet-comms and fleet-pace skills.
 
+mod group;
 mod human;
 mod lower;
 mod read;
@@ -28,9 +29,20 @@ struct Ctx {
     root: PathBuf,
     proc_root: PathBuf,
     caller: OnceCell<Caller>,
+    /// The group (`set|release|show <group>`) this run acts for, empty for one resource.
+    group: String,
 }
 
 impl Ctx {
+    fn new(root: PathBuf, group: String) -> Ctx {
+        Ctx {
+            root,
+            proc_root: PathBuf::from(crate::var_or("AGENT_HOLD_PROC", "/proc")),
+            caller: OnceCell::new(),
+            group,
+        }
+    }
+
     fn file(&self, resource: &str) -> PathBuf {
         self.root.join(resource)
     }
@@ -265,17 +277,29 @@ pub fn main(args: &[String]) -> i32 {
         // gate: none
         Err(e) => return die(2, e),
     };
-    let ctx = Ctx {
-        root,
-        proc_root: PathBuf::from(crate::var_or("AGENT_HOLD_PROC", "/proc")),
-        caller: OnceCell::new(),
-    };
+    if let Some(g) = group::of(verb, rest) {
+        return group::run(verb, &g, &rest[1..]);
+    }
+    let ctx = Ctx::new(root, String::new());
     let run = match verb {
         "set" => write::set(&ctx, rest),
         "claim" => write::claim(&ctx, rest),
         "grant" => write::grant(&ctx, rest),
         "lower" => lower::lower(&ctx, rest),
-        "release" => release::release(&ctx, rest, false),
+        "release" => {
+            let run = release::release(&ctx, rest, false);
+            // A release of a stop hold starts what it kept back, the answers given while held,
+            // whatever surface released it, so no answer waits on somebody typing --all.
+            let r = rest.first().map_or("", String::as_str);
+            if run == Ok(0)
+                && (r == "dispatch" || r == "runners" || r.starts_with("runners."))
+                && crate::store::shared(&ctx.root)
+            {
+                group::store_fresh();
+                group::resume_answers();
+            }
+            run
+        }
         "check" => Ok(read::check_verb(&ctx, rest)),
         "grants" => read::grants(&ctx, rest),
         "list" => read::list(&ctx, rest),

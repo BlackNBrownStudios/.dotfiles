@@ -17,3 +17,4 @@ audit_append() {
   command -v agent-core >/dev/null || { echo "audit: $2 $3 not recorded: agent-core is not on PATH" >&2; return 0; }
   agent-core audit record "$@" || true
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: telemetry

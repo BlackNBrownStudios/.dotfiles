@@ -333,6 +333,11 @@ fn run_merged(argv: &[String]) -> (i32, String) {
 /// its verb, are one step. The file is close-on-exec, so no child keeps the lock.
 struct Lock(#[allow(dead_code)] File);
 
+/// An unread proposal is stale after this: dream's block expiry.
+const TTL_DAYS: &str = "30"; // limit(fact): dream's block expiry
+/// A decided record is kept this long, long enough to stop a repeat.
+const KEEP_DAYS: &str = "90"; // limit(fact): long enough to stop a repeat
+
 impl Store {
     fn from_env(dir: PathBuf) -> Result<Store, String> {
         let raw = crate::var_or("AGENT_PROPOSE_WINDOWS", "ci-failures=3");
@@ -341,8 +346,8 @@ impl Store {
         })?;
         Ok(Store {
             dir,
-            ttl: crate::var_or("AGENT_PROPOSE_TTL_DAYS", "30"),
-            keep: crate::var_or("AGENT_PROPOSE_KEEP_DAYS", "90"),
+            ttl: TTL_DAYS.to_string(),
+            keep: KEEP_DAYS.to_string(),
             windows,
             ask_cmd: crate::var_or("AGENT_PROPOSE_ASK_CMD", "agent-ask"),
             mem0_lib: crate::env_set("AGENT_PROPOSE_MEM0_LIB"),

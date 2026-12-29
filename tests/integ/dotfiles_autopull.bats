@@ -61,7 +61,7 @@ load 'dotfiles_autopull'
 #!/usr/bin/env bash
 echo "systemd-run \$*" >>"$SANDBOX/systemd-run.log"
 [ ! -e "$SANDBOX/no-scope" ] || exit 1
-shift 4
+shift 5
 exec "\$@"
 STUB
   chmod +x "$SANDBOX/bin/systemd-run"
@@ -73,7 +73,7 @@ STUB
   assert_output '~: the pass runs in the background; its result is logged to ~/.cache/dotfiles-autopull/autopull.log'
   timeout 60 flock -x "$c/bg.lock" true
   run cat "$SANDBOX/systemd-run.log"
-  assert_output --regexp "^systemd-run --user --scope --quiet --collect setsid -f bash .*/dotfiles-autopull --now $PUB\$"
+  assert_output --regexp "^systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f bash .*/dotfiles-autopull --now $PUB\$"
   assert_equal "$(cat "$PUB/f")" v2
   run grep -E '\] --now .+ \(background\): done; ~/\.dotfiles: fast-forwarded main' "$c/autopull.log"
   assert_success
@@ -783,11 +783,11 @@ git_spy() {
   printf '#!/bin/sh\nprintf "systemd-run %%s\\n" "$*" >>"%s/scope.log"\ncase "$1" in true) exit 0;; esac\nwhile :; do case "$1" in -p) shift 2;; --*) shift;; *) break;; esac; done\nexec "$@"\n' "$SANDBOX" >"$SANDBOX/bin/systemd-run"
   chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/bin/nproc" "$SANDBOX/bin/choom" "$SANDBOX/bin/systemd-run"
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$XDG_RUNTIME_DIR/bus"
-  # 8 CPUs would give 4 jobs; 6000 MiB of budget holds 2 jobs of 2800.
-  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run "$PULL" --now "$PUB"
+  # 8 CPUs would give 4 jobs; 6500 MiB of budget holds 2 jobs of 3211.
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run "$PULL" --now "$PUB"
   assert_success
   assert_equal "$(head -n 1 "$SANDBOX/cargo.env")" jobs=2
-  run grep -c 'systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 ' "$SANDBOX/scope.log"
+  run grep -c 'systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=6500M -p MemorySwapMax=0 ' "$SANDBOX/scope.log"
   assert_output 1
   run grep -c 'choom -n 1000 -- ' "$SANDBOX/scope.log"
   assert_output --regexp '^[1-9]'
@@ -799,7 +799,7 @@ git_spy() {
   rm "$SANDBOX/cargo.env" "$SANDBOX/scope.log"
   mkdir -p "$FLEET_CAP_DROPIN_DIR/app-agentctl.slice.d"
   printf '[Slice]\nAllowedCPUs=2-3\n' >"$FLEET_CAP_DROPIN_DIR/app-agentctl.slice.d/50-agent-cpus.conf"
-  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run "$PULL" --now "$PUB"
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run "$PULL" --now "$PUB"
   assert_success
   run grep -c -- '-p MemorySwapMax=0 -p AllowedCPUs=2-3 ' "$SANDBOX/scope.log"
   assert_output 1
@@ -1049,7 +1049,7 @@ BODY
   assert_success
   assert_line '~: rebuilt q (cargo build --release)'
   run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
-  assert_output "$(printf '%s\n' 'deploy with q dangles' "cargo build --release --quiet --bin q in $(build_dir)/src/.local/src/fleet" 'deploy with q resolves')"
+  assert_output "$(printf '%s\n' 'deploy with q dangles' "cargo build --release --quiet -p fleet --bin q in $(build_dir)/src/.local/src/fleet" 'deploy with q resolves')"
 }
 
 @test "a pulled file is linked right after the fast-forward, before the pass's own builds, and a pass whose builds change nothing deploys once (ar-6981)" {
@@ -1063,7 +1063,7 @@ BODY
   assert_line --index 1 '~: linked 1 missing file(s) into $HOME (dotfiles-deploy --apply --missing)'
   run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
   # The incoming head's build runs before the move, so it leaves no pulled file unlinked.
-  local build="cargo build --release --quiet --bin agent-queue in $(build_dir)/src/.local/src/fleet"
+  local build="cargo build --release --quiet -p fleet --bin agent-queue in $(build_dir)/src/.local/src/fleet"
   assert_output "$(printf '%s\n' "$build" deploy "$build")"
 }
 
@@ -1078,7 +1078,7 @@ BODY
   assert_success
   assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
   run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
-  local build="cargo build --release --quiet --bin agent-queue in $(build_dir)/src/.local/src/fleet"
+  local build="cargo build --release --quiet -p fleet --bin agent-queue in $(build_dir)/src/.local/src/fleet"
   assert_output "$(printf '%s\n' deploy "$build" deploy "$build")"
 }
 
@@ -1232,7 +1232,7 @@ notes_install() {
   assert_line --index 0 '~: rebuilt notes (cargo build --release)'
   assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
   # Built in the build tree while the checkout still sat on v1, from v2's sources.
-  assert_called "cargo build --release --quiet --bin notes in $(build_dir)/src/.local/src"
+  assert_called "cargo build --release --quiet -p notes-cli --bin notes in $(build_dir)/src/.local/src/notes-cli"
   assert_called 'built notes with the checkout at f=v1'
   run cat "$HOME/.local/lib/notes/notes"
   assert_output --partial 'built from f=v2 '
@@ -1243,6 +1243,22 @@ notes_install() {
   run "$PULL" --now "$PUB"
   assert_success
   refute_output --partial 'rebuilt'
+}
+
+@test "every staged build selects every staged member's package, so the crates they share build once, and builds only its own binaries (ar-11204)" {
+  rust_tool fleet agent-queue 500 front
+  notes_install old
+  touch "$SANDBOX/cargo.builds"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_line '~: rebuilt notes (cargo build --release)'
+  # One cargo selection in both runs: notes built alone compiled agent-core and the fleet lib again with its own features.
+  assert_called "cargo build --release --quiet -p fleet -p notes-cli --bin agent-queue in $(build_dir)/src/.local/src/fleet"
+  assert_called "cargo build --release --quiet -p fleet -p notes-cli --bin notes in $(build_dir)/src/.local/src/notes-cli"
+  assert_called 'built agent-queue with the checkout at f=v1'
+  assert_called 'built notes with the checkout at f=v1'
 }
 
 @test "a failed notes build is named and logged, the published copy stays, and the pull still succeeds" {
@@ -1262,7 +1278,7 @@ notes_install() {
   touch "$SANDBOX/cargo.builds"
   run "$PULL" --now "$PUB"
   assert_success
-  assert_not_called 'cargo build --release --quiet --bin notes in '"$(build_dir)"'/src/.local/src'
+  assert_not_called '--bin notes in '"$(build_dir)"'/src/.local/src'
   assert_equal "$(cat "$HOME/.local/lib/notes/notes")" old
 }
 

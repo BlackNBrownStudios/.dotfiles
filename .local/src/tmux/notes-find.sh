@@ -21,7 +21,7 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/panel-lib.sh" || exit 1
 
 NOTES_BIN="${NOTES_BIN:-notes}"
-NOTES_FIND_LIMIT="${NOTES_FIND_LIMIT:-50}"
+NOTES_FIND_LIMIT=50
 NOTES_FIND_VAULT="${NOTES_FIND_VAULT:-$HOME/.notes/}"
 
 # --- Rows ---------------------------------------------------------------------
@@ -91,3 +91,4 @@ case "${1:-}" in
 -h | --help) panel_usage ;;
 *) panel_die "unknown verb: $1 (try --help)" ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
