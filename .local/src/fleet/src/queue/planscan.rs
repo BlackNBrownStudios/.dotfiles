@@ -79,7 +79,7 @@ pub(super) struct Landed {
     pub plan: String,
     pub n: u64,
     pub slug: String,
-    /// No line of the plan carries its row now, so this is the number it was filed with: add --plan
+    /// The plan's lines carry other rows' ids and not its own, so this is the number it was filed with: add --plan
     /// still counts it landed, plan-drift does not read that line's box (row_phases).
     pub kept: bool,
     /// The item's `pr:`, `-` with none.
@@ -169,15 +169,16 @@ fn list_of<'a>(lists: &'a mut Lists, canon: &str) -> Option<&'a [plan::Phase]> {
 
 /// The phases the item that works board row `row` landed in its plan now: the lines that carry the row's
 /// id, wherever they sit and however they read, so a phase inserted mid-list after the item closed does not
-/// shift it onto another line's box (ar-10542). With no line carrying it, the numbers it was filed with,
-/// marked kept (true). None when the item works no row or the plan cannot be read: its numbers stand.
+/// shift it onto another line's box (ar-10542). With only other rows' ids on the lines, the numbers it was
+/// filed with, marked kept (true). None when the item works no row, the plan cannot be read or no line of it
+/// carries any id, as a plan add --plan never filed: its numbers stand.
 pub(super) fn row_phases(
     row: &str,
     list: Option<&[plan::Phase]>,
     filed: &str,
 ) -> Option<Vec<(String, bool)>> {
     let id = row.rsplit(':').next().filter(|id| !id.is_empty())?;
-    let list = list?;
+    let list = list.filter(|l| l.iter().any(|p| p.row.is_some()))?;
     Some(match plan::at_row(list, id) {
         Some(ns) => ns.split(' ').map(|n| (n.to_string(), false)).collect(),
         None => filed
@@ -767,11 +768,14 @@ mod tests {
         assert_eq!(at("p:ar-1", "1"), Some(vec![("1".into(), false)]));
         // Filed as phase 2, its line is phase 3 now: it lands 3, not the line inserted at 2.
         assert_eq!(at("p:ar-3", "2"), Some(vec![("3".into(), false)]));
-        // No line carries it: the number it was filed with, kept.
+        // Only other rows' ids are on the lines: the number it was filed with, kept.
         assert_eq!(at("p:ar-9", "2"), Some(vec![("2".into(), true)]));
         // No row, or no plan: its phases: stand.
         assert_eq!(at("", "1"), None);
         assert_eq!(row_phases("p:ar-1", None, "1"), None);
+        // No line carries any id, so none was lost: phases: set by hand stand, and its close ticks them.
+        let bare = lines(&["the reader", "port the writer"]);
+        assert_eq!(row_phases("p:ar-1", Some(&bare), "1"), None);
         let ok = "slug: a\nstatus: ok\npr: o/r#1\nplan: /x/p.md\nphases: 2\nfrom: board:p:ar-3\n---\ntask\n";
         assert_eq!(record(ok).unwrap().row, "p:ar-3");
         let row = "slug: a\nstatus: ok\npr: o/r#1\nrow: p:ar-4\nfrom: board:p:ar-3\n---\ntask\n";
