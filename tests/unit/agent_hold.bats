@@ -1393,6 +1393,20 @@ EOF
   assert_success
 }
 
+@test "a cover past its until hands no covered hold to the next set of that resource" {
+  group_fleet peer1
+  "$HOLD" set promote --by coordinator "a red"
+  "$HOLD" set fleet --by human --until '+1 hour' "pause"
+  grep -q '^under: ' "$AGENT_HOLD_DIR/promote"
+  sed -i 's/^until: .*/until: 2020-01-01T00:00:00+0000/' "$AGENT_HOLD_DIR/promote"
+  "$HOLD" set promote --by coordinator "another red"
+  run grep -c '^under: ' "$AGENT_HOLD_DIR/promote"
+  assert_output 0
+  run "$HOLD" release promote --by coordinator
+  assert_success
+  assert_line 'released: promote'
+}
+
 @test "a covered hold whose until has passed is not put back" {
   group_fleet peer1
   "$HOLD" set promote --by coordinator --until '+1 hour' --kind resource "a red"

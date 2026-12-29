@@ -167,16 +167,19 @@ fn set_until(a: &SetArgs) -> Result<(bool, Option<i64>, i64), i32> {
 
 /// The `under:` value of the hold about to replace `f`. A group set covers another holder's hold, a
 /// claim aside (it may end first, and that stage would start alone): the covered one is kept whole,
-/// and the release that ends the cover puts it back (release's end_hold). A re-set of a cover carries
-/// it on.
+/// and the release that ends the cover puts it back (release's end_hold). A re-set of a cover in force
+/// carries it on; a cover past its until hands nothing on, or the next set of that resource would
+/// bring back a hold its release should end.
 fn cover(ctx: &Ctx, f: &Path) -> String {
+    if expired(f) {
+        return String::new();
+    }
     let under = field(f, "under");
     if !under.is_empty()
         || ctx.group.is_empty()
         || !f.is_file()
         || field(f, "by") == "human"
         || hold_kind(f) == "claim"
-        || expired(f)
     {
         return under;
     }
