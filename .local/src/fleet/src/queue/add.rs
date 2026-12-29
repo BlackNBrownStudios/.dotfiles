@@ -666,6 +666,9 @@ fn check(
     if let Err(e) = admit::row_guard(&a.row, &format!("{}{}", a.epic, a.want), &a.from) {
         return no(e);
     }
+    if let Err(e) = admit::deploy_job(&a.slug, &a.mode) {
+        return no(e);
+    }
     let promote = row_promote(&a.row, &a.project, reg);
     if let Some(m) = admit::row_door(&a.row, &flag(a.running), &promote) {
         eprintln!("{m}");

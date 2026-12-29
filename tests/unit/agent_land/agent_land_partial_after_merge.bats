@@ -249,23 +249,30 @@ step_cmds() {
 }
 
 # ar-10744: #6480 landed on hp-victus before deploy-step.conf's stow link, the job add was refused, and its step was lost.
-@test "deploy: a job add refused for its runner goes in as a session, said, so the check(deploy) item is still filed (ar-10744)" {
+# ar-12015: the queue takes an after-deploy slug only as a job, so the step becomes a board row, never a session.
+@test "deploy: a job add refused for its runner becomes a board row, said, so the step is still filed and takes no session (ar-10744, ar-12015)" {
   local s1
   s1=after-deploy-42-$(printf '%s' 'notes projects --migrate game' | sha1sum | cut -c1-7)-dotfiles
   aq_add_stub; step_cmds notes; touch "$SANDBOX/aq.norunner"
+  export PROJECT_MAP_FILE="$SANDBOX/map.json"
+  jq -n '{trackers: {dotfiles: {code: "df", lab: "personal"}}}' >"$PROJECT_MAP_FILE"
+  printf -- '- [ ] check(deploy): x <!-- id:df-7 -->\n' >"$NOTES_FIXTURE/ptask.agent.added"
   printf 'The change.\n\nAfter deploy: notes projects --migrate game\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "deploy: warning: $s1 goes in as a session, not a job: agent-queue: --run names no agentctl runner: deploy-step has no /h/.config/agentctl/agents/deploy-step.conf"
-  assert_line "deploy: added $s1 as a session: notes projects --migrate game"
+  assert_line "deploy: warning: $s1: agent-queue: --run names no agentctl runner: deploy-step has no /h/.config/agentctl/agents/deploy-step.conf"
+  assert_line "deploy: $s1 is a job the queue refused for its runner, so it is row dotfiles:df-7: notes projects --migrate game"
   assert_line 'landed #42'
+  run grep -F -- '--owner agent add --origin agent-land' "$LOG"
+  assert_output --partial '-- check(deploy): notes projects --migrate game (left by o/.dotfiles#42) #high #size/s #needs/cluster'
+  # the job add was the only queue add: no session went in under the slug
   run cat "$SANDBOX/aq.add"
-  assert_output "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster check(deploy): notes projects --migrate game (left by o/.dotfiles#42)"
+  assert_output "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster --mode job --run deploy-step $s1 check(deploy): notes projects --migrate game (left by o/.dotfiles#42)"
   # NEGATIVE CONTROL: a refusal that is not the runner's (a locked store) is no reason to drop the job, so it is said with the job add
   rm "$SANDBOX/aq.norunner"; : >"$SANDBOX/aq.slugs"; : >"$SANDBOX/aq.add"; echo 1 >"$SANDBOX/aq.add.rc"
   run "$LAND" 42 --item ship
   assert_success
-  refute_output --partial 'as a session'
+  refute_output --partial 'refused for its runner'
   assert_line --partial "deploy: not added (agent-queue: store locked): agent-queue add --project dotfiles --priority high --from item:ship --slug $s1 --tags 'needs:cluster' --mode job --run 'deploy-step $s1'"
   run grep -c . "$SANDBOX/aq.add"
   assert_output 1
@@ -282,18 +289,20 @@ step_cmds() {
   run "$LAND" 42 --item ship
   assert_success
   assert_line "deploy: added $s1 as a job (deploy-step $s1): agent-usage burn --since 2026-12-09"
+  # NEGATIVE CONTROL: a bare at: and a month agent-queue would refuse, with a time or without, are no hold, so each line
+  # is kept whole and ungated; as words it is no command, so it is a row's, not lost (ar-12015)
+  assert_line --regexp "^deploy: after-deploy-42-[0-9a-f]{7}-dotfiles is no one command line, .*check\(deploy\): at:  notes doctor \(left by o/.dotfiles#42\) #high #size/s #needs/cluster$"
+  assert_line --regexp "check\(deploy\): at:2026-13-10 notes check \(left by o/.dotfiles#42\) #high #size/s #needs/cluster$"
+  assert_line --regexp "check\(deploy\): at:2026-13-01T09:00 notes verify \(left by o/.dotfiles#42\) #high #size/s #needs/cluster$"
   run cat "$SANDBOX/aq.add"
   assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2026-12-10T09:00 --mode job --run deploy-step $s1 check(deploy): agent-usage burn --since 2026-12-09 (left by o/.dotfiles#42)"
-  # NEGATIVE CONTROL: a bare at: and a month agent-queue would refuse, with a time or without, are no hold, so each line goes in whole and ungated, never lost
-  assert_line --index 1 --partial "--tags needs:cluster check(deploy): at:  notes doctor (left by o/.dotfiles#42)"
-  assert_line --index 2 --partial "--tags needs:cluster check(deploy): at:2026-13-10 notes check (left by o/.dotfiles#42)"
-  assert_line --index 3 --partial "--tags needs:cluster check(deploy): at:2026-13-01T09:00 notes verify (left by o/.dotfiles#42)"
   # a time of day holds as well
-  assert_line --index 4 --partial "--tags needs:cluster at:18:30 --mode job --run deploy-step after-deploy-42-"
+  assert_line --index 1 --partial "--tags needs:cluster at:18:30 --mode job --run deploy-step after-deploy-42-"
+  assert_equal "${#lines[@]}" 2
 }
 
 # ar-10279: trader#414's at:2027-01-21 check was queued ungated, the date left in its step, and started on 2026-12-18.
-@test "deploy: a step held to a date with no time is queued gated for that date's 00:00 (ar-10279)" {
+@test "deploy: a step held to a date with no time is gated for that date's 00:00 (ar-10279)" {
   # a prose line reaches deploy_steps only on a PR merged outside agent-land (deploy-cmd refuses it before a merge), so it is recorded MERGED
   printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   local s1 s2
@@ -303,16 +312,16 @@ step_cmds() {
   printf 'The change.\n\nAfter deploy: at:2027-01-21 Check the trading attempt.\nAfter deploy: at:2027-01-28 Check the trading attempt.\nAfter deploy: at:2027-01-21 Check the trading attempt.\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "deploy: added $s1: Check the trading attempt."
-  run cat "$SANDBOX/aq.add"
-  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2027-01-21T00:00 check(deploy): Check the trading attempt. (left by o/.dotfiles#42)"
-  # the same check a week later is its own item; the same line twice is one
-  assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 --tags needs:cluster at:2027-01-28T00:00 check(deploy): Check the trading attempt. (left by o/.dotfiles#42)"
-  assert_equal "${#lines[@]}" 2
+  # words are no job, so each is a row (ar-12015), gated as the queue item was; with no board here, it is said whole
+  assert_line --regexp "^deploy: $s1 is no one command line, .*: check\(deploy\): Check the trading attempt. \(left by o/.dotfiles#42\) #high #size/s #needs/cluster #at/2027-01-21/0000$"
+  # the same check a week later is its own row; the same line twice is one
+  assert_line --regexp "^deploy: $s2 is no one command line, .* #at/2027-01-28/0000$"
+  assert_equal "$(grep -c 'is no one command line' <<<"$output")" 2
+  [ ! -e "$SANDBOX/aq.add" ]
 }
 
 # ar-10195: every After deploy: step cost a Claude session, a one-line restart or sync too.
-@test "deploy: a step that is one command line goes in as a deploy-step job item, a step in words as a session item (ar-10195)" {
+@test "deploy: a step that is one command line goes in as a deploy-step job item, a step in words as a board row (ar-10195, ar-12015)" {
   local sj
   sj=after-deploy-42-$(printf '%s' 'true' | sha1sum | cut -c1-7)-dotfiles
   aq_add_stub; step_cmds notes
@@ -329,14 +338,13 @@ step_cmds() {
   run "$LAND" 42 --item ship
   assert_success
   assert_line "deploy: added $sj as a job (deploy-step $sj): true"
+  assert_equal "$(grep -c '^deploy: after-deploy-42-[0-9a-f]*-dotfiles is no one command line, ' <<<"$output")" 4
   run cat "$SANDBOX/aq.add"
   assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $sj --tags needs:cluster --mode job --run deploy-step $sj check(deploy): true (left by o/.dotfiles#42)"
-  # NEGATIVE CONTROL: words, a backticked command in a sentence, a first word on no PATH and a clause after a comma stay sessions
-  assert_line --index 1 --partial "--tags needs:cluster check(deploy): Check the hub shows"
-  assert_line --index 2 --partial "--tags needs:cluster check(deploy): run \`notes doctor\`"
-  assert_line --index 3 --partial "--tags needs:cluster check(deploy): no-such-tool-10195"
-  assert_line --index 4 --partial "--tags needs:cluster check(deploy): notes doctor, then"
-  assert_line --index 5 --partial "--mode job --run deploy-step after-deploy-42-"
+  # NEGATIVE CONTROL: words, a backticked command in a sentence, a first word on no PATH and a clause after a comma are
+  # no job, and none goes in as a session either (ar-12015)
+  assert_line --index 1 --partial "--mode job --run deploy-step after-deploy-42-"
+  assert_equal "${#lines[@]}" 2
   # the job's task carries the line deploy-step reads its repo, merge and step from
   run grep -m1 -F 'left this step for once its change is live: true' "$SANDBOX/aq.task"
   assert_success
@@ -344,14 +352,14 @@ step_cmds() {
   # the job's slug is the item agent-queue files (no "." from the repo name)
   assert_equal "$sj" "after-deploy-42-$(printf '%s' 'true' | sha1sum | cut -c1-7)-dotfiles"
   # ar-10657: the same command step of a repo that is not stowed (home-config, platform) is a job too, and its
-  # words stay a session
+  # words are a row
   rm -f "$SANDBOX/aq.add" "$NOTES_FIXTURE/url" "$NOTES_FIXTURE/origin.url"
   printf '%s\n' 'After deploy: true' 'After deploy: Check the hub shows the new panel.' '' 'Item: ship' 'Removed: none, a test body' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
+  assert_output --regexp "deploy: after-deploy-42-[0-9a-f]{7}-r is no one command line, .*check\(deploy\): Check the hub shows the new panel. \(left by o/r#42\)"
   run cat "$SANDBOX/aq.add"
-  assert_line --index 0 --regexp '^add --project dotfiles .* --tags needs:cluster --mode job --run deploy-step after-deploy-42-[0-9a-f]{7}-r check\(deploy\): true \(left by o/r#42\)$'
-  assert_line --index 1 --partial "--tags needs:cluster check(deploy): Check the hub shows"
+  assert_output --regexp '^add --project dotfiles .* --tags needs:cluster --mode job --run deploy-step after-deploy-42-[0-9a-f]{7}-r check\(deploy\): true \(left by o/r#42\)$'
 }
 
 # ar-10258: home-config#2514's `ssh <host> <cmd> '<arg>'` check lost its quotes on the remote shell, whose glob then

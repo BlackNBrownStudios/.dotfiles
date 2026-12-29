@@ -370,7 +370,8 @@ impl Land {
     /// step that is a command goes in as a job the deploy-step runner runs on the tools host with no Claude session, and
     /// reap files one session with its output only when it fails: each step was a full session, about half of them one
     /// command (ar-10195). The deploy-cmd gate refuses a prose step before an agent-land merge (ar-12004), so one reaches
-    /// here only from a PR merged outside it; it stays a session, since run as shell it would do something nobody wrote.
+    /// here only from a PR merged outside it; run as shell it would do something nobody wrote, and the queue refuses an
+    /// after-deploy session (ar-12015), so it is a board row of its own (deploy_row).
     ///
     /// A job waits (`--after`) on AFTER, the items this merge's after-merge steps are in: deploy-step runs one job at a
     /// time, so a check started before its own apply polls for a value only that apply sets and holds the runner the
@@ -393,18 +394,19 @@ impl Land {
                 "{pr_ref} (merge {}) left this step for once its change is live: {step}\n",
                 json::head(&self.oid, 12)
             );
-            let job = body::is_cmd(&step);
-            if job {
-                body += "deploy-step runs it as soon as the checkout of the repo on the tools host holds the merge and the merge's after-merge items closed ok, before any other rollout: a step that needs one waits on it in its own command. ";
+            let tags = format!("needs:cluster{}", crate::land::gate::ctx::opt(" ", &at));
+            let slug = deploy_slug(pr, &key, self.c.nwo().unwrap_or(""));
+            if !body::is_cmd(&step) {
+                self.deploy_row(&slug, &tags, &step, "is no one command line");
+                continue;
             }
+            body += "deploy-step runs it as soon as the checkout of the repo on the tools host holds the merge and the merge's after-merge items closed ok, before any other rollout: a step that needs one waits on it in its own command. ";
             body += "Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.";
             if ssh_quote(&step) {
                 let warn = "It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\".";
                 eprintln!("deploy: warning: {step}: {warn}");
                 body += &format!("\n{warn}");
             }
-            let tags = format!("needs:cluster{}", crate::land::gate::ctx::opt(" ", &at));
-            let slug = deploy_slug(pr, &key, self.c.nwo().unwrap_or(""));
             self.add_step(
                 &project,
                 Step {
@@ -414,7 +416,7 @@ impl Land {
                     title: String::new(),
                     step,
                     body,
-                    job,
+                    job: true,
                     after: after.join(" "),
                 },
             );
@@ -595,9 +597,10 @@ impl Land {
     /// Add S at high priority from the landed item, and say what became of it. Its title's kind is check, whose exit is
     /// report, so a clean run reads unrated, not no-pr (queue/outcome.rs), and its area is deploy: `notes ptask` links a
     /// row to its area system's standing epic, and after-merge is no system (hc-1842). A job the queue refuses for its
-    /// runner (this host's stowed confs lag a runner conf that just merged) goes in again as a session, which runs any
-    /// step: #6480 landed on hp-victus 13 minutes after deploy-step.conf merged and its step was lost (ar-10744). True
-    /// when the item is in the queue, added now or before.
+    /// runner (this host's stowed confs lag a runner conf that just merged) is never lost: #6480 landed on hp-victus 13
+    /// minutes after deploy-step.conf merged and its step was (ar-10744). An after-merge one goes in again as a session,
+    /// a deploy one becomes a row (deploy_row), since the queue takes an after-deploy slug only as a job (ar-12015). True
+    /// when the item is in the queue, added now or before, or the deploy step has its row.
     fn add_step(&self, project: &str, s: Step) -> bool {
         let Step {
             label,
@@ -638,6 +641,15 @@ impl Land {
             args.push(&text);
             let r = self.c.aq(&args);
             let l = last(&r);
+            if label == "deploy" && l.starts_with("agent-queue: --run ") {
+                eprintln!("{label}: warning: {slug}: {l}");
+                return self.deploy_row(
+                    &slug,
+                    &tags,
+                    &step,
+                    "is a job the queue refused for its runner",
+                );
+            }
             let Some(warn) = mode.step_back(&l) else {
                 break r;
             };
@@ -656,6 +668,53 @@ impl Land {
             _ => eprintln!("{label}: not added ({}): agent-queue add --project {project} --priority high --from {from} --slug {slug} --tags '{tags}'{} '{title}'", last(&r), mode.shown()),
         }
         r.rc == 0
+    }
+
+    /// A deploy step no job runs (WHY: prose, or a runner the queue refuses) is a row of its own on the project's agent
+    /// board, its `at:` hold an `#at/` gate there and its cluster need `#needs/cluster`: the queue refuses a session under an after-deploy slug, since each one
+    /// took a session slot past the cap (ar-12015). A row waits its turn like any work. True when the step has a row,
+    /// added now, waiting in the outbox, or already open; otherwise the add to run by hand is said.
+    fn deploy_row(&self, slug: &str, tags: &str, step: &str, why: &str) -> bool {
+        let gate: String = tags
+            .split_whitespace()
+            .filter_map(|t| crate::queue::tags::board_tag(t, None))
+            .map(|t| format!(" #{t}"))
+            .collect();
+        let text = format!(
+            "check(deploy): {step} (left by {}) #high #size/s #needs/cluster{gate}",
+            self.c.pr_ref
+        );
+        let Some(row) = self.agent_board() else {
+            eprintln!("deploy: {slug} {why}, and project {} has no agent board, so no row was added; file it by hand: {text}", self.c.of("project"));
+            return false;
+        };
+        let detail = format!(
+            "{} (merge {}) left this step for once its change is live; {why}, so no job runs it",
+            self.c.pr_ref,
+            json::head(&self.oid, 12)
+        );
+        let (rc, out) = row.notes(&[
+            "add",
+            "--origin",
+            "agent-land",
+            "--detail",
+            &detail,
+            "--",
+            &text,
+        ]);
+        let (board, id) = (&row.board, super::record::marker_id(&out).unwrap_or("?"));
+        match rc {
+            0 => println!("deploy: {slug} {why}, so it is row {board}:{id}: {step}"),
+            3 => {
+                println!("deploy: {slug} {why}, and open row {board}:{id} already says it: {step}")
+            }
+            4 => println!("deploy: {slug} {why}, so its row went to the outbox: {step}"),
+            _ => {
+                eprintln!("deploy: {slug} {why}, and no row was added ({}); by hand: notes {} add -- \"{text}\"", lastline(&out), row.sheet().join(" "));
+                return false;
+            }
+        }
+        true
     }
 
     /// The command each changed role is applied with, from the repo's own ROLE_TARGETS_FILE at the merge, run over an

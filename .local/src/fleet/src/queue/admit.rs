@@ -314,6 +314,21 @@ pub fn job_admit(
     Ok((mode == "job" && blank).then(|| format!("job: {run}")))
 }
 
+/// An `after-deploy-<pr>-...` slug is agent-land's After deploy: step, which goes in only as a deploy-step job:
+/// as a session it took a slot for one command, and the oneshot ones filed before the deploy-cmd gate (ar-12004),
+/// one by hand among them, still held or took a session slot on 2026-12-29 (ar-12015). A step no command can check
+/// is a board row of its own. Exempt: the `-fix` session reap files with a failed job's output (job_fix).
+pub fn deploy_job(slug: &str, mode: &str) -> Result<(), String> {
+    if !slug.starts_with("after-deploy-") || slug.ends_with("-fix") || mode == "job" {
+        return Ok(());
+    }
+    Err(format!(
+        "--slug {slug} is an After deploy: step, which goes in only as --mode job --run 'deploy-step {slug}' with its \
+         task's line '<owner/repo>#<N> (merge <sha>) left this step for once its change is live: <command>'; a step \
+         no command can check is a board row of its own (notes ptask <board> --owner agent add), never a session"
+    ))
+}
+
 /// A job item is never filed as a board row: a row cannot carry `--run`, so it would turn into a
 /// session, and a caller the queue turns away to the board would lose its command. It goes in only
 /// from a caller the queue takes (`pulled`, pull_ok), and waits on queue items, never a board row.
@@ -730,6 +745,27 @@ mod tests {
         assert!(job_admit("cron", "", "", "", d)
             .unwrap_err()
             .contains("not cron"));
+    }
+
+    // ar-12015: after-deploy-2744-6747ef5-home-config and two more went in as oneshot and held a session slot.
+    #[test]
+    fn an_after_deploy_slug_goes_in_only_as_a_job() {
+        let s = "after-deploy-2744-6747ef5-home-config";
+        assert_eq!(deploy_job(s, "job"), Ok(()));
+        for mode in ["oneshot", "plan"] {
+            let e = deploy_job(s, mode).unwrap_err();
+            assert!(
+                e.contains(&format!("--mode job --run 'deploy-step {s}'")),
+                "{e}"
+            );
+        }
+        // NEGATIVE CONTROL: reap's session for a failed job and any other slug are sessions as before
+        assert_eq!(
+            deploy_job("after-deploy-2744-6747ef5-home-conf-fix", "oneshot"),
+            Ok(())
+        );
+        assert_eq!(deploy_job("ar-12015", "oneshot"), Ok(()));
+        assert_eq!(deploy_job("after-merge-7-ansible", "oneshot"), Ok(()));
     }
 
     #[test]

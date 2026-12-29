@@ -45,7 +45,7 @@ impl Row {
     }
 
     /// `notes` run on the row's sheet with TAIL.
-    fn notes(&self, tail: &[&str]) -> (i32, String) {
+    pub(super) fn notes(&self, tail: &[&str]) -> (i32, String) {
         notes(&[&self.sheet()[..], tail].concat())
     }
 
@@ -112,7 +112,7 @@ fn one(feed: &Value, keep: impl Fn(&Value) -> bool) -> Option<&Value> {
 }
 
 /// The id token of the marker that ends a row's line, on the first line of OUT that has one.
-fn marker_id(out: &str) -> Option<&str> {
+pub(super) fn marker_id(out: &str) -> Option<&str> {
     out.lines().find_map(|l| {
         let mark = &l[l.rfind("<!--")? + 4..];
         mark.split_whitespace()
@@ -394,7 +394,7 @@ impl Land {
 
     /// A row to be on the agent board of the item's project; none for a project with no board, which has no row for a
     /// release to read.
-    fn agent_board(&self) -> Option<Row> {
+    pub(super) fn agent_board(&self) -> Option<Row> {
         let reg = super::place::registry()?;
         let board = reg.board(&self.c.of("project"))?;
         let lab = reg.tracker(&board).and_then(|t| t.get("lab"));
