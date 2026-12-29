@@ -490,6 +490,15 @@ promote_repo() {
   export SETTINGS_REPO="$PR"
 }
 
+# default_registry -> a registry with a row whose default is its own, t.SHARE (10), one row a line as in the real
+# registry, so a promote changes it in place (SETTINGS_REGISTRY)
+default_registry() {
+  sed '/^  "settings": \[$/r /dev/stdin' "$SETTINGS_REGISTRY" > "$SANDBOX/settings.json" <<'ROWS'
+    {"key": "t.SHARE", "type": "int", "min": 1, "max": 1000, "scope": "fleet", "default": 10, "label": "t", "reader": "t", "description": "t"},
+ROWS
+  export SETTINGS_REGISTRY="$SANDBOX/settings.json"
+}
+
 # promote_split -> the two dotfiles repos in small: $SANDBOX/pub (SETTINGS_REPO) holds the registry's
 # fixture, $SANDBOX/priv the registry (SETTINGS_REGISTRY) and the runner confs (AGENTCTL_CONF_DIR), the
 # registry and fixture byte for byte the same
@@ -626,43 +635,44 @@ ROWS
 }
 
 @test "agent-core settings overrides lists a group's live overrides in registry order, and a malformed row stops its group alone" {
-  run agent-core settings overrides session
+  run agent-core settings overrides dispatch
   assert_success
   assert_output ''
-  printf 'session.FLEET_LEDGER_KEEP_D|3|0||t\nqueue.HANDOFF_KEEP_D|3|0||t\nsession.AWAY_AFTER_MIN|5|%s|%s|t\n' "$((SETTINGS_NOW - H))" "$((SETTINGS_NOW + H))" > "$SETTINGS_OVERRIDES"
-  run agent-core settings overrides session
+  printf 'dispatch.YOUNG_SESSION_MIB|3|0||t\npace.PACE_SLACK_PCT|3|0||t\ndispatch.MAX_LOAD|2|%s|%s|t\n' "$((SETTINGS_NOW - H))" "$((SETTINGS_NOW + H))" > "$SETTINGS_OVERRIDES"
+  run agent-core settings overrides dispatch
   assert_success
-  assert_output "$(printf 'session.AWAY_AFTER_MIN\t5\nsession.FLEET_LEDGER_KEEP_D\t3')"
+  assert_output "$(printf 'dispatch.MAX_LOAD\t2\ndispatch.YOUNG_SESSION_MIB\t3')"
   # a malformed row of the group stops it, naming the row; another group's reads on
-  printf 'session.AWAY_AFTER_MIN|maybe|0||t\n' >> "$SETTINGS_OVERRIDES"
-  run --separate-stderr agent-core settings overrides session
+  printf 'dispatch.MAX_LOAD|maybe|0||t\n' >> "$SETTINGS_OVERRIDES"
+  run --separate-stderr agent-core settings overrides dispatch
   assert_failure 1
-  [[ "$stderr" == *"a session.AWAY_AFTER_MIN row in $SETTINGS_OVERRIDES"* ]] || fail "$stderr"
-  run agent-core settings overrides queue
+  [[ "$stderr" == *"a dispatch.MAX_LOAD row in $SETTINGS_OVERRIDES"* ]] || fail "$stderr"
+  run agent-core settings overrides pace
   assert_success
-  assert_output "$(printf 'queue.HANDOFF_KEEP_D\t3')"
+  assert_output "$(printf 'pace.PACE_SLACK_PCT\t3')"
   run "$ST" overrides 'queue; true'
   assert_failure
 }
 
 @test "a prefixed conf outside the repo names its line by prefix" {
-  assert_equal "$(agent-core settings conf-name dispatch.FIX_TRIES)" DISPATCH_FIX_TRIES
-  assert_equal "$(agent-core settings default dispatch.FIX_TRIES)" "$(sed -n 's/^DISPATCH_FIX_TRIES=//p' "$DISPATCH_CONF")"
-  assert_equal "$(env -u DISPATCH_CONF agent-core settings conf-file dispatch.FIX_TRIES)" "$HOME/.config/agentctl/agents/fleet-dispatch.conf"
+  assert_equal "$(agent-core settings conf-name dispatch.YOUNG_SESSION_MIB)" DISPATCH_YOUNG_SESSION_MIB
+  assert_equal "$(agent-core settings default dispatch.YOUNG_SESSION_MIB)" "$(sed -n 's/^DISPATCH_YOUNG_SESSION_MIB=//p' "$DISPATCH_CONF")"
+  assert_equal "$(env -u DISPATCH_CONF agent-core settings conf-file dispatch.YOUNG_SESSION_MIB)" "$HOME/.config/agentctl/agents/fleet-dispatch.conf"
 }
 
 @test "settings promote of a registry default opens the fixture's PR and then the registry's, and only the last ends the override" {
+  default_registry
   promote_split
-  run "$ST" set land.REVIEW_SHARE 20
+  run "$ST" set t.SHARE 20
   assert_success
-  run "$ST" promote land.REVIEW_SHARE --dry-run
+  run "$ST" promote t.SHARE --dry-run
   assert_success
-  assert_line "tests/fixtures/settings/settings.json: land.REVIEW_SHARE default 10 -> 20"
-  assert_line ".config/agentctl/settings.json: land.REVIEW_SHARE default 10 -> 20"
-  run "$ST" promote land.REVIEW_SHARE
+  assert_line "tests/fixtures/settings/settings.json: t.SHARE default 10 -> 20"
+  assert_line ".config/agentctl/settings.json: t.SHARE default 10 -> 20"
+  run "$ST" promote t.SHARE
   assert_success
   assert_output --partial "in 2 PR(s), https://example.test/pr/1 https://example.test/pr/2;"
-  pub="$SANDBOX/wts/pub-promote-land-review-share" priv="$SANDBOX/wts/priv-promote-land-review-share"
+  pub="$SANDBOX/wts/pub-promote-t-share" priv="$SANDBOX/wts/priv-promote-t-share"
   assert_equal "$(head -1 "$SANDBOX/gh/1")" "$pub"
   assert_equal "$(head -1 "$SANDBOX/gh/2")" "$priv"
   for wt in "$pub" "$priv"; do
@@ -670,19 +680,20 @@ ROWS
   done
   # the two halves stay byte for byte the same, with the new default
   cmp "$pub/tests/fixtures/settings/settings.json" "$priv/.config/agentctl/settings.json"
-  assert_equal "$(jq '.settings[] | select(.key == "land.REVIEW_SHARE") | .default' "$priv/.config/agentctl/settings.json")" 20
-  grep -q "branch settings-promote-land-review-share of priv" "$SANDBOX/gh/1"
+  assert_equal "$(jq '.settings[] | select(.key == "t.SHARE") | .default' "$priv/.config/agentctl/settings.json")" 20
+  grep -q "branch settings-promote-t-share of priv" "$SANDBOX/gh/1"
   run grep -c "After deploy" "$SANDBOX/gh/1"
   assert_output 0
-  grep -qx "After deploy: settings end land.REVIEW_SHARE" "$SANDBOX/gh/2"
+  grep -qx "After deploy: settings end t.SHARE" "$SANDBOX/gh/2"
   grep -q "It lands after https://example.test/pr/1" "$SANDBOX/gh/2"
 }
 
 @test "settings promote refuses a fixture that has drifted from the registry, before anything is cut" {
+  default_registry
   promote_split
-  run "$ST" set land.REVIEW_SHARE 20
+  run "$ST" set t.SHARE 20
   echo >> "$SANDBOX/pub/tests/fixtures/settings/settings.json"
-  run "$ST" promote land.REVIEW_SHARE
+  run "$ST" promote t.SHARE
   assert_failure 1
   assert_output --partial "is not $SETTINGS_REGISTRY byte for byte"
   [ ! -e "$SANDBOX/wts" ]
@@ -728,7 +739,7 @@ ROWS
   # the private repo's shape: its origin is on a listed Forgejo host, reached here through an ssh stub
   local fj="$SANDBOX/fj.git" d="$SANDBOX/fjrepo"
   mkdir -p "$d" "$SANDBOX/stubbin"
-  sed 's/^DISPATCH_FIX_TRIES=.*/DISPATCH_FIX_TRIES="0"  # why/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$d/fleet-dispatch.conf"
+  sed 's/^DISPATCH_YOUNG_SESSION_MIB=.*/DISPATCH_YOUNG_SESSION_MIB="0"  # why/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$d/fleet-dispatch.conf"
   printf '#!/usr/bin/env bash\nc=${!#}; c=${c%%%% *}; exec git "${c#git-}" "%s"\n' "$fj" > "$SANDBOX/stubbin/fj-ssh"
   printf '#!/bin/sh\ncat > /dev/null\nprintf "%%s\\n" "$@" > "%s/curl.args"\necho "{\\"html_url\\": \\"https://forge.test/o/fjrepo/pulls/7\\"}"\n' "$SANDBOX" > "$SANDBOX/stubbin/fj-curl"
   chmod +x "$SANDBOX/stubbin/fj-ssh" "$SANDBOX/stubbin/fj-curl"
@@ -738,19 +749,19 @@ ROWS
   git -C "$d" remote add origin ssh://git@forge.test/o/fjrepo.git
   export GIT_SSH="$SANDBOX/stubbin/fj-ssh" GIT_SSH_VARIANT=simple SO_FORGEJO_HOSTS=forge.test FORGEJO_TOKEN=t SO_CURL="$SANDBOX/stubbin/fj-curl" DISPATCH_CONF="$d/fleet-dispatch.conf"
   git -C "$d" push -q origin main
-  run "$ST" set dispatch.FIX_TRIES 9
+  run "$ST" set dispatch.YOUNG_SESSION_MIB 9
   assert_success
-  run "$ST" promote dispatch.FIX_TRIES
+  run "$ST" promote dispatch.YOUNG_SESSION_MIB
   assert_success
   assert_output --partial "in 1 PR(s), https://forge.test/o/fjrepo/pulls/7;"
-  wt="$SANDBOX/wts/fjrepo-promote-dispatch-fix-tries"
-  grep -qx 'DISPATCH_FIX_TRIES="9"  # why' "$wt/fleet-dispatch.conf"
-  git -C "$fj" rev-parse --verify -q settings-promote-dispatch-fix-tries
+  wt="$SANDBOX/wts/fjrepo-promote-dispatch-young-session-mib"
+  grep -qx 'DISPATCH_YOUNG_SESSION_MIB="9"  # why' "$wt/fleet-dispatch.conf"
+  git -C "$fj" rev-parse --verify -q settings-promote-dispatch-young-session-mib
   # the PR went to the Forgejo pulls API of that repo, with the branch, base and After deploy line
   grep -qx "https://forge.test/api/v1/repos/o/fjrepo/pulls" "$SANDBOX/curl.args"
   body=$(grep -A1 -x -- --data-binary "$SANDBOX/curl.args" | tail -1)
-  assert_equal "$(jq -r '[.head, .base] | join(" ")' <<<"$body")" "settings-promote-dispatch-fix-tries main"
-  [[ "$(jq -r .body <<<"$body")" == *"After deploy: settings end dispatch.FIX_TRIES" ]]
+  assert_equal "$(jq -r '[.head, .base] | join(" ")' <<<"$body")" "settings-promote-dispatch-young-session-mib main"
+  [[ "$(jq -r .body <<<"$body")" == *"After deploy: settings end dispatch.YOUNG_SESSION_MIB" ]]
   [ ! -e "$SANDBOX/gh/1" ]
 }
 
@@ -811,7 +822,18 @@ ROWS
   assert_equal "$(agent-core settings get runner.ask-judge.ENABLED)" no
 }
 
+# locked_registry -> a registry with the locked rows the cases below read, one row a line (SETTINGS_REGISTRY):
+# the real registry has none left (P4, ar-11760), and the lock is still the settings CLI's.
+locked_registry() {
+  sed '/^  "settings": \[$/r /dev/stdin' "$SETTINGS_REGISTRY" > "$SANDBOX/settings.json" <<'ROWS'
+    {"key": "land.workflow-gate.MODE", "label": "Workflow merge gate", "type": "locked", "scope": "fleet", "rule": "al-workflow-gate", "file": ".local/src/fleet/src/land/gate/review.rs", "reader": "t", "description": "t", "reason": "t"},
+    {"key": "land.CHECKS_WAIT_TIMEOUT", "label": "Checks wait cap", "type": "locked", "scope": "fleet", "rule": "al-checks-wait-timeout", "file": ".local/src/fleet/src/land/run/mod.rs", "reader": "t", "description": "t", "reason": "t"},
+ROWS
+  export SETTINGS_REGISTRY="$SANDBOX/settings.json"
+}
+
 @test "a locked key is shown with its reason and file, and no one sets, ends or reads it" {
+  locked_registry
   local L=land.workflow-gate.MODE file
   file=$(jq -r --arg k $L '.settings[] | select(.key == $k) | .file' "$SETTINGS_REGISTRY")
   # refused to the hub's audited route and to a hand run alike, naming the PR route
@@ -845,41 +867,24 @@ ROWS
 }
 
 @test "agent-core settings covers takes a row of the name or under it, or a pending glob, and nothing else" {
+  locked_registry
   agent-core settings covers land.workflow-gate
   agent-core settings covers land.workflow-gate.MODE
   run ! agent-core settings covers land.workflow
   run ! agent-core settings covers land.no-such-gate
-  local reg="$SANDBOX/settings.json"
+  local reg="$SANDBOX/pending.json"
   jq '.pending = ["land.planted-*", "runner.*.SCHEDULE"]' "$SETTINGS_REGISTRY" > "$reg"
   SETTINGS_REGISTRY=$reg agent-core settings covers land.planted-gate
   SETTINGS_REGISTRY=$reg agent-core settings covers runner.dream.SCHEDULE
   SETTINGS_REGISTRY=$reg run ! agent-core settings covers runner.dream.COMMAND
 }
 
-@test "a KPI bar is no setting and the checks wait cap is a locked row: a set of either is refused" {
-  run "$ST" set kpi.chain_drift_max 99
-  assert_failure
-  run "$ST" set land.CHECKS_WAIT_TIMEOUT 99
-  assert_failure
-  assert_equal "$(agent-core settings get land.CHECKS_WAIT_TIMEOUT)" ''
-}
-
 @test "the checks wait cap is no setting: a set of land.CHECKS_WAIT_TIMEOUT is refused, with or without a row (al-checks-wait-timeout)" {
-  local reg="$SANDBOX/settings.json"
-  jq '.settings |= map(select(.type != "locked"))' "$SETTINGS_REGISTRY" > "$reg"
-  for r in "$SETTINGS_REGISTRY" "$reg"; do
+  local r reg=$SETTINGS_REGISTRY
+  locked_registry
+  for r in "$reg" "$SETTINGS_REGISTRY"; do
     SETTINGS_REGISTRY=$r run "$ST" set land.CHECKS_WAIT_TIMEOUT 99
     assert_failure
   done
   [ ! -s "$SETTINGS_OVERRIDES" ] || ! grep -q '^land\.CHECKS_WAIT_TIMEOUT|' "$SETTINGS_OVERRIDES"
-}
-
-@test "the session, land, queue and gh rows read their registry default when nothing overrides them" {
-  assert_equal "$(agent-core settings get session.AWAY_AFTER_MIN)" 60
-  assert_equal "$(agent-core settings get session.FLEET_IDLE_MIN)" 20
-  assert_equal "$(agent-core settings get session.FLEET_IDLE_CLOSE_MIN)" 60
-  assert_equal "$(agent-core settings get session.AGENT_BROWSER_CAP)" 4
-  assert_equal "$(agent-core settings get land.REVIEW_SHARE)" 10
-  assert_equal "$(agent-core settings get queue.HANDOFF_KEEP_D)" 14
-  assert_equal "$(agent-core settings get gh.BUDGET_RESERVE)" 1000
 }

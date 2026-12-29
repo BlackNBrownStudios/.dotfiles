@@ -56,6 +56,9 @@ mod tests {
         assert_eq!(list("+o/r#42", "o/p#9"), "o/r#42 o/p#9");
         assert_eq!(list("+o/r#42 -o/p#9", "o/p#9 o/q#1"), "o/r#42 o/q#1");
         assert_eq!(list("-o/r#42", "o/r#42"), "");
+        // A partial landing of the first of two PRs keeps the second (ar-11487).
+        assert_eq!(list("-o/r#42", "o/r#42 o/r#9"), "o/r#9");
+        assert_eq!(list("-o/r#42 +o/r#9", "o/r#42 o/r#9"), "o/r#9");
         // One repo under the owner it had before a rename.
         assert_eq!(list("+new/r#42", "old/R#42 o/p#9"), "new/r#42 o/p#9");
         assert_eq!(list("o/r#42", "o/p#9"), "o/r#42");

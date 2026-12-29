@@ -43,7 +43,17 @@ So a default whose NAME says it is a limit (LIMIT_NAME: MAX, CAP, LIMIT, QUOTA, 
 line right above, <class> one of LIMIT_CLASSES. `size` bounds one read, batch or display, and no work waits on it.
 A settings row or a mechanism: marker does not pass it, since both let a cap back in. The ones with no class are
 counted against --base REV like the uncovered defaults, so they only shrink. Each gate dispatch can hold a row or
-an item on (.config/fleet-dispatch/gates.tsv) carries one of GATE_CLASSES in its class column. Exit 0
+an item on (.config/fleet-dispatch/gates.tsv) carries one of GATE_CLASSES in its class column.
+
+The unset-switch rule (plan failed-jobs-graceful-parasol P4): a switch is a read of an environment NAME that holds
+one of SWITCH_WORDS between underscores (a limit, a time or a count): a shell numeric default, a Rust
+std::env::var or crate env helper (fleet-bench's conf:: table is no environment), or a Python os.environ read.
+A switch nothing sets is a constant written as a knob: it fails unless something sets NAME, or a
+`# set-by: <where>` (`// set-by:` in Rust) on its line or the comment line above names a setter outside this repo.
+A setter is a NAME= assignment (an env prefix, a conf line, systemd Environment=), an export list, a Rust or Python
+setter call, or a JSON or dict key, in any tracked file but this lint's plants (PLANTS); a line that reads NAME
+does not set it. With --base REV these are counted against REV like the uncovered defaults, so they only shrink;
+with FILE arguments only the named files set anything (a run stays fast and does not depend on the tree). Exit 0
 clean, 1 on a finding, 2 on a usage or read error. Usage: settings.md, "Hard-coded
 policy lint". Why: a number an operator would tune, hidden in code, is a switch no page shows and no
 `who` guards (the plan's Context).
@@ -81,6 +91,26 @@ SHELL_LITERAL = re.compile(r"^\s*(?:(?:local|export|readonly)\s+)?([A-Z_][A-Z0-9
 SHELL_ARITH = re.compile(r"^\s*(?:(?:local|export|readonly)\s+)?([A-Z_][A-Z0-9_]*)=\$\(\(")
 LITERAL_TIMEOUT = re.compile(r"(?<![\w-])timeout\s+(?:-[a-zA-Z]+\s+(?:[0-9]+[smh]?\s+)?)*([0-9]+(?:\.[0-9]+)?)(?![\w.])")
 MEASURED = re.compile(r"(?:#|//)\s*measured:\s*\S.*?\bp99\s+([0-9]+(?:\.[0-9]+)?)s\b")
+# The unset-switch rule: a read of an environment switch whose NAME reads as a limit, time or count, which
+# nothing in the tree sets. One of these words between underscores makes the name such a switch.
+SWITCH_WORDS = frozenset(
+    "MAX MIN CAP LIMIT QUOTA RESERVE SLOTS FLOOR "
+    "S SEC SECS SECONDS MS MINS MINUTES H HOURS DAYS TIMEOUT DEADLINE WAIT TTL INTERVAL AGE DELAY BACKOFF STALE "
+    "N COUNT TRIES RETRIES ATTEMPTS BATCH TOP KEEP LINES ROWS ITEMS DEPTH PCT THRESHOLD".split())
+# A Rust read is std::env::var or one of the crate's env helpers (var, var_or, number, env_secs, whole), under any
+# path but conf::, fleet-bench's fixed table (bench/native/conf.rs), which no environment sets.
+RUST_READ = re.compile(r'(?<![\w.:])(?:(?!conf::)[a-z_]+::)*(?:var(?:_os|_or)?|number|env_secs|whole)(?:::<[^>]*>)?\(\s*"([A-Z_][A-Z0-9_]*)"')
+PY_READ = re.compile(r"""os\.(?:environ\.get|getenv)\(\s*["']([A-Z_][A-Z0-9_]*)["']|os\.environ\[\s*["']([A-Z_][A-Z0-9_]*)["']\s*\](?!\s*=[^=])""")
+# What sets a NAME: a shell or conf assignment (an env prefix, a systemd Environment= or a docker -e too), an
+# export, a Rust or Python setter call, an environ item assigned, or a JSON or dict key.
+SETTER = re.compile(r"""(?<![\w$.{-])([A-Z_][A-Z0-9_]*)=(?!=)|"""
+                    r"""(?:\.env|env_set|set_var|setdefault|putenv)\(\s*["']([A-Z_][A-Z0-9_]*)["']|"""
+                    r"""environ\[\s*["']([A-Z_][A-Z0-9_]*)["']\s*\]\s*=(?!=)|["']([A-Z_][A-Z0-9_]*)["']\s*:""")
+# An export names every NAME after it (export A B C), each of which the caller then hands on.
+EXPORT = re.compile(r"\bexport\s+((?:-[a-z]+\s+)?(?:[A-Z_][A-Z0-9_]*(?:=\S*)?[ \t]*)+)")
+SET_BY = re.compile(r"(?:#|//)\s*set-by:\s*\S")
+# The files that hold this lint's planted lines, which set nothing.
+PLANTS = ("tests/unit/lint_policy_defaults.bats", "tests/lint.sh")
 
 
 def git_stdout(root, *args):
@@ -162,6 +192,91 @@ def hits(path, text):
             limit = bool(LIMIT_NAME.search(name) or (alias and LIMIT_NAME.search(alias)))
             yield name, alias, n, (classed if limit else marked), limit
         above = above + [line] if line.lstrip().startswith(("#", "//")) else []
+
+
+def is_switch(name):
+    return any(w in SWITCH_WORDS for w in name.split("_"))
+
+
+def line_reads(path, line):
+    """The switch NAMEs one line reads: a shell numeric default, a Rust env read, a Python environ read."""
+    if path.endswith(".rs"):
+        names = RUST_READ.findall(line)
+    elif path.endswith(".py"):
+        names = [a or b for a, b in PY_READ.findall(line)]
+    else:
+        names = SHELL_DEFAULT.findall(line)
+    return [n for n in names if is_switch(n)]
+
+
+def switch_reads(path, text):
+    """(NAME, line number, set-by marked) for each read of a limit, time or count switch in one file's text,
+    past the same test files and test mods hits() skips."""
+    rust = path.endswith(".rs")
+    if rust and ("/tests/" in "/" + path or re.search(r"(^|/|_)tests\.rs$", path)):
+        return
+    lines = text.splitlines()
+    above = ""
+    for n, line in enumerate(lines, 1):
+        if rust and opens_test_mod(lines, n - 1):
+            return
+        for name in line_reads(path, line):
+            yield name, n, bool(SET_BY.search(line) or SET_BY.search(above))
+        above = line if line.lstrip().startswith(("#", "//")) else ""
+
+
+def setters(texts):
+    """Every NAME some file of the tree sets, a match on a line that also reads that NAME left out
+    (X="${X:-5}" sets nothing)."""
+    out = set()
+    for path, _rel, text in texts:
+        if not any(c in text for c in ("=", ":", "export", "env(", "env_set(", "set_var(", "putenv(", "setdefault(")):
+            continue
+        for line in text.replace("\\\n", " ").splitlines():
+            found = {g for m in SETTER.findall(line) for g in m if g}
+            found |= {n for m in EXPORT.findall(line) for n in re.findall(r"(?<![\w$-])[A-Z_][A-Z0-9_]*", m)}
+            if found:
+                read = set(line_reads(path, line)) | set(SHELL_DEFAULT.findall(line))
+                out |= found - read
+    return out
+
+
+def tree_texts(root, rev=None):
+    """(path, path, text) for each tracked text file, at REV when given (a file unchanged since REV read
+    from the work tree)."""
+    files = git_stdout(root, "-c", "core.quotePath=false", "ls-files", "-z").split("\0")
+    changed = set()
+    if rev:
+        changed = set(git_stdout(root, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", rev).splitlines())
+        files = git_stdout(root, "-c", "core.quotePath=false", "ls-tree", "-r", "-z", "--name-only", rev).split("\0")
+    for path in filter(None, files):
+        if path in PLANTS:
+            continue
+        try:
+            if path in changed:
+                data = subprocess.run(["git", "-C", root, "show", f"{rev}:{path}"], check=True, capture_output=True).stdout
+            else:
+                full = os.path.join(root, path)
+                if os.path.islink(full) or not os.path.isfile(full):
+                    continue
+                with open(full, "rb") as f:
+                    data = f.read()
+            yield path, path, data.decode("utf-8")
+        except (UnicodeDecodeError, subprocess.CalledProcessError):
+            continue
+
+
+def scan_unset(texts, rows, set_names):
+    """(unset, first line): each (file, NAME) switch read that no row covers, no set-by: marker passes and
+    nothing in SET_NAMES sets."""
+    unset, first = collections.Counter(), {}
+    for path, rel, text in texts:
+        for name, n, marked in switch_reads(rel, text):
+            if marked or name in set_names or has_row(rows, name, rel):
+                continue
+            unset[(path, name)] += 1
+            first.setdefault((path, name), n)
+    return unset, first
 
 
 def parse_baseline(text):
@@ -369,6 +484,11 @@ def main():
                 start_base = parse_baseline(f.read())
         s_open, s_first, s_short = scan_start_path(root, files, whole)
         s_grown = grown_since(root, a.base, start_path, start_base) if a.base else None
+        set_names = setters(head) | (setters(tree_texts(root)) if whole else set())
+        unset, u_first = scan_unset(head, rows, set_names)
+        base_unset = collections.Counter()
+        if whole and a.base:
+            base_unset, _ = scan_unset(base_texts(root, a.base, head), base_rows, setters(tree_texts(root, a.base)))
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
         print(f"policy-defaults: refusing to pass - cannot read the inputs: {e}", file=sys.stderr)
         return 2
@@ -393,6 +513,11 @@ def main():
         report_failure("a limit with no class (a settings row or a mechanism: marker does not pass it)" + (f", more than {a.base} had" if whole else ""),
              [f"{f}:{first[(f, name)]}: {name}" + (f": {unclassed[(f, name)]} with no class here, {base_unclassed[(f, name)]} at {a.base}" if whole else "") for (f, name) in sorted(new_limits)])
         print(f"  Work waits only for load, cost, its order or a fact. Delete the limit, or mark it '# limit(<{'|'.join(LIMIT_CLASSES)}>): <why>'.", file=sys.stderr)
+    new_unset = collections.Counter() if uncounted else unset - base_unset
+    if new_unset:
+        report_failure("a limit, time or count switch that nothing in the tree sets" + (f", more than {a.base} had" if whole else ""),
+             [f"{f}:{u_first[(f, name)]}: {name}" + (f": {unset[(f, name)]} here, {base_unset[(f, name)]} at {a.base}" if whole else "") for (f, name) in sorted(new_unset)])
+        print("  Make it a constant beside its reader, or name what sets it outside this repo: '# set-by: <where>'.", file=sys.stderr)
     if s_gates:
         report_failure(f"a dispatch gate whose class is not one of {', '.join(GATE_CLASSES)} (delete the gate)", s_gates)
     s_new = s_open - start_base
@@ -407,10 +532,11 @@ def main():
         report_failure("a start-path baseline line no limit needs any more (delete it)", [f"{f} {name}" for (f, name) in sorted(s_stale.elements())])
     if s_grown:
         report_failure(f"the start-path baseline grew against {a.base} (a new limit is measured instead)", [f"{f} {name}" for (f, name) in sorted(s_grown.elements())])
-    if new or new_limits or s_gates or s_new or s_short or s_stale or s_grown:
+    if new or new_limits or new_unset or s_gates or s_new or s_short or s_stale or s_grown:
         return 1
     print(f"policy-defaults: {counts['total']} defaults, {counts['rows']} settings rows, {counts['marked']} marked mechanism, "
-          f"{counts['classed']} limits with a class, {counts['unclassed']} without, {sum(open_hits.values())} uncovered" + (f", none new against {a.base}" if a.base else "; no base, so the count against it skipped" if whole else ""))
+          f"{counts['classed']} limits with a class, {counts['unclassed']} without, {sum(open_hits.values())} uncovered, "
+          f"{sum(unset.values())} switches nothing sets" + (f", none new against {a.base}" if a.base else "; no base, so the count against it skipped" if whole else ""))
     return 0
 
 

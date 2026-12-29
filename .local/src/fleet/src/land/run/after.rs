@@ -639,9 +639,9 @@ impl Land {
         let _ = std::fs::remove_file(&tar);
         let mut out = Vec::new();
         if unpacked {
-            let limit = crate::var_or("AGENT_LAND_ROLE_TARGETS_TIMEOUT", "120"); // mechanism: a read of an inventory, seconds
             let mut call = Command::new("timeout");
-            call.args([&limit, "bash", "-c", cmd])
+            // mechanism: a read of an inventory, seconds
+            call.args(["120", "bash", "-c", cmd])
                 .current_dir(&dir)
                 .env("PWD", &dir);
             match piped(&mut call, &format!("{files}\n")) {

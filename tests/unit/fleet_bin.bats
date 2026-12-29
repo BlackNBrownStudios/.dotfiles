@@ -24,26 +24,35 @@ commit() { git -C "$REPO" add -A && git -C "$REPO" commit -q -m "$1"; }
 key() { (cd "$REPO" && "$SUBJECT" key "$@"); }
 base_key() { (cd "$REPO" && "$SUBJECT" base-key "$@"); }
 
-@test "inputs and fronts list paths under the repo, the fifteen fronts by name" {
+@test "inputs list paths under the repo, sorted, one a line" {
   run "$SUBJECT" inputs
   assert_success
   assert_line tests/rust-toolchain
   # The opt level is in it: without it a changed setting restores the old profile's fronts (ar-10772).
   assert_line tests/cargo-ci.env
   assert_line .local/src/fleet
+  assert_equal "$output" "$(LC_ALL=C sort -u <<<"$output")"
+}
+
+@test "fronts are the fleet crate's [[bin]] names, and a Cargo.toml with none is an error, not an empty list" {
+  local co="$BATS_TEST_TMPDIR/co" toml="$BATS_TEST_DIRNAME/../../.local/src/fleet/Cargo.toml" want
+  want=$(python3 -I -c 'import sys, tomllib
+for n in sorted(b["name"] for b in tomllib.load(open(sys.argv[1], "rb"))["bin"]):
+    print(".local/src/target/release/" + n)' "$toml")
   run "$SUBJECT" fronts
   assert_success
-  assert_equal "${#lines[@]}" 15
-  assert_line .local/src/target/release/agent-core
-  assert_line .local/src/target/release/agent-land
-  assert_line .local/src/target/release/agent-usage
-  assert_line .local/src/target/release/agentctl-session-outcomes
-  assert_line .local/src/target/release/day-log
-  assert_line .local/src/target/release/fleet-bench
-  assert_line .local/src/target/release/fleet-dispatch
-  assert_line .local/src/target/release/fleet-forge
-  assert_line .local/src/target/release/judge-eval
-  assert_line .local/src/target/release/release-state
+  assert_output "$want"
+  # A front added to the crate is listed with no other edit; the package name and a dependency are not.
+  mkdir -p "$co/.github/actions/fleet-bin" "$co/.local/src/fleet"
+  cp "$SUBJECT" "$co/.github/actions/fleet-bin/"
+  printf '[package]\nname = "fleet"\n\n[[bin]]\nname = "new-front"\npath = "a.rs"\n\n[[test]]\nname = "t"\n' >"$co/.local/src/fleet/Cargo.toml"
+  run "$co/.github/actions/fleet-bin/fleet-bin.sh" fronts
+  assert_success
+  assert_output .local/src/target/release/new-front
+  printf '[package]\nname = "fleet"\n' >"$co/.local/src/fleet/Cargo.toml"
+  run "$co/.github/actions/fleet-bin/fleet-bin.sh" fronts
+  assert_failure 1
+  assert_output --partial 'no [[bin]] name read'
 }
 
 @test "the key holds across a commit outside the inputs and moves on an input's change or arrival" {
