@@ -381,7 +381,7 @@ mod tests {
             r#""slot""#
         );
         assert_eq!(held("1000 4 3 7 9", "0", "something new"), r#""other""#);
-        let gate = "gate: held (agent-hold dispatch: a reboot)";
+        let gate = "gate: held (agent-hold dispatch); a reboot";
         assert_eq!(held("1000 4 3 7 9", "0", gate), r#""hold""#);
         let gate = "gate: account usage unreadable (x)";
         assert_eq!(held("1000 4 3 7 9", "0", gate), r#""usage""#);
