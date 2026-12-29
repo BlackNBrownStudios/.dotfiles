@@ -113,7 +113,7 @@ load 'fleet_dispatch_run_floors'
 
 
 
-@test "sprint rows: an urgent sprint row still on the board is promoted ahead of the queue pass with the rest, and a full pace target holds its start" {
+@test "sprint rows: an urgent sprint row still on the board is promoted ahead of the queue pass with the rest, and with every run unit held it does not start" {
   full_fleet
   row game human sp-1 "- [ ] fix(game): boss soft-locks #urgent $T <!-- id:sp-1 -->"
   verdict game human sp-1 dispatch S 1 boss

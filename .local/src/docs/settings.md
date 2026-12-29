@@ -1,6 +1,6 @@
 # Settings
 
-A setting is one tunable number, switch or list the fleet reads at run time, such as claude-acct's room verdict, dispatch's pace target (`spare`) or the bulk-wake budget. Each one is a row in the registry, `~/.config/agentctl/settings.json`, which lives in the private repo. `settings` (`.local/bin/settings`) lays a standing override or a time-bounded window over any key without a PR. `agent-core settings get` (`agent_core::settings`) reads the value in force for every caller, in this order:
+A setting is one tunable number, switch or list the fleet reads at run time, such as claude-acct's room verdict or the load a machine may carry. Each one is a row in the registry, `~/.config/agentctl/settings.json`, which lives in the private repo. `settings` (`.local/bin/settings`) lays a standing override or a time-bounded window over any key without a PR. `agent-core settings get` (`agent_core::settings`) reads the value in force for every caller, in this order:
 
 1. a window for the key that is in force now;
 2. else the key's standing override;
@@ -15,18 +15,18 @@ settings                                                  # every key: value in 
 settings --group pace                                     # only the pace.* keys
 settings --json                                           # the same for the hub, plus the schedule, each row's state and each key's why
 kblab setting show pace.WAKE_SETTLE_MIN                             # the value in force; exit 1 when it cannot be read
-kblab setting set pace.BURN_OVER_PCT 300 --for 4h              # a window from now (<n>m, <n>h or <n>d)
-kblab setting set pace.BURN_OVER_PCT 300 --until 'tue 22:00'   # a window from now to a time
-kblab setting set pace.BURN_OVER_PCT 50 --from 'tomorrow 09:00' --until 'tomorrow 18:00'
-kblab setting set pace.BURN_OVER_PCT 200                       # a standing override, in place of the last one
-settings end pace.BURN_OVER_PCT @1795586400               # end the window that starts then (settings lists each one's)
-kblab setting end pace.BURN_OVER_PCT                           # end the standing override
-settings history pace.BURN_OVER_PCT                       # every set and end, oldest first, with who made it
+kblab setting set pace.PACE_SLACK_PCT 20 --for 4h              # a window from now (<n>m, <n>h or <n>d)
+kblab setting set pace.PACE_SLACK_PCT 20 --until 'tue 22:00'   # a window from now to a time
+kblab setting set pace.PACE_SLACK_PCT 5 --from 'tomorrow 09:00' --until 'tomorrow 18:00'
+kblab setting set pace.PACE_SLACK_PCT 15                       # a standing override, in place of the last one
+settings end pace.PACE_SLACK_PCT @1795586400               # end the window that starts then (settings lists each one's)
+kblab setting end pace.PACE_SLACK_PCT                           # end the standing override
+settings history pace.PACE_SLACK_PCT                       # every set and end, oldest first, with who made it
 kblab setting history                                          # the same for every key, each line naming its key
 settings stale                                            # standing overrides older than stale_days, and overrides of keys the registry dropped; exit 1 when there is one
 settings why dispatch.MAX_LOAD                            # why the default is what it is: the comment block above its conf line
-settings promote pace.BURN_OVER_PCT --dry-run             # the conf change and PR a promote would make
-settings promote pace.BURN_OVER_PCT                       # make the standing override the default, by PR
+settings promote pace.PACE_SLACK_PCT --dry-run             # the conf change and PR a promote would make
+settings promote pace.PACE_SLACK_PCT                       # make the standing override the default, by PR
 settings overrides model                                  # a group's live overrides: key, value, conf name, type, tab separated
 ```
 
@@ -40,7 +40,7 @@ Each row of `settings.json` names a key and how to check a value for it:
 
 | Field | Meaning |
 | --- | --- |
-| `key` | `<group>.<NAME>`; the group is what `--group` and the hub sort by (`pace.BURN_OVER_PCT`) |
+| `key` | `<group>.<NAME>`; the group is what `--group` and the hub sort by (`pace.PACE_SLACK_PCT`) |
 | `type` | `int`, `float`, `bool` (`true` or `false`), `enum` (one of `values`), `list` (comma-separated) or `model` (any full Claude model id) |
 | `min`, `max` | the bounds a set must sit inside; a read checks only the type, so a conf line past `max` still reads |
 | `raise_needs_end` | `true` on an `int` or `float` whose raise above the default must end by itself (`pace.PACE_SLACK_PCT`): a standing set above the default is refused |
@@ -118,7 +118,7 @@ The caps and switches dispatch and intake read are rows too, so the Settings tab
 
 Three dispatch lines stay conf-only: `DISPATCH_CLEANUP_PROJECTS`, `DISPATCH_PLAN_RULES` and `DISPATCH_PROFILES` are space-separated word lists, which the registry's comma-separated `list` cannot hold. `settings_registry.bats` checks every other `DISPATCH_` line has a row. `settings promote` writes a dispatch key on its line in the private conf. The class mix is no setting: agent-queue reads `.config/fleet-dispatch/classes.json` as it stands, and a share changes there by PR.
 
-Dispatch's fixed values live in `.local/src/fleet/src/dispatch_constants.rs`; shell readers load them through `fleet-dispatch store constants`. They have no settings rows or environment overrides. Preemption and epic verification always run. The orphan timers remain distinct: stuck items use 72 hours and unowned rows use 24 hours. Pace keeps `PACE_SLACK_PCT`, `RESERVE_PCT`, `BURN_OVER_PCT` and `WAKE_SETTLE_MIN`; session rate estimates, model weights, inactivity, underuse, token warning and wake batch size are constants at their readers.
+Dispatch's fixed values live in `.local/src/fleet/src/dispatch_constants.rs`; shell readers load them through `fleet-dispatch store constants`. They have no settings rows or environment overrides. Preemption and epic verification always run. The orphan timers remain distinct: stuck items use 72 hours and unowned rows use 24 hours. Pace keeps `PACE_SLACK_PCT`, `RESERVE_PCT` and `WAKE_SETTLE_MIN`; session rate estimates, model weights, inactivity, underuse, token warning and wake batch size are constants at their readers.
 
 ## Models
 
@@ -138,8 +138,6 @@ A conf line's default carries its reason in the comment block directly above it,
 
 The file syncs across hosts with the rest of the store (`store-sync`), so a set on one host reaches every host's readers. Its merge goes row by row: a set on each host keeps both, a row one host ended stays ended, and a row both hosts changed differently keeps the one that moved from the last common copy. The lock and temp files stay on each host.
 
-`kblab acct list` names the allowance in force on its fleet line ("allowance 400% (default)", "allowance 300% to Tue 22:00"). The textfile publishes `claude_fleet_allowed_points_per_hour` (what the pool sustains times the allowance) and `claude_fleet_spare_sessions` (dispatch's pace target, which dispatch itself reads live from `claude-acct room --json`), so a surface reads them with no second formula. The allowance loosens only room's `committed` check: pace, reserve, five_hour and capped still refuse on their own.
-
 ## A standing override is not a default
 
 A standing override has no end, so one left alone becomes a second default that no PR reviewed. `SETTINGS_STALE_DAYS` (14, `STALE_DAYS` in `.local/src/fleet/src/core_cli/settings.rs`, the only copy: `settings --json` carries it as `stale_days`) is how long one may stand. Past it, `settings stale` names it and exits 1, the Settings tab marks the row, and the `settings-stale` Sentinel watch trips. A window is never stale: it ends by itself.
@@ -156,7 +154,7 @@ The last PR's body ends with `After deploy: settings end KEY`, so `agent-land` d
 
 ## Where to see and set it
 
-The Settings tab has two inner tabs in agent-web, Fleet and Switches (`hub_core::layout`), and the page draws and reads only the one that shows: the registry while Fleet shows, the live switches on Switches. Fleet draws the registry as one shared table (`hub_core::settings_rows::SettingRow`, columns setting, section, value, source, by and since; chips changed, window, stale, human and locked; view keys `f`), its section a column and a facet: `hub_core::settings_page::SECTIONS` maps each prefix to its section (Capacity: pace, gh; Runners; Hooks; Sessions and landing: session, land, propose, notify, settings; then Locked), a prefix listed nowhere is its own section after these, and a test fails for a fixture group with no section. A runner's keys are rows of section Runners: `section:runners` plus a word of its id finds them. `GET /api/settings` serves Fleet's as `fleet`, `{rows, table}` cut to its view, and its `groups` only Flow's intake and dispatch sections, so no key rides twice. Which section Fleet draws and which Flow's intake or dispatch panel draws is `hub_core::settings_page::inner_of` (`INTAKE_GROUPS`, `DISPATCH_GROUPS`), carried on each group as `inner`. The hub TUI's Settings steps the same two with Left and Right and draws only the open one; its Fleet is the same `SettingRow` table, searched, filtered by chip or `section:` and sorted with the shared table keys. `#settings/settings-intake`, `set-intake` and `intake` open Flow's intake panel (`#flow/gates`); `#settings/settings-projects`, `set-projects`, `projects`, `settings-dispatch`, `settings-classes` and `settings-kinds` open Flow's dispatch panel (`#flow/controls`); `settings-apps` moved to Releases' Flags; `settings-kpi` and `bars` open the vitals (`#kblab/agents`), since the bars are no settings; `watches` and `settings-watches` open Alerts' Watches (`#alerts/watches`). Fleet in agent-web lists every registry key with its section, value in force, source, default, range and reader, the schedule (each override and window, who set it and until when) and a stale mark (`hub_core::settings_page`, one read of `settings --json` shared by both). In agent-web each key is one setting row (`static/setrow.js` `setRow`, which Flow's intake and dispatch panels draw too, there with no section cell): the input, how long it lasts, Set and End on the row, and a click on the label opens its detail (why its default is what it is, default, range, readers, Promote, the schedule). Recent changes at the foot is every key's history on the shared table (`hub_core::settings_rows`, view keys `ch`), newest first, read when asked (`kblab setting history` with no key, through `/api/settings/history`, which answers `{rows, table}`), and read again after a write. Capacity leads with Pace: it shows the allowance in force and what it lets through (the fleet burn against the sustainable and allowed rates, and the spare sessions) as Costs > Limits does, which keeps that read-only picture and links here.
+The Settings tab has two inner tabs in agent-web, Fleet and Switches (`hub_core::layout`), and the page draws and reads only the one that shows: the registry while Fleet shows, the live switches on Switches. Fleet draws the registry as one shared table (`hub_core::settings_rows::SettingRow`, columns setting, section, value, source, by and since; chips changed, window, stale, human and locked; view keys `f`), its section a column and a facet: `hub_core::settings_page::SECTIONS` maps each prefix to its section (Capacity: pace, gh; Runners; Hooks; Sessions and landing: session, land, propose, notify, settings; then Locked), a prefix listed nowhere is its own section after these, and a test fails for a fixture group with no section. A runner's keys are rows of section Runners: `section:runners` plus a word of its id finds them. `GET /api/settings` serves Fleet's as `fleet`, `{rows, table}` cut to its view, and its `groups` only Flow's intake and dispatch sections, so no key rides twice. Which section Fleet draws and which Flow's intake or dispatch panel draws is `hub_core::settings_page::inner_of` (`INTAKE_GROUPS`, `DISPATCH_GROUPS`), carried on each group as `inner`. The hub TUI's Settings steps the same two with Left and Right and draws only the open one; its Fleet is the same `SettingRow` table, searched, filtered by chip or `section:` and sorted with the shared table keys. `#settings/settings-intake`, `set-intake` and `intake` open Flow's intake panel (`#flow/gates`); `#settings/settings-projects`, `set-projects`, `projects`, `settings-dispatch`, `settings-classes` and `settings-kinds` open Flow's dispatch panel (`#flow/controls`); `settings-apps` moved to Releases' Flags; `settings-kpi` and `bars` open the vitals (`#kblab/agents`), since the bars are no settings; `watches` and `settings-watches` open Alerts' Watches (`#alerts/watches`). Fleet in agent-web lists every registry key with its section, value in force, source, default, range and reader, the schedule (each override and window, who set it and until when) and a stale mark (`hub_core::settings_page`, one read of `settings --json` shared by both). In agent-web each key is one setting row (`static/setrow.js` `setRow`, which Flow's intake and dispatch panels draw too, there with no section cell): the input, how long it lasts, Set and End on the row, and a click on the label opens its detail (why its default is what it is, default, range, readers, Promote, the schedule). Recent changes at the foot is every key's history on the shared table (`hub_core::settings_rows`, view keys `ch`), newest first, read when asked (`kblab setting history` with no key, through `/api/settings/history`, which answers `{rows, table}`), and read again after a write.
 
 agent-web alone sets and ends: a typed editor on each key (a number, a switch, a choice or a list by the key's type) with a for/until picker runs the action table's `setting-set` and `setting-end` rows (`POST /api/action/<row>`), audited as every agent-web write is (`setting.set`, `setting.ended`), so the row's `by` is `agent-web`. `hub_core::settings` checks the key against the registry, the value against its type and bounds, and the times against `@<epoch>` or `YYYY-MM-DDTHH:MM` before building the `settings` argv. The page sends `@<epoch>` from its own clock, so the browser's time zone is the one that counts. On a refusal the page shows the CLI's own words. A `who: human` key carries a human pill and says who sets it. The locked rows are one Locked group, whatever their key's group, each with its reason, file and rule and no editor; `hub_core::settings` refuses a set of one (a locked key takes no value), and the CLI refuses an end and logs it. The hub TUI is read-only, and promote is the CLI's (the page shows its command on a stale row). The page repaints when the overrides file changes; a window that ends with no write shows as ended within the read's cache time.
 
@@ -192,8 +190,6 @@ Each stage of the work flow's registry (`~/.config/agentctl/flow.json`, its fixt
 
 No intake hold exists: it replaced the `intake.open` setting (ar-7247) and was itself removed on 2026-12-07 (plan mighty-dawn P21 and P22). The `runners` hold (every machine's oneshot runners, read by `agentctl@.service`; it replaced `agentctl pause`) and a machine-level switch (`runner.<n>.ENABLED`, the machine mode) are not stage switches: the registry's `not_arrows` names them.
 
-A burn passing the allowed rate is red (dispatch holds there), over sustainable within it amber, and while claude-acct's allowed figure still belongs to the allowance before the last change (more than a point off the percent in force) both surfaces say so (`lagging`).
-
 ## Apps
 
 The Apps inner tab of the Settings tab (agent-web) lists the feature flags of the apps we run, which are not registry keys: their one home is `apps/<app>/flags.properties` in home-config on Forgejo master (home-config `docs/app-lifecycle.md`, Feature flags), and a flag is on or off only as the cluster holds it. `app-flags` is the one reader and writer (`hub_core::app_flags` words it for the page):
@@ -210,7 +206,7 @@ The Apps inner tab of the Settings tab (agent-web) lists the feature flags of th
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| claude-acct exits 1 with "a pace.BURN_OVER_PCT row in ~/.agent/settings/overrides is not key\|value\|from\|until\|by" | a hand edit left a malformed row; it stops readers the way a bad conf line does | `kblab setting end pace.BURN_OVER_PCT` drops it |
+| claude-acct exits 1 with "a pace.PACE_SLACK_PCT row in ~/.agent/settings/overrides is not key\|value\|from\|until\|by" | a hand edit left a malformed row; it stops readers the way a bad conf line does | `kblab setting end pace.PACE_SLACK_PCT` drops it |
 | `kblab setting set` says "KEY is who: human, and this is an agent session" | an agent session (one of `SETTINGS_AGENT_ENV` set) tried to move a human key | ask the human with `kblab ask add`; they set it on the Settings page. A key agents keep needing may become `who: any` by a PR to its row and its rule |
 | `kblab setting set` says "KEY above its default of N needs an end" | the row has `raise_needs_end`, and the set gave no `--for` or `--until` | add `--for 4h` (at most 7 days); a lasting change is a PR to the default |
 | `kblab setting set` or `kblab setting show` says "KEY is locked" | the key is a safety switch or a PR-tuned bar | change it by a PR to the `file` its row names; no override reads |
@@ -219,8 +215,7 @@ The Apps inner tab of the Settings tab (agent-web) lists the feature flags of th
 | `kblab setting set` says "it overlaps the ... window" | windows of one key never overlap | `settings end <KEY> @<from>` for the old one, then set the new one |
 | `kblab setting set` says "'KEY' is not a setting in ..." | a typo, or a key with no row (the names carry their group: `pace.WAKE_SETTLE_MIN`) | `settings` lists every key; a new one is a registry row by PR |
 | A reader exits 1 with "cannot read the settings registry ..." | the registry is missing or unreadable (the private repo is not stowed on this host) | stow `~/.dotfiles-private`, or point `SETTINGS_REGISTRY` at a copy |
-| The hub's spare or allowed figure lags a set or an end | those two come from the claude-acct textfile, written every 15 minutes; dispatch and room read the value in force on each call | wait for the timer (claude-acct-usage); `settings` and `kblab acct list` show the new value at once |
-| The Settings tab or the Allowance section says "settings: ..." or shows no schedule | `settings --json` failed (a malformed override row, or the conf missing); the error is the CLI's own | run `settings` by hand and fix what it names |
+| The Settings tab says "settings: ..." or shows no schedule | `settings --json` failed (a malformed override row, or the conf missing); the error is the CLI's own | run `settings` by hand and fix what it names |
 | The Apps section says "app-flags: no config at ..." | the private overlay is not stowed on this host | stow `~/.dotfiles-private`, or point `APP_FLAGS_CONF` at a copy |
 | `settings stale` exits 1, or the `settings-stale` watch is red | a standing override has stood past `stale_days`, or an override's key is no setting any more (its row, or its runner's conf, is gone) | `settings promote KEY` for a value worth keeping, `kblab setting end KEY` for one that is not or whose key is gone; `settings stale` names each |
 | `settings promote` says the default "is a token on a line of" the sources file | promote writes only a `NAME=value` line | change the token in `.config/claude-acct/sources` by PR, then `kblab setting end KEY` |

@@ -144,10 +144,10 @@ EOF
 
 # The picker, its weights and its runner router grew by about 120 commits a month and a wide pull request ran 67
 # jobs. A pull request's list is written in the file, so it cannot grow with the change.
-@test "a pull request runs one fixed job list: no matrix is computed, and the fast tier is two jobs" {
+@test "a pull request runs one fixed job list: no matrix is computed, and the fast tier is three jobs" {
   run matrices "$WF" pull_request
   assert_success
-  assert_output "$(printf '%s\n' 'fast 2' 'rust 2' 'notes 2')"
+  assert_output "$(printf '%s\n' 'fast 3' 'rust 2' 'notes 2')"
   run matrices "$WF" merge_group
   assert_line 'fast 30'
   # Negative control: a matrix read from another job's output is named.
@@ -181,9 +181,13 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   for s in unit/broad unit/sub/edited unit/gone unit/quiet integ/tree; do echo 1 >"tests/$s.bats"; done
   git add -A && git commit -qm base
   echo 2 >tests/unit/sub/edited.bats && git rm -q tests/unit/gone.bats && git commit -qam change
-  run shard_files pull_request 'unit 1/1'
+  # Its unit files are dealt over two jobs: one ran the 55 slow files #7109 edits past its 10-minute guard, no test red.
+  run shard_files pull_request 'unit 1/2'
   assert_success
-  assert_output "$(printf '%s\n' unit/broad.bats unit/sub/edited.bats)"
+  assert_output unit/broad.bats
+  run shard_files pull_request 'unit 2/2'
+  assert_success
+  assert_output unit/sub/edited.bats
   run shard_files pull_request 'integ 1/1'
   assert_output integ/tree.bats
 }

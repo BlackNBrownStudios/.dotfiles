@@ -27,7 +27,7 @@ trainee_harnesses() {
 route_store() {
   (export DISPATCH_KINDS DISPATCH_TRAINEE_REPOS DISPATCH_CLEANUP_PROJECTS DISPATCH_CLEANUP_NOT DISPATCH_PROJECT_MAP PROJECT_MAP_FILE \
      DISPATCH_RUN_TYPES DISPATCH_SANDBOX_PROFILE DISPATCH_SANDBOX_GH_TOKEN_FILE FLEET_DISPATCH_STATE SCRATCH PICK_SHARE \
-     ACCT_ROWS ACCT_RC ACCT_DIR CLAUDE_FULL GATEWAY_DOWN TRAINEE_CONF TRAINEE_PASS TRAINEE_HARNESS \
+     ACCT_ROWS ACCT_RC ACCT_DIR GATEWAY_DOWN TRAINEE_CONF TRAINEE_PASS TRAINEE_HARNESS \
      FLEET_HOST FLEET_HOSTS_GROUP FLEET_HOSTS_JSON FLEET_SSH_WEDGED_DIR FLEET_SSH_DEADLINE FLEET_CRIT_TCTL MAX_LOAD WAKE_SETTLE_MIN \
      DISPATCH_HOST_MEM_MIN_PCT DISPATCH_SLICE_BURST_MIB DISPATCH_YOUNG_SESSION_MIB ALERTS_WATCH TRIAGE_WATCH_STATE \
      DISPATCH_CLUSTER_PROJECTS DISPATCH_CLUSTER_WORDS DISPATCH_FLEET_SSH_WORDS DISPATCH_FORGE_BOT DISPATCH_GRANT_CACHE DISPATCH_GRANT_READ_S \
@@ -203,7 +203,7 @@ trainee_floor_record() {
 }
 
 # trainee_floor_start -- keep the trainee slots busy (each source's room, lanes.yaml max_waiting) past the
-# pace target: the free keys sat at 0% on 11-18 while every pass ran over it. First the owner of a
+# full run units: the free keys sat at 0% on 11-18 while every pass ran over it. First the owner of a
 # trainee's PR (trainee_land_start), else the batch review (trainee_batch_start), one trainee review
 # live at a time, then one start a pass on each trainee harness with a slot, least recently run first (trainee_harnesses): the first queued
 # row it takes (trainee_queued_pick), else the top-ranked board row it takes (trainee_board_pick),
@@ -367,7 +367,7 @@ cmd_trainee_pool() {
 # no slot and no diff stalls on a short batch: state read each pass, no timer. No other is filed while a
 # batch item is open, nor while a trainee PR's owner runs (trainee_review_live). A batch item still
 # queued (its start failed, say no account had room) is started here again each pass, never left to the
-# normal queue, whose cap would hold it behind the pace target. Its brief is made from
+# normal queue, whose cap would hold it behind the run units. Its brief is made from
 # the waiting patches as it is filed (trainee_batch_task); it runs on claude at the reviewer lane's model
 # while an account has room, else on lanes.yaml trainee `reviewer_fallback` (trainee_reviewer_pin, asked
 # again each pass it is started). A row whose fix landed on main since its trainee's base is dropped before
@@ -448,7 +448,7 @@ trainee_reviewer_pin() {
 
 # trainee_review_live -> the slug of the trainee review session running now, or nothing: a batch review,
 # or the lander or fix-ci session of a trainee's PR (own_parked_pr stamps its pr_owner). The trainee
-# floor runs one at a time past the pace target, so Claude spends at most one session on trainee output.
+# floor runs one at a time past full run units, so Claude spends at most one session on trainee output.
 trainee_review_live() {
   agent-queue list --json --state running 2>/dev/null |
     jq -rn 'first(inputs | select(((" " + (.tags // "") + " ") | contains(" trainee-batch ")) or ((.trainee // "") != "" and (.pr_owner // "") != ""))) | .slug'
@@ -461,9 +461,9 @@ trainee_land_items() {
 }
 
 # trainee_land_start -- start one queued lander or fix-ci session of a trainee's PR, the first nothing
-# holds (own_parked_pr requeued it), on the trainee floor, past the pace target as the batch review is,
+# holds (own_parked_pr requeued it), on the trainee floor, past full run units as the batch review is,
 # while no trainee review runs (trainee_review_live): #2639, a green trainee PR, waited a day behind the old
-# queue cap and the target, and no trainee run counts until its PR lands. Rc FLOOR_SHUT when none starts.
+# queue cap and full run units, and no trainee run counts until its PR lands. Rc FLOOR_SHUT when none starts.
 trainee_land_start() {
   local items live
   items=$(trainee_land_items)

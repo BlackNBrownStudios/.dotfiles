@@ -12,8 +12,7 @@ fd() { "$REPO_ROOT/.local/bin/fleet-dispatch" "$@"; }
 
 @test "headroom answers from the last pass's headroom.json while it is under DISPATCH_KEPT_MIN old; --live and an older one read now" {
   two_items
-  export ACCT_FLEET_CAP=6
-  fleet_state 5
+  run_room 1
   run fd headroom --json
   assert_equal "$(jq -r .could_start <<<"$output")" 1
   jq -c '.could_start = 7' <<<"$output" > "$FLEET_DISPATCH_DIR/headroom.json"
@@ -116,7 +115,7 @@ probe_here() { probe_hosts || :; }
   [ -e "$snap" ] || fail "a real pass wrote no hosts snapshot: $output"
   assert_equal "$(jq -c 'map(.name)' "$snap")" '["razer-laptop","state"]'
   assert_equal "$(jq -c '.[1] | [.holder, .kit, .harness_ready]' "$snap")" '[true,["claude","codex","ghwf"],["ocfree"]]'
-  assert_equal "$(jq -c '.[1] | [.max_live, .free]' "$snap")" "$(jq -c '[(.units_max // .max_live), ([.slots_free, 0] | max)]' "$FLEET_DISPATCH_DIR/headroom.json")"
+  assert_equal "$(jq -c '.[1] | [.max_live, .free]' "$snap")" "$(jq -c '[.units_max, ([.slots_free, 0] | max)]' "$FLEET_DISPATCH_DIR/headroom.json")"
   # ar-11071 review: --live showed the probe's room for the holder while the pass held starts there.
   run --separate-stderr fd hosts --json --live
   assert_equal "$(jq -sc '.[1] | [.name, .max_live, .free, .room_why]' <<<"$output")" "$(jq -c '.[1] | [.name, .max_live, .free, .room_why]' "$snap")"

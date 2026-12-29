@@ -285,7 +285,7 @@ SH
   "$S" mark sid-9 'LANDED PR #875 merged, tree clean @feat/x'
   run "$S" --json
   [ "$(jq -r .close_sent <<<"$output")" = false ]
-  "$S" mark --close sid-9
+  "$S" store mark-close -- sid-9
   run "$S" --json
   [ "$(jq -r .close_sent <<<"$output")" = true ]
   [ "$(jq -r .nudged <<<"$output")" = true ]
