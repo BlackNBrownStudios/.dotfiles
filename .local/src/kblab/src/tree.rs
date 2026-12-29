@@ -580,7 +580,7 @@ mod tests {
         ("fleet-shepherd", &["../fleet/src/shepherd/usage.txt"]),
         ("fleet-triage", &["../fleet-triage/fleet-triage"]),
         ("fleet-bench", &["../fleet-bench/fleet-bench"]),
-        ("agent-usage", &["../agent-usage/agent-usage"]),
+        ("agent-usage", &["../fleet/src/usage/usage.txt"]),
         ("claude-acct", &["../fleet/src/acct/usage.txt"]),
         ("agent-land", &["../fleet/src/land/usage.txt"]),
         ("fleet-lease", &["../../bin/fleet-lease"]),
