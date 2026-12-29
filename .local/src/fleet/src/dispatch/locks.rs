@@ -18,6 +18,7 @@ use crate::call::{need, say, Call};
 use crate::clock;
 use crate::ere::{word_char, Ere};
 use crate::json::{self, Value};
+use crate::queue::asks::{self, item_asks};
 use crate::queue::order::{starts_before, Age};
 use crate::queue::{add::queue_dir, lists, owners};
 use std::cell::OnceCell;
@@ -312,15 +313,16 @@ impl Marks {
     /// and ar-4665 held agent-runtime/watch for days, ar-8064), nor a parked partial whose every PR
     /// landed (ucp-4319, ar-9022) or was `closed` unmerged: nothing of it is in flight, and its ask
     /// decides retry or close (ar-9835). Nor does an item in review while an ask it names is
-    /// `pending` (the ids `asks_of` reads into `asked`): it waits on the human's OK, and one did
-    /// so for 11 days and held three items off ansible/playbooks/site.yml (hc-2271, ar-12070). An
-    /// answer makes it hold again until it merges.
+    /// `pending` (`asked`): it waits on the human's OK, and one did so for 11 days and held three
+    /// items off ansible/playbooks/site.yml (hc-2271, ar-12070). An answer makes it hold again until
+    /// it merges. A merge's step keeps its merge locks, which order one project's applies.
     fn holds(&self, it: &Value, closed: &HashSet<String>, asked: &HashSet<String>) -> bool {
         let state = it.at("state").as_str();
         if state == Some("queued") && !(in_flight(it) && *it.at("hold") == Value::Null) {
             return false;
         }
-        if state == Some("review") && asks_of(it).iter().any(|id| asked.contains(id)) {
+        let parked = state == Some("review") && merge_keys(it).is_none();
+        if parked && item_asks(it).iter().any(|id| asked.contains(id)) {
             return false;
         }
         if self.parked_partial(it) {
@@ -336,17 +338,6 @@ impl Marks {
     }
 }
 
-/// The asks an item names: the id of its `merge_ask` (`<id> <head>`, the approval agent-land
-/// waits on) and of each `ask:<id>` or `ask:<id>=<answer>` tag.
-fn asks_of(it: &Value) -> Vec<String> {
-    let merge = words(it, "merge_ask").into_iter().take(1);
-    let tags = words(it, "tags").into_iter().filter_map(|t| {
-        let id = t.strip_prefix("ask:")?.split('=').next()?;
-        (!id.is_empty()).then(|| id.to_string())
-    });
-    merge.chain(tags).collect()
-}
-
 /// Of the asks the review items name, those still `pending` in the ask store: one that cannot be
 /// read is not, so its item keeps its locks.
 fn pending_asks(active: &[Value], root: &Path) -> HashSet<String> {
@@ -354,12 +345,8 @@ fn pending_asks(active: &[Value], root: &Path) -> HashSet<String> {
         .iter()
         .filter(|it| it.at("state").as_str() == Some("review"));
     review
-        .flat_map(asks_of)
-        .filter(|id| {
-            agent_core::asks::find(root, id)
-                .and_then(|p| agent_core::asks::Ask::read(&p))
-                .is_some_and(|a| a.get("status") == "pending")
-        })
+        .flat_map(item_asks)
+        .filter(|id| asks::read(root, id).is_some_and(|a| a.get("status") == "pending"))
         .collect()
 }
 
@@ -1099,6 +1086,7 @@ mod tests {
             r#"{"slug":"said","state":"review","pr":"o/r#3","merge_ask":"Said1 1ef8992"}"#,
             r#"{"slug":"gone","state":"review","pr":"o/r#4","merge_ask":"Nope1 1ef8992"}"#,
             r#"{"slug":"run","state":"running","pr":"o/r#5","merge_ask":"Wait1 1ef8992"}"#,
+            r#"{"slug":"after-merge-abc1234-7-r","state":"review","project":"p","ask":"Wait1"}"#,
         ]
         .iter()
         .map(|t| item(t))
@@ -1112,8 +1100,9 @@ mod tests {
             .filter(|it| marks.holds(it, &none, &asked))
             .map(|it| it.at("slug").text())
             .collect();
-        // NEGATIVE CONTROLS: an answered ask, one the store has not, and a running item still hold
-        assert_eq!(holding, ["said", "gone", "run"]);
+        // NEGATIVE CONTROLS: an answered ask, one the store has not, a running item and a merge's
+        // step, whose lock orders the project's applies, still hold
+        assert_eq!(holding, ["said", "gone", "run", "after-merge-abc1234-7-r"]);
         // a second item on the parked item's file dispatches; one on a holder's file waits
         let holders: Vec<(String, String)> = holding
             .iter()
