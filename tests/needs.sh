@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # needs.sh notes|toolchain <bats file>...: print each file with a case that skips without that, exit 0 when
-# any does: the guard is in the file, or in a helper it loads (`load 'common'`, a path from the file's
+# any does: the guard is in the file, or in a helper it loads at any depth (`load 'common'`, a path from the loading file's
 # directory) where it reaches the file (guarded, below). One call takes every file, and reads a helper shared by many once.
 #   notes      the real notes binary (NOTES_BIN). Matched at a line's start, so a quoted guard does not count.
 #   toolchain  the pinned rust toolchain (tests/rust.sh --toolchain-ready, prepush_hook.bats).
@@ -16,8 +16,8 @@ esac
 shift
 
 # guarded <helper>: the helper's functions that hold the guard. `setup` (also `setup_file` and a line outside
-# any function) reaches every file that loads it, any other name only the files that call it. One level is
-# read: the file's own `load` lines and calls, not a helper that loads or calls the guarded one.
+# any function) reaches every file that loads it, any other name only the files that call it. A helper is
+# read whole; which files it reaches is via_helpers' walk.
 guarded() {
   guard="$guard" awk '
     /^[A-Za-z_][A-Za-z0-9_]*\(\)/ { fn = $0; sub(/\(.*/, "", fn) }
@@ -26,17 +26,41 @@ guarded() {
   ' "$1" 2>/dev/null
 }
 
-# via_helpers <bats file>...: the files a helper's guard reaches.
+# loads <file>: the helpers <file> loads, as paths from its own directory with one .bash suffix.
+loads() {
+  local d=${1%/*} h
+  [ "$d" != "$1" ] || d=.
+  sed -nE "s#^ *load +['\"]?([A-Za-z0-9_./-]+).*#\1#p" "$1" 2>/dev/null |
+    while read -r h; do printf '%s/%s.bash\n' "$d" "${h%.bash}"; done
+}
+
+# via_helpers <bats file>...: the files a helper's guard reaches. Each file's loads are walked at any depth
+# (a helper that loads a helper), each helper once. A guarded function reaches the file when the file or
+# another helper of its walk calls it.
 via_helpers() {
-  local f h fn
-  local -A holds=()
-  while read -r f h; do
-    h=${h%.bash}.bash
-    [ -n "${holds[$h]+read}" ] || holds[$h]=$(guarded "$h")
-    for fn in ${holds[$h]}; do
-      if [ "$fn" = setup ] || grep -qwF -- "$fn" "$f"; then printf '%s\n' "$f"; break; fi
+  local f h o fn
+  local -A holds=() seen=()
+  local -a chain
+  for f; do
+    chain=() seen=()
+    mapfile -t chain < <(loads "$f")
+    for h in "${chain[@]}"; do seen[$h]=1; done
+    for ((i = 0; i < ${#chain[@]}; i++)); do
+      while read -r h; do
+        [ -z "${seen[$h]+read}" ] && [ -f "$h" ] || continue
+        seen[$h]=1 chain+=("$h")
+      done < <(loads "${chain[i]}")
     done
-  done < <(grep -HsE '^ *load +' -- "$@" | sed -nE "s#^((.*/)?[^/:]+): *load +['\"]?([A-Za-z0-9_./-]+).*#\1 \2\3#p")
+    for h in "${chain[@]}"; do
+      [ -n "${holds[$h]+read}" ] || holds[$h]=$(guarded "$h")
+      for fn in ${holds[$h]}; do
+        if [ "$fn" = setup ]; then printf '%s\n' "$f"; break 2; fi
+        for o in "$f" "${chain[@]}"; do
+          if [ "$o" != "$h" ] && grep -qwF -- "$fn" "$o" 2>/dev/null; then printf '%s\n' "$f"; break 3; fi
+        done
+      done
+    done
+  done
 }
 
 found=$({ grep -lsE "$guard" -- "$@"; via_helpers "$@"; } | sort -u)
