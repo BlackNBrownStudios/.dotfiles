@@ -23,7 +23,7 @@
 .local/bin/agentctl-deploy-step 108
 .local/bin/agentctl-docs-cleanup 217
 .local/bin/agentctl-inbox-plan 453
-.local/bin/agentctl-inbox-triage 419
+.local/bin/agentctl-inbox-triage 424
 .local/bin/agentctl-release-cut 539
 .local/bin/agentctl-steps 98
 .local/bin/agentctl-wave-roll 208
@@ -160,7 +160,7 @@
 .local/src/inbox-triage/lib/rowref.sh 131
 .local/src/inbox-triage/lib/sizelink.sh 114
 .local/src/inbox-triage/lib/vague.sh 185
-.local/src/judge-eval/judge-eval 601
+.local/src/judge-eval/judge-eval 602
 .local/src/project-map/lib/scaffold.sh 94
 .local/src/release-state/release-state 581
 .local/src/skill-drift/lib/refs.sh 275
