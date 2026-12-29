@@ -167,3 +167,33 @@ load 'common'
   run cat "$plan"
   assert_line '- [x] the crash is fixed (o/game#12)'
 }
+
+# 2026-12-24: a pause ended 51 sessions, and their items read Running for 12 hours; a reap then would have closed each
+# one failed, a stop the human chose counted as a failed try (ar-11644).
+@test "reap under a pause requeues an item whose session ended with no PR, tries unchanged; a live one stays; no pause fails it (ar-11644)" {
+  project game beta "$SANDBOX/repos/game"
+  started_item paused-gone lab:game-agent-1
+  started_item paused-live lab:game-agent-2
+  sed -i '/^mode:/a takeover_tries: 1' "$(qitem running paused-gone)"
+  printf 'game-agent-2\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  stub agent-hold '[ "$2" = runners ] || exit 0; echo "held: runners since 2026-12-24T08:00:00-0800 by human: pause"; exit 1'
+  run cmd_reap
+  assert_success
+  assert_output --partial 'requeued queue item paused-gone (game-agent-1 ended: the fleet is paused (runners since 2026-12-24T08:00:00-0800 by human: pause))'
+  f=$(qitem queued paused-gone)
+  [ -n "$f" ] || fail "the paused item did not go back to the queue: $(ls -R "$AGENT_QUEUE_DIR")"
+  assert_equal "$(qfield "$f" takeover_tries)" 1
+  [ -n "$(qitem running paused-live)" ] || fail "an item on a live session left running"
+  # The dispatch hold is a pause too.
+  started_item dispatch-gone lab:game-agent-3
+  stub agent-hold '[ "$2" = dispatch ] || exit 0; echo "held: dispatch since 2026-12-24T08:00:00-0800 by human: pause"; exit 1'
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem queued dispatch-gone)" ] || fail "an item ended under the dispatch hold did not go back to the queue"
+  # Negative control: with no hold, an ended item with no PR fails as before.
+  started_item free-gone lab:game-agent-4
+  stub agent-hold 'exit 0'
+  run cmd_reap
+  assert_success
+  assert_output --partial 'failed queue item free-gone (game-agent-4 ended without closing it, end_reason stopped)'
+}
