@@ -2,7 +2,7 @@
 //! the worker panel file, the reads `.local/lib/fleet-hosts.sh` sends to `agent-core hosts`. The
 //! panel walk stays in that lib: it runs ssh and tmux; the ssh path is `host_ssh.rs`.
 //!
-//! The defaults (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP and the three roster times) are [`DEFAULTS`];
+//! The defaults (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP and FLEET_FETCH_SECS) are [`DEFAULTS`];
 //! [`Cfg::from_env`] reads each from the environment and falls back to it, so a Rust caller
 //! (fleet-bench's worktrees op) reads the roster with no bash. The lib keeps its own copies of the
 //! two other bash tools read (FLEET_HOSTS_GROUP, FLEET_FETCH_SECS); `agent-core hosts default NAME`
@@ -108,17 +108,18 @@ pub struct Timing {
 }
 
 /// Each roster setting's environment name and default.
-pub const DEFAULTS: [(&str, &str); 5] = [
+pub const DEFAULTS: [(&str, &str); 3] = [
     ("FLEET_HOSTS_GROUP", "fleet_workers"),
     // home-config's group of hosts that run CI
     ("FLEET_CI_HOSTS_GROUP", "ci_hosts"),
     // seconds a fetch may take before the roster stays as last fetched
     ("FLEET_FETCH_SECS", "20"),
-    // a roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence
-    ("FLEET_ROSTER_MAX_SECS", "900"),
-    // seconds after a failed fetch before a read tries again
-    ("FLEET_ROSTER_RETRY_SECS", "60"),
 ];
+
+/// A roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence.
+const ROSTER_FRESH_SECS: u64 = 900; // mechanism: a roster younger than one pass cadence is read as it is
+/// Seconds after a failed fetch before a read tries again.
+const ROSTER_RETRY_SECS: u64 = 60; // mechanism: one retry a minute
 
 /// The default of the setting named `name`.
 pub fn default_of(name: &str) -> Option<&'static str> {
@@ -160,8 +161,8 @@ impl Cfg {
             timing: (|| {
                 Ok(Timing {
                     fetch_secs: env_secs("FLEET_FETCH_SECS")?,
-                    max_secs: env_secs("FLEET_ROSTER_MAX_SECS")?,
-                    retry_secs: env_secs("FLEET_ROSTER_RETRY_SECS")?,
+                    max_secs: ROSTER_FRESH_SECS,
+                    retry_secs: ROSTER_RETRY_SECS,
                 })
             })(),
         }
@@ -981,7 +982,7 @@ all:
     #[test]
     fn each_setting_has_one_default_and_an_unknown_name_has_none() {
         assert_eq!(default_of("FLEET_HOSTS_GROUP"), Some("fleet_workers"));
-        assert_eq!(default_of("FLEET_ROSTER_MAX_SECS"), Some("900"));
+        assert_eq!(default_of("FLEET_FETCH_SECS"), Some("20"));
         assert!(DEFAULTS
             .iter()
             .all(|(k, v)| !k.ends_with("_SECS") || v.parse::<u64>().is_ok()));

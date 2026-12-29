@@ -37,7 +37,7 @@ trainee_start_ready() {
   harness_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness opencode --model qwen
   assert_success
-  assert_called 'env -u LITELLM_MASTER_KEY timeout 180m opencode run --standalone --auto --session ses_eval'
+  assert_called 'env -u LITELLM_MASTER_KEY claude-acct scope timeout 180m opencode run --standalone --auto --session ses_eval'
   assert_called '--title fix-menu --model litellm/code\ \(qwen-3-coder\) --agent build'
   assert_called 'OPENCODE_CONFIG='
   assert_called '</dev/null'

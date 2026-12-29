@@ -3,6 +3,8 @@
 # The classifier itself (session_bucket, work_blockers, session_finished from facts alone) is pinned in Rust:
 # src/sessions/bucket.rs tests and src/sessions/bucket/classifier_tests.rs, the same for every fleet_sessions_*.bats (ar-11827).
 # The close verdict's steps are pinned in src/sessions/close.rs tests, named as the cases they replaced (ar-11838); what stays here is the command line.
+# The end-to-end cases whose logic a Rust test pins went to those tests (ar-11941: tail/tests.rs, board.rs, facts.rs, row.rs, stops.rs,
+# bucket/classifier_tests.rs); what stays drives a process, a worker over ssh, git or gh across passes, or is named in fleet-states.md.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 63 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
@@ -97,113 +99,6 @@ SH
   assert_line rows
 }
 
-@test "end to end: carrying on is in the reason, never the fact, so a busy/idle flip pages once" {
-  landed_fixture
-  PANEL_STATUS=busy panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  CLAUDE_CODE_SESSION_ID=sid-9 "$AGENT_ASK" post --project demo --session s1 'ship it?' >/dev/null
-
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
-  [ "$(jq -r .reason <<<"$output")" = '1 pending ask(s), carrying on' ]
-  [ "$(jq -r .fact <<<"$output")" = 'NEEDS 1 pending ask(s) @feat/x' ]
-  "$REPO_ROOT/.local/bin/fleet-sessions" escalate sid-9 'NEEDS 1 pending ask(s) @feat/x'
-
-  # its turn ends on the question: same fact, already escalated
-  panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .reason <<<"$output")" = '1 pending ask(s)' ]
-  [ "$(jq -r .fact <<<"$output")" = 'NEEDS 1 pending ask(s) @feat/x' ]
-  [ "$(jq -r .escalated <<<"$output")" = true ]
-}
-
-@test "an idle row reads the same bucket whatever its harness (ar-4125)" {
-  # agent-panel gives every harness one busy/idle reading (agent-core activity_status), so
-  # fleet-sessions buckets the row on status and idle_since alone, never on the harness name.
-  landed_fixture
-  local h row old=$(( $(date +%s) - 7200 )) want='' got
-  for h in claude codex opencode agy; do
-    row="{\"target\":\"lab/s1:1\",\"pane\":\"lab/%7\",\"status\":\"idle\",\"plan_mode\":false,\"session_id\":\"s-$h\",\"cwd\":\"$SANDBOX/wt\",\"idle_since\":$old,\"context_tokens\":0,\"plan_file\":\"\",\"transcript\":\"\",\"edited_files\":[],\"account\":\"$h\",\"harness\":\"$h\"}"
-    printf '#!/usr/bin/env bash\necho %q\nexit 0\n' "$row" > "$SANDBOX/bin/agent-panel"
-    run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-    assert_success
-    got=$(jq -r .bucket <<<"$output")
-    [ -n "$got" ] && [ "$got" != null ]
-    [ -n "$want" ] || want=$got
-    [ "$got" = "$want" ] || { echo "$h read $got, claude read $want"; return 1; }
-  done
-  # negative control: the same (agy) row busy reads WORKING, so the bucket follows the status
-  row="${row/\"status\":\"idle\"/\"status\":\"busy\"}"
-  row="${row/\"idle_since\":$old/\"idle_since\":$(date +%s)}"
-  printf '#!/usr/bin/env bash\necho %q\nexit 0\n' "$row" > "$SANDBOX/bin/agent-panel"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = WORKING ]
-  [ "$want" != WORKING ]
-}
-
-@test "end to end: a STALLED row the shepherd paged after a failed takeover reads takeover_paged until its fact moves on (ar-8000)" {
-  clean_fixture
-  queue_item running lab:s1
-  S="$REPO_ROOT/.local/bin/fleet-sessions"
-  run "$S" --json
-  assert_success
-  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
-  [ "$(jq -r .takeover_paged <<<"$output")" = false ]
-  fact="$(jq -r .fact <<<"$output")"
-  mkdir -p "$FLEET_SHEPHERD_DIR"
-  # negative controls first: another session's page, a page of another fact, and a close line for the branch mark nothing
-  printf 'page\tsid-other\t%s\npage\tsid-9\tSTALLED PR #1 CI red @feat/y\nclose\tfeat/x\t1\tsid-9\n' "$fact" > "$FLEET_SHEPHERD_DIR/.takeover"
-  run "$S" --json
-  [ "$(jq -r .takeover_paged <<<"$output")" = false ]
-  # takeover_sample's page line for this session and its current fact marks the row
-  printf 'page\tsid-9\t%s\n' "$fact" >> "$FLEET_SHEPHERD_DIR/.takeover"
-  run "$S" --json
-  [ "$(jq -r .takeover_paged <<<"$output")" = true ]
-  [ "$(jq -r .fact <<<"$output")" = "$fact" ]
-  # the state document carries the mark, which takes the session out of the live count (fleet_dispatch_run_part2.bats)
-  FLEET_STATE_FILE="$SANDBOX/state.json" run "$S" --write
-  assert_success
-  [ "$(jq -r '.sessions[] | select(.session_id == "sid-9") | .takeover_paged' "$SANDBOX/state.json")" = true ]
-  # a later fact (a file the session edited left dirty; outside ~/.worktrees only edited files count) is not the one
-  # paged: the mark drops
-  echo draft > "$SANDBOX/wt/f"
-  panel "$SANDBOX/wt" "" "[\"$SANDBOX/wt/f\"]"
-  run "$S" --json
-  [ "$(jq -r .fact <<<"$output")" != "$fact" ]
-  [ "$(jq -r .takeover_paged <<<"$output")" = false ]
-  FLEET_STATE_FILE="$SANDBOX/state.json" run "$S" --write
-  assert_success
-  [ "$(jq -r '.sessions[] | select(.session_id == "sid-9") | .takeover_paged' "$SANDBOX/state.json")" = false ]
-}
-
-@test "end to end: a row whose session was typed its close reads close_sent and nudged, whatever the ledger fact says (ar-1863)" {
-  clean_fixture
-  S="$REPO_ROOT/.local/bin/fleet-sessions"
-  run "$S" --json
-  [ "$(jq -r .bucket <<<"$output")" = CHAT ]
-  [ "$(jq -r .nudged <<<"$output")" = false ]
-  [ "$(jq -r .close_sent <<<"$output")" = false ]
-  # a held LANDED message marks its fact: that is not the close claim
-  "$S" mark sid-9 'LANDED PR #875 merged, tree clean @feat/x'
-  run "$S" --json
-  [ "$(jq -r .close_sent <<<"$output")" = false ]
-  "$S" store mark-close -- sid-9
-  run "$S" --json
-  [ "$(jq -r .close_sent <<<"$output")" = true ]
-  [ "$(jq -r .nudged <<<"$output")" = true ]
-  # the same session DONE after working again: still close_sent, so close_sample never types a second close
-  queue_item queued lab:s1
-  run "$S" --json
-  [ "$(jq -r .bucket <<<"$output")" = DONE ]
-  [ "$(jq -r .close_sent <<<"$output")" = true ]
-  [ "$(jq -r .nudged <<<"$output")" = true ]
-  # a session that was never typed one is unaffected
-  rm "$FLEET_SHEPHERD_DIR/.closed/sid-9"
-  run "$S" --json
-  [ "$(jq -r .nudged <<<"$output")" = false ]
-  [ "$(jq -r .close_sent <<<"$output")" = false ]
-}
-
 @test "end to end: a doc+ask kind whose doc exists and ask is filed is DONE; its ask is handed over, not open" {
   clean_fixture
   export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json" ASK_ROOT="$HOME/.agent/asks"
@@ -261,65 +156,6 @@ SH
   panel "$SANDBOX/wt" "$SANDBOX/plan.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -sr 'map(.bucket) | join(",")' <<<"$output")" = LANDED ]
-}
-
-@test "end to end: a session:%pane ledger stays PARKED beside the shared session's other live claudes; the row carries its account" {
-  landed_fixture
-  PANEL_ACCOUNT=alt panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  mkdir -p "$HOME/.agent/parked"
-  printf '%s\n' session=s1 server=lab target=lab/s1:3 pane=%9 direct=0 pid=1 session_id=sid-2 \
-    "cwd=$SANDBOX/wt" from= status=idle why=park "parked=$(( $(date +%s) - 1800 ))" 'resume=claude --resume sid-2' \
-    > "$HOME/.agent/parked/s1:%9"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -sr 'map("\(.target) \(.bucket) \(.account)") | sort | join(",")' <<<"$output")" = 'lab/s1:1 LANDED alt,lab/s1:3 PARKED null' ]
-  # Negative control: a claude live in that pane again makes the ledger stale, whatever window its target recorded
-  sed -i 's|pane=%9|pane=%7|' "$HOME/.agent/parked/s1:%9"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -sr 'map(.bucket) | join(",")' <<<"$output")" = LANDED ]
-}
-
-@test "end to end: a park whose pane is gone, or sits in a session made after the park, is no PARKED row; an unreadable server decides nothing (ar-2679)" {
-  # 2026-11-17: dotfiles-agent-2/4/6/16/17:1 and home-config-agent-10:1 ledgers outlived a lab restart (panes
-  # %1156-%1325 gone), so the pace line told the shepherd to unpark a second claude into a live window.
-  landed_fixture
-  printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/agent-panel"
-  mkdir -p "$HOME/.agent/parked"
-  now=$(date +%s)
-  printf '%s\n' session=s2 server=lab target=lab/s2:3 pane=%9 direct=1 pid=1 session_id=sid-2 \
-    "cwd=$SANDBOX/wt" from= status=idle why=park "parked=$(( now - 1800 ))" 'resume=claude --resume sid-2' \
-    > "$HOME/.agent/parked/s2:3"
-  # the tmux stub lists the lab server's panes from this fixture, "<pane id> <session_created>" per line, and nothing without it
-  rm -f "$NOTES_FIXTURE/tmux.panes"
-  panes="$NOTES_FIXTURE/tmux.panes.lab"
-  # the server answers nothing: nothing says the pane is gone, so the park stays
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -sr 'map(.bucket) | join(",")' <<<"$output")" = PARKED ]
-  # its pane is still there, in a session made before the park; a rename of that session changes nothing
-  printf '%s\n' "%1 $now" "%9 $(( now - 7200 ))" > "$panes"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -sr 'map(.bucket) | join(",")' <<<"$output")" = PARKED ]
-  # the server restarted: the pane id is gone ...
-  printf '%s\n' "%1 $now" "%2 $now" > "$panes"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ -z "$output" ]
-  # ... or recycled by a session made after the park
-  printf '%s\n' "%9 $(( now - 60 ))" > "$panes"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ -z "$output" ]
-}
-
-@test "end to end: a busy session checking its own row reads finished while its bucket is WORKING" {
-  landed_fixture
-  phases_plan '- [x] Phase 1: fleet-sessions (#875)' '- [x] Phase 2: rollout (#876)'
-  PANEL_STATUS=busy panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -c '{bucket, finished}' <<<"$output")" = '{"bucket":"WORKING","finished":true}' ]
-
-  phases_plan '- [x] Phase 1: fleet-sessions (#875)' '- [ ] Phase 2: rollout'
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -c '{bucket, finished}' <<<"$output")" = '{"bucket":"WORKING","finished":false}' ]
 }
 
 @test "end to end: the default branch is GitHub's, not a stale origin/HEAD; the symref is the offline fallback" {
@@ -617,18 +453,7 @@ SH
   assert_failure 1
   assert_line --index 0 "keep: work left here: its item hc-y is running here"
   refute_line --partial "hc-x"
-  # A red item's watch-wait wording (watch_wait_text, ar-7901) is dropped the same way once its item reads done.
-  jq -c '.sessions[0].blockers[1] = "its item hc-x waits until watch w reads OK, every phase done or queued"' "$f" > "$f.new" && mv "$f.new" "$f"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
-  assert_failure 1
-  assert_line --index 0 "keep: work left here: its item hc-y is running here"
-  refute_line --partial "hc-x"
-  # So is a failed item's wording (item_failed_text, ar-8417).
-  jq -c '.sessions[0].blockers[1] = "its item hc-x failed: its PR o/r#5 closed without merging"' "$f" > "$f.new" && mv "$f.new" "$f"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
-  assert_failure 1
-  assert_line --index 0 "keep: work left here: its item hc-y is running here"
-  refute_line --partial "hc-x"
+  # Every other wording of an own item (watch-wait, failed) is read by the same slug: held.rs each_blocker_of_an_own_item_names_its_slug_and_no_other_does.
   rm "$HOME/.agent/queue/running/20261203-082908-hc-y.md"
   # NEGATIVE CONTROL: a reused branch name whose merged PR's head is not in HEAD is not this work's PR.
   git -C "$w" reset -q --hard HEAD~1 && git -C "$w" -c user.name=t -c user.email=t@t commit -q --allow-empty -m other
@@ -721,28 +546,6 @@ SH
   CLOSE_SELF=sid-2 run --separate-stderr rows
   assert_success
   assert_equal "$(cut -f3 <<<"$output")" sid-2
-}
-
-@test "close --self reads its open job from live processes, not the asking call its transcript still holds open (ar-8415)" {
-  # 2026-12-08 unity-core-playground-agent-24 ran `gh pr view ...; fleet-sessions close --self` in one call: the transcript
-  # read that open call as a gate, handed_off refused the base-red owner that lands the PR, and the verdict read keep "land it".
-  local since=$(( $(date +%s) - 3600 ))
-  row() { printf '{"target":"lab/s1:%s","pane":"lab/%%%s","status":"busy","plan_mode":false,"session_id":"sid-%s","cwd":"%s","idle_since":%s,"context_tokens":5,"plan_file":"","open_job":"%s"}' "$1" "$2" "$1" "$SANDBOX" "$since" "${3:-gate}"; }
-  printf '#!/usr/bin/env bash\necho %q\n' "$(row 2 8)" > "$SANDBOX/bin/agent-panel"
-  chmod +x "$SANDBOX/bin/agent-panel"
-  gh_script 'echo "[]"'
-  bats_require_minimum_version 1.5.0
-  CLOSE_SELF=sid-2 run --separate-stderr rows
-  assert_success
-  assert_equal "$(cut -f57 <<<"$output")" none
-  # Negative controls: any other pass keeps the transcript's class, and a subagent (no Bash call, so never the asking one) stays.
-  run --separate-stderr rows
-  assert_success
-  assert_equal "$(cut -f57 <<<"$output")" gate
-  printf '#!/usr/bin/env bash\necho %q\n' "$(row 2 8 agent)" > "$SANDBOX/bin/agent-panel"
-  CLOSE_SELF=sid-2 run --separate-stderr rows
-  assert_success
-  assert_equal "$(cut -f57 <<<"$output")" agent
 }
 
 @test "close: the stale age is FLEET_STATE_STALE_SECS in state.conf, a conf without it reads stale and says so" {
@@ -887,33 +690,5 @@ SH
   sed -i 's/"isApiErrorMessage":true,//' "$SANDBOX/t.jsonl"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r 'select(.host == "razer-laptop") | .reason' <<<"$output")" != 'turn ended on API Error 403' ]
-}
-
-@test "a local session at a clean, idle branch whose transcript ended on an API Error is STALLED on it too (ar-8599)" {
-  landed_fixture
-  PANEL_TRANSCRIPT="$SANDBOX/t.jsonl"
-  api_error_transcript "$SANDBOX/t.jsonl"
-  : > "$LEDGER_DIR/prs.tsv"
-  PANEL_IDLE_S=3600 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -r .reason <<<"$output")" = 'turn ended on API Error 403' ]
-  sed -i 's/"isApiErrorMessage":true,//' "$SANDBOX/t.jsonl"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .reason <<<"$output")" != 'turn ended on API Error 403' ]
-}
-
-@test "a second API Error at a later minute is a new fact, and a finished session is left to DONE (ar-2143)" {
-  landed_fixture
-  PANEL_TRANSCRIPT="$SANDBOX/t.jsonl"
-  api_error_transcript "$SANDBOX/t.jsonl"
-  sed -i 's/09:51:03/10:12:03/' "$SANDBOX/t.jsonl"
-  PANEL_IDLE_S=300 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .fact <<<"$output")" = 'STALLED turn ended on API Error 403 @feat/x at 2026-11-13T10:12' ]
-  # every phase ticked and the PR merged: finished, so not this row's
-  phases_plan '- [x] Phase 1: fleet-sessions (#875)'
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = WORKING ]
 }
 

@@ -103,8 +103,8 @@ env:
 # never runs on the home LAN. No label routes a run:
 # every other job of a same-repo PR takes &pool (ci.md, Runners), or &job-pod when it runs in the
 # test image, but queue-bin, lint and the fast shards, which are GitHub-hosted by name, and rust, which
-# takes its 4-core set (LINUX_RUNNER_RUST) or runs hosted. fleet-agent.yml's image job copies the &pool
-# choice (ci_gate.bats pins it, ci_rust_runner.bats the rust job).
+# takes its 4-core set (LINUX_RUNNER_RUST) or runs hosted. fleet-agent.yml's plan job copies the &pool
+# choice and its image job runs where the plan picks (ci_gate.bats pins both, ci_rust_runner.bats the rust job).
 # tests/unit/ci_gate.bats fails on a job with any other runs-on. A fast shard has no
 # job container and loads the test image from the Actions cache, as a fork does.
 jobs:

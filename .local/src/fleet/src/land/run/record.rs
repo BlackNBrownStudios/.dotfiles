@@ -76,9 +76,15 @@ pub(super) struct PartRow {
     noted: bool,
 }
 
+/// `notes <args>` run: its exit, stdout and stderr. It goes through `crate::output`, so a test's held script answers
+/// it in place (test_util::calls) and a landing under test never writes a real board.
+fn notes_ran(args: &[&str]) -> (i32, String, String) {
+    run(Command::new("notes").args(args))
+}
+
 /// `notes <args>`: its exit and both streams.
 pub(super) fn notes(args: &[&str]) -> (i32, String) {
-    let (rc, out, err) = run(Command::new("notes").args(args));
+    let (rc, out, err) = notes_ran(args);
     let both = [out, err]
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -87,10 +93,21 @@ pub(super) fn notes(args: &[&str]) -> (i32, String) {
     (rc, both)
 }
 
+/// The line a close-merged of IDS that exited RC adds: none for a row's own exit, which its line already says; past
+/// those the verb itself failed, so each row is left to close by hand.
+pub(super) fn close_failed(rc: i32, ids: &[String]) -> Option<String> {
+    (rc > ROW_EXITS).then(|| {
+        format!(
+            "rows: agent-queue close-merged failed (exit {rc}); close by hand: {}",
+            ids.join(" ")
+        )
+    })
+}
+
 /// `notes board --json <args>` read, None when it failed.
 pub(super) fn board(args: &[&str]) -> Option<Value> {
     let words: Vec<&str> = ["board", "--json"].iter().chain(args).copied().collect();
-    let (rc, out, _) = run(Command::new("notes").args(words));
+    let (rc, out, _) = notes_ran(&words);
     (rc == 0).then(|| json::parse(&out)).flatten()
 }
 
@@ -544,12 +561,8 @@ impl Land {
         let r = self.c.aq(&args);
         print!("{}", r.out);
         eprint!("{}", r.err);
-        if r.rc > ROW_EXITS {
-            println!(
-                "rows: agent-queue close-merged failed (exit {}); close by hand: {}",
-                r.rc,
-                ids.join(" ")
-            );
+        if let Some(line) = close_failed(r.rc, ids) {
+            println!("{line}");
         }
     }
 
