@@ -341,8 +341,8 @@ fn pick(pr: &Pr, remote: &str, base: &str) -> Result<String, String> {
     let top = git(&["rev-parse", "--show-toplevel"])
         .map_err(|e| format!("git rev-parse --show-toplevel: {e}"))?;
     let upstream = format!("{remote}/{base}");
-    let pick = match std::env::var("AGENT_LAND_OUTAGE_PICK") {
-        Ok(p) if !p.is_empty() => p,
+    let pick = match crate::var("AGENT_LAND_OUTAGE_PICK") {
+        p if !p.is_empty() => p,
         _ => repo_steps(&top, &upstream)?
             .iter()
             .find(|l| l.verb == "pick")
@@ -435,16 +435,14 @@ fn first_worker(ssh: &str, slug: &str) -> Result<(String, Vec<String>), String> 
         &crate::hosts::this_host(),
     );
     let probe = |(w, repos): &(String, Vec<String>)| {
-        crate::status(
+        crate::output(
             Command::new(ssh)
                 .args([w, "agent-land", "store", "outage-probe"])
                 .args(["--slug", slug, "--"])
                 .args(repos)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null()),
+                .stdin(Stdio::null()),
         )
-        .is_ok_and(|s| s.success())
+        .is_ok_and(|o| o.status.success())
     };
     if let Some(w) = found.iter().find(|w| probe(w)) {
         return Ok(w.clone());
@@ -878,5 +876,7 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     })
 }
 
+#[cfg(test)]
+mod gate_tests;
 #[cfg(test)]
 mod tests;

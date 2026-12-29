@@ -624,9 +624,13 @@ pub fn list(cfg: &Cfg, group: &str) -> Vec<Value> {
 }
 
 /// The fleet roster, one JSON object a line: the caller's FLEET_HOSTS_JSON (fleet-hosts.sh's
-/// once-per-shell copy, or a test's) when it holds one, else read now. A caller that starts others
+/// once-per-shell copy, a test's, or a held script's) when it holds one, else read now. A caller that starts others
 /// that read it hands them this text as their FLEET_HOSTS_JSON.
 pub fn roster_text() -> String {
+    #[cfg(test)]
+    if let Some(held) = crate::test_util::calls::var("FLEET_HOSTS_JSON") {
+        return held;
+    }
     std::env::var("FLEET_HOSTS_JSON").unwrap_or_else(|_| {
         let cfg = Cfg::from_env();
         let rows: Vec<String> = list(&cfg, &cfg.group).iter().map(Value::to_json).collect();

@@ -312,4 +312,26 @@ mod tests {
         l.c.partial = true;
         assert!(!keys(&l.dry_lines().unwrap()).contains(&"loose"));
     }
+
+    /// `--outage` says its gate, worker run and record where the checks wait would run, and runs none of them.
+    #[test]
+    fn an_outage_dry_run_says_the_worker_run_in_place_of_the_checks_and_runs_it_not() {
+        let c = crate::test_util::calls::Script::new();
+        c.ok("store json-watch", "");
+        let mut l = super::super::tests::scripted(&c, "");
+        (l.c.item, l.c.outage) = ("ship".into(), true);
+        let out = l.dry_lines().unwrap();
+        let at = keys(&out)
+            .iter()
+            .position(|k| *k == "outage")
+            .expect("an outage line");
+        assert_eq!(keys(&out)[at - 1..=at + 1], ["checks", "outage", "fetch"]);
+        assert!(
+            out[at].starts_with("outage: instead of checks: provider-status --json GitHub "),
+            "{}",
+            out[at]
+        );
+        assert!(out[at].contains(": fleet-host-run <worker> timeout 1800 agent-land store outage-worker --slug <owner>/<repo> --pr 42 "), "{}", out[at]);
+        assert_eq!(c.log(), ["agent-queue store json-watch"]);
+    }
 }

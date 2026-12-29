@@ -332,6 +332,30 @@ mod tests {
         );
     }
 
+    /// ar-8942: agent-land --outage files its tests.yml rerun as check(ci) (land/outage.rs `record`), and the real
+    /// kinds.json gives check no PR exit, so a green rerun closed with no PR reads unrated; under the old ci kind
+    /// (exit pr) it read as a miss, no-pr.
+    #[test]
+    fn the_outage_rerun_kind_closed_green_with_no_pr_is_no_miss() {
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../.config/fleet-dispatch/kinds.json"
+        );
+        let real = Rule {
+            kinds: json::parse(&std::fs::read_to_string(file).unwrap()).unwrap(),
+            unrated: vec![],
+        };
+        let done = |t: &str| {
+            [
+                ("status".to_string(), "ok".to_string()),
+                ("type".into(), t.into()),
+            ]
+            .into()
+        };
+        assert_eq!(outcome(&done("check"), &real), Some("unrated"));
+        assert_eq!(outcome(&done("ci"), &real), Some("no-pr"));
+    }
+
     #[test]
     fn a_repeated_key_reads_its_last_value_as_the_record_does() {
         let s = Scratch::new("outcome-last");

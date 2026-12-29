@@ -408,10 +408,43 @@ mod tests {
                 &["1", "--body-only"],
                 "--body-only goes with --verdict fail",
             ),
+            (
+                &["1", "--outage", "--verdict", "pass", "--note", "x"],
+                "--outage merges past the gate from the human's session; a validate item's --verdict waits for the checks",
+            ),
         ] {
             assert_eq!(stop_of(words), why);
         }
         assert!(stop_of(&["1", "--supersedes", "1"]).starts_with("--supersedes takes the number"));
         assert_eq!(stop_of(&["--help"]), "Exit(2)");
+    }
+
+    /// `--outage` is the human's as `--admin` is: an agent's session, or an item dispatch started, is refused before
+    /// any GitHub read, and the refusal names --outage.
+    #[test]
+    fn an_outage_from_an_agent_or_a_dispatched_item_is_refused() {
+        for (caller, origin) in [
+            (r#"{"kind":"session","item":"ship"}"#, ""),
+            (r#"{"kind":"human"}"#, "dispatch"),
+        ] {
+            let s = crate::test_util::calls::Script::new();
+            s.ok("agent-panel caller --json", caller);
+            let mut l = crate::land::run::tests::landing();
+            (l.admin, l.c.outage, l.c.item) = (true, true, "ship".into());
+            l.c.it = crate::json::parse(&format!(r#"{{"origin":"{origin}"}}"#)).unwrap();
+            let Err(Stop::Die(why)) = l.admin_human() else {
+                panic!("{caller} {origin}")
+            };
+            assert!(
+                why.starts_with("--outage is the human's: queue item ship"),
+                "{why}"
+            );
+            assert_eq!(s.log(), ["agent-panel caller --json"]);
+        }
+        let s = crate::test_util::calls::Script::new();
+        s.ok("agent-panel caller --json", r#"{"kind":"human"}"#);
+        let mut l = crate::land::run::tests::landing();
+        (l.admin, l.c.outage) = (true, true);
+        assert_eq!(l.admin_human(), Ok(()));
     }
 }

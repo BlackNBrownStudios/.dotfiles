@@ -544,6 +544,8 @@ fn pr_ref(url: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+mod outage_tests;
+#[cfg(test)]
 mod queued;
 
 #[cfg(test)]

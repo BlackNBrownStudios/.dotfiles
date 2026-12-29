@@ -1,7 +1,8 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
 //! (`land::pr::gh`, its stdin logged after `<<< `), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op),
-//! every program run through `crate::output` (git, forge-pr, agent-land's `notes` board reads and closes, the caller
-//! read `agent-panel caller --json`, each logged by its file name) and unjam's y/N (`tty <question>`) made on its thread
+//! every program run through `crate::output` or fed stdin by `land::gate::ctx::piped` (git, forge-pr, shape-grow,
+//! agent-land's `notes` board reads and closes, the caller read `agent-panel caller --json`, each logged by its file
+//! name) and unjam's y/N (`tty <question>`) made on its thread
 //! answers from the script in place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call
 //! and each wait is logged in order, as `<program> <args>` and `sleep <secs>`, and each line unjam prints as `> <line>`.
 //! A variable the script sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats `VAR=x run` set it
@@ -211,6 +212,14 @@ fn pick(program: &str, args: &[String], input: Option<&[u8]>) -> Option<Reply> {
 /// The scripted output of CMD, logged as `<file name> <args>`, None when this thread holds no script or when no rule
 /// answers CMD and a [`Script::real`] needle takes it, which places CMD to run for real.
 pub(crate) fn ran(cmd: &mut std::process::Command) -> Option<std::process::Output> {
+    ran_in(cmd, None)
+}
+
+/// [`ran`] for CMD fed INPUT on its stdin (`land::gate::ctx::piped`), logged after `<<< `.
+pub(crate) fn ran_in(
+    cmd: &mut std::process::Command,
+    input: Option<&[u8]>,
+) -> Option<std::process::Output> {
     use std::os::unix::process::ExitStatusExt;
     let path = std::path::Path::new(cmd.get_program());
     let name = path
@@ -225,7 +234,7 @@ pub(crate) fn ran(cmd: &mut std::process::Command) -> Option<std::process::Outpu
     if real(cmd, &name, &args) {
         return None;
     }
-    let r = answer(&name, &args)?;
+    let r = answer_in(&name, &args, input)?;
     Some(std::process::Output {
         status: std::process::ExitStatus::from_raw((r.rc & 0xff) << 8),
         stdout: r.out.into_bytes(),
