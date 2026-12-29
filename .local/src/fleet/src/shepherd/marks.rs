@@ -393,10 +393,7 @@ impl Ledger<'_> {
     /// response is best effort.
     pub fn escalate(&self, sid: &str, fact: &str, bench: &Path, now: i64) -> Result<(), Refused> {
         self.write(sid, "escalated", fact, now)?;
-        if let Some(key) = fact
-            .strip_suffix(" human")
-            .filter(|_| sid.starts_with("finding-"))
-        {
+        if let Some(key) = human_finding(sid, fact) {
             let _ = crate::bench_store::respond_in(bench, now, key, "shepherd", "paged", "");
         }
         Ok(())
@@ -782,6 +779,13 @@ pub(crate) fn names(r: &Value, w: &str) -> bool {
     let tm = past_server(t);
     let sess = tm.rsplit_once(':').map_or(tm, |(s, _)| s);
     t == w || tm == w || sess == w
+}
+
+/// The finding's fact an escalation of `sid` to the human names: `<fact> human` on a `finding-`
+/// id, the key its page and its runner-capacity row are recorded on.
+pub fn human_finding<'a>(sid: &str, fact: &'a str) -> Option<&'a str> {
+    fact.strip_suffix(" human")
+        .filter(|_| sid.starts_with("finding-"))
 }
 
 #[cfg(test)]

@@ -264,6 +264,18 @@ impl Pool<'_> {
             && sc.pods == Some(0.0)
             && sc.pending == Some(0.0)
     }
+
+    /// Demand is over the capacity of the registered slots that match its jobs' labels: the
+    /// conclusion that ends "demand is over the matching slots' capacity", which more runners
+    /// with those labels answer (shepherd/capacity.rs files that row). Every other read names
+    /// another binding: off, node room, a set's listener, a pin, labels or admission.
+    fn over_matching(&self, bind: &str) -> bool {
+        bind == "capacity"
+            && self.ms.is_some()
+            && !self.pod_backed()
+            && !self.set_idle()
+            && !pinned(self)
+    }
 }
 
 /// The repos whose jobs wait in a pool, null when unread.
@@ -555,6 +567,7 @@ fn starved(a: &Value, l: &Limits) -> Vec<Value> {
             why,
             format!("{} jobs waiting", json::num(p.waiting)),
         );
+        r.put("over_capacity", Value::Bool(p.over_matching(bind)));
         r.put("repos", p.repos);
         r.put("bind", Value::Str(bind.into()));
         out.push(r);
@@ -1032,6 +1045,11 @@ mod tests {
         let one = |a: &Value| {
             let r = starved(a, &lim());
             assert_eq!(r.len(), 1, "{r:?}");
+            assert_eq!(
+                r[0].at("over_capacity"),
+                &Value::Bool(false),
+                "pods, not slots"
+            );
             (r[0].at("bind").text(), r[0].at("conclusion").text())
         };
         assert_eq!(
@@ -1057,6 +1075,37 @@ mod tests {
             "admission",
             "parked runners are not masked by a pod"
         );
+    }
+
+    /// ar-11977: pool macos waited 4h23m on its one matching slot, read DARK on pages alone.
+    #[test]
+    fn only_demand_over_the_matching_slots_is_over_capacity() {
+        let one = |s: &str| {
+            let r = starved(&v(s), &lim());
+            assert_eq!(r.len(), 1, "{r:?}");
+            (
+                r[0].at("over_capacity").clone(),
+                r[0].at("conclusion").text(),
+            )
+        };
+        let (over, why) = one(
+            r#"{"cc:pool_waiting":{"macos":5},"cc:pool_oldest_wait_seconds":{"macos":15815},"cc:pool_match_slots":{"macos":1},"cc:pool_match_busy":{"macos":1},"cc:pool_match_runners":{"macos":1},"cc:pool_match_labels":{"macos/macos,self-hosted,unity-mac":1}}"#,
+        );
+        assert_eq!(over, Value::Bool(true));
+        assert!(
+            why.ends_with("demand is over the matching slots' capacity"),
+            "{why}"
+        );
+        // No matching slots read: the pool's own slots, which may hold other kinds.
+        let (over, why) = one(
+            r#"{"cc:pool_waiting":{"unity-build":1},"cc:pool_oldest_wait_seconds":{"unity-build":9316},"cc:pool_slots":{"unity-build":3},"cc:pool_busy":{"unity-build":3}}"#,
+        );
+        assert_eq!(over, Value::Bool(false), "{why}");
+        // Free matching slots: labels bind.
+        let (over, _) = one(
+            r#"{"cc:pool_waiting":{"macos":5},"cc:pool_oldest_wait_seconds":{"macos":15815},"cc:pool_match_slots":{"macos":4},"cc:pool_match_busy":{"macos":1},"cc:pool_match_runners":{"macos":4},"cc:pool_match_labels":{"macos/macos":1}}"#,
+        );
+        assert_eq!(over, Value::Bool(false));
     }
 
     #[test]
