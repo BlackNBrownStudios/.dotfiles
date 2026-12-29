@@ -530,7 +530,10 @@ const vrow = (vs, o = {}) => ({ cells: vs.map((v) => (typeof v === "string" ? { 
 const vswitch = (label, key, picks, on) => ({ kind: "switch", label, key, hotkey: "", opts: picks.map((p) => ({ pick: p, name: shown("name", p), on: p === on })) });
 const COST_CUT = ["model", "harness", "sessions", "tokens", "cost", "share", "landed", "redo", "reverts", "per_pr", "src"];
 const COST_TABLE = table(6, COST_CUT, ["all"], { model: ["opus-5-5", "gpt-5-codex"], runner: ["queue"] });
-const BURN_COLS = ["source", "kind", "live", "bar", "used", "gone", "room", "burn", "keeps", "runs_out", "resets", "cost_24h"];
+const BURN_COLS = ["source", "kind", "live", "bar", "used", "gone", "reserve", "room", "burn", "keeps", "at_burn", "if_idle", "runs_out", "resets", "five_hour", "five_hour_resets", "cost_24h"];
+const PERIOD_COLS = ["period", "total", "days", "per_day", "per_session", "vs_prev", "est", "landed", "per_pr", "fleet"];
+const TOK_COLS = ["tool", "calls", "output", "share", "carried", "time", "avg"];
+const BILL_COLS = ["bill", "group", "kind", "cap", "spent", "month", "note"];
 const costs = {
   at: NOW, errors: [], amber: ["burn"], table: COST_TABLE,
   page: [
@@ -558,7 +561,7 @@ const costs = {
         }),
         legend: [{ name: shown("note", "billed"), hue: "c1" }, { name: shown("note", "estimated from tokens"), hue: "c4" }] },
       { kind: "fold", fold: { key: "costs-per" }, name: shown("note", "Year, month and day rows"), parts: [
-        { kind: "table", pre: "h", id: "costs-per", hint: "", view: table(2, ["period", "total", "days", "per_day"]), cols: vcols(["period", "total", "days", "per_day"], ["total", "days", "per_day"]), rows: [vrow(["2026", "$48,410", "42", "$1,153"]), vrow(["2026-11", "$14,210", "12", "$1,579"])] },
+        { kind: "table", pre: "h", id: "costs-per", hint: "", view: table(2, PERIOD_COLS), cols: vcols(PERIOD_COLS, PERIOD_COLS.slice(1)), rows: [vrow(["2026", "$48,410", "42", "$1,153", "$9.40", "-", "40%", "310", "$156", "$1,020"], { kind: "total" }), vrow(["2026-11", "$14,210", "12", "$1,579", "$9.90", "+43%", "38%", "96", "$148", "$1,240"])] },
       ] },
     ] },
     { id: "table", parts: [
@@ -566,12 +569,28 @@ const costs = {
       vswitch("by", "by", ["session", "model", "harness", "tool", "project", "runner", "kind"], "model"),
       { kind: "table", pre: "", id: "costs-table", hint: "search: harness:codex -model:opus", view: COST_TABLE, cols: vcols(COST_CUT, ["sessions", "tokens", "cost", "share", "landed", "redo", "reverts", "per_pr"]),
         rows: rows(6, (i) => vrow([pick(["opus-5-5", "sonnet-4-5", "gpt-5-codex", "haiku-4-5", "lazer/qwen3-coder-next-long-model-name", "lazer/deepseek-v3-2-exp"], i), pick(["claude", "codex", "opencode"], i), String(120 - i * 15), `${900 - i * 100}M`, `$${(300 - i * 40).toFixed(2)}`, `${30 - i * 4}%`, "0.80", "1", "0", "$4.10", "outcomes"])) },
-      { kind: "line", runs: [run("6 of 6 rows, $300; rows: fleet-cost session rows: the live file for 24h, the nightly snapshot days for 7d and 30d", "dim")] },
+      { kind: "line", runs: [run("6 of 6 rows, $300", "dim")] },
+      { kind: "fold", fold: { key: "costs-notes" }, name: shown("title", "Notes"), parts: [
+        { kind: "line", runs: [run("rows: fleet-cost session rows: the live file for 24h, the nightly snapshot days for 7d and 30d", "dim")] },
+        { kind: "line", runs: [run("landed, redo, rev and $/PR are fleet-bench models over 14d, per family, queue items only", "dim")] },
+      ] },
     ] },
     { id: "burn", head: { name: shown("title", "Burn"), tone: "bad", says: shown("note", "4.5 pts/h vs 1.4 sustainable, 3.3x OVER, 39 live, carries ~11"), fold: { key: "burn" } }, parts: [
       { kind: "line", runs: [run("Drip", "dim"), run("15 started in 1h, 349 in 24h"), run("fleet-assess says HOLD", "warn")] },
-      { kind: "table", pre: "a", id: "costs-burn", hint: "", view: table(3, BURN_COLS, ["all", "over"], { kind: ["claude"] }), cols: vcols(BURN_COLS, ["live", "used", "gone", "burn", "keeps", "cost_24h"]),
-        rows: [["alt", 9, 55, 25], ["bnb", 17, 7, 1], ["main", 13, 33, 12]].map(([n, live, used, gone]) => vrow([n, "claude", String(live), { v: `${used}%`, meter: { frac: used / 100, mark: gone / 100 } }, `${used}%`, `${gone}%`, "room, 4 points spare", "1.50", "0.45", "-", "11-15 09:00", "$41"])) },
+      { kind: "table", pre: "a", id: "costs-burn", hint: "", view: table(3, BURN_COLS, ["all", "over"], { kind: ["claude"] }), cols: vcols(BURN_COLS, ["live", "used", "gone", "reserve", "burn", "keeps", "at_burn", "if_idle", "five_hour", "cost_24h"]),
+        rows: [["alt", 9, 55, 25], ["bnb", 17, 7, 1], ["main", 13, 33, 12]].map(([n, live, used, gone]) => vrow([n, "claude", String(live), { v: `${used}%`, meter: { frac: used / 100, mark: gone / 100 } }, `${used}%`, `${gone}%`, "7%", "room, 4 points spare", "1.50", "0.45", "68%", "55%", "-", "11-15 09:00", "40%", "14:00", "$41"])) },
+    ] },
+    { id: "tokens", head: { name: shown("title", "Where the tokens go"), tone: "plain", says: shown("note", "7d 9.1B, tool output 31.0%"), fold: { key: "tokens", hotkey: "u" } }, parts: [
+      vswitch("window", "tw", ["day", ""], ""),
+      { kind: "line", runs: [run("7d to 11-14, 453 sessions", "dim")] },
+      { kind: "table", pre: "t", id: "costs-tok", hint: "", view: table(3, TOK_COLS), cols: vcols(TOK_COLS, ["calls", "output", "share", "carried", "avg"]),
+        rows: [["Bash", "41,200", "1.2B", "38.0%", "1.9B", "4h 10m", "360ms"], ["Read", "22,900", "610M", "19.0%", "1.1B", "40m", "105ms"], ["Other (12)", "9,300", "200M", "6.0%", "300M", "1h 2m", "400ms"]].map((r, i) => vrow(r, i === 2 ? { go: { key: "tok", pick: "Other", how: "join" }, opens: false } : {})) },
+    ] },
+    { id: "budget", head: { name: shown("title", "Budget"), tone: "plain", says: shown("note", "$1,210 so far, $1,690 by month end"), fold: { key: "budget" } }, parts: [
+      { kind: "line", runs: [run("month 2026-11, caps $2,000, as of 10:40", "dim")] },
+      { kind: "line", runs: [run("By group ", "dim"), run("ai $980 so far, $1,370 by month end; infra $230 so far, $320 by month end")] },
+      { kind: "table", pre: "b", id: "costs-bill", hint: "search bills", view: table(2, BILL_COLS), cols: vcols(BILL_COLS, ["cap", "spent", "month"]),
+        rows: [vrow(["Anthropic", "ai", "plan", "$1,500", "$900", "$1,260", ""]), vrow(["Hetzner", "infra", "metered", "$300", "$230", "$320", ""])] },
     ] },
   ],
 };

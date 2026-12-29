@@ -690,7 +690,7 @@ fn table(b: &Board) -> Vec<Part> {
     if let Some(u) = b.unpriced {
         out.push(Part::line(u, Tone::Warn));
     }
-    out.push(Part::line(&table_says(b), Tone::Dim));
+    out.extend(table_says(b));
     out.push(Part::Keys {
         keys: "/ searches, s sorts, S flips, x clears, o opens the Grafana trends",
     });
@@ -744,9 +744,9 @@ fn main_rows(b: &Board) -> Vec<Row> {
         .collect()
 }
 
-/// The line under the main table: rows shown, their sum, the source, and what the evaluation
-/// columns are.
-fn table_says(b: &Board) -> String {
+/// The line under the main table, rows shown and their sum, then a Notes fold with the source and
+/// what the evaluation columns are: the line stays one row at phone width.
+fn table_says(b: &Board) -> [Part; 2] {
     let sum = if b.unpriced.is_some() {
         "-".to_string()
     } else if matches!(b.by.as_str(), "tool" | "skill") {
@@ -754,17 +754,20 @@ fn table_says(b: &Board) -> String {
     } else {
         usd_opt(Some(b.shown_usd))
     };
-    let mut says = format!(
-        "{} of {} rows, {sum}; rows: {}",
-        b.table.shown, b.table.total, b.source
-    );
+    let mut more = vec![];
     if matches!(b.by.as_str(), "model" | "harness") {
         let d = b.eval_days.map_or(String::new(), |d| format!(" over {d}d"));
-        says += &format!(
-            "; landed, redo, rev and $/PR are fleet-bench models{d}, per family, queue items only"
-        );
+        more.push(Shown::note_kept(&format!(
+            "landed, redo, rev and $/PR are fleet-bench models{d}, per family, queue items only"
+        )));
     }
-    says
+    [
+        Part::line(
+            &format!("{} of {} rows, {sum}", b.table.shown, b.table.total),
+            Tone::Dim,
+        ),
+        notes("costs-notes", &format!("rows: {}", b.source), &more),
+    ]
 }
 
 /// A Notes fold: what a block's figures cannot say.
