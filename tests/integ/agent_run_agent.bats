@@ -10,7 +10,8 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  RUN="$REPO_ROOT/.local/src/agent-run/agentctl-run"
+  sandbox_agentctl_run   # the built Rust front, its data files linked beside it
+  RUN="$SANDBOX/bin/agentctl-run"
   CALLS="$HOME/.local/state/agentctl/calls.jsonl"
 
   # Inline role fixtures: the real roles live in the private overlay (see agent_run_family.bats).

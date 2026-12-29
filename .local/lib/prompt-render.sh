@@ -81,12 +81,4 @@ prompt_render_into() {
   _pr_r="$(prompt_render "$2" && printf x)" || return 1
   printf -v "$1" '%s' "${_pr_r%x}"
 }
-
-# prompt_has_vars <file>: does the expanded file hold a {{name}}, {{#name}} or {{^name}}? A
-# template is filled by its caller and must never reach a model as it is.
-prompt_has_vars() {
-  local _pr_t
-  _pr_t="$(prompt_expand "$1")" || return 2
-  [[ $_pr_t =~ \{\{[#^/]?[a-z][a-z0-9_]*\}\} ]]
-}
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: notes

@@ -1,0 +1,538 @@
+//! agentctl-run: the ONE place an agentctl runner invokes an LLM harness.
+//!
+//! It resolves ROLE (what this agent may do), ROUTE (whose endpoint, model and key) and HARNESS
+//! (what runs it) into an invocation that enforces the role, then execs. Every runner calls this
+//! instead of `claude -p` or `opencode run` directly: per-script flags drifted (an --mcp-config fix
+//! applied to one runner vanished twice in an hour on 2026-07-28), and a restriction an unrelated
+//! edit can remove is not a restriction. The role is the abstraction and claude is one
+//! implementation of it. Contract: .local/src/agent-run/docs/contract.md.
+
+use std::collections::HashMap;
+use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+pub(crate) mod agent;
+pub(crate) mod harness;
+pub(crate) mod role;
+pub(crate) mod route;
+
+use role::Role;
+
+const USAGE: &str = "usage: agentctl-run [--agent NAME] [--role R] [--route R] [--data-class C] [--harness H]
+                    [--schema FILE] [--context lean|full] [--rendered-prompt FILE] [--explain [ROLE]] [ARGS...]
+       agentctl-run resolve HARNESS ROLE MODEL ROUTE";
+
+/// How a run ends early: its exit status and the refusal to print (empty: already said).
+pub(crate) struct Exit(pub i32, pub String);
+
+/// A refusal: printed as `agentctl-run: <msg>`, exit 78 (EX_CONFIG).
+pub(crate) fn die(msg: impl std::fmt::Display) -> Exit {
+    Exit(crate::sandbox::EX_CONFIG, msg.to_string())
+}
+
+/// What calls.jsonl names a recorded call by (role, account, sandbox), set only once the harness
+/// has run, so none of it reaches the harness's own environment.
+pub(crate) static RECORD_ENV: OnceLock<Vec<(&'static str, String)>> = OnceLock::new();
+
+/// The plain assignments of a conf file (a role or route), None when it does not read. One with a
+/// command or a value it cannot read without running something is refused: these files were sourced
+/// by bash, and a line that only a shell can evaluate must not be read as something else.
+pub(crate) fn sourced(f: &Path) -> Result<Option<HashMap<String, String>>, Exit> {
+    let Ok(text) = std::fs::read_to_string(f) else {
+        return Ok(None);
+    };
+    let home = agent_core::session::home().display().to_string();
+    let var = |k: &str| match k {
+        "HOME" => Some(home.clone()),
+        _ => crate::env_set(k),
+    };
+    let conf = agent_core::conf::read(&text, &var);
+    if let Some(line) = conf.command {
+        return Err(die(format!(
+            "{}: line {line} runs a command; a role or route file holds only assignments",
+            f.display()
+        )));
+    }
+    let mut set = HashMap::new();
+    for a in conf.set {
+        if let Some(u) = a.unread {
+            return Err(die(format!("{}: {}: cannot read {u}", f.display(), a.key)));
+        }
+        set.insert(a.key, a.value);
+    }
+    Ok(Some(set))
+}
+
+/// `$var` when set, else `~/<rel>`.
+pub(crate) fn env_dir(var: &str, rel: &str) -> PathBuf {
+    crate::env_set(var)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| agent_core::session::home().join(rel))
+}
+
+/// The names in `dir` ending in `suffix`, sorted, each followed by a space.
+pub(crate) fn listing(dir: &Path, suffix: &str) -> String {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.strip_suffix(suffix).map(str::to_string)
+        })
+        .collect();
+    names.sort();
+    names.iter().map(|n| format!("{n} ")).collect()
+}
+
+/// The repo's agent-run dir (its scrub list and shipped routes).
+pub(crate) fn lib_dir() -> Option<PathBuf> {
+    crate::front::local().ok().map(|l| l.join("src/agent-run"))
+}
+
+/// Whether `f` is a readable JSON file.
+pub(crate) fn json_file(f: &str) -> bool {
+    std::fs::read_to_string(f)
+        .ok()
+        .and_then(|t| crate::json::parse(&t))
+        .is_some()
+}
+
+pub(crate) fn stdin_tty() -> bool {
+    std::io::stdin().is_terminal()
+}
+
+/// One call, as the harnesses see it.
+pub(crate) struct Call {
+    pub role: Role,
+    pub args: Vec<String>,
+    pub explain: bool,
+    /// The lane's sandbox profile file, when it runs sandboxed.
+    pub sandbox: Option<String>,
+}
+
+#[derive(Default)]
+struct Flags {
+    agent: String,
+    role: String,
+    route: String,
+    class: String,
+    harness: String,
+    schema: String,
+    context: String,
+    rendered: String,
+    explain: bool,
+    args: Vec<String>,
+}
+
+fn parse(argv: &[String]) -> Result<Flags, Exit> {
+    let mut f = Flags::default();
+    let mut it = argv.iter().peekable();
+    while let Some(a) = it.next() {
+        let mut value = |name: &str| {
+            it.next()
+                .filter(|v| !v.is_empty())
+                .cloned()
+                .ok_or_else(|| Exit(crate::EX_USAGE, format!("{name} needs a value")))
+        };
+        match a.as_str() {
+            "--agent" => f.agent = value(a)?,
+            "--role" => f.role = value(a)?,
+            "--route" => f.route = value(a)?,
+            "--data-class" => f.class = value(a)?,
+            "--harness" => f.harness = value(a)?,
+            "--schema" => f.schema = value(a)?,
+            "--rendered-prompt" => f.rendered = value(a)?,
+            "--context" => {
+                f.context = value(a)?;
+                if !matches!(f.context.as_str(), "lean" | "full") {
+                    return Err(die(format!("--context '{}' is not lean or full", f.context)));
+                }
+            }
+            "--explain" => {
+                f.explain = true;
+                if let Some(r) = it.next_if(|n| !n.is_empty() && !n.starts_with('-')) {
+                    f.role = r.clone();
+                }
+            }
+            _ => f.args.push(a.clone()),
+        }
+    }
+    Ok(f)
+}
+
+/// `-p` with no input after it takes the input from stdin, as `claude -p` does: a prompt passed
+/// as an argument is capped at 128 KiB by the kernel (E2BIG), which inbox-triage's outgrew on
+/// 2026-11-05.
+fn stdin_prompt(args: &mut Vec<String>) {
+    let Some(i) = args.iter().position(|a| a == "-p" || a == "--print") else {
+        return;
+    };
+    let bare = args.get(i + 1).is_none_or(|v| v.starts_with('-'));
+    if bare && !stdin_tty() {
+        let mut text = crate::stdin();
+        text.truncate(text.trim_end_matches('\n').len());
+        args.insert(i + 1, text);
+    }
+}
+
+/// The transport scrub: unset every name in scrub.list's [scrub] section, and export SCRUBBED,
+/// the ones that were set (names only, never values; empty is the proof it ran and found none).
+fn scrub() {
+    let list = crate::env_set("AGENTCTL_SCRUB_LIST")
+        .map(PathBuf::from)
+        .or_else(|| lib_dir().map(|d| d.join("lib/scrub.list")));
+    let text = list.and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+    let mut scrubbed = Vec::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if line.starts_with('[') {
+            inside = line == "[scrub]";
+            continue;
+        }
+        let name: String = line
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        if !inside || name.is_empty() {
+            continue;
+        }
+        if crate::env_set(&name).is_some() {
+            scrubbed.push(name.clone());
+        }
+        std::env::remove_var(&name);
+    }
+    std::env::set_var("SCRUBBED", scrubbed.join(" "));
+}
+
+pub fn main(argv: &[String]) -> i32 {
+    if argv.first().map(String::as_str) == Some("resolve") {
+        return resolve(&argv[1..]);
+    }
+    if matches!(argv.first().map(String::as_str), Some("-h" | "--help")) {
+        println!("{USAGE}");
+        return 0;
+    }
+    match run(argv) {
+        Ok(rc) => rc,
+        Err(Exit(rc, msg)) => {
+            if !msg.is_empty() {
+                eprintln!("agentctl-run: {msg}");
+            }
+            rc
+        }
+    }
+}
+
+fn run(argv: &[String]) -> Result<i32, Exit> {
+    let mut f = parse(argv)?;
+    let mut role_name = crate::env_set("ROLE").unwrap_or_else(|| crate::var("AGENTCTL_ROLE"));
+    // MODEL is the conf key (environment on a supervised runner); AGENTCTL_MODEL, the per-call
+    // override, wins over it.
+    let mut model = crate::env_set("AGENTCTL_MODEL").unwrap_or_else(|| crate::var("MODEL"));
+    let mut harness = [f.harness.clone(), crate::var("HARNESS"), crate::var("AGENTCTL_HARNESS")]
+        .into_iter()
+        .find(|h| !h.is_empty())
+        .unwrap_or_else(|| "claude".into());
+    stdin_prompt(&mut f.args);
+    // A parent agent's, which only the agent load below may set for this call.
+    std::env::remove_var("AGENT_CALL_CONTEXT");
+    let set = |k: &str, v: &str| std::env::set_var(k, v);
+    // --agent: the conf is the definition. Its ROLE, MODEL, ROUTE, DATA_CLASS, SOURCE and HARNESS
+    // replace whatever a parent runner's conf left in the environment; only this call's own flags
+    // still win over it.
+    let mut loaded = None;
+    if !f.agent.is_empty() {
+        let mut a = agent::load(&f.agent)?;
+        if !f.explain {
+            agent::enabled_check(&f.agent)?;
+        }
+        role_name = a.role.clone();
+        model = a.model.clone();
+        for (k, v) in [("ROUTE", &a.route), ("DATA_CLASS", &a.data_class), ("SOURCE", &a.source)] {
+            if v.is_empty() {
+                std::env::remove_var(k);
+            } else {
+                set(k, v);
+            }
+        }
+        std::env::remove_var("AGENTCTL_ROUTE");
+        std::env::remove_var("AGENTCTL_DATA_CLASS");
+        if !a.harness.is_empty() && f.harness.is_empty() {
+            harness = a.harness.clone();
+        }
+        set("AGENTCTL_AGENT", &f.agent);
+        set("AGENTCTL_NAME", &f.agent);
+        if !f.rendered.is_empty() {
+            a.rendered(&f.rendered)?;
+        }
+        a.prompt_check()?;
+        a.export();
+        // raw sends the PROMPT file as the system message itself
+        if !f.explain && harness != "raw" {
+            a.prompt_args(&mut f.args)?;
+        }
+        loaded = Some(a);
+    } else if !f.rendered.is_empty() {
+        return Err(die("--rendered-prompt needs --agent: the file must be one of its conf's PROMPT files"));
+    }
+    set("AGENTCTL_MODEL", &model);
+    if !f.role.is_empty() {
+        role_name = f.role.clone();
+    }
+    if !f.route.is_empty() {
+        set("AGENTCTL_ROUTE", &f.route);
+    }
+    if !f.class.is_empty() {
+        set("AGENTCTL_DATA_CLASS", &f.class);
+    }
+    // --schema: this call's reply shape, over the conf's SCHEMA (a caller that knows how many
+    // verdicts this call must return says it here).
+    if !f.schema.is_empty() {
+        if !json_file(&f.schema) {
+            return Err(die(format!("--schema {} is not a readable JSON file", f.schema)));
+        }
+        set("AGENT_SCHEMA", &f.schema);
+    }
+    match f.context.as_str() {
+        "lean" => set("AGENT_CALL_CONTEXT", "lean"),
+        "full" => std::env::remove_var("AGENT_CALL_CONTEXT"),
+        _ => {}
+    }
+    // CALL_CONTEXT=lean is expressed only as claude flags.
+    if let Some(c) = crate::env_set("AGENT_CALL_CONTEXT").filter(|_| harness != "claude") {
+        let who = if f.agent.is_empty() { String::new() } else { format!("agent '{}' ", f.agent) };
+        return Err(die(format!("{who}CALL_CONTEXT={c} (its conf or --context) needs the claude harness, not '{harness}'")));
+    }
+
+    // TRANSPORT SCRUB: unconditional, and BEFORE the role loads, since the run model falls back to
+    // ANTHROPIC_MODEL and an ambient model id must not satisfy the family check (contract rule 4).
+    // The declaration is read first: on a supervised runner the conf arrives as environment too, and
+    // where it came from is kept, so the audit line does not report every conf route as --route.
+    let declared_route = crate::env_set("AGENTCTL_ROUTE").unwrap_or_else(|| crate::var("ROUTE"));
+    let declared_class = crate::env_set("AGENTCTL_DATA_CLASS").unwrap_or_else(|| crate::var("DATA_CLASS"));
+    let from = match () {
+        _ if crate::env_set("AGENTCTL_ROUTE").is_some() => "--route / $AGENTCTL_ROUTE",
+        _ if crate::env_set("ROUTE").is_some() => "$ROUTE (agent .conf)",
+        _ => "",
+    };
+    set("ROUTE_FROM", from);
+    scrub();
+    set("AGENTCTL_ROUTE", &declared_route);
+    set("AGENTCTL_DATA_CLASS", &declared_class);
+
+    let role = role::load(&role_name)?;
+    let name = crate::calls::name();
+    // The lane sandbox fails closed the same way: a named profile that does not read refuses here.
+    let role_n = role.name.clone();
+    let refuse = |why: &str| {
+        crate::sandbox::record_refusal(&name, &role_n, &harness, why);
+        Exit(crate::sandbox::EX_CONFIG, why.to_string())
+    };
+    let lane = crate::sandbox::load_lane(&role.sandbox_profile, &role.gh_token_file, Path::new("."))
+        .map_err(|w| refuse(&w))?;
+    // GH_TOKEN_FILE: the lane's own repo-scoped token. A sandboxed lane cannot read gh's login and
+    // must not inherit a broad token either, so without its own file it gets none.
+    if !role.gh_token_file.is_empty() {
+        let t = std::fs::read_to_string(&role.gh_token_file).unwrap_or_default();
+        set("GH_TOKEN", &t.split_whitespace().collect::<String>());
+        std::env::remove_var("GITHUB_TOKEN");
+        std::env::remove_var("GH_TOKEN_FILE");
+    } else if lane.is_some() {
+        std::env::remove_var("GH_TOKEN");
+        std::env::remove_var("GITHUB_TOKEN");
+    }
+
+    // ROUTE, then the interlock, BEFORE the harness is chosen: the harness is never invoked on a
+    // refused pair.
+    let mut route = route::load(&route::resolve(&declared_route, &role.route, &harness))?;
+    let class = crate::env_set("AGENTCTL_DATA_CLASS").unwrap_or_else(|| "personal".into());
+    if from.is_empty() {
+        set("ROUTE_FROM", if role.route.is_empty() { "built-in default" } else { "role default" });
+    }
+    route.check_pair(&class, &harness)?;
+    route.apply()?;
+
+    // Only claude, codex and agy can hold a reply to a schema; elsewhere the caller would parse prose.
+    if crate::env_set("AGENT_SCHEMA").is_some() && !matches!(harness.as_str(), "claude" | "codex" | "agy") {
+        return Err(die(format!("agent '{}' has a SCHEMA, which needs the claude, codex or agy harness, not '{harness}'", f.agent)));
+    }
+    if !harness::NAMES.contains(&harness.as_str()) {
+        return Err(die(format!("unknown harness '{harness}'.\nAvailable: {} ", harness::NAMES.join(" "))));
+    }
+    let call = Call {
+        role,
+        args: f.args,
+        explain: f.explain,
+        sandbox: lane.as_ref().map(|(file, _)| file.clone()),
+    };
+    let profile = call.role.sandbox_profile.clone();
+    // Contract rule 3: a harness that cannot enforce the role's denials stops the run.
+    if let Err(why) = harness::supports(&harness, &call) {
+        if !why.is_empty() {
+            eprintln!("{why}");
+        }
+        return Err(die(format!("harness '{harness}' cannot enforce role '{}'. Refusing to run.\nRunning anyway would mean the role's denials silently do not apply - see\ndocs/contract.md, rule 3.", call.role.name)));
+    }
+    // The lane sandbox is a contract too: a harness that cannot hold this profile refuses.
+    let held = match &lane {
+        None => harness::Held::default(),
+        Some((_, p)) => harness::sandbox(&harness, &call, p).map_err(|w| {
+            let why = if w.is_empty() { String::new() } else { format!(": {w}") };
+            refuse(&format!("harness '{harness}' cannot enforce lane sandbox '{profile}'{why}. Refusing to run unsandboxed."))
+        })?,
+    };
+    // Contract rule 4: a role that demands model-family independence from the work's author does
+    // not run on the author's family, and refuses on any doubt.
+    call.role.family_check(&model)?;
+    // The model the family check approved is the model the harness runs.
+    let run_model = call.role.run_model(&model);
+    if !run_model.is_empty() {
+        set("ANTHROPIC_MODEL", &run_model);
+    }
+    let _ = RECORD_ENV.set(vec![
+        ("ROLE_NAME", call.role.name.clone()),
+        ("ROUTE_ACCOUNT", route.account.as_ref().map(|(a, _)| a.clone()).unwrap_or_default()),
+        ("SANDBOX_FILE", call.sandbox.clone().unwrap_or_default()),
+        ("SANDBOX_PROFILE", if call.sandbox.is_some() { profile.clone() } else { String::new() }),
+    ]);
+    let env = crate::proof::Env::from_env();
+    if call.explain {
+        print!("{}", explain(&call, loaded.as_ref(), &route, &class, &run_model)?);
+        println!("{}", crate::budget::explain(&env));
+        println!("{}", excludes(&call.role));
+        harness::exec(&harness, &call, &held)?;
+        return Ok(0);
+    }
+    crate::budget::check(&env, &[]).map_err(|line| {
+        eprintln!("{line}");
+        Exit(crate::EX_TEMPFAIL, String::new())
+    })?;
+    harness::exec(&harness, &call, &held)
+}
+
+/// The resolved invocation, `--explain`'s audit lines up to the budget.
+fn explain(call: &Call, a: Option<&agent::Agent>, route: &route::Route, class: &str, model: &str) -> Result<String, Exit> {
+    let r = &call.role;
+    let mut s = String::new();
+    if let Some(a) = a {
+        let kind = if a.kind.is_empty() { "?" } else { &a.kind };
+        s += &format!("agent:       {} ({kind})\n", a.name);
+        let prompt = match a.prompt.as_str() {
+            "" => String::new(),
+            p => format!(
+                "{p}  sha {}{}",
+                &a.sha[..a.sha.len().min(12)],
+                if a.rendered { "  (rendered by the caller)" } else { "" }
+            ),
+        };
+        s += &format!("prompt:      {prompt}\n");
+        if a.prompts.len() > 1 {
+            s += &format!("prompts:     {}\n", a.prompts.join(" "));
+        }
+        let or_none = |v: String| if v.is_empty() { "(none)".to_string() } else { v };
+        s += &format!("schema:      {}\n", or_none(crate::var("AGENT_SCHEMA")));
+        s += &format!("delay rules: {}\n", or_none(a.delay_rules.clone()));
+        s += &format!("call log:    {}\n", crate::calls::path().display());
+    }
+    let pinned = if r.model.is_empty() { "" } else { "  (pinned by role)" };
+    s += &format!(
+        "role:        {}\ndescription: {}\nwrite:       {}\ntask:        {}\nbash:        {}\nmcp set:     {}\ndenied:      {}\nmodel:       {model}{pinned}\nfamily:      {}\n",
+        r.name, r.desc, r.write, r.task, r.bash, r.mcp, r.denied_tools(), role::family_of(model)
+    );
+    s += &format!("env scrubbed: {}\n", crate::env_set("SCRUBBED").unwrap_or_else(|| "(none)".into()));
+    s += &match &call.sandbox {
+        Some(file) => format!("sandbox:     {}  ({file})\n", r.sandbox_profile),
+        None => "sandbox:     (none - this lane runs unsandboxed)\n".into(),
+    };
+    s += &route.explain(&crate::var("ROUTE_FROM"), class)?;
+    Ok(s)
+}
+
+/// The family exclusion lines, printed even when there is none: a run WITHOUT one is visibly
+/// unconstrained rather than quiet about it.
+fn excludes(r: &Role) -> String {
+    let mut s = match r.family_exclude.as_str() {
+        "" => "excludes:    (none - this role may run on ANY model family)".to_string(),
+        "author" => format!("excludes:    author -> {}", role::family_of(&crate::var("AGENT_AUTHOR_FAMILY"))),
+        e => format!("excludes:    {e}"),
+    };
+    if r.write == "no" && r.bash == "yes" {
+        s += "\nCAVEAT:      write is denied but bash is granted, and bash can still write\n             via redirection. Constrains shape, not proven harmless.";
+    }
+    s
+}
+
+/// `resolve HARNESS ROLE MODEL ROUTE`: one runner's resolved model, route and route keys as a JSON
+/// object, for `agentctl list --json`. A role that does not load leaves its pins unknown and says
+/// why in role_error, rather than guessing.
+fn resolve(args: &[String]) -> i32 {
+    let [harness, role_name, model, declared] = args else {
+        eprintln!("{USAGE}");
+        return crate::EX_USAGE;
+    };
+    let (role, role_error) = match role_name.as_str() {
+        "" => (Role::default(), String::new()),
+        n => match role::load(n) {
+            Ok(r) => (r, String::new()),
+            Err(Exit(_, msg)) => (Role::default(), format!("agentctl-run: {msg}")),
+        },
+    };
+    let model = [role.model.as_str(), model].into_iter().find(|m| !m.is_empty()).unwrap_or("");
+    let name = route::resolve(declared, &role.route, harness);
+    let r = route::read(&name).ok().flatten();
+    let get = |k: &str| {
+        r.as_ref()
+            .and_then(|r| r.set.get(k).cloned())
+            .unwrap_or_default()
+    };
+    let rmodel = match get("ROUTE_MODEL_RAW") {
+        m if m.is_empty() => get("ROUTE_MODEL_CLAUDE"),
+        m => m,
+    };
+    let or_null = |s: &str| crate::json::str_or_null(s);
+    let out = crate::json::Value::obj(vec![
+        ("model", or_null(model)),
+        ("route", crate::json::Value::Str(name.clone())),
+        ("route_transport", or_null(&get("ROUTE_TRANSPORT"))),
+        ("route_model", or_null(&rmodel)),
+        ("route_key", or_null(&get("ROUTE_KEY_SOURCE"))),
+        ("route_payer", or_null(&get("ROUTE_PAYER"))),
+        ("role_error", or_null(&role_error)),
+    ]);
+    println!("{}", out.to_json());
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(a: &[&str]) -> Vec<String> {
+        a.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn flags_are_taken_and_the_rest_passed_through() {
+        let f = parse(&s(&["--role", "build", "-p", "hi", "--explain", "observe", "--max-turns", "3"])).ok().unwrap();
+        assert_eq!(f.role, "observe");
+        assert!(f.explain);
+        assert_eq!(f.args, s(&["-p", "hi", "--max-turns", "3"]));
+        let f = parse(&s(&["--explain", "--role", "x"])).ok().unwrap();
+        assert_eq!(f.role, "x");
+        assert!(matches!(parse(&s(&["--context", "wide"])), Err(Exit(78, _))));
+        assert!(matches!(parse(&s(&["--agent"])), Err(Exit(64, _))));
+    }
+
+    #[test]
+    fn excludes_says_none_and_the_bash_caveat() {
+        let r = Role { write: "no".into(), bash: "yes".into(), ..Role::default() };
+        let e = excludes(&r);
+        assert!(e.starts_with("excludes:    (none"));
+        assert!(e.contains("CAVEAT"));
+    }
+}

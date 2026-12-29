@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 
 /// The runner's environment a pass pane carries, since a tmux pane gets the server's, not the
 /// caller's. That includes the conf's caps: agentctl-run checks them again in the pane, and
-/// without them it holds the pass to lib/budget.sh's defaults, not the caps the run read.
+/// without them it holds the pass to budget.rs's defaults, not the caps the run read.
 const CARRIED: [&str; 14] = [
     "PATH",
     "AGENTCTL_NAME",

@@ -1,11 +1,9 @@
-//! The data lines the shared bash libs own and Rust reads too: budget.sh's default caps, calls.sh's
-//! exit code and raw cap, judge.sh's criteria, levels and hard stops, and panel-palette.sh's colour
+//! The data lines the shared bash libs own and Rust reads too: exit-codes.sh's codes, judge.sh's criteria, levels and hard stops, and panel-palette.sh's colour
 //! names. Each stays one line in its lib, which bash sources, and is read here from that same file
 //! embedded at build time, as verdicts.rs reads agent-proof.sh's words. Their logic is the fleet
-//! crate's budget.rs, calls.rs and judge.rs.
+//! crate's calls.rs and judge.rs.
 
-const BUDGET: &str = include_str!("../../agent-run/lib/budget.sh");
-const CALLS: &str = include_str!("../../agent-run/lib/calls.sh");
+const EXIT: &str = include_str!("../../../lib/exit-codes.sh");
 const JUDGE: &str = include_str!("../../../lib/judge.sh");
 const PALETTE: &str = include_str!("../../tmux/panel-palette.sh");
 
@@ -53,24 +51,9 @@ fn expand(text: &str, s: &str) -> String {
     out
 }
 
-/// budget.sh's `BUDGET_DEFAULT_<key>`: CALL_USD, DAY_USD or CALLS_HOUR.
-pub fn budget_default(key: &str) -> String {
-    value(BUDGET, &format!("BUDGET_DEFAULT_{key}"))
-}
-
-/// budget.sh's `BUDGET_HELD_WHY`, the reason a budget stop holds its name with.
-pub fn budget_held_why() -> String {
-    value(BUDGET, "BUDGET_HELD_WHY")
-}
-
-/// calls.sh's `CALLS_RAW_MAX`, the most characters of a reply a call line keeps.
-pub fn calls_raw_max() -> usize {
-    value(CALLS, "CALLS_RAW_MAX").parse().unwrap_or(4096)
-}
-
-/// calls.sh's `CALLS_RC_CAPPED`, the exit of a call that stopped at its per-call cap.
-pub fn calls_rc_capped() -> i32 {
-    value(CALLS, "CALLS_RC_CAPPED").parse().unwrap_or(76)
+/// exit-codes.sh's `<name>`, the exit code bash tests by that name.
+pub fn exit_code(name: &str) -> i32 {
+    value(EXIT, name).parse().unwrap_or_else(|_| panic!("exit-codes.sh sets no {name}"))
 }
 
 /// judge.sh's `JUDGE_<key>` word list: HUMAN_CRITERIA, NEEDED_CRITERIA, HARD_STOPS or LEVELS.
@@ -105,12 +88,7 @@ mod tests {
 
     #[test]
     fn the_libs_lines_read_with_their_expansions() {
-        assert_eq!(budget_default("CALL_USD"), "2");
-        assert_eq!(budget_default("DAY_USD"), "1000");
-        assert_eq!(budget_default("CALLS_HOUR"), "120");
-        assert_eq!(budget_held_why(), "at its budget cap");
-        assert_eq!(calls_raw_max(), 4096);
-        assert_eq!(calls_rc_capped(), 76);
+        assert_eq!(exit_code("EX_CAPPED"), 76);
         assert_eq!(judge_words("LEVELS"), "self repo fleet");
         let stops = judge_words("HARD_STOPS");
         assert!(

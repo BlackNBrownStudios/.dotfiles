@@ -62,8 +62,8 @@ HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 # The planner's instructions, a template its conf names as PROMPT (judges.md): found beside this
 # script in its repo, as the conf's PROMPT path resolves to the same file once stowed.
 PLAN_PROMPT="$HERE/../../.config/inbox-plan/prompt.md"
-# shellcheck source=/dev/null
-. "$HERE/../src/agent-run/lib/budget.sh"
+# shellcheck source=../lib/exit-codes.sh
+. "$HERE/../lib/exit-codes.sh"   # EX_BUDGET
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "$HERE/../../.config/shared-hooks/project-name.sh"
 
@@ -620,15 +620,17 @@ main() {
   load_rows "$board" || rc=1
   rows="$ROWS"
   # The unit by name, not $NAME: a caller's AGENTCTL_NAME is its own. Every line needs a model call (a held one too: its row is planned before the session opens on it), so
-  # at the conf's budget it starts none (budget_skip): kicks come after every triage pass, and each
+  # at the conf's budget it starts none (`agent-core budget skip`): kicks come after every triage pass, and each
   # would be a pass that plans nothing.
   if [ "$KICK" = 1 ]; then
     [ -n "$rows" ] || return 0
     local over v=()
-    mapfile -t v < <(budget_conf inbox-plan)
-    if over="$(BUDGET_DAY_USD="${v[1]:-}" MAX_CALLS_HOUR="${v[2]:-}" budget_over inbox-plan)"; then
+    mapfile -t v < <(agent-core budget conf inbox-plan)
+    if over="$(BUDGET_DAY_USD="${v[1]:-}" MAX_CALLS_HOUR="${v[2]:-}" agent-core budget over inbox-plan)"; then
       say "at its budget, not started: $over"
-      budget_skip inbox-plan "$over"
+      # The stop is recorded once, with the reasons proof_why gathered, which it spends.
+      agent-core budget skip inbox-plan "$over" "${_AGENT_PROOF_WHY[@]}" || true
+      _AGENT_PROOF_WHY=()
       return 0
     fi
     systemctl --user start --no-block agentctl@inbox-plan.service || { say "could not start inbox-plan"; return 1; }

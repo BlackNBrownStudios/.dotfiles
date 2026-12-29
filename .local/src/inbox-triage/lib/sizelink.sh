@@ -127,11 +127,11 @@ link_pass() {
       off=0
       answers_left "$cache" "$p" "$lane" "$total" && continue
       while [ "$off" -lt "$total" ]; do
-        size="$(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
+        size="$(agent-core budget batch "$NAME" "$INBOX_TRIAGE_MAX")"
         batch="$(jq -c --slurpfile o <(printf '%s\n' "$off") --slurpfile m <(printf '%s\n' "$size") '.[$o[0]:$o[0] + $m[0]]' <<<"$mine")" \
           || { feed_failed "$p ($lane) batch"; rc=1; break; }
         link_batch "$p" "$lane" "$batch" "$epics" "$tsv"; r=$?
-        [ "$r" = "$CALLS_RC_CAPPED" ] && [ "$size" -gt 1 ] && continue
+        [ "$r" = "$EX_CAPPED" ] && [ "$size" -gt 1 ] && continue
         [ "$r" = "$EX_BUDGET" ] && break 3
         [ "$r" = 0 ] || rc=1
         off=$((off + size))

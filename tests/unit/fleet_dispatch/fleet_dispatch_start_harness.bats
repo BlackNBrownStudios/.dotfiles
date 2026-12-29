@@ -15,7 +15,7 @@ agy_ready() {
   export SANDBOX_AGY_STATE="$HOME/.gemini/antigravity-cli"
   mkdir -p "$SANDBOX_AGY_STATE"
   stub agy '[ "$*" != models ] || echo "Gemini 3.8 Flash (Medium)"'   # the start runs only its /usage and models checks; ~/.local/bin, on PATH here, may hold the real one
-  cp "$REPO_ROOT/.local/bin/agent-agy" "$SANDBOX/bin/agent-agy"   # copied, never linked (helpers/sandbox.bash)
+  sandbox_split_tool agent-agy   # the built front, as a launcher (helpers/sandbox.bash)
   mkdir -p "$HOME/.local/lib" && cp "$REPO_ROOT/.local/lib/agy-result.jq" "$HOME/.local/lib/agy-result.jq"   # item-end reads it at its default path
   canary_item fix-menu c-7
   git init -q "$SANDBOX/repos/game"

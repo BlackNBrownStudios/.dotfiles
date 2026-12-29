@@ -542,7 +542,7 @@ pub fn srt_settings(profile: &Value, cwd: &Path, ro: &[String], rw: &[String]) -
     ])
 }
 
-/// The agy binary's name: harnesses/agy.sh runs it and it is jailed here.
+/// The agy binary's name: run/harness/agy.rs runs it and it is jailed here.
 pub fn agy_bin() -> String {
     env_set("AGY_BIN").unwrap_or_else(|| "agy".into())
 }

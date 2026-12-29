@@ -5,7 +5,7 @@
   "paths_pinned": 0,
   "stores": {
     "agent-web": {"writer": ".local/src/agent-web/src/push.rs", "holds": "the phones registered for widget push, shared so whichever machine holds the fleet lease pushes to them, made on use", "lazy": true},
-    "agy": {"writers": [".local/bin/agent-agy", ".local/src/agent-run/harnesses/agy.sh", ".local/src/fleet-dispatch/lib/hosts.sh"], "holds": "agy run logs and sandbox settings"},
+    "agy": {"writers": [".local/src/fleet/src/agent_agy.rs", ".local/src/fleet/src/run/harness/agy.rs", ".local/src/fleet-dispatch/lib/hosts.sh"], "holds": "agy run logs and sandbox settings"},
     "anchors": {"writer": ".claude/skills/memory/project-index/regen-anchor.sh", "holds": "each project's front-door anchor page"},
     "archive": {"writers": [".local/src/tmux/lib/worktree-archive.sh", "private:.local/bin/agentctl-worktree-gc"], "holds": "git bundles of reaped worktrees"},
     "ask-sweep": {"writer": ".local/bin/ask-sweep", "holds": "the ask sweep's per-board since cursors"},
@@ -42,7 +42,7 @@
     "quarantine": {"writers": ["private:.local/bin/watch-companion-loop", "private:.local/src/watch-companion-loop/quarantine.sh"], "holds": "Sentinel watch quarantine records"},
     "queue": {"writers": [".local/src/fleet/src/queue/store.rs", ".local/src/fleet/src/queue/lock.rs", ".local/src/fleet/src/queue/add.rs", ".local/src/fleet/src/queue/settleafter.rs", ".local/src/fleet/src/queue/moveverbs.rs", ".local/src/fleet/src/queue/setlink.rs", ".local/src/fleet/src/queue/phaseresolve.rs", ".local/src/fleet/src/queue/admitops.rs"], "holds": "the work items: queued, running, review, done"},
     "releases": {"writer": ".local/src/release-state/release-state", "holds": "release-state's state.json"},
-    "requests": {"writer": ".local/bin/agent-request", "holds": "hunk review request drafts, made on use", "lazy": true},
+    "requests": {"writer": ".local/src/fleet/src/request/mod.rs", "holds": "hunk review request drafts, made on use", "lazy": true},
     "research": {"writers": [".local/bin/research-pick", "skill:deep-research", "skill:deep-research-code"], "holds": "research reports and the nightly picks"},
     "reviews": {"writer": ".local/bin/review-findings", "holds": "the code-review findings log"},
     "sessions": {"writers": [".claude/hooks/stop-post.d/80-session-register.sh", ".local/src/tmux/wind-down.sh", ".local/bin/sessions", ".local/src/fleet/src/usage/backfill.rs"], "holds": "the session registry and wind-down notes"},

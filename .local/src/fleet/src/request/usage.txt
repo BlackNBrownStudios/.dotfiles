@@ -1,0 +1,13 @@
+agent-request - gather file:line notes while you browse a repo, then send them as ONE request.
+This tool is the only writer of the repo's draft, ~/.agent/requests/<project>/<repo>.md;
+nvim (<leader>i) and the hunk extension call it. Usage: .config/hunk/README.md.
+
+  add --file F --line L [--end E] [--id ID] [--dir D] [--] <note...>   one note
+  list [--json] [--dir D]                 `file:line: note` (quickfix format) or JSON
+  send --queue [--title T] [--dir D]      every note as one agent-queue item
+  send --session [--pane P] [--dir D]     one `@<sent bundle>` line typed into the repo's
+                                          Claude pane; exit 2 lists candidates when not
+                                          exactly one matches, exit 3 means it sits unsent
+  clear [--dir D] | path [--dir D]
+
+--dir defaults to $PWD; the repo is its git toplevel, so each worktree has its own draft.

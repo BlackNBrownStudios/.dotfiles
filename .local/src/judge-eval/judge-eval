@@ -52,7 +52,7 @@ set -uo pipefail
 
 # This entry is .local/src/judge-eval/judge-eval: its libs and the tools it runs are under JE_LOCAL (.local).
 JE_LOCAL="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)"
-# judge.sh: judge_ask_docs, JUDGE_LEVELS and the calls.jsonl path; ask-store.sh: the ask root.
+# judge.sh: judge_ask_docs and JUDGE_LEVELS; ask-store.sh: the ask root.
 # shellcheck source=../../lib/judge.sh
 . "$JE_LOCAL/lib/judge.sh"
 # je_store <op> <lane>...: the reads the fleet front holds natively (judge_eval/cli.rs): calls, calls-where,

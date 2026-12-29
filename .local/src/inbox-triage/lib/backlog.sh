@@ -78,7 +78,7 @@ managed_board() { jq -c '.rows |= map(select(.automation != false)) | .projects 
   | (.later, .waiting) |= ((. // []) | map(select(.automation != false)))'; }
 
 # lane_batches <batch fn> <rows json>: each project and lane's rows, the most first, go to
-# `<batch fn> <project> <lane> <batch json>` in batches budget_batch sizes; a capped call is retried
+# `<batch fn> <project> <lane> <batch json>` in batches `agent-core budget batch` sizes; a capped call is retried
 # smaller and a budget stop ends the pass. rc 1 when a batch failed, EX_BUDGET on a budget stop.
 lane_batches() {
   local fn="$1" rows="$2" p lane total off size r rc=0 pair
@@ -94,11 +94,11 @@ lane_batches() {
     off=0
     agentctl report --name "$NAME" "item=$p" >/dev/null 2>&1 || true
     while [ "$off" -lt "$total" ]; do
-      size="$(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
+      size="$(agent-core budget batch "$NAME" "$INBOX_TRIAGE_MAX")"
       batch="$(jq -c --slurpfile o <(printf '%s\n' "$off") --slurpfile m <(printf '%s\n' "$size") '.[$o[0]:$o[0] + $m[0]]' <<<"$mine")" \
         || { feed_failed "$p ($lane) batch"; rc=1; break; }
       "$fn" "$p" "$lane" "$batch"; r=$?
-      [ "$r" = "$CALLS_RC_CAPPED" ] && [ "$size" -gt 1 ] && continue
+      [ "$r" = "$EX_CAPPED" ] && [ "$size" -gt 1 ] && continue
       [ "$r" = "$EX_BUDGET" ] && break 2
       [ "$r" = 0 ] || rc=1
       off=$((off + size))

@@ -126,7 +126,7 @@ priority_batch() {
   rm -f -- "$feed"
   for ((n = 1; n <= ${#ids[@]}; n++)); do [ -n "${seen[n]:-}" ] || KEPT=$((KEPT + 1)); done
   [ "${#redo[@]}" -gt 0 ] || return 0
-  # The second ask is smaller than the batch budget_batch sized, so a cap or a failed answer on it
+  # The second ask is smaller than the batch `agent-core budget batch` sized, so a cap or a failed answer on it
   # is not the batch's, whose answers are written: its rows wait for the next pass. Only a budget
   # stop carries up, so lane_batches stops there.
   local r=0 again_batch

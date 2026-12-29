@@ -5,6 +5,8 @@
 #![warn(unused_crate_dependencies)]
 
 pub mod acct;
+pub mod agent_agy;
+pub mod agent_codex;
 pub mod ancestry;
 pub mod ask;
 pub mod bench;
@@ -49,7 +51,9 @@ pub mod promtext;
 pub mod proof;
 pub mod queue;
 pub mod release_state;
+pub mod request;
 pub mod row_tags;
+pub mod run;
 pub mod runtypes;
 pub mod sandbox;
 pub mod schedules;

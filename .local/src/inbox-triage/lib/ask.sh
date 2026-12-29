@@ -10,7 +10,7 @@ clean() { md_ascii | tr -cd ' -~' | cut -c1-"$1"; }
 # prompt <template> filled from the caller's variables (agentctl-run records the template's sha),
 # its answer in OUT. A template that does not render is this script's fault, so the pass fails and
 # no line is refused. A failed call keeps its stderr in the log and its first words (a usage limit,
-# an auth error) as the pass's reason; one stopped at the per-call cap (CALLS_RC_CAPPED) halves the
+# an auth error) as the pass's reason; one stopped at the per-call cap (EX_CAPPED) halves the
 # next batch, and a clean one lets it grow. It runs from an empty directory, so no repo's Stop hook
 # answers in place of the model. A call with its own <cmd> (a #ask answer) leaves the batch size
 # alone, unless it passes sized (a --backlog --priority or --link batch).
@@ -27,11 +27,11 @@ ask() {
   OUT="$(cd "$wd" && $cmd --rendered-prompt "$1" -p <<<"$prompt" 2>"$err")"; rc=$?
   [ -s "$err" ] && head -n 20 "$err" >&2
   case "$rc" in
-    0) [ "$sized" = 1 ] && budget_batch_note "$NAME" ok "$2" ;;
-    "$CALLS_RC_CAPPED")
+    0) [ "$sized" = 1 ] && agent-core budget batch-note "$NAME" ok "$2" ;;
+    "$EX_CAPPED")
       if [ "$sized" = 1 ]; then
-        budget_batch_note "$NAME" capped "$2"
-        say "$3: the call stopped at its per-call cap with $2 items; the next carries $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
+        agent-core budget batch-note "$NAME" capped "$2"
+        say "$3: the call stopped at its per-call cap with $2 items; the next carries $(agent-core budget batch "$NAME" "$INBOX_TRIAGE_MAX")"
       else
         say "$3: the call stopped at its per-call cap"
       fi
@@ -77,7 +77,7 @@ ask_line() {
   ask "$ASK_PROMPT" 1 "$look" "$cmd"; rc=$?
   if [ "$rc" != 0 ]; then
     # A cap is recorded refused; any other failure (a usage limit, the budget) leaves the line for the next sweep.
-    [ "$rc" = "$CALLS_RC_CAPPED" ] && { note refused outbox "the answer call stopped at the per-call cap" "$text"; FAILED=$((FAILED + 1)); }
+    [ "$rc" = "$EX_CAPPED" ] && { note refused outbox "the answer call stopped at the per-call cap" "$text"; FAILED=$((FAILED + 1)); }
     return "$rc"
   fi
   reply="$(sed -n '/^INBOX-ANSWER-START$/,/^INBOX-ANSWER-END$/p' <<<"$OUT" | sed '1d;$d' | md_ascii | tr -cd '\n -~' | cut -c1-300 | awk -v n="$lines" 'NR<=n')"

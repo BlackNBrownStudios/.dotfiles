@@ -15,7 +15,6 @@ setup() {
   say() { :; }
   note() { :; }
   split_waiting() { :; }
-  budget_batch() { echo 40; }
   read_board() { BOARD='{"projects":[{"project":"other","inbox":30},{"project":"scratch","inbox":1}],"rows":[]}'; }
   notes() { [ "$1 $2" = "outbox list" ] && echo '[]'; return 0; }
   route() { jq -r '.[] | .from' <<<"$1" | sort | uniq -c | awk '{ print $2, $1 }' >"$LOG/routed"; }

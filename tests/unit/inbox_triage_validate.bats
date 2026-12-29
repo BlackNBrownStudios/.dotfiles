@@ -20,7 +20,6 @@ setup() {
   say() { printf '%s\n' "$*" >>"$LOG/said"; }
   note() { :; }
   split_waiting() { :; }
-  budget_batch() { echo 40; }
   read_board() { BOARD='{"projects":[{"project":"scratch","inbox":1},{"project":"other","inbox":1}],"rows":[]}'; }
   OB='[]'
   INBOX='[]'

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agentctl-run budgets (lib/budget.sh): a named call runs on its conf's budget and stops
+# agentctl-run budgets (agent-core budget, run/mod.rs): a named call runs on its conf's budget and stops
 # itself at it, before the call, with BLOCKED in its state and exit 75.
 
 setup() {
@@ -7,7 +7,8 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  RUN="$REPO_ROOT/.local/src/agent-run/agentctl-run"
+  sandbox_agentctl_run   # the built Rust front, its data files linked beside it
+  RUN="$SANDBOX/bin/agentctl-run"
   CALLS="$HOME/.local/state/agentctl/calls.jsonl"
   mkdir -p "$HOME/.config/agentctl/roles" "$HOME/.config/agentctl/mcp" "$AGENTCTL_CONF_DIR" "$(dirname "$CALLS")"
   printf 'ROLE_DESC="watcher fixture"\nROLE_WRITE=no\nROLE_TASK=no\nROLE_BASH=yes\nROLE_MCP=none\nROLE_MCP_DENY=""\nROLE_APPROVE="Read"\n' \
@@ -77,7 +78,7 @@ spent() {
   assert_equal "$(cat "$st/held_why")" pace
 }
 
-@test "a call stopped at its per-call cap exits CALLS_RC_CAPPED and records the subtype; a clean one keeps 0" {
+@test "a call stopped at its per-call cap exits EX_CAPPED and records the subtype; a clean one keeps 0" {
   sed -i 's/"result":"OK"/"subtype":"error_max_budget_usd","is_error":true,"result":""/' "$SANDBOX/bin/claude"
   run "$RUN" --agent judge -p x
   assert_failure 76
@@ -89,7 +90,7 @@ spent() {
   assert_equal "$(tail -n 1 "$CALLS" | jq -r .subtype)" success
 }
 
-@test "a capped reply with no result key, as the claude CLI writes it, still exits CALLS_RC_CAPPED" {
+@test "a capped reply with no result key, as the claude CLI writes it, still exits EX_CAPPED" {
   # The real reply on 2026-11-10 carried no `result` key: it read as non-JSON, lost its subtype,
   # and exited 1, so inbox-triage never halved its batch and every retry hit the same cap.
   sed -i 's/"result":"OK"/"subtype":"error_max_budget_usd","is_error":true,"errors":["Reached maximum budget"]/' "$SANDBOX/bin/claude"
@@ -109,14 +110,15 @@ spent() {
 }
 
 @test "budget_batch halves on a cap to a floor of 1, grows a quarter after a clean full batch, and never passes max" {
-  . "$REPO_ROOT/.local/src/agent-run/lib/budget.sh"
-  assert_equal "$(budget_batch t 40)" 40
-  budget_batch_note t capped 40; assert_equal "$(budget_batch t 40)" 20
-  budget_batch_note t ok 7;      assert_equal "$(budget_batch t 40)" 20
-  budget_batch_note t ok 20;     assert_equal "$(budget_batch t 40)" 25
-  budget_batch_note t capped 1;  assert_equal "$(budget_batch t 40)" 1
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do budget_batch_note t ok "$(budget_batch t 40)"; done
-  assert_equal "$(budget_batch t 40)" 40
+  batch() { agent-core budget batch t 40; }
+  note() { agent-core budget batch-note t "$@"; }
+  assert_equal "$(batch)" 40
+  note capped 40; assert_equal "$(batch)" 20
+  note ok 7;      assert_equal "$(batch)" 20
+  note ok 20;     assert_equal "$(batch)" 25
+  note capped 1;  assert_equal "$(batch)" 1
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do note ok "$(batch)"; done
+  assert_equal "$(batch)" 40
 }
 
 @test "yesterday's spend does not count against today" {
@@ -184,7 +186,7 @@ spent() {
   assert_failure 75
 }
 
-# A call-kind runner's switch (agentctl disable <name>, the Settings page): lib/agent.sh agent_enabled_check.
+# A call-kind runner's switch (agentctl disable <name>, the Settings page): run/agent.rs enabled check.
 @test "a call whose conf says ENABLED=no is refused before the harness: exit 75, the switch named, no call recorded" {
   echo 'ENABLED=no' >> "$AGENTCTL_CONF_DIR/judge.conf"
   run "$RUN" --agent judge -p x

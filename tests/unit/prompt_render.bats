@@ -87,10 +87,3 @@ setup() {
   printf 'v2\n' > "$T/rules/r.md"
   refute [ "$(prompt_sha "$T/p.md")" = "$before" ]
 }
-
-@test "prompt_has_vars tells a template from plain text, through includes" {
-  printf 'Plain text {not a var}.\n' > "$T/plain.md"
-  run prompt_has_vars "$T/plain.md"; assert_failure
-  printf '{{#x}}y{{/x}}\n' > "$T/rules/r.md"; printf '{{> rules/r.md}}\n' > "$T/p.md"
-  run prompt_has_vars "$T/p.md"; assert_success
-}

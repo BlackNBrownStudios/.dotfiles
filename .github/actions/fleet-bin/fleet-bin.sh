@@ -48,6 +48,7 @@ inputs() {
 .local/lib/chain-kpis.conf
 .local/lib/dotfiles-repos.sh
 .local/lib/end-reasons.conf
+.local/lib/exit-codes.sh
 .local/lib/fleet-hosts.sh
 .local/lib/fleet-worker-panel.sh
 .local/lib/human-ask.sh
@@ -61,8 +62,6 @@ inputs() {
 .local/src/Cargo.lock
 .local/src/Cargo.toml
 .local/src/agent-core
-.local/src/agent-run/lib/budget.sh
-.local/src/agent-run/lib/calls.sh
 .local/src/agent-usage
 .local/src/docs/capabilities.md
 .local/src/fleet

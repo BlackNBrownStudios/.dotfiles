@@ -12,8 +12,6 @@
 # verdicts.jsonl) and carries judge_call, the id of its line in calls.jsonl; the caller passes it
 # to agentctl-run as AGENTCTL_CALL_ID.
 
-# shellcheck source=../src/agent-run/lib/calls.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/agent-run/lib/calls.sh"
 # shellcheck source=fmt.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/fmt.sh"   # JQ_EPOCH, for judge-eval
 
@@ -49,7 +47,7 @@ _judge_core() {
 judge_rules() { _judge_core rules "$1"; }
 
 # judge_call_id: a fresh call id, in the form agentctl-run gives its own.
-judge_call_id() { _calls_core id; }
+judge_call_id() { agent-core calls id; }
 
 # judge_ask_docs <asks root>: every ask file under <root>/<project>/ as one JSON object a line of
 # its `key: value` fields, the first line of a key winning (agent-ask's `field`).

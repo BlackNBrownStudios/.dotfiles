@@ -2,7 +2,7 @@
 # ask-local - talk to the home-only local model (Qwen3.5-9B on the workstation 4060 Ti).
 # Which gateway, model and key come from the agent-run route gateway-local (private
 # overlay); that route has no fallback, so a down model fails here instead of spilling
-# onto a paid one. The call is `agentctl-run --harness raw -p` (agent-run harnesses/raw.sh).
+# onto a paid one. The call is `agentctl-run --harness raw -p` (fleet/src/run/harness/raw.rs).
 # Guide: docs/operations/local-llm.md
 #
 #   ask-local "why is the sky blue"                 one-shot answer on stdout
@@ -73,7 +73,7 @@ case "${AGENT_QUEUE_ITEM:-}" in
 esac
 
 # call <messages-json> [route [data-class]]: one chat completion through agentctl-run's raw harness, which owns the
-# route, the key, the request and the error text (harnesses/raw.sh). The last message is the
+# route, the key, the request and the error text (fleet/src/run/harness/raw.rs). The last message is the
 # input; the ones before it go in as history. Prints the answer (or the raw JSON with --raw)
 # and returns 0, or prints why on stderr and returns 1.
 call() {

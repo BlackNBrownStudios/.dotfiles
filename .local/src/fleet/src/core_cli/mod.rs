@@ -20,7 +20,7 @@ mod sandbox;
 mod session;
 mod settings;
 pub mod state;
-mod telemetry;
+pub(crate) mod telemetry;
 mod wake;
 
 use std::io::Write;

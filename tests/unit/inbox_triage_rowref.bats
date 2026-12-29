@@ -17,7 +17,6 @@ setup() {
   say() { :; }
   note() { [ "$1" = left ] && printf '%s\t%s\n' "$3" "$4" >>"$LOG/left"; return 0; }
   split_waiting() { :; }
-  budget_batch() { echo 40; }
   read_board() { BOARD='{"projects":[{"project":"scratch","inbox":4}],"rows":[]}'; }
   SWITCHES=''
   notes() {

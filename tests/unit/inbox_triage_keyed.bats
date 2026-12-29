@@ -17,7 +17,6 @@ setup() {
   say() { :; }
   note() { :; }
   split_waiting() { :; }
-  budget_batch() { echo 40; }
   read_board() { BOARD='{"projects":[{"project":"scratch","inbox":4}],"rows":[]}'; }
   notes() { [ "$1 $2" = "outbox list" ] && echo '[]'; return 0; }
   file_typed() { printf '%s\n' "$3" >>"$LOG/typed"; }

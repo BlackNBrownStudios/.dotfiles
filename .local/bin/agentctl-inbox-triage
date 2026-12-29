@@ -67,13 +67,13 @@ LIB="$HERE/../lib"
 . "$LIB/agent-proof.sh"
 # shellcheck source=/dev/null
 . "$LIB/ask-store.sh" # ask_file, for lib/ask.sh's ask_project_of
-# shellcheck source=/dev/null
-. "$HERE/../src/agent-run/lib/budget.sh"
+# shellcheck source=../lib/exit-codes.sh
+. "$LIB/exit-codes.sh"   # EX_BUDGET, EX_CAPPED
 # shellcheck source=/dev/null
 . "$LIB/md-render.sh"
 # --watch: seconds with no save before a sweep runs; a setting, its conf line the default (settings.md)
 INBOX_SWEEP_QUIET="$(agent-core settings require runner.inbox-triage.INBOX_SWEEP_QUIET)" || exit 1
-# the most lines one model call carries (every pass); budget_batch sizes each call under it. A setting too.
+# the most lines one model call carries (every pass); `agent-core budget batch` sizes each call under it. A setting too.
 INBOX_TRIAGE_MAX="$(agent-core settings require runner.inbox-triage.INBOX_TRIAGE_MAX)" || exit 1
 # the days a batched vague-line ask waits before its lines are dropped (vague.sh). A setting too.
 INBOX_VAGUE_ASK_DAYS="$(agent-core settings require runner.inbox-triage.INBOX_VAGUE_ASK_DAYS)" || exit 1
@@ -355,7 +355,7 @@ pass() {
     || { feed_failed "the typed lines"; return 1; }
   while IFS=$'\x1f' read -r -d '' from raw text; do file_typed "$from" "$raw" "$text"; done <"$feed"
   rm -f -- "$feed"
-  size="$(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
+  size="$(agent-core budget batch "$NAME" "$INBOX_TRIAGE_MAX")"
   # bounded: a number, flag or timestamp
   all="$(jq -c --argjson max "$size" '[.[] | select((.typed | not) or .session or .plan)] | {take: .[:$max], over: (.[$max:] | length)}' <<<"$all")" || { say "cannot take the sweep's batch"; proof_why "cannot take the sweep's batch"; return 1; }
   # -e: an empty sweep json (a jq before it that printed nothing) fails here, never reads as nothing to do.
@@ -367,7 +367,7 @@ pass() {
   # refused, so it waits for the person instead of being asked again every sweep.
   # CAPPED holds until a call fits, so a sweep whose passes all capped ends FAILED.
   CAPPED=0
-  if [ "$r" = "$CALLS_RC_CAPPED" ]; then
+  if [ "$r" = "$EX_CAPPED" ]; then
     if [ "$size" -gt 1 ]; then
       CAPPED=1; KEPT=$((KEPT + $(jq '.take | length' <<<"$all"))); OVER=1
     else
@@ -413,7 +413,7 @@ sweep() {
   ASK_WAKE="$(vague_wake)"
   [ "$CAPPED" = 0 ] || rc=1
   [ "$rc" = 0 ] && [ "$BUDGET_STOP" = 1 ] && rc="$EX_BUDGET"
-  SUMMARY="moved $ROUTED from the outbox, filed $FILED, left $KEPT, refused $FAILED, answered $ANSWERED, asked you $ASKED, dropped $LINES_DROPPED, improvements $IMPROVED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
+  SUMMARY="moved $ROUTED from the outbox, filed $FILED, left $KEPT, refused $FAILED, answered $ANSWERED, asked you $ASKED, dropped $LINES_DROPPED, improvements $IMPROVED, batch $(agent-core budget batch "$NAME" "$INBOX_TRIAGE_MAX")"
   say "$SUMMARY"
   [ "$DRY" = 1 ] && return "$rc"
   notes ingest page >/dev/null 2>&1 || say "notes ingest page failed"
@@ -631,9 +631,9 @@ main() {
   if [ "$REPORT" = 1 ]; then intake_report; return; fi
   if [ -n "$CHANGE_H" ]; then intake_change "$CHANGE_H" "$CHANGE_J"; return; fi
   if [ "$LINK" = 1 ]; then
-    link_pass; pass_done $? $((LINKED + STANDING)) "link: feature $LINKED, standing $STANDING, new epics $NEW_EPICS, left $KEPT, refused $FAILED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"; return
+    link_pass; pass_done $? $((LINKED + STANDING)) "link: feature $LINKED, standing $STANDING, new epics $NEW_EPICS, left $KEPT, refused $FAILED, batch $(agent-core budget batch "$NAME" "$INBOX_TRIAGE_MAX")"; return
   fi
-  if [ "$PRIORITY" = 1 ]; then priority_pass; pass_done $? "$TAGGED" "priority: tagged $TAGGED, left $KEPT, refused $FAILED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"; return; fi
+  if [ "$PRIORITY" = 1 ]; then priority_pass; pass_done $? "$TAGGED" "priority: tagged $TAGGED, left $KEPT, refused $FAILED, batch $(agent-core budget batch "$NAME" "$INBOX_TRIAGE_MAX")"; return; fi
   cfg="$(notes config 2>/dev/null)"
   # `key   value`, the value to the end of the line: a path may hold a space.
   dir="$(sed -n '/^state  */{s///p;q;}' <<<"$cfg")"

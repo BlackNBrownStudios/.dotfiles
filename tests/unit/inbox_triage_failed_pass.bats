@@ -20,7 +20,6 @@ setup() {
   chain_event() { :; }
   agentctl() { :; }
   split_waiting() { :; }
-  budget_batch() { echo 40; }
   read_board() { BOARD='{"projects":[{"project":"scratch","inbox":1}],"rows":[]}'; }
   notes() { [ "$1 $2" = "outbox list" ] && echo '[{"raw": "- ask", "text": "#ask why is it red", "look": "ask", "question": "why is it red"}]'; return 0; }
   project_inbox() { jq -cn '[]'; }
