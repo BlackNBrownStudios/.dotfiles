@@ -548,7 +548,7 @@ start_failed_end() {
 # machine_why) when there are fleet workers to go to or on the trainee floor, the trainee lane and the cluster
 # (load_gateway_down). Each held item gets its item_skip record (and a dry pass's "waits" line), and one OOM-killed here that no worker takes asks the human once (oom_ask, ar-11286).
 pick_item() {
-  local SELF_PACE='' ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0 workers rec it kind cause why rc=1 f=()
+  local SELF_PACE='' ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0 PLACE_ITEM='' PICK_ITEMS=$1 workers rec it kind cause why rc=1 f=()
   workers=$(probed_workers)
   [ -z "$workers" ] && [ -z "${HOST_KIT[$FLEET_HOST]+x}" ] || acct_room || ACCT_RC=$?
   [ -n "${HOST_ROOM[$FLEET_HOST]+x}" ] || fill_own_row
@@ -567,7 +567,7 @@ pick_item() {
         f=(); for _ in 1 2 3 4 5 6; do IFS= read -r -d '' rec; f+=("$rec"); done
         rc=${f[0]} PICKED=${f[1]} PLACE_HOST=${f[2]} PICK_WHY=${f[3]} PICK_FULL=${f[4]} PICK_RESERVED=${f[5]} ;;
     esac
-  done < <(PLACE_ITEM='' PICK_ITEMS=$1 place_store pick-item --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H" \
+  done < <(place_store pick-item --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H" \
     --floor "${TRAINEE_PASS:-0}${BATCH_PASS:-0}")
   return "$rc"
 }
