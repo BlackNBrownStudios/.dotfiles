@@ -17,7 +17,7 @@ use std::os::unix::fs::{DirBuilderExt, FileTypeExt};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-const HELP: &str = include_str!("usage.txt");
+const LOCAL_USAGE_TEXT: &str = include_str!("usage.txt");
 const LOCAL_ROUTE: &str = "gateway-local";
 /// What a calling agent exported (its name, model, schema) must not reach this call: it would be
 /// recorded and budgeted as that agent's, on its model.
@@ -367,7 +367,7 @@ fn piped_stdin() -> String {
 
 fn run_with(args: &[String]) -> Result<(), Stop> {
     let Some(o) = parse(args)? else {
-        print!("{HELP}");
+        print!("{LOCAL_USAGE_TEXT}");
         return Ok(());
     };
     let session = Session { format: response_format(&o)?, tags: tags(&var("AGENT_QUEUE_ITEM")), scratch: Scratch::new()?, o: &o };
@@ -412,7 +412,7 @@ pub fn cli(args: &[String]) -> i32 {
             2
         }
         Err(Stop::Usage) => {
-            eprint!("{HELP}");
+            eprint!("{LOCAL_USAGE_TEXT}");
             2
         }
         Err(Stop::Failed(_)) => 1,
