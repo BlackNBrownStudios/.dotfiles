@@ -14,7 +14,8 @@
 # gate checks nothing: it totals the jobs. queue-guard runs on a merge queue run alone.
 # image, queue-bin, queue-bin-base and notes-bin build the test image, the fleet fronts and the notes binary (minutes cold); queue-bin-save copies the fronts to the LAN registry. ui, notes and fail-before run
 # in that image after those builds. skills: the full skill lint took 11.8 s here (2026-12-08, ar-8168).
-# A pick that says "full:" (the harness changed) is left to CI, and so is clippy while a load hold is in force, and rust while another build holds the host's build slot or the user slice has no room for one. The working tree is what gets
+# rust checks the crates whose directory, or a tests/rust-inputs.txt input of theirs, the push changes; their dependents and the
+# rust gate's own files are CI's (its rust job gates every crate). Clippy is left to CI while a load hold is in force, and rust while another build holds the host's build slot or the user slice has no room for one. The working tree is what gets
 # checked, so only a push of the checked-out HEAD is; another ref is left to CI and said so, and a
 # tracked file that differs from HEAD refuses the push (#6170: an uncommitted rustfmt passed here, CI failed the commit).
 # Bare slot branches (agent-N) are refused: cuts start on agent-N-<stamp> (#1702).
@@ -78,9 +79,8 @@ if [ -n "$shape_head" ]; then
   fi
 fi
 
-why=
 out=$(mktemp "${TMPDIR:-/tmp}/pre-push.XXXXXX") || exit 0
-trap 'rm -f -- "$out" "$why"' EXIT
+trap 'rm -f -- "$out"' EXIT
 rc=0
 
 # step <name> <command...>: its output is shown only when it fails.
@@ -124,12 +124,8 @@ if command -v agent-hold >/dev/null 2>&1; then
   load_holds=$(agent-hold list --kind load 2>/dev/null | cut -f1 | paste -sd, -)
 fi
 
-why=$(mktemp "${TMPDIR:-/tmp}/pre-push-why.XXXXXX")
-if picked=$(PICK_CHANGED=$changed tests/pick.sh rust HEAD 2>"$why"); then
-  why_text=$(<"$why")
-  if [[ $why_text == *"full:"* ]]; then
-    echo "pre-push: rust left to CI ($why_text)" >&2
-  elif [ -n "$picked" ]; then
+if picked=$(tests/rust-changed.sh <<<"$changed"); then
+  if [ -n "$picked" ]; then
     # The workspace builds in its git-ignored target/ (.local/src/target) in this worktree, never one
     # target shared by worktrees: cargo keys a crate's units by its path inside the checkout and calls them fresh by
     # mtime, so a worktree whose build.rs is older than another's build ran the other's build script
@@ -167,7 +163,7 @@ if picked=$(PICK_CHANGED=$changed tests/pick.sh rust HEAD 2>"$why"); then
     fi
   fi
 else
-  echo "pre-push: tests/pick.sh rust failed: $(<"$why")" >&2
+  echo "pre-push: the changed crates cannot be listed (tests/rust-changed.sh)" >&2
   rc=1
 fi
 
