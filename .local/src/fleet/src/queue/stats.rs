@@ -1090,7 +1090,7 @@ mod tests {
             f = at(30),
             q = at(120)
         ));
-        let v = tally(&it, "2000-01-01", 0, Value::Null, NOW, &[]).unwrap();
+        let v = tally(&it, "2000-01-01", 0, Value::Null, NOW, &Off::default()).unwrap();
         assert_eq!(v.at("by_end").to_json(), r#"{"limit":2}"#);
         assert!(lines(&v).unwrap().contains(&"ends:    limit 2".to_string()));
     }
@@ -1153,7 +1153,7 @@ mod tests {
             s = at(30),
             f = at(5)
         ));
-        let v = tally(&it, "2000-01-01", 0, Value::Null, NOW, &[]).unwrap();
+        let v = tally(&it, "2000-01-01", 0, Value::Null, NOW, &Off::default()).unwrap();
         assert_eq!(v.at("wait_minutes_median"), &Value::Num(10.0));
         assert_eq!(v.at("wait_minutes_p90"), &Value::Num(10.0));
     }
