@@ -919,6 +919,31 @@ mod tests {
         }
     }
 
+    /// ar-4141: a claude fleet-dispatch restore started 10 minutes ago on a conversation quiet two
+    /// hours. Its age holds it, plus the quiet the pane had when its server was last seen, never the
+    /// outage between (facts.rs reads that quiet into quiet_before_min).
+    #[test]
+    fn a_restored_pane_adds_its_quiet_before_the_reboot_to_its_age() {
+        let close = |before: &str| {
+            let mut row = json::parse(&format!(
+                r#"{{"bucket":"LANDED","idle_min":120,"age_min":10,"quiet_before_min":{before}}}"#
+            ))
+            .unwrap();
+            add(&mut row, &cfg());
+            let c = row.at("close");
+            format!("{}: {}", c.at("verdict").text(), c.at("why").text())
+        };
+        assert!(
+            close("null").ends_with(": quiet 10m of 60m"),
+            "{}",
+            close("null")
+        );
+        assert_eq!(close("90"), "now: quiet 100m, nothing to land");
+        assert!(close("5").ends_with(": quiet 15m of 60m"), "{}", close("5"));
+        // NEGATIVE CONTROL: the quiet never passes the idle minutes the transcript shows
+        assert_eq!(close("500"), "now: quiet 120m, nothing to land");
+    }
+
     #[test]
     fn a_probe_item_parks_and_names_its_watch() {
         let mut row = json::parse(
