@@ -35,7 +35,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   # 8 CPUs would give 4 jobs; 6400 MiB of budget holds 2 jobs of BUILD_JOB_MB (3111).
   PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run build_local_rust_tools timebox
   assert_success
-  run grep -c '^systemd-run --user --scope --quiet --collect -p MemoryMax=6400M -p MemorySwapMax=0 .*choom -n 1000 -- cargo build --release --bin timebox$' "$LOG"
+  run grep -c '^systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=6400M -p MemorySwapMax=0 .*choom -n 1000 -- cargo build --release --bin timebox$' "$LOG"
   assert_output 1
   run grep '^cargo ' "$LOG"
   assert_output 'cargo build --release --bin timebox jobs=2 nice=19'
@@ -64,7 +64,7 @@ dropin() {
   dropin agent-web.service 2-3
   PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run build_local_rust_tools timebox
   assert_success
-  run grep -c '^systemd-run --user --scope --quiet --collect -p MemoryMax=6400M -p MemorySwapMax=0 -p AllowedCPUs=2-3 choom ' "$LOG"
+  run grep -c '^systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=6400M -p MemorySwapMax=0 -p AllowedCPUs=2-3 choom ' "$LOG"
   assert_output 1
   # 8 CPUs and 6400 MiB would give 2 jobs; the 2 CPUs of agent_cpus give 1.
   run grep -c '^cargo build --release --bin timebox jobs=1 nice=19$' "$LOG"
@@ -82,7 +82,7 @@ dropin() {
 while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; exec "$@"'
   PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run build_local_rust_tools timebox
   assert_success
-  run grep -c '^systemd-run --user --scope --quiet --collect -p MemoryMax=6400M -p MemorySwapMax=0 choom ' "$LOG"
+  run grep -c '^systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=6400M -p MemorySwapMax=0 choom ' "$LOG"
   assert_output 1
   run grep -c '^cargo build --release --bin timebox jobs=1 nice=19$' "$LOG"
   assert_output 1
@@ -176,7 +176,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   slice_fixture "$BATS_TEST_TMPDIR/cg" 6144 $((6676 - BUILD_NEED_MB))
   PATH="$BIN:$PATH" run build_local_rust_tools timebox
   assert_success
-  run grep -c -- "^systemd-run --user --scope --quiet --collect -p MemoryMax=${BUILD_NEED_MB}M .*cargo build --release --bin timebox\$" "$LOG"
+  run grep -c -- "^systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=${BUILD_NEED_MB}M .*cargo build --release --bin timebox\$" "$LOG"
   assert_output 1
 }
 
