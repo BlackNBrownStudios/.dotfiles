@@ -2,7 +2,8 @@
 //!
 //! A lock key is `<project>:<path>` (a file the item's work changes) or one merge's
 //! `<project>/deploy-pr-<N>` and `<project>/after-merge`, lowercased. An item holds from its start
-//! until reap closes it, so a session that ended unreaped still holds. Work waits only on work that
+//! until reap closes it, so a session that ended unreaped still holds, but not while it waits on a
+//! gate or in review on a pending ask (`Marks::holds`). Work waits only on work that
 //! changes the same files by more than a rebase resolves alone (`SMALL`), since that is all two
 //! changes need kept apart: held by area, one parked item once held 11 queued items and about 72
 //! rows (ar-10103), and held by every file a PR lists, one header line in 366 files held 21.
@@ -310,10 +311,16 @@ impl Marks {
     /// Nor does a red item in review only for its watch to read OK, every PR of it merged (ar-3447
     /// and ar-4665 held agent-runtime/watch for days, ar-8064), nor a parked partial whose every PR
     /// landed (ucp-4319, ar-9022) or was `closed` unmerged: nothing of it is in flight, and its ask
-    /// decides retry or close (ar-9835).
-    fn holds(&self, it: &Value, closed: &HashSet<String>) -> bool {
+    /// decides retry or close (ar-9835). Nor does an item in review while an ask it names is
+    /// `pending` (the ids `asks_of` reads into `asked`): it waits on the human's OK, and one did
+    /// so for 11 days and held three items off ansible/playbooks/site.yml (hc-2271, ar-12070). An
+    /// answer makes it hold again until it merges.
+    fn holds(&self, it: &Value, closed: &HashSet<String>, asked: &HashSet<String>) -> bool {
         let state = it.at("state").as_str();
         if state == Some("queued") && !(in_flight(it) && *it.at("hold") == Value::Null) {
+            return false;
+        }
+        if state == Some("review") && asks_of(it).iter().any(|id| asked.contains(id)) {
             return false;
         }
         if self.parked_partial(it) {
@@ -327,6 +334,33 @@ impl Marks {
         let landed = prs > 0 && words(it, "merged").len() >= prs;
         !(state == Some("review") && !Self::partial(it) && landed && self.on(it, Mark::Watch))
     }
+}
+
+/// The asks an item names: the id of its `merge_ask` (`<id> <head>`, the approval agent-land
+/// waits on) and of each `ask:<id>` or `ask:<id>=<answer>` tag.
+fn asks_of(it: &Value) -> Vec<String> {
+    let merge = words(it, "merge_ask").into_iter().take(1);
+    let tags = words(it, "tags").into_iter().filter_map(|t| {
+        let id = t.strip_prefix("ask:")?.split('=').next()?;
+        (!id.is_empty()).then(|| id.to_string())
+    });
+    merge.chain(tags).collect()
+}
+
+/// Of the asks the review items name, those still `pending` in the ask store: one that cannot be
+/// read is not, so its item keeps its locks.
+fn pending_asks(active: &[Value], root: &Path) -> HashSet<String> {
+    let review = active
+        .iter()
+        .filter(|it| it.at("state").as_str() == Some("review"));
+    review
+        .flat_map(asks_of)
+        .filter(|id| {
+            agent_core::asks::find(root, id)
+                .and_then(|p| agent_core::asks::Ask::read(&p))
+                .is_some_and(|a| a.get("status") == "pending")
+        })
+        .collect()
 }
 
 /// The PRs the PR store reads closed unmerged, `owner/repo#n` lowercased. Exit 1 is a repo synced
@@ -547,8 +581,9 @@ pub(super) fn holders(active: &[Value]) -> Vec<(String, String)> {
         .iter()
         .any(|it| marks.parked_partial(it) && !partial_rest(it).is_empty());
     let closed = if waits { closed_prs() } else { HashSet::new() };
+    let asked = pending_asks(active, &agent_core::asks::root());
     let mut out = vec![];
-    for it in active.iter().filter(|it| marks.holds(it, &closed)) {
+    for it in active.iter().filter(|it| marks.holds(it, &closed, &asked)) {
         let keys = merge_keys(it).unwrap_or_else(|| {
             let project = it.at("project").text();
             item_files(it, &lists, &root, &me)
@@ -1018,7 +1053,7 @@ mod tests {
             ("l".to_string(), (Mark::Land, at)),
         ]));
         let none = HashSet::new();
-        let holds = |t: &str| marks.holds(&item(t), &none);
+        let holds = |t: &str| marks.holds(&item(t), &none, &none);
         assert!(!holds(
             r#"{"slug":"w","state":"review","pr":"o/r#1","merged":"abc","started":"2026-11-30T00:00:00Z"}"#
         ));
@@ -1033,7 +1068,7 @@ mod tests {
         ));
         let open = r#"{"slug":"l","state":"review","partial":"yes","pr":"o/r#1"}"#;
         assert!(holds(open));
-        assert!(!marks.holds(&item(open), &HashSet::from(["o/r#1".to_string()])));
+        assert!(!marks.holds(&item(open), &HashSet::from(["o/r#1".to_string()]), &none));
         // a queued item holds only with work in flight and no gate of its own
         assert!(holds(
             r#"{"slug":"q","state":"queued","pr":"o/r#1","hold":null}"#
@@ -1042,6 +1077,62 @@ mod tests {
             r#"{"slug":"q","state":"queued","pr":"o/r#1","hold":"after:x"}"#
         ));
         assert!(!holds(r#"{"slug":"q","state":"queued","hold":null}"#));
+    }
+
+    #[test]
+    fn an_item_in_review_on_a_pending_ask_holds_no_file_and_an_answered_one_does() {
+        let root = std::env::temp_dir().join(format!("locks-asks-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("p")).unwrap();
+        let ask = |id: &str, status: &str| {
+            std::fs::write(
+                root.join(format!("p/{id}.md")),
+                format!("id: {id}\nstatus: {status}\n"),
+            )
+            .unwrap()
+        };
+        ask("Wait1", "pending");
+        ask("Said1", "answered");
+        // hc-2271 as it sat 11 days: green, waiting on the human's merge approval
+        let active: Vec<Value> = [
+            r#"{"slug":"merge","state":"review","pr":"o/r#1","merge_ask":"Wait1 1ef8992"}"#,
+            r#"{"slug":"tag","state":"review","pr":"o/r#2","tags":"tier3 ask:Wait1"}"#,
+            r#"{"slug":"said","state":"review","pr":"o/r#3","merge_ask":"Said1 1ef8992"}"#,
+            r#"{"slug":"gone","state":"review","pr":"o/r#4","merge_ask":"Nope1 1ef8992"}"#,
+            r#"{"slug":"run","state":"running","pr":"o/r#5","merge_ask":"Wait1 1ef8992"}"#,
+        ]
+        .iter()
+        .map(|t| item(t))
+        .collect();
+        let asked = pending_asks(&active, &root);
+        assert_eq!(asked, HashSet::from(["Wait1".to_string()]));
+        let marks = Marks(HashMap::new());
+        let none = HashSet::new();
+        let holding: Vec<String> = active
+            .iter()
+            .filter(|it| marks.holds(it, &none, &asked))
+            .map(|it| it.at("slug").text())
+            .collect();
+        // NEGATIVE CONTROLS: an answered ask, one the store has not, and a running item still hold
+        assert_eq!(holding, ["said", "gone", "run"]);
+        // a second item on the parked item's file dispatches; one on a holder's file waits
+        let holders: Vec<(String, String)> = holding
+            .iter()
+            .map(|s| (s.clone(), format!("p:{s}/f.rs")))
+            .collect();
+        let queued: Vec<Value> = ["merge", "said"]
+            .iter()
+            .map(|s| {
+                item(&format!(
+                    r#"{{"slug":"q-{s}","project":"p","state":"queued","task":"edit {s}/f.rs"}}"#
+                ))
+            })
+            .collect();
+        let out = split(&queued, &holders, &HashSet::new(), |_| None);
+        let slugs =
+            |v: &[Value]| -> Vec<String> { v.iter().map(|it| it.at("slug").text()).collect() };
+        assert_eq!(slugs(&out.kept), ["q-merge"]);
+        assert_eq!(slugs(&out.held), ["q-said"]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
