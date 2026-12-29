@@ -326,6 +326,23 @@ mod tests {
     }
 
     #[test]
+    fn a_sub_phase_line_of_the_items_row_is_named_by_its_label() {
+        let s = Scratch::new("handplan-sub");
+        write(
+            &s.0.join("_live/ar-7074.md"),
+            &plan_text(
+                "x",
+                "- [ ] 1. a <!-- row:ar-1 -->\n- [ ] 1b. b <!-- row:ar-7074 -->\n",
+            ),
+        );
+        let h = header(&item(LANDED), &s.0.to_string_lossy(), "/h");
+        assert_eq!(
+            h.iter().find(|(k, _)| k == "phases").map(|p| p.1.as_str()),
+            Some("1b")
+        );
+    }
+
+    #[test]
     fn the_rows_plan_is_the_one_open_one() {
         let store = std::env::temp_dir().join(format!("plan-for-row-{}", std::process::id()));
         let live = store.join("_live");

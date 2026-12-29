@@ -91,6 +91,7 @@ impl Label {
         label_at(s.as_bytes(), 0)
             .filter(|(e, _)| *e == s.len())
             .map(|(_, l)| l)
+            .filter(|l| l.n != u64::MAX)
     }
 
     /// The label as plan_phase_list writes its `n`: a number, or a sub-phase's string.
