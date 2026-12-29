@@ -404,6 +404,13 @@ fn a_hand_item_ticks_no_plan_unless_it_is_plain_8335() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn a_hand_item_ticks_no_plan_beside_a_second_plan_on_a_partial_or_for_an_item_that_names_its_own_8335(
+) {
+    let s = Scratch::new("land-hand-two");
+    let none = (String::new(), String::new());
     // two different plans: the file named for the row and a ledger plan naming it
     let a = "# ar-7074\n\n## Phases\n\n- [ ] 1. a\n";
     let two = store(

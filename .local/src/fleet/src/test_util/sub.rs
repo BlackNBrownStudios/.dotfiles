@@ -22,7 +22,7 @@ const ENV: &[(&str, &str)] = &[
     ("GIT_COMMITTER_EMAIL", "t@example.com"),
 ];
 
-pub struct Sub {
+pub(crate) struct Sub {
     pub s: Scratch,
     /// The superproject.
     pub top: PathBuf,
@@ -35,7 +35,7 @@ pub struct Sub {
 }
 
 /// `git -C DIR ARGS`, which must exit 0; its stdout, trimmed.
-pub fn git(dir: &Path, args: &[&str]) -> String {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(dir).args(args).envs(ENV.iter().copied());
     let o = crate::output(&mut cmd).unwrap();
@@ -48,7 +48,7 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 impl Sub {
-    pub fn new(name: &str) -> Sub {
+    pub(crate) fn new(name: &str) -> Sub {
         let s = Scratch::new(name);
         let (bare, work, top) = (s.0.join("sub.git"), s.0.join("subwork"), s.0.join("super"));
         let d = |p: &Path| p.display().to_string();
@@ -90,17 +90,17 @@ impl Sub {
     }
 
     /// `git -C <the superproject>/AT ARGS`.
-    pub fn at(&self, at: &str, args: &[&str]) -> String {
+    pub(crate) fn at(&self, at: &str, args: &[&str]) -> String {
         git(&self.top.join(at), args)
     }
 
     /// The submodule checkout's HEAD.
-    pub fn sub_head(&self) -> String {
+    pub(crate) fn sub_head(&self) -> String {
         self.at("sub", &["rev-parse", "HEAD"])
     }
 
     /// A script whose programs run in the superproject's AT with these git variables; nothing else is scripted.
-    pub fn script(&self, at: &str) -> Script {
+    pub(crate) fn script(&self, at: &str) -> Script {
         let c = Script::new();
         ENV.iter().for_each(|(k, v)| {
             c.env(k, v);
