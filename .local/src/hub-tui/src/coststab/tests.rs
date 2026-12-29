@@ -1,5 +1,9 @@
 use super::*;
+use crate::fmt::Palette;
+use hub_core::burn;
 use hub_core::costs::Eval;
+use hub_core::display::Shown;
+use hub_core::fleet_cost::FleetCost;
 
 fn costs() -> Costs {
     let s = |id: &str, h: &str, m: &str, usd: f64| hub_core::spend_history::Sess {
@@ -158,7 +162,7 @@ fn on(inner: &'static str) -> CostsView {
 }
 
 fn screen_of(c: &Costs, v: &CostsView, w: usize) -> String {
-    v.lines(c, Palette::default(), 1_000_000, w)
+    v.lines(c, Palette::default(), w)
         .0
         .iter()
         .map(crate::fit::plain)
@@ -169,22 +173,14 @@ fn screen_of(c: &Costs, v: &CostsView, w: usize) -> String {
 #[test]
 fn a_spend_tile_names_its_nightly_days_and_a_window_with_none_says_so_never_zero() {
     let s = screen_of(&costs(), &CostsView::default(), 200);
-    assert!(s.contains("7D $15.50 (1d to 01-11)"), "{s}");
+    assert!(s.contains("SPEND 7d $15.50"), "{s}");
     let none = Costs {
         spend_days: vec![],
         ..costs()
     };
     let s = screen_of(&none, &CostsView::default(), 200);
-    assert!(s.contains("7D - no nightly day in 7d"), "{s}");
-    assert!(!s.contains("7D $0.00"), "{s}");
-}
-
-#[test]
-fn a_priced_share_that_rounds_to_nothing_reads_under_one_percent() {
-    assert_eq!(
-        [pct_text(0.0), pct_text(0.2), pct_text(0.5), pct_text(0.6)],
-        ["0%", "<1%", "<1%", "1%"]
-    );
+    assert!(s.contains("SPEND 7d - no nightly day in 7d"), "{s}");
+    assert!(!s.contains("SPEND 7d $0.00"), "{s}");
 }
 
 #[test]
@@ -227,14 +223,15 @@ fn the_spend_table_opens_on_the_live_day_by_who_and_g_v_and_the_day_keys_drive_i
     let rows_after = |s: &str, head: &str| -> Vec<String> {
         s.lines()
             .skip_while(|l| !l.contains(head))
-            .skip(3)
+            .skip_while(|l| !l.starts_with("name "))
+            .skip(1)
             .take(3)
             .map(|l| l.split_whitespace().next().unwrap_or("").to_string())
             .collect()
     };
     let s = page(&v);
     assert!(
-        s.contains("SPEND TABLE  last 24h\n"),
+        s.contains("  last 24h\n"),
         "the live last 24h is the default: {s}"
     );
     assert!(s.lines().all(|l| l.chars().count() <= 80), "{s}");
@@ -276,10 +273,10 @@ fn the_spend_table_opens_on_the_live_day_by_who_and_g_v_and_the_day_keys_drive_i
     // , leaves the live day for the newest snapshot, and . returns.
     v.fold(KeyCode::Char(','), None, None);
     let s = page(&v);
-    assert!(s.contains("SPEND TABLE  2026-11-09\n"), "{s}");
+    assert!(s.contains("  2026-11-09\n"), "{s}");
     v.fold(KeyCode::Char('.'), None, None);
     let s = page(&v);
-    assert!(s.contains("SPEND TABLE  last 24h\n"), "{s}");
+    assert!(s.contains("  last 24h\n"), "{s}");
 }
 
 #[test]
@@ -365,7 +362,7 @@ fn budget_leads_with_the_month_then_what_needs_a_look_then_the_bills_within_80_c
             .position(|l| l.starts_with(head))
             .unwrap_or(usize::MAX)
     };
-    let (head, needs, bills) = (at("BUDGET"), at("NEEDS LOOK 1"), at("BILL "));
+    let (head, needs, bills) = (at("BUDGET"), at("Needs a look 1"), at("bill "));
     assert!(
         head < needs && needs < bills && bills < lines.len(),
         "{screen}"
@@ -379,35 +376,27 @@ fn budget_leads_with_the_month_then_what_needs_a_look_then_the_bills_within_80_c
         "{screen}"
     );
     assert!(
-        lines[bills + 1].starts_with("AGENTS"),
-        "the agents group leads: {screen}"
-    );
-    assert!(
-        lines[bills + 2].starts_with("  max4"),
-        "a bill someone else pays is no bill here: {screen}"
+        lines[bills + 1].starts_with("max4") && lines[bills + 1].contains("Agents"),
+        "the agents group leads, and a bill someone else pays is no bill here: {screen}"
     );
     assert!(
         !screen.contains("lazer"),
         "lazer over its cap is a Limits row: {screen}"
     );
-    let (ci, infra) = (at("CI "), at("INFRA "));
+    assert!(bills < at("aws") && at("aws") < at("do "), "{screen}");
+    let wide = screen_of(&c, &on("budget"), 200);
     assert!(
-        bills < ci && ci < at("  aws") && at("  aws") < infra && infra < at("  do"),
-        "{screen}"
+        wide.contains("By project unity-core-playground $334") && wide.contains("unattributed $91"),
+        "{wide}"
     );
-    assert!(
-        screen.contains("BY PROJECT  unity-core-playground $334"),
-        "{screen}"
-    );
-    assert!(screen.contains("unattributed $91"), "{screen}");
     assert!(
         !screen.contains("FLEET 24H"),
         "the fleet figure is on Spend, not Budget"
     );
-    // negative control: three hours old says STALE and needs a look for it
+    // negative control: three hours old says stale and needs a look for it
     let stale = screen_of(&with_budget(3 * 3600), &on("budget"), 80);
     assert!(
-        stale.contains("STALE, as of") && stale.contains("NEEDS LOOK 2"),
+        stale.contains("stale, as of") && stale.contains("Needs a look 2"),
         "{stale}"
     );
 }
@@ -509,7 +498,7 @@ fn history_is_a_headline_until_y_opens_its_rows_within_80_columns() {
         ..burning()
     };
     let page = |v: &CostsView| {
-        v.lines(&c, Palette::default(), 1_000_000, 80)
+        v.lines(&c, Palette::default(), 80)
             .0
             .iter()
             .map(crate::fit::plain)
@@ -517,13 +506,15 @@ fn history_is_a_headline_until_y_opens_its_rows_within_80_columns() {
             .join("\n")
     };
     let mut v = on("spend");
-    assert!(page(&v).contains("- SPEND  "), "it starts open");
+    assert!(
+        page(&v).contains("- Year, month and day rows"),
+        "it starts open"
+    );
     assert_eq!(v.fold(KeyCode::Char('y'), None, None), Some(None));
     let shut = page(&v);
     assert!(
-        shut.contains(
-            "+ SPEND  Nov $1,579/day vs Oct $1,102/day (+43%)   y: by period\n  11-01 $1,579"
-        ),
+        shut.contains("SPEND  Nov $1,579/day vs Oct $1,102/day (+43%)\nLast day 11-01 $1,579")
+            && shut.contains("+ Year, month and day rows  y opens it"),
         "{shut}"
     );
     assert!(shut.lines().all(|l| l.chars().count() <= 80), "{shut}");
@@ -531,7 +522,6 @@ fn history_is_a_headline_until_y_opens_its_rows_within_80_columns() {
     assert_eq!(v.fold(KeyCode::Char('y'), None, None), Some(Some("spend")));
     let open = page(&v);
     assert!(open.lines().all(|l| l.chars().count() <= 80), "{open}");
-    assert!(open.contains("- SPEND  "), "{open}");
     assert!(
         open.contains("vs prev") && open.contains("$/session"),
         "{open}"
@@ -590,7 +580,7 @@ fn spend_charts_the_days_and_ranks_the_picked_days_sessions_by_session_within_80
         ..burning()
     };
     let page = |v: &CostsView| {
-        v.lines(&c, Palette::default(), 1_000_000, 80)
+        v.lines(&c, Palette::default(), 80)
             .0
             .iter()
             .map(crate::fit::plain)
@@ -601,7 +591,7 @@ fn spend_charts_the_days_and_ranks_the_picked_days_sessions_by_session_within_80
     v.group = 4;
     let s = page(&v);
     assert!(s.lines().all(|l| l.chars().count() <= 80), "{s}");
-    assert!(s.contains("$/DAY, LAST 30 DAYS"), "{s}");
+    assert!(s.contains("$/day, last 30 days"), "{s}");
     let base = s
         .lines()
         .rev()
@@ -635,7 +625,7 @@ fn spend_charts_the_days_and_ranks_the_picked_days_sessions_by_session_within_80
     );
     v.fold(KeyCode::Char(','), None, None);
     let s = page(&v);
-    assert!(s.contains("SPEND TABLE  2026-11-07\n"), "{s}");
+    assert!(s.contains("SPEND TABLE (2)  2026-11-07\n"), "{s}");
     v.fold(KeyCode::Char('v'), None, None);
     v.fold(KeyCode::Char('v'), None, None);
     let s = page(&v);
@@ -649,7 +639,7 @@ fn spend_charts_the_days_and_ranks_the_picked_days_sessions_by_session_within_80
 #[test]
 fn the_fleet_figure_leads_spend_and_burn_leads_limits_all_in_80_columns() {
     let page = |v: CostsView| {
-        v.lines(&burning(), Palette::default(), 1_000_000, 80)
+        v.lines(&burning(), Palette::default(), 80)
             .0
             .iter()
             .map(crate::fit::plain)
@@ -663,24 +653,23 @@ fn the_fleet_figure_leads_spend_and_burn_leads_limits_all_in_80_columns() {
                 .lines()
                 .nth(1)
                 .unwrap()
-                .starts_with("FLEET 24H about $849  API cash $310  sub burn $538  as of "),
+                .starts_with("FLEET 24H about $849"),
         "{spend}"
     );
     assert!(
-        limits.lines().nth(1).unwrap().starts_with("BURN"),
+        limits
+            .lines()
+            .nth(1)
+            .unwrap()
+            .starts_with("BURN  4.5 pts/h vs 1.4 sustainable, 3.3x, 39 live"),
         "{limits}"
     );
     let s = format!("{spend}\n{limits}");
     assert!(s.lines().all(|l| l.chars().count() <= 80), "{s}");
-    let burn = s.lines().find(|l| l.starts_with("BURN")).unwrap();
-    assert!(
-        burn.starts_with("BURN  4.5 pts/h vs 1.4 sustainable, 3.3x, 39 live"),
-        "{s}"
-    );
-    assert!(s.contains("DRIP  15 started in 1h, 349 in 24h"), "{s}");
+    assert!(s.contains("Drip 15 started in 1h, 349 in 24h"), "{s}");
     assert!(s.contains("dispatch held -> 6 Sessions"), "{s}");
     assert!(
-        s.contains("BACK ON PACE  at this burn: not before the reset; if idle: all by"),
+        s.contains("Back on pace at this burn: not before the reset; if idle: all by"),
         "{s}"
     );
     assert!(
@@ -688,51 +677,36 @@ fn the_fleet_figure_leads_spend_and_burn_leads_limits_all_in_80_columns() {
         "{s}"
     );
     assert!(
-        !limits.contains("window:") && !limits.contains("7D "),
+        !limits.contains("window:") && !limits.contains("SPEND 7d"),
         "the spend tiles are on Spend, not Limits"
     );
     // a narrow pane wraps the headline between clauses instead of cutting its last one
     let narrow = on("limits")
-        .lines(&burning(), Palette::default(), 1_000_000, 50)
+        .lines(&burning(), Palette::default(), 50)
         .0
         .iter()
         .map(crate::fit::plain)
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        narrow.contains("3.3x, 39 live\n      carries ~11\n"),
+        narrow.contains("3.3x, 39 live,\n      carries ~11\n"),
         "{narrow}"
     );
-    // every term on the section is defined under it, wrapped to the width
-    for t in ["pts/h: ", "GONE: ", "AT BURN: ", "IF IDLE: ", "$24H: "] {
-        assert!(s.contains(t), "{t} undefined: {s}");
-    }
-    // and every term the legend defines, bar the headline's unit, is a column the table prints
-    let wide = on("limits")
-        .lines(&burning(), Palette::default(), 1_000_000, 400)
-        .0
-        .iter()
-        .map(crate::fit::plain)
-        .find(|l| l.trim_start().starts_with("SOURCE"))
-        .unwrap();
-    for (t, _) in burn::LEGEND.iter().filter(|(t, _)| *t != "pts/h") {
-        assert!(wide.contains(t), "{t} is not a column: {wide}");
-    }
 }
 
 #[test]
 fn a_burn_row_carries_the_five_hour_window_and_the_days_dollars() {
     let at = |w| {
         on("limits")
-            .lines(&burning(), Palette::default(), 1_000_000, w)
+            .lines(&burning(), Palette::default(), w)
             .0
             .iter()
             .map(crate::fit::plain)
             .collect::<Vec<_>>()
     };
     let wide = at(200);
-    let head = wide.iter().find(|l| l.starts_with("SOURCE")).unwrap();
-    for col in ["5H", "5H RESETS", "$24H"] {
+    let head = wide.iter().find(|l| l.starts_with("source")).unwrap();
+    for col in ["5h", "5h resets", "$24h"] {
         assert!(head.contains(col), "{col} missing from {head}");
     }
     let main = wide.iter().find(|l| l.starts_with("main")).unwrap();
@@ -743,10 +717,10 @@ fn a_burn_row_carries_the_five_hour_window_and_the_days_dollars() {
     );
     let bnb = wide.iter().find(|l| l.starts_with("bnb")).unwrap();
     assert!(!bnb.contains('$'), "no figure is no dollars: {bnb}");
-    // Narrow, $24H is the first to go and the 5h window stays.
+    // Narrow, $24h is the first to go and the 5h window stays.
     let narrow = at(100);
-    let head = narrow.iter().find(|l| l.starts_with("SOURCE")).unwrap();
-    assert!(!head.contains("$24H") && head.contains("5H"), "{head}");
+    let head = narrow.iter().find(|l| l.starts_with("source")).unwrap();
+    assert!(!head.contains("$24h") && head.contains("5h"), "{head}");
 }
 
 #[test]
@@ -773,7 +747,7 @@ fn the_token_folds_sit_under_burn_and_a_link_opens_them_where_the_page_says() {
     let mut pages = std::collections::HashMap::new();
     for i in layout::resolve("costs").unwrap().inner {
         v.inner = i.id;
-        let (l, at) = v.lines(&c, Palette::default(), 1_000_000, 100);
+        let (l, at) = v.lines(&c, Palette::default(), 100);
         let l: Vec<String> = l.iter().map(crate::fit::plain).collect();
         names.extend(at.iter().map(|a| a.0));
         for (sec, n) in &at {
@@ -815,7 +789,7 @@ fn with_sections() -> Costs {
 }
 
 fn sections_screen(v: &CostsView, w: usize) -> String {
-    v.lines(&with_sections(), Palette::default(), 1_000_000, w)
+    v.lines(&with_sections(), Palette::default(), w)
         .0
         .iter()
         .map(crate::fit::plain)
@@ -829,7 +803,7 @@ fn sections_fold_to_a_headline_on_e_and_open_all_prs_leads_both_caveats_show() {
     v.key(KeyCode::Char('e'));
     let s = sections_screen(&v, 80);
     assert!(
-        s.contains("+ SECTIONS  598 PRs in 7d, 52% first try"),
+        s.contains("+ SECTIONS (2)  598 PRs in 7d, 52% first try"),
         "{s}"
     );
     assert!(!s.contains("All PRs"), "folded: no table\n{s}");
@@ -902,7 +876,7 @@ fn no_claude_acct_data_says_so_and_still_shows_the_spend() {
     let mut c = costs();
     c.burn = burn::build(&[], Default::default(), 1_000_000);
     let s = on("limits")
-        .lines(&c, Palette::default(), 1_000_000, 80)
+        .lines(&c, Palette::default(), 80)
         .0
         .iter()
         .map(crate::fit::plain)
@@ -913,7 +887,7 @@ fn no_claude_acct_data_says_so_and_still_shows_the_spend() {
 }
 
 fn screen(v: &CostsView, w: usize) -> String {
-    v.lines(&costs(), Palette::default(), 1_000_000, w)
+    v.lines(&costs(), Palette::default(), w)
         .0
         .iter()
         .map(crate::fit::plain)
@@ -926,7 +900,7 @@ fn the_model_cut_fits_80_columns_with_its_evaluation() {
     let s = screen(&on("spend"), 80);
     assert!(s.lines().all(|l| l.chars().count() <= 80), "{s}");
     assert!(s.contains("[model]") && s.contains("[7d]"), "{s}");
-    assert!(s.contains("LANDED") && s.contains("0.75"), "{s}");
+    assert!(s.contains("landed") && s.contains("0.75"), "{s}");
     assert!(s.contains("opus-5-5") && s.contains("$12.50"), "{s}");
 }
 
@@ -942,13 +916,14 @@ fn the_direct_line_shows_what_direct_cannot_see_and_the_pool_is_no_tile() {
     .into();
     let s = screen_of(&c, &on("spend"), 80);
     assert!(s.lines().all(|l| l.chars().count() <= 80), "{s}");
-    let direct = s.lines().find(|l| l.starts_with("DIRECT")).unwrap();
-    assert!(direct.contains("$0.00 +1 unpriced"), "{s}");
-    assert!(direct.ends_with(hub_core::costs::DIRECT_NOTE), "{s}");
+    assert!(s.contains("LAZER DIRECT $0.00 +1 unpriced"), "{s}");
     // the pool is a Burn row and its keys Consumers rows, never a line of their own
     assert!(
-        !s.lines()
-            .any(|l| l.starts_with("LAZER") || l.starts_with("GLM") || l.contains("RESERVE $")),
+        !s.lines().any(
+            |l| (l.starts_with("LAZER") && !l.starts_with("LAZER DIRECT"))
+                || l.starts_with("GLM")
+                || l.contains("RESERVE $")
+        ),
         "{s}"
     );
     let s = screen(&CostsView::default(), 80);
@@ -991,19 +966,10 @@ fn burn_points_at_consumers_for_the_keys_under_a_pool() {
     );
     assert!(
         shut.iter().any(
-            |l| l.starts_with("KEYS  1 in lazer, 0 live, tightest reserve 96%")
+            |l| l.starts_with("Keys 1 in lazer, 0 live, tightest reserve 96%")
                 && l.ends_with("rows in Consumers (K)")
         ),
         "{shut:?}"
-    );
-}
-
-#[test]
-fn consumers_starts_open_and_k_still_folds_it() {
-    assert!(consumers_open(None));
-    assert!(
-        !consumers_open(Some(false)),
-        "negative control: the reader's fold wins"
     );
 }
 
@@ -1054,7 +1020,7 @@ fn green_consumers_start_open_and_k_folds_them_to_their_headline() {
     let shut = screen_of(&c, &v, 80);
     let head = shut
         .lines()
-        .find(|l| l.starts_with("+ CONSUMERS  "))
+        .find(|l| l.starts_with("+ CONSUMERS ("))
         .unwrap_or_else(|| panic!("{shut}"));
     assert!(head.contains("2 consumers: must 1, low 1"), "{shut}");
     assert!(!shut.contains("CONSUMER "), "folded, no table: {shut}");
@@ -1066,23 +1032,13 @@ fn green_consumers_start_open_and_k_folds_them_to_their_headline() {
         "`hub --tab 'costs consumers'` opens it"
     );
     assert!(open.lines().all(|l| l.chars().count() <= 80), "{open}");
-    assert!(open.contains("- CONSUMERS  "), "{open}");
+    assert!(open.contains("- CONSUMERS ("), "{open}");
     let row = open
         .lines()
         .find(|l| l.starts_with("version-summary"))
         .unwrap_or_else(|| panic!("{open}"));
     assert!(row.contains("must") && row.contains("ok"), "{row}");
     assert!(open.contains("aliases: fast -> gpt-oss-120b"), "{open}");
-    let legend: Vec<&str> = open
-        .lines()
-        .skip_while(|l| !l.starts_with("PRI: "))
-        .collect();
-    assert!(
-        legend
-            .join(" ")
-            .contains("or the plan's week used. FALLBACK:"),
-        "the legend wraps, never clips: {open}"
-    );
 }
 
 #[test]
@@ -1096,7 +1052,7 @@ fn a_must_runner_on_the_low_pool_is_a_red_mismatch_that_starts_open_in_80_column
     };
     let s = screen_of(&c, &on("limits"), 80);
     assert!(s.lines().all(|l| l.chars().count() <= 80), "{s}");
-    assert!(s.contains("- CONSUMERS  1 MISMATCH | "), "{s}");
+    assert!(s.contains("- CONSUMERS (2)  1 MISMATCH | "), "{s}");
     let lines: Vec<&str> = s.lines().collect();
     let header = lines
         .iter()
@@ -1151,16 +1107,16 @@ fn a_dollar_source_is_a_burn_row_with_its_kind_dollars_and_reserve() {
         ..costs()
     };
     let wide = on("limits")
-        .lines(&c, Palette::default(), 1_000_000, 200)
+        .lines(&c, Palette::default(), 200)
         .0
         .iter()
         .map(crate::fit::plain)
         .collect::<Vec<_>>();
-    let head = wide.iter().find(|l| l.starts_with("SOURCE")).unwrap();
-    for col in ["KIND", "RESERVE", "BAR"] {
+    let head = wide.iter().find(|l| l.starts_with("source")).unwrap();
+    for col in ["kind", "reserve", "bar"] {
         assert!(head.contains(col), "{col} missing from {head}");
     }
-    assert!(!head.contains("POOL"), "nesting says it now: {head}");
+    assert!(!head.contains("pool"), "nesting says it now: {head}");
     let row = wide.iter().find(|l| l.starts_with("reserve")).unwrap();
     assert!(
         row.contains("litellm-key") && row.contains("41% $41/$100"),

@@ -256,6 +256,7 @@ key path
 key paths
 key pattern_keys
 key phase
+key pick # the view value a click or a switch choice sets (view.rs)
 key picture
 key plan
 key plans
@@ -334,6 +335,7 @@ key score
 key script
 key section_id # the section id a site host files under (sites.rs)
 key seed
+key sel # the chart bar picked, a day key (view.rs)
 key server
 key services
 key set
@@ -411,6 +413,7 @@ key upstream
 key url
 key urls
 key utm
+key value # a table cell as printed, its full words in the cell's tip when cut (view.rs)
 key value_str # a setting value as the store holds it, as text, the editor start value (settings_page.rs)
 key values
 key verb

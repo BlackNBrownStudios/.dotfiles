@@ -978,7 +978,7 @@ fn direct_lazer_sums_this_months_nightly_lazer_deltas_and_counts_the_unpriced_on
         ),
     ];
     let d = direct(&days, NOW);
-    assert_eq!((d.usd, d.unpriced, d.note), (1.5, 1, DIRECT_NOTE));
+    assert_eq!((d.usd, d.unpriced), (1.5, 1));
     // negative control: no session on Lazer direct is $0 over none, not a missing figure
     let d = direct(&[day("2027-01-14", vec![oc("gw", "litellm", 4.0)])], NOW);
     assert_eq!((d.usd, d.unpriced), (0.0, 0));
@@ -1004,7 +1004,7 @@ fn the_board_carries_direct_lazer_beside_the_live_tile() {
     );
     assert_eq!((b.direct.usd, b.direct.unpriced), (2.5, 0));
     let j = serde_json::to_value(&b).unwrap();
-    assert_eq!(j["direct"]["note"], DIRECT_NOTE);
+    assert_eq!(j["direct"]["unpriced"], 0);
     assert!(j["fleet_cost"]["usd"]["text"].is_string(), "a Shown: {j}");
 }
 

@@ -137,6 +137,7 @@ pub mod tokens;
 pub mod transcript;
 pub mod unit_exits;
 pub mod version_page;
+pub mod view;
 pub mod vitals;
 pub mod vocab;
 pub mod widget_doc;

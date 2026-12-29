@@ -704,7 +704,7 @@ impl App {
             // Every dollar, cut nine ways (coststab.rs, the same board agent-web draws).
             (Tab::Costs, ..) => match &self.costs {
                 None => self.reading("the costs"),
-                Some(c) => self.cv.lines(c, self.p, now, w),
+                Some(c) => self.cv.lines(c, self.p, w),
             },
             // Daily's outbox view: the outbox and today's intake steps (outboxtab.rs); Enter
             // edits the file.
