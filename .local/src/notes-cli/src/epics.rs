@@ -470,7 +470,13 @@ impl Index {
                         && is_epic(l)
                         && md::is_open_task(l)
                         && has_park_line(&md::brief_details(&all, n - 1));
-                    ix.add(l, v, note.is_none(), format!("{label} line {n}"), (own, parked));
+                    ix.add(
+                        l,
+                        v,
+                        note.is_none(),
+                        format!("{label} line {n}"),
+                        (own, parked),
+                    );
                 }
             }
         }
