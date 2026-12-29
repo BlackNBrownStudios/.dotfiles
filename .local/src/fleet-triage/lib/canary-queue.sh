@@ -197,11 +197,9 @@ canary_lane_queue() {
     title=$(canary_title "$id" "$week" "$label")
     if canary_known "$title" "$slug"; then had=$((had + 1)); continue; fi
     # No pass pulls canaries since plan ar-12039 P2, so agent-queue holds this add for the board (exit 5, QUEUE.md "Admission").
-    rc=0; $BENCH_CANARY_QUEUE_CMD add --project "$tproject" --from canary --tags canary \
+    $BENCH_CANARY_QUEUE_CMD add --project "$tproject" --from canary --tags canary \
       --priority low --weight light ${harness:+--agent "$harness"} --slug "$slug" --title "$title" \
-      -- "$(canary_brief "$t" "$slug" "$sbx" "$ctx")" >/dev/null || rc=$?
-    [ "$rc" -eq 5 ] && { say "canary: $slug held for the board, since no pass pulls canaries"; continue; }
-    [ "$rc" = 0 ] || { say "canary: could not queue $slug"; return 1; }
+      -- "$(canary_brief "$t" "$slug" "$sbx" "$ctx")" >/dev/null || { rc=$?; [ "$rc" -eq 5 ] && { say "canary: $slug held for the board"; continue; }; say "canary: could not queue $slug"; return 1; }
     [ -z "$model$sbx$ctx" ] || $BENCH_CANARY_QUEUE_CMD set "$slug" ${model:+"model=$model"} ${effort:+"effort=$effort"} ${sbx:+"canary=$id"} ${ctx:+"context=$ctx"} >/dev/null ||
       { $BENCH_CANARY_QUEUE_CMD drop "$slug" --why "$CANARY_SET_CANCEL" >/dev/null 2>&1
         say "canary: could not set the model, context and canary id of $slug, so it is cancelled and not queued again in its week"; return 1; }
