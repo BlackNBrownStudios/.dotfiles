@@ -12,7 +12,7 @@
 
 use super::{kpi, sample};
 use crate::clock;
-use crate::json::{self, or_empty, Value};
+use crate::json::{self, Value};
 use crate::queue::owners::Item;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
