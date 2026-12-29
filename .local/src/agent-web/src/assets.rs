@@ -1253,6 +1253,12 @@ mod tests {
                 .find(|f| f.0 == format!("{}.js", t.id))
                 .unwrap_or_else(|| panic!("{} has inner tabs but no page here", t.id));
             let js = std::str::from_utf8(bytes).expect("a page is UTF-8");
+            // A page drawn from a hub-core description (`viewPage`) wraps each section by the id
+            // the description gives it; hub-core checks every layout id has a builder
+            // (`every_costs_section_the_layout_names_has_a_builder`).
+            if js.contains(&format!("viewPage(\"{}\"", t.id)) {
+                continue;
+            }
             for s in t.inner.iter().flat_map(|i| i.sections) {
                 let at = format!("(\"{}\", \"{s}\"", t.id);
                 assert!(

@@ -393,6 +393,7 @@ key tiers
 key timed_as
 key tmux_session
 key to
+key tok_open # the tool rows opened on the tokens section, each a path like Bash or Other/Edit (costs/page.rs)
 key tool
 key tools
 key total

@@ -46,26 +46,33 @@ pub fn page(b: &Board, o: &Opts) -> Vec<Section> {
 pub fn page_of(b: &Board, o: &Opts, ids: &[&'static str]) -> Vec<Section> {
     ids.iter()
         .filter_map(|id| {
-            let parts_head = match *id {
-                "totals" => Some((None, totals(b))),
-                "sessions" => Some(sessions(b)),
-                "spend" => Some(spend(b)),
-                "table" => Some((None, table(b))),
-                "sections" => sections(b),
-                "burn" => Some(burn(b)),
-                "consumers" => consumers(b),
-                "cpu" => cpu(b),
-                "tokens" => Some(tokens_section(b, o)),
-                "langfuse" => langfuse(b),
-                "budget" => Some(budget(b)),
-                _ => None,
-            };
-            parts_head.map(|(head, parts)| Section { id, head, parts })
+            build(b, o, id)
+                .flatten()
+                .map(|(head, parts)| Section { id, head, parts })
         })
         .collect()
 }
 
-type Built = (Option<Head>, Vec<Part>);
+/// One section by its layout id: `None` when Costs has no such section, `Some(None)` when the
+/// section has nothing to show.
+pub(super) fn build(b: &Board, o: &Opts, id: &str) -> Option<Option<Built>> {
+    Some(match id {
+        "totals" => Some((None, totals(b))),
+        "sessions" => Some(sessions(b)),
+        "spend" => Some(spend(b)),
+        "table" => Some((None, table(b))),
+        "sections" => sections(b),
+        "burn" => Some(burn(b)),
+        "consumers" => consumers(b),
+        "cpu" => cpu(b),
+        "tokens" => Some(tokens_section(b, o)),
+        "langfuse" => langfuse(b),
+        "budget" => Some(budget(b)),
+        _ => return None,
+    })
+}
+
+pub(super) type Built = (Option<Head>, Vec<Part>);
 
 fn head(name: &str, tone: Tone, says: Option<&str>, fold: Option<Fold>) -> Option<Head> {
     Some(Head {
