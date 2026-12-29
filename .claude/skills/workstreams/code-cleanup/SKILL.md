@@ -51,7 +51,7 @@ How each lane finds candidates, and the proof it needs, is in `references/lanes.
    - **This takes something away.** Guards, features, choices in use. There is no use threshold: show the count and let the human decide. One row each: what it is, lines, use in the window, what is lost, your pick. File the list as one ask (`fleet-asks`), never one ask per row, and go on with the first group while it waits. No answer is not a yes.
    A row that could sit in either group goes in the second.
 5. **Land.** Deletions before refactors, since a refactor of code about to go is wasted. One concern per PR, with the tests of deleted code deleted in the same PR and every caller moved in it, never an old path kept beside the new one. `final-pass` on each, then `kblab land merge`. More than one PR's worth is a plan with phases (`~/.local/src/docs/planning.md`). A split that needs a design gets a `kb-architect` spec first.
-6. **Prove.** Take the step-2 counts again the same way. Report net lines per lane, what was kept and why, and the check that fails if it grows back. A lane with no such check gets one in its last PR, or a row that names it. The report goes in `~/.agent/evals/{project}/code-cleanup-<YYYY-MM-DD>/report.md`.
+6. **Prove.** Take the step-2 counts again the same way. Report net lines per lane, what was kept and why, and the check that fails if it grows back. A lane with no such check gets one in its last PR, or a row that names it. The report is `~/.agent/plans/{project}/code-cleanup.md`, current pass only, as `docs-cleanup` keeps its own.
 
 ## Do NOT
 
