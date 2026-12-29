@@ -338,7 +338,7 @@ fn stuck_fill(p: &Pass, dir: &str, repo: &str, r: &Rules) {
     if lines.is_empty() {
         return;
     }
-    super::git::land(&p.file(&format!("prstuck_{slug}")), &lines);
+    let _ = agent_core::files::replace(&p.file(&format!("prstuck_{slug}")), &lines);
 }
 
 /// The red workflows of `dir`'s main whose suspects name `pr`, comma-joined; None for none. Only

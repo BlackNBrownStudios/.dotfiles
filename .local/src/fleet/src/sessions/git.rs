@@ -5,6 +5,7 @@
 //! `base_`, `fetched_` and the `.lock` of a fill), so a pass cache a bash step started is read here.
 
 pub(super) use crate::ancestry::{git_ok_env, NO_LAZY_FETCH};
+use agent_core::files;
 use agent_core::forge::remote::{self, forge_remote, state_dir, Hosts};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -18,23 +19,6 @@ pub(super) fn git_ok(dir: &str, args: &[&str]) -> bool {
 /// A pass cache file of `dir`: `<cache>/<prefix><dir with / as %>`; None with no cache dir.
 fn keyed(cache: &str, prefix: &str, dir: &str) -> Option<PathBuf> {
     (!cache.is_empty()).then(|| Path::new(cache).join(format!("{prefix}{}", dir.replace('/', "%"))))
-}
-
-/// `body` lands at `file` whole or not at all: written beside it, then renamed. A failed write
-/// leaves no file, so the next call asks again. The temp name is the call's own (pid and a
-/// count): the row shards are threads of one process, and two that miss one file at once must
-/// not write into one temp file.
-pub(super) fn land(file: &Path, body: &str) {
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = file.with_file_name(format!(
-        ".{}.{}.{n}",
-        file.file_name().unwrap_or_default().to_string_lossy(),
-        std::process::id()
-    ));
-    if std::fs::write(&tmp, body).is_ok() && std::fs::rename(&tmp, file).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
 }
 
 /// `file`'s content, filled by `fill` unless it exists: under a lock (`.<file>.lock` beside it,
@@ -61,7 +45,7 @@ pub fn pass_fill(file: &Path, fill: impl FnOnce() -> String) -> String {
         return s;
     }
     let body = fill();
-    land(file, &body);
+    let _ = files::replace(file, &body);
     body
 }
 
@@ -88,7 +72,7 @@ pub fn repo_slug(dir: &str, cache: &str) -> Option<String> {
         })
         .collect();
     if let Some(f) = f {
-        land(&f, &format!("{slug}\n"));
+        let _ = files::replace(&f, format!("{slug}\n"));
     }
     Some(slug)
 }
@@ -107,7 +91,7 @@ pub fn forge_of(dir: &str, cache: &str) -> String {
         Err(_) => "origin".to_string(),
     };
     if let Some(f) = f {
-        land(&f, &format!("{r}\n"));
+        let _ = files::replace(&f, format!("{r}\n"));
     }
     r
 }
@@ -209,7 +193,7 @@ fn default_base_fill(dir: &str, rem: &str, key: &Path) -> String {
         if let Some(parent) = key.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        land(key, &format!("{rem}/{branch}\n"));
+        let _ = files::replace(key, format!("{rem}/{branch}\n"));
     }
     let branch = if branch.is_empty() { "main" } else { &branch };
     format!("{rem}/{branch}\n")

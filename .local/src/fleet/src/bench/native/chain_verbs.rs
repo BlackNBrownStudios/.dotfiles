@@ -365,7 +365,7 @@ fn cached(t: i64, cache: &Cache, fix: i64, keys: &[&str]) -> Option<String> {
     }
     let counts = format!("{}\n", count().trim_end_matches('\n'));
     // a snapshot that cannot be written is only counted again
-    let _ = agent_core::files::replace(&file, &format!("{t}\n{counts}"));
+    let _ = agent_core::files::replace(&file, format!("{t}\n{counts}"));
     prune(&dir);
     Some(counts)
 }

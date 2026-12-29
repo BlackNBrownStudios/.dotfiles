@@ -215,7 +215,7 @@ fn record_world(panes: &Path, server: &str, panel: Option<&[Value]>) {
     }
     let at = clock::local_is(clock::now());
     let doc = world(server, inst, &at, &listed.out, panel);
-    if let Err(e) = replace(&file, &format!("{}\n", doc.to_pretty())) {
+    if let Err(e) = replace(&file, format!("{}\n", doc.to_pretty())) {
         say(TOOL, &format!("record: {}: {e}", file.display()));
     }
 }
@@ -637,7 +637,7 @@ fn take_rewind(ingest: &str, rewound: &Path) {
         .filter_map(|l| l.trim().parse::<u64>().ok())
         .min();
     if let Some(low) = lowest {
-        let _ = replace(rewound, &format!("{low}\n"));
+        let _ = replace(rewound, format!("{low}\n"));
     }
     let _ = fs::remove_file(taken);
 }
