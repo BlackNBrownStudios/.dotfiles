@@ -1,0 +1,48 @@
+#!/usr/bin/env bats
+# .ai-rc's `claude`, as typed in a shell: a session start goes through `claude-acct run`, which gives it an
+# account's setup token (claude_acct_launch.bats covers that half); the rest reaches the bare binary.
+# Without the launcher Claude falls back to an old browser login and asks for /login (2026-12-29).
+
+setup() {
+  load '../vendor/bats-support/load'
+  load '../vendor/bats-assert/load'
+  load '../helpers/sandbox'
+  sandbox_init basic
+  export DOTFILES_MACHINE_ENV="$SANDBOX/machine.env" # absent: a personal machine
+  unset CLAUDE_CODE_OAUTH_TOKEN DOTFILES_ROLE CLAUDE_ORG
+  printf '#!/usr/bin/env bash\necho "launcher: $*"\n' > "$SANDBOX/bin/claude-acct"
+  printf '#!/usr/bin/env bash\necho "binary: $*"\n' > "$SANDBOX/bin/claude"
+  chmod +x "$SANDBOX/bin/claude-acct" "$SANDBOX/bin/claude"
+}
+
+# typed [args] -- `claude <args>` in a shell that sourced .ai-rc
+typed() {
+  bash -c '. "$1/.ai-rc" >/dev/null 2>&1; shift; claude "$@"' _ "$REPO_ROOT" "$@"
+}
+
+@test "a session start, --resume included, goes through the account launcher" {
+  run typed --permission-mode plan --resume sid-1
+  assert_success
+  assert_output 'launcher: run --allow-dangerously-skip-permissions --permission-mode plan --resume sid-1'
+  run typed
+  assert_output 'launcher: run --allow-dangerously-skip-permissions'
+}
+
+@test "a subcommand reaches the binary and picks no account" {
+  run typed mcp list
+  assert_output 'binary: --allow-dangerously-skip-permissions mcp list'
+  run typed update
+  assert_output 'binary: --allow-dangerously-skip-permissions update'
+}
+
+@test "a caller that set the token already chose its account" {
+  CLAUDE_CODE_OAUTH_TOKEN=chosen run typed --resume sid-1
+  assert_output 'binary: --allow-dangerously-skip-permissions --resume sid-1'
+}
+
+@test "a work machine stays on its one login" {
+  echo DOTFILES_ROLE=work > "$DOTFILES_MACHINE_ENV"
+  run typed --resume sid-1
+  assert_success
+  assert_output 'binary: --allow-dangerously-skip-permissions --resume sid-1'
+}
