@@ -136,6 +136,63 @@ mod tests {
         );
     }
 
+    /// ar-4015: only running items filed from own in another session, by its sessions: or its session:.
+    #[test]
+    fn carried_by_names_the_live_items_filed_from_a_running_item_only_running_ones_in_other_sessions(
+    ) {
+        let q = r#"{"slug":"coord","state":"running","sessions":"sidA"}
+{"slug":"fix-1","state":"running","from":"item:coord","sessions":"sidB"}
+{"slug":"fix-2","state":"review","from":"item:coord","sessions":"sidC"}
+{"slug":"fix-8","state":"running","from":"item:coord","session":"lab:other"}
+{"slug":"fix-9","state":"running","from":"item:coord","session":"lab:me"}
+{"slug":"fix-3","state":"done","from":"item:coord","sessions":"sidD"}
+{"slug":"fix-4","state":"queued","from":"item:coord"}
+{"slug":"fix-5","state":"running","from":"item:coord-other","sessions":"sidE"}
+{"slug":"fix-6","state":"running","from":"item:coord","sessions":"sidA"}
+{"slug":"fix-7","state":"running","from":"board:p:x","sessions":"sidF"}"#;
+        assert_eq!(
+            carried_by(q, "sidA", "own:coord", "lab:me", NOW),
+            "fix-1,fix-8"
+        );
+        assert_eq!(carried_by(q, "sidA", "own:other", "lab:me", NOW), "-");
+        assert_eq!(
+            carried_by(q, "sidA", "moved:coord moved on (done)", "lab:me", NOW),
+            "-"
+        );
+    }
+
+    /// ar-4582: a queued <slug>-close item held by its at: time carries the open item.
+    #[test]
+    fn a_queued_slug_close_item_held_by_its_at_time_carries_the_open_item_so_the_session_is_not_stalled(
+    ) {
+        let q = r#"{"slug":"ar-4554","state":"running","sessions":"sidA"}
+{"slug":"ar-4554-close","state":"queued","ready":"2099-01-01T00:00:00Z"}
+{"slug":"ar-4555-close","state":"queued","ready":"2099-01-01T00:00:00Z"}
+{"slug":"ar-4556-close","state":"done","ready":"2099-01-01T00:00:00Z"}
+{"state":"queued"}"#;
+        assert_eq!(
+            carried_by(q, "sidA", "own:ar-4554", "lab:me", NOW),
+            "ar-4554-close"
+        );
+        assert_eq!(carried_by(q, "sidA", "own:ar-4556", "lab:me", NOW), "-");
+        // a slugless queued row does not drop a running carrier
+        let more = format!(
+            "{q}\n{}",
+            r#"{"slug":"fix-1","state":"running","from":"item:ar-4554","sessions":"sidB"}"#
+        );
+        assert_eq!(
+            carried_by(&more, "sidA", "own:ar-4554", "lab:me", NOW),
+            "ar-4554-close,fix-1"
+        );
+        // its at: time passed and it is still queued (starved), or it has no ready time: not carried
+        let starved = r#"{"slug":"ar-4554-close","state":"queued","ready":"2020-01-01T00:00:00Z"}
+{"slug":"ar-4554-close","state":"queued"}"#;
+        assert_eq!(
+            carried_by(starved, "sidA", "own:ar-4554", "lab:me", NOW),
+            "-"
+        );
+    }
+
     #[test]
     fn item_landers_reads_own_running_land_items() {
         let q = r#"{"slug":"b","state":"running","pr_owner":"land"}

@@ -565,6 +565,35 @@ mod tests {
         assert_eq!(store_name("Git.Example", "o/r"), "git.example/o/r");
     }
 
+    /// A Forgejo-canonical checkout (the mirror marker) with no remote on a listed host is Unlisted
+    /// (agent-land's fj-detect stops at exit 2), never GitHub, so nothing falls back to gh.
+    #[test]
+    fn a_marked_checkout_with_no_remote_on_a_listed_host_is_unlisted_never_github() {
+        let root = std::env::temp_dir().join(format!("unlisted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let c = root.join("hc");
+        std::fs::create_dir_all(c.join(".forgejo/workflows")).unwrap();
+        std::fs::write(c.join(MARKERS[0]), "").unwrap();
+        let (dir, state) = (c.to_str().unwrap(), root.join("state"));
+        let hosts = Hosts("elsewhere.example".into());
+        let git_ok = |args: &[&str]| assert!(git(dir, args).is_some(), "git {args:?}");
+        git_ok(&["init", "-q"]);
+        git_ok(&["remote", "add", "origin", "https://github.com/o/hc.git"]);
+        assert_eq!(forge_remote(dir, &hosts, &state), Err(NotForgejo::Unlisted));
+        // NEGATIVE CONTROL: a remote on the listed host is the one it lands on
+        git_ok(&[
+            "remote",
+            "add",
+            "forgejo",
+            "https://elsewhere.example/o/hc.git",
+        ]);
+        assert_eq!(
+            forge_remote(dir, &hosts, &state),
+            Ok(("forgejo".to_string(), "elsewhere.example/o/hc".to_string()))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     // fleet_sessions_prs.bats "so_checkout_store_key" cases, which now run through this function.
     #[test]
     fn a_checkout_store_key_is_the_stores_host_for_an_alias_and_owner_repo_for_github() {

@@ -11,7 +11,7 @@
      cannot fail is not a test. If something could not be verified, say so
      explicitly rather than leaving it implied. -->
 
-- [ ] CI `gate` green: it is red unless `fast` (`tests/broad.txt` and the bats files this PR edits), `rust`, `notes`, `skills` and `lint` all ran and passed; the merge queue runs every test, the ui tier included, before it merges (an agent session runs no test on the workstation)
+- [ ] CI `gate` green: it is red unless `fast` (`tests/broad.txt`, the bats files this PR edits and `tests/pins.txt`'s files for the paths it changes), `rust`, `notes`, `skills` and `lint` all ran and passed; the merge queue runs every test, the ui tier included, before it merges (an agent session runs no test on the workstation)
 - [ ] A new test's negative control: the CI run that went red on the commit breaking its subject
 
 ## Skills

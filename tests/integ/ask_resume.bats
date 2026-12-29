@@ -268,7 +268,7 @@ EOF
   INVOCATION_ID=abc run ask-resume "$id"
   assert_success
   run calls
-  assert_output --partial 'systemd-run --user --scope --quiet setsid -f env AGENT_QUEUE_ITEM=ask-resume-'
+  assert_output --partial 'systemd-run --user --scope --expand-environment=no --quiet setsid -f env AGENT_QUEUE_ITEM=ask-resume-'
   assert_output --partial $'\nagentctl-run --agent ask-resume -p /captain alpha go'
   # negative control: a resume started outside a unit uses setsid alone
   : > "$NOTES_FIXTURE/calls.log"

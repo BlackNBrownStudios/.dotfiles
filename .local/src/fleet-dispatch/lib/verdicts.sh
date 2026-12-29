@@ -496,8 +496,9 @@ shape_brief() {
   # rec ask: the judge's human step is a decision (skip_move), a choice the human answers by an ask, never a sheet line.
   [ "${6:-}" != ask ] ||
     how="Its human step is a decision, which is an ask (capabilities.md), never a sheet line. When the row, its links or a check you can run already settle it, rewrite the row in place to the agent work that is left. Else post that decision as one ask in plain words with your pick (agent-ask post --recommend), gate the row on it (notes ptask $1 --owner agent tag --add ask/<its id> $2), and rewrite the row in place so the work after the answer is agent work, S or M with a brief."
-  printf 'Shape agent row %s of %s, which no worker can take as it reads (%s). %s Change no code. A row kept in place: agent-queue return %s --why "shaped in place", so dispatch picks it; a split: agent-queue move %s done --status ok. Row: %s\n' \
-    "$2" "$1" "$4" "$how" "$2" "$2" "$5"
+  # The judge reads a brief cut to DISPATCH_DETAIL_CHARS, so a brief whose goal or check sits past it is skipped as unclear (ar-11438).
+  printf 'Shape agent row %s of %s, which no worker can take as it reads (%s). %s The judge reads only the first %s characters of a brief, so put goal, do and check inside them and any history after them. Change no code. A row kept in place: agent-queue return %s --why "shaped in place", so dispatch picks it; a split: agent-queue move %s done --status ok. Row: %s\n' \
+    "$2" "$1" "$4" "$how" "${DISPATCH_DETAIL_CHARS:?}" "$2" "$2" "$5"
 }
 
 # suggest [--json] -- the Candidates list: every open agent-lane row (and every row a worker takes)
@@ -505,12 +506,12 @@ shape_brief() {
 # carries `why`; `auto`, whether a worker in workers.json takes it (widening one is a line there);
 # `verdict`, the latest under this policy for this text, or `unjudged`; and `blocked`, every counted reason it would not start (the walk's nobody,
 # a gate not yet clear (gate_wait), triage's (the ask that holds a cause it spent: TRIAGE_SPENT_FILE, a row of any key
-# of the cause, none once the file is older than TRIAGE_SPENT_STALE_MIN), size, the judge's skip; a row whose gates cleared
+# of the cause, none once the file is older than SPENT_STALE_MIN, triage_files.rs), size, the judge's skip; a row whose gates cleared
 # reads neither size nor skip, as picks does not), with `active` on a row no worker takes when its repo moved
 # in the last day. Display only: it never judges, claims or queues (`store suggest`, suggest.rs).
 cmd_suggest() {
   load_gates; load_pool_idle
-  (walk_env; export TRIAGE_SPENT_FILE TRIAGE_SPENT_STALE_MIN TRIAGE_ROUTES; printf '%s\x1d\x1d%s' "${GATES_OUT:-}" "${POOL_IDLE:-}" | dispatch_store suggest -- "$@")
+  (walk_env; export TRIAGE_SPENT_FILE TRIAGE_ROUTES; printf '%s\x1d\x1d%s' "${GATES_OUT:-}" "${POOL_IDLE:-}" | dispatch_store suggest -- "$@")
 }
 
 # candidates_write -- `suggest --write`: the `suggest --json` lines in CANDIDATES, in place of the last

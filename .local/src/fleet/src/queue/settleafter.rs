@@ -270,8 +270,9 @@ impl Settle<'_> {
     }
 
     /// settle_taker: the live item that took over the failed `slug`'s work, if any: another active item of the same
-    /// project, outside the chain, that lists a PR the failed item listed (pr: or open_pr:), else one that names
-    /// #of/<slug> in its brief or tags and lists a PR. A PR either side marks partial: yes is shared by design (a
+    /// project, outside the chain, that is the failed job's session (from: item:<slug>, slug job_fix(slug), which
+    /// reap files before the close, ar-11973), else one that lists a PR the failed item listed (pr: or open_pr:),
+    /// else one that names #of/<slug> in its brief or tags and lists a PR. A PR either side marks partial: yes is shared by design (a
     /// multi-phase PR), so it is no takeover. An item that already closed ok is not searched (done/ is large and the
     /// tick is frequent); a miss falls to the return or the ask. In process, with no fork per item: this runs under
     /// the exclusive lock on each reap tick (ar-10204).
@@ -283,6 +284,7 @@ impl Settle<'_> {
         } else {
             Vec::new()
         };
+        let (fix, from) = (job_fix(slug), format!("item:{slug}"));
         let mut via = None;
         for st in store::ACTIVE {
             for f in store::items_in(&self.s.dir.join(st)) {
@@ -292,6 +294,9 @@ impl Settle<'_> {
                 }
                 if c.items.iter().any(|(x, _)| *x == s) {
                     continue;
+                }
+                if s == fix && field(&f, "from") == from {
+                    return Some(s);
                 }
                 let tp = prs_of(&field(&f, "pr"), &field(&f, "open_pr"));
                 if tp.is_empty() || !field(&f, "partial").is_empty() {
@@ -504,7 +509,7 @@ impl Settle<'_> {
     }
 
     /// settle_stamp: each queued item after the failed `slug` that does not name the ask yet gets dead_ask: <aid>,
-    /// and the record an item-set line for it (the queue stage takes only item-* actions, flow.json).
+    /// and the record an item-set line for it (the queue stage takes only item-* actions, the pipeline).
     fn stamp(&self, slug: &str, aid: &str) -> Result<(), i32> {
         let _lock = exclusive(self.s)?;
         let Some(c) = self.failed(slug)? else {
@@ -997,6 +1002,13 @@ fn no_return_why(slug: &str, f: &Facts) -> String {
     }
 }
 
+/// The slug of the session item a failed job `slug` files (fleet-dispatch reap, JOB_FAIL=session): its first 36
+/// characters and `-fix`, so the filed slug stays within a slug's length.
+pub fn job_fix(slug: &str) -> String {
+    let short: String = slug.chars().take(36).collect(); // mechanism: a slug's length less `-fix`
+    format!("{short}-fix")
+}
+
 /// `after` with `slug` replaced by `taker`, each word once (word_list).
 fn regated(after: &str, slug: &str, taker: &str) -> String {
     let swapped: Vec<&str> = after
@@ -1063,6 +1075,13 @@ mod tests {
         assert!(names_word("redo,#of/fa,x", "#of/fa"));
         assert!(!names_word("redo #of/fab", "#of/fa"));
         assert!(!names_word("redo x#of/fa", "#of/fa"));
+    }
+
+    #[test]
+    fn a_job_fix_slug_keeps_36_characters_of_the_job_s() {
+        assert_eq!(job_fix("deploy"), "deploy-fix");
+        let long = "a".repeat(50);
+        assert_eq!(job_fix(&long), format!("{}-fix", &long[..36]));
     }
 
     #[test]

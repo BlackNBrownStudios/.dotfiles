@@ -410,7 +410,9 @@ pub(super) fn orphan_ids(items: &str, feed: &str) -> Option<String> {
     row_owners(items, feed, "orphan-ids")
 }
 
-fn landed_epics(board: &Temp, projects: &str) -> Option<Temp> {
+/// The open epics whose every leaf has landed, each `{id, project, done, ...}` (`store landed-epics`
+/// over the board file and the projects text); None when the op failed.
+fn landed_records(board: &Temp, projects: &str) -> Option<Vec<Value>> {
     let (rc, out) = io::store(
         &strs(&[
             "landed-epics",
@@ -422,11 +424,29 @@ fn landed_epics(board: &Temp, projects: &str) -> Option<Temp> {
         projects.as_bytes(),
     );
     (rc == 0).then_some(())?;
-    let Value::Arr(epics) = json::parse(out.trim())? else {
-        return None;
-    };
-    let ids: Vec<Value> = epics.iter().map(|e| e.at("id").clone()).collect();
+    match json::parse(out.trim())? {
+        Value::Arr(epics) => Some(epics),
+        _ => None,
+    }
+}
+
+fn landed_epics(board: &Temp, projects: &str) -> Option<Temp> {
+    let ids: Vec<Value> = landed_records(board, projects)?
+        .iter()
+        .map(|e| e.at("id").clone())
+        .collect();
     Temp::new((Value::Arr(ids).to_json() + "\n").as_bytes()).ok()
+}
+
+/// The landed epics `landed_unverified` counts, as `{id, project, done}` records, for the lines under
+/// the chain table; None when the board or the projects cannot be read.
+pub(super) fn landed_named(cache: &Cache) -> Option<Vec<Value>> {
+    let board = Temp::new(feed_text(cache)?.as_bytes()).ok()?;
+    let projects: String = super::reads::projects(cache)?
+        .iter()
+        .map(|v| v.to_json() + "\n")
+        .collect();
+    landed_records(&board, &projects)
 }
 
 /// orphan_held over the links: the started-orphan lines a session still holds dropped.
@@ -760,8 +780,8 @@ fn pipeline(r: &Run) -> (i32, String) {
         "pipeline-json",
         "--now",
         &t.to_string(),
-        "--registry",
-        &agent_core::stages::file().display().to_string(),
+        "--factory-dir",
+        &agent_core::factory::dir().display().to_string(),
         "--profile",
         &profile(),
         "--conf-dir",

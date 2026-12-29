@@ -803,3 +803,304 @@ fn a_headless_runs_replay_is_done_whatever_its_facts_until_reap_closes_it() {
         "DONE headless run ended; its window shows the transcript until fleet-dispatch reap closes it"
     );
 }
+
+#[test]
+fn a_clean_session_with_no_plan_pr_or_item_is_chat_and_so_is_one_outside_git() {
+    // 2026-11-05: hub/dotfiles:3 and :17, the human's own Q&A, read UNCLEAR and were escalated once
+    // and never acted on. CHAT names whose they are; the close verdict waits FLEET_IDLE_CLOSE_MIN.
+    let r = conf();
+    assert_eq!(
+        b(&r, "idle 0 0 0 30 1 0 0 - - - 1"),
+        "CHAT clean, nothing on the branch, no plan file, no queue item: the human's conversation"
+    );
+    assert_eq!(
+        b(&r, "idle 0 0 0 30 0 0 0 - - - 1"),
+        "CHAT not in a git repo"
+    );
+    // not finished, so a self-initiated /wind-down auto refuses it; only the shepherd's CHAT nudge closes it
+    assert!(!finished(&r, "idle 0 0 0 30 1 0 0 - - - 1"));
+    // under FLEET_IDLE_MIN it is still WORKING: the human may be mid-thought
+    assert_eq!(b(&r, "idle 0 0 0 5 1 0 0 - - - 1"), "WORKING idle 5m");
+}
+
+#[test]
+fn a_queue_item_decides_a_clean_planless_branch_moved_on_done_running_here_stalled() {
+    // 2026-11-05: agent-21's item was requeued and agent-26's moved on; both read UNCLEAR for a day
+    let r = conf();
+    let clean = "idle 0 0 0 30 1 0 0 - - - 1 - - - - - - -";
+    let q = "'moved:dbr-p8 moved on (queued)'";
+    assert_eq!(
+        b(&r, &format!("{clean} {q}")),
+        "DONE clean, nothing on the branch, no plan file, its item dbr-p8 moved on (queued)"
+    );
+    assert!(finished(&r, &format!("{clean} {q}")));
+    assert_eq!(wb(&r, &format!("'' {clean} {q}")), "");
+    assert_eq!(
+        b(&r, &format!("{clean} own:dbr-p8")),
+        "STALLED clean, nothing on the branch, no plan file, its item dbr-p8 is running here"
+    );
+    assert!(!finished(&r, &format!("{clean} own:dbr-p8")));
+    assert_eq!(
+        wb(&r, &format!("'' {clean} own:dbr-p8")),
+        "no plan file and nothing merged; its item dbr-p8 is running here"
+    );
+    // unlanded work and a plan still win over the item
+    assert_eq!(
+        b(
+            &r,
+            &format!("idle 0 0 0 30 1 3 0 - - - 1 - - - - - - - {q}")
+        ),
+        "STALLED 3 dirty file(s), no PR"
+    );
+    assert_eq!(
+        b(
+            &r,
+            &format!("idle 0 0 0 30 1 0 0 - - - 1 - 1/2 'Phase 2' - - - - {q}")
+        ),
+        "LANDED clean, nothing on the branch, next phase: Phase 2"
+    );
+    // a removed worktree has nothing left to land
+    assert_eq!(
+        b(&r, "idle 0 0 0 30 gone 0 0 - - - 1"),
+        "DONE its worktree was removed"
+    );
+    assert!(finished(&r, "idle 0 0 0 30 gone 0 0 - - - 1"));
+    assert_eq!(wb(&r, "'' idle 0 0 0 30 gone 0 0 - - - 1"), "");
+    assert_eq!(b(&r, "idle 0 0 0 5 gone 0 0 - - - 1"), "WORKING idle 5m");
+}
+
+#[test]
+fn a_deferred_phase_counts_as_done_every_phase_done_or_queued_holds_the_item_open() {
+    // ar-2244, 2026-11-13 agent-32, fuzzy-napping-music-p3: the session parked its phase with [-]
+    // under a board row. plan_phases reading [-] as done is plan-phases.sh's, still in its bats case.
+    assert_eq!(
+        b(
+            &conf(),
+            "idle 0 0 0 30 1 0 0 2337 MERGED PASS 1 - 2/2 - - - - - own:fuzzy-napping-music-p3"
+        ),
+        "STALLED PR #2337 merged, tree clean, its item fuzzy-napping-music-p3 is still open with every phase done or queued"
+    );
+}
+
+#[test]
+fn a_missing_recorded_plan_is_stalled_never_done_unless_its_item_moved_on() {
+    // ar-2368
+    let r = conf();
+    let merged = "idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - missing -";
+    assert_eq!(
+        b(&r, merged),
+        "STALLED PR #875 merged, tree clean, its plan file is missing"
+    );
+    assert!(!finished(&r, merged));
+    assert_eq!(wb(&r, &format!("'' {merged}")), "its plan file is missing");
+    // an item still running here is never read as every phase done or queued
+    assert_eq!(
+        wb(
+            &r,
+            "'' idle 0 0 0 30 1 0 0 - - - 1 - missing - - - - - own:x-1"
+        ),
+        "its plan file is missing; its item x-1 is running here"
+    );
+    // negative control: no plan recorded at all is still one phase, DONE once its PR merged
+    assert_eq!(
+        b(&r, "idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - - -"),
+        "DONE PR #875 merged, tree clean, no plan file, its PR landed"
+    );
+    // an item that moved on took the work with it
+    let moved = "idle 0 0 0 30 1 0 0 - - - 1 - missing - - - - - 'moved:x-1 moved on (done)'";
+    assert_eq!(
+        b(&r, moved),
+        "DONE clean, nothing on the branch, its plan file is missing, its item x-1 moved on (done)"
+    );
+    assert_eq!(wb(&r, &format!("'' {moved}")), "");
+}
+
+#[test]
+fn a_background_shell_waits_fleet_shell_stale_min_only_on_a_gate_a_test_or_a_subagent() {
+    // 2026-11-03: 13 of 24 "WORKING shell" sessions waited on no gate or test, idle up to 107m.
+    let r = conf();
+    assert_eq!(
+        b(&r, "shell 0 0 0 25 1 0 0 875 MERGED PASS 1 - 2/3 x - jobs"),
+        "LANDED PR #875 merged, tree clean, next phase: x, background shell is not a gate or test"
+    );
+    assert_eq!(
+        b(&r, "shell 0 0 0 25 1 2 0 - - - 1 - 1/2 x - none"),
+        "STALLED 2 dirty file(s), no PR, background shell is not a gate or test"
+    );
+    // negative controls: real waits, unknown class (an older agent-panel) and under FLEET_IDLE_MIN
+    for job in ["gate", "test", "agent", "human", "-"] {
+        assert_eq!(
+            b(
+                &r,
+                &format!("shell 0 0 0 90 1 0 0 875 MERGED PASS 1 - 2/3 x - {job}")
+            ),
+            "WORKING shell",
+            "{job}"
+        );
+    }
+    assert_eq!(
+        b(&r, "shell 0 0 0 19 1 0 0 875 MERGED PASS 1 - 2/3 x - jobs"),
+        "WORKING shell"
+    );
+}
+
+#[test]
+fn a_background_subagent_is_working_over_this_trees_finished_facts_until_fleet_shell_stale_min() {
+    // ar-69, 2026-11-03: agent-10 read DONE and agent-56 LANDED while a background subagent worked a phase
+    // in its own worktree; Claude leaves a session idle, not shell, for a subagent.
+    let r = conf();
+    assert_eq!(
+        b(&r, "idle 0 0 0 25 1 0 0 875 MERGED PASS 1 - 3/3 - - agent"),
+        "WORKING subagent running"
+    );
+    assert_eq!(
+        b(&r, "idle 0 0 0 119 1 0 0 875 MERGED PASS 1 - 2/3 x - agent"),
+        "WORKING subagent running"
+    );
+    assert_eq!(
+        b(&r, "idle 0 0 0 120 1 0 0 875 MERGED PASS 1 - 2/3 x - agent"),
+        "LANDED PR #875 merged, tree clean, next phase: x, subagent running over 120m"
+    );
+    assert_eq!(
+        b(&r, "idle 0 1 0 25 1 0 0 - - - 1 - - - - agent"),
+        "NEEDS 1 pending ask(s), carrying on"
+    );
+    // a finished plan's shell waits on a subagent before DONE
+    assert_eq!(
+        b(&r, "shell 0 0 0 25 1 0 0 875 MERGED PASS 1 - 3/3 - - agent"),
+        "WORKING shell"
+    );
+    assert_eq!(
+        b(
+            &r,
+            "shell 0 0 0 120 1 0 0 875 MERGED PASS 1 - 3/3 - - agent"
+        ),
+        "DONE PR #875 merged, tree clean, all 3 phases done, background shell idle over 120m"
+    );
+    // negative controls: an idle session with any other open job, or under FLEET_IDLE_MIN, and a
+    // finished plan's shell on a plain job
+    for job in ["jobs", "none", "gate", "-"] {
+        assert_eq!(
+            b(
+                &r,
+                &format!("idle 0 0 0 25 1 0 0 875 MERGED PASS 1 - 3/3 - - {job}")
+            ),
+            "DONE PR #875 merged, tree clean, all 3 phases done",
+            "{job}"
+        );
+    }
+    assert_eq!(
+        b(&r, "idle 0 0 0 19 1 0 0 875 MERGED PASS 1 - 3/3 - - agent"),
+        "WORKING idle 19m"
+    );
+    // and a gate or test left running past a finished plan is not its work
+    for job in ["jobs", "gate", "test"] {
+        assert_eq!(
+            b(
+                &r,
+                &format!("shell 0 0 0 25 1 0 0 875 MERGED PASS 1 - 3/3 - - {job}")
+            ),
+            "DONE PR #875 merged, tree clean, all 3 phases done, background shell still running",
+            "{job}"
+        );
+    }
+}
+
+#[test]
+fn a_sessions_own_background_ansible_playbook_apply_reads_as_a_build_wait_not_a_plain_job() {
+    // ar-8686, 2026-12-09 agent-8 (ucp-4535): an arc-pool apply ran in the background and drew a LANDED nudge.
+    // Which process reads build: waits.rs live_wait_reads_the_shipped_conf_lines_at_the_start_of_an_argv.
+    let r = conf();
+    assert_eq!(
+        b(&r, "shell 0 0 0 37 1 0 0 875 MERGED PASS 1 - 2/3 x - build"),
+        "WORKING shell"
+    );
+    has(
+        b(&r, "shell 0 0 0 37 1 0 0 875 MERGED PASS 1 - 2/3 x - jobs"),
+        "background shell is not a gate or test",
+    );
+}
+
+#[test]
+fn a_silent_agent_land_is_a_queue_gate_whatever_its_output_age() {
+    // ar-2244, 2026-11-13: agent-1 (#2421 queued behind #2514), agent-13 and agent-3 read "background shell
+    // idle over 120m": agent-land waits on a queued run with no limit. The process: waits.rs live_wait_reads_a_session_checkouts_gates.
+    assert_eq!(
+        b(
+            &conf(),
+            "shell 0 0 0 300 1 0 0 2421 OPEN PEND 1 - 2/3 x - queue"
+        ),
+        "WORKING shell"
+    );
+}
+
+#[test]
+fn a_shell_waiting_on_itself_is_not_working_and_is_a_blocker_on_the_row() {
+    // ar-1118, 2026-11-09 agent-51: a shell waited 100m on tail --pid=<its own pid> while the row read WORKING.
+    // the reason is the rule's HUNG_REASON (defaults.conf); the test rule's is HUNG
+    let r = conf();
+    // an open green PR, 25m idle: a real gate would read WORKING shell
+    assert_eq!(
+        b(&r, "shell 0 0 0 25 1 0 0 875 OPEN PASS 1 - 2/3 next - gate"),
+        "WORKING shell"
+    );
+    assert_eq!(
+        b(&r, "shell 0 0 0 25 1 0 0 875 OPEN PASS 1 - 2/3 next - hung"),
+        "STALLED PR #875 green, not merged, HUNG"
+    );
+    // just ended a turn: not yet
+    assert_eq!(
+        b(&r, "shell 0 0 0 19 1 0 0 875 OPEN PASS 1 - 2/3 next - hung"),
+        "WORKING shell"
+    );
+    has(
+        wb(
+            &r,
+            "'' shell 0 0 0 25 1 0 0 875 OPEN PASS 1 - 2/3 next - hung",
+        ),
+        "HUNG",
+    );
+    // negative controls: any other job names no such blocker, nor does a session that is not in a shell
+    for line in [
+        "'' shell 0 0 0 25 1 0 0 875 OPEN PASS 1 - 2/3 next - gate",
+        "'' idle 0 0 0 25 1 0 0 875 OPEN PASS 1 - 2/3 next - hung",
+    ] {
+        let got = wb(&r, line);
+        assert!(!got.contains("HUNG"), "{line}: {got}");
+    }
+    // a finished plan is DONE and told to stop its shell: not a blocker
+    assert_eq!(
+        wb(
+            &r,
+            "'' shell 0 0 0 25 1 0 0 875 MERGED PASS 1 - 3/3 - - hung"
+        ),
+        ""
+    );
+}
+
+#[test]
+fn self_wait_reads_a_tail_pid_on_another_process_as_an_event_wait_and_the_row_stays_working() {
+    // ar-2426 and ar-5664: a `tail --pid <pid>` on another process, or a background `gh event listen`, is the
+    // event wait the rules ask for. Which process reads wait: waits.rs tail_wait_tells_a_deadlock_from_an_event_wait.
+    let r = conf();
+    assert_eq!(
+        b(&r, "shell 0 0 0 25 1 0 0 875 MERGED PASS 1 - 2/3 x - wait"),
+        "WORKING shell"
+    );
+    assert_eq!(
+        b(&r, "shell 0 0 0 25 1 0 0 875 OPEN PENDING 1 - 1/3 x - wait"),
+        "WORKING shell"
+    );
+    // past FLEET_SHELL_STALE_MIN it is bucketed on its facts, as a gate is
+    assert_eq!(
+        b(&r, "shell 0 0 0 120 1 0 0 875 MERGED PASS 1 - 2/3 x - wait"),
+        "LANDED PR #875 merged, tree clean, next phase: x, background shell idle over 120m"
+    );
+    // negative control: a shell the transcript could not class, with no such tail, is still not a wait
+    assert_eq!(
+        b(&r, "shell 0 0 0 25 1 0 0 875 MERGED PASS 1 - 2/3 x - jobs"),
+        "LANDED PR #875 merged, tree clean, next phase: x, background shell is not a gate or test"
+    );
+}
+
+mod items;

@@ -761,7 +761,7 @@ load 'main'
   assert_equal "$(jq -r 'select(.key == "gr-1") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage spent its cause: ask Ask1 decides it'
   assert_equal "$(jq -r 'select(.key == "gr-3") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage spent its cause: no ask holds it yet'
   assert_equal "$(jq -r 'select(.key == "gr-5") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage spent its cause: ask Ask1 decides it'
-  # negative control: a spent file no triage pass wrote in TRIAGE_SPENT_STALE_MIN names no ask
+  # negative control: a spent file no triage pass wrote in SPENT_STALE_MIN (triage_files.rs, 60) names no ask
   touch -d '-2 hours' "$TRIAGE_SPENT_FILE"
   run cmd_suggest --json
   assert_success

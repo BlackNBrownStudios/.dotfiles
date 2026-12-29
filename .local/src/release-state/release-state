@@ -60,7 +60,7 @@ STATE_DIR="${RELEASE_STATE_DIR:-$(store_dir releases --write)}" || exit 2
 STATE="$STATE_DIR/state.json"
 KUBECTL="${KUBECTL:-kubectl}"
 # Timeout guard on every external call (git fetch, kubectl, curl), in seconds.
-PROBE_TIMEOUT="${RELEASE_PROBE_TIMEOUT:-20}" # mechanism: a guard on each external call
+PROBE_TIMEOUT=20 # mechanism: a guard on each external call
 # How many deployments a row keeps: what the opened row lists, and how far back PREV can look.
 DEPLOY_HISTORY=10
 # How many tags a project's release history keeps, newest first.
@@ -100,7 +100,7 @@ now_epoch() { date +%s; }
 command -v jq >/dev/null 2>&1 || die "jq is not installed"
 
 MAP="$(project_map_file)"
-# Who may cut a repo's tags: the release-cut lane's registry (`cut_workflow` per repo key). Read
+# Who may cut a project's tags: the release-cut lane's registry (`cut_workflow` per project key). Read
 # here, never copied: provenance holds a tag to it.
 RELEASE_CUT_CONF="${RELEASE_CUT_CONF:-$HOME/.config/release-cut/projects.json}"
 # The bot a workflow's GITHUB_TOKEN records a Deployment as (GraphQL drops REST's `[bot]`).

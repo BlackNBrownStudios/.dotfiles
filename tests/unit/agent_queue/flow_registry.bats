@@ -1,14 +1,15 @@
 #!/usr/bin/env bats
-# flow.json (plans lib-caller-sh-69-caller-hand-breezy-prism P1, ar-7245, and expressive-conjuring-twilight P2,
-# ar-7261): the one list of the work flow's states, arrows, loops and exits, the private overlay's
-# ~/.config/agentctl/flow.json. Code reads it; CI reads this public fixture, tests/fixtures/flow/flow.json, as
-# its copy. This file pins:
-#   (a) the table is well formed: version, the six states in order with a label, a chip and a store; an arrow's
+# The pipeline, the factory definition's `pipeline` part (plans lib-caller-sh-69-caller-hand-breezy-prism P1, ar-7245,
+# expressive-conjuring-twilight P2, ar-7261, and the factory plan P2, ar-11657): the one list of the work flow's states,
+# arrows, loops and exits, in the private overlay's ~/.config/agentctl/factory/factory.json. Code reads it there
+# (agent_core::stages); CI reads this public fixture's, tests/fixtures/factory/factory/factory.json, as its copy. This
+# file pins:
+#   (a) the table is well formed: the six states in order with a label, a chip and a store; an arrow's
 #       fields, hold and ledger names; each loop and exit over states that exist, counted by a ledger stage and
 #       action the registry takes; one id across arrows, loops and exits;
 #   (b) planted errors are each reported (negative controls): an extra arrow with no owner over an unknown state
 #       sharing a hold, a loop over an unknown state, an exit counted by an action no ledger stage takes;
-#   (c) the real file, the overlay's copy, equals the fixture (skipped where the overlay is absent, as in
+#   (c) the real pipeline, the overlay's, equals the fixture's (skipped where the overlay is absent, as in
 #       public CI; the queue-doc workflow runs it where it is, and a skip fails that run).
 #   (d) the docs name exactly the registry's arrows, loops and exits (plans P1b, ar-7255, and expressive-conjuring-twilight
 #       P6, ar-7265): ARCHITECTURE.md "Words" is the one picture, so its diagram names each arrow, and its entries that open
@@ -20,18 +21,22 @@
 #       on an arrow (its hold is its switch), an arrow's `passes` a sentence when set (P6, ar-7723), a state's or arrow's `question` a sentence when set, and each loop's and
 #       exit's `governed_by` naming an arrow or null. Planted
 #       errors of each kind are the negative controls; the doc headings are read from the overlay, so skipped like (c).
-# DOTFILES_PRIVATE names the overlay checkout (default ~/.dotfiles-private, the main checkout, which lacks the file
-# until the private PR lands); run it from a worktree with DOTFILES_PRIVATE pointing at the sibling private worktree.
-# Each check takes the file as an argument, so a negative control runs it on a planted copy.
+# DOTFILES_PRIVATE names the overlay checkout (default ~/.dotfiles-private, the main checkout); run it from a worktree
+# with DOTFILES_PRIVATE pointing at the sibling private worktree. Each check takes a pipeline file as an argument (setup
+# lifts each definition's part into one), so a negative control runs it on a planted copy.
 
 setup() {
   load '../../vendor/bats-support/load'
   load '../../vendor/bats-assert/load'
   load '../../helpers/private'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../../.." && pwd)"
-  FIXTURE="$REPO_ROOT/tests/fixtures/flow/flow.json"
+  FIXTURE="$BATS_TEST_TMPDIR/fixture-pipeline.json"
+  jq .pipeline "$REPO_ROOT/tests/fixtures/factory/factory/factory.json" >"$FIXTURE"
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
-  REAL="$PRIVATE/.config/agentctl/flow.json"
+  REAL_DEF="$PRIVATE/.config/agentctl/factory/factory.json"
+  # REAL exists only when the overlay's definition has a pipeline, so `[ -f "$REAL" ]` asks that.
+  REAL="$BATS_TEST_TMPDIR/real-pipeline.json"
+  jq -e '.pipeline | objects' "$REAL_DEF" >"$REAL" 2>/dev/null || rm -f "$REAL"
   ARCH_MD="$PRIVATE/.config/agentctl/ARCHITECTURE.md"
 }
 
@@ -58,7 +63,8 @@ word_entries() {
 # have_docs -> fails naming the first of the overlay's registry and ARCHITECTURE.md that is missing
 have_docs() {
   local f
-  for f in "$REAL" "$ARCH_MD"; do [ -f "$f" ] || fail "no $f: the overlay must carry the registry and the doc that names its arrows, loops and exits"; done
+  [ -f "$REAL" ] || fail "no pipeline in $REAL_DEF: the overlay's definition must carry the registry its doc names"
+  [ -f "$ARCH_MD" ] || fail "no $ARCH_MD: the overlay must carry the doc that names the pipeline's arrows, loops and exits"
 }
 
 # heading_anchors <file.md> -> each heading's anchor, GitHub's way (trailing space trimmed, lowercased, punctuation but -
@@ -69,7 +75,7 @@ heading_anchors() {
     sed -E 's/[^a-z0-9 _-]//g; s/ /-/g'
 }
 
-# check_doc_homes <flow.json> -> each state or arrow whose `doc` is no file of either repo or names no heading of it, one
+# check_doc_homes <pipeline.json> -> each state or arrow whose `doc` is no file of either repo or names no heading of it, one
 # a line; none when every step's doc is a heading that exists
 check_doc_homes() {
   local kind id doc path file root
@@ -85,7 +91,7 @@ check_doc_homes() {
   done < <(jq -r '(.states[] | ["state", .id, .doc // ""]), (.arrows[] | ["arrow", .id, .doc // ""]) | @tsv' "$1")
 }
 
-# check_docs <flow.json> <ARCHITECTURE.md> -> each name one side has and the other lacks, one a line; none when
+# check_docs <pipeline.json> <ARCHITECTURE.md> -> each name one side has and the other lacks, one a line; none when
 # Words names exactly the registry's arrows (diagram and entries), loops and exits
 check_docs() {
   local want name list
@@ -96,8 +102,8 @@ check_docs() {
       "loop entries") want=$(jq -r '.loops[].id' "$1" | sort); list=$(word_entries loop "$2") ;;
       *) want=$(jq -r '.exits[].id' "$1" | sort); list=$(word_entries exit "$2") ;;
     esac
-    comm -23 <(echo "$want") <(grep . <<<"$list") | sed "s/^/ARCHITECTURE.md Words $name: no /; s/\$/ (flow.json has it)/"
-    comm -13 <(echo "$want") <(grep . <<<"$list") | sed "s/^/ARCHITECTURE.md Words $name: names /; s/\$/, which flow.json lacks/"
+    comm -23 <(echo "$want") <(grep . <<<"$list") | sed "s/^/ARCHITECTURE.md Words $name: no /; s/\$/ (the pipeline has it)/"
+    comm -13 <(echo "$want") <(grep . <<<"$list") | sed "s/^/ARCHITECTURE.md Words $name: names /; s/\$/, which the pipeline lacks/"
   done
 }
 
@@ -106,7 +112,6 @@ check_schema() {
   jq -r '
     def strs: type == "array" and all(.[]; type == "string" and length > 0);
     def fields($k): (has($k) | not) or ((.[$k] | type) == "object" and all(.[$k][]; strs and length > 0));
-    (if .version == 1 then empty else "version is not 1" end),
     (if [.states[]?.id] == ["inbox","backlog","queued","running","review","done"] then empty
       else "states are not inbox backlog queued running review done, in that order" end),
     (.states[]? | select((.label | type) != "string" or (.label | length) == 0) | "state \(.id // "?"): no label"),
@@ -253,8 +258,8 @@ check_schema() {
 }
 
 @test "the real registry (the private overlay's copy) is well formed and equals the fixture" {
-  has_private || skip "private: $PRIVATE is not a checkout, flow.json unchecked"
-  [ -f "$REAL" ] || fail "no $REAL: the overlay must carry the registry the tools read"
+  has_private || skip "private: $PRIVATE is not a checkout, its pipeline unchecked"
+  [ -f "$REAL" ] || fail "no pipeline in $REAL_DEF: the overlay must carry the registry the tools read"
   run check_schema "$REAL"
   assert_output ''
   run diff <(jq -S . "$FIXTURE") <(jq -S . "$REAL")
@@ -317,17 +322,17 @@ check_schema() {
   have_docs
   jq '.arrows += [{"id": "planted-arrow"}] | .loops += [{"id": "planted-loop"}] | .exits += [{"id": "planted-exit"}]' "$REAL" >"$BATS_TEST_TMPDIR/s.json"
   run check_docs "$BATS_TEST_TMPDIR/s.json" "$ARCH_MD"
-  assert_output --partial 'ARCHITECTURE.md Words arrow diagram: no planted-arrow (flow.json has it)'
-  assert_output --partial 'ARCHITECTURE.md Words arrow entries: no planted-arrow (flow.json has it)'
-  assert_output --partial 'ARCHITECTURE.md Words loop entries: no planted-loop (flow.json has it)'
-  assert_output --partial 'ARCHITECTURE.md Words exit entries: no planted-exit (flow.json has it)'
+  assert_output --partial 'ARCHITECTURE.md Words arrow diagram: no planted-arrow (the pipeline has it)'
+  assert_output --partial 'ARCHITECTURE.md Words arrow entries: no planted-arrow (the pipeline has it)'
+  assert_output --partial 'ARCHITECTURE.md Words loop entries: no planted-loop (the pipeline has it)'
+  assert_output --partial 'ARCHITECTURE.md Words exit entries: no planted-exit (the pipeline has it)'
   sed 's/--land-->/--land--> x --planted-arrow-->/' "$ARCH_MD" |
     awk '{print} /^- `land`: the arrow from/ {print "- `planted-arrow`: the arrow from x to y."}
          /^- `requeue`: the loop from/ {print "- `planted-loop`: the loop from x to y."}
          /^- `cancelled`: the exit from/ {print "- `planted-exit`: the exit from x."}' >"$BATS_TEST_TMPDIR/a.md"
   run check_docs "$REAL" "$BATS_TEST_TMPDIR/a.md"
-  assert_output --partial 'ARCHITECTURE.md Words arrow diagram: names planted-arrow, which flow.json lacks'
-  assert_output --partial 'ARCHITECTURE.md Words arrow entries: names planted-arrow, which flow.json lacks'
-  assert_output --partial 'ARCHITECTURE.md Words loop entries: names planted-loop, which flow.json lacks'
-  assert_output --partial 'ARCHITECTURE.md Words exit entries: names planted-exit, which flow.json lacks'
+  assert_output --partial 'ARCHITECTURE.md Words arrow diagram: names planted-arrow, which the pipeline lacks'
+  assert_output --partial 'ARCHITECTURE.md Words arrow entries: names planted-arrow, which the pipeline lacks'
+  assert_output --partial 'ARCHITECTURE.md Words loop entries: names planted-loop, which the pipeline lacks'
+  assert_output --partial 'ARCHITECTURE.md Words exit entries: names planted-exit, which the pipeline lacks'
 }

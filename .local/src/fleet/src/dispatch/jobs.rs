@@ -17,6 +17,7 @@ use crate::clock;
 use crate::json::{self, Value};
 use crate::proof;
 use crate::queue::admitops::conf_dir;
+use crate::queue::settleafter::job_fix;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -261,8 +262,12 @@ fn run_output(dir: &Path, runner: &str, r: &Run) -> String {
 
 /// A failed job of a runner whose conf sets JOB_FAIL=session files one oneshot item from it: the job's
 /// own title and task, its tags less at:, and the run's output, queued for a session
-/// (AGENT_QUEUE_START=0: the pass starts it under its gates). Only a close that moved the item calls
-/// it, so a later pass files none again. Why: an After deploy: step runs as a job with no session, and
+/// (AGENT_QUEUE_START=0: the pass starts it under its gates). Reap calls it while the job item is still
+/// running, before the close, so the close's settle-after finds the -fix and hands it the items waiting
+/// --after on the job (settleafter.rs taker, ar-11973). Two guards stand in for the close that used to come
+/// first: a run whose fail_filed already names this -fix (an earlier pass filed it and its close did not
+/// take) files none again, and a job item no longer running (closed or moved since the list) files none.
+/// Why: an After deploy: step runs as a job with no session, and
 /// only a failed one needs a model to read why (deploy-step, ar-10195). --repeat: a re-queued job that
 /// fails again after its earlier -fix closed ok is a new fault, and a refused add would leave it with
 /// no owner (ar-10948). Once the item is filed, `filed_run` (the runner's fail_filed and the run's finish)
@@ -275,8 +280,7 @@ fn file_session(
     output: impl FnOnce() -> String,
     filed_run: Option<(PathBuf, i64)>,
 ) -> bool {
-    let conf = std::fs::read_to_string(runner_conf(runner)).unwrap_or_default();
-    if !conf.lines().any(opens_session) {
+    if !runner_opens_session(runner) {
         return false;
     }
     let JobFix {
@@ -286,23 +290,23 @@ fn file_session(
         tags,
         task,
     } = job_fail_item(it, runner, ended, &output());
-    let short: String = slug.chars().take(36).collect(); // mechanism: a slug's length less `-fix`
-    let (fix, from) = (format!("{short}-fix"), format!("item:{slug}"));
-    let mut add = vec![
-        "add",
-        "--repeat",
-        "--project",
-        &project,
-        "--priority",
-        &priority,
-    ];
-    add.extend(["--from", &from, "--slug", &fix]);
-    if !tags.is_empty() {
-        add.extend(["--tags", &tags]);
+    let (fix, from) = (job_fix(&slug), format!("item:{slug}"));
+    if filed_run
+        .as_ref()
+        .is_some_and(|(path, at)| filed_for(path, *at, &fix))
+    {
+        sys::logline(&format!(
+            "reaped job {slug}: failed, its run's session item {fix} is already filed"
+        ));
+        return true;
     }
-    add.extend(["--", &task]);
-    let filed = sys::queue(&add).env("AGENT_QUEUE_START", "0").run().rc == 0;
-    if !filed {
+    if !still_running(&slug) {
+        sys::logline(&format!(
+            "reaped job {slug}: no longer running, so no session item is filed for it"
+        ));
+        return false;
+    }
+    if !add_fix(&project, &priority, &from, &fix, &tags, &task) {
         sys::logline(&format!(
             "reaped job {slug}: failed, and filing its session item {fix} was refused; file it by hand"
         ));
@@ -317,6 +321,35 @@ fn file_session(
         sys::logline(&format!("reaped job {slug}: no fail_filed recorded for {runner}'s run, so fleet-liveness still pages a FAILED"));
     }
     recorded
+}
+
+/// Whether the runner's fail_filed at `path` already gives the run finished at `at` to `fix`.
+fn filed_for(path: &Path, at: i64, fix: &str) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|t| t.trim_end() == format!("{at} {fix}"))
+}
+
+/// Whether the job item `slug` still reads running in the queue: the state reap's list saw may be stale.
+fn still_running(slug: &str) -> bool {
+    let r = sys::queue_read(&["show", slug, "--json"]);
+    r.code == 0 && json::parse(&r.out).is_some_and(|it| key_text(&it, "state") == "running")
+}
+
+/// `agent-queue add` of a failed job's session item, queued for the pass to start; true when it took.
+fn add_fix(project: &str, priority: &str, from: &str, fix: &str, tags: &str, task: &str) -> bool {
+    let mut add = vec![
+        "add",
+        "--repeat",
+        "--project",
+        project,
+        "--priority",
+        priority,
+    ];
+    add.extend(["--from", from, "--slug", fix]);
+    if !tags.is_empty() {
+        add.extend(["--tags", tags]);
+    }
+    add.extend(["--", task]);
+    sys::queue(&add).env("AGENT_QUEUE_START", "0").run().rc == 0
 }
 
 /// Reset the failed state of `runner`'s unit, which a recorded session item now owns: triage files a
@@ -343,6 +376,20 @@ fn ran_after(ledger: &str, runner: &str, at: i64) -> bool {
     })
 }
 
+/// Whether a failed job of `runner` files its own session: its conf sets JOB_FAIL=session (file_session).
+pub(crate) fn runner_opens_session(runner: &str) -> bool {
+    runner_name(runner)
+        && std::fs::read_to_string(runner_conf(runner)).is_ok_and(|c| c.lines().any(opens_session))
+}
+
+/// Whether job item `it` failing files its own session, by the runner its `run:` names: the rollup
+/// leaves such a job out, since that session is its follow-up (rollup.rs ends, ar-11268).
+pub(super) fn fails_to_session(it: &Value) -> bool {
+    run_words(it)
+        .first()
+        .is_some_and(|name| runner_opens_session(name))
+}
+
 /// The conf line `JOB_FAIL=session`, quoted or bare, with nothing after it.
 fn opens_session(line: &str) -> bool {
     line.strip_prefix("JOB_FAIL=").is_some_and(|v| {
@@ -353,7 +400,8 @@ fn opens_session(line: &str) -> bool {
 
 /// Close a running job item by the outcome word of its runner's run since the item started. One with
 /// no such run past the grace and no live unit closes failed (the run was skipped by a pause or the
-/// stop switch, or the unit failed before it wrote a record), never left running.
+/// stop switch, or the unit failed before it wrote a record), never left running. A failed one files
+/// its session item first (file_session), so the close's settle-after has a taker for what waits on it.
 fn reap_job(it: &Value, grace: i64) {
     let slug = shell_text(it.at("slug"));
     let words = run_words(it);
@@ -374,23 +422,23 @@ fn reap_job(it: &Value, grace: i64) {
         Some(r) => {
             let ok = matches!(r.word.as_str(), "WORKED" | "NOOP");
             let note = format!("runner {name} ended {}", r.word);
-            let status = if ok { "ok" } else { "failed" };
-            if close(&slug, status, &note, "running", name) && !ok {
-                let filed_run = r.finished.map(|at| (dir.join(name).join("fail_filed"), at));
-                let finished = r.finished;
-                let owned =
-                    file_session(it, name, &r.word, || run_output(&dir, name, &r), filed_run);
-                let ledger = String::from_utf8_lossy(&ledger);
-                if owned && finished.is_some_and(|at| !ran_after(&ledger, name, at)) {
-                    reset_owned_unit(&slug, name);
-                }
+            if ok {
+                close(&slug, "ok", &note, "running", name);
+                return;
+            }
+            let filed_run = r.finished.map(|at| (dir.join(name).join("fail_filed"), at));
+            let finished = r.finished;
+            let owned = file_session(it, name, &r.word, || run_output(&dir, name, &r), filed_run);
+            let closed = close(&slug, "failed", &note, "running", name);
+            let ledger = String::from_utf8_lossy(&ledger);
+            if closed && owned && finished.is_some_and(|at| !ran_after(&ledger, name, at)) {
+                reset_owned_unit(&slug, name);
             }
         }
         None if clock::now() - since >= grace && !unit_live(name) => {
             let note = format!("runner {name} left no run record {grace} s after the start: its start was skipped (a runners hold) or the unit failed; agentctl status {name}");
-            if close(&slug, "failed", &note, "running", name) {
-                file_session(it, name, "with no run record", String::new, None);
-            }
+            file_session(it, name, "with no run record", String::new, None);
+            close(&slug, "failed", &note, "running", name);
         }
         None => {}
     }
@@ -456,6 +504,18 @@ mod tests {
         std::fs::write(dir.join("m.stdout.log"), &many).unwrap();
         let out = run_output(dir, "m", &run((0, many.len() as u64), (0, 0)));
         assert!(out.starts_with("20\n") && out.ends_with("\n59"), "{out}");
+    }
+
+    #[test]
+    fn filed_for_reads_only_this_run_given_to_this_fix() {
+        let d = Scratch::new("job-filed");
+        let f = d.0.join("fail_filed");
+        std::fs::write(&f, "110 deploy-fix\n").unwrap();
+        assert!(filed_for(&f, 110, "deploy-fix"));
+        // NEGATIVE CONTROL: a later run, another item, or no record is not this run's filing.
+        assert!(!filed_for(&f, 120, "deploy-fix"));
+        assert!(!filed_for(&f, 110, "other-fix"));
+        assert!(!filed_for(&d.0.join("none"), 110, "deploy-fix"));
     }
 
     #[test]

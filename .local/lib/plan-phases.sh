@@ -43,16 +43,6 @@ plan_phases() {
   printf '%s\n' "$o"
 }
 
-# plan_has_open_phase <plan file> -> succeeds when a phase of the plan is unchecked; a plan with no `## Phases`
-# checklist (or no file) has none. plan_for_row asks it; whether a plan is live work at all is plan_open.
-plan_has_open_phase() {
-  plan_phases "$1" | awk -F'\t' '$1 != "-" && $1 < $2 { ok = 1 } END { exit !ok }'
-}
-
-# plan_superseded <plan file> -> succeeds when the first line under its `# ` title says `Superseded by`
-# (`~/.local/src/docs/planning.md`, Phases), in any case: its open phases are another plan's now.
-plan_superseded() { _pp_test plan-superseded "$1"; }
-
 # plan_left <plan file> -> how many phases are not done yet (0 once all are, and for a superseded plan), or
 # "-" with no checklist: the one "all phases done" test, `[ "$(plan_left "$f")" = 0 ]`.
 plan_left() {
@@ -63,7 +53,7 @@ plan_left() {
 
 # plan_open <plan file> -> succeeds while the plan is live work: a file, not superseded, and a phase still
 # unchecked, or no checklist and no `## Results` yet (a single-change plan gets one when it lands). A
-# pointer stub is judged as the plan it names (plan_pointer).
+# pointer stub is judged as the plan it names (crate::plans pointer).
 plan_open() { _pp_test plan-open "$1"; }
 
 # A jq def: does this queue item (agent-queue list --json) carry phases of plan $p? By file name,
@@ -82,13 +72,6 @@ PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
 # fleet-sessions' Rust has the same value (src/sessions/defaults.conf), pinned to this line by a test.
 # shellcheck disable=SC2034  # read by the scripts that source this file
 BOARD_GATED_RE='^(after|at|ask|pr|hold|rbw|nightly|outbox)/'
-
-# plan_pointer <plan file> -> "<canonical plan path> TAB <N>" when the file is a pointer stub, whose
-# opening lines say `Phase N of <path>.md` (a phase plan agent-queue wrote into ~/.claude*/plans/),
-# and that plan exists; else nothing (crate::plans pointer). The queue items name the canonical plan, not the stub, and
-# hold its phase numbers, so a stub's open phase is the canonical's phase N. 2026-11-14: three
-# sessions with a stub read LANDED, next phase, while their phases were queue items.
-plan_pointer() { _pp_store plan-pointer -- "$1"; }
 
 # _md_path <text> <ERE> -> the shortest start of <text> that ends in ".md" with <ERE> matching right after it; rc 1
 # with none. Shortest, so a directory with a space in it still reads and a later ".md" in the line is never taken.
@@ -251,37 +234,6 @@ epic_plans() { _pp_store epic-plans --dirs "$PLAN_DIRS"; }
 # lands (fleet plans::rows_due), so the row the human filed closes with the work and not by hand.
 plan_rows() { _pp_store plan-rows -- "$1"; }
 
-# plan_for_row <row id> [<item>] -> the one approved plan a hand session worked for a board row, else nothing: the
-# plan file named for the row or the item (_live/<id>.md), or one in the approved ledger whose `# ` title opens with
-# the row id (`# ar-7074: ...`, not a title that merely mentions it). Only a plan with an open phase counts, and a
-# pointer stub never does (its phase N is another plan's), so two live plans, or none, name no plan and a caller ticks
-# only where the answer is plain. agent-land reads it when an item and its call name no plan (ar-8335).
-plan_for_row() {
-  local id="${1,,}" it="${2,,}" ledger f c
-  local -a cand=() led=()
-  plan_store_ready 2>/dev/null || return 0
-  ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}"
-  for f in "$id" "$it"; do
-    [[ "$f" =~ ^[a-z0-9][a-z0-9._-]*$ ]] && [ -f "$PLAN_STORE/_live/$f.md" ] && cand+=("$PLAN_STORE/_live/$f.md")
-  done
-  if [[ "$id" =~ ^[a-z0-9]+-[0-9]+$ ]] && [ -s "$ledger" ]; then
-    # The ledger names each plan by the file a session wrote; _live holds them all (~/.claude*/plans link there).
-    mapfile -t led < <(jq -r '.plan // empty | split("/") | last' "$ledger" 2>/dev/null | sort -u)
-    for f in "${led[@]}"; do
-      [ -f "$PLAN_STORE/_live/$f" ] || continue
-      # the file's first `# ` line only: a `# ` comment in a code block is no title
-      awk -v id="$id" 'BEGIN { rc = 1 } /^# / { rc = !(tolower($0) ~ ("^# " id "([^a-z0-9-]|$)")); exit } END { exit rc }' "$PLAN_STORE/_live/$f" && cand+=("$PLAN_STORE/_live/$f")
-    done
-  fi
-  local -A seen=()
-  for c in "${cand[@]}"; do
-    c=$(readlink -f -- "$c")
-    [ -z "${seen[$c]-}" ] || continue
-    seen[$c]=1
-    [ -z "$(plan_pointer "$c")" ] && ! plan_superseded "$c" && plan_has_open_phase "$c" && printf '%s\n' "$c"
-  done | awk 'NR == 1 { p = $0 } END { if (NR == 1) print p }'
-}
-
 # plan_phase_append <plan file> <phase text> -- add `- [ ] <phase text>` after the last line of the plan's
 # `## Phases` section, so no existing phase moves (a chain in the queue carries `phases: <position>`). Written
 # in place, so a link stays a link. Fails with no such section.
@@ -423,7 +375,7 @@ plans_orphaned() {
   _pp_store plan-orphaned <<<"$unheld"
 }
 
-# plan_tick_taken < <plans_orphaned lines> -> a line for each open phase ticked because every row it takes closed done
+# plan_tick_taken < <plans_orphaned lines> -> a line for each open phase ticked because every row it takes, or its own row, closed done, or deferred because its own row was dropped
 # (crate::queue::plantick tick_taken: the proof, the one board read, why). Fails when the board cannot be read.
 plan_tick_taken() { plan_store_ready || return 2; _pp_store plan-tick-taken; }
 

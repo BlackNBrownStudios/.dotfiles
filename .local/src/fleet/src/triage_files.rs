@@ -164,6 +164,10 @@ pub fn setting(name: &str, var: &dyn Fn(&str) -> Option<String>) -> Result<Strin
     }
 }
 
+/// Minutes a triage file stays evidence.
+// mechanism: four fleet-dispatch passes (*:12/15) with no triage rewrite mean triage stopped
+pub const SPENT_STALE_MIN: u64 = 60;
+
 /// A file a triage pass rewrites, when one wrote it in the last `stale_min` minutes and it reads.
 pub fn fresh(file: &Path, stale_min: u64, now: SystemTime) -> Option<Vec<u8>> {
     let fresh = std::fs::metadata(file)

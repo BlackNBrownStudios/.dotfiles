@@ -65,7 +65,7 @@ room_record() {
   [ "$ACCT_RC" = 0 ] || free=0
   [ -z "$kept" ] || [ -z "$ACCT_ROWS" ] || [ -s "$kept" ] || printf '%s' "$ACCT_ROWS" >"$kept"
   read -r fits runnable < <(place_routed room-fits --room "$2" --before "$3") || :
-  [ -z "$runnable" ] || room_picks=0 room_line="$EPOCHSECONDS $runnable $fits $TOTAL_LIVE $free ${wake%% *}"
+  [ -z "$runnable" ] || room_picks=0 room_held='' room_line="$EPOCHSECONDS $runnable $fits $TOTAL_LIVE $free ${wake%% *}"
   [ "$3" = 0 ] || room_picks=''   # beside launches: no pick yet is no read of the room (room_flush)
 }
 
@@ -76,12 +76,15 @@ room_record() {
 # reads were about half of close_to_start_p90_s's 1556 s). A read stopped by a fault or a yield
 # (a nonzero rc: usage unreadable, a run of failed launches, a kick yielding to a pass, a stopped pass) owed what fit.
 # A kick serve's read that readied nothing beside its round's launches (picks none) is no read of the room: a 0 there
-# would end the closes the round's own read still owes. Called by the next room read, the end of a run or kick (main) and a stopped pass (pass_stopped).
+# would end the closes the round's own read still owes. room_held is why the read's picks readied nothing more, the last
+# stop's (pick_stop, start_items): room-log names it on a line it caps to 0, so close_to_start_p90_s tells a close a hold
+# ended from a start lost (ar-10368).
+# Called by the next room read, the end of a run or kick (main) and a stopped pass (pass_stopped).
 room_flush() {
   [ -n "${room_line:-}" ] || return 0
   local line=$room_line p=${room_picks:-none}; room_line=''
   [ "${1:-0}" = 0 ] || p=null   # a fault: no cap
-  dispatch_store room-log --picks "$p" --kick "${KICK:-0}" "$line" || :   # mechanism: KICK is cmd_kick's own mark, never a setting
+  dispatch_store room-log --picks "$p" --kick "${KICK:-0}" --held "${room_held:-}" "$line" || :   # mechanism: KICK is cmd_kick's own mark, never a setting
 }
 
 # settle_board <outcome> <why> -- settle a pass on its board step. A pass that came here past held
@@ -131,25 +134,25 @@ pass_steps_record() {
     --secs "$SECONDS" --open "$(( SECONDS - PASS_MARK ))" --steps "$PASS_TIMES" "${2:-}" || :
 }
 
-# pass_steps_end <ran> [held] -- the end of a pass: the TERM trap off, so a stop now records no finished pass as stopped, and for a
+# pass_steps_end <ran> [held] -- the end of a pass: its stop work off, so a stop now records no finished pass as stopped, and for a
 # pass that ran (<ran> non-empty) the pass steps line said and, unless dry, recorded.
 pass_steps_end() {
-  signal_exit TERM
+  stop_work ''
   [ -n "$1" ] || return 0
   say "pass steps: $PASS_TIMES; ${SECONDS}s in all"
   [ "$DRY" = 1 ] || pass_steps_record 0 "${2:-}"
 }
 
-# pass_stopped -- a real pass's TERM trap (main; cmd_run arms it once it holds the lock): the unit's RuntimeMaxSec stops a
+# pass_stopped -- a real pass's stop work (stop_work; cmd_run sets it once it holds the lock): the unit's RuntimeMaxSec stops a
 # pass that runs past it, and the pass steps line is said only at the end, so a stopped pass named no step. It says how far
-# it got, records it, exits 143.
+# it got and records it. A pass that dies before its end (an unbound variable) is one too; one that refused its config, or
+# that a person's Ctrl-C or hangup ended, is not, as neither ran out of time.
 pass_stopped() {
-  signal_exit TERM
+  case "${EXIT_RC:-}" in "$EX_CONFIG" | 129 | 130) return 0 ;; esac
   room_flush 143   # stopped mid-read: what its picks would have done is unknown, so what fit stays owed
   [ -z "${PICK_SHARE:-}" ] || rm -rf "$PICK_SHARE"   # stopped in a round's picks: its share (start_round_pick)
   say "pass stopped after ${SECONDS}s, $(( SECONDS - PASS_MARK ))s into the step after: ${PASS_TIMES:-no step done}"
   pass_steps_record 1
-  exit 143
 }
 
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
@@ -190,7 +193,7 @@ pass_room() {
   room_parts=$parts
 }
 
-# serve_events -- run what the queue asked for (src/dispatch/events.rs), without the kick's lock fd (9), which a session it starts would keep; a failure stops no pass
+# serve_events -- a pass's resync of what the queue asked for (src/dispatch/events.rs; fleet-dispatch-events.path serves it on the write, beside any kick round, ar-11126), without the lock fd (9), which a session it starts would keep; a failure stops no pass
 serve_events() { "$SPLIT_BIN/fleet-dispatch" serve-events </dev/null 9>&- || :; }
 
 # cmd_kick -- the fast path an event runs: start what is already queued against the room, all of it at once (start_items).
@@ -203,7 +206,7 @@ cmd_kick() {
   KICK=1 DRY=0
   local KICK_BEGIN=$EPOCHSECONDS   # every line this kick settles names it (settle, ar-9151)
   mkdir -p "$DIR"
-  kick_wake; serve_events   # before the lock, so a stand-down names the wake it leaves to the pass, and what the queue asked for waits on no pass
+  kick_wake   # before the lock, so a stand-down names the wake it leaves to the pass
   exec 9>"$DIR/.lock"
   local locked=1
   if ! flock -n 9; then
@@ -229,7 +232,7 @@ cmd_kick() {
   PASS_TIMES='' PASS_MARK=$SECONDS GATES_LOADED=''
   rm -f "$(kick_cache live)" "$(kick_cache acct-room)"   # what this kick's reads keep for its later rounds (kick_cache)
   for ((round = 0; round < rounds; round++)); do
-    KICK_ROUND=""; [ "$round" = 0 ] || { KICK_ROUND="round $((round + 1)): "; kick_wake; serve_events; }
+    KICK_ROUND=""; [ "$round" = 0 ] || { KICK_ROUND="round $((round + 1)): "; kick_wake; }
     dispatch_wake_note "$DIR" "$KICK_SEEN"   # this round's queue read serves it; the unit's stop rewakes for a later one
     kick_start; start_failed_end $?; rc=$?
     [ -z "$kick_yielded" ] || break
@@ -459,7 +462,7 @@ kick_serve() {
   # The round's own per-pass state (pass_reset) is its, not the serve's.
   local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' CHECKOUT_HELD='' NO_ROOM=''
   local -a NO_ROUTE=()
-  ! pass_waiting || return 1; serve_events
+  ! pass_waiting || return 1
   ! stage_held dispatch >/dev/null || return 1
   # The round's launches until this wake, so the serve's own marks time only its reads and starts.
   pass_mark "${round_of}launches until a wake"
@@ -563,7 +566,7 @@ cmd_run() {
   # started beside the last pass included: only its starts wait on that kick (beside_shut). A pass that stood down
   # on it here reaped nothing while its exits still wrote the row state, so the rows of items cancelled meanwhile
   # read unowned with no move for 50 min of back-to-back kicks and tripped queue-starved (2026-12-12, ar-5747).
-  beside_mark; [ "$DRY" = 1 ] || trap pass_stopped TERM; ! run_paused || return 0   # past its lock, a stopped pass says and records how far it got; a paused one only reaps
+  beside_mark; [ "$DRY" = 1 ] || stop_work pass_stopped; ! run_paused || return 0   # past its lock, a stopped pass says and records how far it got; a paused one only reaps
 
   [ "$DRY" = 1 ] || { cmd_reap; provider_hold_scan; pass_mark scan; }   # the scan reads the runs the reap just closed
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns
@@ -650,11 +653,12 @@ live_canaries() {
 # an opencode harness with a source, each classified once by item_end into PROVIDER_ENDS. A run that
 # ended `provider` holds its source until its end plus the harness's provider_hold_min
 # (DISPATCH_PROVIDER_HOLD_MIN when it names none). One ledger row a run, dropped once the run is older
-# than the window; a queued item a trainee or direct run was sent back from (`trainee-reject`, agent claude) is read as a run on its
-# `trainee:`/`direct:` harness, its hold counted from the requeue that follows the end within minutes; a run item_end cannot read (a worker that does not answer) is asked again next pass.
+# than the window; an item whose trainee run was sent back on a provider end (`trainee-reject --end provider`, agent claude)
+# carries ladder_provider_end:, read in any state as that run on its `trainee:` harness, its hold counted from the stamp: the
+# end_reason: a start clears is gone once a kick restarts the row on claude before a pass reads it (ar-10063, ar-11966); a run item_end cannot read (a worker that does not answer) is asked again next pass.
 # The scan is the dispatcher's, so a hold covers runs on every fleet worker, which a worker's own tail could not.
 provider_hold_scan() {
-  local win now it slug src agent end ended hold file sessions reason key
+  local win now it slug src agent end ended hold file run reason key
   local -A seen=() keep=()
   # bounded: a numeric setting
   win=$(jq -r --argjson d "$DISPATCH_PROVIDER_HOLD_MIN" '[.harnesses[] | select(.source != null) | .provider_hold_min // $d] | max // empty' "$HARNESSES" 2>/dev/null) || return 0
@@ -666,11 +670,11 @@ provider_hold_scan() {
   done <"$PROVIDER_ENDS"
   while IFS= read -r it; do
     [ -n "$it" ] || continue
-    IFS=$'\t' read -r slug agent file ended sessions reason < <(jq -r '[.slug, .agent, .file // "-", (if .state == "queued" then .requeued else .finished end) // "-", .sessions // "-", .end_reason // "-"] | @tsv' <<<"$it")
+    IFS=$'\t' read -r slug agent file ended run reason < <(jq -r '[.slug, .agent, .file // "-", (.scan_end // (if .state == "queued" then .requeued else .finished end)) // "-", .scan_run // (.sessions // "" | tostring | split(" ") | map(select(. != "")) | last) // "-", .end_reason // "-"] | @tsv' <<<"$it")
     if [ "$ended" != - ]; then ended=$(date -d "$ended" +%s 2>/dev/null) || continue
     else ended=$(stat -c %Y "$file" 2>/dev/null) || continue; fi
     [ "$ended" -gt $(( now - win * 60 )) ] || continue
-    key="$slug@${sessions##* }"   # a requeued slug runs under a new session id, so each run is read once
+    key="$slug@$run"   # a requeued slug runs under a new session id, and a ladder end is its stamp, so each run is read once
     keep[$key]="${seen[$key]:-}"
     [ -z "${seen[$key]:-}" ] || continue
     src=$(harness_source "$agent")
@@ -682,14 +686,14 @@ provider_hold_scan() {
     keep[$key]="$src	$hold"
     [ "$hold" = 0 ] || logline "provider hold: $slug ended on a provider refusal, so $src takes no start until $(date -d "@$hold" "+%F %H:%M")"
   done < <({ agent-queue list --json --state done --since "$(date -d "-$win minutes" +%F)" 2>/dev/null; agent-queue list --json --state review 2>/dev/null
-    agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.end_reason == "provider")'; } |
+    agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.end_reason == "provider" or (.ladder_provider_end // "") != "")'
+    agent-queue list --json --state running 2>/dev/null | jq -c 'select((.ladder_provider_end // "") != "")'; } |
     jq -c --slurpfile H "$HARNESSES" '
-      # A ladder run sent back (`trainee-reject`) is on claude, its harness the `trainee:` or `direct:` stamp: with that stamp, one
-      # session (only the ladder run has run, its id no claude uuid) and the end recorded provider, the run on the stamp'"'"'s harness is what ended. A
-      # second session is a claude run, whose own end is no refusal of the ladder'"'"'s source (ar-4264: 9 ocfree trainee runs
-      # ended on a refusal with no hold, since the scan read the claude item).
-      (if .state == "queued" and .end_reason == "provider" and (([.trainee, .direct] | map(select(. != null and . != "")) | first // "") != "") and ((.sessions // "" | tostring | split(" ") | map(select(. != "")) | (length <= 1 and (last // "" | test("^[0-9a-f]{8}-[0-9a-f]{4}-") | not))))
-        then .agent = ([.trainee, .direct] | map(select(. != null and . != "")) | first | split(":")[0]) else . end)
+      # A trainee run sent back on a provider end is on claude, its harness the `trainee:` stamp and its end the
+      # ladder_provider_end: stamp, so that run is what is read, whatever claude ran or ended since. A claude run'"'"'s own end
+      # is no refusal of the ladder'"'"'s source (ar-4264: 9 ocfree trainee runs ended on a refusal with no hold, since the scan read the claude item).
+      (if (.ladder_provider_end // "") != "" and (.trainee // "") != ""
+         then .agent = (.trainee | split(":")[0]) | .end_reason = "provider" | .scan_end = .ladder_provider_end | .scan_run = .ladder_provider_end else . end)
       | select(.agent != null and ($H[0].harnesses[.agent].source // null) != null and (($H[0].harnesses[.agent].launcher // "") | IN("opencode", "agy")))' 2>/dev/null)
   mkdir -p "${PROVIDER_ENDS%/*}" && for key in "${!keep[@]}"; do [ -z "${keep[$key]}" ] || printf '%s\t%s\n' "$key" "${keep[$key]}"; done >"$PROVIDER_ENDS.tmp" &&
     mv "$PROVIDER_ENDS.tmp" "$PROVIDER_ENDS"

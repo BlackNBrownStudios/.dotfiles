@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agent-queue move: requeue, reopen, bump, move and handoff, the end reason, and the done ok merge proof.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 29 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
+# shard-seconds: 30 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 
@@ -242,17 +242,17 @@ load 'common'
 }
 
 # 2026-12-15 (ar-9764): sessions, ask-resume and the canary close failed with no --end, so hc-2137 and 10 more since
-# 2026-12-08 said nothing about how their run ended. Every failed close with none records stopped.
-@test "a failed close with no --end records end_reason stopped from any filer; --end, a reason already on the item, a cancel and a canary are left as given" {
+# 2026-12-08 said nothing about how their run ended. Every failed close with none records failed, not stopped (ar-11268).
+@test "a failed close with no --end records end_reason failed from any filer; --end, a reason already on the item, a cancel and a canary are left as given" {
   "$AQ" add --running --project game --from session --slug s1 "s1" >/dev/null
   CLAUDE_CODE_SESSION_ID= AGENT_QUEUE_ITEM=s1 run "$AQ" move s1 done --status failed
   assert_success
-  assert_equal "$(field "$(done_item s1)" end_reason)" stopped
+  assert_equal "$(field "$(done_item s1)" end_reason)" failed
   [[ "$(field "$(done_item s1)" note)" == "closed failed with no reason given"*"(s1)" ]] || fail "note: $(field "$(done_item s1)" note)"
   "$AQ" add --running --project game --slug s2 "s2" >/dev/null
   run "$AQ" move s2 done --status failed --why "the gate stayed red"
   assert_success
-  assert_equal "$(field "$(done_item s2)" end_reason) $(field "$(done_item s2)" note)" "stopped the gate stayed red"
+  assert_equal "$(field "$(done_item s2)" end_reason) $(field "$(done_item s2)" note)" "failed the gate stayed red"
   # NEGATIVE CONTROLS: a given --end, an end the run already recorded, and a cancel keep what they had.
   "$AQ" add --running --project game --slug s3 "s3" >/dev/null
   run "$AQ" move s3 done --status failed --end timeout
@@ -478,7 +478,7 @@ notes ptask game --owner agent run gm-7"
 
 # ar-8222: reap returns the item of a session that ended on an ask to its row behind that ask (ask_home), and
 # the ask's resume lands under it with agent-land --item, which reopens it; a plain drop stays refused.
-@test "reopen puts back an item returned behind an answered ask, its cancel stamps off; a closed row, a gate still waiting, no ask or another live item on the row is refused" {
+@test "reopen puts back an item returned behind an answered ask, its cancel stamps off; a closed row, a gate still waiting, no ask or another live item on the row is refused; a promote reopens one with its work to queued" {
   cat > "$SANDBOX/bin/notes" <<'STUB'
 #!/usr/bin/env bash
 echo "notes $*" >> "$NOTES_FIXTURE/calls.log"
@@ -526,6 +526,38 @@ STUB
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output "notes ptask game --owner agent start gm-8
 notes ptask game --owner agent run gm-8"
+  # ar-11992: an item that went back with a PR or branch, its row behind any gate: the row's next promote reopens
+  # that item to queued with its work instead of filing a new one.
+  printf '{"rows":[{"project":"game","id":"gm-9","state":"open","tags_cased":["after/gm-1"]}]}' > "$NOTES_FIXTURE/board.json"
+  "$AQ" add --project game --running --slug held "fix the look" >/dev/null
+  "$AQ" set held "row=game:gm-9" "pr=o/game#4" "branch=agent-1-look" "session=lab:game-agent-1" >/dev/null
+  "$AQ" return held --why "held in the queue (after gm-1): it waits on its board row" >/dev/null
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-held.md)" end_reason)" = returned ] || fail "the return did not close it returned"
+  # By hand, --queue takes a row behind any gate once every gate clears, an ask or not; one still waiting is refused.
+  run "$AQ" reopen held --queue
+  assert_failure; assert_output --partial "behind gates that still wait"
+  # The promote: the row's item comes back, PR and branch kept, the return's stamps off, the row started.
+  : > "$NOTES_FIXTURE/calls.log"
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 "$AQ" add --project game --priority high --tags look --from board:game:gm-9 --slug gm-9 "fix the look"
+  assert_success
+  assert_output --partial "held: done -> queued (reopened, was returned)"
+  assert_output --partial "queued held -> $AGENT_QUEUE_DIR/queued/"
+  f="$(item queued held)"
+  assert_equal "$(field "$f" pr) $(field "$f" branch)" "o/game#4 agent-1-look"
+  # The promote's tags (an ask: one is the answer the brief reads) and priority go on it.
+  assert_equal "$(field "$f" tags) $(field "$f" priority)" "look high"
+  for k in status finished end_reason cancelled_by cancel_why session; do
+    [ -z "$(field "$f" "$k")" ] || fail "$k: survived the reopen"
+  done
+  [[ "$(field "$f" note)" == "reopened from done (returned"*"its board row game:gm-9 was promoted again, and it carries its work" ]] || fail "note: $(field "$f" note)"
+  [ -z "$(item queued gm-9 2>/dev/null)" ] || fail "a second item was filed for the row"
+  grep -q ' ptask game --owner agent start gm-9' "$NOTES_FIXTURE/calls.log" || fail "its row was not started"
+  # NEGATIVE CONTROL: a returned item with no work files a new item as before.
+  "$AQ" set held pr= branch= >/dev/null
+  AQ_RETURN_QUEUED=1 "$AQ" return held --why "back again" >/dev/null
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 "$AQ" add --project game --from board:game:gm-9 --slug gm-9 "fix the look"
+  assert_success; assert_output --partial "queued gm-9 -> "
+  refute_output --partial "reopened"
 }
 
 # ar-1031: agent-land closed shape-city-steam-console and its row on dotfiles-private#652, a side PR.
@@ -714,29 +746,29 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ "$(field "$(item queued m)" handoffs)" = 1 ]
 }
 
-@test "a handoff whose note is in the handoffs store removes the notes there older than AGENT_HANDOFF_KEEP_D that no open item names, never a named or fresh one, nor a plan file (ar-10961)" {
+@test "handoff-prune removes the handoffs store's notes older than AGENT_HANDOFF_KEEP_D that no open item names, never a named or fresh one, with no handoff to fire it (ar-10961, ar-11664)" {
   handoff_repo
   git -C "$WT" push -q origin feat 2>/dev/null
   H="$HOME/.agent/handoffs"; mkdir -p "$H"
   for n in gone open fresh; do echo x > "$H/$n.md"; done
-  touch -d '20 days ago' "$H/gone.md" "$H/open.md"
-  touch -d '20 days ago' "$NOTE"
-  cp "$NOTE" "$H/now.md"
-  # NEGATIVE CONTROL: a keep longer than the oldest note keeps every one. Queued o now names open.md.
+  # Queued o names open.md; the handoff itself prunes nothing.
   "$AQ" add --project game --running --slug o "o" >/dev/null
-  AGENT_HANDOFF_KEEP_D=30 run "$AQ" handoff o --note "$H/open.md" --dir "$WT"
+  run "$AQ" handoff o --note "$H/open.md" --dir "$WT"
   assert_success
+  touch -d '20 days ago' "$H/gone.md" "$H/open.md"
+  # NEGATIVE CONTROL: a keep longer than the oldest note keeps every one.
+  AGENT_HANDOFF_KEEP_D=30 run "$AQ" handoff-prune
+  assert_success
+  assert_output --partial "no stale handoff note"
   [ -f "$H/gone.md" ] || fail "a 30-day keep removed a 20-day note"
-  "$AQ" add --project game --running --slug a "a" >/dev/null
-  # A note outside the store judges nothing.
-  "$AQ" add --project game --running --slug b "b" >/dev/null
-  run "$AQ" handoff b --note "$NOTE" --dir "$WT"
+  run "$AQ" handoff-prune
   assert_success
-  [ -f "$H/gone.md" ] || fail "a plan-file handoff pruned the store"
-  run "$AQ" handoff a --note "$H/now.md" --dir "$WT"
-  assert_success
+  assert_output --partial "removed 1"
   [ ! -e "$H/gone.md" ] || fail "the 20-day note no open item names was kept"
-  [ -f "$H/open.md" ] && [ -f "$H/fresh.md" ] && [ -f "$H/now.md" ] && [ -f "$NOTE" ]
+  [ -f "$H/open.md" ] && [ -f "$H/fresh.md" ]
+  AGENT_HANDOFF_KEEP_D=0 run "$AQ" handoff-prune
+  assert_failure
+  [ -f "$H/open.md" ] || fail "an unreadable keep pruned"
 }
 
 # 2026-12-17: a home-config worktree has only its `forgejo` remote, and agent-land's handoff past the cache
@@ -910,8 +942,14 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ -f "$(ls "$AGENT_QUEUE_DIR"/done/*/*-m.md)" ]
 }
 
-@test "move --if moves only while the item is still in the state the caller read" {
+@test "move --if moves only while the item is still in the state the caller read; review refuses a queued item no session worked (ar-11963)" {
   "$AQ" add --project game --slug cas "cas" >/dev/null
+  # A queued item no session worked would sit in review with nothing watching its PR (release-guard-branch-name, 2026-12-29).
+  run "$AQ" move cas review --if queued
+  assert_failure
+  assert_output --partial "cas was never started"
+  assert_output --partial "agent-queue claim cas"
+  [ -f "$(item queued cas)" ]
   "$AQ" move cas running >/dev/null
   run "$AQ" move cas review --if queued
   [ "$status" -eq 3 ]

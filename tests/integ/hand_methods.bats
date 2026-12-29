@@ -117,6 +117,32 @@ allowed() { assert_success; assert_output ""; }
   denied
   run run_guard "echo '# infra: runner lost'; gh run rerun 1"
   denied
+  # a retitle marker clears only a whole-run rerun, and only with both titles (ar-10908)
+  run run_guard 'gh run rerun 1 --failed  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1 --job 2  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1 -j 2  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1 --failed; gh run rerun 2  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1 --failed && gh run rerun 2  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1  # retitle:'
+  denied
+  run run_guard 'gh run rerun 1  # retitle: chore'
+  denied
+  run run_guard "echo '# retitle: chore -> fix'; gh run rerun 1"
+  denied
+  run run_guard 'gh api -X POST repos/o/r/actions/runs/1/rerun  # retitle: chore -> fix'
+  denied
+}
+
+@test "a whole-run rerun that names its retitle is allowed" {
+  run run_guard 'gh run rerun 1  # retitle: chore -> fix'
+  allowed
+  run run_guard 'gh run rerun 1 -R o/r  # retitle: chore(x): a -> fix(x): a'
+  allowed
 }
 
 @test "a rerun that names its infra fault, and gh run view or a quoted mention, are allowed" {
@@ -468,4 +494,24 @@ print(h.row_problems({"match": "x", "writes": "~/a/*.md", "use": "y"}), h.row_pr
 print(h.row_problems({"writes": "*.md", "use": "y"}), h.row_problems({"writes": "~/*/x.md", "use": "y"}))' "$REPO/.claude/hooks"
   assert_line "['replaces row needs one non-empty match or writes'] ['replaces row needs one non-empty match or writes']"
   assert_line "['replaces writes must be an absolute or ~/ folder, then a name glob'] ['replaces writes must be an absolute or ~/ folder, then a name glob']"
+}
+
+@test "a row reads a tmux pane payload only with panes: true, so a nudge that names a form passes (ar-11974)" {
+  mkdir -p "$CLAUDE_SKILLS/panes"
+  printf '%s\n' '---' 'name: panes' 'description: test fixture' 'metadata:' '  replaces:' \
+    "    - match: '(?:^|\\s)paned-form(?:\\s|\$)'" '      panes: true' '      use: the paned tool' '---' >"$CLAUDE_SKILLS/panes/SKILL.md"
+  run run_guard "tmux send-keys -t x 'paned-form now' Enter"
+  denied
+  run run_guard "tmux new-window -t s 'paned-form now'"
+  denied
+  run run_guard "tmux send-keys -t w 'stop using gh run watch, use gh-run-wait' Enter"
+  allowed
+  run run_guard "tmux send-keys -t x 'ls' Enter"
+  allowed
+}
+
+@test "panes takes a boolean" {
+  run python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hand_methods as h
+print(h.row_problems({"match": "x", "use": "y", "panes": "yes"}), h.row_problems({"match": "x", "use": "y", "panes": True}))' "$REPO/.claude/hooks"
+  assert_output "['replaces panes must be true or false'] []"
 }

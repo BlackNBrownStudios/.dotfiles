@@ -472,6 +472,66 @@ mod tests {
         assert_eq!(item_open_prs(&p, q, "x", now), "-");
     }
 
+    /// ar-3580, 2026-11-19: ucp-671's PR #2506 rode agent-37's branch and agent-15's idle session read STALLED.
+    #[test]
+    fn a_running_item_whose_recorded_pr_is_open_elsewhere_carries_the_session_working_not_stalled()
+    {
+        let s = Scratch::new("own-item-prs-elsewhere");
+        let ss = sync(
+            &s.0,
+            r#"case "$2" in o/r) echo '[{"number":2506,"state":"OPEN","ci":"PASS"},{"number":2400,"state":"MERGED","ci":"PASS"},{"number":2407,"state":"OPEN","ci":"FAIL"}]' ;; o/s) echo '[{"number":9,"state":"OPEN","ci":"PENDING"}]' ;; *) exit 1 ;; esac"#,
+        );
+        let c = s.0.to_string_lossy().into_owned();
+        let p = pass(&c, &ss);
+        let q = r#"{"slug":"ucp-671","state":"running","sessions":"sidA","open_pr":"o/r#2506"}
+{"slug":"ucp-672","state":"running","sessions":"sidA","pr":"o/r#2400"}
+{"slug":"ucp-673","state":"running","sessions":"sidA","pr":"o/r#2506 o/s#9 o/r#2400","open_pr":"o/r#2506"}
+{"slug":"ucp-675","state":"running","sessions":"sidA","pr":"o/r#2407"}
+{"slug":"ucp-674","state":"done","sessions":"sidC","pr":"o/r#2506"}"#;
+        let now = crate::clock::epoch("2026-12-18T01:00:00Z").unwrap();
+        assert_eq!(item_open_prs(&p, q, "ucp-671", now), "o/r#2506");
+        // both fields, several refs and a second repo: each open one once; a merged one drops
+        assert_eq!(item_open_prs(&p, q, "ucp-673", now), "o/r#2506,o/s#9");
+        // only the slugs passed count: a merged PR, a red one, a done item, a stranger carry nothing
+        for slug in ["ucp-672", "ucp-675", "ucp-674", "nope"] {
+            assert_eq!(item_open_prs(&p, q, slug, now), "-", "{slug}");
+        }
+        // a store that cannot answer carries nothing (the old STALLED read)
+        let f = Scratch::new("own-item-prs-elsewhere-fail");
+        let fss = sync(&f.0, "exit 1");
+        let fc = f.0.to_string_lossy().into_owned();
+        assert_eq!(item_open_prs(&pass(&fc, &fss), q, "ucp-671", now), "-");
+    }
+
+    /// 2026-12-15: 17 green PRs sat 2 days after agent-land died on the private forge's 403; their sessions read WORKING.
+    #[test]
+    fn a_green_pr_no_one_has_touched_past_4_hours_carries_nothing_stalled_so_the_shepherd_nudges_it(
+    ) {
+        let s = Scratch::new("own-item-prs-green-idle");
+        let ss = sync(
+            &s.0,
+            r#"echo '[{"number":1,"state":"OPEN","ci":"PASS","updated_at":"2026-12-18T00:00:00Z"},{"number":2,"state":"OPEN","ci":"PASS","updated_at":"2026-12-18T04:50:00Z"},{"number":3,"state":"OPEN","ci":"PENDING","updated_at":"2026-12-18T00:00:00Z"},{"number":4,"state":"OPEN","ci":"PASS"},{"number":5,"state":"OPEN","ci":"PASS","merge_queue":true,"updated_at":"2026-12-18T00:00:00Z"},{"number":6,"state":"OPEN","ci":"PASS","updated_at":"2026-12-18T00:00:00.123Z"}]'"#,
+        );
+        let c = s.0.to_string_lossy().into_owned();
+        let p = pass(&c, &ss);
+        let q = (1..=6)
+            .map(|n| format!(r#"{{"slug":"s{n}","state":"running","pr":"o/r#{n}"}}"#))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let now = crate::clock::epoch("2026-12-18T05:00:00Z").unwrap();
+        // green and idle 5h: no one lands it; fractional seconds in the time read the same
+        for slug in ["s1", "s6"] {
+            assert_eq!(item_open_prs(&p, &q, slug, now), "-", "{slug}");
+        }
+        // touched 10 min ago, checks still running however old, no time in the store, or in the merge queue: still carried
+        for n in 2..=5 {
+            assert_eq!(
+                item_open_prs(&p, &q, &format!("s{n}"), now),
+                format!("o/r#{n}")
+            );
+        }
+    }
+
     #[test]
     fn session_carried_joins_the_items_filed_from_it_with_its_own_open_prs() {
         let s = Scratch::new("own-carried");

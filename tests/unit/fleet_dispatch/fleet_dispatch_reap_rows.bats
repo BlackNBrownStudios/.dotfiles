@@ -911,7 +911,7 @@ STUB
   mkdir -p "$FLEET_DISPATCH_DIR"
   agent-queue move fix-crash done --status failed >/dev/null
   run settle_row fix-crash
-  assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed, stopped)'   # control: its own row
+  assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed, failed)'   # control: its own row
   assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
   printf 'fix crash\t- [/] fix crash\n' > "$NOTES_FIXTURE/rows.game.agent"   # the rerun started it again
   started_item fix-crash-2 lab:game-agent-2 run '' 'board:game:fix crash'
@@ -987,7 +987,7 @@ ended_on_row() {
   ended_on_row fix-crash-2 2026-11-03T12:00:00Z cancelled 'cancel_why: parked on a gate' 'end_reason: returned'
   run settle_row fix-crash
   assert_success
-  assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed, stopped)'
+  assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed, failed)'
   assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
 }
 
@@ -1091,4 +1091,22 @@ shaping_item() {
   assert_success
   assert_output ''
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | xargs)" 'shape-gone shape-split'
+}
+
+@test "reap puts a row on the decision sheet when its #ask/ gate names an option the open ask does not offer (ar-11937)" {
+  settle_fixture
+  printf 'id: open1\nstatus: pending\nkind: question\nquestion: add the key?\noptions: run|skip\noption_notes: run it|leave it\n' > "$HOME/.agent/asks/game/open1.md"
+  row game agent gm-1 "- [ ] chore(deploy): mirror it $T #ask/open1/done <!-- id:gm-1 -->"
+  row game agent gm-2 "- [ ] chore(deploy): mirror that $T #ask/open1/run <!-- id:gm-2 -->"
+  run settle_answered_gates
+  assert_success
+  local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
+  grep -q '^- \[ \] chore(deploy): mirror it .*#ask/sheet1/line <!-- id:gm-1 -->' <<<"$rows" || fail "$rows"
+  ! grep -q '#ask/open1/done' <<<"$rows" || fail "$rows"
+  grep -q ' - gm-1 (leave): ask open1 is open, but .*offers run' "$HOME/.agent/asks/game/sheet1.md" ||
+    fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
+  # NEGATIVE CONTROL: a gate on an offered option still waits on the open ask, off the sheet.
+  # Before ar-11937 gm-1 kept its gate too, and row-state counted it unowned every pass.
+  grep -q '^- \[ \] chore(deploy): mirror that .*#ask/open1/run <!-- id:gm-2 -->' <<<"$rows" || fail "$rows"
+  ! grep -q 'gm-2' "$HOME/.agent/asks/game/sheet1.md" || fail "an open, matchable gate went on the sheet"
 }

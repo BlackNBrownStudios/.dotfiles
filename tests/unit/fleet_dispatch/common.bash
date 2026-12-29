@@ -254,8 +254,9 @@ stub() {
     printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$SANDBOX/bin/$1" > "$FLEET_TOOL_STUBS/$1"; stub_mode "$FLEET_TOOL_STUBS/$1" ;;
   esac
 }
-# stub_pr_files '<body>' -- forge-pr's `files <owner/repo> <N>` runs <body> ($1 the repo, $2 the number); every other verb is the repo's own.
-stub_pr_files() { stub forge-pr "[ \"\$1\" = files ] || exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\"; shift
+# stub_pr_files '<body>' -- forge-pr's `files [--lines] <owner/repo> <N>` runs <body> ($1 the repo, $2 the number); every other verb is
+# the repo's own. A path <body> prints with no `<count> TAB` before it reads as no count, so it locks (locks.rs `locked`).
+stub_pr_files() { stub forge-pr "[ \"\$1\" = files ] || exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\"; shift; [ \"\$1\" != --lines ] || shift
 $1"; }
 # mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID` (and its
 # AGENT_QUEUE_SID=<uuid> export AGENT_QUEUE_SID=SID), so a test can assert the whole command line.
@@ -922,12 +923,18 @@ pr_item() {
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
 }
 
-# fj_item <state> <status> [merge sha] -- pr_item's fix-crash on a checkout whose canonical forge is
-# Forgejo, as home-config is: it commits the mirror workflow, its `forgejo` remote is on a listed host
-# and origin is the GitHub mirror, where gh finds no PR. Forgejo's API answers PR 12 as <state> (open,
-# closed, merged) at head h1, with one check of <status> beside a green one.
+# fj_item <state> <status> [merge sha] -- pr_item's fix-crash on fj_checkout's Forgejo checkout. Forgejo's API
+# answers PR 12 as <state> (open, closed, merged) at head h1, with one check of <status> beside a green one.
 fj_item() {
   pr_item OPEN
+  fj_checkout
+  fj_pr "$1" "${3:-}"
+  jq -cn --arg s "$2" '[{id: 2, status: $s, context: "checks / test"}, {id: 1, status: "success", context: "checks / lint"}]' > "$NOTES_FIXTURE/fj.status"
+}
+# fj_checkout -- pr_item's checkout made one whose canonical forge is Forgejo, as home-config is: it commits the
+# mirror workflow, its `forgejo` remote is on a listed host and origin is the GitHub mirror, where gh finds no PR.
+# Forgejo's API answers PR 12 from fj.pr, its head's statuses from fj.status and its comments from fj.comments.
+fj_checkout() {
   mkdir -p "$SANDBOX/repos/game/.forgejo/workflows"; : > "$SANDBOX/repos/game/.forgejo/workflows/mirror-to-github.yaml"
   git -C "$SANDBOX/repos/game" remote add forgejo https://git.example.test/o/game.git
   # merge proof reads the forgejo remote's main, as fetched; https is refused, so its fetch leaves it as set here
@@ -936,9 +943,8 @@ fj_item() {
   printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 1'
   stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; printf "%s %s\n" "$url" "$(cat)" >> "$NOTES_FIXTURE/fj.auth"
-case "$url" in */pulls/12) cat "$NOTES_FIXTURE/fj.pr" ;; */commits/*/statuses*) cat "$NOTES_FIXTURE/fj.status" ;; *) exit 22 ;; esac'
-  fj_pr "$1" "${3:-}"
-  jq -cn --arg s "$2" '[{id: 2, status: $s, context: "checks / test"}, {id: 1, status: "success", context: "checks / lint"}]' > "$NOTES_FIXTURE/fj.status"
+case "$url" in */pulls/12) cat "$NOTES_FIXTURE/fj.pr" ;; */commits/*/statuses*) cat "$NOTES_FIXTURE/fj.status" ;;
+  */issues/12/comments*) cat "$NOTES_FIXTURE/fj.comments" ;; *) exit 22 ;; esac'
 }
 # fj_pr <state> [merge sha] [body] -- what Forgejo's API says of PR 12
 fj_pr() {
@@ -951,6 +957,12 @@ fj_pr() {
 # fix_ended <head> <ci> [mergeable red-runs red-jobs] -- the fix-crash item's PR now reads OPEN at <head> with
 # checks <ci> (and, given, the PR_STATE line's last three fields), and the item is back in review/ with a session
 # that is gone, as a fix-ci session leaves it when it ends.
+# promote_back [tags] -- pr_item's row promoted again once the answer cleared its gate: dispatch's add --from
+# reopens the item it went back with, its PR and stamps kept, the promote's tags (the answer's ask:) added (ar-11992).
+promote_back() {
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 agent-queue add --project game --from 'board:game:fix crash' --slug fix-crash ${1:+--tags "$1"} "fix crash" >/dev/null
+}
+
 fix_ended() {
   printf 'OPEN - %s %s%s\n' "$1" "$2" "${3:+ $3 ${4:--} ${5:--}}" > "$NOTES_FIXTURE/pr.state"
   [ "$(agent-queue show fix-crash --json | jq -r .state)" = review ] && return 0

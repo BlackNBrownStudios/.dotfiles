@@ -103,7 +103,7 @@ impl Progs for Real {
 }
 
 /// Where the cause list comes from: RED_CAUSES_FILE (fleet-dispatch reap reads the list once a pass) when set,
-/// else `fleet-triage triage --causes` bounded by RED_CAUSES_TIMEOUT_S.
+/// else `fleet-triage triage --causes` bounded by 60 s.
 struct Causes {
     file: String,
     secs: String,
@@ -112,13 +112,11 @@ struct Causes {
 impl Causes {
     fn from_env() -> Self {
         let var = |k: &str| std::env::var(k).unwrap_or_default();
-        let secs = var("RED_CAUSES_TIMEOUT_S");
-        // mechanism: a bound on one read, past which the close goes through, no operator choice; measured: six
-        // reads took 7.5 to 10.1 s on the workstation at load 2.6 to 5 (2026-12-16)
-        let secs = if secs.is_empty() { "60".into() } else { secs };
         Causes {
             file: var("RED_CAUSES_FILE"),
-            secs,
+            // mechanism: a bound on one read, past which the close goes through, no operator choice; measured: six
+            // reads took 7.5 to 10.1 s on the workstation at load 2.6 to 5 (2026-12-16)
+            secs: "60".into(),
         }
     }
 }

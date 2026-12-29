@@ -7,10 +7,12 @@ use super::addops;
 use super::cli;
 use super::gate;
 use super::hold;
+use super::owners;
 use super::plan;
 use super::planfile;
 use super::planrun::{By, Run, R};
 use super::planscan;
+use super::plantakes::{self, Worked};
 use super::store;
 use super::story;
 use super::writers;
@@ -70,6 +72,39 @@ pub(super) fn named_phases(body: &str, b: &str) -> Vec<String> {
     out
 }
 
+/// The live item of `items` that holds phase `n` of `planf`, one of the group `phases`, by the board row its
+/// line carries (`<!-- row:<id> -->`): the row marks exactly the group's lines, so no sibling phase shares
+/// it, and the item works that row, is no ask's resume item, and claims no other plan or group size. None
+/// when the line carries no row or no such item works it.
+fn marked_holder(
+    list: &[plan::Phase],
+    items: &[owners::Item],
+    planf: &str,
+    phases: &str,
+    n: &str,
+) -> Option<String> {
+    let set = |s: &str| {
+        let mut v: Vec<String> = s.split_whitespace().map(str::to_string).collect();
+        v.sort();
+        v
+    };
+    let line = list.iter().find(|p| plan::n_text(&p.n) == n)?;
+    let id = line.row.as_deref().filter(|r| !r.is_empty())?;
+    if set(&plan::at_row(list, id)?) != set(phases) {
+        return None;
+    }
+    let size = phases.split_whitespace().count();
+    items
+        .iter()
+        .find(|it| {
+            it.works(id)
+                && !it.from.starts_with("ask:")
+                && (it.plan.is_empty()
+                    || (it.names_plan(planf) && it.phases.split_whitespace().count() == size))
+        })
+        .map(|it| it.slug.clone())
+}
+
 impl Run<'_> {
     /// plan_row_where: (project, profile, lane) of a row on the board this add read.
     pub(super) fn row_where(&self, id: &str) -> (String, String, String) {
@@ -106,16 +141,26 @@ impl Run<'_> {
                 .any(|p| self.picked.iter().any(|k| k == p))
     }
 
-    /// phases_holder: the live item that holds every one of `phases`, none when no item does.
+    /// phases_holder: the live item that holds every one of `phases`, none when no item does. A phase no
+    /// item holds by its number is held by the item that works the row its line carries, so a line
+    /// renumbered while its item runs is the same phase (ar-11994).
     fn phases_holder(&self, phases: &str) -> R<String> {
         let mut by = String::new();
         let mut first = true;
+        let mut marked = 0;
+        let items = owners::active_items(&self.s.dir);
         for p in phases.split_whitespace() {
-            let own = self
+            let mut own = self
                 .live_owner("plan", &format!("{}#{p}", self.planf), "")?
                 .into_iter()
                 .next()
                 .unwrap_or_default();
+            if own.is_empty() {
+                if let Some(o) = marked_holder(&self.list, &items, &self.planf, phases, p) {
+                    own = o;
+                    marked += 1;
+                }
+            }
             if first {
                 by = own;
                 first = false;
@@ -136,7 +181,8 @@ impl Run<'_> {
                 )));
             }
         }
-        if !by.is_empty() {
+        // Every phase held by its row mark: the item's phases: may name the old numbers; the row is the identity.
+        if !by.is_empty() && marked < phases.split_whitespace().count() {
             if let Ok(Some(f)) = gate::find_item(&self.s.dir, &by) {
                 let held = store::field(&f, "phases");
                 if !store::field(&f, "plan").is_empty() && held != phases {
@@ -195,6 +241,37 @@ impl Run<'_> {
             )));
         }
         self.promoted_holder(r, phases)
+    }
+
+    /// The live item that works every row a fresh phase takes holds it, since filed beside it the phase
+    /// ran a second session on the same work (ar-11954); one with some rows worked waits after their
+    /// items (`taken_by`). Empty when the phase is the plan's to file.
+    fn taken_holder(&mut self, slug: &str, phases: &str) -> String {
+        let rows = plantakes::rows(&self.ranked, slug).to_vec();
+        if rows.is_empty() {
+            return String::new();
+        }
+        let items = owners::active_items(&self.s.dir);
+        match plantakes::worked(&rows, &items, slug, &self.planf) {
+            Worked::Free => String::new(),
+            Worked::Held(o) => {
+                eprintln!(
+                    "agent-queue: phase {phases} of {} takes {}, which {o} already works: no second item",
+                    self.planf,
+                    rows.join(" ")
+                );
+                o
+            }
+            Worked::Wait(by) => {
+                eprintln!(
+                    "agent-queue: phase {phases} of {} takes rows that {} already work: it waits after them",
+                    self.planf,
+                    by.join(" ")
+                );
+                self.taken_by.insert(slug.to_string(), by);
+                String::new()
+            }
+        }
     }
 
     /// plan_claimless_holder: the live item `slug` holds the one phase its slug stands for, though it claims
@@ -432,6 +509,11 @@ impl Run<'_> {
             }
             self.holder.insert(s.clone(), s.clone());
         } else if self.phase_picked(ph) {
+            let by = self.taken_holder(s, ph);
+            if !by.is_empty() {
+                self.holder.insert(s.clone(), by);
+                return Ok(());
+            }
             self.fresh.push(s.clone());
             self.check_deps(r)?;
         } else {
@@ -653,6 +735,80 @@ const NO_BRIEF_LINE: &str =
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn line(n: f64, row: &str) -> plan::Phase {
+        plan::Phase {
+            row: (!row.is_empty()).then(|| row.to_string()),
+            ..plan::Phase::new(
+                "open".into(),
+                format!("P{n} test(sessions): waits"),
+                Value::Num(n),
+            )
+        }
+    }
+
+    fn item(slug: &str, row: &str, plan: &str, phases: &str) -> owners::Item {
+        owners::Item {
+            slug: slug.into(),
+            row: format!("agent-runtime:{row}"),
+            plan: plan.into(),
+            phases: phases.into(),
+            ..owners::Item::default()
+        }
+    }
+
+    fn held(list: &[plan::Phase], items: &[owners::Item], group: &str, n: &str) -> Option<String> {
+        marked_holder(list, items, "/p/plan.md", group, n)
+    }
+
+    #[test]
+    fn a_renumbered_line_is_held_by_the_item_that_works_its_row_mark() {
+        // P4 relabelled P9 while ar-11840, promoted from its row, runs: no item holds plan#9.
+        let list = [line(9.0, "ar-11840"), line(6.0, "")];
+        let items = [item("ar-11840", "ar-11840", "", "")];
+        assert_eq!(held(&list, &items, "9", "9").as_deref(), Some("ar-11840"));
+        assert_eq!(held(&list, &items, "6", "6"), None, "a line with no mark");
+        assert_eq!(
+            held(&list, &items, "4", "4"),
+            None,
+            "no line has that label"
+        );
+        assert_eq!(held(&list, &[], "9", "9"), None, "no item works the row");
+        let resume = owners::Item {
+            from: "ask:ar-11840".into(),
+            ..item("resume", "ar-11840", "", "")
+        };
+        assert_eq!(
+            held(&list, &[resume], "9", "9"),
+            None,
+            "an ask's resume item"
+        );
+    }
+
+    #[test]
+    fn a_row_two_phases_share_holds_only_their_whole_group() {
+        let shared = [line(4.0, "ar-1"), line(5.0, "ar-1")];
+        let p4 = [item("pl-p4", "ar-1", "/p/plan.md", "4")];
+        assert_eq!(
+            held(&shared, &p4, "5", "5"),
+            None,
+            "a sibling on the same row"
+        );
+        assert_eq!(
+            held(&shared, &p4, "4 5", "5"),
+            None,
+            "a group the row widened"
+        );
+        let both = [item("pl-p4", "ar-1", "/p/plan.md", "1 2")];
+        assert_eq!(held(&shared, &both, "4 5", "4").as_deref(), Some("pl-p4"));
+        assert_eq!(held(&shared, &both, "4 5", "5").as_deref(), Some("pl-p4"));
+        let other = [item("pl-p4", "ar-1", "/p/other.md", "1 2")];
+        assert_eq!(
+            held(&shared, &other, "4 5", "4"),
+            None,
+            "another plan's item"
+        );
+    }
 
     #[test]
     fn a_task_names_the_phases_of_its_plan() {

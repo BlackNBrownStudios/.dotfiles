@@ -24,26 +24,52 @@ commit() { git -C "$REPO" add -A && git -C "$REPO" commit -q -m "$1"; }
 key() { (cd "$REPO" && "$SUBJECT" key "$@"); }
 base_key() { (cd "$REPO" && "$SUBJECT" base-key "$@"); }
 
-@test "inputs and fronts list paths under the repo, the fifteen fronts by name" {
+@test "inputs list paths under the repo, sorted, one a line" {
   run "$SUBJECT" inputs
   assert_success
   assert_line tests/rust-toolchain
   # The opt level is in it: without it a changed setting restores the old profile's fronts (ar-10772).
   assert_line tests/cargo-ci.env
   assert_line .local/src/fleet
+  assert_equal "$output" "$(LC_ALL=C sort -u <<<"$output")"
+}
+
+@test "fronts are the fleet crate's [[bin]] names, and a Cargo.toml with none is an error, not an empty list" {
+  local co="$BATS_TEST_TMPDIR/co" toml="$BATS_TEST_DIRNAME/../../.local/src/fleet/Cargo.toml" want
+  want=$(python3 -I -c 'import sys, tomllib
+for n in sorted(b["name"] for b in tomllib.load(open(sys.argv[1], "rb"))["bin"]):
+    print(".local/src/target/release/" + n)' "$toml")
   run "$SUBJECT" fronts
   assert_success
-  assert_equal "${#lines[@]}" 15
-  assert_line .local/src/target/release/agent-core
-  assert_line .local/src/target/release/agent-land
-  assert_line .local/src/target/release/agent-usage
-  assert_line .local/src/target/release/agentctl-session-outcomes
-  assert_line .local/src/target/release/day-log
-  assert_line .local/src/target/release/fleet-bench
-  assert_line .local/src/target/release/fleet-dispatch
-  assert_line .local/src/target/release/fleet-forge
-  assert_line .local/src/target/release/judge-eval
-  assert_line .local/src/target/release/release-state
+  assert_output "$want"
+  # A front added to the crate is listed with no other edit; the package name and a dependency are not.
+  git init -q -b main "$co" && git -C "$co" config user.email t@t && git -C "$co" config user.name t
+  mkdir -p "$co/.github/actions/fleet-bin" "$co/.local/src/fleet"
+  cp "$SUBJECT" "$co/.github/actions/fleet-bin/"
+  printf '[package]\nname = "fleet"\n\n[[bin]]\nname = "new-front"\npath = "a.rs"\n\n[[test]]\nname = "t"\n' >"$co/.local/src/fleet/Cargo.toml"
+  git -C "$co" add -A && git -C "$co" commit -q -m fronts
+  run "$co/.github/actions/fleet-bin/fleet-bin.sh" fronts
+  assert_success
+  assert_output .local/src/target/release/new-front
+  printf '[package]\nname = "fleet"\n' >"$co/.local/src/fleet/Cargo.toml"
+  git -C "$co" add -A && git -C "$co" commit -q -m none
+  run "$co/.github/actions/fleet-bin/fleet-bin.sh" fronts
+  assert_failure 1
+  assert_output --partial 'no [[bin]] name read'
+}
+
+@test "fronts read the crate's Cargo.toml from HEAD, so main-fronts' sparse checkout of .github/actions lists them" {
+  local co="$BATS_TEST_TMPDIR/sparse"
+  git init -q -b main "$co"
+  mkdir -p "$co/.github/actions/fleet-bin" "$co/.local/src/fleet"
+  cp "$SUBJECT" "$co/.github/actions/fleet-bin/"
+  printf '[package]\nname = "fleet"\n\n[[bin]]\nname = "new-front"\npath = "a.rs"\n' >"$co/.local/src/fleet/Cargo.toml"
+  git -C "$co" add -A && git -C "$co" -c user.email=t@t -c user.name=t commit -q -m fronts
+  rm "$co/.local/src/fleet/Cargo.toml"
+  # The listed fronts are the check, so stderr is dropped: a base that reads the working tree fails on what it lists.
+  run bash -c '"$1" fronts 2>/dev/null' _ "$co/.github/actions/fleet-bin/fleet-bin.sh"
+  assert_output .local/src/target/release/new-front
+  assert_success
 }
 
 @test "the key holds across a commit outside the inputs and moves on an input's change or arrival" {
@@ -82,6 +108,25 @@ base_key() { (cd "$REPO" && "$SUBJECT" base-key "$@"); }
   refute_output --partial 'could not read'
   # bounded: it asked again for a key main-fronts.yml may still be saving, then gave up
   assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/slept")" 15
+}
+
+@test "fetch for fail-before's merge base that misses names a whole rerun, not a dispatch on main" {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\nprintf 404\n' >"$BATS_TEST_TMPDIR/bin/curl"
+  printf '#!/bin/sh\nexit 0\n' >"$BATS_TEST_TMPDIR/bin/sleep"
+  chmod +x "$BATS_TEST_TMPDIR/bin/curl" "$BATS_TEST_TMPDIR/bin/sleep"
+  export REGISTRY=registry.test:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  FLEET_BIN_MERGE_BASE=true GITHUB_RUN_ID=4242 run "$SUBJECT" fetch "$REPO" agent-queue
+  assert_failure 1
+  assert_output --partial '::error::fleet-bin: the registry holds no fronts for'
+  assert_output --partial 'gh run rerun 4242'
+  refute_output --partial 'starts tests.yml on main'
+}
+
+@test "the fail-before step passes merge-base to the action, which exports it to fleet-bin.sh" {
+  grep -q 'FLEET_BIN_MERGE_BASE: ${{ inputs.merge-base }}' "$BATS_TEST_DIRNAME/../../.github/actions/fleet-bin/action.yml"
+  run grep -A6 'uses: ./base/.github/actions/fleet-bin' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
+  assert_output --partial 'merge-base: true'
 }
 
 @test "fetch waits for fronts main-fronts.yml is still saving, and takes them once they land" {

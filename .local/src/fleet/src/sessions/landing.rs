@@ -155,7 +155,7 @@ pub enum Keep {
     Live,
 }
 
-/// The item fields that list a PR (owners.rs `owns_pr`), as fleet-sessions' `pr-owner --fields`
+/// The item fields that list a PR (owners.rs `owns_pr`), as `handed::pr_owner`'s `fields`
 /// names them; an empty list counts only a land step.
 pub const PR_FIELDS: &str = "pr open_pr";
 

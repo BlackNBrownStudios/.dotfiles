@@ -1,6 +1,6 @@
 //! A return's chain (was settle.sh return_chain, return_row_back, filed_afters and return_file_row): the item and
 //! the queued items after it close cancelled with end_reason: returned, each with what it still waits on, and then,
-//! the lock let go, each goes back to its board row, or to a new row when it has none, gated the same: a close-out
+//! the lock let go, each goes back to its board row, or to a new row when it has none (its item then names it as row:), gated the same: a close-out
 //! phase without its plan's serial order (real_after), and never by a gate that closes a cycle (acyclic, ar-10491). The native
 //! `return` verb (returnverbs.rs) and settle-after (settleafter.rs) run it under their own lock.
 //!
@@ -13,15 +13,16 @@ use super::cancelverbs::{close, dead_cause, guard, Close};
 use super::close::cancel_why;
 use super::hold::{self, World};
 use super::humanwork::return_files_row;
-use super::moveverbs::{fatal, op_call};
+use super::moveverbs::{fatal, op_call, write};
 use super::setrows::{self, unstart_row};
-use super::setverbs::who;
+use super::setverbs::{exclusive, who};
 use super::story::Real;
 use super::storyfile::Filing;
 use super::storyops::file_with;
 use super::writers::{self, Pending};
 use super::{plan, store, takes, waitpath};
 use crate::ere::digits;
+use crate::store::set::pair;
 use project_map::Registry;
 use std::collections::HashMap;
 use std::fs::File;
@@ -382,7 +383,11 @@ fn file_row(s: &Setting, f: &Path, gates: &str) -> Result<(String, bool), i32> {
             format!(", waiting on {gates}")
         };
         eprintln!("agent-queue: {slug} is returned to its new board row {id} on {board}{wait}");
-        return Ok((id.to_string(), true));
+        // The returned item names its new row, so the row's promote reopens it with its PR, branch or
+        // salvage (addrun returned_work reads row:, ar-12003) instead of adding a new item without them.
+        let named =
+            exclusive(s).and_then(|_lock| write(f, &[pair("row", &format!("{board}:{id}"))], &[]));
+        return Ok((id.to_string(), named.is_ok()));
     }
     if out.starts_with("inbox") {
         eprintln!(

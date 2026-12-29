@@ -4,7 +4,7 @@
 # names: nothing is deleted, and every parked entry comes back with one git command.
 #
 # Usage: dirty-park stashes <repo> [--days N]   each stash older than N days (default
-#                                               DIRTY_MAINS_STASH_DAYS, 30) to
+#                                               30) to
 #                                               refs/parked/stash/<date>-<sha7>, then dropped
 #        dirty-park paths <repo> <path>...      the paths as they are now (tracked changes and
 #                                               untracked files) committed to
@@ -30,7 +30,7 @@ shift 2
 g() { git -C "$repo" "$@"; }
 
 park_stashes() {
-  local days="${DIRTY_MAINS_STASH_DAYS:-30}" cut sha ct subj ref idx n=0
+  local days=30 cut sha ct subj ref idx n=0
   case "${1:-}" in
     --days) [[ "${2:-}" =~ ^[0-9]+$ ]] || die "--days needs a number"; days="$2" ;;
     "") ;;

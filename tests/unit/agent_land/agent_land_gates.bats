@@ -1393,7 +1393,7 @@ EOF
   assert_output --partial 'landed #42'
 }
 
-# The land stage's one switch is its hold (flow.json, stage_held land): no merge while it stands, but one it grants
+# The land stage's one switch is its hold (the pipeline, stage_held land): no merge while it stands, but one it grants
 # (plan lib-caller-sh-69-caller-hand-breezy-prism P3, ar-7247).
 @test "the land hold stops every merge before the checks, and a grant to the item lets that one land (ar-7247)" {
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
@@ -1427,7 +1427,7 @@ EOF
   cat >"$SANDBOX/bin/git" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
-  'show '*:.github/workflows/queue-doc.yml) echo 'run: bats public/tests/unit/hold.bats'; exit 0 ;;
+  *'show '*:.github/workflows/queue-doc.yml) echo 'run: bats public/tests/unit/hold.bats'; exit 0 ;;   # read as git -C <checkout> show
   'clone '*/pub) mkdir -p "${*: -1}/tests/unit" && cp "$SANDBOX/hold.suite" "${*: -1}/tests/unit/hold.bats" ;;
 esac
 exec "$SANDBOX/bin/git.stub" "$@"

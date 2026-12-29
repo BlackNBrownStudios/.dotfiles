@@ -66,24 +66,6 @@ setup() {
   assert_failure
 }
 
-# The dispatch group: its conf is the stowed fleet-dispatch.conf (private), whose test copy is the fixture the sandbox
-# points DISPATCH_CONF at; the private repo's CI checks the real one. The five space-separated word lists have no
-# registry type, so they stay conf lines with no row.
-DISPATCH_CONF_ONLY='DISPATCH_CLEANUP_PROJECTS DISPATCH_PLAN_RULES DISPATCH_PROFILES DISPATCH_ROLLUP_BOARD DISPATCH_ROLLUP_TAGS'
-
-dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' '\n' <<<"$DISPATCH_CONF_ONLY") | sed 's/^DISPATCH_/dispatch./' | sort -u; }
-
-@test "every DISPATCH_ line of fleet-dispatch.conf but the word lists has a dispatch.* row, and every row a line" {
-  local conf="$DISPATCH_CONF"
-  [[ -z "${SETTINGS_PRIVATE_REPO:-}" ]] || conf="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
-  [ "$(jq -r '.confs.dispatch.prefix' "$REG")" = DISPATCH_ ]
-  run diff <(dispatch_lines "$conf") <(jq -r '.settings[] | select(.conf == "dispatch") | .key' "$REG" | sort)
-  assert_success
-  # negative control: a conf line with no row is caught
-  run diff <({ cat "$conf"; echo DISPATCH_NEW_KNOB=1; } | dispatch_lines /dev/stdin) <(jq -r '.settings[] | select(.conf == "dispatch") | .key' "$REG" | sort)
-  assert_failure
-}
-
 @test "a source, class, kind, worker or model lane has no registry row: its own file is the one home of its values" {
   run jq -r '[.settings[], (.confs | keys[] | {key: "\(.).", conf: .}) | select((.key | split(".")[0]) | IN("source", "classes", "kinds", "workers", "human", "model")) | .key] | join(" ")' "$REG"
   assert_output ''
@@ -118,51 +100,11 @@ dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' 
   [ "$(agent-core settings keys | wc -l)" -eq "$(jq '.settings | length' "$REG")" ]
 }
 
-@test "session.KEEP_HAND_OPEN defaults to false: a stay or chat session closes once its work is queued (ar-8545)" {
-  [ "$(agent-core settings default session.KEEP_HAND_OPEN)" = false ]
-}
-
 @test "the fixture is the private registry, byte for byte" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO; queue-doc.yml runs it)"
   # diff, not cmp: every drifted row is in the output, so agent-land's overlay gate reads more drift as a new red (ar-11865).
   run diff "$REG" "$SETTINGS_PRIVATE_REPO/.config/agentctl/settings.json"
   assert_success
-}
-
-# The surfaces settings cover (settings.md, "Coverage"): every fleet-dispatch DISPATCH_ line has
-# a registry row, settable or locked, or an entry in the registry's `pending` list, and each pending dispatch entry
-# still matches a line with no row, so the list only shrinks. A runner's own lines are no surface: its conf is their
-# one home (ar-11759), as kpi-thresholds is the KPI bars' (ar-11681).
-
-# private_surfaces -> one line per DISPATCH_ line of fleet-dispatch.conf, `dispatch.<NAME> <file>:<line name>`. The key
-# is what a pending entry names; the file:name is what a row's conf resolves to.
-private_surfaces() {
-  local c="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf" k pre
-  pre=$(jq -r '.confs.dispatch.prefix' "$REG")
-  for k in $(grep -oE "^${pre}[A-Z0-9_]*=" "$c" | tr -d =); do echo "dispatch.${k#"$pre"} $c:$k"; done
-}
-
-@test "every dispatch conf line has a row or a pending entry, and no pending dispatch entry is stale" {
-  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
-  export DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
-  local s at k n p bad="" uncovered=""
-  local -A rows=()
-  # a row covers the conf line its default resolves to, whatever its group.
-  # A set, looked up once per surface: under bats each shell command is costly.
-  while IFS= read -r k; do
-    n=$(agent-core settings conf-name "$k")
-    if [[ -n "$n" ]]; then rows["$(agent-core settings conf-file "$k"):$n"]=1; fi
-  done < <(agent-core settings keys)
-  while read -r s at; do
-    if agent-core settings has "$s" || [[ -n "${rows[$at]-}" ]]; then continue; fi
-    uncovered+="$s"$'\n'
-    agent-core settings covers "$s" || bad+="$s has no registry row and no pending entry"$'\n'
-  done < <(private_surfaces | sort -u)
-  [[ -z "$bad" ]] || fail "$bad(add the row, or while its phase is open a pending entry, in the registry)"
-  while IFS= read -r p; do
-    grep -qx -- "$(sed 's/[.]/\\./g; s/\*/.*/g' <<<"$p")" <<<"$uncovered" || bad+="pending $p matches no conf line without a row: delete it"$'\n'
-  done < <(jq -r '.pending[] | select(startswith("dispatch."))' "$REG")
-  [[ -z "$bad" ]] || fail "$bad"
 }
 
 # A locked row is a safety switch under an invariant rule or a tuned bar under a provisional one (model-lane's promote

@@ -21,6 +21,10 @@ inputs:
   registry-password:
     description: the registry login's password (the caller's secrets.CI_REGISTRY_PASSWORD)
     required: true
+  merge-base:
+    description: "true when the checkout is a PR's merge base (fail-before), whose fronts a main run may not hold: a miss then names a whole rerun"
+    required: false
+    default: "false"
 runs:
   using: composite
   steps:
@@ -30,6 +34,7 @@ runs:
         FRONTS: ${{ inputs.fronts }}
         REGISTRY: ${{ inputs.registry }}
         PASSWORD: ${{ inputs.registry-password }}
+        FLEET_BIN_MERGE_BASE: ${{ inputs.merge-base }}
       run: |
         [ -n "$REGISTRY" ] && [ -n "$PASSWORD" ] || { echo "::error::fleet-bin: registry and registry-password are empty: the caller passes vars.CI_REGISTRY and secrets.CI_REGISTRY_PASSWORD"; exit 1; }
         # shellcheck disable=SC2086  # FRONTS is a list

@@ -293,7 +293,7 @@ fn a_settings_fixture_change_picks_a_test_that_runs_agent_core_settings() {
     assert!(fx.picks(reg, T, runs));
     assert!(fx.picks(reg, T, "run agent-core settings default x"));
     assert!(fx.picks(&format!("{reg}\nother/file.sh"), T, runs));
-    assert!(!fx.picks("tests/fixtures/flow/flow.json", T, runs));
+    assert!(!fx.picks("tests/fixtures/admission/admission.json", T, runs));
     assert!(!fx.picks(reg, T, "# agent-core settings keys\nrun true"));
     assert!(!fx.picks(reg, T, "run my-agent-core settings keys"));
     let by_path = r#"[ "$("$BATS_TEST_DIRNAME/../../.local/bin/agent-core" settings get x)" = y ]"#;
@@ -306,7 +306,11 @@ fn a_settings_fixture_change_picks_a_test_that_runs_agent_core_settings() {
         "seed() { jq -r .x \"$SETTINGS_REGISTRY\"; }\n",
     )]);
     assert!(fx.picks(reg, T, "load '../helpers/seed'\nrun seed"));
-    assert!(!fx.picks("tests/fixtures/flow/flow.json", T, "load '../helpers/seed'"));
+    assert!(!fx.picks(
+        "tests/fixtures/admission/admission.json",
+        T,
+        "load '../helpers/seed'"
+    ));
 }
 
 /// A file a test loads picks it, with or without .bash, and so does a file that one loads.

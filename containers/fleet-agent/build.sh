@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# build.sh build|push -- the image job's build and push (.github/workflows/fleet-agent.yml).
+# build.sh plan|build|push -- the image job's runner choice, build and push (.github/workflows/fleet-agent.yml).
 #
+#   plan    the stages `build` would build here, one name a line, read from the registry without a pull (a
+#           manifest per key): nothing when both pull. `os` is not asked: it is built only under a `base` build,
+#           which is listed already. The workflow runs the image job GitHub-hosted when any
+#           is listed, since a cold stage on a crowded light-pool pod (1 core booked, no limit) ran out the job's
+#           45 minutes (run 52406263792: the tools compile took 2210 s where run 52403869407 took 343 s; ar-11876).
 #   build   the Containerfile's stages `base` and `tools`, each pulled as $IMAGE-<stage>:<key> when the registry
 #           has the image for its content key (stage-key.sh), built and tagged with it when not (a `base` built is
 #           built on the `os` stage, pulled or built the same way); then the final image from them, tagged
@@ -29,6 +34,10 @@ containerfile=$here/Containerfile
 FLEET_AGENT_REFRESH=${FLEET_AGENT_REFRESH:-}
 FLEET_AGENT_PUSH_STAGES=${FLEET_AGENT_PUSH_STAGES:-}
 
+# stage_ref <name>: the stage image for its content key
+stage_ref() { echo "$IMAGE-$1:$("$here/stage-key.sh" "$1")"; }
+# fresh <name>: this run builds <name> whatever the registry holds (the daily run's os and base)
+fresh() { [ -n "$FLEET_AGENT_REFRESH" ] && [ "$1" != tools ]; }
 # The stage each stage is built on when it is built, as <stage>:<its build arg>; a pulled stage needs none of it.
 declare -A built_on=([base]=os:OS_IMAGE)
 
@@ -36,8 +45,8 @@ declare -A built_on=([base]=os:OS_IMAGE)
 stage() {
   local name=$1 var=$2 ref on
   shift 2
-  ref="$IMAGE-$name:$("$here/stage-key.sh" "$name")"
-  if ! { [ -n "$FLEET_AGENT_REFRESH" ] && [ "$name" != tools ]; } && docker pull -q "$ref" >/dev/null 2>&1; then
+  ref=$(stage_ref "$name")
+  if ! fresh "$name" && docker pull -q "$ref" >/dev/null 2>&1; then
     echo "build: $name pulled from $ref"
   else
     on=${built_on[$name]:-}
@@ -53,6 +62,11 @@ stage() {
 }
 
 case ${1:-} in
+  plan)
+    for name in base tools; do
+      if fresh "$name" || ! docker manifest inspect "$(stage_ref "$name")" >/dev/null 2>&1; then echo "$name"; fi
+    done
+    ;;
   build)
     : "${GITHUB_SHA:?GITHUB_SHA is the commit the image is tagged with}"
     : >"$built"
@@ -69,7 +83,7 @@ case ${1:-} in
     "$here/push.sh" "${refs[@]}" "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"
     ;;
   *)
-    echo "usage: build.sh build|push" >&2
+    echo "usage: build.sh plan|build|push" >&2
     exit 2
     ;;
 esac

@@ -1,13 +1,13 @@
-//! The reader of `flow.json`, the one list of the work flow's states and arrows (plan
-//! lib-caller-sh-69-caller-hand-breezy-prism, ar-7244). The ledger takes three things from it: the states
-//! `notes log --steps` replays into, in order, and each ledger stage with the actions it takes (a stage's
-//! `ledger`, plus `ledger_other`, the writes that are no arrow), which `notes ingest record` checks a
-//! write against.
-//! It reads `agent_core::stages::file()`: `$AGENT_FLOW_FILE`, else `~/.config/agentctl/flow.json` (the private
-//! overlay). A unit test with no variable set reads the public fixture `tests/fixtures/flow/flow.json`;
-//! a test that spawns the binary sets the variable to it. With no readable registry there is nothing to
-//! check a write against, so `ingest record` refuses it and `log --steps` fails, each saying why: a
-//! missing registry stops the ledger loudly, it never lets an unknown name in.
+//! The ledger's read of the pipeline, the factory definition's `pipeline` part: the one list of the work
+//! flow's states and arrows (plan lib-caller-sh-69-caller-hand-breezy-prism, ar-7244). The ledger takes three
+//! things from it: the states `notes log --steps` replays into, in order, and each ledger stage with the
+//! actions it takes (a stage's `ledger`, plus `ledger_other`, the writes that are no arrow), which `notes
+//! ingest record` checks a write against.
+//! It reads `agent_core::stages::value_at(agent_core::factory::dir())`: `$AGENT_FACTORY_DIR`, else
+//! `~/.config/agentctl/factory` (the private overlay). A unit test with no variable set reads the public
+//! fixture's; a test that spawns the binary sets the variable to the fixture. With no definition that loads
+//! there is nothing to check a write against, so `ingest record` refuses it and `log --steps` fails, each
+//! saying why: a missing pipeline stops the ledger loudly, it never lets an unknown name in.
 
 use std::sync::OnceLock;
 
@@ -55,7 +55,7 @@ impl Registry {
     /// The fixture's registry.
     #[cfg(test)]
     pub fn fixture() -> Registry {
-        parse(FIXTURE).expect("the fixture parses")
+        parse(&agent_core::stages::fixture_value()).expect("the fixture parses")
     }
 }
 
@@ -63,13 +63,9 @@ impl Registry {
 /// `running` problem, `done` ends the chain), so a registry without one, or with `done` not last, is refused.
 const NAMED: [&str; 4] = ["inbox", "backlog", "running", "done"];
 
-#[cfg(test)]
-const FIXTURE: &str = include_str!("../../../../tests/fixtures/flow/flow.json");
-
-/// The registry `text` holds. The state names are leaked once, so a step's name is `&'static str`
-/// as the replay's rows need; a process reads one registry.
-pub fn parse(text: &str) -> Result<Registry, String> {
-    let doc: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+/// The registry the pipeline `doc` holds. The state names are leaked once, so a step's name is
+/// `&'static str` as the replay's rows need; a process reads one registry.
+pub fn parse(doc: &serde_json::Value) -> Result<Registry, String> {
     let strs = |v: &serde_json::Value, what: &str| -> Result<Vec<String>, String> {
         v.as_array()
             .ok_or_else(|| format!("{what} is not a list"))?
@@ -119,14 +115,18 @@ pub fn registry() -> Result<&'static Registry, &'static str> {
     static REG: OnceLock<Result<Registry, String>> = OnceLock::new();
     REG.get_or_init(|| {
         #[cfg(test)]
-        if std::env::var_os("AGENT_FLOW_FILE").is_none() {
+        if std::env::var_os("AGENT_FACTORY_DIR").is_none() {
             return Ok(Registry::fixture());
         }
-        let f = agent_core::stages::file();
-        std::fs::read_to_string(&f)
-            .map_err(|e| e.to_string())
-            .and_then(|t| parse(&t))
-            .map_err(|e| format!("the stage registry {} is unreadable ({e}): the overlay's .config/agentctl/flow.json", f.display()))
+        let dir = agent_core::factory::dir();
+        agent_core::stages::value_at(&dir).and_then(|v| {
+            parse(&v).map_err(|e| {
+                format!(
+                    "the pipeline of {} is unreadable: {e}",
+                    dir.join("factory.json").display()
+                )
+            })
+        })
     })
     .as_ref()
     .map_err(String::as_str)
@@ -213,7 +213,12 @@ mod tests {
     }
 
     #[test]
-    fn a_registry_that_is_not_json_or_lacks_a_state_the_replay_names_is_an_error() {
+    fn a_pipeline_that_is_not_json_or_lacks_a_state_the_replay_names_is_an_error() {
+        let parse = |t: &str| {
+            serde_json::from_str(t)
+                .map_err(|e| e.to_string())
+                .and_then(|v| parse(&v))
+        };
         assert!(parse("not json").is_err());
         assert!(parse(r#"{"states":[],"arrows":[]}"#).is_err());
         let st = r#"[{"id":"inbox"},{"id":"backlog"},{"id":"running"},{"id":"done"}]"#;

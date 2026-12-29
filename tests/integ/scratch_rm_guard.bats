@@ -75,6 +75,24 @@ allowed() { assert_success; assert_output ''; }
   denied
 }
 
+@test "a HOME or XDG_CACHE_HOME the command sets first moves ~ and the variable off the cache (ar-11899)" {
+  export HOME="$T/home"
+  mkdir -p "$HOME/.cache/tool/$OTHER"
+  local c
+  for c in "export HOME=\$(mktemp -d); rm -rf ~/.cache" "HOME=$T/fake; rm -rf \"\$HOME/.cache/tool\"" \
+    "declare -x HOME=$T/fake && rm -rf \${HOME}/.cache" "export XDG_CACHE_HOME=$T/fake; rm -rf \"\$XDG_CACHE_HOME\"/hub-spend-history"; do
+    run at /tmp "$c"
+    allowed
+  done
+  # A prefix does not move them, since bash expands ~ before it; nor does a move after the rm or in a subshell; a literal path is still the dir it names.
+  for c in "HOME=$T/fake rm -rf ~/.cache/tool" "rm -rf \$XDG_CACHE_HOME/hub-spend-history" \
+    "export HOME=$T/fake; rm -rf $C/hub-spend-history" "rm -rf ~/.cache/tool; export HOME=$T/fake" \
+    "(export HOME=$T/fake); rm -rf ~/.cache/tool" "bash -c 'export HOME=$T/fake'; rm -rf ~/.cache/tool"; do
+    run at /tmp "$c"
+    denied
+  done
+}
+
 @test "the caller's own scratch, a dead session's dir and plain cache dirs pass" {
   local c
   for c in "rm -rf $C/mine" "rm -rf $C/mine/$ME" "rm -rf $C/stale" "rm -rf $C/stale/$DEAD" "rm -rf $C/plain" \
