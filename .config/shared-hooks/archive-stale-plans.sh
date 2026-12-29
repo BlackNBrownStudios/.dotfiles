@@ -15,11 +15,15 @@ LIVE_DAYS="${LIVE_DAYS:-14}"
 # shellcheck source=../../.local/lib/plan-phases.sh
 . "${PLAN_PHASES_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.local/lib/plan-phases.sh}" \
   || { echo "archive-stale-plans: cannot load plan-phases.sh" >&2; exit 1; }
+# shellcheck source=../../.local/lib/agent-proof.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.local/lib/agent-proof.sh" \
+  || { echo "archive-stale-plans: cannot load agent-proof.sh" >&2; exit 1; }
 PLANS_DIR="$(store_dir plans --write)" || exit 1   # store_dir: plan-phases.sh sources agent-store.sh
 ARCHIVE_DIR="$PLANS_DIR/_archive"
 LIVE_DIR="$PLANS_DIR/_live"
 case "$LIVE_DAYS" in ''|*[!0-9]*) echo "archive-stale-plans: LIVE_DAYS must be a whole number" >&2; exit 1 ;; esac
 ASSUME_YES=0
+archived=0 failed=0   # plans and dirs moved, and moves that failed: the plan-archive runner's outcome
 
 for arg in "$@"; do
   case "$arg" in
@@ -64,7 +68,8 @@ for d in "$PLANS_DIR"/*/; do
 
   [ -e "$ARCHIVE_DIR/$name" ] && { echo "    _archive/$name exists, left as is"; continue; }
   if confirm "    move $name -> _archive/$name ?"; then
-    mv "${d%/}" "$ARCHIVE_DIR/$name" || continue
+    mv "${d%/}" "$ARCHIVE_DIR/$name" || { failed=$((failed + 1)); continue; }
+    archived=$((archived + 1))
     # One level deeper now, so each relative link into _live gains a ../ to still reach the store.
     find "$ARCHIVE_DIR/$name" -type l -lname '../_live/*' 2>/dev/null | while IFS= read -r l; do
       ln -sfn "../$(readlink "$l")" "$l"
@@ -90,7 +95,8 @@ if [ -d "$LIVE_DIR" ]; then
     { [ -e "$dest" ] || [ -L "$dest" ]; } && { echo "  _archive/_live/$name exists, left as is"; continue; }
     confirm "  move _live/$name -> _archive/_live/ ?" || continue
     mkdir -p "$ARCHIVE_DIR/_live"
-    mv "$f" "$dest" || continue
+    mv "$f" "$dest" || { failed=$((failed + 1)); continue; }
+    archived=$((archived + 1))
     echo "  archived _live/$name"
     # Links are matched by exact readlink, never a find pattern, so a name's glob characters match only themselves.
     # Every project dir, _unscoped too: no link in _live or _archive reads ../_live/<name>.
@@ -154,4 +160,8 @@ done < <(find "$PLANS_DIR" -path "$ARCHIVE_DIR" -prune -o -type f -name '*.md' -
 echo "  idle plans: $idle"
 
 echo "=== done ==="
+words="archived $archived, $failed moves failed, $idle idle open plans listed"
+if [ "$failed" -gt 0 ]; then proof_runner_outcome FAILED "$words"; exit 1
+elif [ "$archived" -gt 0 ]; then proof_runner_outcome WORKED "$words"
+else proof_runner_outcome NOOP "$words"; fi
 # Rust or bash: Bash: glue, a hook or sourced helper that calls our tools as programs or sets env | carried by: stays | system: dispatch
