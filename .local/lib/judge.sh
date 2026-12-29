@@ -19,7 +19,9 @@
 
 # The policy's criteria by what they do to an ask: a human one that holds sends it to the human,
 # and so does a needed one that fails. Named here so the derive and the hard stops read one list.
-JUDGE_HUMAN_CRITERIA='knowledge external taste unclear-ask against-precedent fleet-scope ci-capacity'
+# The first one met is the ask's `judge_rule`; takes-away leads, since the daily batch reads that
+# rule to leave such an ask to the pager.
+JUDGE_HUMAN_CRITERIA='takes-away knowledge external taste unclear-ask against-precedent fleet-scope ci-capacity'
 JUDGE_NEEDED_CRITERIA='reversible'
 # JUDGE_HARD_STOPS: what a DELAY_RULES row can never name, so no wait ever answers it: every rule
 # the policy defines (tests/integ/agent_ask/agent_ask_judge.bats holds this list to it), `other`, which no type
@@ -52,3 +54,4 @@ judge_call_id() { _calls_core id; }
 # judge_ask_docs <asks root>: every ask file under <root>/<project>/ as one JSON object a line of
 # its `key: value` fields, the first line of a key winning (agent-ask's `field`).
 judge_ask_docs() { _judge_core ask-docs "$1"; }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: sessions

@@ -109,7 +109,7 @@ fn stuck() -> Pipeline {
     d.moves_24h = Some(1068);
     (d.score, d.measure, d.measure_bound) = (Some(1.06), Some(64.0), Some(60.0));
     d.held = Some(Shown::note("slots, 41 live sessions over the target of 40"));
-    d.held_kind = Some("pace".into());
+    d.held_kind = Some("units".into());
     d.clears = Some(Shown::next("Clears when a session ends"));
     d.why = vec![
         Reason {
@@ -539,7 +539,7 @@ fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail(
 }
 
 #[test]
-fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
+fn a_stage_the_human_holds_is_held_and_neutral_and_no_other_is() {
     let hold = crate::settings_live::HoldRow {
         resource: "promote".into(),
         by: "human".into(),
@@ -569,13 +569,13 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     assert_eq!(mv("running", "requeue"), (Some("dispatch".into()), false));
     assert_eq!(mv("running", "ask"), (None, false));
     let stop = promote.stop.as_ref().map(|s| s.full()).unwrap();
-    assert!(stop.contains("agent-hold release promote"), "{stop}");
+    assert!(stop.contains("kblab hold release promote"), "{stop}");
     assert_eq!(
         r.links.iter().filter(|l| l.state != LinkState::On).count(),
         1
     );
     let h = r.head.as_ref().unwrap();
-    assert_eq!((h.tone, h.key.as_str()), (Level::Bad, "promote"));
+    assert_eq!((h.tone, h.key.as_str()), (Level::Neutral, "promote"));
     // The head names the held link; its stop is said once, in the panel the head opens.
     assert_eq!(h.text, "Bottleneck: promote held.");
     assert_eq!(r.open_key, "promote");
@@ -588,6 +588,59 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     });
     let r = build(Some(&q), None, &held);
     assert_eq!(r.head.unwrap().key, "promote");
+}
+
+/// A deliberate hold is off, not broken: its link and head are neutral, and a stop nobody chose
+/// still leads it.
+#[test]
+fn a_deliberate_hold_is_neutral_and_a_real_stop_heads_the_rail_first() {
+    let row = |resource: &str, kind: &str| crate::settings_live::HoldRow {
+        resource: resource.into(),
+        kind: kind.into(),
+        by: "shepherd".into(),
+        ..Default::default()
+    };
+    let rail = |rows| {
+        let holds = Holds {
+            rows,
+            ..Holds::default()
+        };
+        let st = Stages::of(Ok(agent_core::stages::fixture()), &holds);
+        build(Some(&queue()), None, &st)
+    };
+    let r = rail(vec![row("promote", "resource")]);
+    let l = link_at(&r, "promote");
+    assert_eq!((l.state, l.calm), (LinkState::Held, true));
+    let h = r.head.unwrap();
+    assert_eq!((h.tone, h.key.as_str()), (Level::Neutral, "promote"));
+    let r = rail(vec![row("promote", "resource"), row("land", "load")]);
+    assert!(!link_at(&r, "land").calm);
+    let h = r.head.unwrap();
+    assert_eq!((h.tone, h.key.as_str()), (Level::Bad, "land"));
+}
+
+/// A state the snapshot calls stopped is held, not stopped, when a deliberate hold is why.
+#[test]
+fn a_stopped_state_under_a_deliberate_hold_is_calm() {
+    let mut p = pipe(0.5);
+    let q = p.steps.iter_mut().find(|s| s.stage == "queued").unwrap();
+    q.verdict = Some("stopped".into());
+    for (by, calm) in [("human", true), ("shepherd", false)] {
+        let holds = Holds {
+            rows: vec![crate::settings_live::HoldRow {
+                resource: "dispatch".into(),
+                kind: "load".into(),
+                by: by.into(),
+                ..Default::default()
+            }],
+            ..Holds::default()
+        };
+        let st = Stages::of(Ok(agent_core::stages::fixture()), &holds);
+        let r = build(Some(&queue()), Some(p.clone()), &st);
+        let n = node_at(&r, "queued");
+        assert_eq!((n.calm, n.stopped), (calm, !calm), "{by}");
+        assert!(n.stop.is_some(), "why is said either way");
+    }
 }
 
 /// A rail with promote held by the human, land by a session's claim, and dispatch paused by a gate.
@@ -670,7 +723,7 @@ fn a_move_that_leaves_no_state_is_named_not_drawn_under_the_inbox() {
     assert!(r.nodes.iter().all(|n| n.moves.iter().all(|m| m.id != id)));
     assert_eq!(
         r.stages_error,
-        Some(Shown::note(&format!("no from in flow.json: {id}")))
+        Some(Shown::note(&format!("no from in the pipeline: {id}")))
     );
     // NEGATIVE CONTROL: the registry as it is seats every move and says nothing.
     assert_eq!(build(None, None, &stages()).stages_error, None);
@@ -703,7 +756,7 @@ fn unread_holds_hold_every_link_and_an_unread_registry_says_why() {
     assert_eq!(r.nodes.len(), 6);
     assert_eq!(
         r.stages_error.as_ref().map(|s| s.full()),
-        Some("no state in flow.json has a chip")
+        Some("no state in the pipeline has a chip")
     );
 }
 
@@ -1145,7 +1198,7 @@ fn drain_is_added_against_finished_over_six_hours() {
     assert_eq!(drain(&r(5, 5)), "6h +5/-5 steady");
 }
 
-/// Each problem with the homes `flow.json` names for its states and arrows: a `table` that is no
+/// Each problem with the homes the pipeline names for its states and arrows: a `table` that is no
 /// section of its layout tab, an action no action row is (plan can-we-do-a-frolicking-mitten P2).
 fn home_problems(reg: &serde_json::Value) -> Vec<String> {
     let mut bad = Vec::new();
@@ -1190,11 +1243,7 @@ fn home_problems(reg: &serde_json::Value) -> Vec<String> {
 }
 
 fn registry_json() -> serde_json::Value {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../tests/fixtures/flow/flow.json"
-    );
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    agent_core::stages::fixture_value()
 }
 
 #[test]

@@ -8,10 +8,11 @@ setup() {
   load '../vendor/bats-assert/load'
   # It has no main: walker-guards runs it with forge-guard's walker, as on every Bash call.
   WALKER="$BATS_TEST_DIRNAME/../../.claude/hooks/walker-guards.py"
-  mkdir -p "$BATS_TEST_TMPDIR/work"
+  # Not scratch, and need not exist: a repo under the test dir is scratch, which the git rules pass.
+  W=/srv/shared-state-guard-fake
 }
 
-at() { jq -nc --arg c "$1" --arg d "$BATS_TEST_TMPDIR/work" '{tool_name:"Bash", cwd:$d, tool_input:{command:$c}}' | python3 "$WALKER"; }
+at() { jq -nc --arg c "$1" --arg d "${2:-$W}" '{tool_name:"Bash", cwd:$d, tool_input:{command:$c}}' | python3 "$WALKER"; }
 
 denied() { assert_success; assert_output --partial '"deny"'; assert_output --partial 'shared-state-guard:'; }
 allowed() { assert_success; assert_output ''; }
@@ -63,6 +64,44 @@ allowed() { assert_success; assert_output ''; }
     run at "$c"
     allowed
   done
+}
+
+@test "setting a user.* key in a repo's config is denied, naming git -c" {
+  local c
+  for c in 'git config user.name v' 'git config user.email v@x; git config user.name v' 'git config --local user.email v@x' \
+    'git -C /w config user.name v' 'cd /w && git config set user.name v' 'git config --worktree user.signingkey k' \
+    'git config --replace-all user.name v' 'git config User.Email v@x' "bash -c 'git config user.email v@x'"; do
+    run at "$c"
+    denied
+  done
+  assert_output --partial 'git -c user.name='
+}
+
+@test "reading or unsetting an identity, one command's -c and a global or file write pass" {
+  local c
+  for c in 'git config user.name' 'git config --get user.email' "git config --get-regexp '^user\\.'" \
+    'git config --local --unset-all user.name' 'git config unset user.email' 'git -c user.name=v -c user.email=v@x commit -m y' \
+    'git config --global user.name Kenneth' 'git config --file /tmp/c user.name v' 'git config core.editor vim'; do
+    run at "$c"
+    allowed
+  done
+}
+
+@test "the git rules pass in a scratch repo, a worktree of one, and a scratch dir git init makes; a cd out of it is denied again (ar-11899)" {
+  local T="$BATS_TEST_TMPDIR" c
+  git init -q "$T/repo" && git -C "$T/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "$T/repo" worktree add -q "$T/wt" -b x
+  for c in 'git config user.name t' 'git stash pop' 'git stash'; do
+    run at "$c" "$T/repo"
+    allowed
+    run at "$c" "$T/wt"
+    allowed
+  done
+  # A dir with no repo yet is not a scratch repo: git config there reaches ~/.gitconfig's includes and the caller's repo.
+  run at "git init -q $T/new && git -C $T/new config user.email t@t"
+  denied
+  run at "cd $W && git config user.name v" "$T/repo"
+  denied
 }
 
 @test "a payload for another tool is allowed" {

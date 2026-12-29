@@ -18,8 +18,11 @@
 //!   call of its own. A compaction is split by what triggered it.
 //! - `uses`: what it reached for, by name. A subagent's own calls are in its transcript, not here;
 //!   `claude-recall stats` folds those in.
+//! - `subagent_runs`: each subagent transcript's agent type, model and start (`subagents.rs`).
+//! - `effort`: the reasoning effort the last assistant line ran at (Claude Code writes `effort` on each);
+//!   `effort_mixed` is true when the session's lines name more than one.
 
-use super::claims_value;
+use super::{claims_value, subagents, subagents_dir};
 use crate::ask::sys::{run, Opt};
 use crate::claude_end::is_api_error;
 use agent_core::transcript::{is_edit_tool, prs::session_prs, Commands};
@@ -73,6 +76,7 @@ impl Reader {
     /// The transcript's metrics; Err when it, or a subagent's, cannot be read.
     pub fn read(&self, path: &Path) -> Result<Value, String> {
         let prs = session_prs(path)?;
+        let subagent_runs = subagents::runs(&subagents_dir(path))?;
         let unread = |e: std::io::Error| format!("{}: unreadable ({e})", path.display());
         let mut file = BufReader::new(std::fs::File::open(path).map_err(unread)?);
         let mut seen = Fold::new(self);
@@ -83,7 +87,9 @@ impl Reader {
             }
             line.clear();
         }
-        seen.finish(claims_value(&prs))
+        let mut m = seen.finish(claims_value(&prs))?;
+        m.put("subagent_runs", subagent_runs);
+        Ok(m)
     }
 
     fn sig_hits(&self, cmds: Vec<Value>) -> Result<Vec<String>, String> {
@@ -156,6 +162,8 @@ struct Fold<'a> {
     subagents: Tally,
     skills: Tally,
     slash: Tally,
+    effort: Value,
+    efforts: HashSet<String>,
 }
 
 impl<'a> Fold<'a> {
@@ -187,6 +195,8 @@ impl<'a> Fold<'a> {
             subagents: Tally::default(),
             skills: Tally::default(),
             slash: Tally::default(),
+            effort: Value::Null,
+            efforts: HashSet::new(),
         }
     }
 
@@ -210,6 +220,10 @@ impl<'a> Fold<'a> {
 
     fn assistant(&mut self, r: &Value, content: &Value) {
         self.api_error += usize::from(is_api_error(r));
+        if let Some(effort) = r.at("effort").as_str().filter(|e| !e.is_empty()) {
+            self.efforts.insert(effort.to_string());
+            self.effort = Value::Str(effort.to_string());
+        }
         if let Some(id) = r.at("message").at("id").as_str() {
             let usage = r.at("message").at("usage");
             let spent = [
@@ -371,6 +385,8 @@ impl<'a> Fold<'a> {
         Ok(Value::obj(vec![
             ("prs", prs),
             ("entrypoint", self.entrypoint),
+            ("effort", self.effort),
+            ("effort_mixed", Value::Bool(self.efforts.len() > 1)),
             (
                 "corrections",
                 counts(&[

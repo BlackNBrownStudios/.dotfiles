@@ -44,7 +44,7 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
   # Control: while the read works, the readers see the item.
-  TARGET=2 run preempt_items
+  run preempt_items
   assert_success
   assert_output --partial now-one
   queue_wrap 1
@@ -52,7 +52,7 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
   run head_skip state
   assert_failure
   assert_output --partial "head_skip: the queue's runnable items could not be read, so no item is marked held on state"
-  TARGET=2 run preempt_items
+  run preempt_items
   assert_failure
   assert_output --partial "preempt_items: the queue's runnable items could not be read"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --live --json
@@ -88,12 +88,25 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
 
 @test "trainee floor: a queue read that fails ends the pass FAILED, never a floor with no queued row to take" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 0
+  run_room 6
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
   queue_wrap 1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial "trainee floor: the queue's runnable items could not be read"
   refute_output --partial 'no queued or board row is one it takes'
   assert_equal "$(outcome)" FAILED
+}
+
+@test "runnable: a pass's active snapshot (ACTIVE_SNAP) is read as the active items, not as a closed descriptor" {
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug fix-menu --priority high --tags requested "Fix the menu" >/dev/null
+  ACTIVE_SNAP=''
+  run runnable
+  assert_success
+  assert_equal "$(grep -c fix-menu <<<"$output")" 1
+  # NEGATIVE CONTROL: with no snapshot the op reads the active items itself and answers the same
+  unset ACTIVE_SNAP
+  run runnable
+  assert_success
+  assert_equal "$(grep -c fix-menu <<<"$output")" 1
 }

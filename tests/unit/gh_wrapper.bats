@@ -10,7 +10,6 @@ setup() {
   load '../vendor/bats-assert/load'
   WRAP="$BATS_TEST_DIRNAME/../../.local/bin/gh"
   GHAPP="$BATS_TEST_DIRNAME/../../.local/bin/gh-app"
-  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" # gh.BUDGET_RESERVE, read when a read could wait
   STUB="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$STUB"
   # The real gh: records the token it was given and its args, reads stdin when told to, exits $REAL_RC.
@@ -49,7 +48,7 @@ SH
   printf '#!/usr/bin/env bash\necho "u:x:1000:1000::%s:/bin/bash"\n' "$HOME" > "$STUB/getent"
   chmod +x "$STUB/real-gh" "$STUB/gh-app" "$STUB/getent"
   export PATH="$STUB:$PATH" GH_REAL="$STUB/real-gh" GH_CALLS_DIR="$BATS_TEST_TMPDIR/calls" BATS_TEST_TMPDIR
-  unset GH_TOKEN GITHUB_TOKEN GH_REPO GH_WRAPPED AGENT_QUEUE_ITEM
+  unset GH_TOKEN GITHUB_TOKEN GH_REPO GH_WRAPPED AGENT_QUEUE_ITEM GH_BUDGET_RESERVE
   export GH_RETRY_BASE_S=0 # a retry's backoff is a real sleep; the tests check the count, not the wait
   # The reserve programs the tests name, so a suite run under a real one (a night lane) still sees its waits.
   export GH_RESERVE_CALLERS="gate-line.py ci-gate.sh agent-land"
@@ -333,22 +332,20 @@ gh_calls() { { grep -vc '^none|api rate_limit' "$BATS_TEST_TMPDIR/real.log" || t
   assert_equal "$(gh_calls)" 1
 }
 
-@test "budget: the reserve is the gh.BUDGET_RESERVE setting, GH_BUDGET_RESERVE wins, and an unreadable one defers nothing and says so" {
+@test "budget: the reserve is lib/gh-budget.sh's, GH_BUDGET_RESERVE wins, and one not a number defers nothing and says so" {
   echo "40 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
-  # the setting (the fixture's 1000) is read when the env names none: 40 calls left is under it
+  # the lib's 1000 holds when the env names none: 40 calls left is under it
   run -75 as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
   assert_output --partial 'under the 1000 kept'
-  # a standing override of 10 puts 40 above the reserve, so the read goes through
-  printf 'gh.BUDGET_RESERVE|10|0||t\n' > "$BATS_TEST_TMPDIR/overrides"
-  SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides" run as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
+  # the env wins: 10 puts 40 above the reserve, so the read goes through
+  GH_BUDGET_RESERVE=10 run as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
   assert_success
-  # the env wins over the setting
   GH_BUDGET_RESERVE=100 run -75 as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
   assert_output --partial 'under the 100 kept'
-  # no registry to read and no env: no read waits, and stderr says why
-  SETTINGS_REGISTRY="$BATS_TEST_TMPDIR/none.json" run --separate-stderr as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
+  # not a number: no read waits, and stderr says why
+  GH_BUDGET_RESERVE=lots run --separate-stderr as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
   assert_success
-  [[ "$stderr" == *"gh.BUDGET_RESERVE is not a whole number"* ]] || fail "$stderr"
+  [[ "$stderr" == *"GH_BUDGET_RESERVE is not a whole number"* ]] || fail "$stderr"
 }
 
 @test "budget: a reserve program anywhere above the read counts, through timeout, bash -c and bash -o" {
@@ -850,7 +847,7 @@ app_wait_setup() {
   done
 }
 
-@test "app budget: a read held by another's back-off waits before GH_APP_WAIT_UNTIL; past it, on a spent budget or a bad value it exits 75" {
+@test "app budget: a read held by another's back-off waits before GH_APP_WAIT_UNTIL; past it or on a bad value it exits 75" {
   app_wait_setup
   mkdir -p "$GH_CALLS_DIR" "$BATS_TEST_TMPDIR/mine"
   local f="$GH_CALLS_DIR/app-spent-acme-core" now; now=$(date +%s)
@@ -863,12 +860,39 @@ app_wait_setup() {
   [ -d "$BATS_TEST_TMPDIR/mine" ]
   rm "$BATS_TEST_TMPDIR/slept" "$BATS_TEST_TMPDIR/real.log"
   local row
-  for row in "$((now + 900)) 960|$((now + 600))" "$((now + 300))|$((now + 600))" "$((now + 300)) 480|10m"; do
+  for row in "$((now + 900)) 960|$((now + 600))" "$((now + 900))|$((now + 600))" "$((now + 300)) 480|10m" "$((now + 300))|10m"; do
     echo "${row%|*}" > "$f"
     GH_APP_WAIT_UNTIL="${row#*|}" run -75 as_caller ci-failures.py run view 5 -R acme/x --json status
   done
   assert_equal "$(slept)" ""
   [ ! -e "$BATS_TEST_TMPDIR/real.log" ]
+}
+
+# 2026-12-23 03:25: the App's budget was spent until 03:41, inside the nightly's deadline, and the read
+# still exited 75 (ar-11280 again).
+@test "app budget: before GH_APP_WAIT_UNTIL a read on a spent budget waits for its reset and is answered by the App" {
+  app_wait_setup
+  mkdir -p "$GH_CALLS_DIR"
+  local how now
+  for how in refused held; do
+    rm -f "$BATS_TEST_TMPDIR/real.log" "$BATS_TEST_TMPDIR/slept" "$BATS_TEST_TMPDIR/rate" "$GH_CALLS_DIR/app-spent-acme-core"
+    now=$(date +%s)
+    # refused: the App says so and the probe reads the reset; held: another read wrote the reset
+    case "$how" in
+      refused) echo "0 $((now + 300))" > "$BATS_TEST_TMPDIR/rate" ;;
+      held) echo "$((now + 300))" > "$GH_CALLS_DIR/app-spent-acme-core" ;;
+    esac
+    GH_APP_WAIT_UNTIL=$((now + 600)) RATE=$([ "$how" = held ] && echo 0 || echo 1) \
+      RATE_ERR='HTTP 403: API rate limit exceeded for installation ID 1.' REAL_OUT=ok \
+      run --separate-stderr as_caller ci-failures.py run view 5 -R acme/x --json status
+    assert_success
+    assert_output ok
+    # a second past the reset, never before it
+    [ "$(slept)" -ge 295 ]
+    [ "$(slept)" -le 301 ]
+    assert_equal "$(grep -c '^none|run view' "$BATS_TEST_TMPDIR/real.log")" 0
+    assert_equal "$(bucket)" app:acme
+  done
 }
 
 # gh trusts any run-log zip in XDG_CACHE_HOME/gh and writes it non-atomically, so one interrupted

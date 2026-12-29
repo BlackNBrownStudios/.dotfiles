@@ -156,10 +156,10 @@ jobs:
   a:
     timeout-minutes: 5'
 
-# gh_run <id> <path> <created> <status> <conclusion> [attempt] [event] [pr] [title]
+# gh_run <id> <path> <created> <status> <conclusion> [attempt] [event] [pr] [title] [started] [updated]; both times default to <created>
 gh_run() {
   printf '{"id":%s,"run_attempt":%s,"name":"T","path":"%s","html_url":"https://gh/r/%s","head_sha":"abc","head_branch":"main","display_title":"%s","event":"%s","pull_requests":[%s],"created_at":"%s","run_started_at":"%s","updated_at":"%s","status":"%s","conclusion":%s}' \
-    "$1" "${6:-1}" "$2" "$1" "${9:-t$1}" "${7:-schedule}" "${8:+{\"number\":$8\}}" "$3" "$3" "$3" "$4" "$( [ "$5" = null ] && echo null || echo "\"$5\"")"
+    "$1" "${6:-1}" "$2" "$1" "${9:-t$1}" "${7:-schedule}" "${8:+{\"number\":$8\}}" "$3" "${10:-$3}" "${11:-$3}" "$4" "$( [ "$5" = null ] && echo null || echo "\"$5\"")"
 }
 
 runs() { local IFS=,; printf '{"workflow_runs":[%s]}' "$*"; }

@@ -4,6 +4,8 @@
 //! its verb becomes a row or the tool is ported in process; a `Json::Gap` is a read the port
 //! gives a `--json` (`kblab gaps`).
 
+use hub_core::action_table::Confirm;
+
 use crate::tree::{backend as b, Backend, Json};
 
 #[rustfmt::skip]
@@ -17,6 +19,7 @@ pub const FLEET: &[Backend] = &[
     b("item", "add", "agent-queue", &["add"], "[--running] --project p [--slug s] [--priority urgent|high|normal|low] [--tags \"t1 t2\"] [--weight heavy|light] [--after slug|row-id|outbox/slug[,...]] [--from source] [--row id] \"<task>\"", "Queue a task, or with --running record the one this session works; every agent-queue add flag passes.", Json::No),
     b("item", "plan", "agent-queue", &["add", "--plan"], "<plan.md> [--dry-run] [--project p]", "Queue every open phase of a plan, each its own item.", Json::No),
     b("item", "set", "agent-queue", &["set"], "<slug> <key=value>...", "Set keys on an item's file.", Json::No),
+    b("item", "tag", "agent-queue", &["tag"], "<slug> +<tag>|-<tag>...", "Add or take off tags under the queue lock, keeping the rest (a concurrent add is never lost).", Json::No),
     b("item", "drop", "agent-queue", &["drop"], "<slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words> | --dup-of <slug> | --done-by <owner/repo#N>]", "Close an item that needs no run: its reason, or another item or a merged PR that covers it.", Json::No),
     b("item", "restore", "agent-queue", &["restore"], "<slug> [--why <text>]", "Put a dropped item back in the queue.", Json::No),
     // ask: agent-ask, with agent-propose's proposals and agent-request's repo notes under the
@@ -39,6 +42,7 @@ pub const FLEET: &[Backend] = &[
     b("hold", "show", "agent-hold", &["show"], "<resource>", "One hold's file.", Json::Gap),
     b("hold", "grant", "agent-hold", &["grant"], "<resource> [--ask <id>] <name>...", "Let the named sessions, rows or plans go while the hold stays.", Json::No),
     b("hold", "claim", "agent-hold", &["claim"], "<resource> [--by name] [--class c] \"<what>\"", "Take one session's exclusive use of a resource.", Json::No),
+    b("fleet", "show", "agent-hold", &["show", "fleet"], "", "What each machine reads of the fleet hold.", Json::Gap),
     // session: fleet-sessions and sessions. Its stop, park, nudge and the rest are rows.
     b("session", "list", "fleet-sessions", &[], "[--fresh] [--json]", "Every live session, grouped by bucket, from the fleet state document.", Json::Pass),
     b("session", "show", "fleet-sessions", &["explain"], "<who>", "One session: its task, plan, PRs, where its time went, what it is doing.", Json::Gap),
@@ -71,6 +75,7 @@ pub const FLEET: &[Backend] = &[
     b("acct", "pick", "claude-acct", &["pick"], "[name]", "The CLAUDE_CONFIG_DIR a new session would use.", Json::No),
     // land: agent-land.
     b("land", "merge", "agent-land", &[], "<pr> [--repo <owner>/<repo>] [--item <slug>] [--plan <file> --phase \"<text>\"]", "Wait for a PR's checks, merge it and record it on its item.", Json::No),
+    b("land", "unjam", "agent-land", &["unjam"], "[<pr>...] [--anyway <pr>]... [--close] [--repo <owner>/<repo>]", "What holds a stuck merge queue; from the human's own terminal, force-merge the PRs named.", Json::No),
     // lease: fleet-lease. renew is a row.
     b("lease", "show", "fleet-lease", &["status"], "[--lease L] [--json]", "Who holds the lease, until when, on which remote.", Json::Pass),
     b("lease", "log", "fleet-lease", &["log"], "[--lease L]", "Each change of holder and each pin, oldest first.", Json::Gap),
@@ -89,6 +94,11 @@ pub const FLEET: &[Backend] = &[
     b("release", "show", "release-state", &["show"], "<project> [--json]", "One project's release snapshot.", Json::Pass),
     b("release", "refresh", "release-state", &["refresh"], "[project...]", "Probe the release targets and write the snapshot.", Json::No),
     b("release", "changelog", "release-state", &["changelog"], "[--json|--list] <project> [tag]", "A project's changelog since its last tag, or at one.", Json::Pass),
+    // factory: agent-core factory. check and diff are no standard verb: check judges the whole definition,
+    // and diff compares a project with the base, which show of either one cannot.
+    b("factory", "show", "agent-core", &["factory", "show"], "[project] [--json]", "The stages, routes, workers and gates a project runs on, and the file that set each value.", Json::Pass),
+    b("factory", "diff", "agent-core", &["factory", "diff"], "<project> [--json]", "What a project changes from the base definition.", Json::Pass),
+    b("factory", "check", "agent-core", &["factory", "check"], "[--json]", "Whether the base definition and every project file are valid; exit 1 naming each fault.", Json::Pass),
     // setting: settings and machine-mode. set, end, promote and mode-set are rows.
     b("setting", "list", "settings", &[], "[--group G] [--json]", "Every setting: value in force, source, default, bounds.", Json::Pass),
     b("setting", "show", "settings", &["get"], "<key>", "The value in force for one key.", Json::Gap),
@@ -97,6 +107,12 @@ pub const FLEET: &[Backend] = &[
     // lessons: lessons.
     b("lessons", "list", "lessons", &["pick"], "[-n N] <file> [text...]", "The lessons in a file that fit the text.", Json::Gap),
     b("lessons", "archive", "lessons", &["archive"], "[--days N] [--dry-run] [dir]", "Move stale lessons no session used to the archive.", Json::No),
+    // memory: mem0. It has no `list`: the server answers one with its 20 oldest rows only.
+    b("memory", "search", "mem0", &["search"], "[-n N] <words>", "The mem0 memories closest to the words, across projects: id, score, text.", Json::Pass),
+    b("memory", "show", "mem0", &["show"], "<id>", "One memory.", Json::Pass),
+    b("memory", "add", "mem0", &["add"], "<fact>", "Store a fact that spans projects, as written, and print its id.", Json::No),
+    b("memory", "set", "mem0", &["set"], "<id> <fact>", "Replace a memory's text.", Json::No),
+    b("memory", "drop", "mem0", &["drop"], "<id>", "Delete a memory, printing it first.", Json::No).asks(Confirm::Once),
     // recall: claude-recall, and sessions plans.
     b("recall", "list", "claude-recall", &["list"], "[--project P] [--limit N]", "Past transcripts, newest first.", Json::Gap),
     b("recall", "show", "claude-recall", &["show"], "<session id or prefix>", "One transcript.", Json::Gap),

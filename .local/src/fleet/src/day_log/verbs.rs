@@ -337,6 +337,7 @@ fn passes(var: &str, args: &[&str], guard: Option<&str>, quiet: bool) -> bool {
 }
 
 fn nightly(dir: &Path, day: &str) -> Done {
+    let began = fleet_base::clock::now();
     if day == settings::today() {
         return Err(fail(2, &format!("{day} is not over yet")));
     }
@@ -351,7 +352,7 @@ fn nightly(dir: &Path, day: &str) -> Done {
         failed.push("tokens");
     }
     // Minutes of GitHub reads, made here and not under the record's lock.
-    let ci = match ci::read_day(day) {
+    let ci = match ci::read_day(day, began) {
         Ok((read, ok)) => {
             if !ok {
                 failed.push("ci");

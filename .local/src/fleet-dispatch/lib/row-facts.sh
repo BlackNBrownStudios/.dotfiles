@@ -88,7 +88,7 @@ load_pool_idle() {
 # release windows into sprints (window::runs_sprints), it ranks nothing, and nothing is held or skipped for it.
 load_focus() {
   [ -n "${FOCUS_PROJECTS+x}" ] && return 0
-  FOCUS_PROJECTS=$(notes projects --prios 2>/dev/null | dispatch_store focus-projects)
+  FOCUS_PROJECTS=$(dispatch_store focus)
 }
 
 # asker_map -- ASKER_MAP, read once a process: {<row id>: "human" | "agent"}, whose words a row's #requested is, from
@@ -150,3 +150,4 @@ cmd_candidates() { local judged; judged=$(judged_keys) && walk_store open "$judg
 
 # all_open -- candidates without the judged filter: every open, eligible row
 all_open() { VERDICTS=/dev/null cmd_candidates; }
+# Rust or bash: Rust, `src/dispatch/` | carried by: ar-8099 (P25) | system: dispatch

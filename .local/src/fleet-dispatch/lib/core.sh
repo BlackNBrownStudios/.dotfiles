@@ -111,7 +111,7 @@ pr_fj() {
 plan_land_args() { dispatch_store plan-land-args <<<"${1:-null}"; }
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
 # rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
-# steps go under their own stage of the registry (flow.json), promote's from promote.rs. An event naming a
+# steps go under their own stage of the registry (the pipeline), promote's from promote.rs. An event naming a
 # queue item names its board row too (chain_event_row, ar-10586); a caller that holds the item passes --id itself.
 dispatch_event() { chain_event_row dispatch "$@" --by fleet-dispatch; }
 # skip_event <project> <text> --item <slug> <gate id> -> the item waits on <gate id>, one `skipped` event with the why
@@ -149,8 +149,6 @@ head_skip() {
   [ -z "$q" ] || item_skip "$(head -n 1 <<<"$q")" "$1"
   return 0   # rc 1 is the unreadable queue alone: a stamp item_skip could not write fails no pass, as before ar-10502
 }
-# full_skip <queued items> <units gap> -- the fleet is full: the queue head waits on run units, or on the pace target.
-full_skip() { head_skip "$([ "$2" -gt 0 ] && echo units || echo pace)" "${1:-}"; }
 # item_skip_clear <slug> -- the item started: a later hold is a new gate.
 item_skip_clear() { ! grep -q "^$1"$'\t' "$ITEM_SKIPS" 2>/dev/null || item_skips_put "$1"; }
 # item_skips_put <slug> [gate id] -- the slug's stamp set to <gate id>, or dropped with none. A stamp 30 days old goes:
@@ -213,7 +211,7 @@ np() {
 # live: every reader counts its units and reap leaves it be. A worker session pass_room already asked is
 # answered from its SESSION_SNAP, so the counts of one room ask it once. A host naming this machine is asked here.
 declare -gA SESSION_SNAP=()
-# PR_SNAP: the PR state lines a reap read at its start (reap_prs); settle_item alone reads them (pr_snap_line), every other reader reads live.
+# PR_SNAP: the PR state lines a reap read at its start (reap_prs); settle_item and own_first_open alone read them (pr_snap_line), every other reader reads live.
 declare -gA PR_SNAP=()
 session_live() {
   if [ -n "${3:-}" ] && [ "$3" != "${FLEET_HOST:-}" ] && [ -n "${SESSION_SNAP["$3|$2|$1"]+x}" ]; then return "${SESSION_SNAP["$3|$2|$1"]}"; fi
@@ -245,7 +243,7 @@ no_inherit() {
       done
       unset RUNTIME_DIRECTORY
     fi
-    [ -z "${INVOCATION_ID:-}" ] || set -- systemd-run --user --scope --quiet --collect "$@"
+    [ -z "${INVOCATION_ID:-}" ] || set -- systemd-run --user --scope --expand-environment=no --quiet --collect "$@"
     # This pass's bound (fleet_ssh_bound) never reaches a local server's sessions. A --host call keeps the deadline
     # its caller set: its server is the worker's, over ssh (which forwards no env), and that ssh is the call a wedged
     # worker hangs. A start sets the measured DISPATCH_START_SSH_S there, never the pass's SSH_DEADLINE (start.sh).
@@ -290,9 +288,6 @@ park_ledger() {
 # parked <tmux session> [<session ids>] -- park_ledger finds one: reap keeps the item, and it holds no
 # run unit and adds no load.
 parked() { park_ledger "$@" >/dev/null; }
-
-# is_red <item json> -- the item carries the red tag.
-is_red() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" red "* ]]; }
 
 # item_tier <item json> -> the item's tier: its title or task, else its `tier<N>` tag, else 3 on a DISPATCH_CLEANUP_PROJECTS project, else 1 (the item-tier store op, reads.rs).
 # An unreadable tier warns, prints 3 and returns 1, as agent-land's review gate reads it: the store door skips the skew check, so a stale binary prints nothing.
@@ -491,14 +486,9 @@ item_headline() {
   jq -r '(.title // "" | select(test("\\S"))) // ([(.task // "") | split("\n")[] | select(test("\\S")) | sub("^\\s+"; "")][0] // "")' <<<"$1"
 }
 
-# item_size <item json> -> s, m or l from the `#size/` tag in its task, which promote copies from the
-# board row (size_back tags the row with the judge's size, so the row's tag is the effective size);
-# read by row_size_set; nothing for an unsized or `xl` item, a size model-lane does not take.
-item_size() {
-  local SIZE
-  row_size_set "$(jq -r '.task // ""' <<<"$1")"
-  case "$SIZE" in S | M | L) echo "${SIZE,,}" ;; esac
-}
+# item_size <item json> -> s, m or l, the size the item's lane is picked for (fleet src/dispatch/lanepick.rs
+# size_of: its board row's, else its task's `#size/` tag); nothing for an unsized or `xl` item.
+item_size() { dispatch_store item-size <<<"$1"; }
 
 # item_pinned <item json> -- rc 0 when the human pinned the item to a harness: an `agent:` other than
 # claude (or claude-cloud, which cloud_routed reads) that no route recorded (`routed:`, start_item), so a
@@ -517,14 +507,13 @@ item_pinned() {
 # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
 runnable() { runnable_read kept "$@"; }
 # runnable_held -> the queued items runnable leaves out, one JSON object a line, each with held: {gate, by}: gate live
-# (by: its live session) or files (by: the item that holds a lock it names, and lock: that key). held_mark names each.
+# (by: its live session), merge-queue (by: its PR, in its merge queue) or files (by: the item that holds a lock it names,
+# and lock: that key); live and merge-queue add say, the clause held_mark logs for each.
 runnable_held() { runnable_read held; }
 # runnable_read kept|held [--points] -- runnable's rule, once: kept lists what runnable lists, held the rest with why.
 runnable_read() {
-  local q active
-  q=$(agent-queue list --json ${2:+"$2"} --state queued 2>/dev/null) || { echo "runnable: agent-queue list failed" >&2; return 1; }
-  active=$(active_items) || { echo "runnable: lock_holders could not read the active items" >&2; return 1; }
-  dispatch_store runnable --want "$1" --active <(printf '%s' "$active") <<<"$q"
+  # The pass's active snapshot, when it holds one, goes in on stdin: a descriptor held across the call is closed by then.
+  dispatch_store pass-queue --want "$1" ${2:+--points 1} --scratch "${SCRATCH:-}" --snap "${ACTIVE_SNAP+1}" <<<"${ACTIVE_SNAP-}"
 }
 
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
@@ -540,12 +529,13 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | pull-after | route) lease_guard "$1" && forge_ready || return 1 ;; starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
+    # reap off the holder runs there (holder_hop), never twice: a deploy step on the tools host failed on it (after-deploy-7260).
+    reap) lease_guard "$1" || { [ $? = 1 ] && [ -z "${FLEET_DISPATCH_HOP:-}" ] || return 1; holder_hop "$@"; return; }; forge_ready || return 1 ;; start | fill | pull-after | route) lease_guard "$1" && forge_ready || return 1 ;; starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
   esac
   case "${1:-}" in
     run)
       PASS_TIMES='' PASS_MARK=$SECONDS
-      shift; local room_line='' room_picks=0 room_reads='' JUDGE_NOWAIT=1; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"   # the pass's last room read (room_record), once its picks are known; a failed pass held none
+      shift; local room_line='' room_picks=0 room_held='' room_reads='' JUDGE_NOWAIT=1; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"; ! runners_held >/dev/null 2>&1 || { pass_steps_end ''; return "$rc"; }   # the pass's last room read (room_record), once its picks are known; a failed pass held none. Under a runners hold (run_paused) none of the tail below runs: no promote, judge or adopt, and its stop work goes, so a paused pass is no stopped one
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
       # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
@@ -571,10 +561,11 @@ main() {
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
       pass_steps_end "$ran" "$held"
       return "$rc" ;;
-    kick) local room_line='' room_picks=0 room_reads='' krc; trap 'room_flush 143; exit 143' TERM; cmd_kick; krc=$?; signal_exit TERM; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
+    kick) local room_line='' room_picks=0 room_held='' room_reads='' krc; stop_work 'room_flush 143'; cmd_kick; krc=$?; stop_work ''; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;
     fill) shift; cmd_fill "$@" ;;
+    judge-batch) shift; cmd_judge_batch "$@" ;;
     pull-after) shift; cmd_pull_after "$@" ;;
     route) shift; cmd_route "$@" ;;
     reap) cmd_reap ;;
@@ -590,3 +581,4 @@ main() {
     *) usage 19 >&2; return 2 ;;
   esac
 }
+# Rust or bash: Rust, `fleet` crate, new `src/dispatch/` | carried by: ar-8098 (P24) | system: dispatch

@@ -140,6 +140,7 @@ WT_LOCK_DIR="${WT_LOCK_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}"
 WT_CMD_DIR="$WT_LOCK_DIR/cmd"
 # agent-queue's store (its AQ_DIR): an active item there that names a tree's session owns it.
 WT_QUEUE_DIR="${AGENT_QUEUE_DIR:-$(store_dir queue)}" || exit 2
+WT_PARKED_DIR="${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}" || exit 2
 # Git prints this beside its own hint to unlock, so it is what the reader of a refusal acts on.
 WT_HOLD_REASON='held by wt: wt done or wt reap frees it and refuses a live session; do not unlock it or use -f -f'
 
@@ -154,7 +155,7 @@ WT_LIB="${SELF%/*}/lib"
 # shellcheck source=lib/worktree-new.sh
 . "$WT_LIB/worktree-new.sh" || exit 1       # wt_ensure_session, cmd_new, wt_prepare, cmd_prepare
 # shellcheck source=lib/worktree-reap.sh
-. "$WT_LIB/worktree-reap.sh" || exit 1      # wt_land, cmd_reap, cmd_revive
+. "$WT_LIB/worktree-reap.sh" || exit 1      # wt_land, wt_reap, cmd_reap, cmd_revive
 # shellcheck source=lib/worktree-archive.sh
 . "$WT_LIB/worktree-archive.sh" || exit 1   # cmd_archive, cmd_bundle_state, wt_revive_bundle
 # shellcheck source=lib/worktree-done.sh
@@ -212,7 +213,7 @@ done)
   ;;
 reap)
   shift
-  cmd_reap "$@"
+  wt_reap "$@"
   ;;
 revive)
   shift
@@ -242,3 +243,4 @@ preview)
 -h | --help) panel_usage ;;
 *) panel_die "unknown verb: $1 (try --help)" ;;
 esac
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch

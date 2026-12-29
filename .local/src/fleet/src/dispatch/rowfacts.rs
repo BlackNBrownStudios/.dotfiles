@@ -8,7 +8,7 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! sig                                    the 12-hex sha256 of all of stdin (row-facts.sh)
 //! game-areas < candidates                `{project: [game...]}` for each candidate repo with an Assets/Games (trainee.sh)
-//! focus-projects < prios                 the projects on #prio/focus, space-separated (row-facts.sh)
+//! focus                                  `notes projects --prios` read, then the same (row-facts.sh load_focus)
 //! asker-map --ingest F                  {row id: "human" | "agent"}, whose words a #requested row is (row-facts.sh)
 //! row-holds --skip S --skip-words W --cleanup-not N [--kinds F] < rows
 //!                                        `kind US tags US full US cleanup` per `kind US text` row, RS-ended; a kind "?" is
@@ -454,8 +454,11 @@ pub(crate) const OPS: &Ops = &[
         emit(game_areas(&cands).to_json());
         Ok(0)
     }),
-    ("focus-projects", &[], 0, |c| {
-        Ok(text_out(&focus_projects(&c.stdin_text()?)))
+    // A failed `notes projects` reads as no focus, as load_focus's pipeline did.
+    ("focus", &[], 0, |_| {
+        Ok(text_out(&focus_projects(
+            &super::sys::read(&["notes", "projects", "--prios"], None).out,
+        )))
     }),
     (
         "row-holds",

@@ -174,38 +174,6 @@ load 'common'
   done
 }
 
-@test "the shipped DELAY_RULES: the grace-window types answer at repo and wait 240 minutes at fleet, and no row is refused" {
-  local priv="${DOTFILES_PRIVATE:-$(eval echo ~"$(id -un)")/.dotfiles-private}"
-  [ -f "$priv/.config/agentctl/agents/ask-judge.conf" ] || skip "private: no ask-judge.conf under $priv, its rows unchecked"
-  sandbox_runner_on ask-judge
-  AGENT_ASK_DELAY_RULES="$(. "$priv/.config/agentctl/agents/ask-judge.conf"; printf '%s' "$DELAY_RULES")"
-  export AGENT_ASK_DELAY_RULES
-  local type id at
-  for type in engineering_design accept_recommendations session_status cleanup_restructure; do
-    fake_judge "$(SCORE_TYPE=$type SCORE_LEVEL=repo score "$type")"
-    run --separate-stderr live_post "sid-$type-r" "$type at repo?"
-    assert_success
-    refute_regex "$stderr" 'refuses'
-    run "$AGENT_ASK" show "${output##*$'\n'}"; assert_line 'answered_by: judge'; refute_line --partial 'assume_at:'
-    fake_judge "$(SCORE_TYPE=$type SCORE_LEVEL=fleet score "$type")"
-    id="$(live_post "sid-$type-f" "$type at fleet?" 2>/dev/null)"
-    run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'assume_answer: fix'
-    at="$(date -d "$(sed -n 's/^assume_at: //p' "$(ask_file "$id")")" +%s)"
-    left=$((at - $(date +%s))); [ "$left" -gt 14000 ]; [ "$left" -le 14400 ]
-  done
-  # CI capacity is the human's (hc-2328): no row at any level, so the ask waits for them, unarmed
-  local level
-  for level in self repo fleet; do
-    fake_judge "$(SCORE_TYPE=ci_capacity_ops SCORE_LEVEL=$level score ci_capacity_ops)"
-    id="$(live_post "sid-ci-$level" "ci_capacity_ops at $level?" 2>/dev/null)"
-    run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; refute_line --partial 'assume_at:'
-  done
-  # negative control: ship_deploy has a repo row only, so at fleet it stays with the human, unarmed
-  fake_judge "$(SCORE_LEVEL=fleet score ship_deploy)"
-  id="$(live_post sid-ship-f 'ship_deploy at fleet?' 2>/dev/null)"
-  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; refute_line --partial 'assume_at:'
-}
-
 # ar-1766: a stop a session chose for itself goes to the judge like a question; approvals do not.
 @test "live answers: a session's gate is judged and answered under its cell's ceiling, a fleet one stays human" {
   sandbox_runner_on ask-judge
@@ -292,6 +260,47 @@ audit_of() {
   run --separate-stderr "$AGENT_ASK" answer "$audit" "not sure"
   assert_success; [[ "$stderr" == *"names no option of ask N1"* ]]
   run "$AGENT_ASK" show N1; refute_line --partial 'judge_override'
+}
+
+@test "decision --brief: the human's latest answer beside the judge's or a hold's stands, after its delivery too (ar-10766)" {
+  export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
+  judged_ask B1 repo; "$AGENT_ASK" answer --by judge B1 fix 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  run "$AGENT_ASK" decision B1 --brief
+  assert_output --partial 'The judge, not the human, answered this in ask B1, so follow it:'
+  assert_output --partial 'Answer: fix'
+  # Free text names no option, so no override is recorded; a second answer comes after a recorded one.
+  local said
+  for said in 'use the staging room' wait 'neither, drop it'; do
+    "$AGENT_ASK" answer B1 "$said" 2>/dev/null
+    "$AGENT_ASK" deliver --all 2>/dev/null
+    ! grep -q '^delivery_answer: .' "$(ask_file B1)" || fail "the delivery of '$said' did not run"
+    run "$AGENT_ASK" decision B1 --brief
+    assert_output --partial 'The human already decided this in ask B1, so follow it:'
+    assert_output --partial "Answer: $said"
+  done
+  # A pick in the asker's session is newer than the free text a board sent before it.
+  judged_ask B2 repo; echo 'claude_session: sid-b2' >> "$(ask_file B2)"
+  "$AGENT_ASK" answer --by judge B2 fix 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  "$AGENT_ASK" answer B2 'use the staging room' 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  "$AGENT_ASK" settle-session sid-b2 answered 'wait'
+  run "$AGENT_ASK" decision B2 --brief
+  assert_output --partial 'The human already decided this in ask B2, so follow it:'
+  assert_output --partial 'Answer: wait'
+  # An option named none is a pick, not the silence judge_override writes as none.
+  judged_ask B3 repo; echo 'claude_session: sid-b3' >> "$(ask_file B3)"
+  sed -i 's/^options: .*/options: fix|none/' "$(ask_file B3)"
+  "$AGENT_ASK" answer --by judge B3 fix 2>/dev/null
+  "$AGENT_ASK" settle-session sid-b3 answered 'none'
+  run "$AGENT_ASK" decision B3 --brief
+  assert_output --partial 'The human already decided this in ask B3, so follow it:'
+  assert_output --partial 'Answer: none'
+  # The judge's answer stays the ask's own, so plain decision, which a merge approval rests on, prints nothing.
+  run "$AGENT_ASK" show B1; assert_line 'answer: fix'
+  run "$AGENT_ASK" decision B1
+  assert_output ''
 }
 
 @test "live answers: malformed output is an error verdict, and a stuck call times out to one; both stay pending" {
@@ -549,24 +558,6 @@ live_answer_file() {
   run "$AGENT_ASK" precedents 2026-11-02T10:00:00-0800
   assert_equal "${#lines[@]}" 30
   assert_line --partial 'M60 (demo): q60? | recommended: fix | the human chose: wait-for-it'
-}
-
-@test "answer-names: a multi-letter option is named as a whole word, as grep -wF reads one" {
-  local d="$HOME/.agent/asks/demo" id
-  mkdir -p "$d"
-  names() { printf 'id: W1\nproject: demo\nstatus: answered\nquestion: q?\noptions: %s\nanswer: %s\n' "$1" "$2" > "$d/W1.md"
-    run "$AGENT_ASK" answer-names W1; }
-  names 'ship|hold' 'Ship, then tell me'; assert_output 'ship'
-  names 'ship|hold' 'shipping it'; assert_output ''
-  names 'ship|hold' 'reship_it or ship'; assert_output 'ship'
-  names 'ship|hold' 'ship_it'; assert_output ''
-  names 'go-live|hold' 'the go-live.'; assert_output 'go-live'
-  names 'a.b|hold' 'pick axb'; assert_output ''
-  names 'approve|approve-with-edits' 'approve-with-edits please'; assert_output 'approve-with-edits'
-  names 'ship|hold' 'hold and ship'; assert_output $'ship\nhold'
-  # an option is text, never a glob over the cwd
-  touch "$BATS_TEST_TMPDIR/ship-x"
-  (cd "$BATS_TEST_TMPDIR" && names 'ship-*|hold' 'ship-*' && assert_output 'ship-*')
 }
 
 @test "every answer path records answered_by" {

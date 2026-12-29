@@ -5,7 +5,9 @@
 #   fleet-lease renew            renew each lease when held, take it when free, and start or stop the
 #                                persistent singleton units to match (fleet-lease.timer, every machine);
 #                                a machine another holds a lease from removes that lease's textfiles,
-#                                and pages urgent when the holder of a pinned lease stopped renewing it
+#                                and pages urgent when the holder of a pinned lease stopped renewing it;
+#                                exit 1, with the reason on stderr, when the lease lock stays busy or no
+#                                remote takes the renewal of a lease this machine's record names it holder of
 #   fleet-lease pin <host> [--lease L]  the human's hand, never an agent's: write <host> as the holder of the
 #                                lease (fleet by default) on both remotes, then renew on the old holder and
 #                                on <host> so the singletons move now. The only way a pinned lease moves.
@@ -66,12 +68,12 @@ LEASES="${FLEET_LEASE_NAMES:-fleet tools}"
 NODE="${FLEET_LEASE_NODE:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/fleet-node}"
 # A lapsed holder's lanes move within TTL_S. Renewal writes only once half of it is gone, so the
 # branch grows by under 600 small commits a day.
-TTL_S="${FLEET_LEASE_TTL_S:-300}"
+TTL_S=300
 # A holder this far from expiry passes the gate with no network call.
 MARGIN_S=60
-LOCK_WAIT_S=30
+LOCK_WAIT_S="${FLEET_LEASE_LOCK_WAIT_S:-30}" # mechanism: a lock wait under the gate's run; the env form lets a test skip the wait
 # The most lines lease.git/shallow may hold before renew removes the repo (drop_cache).
-SHALLOW_MAX="${FLEET_LEASE_SHALLOW_MAX:-32}" # mechanism: a cache reset size, about 1.7 KB of shallow lines a call; the env form lets a test shrink it
+SHALLOW_MAX="${FLEET_LEASE_SHALLOW_MAX:-32}" # limit(size): a cache reset size, no work waits on it, about 1.7 KB of shallow lines a call; the env form lets a test shrink it
 # The persistent singleton units the renewer starts on the holder and stops elsewhere, besides each
 # KIND=persistent singleton agentctl lane (agentctl@<name>.service). Only an enabled one is started.
 UNITS="${FLEET_LEASE_UNITS:-agent-web.service}"
@@ -106,7 +108,7 @@ PINNED="${FLEET_LEASE_PINNED-fleet}"
 # half the TTL left each minute, so a live one never gets here: killing it pages within TTL_S + this +
 # one renew, 7 min. A home outage takes ntfy down too; Sentinel's off-site dead-man covers that.
 # mechanism: one renew cadence past expiry, so a renew still in flight never pages; derived from the timer, not an operator choice
-LAPSE_PAGE_S="${FLEET_LEASE_LAPSE_PAGE_S:-60}"
+LAPSE_PAGE_S=60
 # How far back `fleet-lease log` reads the lease branch: two weeks covers any move someone still asks about.
 # mechanism: the window a diagnosis read prints, like a display width; FLEET_LEASE_LOG_DAYS=N widens one run
 LOG_DAYS="${FLEET_LEASE_LOG_DAYS:-14}"
@@ -266,6 +268,9 @@ held() {
   [ "$h" = "$ME" ] && [[ "$e" =~ ^[0-9]+$ ]] && [ "$e" -gt $(( $(now) + ${1:-0} )) ]
 }
 
+# own_record -> rc 0 when the last lease this machine wrote or read names it, lapsed or not.
+own_record() { local h; read -r h _ 2>/dev/null < "$LOCAL" && [ "$h" = "$ME" ]; }
+
 # observe: record who holds the lease, writing nothing, on a machine that may not take it (no-lease, or
 # lacking what it needs). Without it `held` there says no holder is known (exit 2), which liveness and
 # the stop hook read as a fault, and `holder` names none.
@@ -291,14 +296,14 @@ tenure() { [ "$1" != "$ME" ] || { [ "$2" = 1 ] && [ "$3" = "$ME" ]; } || printf 
 outlives() { local e; read -r _ e _ 2>/dev/null < "$LOCAL" && [[ "$e" =~ ^[0-9]+$ ]] && [ "$e" -gt "$1" ]; }
 
 # take [holder] -> rc 0 this machine (or <holder>, a pin) holds the lease (on SOURCE), 1 another
-# does (HOLDER, HELD_TO), 2 no remote answered with a lease to go by. origin decides while it answers, and
-# its holder's lease goes over backup's.
+# does (HOLDER, HELD_TO), 2 no remote answered with a lease to go by or took the write (TAKE_WHY says
+# which). origin decides while it answers, and its holder's lease goes over backup's.
 take() {
-  local exp rc who="${1:-$ME}" mine=0 h prev
+  local exp rc who="${1:-$ME}" mine=0 prev o='the store names no origin'
   exp=$(( $(now) + TTL_S ))
-  read -r h _ 2>/dev/null < "$LOCAL" && [ "$h" = "$ME" ] && mine=1
+  ! own_record || mine=1
   load_conf
-  HOLDER='' HELD_TO=0 SOURCE=''
+  HOLDER='' HELD_TO=0 SOURCE='' TAKE_WHY=''
   if url_of origin >/dev/null; then
     take_on origin "$exp" '' "$who"; rc=$? prev=${PREV:-}
     case "$rc" in
@@ -308,10 +313,11 @@ take() {
          ! url_of backup >/dev/null || take_on backup "$exp" over "$who" || :
          return 0 ;;
       1) save "$HOLDER" "$HELD_TO" origin; READ_ON=origin; return 1 ;;
-      4) return 2 ;;
+      4) TAKE_WHY='origin answered but refused both writes of the lease branch'; return 2 ;;
     esac
+    o='origin did not answer'
   fi
-  url_of backup >/dev/null || return 2
+  url_of backup >/dev/null || { TAKE_WHY="$o and the store names no backup"; return 2; }
   take_on backup "$exp" '' "$who"; rc=$?
   case "$rc" in
     0) SOURCE=backup; save "$who" "$exp" backup; tenure "$who" "$mine" "${PREV:-}"; return 0 ;;
@@ -320,9 +326,12 @@ take() {
     1) if outlives "$HELD_TO"; then
          read -r HOLDER HELD_TO _ < "$LOCAL"
          [ "$HOLDER" != "$ME" ] && { [ "$HELD_TO" -gt "$(now)" ] || lease_pinned; } && return 1
+         TAKE_WHY="$o, and backup's lease is older than this machine's record"
          return 2
        fi
        save "$HOLDER" "$HELD_TO" backup; READ_ON=backup; return 1 ;;
+    3) TAKE_WHY="$o, nor did backup" ;;
+    *) TAKE_WHY="$o, and backup answered but refused both writes" ;;
   esac
   return 2
 }
@@ -377,7 +386,7 @@ cmd_gate() {
   case "$rc" in
     0) echo "fleet-lease: $ME took the $NAME lease on $SOURCE until $(hm "$(( $(now) + TTL_S ))") for $lane" >&2; exit 0 ;;
     1) echo "fleet-lease: $lane is a singleton and $(held_by), so $ME skips it" >&2; exit 1 ;;
-    *) echo "fleet-lease: no remote of the store answered with a current lease, so $ME cannot tell who holds the $NAME lease and skips $lane" >&2; exit 2 ;;
+    *) echo "fleet-lease: no remote of the store answered with a current lease, so $ME cannot tell who holds the $NAME lease and skips $lane ($TAKE_WHY)" >&2; exit 2 ;;
   esac
 }
 
@@ -509,8 +518,13 @@ renew_one() {
       0) h=1 ;;
       1) h=0; unpublish
          [ "$HELD_TO" -gt "$(now)" ] || echo "fleet-lease: $(held_by)" ;;
-      # No remote answered: keep what the last write says until it lapses.
-      *) held && h=1 ;;
+      # No remote took the write: keep what the last write says until it lapses, and say so. On the holder
+      # (a live record, or a pinned lease its record names, which no other machine takes) the renewal failed,
+      # so the unit fails too: silent, the pinned lease lapsed on razer-laptop with three empty runs in the
+      # journal (2026-12-22, ar-11311). A lapsed unpinned lease is no longer this machine's to renew.
+      *) if held; then h=1; fi
+         echo "fleet-lease: $ME could not renew or take the $NAME lease: $TAKE_WHY" >&2
+         if held || { own_record && lease_pinned; }; then FAILED=1; fi ;;
     esac
   fi
   follow "$h"
@@ -521,13 +535,16 @@ renew_one() {
 cmd_renew() {
   local l
   # A no-lease peer locks too: it reads the lease into lease.git, which drop_cache may remove.
-  if [ -f "$(store_peer_file)" ]; then lock || exit 0; fi
+  if [ -f "$(store_peer_file)" ]; then
+    lock || { echo "fleet-lease: the lease lock is busy past ${LOCK_WAIT_S}s (a gate or renew still holds $SYNC_DIR/lease.lock), so $ME renews no lease this time" >&2; exit 1; }
+  fi
   drop_cache
+  FAILED=0
   for l in $LEASES; do
     use_lease "$l"
     renew_one
   done
-  exit 0
+  exit "$FAILED"
 }
 
 # cmd_held: the lease as this machine last wrote or read it (renew, every minute; a gate), with no
@@ -657,8 +674,9 @@ cmd_pin() {
     [ -n "$h" ] && [ "$h" != - ] || continue
     # This machine runs this script itself, the one that wrote the pin, never another fleet-lease on PATH.
     if [ "$h" = "$ME" ]; then "$(realpath "${BASH_SOURCE[0]}")" renew; else FLEET_HOST=$ME fleet_host_run "$h" fleet-lease renew; fi
-    if [ $? = 0 ]; then echo "fleet-lease: renewed on $h"
-    else echo "fleet-lease: renew on $h did not run (it is down or refused ssh): its fleet-lease.timer picks the pin up within a minute of it coming back" >&2; fi
+    rc=$?
+    if [ "$rc" = 0 ]; then echo "fleet-lease: renewed on $h"
+    else echo "fleet-lease: renew on $h failed (exit $rc: it is down, refused ssh, or its renew said why above): its fleet-lease.timer picks the pin up within a minute of it coming back" >&2; fi
   done
   exit 0
 }
@@ -729,3 +747,4 @@ case "${1:-}" in
   "") die "usage: fleet-lease <lane> | renew | held | tenure | holder | status [--json] | check | log | units | singletons | homes | pin <host> (held, tenure, holder, status, check, log, units, singletons and pin take --lease <${LEASES// /|}>)" ;;
   *) cmd_gate "$1" ;;
 esac
+# Rust or bash: Rust: lease election, the dispatch gate verdict, the start-rate mode and typed settings | carried by: outbox: fleet-lease, fleet-assess, machine-mode and settings logic in Rust | system: dispatch

@@ -1,8 +1,8 @@
 //! The rows an item takes besides its own (`takes:`), and how its board rows record its state: a
 //! `--takes` value resolved to open rows, an add's takes checked against the items that already
 //! work them, `notes ptask run|start` on its row and each taken one (mark_row), and the shape
-//! signature of a row (shape_sig). Also slugify, the slug an add derives from a title. The ops that
-//! call them are in takesops.rs.
+//! signature of a row (shape_sig). Also slugify, the slug an add derives from a title. The native
+//! verbs call them in process (addrun.rs, moveverbs.rs, setlink.rs).
 
 use super::hold;
 use super::planscan;

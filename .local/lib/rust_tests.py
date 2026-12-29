@@ -31,6 +31,22 @@ def heads_test_module(lines, i):
     return False
 
 
+# A `use` or out-of-line `mod x;` item, after any `pub(...)`: the import lines shape-grow skips.
+_IMPORT = re.compile(r'^(pub(\([^)]*\))? )?(use|mod|extern crate)\s')
+
+
+def heads_import(lines, i):
+    """Whether `lines[i]` is an attribute whose item is a `use` or `mod x;` line, which shape-grow skips as an import:
+    the attribute goes with it, or a run of `#[cfg(test)]` over out-of-line test modules reads as a copy."""
+    if not lines[i].strip().startswith('#['):
+        return False
+    for j in range(i + 1, len(lines)):
+        nxt = lines[j].strip()
+        if nxt and not nxt.startswith(('#[', '//')):
+            return bool(_IMPORT.match(nxt)) and not _MOD.match(nxt)
+    return False
+
+
 def is_rust_test_file(path):
     parts = path.split('/')
     if not path.endswith('.rs') or 'src' not in parts[:-1]:

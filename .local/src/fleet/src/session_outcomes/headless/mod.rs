@@ -3,9 +3,9 @@
 //! A source that cannot be read (a DB opencode's next upgrade reshapes) loses only its own lines,
 //! never every Claude session's row, and nothing reads as zero: no line is written, and a note says so.
 
-mod agy;
+pub mod agy;
 mod codex;
-mod opencode;
+pub mod opencode;
 #[cfg(test)]
 mod tests;
 mod workers;
@@ -19,31 +19,68 @@ use std::path::{Path, PathBuf};
 /// The most of a source's error a note repeats.
 const NOTE_CHARS: usize = 120; // mechanism: one line of a note, never a cut of a row
 
-/// Where each launcher keeps its runs.
+/// Where each launcher keeps its runs, for the rows here and for a session's conversation
+/// (hub-core `conversation`).
+pub struct Stores {
+    /// opencode's DBs: the shared one, then each lane sandbox's own.
+    pub opencode: Vec<String>,
+    /// Codex's rollouts, by day.
+    pub codex: PathBuf,
+    /// The logs agent-agy keeps of fleet-dispatch's agy runs.
+    pub agy: PathBuf,
+}
+
+impl Stores {
+    pub fn load() -> Stores {
+        Stores::of(&harness_map())
+    }
+
+    fn of(map: &Value) -> Stores {
+        let home = agent_core::session::home();
+        let at =
+            |name: &str, rel: &str| sys::var(name).map_or_else(|| home.join(rel), PathBuf::from);
+        let shared = at("SO_OPENCODE_DB", ".local/share/opencode/opencode.db");
+        let mut opencode = vec![shared.display().to_string()];
+        opencode.extend(ladder::harness_run_dbs(map));
+        Stores {
+            opencode,
+            codex: at("SO_CODEX_SESSIONS", ".codex/sessions"),
+            agy: match sys::var("SO_AGY_RUNS") {
+                Some(d) => d.into(),
+                None => agent_core::store::path("agy").join("runs"),
+            },
+        }
+    }
+
+    /// The rollout of Codex thread `id`; None when there is none, an error for a dir it cannot list.
+    pub fn rollout(&self, id: &str) -> Result<Option<PathBuf>, String> {
+        let tail = format!("-{id}.jsonl");
+        let named = |n: &str| n.starts_with("rollout-") && n.ends_with(&tail);
+        Ok(files(&self.codex, &named)?.pop())
+    }
+}
+
+/// Whether `id` can be a session's, whichever harness made it (`ses_...`, `agy_...`, a uuid). It
+/// becomes a file name, a query's text and a command's argument, so nothing else reaches one.
+pub fn plain_id(id: &str) -> bool {
+    let fits = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+    !id.is_empty() && !id.starts_with('-') && id.bytes().all(fits)
+}
+
+/// The stores and what reading their rows needs.
 struct Sources {
-    /// The harness map: each sandboxed harness's own DB, and Codex's prices.
+    /// The harness map: Codex's prices.
     map: Value,
-    opencode: String,
-    codex: PathBuf,
-    agy: PathBuf,
+    stores: Stores,
     commands: Commands,
 }
 
 impl Sources {
     fn load() -> Sources {
-        let home = agent_core::session::home();
-        let at =
-            |name: &str, rel: &str| sys::var(name).map_or_else(|| home.join(rel), PathBuf::from);
-        let db = at("SO_OPENCODE_DB", ".local/share/opencode/opencode.db");
+        let map = harness_map();
         Sources {
-            map: harness_map(),
-            opencode: db.display().to_string(),
-            codex: at("SO_CODEX_SESSIONS", ".codex/sessions"),
-            // the logs agent-agy keeps of fleet-dispatch's agy runs
-            agy: match sys::var("SO_AGY_RUNS") {
-                Some(d) => d.into(),
-                None => agent_core::store::path("agy").join("runs"),
-            },
+            stores: Stores::of(&map),
+            map,
             commands: super::reads::commands(),
         }
     }
@@ -55,8 +92,7 @@ impl Sources {
             Ok(rows) => out.extend(rows),
             Err(e) => note(notes, format!("{what}: {}", brief(&e))),
         };
-        let lanes = ladder::harness_run_dbs(&self.map);
-        for db in std::iter::once(&self.opencode).chain(&lanes) {
+        for db in &self.stores.opencode {
             take(
                 &format!("opencode rows unread from {db}"),
                 opencode::rows(db),
@@ -65,9 +101,12 @@ impl Sources {
         let prices = self.map.at("harnesses").at("codex").at("prices");
         take(
             "codex rows unread",
-            codex::rows(&self.codex, prices, &self.commands),
+            codex::rows(&self.stores.codex, prices, &self.commands),
         );
-        take("agy rows unread", agy::rows(&self.agy, &self.commands));
+        take(
+            "agy rows unread",
+            agy::rows(&self.stores.agy, &self.commands),
+        );
         out
     }
 }

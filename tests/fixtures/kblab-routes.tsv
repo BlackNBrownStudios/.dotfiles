@@ -12,14 +12,21 @@ agent-ask target	kblab ask target
 agent-ask titles	kblab ask titles
 agent-ask unpark	kblab ask release
 agent-ask wait-delivered	kblab ask wait
+agent-core factory check	kblab factory check
+agent-core factory diff	kblab factory diff
+agent-core factory show	kblab factory show
 agent-hold claim	kblab hold claim
 agent-hold grant	kblab hold grant
 agent-hold list	kblab hold list
+agent-hold release	kblab fleet release
 agent-hold release	kblab hold release
+agent-hold set	kblab fleet hold
 agent-hold set	kblab hold repo
 agent-hold set	kblab hold set
 agent-hold show	kblab hold show
+agent-hold show fleet	kblab fleet show
 agent-land	kblab land merge
+agent-land unjam	kblab land unjam
 agent-notify	kblab notify send
 agent-notify flush	kblab pager flush
 agent-notify open	kblab notify open
@@ -44,6 +51,7 @@ agent-queue restore	kblab item restore
 agent-queue return	kblab item return
 agent-queue set	kblab item set
 agent-queue show	kblab item show
+agent-queue tag	kblab item tag
 agent-request list	kblab ask requests
 agent-request send	kblab ask send
 agent-usage burn	kblab usage burn
@@ -119,6 +127,11 @@ lessons archive	kblab lessons archive
 lessons pick	kblab lessons list
 machine-mode	kblab setting mode
 machine-mode	kblab setting mode-set
+mem0 add	kblab memory add
+mem0 drop	kblab memory drop
+mem0 search	kblab memory search
+mem0 set	kblab memory set
+mem0 show	kblab memory show
 notes backlog --add	kblab note backlog-file
 notes board	kblab board open
 notes board --json	kblab board show
@@ -127,6 +140,9 @@ notes focus mv	kblab note focus-move
 notes focus start	kblab note focus-start
 notes inbox add	kblab note inbox-capture
 notes inbox restore	kblab intake captures-restore
+notes knowledge list	kblab knowledge list
+notes knowledge search	kblab knowledge search
+notes knowledge show	kblab knowledge show
 notes meeting new	kblab note meeting-create
 notes outbox add	kblab inbox add
 notes outbox drop	kblab intake outbox-drop

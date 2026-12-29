@@ -193,6 +193,28 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(wc -l < "$SANDBOX/prfiles.calls")" 2
 }
 
+# 2026-12-21 (ar-11164): 8 of 15 false waits were on a path the holder's task named and its PR never changed.
+@test "runnable: an item in review or with a PR open holds what it changes, not a path its task only names, so work on that path starts (ar-11164)" {
+  stub_pr_files "printf 'lib/pr%s.sh\n' \"\$2\""
+  task_item inreview '' review agent-runtime 'fix lib/pr1.sh, seen in docs/one.md'
+  sed -i '/^---$/i pr: o/x#1' "$AGENT_QUEUE_DIR"/review/*-inreview.md
+  worktree_changing pushed-wt lib/unpushed.sh
+  task_item pushed lab:pushed-wt running agent-runtime 'fix lib/pr2.sh, seen in docs/two.md'
+  sed -i '/^---$/i open_pr: o/x#2' "$AGENT_QUEUE_DIR"/running/*-pushed.md
+  worktree_changing nopr-wt lib/own.sh
+  task_item nopr lab:nopr-wt review agent-runtime 'look at docs/three.md'
+  # NEGATIVE CONTROL: a running item with no PR yet holds what its task names.
+  task_item early '' running agent-runtime 'fix docs/four.md'
+  run lock_holders
+  assert_success
+  assert_equal "$(cut -d: -f2 <<<"$output" | sort | paste -sd' ')" 'docs/four.md lib/own.sh lib/pr1.sh lib/pr2.sh lib/unpushed.sh'
+  local n
+  for n in one two three four; do task_item "$n" '' queued agent-runtime "edit docs/$n.md"; done
+  run runnable
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'one,three,two'
+}
+
 # 2026-12-21 (ar-11166): forge-pr files asked GitHub for every PR, a 404 for home-config's, so its items locked by task text.
 @test "lock_holders: a Forgejo PR's files are read from its own forge, a GitHub PR's from gh, for one checkout with both remotes (ar-11166)" {
   git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
@@ -226,7 +248,7 @@ case "${*: -1}" in */api/v1/repos/o/game/pulls/12/files\?*) echo "[{\"filename\"
   assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf 'live\tagent-runtime:lib/a.sh prlive\tagent-runtime:lib/pr.sh')"
   assert_equal "$(find "$FLEET_DISPATCH_DIR" -type f 2>/dev/null)" ''
   # NEGATIVE CONTROL: both lists were kept, in the machine's own state.
-  assert_equal "$(find "$HOME/.local/state/agentctl/dispatch/lock-files" -type f -printf '%f\n' | sort | paste -sd' ')" 'pr-o_x_4 wt-live-wt'
+  assert_equal "$(find "$HOME/.local/state/agentctl/dispatch/lock-files" -type f -printf '%f\n' | sort | paste -sd' ')" 'prl-o_x_4 wt-live-wt-1793491200'
 }
 
 @test "runnable: a PR whose file list is past the 128 KB argv cap still lists the queue, and a failed read fails next_items (2026-12-18)" {
@@ -243,7 +265,11 @@ case "${*: -1}" in */api/v1/repos/o/game/pulls/12/files\?*) echo "[{\"filename\"
   assert_equal "$(jq -r .slug <<<"$output")" 'free'
   run runnable_held
   assert_equal "$(jq -r '"\(.slug) \(.held.by)"' <<<"$output")" 'clash big'
-  active_items() { return 1; }
+  # the active read fails as a locked queue does: no runnable item is named from an empty one
+  local real="$SANDBOX/bin/agent-queue.real"
+  cp -P "$SANDBOX/bin/agent-queue" "$real"
+  stub agent-queue "if [ \"\$1\" = list ] && [[ \" \$* \" == *' active '* ]]; then exit 1; fi; exec '$real' \"\$@\""
+  unset SCRATCH ACTIVE_SNAP
   run next_items
   assert_failure
   assert_output --partial 'lock_holders could not read'
@@ -339,6 +365,7 @@ holders() { lock_holders | cut -f1 | sort -u | paste -sd' '; }
   pr_files_stub
   # parked <slug> <pr> <open_pr> <landed_by> [marker title] [state] [marker date] -- the marker is reap's $DIR/stuck/<slug>
   parked() {
+    [ -z "$2" ] || worktree_changing "game-$1" "src/$1.c"   # a landed PR locks nothing, so each holds by its own diff
     started_item "$1" "lab:game-$1" run '' '' "${6:-review}"
     sed -i -e "/^---\$/i pr: $2" -e "/^---\$/i open_pr: $3" -e "/^---\$/i landed_by: $4" -e "/^---\$/i partial: yes" \
       "$AGENT_QUEUE_DIR/${6:-review}"/*-"$1".md
@@ -850,6 +877,38 @@ not json'
 resumable() {
   echo '{"harnesses": {"codex": {"headless": true, "resume": true}}}' > "$SANDBOX/resume.json"; HARNESSES=$SANDBOX/resume.json
   CODEX_SESSIONS=$SANDBOX/threads; mkdir -p "$CODEX_SESSIONS"; : > "$CODEX_SESSIONS/rollout-1-th-1.jsonl"
+}
+
+@test "item_brief: an item the judge's answer released is told that answer as the judge's, or the human's override (ar-10766)" {
+  resumable
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
+  local f="$AGENT_ASK_ROOT/game/j1.md"
+  printf 'id: j1\nquestion: which room?\nstatus: answered\nanswer: a\nanswered_by: judge\noptions: a|b|c\noption_notes: two hosts|one host|none\n' > "$f"
+  it() { jq -cn --arg x "$1" '{slug: "s", mode: "oneshot", title: "plain task", task: "plain task", tags: "ask:j1=a+b+c"} + ($x | fromjson)'; }
+  local line='The judge, not the human, answered this in ask j1, so follow it: which room? Answer: a (two hosts)'
+  # The gate: held while the ask is pending, clear on the judge's answer, so the item starts and its brief must name it.
+  held() { agent-queue list --json --state queued | jq -r 'select(.slug == "held") | .hold // ""'; }
+  agent-queue add --project game --slug held --tags 'ask:j1=a+b+c' "plain task" >/dev/null
+  assert_equal "$(held)" ''
+  sed -i 's/^status: answered/status: pending/' "$f"
+  [ -n "$(held)" ] || fail "a pending ask did not hold the item"
+  sed -i 's/^status: pending/status: answered/' "$f"
+  run item_brief "$(it '{}')"
+  assert_line "$line"
+  run item_brief "$(it '{}')" claude-cloud
+  assert_line "$line"
+  run item_brief "$(it '{"started":"2026-12-10T02:00:00Z","agent":"codex","sessions":"th-1"}')" codex
+  assert_line --index 0 --partial 'Your last run on it'
+  assert_line "$line"
+  # A judge's answer approves no plan: a headless plan item still plans first.
+  run item_brief "$(it '{"mode":"plan"}')" codex
+  assert_output --partial 'plan first'
+  refute_output --partial 'the human has decided on below'
+  # The human overrode the judge: the brief says theirs, never the answer they replaced.
+  echo 'judge_override: b' >> "$f"
+  run item_brief "$(it '{}')"
+  assert_line 'The human already decided this in ask j1, so follow it: which room? Answer: b (one host)'
+  refute_output --partial 'The judge'
 }
 
 @test "item_brief, fresh and resumed: the item's comments since its last run start reach turn 1, five at most" {

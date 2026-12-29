@@ -2,10 +2,10 @@
 //! a real checkout, so nothing a gate decides is stubbed. It never merges, and it records a failed gate as a landing does
 //! only when the landing says `"dry": false`.
 
-use super::{args, place, submodules, Knobs};
-use crate::land::gate::{ctx::Ctx, ledger, overlay, pin, quarantine, tree, Gate};
+use super::{args, place, Knobs};
 use fleet_base::call::Call;
 use fleet_base::json::{self, Value};
+use crate::land::gate::{ctx::Ctx, ledger, overlay, pin, quarantine, tree, Gate};
 
 /// The gates it runs, with the words each takes after its name.
 const GATES: &[(&str, usize)] = &[
@@ -15,7 +15,6 @@ const GATES: &[(&str, usize)] = &[
     ("overlay", 0),
     ("pin", 0),
     ("quarantine", 0),
-    ("submodules", 1),
 ];
 
 /// The landing fields of WANT over C.
@@ -47,12 +46,6 @@ fn gate(c: &Ctx, words: &[String]) -> Gate {
         "overlay" => overlay::gate(c),
         "pin" => pin::gate(c),
         "quarantine" => quarantine::gate(c),
-        "submodules" => {
-            submodules::follow(&words[1])
-                .iter()
-                .for_each(|l| println!("{l}"));
-            Ok(())
-        }
         _ => {
             (if words[1] == "listed" {
                 ledger::listed

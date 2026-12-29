@@ -3,11 +3,11 @@
 
 use super::{due::DAY, rename_claims, Inputs, Repos};
 use crate::ask::sys::{run, Opt};
-use crate::moved::repo_moved;
-use crate::schedules;
-use agent_core::forge::remote::{git, store_key, url_host, url_repo};
 use fleet_base::clock::from_utc_iso;
 use fleet_base::json::{self, Value};
+use crate::moved::repo_moved;
+use crate::schedules;
+use agent_core::forge::remote::{name_url, store_key, url_host, url_repo};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The most of a failed store read's error a note and the stall reason repeat.
@@ -227,7 +227,7 @@ pub(super) fn clones(repos: &Repos) -> Vec<(String, String)> {
     };
     let dirs: BTreeSet<&String> = paths.iter().map(|(dir, _)| dir).collect();
     let keyed = |dir: &String| {
-        let url = git(dir, &["remote", "get-url", "origin"]).filter(|u| !u.is_empty())?;
+        let url = name_url(dir)?;
         let host = url_host(&url);
         if host == "github.com" {
             return Some((url_repo(&url), dir.clone()));

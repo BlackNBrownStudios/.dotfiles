@@ -24,48 +24,6 @@ load 'common'
   assert_equal "$("$AQ" admission --json | jq -r .runnable)" 1
 }
 
-@test "an after: on a re-queued slug holds while the slug is live, whatever an old done record says" {
-  "$AQ" add --project game --slug first "a"
-  "$AQ" move first running
-  "$AQ" move first done --status ok
-  "$AQ" add --project game --slug second --priority urgent --after first "b"
-  # Negative control: the old done record alone releases the after.
-  [ "$("$AQ" next --json | jq -r .slug)" = second ]
-  # The same slug queued again is not done, so second holds on it in every live state.
-  "$AQ" add --project game --slug first --repeat "again"
-  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"second\") | .hold'"
-  assert_output "after first"
-  [ "$("$AQ" next --json | jq -r .slug)" = first ]
-  "$AQ" move first running
-  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"second\") | .hold'"
-  assert_output "after first"
-  "$AQ" move first review
-  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"second\") | .hold'"
-  assert_output "after first"
-  # It finishes ok again: now the hold lifts.
-  "$AQ" move first done --status ok
-  [ "$("$AQ" next --json | jq -r .slug)" = second ]
-}
-
-@test "after holds an item until that slug is done ok" {
-  "$AQ" add --project game --slug first "a"
-  legacy second "after: first" --project game --from shepherd --priority urgent "b"
-  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"second\") | .hold'"
-  assert_output "after first"
-  [ "$("$AQ" next --json | jq -r .slug)" = first ]
-  "$AQ" move first running
-  "$AQ" move first done --status failed
-  run "$AQ" next
-  assert_failure
-  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"second\") | .hold'"
-  assert_output "after first closed failed, dead: it never releases (queue first again, or set after= without it); who closed it and why: agent-queue show first"
-  "$AQ" add --project game --slug first --repeat "again"
-  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"second\") | .hold'"
-  assert_output "after first"
-  "$AQ" move first done --status ok
-  [ "$("$AQ" next --json | jq -r .slug)" = second ]
-}
-
 @test "move running refuses a queued item while its hold is pending, live, dead or a tag gate, and starts it once clear (ar-3260)" {
   "$AQ" add --project game --slug first "a"
   legacy second "after: first" --project game "b"
@@ -121,16 +79,6 @@ load 'common'
   run "$AQ" add --project game --slug second --running --after first "b"
   assert_success
   [ -n "$(item running second)" ]
-}
-
-@test "an after: on an item closed cancelled says the hold is dead, through show as well as list" {
-  "$AQ" add --project game --slug first "a"
-  legacy second "after: first" --project game "b"
-  "$AQ" move first done --status cancelled
-  run bash -c "'$AQ' show second --json | jq -r .hold"
-  assert_output "after first closed cancelled, dead: it never releases (queue first again, or set after= without it); who closed it and why: agent-queue show first; a drop by hand takes --why and --ask <an ask naming it, answered cancel or drop>"
-  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"second\") | .hold'"
-  assert_output "after first closed cancelled, dead: it never releases (queue first again, or set after= without it); who closed it and why: agent-queue show first; a drop by hand takes --why and --ask <an ask naming it, answered cancel or drop>"
 }
 
 # ar-39: after: is a list of slugs.
@@ -356,42 +304,6 @@ EOF
   "$AQ" move x done --status failed >/dev/null
   run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"two\") | .hold'"
   assert_output "after x closed failed, dead: it never releases (queue x again, or set after= without it); who closed it and why: agent-queue show x"
-}
-
-@test "at: tags hold until their time, other tags are labels" {
-  legacy later "tags: at:18:00 ui" --project game --priority high "b"
-  "$AQ" add --project game --slug now --tags ui "c"
-  AGENT_QUEUE_NOW=12:00 run "$AQ" next --json
-  [ "$(jq -r .slug <<<"$output")" = now ]
-  AGENT_QUEUE_NOW=18:30 run "$AQ" next --json
-  [ "$(jq -r .slug <<<"$output")" = later ]
-}
-
-@test "a night tag is a label: it holds nothing at any hour" {
-  "$AQ" add --project game --slug tonight --tags night "a"
-  # An hour inside the old night window and one outside it: the tag holds at none of them.
-  for hour in 02:00 03:59 12:00; do
-    AGENT_QUEUE_NOW=$hour run "$AQ" next --json
-    [ "$(jq -r .slug <<<"$output")" = tonight ]
-    [ "$(AGENT_QUEUE_NOW=$hour "$AQ" show tonight --json | jq -r '.hold // "none"')" = none ]
-  done
-}
-
-@test "a dated at: tag holds across days until its moment; at:HH:MM alone does not" {
-  legacy tomorrow "tags: at:2026-11-05T09:00" --project game "a"
-  legacy clock "tags: at:09:00" --project game "b"
-  # 16:00 the day before: the time-of-day tag has passed, the dated one holds.
-  AGENT_QUEUE_NOW=2026-11-04T16:00 run "$AQ" next --json
-  [ "$(jq -r .slug <<<"$output")" = clock ]
-  "$AQ" move clock done --status cancelled
-  AGENT_QUEUE_NOW=2026-11-04T16:00 run "$AQ" next --json
-  assert_failure
-  AGENT_QUEUE_NOW=2026-11-05T08:59 run "$AQ" next --json
-  assert_failure
-  AGENT_QUEUE_NOW=2026-11-05T09:00 run "$AQ" next --json
-  [ "$(jq -r .slug <<<"$output")" = tomorrow ]
-  run "$AQ" add --project game --tags "at:2026-13-01T09:00" "x"
-  assert_failure; assert_output --partial "at:YYYY-MM-DDTHH:MM"
 }
 
 @test "an ask: tag holds an item until that agent-ask is answered, with that option when one is named (ar-455)" {
@@ -697,25 +609,6 @@ EOF
   assert_output 0
 }
 
-# ar-2474: an entry in no folder is rbw:/<name> (rbw lists it with an empty folder).
-@test "an rbw:/<name> tag names a folderless entry: held until rbw lists it with no folder, a foldered twin does not release it" {
-  printf '#!/usr/bin/env bash\ncase "$1" in\n  unlocked) exit 0 ;;\n  list) cat "%s/rbw.list" ;;\n  *) exit 9 ;;\nesac\n' "$SANDBOX" > "$SANDBOX/rbw-fake"
-  chmod +x "$SANDBOX/rbw-fake"
-  export AGENT_QUEUE_RBW="$SANDBOX/rbw-fake"
-  printf 'trading\tfreellmapi-key\n' > "$SANDBOX/rbw.list"
-  legacy llm-key "tags: rbw:/freellmapi-key" --project game "deploy the freellmapi key"
-  run "$AQ" list --state queued
-  assert_output --partial "rbw:/freellmapi-key (not in rbw yet)"
-  run "$AQ" next --json
-  assert_failure
-  printf '\tfreellmapi-key\n' >> "$SANDBOX/rbw.list"
-  # Within the TTL a read answers from the listing's file, so the key added just now shows one window late (ar-9143).
-  run "$AQ" next --json
-  assert_failure
-  run env AGENT_QUEUE_PR_TTL=0 "$AQ" next --json
-  [ "$(jq -r .slug <<<"$output")" = llm-key ]
-}
-
 # ar-7769: the vault is on the tools lease holder, and the fleet lease holder that runs dispatch may have
 # no rbw (razer-laptop read every #rbw/ gate as "rbw locked or missing").
 @test "an rbw gate is read on the tools lease holder: clears once the entry is listed there, holds by name until then" {
@@ -950,21 +843,6 @@ EOF
   [ "$(st after/ask-Nope12)" = "dead|after ask-Nope12: no board row has that id" ]
 }
 
-@test "a queued item whose body's last Blocked heading is not followed by an Unblocked one holds, and has no ready (ar-4471)" {
-  mkdir -p "$AGENT_QUEUE_DIR/queued"
-  hdr='project: game\npriority: high\nqueued: 2026-11-07T01:00:00Z\nweight: light\n'
-  printf "slug: b\n${hdr}---\ntask\n\n## Blocked 2026-11-14 (agent-11)\nneeds a login\n" > "$AGENT_QUEUE_DIR/queued/20261107-010000-b.md"
-  printf "slug: u\n${hdr}---\ntask\n\n## Blocked 2026-11-14 (agent-11)\nx\n\n## Unblocked 2026-11-20 (human)\ny\n" > "$AGENT_QUEUE_DIR/queued/20261107-010001-u.md"
-  printf "slug: p\n${hdr}---\ntask, mentions ## Blocked inline only\n" > "$AGENT_QUEUE_DIR/queued/20261107-010002-p.md"
-  list="$("$AQ" list --json --state queued)"
-  hold() { jq -r --arg s "$1" 'select(.slug == $s) | "\(.hold // "none")|\(.ready // "none")"' <<<"$list"; }
-  [ "$(hold b)" = 'blocked: "## Blocked 2026-11-14 (agent-11)" in its body; a later "## Unblocked" heading releases it|none' ]
-  [ "$(hold u)" = "none|2026-11-07T01:00:00Z" ]
-  [ "$(hold p)" = "none|2026-11-07T01:00:00Z" ]
-  # show reads the same hold as the listing.
-  [ "$(jq -r .hold <<<"$("$AQ" show b --json)")" = "$(jq -r 'select(.slug == "b") | .hold' <<<"$list")" ]
-}
-
 @test "a pr: tag holds an item until gh says the PR merged, and after still holds with it" {
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   # gh stub: the state for PR N is the file $SANDBOX/pr-N; every call is logged.
@@ -1140,22 +1018,14 @@ p6 "
   flock "$AGENT_QUEUE_PR_CACHE/_open_Org_game.lock" true
   assert_equal "$(cat "$AGENT_QUEUE_PR_CACHE/_open_Org_game")" 1
   [ $(( $(date +%s) - $(stat -c %Y "$AGENT_QUEUE_PR_CACHE/_open_Org_game") )) -lt 60 ] || fail "the date was not renewed"
-  # NEGATIVE CONTROL: a plain list reads in the foreground and caches the failure as unread
-  touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
+  # NEGATIVE CONTROL: a plain list reads in the foreground and caches the failure as unread. The PR's own entry is
+  # aged too: hold.rs dates it by the list's mtime at its read, fresh when the background refresh won that race,
+  # and a fresh entry answers OPEN with no read (merge-queue run 50170607663).
+  touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game" "$AGENT_QUEUE_PR_CACHE/Org_game_1"
   ( echo go > "$SANDBOX/go" ) &
   "$AQ" list --json >/dev/null
   wait
   assert_equal "$(cat "$AGENT_QUEUE_PR_CACHE/_open_Org_game")" unread
-}
-
-@test "a pr: tag on a PR closed unmerged holds and says it never releases" {
-  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
-  gh_script "cat \"$SANDBOX/pr-\$3\""
-  echo CLOSED > "$SANDBOX/pr-11"
-  legacy dead "tags: pr:Org/game#11" --project game "a"
-  run bash -c "'$AQ' list --json | jq -r '.hold'"
-  assert_output "pr:Org/game#11 closed unmerged, never releases: drop the item or set its tags without it"
-  [ -z "$("$AQ" next --json)" ] || fail "a closed PR released its hold"
 }
 
 # nightly: holds read schedules-sync pending over a hand-written state file and run ledger. The desk

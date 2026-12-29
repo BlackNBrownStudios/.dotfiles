@@ -59,7 +59,7 @@ impl Env {
         }
     }
 
-    fn dir(&self, name: &str) -> PathBuf {
+    pub fn dir(&self, name: &str) -> PathBuf {
         self.state_dir.join(name)
     }
 }

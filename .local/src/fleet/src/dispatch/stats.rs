@@ -2,7 +2,8 @@
 //! number will do, because mqtt2prom keeps nothing else. What could not be read is left out, so a
 //! chip reads - and never 0; only an unreadable queue fails the verb.
 //!
-//! `--room` prints the pace target alone, from the headroom file: fleet-bench wants the slot count,
+//! `--room` prints the fleet's slot count alone (`room_slots`, headroom's `fleet_max`: the live sessions plus every free
+//! run unit, this machine's and the placed workers'), from the headroom file: fleet-bench wants the slot count,
 //! not the queue, board and log reads behind the rest, which took 2.4 s of its read (ar-1737).
 //! `--kick` is kick.rs. The starved verdict is not here: the queue-starved watch publishes it, and
 //! computing it again made stats take 18 s of the publisher's lock (ar-2310). Its record is read.
@@ -18,7 +19,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// Who writes a reap move in the chain record (REAP_BY of the bash `reap_move`).
-const REAP_BY: &str = "fleet-dispatch-reap"; // mechanism: the actor name the record's lines carry
+pub(super) const REAP_BY: &str = "fleet-dispatch-reap"; // mechanism: the actor name the record's lines carry
 
 /// The pass-wide holds of gates.tsv, each published as a 0/1.
 const HOLDS: [&str; 8] = [
@@ -56,8 +57,8 @@ pub fn room() -> String {
         });
         headroom(&Path::new(&state).join("agentctl/dispatch"))
     };
-    let target = |h: Value| ("room_max_live", h.at("max_live").clone());
-    Value::obj(hr.map(target).into_iter().collect()).to_json()
+    let slots = |h: Value| ("room_slots", h.at("fleet_max").clone());
+    Value::obj(hr.map(slots).into_iter().collect()).to_json()
 }
 
 /// The queue's flow by the hour, from `notes log --steps`: arrivals at queued, running and done over
@@ -221,7 +222,7 @@ fn runnable(q: &[Value], now: i64, h: f64) -> Result<Vec<(&'static str, Value)>,
 fn room_fields(hr: &Value) -> Vec<(String, Value)> {
     let keys = [
         "live_runs",
-        "max_live",
+        "units_max",
         "live_hand",
         "load",
         "load_cap",
@@ -273,7 +274,7 @@ fn counts(active: &[Value]) -> Vec<(&'static str, Value)> {
 fn stats(t: &Tuning) -> Result<Value, String> {
     let now = clock::now();
     let (queued, active) = (items("queued")?, items("active")?);
-    let q = locks::read(&queued, &active)?.kept;
+    let q = locks::read(&queued, &active, |_| None)?.kept;
     let env = crate::proof::Env::from_env();
     let hr = headroom(&sys::dir()).unwrap_or(Value::Null);
     let held = crate::proof::held(&env, sys::TOOL);
@@ -441,10 +442,10 @@ mod tests {
 
     #[test]
     fn the_rooms_hold_is_a_flag_a_gate() {
-        let kv = room_fields(&js(r#"{"max_live":5,"held_kind":"pace"}"#));
+        let kv = room_fields(&js(r#"{"units_max":5,"held_kind":"pace"}"#));
         let on = |k: &str| kv.iter().find(|(n, _)| n == k).unwrap().1.to_json();
         assert_eq!(
-            (on("room_max_live"), on("room_load")),
+            (on("room_units_max"), on("room_load")),
             ("5".into(), "null".into())
         );
         assert_eq!(

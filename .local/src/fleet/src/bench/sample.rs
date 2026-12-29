@@ -22,17 +22,6 @@ pub fn rows(f: &Path) -> Result<Vec<Value>, String> {
     }
 }
 
-/// jq's `median` over numbers: the middle one, or the mean of the middle two; none of none.
-pub fn median(mut v: Vec<f64>) -> Option<f64> {
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let n = v.len();
-    match n {
-        0 => None,
-        _ if n % 2 == 1 => Some(v[(n - 1) / 2]),
-        _ => Some((v[n / 2 - 1] + v[n / 2]) / 2.0),
-    }
-}
-
 /// `sub(re; "")` for a regex `<lead>.*` or `.*<lead>`: jq's `.` stops at a newline, so the cut
 /// stays inside one line.
 fn line_cut(s: &str, at: usize, upto_line_end: bool) -> String {
@@ -169,7 +158,7 @@ fn accuracy_rows(scores: &[Value], cal: &Cal, errors: bool) -> Result<Vec<Value>
                 .map(Value::f)
                 .collect();
             let n = ratios.len();
-            let mr = median(ratios).map(|m| (m * 100.0).round() / 100.0);
+            let mr = agent_core::median(&ratios).map(|m| (m * 100.0).round() / 100.0);
             let factor =
                 (n as f64 >= cal.min_n).then(|| mr.map_or(cal.lo, |m| m.max(cal.lo)).min(cal.hi));
             let errs = g
@@ -181,15 +170,15 @@ fn accuracy_rows(scores: &[Value], cal: &Cal, errors: bool) -> Result<Vec<Value>
                     })
                 })
                 .collect::<Result<Vec<f64>, String>>()?;
-            let abs = errs.iter().map(|e| e.abs()).collect();
+            let abs: Vec<f64> = errs.iter().map(|e| e.abs()).collect();
             let opt = |v: Option<f64>| v.map_or(Value::Null, Value::Num);
             Ok(Value::obj(vec![
                 ("basis", g[0].0.clone()),
                 ("n", Value::Num(g.len() as f64)),
                 ("n_ratio", Value::Num(n as f64)),
                 ("median_ratio", opt(mr)),
-                ("median_error_min", opt(median(errs))),
-                ("median_abs_error_min", opt(median(abs))),
+                ("median_error_min", opt(agent_core::median(&errs))),
+                ("median_abs_error_min", opt(agent_core::median(&abs))),
                 ("factor", opt(factor)),
             ]))
         })
@@ -226,7 +215,7 @@ pub(crate) fn pace_pick(
 ) -> Result<(f64, String), String> {
     match cands.iter().find(|(_, v)| v.len() as f64 >= min_basis) {
         None => Ok((def, "default".into())),
-        Some((label, v)) => median(v.to_vec())
+        Some((label, v)) => agent_core::median(v)
             .map(|m| (m, format!("{label}({})", v.len())))
             .ok_or_else(|| format!("{label}: no phase measured")),
     }
@@ -1013,10 +1002,7 @@ mod tests {
     }
 
     #[test]
-    fn median_and_pace_pick_follow_jq_lib() {
-        assert_eq!(median(vec![3.0, 1.0, 2.0]), Some(2.0));
-        assert_eq!(median(vec![4.0, 1.0]), Some(2.5));
-        assert_eq!(median(vec![]), None);
+    fn pace_pick_follows_jq_lib() {
         let (s, j) = (vec![10.0], vec![20.0, 40.0]);
         let c = [("session-median", &s[..]), ("project-median", &j[..])];
         assert_eq!(
@@ -1158,6 +1144,29 @@ mod tests {
             Ok(Vec::new()),
             "no estimates, nothing keyed"
         );
+    }
+
+    #[test]
+    fn a_finish_after_the_first_sample_scores_error_and_ratio_against_the_sampled_finish() {
+        let e = vals(r#"{"session_id":"s","made_epoch":0,"eta_epoch":7200,"basis":"default"}"#);
+        let late = vals(
+            r#"{"epoch":0,"session_id":"s","finished":false}
+{"epoch":10800,"session_id":"s","finished":true}
+{"epoch":11400,"session_id":"s","finished":true}"#,
+        );
+        let sc = scores(&late, &e, &[]).unwrap();
+        assert_eq!(sc.len(), 1, "scored once, off the first finished sample");
+        assert_eq!(sc[0].at("done_bound").text(), "sampled");
+        assert_eq!(sc[0].at("horizon_min").f(), 120.0);
+        assert_eq!(sc[0].at("error_min").f(), 60.0);
+        assert_eq!(sc[0].at("ratio").f(), 1.5);
+        let right = vals(
+            r#"{"epoch":0,"session_id":"s","finished":false}
+{"epoch":7200,"session_id":"s","finished":true}"#,
+        );
+        let sc = scores(&right, &e, &[]).unwrap();
+        assert_eq!(sc[0].at("error_min").f(), 0.0, "an ETA that was right");
+        assert_eq!(sc[0].at("ratio").f(), 1.0);
     }
 
     #[test]

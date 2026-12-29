@@ -4,7 +4,7 @@
 
 use super::git::{self, Base};
 use super::prs_store::{each, field, values};
-use crate::ancestry::{adds_only_merges, merges_clean};
+use crate::ancestry::adds_only_merges;
 use fleet_base::ere::re_quote;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
@@ -282,7 +282,7 @@ pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     let vd = json::tsv_cell(rec.or("verdict", &dash)).ok()?;
     let vh = json::tsv_cell(rec.or("verdict_head", &dash)).ok()?;
     let st = json::tsv_cell(rec.at("state")).ok()?;
-    if vd == "fail" && head_covers(h, &vh) && head_merges_clean(h, &vh) {
+    if vd == "fail" && head_covers(h, &vh) {
         return Some(format!("failed {v}"));
     }
     let live = crate::queue::store::ACTIVE.contains(&st.as_str());
@@ -305,15 +305,6 @@ fn head_covers(h: &Head, sha: &str) -> bool {
         return true;
     }
     clone_of(h).is_some_and(|c| adds_only_merges(c, h.oid, sha, || git::default_base(c, h.base)))
-}
-
-/// `merges_clean` of the head in its clone, over that clone's base. A clone that lacks either
-/// commit, or no clone, is clean only at `sha` itself.
-fn head_merges_clean(h: &Head, sha: &str) -> bool {
-    if h.oid.starts_with(sha) {
-        return true;
-    }
-    clone_of(h).is_some_and(|c| merges_clean(c, h.oid, sha, &git::default_base(c, h.base)))
 }
 
 /// The numbers of the PRs of `repo` (`owner/repo`, case-blind) a session owns, ascending and once
@@ -574,5 +565,121 @@ mod tests {
             own_prs(q, "s1", "[]", "").is_empty(),
             "no origin repo owns nothing"
         );
+    }
+
+    /// `pr_made_here <clone> 875 feat/x <prs> <transcript> <plan> [others]` as the bats cases
+    /// called it, on a clone whose origin is github.com/O/R.
+    struct Made {
+        s: Scratch,
+        dir: String,
+    }
+
+    impl Made {
+        fn new(name: &str) -> Self {
+            let s = Scratch::new(name);
+            let dir =
+                crate::sessions::fills::tests::clone_of(&s.0, "r", "https://github.com/O/R.git");
+            Made { s, dir }
+        }
+        fn path(&self, rel: &str) -> String {
+            self.s.0.join(rel).display().to_string()
+        }
+        /// Writes `rel` and returns its path.
+        fn file(&self, rel: &str, body: &str) -> String {
+            write(&self.s.0.join(rel), body);
+            self.path(rel)
+        }
+        /// `plan.md` with a `## Phases` checklist of `lines`.
+        fn plan(&self, lines: &[&str]) -> String {
+            self.file(
+                "plan.md",
+                &format!("# Plan\n\n## Phases\n\n{}\n", lines.join("\n")),
+            )
+        }
+        fn transcript(&self, body: &str) -> String {
+            self.file("t.jsonl", &format!("{body}\n"))
+        }
+        fn made(&self, prs: &str, t: &str, plan: &str, others: &str) -> bool {
+            pr_made_here(&Claim {
+                dir: &self.dir,
+                n: "875",
+                branch: "feat/x",
+                prs,
+                transcript: t,
+                plan,
+                others,
+            })
+        }
+    }
+
+    #[test]
+    fn pr_made_here_its_own_pr_by_session_prs_plan_phases_url_or_a_push_of_the_branch_nothing_else()
+    {
+        // ar-455
+        let m = Made::new("proof-ar455");
+        let t = m.transcript(r#"{"type":"user","message":{"content":"nothing about it"}}"#);
+        let plan = m.plan(&["- [x] Phase 1: work (#8750)"]);
+        assert!(!m.made("[]", &t, &plan, ""));
+        assert!(m.made(r#"[{"repo":"o/r","number":875}]"#, &t, "-", ""));
+        assert!(!m.made(r#"[{"repo":"o/other","number":875}]"#, &t, "-", ""));
+        let plan = m.plan(&["- [x] Phase 1: work (o/other#875)"]);
+        assert!(!m.made("[]", &t, &plan, ""));
+        let plan = m.plan(&["- [x] Phase 1: work (#875)"]);
+        assert!(m.made("[]", &t, &plan, ""));
+        let t = m.transcript(
+            r#"{"content":"see https://github.com/o/r/pull/8750 and https://github.com/o/r2/pull/875"}"#,
+        );
+        assert!(!m.made("[]", &t, "-", ""));
+        let t = m.transcript(r#"{"content":"opened https://github.com/o/r/pull/875"}"#);
+        assert!(m.made("[]", &t, "-", ""));
+        let t = m.transcript(r#"{"input":{"command":"git push -u origin feat/xy"}}"#);
+        assert!(!m.made("[]", &t, "-", ""));
+        // a pull, not a push
+        let t = m.transcript(r#"{"content":"   abc..def  feat/x -> origin/feat/x"}"#);
+        assert!(!m.made("[]", &t, "-", ""));
+        // a bare git push: the -> line, here split by a JSON \n
+        let t = m.transcript(
+            r#"{"content":"To github.com:o/r.git\n * [new branch]      HEAD -> feat/x\n"}"#,
+        );
+        assert!(m.made("[]", &t, "-", ""));
+        for c in [
+            "git push -u origin feat/x",
+            "git push origin HEAD:feat/x",
+            "git push origin refs/heads/feat/x",
+        ] {
+            let t = m.transcript(&format!(r#"{{"input":{{"command":"{c}"}}}}"#));
+            assert!(m.made("[]", &t, "-", ""), "{c}");
+        }
+    }
+
+    #[test]
+    fn pr_made_here_a_pr_another_windows_plan_names_served_that_plan_unless_this_plan_names_it_too()
+    {
+        // ar-492: calm-lagoon ran `gh pr view` on velvet-pine's #875 and once pushed the recycled branch name.
+        let m = Made::new("proof-ar492");
+        let t = m.transcript(concat!(
+            r#"{"content":"https://github.com/o/r/pull/875"}"#,
+            "\n",
+            r#"{"input":{"command":"git push -u origin feat/x"}}"#,
+        ));
+        let velvet = m.file("b/velvet.md", "# v\n\n## Phases\n- [x] 5 FreqAI (#875)\n");
+        let plan = m.plan(&["- [x] Phase 1: costs (#20)", "- [ ] Phase 2: walk-forward"]);
+        assert!(!m.made("[]", &t, &plan, &velvet));
+        // Opening or merging it is this session's own act: no other plan overrides that.
+        assert!(m.made(r#"[{"repo":"o/r","number":875}]"#, &t, &plan, &velvet));
+        // Another plan naming #8750, or none at all, leaves the session's own evidence standing.
+        m.file("b/velvet.md", "# v\n\n## Phases\n- [x] 5 FreqAI (#8750)\n");
+        assert!(m.made("[]", &t, &plan, &velvet));
+        assert!(m.made("[]", &t, &plan, ""));
+        // Its own plan naming #875 wins.
+        m.file("b/velvet.md", "# v\n\n## Phases\n- [x] 5 FreqAI (#875)\n");
+        let plan = m.plan(&["- [x] Phase 1: costs (#875)"]);
+        assert!(m.made("[]", &t, &plan, &velvet));
+        // A plan with this plan's file name under another dir is its account copy: no veto, even when
+        // only the copy has #875 ticked; with no plan of its own the other window's plan vetoes.
+        let copy = m.file("a/plan.md", "# v\n\n## Phases\n- [x] 5 FreqAI (#875)\n");
+        let plan = m.plan(&["- [ ] Phase 1: costs"]);
+        assert!(m.made("[]", &t, &plan, &copy));
+        assert!(!m.made("[]", &t, "-", &copy));
     }
 }

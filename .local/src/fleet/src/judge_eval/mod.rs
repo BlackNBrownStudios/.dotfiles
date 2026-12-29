@@ -7,11 +7,11 @@
 pub mod cli;
 mod prompts;
 
-use crate::hosts::lease_holder;
-use crate::text::find;
-use agent_core::conf::{Assigned, Conf};
 use fleet_base::ere::Ere;
+use crate::hosts::lease_holder;
 use fleet_base::json::Value;
+use agent_core::conf::{Assigned, Conf};
+use agent_core::pick::graph::find;
 use std::path::{Path, PathBuf};
 
 pub const TOOL: &str = "judge-eval";

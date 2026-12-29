@@ -24,7 +24,7 @@ pub(crate) fn open_rows(board: &Value) -> impl Iterator<Item = &Value> {
         .filter(|r| r.at("state").as_str() == Some("open"))
 }
 
-/// plan-phases.sh plan_gated_rows: each open board row with a gate tag (`gated_re`, BOARD_GATED_RE),
+/// The gated rows of a board: each open board row with a gate tag (`gated_re`, BOARD_GATED_RE),
 /// shaped as a queue item (`{slug: <row id>, task: <its brief>}`). agent-queue add --plan files a
 /// phase whose wait is not met on its row, its brief naming the plan, so the row holds that phase as
 /// a queued item did (ar-3121).
@@ -141,6 +141,7 @@ pub fn landed_epics(projects: &Value, board: &Value, map: &Value) -> Vec<Value> 
             let ok = epic.at("open").as_f64() == Some(0.0)
                 && json::cmp(epic.at("done"), &Value::Num(0.0)).is_gt()
                 && epic.at("standing") != &Value::Bool(true)
+                && epic.at("parked") != &Value::Bool(true)
                 && kids
                     .get(id)
                     .is_none_or(|ps| ps.iter().all(|p| **p == *project.at("name")));
@@ -460,6 +461,17 @@ mod tests {
         );
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].at("id").as_str(), Some("gm-1"));
+    }
+
+    #[test]
+    fn a_parked_epic_with_every_leaf_landed_gets_no_verify() {
+        let projects = j(
+            r#"[{"name":"game","epics":[{"id":"gm-1","open":0,"done":1,"parked":true},{"id":"gm-2","open":0,"done":1,"parked":false}]}]"#,
+        );
+        let map = j(r#"{"trackers":{"game":{"code":"gm"}}}"#);
+        let out = landed_epics(&projects, &j(r#"{"rows":[]}"#), &map);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].at("id").as_str(), Some("gm-2"));
     }
 
     #[test]

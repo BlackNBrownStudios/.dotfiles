@@ -9,10 +9,10 @@ use std::time::{Duration, SystemTime};
 use agent_core::forge::remote::{url_repo, Hosts};
 
 use super::{Gate, Land};
-use crate::land::gate::ctx::{git, git_ok, run, Ctx};
-use crate::land::gate::{die, fail};
-use crate::land::plumb::{head_worktree, lastline};
 use fleet_base::json::{self, Value};
+use crate::land::gate::ctx::{git, git_ok, run, Ctx};
+use crate::land::gate::{die, fail, Stop};
+use crate::land::plumb::{head_worktree, lastline};
 
 const CLONE_KEEP: Duration = Duration::from_secs(8 * 86400); // mechanism: `find -mtime +7`, a cache's sweep
 /// What the gates read of a repo: tests/pick.sh, the workflows, its CI docs.
@@ -20,6 +20,10 @@ const CONE: &str = ".github .agent-land config docs scripts tests";
 
 /// Work from DIR. `$PWD` moves with it, which a child reads before it asks the kernel.
 pub(super) fn enter(dir: &str) -> std::io::Result<()> {
+    #[cfg(test)]
+    if Path::new(dir).is_dir() && fleet_base::test_util::calls::entered(dir) {
+        return Ok(());
+    }
     std::env::set_current_dir(dir)?;
     std::env::set_var("PWD", std::env::current_dir()?);
     Ok(())
@@ -27,7 +31,12 @@ pub(super) fn enter(dir: &str) -> std::io::Result<()> {
 
 /// The project registry, None when it cannot be read.
 pub(super) fn registry() -> Option<project_map::Registry> {
-    project_map::Registry::from_path(&project_map::map_path())
+    project_map::Registry::from_path(&map_path())
+}
+
+/// The project map's path, its variables read through `fleet_base::var`.
+fn map_path() -> std::path::PathBuf {
+    project_map::map_path_by(fleet_base::var)
 }
 
 /// `HOST/O/R` when a tracker of MAP has REPO as its `forgejo` slug and that forge is a listed host. Exact: case is the
@@ -203,6 +212,16 @@ fn make_clone(c: &Ctx, repo: &str, dir: &str) -> Result<(), String> {
         .map_err(|e| format!("sparse-checkout in the clone failed: {e}"))
 }
 
+/// `home`'s answer when the project map names no clone of REPO: false, for the caller to go on without one, unless MAP
+/// puts REPO on a Forgejo host of HOSTS, which no GitHub read or clone may stand in for. LEAD says where this runs.
+pub(super) fn unmapped(lead: &str, repo: &str, map: &Value, hosts: &Hosts) -> Gate<bool> {
+    if on_forgejo(map, repo, hosts).is_some() {
+        // gate: none
+        return die(format!("{lead}; and {repo} lands on Forgejo, and the project map names no clone of it here, so nothing was read: run it from a checkout of {repo}"));
+    }
+    Ok(false)
+}
+
 impl Land {
     /// Enter the clone the project map names when this is no checkout of the PR's repo; WHY says there is no checkout
     /// at all. False when the map names none and the repo is on GitHub: `clone`'s case outside a checkout, the own-repo
@@ -223,15 +242,11 @@ impl Land {
             .forge_pr(&["dir", &format!("{repo}#{pr}")])
             .unwrap_or_default();
         if dir.is_empty() {
-            let map = std::fs::read_to_string(project_map::map_path())
+            let map = std::fs::read_to_string(map_path())
                 .ok()
                 .and_then(|t| json::parse(&t))
                 .unwrap_or(Value::Null);
-            if on_forgejo(&map, &repo, &Hosts::from_env()).is_some() {
-                // gate: none
-                return die(format!("{lead}; and {repo} lands on Forgejo, and the project map names no clone of it here, so nothing was read: run it from a checkout of {repo}"));
-            }
-            return Ok(false);
+            return unmapped(&lead, &repo, &map, &Hosts::from_env());
         }
         if enter(&dir).is_err() {
             // gate: none
@@ -250,10 +265,7 @@ impl Land {
     /// branch: its merge proof needs no head.
     pub(super) fn clone(&mut self, why: &str) -> Gate {
         let (repo, pr) = (self.c.repo.clone(), self.c.pr.clone());
-        let cache = crate::var_or(
-            "XDG_CACHE_HOME",
-            &format!("{}/.cache", fleet_base::var("HOME")),
-        );
+        let cache = crate::var_or("XDG_CACHE_HOME", &format!("{}/.cache", fleet_base::var("HOME")));
         let root = crate::var_or("AGENT_LAND_CLONES", &format!("{cache}/agent-land/clones"));
         let dir = format!("{root}/{}-{pr}", repo.replace('/', "--"));
         self.clone_dir = dir.clone();
@@ -331,10 +343,7 @@ impl Land {
         }
         let name = self.c.repo.rsplit('/').next().unwrap_or("");
         let name = name.strip_prefix('.').unwrap_or(name).replace('.', "_");
-        let root = crate::var_or(
-            "WT_ROOT",
-            &format!("{}/.worktrees", fleet_base::var("HOME")),
-        );
+        let root = crate::var_or("WT_ROOT", &format!("{}/.worktrees", fleet_base::var("HOME")));
         let tree = format!("{root}/{name}-land-{}-{}", self.c.pr, std::process::id());
         let remote = self.c.remote.clone();
         if let Err(e) = self.c.fetch(
@@ -398,22 +407,45 @@ impl Land {
         }
     }
 
+    /// The code this run came from changed before the merge, so a fresh run lands the PR from its first step: the
+    /// old process would go on reading data the new code reshaped and calling the tools rebuilt beside it, as #6798's
+    /// run did twice ('pr-disarm: no flag --pr', and 'could not read the ask policy' after #6760 moved it, ar-11565).
+    /// PRE is the steps before the merge: a wait or handoff they ended in (an exit) stands, a failed step may be the
+    /// old code's, so the fresh run takes it again. The fresh run owns the disarm from here.
+    pub(super) fn restart_if_moved(&mut self, pre: &Gate) -> Gate {
+        if matches!(pre, Err(crate::land::gate::Stop::Exit(_))) || !self.moved() {
+            return Ok(());
+        }
+        let pr = &self.c.pr;
+        println!("land: agent-land's code changed on disk before #{pr} merged, so a fresh run lands it on the new code");
+        self.armed = false;
+        self.fresh_run(self.record_args(false), false)
+    }
+
     /// The code this run came from changed since it began, so the record is a fresh run's of the merged path. An
     /// autopull moves the checkout and rebuilds the tools beside it while a landing waits: #6158 renamed a notes flag
     /// while #6163 was queued, and its record steps failed on clap's usage error (ar-10322). Once per landing.
-    pub(super) fn rerun_if_moved(&self) -> Gate {
-        if !fleet_base::var("AGENT_LAND_RERUN").is_empty() || code_sum() == self.code {
+    pub(super) fn rerun_if_moved(&mut self) -> Gate {
+        if !self.moved() {
             return Ok(());
         }
         let pr = &self.c.pr;
         println!("merge: agent-land's code changed on disk during this run, so a fresh run records #{pr}");
+        self.fresh_run(self.record_args(true), true)
+    }
+
+    /// Whether the code changed since this run began, in a run that is not already the fresh one.
+    fn moved(&self) -> bool {
+        fleet_base::var("AGENT_LAND_RERUN").is_empty() && code_sum() != self.code
+    }
+
+    /// A fresh agent-land with ARGS (a refusal, exit 2, passes through unless MERGED), marked so it never restarts itself; its exit is this run's.
+    fn fresh_run(&mut self, args: Vec<String>, merged: bool) -> Gate {
         let bin = fleet_base::checkout::local()
             .map(|l| l.join("bin/agent-land"))
             .unwrap_or_else(|_| "agent-land".into());
         let mut cmd = Command::new(bin);
-        cmd.args(self.record_args())
-            .env("AGENT_LAND_RERUN", "1")
-            .env("AGENT_LAND_PRIOR_OPEN", &self.prior_open);
+        cmd.args(args).env("AGENT_LAND_RERUN", "1");
         // Outside a tree this run cut, which goes when it ends.
         if !self.cut_from.is_empty() {
             cmd.current_dir(&self.cut_from).env("PWD", &self.cut_from);
@@ -422,20 +454,22 @@ impl Land {
         fleet_base::signals::stop_if_caught();
         if rc == 0 {
             self.clone_reap(); // the fresh run began inside it, so it is not that run's own
+            self.armed = false; // the fresh run merged or disarmed it
         }
-        if rc == 2 {
+        if rc == 2 && merged {
             // gate: none
             return fail("rerun", "the fresh run of the merged path stopped before its record (exit 2, the line above)");
         }
-        Err(crate::land::gate::Stop::Exit(rc))
+        Err(Stop::Exit(rc))
     }
 
     /// This run's words without the ones that only merge, and its item and repo pinned.
-    fn record_args(&self) -> Vec<String> {
+    fn record_args(&self, merged: bool) -> Vec<String> {
         let mut args = Vec::new();
         let mut from = self.argv.iter();
         while let Some(a) = from.next() {
             match a.as_str() {
+                _ if !merged => args.push(a.clone()), // before the merge every word still matters
                 "--verdict" | "--note" => {
                     from.next();
                 }

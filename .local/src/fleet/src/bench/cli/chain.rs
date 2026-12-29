@@ -244,7 +244,7 @@ fn ready_cmd(c: &Call) -> Result<(), Fail> {
         state: at("--state")
             .filter(|p| ready::written_within(p, now, gap))
             .and_then(|p| board::first(p).ok()),
-        room: at("--room").and_then(ready::last_line),
+        room: at("--room").and_then(ready::last_room),
         candidates: at("--candidates")
             .and_then(|p| board::values(p).ok())
             .unwrap_or_default(),
@@ -264,7 +264,7 @@ fn ready_cmd(c: &Call) -> Result<(), Fail> {
 
 /// chain-notes: the lines under the chain table, over the sources its caller gathered.
 fn notes_cmd(c: &Call) -> Result<(), Fail> {
-    const KNOWN: [&str; 9] = [
+    const KNOWN: [&str; 10] = [
         "--days",
         "--lead-days",
         "--orphans",
@@ -274,12 +274,14 @@ fn notes_cmd(c: &Call) -> Result<(), Fail> {
         "--read-cache",
         "--prio",
         "--lead",
+        "--landed",
     ];
     flags_only(c, &KNOWN)?;
     let text = |f: &str| c.flag(f).and_then(|p| std::fs::read(p).ok());
     let text = |f: &str| text(f).map(|b| String::from_utf8_lossy(&b).into_owned());
     let value = |f: &str| text(f).and_then(|t| json::parse(t.trim()));
     let orphans = text("--orphans");
+    let landed = text("--landed").unwrap_or_default();
     let (held_note, loose) = crate::bench::native::plan_notes(c);
     let n = notes::Notes {
         orphans: orphans.as_deref(),
@@ -287,6 +289,7 @@ fn notes_cmd(c: &Call) -> Result<(), Fail> {
         oldest: value("--oldest"),
         links: value("--links"),
         plans_old: &held_note,
+        landed: &landed,
         loose,
         prio: value("--prio"),
         release: crate::bench::native::release_notes(c),

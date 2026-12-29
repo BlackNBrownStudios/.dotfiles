@@ -226,7 +226,6 @@ pub struct Item<'a> {
     pub pr: &'a str,
     pub plan: &'a str,
     pub phases: &'a str,
-    pub phase_keys: &'a str,
     pub from: &'a str,
     pub agent: &'a str,
     pub now: &'a str,
@@ -276,7 +275,6 @@ impl Item<'_> {
             ),
             ("plan", self.plan, plan),
             ("phases", self.phases, plan),
-            ("phase_keys", self.phase_keys, plan && has(self.phase_keys)),
             ("from", self.from, true),
             ("agent", self.agent, true),
             ("queued", self.now, true),
@@ -504,6 +502,11 @@ mod tests {
         );
         let (p, warn) = priority(&ask("urgent", true, true, "", "session", true)).unwrap();
         assert_eq!((p.as_str(), warn.is_some()), ("high", true));
+        assert_eq!(
+            priority(&ask("urgent", true, true, "", "human", false)).unwrap(),
+            ("urgent".into(), None),
+            "the human's own plan keeps urgent"
+        );
         for (tags, from) in [("x red", "session"), ("", "board:p:k")] {
             assert_eq!(
                 priority(&ask("urgent", true, true, tags, from, true))
@@ -567,7 +570,6 @@ mod tests {
             intake: "1",
             pr: "o/r#1",
             plan: "/p.md",
-            phase_keys: "k",
             running: "1",
             session: "hub:s",
             window: "w",
@@ -589,7 +591,7 @@ mod tests {
             .collect();
         assert_eq!(
             keys.join(" "),
-            "slug project mode priority weight run title type area tags after overlaps intake review_pr plan phases phase_keys from agent queued started session window host sessions account model row owner profile takes shape_sig"
+            "slug project mode priority weight run title type area tags after overlaps intake review_pr plan phases from agent queued started session window host sessions account model row owner profile takes shape_sig"
         );
         assert!(
             t.contains("\narea: \n") && t.contains("\nphases: \n"),

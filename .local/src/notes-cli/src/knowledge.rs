@@ -11,7 +11,8 @@
 //!   - tags come from the schema, and the vault sources an op cites are in its `sources`;
 //!   - a core page links its canonical doc, and a project page never restates a core topic;
 //!   - an update loses to a human edit made while the engine was running (`--started`);
-//!   - an update may not silently gut an article (the shrink guard);
+//!   - an update may not drop an article's facts unsaid (`facts.rs`): it quotes what it removes and
+//!     why, and the log says where it was and why it went;
 //!   - an op may not add a line that names a retired host or command as live (`--retired`,
 //!     `knowledge_retired.rs`), so a sold machine is never written back as a host;
 //!   - a hand-written article is copied to `_log/originals/` the first time it is rewritten;
@@ -22,6 +23,7 @@
 
 use crate::config::{self, Profile};
 use crate::knowledge_gate::{Gate, Item, Kind as GateKind};
+use crate::knowledge_read::PAGE_MAX;
 use crate::knowledge_registry::{self as registry, Domain, Kind, Registry};
 use crate::knowledge_repo::Read;
 use crate::knowledge_retired::List;
@@ -34,7 +36,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+mod due;
+mod facts;
 mod owed;
+pub use due::due;
 pub use owed::*;
 
 const SCHEMA_TEMPLATE: &str = include_str!("knowledge_schema.md");
@@ -46,8 +51,6 @@ const LOG_DIR: &str = "_log";
 const DISPOSITIONS: &str = "Dispositions";
 /// A batch bigger than this is a model that lost the plot, not a busy night.
 const MAX_OPS: usize = 20;
-/// An update may shrink an article to no less than this share of its size without a reason.
-const MIN_KEEP_PCT: usize = 60;
 /// Frontmatter keys every article must carry.
 pub(crate) const REQUIRED: [&str; 4] = ["title", "summary", "tags", "updated"];
 /// How far back the daily note looks for logs it has not listed yet.
@@ -113,9 +116,9 @@ pub struct Op {
     pub reason: String,
     #[serde(default, deserialize_with = "null_default")]
     pub sources: Vec<String>,
-    /// why a large shrink is intended (a split or a merge); absent = shrink guard applies
-    #[serde(default)]
-    pub allow_shrink: Option<String>,
+    /// the old lines an update removes on purpose, each with its why (`facts.rs`)
+    #[serde(default, deserialize_with = "null_default")]
+    pub dropped: Vec<facts::Dropped>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -303,7 +306,9 @@ pub(crate) fn articles(p: &Profile) -> Vec<PathBuf> {
 
 /// The schema: the built-in template with the vault's registry in its `## Domains` section.
 pub fn schema(reg: Option<&Registry>) -> String {
-    SCHEMA_TEMPLATE.replace("{{domains}}", &registry::render(reg))
+    SCHEMA_TEMPLATE
+        .replace("{{domains}}", &registry::render(reg))
+        .replace("{{page_max}}", &PAGE_MAX.to_string())
 }
 
 /// Regenerate `knowledge/SCHEMA.md` from the template and the registry. Returns the file.
@@ -378,27 +383,6 @@ pub fn init(p: &Profile, log: &Logger, force: bool) -> Result<()> {
     let today = chrono::Local::now().date_naive();
     println!("{}", write_readme(p, &List::default(), today)?.display());
     Ok(())
-}
-
-/// The `n` articles that most need a whole-article review: oldest `reviewed` first, a missing
-/// one counting as oldest, ties by path. Vault-relative paths.
-pub fn due(p: &Profile, n: usize) -> Vec<String> {
-    let mut rows: Vec<(String, PathBuf)> = articles(p)
-        .into_iter()
-        .map(|f| {
-            let reviewed = fs::read_to_string(&f)
-                .ok()
-                .and_then(|c| frontmatter(&c))
-                .and_then(|fm| fm.get("reviewed").cloned())
-                .unwrap_or_default();
-            (reviewed, f)
-        })
-        .collect();
-    rows.sort();
-    rows.into_iter()
-        .take(n)
-        .map(|(_, f)| format!("{}.md", config::wikilink(&p.root, &f)))
-        .collect()
 }
 
 /// Where an op may write, or why it may not.
@@ -518,13 +502,6 @@ fn check(
                         }
                     }
                 }
-            }
-            let old = fs::metadata(&file).map(|m| m.len() as usize).unwrap_or(0);
-            if op.content.len() * 100 < old * MIN_KEEP_PCT && op.allow_shrink.is_none() {
-                return Err(format!(
-                    "shrinks the article from {old} to {} bytes with no allow_shrink reason",
-                    op.content.len()
-                ));
             }
             // A page from before the registry is still updated in place, so its facts keep
             // landing; `notes knowledge lint` counts it until it moves.
@@ -655,6 +632,29 @@ fn excerpt(s: &str) -> String {
         .join("\n")
 }
 
+/// Every page op with its verdict: each on its own first, then the facts across the batch, so a
+/// fact moved to another page counts as kept only when that page is written.
+fn verdicts<'a>(
+    p: &Profile,
+    ops: &'a [Op],
+    started: Option<i64>,
+    rules: &Rules<'_>,
+    warnings: &mut Vec<String>,
+) -> Vec<(&'a Op, Result<PathBuf, String>)> {
+    let mut seen = HashSet::new();
+    let mut checked = Vec::new();
+    for op in ops.iter().filter(|o| o.op != "domain") {
+        let verdict = if seen.insert(op.path.clone()) {
+            check(p, op, started, rules, warnings)
+        } else {
+            Err("a second op on the same path in one batch".into())
+        };
+        checked.push((op, verdict));
+    }
+    warnings.extend(facts::refuse_losses(&mut checked));
+    checked
+}
+
 /// Apply a batch (see the module doc). Rejected ops are recorded, not fatal; a malformed batch,
 /// an already-logged date or a batch over `MAX_OPS` is refused whole.
 pub fn apply(
@@ -708,14 +708,9 @@ pub fn apply(
         retired,
     };
     let mut warnings = Vec::new();
-    let mut seen = HashSet::new();
 
-    for op in batch.ops.iter().filter(|o| o.op != "domain") {
-        let verdict = if seen.insert(op.path.clone()) {
-            check(p, op, started, &rules, &mut warnings)
-        } else {
-            Err("a second op on the same path in one batch".into())
-        };
+    let checked = verdicts(p, &batch.ops, started, &rules, &mut warnings);
+    for (op, verdict) in checked {
         let file = match verdict {
             Ok(f) => f,
             Err(why) => {
@@ -751,6 +746,7 @@ pub fn apply(
             op.reason.trim(),
             cites(&op.sources)
         ));
+        changes.extend(facts::log_lines(op, &file));
         if op.op == "create" {
             out.created += 1;
         } else {

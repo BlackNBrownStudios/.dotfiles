@@ -22,7 +22,7 @@ const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// One line per run logged in `dir`; none for a missing dir. A log that cannot be read, or that holds
 /// no init event, gives none.
 pub fn rows(dir: &Path, commands: &Commands) -> Result<Vec<Value>, String> {
-    let exit = Ere::new("Command exited with code (-?[0-9]+)");
+    let exit = ExitCode::default();
     let logs = files(dir, &|n| n.starts_with("agy_") && n.ends_with(".jsonl"))?;
     Ok(logs
         .iter()
@@ -31,12 +31,28 @@ pub fn rows(dir: &Path, commands: &Commands) -> Result<Vec<Value>, String> {
         .collect())
 }
 
+/// Reads the code a `run_command` step's output says it exited with.
+pub struct ExitCode(Ere);
+
+impl Default for ExitCode {
+    fn default() -> ExitCode {
+        ExitCode(Ere::new("Command exited with code (-?[0-9]+)"))
+    }
+}
+
+impl ExitCode {
+    /// None for a command with no code (a background one).
+    pub fn of(&self, out: &str) -> Option<f64> {
+        tonumber(&self.0.group(out, 1)).and_then(|n| n.as_f64())
+    }
+}
+
 /// A failed command is a DONE step whose output says `Command exited with code N`, a tool the stream
 /// ends in state ERROR is a tool error too, and an agent_response in ERROR an API error; a command
 /// with no code (a background one) is neither. agy reports no cost and AI Pro publishes no token
 /// price, so cost_usd is null (86 real streams carry no cost, price or credit key). A sandboxed run
 /// reaches no forge, so prs is empty: its PR comes from the item.
-fn row(file: &Path, commands: &Commands, exit: &Ere) -> Option<Value> {
+fn row(file: &Path, commands: &Commands, exit: &ExitCode) -> Option<Value> {
     let text = String::from_utf8_lossy(&std::fs::read(file).ok()?).into_owned();
     let log = Log(text.lines().filter_map(json::parse).collect());
     let init = log.named("init").next()?.at("init");
@@ -114,12 +130,12 @@ fn tool(step: &Value) -> &str {
     step.at("tool_name").as_str().unwrap_or_default()
 }
 
-fn command(info: &Value, commands: &Commands, exit: &Ere) -> Command {
+fn command(info: &Value, commands: &Commands, exit: &ExitCode) -> Command {
     let text = info.at("parameters").at("CommandLine").as_str();
     let out = info.at("output").as_str().unwrap_or_default();
     Command {
         class: commands.class(text.unwrap_or_default(), None),
-        exit: tonumber(&exit.group(out, 1)).and_then(|n| n.as_f64()),
+        exit: exit.of(out),
     }
 }
 

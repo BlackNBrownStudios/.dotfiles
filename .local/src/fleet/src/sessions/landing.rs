@@ -155,7 +155,7 @@ pub enum Keep {
     Live,
 }
 
-/// The item fields that list a PR (owners.rs `owns_pr`), as fleet-sessions' `pr-owner --fields`
+/// The item fields that list a PR (owners.rs `owns_pr`), as `handed::pr_owner`'s `fields`
 /// names them; an empty list counts only a land step.
 pub const PR_FIELDS: &str = "pr open_pr";
 
@@ -474,6 +474,9 @@ mod tests {
             "\n",
         );
         assert_eq!(open_pr_owner(q, &ask("-", "", "")).as_deref(), Some("step"));
+        // One that only waits for the PR's merge, behind its review, does not own it (ar-11105).
+        let waits = r#"{"slug":"w","state":"queued","title":"land o/d#1 once o/c#9 merges","awaits":"o/c#9"}"#;
+        assert_eq!(open_pr_owner(waits, &ask("-", "", "")), None);
         let mut no_land = ask("-", "", "");
         no_land.keep = Keep::NotDone;
         assert_eq!(open_pr_owner(q, &no_land), None);

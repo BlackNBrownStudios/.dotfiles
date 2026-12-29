@@ -97,9 +97,7 @@ fn line(r: &Reading, max: Option<&str>) -> (String, i32) {
 /// The room line for `r` against the threshold in force, and its exit code.
 fn room(r: &Reading) -> (String, i32) {
     let bars = conf::get("KPI_THRESHOLDS");
-    let lines = fleet_base::checkout::settings()
-        .and_then(|s| s.kpi_lines(Path::new(&bars)))
-        .unwrap_or_default();
+    let lines = crate::bench::vals::bars(Path::new(&bars));
     line(r, crate::bench::vals::kv_last(&lines, "board_days_max"))
 }
 

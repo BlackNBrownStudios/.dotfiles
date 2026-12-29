@@ -11,6 +11,7 @@ use super::moveverbs::{
     event, fatal, flag_values, judge_start, move_locked, report, start_held, world, write, Ends,
     Judged, Move, Moved,
 };
+use super::ownstamps::add_session;
 use super::setverbs::{env, exclusive, find, item_set, transition};
 use super::{gate, hold, owners, ownstamps, store};
 use crate::store::set::{pair, Pair};
@@ -153,13 +154,7 @@ fn claim_locked(
     if store::names_sid(&f, sid) {
         println!("{slug}: {sid} already claimed");
     } else {
-        let cur = store::field(&f, "sessions");
-        let all = if cur.is_empty() {
-            sid.to_string()
-        } else {
-            format!("{cur} {sid}")
-        };
-        write(&f, &[pair("sessions", &all)], &[])?;
+        add_session(&f, sid)?;
         event(s, "item-claimed", &f, "", sid);
         println!("{slug}: claimed by {sid}");
     }
@@ -480,7 +475,6 @@ pub fn handoff(args: &[String]) -> i32 {
             Err(rc) => return rc,
         };
         report(s, &m, &mv, &ends);
-        super::handoffprune::prune(&h.note, &s.dir);
         let (slug, note) = (&h.slug, &h.note);
         if h.wait.is_empty() {
             println!("{slug}: handed off ({n} of {max}); end this session now (/wind-down auto): the next start reads {note}");
@@ -674,6 +668,11 @@ mod tests {
             ("x".into(), "gpu".into(), "big".into())
         );
         assert_eq!(requeue_args(&a(&["x"])).unwrap_err(), REQUEUE_USAGE);
+        // ar-7309: a wait on the human is no requeue.
+        assert_eq!(
+            requeue_args(&a(&["x", "--ask", "q9"])).unwrap_err(),
+            REQUEUE_USAGE
+        );
         assert_eq!(
             requeue_args(&a(&["x", "--hold"])).unwrap_err(),
             "--hold needs a resource"

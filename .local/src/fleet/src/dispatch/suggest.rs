@@ -77,7 +77,8 @@ fn json_lines(rows: &[Value]) -> String {
 
 /// The listing's exit (not 0 for a walk or a read that could not list) and its rows, ranked.
 fn listing(c: &Call) -> Result<(i32, Vec<Value>), String> {
-    let (rc, rows) = candidates::listing(&c.stdin_text()?)?;
+    let text = c.stdin_text()?;
+    let (rc, rows) = candidates::listing(candidates::Input::parse(&text))?;
     if rc != 0 || rows.is_empty() {
         return Ok((rc, rows));
     }
@@ -157,7 +158,7 @@ pub(super) struct Facts {
     board: String,
     /// The titles of its keyed rows, reds apart, that a route queues.
     routed: HashSet<String>,
-    /// TRIAGE_SPENT_FILE, when a triage pass wrote it in the last TRIAGE_SPENT_STALE_MIN.
+    /// TRIAGE_SPENT_FILE, when a triage pass wrote it in the last `triage_files::SPENT_STALE_MIN`.
     spent: String,
 }
 
@@ -198,10 +199,13 @@ impl Facts {
             .filter(|t| triage_files::route_of(&table, t) == Some("agent"))
             .map(str::to_string)
             .collect();
-        let stale = var("TRIAGE_SPENT_STALE_MIN").parse().unwrap_or(0);
         let spent = var("TRIAGE_SPENT_FILE");
-        let spent =
-            triage_files::fresh(Path::new(&spent), stale, SystemTime::now()).unwrap_or_default();
+        let spent = triage_files::fresh(
+            Path::new(&spent),
+            triage_files::SPENT_STALE_MIN,
+            SystemTime::now(),
+        )
+        .unwrap_or_default();
         let facts = Facts {
             sig: verbs::sig()?,
             rules: crate::judge::rules(Path::new(&var("DISPATCH_POLICY"))),

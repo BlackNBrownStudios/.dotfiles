@@ -47,6 +47,25 @@ ask_stuck() {
   echo "ask $id"
 }
 
+# oom_ask <item json> -- an item held on gate oom (oom_here) that no worker outside its oom: may ever take (host_takers may)
+# gets one approval ask, as the judge answers a gate ask unseen, and waits on it (park_on_ask). Either answer starts it
+# again, so a queued item's oom: loses this machine at once and the ask's hold keeps it off until then (ar-11286).
+oom_ask() {
+  local name it a slug; slug=$(jq -r .slug <<<"$1")
+  [ "$DRY" = 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] || return 0   # mechanism: a dry run's and the trainee floor's own marks
+  # Read again: a later round of this pass still holds the item as it was before an earlier one parked it.
+  it=$(agent-queue show "$slug" --json 2>/dev/null) && [ "$(item_state "$slug" "$it")" = queued ] && oom_here "$it" || return 0
+  while read -r name; do [[ " $(jq -r .oom <<<"$it") " == *" $name "* ]] || return 0; done < <(host_takers "$it" may)
+  a=$(item_ask "$slug" "$it") || return 0
+  # The cause names the item: a shared one would join a second item's ask to the first's question and answer.
+  [ -n "$a" ] || ask_stuck "$slug" "$it" "oom-killed here $slug" "Queue item $slug was OOM-killed on $FLEET_HOST and no other worker takes it: run it again?" \
+    "its run was OOM-killed on $FLEET_HOST, and no other fleet worker takes it. Either answer starts a session on it again, there too: retry works it again, so it can be OOM-killed again; close has that session close it." approval >/dev/null || return 0
+  a=$(park_on_ask "$slug" "OOM-killed on $FLEET_HOST and no other worker takes it" queued) || return 0
+  logline "queue item $slug: $a"
+  [ "$(item_state "$slug")" != queued ] || agent-queue set "$slug" "oom=$(jq -r --arg h "$FLEET_HOST" '.oom | split(" ") - [$h] | join(" ")' <<<"$it")" >/dev/null 2>&1 ||
+    say "queue item $slug: parked on its ask, but its oom: mark was not cleared"
+}
+
 # The choice a merge ask offers; merge_approved reads approve alone as the go.
 MERGE_OPTS='approve=a lander merges the PR as it stands at this head|hold=it stays parked: merge it yourself, or say what to change'
 
@@ -131,3 +150,4 @@ ask_answered_requeue() {
 # queue_on_ask <slug> <tags> <ask tag> <state> -- the item waits in queued/ on the ask, moved --if <state> (fleet
 # src/dispatch/askhome.rs). Fails when the move was refused.
 queue_on_ask() { dispatch_store queue-on-ask --tags "$2" --tag "$3" --state "$4" -- "$1" </dev/null; }
+# Rust or bash: Rust, `src/dispatch/` | carried by: ar-8103 (P29) | system: dispatch

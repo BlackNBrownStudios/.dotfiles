@@ -34,7 +34,7 @@ impl Sh for Real<'_> {
         eprintln!("{line}");
     }
     fn git(&self, cwd: &str, args: &[&str]) -> Option<String> {
-        stdout_of(Command::new("git").arg("-C").arg(cwd).args(args))
+        agent_core::forge::remote::git(cwd, args)
     }
     fn gh(&self, args: &[&str]) -> Option<String> {
         stdout_of(Command::new("gh").args(args))

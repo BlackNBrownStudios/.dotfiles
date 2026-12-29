@@ -14,17 +14,14 @@
 use super::rollup;
 use super::sys::{self, TOOL};
 use crate::ask::sys::{run, Opt};
+use crate::board_keys::{NOTES_ADD_GATED, NOTES_ADD_OUTBOX, NOTES_ADD_TWIN};
+use fleet_base::call::{emit, say};
+use fleet_base::clock;
 use crate::dispatch_constants::{
     DISPATCH_ROLLUP_BOARD, DISPATCH_ROLLUP_DAYS, DISPATCH_ROLLUP_MIN, DISPATCH_ROLLUP_TAGS,
 };
-use fleet_base::call::{emit, say};
-use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::io::ErrorKind;
-
-const NOTES_OUTBOX: i32 = 4; // mechanism: notes ptask add: filed to the outbox
-const NOTES_TWIN: i32 = 3; // mechanism: notes ptask add: refused as a twin of an open row
-const NOTES_GATED: i32 = 6; // mechanism: notes ptask add: held by the board's daily cap
 
 struct Pass {
     dry: bool,
@@ -87,7 +84,7 @@ fn part(p: &Pass, which: &str, since: &str, stamps: &Value) -> Result<Vec<String
             if !r.ok() {
                 return Err(());
             }
-            rollup::ends(&r.out, since, stamps)
+            rollup::ends(&r.out, since, stamps, super::jobs::fails_to_session)
         }
         _ => match std::fs::read(&p.lane_events) {
             Ok(b) => rollup::events(&String::from_utf8_lossy(&b), since, stamps),
@@ -431,16 +428,16 @@ fn file(p: &Pass, [kind, c, title, n, pairs, hs, why]: [&str; 7]) -> Filed {
     ]);
     let rc = run(&words, &Opt::silent()).code;
     match rc {
-        0 | NOTES_OUTBOX => {
+        0 | NOTES_ADD_OUTBOX => {
             emit(format!("filed: {title} ({n} since {}: {pairs})", p.day()));
             sys::logline(&format!("rollup: filed {title} ({n}: {pairs})"));
             Filed::Yes
         }
-        NOTES_TWIN => {
+        NOTES_ADD_TWIN => {
             emit(format!("joined its twin, which notes refused it as (or the item that owns its cause holds it): {title}"));
             Filed::Yes
         }
-        NOTES_GATED => {
+        NOTES_ADD_GATED => {
             emit(format!(
                 "held by the {} board's daily cap, filed again next night: {title}",
                 p.board

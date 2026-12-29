@@ -290,6 +290,25 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_add_refuses_a_channel_and_a_row_of_its_own() {
+        let plan = || Args {
+            mode: "oneshot".into(),
+            ..Args::default()
+        };
+        assert!(flags_ok(&plan()).is_ok());
+        let want = Args {
+            want: "voice".into(),
+            ..plan()
+        };
+        assert!(flags_ok(&want).is_err());
+        let row = Args {
+            row: "lv-2".into(),
+            ..plan()
+        };
+        assert!(flags_ok(&row).is_err());
+    }
+
+    #[test]
     fn the_stub_names_the_queued_phase_else_the_first_open_one() {
         let want = |q: &[&str]| {
             let q: Vec<String> = q.iter().map(|s| s.to_string()).collect();

@@ -5,7 +5,7 @@
 # headroom [--json] [--live] -- the window over the limits: how many more queue items a start could take now
 # (free run units, this machine's plus the workers' as pass_room counts them, while every gate is
 # open, else 0 and the gate that holds), and the margin under
-# the load cap. The human reads it before raising a pace target; nothing
+# the load cap. Nothing
 # here raises a limit. The last pass's (HEADROOM) while it is younger than DISPATCH_KEPT_MIN: a read now asks
 # every session's tmux and every worker, 80 s on the lease holder at load 30 (2026-12-08, ar-7988); --live reads now.
 cmd_headroom() {
@@ -21,19 +21,19 @@ cmd_headroom() {
 # its probe stands (probe_hosts runs only when none has), and gives its PASS_HELD as the items held; a read with none asks room_held (ar-11150).
 headroom_now() {
   local runs live hand units_max slots remote load load1 busy load15 cores runnable why could=0 starts pend UNITS_FREE room
-  # One room read for the pace target and the gate, and one queue read for the live runs, the hand starts and
+  # One room read for the gate, and one queue read for the live runs, the hand starts and
   # the held areas: headroom starts nothing, so neither can go stale.
   local ACCT_ROWS ACTIVE_SNAP; ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
   ACTIVE_SNAP=$(active_items) || unset ACTIVE_SNAP
-  pace_target
+  live_total
   # One read of the live runs (each asks every session's tmux, about 6s, ar-7459) for the units and
   # the workers: the gate's machine pace lifts while a worker is open, so read them as a pass does (after a pass, its own reading stands).
   runs=$(live_runs); live=$(units_on '' <<<"$runs")
   [ ${#HOST_PROBE[@]} -gt 0 ] || probe_hosts
   hand=$(live_hand | grep -c . || true)
-  remote=$(workers_free); room=$(holder_room); own_room "$live" "" "$room"; units_max=$(( live + (UNITS_FREE > 0 ? UNITS_FREE : 0) )); slots=$(( (UNITS_FREE > 0 ? UNITS_FREE : 0) + remote ))
-  # The fleet's room under the target bounds the units a pass may fill; unknown, it is none.
-  [ "$slots" -le $(( TARGET - ${TOTAL_LIVE:-$TARGET} )) ] || slots=$(( TARGET - ${TOTAL_LIVE:-$TARGET} ))
+  remote=$(workers_free); room=$(holder_room); own_room "$room"; units_max=$(( live + (UNITS_FREE > 0 ? UNITS_FREE : 0) )); slots=$(( (UNITS_FREE > 0 ? UNITS_FREE : 0) + remote ))
+  # With the live sessions unread nothing starts (cmd_run).
+  [ -n "$TOTAL_LIVE" ] || slots=0
   cores=$(pace_cores)
   read -r load load1 busy load15 < <(pace_load "$cores")
   [ "$load1" != - ] || load=''
@@ -47,7 +47,7 @@ headroom_now() {
   local focus_runnable=0; load_focus
   [ -z "$FOCUS_PROJECTS" ] || focus_runnable=$(jq -s <<<"$items" --arg f " $FOCUS_PROJECTS " '[.[] | select(.project as $p | $f | contains(" \($p) "))] | length')
   # bounded: every --argjson here is one count, flag or number
-  jq -cn --argjson runnable "$runnable" --argjson live "$live" --argjson hand "$hand" --argjson max_live "$TARGET" --argjson units_max "$units_max" --argjson workers_free "$remote" --argjson own_free "$UNITS_FREE" --arg room_why "${room#* * * * }" --argjson hosts "$(host_sizes)" \
+  jq -cn --argjson runnable "$runnable" --argjson live "$live" --argjson hand "$hand" --argjson units_max "$units_max" --argjson workers_free "$remote" --argjson own_free "$UNITS_FREE" --arg room_why "${room#* * * * }" --argjson hosts "$(host_sizes)" \
     --arg total_live "${TOTAL_LIVE:-}" --arg needs "${NEEDS_LIVE:-}" --arg working "${WORKING_LIVE:-}" \
     --arg level "$LEVEL" --argjson could "$could" --argjson cores "$cores" \
     --arg load "${load:-}" --arg load1 "${load1#-}" --arg load15 "${load15#-}" --arg busy "${busy#-}" --argjson starts "$starts" --argjson pend "$pend" --arg max_load "$MAX_LOAD" --arg held "$why" --arg gid "$([ -z "$why" ] || dispatch_store gate-id -- "$why")" \
@@ -55,8 +55,10 @@ headroom_now() {
     --argjson starved_min "$DISPATCH_STARVED_MIN" '
     def num: if . == "" then null else tonumber end;
     {could_start: $could, level: $level,
-     runnable: $runnable, live_runs: $live, live_hand: $hand, max_live: $max_live, units_max: $units_max, slots_free: $own_free, room_why: $room_why, workers_free: $workers_free, hosts: $hosts,
-     target: $max_live, total_live: ($total_live | num), needs: ($needs | num), working: ($working | num),
+     runnable: $runnable, live_runs: $live, live_hand: $hand, units_max: $units_max, slots_free: $own_free, room_why: $room_why, workers_free: $workers_free, hosts: $hosts,
+     # The sessions the whole fleet can run: the live ones plus every free run unit, this machine'"'"'s and the workers'"'"' (stats --room, fleet-bench'"'"'s slots).
+     fleet_max: (if $total_live == "" then null else ($total_live | tonumber) + ([$own_free, 0] | max) + $workers_free end),
+     total_live: ($total_live | num), needs: ($needs | num), working: ($working | num),
      load: ($load | num), load1: ($load1 | num), load15: ($load15 | num), cpu_busy: ($busy | num), starting: $starts, load_pending: $pend, load_cap: (($max_load | tonumber) * $cores * 100 | round / 100),
      load_room: (if $load == "" or $pend == null then null else ((($max_load | tonumber) * $cores) - ($load | tonumber) - $pend) * 100 | round / 100 end),
      focus: ($focus | split(" ") | map(select(. != ""))), focus_runnable: $focus_runnable,
@@ -65,12 +67,11 @@ headroom_now() {
      starved_min: $starved_min,
      held: (if $held != "" then $held
             elif $total_live == "" then "live sessions unreadable: the fleet state document is missing or stale"
-            elif ($total_live | tonumber) >= $max_live then "pace target: \($total_live) live sessions, the pace target is \($max_live)"
-            elif $live >= $units_max and $workers_free <= 0 then "run units: every one of the \($units_max) is used\(if $room_why != "" and $units_max < $max_live then " (this machine'"'"'s memory: \($room_why))" else "" end), and no worker has one free"
+            elif $live >= $units_max and $workers_free <= 0 then "run units: every one of the \($units_max) is used\(if $room_why != "" then " (this machine'"'"'s memory: \($room_why))" else "" end), and no worker has one free"
             elif $runnable == 0 then "nothing runnable" else null end)}
     # The pass-wide hold as its gates.tsv id (`store gate-id`), so the feed (numbers only) can carry it as a 0/1 per id.
     | .held_kind = (if $gid != "" then $gid else .held // "" | if . == "" or . == "nothing runnable" then null
-        elif startswith("live sessions unreadable") then "state" elif startswith("pace target") then "pace"
+        elif startswith("live sessions unreadable") then "state"
         elif startswith("run units") then "units" else null end end)
     # The load the gate judged when it held on load (pace.rs over_pace: the pace reading plus what the
     # recent starts will add), so the pause line never prints a lower live reading beside it.
@@ -98,8 +99,8 @@ held_by_join() {
 headroom_text() {
   jq -r '"could start now: \(.could_start) of \(.runnable) runnable (a pass starts what the gates allow, level \(.level))" +
         (if .held then ", held: \(.held)" else "" end),
-        "  pace:      \(.total_live // "?") of \(.target) live Claude sessions (\(.needs // "?") more wait on the human, not counted), the pace target (the live ones plus the Opus sessions the Claude spend has spare at pace); hand starts count toward it and are never refused",
-        "  run units: \(.live_runs)/\(.units_max) used\(if .units_max < .max_live then " (this machine'"'"'s memory: \(if .room_why == "" then "unread" else .room_why end))" else "" end), \(.slots_free) free (heavy 2, light 1), \(.workers_free) more free on the workers, \(.live_hand) more started by hand",
+        "  sessions:  \(.total_live // "?") live Claude sessions, \(.needs // "?") more wait on the human",
+        "  run units: \(.live_runs)/\(.units_max) used (this machine'"'"'s memory: \(if (.room_why // "") == "" then "unread" else .room_why end)), \(.slots_free) free (heavy 2, light 1), \(.workers_free) more free on the workers, \(.live_hand) more started by hand",
         "  load:      \(.load // "?")\(if .cpu_busy != null then " (1-min load \(.load1), 15-min \(.load15), \(.cpu_busy) cores busy; the pace reads the lower while the 15-min load is within it)" else "" end)\(if .starting > 0 then " plus \(.load_pending) for \(.starting) started in the last '"$WAKE_SETTLE_MIN"' min" else "" end) of a \(.load_cap) cap, \(.load_room // "?") room",
         (if (.focus | length) > 0 then "  focus:     \(.focus | join(" ")), whose release windows run as sprints; \(.focus_runnable) runnable item(s) of it" else empty end)'
 }
@@ -141,3 +142,82 @@ headroom_push() {
   [ ${#pids[@]} -eq 0 ] || wait "${pids[@]}" || :
   return 0
 }
+
+# stopped_line, unowned_last, the stalled and row-state reads, starved_run and the kept-snapshot reads (the row-state and starved records are Rust: rowstate.rs, starved.rs).
+
+# stopped_line [--json] -> rc 1 and the Stopped line (or its JSON) when a hold has stood DISPATCH_STARVED_MIN or longer (the stopped-line store op, reads.rs).
+# Any other rc (a stale binary exits 2 with no output) is unreadable: it warns, so a standing hold is never read as none.
+stopped_line() { local rc=0; dispatch_store stopped-line --min "$DISPATCH_STARVED_MIN" ${1:+json} || rc=$?; [ "$rc" -le 1 ] || warn "stopped: store stopped-line failed (rc $rc), so a standing hold is unknown"; return "$rc"; }
+
+# unowned_last -> one line: the newest usable record of UNOWNED_LOG (of its last 20 lines, so a torn last append still
+# leaves one), its count, time and age ("stale" past DISPATCH_STARVED_MIN, "age unknown" on an unparsed ts), or that there is
+# none. row-state off the lease holder prints it when the hop cannot reach the holder (holder_hop): the passes that write the
+# log run on the holder and it syncs to every machine, so a worker with no ssh to the holder still has a count
+# (verify-ar-4364 on hp-victus, ar-9268).
+unowned_last() { dispatch_store unowned-last --file "$UNOWNED_LOG" --stale "$DISPATCH_STARVED_MIN"; }
+
+# sprint-stalled and requested-stalled -- rc 1 naming each open sprint row, or each old #requested row, that nothing
+# holds and no queue item has started (stalled.rs, `store sprint-stalled`, `store requested-stalled`; the Sentinel watches
+# of the same names sample them). stalled_read <op> [args] sends the walk's env and stdin, the pass's gates and idle pools.
+stalled_read() { load_gates; (walk_env; walk_frame '' | dispatch_store "$@"); }
+cmd_sprint_stalled() { stalled_read sprint-stalled; }
+cmd_requested_stalled() { stalled_read requested-stalled --ingest "$NOTES_INGEST"; }
+
+# row_state_read <op> [words] -- stalled_read with what the row-state ops read besides (rowstate.rs, their one home: the
+# Board contract, its records and the exits). The gates load in this shell first, so a pass reads them once.
+row_state_read() {
+  load_gates
+  (export DISPATCH_PLAN_RULES DISPATCH_HUMAN_RULES DISPATCH_GATES \
+    BOARD_GATED_RE TRIAGE_ROUTES ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG
+  stalled_read "$@")
+}
+
+# row-state --dry-run [--json] -- each open agent row with its Board contract state and the owner that moves it. rc 1
+# above 0, 2 with an `unreadable:` line when a read fails.
+cmd_row_state() { row_state_read row-state -- "$@"; }
+
+# row_state_write [--no-record] -- the pass's row-state record in $ROW_STATE, the skipped events of its changes and,
+# without --no-record, its KPI line. rc 1 when it is unreadable or not written, said and counted in $ROW_STATE_FAIL.
+row_state_write() { row_state_read row-state-write -- "$@"; }
+
+# routed_record -- the KPI line of a pass that routed (exits_pass), read after route_rows.
+routed_record() { row_state_read routed-record; }
+
+# starved -- `fleet-dispatch starved`: rc 1 and the lines naming what is starved, led on a trip by a `reason:` line the Sentinel
+# watch queue-starved puts in its page; every run rewrites STARVED_REC (the hub's starve line). The whole probe is Rust (starved.rs,
+# `store starved`): it reads the row-state records, the unowned log, the fill and trainee records, the item holds (ITEM_SKIPS), the pass record and the
+# board itself. This function gathers only what is still bash: the runnable queue and its rc, the hold, the gate text, the
+# account room, the live counts, the run units free at the last pass's end, the last run start, and the pass's gates on stdin.
+starved_run() {
+  load_gates
+  local queue qrc=0 room=0 why ACCT_ROWS='' ACCT_DIR ACCT_WHY ACCT_PAST_PACE
+  queue=$(runnable) || qrc=$?
+  ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
+  acct_room || room=$?
+  why=$(gate)
+  local held=0 promote=0
+  ! stage_held dispatch >/dev/null || held=1
+  ! stage_held promote >/dev/null || promote=1
+  (walk_env; export ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG FILL_HELD_REC TRAINEE_DRY STARVED_REC ITEM_SKIPS
+    walk_frame '' | dispatch_store starved --min "$DISPATCH_STARVED_MIN" --fresh-h "$DISPATCH_ASK_FRESH_H" \
+      --queue-file <(printf '%s' "$queue") --queue-rc "$qrc" --gate "$why" --room "$room" \
+      --live-counts "$(live_counts)" --free "$(kept_read "$HEADROOM" "$DISPATCH_KEPT_MIN" '([.slots_free, 0] | max) + .workers_free')" --started "$(last_run_start)" --promote-held "$promote" --held "$held" \
+      --store-root "$(store_root)" --queue-dir "${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)}")
+}
+
+# kept_read <snapshot> <minutes> [jq filter] -> a snapshot the last pass wrote, through the filter, while it is
+# younger than <minutes>: headroom and hosts with no --live (DISPATCH_KEPT_MIN) ; the row-state
+# records and the failure count starved reads are read in Rust (starved.rs). Status 1
+# when it is older, missing, empty or unreadable, or <minutes> is 0: the caller reads now or has no answer.
+kept_read() {
+  [ "$2" -gt 0 ] && [ -s "$1" ] && [ -n "$(find "$1" -mmin -"$2" 2>/dev/null)" ] || return 1
+  jq -c "${3:-.}" "$1" 2>/dev/null
+}
+
+# kept_said <snapshot> [what a read now adds] -> the line a kept read's text form ends on: which pass it is from
+kept_said() {
+  local m
+  m=$(stat -c %Y -- "$1" 2>/dev/null) || return 0
+  echo "  kept:      from the pass at $(date -d "@$m" +%H:%M), $(( ($(date +%s) - m) / 60 )) min ago; --live reads now${2:-}"
+}
+# Rust or bash: Rust, `src/dispatch/`; the fill (`fill.rs`) and the starved probe (`starved.rs`) already are | carried by: ar-8100 (P26) | system: dispatch

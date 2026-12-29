@@ -19,7 +19,8 @@ load 'fleet_dispatch_run_harness'
   worker '2.0 16 1 50' true '[]' '[codex]' 'srt ghwf'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
   assert_output --partial 'razer-laptop reports no harness it runs'
-  worker '2.0 16 1 50' true '[]' '[codex]' 'codex'
+  # 96 cores, so its memory is the bound and not its CPU.
+  worker '2.0 96 1 50' true '[]' '[codex]' 'codex'
   printf 'harnesses\ncodex\n' >> "$NOTES_FIXTURE/ssh.probe"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
   assert_output --partial '47 sessions of 1024 MiB; has codex; runs codex'

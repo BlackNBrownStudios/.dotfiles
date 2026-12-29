@@ -203,16 +203,9 @@ fn lead_of(d: &Done, g: &Graph, tags: &HashMap<String, &Value>) -> Result<Lead, 
     Ok(lead(Kind::InRelease, at.and_then(|a| a.as_f64())))
 }
 
-/// jq's `median` of numbers: the middle one, or the mean of the middle two; null for none.
+/// jq's `median` of numbers rounded to a tenth; null for none.
 fn median(xs: &[f64]) -> Value {
-    let mut s = xs.to_vec();
-    s.sort_by(|a, b| a.total_cmp(b));
-    let n = s.len();
-    match n {
-        0 => Value::Null,
-        _ if n % 2 == 1 => Value::Num(round1(s[n / 2])),
-        _ => Value::Num(round1((s[n / 2 - 1] + s[n / 2]) / 2.0)),
-    }
+    agent_core::median(xs).map_or(Value::Null, |m| Value::Num(round1(m)))
 }
 
 /// The window the lead time reads: `t` now, and `days` back from it for the hours and the p50.

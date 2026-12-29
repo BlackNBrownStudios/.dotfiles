@@ -1,7 +1,7 @@
 //! The flow rail: where work sits between a captured thought and a landed PR, as the six main states
 //! (`inbox`, `agent backlog`, `up next`, `running`, `on a PR`, `done today`) with a link per stage
 //! between them (`intake`, `promote`, `dispatch`, `land`). Both come from the stage registry
-//! (`stage_switch::Stages`): a state with a `chip` in `flow.json` is a main state, in registry order,
+//! (`stage_switch::Stages`): a state with a `chip` in the pipeline is a main state, in registry order,
 //! and a state with none is a part of the state the first loop into it leaves (else the main state
 //! before it), said under it as `N <label>`. The Flow tab draws it on agent-web (`flow.js`) and the
 //! hub TUI (`flowline.rs`), and the bar's chain (`chain.rs`) counts each state from it, so no two
@@ -228,7 +228,7 @@ pub struct Move {
     pub path: String,
     /// The main state a loop feeds, for its link; None for an exit.
     pub to: Option<String>,
-    /// The arrow whose switch governs it (flow.json `governed_by`); None for a move no arrow owns.
+    /// The arrow whose switch governs it (pipeline `governed_by`); None for a move no arrow owns.
     pub switch: Option<String>,
     /// That arrow's hold stands.
     pub held: bool,
@@ -246,15 +246,19 @@ pub struct Node {
     pub subs: Vec<Sub>,
     /// Past its age bound: amber.
     pub hot: bool,
-    /// The snapshot calls the state stopped: red.
+    /// The snapshot calls the state stopped, and no deliberate hold on the arrow leaving it is why:
+    /// red.
     pub stopped: bool,
+    /// The snapshot calls the state stopped and a deliberate hold is why (`Stages::calm`): held, off
+    /// and not broken.
+    pub calm: bool,
     /// Where a click on the count goes (the chain's view): None for a count with no view of its own.
     pub to: Option<Target>,
     /// The table its panel opens: every state is a Flow section (the inbox `#flow/inbox`).
     pub table: Option<Target>,
     /// Why nothing can leave it.
     pub stop: Option<Shown>,
-    /// What the state is for, in a sentence (flow.json `states[].question`).
+    /// What the state is for, in a sentence (pipeline `states[].question`).
     pub question: Option<Shown>,
     /// The panel's lines: the ages against the limit, then what is particular to the state.
     pub facts: Vec<Fact>,
@@ -281,7 +285,7 @@ pub struct Link {
     pub path: String,
     /// Who moves work along it: what its hold stops.
     pub owner: String,
-    /// What goes through while it is held (flow.json `passes`), when anything does.
+    /// What goes through while it is held (pipeline `passes`), when anything does.
     pub passes: Option<Shown>,
     /// The snapshot's 24h moves; None reads `-`.
     pub count: Option<u64>,
@@ -293,11 +297,13 @@ pub struct Link {
     pub switch: Toggle,
     /// Why it does not run: the hold, or the gate.
     pub stop: Option<Shown>,
+    /// The hold is one somebody set on purpose (`Stages::calm`): off, not broken, so never red.
+    pub calm: bool,
     /// The hold in force, for the switch (`can_release`) and the held detail.
     pub held: Option<HoldRow>,
     /// Past its bound: amber.
     pub hot: bool,
-    /// What the stage is for, in a sentence (flow.json `arrows[].question`).
+    /// What the stage is for, in a sentence (pipeline `arrows[].question`).
     pub question: Option<Shown>,
     pub facts: Vec<Fact>,
     pub problems_n: usize,
@@ -305,7 +311,8 @@ pub struct Link {
     pub said: Vec<Said>,
 }
 
-/// Whether a link runs: `held` while a hold stops it (red), `paused` while a gate stopped its last
+/// Whether a link runs: `held` while a hold stops it (red, or neutral for a
+/// deliberate one, `Link::calm`), `paused` while a gate stopped its last
 /// pass (amber). Serialized lowercase, the word every surface shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -393,7 +400,7 @@ pub struct Rail {
     pub absent: bool,
     /// Why the stage registry or the holds could not be read, or that no state has a chip.
     pub stages_error: Option<Shown>,
-    /// The registry's actions on a row in each state (`flow.json` `actions`), by state id, which
+    /// The registry's actions on a row in each state (pipeline `actions`), by state id, which
     /// the Flow table's opened row draws. Every state with any, a part with no node too.
     pub actions: BTreeMap<String, Vec<String>>,
 }
@@ -601,7 +608,7 @@ fn moves_note(p: Option<&Pipeline>, has_moves: bool) -> Option<Shown> {
 /// state chip, or a move no state could seat.
 fn stages_error(stages: &Stages, unseated: Option<String>) -> Option<Shown> {
     let no_chip = (!stages.states.is_empty() && stages.states.iter().all(|s| s.chip.is_empty()))
-        .then(|| "no state in flow.json has a chip".to_string());
+        .then(|| "no state in the pipeline has a chip".to_string());
     (stages.error.clone()).or_else(|| no_chip.or(unseated).map(|e| Shown::note(&e)))
 }
 
@@ -905,11 +912,13 @@ fn bottleneck(parts: &str, reason: Option<String>, owner: Option<&str>) -> Strin
     out
 }
 
-/// A link's claim on the head when it is in `state`: held is red, paused amber. The head names
+/// A link's claim on the head when it is in `state`: held is red (neutral when
+/// deliberate), paused amber. The head names
 /// the link and its state only: why is its `stop`, which its panel says, and the head's entry
 /// starts open, so the sentence is said once (dashboards.md rule 2).
 fn link_head(l: &Link, state: LinkState) -> Option<Head> {
     let (word, tone) = match state {
+        LinkState::Held if l.calm => ("held", Level::Neutral),
         LinkState::Held => ("held", Level::Bad),
         LinkState::Paused => ("paused", Level::Warn),
         _ => return None,
@@ -921,21 +930,25 @@ fn link_head(l: &Link, state: LinkState) -> Option<Head> {
 /// A stopped state's claim, red under a held link: why is the state's panel line, as a held
 /// link's.
 fn node_head(n: &Node) -> Option<Head> {
-    n.stop.as_ref()?;
+    n.stopped.then_some(())?;
     let text = format!("Bottleneck: {} stopped.", n.label.full());
     Some(head(text, Level::Bad, &n.key))
 }
 
-/// The head: a held link or a stopped state (red), then a paused link, then where work piles up
+/// The head: a held link or a stopped state (red), then a deliberately held link, a paused link, then where work piles up
 /// ([`Ctx::pile_rank`]); within a level the first in flow order. A verdict line is said under its
 /// entry and a bound on its node, never as the head (ar-10157: a fixed exception wording headed
 /// the rail while 9 items sat held on hold and 20 PRs failed to land).
 fn worst(nodes: &[Node], links: &[Link], pile: Option<Head>) -> Option<Head> {
     let link_in = |state| links.iter().find_map(|l| link_head(l, state));
-    (link_in(LinkState::Held))
-        .or_else(|| nodes.iter().find_map(node_head))
-        .or_else(|| link_in(LinkState::Paused))
-        .or(pile)
+    (links
+        .iter()
+        .filter(|l| !l.calm)
+        .find_map(|l| link_head(l, LinkState::Held)))
+    .or_else(|| nodes.iter().find_map(node_head))
+    .or_else(|| link_in(LinkState::Held))
+    .or_else(|| link_in(LinkState::Paused))
+    .or(pile)
 }
 
 /// The entry that starts open: the head's, else a link, then a state, with a red verdict line,
@@ -1022,13 +1035,16 @@ impl Ctx<'_> {
             .collect();
         let (problems_n, problems) = problems(s);
         let stop = s.filter(|s| stopped(s)).map(stop_text);
+        let calm = stop.is_some()
+            && crate::chain::leaving(self.stages, &st.id).is_some_and(|a| self.stages.calm(a));
         Node {
             key: st.id.clone(),
             label: Shown::name(&st.label),
             count,
             subs: vec![],
             hot: s.is_some_and(past_bound),
-            stopped: stop.is_some(),
+            stopped: stop.is_some() && !calm,
+            calm,
             to,
             table,
             stop: stop.map(|s| Shown::note(&s)),
@@ -1110,7 +1126,7 @@ impl Ctx<'_> {
     /// Where work piles up (ar-10157): the most items the newest pass held on one cause, on up
     /// next, or the in-flight step past its bound whose 24h out fell furthest below its in, so a
     /// day's ordinary growth is no pile; whichever is more items, a tie to the held cause, which
-    /// names its gate. Its owner is the `owner` of the arrow that drains the state (flow.json).
+    /// names its gate. Its owner is the `owner` of the arrow that drains the state (the pipeline).
     /// Amber, under a hold or a stop. None when no pass held an item and no step past its bound
     /// let out less than came in.
     /// `Bottleneck: up next, 9 held: hold. Owner: fleet-dispatch run, kick, start.`
@@ -1182,7 +1198,7 @@ impl Ctx<'_> {
                 });
             }
         }
-        (!unseated.is_empty()).then(|| format!("no from in flow.json: {}", unseated.join(", ")))
+        (!unseated.is_empty()).then(|| format!("no from in the pipeline: {}", unseated.join(", ")))
     }
 
     /// A link per stage: held while its hold stands, paused while a gate stopped its last pass.
@@ -1226,6 +1242,7 @@ impl Ctx<'_> {
             resource: r.resource.clone(),
             switch,
             stop: hold.or(paused).map(|s| Shown::note(&s)),
+            calm: self.stages.calm(&r.stage),
             held: r.held.clone(),
             hot: s.is_some_and(past_bound),
             question: r.question.clone(),
@@ -1271,7 +1288,7 @@ impl Ctx<'_> {
     }
 }
 
-/// Each state's registry actions (`flow.json` `actions`), by state id; a state with none is left out.
+/// Each state's registry actions (pipeline `actions`), by state id; a state with none is left out.
 fn state_actions(stages: &Stages) -> BTreeMap<String, Vec<String>> {
     (stages.states.iter())
         .filter(|s| !s.actions.is_empty())

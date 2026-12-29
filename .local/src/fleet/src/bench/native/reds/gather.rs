@@ -7,9 +7,9 @@ use super::super::io::{self, Cache};
 use super::super::{conf, reads};
 use super::{hold, live};
 use crate::bench::{board, reds, routes, watch};
-use crate::triage_files::fresh;
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
+use crate::triage_files::{fresh, SPENT_STALE_MIN};
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -140,15 +140,11 @@ fn rowed(rows: &str) -> Vec<String> {
 }
 
 /// What the last triage pass read red (TRIAGE_REDS_FILE); None when none finished in the last
-/// TRIAGE_SPENT_STALE_MIN minutes, so a stopped triage holds no red back from reds_unfixed.
+/// `SPENT_STALE_MIN` minutes, so a stopped triage holds no red back from reds_unfixed.
 fn seen(now: i64) -> Option<reds::Seen> {
     let file = conf::get("TRIAGE_REDS_FILE");
-    let stale = conf::whole("TRIAGE_SPENT_STALE_MIN")
-        .ok()?
-        .try_into()
-        .ok()?;
     let now = UNIX_EPOCH + Duration::from_secs(now.try_into().ok()?);
-    let text = fresh(Path::new(&file), stale, now)?;
+    let text = fresh(Path::new(&file), SPENT_STALE_MIN, now)?;
     let at = std::fs::metadata(&file).and_then(|m| m.modified()).ok()?;
     let at = at.duration_since(UNIX_EPOCH).ok()?.as_secs_f64();
     Some(reds::seen(&String::from_utf8_lossy(&text), at))

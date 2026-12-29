@@ -15,6 +15,8 @@ setup() {
   printf '#!/usr/bin/env bash\necho "agent-ask $*" >> "$CALLS"\ncase "$1" in post) [ -z "${STUB_ASK_FAIL:-}" ] || exit 2; echo ASK1 ;; answer-names) printf "%%s\\n" "${STUB_ANSWER:-}" ;; show) printf "answered_by: %%s\\n" "${STUB_BY:-human}" ;; esac\n' > "$BATS_TEST_TMPDIR/bin/agent-ask"
   chmod +x "$BATS_TEST_TMPDIR/bin/agent-ask"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  # mem0.sh prefers an exported key and Access pair over sops; the mem0 cases stub sops
+  unset MEM0_API_KEY CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET
   AP="$BATS_TEST_DIRNAME/../../.local/bin/agent-propose"
 }
 
@@ -247,7 +249,7 @@ cat > "$CALLS.curl-stdin"
 printf '%s\n' "$@" > "$CALLS.curl-argv"
 echo "curl" >> "$CALLS"
 ok='{"results":[{"id":"m1","memory":"x","event":"ADD"}]}'
-echo "${CURL_OUT:-$ok}"
+printf '%s\n200 ' "${CURL_OUT:-$ok}"
 C
   chmod +x "$BATS_TEST_TMPDIR/bin/sops" "$BATS_TEST_TMPDIR/bin/curl"
 }

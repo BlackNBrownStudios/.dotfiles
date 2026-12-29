@@ -65,6 +65,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub vitals [--json]
        hub needs --json | --page
        hub ui-text --json
+       hub conversation ID [--before N | --after N] --limit N
        hub bar --json
        hub alerts --reasons --json
        hub providers --json
@@ -76,7 +77,6 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub projects --json
        hub projects --page NAME | --status NAME
        hub board --json
-       hub transcript PATH [--before N | --after N] --limit N
        hub transcript PATH --uses
        hub releases --json | check
        hub quarantine soon
@@ -107,7 +107,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           JSON keyed by the group: runs, green, pass (0..1). With --since, a group with no job
           completed since WHEN (a retired host) is left out. day-log reads it. Exits 1 when the
           archive cannot be read
-  cards   Home's cards as the Tilecast widget document agent-web serves at /widget.json:
+  cards   the status cards as the Tilecast widget document agent-web serves at /widget.json:
           every card, one section each, with `updated_at`, read cold; the cards' whole numbers come
           from agent-web's `/widget.json?figures=true`, over the reads it keeps
   phone   the phone widget's rows as {state, rows}: what agent-mqtt-publish sends Home Assistant
@@ -120,6 +120,11 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           below critical, a plan approval) waits for the briefing's daily Decisions batch
   ui-text every text Home, the board, the projects cards and the briefing send, one JSON line each
           ({ts, path, role, text}), what comms-lint grades under its `ui` channel
+  conversation
+          up to N events of what ended session ID said, as the page /api/transcript serves, from the
+          log its harness kept on this machine (hub_core::conversation); null when it kept none.
+          agent-web asks it of the other machines for a session it keeps nothing of. Exits 1 when a
+          log could not be read
   bar     what the queue and sessions chip hovers lay out as {as_of, sessions, ready,
           candidates, drain, hosts, chain, errors} (hub_core::bar); chain is one node per stage
           (In, Board, Q, sessions, CI, Done) with its count, tone and dropdown rows. Also: live
@@ -182,10 +187,11 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
 type Verb = fn(Vec<String>) -> i32;
 
 /// The verbs that take their own arguments and exit with their own code.
-const VERBS: [(&str, Verb); 13] = [
+const VERBS: [(&str, Verb); 14] = [
     ("actions", actions),
     ("booked", booked),
     ("cards", cards),
+    ("conversation", conversation),
     ("phone", phone),
     ("vitals", vitals),
     ("briefing", briefing),
@@ -392,6 +398,25 @@ fn providers(args: Vec<String>) -> i32 {
         hub_core::kept::read::<hub_core::providers::Providers>().doc()
     );
     0
+}
+
+/// `hub conversation ID [--before N | --after N] --limit N`: a page of what an ended session said, from
+/// this machine's own stores, or null.
+fn conversation(args: Vec<String>) -> i32 {
+    let Some((id, want)) = hub_core::conversation::asked(&args) else {
+        die(USAGE);
+    };
+    let page = hub_core::conversation::of(id, want);
+    match page.and_then(|p| serde_json::to_string(&p).map_err(|e| e.to_string())) {
+        Ok(json) => {
+            println!("{json}");
+            0
+        }
+        Err(e) => {
+            eprintln!("hub conversation: {e}");
+            1
+        }
+    }
 }
 
 /// `hub ui-text --json`: every text the pages agent-web and the TUI draw send, one JSON object per
@@ -656,7 +681,7 @@ fn briefing(args: Vec<String>) -> i32 {
 }
 
 /// `hub cards --json`: the document agent-web serves at `/widget.json` (`hub_core::widget_doc`),
-/// over the reads `--once` makes for Home, so a card is the same on every surface. Taps carry
+/// over the reads `--once` makes for the Overview, so a card is the same on every surface. Taps carry
 /// `AGENT_WEB_BASE_URL` as they do there; a card whose read failed says NO DATA in the document.
 /// Every read here runs cold, 28s to 58s at load 45, so a reader of the cards' whole numbers takes
 /// agent-web's `/widget.json?figures=true`, the same document over its kept reads, with `figures`
@@ -668,7 +693,7 @@ fn cards(args: Vec<String>) -> i32 {
     let (tx, _rx) = mpsc::channel();
     let mut a = App::new(Tab::Home, tx);
     let sys = &hub_core::session_actions::System;
-    // Side by side, as `read_home_cards_now` reads the rest: in turn they were 11s at load 17.
+    // Side by side, as `read_cards_now` reads the rest: in turn they were 11s at load 17.
     std::thread::scope(|s| {
         let files = &a.files;
         let proposals = s.spawn(|| hub_core::proposals::read(sys));
@@ -692,7 +717,7 @@ fn cards(args: Vec<String>) -> i32 {
         (a.proposals, a.line.pipeline, a.boards) = (proposals, pipeline, boards);
         (a.queue, a.infra, a.tasks) = (queue, infra, tasks);
     });
-    a.read_home_cards_now();
+    a.read_cards_now();
     let base = std::env::var("AGENT_WEB_BASE_URL").ok();
     let cards = a.widget_cards();
     let doc = hub_core::widget_doc::document(&cards, &[], hub_core::jobs::now(), base.as_deref());
@@ -822,29 +847,16 @@ fn quarantine_cmd(args: Vec<String>) -> i32 {
     soon.exit()
 }
 
-/// `hub transcript`: one page of a transcript on this machine, from the pager agent-web's own
-/// reads use, or with `--uses` its skill and model counts. `GONE_EXIT` is a file that is gone, apart
-/// from the usage error's 2, which is also what a hub without this verb or flag answers.
+/// `hub transcript PATH --uses`: the skill and model counts of a transcript on this machine.
+/// `GONE_EXIT` is a file that is gone, apart from the usage error's 2, which is also what a hub
+/// without this verb or flag answers. A page of an ended session is `hub conversation`.
 fn transcript_cmd(args: Vec<String>) -> i32 {
-    use hub_core::transcript::{page_after, page_before};
-    let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (path, from, limit) = match words[..] {
-        [path, "--uses"] => {
-            let counts = agent_core::transcript::uses(std::path::Path::new(path));
-            return printed(path, counts.map(|c| serde_json::to_string(&c)));
-        }
-        [path, "--limit", n] => (path, None, n),
-        [path, side @ ("--before" | "--after"), at, "--limit", n] => (path, Some((side, at)), n),
-        _ => die(USAGE),
-    };
-    let limit = limit.parse().unwrap_or_else(|_| die(USAGE));
-    let from = from.map(|(side, at)| (side, at.parse().unwrap_or_else(|_| die(USAGE))));
-    let file = std::path::Path::new(path);
-    let page = match from {
-        Some(("--after", at)) => page_after(file, at, limit),
-        from => page_before(file, from.map(|(_, at)| at), limit),
-    };
-    printed(path, page.map(|p| serde_json::to_string(&p)))
+    let [path, flag] = &args[..] else { die(USAGE) };
+    if flag != "--uses" {
+        die(USAGE);
+    }
+    let counts = agent_core::transcript::uses(std::path::Path::new(path));
+    printed(path, counts.map(|c| serde_json::to_string(&c)))
 }
 
 /// What `hub transcript` read of `path`, as JSON on stdout, or why not on stderr.
@@ -1003,7 +1015,7 @@ fn read_projects_once(a: &mut App, tab: Tab, section: Option<String>) {
         a.pv.open_rows(&mut a.tv, section.as_deref().unwrap_or(""));
         return;
     }
-    a.open_project(section);
+    a.open_named(section);
     a.proj_page = page;
     // `--tab 'projects ladder'` reads the Ladder here, the worker's read inline.
     if a.ladder_shown() {
@@ -1163,29 +1175,7 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
     app.read_jobs();
     app.read_boards();
     app.read_queue();
-    if app.tab == Tab::Home {
-        app.read_home();
-    }
-    if app.tab == Tab::Flow {
-        app.read_folds();
-    }
-    if app.tab == Tab::Sessions {
-        app.read_sessions_shown();
-    }
-    if app.tab == Tab::Alerts {
-        app.read_reds();
-    }
-    if app.tab == Tab::Schedules {
-        app.read_schedules();
-    }
-    app.read_polled(app.tab, false);
-    if app.tab == Tab::Releases {
-        app.read_releases();
-    }
-    // `--tab outbox` read the outbox in open_query above.
-    if app.tab == Tab::Daily && !app.daily_outbox {
-        app.read_focus();
-    }
+    app.read_first_tab();
     let mut term = ratatui::init();
     let res = (|| {
         loop {

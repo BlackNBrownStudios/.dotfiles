@@ -97,7 +97,7 @@ fn paced_series(out: &mut String, rows: &[Value]) {
     }
 }
 
-/// The fleet sums: live sessions, then what the pool burns, keeps and still allows.
+/// The fleet sums: live sessions, then what the pool burns and keeps.
 fn fleet_series(out: &mut String, fleet: &Value) {
     fleet_sums(
         out,
@@ -105,16 +105,12 @@ fn fleet_series(out: &mut String, fleet: &Value) {
         &[("claude_fleet_session_rate_points_per_hour", "rate")],
     );
     *out += &format!("claude_fleet_live_sessions {}\n", fleet.at("live").text());
-    // the allowance in force times what the pool sustains, and the sessions more it carries
-    // (spare, the pace target of dispatch), so a surface shows them without a second formula
     fleet_sums(
         out,
         fleet,
         &[
             ("claude_fleet_burn_points_per_hour", "burn"),
             ("claude_fleet_sustain_points_per_hour", "keeps"),
-            ("claude_fleet_allowed_points_per_hour", "allowed"),
-            ("claude_fleet_spare_sessions", "spare"),
             ("claude_fleet_run_out_timestamp_seconds", "runs_out"),
         ],
     );

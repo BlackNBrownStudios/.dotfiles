@@ -3,8 +3,9 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! lane-pick --floor F [--harness H] SLUG   model-lane's verdict for a queued Claude item with no pinned model, or nothing (start.sh start_lock_item, queue.sh)
 //! log-lane --harness H --model M [--pair P] [--verdict V] SLUG < item   the started item's record in model-lane's log, its run id on the item (start.sh start_fresh)
+//! item-size < item   the size its lane is picked for and its start records, or nothing (core.sh item_size)
 
-use super::op::{item, json_of, line, Ops};
+use super::op::{item, json_of, line, text_out, Ops};
 use super::startrows::{lane_route, LaneRoute};
 use super::sys::{self, logline};
 use super::trainee_gate::kind_or;
@@ -18,6 +19,7 @@ use fleet_base::json::{self, Value};
 const NO_KEY: i32 = 3; // mechanism: model-lane classify's exit for a missing gateway key
 
 pub(crate) const OPS: &Ops = &[
+    ("item-size", &[], 0, |c| Ok(text_out(size_of(&item(c)?)))),
     ("lane-pick", &["--floor", "--harness"], 1, |c| {
         let slug = c.word(0, "the item's slug")?;
         let harness = c.flag("--harness").unwrap_or("");
@@ -49,7 +51,7 @@ pub(crate) const OPS: &Ops = &[
 
 /// model-lane's verdict for a queued Claude item started with no --model, at the floor; None when it is
 /// not queued, runs another harness, names a pinned model (the human's or a canary's pick, as --model
-/// is), or model-lane fails. It classifies the item's headline, its board #size/ tag and its kind,
+/// is), or model-lane fails. It classifies the item's headline, its size (`size_of`) and its kind,
 /// which make the task class a candidate is promoted for (model-lane score), never the whole task: the
 /// body carries the same dispatch boilerplate on every item, and its words would pick the lane. Not the
 /// item's weight either: agent-queue derives that from load (a Unity checkout or a plan is heavy), not
@@ -57,7 +59,7 @@ pub(crate) const OPS: &Ops = &[
 /// role takes none of it. Every start of an item comes through cmd_start (a pass, a hand start, a plan
 /// phase, an after: chain), so this is the one place an item's model is picked.
 fn pick(slug: &str, harness: &str, floor: &str) -> Option<Value> {
-    let it = sys::show(slug)?;
+    let it = sys::show_points(slug)?;
     let agent = key_text(&it, "agent");
     let on = [harness, &agent, "claude"]
         .into_iter()
@@ -66,10 +68,7 @@ fn pick(slug: &str, harness: &str, floor: &str) -> Option<Value> {
         return None;
     }
     let head = headline(&it);
-    let size = match row_tags::size(&key_text(&it, "task")) {
-        "XL" => String::new(), // model-lane knows S, M and L
-        s => s.to_lowercase(),
-    };
+    let size = size_of(&it).to_string();
     let kind = kind_or(&it, |text| row_head(text).kind);
     let area = row_head(&head).area;
     let mut words = vec!["model-lane", "classify", &head, "--floor", floor];
@@ -84,6 +83,25 @@ fn pick(slug: &str, harness: &str, floor: &str) -> Option<Value> {
         logline(&format!("queue item {slug} starts with no lane pick: model-lane classify has no gateway key on this host (fleet-node ready names it)"));
     }
     json::parse(&r.out).filter(|v| v.at("lane").truthy() && v.at("dispatch_model").truthy())
+}
+
+/// s, m or l: the item's size, which its lane is picked for and its start records. The board row it
+/// works holds it (`show --points` joins the row's size, else the item keeps the size it was started
+/// with); an item with neither falls back to the `#size/` tag in its task, which promote copies from
+/// the row. A plan phase or an `After deploy:` item carries no tag, so without the row it went unsized
+/// and its lane pick defaulted to the top model (ar-11978). "" for an unsized or XL item: model-lane
+/// knows S, M and L.
+pub(super) fn size_of(it: &Value) -> &'static str {
+    let size = match row_tags::size_word(&key_text(it, "size")) {
+        "" => row_tags::size(&key_text(it, "task")),
+        s => s,
+    };
+    match size {
+        "S" => "s",
+        "M" => "m",
+        "L" => "l",
+        _ => "",
+    }
 }
 
 /// A row's type and area, each empty when `notes row parse` names none or fails (row_heads says so).
@@ -156,10 +174,24 @@ fn log(slug: &str, it: &Value, run: &Run, verdict: &Value) {
             "model-lane log failed for queue item {slug}; {why}"
         ));
     }
-    let stamp = format!("lane_run={}", id.out);
-    if sys::queue_quiet(sys::queue(&["set", slug, &stamp])) != 0 {
-        logline(&format!("could not stamp {stamp} on queue item {slug}"));
+    let stamps = stamps(&r.lane, &id.out);
+    let mut set = vec!["set", slug];
+    set.extend(stamps.iter().map(String::as_str));
+    if sys::queue_quiet(sys::queue(&set)) != 0 {
+        let stamps = stamps.join(" ");
+        logline(&format!("could not stamp {stamps} on queue item {slug}"));
     }
+}
+
+/// The run id's headers on the item: `lane_run`, which the next start replaces, and for a run logged
+/// under lane trainee `trainee_run` too, which stays: an approved diff is landed by a later Claude
+/// start, and the close rates the trainee's run by it (agent-queue move, trainee_outcome; ar-11913).
+fn stamps(lane: &str, id: &str) -> Vec<String> {
+    let mut s = vec![format!("lane_run={id}")];
+    if lane == "trainee" {
+        s.push(format!("trainee_run={id}"));
+    }
+    s
 }
 
 #[cfg(test)]
@@ -186,6 +218,27 @@ mod tests {
 
     const V: &str = r#"{"lane":"sonnet","by":"llm","dispatch_model":"s5","class":"fix/s"}"#;
 
+    fn sized(it: &str) -> &'static str {
+        size_of(&json::parse(it).unwrap_or(Value::Null))
+    }
+
+    #[test]
+    fn the_rows_size_wins_and_the_task_tag_is_the_fallback() {
+        // a phase or after-deploy item: no tag in its task, its row sized
+        assert_eq!(sized(r#"{"size":"s","task":"check(deploy): run it"}"#), "s");
+        assert_eq!(sized(r#"{"size":"M","task":"fix(x): y #size/s"}"#), "m");
+        assert_eq!(sized(r#"{"task":"fix(x): y #size/L"}"#), "l");
+        assert_eq!(sized(r#"{"size":"","task":"fix(x): y #size/m"}"#), "m");
+    }
+
+    #[test]
+    fn an_unsized_or_xl_item_has_no_size_for_model_lane() {
+        assert_eq!(sized(r#"{"task":"fix(x): y"}"#), "");
+        assert_eq!(sized(r#"{"size":"xl","task":"fix(x): y #size/s"}"#), "");
+        assert_eq!(sized(r#"{"size":"huge","task":"fix(x): y"}"#), "");
+        assert_eq!(sized("null"), "");
+    }
+
     #[test]
     fn a_routed_start_logs_the_lane_model_lane_picked() {
         assert_eq!(
@@ -201,6 +254,12 @@ mod tests {
     fn a_trainee_pair_logs_under_trainee_with_the_verdicts_class() {
         assert_eq!(lane("nim", true, V), rec("trainee", "rule", "ran", "fix/s"));
         assert_eq!(lane("nim", true, ""), rec("trainee", "rule", "ran", ""));
+    }
+
+    #[test]
+    fn a_trainee_run_keeps_its_id_past_the_next_start() {
+        assert_eq!(stamps("sonnet", "r1"), ["lane_run=r1"]);
+        assert_eq!(stamps("trainee", "t1"), ["lane_run=t1", "trainee_run=t1"]);
     }
 
     #[test]

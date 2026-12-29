@@ -1,10 +1,11 @@
 //! The `fleet-dispatch store` ops over the live-session rule (crate::live_sessions); `--since` drops a
 //! document generated before that epoch second:
 //! live-counts --file F [--since T]   `{live, needs, working, dispatch, stalled}`; nothing for a missing, unreadable or stale document (pace.sh)
-//! live-items --runner dispatch|other --parked DIR --profiles P --run-types F --harnesses F --file F [--since T] < item_sessions
-//!                                     `<session>\x1f<server>\x1f<host>\x1f<line>` for each row that runner holds units or load
-//!                                     for, `<line>` being `<project>/<area> <weight>[ <host>]`; the caller keeps the ones whose
-//!                                     session is alive (pace.sh live_runs, live_hand)
+//! live-held --runner dispatch|other --parked DIR --profiles P --run-types F --harnesses F --file F [--since T] [--snap LINES] < item_sessions
+//!                                     `<project>/<area> <weight>[ <host>]` for each row that runner holds units or load for
+//!                                     whose tmux session is alive (hostlive.rs session_live; pace.sh live_runs, live_hand).
+//!                                     --snap is the answers a pass already asked, `<host>|<server>|<session> <rc>` a line,
+//!                                     used for a worker's session (rc 1 only is gone)
 
 use super::ladder::{harness_map, launcher_of};
 use super::ledgers::ledger_value;
@@ -91,7 +92,44 @@ fn parked(dir: &Path, sess: &str, sids: &str) -> bool {
     })
 }
 
-fn live_items(c: &Call) -> Result<i32, String> {
+/// The rows that hold units or load, then the ones whose session is alive.
+fn live_held(c: &Call) -> Result<i32, String> {
+    let me = crate::hosts::this_host();
+    let snap = c.flag("--snap").unwrap_or_default();
+    lines(
+        held_rows(c)?
+            .into_iter()
+            .filter(|r| {
+                let key = format!("{}|{}|{}", r.host, r.server, r.sess);
+                match (r.host.is_empty() || r.host == me, asked(snap, &key)) {
+                    (false, Some(rc)) => rc != 1,
+                    _ => super::hostlive::session_live(&r.server, &r.sess, &r.host),
+                }
+            })
+            .map(|r| r.line)
+            .collect(),
+    )
+}
+
+/// The rc a pass already asked for `key` (`<host>|<server>|<session>`), a line of `--snap`.
+fn asked(snap: &str, key: &str) -> Option<i32> {
+    snap.lines().find_map(|l| {
+        l.strip_prefix(key)?
+            .strip_prefix(' ')?
+            .trim()
+            .parse::<i32>()
+            .ok()
+    })
+}
+
+struct Row {
+    sess: String,
+    server: String,
+    host: String,
+    line: String,
+}
+
+fn held_rows(c: &Call) -> Result<Vec<Row>, String> {
     let dispatch = match need(c, "--runner")? {
         "dispatch" => true,
         "other" => false,
@@ -112,12 +150,19 @@ fn live_items(c: &Call) -> Result<i32, String> {
         held.harnesses = harness_map(need(c, "--harnesses")?);
         held.freed = read(c)?.map(|d| freed_items(&d)).unwrap_or_default();
     }
-    lines(
-        c.stdin_text()?
-            .lines()
-            .filter_map(|l| held.row(l))
-            .collect(),
-    )
+    Ok(c.stdin_text()?
+        .lines()
+        .filter_map(|l| held.row(l))
+        .map(|r| {
+            let f: Vec<&str> = r.splitn(4, '\x1f').collect();
+            Row {
+                sess: f[0].into(),
+                server: f[1].into(),
+                host: f[2].into(),
+                line: f[3].into(),
+            }
+        })
+        .collect())
 }
 
 pub(super) const OPS: &Ops = &[
@@ -131,7 +176,7 @@ pub(super) const OPS: &Ops = &[
         )
     }),
     (
-        "live-items",
+        "live-held",
         &[
             "--runner",
             "--parked",
@@ -140,9 +185,10 @@ pub(super) const OPS: &Ops = &[
             "--harnesses",
             "--file",
             "--since",
+            "--snap",
         ],
         0,
-        live_items,
+        live_held,
     ),
 ];
 
@@ -169,6 +215,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_snap_answers_only_its_own_key() {
+        let snap = "h|s|ab 0\nh|s|a 1\n";
+        assert_eq!(asked(snap, "h|s|a"), Some(1));
+        assert_eq!(asked(snap, "h|s|ab"), Some(0));
+        assert_eq!(asked(snap, "h|s|abc"), None);
+        assert_eq!(asked("", "h|s|a"), None);
+    }
+
     fn row(slug: &str, sess: &str, by: &str, agent: &str, sids: &str, host: &str) -> String {
         [
             slug, "srv", sess, by, "p", "a", "running", "heavy", agent, "0", sids, host,
@@ -178,7 +233,7 @@ mod tests {
 
     #[test]
     fn a_row_holds_units_unless_it_is_parked_freed_or_off_the_panel() {
-        let dir = std::env::temp_dir().join(format!("live-items-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("live-held-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("parked:1"), "session_id=abc\n").unwrap();
         let d = held(&dir, true);

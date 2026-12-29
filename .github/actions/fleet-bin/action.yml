@@ -1,9 +1,9 @@
 name: fleet fronts
 description: >-
   Put the prebuilt fleet fronts (agent-queue, fleet-bench and the rest) into a checkout of this
-  repo, from the LAN registry where tests.yml's queue-bin-save puts them, keyed on the checkout HEAD's
+  repo, from the LAN registry where main-fronts.yml puts them after a merge (tests.yml's queue-bin-save on the schedule), keyed on the checkout HEAD's
   git ids (fleet-bin.sh). For a job that cannot build them: the private repo's gate-guard and ledger
-  on light runners (ar-9054), each of which must reach the LAN registry (home-config
+  on light runners (ar-9054), and fail-before here for the merge base's (ar-11348), each of which must reach the LAN registry (home-config
   check-runner-seat-routes.py, ar-10617). It never builds; a key the registry lacks, or a registry
   it cannot reach, fails the step, the error saying which. The checkout
   must hold .github/actions (this action and cargo-cache) and each named front's bash folder, which
@@ -21,6 +21,10 @@ inputs:
   registry-password:
     description: the registry login's password (the caller's secrets.CI_REGISTRY_PASSWORD)
     required: true
+  merge-base:
+    description: "true when the checkout is a PR's merge base (fail-before), whose fronts a main run may not hold: a miss then names a whole rerun"
+    required: false
+    default: "false"
 runs:
   using: composite
   steps:
@@ -30,6 +34,7 @@ runs:
         FRONTS: ${{ inputs.fronts }}
         REGISTRY: ${{ inputs.registry }}
         PASSWORD: ${{ inputs.registry-password }}
+        FLEET_BIN_MERGE_BASE: ${{ inputs.merge-base }}
       run: |
         [ -n "$REGISTRY" ] && [ -n "$PASSWORD" ] || { echo "::error::fleet-bin: registry and registry-password are empty: the caller passes vars.CI_REGISTRY and secrets.CI_REGISTRY_PASSWORD"; exit 1; }
         # shellcheck disable=SC2086  # FRONTS is a list

@@ -163,33 +163,38 @@ fn watch_live(c: &Call, pr: &Pr) -> Result<i32, String> {
 /// pr-reopen: close and reopen, so GitHub sends a reopened event and starts the PR's pull_request runs
 /// (outage_retrigger). A reopen that fails leaves the PR closed, so its line names the command that reopens it.
 fn reopen(pr: &Pr) -> i32 {
+    match reopened(pr) {
+        Ok(()) => 0,
+        Err(why) => {
+            emit(why);
+            NO_ANSWER
+        }
+    }
+}
+
+/// [`reopen`]'s close and reopen, or the line that says which failed.
+fn reopened(pr: &Pr) -> Result<(), String> {
     let n = &pr.n;
     let call = |verb: &str| {
         let mut a = strs(&["pr", verb, n]);
         a.extend(pr.r());
         gh(&a, None, pr)
     };
-    if let Err(f) = call("close") {
-        emit(format!(
-            "closing #{n} to re-trigger its CI: {}",
-            lastline(&f.text())
-        ));
-        return NO_ANSWER;
-    }
-    if let Err(f) = call("reopen") {
+    call("close")
+        .map_err(|f| format!("closing #{n} to re-trigger its CI: {}", lastline(&f.text())))?;
+    call("reopen").map_err(|f| {
         let r = pr.r();
         let r = if r.is_empty() {
             String::new()
         } else {
             format!(" {}", r.join(" "))
         };
-        emit(format!(
+        format!(
             "#{n} is closed and its reopen failed ({}): gh pr reopen {n}{r}, then re-run",
             lastline(&f.text())
-        ));
-        return NO_ANSWER;
-    }
-    0
+        )
+    })?;
+    Ok(())
 }
 
 /// The contexts a base's queue-statuses file names: one a line, blank lines and comments dropped.
@@ -406,5 +411,34 @@ mod tests {
         assert!(dispatch(&call(&["pr-open-pending", "--", "main"])).is_err());
         assert!(takes("gh", "--pr-ref") && !takes("gh", "--pr"));
         assert!(takes("pr-reopen", "--fj") && !takes("pr-reopen", "--err"));
+    }
+
+    /// A reopen that fails after the close leaves the PR closed, so the line names the command that reopens it. This
+    /// was an agent_land_outage.bats case.
+    #[test]
+    fn a_reopen_that_fails_after_the_close_names_the_command_that_reopens_the_pr() {
+        let s = fleet_base::test_util::calls::Script::new();
+        s.ok("gh pr close 42", "");
+        s.on(
+            "gh pr reopen 42",
+            1,
+            "",
+            "GraphQL: Could not open the pull request\n",
+        );
+        let pr = |repo: &str| Pr {
+            n: "42".into(),
+            repo: repo.into(),
+            fj: String::new(),
+            pr_ref: String::new(),
+        };
+        assert_eq!(
+            reopened(&pr("")),
+            Err("#42 is closed and its reopen failed (GraphQL: Could not open the pull request): gh pr reopen 42, then re-run".into())
+        );
+        assert_eq!(
+            reopened(&pr("o/r")),
+            Err("#42 is closed and its reopen failed (GraphQL: Could not open the pull request): gh pr reopen 42 -R o/r, then re-run".into())
+        );
+        assert_eq!(s.count("gh pr close 42"), 2);
     }
 }

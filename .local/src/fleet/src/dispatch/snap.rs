@@ -20,7 +20,7 @@ use std::path::Path;
 /// The copy of `read` under `<scratch>/<name>.<key>`, taking it when there is none: a fresh key drops
 /// the copies under older ones. With no scratch dir or no key it reads now. A failed read is not kept.
 /// The key is taken before the read, so a write during it leaves this copy under a key no longer had.
-fn cached(
+pub(super) fn cached(
     scratch: &str,
     name: &str,
     key: Option<String>,

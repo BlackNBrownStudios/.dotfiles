@@ -2,16 +2,17 @@
 //! start (cluster, lease, workflow scope, short), the pace's arithmetic, and whether another source has room.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! item-tag TAG                           exit 0 when the item's `tags` name TAG (pace.sh: needs:lease, needs:workflow-scope)
 //! cluster-item --projects LIST           exit 0 when the item's project is one of the words of LIST (pace.sh)
 //! short-item                             exit 0 when the item is marked `short` (pace.sh)
 //! gate-id WHY                            the gates.tsv id of a gate's hold text: hold, restore, room, usage or machine (pace.sh)
 //! last-run-start < record                the epoch of the newest dispatch start whose why opens `origin=run `, nothing with none (headroom.sh)
 //! units-on --host H < live_runs          the run units the `<item> <weight> [host]` lines hold on H, empty for this machine (pace.sh)
+//! acct-rows                               `claude-acct room --json`'s answer, empty when it gave none (pace.sh acct_rows)
 //! acct-pick [--floor NAME] < rows        the account a start spends from `claude-acct room --json`: `<past pace 0|1> <dir>`, else rc 1 and `<unread>\x1f<why>`, rc 2 when the rows have no accounts (pace.sh)
 
 use super::key_text;
-use super::op::{item_is, verdict, Ops};
+use super::op::{item_is, text_out, verdict, Ops};
+use super::sys;
 use fleet_base::call::{emit, need, Call};
 use fleet_base::clock;
 use fleet_base::ere::Ere;
@@ -35,8 +36,7 @@ pub fn over_pace(load: &str, cores: &str, pending: &str, max: &str) -> bool {
     c != 0.0 && (num(load) + num(pending)) / c > num(max)
 }
 
-/// Whether the item's `tags` (one space-separated string) name `tag`, as `[[ " $tags " == *" $tag "* ]]`
-/// read them (needs:lease, needs:workflow-scope).
+/// Whether the item's `tags` (one space-separated string) name `tag` as a whole word.
 pub fn has_tag(it: &Value, tag: &str) -> bool {
     format!(" {} ", key_text(it, "tags")).contains(&format!(" {tag} "))
 }
@@ -271,10 +271,6 @@ pub fn acct_pick(rows: &Value, floor: &str) -> Pick {
 }
 
 pub(crate) const OPS: &Ops = &[
-    ("item-tag", &[], 1, |c| {
-        let tag = c.word(0, "a tag")?;
-        Ok(verdict(item_is(c, |it| has_tag(it, tag))?))
-    }),
     ("cluster-item", &["--projects"], 0, |c| {
         let list = need(c, "--projects")?;
         Ok(verdict(item_is(c, |it| cluster_item(it, list))?))
@@ -298,6 +294,11 @@ pub(crate) const OPS: &Ops = &[
         Ok(0)
     }),
     ("acct-pick", &["--floor"], 0, acct_pick_op),
+    // The rows are whatever claude-acct printed: an unreadable answer is the empty text acct-pick rc 2 reads.
+    ("acct-rows", &[], 0, |_| {
+        let r = sys::acct(&["room", "--json"]);
+        Ok(text_out(r.out.trim_end_matches('\n')))
+    }),
 ];
 
 fn acct_pick_op(c: &Call) -> Result<i32, String> {

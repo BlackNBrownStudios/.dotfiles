@@ -7,6 +7,7 @@ mod audit;
 mod budget;
 mod calls;
 mod capabilities;
+mod factory;
 mod hosts;
 mod judge;
 mod machine_mode;
@@ -28,18 +29,9 @@ use fleet_base::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, budget, calls, capabilities, hosts, judge, machine-mode, pick, pr-ci, project, prom, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
+        "agent-core: {msg} (groups: audit, budget, calls, capabilities, factory, hosts, judge, machine-mode, pick, pr-ci, project, prom, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
     );
     EX_USAGE
-}
-
-/// All of stdin as text, bytes that are not UTF-8 replaced (as `$(cat)` keeps them); an
-/// unreadable stdin reads as empty.
-pub(crate) fn stdin() -> String {
-    use std::io::Read;
-    let mut b = Vec::new();
-    let _ = std::io::stdin().read_to_end(&mut b);
-    String::from_utf8_lossy(&b).into_owned()
 }
 
 /// Print each line, stopping quietly when the reader has gone.
@@ -64,6 +56,7 @@ pub fn run(args: &[String]) -> i32 {
         "budget" => budget::run(rest),
         "calls" => calls::run(rest),
         "capabilities" => capabilities::run(rest),
+        "factory" => factory::run(rest),
         "hosts" => hosts::run(rest),
         "judge" => judge::run(rest),
         "machine-mode" => machine_mode::run(rest),

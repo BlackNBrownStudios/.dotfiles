@@ -65,13 +65,13 @@ pub fn default_branch(repo: &str) -> String {
     .unwrap_or_default()
 }
 
-/// How long a probe of an outside service or remote may take: RELEASE_PROBE_TIMEOUT, else this.
+/// How long a probe of an outside service or remote may take.
 const PROBE_TIMEOUT: &str = "20"; // mechanism: a guard on each external call
 
-/// `timeout <RELEASE_PROBE_TIMEOUT> <prog>`, its stdin closed and its stderr dropped.
+/// `timeout <PROBE_TIMEOUT> <prog>`, its stdin closed and its stderr dropped.
 pub fn probe(prog: &str) -> Command {
     let mut c = Command::new("timeout");
-    c.args([&crate::var_or("RELEASE_PROBE_TIMEOUT", PROBE_TIMEOUT), prog])
+    c.args([PROBE_TIMEOUT, prog])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     c

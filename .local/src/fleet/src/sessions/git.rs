@@ -67,15 +67,16 @@ pub fn pass_fill(file: &Path, fill: impl FnOnce() -> String) -> String {
 
 pub use agent_core::forge::remote::origin_repo;
 
-/// The origin URL of `dir` as a file-name-safe key: each byte outside `[A-Za-z0-9]` is one `_`. One
-/// answer per directory per pass (`cache`), because a pass asks 700 times. None for no origin.
+/// The URL that names `dir`'s repo (`remote::name_url`) as a file-name-safe key: each byte outside
+/// `[A-Za-z0-9]` is one `_`. One answer per directory per pass (`cache`), because a pass asks 700
+/// times. None for no such remote.
 pub fn repo_slug(dir: &str, cache: &str) -> Option<String> {
     let f = keyed(cache, "slug_", dir);
     if let Some(f) = f.as_ref().filter(|f| agent_core::files::nonempty(f)) {
         let s = std::fs::read_to_string(f).unwrap_or_default();
         return Some(s.lines().next().unwrap_or_default().to_string());
     }
-    let url = agent_core::forge::remote::git(dir, &["remote", "get-url", "origin"])?;
+    let url = agent_core::forge::remote::name_url(dir)?;
     let slug: String = url
         .bytes()
         .map(|b| {
@@ -224,9 +225,7 @@ pub(super) fn merge_proof_branch(rem: &str, dir: &str) -> String {
 /// `dir`'s origin may be a GitHub repo (origin-repo.sh origin_on_github): its host is one
 /// `host_is_github` names. False for any other host, or no origin.
 pub fn origin_on_github(dir: &str) -> bool {
-    remote::git(dir, &["remote", "get-url", "origin"])
-        .filter(|u| !u.is_empty())
-        .is_some_and(|u| remote::host_is_github(&remote::url_host(&u)))
+    remote::name_url(dir).is_some_and(|u| remote::host_is_github(&remote::url_host(&u)))
 }
 
 /// `fetch_once` for the facts a tick reads: only with `FLEET_FETCH=1` (tick sets it), so a

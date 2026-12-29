@@ -70,7 +70,7 @@ pub(super) struct Reads {
     /// The rows a live queue item names in `row:` or `takes:`.
     pub(super) linked: HashSet<Id>,
     /// `notes board --json`, as text and parsed.
-    board_text: String,
+    pub(super) board_text: String,
     pub(super) board: Value,
     pub(super) gates: candidates::Gates,
 }
@@ -125,9 +125,10 @@ fn linked(items: &[Value]) -> HashSet<Id> {
     out
 }
 
-/// suggest's walk; Err when it could not list, said.
-pub(super) fn walk(input: &str) -> Result<Vec<Value>, ()> {
-    match candidates::listing(input) {
+/// suggest's walk over `board`, the `notes board --json` reads() holds; Err when it could not list,
+/// said.
+pub(super) fn walk(input: &str, board: &str) -> Result<Vec<Value>, ()> {
+    match candidates::listing(candidates::Input::parse(input).reading(board)) {
         Ok((0, rows)) => Ok(rows),
         Ok(_) => Err(()),
         Err(why) => {
@@ -223,7 +224,7 @@ fn sprint_open(board_text: &str, input: &str) -> Result<Vec<Value>, String> {
     {
         return Ok(Vec::new());
     }
-    let mut open = walk(input).map_err(|()| "the candidates walk failed")?;
+    let mut open = walk(input, board_text).map_err(|()| "the candidates walk failed")?;
     open.retain(|r| {
         r.at("sprint").as_f64() == Some(0.0)
             && word(r, "owner") == "agent"
@@ -424,7 +425,7 @@ fn requested_lines(
     reads: &Reads,
     input: &str,
 ) -> Result<Vec<(String, String)>, String> {
-    let cands: HashMap<Id, Value> = walk(input)
+    let cands: HashMap<Id, Value> = walk(input, &reads.board_text)
         .map_err(|()| "fleet-dispatch candidates failed")?
         .into_iter()
         .map(|c| (id_of(&c), c))

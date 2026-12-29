@@ -99,6 +99,14 @@ pub fn close_ask(
         return Err((EX_BAD_CALL, "usage: agent-ask drop <id> [reason...]".into()));
     }
     let file = find(root, id).ok_or((EX_MISSING, format!("agent-ask: no ask '{id}'")))?;
+    let pairs = close_pairs(status, by, reason, now);
+    set::set_fields(&file, &pairs, false).map_err(|e| failed(id, &e))?;
+    queue_changed(root);
+    Ok(format!("{status} {id}"))
+}
+
+/// The fields a close writes: its status and stamp, the reason on one line, and `by` when named.
+fn close_pairs(status: &str, by: &str, reason: &[String], now: i64) -> Vec<Pair> {
     let mut pairs = vec![pair("status", status), pair("closed_at", &local_iso(now))];
     if !reason.is_empty() {
         pairs.push(pair("closed_reason", &oneline(&reason.join(" "))));
@@ -106,9 +114,17 @@ pub fn close_ask(
     if !by.is_empty() {
         pairs.push(pair("closed_by", by));
     }
-    set::set_fields(&file, &pairs, false).map_err(|e| failed(id, &e))?;
-    queue_changed(root);
-    Ok(format!("{status} {id}"))
+    pairs
+}
+
+/// Cancel ask `id` only while it is still pending, checked under its lock, so a closer that read it
+/// pending earlier (the queue's moot plan ask, ar-11557) never overwrites an answer that landed since.
+pub fn cancel_pending(root: &Path, (id, by): (&str, &str), reason: &[String], now: i64) -> Said {
+    let pairs = close_pairs("cancelled", by, reason, now);
+    let refuse =
+        |status: &str| format!("agent-ask: {id} is {status}, no longer pending; left as it is");
+    rewrite_if(root, id, "pending", refuse, |f| set::write(f, &pairs))?;
+    Ok(format!("cancelled {id}"))
 }
 
 /// What a close wrote, which `restore` takes back out.
@@ -397,6 +413,25 @@ mod tests {
 
     fn marker(root: &Path, name: &str) -> bool {
         root.join(name).exists()
+    }
+
+    #[test]
+    fn cancel_pending_closes_a_pending_ask_and_never_an_answered_one() {
+        let s = fleet_base::test_util::Scratch::new("cancel-pending");
+        let (root, f) = ask(&s, "id: A1\nstatus: pending\n");
+        let why = ["moot".to_string()];
+        assert_eq!(
+            cancel_pending(&root, ("A1", "agent-queue"), &why, NOW).unwrap(),
+            "cancelled A1"
+        );
+        let at = local_iso(NOW);
+        assert_eq!(
+            text(&f),
+            format!("id: A1\nstatus: cancelled\nclosed_at: {at}\nclosed_reason: moot\nclosed_by: agent-queue\n")
+        );
+        fs::write(&f, "id: A1\nstatus: answered\nanswer: approve\n").unwrap();
+        assert!(cancel_pending(&root, ("A1", "agent-queue"), &why, NOW).is_err());
+        assert_eq!(text(&f), "id: A1\nstatus: answered\nanswer: approve\n");
     }
 
     #[test]

@@ -22,9 +22,9 @@ function flowHref(to) {
 // link in the panel's control row instead.
 const railSub = (s) => `<span class="rsub${s.hot ? " hot" : ""}">${esc(shownFull(s.text))}</span>`;
 
-// A rail entry's tone: a stopped state or a held link is bad, a hot one or a link a gate paused
+// A rail entry's tone: a stopped state or a held link is bad (a deliberate hold, `calm`, plain), a hot one or a link a gate paused
 // amber. The rail draws it as its class, the picked panel's head as its level.
-const railTone = (e) => (e.stopped || e.state === "held" ? "bad" : e.hot || e.state === "paused" ? "warn" : null);
+const railTone = (e) => (e.stopped || (e.state === "held" && !e.calm) ? "bad" : e.hot || e.state === "paused" ? "warn" : null);
 const railCls = (e) => ({ bad: " stopped", warn: " hot" })[railTone(e)] || "";
 
 // A state on the rail: one number and one word, its tone the class. Its sublines are its figures'
@@ -47,8 +47,8 @@ function railLines(n) {
 function railSwitch(l) {
   const a = ` data-switch="${esc(l.key)}"${railPend(l.key)}`;
   if (l.switch === "hold") return `<button class="rsw"${a} aria-label="${esc(shownFull(l.label))} is ${esc(l.state)}: hold it">${esc(l.state)}</button>`;
-  if (l.switch === "release") return `<button class="rsw held"${a} aria-label="${esc(shownFull(l.label))} is held: release it">held</button>`;
-  if (l.switch === "locked") return `<span class="rsw held" title="its holder releases it">held</span>`;
+  if (l.switch === "release") return `<button class="rsw held${l.calm ? " calm" : ""}"${a} aria-label="${esc(shownFull(l.label))} is held: release it">held</button>`;
+  if (l.switch === "locked") return `<span class="rsw held${l.calm ? " calm" : ""}" title="its holder releases it">held</span>`;
   return l.state !== "on" ? `<span class="rsub">${esc(l.state)}</span>` : "";
 }
 
@@ -105,7 +105,7 @@ function railClick(t, r, paint) {
   const held = { target: l.hold, hours: String(RAIL_HOLD.hours), reason: RAIL_HOLD.reason }, free = { target: l.hold };
   if (l.switch === "hold" && b.dataset.until === RAIL_UNTIL) {
     railWrite(l.key, "hold-set", { ...held, hours: RAIL_UNTIL },
-      `Hold ${name} until you release it? Nothing moves ${l.path} until you release it here or with agent-hold release ${l.hold} --by human; the hold-age watch reminds you after 7 days.`,
+      `Hold ${name} until you release it? Nothing moves ${l.path} until you release it here or with kblab hold release ${l.hold}; the hold-age watch reminds you after 7 days.`,
       { text: `${name} held until released (was ${l.state}).`, undo: { key: l.key, name: "hold-release", body: free } }, paint, `rail:${l.key}:until`);
   } else if (l.switch === "hold") {
     railWrite(l.key, "hold-set", held, `Hold ${name} for ${RAIL_HOLD.hours} hours? Nothing moves ${l.path} until the hold ends or is released.`,
@@ -145,7 +145,7 @@ function railProblems(e, open) {
 }
 
 // The loops and exits that leave a state, one aligned row each: its words, 24h count (`-`
-// unread), path, and the stage switch that governs it (flow.json `governed_by`).
+// unread), path, and the stage switch that governs it (pipeline `governed_by`).
 function railMoves(moves) {
   if (!moves.length) return "";
   const row = (m) => `<span>${esc(m.kind)} ${esc(shownFull(m.label))}</span><span class="rmn">${esc(m.count ?? "-")}</span>` +
@@ -159,20 +159,20 @@ const railCap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 function railStop(e, isLink) {
   const stop = shownFull(e.stop);
   if (!stop) return "";
-  const text = !isLink ? `Stopped: ${stop}` : e.state === "held" ? railCap(stop) : `Paused: ${stop}`;
+  const text = !isLink ? `${e.calm ? "Held" : "Stopped"}: ${stop}` : e.state === "held" ? railCap(stop) : `Paused: ${stop}`;
   return `<div class="rstop">${esc(text)}</div>` + (isLink && e.switch === "locked" ? `<div class="muted">A session's claim: its holder releases it.</div>` : "");
 }
 
 // The picked entry's state as its head's pill: a link's own word (on, held, paused), a state's
-// stopped or past bound, else ok; in the rail's tone.
+// stopped, past bound or held on purpose, else ok; in the rail's tone, a deliberate hold's grey.
 function railPill(e, isLink) {
   const tone = railTone(e);
-  const word = isLink ? (e.state === "on" && e.hot ? "past bound" : e.state) : e.stopped ? "stopped" : e.hot ? "past bound" : "ok";
-  return statePill(word, tone || "ok");
+  const word = isLink ? (e.state === "on" && e.hot ? "past bound" : e.state) : e.stopped ? "stopped" : e.hot ? "past bound" : e.calm ? "held" : "ok";
+  return statePill(word, tone || (e.calm ? "neutral" : "ok"));
 }
 
 // The picked entry's panel on Work, a card: its head (title and count, state pill, the stage's
-// question from flow.json, then one row of its controls: a link's Hold until released, the views
+// question from the pipeline, then one row of its controls: a link's Hold until released, the views
 // its subs open, the page that lists it, and `acts`, the caller's own buttons). Its figures are
 // Stats' (`railFigures`). A view on the Flow tab itself is the table under the panel, so only
 // another page's gets an `open` link.

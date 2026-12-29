@@ -30,6 +30,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/fleet-dispatch` | `(top)` | name | conf keys, state paths and jq defs that name a run type: CANARY_JQ, the Codex, opencode and agy record paths, TRAINEE_DIR, the worker-verb list, and the DISPATCH_CONF_KEYS trainee and canary tuning keys | item_match | keep |
 | `.local/src/fleet/src/dispatch/adopt.rs` | `stamp` | branch | a tier-3 land owner item for an adopted PR is set to agent claude | default | keep |
 | `.local/src/fleet-dispatch/lib/adopt.sh` | `own_parked_pr` | branch | reads the item's trainee field; a tier-3 land owner item is reset to agent claude | default | keep |
+| `.local/src/fleet-dispatch/lib/asks.sh` | `oom_ask` | branch | a trainee pass asks nobody, as its marks are its own | item_match | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `harness_launcher` | owner | the one read of a harness's launcher, the harness name when the map has none | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `harness_profiled` | branch | a harness no profile lists takes the profile of its launcher | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `is_canary` | branch | the one test that an item is a canary item | item_match | ar-3981 |
@@ -42,6 +43,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/route.rs` | `takers` | branch | classes a host takes: canary and trainee | item_match | keep |
 | `.local/src/fleet/src/dispatch/place.rs` | `unfit` | name | the sentence lists the kit: claude, codex | host_tool | keep |
 | `.local/src/fleet/src/dispatch/route.rs` | `route_place` | branch | a trainee pass keeps its place, as its route reads only the floor's harness; any other start goes on the first harness route allows that its place runs, else moves to a worker that runs it (ar-10376, ar-11070) | harnesses | keep |
+| `.local/src/fleet-dispatch/lib/headroom.sh` | `starved_run` | name | exports the trainee dry record for the starved probe (starved.rs), which reads it; no run type is chosen | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `probe_hosts` | name | calls trainee_load once a probe, for the per-item routes that follow it (place_store) | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `place_routed` | name | loads the trainee conf for the store ops that route an item (host_agent, host_takers, place_host, unplaced), which decide | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `route_place` | name | loads the trainee conf for its store op, which decides | item_match | keep |
@@ -74,11 +76,10 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/gateway.rs` | `wrap` | branch | a canary item wraps in canary start and record-end, a trainee in trainee-review | judged_by | ar-3981 |
 | `.local/src/fleet-dispatch/lib/pace.sh` | `gate` | branch | a trainee pass skips the gate that holds the others | item_match | keep |
 | `.local/src/fleet-dispatch/lib/pace.sh` | `held_return` | name | sources canary-return.sh and returns a held canary to its lane | item_match | keep |
-| `.local/src/fleet-dispatch/lib/pace.sh` | `other_source_start` | branch | a trainee candidate other than claude takes the free source's room first | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/pass.sh` | `cmd_run` | branch | a pass tops up the canary lane, then runs the trainee floor | item_match | keep |
 | `.local/src/fleet-dispatch/lib/pass.sh` | `canary_top_up` | owner | tops the queue up with canary items for the lanes that have room | item_match | ar-3981 |
 | `.local/src/fleet-dispatch/lib/pass.sh` | `live_canaries` | branch | selects the live items whose from is canary | item_match | keep |
-| `.local/src/fleet-dispatch/lib/pass.sh` | `provider_hold_scan` | branch | a trainee or direct run that ended on the provider holds its harness | end_reason | ar-3981 |
+| `.local/src/fleet-dispatch/lib/pass.sh` | `provider_hold_scan` | branch | a trainee or direct run that ended on the provider holds its harness | end_reason, ladder_provider_end | ar-3981, ar-11966 |
 | `.local/src/fleet-dispatch/lib/pass.sh` | `pass_reset` | name | clears the NO_ROUTE list a trainee floor sets | item_match | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `claude_only_skip` | branch | drops the claude_only_of items while no account has room, never on the trainee floor (ar-8640) | item_match | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `pick_item` | branch | a trainee or batch pass names the trainee floor in its wait text and skips the machine read | item_match | keep |
@@ -93,7 +94,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/settle.sh` | `process_gone` | branch | the reap witness for a run type whose liveness is `process`: past the grace, no process_match process holds the item | liveness | done |
 | `.local/src/fleet/src/dispatch/closers.rs` | `process_holds` | owner | reads /proc for the run type's process_match process of one item | liveness | done |
 | `.local/src/fleet-dispatch/lib/settle.sh` | `item_sessions` | default | reads an item's .agent with claude as the default run type | default | ar-3981 |
-| `.local/src/fleet-dispatch/lib/settle.sh` | `panel_lists` | branch | a run holds a unit of Claude's pace target only when its run type's liveness is panel (run_liveness) | liveness | done |
+| `.local/src/fleet-dispatch/lib/settle.sh` | `panel_lists` | branch | a run counts as a live Claude session only when its run type's liveness is panel (run_liveness) | liveness | done |
 | `.local/src/fleet-dispatch/lib/settle.sh` | `reap_once` | branch | closes a gone run by the panel witness, then the process one (process_gone); a claude-cloud run is never lost with a machine | liveness | done |
 | `.local/src/fleet-dispatch/lib/settle.sh` | `lost_ladder` | branch | a lost trainee or direct run is requeued on claude, as trainee_verbs.rs `requeue` sends one back | default | ar-3981 |
 | `.local/src/fleet-dispatch/lib/settle.sh` | `restoring` | name | reads the claude session ids of the saved pane rows; no run type is chosen | liveness | keep |
@@ -110,8 +111,8 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/brief.rs` | `brief` | branch | a canary, trainee-review or validate item gets its own brief | item_match | keep |
 | `.local/src/fleet/src/dispatch/lanepick.rs` | `pick` | branch | the model lane picks only for a queued claude item | default | keep |
 | `.local/src/fleet/src/dispatch/stack.rs` | `host_why` | branch | a harness other than claude must be in the worker's list | host_tool | keep |
-| `.local/src/fleet/src/dispatch/startload.rs` | `live_why` | branch | an item is live while a Claude conversation its sessions: lists runs, or, for a run type whose liveness is `process` (run_liveness), while its process holds it (ar-8533) | liveness | keep |
-| `.local/src/fleet-dispatch/lib/status.sh` | `cmd_starved` | branch | reads the trainee dry marks | item_match | keep |
+| `.local/src/fleet/src/dispatch/startload.rs` | `live_why`, `remote_why` | branch | an item is live while a Claude conversation its sessions: lists runs here or on its `ran_on:` host (the host its last run was on, asked over fleet-host-run, ar-11526), or, for a run type whose liveness is `process` (run_liveness), while its process holds it (ar-8533) | liveness | keep |
+| `.local/src/fleet/src/dispatch/starved.rs` | `starved_op` | branch | reads the trainee dry marks | item_match | keep |
 | `.local/src/fleet-dispatch/lib/trainee.sh` | `*` | owner | the trainee run type, every function of the file: its floor, pool picks and batch review, for items a free provider ran in a sandbox | item_match | ar-3981 |
 | `.local/src/fleet-dispatch/lib/trainee.sh` | `direct_why` | name | asks `store direct-why` (source_gate.rs) why the pair cannot run the item directly | item_match | keep |
 | `.local/src/fleet-dispatch/lib/trainee.sh` | `ladder_counts` | branch | counts a harness's trainee and direct runs | item_match | keep |
@@ -135,7 +136,7 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/fleet-bench/fleet-bench` | `(top)` | name | canary paths and the harness-projects lib | item_match | open |
 | `.local/src/fleet/src/bench/canary_cmd/mod.rs` | `(top)` | owner | the canary run type: its tasks, lanes, scoring, matrix and retirement, all for replays of a merged PR (the queue is fleet-triage's canary-queue.sh) | item_match | open |
 | `.local/src/fleet/src/bench/canary_cmd/mod.rs` | `verb` | owner | the canary verbs: start, score, verdict, release and the lanes | judged_by | keep |
-| `.local/src/fleet-bench/lib/kpi.sh` | `cmd_effect` | name | passes the canary file to the effect jq | item_match | open |
+| `.local/src/fleet/src/bench/native/models_run.rs` | `effect_verb` | name | passes the canary file to the effect jq | item_match | open |
 | `.local/src/fleet-bench/lib/scorecard.sh` | `cmd_scorecard` | name | prints the trainee section | judged_by | open |
 | `.local/src/fleet/src/bench/native/launches.rs` | `headless` | branch | counts launches by claude, opencode, agy and codex command lines | harnesses | open |
 | `.local/src/fleet-bench/lib/kpi.sh` | `kpi_canary` | name | the canary results file the KPIs read | item_match | open |

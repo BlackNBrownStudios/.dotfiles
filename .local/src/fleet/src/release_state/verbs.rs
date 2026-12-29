@@ -138,7 +138,7 @@ fn placed(line: &Line, mode: &str, vals: &[String]) -> Result<Vec<Value>, &'stat
 }
 
 /// The project's checkout fetches its remote's tags (the remote its default branch tracks),
-/// bounded by RELEASE_PROBE_TIMEOUT; never forced, so a local tag is never moved. False when it
+/// bounded by tags.rs PROBE_TIMEOUT; never forced, so a local tag is never moved. False when it
 /// has no checkout or the fetch failed.
 fn fetch_tags(reg: &project_map::Registry, proj: &str) -> bool {
     let dir = scope::repo_path(reg, proj);

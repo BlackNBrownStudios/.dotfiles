@@ -1,37 +1,12 @@
-//! The store ops of intake admission (admit.rs), as `agent-queue store <op>` runs them. Each
-//! takes its values as flags (a title or a command may start with `-`). An add's land step and job
-//! gates are decided in its admit step (addsteps.rs, its op addstepops).
-//!
-//! Exit: 0 done (the answer on stdout); 1 the op's own no; admit::EX_HELD and admit::EX_GATED an add
-//! the queue does not take; 64 a call or a refusal the op prints as `agent-queue: <why>`.
+//! The shared pieces of intake admission (admit.rs) the add and the store ops use: a call's value
+//! flag, what an admit step said, the admission log write and where the runner confs live. An add's
+//! land step and job gates are decided in its admit step (addsteps.rs).
 
 use super::admit::{self, Said};
-use super::cli::QueueCall;
 use super::cli::EX_NO;
-use super::writers;
 use fleet_base::call::Call;
 use fleet_base::clock;
 use std::path::{Path, PathBuf};
-
-/// The admission ops: each with whether it reads the hold world, and its own flags.
-const OPS: [(&str, bool, &[&str]); 4] = [
-    (
-        "admission-log",
-        false,
-        &["--log", "--from", "--project", "--slug", "--title", "--why"],
-    ),
-    ("story-refused", false, &["--story", "--slug"]),
-    (
-        "overflow-say",
-        false,
-        &["--kept", "--project", "--name", "--gates"],
-    ),
-    (
-        "board-hold",
-        false,
-        &["--row", "--from", "--slug", "--gates", "--board", "--lab"],
-    ),
-];
 
 /// A value flag the wrapper always passes; unset reads empty.
 pub(super) fn v<'a>(c: &'a Call, name: &str) -> &'a str {
@@ -46,20 +21,6 @@ pub(super) fn say(s: &Said) -> i32 {
         println!("{o}");
     }
     s.rc
-}
-
-/// `admission-log --from --project --slug --title --why`: [`admission_log`] over the flags.
-fn op_admission_log(c: &Call) -> Result<i32, String> {
-    admission_log(
-        Path::new(c.need("--log")?),
-        [
-            v(c, "--from"),
-            v(c, "--project"),
-            v(c, "--slug"),
-            v(c, "--title"),
-            v(c, "--why"),
-        ],
-    )
 }
 
 /// One line `[from, project, slug, title, why]` in `log`, which keeps the window of `HELD_DAYS`
@@ -106,140 +67,20 @@ pub(crate) fn conf_dir() -> PathBuf {
     }
 }
 
-fn op_board_hold(c: &Call) -> Result<i32, String> {
-    let (row, board) = (v(c, "--row"), v(c, "--board"));
-    let tags: Vec<String> = v(c, "--gates")
-        .split_whitespace()
-        .map(String::from)
-        .collect();
-    let gate = || {
-        let at = format!("{board}:{row}");
-        let (hint, ok) = writers::gate_row(&at, v(c, "--lab"), "agent", &tags);
-        if ok {
-            Ok(at)
-        } else {
-            Err(hint)
-        }
-    };
-    admit::board_hold(row, v(c, "--from"), v(c, "--slug"), v(c, "--gates"), gate).map(|s| say(&s))
-}
-
-/// A refusal message with its exit, or 0 when there is none.
-fn refuse(msg: Option<String>, rc: i32) -> i32 {
-    msg.map_or(0, |m| {
-        eprintln!("{m}");
-        rc
-    })
-}
-
-/// The op `c` names, none when it is not an admission op.
-pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    if let Err(e) = c.owned_world(&OPS)? {
-        return Some(Err(e));
-    }
-    Some(match c.op.as_str() {
-        "admission-log" => op_admission_log(c),
-        "story-refused" => Ok(refuse(
-            admit::story_refused(v(c, "--story"), v(c, "--slug")),
-            admit::EX_GATED,
-        )),
-        "overflow-say" => Ok(say(&admit::overflow_said(
-            v(c, "--kept"),
-            v(c, "--project"),
-            v(c, "--name"),
-            v(c, "--gates"),
-        ))),
-        "board-hold" => op_board_hold(c),
-        _ => return None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn run(args: &[&str]) -> i32 {
-        super::super::cli::run(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())
-    }
-
     #[test]
-    fn the_log_op_writes_its_line() {
+    fn the_log_writes_its_line() {
         let s = fleet_base::test_util::Scratch::new("admitops-log");
         let log = s.0.join("q/admission.jsonl");
-        let l = log.display().to_string();
-        let base = [
-            "admission-log",
-            "--log",
-            &l,
-            "--from",
-            "human",
-            "--project",
-            "p",
-            "--slug",
-            "a",
-            "--title",
-            "-t",
-            "--why",
-            "board-only",
-        ];
-        assert_eq!(run(&base), 0);
-        assert_eq!(run(&base), 0);
+        let words = ["human", "p", "a", "-t", "board-only"];
+        assert_eq!(admission_log(&log, words), Ok(0));
+        assert_eq!(admission_log(&log, words), Ok(0));
         let body = std::fs::read_to_string(&log).unwrap();
         assert_eq!(body.lines().count(), 2);
         assert!(body.contains(r#""title":"-t","why":"board-only"}"#));
         assert_eq!(admit::counts(&body, "2000-01-01T00:00:00Z"), (1, 0));
-    }
-
-    /// `op` with each flag given its value.
-    fn call(op: &str, flags: &[(&str, &str)]) -> i32 {
-        let mut a = vec![op];
-        for (k, v) in flags {
-            a.extend([*k, *v]);
-        }
-        run(&a)
-    }
-
-    #[test]
-    fn the_story_keeps_its_exits() {
-        let story = |s| call("story-refused", &[("--story", s), ("--slug", "x")]);
-        assert_eq!(story("gated"), admit::EX_GATED);
-        assert_eq!(story(""), 0);
-    }
-
-    #[test]
-    fn an_unknown_flag_is_refused_with_64() {
-        assert_eq!(run(&["story-refused", "--nope", "x"]), 64);
-    }
-
-    #[test]
-    fn an_overflow_and_a_board_hold_keep_their_exits() {
-        let say = |kept| {
-            call(
-                "overflow-say",
-                &[
-                    ("--kept", kept),
-                    ("--project", "p"),
-                    ("--name", "x"),
-                    ("--gates", ""),
-                ],
-            )
-        };
-        assert_eq!(say(""), EX_NO);
-        assert_eq!(say("gated"), admit::EX_GATED);
-        let hold = |from| {
-            call(
-                "board-hold",
-                &[
-                    ("--row", ""),
-                    ("--from", from),
-                    ("--slug", "x"),
-                    ("--gates", ""),
-                    ("--board", ""),
-                    ("--lab", ""),
-                ],
-            )
-        };
-        assert_eq!(hold("board:p:p-1"), admit::EX_HELD);
-        assert_eq!(hold("human"), 0);
     }
 }

@@ -25,15 +25,56 @@ pub(super) struct Gate<'a> {
     pub dry: bool,
 }
 
-/// The id of a live ask for this plan, whose answer files the epic.
-fn open_ask(root: &Path, plan: &str) -> Option<String> {
-    let want = format!("plan-epic-answer {plan} ");
+/// The id of the first ask for this plan, in any project, that `keep` holds to. The ask names the plan
+/// by whichever path the add that posted it was given, and a plan sits both in an account's plans and in
+/// its `_live/` mirror: so a path matches itself, or one of the same file name when either is in `_live/`.
+/// Two projects' plans of one name elsewhere stay two plans.
+fn plan_ask(root: &Path, plan: &str, keep: impl Fn(&Ask) -> bool) -> Option<String> {
     files(root, Scope::All).into_iter().find_map(|f| {
         let ask = Ask::read(&f)?;
-        let live =
-            ask.get("status") != "cancelled" && format!("{} ", ask.get("resume")).contains(&want);
-        live.then(|| ask.id_or(&f).to_string())
+        let mine = resume_plan(ask.get("resume")).is_some_and(|p| same_plan(p, plan));
+        (mine && keep(&ask)).then(|| ask.id_or(&f).to_string())
     })
+}
+
+/// The plan a `run: plan-epic-answer <plan> <project>` resume names: everything up to its last word, so a
+/// path with a space in it stays whole (a project name has none).
+fn resume_plan(resume: &str) -> Option<&str> {
+    let (_, rest) = resume.split_once("plan-epic-answer ")?;
+    rest.trim_end().rsplit_once(' ').map(|(p, _)| p)
+}
+
+/// One plan at `a` and `b`: the same path, or the same file name with either in a `_live/` mirror.
+fn same_plan(a: &str, b: &str) -> bool {
+    let (a, b) = (Path::new(a), Path::new(b));
+    let live = |p: &Path| {
+        p.parent()
+            .and_then(Path::file_name)
+            .is_some_and(|d| d == "_live")
+    };
+    a == b || (a.file_name() == b.file_name() && (live(a) || live(b)))
+}
+
+/// The id of a live ask for this plan, whose answer files the epic.
+fn open_ask(root: &Path, plan: &str) -> Option<String> {
+    plan_ask(root, plan, |a| a.get("status") != "cancelled")
+}
+
+/// An approval reached the epic another way (ExitPlanMode, then plan-approved.sh proposed it): the ask
+/// still pending for this plan asks the human for an approval already given, so it is closed (ar-11557).
+/// `state` says how far the epic got. An answered ask is left alone: its answer is the human's.
+fn close_moot_ask(g: &Gate, plan: &str, state: &str) {
+    if g.dry {
+        return;
+    }
+    let Some(id) = plan_ask(g.asks, plan, |a| a.get("status") == "pending") else {
+        return;
+    };
+    let why = format!("the plan was approved and its epic {state}");
+    match asktool::close(g.asks, &id, &why) {
+        Ok(()) => eprintln!("agent-queue: ask {id} closed: {why}"),
+        Err(e) => eprintln!("agent-queue: ask {id} still asks to approve {plan} ({why}): {e}"),
+    }
 }
 
 /// plan_epic_ask: the id of the ask for this plan's epic, posted now when none is live; empty on a dry run
@@ -123,10 +164,14 @@ fn unproposed(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
 
 /// plan_epic_gate: Ok to go on, Err the exit: held while the epic proposal waits in inbox-triage, refused
 /// when it was dropped, or never proposed with no approval on record (unproposed). An epic filed settles
-/// the plan's `epic:` line (unless dry).
+/// the plan's `epic:` line (unless dry); one filed, settled or in triage closes the plan's pending ask.
 pub(super) fn gate(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
     let verdicts = planfile::verdicts(n, None, None, &[plan.to_string()]);
     let Some(v) = verdicts.first() else {
+        // no `epic: new` line: the plan passes this gate, so an ask to approve its epic asks nothing
+        let id = plans::read(plan).and_then(|t| plans::epic_id(&t));
+        let state = id.map_or("is no new one".to_string(), |id| format!("is {id}"));
+        close_moot_ask(g, plan, &state);
         return Ok(());
     };
     let line = v.split_once('\t').map_or(v.as_str(), |(_, x)| x);
@@ -134,10 +179,12 @@ pub(super) fn gate(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
         if !g.dry {
             planfile::settle(plan, id);
         }
+        close_moot_ask(g, plan, &format!("is {id}"));
         return Ok(());
     }
     match line {
         "pending" => {
+            close_moot_ask(g, plan, "waits in inbox-triage");
             eprintln!("agent-queue: {plan} waits on its epic: new proposal in inbox-triage (notes log --trace '{}'); nothing filed", plans::epic_tag(plan));
             Err(EX_HELD)
         }
@@ -151,5 +198,40 @@ pub(super) fn gate(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
             Err(die(format!("{plan}: its epic: new proposal was dropped ({why}): name an open epic on its epic: line, or propose another")))
         }
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{resume_plan, same_plan};
+
+    #[test]
+    fn a_resume_names_its_plan_whole_though_its_path_has_a_space() {
+        assert_eq!(
+            resume_plan("run: plan-epic-answer /t/sb space/my-plan.md level"),
+            Some("/t/sb space/my-plan.md")
+        );
+        assert_eq!(resume_plan("run: other /p.md level"), None);
+    }
+
+    #[test]
+    fn a_plan_is_its_path_or_its_live_mirror_never_another_projects_plan_of_one_name() {
+        assert!(same_plan("/a/plans/x.md", "/a/plans/x.md"));
+        assert!(same_plan(
+            "/h/.agent/plans/_live/x.md",
+            "/h/.claude-bnb/plans/x.md"
+        ));
+        assert!(same_plan(
+            "/h/.claude/plans/x.md",
+            "/h/.agent/plans/_live/x.md"
+        ));
+        assert!(!same_plan(
+            "/h/.agent/plans/a/refactor.md",
+            "/h/.agent/plans/b/refactor.md"
+        ));
+        assert!(!same_plan(
+            "/h/.agent/plans/_live/x.md",
+            "/h/.claude/plans/y.md"
+        ));
     }
 }

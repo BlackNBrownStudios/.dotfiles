@@ -57,6 +57,18 @@ impl Merges {
     }
 }
 
+/// That OID is on REMOTE/BASE in this checkout's graph. A test's held script answers it as `merge-proof <remote> <base>
+/// <oid>` (`test_util::calls`): agent_core runs its git outside `fleet_base::output`.
+fn merge_proof(remote: &str, base: &str, oid: &str) -> Result<String, String> {
+    #[cfg(test)]
+    if let Some(r) =
+        fleet_base::test_util::calls::answer("merge-proof", &fleet_base::call::strs(&[remote, base, oid]))
+    {
+        return if r.rc == 0 { Ok(r.out) } else { Err(r.err) };
+    }
+    evidence_proof(".", remote, base, oid)
+}
+
 impl Land {
     /// This landing closes its item: neither a part of it nor a further PR of a done one.
     fn closes(&self) -> bool {
@@ -91,8 +103,9 @@ impl Land {
                 ("--sha", &self.oid),
             ],
         );
-        self.deploy_steps();
-        self.after_merge_steps();
+        // After-merge first: a deploy job waits (--after) on the items it files (hc-2345).
+        let applies = self.after_merge_steps();
+        self.deploy_steps(&applies);
         if !self.outage.line.is_empty() {
             self.outage_record();
         }
@@ -113,9 +126,6 @@ impl Land {
         self.board_step()?;
         self.reopen_part_row();
         self.tick();
-        if self.closes() {
-            self.close_rows(&self.taken_rows());
-        }
         self.clone_reap();
         println!("landed #{}", self.c.pr);
         Ok(())
@@ -131,8 +141,8 @@ impl Land {
             .or_else(|e| fail("proof", format!("{} pr view: {e}", self.api())))?;
         self.c.merged = true;
         // gate: none
-        let proof = evidence_proof(".", &self.c.remote, &self.c.base, &self.oid)
-            .or_else(|e| fail("proof", e))?;
+        let proof =
+            merge_proof(&self.c.remote, &self.c.base, &self.oid).or_else(|e| fail("proof", e))?;
         println!("proof: {proof}");
         Ok(())
     }
@@ -192,7 +202,7 @@ impl Land {
 
     /// The PR on its item, and what the item line says beside it.
     // gate: none
-    fn record_item(&mut self) -> Gate<String> {
+    pub(super) fn record_item(&mut self) -> Gate<String> {
         let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
         let item = self.c.item.clone();
         match self.c.done_as.as_str() {
@@ -218,6 +228,11 @@ impl Land {
                     eprintln!("item: could not record this session on {item}: {why}");
                 }
                 self.record_more()
+            }
+            // A re-run on an item already done: its first run could not close a row it takes, or something moved it.
+            "rerun" if !self.c.partial => {
+                self.close_rows(&self.taken_rows());
+                Ok(String::new())
             }
             _ => Ok(String::new()),
         }
@@ -267,7 +282,7 @@ impl Land {
             format!("merged={}", merges.oids()),
         ];
         args.push(format!("partial={marker}"));
-        args.extend(self.next_open(&merges).map(|n| format!("open_pr={n}")));
+        args.push(format!("open_pr={}", self.next_open(&merges)));
         if !c.partial {
             args.push(format!("closing_pr={}", c.pr_ref));
         }
@@ -280,13 +295,23 @@ impl Land {
         }
         if !self.c.partial {
             item::watch(&self.c)?;
-            self.set_item(&fleet_base::call::strs(&[
-                "move",
-                &self.c.item,
-                "done",
-                "--status",
-                "ok",
-            ]))?;
+            // The rows the item takes close before the move: it pulls the rows gated #after/ the item's own row, as
+            // add --plan gates a phase's other rows, so one still open could start as a session of its own (ar-11160).
+            self.close_rows(&self.taken_rows());
+            // A plan this landing ticks itself (--plan) is named, so the close looks for no hand plan: it would
+            // read the box this landing ticks next as not its own (ar-11443).
+            let mut close = vec!["move", self.c.item.as_str(), "done", "--status", "ok"];
+            if !self.c.plan.is_empty() {
+                close.extend(["--plan", self.c.plan.as_str()]);
+            }
+            // A close that goes through still says its warnings, such as a proves_at it could not set (ar-10954).
+            let r = self.c.aq(&close);
+            if r.rc != 0 {
+                return fail("item", crate::land::gate::ctx::last(&r));
+            }
+            if !r.err.trim().is_empty() {
+                eprintln!("{}", r.err.trim_end());
+            }
         }
         Ok(credited)
     }
@@ -324,42 +349,21 @@ impl Land {
         Ok(Merges(all))
     }
 
-    /// The `open_pr:` this landing leaves, None to leave it as it is. A full one ends it. A partial one merged the PR
-    /// the item::record_open gate put there, so it hands it on to the PR that held it before while its forge reads it
-    /// open, or to one `pr:` lists still open: an `open_pr:` on a merged PR parks the item in review on it (ar-9167).
-    /// One another run set during the checks stays.
-    fn next_open(&self, merges: &Merges) -> Option<String> {
+    /// The `open_pr:` this landing leaves. A full one ends it. A partial one takes out the PR it merged, which keeps the
+    /// item's others, less the finished ones, and adds each `pr:` lists still open: an `open_pr:` on a merged PR parks the
+    /// item in review on it (ar-9167). The store edits the list under its lock, so one another run set stays (ar-11430).
+    fn next_open(&self, merges: &Merges) -> String {
         let c = &self.c;
-        let own = |r: &str| r == c.pr_ref || r == c.pr;
         if !c.partial {
-            return Some(String::new());
+            return String::new();
         }
-        let cur = c.of("open_pr");
-        if !cur.is_empty() && !own(&cur) {
-            return None;
-        }
-        let next = &self.prior_open;
-        let merged = |r: &str| merges.0.iter().any(|(m, oid)| m == r && oid.is_some());
-        let live = |r: &str| {
-            let dir = c.forge_pr(&["dir", r]).unwrap_or_default();
-            c.forge_pr(&["view", r, &dir, "state,mergeCommit", ".state"])
-                .is_ok_and(|s| s == "OPEN")
-        };
-        if !next.is_empty() && !own(next) && !merged(next) && live(next) {
-            return Some(next.clone());
-        }
-        Some(
-            merges
-                .open()
-                .first()
-                .map(|r| r.to_string())
-                .unwrap_or_default(),
-        )
+        let adds: String = merges.open().iter().map(|r| format!(" +{r}")).collect();
+        format!("-{}{adds}{}", c.pr_ref, item::gone_prs(c, &self.sup_ref))
     }
 
     /// The item's row closes with this PR as proof, unless another open item works it.
     // gate: none
-    fn board_step(&mut self) -> Gate {
+    pub(super) fn board_step(&mut self) -> Gate {
         if self.c.partial {
             println!("board: left open until the final landing");
             return Ok(());
@@ -466,50 +470,38 @@ impl Land {
         r.rc
     }
 
-    /// The boxes this PR ticks, each by the one writer. The PR is merged, so one that cannot be ticked is a line.
-    fn tick(&mut self) {
-        let (plan, phase, pr_ref) = (
-            self.c.plan.clone(),
-            self.c.phase.clone(),
-            self.c.pr_ref.clone(),
-        );
-        if !plan.is_empty() {
-            match self.plan_tick(&plan, ["--phase", &phase]) {
-                0 => {
-                    if !self.c.stub.is_empty() && self.plan_tick(&self.c.stub, ["--phase", &phase]) != 0 {
-                        println!("plan: could not tick the stub {}", self.c.stub);
-                    }
-                    println!("plan: ticked \"{phase}\"");
-                    self.close_plan_rows();
-                }
-                TICK_SHUT | TICK_UNNAMED => {
-                    println!("plan: no open line of {plan} matches \"- [ ] {phase}\" (a P<N> label by its number): tick it by hand");
-                }
-                _ => println!(
-                    "plan: could not tick \"{phase}\" in {plan}: agent-queue plan-tick {} {} --phase {}",
-                    crate::quoted(&plan),
-                    crate::quoted(&pr_ref),
-                    crate::quoted(&phase)
-                ),
-            }
-        }
-        if self.beside() {
+    /// The box of a session's own plan that --plan --phase names (the item's phases its close ticked). The PR is merged,
+    /// so one that cannot be ticked is a line.
+    fn tick(&self) {
+        let (plan, phase) = (&self.c.plan, &self.c.phase);
+        if plan.is_empty() {
             return;
         }
-        for (file, n) in std::mem::take(&mut self.land_phases) {
-            match self.plan_tick(&file, ["--n", &n]) {
-                0 => {
-                    println!("plan: ticked phase {n} of {file}");
-                    self.c.plan = file;
-                    self.close_plan_rows();
+        match self.plan_tick(plan, ["--phase", phase]) {
+            0 => {
+                if !self.c.stub.is_empty() && self.plan_tick(&self.c.stub, ["--phase", phase]) != 0 {
+                    println!("plan: could not tick the stub {}", self.c.stub);
                 }
-                TICK_SHUT => {}
-                TICK_UNNAMED => println!("plan: phase {n} of {file} is not one line there, or the plan is gone; left as is"),
-                _ => println!("plan: could not tick phase {n} of {file}: agent-queue plan-tick {file} {pr_ref} --n {n}"),
+                println!("plan: ticked \"{phase}\"");
+                self.close_plan_rows();
             }
+            TICK_SHUT | TICK_UNNAMED => {
+                println!("plan: no open line of {plan} matches \"- [ ] {phase}\" (a P<N> label by its number): tick it by hand");
+            }
+            _ => println!(
+                "plan: could not tick \"{phase}\" in {plan}: agent-queue plan-tick {} {} --phase {}",
+                crate::quoted(plan),
+                crate::quoted(&self.c.pr_ref),
+                crate::quoted(phase)
+            ),
         }
     }
 }
+
+#[cfg(test)]
+mod plan_tests;
+#[cfg(test)]
+mod rows_tests;
 
 #[cfg(test)]
 mod tests {
@@ -525,5 +517,35 @@ mod tests {
         );
         let some = Merges(vec![one("o/a#1", None), one("o/b#2", Some("bb"))]);
         assert_eq!((some.open(), some.oids().as_str()), (vec!["o/a#1"], ""));
+    }
+
+    #[test]
+    fn a_partial_landing_on_a_two_ref_open_pr_takes_out_only_its_own() {
+        use std::os::unix::fs::PermissionsExt;
+        // NEGATIVE CONTROL: the bash partial record read "o/r#42 o/r#9" as one ref, so so_pr_dir died on '$2: unbound
+        // variable' and open_pr= went out empty, clearing o/r#9 (ar-11107, ar-11487). The store's half, the edit
+        // applied to the list, is openpr.rs's test.
+        let s = fleet_base::test_util::Scratch::new("land-next-open");
+        let tool = s.0.join("forge-pr");
+        std::fs::write(&tool, "#!/bin/sh\n[ \"$1\" = dir ] && exit 0\necho OPEN\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut l = super::super::tests::landing();
+        l.c.land_bin = s.0.display().to_string();
+        l.c.pr_ref = "o/r#42".into();
+        l.c.partial = true;
+        l.c.it = fleet_base::json::parse(r#"{"open_pr":"o/r#42 o/r#9"}"#).unwrap();
+        let merged = |rest: &[(&str, Option<&str>)]| {
+            let mut v = vec![("o/r#42".to_string(), Some("aa".to_string()))];
+            v.extend(
+                rest.iter()
+                    .map(|(r, o)| (r.to_string(), o.map(str::to_string))),
+            );
+            Merges(v)
+        };
+        assert_eq!(l.next_open(&merged(&[])), "-o/r#42");
+        // A pr: ref still open is put back, the other open_pr: ref left to the store to keep.
+        assert_eq!(l.next_open(&merged(&[("o/r#9", None)])), "-o/r#42 +o/r#9");
+        l.c.partial = false;
+        assert_eq!(l.next_open(&merged(&[])), "");
     }
 }

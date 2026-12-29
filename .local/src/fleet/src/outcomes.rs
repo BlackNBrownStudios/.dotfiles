@@ -64,9 +64,10 @@ impl Seen {
     }
 }
 
-/// One JSON value of a file: the string session id it names, when it was seen, and its text's place.
+/// One JSON value of a file: the string session id it names (an error for a value that is not an
+/// object), when it was seen, and its text's place.
 struct Row {
-    id: Option<String>,
+    id: Result<Option<String>, String>,
     seen: Seen,
     span: std::ops::Range<usize>,
 }
@@ -83,8 +84,8 @@ fn values<'a>(name: &'a Path, text: &'a str) -> impl Iterator<Item = Result<Row,
     json::stream(text).map(move |r| {
         let (v, span) = r.map_err(|i| format!("{}: not JSON", at(i)))?;
         let id = session_id(&v)
-            .map_err(|()| format!("{}: a value that is not an object", at(span.start)))?;
-        let id = id.and_then(Value::as_str).map(str::to_owned);
+            .map(|id| id.and_then(Value::as_str).map(str::to_owned))
+            .map_err(|()| format!("{}: a value that is not an object", at(span.start)));
         Ok(Row {
             id,
             seen: Seen::of(&v),
@@ -104,7 +105,7 @@ pub(crate) fn read(f: &Path) -> Result<String, String> {
 pub fn ids(f: &Path) -> Result<BTreeSet<String>, String> {
     let text = read(f)?;
     values(f, &text)
-        .filter_map(|r| r.map(|row| row.id).transpose())
+        .filter_map(|r| r.and_then(|row| row.id).transpose())
         .collect()
 }
 
@@ -116,11 +117,29 @@ pub fn newest(
     files: &[PathBuf],
     only: Option<&BTreeSet<String>>,
 ) -> Result<BTreeMap<String, String>, String> {
+    newest_with(files, only, Err::<(), String>)
+}
+
+/// [`newest`], with `not_object` given each value that is not an object: an `Err` from it fails the
+/// read, an `Ok` skips that value. A file it cannot read, or text that is not JSON (which ends the
+/// file's read, as it ends jq's), still fails it, since the rows after it would be lost unseen.
+pub fn newest_with(
+    files: &[PathBuf],
+    only: Option<&BTreeSet<String>>,
+    mut not_object: impl FnMut(String) -> Result<(), String>,
+) -> Result<BTreeMap<String, String>, String> {
     let mut out: BTreeMap<String, (Seen, String)> = BTreeMap::new();
     for f in files {
         let text = read(f)?;
         for r in values(f, &text) {
             let Row { id, seen, span } = r?;
+            let id = match id {
+                Ok(id) => id,
+                Err(why) => {
+                    not_object(why)?;
+                    continue;
+                }
+            };
             let Some(id) = id.filter(|id| only.is_none_or(|o| o.contains(id))) else {
                 continue;
             };

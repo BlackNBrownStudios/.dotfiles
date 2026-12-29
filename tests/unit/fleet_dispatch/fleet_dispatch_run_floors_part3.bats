@@ -98,7 +98,7 @@ load 'fleet_dispatch_run_floors'
   queued_item mine urgent "$old"
   plan_queued pa '- [ ] one'
   sed -i "s/^queued: .*/queued: $old/" "$AGENT_QUEUE_DIR"/queued/*-pa-p1.md
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial "and the human's urgent items wait on it:"
   assert_output --partial 'mine (urgent from the human'
@@ -107,13 +107,13 @@ load 'fleet_dispatch_run_floors'
   agent-queue move mine done --status cancelled --why test >/dev/null
   agent-queue move pa-p1 done --status cancelled --why test >/dev/null
   queued_item plain high "$old"
-  run cmd_starved
+  run starved_run
   assert_output --partial 'so nothing is starved'
 }
 
 
 
-@test "sprint rows: an urgent sprint row still on the board is promoted ahead of the queue pass with the rest, and a full pace target holds its start" {
+@test "sprint rows: an urgent sprint row still on the board is promoted ahead of the queue pass with the rest, and with every run unit held it does not start" {
   full_fleet
   row game human sp-1 "- [ ] fix(game): boss soft-locks #urgent $T <!-- id:sp-1 -->"
   verdict game human sp-1 dispatch S 1 boss

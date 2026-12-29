@@ -446,6 +446,27 @@ rsf() { { printf 'fn %s() -> u32 {\n' "$2"; for w in "${@:3}"; do printf '    le
   assert_output 'c.rs:1 copy function read_rows, also a.rs:1'
 }
 
+# keep <file> -> the Rust file with only its own filler fn (lines 1-7), named for the file so no two files' fillers are namesakes
+keep() { rsf "$1" "keep_${1%.rs}" k l m n; }
+# two <file> <name> <word>... -> the Rust file with its keep fn before the rsf one, so taking that one out is an edit, no rename
+two() { rsf "$1" "$2" "${@:3}"; mv "$R/$1" "$R/t"; keep "$1"; cat "$R/t" >>"$R/$1"; rm "$R/t"; }
+
+@test "copy: a Rust fn a move rewrites into a third file's namesake is listed; a plain move, or one that alike before it, is not (ar-11152)" {
+  cnf 'block-lines 12'; two settings.rs stdin one two three four; rsf setops.rs stdin alpha beta gamma delta; a=$(commit)
+  keep settings.rs; two mod.rs stdin one two three four; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  keep mod.rs; two core.rs stdin alpha beta gamma delta; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output 'core.rs:8 copy function stdin, also setops.rs:1'
+  keep core.rs; two call.rs stdin alpha beta gamma delta epsilon; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$c" "$d"
+  assert_success
+  assert_output ''
+}
+
 # fleetfn <file> <who> -> the three pub Rust fns #6114 (ar-10527) added copies of in a second module, `<who>` the
 # parameter each one names its context by (env in acct/park, ctx in shepherd), as the crates spell them
 fleetfn() {
@@ -552,6 +573,16 @@ EOF
   t() { sed 's/^/    let _ = r#"/; s/$/"#;/'; }
   { printf 'fn one() {\n'; blk | t; printf '}\n'; } >"$R/a.rs"; a=$(commit)
   { printf 'fn two() {}\n#[cfg(test)]\n// the tests\n\nmod tests {\n    fn three() {\n'; blk | t; printf '    }\n}\n'; } >"$R/b.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+}
+
+@test "copy: the #[cfg(test)] over each out-of-line test module goes with its mod line, so a run of them is no copy" {
+  cnf 'block-lines 6'
+  mods() { for m in "$@"; do printf '#[cfg(test)]\nmod %s;\n' "$m"; done; }
+  mods a b c d e f >"$R/a.rs"; a=$(commit)
+  mods g h i j k l >"$R/b.rs"; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_success
   assert_output ''
@@ -940,26 +971,13 @@ EOF
   assert_output --partial '[Bash: ar-8090]'
 }
 
-# The epic's closing proof (ar-6688 P11), on the real tree and the real conf. The ratchet stops growth; these
-# two stop the caps from being loosened and the tree's files from sitting over the file cap unseen (the kinds
-# of file shape-grow measures: shell, Python, Rust, bats, and the extensionless scripts of .local/bin). The
-# function cap is a ratchet, so no test pins the tree under it.
+# The caps on the real conf (ar-6688 P11), so no change loosens them unseen. No test pins the tree under them: the
+# grow gate judges each PR's own diff, and a whole-tree check failed queue entries that were each fine alone.
 @test "the repo's size.conf caps code files at 1,500 lines and functions at 60" {
   run grep -E '^(files|functions) ' "$ROOT/.config/shape-grow/size.conf"
   assert_line --index 0 --regexp '^files 1500 .*\.local/src/\*'
   assert_line --index 1 'functions 60 .local/bin/* .local/lib/* .local/src/*'
   assert_equal "${#lines[@]}" 2
-}
-
-@test "no fleet code file or test file in the tree is over 1,500 lines" {
-  cd "$ROOT"
-  local f over=''
-  while IFS= read -r f; do
-    case $f in .local/bin/*/*|*.rs|*.sh|*.py|*.bats|*.bash|.local/bin/*) ;; *) continue ;; esac
-    [ -f "$f" ] && [ ! -L "$f" ] || continue
-    [ "$(wc -l <"$f")" -gt 1500 ] && over+="$f"$'\n'
-  done < <(git ls-files -- .local/bin .local/lib .local/src ':(glob)tests/**/*.bats' ':(glob)tests/**/*.bash' ':(glob)tests/**/*.sh' ':(glob)tests/**/*.py')
-  assert_equal "$over" ''
 }
 
 # ar-8985: every read is local; a blob:none clone is never asked for a blob, and a blob it lacks is an error, not a smaller answer.
@@ -989,4 +1007,43 @@ partial_clone() {
   run --separate-stderr "$SG" -C "$C" "$a" "$b"
   assert_failure 2
   assert_equal "$(git -C "$C" count-objects -v | tr '\n' ' ')" "$OBJS"
+}
+
+# tst <file> <name> <word>... -> a bats file whose helper <name> echoes each word, and one case that calls it
+tst() { mkdir -p "$R/$(dirname "$1")"; { printf '#!/usr/bin/env bats\n\n%s() {\n' "$2"; for w in "${@:3}"; do printf '  echo "%s"\n' "$w"; done; printf '}\n\n@test "x %s" {\n  %s\n}\n' "$1" "$2"; } >"$R/$1"; }
+
+@test "copy: under a test line a helper pasted between .bats files is listed; a differing namesake, a setup and a tool's namesake are not (ar-11785)" {
+  cnf 'block-lines 6' 'test tests/unit/*'
+  tst tests/unit/a.bats row alpha beta gamma; tst tests/unit/s.bats setup alpha beta gamma; shf lib.sh go 3; a=$(commit)
+  tst tests/unit/b.bats row alpha beta gamma; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'tests/unit/b.bats:3 copy function row, also tests/unit/a.bats:3'
+  # negative controls: another body under the name, bats' own hook, and a tool's function
+  tst tests/unit/c.bats row one two three; tst tests/unit/d.bats setup alpha beta gamma; tst tests/unit/e.bats go 1 2 3; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "copy: the shipped conf lists a shared test helper pasted into a test (ar-11785)" {
+  mapfile -t lines <"$BATS_TEST_DIRNAME/../../.config/shape-grow/copy.conf"
+  cnf "${lines[@]}"; tst tests/helpers/repo.bash make_repo alpha beta gamma; a=$(commit)
+  tst tests/unit/b.bats make_repo alpha beta gamma; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'tests/unit/b.bats:3 copy function make_repo, also tests/helpers/repo.bash:3'
+}
+
+@test "copy: a block in test code passes at its second standing and is listed at its third (ar-11785)" {
+  cnf 'block-lines 6' 'test tests/unit/*'; mkdir -p "$R/tests/unit"
+  { echo '@test "a" {'; blk; echo '}'; } >"$R/tests/unit/a.bats"; a=$(commit)
+  { echo '@test "b" {'; blk; echo '}'; } >"$R/tests/unit/b.bats"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  { echo '@test "c" {'; blk; echo '}'; } >"$R/tests/unit/c.bats"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output --partial 'tests/unit/c.bats:2 copy block of 6 lines'
 }

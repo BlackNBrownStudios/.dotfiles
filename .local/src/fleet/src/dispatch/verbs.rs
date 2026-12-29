@@ -8,11 +8,10 @@
 //! P270's (promote.rs).
 
 use super::reads;
+use fleet_base::call::say;
 use crate::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
 use crate::dispatch_constants::{DISPATCH_SKIP_TTL_HOURS, DISPATCH_STARVED_MIN};
 use crate::front::Verb;
-use fleet_base::call::say;
-use fleet_base::json;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -51,7 +50,6 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("rollup", crate::dispatch::rollup_pass::rollup_verb),
     ("direct-land", crate::dispatch::direct::direct_land_verb),
     ("promote", crate::dispatch::promote::verb),
-    ("trainee-files", crate::dispatch::trainee_gate::files_verb),
     ("trainee-patch", crate::dispatch::trainee_verbs::patch_verb),
     (
         "trainee-review",
@@ -86,7 +84,7 @@ pub fn verdicts() -> Result<Vec<String>, i32> {
 /// The bash entry of the checkout this binary runs from, for the verbs still bash: a tool of this
 /// crate runs one through it, never through whatever `fleet-dispatch` its PATH names.
 pub fn bash_entry() -> Result<PathBuf, String> {
-    let exe = fleet_base::checkout::own_exe().map_err(|e| e.to_string())?;
+    let exe = fleet_base::checkout::own_path().map_err(|e| e.to_string())?;
     Ok(crate::front::bash_dir(&exe, "fleet-dispatch")?.join("fleet-dispatch"))
 }
 
@@ -215,18 +213,15 @@ fn stopped(args: &[String]) -> i32 {
     rc
 }
 
-/// stage-hold.sh: the registry file's arrows with an agent-hold resource, as (stage, resource).
+/// stage-hold.sh: the pipeline's arrows with an agent-hold resource, as (stage, resource); None while the
+/// factory definition does not load.
 fn arrows() -> Option<Vec<(String, String)>> {
-    let text = std::fs::read_to_string(agent_core::stages::file()).ok()?;
-    let reg = json::parse(&text)?;
+    let reg = agent_core::stages::read().ok()?;
     Some(
-        reg.at("arrows")
-            .items()
-            .iter()
-            .filter_map(|a| {
-                let hold = a.at("hold").as_str().filter(|h| !h.is_empty())?;
-                Some((a.at("id").text(), hold.to_string()))
-            })
+        reg.arrows
+            .into_iter()
+            .filter(|a| !a.hold.is_empty())
+            .map(|a| (a.id, a.hold))
             .collect(),
     )
 }
@@ -276,8 +271,8 @@ pub(super) fn held(stage: &str) -> bool {
 fn stage_held(bin: &str, stage: &str, res: Option<&str>, flags: &[&str]) -> Option<String> {
     let Some(res) = res else {
         return Some(format!(
-            "held: {stage} since - by stage-registry: {} names no hold for it, so its switch cannot be read",
-            agent_core::stages::file().display()
+            "held: {stage} since - by stage-registry: the pipeline of {}/factory.json names no hold for it, so its switch cannot be read",
+            agent_core::factory::dir().display()
         ));
     };
     let out = fleet_base::output(
@@ -344,21 +339,17 @@ mod tests {
 
     #[test]
     fn the_registry_names_each_stage_with_a_hold() {
-        let dir = std::env::temp_dir().join(format!("dflow-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let f = dir.join("flow.json");
-        std::fs::write(&f, r#"{"arrows":[{"id":"intake"},{"id":"promote","hold":"promote"},{"id":"land","hold":"land"}]}"#).unwrap();
-        std::env::set_var("AGENT_FLOW_FILE", &f);
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/factory/factory"
+        );
+        std::env::set_var("AGENT_FACTORY_DIR", fixture);
         assert_eq!(
             arrows().unwrap(),
-            vec![
-                ("promote".to_string(), "promote".to_string()),
-                ("land".to_string(), "land".to_string())
-            ]
+            ["promote", "dispatch", "land"].map(|s| (s.to_string(), s.to_string()))
         );
-        std::env::set_var("AGENT_FLOW_FILE", dir.join("none"));
+        std::env::set_var("AGENT_FACTORY_DIR", std::env::temp_dir().join("dflow-none"));
         assert_eq!(arrows(), None);
-        std::env::remove_var("AGENT_FLOW_FILE");
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::env::remove_var("AGENT_FACTORY_DIR");
     }
 }

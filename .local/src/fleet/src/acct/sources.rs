@@ -1,7 +1,7 @@
 //! The sources file (`~/.config/claude-acct/sources`): one `name kind ref [opt=value...]` row a line
 //! for each source that is not a Claude account, read into the fields the usage loop and the report
-//! verbs take (cli.rs). Pure: the caller reads the file, the account names
-//! and the live `source.<name>.<opt>` overrides, and prints the warnings this returns.
+//! verbs take (cli.rs). Pure: the caller reads the file and the account names, and prints the
+//! warnings this returns.
 
 use super::route::NUM_RE;
 use fleet_base::ere::Ere;
@@ -17,7 +17,7 @@ pub struct Source {
     /// The running items the rpm cap allows (`cap_of`), empty without one.
     pub max_live: String,
     pub parent: String,
-    /// `on` when source.ALERT names the source or `all`, else `off`.
+    /// `off` when the line says `alert=off`, else `on`.
     pub alert: String,
     pub priority: String,
     pub run_usd: String,
@@ -48,14 +48,11 @@ impl Source {
 }
 
 /// What the parse reads besides the file's text: where it is (for the warnings), the account
-/// names (a source may not be one), the home dir, the live overrides (`source.<name>.<opt>=v`
-/// words) and source.ALERT.
+/// names (a source may not be one) and the home dir.
 pub struct Conf<'a> {
     pub path: &'a str,
     pub accounts: &'a [String],
     pub home: &'a str,
-    pub overrides: &'a str,
-    pub alert: &'a str,
 }
 
 fn is_num(s: &str) -> bool {
@@ -97,7 +94,6 @@ pub fn cap_of(
 /// malformed one, an account's name and a repeated name are skipped.
 pub fn parse(text: &str, c: &Conf) -> (Vec<Source>, Vec<String>) {
     let (conf, mut rows, mut warn) = (c.path, Vec::<Source>::new(), Vec::new());
-    let alerts = format!(",{},", c.alert.replace(' ', ""));
     let name_re = Ere::new("^[A-Za-z0-9_-]+$");
     for line in text.lines() {
         let mut f = line.split([' ', '\t']).filter(|w| !w.is_empty());
@@ -131,24 +127,19 @@ pub fn parse(text: &str, c: &Conf) -> (Vec<Source>, Vec<String>) {
                 Some(rest) => format!("{}{rest}", c.home),
                 None => reference.into(),
             },
-            alert: "off".into(),
+            alert: "on".into(),
             ..Source::default()
         };
-        let prefix = format!("source.{name}.");
-        let over = (c.overrides.split_whitespace()).filter_map(|o| o.strip_prefix(prefix.as_str()));
         let mut say = |m: &str| warn.push(format!("claude-acct: {conf}: {name}: {m}"));
-        let (rpm, run_rpm) = options(&mut s, f.chain(over), &mut say);
+        let (rpm, run_rpm) = options(&mut s, f, &mut say);
         checked(&mut s, &mut say);
-        if alerts.contains(",all,") || alerts.contains(&format!(",{name},")) {
-            s.alert = "on".into();
-        }
         (s.max_live, s.basis) = cap_of(conf, name, &rpm, &run_rpm, &mut warn);
         rows.push(s);
     }
     (rows, warn)
 }
 
-/// Row `s`'s options (the line's, then the live overrides) laid on it, each unknown one said;
+/// Row `s`'s options laid on it, each unknown one said;
 /// its `(rpm, run_rpm)` for cap_of.
 fn options<'a>(
     s: &mut Source,
@@ -169,6 +160,7 @@ fn options<'a>(
             "run_usd" => s.run_usd = v.into(),
             "rpd" => s.rpd = v.into(),
             "parent" => s.parent = v.into(),
+            "alert" if v == "off" => s.alert = v.into(),
             "priority" if v == "must" || v == "low" => s.priority = v.into(),
             _ => say(&format!("unknown option '{opt}'")),
         }
@@ -197,23 +189,6 @@ fn checked(s: &mut Source, say: &mut impl FnMut(&str)) {
     check(&mut s.run_usd, ok, "run_usd is not a number over 0");
 }
 
-/// Whether `check pace` can tell a source over pace: source.ALERT read (Err naming why when it is
-/// empty), and a warning for each name in it that is neither `all`, `none` nor a source.
-pub fn alert_ready(alert: &str, conf: &str, rows: &[Source]) -> Result<Vec<String>, String> {
-    if alert.is_empty() {
-        return Err(
-            "claude-acct: check pace: source.ALERT is unreadable, so no source can be told over pace"
-                .into(),
-        );
-    }
-    Ok(alert
-        .replace(' ', "")
-        .split(',')
-        .filter(|n| !matches!(*n, "all" | "none") && !rows.iter().any(|r| r.name == *n))
-        .map(|n| format!("claude-acct: source.ALERT names {n}, which is no source in {conf}"))
-        .collect())
-}
-
 /// Whether a row named `name` is read: every row when `only` is empty, else the names it lists.
 pub fn wants(only: &str, name: &str) -> bool {
     only.trim().is_empty() || only.split_whitespace().any(|n| n == name)
@@ -223,20 +198,18 @@ pub fn wants(only: &str, name: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn conf<'a>(accounts: &'a [String], overrides: &'a str, alert: &'a str) -> Conf<'a> {
+    fn conf(accounts: &[String]) -> Conf<'_> {
         Conf {
             path: "/c/sources",
             accounts,
             home: "/h",
-            overrides,
-            alert,
         }
     }
 
     #[test]
     fn a_row_reads_its_eleven_fields_with_the_rpm_cap_worked_out() {
         let text = "# a comment\n\ncodex codex ~/.codex/sessions reserve=10 rpm=50 run_rpm=20 parent=pool priority=must host=a,b\n";
-        let (rows, warn) = parse(text, &conf(&[], "", "codex"));
+        let (rows, warn) = parse(text, &conf(&[]));
         assert!(warn.is_empty(), "{warn:?}");
         assert_eq!(
             rows[0].line(),
@@ -245,13 +218,10 @@ mod tests {
     }
 
     #[test]
-    fn an_override_wins_over_the_line_and_a_bad_option_is_dropped_with_a_warning() {
+    fn a_line_can_turn_its_alert_off_and_a_bad_option_is_dropped_with_a_warning() {
         let text =
-            "beam litellm-key /k reserve=5 rpd=100 run_usd=0.5 color=red\nbeam litellm-key /k2\n";
-        let (rows, warn) = parse(
-            text,
-            &conf(&[], "source.beam.reserve=7 source.other.reserve=1", "all"),
-        );
+            "beam litellm-key /k reserve=5 rpd=100 run_usd=0.5 alert=off color=red\nbeam litellm-key /k2\n";
+        let (rows, warn) = parse(text, &conf(&[]));
         assert_eq!(rows.len(), 1);
         let s = &rows[0];
         assert_eq!(
@@ -261,7 +231,7 @@ mod tests {
                 s.run_usd.as_str(),
                 s.alert.as_str()
             ),
-            ("7", "100", "0.5", "on")
+            ("5", "100", "0.5", "off")
         );
         assert_eq!(
             warn,
@@ -276,7 +246,7 @@ mod tests {
     fn a_value_that_fails_its_check_reads_empty_with_a_warning() {
         let text = "x codex /r reserve=a rpd=5 run_usd=0.0 rpm=5\nacct codex /r\nbad! codex /r\nshort codex\n";
         let accounts = ["acct".to_string()];
-        let (rows, warn) = parse(text, &conf(&accounts, "", ""));
+        let (rows, warn) = parse(text, &conf(&accounts));
         let s = &rows[0];
         assert_eq!(
             (
@@ -314,16 +284,6 @@ mod tests {
             (String::new(), String::new())
         );
         assert!(w.is_empty());
-    }
-
-    #[test]
-    fn alert_ready_names_what_alert_lists_that_is_no_source() {
-        let (rows, _) = parse("codex codex /r\n", &conf(&[], "", ""));
-        assert!(alert_ready("", "/c", &rows).is_err());
-        assert_eq!(
-            alert_ready("codex, all,none,ghost", "/c", &rows).unwrap(),
-            ["claude-acct: source.ALERT names ghost, which is no source in /c"]
-        );
     }
 
     #[test]

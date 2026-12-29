@@ -93,6 +93,41 @@ bats_require_minimum_version 1.5.0
   [ "$(wc -l < "$FLEET_BENCH_DIR/effect.jsonl")" -eq 1 ]
 }
 
+@test "improve: a row tagged #kpi/<k> no claim names is claimed, open before closed; a tagged outbox line owns its KPI; no twin is filed (ar-11979)" {
+  kpi_setup; kpi_fixture
+  # a row improve file sent to the outbox (notes add exit 4) owns its KPI while it waits there
+  printf '1\t- [ ] fix(ci): retry flaky steps once #kpi/revert_rate #agent\n' > "$BOARD.outbox"
+  run "$SUBJECT_TRIAGE" improve --json
+  assert_success
+  assert_equal "$(jq -r .kpi <<<"$output")" interrupts_per_day
+  run "$SUBJECT_TRIAGE" improve file revert_rate 'fix(ci): retry flaky steps once'
+  assert_failure 1
+  assert_output --partial 'waits in the outbox'
+  refute grep -q ' add ' "$NLOG"
+  # inbox-triage gave it an id: the newest open row is claimed from its filed check line, before the
+  # closed one or the older twin. A closed row is claimed only from its check line, never a dup; a row of
+  # another lane, project or profile, one whose claim already got its verdict, and a KPI not past are left
+  rm "$BOARD.outbox"
+  export BENCH_BOARD_CMD='notes board --json'
+  jq -nc 'def r($id; $k): {id: $id, project: "agent-runtime", owner: "agent", profile: "personal", tags: ["kpi/\($k)"]};
+    def chk($k; $v): {details: ["was: x", "check: kpi \($k) from \($v) (max 1), read 14d after the PR lands; kpi-thresholds is not edited"]};
+    {rows: [r("ar-50"; "revert_rate"), r("ar-51"; "revert_rate") + chk("revert_rate"; 0.4), r("ar-52"; "ci_red_per_pr"),
+            r("ar-70"; "interrupts_per_day") + {owner: "human"}, r("ar-71"; "interrupts_per_day") + {project: "game"},
+            r("ar-72"; "interrupts_per_day") + {profile: "work"}],
+     done: [r("ar-60"; "revert_rate") + chk("revert_rate"; 0.3), r("ar-61"; "interrupts_per_day") + chk("interrupts_per_day"; 1),
+            r("ar-62"; "interrupts_per_day"), r("ar-64"; "interrupts_per_day") + chk("interrupts_per_day"; 0.6) + {dup: "ar-1"},
+            r("ar-65"; "interrupts_per_day") + chk("interrupts_per_day"; 0.5)]}' > "$BOARD.feed"
+  jq -nc '{type: "claim", at: 1, kpi: "interrupts_per_day", subject: "ar-61", from: 1, bound: "max", threshold: 0.2},
+    {type: "verdict", at: 2, kpi: "interrupts_per_day", subject: "ar-61", verdict: "flat"}' > "$FLEET_BENCH_DIR/effect.jsonl"
+  run "$SUBJECT_TRIAGE" improve --json
+  assert_failure 1
+  run jq -sc '[.[] | select(.at > 2) | del(.at)] | sort_by(.subject)' "$FLEET_BENCH_DIR/effect.jsonl"
+  assert_output '[{"type":"claim","kpi":"revert_rate","subject":"ar-51","from":0.4,"bound":"max","threshold":0.1},{"type":"claim","kpi":"interrupts_per_day","subject":"ar-65","from":0.5,"bound":"max","threshold":0.2}]'
+  # a rerun claims nothing more
+  run "$SUBJECT_TRIAGE" improve --json
+  [ "$(wc -l < "$FLEET_BENCH_DIR/effect.jsonl")" -eq 4 ]
+}
+
 @test "improve claim: a row id or item:slug adopts a KPI with no board write; a bad subject exits 2, a claimed KPI is refused; list shows both" {
   kpi_setup; kpi_fixture
   run "$SUBJECT_TRIAGE" improve claim revert_rate ar-141
@@ -105,8 +140,8 @@ bats_require_minimum_version 1.5.0
   assert_output --partial 'already claimed by ar-141'
   run "$SUBJECT_TRIAGE" improve claim interrupts_per_day item:judge-stage-3
   assert_success
-  # a claim makes no notes call, so no board write
-  [ ! -s "$NLOG" ] || fail "a claim called notes: $(cat "$NLOG")"
+  # a claim makes no board write: its one notes call reads the outbox
+  ! grep -v '^outbox list$' "$NLOG" || fail "a claim called notes: $(cat "$NLOG")"
   run "$SUBJECT_TRIAGE" improve list
   assert_line 'live claims: 2, 2 on open work'
   assert_line '  ar-141 revert_rate from 0.25 (max 0.1), 0d'
@@ -540,6 +575,30 @@ check_fixture() {
   run "$SUBJECT_TRIAGE" retro
   run grep -c '^check(lesson): guard ' <(cut -f3 "$BOARD")
   assert_output 1
+}
+
+@test "retro: a lesson file that does not read is named, files the other lessons' rows and retires none (ar-10952)" {
+  kpi_setup; rm "$KPI_THRESHOLDS"
+  mkdir -p "$SO_LESSONS_DIR"
+  printf -- '- **2026-10-02** **Never killall node.** why <!-- sig:2026-10-02 (^|\\s)killall\\s -->\n' > "$SO_LESSONS_DIR/dotfiles.md"
+  ln -s "$SANDBOX/gone" "$SO_LESSONS_DIR/a.md"
+  out_row game '{session_id: "s1", project: "game", lesson_hits: {"(^|\\s)killall\\s": 1}}'
+  out_row game '{session_id: "s2", project: "game", lesson_hits: {"(^|\\s)killall\\s": 2}}'
+  board_row ' ' 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps'
+  run "$SUBJECT_TRIAGE" retro
+  assert_success
+  assert_output --partial 'a lesson file did not read, so no lesson row retires'
+  run grep -c 'lesson "never killall node." recurred in 2 sessions' "$BOARD"
+  assert_output 1
+  run grep -c 'guard 0a1b2c3d' "$BOARD"
+  assert_output 1
+  # negative control: once every file reads, the row whose lesson is gone retires
+  rm "$SO_LESSONS_DIR/a.md"
+  run "$SUBJECT_TRIAGE" retro
+  assert_success
+  refute_output --partial 'did not read'
+  run grep -c 'guard 0a1b2c3d' "$BOARD"
+  assert_output 0
 }
 
 @test "retro: a lesson row whose lesson no longer recurs retires by its cause; a hand row stays (P6)" {

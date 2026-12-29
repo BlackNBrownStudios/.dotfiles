@@ -12,7 +12,7 @@
 # does.
 set -uo pipefail
 
-THRESHOLD="${TMUX_STATUS_MIN_HEIGHT:-20}"
+THRESHOLD=20
 
 # The whole body lives in a function so the source guard below has something to
 # guard. A flat script cannot honour that seam: sourcing it would run the sweep
@@ -46,3 +46,4 @@ autohide_apply() {
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 
 autohide_apply
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

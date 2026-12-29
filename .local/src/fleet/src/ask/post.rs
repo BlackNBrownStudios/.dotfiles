@@ -411,7 +411,7 @@ fn files_with(env: &Env, line: &str) -> Vec<PathBuf> {
 }
 
 /// The characters an ask's question may hold when AGENT_ASK_QUESTION_MAX sets no other number.
-pub const QUESTION_MAX: usize = 150; // mechanism: a question is read on a phone
+pub const QUESTION_MAX: usize = 150; // limit(size): a question is read on a phone; no work waits on it
 
 /// How the refusal of a session's second open ask starts; the open ask's id and question follow.
 pub const HOLDS_ONE: &str = "agent-ask post: this session already has pending ask ";

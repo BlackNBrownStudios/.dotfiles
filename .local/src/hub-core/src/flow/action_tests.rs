@@ -1,4 +1,4 @@
-//! The registry's row actions on each state (flow.json's `actions`).
+//! The registry's row actions on each state (the pipeline's `actions`).
 
 use super::tests::fresh;
 

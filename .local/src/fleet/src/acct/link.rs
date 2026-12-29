@@ -475,6 +475,109 @@ mod tests {
     }
 
     #[test]
+    fn link_repoints_a_two_hop_link_in_place_parks_a_link_elsewhere_and_marks_first_run() {
+        let s = Scratch::new("link-hops");
+        let c = ctx(&s.0);
+        let alt = s.0.join("h/.claude-alt");
+        write(
+            &c.accounts_file,
+            &format!("main -\nalt {}\n", alt.display()),
+        );
+        write(&s.0.join("real-settings.json"), "{}");
+        write(&s.0.join("elsewhere/200.json"), "alt");
+        fs::create_dir_all(c.main_dir.join("sessions")).unwrap();
+        fs::create_dir_all(&alt).unwrap();
+        symlink(
+            s.0.join("real-settings.json"),
+            c.main_dir.join("settings.json"),
+        )
+        .unwrap();
+        // the old two-hop link, and an account's own link to somewhere else
+        symlink(c.main_dir.join("settings.json"), alt.join("settings.json")).unwrap();
+        symlink(s.0.join("elsewhere"), alt.join("sessions")).unwrap();
+        link(&c);
+        assert_eq!(
+            fs::read_link(alt.join("settings.json")).unwrap(),
+            s.0.join("real-settings.json")
+        );
+        assert_eq!(
+            fs::read_link(alt.join("sessions")).unwrap(),
+            c.main_dir.join("sessions")
+        );
+        let bk = alt.join(format!(".pre-share-{}", clock::local_day(clock::now())));
+        assert_eq!(
+            fs::read_link(bk.join("sessions")).unwrap(),
+            s.0.join("elsewhere"),
+            "parked, never overwritten"
+        );
+        assert!(!present(&bk.join("settings.json")), "replaced in place");
+        // an account with no config yet gets one with first-run done
+        assert_eq!(
+            fs::read_to_string(alt.join(".claude.json")).unwrap(),
+            "{\"hasCompletedOnboarding\": true}\n"
+        );
+    }
+
+    #[test]
+    fn link_live_moves_main_in_merges_a_peers_newer_plans_and_takes_a_flat_stores_top_level() {
+        let set_old = |p: &Path, secs: u64| {
+            fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(
+                    std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs),
+                )
+                .unwrap();
+        };
+        // the first machine (--init): main's own dir becomes _live, and main links to it, once
+        let s = Scratch::new("link-live");
+        let (root, main) = (s.0.join("store"), s.0.join("h/.claude/plans"));
+        let live = root.join("_live");
+        write(&main.join("a.md"), "mine");
+        write(&main.join("sub/x.md"), "x");
+        link_live(&root, &live, &main).unwrap();
+        assert_eq!(fs::read_link(&main).unwrap(), live);
+        assert_eq!(fs::read_to_string(live.join("a.md")).unwrap(), "mine");
+        assert!(live.join("sub").is_dir());
+        // a peer: its own plans join _live, the newer copy wins, and its old dir is parked
+        let s = Scratch::new("link-live-peer");
+        let (root, main) = (s.0.join("store"), s.0.join("h/.claude/plans"));
+        let live = root.join("_live");
+        for n in ["old.md", "new.md"] {
+            write(&live.join(n), "store");
+            write(&main.join(n), "local");
+        }
+        write(&main.join("only.md"), "local");
+        set_old(&main.join("old.md"), 1_000);
+        set_old(&live.join("new.md"), 1_000);
+        link_live(&root, &live, &main).unwrap();
+        assert_eq!(fs::read_link(&main).unwrap(), live);
+        let read = |n: &str| fs::read_to_string(live.join(n)).unwrap();
+        assert_eq!(read("old.md"), "store", "the older local copy loses");
+        assert_eq!(read("new.md"), "local", "the newer local copy wins");
+        assert_eq!(read("only.md"), "local");
+        let parked = PathBuf::from(format!(
+            "{}.pre-live-{}",
+            main.display(),
+            clock::local_day(clock::now())
+        ));
+        assert_eq!(fs::read_to_string(parked.join("old.md")).unwrap(), "local");
+        // the old link to the store's top level: its top-level plans join _live, a project's do not
+        let s = Scratch::new("link-live-flat");
+        let (root, main) = (s.0.join("store"), s.0.join("h/.claude/plans"));
+        let live = root.join("_live");
+        write(&root.join("flat.md"), "flat");
+        write(&root.join("proj/own.md"), "own");
+        fs::create_dir_all(main.parent().unwrap()).unwrap();
+        symlink(&root, &main).unwrap();
+        link_live(&root, &live, &main).unwrap();
+        assert_eq!(fs::read_link(&main).unwrap(), live);
+        assert_eq!(fs::read_to_string(live.join("flat.md")).unwrap(), "flat");
+        assert!(!live.join("proj").exists() && !live.join("own.md").exists());
+    }
+
+    #[test]
     fn project_twins_become_relative_links_keeping_the_newer_text() {
         let s = Scratch::new("twins");
         let root = s.0.join("plans");
@@ -492,6 +595,14 @@ mod tests {
             .set_modified(old)
             .unwrap();
         write(&root.join("q/b.md"), "newer b");
+        write(&live.join("d.md"), "live d");
+        write(&root.join("_unscoped/d.md"), "copy d");
+        fs::File::options()
+            .write(true)
+            .open(root.join("_unscoped/d.md"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
         project_twins(&root, &live);
         assert_eq!(
             fs::read_link(root.join("p/a.md")).unwrap(),
@@ -502,6 +613,11 @@ mod tests {
         assert_eq!(
             fs::read_link(root.join("q/b.md")).unwrap(),
             Path::new("../_live/b.md")
+        );
+        assert_eq!(
+            fs::read_link(root.join("_unscoped/d.md")).unwrap(),
+            Path::new("../_live/d.md"),
+            "a reserved project key is a project (ar-3294)"
         );
         assert!(!is_link(&root.join("p/c.md")));
         assert!(!is_link(&root.join("_archive/a.md")));

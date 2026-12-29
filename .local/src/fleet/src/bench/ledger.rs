@@ -282,6 +282,24 @@ mod tests {
     }
 
     #[test]
+    fn a_question_too_long_for_the_line_is_named_by_its_topic_and_never_cut() {
+        let doc = |q: &str| {
+            v(&format!(
+                r#"{{"errors":[],"needs":[{{"kind":"ask","id":"a","project":"game","text":{{"role":"note","text":"{q}"}},"score":{{"session":false,"holds":{{"role":"note","text":""}},"age_min":120}}}}]}}"#
+            ))
+        };
+        let long = "should the nightly retry every red shard on the spare runner pool before it pages anyone";
+        assert_eq!(
+            line(&doc(&format!("Nightly retries: {long}")), 1, 160.0).unwrap(),
+            "1 question waits on you, none holding up a session. Top: Nightly retries, ask a (2h). List: fleet-bench asks.\n"
+        );
+        assert_eq!(
+            line(&doc("Should the nightly retry every red shard on the spare runner pool before it pages anyone"), 1, 100.0).unwrap(),
+            "1 question waits on you, none holding up a session. Top: a game question, ask a (2h). List: fleet-bench asks.\n"
+        );
+    }
+
+    #[test]
     fn a_document_it_cannot_read_is_an_error_and_never_a_blank_or_no_asks() {
         let bad = |from: &str, to: &str| {
             assert!(DOC.contains(from), "{from}");

@@ -91,7 +91,7 @@ test("the header draws only the parts with something to act on: a stopped timer 
   run("sst.render()");
   let html = boxes["ov-sessions"].innerHTML;
   assert.doesNotMatch(html, /kb-tiles roomy stats|LIVE|DISPATCH|dispatch on/, "the live count is the table's own chip and an on timer says nothing, so no tile restates them");
-  assert.match(html, /<div class="capline"><span class="capwarn">shepherd timer stopped<\/span> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
+  assert.match(html, /<div class="capline"><span class="captext capwarn" title="shepherd timer stopped">shepherd timer stopped<\/span> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
   assert.equal(html.match(/data-abn/g).length, 1, "a running timer has no button");
   assert.match(html, />21 sessions have no queue item <button class="btn sm" data-unlinked>Show/);
   assert.doesNotMatch(html, /live sessions have no queue item/, "the live chip is the one live total");
@@ -286,6 +286,33 @@ test("an opened session starts on its conversation, not its Details page", () =>
   run(`__load = load; load = () => {}; select({ target: "hub/a:1", session: "hub/a:1-id", status: "idle", actions: [] })`);
   assert.equal(run("st.view"), "transcript");
   run(`load = __load`);
+});
+
+test("an ended session whose harness kept no conversation opens on its Details; any other failed read still says so", async () => {
+  setup();
+  ctx.PAGE_STUB = PAGE;
+  const open = async (sel, status) => {
+    ctx.SEL = { session: sel.target, status: "", summary: { text: "" }, actions: [], ...sel };
+    await run(`(async () => {
+      QUERY.clear(); wst.open = {};
+      api = async (u) => { if (u.startsWith("/api/transcript")) throw Object.assign(new Error("Could not read transcript"), { status: ${status} }); return PAGE_STUB; };
+      select(SEL);
+    })()`);
+    await new Promise(setImmediate);
+  };
+  await open({ target: "s9", paneless: true }, 404);
+  assert.equal(run("st.view"), "page");
+  assert.equal(run(`$("v-transcript").disabled`), true, "there is no conversation to go back to");
+  assert.match(boxes.scroll.innerHTML, /#1915 merged/);
+  assert.doesNotMatch(boxes.scroll.innerHTML, /Could not read/);
+  await open({ target: "ucp-394", paneless: true }, 404);
+  assert.equal(run("st.sel.target"), "s9", "the page names the session behind an item's link");
+  assert.equal(run(`$("v-transcript").disabled`), true, "whose conversation the server looked for by that link");
+  for (const [sel, status] of [[{ target: "s9", paneless: true }, 500], [{ target: "hub/a:1" }, 404]]) {
+    await open(sel, status);
+    assert.equal(run("st.view"), "transcript");
+    assert.match(boxes.scroll.innerHTML, /Could not read transcript/);
+  }
 });
 
 test("a fleet worker's session opens on its screen, with no conversation to read, and its row names the machine", () => {

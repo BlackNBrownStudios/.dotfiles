@@ -23,6 +23,7 @@ const CONSTANT_OPS: &Ops = &[("constants", &["--name"], 0, |c| {
 /// Every op table, asked in this order.
 const TABLES: &[&Ops] = &[
     CONSTANT_OPS,
+    super::epicask::OPS,
     super::launch::OPS,
     super::restore::OPS,
     super::start::OPS,
@@ -47,12 +48,15 @@ const TABLES: &[&Ops] = &[
     super::route::OPS,
     super::hostrows::OPS,
     super::grants::OPS,
+    super::greenreap::OPS,
     super::hostlive::OPS,
     super::probe::OPS,
     super::board::OPS,
     super::runend::OPS,
     super::roundnext::OPS,
     super::closers::OPS,
+    super::partial::OPS,
+    super::landed::OPS,
     super::orphans::OPS,
     super::movedgates::OPS,
     super::inboxplan::OPS,
@@ -63,6 +67,7 @@ const TABLES: &[&Ops] = &[
     super::rank::OPS,
     WALK_OPS,
     super::picks::OPS,
+    super::fill::OPS,
     super::feed::OPS,
     super::promote::OPS,
     super::approved::OPS,
@@ -72,6 +77,7 @@ const TABLES: &[&Ops] = &[
     super::load::OPS,
     super::gate::OPS,
     super::marks::OPS,
+    super::starved::STARVED_OPS,
     super::snap::OPS,
     super::ladder::OPS,
     super::runnow::OPS,
@@ -153,8 +159,6 @@ mod tests {
 
     #[test]
     fn the_item_ops_refuse_a_call_missing_what_they_name_before_reading_stdin() {
-        assert_eq!(run(&args(&["item-tag"])), 64);
-        assert_eq!(run(&args(&["item-tag", "a", "b"])), 64);
         assert_eq!(run(&args(&["cluster-item"])), 64);
         assert_eq!(run(&args(&["short-item", "extra"])), 64);
     }

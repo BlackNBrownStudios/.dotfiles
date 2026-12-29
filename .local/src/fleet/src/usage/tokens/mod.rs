@@ -2,6 +2,7 @@
 
 mod allocation;
 mod checks;
+mod cost;
 mod snapshot;
 mod transport;
 use transport::run_json;

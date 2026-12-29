@@ -130,7 +130,7 @@ room_row() {
 }
 
 @test "a codex run is held by its cap, 5h window or parent, never by pace or live sessions, and an unread source goes through" {
-  room_row codex false pace '["pace","max_live","committed"]'
+  room_row codex false pace '["pace","max_live"]'
   codex_run --role observe -p "x"
   assert_success
   for r in capped five_hour parent; do

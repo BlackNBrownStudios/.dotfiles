@@ -53,6 +53,7 @@ pub const BOARD_ARGV: [&str; 3] = ["notes", "board", "--json"];
 /// The reads as commands off PATH.
 pub struct Commands;
 
+/// ARGV's stdout, None when it failed. A test's held script answers it through `fleet_base::output` (test_util::calls).
 fn stdout_of(argv: &[&str]) -> Option<String> {
     let mut cmd = Command::new(argv[0]);
     cmd.args(&argv[1..])
@@ -609,7 +610,8 @@ struct Candidate {
 /// the first plan that claims it and has a `## Phases` section: no phase can be added to a plan with
 /// none, so its claim was a red nothing could clear, and hid the row from a plan that could take it
 /// (ar-11056). Not rows of a plan's own chain, an epic, a check(epics) verify row, or the row an item
-/// of the plan works. None, never empty, when the ledger, board, chain event log or queue cannot be
+/// of the plan works, nor one a live item works: a phase closing it out ran a second session beside that
+/// item (ar-11954). None, never empty, when the ledger, board, chain event log or queue cannot be
 /// read: a blind pass finds none.
 pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
     let files = plan_files(which)?;
@@ -617,7 +619,9 @@ pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
         return Some(Vec::new());
     }
     // the queue first: an item naming a plan makes it a candidate, as an epic: line does
-    let (slugs, own_row) = plan_items(&f.queue("all")?)?;
+    let listing = f.queue("all")?;
+    let (slugs, own_row) = plan_items(&listing)?;
+    let worked = worked_rows(&listing)?;
     let candidates = candidates(files, &slugs, home);
     if candidates.is_empty() {
         return Some(Vec::new());
@@ -639,7 +643,7 @@ pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
         for r in &rows {
             let id = field(r, "id");
             let linked = (claims && field(r, "parent") == c.epic) || by_items.contains(&id);
-            if linked && !own.contains(&id) {
+            if linked && !own.contains(&id) && !worked.contains(&id) {
                 found.push((c, r));
             }
         }
@@ -746,6 +750,23 @@ fn plan_items(listing: &str) -> Option<PlanItems> {
         }
     }
     Some((slugs, rows))
+}
+
+/// The id of each row a live item (queued, running or in review) works, from the queue listing.
+fn worked_rows(listing: &str) -> Option<HashSet<String>> {
+    Some(
+        slurp(listing, "the queue")?
+            .iter()
+            .filter(|v| {
+                matches!(
+                    v.at("state").as_str(),
+                    Some("queued" | "running" | "review")
+                )
+            })
+            .filter_map(|v| field(v, "row").rsplit(':').next().map(str::to_string))
+            .filter(|id| !id.is_empty())
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -910,6 +931,18 @@ mod tests {
                 r#"[{{"plan":"{plan}","row":"ar-91","project":"game","title":"fix(x): takes_ar-91"}}]"#
             )
         );
+        // A row a live item works is that item's, so no phase closes it out beside it (ar-11954).
+        let worked = Fake {
+            queue: r#"{"slug":"ar-91","state":"running","task":"fix it","row":"game:ar-91"}"#,
+            ..fake(&board)
+        };
+        assert_eq!(loose(Plans::One(&plan), &worked, "/h"), Some(vec![]));
+        // NEGATIVE CONTROL: a done item works it no more, so the row is loose again.
+        let done = Fake {
+            queue: r#"{"slug":"ar-91","state":"done","task":"fix it","row":"game:ar-91"}"#,
+            ..fake(&board)
+        };
+        assert_eq!(loose(Plans::One(&plan), &done, "/h").unwrap().len(), 1);
         // a standing epic claims none of its rows
         let standing = format!(
             r#"{{"rows":[{},{{"type":"epic","id":"ar-9","text":"- [ ] epic(x): X to standard #c1"}}]}}"#,

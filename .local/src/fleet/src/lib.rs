@@ -8,6 +8,7 @@ pub mod acct;
 pub mod ancestry;
 pub mod ask;
 pub mod bench;
+pub mod bench_store;
 pub mod board_keys;
 pub mod budget;
 pub mod calls;
@@ -20,6 +21,7 @@ pub mod dispatch;
 pub mod dispatch_conf;
 pub mod dispatch_constants;
 pub mod forge;
+pub mod host_ssh;
 pub mod hosts;
 pub mod judge;
 pub mod judge_eval;
@@ -56,6 +58,15 @@ pub mod text;
 pub mod triage_files;
 pub mod usage;
 
+/// All of stdin as text for a verb that takes no [`Call`]: an unreadable stdin reads as empty, as `$(cat)`
+/// over a closed one did, and a byte that is not UTF-8 reads as a replacement character, which no word
+/// match takes for a letter.
+pub(crate) fn stdin() -> String {
+    let mut b = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut b);
+    String::from_utf8_lossy(&b).into_owned()
+}
+
 /// An exit status as bash reads it: the code, or 128 + the signal that killed it.
 pub(crate) fn rc_of(s: std::process::ExitStatus) -> i32 {
     use std::os::unix::process::ExitStatusExt;
@@ -69,7 +80,7 @@ pub(crate) fn var_or(k: &str, default: &str) -> String {
 
 /// A variable as bash's `${NAME:-}` reads it: empty is unset.
 pub(crate) fn env_set(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
+    Some(fleet_base::var(name)).filter(|v| !v.is_empty())
 }
 
 /// The first executable `name` on PATH, as `command -v` finds it.
@@ -365,16 +376,22 @@ mod tests {
     /// ar-10684: fleet's release profile stays incremental, or a fleet edit rebuilds the whole lib past
     /// autopull's budget on a 1-job host (the workspace Cargo.toml says why).
     #[test]
-    fn release_profile_is_incremental() {
+    fn release_profile_is_incremental_without_lto() {
         let manifest = include_str!("../../Cargo.toml");
-        let release = manifest
-            .split("\n[profile.release.package.fleet]\n")
-            .nth(1)
-            .expect("the workspace Cargo.toml has a [profile.release.package.fleet] table");
-        let table = release.split("\n[").next().unwrap_or_default();
-        assert!(
-            table.lines().any(|l| l.trim() == "incremental = true"),
-            "[profile.release.package.fleet] must set incremental = true"
-        );
+        for (table, line) in [
+            ("profile.release.package.fleet", "incremental = true"),
+            // Thin LTO, cargo's default, breaks an incremental library's link: Cargo.toml says how.
+            ("profile.release", "lto = \"off\""),
+        ] {
+            let body = manifest
+                .split(&format!("\n[{table}]\n"))
+                .nth(1)
+                .unwrap_or_else(|| panic!("the workspace Cargo.toml has a [{table}] table"));
+            let body = body.split("\n[").next().unwrap_or_default();
+            assert!(
+                body.lines().any(|l| l.trim() == line),
+                "[{table}] must set {line}"
+            );
+        }
     }
 }

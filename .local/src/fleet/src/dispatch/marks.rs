@@ -172,7 +172,7 @@ fn sprint_tags(c: &Call) -> Result<i32, String> {
 /// (dotfiles AGENTS.md, "Hard limits on budgets"): the items they queued as urgent, their fresh asks,
 /// and the first ready phase of each plan they approved, in queue order. A plan that is superseded, or
 /// that the human floor already started a phase of this pass (`started`), gives none.
-fn human_urgent<'a>(
+pub(super) fn human_urgent<'a>(
     items: &'a [Value],
     now: i64,
     fresh_h: f64,

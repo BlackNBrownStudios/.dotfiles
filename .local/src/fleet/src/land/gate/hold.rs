@@ -206,7 +206,7 @@ fn requeue(c: &Ctx, res: &str, line: &str, why: &str) -> Gate {
         eprintln!("agent-land: requeueing {item} behind hold {res} failed: {e}");
         return Ok(());
     }
-    let r = c.aq(&["set", item, &format!("open_pr={}", c.pr_ref)]);
+    let r = c.aq(&["set", item, &format!("open_pr=+{}", c.pr_ref)]);
     if r.rc != 0 {
         eprintln!(
             "agent-land: could not record open_pr:{} on {item}: {}",

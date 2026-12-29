@@ -19,7 +19,9 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/prom_lib_curl'
   sandbox_init basic
+  export BURN_PEERS=true
 
   AU="$REPO_ROOT/.local/bin/agent-usage"
   export AU CC_PROM_URL='http://127.0.0.1:1' PROM_TIMEOUT=1
@@ -308,6 +310,7 @@ wakes_row() { "$AU" wakes --since 3650d --project demo-proj --json | jq -r --arg
 burn_home() {
   rm -rf "$HOME/.claude/projects/-x"; cp -r "$REPO_ROOT/tests/fixtures/burn/home/." "$HOME/"
   export PROM_LIB="$REPO_ROOT/tests/fixtures/burn/prom-stub.sh"
+  prom_lib_curl
 }
 
 burn() {
@@ -332,9 +335,9 @@ burn() {
   assert_equal "$(burn '[.by_kind.worktree.sessions, .by_kind.worktree.turns > .by_kind.worktree.sessions]')" '[1,true]'
 }
 
-@test "burn: cache writes are attributed to first turn, idle gap, compaction or flow" {
-  assert_equal "$(burn '.cache_write_by_cause | map_values(.cache_write)')" \
-    '{"first-turn":54000,"idle-over-1h":51000,"after-compaction":20000,"in-flow":4000}'
+@test "burn: cache writes are attributed to a start, an idle gap, compaction or new text" {
+  assert_equal "$(burn '[.lanes[].cache_write_by_cause | to_entries[] | {(.key): .value.tokens}] | add')" \
+    '{"start":54000,"compaction":20000,"idle_expiry":51000,"tail":1000,"subagent_start":3000}'
   assert_equal "$(burn '.idle_wakes_by_trigger')" '{"peer-message":{"wakes":1,"cache_write":51000}}'
   assert_equal "$(burn '.compactions')" '1'
 }
@@ -440,7 +443,7 @@ burn_sorted() {
   burn_home
   # From 02:00 the worktree session's first response in the window is m3, 2h into it: only the
   # headless call (03:00, its session's first) counts.
-  run bash -c "TZ=UTC '$AU' burn --days 0.9166667 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.first_turn_context.sessions, .cache_write_by_cause[\"first-turn\"].cache_write]'"
+  run bash -c "TZ=UTC '$AU' burn --days 0.9166667 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.first_turn_context.sessions, ([.lanes[].cache_write_by_cause.start.tokens // 0] | add)]'"
   assert_output '[1,4000]'
   # Negative control: the whole day sees the session start, so it counts.
   assert_equal "$(burn '.first_turn_context.sessions')" '2'
@@ -639,12 +642,12 @@ peer_burn() {
   cat > "$BATS_TEST_TMPDIR/peer-run" <<EOF
 #!/usr/bin/env bash
 host=\$1; shift 5   # host timeout N agent-usage burn -> --transcripts-json ...
-# the script itself, since the agent-usage shim sets PROJECTS_ROOT to this machine's
+# the native scan honors PROJECTS_ROOT and never asks its peers
 case \$host in
   gone) echo "ssh: connect to host gone: No route to host" >&2; exit 255 ;;
-  bad) echo '{"schema": 1, "meta": {}, "kind": {"main": {"input": 999}}}'; exit 0 ;;   # merges kind, then lacks model
-  self) exec python3 "$REPO_ROOT/.local/lib/agent-usage-burn.py" "\$@" ;;
-  *) PROJECTS_ROOT="$BATS_TEST_TMPDIR/peers/\$host" exec python3 "$REPO_ROOT/.local/lib/agent-usage-burn.py" "\$@" ;;
+  bad) echo '{"schema": 3, "meta": {}, "kind": {"main": {"input": 999}}}'; exit 0 ;;   # merges kind, then lacks model
+  self) exec "$AU" burn "\$@" ;;
+  *) PROJECTS_ROOT="$BATS_TEST_TMPDIR/peers/\$host" exec "$AU" burn "\$@" ;;
 esac
 EOF
   chmod +x "$BATS_TEST_TMPDIR/peer-run"
@@ -970,4 +973,18 @@ turn() {
   assert_failure 64
   run "$AU" export list
   assert_failure 64
+}
+
+@test "burn: the native report matches the recorded Python report and a changed token count does not" {
+  burn_home
+  local golden="$REPO_ROOT/tests/fixtures/burn/report.json" out
+  out=$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json)
+  run jq -e --slurpfile expected "$golden" 'del(.fleet_cost.as_of, .fleet_cost.as_of_epoch) == $expected[0]' <<<"$out"
+  assert_success
+  assert_output true
+  find "$HOME/.claude/projects" -name '*.jsonl' -exec sed -i 's/"output_tokens":/"output_tokens":9,"original_output_tokens":/g' {} +
+  out=$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json)
+  run jq -e --slurpfile expected "$golden" 'del(.fleet_cost.as_of, .fleet_cost.as_of_epoch) == $expected[0]' <<<"$out"
+  assert_failure
+  assert_output false
 }

@@ -1,4 +1,4 @@
-//! agent-land's command line: `store <op> ...`, else a landing (`run`).
+//! agent-land's command line: `store <op> ...`, `unjam` (a stuck merge queue), else a landing (`run`).
 //!
 //! An op is one read or write of the forge. A landing calls it in its own process (`gate::ctx`), a fleet worker
 //! runs `store outage-worker` over ssh, and a test puts a stub in its place. Not a user verb. Exit 1 is an op's own
@@ -78,6 +78,7 @@ const SWITCHES: &[&str] = &["--queue", "--cross", "--admin"];
 pub fn main(args: &[String]) -> i32 {
     match args.split_first() {
         Some((op, rest)) if op == "store" => run(rest),
+        Some((op, rest)) if op == "unjam" => super::unjam::main(rest),
         _ => super::run::main(args),
     }
 }

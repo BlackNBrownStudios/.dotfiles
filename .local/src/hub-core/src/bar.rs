@@ -193,8 +193,8 @@ pub struct BarHost {
     pub models: Vec<Count>,
     /// Its running sessions in the STALLED bucket.
     pub stuck: usize,
-    /// A fleet worker's session cap and its free slots, or the lease holder's pace target and its
-    /// free run units, from the last dispatch pass's snapshot (`fleet-dispatch` `hosts_write`); None
+    /// A fleet worker's session cap and its free slots, or the lease holder's run units and its
+    /// free ones, from the last dispatch pass's snapshot (`fleet-dispatch` `hosts_write`); None
     /// for a machine that is neither, or while the snapshot is stale or unread (named in `errors`).
     pub max_live: Option<i64>,
     pub free: Option<i64>,
@@ -347,13 +347,15 @@ pub struct Bar {
     pub drain: Option<Shown>,
     /// Each machine with a running session or a worker slot, most running first, then by name.
     pub hosts: Vec<BarHost>,
-    /// Running queue items no live session holds, so the Machines lines plus this equal the Running
-    /// count; None when the fleet state was not read, or a host in it was not (its sessions' items
+    /// Running queue items no live session holds, which the chain's Running count leaves out
+    /// (`chain::Unheld`); None when the fleet state was not read, or a host in it was not (its sessions' items
     /// would look unheld while they are worked).
     pub unheld: Option<usize>,
     /// The work chain, one node per stage with its count, tone and dropdown rows (`chain::Chain`):
     /// what the six stage chips, tmux and the phone read.
     pub chain: crate::chain::Chain,
+    /// Whether the fleet is on, paused or partly held: the bar's fleet chip and the heart's hover.
+    pub fleet: crate::fleet_switch::FleetSwitch,
     /// `<source>: <why>` for each source that could not be read or is stale: a reader shows
     /// the rows it has and says what is missing (dashboards.md rule 6). Sent as plain strings:
     /// waybar's chain.sh and a reader of the lease holder's bar read them so.
@@ -378,6 +380,7 @@ pub fn build(
 ) -> Bar {
     let mut bar = Bar {
         as_of: now,
+        fleet: reads.fleet.clone(),
         ..Bar::default()
     };
     let queue = Queue::from_reads(items, stats);
@@ -496,7 +499,9 @@ fn chain_of(bar: &Bar, queue: &Queue, reads: &ChainReads, now: i64) -> crate::ch
             queue,
             sessions: &bar.sessions,
             hosts: &bar.hosts,
-            unheld: bar.unheld,
+            unheld: bar
+                .unheld
+                .map_or(crate::chain::Unheld::Unread, crate::chain::Unheld::Ended),
             ready: &bar.ready,
             candidates: &bar.candidates,
             merged: reads.merged.as_deref(),
@@ -505,13 +510,14 @@ fn chain_of(bar: &Bar, queue: &Queue, reads: &ChainReads, now: i64) -> crate::ch
     )
 }
 
-/// The reads only the chain needs: fleet-bench's snapshot, the board feed's two counts, the flow
-/// registry with its holds, and the PRs merged today.
+/// The reads the chain needs: fleet-bench's snapshot, the board feed's two counts, the flow
+/// registry with its holds, and the PRs merged today; and the fleet's own holds.
 pub struct ChainReads {
     pub pipeline: Result<Option<crate::pipeline::Pipeline>, String>,
     pub board: flow::Board,
     pub stages: crate::stage_switch::Stages,
     pub merged: Option<Vec<String>>,
+    pub fleet: crate::fleet_switch::FleetSwitch,
 }
 
 /// The tmux space of a target, `[<host>@]<server>/<session>:<window>`: its server.
@@ -681,6 +687,7 @@ pub fn gather() -> Bar {
             board: flow::Board::of(feed.as_ref()),
             stages: crate::stage_switch::Stages::read(),
             merged: crate::phone::merged_today(),
+            fleet: crate::fleet_switch::FleetSwitch::now(),
         },
         chrono::Utc::now().timestamp(),
     )

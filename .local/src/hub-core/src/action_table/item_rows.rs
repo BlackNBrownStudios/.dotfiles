@@ -1,4 +1,4 @@
-//! The queue item verbs the Flow tab offers on a row, by its state (flow.json `actions`): an
+//! The queue item verbs the Flow tab offers on a row, by its state (pipeline `actions`): an
 //! item back to its board row, cancelled, back to queued from review, reopened after a failed
 //! close, wired to the board row it works, and a hold on the repo its PR is in. `item-place` is
 //! no button: a queued row's drag in the shared table posts it (ar-8246).

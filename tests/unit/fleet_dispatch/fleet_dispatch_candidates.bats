@@ -438,6 +438,8 @@ load 'main'
   row game agent ga-4 "- [ ] feat(game): the keys $T #after/ga-1 #rbw/infra/x <!-- id:ga-4 -->"
   row game agent ga-5 "- [ ] feat(game): unrelated $T <!-- id:ga-5 -->"
   row game agent ga-7 "- [ ] feat(game): the sounds $T #normal #after/ga-1 <!-- id:ga-7 -->"
+  # The human's own row is not pulled: a cleared gate commits an agent row only.
+  row game human gh-9 "- [ ] feat(game): the human's row $T #high #after/ga-1 <!-- id:gh-9 -->"
   cmd_start() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
   run cmd_pull_after ga-1
   assert_success
@@ -759,7 +761,7 @@ load 'main'
   assert_equal "$(jq -r 'select(.key == "gr-1") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage spent its cause: ask Ask1 decides it'
   assert_equal "$(jq -r 'select(.key == "gr-3") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage spent its cause: no ask holds it yet'
   assert_equal "$(jq -r 'select(.key == "gr-5") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage spent its cause: ask Ask1 decides it'
-  # negative control: a spent file no triage pass wrote in TRIAGE_SPENT_STALE_MIN names no ask
+  # negative control: a spent file no triage pass wrote in SPENT_STALE_MIN (triage_files.rs, 60) names no ask
   touch -d '-2 hours' "$TRIAGE_SPENT_FILE"
   run cmd_suggest --json
   assert_success

@@ -53,3 +53,4 @@ dispatch_off_list() {
 dispatch_off_project() {
   [[ " $1 " == *" $2 "* ]]
 }
+# Rust or bash: Rust: a Rust twin already holds the rule, so the lib goes with its last bash reader | carried by: outbox: delete each shared rule lib with a Rust twin | system: dispatch

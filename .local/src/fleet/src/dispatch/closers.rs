@@ -12,7 +12,7 @@
 //! process-run-live --harnesses F --run-types F --proc D SLUG AGENT   exit 0 while the item's run holds a process, or none can be told; 1 for no live one (settle.sh process_run_live)
 //!
 //! A row neither can settle is one line for settle.sh `settled` (`tell`): reap_stuck, which times and
-//! files the ask about it, is bash until P230.
+//! files the ask about it, is bash until P288.
 
 use super::ladder::harness_launcher;
 use super::op::{item, lines, text_out, verdict, Ops};
@@ -293,6 +293,12 @@ fn merged_commit(slug: &str, it: &Value) -> String {
 /// `merged:` holds them), empty when it has none; the exit of item_pr_state when it was not read.
 pub(super) fn merge_state(slug: &str, it: &Value) -> Result<(String, String), i32> {
     Ok(state_of(&item_pr_state(slug, it, "state,mergeCommit")?))
+}
+
+/// merge_state's read with the PR's head too: the whole PR state line, for `state_of` and the head
+/// word after the merge commit.
+pub(super) fn head_state(slug: &str, it: &Value) -> Result<String, i32> {
+    item_pr_state(slug, it, "state,mergeCommit,headRefOid")
 }
 
 /// A PR state line's state and merge commit, as `merge_state` gives them.
@@ -613,7 +619,7 @@ fn done_rows() -> Vec<String> {
 /// spans repos, so it reads from the project's checkout and answers nothing unless a line of the PR's
 /// body is exactly the item's `Item:` stamp. A `pr:` of several PRs (a public and private split) reads
 /// each one (joined).
-fn item_pr_state(slug: &str, it: &Value, fields: &str) -> Result<String, i32> {
+pub(super) fn item_pr_state(slug: &str, it: &Value, fields: &str) -> Result<String, i32> {
     let (pr, project) = (key_text(it, "pr"), key_text(it, "project"));
     if pr.is_empty() {
         return Err(1);
@@ -640,7 +646,7 @@ fn item_pr_state(slug: &str, it: &Value, fields: &str) -> Result<String, i32> {
 /// One live read of a PR (forge-pr view) as `agent-core pr-ci line` prints it, nothing when `pick`
 /// passes over the PR; a refusal of either shows on stderr. The rule is a program here and no import:
 /// it is in fleet-sessions, a layer above this one.
-fn pr_line(pr: &str, project: &str, fields: &str, pick: &str) -> Result<String, i32> {
+pub(super) fn pr_line(pr: &str, project: &str, fields: &str, pick: &str) -> Result<String, i32> {
     let dir = sys::pr_dir(pr, project);
     let view = sys::forge_pr(&["view", pr, &dir, fields, pick], true);
     match view.code {

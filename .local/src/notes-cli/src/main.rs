@@ -15,7 +15,6 @@ mod at_gate;
 mod backfill;
 mod backlog;
 mod board;
-mod clickup;
 mod comms;
 mod config;
 mod daily;
@@ -28,6 +27,7 @@ mod focus;
 mod focus_move;
 mod focus_sweep;
 mod gate;
+mod headings;
 mod history;
 mod improve;
 mod inbox;
@@ -40,6 +40,7 @@ mod knowledge_gate;
 mod knowledge_hubs;
 mod knowledge_lint;
 mod knowledge_mv;
+mod knowledge_read;
 mod knowledge_registry;
 mod knowledge_repo;
 mod knowledge_retired;
@@ -166,11 +167,8 @@ enum Cmd {
         #[arg(long)]
         backfill: bool,
     },
-    /// Open + tidy a standing list (`backlog`, `scheduled`, or `recurring`); prints its path
+    /// Open + tidy the backlog; prints its path
     Backlog {
-        /// List name: backlog (default) | scheduled | recurring
-        #[arg(default_value = "backlog")]
-        name: String,
         /// File the task lines on stdin into the backlog, stamped with today (nvim `<leader>tb`)
         #[arg(long)]
         add: bool,
@@ -360,12 +358,6 @@ enum Cmd {
     Row {
         #[command(subcommand)]
         sub: RowCmd,
-    },
-    /// Mirror in-progress ClickUp tickets assigned to me into today's `## Focus`.
-    /// Opt-in per profile via `clickup_list`; a no-op where it is unset.
-    Clickup {
-        #[command(subcommand)]
-        sub: ClickupCmd,
     },
     /// Sweep one sheet file by path into Now / Next up / Backlog / Done (the editor's save hook)
     SheetSweep {
@@ -659,15 +651,6 @@ struct ProjectsArgs {
     /// this sprint's page; without it, list every scored window
     #[arg(long, value_name = "VERSION")]
     version: Option<String>,
-}
-
-#[derive(Subcommand)]
-enum ClickupCmd {
-    /// Fetch + reconcile: push status edits up, then pull in-progress tickets into `## Focus`.
-    Sync,
-    /// Push status edits (`[/]`/`[x]`) on cu-linked `## Focus` items up to ClickUp (no fetch;
-    /// the fast on-save path).
-    Push,
 }
 
 #[derive(Subcommand)]
@@ -1273,6 +1256,8 @@ struct RecordArgs {
 
 #[derive(Subcommand)]
 enum KnowledgeCmd {
+    #[command(flatten)]
+    Read(knowledge_read::Cmd),
     /// Write knowledge/SCHEMA.md, the article contract, from the built-in template, and
     /// regenerate knowledge/README.md, the hub's front door
     Init {
@@ -1280,7 +1265,7 @@ enum KnowledgeCmd {
         #[arg(long)]
         force: bool,
     },
-    /// List the N articles most due for a whole-article review (oldest `reviewed` first)
+    /// List the N articles most due for a whole-article review: pages over the size limit first (to split), then oldest `reviewed`
     Due {
         #[arg(short, default_value_t = 3)]
         n: usize,

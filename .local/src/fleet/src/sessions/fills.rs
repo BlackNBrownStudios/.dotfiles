@@ -229,7 +229,6 @@ pub(crate) mod tests {
             queue_label: "landing-queue",
             map: "",
             lib_dir: "",
-            ttl: 300,
             gated_re: "^(after|pr)/",
         }
     }
@@ -294,6 +293,19 @@ pub(crate) mod tests {
         let unread = std::fs::read_to_string(s.0.join("unreadable")).unwrap();
         assert_eq!(unread, "PR store refresh (o/r): o/r: forge unreachable\n");
         assert!(&s.0.join("blind_row").exists());
+        // a later read of the same repo in the pass is blind too, with no second refresh
+        std::fs::remove_file(s.0.join("blind_row")).unwrap();
+        repo_prs(&p, "o/r").unwrap();
+        assert!(&s.0.join("blind_row").exists());
+        assert_eq!(calls(&s.0).matches("sync-prs").count(), 1);
+        // a repo the store does not list (rc 3) is no fault
+        let u = Scratch::new("fills-refresh-unlisted");
+        let ss = sync(&u.0, r#"[ "$1" = sync-prs ] && exit 3; echo '[]'"#);
+        let c = &u.0.to_string_lossy().into_owned();
+        let mut p = pass(c, &ss);
+        p.close_self = true;
+        repo_prs(&p, "o/r").unwrap();
+        assert!(!u.0.join("blind_row").exists());
         // negative control: outside close --self nothing is refreshed
         let t = Scratch::new("fills-refresh-off");
         let ss = sync(&t.0, "echo '[]'");
@@ -363,6 +375,37 @@ pub(crate) mod tests {
         ]))
         .is_ok());
         store_fill(&p, "o/r", &key, Some(&g));
+        assert!(Path::new(&format!("{key}.failed")).exists());
+    }
+
+    /// Was fleet_sessions_prs.bats "end to end: a clone whose origin is on neither GitHub nor a
+    /// listed Forgejo host has no PRs, never an unreadable store (~/.agent)".
+    #[test]
+    fn a_clone_whose_origin_is_on_neither_github_nor_a_listed_forgejo_host_has_no_prs_never_an_unreadable_store(
+    ) {
+        let s = Scratch::new("fills-offgh");
+        let ss = sync(&s.0, "exit 3");
+        let c = &s.0.to_string_lossy().into_owned();
+        let p = pass(c, &ss);
+        let key = format!("{c}/k");
+        let wt = s.0.join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        let w = wt.to_string_lossy().into_owned();
+        let origin = |url: &str| {
+            assert!(fleet_base::status(Command::new("git").args(["init", "-q", &w])).is_ok());
+            let _ =
+                fleet_base::status(Command::new("git").args(["-C", &w, "remote", "remove", "origin"]));
+            assert!(fleet_base::status(
+                Command::new("git").args(["-C", &w, "remote", "add", "origin", url])
+            )
+            .is_ok());
+        };
+        origin("ssh://git@forge-primary.example.lan:2222/o/.agent.git");
+        assert_eq!(store_fill(&p, "o/.agent", &key, Some(&w)), "");
+        assert!(!Path::new(&format!("{key}.failed")).exists());
+        // NEGATIVE CONTROL: the same repo on github.com the store does not list is named
+        origin("git@github.com:o/.agent.git");
+        store_fill(&p, "o/.agent", &key, Some(&w));
         assert!(Path::new(&format!("{key}.failed")).exists());
     }
 

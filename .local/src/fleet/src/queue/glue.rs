@@ -12,7 +12,7 @@
 //!   separated; with no session, this process's own; the session qualified with its world.
 //! - `plan-phases <plan>`: the plan's phases numbered (crate::plans), for phases-resolve.
 //! - `class-cfg [--mix]`: the class mix config on one line, nothing when the mix is off or its
-//!   settings cannot be read (`class_cfg`), for list, next, place and mix.
+//!   file cannot be read (`class_cfg`), for list, next, place and mix.
 //! - `handoff-head <dir>`: the head a handoff carries (`handoff_head`), for handoff.
 //! - `pr-list-refresh <owner/repo> <list>`: the background refresh `listed_open` starts.
 //!
@@ -25,7 +25,6 @@ use super::add::{self, env, Setting};
 use super::addops::die;
 use super::reads::own_session;
 use crate::hosts::{lease_holder, this_host};
-use fleet_base::checkout;
 use fleet_base::json::{self, Value};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -408,8 +407,7 @@ fn class_cfg_verb(mix: bool) -> i32 {
     }
 }
 
-/// classes.json (AGENT_QUEUE_CLASSES), with a live `settings set classes.on` laid over it (agent-core
-/// settings json-overlay, whose malformed row fails it, named on stderr), when it is a class list, a
+/// classes.json (AGENT_QUEUE_CLASSES), when it is a class list, a
 /// window_days of whole days (default 7) and a min_live per class, when set, of a whole number not
 /// below 0. Plain, it is the order's config and needs `on: true`; with `mix` (agent-queue mix) it may
 /// be on or off and its window must hold order.rs `STARVE_DAYS`. Only mix checks that, so a short
@@ -419,14 +417,7 @@ pub(super) fn class_cfg(mix: bool) -> Option<Value> {
         || agent_core::session::home().join(".config/fleet-dispatch/classes.json"),
         PathBuf::from,
     );
-    File::open(&file).ok()?;
-    let text = match checkout::settings().and_then(|st| st.json_overlay("classes", &file)) {
-        Ok(t) => t,
-        Err(e) => {
-            super::addops::note(e);
-            return None;
-        }
-    };
+    let text = std::fs::read_to_string(&file).ok()?;
     let doc = json::parse(text.trim())?;
     class_ok(&doc, mix).then_some(doc)
 }

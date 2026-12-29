@@ -1,108 +1,10 @@
 #!/usr/bin/env bats
-# fleet-sessions waits (src/sessions/row.rs, probes.rs): what a session is waiting on, so its idle reads WORKING: background shells and gates,
-# live_wait, self_wait, detached gates, the landing-queue gate and the wakes a cron or Monitor holds.
+# fleet-sessions waits (src/sessions/row.rs, probes.rs): what a session is waiting on, so its idle reads WORKING, through the command
+# line: real processes under live_wait and self_wait, output files, detached gates and the landing-queue gate end to end. The
+# classifier rows are in bucket/classifier_tests.rs, the conf and argv reads in waits.rs, the wakes in wakes.rs and the killed gate in tasks.rs.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 
 load 'common'
-
-@test "a background shell is WORKING until FLEET_SHELL_STALE_MIN, then the facts decide" {
-  run b shell 0 0 0 119 1 0 0 875 MERGED PASS 1 - 2/3 x
-  assert_output 'WORKING shell'
-  run b shell 0 0 0 120 1 0 0 875 MERGED PASS 1 - 2/3 x
-  assert_output 'LANDED PR #875 merged, tree clean, next phase: x, background shell idle over 120m'
-  FLEET_SHELL_STALE_MIN=30 run b shell 0 0 0 45 1 2 0 - - - 1 - 1/2 x
-  assert_output 'STALLED 2 dirty file(s), no PR, background shell idle over 30m'
-}
-
-@test "a background shell waits FLEET_SHELL_STALE_MIN only on a gate, a test or a subagent" {
-  # 2026-11-03: 13 of 24 "WORKING shell" sessions waited on no gate or test, idle up to 107m.
-  run b shell 0 0 0 25 1 0 0 875 MERGED PASS 1 - 2/3 x - jobs
-  assert_output 'LANDED PR #875 merged, tree clean, next phase: x, background shell is not a gate or test'
-  run b shell 0 0 0 25 1 2 0 - - - 1 - 1/2 x - none
-  assert_output 'STALLED 2 dirty file(s), no PR, background shell is not a gate or test'
-  # negative controls: real waits, unknown class (an older agent-panel) and under FLEET_IDLE_MIN
-  for job in gate test agent human -; do
-    run b shell 0 0 0 90 1 0 0 875 MERGED PASS 1 - 2/3 x - "$job"
-    assert_output 'WORKING shell'
-  done
-  run b shell 0 0 0 19 1 0 0 875 MERGED PASS 1 - 2/3 x - jobs
-  assert_output 'WORKING shell'
-}
-
-@test "a background subagent is WORKING over this tree's finished facts until FLEET_SHELL_STALE_MIN (ar-69)" {
-  # 2026-11-03: agent-10 read DONE and agent-56 LANDED while a background subagent worked a phase
-  # in its own worktree; Claude leaves a session idle, not shell, for a subagent.
-  run b idle 0 0 0 25 1 0 0 875 MERGED PASS 1 - 3/3 - - agent
-  assert_output 'WORKING subagent running'
-  run b idle 0 0 0 119 1 0 0 875 MERGED PASS 1 - 2/3 x - agent
-  assert_output 'WORKING subagent running'
-  run b idle 0 0 0 120 1 0 0 875 MERGED PASS 1 - 2/3 x - agent
-  assert_output 'LANDED PR #875 merged, tree clean, next phase: x, subagent running over 120m'
-  run b idle 0 1 0 25 1 0 0 - - - 1 - - - - agent
-  assert_output 'NEEDS 1 pending ask(s), carrying on'
-  # a finished plan's shell waits on a subagent before DONE
-  run b shell 0 0 0 25 1 0 0 875 MERGED PASS 1 - 3/3 - - agent
-  assert_output 'WORKING shell'
-  run b shell 0 0 0 120 1 0 0 875 MERGED PASS 1 - 3/3 - - agent
-  assert_output 'DONE PR #875 merged, tree clean, all 3 phases done, background shell idle over 120m'
-  # negative controls: an idle session with any other open job, or under FLEET_IDLE_MIN, and a
-  # finished plan's shell on a plain job
-  for job in jobs none gate -; do
-    run b idle 0 0 0 25 1 0 0 875 MERGED PASS 1 - 3/3 - - "$job"
-    assert_output 'DONE PR #875 merged, tree clean, all 3 phases done'
-  done
-  run b idle 0 0 0 19 1 0 0 875 MERGED PASS 1 - 3/3 - - agent
-  assert_output 'WORKING idle 19m'
-  # and a gate or test left running past a finished plan is not its work
-  for job in jobs gate test; do
-    run b shell 0 0 0 25 1 0 0 875 MERGED PASS 1 - 3/3 - - "$job"
-    assert_output 'DONE PR #875 merged, tree clean, all 3 phases done, background shell still running'
-  done
-}
-
-@test "an idle session whose gate runs detached waits as a gate shell does, and names its next wake-up (ar-1085)" {
-  # unity-core-playground-agent-3 (run 42525454189): ci-gate.sh ran on with & after its Bash call returned, so Claude read
-  # idle and the row read STALLED. The 25th argument is the session's next wake-up, none when it has none.
-  run b idle 0 0 0 25 1 0 0 9 OPEN FAIL 1 - 1/2 x - gate - - - - - - - none
-  assert_output 'WORKING gate running detached, nothing wakes the session when it ends'
-  run b idle 0 0 0 25 1 0 0 9 OPEN FAIL 1 - 1/2 x - test - - - - - - - none
-  assert_output 'WORKING test running detached, nothing wakes the session when it ends'
-  run b idle 0 0 0 25 1 0 0 9 OPEN FAIL 1 - 1/2 x - gate - - - - - - - 'a ScheduleWakeup at Fri 10:00'
-  assert_output 'WORKING gate running detached, its next wake-up is a ScheduleWakeup at Fri 10:00'
-  # a wait the facts already name reads as that wait
-  run b idle 0 0 0 25 1 0 0 9 OPEN PENDING 1 - 1/2 x - gate - - - - - - - none
-  assert_output 'WORKING PR #9 CI running'
-  # a landing-queue gate outlasts FLEET_SHELL_STALE_MIN by design; any other is stale past it
-  run b idle 0 0 0 300 1 0 0 9 OPEN FAIL 1 - 1/2 x - queue - - - - - - - none
-  assert_output 'WORKING gate running detached, nothing wakes the session when it ends'
-  run b idle 0 0 0 120 1 0 0 9 OPEN FAIL 1 - 1/2 x - gate - - - - - - - none
-  assert_output 'STALLED PR #9 CI red, detached gate idle over 120m'
-  # an ask still reads carrying on, and a finished plan is not waiting on it
-  run b idle 0 1 0 25 1 0 0 9 OPEN FAIL 1 - 1/2 x - gate - - - - - - - none
-  assert_output 'NEEDS 1 pending ask(s), carrying on'
-  run b idle 0 0 0 25 1 0 0 875 MERGED PASS 1 - 3/3 - - gate - - - - - - - none
-  assert_output 'DONE PR #875 merged, tree clean, all 3 phases done, detached gate still running'
-  # negative controls: no detached process, and a subagent's own wait
-  run b idle 0 0 0 25 1 0 0 9 OPEN FAIL 1 - 1/2 x - gate - - - - - - - -
-  assert_output 'STALLED PR #9 CI red'
-  run b idle 0 0 0 25 1 0 0 9 OPEN FAIL 1 - 1/2 x - agent - - - - - - - none
-  assert_output 'WORKING subagent running'
-}
-
-@test "a worker row's live wait reads from the processes its worker listed (ar-7461)" {
-  # 2026-11-29 razer unity-core-playground-agent-10 read STALLED 1.7h while its gate-and-land.sh ran under a Monitor:
-  # every process check needed host = -. The worker reads its own /proc (wp_wait, tests/unit/fleet_hosts.bats); its
-  # detached gate, queue wait and log are probes.rs tests (a_worker_rows_detached_gate_queue_wait_and_log_come_from_its_wait).
-  printf 'gate ci-gate.sh\n' > "$SANDBOX/time-use.conf"
-  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
-  local ci='{"procs":[[14,60,"bash scripts/test/ci-gate.sh"]],"alone":true,"log_min":null}'
-  # the cwd names a path on the worker: nothing here is read
-  run live_wait /no/such/wt 0 "$ci"
-  assert_output gate
-  # negative control: only a claude and a -c line
-  run live_wait /no/such/wt 0 '{"procs":[[12,5,"claude --x"],[13,9,"zsh -c gate-and-land.sh"]],"alone":true,"log_min":null}'
-  assert_output ''
-}
 
 @test "live_wait finds a gate the session's claude runs in another directory (ar-69)" {
   # 2026-11-03 agent-49 read STALLED mid-gate: its gate ran in a subagent's worktree, not the session's.
@@ -134,316 +36,49 @@ load 'common'
   assert_output ''
 }
 
-@test "live_wait finds run.sh under timeout and a pipe, and unity-method.sh under derive.sh, below the claude (ar-41)" {
-  # 2026-11-04 agent-29: scripts/test/run.sh under `timeout -k .. | tail | cut` waited on a slot flock and read
-  # "background shell is not a gate or test"; agent-36: derive.sh's scripts/authoring/unity-method.sh queued on slots.sh.
-  # The stand-ins sleep instead of queuing: live_wait reads the command line, not what the process waits on.
-  mkdir -p "$SANDBOX/wt" "$SANDBOX/sub/scripts/test" "$SANDBOX/sub/scripts/authoring"
-  printf 'sleep 60\n' > "$SANDBOX/sub/scripts/test/run.sh"
-  printf 'sleep 60\n' > "$SANDBOX/sub/scripts/authoring/unity-method.sh"
-  printf 'bash scripts/authoring/unity-method.sh RenderCli\n' > "$SANDBOX/sub/derive.sh"
-  printf 'gate agent-land\ntest scripts/test/run.sh\nbuild unity-method.sh\n' > "$SANDBOX/time-use.conf"
-  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
-  local want cmd root script
-  for want in test build; do
-    case "$want" in
-      test) cmd='timeout -k 5 600 bash scripts/test/run.sh 2>&1 | tail -n 40 | cut -c1-300; :'; script='^bash scripts/test/run\.sh' ;;
-      build) cmd='bash derive.sh; :'; script='^bash scripts/authoring/unity-method\.sh' ;;
-    esac
-    # root stands in for the session's claude; the job sits below a wrapper shell, outside the session's worktree
-    (cd "$SANDBOX/sub" && exec setsid bash -c "$cmd") >/dev/null 2>&1 3>&- &
-    root=$!; LIVE_PIDS="-$root"   # teardown kills the group, pass or fail
-    # the process is the event: wait until /proc shows the script's own exec in this stand-in's session (timeout moves its child to its own process group)
-    # (the anchor skips the wrapper's `bash -c` line, which holds the same text), not for a delay
-    until pgrep -s "$root" -f "$script" >/dev/null; do
-      kill -0 "$root" 2>/dev/null || fail "the $want stand-in exited before it started"
-    done
-    run live_wait "$SANDBOX/wt" "$root"
-    assert_output "$want"
-    # negative controls: no claude pid, and a conf with neither a test nor a build line
-    run live_wait "$SANDBOX/wt"
-    assert_output ''
-    printf 'gate agent-land\ntest bats\n' > "$SANDBOX/other.conf"
-    FLEET_TIME_USE_CONF="$SANDBOX/other.conf" run live_wait "$SANDBOX/wt" "$root"
-    assert_output ''
-    pkill -KILL -s "$root" || true; wait "$root" 2>/dev/null || true
-  done
-}
-
-@test "live_wait reads a background agentctl-playground-night as a test, by the repo's own time-use.conf (ar-1846)" {
-  # 2026-11-22 agent-3 read "background shell is not a gate or test" while its shell ran the human's night run
-  # (agentctl-playground-night --sha <commit>), and the nudge would have told it to stop the night. Reads the shipped
-  # conf, not a copy, so dropping the `test agentctl-playground-night` line fails here.
-  mkdir -p "$SANDBOX/wt" "$SANDBOX/bin"
-  printf 'sleep 60\n' > "$SANDBOX/bin/agentctl-playground-night"
-  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../../.config/agent-panel/time-use.conf"
-  # root stands in for the session's claude; the night run sits below it, outside the session's worktree
-  (cd "$SANDBOX/bin" && exec setsid bash -c 'bash agentctl-playground-night --sha a99a6eb5b; :') >/dev/null 2>&1 3>&- &
-  local root=$!; LIVE_PIDS="-$root"
-  # the process is the event: wait until /proc shows the script's own exec (the anchor skips the wrapper's `bash -c`)
-  until pgrep -s "$root" -f '^bash agentctl-playground-night' >/dev/null; do
-    kill -0 "$root" 2>/dev/null || fail "the night stand-in exited before it started"
-  done
-  run live_wait "$SANDBOX/wt" "$root"
-  assert_output 'test'
-  # negative control: a conf without the line reads nothing
-  printf 'gate agent-land\ntest bats\n' > "$SANDBOX/other.conf"
-  FLEET_TIME_USE_CONF="$SANDBOX/other.conf" run live_wait "$SANDBOX/wt" "$root"
-  assert_output ''
-  pkill -KILL -s "$root" || true; wait "$root" 2>/dev/null || true
-}
-
-@test "a session's own background ansible-playbook apply reads as a build wait, not a plain job (ar-8686)" {
-  # 2026-12-09 agent-8 (ucp-4535): an arc-pool apply on 4 hosts ran in the background while the session waited on its
-  # completion notice; no conf line named it, so the shell read "background shell is not a gate or test" and drew a
-  # LANDED nudge. Reads the shipped conf, so dropping the `build ansible-playbook` line fails here.
-  mkdir -p "$SANDBOX/wt" "$SANDBOX/bin"
-  printf 'import time\ntime.sleep(60)\n' > "$SANDBOX/bin/ansible-playbook"
-  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../../.config/agent-panel/time-use.conf"
-  # root stands in for the session's claude; the apply sits below it, as `python3 <script>` the way a shebang runs it
-  (cd "$SANDBOX/bin" && exec setsid bash -c 'python3 ansible-playbook playbooks/arc-pool.yml --limit arc-1,arc-2; :') >/dev/null 2>&1 3>&- &
-  local root=$!; LIVE_PIDS="-$root"
-  # the process is the event: wait until /proc shows the interpreter's own exec (the anchor skips the wrapper's `bash -c`)
-  until pgrep -s "$root" -f '^python3 ansible-playbook' >/dev/null; do
-    kill -0 "$root" 2>/dev/null || fail "the apply stand-in exited before it started"
-  done
-  run live_wait "$SANDBOX/wt" "$root"
-  assert_output 'build'
-  # the row waits on that build: no blocker, no LANDED nudge, until the stale threshold
-  run b shell 0 0 0 37 1 0 0 875 MERGED PASS 1 - 2/3 x - build
-  assert_output 'WORKING shell'
-  # negative controls: a conf without the line reads nothing, and the same minutes on a plain job still read the blocker
-  printf 'gate agent-land\ntest bats\n' > "$SANDBOX/other.conf"
-  FLEET_TIME_USE_CONF="$SANDBOX/other.conf" run live_wait "$SANDBOX/wt" "$root"
-  assert_output ''
-  run b shell 0 0 0 37 1 0 0 875 MERGED PASS 1 - 2/3 x - jobs
-  assert_output --partial 'background shell is not a gate or test'
-  pkill -KILL -s "$root" || true; wait "$root" 2>/dev/null || true
-}
-
-@test "live_wait reads the platform's background preview-gate.sh as a gate, by the repo's own time-use.conf (ar-5160)" {
-  # 2026-11-24 platform-agent-4 (pmp-169, PR #1666) read "background shell is not a gate or test" while its shell ran the
-  # release gate (deploy wait, smoke, ~520 Playwright tests). Reads the shipped conf, so dropping the line fails here.
-  # The sourced preview_gate_run form is seen only from the transcript (open_job), pinned by tests/fixtures/time-use-commands.tsv.
-  mkdir -p "$SANDBOX/wt" "$SANDBOX/plat/scripts"
-  printf 'sleep 60\n' > "$SANDBOX/plat/scripts/preview-gate.sh"
-  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../../.config/agent-panel/time-use.conf"
-  # root stands in for the session's claude; the gate sits below it, outside the session's worktree
-  (cd "$SANDBOX/plat" && exec setsid bash -c 'bash scripts/preview-gate.sh --no-e2e; :') >/dev/null 2>&1 3>&- &
-  local root=$!; LIVE_PIDS="-$root"
-  # the process is the event: wait until /proc shows the script's own exec (the anchor skips the wrapper's `bash -c`)
-  until pgrep -s "$root" -f '^bash scripts/preview-gate\.sh' >/dev/null; do
-    kill -0 "$root" 2>/dev/null || fail "the gate stand-in exited before it started"
-  done
-  run live_wait "$SANDBOX/wt" "$root"
-  assert_output 'gate'
-  # negative control: a conf without the line reads nothing
-  printf 'gate agent-land\ntest bats\n' > "$SANDBOX/other.conf"
-  FLEET_TIME_USE_CONF="$SANDBOX/other.conf" run live_wait "$SANDBOX/wt" "$root"
-  assert_output ''
-  pkill -KILL -s "$root" || true; wait "$root" 2>/dev/null || true
-}
-
-@test "live_wait reads a time-use.conf line only where it starts the argv, never inside another command's arguments (ar-3521)" {
-  # 2026-11-18 ar-1284 review: the short lines (bats, make test, gh pr view) matched as a substring of any command line,
-  # so `vim x.bats` and `grep make test` read as a test run. The shipped conf, as the other three readers match it.
-  # `exec -a <argv0> bash <script> <args>` makes /proc show exactly `<argv0> <script> <args>`, the argv a real run has.
-  mkdir -p "$SANDBOX/wt/scripts/test"
-  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../../.config/agent-panel/time-use.conf"
-  local row a0 script rest want pid
-  # argv0|script|args|class: first the commands that only name a test or a gate, then the real runs, wrapped and not
-  for row in 'vim|x.bats||' 'grep|make|test|' 'grep|gh|pr view|' 'less|pytest.log||' 'vim|scripts/test/run.sh||' \
-             'bats|x.bats||test' 'make|test||test' 'gh|pr|view 3|gate' '/bin/bash|scripts/test/run.sh||test' \
-             'python3|pytest|-q|test' 'node|vitest|run|test' 'env|gh-run-wait|12 checks|gate'; do
-    IFS='|' read -r a0 script rest want <<<"$row"
-    printf 'sleep 60\n' > "$SANDBOX/wt/$script"
-    # shellcheck disable=SC2086  # rest is a word list
-    (cd "$SANDBOX/wt" && exec -a "$a0" bash "$script" $rest) >/dev/null 2>&1 3>&- &
-    pid=$!
-    # the process is the event: wait until /proc shows the exec, not for a delay
-    until grep -qa "$script" "/proc/$pid/cmdline" 2>/dev/null; do kill -0 "$pid" || fail "the $row stand-in exited before it started"; done
-    run live_wait "$SANDBOX/wt"
-    assert_output "$want"
-    kill "$pid"; wait "$pid" 2>/dev/null || true
-    rm -f "$SANDBOX/wt/$script"
-  done
-}
-
-@test "live_wait finds a gate or test process running in the session worktree, and only there" {
-  # 2026-11-07 unity-core-playground-agent-30: a gate detached with & left only its until-loop in the
-  # transcript (open job jobs), so a Tests run in progress read STALLED.
-  mkdir -p "$SANDBOX/wt/scripts/test" "$SANDBOX/other"
-  printf 'sleep 60\n' > "$SANDBOX/wt/scripts/test/ci-gate.sh"
-  printf 'gate ci-gate.sh\ntest bats\n' > "$SANDBOX/time-use.conf"
-  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
-  run live_wait "$SANDBOX/wt"
-  assert_output ''
-  (cd "$SANDBOX/wt" && exec -a x bash scripts/test/ci-gate.sh) >/dev/null 2>&1 3>&- &
-  local pid=$!
-  # the process is the event: wait until /proc shows its exec, not for a delay
-  until grep -q ci-gate.sh "/proc/$pid/cmdline" 2>/dev/null; do :; done
-  run live_wait "$SANDBOX/wt"
-  assert_output 'queue'
-  # negative controls: another worktree, and a shell that only holds the script text after -c
-  run live_wait "$SANDBOX/other"
-  assert_output ''
-  kill "$pid"; wait "$pid" 2>/dev/null || true
-  # the session's own claude names agent-land in its dispatch prompt: not a gate
-  (cd "$SANDBOX/wt" && exec -a claude bash scripts/test/ci-gate.sh) >/dev/null 2>&1 3>&- &
-  pid=$!
-  until grep -q ci-gate.sh "/proc/$pid/cmdline" 2>/dev/null; do :; done
-  run live_wait "$SANDBOX/wt"
-  assert_output ''
-  kill "$pid"; wait "$pid" 2>/dev/null || true
-  (cd "$SANDBOX/wt" && exec bash -c 'sleep 60; : scripts/test/ci-gate.sh') >/dev/null 2>&1 3>&- &
-  pid=$!
-  until grep -q ci-gate.sh "/proc/$pid/cmdline" 2>/dev/null; do :; done
-  run live_wait "$SANDBOX/wt"
-  assert_output ''
-  kill "$pid"; wait "$pid" 2>/dev/null || true
-}
-
-@test "live_wait reads /proc once a pass: a later call sees the snapshot, an empty ppid file does not blind the cwd match (ar-2304)" {
-  mkdir -p "$SANDBOX/wt/scripts/test"
-  printf 'sleep 60\n' > "$SANDBOX/wt/scripts/test/ci-gate.sh"
-  printf 'gate ci-gate.sh\n' > "$SANDBOX/time-use.conf"
-  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf" PROC_SNAP="$SANDBOX/procs"
-  run live_wait "$SANDBOX/wt"
-  assert_output ''
-  [ -s "$PROC_SNAP.cwd" ]
-  (cd "$SANDBOX/wt" && exec -a x bash scripts/test/ci-gate.sh) >/dev/null 2>&1 3>&- &
-  local pid=$!
-  # the process is the event: wait until /proc shows its exec, not for a delay
-  until grep -q ci-gate.sh "/proc/$pid/cmdline" 2>/dev/null; do :; done
-  # the pass's snapshot predates the gate: the next tick sees it
-  run live_wait "$SANDBOX/wt"
-  assert_output ''
-  rm -f "$PROC_SNAP".*
-  proc_snapshot "$PROC_SNAP"
-  : > "$PROC_SNAP.ppid"   # a failed ps
-  run live_wait "$SANDBOX/wt"
-  assert_output 'queue'
-  kill "$pid"; wait "$pid" 2>/dev/null || true
-}
-
-@test "a silent agent-land waiting on its checks or the landing slot is a queue gate, whatever its output age (ar-2244)" {
-  # 2026-11-13 agent-1 (#2421 queued behind #2514), agent-13 (#2500) and agent-3 (#2448) were gating
-  # and read "background shell idle over 120m": agent-land waits on a queued run with no limit.
-  mkdir -p "$SANDBOX/wt" "$SANDBOX/other"
-  printf 'sleep 60\n' > "$SANDBOX/wt/agent-land"
+@test "a shell marked with gate-test-run is a gate wait past FLEET_SHELL_STALE_MIN, the same run unmarked is STALLED (ar-11860)" {
+  # 2026-12-28 home-config #2710: the PR's gate asked for a restore drill on asus (6h fsck cap), run over ssh in a
+  # background shell; no time-use.conf line names it, so the row read "background shell is not a gate or test".
+  mkdir -p "$SANDBOX/wt"
+  printf 'sleep 60\n' > "$SANDBOX/wt/restore-drill"
   printf 'gate agent-land\n' > "$SANDBOX/time-use.conf"
   export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
   local pid
-  (cd "$SANDBOX/wt" && exec -a x bash agent-land 2421 --item x) >/dev/null 2>&1 3>&- &
+  # the shipped wrapper, by its repo path, as the stowed one runs: its argv stays in /proc while the command runs
+  (cd "$SANDBOX/wt" && exec "$REPO_ROOT/.local/bin/gate-test-run" 6h bash restore-drill) >/dev/null 2>&1 3>&- &
   pid=$!
-  # the process is the event: wait until /proc shows its exec, not for a delay
-  until grep -q agent-land "/proc/$pid/cmdline" 2>/dev/null; do :; done
+  # the process is the event: wait until /proc shows the wrapper's exec, not for a delay
+  until grep -q gate-test-run "/proc/$pid/cmdline" 2>/dev/null; do kill -0 "$pid" || fail "the wrapper exited before it started"; done
   run live_wait "$SANDBOX/wt"
-  assert_output 'queue'
-  # and the row built from that class stays WORKING with the shell silent for 5h
-  run b shell 0 0 0 300 1 0 0 2421 OPEN PEND 1 - 2/3 x - queue
+  assert_output 'marked'
+  run b shell 0 0 0 400 1 0 0 2710 OPEN PASS 1 - 2/3 x - marked
   assert_output 'WORKING shell'
-  # negative controls: another worktree, and the session's own claude (its argv names agent-land)
-  run live_wait "$SANDBOX/other"
-  assert_output ''
-  kill "$pid"; wait "$pid" 2>/dev/null || true
-  (cd "$SANDBOX/wt" && exec -a claude bash agent-land) >/dev/null 2>&1 3>&- &
+  pkill -P "$pid"; wait "$pid" 2>/dev/null || true
+  # negative control: the same command unmarked is a plain job, and the same 400 minutes read STALLED
+  (cd "$SANDBOX/wt" && exec bash restore-drill) >/dev/null 2>&1 3>&- &
   pid=$!
-  until grep -q agent-land "/proc/$pid/cmdline" 2>/dev/null; do :; done
+  until grep -q restore-drill "/proc/$pid/cmdline" 2>/dev/null; do :; done
   run live_wait "$SANDBOX/wt"
   assert_output ''
+  run b shell 0 0 0 400 1 0 0 2710 OPEN PASS 1 - 2/3 x - jobs
+  assert_output --regexp '^STALLED .*, background shell is not a gate or test$'
   kill "$pid"; wait "$pid" 2>/dev/null || true
 }
 
-@test "a shell running a Unity authoring build reads WORKING, a plain job STALLED (ar-2061)" {
-  # 2026-11-12 unity-core-playground agent-8 (37m) and agent-9 (29m) waited on the Unity slot flock in
-  # scripts/authoring/unity-method.sh and read "background shell is not a gate or test".
-  run b shell 0 0 0 37 1 0 0 875 MERGED PASS 1 - 2/3 x - build
-  assert_output 'WORKING shell'
-  # negative controls: the same minutes on a plain job, and a build past the stale threshold
-  run b shell 0 0 0 37 1 0 0 875 MERGED PASS 1 - 2/3 x - jobs
-  assert_output --partial 'background shell is not a gate or test'
-  run b shell 0 0 0 200 1 0 0 875 MERGED PASS 1 - 2/3 x - build
-  assert_output --partial 'background shell idle over 120m'
-}
-
-@test "live_wait reads a unity-method.sh process as build, after a gate and a test (ar-2061)" {
-  mkdir -p "$SANDBOX/wt/scripts/authoring" "$SANDBOX/other"
-  printf 'sleep 60\n' > "$SANDBOX/wt/scripts/authoring/unity-method.sh"
-  printf 'gate agent-land\ntest bats\nbuild unity-method.sh\n' > "$SANDBOX/time-use.conf"
-  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
-  (cd "$SANDBOX/wt" && exec bash scripts/authoring/unity-method.sh RenderCli) >/dev/null 2>&1 3>&- &
-  local pid=$!
-  # the process is the event: wait until /proc shows its exec, not for a delay
-  until grep -q unity-method.sh "/proc/$pid/cmdline" 2>/dev/null; do kill -0 "$pid" || fail "the build stand-in exited before it started"; done
-  run live_wait "$SANDBOX/wt"
-  assert_output 'build'
-  # negative controls: another worktree, and a conf with no build line
-  run live_wait "$SANDBOX/other"
-  assert_output ''
-  printf 'gate agent-land\ntest bats\n' > "$SANDBOX/time-use.conf"
-  run live_wait "$SANDBOX/wt"
-  assert_output ''
-  kill "$pid"; wait "$pid" 2>/dev/null || true
-}
-
-@test "a live landing-queue gate is WORKING past FLEET_SHELL_STALE_MIN, a gate that is not queued is idle (ar-2346)" {
-  # 2026-11-13 agents 25, 37, 40 and 68 each ran a gate-and-land.sh or ci-gate.sh waiting for its landing
-  # turn behind another PR (checks every 120s, gives up after 280m); the row read idle over 120m.
-  run b shell 0 0 0 200 1 0 0 875 MERGED PASS 1 - 2/3 x - queue
-  assert_output 'WORKING shell'
-  # negative controls: the same minutes on a plain gate, and a finished plan, still read as before
-  run b shell 0 0 0 200 1 0 0 875 MERGED PASS 1 - 2/3 x - gate
-  assert_output 'LANDED PR #875 merged, tree clean, next phase: x, background shell idle over 120m'
-  run b shell 0 0 0 200 1 0 0 875 MERGED PASS 1 - 3/3 - - queue
-  assert_output 'DONE PR #875 merged, tree clean, all 3 phases done, background shell still running'
-}
-
-@test "live_wait reads a gate-and-land.sh, ci-gate.sh, agent-land or gate-line.py --recheck process as queue, and only those (ar-2346)" {
-  mkdir -p "$SANDBOX/wt/scripts/test"
-  printf 'sleep 60\n' > "$SANDBOX/wt/scripts/test/gate-and-land.sh"
-  printf 'gate gh-run-wait\n' > "$SANDBOX/time-use.conf"
-  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
-  local pid
-  # a gate that is not queue-shaped stays a gate: gh-run-wait is a conf gate line, not a queue gate
-  printf 'sleep 60\n' > "$SANDBOX/wt/gh-run-wait"
-  (cd "$SANDBOX/wt" && exec bash gh-run-wait 12 checks) >/dev/null 2>&1 3>&- &
-  pid=$!
-  until grep -q gh-run-wait "/proc/$pid/cmdline" 2>/dev/null; do :; done
-  run live_wait "$SANDBOX/wt"
-  assert_output 'gate'
-  kill "$pid"; wait "$pid" 2>/dev/null || true
-  # the process is the event: wait until /proc shows its exec, not for a delay
-  (cd "$SANDBOX/wt" && exec -a x bash scripts/test/gate-and-land.sh) >/dev/null 2>&1 3>&- &
-  pid=$!
-  until grep -q gate-and-land.sh "/proc/$pid/cmdline" 2>/dev/null; do :; done
-  run live_wait "$SANDBOX/wt"
-  assert_output 'queue'
-  # the same process in another worktree is not this session's
-  mkdir -p "$SANDBOX/other"
-  run live_wait "$SANDBOX/other"
-  assert_output ''
-  kill "$pid"; wait "$pid" 2>/dev/null || true
-  # gate-line.py --recheck is one, and a list from FLEET_QUEUE_GATES replaces the default
-  printf 'sleep 60\n' > "$SANDBOX/wt/gate-line.py"
-  (cd "$SANDBOX/wt" && exec -a x bash gate-line.py --recheck) >/dev/null 2>&1 3>&- &
-  pid=$!
-  until grep -q 'gate-line.py' "/proc/$pid/cmdline" 2>/dev/null; do :; done
-  run live_wait "$SANDBOX/wt"
-  assert_output 'queue'
-  # the queue wait does not depend on time-use.conf being readable
-  FLEET_TIME_USE_CONF="$SANDBOX/missing.conf" run live_wait "$SANDBOX/wt"
-  assert_output 'queue'
-  FLEET_QUEUE_GATES='nothing-like-it' run live_wait "$SANDBOX/wt"
-  assert_output ''
-  # gate-line.py without --recheck is not a queue wait
-  kill "$pid"; wait "$pid" 2>/dev/null || true
-  (cd "$SANDBOX/wt" && exec -a x bash gate-line.py --check) >/dev/null 2>&1 3>&- &
-  pid=$!
-  until grep -q 'gate-line.py' "/proc/$pid/cmdline" 2>/dev/null; do :; done
-  run live_wait "$SANDBOX/wt"
-  assert_output ''
-  kill "$pid"; wait "$pid" 2>/dev/null || true
+@test "gate-test-run kills its command at the cap and passes the command's status through (ar-11860)" {
+  run "$REPO_ROOT/.local/bin/gate-test-run" 1s sleep 30
+  assert_failure 124
+  run "$REPO_ROOT/.local/bin/gate-test-run" 1m bash -c 'exit 3'
+  assert_failure 3
+  run "$REPO_ROOT/.local/bin/gate-test-run" soon true
+  assert_failure 2
+  # timeout 0 is no limit, so a zero cap is refused
+  run "$REPO_ROOT/.local/bin/gate-test-run" 0m true
+  assert_failure 2
+  run "$REPO_ROOT/.local/bin/gate-test-run" 0.0 true
+  assert_failure 2
+  run "$REPO_ROOT/.local/bin/gate-test-run" 1m
+  assert_failure 2
 }
 
 @test "self_wait finds a tail --pid on its own parent under the claude, and nothing else (ar-1118)" {
@@ -470,64 +105,6 @@ load 'common'
   LIVE_PIDS="$LIVE_PIDS $!"
   run self_wait "$!"
   assert_output ''
-}
-
-@test "self_wait finds a tail the shell exec-ed, waiting on its own pid (ar-1118)" {
-  printf 'exec tail --pid=$$ -f /dev/null\n' > "$SANDBOX/waits.sh"
-  setsid bash -c 'bash "$1"; :' _ "$SANDBOX/waits.sh" >/dev/null 2>&1 3>&- &
-  local root=$! tl="" spins=0
-  LIVE_PIDS="-$root"
-  until [ -n "$tl" ] && grep -q tail "/proc/$tl/cmdline" 2>/dev/null; do
-    kill -0 "$root" || fail 'the stand-in exited before tail started'
-    [ $((++spins)) -lt 20000 ] || fail 'tail never started'
-    tl="$(pgrep -P "$root" -x tail || :)"
-  done
-  run self_wait "$root"
-  assert_output 'hung'
-}
-
-@test "a shell waiting on itself is not WORKING, and is a blocker on the row (ar-1118)" {
-  FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120
-  # an open green PR, 25m idle: a real gate would read WORKING shell
-  run b shell 0 0 0 25 1 0 0 875 OPEN PASS 1 - 2/3 next - gate
-  assert_output 'WORKING shell'
-  run b shell 0 0 0 25 1 0 0 875 OPEN PASS 1 - 2/3 next - hung
-  assert_output 'STALLED PR #875 green, not merged, background shell is waiting on itself (tail --pid of its own parent)'
-  # just ended a turn: not yet
-  run b shell 0 0 0 19 1 0 0 875 OPEN PASS 1 - 2/3 next - hung
-  assert_output 'WORKING shell'
-  run work_blockers '' shell 0 0 0 25 1 0 0 875 OPEN PASS 1 - 2/3 next - hung
-  assert_output --partial 'background shell is waiting on itself'
-  # negative controls: any other job names no such blocker, nor does a session that is not in a shell
-  run work_blockers '' shell 0 0 0 25 1 0 0 875 OPEN PASS 1 - 2/3 next - gate
-  refute_output --partial 'waiting on itself'
-  run work_blockers '' idle 0 0 0 25 1 0 0 875 OPEN PASS 1 - 2/3 next - hung
-  refute_output --partial 'waiting on itself'
-  # a finished plan is DONE and told to stop its shell: not a blocker
-  run work_blockers '' shell 0 0 0 25 1 0 0 875 MERGED PASS 1 - 3/3 - - hung
-  assert_output ''
-}
-
-@test "live checkout descendants keep a shell WORKING while an idle sleep loop stays STALLED (ar-1065)" {
-  # Which processes read checkout is probes.rs a_live_checkout_below_the_claude_reads_checkout_and_a_sleep_loop_reads_nothing.
-  run b shell 0 0 0 33 1 2 0 - - - 1 - 1/2 x - checkout
-  assert_output 'WORKING shell'
-  # A still-live operation retains the same stale-shell limit as gates and tests.
-  run b shell 0 0 0 120 1 2 0 - - - 1 - 1/2 x - checkout
-  assert_output 'STALLED 2 dirty file(s), no PR, background shell idle over 120m'
-  run b shell 0 0 0 33 1 2 0 - - - 1 - 1/2 x - jobs
-  assert_output 'STALLED 2 dirty file(s), no PR, background shell is not a gate or test'
-}
-
-@test "a finished plan is DONE past FLEET_IDLE_MIN even with a background shell" {
-  # 2026-10-27: hub/dotfiles:1 sat 5/5 for over an hour as WORKING shell, never told to wind down.
-  run b shell 0 0 0 20 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'DONE PR #875 merged, tree clean, all 3 phases done, background shell still running'
-  run b shell 0 0 0 19 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'WORKING shell'
-  # an open ask is not finished, and it is the human's, not the shell's
-  run b shell 0 1 0 20 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'NEEDS 1 pending ask(s)'
 }
 
 @test "a running local gate writing Logs/gate.txt is activity, a stale log is not (ar-42)" {
@@ -759,7 +336,7 @@ load 'common'
   # gate-and-land.sh was queued behind #2559 for the landing slot, so no Tests run was on its head
   # yet, and Checks' Merge gate line refused the head until one is.
   landed_fixture
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache" FLEET_SHELL_STALE_MIN=30
+  export MAIN_CACHE="$SANDBOX/cache" FLEET_SHELL_STALE_MIN=30
   job 77 'Harness tests:success' 'Merge gate line:failure'
   ledger feat/x '[]'; open_pr FAIL 77
   PANEL_STATUS=shell PANEL_JOB=gate panel "$SANDBOX/wt" "$SANDBOX/plan.md"
@@ -797,7 +374,7 @@ load 'common'
   # unity-core-playground-agent-3 (run 42525454189): ci-gate.sh ran on in the worktree after the Bash call that started
   # it with & returned, the session read idle, and live_wait never ran, so the row read STALLED.
   landed_fixture
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache" FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
+  export MAIN_CACHE="$SANDBOX/cache" FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
   printf 'gate ci-gate.sh\n' > "$FLEET_TIME_USE_CONF"
   mkdir -p "$SANDBOX/wt/scripts/test"
   printf 'sleep 60\n' > "$SANDBOX/wt/scripts/test/ci-gate.sh"
@@ -833,7 +410,7 @@ load 'common'
   red="[$(run_row Tests completed '"failure"' h 1),$(run_row Tests completed '"success"' h 2),$(run_row Lint completed '"failure"' h 3),$(run_row Docs completed '"cancelled"' h 4)]"
   # the runs are the ledger's rows on feat/x (src/sessions/runs.rs branch_runs); a new set clears the pass cache
   git init -q "$SANDBOX/one"; git -C "$SANDBOX/one" remote add origin git@github.com:o/one.git
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/main"; CACHE="$SANDBOX/pass"
+  export MAIN_CACHE="$SANDBOX/main"; CACHE="$SANDBOX/pass"
   runs() { ledger feat/x "$1"; rm -rf "$CACHE"; mkdir -p "$CACHE"; }
   runs "$open"
   # the ledger is asked only once CI decides the line
@@ -903,268 +480,37 @@ load 'common'
   sed -i "s/Background shell command didn't finish/1 background agent didn't finish/" "$SANDBOX/t.jsonl"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = WORKING ]
-}
-
-@test "resume_killed_gate names the newest notice's first killed gate or test until any gate runs, and a finished session is left to DONE (ar-1902)" {
-  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../../.config/agent-panel/time-use.conf"
-  killed_gate_transcript "$SANDBOX/t.jsonl" 'scripts/test/run.sh --filter Playground.PlayTests.OutfitsPlayTests'
-  run resume_killed_gate "$SANDBOX/t.jsonl"
-  assert_output "$(printf 'test scripts/test/run.sh\t2026-11-12T15:43')"
-  # two shells in one notice: a dev server first, then a train wait
-  jq -cn '{type: "assistant", message: {content: [{type: "tool_use", id: "toolu_s", name: "Bash", input: {command: "pnpm dev"}},
-    {type: "tool_use", id: "toolu_w", name: "Bash", input: {command: "gh-run-wait 4321"}}]}}' > "$SANDBOX/t2.jsonl"
-  jq -cn '{type: "user", timestamp: "2026-11-12T15:43:35.000Z", message: {content: "<task-notification>\n<task-id>a</task-id>\n<tool-use-id>toolu_s</tool-use-id>\n<task-id>b</task-id>\n<tool-use-id>toolu_w</tool-use-id>\n<status>stopped</status>\n<summary>2 Background shell commands didn'"'"'t finish before the previous session ended</summary>\n</task-notification>"}}' >> "$SANDBOX/t2.jsonl"
-  run resume_killed_gate "$SANDBOX/t2.jsonl"
-  assert_output "$(printf 'gate gh-run-wait\t2026-11-12T15:43')"
-  run resume_killed_gate "$SANDBOX/missing.jsonl"
-  assert_output ''
-  # any later gate or test clears it (the session landed another way), and a newer notice that killed no gate leaves
-  # the older one standing (ar-1902 review)
-  killed_gate_transcript "$SANDBOX/t.jsonl"
-  cp "$SANDBOX/t.jsonl" "$SANDBOX/t3.jsonl"
-  jq -cn '{type: "assistant", message: {content: [{type: "tool_use", id: "toolu_l", name: "Bash", input: {command: "agent-land 12 --item ucp-634"}}]}}' >> "$SANDBOX/t.jsonl"
-  run resume_killed_gate "$SANDBOX/t.jsonl"
-  assert_output ''
-  jq -cn '{type: "assistant", message: {content: [{type: "tool_use", id: "toolu_x", name: "Bash", input: {command: "sleep 600"}}]}}' >> "$SANDBOX/t3.jsonl"
-  jq -cn '{type: "user", timestamp: "2026-11-13T09:00:00.000Z", message: {content: "<task-notification>\n<tool-use-id>toolu_x</tool-use-id>\n<status>stopped</status>\n<summary>Background shell command didn'"'"'t finish before the previous session ended</summary>\n</task-notification>"}}' >> "$SANDBOX/t3.jsonl"
-  run resume_killed_gate "$SANDBOX/t3.jsonl"
-  assert_output "$(printf 'gate gate-and-land.sh\t2026-11-12T15:43')"
-  # stopped_bucket over such a gate: stops.rs a_nightly_red_a_conflict_and_a_red_ci_keep_their_row_over_a_killed_gate
-  # every phase ticked and the PR merged: finished, so not this row's
-  landed_fixture
+  # every phase ticked and the PR merged: finished, so not this row's (which gate it names: tasks.rs
+  # resume_killed_gate_names_the_newest_notices_first_killed_gate_or_test_until_any_gate_runs)
   phases_plan '- [x] Phase 1: fleet-sessions (#875)'
   killed_gate_transcript "$SANDBOX/t.jsonl"
-  PANEL_TRANSCRIPT="$SANDBOX/t.jsonl" PANEL_IDLE_S=300 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  PANEL_IDLE_S=300 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" != STALLED ]
 }
 
-@test "self_wait reads a tail --pid on another process as an event wait, and the row stays WORKING (ar-2426)" {
-  # 2026-11-14: a `tail --pid <pid>` waiting on another process, the event wait the rules ask for,
-  # read "background shell is not a gate or test" and drew a nudge.
-  setsid bash -c 'sleep 60 & bash -c "tail --pid=\$1 -f /dev/null; :" _ "$!"; :' >/dev/null 2>&1 3>&- &
-  local root=$! tl="" spins=0
-  LIVE_PIDS="-$root"
-  until [ -n "$tl" ] && grep -q tail "/proc/$tl/cmdline" 2>/dev/null; do
-    kill -0 "$root" || fail 'the stand-in exited before tail started'
-    [ $((++spins)) -lt 20000 ] || fail 'tail never started'
-    # its own session only: before the inner bash forked, `pgrep -P 0` found a CI job pod's PID 1, `tail -f /dev/null`
-    tl="$(pgrep -s "$root" -x tail || :)"   # none yet is exit 1, not a failure
-  done
-  run self_wait "$root"
-  assert_output 'wait'
-  FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120
-  run b shell 0 0 0 25 1 0 0 875 MERGED PASS 1 - 2/3 x - wait
-  assert_output 'WORKING shell'
-  # past FLEET_SHELL_STALE_MIN it is bucketed on its facts, as a gate is
-  run b shell 0 0 0 120 1 0 0 875 MERGED PASS 1 - 2/3 x - wait
-  assert_output 'LANDED PR #875 merged, tree clean, next phase: x, background shell idle over 120m'
-  # a tail on a shell further up its own tree than its parent is hung, not a wait
-  setsid bash -c 'bash -c '\''g=$$ bash -c "tail --pid=\$g -f /dev/null; :"; :'\''; :' >/dev/null 2>&1 3>&- &
-  local deep=$!
-  LIVE_PIDS="$LIVE_PIDS -$deep"; spins=0
-  until pgrep -s "$deep" -x tail >/dev/null; do
-    kill -0 "$deep" || fail 'the deep stand-in exited before tail started'
-    [ $((++spins)) -lt 20000 ] || fail 'deep tail never started'
-  done
-  run self_wait "$deep"
-  assert_output 'hung'
-  # negative control: a shell the transcript could not class, with no such tail, is still not a wait
-  run b shell 0 0 0 25 1 0 0 875 MERGED PASS 1 - 2/3 x - jobs
-  assert_output 'LANDED PR #875 merged, tree clean, next phase: x, background shell is not a gate or test'
-}
+@test "end to end: a forgejo-only clone's open PR under a CI status poll is a gate wait, not LANDED (ar-11283)" {
+  # 2026-12-22 home-config-agent-1, PR #2672: the clone's one remote is `forgejo`, so no PR store key and no base were
+  # read, and its curl poll of the commit status was a plain job: LANDED 'clean, nothing on the branch'.
+  landed_fixture
+  export MAIN_CACHE="$SANDBOX/cache" SO_FORGEJO_HOSTS=fj.example
+  local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t) poll job
+  echo a > "$SANDBOX/wt/a.txt"; "${g[@]}" add a.txt; "${g[@]}" commit -q -m a
+  "${g[@]}" remote rename origin forgejo
+  "${g[@]}" remote set-url forgejo https://fj.example/o/r.git
+  rm "$LEDGER_DIR/prs.tsv"
+  printf 'feat/x\t9\tOPEN\tPENDING\t%s\t-\n' "$("${g[@]}" rev-parse HEAD)" > "$LEDGER_DIR/prs_fj.example_o_r.tsv"
+  # the poll and its class are a line of the golden agent-core's cargo test holds time_use.rs to under the shipped conf
+  IFS=$'\t' read -r job poll < <(grep -F 'commits/d81ce70b/status' "$REPO_ROOT/tests/fixtures/time-use-commands.tsv")
+  [[ "$poll" == 'for i in '* ]] || fail "the golden has no commit status poll: $poll"
+  assert_equal "$job" gate
+  PANEL_STATUS=shell PANEL_JOB="$job" panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  assert_equal "$(jq -c '[.bucket, .reason, .pr, .pr_state, .ci]' <<<"$output")" '["WORKING","shell","9","OPEN","PENDING"]'
 
-@test "self_wait reads a background gh event listen as an event wait, and a gh command that is not one as nothing (ar-5664)" {
-  # 2026-11-24 dotfiles-agent-20 waited on #3501 with a background `gh event listen` and read STALLED
-  # "background shell is not a gate or test". perl's $0 gives the stand-in gh's own command line.
-  stand_in() {
-    printf '%s\n' "perl -e '\$0 = \"$1\"; sleep 60'; :" > "$SANDBOX/$2.sh"
-    setsid bash -c 'bash "$1"; :' _ "$SANDBOX/$2.sh" >/dev/null 2>&1 3>&- &
-    SI_ROOT=$!
-    local spins=0
-    LIVE_PIDS="${LIVE_PIDS:-} -$SI_ROOT"   # teardown kills it, pass or fail
-    until pgrep -s "$SI_ROOT" -f "^$1" >/dev/null; do
-      kill -0 "$SI_ROOT" || fail "the $2 stand-in exited before it started"
-      [ $((++spins)) -lt 20000 ] || fail "the $2 stand-in never started"
-    done
-  }
-  stand_in 'gh event listen --resource PR_kwDOabc' listen
-  run self_wait "$SI_ROOT"
-  assert_output 'wait'
-  FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120
-  run b shell 0 0 0 25 1 0 0 875 OPEN PENDING 1 - 1/3 x - wait
-  assert_output 'WORKING shell'
-  # a global flag before the subcommand is the same wait
-  stand_in 'gh -R o/r event listen --resource PR_kwDOabc' flagged
-  run self_wait "$SI_ROOT"
-  assert_output 'wait'
-  # negative control: another gh command under the claude is no event wait
-  stand_in 'gh event list' other
-  run self_wait "$SI_ROOT"
-  assert_output ''
-}
-
-# A phase a live cron of the session runs is the session's own, in place (ar-2449: the coordinator
-# hub/dotfiles:1 read LANDED "P3 land today" and drew a wind-down nudge while its hourly cron ran P3).
-@test "a next phase a live cron runs reads WORKING, not LANDED; the same row with no cron stays LANDED (ar-2449)" {
-  # args: status plan asks heavy idle git dirty ahead pr state ci in_pr red phases next conflicts job names landed item train cron
-  run b idle 0 0 0 30 1 0 0 - - - 1 - 1/3 'P3 land today' - - - - - - yes
-  assert_output 'WORKING clean, nothing on the branch, a live cron runs its next phase: P3 land today'
-  run b idle 0 0 0 30 1 0 0 - - - 1 - 1/3 'P3 land today' - - - - - - -
-  assert_output 'LANDED clean, nothing on the branch, next phase: P3 land today'
-  # the same through a merged PR
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 1/3 'P3 land today' - - - - - - yes
-  assert_output 'WORKING PR #875 merged, tree clean, a live cron runs its next phase: P3 land today'
-  # a cron does not hide unlanded work, an open ask or a finished plan
-  run b idle 0 0 0 30 1 3 0 - - - 1 - 1/3 'P3' - - - - - - yes
-  assert_output 'STALLED 3 dirty file(s), no PR'
-  run b idle 0 1 0 30 1 0 0 - - - 1 - 1/3 'P3' - - - - - - yes
-  assert_output --partial 'NEEDS'
-  run b idle 0 0 0 30 1 0 0 - - - 1 - 3/3 - - - - - - - yes
-  assert_output --partial 'DONE'
-}
-
-@test "pending_wakes cron: a recurring job is live until cancelled, after the claude start, and under 7 days old (ar-2449)" {
-  local t="$BATS_TEST_TMPDIR/t.jsonl" now start
-  now="$(date -u -d 2026-11-16T12:00:00Z +%s)"; start="$(date -u -d 2026-11-14T00:00:00Z +%s)"
-  {
-    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Scheduled recurring job zzzz"}]}}'   # prose, not a result
-    cron_line 2026-11-15T10:00:00.123Z 'Scheduled recurring job a6a8114f (Every hour at :17). Next run: Nov 15 11:17am. Session-only.'
-  } > "$t"
-  run pending_wakes "$t" "$start" "$now"; assert_line --regexp $'^cron\t'
-  # a one-shot is not in-place work
-  cron_line 2026-11-15T10:00:00Z 'Scheduled one-shot task f0f8a782 (43 9 13 11 *). Next run: Nov 13 9:43am.' > "$BATS_TEST_TMPDIR/o.jsonl"
-  run pending_wakes "$BATS_TEST_TMPDIR/o.jsonl" "$start" "$now"; refute_output --partial $'cron\t'
-  # cancelled
-  cron_line 2026-11-15T20:00:00Z 'Cancelled job a6a8114f.' >> "$t"
-  run pending_wakes "$t" "$start" "$now"; refute_output --partial $'cron\t'
-  # a second job keeps it live, a cancel of the first notwithstanding
-  cron_line 2026-11-15T21:00:00Z 'Scheduled recurring job b7b7b7b7 (7,27,47 * * * *). Next run: x. Session-only.' >> "$t"
-  run pending_wakes "$t" "$start" "$now"; assert_line --regexp $'^cron\t'
-  # made before this claude started: the process that held it is gone
-  run pending_wakes "$t" "$(date -u -d 2026-11-15T22:00:00Z +%s)" "$now"; refute_output --partial $'cron\t'
-  # past the 7-day expiry
-  run pending_wakes "$t" "$start" "$(date -u -d 2026-11-23T00:00:00Z +%s)"; refute_output --partial $'cron\t'
-  # no transcript, no cron
-  run pending_wakes "$BATS_TEST_TMPDIR/none.jsonl" "$start" "$now"; refute_output --partial $'cron\t'
-}
-
-@test "pending_wakes cron: a durable job survives a resume; an unknown claude start counts no session-only job (ar-2449)" {
-  local t="$BATS_TEST_TMPDIR/d.jsonl" now start
-  now="$(date -u -d 2026-11-16T12:00:00Z +%s)"; start="$(date -u -d 2026-11-16T00:00:00Z +%s)"
-  cron_line 2026-11-15T10:00:00Z 'Scheduled recurring job c1c1c1c1 (Every hour at :17). Next run: x. Written to disk.' > "$t"
-  run pending_wakes "$t" "$start" "$now"; assert_line --regexp $'^cron\t'
-  cron_line 2026-11-15T10:00:00Z 'Scheduled recurring job d2d2d2d2 (Every hour at :17). Next run: x. Session-only (not written to disk, dies when Claude exits).' > "$t"
-  run pending_wakes "$t" "$start" "$now"; refute_output --partial $'cron\t'
-  run pending_wakes "$t" - "$now"; refute_output --partial $'cron\t'
-  cron_line 2026-11-16T10:00:00Z 'Scheduled recurring job d2d2d2d2 (Every hour at :17). Next run: x. Session-only (not written to disk, dies when Claude exits).' > "$t"
-  run pending_wakes "$t" "$start" "$now"; assert_line --regexp $'^cron\t'
-}
-
-@test "pending_wakes cron: a session-only job that fires after the claude start is live; one that fired only before is not (ar-2604)" {
-  local t="$BATS_TEST_TMPDIR/f.jsonl" now start
-  now="$(date -u -d 2026-11-17T12:00:00Z +%s)"; start="$(date -u -d 2026-11-16T17:18:00Z +%s)"
-  {
-    cron_line 2026-11-13T10:00:00Z 'Scheduled recurring job a6a8114f (Every hour at :17). Next run: x. Session-only (not written to disk, dies when Claude exits).'
-    fire_line 2026-11-16T10:36:32.100Z a6a8114f
-  } > "$t"
-  run pending_wakes "$t" "$start" "$now"; refute_output --partial $'cron\t'
-  fire_line 2026-11-16T17:36:32.100Z a6a8114f >> "$t"
-  run pending_wakes "$t" "$start" "$now"; assert_line --regexp $'^cron\t'
-  # an unknown claude start still counts no session-only job, fired or not
-  run pending_wakes "$t" - "$now"; refute_output --partial $'cron\t'
-  # a fire of another id does not revive it, and a cancel after the fire ends it
-  { cron_line 2026-11-13T10:00:00Z 'Scheduled recurring job a6a8114f (Every hour at :17). Next run: x. Session-only.'; fire_line 2026-11-16T17:36:00Z ffffffff; } > "$t"
-  run pending_wakes "$t" "$start" "$now"; refute_output --partial $'cron\t'
-  { cron_line 2026-11-13T10:00:00Z 'Scheduled recurring job a6a8114f (Every hour at :17). Next run: x. Session-only.'; fire_line 2026-11-16T17:36:00Z a6a8114f
-    cron_line 2026-11-16T18:00:00Z 'Cancelled job a6a8114f.'; } > "$t"
-  run pending_wakes "$t" "$start" "$now"; refute_output --partial $'cron\t'
-  # past the 7-day expiry of the job, fires or not
-  { cron_line 2026-11-13T10:00:00Z 'Scheduled recurring job a6a8114f (Every hour at :17). Next run: x. Session-only.'; fire_line 2026-11-16T17:36:00Z a6a8114f; } > "$t"
-  run pending_wakes "$t" "$start" "$(date -u -d 2026-11-21T00:00:00Z +%s)"; refute_output --partial $'cron\t'
-}
-
-@test "pending_wakes: a one-shot cron waits until it fires, is cancelled or its time passes (ar-3598)" {
-  local t="$BATS_TEST_TMPDIR/w.jsonl" now start at
-  now="$(date -u -d 2026-11-19T01:03:00Z +%s)"; start="$(date -u -d 2026-11-18T20:00:00Z +%s)"; at="$(date -u -d 2026-11-19T04:33:00Z +%s)"
-  result_line 2026-11-18T22:00:00.5Z 'Scheduled one-shot task a31852b4 (33 4 19 11 *). Next run: Nov 19 4:33am. Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete.' \
-    "{\"id\":\"a31852b4\",\"recurring\":false,\"durable\":false,\"nextFireAt\":${at}000}" > "$t"
-  run pending_wakes "$t" "$start" "$now"; assert_output "$(printf 'once\ta31852b4\t%s' "$at")"
-  # a one-shot is no recurring cron
-  run pending_wakes "$t" "$start" "$now"; refute_output --partial $'cron\t'
-  # past its time, fired, cancelled, or made before this claude started (session-only): nothing
-  run pending_wakes "$t" "$start" "$((at + 1))"; assert_output ''
-  run pending_wakes "$t" "$(date -u -d 2026-11-18T23:00:00Z +%s)" "$now"; assert_output ''
-  run pending_wakes "$t" - "$now"; assert_output ''
-  cp "$t" "$t.f"; fire_line 2026-11-19T00:00:00Z a31852b4 >> "$t.f"
-  run pending_wakes "$t.f" "$start" "$now"; assert_output ''
-  cp "$t" "$t.c"; cron_line 2026-11-19T00:00:00Z 'Cancelled job a31852b4.' >> "$t.c"
-  run pending_wakes "$t.c" "$start" "$now"; assert_output ''
-  # a recurring job reads as cron, beside the one-shot, the one with a known time first
-  cron_line 2026-11-18T22:10:00Z 'Scheduled recurring job b7b7b7b7 (7,27,47 * * * *). Next run: x. Session-only.' >> "$t"
-  run pending_wakes "$t" "$start" "$now"
-  assert_output "$(printf 'once\ta31852b4\t%s\ncron\tb7b7b7b7\t-' "$at")"
-}
-
-@test "pending_wakes: the last ScheduleWakeup waits its delay; a stop ends it (ar-3598)" {
-  local t="$BATS_TEST_TMPDIR/s.jsonl" start now
-  start="$(date -u -d 2026-11-20T10:00:00Z +%s)"; now="$(date -u -d 2026-11-20T12:30:00Z +%s)"
-  { wakeup_line 2026-11-20T11:00:00Z '{"delaySeconds": 600, "prompt": "p"}'
-    wakeup_line 2026-11-20T12:10:00Z '{"delaySeconds": 1800, "prompt": "p"}'; } > "$t"
-  run pending_wakes "$t" "$start" "$now"; assert_output "$(printf 'wakeup\t-\t%s' "$(date -u -d 2026-11-20T12:40:00Z +%s)")"
-  # the runtime clamps the delay to 3600s
-  wakeup_line 2026-11-20T12:20:00Z '{"delaySeconds": 99999, "prompt": "p"}' > "$t.l"
-  run pending_wakes "$t.l" "$start" "$now"; assert_output "$(printf 'wakeup\t-\t%s' "$(date -u -d 2026-11-20T13:20:00Z +%s)")"
-  wakeup_line 2026-11-20T12:20:00Z '{"stop": true}' >> "$t"
-  run pending_wakes "$t" "$start" "$now"; assert_output ''
-  # one already due, or one an earlier claude set, is nothing
-  wakeup_line 2026-11-20T11:00:00Z '{"delaySeconds": 600}' > "$t.d"
-  run pending_wakes "$t.d" "$start" "$now"; assert_output ''
-  run pending_wakes "$t.l" "$(date -u -d 2026-11-20T12:25:00Z +%s)" "$now"; assert_output ''
-  # the ScheduleWakeup schema an api-request line carries is no call
-  printf '{"type":"api-request-blob","tools":[{"name":"ScheduleWakeup","input":{"delaySeconds":600}}]}\n' > "$t.b"
-  run pending_wakes "$t.b" "$start" "$now"; assert_output ''
-}
-
-@test "pending_wakes: an armed Monitor waits until it expires or its task notification or TaskStop ends it (ar-3598, ar-4158)" {
-  local t="$BATS_TEST_TMPDIR/m.jsonl" start now
-  start="$(date -u -d 2026-11-20T10:00:00Z +%s)"; now="$(date -u -d 2026-11-20T12:10:00Z +%s)"
-  result_line 2026-11-20T12:00:00Z 'Monitor started (task blf2qpuvu, expires in 30m unless the source ends first).' \
-    '{"taskId":"blf2qpuvu","timeoutMs":1800000,"persistent":false}' > "$t"
-  run pending_wakes "$t" "$start" "$now"; assert_output "$(printf 'monitor\tblf2qpuvu\t%s' "$(date -u -d 2026-11-20T12:30:00Z +%s)")"
-  run pending_wakes "$t" "$start" "$(date -u -d 2026-11-20T12:31:00Z +%s)"; assert_output ''
-  # a running notice is an event, not the end; a completed one, or another task's, as named
-  cp "$t" "$t.r"; notice_line 2026-11-20T12:05:00Z blf2qpuvu running >> "$t.r"; notice_line 2026-11-20T12:05:00Z other completed >> "$t.r"
-  run pending_wakes "$t.r" "$start" "$now"; assert_output --partial 'monitor	blf2qpuvu'
-  notice_line 2026-11-20T12:06:00Z blf2qpuvu completed >> "$t.r"
-  run pending_wakes "$t.r" "$start" "$now"; assert_output ''
-  # Claude Code can write the end notice before the "Monitor started" line (a source that ends at once)
-  { notice_line 2026-11-20T12:00:00.725Z blf2qpuvu completed; cat "$t"; } > "$t.o"
-  run pending_wakes "$t.o" "$start" "$now"; assert_output ''
-  # a TaskStop result ends it with no notification: the JSON tool_result Claude Code writes, or the bare text; a
-  # stop of another task, or the words inside some other output, do not (ar-4158)
-  cp "$t" "$t.s"; result_line 2026-11-20T12:03:00Z '{"message":"Successfully stopped task: other (sleep 9)","task_id":"other"}' '{"task_id":"other"}' >> "$t.s"
-  result_line 2026-11-20T12:03:30Z 'grep says: Successfully stopped task: blf2qpuvu' '{}' >> "$t.s"
-  run pending_wakes "$t.s" "$start" "$now"; assert_output --partial 'monitor	blf2qpuvu'
-  result_line 2026-11-20T12:04:00Z '{"message":"Successfully stopped task: blf2qpuvu (tail -f x)","task_id":"blf2qpuvu"}' '{"task_id":"blf2qpuvu"}' >> "$t.s"
-  run pending_wakes "$t.s" "$start" "$now"; assert_output ''
-  cp "$t" "$t.b"; result_line 2026-11-20T12:04:00Z 'Successfully stopped task: blf2qpuvu' '{}' >> "$t.b"
-  run pending_wakes "$t.b" "$start" "$now"; assert_output ''
-  # a persistent Monitor has no expiry, so it holds 7 days, as a recurring cron does
-  result_line 2026-11-20T12:00:00Z 'Monitor started (task p1p1p1p1, persistent).' '{"taskId":"p1p1p1p1","timeoutMs":1800000,"persistent":true}' > "$t.p"
-  run pending_wakes "$t.p" "$start" "$(date -u -d 2026-11-20T18:00:00Z +%s)"; assert_output "$(printf 'monitor\tp1p1p1p1\t-')"
-  run pending_wakes "$t.p" "$start" "$(date -u -d 2026-11-27T13:00:00Z +%s)"; assert_output ''
-  # a fire row with no taskId is skipped, not a jq error that blanks every wake
-  echo '{"type":"system","subtype":"scheduled_task_fire","timestamp":"2026-11-20T12:30:00Z"}' >> "$t.p"
-  run pending_wakes "$t.p" "$start" "$(date -u -d 2026-11-20T18:00:00Z +%s)"; assert_output "$(printf 'monitor\tp1p1p1p1\t-')"
-}
-
-@test "wake_phrase names the soonest wake in words and counts the rest (ar-3598)" {
-  local at; at="$(date -u -d 2026-11-19T04:33:00Z +%s)"
-  export TZ=UTC
-  run wake_phrase < <(printf 'once\ta318\t%s\ncron\tb7b7\t-\n' "$at"); assert_output 'a one-shot cron a318 at Thu 04:33, +1 more'
-  run wake_phrase < <(printf 'monitor\tm1\t%s\n' "$at"); assert_output 'a Monitor m1 until Thu 04:33'
-  run wake_phrase < <(printf 'wakeup\t-\t%s\n' "$at"); assert_output 'a ScheduleWakeup at Thu 04:33'
-  run wake_phrase < <(printf 'cron\tb7b7\t-\n'); assert_output 'a recurring cron b7b7'
-  run wake_phrase </dev/null; assert_output ''
+  # NEGATIVE CONTROL: the same shell classed a plain job is named as one, beside the PR that is still read
+  PANEL_STATUS=shell PANEL_JOB=jobs panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_equal "$(jq -r .reason <<<"$output")" 'PR #9 CI running, background shell is not a gate or test'
 }

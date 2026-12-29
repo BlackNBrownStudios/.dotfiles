@@ -26,6 +26,7 @@ setup() {
   cp "$seed/lessons/p.md" "$seed/lessons/_archive/p-evidence.md"
   printf '{"could_start":0}\n' > "$seed/dispatch/headroom.json"
   printf '0\n' > "$seed/bench/findings.last"
+  printf '{"as_of":0}\n' > "$seed/bench/prs.json"
   printf '0\nk=0\n' > "$seed/bench/chain.0.counts"
   printf '0\nk=0\n' > "$seed/bench/chain.1796.counts"
   printf '0\n' > "$seed/bench/chain.orphans.tsv"
@@ -97,3 +98,14 @@ notes_clone() {
 notes_on() { local m="$1"; shift; HOME="$SANDBOX/home-$m" NOTES_DIR="$SANDBOX/$m" "$BIN" --store notes "$@"; }
 
 pages() { grep -c '^agent-notify' "$NOTES_FIXTURE/calls.log" 2>/dev/null || true; }
+
+# run_item <machine> <slug>: a running item with a run header, as a worker's start writes it. The body
+# is load-bearing: it keeps a requeued copy above git's 50% rename similarity, so the driver sees one item.
+run_item() {
+  mkdir -p "$SANDBOX/$1/queue/running"
+  { printf 'slug: %s\nproject: p\nagent: ocfree\nqueued: 2026-11-23T21:19:07Z\nowner: agent\n' "$2"
+    printf 'session: lab:w-29\naccount: ocfree\norigin: run\nmodel: beam\nhost: b\nstarted: 2026-11-23T21:38:06Z\n'
+    printf 'sessions: ses_1\nlane_run: caff\n---\nfix(x): a task title long enough to read as one item\n'
+    printf 'The body of the item, so a requeue that drops the run header is still the same file to git rename detection.\n'; } > "$SANDBOX/$1/queue/running/$2.md"
+  on "$1" --now >/dev/null
+}

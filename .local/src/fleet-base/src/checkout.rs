@@ -2,19 +2,33 @@
 
 use std::path::{Path, PathBuf};
 
-/// This binary's own path, canonical. `/proc/self/exe` reads `<path> (deleted)` once a rebuild
-/// replaces the file under a running process, so the suffix goes and the path names the new build.
-#[allow(clippy::disallowed_methods)] // the one reader of current_exe, which strips the suffix
+/// This binary's file, to run it again: Err once a deploy removed it, so a caller can fall back
+/// to the tool on PATH. A caller that only finds its checkout by the path reads [`own_path`].
 pub fn own_exe() -> std::io::Result<PathBuf> {
-    let exe = std::env::current_exe()?;
-    let text = exe.to_string_lossy();
-    PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text)).canonicalize()
+    own_path()?.canonicalize()
+}
+
+/// Where this binary is or was, canonical: how a run finds its checkout. A deploy can remove the
+/// file under a long run, which must still find it (ar-11429: a merge queue wait whose target
+/// folder went could not write its item).
+#[allow(clippy::disallowed_methods)] // the one reader of current_exe, which strips the suffix
+pub fn own_path() -> std::io::Result<PathBuf> {
+    exe_path(&std::env::current_exe()?)
+}
+
+/// The path in `/proc/self/exe`'s text, which reads `<path> (deleted)` once the file is replaced
+/// or removed under a running process. That path is canonical already and may name nothing now.
+fn exe_path(exe: &Path) -> std::io::Result<PathBuf> {
+    match exe.to_string_lossy().strip_suffix(" (deleted)") {
+        Some(gone) => Ok(PathBuf::from(gone)),
+        None => exe.canonicalize(),
+    }
 }
 
 /// `<checkout>/.local`, from this binary at `<checkout>/.local/src/target/release/<bin>`:
 /// the shared bash libs sit in its `lib/`. Resolved from the binary, as `bash_dir` resolves a tool.
 pub fn local() -> Result<PathBuf, String> {
-    local_of(&own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?)
+    local_of(&own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?)
 }
 
 /// [`local`] of the binary at `exe`.
@@ -31,4 +45,26 @@ pub fn local_of(exe: &Path) -> Result<PathBuf, String> {
 /// The settings layer of this binary's checkout; Err says why.
 pub fn settings() -> Result<agent_core::settings::Settings, String> {
     agent_core::settings::Settings::from_env(&agent_core::settings::checkout(&local()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{exe_path, local_of};
+    use crate::test_util::{tool_checkout, Scratch};
+    use std::fs;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_binary_deleted_under_its_run_still_names_its_path_and_checkout() {
+        let s = Scratch::new("deleted");
+        let (_, exe) = tool_checkout(&s.0);
+        fs::create_dir_all(s.0.join(".local/lib")).unwrap();
+        assert_eq!(exe_path(&exe).unwrap(), exe);
+        fs::remove_dir_all(s.0.join(".local/src/target")).unwrap();
+        let gone = PathBuf::from(format!("{} (deleted)", exe.display()));
+        assert_eq!(exe_path(&gone).unwrap(), exe);
+        assert_eq!(local_of(&exe).unwrap(), s.0.join(".local"));
+        // NEGATIVE CONTROL: a path the kernel does not call deleted must exist
+        assert!(exe_path(&exe).is_err());
+    }
 }

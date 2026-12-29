@@ -17,6 +17,7 @@
 //! - `room-read`: the board's `<open> <days>`, then the room line (room.rs).
 //! - `chain-counts` and `pipeline-read`: chain_run.rs.
 //! - `chain-snapshot` and `chain-unread`: chain_verbs.rs.
+//! - `models-read`, `models-section` and `unrecorded-read`: models_run.rs.
 
 use super::io::{self, Cache};
 use super::reads;
@@ -46,6 +47,7 @@ pub fn answer(c: &Call) -> Option<i32> {
         .or_else(|| super::bottleneck::op(c))
         .or_else(|| super::ledger_run::op(c))
         .or_else(|| super::rules_run::op(c))
+        .or_else(|| super::models_run::op(c))
 }
 
 pub(super) fn cache(c: &Call) -> Result<Cache, String> {

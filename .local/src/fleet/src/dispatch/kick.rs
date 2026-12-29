@@ -478,7 +478,7 @@ mod tests {
             "ws",
             NOW - 3000,
             "NOOP",
-            "kick: at the pace target",
+            "kick: run units full",
             NOW - 3500,
         ));
         log.push(kline(
@@ -543,7 +543,7 @@ mod tests {
                 "ws",
                 k + 5,
                 "NOOP",
-                &format!("kick: at the pace target [kick {k}]"),
+                &format!("kick: run units full [kick {k}]"),
                 w,
             ),
         ]

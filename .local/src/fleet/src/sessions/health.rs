@@ -8,11 +8,11 @@ use super::git::{self, pass_fill, NO_LAZY_FETCH};
 use super::gitfacts::{after_slash, has_commit};
 use super::pass::Pass;
 use super::runs;
-use crate::streaks;
-use agent_core::cmd::stdout_of;
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
+use crate::streaks;
+use agent_core::cmd::stdout_of;
 use std::path::Path;
 use std::process::Command;
 
@@ -178,13 +178,14 @@ pub fn main_health(p: &Pass, dir: &str, r: &Rules) -> String {
         return "OK".into();
     };
     let blame = p.file(&format!("blame_{slug}"));
-    let line = pass_fill(
-        &p.file(&format!("main_{slug}")),
-        || match agent_core::forge::remote::git(dir, &["remote", "get-url", "origin"]) {
-            Some(url) => health_fill(p, dir, &url, &blame, r),
-            None => "OK\n".into(),
-        },
-    );
+    let line =
+        pass_fill(
+            &p.file(&format!("main_{slug}")),
+            || match agent_core::forge::remote::name_url(dir) {
+                Some(url) => health_fill(p, dir, &url, &blame, r),
+                None => "OK\n".into(),
+            },
+        );
     let head: Vec<&str> = line
         .lines()
         .next()
@@ -457,10 +458,13 @@ pub fn own_slugs(owner: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
+mod cases;
+
+#[cfg(test)]
+pub(crate) mod tests {
     use super::*;
 
-    const RULES: Rules = Rules {
+    pub(super) const RULES: Rules = Rules {
         partial: r"\((named|affected)\)$",
         stale_hours: 72.0,
         deploy_probes: "Production Smoke",
@@ -472,7 +476,7 @@ mod tests {
         )
     }
 
-    fn arr(rows: &[String]) -> String {
+    pub(super) fn arr(rows: &[String]) -> String {
         format!("[{}]", rows.join(","))
     }
 
@@ -603,7 +607,7 @@ mod tests {
 
     /// A Forgejo-canonical clone whose master went red at a commit (#7) after a green one, pushed
     /// to both remotes, with the forgejo run ledger of the two in `fj-runs.json`; the red sha.
-    fn forgejo_red_main(s: &fleet_base::test_util::Scratch, wt: &std::path::Path) -> String {
+    pub(crate) fn forgejo_red_main(s: &fleet_base::test_util::Scratch, wt: &std::path::Path) -> String {
         use super::super::git::tests::sh;
         let d = wt.to_str().unwrap();
         let sha = |r: &str| agent_core::forge::remote::git(d, &["rev-parse", r]).unwrap();

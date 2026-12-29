@@ -28,7 +28,7 @@ const MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
 
 /// What the readers work from: the probe (cache, TTL, harnesses.json, fleet-host-run, the Prometheus reader, the clock),
 /// the sources file and this host's name, the process table and home, and the settings cli.rs's
-/// `Env` read from pace.conf and the live overrides.
+/// `Env` read from pace.conf.
 pub struct Reader<'a> {
     pub probe: &'a Probe,
     pub sources: String,
@@ -38,12 +38,8 @@ pub struct Reader<'a> {
     /// PACE_SLACK_PCT and RESERVE_PCT as written, scaled by the machine-mode level per pass.
     pub slack: String,
     pub reserve: String,
-    pub overrides: String,
-    pub alert: String,
     /// How long a measured session rate is kept, seconds.
     pub rate_ttl: i64,
-    /// pace.BURN_OVER_PCT in force (usage::over_factor).
-    pub burn_over: String,
 }
 
 /// The cache file's text when it is nonempty and written less than `ttl` seconds ago.
@@ -466,8 +462,6 @@ impl Reader<'_> {
             path: &self.sources,
             accounts: &names,
             home: &home,
-            overrides: &self.overrides,
-            alert: &self.alert,
         };
         sources::parse(&text, &conf)
     }
@@ -601,8 +595,8 @@ impl Reader<'_> {
         Ok(b)
     }
 
-    /// What every row of a pass weighs alike: the inputs' scaled slack and reserves and spend, the
-    /// over factor, and the live sessions and each source's live count with the round's pending
+    /// What every row of a pass weighs alike: the inputs' scaled slack and reserves and spend, and
+    /// the live sessions and each source's live count with the round's pending
     /// starts (CLAUDE_ACCT_PENDING) added, so each pick counts the picks before it.
     fn pass(&self, b: &Base, all: bool) -> Result<Pass, String> {
         let srclive = if all {
@@ -620,7 +614,6 @@ impl Reader<'_> {
             own: b.scaled[2..].to_vec(),
             spend: b.spend.clone(),
             lives: live,
-            over: usage::over_factor(&self.burn_over)?,
             srclive,
         })
     }
@@ -704,7 +697,6 @@ impl Reader<'_> {
             slack: p.slack,
             room_reserve,
             week: WEEK,
-            over: p.over,
             usage: r.usage.clone().unwrap_or(Value::Obj(Vec::new())),
         }))
     }
@@ -748,7 +740,6 @@ struct Pass {
     own: Vec<String>,
     spend: Value,
     lives: Vec<lives::Life>,
-    over: f64,
     srclive: Value,
 }
 
@@ -767,7 +758,7 @@ fn object_of(name: &str, text: &str) -> Option<Value> {
 }
 
 /// The file's mtime in epoch seconds, empty when it is not there.
-fn mtime(p: &Path) -> String {
+pub(crate) fn mtime(p: &Path) -> String {
     fs::metadata(p)
         .and_then(|m| m.modified())
         .ok()
@@ -818,10 +809,7 @@ mod tests {
             home: "/no/home".into(),
             slack: "5".into(),
             reserve: "10".into(),
-            overrides: String::new(),
-            alert: "all".into(),
             rate_ttl: 3600,
-            burn_over: "0".into(),
         }
     }
 

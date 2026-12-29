@@ -1,8 +1,8 @@
 "use strict";
 // The one setting row (plan wher-is-my-human-tidy-charm): a registry key (hub_core::settings_page
-// Item) as one table row, the same on every surface that sets one (Settings' Fleet and Bars tables,
+// Item) as one table row, the same on every surface that sets one (Settings' Fleet table,
 // Flow's intake and dispatch panels). Its cells follow hub_core::settings_rows::SettingRow's columns:
-// the label over its description (ui.md rule 9), its section on the Fleet and Bars tables, the value
+// the label over its description (ui.md rule 9), its section on the Fleet table, the value
 // (the typed input, how long it lasts, Set and End), its source, who set it and since when. A locked
 // row draws the same cells with a locked pill and no input. A click on the label opens the row's detail
 // under it: default, range, readers, scope, who sets it, Promote, and each window of its schedule
@@ -25,7 +25,7 @@ const SETROW_HEAD = `<tr><th data-role="lead">setting</th><th data-role="glance"
 const setrowZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } };
 
 // The typed input: a number in its range, a two-state switch as one button that reads the draft and
-// picks the other (ui.md rule 7), an enum pick, a list as text.
+// picks the other (ui.md rule 7), an enum pick, a list or a model id as text.
 function setrowInput(it, f, k) {
   const attr = (n) => `data-sk="${k}" data-sf="${n}"`;
   if (it.kind === "bool") {
@@ -37,7 +37,7 @@ function setrowInput(it, f, k) {
     const min = it.min != null ? ` min="${it.min}"` : "", max = it.max != null ? ` max="${it.max}"` : "";
     return `<input type="number"${min}${max} step="${it.kind === "int" ? 1 : "any"}" ${attr("value")} value="${esc(f.value)}">`;
   }
-  return `<input type="text" ${attr("value")} value="${esc(f.value)}" placeholder="comma-separated">`;
+  return `<input type="text" ${attr("value")} value="${esc(f.value)}" placeholder="${it.kind === "model" ? "claude-opus-5-5" : "comma-separated"}">`;
 }
 
 // How long it lasts; from-until shows its two fields (the browser's clock) beside the pick.
@@ -99,8 +99,8 @@ function setrowDetail(it, o) {
 
 // One setting as its row, then its detail when opened and its last refusal when there is one. In `o`:
 // open (key -> true), draft(it) (the input's value and span), msg (key -> refusal), said (key -> what
-// Promote printed), maxDays (the longest window), section (draw the row's section cell: the Fleet and
-// Bars tables). A write's controls are settings.js's setPend: the clicked one spins and the key's
+// Promote printed), maxDays (the longest window), section (draw the row's section cell: the Fleet
+// table). A write's controls are settings.js's setPend: the clicked one spins and the key's
 // others are off until it answers.
 function setRow(it, o) {
   const k = esc(it.key), open = !!o.open?.[it.key], span = SETROW_COLS + (o.section ? 1 : 0);

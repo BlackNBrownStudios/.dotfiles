@@ -25,7 +25,10 @@ pub fn effort(it: &Value) -> Result<String, String> {
 /// The launch flags of an item's `context:` (fleet-triage canary queue --context): nothing for
 /// full; domain keeps the repo's CLAUDE.md and AGENTS.md alone, minimal no CLAUDE.md.
 /// --setting-sources drops the files on the subscription, so no --bare (API key only). Every hook
-/// goes, the project's too: there the project settings hold the fleet's hooks. A lane sandbox
+/// goes, the project's too: there the project settings hold the fleet's hooks. Dropping the user
+/// settings drops their skipDangerousModePermissionPrompt as well, so --settings carries it: without
+/// it a bypassPermissions start sits on claude's warning, whose default is "No, exit", and every
+/// domain and minimal run ended unscored with no transcript (ar-11975). A lane sandbox
 /// (`sandbox`, empty for none) is refused, as its --settings and this one would replace each other,
 /// and so is an unknown condition, so a typo never scores as full.
 pub fn context(it: &Value, sandbox: &str) -> Result<String, String> {
@@ -45,7 +48,7 @@ pub fn context(it: &Value, sandbox: &str) -> Result<String, String> {
     }
     // The settings JSON as bash's printf %q quotes it, so the launch line's eval reads it back whole.
     Ok(format!(
-        r#" --setting-sources {src} --disable-slash-commands --settings \{{\"disableAllHooks\":true\}}"#
+        r#" --setting-sources {src} --disable-slash-commands --settings \{{\"disableAllHooks\":true,\"skipDangerousModePermissionPrompt\":true\}}"#
     ))
 }
 
@@ -148,11 +151,15 @@ mod tests {
         assert_eq!(context(&v(r#"{"context":"full"}"#), "strict").unwrap(), "");
         assert_eq!(
             context(&v(r#"{"context":"domain"}"#), "").unwrap(),
-            r#" --setting-sources project,local --disable-slash-commands --settings \{\"disableAllHooks\":true\}"#
+            r#" --setting-sources project,local --disable-slash-commands --settings \{\"disableAllHooks\":true,\"skipDangerousModePermissionPrompt\":true\}"#
         );
         assert!(context(&v(r#"{"context":"minimal"}"#), "")
             .unwrap()
             .starts_with(" --setting-sources local "));
+        // The user settings are dropped, so the bypass warning's skip rides on --settings or the start exits at it
+        assert!(context(&v(r#"{"context":"minimal"}"#), "")
+            .unwrap()
+            .contains(r#"\"skipDangerousModePermissionPrompt\":true"#));
         // NEGATIVE CONTROL: a sandboxed lane and an unknown condition both refuse the start
         assert!(context(&v(r#"{"context":"minimal"}"#), "strict")
             .unwrap_err()

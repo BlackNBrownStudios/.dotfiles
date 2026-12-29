@@ -57,7 +57,7 @@ pub(crate) const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-que
 
 /// The call's flags: the add's values after the verb's parse, the caller's identity and the queue's
 /// settings; with the hold world and the lock's common flags besides.
-pub(super) const FLAGS: [&str; 42] = [
+pub(super) const FLAGS: [&str; 41] = [
     "--map",
     "--project",
     "--mode",
@@ -91,7 +91,6 @@ pub(super) const FLAGS: [&str; 42] = [
     "--me",
     "--plan",
     "--phases",
-    "--phase-keys",
     "--item-takes",
     "--item-held",
     "--why",
@@ -102,10 +101,21 @@ pub(super) const FLAGS: [&str; 42] = [
     "--wake-lib",
 ];
 
-/// How a step ends the add: with an exit it has said, or a failure the caller reports.
+/// How a step ends the add: with an exit it has said, a failure the caller reports, or the row's returned
+/// item (its slug and row) to reopen in place of a new one (returned_work).
 pub(super) enum End {
     Exit(i32),
     Fail(String),
+    Reopen(Promoted),
+}
+
+/// A promote's add that reopens its row's returned item (returned_work): the item, its row, and the tags and
+/// priority the add carried, which the item takes (an `ask:<id>=<options>` tag is the human's answer).
+pub(super) struct Promoted {
+    pub slug: String,
+    pub row: String,
+    pub tags: String,
+    pub priority: String,
 }
 
 impl From<String> for End {
@@ -220,6 +230,8 @@ struct Add<'a> {
     srow: String,
     overlap: String,
     intake: String,
+    /// notes' own line when the board's intake refused the add's row (story::Said's `refused`).
+    refused: String,
 }
 
 impl Add<'_> {
@@ -296,8 +308,34 @@ impl Add<'_> {
     /// the phase closes, as that add names only the row it comes from (ar-11151).
     fn phase_takes(&self) -> String {
         match self.f("--item-takes") {
-            "" if self.from.starts_with("board:") => planscan::closes_now(&self.text),
+            "" => match self.from.strip_prefix("board:") {
+                Some(row) => planscan::closes_now(&self.text, row),
+                None => String::new(),
+            },
             t => t.to_string(),
+        }
+    }
+
+    /// The row's `--why`: the one given, else `epic-turn` for the timed remainder of the caller's
+    /// own plan phase (storyfile::phase_remainder), which the intake gate admits as that phase's pass.
+    fn story_why(&self) -> &str {
+        let why = self.f("--why");
+        if !why.is_empty() || !self.f("--plan").is_empty() {
+            return why;
+        }
+        let me = super::add::env("AGENT_QUEUE_ITEM").unwrap_or_default();
+        if me.is_empty() || me == self.r.slug {
+            return why;
+        }
+        let plan = super::gate::find_item(self.dir, &me)
+            .ok()
+            .flatten()
+            .map(|f| store::field(&f, "plan"))
+            .unwrap_or_default();
+        if storyfile::phase_remainder(&plan, self.f("--tags"), &self.text) {
+            storyfile::PHASE_PASS
+        } else {
+            why
         }
     }
 
@@ -312,7 +350,7 @@ impl Add<'_> {
             tags: self.f("--tags"),
             plan: self.f("--plan"),
             takes: self.f("--item-takes"),
-            why: self.f("--why"),
+            why: self.story_why(),
             repeat: on(self.c, "--repeat"),
             in_session: on(self.c, "--in-session"),
             ..Default::default()
@@ -354,9 +392,12 @@ impl Add<'_> {
             let rc = self.board_hold(lock)?;
             return exit(rc);
         }
+        if let Some(p) = self.returned_work() {
+            return Err(End::Reopen(p));
+        }
         let takes = format!("{} {}", self.f("--takes"), self.phase_takes());
         let own = waitpath::added(&self.r.slug, self.f("--row"), &self.from, &takes);
-        if let Err(e) = writers::check_add_after(self.dir, &self.after, &own) {
+        if let Err(e) = writers::check_add_after(self.dir, &self.sprof, &self.after, &own) {
             return die(&e);
         }
         if self.running() && !self.carea.is_empty() {
@@ -371,6 +412,28 @@ impl Add<'_> {
         }
         drop(lock);
         Ok(clock::utc_z(clock::now()))
+    }
+
+    /// A promote's row whose newest item went back to it holding work a new item would lose (a PR, a pushed
+    /// branch, a salvage): that item, which the add reopens instead (reopen_promoted, ar-11992). `--repeat` asks
+    /// for new work, so it files a new one.
+    fn returned_work(&self) -> Option<Promoted> {
+        let row = self.from.strip_prefix("board:")?;
+        if on(self.c, "--repeat") {
+            return None;
+        }
+        let f = owners::row_last_done(self.dir, row)?;
+        let field = |k: &str| store::field(&f, k);
+        let work = ["pr", "branch", "salvage"]
+            .iter()
+            .any(|k| !field(k).is_empty());
+        let returned = field("status") == "cancelled" && field("end_reason") == "returned";
+        (returned && work).then(|| Promoted {
+            slug: field("slug"),
+            row: row.to_string(),
+            tags: self.f("--tags").to_string(),
+            priority: self.f("--priority").to_string(),
+        })
     }
 
     /// add_board_hold: an add that is not the queue's to pull, or that waits on a board row, is logged
@@ -410,21 +473,22 @@ impl Add<'_> {
         if rc > 1 {
             return Ok(rc);
         }
-        let kept = self.keep()?;
-        let said = admit::overflow_said(&kept, &self.r.project, &self.r.slug, gates);
+        let (kept, why) = self.keep()?;
+        let said = admit::overflow_said(&kept, &self.r.project, &self.r.slug, gates, &why);
         keep_said(&said);
         let rc = admitops::say(&said);
         Ok(if rc == 0 { admit::EX_HELD } else { rc })
     }
 
-    /// overflow_row: the add's row kept on the board, gated by its gates; its lines as file_story said them.
-    fn keep(&self) -> Step<String> {
+    /// overflow_row: the add's row kept on the board, gated by its gates; its lines as file_story said
+    /// them, and notes' refusal line.
+    fn keep(&self) -> Step<(String, String)> {
         let want = match self.f("--want") {
             "" if tags::requested(self.f("--tags")) => "human",
             w => w,
         };
         let Some(reg) = &self.reg else {
-            return Ok(String::new());
+            return Ok(Default::default());
         };
         let f = Filing {
             keep: "keep",
@@ -434,7 +498,7 @@ impl Add<'_> {
         match file_with(self.c, self.dir, reg, self.n, &f) {
             Ok(said) => {
                 said.err.iter().for_each(|l| eprintln!("{l}"));
-                Ok(said.out.join("\n"))
+                Ok((said.out.join("\n"), said.refused))
             }
             Err(e) => die(&e),
         }
@@ -511,7 +575,14 @@ impl Add<'_> {
             }
         }
         self.story = kept.join("\n");
-        if let Some(msg) = admit::story_refused(&self.story, &self.r.slug) {
+        if admit::refused_row_queues(&self.story, &self.from) {
+            eprintln!(
+                "agent-queue: {} queues with no board row of its own: a second agent's review is a landing's gate, which the board's intake does not hold",
+                self.r.slug
+            );
+            self.story.clear();
+        }
+        if let Some(msg) = admit::story_refused(&self.story, &self.r.slug, &self.refused) {
             eprintln!("{msg}");
             return exit(admit::EX_GATED);
         }
@@ -588,6 +659,7 @@ impl Add<'_> {
             };
             said.err.iter().for_each(|l| eprintln!("{l}"));
             story = said.out.join("\n");
+            self.refused = said.refused;
         }
         self.priority_given = false;
         Ok((story, false))
@@ -713,7 +785,6 @@ impl Add<'_> {
             pr: f("--pr"),
             plan: f("--plan"),
             phases: f("--phases"),
-            phase_keys: f("--phase-keys"),
             from: &self.from,
             agent: f("--agent"),
             now,
@@ -917,6 +988,7 @@ impl<'a> Add<'a> {
             srow: String::new(),
             overlap: String::new(),
             intake: String::new(),
+            refused: String::new(),
             text,
         })
     }

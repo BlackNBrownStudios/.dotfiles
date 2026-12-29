@@ -15,11 +15,10 @@ use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, EX_NO, SWITCHES};
 use super::{addcheck, additem, addops, admission, admit, admitops, gate, store, story};
 use super::{takes, writers};
+use fleet_base::call::{Call, EX_TEMPFAIL};
 use crate::store::caller::Caller;
 use agent_core::admission::Table;
 use agent_core::forge::pr_ref;
-use fleet_base::call::{Call, EX_TEMPFAIL};
-use fleet_base::checkout;
 use project_map::Registry;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -313,23 +312,21 @@ pub(super) fn prio_list() -> String {
 }
 
 /// The plan context of a phase add, which add --plan (planadd.rs) hands each add it runs in this
-/// process: the plan, the phases the item holds, their keys, the rows filed so far, the rows the
+/// process: the plan, the phases the item holds, the rows filed so far, the rows the
 /// phase takes and the gates holding one of those in Waiting.
 #[derive(Default)]
 pub(super) struct Phase {
     pub(super) plan: String,
     pub(super) phases: String,
-    pub(super) keys: String,
     pub(super) rows: String,
     pub(super) takes: String,
     pub(super) held: String,
 }
 
 /// The environment add --plan sets for the notes calls a phase's add makes (filing.rs reads it).
-pub(super) const PHASE_ENV: [&str; 5] = [
+pub(super) const PHASE_ENV: [&str; 4] = [
     "AQ_ITEM_PLAN",
     "AQ_ITEM_PHASES",
-    "AQ_ITEM_PHASE_KEYS",
     "AQ_ROWS_FILED",
     "AQ_ITEM_TAKES",
 ];
@@ -349,14 +346,19 @@ fn drop_phase_env() {
 }
 
 /// The agent-queue program of this binary's checkout, and the checkout's `.local/bin`: this binary
-/// when it is agent-queue, else the one in that bin, for a verb run inside another tool (crate::kept,
-/// hub.rs). Both are found from the binary, never from a path baked in at build time.
+/// when it is agent-queue and its file is still there, else the one in that bin, for a verb run inside
+/// another tool (crate::kept, hub.rs) or after a deploy removed this file. Both are found from the binary, never from a path baked in at build time.
 pub(super) fn own_entry() -> Result<(PathBuf, PathBuf), String> {
-    let exe = checkout::own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
-    let bin = checkout::local_of(&exe)?.join("bin");
+    entry_of(&fleet_base::checkout::own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?)
+}
+
+/// [`own_entry`] of the binary that is or was at EXE (ar-11429: a deploy removed the target folder under an hour-long
+/// merge queue wait, and its stamp's in-process agent-queue could not find its checkout).
+fn entry_of(exe: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let bin = fleet_base::checkout::local_of(exe)?.join("bin");
     let name = super::TOOL.name;
-    if exe.file_name().is_some_and(|f| f == name) {
-        return Ok((exe, bin));
+    if exe.file_name().is_some_and(|f| f == name) && exe.is_file() {
+        return Ok((exe.to_path_buf(), bin));
     }
     Ok((bin.join(name), bin))
 }
@@ -554,6 +556,10 @@ pub(super) fn add_with(args: &[String], s: &Setting, phase: Phase, aq_by: String
         Ok(r) => r,
         Err(End::Exit(rc)) => return kept_exit(rc),
         Err(End::Fail(e)) => return die(e),
+        Err(End::Reopen(p)) => match super::reopen::reopen_promoted(s, &p) {
+            Ok(r) => r,
+            Err(rc) => return rc,
+        },
     };
     overlap_settle(&rec, &a, s);
     if starts_at_add(&a, &caller, &phase, &rec) {
@@ -834,7 +840,6 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ("--me", env("AGENT_QUEUE_ITEM").unwrap_or_default()),
         ("--plan", phase.plan.clone()),
         ("--phases", phase.phases.clone()),
-        ("--phase-keys", phase.keys.clone()),
         ("--item-takes", phase.takes.clone()),
         ("--item-held", phase.held.clone()),
         ("--why", a.why.clone()),
@@ -925,6 +930,31 @@ fn pane_of(sid: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// ar-11429: a deploy removed the target folder under an hour-long merge queue wait, and the stall stamp's
+    /// in-process agent-queue could not find its checkout, so the item was left without one. `/proc/self/exe`'s text for
+    /// a removed file is `fleet_base::checkout::exe_path`'s test; the timed-out wait's stamp is `land::queue::waits`'.
+    #[test]
+    fn a_binary_deleted_under_its_run_still_finds_its_checkouts_agent_queue_ar_11429() {
+        let s = fleet_base::test_util::Scratch::new("own-entry");
+        let (release, bin) = (
+            s.0.join(".local/src/target/release"),
+            s.0.join(".local/bin"),
+        );
+        std::fs::create_dir_all(s.0.join(".local/lib")).unwrap();
+        let (land, queue) = (release.join("agent-land"), release.join("agent-queue"));
+        fleet_base::test_util::write(&queue, "");
+        let want = Ok((bin.join("agent-queue"), bin.clone()));
+        // a live agent-queue is its own entry; any other tool runs its checkout's
+        assert_eq!(entry_of(&queue), Ok((queue.clone(), bin.clone())));
+        assert_eq!(entry_of(&land), want);
+        std::fs::remove_dir_all(s.0.join(".local/src/target")).unwrap();
+        // gone: agent-land and agent-queue both find the checkout's agent-queue, never the removed file
+        assert_eq!(entry_of(&land), want);
+        assert_eq!(entry_of(&queue), want);
+        // NEGATIVE CONTROL: a binary under no checkout finds none
+        assert!(entry_of(std::path::Path::new("/usr/bin/agent-queue")).is_err());
+    }
+
     fn words(s: &[&str]) -> Vec<String> {
         s.iter().map(|w| w.to_string()).collect()
     }
@@ -973,6 +1003,21 @@ mod tests {
         assert!(!from_known("bot"));
         assert!(item_line("item: ar-1.p2"));
         assert!(!item_line("item: Ar-1"));
+    }
+
+    #[test]
+    fn a_promotes_brief_loses_its_item_lines_and_another_adds_task_keeps_them() {
+        let text = |from: &str| {
+            let a = Args {
+                mode: "oneshot".into(),
+                from: from.into(),
+                task: words(&["Paint it.\nitem: old-item"]),
+                ..Args::default()
+            };
+            task_text(&a).unwrap()
+        };
+        assert_eq!(text("board:game:g-9"), "Paint it.");
+        assert_eq!(text("human"), "Paint it.\nitem: old-item");
     }
 
     #[test]

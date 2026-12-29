@@ -70,8 +70,8 @@ pub fn infra_op() -> i32 {
 }
 
 /// This pass's cluster state and the Sentinel trips the shepherd hears: the high and urgent TRIP
-/// ones of `watch-companion-loop tripped` (ERROR is a probe that could not run: triage files no row
-/// for it, ar-3570). Every other trip is owned by its red item or the human sheet. A watch whose red
+/// ones of `watch-companion-loop tripped` (ERROR is a probe that could not run: triage files its
+/// own `errored since` row past its patience, whose red item owns it, ar-3570, ar-11580). Every other trip is owned by its red item or the human sheet. A watch whose red
 /// item is running or queued unheld has an owner, so it raises no line; a held one does not, as no
 /// dispatch pass starts a held item. A watch with an unexpired quarantine is owned by the ask or row
 /// it names until the quarantine ends (ar-4585); that call is bounded, as it asks Alertmanager too.

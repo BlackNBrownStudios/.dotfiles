@@ -271,6 +271,22 @@ mod tests {
     }
 
     #[test]
+    fn the_judges_own_hard_stops_refuse_other_and_ci_sizing_while_the_row_beside_them_stands() {
+        let stops = agent_core::shlib::judge_words("HARD_STOPS");
+        let stops: Vec<&str> = stops.split_whitespace().collect();
+        let mut said = Vec::new();
+        let c = cells(
+            "other@self=0,ci_capacity_ops@repo=0,ship_deploy@repo=0",
+            LEVELS,
+            &stops,
+            &[],
+            &mut |e| said.push(e),
+        );
+        assert!(!c.is_empty() && c.iter().all(|c| c.rule == "ship_deploy"));
+        assert_eq!(said.len(), 2, "{said:?}");
+    }
+
+    #[test]
     fn a_bad_row_is_refused_with_its_reason_and_the_rest_read() {
         let (c, said) = read(
             "external@repo=0 x@repo t@nope=1 u@fleet=1 u@repo=2 ok@self=3",

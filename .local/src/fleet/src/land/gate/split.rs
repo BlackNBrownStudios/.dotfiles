@@ -24,19 +24,25 @@ pub fn gate(c: &Ctx) -> Gate {
     let hits = naming(c, None).or_else(|e| {
         hold::pair_held(c, &format!("the search for open PRs naming {item}"), &e)?;
         // gate: al-split-gate
-        die(format!(
-            "split: the search for open PRs naming {item} failed, nothing touched: {e}; re-run"
-        ))
+        die(search_failed(item, &e))
     })?;
-    let open: Vec<String> = hits
-        .iter()
-        .filter(|p| first_item(p) == *item && !mine(c, p))
-        .map(full)
-        .collect();
     // gate: al-split-gate
-    stop(c, &open, &format!("names {item}"))?;
+    stop(c, &others(c, &hits), &format!("names {item}"))?;
     plan_prs(c, &hits)?;
     pair::gate(c)
+}
+
+/// Why a full landing stops when the search for open PRs naming ITEM failed with E: nothing is touched.
+fn search_failed(item: &str, e: &str) -> String {
+    format!("split: the search for open PRs naming {item} failed, nothing touched: {e}; re-run")
+}
+
+/// The open PRs among HITS, other than this landing's, whose first "Item:" line names the item.
+fn others(c: &Ctx, hits: &[Value]) -> Vec<String> {
+    hits.iter()
+        .filter(|p| first_item(p) == c.item && !mine(c, p))
+        .map(full)
+        .collect()
 }
 
 fn search(c: &Ctx, store_ok: bool) -> open_prs::Ctx {
@@ -274,6 +280,67 @@ mod tests {
         };
         assert!(mine(&c, &pr("o/r", 7, "gh", "")));
         assert!(!mine(&c, &pr("o/r", 7, "fj", "")));
+        // ar-7279: on a Forgejo landing the fj PR is this one, and a gh PR of the same number names the item as another.
+        let c = Ctx {
+            pr_ref: "o/r#7".into(),
+            fj: "forgejo.example/o/r".into(),
+            item: "ship".into(),
+            ..Ctx::default()
+        };
+        let hits = [
+            pr("o/r", 7, "fj", "Item: ship"),
+            pr("o/r", 7, "gh", "Item: ship"),
+        ];
+        assert_eq!(others(&c, &hits), ["o/r#7"]);
+        assert!(mine(&c, &hits[0]) && !mine(&c, &hits[1]));
+    }
+
+    /// ar-7279: an open PR whose first "Item:" line names the item stops a full landing, naming #42 --partial first and
+    /// the other with the full flags. NEGATIVE CONTROL: one naming another item, or this PR, stops nothing.
+    #[test]
+    fn an_open_pr_naming_the_item_stops_a_full_landing_with_the_way_out() {
+        let c = Ctx {
+            pr: "42".into(),
+            pr_ref: "o/r#42".into(),
+            fj: "forgejo.example/o/r".into(),
+            item: "ship".into(),
+            ..Ctx::default()
+        };
+        let hits = [
+            pr("o/p", 57, "fj", "Item: ship"),
+            pr("o/r", 42, "fj", "Item: ship"),
+            pr("o/q", 9, "fj", "Item: other"),
+        ];
+        let open = others(&c, &hits);
+        assert_eq!(open, ["o/p#57"]);
+        let Err(Stop::Die(why)) = stop(&c, &open, "names ship") else {
+            panic!("a full landing went on")
+        };
+        assert!(why.starts_with("o/p#57 is open and names ship, which a full landing would close: land #42 --partial (agent-land 42 --item ship --partial), then o/p#57 with the full flags (agent-land 57 --repo o/p --item ship)"), "{why}");
+        assert!(others(&c, &hits[1..]).is_empty());
+        assert!(stop(&c, &[], "names ship").is_ok());
+    }
+
+    /// ar-7279: a --partial landing skips the split gate before any search (a search here would reach the live forge).
+    #[test]
+    fn a_partial_landing_runs_no_search() {
+        let c = Ctx {
+            partial: true,
+            pr_ref: "o/r#42".into(),
+            fj: "forgejo.example/o/r".into(),
+            item: "ship".into(),
+            ..Ctx::default()
+        };
+        assert!(gate(&c).is_ok());
+    }
+
+    /// ar-7279: a failed search (GitHub's rate limit on a Forgejo landing) stops the landing, touching nothing.
+    #[test]
+    fn a_failed_search_names_its_error_and_touches_nothing() {
+        assert_eq!(
+            search_failed("ship", "gh: API rate limit exceeded (HTTP 403)"),
+            "split: the search for open PRs naming ship failed, nothing touched: gh: API rate limit exceeded (HTTP 403); re-run"
+        );
     }
 
     #[test]

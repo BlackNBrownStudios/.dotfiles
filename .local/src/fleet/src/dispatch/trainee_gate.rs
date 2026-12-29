@@ -6,21 +6,17 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table). Each reads the settings
 //! trainee.sh exports (trainee_store) and answers 0 for a row a run takes, else 1 with the reason:
 //! trainee-why [--harness H]            why no trainee takes the item on stdin, with H none on that harness, or no ladder slot open on it
-//!
-//! `fleet-dispatch trainee-files <repo>`: of the files on stdin, those a sandbox run may change. A
-//! verb, not a store op: another tool asks it (lint-scout).
 
 use super::ladder::{harness_map, project_why};
 use super::op::{answer, item, Ops};
 use super::routing::is_canary;
 use super::source_gate::Sources;
-use super::sys::{self, TOOL};
+use super::sys;
 use super::walkload::{row_kinds, Kinds};
 use crate::ask::sys::{run, Opt};
-use crate::kinds::{kind_ok, read_kinds};
-use fleet_base::call::{emit, say};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
+use crate::kinds::{kind_ok, read_kinds};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -65,8 +61,17 @@ fn git_paths(repo: &str, words: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// The directories of `repo` a Cargo.toml or package.json sits in, "." for the root: a tree there
-/// builds with cargo or npm, which the sandbox cannot run.
+/// Whether the Cargo.toml text declares a crate: a virtual workspace root holds only `[workspace]`
+/// and builds nothing of its own. Text that cannot be read counts as a crate.
+fn has_package(manifest: &str) -> bool {
+    manifest.trim_start_matches('\u{feff}').lines().any(|l| {
+        let l = l.split('#').next().unwrap_or("").trim();
+        l == "[package]" || l.starts_with("package.") || l.starts_with("[package.")
+    })
+}
+
+/// The directories of `repo` a crate's Cargo.toml (one with a `[package]` table) or a package.json
+/// sits in, "." for the root: a tree there builds with cargo or npm, which the sandbox cannot run.
 pub(crate) fn manifests(repo: &str) -> Vec<String> {
     let found = git_paths(
         repo,
@@ -82,6 +87,11 @@ pub(crate) fn manifests(repo: &str) -> Vec<String> {
     );
     found
         .iter()
+        .filter(|p| {
+            !p.ends_with("Cargo.toml")
+                || std::fs::read_to_string(std::path::Path::new(repo).join(p))
+                    .map_or(true, |t| has_package(&t))
+        })
         .map(|p| p.rsplit_once('/').map_or(".", |(d, _)| d).to_string())
         .collect()
 }
@@ -373,8 +383,8 @@ impl Gate {
     }
 
     /// Why no ladder run (`who`: a trainee or a direct run) takes the item: it is a canary, verify,
-    /// validate or review item, one took it already, it names its model, it is a plan item, its
-    /// tier is not in `tiers`, or its kind opens no PR.
+    /// validate or review item, one took it already, it has a PR of its own, it names its model, it is
+    /// a plan item, its tier is not in `tiers`, or its kind opens no PR.
     pub(crate) fn row_why(
         &self,
         it: &Value,
@@ -397,6 +407,14 @@ impl Gate {
             .contains(if slug.is_empty() { "-" } else { &slug })
         {
             return Some("a ladder run took it once already (model-lane's run log)".into());
+        }
+        // The sandbox has no push: a land retry or a requeued item with its PR open is its owner's (ar-11528).
+        // Each key on its own: a cleared `pr:` is "", which first_text would keep ahead of open_pr.
+        if ["pr", "open_pr"]
+            .iter()
+            .any(|k| !super::key_text(it, k).is_empty())
+        {
+            return Some("it has a PR of its own, which a sandboxed run cannot push to".into());
         }
         if !super::launch::pin(it).is_empty() {
             return Some("it names its own model".into());
@@ -458,7 +476,8 @@ impl Gate {
     }
 
     /// Why a trainee's free provider may not see the row: its repo is not public, its words match the
-    /// repo's secret words, or it names a file the sandbox cannot build.
+    /// repo's secret words, it names a file the sandbox cannot build, or, in a repo with a cargo or
+    /// npm tree, it names no file the sandbox can build.
     fn public_why(&self, it: &Value) -> Option<String> {
         let repo = self.repo_path(&first_text(it, &["project"]));
         if !listed(&self.repos, &repo) {
@@ -489,6 +508,7 @@ impl Gate {
             }
         }
         let tree = self.tree(&repo);
+        let mut names_one = false;
         for word in row_paths(&text, &tree.cmds) {
             let files = self.named(&repo, &word);
             if files.is_empty() {
@@ -502,8 +522,13 @@ impl Gate {
                     "it names {f}, which is no markdown file, nor a shell or bats file outside a cargo or npm tree"
                 ));
             }
+            names_one = true;
         }
-        None
+        // In a repo with a cargo or npm tree, a row that names no file mostly needs one there, a .yml
+        // or another repo: 9 of 13 such trainee runs 2026-12-22..29 ended blocked (ar-11912).
+        (!names_one && !tree.manifests.is_empty()).then(|| {
+            format!("it names no file the sandbox can build, and {repo} holds a cargo or npm tree")
+        })
     }
 
     /// Why an item with no points is not sized for a trainee: its size, else its task's #size/
@@ -611,27 +636,6 @@ pub(crate) const OPS: &Ops = &[("trainee-why", &["--harness"], 0, |c| {
     }))
 })];
 
-pub fn files_verb(args: &[String]) -> i32 {
-    let Some(repo) = args.first().filter(|r| !r.is_empty()) else {
-        say(TOOL, "trainee-files: no repo");
-        return 2;
-    };
-    let files = match std::io::read_to_string(std::io::stdin()) {
-        Ok(files) => files,
-        Err(e) => {
-            say(TOOL, &format!("trainee-files: cannot read stdin: {e}"));
-            return 2;
-        }
-    };
-    let manifests = manifests(repo);
-    for f in files.lines().filter(|f| !f.is_empty()) {
-        if file_ok(repo, f, &manifests) {
-            emit(f);
-        }
-    }
-    0
-}
-
 #[cfg(test)]
 impl Gate {
     /// A gate over kinds.json's text alone: no trainee lane, no repos, an empty run log.
@@ -687,6 +691,27 @@ mod tests {
     }
 
     #[test]
+    fn no_ladder_run_takes_a_row_with_a_pr_of_its_own() {
+        let gate = Gate::of_kinds("{}");
+        let why = |it: &str| gate.row_why(&json::parse(it).unwrap(), "a trainee", &["1".into()], 0);
+        // The last is an item whose merged `pr:` was cleared while its open one stays (landed.rs).
+        for prs in [
+            r##""pr":"o/r#9""##,
+            r##""open_pr":"o/r#9""##,
+            r##""pr":"","open_pr":"o/r#9""##,
+        ] {
+            let it = format!(r#"{{"slug":"a","type":"fix","tags":"tier1",{prs}}}"#);
+            assert_eq!(
+                why(&it).unwrap(),
+                "it has a PR of its own, which a sandboxed run cannot push to"
+            );
+        }
+        // NEGATIVE CONTROL: the same row with no PR is taken.
+        let none = r#"{"slug":"a","type":"fix","tags":"tier1","pr":"","open_pr":""}"#;
+        assert_eq!(why(none), None);
+    }
+
+    #[test]
     fn a_manifest_tree_takes_only_markdown() {
         let trees = ["crate".to_string()];
         assert!(file_ok("/nowhere", "crate/README.md", &trees));
@@ -694,5 +719,96 @@ mod tests {
         assert!(file_ok("/nowhere", "crates/run.sh", &trees));
         assert!(!file_ok("/nowhere", "run.sh", &[".".to_string()]));
         assert!(!file_ok("/nowhere", "a/b.rs", &trees));
+    }
+
+    #[test]
+    fn a_virtual_workspace_root_is_no_build_tree() {
+        let r = scratch_repo(
+            "virtual",
+            &[
+                ("Cargo.toml", "[workspace]\nmembers = [\"crate\"]\n"),
+                ("crate/Cargo.toml", "[package]\nname = \"c\"\n"),
+                ("crate/run.sh", "echo\n"),
+                ("tools/run.sh", "echo\n"),
+            ],
+        );
+        let trees = manifests(&r);
+        assert_eq!(trees, ["crate".to_string()]);
+        assert!(file_ok(&r, "tools/run.sh", &trees));
+        assert!(!file_ok(&r, "crate/run.sh", &trees));
+        assert!(has_package("[package] # core\nname = \"c\"\n"));
+        assert!(has_package("package.name = \"c\"\n"));
+        assert!(!has_package("[workspace]\nmembers = []\n"));
+        // NEGATIVE CONTROL: a root Cargo.toml with a [package] table still builds the whole tree.
+        let pkg = scratch_repo(
+            "virtual-pkg",
+            &[("Cargo.toml", "[package]\nname = \"p\"\n")],
+        );
+        assert_eq!(manifests(&pkg), ["."]);
+        for d in [r, pkg] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    /// A committed git repo in the temp dir holding `files` and a secret-words file.
+    fn scratch_repo(tag: &str, files: &[(&str, &str)]) -> String {
+        let dir = std::env::temp_dir().join(format!("trainee-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tokens = (".githooks/sensitive-tokens.txt", "secretword\n");
+        for (f, body) in files.iter().chain([&tokens]) {
+            let path = dir.join(f);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
+        }
+        let r = dir.to_str().unwrap().to_string();
+        for a in [
+            &["init", "-q"][..],
+            &["add", "-A"],
+            &["commit", "-qm", "base"],
+        ] {
+            let mut git = std::process::Command::new("git");
+            git.args(["-C", &r, "-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(a);
+            let ok = fleet_base::status(&mut git).is_ok_and(|s| s.success());
+            assert!(ok, "git {a:?}");
+        }
+        r
+    }
+
+    /// Why the public check refuses a row of project game, whose checkout is `repo`, with `task`.
+    fn public(repo: &str, task: &str) -> Option<String> {
+        let mut gate = Gate::of_kinds("{}");
+        gate.repos = repo.to_string();
+        gate.projects = json::parse(&format!(r#"{{"paths":{{"{repo}":"game"}}}}"#)).unwrap();
+        let it = format!(r#"{{"project":"game","title":"{task}","task":"{task}"}}"#);
+        gate.public_why(&json::parse(&it).unwrap())
+    }
+
+    #[test]
+    fn a_row_naming_no_buildable_file_is_refused_in_a_cargo_or_npm_repo() {
+        let script = ("scripts/setup", "#!/usr/bin/env bash\necho hi\n");
+        let r = scratch_repo(
+            "nofile",
+            &[
+                script,
+                ("README.md", "# r\n"),
+                ("crate/Cargo.toml", "[package]\n"),
+            ],
+        );
+        let refused =
+            format!("it names no file the sandbox can build, and {r} holds a cargo or npm tree");
+        assert_eq!(public(&r, "fix the menu"), Some(refused.clone()));
+        // A word the repo does not track is no file either.
+        assert_eq!(public(&r, "fix the .fact in state.json"), Some(refused));
+        // NEGATIVE CONTROL: a row naming a shell script or a README outside the tree passes.
+        assert_eq!(public(&r, "fix scripts/setup"), None);
+        assert_eq!(public(&r, "fix README.md"), None);
+        // With no manifest in the repo, a row that names no file still passes (ar-4739).
+        let bare = scratch_repo("nofile-bare", &[script]);
+        assert_eq!(public(&bare, "fix the menu"), None);
+        for d in [r, bare] {
+            let _ = std::fs::remove_dir_all(d);
+        }
     }
 }

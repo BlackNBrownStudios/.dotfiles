@@ -55,6 +55,10 @@ pub fn busy_retry<T>(
 /// `cmd.output()` through `busy_retry`: the one raw call clippy.toml allows.
 #[allow(clippy::disallowed_methods)]
 pub fn output(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
+    #[cfg(any(test, feature = "fixtures"))]
+    if let Some(o) = test_util::calls::ran(cmd) {
+        return Ok(o);
+    }
     busy_retry(BUSY_BUDGET, || cmd.output())
 }
 
@@ -82,8 +86,12 @@ pub fn status(cmd: &mut std::process::Command) -> std::io::Result<std::process::
     busy_retry(BUSY_BUDGET, || cmd.status())
 }
 
-/// `$k`, empty when unset or not unicode.
+/// `$k`, empty when unset or not unicode. A test's held script may set it for its own thread (`test_util::calls`).
 pub fn var(k: &str) -> String {
+    #[cfg(any(test, feature = "fixtures"))]
+    if let Some(v) = test_util::calls::var(k) {
+        return v;
+    }
     std::env::var(k).unwrap_or_default()
 }
 
@@ -95,6 +103,9 @@ pub fn field(row: &str, i: usize) -> &str {
 /// What the tests of this crate and of its dependents share.
 #[cfg(any(test, feature = "fixtures"))]
 pub mod test_util {
+    pub mod calls;
+    pub mod sub;
+
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -118,6 +129,12 @@ pub mod test_util {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+
+    /// The shipped time-use.conf, as the panel and fleet-sessions read it.
+    pub const TIME_USE_CONF: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.config/agent-panel/time-use.conf"
+    );
 
     pub fn write(p: &Path, body: &str) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();

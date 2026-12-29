@@ -45,6 +45,9 @@ use proposed::*;
 mod similar;
 pub use similar::*;
 
+mod closest;
+use closest::*;
+
 mod overlap;
 pub(crate) use overlap::*;
 
@@ -70,6 +73,9 @@ pub use unfile::*;
 
 mod release;
 pub use release::*;
+
+mod release_proof;
+use release_proof::*;
 
 mod wait;
 pub use wait::*;

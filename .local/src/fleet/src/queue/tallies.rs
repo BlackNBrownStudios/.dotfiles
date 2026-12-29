@@ -21,7 +21,7 @@
 //!   [--row <board>:<id>]...`: the first live item other than --self (and the file at --self-file) that owns
 //!   the cause, the PR or a row by owners.rs's rule, exit 3; the board door refuses an automated filing on 3, so
 //!   one red or one PR has one live item and no second row (notes project_tasks/intake.rs, ar-9810). With
-//!   --land-steps a land step owns the PR it names; with --twin --self stays parked on the PR, so a review item
+//!   --land-steps a land step owns the PR it names, unless it awaits that PR's merge (`Item::awaits`); with --twin --self stays parked on the PR, so a review item
 //!   queued after it owns none (owners.rs `Ask`); with --all every owner of every ask prints, PR owners in
 //!   owners.rs `rank` order, each line `<value> <slug> <state> <step> <session> <host>` (tabs, `-` for none), its
 //!   step 1 when it owns only while its session lives (`step_only`, which the caller probes: dispatch's

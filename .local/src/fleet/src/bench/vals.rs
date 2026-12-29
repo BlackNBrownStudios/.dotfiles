@@ -2,8 +2,9 @@
 //! libs spelled inline. A reader imports what it uses from here and defines none of them again.
 //! An object literal and `. + {k: v}` are `Value::obj` and `Value::put` (json.rs).
 
+pub(crate) use crate::bench_store::{bars, kv_json};
 use fleet_base::clock;
-use fleet_base::json::{self, Value};
+use fleet_base::json::Value;
 
 /// `.[]`: the items of an array or the values of an object; anything else has none.
 pub(crate) fn items(v: &Value) -> Option<Vec<&Value>> {
@@ -83,26 +84,15 @@ pub(crate) fn add<'a>(vs: impl IntoIterator<Item = &'a Value>) -> Value {
         })
 }
 
-/// core.sh's kv_json: jq's `from_entries` over the `key=value` lines, the text after a second `=` dropped;
-/// a value jq's `tonumber` refuses is null, and a repeated key keeps its place and takes the last.
-pub(crate) fn kv_json(text: &str) -> Value {
-    let mut out = Value::Obj(Vec::new());
-    for line in text.split('\n').filter(|l| !l.is_empty()) {
-        let mut f = line.split('=');
-        let key = f.next().unwrap_or_default();
-        let v = f.next().and_then(json::tonumber).unwrap_or(Value::Null);
-        out.put(key, v);
-    }
-    out
+/// What the last `key=` line of `text` gives `key`.
+pub(crate) fn kv_text<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    (text.split('\n').rev()).find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
 }
 
 /// The value of the last `key=` line, when it is a plain decimal
 /// (`^[0-9]+(\.[0-9]+)?$`); none when the key is unset or its value is anything else.
 pub(crate) fn kv_last<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    let v = text
-        .split('\n')
-        .rev()
-        .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))?;
+    let v = kv_text(text, key)?;
     let (whole, frac) = v.split_once('.').unwrap_or((v, "0"));
     let digits = |d: &str| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit());
     (digits(whole) && digits(frac)).then_some(v)
@@ -111,16 +101,6 @@ pub(crate) fn kv_last<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn kv_json_matches_jq() {
-        let got = kv_json("a=1\n\nb=x\nc\na=2.50\nd=3=4\ne=\n");
-        assert_eq!(
-            got.to_pretty(),
-            "{\n  \"a\": 2.50,\n  \"b\": null,\n  \"c\": null,\n  \"d\": 3,\n  \"e\": null\n}"
-        );
-        assert_eq!(kv_json("").to_pretty(), "{}");
-    }
 
     #[test]
     fn kv_last_takes_the_last_plain_number() {

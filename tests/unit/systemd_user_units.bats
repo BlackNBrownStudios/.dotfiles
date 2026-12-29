@@ -53,10 +53,24 @@ setup() {
 @test "an agent-store unit starts only on a store peer, and fleet-pulse only with its push token (ar-10533)" {
   # The stow arms every timer on every machine; on a CI-only host, which never joined the store, these failed
   # each run or wrote a stray ~/.agent. dotfiles-autopull's attach_wanted starts one once its condition holds.
-  for t in day-log.timer fleet-state.timer fleet-state.path fleet-node-publish.timer fleet-local-gates.timer fleet-presence-publish.timer claude-acct-usage.timer; do
+  for t in day-log.timer fleet-state.timer fleet-state.path runners-catch-up.path fleet-node-publish.timer fleet-local-gates.timer fleet-presence-publish.timer claude-acct-usage.timer; do
     run grep -cxF 'ConditionPathExists=%h/.agent/.sync/peer' "$ROOT/.config/systemd/user/$t"
     assert_output 1
   done
   run grep -cxF 'ConditionPathExists=%h/.config/fleet-pulse/token' "$ROOT/.config/systemd/user/fleet-pulse.timer"
   assert_output 1
+}
+
+@test "no user timer sets Persistent= without OnCalendar= (ar-10911)" {
+  # Persistent= applies to OnCalendar= only. On a monotonic timer (OnBootSec + OnUnitActiveSec) it left
+  # git-sync-notes and storage-scan on hp-victus "elapsed" with no next run from 2026-12-16; the ten
+  # monotonic timers without it kept firing.
+  lint='for f in "$1"/*.timer; do grep -q "^Persistent=true" "$f" && ! grep -q "^OnCalendar=" "$f" && echo "${f##*/}"; done; true'
+  run bash -c "$lint" _ "$ROOT/.config/systemd/user"
+  assert_output ""
+  d="$BATS_TEST_TMPDIR/t"; mkdir -p "$d"
+  printf '[Timer]\nOnBootSec=2m\nOnUnitActiveSec=5min\nPersistent=true\n' > "$d/bad.timer"
+  printf '[Timer]\nOnCalendar=daily\nPersistent=true\n' > "$d/ok.timer"
+  run bash -c "$lint" _ "$d"
+  assert_output "bad.timer"
 }

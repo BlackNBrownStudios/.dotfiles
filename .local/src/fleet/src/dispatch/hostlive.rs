@@ -329,10 +329,11 @@ fn oom_killed(run: &Run, started: i64) -> bool {
 /// killed the run's own process in it, which only the kernel log names. A scope is OOMPolicy=continue
 /// (acct/launch.rs), so a kill of a child (hp-victus's rustc) leaves the run going and is no witness,
 /// though the unit logs one line for both (ar-11284). opencode's npm package names its binary opencode.exe
-/// on Linux too; the leading dot is allowed for a wrapper that renames it.
+/// on Linux too; the leading dot is allowed for a wrapper that renames it. codex is a native binary named
+/// codex in both installs, the Arch package and npm's platform package, whose node launcher spawns it.
 fn oom_line(journal: &str, unit: &str) -> bool {
     let unit = unit.replace('\\', r"\\");
-    Ere::new(&format!(r"systemd-oomd killed [1-9][0-9]* process|task_memcg=[^,]*/agent-[^/,]*-{unit}-[0-9]+\.scope,task=(claude|\.?opencode(\.exe)?|agy),"))
+    Ere::new(&format!(r"systemd-oomd killed [1-9][0-9]* process|task_memcg=[^,]*/agent-[^/,]*-{unit}-[0-9]+\.scope,task=(claude|codex|\.?opencode(\.exe)?|agy),"))
         .is_match(journal)
 }
 
@@ -391,6 +392,16 @@ impl Tmux<'_> {
         let words = ["tmux-close", "-L", self.server, "session", self.session];
         on_host(self.host, &words, &Opt::silent()).ok()
     }
+}
+
+/// Whether the tmux session is alive (core.sh session_live): false only on evidence it is gone.
+pub(super) fn session_live(server: &str, session: &str, host: &str) -> bool {
+    Tmux {
+        server,
+        session,
+        host,
+    }
+    .live()
 }
 
 /// What a worker's `has-session` says of a session: gone on tmux's own 1, or off the roster.
@@ -547,13 +558,21 @@ mod tests {
         assert!(killed(
             "Started x\nsystemd-oomd killed 12 process(es) in this unit.\nConsumed 1s"
         ));
-        for task in ["claude", "opencode", "opencode.exe", ".opencode", "agy"] {
+        for task in [
+            "claude",
+            "codex",
+            "opencode",
+            "opencode.exe",
+            ".opencode",
+            "agy",
+        ] {
             assert!(killed(&kernel(unit, task)), "{task}");
         }
-        // NEGATIVE CONTROL: a child alone, another item, a longer slug's tail, the line the unit logs for
-        // either, and an oomd line that killed nothing
+        // NEGATIVE CONTROL: a child alone (codex-code-mode is codex's helper, its comm cut to 15), another
+        // item, a longer slug's tail, the line the unit logs for either, and an oomd line that killed nothing
         for journal in [
             kernel(unit, "rustc"),
+            kernel(unit, "codex-code-mode"),
             kernel(r"fix\x2dother", "claude"),
             kernel(r"fix\x2dcrash\x2dtwo", "claude"),
             "The kernel OOM killer killed some processes in this unit.".into(),

@@ -4,6 +4,7 @@
 //! - this file: the settings (each the entry's default, read here since the bash `: "${X:=...}"`
 //!   defaults are never exported), the dispatch, list, verdict, ablate, release, the scorecard's two sections, and what fleet-triage asks through the store (canary-tasks,
 //!   canary-retire, canary-source-why) until it is ported (P23);
+//! - `pairs`: the model pair sets' due lanes, which fleet-triage asks as canary-pair-due;
 //! - `tree`: start, score and verify, which move a checkout and run an oracle in it;
 //! - `harvest_run`: the harvest pass, merged PRs that added their own tests turned into tasks;
 //! - `matrix`: the task matrix of one harness.
@@ -31,13 +32,16 @@
 
 mod harvest_run;
 mod matrix;
+pub(crate) mod pairs;
 mod tree;
+
+pub(crate) use matrix::unrated_ends;
 
 use super::native::conf;
 use super::{canary as can, sample, sources_read};
-use crate::queue;
 use fleet_base::call::strs;
 use fleet_base::json::{self, Value};
+use crate::queue;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -45,7 +49,7 @@ use std::process::{Command, Output, Stdio};
 /// entry's CANARY_RELEASE_CANCEL (canary_known) until it is ported.
 pub const RELEASE_CANCEL: &str = "canary: back to its lane";
 
-const USAGE: &str = "usage: fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> [--json] | matrix [--harness h] [--days N] [--json] | ablate [--json] | harvest [--days N] [--dry-run] | section lanes|matrix";
+const USAGE: &str = "usage: fleet-bench canary list [--by harness,model[,pts|,version]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> [--json] | matrix [--harness h] [--days N] [--json] | ablate [--json] | harvest [--days N] [--dry-run] | section lanes|matrix";
 
 pub(crate) fn say(m: &str) {
     eprintln!("fleet-bench: {m}");
@@ -126,7 +130,8 @@ impl Env {
             })
             .into(),
             queue: Queue::from_env(),
-            timeout: or("BENCH_CANARY_TIMEOUT", || "900".into()),
+            // seconds an oracle may run
+            timeout: "900".into(),
             wrap: var("BENCH_CANARY_WRAP"),
             harness: var("BENCH_CANARY_HARNESS"),
             model: var("BENCH_CANARY_MODEL"),
@@ -419,8 +424,10 @@ fn store_op(env: &Env, sub: &str, rest: &[String]) -> i32 {
     super::cli::run(&all)
 }
 
-/// canary list [--by harness,model[,pts]] [--json]: each task with its newest score, or one row per
-/// lane (and with pts, per lane and task size).
+/// canary list [--by harness,model[,pts|,version]] [--json]: each task with its newest score, or one
+/// row per lane (with pts, per lane and task size; with version, per lane and Claude Code version, so
+/// a model's runs compare with another's under one version: cost per passed task is cost_per_run /
+/// pass_rate).
 fn list(env: &Env, args: &[String]) -> i32 {
     let (mut by, mut json) = (String::new(), false);
     let mut it = args.iter();
@@ -435,16 +442,18 @@ fn list(env: &Env, args: &[String]) -> i32 {
             },
             "--json" => json = true,
             _ => {
-                say("usage: fleet-bench canary list [--by harness,model[,pts]] [--json]");
+                say("usage: fleet-bench canary list [--by harness,model[,pts|,version]] [--json]");
                 return 2;
             }
         }
     }
     let line: fn(&Value) -> String = match by.as_str() {
         "" => can::task_line,
-        "harness,model" | "harness,model,pts" => can::lane_line,
+        "harness,model" | "harness,model,pts" | "harness,model,version" => can::lane_line,
         _ => {
-            say("canary list: --by takes harness,model or harness,model,pts");
+            say(
+                "canary list: --by takes harness,model, harness,model,pts or harness,model,version",
+            );
             return 2;
         }
     };
@@ -455,7 +464,7 @@ fn list(env: &Env, args: &[String]) -> i32 {
                 .map_err(|e| (e, 1))
         })
     } else {
-        lane_rows(env, by.ends_with(",pts"))
+        lane_rows(env, by.ends_with(",pts"), by.ends_with(",version"))
     };
     match rows {
         Ok(rows) => {
@@ -483,8 +492,9 @@ fn form(rows: &[Value], json: bool, line: fn(&Value) -> String) -> String {
 }
 
 /// canary_lanes: one row per lane over every score, joined to the newest outcome of each session it
-/// names; with `pts`, per lane and task size. The error carries its exit code.
-fn lane_rows(env: &Env, pts: bool) -> Result<Vec<Value>, (String, i32)> {
+/// names; with `pts`, per lane and task size; with `version`, per lane and Claude Code version. The
+/// error carries its exit code.
+fn lane_rows(env: &Env, pts: bool, version: bool) -> Result<Vec<Value>, (String, i32)> {
     let tasks = match pts {
         true => Some(env.tasks(&[]).map_err(|e| (e, 2))?),
         false => None,
@@ -502,6 +512,7 @@ fn lane_rows(env: &Env, pts: bool) -> Result<Vec<Value>, (String, i32)> {
         env.scores().map_err(read)?,
         &os,
         tasks.as_deref(),
+        version,
     ))
 }
 
@@ -514,7 +525,7 @@ const MATRIX_NOTE: &str = "Codex on every kind by stack, then each run mode (`fl
 fn section(env: &Env, args: &[String]) -> i32 {
     let body = match args.first().map(String::as_str) {
         Some("lanes") if args.len() == 1 => {
-            let rows = match lane_rows(env, false) {
+            let rows = match lane_rows(env, false, false) {
                 Ok(r) => r,
                 Err(_) => {
                     println!("## Canary lanes\n\n{LANES_NOTE}\n\n- canary lanes: ? (scores or outcomes unreadable)");
@@ -605,16 +616,10 @@ pub(crate) fn retire(queue: &Queue, week: &str) -> bool {
         say("canary: the queue is unreadable, so no earlier week's run is retired");
         return false;
     };
-    let title = fleet_base::ere::Ere::new("^check\\(canary\\): [^ ]+ ([0-9]{4}w[0-9]{2})( |$)");
     let (mut ok, mut n) = (true, 0);
     let why = format!("canary: superseded by the {week} set");
     for v in json::values(&items) {
-        let none = Value::Str(String::new());
-        let t = v.at("title").as_str().unwrap_or("");
-        let old = v.at("from").as_str() == Some("canary")
-            && matches!(v.or("context", &none), Value::Str(c) if c.is_empty())
-            && title.captures(t).is_some()
-            && title.group(t, 1).as_str() < week;
+        let old = crate::dispatch::ladder::canary_superseded(&v, week);
         let Some(slug) = v.at("slug").as_str().filter(|s| old && !s.is_empty()) else {
             continue;
         };

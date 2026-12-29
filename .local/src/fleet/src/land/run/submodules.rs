@@ -90,3 +90,106 @@ fn moved(top: &str, path: &str, was: &str, now: &str) -> Option<String> {
         },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::follow;
+    use crate::land::gate::ctx::cut;
+    use fleet_base::test_util::sub::Sub;
+
+    /// FOLLOW run in the superproject's AT once it has merged main, as a landing's catch-up leaves it; its lines.
+    fn merged(x: &Sub, at: &str) -> Vec<String> {
+        x.at("", &["merge", "-q", "--no-edit", "main"]);
+        let _c = x.script(at);
+        follow(&x.pre)
+    }
+
+    #[test]
+    fn a_clean_detached_checkout_on_the_old_pin_moves_to_the_merged_one_ucp_671() {
+        // Each fixture's own pins: two built in different seconds have different hashes.
+        let moved = |x: &Sub| {
+            format!(
+                "submodule: moved sub from {} to the new pin {}",
+                cut(&x.c1),
+                cut(&x.c2)
+            )
+        };
+        let x = Sub::new("sub-moves");
+        assert_eq!(merged(&x, ""), [moved(&x)]);
+        assert_eq!(x.sub_head(), x.c2);
+        assert_eq!(x.at("", &["status", "--porcelain"]), "");
+        // Run from a subdirectory, the paths are read from the toplevel and the checkout still moves.
+        let x = Sub::new("sub-deep");
+        std::fs::create_dir(x.top.join("deep")).unwrap();
+        assert_eq!(merged(&x, "deep"), [moved(&x)]);
+        assert_eq!(x.sub_head(), x.c2);
+    }
+
+    #[test]
+    fn a_checkout_that_is_somebodys_work_stays_and_says_so() {
+        // uncommitted changes
+        let x = Sub::new("sub-dirty");
+        std::fs::write(x.top.join("sub/a.txt"), "two\n").unwrap();
+        let said = merged(&x, "").join("\n");
+        assert!(
+            said.contains(&format!(
+                "submodule: left sub on the old pin {}: it has uncommitted changes",
+                cut(&x.c1)
+            )),
+            "{said}"
+        );
+        assert_eq!(x.sub_head(), x.c1);
+        assert_eq!(
+            std::fs::read_to_string(x.top.join("sub/a.txt")).unwrap(),
+            "two\n"
+        );
+        // a commit of its own
+        let x = Sub::new("sub-own");
+        x.at(
+            "sub",
+            &["commit", "-q", "--allow-empty", "-m", "local-only"],
+        );
+        let mine = x.sub_head();
+        let said = merged(&x, "").join("\n");
+        assert!(
+            said.contains(&format!(
+                "submodule: left sub on {}, neither the old pin {} nor the new {}",
+                cut(&mine),
+                cut(&x.c1),
+                cut(&x.c2)
+            )),
+            "{said}"
+        );
+        assert_eq!(x.sub_head(), mine);
+        // a branch at the old pin
+        let x = Sub::new("sub-branch");
+        x.at("sub", &["checkout", "-q", "-b", "wip"]);
+        assert_eq!(merged(&x, ""), [format!("submodule: left sub on branch wip at the old pin {}: move it by hand to the new pin {}", cut(&x.c1), cut(&x.c2))]);
+        assert_eq!(x.at("sub", &["symbolic-ref", "--short", "HEAD"]), "wip");
+    }
+
+    #[test]
+    fn nothing_to_move_prints_nothing_and_an_old_rev_that_is_no_commit_says_so() {
+        // an uninitialized submodule
+        let x = Sub::new("sub-deinit");
+        x.at("", &["submodule", "deinit", "-q", "-f", "sub"]);
+        assert!(merged(&x, "").is_empty());
+        assert!(!x.top.join("sub/.git").exists());
+        // a checkout already on the new pin
+        let x = Sub::new("sub-there");
+        x.at("sub", &["fetch", "-q", "origin"]);
+        x.at("sub", &["checkout", "-q", &x.c2]);
+        assert!(merged(&x, "").is_empty());
+        // an unchanged pin: NEGATIVE CONTROL for the move above, the same checkout with no merge
+        let x = Sub::new("sub-same");
+        let _c = x.script("");
+        assert!(follow(&x.pre).is_empty());
+        assert_eq!(x.sub_head(), x.c1);
+        // an old rev that is not a commit
+        let said = follow("deadbeef").join("\n");
+        assert!(
+            said.contains("submodule: no pins compared, deadbeef is not a commit"),
+            "{said}"
+        );
+    }
+}

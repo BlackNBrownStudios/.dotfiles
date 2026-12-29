@@ -1,10 +1,10 @@
 # Files outside a crate's directory that its build or its tests read: <crate dir> <path or dir/>.
-# tests/pick.sh rust picks the crate when a pull request touches one. integ/tree_scans.bats fails when a
+# tests/pick.sh rust (the pre-push hook) picks the crate when a pull request touches one. integ/tree_scans.bats fails when a
 # crate source names an outside path (include_str!, include_bytes!, CARGO_MANIFEST_DIR) not listed.
 .local/src/agent-core  .config/agent-panel/time-use.conf
 .local/src/agent-core  .config/agent-panel/typed-prefixes.conf
 .local/src/agent-core  .config/agent-panel/harness-prefixes.conf
-.local/src/agent-core  tests/fixtures/flow/flow.json
+.local/src/agent-core  tests/fixtures/factory/
 .local/src/agent-core  .config/agent-panel/edit-tools.conf
 .local/src/agent-core  tests/fixtures/typed-prompts.tsv
 .local/src/agent-core  tests/fixtures/time-use-commands.tsv
@@ -17,6 +17,8 @@
 .local/src/agent-web   tests/agent-web/phone/
 .local/src/agent-web   .local/bin/agent-web-shot
 .local/src/fleet       .config/agent-panel/time-use.conf
+.local/src/fleet       .config/agent-panel/edit-tools.conf
+.local/src/fleet       .local/src/tmux/lib/worktree-repo.sh
 .local/src/hub-core    .config/fleet-sessions/state.conf
 .local/src/hub-core    .config/fleet-dispatch/kinds.json
 .local/src/agent-core  .local/lib/agent-proof.sh
@@ -28,9 +30,10 @@
 .local/src/agent-core  tests/fixtures/merge-proof-refs.tsv
 .local/src/hub-core    .config/comms-lint/
 .local/src/hub-core    .config/areas/groups
+.local/src/hub-core    .config/agent-hold/groups.conf
 .local/src/hub-core    .local/bin/comms-lint
 .local/src/hub-core    tests/fixtures/fix-human-stamp.tsv
-.local/src/hub-core    tests/fixtures/flow/flow.json
+.local/src/hub-core    tests/fixtures/factory/
 .local/src/hub-core    tests/fixtures/agent-board.tsv
 .local/src/hub-core    .config/spend-work/classes
 .local/src/notes-cli   .config/comms-lint/channels.toml
@@ -39,7 +42,7 @@
 .local/src/notes-cli   tests/fixtures/at-gates.tsv
 .local/src/notes-cli   tests/fixtures/fleet-dispatch.conf
 .local/src/notes-cli   tests/fixtures/admission/admission.json
-.local/src/notes-cli   tests/fixtures/flow/flow.json
+.local/src/notes-cli   tests/fixtures/factory/
 .local/src/notes-cli   tests/fixtures/settings/settings.json
 .local/src/notes-cli   .local/bin/settings
 .local/src/notes-cli   tests/fixtures/agent-board.tsv
@@ -96,6 +99,7 @@
 .local/src/agent-web   .local/src/Cargo.lock
 .local/src/fleet       .local/src/Cargo.toml
 .local/src/fleet       .local/src/Cargo.lock
+.local/src/fleet       tests/fixtures/factory/
 .local/src/fleet-base  .local/src/Cargo.toml
 .local/src/fleet-base  .local/src/Cargo.lock
 .local/src/hub-core    .local/src/Cargo.toml

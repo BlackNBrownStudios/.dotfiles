@@ -116,11 +116,12 @@ pub fn row(ask: &Ask, f: &Filter, now: u64) -> Option<String> {
 }
 
 /// Whether the daily Decisions batch carries the ask on this `rows` line: one the judge levelled
-/// below critical that is no audit, of any kind (an approval is listed, then answered by name).
+/// below critical that is no audit, of any kind (an approval is listed, then answered by name). An
+/// ask that takes something away is not batched at any level: it pages (hub-core `Ask::batchable`).
 pub fn batched(row: &str) -> bool {
     let c: Vec<&str> = row.split('\t').collect();
     let col = |i: usize| c.get(i).copied().unwrap_or("");
-    col(32).is_empty() && matches!(col(33), "self" | "repo" | "fleet")
+    col(32).is_empty() && col(21) != "takes-away" && matches!(col(33), "self" | "repo" | "fleet")
 }
 
 /// The rows of every ask in `scope` under `root` that `f` keeps, one per file.
@@ -168,6 +169,35 @@ mod tests {
             ("A1", "demo", "pending", "ok?")
         );
         assert!(cells[2].is_empty() && cells[33].is_empty());
+    }
+
+    /// fleet-bench, the hub and agent-web cut by number, so a column never moves.
+    #[test]
+    fn the_columns_readers_cut_by_number_stay_in_place() {
+        assert_eq!(COLUMNS.len(), 34);
+        for (n, name) in [
+            (1, "id"),
+            (2, "project"),
+            (4, "status"),
+            (9, "answered_at"),
+            (10, "resumed_at"),
+            (12, "created"),
+            (13, "session"),
+            (16, "claude_session"),
+            (19, "option_notes"),
+            (20, "context"),
+            (21, "recommend_why"),
+            (22, "judge_rule"),
+            (23, "judge_reason"),
+            (24, "answer_note"),
+            (25, "assume_at"),
+            (27, "parked_until"),
+            (32, "previews"),
+            (33, "audit_of"),
+            (34, "judge_level"),
+        ] {
+            assert_eq!(COLUMNS[n - 1], name, "column {n}");
+        }
     }
 
     #[test]

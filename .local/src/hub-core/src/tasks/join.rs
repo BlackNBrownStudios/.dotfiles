@@ -8,7 +8,7 @@
 //! - a queue item: its state is the stage (`queued`, `running`, `waiting`, `review`, `done`), joined
 //!   onto the board row its `Item::board_row` names, else a row of its own keyed by its slug
 //!
-//! The stage ids are `flow.json`'s state ids (a test reads the fixture); a board row with a live
+//! The stage ids are the pipeline's state ids (a test reads the fixture); a board row with a live
 //! item takes the item's stage, so it is drawn once. The task key is [`Row::key`].
 //! A done item with no board row and no `finished:` stamp has no day to say it finished today, so it
 //! is left out.
@@ -277,8 +277,8 @@ pub fn finished(items: &[Item]) -> Vec<Row> {
         .collect()
 }
 
-/// The `flow.json` states that list tasks, each with a [`preset`], plus `active`, the work in
-/// progress across them ([`ACTIVE`]): Flow's chip for it is no `flow.json` state, so no rail node
+/// The pipeline states that list tasks, each with a [`preset`], plus `active`, the work in
+/// progress across them ([`ACTIVE`]): Flow's chip for it is no pipeline state, so no rail node
 /// reads its count (ar-8550).
 pub const PRESET_STAGES: [&str; 7] = [
     "inbox", "backlog", "queued", "running", "review", "done", "active",
@@ -748,11 +748,7 @@ mod tests {
 
     #[test]
     fn every_stage_is_a_flow_state_and_every_label_a_query_key() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../tests/fixtures/flow/flow.json"
-        );
-        let reg = agent_core::stages::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let reg = agent_core::stages::fixture();
         let ids: Vec<&str> = reg.states.iter().map(|s| s.id.as_str()).collect();
         let f = feed(
             vec![board("ar-1", "open"), board("ar-2", "open")],
