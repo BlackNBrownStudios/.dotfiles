@@ -487,15 +487,15 @@ MERGE_UNRECORDED='agent-land never recorded its merge'
 # never owned the PR: P1 of can-we-do-a-frolicking-mitten handed off .dotfiles#4709 at 19:27 and its cancelled image
 # job sat 14h with no rerun, then behind a lost pane record that restore never consumed (ar-7748). A session still
 # open (<live> 0) is closed as its /wind-down would have, so the fix-ci or lander own_parked_pr starts is the PR's
-# only agent; one that will not close leaves the item for the next pass. A session another item now holds
-# (session_reused) is that item's: it is left open and this item's own has ended. A peer host's item keeps host_lost's witness.
+# only agent; one that will not close leaves the item for the next pass. A session another item on this host records
+# running, starting or started since (session_reused's read before a close) is that item's: it is left open and this item's own has ended. A peer host's item keeps host_lost's witness.
 handoff_ended() {
   [ "$2" = review ] && [ -z "$5" ] && awaits_checks "$(reap_item "$1")" || return 1
   [ "$6" = 0 ] && [ -n "$4" ] || return 0
   # Read again before closing, since the snapshot is minutes old: this item may have started again (ar-9667), or another
   # taken the session name (ar-11265: ar-11195's 67 s old run was killed as ar-11136's leftover). A failed read closes nothing.
   local REAP_SNAP rc=0; awaits_checks "$(agent-queue show "$1" --json 2>/dev/null)" && REAP_SNAP=$(agent-queue list --json --state active 2>/dev/null) && [ -n "$REAP_SNAP" ] || return 1
-  session_reused "$2" "$3" "$4" "$5" "$7" "$8" yes || rc=$?
+  session_reused "$2" "$3" "$4" "$5" "$7" "$8" "$1" || rc=$?
   case $rc in 0) return 0 ;; 1) ;; *) logline "left $4 open: whether another item holds it did not read (rc $rc, queue item $1)"; return 1 ;; esac
   tmux-close -L "$3" session "$4" >/dev/null 2>&1 || return 1
   logline "closed $4: queue item $1 was handed off to review awaiting its PR's checks, and its session never wound down"
@@ -955,11 +955,12 @@ reap_sweep() {
   return 0
 }
 
-# session_reused <state> <server> <tmux session> <host> <started> <claude sessions> [<starting>] -- exit 0 for a review item
+# session_reused <state> <server> <tmux session> <host> <started> <claude sessions> [<closing slug>] -- exit 0 for a review item
 # whose tmux session another run holds, per REAP_SNAP, 1 for none, else the check failed (the rule: fleet dispatch/active.rs).
+# With <closing slug> it is the read before closing that item's session: any other item that may be live on it holds it.
 session_reused() {
-  [ "$1" = review ] && [ -n "$5" ] && [ -n "${REAP_SNAP:-}" ] && dispatch_store session-reused --me "${FLEET_HOST:-}" \
-    --session "$2:$3" --host "$4" --started "$5" --sessions "${6:-}" --starting "${7:-no}" <<<"$REAP_SNAP"
+  [ "$1" = review ] && [ -n "$5${7:-}" ] && [ -n "${REAP_SNAP:-}" ] && dispatch_store session-reused --me "${FLEET_HOST:-}" \
+    --session "$2:$3" --host "$4" --started "$5" --sessions "${6:-}" --closing "${7:-}" <<<"$REAP_SNAP"
 }
 
 # reap_once [--] -- under a runners hold (fleet_paused's first half) only the per-session settling runs: reap_steps and

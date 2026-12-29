@@ -87,6 +87,17 @@ pub(super) fn notes(args: &[&str]) -> (i32, String) {
     (rc, both)
 }
 
+/// The line a close-merged of IDS that exited RC adds: none for a row's own exit, which its line already says; past
+/// those the verb itself failed, so each row is left to close by hand.
+pub(super) fn close_failed(rc: i32, ids: &[String]) -> Option<String> {
+    (rc > ROW_EXITS).then(|| {
+        format!(
+            "rows: agent-queue close-merged failed (exit {rc}); close by hand: {}",
+            ids.join(" ")
+        )
+    })
+}
+
 /// `notes board --json <args>` read, None when it failed.
 pub(super) fn board(args: &[&str]) -> Option<Value> {
     let words: Vec<&str> = ["board", "--json"].iter().chain(args).copied().collect();
@@ -544,12 +555,8 @@ impl Land {
         let r = self.c.aq(&args);
         print!("{}", r.out);
         eprint!("{}", r.err);
-        if r.rc > ROW_EXITS {
-            println!(
-                "rows: agent-queue close-merged failed (exit {}); close by hand: {}",
-                r.rc,
-                ids.join(" ")
-            );
+        if let Some(line) = close_failed(r.rc, ids) {
+            println!("{line}");
         }
     }
 

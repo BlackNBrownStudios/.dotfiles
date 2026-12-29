@@ -271,7 +271,7 @@ impl Land {
 
     /// `--plan` and `--phase` name one open phase, read before the merge so the tick after it cannot miss.
     // gate: none
-    fn check_plan(&mut self) -> Gate {
+    pub(super) fn check_plan(&mut self) -> Gate {
         let c = &mut self.c;
         if c.plan.is_empty() && c.phase.is_empty() {
             return Ok(());

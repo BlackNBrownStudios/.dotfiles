@@ -9,8 +9,8 @@ command -v hyprctl >/dev/null 2>&1 || exit 0
 
 SHADER="${TIMEBOX_FLASH_SHADER:-$HOME/.config/hypr/shaders/flash.frag}"
 [ -f "$SHADER" ] || exit 0
-COUNT="${TIMEBOX_FLASH_COUNT:-3}"
-ON="${TIMEBOX_FLASH_SEC:-0.18}"
+COUNT=3
+ON=0.18
 OFF=0.14
 
 # Remember the current shader (if any) so a persistent one is restored, not clobbered.

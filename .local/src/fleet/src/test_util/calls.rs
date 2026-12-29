@@ -1,11 +1,11 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
 //! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op) and every program run through
-//! `crate::output` (git, forge-pr's fetch, each logged by its file name) made on its thread answers from the script in
-//! place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call and each
-//! wait is logged in order, as `<program> <args>` and `sleep <secs>`. A variable the script sets ([`Script::env`]) is
-//! what `crate::var` reads on that thread, as a bats `VAR=x run` set it for one run; agent-land's handoffs store sits
-//! under the script's `AGENT_STORE_DIR`. A thread with no script runs everything for real, so tests on other threads
-//! are untouched.
+//! `crate::output` (git, forge-pr's fetch, agent-land's `notes` board reads and closes, each logged by its file name)
+//! made on its thread answers from the script in place of running, and agent-land's waits (`land::pr::pause`) return at
+//! once. Each call and each wait is logged in order, as `<program> <args>` and `sleep <secs>`. A variable the script
+//! sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats `VAR=x run` set it for one run;
+//! agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A thread with no script runs everything for
+//! real, so tests on other threads are untouched.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};

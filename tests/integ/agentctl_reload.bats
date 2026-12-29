@@ -90,3 +90,43 @@ setup() {
   assert_line --regexp '^agentctl: timers lag their confs: .*alpha'
   grep -q '^RuntimeMaxSec=4h' "$drop"
 }
+
+@test "with agent-core missing, reload and reload --if-stale refuse, exit non-zero and keep every timer (ar-11414)" {
+  "$AGENTCTL_BIN" reload
+  printf '#!/bin/sh\nexit 127\n' > "$SANDBOX/bin/agent-core"
+  touch -d @1000 "$TIMERS/agentctl-alpha.timer"
+  : > "$NOTES_FIXTURE/calls.log"
+  for args in "" "--if-stale"; do
+    run "$AGENTCTL_BIN" reload $args
+    assert_failure
+    assert_output --partial 'reload refused: agent-core does not run'
+  done
+  [ -f "$TIMERS/agentctl-alpha.timer" ] && [ -f "$TIMERS/agentctl-beta.timer" ]
+  assert_not_called 'disable'
+  assert_not_called 'daemon-reload'
+}
+
+@test "a conf that fails to load keeps its timer and fails the reload; a gone conf still loses its timer (ar-11414)" {
+  printf 'NAME=gamma\nKIND=oneshot\nLANE=maintain\nDESCRIPTION=\047test runner gamma\047\nEFFECT=none\nCOMMAND=/bin/true\nSCHEDULE=daily\n' > "$AGENTCTL_CONF_DIR/gamma.conf"
+  "$AGENTCTL_BIN" reload
+  echo 'KIND=bogus' >> "$AGENTCTL_CONF_DIR/beta.conf"
+  rm "$AGENTCTL_CONF_DIR/gamma.conf"
+  run "$AGENTCTL_BIN" reload
+  assert_failure
+  assert_line 'agentctl: kept the timer of unreadable conf: beta'
+  assert_line 'agentctl: removed orphan timer: gamma'
+  assert_line 'agentctl: loaded 1 agent(s), 1 error(s)'
+  [ -f "$TIMERS/agentctl-alpha.timer" ] && [ -f "$TIMERS/agentctl-beta.timer" ] && [ ! -f "$TIMERS/agentctl-gamma.timer" ]
+  assert_not_called 'disable --now agentctl-beta.timer'
+  run "$AGENTCTL_BIN" reload --if-stale
+  assert_success
+  assert_output ''
+}
+
+@test "enable of a persistent runner starts it while an unrelated conf is invalid (ar-11414)" {
+  printf 'NAME=pers\nKIND=persistent\nLANE=maintain\nDESCRIPTION=\047persistent\047\nEFFECT=none\nCOMMAND=/bin/true\nENABLED=no\n' > "$AGENTCTL_CONF_DIR/pers.conf"
+  echo 'KIND=bogus' >> "$AGENTCTL_CONF_DIR/beta.conf"
+  run "$AGENTCTL_BIN" enable pers
+  assert_success
+  assert_called 'systemctl --user enable --now agentctl@pers.service'
+}

@@ -167,7 +167,7 @@ cmd_requested_stalled() { stalled_read requested-stalled --ingest "$NOTES_INGEST
 # Board contract, its records and the exits). The gates load in this shell first, so a pass reads them once.
 row_state_read() {
   load_gates
-  (export DISPATCH_PLAN_RULES DISPATCH_HUMAN_RULES DISPATCH_GATES DISPATCH_UNOWNED_KEEP \
+  (export DISPATCH_PLAN_RULES DISPATCH_HUMAN_RULES DISPATCH_GATES \
     BOARD_GATED_RE TRIAGE_ROUTES ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG
   stalled_read "$@")
 }
