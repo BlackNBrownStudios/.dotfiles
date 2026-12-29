@@ -369,8 +369,8 @@ impl Gate {
     }
 
     /// Why no ladder run (`who`: a trainee or a direct run) takes the item: it is a canary, verify,
-    /// validate or review item, one took it already, it names its model, it is a plan item, its
-    /// tier is not in `tiers`, or its kind opens no PR.
+    /// validate or review item, one took it already, it has a PR of its own, it names its model, it is
+    /// a plan item, its tier is not in `tiers`, or its kind opens no PR.
     pub(crate) fn row_why(
         &self,
         it: &Value,
@@ -393,6 +393,10 @@ impl Gate {
             .contains(if slug.is_empty() { "-" } else { &slug })
         {
             return Some("a ladder run took it once already (model-lane's run log)".into());
+        }
+        // The sandbox has no push: a land retry or a requeued item with its PR open is its owner's (ar-11528).
+        if !first_text(it, &["pr", "open_pr"]).is_empty() {
+            return Some("it has a PR of its own, which a sandboxed run cannot push to".into());
         }
         if !super::launch::pin(it).is_empty() {
             return Some("it names its own model".into());
@@ -659,6 +663,22 @@ mod tests {
         assert_eq!(unlined("a.sh:12:3"), "a.sh");
         assert_eq!(unlined("a.sh:12-20"), "a.sh");
         assert_eq!(unlined("trainee:ocfree"), "trainee:ocfree");
+    }
+
+    #[test]
+    fn no_ladder_run_takes_a_row_with_a_pr_of_its_own() {
+        let gate = Gate::of_kinds("{}");
+        let why = |it: &str| gate.row_why(&json::parse(it).unwrap(), "a trainee", &["1".into()], 0);
+        for key in ["pr", "open_pr"] {
+            let it = format!(r#"{{"slug":"a","type":"fix","tags":"tier1","{key}":"o/r#9"}}"#);
+            assert_eq!(
+                why(&it).unwrap(),
+                "it has a PR of its own, which a sandboxed run cannot push to"
+            );
+        }
+        // NEGATIVE CONTROL: the same row with no PR is taken.
+        let none = r#"{"slug":"a","type":"fix","tags":"tier1","pr":"","open_pr":""}"#;
+        assert_eq!(why(none), None);
     }
 
     #[test]
