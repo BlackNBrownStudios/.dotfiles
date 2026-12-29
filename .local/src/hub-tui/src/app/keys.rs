@@ -127,6 +127,7 @@ impl App {
             if self.pv.page_key(&mut self.tv, k, pg, feed, self.page) {
                 self.scroll = 0;
                 self.read_sprint_due();
+                self.read_proj_changelog();
                 return true;
             }
         }

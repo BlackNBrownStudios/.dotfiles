@@ -436,6 +436,8 @@ pub enum Msg {
     ReleaseFile,
     /// One project's changelog for the ask numbered first, or why it could not be read.
     Changelog(Result<Changelog, String>),
+    /// The opened project's Changelog tab: the read asked for (`App::read_proj_changelog`).
+    ProjChangelog(String, Result<Changelog, String>),
     /// One app's checks (`hub_core::app_status`), for the project named.
     AppStatus(String, Box<Result<hub_core::app_status::AppStatus, String>>),
     /// A release or version page read (`ReleasesView::answer`).

@@ -15,6 +15,7 @@ use hub_core::display::Shown;
 use hub_core::layout::{self, Inner};
 use hub_core::page::{NeedGroup, Page, System};
 use hub_core::projects::{self, Card, Projects, Stats};
+use hub_core::releases::Changelog;
 use hub_core::session_actions::Runner;
 use hub_core::sprint_page::{self, SprintRow};
 use hub_core::stages::Ladder;
@@ -26,6 +27,7 @@ use crate::datatable::{DataTable, Took};
 use crate::fit::{cell, clip_line, wrap, Cell, Table};
 use crate::fmt::{dash, rows_beyond, Palette};
 use crate::innertabs;
+use crate::releases::{self as reltab, PaneRead};
 use crate::tasktab::TaskView;
 
 mod sprint;
@@ -102,6 +104,10 @@ pub struct ProjView {
     pub sprint: Option<SprintOpen>,
     /// The opened project's By area across sprints table, read once per opening in a worker.
     pub across: Option<AcrossRead>,
+    /// The opened project's Changelog tab: the version asked for (None is the newest), and its
+    /// read. Its own, not the Releases tab's, whose open pane keeps following its selected app.
+    pub cl_tag: Option<String>,
+    pub cl: PaneRead<Changelog>,
     /// The project page's rows Tasks left (`every`), for Projects to come back to (`back`).
     pub left: Option<TaskView>,
 }
@@ -151,6 +157,8 @@ impl Default for ProjView {
             ssel: 0,
             sprint: None,
             across: None,
+            cl_tag: None,
+            cl: PaneRead::default(),
             left: None,
         }
     }
@@ -192,6 +200,13 @@ impl ProjView {
         self.ssel = 0;
         self.sprint = None;
         self.across = None;
+        self.show_changelog(None);
+    }
+
+    /// Ask for one version's changelog (None is the newest): read when the tab next shows.
+    pub fn show_changelog(&mut self, tag: Option<String>) {
+        self.cl_tag = tag;
+        self.cl = PaneRead::default();
     }
 
     /// The opened project's inner tabs: the work, then Departments when it has a chip.
@@ -352,6 +367,15 @@ impl ProjView {
         }
         if let (layout::DEPT_TAB, KeyCode::Char(c @ ('[' | ']'))) = (self.inner, k.code) {
             self.step_dept(c == '[');
+            return true;
+        }
+        if let (CHANGELOG, KeyCode::Char(c @ ('[' | ']'))) = (self.inner, k.code) {
+            if let Some(tag) = self.cl.neighbour(if c == '[' { 1 } else { -1 }) {
+                self.show_changelog(Some(tag));
+            } else if matches!(self.cl.read, Some(Err(_))) {
+                // A refused version has no place in the picker: back to the newest.
+                self.show_changelog(None);
+            }
             return true;
         }
         let Some(pg) = pg else { return false };
@@ -610,6 +634,7 @@ fn warn_if(b: bool, p: Palette) -> ratatui::style::Style {
 const LIST: &str = "list";
 const SPRINTS: &str = "sprints";
 const SPRINT: &str = "sprint";
+pub(crate) const CHANGELOG: &str = "changelog";
 const DELIVERABLES: &str = "deliverables";
 const LADDER: &str = "ladder";
 
@@ -999,6 +1024,10 @@ pub fn open_lines(
     }
     if let Some(id) = pv.dept() {
         out.extend(crate::coveragetab::dept(cov, &key, id, p, w));
+        return (out, None);
+    }
+    if pv.inner == CHANGELOG {
+        out.extend(reltab::changelog_lines(pv.cl.read.as_ref(), p, w));
         return (out, None);
     }
     let Some(pg) = page else {

@@ -818,7 +818,7 @@ pub fn moved_chip(tab: &str, sec: &str) -> Option<(&'static str, &'static str)> 
 /// its sprints, its rows, its epics, the next stage's checklist and what happened, then one
 /// Departments tab holding the project's departments as chips ([`PROJECT_DEPTS`]). Overview is
 /// the default; a section id opens the inner tab holding it.
-pub const PROJECT_PAGE: [Inner; 9] = [
+pub const PROJECT_PAGE: [Inner; 10] = [
     Inner {
         id: "overview",
         title: "Overview",
@@ -849,6 +849,12 @@ pub const PROJECT_PAGE: [Inner; 9] = [
         title: "Releases",
         sections: &["p-versions", "p-apps", "p-legacy"],
     },
+    // What each version shipped, newest first (`hub_core::releases::changelog`).
+    Inner {
+        id: "changelog",
+        title: "Changelog",
+        sections: &["p-changelog"],
+    },
     Inner {
         id: "stage",
         title: "Stage",
@@ -869,7 +875,6 @@ pub const PROJECT_PAGE: [Inner; 9] = [
             "p-space-docs",
             "p-space-repo",
             "p-space-adrs",
-            "p-space-changelog",
             "p-space-plans",
             "p-space-lessons",
             "p-space-sessions",

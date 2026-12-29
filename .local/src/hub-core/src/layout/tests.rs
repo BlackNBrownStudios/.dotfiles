@@ -488,6 +488,7 @@ fn a_project_page_has_one_departments_tab_with_the_chips_its_type_gets_and_old_i
         "rows",
         "deliverables",
         "releases",
+        "changelog",
         "stage",
         "activity",
         "knowledge",

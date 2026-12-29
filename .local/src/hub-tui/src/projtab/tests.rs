@@ -346,7 +346,7 @@ fn knowledge_lists_the_projects_docs_asks_and_queue_and_says_so_when_unread() {
                 "cadence": {"target_days": 14, "measured_days": 16, "cuts": 8, "due_on": "2026-12-02"},
                 "tracker": {"system": "github", "urls": ["https://example.test/garden"]},
                 "lab": {"docs": [{"path": "docs/briefs/menu.md", "title": "Menu brief", "modified": "2026-11-01"}]},
-                "repo": {"repo": "garden", "docs": [], "adrs": [{"path": "docs/adr/0001.md", "title": "Use SQLite"}], "changelog_head": ["## 0.1.0"]},
+                "repo": {"repo": "garden", "docs": [], "adrs": [{"path": "docs/adr/0001.md", "title": "Use SQLite"}]},
                 "agent": {"plans": [{"path": "garden/plan.md", "title": "Plan"}], "lessons": {"path": "garden.md", "count": 3}},
                 "knowledge": [{"path": "projects/garden.md", "title": "Garden", "why": "frontmatter"}]
             }))
@@ -1467,4 +1467,61 @@ fn the_sprint_rows_never_squeeze_the_title_for_interrupt() {
     }
     let (head, _) = table("red main", 120);
     assert!(head.contains("INTERRUPT") && head.contains("ID"), "{head}");
+}
+
+fn a_changelog(tag: &str, tags: &[&str], text: &str) -> Changelog {
+    Changelog {
+        project: "garden".into(),
+        tag: tag.into(),
+        source: "board rows".into(),
+        tag_range: tag.into(),
+        changelog_md: text.into(),
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        ..Default::default()
+    }
+}
+
+/// The Changelog tab draws without the page's read: reading, the version with its place, an empty
+/// project and a refused read each say so.
+#[test]
+fn the_changelog_tab_draws_its_version_or_says_why_not() {
+    let pr = fixture();
+    let mut pv = ProjView {
+        inner: CHANGELOG,
+        ..Default::default()
+    };
+    let shows = |pv: &ProjView, want: &str| {
+        let t = draw(&pr.cards[0], None, pv).join("\n");
+        assert!(t.contains(want), "{want:?} in:\n{t}");
+        assert!(!t.contains("reading the page"), "{t}");
+    };
+    shows(&pv, "reading...");
+    pv.cl.read = Some(Ok(a_changelog(
+        "v0.2.0",
+        &["v0.2.0", "v0.1.0"],
+        "- a gate (#3)",
+    )));
+    shows(&pv, "v0.2.0 (v0.2.0, from board rows, 1 of 2)");
+    shows(&pv, "- a gate (#3)");
+    let none = "release-state: garden has no release tags and no shipped board version";
+    pv.cl.read = Some(Err(none.into()));
+    shows(&pv, none);
+}
+
+/// A refused version has no neighbours, so either key goes back to the newest.
+#[test]
+fn a_refused_version_steps_back_to_the_newest() {
+    for c in ['[', ']'] {
+        let mut pv = ProjView {
+            inner: CHANGELOG,
+            cl_tag: Some("v0.1.0".into()),
+            ..Default::default()
+        };
+        pv.cl.read = Some(Err("release-state: gone".into()));
+        let mut tv = TaskView::default();
+        let k = KeyEvent::from(KeyCode::Char(c));
+        assert!(pv.page_key(&mut tv, k, None, None, 10));
+        assert_eq!(pv.cl_tag, None, "{c}");
+        assert!(pv.cl.read.is_none(), "{c}: read again");
+    }
 }

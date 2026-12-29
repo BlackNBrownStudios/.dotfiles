@@ -1212,6 +1212,49 @@ fn enter_reads_the_changelog_of_the_selected_app_and_brackets_walk_its_tags() {
     assert_eq!(log, cl, "one read each, for the app the row is on");
 }
 
+/// An opened project's Changelog tab reads the newest version once it shows; `[` and `]` step the
+/// version, a late answer to an earlier ask is dropped, and the Releases pane's own is untouched.
+#[test]
+fn the_changelog_tab_reads_when_shown_and_brackets_step_its_version() {
+    let (mut a, rel, rx) = with_releases();
+    a.tab = Tab::Projects;
+    a.pv.open = true;
+    a.tv.project = Some(("personal".into(), "alpha".into()));
+    a.pv.inner = "releases";
+    let next = |a: &mut App| {
+        let m = std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(5)).ok())
+            .find(|m| matches!(m, Msg::ProjChangelog(..)))
+            .expect("a changelog answer");
+        a.handle(m);
+    };
+    let tag = |a: &App| {
+        a.pv.cl
+            .read
+            .as_ref()
+            .map(|r| r.as_ref().unwrap().tag.clone())
+    };
+    press(&mut a, KeyCode::Right);
+    assert_eq!(a.pv.inner, "changelog");
+    assert!(a.pv.cl.busy && tag(&a).is_none(), "reading");
+    press(&mut a, KeyCode::Char('['));
+    next(&mut a);
+    assert_eq!(tag(&a).as_deref(), Some("v3"), "no step while it reads");
+    press(&mut a, KeyCode::Char(']'));
+    assert!(!a.pv.cl.busy, "nothing newer than the newest");
+    press(&mut a, KeyCode::Char('['));
+    a.handle(Msg::ProjChangelog("alpha ".into(), Err("late".into())));
+    assert!(tag(&a).is_none(), "an answer to the earlier ask is dropped");
+    next(&mut a);
+    assert_eq!(tag(&a).as_deref(), Some("v2"));
+    assert!(a.rv.cl.read.is_none(), "the Releases pane keeps its own");
+    let log = rel.0.lock().unwrap().clone();
+    let asked = [
+        "release-state changelog --json alpha",
+        "release-state changelog --json alpha v2",
+    ];
+    assert_eq!(log, asked);
+}
+
 /// A release link (`releases apps/<app>/<version>`) selects the app and reads the release
 /// page atop its pane once the runs are read; a plain app link drops it.
 #[test]
