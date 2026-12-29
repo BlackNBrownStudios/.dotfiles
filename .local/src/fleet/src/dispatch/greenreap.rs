@@ -27,12 +27,27 @@ pub(crate) const OPS: &Ops = &[("green-reap", &["--bin"], 0, |c| {
 
 /// With the marker there, start `<bin> reap` in UNIT and say what came of it; None with no marker.
 /// The marker goes before the start, so a green that lands while the start runs leaves a new one.
-fn green_reap(marker: &std::path::Path, start: impl Fn(&[&str]) -> bool, bin: &str) -> Option<String> {
+fn green_reap(
+    marker: &std::path::Path,
+    start: impl Fn(&[&str]) -> bool,
+    bin: &str,
+) -> Option<String> {
     std::fs::remove_file(marker).ok()?;
-    let path = format!("--setenv=PATH={}", std::env::var("PATH").unwrap_or_default());
+    let path = format!(
+        "--setenv=PATH={}",
+        std::env::var("PATH").unwrap_or_default()
+    );
     let unit = format!("--unit={UNIT}");
     let words = [
-        "systemd-run", "--user", &unit, "--collect", "--quiet", "--property=WorkingDirectory=/", &path, "--", bin,
+        "systemd-run",
+        "--user",
+        &unit,
+        "--collect",
+        "--quiet",
+        "--property=WorkingDirectory=/",
+        &path,
+        "--",
+        bin,
         "reap",
     ];
     Some(if start(&words) {
@@ -63,13 +78,19 @@ mod tests {
         };
         std::fs::write(&m, "").unwrap();
         let said = green_reap(&m, start(true), "/b/fleet-dispatch").unwrap();
-        assert!(said.contains("reap started in unit fleet-dispatch-reap"), "{said}");
+        assert!(
+            said.contains("reap started in unit fleet-dispatch-reap"),
+            "{said}"
+        );
         assert!(calls.borrow()[0].contains("--unit=fleet-dispatch-reap "));
         assert!(calls.borrow()[0].ends_with("-- /b/fleet-dispatch reap"));
         assert!(!m.exists());
         std::fs::write(&m, "").unwrap();
         let said = green_reap(&m, start(false), "/b/fleet-dispatch").unwrap();
-        assert!(said.contains("no reap started (unit fleet-dispatch-reap runs already"), "{said}");
+        assert!(
+            said.contains("no reap started (unit fleet-dispatch-reap runs already"),
+            "{said}"
+        );
         assert!(m.exists());
         // NEGATIVE CONTROL: no marker, no start
         std::fs::remove_file(&m).unwrap();
