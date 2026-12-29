@@ -151,9 +151,10 @@ pub fn files_named(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<PathBuf> {
 }
 
 /// A plan file's path as it reads today: `plan` itself while it resolves, else the same name under
-/// `_archive/_live` beside its `_live` store (the nightly plan-archive runner moves a finished plan
-/// there and drops its aliases). `~/.claude/plans` is a link to `_live`, so a path under it resolves
-/// the same way. `plan` back unchanged when neither holds the file.
+/// `_archive/_live` of the plan store its directory is in (the nightly plan-archive runner moves a
+/// finished plan there and drops its `plans/<project>/` aliases). `~/.claude/plans` is a link to
+/// `_live`, so a path under it resolves the same way, and one under a project folder that is itself
+/// archived is read by its name alone. `plan` back unchanged when neither holds the file.
 pub fn plan_file(plan: &str) -> String {
     let p = Path::new(plan);
     if p.exists() {
@@ -161,8 +162,7 @@ pub fn plan_file(plan: &str) -> String {
     }
     let archived = p
         .parent()
-        .and_then(|d| d.canonicalize().ok())
-        .filter(|d| d.file_name().is_some_and(|n| n == "_live"))
+        .map(|d| d.canonicalize().unwrap_or_else(|_| d.to_path_buf()))
         .zip(p.file_name())
         .map(|(d, n)| d.parent().unwrap_or(&d).join("_archive/_live").join(n));
     match archived {
@@ -274,7 +274,12 @@ mod tests {
         std::os::unix::fs::symlink(&live, root.join("claude-plans")).unwrap();
         std::fs::write(live.join("here.md"), "x").unwrap();
         std::fs::write(arch.join("gone.md"), "x").unwrap();
+        std::fs::create_dir_all(root.join("plans/dotfiles")).unwrap();
         let via = |d: &Path, n: &str| d.join(n).to_string_lossy().into_owned();
+        let alias = via(&root.join("plans/dotfiles"), "gone.md");
+        assert_eq!(plan_file(&alias), via(&arch, "gone.md"));
+        let folder_gone = via(&root.join("plans/moved-project"), "gone.md");
+        assert_eq!(plan_file(&folder_gone), via(&arch, "gone.md"));
         assert_eq!(plan_file(&via(&live, "here.md")), via(&live, "here.md"));
         assert_eq!(plan_file(&via(&live, "gone.md")), via(&arch, "gone.md"));
         let link = via(&root.join("claude-plans"), "gone.md");

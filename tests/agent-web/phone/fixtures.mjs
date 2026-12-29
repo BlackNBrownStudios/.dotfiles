@@ -269,11 +269,11 @@ const sessions = {
 };
 Object.assign(sessions, paged(sessions, "sessions/sessions"));
 // Sessions > Lanes: hub_core::agent_lanes as /api/lanes serves it, 12 lanes (9 live on 2026-12-21).
-const LANE_COLS = ["harness", "model", "effort", "context", "runs", "pass", "claude", "vs_claude", "min_run", "items", "landed", "redo", "per_pr"];
-const LANE = [["codex", "sol", "high", "-", "162", "69% (62-76)", "65%", "overlap", "9.5", "4", "75%", "1", "-"], ["claude", "opus", "-", "-", "66", "68% (56-78)", "-", "-", "4", "10", "75%", "2", "$5.00"], ["opencode-go", "glm", "-", "-", "13", "8% (1-33)", "61%", "below", "3.2", "-", "-", "3", "-"]];
+const LANE_COLS = ["harness", "model", "items", "landed", "redo", "per_pr"];
+const LANE = [["codex", "sol", "4", "75%", "1", "-"], ["claude", "opus", "10", "75%", "2", "$5.00"], ["opencode", "glm", "-", "-", "-", "-"]];
 const agentLanes = {
-  table: { ...table(12, LANE_COLS, ["all", "below", "canary", "work"], { harness: ["claude", "codex"], vs_claude: ["overlap", "below"] }), links: rows(12, (i) => ({ model: `#sessions/sessions?q=harness%3A%3D${pick(LANE, i)[0]}%20model%3A%3D${pick(LANE, i)[1]}&s=all` })) },
-  rows: rows(12, (i) => ({ below: pick(LANE, i)[7] === "below", cells: Object.fromEntries(LANE_COLS.map((c, k) => [c, pick(LANE, i)[k]])) })),
+  table: { ...table(12, LANE_COLS, ["all", "work"], { harness: ["claude", "codex"] }), links: rows(12, (i) => ({ model: `#sessions/sessions?q=harness%3A%3D${pick(LANE, i)[0]}%20model%3A%3D${pick(LANE, i)[1]}&s=all` })) },
+  rows: rows(12, (i) => ({ cells: Object.fromEntries(LANE_COLS.map((c, k) => [c, pick(LANE, i)[k]])) })),
   errors: [], work_days: 7,
 };
 const capacity = { parts: [{ text: { role: "note", text: "14 hand, 18 dispatched (0/40 run units), 7 other" }, warn: false, quiet: true, action: null, confirm: { role: "note", text: "" } }, { text: { role: "note", text: "dispatch on, next 20:30, held: load 41.2 (1-min load 41.2, 15-min 38.9, 39.5 cores busy; the pace reads the lower while the 15-min load is within it) on 14 cores is over the 0.7 pace" }, warn: false, quiet: false, action: null, confirm: { role: "note", text: "" } }, { text: { role: "note", text: "shepherd timer stopped" }, warn: true, quiet: false, action: "runners-reload", confirm: { role: "note", text: "Reload the runners?" } }], unlinked: 0, errors: [] };

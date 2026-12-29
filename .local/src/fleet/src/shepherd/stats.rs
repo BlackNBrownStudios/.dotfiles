@@ -1,8 +1,8 @@
 //! The shepherd's read verbs: `stats` (one JSON object of its numbers, the object the MQTT feed
 //! publishes and the hub reads in process through [`Reader`]), `stuck` (the Sentinel watch
 //! shepherd-stuck's check), `passes [n]` and `budget <task text>`. Each reads the ledger as it is
-//! and writes nothing. The settings, the live sessions and tmux are read through their own homes:
-//! agent_core::settings, agent-core's `live` and the tmux server.
+//! and writes nothing. The debounce, the live sessions and tmux are read through their own homes:
+//! the shepherd's runner conf, agent-core's `live` and the tmux server.
 
 use super::budget::size_of;
 use super::conf;
@@ -10,9 +10,7 @@ use super::ledger::die;
 use super::sys::{self, cmd};
 use crate::env_set;
 use crate::json::{count as num, str_or_null, Value};
-use agent_core::settings::{Paths, Settings};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 /// Minutes a due line may wait for its pass before the shepherd reads as stuck.
 const STUCK_MIN: i64 = 60; // mechanism: the watch shepherd-stuck trips past an hour with no pass
@@ -32,12 +30,9 @@ pub fn urgent_re() -> String {
     env_set("FLEET_SHEPHERD_URGENT_RE").unwrap_or_else(|| URGENT_RE.to_string())
 }
 
-/// The ledger and where the settings layer lives, its registry read once, on the first setting a
-/// verb needs.
+/// The ledger a verb reads.
 pub struct Reader {
     ledger: PathBuf,
-    settings_at: Paths,
-    settings: OnceLock<Result<Settings, String>>,
 }
 
 /// `.pass`: `<id> <start epoch> <due count> <pane>`, split as `read -r` splits it.
@@ -62,20 +57,14 @@ pub(super) fn read_pass(ledger: &Path) -> Pass {
 }
 
 impl Reader {
-    pub fn new(local: PathBuf, ledger: PathBuf) -> Reader {
-        let settings_at = Paths::from_env(&agent_core::settings::checkout(&local));
-        Reader {
-            ledger,
-            settings_at,
-            settings: OnceLock::new(),
-        }
+    pub fn new(ledger: PathBuf) -> Reader {
+        Reader { ledger }
     }
 
     /// The ledger the shepherd writes: FLEET_SHEPHERD_DIR, else the shepherd store
     /// (shepherd-stores.sh's LEDGER).
-    pub fn at(local: PathBuf) -> Reader {
-        let ledger = agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd");
-        Reader::new(local, ledger)
+    pub fn at() -> Reader {
+        Reader::new(agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd"))
     }
 
     pub fn ledger(&self) -> &Path {
@@ -86,20 +75,15 @@ impl Reader {
         self.ledger.join(name)
     }
 
-    /// The setting runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN, read when a verb needs it. Its error is
-    /// one line: it lands in a one-line field of the hub's shepherd card.
+    /// The debounce, the shepherd's runner conf line [`conf::DEBOUNCE`], read when a verb needs it.
+    /// Its error is one line: it lands in a one-line field of the hub's shepherd card.
     fn debounce_min(&self) -> Result<i64, String> {
-        const KEY: &str = "runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN";
-        let v = self
-            .settings
-            .get_or_init(|| Settings::load(self.settings_at.clone()))
-            .as_ref()
-            .map_err(Clone::clone)
-            .and_then(|s| s.get(KEY))
-            .map_err(|e| format!("no readable value for {KEY}: {}", e.replace('\n', "; ")))?;
+        let key = conf::DEBOUNCE;
+        let v = agent_core::conf::runner_value("shepherd", key)
+            .map_err(|e| format!("no readable value for {key}: {e}"))?;
         v.trim()
             .parse()
-            .map_err(|_| format!("{KEY} is {v:?}, not whole minutes"))
+            .map_err(|_| format!("{key} is {v:?}, not whole minutes"))
     }
 
     fn pass(&self) -> Pass {
@@ -533,16 +517,9 @@ fn log_verbs(log: &str, now: i64) -> Vec<String> {
         .collect()
 }
 
-fn reader() -> Result<Reader, i32> {
-    crate::front::local().map(Reader::at).map_err(|e| die(&e))
-}
-
 /// `fleet-shepherd stats`.
 pub fn stats_verb(_: &[String]) -> i32 {
-    let r = match reader() {
-        Ok(r) => r,
-        Err(rc) => return rc,
-    };
+    let r = Reader::at();
     match r.stats() {
         Ok(v) => {
             println!("{}", v.to_json());
@@ -554,10 +531,7 @@ pub fn stats_verb(_: &[String]) -> i32 {
 
 /// `fleet-shepherd stuck`: what the Sentinel watch shepherd-stuck pages with.
 pub fn stuck_verb(_: &[String]) -> i32 {
-    let r = match reader() {
-        Ok(r) => r,
-        Err(rc) => return rc,
-    };
+    let r = Reader::at();
     match r.stuck() {
         Ok((rc, text)) => {
             print!("{text}");
@@ -580,13 +554,8 @@ pub fn passes_verb(words: &[String]) -> i32 {
         },
         _ => return die("usage: fleet-shepherd passes [n]"),
     };
-    match reader() {
-        Ok(r) => {
-            print!("{}", r.passes(n));
-            0
-        }
-        Err(rc) => rc,
-    }
+    print!("{}", Reader::at().passes(n));
+    0
 }
 
 /// `fleet-shepherd budget <task text>`: `<size> <usd>`, for the session page.

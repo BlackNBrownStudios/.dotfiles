@@ -663,7 +663,7 @@ SH
   run starved_run
   assert_failure
   assert_output --partial 'failed to write on 3 passes in a row'
-  # A count older than DISPATCH_STARVED_MIN is no page (a dispatch that stopped is stopped_line's), and the next failure starts over.
+  # A count older than DISPATCH_STARVED_MIN is no page (a dispatch that stopped is the Stopped read's), and the next failure starts over.
   touch -d "-$(( DISPATCH_STARVED_MIN + 1 )) min" "$rec"
   run starved_run
   refute_output --partial 'failed to write'
