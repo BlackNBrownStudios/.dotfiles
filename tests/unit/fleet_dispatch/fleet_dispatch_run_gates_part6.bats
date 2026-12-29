@@ -46,8 +46,7 @@ load 'common'
 # queue verb, which alone retires them and reads canary-pair-due; the 12 due pair runs never queued (ar-11649).
 @test "canary top-up: an earlier week's queued canaries hold no keep slot, so the queue verb (its retire and pair runs) is asked" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 0
   old=$(date -d '-7 days' +%Gw%V) week=$(date +%Gw%V)
   for t in a b c d e; do agent-queue add --project game --slug "old-$t" --priority low --from canary --tags canary "check(canary): $t $old" >/dev/null; done
   stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 5 queued for $week'"
