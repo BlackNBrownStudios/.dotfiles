@@ -33,6 +33,9 @@ fi
 MAP_FILE="${1:-$(project_map_file)}"
 # shellcheck source=../lib/agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+# The closed set of tracker types, one home with project-map add: .config/project-map/types.
+PROJECT_TYPES="$(grep -v '^#' "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.config/project-map/types" | tr '\n' ' ')"
+PROJECT_TYPES="${PROJECT_TYPES% }"
 AGENT_DIR="${AGENT_DIR:-$(store_root)}"
 
 fails=0
