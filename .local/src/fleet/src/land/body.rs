@@ -41,7 +41,6 @@ use std::process::{Command, Stdio};
 
 use agent_core::{priority, sheet_rows};
 
-
 const REVIEW_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// A what or a why that says nothing.
 const SAYS_NOTHING: [&str; 6] = ["n/a", "na", "none", "-", "tbd", "todo"];
