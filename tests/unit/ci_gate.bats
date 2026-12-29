@@ -683,6 +683,10 @@ $d/nested.bats"
   printf "load 'unguarded.bash'\nsetup() { guard_notes; }\n" >"$d/ctrl.bats"
   run "$BATS_TEST_DIRNAME/../needs.sh" notes "$d/ctrl.bats"
   assert_output "$d/ctrl.bats"
+  # A load cycle ends, and still finds the guard in it.
+  printf "load 'h'\n" >"$d/h.bash.tmp" && cat "$d/h.bash" >>"$d/h.bash.tmp" && mv "$d/h.bash.tmp" "$d/h.bash"
+  run timeout 10 "$BATS_TEST_DIRNAME/../needs.sh" notes "$d/direct.bats"
+  assert_output "$d/direct.bats"
 }
 
 @test "only a seed run of the test-image action pushes" {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # needs.sh notes|toolchain <bats file>...: print each file with a case that skips without that, exit 0 when
 # any does: the guard is in the file, or in a helper it loads at any depth (`load 'common'`, a path from the loading file's
-# directory) where it reaches the file (guarded, below). One call takes every file, and reads a helper shared by many once.
+# directory) where it reaches the file (guarded, below). One call takes every file, and reads a helper's guard once.
 #   notes      the real notes binary (NOTES_BIN). Matched at a line's start, so a quoted guard does not count.
 #   toolchain  the pinned rust toolchain (tests/rust.sh --toolchain-ready, prepush_hook.bats).
 # Read by tests.yml's picks step (what fail-before's job loads) and by ci_gate.bats' lint (a NOTES_BIN step
@@ -38,7 +38,7 @@ loads() {
 # (a helper that loads a helper), each helper once. A guarded function reaches the file when the file or
 # another helper of its walk calls it.
 via_helpers() {
-  local f h o fn
+  local f h o fn i
   local -A holds=() seen=()
   local -a chain
   for f; do
