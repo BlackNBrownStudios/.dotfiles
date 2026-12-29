@@ -66,8 +66,8 @@ for n in sorted(b["name"] for b in tomllib.load(open(sys.argv[1], "rb"))["bin"])
   printf '[package]\nname = "fleet"\n\n[[bin]]\nname = "new-front"\npath = "a.rs"\n' >"$co/.local/src/fleet/Cargo.toml"
   git -C "$co" add -A && git -C "$co" -c user.email=t@t -c user.name=t commit -q -m fronts
   rm "$co/.local/src/fleet/Cargo.toml"
-  # The listed fronts are the check: the shell's own error on a missing file is not.
-  run --separate-stderr "$co/.github/actions/fleet-bin/fleet-bin.sh" fronts
+  # The listed fronts are the check, so stderr is dropped: a base that reads the working tree fails on what it lists.
+  run bash -c '"$1" fronts 2>/dev/null' _ "$co/.github/actions/fleet-bin/fleet-bin.sh"
   assert_output .local/src/target/release/new-front
   assert_success
 }
