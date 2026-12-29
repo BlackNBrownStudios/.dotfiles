@@ -758,7 +758,8 @@ fn title_balance(t: &str) -> &str {
     }
 }
 
-/// The words of `s` without its board tags: a word that opens with `#` and a letter, outside a code span.
+/// The words of `s` without its board tags: a word that opens with `#` and a letter (after any `(`, as
+/// queue::plantags reads one), outside a code span.
 /// A tag is the row's header (queue::plantags carries it there), never a word of its title, where the
 /// cut to 80 halved `#at/2027-01-06/0900` and title_clean left `size/s` as a word (ar-11986).
 fn untagged(s: &str) -> String {
@@ -766,7 +767,8 @@ fn untagged(s: &str) -> String {
     let mut kept = Vec::new();
     for w in s.split(' ') {
         let tag = ticks % 2 == 0
-            && w.strip_prefix('#')
+            && w.trim_start_matches('(')
+                .strip_prefix('#')
                 .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_alphabetic()));
         ticks += w.matches('`').count();
         if !tag {
@@ -1109,6 +1111,10 @@ mod tests {
                 "Keep or delete the hint, decided on 7 days of the KPI #size/s #at/2027-01-06/0900"
             ),
             "Keep or delete the hint, decided on 7 days of the KPI (P5)"
+        );
+        assert_eq!(
+            phase_title(None, "2", "wire it (#size/s) now (#6784)"),
+            "wire it now (#6784) (P2)"
         );
         assert_eq!(
             phase_title(None, "2", "drop `#size/s` words"),
