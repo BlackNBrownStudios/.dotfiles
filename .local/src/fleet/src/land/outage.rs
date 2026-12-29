@@ -834,7 +834,7 @@ fn answer(got: Result<String, String>) -> i32 {
 
 pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     if !matches!(c.op.as_str(), "outage-probe" | "outage-worker") {
-        super::cli::words(c, 0)?;
+        c.takes_words(0)?;
     }
     let pr = Pr::of(c);
     let flag = |k: &str| c.flag(k).unwrap_or("");

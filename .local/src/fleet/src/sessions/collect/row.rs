@@ -880,7 +880,7 @@ fn gate_probes(
 
 /// The tmux session of a target `[host@]server/session:window`.
 fn tmux_session(target: &str) -> String {
-    let t = crate::shepherd::marks::past_server(target);
+    let t = crate::text::after_slash(target);
     t.rsplit_once(':').map_or(t, |(t, _)| t).to_string()
 }
 

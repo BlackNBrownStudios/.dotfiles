@@ -27,7 +27,7 @@
 
 use std::time::Instant;
 
-use super::cli::{words, NO_ANSWER};
+use super::cli::NO_ANSWER;
 use super::plumb::{lastline, net_error};
 use super::pr::{fj_send, gh, pause, Pr, PR_FLAGS};
 use crate::call::strs;
@@ -905,7 +905,7 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
 /// What one op of this module says, unprinted.
 pub(crate) fn answer_of(c: &Call) -> Result<Said, String> {
     let n = super::cli::arity(&OPS, &c.op).unwrap_or(0);
-    words(c, n)?;
+    c.takes_words(n)?;
     let w = |i: usize| c.words[i].as_str();
     let pr = Pr::of(c);
     Ok(match c.op.as_str() {

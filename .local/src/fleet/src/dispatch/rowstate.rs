@@ -91,7 +91,7 @@ fn live(row: &Value) -> bool {
 
 /// A path the bash entry exports.
 fn path(name: &str) -> Result<PathBuf, String> {
-    let p = sys::var(name).map(PathBuf::from);
+    let p = crate::env_set(name).map(PathBuf::from);
     p.ok_or_else(|| format!("{name} is not set"))
 }
 

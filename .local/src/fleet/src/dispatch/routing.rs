@@ -39,12 +39,13 @@ pub(super) struct Pass {
 
 impl Pass {
     pub(super) fn load() -> Pass {
-        let is = |k: &str, v: &str| sys::var(k).is_some_and(|x| x == v);
+        let is = |k: &str, v: &str| crate::env_set(k).is_some_and(|x| x == v);
         Pass {
             account_room: is("ACCT_RC", "0"),
-            account_dir: sys::var("ACCT_DIR").unwrap_or_default(),
-            gateway_down: sys::var("GATEWAY_DOWN"),
-            floor: is("TRAINEE_PASS", "1").then(|| sys::var("TRAINEE_HARNESS").unwrap_or_default()),
+            account_dir: crate::env_set("ACCT_DIR").unwrap_or_default(),
+            gateway_down: crate::env_set("GATEWAY_DOWN"),
+            floor: is("TRAINEE_PASS", "1")
+                .then(|| crate::env_set("TRAINEE_HARNESS").unwrap_or_default()),
         }
     }
 }
@@ -119,7 +120,7 @@ pub(super) fn last_thread(
 
 impl Router {
     pub(super) fn load() -> Result<Router, String> {
-        let matrix_file = sys::var("BENCH_MATRIX")
+        let matrix_file = crate::env_set("BENCH_MATRIX")
             .unwrap_or_else(|| format!("{}/.config/fleet-bench/matrix.json", crate::var("HOME")));
         Ok(Router {
             gate: Gate::load()?,
@@ -128,7 +129,7 @@ impl Router {
                 .ok()
                 .and_then(|t| json::parse(t.trim())),
             matrix_file,
-            lane_sandboxed: sys::var("DISPATCH_SANDBOX_PROFILE").is_some(),
+            lane_sandboxed: crate::env_set("DISPATCH_SANDBOX_PROFILE").is_some(),
         })
     }
 

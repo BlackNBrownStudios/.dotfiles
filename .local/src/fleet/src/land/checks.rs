@@ -269,7 +269,7 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     let pr = Pr::of(c);
     if c.op != "gh" {
         let n = super::cli::arity(&OPS, &c.op).unwrap_or(0);
-        super::cli::words(c, n)?;
+        c.takes_words(n)?;
     } else if c.words.is_empty() {
         return Err(format!("{} takes gh's arguments", c.op));
     }

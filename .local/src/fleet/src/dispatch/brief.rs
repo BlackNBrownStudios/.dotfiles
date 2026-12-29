@@ -751,7 +751,7 @@ impl Start<'_> {
     }
 
     fn tier3(&self) -> bool {
-        let cleanup = sys::var("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
+        let cleanup = crate::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
         reads::item_tier(self.it, &cleanup) == 3
     }
 
@@ -767,7 +767,9 @@ impl Start<'_> {
             human = if tag == "legal-pr" { "legal" } else { "auth" };
             pr_only = " --pr-only";
         }
-        let kinds = Kinds::load(Path::new(&sys::var("DISPATCH_KINDS").unwrap_or_default()))?;
+        let kinds = Kinds::load(Path::new(
+            &crate::env_set("DISPATCH_KINDS").unwrap_or_default(),
+        ))?;
         let mut kind = kind_or(self.it, |text| row_head(text).kind);
         let known = kinds.get(&kind);
         let mut entry = known.map(|k| k.entry.clone()).unwrap_or_default();

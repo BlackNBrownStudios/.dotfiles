@@ -126,11 +126,6 @@ fn load(path: impl AsRef<std::path::Path>) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// `.[k]` as an object's text, empty for null.
-fn field_str<'a>(v: &'a Value, key: &str) -> &'a str {
-    v.at(key).as_str().unwrap_or("")
-}
-
 /// `v` says something: not null, false, zero, or an empty text, list or object. The sources write
 /// each of those for "none".
 fn filled(v: &Value) -> bool {

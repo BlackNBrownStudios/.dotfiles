@@ -750,11 +750,6 @@ impl Live {
     }
 }
 
-/// A target without its server prefix (`sub("^[^/]*/"; "")`).
-pub(crate) fn past_server(t: &str) -> &str {
-    t.split_once('/').map_or(t, |(_, rest)| rest)
-}
-
 /// Whether row `r` is named by `w`: its id, its target, the target past its server, or that past
 /// its window.
 pub(crate) fn names(r: &Value, w: &str) -> bool {
@@ -764,7 +759,7 @@ pub(crate) fn names(r: &Value, w: &str) -> bool {
     let Some(t) = r.at("target").as_str() else {
         return false;
     };
-    let tm = past_server(t);
+    let tm = crate::text::after_slash(t);
     let sess = tm.rsplit_once(':').map_or(tm, |(s, _)| s);
     t == w || tm == w || sess == w
 }

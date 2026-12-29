@@ -9,7 +9,7 @@
 //! absent), and its `max_by`/`min` and `floor`/`ceil` on the numbers.
 
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::{self, num_or_null, Value};
 
 /// What bash hands one row: the strings its sources-file reader and its lives awk produced, the
 /// reading, and the settings it owns (pace.conf, the machine-mode level).
@@ -61,10 +61,6 @@ fn number(v: &Value) -> Option<f64> {
         Value::Str(s) => s.trim().parse().ok(),
         other => other.as_f64(),
     }
-}
-
-fn num_or_null(n: Option<f64>) -> Value {
-    n.map_or(Value::Null, Value::Num)
 }
 
 /// A flag text as the row's `num` def read it: empty is null.

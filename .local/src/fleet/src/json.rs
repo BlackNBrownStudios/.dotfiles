@@ -419,6 +419,16 @@ pub fn str_or_null(s: &str) -> Value {
     }
 }
 
+/// The number, null with none.
+pub fn num_or_null(n: Option<f64>) -> Value {
+    n.map_or(Value::Null, Value::Num)
+}
+
+/// The text at `key` as jq's `// ""` reads it: empty for null, false and none.
+pub fn text_at(v: &Value, key: &str) -> String {
+    truthy_text(v.at(key))
+}
+
 /// A count as a JSON number.
 pub fn count(n: usize) -> Value {
     Value::Num(n as f64)

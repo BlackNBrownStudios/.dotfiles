@@ -7,7 +7,7 @@ mod tests;
 
 use crate::ask::sys::{run, with, Opt};
 use crate::clock::day_shape;
-use crate::dispatch::sys::var;
+use crate::env_set;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use std::collections::BTreeMap;
@@ -162,7 +162,7 @@ fn seen(dir: &Path) -> Result<Vec<Value>, String> {
 /// The `lessons` CLI, the one parser of where a lesson starts: `SO_LESSONS_CMD`, else the copy in this
 /// binary's checkout ([`beside`]), never one on PATH, which a runner may not have (ar-11631).
 fn parser() -> Result<String, String> {
-    if let Some(command) = var("SO_LESSONS_CMD") {
+    if let Some(command) = env_set("SO_LESSONS_CMD") {
         return Ok(command);
     }
     let exe = crate::front::own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?;

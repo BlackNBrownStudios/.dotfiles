@@ -128,11 +128,11 @@ fn an_add_agent_queue_held_is_its_answer() {
 
 #[test]
 fn a_slug_is_one_word() {
-    assert!(is_slug("20261103-fix-the-menu"));
-    assert!(!is_slug("-rf"));
-    assert!(!is_slug("a b"));
-    assert!(!is_slug("../x"));
-    assert!(!is_slug(""));
+    assert!(crate::projects::safe_name("20261103-fix-the-menu"));
+    assert!(!crate::projects::safe_name("-rf"));
+    assert!(!crate::projects::safe_name("a b"));
+    assert!(!crate::projects::safe_name("../x"));
+    assert!(!crate::projects::safe_name(""));
 }
 
 #[test]

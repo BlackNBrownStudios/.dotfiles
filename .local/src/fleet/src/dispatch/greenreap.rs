@@ -12,14 +12,18 @@
 use super::op::Ops;
 use crate::ask::sys::{run, Opt};
 use crate::call::{emit, need};
-use crate::dispatch_conf::dir;
+use agent_core::store::dispatch_dir;
 
 /// The transient unit the reap runs in; one at a time, since systemd refuses a second start.
 const UNIT: &str = "fleet-dispatch-reap";
 
 pub(crate) const OPS: &Ops = &[("green-reap", &["--bin"], 0, |c| {
     let bin = need(c, "--bin")?;
-    if let Some(line) = green_reap(&dir().join(".green"), |w| run(w, &Opt::silent()).ok(), bin) {
+    if let Some(line) = green_reap(
+        &dispatch_dir().join(".green"),
+        |w| run(w, &Opt::silent()).ok(),
+        bin,
+    ) {
         emit(format!("{line}\n"));
     }
     Ok(0)

@@ -22,6 +22,7 @@ use crate::call::{emit, need, say, Call};
 use crate::dispatch_constants::DISPATCH_STARVED_MIN;
 use crate::json::{self, Value};
 use crate::queue::itemevent::chain_event;
+use agent_core::store::dispatch_dir;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -218,7 +219,7 @@ impl Fill {
     fn judge_once(&mut self) -> i32 {
         let mut rc = self.judge_rc.unwrap_or(0);
         if self.judge_rc.is_none() && !self.dry {
-            let dir = sys::dir();
+            let dir = dispatch_dir();
             let _ = std::fs::create_dir_all(&dir);
             if let Some(d) = self.wake_file.parent() {
                 let _ = std::fs::create_dir_all(d);
@@ -514,11 +515,11 @@ impl Fill {
             return self.done(rc);
         }
         if !dry {
-            let _ = std::fs::create_dir_all(sys::dir());
+            let _ = std::fs::create_dir_all(dispatch_dir());
             let lock = OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(sys::dir().join(".lock"))
+                .open(dispatch_dir().join(".lock"))
                 .ok();
             if lock.as_ref().is_none_or(|f| f.try_lock().is_err()) {
                 say(sys::TOOL, "fill: another pass is running");
@@ -596,11 +597,11 @@ impl Fill {
     /// and agent-queue add refuses a second live item for a row. A save during a round gets one more,
     /// `rounds` at most; the pass reads one later.
     fn wake(&mut self) -> i32 {
-        let _ = std::fs::create_dir_all(sys::dir());
+        let _ = std::fs::create_dir_all(dispatch_dir());
         let lock = OpenOptions::new()
             .create(true)
             .append(true)
-            .open(sys::dir().join(".promote"))
+            .open(dispatch_dir().join(".promote"))
             .ok();
         if lock.as_ref().is_none_or(|f| f.try_lock().is_err()) {
             outcome("NOOP", "promote: another promote is running");
@@ -714,7 +715,7 @@ fn judge_failed(why: &str) -> String {
 /// The fleet-promote unit's own outcome, never the pass's (settle, KICK); by hand (no AGENTCTL_NAME) it publishes nothing.
 fn outcome(verdict: &str, words: &str) {
     say(sys::TOOL, &format!("fill --wake: {words}"));
-    if let Some(name) = sys::var("AGENTCTL_NAME") {
+    if let Some(name) = crate::env_set("AGENTCTL_NAME") {
         crate::proof::outcome(&crate::proof::Env::from_env(), &name, verdict, words, &[]);
     }
 }

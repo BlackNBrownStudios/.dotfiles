@@ -2,6 +2,7 @@
 //! `cli` adds what its ops read (the flags it refuses, the values it needs) as methods of its own.
 
 pub use crate::{EX_TEMPFAIL, EX_USAGE};
+pub use agent_core::cmd::argv as strs;
 use std::io::Write;
 
 /// A call's flags and words. Every flag but the switches takes one value; a repeated flag keeps
@@ -18,6 +19,19 @@ pub fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
 }
 
 impl Call {
+    /// Refuses any number of words but `n`.
+    pub fn takes_words(&self, n: usize) -> Result<(), String> {
+        if self.words.len() == n {
+            Ok(())
+        } else {
+            Err(format!(
+                "{} takes {n} word(s), got {}",
+                self.op,
+                self.words.len()
+            ))
+        }
+    }
+
     /// `switches` are the flags that take no value. A bare `--` ends the flags: every argument after
     /// it is a word, so a text that opens with `--` is not read as one.
     pub fn parse(args: &[String], switches: &[&str]) -> Result<Call, String> {
@@ -100,9 +114,9 @@ pub fn front(
     }
 }
 
-/// Owned copies of `a`, for an argv built from literals.
-pub fn strs(a: &[&str]) -> Vec<String> {
-    a.iter().map(|s| s.to_string()).collect()
+/// Prints TEXT as it is; a reader that closed the pipe is no failure.
+pub fn put(text: &str) {
+    let _ = std::io::stdout().lock().write_all(text.as_bytes());
 }
 
 /// A flag's value parsed as a number, or a refusal naming the op and the flag.

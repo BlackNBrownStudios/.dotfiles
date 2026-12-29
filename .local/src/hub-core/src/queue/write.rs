@@ -3,14 +3,6 @@
 
 use super::*;
 
-/// A slug or a project name as agent-queue writes it, so nothing else reaches its argv.
-pub fn is_slug(s: &str) -> bool {
-    !s.is_empty()
-        && !s.starts_with('-')
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-}
-
 /// `agent-queue bump <slug> <priority>`.
 pub fn bump(runner: &dyn Runner, slug: &str, priority: &str) -> Result<String, String> {
     runner.run(&bump_argv(slug, priority)?)
@@ -18,7 +10,7 @@ pub fn bump(runner: &dyn Runner, slug: &str, priority: &str) -> Result<String, S
 
 /// The argv for `agent-queue bump`, or why the slug or priority is refused.
 pub(crate) fn bump_argv(slug: &str, priority: &str) -> Result<Vec<String>, String> {
-    if !is_slug(slug) {
+    if !crate::projects::safe_name(slug) {
         return Err("bad slug".into());
     }
     if !agent_core::priority::is_word(priority) {
@@ -53,7 +45,7 @@ pub struct Add {
 /// A job's `run`: slug words (the characters a runner name, a version, a tag, a sha or a player
 /// has; the runner checks its own grammar when it starts), the first a runner name.
 pub(super) fn is_run(s: &str) -> bool {
-    s.split_whitespace().next().is_some() && s.split_whitespace().all(is_slug)
+    s.split_whitespace().next().is_some() && s.split_whitespace().all(crate::projects::safe_name)
 }
 
 /// Tags are free words plus `at:HH:MM`; agent-queue checks the time, this only keeps them words.
@@ -78,7 +70,7 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
     } else {
         &a.priority
     };
-    if !is_slug(&a.project) {
+    if !crate::projects::safe_name(&a.project) {
         return Err("pick a project");
     }
     if !MODES.contains(&mode) {
@@ -123,7 +115,7 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
 /// An add's `--priority` and `--after`, or why they are refused.
 fn links(priority: &str, after: &str) -> Result<Vec<String>, &'static str> {
     let after: Vec<&str> = after.split([' ', ',']).filter(|t| !t.is_empty()).collect();
-    if !after.iter().all(|t| is_slug(t)) {
+    if !after.iter().all(|t| crate::projects::safe_name(t)) {
         return Err("after is item slugs or row ids");
     }
     let mut args = vec!["--priority".into(), priority.into()];
