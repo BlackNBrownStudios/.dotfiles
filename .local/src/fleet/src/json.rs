@@ -227,6 +227,13 @@ impl Value {
         }
     }
 
+    /// jq's `del(.key)` on an object; a non-object is left as it is.
+    pub fn remove(&mut self, key: &str) {
+        if let Value::Obj(kv) = self {
+            kv.retain(|(k, _)| k != key);
+        }
+    }
+
     /// The number a value holds; anything else reads 0 (jq's arithmetic on the fields read here,
     /// which are always numbers when present).
     pub fn f(&self) -> f64 {
@@ -323,13 +330,36 @@ pub fn index<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
     }
 }
 
-/// The nearest-rank `p` percentile of the values in jq's order, null for none.
-pub fn pct(mut v: Vec<&Value>, p: f64) -> Value {
+/// `agent_core::percentile` of the values in jq's order, null for none.
+pub fn pct(mut v: Vec<&Value>, p: usize) -> Value {
     v.sort_by(|a, b| cmp(a, b));
-    match (v.len() as f64 * p).ceil() as usize {
-        0 => Value::Null,
-        n => v[n - 1].clone(),
+    agent_core::percentile(&v, p).map_or(Value::Null, |x| (*x).clone())
+}
+
+/// `pct` of plain numbers.
+pub fn pct_of(mut v: Vec<f64>, p: usize) -> Value {
+    v.sort_by(f64::total_cmp);
+    agent_core::percentile(&v, p).map_or(Value::Null, |x| Value::Num(*x))
+}
+
+/// The middle value in jq's order, as it was written, or `agent_core::median` of the two middle
+/// numbers (null when either is not one, where the jq failed).
+pub fn median(mut v: Vec<&Value>) -> Value {
+    v.sort_by(|a, b| cmp(a, b));
+    let n = v.len();
+    match (n, n % 2) {
+        (0, _) => Value::Null,
+        (_, 1) => v[n / 2].clone(),
+        _ => match (v[n / 2 - 1].as_f64(), v[n / 2].as_f64()) {
+            (Some(a), Some(b)) => median_of(&[a, b]),
+            _ => Value::Null,
+        },
     }
+}
+
+/// `agent_core::median` as a value, null for none.
+pub fn median_of(v: &[f64]) -> Value {
+    agent_core::median(v).map_or(Value::Null, Value::Num)
 }
 
 pub fn distinct<'a>(items: impl IntoIterator<Item = &'a Value>) -> usize {
@@ -1042,6 +1072,14 @@ mod tests {
         assert_eq!(a[0], a[5], "4.0 is 4");
         assert_eq!(a[0].as_f64(), Some(4.0));
         assert_eq!(cmp(&a[1], &a[3]), std::cmp::Ordering::Less);
+    }
+
+    #[test]
+    fn a_median_keeps_the_middle_value_as_written() {
+        let [a, b, c] = ["4.0", "1", "2.50"].map(|s| parse(s).unwrap());
+        assert_eq!(median(vec![&a, &b, &c]).to_json(), "2.50");
+        assert_eq!(median(vec![&a, &b]).to_json(), "2.5");
+        assert_eq!(median(Vec::new()), Value::Null);
     }
 
     #[test]

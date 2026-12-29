@@ -466,7 +466,7 @@ fn accuracy(s: &Shared, name: &Value) -> Value {
         ("scored", num(ps.len() as f64)),
         (
             "median_ratio",
-            kpi::median(ps.iter().map(|x| x.at("ratio")).collect()),
+            json::median(ps.iter().map(|x| x.at("ratio")).collect()),
         ),
         ("on_time", n_of(&|x| *x.at("verdict") == sv("ahead"))),
         ("within_slow", n_of(&|x| x.at("within_slow").truthy())),

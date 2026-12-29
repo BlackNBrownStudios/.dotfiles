@@ -511,12 +511,9 @@ impl<'a> Row<'a> {
     /// a gate. A `why` names a tag without its #, since a sheet line drops #words.
     fn unread(&self) -> Option<State> {
         if let Some(m) = self.nobody.strip_prefix("tier3 skip: ") {
-            let named = if let Some(tag) = m.strip_prefix('#') {
-                format!("its row is tagged {tag}")
-            } else if let Some(kind) = m.strip_prefix("kind/") {
-                format!("its row is kind {kind}")
-            } else {
-                format!("its text names {m}")
+            let named = match m.strip_prefix('#') {
+                Some(tag) => format!("its row is tagged {tag}"),
+                None => format!("its row is kind {}", m.trim_start_matches("kind/")),
             };
             let why = format!("{named}, on the human-merge list (DISPATCH_T3_SKIP)");
             return Some(self.to_sheet(&why, "human-merge"));

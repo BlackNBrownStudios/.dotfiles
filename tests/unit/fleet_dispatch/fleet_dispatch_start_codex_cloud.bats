@@ -358,6 +358,21 @@ load 'common'
   assert_not_called 'wt new'
 }
 
+# A round judged its host as it placed the item; every other start is checked, whatever origin it records.
+@test "start --host refuses a worker with no room for a start no round judged, an agent's too, and takes a round's word" {
+  project game beta "$SANDBOX/repos/game"
+  worker '99.0 16 1 50'
+  agent-queue add --project game --slug w-full --priority high "Fix the menu" >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"session","item":"x","claude":true}' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item w-full --host razer-laptop
+  assert_failure
+  assert_output --partial 'w-full stays queued'
+  assert_not_called 'wt new'
+  # NEGATIVE CONTROL: the same start with a round's verdict, empty as it may be, goes ahead.
+  START_ORIGIN=run START_VERDICT='' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item w-full --host razer-laptop
+  assert_success
+  assert_called 'wt new --host razer-laptop'
+}
+
 # ar-3020: start --host took claude as there on every worker, and refused any start under a lane sandbox.
 @test "start --host runs a harness only where the worker's kit has it, and a lane sandbox only where its kit has srt" {
   sandbox_ready

@@ -113,21 +113,6 @@ pub(super) fn round_to(x: f64, places: i32) -> Value {
     Value::Num((x * k).round() / k)
 }
 
-/// The entry's `median`: the middle value in jq's order, as it was written, or the mean of the two
-/// middle numbers (null when either is not one, where the jq failed).
-pub(super) fn median(mut v: Vec<&Value>) -> Value {
-    v.sort_by(|a, b| json::cmp(a, b));
-    let len = v.len();
-    match (len, len % 2) {
-        (0, _) => Value::Null,
-        (_, 1) => v[(len - 1) / 2].clone(),
-        _ => match (v[len / 2 - 1].as_f64(), v[len / 2].as_f64()) {
-            (Some(a), Some(b)) => Value::Num((a + b) / 2.0),
-            _ => Value::Null,
-        },
-    }
-}
-
 /// `. > $since and . <= $t` in jq's order of values, so only a number in the window passes.
 pub(super) fn in_win(v: &Value, since: i64, t: i64) -> bool {
     json::cmp(v, &Value::Num(since as f64)) == Ordering::Greater
@@ -1105,14 +1090,6 @@ mod tests {
             &v("0.5"),
             "a read field is kept"
         );
-    }
-
-    #[test]
-    fn a_median_keeps_the_middle_value_as_written() {
-        let (a, b, c) = (v("4.0"), v("1"), v("2.50"));
-        assert_eq!(median(vec![&a, &b, &c]).to_json(), "2.50");
-        assert_eq!(median(vec![&a, &b]).to_json(), "2.5");
-        assert_eq!(median(Vec::new()), Value::Null);
     }
 
     fn grade(limits: &str, counts: &str) -> Grade {

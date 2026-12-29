@@ -213,12 +213,13 @@ fn live(panes: Vec<tmux::Pane>, asking: &HashMap<String, String>) -> (Vec<Agent>
 /// see it too. It keeps no `~/.claude/sessions` file, so the row is read from the process: the queue
 /// item fleet-dispatch launched it for (`AGENT_QUEUE_ITEM` in its environment) and its session id,
 /// the one claimed on that item: a Codex run's thread (its open rollout file, claimed by agent-codex),
-/// an opencode's `--session` argument (claimed by fleet-dispatch), an agy's `--conversation`
-/// argument. It keeps no status file, so its status is the one reading any harness gets
+/// an opencode's `--session` argument (claimed by fleet-dispatch), an agy run's `AGENT_RUN_SID` (the
+/// same, since agy names its conversation only once it runs); an agy with none is the human's own,
+/// read by its `--conversation` argument. It keeps no status file, so its status is the one reading any harness gets
 /// (`activity_status`): busy while it wrote its rollout or drew in its pane within
 /// `HARNESS_IDLE_SECS` before `now`, idle after. Its transcript is not Claude's, so `jsonl` stays empty.
-/// An opencode with no `run` argument is a headless run's replay, its TUI on the finished run's
-/// transcript (fleet-dispatch gateway.rs), so it reads as done. The summary names the run's pair
+/// An opencode with no `run` argument, or an agy run with no `-p`, is a headless run's replay, its TUI
+/// on the finished run's transcript (fleet-dispatch gateway.rs), so it reads as done. The summary names the run's pair
 /// (`AGENT_RUN_PAIR`, harness:model, else the harness) and, once it ended, what it left
 /// (`AGENT_RUN_RESULT`, `fleet-dispatch run-result`).
 /// An opencode with no queue item is the human's own (`ocp`), not a fleet run, so it gets no row;
@@ -238,12 +239,8 @@ fn harness_agent(
     let rollout = (harness == "codex")
         .then(|| codex_rollout(proc_root, xpid))
         .flatten();
-    let session_id = match &rollout {
-        Some(r) => thread_of_rollout(&r.file_name().unwrap_or_default().to_string_lossy()),
-        None if harness == "agy" => arg_after(proc_root, xpid, "--conversation"),
-        None => arg_after(proc_root, xpid, "--session"),
-    };
-    let status = if harness == "opencode" && has_arg(proc_root, xpid, "run") == Some(false) {
+    let run_sid = account::env_of(proc_root, xpid, "AGENT_RUN_SID");
+    let status = if is_replay(proc_root, xpid, harness, &run_sid) {
         "done"
     } else {
         activity_status(last_write(rollout.as_deref(), pane.activity), now)
@@ -276,7 +273,7 @@ fn harness_agent(
         labels: pane.labels.clone(),
         dispatched: pane.dispatched,
         pane: format!("{}/{}", pane.server, pane.pane_id),
-        session_id: session_id.unwrap_or_default(),
+        session_id: harness_sid(proc_root, xpid, harness, rollout.as_deref(), run_sid),
         cwd: pane.current_path.clone(),
         status: status.into(),
         server: pane.server.clone(),
@@ -292,6 +289,34 @@ fn harness_agent(
         target,
         ..Agent::default()
     })
+}
+
+/// The session id of a harness row (harness_agent), empty with none: the one its run claimed on its item, first.
+fn harness_sid(
+    proc_root: &Path,
+    pid: u32,
+    harness: &str,
+    rollout: Option<&Path>,
+    run_sid: String,
+) -> String {
+    match rollout {
+        Some(r) => thread_of_rollout(&r.file_name().unwrap_or_default().to_string_lossy()),
+        None if !run_sid.is_empty() => Some(run_sid),
+        None if harness == "agy" => arg_after(proc_root, pid, "--conversation"),
+        None => arg_after(proc_root, pid, "--session"),
+    }
+    .unwrap_or_default()
+}
+
+/// Whether a harness's process is a finished run's replay: it lacks the argument every headless run
+/// has. An agy with no `run_sid` is the human's own, never one.
+fn is_replay(proc_root: &Path, pid: u32, harness: &str, run_sid: &str) -> bool {
+    let headless = match harness {
+        "opencode" => "run",
+        "agy" if !run_sid.is_empty() => "-p",
+        _ => return false,
+    };
+    has_arg(proc_root, pid, headless) == Some(false)
 }
 
 /// How long a harness may go without writing before it reads idle. A working harness redraws
@@ -859,6 +884,36 @@ mod tests {
         pane.activity = now - HARNESS_IDLE_SECS;
         let quiet = harness_agent(&pane, "lab/x:1".into(), 500, "agy", &root, now).unwrap();
         assert_eq!(quiet.status, "idle");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_agy_run_reads_as_the_id_its_item_claims_and_its_replay_as_done() {
+        let (root, mut pane) = harness_fixture("agy-run");
+        let now = crate::now_secs();
+        pane.activity = now;
+        let ag = root.join("501");
+        fs::create_dir_all(&ag).unwrap();
+        let env = "AGENT_QUEUE_ITEM=t-one\0AGENT_RUN_PAIR=agy:carbon\0AGENT_RUN_SID=agy_17\0";
+        let read = |env: &str, cmd: &str| {
+            fs::write(ag.join("environ"), env).unwrap();
+            fs::write(ag.join("cmdline"), cmd).unwrap();
+            let a = harness_agent(&pane, "lab/x:1".into(), 501, "agy", &root, now).unwrap();
+            (a.status, a.session_id, a.summary)
+        };
+        let row = |st: &str, sum: &str| (st.to_string(), "agy_17".to_string(), sum.to_string());
+        assert_eq!(
+            read(env, "agy\0--output-format\0stream-json\0-p\0fix it\0"),
+            row("busy", "agy:carbon: t-one")
+        );
+        // The replay names agy's own conversation, and still reads as the id the item claims.
+        assert_eq!(
+            read(
+                &format!("{env}AGENT_RUN_RESULT=patch written\0"),
+                "agy\0--settings\0{}\0--conversation\0conv-42\0"
+            ),
+            row("done", "agy:carbon: t-one, patch written")
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

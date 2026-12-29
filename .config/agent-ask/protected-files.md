@@ -10,6 +10,7 @@ Name a file when a wrong edit stops shared work and it changes seldom enough to 
 - `fleet/src/land/protected.rs`
 - `fleet/src/ask/consent.rs`
 - `.claude/hooks/release-guard.py`
+- `agentctl/factory/`
 - `actions-runner-controller/repo-scale-sets.yaml`
 - `actions-runner-controller/org-pool/`
 - `actions-runner-controller/kustomization.yaml`
