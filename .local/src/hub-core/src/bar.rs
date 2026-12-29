@@ -347,8 +347,8 @@ pub struct Bar {
     pub drain: Option<Shown>,
     /// Each machine with a running session or a worker slot, most running first, then by name.
     pub hosts: Vec<BarHost>,
-    /// Running queue items no live session holds, so the Machines lines plus this equal the Running
-    /// count; None when the fleet state was not read, or a host in it was not (its sessions' items
+    /// Running queue items no live session holds, which the chain's Running count leaves out
+    /// (`chain::Unheld`); None when the fleet state was not read, or a host in it was not (its sessions' items
     /// would look unheld while they are worked).
     pub unheld: Option<usize>,
     /// The work chain, one node per stage with its count, tone and dropdown rows (`chain::Chain`):
@@ -499,7 +499,9 @@ fn chain_of(bar: &Bar, queue: &Queue, reads: &ChainReads, now: i64) -> crate::ch
             queue,
             sessions: &bar.sessions,
             hosts: &bar.hosts,
-            unheld: bar.unheld,
+            unheld: bar
+                .unheld
+                .map_or(crate::chain::Unheld::Unread, crate::chain::Unheld::Ended),
             ready: &bar.ready,
             candidates: &bar.candidates,
             merged: reads.merged.as_deref(),

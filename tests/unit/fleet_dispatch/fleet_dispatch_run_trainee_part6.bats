@@ -149,7 +149,7 @@ load 'fleet_dispatch_run_trainee'
   assert_not_called 'opencode run'
   # Claude's own dispatch hold still holds trainee_land_start and trainee_batch_start.
   : > "$log"
-  stub agent-hold '[ "$1" = check ] || exit 0; echo "held: dispatch since 2026-12-13T00:00:00Z by human: a test"; exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; [ "$1" = check ] || exit 0; echo "held: dispatch since 2026-12-13T00:00:00Z by human: a test"; exit 1'
   DRY=0 run trainee_floor_start
   assert_equal "$status" "$FLOOR_SHUT"
   assert_line 'fleet-dispatch: trainee floor: the batch review and a trainee PR'"'"'s owner (claude) wait: held (agent-hold dispatch) by human: a test; the trainee floor is shut'

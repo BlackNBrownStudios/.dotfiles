@@ -494,7 +494,7 @@ STUB
   printf 'id: rw2\nstatus: cancelled\nproject: game\nkind: question\nquestion: Plug in the drive?\nrouted_row: rw1\nclosed_reason: dropped by the human\nrouted_cancelled: 2026-12-09T20:00:00-0800\n' > "$d/rw2.md"
   # NEGATIVE CONTROL: before ar-8574 the standing hold (human-Held) retagged its row #hold/human-Held and the gone one (human-rt2) took its gate off; now both rows keep #ask
   # (agent-hold release answers the ask it was set under, which settles the gate), and no hold is read
-  stub agent-hold 'echo "agent-hold $*" >> "$NOTES_FIXTURE/calls.log"; exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; echo "agent-hold $*" >> "$NOTES_FIXTURE/calls.log"; exit 1'
   row game agent gm-41 "- [ ] feat(game): waits on a standing hold $T #ask/rt1 <!-- id:gm-41 -->"
   row game agent gm-42 "- [ ] feat(game): the human did it $T #ask/rt2/a <!-- id:gm-42 -->"
   row game agent gm-43 "- [ ] feat(game): cancelled, close it $T #ask/rt3 <!-- id:gm-43 -->"

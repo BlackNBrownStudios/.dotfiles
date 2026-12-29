@@ -25,6 +25,9 @@ const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
 /// The wait for room in the user slice is build-scope.sh's, and the landing is then refused, to be re-run (ar-11029).
 /// measured: a cold dev build took 22s, a no-op one 0s (workstation at load 4, 2026-12-19).
 const BUILD_TIMEOUT: &str = "600"; // mechanism: a guard on a hung build, about 27x the cold build
+/// A guard on one GitHub call for a CI build of agent-core: past it the gate builds here. measured: a download of the
+/// 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28).
+const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 6x the measured one
 
 /// The public repo whose landings are checked.
 pub fn repo() -> String {
@@ -387,15 +390,30 @@ impl<'a> Trees<'a> {
         }
         let kept = self.dir.join(format!("core.{rev}"));
         if !kept.is_file() {
-            self.build(rev, &manifest)?;
-            std::fs::rename(self.dir.join("target/debug/agent-core"), &kept)
-                // gate: none
-                .or_else(|e| {
-                    fail(
-                        "overlay",
-                        format!("building agent-core at {}: {e}", cut(rev)),
-                    )
-                })?;
+            match self.ci_core(rev) {
+                Ok(ci) => {
+                    std::fs::copy(&ci, &kept)
+                        // gate: none
+                        .or_else(|e| {
+                            fail(
+                                "overlay",
+                                format!("keeping CI's agent-core for {}: {e}", cut(rev)),
+                            )
+                        })?;
+                }
+                Err(why) => {
+                    println!("overlay: agent-core at {} builds here: {why}", cut(rev));
+                    self.build(rev, &manifest)?;
+                    std::fs::rename(self.dir.join("target/debug/agent-core"), &kept)
+                        // gate: none
+                        .or_else(|e| {
+                            fail(
+                                "overlay",
+                                format!("building agent-core at {}: {e}", cut(rev)),
+                            )
+                        })?;
+                }
+            }
         }
         std::fs::create_dir_all(into.parent().unwrap_or(&bin))
             .and_then(|()| std::fs::copy(&kept, &into).map(|_| ()))
@@ -406,6 +424,52 @@ impl<'a> Trees<'a> {
                     format!("copying agent-core into the clone at {}: {e}", cut(rev)),
                 )
             })
+    }
+
+    /// The agent-core a tests.yml run on REV or on the PR's head built (queue-bin's `fleet-bin` artifact) from the inputs
+    /// REV has: the run wrote each input's git id beside the fronts (`fleet-bin.sh ids`, `fleet-bin.ids`), and each must
+    /// be REV's (`same_inputs`), so a CI build of other inputs is never taken. Why: the overlay gate waited 5 to 34 minutes
+    /// for the host's one build slot after green checks (#6887, #7164) to build what CI had built (ar-11875). Err says
+    /// why none fits, and the gate builds as before. CI's is a release build and this gate's a dev one: the suites read
+    /// only what its verbs print, which the profile does not change.
+    fn ci_core(&self, rev: &str) -> Result<PathBuf, String> {
+        let mut shas = vec![rev, self.c.head.as_str()];
+        shas.dedup();
+        let Some(id) = shas.into_iter().find_map(ci_run) else {
+            return Err(format!(
+                "no tests.yml run on {} or the PR's head kept a fleet-bin artifact",
+                cut(rev)
+            ));
+        };
+        let got = self.dir.join(format!("ci.{id}"));
+        if !got.join("fleet-bin.ids").is_file() {
+            let _ = std::fs::remove_dir_all(&got);
+            gh(&[
+                "run",
+                "download",
+                &id,
+                "-R",
+                &repo(),
+                "-n",
+                "fleet-bin",
+                "-D",
+                &got.display().to_string(),
+            ])
+            .map_err(|e| format!("downloading run {id}'s fleet-bin: {e}"))?;
+        }
+        let ids = std::fs::read_to_string(got.join("fleet-bin.ids"))
+            .map_err(|_| format!("run {id}'s fleet-bin has no fleet-bin.ids"))?;
+        same_inputs(&self.path("pub"), rev, &ids).map_err(|e| format!("run {id}: {e}"))?;
+        let core = got.join("agent-core");
+        std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("run {id}'s agent-core: {e}"))?;
+        super::ctx::out_or_why(Command::new(&core).arg("--version"))
+            .map_err(|e| format!("run {id}'s agent-core --version failed: {e}"))?;
+        println!(
+            "overlay: agent-core at {} is tests.yml run {id}'s build of the same inputs, so it builds nothing here",
+            cut(rev)
+        );
+        Ok(core)
     }
 
     /// The build, in the host's one build slot and scope (`build-scope`), whose waiting line shows as it waits; cargo's
@@ -461,6 +525,83 @@ impl<'a> Trees<'a> {
             format!("building agent-core at {}: {why}", cut(rev)),
         )
     }
+}
+
+/// `gh ARGS` under the guard, its stdout or why it failed.
+fn gh(args: &[&str]) -> Result<String, String> {
+    let limit = crate::var_or("AGENT_LAND_OVERLAY_CI_TIMEOUT", CI_TIMEOUT);
+    super::ctx::out_or_why(Command::new("timeout").arg(limit).arg("gh").args(args))
+}
+
+/// Whether IDS (`fleet-bin.sh ids`: the machine, then "<input> <git id>" a line, the first the script that lists the
+/// inputs, so a list REV has that the run did not is never passed unchecked) are REV's in the repo at DIR, on this
+/// machine: Err names the first that is not.
+fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
+    let mut lines = ids.lines().filter(|l| !l.trim().is_empty());
+    let arch = lines.next().unwrap_or_default().trim();
+    if arch != std::env::consts::ARCH {
+        return Err(format!("built on {arch}, not {}", std::env::consts::ARCH));
+    }
+    let mut pairs = Vec::new();
+    for l in lines {
+        match l.trim().rsplit_once(' ') {
+            Some((p, id)) if !p.is_empty() && !id.is_empty() => pairs.push((p, id)),
+            _ => return Err(format!("its fleet-bin.ids has a line with no id: {l}")),
+        }
+    }
+    if pairs.is_empty() {
+        return Err("its fleet-bin.ids names no input".into());
+    }
+    let ask: String = pairs.iter().map(|(p, _)| format!("{rev}:{p}\n")).collect();
+    let (rc, out, err) = super::ctx::piped(
+        Command::new("git").args(["-C", dir, "cat-file", "--batch-check=%(objectname)"]),
+        &ask,
+    );
+    if rc != 0 {
+        return Err(format!("git cat-file: {}", lastline(&err)));
+    }
+    let here: Vec<&str> = out.lines().collect();
+    for (i, (path, theirs)) in pairs.iter().enumerate() {
+        // A missing path reads "<rev>:<path> missing", fleet-bin.sh's "missing".
+        let mine = here
+            .get(i)
+            .map(|l| {
+                if l.ends_with(" missing") {
+                    "missing"
+                } else {
+                    l.trim()
+                }
+            })
+            .unwrap_or_default();
+        if mine != *theirs {
+            return Err(format!("{path} is {mine} here, CI built {theirs}"));
+        }
+    }
+    Ok(())
+}
+
+/// The newest tests.yml run on SHA that kept an unexpired `fleet-bin` artifact.
+fn ci_run(sha: &str) -> Option<String> {
+    let repo = repo();
+    let runs = gh(&[
+        "api",
+        &format!("repos/{repo}/actions/workflows/tests.yml/runs?head_sha={sha}&per_page=10"),
+        "--jq",
+        ".workflow_runs[].id",
+    ])
+    .ok()?;
+    runs.lines()
+        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+        .find(|id| {
+            gh(&[
+                "api",
+                &format!("repos/{repo}/actions/runs/{id}/artifacts?name=fleet-bin"),
+                "--jq",
+                ".artifacts[] | select(.expired | not) | .id",
+            ])
+            .is_ok_and(|a| !a.trim().is_empty())
+        })
+        .map(str::to_string)
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private

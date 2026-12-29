@@ -215,7 +215,7 @@ tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2
 @test "kick waits on the dispatch hold and on the load gate, as a pass does" {
   game_ready
   agent-queue add --project game --slug mine "mine"
-  stub agent-hold 'exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   assert_output --partial 'kick: held (agent-hold dispatch)'

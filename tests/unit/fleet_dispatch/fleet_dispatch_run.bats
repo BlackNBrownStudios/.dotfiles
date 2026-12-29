@@ -99,7 +99,7 @@ load 'run'
 
 @test "run starts nothing while dispatch is held" {
   game_ready
-  stub agent-hold 'exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'held'
   assert_not_called 'wt new'
@@ -159,7 +159,7 @@ load 'run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   refute_output --partial 'ahead of the queue pass'
   [ -z "$(qitem queued gm-9)" ] || fail "a dry run queued the sprint row"
-  stub agent-hold 'exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'ahead of the queue pass'
   [ -z "$(qitem queued gm-9)" ] || fail "a held pass queued the sprint row"

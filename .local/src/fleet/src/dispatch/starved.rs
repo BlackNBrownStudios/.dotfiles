@@ -334,7 +334,7 @@ fn side(f: &Facts, r: &mut Run, e: &Side, unread: i32) -> i32 {
 fn held_lines(f: &Facts, r: &mut Run, held: &str) {
     if !held.is_empty() {
         r.mark(&["held"]);
-        r.say(format!("queue items held over {} min on what their board row could carry (reap returns them; agentctl logs fleet-dispatch, grep \"held item\", says why one stayed):", f.min));
+        r.say(format!("queue items held over {} min on what their board row could carry (reap returns them, save one with unmerged work, which its line hands to a person; agentctl logs fleet-dispatch, grep \"held item\", says why one stayed):", f.min));
         r.indent(held);
     }
     if !f.checkout.is_empty() {

@@ -40,7 +40,7 @@ load 'fleet_dispatch_run_trainee'
   printf 'harnesses\ngotrain\n' >> "$NOTES_FIXTURE/ssh.probe"
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
   # Negative control first: the dispatch hold still shuts the floor, and nothing starts.
-  stub agent-hold '[ "$1" = check ] || exit 0; echo "held: dispatch since 2026-11-20T00:00:00Z by human: a test"; exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; [ "$1" = check ] || exit 0; echo "held: dispatch since 2026-11-20T00:00:00Z by human: a test"; exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
   assert_equal "$(jq -c '.floor' <<<"$output")" '{"state":"shut","why":"held (agent-hold dispatch) by human: a test"}'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

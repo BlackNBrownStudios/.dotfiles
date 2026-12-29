@@ -5,8 +5,9 @@
 #   runners.<host>   this machine only: session-snapshot sets it before a reboot, while the fleet lease
 #                    moves the singletons to another machine. <host> is `uname -n` to its first dot,
 #                    systemd's %l and fleet-lease's name for the machine.
-# Persistent runners and CRITICAL=yes EFFECT=none ones start through either. Sourced by agentctl,
-# agentctl-inbox-triage and session-snapshot.
+# Persistent runners, CRITICAL=yes EFFECT=none ones and fleet-dispatch (HOLD_SELF=yes: it reads the hold itself and
+# only settles ended sessions under it) start through either. Sourced by agentctl, agentctl-inbox-triage,
+# session-snapshot and fleet-dispatch.
 
 RUNNERS_HOLD_HOST="runners.$(uname -n | cut -d. -f1)"
 RUNNERS_HOLDS=(runners "$RUNNERS_HOLD_HOST")
@@ -15,7 +16,7 @@ RUNNERS_HOLDS=(runners "$RUNNERS_HOLD_HOST")
 # Tried quietly at load: agentctl sources this on every worker, jq or not, and runners_held reads no dir. A
 # reader of RUNNERS_HOLD_DIR resolves it loudly when the load could not (agentctl-inbox-triage).
 RUNNERS_HOLD_DIR="${AGENT_HOLD_DIR:-$(store_dir holds 2>/dev/null)}"
-RUNNERS_HOLD_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-hold"
+RUNNERS_HOLD_BIN="${RUNNERS_HOLD_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-hold}"   # a caller that reads its other holds through another agent-hold sets it first (fleet-dispatch)
 RUNNERS_HELD=""   # the resource the last runners_held found held, for a caller that is not a subshell
 
 # runners_held: exit 0 while a runners hold stops oneshot starts, its `held: <res> ...` line on stdout;

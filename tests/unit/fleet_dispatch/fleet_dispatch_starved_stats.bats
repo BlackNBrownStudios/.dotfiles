@@ -96,7 +96,7 @@ bats_require_minimum_version 1.5.0
   assert_failure
   assert_output --partial 'stuck (high'
   acct main:ok
-  stub agent-hold 'exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'
   run starved_run
   assert_success
   assert_output --partial 'dispatch is held'
@@ -145,7 +145,7 @@ bats_require_minimum_version 1.5.0
 # 2026-11-10: the same four sat 4h, 2h of it under a dispatch hold that read as "nothing is starved" (ar-1432).
 @test "starved: neither a dispatch hold nor load clears an urgent item from the human; an agent's urgent and a fresh one still read as held" {
   local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
-  stub agent-hold 'echo "held: dispatch since 2026-11-10T09:00:00-0800 by binks: load 72.9; no new sessions"; exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; echo "held: dispatch since 2026-11-10T09:00:00-0800 by binks: load 72.9; no new sessions"; exit 1'
   # Negative controls: an agent's urgent item and a fresh human one wait on the hold by design.
   queued_item agents urgent "$old"
   sed -i 's/^from: human/from: shepherd/' "$AGENT_QUEUE_DIR/queued/20261103-100000-agents.md"
@@ -808,7 +808,7 @@ SH
   refute_output --partial 'ok-one is one item'
   jq -e '.starve_twin == 1 and .starve_item == 0' "$STARVED_REC"
   # A dispatch hold clears no twin: no pass starts it once the hold lifts either.
-  stub agent-hold 'exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'
   run starved_run
   assert_failure
   # The probe alone said nothing starved, so the twin replaces that body and is the last line triage files under.
@@ -852,7 +852,7 @@ SH
   unread
   assert_equal "$(jq -c "[.n, .since == $since]" "$rec")" '[3,true]'
   # A dispatch hold writes no record either.
-  stub agent-hold 'exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'
   run starved_run
   assert_failure
   assert_output --partial 'failed to write on 3 passes in a row'
