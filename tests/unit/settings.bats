@@ -872,7 +872,7 @@ ROWS
   agent-core settings covers land.workflow-gate.MODE
   run ! agent-core settings covers land.workflow
   run ! agent-core settings covers land.no-such-gate
-  local reg="$SANDBOX/settings.json"
+  local reg="$SANDBOX/pending.json"
   jq '.pending = ["land.planted-*", "runner.*.SCHEDULE"]' "$SETTINGS_REGISTRY" > "$reg"
   SETTINGS_REGISTRY=$reg agent-core settings covers land.planted-gate
   SETTINGS_REGISTRY=$reg agent-core settings covers runner.dream.SCHEDULE
