@@ -19,7 +19,7 @@ use crate::field;
 use crate::json::{self, Value};
 use agent_core::cmd::stdout_of;
 use agent_core::files::nonempty;
-use agent_core::forge::remote::url_repo;
+use agent_core::forge::remote::{self, url_repo};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -27,10 +27,6 @@ use std::process::{Command, Stdio};
 /// `${s#*/}`: `s` without its first path part, as a default base `origin/main` is read as `main`.
 pub(super) fn after_slash(s: &str) -> &str {
     s.split_once('/').map_or(s, |(_, rest)| rest)
-}
-
-pub(super) fn git_out(dir: &str, args: &[&str]) -> Option<String> {
-    stdout_of(Command::new("git").arg("-C").arg(dir).args(args))
 }
 
 /// `dir` has the commit `sha` (once facts.sh has_commit), without a lazy fetch of a missing one.
@@ -100,7 +96,7 @@ pub fn merged_inpr(state: &str, ahead: &str, based: &str) -> bool {
 /// (else `-`). merge-tree touches no checkout. The merge base moves only when the branch takes the
 /// base in, so it names one conflict across pushes and the base moving on.
 pub fn sync_facts(dir: &str, base: &str) -> String {
-    let Some(behind) = git_out(dir, &["rev-list", "--count", &format!("HEAD..{base}")]) else {
+    let Some(behind) = remote::git(dir, &["rev-list", "--count", &format!("HEAD..{base}")]) else {
         return "- - -".into();
     };
     let mut conflicts = "no";
@@ -123,7 +119,7 @@ pub fn sync_facts(dir: &str, base: &str) -> String {
         };
     }
     let fork = (conflicts == "yes")
-        .then(|| git_out(dir, &["merge-base", base, "HEAD"]))
+        .then(|| remote::git(dir, &["merge-base", base, "HEAD"]))
         .flatten()
         .filter(|f| !f.is_empty())
         .unwrap_or_else(|| "-".into());
@@ -180,8 +176,8 @@ pub fn pr_of_head(
     own: &str,
 ) -> Option<String> {
     let (head, up) = if head.is_empty() {
-        let head = git_out(dir, &["rev-parse", "HEAD"])?;
-        let up = git_out(
+        let head = remote::git(dir, &["rev-parse", "HEAD"])?;
+        let up = remote::git(
             dir,
             &[
                 "rev-parse",
@@ -394,7 +390,8 @@ fn checkout_reads(
     foreign: &str,
     base: &str,
 ) -> (String, String) {
-    let sup = git_out(dir, &["rev-parse", "--show-superproject-working-tree"]).unwrap_or_default();
+    let sup =
+        remote::git(dir, &["rev-parse", "--show-superproject-working-tree"]).unwrap_or_default();
     let pb = if sup.is_empty() {
         String::new()
     } else {
@@ -518,7 +515,7 @@ fn head_in_pr(d: &str, pr: &Pr, base: &str) -> bool {
     if pr.oid.is_empty() {
         return true;
     }
-    let head = git_out(d, &["rev-parse", "HEAD"]).unwrap_or_default();
+    let head = remote::git(d, &["rev-parse", "HEAD"]).unwrap_or_default();
     head == pr.oid
         || !has_commit(d, &pr.oid)
         || is_ancestor(d, "HEAD", &pr.oid)
@@ -527,7 +524,7 @@ fn head_in_pr(d: &str, pr: &Pr, base: &str) -> bool {
 
 /// "1" when HEAD and `base` share a merge base (merged_inpr's third word), else "".
 fn based_on(d: &str, base: &str) -> String {
-    if git_out(d, &["merge-base", "HEAD", base]).is_some() {
+    if remote::git(d, &["merge-base", "HEAD", base]).is_some() {
         "1".into()
     } else {
         String::new()
@@ -545,10 +542,10 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
     if !git_ok(d, &["rev-parse", "--git-dir"]) {
         return "0 0 0 - - - 1 - - - - - -".into();
     }
-    let branch = git_out(d, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+    let branch = remote::git(d, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
     // A session working in a store reads other writers' files and store-sync's unpushed commit
     // there (ar-3883).
-    let top = git_out(d, &["rev-parse", "--show-toplevel"]).unwrap_or_default();
+    let top = remote::git(d, &["rev-parse", "--show-toplevel"]).unwrap_or_default();
     if !top.is_empty() && c.tops.contains(&format!(":{top}:")) {
         return format!("1 0 0 - - - 1 {} 0 no - - -", dash(&branch));
     }
@@ -732,7 +729,7 @@ pub fn off_default_checkouts(p: &Pass, checkouts: &[&str]) -> Vec<String> {
         if d.is_empty() || !Path::new(d).join(".git").exists() {
             continue;
         }
-        let cur = git_out(d, &["symbolic-ref", "-q", "--short", "HEAD"]).unwrap_or_default();
+        let cur = remote::git(d, &["symbolic-ref", "-q", "--short", "HEAD"]).unwrap_or_default();
         let rem = git::canonical_remote(d, p.cache);
         if !cur.is_empty() && cur == git::merge_proof_branch(&rem, d) {
             continue;
@@ -811,7 +808,7 @@ mod tests {
         git(&dir, &["add", "b"]);
         git(&dir, &["commit", "-qm", "b on main"]);
         git(&dir, &["checkout", "-q", "topic"]);
-        let fork = git_out(&dir, &["merge-base", "main", "HEAD"]).unwrap();
+        let fork = remote::git(&dir, &["merge-base", "main", "HEAD"]).unwrap();
         assert_eq!(sync_facts(&dir, "main"), format!("1 yes {fork}"));
         assert_eq!(sync_facts(&dir, "nope"), "- - -");
     }
@@ -830,7 +827,7 @@ mod tests {
     #[test]
     fn has_commit_reads_a_missing_commit_as_absent() {
         let (_s, dir) = repo("gf-has");
-        let head = git_out(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let head = remote::git(&dir, &["rev-parse", "HEAD"]).unwrap();
         assert!(has_commit(&dir, &head));
         assert!(has_commit(&dir, "HEAD"));
         assert!(!has_commit(&dir, &"0".repeat(40)));
@@ -840,8 +837,8 @@ mod tests {
     #[test]
     fn commits_among_keeps_the_commits_the_clone_has() {
         let (_s, dir) = repo("gf-batch");
-        let head = git_out(&dir, &["rev-parse", "HEAD"]).unwrap();
-        let tree = git_out(&dir, &["rev-parse", "HEAD^{tree}"]).unwrap();
+        let head = remote::git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let tree = remote::git(&dir, &["rev-parse", "HEAD^{tree}"]).unwrap();
         let none = "0".repeat(40);
         let got = commits_among(&dir, &[&head, &none, &tree, ""]);
         assert_eq!(got, vec![head]);
@@ -901,13 +898,13 @@ mod tests {
         );
         git(&dir, &["checkout", "-qb", "other"]);
         commit(&dir, "o");
-        let other = git_out(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let other = remote::git(&dir, &["rev-parse", "HEAD"]).unwrap();
         git(&dir, &["checkout", "-q", "main"]);
         git(&dir, &["checkout", "-qb", "topic"]);
         let mut shas = Vec::new();
         for f in ["b", "c", "d"] {
             commit(&dir, f);
-            shas.push(git_out(&dir, &["rev-parse", "HEAD"]).unwrap());
+            shas.push(remote::git(&dir, &["rev-parse", "HEAD"]).unwrap());
         }
         let shas: [String; 3] = shas.try_into().unwrap();
         git(&dir, &["checkout", "-q", &shas[0]]);
@@ -983,7 +980,7 @@ mod tests {
         commit(&dir, "b");
         git(&dir, &["update-ref", "refs/remotes/origin/develop", "HEAD"]);
         git(&dir, &["remote", "set-head", "origin", "develop"]);
-        let head = git_out(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let head = remote::git(&dir, &["rev-parse", "HEAD"]).unwrap();
         let c = Scratch::new("gf-release-c");
         let cache = c.0.to_string_lossy().into_owned();
         let key = runs::prs_key(&dir, &cache).unwrap();
@@ -1143,7 +1140,7 @@ mod tests {
         // A HEAD this clone has was pushed, so commits the worker's remote refs lack are not after
         // the PR.
         git(&wt, &["commit", "-q", "--allow-empty", "-m", "c1"]);
-        let head = git_out(&wt, &["rev-parse", "HEAD"]).unwrap();
+        let head = remote::git(&wt, &["rev-parse", "HEAD"]).unwrap();
         assert_eq!(
             facts(&worker_row(&wt, origin, &head, 2), &wt),
             "1 0 2 9 OPEN PASS 1 feat/x - - - oid-pr -"
@@ -1196,7 +1193,7 @@ mod tests {
         git(&wt, &["push", "-q", "forgejo", "HEAD:master"]);
         git(&wt, &["checkout", "-qb", "fix/pxe"]);
         put("pxe\nb\nc\n", "pxe");
-        let head = git_out(&wt, &["rev-parse", "HEAD"]).unwrap();
+        let head = remote::git(&wt, &["rev-parse", "HEAD"]).unwrap();
         git(&wt, &["checkout", "-qb", "m", "HEAD~1"]);
         put("a0\nb\nhost\n", "host (#1083)");
         put("pxe\nb\nhost\n", "pxe (#1084)");
@@ -1326,7 +1323,7 @@ mod tests {
             std::fs::write(format!("{wt}/lib.rs"), body).unwrap();
             git(&wt, &["add", "lib.rs"]);
             git(&wt, &["commit", "-qm", body]);
-            git_out(&wt, &["rev-parse", "HEAD"]).unwrap()
+            remote::git(&wt, &["rev-parse", "HEAD"]).unwrap()
         };
         // The PR head the reviewer saw, then the head that merged.
         git(&wt, &["checkout", "-qb", "agent-5"]);
