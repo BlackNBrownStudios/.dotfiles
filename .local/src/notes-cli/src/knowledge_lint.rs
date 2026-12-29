@@ -75,6 +75,28 @@ fn title_words(title: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// The classes one page's file shows on its own: a domain it is in (no registry means nothing is
+/// registered yet, so every page counts), a dated slug, and its size against what `show` prints.
+fn file_classes(
+    f: &std::path::Path,
+    rel: &str,
+    content: &str,
+    unregistered: bool,
+) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    if unregistered {
+        out.push(("unregistered", rel.to_string()));
+    }
+    if dated(&f.file_stem().unwrap_or_default().to_string_lossy()) {
+        out.push(("dated_slug", rel.to_string()));
+    }
+    if content.len() > PAGE_MAX {
+        let why = format!("{rel}: {} bytes, over {PAGE_MAX}", content.len());
+        out.push(("oversize", why));
+    }
+    out
+}
+
 pub fn lint(p: &Profile, gone: &List) -> Result<Report> {
     let reg: Option<Registry> = registry::load(p)?;
     let vocab = tag_vocab(reg.as_ref());
@@ -89,19 +111,10 @@ pub fn lint(p: &Profile, gone: &List) -> Result<Report> {
         report.articles += 1;
         let rel = format!("{}.md", config::wikilink(&p.root, &f));
         let content = fs::read_to_string(&f).unwrap_or_default();
-        if content.len() > PAGE_MAX {
-            report
-                .class("oversize")
-                .push(format!("{rel}: {} bytes, over {PAGE_MAX}", content.len()));
-        }
         let fm = frontmatter(&content);
         let domain = reg.as_ref().and_then(|r| r.find(&p.knowledge, &f));
-        // No registry means nothing is registered yet: every page counts.
-        if domain.is_none() {
-            report.class("unregistered").push(rel.clone());
-        }
-        if dated(&f.file_stem().unwrap_or_default().to_string_lossy()) {
-            report.class("dated_slug").push(rel.clone());
+        for (class, line) in file_classes(&f, &rel, &content, domain.is_none()) {
+            report.class(class).push(line);
         }
         let missing: Vec<&str> = match &fm {
             None => vec!["frontmatter"],

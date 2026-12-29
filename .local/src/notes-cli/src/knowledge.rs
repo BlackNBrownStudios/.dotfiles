@@ -32,13 +32,14 @@ use agent_core::cli::Logger;
 use anyhow::{bail, Context, Result};
 use chrono::{Duration, NaiveDate};
 use serde::Deserialize;
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+mod due;
 mod facts;
 mod owed;
+pub use due::due;
 pub use owed::*;
 
 const SCHEMA_TEMPLATE: &str = include_str!("knowledge_schema.md");
@@ -382,39 +383,6 @@ pub fn init(p: &Profile, log: &Logger, force: bool) -> Result<()> {
     let today = chrono::Local::now().date_naive();
     println!("{}", write_readme(p, &List::default(), today)?.display());
     Ok(())
-}
-
-/// The `n` articles that most need a whole-article review. A page over [`PAGE_MAX`] comes first,
-/// so the curate pass splits it (the schema's "Size" rule): core domains before the rest, the
-/// largest first, and its line names its size. Then oldest `reviewed` first, a missing one
-/// counting as oldest, ties by path. Vault-relative paths.
-pub fn due(p: &Profile, n: usize) -> Result<Vec<String>> {
-    let reg = registry::load(p)?;
-    let mut rows: Vec<((bool, bool, Reverse<usize>, String, PathBuf), String)> = articles(p)
-        .into_iter()
-        .map(|f| {
-            let content = fs::read_to_string(&f).unwrap_or_default();
-            let reviewed = frontmatter(&content)
-                .and_then(|fm| fm.get("reviewed").cloned())
-                .unwrap_or_default();
-            let bytes = content.len();
-            let over = bytes > PAGE_MAX;
-            let core = over
-                && reg
-                    .as_ref()
-                    .and_then(|r| r.find(&p.knowledge, &f))
-                    .is_some_and(|d| d.kind() == Kind::Core);
-            let rel = format!("{}.md", config::wikilink(&p.root, &f));
-            let line = match over {
-                true => format!("{rel} ({bytes} bytes, over the {PAGE_MAX}-byte page limit)"),
-                false => rel,
-            };
-            let size = Reverse(if over { bytes } else { 0 });
-            ((!over, !core, size, reviewed, f), line)
-        })
-        .collect();
-    rows.sort();
-    Ok(rows.into_iter().take(n).map(|(_, line)| line).collect())
 }
 
 /// Where an op may write, or why it may not.
