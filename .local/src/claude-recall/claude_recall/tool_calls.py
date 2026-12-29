@@ -3,7 +3,6 @@
 A part of claude-recall (entry: .local/src/claude-recall/claude-recall, which keeps `main` and the argument parser); a part imports only the parts listed before it in the entry's usage text.
 """
 
-import functools
 import json
 import math
 import os
@@ -177,7 +176,7 @@ CAUSE_DIMS = {"locate_then_read": ("kind", "located_by", "read_shape", "file_cla
               "reread_same_lines": ("read_shape", "file_class", "skill")}
 
 
-NUDGE_PREFIX = "locate-read-nudge:"  # how .claude/hooks/locate-read-nudge.py's NUDGE starts
+NUDGE_PREFIX = "locate-read-nudge:"  # how the retired locate-read-nudge hook's line started (ar-12125); old transcripts still hold it
 
 
 NUDGE_SPAN = 20  # reads before and after a nudge whose pair rate says whether it changed the next calls
@@ -381,20 +380,6 @@ def _recent_entry(r, i, name, inp, text):
     return r["seg"], i, paths, text[:LOCATE_TEXT], shape
 
 
-LOCATE_TAIL = 4 << 20  # transcript bytes locate_pair and reread_pair read: LOCATE_WINDOW calls back, large results included
-
-
-@functools.lru_cache(maxsize=1)
-def _tail_calls(transcript):
-    """(resps, results) of the transcript's last LOCATE_TAIL bytes, so a pair older than that is missed.
-    Kept for the one call the hook asks both pair tests about, so the tail is parsed once."""
-    with open(transcript, "rb") as f:
-        size = f.seek(0, os.SEEK_END)
-        f.seek(max(0, size - LOCATE_TAIL))
-        lines = f.read().decode(errors="replace").split("\n")[1 if size > LOCATE_TAIL else 0:]  # \n only, as a file reads
-    return _scan_transcript(Path(transcript), set(), lines)[:2]
-
-
 def forget_written(spans, written, i, name, inp, cwd):
     """A call's writes: drop the spans of each file it wrote and stamp it written at response i; a run
     that is not read-only can rewrite any generated file, so it drops every non-code span (code changes by edit)."""
@@ -412,46 +397,6 @@ def reread_of(spans, p, lo, hi, seg):
     if path_class(p) in VOLATILE or p.startswith("/tmp/"):
         return None
     return next((s for s in spans.get(p, ()) if s[0] == seg and repeats_lines(lo, hi, s[1], s[2])), None)
-
-
-def locate_pair(transcript, tool_use_id, name, inp, cwd):
-    """For locate-read-nudge.py while call tool_use_id runs: the path it reads that an earlier grep
-    located, by the rule `locate_then_read` counts (located_by over the same LOCATE_WINDOW calls and
-    writes), or None. Reads only the transcript's last LOCATE_TAIL bytes."""
-    spans = [s for s in read_spans(name, inp, cwd) if s[2] is not None]
-    if not spans or not tool_use_id:
-        return None
-    resps, results = _tail_calls(transcript)
-    recent, written = deque(maxlen=LOCATE_WINDOW), {}
-    for i, r in enumerate(resps):
-        for tid, n, x in r["calls"]:
-            if tid == tool_use_id:
-                return next((p for p, lo, hi in spans
-                             if located_by(p, lo, hi, recent, r["seg"], i, written.get(p, -1))), None)
-            for p in write_paths(n, x, r["cwd"]):
-                written[p] = i
-            recent.append(_recent_entry(r, i, n, x, results.get(tid, ("", False))[0]))
-    return None
-
-
-def reread_pair(transcript, tool_use_id, name, inp, cwd):
-    """For locate-read-nudge.py while call tool_use_id runs: (path, earlier span) when it prints lines
-    an earlier call printed in this stretch with no write between, by the rule `reread_same_lines`
-    counts (reread_of over the spans forget_written keeps); the span is (seg, lo, hi, (tool, input)). Else
-    None. Reads only the transcript's last LOCATE_TAIL bytes, so an earlier print older than that is missed."""
-    if not tool_use_id or not read_spans(name, inp, cwd):
-        return None
-    resps, results = _tail_calls(transcript)
-    spans = {}
-    for i, r in enumerate(resps):
-        for tid, n, x in r["calls"]:
-            forget_written(spans, {}, i, n, x, r["cwd"])
-            if tid == tool_use_id:
-                return next(((p, s) for p, lo, hi in read_spans(n, x, r["cwd"])
-                             for s in [reread_of(spans, p, lo, hi, r["seg"])] if s), None)
-            for p, lo, hi in ([] if results.get(tid, ("", False))[1] else read_spans(n, x, r["cwd"])):
-                spans.setdefault(p, []).append((r["seg"], lo, hi, (n, x)))
-    return None
 
 
 def _task_notice(line, seg, n_resps, notified, noticed, reports):
@@ -493,16 +438,15 @@ def _take_response(rec, msg, seg, seen_msgs, by_mid, resps, skill):
             r["calls"].append((b.get("id"), b.get("name") or "?", b.get("input") or {}))
 
 
-def _scan_transcript(path, seen_msgs, lines=None):
-    """Read one transcript, or lines of it -> (resps, results, entry, prompt, project, notified, noticed, reports, nudged)."""
+def _scan_transcript(path, seen_msgs):
+    """Read one transcript -> (resps, results, entry, prompt, project, notified, noticed, reports, nudged)."""
     resps, results, seg, entry, prompt, project = [], {}, 0, None, None, None
     skill = None  # the skill span open: a Skill call or a loaded body opens one, a typed prompt closes it
     opened = {}  # Skill tool_use id -> the span it replaced, restored when the call fails
-    spans = lines is None  # locate_pair (the nudge hook) needs no skill, and must not load the prompt classifier
     by_mid, notified, noticed = {}, {}, {}  # noticed: task id -> index of the first response after its notice
     reports = []  # (index of the first response after it, seg, text): a background Agent's report
     nudged = set()  # tool_use ids locate-read-nudge fired on
-    for line in path.open(errors="replace") if lines is None else lines:
+    for line in path.open(errors="replace"):
         fired = nudge_fire(line)
         if fired:
             nudged.add(fired)
@@ -529,7 +473,7 @@ def _scan_transcript(path, seen_msgs, lines=None):
                 if tid in results:
                     del opened[tid]
                     skill = prev if results[tid][1] else skill
-            text = user_text(rec) if spans else None
+            text = user_text(rec)
             if text is not None:
                 body = BODY_RE.match(text)
                 if body:
@@ -538,7 +482,7 @@ def _scan_transcript(path, seen_msgs, lines=None):
                     skill = None
         elif rec.get("type") == "assistant":
             _take_response(rec, msg, seg, seen_msgs, by_mid, resps, skill)
-            for b in msg.get("content") or [] if spans else []:
+            for b in msg.get("content") or []:
                 if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Skill" \
                         and (b.get("input") or {}).get("skill"):
                     opened[b.get("id")] = skill
