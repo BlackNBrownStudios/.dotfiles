@@ -460,7 +460,8 @@ pub fn out_or_why(cmd: &mut Command) -> Result<String, String> {
 
 /// `git <args>`: its stdout, or the last line of its error.
 pub fn git(args: &[&str]) -> Result<String, String> {
-    out_or_why(Command::new("git").args(args))
+    agent_core::forge::remote::git_via(crate::output, "", args)
+        .map_err(|e| lastline(&e).to_string())
 }
 
 /// The Nth word of LINE, from 0, "" past its end.
