@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # agentctl skips and leases: why a start was skipped (the stop hook), and which skipped or bad
-# passes liveness holds a runner to. Sourced by .local/bin/agentctl, which defines STATE_DIR,
+# passes liveness holds a runner to, and the catch-up of a start a runners hold skipped. Sourced by .local/bin/agentctl, which defines STATE_DIR,
 # runners_held, _stage_held, the LIVENESS_* tunables (the fault-count ones and LIVENESS_PEEK are set below) and the systemd readers these call.
 
 # _lease_of <name> -> the singleton lease its conf names (LEASE=), fleet when it names none.
@@ -12,9 +12,13 @@ _lease_of() { local l; l=$(load_agent "$1" 2>/dev/null | kv_get LEASE); echo "${
 # (the workstation, 2026-12-07, ar-7982). The holder's own status is the lane's; `agentctl list` reads it.
 # A skip this machine cannot explain (it holds the lane's lease, the runners holds and its stage are free, the runner is on) adds
 # to skip_streak, which liveness pages on (_skip_standing); any other skip ends the streak.
+# The first skip since the last start stamps skip_since, whatever skipped it but the lease (that fire ran on the
+# holder) or the runner's own switch; a start removes it. Liveness reads its age (_skip_aged, ar-11646).
 _skip_kvs() {
-    local lease lrc n held sf="$STATE_DIR/$1/skip_streak"
+    local lease lrc n held on sf="$STATE_DIR/$1/skip_streak" ss="$STATE_DIR/$1/skip_since"
     rm -f "$STATE_DIR/$1/lease_skip"
+    on=$(agent-core settings runner-enabled "$1" "$CONFIG_DIR/$1.conf")
+    if [ "$on" != yes ]; then rm -f "$ss"; elif [ ! -e "$ss" ]; then { mkdir -p "${ss%/*}" && date +%s > "$ss"; } 2>/dev/null || :; fi
     if runners_held >/dev/null 2>&1; then rm -f "$sf"; printf '%s\n' state=idle "detail=held: $RUNNERS_HELD"; return 0; fi
     if held=$(_stage_held "$1"); then rm -f "$sf"; printf '%s\n' state=idle "detail=$held"; return 0; fi
     lease=$(fleet-lease held --lease "$(_lease_of "$1")" 2>&1) && lrc=0 || lrc=$?
@@ -24,8 +28,9 @@ _skip_kvs() {
         1) { mkdir -p "$STATE_DIR/$1" && printf '%s\n' "${lease#fleet-lease: }" > "$STATE_DIR/$1/lease_skip"; } 2>/dev/null || : ;;
         2) printf '%s\n' state=error "detail=${lease#fleet-lease: }" ;;
     esac
-    if [ "$lrc" != 0 ] || [ "$(agent-core settings runner-enabled "$1" "$CONFIG_DIR/$1.conf")" != yes ]; then
+    if [ "$lrc" != 0 ] || [ "$on" != yes ]; then
         rm -f "$sf"
+        [ "$lrc" != 1 ] || rm -f "$ss"
         [ "$lrc" = 1 ] || [ "$lrc" = 2 ] || printf '%s\n' state=idle 'detail=a start condition skipped it'
         return 0
     fi
@@ -33,6 +38,39 @@ _skip_kvs() {
     n=$((n + 1))
     { mkdir -p "${sf%/*}" && printf '%s' "$n" > "$sf"; } 2>/dev/null || :
     printf '%s\n' state=idle "detail=skipped on the lease holder ($n in a row)"
+}
+
+# cmd_catch_up: start once each runner whose newest start a runners hold skipped, now that none stands.
+# The skip's mark is its status line `detail=held: <runners hold>` (_skip_kvs), which the next start
+# clears. A timer fire skipped by a hold is never retried, so a nightly lane missed every night of a
+# pause until its next fire: the human's runners hold of 2026-12-23..28 left project-index's sheet sweep
+# unrun and 40 closed rows past the Done window (ar-11820). runners-catch-up.path runs it on any change
+# to the holds store: a release here, or one store-sync pulls. A singleton whose lease another machine
+# holds is the holder's to run, so it is left alone. A hold that only lapses by --until changes no file;
+# its lanes run at their next fire.
+cmd_catch_up() {
+    [ $# -eq 0 ] || die "usage: agentctl catch-up"
+    local hrc=0 f n d started=0
+    runners_held >/dev/null || hrc=$?
+    case $hrc in
+        0) echo "catch-up: $RUNNERS_HELD is held, nothing started"; return 0 ;;
+        2) echo "catch-up: the runners holds could not be read, nothing started" >&2; return 1 ;;
+    esac
+    for f in "$STATE_DIR"/*/status; do
+        [ -f "$f" ] || continue
+        d=$(kv_get detail < "$f")
+        case "$d" in "held: "*) d=${d#held: } ;; *) continue ;; esac
+        case " ${RUNNERS_HOLDS[*]} " in *" $d "*) ;; *) continue ;; esac
+        n=${f%/status}; n=${n##*/}
+        # Only a timer's fire: a called or path-started runner's start carried its caller's arguments or
+        # event, which a replay would not (agent-hold release wakes fleet-dispatch-kick itself).
+        [ -n "$(load_agent "$n" 2>/dev/null | kv_get SCHEDULE)" ] || continue
+        fleet-lease "$n" >/dev/null 2>&1 || continue
+        if systemctl --user start --no-block "agentctl@$n.service"; then
+            echo "catch-up: started $n, its last start skipped by $d"; started=$((started + 1))
+        fi
+    done
+    echo "catch-up: $started started"
 }
 
 # _lease_skipped <name>: exit 0 when its armed timer's newest fire was skipped here because another machine
@@ -61,6 +99,41 @@ _skip_standing() {
         "$1" "$s" "$STATE_DIR/$1.stderr.log"
 }
 
+# _skip_aged NAME NOW: exit 0, printing for how long, once every start of NAME since its skip_since stamp was
+# a skip for LIVENESS_SKIP_AGE_S or more and its last start was still one. A runners or stage hold left on, or
+# a start check that keeps failing, ran nothing for days and paged nothing: project-index swept no sheet
+# from 2026-12-23 to 12-28 under the human's runners hold (ar-11646).
+_skip_aged() {
+    local s
+    s=$(cat "$STATE_DIR/$1/skip_since" 2>/dev/null) && [[ "$s" =~ ^[0-9]+$ ]] && [ $(($2 - s)) -ge "$LIVENESS_SKIP_AGE_S" ] \
+        && [ "$(unit_result "$1")" = exec-condition ] || return 1
+    fmt_dur $(($2 - s))
+}
+
+# Every start skipped on exec-condition for this long (skip_since) is a liveness fault whatever skipped it, a
+# runners hold included: 2 days, as ar-11646 asked.
+LIVENESS_SKIP_AGE_S=172800
+
+# _skip_aged_fault NAME NOW STOPPED: cmd_liveness's check of _skip_aged. 0 with NAME's fault line printed; 3 when
+# it is aged but pages nothing on its own line (under a runners hold, STOPPED=1, it joins cmd_liveness's `aged`
+# for _held_skips_fault; or its streak is short); 1 when it is not aged.
+_skip_aged_fault() {
+    local age
+    age=$(_skip_aged "$1" "$2") || return 1
+    [ "$3" = 0 ] || { aged+=("$1 ($age)"); return 3; }
+    _fault "$1" skip-aged "$2" '%s: every start skipped on exec-condition for %s (%s; its start checks: %s)' \
+        "$1" "$age" "$(status_get "$1" detail)" "$STATE_DIR/$1.stderr.log" || return 3
+}
+
+# _held_skips_fault NOW: the one fleet line (key .liveness/held-skips) naming the runners hold (cmd_liveness's
+# LIVENESS_HELD) and every runner in `aged`; 0 with it printed, 1 when none or its streak is short.
+_held_skips_fault() {
+    _fault_load .liveness/held-skips
+    [ "${#aged[@]}" -gt 0 ] || return 1
+    _fault .liveness/held-skips held-skips "$1" 'fleet: %s runner(s) skipped every start for 2 days or more under a runners hold (%s): %s' \
+        "${#aged[@]}" "$LIVENESS_HELD" "$(IFS=,; printf '%s' "${aged[*]}" | sed 's/,/, /g')"
+}
+
 # _outcome_standing NAME - NAME's FAILED or STALLED has held for LIVENESS_BAD_STREAK passes in a
 # row (proof_report's bad_streak). A bad verdict with no count on file came from a writer other
 # than proof_report, so it stands: liveness fails closed. A bad verdict that does not stand is
@@ -70,6 +143,17 @@ _outcome_standing() {
     s=$(cat "$STATE_DIR/$1/bad_streak" 2>/dev/null) || return 0
     [[ "$s" =~ ^[0-9]+$ ]] || return 0
     [ "$s" -ge "$LIVENESS_BAD_STREAK" ]
+}
+
+# _fail_filed NAME - a session item owns NAME's FAILED: fail_filed, which job_fail_session writes once that item is on the
+# queue, holds "<epoch the failed run finished> <item slug>". Not when last-outcome was written after that run (a later
+# start, or the runner's command run by hand), nor when the item ended other than ok or does not read: then the FAILED is
+# a fault again. Why: a red release held fleet-liveness red until the next release, though an item owned it (ar-2940).
+_fail_filed() {
+    local at slug
+    read -r at slug 2>/dev/null < "$STATE_DIR/$1/fail_filed" && [[ "$at" =~ ^[0-9]+$ ]] || return 1
+    [ "$(stat -c %Y "$(_outcome_file "$1")")" -le "$at" ] || return 1
+    agent-queue show "$slug" --json 2>/dev/null | jq -e '.state != "done" or .status == "ok"' >/dev/null
 }
 
 # Every liveness line pages only when the same fault shows on this many liveness passes in a row (fault_streak

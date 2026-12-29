@@ -99,10 +99,15 @@ print(yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["steps"][-1]["run"])' "$
   assert_success
   run gate_verdict pull_request "$(jq "$fix"' | .["fail-before"].result = "success"' <<<"$pr")"
   assert_success
+  # Off a pull request the ui tier must have run, and the fronts' save on the schedule, but not in the
+  # merge queue, whose hosted run cannot reach the registry.
+  run gate_verdict schedule "$(jq '.["fail-before"].result = "skipped"' <<<"$all")"
+  assert_success
+  run gate_verdict schedule "$(jq '.ui.result = "success"' <<<"$pr")"
+  assert_failure
+  run gate_verdict merge_group "$(jq '.ui.result = "success"' <<<"$pr")"
+  assert_success
   for ev in merge_group schedule; do
-    run gate_verdict "$ev" "$(jq '.["fail-before"].result = "skipped"' <<<"$all")"
-    assert_success
-    # Off a pull request the ui tier and the fronts' save must have run.
     run gate_verdict "$ev" "$pr"
     assert_failure
   done
@@ -139,10 +144,10 @@ EOF
 
 # The picker, its weights and its runner router grew by about 120 commits a month and a wide pull request ran 67
 # jobs. A pull request's list is written in the file, so it cannot grow with the change.
-@test "a pull request runs one fixed job list: no matrix is computed, and the fast tier is two jobs" {
+@test "a pull request runs one fixed job list: no matrix is computed, and the fast tier is three jobs" {
   run matrices "$WF" pull_request
   assert_success
-  assert_output "$(printf '%s\n' 'fast 2' 'rust 2' 'notes 2')"
+  assert_output "$(printf '%s\n' 'fast 3' 'rust 2' 'notes 2')"
   run matrices "$WF" merge_group
   assert_line 'fast 30'
   # Negative control: a matrix read from another job's output is named.
@@ -151,7 +156,8 @@ EOF
   assert_line 'fast computed'
 }
 
-# shard_files <event> <shard>: the files the fast job's step gives that shard, run in the current directory
+# shard_files <event> <shard>: the files the fast job's step gives that shard, run in the current directory. Each is
+# named from tests/, where make runs: named from the root, all 30 shards of run 52372271891 found no file (#7129).
 shard_files() {
   python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]["steps"]
@@ -165,7 +171,7 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   shards=$(sed -nE "s/^        shard: .*\|\| '(.*)'\) \}\}$/\1/p" "$WF" | jq -r '.[]')
   [ "$(grep -c . <<<"$shards")" -eq 30 ] || fail "not the 30 shards: $shards"
   while read -r s; do shard_files merge_group "$s"; done <<<"$shards" | sort >"$BATS_TEST_TMPDIR/dealt"
-  run diff "$BATS_TEST_TMPDIR/dealt" <(git ls-files 'tests/unit/*.bats' 'tests/integ/*.bats' | sort)
+  run diff "$BATS_TEST_TMPDIR/dealt" <(git ls-files 'tests/unit/*.bats' 'tests/integ/*.bats' | sed 's#^tests/##' | sort)
   assert_success
   # A pull request, in a repo of its own: one file edited, one deleted, one left alone.
   git init -q "$BATS_TEST_TMPDIR/r" && cd "$BATS_TEST_TMPDIR/r"
@@ -175,11 +181,15 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   for s in unit/broad unit/sub/edited unit/gone unit/quiet integ/tree; do echo 1 >"tests/$s.bats"; done
   git add -A && git commit -qm base
   echo 2 >tests/unit/sub/edited.bats && git rm -q tests/unit/gone.bats && git commit -qam change
-  run shard_files pull_request 'unit 1/1'
+  # Its unit files are dealt over two jobs: one ran the 55 slow files #7109 edits past its 10-minute guard, no test red.
+  run shard_files pull_request 'unit 1/2'
   assert_success
-  assert_output "$(printf '%s\n' tests/unit/broad.bats tests/unit/sub/edited.bats)"
+  assert_output unit/broad.bats
+  run shard_files pull_request 'unit 2/2'
+  assert_success
+  assert_output unit/sub/edited.bats
   run shard_files pull_request 'integ 1/1'
-  assert_output tests/integ/tree.bats
+  assert_output integ/tree.bats
 }
 
 # rust_parts <wf> <event>: what each part of the rust job does on <event>, one a line: "<part>: <what its Rust gate
@@ -237,7 +247,7 @@ EOF
   assert_line 'lint: RUST_TESTS=0 [Save cargo]'
 }
 
-@test "every tests.yml job but the hosted queue-bin and fast runs where the one &pool or &job-pod anchor says" {
+@test "every tests.yml job but the hosted queue-bin, fast and lint runs where the one &pool or &job-pod anchor says" {
   run runs_on "$WF"
   assert_success
   [[ "$output" == *"&pool "* ]] || fail "no job defines the &pool anchor: $output"
@@ -251,9 +261,9 @@ EOF
   assert_output 'gate'
   # Negative control: a job pasting the job-pod expression is named.
   jp=$(sed -nE 's/^    runs-on: &job-pod (.*)$/\1/p' "$WF")
-  awk -v jp="$jp" '/^  lint:$/ { l = 1 } l && /^    runs-on: \*job-pod$/ { print "    runs-on: " jp; l = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/pasted.yml"
+  awk -v jp="$jp" '/^  notes:$/ { l = 1 } l && /^    runs-on: \*job-pod$/ { print "    runs-on: " jp; l = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/pasted.yml"
   run off_pool "$BATS_TEST_TMPDIR/pasted.yml"
-  assert_output 'lint'
+  assert_output 'notes'
 }
 
 @test "the &job-pod anchor is the pool the image job names with its image, else the &pool choice" {
@@ -264,10 +274,7 @@ EOF
   run grep -cxF -- "$want" "$WF"
   assert_output 1
   # The image job names the pool only beside its image, so a --failed rerun reusing both agrees.
-  # Only a merge_group run reads the queue set's variable, and unset it falls back to the PR set's (ar-11442).
-  run grep -cxF -- "      job-pod: \${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_JOB_POD_QUEUE || vars.LINUX_RUNNER_JOB_POD) || '' }}" "$WF"
-  assert_output 1
-  run grep -cE '^[^#]*LINUX_RUNNER_JOB_POD_QUEUE' "$WF"
+  run grep -cxF -- "      job-pod: \${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.editors.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}" "$WF"
   assert_output 1
   # Negative control: a fallback that drifted from the &pool choice is not the anchor's.
   sed "/^    runs-on: &job-pod /s/ubuntu-24.04/ubuntu-22.04/" "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
@@ -371,24 +378,24 @@ image_faults() {
 @test "no job loads the test image inside its own pod, and a job on the job pod runs in the image job's image (ar-11381)" {
   run runs_on "$WF"
   run awk '$2 ~ /^[&*]job-pod$/ { print $1 }' <<<"$output"
-  assert_output "$(printf '%s\n' ui queue-bin-base notes-bin notes lint fail-before)"
+  assert_output "$(printf '%s\n' ui queue-bin-base notes-bin notes fail-before)"
   run image_faults "$WF"
   assert_success
   assert_output ''
-  # Negative controls: lint without its container, and with a test-image step that always runs.
-  sed '/^  lint:$/,/^  [a-z]/{/^      image: /d}' "$WF" >"$BATS_TEST_TMPDIR/nocontainer.yml"
+  # Negative controls: notes without its container, and with a test-image step that always runs.
+  sed '/^  notes:$/,/^  [a-z]/{/^      image: /d}' "$WF" >"$BATS_TEST_TMPDIR/nocontainer.yml"
   run image_faults "$BATS_TEST_TMPDIR/nocontainer.yml"
-  assert_output 'lint: no job container from the image job'
-  sed "/^  lint:\$/,/^  [a-z]/ s/^      - if: needs.image.outputs.job-image == ''\$/      - if: always()/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
+  assert_output 'notes: no job container from the image job'
+  sed "/^  notes:\$/,/^  [a-z]/ s/^      - if: needs.image.outputs.rust-image == ''\$/      - if: always()/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
   run image_faults "$BATS_TEST_TMPDIR/unguarded.yml"
-  assert_output 'lint: loads the test image inside it'
+  assert_output 'notes: loads the test image inside it'
   # One that does not wait for the image job would run before the registry holds the image.
-  sed '/^  lint:$/,/^  [a-z]/{/^    needs: image$/d}' "$WF" >"$BATS_TEST_TMPDIR/nowait.yml"
+  sed '/^  notes:$/,/^  [a-z]/ s/^    needs: \[image, /    needs: [/' "$WF" >"$BATS_TEST_TMPDIR/nowait.yml"
   run image_faults "$BATS_TEST_TMPDIR/nowait.yml"
-  assert_output 'lint: does not need the image job'
-  # notes runs in the rust stage: its load guarded on the lean image is still a load inside it, and
+  assert_output 'notes: does not need the image job'
+  # notes runs in the rust stage: its load guarded on the editors image is still a load inside it, and
   # a container image that is no output of the image job is no job container.
-  sed "/^  notes:\$/,/^  [a-z]/ s/needs.image.outputs.rust-image == ''/needs.image.outputs.job-image == ''/" "$WF" >"$BATS_TEST_TMPDIR/wrongguard.yml"
+  sed "/^  notes:\$/,/^  [a-z]/ s/needs.image.outputs.rust-image == ''/needs.image.outputs.editors-image == ''/" "$WF" >"$BATS_TEST_TMPDIR/wrongguard.yml"
   run image_faults "$BATS_TEST_TMPDIR/wrongguard.yml"
   assert_output 'notes: loads the test image inside it'
   sed "/^  notes:\$/,/^  [a-z]/ s/^      image: .*/      image: debian:trixie-slim/" "$WF" >"$BATS_TEST_TMPDIR/foreign.yml"
@@ -431,39 +438,6 @@ shard_step() { awk '/^      - name: Fast tier shard$/ { s = 1 } s && /^        r
   RUNNER_TEMP=$BATS_TEST_TMPDIR run dash -e "$BATS_TEST_TMPDIR/shard.sh"
   assert_failure 1
   assert_output --partial "(shell: not bash)"
-}
-
-# The list step wrote tests/unit/x.bats while make runs in tests/, so all 30 shards of run 52372271891 ended with no
-# such file, and nothing had ever run the step (#7129).
-@test "every shard's file list resolves from tests/, and the shards together hold each file once" {
-  local step="$BATS_TEST_TMPDIR/list.sh" repo="$BATS_TEST_TMPDIR/repo" tier n f shard shards
-  awk '/^      - name: The shard.s files$/ { s = 1 } s && /^        run: \|$/ { r = 1; next } r && !/^          / { exit } r { sub(/^          /, ""); print }' "$WF" >"$step"
-  [ -s "$step" ]
-  # the whole-suite list is the matrix's second one
-  mapfile -t shards < <(sed -n '/^  fast:$/,/^    steps:/p' "$WF" | grep '^        shard: ' | sed 's/.*||//' | grep -oE '(unit|integ) [0-9]+/[0-9]+')
-  [ "${#shards[@]}" -gt 2 ]
-  mkdir -p "$repo/tests/unit/sub" "$repo/tests/integ" && cd "$repo"
-  git init -q . && git config user.name t && git config user.email t@example.invalid
-  for tier in unit integ; do for n in {1..40}; do : >"tests/$tier/f$n.bats"; done; done
-  : >tests/unit/sub/g.bats
-  printf '# the broad set\nunit/f1.bats   # why\ninteg/f2.bats # why\n' >tests/broad.txt
-  git add -A && git commit -qm base
-  echo edited | tee tests/unit/sub/g.bats >tests/integ/f3.bats
-  git commit -qam edit
-  export RUNNER_TEMP="$BATS_TEST_TMPDIR" GITHUB_ENV="$BATS_TEST_TMPDIR/env"
-  for shard in "${shards[@]}"; do
-    GITHUB_EVENT_NAME=merge_group SHARD=$shard bash -e "$step" >/dev/null
-    while IFS= read -r f; do [ -f "tests/$f" ] || fail "$shard names $f, which is not under tests/"; done <"$RUNNER_TEMP/files"
-    cat "$RUNNER_TEMP/files" >>"$BATS_TEST_TMPDIR/all"
-  done
-  run diff <(sort "$BATS_TEST_TMPDIR/all") <(git ls-files 'tests/*.bats' | sed 's#^tests/##' | sort)
-  assert_success
-  GITHUB_EVENT_NAME=pull_request SHARD='unit 1/1' run bash -e "$step"
-  assert_success
-  assert_output $'unit/f1.bats\nunit/sub/g.bats'
-  GITHUB_EVENT_NAME=pull_request SHARD='integ 1/1' run bash -e "$step"
-  assert_success
-  assert_output $'integ/f2.bats\ninteg/f3.bats'
 }
 
 @test "the skills call passes the anchor's runner choice, fork rule included" {
@@ -535,8 +509,8 @@ kinds() {
   assert_success
   # The cheapest stage with the tools each job runs (tests/Dockerfile): the pool's link is shared,
   # so a job that loads more than it uses can run out its timeout in the restore (ar-5632).
-  # The fast job runs in editors: some of its files run bun or nvim.
-  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image lean,editors,rust,full,full,full,full,full' 'lint lean' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'rust full' 'ui full')"
+  # The fast job runs in editors: some of its files run bun or nvim. lint loads it too, the stage the hosted cache holds.
+  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image editors,rust,full,full,full,full,full' 'lint editors' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'rust full' 'ui full')"
   # The fail-before job's kind is an expression: editors, or rust when the image job flags a changed file that reads NOTES_BIN or needs the toolchain.
   run grep -F "TEST_IMAGE_KIND: \${{ (needs.image.outputs.fail-before-notes == 'true' || needs.image.outputs.fail-before-toolchain == 'true') && 'rust' || 'editors' }}" "$WF"
   assert_success
@@ -544,7 +518,7 @@ kinds() {
   run grep -cE '^FROM .* AS (rust|editors)$' "$BATS_TEST_DIRNAME/../Dockerfile"
   assert_output 2
   # Negative control: a job with no kind is named "-".
-  sed '/TEST_IMAGE_KIND: lean   # shellcheck/d' "$WF" >"$BATS_TEST_TMPDIR/nokind.yml"
+  sed '/TEST_IMAGE_KIND: editors   # the stage hosted/d' "$WF" >"$BATS_TEST_TMPDIR/nokind.yml"
   run kinds "$BATS_TEST_TMPDIR/nokind.yml"
   assert_line 'lint -'
 }
@@ -577,11 +551,10 @@ kinds() {
 # notes binary) that no NOTES_BIN step of <wf> names in its FILES. The fast tier skips those cases, so
 # an unlisted one runs nowhere: agent_queue_story_row.bats's end to end
 # case never ran in CI (ar-3030). It checks files, not cases: a new NOTES_BIN case its step's --filter
-# drops still runs nowhere, so name it to match that filter. The guard is matched at a line's start,
-# as the picks job matches it: a fixture that prints the guard (fail_before.bats) is not a case. A case that calls
-# real_notes_game (integ/agent_queue/real_notes.bash, which holds the guard) counts too.
+# drops still runs nowhere, so name it to match that filter. tests/needs.sh reads the guard, as the picks
+# job does, in the file and the helpers it loads: a guard in a helper function counts only for its callers.
 notes_bin_unlisted() {
-  comm -23 <(cd "$2" && shopt -s nullglob && grep -lE '^ *(\[ -n "\$\{NOTES_BIN:-\}" \] \|\| skip "NOTES_BIN|real_notes_game$)' -- */*.bats */*/*.bats | sort) \
+  comm -23 <(cd "$2" && shopt -s nullglob && ./needs.sh notes */*.bats */*/*.bats) \
     <(grep -oE 'NOTES_BIN=[^ ]+ FILES="[^"]+"' "$1" | sed -E 's/.*FILES="//; s/"$//' | tr ' ' '\n' | sort -u)
 }
 
@@ -593,6 +566,10 @@ notes_bin_unlisted() {
   sed 's# integ/agent_queue/agent_queue_story_row.bats##' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
   run notes_bin_unlisted "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/.."
   assert_output 'integ/agent_queue/agent_queue_story_row.bats'
+  # Negative control: so is one whose guard is in a helper it loads (ar-11167).
+  sed 's# integ/inbox_triage/inbox_triage_vague.bats##' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
+  run notes_bin_unlisted "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/.."
+  assert_output 'integ/inbox_triage/inbox_triage_vague.bats'
 }
 
 @test "only a seed run of the test-image action pushes" {
@@ -818,14 +795,12 @@ cancels_by() {
 }
 
 # queue_safe <file>...: tests.yml never cancels a merge queue run, and every cache save there and
-# in the bats-vendor action that skips a pull request skips a merge queue run too, but the job
-# queue-bin-save (FLEET_BIN_SAVE, its if:): the registry keys the fleet fronts by tree content, so other runs read them (ar-9054).
-FLEET_BIN_SAVE="    if: \${{ !cancelled() && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' }}"
+# in the bats-vendor action that skips a pull request skips a merge queue run too.
 # The ui job, off pull requests too, saves no cache.
 UI_IF="    if: \${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' }}"
 queue_safe() {
   grep -qF "cancel-in-progress: \${{ github.ref != 'refs/heads/main' && github.event_name != 'merge_group' }}" "$1" || return 1
-  ! grep -h "github.event_name != 'pull_request'" "$@" | grep -E '^ +(- )?if:' | grep -vF "github.event_name != 'merge_group'" | grep -vxF -e "$FLEET_BIN_SAVE" -e "$UI_IF"
+  ! grep -h "github.event_name != 'pull_request'" "$@" | grep -E '^ +(- )?if:' | grep -vF "github.event_name != 'merge_group'" | grep -vxF -e "$UI_IF"
 }
 
 # run_queue_guard <wf> <queue json> [fails]: queue-guard's step for the queue ref of PR 42 on main, under
@@ -1019,7 +994,7 @@ print(s["name"], s.get("continue-on-error"), s.get("if"), s.get("timeout-minutes
   assert_output 'Cancel the runs of dropped groups True ${{ !cancelled() }} 1 write'
 }
 
-@test "the merge queue gate: tests.yml triggers on merge_group, never cancels a queue run, and saves no cache from one but the fleet fronts and the run's own handoffs (toasty-spindle P4, ar-9054)" {
+@test "the merge queue gate: tests.yml triggers on merge_group, never cancels a queue run, and saves no cache from one but the run's own handoffs (toasty-spindle P4)" {
   local wf="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" act="$BATS_TEST_DIRNAME/../../.github/actions/bats-vendor/action.yml"
   run own_triggers "$wf"
   assert_line merge_group
@@ -1027,17 +1002,6 @@ print(s["name"], s.get("continue-on-error"), s.get("if"), s.get("timeout-minutes
   assert_output --partial 'types: [checks_requested]'
   run queue_safe "$wf" "$act"
   assert_success
-  # The one queue save it allows is queue-bin-save's fleet-bin save.
-  run python3 -I -c 'import sys, yaml
-jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-print([(j, s["name"], s["with"]["name"]) for j, v in jobs.items() if v.get("if") == sys.argv[2].split("if: ", 1)[1]
-       for s in v["steps"] if s.get("with", {}).get("mode") == "save"])' "$wf" "$FLEET_BIN_SAVE"
-  assert_output "[('queue-bin-save', 'Save the front binaries', 'fleet-bin')]"
-  run grep -cxF "$FLEET_BIN_SAVE" "$wf"
-  assert_output 1
-  # &pool sends every event but a fork's pull request to vars.LINUX_RUNNER_LIGHT.
-  run grep -c "runs-on: &pool \${{ fromJSON((github.event_name != 'pull_request' ||" "$wf"
-  assert_output 1
   # Negative controls: a cancel on the ref alone, and a cache save that skips only a pull request, are each caught.
   sed "s/ \&\& github.event_name != 'merge_group' }}/ }}/" "$wf" >"$BATS_TEST_TMPDIR/cancels.yml"
   run queue_safe "$BATS_TEST_TMPDIR/cancels.yml" "$act"
@@ -1045,6 +1009,41 @@ print([(j, s["name"], s["with"]["name"]) for j, v in jobs.items() if v.get("if")
   sed "s/github.event_name != 'pull_request' \&\& github.event_name != 'merge_group' \&\& steps.restore/github.event_name != 'pull_request' \&\& steps.restore/" "$act" >"$BATS_TEST_TMPDIR/act.yml"
   run queue_safe "$wf" "$BATS_TEST_TMPDIR/act.yml"
   assert_failure
+}
+
+# home_in_queue <wf>: each job of a merge queue run that could take a home runner, one a line: its runs-on
+# names a repo variable with no merge_group test before it, or an image job output that is not empty there.
+# On a hosted runner the registry steps are skipped (test-image, its reg step), so those outputs are empty.
+home_in_queue() {
+  python3 -I -c 'import re, sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+refs = r"steps\.(editors|rust|full)\.outputs\.ref != "
+for name, j in jobs.items():
+    if "github.event_name != \x27merge_group\x27" in str(j.get("if", "")):
+        continue
+    on = str(j.get("runs-on") or j.get("with", {}).get("runs-on", ""))
+    bad = [v for v in re.findall(r"vars\.LINUX_RUNNER\w*", on)
+           if not re.search(r"github\.event_name != \x27merge_group\x27 && \([^()]*\) && " + re.escape(v), on)]
+    for out in re.findall(r"needs\.image\.outputs\.([\w-]+)", on):
+        if not re.search(refs, jobs["image"]["outputs"][out]):
+            bad.append(out)
+    if bad:
+        print(name)' "$1"
+}
+
+@test "no merge queue job takes a home runner, so a stopped home cluster never holds a merge (ar-1304)" {
+  run home_in_queue "$WF"
+  assert_success
+  assert_output ''
+  run grep -cE "^ +if: .*runner\.environment == 'self-hosted' && inputs\.registry != ''" "$BATS_TEST_DIRNAME/../../.github/actions/test-image/action.yml"
+  assert_output 1
+  # Negative control: the pool choice as it was sends the gate and each job on the anchor home again.
+  sed "s/github.event_name != 'merge_group' && (github.event_name != 'pull_request' ||/(github.event_name != 'pull_request' ||/" "$WF" >"$BATS_TEST_TMPDIR/home.yml"
+  run home_in_queue "$BATS_TEST_TMPDIR/home.yml"
+  assert_line gate
+  assert_line image
+  assert_line ui
+  assert_line skills
 }
 
 # own_triggers <file>: the event names under the workflow's top-level on:, one per line.
@@ -1066,12 +1065,13 @@ own_triggers() { sed -n '/^on:$/,/^[a-z]/{s/^  \([a-z_]*\):.*/\1/p}' "$1"; }
   refute_line pull_request
 }
 
-@test "the hosted image seeder builds the image kinds the hosted fast and queue-bin jobs load, on main, never on a pull request" {
+@test "the hosted image seeder builds the image kinds the hosted and merge queue jobs load, on main, never on a pull request" {
   local seed="$BATS_TEST_DIRNAME/../../.github/workflows/hosted-image.yml" want got
   # A seeder on another set saves keys no job asks for.
   want=$(python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"].values()
-print(*sorted({j["env"]["TEST_IMAGE_KIND"] for j in jobs if j.get("runs-on") == "ubuntu-24.04"}), "")' "$WF")
+kinds = {j["env"]["TEST_IMAGE_KIND"] for j in jobs if "TEST_IMAGE_KIND" in j.get("env", {})}
+print(*sorted(k for k in kinds if "${{" not in k), "")' "$WF")
   got=$(sed -nE 's/^ *kind: \[(.*)\]$/\1/p' "$seed" | tr -d ' ' | tr ',' '\n' | sort -u | tr '\n' ' ')
   [ -n "$want" ] && [ "$got" = "$want" ] || { echo "seeder kinds '$got', hosted jobs' kinds '$want'"; return 1; }
   grep -qx '      TEST_IMAGE_KIND: ${{ matrix.kind }}' "$seed" || { echo "seeder env is not the matrix kind"; return 1; }
@@ -1084,7 +1084,7 @@ print(*sorted({j["env"]["TEST_IMAGE_KIND"] for j in jobs if j.get("runs-on") == 
   run grep -nE 'cancel-in-progress: true' "$seed"
   assert_failure
   # Negative control: a seeder that leaves the editors kind out is not the hosted jobs' set.
-  sed 's/kind: \[editors, rust\]/kind: [rust]/' "$seed" >"$BATS_TEST_TMPDIR/no-editors.yml"
+  sed 's/kind: \[editors, /kind: [/' "$seed" >"$BATS_TEST_TMPDIR/no-editors.yml"
   got=$(sed -nE 's/^ *kind: \[(.*)\]$/\1/p' "$BATS_TEST_TMPDIR/no-editors.yml" | tr -d ' ' | tr ',' '\n' | sort -u | tr '\n' ' ')
   [ "$got" != "$want" ] || fail "a seeder without the editors kind passed"
 }
@@ -1164,7 +1164,7 @@ for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
   assert_success
   assert_output ''
   # Negative control: the lint job's steps with their guard dropped are named.
-  sed "s/ \&\& steps.checkout.outcome == 'success' }}/ }}/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
+  sed "s/ \&\& (steps.checkout.outcome == .*) }}/ }}/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
   run after_checkout_unguarded "$BATS_TEST_TMPDIR/unguarded.yml"
   assert_success
   assert_output --partial 'secret scan (gitleaks)'

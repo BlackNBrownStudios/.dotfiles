@@ -578,13 +578,16 @@ impl Ctx {
     }
 
     /// coverage's route half: each standing watch (no expiry) and runner (`<agents>/*.conf`)
-    /// whose row no line resolves, and each watch no line names, one key a line; then each
-    /// `owned:<row>` route as `key TAB row`. Nothing with no watch or runner.
+    /// whose row no line resolves, each watch no line names, and each watch on an `agent` route
+    /// below high (`<key> below high`: the intake gate refuses its row, so its fix never gets an
+    /// item, ar-11757; a `pass` route says its pass never starts, ar-11667), one key a line; then
+    /// each `owned:<row>` route as `key TAB row`. Nothing with no watch or runner.
     fn triage_coverage(&mut self, agents: &str) -> String {
         let expiry = Ere::new("^expiry: *[^n[:space:]]");
         let mut rows = String::new();
         for (path, n) in listed(&self.watches, ".yaml") {
-            if lines_of(&path).iter().any(|l| expiry.is_match(l)) {
+            let lines = lines_of(&path);
+            if lines.iter().any(|l| expiry.is_match(l)) {
                 continue;
             }
             rows += &format!("watch {n}\t{}\t-\n", self.triage_shape("watch", &n));
@@ -618,14 +621,30 @@ impl Ctx {
                 continue;
             };
             let text = self.triage_shape("watch", n);
-            let named = self.triage_line(&text).is_some_and(|i| {
+            let Some(i) = self.triage_line(&text).filter(|&i| {
                 Ere::new(&format!("(^|[^a-z0-9_-]){n}([^a-z0-9_-]|$)")).is_match(&self.line(i).re)
-            });
-            if !named {
+            }) else {
                 out += &format!("{key}\n");
-            }
+                continue;
+            };
+            let l = self.line(i);
+            let sev = super::watch::severity(&format!("{}/{n}.yaml", self.watches));
+            out += &below_high(key, &sev, &l.route, &l.tags);
         }
         out + &owned
+    }
+}
+
+/// An `agent` route files a row, which the intake gate takes from a watch only at high
+/// (ar-10988): below that no item is queued (ar-11757) and a `pass` never starts (ar-11667).
+fn below_high(key: &str, sev: &str, route: &str, tags: &str) -> String {
+    if route != "agent" || matches!(sev, "high" | "urgent") {
+        return String::new();
+    }
+    if tags.split(is_ifs).any(|t| t == "pass") {
+        format!("{key} below high: severity {sev} files no row, so its pass never starts\n")
+    } else {
+        format!("{key} below high\n")
     }
 }
 
@@ -1258,10 +1277,18 @@ mod tests {
             "expiry: 2026-11-07T00:00:00Z\n",
         );
         write(&s.0.join("watches/other.yaml"), "name: other\n");
+        write(&s.0.join("watches/hi.yaml"), "severity: high # pages\n");
+        write(&s.0.join("watches/quoted.yaml"), "severity: 'urgent'\n");
+        write(&s.0.join("watches/lo.yaml"), "severity: normal\n");
+        write(&s.0.join("watches/bare.yaml"), "name: bare\n");
+        write(&s.0.join("watches/higher.yaml"), "severity: highest\n");
+        write(&s.0.join("watches/al.yaml"), "severity: low\n");
         write(&s.0.join("agents/alpha.conf"), "");
         routes(
             &s,
             &[
+                "^check.watch.: (hi|quoted|lo|bare|higher) tripped\tagent\t-\tfix it\t-",
+                "^check.watch.: al tripped\talert\t-\task\t-",
                 "^check.watch.: standing tripped\towned:ar-1\t-\tpages\t-",
                 "^check.watch.: ([a-z0-9-]+) tripped\tagent\t-\tany\t-",
                 "^fix.hold.: ([a-z0-9-]+) went red\tagent\t-\tfix it\t-",
@@ -1271,7 +1298,8 @@ mod tests {
         let agents = s.0.join("agents").display().to_string();
         assert_eq!(
             c.triage_coverage(&agents),
-            "watch other\nrunner alpha\nwatch standing\tar-1\n"
+            "watch bare below high\nwatch higher below high\nwatch lo below high\nwatch other\nrunner alpha\nwatch standing\tar-1\n",
+            "an agent route below high (no severity is normal) is named; high, urgent and an alert route are not"
         );
         assert_eq!(
             c.triage_lookup(&["watch other".into(), "x".into()]),
@@ -1279,7 +1307,7 @@ mod tests {
         );
         assert_eq!(
             ctx(&s).coverage(&agents, "echo alpha SKILL=x"),
-            "skill alpha SKILL=x\nwatch other\nrunner alpha\nwatch standing owned:ar-1 unchecked: notes board --json --id cannot be read\n",
+            "skill alpha SKILL=x\nwatch bare below high\nwatch higher below high\nwatch lo below high\nwatch other\nrunner alpha\nwatch standing owned:ar-1 unchecked: notes board --json --id cannot be read\n",
             "the SKILL lines, the unrouted keys, then the owned rows off a feed its notes cannot read"
         );
         let e = Scratch::new("routes-cov-empty");
@@ -1294,6 +1322,33 @@ mod tests {
             ctx(&e).coverage("/no/such/dir", "/no/such/cmd"),
             "skill the SKILL check failed: \n",
             "a check that cannot run is not a clean one"
+        );
+    }
+
+    #[test]
+    fn coverage_lists_a_pass_routes_watch_below_high() {
+        // a pass route's watch below high says its pass never starts (ar-11667); a plain agent route below high is named (ar-11757); at high, neither is
+        let p = Scratch::new("routes-cov-pass");
+        write(
+            &p.0.join("watches/due.yaml"),
+            "severity: normal\nexpiry: null\n",
+        );
+        write(
+            &p.0.join("watches/hot.yaml"),
+            "severity: high\nexpiry: null\n",
+        );
+        write(&p.0.join("watches/plain.yaml"), "expiry: null\n");
+        routes(
+            &p,
+            &[
+                "^check.watch.: (due|hot) tripped\tagent\tboard-cleanup\trun a pass\t#size/m pass",
+                "^check.watch.: plain tripped\tagent\t-\tfix it\t-",
+                "^fix.hold.: ([a-z0-9-]+) went red\tagent\t-\tfix it\t-",
+            ],
+        );
+        assert_eq!(
+            ctx(&p).triage_coverage("/no/such/dir"),
+            "watch due below high: severity normal files no row, so its pass never starts\nwatch plain below high\n"
         );
     }
 }

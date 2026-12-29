@@ -8,21 +8,10 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/preflight'
   sandbox_init basic
-
-  gh_script 'exit 1'
+  preflight_fixture anchor-lib.sh
   ln -s "$REPO_ROOT/.local/bin/lessons" "$SANDBOX/bin/lessons"
-
-  REPO="$SANDBOX/repo"
-  mkdir -p "$REPO"
-  git -C "$REPO" init -q .
-  git -C "$REPO" config user.email t@example.com
-  git -C "$REPO" config user.name tester
-  echo hello > "$REPO/a.txt"
-  git -C "$REPO" add -A
-  git -C "$REPO" commit -qm "first commit"
-  REPO="$(realpath "$REPO")"
-  export CLAUDE_PROJECT_DIR="$REPO"
 
   export PROJECT_MAP_FILE="$SANDBOX/map.json"
   cat > "$PROJECT_MAP_FILE" <<EOF
@@ -36,21 +25,10 @@ setup() {
 }
 EOF
 
-  DEPLOY="$SANDBOX/shared-hooks"
-  mkdir -p "$DEPLOY"
-  cp "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" \
-     "$REPO_ROOT/.config/shared-hooks/anchor-lib.sh" "$DEPLOY/"
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$DEPLOY/"
-
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
   export FLEET_STATE_FILE="$SANDBOX/state.json" PREFLIGHT_AGENT_CORE="$REPO_ROOT/.local/bin/agent-core"
   unset AGENT_QUEUE_ITEM
-}
-
-context() { # [source], startup by default
-  printf '{"source":"%s","session_id":"me-0000-0000"}' "${1:-startup}" \
-    | bash "$DEPLOY/session-preflight.sh" 2>/dev/null \
-    | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null
+  HOOK_INPUT=$(start_input)
 }
 
 # -- board ---------------------------------------------------------------------------------
@@ -112,11 +90,6 @@ seed_lessons() {
     echo "- **2026-01-01** A waybar chip costs width on the bar. Keep each chip narrow."
     for i in 1 2 3 4 5 6; do echo "- **2026-02-0$i** unrelated lesson number $i."; done
   } > "$HOME/.agent/lessons/toolrepo.md"
-}
-
-item_stub() { # <title>
-  printf '#!/usr/bin/env bash\n[ "$1" = show ] && echo %s\n' "'{\"title\":\"$1\"}'" > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
 }
 
 @test "a lesson that matches the work prints (negative control for the cut)" {
@@ -294,7 +267,7 @@ EOF
 YDAY=$(date -d yesterday +%F)
 
 refute_yesterday() { # [source]
-  run context "${1:-startup}"
+  HOOK_INPUT=$(start_input "${1:-startup}") run context
   assert_success
   assert_output --partial 'Session Preflight: toolrepo'
   refute_output --partial 'Yesterday'

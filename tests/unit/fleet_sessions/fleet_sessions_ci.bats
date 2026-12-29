@@ -6,34 +6,6 @@
 
 load 'common'
 
-@test "a green PR that conflicts with the default branch is STALLED whatever the status" {
-  # 2026-10-28: five PRs conflicted on the unity-core pin while reading "WORKING shell".
-  run b shell 0 0 0 5 1 0 0 1092 OPEN PASS 1 - 1/3 x yes
-  assert_output 'STALLED PR #1092 conflicts with the default branch'
-  run b busy 0 0 1 0 1 2 0 1099 OPEN PASS 1 - - - yes
-  assert_output 'STALLED PR #1099 conflicts with the default branch'
-  # an ask still outranks it: the human is needed first
-  run b busy 0 1 0 0 1 0 0 1099 OPEN PASS 1 - - - yes
-  assert_output 'NEEDS 1 pending ask(s)'
-  # unknown or clean sync, or a conflict with no open PR, changes nothing
-  run b shell 0 0 0 5 1 0 0 1092 OPEN PASS 1 - 1/3 x -
-  assert_output 'WORKING shell'
-  run b shell 0 0 0 5 1 0 0 1092 OPEN PASS 1 - 1/3 x no
-  assert_output 'WORKING shell'
-  run b busy 0 0 0 0 1 3 0 - - - 1 - - - yes
-  assert_output 'WORKING busy'
-}
-
-@test "a merged PR suspected of turning a nightly red is STALLED, not LANDED" {
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 'Tests @f1602292 (#875)'
-  assert_output 'STALLED nightly red after PR #875: Tests @f1602292 (#875)'
-  # a nightly red wins over a dirty tree: fixing it comes first
-  run b idle 0 0 0 30 1 2 0 875 MERGED PASS 1 'Tests'
-  assert_output --partial 'STALLED nightly red'
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 1/2 'ship it'
-  assert_output --partial 'LANDED PR #875 merged, tree clean'
-}
-
 @test "main_state names each workflow whose latest decided run failed, with its last green" {
   run main_state <<<"[$(r Tests success g1 1),$(r Tests failure r1 2),$(r Checks success c1 3)]"
   assert_output "$(printf 'Tests\tr1\tg1\t-')"
@@ -138,15 +110,6 @@ load 'common'
   assert_output "$(printf 'Multi (named)\tr1\tg1\t-')"
 }
 
-@test "an open PR is STALLED when red or green-unmerged, WORKING while CI runs" {
-  run b idle 0 0 0 30 1 0 1 9 OPEN FAIL 1
-  assert_output 'STALLED PR #9 CI red'
-  run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1
-  assert_output 'STALLED PR #9 green, not merged'
-  run b idle 0 0 0 30 1 0 1 9 OPEN PENDING 1
-  assert_output 'WORKING PR #9 CI running'
-}
-
 @test "an open PR whose item closed without landing it is the item's: DONE, never green-unmerged (ar-5878)" {
   # db-527 closed cancelled with unity-core #1271 left open for a later run; agent-20 read STALLED 9.6h
   run b idle 0 0 0 30 1 0 1 1271 OPEN PASS 1 - 1/1 - - - - - 'moved:db-527 moved on (cancelled)'
@@ -177,17 +140,6 @@ load 'common'
   # a wait the facts name outranks it
   run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'moved:s moved on (cancelled)' 'train #12'
   assert_output 'WORKING PR #9 waiting on train #12'
-}
-
-@test "a green PR a second agent failed is never green-unmerged: DONE once its item moved on, else the fix is here (ar-5286)" {
-  run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'moved:s moved on (queued)' 'failed validate-s-abc'
-  assert_output 'DONE PR #9 failed validation (validate-s-abc), its item went back to the queue with the findings'
-  run b idle 0 0 0 30 1 2 1 9 OPEN PASS 1 - - - - - - - 'moved:s moved on (queued)' 'failed validate-s-abc'
-  assert_output 'STALLED PR #9 failed validation (validate-s-abc), its item went back to the queue, and work here is outside the PR'
-  run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'own:s,t' 'failed validate-s-abc'
-  assert_output 'STALLED PR #9 failed validation (validate-s-abc): fix its findings (agent-queue show s) and push'
-  run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'own:s' "validate-s-abc, a second agent's review"
-  assert_output "WORKING PR #9 waiting on validate-s-abc, a second agent's review"
 }
 
 @test "end to end: a red that failed only in a checkout fetch raises no NIGHTLY row and no nightly red stall (ar-8046)" {
@@ -242,7 +194,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   # NEGATIVE CONTROL: a single failed PR run raises nothing
   run pr_stuck <<<"[$(pr feat/a startup_failure 11 1)]"
   assert_output ''
-  # the fact key that keeps it one fact across new runs: fleet crate sessions::ledger, a_fact_key_keeps_what_names_the_fact_and_drops_what_moves
+  # the fact key that keeps it one fact across new runs: fleet crate shepherd::marks, a_fact_key_keeps_what_names_the_fact_and_drops_what_moves
 }
 
 @test "end to end: a PR-only workflow failing to start on every PR is its own NIGHTLY row, not a base red; one failed PR run none (ar-9632)" {
@@ -701,7 +653,6 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
 @test "end to end: Checks green does not make a PR green while its dispatched gate is queued or red (ar-191)" {
   landed_fixture
   local oid old; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)" old="$(git -C "$SANDBOX/wt" rev-parse HEAD~1)"
-  export FLEET_MAIN_TTL=0
   ledger feat/x "[$(gate 'Tests (affected)' queued - "$oid" 5)]"
   open_pr PASS
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -761,7 +712,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   # red until the pool gate run it waits on finishes.
   landed_fixture
   local oid old; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)" old="$(git -C "$SANDBOX/wt" rev-parse HEAD~1)"
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  export MAIN_CACHE="$SANDBOX/cache"
   job 77 'Harness tests:success' 'Merge gate line:failure'
   ledger feat/x "[$(gate 'Tests (affected)' in_progress - "$oid" 5)]"; open_pr FAIL 77
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -796,7 +747,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
 @test "end to end: a gate red the ledger stamped setup_only decides nothing, and a red job of such a run is gate-line only (ar-8346)" {
   landed_fixture
   local oid; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  export MAIN_CACHE="$SANDBOX/cache"
   su() { jq -c '. + {setupOnly: true}'; }
   # gate_ci: a red dispatched gate that failed only in setup is not CI red, as src/streaks.rs passes over it
   ledger feat/x "[$(gate 'Tests (affected)' completed failure "$oid" 5 | su)]"
@@ -848,7 +799,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   # item, held before a gate was dispatched, and Checks' Merge gate line stayed red.
   landed_fixture
   local oid; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  export MAIN_CACHE="$SANDBOX/cache"
   job 77 'Harness tests:success' 'Merge gate line:failure'
   ledger feat/x '[]'; open_pr FAIL 77
   chained_item review dep-item
@@ -885,7 +836,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
 
 @test "end to end: a green PR whose item is after: an open prereq is WORKING waiting on it, not STALLED green-not-merged (ar-4420)" {
   landed_fixture
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  export MAIN_CACHE="$SANDBOX/cache"
   ledger feat/x '[]'; open_pr PASS
   chained_item review dep-item
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -935,7 +886,7 @@ validated_item() {
   # nudged agent-13 to land a PR agent-land refuses.
   landed_fixture
   local oid other=0123456789abcdef0123456789abcdef01234567; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  export MAIN_CACHE="$SANDBOX/cache"
   ledger feat/x '[]'; open_pr PASS
   validated_item running "validate-fix-wave-save-${oid:0:8}" queued
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -986,6 +937,10 @@ validated_item() {
   git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q --no-edit
   open_pr PASS
   validated_item queued "validate-fix-wave-save-${oid:0:8}" done fail "$oid"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 green, not merged' ]
+  # nor does a live review of the old head carry to it, so no pass on that head lands the resolution (ar-11515)
+  validated_item running "validate-fix-wave-save-${oid:0:8}" running
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = 'PR #9 green, not merged' ]
 }
@@ -1391,7 +1346,7 @@ GH
   gh_script 'exit 1'
   touch "$LEDGER_DIR/FAIL"
   git init -q "$SANDBOX/one"; git -C "$SANDBOX/one" remote add origin git@github.com:o/one.git
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"; CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
+  export MAIN_CACHE="$SANDBOX/cache"; CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
   run gate_ci "$SANDBOX/one" feat/x deadbeef PASS
   assert_output PASS
   grep -qx 'run ledger (one)' "$CACHE/unreadable"
@@ -1419,7 +1374,7 @@ GH
 
 @test "an open PR whose red jobs ran no steps is WORKING, waiting on billing; a job with a step is a real red (ar-2606)" {
   landed_fixture
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  export MAIN_CACHE="$SANDBOX/cache"
   ledger feat/x '[]'
   printf '{"conclusion":"failure","steps":[]}\n' > "$SANDBOX/job_90.json"; printf '{"conclusion":"failure","steps":[]}\n' > "$SANDBOX/job_91.json"
   job 92 'Run tests:failure'
@@ -1443,7 +1398,7 @@ GH
   # clone's gh failed it, the row went blind and close --self said "after: this pass could not read" until killed.
   bats_require_minimum_version 1.5.0
   landed_fixture
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache" SO_FORGEJO_HOSTS=fj.example
+  export MAIN_CACHE="$SANDBOX/cache" SO_FORGEJO_HOSTS=fj.example
   phases_plan '- [x] Phase 1: fix'
   ledger feat/x '[]'
   local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t)

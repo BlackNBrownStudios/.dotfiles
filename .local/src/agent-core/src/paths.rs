@@ -136,6 +136,20 @@ pub fn subdirs(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The files directly under `dir` whose name `keep` passes, sorted by path; none when it cannot be
+/// read.
+pub fn files_named(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(&keep))
+        .collect();
+    out.sort();
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

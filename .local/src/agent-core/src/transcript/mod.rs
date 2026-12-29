@@ -121,6 +121,10 @@ pub struct FleetInfo {
     pub doing: String,
     /// The last main-thread assistant text on one line, clipped to `SAID_CHARS`.
     pub said: String,
+    /// The session's last turn ended asking the human something: a question, a step to take or
+    /// an open dialog (`asks_human`, the Stop check's rule). fleet-sessions reads an idle session
+    /// with it as NEEDS, not STALLED.
+    pub asks_human: bool,
     /// How many times the context was compacted.
     pub compactions: u64,
     /// Epoch seconds of the newest prompt the human typed (`human_at`), None when there is none.
@@ -142,6 +146,7 @@ pub fn fleet_info(path: &Path) -> FleetInfo {
         open_job,
         doing,
         said,
+        asks_human: ask::asks_human(&text),
         compactions: compactions(&text),
         human_at: human_at(&text),
     }

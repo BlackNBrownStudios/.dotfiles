@@ -39,8 +39,8 @@ setup() {
 }
 
 @test "show that rewrites an active plan item's phases: syncs that write; one that leaves it as it is does not" {
-  printf '# p\n\n## Phases\n\n- [ ] Alpha one\n- [ ] Beta two\n' > "$SANDBOX/plan.md"
-  printf 'slug: pl\nproject: game\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nplan: %s\nphases: 1\nphase_keys: ["Beta two"]\nqueued: 2026-12-05T10:00:00Z\n---\nphase\n' \
+  printf '# p\n\n## Phases\n\n- [ ] Alpha one <!-- row:ar-1 -->\n- [ ] Beta two <!-- row:ar-2 -->\n' > "$SANDBOX/plan.md"
+  printf 'slug: pl\nproject: game\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nplan: %s\nphases: 1\nrow: game:ar-2\nqueued: 2026-12-05T10:00:00Z\n---\nphase\n' \
     "$SANDBOX/plan.md" > "$AGENT_QUEUE_DIR/queued/20261205-100000-pl.md"
   agent-queue show pl >/dev/null 2>&1
   [ "$(agent-queue show pl --json | jq -r .phases)" = 2 ]
