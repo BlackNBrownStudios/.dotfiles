@@ -105,7 +105,7 @@ pub enum Seen<'a> {
 
 impl Queue {
     /// Every item as a table row, timed at `now`, in the table's own order: what needs the human,
-    /// then running by the longest run, then the queued (agent-queue's order), then done, the
+    /// then running by the longest run, then the queued (agent-queue's order; the held ones last), then done, the
     /// newest finish first.
     pub fn rows(&self, now: chrono::DateTime<chrono::Utc>) -> Vec<QueueRow<'_>> {
         let midnight = crate::text::local_day_start(now.timestamp());
@@ -164,12 +164,13 @@ impl QueueRow<'_> {
         match self.item.state {
             State::Running => "running",
             State::Review => "on a PR",
+            State::Queued if self.item.held_by().is_some() => "held",
             State::Queued => "ready",
             State::Done => "done",
         }
     }
 
-    /// A queued item held on an ask (`ask:<id>` tag): the human's answer, not a slot, starts it.
+    /// A queued item held on an unanswered ask: the human's answer, not a slot, starts it.
     pub fn needs(&self) -> bool {
         self.item.waits_on() == Some(Wait::Ask)
     }
@@ -205,8 +206,9 @@ impl QueueRow<'_> {
         match self.item.state {
             State::Running => 1,
             State::Review => 2,
-            State::Queued => 3,
-            State::Done => 4,
+            State::Queued if self.item.held_by().is_none() => 3,
+            State::Queued => 4,
+            State::Done => 5,
         }
     }
 
@@ -253,6 +255,7 @@ impl crate::table::Row for QueueRow<'_> {
         "running",
         "on a PR",
         "ready",
+        "held",
         "stuck",
         "done",
         "cancelled",
@@ -365,7 +368,8 @@ impl crate::table::Row for QueueRow<'_> {
             "needs you" => self.needs(),
             "running" => i.state == State::Running,
             "on a PR" => i.state == State::Review,
-            "ready" => i.state == State::Queued && !self.needs(),
+            "ready" => i.state == State::Queued && i.held_by().is_none(),
+            "held" => i.held_by().is_some(),
             "stuck" => matches!(i.state, State::Running | State::Review) && self.stuck(),
             "done" => i.state == State::Done && self.today,
             "cancelled" => i.cancelled(),
