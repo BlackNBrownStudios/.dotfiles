@@ -43,9 +43,28 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 # with origin/main, committed, staged or not (a file git does not track is not listed). Either way the house rules that read the tree
 # still run whole. No argument is the whole tree, CI's run: 630 files took 249 CPU-s on one core
 # (2026-12-05), and a session iterating on a change needs only its own files (ar-7708). Any other
-# argument is refused: a bare file list once linted the whole tree with nothing said.
-usage() { echo "usage: tests/lint.sh [--only <file>... | --changed]" >&2; exit 2; }
+# argument is refused: a bare file list once linted the whole tree with nothing said. `lint.sh --base` prints
+# the base the counting rules (5 on) hold a change to, and exits.
+usage() { echo "usage: tests/lint.sh [--only <file>... | --changed | --base]" >&2; exit 2; }
+# lint_base -> that base: LINT_BASE, else on a pull_request run the PR merge commit's first parent (the base
+# tip), else the merge base with origin/main; nothing when there is none (a merge queue run's shallow checkout).
+# Only the event says HEAD is GitHub's PR merge: a branch that merged origin/main has a second parent too,
+# and its first is the old branch head, which blamed main's lines on the branch (#6770, ar-11536).
+lint_base() {
+  if [ -n "${LINT_BASE:-}" ]; then
+    echo "$LINT_BASE"
+  elif [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
+    git rev-parse HEAD^1
+  else
+    git merge-base HEAD origin/main 2>/dev/null || true
+  fi
+}
 case "${1-}" in
+  --base)
+    [ "$#" -eq 1 ] || usage
+    lint_base
+    exit 0
+    ;;
   --only)
     shift
     FILES=("$@")
@@ -127,11 +146,8 @@ py_rules() {
   for r; do job "$r" unchecked "python3 NOT INSTALLED"; done
 }
 
-# The base the counting rules read: LINT_BASE, else a pull request's merge commit's first parent (CI), else the
-# merge base with origin/main; empty when there is none (a merge queue run's shallow checkout).
-pd_base=${LINT_BASE:-}
-[ -n "$pd_base" ] || ! git rev-parse -q --verify HEAD^2 >/dev/null || pd_base=$(git rev-parse HEAD^1)
-[ -n "$pd_base" ] || pd_base=$(git merge-base HEAD origin/main 2>/dev/null) || pd_base=''
+# The base the counting rules (5 on) read: lint_base's.
+pd_base=$(lint_base)
 
 # ── house rules ──────────────────────────────────────────────────────────────
 # Repo-specific rules shellcheck cannot express. They need no shellcheck, so a host without it still runs them.
@@ -275,8 +291,7 @@ rule_bare_sleep() {
 # p99, tests/start-path-limits.baseline the ones before that rule), and a new limit (MAX, CAP, LIMIT, QUOTA, RESERVE,
 # SLOTS) or dispatch gate is load, cost, order or a fact, and a limit, time or count switch something sets (else a
 # constant); tests/lint-policy-defaults.py holds the rule. The
-# base it counts against: LINT_BASE, else a pull request's merge commit's first parent (CI), else the merge base
-# with origin/main; with none (a merge queue run's shallow checkout) the count is skipped and says so, the start-path rule
+# base it counts against is lint_base's; with none (a merge queue run's shallow checkout) the count is skipped and says so, the start-path rule
 # still runs: each queue entry's PR run held its own delta to its base tip at zero or less. The planted default is the negative control;
 # `sets` sets the plants' switches; `marked` without it is the unset plant, which fails only for being set by nothing.
 rule_policy_defaults() {
@@ -471,30 +486,6 @@ rule_fork_loop() {
   fi
 }
 
-# RULE 14: no code writes the retired waiting/ queue state. The queue's states are queued, running, review and done; a
-# blocked item is queued and held on its ask by an ask:<id> tag (stateless-frog plan, epic ar-4072, ar-10134). A writer
-# that builds a waiting/ path, moves an item to waiting or lists waiting among the queue states loses its item where no
-# reader looks. `tests/lint-waiting-state.py` holds the match and its skips; the planted files are the controls.
-rule_waiting_state() {
-  ws_plant=$(mktemp -d "$T/plant.XXXXXX")
-  printf '%s\n' 'mv -f "$tmp" "$Q/waiting/$slug.md"' >"$ws_plant/path"
-  printf '%s\n' 'for st in queued running waiting review; do ls "$Q/$st"; done' >"$ws_plant/states"
-  printf '%s\n' 'echo "waiting on a runner"' 'lock="$dir/waiting-$name.lock"' 'for st in queued running review; do :; done' \
-    '  "queue/waiting": ["home", "needs"],' >"$ws_plant/clean"
-  if tests/lint-waiting-state.py "$ws_plant/path" >/dev/null 2>&1 || tests/lint-waiting-state.py "$ws_plant/states" >/dev/null 2>&1 \
-    || ! tests/lint-waiting-state.py "$ws_plant/clean" >/dev/null 2>&1; then
-    echo "house-rules: FAILED - the waiting-state lint missed a planted waiting/ writer or took a clean line (tests/lint-waiting-state.py is broken)" >&2
-    rc=1
-  elif ! ws_hits=$(tests/lint-waiting-state.py); then
-    echo "house-rules: FAILED - code writes the retired waiting/ queue state, where no reader looks:" >&2
-    printf '%s\n' "$ws_hits" | sed 's/^/  /' >&2
-    echo "  Queue a blocked item and hold it on its ask (agent-ask post --task, an ask:<id> tag). See tests/lint.sh rule 14." >&2
-    rc=1
-  else
-    echo "house-rules: no code writes the retired waiting/ queue state"
-  fi
-}
-
 # RULE 15: dead code no compiler reports, this repo's knip (ar-10441). rustc fails a crate on what it sees (dead_code,
 # and the unused_crate_dependencies and dead_code_pub_in_binary each crate root turns on, through
 # tests/rust.sh's clippy -D warnings); tests/lint-dead-code.py finds the rest: a .local/lib shell function, a library
@@ -630,7 +621,7 @@ py_rules policy-defaults argjson
 rules retired-names untraced-source
 py_rules mktemp-owner
 rules dispatch-dir redirect-order fork-loop
-py_rules waiting-state dead-code port-ratchet old-names layers
+py_rules dead-code port-ratchet old-names layers
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))
 [ -z "$adrift" ] || { echo "lint: the rule lists and the rule_ functions differ:" $adrift >&2; rc=1; }

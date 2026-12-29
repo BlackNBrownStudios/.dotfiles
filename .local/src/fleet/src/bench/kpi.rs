@@ -550,7 +550,7 @@ impl Grade {
         let c = self.live.or(k, &empty);
         let v = row(number(c.at("7d")), number(c.at("28d")), false);
         let mut v = self.explained(v, |w| kpi_why::live(reader, c, w));
-        for x in ["n", "unserved"] {
+        for x in ["n", "held", "unserved"] {
             if c.at(x) != &Value::Null {
                 v.push((x.into(), c.at(x).clone()));
             }

@@ -435,7 +435,7 @@ fn answer(cmd: &Command, got: std::io::Result<std::process::Output>) -> (i32, St
 /// exit is the answer.
 pub fn piped(cmd: &mut Command, text: &str) -> (i32, String, String) {
     #[cfg(test)]
-    if let Some(o) = crate::test_util::calls::output(cmd) {
+    if let Some(o) = crate::test_util::calls::ran(cmd) {
         return answer(cmd, Ok(o));
     }
     cmd.stdin(Stdio::piped())

@@ -83,11 +83,13 @@ tests/rust-toolchain
 PATHS
 }
 
-# front_paths: a front is a [[bin]] of the fleet crate, so its Cargo.toml is the one list. Read as text: the
-# jobs that call this have no cargo.
+# front_paths: a front is a [[bin]] of the fleet crate, so its Cargo.toml is the one list. Read as text from git at
+# HEAD, like fronts_ids: the jobs that call this have no cargo, and main-fronts' sparse checkout holds only
+# .github/actions, so the file is not on disk there (a blob:none clone fetches the one blob).
 front_paths() {
-  local names
-  names=$(sed -n '/^\[\[bin\]\]$/,/^name = /s/^name = "\(.*\)"$/\1/p' "$here/../../../.local/src/fleet/Cargo.toml" | LC_ALL=C sort)
+  local names toml
+  toml=$(git -C "$here" show HEAD:.local/src/fleet/Cargo.toml) || { echo "fleet-bin: the fleet crate's Cargo.toml is not in HEAD" >&2; return 1; }
+  names=$(sed -n '/^\[\[bin\]\]$/,/^name = /s/^name = "\(.*\)"$/\1/p' <<<"$toml" | LC_ALL=C sort)
   [ -n "$names" ] || { echo "fleet-bin: no [[bin]] name read from the fleet crate's Cargo.toml" >&2; return 1; }
   sed "s#^#$REL/#" <<<"$names"
 }

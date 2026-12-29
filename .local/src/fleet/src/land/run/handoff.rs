@@ -2,6 +2,7 @@
 //! with a note a fresh session lands it from.
 
 use super::{Gate, Land};
+use crate::land::gate::ctx::git;
 use crate::land::gate::ctx::last;
 use crate::land::gate::Stop;
 
@@ -108,8 +109,7 @@ impl Land {
     /// wrapper, since a bare agent-land never takes its seat (ar-8795).
     fn handoff_cmd(&self) -> (String, &'static str) {
         let c = &self.c;
-        let top = crate::land::gate::ctx::git(&["rev-parse", "--show-toplevel"])
-            .unwrap_or_else(|_| cwd());
+        let top = git(&["rev-parse", "--show-toplevel"]).unwrap_or_else(|_| cwd());
         let own = format!("{top}/{}", REPO_LAND_WRAPPER.trim_end());
         let plain =
             c.verdict.is_empty() && self.sup.is_empty() && self.repo_from.is_empty() && !self.admin;

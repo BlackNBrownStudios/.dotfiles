@@ -24,8 +24,8 @@ const MERGED_AT: &str = "mergedAt";
 const IN_HEAD: &str = "git merge-base --is-ancestor";
 
 /// A landing of ITEM, whose record is IT (JSON), on PR 42 of o/r.
-fn on_item(item: &str, it: &str) -> Land {
-    let mut l = scripted("");
+fn on_item(s: &Script, item: &str, it: &str) -> Land {
+    let mut l = scripted(s, "");
     l.c.item = item.into();
     l.c.pr_ref = "o/r#42".into();
     l.c.it = json::parse(it).unwrap();
@@ -33,8 +33,8 @@ fn on_item(item: &str, it: &str) -> Land {
 }
 
 /// A landing of merged o/r#42 on ITEM (record IT) with `--supersedes 41`, its head in no checkout here.
-fn superseding(item: &str, it: &str) -> Land {
-    let mut l = on_item(item, it);
+fn superseding(s: &Script, item: &str, it: &str) -> Land {
+    let mut l = on_item(s, item, it);
     l.state = "MERGED".into();
     l.sup = "41".into();
     l.c.head = "f0f0f0f0".into();
@@ -71,7 +71,7 @@ fn died<T: std::fmt::Debug>(end: Result<T, Stop>) -> String {
 #[test]
 fn supersedes_lands_the_item_whose_own_closed_pr_a_merged_one_replaced_and_drops_it_from_pr() {
     let s = sup_script(&closed("Item: ship", "2026-11-11T03:00:00Z"));
-    let mut l = superseding("ship", "{}");
+    let mut l = superseding(&s, "ship", "{}");
     let (step, why) = failed(l.own_merged());
     assert_eq!(step, "match");
     assert!(
@@ -91,7 +91,7 @@ fn supersedes_lands_the_item_whose_own_closed_pr_a_merged_one_replaced_and_drops
     let ship2 = r#"{"pr":"o/r#41","state":"running"}"#;
     let one_pr =
         "queue item ship2 is open and already carries o/r#41, and an item carries one PR per repo";
-    let mut l = superseding("ship2", ship2);
+    let mut l = superseding(&s, "ship2", ship2);
     l.c.repo = "o/r".into();
     l.sup.clear();
     assert!(died(l.item_pr_gate()).starts_with(one_pr));
@@ -128,7 +128,7 @@ fn supersedes_refuses_an_open_pr_and_a_superseded_one_open_merged_untied_or_newe
         ),
     ] {
         let s = sup_script(&old);
-        let mut l = superseding("ship", "{}");
+        let mut l = superseding(&s, "ship", "{}");
         let why = died(l.supersedes_mine());
         assert!(why.contains(want), "{why}");
         assert_eq!(l.sup_ref, "");
@@ -138,7 +138,7 @@ fn supersedes_refuses_an_open_pr_and_a_superseded_one_open_merged_untied_or_newe
         );
     }
     let s = script();
-    let mut l = superseding("ship", "{}");
+    let mut l = superseding(&s, "ship", "{}");
     l.state = "OPEN".into();
     let why = died(l.supersedes_mine());
     assert!(
@@ -155,11 +155,11 @@ fn supersedes_reads_when_the_prs_opened_and_merged_offset_or_not() {
     // NEGATIVE CONTROL: Forgejo's -01:00 puts 08:00 at 09:00Z, after the 08:39Z merge; a parse that drops the offset
     // passes it.
     let s = sup_script(&closed("Item: ship", "2026-11-11T08:00:00-01:00"));
-    let why = died(superseding("ship", "{}").supersedes_mine());
+    let why = died(superseding(&s, "ship", "{}").supersedes_mine());
     assert!(why.contains("#42 merged before #41 was opened"), "{why}");
     drop(s);
-    let _s = sup_script(&closed("Item: ship", "2026-11-11T05:00:00.5+02:00"));
-    let mut l = superseding("ship", "{}");
+    let s = sup_script(&closed("Item: ship", "2026-11-11T05:00:00.5+02:00"));
+    let mut l = superseding(&s, "ship", "{}");
     assert_eq!(l.supersedes_mine(), Ok(()));
     assert_eq!(l.sup_ref, "o/r#41");
 }
@@ -169,7 +169,7 @@ fn repo_names_the_repo_in_every_gh_call_and_a_checkout_of_another_repo_is_refuse
 ) {
     let s = script();
     s.ok("gh ", "").ok("pr-merge", "");
-    let mut l = on_item("ship", "{}");
+    let mut l = on_item(&s, "ship", "{}");
     (l.c.repo, l.c.pr_ref, l.repo_from) = ("o/p".into(), "o/p#42".into(), "--repo".into());
     let (step, why) = failed(l.repo_is("o/r"));
     assert_eq!(step, "repo");
@@ -196,7 +196,7 @@ fn outside_a_checkout_with_no_repo_known_a_landing_is_refused_before_any_gh_call
         "",
         "fatal: not a git repository (or any of the parent directories): .git",
     );
-    let why = died(scripted("").checkout());
+    let why = died(scripted(&s, "").checkout());
     assert!(
         why.starts_with("/nowhere is not a usable git checkout (fatal: not a git repository"),
         "{why}"
@@ -213,7 +213,7 @@ fn outside_a_checkout_with_no_repo_known_a_landing_is_refused_before_any_gh_call
 fn cloning(s: &Script, scratch: &Scratch) -> (Land, String) {
     let root = scratch.0.join("clones").display().to_string();
     s.env("AGENT_LAND_CLONES", &root);
-    let mut l = on_item("ship", "{}");
+    let mut l = on_item(s, "ship", "{}");
     l.c.repo = "o/r".into();
     (l, format!("{root}/o--r-42"))
 }
@@ -315,7 +315,7 @@ fn from_dot(s: &Script, clone: &str) -> Land {
     s.ok("git remote get-url origin", "git@github.com:o/dot.git")
         .ok("git remote", "origin")
         .ok("forge-pr dir o/r#42", clone);
-    let mut l = on_item("ship", "{}");
+    let mut l = on_item(s, "ship", "{}");
     l.c.repo = "o/r".into();
     (l.c.head, l.c.head_ref) = (HEAD.into(), "pr-42".into());
     l
@@ -432,7 +432,7 @@ fn repo_takes_owner_slash_repo_only() {
 fn the_items_own_pr_ref_names_the_repo_for_a_bare_number_and_makes_a_merged_pr_its_own() {
     let s = script();
     s.ok("gh ", "");
-    let mut l = superseding("wait1", r#"{"pr":"o/p#42","state":"review"}"#);
+    let mut l = superseding(&s, "wait1", r#"{"pr":"o/p#42","state":"review"}"#);
     (l.sup, l.c.pr_ref) = (String::new(), "o/p#42".into());
     assert_eq!(l.find_repo(""), Ok(()));
     assert_eq!(
@@ -444,7 +444,7 @@ fn the_items_own_pr_ref_names_the_repo_for_a_bare_number_and_makes_a_merged_pr_i
     l.gh_r(&["pr", "view", "42"], &["--json", "body"]);
     assert_eq!(s.log(), ["gh pr view 42 -R o/p --json body"]);
     // From a checkout of the other repo, the item's ref still wins and the run is refused there.
-    let mut l = on_item("wait2", r#"{"pr":"o/p#43"}"#);
+    let mut l = on_item(&s, "wait2", r#"{"pr":"o/p#43"}"#);
     (l.c.pr, l.c.pr_ref) = ("43".into(), "o/p#43".into());
     assert_eq!(l.find_repo(""), Ok(()));
     let (_, why) = failed(l.repo_is("o/r"));
@@ -456,8 +456,8 @@ fn the_items_own_pr_ref_names_the_repo_for_a_bare_number_and_makes_a_merged_pr_i
 
 #[test]
 fn an_item_recording_the_number_in_two_repos_needs_repo() {
-    let _s = script();
-    let mut l = on_item("two", r#"{"pr":"o/r#42 o/p#42"}"#);
+    let s = script();
+    let mut l = on_item(&s, "two", r#"{"pr":"o/r#42 o/p#42"}"#);
     assert_eq!(
         died(l.find_repo("")),
         "queue item two records #42 in o/p o/r: pass --repo <owner>/<repo>"

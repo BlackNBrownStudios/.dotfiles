@@ -631,17 +631,22 @@ sync_tree() {
 # tool whatever crate the move touched, and is a no-op of about 0.1s per crate when nothing changed.
 # The staged builds of a pass share one BUILD_SECS budget, since the fast-forward waits on them; an
 # after build gets AFTER_SECS of its own. A crate that failed at <rev> earlier in this pass (pull's
-# build, then attach_rust's) is not built or said again ($BUILD_TREE/failed).
+# build, then attach_rust's) is not built or said again ($BUILD_TREE/failed). A staged member's build takes -p for every staged
+# member (member_pkgs), so each resolves one feature set and shares their crates: built alone, notes compiled the fleet lib again,
+# 5 of a 12.5 min pass on ctl-hel1 (ar-11204). --bin keeps each to its own binaries, so one broken member holds back no other.
 build_at() {
-  local rev crate bins member b rel out rc left deadline how key new
+  local rev crate bins member b rel out rc left deadline how key new crates pkgs=''
   BUILT=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
+  crates=$(rust_crates "$rev" "$2")
+  [ "$2" != staged ] || pkgs=$(member_pkgs "${REPOS[0]}" "$rev" <<<"$crates")
   deadline=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
   # A runner's or a unit's PATH often lacks rustup's bin dir.
   command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
   key=$(build_key "$rev") # after the PATH line: it reads rustc's version
   local synced=''
   while IFS=$'\t' read -r crate bins member; do
+    [ -n "$crate" ] || continue
     rel=${crate#"${REPOS[0]}"/}
     grep -qxF "$rev $rel $bins" "$BUILD_TREE/failed" 2>/dev/null && continue
     [ -z "$STAGING" ] || ! give_way || return 0
@@ -660,7 +665,7 @@ build_at() {
     }
     # A crate <rev> does not track (a hand-built tool in an untracked dir) has no source to build.
     [ -f "$BUILD_TREE/src/$rel/Cargo.toml" ] || { log "$rel is not tracked at ${rev:0:8}, $bins not rebuilt"; continue; }
-    out=$(build_crate "$BUILD_TREE/src/${member:-$rel}" "$BUILD_TREE/target/$rel" "$2" "$deadline" "$key" "$bins")
+    out=$(build_crate "$BUILD_TREE/src/${member:-$rel}" "$BUILD_TREE/target/$rel" "$2" "$deadline" "$key" "$bins" "${member:+$pkgs}")
     rc=$?
     if [ "$rc" -eq 0 ]; then
       new=''
@@ -686,7 +691,7 @@ build_at() {
       log_report "cargo build --release ($bins at ${rev:0:8})" "$rc" "$out"
       announce "~: cargo build of $bins failed (exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
     fi
-  done < <(rust_crates "$rev" "$2")
+  done <<<"$crates"
 }
 
 # build_key <rev> -> what decides whether a crate has anything to compile at <rev>: the toolchain and every tracked
@@ -702,8 +707,8 @@ build_key() {
   { rustc -vV 2>/dev/null; git -C "$repo" ls-tree -r "$1" -- "${paths[@]}"; } | git hash-object --stdin
 }
 
-# build_crate <dir> <target dir> staged|after <deadline> <key> <bins> -> cargo build --release of each named binary
-# (`--bin`, space-separated) in <dir>, a member or a crate of its own, so a staged build compiles no after tool; its output on
+# build_crate <dir> <target dir> staged|after <deadline> <key> <bins> [pkgs] -> cargo build --release of each named binary
+# (`--bin`, space-separated) in <dir>, a member or a crate of its own, with `-p` for each of [pkgs] (build_at's why), so a staged build compiles no after tool; its output on
 # stdout, once it holds the host's one build slot and the slice has room (build_slot). A build whose last success was
 # of the same <bins> at <key> (build_key; its built-key file, one per <dir>, since members share a target dir) has
 # nothing to compile: with its binaries in the target it returns at once, taking no slot and running no cargo, else it asks
@@ -712,7 +717,7 @@ build_key() {
 # its wait comes out of its budget and is logged when it waited, and it returns 75 when the wait leaves it none. An after build
 # that gave way returns 77.
 build_crate() {
-  local left=$AFTER_SECS need=$BUILD_LIGHT_MB built="$2/built-key.${1##*/}" bin rc args=() t0=$SECONDS
+  local left=$AFTER_SECS need=$BUILD_LIGHT_MB built="$2/built-key.${1##*/}" bin pkg rc args=() t0=$SECONDS
   cd "$1" || return 1
   if [ "$(cat "$built" 2>/dev/null)" = "$5 $6" ]; then
     for bin in $6; do [ -f "$2/release/$bin" ] || break; done
@@ -731,6 +736,7 @@ build_crate() {
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
   [ "$left" -gt 0 ] || return 75
   rm -f "$built"
+  for pkg in ${7:-}; do args+=(-p "$pkg"); done
   for bin in $6; do args+=(--bin "$bin"); done
   if [ "$3" = after ] && command -v timeout >/dev/null 2>&1; then
     # In the background, so its timeout's pid is the one after_give_way stops, and that stop reaches every rustc.
@@ -1408,7 +1414,7 @@ if [ "${1:-}" = --now ]; then
         export DOTFILES_AUTOPULL_BG=1 DOTFILES_AUTOPULL_ASKED
         DOTFILES_AUTOPULL_ASKED=$(date +%s%N)
         if [[ "$cg" == *.service ]]; then
-          systemd-run --user --scope --quiet --collect setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 && exit 0
+          systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 && exit 0
           log "--now $2 (background): systemd-run gave the pass no scope; it runs in ${cg#0::}, whose stop may kill it"
         fi
         exec setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 ) 2>/dev/null

@@ -9,7 +9,6 @@ use std::time::Instant;
 use agent_core::forge::remote::{url_host, url_repo};
 
 use super::args::{self, Args};
-use super::base::Up;
 use super::{outage, place, Gate, Knobs, Land};
 use crate::land::gate::ctx::{cut, last, run, Ctx};
 use crate::land::gate::{
@@ -206,7 +205,6 @@ impl Land {
         self.c.project = self.c.of("project");
         self.on_forge()?;
         self.set_row();
-        self.hand_plan();
         self.check_plan()?;
         if self.c.of("state") == "done" {
             let item = &self.c.item;
@@ -386,10 +384,8 @@ impl Land {
         item::loose(&self.c)?;
         if self.c.outage {
             self.outage_gate()?;
-        } else if self.queue_base() {
-            self.queue_conflict()?;
-        } else if !self.head_checks_live() {
-            self.catch_up(Up::Before)?;
+        } else {
+            self.catch_up_before()?;
         }
         review::workflow(&self.c)?;
         pin::gate(&self.c)?;
@@ -405,16 +401,7 @@ impl Land {
         if self.c.outage {
             self.outage_run()?;
         } else {
-            self.wait_checks()?;
-            if self.queue_base() {
-                self.queue_conflict()?;
-            } else {
-                let mut waits = self.before_waits;
-                while self.catch_up(Up::After(waits))? {
-                    self.wait_checks()?;
-                    waits += 1;
-                }
-            }
+            self.checks_caught_up()?;
         }
         self.c.head = self.here();
         // Before the gates below: it may wait long for the host's build slot, and a hold set meanwhile stops the merge.

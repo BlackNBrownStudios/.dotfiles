@@ -24,8 +24,8 @@ fn quiet() -> Script {
 }
 
 /// A merged landing of o/r#42 on ITEM, named by --item, whose record is IT (JSON), its row read from it.
-fn on(item: &str, it: &str) -> Land {
-    let mut l = scripted("");
+fn on(s: &Script, item: &str, it: &str) -> Land {
+    let mut l = scripted(s, "");
     l.c.item = item.into();
     l.c.pr_ref = "o/r#42".into();
     l.c.it = json::parse(it).unwrap();
@@ -41,8 +41,9 @@ fn as_pr(l: &mut Land, n: &str, r: &str) {
 }
 
 /// A running item whose human-lane row is game:fix it.
-fn fix_it(item: &str) -> Land {
+fn fix_it(s: &Script, item: &str) -> Land {
     on(
+        s,
         item,
         r#"{"state":"running","row":"game:fix it","owner":"human"}"#,
     )
@@ -65,7 +66,7 @@ fn agent_queue_item_is_the_default_item_and_a_board_item_closes_its_own_row_with
         .ok("agent-queue show fix-crash --json", r#"{"state":"running","row":"game:fix crash: on load","owner":"human","profile":"bnb"}"#)
         .ok("agent-queue owner-check", "")
         .ok("notes ", "");
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     assert_eq!(l.find_item(""), Ok(false));
     assert_eq!(
         (l.c.item.as_str(), l.implied.as_str()),
@@ -93,7 +94,7 @@ fn a_row_notes_refuses_for_open_children_is_un_started_and_the_board_step_passes
             "row-parent-unstart",
             "crasher: board row fix it un-started, it closes with its open children (hp-1 hp-2)\n",
         );
-    let mut l = fix_it("crasher");
+    let mut l = fix_it(&s, "crasher");
     assert_eq!(l.board_step(), Ok(()));
     assert_eq!(
         calls(&s, "notes"),
@@ -113,7 +114,7 @@ fn another_notes_refusal_or_an_unstart_that_fails_still_fails_the_board_step() {
         s.ok("agent-queue owner-check", "")
             .on("notes ", 1, "", refusal)
             .on("row-parent-unstart", 1, "", "");
-        let mut l = fix_it("crasher");
+        let mut l = fix_it(&s, "crasher");
         assert_eq!(l.board_step(), Err(Stop::Fail("board", refusal.into())));
     }
 }
@@ -127,7 +128,7 @@ fn a_side_fix_named_by_its_own_item_takes_the_pr_and_its_placeholder_item_line_i
         "The iOS export fix.\n\nItem: <slug>\nRemoved: none, a test body\n",
     )
     .ok("pr-edit-body", "");
-    let mut l = on("ios-export", r#"{"state":"running"}"#);
+    let mut l = on(&s, "ios-export", r#"{"state":"running"}"#);
     assert_eq!(l.own_item(), Ok(()));
     assert_eq!(l.stamp_item(), Ok(()));
     let lines: Vec<&str> = l.c.body.lines().collect();
@@ -144,7 +145,7 @@ fn a_side_fix_named_by_its_own_item_takes_the_pr_and_its_placeholder_item_line_i
 #[test]
 fn a_re_run_on_the_pr_the_item_records_as_open_needs_no_item_line() {
     let s = quiet();
-    let mut l = on("fix-crash", r#"{"state":"running","open_pr":"o/r#42"}"#);
+    let mut l = on(&s, "fix-crash", r#"{"state":"running","open_pr":"o/r#42"}"#);
     l.implied = "$AGENT_QUEUE_ITEM".into();
     assert_eq!(l.own_item(), Ok(()));
     assert_eq!(l.item_pr_gate(), Ok(String::new()));
@@ -160,7 +161,7 @@ fn an_item_whose_pr_names_the_repos_pre_move_name_lands_its_own_pr_under_the_for
     s.on("gh repo view old/r", 1, "", "")
         .ok("forge-pr dir", "/x/r\n")
         .ok("forge-pr view", "OPEN");
-    let mut l = on("ship", it);
+    let mut l = on(&s, "ship", it);
     l.canon_item_refs();
     assert_eq!(l.c.of("pr"), "old/r#42");
     assert_eq!(l.item_pr_gate(), Ok(String::new()));
@@ -172,7 +173,7 @@ fn an_item_whose_pr_names_the_repos_pre_move_name_lands_its_own_pr_under_the_for
         .ok("agent-queue show ship --json", it)
         .ok("forge-pr gh-files", "a.txt\n")
         .ok("agent-queue", "");
-    let mut l = on("ship", it);
+    let mut l = on(&s, "ship", it);
     l.canon_item_refs();
     assert_eq!(
         (l.c.of("pr"), l.c.of("open_pr")),
@@ -197,7 +198,7 @@ fn a_done_items_pr_under_the_pre_move_name_counts_as_this_repo_so_a_second_pr_is
     );
     let s = quiet();
     s.ok("gh repo view old/r", "o/r\n");
-    let mut l = on("ship", &it);
+    let mut l = on(&s, "ship", &it);
     as_pr(&mut l, "43", "o/r#43");
     l.canon_item_refs();
     let why = refused(l.item_pr_gate());
@@ -208,7 +209,7 @@ fn a_done_items_pr_under_the_pre_move_name_counts_as_this_repo_so_a_second_pr_is
     s.on("gh repo view old/r", 1, "", "")
         .ok("agent-queue show ship --json", &it)
         .ok("agent-queue set", "");
-    let mut l = on("ship", &it);
+    let mut l = on(&s, "ship", &it);
     as_pr(&mut l, "43", "o/r#43");
     l.canon_item_refs();
     l.c.done_as = l.item_pr_gate().unwrap();
@@ -227,6 +228,7 @@ fn a_done_items_pr_under_the_pre_move_name_counts_as_this_repo_so_a_second_pr_is
 fn an_agent_lane_board_item_closes_its_row_with_owner_agent() {
     let s = quiet();
     let mut l = on(
+        &s,
         "tidy",
         r#"{"state":"running","row":"dotfiles:tidy it","owner":"agent"}"#,
     );
@@ -240,6 +242,7 @@ fn an_agent_lane_board_item_closes_its_row_with_owner_agent() {
     );
     // NEGATIVE CONTROL: a human-lane row names no lane.
     let l = on(
+        &s,
         "tidy",
         r#"{"state":"running","row":"dotfiles:tidy it","owner":"human"}"#,
     );
@@ -256,7 +259,7 @@ fn an_unknown_or_finished_item_is_refused_before_the_merge() {
             "agent-queue show old --json",
             r#"{"state":"done","status":"ok"}"#,
         );
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     assert_eq!(
         refused(l.find_item("nope")),
         "no queue item nope (agent-queue show)"
@@ -281,7 +284,7 @@ fn a_returned_item_a_dry_run_would_reopen_reopens_nothing_and_a_refused_reopen_m
     // a dry run says it would reopen it, and reopens nothing
     let s = quiet();
     s.ok("agent-queue show park --json", RETURNED);
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     l.c.dry = true;
     assert_eq!(l.find_item("park"), Ok(true));
     assert_eq!(l.reopen_returned(), Ok(()));
@@ -299,7 +302,7 @@ fn a_returned_item_a_dry_run_would_reopen_reopens_nothing_and_a_refused_reopen_m
         "",
         "ar-77 is closed on its board\n",
     );
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     assert_eq!(l.find_item("park"), Ok(true));
     let why = refused(l.reopen_returned());
     assert!(why.contains("was returned to its board row and could not be reopened, so nothing merged: ar-77 is closed on its board"), "{why}");
@@ -317,7 +320,7 @@ fn an_item_returned_to_its_row_behind_an_answered_ask_is_reopened_claimed_and_cl
         .ok("agent-queue", "")
         .ok("notes board --json", feed)
         .ok("notes ", "");
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     assert_eq!(l.find_item("park"), Ok(true));
     assert_eq!(l.reopen_returned(), Ok(()));
     assert_eq!(l.c.of("state"), "running");
@@ -340,7 +343,7 @@ fn a_plain_cancelled_item_is_still_refused() {
         "agent-queue show gone --json",
         r#"{"state":"done","status":"cancelled","row":"agent-runtime:ar-78"}"#,
     );
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     let why = refused(l.find_item("gone"));
     assert!(
         why.contains("queue item gone is done cancelled, not open"),
@@ -354,7 +357,7 @@ fn a_re_run_after_a_failed_board_step_finds_the_item_done_with_this_pr_and_close
     s.ok("agent-queue owner-check", "")
         .on("notes ", 1, "", "board locked")
         .on("row-parent-unstart", 1, "", "");
-    let mut l = fix_it("fix");
+    let mut l = fix_it(&s, "fix");
     assert_eq!(
         l.board_step(),
         Err(Stop::Fail("board", "board locked".into()))
@@ -367,7 +370,7 @@ fn a_re_run_after_a_failed_board_step_finds_the_item_done_with_this_pr_and_close
     s.ok("agent-queue show fix --json", &done)
         .ok("agent-queue owner-check", "")
         .ok("notes ", "");
-    let mut l = on("fix", "{}");
+    let mut l = on(&s, "fix", "{}");
     assert_eq!(l.find_item("fix"), Ok(false));
     l.set_row();
     l.c.done_as = l.item_pr_gate().unwrap();
@@ -398,7 +401,7 @@ fn a_task_across_two_repos_lands_its_second_pr_on_its_done_item_one_pr_per_repo_
         .ok("agent-queue show split --json", &first)
         .ok("gh repo view o/r", "o/r\n")
         .ok("agent-queue", "");
-    let mut l = on("split", &first);
+    let mut l = on(&s, "split", &first);
     as_pr(&mut l, "552", "o/p#552");
     l.oid = SECOND.into();
     l.c.done_as = l.item_pr_gate().unwrap();
@@ -414,7 +417,7 @@ fn a_task_across_two_repos_lands_its_second_pr_on_its_done_item_one_pr_per_repo_
     // a re-run of either PR records nothing twice; a second PR in a repo the item carries is refused
     let both = first.replace(r#""pr":"o/r#42""#, r#""pr":"o/r#42 o/p#552""#);
     let s = quiet();
-    let mut l = on("split", &both);
+    let mut l = on(&s, "split", &both);
     as_pr(&mut l, "552", "o/p#552");
     l.c.done_as = l.item_pr_gate().unwrap();
     assert_eq!(l.c.done_as, "again");
@@ -432,7 +435,7 @@ fn a_done_item_with_a_bare_pr_re_runs_on_its_number_and_takes_no_pr_from_another
         r#"{{"state":"done","status":"ok","outcome":"landed","pr":"42","merged":"{OID}"}}"#
     );
     let s = quiet();
-    let mut l = on("legacy", &it);
+    let mut l = on(&s, "legacy", &it);
     // a merged PR the item records needs no other tie
     assert_eq!(l.own_merged(), Ok(()));
     assert_eq!(l.item_pr_gate(), Ok("rerun".into()));
@@ -469,6 +472,7 @@ fn an_item_taken_from_the_session_refuses_a_pr_in_another_repo_before_anything_i
     let s = quiet();
     let _map = repo_map(&s, "refuses");
     let mut l = on(
+        &s,
         "store",
         r#"{"state":"running","project":"level","row":"level:store page","owner":"agent"}"#,
     );
@@ -488,7 +492,7 @@ fn the_same_pr_lands_on_that_item_when_item_names_it_and_an_item_in_the_prs_repo
     let s = quiet();
     let _map = repo_map(&s, "lands");
     // NEGATIVE CONTROL: --item names it, so nothing is implied.
-    let mut l = on("store", r#"{"state":"running","project":"level"}"#);
+    let mut l = on(&s, "store", r#"{"state":"running","project":"level"}"#);
     assert_eq!(l.own_item(), Ok(()));
     assert!(s.log().is_empty(), "{:?}", s.log());
     // an item of the PR's own repo, taken from the session, takes the PR its body names it on
@@ -496,7 +500,7 @@ fn the_same_pr_lands_on_that_item_when_item_names_it_and_an_item_in_the_prs_repo
         "pr-view",
         "The change and why.\n\nItem: tool\nRemoved: none, a test body\n",
     );
-    let mut l = on("tool", r#"{"state":"running","project":"tools"}"#);
+    let mut l = on(&s, "tool", r#"{"state":"running","project":"tools"}"#);
     as_pr(&mut l, "43", "o/r#43");
     l.implied = "$AGENT_QUEUE_ITEM".into();
     assert_eq!(l.own_item(), Ok(()));

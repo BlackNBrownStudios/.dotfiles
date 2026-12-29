@@ -5,10 +5,11 @@ use super::super::tests::{refused, script, scripted, BODY};
 use super::super::Land;
 use crate::json;
 use crate::land::gate::Stop;
+use crate::test_util::calls::Script;
 
 /// A landing of o/r#42 on ITEM, the item taken from FROM, whose record is IT (JSON).
-fn taken(item: &str, from: &str, it: &str) -> Land {
-    let mut l = scripted("");
+fn taken(s: &Script, item: &str, from: &str, it: &str) -> Land {
+    let mut l = scripted(s, "");
     l.c.item = item.into();
     l.c.pr_ref = "o/r#42".into();
     l.c.it = json::parse(it).unwrap();
@@ -22,13 +23,13 @@ fn taken(item: &str, from: &str, it: &str) -> Land {
 fn a_sibling_item_that_agent_queue_mine_returns_refuses_a_pr_whose_body_does_not_name_it() {
     let s = script();
     s.ok(BODY, "The change.\n\nRemoved: none, a test body\n");
-    let mut l = taken("qualify", "agent-queue mine", r#"{"open_pr":"o/r#41"}"#);
+    let mut l = taken(&s, "qualify", "agent-queue mine", r#"{"open_pr":"o/r#41"}"#);
     let why = refused(l.own_item());
     assert!(why.starts_with("#42 (o/r#42) may be a side fix, not qualify's work, taken from agent-queue mine: its body has no \"Item: qualify\" line and qualify does not record it."), "{why}");
     // nothing but the body was read
     assert_eq!(s.log().len(), 1);
     // NEGATIVE CONTROL: --item names it, so nothing is implied and the same PR is taken.
-    let mut l = taken("qualify", "", r#"{"open_pr":"o/r#41"}"#);
+    let mut l = taken(&s, "qualify", "", r#"{"open_pr":"o/r#41"}"#);
     assert_eq!(l.own_item(), Ok(()));
 }
 
@@ -38,14 +39,19 @@ fn a_pr_whose_body_names_another_item_is_that_items_work_and_one_naming_this_ite
     let s = script();
     s.ok(BODY, "The change.\n\nItem: other-item\n")
         .ok("agent-queue show other-item", "{}");
-    let mut l = taken("fix-crash", "$AGENT_QUEUE_ITEM", "{}");
+    let mut l = taken(&s, "fix-crash", "$AGENT_QUEUE_ITEM", "{}");
     let why = refused(l.own_item());
     assert!(why.contains("its body names its item, other-item. Pass --item other-item for the item #42 is the work of"), "{why}");
     drop(s);
     // NEGATIVE CONTROL: a body that names this item is taken, though open_pr names an earlier PR.
     let s = script();
     s.ok(BODY, "The change.\n\nItem: fix-crash\n");
-    let mut l = taken("fix-crash", "$AGENT_QUEUE_ITEM", r#"{"open_pr":"o/r#41"}"#);
+    let mut l = taken(
+        &s,
+        "fix-crash",
+        "$AGENT_QUEUE_ITEM",
+        r#"{"open_pr":"o/r#41"}"#,
+    );
     assert_eq!(l.own_item(), Ok(()));
     assert_eq!(s.count("agent-queue"), 0);
 }
@@ -61,7 +67,7 @@ fn a_side_fix_whose_body_names_no_item_or_a_placeholder_does_not_take_the_sessio
         let s = script();
         // a placeholder names a slug no item has
         s.ok(BODY, body).on("agent-queue show", 1, "", "");
-        let mut l = taken("watch-beta", from, "{}");
+        let mut l = taken(&s, "watch-beta", from, "{}");
         let why = refused(l.own_item());
         assert!(
             why.contains(&format!(
@@ -85,7 +91,7 @@ fn a_queue_locked_while_the_named_item_is_read_refuses_with_a_re_run() {
     let s = script();
     s.ok(BODY, "Item: other-item\n")
         .on("agent-queue show other-item", crate::EX_TEMPFAIL, "", "");
-    let mut l = taken("fix-crash", "agent-queue mine", "{}");
+    let mut l = taken(&s, "fix-crash", "agent-queue mine", "{}");
     let why = refused(l.own_item());
     assert_eq!(
         why,
@@ -99,10 +105,9 @@ fn a_queue_locked_while_the_named_item_is_read_refuses_with_a_re_run() {
 fn a_merged_pr_that_is_not_the_items_is_refused_and_one_whose_body_names_the_item_is_taken_crlf_or_not(
 ) {
     let s = script();
-    // its head is not in this checkout's HEAD
     s.ok(BODY, "Item: some-other-item\r\n")
         .on("merge-base --is-ancestor", 1, "", "");
-    let mut l = taken("p3", "", "{}");
+    let mut l = taken(&s, "p3", "", "{}");
     l.c.head = "0000000000000000000000000000000000000001".into();
     l.c.head_ref = "agent-7".into();
     match l.own_merged() {
@@ -119,12 +124,12 @@ fn a_merged_pr_that_is_not_the_items_is_refused_and_one_whose_body_names_the_ite
     // NEGATIVE CONTROL
     let s = script();
     s.ok(BODY, "The change.\r\n\r\nItem: p3\r\n");
-    let mut l = taken("p3", "", "{}");
+    let mut l = taken(&s, "p3", "", "{}");
     assert_eq!(l.own_merged(), Ok(()));
     drop(s);
     // the item records the PR: no read at all
     let s = script();
-    let mut l = taken("p3", "", r#"{"pr":"o/r#42"}"#);
+    let mut l = taken(&s, "p3", "", r#"{"pr":"o/r#42"}"#);
     assert_eq!(l.own_merged(), Ok(()));
     assert!(s.log().is_empty());
 }

@@ -18,8 +18,8 @@ const REFUSING: &str =
 
 /// A landing of o/r#42 on ITEM, which the PR merged, whose record is IT (JSON). Three tries of a busy lock, as
 /// AGENT_LAND_QUEUE_TRIES=3.
-fn merged(item: &str, it: &str) -> Land {
-    let mut l = scripted("");
+fn merged(s: &Script, item: &str, it: &str) -> Land {
+    let mut l = scripted(s, "");
     l.c.item = item.into();
     l.c.pr_ref = "o/r#42".into();
     l.c.it = json::parse(it).unwrap();
@@ -28,8 +28,8 @@ fn merged(item: &str, it: &str) -> Land {
 }
 
 /// The same landing with --partial.
-fn partial(item: &str, it: &str) -> Land {
-    let mut l = merged(item, it);
+fn partial(s: &Script, item: &str, it: &str) -> Land {
+    let mut l = merged(s, item, it);
     l.c.partial = true;
     l
 }
@@ -98,7 +98,7 @@ fn a_partial_landing_whose_proof_fails_after_the_merge_keeps_the_partial_marker_
     let s = script();
     s.on("merge-proof", 1, "", REFUSING);
     around(&s, "ship", "{}");
-    let mut l = partial("ship", "{}");
+    let mut l = partial(&s, "ship", "{}");
     assert_eq!(l.mark_partial(), Ok(()));
     assert_eq!(failed(l.finish()), ("proof", REFUSING.into()));
     // Negative control: the marker was set, and nothing after the proof wrote the item again.
@@ -111,7 +111,7 @@ fn a_merge_commit_not_on_origin_base_is_refused_the_item_stays_open_and_no_row_c
     let s = script();
     s.on("merge-proof", 1, "", REFUSING);
     around(&s, "fix", r#"{"row":"game:fix it"}"#);
-    let mut l = merged("fix", r#"{"row":"game:fix it"}"#);
+    let mut l = merged(&s, "fix", r#"{"row":"game:fix it"}"#);
     let stop = l.finish().unwrap_err();
     assert_eq!(l.c.stopped(stop), 1);
     assert_eq!(why_recorded(&s), format!("merged, but proof: {REFUSING}"));
@@ -125,7 +125,7 @@ fn the_item_records_the_proven_merge_commit() {
     let s = script();
     around(&s, "ship", "{}");
     s.env("CLAUDE_CODE_SESSION_ID", "sid-m");
-    let mut l = merged("ship", "{}");
+    let mut l = merged(&s, "ship", "{}");
     assert_eq!(l.finish(), Ok(()));
     assert_eq!(
         recorded(&s, "ship"),
@@ -139,7 +139,7 @@ fn the_item_records_the_proven_merge_commit() {
 fn no_queue_item_is_refused_before_any_gh_or_git_call_naming_how_to_add_one() {
     let s = script();
     s.env("AGENT_QUEUE_ITEM", "").ok("agent-queue mine", "");
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     let why = refused(l.find_item(""));
     assert!(
         why.starts_with("no queue item for this session: agent-queue add --running"),
@@ -176,7 +176,7 @@ fn the_prs_changed_files_credit_the_item_through_agent_queue_attribute() {
         "agent-queue attribute played",
         "credited to arena (touches arena level)\n",
     );
-    let l = merged("played", "{}");
+    let l = merged(&s, "played", "{}");
     assert_eq!(l.credit(), ", credited to arena (touches arena level)");
     assert_eq!(
         s.log(),
@@ -192,7 +192,7 @@ fn files_that_cannot_be_read_leave_the_items_project_and_never_fail_the_landing(
     let s = script();
     s.on("forge-pr gh-files o/r", 1, "", "gh: HTTP 502");
     around(&s, "unread", "{}");
-    let mut l = merged("unread", "{}");
+    let mut l = merged(&s, "unread", "{}");
     assert_eq!(l.credit(), ", not credited (gh api: gh: HTTP 502)");
     assert_eq!(l.finish(), Ok(()));
     assert_eq!(s.count("agent-queue attribute"), 0);
@@ -210,7 +210,7 @@ fn a_file_list_past_a_pipes_buffer_that_attribute_leaves_unread_credits_nothing_
         .collect();
     s.ok("forge-pr gh-files", &files)
         .ok("agent-queue attribute wide", "");
-    assert_eq!(merged("wide", "{}").credit(), "");
+    assert_eq!(merged(&s, "wide", "{}").credit(), "");
 }
 
 #[test]
@@ -220,7 +220,7 @@ fn an_attribute_that_fails_with_no_output_names_its_exit_code_and_the_landing_st
     s.on("agent-queue attribute mute", 3, "", "")
         .ok("forge-pr gh-files o/r", "README.md\n");
     around(&s, "mute", "{}");
-    let mut l = merged("mute", "{}");
+    let mut l = merged(&s, "mute", "{}");
     assert_eq!(
         l.credit(),
         ", not credited (agent-queue attribute exited 3 with no output)"
@@ -237,7 +237,7 @@ fn a_lock_timeout_on_the_item_step_is_retried_and_the_item_still_gets_the_pr_and
         .on(set, crate::EX_TEMPFAIL, "", LOCKED)
         .ok(set, "");
     around(&s, "tidy-loader", "{}");
-    let mut l = merged("tidy-loader", "{}");
+    let mut l = merged(&s, "tidy-loader", "{}");
     assert_eq!(l.finish(), Ok(()));
     assert_eq!(s.count(&format!("{set}o/r#42 ")), 3);
     assert_eq!(s.count("agent-queue move tidy-loader done --status ok"), 1);
@@ -253,7 +253,7 @@ fn a_lock_that_stays_busy_past_every_try_fails_the_item_step_naming_the_lock() {
         LOCKED,
     );
     around(&s, "tidy-loader", "{}");
-    let mut l = merged("tidy-loader", "{}");
+    let mut l = merged(&s, "tidy-loader", "{}");
     assert_eq!(failed(l.finish()), ("item", LOCKED.into()));
     assert_eq!(s.count("agent-queue set tidy-loader pr="), 3);
     assert_eq!(s.count("agent-queue move"), 0);
@@ -270,7 +270,7 @@ fn a_warning_agent_queue_show_prints_on_stderr_stays_out_of_the_item_json() {
         "agent-queue: tidy-loader: a phase line it was filed for is gone from plan.md",
     );
     around(&s, "tidy-loader", it);
-    let mut l = merged("tidy-loader", it);
+    let mut l = merged(&s, "tidy-loader", it);
     assert_eq!(l.read_item(), Ok(json::parse(it).unwrap()));
     assert_eq!(l.finish(), Ok(()));
     assert_eq!(s.count("agent-queue move tidy-loader done --status ok"), 1);
@@ -287,7 +287,7 @@ fn a_warning_the_move_to_done_prints_leaves_the_landing_closing_the_item_ar_1095
         "agent-queue: tidy-loader: proves_at not set",
     );
     around(&s, "tidy-loader", "{}");
-    let mut l = merged("tidy-loader", "{}");
+    let mut l = merged(&s, "tidy-loader", "{}");
     assert_eq!(l.finish(), Ok(()));
     assert_eq!(s.count("agent-queue move tidy-loader done --status ok"), 1);
 }
@@ -302,7 +302,7 @@ fn a_busy_lock_on_the_move_to_done_after_the_merge_names_the_re_run_which_closes
     }
     s.ok(mv, "");
     around(&s, "tidy-loader", "{}");
-    let mut l = merged("tidy-loader", "{}");
+    let mut l = merged(&s, "tidy-loader", "{}");
     l.c.landed = true;
     let stop = l.finish().unwrap_err();
     assert_eq!(l.c.stopped(stop), 1);
@@ -314,7 +314,7 @@ fn a_busy_lock_on_the_move_to_done_after_the_merge_names_the_re_run_which_closes
     assert!(recorded(&s, "tidy-loader").contains(" closing_pr=o/r#42"));
     assert_eq!(s.count(mv), 3);
     // The re-run: the lock is free, so the move goes through.
-    let mut again = merged("tidy-loader", "{}");
+    let mut again = merged(&s, "tidy-loader", "{}");
     assert_eq!(again.finish(), Ok(()));
     assert_eq!(s.count(mv), 4);
 }
@@ -323,7 +323,7 @@ fn a_busy_lock_on_the_move_to_done_after_the_merge_names_the_re_run_which_closes
 fn a_failure_before_the_merge_names_no_re_run_of_a_merged_pr_negative_control() {
     let s = script();
     s.ok("notes ingest", "");
-    let l = merged("ship", "{}");
+    let l = merged(&s, "ship", "{}");
     assert_eq!(l.c.stopped(Stop::Fail("checks", "Checks failed".into())), 1);
     assert_eq!(why_recorded(&s), "checks: Checks failed");
 }
@@ -335,7 +335,7 @@ fn a_lock_timeout_on_the_pre_merge_item_read_is_retried() {
     s.on(show, crate::EX_TEMPFAIL, "", LOCKED)
         .on(show, crate::EX_TEMPFAIL, "", LOCKED)
         .ok(show, "{}");
-    let l = merged("tidy-loader", "{}");
+    let l = merged(&s, "tidy-loader", "{}");
     assert_eq!(l.read_item(), Ok(json::parse("{}").unwrap()));
     assert_eq!(s.count(show), 3);
 }
@@ -349,7 +349,7 @@ fn a_pre_merge_item_read_whose_lock_never_clears_says_so_and_nothing_merges() {
         "",
         LOCKED,
     );
-    let mut l = merged("", "{}");
+    let mut l = merged(&s, "", "{}");
     assert_eq!(
         refused(l.find_item("second")),
         "the queue is locked by another writer: nothing merged, re-run"
@@ -364,7 +364,7 @@ fn agent_land_gates_nothing_on_after_and_a_landing_clears_open_pr_ar_10427() {
     let it = r#"{"after":"base"}"#;
     around(&s, "tidy-loader", it);
     s.env("CLAUDE_CODE_SESSION_ID", "sid-l");
-    let mut l = merged("tidy-loader", it);
+    let mut l = merged(&s, "tidy-loader", it);
     assert_eq!(l.finish(), Ok(()));
     assert!(recorded(&s, "tidy-loader").contains(" open_pr= closing_pr=o/r#42 "));
     assert_eq!(s.count("agent-queue move tidy-loader done --status ok"), 1);
@@ -381,7 +381,7 @@ fn a_partial_landing_takes_only_its_own_pr_out_of_open_pr_ar_3852_ar_9167() {
             .ok("forge-pr view o/r#9", "OPEN\n");
         let it = format!(r#"{{"open_pr":"{open}"}}"#);
         around(&s, "tidy-loader", &it);
-        let mut l = partial("tidy-loader", &it);
+        let mut l = partial(&s, "tidy-loader", &it);
         assert_eq!(l.finish(), Ok(()));
         assert_eq!(
             recorded(&s, "tidy-loader"),
@@ -403,7 +403,7 @@ fn a_partial_landing_on_an_item_another_session_owns_records_the_pr_without_clai
     let it = r#"{"sessions":"sid-owner"}"#;
     around(&s, "ship", it);
     s.env("CLAUDE_CODE_SESSION_ID", "sid-lander");
-    let mut l = partial("ship", it);
+    let mut l = partial(&s, "ship", it);
     assert_eq!(l.finish(), Ok(()));
     assert_eq!(s.count("agent-queue claim"), 0);
     assert!(
@@ -419,7 +419,7 @@ fn a_partial_landing_on_an_item_another_session_owns_records_the_pr_without_clai
     let s = script();
     around(&s, "ship", &it);
     s.env("CLAUDE_CODE_SESSION_ID", "sid-lander");
-    let mut l = merged("ship", &it);
+    let mut l = merged(&s, "ship", &it);
     (l.c.pr, l.c.pr_ref) = ("43".into(), "o/p#43".into());
     assert_eq!(l.finish(), Ok(()));
     assert_eq!(s.count("agent-queue claim"), 0);
@@ -436,7 +436,7 @@ fn a_hand_land_from_a_non_worker_session_leaves_the_items_sessions_unchanged_ar_
     let it = r#"{"sessions":"sid-worker"}"#;
     around(&s, "handed", it);
     s.env("CLAUDE_CODE_SESSION_ID", "sid-coord");
-    let mut l = merged("handed", it);
+    let mut l = merged(&s, "handed", it);
     assert_eq!(l.finish(), Ok(()));
     assert_eq!(s.count("agent-queue claim"), 0);
     assert!(recorded(&s, "handed").ends_with(" landed_by=sid-coord=o/r#42"));
@@ -447,7 +447,7 @@ fn a_hand_land_from_a_non_worker_session_leaves_the_items_sessions_unchanged_ar_
     around(&s, "mine", it);
     s.env("CLAUDE_CODE_SESSION_ID", "sid-new")
         .env("AGENT_QUEUE_ITEM", "mine");
-    let mut l = merged("mine", it);
+    let mut l = merged(&s, "mine", it);
     assert_eq!(l.finish(), Ok(()));
     assert_eq!(s.count("agent-queue claim mine"), 1);
 }
@@ -463,7 +463,7 @@ fn claims(session: &str, tmux: &str) -> bool {
     );
     around(&s, "resumed", &it);
     s.env("CLAUDE_CODE_SESSION_ID", "sid-new").env("TMUX", tmux);
-    let mut l = partial("resumed", &it);
+    let mut l = partial(&s, "resumed", &it);
     assert_eq!(l.finish(), Ok(()));
     s.count("agent-queue claim resumed") == 1
 }

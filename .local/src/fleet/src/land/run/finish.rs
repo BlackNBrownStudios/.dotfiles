@@ -298,8 +298,14 @@ impl Land {
             // The rows the item takes close before the move: it pulls the rows gated #after/ the item's own row, as
             // add --plan gates a phase's other rows, so one still open could start as a session of its own (ar-11160).
             self.close_rows(&self.taken_rows());
+            // A plan this landing ticks itself (--plan) is named, so the close looks for no hand plan: it would
+            // read the box this landing ticks next as not its own (ar-11443).
+            let mut close = vec!["move", self.c.item.as_str(), "done", "--status", "ok"];
+            if !self.c.plan.is_empty() {
+                close.extend(["--plan", self.c.plan.as_str()]);
+            }
             // A close that goes through still says its warnings, such as a proves_at it could not set (ar-10954).
-            let r = self.c.aq(&["move", &self.c.item, "done", "--status", "ok"]);
+            let r = self.c.aq(&close);
             if r.rc != 0 {
                 return fail("item", crate::land::gate::ctx::last(&r));
             }
