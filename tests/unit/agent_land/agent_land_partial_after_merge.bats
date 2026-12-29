@@ -313,14 +313,19 @@ step_cmds() {
 
 # ar-10195: every After deploy: step cost a Claude session, a one-line restart or sync too.
 @test "deploy: a step that is one command line goes in as a deploy-step job item, a step in words as a session item (ar-10195)" {
-  # a prose line reaches deploy_steps only on a PR merged outside agent-land (deploy-cmd refuses it before a merge), so it is recorded MERGED
-  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   local sj
   sj=after-deploy-42-$(printf '%s' 'true' | sha1sum | cut -c1-7)-dotfiles
   aq_add_stub; step_cmds notes
   printf '%s\n' 'The change.' '' 'After deploy: true' 'After deploy: Check the hub shows the new panel.' \
     'After deploy: run `notes doctor` and confirm it is clean' 'After deploy: no-such-tool-10195 --sync' \
     'After deploy: notes doctor, then confirm the count' 'After deploy: FOO=1 notes sync | grep -c ok' 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  # ar-12004: open, the prose lines stop the landing before the checks, so none goes in as a session item
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "deploy-cmd failed: \"After deploy: Check the hub shows the new panel.\": 'the' reads as prose"
+  [ ! -e "$SANDBOX/aq.add" ]
+  # a prose line reaches deploy_steps only on a PR merged outside agent-land (deploy-cmd refuses it before a merge), so it is recorded MERGED
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   run "$LAND" 42 --item ship
   assert_success
   assert_line "deploy: added $sj as a job (deploy-step $sj): true"
