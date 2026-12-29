@@ -2,12 +2,10 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! start-routed HARNESS                   the `routed:` a start on HARNESS records (start.sh)
-//! start-origin                           the `origin:` of a start whose caller names none (start.sh)
 
 use super::key_text;
 use super::op::{item, text_out, Ops};
 use crate::json::Value;
-use crate::store::caller::Caller;
 
 /// The comments left on the item since its last run started, oldest first and the last five at
 /// most, under their header, or none. The cutoff is `started` (a re-attach of the live run) else
@@ -119,26 +117,10 @@ pub fn routed(it: &Value, harness: &str) -> String {
     }
 }
 
-/// The `origin:` a start records when its caller names none: `hand` only for the human, since it lends
-/// the session their trust (agent-core caller.rs). An agent's own start, or one whose caller cannot be
-/// read, is a `run`.
-fn origin(caller: &Caller) -> &'static str {
-    if caller.human() {
-        "hand"
-    } else {
-        "run"
-    }
-}
-
-pub(crate) const OPS: &Ops = &[
-    ("start-routed", &[], 1, |c| {
-        let h = c.word(0, "a harness")?;
-        Ok(text_out(&routed(&item(c)?, h)))
-    }),
-    ("start-origin", &[], 0, |_| {
-        Ok(text_out(origin(&Caller::load())))
-    }),
-];
+pub(crate) const OPS: &Ops = &[("start-routed", &[], 1, |c| {
+    let h = c.word(0, "a harness")?;
+    Ok(text_out(&routed(&item(c)?, h)))
+})];
 
 #[cfg(test)]
 mod tests {
@@ -147,19 +129,6 @@ mod tests {
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()
-    }
-
-    #[test]
-    fn a_start_is_a_hand_one_only_when_the_human_ran_it() {
-        let of = |c: &str| origin(&Caller::parse(c));
-        assert_eq!(of(r#"{"kind":"human"}"#), "hand");
-        for c in [
-            r#"{"kind":"session","claude":true}"#,
-            r#"{"kind":"machine"}"#,
-            "",
-        ] {
-            assert_eq!(of(c), "run", "{c}");
-        }
     }
 
     #[test]

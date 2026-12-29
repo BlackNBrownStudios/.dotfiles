@@ -358,8 +358,8 @@ start_fresh() {
   # A placed start's checkout is the worker's (store start-host-checks), so the lease holder needs none: razer-laptop
   # held the lease with no unity-core clone, and its items failed here for 10h (ar-4554, 2026-12-03).
   [ -n "$cwd" ] && { [ -n "$host" ] || [ -d "$cwd" ]; } || { say "start: no repo to cut a worktree from for $project (--cwd)"; return 2; }
-  origin=${START_ORIGIN:-$(dispatch_store start-origin)} || return 2   # who opened it: a round, a click, else the caller read
-  [ -n "$harness" ] || harness=$(dispatch_store start-harness <<<"$it")
+  origin=$(dispatch_store start-opens --harness "$harness" --origin "${START_ORIGIN:-}" <<<"$it") || return 2
+  harness=${origin%%$'\x1f'*} origin=${origin#*$'\x1f'}
   [ -z "$host" ] || start_worker_checks || return 2
   # Here or on a worker, a needs:cluster or needs:fleet-ssh item, or one in a repo the forge bot only reads, starts only where the tools lease is, a needs:lease one only on the fleet lease holder (lease_why).
   hwhy=$(lease_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }

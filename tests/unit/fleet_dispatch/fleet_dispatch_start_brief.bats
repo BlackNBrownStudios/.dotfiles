@@ -446,7 +446,7 @@ load 'common'
   row game agent 'tidy the loader' '- [ ] tidy the loader'
   printf '/one-shot tidy the loader\n' > "$SANDBOX/brief.md"
   stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; printf "%s\n" "$WT_NEW_CMD" > "$NOTES_FIXTURE/cmd"; echo "game-agent-1"'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent \
+  AGENT_CALLER_FAKE='{"kind":"human"}' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent \
     --row 'tidy the loader' --brief "$SANDBOX/brief.md"
   assert_success
   assert_output --partial 'started game-agent-1: game: gm-1'
