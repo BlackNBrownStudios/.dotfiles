@@ -210,7 +210,8 @@ fn scrub() -> Result<(), Exit> {
             .chars()
             .filter(|c| !c.is_whitespace())
             .collect();
-        if !inside || name.is_empty() {
+        // remove_var panics on a name with `=` or NUL; no such variable can exist to scrub.
+        if !inside || name.is_empty() || name.contains(['=', '\0']) {
             continue;
         }
         if crate::env_set(&name).is_some() {

@@ -4,6 +4,7 @@
 //! (calls.jsonl), and handing a process its input on stdin.
 
 use std::io::{Read, Seek, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
@@ -122,6 +123,7 @@ fn input(text: &str) -> std::io::Result<std::fs::File> {
         .read(true)
         .write(true)
         .create_new(true)
+        .mode(0o600)
         .open(&path)?;
     let _ = std::fs::remove_file(&path);
     f.write_all(text.as_bytes())?;
@@ -195,6 +197,13 @@ fn named() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stdin_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = input("secret").unwrap();
+        assert_eq!(f.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
 
     fn s(a: &[&str]) -> Vec<String> {
         a.iter().map(|x| x.to_string()).collect()

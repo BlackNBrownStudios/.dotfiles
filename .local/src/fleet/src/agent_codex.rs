@@ -140,7 +140,7 @@ fn stream(args: &[String]) -> Run {
                 .map(|e| e.at("thread_id").text())
                 .unwrap_or_default();
             show(&format!("codex thread {}", run.tid));
-            if !item.is_empty() {
+            if !item.is_empty() && !run.tid.is_empty() {
                 run.claimed = queue_ok(&["claim", &item, "--sid", &run.tid]);
                 if !run.claimed {
                     eprintln!(
