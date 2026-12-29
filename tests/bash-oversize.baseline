@@ -34,7 +34,6 @@
 .local/bin/agent-sms 145
 .local/bin/agent-voice 107
 .local/bin/agent-web-exit 91
-.local/bin/ask-local 141
 .local/bin/ask-resume 134
 .local/bin/ask-sweep 206
 .local/bin/boot-cause 217

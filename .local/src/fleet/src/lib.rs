@@ -7,6 +7,7 @@
 pub mod acct;
 pub mod ancestry;
 pub mod ask;
+pub mod ask_local;
 pub mod bench;
 pub mod bench_store;
 pub mod board_keys;
