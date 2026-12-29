@@ -910,8 +910,14 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ -f "$(ls "$AGENT_QUEUE_DIR"/done/*/*-m.md)" ]
 }
 
-@test "move --if moves only while the item is still in the state the caller read" {
+@test "move --if moves only while the item is still in the state the caller read; review refuses a queued item no session worked (ar-11963)" {
   "$AQ" add --project game --slug cas "cas" >/dev/null
+  # A queued item no session worked would sit in review with nothing watching its PR (release-guard-branch-name, 2026-12-29).
+  run "$AQ" move cas review --if queued
+  assert_failure
+  assert_output --partial "cas was never started"
+  assert_output --partial "agent-queue claim cas"
+  [ -f "$(item queued cas)" ]
   "$AQ" move cas running >/dev/null
   run "$AQ" move cas review --if queued
   [ "$status" -eq 3 ]

@@ -12,7 +12,7 @@ use crate::land::gate::Stop;
 use crate::test_util::calls::Script;
 
 pub(in crate::land::run) const FETCH: &str = "forge-pr fetch . 0 origin";
-pub(super) const BEHIND: &str = "rev-list --count HEAD..origin/main";
+pub(in crate::land::run) const BEHIND: &str = "rev-list --count HEAD..origin/main";
 pub(super) const TRIAL: &str = "merge-tree --write-tree HEAD origin/main";
 pub(super) const MERGE: &str = "git merge -q --no-edit";
 pub(super) const MARKED_MERGE: &str =

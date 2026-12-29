@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# dotfiles-autopull, continued from dotfiles_autopull.bats: a pre-merge build cut by its budget holds the checkout; a tool no home linked; the workspace build per member (ar-10965); a staged build before an after build on the build slot (ar-11118); a merge that moves where a tool builds (ar-11431); the installer's builds (--build).
+# dotfiles-autopull, continued from dotfiles_autopull.bats: a pre-merge build cut by its budget holds the checkout; a tool no home linked; the workspace build per member (ar-10965); a staged build before an after build on the build slot (ar-11118); a merge that moves where a tool builds (ar-11431); a merge that deletes a front's bash entry (ar-11572); the installer's builds (--build).
 
 bats_require_minimum_version 1.5.0
 
@@ -725,6 +725,62 @@ STUB
   printf 'v2\n' >"$PUB/f"
   run "$PULL" --now "$PUB"
   assert_line --partial 'f already matched upstream, restored from HEAD'
+  run grep '^at the switch' "$NOTES_FIXTURE/calls.log"
+  assert_output 'at the switch: new q'
+}
+
+# gone_q [tracked] -> #6984's shape: the checkout tracks the bash entry .local/src/q/q and a workspace member fleet
+# that builds q, whose built binary is a front: it prints "old q" while the entry is there and exits 78 with "no bash
+# entry" once it is gone, as fleet lib's bash_dir does. Home links q into the build, through a tracked .local/bin/q
+# with tracked (a staged tool), else straight (an after one). origin's main deletes the entry; cargo is a stub that
+# builds the native q, which prints "new q". A post-merge hook logs what q prints the moment the checkout switches.
+gone_q() {
+  rm -rf "$PRIV"
+  local up="$SANDBOX/pub-up" rel="$PUB/.local/src/target/release"
+  mkdir -p "$up/.local/src/q" "$HOME/.local/bin"
+  q_crate "$up"
+  printf '#!/bin/sh\necho bash q\n' >"$up/.local/src/q/q"
+  if [ "${1:-}" = tracked ]; then
+    mkdir -p "$up/.local/bin" && ln -s ../src/target/release/q "$up/.local/bin/q"
+    ln -s ../../.dotfiles/.local/bin/q "$HOME/.local/bin/q"
+  else
+    ln -s "$rel/q" "$HOME/.local/bin/q"
+  fi
+  git -C "$up" add .local && git -C "$up" commit -qm 'q front' && git -C "$up" push -q origin HEAD:main
+  git -C "$PUB" pull -q --ff-only
+  mkdir -p "$rel"
+  printf '#!/bin/sh\n[ -f "%s/.local/src/q/q" ] || { echo "q: no bash entry at %s/.local/src/q/q" >&2; exit 78; }\necho old q\n' "$PUB" "$PUB" >"$rel/q"
+  chmod +x "$rel/q"
+  cat >"$SANDBOX/bin/cargo" <<'STUB'
+#!/bin/sh
+mkdir -p "$CARGO_TARGET_DIR/release" && printf '#!/bin/sh\necho new q\n' >"$CARGO_TARGET_DIR/release/q" && chmod +x "$CARGO_TARGET_DIR/release/q"
+STUB
+  mkdir -p "$PUB/.git/hooks"
+  printf '#!/bin/sh\necho "at the switch: $("$HOME/.local/bin/q" 2>&1)" >>"$NOTES_FIXTURE/calls.log"\n' >"$PUB/.git/hooks/post-merge"
+  chmod +x "$SANDBOX/bin/cargo" "$PUB/.git/hooks/post-merge"
+  git -C "$up" rm -q .local/src/q/q && git -C "$up" commit -qm 'q native, its bash entry deleted' && git -C "$up" push -q origin HEAD:main
+  export SANDBOX PUB
+}
+
+@test "a merge that deletes a front's bash entry puts its native build in before the checkout switches, so no call exits 78 (ar-11572)" {
+  gone_q tracked
+  run "$HOME/.local/bin/q"
+  assert_output 'old q'
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
+  [ ! -e "$PUB/.local/src/q/q" ]
+  run grep '^at the switch' "$NOTES_FIXTURE/calls.log"
+  assert_output 'at the switch: new q'
+  run "$HOME/.local/bin/q"
+  assert_output 'new q'
+}
+
+@test "a tool linked only from home whose bash entry a merge deletes is staged, so it too is native at the switch (ar-11572)" {
+  gone_q
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
   run grep '^at the switch' "$NOTES_FIXTURE/calls.log"
   assert_output 'at the switch: new q'
 }

@@ -8,7 +8,7 @@ use std::path::Path;
 use agent_core::forge::remote::Hosts;
 
 use super::super::args::Args;
-use super::super::main::{config_env, forge_git};
+use super::super::main::{config_env, forge_config};
 use super::super::place::unmapped;
 use super::super::tests::{checkout, failed, scripted, BODY, HEAD};
 use super::super::Land;
@@ -395,8 +395,8 @@ fn a_pr_branch_no_worktree_holds_lands_from_a_worktree_cut_at_its_head_which_the
 /// ar-8499: a submodule fetch would pull every pin into a sparse clone.
 #[test]
 fn every_git_of_a_landing_reads_the_superproject_only_after_the_callers_own_config() {
-    for github in [true, false] {
-        let env = config_env(1, &forge_git(github));
+    for fj in ["", "forgejo.example/o/r"] {
+        let env = config_env(1, &forge_config(fj));
         let of = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
         assert_eq!(of("GIT_CONFIG_KEY_0"), None, "the caller's own stays");
         let (key, _) = env
@@ -410,7 +410,7 @@ fn every_git_of_a_landing_reads_the_superproject_only_after_the_callers_own_conf
             .iter()
             .filter(|(_, v)| v == "url.https://github.com/.insteadOf")
             .count();
-        assert_eq!(over, if github { 3 } else { 0 });
+        assert_eq!(over, if fj.is_empty() { 3 } else { 0 });
     }
 }
 

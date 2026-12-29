@@ -536,6 +536,8 @@ fn trial_merge(dir: &str, head: &str, onto: &str) -> (i32, String, String) {
 #[cfg(test)]
 pub(in crate::land::run) mod catchup;
 #[cfg(test)]
+mod forgejo;
+#[cfg(test)]
 mod moves;
 
 #[cfg(test)]

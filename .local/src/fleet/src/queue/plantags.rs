@@ -1,5 +1,6 @@
-//! The board tags a plan phase line carries (ar-11450): `#needs/<x>` becomes its item's `needs:<x>`
-//! and `#at/<date>/<HHMM>` (or `#at/<HHMM>`) its `at:` hold, as `(at ...)` sets one; read as words of
+//! The board tags a plan phase line carries (ar-11450): `#needs/<x>` becomes its item's `needs:<x>`,
+//! `#size/<x>` its `size/<x>`, which the row it files carries (ar-11986), and `#at/<date>/<HHMM>` (or
+//! `#at/<HHMM>`) its `at:` hold, as `(at ...)` sets one; read as words of
 //! the line, the phase would start early or on a host that cannot run it. A tag inside a code span is
 //! prose and is not read. plan::groups reads what it can ([`line_tags`]), so an item's after: still
 //! resolves (phaseresolve); add --plan refuses what it cannot carry ([`refusal`]). A line that says
@@ -20,6 +21,8 @@ pub(super) struct LineTags {
     pub at: Option<String>,
     /// Its `needs:<x>` tags, in line order, each once.
     pub needs: Vec<String>,
+    /// Its first `#size/<x>` tag, as `size/<x>`.
+    pub size: Option<String>,
 }
 
 /// The board tags of `s` without their `#`: a `#` at the start or after a space or `(`, then a letter,
@@ -48,6 +51,18 @@ fn hashtags(s: &str) -> Vec<&str> {
     out
 }
 
+/// `size/<x>`, `x` letters and digits: a size the board reads.
+fn size_word(t: &str) -> bool {
+    t.strip_prefix("size/")
+        .is_some_and(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// The first `size/<x>` of an item's tags: the size its plan line gave, which the row it files carries
+/// on its header, so the row's budget and pick read it; a row filed with none lost it (ar-11986).
+pub(super) fn size_tag(tags: &str) -> Option<&str> {
+    tags.split_whitespace().find(|t| size_word(t))
+}
+
 /// The `at:` hold an `at/` tag names, None for any other tag or one that names no time.
 fn at_of(t: &str) -> Option<String> {
     if t.starts_with("at/") {
@@ -65,6 +80,10 @@ pub(super) fn line_tags(name: &str) -> LineTags {
             let need = format!("needs:{x}");
             if !x.is_empty() && !lt.needs.contains(&need) {
                 lt.needs.push(need);
+            }
+        } else if t.starts_with("size/") {
+            if lt.size.is_none() && size_word(t) {
+                lt.size = Some(t.to_string());
             }
         } else if lt.at.is_none() {
             lt.at = at_of(t);
@@ -261,8 +280,15 @@ mod tests {
             LineTags {
                 at: Some("at:2026-12-23T03:00".into()),
                 needs: vec!["needs:cluster".into()],
+                size: Some("size/s".into()),
             }
         );
+        // ar-11986: the first size is the row's; one with no size word is none.
+        assert_eq!(
+            line_tags("P2 b #size/m #size/s").size.as_deref(),
+            Some("size/m")
+        );
+        assert_eq!(line_tags("P2 b #size/ #size/s.x").size, None);
         assert_eq!(
             line_tags("P2 b (#needs/gpu, #needs/gpu)").needs,
             vec!["needs:gpu"]
@@ -275,7 +301,7 @@ mod tests {
     #[test]
     fn prose_a_pr_tick_and_a_code_span_are_no_tag() {
         // NEGATIVE CONTROL: a PR number, an owner/repo#N, a code span and a tag that is no gate read as none.
-        let s = "P2 b (#6784) o/r#12 `#needs/x #after/ar-1` #size/s #why/fault";
+        let s = "P2 b (#6784) o/r#12 `#needs/x #after/ar-1 #size/l` #why/fault";
         assert_eq!(line_tags(s), LineTags::default());
         assert_eq!(refusal(2, s, None, false), None);
     }
