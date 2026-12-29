@@ -65,8 +65,8 @@ pub mod view;
 
 pub use load::{json, Sources};
 
-use crate::bench::vals::{n as num, opt as or_null, s as st};
-use crate::json::{self, Value};
+use crate::bench::vals::{n as num, s as st};
+use crate::json::{self, num_or_null as or_null, Value};
 use std::cmp::Ordering;
 
 /// fmt.sh's `epoch` (live.rs) on a value: None for null or a non-string.

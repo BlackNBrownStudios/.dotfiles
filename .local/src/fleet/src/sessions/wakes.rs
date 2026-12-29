@@ -6,7 +6,6 @@
 //! transcript, so no cache); api-request lines repeat the conversation and are skipped. 2026-11-19:
 //! d4b20268 waited on its 04:33 sprint-cut cron and was closed at 01:03 as quiet (ar-3598).
 
-use super::facts::lines;
 use crate::clock;
 use crate::json::{self, Value};
 use std::collections::HashSet;
@@ -304,7 +303,7 @@ pub fn pending_wakes(tx: &str, since: &str, now: f64) -> Vec<String> {
         NO_START
     };
     let mut book = Book::default();
-    let vals = lines(tx)
+    let vals = crate::text::records(tx)
         .filter(|l| {
             MARKS.iter().any(|m| l.contains(m)) && !l.starts_with("{\"type\":\"api-request")
         })
@@ -342,7 +341,7 @@ pub fn pending_wakes(tx: &str, since: &str, now: f64) -> Vec<String> {
 pub fn wake_phrase(wakes: &str) -> Option<String> {
     let mut first: Option<String> = None;
     let mut n = 0;
-    for line in lines(wakes) {
+    for line in crate::text::records(wakes) {
         let mut f = line.splitn(3, '\t');
         let (kind, id, at) = (
             f.next().unwrap_or(""),

@@ -390,15 +390,6 @@ pub fn opt(lead: &str, value: &str) -> String {
     }
 }
 
-/// ` (<why>)`, or nothing.
-pub fn aside(why: &str) -> String {
-    if why.is_empty() {
-        String::new()
-    } else {
-        format!(" ({why})")
-    }
-}
-
 /// The last line a call left, stdout then stderr: `lastline "$(cmd 2>&1)"`.
 pub fn last(r: &Ran) -> String {
     lastline(format!("{}{}", r.out, r.err).trim_end_matches('\n')).to_string()

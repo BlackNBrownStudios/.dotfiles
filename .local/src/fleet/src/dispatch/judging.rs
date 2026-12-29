@@ -78,7 +78,7 @@ impl Judge {
         }
         let words = |v: String| v.split_whitespace().map(String::from).collect::<Vec<_>>();
         let classes =
-            words(sys::var("DISPATCH_HUMAN_CLASSES").unwrap_or_else(|| HUMAN_CLASSES.into()));
+            words(crate::var_or("DISPATCH_HUMAN_CLASSES", HUMAN_CLASSES));
         let keys = agent_core::capabilities::keys(&doc).join("\n");
         let rules = Value::Arr(
             crate::judge::rules(&policy)
@@ -93,7 +93,7 @@ impl Judge {
             psig,
             doc,
             schema,
-            cmd: words(sys::var("DISPATCH_JUDGE_CMD").unwrap_or_else(|| JUDGE_CMD.into())),
+            cmd: words(crate::var_or("DISPATCH_JUDGE_CMD", JUDGE_CMD)),
             file: crate::dispatch_conf::verdicts_file(),
             why: String::new(),
         })

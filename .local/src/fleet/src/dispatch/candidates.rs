@@ -1079,7 +1079,7 @@ fn covered(held: &HashSet<String>, row: [&str; 3], line: &str, dsig: &str) -> bo
 /// latest_verdicts over the caller's VERDICTS file (the bats all_open reads /dev/null), else the
 /// store's.
 pub(super) fn latest() -> Result<Vec<Value>, i32> {
-    let file = sys::var("VERDICTS").map(PathBuf::from);
+    let file = crate::env_set("VERDICTS").map(PathBuf::from);
     Ok(verbs::latest(file)?
         .iter()
         .filter_map(|l| json::parse(l))

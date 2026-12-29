@@ -5,7 +5,7 @@
 
 use super::lane;
 use super::review::{epoch, number, split};
-use super::vals::{n, str_or_empty};
+use super::vals::n;
 use crate::json::{self, Value};
 use crate::queue::admit::land_step_refs;
 use crate::queue::store::headline;
@@ -108,7 +108,7 @@ pub(crate) fn returned(i: &Value) -> bool {
 /// landed, and adopt-prs gave #6858 a second session whose push cancelled the rerun (ar-11358). An item
 /// in any other state has no session to work it, so it owns only the PRs it records.
 fn body_refs<'a>(i: &Value, prs: &'a [Value]) -> impl Iterator<Item = &'a str> {
-    let slug = Some(str_or_empty(i, "slug").to_owned()).filter(|s| live(i) && !s.is_empty());
+    let slug = Some(crate::json::field(i, "slug").to_owned()).filter(|s| live(i) && !s.is_empty());
     prs.iter()
         .filter(move |p| {
             slug.as_deref()
@@ -129,12 +129,12 @@ fn item_refs(i: &Value) -> Vec<String> {
     };
     let mut refs: Vec<String> = fields
         .iter()
-        .flat_map(|f| str_or_empty(i, f).split([' ', ',']))
+        .flat_map(|f| crate::json::field(i, f).split([' ', ',']))
         .filter(|r| !r.is_empty())
         .map(str::to_owned)
         .collect();
     let head = headline(i);
-    let waits = str_or_empty(i, "awaits").to_ascii_lowercase();
+    let waits = crate::json::field(i, "awaits").to_ascii_lowercase();
     refs.extend(
         land_step_refs(&head, &head, "")
             .into_iter()
@@ -185,13 +185,13 @@ fn owners(
         }
         // the human merges it: stamped pr_owner human, or a legal-pr or auth-pr item whatever its pr_owner, as
         // fleet-dispatch's human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it
-        if str_or_empty(i, "pr_owner") == "human"
-            || crate::row_tags::human_approves(str_or_empty(i, "tags"))
+        if crate::json::field(i, "pr_owner") == "human"
+            || crate::row_tags::human_approves(crate::json::field(i, "tags"))
         {
             who.put("human_merges", Value::Bool(true));
         }
         // the approval ask dispatch files for it (merge_ask in fleet-dispatch's asks.sh, `<id> <head>`)
-        if !str_or_empty(i, "merge_ask").is_empty() {
+        if !crate::json::field(i, "merge_ask").is_empty() {
             who.put("merge_ask", i.at("merge_ask").clone());
         }
         for r in refs {

@@ -1025,14 +1025,6 @@ pub struct Write {
     pub verb: Verb,
 }
 
-/// A profile or project name: what `notes` itself names them, so nothing else reaches argv.
-fn is_name(s: &str) -> bool {
-    !s.is_empty()
-        && !s.starts_with('-')
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-}
-
 fn one_line(s: &str) -> bool {
     !s.trim().is_empty() && !s.contains(['\n', '\r'])
 }
@@ -1073,7 +1065,7 @@ pub fn is_row_id(s: &str) -> bool {
 }
 
 /// A value a form left blank is no value.
-fn given(v: &Option<String>) -> Option<&str> {
+pub fn given(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|s| !s.is_empty())
 }
 
@@ -1096,7 +1088,7 @@ fn move_flags(
     }
     let mut a: Vec<String> = vec!["--exact".into(), "move".into()];
     if let Some(p) = project {
-        if !is_name(p) {
+        if !crate::projects::safe_name(p) {
             return Err("that is not a project name".into());
         }
         a.extend(["--project".into(), p.into()]);
@@ -1201,7 +1193,7 @@ fn lane_argv(mut a: Vec<String>, owner: &str, id: &str) -> Result<Vec<String>, S
 /// The argv for one write, or why it is refused. Every free-text value goes after `--`, so a
 /// row's `- [ ]` and a text starting with `-` stay values; Start's is the value of `--raw`.
 pub fn argv(w: &Write) -> Result<Vec<String>, String> {
-    if !is_name(&w.profile) || !is_name(&w.project) {
+    if !crate::projects::safe_name(&w.profile) || !crate::projects::safe_name(&w.project) {
         return Err("pick a project".into());
     }
     if !OWNERS.contains(&w.owner.as_str()) {

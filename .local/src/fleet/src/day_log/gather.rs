@@ -3,7 +3,7 @@
 //! `enrich` then adds `work`, `agents` and `ci` to. A source that cannot be read keeps the previous
 //! record's value and is named in `.unreadable`. Deterministic, no model.
 
-use super::{epoch, field_str, local, run, settings};
+use super::{epoch, local, run, settings};
 use crate::json::{self, text, Value};
 use agent_core::caller::base;
 use std::collections::BTreeMap;
@@ -96,15 +96,15 @@ fn store_prs(
     let Value::Arr(rows) = json::parse(&got.text())? else {
         return None;
     };
-    let mine = |pr: &&Value| authors.contains(&field_str(pr, "author").to_lowercase());
+    let mine = |pr: &&Value| authors.contains(&json::field(pr, "author").to_lowercase());
     let inside = |pr: &&Value| {
         bounds.is_none_or(|(from, to)| {
-            let t = epoch(field_str(pr, "merged_at")).unwrap_or(-1.0);
+            let t = epoch(json::field(pr, "merged_at")).unwrap_or(-1.0);
             t >= from as f64 && t < to as f64
         })
     };
     let shape = |pr: &Value| {
-        let repo = Value::obj(vec![("name", text(base(field_str(pr, "repo"))))]);
+        let repo = Value::obj(vec![("name", text(base(json::field(pr, "repo"))))]);
         Value::obj(vec![
             ("number", pr.at("number").clone()),
             ("title", pr.at("title").clone()),
@@ -497,7 +497,7 @@ fn merged_list(i: &Inputs, project: &impl Fn(&str) -> String) -> Value {
         prev.at("merged")
             .items()
             .iter()
-            .filter(|p| stale_repos.contains(&field_str(p, "repo")))
+            .filter(|p| stale_repos.contains(&json::field(p, "repo")))
             .cloned(),
     );
     let key = |r: &Value| text(&row_key(r));
@@ -550,11 +550,11 @@ fn pr_cells(
 }
 
 fn merged_row(pr: &Value, by: &Value, groups: &Groups, project: &impl Fn(&str) -> String) -> Value {
-    let repo = field_str(pr.at("repository"), "name");
+    let repo = json::field(pr.at("repository"), "name");
     let item = by.at(&format!("{repo}#{}", pr.at("number").text()));
     let sc = match item.at("area") {
         v if v.truthy() => v.text(),
-        _ => scope(field_str(pr, "title")).to_string(),
+        _ => scope(json::field(pr, "title")).to_string(),
     };
     let mut row = pr_cells(pr, repo, project);
     row.extend([
@@ -573,15 +573,15 @@ fn open_row(
     groups: &Groups,
     project: &impl Fn(&str) -> String,
 ) -> Value {
-    let repo = field_str(pr.at("repository"), "name");
+    let repo = json::field(pr.at("repository"), "name");
     let number = pr.at("number").text();
     let worktree = format!("{repo}-");
     let holder = sessions.iter().find(|s| {
-        let dir = base(field_str(s, "cwd"));
+        let dir = base(json::field(s, "cwd"));
         s.at("pr").as_str() == Some(number.as_str()) && (dir == repo || dir.starts_with(&worktree))
     });
     let who = holder.map_or(Value::Null, |s| {
-        let t = window(field_str(s, "target"));
+        let t = window(json::field(s, "target"));
         match t.strip_prefix(&worktree).unwrap_or(t) {
             "" => text(t),
             slug => text(slug),
@@ -613,7 +613,7 @@ fn next_rows(state: &Value, groups: &Groups) -> Value {
             s.at("finished") != &Value::Bool(true) && phase.truthy() && phase.as_str() != Some("-")
         })
         .map(|s| {
-            let dir = base(field_str(s, "cwd"));
+            let dir = base(json::field(s, "cwd"));
             let area = match groups.area_of(dir) {
                 Some(a) => text(a),
                 None => s.or("project", &text(dir)).clone(),
@@ -621,7 +621,7 @@ fn next_rows(state: &Value, groups: &Groups) -> Value {
             Value::obj(vec![
                 ("area", area),
                 ("project", s.at("project").clone()),
-                ("who", text(window(field_str(s, "target")))),
+                ("who", text(window(json::field(s, "target")))),
                 ("phase", s.at("next_phase").clone()),
                 ("done", s.at("phases_done").clone()),
                 ("total", s.at("phases_total").clone()),
@@ -645,7 +645,7 @@ fn waiting(state: &Value, questions: &str) -> Value {
         .filter(|s| s.at("bucket").as_str() == Some("NEEDS"))
         .map(|s| {
             Value::obj(vec![
-                ("who", text(window(field_str(s, "target")))),
+                ("who", text(window(json::field(s, "target")))),
                 ("reason", s.at("reason").clone()),
                 ("idle_min", s.at("idle_min").clone()),
             ])
