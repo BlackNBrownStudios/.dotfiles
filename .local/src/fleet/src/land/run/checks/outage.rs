@@ -2,6 +2,7 @@
 //! its re-trigger once the incident clears, and its bound. These were agent_land_outage.bats cases; the incident read
 //! itself (components, an unreadable page) is `land::outage`'s, tested in `land/outage/tests.rs`.
 
+use super::super::base::catchup::{BEHIND, FETCH};
 use super::super::tests::scripted;
 use super::super::Land;
 use super::flow::{checks_failed, HEAD_RUNS, LISTED, OPEN_COUNT, WATCH};
@@ -10,9 +11,6 @@ use crate::test_util::calls::Script;
 
 const INCIDENT: &str = "Actions delayed (major)\n";
 const REOPEN: &str = "pr-reopen";
-/// The fetch and the count of the base's commits the head lacks, which the re-trigger reads before it reopens.
-const FETCH: &str = "forge-pr fetch . 0 origin";
-const BEHIND: &str = "git rev-list --count HEAD..origin/main";
 
 /// A land on a tier-3 head (--ran-checks) whose workflow directories read TREE: CHECKS_TRIES 2 reads, no first-run
 /// wait, so the outage read comes right after them, and the queued cadence is 7s.
