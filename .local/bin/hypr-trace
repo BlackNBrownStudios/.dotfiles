@@ -181,7 +181,7 @@ except (KeyboardInterrupt, BrokenPipeError):
     pass
 '
 
-record() {
+trace_live() {
   local secs="" out=/dev/null sock real
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -206,6 +206,6 @@ case "${1-}" in
   off) hooks_off; echo "hypr-trace: hooks removed" ;;
   annotate) annotate ;;
   -h|--help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' ;;
-  *) record "$@" ;;
+  *) trace_live "$@" ;;
 esac
 # Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
