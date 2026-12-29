@@ -101,6 +101,16 @@ bin_crate() {
   return 1
 }
 
+# member_pkgs <checkout> <rev> -> the [package] names, space separated, of the workspace members in the third field of
+# each rust_crates line on stdin, as each member's Cargo.toml at <rev> names it (notes-cli builds the package notes)
+member_pkgs() {
+  local _c _b m
+  while IFS=$'\t' read -r _c _b m; do
+    [ -n "$m" ] || continue
+    crate_file "$1" "$m/Cargo.toml" "$2" | awk '/^\[/ { p = ($0 == "[package]") } p && $1 == "name" { gsub(/"/, "", $3); print $3; exit }'
+  done | tr '\n' ' ' | sed 's/ $//'
+}
+
 # crate_file <checkout> <path> [rev] -> <path>'s content, at [rev] when given, else on disk
 crate_file() { if [ -n "${3:-}" ]; then git -C "$1" show "$3:$2" 2>/dev/null; else cat "$1/$2" 2>/dev/null; fi; }
 
