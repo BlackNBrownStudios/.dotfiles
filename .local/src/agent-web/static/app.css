@@ -350,8 +350,6 @@ h3.sub { font-size: var(--fs-md); margin: var(--sp-3) 0 var(--sp-2); }
 .pcard .pgoal { font-size: var(--fs-md); margin-bottom: var(--sp-2); overflow-wrap: anywhere; }
 .pcard details .cfold { margin-left: var(--sp-3); }
 .pcard .psys { margin: var(--sp-2) 0; padding: var(--sp-half) 0 var(--sp-half) var(--sp-4); font-size: var(--fs-sm); color: var(--muted); }
-.pcard .ptl { font: var(--fs-xs) var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.pcard .ptl.warn { color: var(--b-stalled); } .pcard .ptl.bad { color: var(--b-needs); } .pcard .ptl a { color: inherit; }
 .pcard .pstat { font-size: var(--fs-sm); margin-bottom: var(--sp-2); overflow-wrap: anywhere; }
 /* The one status pill (ui.md rule 4): the hue in --c as its light tint, a dot and the word. .chip is a
    bucket or state drawn with an inline --c; .cchip.state is ui.js statePill, a card's label tinted by class. */

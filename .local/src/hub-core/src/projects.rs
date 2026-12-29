@@ -1392,6 +1392,7 @@ pub fn to_json(p: &Projects) -> Value {
             j["pace"] = throughput::pace(c.progress.closed_28d).into();
             j["oldest"] = wait_word(c.oldest_ready_min).into();
             j["flight"] = serde_json::to_value(flight_line(c)).unwrap_or_default();
+            j["note"] = serde_json::to_value(crate::page::view::note(c)).unwrap_or_default();
             j["running_areas"] = running_areas(c)
                 .into_iter()
                 .map(|(area, n)| serde_json::json!({"area": area, "n": n}))

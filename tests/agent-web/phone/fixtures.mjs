@@ -24,6 +24,10 @@ const REPOS = ["Kblack0610-lab/.dotfiles", "Kblack0610/.dotfiles-private", "stud
 const pick = (list, i) => list[i % list.length];
 // A hub_core::display::Shown as it serializes (no `full`: the words are never cut here); the page reads each such field through shownFull.
 const shown = (role, text) => ({ role, text });
+// hub_core::view's sections (a project's Stage, Activity and Agent note), as serde sends them.
+const vrun = (text, tone = "plain") => ({ text: typeof text === "object" ? text : shown("note", text), tone });
+const vline = (...runs) => ({ kind: "line", runs });
+const vsec = (id, name, says, parts, count) => ({ id, head: { name: shown("title", name), tone: "plain", says: shown("note", says), ...(count ? { count } : {}) }, parts });
 
 const col = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
 function facet(key, values) {
@@ -142,7 +146,8 @@ const flowStats = {
 // Projects: hub_core::projects.
 const projects = {
   table: table(6, ["project", "state", "profile", "stage", "version", "prio", "intake", "open", "net7d", "doing", "hot", "done", "7d", "pts", "pts7d", "window", "due", "pace", "run", "wait", "queued", "shipped", "oldest"], ["all", "in flight", "waiting"], { profile: ["personal", "bnb"], stage: ["alpha", "beta"], state: ["on track", "at risk", "late"] }),
-  cards: rows(6, (i) => ({ name: `${pick(PROJECTS, i)}${i === 5 ? "-web" : ""}`, state: pick(["on track", "at risk", "late"], i), state_level: pick(["ok", "warn", "bad"], i), profile: pick(["personal", "bnb", "gigantic"], i), stage: pick(["alpha", "beta", "live"], i), version: `0.${i}.${i + 2}`, prio: i + 1, progress: { open: 40 - i * 4, done: 60 + i * 3, closed_7d: 11 - i, done_weight: 90 + i * 4, closed_weight_7d: 15 - i }, doing: 2 + i % 2, hot: i % 3, net7d_cell: i % 2 ? "-40" : "+12", growing: i % 2 === 0, window: { version: `0.${i}.${i + 2}`, committed: 80 - i * 5, delivered: 20 + i * 3, due: "2026-11-30", days_left: 12 - i }, window_says: `${20 + i * 3}/${80 - i * 5} due 11-30`, window_cell: `${20 + i * 3}/${80 - i * 5}`, due_cell: `${12 - i}d`, pace: 1.4 + i / 10, running: [], waiting: i % 2, queued: 4 - i % 3, today: { shipped: 3 - i % 3, checks: i % 2 }, oldest: iso(ago(4000 + i * 1000)), summary: [`v0.1.${i} window ${i}/84 rows, due 11-22 (4 days left)`, "closed 103 in 7d, 239 in 28d", "no target"], goal: shown("note", pick(TEXT, i + 1)), counts: { open: 40 - i * 4 }, note_says: "", status: { headline: { role: "note", text: TEXT[i] }, rows: [["Done", pick(TEXT, i + 1)], ["Doing", pick(TEXT, i + 2)], ["Next", pick(TEXT, i + 3)], ["Needs you", "nothing."]].map(([l, v]) => ({ label: { role: "chip", text: l }, value: { role: "note", text: v } })) }, status_date: "2026-11-21" })),
+  cards: rows(6, (i) => ({ name: `${pick(PROJECTS, i)}${i === 5 ? "-web" : ""}`, state: pick(["on track", "at risk", "late"], i), state_level: pick(["ok", "warn", "bad"], i), profile: pick(["personal", "bnb", "gigantic"], i), stage: pick(["alpha", "beta", "live"], i), version: `0.${i}.${i + 2}`, prio: i + 1, progress: { open: 40 - i * 4, done: 60 + i * 3, closed_7d: 11 - i, done_weight: 90 + i * 4, closed_weight_7d: 15 - i }, doing: 2 + i % 2, hot: i % 3, net7d_cell: i % 2 ? "-40" : "+12", growing: i % 2 === 0, window: { version: `0.${i}.${i + 2}`, committed: 80 - i * 5, delivered: 20 + i * 3, due: "2026-11-30", days_left: 12 - i }, window_says: `${20 + i * 3}/${80 - i * 5} due 11-30`, window_cell: `${20 + i * 3}/${80 - i * 5}`, due_cell: `${12 - i}d`, pace: 1.4 + i / 10, running: [], waiting: i % 2, queued: 4 - i % 3, today: { shipped: 3 - i % 3, checks: i % 2 }, oldest: iso(ago(4000 + i * 1000)), summary: [`v0.1.${i} window ${i}/84 rows, due 11-22 (4 days left)`, "closed 103 in 7d, 239 in 28d", "no target"], goal: shown("note", pick(TEXT, i + 1)), counts: { open: 40 - i * 4 }, note_says: "", status: { headline: { role: "note", text: TEXT[i] }, rows: [["Done", pick(TEXT, i + 1)], ["Doing", pick(TEXT, i + 2)], ["Next", pick(TEXT, i + 3)], ["Needs you", "nothing."]].map(([l, v]) => ({ label: { role: "chip", text: l }, value: { role: "note", text: v } })) }, status_date: "2026-11-21",
+    note: vsec("p-note", "Agent note", "model-written, 2026-11-21", [vline(vrun(TEXT[i])), ...[["Done", pick(TEXT, i + 1)], ["Doing", pick(TEXT, i + 2)], ["Next", pick(TEXT, i + 3)], ["Needs you", "nothing."]].map(([l, v]) => vline(vrun(l, "dim"), vrun(v)))]) })),
   unlinked: [], errors: [],
 };
 
@@ -211,6 +216,11 @@ const bigPage = {
   shipped_says: "3 versions", shipped: ["0.4.0 (Nov 10)", "0.3.2 (Oct 28)", "0.3.1 (Oct 14)"],
   timeline: { says: "40 events in 14 days", notes: [], lines: rows(40, (i) => ({ line: shown("note", `11-${String(12 - (i % 12)).padStart(2, "0")} ${TEXT[i % TEXT.length]}`), url: "", level: pick(["ok", "ok", "warn"], i) })), older: 160 },
   release_tab: bigReleases,
+};
+bigPage.views = {
+  "p-stage": vsec("p-stage", "Next stage", bigPage.next_says, bigPage.next_rows.map((r) => vline(vrun(r.result), vrun(r.requirement), vrun(`(${r.stage})`, "dim")))),
+  "p-shipped": vsec("p-shipped", "Shipped", bigPage.shipped_says, bigPage.shipped.map((l) => vline(vrun(l)))),
+  "p-timeline": vsec("p-timeline", "Timeline", bigPage.timeline.says, [...bigPage.timeline.lines.map((l) => vline(vrun(l.line, l.level === "warn" ? "warn" : "plain"))), vline(vrun("+160 older", "dim"))], "200"),
 };
 
 // The Project page's lists (hub_core::project_lists): each answers its rows and a table summary under its own view prefix.

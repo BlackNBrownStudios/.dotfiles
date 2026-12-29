@@ -116,7 +116,7 @@ test("tblRec draws each record as a row of cells, a row's own class kept, cells 
 // So no script types an uppercase word or uppercases one at run time. NOT_TEXT are the literals that are not UI text: tag names, HTTP
 // methods, acronyms, values the server sends that a script compares with, and names in comments.
 const NOT_TEXT = new Set(["SELECT", "INPUT", "DETAILS", "GET", "POST", "PUT", "TABS", "SHOWN", "COLUMNS", "PR", "CI",
-  "log.js TOTAL", "watch.js MERGED", "watch.js WORKING", "projects.js FAIL", "infra.js SESSIONS"]);
+  "log.js TOTAL", "watch.js MERGED", "watch.js WORKING", "infra.js SESSIONS"]);
 export const upperWords = (files) => {
   const bad = [];
   for (const [name, src] of Object.entries(files)) {

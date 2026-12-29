@@ -258,13 +258,6 @@ const pLine = (c, i, t) => `<tr class="jr" tabindex="0" data-open="${esc(pKey(c)
   `<td class="n">${c.waiting}</td><td class="n">${c.queued}</td>` +
   `<td class="n">${c.today.shipped}</td><td class="n">${pDash(c.oldest)}</td></tr>`;
 
-// The Timeline fold: its notes, then one line per event newest first, colored by its level,
-// linked to its PR, run or deploy when it has one, then how many older ones the cap left out.
-const pTimeline = (t) => pLines(t.notes.map(shownFull), "muted") + t.lines.map((l) => {
-  const text = /^https?:\/\//.test(l.url || "") ? `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(shownFull(l.line))}</a>` : esc(shownFull(l.line));
-  return `<div class="ptl${l.level === "ok" ? "" : ` ${esc(l.level)}`}">${text}</div>`;
-}).join("") + older(t.older);
-
 // A project card's count line from a releases::Badge: its words link to the page that holds the fact
 // in full (the badge's `link`, a hub_core::links address), hued by its level.
 const badgeLine = (label, b) => (b ? `<div class="cline">${label}: ${b.link ? `<a class="${b.level === "ok" ? "" : b.level}" href="${esc(b.link)}">${esc(shownFull(b.says))}</a>` : esc(shownFull(b.says))}</div>` : "");
@@ -400,15 +393,10 @@ function pOverview(c, pg) {
 // open rows, criteria met and its current wave. The section's table is the list's.
 const pSysTable = (systems) => (systems.length ? pListSlot("systems") : `<div class="kb-card muted">No systems.</div>`);
 
-// Stage: the next stage's requirements not met, in hub-core's order (failing first). The
-// head counts the met ones and a failing one hues it; the header's next stage line names the stage.
-function pStage(pg) {
-  const rows = pg.next_rows;
-  const g = pg.gate;
-  return secHead("p-stage", "Next stage", g ? `${g.met} of ${g.total}` : null, g && g.fail ? "warn" : null) + (rows.length
-    ? `<div class="kb-card">${rows.map((r) => `<div${r.result === "FAIL" ? ` class="qlate"` : ""}><b>${esc(r.result)}</b> ${esc(shownFull(r.requirement))} <span class="muted">(${esc(r.stage)})</span></div>`).join("")}</div>`
-    : "");
-}
+// Stage and Activity are hub_core::page::view's sections, drawn by page.js as the TUI draws them:
+// Next stage, Shipped and Timeline under the page JSON's `views`, Agent note on the card (`note`).
+const pSecs = (pg, ids) => ids.map((id) => pg.views[id]).filter(Boolean);
+const pStage = (pg) => pSecs(pg, ["p-stage"]).map((s) => viewSection(s, pst.folds)).join("");
 
 // Releases (hub_core::project_releases, the page read's release_tab): the versions on the line
 // newest first, each linked to its version page, the apps with a line as Releases > Apps words
@@ -436,21 +424,8 @@ function pReleases(pg, name) {
   return html;
 }
 
-// Activity: shipped versions, the dev timeline and the agent's status note.
-function pActivity(c, pg) {
-  let html = "";
-  if (pg) {
-    html += secHead("p-shipped", "Shipped", pg.shipped.length) + (pg.shipped.length ? `<div class="kb-card">${pLines(pg.shipped.map(shownFull))}</div>` : "");
-    if (pg.timeline) html += secHead("p-timeline", "Timeline", pg.timeline.lines.length + pg.timeline.older) + `<div class="kb-card">${pTimeline(pg.timeline)}</div>`;
-  }
-  // The headline, then the labelled lines as a key table (hub_core::projects::Status, drawn as
-  // sent: the opened card shows each line's uncut words). The note's date is a fact in its card.
-  const s = c.status;
-  return html + secHead("p-note", "Agent note") + (s.headline || s.rows.length
-    ? `<div class="kb-card">${s.headline ? `<div class="pstat">${esc(shownFull(s.headline))}</div>` : ""}${facts(s.rows.map((f) => [f.label.text, shownFull(f.value)]))}` +
-      `${c.status_date ? `<div class="cline muted"><b>written</b> ${esc(c.status_date)}</div>` : ""}</div>`
-    : `<div class="kb-card muted">No agent note.</div>`);
-}
+// Activity: the page's Shipped and Timeline once read, then the card's Agent note.
+const pActivity = (c, pg) => [...(pg ? pSecs(pg, ["p-shipped", "p-timeline"]) : []), c.note].filter(Boolean).map((s) => viewSection(s, pst.folds)).join("");
 
 // The Sprint inner tab: the project's windows (one table, its open and queued chips splitting
 // them), its scored past, then By area across sprints, each section a placeholder sprints.js draws

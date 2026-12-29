@@ -20,6 +20,7 @@ use crate::session_actions::Runner;
 
 mod named;
 mod own;
+pub mod view;
 use named::staged;
 pub use named::{named, named_with};
 use own::{own_reads, OwnReleases};
@@ -807,8 +808,11 @@ fn status_in(
     Ok(status_line(&p, &card))
 }
 
+/// The page as agent-web reads it: its fields, and under `views` the sections `view` builds from it.
 pub fn to_json(p: &Page) -> Value {
-    serde_json::to_value(p).unwrap_or_default()
+    let mut v = serde_json::to_value(p).unwrap_or_default();
+    v["views"] = view::page_json(p);
+    v
 }
 
 #[cfg(test)]

@@ -134,21 +134,6 @@ pub(super) fn overview(
     (out, Some(at))
 }
 
-/// Stage: the next stage's checks not met, failing first, then a human's, then the rest.
-pub(super) fn stage(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![sec_head("NEXT STAGE", pg.next_says.full(), "", p, w)];
-    for r in &pg.next_rows {
-        out.extend(wrapped(
-            &format!("  {:<6} ", r.result),
-            &format!("{} ({})", r.requirement.full(), r.stage),
-            warn_if(r.result == "FAIL", p),
-            p,
-            w,
-        ));
-    }
-    out
-}
-
 /// Releases (`hub_core::project_releases`): the versions on the line newest first, the apps with
 /// a line as Releases > Apps words them, then the Legacy fold, its items listed with `F`.
 pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Line<'static>> {
@@ -234,50 +219,6 @@ pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Li
         if !t.legacy_apps.is_empty() {
             out.extend(apps(&t.legacy_apps));
         }
-    }
-    out
-}
-
-/// Activity: the shipped versions, the dev timeline and the agent's status note.
-pub(super) fn activity(c: &Card, pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![sec_head("SHIPPED", pg.shipped_says.full(), "", p, w)];
-    for s in &pg.shipped {
-        out.extend(wrapped("  ", s.full(), Default::default(), p, w));
-    }
-    if let Some(t) = &pg.timeline {
-        out.push(Line::raw(""));
-        out.push(sec_head("TIMELINE", t.says.text(), "", p, w));
-        for n in &t.notes {
-            out.extend(wrapped("  ", n.full(), p.dim(), p, w));
-        }
-        for l in &t.lines {
-            out.push(clip_line(
-                Line::styled(
-                    format!("  {}", l.line.full()),
-                    crate::releases::alert(l.level, p),
-                ),
-                w,
-            ));
-        }
-        let shown = t.lines.len();
-        out.extend(crate::fmt::older(shown + t.older, shown, p));
-    }
-    out.push(Line::raw(""));
-    out.push(sec_head("AGENT NOTE", &projects::note_says(c), "", p, w));
-    if let Some(h) = &c.status.headline {
-        out.extend(wrapped("  ", h.full(), p.dim(), p, w));
-    }
-    // The labelled lines as a key table: the label padded to the widest, the value wrapped under itself.
-    let key = c
-        .status
-        .rows
-        .iter()
-        .map(|f| f.label.text().len())
-        .max()
-        .unwrap_or(0);
-    for f in &c.status.rows {
-        let lead = format!("  {:<key$}  ", f.label.text());
-        out.extend(wrapped(&lead, f.value.full(), p.dim(), p, w));
     }
     out
 }

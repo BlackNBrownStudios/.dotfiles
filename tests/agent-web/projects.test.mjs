@@ -44,11 +44,20 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => a ?? [] };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "changelog.js", "charts.js", "app.js", "table.js", "actions.js", "board.js", "ladder.js", "departments.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "changelog.js", "charts.js", "app.js", "table.js", "actions.js", "board.js", "ladder.js", "departments.js", "page.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 // hub_core::projects::Status as sent: the headline, then a Fact (chip label, note value) per labelled line.
 const shown = (role, text, full) => ({ role, text, ...(full ? { full } : {}) });
 const NOTE = { headline: shown("note", "landed it"), rows: [{ label: shown("chip", "Done"), value: shown("note", "the arena (#9).") }, { label: shown("chip", "Needs you"), value: shown("note", "cut at the cap...", "cut at the cap and then the rest of the line") }] };
+
+// hub_core::view's parts as serde sends them.
+const vrun = (text, tone = "plain", href) => ({ text: shown("note", text), tone, ...(href ? { href } : {}) });
+const vline = (...runs) => ({ kind: "line", runs });
+const vhead = (name, o = {}) => ({ name: shown("title", name), tone: "plain", ...o });
+const sec = (id, head, parts) => ({ id, head, parts });
+// The card's Agent note section (hub_core::page::view::note) for NOTE written 2026-11-05.
+const NOTE_SEC = sec("p-note", vhead("Agent note", { says: shown("note", "model-written, 2026-11-05") }), [
+  vline(vrun("landed it")), vline(vrun("Done", "dim"), vrun("the arena (#9).")), vline(vrun("Needs you", "dim"), vrun("cut at the cap and then the rest of the line"))]);
 
 const card = (o) => ({
   profile: "bnb", name: "demo", stage: "alpha", version: "v0.1.0", goal: shown("note", "ship the menu"),
@@ -127,7 +136,7 @@ function click(id, dataset, row) {
 
 test("the list is one table row per project with its counts, and the card's words stay on the card", () => {
   const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", phases: { done: 1, total: 3, next: shown("next", "web") } }];
-  const { cards } = draw(list([card({ running, state: "at risk", state_level: "warn", queued: 2, waiting: 1, in_flight: true, prio: "focus", net7d_cell: "+120", growing: true, status: NOTE, status_date: "2026-11-05", pace: 4.3, doing: 1, hot: 1, today: { shipped: 3, checks: 1 }, oldest: "30h" }), card({ profile: "personal", name: "garden", state: "parked", state_level: null, stage: "", version: null, window: null, window_share: null, window_says: "no window", window_cell: "no window", due_cell: "-", summary: "no version no rows", oldest: "" })], { unlinked: [shown("note", "dotfiles: tidy")] }));
+  const { cards } = draw(list([card({ running, state: "at risk", state_level: "warn", queued: 2, waiting: 1, in_flight: true, prio: "focus", net7d_cell: "+120", growing: true, status: NOTE, status_date: "2026-11-05", note: NOTE_SEC, pace: 4.3, doing: 1, hot: 1, today: { shipped: 3, checks: 1 }, oldest: "30h" }), card({ profile: "personal", name: "garden", state: "parked", state_level: null, stage: "", version: null, window: null, window_share: null, window_says: "no window", window_cell: "no window", due_cell: "-", summary: "no version no rows", oldest: "" })], { unlinked: [shown("note", "dotfiles: tidy")] }));
   assert.match(cards, /<h2 class="sec" id="sec-cards">Projects <span class="n">2<\/span><\/h2>/);
   assert.doesNotMatch(cards, /qstats|progress is the open version/, "the in-flight count is its state chip");
   assert.doesNotMatch(cards, /Board/, "every project's rows are the Board inner tab");
@@ -214,6 +223,14 @@ const page = {
     { line: shown("note", "2h  commit  fix the menu  CI red"), level: "bad", url: "https://ci.example/run/1" },
     { line: shown("note", "3h  PR      #7 opened: <menu>"), level: "ok", url: "javascript:alert(1)" },
   ] },
+  // hub_core::page::view's sections as the page JSON carries them (a non-http url is no link there).
+  views: {
+    "p-stage": sec("p-stage", vhead("Next stage", { count: "4 of 12", tone: "warn", says: shown("note", "beta 4 of 12 met, 1 failing, 1 human, 6 not checkable yet") }), [
+      vline(vrun("FAIL", "warn"), vrun("a soak test", "warn"), vrun("(beta)", "dim")), vline(vrun("HUMAN"), vrun("sign off"), vrun("(beta)", "dim")), vline(vrun("TODO"), vrun("a playtest"), vrun("(beta)", "dim"))]),
+    "p-shipped": sec("p-shipped", vhead("Shipped", { says: shown("note", "none yet") }), []),
+    "p-timeline": sec("p-timeline", vhead("Timeline", { count: "5", says: shown("note", "7d: 1 commit (1 red on CI), 1 PR") }), [
+      vline(vrun("PRs: the origin is not GitHub", "dim")), vline(vrun("2h  commit  fix the menu  CI red", "bad", "https://ci.example/run/1")), vline(vrun("3h  PR      #7 opened: <menu>")), vline(vrun("+3 older", "dim"))]),
+  },
 };
 // The pane of inner tab `id` in the drawn page.
 const pinOf = (pane, id) => (pane.match(new RegExp(`<div data-pin="${id}"( hidden)?>(.*?)</div>(?=<div data-pin=|$)`, "s")) || [])[0] || "";
@@ -222,7 +239,7 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   ctx.answers = { "/api/projects/demo/page": page, "/api/projects/demo/lists/systems": plist(P_SYS_COLS, page.systems) };
   const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", row: "ar-9", phases: { done: 1, total: 3, shown: "1/3", next: shown("next", "web") } }];
   const flight = { says: { role: "note", text: "In flight: 1 running -> Flow (project:demo)" }, n: 1, level: "neutral", href: "#flow?q=project:demo" };
-  const c = card({ running, flight, state: "on track", state_level: "ok", counts: "1 running, 0 waiting, 0 queued; 1 rows #requested, 2 in the inbox", status: NOTE, status_date: "2026-11-05", version_lines: ["v0.2.0: 2 open epics, 5 of 20 points done <b>"] });
+  const c = card({ running, flight, state: "on track", state_level: "ok", counts: "1 running, 0 waiting, 0 queued; 1 rows #requested, 2 in the inbox", status: NOTE, status_date: "2026-11-05", note: NOTE_SEC, version_lines: ["v0.2.0: 2 open epics, 5 of 20 points done <b>"] });
   let { head, pane } = draw(list([c]), "bnb/demo");
   assert.match(head, /<span class="ctitle">demo<\/span><span class="cchip state ok">On track<\/span><span class="cchip ">alpha<\/span>/, "the state pill leads the chips");
   assert.match(head, /<div class="pgoal">ship the menu<\/div><div class="cline">epics: v0\.2\.0: 2 open epics, 5 of 20 points done &lt;b&gt;<\/div><\/div>/, "one line per version, escaped");
@@ -260,15 +277,15 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   assert.match(sys, /data-psys="ci"><td>ci<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">1 of 2<\/td><td class="wrap">-<\/td>/);
   // NEGATIVE CONTROL: the leaves the page carries are never drawn.
   assert.doesNotMatch(head + pane, /wire the pause key|data-leaf/);
-  // Stage: failing first, then a human's, then the rest.
-  assert.match(pinOf(pane, "stage"), /<h2 class="sec warn" id="sec-p-stage">Next stage <span class="n">4 of 12<\/span><\/h2>.*<b>FAIL<\/b> a soak test.*<b>HUMAN<\/b> sign off.*<b>TODO<\/b> a playtest/s);
+  // Stage: failing first, then a human's, then the rest, drawn from the page's description.
+  assert.match(pinOf(pane, "stage"), /<h2 class="sec warn" id="sec-p-stage">Next stage <span class="n">4 of 12<\/span><\/h2><div class="cline warn">beta 4 of 12 met.*<span class="warn">FAIL<\/span> <span class="warn">a soak test<\/span> <span class="muted">\(beta\)<\/span>.*HUMAN sign off.*TODO a playtest/s);
   const act = pinOf(pane, "activity");
-  assert.match(act, /id="sec-p-shipped">Shipped <span class="n">0<\/span><\/h2>/);
-  assert.match(act, /id="sec-p-timeline">Timeline <span class="n">5<\/span><\/h2>.*<div class="muted">PRs: the origin is not GitHub<\/div>/s);
-  assert.match(act, /<div class="ptl bad"><a href="https:\/\/ci\.example\/run\/1" target="_blank" rel="noopener">2h  commit  fix the menu  CI red<\/a><\/div>/);
-  assert.match(act, /<div class="ptl">3h  PR      #7 opened: &lt;menu&gt;<\/div><div class="muted more">\+3 older<\/div>/, "a non-http url is not a link");
-  // The note is its headline over a key table; a cut line shows its uncut words on the opened card.
-  assert.match(act, /id="sec-p-note">Agent note<\/h2><div class="kb-card"><div class="pstat">landed it<\/div><dl><dt>Done<\/dt><dd>the arena \(#9\)\.<\/dd><dt>Needs you<\/dt><dd>cut at the cap and then the rest of the line<\/dd><\/dl><div class="cline muted"><b>written<\/b> 2026-11-05<\/div><\/div>/);
+  assert.match(act, /id="sec-p-shipped">Shipped<\/h2><div class="cline muted">none yet<\/div>/);
+  assert.match(act, /id="sec-p-timeline">Timeline <span class="n">5<\/span><\/h2>.*<span class="muted">PRs: the origin is not GitHub<\/span>/s);
+  assert.match(act, /<a class="bad" href="https:\/\/ci\.example\/run\/1" target="_blank" rel="noopener">2h  commit  fix the menu  CI red<\/a>/);
+  assert.match(act, /3h  PR      #7 opened: &lt;menu&gt;<\/div><div class="cline"><span class="muted">\+3 older<\/span><\/div>/);
+  // The note is the card's: who wrote it, its headline, each labelled line with its uncut words.
+  assert.match(act, /id="sec-p-note">Agent note<\/h2><div class="cline muted">model-written, 2026-11-05<\/div><div class="cline cbody">landed it<\/div><div class="cline cbody"><span class="muted">Done<\/span> the arena \(#9\)\.<\/div>/);
   assert.doesNotMatch(act, /cut at the cap\.\.\./, "the cap's cut is not drawn where the full text is");
 });
 

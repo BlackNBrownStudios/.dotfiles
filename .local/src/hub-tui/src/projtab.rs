@@ -1035,12 +1035,29 @@ pub fn open_lines(
         ),
         SPRINT => sprint(c, pg, feed, pv, p, w),
         "releases" => (releases(pg, pv, p, w), None),
-        "stage" => (stage(pg, p, w), None),
+        "stage" => (described(c, pg, "stage", p, w), None),
         "knowledge" => (knowledge(pg, p, w), None),
-        _ => (activity(c, pg, p, w), None),
+        _ => (described(c, pg, "activity", p, w), None),
     };
     out.extend(body);
     (out, at.map(|a| a + top))
+}
+
+/// An inner tab hub-core describes (`hub_core::page::view`: Stage, Activity), drawn by the page
+/// drawer agent-web's page.js mirrors. Its sections have no keyed fold, so every part draws.
+fn described(c: &Card, pg: &Page, inner: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let d = crate::pagedraw::Draw {
+        p,
+        w,
+        open: &|_| true,
+        typing: None,
+        cursor: None,
+    };
+    let mut out = vec![];
+    for s in hub_core::page::view::inner(pg, c, inner) {
+        d.section(&s, &mut out);
+    }
+    out
 }
 
 /// The Agent note folded to one line after a blank one: the card's last part, which Activity opens.

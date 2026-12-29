@@ -289,18 +289,22 @@ fn each_inner_tab_draws_its_own_part_and_rows_leaves_the_body_to_the_rows() {
         "{build}"
     );
     let stage = at("stage");
+    // Stage and Activity are hub-core's description (`page::view`), drawn by pagedraw.rs.
     assert!(
-        stage.contains("NEXT STAGE  beta") && stage.contains("  FAIL   a soak test (beta)"),
+        stage.contains("NEXT STAGE")
+            && stage.contains("beta")
+            && stage.contains("FAIL a soak test (beta)"),
         "{stage}"
     );
     let act = at("activity");
     for s in [
-            "SHIPPED  none yet",
-            "TIMELINE  7d: 1 commit (1 red on CI)\n  PRs: the origin is not GitHub\n  14:02  commit  fix(web): keep the cart (#12)  CI red\n  +3 older",
-            "AGENT NOTE  model-written, 2026-11-05\n  landed the cards\n  Done       the arena (#9).\n  Needs you  nothing.",
-        ] {
-            assert!(act.contains(s), "{s} in {act}");
-        }
+        "SHIPPED  none yet",
+        "  7d: 1 commit (1 red on CI)\nPRs: the origin is not GitHub\n14:02  commit  fix(web): keep the cart (#12)  CI red\n+3 older",
+        "AGENT NOTE  model-written, 2026-11-05\nlanded the cards\nDone the arena (#9).\nNeeds you nothing.",
+    ] {
+        assert!(act.contains(s), "{s} in {act}");
+    }
+    assert!(act.contains("TIMELINE ("), "{act}");
     // The Overview (the Prefix+p preview) folds the note to its one labelled line, last.
     let over = at(OVERVIEW);
     assert!(
