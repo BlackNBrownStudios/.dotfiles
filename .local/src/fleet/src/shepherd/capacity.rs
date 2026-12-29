@@ -4,7 +4,7 @@
 //! slot, DARK). `fleet-sessions escalate` runs it after the page it records.
 
 use super::sys;
-use crate::board_keys::{NOTES_ADD_GATED, NOTES_ADD_OUTBOX, NOTES_ADD_TWIN};
+use crate::board_keys::{NOTES_ADD_OUTBOX, NOTES_ADD_TWIN};
 use crate::json::Value;
 use std::path::Path;
 
@@ -110,6 +110,7 @@ pub fn file_row(fact: &str, bench: &Path, now: i64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board_keys::NOTES_ADD_GATED;
 
     fn finding(class: &str, over: bool) -> Value {
         crate::json::parse(&format!(
