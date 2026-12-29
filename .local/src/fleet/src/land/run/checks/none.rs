@@ -6,12 +6,12 @@ use super::super::Land;
 use super::flow::{checks_failed, HEAD_RUNS, LISTED, OPEN_COUNT, WATCH};
 use crate::test_util::calls::Script;
 
-const NONE: &str = "no checks reported on the 'x' branch\n";
+pub(super) const NONE: &str = "no checks reported on the 'x' branch\n";
 /// The outage read a land that would refuse none asks before it refuses (outage_wait); "" is no incident.
-const OUTAGE: &str = "outage-incident";
+pub(super) const OUTAGE: &str = "outage-incident";
 /// The read of the head's workflow directories (has_workflows): only a head with one waits for a first run or an outage.
-const TREE: &str = "git ls-tree";
-const WORKFLOWS: &str = ".github/workflows";
+pub(super) const TREE: &str = "git ls-tree";
+pub(super) const WORKFLOWS: &str = ".github/workflows";
 
 /// A watch that reports no check N times, then ends green on a head that lists no check and has no open run.
 fn none_then_green(s: &Script, n: usize) {

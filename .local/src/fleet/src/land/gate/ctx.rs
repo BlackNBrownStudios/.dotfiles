@@ -258,6 +258,14 @@ impl Ctx {
 
     /// [`Ctx::forge_cmd`]'s stdout, or why not, which those libs print there.
     pub fn forge_pr(&self, args: &[&str]) -> Result<String, String> {
+        #[cfg(test)]
+        if let Some(r) = crate::test_util::calls::answer("forge-pr", &crate::call::strs(args)) {
+            let (out, err) = (r.out.trim_end_matches('\n'), r.err.trim_end_matches('\n'));
+            return match r.rc {
+                0 => Ok(out.to_string()),
+                _ => Err(lastline(if out.is_empty() { err } else { out }).to_string()),
+            };
+        }
         match run(&mut self.forge_cmd(args)) {
             (0, out, _) => Ok(out),
             (_, out, err) => Err(lastline(if out.is_empty() { &err } else { &out }).to_string()),
@@ -456,6 +464,14 @@ pub fn out_or_why(cmd: &mut Command) -> Result<String, String> {
 
 /// `git <args>`: its stdout, or the last line of its error.
 pub fn git(args: &[&str]) -> Result<String, String> {
+    #[cfg(test)]
+    if let Some(r) = crate::test_util::calls::answer("git", &crate::call::strs(args)) {
+        let (out, err) = (r.out.trim_end_matches('\n'), r.err.trim_end_matches('\n'));
+        return match r.rc {
+            0 => Ok(out.to_string()),
+            _ => Err(lastline(if err.is_empty() { out } else { err }).to_string()),
+        };
+    }
     out_or_why(Command::new("git").args(args))
 }
 

@@ -641,6 +641,8 @@ mod flow;
 #[cfg(test)]
 mod none;
 #[cfg(test)]
+mod outage;
+#[cfg(test)]
 mod reds;
 
 #[cfg(test)]

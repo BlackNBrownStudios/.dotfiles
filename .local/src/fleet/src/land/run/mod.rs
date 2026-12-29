@@ -327,10 +327,6 @@ impl Land {
             .chain(paths)
             .copied()
             .collect();
-        #[cfg(test)]
-        if let Some(r) = crate::test_util::calls::answer("git", &crate::call::strs(&args)) {
-            return r.rc == 0 && !r.out.is_empty();
-        }
         git(&args).is_ok_and(|out| !out.is_empty())
     }
 
@@ -412,14 +408,19 @@ mod tests {
         Land::of(c, Knobs::new(), &a, vec![a.pr.clone()])
     }
 
-    /// A landing of PR 42 for a test whose gh calls and store ops answer from a held `test_util::calls::Script`: the
-    /// base's policy is POLICY (`branch-policy`'s `KEY VALUE` lines), the item's session never hands it off, and a land
-    /// with no check reported waits for no first run, as the bats setup had it.
+    /// The head a scripted landing reads, unless its test scripts another.
+    pub const HEAD: &str = "0123456789abcdef0123456789abcdef01234567\n";
+
+    /// A landing of PR 42 for a test whose gh calls, git reads and store ops answer from a held
+    /// `test_util::calls::Script`: the base's policy is POLICY (`branch-policy`'s `KEY VALUE` lines), the head is HEAD,
+    /// the item's session never hands it off, and a land with no check reported waits for no first run, as the bats
+    /// setup had it.
     pub fn scripted(policy: &str) -> Land {
         let mut l = landing();
         l.k.handoff_after = 0;
         l.k.first_run_tries = 0;
         l.policy = Some(base::policy_of(policy));
+        crate::test_util::calls::fallback("git rev-parse HEAD", HEAD);
         l
     }
 }

@@ -56,10 +56,18 @@ const PR_FIELDS: &str =
 
 /// One line on stdout. A terminal that is gone is no error: the bypass still has to close.
 fn out(line: impl AsRef<str>) {
+    #[cfg(test)]
+    if crate::test_util::calls::said(line.as_ref()) {
+        return;
+    }
     let _ = writeln!(std::io::stdout(), "{}", line.as_ref());
 }
 
 fn err(line: impl AsRef<str>) {
+    #[cfg(test)]
+    if crate::test_util::calls::said(&format!("agent-land: {}", line.as_ref())) {
+        return;
+    }
     let _ = writeln!(std::io::stderr(), "agent-land: {}", line.as_ref());
 }
 
@@ -705,6 +713,10 @@ impl Force<'_> {
 
 /// One y/N at the terminal; no answer is no.
 fn yes(question: &str) -> bool {
+    #[cfg(test)]
+    if let Some(r) = crate::test_util::calls::answer("tty", &strs(&[question])) {
+        return r.rc == 0 && matches!(r.out.trim(), "y" | "Y" | "yes");
+    }
     let _ = write!(std::io::stdout(), "{question} [y/N] ");
     let _ = std::io::stdout().flush();
     let mut line = String::new();
@@ -863,6 +875,8 @@ pub(super) fn main(argv: &[String]) -> i32 {
     })
 }
 
+#[cfg(test)]
+mod flow;
 #[cfg(test)]
 mod tests {
     use super::*;

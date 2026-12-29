@@ -1,9 +1,10 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
-//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op) and agent-land's read of the
-//! head's workflow directories (`git ls-tree`, `Land::has_workflows`) made on its thread answers from the script in
-//! place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call and each
-//! wait is logged in order, as `<program> <args>` and `sleep <secs>`. A thread with no script runs everything for real,
-//! so tests on other threads are untouched.
+//! (`land::pr::gh`, its stdin logged after `<<< `), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store`
+//! op), agent-land's git reads (`gate::ctx::git`, its forge-pr calls `Ctx::forge_pr`), the caller read
+//! (`agent-panel caller --json`, `Caller::load`) and unjam's y/N (`tty <question>`) made on its thread answers from the
+//! script in place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call and each wait is
+//! logged in order, as `<program> <args>` and `sleep <secs>`, and each line unjam prints as `> <line>`. A thread with
+//! no script runs everything for real, so tests on other threads are untouched.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -25,6 +26,8 @@ struct Rule {
 #[derive(Default)]
 struct State {
     rules: Vec<Rule>,
+    /// The answers a fixture gives a call no rule matches (`fallback`), so a test's own rule always wins.
+    fallbacks: Vec<Rule>,
     log: Vec<String>,
 }
 
@@ -83,6 +86,15 @@ impl Script {
         self.log().iter().filter(|l| l.contains(needle)).count()
     }
 
+    /// The lines printed so far (`said`), in order.
+    pub(crate) fn said(&self) -> Vec<String> {
+        let log = self.log();
+        log.iter()
+            .filter_map(|l| l.strip_prefix("> "))
+            .map(str::to_string)
+            .collect()
+    }
+
     /// The waits so far, as `sleep <secs>` lines.
     pub(crate) fn sleeps(&self) -> Vec<String> {
         let log = self.log();
@@ -101,15 +113,28 @@ impl Drop for Script {
 /// The scripted answer to PROGRAM ARGS, None when this thread holds no script. A call no rule answers panics with
 /// its line, so a test sees every call it did not expect.
 pub(crate) fn answer(program: &str, args: &[String]) -> Option<Reply> {
+    answer_in(program, args, None)
+}
+
+/// [`answer`] for a call fed INPUT on its stdin, logged after `<<< ` so a rule can tell two writes apart.
+pub(crate) fn answer_in(program: &str, args: &[String], input: Option<&[u8]>) -> Option<Reply> {
     HELD.with(|h| {
         let mut h = h.borrow_mut();
         let st = h.as_mut()?;
-        let line = std::iter::once(program)
+        let mut line = std::iter::once(program)
             .chain(args.iter().map(String::as_str))
             .collect::<Vec<_>>()
             .join(" ");
+        if let Some(input) = input {
+            line = format!("{line} <<< {}", String::from_utf8_lossy(input));
+        }
         st.log.push(line.clone());
-        let Some(rule) = st.rules.iter_mut().find(|r| line.contains(&r.needle)) else {
+        let State {
+            rules, fallbacks, ..
+        } = st;
+        let found = rules.iter_mut().find(|r| line.contains(&r.needle));
+        let Some(rule) = found.or_else(|| fallbacks.iter_mut().find(|r| line.contains(&r.needle)))
+        else {
             drop(h);
             panic!("an unscripted call: {line}");
         };
@@ -118,6 +143,33 @@ pub(crate) fn answer(program: &str, args: &[String]) -> Option<Reply> {
         } else {
             rule.replies.front()?.clone()
         })
+    })
+}
+
+/// A call whose line holds NEEDLE and that no rule of the held script answers prints OUT and exits 0: a fixture's
+/// answer, which a rule the test adds before or after it overrides. No-op with no held script.
+pub(crate) fn fallback(needle: &str, out: &str) {
+    HELD.with(|h| {
+        if let Some(st) = h.borrow_mut().as_mut() {
+            st.fallbacks.push(Rule {
+                needle: needle.into(),
+                replies: VecDeque::from([Reply {
+                    rc: 0,
+                    out: out.into(),
+                    err: String::new(),
+                }]),
+            });
+        }
+    })
+}
+
+/// Whether this thread's script takes LINE, a line the code under test prints, logged as `> <line>`.
+pub(crate) fn said(line: &str) -> bool {
+    HELD.with(|h| {
+        h.borrow_mut()
+            .as_mut()
+            .map(|st| st.log.push(format!("> {line}")))
+            .is_some()
     })
 }
 
@@ -148,7 +200,26 @@ mod tests {
         assert_eq!(s.sleeps(), ["sleep 60"]);
         drop(s);
         // NEGATIVE CONTROL: with no script held, nothing is answered and no wait is taken.
-        assert!(answer("gh", &[]).is_none() && !napped(1));
+        assert!(answer("gh", &[]).is_none() && !napped(1) && !said("x"));
+    }
+
+    #[test]
+    fn a_calls_input_is_logged_after_it_and_a_printed_line_is_said() {
+        let s = Script::new();
+        s.ok("<<< on", "1").ok("<<< off", "0");
+        let put = |body: &str| {
+            answer_in(
+                "gh",
+                &crate::call::strs(&["api", "-X", "PUT"]),
+                Some(body.as_bytes()),
+            )
+            .unwrap()
+            .out
+        };
+        assert_eq!((put("on"), put("off")), ("1".to_string(), "0".to_string()));
+        assert!(said("bypass: off"));
+        assert_eq!(s.said(), ["bypass: off"]);
+        assert_eq!(s.log()[0], "gh api -X PUT <<< on");
     }
 
     #[test]
@@ -157,5 +228,15 @@ mod tests {
         let s = Script::new();
         s.ok("pr view", "OPEN");
         answer("gh", &crate::call::strs(&["pr", "merge", "42"]));
+    }
+
+    #[test]
+    fn a_fallback_answers_only_a_call_no_rule_matches() {
+        let s = Script::new();
+        fallback("rev-parse", "fixture");
+        s.ok("rev-parse HEAD", "test");
+        let call = |a: &[&str]| answer("git", &crate::call::strs(a)).unwrap().out;
+        assert_eq!(call(&["rev-parse", "HEAD"]), "test");
+        assert_eq!(call(&["rev-parse", "origin/main"]), "fixture");
     }
 }
