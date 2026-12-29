@@ -41,6 +41,19 @@ fn alike(a: &Words, b: &Words, weight: impl Fn(&str) -> f64) -> usize {
 /// id is no candidate, so what waits in the Inbox takes no place. No [`sibling`] of the line's own
 /// `#from/` item is listed, nor a row it [`waits_on`].
 pub(super) fn closest<'a>(content: &'a str, text: &str, top: usize) -> Vec<(usize, &'a str)> {
+    closest_where(content, text, top, MIN_SIMILAR, |_, _| true)
+}
+
+/// [`closest`] over only the rows `keep` takes (given the sheet's lines and the row's index), at
+/// or above `floor`. A word still weighs by how rare it is among all the rows, so a row scores the
+/// same however few `keep` takes.
+pub(super) fn closest_where<'a>(
+    content: &'a str,
+    text: &str,
+    top: usize,
+    floor: usize,
+    keep: impl Fn(&[&str], usize) -> bool,
+) -> Vec<(usize, &'a str)> {
     let lines: Vec<&str> = content.lines().collect();
     let rows: Vec<(usize, &str, Vec<Words>)> = crate::sheet::identity_rows(content)
         .into_iter()
@@ -66,10 +79,11 @@ pub(super) fn closest<'a>(content: &'a str, text: &str, top: usize) -> Vec<(usiz
     let want = body_words(text);
     let mut hits: Vec<(usize, &str)> = rows
         .iter()
+        .filter(|(i, _, _)| keep(&lines[..], *i))
         .filter_map(|(i, line, parts)| {
             let part = parts.iter().map(|p| alike(&want, p, weight)).max();
             let pct = part.max(titled.get(line).copied())?;
-            (pct >= MIN_SIMILAR && !sibling(&lines, *i, text) && !waits_on(text, line))
+            (pct >= floor && !sibling(&lines, *i, text) && !waits_on(text, line))
                 .then_some((pct, *line))
         })
         .collect();

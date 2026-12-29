@@ -13,8 +13,8 @@ use super::addops::die;
 use super::moveverbs::{fatal, kinds, Ends};
 use super::{
     add as addverb, cancelverbs, cli, glue, handverbs, humanwork, lists, moveverbs, plandrift,
-    plantick, reads, reopen, restore, returnverbs, rowverbs, setlink, settleafter, setverbs, stats,
-    tallies,
+    plantick, reads, reopen, restore, returnverbs, rowverbs, setlink, settleafter, setverbs,
+    stats, tagverb, tallies,
 };
 use crate::front::Verb;
 
@@ -57,6 +57,7 @@ const VERBS: &[(&str, Verb)] = &[
     ("requeue", handverbs::requeue),
     ("handoff", handverbs::handoff),
     ("set", setlink::set),
+    ("tag", tagverb::tag),
     ("link", setlink::link),
     ("reopen", reopen::reopen),
     ("restore", restore::restore),

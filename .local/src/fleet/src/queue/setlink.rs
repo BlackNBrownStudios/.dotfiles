@@ -14,10 +14,11 @@ use super::addops::{self, die};
 use super::cancelverbs::{stranded, unlanded};
 use super::moveverbs::{fatal, stamp_outcome, world, Ends};
 use super::owners::{self, Ask, Item};
+use super::setmarks;
 use super::setverbs::{env, exclusive, find, item_set, synced, who};
 use super::{
     addsteps, admit, admitops, closerows, gate, hold, setops, setrows, store, story, storyprio,
-    takes, writers,
+    tagverb, takes, writers,
 };
 use crate::machine::Machine;
 use crate::store::set::{pair, write_header};
@@ -126,12 +127,14 @@ const FILE_REFUSED: [&str; 9] = [
     "pr", "open_pr", "tags", "after", "plan", "phases", "takes", "row", "from",
 ];
 
-/// One `set` call: its slug, the --file it names (empty for none) and its key=value words.
-#[derive(Debug, PartialEq)]
-struct SetCall {
-    slug: String,
-    file: String,
-    kvs: Vec<String>,
+/// One `set` call: its slug, the --file it names (empty for none) and its key=value words. A `tag` call
+/// has `edits` instead (+tag, -tag), from which tagverb.rs makes its one tags= word.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct SetCall {
+    pub(super) slug: String,
+    pub(super) file: String,
+    pub(super) kvs: Vec<String>,
+    pub(super) edits: Vec<String>,
 }
 
 fn set_call(args: &[String]) -> Result<SetCall, String> {
@@ -156,6 +159,7 @@ fn set_call(args: &[String]) -> Result<SetCall, String> {
         slug,
         file,
         kvs: rest.to_vec(),
+        edits: Vec::new(),
     })
 }
 
@@ -167,11 +171,11 @@ fn file_keys(kvs: &[String]) -> Result<(), String> {
     }
 }
 
-fn key(kv: &str) -> &str {
+pub(super) fn key(kv: &str) -> &str {
     kv.split_once('=').map_or(kv, |(k, _)| k)
 }
 
-fn val(kv: &str) -> &str {
+pub(super) fn val(kv: &str) -> &str {
     kv.split_once('=').map_or("", |(_, v)| v)
 }
 
@@ -609,7 +613,7 @@ fn qualified(s: &Setting, v: &str) -> Result<String, i32> {
 
 /// target_item: the item a set writes: with no --file, the slug's active item, else its newest finished one;
 /// a --file only when it is a finished item of that slug (under done/, holding slug: <slug>).
-fn target_item(s: &Setting, slug: &str, file: &str) -> Result<PathBuf, i32> {
+pub(super) fn target_item(s: &Setting, slug: &str, file: &str) -> Result<PathBuf, i32> {
     if file.is_empty() {
         return find(s, slug, true)?.ok_or_else(|| die(format!("no item: {slug}")));
     }
@@ -781,12 +785,13 @@ fn prs_check(s: &Setting, f: &str, c: &SetCall) -> Result<(), i32> {
 }
 
 fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf, Before), i32> {
-    let _lock = exclusive(s)?;
-    let f = target_item(s, &c.slug, &c.file)?;
+    let (_lock, f) = (exclusive(s)?, target_item(s, &c.slug, &c.file)?);
     let fs = f.to_string_lossy().into_owned();
+    let c = &tagverb::resolved(c, &fs);
     let done = |f: &str| !c.file.is_empty() || store::state_of(&s.dir, f) == "done";
     if !done(&fs) {
         live_owners(s, &f, c, &p.takes_set)?;
+        setmarks::marks_check(&c.slug, &fs, &c.kvs)?;
         prs_check(s, &fs, c)?;
         let (tags, sig) = (hold::head(&fs, "tags"), hold::head(&fs, "shape_sig"));
         if let Some(why) = drops_shaping(&tags, &sig, &c.kvs) {
@@ -852,8 +857,9 @@ fn row_op(s: &Setting, op: &str, more: Vec<String>) -> Result<i32, i32> {
 
 /// set's run: checks, the locked write, then (the lock gone, the item read where it is now) the said line,
 /// the row's priority, a moved row and the rows taken or let go. Its exit.
-fn set_run(s: &Setting, c: &SetCall) -> Result<(), i32> {
+pub(super) fn set_run(s: &Setting, c: &SetCall) -> Result<(), i32> {
     let ends = Ends::read(s)?;
+    let c = &tagverb::early(s, c)?;
     let p = pre(s, c, &ends)?;
     let (mut f, before) = set_locked(s, c, &p, &ends)?;
     if c.file.is_empty() {
@@ -861,8 +867,8 @@ fn set_run(s: &Setting, c: &SetCall) -> Result<(), i32> {
             f = cur;
         }
     }
-    println!("{}: {}", c.slug, c.kvs.join(" "));
     let fs = f.to_string_lossy().into_owned();
+    println!("{}: {}", c.slug, tagverb::said(c, &fs));
     let done = !c.file.is_empty() || store::state_of(&s.dir, &fs) == "done";
     // priority= goes on the row too, as bump writes it: the order reads the row (item-list --order).
     for kv in c.kvs.iter().filter(|kv| key(kv) == "priority" && !done) {
@@ -1022,6 +1028,7 @@ fn link_run(s: &Setting, l: &LinkCall) -> Result<(), i32> {
         slug: l.slug.clone(),
         file: String::new(),
         kvs: l.kvs.clone(),
+        edits: Vec::new(),
     };
     set_run(s, &c)?;
     let Some(f) = find(s, &l.slug, true)? else {

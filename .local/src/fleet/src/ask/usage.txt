@@ -36,7 +36,9 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
     a later post on that blocker or of the same question joins it (exit 2).
   agent-ask released <id>             a routed ask's sheet row is closed: answer it `done`, once, so
                                       its resume runs (assume-due runs it)
-  agent-ask decision <id>             the human's answer on one line: question, answer, its meaning
+  agent-ask decision <id> [--brief]   the human's answer on one line: question, answer, its meaning;
+                                      --brief: whoever's answer stands and who gave it, as the brief
+                                      of the item it released says it
   agent-ask answer-names <id>         each option the human's answer names, one per line; none: free text
   agent-ask capability-keys           the keys of capabilities.md's human-only table, one per line
   agent-ask card <id>                 the ask as the human reads it: question, numbered

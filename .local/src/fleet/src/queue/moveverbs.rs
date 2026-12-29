@@ -531,7 +531,7 @@ pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<M
 }
 
 /// The move's checks before any write, under the lock: a start's holds, a cancel's guard and row refusal,
-/// a close ok's partial landing and close-check. Ok is the why the move records (a cancel's names its ask).
+/// a failed close's guard, a close ok's partial landing and close-check. Ok is the why the move records (a cancel's names its ask).
 fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Result<String, i32> {
     let (slug, fs) = (&m.slug, f.to_string_lossy().into_owned());
     if m.to == "running" {
@@ -548,6 +548,9 @@ fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Resul
         why = cancel_why(&m.why, &m.ask, "")
             .trim_end_matches('\n')
             .to_string();
+    }
+    if m.to == "done" && m.status == "failed" {
+        super::cancelverbs::failed_guard(&world(s)?, f)?;
     }
     let close_ok = m.to == "done" && m.status == "ok";
     if close_ok && store::field(f, "partial") == "yes" {
@@ -888,7 +891,16 @@ pub(super) fn judge_start(s: &Setting, slug: &str) -> Result<Option<Judged>, i32
     let fix = format!("dispatch starts it once that clears, or clear it first: an after: or tag wait by agent-queue set {slug} after= or tags= without it, a `takes <row>` gate by that row's tags, a row wait by closing the item it names");
     let (after, tags) = (store::field(&f, "after"), store::field(&f, "tags"));
     let rows = gate::taken_keys(&fs);
-    let refused = writers::start_gate(&world(s)?, slug, &after, &tags, "start", &fix, &fs).err();
+    let refused = writers::start_gate(
+        hold::Eval::new(&world(s)?),
+        slug,
+        &after,
+        &tags,
+        "start",
+        &fix,
+        &fs,
+    )
+    .err();
     Ok(Some(Judged {
         after,
         tags,
