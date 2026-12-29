@@ -395,6 +395,12 @@ fn chain_miss(chain: &str, shipped: &str) -> Option<String> {
         .then(|| format!("phone queue: {chain:?}, the Done card says {done:?}"))
 }
 
+/// Holds a queued item on an unanswered ask, as agent-queue lists it.
+fn on_ask(i: &mut Item) {
+    i.tags = "ask:a1".into();
+    i.extra.insert("hold".into(), "ask:a1 (pending)".into());
+}
+
 /// The fixture reaches the figures the phone shares: shipped counts the stray project's item, and
 /// on deck is the runnable count, not every queued item.
 fn fixture_reaches(figs: &std::collections::BTreeMap<String, i64>) {
@@ -418,10 +424,7 @@ fn every_card_figure_reads_the_same_on_every_surface() {
         (State::Queued, "q2"),
     ]);
     // w1 is held on an ask: in flight on its project's card, no slot's work.
-    q.items[0].tags = "ask:a1".into();
-    q.items[0]
-        .extra
-        .insert("hold".into(), "ask:a1 (pending)".into());
+    on_ask(&mut q.items[0]);
     q.items[1].project = "agent-runtime".into();
     let mut shipped = done_item("a", "agent-runtime", NOW);
     shipped.merged = Some("abc123".into());
