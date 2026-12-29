@@ -182,6 +182,11 @@ mod tests {
         let s = Scratch::new("bench-cli-findings");
         let missing = s.0.join("none").display().to_string();
         let bars = crate::bench::verbs::kpi_limits_at(std::path::Path::new(&missing));
-        assert_eq!(bars.to_json(), crate::json::parse(crate::bench_store::findings::DEFAULTS).unwrap().to_json());
+        assert_eq!(
+            bars.to_json(),
+            crate::json::parse(crate::bench_store::findings::DEFAULTS)
+                .unwrap()
+                .to_json()
+        );
     }
 }
