@@ -128,15 +128,6 @@ fn pts(n: f64) -> String {
     agent_core::fmt::counted(n.ceil().max(0.0) as usize, "point")
 }
 
-/// A value `jq`'s `//` keeps (neither null nor false nor empty here), else null.
-fn kept(v: &Value) -> Value {
-    if v.truthy() {
-        v.clone()
-    } else {
-        Value::Null
-    }
-}
-
 /// The usage reading's numbers: week and 5 hour use, the week's reset and how much of it is gone.
 fn calc_of(i: &Inputs, max_live: &Value) -> Calc {
     let seven = i.usage.at("seven_day");
@@ -206,7 +197,7 @@ pub fn row(i: &Inputs) -> Value {
         ("paced", Value::Bool(r.paced)),
         ("window", Value::Num(r.window)),
         ("reserve", Value::Num(i.room_reserve)),
-        ("plan", kept(i.usage.at("plan"))),
+        ("plan", json::truthy_or_null(i.usage.at("plan"))),
         ("reached", Value::Bool(r.reached)),
         ("parent", json::str_or_null(&i.parent)),
         ("alert", Value::Bool(i.alert != "off")),
@@ -214,8 +205,8 @@ pub fn row(i: &Inputs) -> Value {
         ("max_live_basis", json::str_or_null(&i.basis)),
         ("run_usd", text_num(&i.run_usd)),
         ("rpd", text_num(&i.rpd)),
-        ("usd_used", kept(i.usage.at("usd_used"))),
-        ("usd_max", kept(i.usage.at("usd_max"))),
+        ("usd_used", json::truthy_or_null(i.usage.at("usd_used"))),
+        ("usd_max", json::truthy_or_null(i.usage.at("usd_max"))),
         ("five_hour", num_or_null(r.five)),
         ("five_hour_resets", at(r.five_resets)),
         ("week_used", num_or_null(r.used)),
@@ -537,7 +528,7 @@ pub fn fleet(rows: &[Value], now: i64) -> Value {
         }
         m
     });
-    let rate = c.first().map(|r| kept(r.at("rate")));
+    let rate = c.first().map(|r| json::truthy_or_null(r.at("rate")));
     let runs_out = match burn {
         Some(b) if !p.is_empty() && b > 0.0 => steps
             .iter()

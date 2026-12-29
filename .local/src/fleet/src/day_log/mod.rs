@@ -158,12 +158,6 @@ fn items_mut<'a>(record: &'a mut Value, key: &str) -> &'a mut [Value] {
     }
 }
 
-/// `x` to `places` decimals, the exact value rounded, a tie to the even digit. `* 10 | round / 10`
-/// instead lifts 0.285 to 0.29, because the product rounds before the round.
-fn round(x: f64, places: usize) -> f64 {
-    format!("{x:.places$}").parse().unwrap_or(x)
-}
-
 /// Epoch seconds of an ISO stamp, its fraction kept; a stamp with no zone is local time.
 fn epoch(stamp: &str) -> Option<f64> {
     let (civil, rest) = (stamp.get(..19)?, stamp.get(19..)?);
