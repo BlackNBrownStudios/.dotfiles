@@ -464,7 +464,7 @@ mod cases;
 mod tests {
     use super::*;
 
-    const RULES: Rules = Rules {
+    pub(super) const RULES: Rules = Rules {
         partial: r"\((named|affected)\)$",
         stale_hours: 72.0,
         deploy_probes: "Production Smoke",
@@ -476,7 +476,7 @@ mod tests {
         )
     }
 
-    fn arr(rows: &[String]) -> String {
+    pub(super) fn arr(rows: &[String]) -> String {
         format!("[{}]", rows.join(","))
     }
 

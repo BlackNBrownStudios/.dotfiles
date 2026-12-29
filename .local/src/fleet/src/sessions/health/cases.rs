@@ -2,10 +2,11 @@
 //! `fleet-sessions store main-state|pr-stuck`, each test named as its bats case was and each run
 //! built as the bats `r`, `o`, `su` and `pr` helpers did (ar-11842).
 
+use super::tests::{arr, RULES};
 use super::*;
 
-const PARTIAL: &str = r"\((named|affected)\)$";
-const STALE: f64 = 72.0; // mechanism: the test pins the window the bats suite read, MAIN_STALE_HOURS's default
+const PARTIAL: &str = RULES.partial;
+const STALE: f64 = RULES.stale_hours;
 
 /// `r <title> <conclusion> <sha> <minute> [path]`: a completed run, the path its title's first word.
 fn r(title: &str, conclusion: &str, sha: &str, minute: u32) -> String {
@@ -33,10 +34,6 @@ fn o(name: &str, status: &str, sha: &str, minute: u32) -> String {
     format!(
         r#"{{"workflowName":"{name}","workflowPath":"{name}.yml","status":"{status}","conclusion":null,"headSha":"{sha}","createdAt":"2026-10-25T10:{minute:02}:00Z"}}"#
     )
-}
-
-fn arr(rows: &[String]) -> String {
-    format!("[{}]", rows.join(","))
 }
 
 fn at(minute: u32) -> i64 {
@@ -83,12 +80,12 @@ fn main_state_names_each_workflow_whose_latest_decided_run_failed_with_its_last_
         ""
     );
     // cancelled and running runs decide nothing; never green in the window reads -
-    let running = r#"{"workflowName":"Multi","status":"in_progress","conclusion":"","headSha":"y","createdAt":"2026-10-25T10:09:00Z"}"#;
+    let running = o("Multi", "in_progress", "y", 9);
     assert_eq!(
         ms(&[
             r("Multi", "failure", "r1", 1),
             r("Multi", "cancelled", "x", 2),
-            running.to_string()
+            running
         ]),
         "Multi\tr1\t-\t-"
     );
@@ -324,4 +321,5 @@ fn pr_stuck_names_a_pr_only_workflow_whose_newest_run_on_each_of_3_branches_fail
     assert_eq!(stuck(&on_main), "");
     // NEGATIVE CONTROL: a single failed PR run raises nothing
     assert_eq!(stuck(&three()[..1]), "");
+    // the fact key that keeps it one fact across new runs: shepherd::marks, a_fact_key_keeps_what_names_the_fact_and_drops_what_moves
 }

@@ -12,6 +12,17 @@ load 'common'
   assert_failure
 }
 
+@test "store main-state and pr-stuck read the rules from the environment (ar-1892, ar-1048)" {
+  old='{"workflowName":"HD","workflowPath":"hd.yml","status":"completed","conclusion":"failure","headSha":"h1","createdAt":"2026-10-21T10:00:00Z"}'
+  runs="[$old,$(r Tests success g1 1),$(r 'Multi (all)' success g2 2),$(r 'Multi (named)' failure r1 3)]"
+  run main_state <<<"$runs"
+  assert_output ''
+  MAIN_STALE_HOURS=200 run main_state <<<"$runs"
+  assert_output "$(printf 'HD\th1\t-\t-')"
+  FLEET_PARTIAL_RUNS='^$' run main_state <<<"$runs"
+  assert_output "$(printf 'Multi (named)\tr1\tg2\t-')"
+}
+
 @test "an open PR whose item closed without landing it is the item's: DONE, never green-unmerged (ar-5878)" {
   # db-527 closed cancelled with unity-core #1271 left open for a later run; agent-20 read STALLED 9.6h
   run b idle 0 0 0 30 1 0 1 1271 OPEN PASS 1 - 1/1 - - - - - 'moved:db-527 moved on (cancelled)'
