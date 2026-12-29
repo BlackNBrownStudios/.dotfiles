@@ -21,7 +21,6 @@ use hub_core::fleet_cost::FleetCost;
 use hub_core::gateway::Consumers;
 use hub_core::layout;
 use hub_core::sections::{self, Block};
-use hub_core::settings;
 use hub_core::spend_history::{self, Bar, DayView, History};
 use hub_core::table::Val;
 use ratatui::crossterm::event::KeyCode;
@@ -486,7 +485,6 @@ impl CostsView {
             at.push((*sec, out.len()));
             match *sec {
                 "burn" => out.extend(burn(&b.burn, p, w)),
-                "allowance" => out.extend(allowance(&b.pace, &b.burn, p, w)),
                 "consumers" => {
                     let open = consumers_open(self.consumers);
                     out.extend(consumers(&b.consumers, open, p, w))
@@ -618,81 +616,6 @@ fn consumers_open(set: Option<bool>) -> bool {
 
 /// Cells of the usage bar, brackets apart.
 const BAR_CELLS: usize = 10;
-
-/// Why the Allowance section has no allowance to show.
-fn pace_error(v: &settings::View) -> String {
-    v.error
-        .as_ref()
-        .map_or("no pace config", Shown::full)
-        .to_string()
-}
-
-/// The Allowance section: the burn allowance in force, and what it lets through.
-/// Read-only here: a window is set and ended in Settings (agent-web or the `settings` CLI).
-fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let dim = |s: &str| Span::styled(s.to_string(), p.dim());
-    let Some(a) = &v.allowance else {
-        let why = pace_error(v);
-        return vec![
-            clip_line(
-                Line::from(vec![dim("ALLOWANCE  "), Span::styled(why, p.bad())]),
-                w,
-            ),
-            Line::raw(""),
-        ];
-    };
-    let rate = |n: Option<f64>| n.map_or("-".to_string(), |n| format!("{n:.2}"));
-    let style = match &*a.level {
-        "bad" => p.bad(),
-        "warn" => p.warn(),
-        _ => p.good(),
-    };
-    let mut out = vec![clip_line(
-        Line::from(vec![
-            dim("ALLOWANCE  "),
-            Span::raw(match &a.default {
-                Some(d) => format!("{} ({}), default {d}", a.in_force, a.source),
-                None => format!("{} ({})", a.in_force, a.source),
-            }),
-        ]),
-        w,
-    )];
-    let spare = a
-        .spare
-        .map_or(String::new(), |n| format!(", {n} spare sessions"));
-    out.push(clip_line(
-        Line::from(vec![
-            dim("LETS THROUGH  "),
-            Span::styled(format!("{}/h now", rate(a.burn)), style),
-            Span::raw(format!(
-                " against {}/h sustainable and {}/h allowed{spare}",
-                rate(a.sustain),
-                rate(a.allowed)
-            )),
-        ]),
-        w,
-    ));
-    let wrote = a.as_of.map_or(b.no_data.to_string(), |t| clock(t, b.at));
-    let lag = if a.lagging {
-        format!("claude-acct's figures are for the allowance before this one (wrote them {wrote}); they catch up on its next run")
-    } else if a.as_of.is_some() {
-        format!("claude-acct wrote the figures {wrote}; a change shows there on its next run")
-    } else {
-        wrote
-    };
-    for l in wrap(&[format!("{lag}."), a.note.full().to_string()], " ", w) {
-        out.push(clip_line(Line::styled(l, p.dim()), w));
-    }
-    out.push(clip_line(
-        Line::styled(
-            "Set or end a window in Settings (agent-web or `settings`); its history is there too.",
-            p.dim(),
-        ),
-        w,
-    ));
-    out.push(Line::raw(""));
-    out
-}
 
 /// Session rows the day's table draws in 80 columns; the web table has the rest under its query.
 const SESS_ROWS: usize = 12;

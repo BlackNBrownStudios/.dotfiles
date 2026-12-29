@@ -1,5 +1,5 @@
 //! The plan of an item that names none: the one approved plan a hand session worked for the item's
-//! board row. A close ok writes it on the item (`plan:`, `phases:`, `phase_keys:`) before its tick
+//! board row. A close ok writes it on the item (`plan:`, `phases:`) before its tick
 //! (plantick), so the box is ticked and the plan's rows close whoever closes the item, a PR the merge
 //! queue merged with no session included. agent-land alone did this at its own landing, so 25 of 49
 //! items reap closed on a merged PR left their box open (2026-12-22, ar-11443).
@@ -8,7 +8,7 @@ use super::moveverbs::{Move, Moved};
 use super::owners;
 use super::plan;
 use super::planscan::record;
-use crate::json::{self, Value};
+use crate::json;
 use crate::plans;
 use crate::store::set::{pair, write_header, Pair};
 use std::fs;
@@ -44,7 +44,9 @@ fn stamp(item: &Path) {
 }
 
 /// The header fields of the plan the done item `text` landed, none when it names a plan or a phase
-/// itself, landed no PR, or has no plan [`plan_for_row`] finds with exactly one open phase.
+/// itself, takes other rows (their briefs may name the phase, agent-land's landed_phases reads them), landed
+/// no PR, or has no plan [`plan_for_row`] finds. The phases are the open lines that carry the item's row id
+/// when the plan's lines carry row ids (plan::at_row), else its one open phase.
 fn header(text: &str, store: &str, home: &str) -> Vec<Pair> {
     let Some(rec) = record(text) else {
         return vec![];
@@ -53,6 +55,7 @@ fn header(text: &str, store: &str, home: &str) -> Vec<Pair> {
     if rec.pr.is_empty()
         || rec.merged.is_empty()
         || !rec.plan.is_empty()
+        || !rec.takes.is_empty()
         || !owners::task_plan_phases(&rec.task).is_empty()
     {
         return vec![];
@@ -60,18 +63,25 @@ fn header(text: &str, store: &str, home: &str) -> Vec<Pair> {
     let key = rec.row.split_once(':').map_or("", |(_, k)| k);
     let one = || {
         let file = plan_for_row(store, key, &rec.slug, home)?;
-        let list = plan::phases(&Value::Arr(plans::phase_list(&file)).to_json()).ok()?;
-        let mut open = list.iter().filter(|p| p.state == "open");
+        let list = plan::of_file(&file);
+        let open = list.iter().filter(|p| p.state == "open");
+        let mine: Vec<&plan::Phase> = if list.iter().any(|p| p.row.is_some()) {
+            open.filter(|p| !key.is_empty() && p.row.as_deref() == Some(key))
+                .collect()
+        } else {
+            let open: Vec<_> = open.collect();
+            if open.len() == 1 {
+                open
+            } else {
+                vec![]
+            }
+        };
         // A sub-phase (`3b`) is no number a tick can place.
-        let n = open.next().filter(|_| open.next().is_none())?.n.text();
-        n.parse::<u64>().ok()?;
-        let keys = plan::keys_of(&list, &n)?;
-        let keys = Value::Arr(keys.into_iter().map(Value::Str).collect());
-        Some(vec![
-            pair("plan", &file),
-            pair("phases", &n),
-            pair("phase_keys", &keys.to_json()),
-        ])
+        let ns: Vec<String> = mine.iter().map(|p| plan::n_text(&p.n)).collect();
+        if ns.is_empty() || ns.iter().any(|n| n.parse::<u64>().is_err()) {
+            return None;
+        }
+        Some(vec![pair("plan", &file), pair("phases", &ns.join(" "))])
     };
     one().unwrap_or_default()
 }
@@ -179,10 +189,7 @@ mod tests {
             write(&f, &plan_text("the work", boxes));
             let got = header(&item(LANDED), &s.0.to_string_lossy(), "/h");
             let want = fs::canonicalize(&f).unwrap().display().to_string();
-            assert_eq!(got[0], pair("plan", &want));
-            assert_eq!(got[1], pair("phases", "2"));
-            assert_eq!(got[2].0, "phase_keys");
-            assert!(got[2].1.contains("write"), "{}", got[2].1);
+            assert_eq!(got, vec![pair("plan", &want), pair("phases", "2")]);
             fs::remove_file(f).unwrap();
         }
     }
@@ -250,6 +257,7 @@ mod tests {
             "pr: o/game#42\nmerged: abc\npartial: yes\n",
             "pr: o/game#42\ntags: validate\n",
             "pr: o/game#42\nplan: /p/own.md\nphases: 1\n",
+            "pr: o/game#42\nmerged: abc\ntakes: agent-runtime:ar-5\n",
         ] {
             assert_eq!(named(&s, &item(extra)), None, "{extra}");
         }
@@ -257,6 +265,27 @@ mod tests {
         assert_eq!(named(&s, &brief), None, "a brief that names its phase");
         // NEGATIVE CONTROL: with none of those, the same plan is named
         assert_eq!(named(&s, &item(LANDED)).as_deref(), Some("ar-7074.md"));
+    }
+
+    #[test]
+    fn a_plan_whose_lines_carry_rows_names_the_open_lines_of_the_items_row_alone() {
+        let s = Scratch::new("handplan-rows");
+        let f = s.0.join("_live/ar-7074.md");
+        let rows = |boxes: &str| {
+            write(&f, &plan_text("x", boxes));
+            let h = header(&item(LANDED), &s.0.to_string_lossy(), "/h");
+            h.iter().find(|(k, _)| k == "phases").map(|p| p.1.clone())
+        };
+        // Phase 1 is another row's: agent-land ticks it through that row's brief, and the close must not
+        // read phase 2 as the one left and tick it for this PR.
+        let other = "- [ ] 1. a <!-- row:ar-1 -->\n- [ ] 2. b <!-- row:ar-2 -->\n";
+        assert_eq!(rows(other), None, "no line carries the item's row");
+        let after = "- [x] 1. a <!-- row:ar-1 --> (#9)\n- [ ] 2. b <!-- row:ar-2 -->\n";
+        assert_eq!(rows(after), None, "one open line, another row's");
+        let mine = "- [ ] 1. a <!-- row:ar-7074 -->\n- [ ] 2. b <!-- row:ar-2 -->\n- [ ] 3. c <!-- row:ar-7074 -->\n";
+        assert_eq!(rows(mine).as_deref(), Some("1 3"));
+        let done = "- [x] 1. a <!-- row:ar-7074 --> (#9)\n- [ ] 2. b <!-- row:ar-2 -->\n";
+        assert_eq!(rows(done), None, "its line is ticked already");
     }
 
     #[test]

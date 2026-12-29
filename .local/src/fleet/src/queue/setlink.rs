@@ -446,16 +446,15 @@ fn landed_refusal(c: &SetCall, item_landed_by: &str, old_pr: &str, new_pr: &str)
 
 /// The written form of each key=value: takes the resolved rows, session its qualified name, after a word
 /// list, pr and open_pr a PR list (a space list, as agent-land and reap split it, ar-1228), phases a word
-/// list, title one line. `has_keys`: the item has phase_keys: (add --plan wrote them), so a hand after= is
-/// marked after_by_hand and a hand phases= drops the keys, as a number set by hand wins. The pairs to write and
-/// the header keys to drop.
+/// list, title one line. `planned`: add --plan filed the item, so a hand after= is marked after_by_hand. A hand
+/// phases= on it holds while no plan line carries its row: phases-resolve finds a marked line by the mark.
 fn writes(
     kvs: &[String],
     takes_set: &str,
     sessions: &[String],
-    mut has_keys: bool,
-) -> (Vec<(String, String)>, Vec<&'static str>) {
-    let (mut pairs, mut drop) = (Vec::new(), Vec::new());
+    planned: bool,
+) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
     let mut sessions = sessions.iter();
     for kv in kvs {
         let (k, v) = (key(kv), val(kv));
@@ -463,23 +462,19 @@ fn writes(
             "takes" => takes_set.to_string(),
             "session" => sessions.next().cloned().unwrap_or_default(),
             "after" => {
-                if has_keys {
+                if planned {
                     pairs.push(pair("after_by_hand", "yes"));
                 }
                 takes::word_list(v).join(" ")
             }
             "pr" | "open_pr" => admit::pr_list(v).join(" "),
-            "phases" => {
-                drop.push("phase_keys");
-                has_keys = false;
-                takes::word_list(v).join(" ")
-            }
+            "phases" => takes::word_list(v).join(" "),
             "title" => oneline(v),
             _ => v.to_string(),
         };
         pairs.push(pair(k, &v));
     }
-    (pairs, drop)
+    pairs
 }
 
 /// The checks of each key=value before the lock, in the order the bash set ran them, and what they resolve:
@@ -814,11 +809,12 @@ fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf
         owner: hold::head(&fs, "owner"),
         takes: takes::item_takes(&fs),
     };
-    let (pairs, mut drop) = writes(
+    let mut drop = Vec::new();
+    let pairs = writes(
         &c.kvs,
         &p.takes_set,
         &p.sessions,
-        !hold::head(&fs, "phase_keys").is_empty(),
+        !hold::head(&fs, "plan").is_empty(),
     );
     let set_merged = c.kvs.iter().any(|kv| key(kv) == "merged");
     if let Some(kv) = c.kvs.iter().rev().find(|kv| key(kv) == "pr") {
@@ -1402,21 +1398,22 @@ mod tests {
     }
 
     #[test]
-    fn writes_shape_each_value_and_drop_phase_keys_on_a_hand_phases() {
+    fn writes_shape_each_value_and_mark_a_hand_after_on_a_plan_item() {
         let kvs = words("after=a,b,a pr=https://github.com/o/r/pull/7,o/r#8 session=x title=t");
-        let (pairs, drop) = writes(&kvs, "", &["w:x".into()], true);
+        let pairs = writes(&kvs, "", &["w:x".into()], true);
         let get = |k: &str| pairs.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str());
         assert_eq!(get("after"), Some("a b"));
         assert_eq!(get("after_by_hand"), Some("yes"));
         assert_eq!(get("pr"), Some("o/r#7 o/r#8"));
         assert_eq!(get("session"), Some("w:x"));
-        assert!(drop.is_empty());
-        let (pairs, drop) = writes(&words("phases=3,4 after=a takes=x"), "ar:ar-1", &[], true);
-        assert_eq!(drop, ["phase_keys"]);
+        let pairs = writes(&words("phases=3,4 takes=x"), "ar:ar-1", &[], true);
         assert!(
             !pairs.iter().any(|(k, _)| k == "after_by_hand"),
-            "phases= first: no keys left"
+            "no after=, no mark"
         );
+        // NEGATIVE CONTROL: a hand after= on an item add --plan did not file is no plan order to keep.
+        let plain = writes(&words("after=a"), "", &[], false);
+        assert!(!plain.iter().any(|(k, _)| k == "after_by_hand"));
         assert!(pairs.contains(&pair("takes", "ar:ar-1")));
         assert!(pairs.contains(&pair("phases", "3 4")));
     }

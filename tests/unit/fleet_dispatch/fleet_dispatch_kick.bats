@@ -28,7 +28,7 @@ load 'fleet_dispatch_kick'
 
 @test "kick starts no more than the room" {
   two_items
-  export ACCT_FLEET_CAP=1
+  run_room 1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   [ -n "$(qitem running fix-game)" ] || fail "the first item did not start"
@@ -85,7 +85,10 @@ load 'fleet_dispatch_kick'
 
 @test "a kick during a pass's reap and triage starts beside it, and the pass counts that start against its own room (ar-6547)" {
   two_items
-  export ACCT_FLEET_CAP=1 REPO_ROOT
+  run_room 1
+  export REPO_ROOT
+  memory_moves
+  stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; memory-moves -1; case "$*" in *repos/app*) echo app-agent-1 ;; *) echo game-agent-1 ;; esac'
   # The pass's triage runs a kick, as a wake during its reap and triage would.
   stub fleet-triage '[ "${1:-}" = triage ] || exit 0
 [ -e "$FLEET_DISPATCH_DIR/.beside-open" ] && echo open > "$NOTES_FIXTURE/triage-mark"
@@ -96,8 +99,8 @@ load 'fleet_dispatch_kick'
   run cat "$NOTES_FIXTURE/triage-kick"
   assert_output --partial 'kick: started queue item'
   [ -n "$(qitem running fix-game)" ] || fail "the kick during the pass's triage did not start"
-  # The fleet state document predates the kick's start: the pass counts it live, so it starts past no target.
-  [ -n "$(qitem queued fix-app)" ] || fail "the pass started past the pace target beside the kick's start"
+  # The kick's start took the one session of memory, which the pass reads after it.
+  [ -n "$(qitem queued fix-app)" ] || fail "the pass started past the memory the kick's start took"
   [ ! -e "$FLEET_DISPATCH_DIR/.beside-open" ] || fail "the pass left its window open"
 }
 
@@ -162,11 +165,11 @@ tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2
 }
 
 
-@test "a close during a pass's starts gets its slot in the same pass, its own start counted live (ar-7893)" {
+@test "a close during a pass's starts gets its slot in the same pass (ar-7893)" {
   close_during_starts
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'a wake landed during the pass'\''s starts (1796000000 test: a session closed): 1 more fit (1 of 2 live)'
+  assert_output --partial 'a wake landed during the pass'\''s starts (1796000000 test: a session closed): 1 more fit'
   [ -n "$(qitem running fix-game)" ] || fail "the pass did not start its first item"
   [ -n "$(qitem running fix-app)" ] || fail "the slot the close freed waited for the next pass"
   refute_output --partial 'dispatch_kick_start'   # the re-read noted the wake it served, so the reopen starts no kick
@@ -184,21 +187,8 @@ tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2
 }
 
 
-@test "kick at the pace target starts nothing" {
-  game_ready
-  agent-queue add --project game --slug mine "mine"
-  export ACCT_FLEET_CAP=6
-  fleet_state 6
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
-  assert_success
-  assert_output --partial 'kick: at the pace target (6 of 6 live), starting nothing'
-  assert_not_called 'wt new'
-}
-
-
-# ar-6560: 21 to 23 of 25 sessions live and a close's kick started nothing, logged as "at the pace target". The
-# sessions were under the target; the run units were not (a heavy session holds 2), and the line named the wrong bound.
-@test "a kick with sessions under the pace target but every run unit held says the run units, not the pace target (ar-6560)" {
+# ar-6560: the line names the bound that held: the run units in use and the memory left, not the session count.
+@test "a kick with no run unit free starts nothing and names the units held and this machine's memory (ar-6560)" {
   game_ready
   agent-queue add --project game --slug mine "mine"
   started_item big-one lab:lab-big-1 run '' human running
@@ -206,20 +196,19 @@ tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2
   sed -i '/^started:/a weight: heavy' "$AGENT_QUEUE_DIR"/running/*-big-*.md
   [ "$(grep -l '^weight: heavy' "$AGENT_QUEUE_DIR"/running/*-big-*.md | wc -l)" = 2 ] || fail "the fixture items are not heavy"
   printf 'lab-big-1\nlab-big-2\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  export ACCT_FLEET_CAP=4
+  run_room 0
   fleet_state 2
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
-  assert_output --partial 'kick: run units full (4 of 4 held by this runner'\''s sessions, this machine'\''s memory room '
-  assert_output --partial '; 2 of 4 sessions live), starting nothing'
-  refute_output --partial 'at the pace target'
+  assert_output --partial 'kick: run units full (4 held by this runner'\''s sessions, this machine'\''s memory room 0; '
+  assert_output --partial 'sessions live), starting nothing'
   assert_not_called 'wt new'
   # Negative control: one unit free and the item starts.
-  export ACCT_FLEET_CAP=5
+  run_room 1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   refute_output --partial 'run units full'
-  [ -n "$(qitem running mine)" ] || fail "a free unit under the target did not start the item"
+  [ -n "$(qitem running mine)" ] || fail "a free unit did not start the item"
 }
 
 
@@ -255,20 +244,6 @@ tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2
   assert_not_called 'wt new'
   [ -n "$(qitem queued mine)" ] || fail "a stood-down kick moved the item"
   [ ! -e "$FLEET_DISPATCH_DIR/.lock" ] || fail "a stood-down kick took the pass lock"
-}
-
-
-@test "a burst of kicks counts the sessions the last one started, so the stale fleet state does not let them past the pace target" {
-  two_items
-  export ACCT_FLEET_CAP=6
-  fleet_state 5 1   # five live sessions, written a minute ago: a gap of one, whatever starts after
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
-  assert_success
-  [ -n "$(qitem running fix-game)" ] || fail "the first kick did not start"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
-  assert_success
-  assert_output --partial 'kick: at the pace target (6 of 6 live), starting nothing'
-  [ -n "$(qitem queued fix-app)" ] || fail "the second kick started past the pace target"
 }
 
 

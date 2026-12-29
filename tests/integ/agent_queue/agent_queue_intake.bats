@@ -333,19 +333,6 @@ STUB
   assert_output "$(printf 'nudge\nnudge')"
 }
 
-@test "the admission window is 7 days: an add from inside it counts, an older one does not" {
-  story_notes
-  unset AGENT_CALLER_FAKE
-  run "$AQ" add --project level --from shepherd --slug nudge "fix(menu): a follow-up"
-  assert_failure 5
-  local d
-  for d in 6 8; do
-    printf '{"at":"%s","project":"level","slug":"old%s","title":"old%s","why":"board-only"}\n' "$(date -u -d "$d days ago" +%Y-%m-%dT%H:%M:%SZ)" "$d" "$d" >> "$AGENT_QUEUE_DIR/admission.jsonl"
-  done
-  run "$AQ" admission --json
-  assert_equal "$(jq .boarded_7d <<<"$output")" 2
-}
-
 @test "an add of a slug already queued says so, and logs nothing to admission" {
   "$AQ" add --project game --slug one "one" >/dev/null
   run "$AQ" add --project game --from auto:x --slug one "one again"

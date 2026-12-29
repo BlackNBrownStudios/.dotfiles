@@ -1405,6 +1405,7 @@ Usage:
   agentctl disable <name>        Set it to no and reload (survives reload; the conf stays untouched)
   agentctl enabled <name>        Exit 0 when it is on, else 1 naming the switch (the unit's start check)
   agentctl stage-free <name>     Exit 0 unless the flow stage its conf names (STAGE=) is held (the unit's start check)
+  agentctl catch-up              Start each runner whose last start a runners hold skipped, once none stands (runners-catch-up.path)
   agentctl liveness [--peek]     Exit 1 naming each runner not running at its times (the fleet-liveness probe); --peek shows each fault at once and counts no pass
   agentctl logs <name> [-f]      Tail merged stdout+stderr+inbox (use -f to follow)
   agentctl reload [--if-stale]   Rescan agents/, regenerate timers, daemon-reload; --if-stale only when a timer lags its conf
@@ -1485,6 +1486,7 @@ case "${1:-}" in
     disable)           shift; cmd_disable "$@" ;;
     enabled)           shift; cmd_enabled "$@" ;;
     stage-free)        shift; cmd_stage_free "$@" ;;
+    catch-up)          shift; cmd_catch_up "$@" ;;
     liveness)          shift; cmd_liveness "$@" ;;
     logs)              shift; cmd_logs "$@" ;;
     reload)            shift; cmd_reload "$@" ;;

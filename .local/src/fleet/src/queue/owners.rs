@@ -795,6 +795,9 @@ mod tests {
         };
         let (old, new) = (head("old", "1", ""), head("new", "2", ""));
         assert_eq!(ahead(&old, new.clone()).as_deref(), Some("new"));
+        let mut elsewhere = item("slug: else\nrow: a:ar-8\nqueued: 3", "t");
+        elsewhere.state = "running".into();
+        assert_eq!(ahead(&old, elsewhere), None, "another row holds nothing");
         assert_eq!(
             ahead(&new, old.clone()),
             None,

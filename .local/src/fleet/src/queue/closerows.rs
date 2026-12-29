@@ -568,6 +568,12 @@ mod tests {
         ]);
         let said = close_row(&n, "s", &h, false, &none);
         assert_eq!(said, Some(Err("agent-queue: s is done, but its board row ar-7 on ar may still be open (refused): notes ptask ar  done ar-7 --proof item:s".to_string())));
+        let n = Fake::new(&[(" done ", 1, "no\nrefused"), ("list --all", 1, "")]);
+        let said = close_row(&n, "s", &h, false, &none);
+        assert!(
+            matches!(&said, Some(Err(_))),
+            "a board that cannot be read is warned about"
+        );
         let n = Fake::new(&[
             (" done ", 1, "1 open child row(s) (ar-8)"),
             (" unstart ", 0, ""),

@@ -7,9 +7,10 @@ name: main's fleet fronts
 on:
   push:
     branches: [main]
+# actions: write starts tests.yml on main when no queue run tested the commit (ar-11871).
 permissions:
   contents: read
-  actions: read
+  actions: write
 # A silent git transfer ends after 20 s, inside the checkout's guard (tests.yml; unit/text_only_checkout.bats).
 env:
   GIT_HTTP_LOW_SPEED_LIMIT: 1
@@ -22,7 +23,7 @@ jobs:
     timeout-minutes: 10
     steps:
       # The actions alone: the key reads git ids, which blob:none keeps.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
         with:
           filter: blob:none
@@ -45,7 +46,9 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # Any status: gate has passed, but the run may still draw its results, or be cancelled there by queue-guard.
-      # A forced merge or a direct push has no queue run: the next scheduled tests.yml run saves its fronts.
+      # A merge around the queue (unjam's bypass, agent-land --outage, the GitHub UI) has no queue run: the
+      # next step starts tests.yml on main, whose manual run saves the fronts (queue-bin-save), so private
+      # PRs do not go red until the next schedule run (e92c16aca, 2026-12-28, ar-11871).
       - name: The queue run that tested this commit
         id: run
         if: steps.bin.outputs.cache-hit != 'true'
@@ -53,8 +56,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?event=merge_group&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0].id // empty')
-          [ -n "$id" ] || echo "::warning::no merge queue run tested $GITHUB_SHA; the next scheduled tests run saves its fronts"
           echo "id=$id" >>"$GITHUB_OUTPUT"
+      - name: Start a tests run on main to save the fronts
+        if: steps.bin.outputs.cache-hit != 'true' && steps.run.outputs.id == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "::warning::no merge queue run tested $GITHUB_SHA; starting tests.yml on main, whose run saves its fronts"
+          gh workflow run tests.yml --repo "$GITHUB_REPOSITORY" --ref main
       - name: Download the front binaries
         if: steps.run.outputs.id != ''
         timeout-minutes: 2

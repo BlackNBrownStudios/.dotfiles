@@ -1,4 +1,4 @@
-//! Reads of the active queue items once a pass (bash-callgraph's depth 1 of settle and fill, plan
+//! Reads of the active queue items once a pass (the call graph's depth 1 of settle and fill, plan
 //! P128): each item's session line, and the live sessions each project class is short of its floor.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), the items on stdin:

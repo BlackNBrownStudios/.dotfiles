@@ -769,6 +769,23 @@ mod tests {
             judge_line(&a("status: pending\njudge: answer:go\nassume_answer: go\nassume_at: 2026-12-10T13:05:00Z\n")),
             "Judge: assumes \"go\" at 13:05 unless you reply"
         );
+        assert_eq!(
+            judge_line(&a("judge: error\njudge_reason: the call failed\n")),
+            "Judge: error - the call failed"
+        );
+        let live =
+            "answered_by: judge\njudge: take-recommend\njudge_rule: ship_deploy\njudge_reason: r\n";
+        assert_eq!(judge_line(&a(live)), "Judge: answered (ship_deploy) - r");
+        assert_eq!(
+            judge_line(&a(&format!("{live}judge_override: wrong\n"))),
+            "Judge: answered, overridden: wrong (ship_deploy) - r"
+        );
+        assert_eq!(
+            judge_line(&a(
+                "status: pending\njudge: take-recommend\njudge_rule: ship_deploy\njudge_reason: landing is standing\n"
+            )),
+            "Judge: would take the recommendation, type not proven (ship_deploy) - landing is standing"
+        );
     }
 
     #[test]
