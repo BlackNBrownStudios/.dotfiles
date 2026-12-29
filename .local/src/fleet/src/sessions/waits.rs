@@ -64,6 +64,11 @@ fn queue_match(cmd: &str, gate: &str) -> bool {
     })
 }
 
+/// The mark a session puts on a long test run its PR's gate asks for (`gate-test-run <cap> <command>`, a
+/// script in .local/bin that kills its command at the cap): read as its own wait, `marked`, so it outlasts
+/// FLEET_SHELL_STALE_MIN like a queue gate without reading as a PR waiting its landing turn (ar-11860).
+const MARKED_RUN: &str = "gate-test-run";
+
 /// The texts of FLEET_QUEUE_GATES (`|`-separated); a blank one names no gate.
 fn gate_texts(gates: &str) -> impl Iterator<Item = &str> {
     gates.split('|').filter(|g| !g.trim().is_empty())
@@ -156,7 +161,7 @@ fn argv_lines(conf: &str) -> Vec<(String, Ere)> {
 }
 
 /// `queue` when one of `procs` is a FLEET_QUEUE_GATES process (a gate waiting its landing turn,
-/// which ends itself), else `gate`, `test` or `build` when one runs such a line of the time-use
+/// which ends itself), else `marked` for a `gate-test-run` (MARKED_RUN), else `gate`, `test` or `build` when one runs such a line of the time-use
 /// conf (`conf`, gate before test before build whatever the line order), else `checkout` for a
 /// live Git checkout, else nothing. A background subagent's commands run in its own worktree and a
 /// gate script may cd elsewhere (2026-11-03 agent-49 read STALLED mid-gate on #1669), but both stay
@@ -173,6 +178,9 @@ pub fn live_wait(procs: &[(String, String)], gates: &str, conf: &str) -> Option<
     }
     if cmds.iter().any(|c| queue_gate(c, gates)) {
         return Some("queue");
+    }
+    if cmds.iter().any(|c| queue_match(c, MARKED_RUN)) {
+        return Some("marked");
     }
     let checkout = cmds.iter().any(|c| git_checkout(c));
     if let Ok(text) = fs::read(conf) {
@@ -520,6 +528,19 @@ mod tests {
         assert_eq!(live_wait(&[], GATES, c), None);
         let q = p(&["bats", "agent-land 5"]);
         assert_eq!(queue_gates(&q, GATES), vec![&q[1]]);
+        // A gate-test-run is marked, after a queue gate and before the conf; never a queue gate
+        // itself, so the landing ages (qwait) and the pace count's queued() leave it out (ar-11860).
+        let m = p(&[
+            "bash /h/.local/bin/gate-test-run 6h ssh asus drill",
+            "bats t",
+        ]);
+        assert_eq!(live_wait(&m, GATES, c), Some("marked"));
+        assert!(queue_gates(&m, GATES).is_empty());
+        assert_eq!(
+            live_wait(&p(&["gate-test-run 6h x", "agent-land 5"]), GATES, c),
+            Some("queue")
+        );
+        assert_eq!(live_wait(&p(&["cat gate-test-run"]), GATES, c), None);
     }
 
     #[test]

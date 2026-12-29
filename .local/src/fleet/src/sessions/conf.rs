@@ -3,11 +3,11 @@
 //! collect` child of a pass load the same Conf from the same env, so no setting crosses a command
 //! line, and each version fleet-close-diff builds judges under its own. The structs each step reads (pass::Pass, collect::Cfg, driver::Cfg) are views of it.
 
-use super::ledger::Ledger;
 use super::pass::Pass;
 use super::{browsers, bucket, close, collect, driver, facts, health};
 use crate::defaults::{whole, Defaults};
 use crate::json::{self, Value};
+use crate::shepherd::marks::Ledger;
 use crate::{env_set, which};
 use agent_core::settings::{checkout, Settings};
 use agent_core::store;
@@ -100,7 +100,7 @@ pub struct Conf {
     pub local: PathBuf,
     /// The state document (agent_core::vocab).
     pub state: PathBuf,
-    /// The shepherd's ledger (shepherd-stores.sh LEDGER). Its files are ledger.rs's: `labels/<sid>`
+    /// The shepherd's ledger (shepherd-stores.sh LEDGER). Its files are marks.rs's: `labels/<sid>`
     /// (one label a line), `.closed/<sid>` (the close claim) and `nudges.jsonl` (every claim taken).
     pub ledger: LedgerPaths,
     /// The bucket order, a space between.

@@ -242,7 +242,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   # NEGATIVE CONTROL: a single failed PR run raises nothing
   run pr_stuck <<<"[$(pr feat/a startup_failure 11 1)]"
   assert_output ''
-  # the fact key that keeps it one fact across new runs: fleet crate sessions::ledger, a_fact_key_keeps_what_names_the_fact_and_drops_what_moves
+  # the fact key that keeps it one fact across new runs: fleet crate shepherd::marks, a_fact_key_keeps_what_names_the_fact_and_drops_what_moves
 }
 
 @test "end to end: a PR-only workflow failing to start on every PR is its own NIGHTLY row, not a base red; one failed PR run none (ar-9632)" {

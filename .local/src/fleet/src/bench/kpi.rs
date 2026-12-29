@@ -18,6 +18,7 @@
 
 use super::board::{values, values_with};
 use super::vals::{add, cnt};
+pub(super) use crate::bench_store::canary::{canary_batch, canary_verdict, graded, Canary};
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -31,7 +32,7 @@ const REWORK: [(&str, i64, &str); 2] = [
 ];
 
 /// Which way is better: -1 lower, 1 higher, 0 neither (sessions is volume, not quality).
-const BETTER: [(&str, i8); 26] = [
+const BETTER: [(&str, i8); 27] = [
     ("sessions", 0),
     ("merged_prs", 0),
     ("revert_rate", -1),
@@ -50,6 +51,7 @@ const BETTER: [(&str, i8); 26] = [
     ("tool_chars_per_call", -1),
     ("locate_read_share", -1),
     ("reread_share", -1),
+    ("hub_open_share", 1),
     ("cache_write_share", -1),
     ("start_share", -1),
     ("start_context_median", -1),
@@ -130,34 +132,6 @@ pub(super) fn in_win(v: &Value, since: i64, t: i64) -> bool {
         && json::cmp(v, &Value::Num(t as f64)) != Ordering::Greater
 }
 
-/// The `-<yyyy>w<ww>` a canary run slug names, before a `-`, the end or a final newline (jq's `$`;
-/// canary_slug).
-fn run_week(s: &str) -> Option<&str> {
-    let b = s.as_bytes();
-    (0..b.len()).find_map(|i| {
-        let w = b.get(i + 1..i + 8)?;
-        let shape = b[i] == b'-'
-            && w[..4].iter().all(u8::is_ascii_digit)
-            && w[4] == b'w'
-            && w[5..].iter().all(u8::is_ascii_digit);
-        let end = match b.get(i + 8) {
-            None | Some(b'-') => true,
-            Some(b'\n') => i + 9 == b.len(),
-            _ => false,
-        };
-        (shape && end).then(|| &s[i + 1..i + 8])
-    })
-}
-
-/// The entry's `canary_batch`: the ISO week a score ran in, as its run slug names it, else as its
-/// epoch falls.
-pub(super) fn canary_batch(r: &Value) -> String {
-    match r.at("run").as_str().and_then(run_week) {
-        Some(w) => w.to_string(),
-        None => clock::local_iso_week(r.at("epoch").as_f64().unwrap_or(0.0) as i64),
-    }
-}
-
 /// The entry's `canary_base`: claude as dispatch runs it, no pinned effort, the full context.
 pub(super) fn canary_base(r: &Value) -> bool {
     let claude = Value::Str("claude".into());
@@ -166,80 +140,6 @@ pub(super) fn canary_base(r: &Value) -> bool {
     r.or("harness", &claude) == &claude
         && r.or("effort", &none) == &none
         && r.or("context", &full) == &full
-}
-
-/// A canary score row and its pass once graded (the entry's `canary_graded`): null for an
-/// instrument fault, a runner not found (rc 127), an oracle that could not run (rc 98), and every
-/// run of a batch whose positive control failed on its latest run of a task.
-pub(super) struct Canary {
-    pub(super) row: Value,
-    pub(super) pass: Value,
-    /// jq's `instrument: true`: the fault that made it not run
-    pub(super) fault: bool,
-}
-
-pub(super) fn graded(k: Vec<Value>) -> Vec<Canary> {
-    let batch: Vec<String> = k.iter().map(canary_batch).collect();
-    // max_by keeps the last of the newest
-    let mut latest: HashMap<(String, String), usize> = HashMap::new();
-    for (i, r) in k.iter().enumerate() {
-        if r.at("control") != &Value::Bool(true) || r.at("pass") == &Value::Null {
-            continue;
-        }
-        let g = (batch[i].clone(), r.at("id").to_json());
-        let newer = latest
-            .get(&g)
-            .is_none_or(|&j| json::cmp(r.at("epoch"), k[j].at("epoch")) != Ordering::Less);
-        if newer {
-            latest.insert(g, i);
-        }
-    }
-    let bad: HashSet<&str> = latest
-        .values()
-        .filter(|&&j| k[j].at("pass") == &Value::Bool(false))
-        .map(|&j| batch[j].as_str())
-        .collect();
-    let fault: Vec<bool> = k
-        .iter()
-        .zip(&batch)
-        .map(|(r, b)| {
-            let rc = r.at("rc");
-            rc == &Value::Num(127.0) || rc == &Value::Num(98.0) || bad.contains(b.as_str())
-        })
-        .collect();
-    k.into_iter()
-        .zip(fault)
-        .map(|(row, f)| Canary {
-            pass: if f {
-                Value::Null
-            } else {
-                row.at("pass").clone()
-            },
-            row,
-            fault: f,
-        })
-        .collect()
-}
-
-/// canary verdict's word for `run` (canary_cmd's verdict): its newest graded score as
-/// instrument, not-run, pass or fail, with that score; none when it has no score.
-pub(super) fn canary_verdict(k: Vec<Value>, run: &str) -> Option<(&'static str, Canary)> {
-    let run = Value::Str(run.into());
-    // max_by keeps the last of the newest, as jq's does
-    let newest = graded(k)
-        .into_iter()
-        .filter(|g| g.row.at("run") == &run)
-        .max_by(|a, b| json::cmp(a.row.at("epoch"), b.row.at("epoch")))?;
-    let word = if newest.fault || newest.row.at("instrument").truthy() {
-        "instrument"
-    } else if newest.pass == Value::Null {
-        "not-run"
-    } else if newest.pass.truthy() {
-        "pass"
-    } else {
-        "fail"
-    };
-    Some((word, newest))
 }
 
 /// The rows a window reads, each as jq's `--slurpfile` read its file: `$o` the newest outcome row
@@ -514,6 +414,7 @@ impl Rows {
         let ctx = per(&tp, &["totals", "context"], &["merged_prs"]);
         let ctx = ctx.as_f64().map_or(ctx, |x| Value::Num(x.round()));
         let reads = |k: &str| w(&["reads", k], &["reads", "reads"]);
+        let hub = w(&["hub_opens", "opened"], &["hub_opens", "sessions"]);
         let start_med = (tw.iter().map(|r| r.at("start_context_median")))
             .filter(|v| v.as_f64().is_some())
             .collect();
@@ -529,6 +430,7 @@ impl Rows {
             ),
             ("locate_read_share", reads("locate_then_read")),
             ("reread_share", reads("reread_same_lines")),
+            ("hub_open_share", hub),
             (
                 "cache_write_share",
                 w(&["totals", "cache_write"], &["totals", "context"]),
@@ -1107,16 +1009,6 @@ mod tests {
         assert!(got("").is_empty(), "an empty list has no key");
         assert_eq!(got("a b"), ["a", "b"]);
         assert_eq!(got("a  b"), ["a", "", "b"]);
-    }
-
-    #[test]
-    fn a_run_week_ends_the_slug_or_comes_before_a_dash_or_a_final_newline() {
-        assert_eq!(run_week("canary-2025w01"), Some("2025w01"));
-        assert_eq!(run_week("canary-2025w01-b"), Some("2025w01"));
-        assert_eq!(run_week("canary-2025w01\n"), Some("2025w01"));
-        assert_eq!(run_week("canary-2025w01\nb"), None);
-        assert_eq!(run_week("canary-2025w012"), None);
-        assert_eq!(run_week("x-25w01-2025w02"), Some("2025w02"));
     }
 
     #[test]
