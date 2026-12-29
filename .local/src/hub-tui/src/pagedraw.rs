@@ -54,6 +54,44 @@ impl Draw<'_> {
         out
     }
 
+    /// A line as page.js draws it: one of dim runs is a caption, cut to one row; one with a
+    /// plain figure is body text, and one wider than the pane wraps between words, a labelled
+    /// line's further lines under its words. A line that fits keeps its own spacing.
+    fn body(&self, runs: &[Run]) -> Vec<Line<'static>> {
+        let spans = self.runs(runs);
+        let wide = spans.iter().map(|s| fit::len(&s.content)).sum::<usize>() > self.w;
+        if self.w == 0 || !wide || runs.iter().all(|r| r.tone == Tone::Dim) {
+            return vec![self.line(spans)];
+        }
+        let label = runs.len() > 1 && runs[0].tone == Tone::Dim;
+        let hang = if label {
+            fit::len(runs[0].text.full()) + 1
+        } else {
+            0
+        }
+        .min(self.w / 2);
+        let (mut lines, mut used, mut fresh) = (vec![vec![]], 0, true);
+        for r in runs {
+            for word in r.text.full().split_whitespace() {
+                let n = fit::len(word);
+                if !fresh && used + 1 + n > self.w {
+                    lines.push(vec![Span::raw(" ".repeat(hang))]);
+                    (used, fresh) = (hang, true);
+                }
+                if !fresh {
+                    lines.last_mut().unwrap().push(Span::raw(" "));
+                    used += 1;
+                }
+                lines
+                    .last_mut()
+                    .unwrap()
+                    .push(Span::styled(word.to_string(), self.style(r.tone)));
+                (used, fresh) = (used + n, false);
+            }
+        }
+        lines.into_iter().map(|l| self.line(l)).collect()
+    }
+
     /// A keyed fold opens by its reader's key; one with no key draws open.
     fn is_open(&self, f: Option<&hub_core::view::Fold>) -> bool {
         f.is_none_or(|f| f.hotkey.is_none() || (self.open)(f.key))
@@ -137,7 +175,7 @@ impl Draw<'_> {
 
     fn part(&self, part: &Part, out: &mut Vec<Line<'static>>) {
         match part {
-            Part::Line { runs } => out.push(self.line(self.runs(runs))),
+            Part::Line { runs } => out.extend(self.body(runs)),
             Part::Keys { keys } => out.push(self.line(vec![Span::styled(*keys, self.p.dim())])),
             Part::Tiles { tiles } => {
                 // Tiles fill a line, and one that would pass the pane starts the next.

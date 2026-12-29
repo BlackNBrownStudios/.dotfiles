@@ -266,6 +266,29 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
 }
 
 #[test]
+fn a_long_note_line_wraps_under_its_label() {
+    // The deleted hand-drawn Activity wrapped its lines; pagedraw wraps body text the same way.
+    let mut c = fixture().cards[0].clone();
+    c.status.rows[0].value = Shown::note("one two three four five six seven eight nine ten");
+    let l: Vec<String> = described(&c, &a_page(), "activity", Palette { no_color: true }, 30)
+        .iter()
+        .map(plain)
+        .collect();
+    let at = l
+        .iter()
+        .position(|x| x.starts_with("Done one"))
+        .expect("the Done line");
+    assert_eq!(
+        l[at..at + 3],
+        [
+            "Done one two three four five",
+            "     six seven eight nine ten",
+            "Needs you nothing."
+        ]
+    );
+}
+
+#[test]
 fn each_inner_tab_draws_its_own_part_and_rows_leaves_the_body_to_the_rows() {
     let pr = fixture();
     let mut pg = a_page();

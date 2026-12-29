@@ -283,6 +283,9 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   assert.match(act, /id="sec-p-shipped">Shipped<\/h2><div class="cline muted">none yet<\/div>/);
   assert.match(act, /id="sec-p-timeline">Timeline <span class="n">5<\/span><\/h2>.*<span class="muted">PRs: the origin is not GitHub<\/span>/s);
   assert.match(act, /<a class="bad" href="https:\/\/ci\.example\/run\/1" target="_blank" rel="noopener">2h  commit  fix the menu  CI red<\/a>/);
+  // A red event keeps its red, a link one too (.cline a is the accent).
+  const css = readFileSync(new URL("app.css", dir), "utf8");
+  assert.match(css, /span\.bad, \.cline a\.bad \{ color: var\(--b-needs\); \}/);
   assert.match(act, /3h  PR      #7 opened: &lt;menu&gt;<\/div><div class="cline"><span class="muted">\+3 older<\/span><\/div>/);
   // The note is the card's: who wrote it, its headline, each labelled line with its uncut words.
   assert.match(act, /id="sec-p-note">Agent note<\/h2><div class="cline muted">model-written, 2026-11-05<\/div><div class="cline cbody">landed it<\/div><div class="cline cbody"><span class="muted">Done<\/span> the arena \(#9\)\.<\/div>/);
