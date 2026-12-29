@@ -53,13 +53,13 @@ load 'main'
   assert_output --partial 'stale: policy changed'
 }
 
-@test "tier3 gate: only rows tier 3 alone holds back; a requested row goes, decisions, devices, the human's machine and lower tiers stay out" {
+@test "tier3 gate: only rows tier 3 alone holds back; a requested row goes, decisions, #needs/human-merge rows and lower tiers stay out" {
   pr_lane_ready
   row agent-runtime agent 'requested row' '- [ ] fix the requested row #requested #tier/3'
   row agent-runtime agent 'decide(app): fold it' '- [ ] decide(app): fold it #tier/3'
   row agent-runtime agent 'typed decide' '- [ ] decide(board): fold it #tier/3'
-  row agent-runtime agent 'pad run' '- [ ] fix the pad controller switch #tier/3'
-  row agent-runtime agent 'waybar row' '- [ ] waybar: fix pulse colours #tier/3'
+  row agent-runtime agent 'pad run' '- [ ] fix the pad controller switch #tier/3 #needs/human-merge'
+  row agent-runtime agent 'waybar row' '- [ ] waybar: fix pulse colours #tier/3 #needs/human-merge'
   row agent-runtime agent 'tier two' '- [ ] fix the tier two row #tier/2'
   row agent-runtime agent 'unclear' '- [ ] fix something somewhere #tier/3'
   row agent-runtime agent 'started' '- [/] fix the started row #tier/3'
@@ -411,27 +411,21 @@ J
   assert_output --partial 'Merge with agent-land <N>'
 }
 
-# hc-2205: the judge names auth-pr from what a row changes; since ask RZ6TvB an auth word alone holds no row (ar-12034)
-@test "auth-pr: an auth word holds no row, the judge reads it, and promote tags a dispatch under auth-pr" {
+# hc-2205: login or access-control work the judge dispatched under auth-pr starts PR-only
+@test "auth-pr: promote tags a row judged under auth-pr, an unjudged one reaches the judge, and a #needs/human-merge tag holds one whatever its verdict" {
   pr_lane_ready
   echo '- (auth-pr) login or access-control work' >> "$DISPATCH_POLICY"
   row agent-runtime agent 'auth judged' '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3'
   row agent-runtime agent 'auth unjudged' '- [ ] feat(web): show the user name after auth #tier/3'
-  pr_lane_verdict 'auth judged' web
-  jq -c 'if .key == "auth judged" then .rule = "auth-pr" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  row agent-runtime agent 'auth tagged' '- [ ] feat(web): move the auth secret into config #tier/3 #needs/human-merge'
+  pr_lane_verdict 'auth judged' web; pr_lane_verdict 'auth tagged' web3
+  jq -c '.rule = "auth-pr"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 
-  # Both rows reach the tier-3 walk: the word "auth" puts neither on the human-merge list.
+  # NEGATIVE CONTROL: the tagged row stays the human's under the same verdict (P5, ar-10077)
   run walk_store t3 ''
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth judged,auth unjudged'
-  assert_equal "$(walk_of '- [ ] feat(web): show the user name after auth #tier/3')" '|tier3 only: the tier-3 gate takes it'
-  # NEGATIVE CONTROL: the same row tagged #needs/human-merge stays the human's, whatever its verdict (P5, ar-10077)
   assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge')" '|tier3 skip: #needs/human-merge'
-  sed -i 's|src/auth.rs #tier/3$|& #needs/human-merge|' "$NOTES_FIXTURE/rows.agent-runtime.agent"
-  run walk_store t3 ''
-  assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'auth unjudged'
-  sed -i 's| #needs/human-merge$||' "$NOTES_FIXTURE/rows.agent-runtime.agent"
 
   # The unjudged auth row reaches the judge, which here skips it, so it stays off the queue.
   stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; cat "$NOTES_FIXTURE/judge.out"'
