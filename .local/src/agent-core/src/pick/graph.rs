@@ -473,8 +473,8 @@ pub fn find(s: &[u8], n: &[u8]) -> Option<usize> {
 impl Repo<'_> {
     /// The tracked files with an uncommented source line that names one of `libs` (lib paths, one
     /// a line), its basename bounded by a non-name character on both sides, or with an assignment
-    /// that names one, `VAR="${VAR:-<path>}"`, and a source line of a variable, `. "$VAR"`: mkt and
-    /// project-timeline source project-name.sh that way, event-catalogue through a second variable,
+    /// that names one, `VAR="${VAR:-<path>}"`, and a source line of a variable, `. "$VAR"`: mkt
+    /// sources project-name.sh that way, event-catalogue through a second variable,
     /// and a test hands them the lib through VAR (fleet::test_pick's unpoint). `joined` is
     /// [`Repo::joined`]'s lines, the source lines a grep of a basename cannot find.
     pub fn sourcers(&self, libs: &[u8], joined: &[u8]) -> BTreeSet<Vec<u8>> {

@@ -1,10 +1,14 @@
 """The readers of .config/shape-grow's confs that more than one check shares: `conf_lines` for every conf,
-`parse_copy_conf` for copy.conf, and
+`parse_copy_conf` for copy.conf, `parse_size_conf` for size.conf, `read_baseline` for a `key=N` baseline, and
 `parse_coupling_conf` for coupling.conf, read by shape-grow (the call edges between the fleet tools' bash) and
 tests/lint-layers.py (the imports between their Rust modules), so both read one table one way."""
 
+import fnmatch
+import re
+
 COPY_CONF = '.config/shape-grow/copy.conf'
 COUPLING_CONF = '.config/shape-grow/coupling.conf'
+SIZE_CONF = '.config/shape-grow/size.conf'
 
 
 def conf_lines(text):
@@ -81,3 +85,29 @@ def parse_copy_conf(text):
         else:
             raise ValueError(f'{COPY_CONF}:{n}: not "name <glob>...", "skip <glob>", "test <glob>" or "block-lines <n>": {raw.strip()}')
     return conf
+
+
+def parse_size_conf(text):
+    """SIZE_CONF -> {'files': [(cap, [glob])], 'functions': [(cap, [glob])]}, in file order."""
+    conf = {'files': [], 'functions': []}
+    for n, raw, line in conf_lines(text):
+        if line[0] in conf and len(line) >= 3 and line[1].isdigit() and int(line[1]) > 0:
+            conf[line[0]].append((int(line[1]), line[2:]))
+        else:
+            raise ValueError(f'{SIZE_CONF}:{n}: not "files <n> <glob>..." or "functions <n> <glob>...": {raw.strip()}')
+    return conf
+
+
+def cap_for(rules, path, default=None):
+    """The cap of the first rule with a glob matching path, else default."""
+    return next((n for n, globs in rules if any(fnmatch.fnmatchcase(path, g) for g in globs)), default)
+
+
+def read_baseline(path):
+    out = {}
+    with open(path, encoding='utf-8') as f:
+        for raw in f:
+            m = re.match(r'^([a-z0-9_]+)=(\d+)\s*$', raw.split('#', 1)[0].strip() + '\n')
+            if m:
+                out[m.group(1)] = int(m.group(2))
+    return out

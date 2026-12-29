@@ -128,7 +128,7 @@ mod tests {
         for (n, body) in [
             ("a", "why=pr\nparked=300\n"),
             ("b", "parked=20\nwhy=pr\nwhy=budget\n"),
-            ("c", "why=preempt\nparked=1\n"),
+            ("c", "why=human\nparked=1\n"),
             (".d", "why=pr\nparked=5\n"),
         ] {
             std::fs::write(d.join(n), body).unwrap();
