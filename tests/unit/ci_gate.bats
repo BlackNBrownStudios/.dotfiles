@@ -1157,7 +1157,7 @@ for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
   assert_success
   assert_output ''
   # Negative control: the lint job's steps with their guard dropped are named.
-  sed "s/ \&\& steps.checkout.outcome == 'success' }}/ }}/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
+  sed "s/ \&\& (steps.checkout.outcome == .*) }}/ }}/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
   run after_checkout_unguarded "$BATS_TEST_TMPDIR/unguarded.yml"
   assert_success
   assert_output --partial 'secret scan (gitleaks)'
