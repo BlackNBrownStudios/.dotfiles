@@ -80,6 +80,33 @@ pub(super) fn row_home(it: &Value) -> bool {
     has(it, &["row"]) || key_text(it, "from").starts_with("board:")
 }
 
+/// Whether every queued item a return of `slug` takes along (each `after:` it, transitively) goes back
+/// to a row of its own (row_kind) with every wait it has on that chain, so none is left dead behind it
+/// (ar-8774), none gets a new row, and none loses a wait on an item outside it (ar-12003: ar-10968 sat
+/// on its ask while a phase with its own row waited after it alone).
+pub(super) fn followers_carried(queued: &[&Value], slug: &str) -> bool {
+    let mut chain: HashSet<String> = HashSet::from([slug.to_string()]);
+    let mut taken: Vec<&Value> = Vec::new();
+    loop {
+        let next: Vec<&Value> = queued
+            .iter()
+            .copied()
+            .filter(|q| !chain.contains(&key_text(q, "slug")))
+            .filter(|q| chain.iter().any(|s| follows(q, s)))
+            .collect();
+        if next.is_empty() {
+            break;
+        }
+        chain.extend(next.iter().map(|q| key_text(q, "slug")));
+        taken.extend(next);
+    }
+    taken.iter().all(|q| {
+        let after = key_text(q, "after");
+        let mut deps = after.split([' ', ',']).filter(|d| !d.is_empty());
+        row_kind(q) && deps.all(|d| chain.contains(d))
+    })
+}
+
 /// A queued item a board row can stand in for: it has a row (its PR, branch or salvage stay on the
 /// returned item, which the row's promote reopens), no red, validate or shaping tag (their own paths
 /// settle them, ar-10196) and no `from: item:`, since a step or a lander another item filed carries
@@ -270,7 +297,7 @@ impl<'a> Queue<'a> {
     fn ask_carried(&self, it: &Value) -> bool {
         self.ask.is_match(&key_text(it, "hold"))
             && row_home(it)
-            && !self.followed(&key_text(it, "slug"), &HashSet::new())
+            && followers_carried(&self.queued, &key_text(it, "slug"))
     }
 
     /// Every queued item a reap step returns to its row.
@@ -581,11 +608,22 @@ mod tests {
             it("branched", ask, r#"{"branch":"b"}"#),
             it("led", ask, "{}"),
             it("next", "after led", r#"{"after":"led","open_pr":"o/r#2"}"#),
+            // a follower with no row of its own keeps its leader queued on the ask
+            it("kept", ask, "{}"),
+            it("rowless", "after kept", r#"{"after":"kept","row":""}"#),
+            // and so does one that also waits on an item outside the chain, a wait its row would lose
+            it("also", ask, "{}"),
+            it(
+                "both",
+                "after also out",
+                r##"{"after":"also out","open_pr":"o/r#3"}"##,
+            ),
+            it("out", "", r##"{"open_pr":"o/r#4"}"##),
         ];
-        // led stays while next follows it; next goes back gated after led, its PR kept on its item
+        // led goes back with next, which has its own row and keeps its PR on its item (ar-12003)
         assert_eq!(
             held(&items),
-            ["next", "asked", "board", "owned", "branched"]
+            ["next", "asked", "board", "owned", "branched", "led"]
         );
         assert_eq!(roots(&items), ["next"]);
     }
