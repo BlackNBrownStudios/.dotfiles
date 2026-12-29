@@ -113,7 +113,7 @@ pub const SETTINGS: &[(&str, &str)] = &[
 
 /// The default of the setting `name`, None for a name [`SETTINGS`] does not list.
 pub fn default_of(name: &str) -> Option<&'static str> {
-    SETTINGS.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
+    crate::table_default(SETTINGS, name)
 }
 
 /// The setting `name` in force: the environment's value, else its default.

@@ -168,6 +168,11 @@ pub(crate) fn var_or(k: &str, default: &str) -> String {
     env_set(k).unwrap_or_else(|| default.into())
 }
 
+/// The default a `(NAME, default)` settings table gives `name`, None for a name it does not list.
+pub(crate) fn table_default(table: &[(&str, &'static str)], name: &str) -> Option<&'static str> {
+    table.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
+}
+
 /// A variable as bash's `${NAME:-}` reads it: empty is unset.
 pub(crate) fn env_set(name: &str) -> Option<String> {
     Some(var(name)).filter(|v| !v.is_empty())
