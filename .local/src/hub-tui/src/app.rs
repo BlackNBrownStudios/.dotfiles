@@ -293,7 +293,7 @@ impl BoardFiles {
             state: boards::fleet_state(),
             asks: boards::asks_dir(),
             proposals: boards::proposals_dir(),
-            sessions: boards::claude_sessions_dir(),
+            sessions: agent_core::session::sessions_dir(),
             shepherd: boards::shepherd_dir(),
             daylog: boards::daylog_dir(),
             tokens: boards::token_usage_dir(),

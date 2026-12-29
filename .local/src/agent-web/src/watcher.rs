@@ -187,7 +187,7 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
         Some(boards::daylog_dir()),
         // Sessions' Runners run ledger, and fleet-dispatch's verdicts.
         Some(hub_core::jobs::Paths::from_env().agentctl),
-        Some(boards::dispatch_dir()),
+        Some(agent_core::store::dispatch_dir()),
         // agent-notify's ledger, for Log's Actions section.
         hub_core::actions::Paths::from_env()
             .notify_log

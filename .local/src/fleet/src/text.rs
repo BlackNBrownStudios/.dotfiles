@@ -23,6 +23,38 @@ pub fn or_none(s: &str) -> &str {
     }
 }
 
+/// The string, or `-` for an empty one.
+pub fn dash(s: &str) -> &str {
+    if s.is_empty() {
+        "-"
+    } else {
+        s
+    }
+}
+
+/// What follows the first `/`: a branch without its remote, a tmux target without its server.
+pub fn after_slash(s: &str) -> &str {
+    s.split_once('/').map_or(s, |(_, rest)| rest)
+}
+
+/// ` (note)` after a line's main text, nothing for an empty note.
+pub fn paren(note: &str) -> String {
+    if note.is_empty() {
+        String::new()
+    } else {
+        format!(" ({note})")
+    }
+}
+
+/// The records of `text` as awk reads them: split on `\n` alone, so a `\r` stays and a blank one is
+/// kept; none of an empty text.
+pub fn records(text: &str) -> impl Iterator<Item = &str> {
+    text.strip_suffix('\n')
+        .unwrap_or(text)
+        .split('\n')
+        .filter(move |_| !text.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

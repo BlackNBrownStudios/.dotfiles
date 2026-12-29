@@ -376,13 +376,11 @@ pub fn machine_profile(runner: &dyn Runner) -> String {
 }
 
 /// The projects a task may be queued for, through the registry: a `paths` value agent-queue
-/// takes as `--project` (`queue::is_slug`), less the work projects a machine on profile
+/// takes as `--project` (`safe_name`), less the work projects a machine on profile
 /// `machine` does not list, and less `drafts` ([`draft_names`]).
 pub fn queueable(reg: &project_map::Registry, machine: &str, drafts: &[String]) -> Vec<String> {
     let mut names = reg.path_projects();
-    names.retain(|p| {
-        crate::queue::is_slug(p) && reg.project_visible(p, machine) && !drafts.contains(p)
-    });
+    names.retain(|p| safe_name(p) && reg.project_visible(p, machine) && !drafts.contains(p));
     names
 }
 

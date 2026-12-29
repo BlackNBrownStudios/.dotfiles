@@ -323,7 +323,7 @@ impl Add<'_> {
         if !why.is_empty() || !self.f("--plan").is_empty() {
             return why;
         }
-        let me = super::add::env("AGENT_QUEUE_ITEM").unwrap_or_default();
+        let me = crate::env_set("AGENT_QUEUE_ITEM").unwrap_or_default();
         if me.is_empty() || me == self.r.slug {
             return why;
         }

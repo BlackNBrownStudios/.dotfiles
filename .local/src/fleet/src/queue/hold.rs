@@ -177,7 +177,7 @@ fn starts_word(s: &str, i: usize) -> bool {
 }
 
 /// `s` split after its leading digits, at least one: the number and the rest.
-fn split_digits(s: &str) -> Option<(&str, &str)> {
+pub(super) fn split_digits(s: &str) -> Option<(&str, &str)> {
     let e = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
     (e > 0).then(|| s.split_at(e))
 }

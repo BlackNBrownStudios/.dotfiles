@@ -279,7 +279,7 @@ pub struct RunDetail {
     pub page: Option<crate::run_page::Page>,
 }
 
-fn short_sha(s: &str) -> &str {
+pub(crate) fn short_sha(s: &str) -> &str {
     s.get(..7).unwrap_or(s)
 }
 

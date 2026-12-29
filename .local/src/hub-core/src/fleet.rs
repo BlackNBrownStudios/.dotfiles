@@ -83,7 +83,7 @@ impl Paths {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| jobs.agentctl.join("calls.jsonl")),
             jobs,
-            dispatch: crate::boards::dispatch_dir(),
+            dispatch: agent_core::store::dispatch_dir(),
             judge_eval: std::env::var("JUDGE_EVAL").unwrap_or_else(|_| "judge-eval".into()),
             notes_state: agent_core::paths::home_state("notes"),
             state: crate::boards::fleet_state(),
