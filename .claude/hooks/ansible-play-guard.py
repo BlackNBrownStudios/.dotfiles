@@ -52,11 +52,11 @@ def in_play_tree(argv, cwd):
     return any(play_tree(p) for p in paths)
 
 
-def check(head, argv, env, cwd):
+def bare_run(head, argv, env, cwd):
     """The deny reason for one simple command, or None."""
     if head in BUILD.WRAPPERS:
         inner = BUILD.wrapped(argv)
-        return FORGE.reason(shlex.join(inner), cwd, check) if inner else None
+        return FORGE.reason(shlex.join(inner), cwd, bare_run) if inner else None
     if head != PROG or READS & set(argv[1:]) or not in_play_tree(argv, cwd):
         return None
     return MSG
@@ -71,7 +71,7 @@ def decide(data):
         return None
     FORGE = FORGE or hooklib.load("forge-guard")
     BUILD = BUILD or hooklib.load("remote-build-guard")
-    return FORGE.reason(cmd, hooklib.cwd_of(data), check)
+    return FORGE.reason(cmd, hooklib.cwd_of(data), bare_run)
 
 
 if __name__ == "__main__":
