@@ -117,6 +117,26 @@ allowed() { assert_success; assert_output ""; }
   denied
   run run_guard "echo '# infra: runner lost'; gh run rerun 1"
   denied
+  # a retitle marker clears only a whole-run rerun, and only with both titles (ar-10908)
+  run run_guard 'gh run rerun 1 --failed  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1 --job 2  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1  # retitle:'
+  denied
+  run run_guard 'gh run rerun 1  # retitle: chore'
+  denied
+  run run_guard "echo '# retitle: chore -> fix'; gh run rerun 1"
+  denied
+  run run_guard 'gh api -X POST repos/o/r/actions/runs/1/rerun  # retitle: chore -> fix'
+  denied
+}
+
+@test "a whole-run rerun that names its retitle is allowed" {
+  run run_guard 'gh run rerun 1  # retitle: chore -> fix'
+  allowed
+  run run_guard 'gh run rerun 1 -R o/r  # retitle: chore(x): a -> fix(x): a'
+  allowed
 }
 
 @test "a rerun that names its infra fault, and gh run view or a quoted mention, are allowed" {

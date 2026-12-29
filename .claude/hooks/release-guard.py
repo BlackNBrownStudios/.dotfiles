@@ -74,7 +74,7 @@ WHY = ("No agent cuts a release: the repo's own cut does (release.md: the playgr
        "the sprint's window, bnb-game-servers' registry.yaml on each merge; ucp-2709, the human "
        "2026-11-19). An agent fixes an environment cause and re-sends a cut that exists: "
        "`gh run rerun <id> --failed  # infra: <fault>` (hand-methods denies a rerun that names no "
-       "fault) or `gh workflow run release.yml --ref <tag> -f tag=<tag>`; "
+       "fault; a whole-run rerun after a PR retitle takes `# retitle: <old> -> <new>`) or `gh workflow run release.yml --ref <tag> -f tag=<tag>`; "
        "a workflow fix on main rides the next cut. The `release` skill says how.")
 MSG = "release-guard: {what} would {does}. " + WHY
 VARIABLE_MSG = ("release-guard: `{what}` would change a GitHub Actions variable, which every run reads at once "
