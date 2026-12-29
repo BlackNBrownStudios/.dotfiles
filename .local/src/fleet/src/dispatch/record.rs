@@ -309,9 +309,12 @@ fn planned_reboot() -> bool {
                 .find_map(|l| l.strip_prefix("btime "))
                 .and_then(|v| v.trim().parse().ok())
         });
-    boot.is_some_and(|b: i64| {
-        (marked.as_secs() as i64) < b && clock::now() - b < PLANNED_REBOOT_WINDOW_S
-    })
+    boot.is_some_and(|b| planned(marked.as_secs() as i64, b, clock::now()))
+}
+
+/// The marker set at `marked` predates the boot at `boot`, and the boot is under the window old at `now`.
+fn planned(marked: i64, boot: i64, now: i64) -> bool {
+    marked < boot && now - boot < PLANNED_REBOOT_WINDOW_S
 }
 
 /// A walk that left wakes owed walks again once the wake budget has room.
@@ -855,6 +858,8 @@ mod tests {
         );
         let (_, ts) = newest_event(lines).unwrap();
         assert_eq!(ts, "2026-11-01T01:10:00-08:00");
+        // NEGATIVE CONTROL: a start on a worker frees no slot and adds nothing, so it wakes nothing.
+        assert_eq!(newest_event(lines.lines().nth(2).unwrap()), None);
         assert_eq!(epoch_ns("1970-01-01T00:00:01.5Z"), Some(1_500_000_000));
     }
 
@@ -894,6 +899,17 @@ mod tests {
             recorded_instance("{\"instance\":\"7 8\"}\n").as_deref(),
             Some("7 8")
         );
+    }
+
+    #[test]
+    fn a_lost_server_is_the_planned_reboot_s_only_when_the_marker_predates_a_recent_boot() {
+        let now = 1_000_000;
+        // session-snapshot down 10 minutes ago, the boot 2 minutes ago: no page.
+        assert!(planned(now - 600, now - 120, now));
+        // A marker newer than the boot (down, no reboot yet) still pages.
+        assert!(!planned(now, now - 3600, now));
+        // A marker an `up` never cleared, before a boot past the window, pages too.
+        assert!(!planned(now - 10_000, now - PLANNED_REBOOT_WINDOW_S, now));
     }
 
     #[test]

@@ -830,6 +830,46 @@ mod tests {
     }
 
     #[test]
+    fn unplaced_counts_each_project_and_reason_heavy_and_plan_items_too() {
+        let mut p = placer("{}");
+        p.router.gate.projects = v(r#"{"paths":{"/r/game":"game","/r/site":"site"}}"#);
+        for row in [1, 2] {
+            p.t.roster[row].put("repos", v(r#"["/r/game"]"#));
+        }
+        let item = |project: &str, more: &str| {
+            v(&format!(
+                r#"{{"project":"{project}","state":"queued"{more}}}"#
+            ))
+        };
+        // 2026-11-19: a worker sat idle while the work was in repos it had not cloned. A heavy and a
+        // plan item are placeable (ar-2891), so that is their gap too; the game item is no gap.
+        let queue = vec![
+            item("game", ""),
+            item("site", ""),
+            item("site", ""),
+            item("site", r#","weight":"heavy""#),
+            item("site", r#","plan":"p.md""#),
+        ];
+        assert_eq!(
+            p.unplaced(queue),
+            ["unplaceable: site, 4 queued items: no worker clones /r/site"]
+        );
+        assert_eq!(
+            p.unplaced(vec![item("game", r#","agent":"glm","model":"m""#)]),
+            ["unplaceable: game, 1 queued item: no worker runs glm ready"]
+        );
+        // ar-9058: with no worker listing ghwf, the workflow scope is named, not the harness.
+        for w in ["w1", "w2"] {
+            p.t.set("kit", w, "claude");
+        }
+        let wf = || vec![item("game", r#","tags":"needs:workflow-scope""#)];
+        assert_eq!(p.unplaced(wf()), ["unplaceable: game, 1 queued item: held for the workflow scope (needs:workflow-scope): no worker lists ghwf in its kit; run gh auth refresh -s workflow on a worker that takes game"]);
+        // NEGATIVE CONTROL: a worker whose kit lists ghwf takes it.
+        p.t.set("kit", "w1", "claude codex opencode srt ghwf");
+        assert!(p.unplaced(wf()).is_empty());
+    }
+
+    #[test]
     fn a_room_fits_the_starts_its_machines_take_now_and_no_item_that_stays_here() {
         let item = |more: &str| v(&format!(r#"{{"project":"p","state":"queued"{more}}}"#));
         let fits = |items: &[Value], room, own: &str| {
