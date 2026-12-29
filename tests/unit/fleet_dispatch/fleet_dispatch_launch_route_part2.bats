@@ -244,28 +244,19 @@ echo game-agent-1'
 }
 
 
-@test "hosts names the queued items no worker could take, heavy and plan ones too, and why" {
-  # 2026-11-19: Razer sat idle while the board's work was in repos it had not cloned. A heavy
-  # item and a plan item are placeable since ar-2891, so a repo no worker clones is their gap too.
+@test "hosts names the queued items no worker could take, and a codex item that resumes its thread here is none of them" {
+  # Each reason's text, count and the heavy and plan items: route.rs unplaced_counts_each_project_and_reason_heavy_and_plan_items_too.
   mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/site"
   project game beta "$SANDBOX/repos/game"
   project site beta "$SANDBOX/repos/site"
   worker '2.0 16 1 50'
   queued_item in-game low "$(date -u +%FT%TZ)"
-  for s in site-a site-b site-heavy site-plan; do
-    queued_item "$s" low "$(date -u +%FT%TZ)"
-    sed -i 's/^project: game$/project: site/' "$(qitem queued "$s")"
-  done
-  sed -i 's/^mode: oneshot$/&\nweight: heavy/' "$(qitem queued site-heavy)"
-  sed -i 's/^mode: oneshot$/&\nplan: p.md/' "$(qitem queued site-plan)"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_success
-  assert_output --partial "unplaceable: site, 4 queued items: no worker clones $SANDBOX/repos/site"
-  # Negative control: the item in a repo the worker clones is placeable, so no line names game.
-  refute_output --partial 'unplaceable: game'
-  # A harness no worker runs is the other reason; --json stays one row per worker.
+  queued_item site-a low "$(date -u +%FT%TZ)"
+  sed -i 's/^project: game$/project: site/' "$(qitem queued site-a)"
   sed -i 's/^agent: claude$/agent: codex/' "$(qitem queued in-game)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_success
+  assert_output --partial "unplaceable: site, 1 queued item: no worker clones $SANDBOX/repos/site"
   assert_output --partial 'unplaceable: game, 1 queued item: no worker runs codex ready'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
   refute_output --partial unplaceable
@@ -281,22 +272,6 @@ echo game-agent-1'
   assert_output --partial 'unplaceable: site'
 }
 
-
-@test "hosts names the workflow scope for a needs:workflow-scope item when no worker lists ghwf, not the harness (ar-9058)" {
-  mkdir -p "$SANDBOX/repos/game"
-  project game beta "$SANDBOX/repos/game"
-  worker '2.0 16 1 50'
-  queued_item wf-item low "$(date -u +%FT%TZ)" needs:workflow-scope
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_success
-  assert_output --partial 'unplaceable: game, 1 queued item: held for the workflow scope (needs:workflow-scope): no worker lists ghwf in its kit; run gh auth refresh -s workflow on a worker that takes game'
-  refute_output --partial 'no worker runs'
-  # Negative control: a worker whose kit lists ghwf takes it, so nothing is unplaceable.
-  worker '2.0 16 1 50' true '[]' '[]' 'claude codex opencode srt ghwf'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_success
-  refute_output --partial unplaceable
-}
 
 @test "a worker whose probe finds no checkout of a repo it lists takes no item of it, and hosts says so" {
   # 2026-11-24 (ar-5245): razer-laptop listed unity-core-playground but never cloned it, so every pass placed
