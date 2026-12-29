@@ -562,6 +562,13 @@ impl Gate {
         if let Some(why) = self.row_why(it, "a trainee", &tiers, share) {
             return Some(why);
         }
+        // Asked by the floor and the route alike: a land retry is its owner's, never a trainee's (ar-11528).
+        let pr = first_text(it, &["pr"]);
+        if !pr.is_empty() {
+            return Some(format!(
+                "it has a PR of its own ({pr}), which its owner lands"
+            ));
+        }
         let kind = self.item_kind(it);
         if !kind_ok(self.kinds_text.as_deref(), &kind) {
             return Some(format!(
@@ -659,6 +666,23 @@ mod tests {
         assert_eq!(unlined("a.sh:12:3"), "a.sh");
         assert_eq!(unlined("a.sh:12-20"), "a.sh");
         assert_eq!(unlined("trainee:ocfree"), "trainee:ocfree");
+    }
+
+    #[test]
+    fn no_trainee_takes_an_item_with_a_pr_of_its_own() {
+        let mut gate = Gate::of_kinds(r#"{"fix":{}}"#);
+        gate.conf = json::parse(r#"{"points":1}"#).unwrap();
+        let why = |pr: &str| {
+            let it =
+                format!(r##"{{"slug":"f","type":"fix","tags":"tier1","points":1,"pr":"{pr}"}}"##);
+            gate.why(&json::parse(&it).unwrap(), None)
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            why("o/game#9"),
+            "it has a PR of its own (o/game#9), which its owner lands"
+        );
+        assert!(!why("").contains("PR of its own"), "{}", why(""));
     }
 
     #[test]
