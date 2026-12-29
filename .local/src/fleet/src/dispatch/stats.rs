@@ -449,11 +449,18 @@ mod tests {
                 r#"{{"slug":"{slug}","priority":"{prio}","agent":"claude","queued":"{old}"{extra}}}"#
             ))
         };
+        // read: runnable_urgent, runnable_high, oldest_urgent_s and oldest_high_s, as the verb splits the queue.
         let read = |q: &[Value]| {
             let kept = super::locks::split(q, &[], &Default::default(), |_| None).kept;
-            obj(runnable(&kept, now, DISPATCH_ASK_FRESH_H as f64).unwrap())
+            let doc = obj(runnable(&kept, now, DISPATCH_ASK_FRESH_H as f64).unwrap());
+            let keys = [
+                "runnable_urgent",
+                "runnable_high",
+                "oldest_urgent_s",
+                "oldest_high_s",
+            ];
+            keys.map(|k| js(&doc).at(k).to_json()).join(" ")
         };
-        let field = |doc: &str, k: &str| js(doc).at(k).to_json();
         let mut q = vec![
             it("urgent-ok", "urgent", ""),
             it("urgent-chained", "urgent", r#","hold":"after never-done""#),
@@ -462,47 +469,18 @@ mod tests {
             it("urgent-gateway", "urgent", ""),
         ];
         q[4].put("agent", Value::Str("opencode".into()));
-        let doc = read(&q);
-        let three_h = (3 * 3600).to_string();
-        assert_eq!(
-            [
-                "runnable_urgent",
-                "runnable_high",
-                "oldest_urgent_s",
-                "oldest_high_s"
-            ]
-            .map(|k| field(&doc, k)),
-            ["2", "2", three_h.as_str(), three_h.as_str()],
-            "{doc}"
-        );
+        assert_eq!(read(&q), "2 2 10800 10800");
         // No urgent item a start would take: none counted and no age, not the high ones' age.
         q.retain(|i| !matches!(i.at("slug").as_str(), Some("urgent-ok" | "urgent-gateway")));
-        let doc = read(&q);
-        assert_eq!(
-            [
-                "runnable_urgent",
-                "runnable_high",
-                "oldest_urgent_s",
-                "oldest_high_s"
-            ]
-            .map(|k| field(&doc, k)),
-            ["0", "2", "null", three_h.as_str()],
-            "{doc}"
-        );
+        assert_eq!(read(&q), "0 2 null 10800");
         // A fresh ask counts as urgent and not as high, since it runs now as one does (runs_now, ar-3468).
-        let today = &clock::utc_z(now)[..10];
         let high_a = q
             .iter_mut()
             .find(|i| i.at("slug").as_str() == Some("high-a"));
         let high_a = high_a.unwrap();
-        high_a.put("asked", Value::Str(today.into()));
+        high_a.put("asked", Value::Str(clock::utc_z(now)[..10].into()));
         high_a.put("tags", Value::Str("requested".into()));
-        let doc = read(&q);
-        assert_eq!(
-            ["runnable_urgent", "runnable_high"].map(|k| field(&doc, k)),
-            ["1", "1"],
-            "{doc}"
-        );
+        assert!(read(&q).starts_with("1 1 "));
     }
 
     #[test]
