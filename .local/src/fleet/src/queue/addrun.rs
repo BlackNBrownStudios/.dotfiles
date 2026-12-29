@@ -303,6 +303,29 @@ impl Add<'_> {
         }
     }
 
+    /// The row's `--why`: the one given, else `epic-turn` for the timed remainder of the caller's
+    /// own plan phase (storyfile::phase_remainder), which the intake gate admits as that phase's pass.
+    fn story_why(&self) -> &str {
+        let why = self.f("--why");
+        if !why.is_empty() || !self.f("--plan").is_empty() {
+            return why;
+        }
+        let me = super::add::env("AGENT_QUEUE_ITEM").unwrap_or_default();
+        if me.is_empty() || me == self.r.slug {
+            return why;
+        }
+        let plan = super::gate::find_item(self.dir, &me)
+            .ok()
+            .flatten()
+            .map(|f| store::field(&f, "plan"))
+            .unwrap_or_default();
+        if storyfile::phase_remainder(&plan, self.f("--tags"), &self.text) {
+            storyfile::PHASE_PASS
+        } else {
+            why
+        }
+    }
+
     fn filing<'b>(&'b self, title: &'b str, want: &'b str) -> Filing<'b> {
         Filing {
             project: &self.r.project,
@@ -314,7 +337,7 @@ impl Add<'_> {
             tags: self.f("--tags"),
             plan: self.f("--plan"),
             takes: self.f("--item-takes"),
-            why: self.f("--why"),
+            why: self.story_why(),
             repeat: on(self.c, "--repeat"),
             in_session: on(self.c, "--in-session"),
             ..Default::default()
