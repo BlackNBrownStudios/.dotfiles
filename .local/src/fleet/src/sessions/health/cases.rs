@@ -76,7 +76,8 @@ fn main_state_names_each_workflow_whose_latest_decided_run_failed_with_its_last_
         ]),
         ""
     );
-    // cancelled and running runs decide nothing; never green in the window reads -
+    // cancelled and running runs decide nothing (a running one only names the settle start); never
+    // green in the window reads -
     let running = o("Multi", "in_progress", "y", 9);
     assert_eq!(
         ms(&[
@@ -84,7 +85,7 @@ fn main_state_names_each_workflow_whose_latest_decided_run_failed_with_its_last_
             r("Multi", "cancelled", "x", 2),
             running
         ]),
-        "Multi\tr1\t-\t-"
+        format!("Multi\tr1\t-\t{}", at(9))
     );
     assert_eq!(ms(&[]), "");
 }
@@ -186,7 +187,7 @@ fn main_state_passes_over_a_workflow_with_no_run_in_main_stale_hours_before_the_
         "Tests\tt1\t-\t-"
     );
     // a quiet branch keeps its red: the window counts back from the newest run, not from now
-    assert_eq!(ms(&[old.clone()]), "HD\th1\t-\t-");
+    assert_eq!(ms(std::slice::from_ref(&old)), "HD\th1\t-\t-");
     // a run with no createdAt keeps no workflow live, and with none dated every run passes
     let undated = r#"{"workflowName":"Multi","workflowPath":"multi.yml","status":"completed","conclusion":"failure","headSha":"m1","createdAt":null}"#.to_string();
     assert_eq!(
