@@ -73,10 +73,7 @@ pub(crate) fn file(
         path,
         content,
     };
-    if d.joins_twin(p, writer)
-        || d.refiles_human_drop(writer)
-        || owned_elsewhere(name, &d.content, writer)
-    {
+    if d.refused(p, writer) {
         return Ok(3);
     }
     propose(p, log, &d, writer, systems, inbox)
@@ -147,6 +144,14 @@ impl Draft<'_> {
 }
 
 impl Draft<'_> {
+    /// Whether the add exits 3 with nothing written: the row twins an open one, files again one
+    /// the human dropped, or is owned by another live item.
+    fn refused(&self, p: &Profile, writer: &Writer) -> bool {
+        self.joins_twin(p, writer)
+            || self.refiles_human_drop(writer)
+            || owned_elsewhere(self.name, &self.content, writer)
+    }
+
     /// Whether the row files again one the human dropped ([`human_dropped_twin`]), refused (exit 3)
     /// unless the words are the human's: a person at a terminal, or a human `--want` channel.
     fn refiles_human_drop(&self, writer: &Writer) -> bool {
