@@ -5,11 +5,16 @@
 //! once. Each call and each wait is logged in order, as `<program> <args>` and `sleep <secs>`. A variable the script
 //! sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats `VAR=x run` set it for one run; a clock it
 //! sets ([`Script::clock`]) is what `crate::clock::now_f64` reads there, a second on at each read;
-//! agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A thread with no script runs everything for
-//! real, so tests on other threads are untouched. A call a [`Script::real`] needle takes runs for real in its place.
+//! agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A reply may also run a side effect, as a stub
+//! that writes a file does (`gh run download`). A thread with no script runs everything for real, so tests on other
+//! threads are untouched. A call a [`Script::real`] needle takes runs for real in its place.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
+
+/// What a reply does before it answers, given the call's args.
+type Effect = Rc<dyn Fn(&[String])>;
 
 /// One scripted answer: the exit, stdout and stderr.
 #[derive(Clone)]
@@ -17,6 +22,7 @@ pub(crate) struct Reply {
     pub rc: i32,
     pub out: String,
     pub err: String,
+    effect: Option<Effect>,
 }
 
 /// The answers to calls whose line holds NEEDLE, in order; the last one repeats.
@@ -51,11 +57,31 @@ impl Script {
     /// A call whose line holds NEEDLE exits RC with OUT and ERR. A second answer for the same NEEDLE answers the call
     /// after; the last one repeats. The first rule added whose needle matches answers, so a narrower needle goes first.
     pub(crate) fn on(&self, needle: &str, rc: i32, out: &str, err: &str) -> &Script {
-        let reply = Reply {
-            rc,
-            out: out.into(),
-            err: err.into(),
-        };
+        self.add(
+            needle,
+            Reply {
+                rc,
+                out: out.into(),
+                err: err.into(),
+                effect: None,
+            },
+        )
+    }
+
+    /// A call whose line holds NEEDLE runs EFFECT with its args, then prints nothing and exits 0.
+    pub(crate) fn effect(&self, needle: &str, effect: impl Fn(&[String]) + 'static) -> &Script {
+        self.add(
+            needle,
+            Reply {
+                rc: 0,
+                out: String::new(),
+                err: String::new(),
+                effect: Some(Rc::new(effect)),
+            },
+        )
+    }
+
+    fn add(&self, needle: &str, reply: Reply) -> &Script {
         HELD.with(|h| {
             let mut h = h.borrow_mut();
             let st = h.as_mut().expect("a held script");
@@ -143,6 +169,15 @@ impl Drop for Script {
 /// The scripted answer to PROGRAM ARGS, None when this thread holds no script. A call no rule answers panics with
 /// its line, so a test sees every call it did not expect.
 pub(crate) fn answer(program: &str, args: &[String]) -> Option<Reply> {
+    let reply = pick(program, args)?;
+    if let Some(effect) = &reply.effect {
+        effect(args);
+    }
+    Some(reply)
+}
+
+/// The reply a held script gives PROGRAM ARGS, logged; the borrow ends before its effect runs.
+fn pick(program: &str, args: &[String]) -> Option<Reply> {
     HELD.with(|h| {
         let mut h = h.borrow_mut();
         let st = h.as_mut()?;
@@ -265,6 +300,17 @@ mod tests {
         // NEGATIVE CONTROL: with no script held, nothing is answered, no wait is taken and the clock is the wall's.
         assert!(answer("gh", &[]).is_none() && !napped(1) && var("AGENT_QUEUE_ITEM").is_none());
         assert!(tick().is_none() && crate::clock::now_f64() > 1.7e9);
+    }
+
+    #[test]
+    fn an_effect_runs_with_the_calls_args_before_it_answers() {
+        let s = Script::new();
+        let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let into = Rc::clone(&seen);
+        s.effect("run download", move |a| into.borrow_mut().push(a.join(" ")));
+        let got = answer("gh", &crate::call::strs(&["run", "download", "11"])).unwrap();
+        assert_eq!((got.rc, got.out.as_str()), (0, ""));
+        assert_eq!(*seen.borrow(), ["run download 11"]);
     }
 
     #[test]

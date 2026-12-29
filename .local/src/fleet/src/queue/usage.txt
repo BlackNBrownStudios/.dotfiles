@@ -42,6 +42,8 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       Any other item not from the board files its own story row: see src/queue/storyfile.rs file_story; the row names agent-queue as its origin when the item continues work already on the ledger (addrun.rs story_owed), and a refusal by the board's intake queues nothing (exit 6). Every writer's story row takes notes' one intake path (ar-7422):
       it waits in the outbox while inbox-triage reads it, so the item is queued with no row. A slug that already
       finished ok is refused unless --repeat says this is new work under it: see finished_ok.
+      A --from board:<row> add (dispatch's promote) whose row's newest item went back (end_reason: returned) with a pr:, branch: or salvage:
+      reopens that item to queued with its work instead of filing a new one, with the add's --tags added (an ask: tag is the answer its brief reads) and its --priority, and starts it as an add would; unless --repeat (addrun.rs returned_work, reopen.rs reopen_promoted; ar-11992).
   add --plan <plan.md> [--dry-run | --check] [--phase P<n>[,P<m>]] [--project p] [--priority p] [--tags t] [--weight w] [--after slug[,slug...]] [--slug prefix] [--keep N] [--repeat]
       one oneshot item per unchecked `## Phases` line, each after --after alone (no marker, or
       `(independent)`), unless its line says `(after N; needs <result>)` (after phase N's item; `(after N, M; needs ...)` after several), where `needs` names the output the phase consumes: a missing `needs`, a shared-file reason (`edits`, `same file`, `conflicts`) or a marker that does not parse is refused, one that names a PR or a row (`(after #12)`, `(after ar-7)`) included: queue that phase with `--phase P<n> --after <row id or slug>` (or `--tags pr:<owner>/<repo>#<N>`); `(with N)` joins phase N's item; `(at YYYY-MM-DD HH:MM)` holds that phase alone until then (its at: tag) at no more than high priority; an `(independent)` marker may carry a note, `(independent; why)`; `--check` only reads and validates the markers. A phase that says `takes <row-id>` (or `takes board row <row-id>`) is filed at the higher of the plan's priority and that row's, and agent-land closes the row when the phase merges; its newly filed story row carries `#takes/<id>` (.local/src/agent-queue/docs/contract.md). A line opening `P<N>` is phase N, else its place counts; a `1b.` line is a sub-phase: it takes no place and is not queued
@@ -181,7 +183,8 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       with every gate clear and no other live item on it (the ask's resume lands under it, ar-8222); an ok close only with --unland naming the PR it
       closed on that was not its work, which comes off pr:, merged: and closing_pr:, and its row reopens through
       `notes ptask reopen`. Items `after:` it that the ok close released stay started. --queue puts a failed close back in
-      queued/ as a fresh run instead, its launch stamps dropped (settle-after's retry answer).
+      queued/ as a fresh run instead, its launch stamps dropped (settle-after's retry answer), and a returned one with its
+      pr:, branch: and salvage: kept once its row is open with every gate clear, behind an ask or not (ar-11992).
   stats [--json] [--flow] [--since YYYY-MM-DD|Nd|N] [--fix-since <epoch>]    Nd and N: that many days ago, a local day
   admission [--json] [--exemptions]    the runnable items, the adds sent to the board and the land steps let in in 7 days
   mix [--json]          each class of service: share, runnable, started in its window, and the starved ones
