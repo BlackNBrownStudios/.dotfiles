@@ -97,6 +97,8 @@ pub(super) struct Rec {
     /// The `phase_keys:` add --plan wrote: the words of its phase lines, a JSON list.
     keys: String,
     pub pr: String,
+    /// The `merged:` oids its landing wrote (agent-land, reap of a merged PR).
+    pub merged: String,
     pub task: String,
 }
 
@@ -146,6 +148,7 @@ pub(super) fn record(text: &str) -> Option<Rec> {
         phases: get("phases"),
         keys: get("phase_keys"),
         pr: get("pr"),
+        merged: get("merged"),
         task,
     })
 }

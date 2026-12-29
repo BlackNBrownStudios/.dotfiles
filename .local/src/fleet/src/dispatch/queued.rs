@@ -13,9 +13,7 @@ use crate::dispatch::key_text;
 use crate::dispatch::op::{item, verdict, Ops};
 use crate::json::Value;
 use crate::land::queue::in_queue;
-use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 
 /// The refs of the item's `pr:` that name a repo.
 fn refs(it: &Value) -> Vec<String> {
@@ -69,30 +67,21 @@ fn in_its_queue(it: &Value) -> Option<String> {
 }
 
 /// The pick's `merge-queue` gate over one pass: slug -> the PR of each queued lander held for its
-/// merge queue. Each lander's PR is asked once a pass, kept in the pass scratch dir under the landers it
-/// asked about, since a pass reads the queue up to five times (runnable_read) and up to 24 landers have
-/// queued at once (2026-12-28).
+/// merge queue. Each lander's PR is asked once a pass and kept in the pass scratch dir (a fresh dir each
+/// pass, so one key), since a pass reads the queue up to five times (runnable_read) and up to 24 landers
+/// have queued at once (2026-12-28). A lander queued during the pass is not asked until the next one.
 pub(super) fn held(scratch: &str, queued_items: &[Value]) -> HashMap<String, String> {
     let landers: Vec<&Value> = queued_items.iter().filter(|it| lander(it)).collect();
     if landers.is_empty() {
         return HashMap::new();
     }
-    let mut h = DefaultHasher::new();
-    for it in &landers {
-        (key_text(it, "slug"), key_text(it, "pr")).hash(&mut h);
-    }
-    let (_, text) = cached(
-        scratch,
-        "merge-queue",
-        Some(format!("{:x}", h.finish())),
-        || {
-            let rows: Vec<String> = landers
-                .iter()
-                .filter_map(|it| Some(format!("{}\t{}", key_text(it, "slug"), in_its_queue(it)?)))
-                .collect();
-            (0, rows.iter().map(|r| format!("{r}\n")).collect())
-        },
-    );
+    let (_, text) = cached(scratch, "merge-queue", Some("pass".into()), || {
+        let rows: Vec<String> = landers
+            .iter()
+            .filter_map(|it| Some(format!("{}\t{}", key_text(it, "slug"), in_its_queue(it)?)))
+            .collect();
+        (0, rows.iter().map(|r| format!("{r}\n")).collect())
+    });
     text.lines()
         .filter_map(|l| l.split_once('\t'))
         .map(|(slug, pr)| (slug.to_string(), pr.to_string()))

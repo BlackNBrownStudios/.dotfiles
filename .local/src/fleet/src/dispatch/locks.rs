@@ -548,8 +548,9 @@ pub(super) struct Runnable {
 /// item whose first sat idle (ar-8533). Held on gate `files`: an item that names a path another
 /// holds, and of several queued ones naming one path all but the first in queue order (the start
 /// order), since 9 dispatch fixes ran at once on 2026-12-14. One with work in flight is never held,
-/// nor a red, so work that waits on its fix is never stuck behind it. Held on gate `merge-queue`: one
-/// `queued_pr` names a PR in its merge queue for (queued::held). A job is no session: it takes
+/// nor a red, so work that waits on its fix is never stuck behind it. Held on gate `merge-queue`, a red
+/// too: a lander for which `queued_pr` names its PR in its merge queue (queued::held), since the queue
+/// merges it with no session. A job is no session: it takes
 /// no run unit, start_jobs starts it, and neither list has it.
 pub(super) fn split(
     queued: &[Value],

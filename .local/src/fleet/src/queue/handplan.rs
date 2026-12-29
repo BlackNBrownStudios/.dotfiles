@@ -49,7 +49,11 @@ fn header(text: &str, store: &str, home: &str) -> Vec<Pair> {
     let Some(rec) = record(text) else {
         return vec![];
     };
-    if rec.pr.is_empty() || !rec.plan.is_empty() || !owners::task_plan_phases(&rec.task).is_empty()
+    // merged: is the proof the PR landed, so a close that only names a PR (a reference, an earlier step) ticks nothing.
+    if rec.pr.is_empty()
+        || rec.merged.is_empty()
+        || !rec.plan.is_empty()
+        || !owners::task_plan_phases(&rec.task).is_empty()
     {
         return vec![];
     }
@@ -151,7 +155,7 @@ mod tests {
         )
     }
 
-    const LANDED: &str = "pr: o/game#42\n";
+    const LANDED: &str = "pr: o/game#42\nmerged: abc\n";
 
     fn plan_text(title: &str, boxes: &str) -> String {
         format!("# {title}\n\n## Phases\n\n{boxes}")
@@ -242,7 +246,8 @@ mod tests {
         fs::remove_file(two).unwrap();
         for extra in [
             "",
-            "pr: o/game#42\npartial: yes\n",
+            "pr: o/game#42\n",
+            "pr: o/game#42\nmerged: abc\npartial: yes\n",
             "pr: o/game#42\ntags: validate\n",
             "pr: o/game#42\nplan: /p/own.md\nphases: 1\n",
         ] {
