@@ -62,7 +62,7 @@ git merge-base --is-ancestor origin/main HEAD
 git -C . rev-parse --path-format=absolute --git-common-dir
 git -C . fetch -q origin
 git rev-list --count HEAD..origin/main
-gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
+gh api repos/o/r/pulls/42/files --paginate --jq .[] | ("") as $p | $p + .filename, (.previous_filename // empty | $p + .)
 git merge-base origin/main HEAD
 git diff --raw -z --no-abbrev --no-renames origin/main...HEAD
 git ls-tree --full-tree --name-only HEAD -- scripts/test/quarantine.py config/ci/quarantine.txt
@@ -85,7 +85,7 @@ git rev-parse HEAD
 git merge-base origin/main HEAD
 git diff --raw -z --no-abbrev --no-renames origin/main...HEAD
 git ls-tree --full-tree --name-only HEAD -- scripts/test/quarantine.py config/ci/quarantine.txt
-gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
+gh api repos/o/r/pulls/42/files --paginate --jq .[] | ("") as $p | $p + .filename, (.previous_filename // empty | $p + .)
 git merge-base --all origin/main HEAD
 git diff --name-only -z --no-renames --no-relative --ignore-submodules=none origin/main...HEAD
 gh pr view 42 --json labels -q [.labels[].name] | join(" ")
