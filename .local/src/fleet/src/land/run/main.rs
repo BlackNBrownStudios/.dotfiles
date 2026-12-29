@@ -156,18 +156,23 @@ impl Land {
         self.setup(a)?;
         self.read_pr()?;
         self.own()?;
-        if self.state == "MERGED" {
-            self.mark_partial()?;
-            let recall = self.queue_op("outage-recall", &[]);
-            self.outage.line = recall.out.trim_end_matches('\n').into();
-            println!("merge: #{} already MERGED, recording it", self.c.pr);
-        } else {
+        self.merge_or_record()?;
+        self.finish()
+    }
+
+    /// The merge, behind its gates and checks; a PR already merged is only recorded, never merged again.
+    fn merge_or_record(&mut self) -> Gate {
+        if self.state != "MERGED" {
             let pre = self.before_merge();
             self.restart_if_moved(&pre)?;
             pre?;
-            self.merge()?;
+            return self.merge();
         }
-        self.finish()
+        self.mark_partial()?;
+        let recall = self.queue_op("outage-recall", &[]);
+        self.outage.line = recall.out.trim_end_matches('\n').into();
+        println!("merge: #{} already MERGED, recording it", self.c.pr);
+        Ok(())
     }
 
     /// The gates and checks ahead of the merge: where a rebuilt agent-core can fail a step the old code runs.
@@ -572,5 +577,18 @@ mod tests {
     #[test]
     fn a_signal_ends_the_run_with_its_number() {
         assert_eq!(by_signal(Box::new(signals::SIGTERM)), 143);
+    }
+
+    #[test]
+    fn a_pr_already_merged_is_recorded_with_no_gate_check_or_second_merge() {
+        let c = crate::test_util::calls::Script::new();
+        c.ok("outage-recall", "");
+        let mut l = super::super::tests::scripted("");
+        l.c.item = "ship".into();
+        l.state = "MERGED".into();
+        assert_eq!(l.merge_or_record(), Ok(()));
+        let log = c.log();
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert!(log[0].contains("outage-recall"), "{log:?}");
     }
 }

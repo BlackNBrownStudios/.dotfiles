@@ -2,7 +2,8 @@
 //! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op), agent-land's git reads of
 //! the checkout (`git ls-tree`, `git rev-parse --show-toplevel`; `land::run::git_read`) and its board reads and closes
 //! (`notes`, `land::run::record`) made on its thread answers from the script in place of running, and agent-land's
-//! waits (`land::pr::pause`) return at once. Each call and each wait is logged in order, as `<program> <args>` and
+//! waits (`land::pr::pause`) return at once. Any other program a gate runs (`land::gate::ctx::run`: git past those reads)
+//! runs for real, in the script's dir ([`Script::dir`]) with its variables set, so a gate reads a scratch checkout. Each call and each wait is logged in order, as `<program> <args>` and
 //! `sleep <secs>`. A variable the script sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats
 //! `VAR=x run` set it for one run; agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A thread with
 //! no script runs everything for real, so tests on other threads are untouched.
@@ -29,6 +30,7 @@ struct State {
     rules: Vec<Rule>,
     log: Vec<String>,
     env: HashMap<String, String>,
+    dir: Option<std::path::PathBuf>,
 }
 
 thread_local! {
@@ -78,6 +80,12 @@ impl Script {
             let st = h.as_mut().expect("a held script");
             st.env.insert(k.into(), v.into());
         });
+        self
+    }
+
+    /// The programs a gate runs for real start in DIR, as a bats `cd DIR` before `run` had it.
+    pub(crate) fn dir(&self, dir: &std::path::Path) -> &Script {
+        HELD.with(|h| h.borrow_mut().as_mut().expect("a held script").dir = Some(dir.into()));
         self
     }
 
@@ -137,6 +145,18 @@ pub(crate) fn answer(program: &str, args: &[String]) -> Option<Reply> {
 /// What this thread's script set K to, None when it holds no script or the script left K alone.
 pub(crate) fn var(k: &str) -> Option<String> {
     HELD.with(|h| h.borrow().as_ref().and_then(|st| st.env.get(k).cloned()))
+}
+
+/// CMD placed as this thread's script has it: in its dir, with its variables. A thread with no script leaves CMD alone.
+pub(crate) fn place(cmd: &mut std::process::Command) {
+    HELD.with(|h| {
+        if let Some(st) = h.borrow().as_ref() {
+            cmd.envs(&st.env);
+            if let Some(d) = &st.dir {
+                cmd.current_dir(d);
+            }
+        }
+    })
 }
 
 /// Whether this thread's script takes a wait of SECS, logged as `sleep <secs>`, in place of sleeping.

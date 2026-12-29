@@ -411,6 +411,8 @@ pub fn cut(sha: &str) -> &str {
 
 /// CMD's exit code (128 + the signal that killed it, which is no program's own "no", and 127 when it could not start), stdout and stderr, less the trailing newlines.
 pub fn run(cmd: &mut Command) -> (i32, String, String) {
+    #[cfg(test)]
+    crate::test_util::calls::place(cmd);
     let got = crate::output(cmd);
     answer(cmd, got)
 }

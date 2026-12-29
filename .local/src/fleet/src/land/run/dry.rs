@@ -49,11 +49,10 @@ const EACH_RUN: [&str; 10] = [
     "prs",
 ];
 
-/// The lines of KEYS that are on.
-fn say(keys: &[(&str, bool)], values: &HashMap<&'static str, String>) {
-    for (key, _) in keys.iter().filter(|(_, on)| *on) {
-        println!("{}", line(key, values));
-    }
+/// The lines of KEYS that are on, onto OUT.
+fn say(out: &mut Vec<String>, keys: &[(&str, bool)], values: &HashMap<&'static str, String>) {
+    let on = keys.iter().filter(|(_, on)| *on);
+    out.extend(on.map(|(key, _)| line(key, values)));
 }
 
 impl Land {
@@ -135,15 +134,22 @@ impl Land {
 
     /// The whole dry run: nothing is touched, and it ends the run.
     pub(super) fn dry(&mut self) -> Gate {
+        self.dry_lines()?.iter().for_each(|l| println!("{l}"));
+        Err(Stop::Exit(0))
+    }
+
+    /// The dry run's lines, in the order the steps run.
+    fn dry_lines(&mut self) -> Gate<Vec<String>> {
         let item = &self.c.item;
         if self.failing() {
-            println!("verdict: gh api repos/<owner>/<repo>/statuses/<head> -X POST -f state=failure ..., then agent-queue move {item} queued with the findings; nothing merges, and no plan, split or one-PR-per-repo gate runs");
-            return Err(Stop::Exit(0));
+            return Ok(vec![format!("verdict: gh api repos/<owner>/<repo>/statuses/<head> -X POST -f state=failure ..., then agent-queue move {item} queued with the findings; nothing merges, and no plan, split or one-PR-per-repo gate runs")]);
         }
         let repo = self.dry_repo()?;
         let mut values = self.dry_values();
         let (c, on_gh, whole) = (&self.c, self.c.fj.is_empty(), !self.c.partial);
+        let mut out = Vec::new();
         say(
+            &mut out,
             &[
                 ("forge", !on_gh),
                 ("item-line", true),
@@ -161,13 +167,14 @@ impl Land {
             &values,
         );
         if c.outage {
-            println!("{}", outage::plan(&c.pr));
+            out.push(outage::plan(&c.pr));
         }
-        say(&EACH_RUN.map(|k| (k, true)), &values);
+        say(&mut out, &EACH_RUN.map(|k| (k, true)), &values);
         let mirror = mirror_line(if c.repo.is_empty() { &repo } else { &c.repo });
         values.insert("mirror", mirror.clone().unwrap_or_default());
-        say(&[("mirror", on_gh && mirror.is_some())], &values);
+        say(&mut out, &[("mirror", on_gh && mirror.is_some())], &values);
         say(
+            &mut out,
             &[
                 ("item-part", !whole),
                 ("board-part", !whole),
@@ -176,14 +183,14 @@ impl Land {
             &values,
         );
         if whole {
-            self.dry_whole(&mut values);
+            self.dry_whole(&mut out, &mut values);
         }
-        self.dry_plan(&mut values);
-        Err(Stop::Exit(0))
+        self.dry_plan(&mut out, &mut values);
+        Ok(out)
     }
 
     /// The record of a landing that closes its item.
-    fn dry_whole(&self, values: &mut HashMap<&'static str, String>) {
+    fn dry_whole(&self, out: &mut Vec<String>, values: &mut HashMap<&'static str, String>) {
         let watch = crate::queue::TOOL
             .call(&["store", "json-watch"])
             .stdin(&self.c.it.to_json())
@@ -191,18 +198,18 @@ impl Land {
         let watch = watch.out.trim().to_string();
         if !watch.is_empty() {
             values.insert("watch", watch);
-            println!("{}", line("watch", values));
+            out.push(line("watch", values));
         }
-        println!("{}", line("item", values));
+        out.push(line("item", values));
         if let Some(words) = self.board_cmd() {
             values.insert("board", words.join(" "));
-            println!("{}", line("board", values));
+            out.push(line("board", values));
         }
     }
 
-    fn dry_plan(&self, values: &mut HashMap<&'static str, String>) {
+    fn dry_plan(&self, out: &mut Vec<String>, values: &mut HashMap<&'static str, String>) {
         if !self.c.plan.is_empty() {
-            println!("{}", line("plan", values));
+            out.push(line("plan", values));
         }
         if self.c.partial {
             return;
@@ -213,7 +220,7 @@ impl Land {
         ] {
             if !rows.is_empty() {
                 values.insert("rows", rows.iter().map(|r| format!("{r} ")).collect());
-                println!("{}", line(key, values));
+                out.push(line(key, values));
             }
         }
     }
@@ -237,5 +244,71 @@ mod tests {
                 line(key, &values)
             );
         }
+    }
+
+    /// The keys of LINES, in the order of OUT.
+    fn keys(out: &[String]) -> Vec<&str> {
+        out.iter()
+            .map(|l| l.split(':').next().unwrap_or(""))
+            .collect()
+    }
+
+    #[test]
+    fn a_dry_run_says_every_step_in_order_and_runs_none() {
+        let c = crate::test_util::calls::Script::new();
+        c.ok("store json-watch", "");
+        let mut l = super::super::tests::scripted("");
+        l.c.item = "ship".into();
+        l.c.it = crate::json::parse(r#"{"row":"dotfiles:ship it"}"#).unwrap();
+        l.set_row();
+        (l.c.plan, l.c.phase) = ("/x/p.md".into(), "6. agent-land".into());
+        let out = l.dry_lines().unwrap();
+        assert_eq!(
+            keys(&out),
+            [
+                "item-line",
+                "head",
+                "review",
+                "workflow",
+                "pin",
+                "quarantine",
+                "shape",
+                "dups",
+                "checks",
+                "fetch",
+                "overlay",
+                "protected",
+                "validate",
+                "red-main",
+                "merge",
+                "body",
+                "proof",
+                "live",
+                "prs",
+                "mirror",
+                "split",
+                "item",
+                "board",
+                "plan"
+            ]
+        );
+        assert!(out[14].starts_with("merge: gh pr merge 42 "), "{}", out[14]);
+        assert_eq!(out[21], "item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok");
+        assert_eq!(
+            out[22],
+            "board: notes ptask dotfiles --owner agent done ship it --proof pr:42"
+        );
+        // the one call is the watch read, which writes nothing
+        assert_eq!(c.log(), ["agent-queue store json-watch"]);
+        // an item with a plan: says the loose gate, unless the landing is --partial
+        l.c.it = crate::json::parse(r#"{"row":"dotfiles:ship it","plan":"/x/p.md"}"#).unwrap();
+        let out = l.dry_lines().unwrap();
+        assert!(
+            out.iter()
+                .any(|o| o.starts_with("loose: the rows ship left loose of /x/p.md")),
+            "{out:?}"
+        );
+        l.c.partial = true;
+        assert!(!keys(&l.dry_lines().unwrap()).contains(&"loose"));
     }
 }

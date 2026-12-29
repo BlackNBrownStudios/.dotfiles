@@ -12,21 +12,21 @@ use crate::test_util::calls::Script;
 use crate::test_util::Scratch;
 
 const TICK: &str = "agent-queue plan-tick";
-const CLOSE: &str = "agent-queue close-merged";
-const OWNER: &str = "agent-queue owner-check";
+pub(super) const CLOSE: &str = "agent-queue close-merged";
+pub(super) const OWNER: &str = "agent-queue owner-check";
 /// The merge commit, and the proof the board step closes a row with.
-const OID: &str = "fedcba9876543210";
-const PROOF: &str = "--proof pr:o/r#42 commit:fedcba987654";
+pub(super) const OID: &str = "fedcba9876543210";
+pub(super) const PROOF: &str = "--proof pr:o/r#42 commit:fedcba987654";
 
 /// A plan file named NAME in S holding TEXT; its path.
-fn plan(s: &Scratch, name: &str, text: &str) -> String {
+pub(super) fn plan(s: &Scratch, name: &str, text: &str) -> String {
     let p = s.0.join(name);
     std::fs::write(&p, text).unwrap();
     p.display().to_string()
 }
 
 /// The merged landing of PR 42 (o/r#42) for ITEM, whose record is IT, ticking PHASE of PLAN.
-fn landed(item: &str, it: &str, plan: &str, phase: &str) -> Land {
+pub(super) fn landed(item: &str, it: &str, plan: &str, phase: &str) -> Land {
     let mut l = scripted("");
     l.c.item = item.into();
     l.c.it = crate::json::parse(it).unwrap();
@@ -37,7 +37,7 @@ fn landed(item: &str, it: &str, plan: &str, phase: &str) -> Land {
 }
 
 /// The close-merged call for IDS, as the landing of item SLUG makes it.
-fn close_of(slug: &str, ids: &str) -> String {
+pub(super) fn close_of(slug: &str, ids: &str) -> String {
     format!("{CLOSE} --slug {slug} --pr o/r#42 --commit {OID} {ids}")
 }
 
