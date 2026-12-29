@@ -320,7 +320,7 @@ test("an inner tab is in the URL, a deep link opens on it, and a system opens De
   await settle(); await settle();
   assert.equal(vm.runInContext(`st.views.projects + "|" + st.arg`, ctx), "dq=sys%3Aui|bnb/demo/deliverables");
   assert.ok(ctx.sent.some((s) => s.u === "/api/deliverables?dq=sys%3Aui&scope=bnb%2Fdemo"), "Deliverables reads this project's epics");
-  assert.match(box("p-deliv").innerHTML, /<h2 class="sec warn" id="sec-p-build">Deliverables <span class="n">2<\/span><\/h2>/);
+  assert.match(box("p-deliv").innerHTML, /<h2 class="sec" id="sec-p-build">Deliverables <span class="n">2<\/span><\/h2>/);
   // An epic's row on Deliverables opens Rows filtered to that epic's rows.
   const o = { dataset: { open: "bnb/demo", epic: "de-9", sys: "ui" } };
   const row = { id: "", dataset: {}, closest: (sel) => (sel === "[data-open]" ? o : null) };
@@ -819,7 +819,7 @@ test("Deliverables is its own inner tab's table: the head, one row per epic, the
   const html = await drawDeliv(deliv());
   assert.match(html, /^<div data-tbl="d"><div id="p-del-head"><div class="kb-phead"><h2 class="sec" id="sec-deliverables">Deliverables <span class="n">2<\/span><\/h2>/, "a plain head: no guessed date hues it");
   assert.match(html, /id="p-del-tiles".*id="p-del-q"/s);
-  assert.match(html, />all<.*>verify</s);
+  assert.match(html, /data-ts="verify"><span class="tl">verify<\/span><span class="tv">1<\/span>/, "verify is a tile; the plain all is not drawn (tblTiles)");
   assert.match(html, /data-tsort="project".*data-tsort="epic".*data-tsort="sys".*data-tsort="step".*data-tsort="brief".*data-tsort="plan".*data-tsort="done".*data-tsort="prs".*data-tsort="left"/s);
   assert.match(html, /no feature epic: home-config<\/div>/);
   assert.match(html, /<tr class="jr" tabindex="0" data-open="bnb\/demo" data-epic="de-9" data-sys="ui"><td>demo<\/td><td class="wrap" title="de-9">Menus &lt;fast&gt;<\/td><td>ui<\/td><td title="[^"]*">rows<\/td><td>yes<\/td><td class="n" title="plan phases ticked of all">2\/7<\/td><td class="n" title="3 of 4 rows done; the percent is by size">75% 3\/4<\/td><td class="n" title="PRs on the epic's rows">3<\/td><td class="n" title="rows not done yet">1<\/td><\/tr>/);
