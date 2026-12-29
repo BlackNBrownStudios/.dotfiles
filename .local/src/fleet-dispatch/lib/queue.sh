@@ -145,7 +145,7 @@ start_items() {
 
 # claude_only_of <items> -> those claude alone may run (the claude-only-items op), which wait while no Claude account has
 # room (acct_room rc 1): claude_only_skip and headroom's room_held each ask that.
-claude_only_of() { dispatch_store claude-only-items --cache "$LANE_CACHE" --ttl "$LANE_FALLBACK_TTL" --short-pass "${SHORT_PASS:-0}" <<<"$1"; }   # mechanism: the class floor's own mark
+claude_only_of() { route_store claude-only-items --cache "$LANE_CACHE" --ttl "$LANE_FALLBACK_TTL" --short-pass "${SHORT_PASS:-0}" <<<"$1"; }   # mechanism: the class floor's own mark
 
 # claude_only_skip -- start_items' items less those claude alone may run (claude_only_of) while no Claude account has room (acct_room rc 1), each held
 # as "room" (item_skip) with one say line and one NO_ROUTE entry for them all. Routed, each was refused the same way, about 3 s an item through

@@ -113,6 +113,9 @@ fn lane_synced(cache: &str, key: &str) -> String {
 
 fn lane_cache_sync_op(_: &Call) -> Result<i32, String> {
     let path = crate::var("LANE_CACHE");
+    if path.is_empty() {
+        return Err("lane-cache-sync: LANE_CACHE is not set".into());
+    }
     let cache = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
     let synced = lane_synced(&cache, &config_key());
     if synced != cache {
