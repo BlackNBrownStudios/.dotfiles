@@ -5,7 +5,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! pass-record --outcome O --gate G --started N --floor 0|1 --paced 0|1 WHY   an outcome a pass published (pass.sh settle)
-//! room-log --picks N|null|none --kick 0|1 LINE   a room read, `<epoch> <runnable> <room|null> <live> <free> [<wake>]`, once its picks are known (pass.sh room_flush)
+//! room-log --picks N|null|none --kick 0|1 [--held WHY] LINE   a room read, `<epoch> <runnable> <room|null> <live> <free> [<wake>]`, once its picks are known, with what held them (pass.sh room_flush)
 //! pass-steps --file F --host H --stopped 0|1 --settled O --started N --secs S --open S --steps T [HELD]   a pass's step times (pass.sh pass_steps_record)
 
 use super::op::{int, Ops};
@@ -33,7 +33,7 @@ pub(super) const OPS: &Ops = &[
         1,
         pass_record,
     ),
-    ("room-log", &["--picks", "--kick"], 1, room_log),
+    ("room-log", &["--picks", "--kick", "--held"], 1, room_log),
     (
         "pass-steps",
         &[
@@ -118,11 +118,49 @@ fn pass_record(c: &Call) -> Result<i32, String> {
     Ok(said(c, &file, wrote))
 }
 
+/// The kinds of hold a read's picks name (pass.sh room_held: pick_stop's why, held.rs `why`'s lead, or
+/// start_items' own), each with the word room.jsonl's `held` writes for it; the first a reason holds
+/// wins, so the route clause pick_stop leads with comes before the pick's own lead. run_queue's gate
+/// marks its reason `gate: `, and pace.rs `gate_id` names it (hold, restore, room, usage, machine).
+const HOLDS: &[(&str, &str)] = &[
+    ("no source with room", "route"),
+    ("source with room it may run on", "route"),
+    ("run units", "units"),
+    ("no checkout here", "checkout"),
+    ("harness login elsewhere", "harness"),
+    ("worktree slot", "slot"),
+    ("tools lease elsewhere", "login"),
+    ("workflow scope", "scope"),
+    ("oom-killed here", "oom"),
+    ("cluster", "cluster"),
+    ("machine pace", "pace"),
+    ("a hold set after the pick", "late"),
+    ("another start took", "taken"),
+];
+
+/// The word for what held a read (`HOLDS`): the kind whose words come first in `why`, `other` for a
+/// reason none names, none for no reason.
+fn hold_word(why: &str) -> Option<&'static str> {
+    if why.trim().is_empty() {
+        return None;
+    }
+    if let Some(gate) = why.strip_prefix("gate: ") {
+        return Some(super::pace::gate_id(gate));
+    }
+    let first = HOLDS
+        .iter()
+        .filter_map(|(at, word)| why.find(*at).map(|i| (i, *word)))
+        .min_by_key(|(i, _)| *i);
+    Some(first.map_or("other", |(_, w)| w))
+}
+
 /// The room.jsonl line of a read, its room capped at `picks`, the items the read's own picks
 /// readied. "null" caps nothing: a read a fault or a yield stopped owes what fit. "none" is a kick
 /// serve's read that readied nothing beside its round's launches: room above 0 is null there, as a 0
-/// would end the closes the round's own read still owes (close_start).
-fn room_line(read: &str, picks: &str) -> Option<Value> {
+/// would end the closes the round's own read still owes (close_start). `held` names what held the
+/// picks (`hold_word`) on a line whose room fit a start the cap took to 0, and is null on any other,
+/// so close_start counts a close such a line ends as held, not unserved (ar-10368).
+fn room_line(read: &str, picks: &str, why: &str) -> Option<Value> {
     let f: Vec<&str> = read.split_whitespace().collect();
     let num = |i: usize| f.get(i)?.parse::<u32>().ok().map(f64::from);
     // A read its launches emptied (room null) is no read of the room, so its free units are null too (ready.rs last_room).
@@ -132,13 +170,20 @@ fn room_line(read: &str, picks: &str) -> Option<Value> {
     } else {
         Value::Num(free)
     };
+    let mut held = None;
     let room = match *f.get(2)? {
         "null" => Value::Null,
         _ => match (num(2)?, picks) {
             (fits, "null") => Value::Num(fits),
             (fits, "none") if fits > 0.0 => Value::Null,
             (_, "none") => Value::Num(0.0),
-            (fits, n) => Value::Num(fits.min(f64::from(n.parse::<u32>().ok()?))),
+            (fits, n) => {
+                let capped = fits.min(f64::from(n.parse::<u32>().ok()?));
+                if fits > 0.0 && capped == 0.0 {
+                    held = hold_word(why);
+                }
+                Value::Num(capped)
+            }
         },
     };
     Some(Value::obj(vec![
@@ -148,13 +193,15 @@ fn room_line(read: &str, picks: &str) -> Option<Value> {
         ("live", Value::Num(num(3)?)),
         ("free", free),
         ("wake", num(5).map_or(Value::Null, Value::Num)),
+        ("held", held.map_or(Value::Null, text)),
     ]))
 }
 
 fn room_log(c: &Call) -> Result<i32, String> {
     let picks = need(c, "--picks")?;
     let read = c.word(0, "a room read")?;
-    let line = room_line(read, picks)
+    let held = c.flag("--held").unwrap_or("");
+    let line = room_line(read, picks, held)
         .ok_or_else(|| format!("{}: no room read {read} --picks {picks}", c.op))?;
     let file = state_file("room.jsonl");
     let wrote = match need(c, "--kick")? {
@@ -279,7 +326,7 @@ mod tests {
     #[test]
     fn a_room_read_owes_no_more_than_its_picks_readied() {
         let line = |read: &str, picks| {
-            let v = room_line(read, picks).unwrap();
+            let v = room_line(read, picks, "").unwrap();
             v.fields(&["runnable", "room", "live", "free", "wake"])
                 .to_json()
         };
@@ -303,8 +350,48 @@ mod tests {
             ("1000 4 3", "null"),
             ("1000 4 3 7 9", "x"),
         ] {
-            assert!(room_line(read, picks).is_none(), "{read} {picks}");
+            assert!(room_line(read, picks, "").is_none(), "{read} {picks}");
         }
+    }
+
+    #[test]
+    fn a_read_its_picks_capped_to_0_names_the_hold_and_no_other_read_does() {
+        let held =
+            |read: &str, picks, why| room_line(read, picks, why).unwrap().at("held").to_json();
+        let route = "claude: no account has room, so no source with room takes a-1 (claude: no account); and machine pace: x";
+        assert_eq!(held("1000 4 3 7 9", "0", route), r#""route""#);
+        assert_eq!(
+            held("1000 4 3 7 9", "0", "machine pace: queue item a waits"),
+            r#""pace""#
+        );
+        assert_eq!(
+            held("1000 4 3 7 9", "0", "cluster for home-config: hc-1 (x)"),
+            r#""cluster""#
+        );
+        assert_eq!(
+            held("1000 4 3 7 9", "0", "no checkout here for web: w-1"),
+            r#""checkout""#
+        );
+        assert_eq!(
+            held(
+                "1000 4 3 7 9",
+                "0",
+                "1 queue item(s) this pass picked wait for a free worktree slot"
+            ),
+            r#""slot""#
+        );
+        assert_eq!(held("1000 4 3 7 9", "0", "something new"), r#""other""#);
+        let gate = "gate: held (agent-hold dispatch); a reboot";
+        assert_eq!(held("1000 4 3 7 9", "0", gate), r#""hold""#);
+        let gate = "gate: account usage unreadable (x)";
+        assert_eq!(held("1000 4 3 7 9", "0", gate), r#""usage""#);
+        // NEGATIVE CONTROL: no reason, real room, no room to cap, a fault's or a serve's read: none
+        assert_eq!(held("1000 4 3 7 9", "0", ""), "null");
+        assert_eq!(held("1000 4 3 7 9", "1", route), "null");
+        assert_eq!(held("1000 4 0 7 9", "0", route), "null");
+        assert_eq!(held("1000 4 3 7 9", "null", route), "null");
+        assert_eq!(held("1000 4 3 7 9", "none", route), "null");
+        assert_eq!(held("1000 4 null 7 9", "0", route), "null");
     }
 
     #[test]

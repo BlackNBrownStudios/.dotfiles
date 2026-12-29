@@ -10,7 +10,9 @@
 #   MEM0_SECRET=$HOME/path/to/client-credentials.secret.yaml   the sops file holding MEM0_API_KEY (and the
 #     Cloudflare Access pair CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET for the public host)
 #
-# The key is never stored in the env file: mem0_key decrypts it at the moment of use.
+# The key is never stored in the env file: mem0_key decrypts it at the moment of use, unless MEM0_API_KEY
+# is already in the environment (a model process the nightly sync started holds it, and no sops): the
+# exported value wins, name by name, and a process that exports the key and the Access pair never runs sops.
 
 # mem0_load [env file]: source the env file and export the three names. Fails with the reason.
 mem0_load() {
@@ -30,28 +32,35 @@ mem0_secret_field() {
   sops -d "$MEM0_SECRET" 2>/dev/null | awk -v k="$1:" '$1 == k {print $2}' | tr -d '"'
 }
 
-# mem0_key: print the m0sk_ client key from the sops file MEM0_SECRET names (run mem0_load first). The
-# message names the file. Only a key that looks like one is printed, so a partial read cannot pass as a
-# credential and bring back a silent 401.
+# mem0_cred <NAME>: print one credential (MEM0_API_KEY, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET): the
+# exported value when there is one, so a process that holds them all never runs sops; else the sops file.
+mem0_cred() {
+  if [ -n "${!1:-}" ]; then printf '%s\n' "${!1}"; else mem0_secret_field "$1"; fi
+}
+
+# mem0_key: print the m0sk_ client key, from the environment or the sops file MEM0_SECRET names (run
+# mem0_load first). The message names the source. Only a key that looks like one is printed, so a partial
+# read cannot pass as a credential and bring back a silent 401.
 mem0_key() {
-  local key
-  [ -n "${MEM0_SECRET:-}" ] || { echo "no mem0 key: MEM0_SECRET is unset (run mem0_load)" >&2; return 1; }
-  key="$(mem0_secret_field MEM0_API_KEY)"
+  local key src="${MEM0_API_KEY:+the exported MEM0_API_KEY}"
+  [ -n "$src" ] || src="${MEM0_SECRET:-}"
+  [ -n "$src" ] || { echo "no mem0 key: MEM0_API_KEY and MEM0_SECRET are unset (run mem0_load)" >&2; return 1; }
+  key="$(mem0_cred MEM0_API_KEY)"
   case "$key" in
     m0sk_*) printf '%s\n' "$key" ;;
-    *) echo "no mem0 key could be read from $MEM0_SECRET" >&2; return 1 ;;
+    *) echo "no mem0 key could be read from $src" >&2; return 1 ;;
   esac
 }
 
 # mem0_curl_auth: print the curl config (-K -) for every mem0 call: the X-API-Key header, plus the
-# Cloudflare Access service-token pair (CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET) when the sops file
-# holds both. The public host sits behind Access and needs the pair; the LAN host never meets Access,
+# Cloudflare Access service-token pair (CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET) when the environment or
+# the sops file holds both. The public host sits behind Access and needs the pair; the LAN host never meets Access,
 # and the extra headers are ignored there. Pipe it to curl's stdin so no argv holds a secret.
 mem0_curl_auth() {
   local key id sec
   key="$(mem0_key)" || return 1
   printf 'header = "X-API-Key: %s"\n' "$key"
-  id="$(mem0_secret_field CF_ACCESS_CLIENT_ID)" sec="$(mem0_secret_field CF_ACCESS_CLIENT_SECRET)"
+  id="$(mem0_cred CF_ACCESS_CLIENT_ID)" sec="$(mem0_cred CF_ACCESS_CLIENT_SECRET)"
   [ -n "$id" ] && [ -n "$sec" ] || return 0
   printf 'header = "CF-Access-Client-Id: %s"\nheader = "CF-Access-Client-Secret: %s"\n' "$id" "$sec"
 }
@@ -172,3 +181,4 @@ if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
   set -o pipefail
   mem0_main "$@"
 fi
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: notes

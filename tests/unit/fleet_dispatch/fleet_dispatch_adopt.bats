@@ -76,6 +76,10 @@ gh_head() {
   assert_equal "$(agent-queue show pr-o-game-21 --json | jq -r .tags)" "adopt needs:workflow-scope"
   assert_equal "$(agent-queue show pr-o-game-22 --json | jq -r .tags)" "adopt"
   assert_equal "$(agent-queue show pr-o-game-23 --json | jq -r .tags)" "adopt needs:workflow-scope"
+  # --lines reads the same diff with each file's count of lines added and deleted (fleet-dispatch's file locks)
+  run so_gh_pr_files --lines o/game 23 "$SANDBOX/repos/game"
+  assert_success
+  assert_output "$(printf '0\t.github/workflows/ci.yml')"
 }
 
 @test "so_gh_pr_files: each failure with nothing to list says why on stdout: a too-big diff with no checkout, no base and head, an unreadable checkout, an empty error body (ar-9057)" {
@@ -550,11 +554,42 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   refute_output --partial 'dropped'
 }
 
-@test "reap: an adopt PR read with no closedAt and no comments (so_forgejo_pr's shape) fails as before, never held as unread" {
+@test "reap: an adopt PR read with no closedAt and no comments fails as before, never held as unread" {
   adopt_closed adopt "Superseded by #3608."
   printf '{"state": "CLOSED"}\n' > "$NOTES_FIXTURE/pr.close.json"
   run cmd_reap
   assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
+  refute_output --partial 'could not read the close comment'
+}
+
+# fj_adopt_closed <comment> -- adopt_closed's item and comments, its PR o/game#12 on Forgejo (fj_checkout): the API
+# answers it closed at adopt_closed's closedAt, its comments in the API's own shape (created_at), all in one reply as Forgejo sends them.
+fj_adopt_closed() {
+  adopt_closed adopt "$1"
+  fj_checkout
+  fj_pr closed
+  jq -c '.closed_at = "2026-11-28T14:25:05Z"' "$NOTES_FIXTURE/fj.pr" > "$SANDBOX/p.json" && mv "$SANDBOX/p.json" "$NOTES_FIXTURE/fj.pr"
+  echo '[]' > "$NOTES_FIXTURE/fj.status"
+  jq -c '[.comments[] | {id: 1, body, created_at: .createdAt, user: {login: "kb"}}]' "$NOTES_FIXTURE/pr.close.json" > "$NOTES_FIXTURE/fj.comments"
+}
+
+# ar-10706: so_pr_view read a Forgejo PR with no closedAt and no comments, so a Forgejo close by decision failed its item.
+@test "reap: an adopt item whose Forgejo PR closed citing a superseding PR is cancelled as done and its row dropped, read from the API (ar-10706)" {
+  fj_adopt_closed "Superseded by #3608, which runs fast shards as job pods."
+  run cmd_reap
+  assert_success
+  assert_output --partial 'cancelled queue item fix-crash as done (PR o/game#12 closed unmerged by decision)'
+  assert_output --partial 'dropped game: gm-7 (queue item fix-crash cancelled: PR o/game#12 closed unmerged by decision: Superseded by #3608'
+  grep -qx 'https://git.example.test/api/v1/repos/o/game/issues/12/comments' "$NOTES_FIXTURE/fj.urls" || fail "comments not read from the API: $(cat "$NOTES_FIXTURE/fj.urls")"
+  assert_not_called 'closedAt,comments'
+}
+
+@test "reap: an adopt item whose Forgejo PR closed citing no decision still fails and un-starts its row (ar-10706)" {
+  # NEGATIVE CONTROL: the same Forgejo read, a close comment with no decision; the older and later comments cite one.
+  fj_adopt_closed "closing, this went stale"
+  run cmd_reap
+  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
+  refute_output --partial 'dropped'
   refute_output --partial 'could not read the close comment'
 }
 

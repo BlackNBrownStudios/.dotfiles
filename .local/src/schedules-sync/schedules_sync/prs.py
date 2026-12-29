@@ -372,6 +372,26 @@ def pr_checks(forge, repo, rows):
     pr_checks_all([(forge, repo, rows)])
 
 
+def gives_way(r, twin):
+    """Whether run `r` leaves its workflow's verdict on the head to `twin`, a run created no later. A cancelled
+    `r` gives way to a twin still running, or to one that finished after `r` started and did not skip every
+    job: concurrency can cancel either of two twin runs (ar-11108), and a rerun keeps its run's created_at, so
+    creation does not order them (ucp runs 47916461713 and 47916470594, ar-11519). A run cancelled once its
+    twin had finished is the verdict. A skipped run (every job skipped) never clears a cancelled twin of the same
+    second, whatever the ids: fleet src/pr_ci.rs `outweighed` lets only a twin with a passed job clear a cancel
+    (ar-11535). A skipped run created later is the newest, as each check context counts only its newest run there."""
+    if not twin:
+        return False
+    if r.get("conclusion") == "skipped":
+        return twin.get("conclusion") == "cancelled" and twin.get("created_at") == r.get("created_at")
+    if r.get("conclusion") != "cancelled" or twin.get("conclusion") in ("cancelled", "skipped"):
+        return False
+    if twin.get("status") != "completed":
+        return True
+    began, ended = r.get("started_at") or r.get("ended_at"), twin.get("ended_at")  # one cancelled while queued never started
+    return bool(began and ended and began <= ended)
+
+
 def pr_checks_all(groups):
     """Each PR's CI on its head commit, from the run ledger, for every (forge, repo, rows) of `groups`:
     `ci` NONE, PENDING, FAIL or PASS (the newest run of each workflow file, a workflow_dispatch run aside:
@@ -395,9 +415,10 @@ def pr_checks_all(groups):
     for g, (forge, repo, rows) in enumerate(groups):
         newest = newest_attempts(by_repo.get((forge, repo.lower()), []), key=lambda r: (r["sha"], r["id"]))
         by_wf = {}  # sha -> workflow file -> its newest run
-        # Concurrency can cancel either of two runs created in one second, so a cancelled one never replaces its twin (ar-11108).
-        for r in sorted(newest.values(), key=lambda r: (r.get("created_at") or "", r.get("conclusion") != "cancelled", r["id"])):
-            by_wf.setdefault(r["sha"], {})[r.get("path") or r.get("workflow")] = r
+        for r in sorted(newest.values(), key=lambda r: (r.get("created_at") or "", r["id"])):
+            wf, k = by_wf.setdefault(r["sha"], {}), r.get("path") or r.get("workflow")
+            if not gives_way(r, wf.get(k)):
+                wf[k] = r
         for i, p in enumerate(rows):
             runs = list(by_wf.get(p.get("head_sha"), {}).values())
             failed = [r for r in runs if r.get("status") == "completed" and r.get("conclusion") in RED]

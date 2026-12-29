@@ -439,7 +439,7 @@ settle_partial() {
   fi
   # Handed off awaiting its open PR's checks: parked on that PR; one no longer open goes on below like any other run.
   [ "$st" != review ] || [ -n "$cleared$merged" ] || partial_owned "$it" || ! awaits_checks "$it" ||
-    ! partial_own_open_pr "$1" "$2" "$it" || return 0
+    ! own_first_open "$1" "$2" "$it" || return 0
   head=$(note_head "$it")
   if [ -n "$cleared$merged" ] || { [[ "$head" != *"ended: $PARTIAL_REQUEUED"* && "$head" != *"$PARTIAL_PARKED"* ]] &&
     ! partial_owned "$it"; }; then
@@ -454,7 +454,7 @@ settle_partial() {
     return 0
   fi
   [ "$st" = review ] || reap_move "$1" review --if "$st" >/dev/null || return 0
-  ! partial_own_open_pr "$1" "$2" "$it" || return 0
+  ! own_first_open "$1" "$2" "$it" || return 0
   [[ "$head" == *"$PARTIAL_PARKED"* ]] ||
     note_add "$1" "$it" "session $2 $PARTIAL_PARKED; parked in review until its after: item or the rest of its PRs land"
   reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
@@ -463,7 +463,7 @@ settle_partial() {
 
 # awaits_checks <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land
 # wait_handoff: end_reason handoff, awaiting: that PR). reap reads its session as ended whatever its pane does
-# (reap_once), and a partial is parked on that PR as partial_own_open_pr parks one: a requeue would start a session
+# (reap_once), and a partial is parked on that PR as own_first_open parks one: a requeue would start a session
 # only to wait on the same checks. agent-queue refused that handoff for a partial, and bar-231's session waited 14h on
 # unity-core-playground#3683 (ar-7559). end_reason goes when a run starts, and once parked partial_owned holds it; a
 # PR no longer open gets the run's usual requeue or park.
@@ -487,15 +487,15 @@ MERGE_UNRECORDED='agent-land never recorded its merge'
 # never owned the PR: P1 of can-we-do-a-frolicking-mitten handed off .dotfiles#4709 at 19:27 and its cancelled image
 # job sat 14h with no rerun, then behind a lost pane record that restore never consumed (ar-7748). A session still
 # open (<live> 0) is closed as its /wind-down would have, so the fix-ci or lander own_parked_pr starts is the PR's
-# only agent; one that will not close leaves the item for the next pass. A session another item now holds
-# (session_reused) is that item's: it is left open and this item's own has ended. A peer host's item keeps host_lost's witness.
+# only agent; one that will not close leaves the item for the next pass. A session another item on this host records
+# running, starting or started since (session_reused's read before a close) is that item's: it is left open and this item's own has ended. A peer host's item keeps host_lost's witness.
 handoff_ended() {
   [ "$2" = review ] && [ -z "$5" ] && awaits_checks "$(reap_item "$1")" || return 1
   [ "$6" = 0 ] && [ -n "$4" ] || return 0
   # Read again before closing, since the snapshot is minutes old: this item may have started again (ar-9667), or another
   # taken the session name (ar-11265: ar-11195's 67 s old run was killed as ar-11136's leftover). A failed read closes nothing.
   local REAP_SNAP rc=0; awaits_checks "$(agent-queue show "$1" --json 2>/dev/null)" && REAP_SNAP=$(agent-queue list --json --state active 2>/dev/null) && [ -n "$REAP_SNAP" ] || return 1
-  session_reused "$2" "$3" "$4" "$5" "$7" "$8" yes || rc=$?
+  session_reused "$2" "$3" "$4" "$5" "$7" "$8" "$1" || rc=$?
   case $rc in 0) return 0 ;; 1) ;; *) logline "left $4 open: whether another item holds it did not read (rc $rc, queue item $1)"; return 1 ;; esac
   tmux-close -L "$3" session "$4" >/dev/null 2>&1 || return 1
   logline "closed $4: queue item $1 was handed off to review awaiting its PR's checks, and its session never wound down"
@@ -613,9 +613,9 @@ settle_item() {
   OPEN) reap_unstuck "$1" ;;
   MERGED) [ -z "$oid" ] || watch_wait "$1" || [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == *"$MERGE_UNRECORDED"* ]] || reap_unstuck "$1" ;;
   esac
-  # Already parked on its open PR, this pass reaps nothing: no event for every pass of the wait,
-  # unless its checks finished with nobody on it (own_parked_pr).
-  [ "$state:$st" != OPEN:review ] || { own_parked_pr "$1" "$2" "$it" "$head" "$ci" "$mergeable" "$reruns" "$redjobs"; return 0; }
+  # Already parked on its open PR, this pass reaps nothing: no event for every pass of the wait, unless its checks
+  # finished with nobody on it (own_parked_pr, on the first open of its PRs).
+  [ "$state:$st" != OPEN:review ] || { own_first_open "$1" "$2" "$it" "$pr" "$info" || :; return 0; }
   case "$st:$pr$report" in review:)
     [ -z "$(jq -r '.note // ""' <<<"$it")" ] || return 0
     note_add "$1" "$it" "session $2 ended; $st without a PR"
@@ -728,9 +728,8 @@ settle_closed() {
 # <sha>). The comment with the close is the newest one made at most DISPATCH_CLOSE_COMMENT_S before closedAt
 # (gh pr close -c posts it a second before), so an older note or any reply after the close is no reason. rc 1 for
 # any other item, a close with no such comment or one that cites none; rc 2 when the PR cannot be read, so reap
-# waits for the next pass instead of failing it. GitHub only, though adopt-prs adopts Forgejo PRs too (ar-9902):
-# so_forgejo_pr carries no closedAt or comments, so a Forgejo PR's close reads as citing none (rc 1) and fails. The comment
-# goes on the row's id comment, so "<!--", "-->" and non-ASCII are blanked.
+# waits for the next pass instead of failing it. A Forgejo PR reads the same: so_pr_view adds its closedAt and comments
+# (ar-10706). The comment goes on the row's id comment, so "<!--", "-->" and non-ASCII are blanked.
 adopt_close_decision() {
   local raw text id ask ans slug about
   # from: is adopt-prs' own stamp, kept when a session rewrites tags: whole (agent-queue set tags=...).
@@ -955,11 +954,12 @@ reap_sweep() {
   return 0
 }
 
-# session_reused <state> <server> <tmux session> <host> <started> <claude sessions> [<starting>] -- exit 0 for a review item
+# session_reused <state> <server> <tmux session> <host> <started> <claude sessions> [<closing slug>] -- exit 0 for a review item
 # whose tmux session another run holds, per REAP_SNAP, 1 for none, else the check failed (the rule: fleet dispatch/active.rs).
+# With <closing slug> it is the read before closing that item's session: any other item that may be live on it holds it.
 session_reused() {
-  [ "$1" = review ] && [ -n "$5" ] && [ -n "${REAP_SNAP:-}" ] && dispatch_store session-reused --me "${FLEET_HOST:-}" \
-    --session "$2:$3" --host "$4" --started "$5" --sessions "${6:-}" --starting "${7:-no}" <<<"$REAP_SNAP"
+  [ "$1" = review ] && [ -n "$5${7:-}" ] && [ -n "${REAP_SNAP:-}" ] && dispatch_store session-reused --me "${FLEET_HOST:-}" \
+    --session "$2:$3" --host "$4" --started "$5" --sessions "${6:-}" --closing "${7:-}" <<<"$REAP_SNAP"
 }
 
 # reap_once [--] -- under a runners hold (fleet_paused's first half) only the per-session settling runs: reap_steps and
@@ -1033,3 +1033,4 @@ reap_once() {
   pass_mark "reap sessions"
   [ -n "$paused" ] || reap_reconcile
 }
+# Rust or bash: Rust, `src/dispatch/` | carried by: ar-8105 (P31) | system: dispatch

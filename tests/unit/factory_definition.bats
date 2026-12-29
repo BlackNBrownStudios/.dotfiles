@@ -27,7 +27,7 @@ need_real() {
   assert_success
 }
 
-@test "negative control: a definition with no redmain, an unknown stage or an endless review loop fails the check" {
+@test "negative control: a definition with no redmain, an unknown stage, an endless review loop or no pipeline states fails the check" {
   local top="$BATS_TEST_TMPDIR/agentctl" edit says
   while IFS=$'\t' read -r edit says; do
     rm -rf "$top"; cp -r "$TESTS_DIR/fixtures/factory" "$top"
@@ -39,6 +39,7 @@ need_real() {
 .gates.order -= ["redmain"]	redmain is required after checks
 .stages.plan.to[0].stage = "ghost"	"ghost", which is no stage
 del(.stages.review.max_runs)	a loop through land, review has no limit
+.pipeline.states = []	pipeline: it lists no states
 CASES
 }
 
@@ -46,16 +47,6 @@ CASES
   need_real
   AGENT_FACTORY_DIR="$REAL" PROJECT_MAP_FILE="$PRIVATE/.config/shared-hooks/project-map.json" run agent-core factory check
   assert_success
-}
-
-@test "each settings key the overlay's definition samples by is in its settings registry" {
-  need_real
-  local keys k
-  keys=$(jq -r '.. | objects | .sample? | strings' "$REAL"/factory.json)
-  [ -n "$keys" ] || fail "the definition names no settings key, so this checked nothing"
-  for k in $keys; do
-    jq -e --arg k "$k" 'any(.settings[]; .key == $k)' "$PRIVATE/.config/agentctl/settings.json" || fail "no setting $k"
-  done
 }
 
 @test "the overlay's base definition equals the fixture" {

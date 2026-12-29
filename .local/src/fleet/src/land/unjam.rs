@@ -56,10 +56,18 @@ const PR_FIELDS: &str =
 
 /// One line on stdout. A terminal that is gone is no error: the bypass still has to close.
 fn out(line: impl AsRef<str>) {
+    #[cfg(test)]
+    if crate::test_util::calls::said(line.as_ref()) {
+        return;
+    }
     let _ = writeln!(std::io::stdout(), "{}", line.as_ref());
 }
 
 fn err(line: impl AsRef<str>) {
+    #[cfg(test)]
+    if crate::test_util::calls::said(&format!("agent-land: {}", line.as_ref())) {
+        return;
+    }
     let _ = writeln!(std::io::stderr(), "agent-land: {}", line.as_ref());
 }
 
@@ -705,6 +713,10 @@ impl Force<'_> {
 
 /// One y/N at the terminal; no answer is no.
 fn yes(question: &str) -> bool {
+    #[cfg(test)]
+    if let Some(r) = crate::test_util::calls::answer("tty", &strs(&[question])) {
+        return r.rc == 0 && matches!(r.out.trim(), "y" | "Y" | "yes");
+    }
     let _ = write!(std::io::stdout(), "{question} [y/N] ");
     let _ = std::io::stdout().flush();
     let mut line = String::new();
@@ -726,6 +738,16 @@ fn shut(at: &Place) -> bool {
     }
 }
 
+/// Whether this run takes the process's signals: not under a test's held script, whose process runs every other test
+/// too, so a handler set there would swallow the TERM that ends a hung run and `ending` would outlive the test.
+fn owns_signals() -> bool {
+    #[cfg(test)]
+    if crate::test_util::calls::held() {
+        return false;
+    }
+    true
+}
+
 /// Merge PRS past the queue. The bypass closes however this ends, a signal or a panic included.
 fn force(at: &Place, anyway: &[String], prs: &[Facts]) -> i32 {
     let mut f = Force {
@@ -734,10 +756,15 @@ fn force(at: &Place, anyway: &[String], prs: &[Facts]) -> i32 {
         done: Vec::new(),
         taken: Vec::new(),
     };
-    signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
+    let own = owns_signals();
+    if own {
+        signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
+    }
     let ended = catch_unwind(AssertUnwindSafe(|| f.run(prs)));
     let signal = signals::caught();
-    signals::ending();
+    if own {
+        signals::ending();
+    }
     let shut = shut(at);
     let mut all = true;
     match ended {
@@ -863,6 +890,8 @@ pub(super) fn main(argv: &[String]) -> i32 {
     })
 }
 
+#[cfg(test)]
+mod flow_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

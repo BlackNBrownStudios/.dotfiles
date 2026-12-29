@@ -25,3 +25,4 @@ harness_prompt() {
 
 $input"
 }
+# Rust or bash: Bash: the launcher builds one environment and execs the harness; role, route and budget turn conf files into that environment and read no store, and harness is glue | carried by: stays | system: dispatch

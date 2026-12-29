@@ -1,8 +1,8 @@
 //! What add --plan reads of the queue's done items and the board: the phases a closed item landed
 //! (the bash `landed_phase_rows`, `plan_landed`), the board rows that stand for a plan's phases
-//! (`plan_phase_rows`), and the `plan-drift` check that an open box has a landed item.
+//! (`plan_phase_rows`), and the boxes one close lands, which its tick writes (`landed_by`).
 
-use super::{owners, plan, store, story};
+use super::{closerows, owners, plan, store, story};
 use crate::json::Value;
 use crate::plans;
 use std::collections::HashMap;
@@ -80,7 +80,7 @@ pub(super) struct Landed {
     pub n: u64,
     pub slug: String,
     /// The plan's lines carry other rows' ids and not its own, so this is the number it was filed with: add --plan
-    /// still counts it landed, plan-drift does not read that line's box (row_phases).
+    /// still counts it landed, the close's tick leaves that line's box alone (row_phases).
     pub kept: bool,
     /// The item's `pr:`, `-` with none.
     pub pr: String,
@@ -88,17 +88,22 @@ pub(super) struct Landed {
 
 /// A done item as LANDED_ITEMS_AWK read it: the first value of each header key, and the task (its
 /// first body line, then each later line opening `Phase N`).
-struct Rec {
-    slug: String,
-    plan: String,
+pub(super) struct Rec {
+    pub slug: String,
+    /// The item's board row, `<board>:<key>` (closerows::row_of).
+    pub row: String,
+    pub plan: String,
     phases: String,
-    /// The board row it works (`row:`, else `from: board:`), `<project>:<id>`; empty with none.
-    row: String,
-    pr: String,
-    task: String,
+    pub pr: String,
+    /// The `merged:` oids its landing wrote (agent-land, reap of a merged PR).
+    pub merged: String,
+    /// The rows it takes (`takes:`), space-separated.
+    pub takes: String,
+    pub task: String,
 }
 
-fn record(text: &str) -> Option<Rec> {
+/// The item as a landing, none for one whose close lands no phase.
+pub(super) fn record(text: &str) -> Option<Rec> {
     let mut h: HashMap<&str, String> = HashMap::new();
     let (mut body, mut n) = (false, 0);
     let mut task = String::new();
@@ -138,16 +143,12 @@ fn record(text: &str) -> Option<Rec> {
     }
     Some(Rec {
         slug: get("slug"),
+        row: closerows::row_of(&get("row"), &get("from")).to_string(),
         plan: get("plan"),
         phases: get("phases"),
-        row: match get("row") {
-            r if r.is_empty() => get("from")
-                .strip_prefix("board:")
-                .unwrap_or_default()
-                .to_string(),
-            r => r,
-        },
         pr: get("pr"),
+        merged: get("merged"),
+        takes: get("takes"),
         task,
     })
 }
@@ -228,13 +229,21 @@ fn rows_of(rec: &Rec, lists: &mut Lists) -> Vec<Landed> {
     out
 }
 
-/// The boxes one done item's close landed, those plan-drift names while they are open.
+/// The boxes one done item's close landed, the ones plantick::tick writes. A pointer stub is one phase
+/// of its canonical plan, whatever number named the stub.
 pub(super) fn landed_by(text: &str) -> Vec<Landed> {
+    let home = std::env::var("HOME").unwrap_or_default();
     record(text)
         .filter(|_| mentions_phase(text))
         .map_or_else(Vec::new, |r| rows_of(&r, &mut Lists::new()))
         .into_iter()
         .filter(|l| !l.kept)
+        .map(|mut l| {
+            if let Some((canon, n)) = plans::pointer(&l.plan, &home) {
+                (l.plan, l.n) = (realpath_m(&canon), n);
+            }
+            l
+        })
         .collect()
 }
 
@@ -246,38 +255,25 @@ fn done_files(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The phases the done items landed whose file text passes `keep`. A plan path `lists` has a phase list
-/// for already has its items placed against that list, not against the file as it reads now.
-fn landed_placed(dir: &Path, keep: impl Fn(&str) -> bool, lists: &mut Lists) -> Vec<Landed> {
+/// The phases the done items landed on `plan`, by its realpath, oldest file first.
+fn landed_on(dir: &Path, plan: &str) -> Vec<Landed> {
+    let canon = realpath_m(plan);
+    let base = format!("/{}", plan.rsplit('/').next().unwrap_or(plan));
+    let mut lists = Lists::new();
     done_files(dir)
         .iter()
         .filter_map(|f| fs::read(f).ok())
         .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .filter(|t| keep(t))
+        .filter(|t| t.contains(&base))
         .filter_map(|t| record(&t))
-        .flat_map(|r| rows_of(&r, lists))
-        .collect()
-}
-
-/// The phases the done items landed on `plan`, by its realpath, oldest file first; with `text`, keyed
-/// items are placed against that file's phase list, as if it were the plan.
-fn landed_on(dir: &Path, plan: &str, text: Option<&str>) -> Vec<Landed> {
-    let canon = realpath_m(plan);
-    let base = format!("/{}", plan.rsplit('/').next().unwrap_or(plan));
-    let mut lists = Lists::new();
-    if let Some(f) = text {
-        let list = plan::phases(&Value::Arr(plans::phase_list(f)).to_json()).ok();
-        lists.insert(canon.clone(), list);
-    }
-    landed_placed(dir, |t| t.contains(&base), &mut lists)
-        .into_iter()
+        .flat_map(|r| rows_of(&r, &mut lists))
         .filter(|l| l.plan == canon)
         .collect()
 }
 
 /// plan_landed: `(phase, slug)` of each phase another item landed on `plan`, oldest file first.
 pub(super) fn plan_landed(dir: &Path, plan: &str) -> Vec<(u64, String)> {
-    landed_on(dir, plan, None)
+    landed_on(dir, plan)
         .into_iter()
         .map(|l| (l.n, l.slug))
         .collect()
@@ -306,84 +302,6 @@ fn mentions_phase(t: &str) -> bool {
             || phases_of
             || l.contains("Plan: ") && l.contains(".md phase")
     })
-}
-
-/// plan-drift: `<plan>\tP<n>\t<slug>\t<pr>` for each landed phase whose box is still open, sorted.
-pub(super) fn drift(dir: &Path) -> Result<Vec<String>, String> {
-    if !dir.join("done").is_dir() {
-        return Ok(Vec::new());
-    }
-    let mut lists = Lists::new();
-    let mut rows: Vec<(String, u64, String, String)> =
-        landed_placed(dir, mentions_phase, &mut lists)
-            .into_iter()
-            .filter(|l| !l.kept)
-            .map(|l| (l.plan, l.n, l.slug, l.pr))
-            .collect();
-    rows.sort_by(|a, b| {
-        format!("{}\t{}\t{}\t{}", a.0, a.1, a.2, a.3)
-            .cmp(&format!("{}\t{}\t{}\t{}", b.0, b.1, b.2, b.3))
-    });
-    rows.dedup();
-    let mut out = Vec::new();
-    for (plan, n, slug, pr) in rows {
-        let list = list_of(&mut lists, &plan).unwrap_or_default();
-        if list
-            .iter()
-            .any(|p| p.state == "open" && p.n.as_f64() == Some(n as f64))
-        {
-            out.push(format!("{plan}\tP{n}\t{slug}\t{pr}"));
-        }
-    }
-    Ok(out)
-}
-
-/// The numbers of the open phases of a plan file; none for a file that is gone or has no `- [ ]` box.
-fn open_phases(file: &str) -> Vec<u64> {
-    let Ok(text) = fs::read_to_string(file) else {
-        return Vec::new();
-    };
-    if !text
-        .lines()
-        .any(|l| l.starts_with("- [ ] ") || l.starts_with("* [ ] "))
-    {
-        return Vec::new();
-    }
-    plans::phase_list(file)
-        .iter()
-        .filter(|p| p.at("state").as_str() == Some("open"))
-        .filter_map(|p| p.at("n").as_f64())
-        .map(|n| n as u64)
-        .collect()
-}
-
-/// plan-drift --plan <P> [--after <F>]: the drift lines of P alone; with `after`, the lines writing F's
-/// text over P would add: each phase a done item landed, placed against F (by its row, as drift
-/// places them against the plan), open in F, from an item with no drift on P now. A path a session reuses
-/// for a new plan (Claude Code keeps one plan file per session) would otherwise point those done items
-/// at the new plan's open boxes (ar-10607).
-pub(super) fn drift_of(dir: &Path, plan: &str, after: Option<&str>) -> Vec<String> {
-    let canon = realpath_m(&expand_home(plan));
-    let open_in = |text: Option<&str>| {
-        let ph = open_phases(text.unwrap_or(&canon));
-        landed_on(dir, &canon, text)
-            .into_iter()
-            .filter(move |l| !l.kept && ph.contains(&l.n))
-    };
-    let now: Vec<Landed> = open_in(None).collect();
-    let rows = match after {
-        Some(f) => open_in(Some(f))
-            .filter(|l| !now.iter().any(|d| d.slug == l.slug))
-            .collect(),
-        None => now,
-    };
-    let mut rows: Vec<String> = rows
-        .into_iter()
-        .map(|l| format!("{}\tP{}\t{}\t{}", l.plan, l.n, l.slug, l.pr))
-        .collect();
-    rows.sort();
-    rows.dedup();
-    rows
 }
 
 /// One board row that stands for phases of a plan.
@@ -891,90 +809,80 @@ mod tests {
     }
 
     /// A plan of three phases and the done items that name it.
-    struct Drift {
+    struct Fixture {
         s: Scratch,
         path: String,
     }
 
-    impl Drift {
+    impl Fixture {
         fn new(name: &str) -> Self {
             let s = Scratch::new(name);
             let path = s.0.join("mp.md").display().to_string();
-            Drift { s, path }
+            Fixture { s, path }
         }
         fn put(&self, boxes: &[&str]) {
             let text = format!("# mp\n\n## Phases\n\n{}\n", boxes.join("\n"));
             write(Path::new(&self.path), &text);
         }
-        fn done(&self, slug: &str, head: &str, task: &str) {
+        /// Writes a done item and answers what its close ticks, as `(phase, slug, pr)`.
+        fn done(&self, slug: &str, head: &str, task: &str) -> Vec<(u64, String, String)> {
             let f = format!("done/2026-12-08/20261208-100000-{slug}.md");
             let text = format!("slug: {slug}\nstatus: ok\n{head}\n---\n{task}\n");
             write(&self.s.0.join(f), &text);
+            landed_by(&text)
+                .into_iter()
+                .inspect(|l| assert_eq!(l.plan, realpath_m(&self.path)))
+                .map(|l| (l.n, l.slug, l.pr))
+                .collect()
         }
         /// A done item add --plan filed for row `slug` at phase `n`, landed by `BNB/x#<pr>`.
-        fn rowed(&self, slug: &str, n: u64, pr: u64) {
+        fn rowed(&self, slug: &str, n: u64, pr: u64) -> Vec<(u64, String, String)> {
             let path = &self.path;
             let head = format!("plan: {path}\nphases: {n}\nrow: game:{slug}\npr: BNB/x#{pr}");
-            self.done(slug, &head, "t");
-        }
-        /// P1 landed by its header and P2 by its brief.
-        fn two_landed(&self) {
-            let filed = format!("plan: {}\nphases: 1\npr: BNB/x#1", self.path);
-            self.done("ar-1", &filed, "P1: the reader");
-            let task = format!("Phase 2 of the plan {}: the writer", self.path);
-            self.done("ar-2", "pr: BNB/x#2", &task);
-        }
-        fn row(&self, n: u64, slug: &str, pr: &str) -> String {
-            format!("{}\tP{n}\t{slug}\t{pr}", realpath_m(&self.path))
-        }
-        fn read(&self) -> Vec<String> {
-            drift(&self.s.0).unwrap()
+            self.done(slug, &head, "t")
         }
         fn landed(&self) -> Vec<(u64, String)> {
             plan_landed(&self.s.0, &self.path)
         }
     }
 
+    fn one(n: u64, slug: &str, pr: &str) -> Vec<(u64, String, String)> {
+        vec![(n, slug.into(), pr.into())]
+    }
+
     const P1: &str = "- [x] P1 the reader";
     const P2: &str = "- [x] P2 the writer";
     const P3: &str = "- [ ] P3 docs";
 
-    #[test]
-    fn plan_drift_names_each_landed_phase_whose_box_is_open() {
-        let d = Drift::new("planscan-drift");
-        d.two_landed();
-        d.put(&[P1, P2, P3]);
-        assert!(d.read().is_empty());
-        d.put(&[P1, "- [ ] P2 the writer", P3]);
-        assert_eq!(d.read(), [d.row(2, "ar-2", "BNB/x#2")]);
-        d.put(&["- [-] P1 the reader", P2, P3]);
-        assert!(d.read().is_empty(), "a deferred box is no drift");
-        fs::remove_file(&d.path).unwrap();
-        assert!(d.read().is_empty(), "nor is a plan that is gone");
-    }
-
     // ar-10505
     #[test]
     fn only_a_close_with_proof_lands_a_phase() {
-        let d = Drift::new("planscan-proof");
-        d.two_landed();
+        let d = Fixture::new("planscan-proof");
         d.put(&[P1, P2, P3]);
+        let filed = format!("plan: {}\nphases: 1\npr: BNB/x#1", d.path);
+        assert_eq!(
+            d.done("ar-1", &filed, "P1: the reader"),
+            one(1, "ar-1", "BNB/x#1")
+        );
+        let task = format!("Phase 2 of the plan {}: the writer", d.path);
+        assert_eq!(
+            d.done("ar-2", "pr: BNB/x#2", &task),
+            one(2, "ar-2", "BNB/x#2")
+        );
         let docs = format!("Phase 3 of the plan {}: docs", d.path);
         for head in ["close_why: re-planned", "pr: BNB/x#3\npartial: yes"] {
-            d.done("ar-3", head, &docs);
-            assert!(d.read().is_empty(), "{head}");
+            assert!(d.done("ar-3", head, &docs).is_empty(), "{head}");
             assert_eq!(d.landed(), [(1, "ar-1".into()), (2, "ar-2".into())]);
         }
         for head in ["end_reason: landed_by_other", "report: r.md"] {
-            d.done("ar-3", head, &docs);
-            assert_eq!(d.read(), [d.row(3, "ar-3", "-")], "{head}");
+            assert_eq!(d.done("ar-3", head, &docs), one(3, "ar-3", "-"), "{head}");
         }
     }
 
     // ar-10542, ar-11368
     #[test]
     fn a_step_inserted_mid_list_moves_an_item_with_the_line_that_carries_its_row() {
-        let d = Drift::new("planscan-rows");
+        let d = Fixture::new("planscan-rows");
         let (reader, step) = ("- [x] the reader", "- [ ] a new step");
         let writer = "- [x] the writer <!-- row:ar-5 -->";
         d.put(&[
@@ -983,18 +891,38 @@ mod tests {
             "- [x] the writer <!-- row:ar-5 --> (BNB/x#2)",
             "- [ ] docs <!-- row:ar-6 -->",
         ]);
-        d.rowed("ar-5", 2, 2);
-        assert!(d.read().is_empty());
-        d.rowed("ar-6", 3, 3);
-        assert_eq!(d.read(), [d.row(4, "ar-6", "BNB/x#3")]);
+        assert_eq!(d.rowed("ar-5", 2, 2), one(3, "ar-5", "BNB/x#2"));
+        assert_eq!(d.rowed("ar-6", 3, 3), one(4, "ar-6", "BNB/x#3"));
         assert_eq!(d.landed(), [(3, "ar-5".into()), (4, "ar-6".into())]);
-        // A row no line carries (docs lost its mark) is no drift and keeps the number it was filed with.
+        // NEGATIVE CONTROL: a row no line carries (docs lost its mark) ticks nothing, though dispatch still
+        // counts it landed at the number it was filed with.
         d.put(&[reader, step, writer, "- [ ] docs, renamed"]);
-        d.rowed("ar-6", 4, 3);
-        assert!(d.read().is_empty());
+        assert!(d.rowed("ar-6", 4, 3).is_empty());
         assert!(d.landed().contains(&(4, "ar-6".into())));
         let by_hand = format!("plan: {}\nphases: 2\npr: BNB/x#9", d.path);
-        d.done("ar-9", &by_hand, "by hand");
-        assert_eq!(d.read(), [d.row(2, "ar-9", "BNB/x#9")]);
+        assert_eq!(
+            d.done("ar-9", &by_hand, "by hand"),
+            one(2, "ar-9", "BNB/x#9")
+        );
+    }
+
+    // A pointer stub ticks its canonical plan's phase, by the stub's own N (ar-10389).
+    #[test]
+    fn a_pointer_stub_lands_the_phase_of_its_canonical_plan() {
+        let d = Fixture::new("planscan-stub");
+        d.put(&[P1, "- [ ] P2 the writer", P3]);
+        let stub = d.s.0.join("stub.md");
+        write(
+            &stub,
+            &format!(
+                "# stub\n\nPhase 2 of {}\n\n## Phases\n\n- [ ] the writer\n",
+                d.path
+            ),
+        );
+        let head = format!("plan: {}\nphases: 1\npr: BNB/x#7", stub.display());
+        assert_eq!(
+            d.done("ar-7", &head, "the writer"),
+            one(2, "ar-7", "BNB/x#7")
+        );
     }
 }

@@ -1,4 +1,4 @@
-//! The factory definition: the stages work moves through, the worker each stage runs on, the rules that
+//! The factory definition: the pipeline work moves through (its states and arrows), the stages, the worker each stage runs on, the rules that
 //! route between them and the ordered merge gates. The base is `factory.json`; `projects/<project>.json`
 //! beside it lays over the base by key (JSON Merge Patch, RFC 7396: an object merges, any other value
 //! replaces, null removes). This is its one loader, merger and validator; what each field means is
@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::stages::Registry;
+
 /// The gate that waits for the PR's checks: the gates before it need no result, the ones after it judge
 /// the head that merges.
 pub const CHECKS: &str = "checks";
@@ -32,6 +34,7 @@ pub const GATES: &[&str] = &[
     "quarantine",
     "shape",
     "subtract",
+    "deploy-cmd",
     "dups",
     CHECKS,
     "overlay",
@@ -39,6 +42,12 @@ pub const GATES: &[&str] = &[
     "second-review",
     "redmain",
 ];
+
+/// The gate that, when in the order, leads it: it runs when the landing owns its item, on a merged PR too.
+pub const LEADS: &str = "split";
+
+/// The facts a gate's `when` may read: what agent-land knows before its first gate.
+pub const GATE_FACTS: &[&str] = &["project", "tier", "forge"];
 
 /// The gates no definition may drop, or run only when a rule matches: each is run on the head that
 /// merges, so each comes after [`CHECKS`].
@@ -49,6 +58,9 @@ pub const PROMPTS: &[&str] = &["plan", "item", "review"];
 
 /// Where a finished item goes: the one route target that is no stage.
 pub const DONE: &str = "done";
+
+/// The part only the base sets: one fleet has one flow, and each arrow's hold is a fleet-wide switch.
+pub const PIPELINE: &str = "pipeline";
 
 /// "The system picks", for a worker's harness, model or effort.
 pub const AUTO: &str = "auto";
@@ -62,6 +74,9 @@ pub struct Factory {
     pub version: u32,
     #[serde(default)]
     pub about: String,
+    /// The states work sits in and the arrows, loops and exits between them: the fleet's one flow, which
+    /// the views draw and each arrow's hold switches. Only the base sets it ([`PIPELINE`]).
+    pub pipeline: Registry,
     /// The stage a new item starts at: the first rule that matches.
     pub entry: Vec<Route>,
     pub stages: BTreeMap<String, Stage>,
@@ -185,9 +200,37 @@ pub struct Gates {
     pub when: BTreeMap<String, When>,
 }
 
+/// What a rule is judged on. A fact with no value holds for no list that names it.
+#[derive(Clone, Debug, Default)]
+pub struct Facts {
+    pub project: Option<String>,
+    pub tier: Option<u8>,
+    pub forge: Option<Forge>,
+}
+
 impl When {
     pub fn is_empty(&self) -> bool {
         *self == When::default()
+    }
+
+    /// The facts the rule names, by their field names.
+    pub fn reads(&self) -> Vec<String> {
+        match serde_json::to_value(self) {
+            Ok(Value::Object(m)) => m.keys().cloned().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether the rule holds on `f`. It reads only [`GATE_FACTS`]; the validator refuses a gate's rule
+    /// that names any other.
+    pub fn holds(&self, f: &Facts) -> bool {
+        fn has<T: PartialEq>(list: &Option<Vec<T>>, v: Option<&T>) -> bool {
+            list.as_ref()
+                .is_none_or(|l| v.is_some_and(|v| l.contains(v)))
+        }
+        has(&self.project, f.project.as_ref())
+            && has(&self.tier, f.tier.as_ref())
+            && has(&self.forge, f.forge.as_ref())
     }
 
     /// Reads the stage's verdict and nothing else.
@@ -287,6 +330,12 @@ pub fn load(dir: &Path, project: Option<&str>) -> Result<Effective, String> {
     mark(&value, "", "factory.json", &mut set_by);
     if let Some(file) = &own {
         let over = object(&dir.join(file))?;
+        if over.contains_key(PIPELINE) {
+            return Err(format!(
+                "{}: a project file cannot set {PIPELINE}: the fleet runs one flow, set in factory.json",
+                dir.join(file).display()
+            ));
+        }
         lay(&mut value, &over, "", file, &mut set_by)
             .map_err(|e| format!("{}: {e}", dir.join(file).display()))?;
     }
@@ -332,6 +381,7 @@ pub fn validate(f: &Factory, names: &Names) -> Result<(), String> {
     if f.version != 1 {
         return Err(format!("version {} is not 1", f.version));
     }
+    crate::stages::check(&f.pipeline).map_err(|e| format!("{PIPELINE}: {e}"))?;
     for (name, w) in &f.workers {
         worker(w, names).map_err(|e| format!("worker {name}: {e}"))?;
     }
@@ -525,6 +575,11 @@ fn gates(g: &Gates) -> Result<(), String> {
     if let Some(n) = repeated(before).or(repeated(after)) {
         return Err(format!("{n} runs twice on one side of {CHECKS}"));
     }
+    if g.order.iter().skip(1).any(|n| n == LEADS) {
+        return Err(format!(
+            "{LEADS} runs when the item is owned, so it comes first or not at all"
+        ));
+    }
     if let Some(n) = REQUIRED.iter().find(|n| after.iter().all(|a| a != *n)) {
         return Err(format!("{n} is required after {CHECKS}"));
     }
@@ -535,9 +590,17 @@ fn gates(g: &Gates) -> Result<(), String> {
         if !g.order.contains(n) {
             return Err(format!("{n} has a when and is not in the order"));
         }
-        if w.is_empty() || w.verdict.is_some() {
+        if w.is_empty() {
+            return Err(format!("{n}: its when names no fact"));
+        }
+        if let Some(f) = w
+            .reads()
+            .into_iter()
+            .find(|f| !GATE_FACTS.contains(&f.as_str()))
+        {
             return Err(format!(
-                "{n}: a gate's when reads a fact other than verdict"
+                "{n}: a gate's when reads only {}, not {f}",
+                GATE_FACTS.join(", ")
             ));
         }
         if let Some(e) = w.fault() {

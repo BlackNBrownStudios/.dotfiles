@@ -7,8 +7,9 @@
 //! The gap runs from when the room opened: the latest of the close, the room line before that one (it
 //! showed none) and the wake that line's kick served. Closes take starts one each, in order (a start is any
 //! item's started or first_started); a close no start serves before a later line shows no room or no work is
-//! counted to that line, else to now; `unserved` counts the closes of the 7d window that ended that way, at
-//! a line and not at a start (ar-9918). A line whose room is null (a serve read beside its round's launches,
+//! counted to that line, else to now. Of the closes of the 7d window that ended that way, at a line and not
+//! at a start, `held` counts those whose line names what held its picks (room.jsonl `held`) and `unserved`
+//! the rest, an older line with no `held` among them (ar-9918, ar-10368). A line whose room is null (a serve read beside its round's launches,
 //! which took all its room: pass_room) is no read of the room, so it ends no close and owes none: the starts
 //! it left to land are the ones the earlier line owed.
 //!

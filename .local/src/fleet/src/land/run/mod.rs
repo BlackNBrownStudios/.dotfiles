@@ -13,6 +13,7 @@ mod head;
 mod item;
 mod main;
 pub(super) mod one;
+mod order;
 mod outage;
 mod place;
 mod record;
@@ -182,8 +183,6 @@ struct Land {
     url: String,
     /// The merge commit, once the forge names it.
     oid: String,
-    /// The `open_pr:` this landing's own replaced.
-    prior_open: String,
     /// The merge commit of each other PR the item records.
     prior_oid: HashMap<String, String>,
     /// The name the forge gives each repo the item's refs name.
@@ -191,8 +190,8 @@ struct Land {
     /// The item's row, and one an item returned unfinished left started.
     row: Option<record::Row>,
     part_row: Option<record::PartRow>,
-    /// Each plan phase this landing finishes, as (plan, N).
-    land_phases: Vec<(String, String)>,
+    /// The gates of the factory definition this landing runs on, read once its project is known.
+    gates: Option<agent_core::factory::Gates>,
 }
 
 /// SECS as a refusal says it: seconds under two minutes, else whole minutes.
@@ -393,6 +392,43 @@ impl Land {
 mod tests {
     use super::*;
 
+    /// The read of the PR's body (read_body).
+    pub const BODY: &str = "pr-view";
+
+    /// The cause of a refusal; it panics on any other end.
+    pub fn refused<T>(end: Result<T, Stop>) -> String {
+        match end {
+            Err(Stop::Die(why)) => why,
+            Err(other) => panic!("not a refusal: {other:?}"),
+            Ok(_) => panic!("not refused"),
+        }
+    }
+
+    /// The step and cause of a failed step; it panics on any other end.
+    pub fn failed<T: std::fmt::Debug>(end: Result<T, Stop>) -> (&'static str, String) {
+        match end {
+            Err(Stop::Fail(step, why)) => (step, why),
+            other => panic!("not a failed step: {other:?}"),
+        }
+    }
+
+    /// The pr-merge store op: the enqueue (or the direct merge) and the queue's wait.
+    pub const PR_MERGE: &str = "agent-land-store pr-merge";
+    /// The queue's hand-off verb.
+    pub const HANDOFF: &str = "agent-queue handoff";
+    /// The read of the checkout's top, where a hand-off note looks for the repo's own landing wrapper.
+    pub const TOP: &str = "git rev-parse --show-toplevel";
+    /// agent-queue's answer to a hand-off of item ship awaiting o/r#42.
+    pub const HANDED: &str = "ship: handed off (1 of 2) to wait on o/r#42 in review\n";
+    /// agent-queue's refusal of a third hand-off of item ship.
+    pub const REFUSED: &str =
+        "agent-queue: ship has handed off 2 times (AGENT_HANDOFF_MAX 2): finish it in this session\n";
+    /// A Forgejo head's checks read, as agent-core's statuses reading prints them.
+    pub const FJ_CHECKS: &str = "pr-head-checks";
+    /// The read of the head's workflow directories (has_workflows): only a head with one waits for a first run or an
+    /// outage.
+    pub const TREE: &str = "git ls-tree";
+
     /// A landing of PR 42 before its first step.
     pub fn landing() -> Land {
         let a = args::Args {
@@ -408,14 +444,29 @@ mod tests {
         Land::of(c, Knobs::new(), &a, vec![a.pr.clone()])
     }
 
-    /// A landing of PR 42 for a test whose gh calls and store ops answer from a held `test_util::calls::Script`: the
-    /// base's policy is POLICY (`branch-policy`'s `KEY VALUE` lines), the item's session never hands it off, and a land
-    /// with no check reported waits for no first run, as the bats setup had it.
-    pub fn scripted(policy: &str) -> Land {
+    /// The head a scripted landing's checkout reads (`git rev-parse HEAD`).
+    pub const HEAD: &str = "0123456789abcdef";
+
+    /// A landing of PR 42 for a test whose calls answer from S: the checkout's HEAD is [`HEAD`], no red lost its runner
+    /// (`ci-lost-runner` prints nothing), the base's policy is
+    /// POLICY (`branch-policy`'s `KEY VALUE` lines), the item's session never hands it off, and a land with no check
+    /// reported waits for no first run, as the bats setup had it.
+    pub fn scripted(s: &crate::test_util::calls::Script, policy: &str) -> Land {
+        s.ok("git rev-parse HEAD", HEAD).ok("ci-lost-runner", "");
         let mut l = landing();
         l.k.handoff_after = 0;
         l.k.first_run_tries = 0;
         l.policy = Some(base::policy_of(policy));
         l
+    }
+
+    /// The SHA a scripted landing's checkout reads for HEAD (`Land::here`).
+    pub const CHECKOUT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// A held script for a scripted landing whose checkout's HEAD reads CHECKOUT; the test scripts every other call.
+    pub fn checkout() -> crate::test_util::calls::Script {
+        let s = crate::test_util::calls::Script::new();
+        s.ok("git rev-parse HEAD", CHECKOUT);
+        s
     }
 }

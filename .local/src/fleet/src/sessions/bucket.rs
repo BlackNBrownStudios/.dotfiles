@@ -1330,3 +1330,6 @@ pub(crate) mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod classifier_tests;

@@ -20,8 +20,7 @@ setup() {
 
 # stub <name> <body> - a command that appends its argv to $CALLS, then runs the body.
 stub() {
-  printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\n%s\n' "$1" "$CALLS" "$2" > "$SANDBOX/bin/$1"
-  chmod +x "$SANDBOX/bin/$1"
+  stub_bin "$1" "echo \"$1 \$*\" >> \"$CALLS\""$'\n'"$2"
 }
 
 # held <resource> - exit 0 while agent-hold lists it as held.

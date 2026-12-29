@@ -343,7 +343,7 @@ wp_git() {
   ahead="$(unlanded_files "$d" "$base")"
   # The names only for a short list: superseded_here needs them for a draft branch, and a stale clone far
   # behind its base would ship thousands per row. Past the cap the list is empty, which holds the branch.
-  [ "${ahead:-0}" = 0 ] || [ "$ahead" -gt "${WP_AHEAD_PATHS_MAX:-100}" ] || apaths="$(ahead_paths "$d" "$base")"
+  [ "${ahead:-0}" = 0 ] || [ "$ahead" -gt 100 ] || apaths="$(ahead_paths "$d" "$base")"
   dirty_paths "$d" "$edited" "" "$base" | jq -Rsc \
     --arg main "$main" \
     --arg origin "$origin" \
@@ -508,3 +508,4 @@ wp_row() {
   jq -c --slurpfile g <(printf '%s\n' "$g") --slurpfile w <(printf '%s\n' "${w:-null}") --arg e "$e" \
     '. + {git: $g[0], wait: $w[0]} + (if $e != "" then {end: $e} else {} end)' <<<"$row" 2>/dev/null || printf '%s\n' "$row"
 }
+# Rust or bash: Rust, `src/sessions/gitfacts.rs`: the git facts fleet-sessions' Rust sources it for (`dirty_paths`, `unlanded_files`, `ahead_paths`) move there and the panel calls them | carried by: are-we-positivel-all-glittery-sutherland P8 | system: sessions

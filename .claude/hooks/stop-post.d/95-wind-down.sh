@@ -69,3 +69,4 @@ if [ -x "$WIND_DOWN" ]; then
 fi
 rm -f "$TMP_SENT" 2>/dev/null || true
 exit 0
+# Rust or bash: Bash: glue, a Claude hook that reads its payload and calls our tools as programs | carried by: stays | system: sessions

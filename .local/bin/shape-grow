@@ -116,7 +116,7 @@ import sys
 from difflib import SequenceMatcher
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
-from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
+from rust_tests import heads_import, heads_test_module, is_rust_test_file  # noqa: E402
 from shape_conf import COPY_CONF, COUPLING_CONF, conf_lines, parse_copy_conf, parse_coupling_conf  # noqa: E402
 
 # Every git call below reads the local object store only: in a blob:none partial clone git would otherwise fetch
@@ -583,6 +583,8 @@ def significant(lang, text):
         if lang == 'rs':
             s = RUST_VISIBILITY.sub('', s)
         if not s or s.startswith(COMMENT[lang]) or IMPORT[lang].match(s) or s in TRIVIAL_LINES:
+            continue
+        if lang == 'rs' and heads_import(lines, i - 1):
             continue
         if sum(c.isalnum() for c in s) < 3:
             continue

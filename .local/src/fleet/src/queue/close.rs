@@ -14,7 +14,8 @@
 //! - `close-stamp <file> --status S [--why W] [--as A] [--end E] [--glue <entry>] --held`: status:,
 //!   finished: and what the close records past them, in one write, the caller holding the lock: a
 //!   cancel's cancelled_by:, cancel_why: and cancel_as:; a failed close's reason in note: ([`fail_note`])
-//!   and its end_reason: (`stopped` when none says how the run ended, ar-8501, ar-9764); for a close ok
+//!   and its end_reason: (`failed` when none says how the run ended, ar-8501, ar-9764: the closer ended it
+//!   itself; `stopped` is reap's, a run that ended without closing, ar-11268); for a close ok
 //!   its kind ([`phase_is_check`]) and its --why, a landed_by_other one on its note ahead of any it had,
 //!   any other as close_why:. A landed or cancelled close drops end_reason: (landed_by_other keeps it),
 //!   and every close drops a close_why: from an earlier one.
@@ -407,13 +408,15 @@ fn stamp_cancelled(why: &str, as_: &str, who: &str) -> Stamp {
 }
 
 /// A failed close: its note (fail_note) and how its run ended. Every failed close says how its run
-/// ended, but a canary's failure is its oracle's verdict.
+/// ended, but a canary's failure is its oracle's verdict. One that names no end was closed by its own
+/// session, job or script, so it records `failed`, its reason in the note; `stopped` is reap's alone, a run
+/// that ended without closing its item (ar-11268).
 fn stamp_failed(f: &Path, end: &str, why: &str, who: &str) -> Stamp {
     let note = fail_note(f, end, why, who).unwrap_or_default();
-    let stopped = end.is_empty()
+    let unsaid = end.is_empty()
         && store::field(f, "end_reason").is_empty()
         && store::field(f, "from") != "canary";
-    let end = if stopped { "stopped" } else { end };
+    let end = if unsaid { "failed" } else { end };
     (
         pairs(&[("note", &note), ("end_reason", end)]),
         vec!["close_why"],
@@ -444,12 +447,18 @@ fn stamp_ok(f: &Path, end: &str, why: &str, check: bool) -> Stamp {
 }
 
 /// A close ok's times when its red is a CronJob's alert, `run` that job's next run (redclose.rs cron_run; empty for
-/// none): proves_run: takes it, and so does proves_at: unless its fixer set one. triage holds the cause to proves_at:, with
-/// a proves_run: beside it for up to TRIAGE_PROVES_DAYS, else for a day (bench/causes.rs holds_until). A proves_at: that repeats
-/// proves_run: is an earlier close's stamp, not a fixer's, so it is taken afresh (ar-10954).
+/// none): proves_run: takes it, and so does proves_at: unless its fixer set a later one. triage holds the cause to proves_at:,
+/// with a proves_run: beside it for up to TRIAGE_PROVES_DAYS, else for a day (bench/causes.rs holds_until). A proves_at: that
+/// repeats proves_run: is an earlier close's stamp, not a fixer's, so it is taken afresh (ar-10954). A fixer's time at or before
+/// the run, often one a slow merge queue let pass before the close, would let triage queue the red again before the run reads
+/// the fix, so the run replaces it; so does one that is no time (ar-11525).
 fn proves_stamp(f: &Path, run: &str) -> Vec<(String, String)> {
     let own = store::field(f, "proves_at");
-    let stamped = own.is_empty() || own == store::field(f, "proves_run");
+    let later = |o: &str| match (clock::from_utc_iso(o), clock::from_utc_iso(run)) {
+        (Ok(o), Ok(r)) => o > r,
+        _ => false,
+    };
+    let stamped = own == store::field(f, "proves_run") || !later(&own);
     pairs(&[
         ("proves_run", run),
         ("proves_at", if stamped { run } else { "" }),
@@ -987,7 +996,7 @@ mod tests {
         );
         assert_eq!(
             (head(&f, "note"), head(&f, "end_reason")),
-            ("broke; was: zero".into(), "stopped".into())
+            ("broke; was: zero".into(), "failed".into())
         );
         let f = w.item("running", "g", "", "t");
         assert_eq!(w.exit("s1", &["close-stamp", &f, "--status", "failed"]), 0);
@@ -1064,18 +1073,20 @@ mod tests {
     }
 
     #[test]
-    fn an_ok_close_stamps_its_cronjobs_run_and_keeps_a_fixers_own_time() {
+    fn an_ok_close_stamps_its_cronjobs_run_and_keeps_only_a_fixers_later_time() {
         const RUN: &str = "2026-12-23T03:20:00Z";
         let w = world("close-proves");
         for (i, (head, status, run, want)) in [
             ("", "ok", RUN, [RUN, RUN]),
-            // the fixer's own time stays, the job's run beside it
+            // the fixer's own time, later than the job's run, stays, the run beside it
             (
                 "proves_at: 2026-12-29T04:00:00Z\n",
                 "ok",
                 RUN,
                 ["2026-12-29T04:00:00Z", RUN],
             ),
+            // a fixer's time a slow merge queue let pass before the close gives way to the job's next run (ar-11525)
+            ("proves_at: 2026-12-22T09:00:00Z\n", "ok", RUN, [RUN, RUN]),
             // an earlier close's stamp is taken afresh
             (
                 "proves_at: 2026-12-22T03:20:00Z\nproves_run: 2026-12-22T03:20:00Z\n",

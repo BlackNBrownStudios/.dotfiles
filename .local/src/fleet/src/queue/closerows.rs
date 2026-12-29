@@ -315,12 +315,14 @@ fn kv<'a>(head: &'a HashMap<String, String>, key: &str) -> &'a str {
 
 /// The item's `<board>:<key>`: its `row:`, else the board row it was promoted from (`from: board:`).
 fn item_row(head: &HashMap<String, String>) -> String {
-    match kv(head, "row") {
-        "" => kv(head, "from")
-            .strip_prefix("board:")
-            .unwrap_or("")
-            .to_string(),
-        r => r.to_string(),
+    row_of(kv(head, "row"), kv(head, "from")).to_string()
+}
+
+/// `item_row` over the two header values.
+pub(super) fn row_of<'a>(row: &'a str, from: &'a str) -> &'a str {
+    match row {
+        "" => from.strip_prefix("board:").unwrap_or(""),
+        r => r,
     }
 }
 
@@ -630,6 +632,11 @@ mod tests {
         let busy = [item("t", "", "ar:ar-7"), item("s", "ar:ar-7", "")];
         let said = close_merged(&n, "s", "", "", "pr:5", &["ar-7"], &|| Some(&busy[..]));
         assert_eq!(said, vec![(3, "rows: ar-7 left open, t still works it (if it is dropped: notes --profile p ptask ar --owner agent done ar-7 --proof pr:5)".to_string())]);
+        assert!(!n.saw(" done "));
+        // a row held only through takes: is matched in any case (ar-10893)
+        let upper = [item("t", "", "AR:AR-7")];
+        let said = close_merged(&n, "s", "", "", "pr:5", &["ar-7"], &|| Some(&upper[..]));
+        assert_eq!(said[0].0, 3);
         assert!(!n.saw(" done "));
         let only_me = [item("s", "ar:ar-7", "")];
         let said = close_merged(&n, "s", "", "", "pr:5", &["ar-7"], &|| Some(&only_me[..]));

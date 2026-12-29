@@ -219,6 +219,21 @@ fn gate_list(f: &Filing) -> (String, Vec<String>) {
     (gates, tags)
 }
 
+/// The `--why` of a plan phase's own pass, which notes' intake gate admits from that phase's item
+/// (gate.rs `split_admits`, admission row `notes-gate-split`).
+pub const PHASE_PASS: &str = "epic-turn";
+
+/// Whether an add is the timed remainder of the caller's own plan phase: the calling item has a
+/// plan (`plan`), the add waits on a time (an `at:` tag) and its text names that plan's file. That
+/// is the one-shot "Work that can only run later" add, a phase's part sent to run later (P1b of a
+/// P1): with no reason the gate refused its outbox line and triage dropped it (ar-11894).
+pub fn phase_remainder(plan: &str, tags: &str, text: &str) -> bool {
+    let file = plan.rsplit('/').next().unwrap_or_default();
+    file.ends_with(".md")
+        && tags.split_whitespace().any(|t| t.starts_with("at:"))
+        && text.contains(file)
+}
+
 /// Who files the row, as notes' `--origin` says it: a want names its channel instead, an add by hand none.
 fn origin_of(f: &Filing, keep: bool) -> Option<&'static str> {
     if !f.want.is_empty() {
@@ -359,12 +374,15 @@ fn add_args(t: &Target, brief: &str, text: &str) -> Vec<String> {
     args
 }
 
-/// The hashtags a new row carries after its words: its gates, then its needs tags (`needs_tags`).
+/// The hashtags a new row carries after its words: its gates, its needs tags (`needs_tags`), its size
+/// (plantags::size_tag; only a new row takes it: a taken or twin row keeps its own).
 fn row_tags(t: &Target) -> String {
     let needs = needs_tags(t.f.tags);
     t.gate_tags
         .iter()
-        .chain(&needs)
+        .map(String::as_str)
+        .chain(needs.iter().map(String::as_str))
+        .chain(super::plantags::size_tag(t.f.tags))
         .map(|g| format!(" #{g}"))
         .collect()
 }
@@ -750,6 +768,34 @@ mod tests {
         ]);
         file_story(&n, &reg(), &free, &filing());
         assert!(n.saw("--detail=Fix the thing\nmore words --detail=item: fix-thing"));
+    }
+
+    #[test]
+    fn a_timed_add_naming_the_callers_plan_is_its_phase_pass() {
+        let plan = "/h/.agent/plans/home-config/pi5-master-cut-ci-api-load.md";
+        let text = "P1b read one CI peak's senders from ~/.agent/plans/home-config/pi5-master-cut-ci-api-load.md";
+        let at = "at:2026-12-29T11:30 needs:cluster";
+        assert!(phase_remainder(plan, at, text));
+        // NEGATIVE CONTROLS: no hold, no plan on the caller, another plan's file.
+        assert!(!phase_remainder(plan, "needs:cluster", text));
+        assert!(!phase_remainder("", at, text));
+        assert!(!phase_remainder(
+            "/h/.agent/plans/home-config/other.md",
+            at,
+            text
+        ));
+        let n = Fake::new(&[("--owner agent add", 0, "row ar-9")]);
+        file_story(
+            &n,
+            &reg(),
+            &free,
+            &Filing {
+                why: PHASE_PASS,
+                tags: at,
+                ..filing()
+            },
+        );
+        assert!(n.saw("--why epic-turn"), "{:?}", n.calls);
     }
 
     #[test]

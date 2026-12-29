@@ -135,11 +135,11 @@ impl Stages {
     }
 }
 
-/// The registry the views read: `agent_core::stages::read()`, and in a unit test with no
-/// `AGENT_FLOW_FILE` the public fixture, as notes-cli's ledger reads it.
+/// The pipeline the views read: `agent_core::stages::read()`, and in a unit test with no
+/// `AGENT_FACTORY_DIR` the public fixture's, as notes-cli's ledger reads it.
 pub fn registry() -> Result<Registry, String> {
     #[cfg(test)]
-    if std::env::var_os("AGENT_FLOW_FILE").is_none() {
+    if std::env::var_os("AGENT_FACTORY_DIR").is_none() {
         return Ok(agent_core::stages::fixture());
     }
     agent_core::stages::read()

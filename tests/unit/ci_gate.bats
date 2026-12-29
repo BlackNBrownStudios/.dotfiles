@@ -177,19 +177,61 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   git init -q "$BATS_TEST_TMPDIR/r" && cd "$BATS_TEST_TMPDIR/r"
   git config user.email t@t && git config user.name t
   mkdir -p tests/unit/sub tests/integ
+  # tests/pins.txt: lib/x.sh changes, so its pinned dir and integ file run; lib/y.sh does not, so unit/quiet does not.
+  mkdir -p tests/unit/pinned lib
   printf '# why\nunit/broad.bats   # reads the tree\ninteg/tree.bats\n' >tests/broad.txt
-  for s in unit/broad unit/sub/edited unit/gone unit/quiet integ/tree; do echo 1 >"tests/$s.bats"; done
+  printf '# why\nlib/x.sh  unit/pinned/ integ/pin.bats   # pins its calls\nlib/y.sh  unit/quiet.bats\n' >tests/pins.txt
+  for s in unit/broad unit/sub/edited unit/gone unit/quiet unit/pinned/a integ/tree integ/pin; do echo 1 >"tests/$s.bats"; done
+  echo 1 >lib/x.sh && echo 1 >lib/y.sh
   git add -A && git commit -qm base
-  echo 2 >tests/unit/sub/edited.bats && git rm -q tests/unit/gone.bats && git commit -qam change
+  echo 2 >tests/unit/sub/edited.bats && echo 2 >lib/x.sh && git rm -q tests/unit/gone.bats && git commit -qam change
   # Its unit files are dealt over two jobs: one ran the 55 slow files #7109 edits past its 10-minute guard, no test red.
   run shard_files pull_request 'unit 1/2'
   assert_success
-  assert_output unit/broad.bats
+  assert_output "unit/broad.bats"$'\n'"unit/sub/edited.bats"
   run shard_files pull_request 'unit 2/2'
   assert_success
-  assert_output unit/sub/edited.bats
+  assert_output unit/pinned/a.bats
   run shard_files pull_request 'integ 1/1'
-  assert_output integ/tree.bats
+  assert_output "integ/pin.bats"$'\n'"integ/tree.bats"
+}
+
+# A pin that names a path or a test that is gone runs nothing and says nothing, so each must exist (ar-11991).
+@test "every tests/pins.txt path and target exists" {
+  local path t bad=''
+  cd "$BATS_TEST_DIRNAME/../.."
+  while read -r path rest; do
+    [ -n "$path" ] || continue
+    git ls-files --error-unmatch -- "$path" >/dev/null 2>&1 || bad+=" path:$path"
+    [ -n "$rest" ] || bad+=" no-target:$path"
+    for t in $rest; do
+      case $t in
+        */) [ -n "$(git ls-files -- "tests/${t}*.bats")" ] || bad+=" dir:$t" ;;
+        *) [ -f "tests/$t" ] || bad+=" file:$t" ;;
+      esac
+    done
+  done < <(sed 's/[[:space:]]*#.*//' tests/pins.txt)
+  [ -z "$bad" ] || fail "stale pins:$bad"
+}
+
+# A new test that names a pinned path (sources forge-pr.sh, runs forge-pr) and is not pinned to it would run
+# only in the merge queue, as agent_land did for #7249 (ar-11991): every fast-tier file naming a pinned
+# path's basename as a word in its code is one of its targets. A test that reaches it only through a helper is listed by hand.
+@test "every fast-tier file that names a pinned path is pinned to it" {
+  local path rest t f re missing=''
+  cd "$BATS_TEST_DIRNAME/../.."
+  while read -r path rest; do
+    [ -n "$path" ] || continue
+    re="^[^#]*(^|[^A-Za-z0-9._-])$(sed 's/[.]/[.]/g' <<<"${path##*/}")(\$|[^A-Za-z0-9._-])"
+    while read -r f; do
+      [ -n "$f" ] || continue
+      for t in $rest; do
+        case "${f#tests/}" in "$t" | "$t"*) continue 2 ;; esac
+      done
+      missing+=" $path:$f"
+    done < <(git grep -lE "$re" -- 'tests/unit/*.bats' 'tests/integ/*.bats')
+  done < <(sed 's/[[:space:]]*#.*//' tests/pins.txt)
+  [ -z "$missing" ] || fail "fast-tier files that name a pinned path, not in tests/pins.txt:$missing"
 }
 
 # rust_parts <wf> <event>: what each part of the rust job does on <event>, one a line: "<part>: <what its Rust gate
@@ -247,7 +289,7 @@ EOF
   assert_line 'lint: RUST_TESTS=0 [Save cargo]'
 }
 
-@test "every tests.yml job but the hosted queue-bin and fast runs where the one &pool or &job-pod anchor says" {
+@test "every tests.yml job but the hosted queue-bin, fast and lint runs where the one &pool or &job-pod anchor says" {
   run runs_on "$WF"
   assert_success
   [[ "$output" == *"&pool "* ]] || fail "no job defines the &pool anchor: $output"
@@ -261,9 +303,9 @@ EOF
   assert_output 'gate'
   # Negative control: a job pasting the job-pod expression is named.
   jp=$(sed -nE 's/^    runs-on: &job-pod (.*)$/\1/p' "$WF")
-  awk -v jp="$jp" '/^  lint:$/ { l = 1 } l && /^    runs-on: \*job-pod$/ { print "    runs-on: " jp; l = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/pasted.yml"
+  awk -v jp="$jp" '/^  notes:$/ { l = 1 } l && /^    runs-on: \*job-pod$/ { print "    runs-on: " jp; l = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/pasted.yml"
   run off_pool "$BATS_TEST_TMPDIR/pasted.yml"
-  assert_output 'lint'
+  assert_output 'notes'
 }
 
 @test "the &job-pod anchor is the pool the image job names with its image, else the &pool choice" {
@@ -274,7 +316,7 @@ EOF
   run grep -cxF -- "$want" "$WF"
   assert_output 1
   # The image job names the pool only beside its image, so a --failed rerun reusing both agrees.
-  run grep -cxF -- "      job-pod: \${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}" "$WF"
+  run grep -cxF -- "      job-pod: \${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.editors.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}" "$WF"
   assert_output 1
   # Negative control: a fallback that drifted from the &pool choice is not the anchor's.
   sed "/^    runs-on: &job-pod /s/ubuntu-24.04/ubuntu-22.04/" "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
@@ -340,12 +382,15 @@ route_faults() {
   assert_output 0
 }
 
-@test "fleet-agent.yml's image job runs where the &pool anchor says" {
+@test "fleet-agent.yml's plan job runs where the &pool anchor says, and the image job where the plan picks (ar-11876)" {
   local pool fa="$BATS_TEST_DIRNAME/../../.github/workflows/fleet-agent.yml"
   pool=$(sed -nE 's/^    runs-on: &pool (\$\{\{ fromJSON\(.*\) \}\})$/\1/p' "$WF")
   [ -n "$pool" ] || fail "no expression read from the &pool anchor"
   run grep -cxF -- "    runs-on: $pool" "$fa"
   assert_output 1
+  run awk '/^  [a-z]+:$/ { job = $1 } /^    runs-on: / { print job, $0 }' "$fa"
+  assert_line --index 0 "plan:     runs-on: $pool"
+  assert_line --index 1 'image:     runs-on: ${{ fromJSON(needs.plan.outputs.runs-on) }}'
   # Negative control: a copy whose fork test drifted is not the anchor's.
   sed "/^    runs-on: /s/head.repo.full_name == github.repository/head.repo.fork == false/" "$fa" >"$BATS_TEST_TMPDIR/drift.yml"
   run grep -cxF -- "    runs-on: $pool" "$BATS_TEST_TMPDIR/drift.yml"
@@ -378,24 +423,24 @@ image_faults() {
 @test "no job loads the test image inside its own pod, and a job on the job pod runs in the image job's image (ar-11381)" {
   run runs_on "$WF"
   run awk '$2 ~ /^[&*]job-pod$/ { print $1 }' <<<"$output"
-  assert_output "$(printf '%s\n' ui queue-bin-base notes-bin notes lint fail-before)"
+  assert_output "$(printf '%s\n' ui queue-bin-base notes-bin notes fail-before)"
   run image_faults "$WF"
   assert_success
   assert_output ''
-  # Negative controls: lint without its container, and with a test-image step that always runs.
-  sed '/^  lint:$/,/^  [a-z]/{/^      image: /d}' "$WF" >"$BATS_TEST_TMPDIR/nocontainer.yml"
+  # Negative controls: notes without its container, and with a test-image step that always runs.
+  sed '/^  notes:$/,/^  [a-z]/{/^      image: /d}' "$WF" >"$BATS_TEST_TMPDIR/nocontainer.yml"
   run image_faults "$BATS_TEST_TMPDIR/nocontainer.yml"
-  assert_output 'lint: no job container from the image job'
-  sed "/^  lint:\$/,/^  [a-z]/ s/^      - if: needs.image.outputs.job-image == ''\$/      - if: always()/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
+  assert_output 'notes: no job container from the image job'
+  sed "/^  notes:\$/,/^  [a-z]/ s/^      - if: needs.image.outputs.rust-image == ''\$/      - if: always()/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
   run image_faults "$BATS_TEST_TMPDIR/unguarded.yml"
-  assert_output 'lint: loads the test image inside it'
+  assert_output 'notes: loads the test image inside it'
   # One that does not wait for the image job would run before the registry holds the image.
-  sed '/^  lint:$/,/^  [a-z]/{/^    needs: image$/d}' "$WF" >"$BATS_TEST_TMPDIR/nowait.yml"
+  sed '/^  notes:$/,/^  [a-z]/ s/^    needs: \[image, /    needs: [/' "$WF" >"$BATS_TEST_TMPDIR/nowait.yml"
   run image_faults "$BATS_TEST_TMPDIR/nowait.yml"
-  assert_output 'lint: does not need the image job'
-  # notes runs in the rust stage: its load guarded on the lean image is still a load inside it, and
+  assert_output 'notes: does not need the image job'
+  # notes runs in the rust stage: its load guarded on the editors image is still a load inside it, and
   # a container image that is no output of the image job is no job container.
-  sed "/^  notes:\$/,/^  [a-z]/ s/needs.image.outputs.rust-image == ''/needs.image.outputs.job-image == ''/" "$WF" >"$BATS_TEST_TMPDIR/wrongguard.yml"
+  sed "/^  notes:\$/,/^  [a-z]/ s/needs.image.outputs.rust-image == ''/needs.image.outputs.editors-image == ''/" "$WF" >"$BATS_TEST_TMPDIR/wrongguard.yml"
   run image_faults "$BATS_TEST_TMPDIR/wrongguard.yml"
   assert_output 'notes: loads the test image inside it'
   sed "/^  notes:\$/,/^  [a-z]/ s/^      image: .*/      image: debian:trixie-slim/" "$WF" >"$BATS_TEST_TMPDIR/foreign.yml"
@@ -509,18 +554,62 @@ kinds() {
   assert_success
   # The cheapest stage with the tools each job runs (tests/Dockerfile): the pool's link is shared,
   # so a job that loads more than it uses can run out its timeout in the restore (ar-5632).
-  # The fast job runs in editors: some of its files run bun or nvim.
-  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image lean,editors,rust,full,full,full,full,full' 'lint lean' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'rust full' 'ui full')"
-  # The fail-before job's kind is an expression: editors, or rust when the image job flags a changed file that reads NOTES_BIN or needs the toolchain.
-  run grep -F "TEST_IMAGE_KIND: \${{ (needs.image.outputs.fail-before-notes == 'true' || needs.image.outputs.fail-before-toolchain == 'true') && 'rust' || 'editors' }}" "$WF"
-  assert_success
+  # The fast job runs in editors: some of its files run bun or nvim. lint loads it too, the stage the hosted cache holds.
+  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image editors,rust,full,full,full,full,full,chosen' 'lint editors' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'rust full' 'ui full')"
+  # The fail-before kind is picked once, in the image job's fix step: editors, or rust when a changed file reads NOTES_BIN or needs the toolchain. The fail-before job and the base's seed take it from there.
+  run grep -cF 'fixkind=editors' "$WF"
+  assert_output 1
+  run grep -cF '[ -z "$fixnotes$fixtool" ] || fixkind=rust' "$WF"
+  assert_output 1
+  run grep -cE "TEST_IMAGE_KIND: \\$\\{\\{ (needs\\.image\\.outputs\\.fail-before-kind|steps\\.fix\\.outputs\\.kind) \\}\\}" "$WF"
+  assert_output 2
   # Each branch is a Dockerfile stage, so a typo cannot hide behind the "chosen" label.
   run grep -cE '^FROM .* AS (rust|editors)$' "$BATS_TEST_DIRNAME/../Dockerfile"
   assert_output 2
   # Negative control: a job with no kind is named "-".
-  sed '/TEST_IMAGE_KIND: lean   # shellcheck/d' "$WF" >"$BATS_TEST_TMPDIR/nokind.yml"
+  sed '/TEST_IMAGE_KIND: editors   # the stage hosted/d' "$WF" >"$BATS_TEST_TMPDIR/nokind.yml"
   run kinds "$BATS_TEST_TMPDIR/nokind.yml"
   assert_line 'lint -'
+}
+
+@test "a fix that changes the test image runs fail-before on the base in the base's own image (ar-11846)" {
+  # The wiring: the fix step compares the two trees' tags, a seed step builds the base's stage from
+  # the base's copy, the fail-before job's container prefers that ref, and with none it stops as a CI fault.
+  run python3 -I -c 'import sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+img = jobs["image"]
+fix = [s for s in img["steps"] if s.get("id") == "fix"][0]["run"]
+print("archive" if "git archive -o \"$basetree.tar\" HEAD^1 -- \x27:(glob)tests/*\x27 .local/src/tmux/patched" in fix else "no archive")
+print("compare" if "\"$basetree/tests/docker.sh\" --image" in fix and "fiximage=true" in fix else "no compare")
+seed = [s for s in img["steps"] if s.get("id") == "fix-image"]
+print(seed[0]["if"], seed[0]["uses"], seed[0]["with"]["path"], seed[0]["with"]["seed"]) if seed else print("no seed")
+print(img["outputs"]["fail-before-image"])
+fb = jobs["fail-before"]
+print(fb["container"]["image"])
+print(fb["steps"][0]["if"])' "$WF"
+  assert_output "$(printf '%s\n' archive compare \
+    "steps.fix.outputs.image == 'true' ./.github/actions/test-image \${{ steps.fix.outputs.base-tree }} True" \
+    "\${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.fix-image.outputs.ref || '' }}" \
+    "\${{ needs.image.outputs.fail-before-image || (needs.image.outputs.fail-before-kind == 'rust' && needs.image.outputs.rust-image || needs.image.outputs.editors-image) }}" \
+    "needs.image.outputs.fail-before-image-changed == 'true' && needs.image.outputs.fail-before-image == ''")"
+  # The action names and builds the image from the tree its path input gives.
+  ACT="$BATS_TEST_DIRNAME/../../.github/actions/test-image/action.yml"
+  run python3 -I -c 'import sys, yaml
+steps = {s.get("id"): s for s in yaml.safe_load(open(sys.argv[1]))["runs"]["steps"]}
+print(steps["tag"].get("working-directory"), steps["build"].get("working-directory"))' "$ACT"
+  assert_output '${{ inputs.path }} ${{ inputs.path }}'
+  # The premise the compare rests on: a copy of the build inputs whose Dockerfile alone differs (the
+  # PR #7132 case) names another tag, and an untouched copy the same one.
+  local t="$BATS_TEST_TMPDIR" src="$BATS_TEST_DIRNAME/../.."
+  for d in a b; do
+    mkdir -p "$t/$d/tests" "$t/$d/.local/src/tmux"
+    cp "$src/tests/docker.sh" "$src/tests/Dockerfile" "$src/tests/rust-toolchain" "$src/tests/cargo-ci.env" "$src/tests/cpus.sh" "$t/$d/tests/"
+    cp -r "$src/.local/src/tmux/patched" "$t/$d/.local/src/tmux/"
+  done
+  a=$(TEST_IMAGE_KIND=editors "$t/a/tests/docker.sh" --image)
+  [ "$a" = "$(TEST_IMAGE_KIND=editors "$t/b/tests/docker.sh" --image)" ] || fail "two copies of one tree named two tags"
+  echo 'RUN true' >>"$t/b/tests/Dockerfile"
+  [ "$a" != "$(TEST_IMAGE_KIND=editors "$t/b/tests/docker.sh" --image)" ] || fail "a Dockerfile change kept the tag $a"
 }
 
 @test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
@@ -551,11 +640,10 @@ kinds() {
 # notes binary) that no NOTES_BIN step of <wf> names in its FILES. The fast tier skips those cases, so
 # an unlisted one runs nowhere: agent_queue_story_row.bats's end to end
 # case never ran in CI (ar-3030). It checks files, not cases: a new NOTES_BIN case its step's --filter
-# drops still runs nowhere, so name it to match that filter. The guard is matched at a line's start,
-# as the picks job matches it: a fixture that prints the guard (fail_before.bats) is not a case. A case that calls
-# real_notes_game (integ/agent_queue/real_notes.bash, which holds the guard) counts too.
+# drops still runs nowhere, so name it to match that filter. tests/needs.sh reads the guard, as the picks
+# job does, in the file and the helpers it loads: a guard in a helper function counts only for its callers.
 notes_bin_unlisted() {
-  comm -23 <(cd "$2" && shopt -s nullglob && grep -lE '^ *(\[ -n "\$\{NOTES_BIN:-\}" \] \|\| skip "NOTES_BIN|real_notes_game$)' -- */*.bats */*/*.bats | sort) \
+  comm -23 <(cd "$2" && shopt -s nullglob && ./needs.sh notes */*.bats */*/*.bats) \
     <(grep -oE 'NOTES_BIN=[^ ]+ FILES="[^"]+"' "$1" | sed -E 's/.*FILES="//; s/"$//' | tr ' ' '\n' | sort -u)
 }
 
@@ -567,6 +655,38 @@ notes_bin_unlisted() {
   sed 's# integ/agent_queue/agent_queue_story_row.bats##' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
   run notes_bin_unlisted "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/.."
   assert_output 'integ/agent_queue/agent_queue_story_row.bats'
+  # Negative control: so is one whose guard is in a helper it loads (ar-11167).
+  sed 's# integ/inbox_triage/inbox_triage_vague.bats##' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
+  run notes_bin_unlisted "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/.."
+  assert_output 'integ/inbox_triage/inbox_triage_vague.bats'
+}
+
+@test "needs.sh reads a helper's guard at any depth, with one .bash suffix (ar-11390)" {
+  d="$BATS_TEST_TMPDIR/needs"
+  mkdir -p "$d"
+  printf '@test "a" { true; }\n' >"$d/plain.bats"
+  printf "load 'h.bash'\n@test \"a\" { true; }\n" >"$d/direct.bats"
+  printf "load 'outer'\n@test \"a\" { true; }\n" >"$d/nested.bats"
+  printf "load 'unguarded.bash'\n@test \"a\" { true; }\n" >"$d/ctrl.bats"
+  printf 'setup() {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >"$d/h.bash"
+  printf "load 'h'\n" >"$d/outer.bash"
+  printf "load 'ctrl_inner'\n" >"$d/unguarded.bash"
+  printf 'true\n' >"$d/ctrl_inner.bash"
+  run "$BATS_TEST_DIRNAME/../needs.sh" notes "$d"/*.bats
+  assert_success
+  assert_output "$d/direct.bats
+$d/nested.bats"
+  # Negative control: a guard function two loads deep reaches only a file that calls it.
+  printf 'guard_notes() {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >"$d/ctrl_inner.bash"
+  run "$BATS_TEST_DIRNAME/../needs.sh" notes "$d/ctrl.bats"
+  assert_failure
+  printf "load 'unguarded.bash'\nsetup() { guard_notes; }\n" >"$d/ctrl.bats"
+  run "$BATS_TEST_DIRNAME/../needs.sh" notes "$d/ctrl.bats"
+  assert_output "$d/ctrl.bats"
+  # A load cycle ends, and still finds the guard in it.
+  printf "load 'h'\n" >"$d/h.bash.tmp" && cat "$d/h.bash" >>"$d/h.bash.tmp" && mv "$d/h.bash.tmp" "$d/h.bash"
+  run timeout 10 "$BATS_TEST_DIRNAME/../needs.sh" notes "$d/direct.bats"
+  assert_output "$d/direct.bats"
 }
 
 @test "only a seed run of the test-image action pushes" {
@@ -1014,7 +1134,7 @@ print(s["name"], s.get("continue-on-error"), s.get("if"), s.get("timeout-minutes
 home_in_queue() {
   python3 -I -c 'import re, sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-refs = r"steps\.(lean|rust|full)\.outputs\.ref != "
+refs = r"steps\.(editors|rust|full)\.outputs\.ref != "
 for name, j in jobs.items():
     if "github.event_name != \x27merge_group\x27" in str(j.get("if", "")):
         continue
@@ -1039,7 +1159,7 @@ for name, j in jobs.items():
   run home_in_queue "$BATS_TEST_TMPDIR/home.yml"
   assert_line gate
   assert_line image
-  assert_line lint
+  assert_line ui
   assert_line skills
 }
 
@@ -1081,7 +1201,7 @@ print(*sorted(k for k in kinds if "${{" not in k), "")' "$WF")
   run grep -nE 'cancel-in-progress: true' "$seed"
   assert_failure
   # Negative control: a seeder that leaves the editors kind out is not the hosted jobs' set.
-  sed 's/kind: \[lean, editors, /kind: [lean, /' "$seed" >"$BATS_TEST_TMPDIR/no-editors.yml"
+  sed 's/kind: \[editors, /kind: [/' "$seed" >"$BATS_TEST_TMPDIR/no-editors.yml"
   got=$(sed -nE 's/^ *kind: \[(.*)\]$/\1/p' "$BATS_TEST_TMPDIR/no-editors.yml" | tr -d ' ' | tr ',' '\n' | sort -u | tr '\n' ' ')
   [ "$got" != "$want" ] || fail "a seeder without the editors kind passed"
 }

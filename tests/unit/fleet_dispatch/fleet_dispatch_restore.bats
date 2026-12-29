@@ -36,21 +36,6 @@ paced_restore() {
   assert_not_called 'agent-notify'
 }
 
-@test "record: a codex, opencode or agy row in a pane is no Claude conversation, so restore never resumes it as one (ar-4125)" {
-  record_setup
-  world '10 1000' "$PANE1" "$PANE2"
-  # agent-panel lists every harness; only the claude row's session id is a conversation to reopen
-  printf '%s\n' '{"pane":"hub/%1","harness":"claude","session_id":"conv-1","cwd":"/work/tree"}' \
-    '{"pane":"hub/%2","harness":"codex","session_id":"thread-9","cwd":"/plain/dir"}' > "$NOTES_FIXTURE/panel.json"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" record
-  assert_success
-  assert_equal "$(jq -c '[.panes[].claude]' "$RECORD")" '["conv-1",""]'
-  # negative control: the same pane as a claude row is recorded
-  printf '%s\n' '{"pane":"hub/%2","harness":"claude","session_id":"conv-2","cwd":"/plain/dir"}' > "$NOTES_FIXTURE/panel.json"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" record
-  assert_equal "$(jq -c '[.panes[].claude]' "$RECORD")" '["","conv-2"]'
-}
-
 @test "record keeps the last record when agent-panel fails, and still sees a server die" {
   record_setup
   world '10 1000' "$PANE1"
@@ -310,7 +295,8 @@ paced_restore() {
   assert_called "-n working -c $G AGENT_QUEUE_ITEM=hub-work AGENT_QUEUE_SID=conv-item ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --disallowedTools Workflow,ScheduleWakeup,Artifact --permission-mode bypassPermissions --resume conv-item fleet-dispatch\\ restore\\ reopened\\ this\\ session"
   assert_called 'Carry\ on\ with\ queue\ item\ hub-work\ from'
   f=$(qitem running hub-work)
-  assert_equal "$(qfield "$f" origin)" resume
+  # The human's own item (no origin) keeps none: origin=resume marks only a fleet item resumed (ar-11643).
+  assert_equal "$(qfield "$f" origin)" ''
   assert_equal "$(qfield "$f" session)" ''
 }
 

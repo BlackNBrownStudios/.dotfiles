@@ -223,7 +223,7 @@ build_slot_why() {
 build_scope_try() {
   local guard=()
   command -v timeout >/dev/null 2>&1 && guard=(timeout 10) # mechanism: a guard on a hung user bus
-  "${guard[@]}" systemd-run --user --scope --quiet --collect "$@" true >/dev/null 2>&1
+  "${guard[@]}" systemd-run --user --scope --expand-environment=no --quiet --collect "$@" true >/dev/null 2>&1
 }
 
 # build_scope_ok: a scope with these properties can start here (a user manager without memory delegation
@@ -279,7 +279,7 @@ build_argv() {
   if command -v choom >/dev/null 2>&1; then set -- choom -n 1000 -- "$@"; fi
   if [ -n "$mem" ] && [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ] && command -v systemd-run >/dev/null 2>&1 && build_scope_ok; then
     [ -z "$cpus" ] || build_pin_ok "$cpus" || pin=()
-    set -- systemd-run --user --scope --quiet --collect -p "MemoryMax=${mem}M" -p MemorySwapMax=0 "${pin[@]}" "$@"
+    set -- systemd-run --user --scope --expand-environment=no --quiet --collect -p "MemoryMax=${mem}M" -p MemorySwapMax=0 "${pin[@]}" "$@"
   fi
   idle_argv "$@"
   BUILD_ARGV=(env CARGO_BUILD_JOBS="$jobs" "${IDLE_ARGV[@]}")
@@ -304,3 +304,4 @@ idle_argv() {
   if command -v ionice >/dev/null 2>&1; then set -- ionice -c3 -t "$@"; fi
   IDLE_ARGV=(nice -n 19 "$@")
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

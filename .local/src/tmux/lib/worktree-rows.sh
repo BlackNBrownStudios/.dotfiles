@@ -198,6 +198,24 @@ wt_next_slot() {
   printf '%s\tfresh\n' "$n"
 }
 
+# wt_fill_unfilled <path> <heads> -- check out each submodule of <path> cloned but never checked
+# out (wt_submodule_unfilled) whose HEAD is the commit <path> records, and print <heads> (wt_recycle's
+# `<displaypath> <sha>` lines) without the modules it filled, so their LFS files get the full
+# checkout. wt_dirty_count reads such a module as idle, and `submodule update` skips it when its
+# HEAD is already the recorded commit, rc 0 and still empty. A clone that lacks the recorded commit
+# (HEAD on its default branch) is left empty for wt_empty_submodules to name.
+wt_fill_unfilled() {
+  local sub l filled=$'\n'
+  while IFS=$'\t' read -r _ sub; do
+    wt_submodule_unfilled "$1/$sub" || continue
+    [ "$(git -C "$1/$sub" rev-parse -q --verify HEAD)" = "$(git -C "$1" rev-parse -q --verify "HEAD:$sub")" ] || continue
+    GIT_LFS_SKIP_SMUDGE=1 git -C "$1/$sub" reset --quiet --hard HEAD >&2 && filled+="$sub"$'\n'
+  done < <(wt_submodule_list "$1")
+  while IFS= read -r l; do
+    [ -z "$l" ] || [[ $filled == *$'\n'"${l% *}"$'\n'* ]] || printf '%s\n' "$l"
+  done <<<"$2"
+}
+
 # wt_recycle <path> <n> <base> -- put an idle worktree on a new branch (wt_branch_name) at <base>.
 #
 # In place rather than reap + add: the tree is clean, so a switch loses nothing tracked, and
@@ -207,7 +225,7 @@ wt_recycle() {
   local path="$1" branch base="$3" old main
   wt_end_leftovers "$path" || return 1
   old="$(wt_branch_of "$path")"
-  main=$(wt_main_repo "$path") || return 1
+  main=$(wt_main_repo "$path") || panel_fail "$path is no worktree of a repo now" || return 1
   branch=$(wt_branch_name "$main" "$2") || return 1
   host_creds git -C "$path" switch --quiet -c "$branch" "$base" >&2 || return 1
   # Bring the already-initialised submodules to what <base> records; wt_dirty_count waved
@@ -228,7 +246,7 @@ wt_recycle() {
   # (asset-library: 28k LFS files, 20s+); given paths it is 0.07s. wt_reap_reason already
   # proved the tree clean, so an unmoved file holds nothing its last checkout did not fill in.
   # A module with no recorded HEAD (initialised by this update) gets the full checkout.
-  local heads empty=''
+  local heads empty='' updated=1
   wt_heal_submodule_urls "$path"
   heads=$(git -C "$path" submodule foreach --quiet --recursive \
     'printf "%s %s\n" "$displaypath" "$(git rev-parse HEAD)"' 2>/dev/null)
@@ -248,10 +266,10 @@ wt_recycle() {
     git fetch --quiet --no-tags "$WT_MAIN/$displaypath" "+$sha1:refs/wt/main" >/dev/null 2>&1 || true' >&2
   # Over the host's own credentials (host_creds): a submodule's clone reads none of its
   # superproject's config, so on razer-laptop every recycle of a tree with an empty submodule failed.
-  if ! host_creds env GIT_LFS_SKIP_SMUDGE=1 git -C "$path" submodule update --recursive --quiet >&2; then
-    empty=$(wt_empty_submodules "$path")
-    [ -n "$empty" ] || panel_warn "submodules in $path are not at $base; run git submodule update there"
-  fi
+  host_creds env GIT_LFS_SKIP_SMUDGE=1 git -C "$path" submodule update --recursive --quiet >&2 || updated=0
+  heads=$(wt_fill_unfilled "$path" "$heads")
+  empty=$(wt_empty_submodules "$path")
+  [ "$updated" = 1 ] || [ -n "$empty" ] || panel_warn "submodules in $path are not at $base; run git submodule update there"
   if panel_have git-lfs; then
     WT_SUB_HEADS="$heads" git -C "$path" submodule foreach --quiet --recursive '
       old=$(printf "%s\n" "$WT_SUB_HEADS" | while IFS= read -r l; do
@@ -267,7 +285,7 @@ wt_recycle() {
     git -C "$main" branch -d "$old" >/dev/null 2>&1 ||
       panel_warn "kept branch $old: git will not safely delete it"
   fi
-  [ -z "$empty" ] || panel_fail "$path has empty submodules: ${empty//$'\n'/, } (see the git error above)" || return 1
+  [ -z "$empty" ] || panel_fail "$path has empty submodules: ${empty//$'\n'/, } (see any git error above)" || return 1
   return 0
 }
 
@@ -311,15 +329,48 @@ wt_repo_lock() {
 # `wt new` claims the slot it chose and lets the repo lock go, so the next `wt new` of the repo picks while this
 # one fetches and checks out (a dispatch round starts several at once); the claim keeps that slot out of the
 # next pick (wt_next_slot), and out of reap, gc and revive (wt_occupied_reason), until its session holds it.
-# A claim whose process is gone holds nothing.
+# A claim whose process is gone holds nothing. `reap` takes the same claim for its check and removal
+# (wt_slot_take), so the two never work one slot at once: reap took no claim, and a `new` that picked a
+# tree reap was removing failed "could not reset idle worktree" (ar-11282, 2026-12-28).
 wt_slot_claim_path() { printf '%s/slot-%s.claim' "$WT_LOCK_DIR" "$1"; }
 wt_slot_claim() {
   local claim
   claim=$(wt_slot_claim_path "$1")
-  ln -sfn "$$" "$claim" || panel_die "could not claim $1 at $claim"
+  wt_slot_take "$1" || return 1
   # shellcheck disable=SC2064 # expand $claim now: it is local, and gone by the time EXIT fires
   trap "rm -f $(printf '%q' "$claim")" EXIT
   rm -f "$WT_LOCK_DIR/new-$2.lock"
+}
+# wt_slot_take <name> -- take the claim on slot <name> for this process: rc 1 while another live process
+# holds it, or another taker is taking over a dead one. `ln -s` without -f is the atomic step, so of two
+# takers one gets it. Taking over a dead claim is a read, a remove and a link, so it runs inside a
+# `mkdir` guard: without one, two takers that both read the dead pid could each remove and link, and the
+# second's remove dropped the first's new claim, leaving both holding it. A guard older than a minute was
+# left by a taker killed inside those three steps, and goes.
+wt_slot_take() {
+  local claim pid guard rc=1
+  claim=$(wt_slot_claim_path "$1")
+  guard="$claim.take"
+  mkdir -p "${claim%/*}" 2>/dev/null
+  ln -s "$$" "$claim" 2>/dev/null && return 0
+  pid=$(readlink "$claim" 2>/dev/null)
+  [ "$pid" != "$$" ] || return 0
+  [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null || return 1
+  [ -z "$(find "$guard" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rmdir "$guard" 2>/dev/null
+  mkdir "$guard" 2>/dev/null || return 1
+  pid=$(readlink "$claim" 2>/dev/null)
+  if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+    rm -f "$claim"
+    ln -s "$$" "$claim" 2>/dev/null && rc=0
+  fi
+  rmdir "$guard" 2>/dev/null
+  return "$rc"
+}
+# wt_slot_drop <name> -- let go of this process's claim on <name>; another's stays.
+wt_slot_drop() {
+  local claim
+  claim=$(wt_slot_claim_path "$1")
+  [ "$(readlink "$claim" 2>/dev/null)" != "$$" ] || rm -f "$claim"
 }
 wt_slot_claimed() {
   local pid
@@ -381,3 +432,4 @@ cmd_run() {
   rm -f -- "$1"
   exec "${SHELL:-/bin/sh}" -c "$cmd"
 }
+# Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch

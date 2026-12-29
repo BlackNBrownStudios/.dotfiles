@@ -900,6 +900,28 @@ EOF
   assert_equal "$(jq -r .note <<<"$output")" 'validation failed on #42 at 01234567 (validate-crit-01234567): judge_conf drops an empty override'
 }
 
+# ar-11516: ar-11167 and the item adopt-prs filed for its PR .dotfiles#6832 each had a validate fail at b8afbd92, and each
+# fail sent its own author back, so the PR had two authors again.
+@test "validate: --verdict fail on an adopted item sends the findings to the item that owns its PR, and only that one goes back" {
+  unqueued
+  mkdir -p "$AGENT_QUEUE_DIR/review"
+  item pr-o-r-42 auto:adopt
+  fm pr-o-r-42 'sessions: s-author' 'validate: validate-pr-o-r-42-01234567' 'pr: o\/r#42'
+  mv "$AGENT_QUEUE_DIR"/running/*-pr-o-r-42.md "$AGENT_QUEUE_DIR/review/"
+  item ar-1
+  fm ar-1 'open_pr: o\/r#42'
+  mv "$AGENT_QUEUE_DIR"/running/*-ar-1.md "$AGENT_QUEUE_DIR/review/"
+  vitem validate-pr-o-r-42-01234567 pr-o-r-42 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-pr-o-r-42-01234567 run "$LAND" 42 --item pr-o-r-42 --verdict fail --note 'a stale cap'
+  assert_failure 1
+  assert_output --partial 'ar-1 is back in the queue with its findings (it owns #42 over pr-o-r-42, which stays as it is)'
+  assert_equal "$(agent-queue show pr-o-r-42 --json | jq -r .state)" review
+  run agent-queue show ar-1 --json
+  assert_equal "$(jq -r .state <<<"$output")" queued
+  assert_equal "$(jq -r .note <<<"$output")" 'validation failed on #42 at 01234567 (validate-pr-o-r-42-01234567): a stale cap'
+}
+
 @test "validate: a requeued item whose validate: names the old head's item is pointed at the new head's, and its verdict posts (ar-8632)" {
   unqueued
   item crit
@@ -1291,11 +1313,11 @@ EOF
   assert_equal "$(jq -r '[.status, .cancel_as] | join(" ")' <<<"$output")" "cancelled duplicate"
 }
 
-@test "files that cannot be read on an open PR refuse the merge (workflow gate, before the checks)" {
+@test "files that cannot be read on an open PR refuse the merge (validate gate)" {
   touch "$NOTES_FIXTURE/files.fail"
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial "workflow failed: could not read #42's changed files"
+  assert_output --partial "validate failed: could not read #42's changed files"
   assert_equal "$(merges)" 0
 }
 
@@ -1333,7 +1355,6 @@ EOF
   printf '%s\n' README.md .github/workflows/ci.yml .github/workflows/gate-guard.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_failure 5
-  assert_output --partial 'workflow: it changes .github/workflows, so a second agent reviews it'
   assert_output --partial "needs a second agent's review (it changes .github/workflows; check it for a leaked secret"
   assert_equal "$(merges)" 0
   run agent-queue show ship --json
@@ -1371,7 +1392,7 @@ EOF
   assert_output --partial 'landed #42'
 }
 
-# The land stage's one switch is its hold (flow.json, stage_held land): no merge while it stands, but one it grants
+# The land stage's one switch is its hold (the pipeline, stage_held land): no merge while it stands, but one it grants
 # (plan lib-caller-sh-69-caller-hand-breezy-prism P3, ar-7247).
 @test "the land hold stops every merge before the checks, and a grant to the item lets that one land (ar-7247)" {
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
@@ -1405,7 +1426,7 @@ EOF
   cat >"$SANDBOX/bin/git" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
-  'show '*:.github/workflows/queue-doc.yml) echo 'run: bats public/tests/unit/hold.bats'; exit 0 ;;
+  *'show '*:.github/workflows/queue-doc.yml) echo 'run: bats public/tests/unit/hold.bats'; exit 0 ;;   # read as git -C <checkout> show
   'clone '*/pub) mkdir -p "${*: -1}/tests/unit" && cp "$SANDBOX/hold.suite" "${*: -1}/tests/unit/hold.bats" ;;
 esac
 exec "$SANDBOX/bin/git.stub" "$@"

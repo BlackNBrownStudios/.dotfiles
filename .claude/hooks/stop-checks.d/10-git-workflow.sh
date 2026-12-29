@@ -132,3 +132,4 @@ fi
 [ $FAILED -eq 1 ] && exit 2
 [ $WARN -eq 1 ] && exit 1
 exit 0
+# Rust or bash: Bash: glue, a Claude hook that reads its payload and calls our tools as programs | carried by: stays | system: sessions

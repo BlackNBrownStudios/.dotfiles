@@ -122,6 +122,69 @@ fn an_unknown_name_is_refused() {
 }
 
 #[test]
+fn split_leads_the_order_or_is_left_out() {
+    assert!(with(order_without("split")).is_ok());
+    let v: Value = serde_json::from_str(FIXTURE).unwrap();
+    let mut order: Vec<Value> = v["gates"]["order"].as_array().unwrap().clone();
+    order.swap(0, 1);
+    refused(
+        json!({"gates": {"order": order}}),
+        "split runs when the item is owned",
+    );
+}
+
+#[test]
+fn a_gates_when_reads_only_what_agent_land_knows_before_its_first_gate() {
+    for when in [
+        json!({"paths": [".github/"]}),
+        json!({"verdict": ["pass"]}),
+        json!({"sample": 4}),
+    ] {
+        refused(
+            json!({"gates": {"when": {"dups": when}}}),
+            "reads only project, tier, forge",
+        );
+    }
+    refused(json!({"gates": {"when": {"dups": {}}}}), "names no fact");
+    assert!(with(
+        json!({"gates": {"when": {"dups": {"project": ["dotfiles"], "forge": ["github"]}}}})
+    )
+    .is_ok());
+}
+
+#[test]
+fn a_rule_holds_when_each_fact_it_names_has_a_listed_value() {
+    let tier3 = When {
+        tier: Some(vec![3]),
+        ..When::default()
+    };
+    let on = |tier| Facts {
+        tier,
+        ..Facts::default()
+    };
+    assert!(tier3.holds(&on(Some(3))));
+    assert!(!tier3.holds(&on(Some(2))));
+    assert!(!tier3.holds(&on(None)), "an unread fact holds for no list");
+    assert!(When::default().holds(&on(None)));
+    let both = When {
+        project: Some(vec!["dotfiles".into()]),
+        forge: Some(vec![Forge::Github]),
+        ..When::default()
+    };
+    let f = Facts {
+        project: Some("dotfiles".into()),
+        tier: None,
+        forge: Some(Forge::Forgejo),
+    };
+    assert!(!both.holds(&f));
+    assert!(both.holds(&Facts {
+        forge: Some(Forge::Github),
+        ..f
+    }));
+    assert_eq!(both.reads(), ["forge", "project"]);
+}
+
+#[test]
 fn a_stage_nothing_reaches_or_that_never_ends_is_refused() {
     refused(
         json!({"stages": {"orphan": {"outputs": ["x"], "to": [{"stage": "done"}]}}}),
@@ -195,6 +258,31 @@ fn a_rule_the_ones_before_it_always_beat_is_refused() {
         json!({"stages": {"review": {"to": split}}}),
         "the rule to done is never taken",
     );
+}
+
+#[test]
+fn a_pipeline_a_view_cannot_draw_is_refused_and_only_the_base_sets_it() {
+    let f = with(json!({})).unwrap();
+    assert_eq!(
+        f.pipeline.states.first().map(|s| s.id.as_str()),
+        Some("inbox")
+    );
+    refused(
+        json!({"pipeline": {"states": []}}),
+        "pipeline: it lists no states",
+    );
+    refused(
+        json!({"pipeline": {"arrows": [{"id": "land", "from": "review", "to": "dnoe"}]}}),
+        "pipeline: arrow \"land\" feeds \"dnoe\"",
+    );
+    let dir = tree("pipeline", r#"{"pipeline": {"loops": []}}"#);
+    assert!(load(&dir, None).is_ok());
+    let e = load(&dir, Some("p")).unwrap_err();
+    assert!(
+        e.contains("projects/p.json") && e.contains("cannot set pipeline"),
+        "{e}"
+    );
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
 
 /// A passed head goes on to done before any rule can send it back to the review it passed.

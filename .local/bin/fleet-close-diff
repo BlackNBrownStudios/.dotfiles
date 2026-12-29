@@ -84,3 +84,4 @@ if [ -z "$diff" ]; then echo "fleet-close-diff: no verdict changes across $n ses
 printf '%s\n' "$diff"
 echo "fleet-close-diff: $(wc -l <<<"$diff") of $n sessions change" >&2
 exit 1
+# Rust or bash: Rust: joins over the session registry, its transcripts and the stores a session starts from | carried by: outbox: the session registry readers in Rust | system: sessions

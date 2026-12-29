@@ -51,12 +51,9 @@ pub fn workflow(c: &Ctx) -> Gate {
     Ok(())
 }
 
-/// A tier-3 item's PR body carries a real `Review:` line (`body::review`).
+/// The PR body carries a real `Review:` line (`body::review`); the factory definition's `when` says which tiers it holds.
 // gate: al-review-gate
 pub fn gate(c: &Ctx) -> Gate {
-    if c.tier != "3" {
-        return Ok(());
-    }
     if let Err(why) = crate::land::body::review(&c.body) {
         return fail("review", format!("tier-3 item {}: {why}", c.item));
     }
@@ -398,12 +395,41 @@ pub fn verdict(c: &mut Ctx, poll: u64) -> Gate {
     failed(c, &vslug, at, poll)
 }
 
-/// The PR out of the merge queue, the author item back in the queue with the findings, and the landing stopped.
-fn failed(c: &Ctx, vslug: &str, at: &str, poll: u64) -> Gate {
-    let (pr, item) = (&c.pr, &c.item);
-    // Before the requeue, so the author's next session can push its fix (GH006); left is what the author must know
-    // when the PR is not out.
-    let left = if c.fj.is_empty() {
+/// The live item that owns the PR over the author item, by agent-queue's one owner rule (owner-check --twin,
+/// src/queue/owners.rs), and its state; None when the author owns it or the queue cannot say. ar-11167 and the
+/// item adopt-prs filed for its PR .dotfiles#6832 each had a validate item fail the same head, and each fail
+/// sent its own author back, so the PR had two authors again (ar-11516). The bool: whether it goes back to the
+/// queue, which only the author or an owner in review does.
+fn findings_owner(c: &Ctx) -> (String, bool) {
+    match pr_owner_over(c) {
+        Some((owner, state)) => (owner, state == "review"),
+        None => (c.item.clone(), true),
+    }
+}
+
+/// owner-check's OWNED row for the PR: the owning item and its state.
+fn pr_owner_over(c: &Ctx) -> Option<(String, String)> {
+    let r = c.aq(&[
+        "owner-check",
+        "--self",
+        &c.item,
+        "--twin",
+        "--pr",
+        &c.pr_ref,
+    ]);
+    if r.rc != 3 {
+        return None; // mechanism: owner-check's OWNED exit
+    }
+    let line = r.out.lines().next()?;
+    let mut cells = line.split('\t').skip(1);
+    Some((cells.next()?.to_string(), cells.next()?.to_string()))
+}
+
+/// The PR out of the merge queue before the requeue, so the author's next session can push its fix (GH006); the
+/// text is what the author must know when the PR is not out, empty on a forge with no merge queue.
+fn dequeue(c: &Ctx, vslug: &str, poll: u64) -> String {
+    let pr = &c.pr;
+    if c.fj.is_empty() {
         let poll = poll.to_string();
         let flags = [
             "--base",
@@ -422,7 +448,15 @@ fn failed(c: &Ctx, vslug: &str, at: &str, poll: u64) -> Gate {
         }
     } else {
         String::new()
-    };
+    }
+}
+
+/// The PR out of the merge queue, its owner back in the queue with the findings, and the landing stopped: the author
+/// item, else the item that owns the PR over it (pr_owner_over), sent back only from review, so one author works the
+/// findings.
+fn failed(c: &Ctx, vslug: &str, at: &str, poll: u64) -> Gate {
+    let pr = &c.pr;
+    let left = dequeue(c, vslug, poll);
     let left_note = if left.is_empty() {
         String::new()
     } else {
@@ -437,9 +471,12 @@ fn failed(c: &Ctx, vslug: &str, at: &str, poll: u64) -> Gate {
         "note=validation failed on #{pr} at {at} ({vslug}): {}{clears}{left_note}",
         c.vnote
     );
-    let back = c
-        .aq_do(&["set", item, &note])
-        .and_then(|()| c.aq_do(&["move", item, "queued"]));
+    let (item, requeue) = findings_owner(c);
+    let item = &item;
+    let mut back = c.aq_do(&["set", item, &note]);
+    if requeue {
+        back = back.and_then(|()| c.aq_do(&["move", item, "queued"]));
+    }
     if let Err(e) = back {
         // gate: al-verdict-gate
         return fail(
@@ -449,12 +486,18 @@ fn failed(c: &Ctx, vslug: &str, at: &str, poll: u64) -> Gate {
             ),
         );
     }
+    let where_ = if requeue { "back in the queue" } else { "live" };
+    let own = if *item == c.item {
+        String::new()
+    } else {
+        format!(" (it owns #{pr} over {}, which stays as it is)", c.item)
+    };
     let stands = if left.is_empty() {
         format!("#{pr} stays open")
     } else {
         left
     };
-    eprintln!("agent-land: validate failed: {vslug} failed #{pr} on {at}; {stands} and {item} is back in the queue with its findings");
+    eprintln!("agent-land: validate failed: {vslug} failed #{pr} on {at}; {stands} and {item} is {where_} with its findings{own}");
     c.land_failed("validate", &format!("{vslug} failed it"));
     Err(Stop::Exit(1)) // mechanism: a landing's failed-step exit
 }

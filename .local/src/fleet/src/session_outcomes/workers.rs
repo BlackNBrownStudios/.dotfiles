@@ -7,7 +7,7 @@ use crate::dispatch::sys::var;
 use crate::hosts;
 
 /// How long one worker's read may take; past it, what is unread waits for the next run.
-const READ_SECS: &str = "300"; // bounded: SO_WORKER_SECS sets it
+const READ_SECS: &str = "300"; // mechanism: a guard on one worker's read
 
 /// The workers to read, sorted. `SO_WORKERS` names a command that prints them, one a line. An error is
 /// what the roster said when it failed or listed none, as it said it (often nothing).
@@ -48,14 +48,13 @@ pub fn plain(name: &str) -> bool {
 /// What each worker of `jobs` answered to `verb`, in their order. A job's text is the verb's stdin.
 pub fn on_each(verb: &str, jobs: &[(String, Option<String>)]) -> Vec<Ran> {
     let runner = var("SO_WORKER_RUN").unwrap_or_else(|| "fleet-host-run".into());
-    let secs = var("SO_WORKER_SECS").unwrap_or_else(|| READ_SECS.into());
     let read = |(host, stdin): &(String, Option<String>)| {
         let fed: &[(&str, &str)] = match stdin {
             Some(_) => &[("FLEET_SSH_STDIN", "1")],
             None => &[],
         };
         run(
-            &with(&runner, &[host, "timeout", &secs, TOOL, verb]),
+            &with(&runner, &[host, "timeout", READ_SECS, TOOL, verb]),
             &Opt {
                 stdin: stdin.as_deref(),
                 capture_err: true,

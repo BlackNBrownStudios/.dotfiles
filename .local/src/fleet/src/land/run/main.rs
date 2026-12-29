@@ -9,12 +9,9 @@ use std::time::Instant;
 use agent_core::forge::remote::{url_host, url_repo};
 
 use super::args::{self, Args};
-use super::base::Up;
 use super::{outage, place, Gate, Knobs, Land};
 use crate::land::gate::ctx::{cut, last, run, Ctx};
-use crate::land::gate::{
-    die, fail, handoff, hold, item, overlay, pin, quarantine, review, split, tree, validate,
-};
+use crate::land::gate::{die, fail, handoff, item, review, tree, validate, Stop};
 use crate::land::plumb::lastline;
 use crate::queue::planscan::realpath_m;
 use crate::{plans, signals};
@@ -37,7 +34,7 @@ const GITHUB_SSH: [&str; 3] = [
 ];
 
 /// The variables that set git's config PAIRS after the N a caller set.
-fn config_env(n: usize, pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+pub(super) fn config_env(n: usize, pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     let of = |(i, (key, value)): (usize, &(&str, &str))| {
         [
             (format!("GIT_CONFIG_KEY_{i}"), key.to_string()),
@@ -57,6 +54,17 @@ fn git_config(pairs: &[(&str, &str)]) {
     for (key, value) in config_env(n, pairs) {
         std::env::set_var(key, value);
     }
+}
+
+/// The git config a landing on Forgejo repo FJ (empty: GitHub) runs with: GitHub's ssh urls go over https, and no fetch
+/// recurses into submodules.
+pub(super) fn forge_config(fj: &str) -> Vec<(&'static str, &'static str)> {
+    let mut pairs = Vec::new();
+    if fj.is_empty() {
+        pairs.extend(GITHUB_SSH.map(|from| ("url.https://github.com/.insteadOf", from)));
+    }
+    pairs.push(("fetch.recurseSubmodules", "false"));
+    pairs
 }
 
 /// Land ARGV's PR; the exit code. The run's marks (its locks, its trees, a queued merge) are taken off however it ends,
@@ -145,12 +153,11 @@ impl Land {
             state: String::new(),
             url: String::new(),
             oid: String::new(),
-            prior_open: crate::var("AGENT_LAND_PRIOR_OPEN"),
             prior_oid: HashMap::new(),
             canon_seen: HashMap::new(),
             row: None,
             part_row: None,
-            land_phases: Vec::new(),
+            gates: None,
         }
     }
 
@@ -158,25 +165,39 @@ impl Land {
         self.setup(a)?;
         self.read_pr()?;
         self.own()?;
-        if self.state == "MERGED" {
-            self.mark_partial()?;
-            let recall = self.queue_op("outage-recall", &[]);
-            self.outage.line = recall.out.trim_end_matches('\n').into();
-            println!("merge: #{} already MERGED, recording it", self.c.pr);
-        } else {
-            let pre = self.before_merge();
-            self.restart_if_moved(&pre)?;
-            pre?;
-            self.merge()?;
-        }
+        self.merge_or_record()?;
         self.finish()
     }
 
-    /// The gates and checks ahead of the merge: where a rebuilt agent-core can fail a step the old code runs.
+    /// The merge, behind its gates and checks; a PR already merged is only recorded, never merged again.
+    fn merge_or_record(&mut self) -> Gate {
+        if self.state != "MERGED" {
+            let pre = self.before_merge();
+            self.restart_if_moved(&pre)?;
+            pre?;
+            return self.merge();
+        }
+        self.mark_partial()?;
+        let recall = self.queue_op("outage-recall", &[]);
+        self.outage.line = recall.out.trim_end_matches('\n').into();
+        println!("merge: #{} already MERGED, recording it", self.c.pr);
+        Ok(())
+    }
+
+    /// The gates and checks ahead of the merge, in the factory definition's order: where a rebuilt agent-core can fail a
+    /// step the old code runs.
     // gate: none
     fn before_merge(&mut self) -> Gate {
-        self.gates()?;
-        self.checked()
+        item::record_open(&self.c, &self.sup_ref);
+        let tool = format!("{}/fleet-dispatch", self.c.land_bin);
+        let (rc, tier, _) = run(std::process::Command::new(tool).args(["item-tier", &self.c.item]));
+        self.c.tier = if rc == 0 { tier } else { TIER_UNREAD.into() };
+        self.ordered_gates()?;
+        if self.c.outage {
+            self.outage_note()?;
+        }
+        self.c.method = tree::merge_method(&self.c)?;
+        Ok(())
     }
 
     /// Everything read before the PR: the item, the checkout, the forge and the plan. A dry run ends here.
@@ -195,11 +216,10 @@ impl Land {
             self.reopen_returned()?;
         }
         self.c.project = self.c.of("project");
+        self.read_definition()?;
         self.on_forge()?;
         self.set_row();
-        self.hand_plan();
         self.check_plan()?;
-        self.landed_phases();
         if self.c.of("state") == "done" {
             let item = &self.c.item;
             if self.c.partial {
@@ -221,7 +241,7 @@ impl Land {
 
     /// Every git step below reads this checkout, so a landing starts in one of the PR's repo, or goes to one.
     // gate: none
-    fn checkout(&mut self) -> Gate {
+    pub(super) fn checkout(&mut self) -> Gate {
         let (rc, _, err) =
             run(std::process::Command::new("git").args(["rev-parse", "--show-toplevel"]));
         if rc == 0 {
@@ -248,6 +268,17 @@ impl Land {
     /// Which forge the PR is on, and how git and the API reach it.
     // gate: none
     fn on_forge(&mut self) -> Gate {
+        self.find_forge()?;
+        if self.c.fj.is_empty() {
+            std::env::set_var("GIT_TERMINAL_PROMPT", "0");
+        }
+        git_config(&forge_config(&self.c.fj));
+        Ok(())
+    }
+
+    /// The checkout's forge (fj-detect) and, on Forgejo, the token its API calls send; a dry run reads none.
+    // gate: none
+    fn find_forge(&mut self) -> Gate {
         let found = self.c.op("fj-detect", &[], &[]).or_else(die)?;
         if let Some((remote, fj)) = found.split_once(' ') {
             (self.c.remote, self.c.fj) = (remote.into(), fj.into());
@@ -258,12 +289,6 @@ impl Land {
                 return die(format!("#{pr} is in {repo} ({}), but this checkout's Forgejo repo is {own}: run from a checkout of {repo}", self.repo_from));
             }
         }
-        if self.c.fj.is_empty() {
-            let over = GITHUB_SSH.map(|from| ("url.https://github.com/.insteadOf", from));
-            git_config(&over);
-            std::env::set_var("GIT_TERMINAL_PROMPT", "0");
-        }
-        git_config(&[("fetch.recurseSubmodules", "false")]);
         if !self.c.fj.is_empty() && !self.c.dry {
             // gate: none
             self.c.token = crate::forge::client_for(&self.c.fj, "")
@@ -275,7 +300,7 @@ impl Land {
 
     /// `--plan` and `--phase` name one open phase, read before the merge so the tick after it cannot miss.
     // gate: none
-    fn check_plan(&mut self) -> Gate {
+    pub(super) fn check_plan(&mut self) -> Gate {
         let c = &mut self.c;
         if c.plan.is_empty() && c.phase.is_empty() {
             return Ok(());
@@ -356,7 +381,7 @@ impl Land {
         self.c.done_as = self.item_pr_gate()?;
         if self.c.done_as.is_empty() {
             self.settle_prior()?;
-            split::gate(&self.c)?;
+            self.owned_gates()?;
         }
         if merged {
             self.own_merged()?;
@@ -366,67 +391,6 @@ impl Land {
         self.c.landed = merged;
         self.stamp_item()?;
         self.link_task_row()
-    }
-
-    /// The gates that need no check result, cheapest first, before anything waits.
-    // gate: none
-    fn gates(&mut self) -> Gate {
-        let open = item::record_open(&self.c);
-        // A fresh run before the merge keeps the open_pr its first run read, before that run put this PR there.
-        if crate::var("AGENT_LAND_RERUN").is_empty() {
-            self.prior_open = open;
-        }
-        let tool = format!("{}/fleet-dispatch", self.c.land_bin);
-        let (rc, tier, _) = run(std::process::Command::new(tool).args(["item-tier", &self.c.item]));
-        self.c.tier = if rc == 0 { tier } else { TIER_UNREAD.into() };
-        review::gate(&self.c)?;
-        hold::gate(&self.c)?;
-        item::loose(&self.c)?;
-        if self.c.outage {
-            self.outage_gate()?;
-        } else if self.queue_base() {
-            self.queue_conflict()?;
-        } else if !self.head_checks_live() {
-            self.catch_up(Up::Before)?;
-        }
-        review::workflow(&self.c)?;
-        pin::gate(&self.c)?;
-        quarantine::gate(&self.c)?;
-        tree::shape(&self.c)?;
-        tree::subtract(&self.c)?;
-        tree::dups(&self.c)
-    }
-
-    /// The checks, on a head the base has not moved under, then the gates that judge the head that merges.
-    // gate: none
-    fn checked(&mut self) -> Gate {
-        if self.c.outage {
-            self.outage_run()?;
-        } else {
-            self.wait_checks()?;
-            if self.queue_base() {
-                self.queue_conflict()?;
-            } else {
-                let mut waits = self.before_waits;
-                while self.catch_up(Up::After(waits))? {
-                    self.wait_checks()?;
-                    waits += 1;
-                }
-            }
-        }
-        self.c.head = self.here();
-        // Before the gates below: it may wait long for the host's build slot, and a hold set meanwhile stops the merge.
-        overlay::gate(&self.c)?;
-        hold::gate(&self.c)?;
-        pin::gate(&self.c)?;
-        quarantine::gate(&self.c)?;
-        validate::gate(&mut self.c)?;
-        if self.c.outage {
-            self.outage_note()?;
-        }
-        self.red_main_wait()?;
-        self.c.method = tree::merge_method(&self.c)?;
-        Ok(())
     }
 
     // gate: none
@@ -464,6 +428,31 @@ impl Land {
         self.c.landed = true;
         println!("merge: #{} MERGED at {}", self.c.pr, cut(&self.c.head));
         self.rerun_if_moved()
+    }
+
+    /// The protected-file gate: when it asks or holds the PR, its auto-merge comes off and its queue entry out now,
+    /// whoever set them (an earlier run, a push GitHub queued), so nothing merges it before the human's yes (ar-11521).
+    pub(super) fn protected_gate(&mut self) -> Gate {
+        let r = validate::protected(&self.c);
+        if matches!(&r, Err(Stop::Fail(step, _)) if *step == "protected") {
+            self.unarm();
+        }
+        r
+    }
+
+    fn unarm(&mut self) {
+        if self.c.pr_ref.is_empty() || !self.may_queue() {
+            return;
+        }
+        // Out of the queue first: pr-disarm leaves a queued PR alone.
+        if !self.dequeue() {
+            eprintln!(
+                "agent-land: #{} may still be in the merge queue (ar-11521)",
+                self.c.pr
+            );
+        }
+        let r = self.queue_op("pr-disarm", &[]);
+        print!("{}", r.out);
     }
 
     /// One `pr-merge` op: the enqueue (or the direct merge) and the queue's wait, handed off at HANDOFF seconds.
@@ -521,6 +510,11 @@ fn pr_ref(url: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+mod queue_handoff;
+#[cfg(test)]
+mod queued;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -554,8 +548,69 @@ mod tests {
         assert_eq!(of("GIT_CONFIG_COUNT"), Some("3"));
     }
 
+    /// ar-7581: a Forgejo landing keeps its ssh remote, and only a GitHub one sends
+    /// git@github.com over https. Both stop fetches recursing into submodules.
+    #[test]
+    fn only_a_github_landing_rewrites_ssh_urls_to_https() {
+        assert_eq!(
+            forge_config("forgejo.example/o/r"),
+            [("fetch.recurseSubmodules", "false")]
+        );
+        let gh = forge_config("");
+        let over: Vec<&str> = gh
+            .iter()
+            .filter(|(k, _)| *k == "url.https://github.com/.insteadOf")
+            .map(|(_, v)| *v)
+            .collect();
+        assert_eq!(over, GITHUB_SSH);
+        assert_eq!(gh.last(), Some(&("fetch.recurseSubmodules", "false")));
+    }
+
+    /// A Forgejo dry run names the forge and reads no token: no rbw, no API call, only fj-detect.
+    #[test]
+    fn a_forgejo_dry_run_finds_its_forge_and_reads_no_token() {
+        let s = crate::test_util::calls::Script::new();
+        s.ok("fj-detect", "origin forgejo.example/o/r\n");
+        let mut l = super::super::tests::scripted(&s, "");
+        l.c.dry = true;
+        assert_eq!(l.find_forge(), Ok(()));
+        assert_eq!(
+            (l.c.remote.as_str(), l.c.fj.as_str()),
+            ("origin", "forgejo.example/o/r")
+        );
+        assert_eq!(l.c.token, "");
+        assert_eq!(s.log().len(), 1, "{:?}", s.log());
+    }
+
+    /// A Forgejo-canonical checkout with no remote on a listed host (fj-detect's refusal, agent-core
+    /// `a_marked_checkout_with_no_remote_on_a_listed_host_is_unlisted_never_github`) stops the landing at exit 2 with
+    /// its reason, before any GitHub read.
+    #[test]
+    fn a_refused_forge_detect_stops_the_landing_with_its_reason() {
+        let s = crate::test_util::calls::Script::new();
+        let why = "/hc is Forgejo-canonical, but none of its remotes is on a host SO_FORGEJO_HOSTS lists (elsewhere.example): add the Forgejo remote, or list its host in nightly-measure.conf";
+        s.on("fj-detect", 1, &format!("{why}\n"), "");
+        let mut l = super::super::tests::scripted(&s, "");
+        assert_eq!(l.find_forge(), Err(Stop::Die(why.into())));
+        assert_eq!(l.c.fj, "");
+        assert_eq!(s.log().len(), 1, "{:?}", s.log());
+    }
+
     #[test]
     fn a_signal_ends_the_run_with_its_number() {
         assert_eq!(by_signal(Box::new(signals::SIGTERM)), 143);
+    }
+
+    #[test]
+    fn a_pr_already_merged_is_recorded_with_no_gate_check_or_second_merge() {
+        let c = crate::test_util::calls::Script::new();
+        c.ok("outage-recall", "");
+        let mut l = super::super::tests::scripted(&c, "");
+        l.c.item = "ship".into();
+        l.state = "MERGED".into();
+        assert_eq!(l.merge_or_record(), Ok(()));
+        let log = c.log();
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert!(log[0].contains("outage-recall"), "{log:?}");
     }
 }

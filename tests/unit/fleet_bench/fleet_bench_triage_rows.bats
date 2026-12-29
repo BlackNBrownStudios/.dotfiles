@@ -386,6 +386,28 @@ EOF
   assert_output WORKED
 }
 
+# 2026-12-28: 69 of 169 machine-row reopens came under an hour after a clear pass closed the row (ar-11671).
+@test "triage: a watch row stays on a clear pass and closes once the watch reads OK past TRIAGE_CLEAR_HOLD" {
+  triage_setup
+  export TRIAGE_CLEAR_HOLD=3600
+  watch drift OK -1800 normal
+  board_row ' ' 'check(watch): drift tripped since 2026-11-01, expected: drift is healthy.'
+  BENCH_NOW=$T0 run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c 'check(watch): drift tripped since' "$BOARD"
+  assert_output 1
+  BENCH_NOW=$((T0 + 1799)) run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_output --partial 'retire: check(watch): drift tripped since'
+  # OK for the whole hold: it closes
+  BENCH_NOW=$((T0 + 1800)) run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c 'check(watch): drift tripped since' "$BOARD"
+  assert_output 0
+  run grep -c -- '--owner agent done .* --proof run:fleet-bench-triage-' "$NLOG"
+  assert_output 1
+}
+
 # 2026-12-04: the rows and the retire each read the queue, the holds and the runner logs, about 12s a pass twice over (ar-7459).
 @test "triage: one pass reads the queue once for its hold rows and its retire, and still retires a recovered row" {
   triage_setup

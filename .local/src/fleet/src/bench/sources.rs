@@ -48,7 +48,7 @@ pub struct Inputs {
     /// The newest outcome row of each session, its text, by session id.
     pub outcomes: BTreeMap<String, String>,
     /// The done queue items of the window.
-    pub items: Vec<Value>,
+    pub items: Option<Vec<Value>>,
 }
 
 /// `jq -ce arrays`: the one array a reader printed; none when its text is no JSON or holds no
@@ -353,19 +353,20 @@ fn source_usd(i: &Inputs, r: &Value, p: Option<f64>, priced: Option<&f64>) -> R<
     })
 }
 
-/// What a point of a source buys: dollars, landed items, and its points per landed item.
-fn per_point(d: Option<f64>, p: Option<f64>, l: f64) -> (Value, Value, Value) {
+/// What a point of a source buys: dollars, landed items, and its points per landed item; `l` is
+/// none when the done items were not read.
+fn per_point(d: Option<f64>, p: Option<f64>, l: Option<f64>) -> (Value, Value, Value) {
     let positive = p.unwrap_or(0.0) > 0.0;
     let usd = match (d, p) {
         (Some(d), Some(p)) if positive => Value::Num(round2(d / p)),
         _ => Value::Null,
     };
-    let prs = match p {
-        Some(p) if positive => ratio(l, p),
+    let prs = match (l, p) {
+        (Some(l), Some(p)) if positive => ratio(l, p),
         _ => Value::Null,
     };
-    let points = match p {
-        Some(p) if l != 0.0 => Value::Num(round2(p / l)),
+    let points = match (l, p) {
+        (Some(l), Some(p)) if l != 0.0 => Value::Num(round2(p / l)),
         _ => Value::Null,
     };
     (usd, prs, points)
@@ -384,13 +385,14 @@ fn source_row(
     let max = r.at("usd_max");
     let kind = r.at("kind").as_str();
     let d = source_usd(i, r, p, priced.get(n))?;
-    let l = landed
+    let count = landed
         .iter()
         .filter(|s| match s {
             Some(s) => s == n || parent.get(s.as_str()).is_some_and(|p| **p == string(n)),
             None => false,
         })
         .count() as f64;
+    let l = i.items.is_some().then_some(count);
     let days = i.days as f64;
     let span = lookup(&i.first, n)?.map(|f| ((i.now as f64 - f) / 86400.0).min(days));
     let short = span.is_some_and(|s| s < days - i.step as f64 / 1440.0);
@@ -417,7 +419,7 @@ fn source_row(
         ("points_short", Value::Bool(short)),
         ("usd", d.map_or(Value::Null, |d| Value::Num(round2(d)))),
         ("usd_src", usd_src),
-        ("landed", Value::Num(l)),
+        ("landed", l.map_or(Value::Null, Value::Num)),
         ("usd_per_point", per.0),
         ("prs_per_point", per.1),
         ("points_per_pr", per.2),
@@ -453,7 +455,7 @@ pub fn report(i: &Inputs) -> R<Value> {
     let ws = window_sessions(&who, &os, i.now - i.days * 86400, i.now)?;
     let sessions = session_points(&ws, &i.pts)?;
     let priced = priced_sums(&ws);
-    let (landed, why) = landed_items(&who, &i.items, &os)?;
+    let (landed, why) = landed_items(&who, i.items.as_deref().unwrap_or(&none), &os)?;
     let parent: HashMap<&str, &Value> = rows
         .iter()
         .filter_map(|r| Some((r.at("name").as_str()?, r.at("parent"))))
@@ -472,12 +474,15 @@ pub fn report(i: &Inputs) -> R<Value> {
                 ("points_start", read(i.first.is_some())),
                 ("usd", read(i.usd.is_some())),
                 ("holds", read(i.holds.is_some() && i.rows.is_some())),
+                ("items", read(i.items.is_some())),
             ]),
         ),
         ("sessions", Value::Obj(sessions)),
         (
             "unattributed",
-            Value::Num(landed.iter().filter(|s| s.is_none()).count() as f64),
+            i.items.as_ref().map_or(Value::Null, |_| {
+                Value::Num(landed.iter().filter(|s| s.is_none()).count() as f64)
+            }),
         ),
         (
             "unattributed_why",
@@ -525,6 +530,9 @@ fn unread_notes(read: &Value) -> Vec<String> {
             "- holds: ? (fleet-dispatch provider-holds unreadable, so a held source reads as free)",
         );
     }
+    if !read.at("items").truthy() {
+        note("- landed: ? (the queue's done items unreadable, so no PR is counted)");
+    }
     out
 }
 
@@ -563,7 +571,7 @@ fn table_row(s: &Value, days: &str) -> R<String> {
         s.at("name").text(),
         s.at("kind").text(),
         pd(dash(s.at("points"))),
-        s.at("landed").text(),
+        s.or("landed", &string("?")).text(),
         pd(dash(s.at("prs_per_point"))),
         pd(dash(s.at("points_per_pr"))),
         s.or("parent", &string("-")).text(),
@@ -640,6 +648,22 @@ mod tests {
         .to_vec()
     }
 
+    fn done_items() -> Vec<Value> {
+        json::stream(
+            r#"{"slug":"a","account":"main","outcome":"landed"}
+{"slug":"b","account":".claude-bnb","outcome":"landed"}
+{"slug":"c","sessions":"s1","outcome":"landed"}
+{"slug":"d","agent":"lazer-reserve","outcome":"landed"}
+{"slug":"e","sessions":"s6","outcome":"landed"}
+{"slug":"f","sessions":"gone","outcome":"landed"}
+{"slug":"g","outcome":"landed"}
+{"slug":"h","account":"nobody","outcome":"landed"}
+{"slug":"i","account":"main","outcome":"failed"}"#,
+        )
+        .map(|r| r.unwrap().0)
+        .collect()
+    }
+
     fn inputs() -> Inputs {
         let t = 1_800_000_000;
         let row = |id: &str, extra: &str| {
@@ -685,19 +709,7 @@ mod tests {
                 row("s6", r#""tokens_total":10"#),
             ]
             .into(),
-            items: json::stream(
-                r#"{"slug":"a","account":"main","outcome":"landed"}
-{"slug":"b","account":".claude-bnb","outcome":"landed"}
-{"slug":"c","sessions":"s1","outcome":"landed"}
-{"slug":"d","agent":"lazer-reserve","outcome":"landed"}
-{"slug":"e","sessions":"s6","outcome":"landed"}
-{"slug":"f","sessions":"gone","outcome":"landed"}
-{"slug":"g","outcome":"landed"}
-{"slug":"h","account":"nobody","outcome":"landed"}
-{"slug":"i","account":"main","outcome":"failed"}"#,
-            )
-            .map(|r| r.unwrap().0)
-            .collect(),
+            items: Some(done_items()),
         }
     }
 
@@ -755,7 +767,7 @@ mod tests {
         let j = report(&i).unwrap();
         assert_eq!(
             j.at("read").to_json(),
-            r#"{"sources":true,"points":false,"points_start":false,"usd":false,"holds":false}"#
+            r#"{"sources":true,"points":false,"points_start":false,"usd":false,"holds":false,"items":true}"#
         );
         let s = j.at("sources").items();
         assert_eq!(s[0].at("points").to_json(), "null");
@@ -796,6 +808,21 @@ mod tests {
         assert!(t.starts_with(
             "- points: ? (VictoriaMetrics unreadable)\n\n- holds: ? (fleet-dispatch provider-holds unreadable, so a held source reads as free)\n\n| Source |"
         ), "{t}");
+        let mut i = inputs();
+        i.items = None;
+        let j = report(&i).unwrap();
+        assert_eq!(j.at("unattributed"), &Value::Null, "no count, not 0");
+        let t = table(&j).unwrap();
+        assert!(
+            t.starts_with("- landed: ? (the queue's done items unreadable"),
+            "{t}"
+        );
+        assert!(
+            t.contains(
+                "| main | claude | 40% | - | 10 (3d of 7) | $50 list | ? | $5 (3d of 7) | - | - | - |"
+            ),
+            "{t}"
+        );
         let mut i = inputs();
         i.first = None;
         let t = table(&report(&i).unwrap()).unwrap();

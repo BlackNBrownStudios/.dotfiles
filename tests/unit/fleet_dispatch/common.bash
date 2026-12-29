@@ -13,27 +13,28 @@
 # Its `sources` are the rows srcs wrote, none by default. Every other verb exits 0. The same accounts,
 # `<name> <dir>` a line, are the accounts file (CLAUDE_ACCT_CONFIG) the account= a start records is read from.
 acct() {
-  local spec name reasons dir why rank=0 rows='[]'
-  for spec in "$@"; do
-    IFS=: read -r name reasons dir why <<<"$spec"
-    rank=$((rank + 1))
-    # bounded: a test fixture value
-    rows=$(jq -c --arg n "$name" --arg r "$reasons" --arg d "$dir" --arg w "$why" --argjson k "$rank" '
-      ($r | split(",") | map(select(. != "ok"))) as $no
-      | {pace: "1 point over its weekly pace", reserve: "90% of its week used, inside the last 15% kept for the human",
-         five_hour: "its 5h window at 90%",
-         capped: "out of its week", unread: "its usage cannot be read"} as $stock
-      | . + [{name: $n, dir: $d, state: (if $no == ["unread"] then "unread" else "ok" end), rank: $k,
-              room: {ok: ($no == []), reason: ($no[0] // "ok"), reasons: $no, capped: ($no | index("capped") != null),
-                     why: (if $no == [] then "it has room" elif $w != "" then $w else $stock[$no[0]] end)}}]' <<<"$rows")
-  done
-  jq -c '([.[] | select(.room.ok)] | first | .name) as $p
+  local text; local -a out
+  # The answer on the first line, then the accounts file's lines.
+  # bounded: a test fixture value
+  text=$(jq -rn '
+    {pace: "1 point over its weekly pace", reserve: "90% of its week used, inside the last 15% kept for the human",
+     five_hour: "its 5h window at 90%",
+     capped: "out of its week", unread: "its usage cannot be read"} as $stock
+    | [$ARGS.positional | to_entries[] | (.value | split(":")) as $f | ($f[3:] | join(":")) as $w
+       | (($f[1] // "") | split(",") | map(select(. != "ok"))) as $no
+       | {name: $f[0], dir: ($f[2] // ""), state: (if $no == ["unread"] then "unread" else "ok" end), rank: (.key + 1),
+          room: {ok: ($no == []), reason: ($no[0] // "ok"), reasons: $no, capped: ($no | index("capped") != null),
+                 why: (if $no == [] then "it has room" elif $w != "" then $w else $stock[$no[0]] end)}}]
+    | ([.[] | select(.room.ok)] | first | .name) as $p
     | ([.[] | select(.state != "unread")] | first) as $c
-    | {pick: $p, accounts: .,
-       why: (if $p then null elif any(.[]; .state == "unread") then "no account has room and one cannot be read"
-             elif $c == null then "no account has room under its weekly pace"
-             else "no account has room; \($c.name) is the closest, \($c.room.why)" end)}' <<<"$rows" > "$NOTES_FIXTURE/acct.json"
-  jq -r '.[] | "\(.name) \(if .dir == "" then "-" else .dir end)"' <<<"$rows" > "$CLAUDE_ACCT_CONFIG"
+    | ({pick: $p, accounts: .,
+        why: (if $p then null elif any(.[]; .state == "unread") then "no account has room and one cannot be read"
+              elif $c == null then "no account has room under its weekly pace"
+              else "no account has room; \($c.name) is the closest, \($c.room.why)" end)} | tojson),
+      (.[] | "\(.name) \(if .dir == "" then "-" else .dir end)")' --args "$@") || return
+  mapfile -t out <<<"$text"
+  printf '%s\n' "${out[0]}" > "$NOTES_FIXTURE/acct.json"
+  { [ "${#out[@]}" -lt 2 ] || printf '%s\n' "${out[@]:1}"; } > "$CLAUDE_ACCT_CONFIG"
   rm -f "$NOTES_FIXTURE/room.n"
   stub claude-acct '[ "$1" != scope ] || { shift; exec "$@"; }   # a headless pane line run by a test: no user manager here
 if [ "$1 ${2:-}" = "room --source" ]; then
@@ -96,6 +97,7 @@ setup() {
   load "$tests_dir/helpers/gh_annotations"
   sandbox_init basic
   ANN_DIR=$NOTES_FIXTURE
+  stubs_open   # to stubs_close below: nothing in between runs a stub
   agent_conf_seed
   echo false > "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.queue"   # no PR is in a merge queue unless a test says so (stubs/gh)
   # This machine is state, as in sandbox_fleet and fleet_sessions/common.bash, never the host it runs on: unpinned, fleet-hosts.sh sets FLEET_HOST to the hostname, so on razer-laptop the fixture's worker of that name read as this machine and `hosts` listed none (ar-10174). A test that plays the worker exports FLEET_HOST=razer-laptop itself.
@@ -121,11 +123,10 @@ while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l";
   export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
   export DISPATCH_GATES="$REPO_ROOT/.config/fleet-dispatch/gates.tsv"
   # The tier-3 regexes the repo ships, held in the environment so a case that points DISPATCH_CLASSES at its own file keeps them.
-  DISPATCH_T3_SKIP=$(jq -r .tier3.skip "$REPO_ROOT/.config/fleet-dispatch/classes.json")
-  DISPATCH_T3_SKIP_WORDS=$(jq -r '.tier3.skip_words // ""' "$REPO_ROOT/.config/fleet-dispatch/classes.json")
-  DISPATCH_T3_OBSERVER=$(jq -r .tier3.observer "$REPO_ROOT/.config/fleet-dispatch/classes.json")
-  DISPATCH_CLEANUP_NOT=$(jq -r .tier3.cleanup_not "$REPO_ROOT/.config/fleet-dispatch/classes.json")
-  DISPATCH_T3_AUTHPR=$(jq -r .tier3.authpr "$REPO_ROOT/.config/fleet-dispatch/classes.json")
+  local t3
+  t3=$(jq -r '.tier3 | "DISPATCH_T3_SKIP=\(.skip | @sh) DISPATCH_T3_SKIP_WORDS=\(.skip_words // "" | @sh) DISPATCH_T3_OBSERVER=\(.observer | @sh)
+    DISPATCH_CLEANUP_NOT=\(.cleanup_not | @sh) DISPATCH_T3_AUTHPR=\(.authpr | @sh)"' "$REPO_ROOT/.config/fleet-dispatch/classes.json") || return
+  eval "$t3"
   export DISPATCH_T3_SKIP DISPATCH_T3_SKIP_WORDS DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT DISPATCH_T3_AUTHPR
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_LOADAVG="$SANDBOX/loadavg"
@@ -186,7 +187,7 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   stub judge-stub 'echo "judge called" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/judge.out" 2>/dev/null'
   # The real agent-queue front, a launcher of a hard link (sandbox_split_tool): a test that restubs it rewrites the launcher.
   sandbox_split_tool agent-queue
-  export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"; echo "$(date +%s) no" > "$WORKFLOW_SCOPE_FILE"   # kit never reads the real gh token (workflow_scope_held)
+  export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"; echo "$EPOCHSECONDS no" > "$WORKFLOW_SCOPE_FILE"   # kit never reads the real gh token (workflow_scope_held)
   # The ladder `notes projects --stages` prints; the stub answers projects lists only.
   export LAB_STAGES="draft dev alpha beta prod"
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
@@ -201,6 +202,7 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   mkdir -p "$HOME/.config/agentctl"
   jq -n "{harnesses: {claude: {ready: $READY_TUI}}}" > "$HOME/.config/agentctl/harnesses.json"
   stub getent 'exit 2'
+  stubs_close
   unset CLAUDE_AUTO_DROP_TOOLS
   # The prefix every launch line starts with (claude_launch_env, tested in claude_telemetry.bats).
   LAUNCH_ENV=$(bash -c '. "$HOME/.config/shared-hooks/claude-telemetry.sh" && claude_launch_env' 2>/dev/null)
@@ -240,22 +242,21 @@ store_fails() {
   "$@"
 }
 
-# The rm first: $SANDBOX/bin/<tool> of a bash-only split tool is a link into its copied folder (sandbox_split_tool), and a write through it
-# made the real entry the stub, so a stub that execs the real tool looped on itself (ar-6698).
 # The first line of every systemd-run stub: a `--unit fleet-land-*` start (headless_land) logs and exits land-unit.rc, else 1.
 LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/land-unit.rc" 2>/dev/null || echo 1)" ;; esac
 '
 # fleet-dispatch runs agent-queue's and claude-acct's verbs in its own process, past PATH: FLEET_TOOL_STUBS (kept.rs) sends those calls to
 # the stub too. Its dir holds only the tools a test stubs, never $SANDBOX/bin's link to the real queue, so an unstubbed one is the in-process call.
 stub() {
-  rm -f "$SANDBOX/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"
+  stub_bin "$1" "$2"
   case "$1" in agent-queue | claude-acct)
     export FLEET_TOOL_STUBS="$SANDBOX/tool-stubs"; mkdir -p "$FLEET_TOOL_STUBS"
-    printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$SANDBOX/bin/$1" > "$FLEET_TOOL_STUBS/$1"; chmod +x "$FLEET_TOOL_STUBS/$1" ;;
+    printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$SANDBOX/bin/$1" > "$FLEET_TOOL_STUBS/$1"; stub_mode "$FLEET_TOOL_STUBS/$1" ;;
   esac
 }
-# stub_pr_files '<body>' -- forge-pr's `files <owner/repo> <N>` runs <body> ($1 the repo, $2 the number); every other verb is the repo's own.
-stub_pr_files() { stub forge-pr "[ \"\$1\" = files ] || exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\"; shift
+# stub_pr_files '<body>' -- forge-pr's `files [--lines] <owner/repo> <N>` runs <body> ($1 the repo, $2 the number); every other verb is
+# the repo's own. A path <body> prints with no `<count> TAB` before it reads as no count, so it locks (locks.rs `locked`).
+stub_pr_files() { stub forge-pr "[ \"\$1\" = files ] || exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\"; shift; [ \"\$1\" != --lines ] || shift
 $1"; }
 # mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID` (and its
 # AGENT_QUEUE_SID=<uuid> export AGENT_QUEUE_SID=SID), so a test can assert the whole command line.
@@ -440,7 +441,7 @@ case "${args[0]}" in
     esac ;;
 esac
 EOF
-  chmod +x "$SANDBOX/bin/notes"
+  stub_mode "$SANDBOX/bin/notes"
 }
 
 # stub_notes_log -- the notes stub's `log` and `ingest record` ($SANDBOX/bin/notes-log, which stub_notes hands both to, with the args it parsed):
@@ -464,7 +465,7 @@ case "${args[0]}" in
     jq -c --arg t "${1:--}" '.text = $t' <<<"$j" >> "$F/log.jsonl" ;;
 esac
 EOF
-  chmod +x "$SANDBOX/bin/notes-log"
+  stub_mode "$SANDBOX/bin/notes-log"
 }
 
 # stub_notes_retire -- the notes stub's `ptask <p> [--owner agent] retire` ($SANDBOX/bin/notes-retire <rows file> <args after retire>):
@@ -484,7 +485,7 @@ awk -F'\t' -v OFS='\t' -v o="$o" -v w="$w" -v keep="$keep" -v dry="$dry" '{
     if (!dry) print }' "$f" > "$f.out"
 if [ "$dry" = 1 ]; then cat "$f.out"; rm -f "$f.out"; else mv "$f.out" "$f"; fi
 EOF
-  chmod +x "$SANDBOX/bin/notes-retire"
+  stub_mode "$SANDBOX/bin/notes-retire"
 }
 
 # dispatch_started <date -d time> <item> [origin] -- a dispatch `started` event at that time in the record `notes log` prints.
@@ -757,7 +758,7 @@ state_counts() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file
 # shepherd's session and a codex and an opencode run, which the live count never holds.
 fleet_state() {
   # bounded: a test fixture value
-  jq -cn --argjson n "$1" --argjson at "$(( $(date +%s) - ${2:-0} * 60 ))" \
+  jq -cn --argjson n "$1" --argjson at "$((EPOCHSECONDS - ${2:-0} * 60))" \
     '{generated_epoch: $at, vocab: {finished: ["DONE", "LANDED"]},
       sessions: ([range($n) | {target: "hub/s:\(.)", bucket: "WORKING"}]
         + [{target: "lab/p", bucket: "PARKED"}, {target: "lab/d", bucket: "DONE"}, {target: "hub/sh", bucket: "WORKING", labels: ["shepherd"]},
@@ -922,12 +923,18 @@ pr_item() {
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
 }
 
-# fj_item <state> <status> [merge sha] -- pr_item's fix-crash on a checkout whose canonical forge is
-# Forgejo, as home-config is: it commits the mirror workflow, its `forgejo` remote is on a listed host
-# and origin is the GitHub mirror, where gh finds no PR. Forgejo's API answers PR 12 as <state> (open,
-# closed, merged) at head h1, with one check of <status> beside a green one.
+# fj_item <state> <status> [merge sha] -- pr_item's fix-crash on fj_checkout's Forgejo checkout. Forgejo's API
+# answers PR 12 as <state> (open, closed, merged) at head h1, with one check of <status> beside a green one.
 fj_item() {
   pr_item OPEN
+  fj_checkout
+  fj_pr "$1" "${3:-}"
+  jq -cn --arg s "$2" '[{id: 2, status: $s, context: "checks / test"}, {id: 1, status: "success", context: "checks / lint"}]' > "$NOTES_FIXTURE/fj.status"
+}
+# fj_checkout -- pr_item's checkout made one whose canonical forge is Forgejo, as home-config is: it commits the
+# mirror workflow, its `forgejo` remote is on a listed host and origin is the GitHub mirror, where gh finds no PR.
+# Forgejo's API answers PR 12 from fj.pr, its head's statuses from fj.status and its comments from fj.comments.
+fj_checkout() {
   mkdir -p "$SANDBOX/repos/game/.forgejo/workflows"; : > "$SANDBOX/repos/game/.forgejo/workflows/mirror-to-github.yaml"
   git -C "$SANDBOX/repos/game" remote add forgejo https://git.example.test/o/game.git
   # merge proof reads the forgejo remote's main, as fetched; https is refused, so its fetch leaves it as set here
@@ -936,9 +943,8 @@ fj_item() {
   printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 1'
   stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; printf "%s %s\n" "$url" "$(cat)" >> "$NOTES_FIXTURE/fj.auth"
-case "$url" in */pulls/12) cat "$NOTES_FIXTURE/fj.pr" ;; */commits/*/statuses*) cat "$NOTES_FIXTURE/fj.status" ;; *) exit 22 ;; esac'
-  fj_pr "$1" "${3:-}"
-  jq -cn --arg s "$2" '[{id: 2, status: $s, context: "checks / test"}, {id: 1, status: "success", context: "checks / lint"}]' > "$NOTES_FIXTURE/fj.status"
+case "$url" in */pulls/12) cat "$NOTES_FIXTURE/fj.pr" ;; */commits/*/statuses*) cat "$NOTES_FIXTURE/fj.status" ;;
+  */issues/12/comments*) cat "$NOTES_FIXTURE/fj.comments" ;; *) exit 22 ;; esac'
 }
 # fj_pr <state> [merge sha] [body] -- what Forgejo's API says of PR 12
 fj_pr() {
@@ -951,6 +957,12 @@ fj_pr() {
 # fix_ended <head> <ci> [mergeable red-runs red-jobs] -- the fix-crash item's PR now reads OPEN at <head> with
 # checks <ci> (and, given, the PR_STATE line's last three fields), and the item is back in review/ with a session
 # that is gone, as a fix-ci session leaves it when it ends.
+# promote_back [tags] -- pr_item's row promoted again once the answer cleared its gate: dispatch's add --from
+# reopens the item it went back with, its PR and stamps kept, the promote's tags (the answer's ask:) added (ar-11992).
+promote_back() {
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 agent-queue add --project game --from 'board:game:fix crash' --slug fix-crash ${1:+--tags "$1"} "fix crash" >/dev/null
+}
+
 fix_ended() {
   printf 'OPEN - %s %s%s\n' "$1" "$2" "${3:+ $3 ${4:--} ${5:--}}" > "$NOTES_FIXTURE/pr.state"
   [ "$(agent-queue show fix-crash --json | jq -r .state)" = review ] && return 0
