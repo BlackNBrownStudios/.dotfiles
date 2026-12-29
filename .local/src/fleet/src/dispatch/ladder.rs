@@ -221,7 +221,9 @@ pub fn run_log(log: &[u8], ids: &[String]) -> Vec<u8> {
 
 /// ladder.sh `ladder_counts`: the active items of agent `harness` that a ladder run took (their
 /// `trainee` or `direct` starts `<harness>:`) and whose run is under way: past queued, not running.
-/// A `trainee` or `direct` that is no string is the jq's `startswith` error.
+/// One that records a PR (`open_pr:` or `pr:`) was approved and only waits on CI to merge, so it holds
+/// no `max_waiting` place: two approved diffs on a slow CI queue shut agy-claude for 16 hours on
+/// 2026-12-22 (ar-11529). A `trainee` or `direct` that is no string is the jq's `startswith` error.
 pub fn ladder_counts(items: &[Value], harness: &str) -> Result<usize, String> {
     let prefix = format!("{harness}:");
     let empty = Value::Str(String::new());
@@ -231,6 +233,8 @@ pub fn ladder_counts(items: &[Value], harness: &str) -> Result<usize, String> {
         if state == Some("queued")
             || state == Some("running")
             || it.at("agent").as_str() != Some(harness)
+            || !super::key_text(it, "open_pr").is_empty()
+            || !super::key_text(it, "pr").is_empty()
         {
             continue;
         }
@@ -503,12 +507,15 @@ mod tests {
             r#"{"state":"review","agent":"claude","trainee":"codex:e"}"#,
             r#"{"state":"review","agent":"codex","trainee":"opencode:f"}"#,
             r#"{"state":"review","agent":"codex"}"#,
+            r#"{"state":"review","agent":"codex","trainee":"codex:g","open_pr":"o/r#1","pr":""}"#,
+            r#"{"state":"review","agent":"codex","trainee":"codex:h","pr":"o/r#2"}"#,
         ]
         .iter()
         .map(|l| json::parse(l).unwrap())
         .collect();
         assert_eq!(ladder_counts(&q, "codex").unwrap(), 2);
-        // NEGATIVE CONTROL: another harness, and a run that is no string
+        // NEGATIVE CONTROL: an approved diff whose PR waits on CI (open_pr or pr) counts for none,
+        // another harness, and a run that is no string
         assert_eq!(ladder_counts(&q, "opencode").unwrap(), 0);
         let bad = [json::parse(r#"{"state":"review","agent":"codex","trainee":5}"#).unwrap()];
         assert!(ladder_counts(&bad, "codex").is_err());

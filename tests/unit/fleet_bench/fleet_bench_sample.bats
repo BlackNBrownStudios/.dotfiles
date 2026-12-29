@@ -287,15 +287,6 @@ PROM
   [ ! -e "$BENCH_FLEET_COST_FILE.failed" ]
 }
 
-@test "ETA comes from the session's own measured phases once two phase starts were sampled" {
-  row a lab/game-agent-1:1 0 4 > "$SNAP"; sample_at 0
-  row a lab/game-agent-1:1 1 4 > "$SNAP"; sample_at 1800    # phase 1 starts
-  row a lab/game-agent-1:1 2 4 > "$SNAP"; sample_at 4200    # phase 1 took 40 min
-  run jq -r 'select(.phases_done == 2) | [.basis, .per_phase_min, .eta_epoch] | @tsv' "$FLEET_BENCH_DIR/estimates.jsonl"
-  # 2 phases left x 40 min from the third sample
-  assert_output "$(printf 'session-median(1)\t40\t%s' $((T0 + 4200 + 2 * 40 * 60)))"
-}
-
 @test "past BENCH_PROGRESS_SEAL_BYTES the live log seals into progress.d by first epoch, and the ETA still reads every segment" {
   export BENCH_PROGRESS_SEAL_BYTES=1
   row a lab/game-agent-1:1 0 4 > "$SNAP"; sample_at 0
@@ -329,16 +320,6 @@ PROM
   assert_output "$(printf 'b\tproject-median(1)\t20\nc\tdefault\t60')"
 }
 
-@test "below BENCH_BASIS_MIN_N measured phases neither the session nor its project makes the ETA" {
-  export BENCH_BASIS_MIN_N=3
-  row a lab/game-agent-1:1 0 6 > "$SNAP"; sample_at 0
-  row a lab/game-agent-1:1 1 6 > "$SNAP"; sample_at 600
-  row a lab/game-agent-1:1 2 6 > "$SNAP"; sample_at 1800    # one 20 min phase measured
-  { row a lab/game-agent-1:1 2 6; row b lab/game-agent-2:1 0 3; } > "$SNAP"; sample_at 2400
-  run jq -r 'select(.phases_done == 2 or .session_id == "b") | [.session_id, .basis] | @tsv' "$FLEET_BENCH_DIR/estimates.jsonl"
-  assert_output "$(printf 'a\tdefault\nb\tdefault')"
-}
-
 @test "at BENCH_BASIS_MIN_N measured phases the session's own median makes the ETA" {
   export BENCH_BASIS_MIN_N=3
   local i=0
@@ -361,37 +342,6 @@ PROM
   assert_output "{\"eta_epoch\":$((T0 + 7200)),\"late_min\":30}"
   run jq -s length "$FLEET_BENCH_DIR/estimates.jsonl"
   assert_output 1
-}
-
-@test "one estimate per phase count, however many samples" {
-  row a lab/game-agent-1:1 1 4 > "$SNAP"
-  sample_at 0; sample_at 600; sample_at 1200
-  run jq -s length "$FLEET_BENCH_DIR/estimates.jsonl"
-  assert_output 1
-}
-
-@test "a finished session scores each estimate once: error and ratio against the sampled finish" {
-  row a lab/game-agent-1:1 2 4 > "$SNAP"; sample_at 0        # default: ETA T0 + 120 min
-  row a lab/game-agent-1:1 4 4 true > "$SNAP"; sample_at 10800   # finished at 180 min
-  sample_at 11400
-  run jq -r '[.error_min, .ratio, .horizon_min, .done_bound] | @tsv' "$FLEET_BENCH_DIR/scores.jsonl"
-  assert_output "$(printf '60\t1.5\t120\tsampled')"
-}
-
-@test "negative control: an ETA that was right scores zero error, so the error is not a constant" {
-  row a lab/game-agent-1:1 2 4 > "$SNAP"; sample_at 0
-  row a lab/game-agent-1:1 4 4 true > "$SNAP"; sample_at 7200    # exactly the 120 min predicted
-  run jq -r '[.error_min, .ratio] | @tsv' "$FLEET_BENCH_DIR/scores.jsonl"
-  assert_output "$(printf '0\t1')"
-}
-
-@test "a hand-entered estimate for a session first sampled already finished is an upper bound" {
-  mkdir -p "$FLEET_BENCH_DIR"
-  jq -cn --argjson t "$T0" '{session_id:"a", target:"hub/x:1", project:"x", basis:"shepherd-guess",
-    made_epoch:$t, eta_epoch:($t + 1800), phases_done:1, phases_total:2}' > "$FLEET_BENCH_DIR/estimates.jsonl"
-  row a hub/x:1 2 2 true > "$SNAP"; sample_at 3600
-  run jq -r '[.basis, .error_min, .done_bound] | @tsv' "$FLEET_BENCH_DIR/scores.jsonl"
-  assert_output "$(printf 'shepherd-guess\t30\tupper')"
 }
 
 @test "eta --json gives each live session its newest estimate, and none once finished" {

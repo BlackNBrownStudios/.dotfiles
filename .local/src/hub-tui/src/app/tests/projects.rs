@@ -445,25 +445,21 @@ fn left_and_right_step_the_settings_inner_tabs_and_hub_tab_names_one() {
     a.handle(Msg::Tab(Tab::Settings, None));
     assert!(strip(&mut a).contains("[Fleet]"), "Fleet opens first");
     a.handle(key(KeyCode::Right));
-    assert_eq!(a.on.settings, "bars", "the KPI bars follow Fleet");
-    assert!(strip(&mut a).contains("[Bars]"));
-    a.handle(key(KeyCode::Right));
     assert_eq!(
         a.on.settings, "switches",
-        "Intake and Projects moved to Flow"
+        "Intake and Projects moved to Flow, and the KPI bars are no settings (ar-11681)"
     );
     assert!(strip(&mut a).contains("[Switches]") && !strip(&mut a).contains("Projects"));
-    for _ in 0..2 {
-        a.handle(key(KeyCode::Left));
-    }
+    assert!(!strip(&mut a).contains("Bars"));
+    a.handle(key(KeyCode::Left));
     assert_eq!(a.on.settings, "fleet");
     a.handle(key(KeyCode::Left));
     assert_eq!(
         a.on.settings, "switches",
         "Left wraps from Fleet; Watches is Alerts' now"
     );
-    a.handle(Msg::Tab(Tab::Settings, Some("bars".into())));
-    assert_eq!(a.on.settings, "bars");
+    a.handle(Msg::Tab(Tab::Settings, Some("fleet".into())));
+    assert_eq!(a.on.settings, "fleet");
     // A request names the inner tab; a word naming none leaves it as it is.
     a.handle(Msg::Tab(Tab::Settings, Some("switches".into())));
     assert_eq!(a.on.settings, "switches");
@@ -495,12 +491,12 @@ fn settings_table_keys_go_to_the_table_before_the_inner_tabs_and_a_new_view_scro
     assert_eq!(a.scroll, 0, "a new view starts at the top");
     a.handle(key(KeyCode::Right));
     assert_eq!(
-        a.on.settings, "bars",
+        a.on.settings, "switches",
         "with no query typed, Right steps the inner tab"
     );
-    assert!(
-        a.on.tables.bars.view.q.is_empty(),
-        "each table keeps its own view"
+    assert_eq!(
+        a.on.tables.fleet.view.q, "x",
+        "the view stays with its table"
     );
 }
 

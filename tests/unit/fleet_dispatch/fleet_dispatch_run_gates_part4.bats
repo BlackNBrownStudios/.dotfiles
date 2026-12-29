@@ -7,11 +7,11 @@ load 'common'
 
 @test "a pass's own earlier start counts against the load room too" {
   two_items
-  export DISPATCH_START_LOAD="$(nproc)"
+  echo '27.90 27.90 27.90 1/1 1' > "$DISPATCH_LOADAVG"   # a tenth of a core under the pace: one start fills it
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(grep -c 'wt new' "$NOTES_FIXTURE/calls.log")" 1
-  assert_output --partial 'for 1 started in the last 5 min on'
+  assert_output --partial 'it does not show yet of the 1 started in the last 5 min on'
   assert_output --partial 'the pass stops after 1 started'
 }
 
@@ -106,6 +106,8 @@ load 'common'
 @test "a queue item still waits on every other gate, and a dry run names it and starts nothing" {
   game_ready
   agent-queue add --project game --slug mine "mine"
+  # Older than the row the pass promotes: the order reads whole seconds, and a tie goes to the file name (gm-1).
+  sed -i "s/^queued: .*/queued: $(date -u -d "-1 hour" +%Y-%m-%dT%H:%M:%SZ)/" "$(qitem queued mine)"
   stub agent-hold '[ "$2" = dispatch ] || exit 0; echo "held: dispatch since 2026-11-12T09:04:57-0800 by binks: load"; exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'held (agent-hold dispatch) by binks: load, queue item mine waits'

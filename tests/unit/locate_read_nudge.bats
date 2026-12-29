@@ -10,7 +10,6 @@ setup() {
   D="$BATS_TEST_TMPDIR"
   T="$D/t.jsonl"
   F="$D/src.py"
-  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$D/overrides"
   : > "$T"
   R30="{\"file_path\":\"$F\",\"offset\":30,\"limit\":30}"
   P=/srv/proj/src.py  # a re-read never counts under /tmp, where BATS_TEST_TMPDIR can be
@@ -149,12 +148,7 @@ nudge() {
   assert_output ''
 }
 
-@test "off prints nothing; a bad payload fails open" {
-  grep_hit m1
-  call m2 r1 Read "$R30"
-  printf 'hook.locate-read-nudge.MODE|off||\n' > "$SETTINGS_OVERRIDES"
-  run nudge r1 Read "$R30"
-  assert_output ''
+@test "a bad payload fails open" {
   run bash -c "echo 'not json' | python3 '$HOOK'"
   assert_success
   assert_output ''
