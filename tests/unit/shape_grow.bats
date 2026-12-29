@@ -764,6 +764,47 @@ same() { printf 'pub fn %s(%s: &str) -> String {\n    %s.trim().trim_end_matches
   assert_output 'b.rs:4 copy function tidy2, the same body as tidy at b.rs:1'
 }
 
+@test "stock: a word that is a parameter's name elsewhere (a string, a keyword, a field, a path) tells two bodies apart; a formatted one does not (ar-12028)" {
+  printf 'def find_user(user):\n    log.warning("no user found for the request")\n    return None\n' >"$R/a.py"
+  printf 'def find_group(group):\n    log.warning("no group found for the request")\n    return None\n' >"$R/b.py"
+  printf 'def by_owner(rows, owner):\n    return search(rows, owner=owner, limit=100)\n' >"$R/c.py"
+  printf 'def by_project(rows, project):\n    return search(rows, project=project, limit=100)\n' >"$R/d.py"
+  printf 'fn named(name: String) -> Filter {\n    Filter { name, ..Filter::default_with_limit(100) }\n}\n' >"$R/a.rs"
+  printf 'fn titled(title: String) -> Filter {\n    Filter { title, ..Filter::default_with_limit(100) }\n}\n' >"$R/b.rs"
+  printf 'fn as_json(json: &str) -> Doc {\n    json::parse(json).unwrap_or_default().into_document()\n}\n' >"$R/c.rs"
+  printf 'fn as_toml(toml: &str) -> Doc {\n    toml::parse(toml).unwrap_or_default().into_document()\n}\n' >"$R/d.rs"
+  commit
+  run "$SG" --bodies "$R"
+  assert_success
+  assert_output ''
+  printf 'def greet(user):\n    return send(f"hello {user.name}, welcome back", retries=3)\n' >"$R/e.py"
+  printf 'def hail(guest):\n    return send(f"hello {guest.name}, welcome back", retries=3)\n' >"$R/f.py"
+  commit
+  run "$SG" --bodies "$R"
+  assert_output 'e.py:1 greet = f.py:1 hail'
+}
+
+@test "stock: a shell body is read to its closing brace past its # bounded: lines (ar-12028)" {
+  local m='  # bounded: a count\n' top='  first_step "$1" --with-a-flag\n  second_step "$1" --with-a-flag\n'
+  printf "one() {\n$m$m$top  echo last\n}\n" >"$R/a.sh"; printf "two() {\n$m$m$top  echo other\n}\n" >"$R/b.sh"; commit
+  run "$SG" --bodies "$R"
+  assert_output ''
+  printf "three() {\n$top  echo last\n}\n" >"$R/c.sh"; commit
+  run "$SG" --bodies "$R"
+  assert_output 'a.sh:1 one = c.sh:1 three'
+}
+
+@test "copy: two functions with one body edited alike are no new copy; a third is (ar-12028)" {
+  cnf 'block-lines 6'; same a.rs clean s /; same b.rs tidy path /; a=$(commit)
+  same a.rs clean s :; same b.rs tidy path :; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  same c.rs trim3 t :; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output 'c.rs:1 copy function trim3, the same body as clean at a.rs:1'
+}
+
 @test "stock: --check holds the counts to the baseline: over fails, under says lower, no line fails" {
   stock_repo
   printf '# baseline\ndemo_functions=1\ndemo_constants=1\ndemo_blocks=1\ndemo_sites=3\ndemo_bodies=0\n' >"$BATS_TEST_TMPDIR/base"
