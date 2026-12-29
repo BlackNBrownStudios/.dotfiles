@@ -80,6 +80,17 @@ fn lists_all(rollup: &Value, checks: &[Value]) -> bool {
 }
 
 impl Land {
+    /// The `checks` gate: the checks, on a head the base has not moved under; the gates after it judge that head.
+    pub(super) fn checks_gate(&mut self) -> Gate {
+        if self.c.outage {
+            self.outage_run()?;
+        } else {
+            self.checks_caught_up()?;
+        }
+        self.c.head = self.here();
+        Ok(())
+    }
+
     /// The wait for the PR's checks, on whichever forge holds it.
     pub(super) fn wait_checks(&mut self) -> Gate {
         let deadline = self.secs() + self.k.wait_timeout;

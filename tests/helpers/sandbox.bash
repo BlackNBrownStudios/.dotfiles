@@ -80,8 +80,8 @@ unset AGENT_STORE_HOOK
 # so a suite that calls sandbox_home writes them inside $SANDBOX.
 export SETTINGS_REGISTRY="$TESTS_DIR/fixtures/settings/settings.json"
 # The factory definition (~/.config/agentctl/factory, private): `notes ingest record` refuses every chain write
-# without its pipeline, so every suite reads the public fixture, which flow_registry.bats and
-# factory_definition.bats keep equal to the private file.
+# without its pipeline and agent-land stops without its gates, so every suite reads the public fixture, which
+# flow_registry.bats and factory_definition.bats keep equal to the private file.
 export AGENT_FACTORY_DIR="$TESTS_DIR/fixtures/factory/factory"
 unset SETTINGS_OVERRIDES SETTINGS_HISTORY SETTINGS_NOW
 

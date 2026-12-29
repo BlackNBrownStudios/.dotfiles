@@ -2,7 +2,7 @@
 
 One definition says how work moves through the factory: the pipeline of states and arrows, the stages, the worker each runs on, the rules that route between them and the merge gates. It is `~/.config/agentctl/factory/factory.json` in the private overlay, read only by `agent_core::factory` (`.local/src/agent-core/src/factory.rs`).
 
-**Only the pipeline runs from it yet.** Every view, gate and count that names a state or arrow reads the `pipeline` part (`agent_core::stages`, and `stage_held` in `.local/lib/stage-hold.sh` for the shell), so an edit to it is live on the next read (P2, ar-11657, which retired `flow.json`). The other parts state what dispatch and agent-land do today; the plan's later phases (epic ar-11655) switch each of them to read it and delete the code it replaces, and until a part is switched an edit to it changes no behavior. `max_runs` is the one value with no counterpart in today's code, which has no limit.
+**What runs from it:** the pipeline and the gates. Every view, gate and count that names a state or arrow reads the `pipeline` part (`agent_core::stages`, and `stage_held` in `.local/lib/stage-hold.sh` for the shell), so an edit to it is live on the next read (P2, ar-11657, which retired `flow.json`). agent-land runs `gates` (ar-11658): it reads the project's definition once the item is known, refuses to land on one that does not load, and runs each gate in `order` whose `when` holds. The other parts state what dispatch does today; the plan's later phases (epic ar-11655) switch each of them to read it and delete the code it replaces, and until a part is switched an edit to it changes no behavior. `max_runs` is the one value with no counterpart in today's code, which has no limit.
 
 ## Commands
 
@@ -24,7 +24,7 @@ To check an edit before it lands: `AGENT_FACTORY_DIR=<worktree>/.config/agentctl
 | `workers` | `role` (a file in `roles/`), `harness` (a key of `harnesses.json`), `model`, `floor` and `effort`; `auto` lets the system pick, and `floor` is the lowest lane `model-lane` may pick |
 | `gates` | `order`, the gates in the order a landing runs them, and `when`, the rule an optional gate runs under |
 
-A stage with no worker runs in agent-land. `done` is where work ends. The gate `checks` waits for CI: gates before it need no result, gates after it judge the head that merges.
+A stage with no worker runs in agent-land. `done` is where work ends. The gate `checks` waits for CI: gates before it need no result, gates after it judge the head that merges. `split` runs when the landing owns its item, on a merged PR too, so it leads the order or is left out. A gate's `when` reads only `project`, `tier` and `forge` (`GATE_FACTS`), the facts agent-land knows before its first gate; an item whose tier cannot be read is held as tier 3. Order matters beyond correctness: `overlay` comes before the second `hold` because it may wait long for a build slot, and a hold set meanwhile must still stop the merge.
 
 ## Rules
 
@@ -49,6 +49,7 @@ Rules are read in order and the first that matches wins. A rule holds when every
 An invalid definition is an error that names the file and the fault, never a default. The loader refuses:
 
 - an unknown field, stage, worker, prompt, role, harness or gate (inside `pipeline`, a field the loader does not type is kept for the reader that uses it, such as the ledger's);
+- a gate's `when` that names no fact or one outside `project`, `tier` and `forge`, or a `split` that is not first;
 - a `pipeline` in a project file, or one a view cannot draw: no states, a state, arrow, loop or exit with no id, an arrow that feeds no state, or one loop or exit id twice;
 - a definition where `hold`, `pin`, `quarantine`, `protected` or `redmain` is missing after `checks`, or has a `when`, or where `checks` is not there exactly once. Why: these gates are safety, so config can add to them and never drop them;
 - a stage nothing reaches, or one that never reaches `done`;
@@ -58,7 +59,7 @@ An invalid definition is an error that names the file and the fault, never a def
 
 The review is not on that list: a project's file can change which work gets a second agent's review, down to none. Why: how much review a project needs is its own policy, and `protected` still holds a change to a protected file for the human.
 
-A new kind of gate is a function in agent-land plus its name in `GATES`.
+A new kind of gate is a function in agent-land, registered once in `step` (`.local/src/fleet/src/land/run/order.rs`), plus its name in `GATES`; a unit test there fails when a name in `GATES` has no function.
 
 ## Checks
 

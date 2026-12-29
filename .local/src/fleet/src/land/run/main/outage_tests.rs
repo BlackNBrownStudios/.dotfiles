@@ -10,7 +10,7 @@ use crate::test_util::calls::Script;
 const BASE: &str = "5eedbase5eedbase";
 const LINE: &str = "Outage-land: GitHub: Actions delayed (major), w1, 3 tests";
 
-/// An `--outage` landing of o/r#42 whose every call answers as on an Actions incident with a quiet head: the gate picks
+/// An `--outage` landing of o/r#42, on the fixture factory definition's gates, whose every call answers as on an Actions incident with a quiet head: the gate picks
 /// one file, w1 runs 3 tests green, the base stays at BASE and the merge reads MERGED. A test adds its own answer for
 /// a needle first, since the first rule added answers.
 fn outage(s: &Script) -> Land {
@@ -38,6 +38,16 @@ fn outage(s: &Script) -> Land {
         s.ok(quiet, "");
     }
     let mut l = scripted(s, "");
+    let def = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/factory/factory"
+    );
+    l.gates = Some(
+        agent_core::factory::load(std::path::Path::new(def), None)
+            .unwrap()
+            .factory
+            .gates,
+    );
     (l.c.item, l.c.pr_ref) = ("ship".into(), "o/r#42".into());
     (l.c.outage, l.admin) = (true, true);
     l.c.body = "The change.\n\nRemoved: none, a test body".into();

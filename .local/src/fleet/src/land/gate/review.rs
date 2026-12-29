@@ -51,12 +51,9 @@ pub fn workflow(c: &Ctx) -> Gate {
     Ok(())
 }
 
-/// A tier-3 item's PR body carries a real `Review:` line (`body::review`).
+/// The PR body carries a real `Review:` line (`body::review`); the factory definition's `when` says which tiers it holds.
 // gate: al-review-gate
 pub fn gate(c: &Ctx) -> Gate {
-    if c.tier != "3" {
-        return Ok(());
-    }
     if let Err(why) = crate::land::body::review(&c.body) {
         return fail("review", format!("tier-3 item {}: {why}", c.item));
     }
