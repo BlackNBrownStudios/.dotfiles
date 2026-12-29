@@ -514,7 +514,8 @@ item_pinned() {
 # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
 runnable() { runnable_read kept "$@"; }
 # runnable_held -> the queued items runnable leaves out, one JSON object a line, each with held: {gate, by}: gate live
-# (by: its live session) or files (by: the item that holds a lock it names, and lock: that key). held_mark names each.
+# (by: its live session), merge-queue (by: its PR, in its merge queue) or files (by: the item that holds a lock it names,
+# and lock: that key); live and merge-queue add say, the clause held_mark logs for each.
 runnable_held() { runnable_read held; }
 # runnable_read kept|held [--points] -- runnable's rule, once: kept lists what runnable lists, held the rest with why.
 runnable_read() {

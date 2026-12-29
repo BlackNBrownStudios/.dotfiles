@@ -13,7 +13,9 @@ use crate::dispatch::key_text;
 use crate::dispatch::op::{item, verdict, Ops};
 use crate::json::Value;
 use crate::land::queue::in_queue;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 /// The refs of the item's `pr:` that name a repo.
 fn refs(it: &Value) -> Vec<String> {
@@ -46,9 +48,11 @@ fn waits(pr: &str, project: &str) -> bool {
 
 /// Whether the pick asks about the item: a queued lander (`pr_owner: land`) whose last landing met no
 /// conflict (GitHub cannot merge that from the queue) and that carries no human answer (`fix_human:`),
-/// which starts as asked.
+/// which starts as asked. One with `hold:` or a job is never picked (locks::split), so it is not asked.
 fn lander(it: &Value) -> bool {
-    key_text(it, "pr_owner") == "land"
+    *it.at("hold") == Value::Null
+        && it.at("mode").as_str() != Some("job")
+        && key_text(it, "pr_owner") == "land"
         && key_text(it, "fix_human").is_empty()
         && !key_text(it, "land_tries").ends_with(" conflict")
 }
@@ -66,16 +70,26 @@ fn in_its_queue(it: &Value) -> Option<String> {
     })
 }
 
-/// The pick's `merge-queue` gate over one pass: slug -> the PR of each queued lander held for its
-/// merge queue. Each lander's PR is asked once a pass and kept in the pass scratch dir (a fresh dir each
-/// pass, so one key), since a pass reads the queue up to five times (runnable_read) and up to 24 landers
-/// have queued at once (2026-12-28). A lander queued during the pass is not asked until the next one.
+/// The scratch key of one set of landers: a kick runs several rounds in one scratch dir, so a lander
+/// adopted in a later round changes the key and is asked, never missed by an earlier round's read.
+fn landers_key(landers: &[&Value]) -> String {
+    let mut slugs: Vec<String> = landers.iter().map(|it| key_text(it, "slug")).collect();
+    slugs.sort();
+    let mut h = DefaultHasher::new();
+    slugs.hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+/// The pick's `merge-queue` gate: slug -> the PR of each queued lander held for its merge queue. Each
+/// lander's PR is asked once per set of landers and kept in the command's scratch dir, since a pass reads
+/// the queue up to five times (runnable_read) and up to 24 landers have queued at once (2026-12-28). A
+/// PR that leaves its queue while the set holds stays held until the set or the scratch dir changes.
 pub(super) fn held(scratch: &str, queued_items: &[Value]) -> HashMap<String, String> {
     let landers: Vec<&Value> = queued_items.iter().filter(|it| lander(it)).collect();
     if landers.is_empty() {
         return HashMap::new();
     }
-    let (_, text) = cached(scratch, "merge-queue", Some("pass".into()), || {
+    let (_, text) = cached(scratch, "merge-queue", Some(landers_key(&landers)), || {
         let rows: Vec<String> = landers
             .iter()
             .filter_map(|it| Some(format!("{}\t{}", key_text(it, "slug"), in_its_queue(it)?)))
@@ -116,11 +130,30 @@ mod tests {
             r#"{"pr":"o/r#7","pr_owner":"fix"}"#,
             r#"{"pr":"o/r#7","pr_owner":"land","land_tries":"1 abc conflict"}"#,
             r#"{"pr":"o/r#7","pr_owner":"land","fix_human":"abc land"}"#,
+            r#"{"pr":"o/r#7","pr_owner":"land","hold":"tag"}"#,
+            r#"{"pr":"o/r#7","pr_owner":"land","mode":"job"}"#,
         ] {
             assert!(!lander(&parse(free).unwrap()), "{free}");
         }
         // A bare number names no repo, so no forge is read and nothing is held.
         let bare = [parse(r#"{"slug":"a","pr":"7","pr_owner":"land"}"#).unwrap()];
         assert!(held("", &bare).is_empty());
+    }
+
+    #[test]
+    fn a_lander_adopted_in_a_later_round_is_asked_afresh() {
+        let dir = std::env::temp_dir().join(format!("queued-held-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = dir.to_str().unwrap();
+        let a = parse(r#"{"slug":"a","pr":"7","pr_owner":"land"}"#).unwrap();
+        let b = parse(r#"{"slug":"b","pr":"8","pr_owner":"land"}"#).unwrap();
+        // The first round's read, as the cache holds it.
+        let first = dir.join(format!("merge-queue.{}", landers_key(&[&a])));
+        std::fs::write(&first, "a\to/r#7\n").unwrap();
+        assert_eq!(held(scratch, &[a.clone()])["a"], "o/r#7");
+        // A later round with a new lander reads again instead of the first round's map (bare refs: no forge).
+        assert!(held(scratch, &[a, b]).is_empty());
+        assert!(!first.exists(), "the older key's copy is dropped");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
