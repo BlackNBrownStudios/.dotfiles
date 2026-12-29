@@ -162,7 +162,7 @@ impl Facts {
         let read = vec![("time_use", time_use.clone()), ("delivery", delivery)];
         let parts = [
             who,
-            self.spent(row, call),
+            self.spent(row, m, call),
             became(row, m, prs),
             did(m, runner),
             read,
@@ -170,8 +170,9 @@ impl Facts {
         Ok(Value::obj(parts.concat()))
     }
 
-    /// What the session cost and ran on. A runner's `call` prices the row the usage store did not.
-    fn spent(&self, row: &Value, call: &Value) -> Fields {
+    /// What the session cost and ran on. A runner's `call` prices the row the usage store did not; a
+    /// Claude row's effort is its transcript's.
+    fn spent(&self, row: &Value, m: &Value, call: &Value) -> Fields {
         let priced = row.at("cost_usd").truthy();
         let from_call = !priced && call.at("cost_usd").truthy();
         let src = match from_call {
@@ -188,7 +189,8 @@ impl Facts {
             ("cost_src", or(row.at("cost_src"), src)),
             ("models", or_null(row.at("models"))),
             ("account", self.account(row)),
-            ("effort", or_null(row.at("effort"))),
+            ("effort", or(row.at("effort"), or_null(m.at("effort")))),
+            ("effort_mixed", m.at("effort_mixed").clone()),
             ("error", or_null(row.at("error"))),
             ("tokens_total", or_null(row.dig(&["tokens", "total"]))),
             ("duration_s", or_null(row.at("duration_s"))),

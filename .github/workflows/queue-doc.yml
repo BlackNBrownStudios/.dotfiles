@@ -8,6 +8,7 @@ name: queue doc
 # every intake exemption (ar-6692): its ids against the code that reads them, skipped here like QUEUE.md.
 # And tests/unit/agent_queue/flow_registry.bats on the overlay's flow.json, the one list of the work flow's
 # states, arrows, loops and exits (ar-7245, ar-7261): the overlay's copy against this repo's fixture, skipped here the same way.
+# And tests/unit/factory_definition.bats on the overlay's factory/, the factory definition (ar-11656), the same way.
 on:
   workflow_call:
     inputs:
@@ -114,4 +115,11 @@ jobs:
           rc=0; DOTFILES_PRIVATE="$PWD/private" public/tests/vendor/bats-core/bin/bats --tap public/tests/unit/agent_queue/flow_registry.bats > "$RUNNER_TEMP/flow-tap" || rc=$?
           cat "$RUNNER_TEMP/flow-tap"
           if grep -q '# skip' "$RUNNER_TEMP/flow-tap"; then echo "::error::a flow_registry.bats case skipped: the private checkout is not where DOTFILES_PRIVATE points"; exit 1; fi
+          exit "$rc"
+      - name: factory.json against its loader and its public fixture
+        if: ${{ !cancelled() }}   # its own check: a red step above must not hide a definition drift
+        run: |
+          rc=0; DOTFILES_PRIVATE="$PWD/private" public/tests/vendor/bats-core/bin/bats --tap public/tests/unit/factory_definition.bats > "$RUNNER_TEMP/factory-tap" || rc=$?
+          cat "$RUNNER_TEMP/factory-tap"
+          if grep -q '# skip' "$RUNNER_TEMP/factory-tap"; then echo "::error::a factory_definition.bats case skipped: the private checkout is not where DOTFILES_PRIVATE points"; exit 1; fi
           exit "$rc"
