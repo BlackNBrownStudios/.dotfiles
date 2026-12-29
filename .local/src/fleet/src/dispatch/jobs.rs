@@ -377,7 +377,7 @@ fn ran_after(ledger: &str, runner: &str, at: i64) -> bool {
 }
 
 /// Whether a failed job of `runner` files its own session: its conf sets JOB_FAIL=session (file_session).
-fn runner_opens_session(runner: &str) -> bool {
+pub(crate) fn runner_opens_session(runner: &str) -> bool {
     runner_name(runner)
         && std::fs::read_to_string(runner_conf(runner)).is_ok_and(|c| c.lines().any(opens_session))
 }
