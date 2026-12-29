@@ -244,8 +244,14 @@ filed() {
   for n in later dropped unread none; do assert_line "$n: FAILED"; done
 }
 
+# notes_stub <exit> - `notes` records each call's args in $NOTES_FIXTURE/notes.calls and exits <exit>.
+notes_stub() {
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$NOTES_FIXTURE/notes.calls"\nexit %s\n' "$1" > "$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+}
+
 # ar-11940: game-build's FAILED of 2026-12-22 had no item and no schedule to run it again, so it paged for days.
-@test "a FAILED a day old on a runner nothing fires is the trip's red item's; a fresh one, or one a timer or autostart reruns, still pages" {
+@test "a day-old FAILED on a runner with no schedule is handed to a board row once; a fresh one, or one a timer or autostart reruns, still pages" {
   local n
   runner aged
   runner fresh
@@ -258,12 +264,40 @@ filed() {
     streak "$n" 3
   done
   outcome fresh FAILED 0
+  printf '[2026-12-22T06:00:14-08:00] outcome=FAILED why: cut 0.6.2: red\n' > "$AGENTCTL_STATE_DIR/aged/activity.log"
+  notes_stub 4
+  run "$AGENTCTL_BIN" liveness --peek
+  assert_line 'aged: FAILED'
+  [ ! -e "$NOTES_FIXTURE/notes.calls" ] || fail "--peek filed a row"
   liveness_run
   assert_failure
   refute_line --partial 'aged:'
   assert_line 'fresh: FAILED'
   assert_line 'timed: FAILED'
   assert_line 'auto: FAILED'
+  run cat "$NOTES_FIXTURE/notes.calls"
+  assert_output --partial 'agent-runtime --owner agent add fix(runner): aged FAILED on'
+  assert_output --partial 'why: cut 0.6.2: red'
+  [ "$(wc -l < "$NOTES_FIXTURE/notes.calls")" = 1 ] || fail "filed the same run twice: $(cat "$NOTES_FIXTURE/notes.calls")"
+  # a later run's FAILED is a fault again until it ages
+  outcome aged FAILED 0
+  liveness_run
+  assert_line 'aged: FAILED'
+}
+
+@test "a refused handoff leaves the day-old FAILED a fault, and the next pass tries again" {
+  runner aged
+  outcome aged FAILED 90000
+  streak aged 3
+  notes_stub 1
+  liveness_run
+  assert_failure
+  assert_line 'aged: FAILED'
+  [ ! -e "$AGENTCTL_STATE_DIR/aged/fail_posted" ] || fail "a refused filing was recorded"
+  notes_stub 0
+  liveness_run
+  assert_success
+  assert_output ''
 }
 
 @test "a bad verdict with no streak on file pages: a writer other than proof_report fails closed" {
