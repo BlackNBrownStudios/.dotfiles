@@ -329,7 +329,7 @@ pub fn run_log_verb(args: &[String]) -> i32 {
         say(TOOL, "run-log: no harness");
         return 2;
     }
-    if let Some(id) = ids.iter().find(|id| !sys::id_word(id)) {
+    if let Some(id) = ids.iter().find(|id| !crate::queue::asks::is_id(id)) {
         say(TOOL, &format!("run-log: {id} is not a session id"));
         return 2;
     }

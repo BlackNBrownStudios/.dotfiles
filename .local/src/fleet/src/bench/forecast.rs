@@ -8,7 +8,7 @@
 
 use super::flow;
 use super::sample::{self, Cal, Pace};
-use super::vals::{add, each, opt, round2};
+use super::vals::{add, each, round2};
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -122,7 +122,11 @@ pub fn fleet_finish(sch: &[Value]) -> Vec<(&'static str, Value)> {
             "p50" => ["median_p50", "p90_p50", "last_p50"],
             _ => ["median_slow", "p90_slow", "last_slow"],
         };
-        out.extend([(keys[0], opt(med)), (keys[1], p90), (keys[2], opt(last))]);
+        out.extend([
+            (keys[0], crate::json::num_or_null(med)),
+            (keys[1], p90),
+            (keys[2], crate::json::num_or_null(last)),
+        ]);
     }
     out
 }
@@ -616,7 +620,7 @@ fn phases_per_plan(progress: &[Value]) -> Value {
         .filter(|r| *r.at("phases_total") != Value::Null)
         .collect();
     let plan = |r: &&Value| Value::Arr(vec![r.at("session_id").clone(), r.at("plan_file").clone()]);
-    opt(agent_core::median(
+    crate::json::num_or_null(agent_core::median(
         &json::group_by(withp, plan)
             .into_iter()
             .map(|g| max_of(g.iter().map(|r| r.at("phases_total"))).f())
@@ -665,7 +669,7 @@ pub fn forecast(i: &Input) -> Result<Value, String> {
     let mut out = vec![
         ("made_epoch", Value::Num(t)),
         ("made_at", Value::Str(clock::local_iso(i.t))),
-        ("slow_ratio", opt(r24)),
+        ("slow_ratio", crate::json::num_or_null(r24)),
         ("sessions", Value::Num(sch.len() as f64)),
         ("unscheduled", Value::Num(unscheduled as f64)),
         ("open", Value::Num(open)),

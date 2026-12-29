@@ -212,10 +212,19 @@ fn stopped(args: &[String]) -> i32 {
     rc
 }
 
+/// The factory definition's directory ([`agent_core::factory::dir`]), or a held script's `AGENT_FACTORY_DIR`.
+pub(crate) fn definition_dir() -> std::path::PathBuf {
+    #[cfg(test)]
+    if let Some(held) = crate::test_util::calls::var("AGENT_FACTORY_DIR") {
+        return held.into();
+    }
+    agent_core::factory::dir()
+}
+
 /// stage-hold.sh: the pipeline's arrows with an agent-hold resource, as (stage, resource); None while the
 /// factory definition does not load.
 fn arrows() -> Option<Vec<(String, String)>> {
-    let reg = agent_core::stages::read().ok()?;
+    let reg = agent_core::stages::read_at(&definition_dir()).ok()?;
     Some(
         reg.arrows
             .into_iter()
@@ -271,7 +280,7 @@ fn stage_held(bin: &str, stage: &str, res: Option<&str>, flags: &[&str]) -> Opti
     let Some(res) = res else {
         return Some(format!(
             "held: {stage} since - by stage-registry: the pipeline of {}/factory.json names no hold for it, so its switch cannot be read",
-            agent_core::factory::dir().display()
+            definition_dir().display()
         ));
     };
     let out = crate::output(

@@ -10,9 +10,9 @@ use crate::bench_store::{
     bench_dir, findings::limits, is_response, now, respond, RESPONSE_ACTIONS,
 };
 pub(crate) use crate::bench_store::{findings::kpi_limits_at, stored};
+use crate::env_set;
 use crate::front::Verb;
 use crate::json::Value;
-use crate::queue::add::env;
 use std::path::Path;
 
 /// The verbs the front runs natively.
@@ -156,8 +156,8 @@ fn first_line(path: &str) -> Option<String> {
 /// probe and asks no model. A reading older than the watch's poll window is STALE; a TRIP a live
 /// quarantine covers is TRIP/Q.
 fn health_rows(t: i64) -> Result<String, String> {
-    let cmd = env("HEALTH_MANIFEST_CMD").unwrap_or_else(|| "sentinel-manifest".into());
-    let watches = env("TRIAGE_WATCHES")
+    let cmd = env_set("HEALTH_MANIFEST_CMD").unwrap_or_else(|| "sentinel-manifest".into());
+    let watches = env_set("TRIAGE_WATCHES")
         .unwrap_or_else(|| agent_core::store::path("watches").display().to_string());
     let state = routes::setting("TRIAGE_WATCH_STATE", &routes::process_env)?;
     let ask = |what: &str, extra: &[&str]| -> Result<String, String> {
@@ -181,7 +181,7 @@ fn health_rows(t: i64) -> Result<String, String> {
         return Err("health: the parts list is empty".into());
     }
     let tags = ask("watch tags", &["tags", &watches])?;
-    let quarantine = env("SENTINEL_QUARANTINE")
+    let quarantine = env_set("SENTINEL_QUARANTINE")
         .unwrap_or_else(|| agent_core::store::path("quarantine").display().to_string());
     let mut read = String::new();
     for line in tags.lines().filter(|l| !l.is_empty()) {

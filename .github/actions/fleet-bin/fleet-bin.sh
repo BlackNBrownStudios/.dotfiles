@@ -37,6 +37,7 @@ inputs() {
   # tests/rust-inputs.txt lists for them (unit/ci_front_inputs.bats).
   # One path a line, sorted, so two PRs that each add one rarely edit the same line.
   cat <<'PATHS'
+.config/agent-ask
 .config/agent-panel
 .config/agent-stores/stores.json
 .config/machine-mode/levels

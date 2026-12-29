@@ -55,7 +55,6 @@ pub fn fixture() -> Projects {
         cards: vec![card("garden", 3, 1), card("demo", 0, 2)],
         unlinked: vec![Shown::note("dotfiles: fix the hook")],
         errors: vec![],
-        board_open: Some(4),
         board_7d: None,
         ..Default::default()
     }
@@ -80,8 +79,7 @@ fn a_page() -> Page {
                 percent: Some(25),
                 epics: vec![hub_core::page::EpicLine {
                     id: "gm-1".into(),
-                    line: Shown::note("Menus 25% [rows] brief yes plan 1 of 3 rows 2 of 4 behind"),
-                    behind: true,
+                    line: Shown::note("Menus 25% [rows] brief yes plan 1 of 3 rows 2 of 4"),
                 }],
                 closed: "+1 closed, 1 verified".into(),
                 wave: None,
@@ -137,7 +135,7 @@ pub(super) fn draw(c: &Card, pg: Option<&Page>, pv: &ProjView) -> Vec<String> {
 fn in_flight_carries_the_board_and_epic_counts_once_the_feed_joined_them() {
     let pr = fixture();
     let mut pg = a_page();
-    pg.build.rows = vec![deliverable("garden", "gm-1", "Menus", "ui", "behind")];
+    pg.build.rows = vec![deliverable("garden", "gm-1", "Menus", "ui", "rows")];
     let mut tiered = pr.cards[0].clone();
     tiered.agent_tiers = Some(hub_core::tasks::Tiers {
         words: Some(Shown::note(
@@ -156,7 +154,7 @@ fn in_flight_carries_the_board_and_epic_counts_once_the_feed_joined_them() {
 fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first() {
     let pr = fixture();
     let mut pg = a_page();
-    pg.build.rows = vec![deliverable("garden", "gm-1", "Menus", "ui", "behind")];
+    pg.build.rows = vec![deliverable("garden", "gm-1", "Menus", "ui", "rows")];
     let pv = ProjView::default();
     let l = draw(&pr.cards[0], Some(&pg), &pv);
     assert_eq!(l[0], "Projects > garden  on track  personal, alpha");
@@ -271,7 +269,7 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
 fn each_inner_tab_draws_its_own_part_and_rows_leaves_the_body_to_the_rows() {
     let pr = fixture();
     let mut pg = a_page();
-    pg.build.rows = vec![deliverable("garden", "gm-1", "Menus", "ui", "behind")];
+    pg.build.rows = vec![deliverable("garden", "gm-1", "Menus", "ui", "rows")];
     let at = |inner| {
         draw(
             &pr.cards[0],
@@ -382,7 +380,7 @@ fn left_right_step_the_inner_tabs_and_enter_walks_overview_to_deliverables_to_ro
     let pr = fixture();
     let mut pg = a_page();
     pg.build.rows = vec![
-        deliverable("garden", "gm-1", "Menus", "ui", "behind"),
+        deliverable("garden", "gm-1", "Menus", "ui", "rows"),
         deliverable("garden", "gm-2", "Pipelines", "ci", ""),
     ];
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
@@ -744,7 +742,7 @@ fn the_list_is_one_row_a_project_and_names_what_no_card_claims() {
     assert!(head.contains("WINDOW"), "{head}");
 }
 
-fn deliverable(project: &str, id: &str, title: &str, system: &str, track: &str) -> Deliverable {
+fn deliverable(project: &str, id: &str, title: &str, system: &str, step: &str) -> Deliverable {
     Deliverable {
         project: project.into(),
         profile: "personal".into(),
@@ -755,24 +753,22 @@ fn deliverable(project: &str, id: &str, title: &str, system: &str, track: &str) 
         total: 19,
         percent: Some(60),
         done_says: Shown::chip("60% 8/19"),
-        chain_step: "rows".into(),
+        left: 11,
+        chain_step: step.into(),
         brief_says: Shown::chip("yes"),
         plan_says: Shown::chip("2/7"),
         plan_share: Some(2.0 / 7.0),
         prs: 3,
-        eta: Some(1),
-        eta_day: "11-13".into(),
-        track: track.into(),
     }
 }
 
 fn delivs() -> Result<Deliverables, String> {
     Ok(Deliverables {
         rows: vec![
-            deliverable("garden", "g-1", "school days", "gameplay", "behind"),
-            deliverable("demo", "d-1", "Lobby", "netcode", "on track"),
+            deliverable("garden", "g-1", "school days", "gameplay", "landed"),
+            deliverable("demo", "d-1", "Lobby", "netcode", "rows"),
         ],
-        says: Shown::note("Deliverables (2 open, 0 ready to verify, 1 on track, 1 behind)"),
+        says: Shown::note("Deliverables (2 open, 1 ready to verify)"),
         coverage_says: Shown::note("Coverage: 4 linked / 9 open rows (44%)"),
         legend: hub_core::deliverables::LEGEND,
         ..Default::default()
@@ -808,20 +804,20 @@ fn deliverables_is_its_own_inner_tab_with_the_webs_words() {
     );
     let s = s[2..].to_vec();
     assert!(
-        s[0].starts_with("Deliverables (2 open, 0 ready to verify, 1 on track, 1 behind)"),
+        s[0].starts_with("Deliverables (2 open, 1 ready to verify)"),
         "{s:?}"
     );
-    assert_eq!(s[1], "all 2  behind 1  on track 1  verify 0");
+    assert_eq!(s[1], "all 2  verify 1");
     assert_eq!(
         s[2].split_whitespace().collect::<Vec<_>>(),
-        ["PROJECT", "EPIC", "SYS", "STEP", "BRIEF", "PLAN", "DONE", "PRS", "ETA", "TRACK"]
+        ["PROJECT", "EPIC", "SYS", "STEP", "BRIEF", "PLAN", "DONE", "PRS", "LEFT"]
     );
     // worst first, the web's cell words: percent, then done/all
     assert_eq!(
         s[3].split_whitespace().collect::<Vec<_>>(),
         [
-            "garden", "school", "days", "gameplay", "rows", "yes", "2/7", "60%", "8/19", "3",
-            "11-13", "behind"
+            "garden", "school", "days", "gameplay", "landed", "yes", "2/7", "60%", "8/19", "3",
+            "11"
         ]
     );
     assert!(
@@ -897,7 +893,7 @@ fn d_gives_the_table_the_keys_and_enter_opens_the_epics_project_on_deliverables(
         d.as_ref().unwrap(),
         20
     ));
-    assert_eq!(pv.dv.view.state, "behind");
+    assert_eq!(pv.dv.view.state, "verify");
     assert!(pv.dkey(
         &mut tv,
         key(KeyCode::Char('x')),
@@ -922,7 +918,7 @@ fn d_gives_the_table_the_keys_and_enter_opens_the_epics_project_on_deliverables(
         (DELIVERABLES, "", 0)
     );
     let mut d10 = d.clone().unwrap();
-    let g10 = deliverable("garden", "g-10", "after g-1", "gameplay", "behind");
+    let g10 = deliverable("garden", "g-10", "after g-1", "gameplay", "landed");
     d10.rows.insert(0, g10);
     pv.close(&mut tv);
     pv.dfocus = true;
@@ -963,7 +959,7 @@ fn d_gives_the_table_the_keys_and_enter_opens_the_epics_project_on_deliverables(
 fn an_epic_whose_project_has_no_card_opens_nothing() {
     let pr = fixture();
     let d: Result<Deliverables, String> = Ok(Deliverables {
-        rows: vec![deliverable("ghost", "x-1", "Lost", "ui", "behind")],
+        rows: vec![deliverable("ghost", "x-1", "Lost", "ui", "rows")],
         ..Default::default()
     });
     let mut tv = TaskView::default();
@@ -991,7 +987,7 @@ fn a_long_table_shows_a_window_that_follows_the_selection() {
                 &format!("g-{i}"),
                 &format!("epic {i:02}"),
                 "ui",
-                "on track",
+                "rows",
             )
         })
         .collect();

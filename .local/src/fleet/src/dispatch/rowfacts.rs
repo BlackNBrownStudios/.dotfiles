@@ -13,11 +13,10 @@
 //!                                        unread, parsed (walkload row_kinds) when --kinds or a kind/ skip reads it (the bats helper walk_of, P215, P257)
 
 use super::op::{text_out, Ops};
-use super::suggest::word;
 use super::walkload::{row_kinds, Kinds};
 use crate::call::emit;
 use crate::ere::Ere;
-use crate::json::{self, Value};
+use crate::json::{self, field, Value};
 use crate::row_tags::said;
 use crate::sha256;
 use std::collections::BTreeMap;
@@ -396,15 +395,15 @@ pub(super) fn askers(record: &str) -> BTreeMap<String, &'static str> {
         .any(|w| l.contains(w))
     };
     for e in record.lines().filter(said_who).filter_map(json::parse) {
-        let id = word(&e, "id");
+        let id = field(&e, "id");
         if id.is_empty() {
             continue;
         }
-        let (want, by, action) = (word(&e, "want"), word(&e, "by"), word(&e, "action"));
-        let hand = word(&e, "session_id").is_empty() && matches!(by, "" | "human");
+        let (want, by, action) = (field(&e, "want"), field(&e, "by"), field(&e, "action"));
+        let hand = field(&e, "session_id").is_empty() && matches!(by, "" | "human");
         let said = ["text", "row", "why"]
             .iter()
-            .map(|k| word(&e, k))
+            .map(|k| field(&e, k))
             .find(|s| !s.is_empty())
             .unwrap_or("");
         let human = matches!(want, "focus" | "voice" | "request" | "meeting")

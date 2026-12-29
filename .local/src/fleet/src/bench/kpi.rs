@@ -70,10 +70,6 @@ pub(super) fn put(o: &mut Obj, k: &str, v: Value) {
     }
 }
 
-pub(super) fn string(s: &str) -> Value {
-    Value::Str(s.into())
-}
-
 /// jq's `d` in the tables: `-` for null, else the value's text.
 pub(super) fn dash(v: &Value) -> String {
     match v {
@@ -531,15 +527,6 @@ pub fn report(rows: &Rows, t: i64, g: &Grade) -> Value {
     Value::Obj(out)
 }
 
-/// `// "-"` in a table cell.
-fn cell(v: &Value) -> String {
-    if v.truthy() {
-        v.text()
-    } else {
-        "-".into()
-    }
-}
-
 /// kpi_table: the markdown table kpi prints and the scorecard carries, then why each `-` reads so.
 pub fn table(kpis: &Value, days: i64) -> String {
     let mut out = String::from("| KPI | 7d | 28d | threshold | status |\n|---|---|---|---|---|\n");
@@ -559,8 +546,8 @@ pub fn table(kpis: &Value, days: i64) -> String {
         };
         out.push_str(&format!(
             "| {k}{now} | {}{short} | {} | {bound} | {} |\n",
-            cell(d7),
-            cell(v.at("28d")),
+            json::or_dash(d7),
+            json::or_dash(v.at("28d")),
             v.at("status").text()
         ));
     }
@@ -712,8 +699,8 @@ pub fn effect_text(e: &Value) -> String {
         out.push_str(&format!(
             "| {} | {} | {} | {} | {} | {} |\n",
             k.at("kpi").text(),
-            cell(k.at("before")),
-            cell(k.at("after")),
+            json::or_dash(k.at("before")),
+            json::or_dash(k.at("after")),
             k.at("verdict").text(),
             k.at("control").text(),
             k.at("net").text()

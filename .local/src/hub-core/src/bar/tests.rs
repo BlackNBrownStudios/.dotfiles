@@ -788,21 +788,3 @@ fn an_old_holder_bar_says_how_old_and_an_unread_one_falls_to_the_local_build_nam
         );
     }
 }
-
-#[test]
-fn the_broker_is_the_env_else_the_conf_lines_with_port_1883_by_default() {
-    let conf = "# agent mqtt\nAGENT_MQTT_HOST=mosquitto.test\nAGENT_MQTT_PORT=31883\n";
-    assert_eq!(
-        broker_of(None, None, conf).as_deref(),
-        Some("mosquitto.test:31883")
-    );
-    assert_eq!(
-        broker_of(Some("env.test".into()), None, conf).as_deref(),
-        Some("env.test:31883")
-    );
-    assert_eq!(
-        broker_of(None, None, "AGENT_MQTT_HOST=m.test\n").as_deref(),
-        Some("m.test:1883")
-    );
-    assert_eq!(broker_of(Some(String::new()), None, "").as_deref(), None);
-}

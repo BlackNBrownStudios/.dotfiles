@@ -219,11 +219,8 @@ pub fn read(
             _ => Part::new("Board row", "no board row"),
         }),
         epic.unwrap_or_else(|| Part::new("Epic", "no epic")),
-        plan_part(live, item.as_ref()),
-        worktree_part(live, item.as_ref()),
-        pr_part(&row, live, item.as_ref()),
-        ci_part(&row, live, item.as_ref()),
     ];
+    parts.extend(work_parts(&row, live, item.as_ref()));
     parts.extend([
         spend_part(&row, budget.as_ref()),
         account_part(&row),
@@ -343,11 +340,28 @@ fn known(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| !s.is_empty() && *s != "-")
 }
 
+/// The session's plan file: the one fleet-sessions names, else its item's.
+fn plan_file<'a>(live: Option<&'a Value>, item: Option<&'a Item>) -> Option<&'a str> {
+    live.and_then(|s| known(&s["plan_file"]))
+        .or_else(|| item.and_then(|i| i.extra.get("plan")).and_then(known))
+}
+
+/// The parts of the work itself, in reading order: the plan and each open phase, the worktree, the
+/// PR and CI.
+fn work_parts(r: &SessionRow, live: Option<&Value>, item: Option<&Item>) -> Vec<Part> {
+    let mut parts = vec![plan_part(live, item)];
+    parts.extend(phase_parts(live, item));
+    parts.extend([
+        worktree_part(live, item),
+        pr_part(r, live, item),
+        ci_part(r, live, item),
+    ]);
+    parts
+}
+
 fn plan_part(live: Option<&Value>, item: Option<&Item>) -> Part {
     let label = "Plan";
-    let file = live
-        .and_then(|s| known(&s["plan_file"]))
-        .or_else(|| item.and_then(|i| i.extra.get("plan")).and_then(known));
+    let file = plan_file(live, item);
     let mut text = file.map_or_else(
         || "no plan file".to_string(),
         |f| agent_core::paths::tilde(Path::new(f)),
@@ -362,6 +376,19 @@ fn plan_part(live: Option<&Value>, item: Option<&Item>) -> Part {
         }
     }
     Part::new(label, text)
+}
+
+/// A live session's open phases, one part each, read from its plan by the one checklist parser
+/// (`fleet::plans`), with no times: nothing guesses when a phase lands.
+fn phase_parts(live: Option<&Value>, item: Option<&Item>) -> Vec<Part> {
+    let Some(file) = live.and(plan_file(live, item)) else {
+        return vec![];
+    };
+    fleet_tools::plans::phases(file, true)
+        .into_iter()
+        .filter(|ph| ph.state == "open" && !ph.name.is_empty())
+        .map(|ph| Part::new("Open phase", ph.name))
+        .collect()
 }
 
 fn worktree_part(live: Option<&Value>, item: Option<&Item>) -> Part {
@@ -790,9 +817,9 @@ mod tests {
         found.map_or("", |x| x.text.full())
     }
 
-    /// The shepherd over `ledger`; the page asks it for no setting.
+    /// The shepherd over `ledger`.
     fn reader(ledger: PathBuf) -> Reader {
-        Reader::new(std::env::temp_dir(), ledger)
+        Reader::new(ledger)
     }
 
     /// A ledger directory of its own for each test, which run in parallel.
@@ -1166,6 +1193,22 @@ mod tests {
             plan_part(Some(&s), None).text.full(),
             "no plan file  phases 1/3, next: P2"
         );
+    }
+
+    #[test]
+    fn a_live_session_lists_its_plans_open_phases_and_an_ended_one_none() {
+        let dir = std::env::temp_dir().join(format!("hub-phases-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("plan.md");
+        std::fs::write(&f, "# x\n\n## Phases\n\n- [x] P1 done\n- [ ] P2 build it\n- [-] P3 later\n- [ ] P4 ship it <!-- row:ar-1 -->\n").unwrap();
+        let s = json!({"plan_file": f.to_str().unwrap()});
+        let names: Vec<String> = phase_parts(Some(&s), None)
+            .iter()
+            .map(|p| format!("{}: {}", p.label, p.text.full()))
+            .collect();
+        assert_eq!(names, ["Open phase: P2 build it", "Open phase: P4 ship it"]);
+        assert!(phase_parts(None, None).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

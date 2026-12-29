@@ -1090,7 +1090,7 @@ shaping_item() {
   run cancel_shaped_away
   assert_success
   assert_output ''
-  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | xargs)" 'shape-gone shape-split'
+  assert_equal "$(agent-queue list --json --state queued,held | jq -r .slug | sort | xargs)" 'shape-gone shape-split'
 }
 
 @test "reap puts a row on the decision sheet when its #ask/ gate names an option the open ask does not offer (ar-11937)" {

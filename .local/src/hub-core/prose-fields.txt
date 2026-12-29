@@ -120,8 +120,6 @@ key ended_at
 key ends
 key enforced_from
 key epic
-key eta_basis
-key eta_day
 key eta_on
 key event
 key evidence_ref
@@ -392,7 +390,6 @@ key to
 key tool
 key tools
 key total
-key track
 key tree
 key ts
 key unchecked
