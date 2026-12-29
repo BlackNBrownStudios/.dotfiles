@@ -398,13 +398,50 @@ fn a_head_the_queue_removed_on_failed_checks_since_its_push_is_not_enqueued_agai
     s.ok(JOBS, "shell tests (unit, 3)\n");
     let (rc, line) = queued();
     assert_eq!(rc, 1);
-    assert!(line.starts_with("#42 left main's merge queue on failed checks at this head (01234567, removed at 2026-12-15T00:30:00Z, run 9, failed: shell tests (unit, 3)): enqueued again it tests the same code"), "{line}");
+    assert!(line.starts_with("#42 left main's merge queue on failed checks at this head (01234567, removed at 2026-12-15T00:30:00Z; run 9, failed: shell tests (unit, 3)): enqueued again it tests the same code"), "{line}");
     assert_eq!(s.count("gh pr merge"), 0);
     assert!(s
         .log()
         .iter()
-        .any(|l| l.starts_with("gh run view 9 ")
-            && l.contains(r#"select(.conclusion == "failure")"#)));
+        .any(|l| l.starts_with("gh run view 9 ") && l.contains(RED_JOBS)));
+}
+
+/// Every workflow on merge_group runs per entry: a passed skill-lint run newer than the failed tests run is no excuse.
+#[test]
+fn a_removal_is_refused_on_any_of_its_entrys_runs_not_only_the_newest() {
+    let s = Script::new();
+    s.ok(PRIOR, &prior(&ejected(&["2026-12-15T00:30:00Z"]), PUSHED));
+    let runs = r#"[{"databaseId":12,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"completed","conclusion":"success","createdAt":"2026-12-15T00:02:00Z"},{"databaseId":11,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"completed","conclusion":"failure","createdAt":"2026-12-15T00:01:00Z"},{"databaseId":10,"headBranch":"gh-readonly-queue/main/pr-42-aaaa","status":"completed","conclusion":"failure","createdAt":"2026-12-14T23:00:00Z"}]"#;
+    s.ok(RUNS, runs);
+    s.ok("gh run view 11 ", "shard (unit, 7)\n");
+    let (rc, line) = queued();
+    assert_eq!(rc, 1);
+    assert!(
+        line.contains("; run 11, failed: shard (unit, 7))"),
+        "{line}"
+    );
+    assert_eq!(
+        s.count(JOBS),
+        1,
+        "the passed run and the run before the push are not read"
+    );
+}
+
+/// A shard that ran out its deadline is a red of the code, never the runner's (docs/ci.md).
+#[test]
+fn a_timed_out_job_is_read_as_red_not_infra() {
+    let s = Script::new();
+    s.ok(PRIOR, &prior(&ejected(&["2026-12-15T00:30:00Z"]), PUSHED));
+    s.ok(RUNS, &runs("completed", "failure"));
+    s.ok(JOBS, "shard (integ, 2)\n");
+    let (rc, _) = queued();
+    assert_eq!(rc, 1);
+    let read = s
+        .log()
+        .into_iter()
+        .find(|l| l.starts_with("gh run view 9 "))
+        .unwrap();
+    assert!(read.contains(r#".conclusion == "timed_out""#), "{read}");
 }
 
 #[test]
@@ -448,7 +485,7 @@ fn a_removal_whose_merge_group_run_is_not_found_is_refused_naming_that() {
     let (rc, line) = queued();
     assert_eq!(rc, 1);
     assert!(
-        line.contains("removed at 2026-12-15T00:30:00Z, its merge_group run not found"),
+        line.contains("removed at 2026-12-15T00:30:00Z, its merge_group runs not found"),
         "{line}"
     );
     assert_eq!(s.count("gh pr merge"), 0);

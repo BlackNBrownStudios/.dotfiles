@@ -3,10 +3,10 @@
 //! behind it. On 2026-12-29 dispatch's headless landings and lander sessions re-enqueued #7302, #7283, #7286 and #7325
 //! three times each at a head the queue had removed, which made most of the day's 55 failed queue runs (ar-12031).
 //! A removal counts when it came after the head reached the forge: its first check suite's createdAt (the push), else
-//! its committedDate. One removal whose run failed no job (only cancelled or timed-out ones, the runner's fault) gets
-//! one more enqueue, as a PR's infra red gets one rerun per head. A read that fails holds nothing, with a line.
+//! its committedDate. One removal whose merge_group runs (one per workflow) failed or timed out no job, so only
+//! cancelled ones (the runner's fault), gets one more enqueue, as a PR's infra red gets one rerun per head. A read that fails holds nothing, with a line.
 
-use super::{graphql_vars, lastline, merge_group_runs, pull, queue_run, run_jobs};
+use super::{graphql_vars, lastline, merge_group_runs, pull, run_jobs, RED_JOBS};
 use crate::call::emit;
 use crate::json::{self, Value};
 use crate::land::pr::Pr;
@@ -18,9 +18,6 @@ const QUERY: &str = "query($o: String!, $r: String!, $n: Int!, $h: GitObjectID!)
 
 /// GitHub's reason for a removal on a red merge_group run (lowercase from gh, upper from the schema).
 const FAILED_CHECKS: &str = "failed_checks";
-
-/// The names of a run's jobs that failed, not counting cancelled or timed-out ones.
-const FAILURE_JOBS: &str = r#"[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")"#;
 
 /// The line that refuses the enqueue of HEAD, or None to enqueue it.
 pub(super) fn refusal(pr: &Pr, base: &str, head: &str) -> Option<String> {
@@ -45,13 +42,13 @@ pub(super) fn refusal(pr: &Pr, base: &str, head: &str) -> Option<String> {
             reds.1.len()
         )));
     }
-    let run = match merge_group_runs(pr).and_then(|runs| queue_run(&runs, base, n, pushed)) {
-        Ok(Some([id, ..])) => id,
-        Ok(None) => {
+    let runs = match merge_group_runs(pr).and_then(|runs| entry_runs(&runs, base, n, pushed)) {
+        Ok(runs) if runs.is_empty() => {
             return Some(why(format!(
-                "removed at {last}, its merge_group run not found"
+                "removed at {last}, its merge_group runs not found"
             )))
         }
+        Ok(runs) => runs,
         Err(e) => {
             return Some(why(format!(
                 "removed at {last}, its merge_group runs unread: {}",
@@ -59,19 +56,41 @@ pub(super) fn refusal(pr: &Pr, base: &str, head: &str) -> Option<String> {
             )))
         }
     };
-    match run_jobs(pr, &run, FAILURE_JOBS) {
-        Ok(failed) if failed.is_empty() => {
-            emit(format!("merge: #{n}'s one queue run at this head ({run}) failed no job, only cancelled or timed-out ones, so it is enqueued once more"));
-            None
+    let mut red = Vec::new();
+    for run in &runs {
+        match run_jobs(pr, run, RED_JOBS) {
+            Ok(jobs) if jobs.is_empty() => {}
+            Ok(jobs) => red.push(format!("run {run}, failed: {jobs}")),
+            Err(e) => red.push(format!("run {run}'s jobs unread: {}", lastline(&e))),
         }
-        Ok(failed) => Some(why(format!(
-            "removed at {last}, run {run}, failed: {failed}"
-        ))),
-        Err(e) => Some(why(format!(
-            "removed at {last}, run {run}'s jobs unread: {}",
-            lastline(&e)
-        ))),
     }
+    if red.is_empty() {
+        let ids = runs.join(", ");
+        emit(format!("merge: #{n}'s one queue removal at this head failed no job in its merge_group runs ({ids}), only cancelled ones, so it is enqueued once more"));
+        return None;
+    }
+    Some(why(format!("removed at {last}; {}", red.join("; "))))
+}
+
+/// The ids of the PR's merge_group runs (`gh-readonly-queue/BASE/pr-N-`, every workflow) created at or
+/// after PUSHED that did not pass: a passed run has no red job to read.
+fn entry_runs(runs: &str, base: &str, n: &str, pushed: &str) -> Result<Vec<String>, String> {
+    let ans = json::parse(runs).ok_or("the run list is not JSON")?;
+    let Value::Arr(list) = &ans else {
+        return Err("the run list is not a list".into());
+    };
+    let prefix = format!("gh-readonly-queue/{base}/pr-{n}-");
+    Ok(list
+        .iter()
+        .filter(|r| {
+            r.at("headBranch")
+                .as_str()
+                .is_some_and(|b| b.starts_with(&prefix))
+        })
+        .filter(|r| r.at("createdAt").as_str().is_some_and(|t| t >= pushed))
+        .filter(|r| r.at("conclusion").as_str() != Some("success"))
+        .map(|r| r.at("databaseId").text())
+        .collect())
 }
 
 /// When the head reached the forge and the failed-checks removals at or after it, oldest first; None for a PR
