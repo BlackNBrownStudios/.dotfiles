@@ -52,6 +52,11 @@ impl PartialEq for Value {
 }
 
 impl Value {
+    /// Whether the value is JSON null (jq's `== null`).
+    pub fn is_null(&self) -> bool {
+        *self == Value::Null
+    }
+
     /// A number's value, whatever its written form; `None` for any other value (jq's `numbers`).
     pub fn as_f64(&self) -> Option<f64> {
         match self {

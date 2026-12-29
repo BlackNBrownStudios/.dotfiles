@@ -79,10 +79,6 @@ struct Reads {
     held: Value,
 }
 
-fn null(v: &Value) -> bool {
-    *v == Value::Null
-}
-
 fn round2(x: f64) -> Value {
     Value::Num((x * 100.0).round() / 100.0)
 }
@@ -108,7 +104,7 @@ fn doc(r: &Reads) -> Value {
         (Some(l), Some(p)) => round2(r.max * r.cores - l - p),
         _ => Value::Null,
     };
-    let held = held_text(r, units_max, null(&total));
+    let held = held_text(r, units_max, total.is_null());
     let kind = held_kind(&r.why, &held);
     let at_hold = match (load.as_f64(), pend.as_f64()) {
         (Some(l), Some(p)) if kind == "machine" && held.starts_with("load ") => round2(l + p),
@@ -199,6 +195,16 @@ fn held_kind<'a>(why: &'a str, held: &str) -> &'a str {
 
 /// The runnable items held, by gate id and cause, most first: `rec`'s, and those it does not name
 /// (`open`, the runnable less those that could start, less rec's) under the pass-wide hold `kind`.
+/// One held row: `n` items held by `kind`, its own cause.
+fn held_row(kind: &str, n: i64) -> Value {
+    let k = text(kind);
+    Value::obj(vec![
+        ("kind", k.clone()),
+        ("cause", k),
+        ("n", json::count(n as usize)),
+    ])
+}
+
 fn held_by(rec: &Value, kind: &str, open: i64) -> Value {
     let rest = open
         - rec
@@ -208,12 +214,7 @@ fn held_by(rec: &Value, kind: &str, open: i64) -> Value {
             .sum::<i64>();
     let mut all = rec.items().to_vec();
     if !kind.is_empty() && rest > 0 {
-        let k = text(kind);
-        all.push(Value::obj(vec![
-            ("kind", k.clone()),
-            ("cause", k),
-            ("n", Value::Num(rest as f64)),
-        ]));
+        all.push(held_row(kind, rest));
     }
     let groups = json::group_by(all, |r| {
         Value::Arr(vec![r.at("kind").clone(), r.at("cause").clone()])
@@ -236,17 +237,17 @@ fn held_by(rec: &Value, kind: &str, open: i64) -> Value {
 /// The headroom JSON as the lines a human reads; `settle` is the minutes a start counts.
 fn lines(d: &Value, settle: &str) -> String {
     let t = |k: &str| d.at(k).text();
-    let or_q = |k: &str| if null(d.at(k)) { "?".into() } else { t(k) };
+    let or_q = |k: &str| if d.at(k).is_null() { "?".into() } else { t(k) };
     let held = if d.at("held").truthy() {
         format!(", held: {}", t("held"))
     } else {
         String::new()
     };
     let room = match t("room_why") {
-        w if w.is_empty() || null(d.at("room_why")) => "unread".into(),
+        w if w.is_empty() || d.at("room_why").is_null() => "unread".into(),
         w => w,
     };
-    let busy = if null(d.at("cpu_busy")) {
+    let busy = if d.at("cpu_busy").is_null() {
         String::new()
     } else {
         let (a, b, c) = (t("load1"), t("load15"), t("cpu_busy"));
@@ -280,8 +281,8 @@ fn lines(d: &Value, settle: &str) -> String {
 }
 
 /// acct_room over `rows` (claude-acct room --json) on `floor`: 0 room, 1 none (and why), 2 unread.
-fn acct_room(rows: &str, floor: &str) -> (i32, String) {
-    match acct_pick(&json::parse(rows.trim()).unwrap_or_default(), floor) {
+fn acct_room(rows: &Value, floor: &str) -> (i32, String) {
+    match acct_pick(rows, floor) {
         Pick::Account(..) => (0, String::new()),
         Pick::None(unread, why) => (if unread { 2 } else { 1 }, why),
         Pick::Unread => (2, "claude-acct room --json gave no answer".into()),
@@ -290,7 +291,7 @@ fn acct_room(rows: &str, floor: &str) -> (i32, String) {
 
 /// The gate a pass reads (pace.sh gate): the dispatch hold, else every closed gate named; this
 /// machine's pace holds nothing while a worker takes a session.
-fn gate(c: &Call, t: &Table, rows: &str, record: Option<&str>) -> Result<String, String> {
+fn gate(c: &Call, t: &Table, rows: &Value, record: Option<&str>) -> Result<String, String> {
     let held = hold_why();
     if !held.is_empty() {
         return Ok(held);
@@ -300,25 +301,23 @@ fn gate(c: &Call, t: &Table, rows: &str, record: Option<&str>) -> Result<String,
     if !machine.is_empty() && t.remote_open() {
         machine.clear();
     }
-    let other = || json::parse(rows.trim()).is_some_and(|r| other_room(&r, &t.harnesses));
+    let other = || other_room(rows, &t.harnesses);
     Ok(gate_why(&room.to_string(), &acct, other, &machine))
 }
 
 /// As pass-held answers, the items claude alone may run while no account has room now (on the
 /// class floor too, a short one: it lifts a pace alone); another source's room leaves them open.
-fn room_held(c: &Call, rows: &str, items: &[Value]) -> Result<Value, String> {
+fn room_held(c: &Call, rows: &Value, items: &[Value]) -> Result<Value, String> {
     if acct_room(rows, "").0 != 1 {
         return Ok(Value::Arr(Vec::new()));
     }
     let short = acct_room(rows, "class").0 != 0;
     let n = claude_only_of(items, need(c, "--cache")?, int(c, "--ttl")?, short).len();
-    let k = text("room");
-    let row = Value::obj(vec![
-        ("kind", k.clone()),
-        ("cause", k),
-        ("n", json::count(n)),
-    ]);
-    Ok(Value::Arr(if n == 0 { Vec::new() } else { vec![row] }))
+    Ok(Value::Arr(if n == 0 {
+        Vec::new()
+    } else {
+        vec![held_row("room", n as i64)]
+    }))
 }
 
 /// The active queue items (snap.rs active), None when they do not read.
@@ -338,7 +337,12 @@ fn counts(c: &Call) -> Result<Option<Value>, String> {
 }
 
 /// The runnable items held: the pass's record `held` of them (PASS_HELD), else room_held's.
-fn held_items(c: &Call, held: Option<&str>, rows: &str, items: &[Value]) -> Result<Value, String> {
+fn held_items(
+    c: &Call,
+    held: Option<&str>,
+    rows: &Value,
+    items: &[Value],
+) -> Result<Value, String> {
     Ok(match held {
         // an unreadable record is none, as the bash's `cat 2>/dev/null` read it
         Some(f) => pass_held(
@@ -404,7 +408,7 @@ fn focus(items: &[Value]) -> (String, i64) {
 /// record of the items it held (PASS_HELD), else room_held judges them.
 fn now(c: &Call, held: Option<&str>) -> Result<Option<Value>, String> {
     let mut t = Table::load(c)?;
-    let rows = super::sys::acct(&["room", "--json"]).out;
+    let rows = json::parse(super::sys::acct(&["room", "--json"]).out.trim()).unwrap_or_default();
     let scratch = c.flag("--scratch").unwrap_or("");
     let active = active_items(scratch);
     let counts = counts(c)?;
@@ -465,7 +469,8 @@ fn headroom_op(c: &Call) -> Result<i32, String> {
         false => super::status::kept(Path::new(file), int(c, "--kept-min")?)
             .and_then(|t| json::parse(t.trim())),
     };
-    let Some(d) = kept.clone().map_or_else(|| now(c, None), |d| Ok(Some(d)))? else {
+    let from_kept = kept.is_some();
+    let Some(d) = kept.map_or_else(|| now(c, None), |d| Ok(Some(d)))? else {
         return Ok(1);
     };
     if has("--json") {
@@ -473,11 +478,11 @@ fn headroom_op(c: &Call) -> Result<i32, String> {
         return Ok(0);
     }
     print!("{}", lines(&d, need(c, "--settle-min")?));
-    let at = std::fs::metadata(file).ok().and_then(|m| m.modified().ok());
-    if let (Some(_), Some(at)) = (
-        kept,
-        at.and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()),
-    ) {
+    let at = from_kept
+        .then(|| std::fs::metadata(file).and_then(|m| m.modified()).ok())
+        .flatten()
+        .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok());
+    if let Some(at) = at {
         let at = at.as_secs() as i64;
         let (clock_at, ago) = (clock::local_clock(at), (clock::now() - at) / 60);
         emit(format!(
@@ -487,11 +492,6 @@ fn headroom_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// `headroom-write`: the headroom read now with the pass's held items, written whole beside the
-/// snapshot and renamed into place, so a pass killed in the read leaves the last one (ar-10960),
-/// then pushed to every peer: off the holder stats --room reads that copy (stats.rs), as the hop
-/// back needs a login there that hp-victus has not (ar-8965). A peer that does not answer keeps its
-/// last copy, which ages past PASS_STALE_MIN; the pass goes on either way.
 /// `file` holds `body` whole or is left as it was: the body is read in full before any write, and the temp
 /// beside it is renamed into place or removed, so a pass killed in its read leaves no temp in the synced
 /// store (ar-10960).
@@ -506,6 +506,11 @@ fn write_file(file: &str, body: &str) -> bool {
     ok
 }
 
+/// `headroom-write`: the headroom read now with the pass's held items, written whole beside the
+/// snapshot and renamed into place, so a pass killed in the read leaves the last one (ar-10960),
+/// then pushed to every peer: off the holder stats --room reads that copy (stats.rs), as the hop
+/// back needs a login there that hp-victus has not (ar-8965). A peer that does not answer keeps its
+/// last copy, which ages past PASS_STALE_MIN; the pass goes on either way.
 fn write_op(c: &Call) -> Result<i32, String> {
     let held = need(c, "--held")?;
     let Some(d) = now(c, Some(held).filter(|f| !f.is_empty()))? else {
@@ -596,17 +601,17 @@ mod tests {
         assert_eq!(d.at("load_cap").f(), 12.8);
         assert_eq!(d.at("load_room").f(), 5.8);
         assert_eq!(d.at("cpu_busy").f(), 6.5);
-        assert!(null(d.at("held")) && null(d.at("held_kind")));
+        assert!(d.at("held").is_null() && d.at("held_kind").is_null());
         // NEGATIVE CONTROL: the starts unknown leave the room unknown, never the cap less the load
         let d = doc(&Reads {
             pending: None,
             ..reads()
         });
-        assert!(null(d.at("load_room")) && null(d.at("starting")));
+        assert!(d.at("load_room").is_null() && d.at("starting").is_null());
         // an unread 1-min load is no load, and an unread busy no cpu_busy
         let load = ["".into(), "-".into(), "-".into(), "-".into()];
         let d = doc(&Reads { load, ..reads() });
-        assert!(null(d.at("load")) && null(d.at("cpu_busy")) && null(d.at("load1")));
+        assert!(d.at("load").is_null() && d.at("cpu_busy").is_null() && d.at("load1").is_null());
     }
 
     #[test]
@@ -616,7 +621,7 @@ mod tests {
             ..reads()
         });
         assert_eq!(d.at("held_kind").text(), "state");
-        assert!(null(d.at("fleet_max")) && null(d.at("total_live")));
+        assert!(d.at("fleet_max").is_null() && d.at("total_live").is_null());
         let d = doc(&Reads {
             own_free: 0,
             workers_free: 0,
@@ -634,7 +639,7 @@ mod tests {
             ..reads()
         });
         assert_eq!(d.at("held").text(), "nothing runnable");
-        assert!(null(d.at("held_kind")));
+        assert!(d.at("held_kind").is_null());
         let why = "load 13.0 on 16 cores is over the 0.8 pace".to_string();
         let d = doc(&Reads {
             why: why.clone(),
