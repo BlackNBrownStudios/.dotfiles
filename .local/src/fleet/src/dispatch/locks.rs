@@ -1037,17 +1037,17 @@ mod tests {
         let none = HashSet::new();
         let sweep = holds("sweep", "o/r#1");
         assert!(sweep.is_empty(), "{sweep:?}");
-        let r = split(&queued, &sweep, &none);
+        let r = split(&queued, &sweep, &none, |_| None);
         assert_eq!((r.kept.len(), r.held.len()), (5, 0));
         // NEGATIVE CONTROL: a PR that rewrites x/f7.sh still holds the item naming it, its two-line
         // doc fix does not; a binary file and a 0-line change have no count, so they lock
-        let r = split(&queued, &holds("rewrite", "o/r#2"), &none);
+        let r = split(&queued, &holds("rewrite", "o/r#2"), &none, |_| None);
         let why: Vec<String> = r.held.iter().map(|i| i.at("held").to_json()).collect();
         assert_eq!(
             why,
             [r#"{"gate":"files","by":"rewrite","lock":"p:x/f7.sh"}"#]
         );
-        let held = split(&queued, &holds("bin", "o/r#3"), &none).held;
+        let held = split(&queued, &holds("bin", "o/r#3"), &none, |_| None).held;
         assert_eq!(held.len(), 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
