@@ -5,6 +5,7 @@
 
 use super::super::tests::{scripted, FJ_CHECKS as READ, HEAD};
 use super::super::{Gate, Land, Stop, EX_CONFLICT};
+use super::catchup::{ABORT, LOOSE, PUSH};
 use super::Up;
 use crate::test_util::calls::Script;
 
@@ -17,14 +18,10 @@ const BEHIND: &str = "git rev-list --count HEAD..origin/main";
 const AHEAD: &str = "git merge-base --is-ancestor origin/main HEAD";
 const TRIAL: &str = "git -C . merge-tree --write-tree HEAD origin/main";
 const MERGE: &str = "git merge -q";
-const ABORT: &str = "git merge --abort";
-const PUSH: &str = "git push -q origin HEAD:refs/heads/pr-42";
 const OWN: &str = "git diff --name-only --no-renames mb HEAD";
 const MOVED: &str = "git diff --name-only --no-renames HEAD...origin/main";
 const OWN_HUNKS: &str = "git diff -U0 --no-renames mb HEAD --";
 const BASE_HUNKS: &str = "git diff -U0 --no-renames mb origin/main --";
-/// A non-strict base, as a Forgejo rule without block_on_outdated_branch or a branch read reads.
-const LOOSE: &str = "strict no";
 /// The board record of a landing that stops short of its merge.
 const FAILED: &str = "notes ingest record --stage land --action land-failed";
 /// agent-land's own file, which a hot-file case changes on both sides with no readable hunk (so near).
