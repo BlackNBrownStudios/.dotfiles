@@ -48,15 +48,27 @@ prune() { bash -c '. "$1/.local/src/agent-run/harnesses/agy.sh" && agy_tmp_prune
   assert_success
 }
 
-@test "agent-agy prunes the jail tmp beside its log before the run: a dispatched run never passes harness_sandbox (ar-12060)" {
+@test "agent-agy prunes the jail TMPDIR its command sets before the run: a dispatched run never passes harness_sandbox (ar-12060)" {
   mkdir -p "$T/old" "$T/live"
   echo x > "$T/old/f"
   touch -d '-2 days' "$T/old/f" "$T/old"
-  run "$REPO_ROOT/.local/bin/agent-agy" run --log "$SANDBOX/runs/agy_1.jsonl" -- bash -c 'ls "$1"' _ "$T"
+  log="$SANDBOX/runs/agy_1.jsonl"
+  run "$REPO_ROOT/.local/bin/agent-agy" run --log "$log" -- env TMPDIR="$T" sh -c 'ls "$TMPDIR"'
   assert_success
-  # NEGATIVE CONTROL: the run's own entry, fresh, is there when the run lists the tmp
-  assert_output --partial live
-  refute_output --partial old
   [ ! -e "$T/old" ]
   [ -d "$T/live" ]
+  # the run saw the pruned tmp: its own fresh entry and not the stale one (the log keeps CMD's stdout)
+  grep -qx live "$log"
+  run grep -qx old "$log"
+  assert_failure
+}
+
+@test "agent-agy prunes nothing when its command sets no absolute TMPDIR (a hand run)" {
+  mkdir -p "$SANDBOX/work/tmp/old"
+  touch -d '-2 days' "$SANDBOX/work/tmp/old"
+  cd "$SANDBOX/work"
+  # NEGATIVE CONTROL: a relative log beside a stale ./tmp, and a relative TMPDIR, leave ./tmp alone
+  run "$REPO_ROOT/.local/bin/agent-agy" run --log run.jsonl -- env TMPDIR=tmp true
+  assert_success
+  [ -d "$SANDBOX/work/tmp/old" ]
 }
