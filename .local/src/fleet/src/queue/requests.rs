@@ -15,7 +15,7 @@ use std::path::Path;
 
 /// The hours a requests answer reaches back when no rundown came before it, for `fleet-bench
 /// requests` and the shepherd's first rundown: the fixed BENCH_WINDOW_H.
-pub const WINDOW_H: i64 = 24;
+pub const WINDOW_H: i64 = 24; // mechanism: the scorecard day in hours, held equal to the fixed BENCH_WINDOW_H by a test; nothing sets it
 
 /// The queue cut of the live items a requests answer reads, as listing flags.
 macro_rules! active_cut {
