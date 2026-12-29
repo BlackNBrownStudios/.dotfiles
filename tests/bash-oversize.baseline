@@ -99,7 +99,7 @@
 .local/lib/fleet-worker-panel.sh 328
 .local/lib/forge-pr.sh 171
 .local/lib/frontmatter.sh 51
-.local/lib/git-release.sh 192
+.local/lib/git-release.sh 203
 .local/lib/inbox-epics.sh 145
 .local/lib/lab-feed.sh 95
 .local/lib/machine-mode.sh 48
@@ -162,7 +162,7 @@
 .local/src/inbox-triage/lib/vague.sh 185
 .local/src/judge-eval/judge-eval 601
 .local/src/project-map/lib/scaffold.sh 94
-.local/src/release-state/release-state 580
+.local/src/release-state/release-state 581
 .local/src/skill-drift/lib/refs.sh 275
 .local/src/skill-drift/lib/run.sh 109
 .local/src/skill-drift/lib/static.sh 201
