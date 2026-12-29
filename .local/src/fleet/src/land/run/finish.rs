@@ -519,6 +519,9 @@ impl Land {
 }
 
 #[cfg(test)]
+mod plan;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -5,69 +5,6 @@
 
 load 'common'
 
-@test "--plan ticks exactly the named phase" {
-  run "$LAND" 42 --item ship --plan "$PLAN" --phase "6. agent-land"
-  assert_success
-  run cat "$PLAN"
-  assert_output - <<'EOF'
-## Phases
-
-- [x] 1. done already (#1)
-- [x] 6. agent-land (o/r#42)
-- [ ] 7. gate-then-land
-- [ ] 6b. not this one
-EOF
-}
-
-@test "the plan's rows: close with the PR's proof on its last phase only, each on its own board and lane" {
-  printf '%s\n' '# plan' 'epic: ar-1' 'rows: ucp-134, AR-9 zz-77' '' '## Phases' '' '- [ ] 1. first' '- [ ] 2. last' >"$PLAN"
-  jq -n '{rows: [{profile: "bnb", project: "game", owner: "human", id: "ucp-134", state: "open"},
-    {profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"},
-    {profile: "personal", project: "dotfiles", owner: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
-  item one 'board:dotfiles:first' agent
-  run "$LAND" 42 --item one --plan "$PLAN" --phase "1. first"
-  assert_success
-  refute_output --partial 'rows:'
-  run grep -c 'done ucp-134\|done ar-9' "$LOG"
-  assert_output 0
-  item two 'board:dotfiles:last' agent
-  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
-  : >"$LOG"
-  run "$LAND" 42 --item two --plan "$PLAN" --phase "2. last"
-  assert_success
-  assert_line 'rows: closed ar-9 on agent-runtime'
-  assert_line 'rows: closed ucp-134 on game'
-  assert_line 'rows: zz-77 is not one open row on any board, left as is'
-  assert_line --index -1 'landed #42'
-  run grep -E 'done (ucp-134|ar-9|ar-1)' "$LOG"
-  assert_output - <<'EOF2'
-notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42 commit:fedcba987654
-notes --profile bnb ptask game done ucp-134 --proof pr:o/r#42 commit:fedcba987654
-EOF2
-}
-
-@test "an item's takes: closes with its own PR, not the plan's last phase; dry-run names them (ar-6921)" {
-  printf '%s\n' '# plan' '' '## Phases' '' '- [ ] 1. first (independent), takes board row ucp-134' '- [ ] 2. last' >"$PLAN"
-  jq -n '{rows: [{profile: "bnb", project: "game", owner: "human", id: "ucp-134", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
-  item one 'board:dotfiles:first' agent '' 'game:ucp-134'
-  run "$LAND" 42 --item one --plan "$PLAN" --phase "1. first" --dry-run
-  assert_line 'rows: close ucp-134 with pr:42, the rows the item takes (takes:)'
-  # NEGATIVE CONTROL: an item with no takes: closes nothing, whatever its plan line says.
-  item two 'board:dotfiles:last' agent
-  run "$LAND" 42 --item two --plan "$PLAN" --phase "2. last" --dry-run
-  refute_output --partial 'rows:'
-  run "$LAND" 42 --item one --plan "$PLAN" --phase "1. first"
-  assert_success
-  assert_line 'rows: closed ucp-134 on game'
-  run grep -E 'done ucp-134' "$LOG"
-  assert_output 'notes --profile bnb ptask game done ucp-134 --proof pr:o/r#42 commit:fedcba987654'
-  # A real landing of an item with no takes: still ticks its phase.
-  run "$LAND" 43 --item two --plan "$PLAN" --phase "2. last"
-  assert_success
-  assert_line 'plan: ticked "2. last"'
-  assert_line --index -1 'landed #43'
-}
-
 @test "an item's takes: close before its move to done pulls the rows after it, one held in Waiting too (ar-11160)" {
   # add --plan gates a phase's other rows #after/ the row it runs on, so they wait there and the move pulls them.
   jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-7", state: "doing"},
@@ -83,20 +20,6 @@ EOF2
   # The move's record (notes ingest item-moved) comes after the taken rows close and before the item's own row.
   run sh -c "grep -E 'item-moved .*--to done|done ar-[0-9]' '$LOG' | grep -oE 'to done|done ar-[0-9]+'"
   assert_output $'done ar-8\ndone ar-9\nto done\ndone ar-7'
-}
-
-@test "a re-run on an item already done closes the rows it takes that the first run left open (ar-11160)" {
-  jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-7", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
-  item phase 'board:agent-runtime:ar-7' agent '' 'agent-runtime:ar-8'
-  run "$LAND" 42 --item phase
-  assert_success
-  # NEGATIVE CONTROL: the first run's board feed held no ar-8, so it closed none.
-  run grep -c 'done ar-8' "$LOG"
-  assert_output 0
-  jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-8", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
-  run "$LAND" 42 --item phase
-  assert_success
-  assert_line 'rows: closed ar-8 on agent-runtime'
 }
 
 @test "loose: a phase whose item filed open rows no phase line takes is refused before the merge, naming both ways out" {
@@ -142,113 +65,6 @@ EOF2
   run "$LAND" 42 --item two
   assert_success
   refute_output --partial 'loose'
-}
-
-@test "a row another open item still works stays open for that item's landing (ar-1793)" {
-  item twin 'board:dotfiles:ship it' agent
-  run "$LAND" 42 --item ship
-  assert_success
-  assert_line 'board: left "ship it" open, twin still works it (its landing closes it; if it is dropped: notes ptask dotfiles --owner agent done ship it --proof pr:o/r#42 commit:fedcba987654)'
-  assert_line --index -1 'landed #42'
-  run board_calls
-  assert_output ''
-  # NEGATIVE CONTROL: the last item on the row to land closes it.
-  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
-  run "$LAND" 42 --item twin
-  assert_success
-  assert_line 'board: closed "ship it" with pr:o/r#42 commit:fedcba987654'
-  run board_calls
-  assert_output 'notes ptask dotfiles --owner agent done ship it --proof pr:o/r#42 commit:fedcba987654'
-}
-
-@test "a plan or phase row another open item still works stays open; the rest close (ar-1793)" {
-  printf '%s\n' '# plan' 'rows: ucp-134 ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
-  jq -n '{rows: [{profile: "bnb", project: "game", owner: "human", id: "ucp-134", state: "open"},
-    {profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
-  item fixer 'board:game:UCP-134' human bnb
-  run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
-  assert_success
-  assert_line 'rows: ucp-134 left open, fixer still works it (if it is dropped: notes --profile bnb ptask game done ucp-134 --proof pr:o/r#42 commit:fedcba987654)'
-  assert_line 'rows: closed ar-9 on agent-runtime'
-  run grep -E 'done (ucp-134|ar-9)' "$LOG"
-  assert_output 'notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42 commit:fedcba987654'
-}
-
-@test "a plan row another open item holds only through its takes: stays open, matched without case (ar-10893)" {
-  printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
-  jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
-  item taker human '' '' 'agent-runtime:AR-9'
-  run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
-  assert_success
-  assert_line 'rows: ar-9 left open, taker still works it (if it is dropped: notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42 commit:fedcba987654)'
-  run grep -c ' done ar-9' "$LOG"
-  assert_output 0
-}
-
-@test "a queue that cannot be read past the merge leaves the rows open with the command, and the plan still ticks (ar-1793)" {
-  printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
-  jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
-  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the landing calls the queue in process (kept.rs)
-  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
-  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != owner-check ] || exit 1' '[ "$1" != close-merged ] || exit 75' 'exec "${0%/*}/agent-queue.real" "$@"' >"$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
-  run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
-  assert_success
-  assert_line 'board: agent-queue owner-check failed, so "ship it" is not known free of another open item; close by hand: notes ptask dotfiles --owner agent done ship it --proof pr:o/r#42 commit:fedcba987654'
-  assert_line 'plan: ticked "1. only"'
-  assert_line 'rows: agent-queue close-merged failed (exit 75); close by hand: ar-9'
-  assert_line --index -1 'landed #42'
-  run grep -c ' done ' <(board_calls)
-  assert_output 0
-}
-
-@test "the plan's rows: a deferred phase leaves them open; --dry-run names them only on the last phase" {
-  printf '%s\n' 'rows: ucp-134' '## Phases' '- [ ] 1. first' '- [ ] 2. last' >"$PLAN"
-  jq -n '{rows: [{profile: "bnb", project: "game", owner: "human", id: "ucp-134", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
-  run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. first" --dry-run
-  refute_output --partial 'rows:'
-  sed -i 's/^- \[ \] 1. first/- [x] 1. first (#41)/' "$PLAN"
-  run "$LAND" 42 --item ship --plan "$PLAN" --phase "2. last" --dry-run
-  assert_line 'rows: close ucp-134 with pr:42, the plan'"'"'s last phase'
-  sed -i 's/^- \[x\] 1. first (#41)/- [-] 1. first: deferred, ar-2/' "$PLAN"
-  run "$LAND" 42 --item ship --plan "$PLAN" --phase "2. last"
-  assert_success
-  assert_line 'rows: left open, the plan deferred a phase: ucp-134'
-  run grep -c 'done ucp-134' "$LOG"
-  assert_output 0
-}
-
-@test "the plan's rows: a superseded plan's last phase does not close them, its other phases are another plan's (ar-3466)" {
-  printf '%s\n' '# Plan' '' 'Superseded by #7' 'rows: ucp-134' '## Phases' '- [ ] 1. first' '- [ ] 2. last' >"$PLAN"
-  jq -n '{rows: [{profile: "bnb", project: "game", owner: "human", id: "ucp-134", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
-  run "$LAND" 42 --item ship --plan "$PLAN" --phase "2. last" --dry-run
-  refute_output --partial 'rows: close ucp-134'
-  run "$LAND" 42 --item ship --plan "$PLAN" --phase "2. last"
-  assert_success
-  assert_line 'rows: left open, the plan is superseded: ucp-134'
-}
-
-@test "the plan's rows: a board step that fails is a line with the command, and the landing still finishes" {
-  printf '%s\n' 'rows: ucp-134' '## Phases' '- [ ] 6. agent-land' >"$PLAN"
-  jq -n '{rows: [{profile: "bnb", project: "game", owner: "human", id: "ucp-134", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
-  cat >"$SANDBOX/bin/notes" <<EOF2
-#!/usr/bin/env bash
-case "\$*" in *'done ucp-134'*) echo 'no open row ucp-134' >&2; exit 1 ;; esac
-exec bash "$REPO_ROOT/tests/helpers/stubs/notes" "\$@"
-EOF2
-  chmod +x "$SANDBOX/bin/notes"
-  run "$LAND" 42 --item ship --plan "$PLAN" --phase "6. agent-land"
-  assert_success
-  assert_line 'rows: ucp-134 not closed (no open row ucp-134): notes --profile bnb ptask game done ucp-134 --proof pr:o/r#42 commit:fedcba987654'
-  assert_line --index -1 'landed #42'
-}
-
-@test "a phase that matches no unchecked line is refused before anything runs" {
-  run "$LAND" 42 --item ship --plan "$PLAN" --phase "9. missing"
-  assert_failure 2
-  assert_output --partial '0 unchecked lines'
-  run ran
-  assert_output ''
 }
 
 @test "--dry-run prints every step and runs nothing" {
@@ -847,59 +663,6 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   assert_output --partial "sub pins ${C1:0:8}, an ancestor"
 }
 
-@test "--plan on a pointer stub ticks the canonical plan, and the stub's own line beside it (ar-2513)" {
-  printf '%s\n' '## Phases' '' '- [x] 1. first (#1)' '- [ ] 2. gate-then-land' '- [ ] 3. last' >"$SANDBOX/canon.md"
-  printf '%s\n' "Phase 2 of $SANDBOX/canon.md" '' '## Phases' '' '- [ ] 2. gate-then-land' >"$SANDBOX/stub.md"
-  run "$LAND" 42 --item ship --plan "$SANDBOX/stub.md" --phase "2. gate-then-land"
-  assert_success
-  assert_line "plan: $SANDBOX/stub.md is a pointer stub; its phases are in $SANDBOX/canon.md"
-  run cat "$SANDBOX/canon.md"
-  assert_output - <<'EOF2'
-## Phases
-
-- [x] 1. first (#1)
-- [x] 2. gate-then-land (o/r#42)
-- [ ] 3. last
-EOF2
-  run grep -c '^- \[x\] 2. gate-then-land (o/r#42)$' "$SANDBOX/stub.md"
-  assert_output 1
-  # negative control: a phase the canonical plan lacks is refused, whatever the stub says
-  printf '%s\n' "Phase 2 of $SANDBOX/canon.md" '' '## Phases' '' '- [ ] 9. nope' >"$SANDBOX/stub.md"
-  run "$LAND" 42 --item ship --plan "$SANDBOX/stub.md" --phase "9. nope"
-  assert_failure
-  assert_output --partial "plan: 0 unchecked lines"
-}
-
-@test "board step on a row already ticked still lands and ticks --plan (ar-4189)" {
-  item fix 'board:game:gm-1' human
-  jq -n '{rows: [], done: [{project: "game", owner: "human", id: "gm-1", state: "done"}]}' >"$NOTES_FIXTURE/board.json"
-  mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
-  printf '#!/usr/bin/env bash\ncase " $* " in *" done "*) echo "no open task matches '\''gm-1'\'' in game" >&2; exit 1 ;; esac\nexec "%s" "$@"\n' "$SANDBOX/notes.ok" >"$SANDBOX/bin/notes"
-  chmod +x "$SANDBOX/bin/notes"
-  run "$LAND" 42 --item fix --plan "$PLAN" --phase "6. agent-land"
-  mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
-  assert_success
-  assert_line 'board: "gm-1" was already closed, left as is'
-  assert_line 'plan: ticked "6. agent-land"'
-  assert_line --index -1 'landed #42'
-}
-
-@test "board step on a row no board lists as done on its project, or one dropped, lands as a line and still ticks --plan (ar-4189)" {
-  item fix 'board:game:gm-1' human
-  jq -n '{rows: [], done: [{project: "other", owner: "human", id: "gm-1", state: "done", marker: "id:gm-1 done:2026-11-01"},
-    {project: "game", owner: "human", id: "gm-1", state: "done", marker: "id:gm-1 dropped:2026-11-02"}]}' >"$NOTES_FIXTURE/board.json"
-  mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
-  printf '#!/usr/bin/env bash\ncase " $* " in *" done "*) echo "no open task matches '\''gm-1'\'' in game" >&2; exit 1 ;; esac\nexec "%s" "$@"\n' "$SANDBOX/notes.ok" >"$SANDBOX/bin/notes"
-  chmod +x "$SANDBOX/bin/notes"
-  run "$LAND" 42 --item fix --plan "$PLAN" --phase "6. agent-land"
-  mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
-  assert_success
-  assert_line 'board: "gm-1" is neither open nor done on game (no open task matches '\''gm-1'\'' in game), left as is'
-  refute_output --partial 'was already closed'
-  assert_line 'plan: ticked "6. agent-land"'
-  assert_line --index -1 'landed #42'
-}
-
 # hand_plan (ar-8335): an item that names no plan, landed with no --plan, ticks the one approved plan its board row has.
 hand_plan_fixture() {
   HP_STORE="$HOME/.agent/plans"
@@ -976,37 +739,4 @@ hand_plan_fixture() {
   "$SANDBOX/bin/agent-queue" set hand "plan=$PLAN" >/dev/null
   run "$LAND" 42 --item hand --dry-run
   refute_output --partial 'approved plan for'
-}
-
-@test "a plan or taken row notes refuses for open children is un-started, not left started or failed (ar-8343)" {
-  printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
-  jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
-  mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
-  printf '#!/usr/bin/env bash\ncase "$*" in *" done ar-9 "*) printf "notes %%s\\n" "$*" >>"$NOTES_FIXTURE/calls.log"; echo "ar-9 has 2 open child row(s) (ar-10 ar-11); a parent is not closed over open children" >&2; exit 1 ;; esac\nexec bash "$REPO_ROOT/tests/helpers/stubs/notes" "$@"\n' >"$SANDBOX/bin/notes"
-  chmod +x "$SANDBOX/bin/notes"
-  run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
-  mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
-  assert_success
-  assert_line 'ship: board row ar-9 un-started, it closes with its open children (ar-10 ar-11)'
-  refute_output --partial 'rows: ar-9 not closed'
-  assert_line --index -1 'landed #42'
-  run grep -E ' (done|unstart) ar-9' "$LOG"
-  assert_output - <<'EOF2'
-notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42 commit:fedcba987654
-notes --profile personal ptask agent-runtime --owner agent unstart ar-9
-EOF2
-}
-
-@test "a close notes refuses for another reason is still a line with the command, never an un-start (ar-8343)" {
-  printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
-  jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
-  mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
-  printf '#!/usr/bin/env bash\ncase "$*" in *" done ar-9 "*) echo "board locked" >&2; exit 1 ;; esac\nexec bash "$REPO_ROOT/tests/helpers/stubs/notes" "$@"\n' >"$SANDBOX/bin/notes"
-  chmod +x "$SANDBOX/bin/notes"
-  run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
-  mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
-  assert_success
-  assert_line 'rows: ar-9 not closed (board locked): notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42 commit:fedcba987654'
-  run grep -c ' unstart ' "$LOG"
-  assert_output 0
 }
