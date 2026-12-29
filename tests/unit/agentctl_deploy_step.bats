@@ -177,6 +177,33 @@ EOS
   assert_equal "$(cat "$SANDBOX/applies")" "--limit h-x --check --diff"
 }
 
+# ar-12082: an ansible --check --diff prints a templated secret, and step_fail points sessions at both files it went to.
+@test "a check run's diff body reaches neither the inbox log nor stdout, the runner's stdout.log; its headers and other lines do" {
+  upstream >/dev/null
+  am_task 'apply-stub --limit h-x'
+  cat > "$SANDBOX/bin/apply-stub" <<'EOS'
+#!/usr/bin/env bash
+out=$'TASK [x : env file] ***\n--- before: /etc/app/env\n+++ after: /etc/app/env\n@@ -1,2 +1,2 @@\n DB_PASS=context-s3cret\n-API_KEY=old-s3cret\n\e[0;32m+API_KEY=new-s3cret\e[0m\nfatal: [h-x]: FAILED! => check-said-no'
+  printf '%s\n' "$out" | tee "$SANDBOX/raw"
+  exit 2
+EOS
+  chmod +x "$SANDBOX/bin/apply-stub"
+  run "$STEP_BIN" after-merge-abc-42-x-r
+  assert_failure 1
+  assert_output --partial 'deploy-step: FAILED: the check run exited 2 on state, so nothing was applied'
+  log="$AGENTCTL_INBOX/after-merge-abc-42-x-r.log"
+  for secret in context-s3cret old-s3cret new-s3cret; do
+    refute_output --partial "$secret"
+    run grep -c "$secret" "$log"
+    assert_output 0
+  done
+  run cat "$log"
+  assert_output --partial $'--- before: /etc/app/env\n+++ after: /etc/app/env\n@@ -1,2 +1,2 @@\n[3 diff lines dropped'
+  assert_output --partial 'fatal: [h-x]: FAILED! => check-said-no'
+  # NEGATIVE CONTROL: the run did print every secret, so the filter, not a quiet stub, kept them out
+  assert_equal "$(grep -c s3cret "$SANDBOX/raw")" 3
+}
+
 # ar-10657: home-config's mon-hel1 and helm steps had no Command: line, so each merge to apps/monitoring/ held a session.
 @test "an after-merge item with no Command: line runs its step once as written, at the base's tip (ar-10657)" {
   tip=$(upstream)

@@ -20,7 +20,9 @@
 #   carries its own check (ar-10657). A "Roles: all" item (an inventory, group_vars or playbook change) runs only
 #   "<command> --check --diff" and applies nothing (ar-10930): WORKED when every host of its PLAY RECAP shows
 #   changed=0 failed=0 unreachable=0, else FAILED naming those hosts as the --limit list the session applies with.
-# Its output goes to stdout, which the agentctl run ledger keeps, and to $INBOX/<slug>.log.
+# Its output goes to stdout, which the agentctl run ledger keeps, and to $INBOX/<slug>.log, each run's less its diff
+# lines (drop_diff): a --check --diff prints a templated secret, and step_fail points sessions at both files
+# (ar-12082). A session reads the diff by re-running the check where it runs.
 # WORKED when the step exits 0; FAILED when a run exits non-zero (a failed check run applies nothing), the checkout
 # lacks the merge or does not fast-forward, or the item, its step or the tools host cannot be read. reap_jobs closes
 # the item on that word, and a FAILED one files one session carrying this run's output (the conf's JOB_FAIL=session;
@@ -117,8 +119,35 @@ not_clean() {
     END { if (!hosts) exit 1; printf "%s", bad }'
 }
 
+# drop_diff: stdin less every line that can quote a changed file, color codes cut first: inside a diff block (from a
+# `--- `/`+++ ` header pair or an `@@` hunk line to the first line that is not diff syntax) every body line, context
+# included; outside one every line starting + or -; and any line holding an escape that is not a leading CSI. Headers
+# and hunk lines stay, and one line in place of the first dropped says how many went. The same rule as the -fix
+# task's drop_diff_lines (fleet dispatch startrows.rs, ar-10715), which guards the queue as this guards the logs; a
+# templated password has no shape a pattern scrub could match, so the whole line goes (ar-12082).
+drop_diff() {
+  sed 's/\x1b\[[0-9;]*m//g' | awk '
+    { l = $0; while (match(l, /^\033\[[0-?]*[ -\/]*[@-~]/)) l = substr(l, RLENGTH + 1)
+      raw[NR] = $0; line[NR] = l; ok[NR] = !index(l, "\033") }
+    function hdr(a, b) { return ok[a] && ok[b] && line[a] ~ /^--- / && line[b] ~ /^\+\+\+ / }
+    END {
+      for (i = 1; i <= NR; i++) {
+        c = substr(line[i], 1, 1)
+        if (!ok[i]) drop = 1
+        else if (hdr(i, i + 1) || (i > 1 && hdr(i - 1, i)) || line[i] ~ /^@@/) { diff = 1; drop = 0 }
+        else if (diff && (c == "" || index(" +-\\", c))) drop = 1
+        else { diff = 0; drop = c == "+" || c == "-" }
+        if (!drop) { out[++kept] = raw[i]; continue }
+        if (!n++) at = kept + 1
+      }
+      note = "[" n " diff lines dropped: a --diff can print a templated secret; re-run the check where it runs to read them]"
+      for (i = 1; i <= kept; i++) { if (n && i == at) print note; print out[i] }
+      if (n && at > kept) print note
+    }'
+}
+
 for run in "${runs[@]}"; do
-  fleet_host_run "$host" bash -c 'cd "$1" && eval "$2"' deploy-step "$dir" "$run" 2>&1 | tee -a "$log"
+  fleet_host_run "$host" bash -c 'cd "$1" && eval "$2"' deploy-step "$dir" "$run" 2>&1 | drop_diff | tee -a "$log"
   rc=${PIPESTATUS[0]}
   if [ -n "$check_only" ]; then
     # ansible exits non-zero on a failed or unreachable host, so the recap, not the exit code, says which hosts.
