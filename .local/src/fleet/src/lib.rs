@@ -421,6 +421,8 @@ pub mod front {
 
 #[cfg(test)]
 pub(crate) mod test_util {
+    pub mod calls;
+
     use std::fs;
     use std::path::{Path, PathBuf};
 
