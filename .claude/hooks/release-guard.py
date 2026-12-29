@@ -143,7 +143,7 @@ def branch_side(d, side):
 
 
 def check_push(d, argv, i):
-    _, specs, flags = FORGE.push_argv(argv[i + 1 :])
+    remote, specs, flags = FORGE.push_argv(argv[i + 1 :])
     every = next((a for a in flags if a in PUSH_ALL_TAGS), None)
     if every:
         return deny("git push %s" % every, "push every local tag, release tags included")
@@ -156,25 +156,25 @@ def check_push(d, argv, i):
             spec = specs[k + 1]
         src, _, dst = spec.lstrip("+").partition(":")
         # git names a bare destination after its source's kind, so a branch pushed to a new name
-        # (`HEAD:fix-v1.2-bug`) makes a branch, unless that name is a tag here or on origin, which
-        # git would write instead; an origin that does not answer keeps the deny (ar-11899)
+        # (`HEAD:fix-v1.2-bug`) makes a branch, unless that name is a tag here or on the remote pushed
+        # to, which git would write instead; a remote that does not answer keeps the deny (ar-11899)
         if dst and release_tag(dst) and not dst.startswith("refs/") and branch_side(d, src) and not (
-                FORGE.git(d, "rev-parse", "-q", "--verify", "refs/tags/" + dst)) and origin_tags(d, None, [dst]) == set():
+                FORGE.git(d, "rev-parse", "-q", "--verify", "refs/tags/" + dst)) and origin_tags(d, None, [dst], remote) == set():
             dst = ""
         if any(pushes_tag(d, side) for side in (src, dst) if side):
             return deny("git push %s" % spec, "push or delete a release tag")
     return None
 
 
-def origin_tags(cwd, slug, tags):
+def origin_tags(cwd, slug, tags, remote="origin"):
     """The subset of tags origin holds, or None when it cannot tell. One ls-remote for all of
     them, well under the hook's 10 s timeout. Origin is the clone of <owner>/<repo> project-map
-    lists, else its GitHub URL, else cwd's."""
+    lists, else its GitHub URL, else cwd's remote (a name or URL, origin unless given)."""
     if slug:
         clone = FORGE.clone_for(slug)
         where = (clone, "origin") if clone and os.path.isdir(clone) else (cwd, "https://github.com/%s.git" % slug)
     else:
-        where = (cwd, "origin")
+        where = (cwd, remote)
     try:
         r = subprocess.run(["git", "-C", where[0] or "/", "ls-remote", "--tags", where[1]]
                            + ["refs/tags/" + t for t in tags], capture_output=True, text=True, timeout=4)

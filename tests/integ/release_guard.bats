@@ -220,4 +220,13 @@ allowed() { assert_success; assert_output ''; }
     run at "$T/game" "$c"
     denied
   done
+  # The tag is on the remote pushed to, not on origin: that remote decides.
+  g init --bare -b main "$T/forge.git"
+  g -C "$T/game" remote add forge "$T/forge.git"
+  g -C "$T/game" push forge refs/tags/v0.6.0
+  g -C "$T/game" tag -d v0.6.0
+  run at "$T/game" 'git push forge +HEAD:v0.6.0'
+  denied
+  run at "$T/game" 'git push origin HEAD:v0.6.0'
+  allowed
 }
