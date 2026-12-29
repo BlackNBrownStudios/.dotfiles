@@ -7,6 +7,19 @@ metadata:
   tags: [agents, fleet, dispatch, queue, board]
   system: [dispatch]
   reviewed: 2026-11-18
+  # An agent reopens a conversation only through start_resumed, which pins the model, target and park ledger.
+  # A headless claude -p --resume is a question, not a relaunch. The two rows share one wrapper list; change both.
+  replaces:
+    - match: |-
+        (?m)(?:^|[;&|(){}])[ \t]*(?:\w+=\S*[ \t]+)*(?:(?:\S*/)?(?:exec|env|nohup|command|then|do|setsid|timeout|sudo|nice|ionice|time|stdbuf|ssh)(?:[ \t]+[^\s;&|]+)*?[ \t]+)?(?:\S*/)?claude(?![^;&|\n]*[ \t](?:-p|--print)(?=[\s;&|)]|$))[ \t]+(?:[^;&|\n]*[ \t])?(?:--resume|-r)(?=[\s=;&|)]|$)
+      panes: true
+      use: "fleet-dispatch start --resume <session id> --item <slug> --session <name> --cwd <dir>"
+      why: "a raw claude --resume skips the model pin, the token env and the park ledger (2026-12-24: 4d42bcf6 on razer-laptop relaunched by hand said Not logged in and kept origin run, ar-11974)"
+    - match: |-
+        (?m)(?:^|[;&|(){}])[ \t]*(?:\w+=\S*[ \t]+)*(?:(?:\S*/)?(?:exec|env|nohup|command|then|do|setsid|timeout|sudo|nice|ionice|time|stdbuf|ssh)(?:[ \t]+[^\s;&|]+)*?[ \t]+)?(?:\S*/)?claude-acct[ \t]+run[ \t]+(?:[^;&|\n]*[ \t])?(?:--resume|-r)(?=[\s=;&|)]|$)
+      panes: true
+      use: "fleet-dispatch start --resume <session id> --item <slug> --session <name> --cwd <dir>"
+      why: "claude-acct run -r by hand records no dispatch started line and no park ledger, and the item keeps origin run (ar-11974)"
 ---
 
 # fleet-dispatch
