@@ -1,6 +1,7 @@
 #!/bin/bash
-# One-shot janitor: move stale ~/.agent/plans/ subdirs into _archive/, and finished plans out of
-# the _live store into _archive/_live/. Idempotent. Interactive by default; --yes for non-interactive.
+# Janitor: move stale ~/.agent/plans/ subdirs into _archive/, and finished plans out of the _live
+# store into _archive/_live/. Idempotent. Interactive by default; --yes for non-interactive, which the
+# nightly plan-archive runner (private agentctl/agents/plan-archive.conf) runs.
 #
 # A subdir is "stale" if its newest *.md (recursive) is older than $STALE_DAYS. A _live plan is
 # finished when every phase of its checklist is done (plan_left, .local/lib/plan-phases.sh: deferred
@@ -76,6 +77,12 @@ done
 # to reach _archive/_live; an alias in _live itself moves along beside its plan.
 if [ -d "$LIVE_DIR" ]; then
   echo "=== scanning _live for finished plans untouched more than ${LIVE_DAYS}d ==="
+  # The aliases are listed once: globbing all of _live again for each plan made the first nightly run
+  # (about 7,200 plans in about 11,700 entries) quadratic, and an alias is rare (6 on 2026-12-29).
+  aliases=() alias_to=()
+  for a in "$LIVE_DIR"/*; do
+    [ -L "$a" ] && { aliases+=("$a"); alias_to+=("$(readlink "$a")"); }
+  done
   # fd 3 carries the list, so confirm still reads the terminal on stdin.
   while IFS= read -r -d '' f <&3; do
     [ "$(plan_left "$f")" = 0 ] || continue
@@ -86,15 +93,16 @@ if [ -d "$LIVE_DIR" ]; then
     mv "$f" "$dest" || continue
     echo "  archived _live/$name"
     # Links are matched by exact readlink, never a find pattern, so a name's glob characters match only themselves.
-    for l in "$PLANS_DIR"/[!_]*/"$name"; do
+    # Every project dir, _unscoped too: no link in _live or _archive reads ../_live/<name>.
+    for l in "$PLANS_DIR"/*/"$name"; do
       [ -L "$l" ] && [ "$(readlink "$l")" = "../_live/$name" ] && rm -f "$l"
     done
     for l in "$ARCHIVE_DIR"/*/"$name"; do
       [ -L "$l" ] && [ "$(readlink "$l")" = "../../_live/$name" ] && ln -sfn "../_live/$name" "$l"
     done
-    for a in "$LIVE_DIR"/*; do
-      [ -L "$a" ] || continue
-      case "$(readlink "$a")" in "$name"|"$LIVE_DIR/$name") ;; *) continue ;; esac
+    for i in "${!aliases[@]}"; do
+      case "${alias_to[$i]}" in "$name"|"$LIVE_DIR/$name") ;; *) continue ;; esac
+      a=${aliases[$i]}
       if [ -e "$ARCHIVE_DIR/_live/${a##*/}" ] || [ -L "$ARCHIVE_DIR/_live/${a##*/}" ]; then
         ln -sfn "../_archive/_live/$name" "$a"   # its name is taken there: it stays, still reaching the plan
       else
