@@ -548,14 +548,12 @@ start_failed_end() {
 # machine_why) when there are fleet workers to go to or on the trainee floor, the trainee lane and the cluster
 # (load_gateway_down). Each held item gets its item_skip record (and a dry pass's "waits" line), and one OOM-killed here that no worker takes asks the human once (oom_ask, ar-11286).
 pick_item() {
-  local SELF_PACE='' ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0 PLACE_ITEM='' PICK_ITEMS=$1 workers rec it kind cause why rc=1 f=()
+  local SELF_PACE='' ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0 PLACE_ITEM='' PICK_ITEMS=$1 workers rec it kind cause why f=() n
   workers=$(probed_workers)
   [ -z "$workers" ] && [ -z "${HOST_KIT[$FLEET_HOST]+x}" ] || acct_room || ACCT_RC=$?
   [ -n "${HOST_ROOM[$FLEET_HOST]+x}" ] || fill_own_row
   [ -z "$workers" ] && [ "${TRAINEE_PASS:-0}" = 0 ] || SELF_PACE=$(machine_why)
   trainee_load; load_gateway_down   # here, not in the op's subshell, so the pass reads each once
-  PICKED='' PLACE_HOST='' PICK_RESERVED='' PICK_FULL=1
-  PICK_WHY='held: store pick-item failed, so no item can be picked'   # fail closed: no pick record, no start
   while IFS= read -r -d '' rec; do
     case $rec in
       skip)
@@ -564,12 +562,13 @@ pick_item() {
         item_skip "$it" "$kind" '' "$cause" ;;
       oom) IFS= read -r -d '' it; oom_ask "$it" </dev/null ;;
       pick)
-        f=(); for _ in 1 2 3 4 5 6; do IFS= read -r -d '' rec; f+=("$rec"); done
-        rc=${f[0]} PICKED=${f[1]} PLACE_HOST=${f[2]} PICK_WHY=${f[3]} PICK_FULL=${f[4]} PICK_RESERVED=${f[5]} ;;
+        for n in 1 2 3 4 5 6; do IFS= read -r -d '' rec && f+=("$rec"); done ;;
     esac
   done < <(place_store pick-item --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H" \
     --floor "${TRAINEE_PASS:-0}${BATCH_PASS:-0}")
-  return "$rc"
+  [ "${#f[@]}" = 6 ] || f=(1 '' '' 'held: store pick-item failed, so no item can be picked' 1 '')   # fail closed: no whole pick record, no start
+  PICKED=${f[1]} PLACE_HOST=${f[2]} PICK_WHY=${f[3]} PICK_FULL=${f[4]} PICK_RESERVED=${f[5]}
+  return "${f[0]}"
 }
 
 # preempt_victims <units> -> "<slug> <server> <session>" for each runner session (`by` dispatch, a

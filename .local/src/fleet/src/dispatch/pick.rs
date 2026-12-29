@@ -177,27 +177,14 @@ fn pick(p: &mut Placer, items: Vec<Value>, r: &Reads) -> Picked {
             .place(agent.as_deref(), true)
             .or_else(|| p.place(agent.as_deref(), false));
         let host = placed.clone().filter(|h| *h != me).unwrap_or_default();
-        let mut uwait = 0;
-        let mut hold = None;
-        if placed.is_none() {
-            if oom_here(&it, &me) {
-                let slug = key_text(&it, "slug");
-                let why = format!("its run was OOM-killed on {me}, and no other fleet worker takes it (agent-queue set {slug} oom= clears it)");
-                hold = Some(Hold::new(why, "oom-killed here", "oom"));
-                out.said.push(Said::Oom(it.clone()));
-            } else if let Some(why) = units_why(p, need, free) {
-                // 2: this machine's memory, which no unit reserved for it frees
-                uwait = if need > free { 1 } else { 2 };
-                hold = Some(Hold::new(why, "run units", "units"));
-            } else if !self_pace.is_empty() {
-                mhit += 1;
-                let ties = p.lease.ties(&p.it);
-                let why = match p.lease.why(&ties, "-").filter(|w| !w.is_empty()) {
-                    Some(lease) => format!("{self_pace}, and {lease}"),
-                    None => format!("{self_pace}, and no fleet worker takes it"),
-                };
-                hold = Some(Hold::new(why, "machine pace", "machine"));
-            }
+        let (mut hold, uwait) = match placed {
+            Some(_) => (None, 0),
+            None => unplaced_hold(p, need, free, &self_pace),
+        };
+        match &hold {
+            Some(h) if h.kind == "oom" => out.said.push(Said::Oom(it.clone())),
+            Some(h) if h.kind == "machine" => mhit += 1,
+            _ => {}
         }
         if hold.is_none() {
             hold = holds(p, &host, r, &mut chit);
@@ -232,24 +219,61 @@ fn pick(p: &mut Placer, items: Vec<Value>, r: &Reads) -> Picked {
         out.said
             .push(Said::Skip(it, hold.kind, skip_cause, hold.why));
     }
+    out.why = held_why(&held, &causes, out.full, (chit, mhit), r.floor);
+    out
+}
+
+/// What holds an item no row takes: this machine's row's wait, read in turn: an OOM kill here, its
+/// run units or memory, its pace. The second value is 1 when it waits on run units, 2 when on this
+/// machine's memory, which no unit reserved for it frees, else 0.
+fn unplaced_hold(p: &Placer, need: i64, free: i64, self_pace: &str) -> (Option<Hold>, u8) {
+    let me = &p.t.me;
+    if oom_here(&p.it, me) {
+        let slug = key_text(&p.it, "slug");
+        let why = format!("its run was OOM-killed on {me}, and no other fleet worker takes it (agent-queue set {slug} oom= clears it)");
+        return (Some(Hold::new(why, "oom-killed here", "oom")), 0);
+    }
+    if let Some(why) = units_why(p, need, free) {
+        let uwait = if need > free { 1 } else { 2 };
+        return (Some(Hold::new(why, "run units", "units")), uwait);
+    }
+    if self_pace.is_empty() {
+        return (None, 0);
+    }
+    let ties = p.lease.ties(&p.it);
+    let why = match p.lease.why(&ties, "-").filter(|w| !w.is_empty()) {
+        Some(lease) => format!("{self_pace}, and {lease}"),
+        None => format!("{self_pace}, and no fleet worker takes it"),
+    };
+    (Some(Hold::new(why, "machine pace", "machine")), 0)
+}
+
+/// The held line of a pick that picked nothing (held.rs): the first three held items, how many
+/// more, and the wait of every queue item, or of the trainee floor's (`floor` not `00`).
+fn held_why(
+    held: &[String],
+    causes: &str,
+    full: bool,
+    (chit, mhit): (i64, i64),
+    floor: &str,
+) -> String {
     let mut head: String = held.iter().take(3).map(|h| format!("{h}, ")).collect();
     if held.len() > 3 {
         head += &format!("{} more, ", held.len() - 3);
     }
-    let waits = if r.floor == "00" {
+    let waits = if floor == "00" {
         "every queue item waits"
     } else {
         "the trainee floor's item waits"
     };
     let h = Held {
-        full: out.full,
+        full,
         chit,
         mhit,
         head: &head,
         waits,
     };
-    out.why = held::why(&h, &causes);
-    out
+    held::why(&h, causes)
 }
 
 /// The pick as its NUL-ended records.
@@ -355,7 +379,11 @@ mod tests {
         let got = pick(&mut p, items(&[r#"{"slug":"a"}"#]), &reads(""));
         assert!(got.item.is_none() && got.full);
         assert!(got.why.starts_with("run units"), "{}", got.why);
-        assert!(got.why.contains("a (light needs 1 run units, 0 free)"), "{}", got.why);
+        assert!(
+            got.why.contains("a (light needs 1 run units, 0 free)"),
+            "{}",
+            got.why
+        );
         let Said::Skip(_, kind, cause, _) = &got.said[0] else {
             panic!("{:?}", got.said)
         };
@@ -366,12 +394,19 @@ mod tests {
     fn units_the_memory_holds_name_the_machine_and_reserve_nothing() {
         let mut p = here_only("3");
         p.t.set("room", "here", "0 0 40 1 its memory");
-        let got = pick(&mut p, items(&[r#"{"slug":"u","priority":"urgent"}"#]), &reads(""));
+        let got = pick(
+            &mut p,
+            items(&[r#"{"slug":"u","priority":"urgent"}"#]),
+            &reads(""),
+        );
         let Said::Skip(_, kind, cause, why) = &got.said[0] else {
             panic!("{:?}", got.said)
         };
         assert_eq!((*kind, cause.as_str()), ("units", "memory on here"));
-        assert!(why.starts_with("this machine's memory has room for 0 more"), "{why}");
+        assert!(
+            why.starts_with("this machine's memory has room for 0 more"),
+            "{why}"
+        );
         // NEGATIVE CONTROL: memory is no unit a reserve could free
         assert!(got.reserved.is_none());
     }
@@ -410,13 +445,21 @@ mod tests {
         };
         assert_eq!(*kind, "machine");
         assert_eq!(why, "load 9.0 over its pace, and no fleet worker takes it");
-        assert!(!got.full && got.why.starts_with("machine pace"), "{}", got.why);
+        assert!(
+            !got.full && got.why.starts_with("machine pace"),
+            "{}",
+            got.why
+        );
     }
 
     #[test]
     fn an_item_oom_killed_here_waits_and_asks() {
         let mut p = here_only("3");
-        let got = pick(&mut p, items(&[r#"{"slug":"o","oom":"w9 here"}"#]), &reads(""));
+        let got = pick(
+            &mut p,
+            items(&[r#"{"slug":"o","oom":"w9 here"}"#]),
+            &reads(""),
+        );
         assert!(matches!(&got.said[0], Said::Oom(_)));
         let Said::Skip(_, kind, _, why) = &got.said[1] else {
             panic!("{:?}", got.said)
@@ -444,10 +487,18 @@ mod tests {
         // NEGATIVE CONTROL: work off the cluster projects is picked past a red cluster, and a
         // green cluster holds nothing
         let mut p = here_only("3");
-        let got = pick(&mut p, items(&[r#"{"slug":"g","project":"game"}"#]), &reads("k3s red"));
+        let got = pick(
+            &mut p,
+            items(&[r#"{"slug":"g","project":"game"}"#]),
+            &reads("k3s red"),
+        );
         assert!(got.item.is_some());
         let mut p = here_only("3");
-        let got = pick(&mut p, items(&[r#"{"slug":"c1","project":"home-config"}"#]), &reads(""));
+        let got = pick(
+            &mut p,
+            items(&[r#"{"slug":"c1","project":"home-config"}"#]),
+            &reads(""),
+        );
         assert!(got.item.is_some());
     }
 
@@ -462,7 +513,10 @@ mod tests {
             panic!("{:?}", got.said)
         };
         assert_eq!(*kind, "checkout");
-        assert!(why.ends_with(", and no fleet worker with one takes it now"), "{why}");
+        assert!(
+            why.ends_with(", and no fleet worker with one takes it now"),
+            "{why}"
+        );
         let mut p = here_only("3");
         repo_at(&mut p, here, "fleet");
         p.t.set("slot_full", ".", &format!("/x\n{here}"));
@@ -471,7 +525,10 @@ mod tests {
             panic!("{:?}", got.said)
         };
         assert_eq!(*kind, "slot");
-        assert_eq!(why, "no free fleet worktree slot here: a start this pass found every one taken");
+        assert_eq!(
+            why,
+            "no free fleet worktree slot here: a start this pass found every one taken"
+        );
         // NEGATIVE CONTROL: a full pool of another repo holds nothing
         let mut p = here_only("3");
         repo_at(&mut p, here, "fleet");
@@ -482,12 +539,23 @@ mod tests {
     #[test]
     fn held_items_head_the_why_and_the_trainee_floor_says_its_own_wait() {
         let mut p = here_only("0");
-        let list: Vec<Value> = (1..=5).map(|n| v(&format!(r#"{{"slug":"i{n}"}}"#))).collect();
+        let list: Vec<Value> = (1..=5)
+            .map(|n| v(&format!(r#"{{"slug":"i{n}"}}"#)))
+            .collect();
         let mut r = reads("");
         r.floor = "10";
         let got = pick(&mut p, list, &r);
-        assert!(got.why.contains("i3 (light needs 1 run units, 0 free), 2 more, "), "{}", got.why);
-        assert!(got.why.contains("the trainee floor's item waits"), "{}", got.why);
+        assert!(
+            got.why
+                .contains("i3 (light needs 1 run units, 0 free), 2 more, "),
+            "{}",
+            got.why
+        );
+        assert!(
+            got.why.contains("the trainee floor's item waits"),
+            "{}",
+            got.why
+        );
         assert!(!got.why.contains("i4"), "{}", got.why);
     }
 
@@ -500,7 +568,10 @@ mod tests {
             reserved: None,
             said: vec![Said::Oom(v(r#"{"slug":"o"}"#))],
         };
-        assert_eq!(records(&p), "oom\0{\"slug\":\"o\"}\0pick\x000\0{\"slug\":\"a\"}\0w1\0\x001\0\0");
+        assert_eq!(
+            records(&p),
+            "oom\0{\"slug\":\"o\"}\0pick\x000\0{\"slug\":\"a\"}\0w1\0\x001\0\0"
+        );
         let held = Picked {
             why: "held".into(),
             ..Picked::default()

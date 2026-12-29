@@ -178,12 +178,10 @@ impl Lease {
     }
 }
 
-pub(crate) const OPS: &Ops = &[
-    ("lease-why", &["--host"], 0, |c| {
-        let (l, host) = (Lease::load(), need(c, "--host")?);
-        Ok(line(l.why(&l.ties(&item(c)?), host)))
-    }),
-];
+pub(crate) const OPS: &Ops = &[("lease-why", &["--host"], 0, |c| {
+    let (l, host) = (Lease::load(), need(c, "--host")?);
+    Ok(line(l.why(&l.ties(&item(c)?), host)))
+})];
 
 #[cfg(test)]
 mod tests {
