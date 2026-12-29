@@ -43,13 +43,21 @@ for n in sorted(b["name"] for b in tomllib.load(open(sys.argv[1], "rb"))["bin"])
   assert_success
   assert_output "$want"
   # A front added to the crate is listed with no other edit; the package name and a dependency are not.
+  git init -q -b main "$co" && git -C "$co" config user.email t@t && git -C "$co" config user.name t
   mkdir -p "$co/.github/actions/fleet-bin" "$co/.local/src/fleet"
   cp "$SUBJECT" "$co/.github/actions/fleet-bin/"
   printf '[package]\nname = "fleet"\n\n[[bin]]\nname = "new-front"\npath = "a.rs"\n\n[[test]]\nname = "t"\n' >"$co/.local/src/fleet/Cargo.toml"
+  git -C "$co" add -A && git -C "$co" commit -q -m fronts
+  run "$co/.github/actions/fleet-bin/fleet-bin.sh" fronts
+  assert_success
+  assert_output .local/src/target/release/new-front
+  # main-fronts.yml checks out only .github/actions: the list comes from HEAD, not the working tree.
+  rm "$co/.local/src/fleet/Cargo.toml"
   run "$co/.github/actions/fleet-bin/fleet-bin.sh" fronts
   assert_success
   assert_output .local/src/target/release/new-front
   printf '[package]\nname = "fleet"\n' >"$co/.local/src/fleet/Cargo.toml"
+  git -C "$co" add -A && git -C "$co" commit -q -m none
   run "$co/.github/actions/fleet-bin/fleet-bin.sh" fronts
   assert_failure 1
   assert_output --partial 'no [[bin]] name read'
