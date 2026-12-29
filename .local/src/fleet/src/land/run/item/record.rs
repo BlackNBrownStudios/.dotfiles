@@ -1,6 +1,6 @@
 //! The record of a merged PR on its item: the merge proof, the PR and merge commit on the item, the move to done, the
 //! files that credit it, the queue's lock retried, a --partial landing's open_pr: hand-back, and which landings claim the
-//! item for their session. These were agent_land_item_part2.bats cases, which ran the agent-land binary over gh, git
+//! item for their session. These were agent_land_item.bats cases, which ran the agent-land binary over gh, git
 //! and notes stubs and the real agent-queue; here finish and its steps run over a held script, and each case asserts
 //! the queue writes, as the bats one read their result back with agent-queue show.
 

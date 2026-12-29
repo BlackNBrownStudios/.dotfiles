@@ -153,7 +153,7 @@ impl Land {
     // gate: none
     pub(super) fn repo_is(&self, here: &str) -> Gate {
         let c = &self.c;
-        let Some(want) = c.nwo().filter(|w| !w.eq_ignore_ascii_case(&here)) else {
+        let Some(want) = c.nwo().filter(|w| !w.eq_ignore_ascii_case(here)) else {
             return Ok(());
         };
         let pr = &c.pr;
