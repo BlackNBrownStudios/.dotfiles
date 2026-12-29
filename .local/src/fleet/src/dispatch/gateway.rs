@@ -23,6 +23,10 @@ use agent_core::conf::shell_quote as q;
 use agent_core::forge::remote;
 use std::path::Path;
 
+/// What puts a run in an agent-<project>-<item>-<pid>.scope (acct/launch.rs `scope`); every arm's
+/// program goes after it, once.
+const SCOPE: &str = "claude-acct scope";
+
 /// Whether the harness's runs go through the LiteLLM gateway; codex, claude-cloud and claude do not.
 pub(super) fn spends_gateway(map: &Value, h: &str) -> bool {
     matches!(
@@ -109,8 +113,11 @@ impl Start<'_> {
         self.router.sources.text(self.h, key)
     }
 
-    fn timeout(&self) -> String {
-        format!("timeout {}m", self.text("timeout_min"))
+    /// The head of every run's program: the run is in an agent scope, as a claude run is (claude-acct
+    /// run), so an OOM kill is logged under the item, which reap reads (hostlive.rs). It goes after the
+    /// line's env assignments and `env -u` drops, so AGENT_QUEUE_ITEM names the scope (ar-11293).
+    fn run_head(&self) -> String {
+        format!("{SCOPE} timeout {}m", self.text("timeout_min"))
     }
 
     fn pair(&self) -> String {
@@ -261,14 +268,11 @@ impl Start<'_> {
     /// way it ended; a direct run's by its landing, given the run's exit status (`rc`, which replay
     /// keeps), so a run that did not end clean lands nothing.
     ///
-    /// The run is in an agent scope, as a claude run is (claude-acct run): an OOM kill is logged under
-    /// the item, which reap reads (hostlive.rs), and ends the run, not the pane's tail.
+    /// The run's agent scope (run_head) holds the run alone, so an OOM kill ends the run, not the
+    /// pane's tail.
     fn wrap(&self, sid: &str, jail: &Jail, cmd: &str) -> (String, String) {
         let (slug, h) = (q(&self.slug), q(self.h));
-        let timeout = format!(
-            "AGENT_QUEUE_ITEM={slug} claude-acct scope {}",
-            self.timeout()
-        );
+        let timeout = format!("AGENT_QUEUE_ITEM={slug} {}", self.run_head());
         if is_canary(self.it) {
             let canary = q(&key_text(self.it, "canary"));
             let wrap = q(&format!("{} {}", jail.env, jail.srt));
@@ -317,7 +321,7 @@ impl Start<'_> {
         let key = launch::key_file(&self.router.sources.map, self.h, &home).unwrap_or_default();
         let sid = claude_start::new_sid(&self.slug)?;
         let cmd = format!(
-            "AGENT_QUEUE_ITEM={} {}env -u CLAUDE_CONFIG_DIR -u LITELLM_MASTER_KEY CLAUDE_LAZER_KEY={} AGENT_HARNESS={} ANTHROPIC_CUSTOM_HEADERS={} claude-lazer --model {} --session-id {sid} {} {}",
+            "AGENT_QUEUE_ITEM={} {}env -u CLAUDE_CONFIG_DIR -u LITELLM_MASTER_KEY CLAUDE_LAZER_KEY={} AGENT_HARNESS={} ANTHROPIC_CUSTOM_HEADERS={} {SCOPE} claude-lazer --model {} --session-id {sid} {} {}",
             q(&self.slug),
             claude_start::telemetry_env(self.cwd, &self.slug),
             q(&key),
@@ -368,7 +372,7 @@ impl Start<'_> {
                 }
                 cmd += &format!(" OPENCODE_CONFIG_DIR={} {PUBLIC}", q(&cdir));
             }
-            let cmd = run_of(&format!("{cmd} {}", self.timeout()));
+            let cmd = run_of(&format!("{cmd} {}", self.run_head()));
             return Ok(Launch {
                 cmd,
                 sid,
@@ -463,7 +467,7 @@ impl Start<'_> {
         };
         let mut cmd = format!(
             "AGENT_QUEUE_ITEM={} env -u LITELLM_MASTER_KEY -u OPENAI_API_KEY -u CODEX_API_KEY {} agent-codex {verb} -m {} --dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust --skip-git-repo-check",
-            q(&self.slug), self.timeout(), q(&self.id)
+            q(&self.slug), self.run_head(), q(&self.id)
         );
         // An item's effort (a canary lane's) overrides config.toml's.
         let effort = key_text(self.it, "effort");
@@ -738,11 +742,43 @@ mod tests {
         let r = Router::of(MAP, "{}");
         let it = parse(r#"{"slug":"x","effort":"high"}"#).unwrap();
         let cmd = start(&r, &it, "codex", "sol").codex().cmd;
-        assert!(cmd.starts_with("AGENT_QUEUE_ITEM=x env -u LITELLM_MASTER_KEY -u OPENAI_API_KEY -u CODEX_API_KEY timeout 60m agent-codex run -m gpt-sol "), "{cmd}");
+        assert!(cmd.starts_with("AGENT_QUEUE_ITEM=x env -u LITELLM_MASTER_KEY -u OPENAI_API_KEY -u CODEX_API_KEY claude-acct scope timeout 60m agent-codex run -m gpt-sol "), "{cmd}");
         assert!(
             cmd.ends_with(" -c model_reasoning_effort=high --color never do\\ it"),
             "{cmd}"
         );
+    }
+
+    #[test]
+    fn every_local_launcher_runs_its_program_in_one_agent_scope() {
+        let map = r#"{"harnesses":{
+            "codex":{"timeout_min":60,"models":{"sol":"gpt-sol"}},
+            "oc":{"launcher":"opencode","timeout_min":90,"config":"/c.json","models":{"q":"q/q"}},
+            "reserve":{"launcher":"claude-lazer","models":{"s":"sonnet"}}}}"#;
+        let r = Router::of(map, "{}");
+        let it = parse(r#"{"slug":"x"}"#).unwrap();
+        let once = |cmd: &str, after: &str| {
+            assert_eq!(cmd.matches("claude-acct scope").count(), 1, "{cmd}");
+            assert!(cmd.contains(after), "{cmd}");
+        };
+        once(
+            &start(&r, &it, "codex", "sol").codex().cmd,
+            "-u CODEX_API_KEY claude-acct scope timeout 60m agent-codex run ",
+        );
+        let oc = start(&r, &it, "oc", "q").opencode().unwrap().cmd;
+        once(
+            &oc,
+            "-u LITELLM_MASTER_KEY claude-acct scope timeout 90m opencode run ",
+        );
+        assert!(oc.starts_with("AGENT_QUEUE_ITEM=x "), "{oc}");
+        let lazer = start(&r, &it, "reserve", "s").lazer().unwrap().cmd;
+        once(&lazer, " claude-acct scope claude-lazer --model sonnet ");
+        assert!(lazer.starts_with("AGENT_QUEUE_ITEM=x "), "{lazer}");
+        // Sandboxed opencode and agy put their run through wrap, whose scope holds the run, not the tail.
+        let jail = Jail::new("/run", "s1");
+        let (run, tail) = start(&r, &it, "oc", "q").wrap("s1", &jail, "CMD");
+        once(&run, "AGENT_QUEUE_ITEM=x claude-acct scope timeout 90m CMD");
+        assert!(!tail.contains("claude-acct scope"), "{tail}");
     }
 
     #[test]
