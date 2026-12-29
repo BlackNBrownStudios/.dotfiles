@@ -349,14 +349,37 @@ fn runner_rows() -> String {
     out
 }
 
+/// The agentctl unit of each runner a job item in `running` (the queue's running dir) runs. That
+/// item owns the run's verdict until dispatch reaps it: a failed run gets its session item there and
+/// its unit reset (dispatch jobs.rs reap_job), and an item that was refused one leaves running with its
+/// unit still failed, which the next pass files. Read before the reap, a failed unit was a second red
+/// for one failed step (ar-11926: triage filed deploy-step's unit 14s after the step exited 1).
+fn reaping_units(running: &Path) -> BTreeSet<String> {
+    use crate::queue::store;
+    store::items_in(running)
+        .iter()
+        .filter(|f| store::field(f, "mode") == "job")
+        .filter_map(|f| {
+            let run = store::field(f, "run");
+            run.split_whitespace()
+                .next()
+                .map(|r| format!("agentctl@{r}.service"))
+        })
+        .collect()
+}
+
 /// key, text and priority for each runtime fault that persists: a runner row, a failed user unit
 /// less the ones `gone` names (triage_reset_gone cleared them, or on a dry run would), and a watch
 /// held at TRIP or ERROR past its patience (WatchReds rows; a quarantine files no row until its UNTIL unless
-/// the probe names a red it was not taken on, ar-3916).
+/// the probe names a red it was not taken on, ar-3916). A runner unit a job item still waiting on its
+/// reap holds is that item's, not a row ([`reaping_units`]).
 pub fn triage_rows(now: i64, gone: &str, reds: Option<&triage::WatchReds>) -> String {
-    let gone: BTreeSet<&str> = gone.lines().filter(|l| !l.is_empty()).collect();
+    let queue = agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue");
+    let reaping = reaping_units(&queue.join("running"));
+    let mut skip: BTreeSet<&str> = gone.lines().filter(|l| !l.is_empty()).collect();
+    skip.extend(reaping.iter().map(String::as_str));
     let mut out = runner_rows();
-    out += &triage::unit_rows(&failed_units().unwrap_or_default(), &gone);
+    out += &triage::unit_rows(&failed_units().unwrap_or_default(), &skip);
     if let Some(r) = reds {
         out += &r.rows(now);
     }
@@ -479,6 +502,23 @@ pub fn reds_live(now: i64, holds: &[json::Value], reds: Option<&triage::WatchRed
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_running_job_item_holds_its_runners_unit_until_the_reap() {
+        use crate::test_util::{write, Scratch};
+        let d = Scratch::new("reaping");
+        let item = |n: &str, head: &str| write(&d.0.join(n), &format!("{head}---\nbody\n"));
+        item("1-a.md", "slug: a\nmode: job\nrun: deploy-step a\n");
+        item("2-b.md", "slug: b\nmode: oneshot\nrun: game-build b\n");
+        item("3-c.md", "slug: c\nmode: job\n");
+        item("4-d.md", "slug: d\n---\nmode: job\nrun: gc d\n");
+        assert_eq!(
+            reaping_units(&d.0),
+            ["agentctl@deploy-step.service".to_string()].into(),
+            "only a job item's run names a runner; a session item, no run, or a body line names none"
+        );
+        assert!(reaping_units(&d.0.join("missing")).is_empty());
+    }
 
     #[test]
     fn a_runner_is_scheduled_by_its_schedule_or_autostart() {
