@@ -58,8 +58,8 @@ pub fn held(server: &str, text: &str) -> Vec<String> {
     }
 }
 
-/// restoring's cache: what each `*.lost.json` in `dir` holds, its server the name before the suffix.
-pub fn lost_held(dir: &Path) -> Vec<String> {
+/// Each `*.lost.json` in `dir`, by server (the name before the suffix), and its text; None when unreadable.
+pub(crate) fn lost_records(dir: &Path) -> Vec<(String, Option<String>)> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -73,11 +73,33 @@ pub fn lost_held(dir: &Path) -> Vec<String> {
         .collect();
     files.sort();
     files
-        .iter()
-        .flat_map(|(server, path)| {
-            let text = std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned());
-            text.map_or_else(|_| vec![format!("{server}/*")], |t| held(server, &t))
+        .into_iter()
+        .map(|(server, path)| {
+            let text = std::fs::read(path).ok();
+            (
+                server,
+                text.map(|b| String::from_utf8_lossy(&b).into_owned()),
+            )
         })
+        .collect()
+}
+
+/// restoring's cache: what each lost record in `dir` holds.
+pub fn lost_held(dir: &Path) -> Vec<String> {
+    lost_records(dir)
+        .iter()
+        .flat_map(|(server, text)| match text {
+            Some(t) => held(server, t),
+            None => vec![format!("{server}/*")],
+        })
+        .collect()
+}
+
+/// How many conversations each lost record in `dir` holds; None for one that does not read.
+pub(crate) fn lost_counts(dir: &Path) -> Vec<Option<usize>> {
+    lost_records(dir)
+        .iter()
+        .map(|(_, text)| live_panes(text.as_deref()?).map(|ps| ps.len()))
         .collect()
 }
 

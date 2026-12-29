@@ -651,15 +651,10 @@ PY
   assert_output '{"decision": "block", "reason": "from 89-b"}'
 }
 
-@test "hook.<name>.MODE: off skips a check, and with no override it runs" {
+@test "an old hook.<name>.MODE off override skips no check: every stop script runs (ar-11682)" {
   dirty
   check 10-git-workflow 2
   printf 'hook.git-workflow.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
-  run_hook
-  assert_equal "$STATUS" 0
-  run cat "$HOME"/.cache/claude-stop-hook/ci-result-alpha-*.txt
-  assert_output --partial "note=no checks to run"
-  rm -f "$SETTINGS_OVERRIDES"
   run_hook
   assert_equal "$STATUS" 2
 }

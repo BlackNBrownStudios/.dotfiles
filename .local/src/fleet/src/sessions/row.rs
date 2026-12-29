@@ -80,7 +80,7 @@ pub fn row_waits(
         if found.is_none() && ojob != "gate" && r.local && !r.me {
             found = watched();
         }
-        if ojob == "gate" && found != Some("queue") {
+        if ojob == "gate" && !matches!(found, Some("queue" | "marked")) {
             found = None;
         }
         if let Some(k) = found {

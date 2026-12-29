@@ -19,9 +19,6 @@
 # whose start has not reached this clone yet reads as running, not as the done copy of an earlier run (ar-9389).
 # Blocks once per turn (stop_hook_active guards the loop), the JSON-on-stdout protocol of
 # 88-ask-filed.sh, with the closes to choose from.
-#
-# Off: hook.item-open.MODE (settings set hook.item-open.MODE off --for 2h), read by
-# pre-stop-checks.sh, which runs this script.
 
 set -uo pipefail
 

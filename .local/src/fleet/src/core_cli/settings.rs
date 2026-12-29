@@ -3,8 +3,8 @@
 //! and exits with its code; an error line goes to stderr
 //! behind NAME, else `agent-core`. A missing argument is empty, as a bash function reads one. Past the
 //! readers: `shell` (shell lines a caller evals: the paths, the conf env names a read must see,
-//! SETTINGS_AGENT_ENV), `lines [GROUP] [--why]` (every list line in one call), `meta KEY FIELD`,
-//! `conf-meta CONF FIELD` and `path-of FILE DOTPATH`, for the `settings` CLI.
+//! SETTINGS_AGENT_ENV), `lines [GROUP] [--why]` (every list line in one call), `meta KEY FIELD`
+//! and `conf-meta CONF FIELD`, for the `settings` CLI.
 
 use super::usage;
 use crate::stdin;
@@ -127,7 +127,7 @@ pub fn run(args: &[String]) -> i32 {
     let load = || Settings::load(paths.clone());
     let a = match verb.as_str() {
         "keys" | "has-row" | "covers" | "window-max-days" | "needs-end" | "overrides"
-        | "orphans" | "json-overlay" | "lines" => match load() {
+        | "orphans" | "lines" => match load() {
             Ok(s) => ready(&s, verb, rest, &paths, tool),
             Err(e) => Answer::fail(e),
         },
@@ -201,13 +201,10 @@ fn quiet(verb: &str, rest: &[String], paths: &Paths) -> Option<Answer> {
             let conf = if a(1).is_empty() { "/dev/null" } else { a(1) };
             Answer::text(s().runner_enabled(a(0), Path::new(conf)))
         }
-        "hook-mode" => Answer::text(format!("{}\n", s().hook_mode(a(0)))),
         "meta" => Answer::some(s().meta(a(0), a(1))),
         "conf-meta" => match s().conf_meta(a(0), a(1)) {
             Some(v) => Answer::text(v),
-            None => {
-                Answer::usage("settings conf-meta: FIELD is form, dir, env, path, file or prefix")
-            }
+            None => Answer::usage("settings conf-meta: FIELD is dir, env, path, file or prefix"),
         },
         _ => return None,
     })
@@ -241,7 +238,6 @@ fn plain(verb: &str, rest: &[String], paths: &Paths) -> Answer {
         "log" => Answer::printed(
             settings::log(paths, a(0), a(1), a(2), a(3), a(4), a(5)).map(|()| String::new()),
         ),
-        "path-of" => Answer::printed(settings::path_of_file(Path::new(a(0)), a(1)).map(line)),
         v => Answer::usage(&format!("settings: unknown verb '{v}'")),
     }
 }
@@ -269,7 +265,6 @@ fn ready(s: &Settings, verb: &str, rest: &[String], paths: &Paths, tool: &str) -
             |_| String::new(),
             |text| s.orphans(&text, clock(a(0), paths)),
         )),
-        "json-overlay" => Answer::printed(s.json_overlay(a(0), Path::new(a(1)))),
         // lines [GROUP] [--why]: every list line of GROUP, exit 1 when a value is unreadable
         _ => {
             let why = rest.iter().any(|a| a == "--why");
@@ -312,5 +307,36 @@ mod tests {
         assert_eq!(crate::quoted("it's"), r"'it'\''s'");
         assert!(super::env_name("CLAUDE_ACCT_PACE_CONF"));
         assert!(!super::env_name("a; rm") && !super::env_name("") && !super::env_name("1A"));
+    }
+
+    /// `conf-enabled CONF`, the verb behind `agentctl enable` and `disable`: the ENABLED value it
+    /// reads back, quotes and spaces dropped, empty for a conf with no such line or no file.
+    #[test]
+    fn conf_enabled_reads_back_the_enabled_line() {
+        let d = std::env::temp_dir().join(format!("settings-conf-enabled.{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let paths = agent_core::settings::Paths {
+            registry: d.join("settings.json"),
+            overrides: d.join("overrides"),
+            repo: d.clone(),
+            now: 0,
+        };
+        let read = |body: Option<&str>| {
+            let conf = d.join("runner.conf");
+            let _ = std::fs::remove_file(&conf);
+            if let Some(b) = body {
+                std::fs::write(&conf, b).unwrap();
+            }
+            let rest = [conf.display().to_string()];
+            let a = super::plain("conf-enabled", &rest, &paths);
+            assert_eq!((a.rc, a.err.as_deref()), (0, None));
+            a.text
+        };
+        assert_eq!(read(Some("NAME=x\nENABLED=no\n")), "no\n");
+        assert_eq!(read(Some("ENABLED=\"yes\"\nENABLED=no\n")), "yes\n");
+        assert_eq!(read(Some("ENABLED=' no '\n")), "no\n");
+        assert_eq!(read(Some("NAME=x\n")), "");
+        assert_eq!(read(None), "");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

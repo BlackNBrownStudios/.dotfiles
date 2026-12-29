@@ -433,9 +433,9 @@ Measured on unity-core-playground (5k files in the main tree; `External/asset-li
 
 | # | step | where | cost |
 |---|---|---|---|
-| 1 | resolve the repo, take `~/.local/state/wt/new-<repo>.lock` | background | instant |
+| 1 | resolve the repo; `wt_slot_candidates` lists the idle cut agent-N trees (the slow scan, before any lock), then take `~/.local/state/wt/new-<repo>.lock` | background | dotfiles, 56 slots at load 15: 14s |
 | 2 | `wt: finding a free <repo> slot...` | status line | instant |
-| 3 | `wt_next_slot`: walk the cut agent-N trees and take the first idle one, else the lowest free number; claim it (`slot-<name>.claim`, held to exit) and let the repo lock go, so the next `wt new` of the repo picks while this one fetches | background | 0.7s (was 4.5 to 9s, #463) |
+| 3 | `wt_next_slot`: take the first listed tree nobody occupies now (session, claim, pane), else the lowest free number; claim it (`slot-<name>.claim`, held to exit) and let the repo lock go, so the next `wt new` of the repo picks while this one fetches | background | 1.6s under the lock (was 34s with the scan under it, ar-11782) |
 | 4 | `wt: recycle\|fresh <name>, opening it`, create the session, switch to it | status line, then the new session | instant |
 | 5 | `git fetch origin` on the main checkout | the new session's first pane | 2.8s, network |
 | 6 | `git switch -c agent-N-<stamp> origin/<trunk>` in the worktree | pane | 0.2s |
@@ -465,6 +465,7 @@ The git and git-lfs behaviour these steps are built around, none of it obvious:
 | `git: 'credential-osxkeychain' is not a git command` (4 times) | the macOS keychain helper set for every OS in `.gitconfig`, and again per host in the private `private.inc` | fixed in #465 and the private repo's #222; the helper is now a no-op off macOS |
 | `Pseudo-terminal will not be allocated because stdin is not a terminal.` | `RequestTTY yes` under `Host *` in `~/.ssh/config`; printed once per git-over-ssh connection | harmless and adds no time; still open |
 | A wt LFS test passes locally but fails in CI | GitHub runners ship `/etc/gitconfig` with `filter.lfs.process`, which outranks a test's stubbed `filter.lfs.smudge` | the test sandbox sets `GIT_CONFIG_NOSYSTEM=1` (`tests/helpers/sandbox.bash`) |
+| `wt new` fails: `already preparing a worktree for <repo>` (fleet-dispatch kick log) | starts queued on the repo lock past `WT_LOCK_WAIT` (300s): the whole slot scan ran under it, a `tmux has-session` per slot per server plus the work check, 34s on dotfiles at load 20 | fixed in ar-11782: the scan (`wt_slot_candidates`) runs before the lock and only the occupied check runs under it; if it comes back, time both halves (below) |
 | `wt new` fails: `'<path>' is a missing but already registered worktree` | a reap killed inside `git worktree remove` (after its unlock) left the registration with no directory; orphan-gc did it by counting a live tmux server's `run-shell` jobs as a closed pane's leftovers | fixed in ar-5133: orphans spares a server's jobs, and `wt_next_slot` drops an unlocked entry too; by hand, `git -C <main checkout> worktree prune` |
 | `wt new` on a worker or the workstation: `Permission denied (publickey)`, `fetch failed; cutting off the local trunk` or `could not fetch <sha> from promisor remote` | wt ran over ssh with no agent holding the GitHub key; a fetch, a submodule clone, or a checkout in a blob:none partial clone (which fetches the blobs it lacks) went to `git@github.com` | every network git call and every checkout in wt's lib (`worktree-*.sh`) runs under `host_creds` (gh's token over HTTPS, the bot token for Forgejo); a new call that can reach a remote goes through it too (ar-3218: #4522, and the checkout fix) |
 
@@ -474,8 +475,9 @@ Run these from the repo's main checkout. The slot search is read-only:
 
 ```bash
 bash -c 'source ~/.dotfiles/.local/src/tmux/worktree.sh
-main=$(wt_main_repo .); base=$(wt_base_ref "$main" "$(wt_default_branch "$main")")
-s=$(date +%s%3N); wt_next_slot "$(wt_repo_name "$main")" "$main" "$base"; echo "$(( $(date +%s%3N)-s ))ms"'
+main=$(wt_main_repo .); repo=$(wt_repo_name "$main")
+s=$(date +%s%3N); c=$(wt_slot_candidates "$repo" "$main"); echo "scan $(( $(date +%s%3N)-s ))ms"
+s=$(date +%s%3N); wt_next_slot "$repo" "$main" "$c"; echo "under the lock $(( $(date +%s%3N)-s ))ms"'
 ```
 
 The slow half, with a timestamp on every command. This really recycles the slot you name, so pick an idle one (`wt_next_slot` says which):

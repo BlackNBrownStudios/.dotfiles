@@ -94,7 +94,9 @@ setup() {
   load "$tests_dir/vendor/bats-support/load"
   load "$tests_dir/vendor/bats-assert/load"
   load "$tests_dir/helpers/sandbox"
+  load "$tests_dir/helpers/gh_annotations"
   sandbox_init basic
+  ANN_DIR=$NOTES_FIXTURE
   agent_conf_seed
   echo false > "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.queue"   # no PR is in a merge queue unless a test says so (stubs/gh)
   # This machine is state, as in sandbox_fleet and fleet_sessions/common.bash, never the host it runs on: unpinned, fleet-hosts.sh sets FLEET_HOST to the hostname, so on razer-laptop the fixture's worker of that name read as this machine and `hosts` listed none (ar-10174). A test that plays the worker exports FLEET_HOST=razer-laptop itself.
@@ -982,12 +984,6 @@ lost_rollup() {
   ann 11 'not ok 3 a pane keeps its title'
   ann 13 'a shell tests job ended failure'
 }
-ann() {
-  local id=$1; shift
-  printf '%s\n' "$@" "Process completed with exit code 1." |
-    jq -Rsc 'split("\n")[:-1] | map({annotation_level: "failure", message: .})' > "$NOTES_FIXTURE/ann.$id"
-}
-
 # codex_end_item <thread> <last turn event: json payload> [elapsed seconds] -- a Codex item on a gone session
 # with no PR, its thread's rollout ending in that event, and a model-lane run for it. The launcher's
 # timeout is 7200s. model-lane records its calls, so a test reads which outcome was filed.

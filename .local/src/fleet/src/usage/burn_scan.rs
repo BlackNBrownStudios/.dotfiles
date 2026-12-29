@@ -225,7 +225,7 @@ fn message_id(d: &Value) -> String {
         mid
     }
 }
-fn without_reminders(text: &str) -> String {
+pub(super) fn without_reminders(text: &str) -> String {
     let mut rest = text;
     let mut out = String::new();
     while let Some((before, body)) = rest.split_once("<system-reminder>") {

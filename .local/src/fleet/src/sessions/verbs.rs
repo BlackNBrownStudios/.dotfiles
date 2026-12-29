@@ -1,12 +1,12 @@
 //! fleet-sessions' verbs, all served in process over one Conf (conf.rs): the views of the state
-//! document (views.rs), the shepherd ledger and the labels (ledger.rs), and the passes (driver/).
+//! document (views.rs), the shepherd ledger and the labels (shepherd marks.rs), and the passes (driver/).
 //! `store` is the pass's own child and the single reads the tests call (cli.rs).
 
 use super::driver::{self, Mode};
-use super::ledger::{Live, Refused};
 use super::views::{self, Shown};
 use super::{cli, close as chain, conf::Conf, held};
 use crate::clock::now;
+use crate::shepherd::marks::{Live, Refused};
 use std::process::Command;
 
 /// What `fleet-sessions --help` prints.
@@ -186,7 +186,7 @@ fn as_holder(conf: &Conf, op: &str, words: &[String]) -> i32 {
     }
 }
 
-/// The ledger verb `op` (ledger.rs, where each rule and its why live); a call missing its words says its
+/// The ledger verb `op` (shepherd marks.rs, where each rule and its why live); a call missing its words says its
 /// usage and exits 2.
 pub(super) fn ledger(conf: &Conf, op: &str, words: &[String]) -> i32 {
     let l = conf.ledger();
@@ -220,7 +220,10 @@ pub(super) fn ledger(conf: &Conf, op: &str, words: &[String]) -> i32 {
         "mark-close" => l.mark_close(sid, now()),
         "mark-release" => l.mark_release(sid, now()),
         "mark" => l.mark(sid, fact, now()),
-        _ => l.escalate(sid, fact, &conf.bench, now()),
+        _ => match crate::bench_store::bench_write_dir() {
+            Ok(bench) => l.escalate(sid, fact, &bench, now()),
+            Err(why) => Err(Refused(1, why)),
+        },
     };
     done.map_or_else(refused, |()| 0)
 }
