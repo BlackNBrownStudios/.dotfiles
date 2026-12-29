@@ -1,15 +1,16 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
-//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op), agent-land's git reads of
-//! the checkout (`git ls-tree`, `git rev-parse --show-toplevel`; `land::run::git_read`) and its board reads and closes
-//! (`notes`, `land::run::record`) made on its thread answers from the script in place of running, and agent-land's
-//! waits (`land::pr::pause`) return at once. Each call and each wait is logged in order, as `<program> <args>` and
-//! `sleep <secs>`. A variable the script sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats
-//! `VAR=x run` set it for one run; agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A reply may
-//! also run a side effect, as a stub that writes a file does (`gh run download`). A thread with no script runs
-//! everything for real, so tests on other threads are untouched.
+//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op) and every program run through
+//! `crate::output` (git, forge-pr's fetch, agent-land's `notes` board reads and closes, each logged by its file name)
+//! made on its thread answers from the script in place of running, and agent-land's waits (`land::pr::pause`) return at
+//! once. Each call and each wait is logged in order, as `<program> <args>` and `sleep <secs>`. A variable the script
+//! sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats `VAR=x run` set it for one run;
+//! agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A reply may also run a side effect, as a stub
+//! that writes a file does (`gh run download`), and a program the script names real ([`Script::real`]) is logged and
+//! runs, as a fixture's own git does. A thread with no script runs everything for real, so tests on other threads are
+//! untouched.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 /// What a reply does before it answers, given the call's args.
@@ -35,6 +36,7 @@ struct State {
     rules: Vec<Rule>,
     log: Vec<String>,
     env: HashMap<String, String>,
+    real: HashSet<String>,
 }
 
 thread_local! {
@@ -92,6 +94,16 @@ impl Script {
         self
     }
 
+    /// Every call to PROGRAM is logged and runs for real, no rule answering it.
+    pub(crate) fn real(&self, program: &str) -> &Script {
+        HELD.with(|h| {
+            let mut h = h.borrow_mut();
+            let st = h.as_mut().expect("a held script");
+            st.real.insert(program.into());
+        });
+        self
+    }
+
     /// A call whose line holds NEEDLE prints OUT and exits 0.
     pub(crate) fn ok(&self, needle: &str, out: &str) -> &Script {
         self.on(needle, 0, out, "")
@@ -137,8 +149,8 @@ impl Drop for Script {
     }
 }
 
-/// The scripted answer to PROGRAM ARGS, None when this thread holds no script. A call no rule answers panics with
-/// its line, so a test sees every call it did not expect.
+/// The scripted answer to PROGRAM ARGS, None when this thread holds no script or the script names PROGRAM real. A call
+/// no rule answers panics with its line, so a test sees every call it did not expect.
 pub(crate) fn answer(program: &str, args: &[String]) -> Option<Reply> {
     let reply = pick(program, args)?;
     if let Some(effect) = &reply.effect {
@@ -157,6 +169,9 @@ fn pick(program: &str, args: &[String]) -> Option<Reply> {
             .collect::<Vec<_>>()
             .join(" ");
         st.log.push(line.clone());
+        if st.real.contains(program) {
+            return None;
+        }
         let Some(rule) = st.rules.iter_mut().find(|r| line.contains(&r.needle)) else {
             drop(h);
             panic!("an unscripted call: {line}");
@@ -166,6 +181,26 @@ fn pick(program: &str, args: &[String]) -> Option<Reply> {
         } else {
             rule.replies.front()?.clone()
         })
+    })
+}
+
+/// The scripted output of CMD, logged as `<file name> <args>`, None when this thread holds no script.
+pub(crate) fn ran(cmd: &std::process::Command) -> Option<std::process::Output> {
+    use std::os::unix::process::ExitStatusExt;
+    let path = std::path::Path::new(cmd.get_program());
+    let name = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy();
+    let args: Vec<String> = cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let r = answer(&name, &args)?;
+    Some(std::process::Output {
+        status: std::process::ExitStatus::from_raw((r.rc & 0xff) << 8),
+        stdout: r.out.into_bytes(),
+        stderr: r.err.into_bytes(),
     })
 }
 
@@ -216,6 +251,15 @@ mod tests {
         let got = answer("gh", &crate::call::strs(&["run", "download", "11"])).unwrap();
         assert_eq!((got.rc, got.out.as_str()), (0, ""));
         assert_eq!(*seen.borrow(), ["run download 11"]);
+    }
+
+    #[test]
+    fn a_program_named_real_is_logged_and_left_to_run() {
+        let s = Script::new();
+        s.real("git").ok("gh", "scripted");
+        assert!(answer("git", &crate::call::strs(&["status"])).is_none());
+        assert_eq!(answer("gh", &[]).unwrap().out, "scripted");
+        assert_eq!(s.log(), ["git status", "gh"]);
     }
 
     #[test]

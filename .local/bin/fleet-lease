@@ -73,7 +73,7 @@ TTL_S=300
 MARGIN_S=60
 LOCK_WAIT_S="${FLEET_LEASE_LOCK_WAIT_S:-30}" # mechanism: a lock wait under the gate's run; the env form lets a test skip the wait
 # The most lines lease.git/shallow may hold before renew removes the repo (drop_cache).
-SHALLOW_MAX="${FLEET_LEASE_SHALLOW_MAX:-32}" # mechanism: a cache reset size, about 1.7 KB of shallow lines a call; the env form lets a test shrink it
+SHALLOW_MAX="${FLEET_LEASE_SHALLOW_MAX:-32}" # limit(size): a cache reset size, no work waits on it, about 1.7 KB of shallow lines a call; the env form lets a test shrink it
 # The persistent singleton units the renewer starts on the holder and stops elsewhere, besides each
 # KIND=persistent singleton agentctl lane (agentctl@<name>.service). Only an enabled one is started.
 UNITS="${FLEET_LEASE_UNITS:-agent-web.service}"

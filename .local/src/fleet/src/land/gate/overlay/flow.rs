@@ -75,6 +75,17 @@ fn g(dir: &str, args: &[&str]) -> String {
     git(&all).unwrap_or_else(|e| panic!("git {}: {e}", args.join(" ")))
 }
 
+/// A script for one case: the sandbox repos' git, the real forge-pr fetch, the agent-core the gate built and the suite
+/// under its `timeout` guard run for real, as in the cases that hold no script.
+fn script() -> Script {
+    let s = Script::new();
+    s.real("git")
+        .real("forge-pr")
+        .real("agent-core")
+        .real("timeout");
+    s
+}
+
 fn short(sha: &str) -> &str {
     &sha[..8]
 }
@@ -347,8 +358,8 @@ fn a_private_checkout_whose_origin_names_no_owner_refuses_the_search_never_the_p
     );
     f.repo = "kblack0610-lab/.dotfiles".into();
     // A dotfiles landing whose search failed reads the pair hold first: no grant names, and no hold stands.
-    let s = Script::new();
-    s.on("grant-names", 1, "", "");
+    let s = script();
+    s.on("grant-names", 1, "", "").ok("check forgejo", "");
     let why = f.refused();
     assert!(why.contains("names no owner"), "{why}");
     assert!(f.owners.borrow().is_empty());
@@ -620,7 +631,7 @@ fn a_head_whose_suite_runs_the_checkouts_agent_core_gets_it_built_in_dev_under_b
 ) {
     let mut f = Fx::new("ov-core");
     core_head(&f);
-    let s = Script::new();
+    let s = script();
     no_ci(&s);
     let said = f.passed();
     assert!(
@@ -670,7 +681,7 @@ fn a_head_whose_ci_run_built_agent_core_from_its_inputs_takes_that_build_builds_
     // ar-11875
     let mut f = Fx::new("ov-ci");
     core_head(&f);
-    let s = Script::new();
+    let s = script();
     ci_build(&f, &s, None);
     let said = f.passed();
     assert!(
@@ -690,7 +701,7 @@ fn a_ci_build_of_other_inputs_is_never_taken_the_gate_builds_here_saying_why() {
     // ar-11875
     let mut f = Fx::new("ov-ci-other");
     core_head(&f);
-    let s = Script::new();
+    let s = script();
     let zeros = "0000000000000000000000000000000000000000";
     ci_build(&f, &s, Some(zeros));
     let said = f.passed();
@@ -707,7 +718,7 @@ fn an_agent_core_build_that_fails_fails_the_gate_naming_the_rev_and_cargos_last_
 {
     let mut f = Fx::new("ov-build-fails");
     core_head(&f);
-    let s = Script::new();
+    let s = script();
     no_ci(&s);
     f.flag("fail", "");
     let head = g(&f.public, &["rev-parse", "HEAD"]);
@@ -725,7 +736,7 @@ fn an_agent_core_build_with_no_room_in_time_is_refused_not_failed() {
     // ar-11029: the wait for room is build-scope's, given here as conf.room.
     let mut f = Fx::new("ov-no-room");
     core_head(&f);
-    let s = Script::new();
+    let s = script();
     no_ci(&s);
     f.flag("noroom", "");
     f.tweak = |conf| conf.room = "0".into();
@@ -743,7 +754,7 @@ fn a_build_that_hangs_is_cut_at_the_guard_and_fails_the_gate() {
     // ar-11171: the guard counts from when the build holds the host's slot, which is build-scope's.
     let mut f = Fx::new("ov-build-hangs");
     core_head(&f);
-    let s = Script::new();
+    let s = script();
     no_ci(&s);
     f.flag("hang", "");
     f.tweak = |conf| conf.build_timeout = "1".into();
@@ -762,7 +773,7 @@ fn a_private_row_that_lands_while_the_gate_builds_counts_private_main_is_read_af
     // ar-11171: the build may wait long for the host's slot.
     let mut f = Fx::new("ov-row-lands");
     core_head(&f);
-    let s = Script::new();
+    let s = script();
     no_ci(&s);
     f.private_main("a\n");
     g(&f.private, &["checkout", "-q", "--detach"]);

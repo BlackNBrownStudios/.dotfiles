@@ -61,7 +61,7 @@ load 'dotfiles_autopull'
 #!/usr/bin/env bash
 echo "systemd-run \$*" >>"$SANDBOX/systemd-run.log"
 [ ! -e "$SANDBOX/no-scope" ] || exit 1
-shift 4
+shift 5
 exec "\$@"
 STUB
   chmod +x "$SANDBOX/bin/systemd-run"
@@ -73,7 +73,7 @@ STUB
   assert_output '~: the pass runs in the background; its result is logged to ~/.cache/dotfiles-autopull/autopull.log'
   timeout 60 flock -x "$c/bg.lock" true
   run cat "$SANDBOX/systemd-run.log"
-  assert_output --regexp "^systemd-run --user --scope --quiet --collect setsid -f bash .*/dotfiles-autopull --now $PUB\$"
+  assert_output --regexp "^systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f bash .*/dotfiles-autopull --now $PUB\$"
   assert_equal "$(cat "$PUB/f")" v2
   run grep -E '\] --now .+ \(background\): done; ~/\.dotfiles: fast-forwarded main' "$c/autopull.log"
   assert_success
@@ -787,7 +787,7 @@ git_spy() {
   DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run "$PULL" --now "$PUB"
   assert_success
   assert_equal "$(head -n 1 "$SANDBOX/cargo.env")" jobs=2
-  run grep -c 'systemd-run --user --scope --quiet --collect -p MemoryMax=6400M -p MemorySwapMax=0 ' "$SANDBOX/scope.log"
+  run grep -c 'systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=6400M -p MemorySwapMax=0 ' "$SANDBOX/scope.log"
   assert_output 1
   run grep -c 'choom -n 1000 -- ' "$SANDBOX/scope.log"
   assert_output --regexp '^[1-9]'

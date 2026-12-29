@@ -1,0 +1,16 @@
+[Unit]
+Description=Serve what agent-queue asked of dispatch (a start the human waits on, a pull after an ok close) on the write
+
+# agent-queue writes each event as a file in ~/.agent/queue/events (fleet src/queue/events.rs), and the store
+# sync brings another machine's. Each write starts `fleet-dispatch serve-events`, which starts each as its own
+# fleet-dispatch, beside a kick round or a pass. From the kick an event waited for the kick's next round, 116 to
+# 324 s (2026-12-21, ar-11126). PathChanged= is an edge: a write while the unit runs is dropped here, so
+# serve-events reads the dir again until it finds none; the timed pass serves one written after its last read.
+# The unit is a generated agentctl runner (agents/fleet-dispatch-events.conf, private repo), a singleton: on a
+# machine that does not hold the fleet lease its ExecCondition skips the start.
+[Path]
+PathChanged=%h/.agent/queue/events
+Unit=agentctl@fleet-dispatch-events.service
+
+[Install]
+WantedBy=default.target

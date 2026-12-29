@@ -66,8 +66,9 @@ native_lease_verbs() {
 
 @test "Fleet lease: the fleet-dispatch verbs it names are the ones lease_guard or a native verb covers" {
   local code doc
+  # One line may carry several case arms (core.sh main's reap and start arms), so each arm is read on its own.
   code=$(awk '/^main\(\) \{/ {f=1} f && /lease_guard "\$1"/ {print} f && /^  esac/ {exit}' "${FDS[@]}" |
-    sed -E 's/^ *//; s/\).*//' | tr -d ' ' | tr '|' '\n')
+    sed 's/;;/\n/g' | grep -F 'lease_guard "$1"' | sed -E 's/^ *//; s/\).*//' | tr -d ' ' | tr '|' '\n')
   # A native verb (fleet src/dispatch/verbs.rs) checks the lease in its own module.
   code=$(printf '%s\n' "$code" $(native_lease_verbs) | sort)
   [ -n "$code" ]

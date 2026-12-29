@@ -8,6 +8,7 @@
 //! but help and the read verbs runs on.
 
 mod budget;
+pub(crate) mod capacity;
 mod check;
 mod checks;
 pub mod cli;
