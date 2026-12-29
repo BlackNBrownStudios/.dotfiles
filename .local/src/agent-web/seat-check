@@ -89,3 +89,4 @@ if [ "${#unread[@]}" -gt 0 ]; then
   echo "unreadable: $line"; exit 2
 fi
 exit 0
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: telemetry

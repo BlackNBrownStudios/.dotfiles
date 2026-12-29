@@ -49,3 +49,4 @@ if [ -n "$out" ]; then
   exit 1
 fi
 echo "tailnet keys: none expired or expiring within $days days"
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: telemetry

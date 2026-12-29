@@ -32,3 +32,4 @@ stow_link() {
   text="$(stow_link_text "$1" "$2")" || return 1
   ln -sfn -- "$text" "$1"
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

@@ -46,3 +46,4 @@ if [ -n "$dir" ]; then
 else
   echo "No directory selected"
 fi
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

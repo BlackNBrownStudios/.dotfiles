@@ -171,3 +171,4 @@ store_tokens() {
   STORE_RAW=""
   return 0
 }
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

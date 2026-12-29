@@ -167,11 +167,8 @@ enum Cmd {
         #[arg(long)]
         backfill: bool,
     },
-    /// Open + tidy a standing list (`backlog`, `scheduled`, or `recurring`); prints its path
+    /// Open + tidy the backlog; prints its path
     Backlog {
-        /// List name: backlog (default) | scheduled | recurring
-        #[arg(default_value = "backlog")]
-        name: String,
         /// File the task lines on stdin into the backlog, stamped with today (nvim `<leader>tb`)
         #[arg(long)]
         add: bool,
@@ -1268,7 +1265,7 @@ enum KnowledgeCmd {
         #[arg(long)]
         force: bool,
     },
-    /// List the N articles most due for a whole-article review (oldest `reviewed` first)
+    /// List the N articles most due for a whole-article review: pages over the size limit first (to split), then oldest `reviewed`
     Due {
         #[arg(short, default_value_t = 3)]
         n: usize,

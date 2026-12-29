@@ -100,7 +100,6 @@ work_blockers() { fs store blockers -- "$@"; }
 
 main_state() { fs store main-state; }
 pr_stuck() { fs store pr-stuck; }
-repo_slug() { fs store repo-slug --cache "${CACHE:-}" -- "$1"; }
 dirty_names() { fs store dirty-names -- "$1"; }
 merged_inpr() { fs store merged-inpr -- "$@"; }
 phases_word() { fs store phases-word -- "$@"; }
@@ -115,11 +114,9 @@ wake_phrase() { fs store wake-phrase; }
 
 # in_pass <op> <word>...: an op over a pass, its scratch dir $CACHE; CLOSE_SELF names a `close --self` pass.
 in_pass() { fs store "$1" --cache "${CACHE:-}" --close-self "${CLOSE_SELF:-}" -- "${@:2}"; }
-prs_for() { in_pass prs-for "$@"; }
 pr_of_head() { in_pass pr-of-head "$@"; }
 pr_for_head() { in_pass pr-for-head "$@"; }
 pr_holding_head() { in_pass pr-holding-head "$@"; }
-pr_states() { in_pass pr-states "$@"; }
 branch_runs() { in_pass branch-runs "$@"; }
 gate_ci() { in_pass gate-ci "$@"; }
 activity_line() { in_pass activity "$@"; }

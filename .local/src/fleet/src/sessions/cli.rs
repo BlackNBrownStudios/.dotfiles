@@ -1,8 +1,8 @@
 //! `fleet-sessions store <op> ...`: the pass's own child (`collect`) and the reads the tests call one
 //! at a time, each over the function the pass calls in process. Not a user verb: those are verbs.rs.
 //! The settings are the call's env, as for every verb (conf.rs); a flag names only what one call
-//! differs in, and an op refuses a flag it does not read. Exit 1 is an op with no answer (`repo-slug`
-//! of a directory with no origin, `nudged` for no), EX_USAGE a call the op does not know.
+//! differs in, and an op refuses a flag it does not read. Exit 1 is an op with no answer (`pr-made-here`
+//! for no PR made here, `nudged` for no), EX_USAGE a call the op does not know.
 //!
 //! - `collect --cache C [--close-self SID]`: the pass's rows, one tab-separated record a line, every
 //!   session's (SID's alone when named) built and handed to its tail, then the NIGHTLY, CHECKOUT and
@@ -29,15 +29,12 @@
 //! - Over a pass, each taking `--cache C [--close-self SID]`:
 //!   - the run ledger reads (runs): `branch-runs -- DIR BRANCH` (exit 1 for a read that failed, 4 for a
 //!     ledger down), `gate-ci -- DIR BRANCH OID CI [JOBS [SHELL]]`;
-//!   - the PRs a session or its items hold (own_prs): `pr-states -- REPO` (exit 1 for a repo the store
-//!     cannot answer for);
 //!   - the handed-on reads (handed): over the queue lines on stdin `superseded-here -- SLUG CLONE PATHS
 //!     HEAD_AT` (exit 1 for no);
-//!   - the PR rows of a checkout (gitfacts): `prs-for -- DIR` (all of its repo's), `pr-of-head -- DIR
-//!     BRANCH [HEAD UP OWN]`, `pr-for-head -- DIR BRANCH AHEAD [HEAD UP OWN]`, `pr-holding-head -- DIR
+//!   - the PR rows of a checkout (gitfacts): `pr-of-head -- DIR BRANCH [HEAD UP OWN]`, `pr-for-head -- DIR BRANCH AHEAD [HEAD UP OWN]`, `pr-holding-head -- DIR
 //!     [HEAD]`;
 //!   - `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW` (health).
-//! - The rest read no pass: `repo-slug [--cache C] DIR`, `dirty-names -- PATHS`, `merged-inpr -- STATE
+//! - The rest read no pass: `dirty-names -- PATHS`, `merged-inpr -- STATE
 //!   AHEAD BASED` (1 or 0), `phases-word -- PLAN INPLAN DONE TOTAL`, and over run ledger rows on stdin
 //!   `main-state` and `pr-stuck`.
 
@@ -45,7 +42,7 @@ use super::bucket::{self, Facts};
 use super::conf::Conf;
 use super::pass::Pass;
 use super::runs;
-use super::{collect, driver, git, gitfacts, handed, health, items, own_prs, proof};
+use super::{collect, driver, git, gitfacts, handed, health, items, proof};
 use super::{probes, tasks, tick, verbs, waits, wakes};
 use crate::call::{emit, front, need, Call};
 use crate::hosts;
@@ -110,7 +107,7 @@ pub fn run(args: &[String]) -> i32 {
 /// The op's exit code, or why the call is refused.
 fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
-        "repo-slug" | "dirty-names" | "merged-inpr" | "phases-word" => facts_op(c),
+        "dirty-names" | "merged-inpr" | "phases-word" => facts_op(c),
         "pr-made-here" | "own-prs" => proof_op(c),
         "plan-facts" => items_op(c),
         "self-wait" => {
@@ -136,8 +133,8 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "main-state" | "pr-stuck" | "activity" => with_conf(c, health_op),
         "collect" => with_conf(c, collect_op),
         "branch-runs" | "gate-ci" => with_conf(c, runs_op),
-        "pr-states" | "superseded-here" => with_conf(c, prs_op),
-        "prs-for" | "pr-of-head" | "pr-for-head" | "pr-holding-head" => with_conf(c, gitfacts_op),
+        "superseded-here" => with_conf(c, prs_op),
+        "pr-of-head" | "pr-for-head" | "pr-holding-head" => with_conf(c, gitfacts_op),
         op => Err(format!("no op {op}")),
     }
 }
@@ -184,13 +181,6 @@ fn overdue_op(c: &Call) -> Result<i32, String> {
 
 /// The facts a row reads that need no setting.
 fn facts_op(c: &Call) -> Result<i32, String> {
-    if c.op == "repo-slug" {
-        only(c, &["--cache"])?;
-        let [dir] = words(c)?;
-        let slug = git::repo_slug(dir, c.flag("--cache").unwrap_or_default());
-        slug.iter().for_each(emit);
-        return Ok(yes(slug.is_some()));
-    }
     only(c, &[])?;
     match c.op.as_str() {
         "dirty-names" => {
@@ -401,25 +391,11 @@ fn runs_op(c: &Call, conf: &Conf) -> Result<i32, String> {
     Ok(0)
 }
 
-/// The PRs a session or its items hold, and whether they were handed on.
-fn prs_op(c: &Call, conf: &Conf) -> Result<i32, String> {
-    let p = pass_of(c, conf)?;
-    match c.op.as_str() {
-        "pr-states" => {
-            let [repo] = words(c)?;
-            let Some(states) = own_prs::pr_states(&p, repo) else {
-                return Ok(NO_ANSWER);
-            };
-            emit(crate::json::Value::Arr(states).to_json());
-        }
-        "superseded-here" => {
-            let [slug, dir, paths, head_at] = words(c)?;
-            let q = c.stdin_text()?;
-            return Ok(yes(handed::superseded_here(&q, slug, dir, paths, head_at)));
-        }
-        op => return Err(format!("no op {op}")),
-    }
-    Ok(0)
+/// Whether a session's PR was handed on: superseded by a later item's work in its clone.
+fn prs_op(c: &Call, _conf: &Conf) -> Result<i32, String> {
+    let [slug, dir, paths, head_at] = words(c)?;
+    let q = c.stdin_text()?;
+    Ok(yes(handed::superseded_here(&q, slug, dir, paths, head_at)))
 }
 
 /// The git facts that read a pass (its fetch, its PR store).
@@ -432,10 +408,6 @@ fn gitfacts_op(c: &Call, conf: &Conf) -> Result<i32, String> {
     };
     let p = pass_of(c, conf)?;
     match c.op.as_str() {
-        "prs-for" => {
-            let [dir] = words(c)?;
-            gitfacts::all_rows(&p, dir).iter().flatten().for_each(emit);
-        }
         "pr-of-head" => {
             between(c, 2, 5)?;
             row(gitfacts::pr_of_head(&p, w(0), w(1), w(2), w(3), w(4)));
@@ -474,8 +446,8 @@ mod tests {
     fn an_unknown_op_a_stray_flag_and_a_missing_value_are_refused() {
         assert_eq!(run_args(&[]), EX_USAGE);
         assert_eq!(run_args(&["nope"]), EX_USAGE);
-        assert_eq!(run_args(&["repo-slug", "--key", "k", "/x"]), EX_USAGE);
-        assert_eq!(run_args(&["repo-slug"]), EX_USAGE, "no directory");
+        assert_eq!(run_args(&["dirty-names", "--key", "k", "x"]), EX_USAGE);
+        assert_eq!(run_args(&["self-wait"]), EX_USAGE, "no pid");
         assert_eq!(run_args(&["plan-facts", "--store", "s"]), EX_USAGE);
         // an op the bash held: the pass reads it in process, so no call names it
         assert_eq!(run_args(&["queued-in", "--key", "k", "7"]), EX_USAGE);
@@ -490,10 +462,6 @@ mod tests {
             run_args(&["dirty-names", "--", "-a"]),
             0,
             "a word that opens with - after --"
-        );
-        assert_eq!(
-            run_args(&["repo-slug", "/nonexistent/fleet-sessions-test"]),
-            NO_ANSWER
         );
     }
 }

@@ -6,7 +6,7 @@
 //! partial-rest-merged --since S   the PRs the final landing waits on once every one merged after S; exit 1 otherwise (adopt.sh partial_rest_merged)
 //! partial-rest-void               the PRs the final landing waits on when every one closed with no change left; exit 1 otherwise (adopt.sh partial_rest_void)
 //! pr-live-line --fields F REF PROJECT        the PR_STATE line of one PR read live; exit 1 when the forge does not answer (adopt.sh pr_live_line)
-//! pr-snap --jobs N --fields F                a queue list on stdin: "<ref>\t<PR_STATE line>" for each review item's open PR, N reads at once (adopt.sh reap_prs)
+//! pr-snap --jobs N --fields F                a queue list on stdin: "<ref>\t<PR_STATE line>" for each open PR a review item lists, N reads at once (adopt.sh reap_prs)
 
 use super::brief::{partial_landed, partial_left};
 use super::closers::pr_line;
@@ -132,26 +132,28 @@ fn rest_void(it: &Value) -> Option<String> {
     Some(refs.join(" "))
 }
 
-/// The PRs a snap reads, each once with its project: a review item's one `owner/repo#N`, no `merged:`.
+/// The PRs a snap reads, each once with its project: every `owner/repo#N` a review item's `pr:` lists, no `merged:`.
+/// An item parked on two PRs has both read, as settle_item and own_first_open each read its refs (ar-11430).
 fn snap_refs(list: &str) -> Vec<(String, String)> {
     let mut refs: Vec<(String, String)> = vec![];
     for row in list.lines().filter_map(json::parse) {
-        let pr = row.str_at("pr").to_string();
-        let ok = row.str_at("state") == "review"
-            && row.str_at("merged").is_empty()
-            && sys::is_repo_ref(&pr)
-            && !pr.contains(' ')
-            && pr
-                .rsplit_once('#')
-                .is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-        if ok && !refs.iter().any(|(r, _)| *r == pr) {
-            refs.push((pr, row.str_at("project").to_string()));
+        if row.str_at("state") != "review" || !row.str_at("merged").is_empty() {
+            continue;
+        }
+        for pr in row.str_at("pr").split_whitespace() {
+            let ok = sys::is_repo_ref(pr)
+                && pr
+                    .rsplit_once('#')
+                    .is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+            if ok && !refs.iter().any(|(r, _)| r == pr) {
+                refs.push((pr.to_string(), row.str_at("project").to_string()));
+            }
         }
     }
     refs
 }
 
-/// reap_prs: each review item's PR that names one (owner/repo#N, no `merged:`), read once, `jobs` at once.
+/// reap_prs: each PR a review item lists (owner/repo#N, no `merged:`), read once, `jobs` at once.
 /// An open PR whose mergeable reads UNKNOWN (the forge recomputing after a push to its base) is left out,
 /// so its item reads live (ar-9893).
 fn snap(list: &str, jobs: usize, fields: &str) -> Vec<String> {
@@ -216,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn a_snap_reads_each_review_items_unmerged_pr_once() {
+    fn a_snap_reads_each_unmerged_pr_a_review_item_lists_once() {
         let list = r#"{"state":"review","pr":"o/r#1","project":"p"}
 {"state":"review","pr":"o/r#1","project":"p"}
 {"state":"review","pr":"o/r#2","merged":"abc","project":"p"}
@@ -224,7 +226,13 @@ mod tests {
 {"state":"review","pr":"o/r#4 o/r#5","project":"p"}
 {"state":"review","project":"p"}
 {"state":"review","pr":"o/r#6"}"#;
-        let want = [("o/r#1", "p"), ("o/r#6", "")].map(|(a, b)| (a.to_string(), b.to_string()));
+        let want = [
+            ("o/r#1", "p"),
+            ("o/r#4", "p"),
+            ("o/r#5", "p"),
+            ("o/r#6", ""),
+        ]
+        .map(|(a, b)| (a.to_string(), b.to_string()));
         assert_eq!(snap_refs(list), want);
     }
 

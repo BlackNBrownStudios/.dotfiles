@@ -8,19 +8,19 @@ use crate::land::gate::Stop;
 use crate::test_util::calls::Script;
 
 /// The watch op (`pr-checks-watch`, `gh pr checks --watch` under a timeout).
-const WATCH: &str = "pr-checks-watch";
+pub(super) const WATCH: &str = "pr-checks-watch";
 /// The check list read after a watch that ended green (after_watch).
-const LISTED: &str = "pr checks 42 --json name,bucket,workflow";
+pub(super) const LISTED: &str = "pr checks 42 --json name,bucket,workflow";
 /// The head's runs, as the green hold reads them (head_runs).
-const HEAD_RUNS: &str = "attempt,startedAt,createdAt";
+pub(super) const HEAD_RUNS: &str = "attempt,startedAt,createdAt";
 /// The head's runs, as a red or cancelled check's replacement is looked for (newer_runs).
-const NEWER_RUNS: &str = "event,createdAt,startedAt";
+pub(super) const NEWER_RUNS: &str = "event,createdAt,startedAt";
 /// The count of open runs on the head while no check is reported (head_open_runs).
-const OPEN_COUNT: &str = "--json status,conclusion -q";
-const ROLLUP: &str = "pr view 42 --json statusCheckRollup";
-const NO_ROLLUP: &str = r#"{"statusCheckRollup":[]}"#;
+pub(super) const OPEN_COUNT: &str = "--json status,conclusion -q";
+pub(super) const ROLLUP: &str = "pr view 42 --json statusCheckRollup";
+pub(super) const NO_ROLLUP: &str = r#"{"statusCheckRollup":[]}"#;
 
-const CANCELLED: &str = r#"[{"name":"Checks","bucket":"cancel","workflow":"Checks"}]"#;
+pub(super) const CANCELLED: &str = r#"[{"name":"Checks","bucket":"cancel","workflow":"Checks"}]"#;
 /// gh run rerun --failed, then agent-land a second later: the watch listed only the passed jobs, read green, and GitHub
 /// refused the merge BLOCKED (dotfiles#3546, ar-6084).
 const RERUN_GAP: &str = r#"[{"name":"shard weights","bucket":"pass","workflow":"shell tests"},{"name":"ui tier","bucket":"pass","workflow":"shell tests"}]"#;
@@ -64,7 +64,7 @@ fn new_fast() -> String {
 }
 
 /// The cause of a stop at the checks step; it panics on any other end.
-fn checks_failed(end: Result<(), Stop>) -> String {
+pub(super) fn checks_failed(end: Result<(), Stop>) -> String {
     match end {
         Err(Stop::Fail("checks", why)) => why,
         other => panic!("not a stop at checks: {other:?}"),

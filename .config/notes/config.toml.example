@@ -52,7 +52,6 @@ default_profile = "personal"
 root      = "~/.notes"
 daily     = "journal/daily"
 refs      = "journal/refs"
-carryover = "journal/backlogs/carryover.md"
 summaries = "journal/summaries"      # → continuous/ and monthly/ live under here
 archive   = "journal/daily_archive"
 zettel    = "journal/permanent"

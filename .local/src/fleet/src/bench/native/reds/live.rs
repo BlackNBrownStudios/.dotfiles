@@ -351,7 +351,7 @@ fn runner_rows() -> String {
 
 /// key, text and priority for each runtime fault that persists: a runner row, a failed user unit
 /// less the ones `gone` names (triage_reset_gone cleared them, or on a dry run would), and a watch
-/// held at TRIP past its patience (WatchReds rows; a quarantine files no row until its UNTIL unless
+/// held at TRIP or ERROR past its patience (WatchReds rows; a quarantine files no row until its UNTIL unless
 /// the probe names a red it was not taken on, ar-3916).
 pub fn triage_rows(now: i64, gone: &str, reds: Option<&triage::WatchReds>) -> String {
     let gone: BTreeSet<&str> = gone.lines().filter(|l| !l.is_empty()).collect();

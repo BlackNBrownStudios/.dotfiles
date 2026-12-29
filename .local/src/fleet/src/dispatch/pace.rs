@@ -2,7 +2,6 @@
 //! start (cluster, lease, workflow scope, short), the pace's arithmetic, and whether another source has room.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! item-tag TAG                           exit 0 when the item's `tags` name TAG (pace.sh: needs:lease, needs:workflow-scope)
 //! cluster-item --projects LIST           exit 0 when the item's project is one of the words of LIST (pace.sh)
 //! short-item                             exit 0 when the item is marked `short` (pace.sh)
 //! gate-id WHY                            the gates.tsv id of a gate's hold text: hold, restore, room, usage or machine (pace.sh)
@@ -37,8 +36,7 @@ pub fn over_pace(load: &str, cores: &str, pending: &str, max: &str) -> bool {
     c != 0.0 && (num(load) + num(pending)) / c > num(max)
 }
 
-/// Whether the item's `tags` (one space-separated string) name `tag`, as `[[ " $tags " == *" $tag "* ]]`
-/// read them (needs:lease, needs:workflow-scope).
+/// Whether the item's `tags` (one space-separated string) name `tag` as a whole word.
 pub fn has_tag(it: &Value, tag: &str) -> bool {
     format!(" {} ", key_text(it, "tags")).contains(&format!(" {tag} "))
 }
@@ -273,10 +271,6 @@ pub fn acct_pick(rows: &Value, floor: &str) -> Pick {
 }
 
 pub(crate) const OPS: &Ops = &[
-    ("item-tag", &[], 1, |c| {
-        let tag = c.word(0, "a tag")?;
-        Ok(verdict(item_is(c, |it| has_tag(it, tag))?))
-    }),
     ("cluster-item", &["--projects"], 0, |c| {
         let list = need(c, "--projects")?;
         Ok(verdict(item_is(c, |it| cluster_item(it, list))?))

@@ -14,7 +14,7 @@ SETTINGS_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/settings"
 # proof_report: the STALLED promotion writes its verdict through the one writer runners use.
 # shellcheck source=../lib/agent-proof.sh
 . "$(dirname "$SETTINGS_BIN")/../lib/agent-proof.sh"
-# _skip_kvs, _lease_skipped, _skip_standing, _outcome_standing: the stop hook's skip record and what liveness reads of it.
+# _skip_kvs, _lease_skipped, _skip_standing, _outcome_standing, _fail_filed, _fail_handoff: the stop hook's skip record and what liveness reads of it.
 # shellcheck source=../src/agentctl/skips.sh
 . "$(dirname "$SETTINGS_BIN")/../src/agentctl/skips.sh"
 # list_hold_lead, _list_call_last, _list_last, _list_holder_rows, _list_row: what `agentctl list` prints a row from.
@@ -1031,7 +1031,7 @@ _leases_held() {
 #   - last-outcome STALLED or FAILED for LIVENESS_BAD_STREAK passes in a row (a bad verdict
 #     with no bad_streak file was not counted by proof_report, so it pages: fails closed; the
 #     next start's proof_streak_carry records it as one pass), but not the FAILED of a run a
-#     session item was filed for (_fail_filed), or
+#     session item was filed for (_fail_filed), nor a day-old FAILED on a runner with no schedule or autostart once a board row owns it (_fail_handoff), or
 #     PENDING with the unit not running
 #   - a timer fire with no run recorded after it: the start was refused or died before
 #     ExecStartPost, so the verdict on file is an older run's and reads green
@@ -1138,7 +1138,7 @@ cmd_liveness() {
         case "$outcome" in
             # FAILED is a pass that ran and failed (game-build, playground-night). bad_streak counts runs, so a
             # runner firing every few minutes stands inside one pass: the pass count still applies (ar-8865).
-            STALLED|FAILED) if ! { [ "$outcome" = FAILED ] && _fail_filed "$n"; } && _outcome_standing "$n"; then _fault "$n" "${outcome,,}" "$now" '%s: %s' "$n" "$outcome" && rc=1; continue; fi ;;
+            STALLED|FAILED) if ! { [ "$outcome" = FAILED ] && { _fail_filed "$n" || _fail_handoff "$n" "$sched" "$auto" "$now"; }; } && _outcome_standing "$n"; then _fault "$n" "${outcome,,}" "$now" '%s: %s' "$n" "$outcome" && rc=1; continue; fi ;;
             # PENDING is seeded in ExecStartPost and promoted to STALLED by a stop, so one
             # seen with the unit down means the stop hook never ran.
             PENDING) [ "$running" = 1 ] || { _fault "$n" pending "$now" '%s: PENDING but not running' "$n" && rc=1; }; continue ;;
@@ -1493,3 +1493,4 @@ case "${1:-}" in
     help|--help|-h|"") cmd_help ;;
     *)  die "unknown subcommand: $1 (see 'agentctl help'; the action table's rows run as kblab <noun> <verb>, kblab help lists them)" ;;
 esac
+# Rust or bash: Rust: kblab fronts the runners and agentctl is retired | carried by: ar-10162 | system: dispatch
