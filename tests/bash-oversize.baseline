@@ -122,7 +122,7 @@
 .local/src/agent-run/lib/route.sh 214
 .local/src/agent-web/deploy-check 42
 .local/src/agent-web/seat-check 56
-.local/src/dotfiles-autopull/lib/build-named.sh 51
+.local/src/dotfiles-autopull/lib/build-named.sh 74
 .local/src/fleet-bench/fleet-bench 227
 .local/src/fleet-bench/kept.sh 118
 .local/src/fleet-bench/lib/core.sh 116
