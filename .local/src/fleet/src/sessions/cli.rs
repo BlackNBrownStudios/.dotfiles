@@ -48,7 +48,6 @@ use super::runs;
 use super::{collect, driver, git, gitfacts, handed, health, items, own_prs, proof};
 use super::{probes, tasks, tick, verbs, waits, wakes};
 use crate::call::{emit, front, need, Call};
-use crate::clock::now;
 use crate::hosts;
 use crate::json;
 use std::io::Write;
