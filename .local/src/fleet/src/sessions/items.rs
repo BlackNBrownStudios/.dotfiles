@@ -285,7 +285,7 @@ fn project_copy(store: &str, b: &str) -> Option<String> {
 /// reached) is a copy that goes stale: 2026-11-18 the tilecast coordinator read 0/5 overdue from
 /// one while 2/5 had landed in the canonical plan (ar-3465). A link into the store already is the
 /// canonical file. The copy's canonical is `_live/<same name>`, else the one live project dir that
-/// holds a file of that name; with neither, or when the candidate is older than the copy (an
+/// holds a file of that name, else the archived plan of that name; with none, or when the candidate is older than the copy (an
 /// earlier run's plan of a reused slug, as item_plan rejects), the copy is all there is.
 fn canonical_plan(f: String, home: &str, store: &str) -> String {
     let copy = f
@@ -302,11 +302,11 @@ fn canonical_plan(f: String, home: &str, store: &str) -> String {
     }
     let b = f.rsplit('/').next().unwrap_or("");
     let live = format!("{store}/_live/{b}");
-    let c = if Path::new(&live).is_file() {
-        Some(live)
-    } else {
-        project_copy(store, b)
-    };
+    let there = |p: &String| Path::new(p).is_file();
+    let c = Some(live.clone())
+        .filter(there)
+        .or_else(|| project_copy(store, b))
+        .or_else(|| Some(agent_core::paths::plan_file(&live)).filter(there));
     match (c, mtime(p, false)) {
         (Some(c), Some(fm)) if mtime(Path::new(&c), true).is_some_and(|cm| cm >= fm) => c,
         _ => f,
@@ -397,6 +397,7 @@ pub fn plan_facts(w: [&str; 5], home: &str, store: &str, cache: &Path) -> String
         "-" => row_plan(slugs, started, fallback, home, store),
         _ => planf.to_string(),
     };
+    let plan = agent_core::paths::plan_file(&plan);
     let [mut done, mut total, mut next] = plans::counts(&plan);
     let mut phases = health::phases_word(&plan, inplan, &done, &total);
     let mut list = plans::phase_list(&plan);
@@ -674,6 +675,11 @@ mod tests {
         assert_eq!(row_plan("a", "-", "/f.md", &home, &store), "/f.md");
         // a copy reads its canonical in _live, else the one project dir that holds it, unless older
         let proj = format!("{store}/dotfiles/a.md");
+        // the archived plan of that name answers when no live one does, and never before one
+        let arch = format!("{store}/_archive/_live/a.md");
+        touch(Path::new(&arch), t + Duration::from_secs(5));
+        assert_eq!(row_plan("a", &started, "", &home, &store), arch);
+        touch(Path::new(&arch), t - Duration::from_secs(5));
         touch(Path::new(&proj), t + Duration::from_secs(5));
         assert_eq!(row_plan("a", &started, "", &home, &store), proj);
         touch(
@@ -697,6 +703,18 @@ mod tests {
         let w = ["lab", "-", "-", &plan.to_string_lossy(), "0"];
         let out = plan_facts(w, "/nohome", "/nostore", cache);
         out.split('\x1f').map(String::from).collect()
+    }
+
+    #[test]
+    fn plan_facts_reads_a_finished_plan_the_archiver_moved() {
+        let s = Scratch::new("items-plan-archived");
+        let at = fs::canonicalize(&s.0).unwrap().join("_archive/_live/a.md");
+        fs::create_dir_all(s.0.join("_live")).unwrap();
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        crate::test_util::write(&at, "# P\n\n## Phases\n- [x] P1 one\n- [x] P2 two\n");
+        let facts = facts_of(&s.0.join("_live/a.md"), &s.0.join("c"));
+        assert_eq!(facts[..3], [at.to_string_lossy().as_ref(), "2", "2"]);
+        assert_eq!(facts[4], "2/2");
     }
 
     #[test]

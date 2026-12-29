@@ -595,8 +595,6 @@ cmd_run() {
     local before=${STARTED:-0} sf=${START_FAILED:-} urc; PREEMPT_PARKED=0; start_items "$urgent" 1; urc=$?
     [ "$urc" = 0 ] && [ "${STARTED:-0}" -eq "$before" ] && { [ "${PICK_FULL:-0}" = 1 ] && [ "$PREEMPT_PARKED" = 0 ] || launch_failed_only "$before" "$sf"; } || return "$urc"
   fi; pass_mark preempt
-  # Canaries are queued here (canary_top_up) and start in queue order like any item.
-  canary_top_up; pass_mark top-ups
   # The trainee floor starts past a full fleet before the queue order buries what it holds: each trainee's row
   # and a due batch review (trainee_floor_start, queued or promoted from the board in the same step). With room,
   # each start takes one of it, so the pass starts no more than before; a park, a hold or an error ends the pass
@@ -699,24 +697,4 @@ provider_hold_scan() {
     mv "$PROVIDER_ENDS.tmp" "$PROVIDER_ENDS"
 }
 
-# canary_top_up -- hold DISPATCH_CANARY_KEEP canary items queued or running: the ones missing are queued by `fleet-triage canary queue --max N` as dispatch's own pull (kind dispatch: it runs under fleet-dispatch, so agent-queue takes them), one task a lane a round, so a week's set trickles in as each one finishes instead of sitting in the queue whole (the queue age counts every queued item). They start in queue order like any item, the class mix (classes.json `cleanup`, tag `canary`) keeping their class from falling behind. An earlier week's queued canary holds no keep slot (store canary-keep), so the queue call, which retires it, is asked (ar-11649). Skipped in a dry run, at 0, and while floor_gate is shut (a red cluster with the gateway down), dispatch's hold included; a failure is said once, never the end of the pass. A top-up that queued nothing is not asked again in its ISO week for DISPATCH_CANARY_IDLE_MIN (the canary-idle store op).
-canary_top_up() {
-  local live have want out rc=0 note='' FLOOR_WHY
-  [ "$DRY" = 0 ] && [ "${DISPATCH_CANARY_KEEP}" -gt 0 ] 2>/dev/null || return 0
-  have=$(agent-queue list --json --state queued 2>/dev/null | dispatch_store canary-keep) || have=
-  [[ "$have" =~ ^[0-9]+$ ]] || { say "canary top-up: the queue is unreadable, so none is queued"; return 0; }
-  live=$(live_canaries | grep -c . || true)
-  want=$(( DISPATCH_CANARY_KEEP - have - live ))
-  [ "$want" -gt 0 ] || return 0
-  dispatch_store canary-idle --stamp "$DIR/canary-idle" --min "$DISPATCH_CANARY_IDLE_MIN" && return 0
-  floor_gate; [ -z "$FLOOR_WHY" ] || return 0   # only when canaries are missing: it reads gate and the gateway
-  out=$(fleet-triage canary queue --max "$want" 2>&1) || rc=$?
-  [ "$rc" = 0 ] || note="$note, not every lane queued"
-  [ -n "$out" ] || [ "$rc" = 0 ] || out="fleet-triage exited $rc"
-  [ -z "$out" ] || say "canary top-up (keep $DISPATCH_CANARY_KEEP, $have queued, $want wanted$note): ${out//$'\n'/; }"
-  # A top-up that failed (rc not 0: an unreadable queue or scores, a lane that could not queue) is not
-  # stamped, so the next pass asks again; one that ran and queued nothing waits (canary-idle).
-  if grep -qE ': [1-9][0-9]* queued for ' <<<"$out"; then rm -f "$DIR/canary-idle"; unset NEXT_QUEUED
-  elif [ "$rc" = 0 ]; then printf '%s %s\n' "$(date +%Gw%V)" "$(date +%s)" >"$DIR/canary-idle"; fi
-}
 # Rust or bash: Rust, `src/dispatch/` | carried by: ar-8103 (P29) | system: dispatch

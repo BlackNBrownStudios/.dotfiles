@@ -1,6 +1,6 @@
 //! `notes projects <name> --json`: one project's knowledge space, the page the human opens to
 //! see everything a project has in one place. This module owns the files (the lab dir's docs,
-//! the repo's docs, ADRs and CHANGELOG head, the agent runtime's plans, lessons, sessions and
+//! the repo's docs and ADRs, the agent runtime's plans, lessons, sessions and
 //! outcomes, and the knowledge notes that mention the project); the sheet's numbers come from
 //! [`crate::projects::space_head`]. Open asks and queue items are not read here: their owners
 //! are `agent-ask` and `agent-queue`, which `hub_core::space` joins in (one writer, one reader
@@ -16,9 +16,6 @@ use serde_json::{json, Value};
 
 use crate::config::{self, Profile};
 use crate::projects;
-
-/// How many lines of the CHANGELOG the page carries.
-const CHANGELOG_LINES: usize = 24;
 
 /// One file in a list: its path from the list's root, its first heading and its mtime day.
 #[derive(Debug, Serialize, PartialEq)]
@@ -187,19 +184,7 @@ pub(crate) fn knowledge_naming(p: &Profile, name: &str) -> Vec<Note> {
     found
 }
 
-/// The first `CHANGELOG_LINES` lines of a repo's CHANGELOG.md, empty when it has none.
-fn changelog_head(root: &Path) -> Vec<String> {
-    fs::read_to_string(root.join("CHANGELOG.md"))
-        .map(|t| {
-            t.lines()
-                .take(CHANGELOG_LINES)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The repo half: its docs, its ADRs and the CHANGELOG head, from the registered checkout of
+/// The repo half: its docs and its ADRs, from the registered checkout of
 /// the project's repo (the tracker's `repo`, else the project's own key). Absent when the
 /// project has no repo, or none is cloned here: a page with empty sections, never an error.
 fn repo_part(reg: Option<&project_map::Registry>, name: &str) -> Value {
@@ -231,7 +216,6 @@ fn repo_part(reg: Option<&project_map::Registry>, name: &str) -> Value {
         "readme": root.join("README.md").is_file(),
         "docs": rest,
         "adrs": adrs,
-        "changelog_head": changelog_head(&root),
     })
 }
 
@@ -464,14 +448,5 @@ mod tests {
     fn a_missing_docs_dir_is_an_empty_list_not_an_error() {
         let t = scratch("missing");
         assert!(docs(&t.join("nope"), &t, false).is_empty());
-        assert!(changelog_head(&t).is_empty());
-    }
-
-    #[test]
-    fn the_changelog_head_is_capped() {
-        let t = scratch("changelog");
-        let body: String = (0..100).map(|i| format!("line {i}\n")).collect();
-        fs::write(t.join("CHANGELOG.md"), body).unwrap();
-        assert_eq!(changelog_head(&t).len(), CHANGELOG_LINES);
     }
 }
