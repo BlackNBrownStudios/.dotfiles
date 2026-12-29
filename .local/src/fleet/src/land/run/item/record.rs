@@ -5,7 +5,7 @@
 //! the queue writes, as the bats one read their result back with agent-queue show.
 
 use super::super::args::Args;
-use super::super::tests::{script, scripted};
+use super::super::tests::{failed, refused, script, scripted};
 use super::super::Land;
 use crate::json;
 use crate::land::gate::Stop;
@@ -78,21 +78,6 @@ fn recorded(s: &Script, item: &str) -> String {
         .collect();
     assert_eq!(all.len(), 1, "{all:?}");
     all[0].clone()
-}
-
-fn failed(end: Result<(), Stop>) -> (&'static str, String) {
-    match end {
-        Err(Stop::Fail(step, cause)) => (step, cause),
-        other => panic!("not a failed step: {other:?}"),
-    }
-}
-
-fn refused<T>(end: Result<T, Stop>) -> String {
-    match end {
-        Err(Stop::Die(why)) => why,
-        Err(other) => panic!("not a refusal: {other:?}"),
-        Ok(_) => panic!("not refused"),
-    }
 }
 
 /// The `--why` a failed step records (`notes ingest record --action land-failed`).

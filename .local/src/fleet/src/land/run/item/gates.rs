@@ -1,13 +1,10 @@
 //! The gates that tie a PR to its item before anything is touched: an item taken from the session takes only its own
 //! PR (own_item), and a MERGED PR is the item's only by a tie (own_merged).
 
-use super::super::tests::{script, scripted};
+use super::super::tests::{refused, script, scripted, BODY};
 use super::super::Land;
 use crate::json;
 use crate::land::gate::Stop;
-
-/// The read of the PR's body (read_body).
-const BODY: &str = "pr-view";
 
 /// A landing of o/r#42 on ITEM, the item taken from FROM, whose record is IT (JSON).
 fn taken(item: &str, from: &str, it: &str) -> Land {
@@ -17,13 +14,6 @@ fn taken(item: &str, from: &str, it: &str) -> Land {
     l.c.it = json::parse(it).unwrap();
     l.implied = from.into();
     l
-}
-
-fn refused(end: Result<(), Stop>) -> String {
-    match end {
-        Err(Stop::Die(why)) => why,
-        other => panic!("not a refusal: {other:?}"),
-    }
 }
 
 /// ar-3047, home-config #1195: two subagents of one coordinator share its session id, and `agent-queue mine` can return

@@ -10,7 +10,7 @@ use agent_core::forge::remote::Hosts;
 use super::super::args::Args;
 use super::super::main::{config_env, forge_git};
 use super::super::place::unmapped;
-use super::super::tests::{script, scripted, HEAD};
+use super::super::tests::{failed, script, scripted, BODY, HEAD};
 use super::super::Land;
 use crate::json::{self, Value};
 use crate::land::gate::Stop;
@@ -20,7 +20,6 @@ use crate::test_util::Scratch;
 /// The read of the superseded PR (closed_pr), of when this one merged, and of this one's body (read_body).
 const SUP: &str = "state,headRefOid,body,createdAt";
 const MERGED_AT: &str = "mergedAt";
-const BODY: &str = "pr-view";
 /// in_head: whether a PR's head is in this checkout's HEAD.
 const IN_HEAD: &str = "git merge-base --is-ancestor";
 
@@ -64,13 +63,6 @@ fn died<T: std::fmt::Debug>(end: Result<T, Stop>) -> String {
     match end {
         Err(Stop::Die(why)) => why,
         other => panic!("not a refusal: {other:?}"),
-    }
-}
-
-fn failed<T: std::fmt::Debug>(end: Result<T, Stop>) -> (&'static str, String) {
-    match end {
-        Err(Stop::Fail(step, why)) => (step, why),
-        other => panic!("not a failure: {other:?}"),
     }
 }
 

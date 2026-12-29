@@ -393,6 +393,26 @@ mod tests {
     /// The checkout's HEAD in a scripted landing, the bats stub's default: the head of PR 42 unless a test says else.
     pub const HEAD: &str = "0123456789abcdef";
 
+    /// The read of the PR's body (read_body).
+    pub const BODY: &str = "pr-view";
+
+    /// The cause of a refusal; it panics on any other end.
+    pub fn refused<T>(end: Result<T, Stop>) -> String {
+        match end {
+            Err(Stop::Die(why)) => why,
+            Err(other) => panic!("not a refusal: {other:?}"),
+            Ok(_) => panic!("not refused"),
+        }
+    }
+
+    /// The step and cause of a failed step; it panics on any other end.
+    pub fn failed<T: std::fmt::Debug>(end: Result<T, Stop>) -> (&'static str, String) {
+        match end {
+            Err(Stop::Fail(step, why)) => (step, why),
+            other => panic!("not a failed step: {other:?}"),
+        }
+    }
+
     /// A script for a landing: the checkout's HEAD reads [`HEAD`], so a test never reads the crate's own checkout.
     pub fn script() -> Script {
         let s = Script::new();

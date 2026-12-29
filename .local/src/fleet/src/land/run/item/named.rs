@@ -2,7 +2,7 @@
 //! (reopen_returned), refs under a moved repo's old name (canon_item_refs), one PR per repo on a done item
 //! (item_pr_gate), the record's writes (record_item) and the board step's close (board_step, close_row).
 
-use super::super::tests::{script, scripted};
+use super::super::tests::{refused, script, scripted};
 use super::super::Land;
 use crate::json;
 use crate::land::gate::Stop;
@@ -46,13 +46,6 @@ fn fix_it(item: &str) -> Land {
         item,
         r#"{"state":"running","row":"game:fix it","owner":"human"}"#,
     )
-}
-
-fn refused<T: std::fmt::Debug>(end: Result<T, Stop>) -> String {
-    match end {
-        Err(Stop::Die(why)) => why,
-        other => panic!("not a refusal: {other:?}"),
-    }
 }
 
 /// The logged calls of PROGRAM.
@@ -278,17 +271,16 @@ fn an_unknown_or_finished_item_is_refused_before_the_merge() {
     );
 }
 
+/// An item returned to its row behind an ask: done cancelled, end_reason returned.
+const RETURNED: &str = r#"{"state":"done","status":"cancelled","end_reason":"returned","row":"agent-runtime:ar-77","owner":"agent"}"#;
+
 /// ar-8222: OtPvmy's resume ran "agent-land 3361 --item ar-2567" after reap had returned ar-2567 to its row behind the
 /// ask, and read "done cancelled, not open".
 #[test]
-fn an_item_returned_to_its_row_is_reopened_and_lands_and_a_refused_reopen_merges_nothing() {
-    let back = r#"{"state":"done","status":"cancelled","end_reason":"returned","row":"agent-runtime:ar-77","owner":"agent"}"#;
-    let live = r#"{"state":"running","row":"agent-runtime:ar-77","owner":"agent"}"#;
-    let feed =
-        r#"{"rows":[{"project":"agent-runtime","owner":"agent","id":"ar-77","state":"open"}]}"#;
+fn a_returned_item_a_dry_run_would_reopen_reopens_nothing_and_a_refused_reopen_merges_nothing() {
     // a dry run says it would reopen it, and reopens nothing
     let s = quiet();
-    s.ok("agent-queue show park --json", back);
+    s.ok("agent-queue show park --json", RETURNED);
     let mut l = scripted("");
     l.c.dry = true;
     assert_eq!(l.find_item("park"), Ok(true));
@@ -301,7 +293,7 @@ fn an_item_returned_to_its_row_is_reopened_and_lands_and_a_refused_reopen_merges
     drop(s);
     // a row closed meanwhile: the reopen is refused and the item still reads done
     let s = quiet();
-    s.ok("agent-queue show park --json", back).on(
+    s.ok("agent-queue show park --json", RETURNED).on(
         "agent-queue reopen park",
         1,
         "",
@@ -311,10 +303,16 @@ fn an_item_returned_to_its_row_is_reopened_and_lands_and_a_refused_reopen_merges
     assert_eq!(l.find_item("park"), Ok(true));
     let why = refused(l.reopen_returned());
     assert!(why.contains("was returned to its board row and could not be reopened, so nothing merged: ar-77 is closed on its board"), "{why}");
-    drop(s);
+}
+
+#[test]
+fn an_item_returned_to_its_row_behind_an_answered_ask_is_reopened_claimed_and_closes_its_row() {
+    let live = r#"{"state":"running","row":"agent-runtime:ar-77","owner":"agent"}"#;
+    let feed =
+        r#"{"rows":[{"project":"agent-runtime","owner":"agent","id":"ar-77","state":"open"}]}"#;
     let s = quiet();
     s.env("CLAUDE_CODE_SESSION_ID", "sid-park")
-        .ok("agent-queue show park --json", back)
+        .ok("agent-queue show park --json", RETURNED)
         .ok("agent-queue show park --json", live)
         .ok("agent-queue", "")
         .ok("notes board --json", feed)
@@ -332,8 +330,11 @@ fn an_item_returned_to_its_row_is_reopened_and_lands_and_a_refused_reopen_merges
     assert_eq!(l.board_step(), Ok(()));
     let done = format!("notes ptask agent-runtime --owner agent done ar-77 --proof {PROOF}");
     assert_eq!(calls(&s, "notes").last(), Some(&done));
-    drop(s);
-    // NEGATIVE CONTROL: a cancel that is no return stays a closed decision.
+}
+
+/// NEGATIVE CONTROL: a cancel that is no return stays a closed decision.
+#[test]
+fn a_plain_cancelled_item_is_still_refused() {
     let s = quiet();
     s.ok(
         "agent-queue show gone --json",
