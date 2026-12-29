@@ -1,13 +1,14 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
-//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op) and every program run through
-//! `crate::output` (git, forge-pr's fetch, agent-land's `notes` board reads and closes, each logged by its file name)
-//! made on its thread answers from the script in place of running, and agent-land's waits (`land::pr::pause`) return at
-//! once. Each call and each wait is logged in order, as `<program> <args>` and `sleep <secs>`. A variable the script
-//! sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats `VAR=x run` set it for one run; a clock it
-//! sets ([`Script::clock`]) is what `crate::clock::now_f64` reads there, a second on at each read;
-//! agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A reply may also run a side effect, as a stub
-//! that writes a file does (`gh run download`). A thread with no script runs everything for real, so tests on other
-//! threads are untouched. A call a [`Script::real`] needle takes runs for real in its place.
+//! (`land::pr::gh`, its stdin logged after `<<< `), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op),
+//! every program run through `crate::output` (git, forge-pr, agent-land's `notes` board reads and closes, the caller
+//! read `agent-panel caller --json`, each logged by its file name) and unjam's y/N (`tty <question>`) made on its thread
+//! answers from the script in place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call
+//! and each wait is logged in order, as `<program> <args>` and `sleep <secs>`, and each line unjam prints as `> <line>`.
+//! A variable the script sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats `VAR=x run` set it
+//! for one run; a clock it sets ([`Script::clock`]) is what `crate::clock::now_f64` reads there, a
+//! second on at each read; agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A reply may also run a side
+//! effect, as a stub that writes a file does (`gh run download`). A thread with no script runs everything for real, so
+//! tests on other threads are untouched. A call a [`Script::real`] needle takes runs for real in its place.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -151,6 +152,15 @@ impl Script {
         self.log().iter().filter(|l| l.contains(needle)).count()
     }
 
+    /// The lines printed so far (`said`), in order.
+    pub(crate) fn said(&self) -> Vec<String> {
+        let log = self.log();
+        log.iter()
+            .filter_map(|l| l.strip_prefix("> "))
+            .map(str::to_string)
+            .collect()
+    }
+
     /// The waits so far, as `sleep <secs>` lines.
     pub(crate) fn sleeps(&self) -> Vec<String> {
         let log = self.log();
@@ -169,22 +179,30 @@ impl Drop for Script {
 /// The scripted answer to PROGRAM ARGS, None when this thread holds no script. A call no rule answers panics with
 /// its line, so a test sees every call it did not expect.
 pub(crate) fn answer(program: &str, args: &[String]) -> Option<Reply> {
-    let reply = pick(program, args)?;
+    answer_in(program, args, None)
+}
+
+/// [`answer`] for a call fed INPUT on its stdin, logged after `<<< ` so a rule can tell two writes apart.
+pub(crate) fn answer_in(program: &str, args: &[String], input: Option<&[u8]>) -> Option<Reply> {
+    let reply = pick(program, args, input)?;
     if let Some(effect) = &reply.effect {
         effect(args);
     }
     Some(reply)
 }
 
-/// The reply a held script gives PROGRAM ARGS, logged; the borrow ends before its effect runs.
-fn pick(program: &str, args: &[String]) -> Option<Reply> {
+/// The reply a held script gives PROGRAM ARGS fed INPUT, logged; the borrow ends before its effect runs.
+fn pick(program: &str, args: &[String], input: Option<&[u8]>) -> Option<Reply> {
     HELD.with(|h| {
         let mut h = h.borrow_mut();
         let st = h.as_mut()?;
-        let line = std::iter::once(program)
+        let mut line = std::iter::once(program)
             .chain(args.iter().map(String::as_str))
             .collect::<Vec<_>>()
             .join(" ");
+        if let Some(input) = input {
+            line = format!("{line} <<< {}", String::from_utf8_lossy(input));
+        }
         st.log.push(line.clone());
         let Some(rule) = st.rules.iter_mut().find(|r| line.contains(&r.needle)) else {
             drop(h);
@@ -221,6 +239,21 @@ pub(crate) fn ran(cmd: &mut std::process::Command) -> Option<std::process::Outpu
         stdout: r.out.into_bytes(),
         stderr: r.err.into_bytes(),
     })
+}
+
+/// Whether this thread's script takes LINE, a line the code under test prints, logged as `> <line>`.
+pub(crate) fn said(line: &str) -> bool {
+    HELD.with(|h| {
+        h.borrow_mut()
+            .as_mut()
+            .map(|st| st.log.push(format!("> {line}")))
+            .is_some()
+    })
+}
+
+/// Whether this thread holds a script.
+pub(crate) fn held() -> bool {
+    HELD.with(|h| h.borrow().is_some())
 }
 
 /// What this thread's script set K to, None when it holds no script or the script left K alone.
@@ -284,7 +317,7 @@ mod tests {
         assert_eq!(call(&["pr", "view", "42"]), "OPEN");
         assert_eq!(call(&["pr", "view", "42"]), "MERGED");
         assert_eq!(call(&["pr", "view", "42"]), "MERGED");
-        assert!(napped(60));
+        assert!(napped(60) && held());
         s.env("AGENT_QUEUE_ITEM", "ship");
         assert_eq!(var("AGENT_QUEUE_ITEM").as_deref(), Some("ship"));
         assert_eq!(var("NOT_SCRIPTED"), None);
@@ -298,8 +331,33 @@ mod tests {
         );
         drop(s);
         // NEGATIVE CONTROL: with no script held, nothing is answered, no wait is taken and the clock is the wall's.
-        assert!(answer("gh", &[]).is_none() && !napped(1) && var("AGENT_QUEUE_ITEM").is_none());
+        assert!(
+            answer("gh", &[]).is_none()
+                && !napped(1)
+                && !said("x")
+                && !held()
+                && var("AGENT_QUEUE_ITEM").is_none()
+        );
         assert!(tick().is_none() && crate::clock::now_f64() > 1.7e9);
+    }
+
+    #[test]
+    fn a_calls_input_is_logged_after_it_and_a_printed_line_is_said() {
+        let s = Script::new();
+        s.ok("<<< on", "1").ok("<<< off", "0");
+        let put = |body: &str| {
+            answer_in(
+                "gh",
+                &crate::call::strs(&["api", "-X", "PUT"]),
+                Some(body.as_bytes()),
+            )
+            .unwrap()
+            .out
+        };
+        assert_eq!((put("on"), put("off")), ("1".to_string(), "0".to_string()));
+        assert!(said("bypass: off"));
+        assert_eq!(s.said(), ["bypass: off"]);
+        assert_eq!(s.log()[0], "gh api -X PUT <<< on");
     }
 
     #[test]

@@ -2,7 +2,9 @@
 # agent-land: a GitHub outage in the checks step (outage_wait, outage_retrigger): a head with no checks while provider-status names an
 # incident on Actions or Webhooks waits it out, then re-triggers CI on recovery; with no incident it gives up as before.
 # gh, git, notes and provider-status are stubbed (common.bash); provider-status reads land in provider.calls, the rest in calls.log.
-# shard-seconds: 12
+# The wait, its bound and the reopen run on the scripted-calls harness (src/land/run/checks/outage.rs); these two stay
+# here: the merge-up runs a real git merge and push, and the handoff reads the process env and the handoffs store.
+# shard-seconds: 4 (an estimate: two of the seven cases measured at 12 are left)
 
 load 'common'
 
@@ -19,104 +21,6 @@ land_outage() {
 no_checks_then() {
   for ((i = 0; i < $1; i++)); do printf '%s\n' "$NONE"; done >"$NOTES_FIXTURE/checks.seq"
   printf '%s\n' "$2" >>"$NOTES_FIXTURE/checks.seq"
-}
-
-# #4530 (2026-12-03): its pull_request events fell in an Actions incident, no run ever came, and the land
-# gave up after 20 minutes of reads; GitHub never replays a dropped event.
-@test "no checks while GitHub has an Actions incident: it waits the incident out, then closes and reopens the PR and lands on that run's green" {
-  no_checks_then 5 green
-  # a page that cannot be read mid-outage is no recovery: the wait goes on
-  printf '%s\n' "$INCIDENT" 'not json' "$INCIDENT" >"$NOTES_FIXTURE/provider.seq"
-  fake_sleep
-  land_outage
-  assert_success
-  assert_line 'outage: GitHub: Actions delayed (major); no checks on the head, so the land waits for GitHub to recover (up to 21600s, a read per 7s)'
-  assert_line --regexp '^outage: over \(Actions delayed \(major\)\), after 0m; the head still has no checks, so CI is re-triggered$'
-  assert_line 'outage: closed and reopened #42, which starts the head'"'"'s run'
-  assert_line 'landed #42'
-  # one "outage:" line per incident, not one per read
-  run grep -c '^outage: GitHub' <<<"$output"
-  assert_output 1
-  # four reads, GitHub's row only: incident, unread, incident, clear
-  run sort -u "$NOTES_FIXTURE/provider.calls"
-  assert_output 'provider-status --json GitHub'
-  run grep -c . "$NOTES_FIXTURE/provider.calls"
-  assert_output 4
-  # the close and reopen come after the last empty watch and before the watch that went green
-  local c o m
-  c=$(grep -n '^gh pr close 42' "$LOG" | cut -d: -f1)
-  o=$(grep -n '^gh pr reopen 42' "$LOG" | cut -d: -f1)
-  m=$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)
-  [ -n "$c" ] && [ "$c" -lt "$o" ] && [ "$o" -lt "$(grep -n 'pr checks 42$' "$LOG" | tail -1 | cut -d: -f1)" ] && [ "$o" -lt "$m" ]
-  run grep -c 'pr checks 42$' "$LOG"
-  assert_output 6
-  # each read during the incident waits the queued cadence
-  run grep -c '^sleep 7$' "$LOG"
-  assert_output 3
-}
-
-@test "NEGATIVE CONTROL: no checks and no GitHub incident on Actions or Webhooks keeps today's give-up, with no outage wait" {
-  printf '%s\n' "$NONE" >"$NOTES_FIXTURE/checks.out"
-  fake_sleep
-  land_outage
-  assert_failure 1
-  assert_output --partial 'checks failed: none reported, and --ran-checks lands only on checks that ran green'
-  refute_output --partial 'outage:'
-  run grep -c 'provider-status' "$NOTES_FIXTURE/provider.calls"
-  assert_output 1
-  # an incident on another component, and a status page that cannot be read, are no outage either
-  for page in '[{"name":"GitHub","state":"incident","incidents":[{"name":"Codespaces down","impact":"major","url":null,"components":["Codespaces"]}]}]' 'not json'; do
-    printf '%s\n' "$page" >"$NOTES_FIXTURE/provider.json"
-    land_outage
-    assert_failure 1
-    assert_output --partial 'checks failed: none reported'
-    refute_output --partial 'outage:'
-  done
-  run grep -c 'pr close\|pr reopen' "$LOG"
-  assert_output 0
-  # a land that would land on none (tier 1 or 2, no --ran-checks) lands at once, incident or not
-  printf '%s\n' "$INCIDENT" >"$NOTES_FIXTURE/provider.json"
-  AGENT_LAND_CHECKS_POLL=0 AGENT_LAND_CHECKS_TRIES=2 run "$LAND" 42 --item ship
-  assert_success
-  assert_line 'checks: none reported'
-  refute_output --partial 'outage:'
-}
-
-@test "a head with no workflow files never reads the status page: its missing checks are not the outage's" {
-  printf '%s\n' "$NONE" >"$NOTES_FIXTURE/checks.out"
-  printf '%s\n' "$INCIDENT" >"$NOTES_FIXTURE/provider.json"
-  touch "$NOTES_FIXTURE/no.workflows"
-  fake_sleep
-  land_outage
-  assert_failure 1
-  assert_output --partial 'checks failed: none reported'
-  [ ! -e "$NOTES_FIXTURE/provider.calls" ]
-}
-
-@test "an incident still open at OUTAGE_WAIT stops at checks, naming it, with nothing merged or reopened" {
-  printf '%s\n' "$NONE" >"$NOTES_FIXTURE/checks.out"
-  printf '%s\n' "$INCIDENT" >"$NOTES_FIXTURE/provider.json"
-  fake_sleep
-  AGENT_LAND_OUTAGE_WAIT=0 land_outage
-  assert_failure 1
-  assert_output --partial 'checks failed: outage: GitHub: Actions delayed (major), still open after 0s with no checks on the head'
-  run grep -c 'pr merge\|pr close\|pr reopen' "$LOG"
-  assert_output 0
-}
-
-@test "a reopen that fails after the close stops at checks and names the command that reopens the PR" {
-  no_checks_then 3 green
-  printf '%s\n' "$INCIDENT" >"$NOTES_FIXTURE/provider.seq"
-  # gh pr reopen fails, so the PR outage_retrigger closed stays closed
-  mv "$SANDBOX/bin/gh" "$SANDBOX/bin/gh.real"
-  printf '#!/usr/bin/env bash\n[ "$1 $2" != "pr reopen" ] || { echo "GraphQL: Could not open the pull request" >&2; exit 1; }\nexec "$0.real" "$@"\n' >"$SANDBOX/bin/gh"
-  chmod +x "$SANDBOX/bin/gh"
-  fake_sleep
-  land_outage
-  assert_failure 1
-  assert_output --partial '#42 is closed and its reopen failed (GraphQL: Could not open the pull request): gh pr reopen 42'
-  run grep -c 'pr merge' "$LOG"
-  assert_output 0
 }
 
 @test "a base that moved on during the outage in a way that merges up: the merge-up push re-triggers CI, with no close and reopen" {
