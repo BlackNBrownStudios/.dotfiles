@@ -467,8 +467,9 @@ impl CostsView {
                 .map(|n| self.tokens.part[..n].join("/"))
                 .collect(),
         };
-        let page = costs::page(&b, &opts);
         let tab = innertabs::of(TAB);
+        let shown = layout::inner_tab(tab, Some(self.inner)).map_or(&[][..], |i| i.sections);
+        let page = costs::page_of(&b, &opts, shown);
         let open = |key: &str| match key {
             "sections" => self.sections_open,
             "spend-periods" => self.history_open,
@@ -487,7 +488,6 @@ impl CostsView {
         };
         let mut out = vec![innertabs::strip(tab, self.inner, &b.amber, p, w)];
         let mut at: Vec<(&'static str, usize)> = vec![];
-        let shown = layout::inner_tab(tab, Some(self.inner)).map_or(&[][..], |i| i.sections);
         // A section with nothing to show still has its anchor, so a link to it lands there.
         for id in shown {
             at.push((*id, out.len()));

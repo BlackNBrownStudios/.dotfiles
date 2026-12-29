@@ -258,7 +258,6 @@ pub enum Kind {
     #[default]
     Plain,
     Total,
-    Group,
     Sel,
 }
 

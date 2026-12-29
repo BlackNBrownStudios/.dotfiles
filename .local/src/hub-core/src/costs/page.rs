@@ -34,8 +34,17 @@ const NO_LANGFUSE: &str =
 
 /// Every section of Costs in the layout's order; one with nothing to show is left out.
 pub fn page(b: &Board, o: &Opts) -> Vec<Section> {
-    let tab = crate::layout::resolve("costs").map_or(&[][..], |t| t.sections);
-    tab.iter()
+    page_of(
+        b,
+        o,
+        crate::layout::resolve("costs").map_or(&[][..], |t| t.sections),
+    )
+}
+
+/// The named sections of Costs in the given order, so a hub showing one inner tab builds only its
+/// sections.
+pub fn page_of(b: &Board, o: &Opts, ids: &[&'static str]) -> Vec<Section> {
+    ids.iter()
         .filter_map(|id| {
             let parts_head = match *id {
                 "totals" => Some((None, totals(b))),

@@ -38,7 +38,7 @@ use crate::table::{self, Keys, Row, Summary, Val, View};
 mod evals;
 pub use evals::{evals_of, joins, summed, Summed};
 mod page;
-pub use page::{page, part_key, sort_mark, Opts};
+pub use page::{page, page_of, part_key, sort_mark, Opts};
 
 /// A day in seconds: the unit the fleet, cost and outbound pages count windows and ages in.
 pub const DAY: i64 = 24 * 3600;

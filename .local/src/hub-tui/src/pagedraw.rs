@@ -9,6 +9,7 @@ use ratatui::text::{Line, Span};
 
 use crate::fit::{self, cell, clip_line, Cell};
 use crate::fmt::{bar, older, Palette};
+use crate::machinetab::BLOCKS;
 
 /// Cells of a meter, brackets apart.
 // mechanism: a display width, the meter column of a page table, not an operator choice.
@@ -259,7 +260,7 @@ impl Draw<'_> {
         let row_style = match r.kind {
             _ if on => self.p.sel(),
             Kind::Sel => self.p.sel(),
-            Kind::Total | Kind::Group => self.p.head(),
+            Kind::Total => self.p.head(),
             Kind::Plain => Style::new(),
         };
         r.cells
@@ -336,10 +337,6 @@ impl Draw<'_> {
         max: f64,
         step: usize,
     ) -> Line<'static> {
-        const BLOCKS: [char; 9] = [
-            ' ', '\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}',
-            '\u{2587}', '\u{2588}',
-        ];
         let axis = if row == height - 1 {
             format!("{:>7} ", agent_core::fmt::usd_est(max))
         } else {

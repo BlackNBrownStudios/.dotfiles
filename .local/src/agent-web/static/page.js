@@ -33,7 +33,7 @@ function viewCell(c, col) {
   return `<td${cls ? ` class="${cls}"` : ""}${tip}>${v}</td>`;
 }
 
-const VIEW_ROW = { total: "allrow", group: "allrow", sel: "sel" };
+const VIEW_ROW = { total: "allrow", sel: "sel" };
 // A row: its cells in the order its columns are drawn; a row a click acts on carries what it sets.
 function viewRow(r, cols, order) {
   const go = r.go ? ` data-vk="${esc(r.go.key)}" data-vv="${esc(r.go.pick)}" data-vhow="${r.go.how}"` : "";
