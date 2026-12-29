@@ -10,7 +10,6 @@ import re
 import shlex
 from collections import deque
 from datetime import datetime
-from pathlib import Path
 from types import SimpleNamespace
 
 from .base import BOLD, c, days_ago, DIM, HOME, iter_files, parse_line, project_of, result_text, window_bound
