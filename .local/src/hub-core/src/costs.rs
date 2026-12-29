@@ -214,7 +214,7 @@ fn month_first(now: i64) -> String {
 }
 
 /// `days` oldest first, as `spend_history::read` gives them. A nightly session row is what the
-/// session spent that day (`agent-usage-burn.py other_harnesses` books the day's delta), so the days
+/// session spent that day (`fleet_cost.rs other_harnesses` books the day's delta), so the days
 /// sum as they are. A session unpriced on some day and priced on none is the unpriced count.
 pub fn direct(days: &[crate::spend_history::Day], now: i64) -> Direct {
     let first = month_first(now);

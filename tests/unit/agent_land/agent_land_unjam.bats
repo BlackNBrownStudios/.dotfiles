@@ -6,7 +6,7 @@
 load 'common'
 
 # unjam_repo: o/r with a merge queue and PRs 7 and 8, open, green and reviewed. pr.<n> is gh pr view's answer, queued.<n>
-# marks one in the queue, commits.<n> its own commits, bypass and actors the ruleset's bypass count and list, jobs the front build's check runs. A script on_merge runs inside
+# marks one in the queue, commits.<n> its own commits, files.<n> the files it changes, bypass and actors the ruleset's bypass count and list, jobs the front build's check runs. A script on_merge runs inside
 # the merge call; merge.err is the errors merge calls fail with, one a line, popped as read; close.err makes a close fail.
 unjam_repo() {
   export AGENT_CALLER_FAKE='{"kind":"human"}'
@@ -36,6 +36,7 @@ case "$*" in
   esac ;;
 *rules/branches/main*) echo '[{"type":"merge_queue"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"gate"}]}}]' ;;
 *pulls/*/commits*) n=${3#*pulls/}; cat "$F/commits.${n%%/*}" ;;
+*pulls/*/files*) n=${3#*pulls/}; cat "$F/files.${n%%/*}" ;;
 *check-runs*) cat "$F/jobs" ;;
 'pr view '*) cat "$F/pr.$3" ;;
 *pulls/*/merge*)
@@ -56,6 +57,7 @@ pr_is() {
       {name: "gate", workflowName: "tests", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://x/actions/runs/1/job/2"},
       {context: "review", state: "SUCCESS"}]}' | jq -c "${2:-.}" >"$NOTES_FIXTURE/pr.$1"
   echo "{\"sha\":\"head$1\",\"parents\":[\"base1\"]}" >"$NOTES_FIXTURE/commits.$1"
+  echo docs/a.md >"$NOTES_FIXTURE/files.$1"
 }
 
 unjam() { run "$LAND" unjam "$@" --repo o/r; }
@@ -167,12 +169,15 @@ bypass off"
   assert_output ''
 }
 
-@test "a PR that merges outside history stays out even with --anyway: a squash would drop it" {
+@test "a PR that merges outside history, and a red one that changes CI, stay out even with --anyway" {
   unjam_repo
   printf '%s\n' '{"sha":"x","parents":["base1"]}' '{"sha":"head7","parents":["base2","x"]}' >"$NOTES_FIXTURE/commits.7"
-  unjam --anyway 7 <<<y
+  pr_is 8 '.statusCheckRollup[0].conclusion = "FAILURE"'
+  printf 'docs/a.md\n.github/workflows/tests.yml\n' >"$NOTES_FIXTURE/files.8"
+  unjam --anyway 7 --anyway 8 <<<y
   assert_failure 1
   assert_line --partial '#7 pr 7: skipped, it merges a history from outside main'
+  assert_line --partial '#8 pr 8: skipped, it changes CI (.github/workflows/tests.yml) and its required check has not passed'
   run steps
   assert_output ''
 }
@@ -206,7 +211,7 @@ bypass off"
   assert_output ''
 }
 
-@test "a head that moves after it was shown is not merged, and the bypass closes" {
+@test "a head that moves, or a CI change whose check runs again, after it was shown is not merged, and the bypass closes" {
   unjam_repo
   # #7's merge is when #8 gets a push
   echo 'sed -i s/head8/moved/ "$F/pr.8"' >"$NOTES_FIXTURE/on_merge"
@@ -214,6 +219,17 @@ bypass off"
   assert_failure 1
   assert_line '#7: merged'
   assert_line '#8: NOT merged, its head changed after it was shown'
+  run steps
+  refute_output --partial 'pulls/8/merge'
+  # the same head, green when shown, and its gate runs again during #7's merge
+  pr_is 7
+  pr_is 8
+  echo tests/run.sh >"$NOTES_FIXTURE/files.8"
+  echo 'sed -i "s/\"COMPLETED\",\"conclusion\":\"SUCCESS\"/\"IN_PROGRESS\",\"conclusion\":\"\"/" "$F/pr.8"' >"$NOTES_FIXTURE/on_merge"
+  unjam 7 --anyway 8 <<<y
+  assert_failure 1
+  assert_line '#8 pr 8: ready'
+  assert_line --partial '#8: NOT merged, it changes CI (tests/run.sh) and its required check has not passed'
   run steps
   refute_output --partial 'pulls/8/merge'
   assert_equal "$(cat "$NOTES_FIXTURE/bypass")" 0

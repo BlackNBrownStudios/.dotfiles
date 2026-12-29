@@ -72,13 +72,32 @@ base_key() { (cd "$REPO" && "$SUBJECT" base-key "$@"); }
   # A curl stub stands in for a registry with no repo yet: tags/list answers 404.
   mkdir -p "$BATS_TEST_TMPDIR/bin"
   printf '#!/bin/sh\nprintf 404\n' >"$BATS_TEST_TMPDIR/bin/curl"
-  chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+  printf '#!/bin/sh\necho "$1" >>"%s/slept"\n' "$BATS_TEST_TMPDIR" >"$BATS_TEST_TMPDIR/bin/sleep"
+  chmod +x "$BATS_TEST_TMPDIR/bin/curl" "$BATS_TEST_TMPDIR/bin/sleep"
   export REGISTRY=registry.test:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   run "$SUBJECT" fetch "$REPO" fleet-bench
   assert_failure 1
   assert_output --partial '::error::fleet-bin: the registry holds no fronts for'
   assert_output --partial "$(key)"
   refute_output --partial 'could not read'
+  # bounded: it asked again for a key main-fronts.yml may still be saving, then gave up
+  assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/slept")" 15
+}
+
+@test "fetch waits for fronts main-fronts.yml is still saving, and takes them once they land" {
+  local act="$BATS_TEST_TMPDIR/actions" n="$BATS_TEST_TMPDIR/asked"
+  mkdir -p "$BATS_TEST_TMPDIR/bin" "$act/fleet-bin" "$act/cargo-cache" "$REPO/.local/src/target/release"
+  cp "$SUBJECT" "$act/fleet-bin/"
+  # The cache answers no copy twice, then a hit.
+  printf '#!/bin/sh\necho x >>"%s"\n[ "$(grep -c x "%s")" -lt 3 ] || echo cache-hit=true >>"$GITHUB_OUTPUT"\n' "$n" "$n" >"$act/cargo-cache/cargo-cache.sh"
+  printf '#!/bin/sh\nexit 0\n' >"$BATS_TEST_TMPDIR/bin/sleep"
+  printf '#!/bin/sh\necho bench 1\n' >"$REPO/.local/src/target/release/fleet-bench"
+  chmod +x "$act/cargo-cache/cargo-cache.sh" "$BATS_TEST_TMPDIR/bin/sleep" "$REPO/.local/src/target/release/fleet-bench"
+  export REGISTRY=registry.test:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  run "$act/fleet-bin/fleet-bin.sh" fetch "$REPO" fleet-bench
+  assert_success
+  assert_line 'bench 1'
+  assert_equal "$(grep -c x "$n")" 3
 }
 
 @test "fetch from a registry it cannot reach names the runner and the cause, and a bad call is a usage error" {
