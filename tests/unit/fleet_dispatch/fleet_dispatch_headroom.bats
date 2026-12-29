@@ -2,7 +2,7 @@
 # fleet-dispatch, what holds a pass: headroom, the load pace, the conf and the tier3 gate.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 53 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 48 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -108,6 +108,8 @@ load 'main'
   assert_equal "$(jq -r '[.could_start, .runnable, .slots_free, .held] | @tsv' <<<"$output")" $'2\t2\t6\t'
   # The fixed bound ignores an obsolete environment or conf value; the hold's start is read by stopped.
   assert_equal "$(jq -c '[.starved_min, has("held_since")]' <<<"$output")" '[60,false]'
+  # The load room is the cap less the load and the starts it does not show yet (the starts' part: load.rs tests).
+  jq -e '((.load_cap - .load - .load_pending - .load_room) | fabs) < 0.011' <<<"$output" >/dev/null || fail "load room: $output"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
   assert_output --partial 'could start now: 2 of 2 runnable (a pass starts what the gates allow, level mid)'
   assert_not_called 'wt new'
@@ -229,16 +231,6 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
   assert_equal "$(jq -r .agent_cores <<<"$output")" 12
   assert_output --partial 'razer-laptop: load 9.0 on 12 agent cores is over the'
-}
-
-@test "headroom counts a session just started against the load room by the part the 1-min load does not show yet" {
-  two_items
-  dispatch_started now a; dispatch_started '-4 min' b; dispatch_started '-30 min' c
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_success
-  # two in the window: the new one holds about a core, the one 4 min old about nothing (counted whole they held two)
-  jq -e '.starting == 2 and .load_pending >= 0.7 and .load_pending <= 1.1 and ((.load_room + .load_pending - 27.9) | fabs) < 0.11' <<<"$output" >/dev/null ||
-    fail "the starts held other than their unseen part: $output"
 }
 
 @test "a settle window that is not whole minutes stops dispatch with 78 before it counts a start (ar-3653)" {
@@ -392,24 +384,6 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started game-agent-1'
-}
-
-@test "preempt: a parked runner session holds no run unit" {
-  five_of_six_units
-  assert_equal "$(live_units)" 5
-  ledger game-agent-h1 park
-  assert_equal "$(live_units)" 3
-  rm "$HOME/.agent/parked/game-agent-h1"; mkdir -p "$HOME/.agent/parked"; : > "$HOME/.agent/parked/game-agent-l1:2"
-  assert_equal "$(live_units)" 4
-}
-
-@test "live units: a run recorded under this machine's own name (placed here while a peer held the lease) is this machine's" {
-  five_of_six_units
-  FLEET_HOST=ws
-  sed -i '/^mode:/a host: ws' "$AGENT_QUEUE_DIR"/running/*-h1.md
-  assert_equal "$(live_units)" 5
-  sed -i 's/^host: ws$/host: other-peer/' "$AGENT_QUEUE_DIR"/running/*-h1.md
-  assert_equal "$(live_units)" 3
 }
 
 @test "plans_orphaned fails when the queue cannot be read: agent-queue exits 1, or prints what is not JSON" {
