@@ -166,3 +166,20 @@ commit() { git -C "$R" add -A && git -C "$R" commit -qm c; }
   assert_failure 2
   assert_output ''
 }
+
+@test "a row whose path is gone fails, at the top level or deeper, by name or by glob" {
+  sed -i 's#^| `config/`#| `old/` | x |\n| `scripts/gone/` | x |\n| `*.toml` | x |\n| `config/`#' "$R/docs/architecture.md"
+  commit
+  run "$SUBJECT" "$R"
+  assert_failure 1
+  assert_output "row 'old' in the layout table matches nothing git tracks
+row 'scripts/gone' in the layout table matches nothing git tracks
+row '*.toml' in the layout table matches nothing git tracks"
+}
+
+@test "a row for a tracked file below the top level passes" {
+  sed -i 's#^| `config/`#| `config/nightly.json` | x |\n| `config/`#' "$R/docs/architecture.md"
+  commit
+  run "$SUBJECT" "$R"
+  assert_success
+}

@@ -12,9 +12,11 @@
 #   - a config-shaped file (json, yaml, yml, toml, txt, conf) at the top of scripts/ or tools/,
 #     or anywhere under docs/ (rule 4)
 #   - a scripts/ or tools/ subsystem folder with no row (rule 8)
+#   - a row whose path matches nothing git tracks (rule 8)
 # A loose README or dotfile (.gitkeep) at the top of scripts/ or tools/ is not a gap.
 # A row's first cell holds one or more backticked paths; a trailing / is ignored and a shell glob matches.
-# Exit 2 on usage or a path that is not a git repo. Called by the `docs` row of systems.md.
+# Exit 2 on usage or a path that is not a git repo. Called by the `docs` row of systems.md
+# and by tests/lint.sh rule 19.
 set -uo pipefail
 
 usage() { sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0" >&"$(( ${1:-2} == 0 ? 1 : 2 ))"; exit "${1:-2}"; }
@@ -73,6 +75,21 @@ while IFS= read -r top; do
   [ -n "$top" ] || continue
   has_row "$top" || { [ -z "$rows" ] || gap "top-level entry '$top' has no row in the layout table"; }
 done < <(sed 's#/.*##' <<<"$files" | sort -u)
+
+# Rule 8: every row names something tracked, a file or a folder above one.
+paths="$(awk '{ print; while (sub(/\/[^\/]*$/, "")) print }' <<<"$files" | sort -u)"
+while IFS= read -r row; do
+  [ -n "$row" ] || continue
+  grep -Fxq -- "$row" <<<"$paths" && continue
+  hit=0
+  case "$row" in
+    *[*?[]*) while IFS= read -r p; do
+        # shellcheck disable=SC2254
+        case "$p" in $row) hit=1; break ;; esac
+      done <<<"$paths" ;;
+  esac
+  [ "$hit" = 1 ] || gap "row '$row' in the layout table matches nothing git tracks"
+done <<<"$rows"
 
 # Rules 2 and 4: tooling folders hold subsystems, and no config sits loose or in docs/.
 cfg='\.(json|ya?ml|toml|txt|conf)$'
