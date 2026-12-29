@@ -1148,7 +1148,6 @@ fn look_at(r: &crate::tasks::Row, today: &str) -> Option<Level> {
 /// lists name; Board is the chain's word for the agent rows not started (`Totals::board`). Late rows (past
 /// their `#due`) and rows the human asked for that nothing has started come first.
 pub fn board(f: &crate::tasks::Feed) -> Card {
-    use crate::tasks::Row;
     let today = f.day.as_str();
     let open = f.counted_rows();
     let looked: Vec<_> = open.iter().map(|r| (*r, look_at(r, today))).collect();
