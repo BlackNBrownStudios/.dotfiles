@@ -91,11 +91,10 @@
 mod band2;
 mod bash_fns;
 mod eta;
-use super::{
-    board, churn, flow, kpi, live, native, pipeline, prom, queue, requests, routes, sample,
-};
+use super::{board, churn, flow, kpi, live, native, pipeline, prom, queue, routes, sample};
 use crate::call::Call;
 use crate::json;
+use crate::queue::requests;
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -653,18 +652,6 @@ fn requests_first(c: &Call) -> Result<(), Fail> {
     print(&format!("{first}\n"))
 }
 
-/// The state document's session rows as `.sessions // []` leaves them to `.[]`.
-fn sessions_of(state: &json::Value) -> Option<Vec<json::Value>> {
-    if !matches!(state, json::Value::Obj(_)) {
-        return None;
-    }
-    match state.or("sessions", &json::Value::Arr(Vec::new())) {
-        json::Value::Arr(a) => Some(a.clone()),
-        json::Value::Obj(kv) => Some(kv.iter().map(|(_, v)| v.clone()).collect()),
-        _ => None,
-    }
-}
-
 /// requests: the rows, as text or JSON.
 fn requests_op(c: &Call) -> Result<(), Fail> {
     flags_only(c, &["--items", "--state", "--etas", "--since", "--json"])?;
@@ -677,7 +664,7 @@ fn requests_op(c: &Call) -> Result<(), Fail> {
         Some(f) => board::values(Path::new(f))
             .ok()
             .and_then(|v| v.into_iter().next())
-            .and_then(|s| sessions_of(&s)),
+            .and_then(|s| requests::sessions_of(&s)),
     };
     let r = requests::Reads {
         items: &items,

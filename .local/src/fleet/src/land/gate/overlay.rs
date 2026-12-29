@@ -27,6 +27,9 @@ const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
 /// The wait for room in the user slice is build-scope.sh's, and the landing is then refused, to be re-run (ar-11029).
 /// measured: a cold dev build took 22s, a no-op one 0s (workstation at load 4, 2026-12-19).
 const BUILD_TIMEOUT: &str = "600"; // mechanism: a guard on a hung build, about 27x the cold build
+/// A guard on one GitHub call for a CI build of agent-core: past it the gate builds here. measured: a download of the
+/// 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28).
+const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 6x the measured one
 
 /// How often the PR is read for a conflict with the base while the build waits for its slot or runs.
 /// No event says the base moved: a push to the forge reaches this host through no hook, so the one loop samples it.
@@ -62,7 +65,11 @@ fn suites(text: &str) -> BTreeSet<String> {
     out
 }
 
-/// The cases of one suite's TAP that failed or skipped (the workflow fails a skip too), or why it did not run.
+/// The cases of one suite's TAP that failed or skipped (the workflow fails a skip too), or why it did not run. A failed
+/// case carries a digest of its diagnostic (`failure`), so a case red at both the base and the head counts as new when it
+/// fails differently. Why: with private main red on settings_registry's byte-for-byte case while #719 waited, #7048 and
+/// #7102 each added drift under that same case name, both landed, and their three private halves could then only pass
+/// together (ar-11865). A case whose drift should count prints all of it (that case runs diff, not cmp).
 fn cases(suite: &str, tap: &str) -> Vec<String> {
     let plan = |l: &str| {
         l.strip_prefix("1..")
@@ -84,10 +91,46 @@ fn cases(suite: &str, tap: &str) -> Vec<String> {
             .map(|(case, _)| format!("{case} (skipped)")),
         _ => None,
     };
-    tap.lines()
-        .filter_map(red)
-        .map(|case| format!("{suite}: {case}"))
-        .collect()
+    let lines: Vec<&str> = tap.lines().collect();
+    let mut out = Vec::new();
+    for (i, l) in lines.iter().copied().enumerate() {
+        let Some(case) = red(l) else { continue };
+        if !l.starts_with("not ok ") {
+            out.push(format!("{suite}: {case}"));
+            continue;
+        }
+        let detail = lines[i + 1..].iter().take_while(|d| d.starts_with('#'));
+        let digest = crate::sha256::hex(failure(detail.copied()).as_bytes());
+        out.push(format!("{suite}: {case} [detail {}]", &digest[..8]));
+    }
+    out
+}
+
+/// A failed case's `# ` lines as the same failure reads at any rev and in any run: bats' location lines go (a line moved
+/// in the suite is no new failure) and a token under a temp dir reads `<tmp>` (bats and mktemp name one per run).
+fn failure<'a>(detail: impl Iterator<Item = &'a str>) -> String {
+    let located = |t: &str| {
+        ["(in test file ", "(from function ", "in test file "]
+            .iter()
+            .any(|p| t.starts_with(p))
+    };
+    detail
+        .map(|l| l.trim_start_matches('#').trim_start())
+        .filter(|t| !located(t))
+        .map(|t| {
+            t.split(' ')
+                .map(|w| {
+                    if w.contains("/tmp/") || w.contains("bats-run-") {
+                        "<tmp>"
+                    } else {
+                        w
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The reds of the head that the base does not have. A suite that skips, did not run or is missing at the head is never
@@ -356,15 +399,30 @@ impl<'a> Trees<'a> {
         }
         let kept = self.dir.join(format!("core.{rev}"));
         if !kept.is_file() {
-            self.build(rev, &manifest)?;
-            std::fs::rename(self.dir.join("target/debug/agent-core"), &kept)
-                // gate: none
-                .or_else(|e| {
-                    fail(
-                        "overlay",
-                        format!("building agent-core at {}: {e}", cut(rev)),
-                    )
-                })?;
+            match self.ci_core(rev) {
+                Ok(ci) => {
+                    std::fs::copy(&ci, &kept)
+                        // gate: none
+                        .or_else(|e| {
+                            fail(
+                                "overlay",
+                                format!("keeping CI's agent-core for {}: {e}", cut(rev)),
+                            )
+                        })?;
+                }
+                Err(why) => {
+                    println!("overlay: agent-core at {} builds here: {why}", cut(rev));
+                    self.build(rev, &manifest)?;
+                    std::fs::rename(self.dir.join("target/debug/agent-core"), &kept)
+                        // gate: none
+                        .or_else(|e| {
+                            fail(
+                                "overlay",
+                                format!("building agent-core at {}: {e}", cut(rev)),
+                            )
+                        })?;
+                }
+            }
         }
         std::fs::create_dir_all(into.parent().unwrap_or(&bin))
             .and_then(|()| std::fs::copy(&kept, &into).map(|_| ()))
@@ -375,6 +433,52 @@ impl<'a> Trees<'a> {
                     format!("copying agent-core into the clone at {}: {e}", cut(rev)),
                 )
             })
+    }
+
+    /// The agent-core a tests.yml run on REV or on the PR's head built (queue-bin's `fleet-bin` artifact) from the inputs
+    /// REV has: the run wrote each input's git id beside the fronts (`fleet-bin.sh ids`, `fleet-bin.ids`), and each must
+    /// be REV's (`same_inputs`), so a CI build of other inputs is never taken. Why: the overlay gate waited 5 to 34 minutes
+    /// for the host's one build slot after green checks (#6887, #7164) to build what CI had built (ar-11875). Err says
+    /// why none fits, and the gate builds as before. CI's is a release build and this gate's a dev one: the suites read
+    /// only what its verbs print, which the profile does not change.
+    fn ci_core(&self, rev: &str) -> Result<PathBuf, String> {
+        let mut shas = vec![rev, self.c.head.as_str()];
+        shas.dedup();
+        let Some(id) = shas.into_iter().find_map(ci_run) else {
+            return Err(format!(
+                "no tests.yml run on {} or the PR's head kept a fleet-bin artifact",
+                cut(rev)
+            ));
+        };
+        let got = self.dir.join(format!("ci.{id}"));
+        if !got.join("fleet-bin.ids").is_file() {
+            let _ = std::fs::remove_dir_all(&got);
+            gh(&[
+                "run",
+                "download",
+                &id,
+                "-R",
+                &repo(),
+                "-n",
+                "fleet-bin",
+                "-D",
+                &got.display().to_string(),
+            ])
+            .map_err(|e| format!("downloading run {id}'s fleet-bin: {e}"))?;
+        }
+        let ids = std::fs::read_to_string(got.join("fleet-bin.ids"))
+            .map_err(|_| format!("run {id}'s fleet-bin has no fleet-bin.ids"))?;
+        same_inputs(&self.path("pub"), rev, &ids).map_err(|e| format!("run {id}: {e}"))?;
+        let core = got.join("agent-core");
+        std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("run {id}'s agent-core: {e}"))?;
+        super::ctx::out_or_why(Command::new(&core).arg("--version"))
+            .map_err(|e| format!("run {id}'s agent-core --version failed: {e}"))?;
+        println!(
+            "overlay: agent-core at {} is tests.yml run {id}'s build of the same inputs, so it builds nothing here",
+            cut(rev)
+        );
+        Ok(core)
     }
 
     /// The build, in the host's one build slot and scope (`build-scope`), whose waiting line shows as it waits; cargo's
@@ -534,6 +638,83 @@ fn conflict(c: &Ctx, dir: &str) -> Option<String> {
     let (rc, _, _) =
         run(Command::new("git").args(["-C", dir, "merge-tree", "--write-tree", &c.head, &tip]));
     (rc == 1).then(|| format!("#{} conflicts with {onto} at {} while the overlay gate's build waited or ran, so the build was ended; merge {onto}, resolve, push, then re-run agent-land", c.pr, cut(&tip)))
+}
+
+/// `gh ARGS` under the guard, its stdout or why it failed.
+fn gh(args: &[&str]) -> Result<String, String> {
+    let limit = crate::var_or("AGENT_LAND_OVERLAY_CI_TIMEOUT", CI_TIMEOUT);
+    super::ctx::out_or_why(Command::new("timeout").arg(limit).arg("gh").args(args))
+}
+
+/// Whether IDS (`fleet-bin.sh ids`: the machine, then "<input> <git id>" a line, the first the script that lists the
+/// inputs, so a list REV has that the run did not is never passed unchecked) are REV's in the repo at DIR, on this
+/// machine: Err names the first that is not.
+fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
+    let mut lines = ids.lines().filter(|l| !l.trim().is_empty());
+    let arch = lines.next().unwrap_or_default().trim();
+    if arch != std::env::consts::ARCH {
+        return Err(format!("built on {arch}, not {}", std::env::consts::ARCH));
+    }
+    let mut pairs = Vec::new();
+    for l in lines {
+        match l.trim().rsplit_once(' ') {
+            Some((p, id)) if !p.is_empty() && !id.is_empty() => pairs.push((p, id)),
+            _ => return Err(format!("its fleet-bin.ids has a line with no id: {l}")),
+        }
+    }
+    if pairs.is_empty() {
+        return Err("its fleet-bin.ids names no input".into());
+    }
+    let ask: String = pairs.iter().map(|(p, _)| format!("{rev}:{p}\n")).collect();
+    let (rc, out, err) = super::ctx::piped(
+        Command::new("git").args(["-C", dir, "cat-file", "--batch-check=%(objectname)"]),
+        &ask,
+    );
+    if rc != 0 {
+        return Err(format!("git cat-file: {}", lastline(&err)));
+    }
+    let here: Vec<&str> = out.lines().collect();
+    for (i, (path, theirs)) in pairs.iter().enumerate() {
+        // A missing path reads "<rev>:<path> missing", fleet-bin.sh's "missing".
+        let mine = here
+            .get(i)
+            .map(|l| {
+                if l.ends_with(" missing") {
+                    "missing"
+                } else {
+                    l.trim()
+                }
+            })
+            .unwrap_or_default();
+        if mine != *theirs {
+            return Err(format!("{path} is {mine} here, CI built {theirs}"));
+        }
+    }
+    Ok(())
+}
+
+/// The newest tests.yml run on SHA that kept an unexpired `fleet-bin` artifact.
+fn ci_run(sha: &str) -> Option<String> {
+    let repo = repo();
+    let runs = gh(&[
+        "api",
+        &format!("repos/{repo}/actions/workflows/tests.yml/runs?head_sha={sha}&per_page=10"),
+        "--jq",
+        ".workflow_runs[].id",
+    ])
+    .ok()?;
+    runs.lines()
+        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+        .find(|id| {
+            gh(&[
+                "api",
+                &format!("repos/{repo}/actions/runs/{id}/artifacts?name=fleet-bin"),
+                "--jq",
+                ".artifacts[] | select(.expired | not) | .id",
+            ])
+            .is_ok_and(|a| !a.trim().is_empty())
+        })
+        .map(str::to_string)
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
@@ -696,10 +877,40 @@ mod tests {
     #[test]
     fn a_tap_gives_its_red_and_skipped_cases() {
         let tap = "1..4\nok 1 fine\nnot ok 2 a row\n# why\nok 3 later # skip no jq\nok 4 x";
-        assert_eq!(cases("s", tap), ["s: a row", "s: later (skipped)"]);
+        assert_eq!(
+            cases("s", tap),
+            ["s: a row [detail 2be23c58]", "s: later (skipped)"]
+        );
         assert_eq!(
             cases("s", "bats: no such file"),
             ["s: did not run (bats: no such file)"]
+        );
+    }
+
+    #[test]
+    fn a_case_red_on_both_sides_that_fails_differently_is_new() {
+        let tap = |byte: &str| {
+            format!(
+                "1..1\nnot ok 1 the fixture is the private registry\n# differ: byte {byte}\nok 2 x"
+            )
+        };
+        let base: BTreeSet<String> = cases("s", &tap("43909")).into_iter().collect();
+        let same: BTreeSet<String> = cases("s", &tap("43909")).into_iter().collect();
+        let more: BTreeSet<String> = cases("s", &tap("51200")).into_iter().collect();
+        assert!(new_reds(&base, &same).is_empty());
+        assert_eq!(new_reds(&base, &more).len(), 1);
+    }
+
+    #[test]
+    fn a_failure_reads_the_same_at_any_line_and_in_any_temp_dir() {
+        let at = |line: &str, tmp: &str| {
+            let d = format!("# (in test file tests/a.bats, line {line})\n#   `cmp' failed\n# output : {tmp}/x differs");
+            failure(d.lines().collect::<Vec<_>>().into_iter())
+        };
+        assert_eq!(at("12", "/tmp/bats-run-a1"), at("40", "/tmp/bats-run-b2"));
+        assert_ne!(
+            at("12", "/tmp/a"),
+            failure(["# output : other"].into_iter())
         );
     }
 
