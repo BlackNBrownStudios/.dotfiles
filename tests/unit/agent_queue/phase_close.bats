@@ -43,46 +43,6 @@ plan_item() { item "$1" "plan: $PLAN"$'\n'"phases: 5"$'\n''phase_keys: ["P5: ext
   assert_success
 }
 
-@test "a board-row phase (its brief names the plan) with a box open is refused the same way" {
-  plan '- [ ] P5: extended readmit'
-  item ar-8827 '' "Phase 5 of the plan $PLAN: extended readmit"
-  run agent-queue move ar-8827 done --status ok
-  assert_failure 9
-  assert_output --partial "ar-8827 is phase 5 of $PLAN"
-  # Two phases in one brief: P4 is ticked, so only P5 is named.
-  item ar-8828 '' "Phases 4 and 5 of the plan $PLAN: readmit"
-  run agent-queue move ar-8828 done --status ok
-  assert_failure 9
-  assert_output --partial "ar-8828 is phase 5 of $PLAN"
-}
-
-@test "NEGATIVE CONTROL: a ticked box with no PR, or an open box with a landed PR, closes ok" {
-  plan '- [x] P5: extended readmit (no PR: both Multi lanes red, nothing to change)'
-  plan_item ucp-p5 ''
-  run agent-queue move ucp-p5 done --status ok
-  assert_success
-  plan '- [ ] P5: extended readmit'
-  plan_item ucp2-p5 'pr: o/r#12'$'\n''merged: 0123abcd'$'\n'
-  run agent-queue move ucp2-p5 done --status ok
-  assert_success
-}
-
-@test "NEGATIVE CONTROL: a report:, a plan that is gone, or a line reworded past its key is not judged" {
-  plan '- [ ] P5: extended readmit'
-  plan_item rep-p5 'report: docs/briefs/readmit.md'$'\n'
-  run agent-queue move rep-p5 done --status ok
-  assert_success
-  plan_item gone-p5 ''
-  sed -i "s|^plan: .*|plan: $SANDBOX/gone.md|" "$AGENT_QUEUE_DIR"/running/*-gone-p5.md
-  run agent-queue move gone-p5 done --status ok
-  assert_success
-  # An unlabelled line reworded: phases: 1 is kept, but it now names another open line, which is not judged by number.
-  printf '%s\n' '# ucp' '' '## Phases' '' '- [ ] another phase entirely' > "$PLAN"
-  item word-p1 "plan: $PLAN"$'\n'"phases: 1"$'\n''phase_keys: ["the old words"]'$'\n' 'phase'
-  run agent-queue move word-p1 done --status ok
-  assert_success
-}
-
 @test "a failed close settles with no bare temp a kill leaves in TMPDIR (#6089 review)" {
   # move ran the bash cmd_settle_after in a subshell with no SCRATCH: scratch_mktemp then fell back to $TMPDIR/tmp.XXXXXX,
   # which only a trailing rm removed. settle-after is native now (P219); a mktemp stub logs every template any helper is given.

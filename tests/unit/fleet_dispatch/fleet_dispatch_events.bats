@@ -38,7 +38,7 @@ no_events() { [ -z "$(ls -A "$AGENT_QUEUE_DIR/events" 2>/dev/null)" ] || fail "a
 @test "a start asked under the dispatch hold is dropped, its item left queued for a pass, and one that fails is not asked again (ar-11080)" {
   game_ready
   asked_add mine
-  stub agent-hold 'exit 1'   # the kick's own read of the switch; the queue reads the checkout's agent-hold
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'   # the kick's own read of the switch; the queue reads the checkout's agent-hold
   AGENT_CALLER_FAKE='{"kind":"human"}' "$REPO_ROOT/.local/bin/agent-hold" set dispatch --by human --until released "a test hold" >/dev/null
   kick
   assert_success

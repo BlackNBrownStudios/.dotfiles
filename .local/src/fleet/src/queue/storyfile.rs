@@ -742,6 +742,14 @@ mod tests {
         assert!(n.saw("env AQ_OVERLAP_SELF=fix-thing"));
         assert!(n.saw("home|ptask ar --owner agent start ar-9"));
         assert!(!n.saw("--origin"), "no plan, no owed work: no origin");
+        assert!(n.saw("--detail=more words --detail=item: fix-thing"));
+        // Words that are not the body's first line keep the body whole as the brief.
+        let n = Fake::new(&[
+            ("propose", 0, "Short words"),
+            ("--owner agent add", 0, "row ar-9"),
+        ]);
+        file_story(&n, &reg(), &free, &filing());
+        assert!(n.saw("--detail=Fix the thing\nmore words --detail=item: fix-thing"));
     }
 
     #[test]
@@ -921,6 +929,24 @@ mod tests {
         assert_eq!(
             file_story(&n, &reg(), &free, &filing()).out,
             ["ar\thome\tar-9"]
+        );
+    }
+
+    #[test]
+    fn an_open_twin_takes_the_interrupt_tag_and_no_plain_one() {
+        let twin = "row ar-5\nar-5: - [ ] same words";
+        let n = Fake::new(&[
+            ("propose", 0, "Fix the thing"),
+            ("--owner agent add", 3, twin),
+        ]);
+        let f = Filing {
+            tags: "research interrupt",
+            ..filing()
+        };
+        file_story(&n, &reg(), &free, &f);
+        assert_eq!(
+            n.gated.borrow().as_slice(),
+            ["ar:ar-5 home agent interrupt"]
         );
     }
 
@@ -1339,6 +1365,11 @@ mod tests {
         assert_eq!(
             e,
             "--row ar-7: could not check the queue for an item on that row"
+        );
+        assert_eq!(
+            n.count("--owner agent start"),
+            1,
+            "a refused link starts no row"
         );
         let e = link_row(&n, &r, "m.json", &own(None), "x-1", "nolab").unwrap_err();
         assert_eq!(e, "--row x-1: nolab has no agent board (no lab or code in m.json, nor a board key naming one)");

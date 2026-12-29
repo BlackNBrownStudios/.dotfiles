@@ -161,6 +161,16 @@ pub(super) fn reaped(cmd: &mut Command, pr: &Pr) {
 /// gh, its stdout on success (a warning on stderr is dropped), else what
 /// it printed. From a reaped cwd it runs from /, with the PR's repo in GH_REPO unless one is set.
 pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u8>, GhFail> {
+    #[cfg(test)]
+    if let Some(r) = crate::test_util::calls::answer("gh", args) {
+        return match r.rc {
+            0 => Ok(r.out.into_bytes()),
+            _ => Err(GhFail {
+                out: r.out.into_bytes(),
+                err: r.err,
+            }),
+        };
+    }
     let mut cmd = Command::new("gh");
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     reaped(&mut cmd, pr);
@@ -786,6 +796,10 @@ fn head_checks(pr: &Pr, sha: &str) -> i32 {
 /// Wait `secs`: agent-land's one sleep. `AGENT_LAND_SLEEP` is a test's program run with them in its place, so a
 /// suite reads the waits and moves AGENT_LAND_CLOCK without spending them. A signal the landing catches ends it.
 pub(super) fn pause(secs: u64) {
+    #[cfg(test)]
+    if crate::test_util::calls::napped(secs) {
+        return;
+    }
     match crate::var("AGENT_LAND_SLEEP") {
         stand_in if stand_in.is_empty() => crate::signals::sleep(Duration::from_secs(secs)),
         stand_in => {

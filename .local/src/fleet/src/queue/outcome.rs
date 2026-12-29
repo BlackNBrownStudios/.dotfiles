@@ -261,12 +261,38 @@ mod tests {
         outcome(&h, &rule())
     }
 
+    type Case = (
+        &'static [(&'static str, &'static str)],
+        Option<&'static str>,
+    );
+
+    #[test]
+    fn a_source_leaves_unrated_only_an_ok_close_with_no_pr() {
+        let cases: [Case; 4] = [
+            // ar-9063: the source decides a no-PR close only for those three.
+            (&[("status", "ok"), ("from", "human")], Some("no-pr")),
+            (&[("status", "ok"), ("from", "item:x")], Some("no-pr")),
+            (
+                &[("status", "failed"), ("from", "auto:train")],
+                Some("failed"),
+            ),
+            (
+                &[
+                    ("status", "ok"),
+                    ("from", "session"),
+                    ("pr", "o/r#1"),
+                    ("merged", "abc123"),
+                ],
+                Some("landed"),
+            ),
+        ];
+        for (kv, want) in cases {
+            assert_eq!(of(kv), want, "{kv:?}");
+        }
+    }
+
     #[test]
     fn each_close_gets_the_verdict_its_header_gives() {
-        type Case = (
-            &'static [(&'static str, &'static str)],
-            Option<&'static str>,
-        );
         let cases: [Case; 17] = [
             (
                 &[("status", "cancelled"), ("pr", "o/r#1")],
