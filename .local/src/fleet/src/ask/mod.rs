@@ -28,6 +28,7 @@ pub mod relay;
 pub mod reopen;
 pub mod reply;
 pub mod route;
+pub mod rowclose;
 pub mod scope;
 pub mod session;
 pub mod settle;

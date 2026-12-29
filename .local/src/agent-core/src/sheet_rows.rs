@@ -41,6 +41,16 @@ pub fn find_open_row<T>(notes: &Path, find: &dyn Fn(&str, &str) -> Option<T>) ->
         })
     };
     let read = |p: &Path| std::fs::read_to_string(p).ok().and_then(|t| open_row(&t));
+    walk_sheets(notes, &|name| name == "README.md", &read)
+}
+
+/// The first `Some` `read` gives for the outbox, then each file under `<notes>/lab` and
+/// `<notes>/employment` whose name `keep` takes.
+fn walk_sheets<T>(
+    notes: &Path,
+    keep: &dyn Fn(&str) -> bool,
+    read: &dyn Fn(&Path) -> Option<T>,
+) -> Option<T> {
     if let Some(hit) = read(&notes.join("outbox.md")) {
         return Some(hit);
     }
@@ -53,7 +63,7 @@ pub fn find_open_row<T>(notes: &Path, find: &dyn Fn(&str, &str) -> Option<T>) ->
             let p = e.path();
             if p.is_dir() {
                 stack.push(p);
-            } else if e.file_name() == "README.md" {
+            } else if keep(&e.file_name().to_string_lossy()) {
                 if let Some(hit) = read(&p) {
                     return Some(hit);
                 }
@@ -107,25 +117,12 @@ pub fn board_row_done(notes: &Path, id: &str) -> bool {
             && marker_token(t, "dropped:").is_none()
             && marker_token(t, "dup:").is_none()
     };
-    let read = |p: &Path| std::fs::read_to_string(p).is_ok_and(|t| t.lines().any(done));
-    if read(&notes.join("outbox.md")) {
-        return true;
-    }
-    let mut stack = vec![notes.join("lab"), notes.join("employment")];
-    while let Some(d) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                stack.push(p);
-            } else if p.extension().is_some_and(|x| x == "md") && read(&p) {
-                return true;
-            }
-        }
-    }
-    false
+    let read = |p: &Path| {
+        std::fs::read_to_string(p)
+            .is_ok_and(|t| t.lines().any(done))
+            .then_some(())
+    };
+    walk_sheets(notes, &|name| name.ends_with(".md"), &read).is_some()
 }
 
 /// The lead of the agent board row agent-ask's delivery files for an answer nobody is left to act on.
