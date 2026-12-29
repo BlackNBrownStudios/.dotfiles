@@ -9,7 +9,7 @@
 //! `sprint` one (its row is held by an open sprint, fleet-dispatch promote), then the human's own asks
 //! (human_ask), then priority; inside each of those buckets the class mix when `--classes` is on; then
 //! queued time. No project rank: the order comes from the item and its row; load and cost alone bound
-//! how many start (fleet-dispatch pace_target). `after` and other tags hold, not reorder. Cleanup gets
+//! how many start (fleet-dispatch gate). `after` and other tags hold, not reorder. Cleanup gets
 //! its turns from the mix's cleanup share.
 //!
 //! An item that works an open board row ranks by that row's priority (row_prio, from
@@ -1030,6 +1030,84 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_red_word_jumps_the_humans_asks_follow_urgent_and_a_cleanup_tag_moves_nothing() {
+        let q = |slug: &str, prio: &str, at: &str, tags: &str, asker: &str| {
+            obj(&[
+                ("slug", slug),
+                ("state", "queued"),
+                ("priority", prio),
+                ("queued", at),
+                ("tags", tags),
+                ("asker", asker),
+            ])
+        };
+        let out = sorted(vec![
+            q("a-high", "high", "01", "", ""),
+            q("cleanup", "high", "02", "cleanup tier3", ""),
+            q("urgent", "urgent", "03", "", ""),
+            q("red-low", "low", "04", "red cause:x", ""),
+            q("reddish", "high", "05", "reddish", ""),
+            q("cleanup-low", "low", "06", "cleanup", ""),
+            q("normal", "normal", "00", "", ""),
+            q("ask-low", "low", "07", "requested", ""),
+            q("ask-normal", "normal", "08", "#requested", ""),
+            q("agent-ask", "high", "09", "requested", "agent"),
+        ]);
+        assert_eq!(
+            slugs(&out),
+            [
+                "red-low",
+                "urgent",
+                "ask-normal",
+                "ask-low",
+                "a-high",
+                "cleanup",
+                "reddish",
+                "agent-ask",
+                "normal",
+                "cleanup-low"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_ready_chain_successor_goes_ahead_of_a_short_class_and_a_held_or_low_one_does_not() {
+        // ar-4436: the next step of started work is not ranked as fresh intake.
+        let m = json::parse(
+            r#"{"classes":[{"name":"gamework","share":10,"projects":["game"],"min_live":2},{"name":"other","share":10,"default":true}]}"#,
+        )
+        .unwrap();
+        let it = |slug: &str, project: &str, prio: &str, at: &str, extra: &[(&str, &str)]| {
+            let mut v = obj(&[
+                ("slug", slug),
+                ("state", "queued"),
+                ("project", project),
+                ("priority", prio),
+                ("queued", at),
+            ]);
+            for (k, x) in extra {
+                v.put(k, Value::Str(x.to_string()));
+            }
+            v
+        };
+        let after = ("after", "p0");
+        let two = ("task", "Phase 2 of the plan /plans/x.md: two.");
+        let three = ("task", "Phase 3 of the plan /plans/x.md: three.");
+        let held = ("hold", "after g1");
+        let items = vec![
+            it("hp", "app", "high", "01", &[("after", "g1"), three, held]),
+            it("g1", "game", "high", "02", &[]),
+            it("g2", "game", "high", "03", &[]),
+            it("f1", "app", "high", "04", &[after]),
+            it("ph", "app", "high", "05", &[after, two]),
+            it("v1", "app", "high", "06", &[after, ("tags", "validate")]),
+            it("lo", "app", "low", "07", &[after, three]),
+        ];
+        let out = mix(base_of(m), items, &AGE).unwrap();
+        assert_eq!(slugs(&out), ["ph", "v1", "g1", "g2", "hp", "f1", "lo"]);
+    }
+
+    #[test]
     fn a_queued_item_ages_one_tier_a_step_never_past_high() {
         let low = |ready: &str| obj(&[("state", "queued"), ("priority", "low"), ("ready", ready)]);
         let age = |mins: i64| Age {
@@ -1072,6 +1150,9 @@ mod tests {
         let mut none = obj(&[("priority", "low")]);
         row_prio(&mut none, &rp).unwrap();
         assert_eq!(none.at("priority").text(), "low");
+        let mut unanswered = obj(&[("row", "b:9"), ("priority", "low")]);
+        row_prio(&mut unanswered, &rp).unwrap();
+        assert_eq!(unanswered.at("priority").text(), "low");
     }
 
     #[test]
@@ -1155,6 +1236,17 @@ mod tests {
         // a wins the tie on config order; uncapped, a1 would come last.
         let out = mix(base_of(m), items, &AGE).unwrap();
         assert_eq!(slugs(&out)[9..12], ["b19", "a1", "b20"]);
+
+        // A class with only held items starts nothing, so it sets no floor for the others.
+        let m = json::parse(
+            r#"{"classes":[{"name":"a","tags":["a"],"share":1},{"name":"b","tags":["b"],"share":1},{"name":"c","tags":["c"],"share":1}],"done":{"a":100,"b":50,"c":0}}"#,
+        )
+        .unwrap();
+        let mut held = it("c1", "c", "1");
+        held.put("hold", Value::Str("after x".into()));
+        let items = vec![held, it("a1", "a", "2"), it("b1", "b", "3")];
+        let out = mix(base_of(m), items, &AGE).unwrap();
+        assert_eq!(slugs(&out), ["c1", "b1", "a1"]);
     }
 
     #[test]

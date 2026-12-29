@@ -193,8 +193,8 @@ pub struct BarHost {
     pub models: Vec<Count>,
     /// Its running sessions in the STALLED bucket.
     pub stuck: usize,
-    /// A fleet worker's session cap and its free slots, or the lease holder's pace target and its
-    /// free run units, from the last dispatch pass's snapshot (`fleet-dispatch` `hosts_write`); None
+    /// A fleet worker's session cap and its free slots, or the lease holder's run units and its
+    /// free ones, from the last dispatch pass's snapshot (`fleet-dispatch` `hosts_write`); None
     /// for a machine that is neither, or while the snapshot is stale or unread (named in `errors`).
     pub max_live: Option<i64>,
     pub free: Option<i64>,

@@ -311,7 +311,7 @@ realrepo() {
   mkrepo
   mkdir -p "$W/.local/src/tmux" "$W/.local/src/neg/src"
   mkdir -p "$W/tests/fixtures/settings"
-  for f in lint.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-dead-code.py lint-port-ratchet.py ratchet_git.py lint-old-names.py lint-layers.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json pick.sh rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
+  for f in lint.sh cpus.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-dead-code.py lint-port-ratchet.py ratchet_git.py lint-old-names.py lint-layers.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json pick.sh rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
   cp "$REPO/.shellcheckrc" "$W/"
@@ -400,16 +400,34 @@ realrepo() {
   [[ "$stderr" == *"NOT INSTALLED, and this run requires it"* && "$stderr" == *"pacman -S shellcheck"* ]]
 }
 
-@test "lint.sh runs shellcheck in batches, and one failing batch fails the gate (ar-8476)" {
+@test "lint.sh runs shellcheck in batches, and one failing or killed batch fails the gate (ar-8476, ar-11787)" {
   realrepo
-  local sc="$BATS_TEST_TMPDIR/sc" calls="$BATS_TEST_TMPDIR/sc-calls" files=() i
-  # one line per process: how many files it got; the second process fails
-  printf '#!/bin/sh\nn=0; for a; do case $a in -*) ;; *) n=$((n+1));; esac; done\necho "$n" >>"%s"\n[ "$(wc -l <"%s")" -ne 2 ]\n' "$calls" "$calls" >"$sc"
+  local sc="$BATS_TEST_TMPDIR/sc" calls="$BATS_TEST_TMPDIR/sc-calls" files=() i how
+  # one line per process: how many files it got; the process that gets cpus.sh, in the last batch, fails or kills its job
+  printf '#!/bin/sh\nn=0; hit=; for a; do case $a in -*) ;; *) n=$((n+1));; esac; case $a in */cpus.sh) hit=1;; esac; done\necho "$n" >>"%s"\n[ -z "$hit" ] || eval "$SC_HIT"\n' "$calls" >"$sc"
   chmod +x "$sc"
-  for i in $(seq 1 30); do files+=("$W/tests/lint.sh"); done
-  LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$W/tests/lint.sh" --only "${files[@]}"
-  [ "$(paste -sd, "$calls")" = "25,5" ]
-  [[ "$stderr" == *"shellcheck: FAILED at severity=error (30 files)"* ]]
+  for i in $(seq 1 24); do files+=("$W/tests/lint.sh"); done
+  files+=("$W/tests/cpus.sh")
+  # only the shellcheck lines are asserted: the house rules scan the whole tree and may fail for their own reasons
+  for how in 'exit 1' 'kill -9 $PPID'; do
+    : >"$calls"
+    SC_HIT=$how LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$W/tests/lint.sh" --only "${files[@]}"
+    assert_failure 1
+    [ "$(sort -n "$calls" | paste -sd,)" = "5,10,10" ]
+    [[ "$stderr" == *"shellcheck: FAILED at severity=error (25 files)"* ]] || fail "$how: $stderr"
+  done
+  [[ "$stderr" == *"lint: shellcheck-20 did not finish"* ]] || fail "$stderr"
+}
+
+@test "lint.sh fails on a listed rule with no function, and on a rule function no list names (ar-11787)" {
+  realrepo
+  cd "$W"
+  run tests/lint.sh --only tests/lint.sh
+  refute_output --partial 'the rule lists'
+  sed -i.orig 's/^rule_layers()/rule_strays()/' tests/lint.sh
+  run tests/lint.sh --only tests/lint.sh
+  assert_failure
+  assert_output --partial 'the rule lists and the rule_ functions differ: layers strays'
 }
 
 @test "lint.sh stops the shellcheck pass at LINT_DEADLINE, naming how far it got and the pod's CPU (ar-10331)" {
@@ -425,9 +443,35 @@ realrepo() {
   [[ "$stderr" == *"shellcheck: FAILED at severity=error (30 files)"* ]]
   # Negative control: a deadline still ahead runs every batch, under its cap, and passes.
   LINT_DEADLINE=$(($(date +%s) + 3600)) LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$W/tests/lint.sh" --only "${files[@]}"
-  [ "$(wc -l <"$calls")" -eq 2 ]
+  [ "$(wc -l <"$calls")" -eq 3 ]
   [[ "$output" == *"shellcheck: clean at severity=error (30 files)"* ]]
   [[ "$stderr" != *"STOPPED"* ]]
+}
+
+@test "lint.sh ends a stalled rule at LINT_DEADLINE, names it and prints the others' reports (ar-11787)" {
+  realrepo
+  cd "$W"
+  stub sc 'exit 0'
+  # one job at a time, so the shellcheck batch is still waiting behind the stalled rule at the deadline
+  printf '#!/bin/sh\necho 1\n' >tests/cpus.sh
+  sed -i.orig 's/^rule_layers() {$/&\n  read -rt 120 _ <> <(:)/' tests/lint.sh
+  LINT_DEADLINE=$(($(date +%s) + 10)) LINT_SHELLCHECK_BIN="$W/sc" run --separate-stderr tests/lint.sh --only tests/cpus.sh
+  assert_failure 1
+  assert_line 'house-rules: every tmux script has a source guard'
+  [[ "$stderr" == *"lint: layers did not finish"* ]] || fail "$stderr"
+  # a batch that never started is not counted as checked
+  [[ "$stderr" == *"shellcheck: STOPPED at the lint deadline, 0 of 1 files checked"* ]] || fail "$stderr"
+}
+
+@test "lint.sh started past LINT_DEADLINE starts no rule, so a stalled one cannot hold the job (ar-11787)" {
+  realrepo
+  cd "$W"
+  stub sc 'exit 0'
+  sed -i.orig 's/^rule_layers() {$/&\n  read -rt 120 _ <> <(:)/' tests/lint.sh
+  LINT_DEADLINE=$(($(date +%s) - 1)) LINT_SHELLCHECK_BIN="$W/sc" run --separate-stderr timeout 60 tests/lint.sh --only tests/cpus.sh
+  assert_failure 1
+  [[ "$stderr" == *"lint: layers did not finish"* ]] || fail "$stderr"
+  [[ "$stderr" == *"lint: sed-subjects did not finish"* ]] || fail "$stderr"
 }
 
 @test "the lint job's LINT_GUARD is its timeout-minutes in seconds and its clock starts after the queue check (ar-10331)" {

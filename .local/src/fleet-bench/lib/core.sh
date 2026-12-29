@@ -133,7 +133,7 @@ kpi_now() {
   kpi_json "$1" "$(cat "$PAR/counts")" "$(cat "$PAR/live")"
 }
 
-# kpi_limits -> the bars as one object (the name=value lines of KPI_THRESHOLDS, its one home, through store kv-json), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
+# kpi_limits -> the bars as one object (the name=value lines of KPI_THRESHOLDS, its one home, read in process by the kpi-limits store op), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
 kpi_limits() { bench_store kpi-limits; }
 
 effect_lines() { cat "$EFFECT" 2>/dev/null || true; }

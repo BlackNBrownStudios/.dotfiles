@@ -22,7 +22,6 @@ use super::storyops::file_with;
 use super::writers::{self, Pending};
 use super::{plan, store, takes, waitpath};
 use crate::ere::digits;
-use crate::json;
 use project_map::Registry;
 use std::collections::HashMap;
 use std::fs::File;
@@ -166,9 +165,13 @@ fn link(s: &Setting, r: &Ret, slug: &str, f: &str) -> Link {
 /// the rows as #after/ar-10140 on ar-10164, a cycle (ar-10491). Each wait left behind is said.
 fn real_after(f: &Path, slug: &str) -> String {
     let after = store::field(f, "after");
-    let first = json::parse(&store::field(f, "phase_keys"))
-        .and_then(|k| k.items().first().and_then(|v| v.as_str().map(String::from)));
-    let close_out = first.as_deref().and_then(plan::close_out_row).is_some();
+    let row = hold::item_row(&f.to_string_lossy());
+    let id = row.rsplit(':').next().unwrap_or_default();
+    let list = plan::of_file(&store::field(f, "plan"));
+    let close_out = !id.is_empty()
+        && list
+            .iter()
+            .any(|p| p.row.as_deref() == Some(id) && plan::close_out_row(&p.name).is_some());
     let Some((prefix, _)) = slug.rsplit_once("-p").filter(|_| close_out) else {
         return after;
     };

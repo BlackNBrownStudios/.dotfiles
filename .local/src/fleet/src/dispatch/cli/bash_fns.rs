@@ -1,5 +1,5 @@
 //! Ops that each replace one fleet-dispatch bash function whole, its body now one call to the op
-//! (bash-callgraph's band 0 of settle, status, adopt, reconcile, fill, queue and pass, plan P127).
+//! (the call graph's band 0 of settle, status, adopt, reconcile, fill, queue and pass, plan P127).
 //! The logic lives in its domain module; an arm here reads the flags and stdin and prints.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):

@@ -7,7 +7,7 @@
 //! - `unrecorded-read --now T [--read-cache DIR]`: unrecorded_model_share's object over the 7d and
 //!   28d models windows (`{}` when the run-type profiles are unreadable).
 //!
-//! The counting is `bench::models` (store `models-json`, `models-table`, `unrecorded-kpi`); this is
+//! The counting is `bench::models` (store `models-json`, `unrecorded-kpi`); this is
 //! what feeds it: the done items cut to what the report reads, the newest outcome rows, the CI rows,
 //! the run log and the sources' sessions. `effect` feeds `kpi-effect` the same outcome, CI, canary and
 //! token rows the KPIs read (`kpi_rows`).
@@ -301,7 +301,7 @@ fn unrecorded(now: i64, cache: &Cache) -> String {
     }
 }
 
-/// The "## Models" section: its prose, then the table `models-table` renders from `j`.
+/// The "## Models" section: its prose, then the table `models::table` renders from `j`.
 /// The second answer says whether the report could be read; the text says so either way.
 fn section(now: i64, by: &str, cache: &Cache) -> (String, bool) {
     let days = conf::whole("BENCH_QUEUE_DAYS").unwrap_or(7);
@@ -455,76 +455,6 @@ fn merged_at(reference: &str) -> Result<i64, i32> {
         })
 }
 
-/// One token snapshot cut to the token KPIs' inputs.
-fn token_row(v: &Value) -> Value {
-    let sessions: Vec<f64> = v
-        .at("by_kind")
-        .entries()
-        .iter()
-        .map(|(_, k)| k)
-        .chain(v.at("by_kind").items())
-        .filter_map(|k| k.at("sessions").as_f64())
-        .collect();
-    let sessions = if sessions.is_empty() {
-        Value::Null
-    } else {
-        Value::Num(sessions.iter().sum())
-    };
-    let totals = match v.at("totals") {
-        t if t.truthy() => t.clone(),
-        _ => Value::Obj(vec![]),
-    };
-    let row = Value::obj(vec![
-        ("date", v.at("date").clone()),
-        ("merged_prs", v.at("merged_prs").clone()),
-        ("compactions", v.at("compactions").clone()),
-        ("hand_to_compact", v.at("hand_to_compact").clone()),
-        ("context_split", v.at("context_split").clone()),
-        ("reads", v.at("reads").clone()),
-        ("start_context_median", v.at("start_context_median").clone()),
-        ("sessions", sessions),
-        (
-            "totals",
-            totals.fields(&[
-                "responses",
-                "context",
-                "cache_write",
-                "tool_chars",
-                "tool_calls",
-            ]),
-        ),
-    ]);
-    row
-}
-
-/// The nightly token-usage snapshots cut to the token KPIs' inputs, one a line (core kpi_tokens).
-pub(super) fn kpi_tokens() -> String {
-    let Ok(dir) = conf::tokens_dir() else {
-        return String::new();
-    };
-    let mut files: Vec<_> = fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                n.is_ascii() && n.len() == 15 && n.ends_with(".json") && clock::day_shape(&n[..10])
-            })
-        })
-        .collect();
-    files.sort();
-    let mut out = String::new();
-    for f in files {
-        let Some(v) = fs::read_to_string(&f).ok().and_then(|t| json::parse(&t)) else {
-            continue;
-        };
-        let row = token_row(&v);
-        out.push_str(&(row.to_json() + "\n"));
-    }
-    out
-}
-
 /// What `effect` was asked: the change, its time, the control time and the window.
 struct EffectPlan {
     reference: String,
@@ -653,7 +583,7 @@ pub fn effect_verb(args: &[String]) -> i32 {
     let (Ok(outcomes), Ok(ci), Ok(tokens)) = (
         Temp::new(outcomes_newest().as_bytes()),
         ci_path().and_then(|p| Temp::new(ci_claimed(&p).as_bytes())),
-        Temp::new(kpi_tokens().as_bytes()),
+        conf::tokens_dir(),
     ) else {
         return 1;
     };
@@ -665,8 +595,8 @@ pub fn effect_verb(args: &[String]) -> i32 {
         ci.arg(),
         "--canary".into(),
         canary,
-        "--tokens".into(),
-        tokens.arg(),
+        "--tokens-dir".into(),
+        tokens.display().to_string(),
         "--ref".into(),
         reference,
         "--at".into(),
