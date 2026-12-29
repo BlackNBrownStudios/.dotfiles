@@ -3,8 +3,9 @@
 //! A lock key is `<project>:<path>` (a file the item's work changes) or one merge's
 //! `<project>/deploy-pr-<N>` and `<project>/after-merge`, lowercased. An item holds from its start
 //! until reap closes it, so a session that ended unreaped still holds. Work waits only on work that
-//! changes the same files, since that is all two changes need kept apart: held by area, one parked
-//! item once held 11 queued items and about 72 rows (ar-10103).
+//! changes the same files by more than a rebase resolves alone (`SMALL`), since that is all two
+//! changes need kept apart: held by area, one parked item once held 11 queued items and about 72
+//! rows (ar-10103), and held by every file a PR lists, one header line in 366 files held 21.
 //!
 //! The `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! runnable --want kept|held|holders --active F < queued   kept: the queued items a pass may start; held: those a gate holds back, each with `held: {gate, by}`; holders: `<slug> TAB <key>` of each lock held
@@ -26,6 +27,12 @@ use std::time::Duration;
 const WT_TTL: Duration = Duration::from_secs(120); // mechanism: a cache age, not a limit on work
 /// How long a PR's file list serves: it moves only with a push, and each read is a forge call.
 const PR_TTL: Duration = Duration::from_secs(600); // mechanism: a cache age, not a limit on work
+/// The most lines a PR may change in a file and leave it unlocked: a one-line header or a two-line
+/// doc fix rebases under any other edit, and a pass held 26 of 49 held items on changes this small
+/// (21 on #7051's one header line in each of 366 files), while the next smallest held change was 6
+/// lines (2026-12-28 23:06, the lease holder). A worktree's diff has no such count: work still being
+/// written locks every file it touches.
+const SMALL: u64 = 3; // mechanism: what a rebase resolves alone, not a limit on work
 /// A list this old is of an item long gone, so a miss removes it.
 const LIST_KEEP: Duration = Duration::from_secs(86_400); // mechanism: a cache age, not a limit on work
 /// How far a worktree's cut may trail its item's `started:`: a `wt new` typed inside tmux returns
@@ -477,12 +484,12 @@ fn worktree_list(it: &Value, lists: &Lists, root: &Path, me: &str) -> Vec<String
     lists.get(&format!("wt-{name}-{cut}"), WT_TTL, || worktree_files(&wt))
 }
 
-/// The repo paths an active item locks: those its open PRs change and its worktree's diff, read
-/// both, since a session can open a PR from another repo's checkout and a worktree can hold edits no
-/// push has sent. The paths its task names count only while those files are not known: it is not in
-/// review and has no PR open, or a PR's list could not be read (an open PR changes a file, so an
-/// empty list is a failed read). A task also names files it never edits, and 8 of 15 false waits
-/// were on one of those (ar-11164).
+/// The repo paths an active item locks: those its open PRs change by more than `SMALL` lines and
+/// its worktree's diff, read both, since a session can open a PR from another repo's checkout and a
+/// worktree can hold edits no push has sent. The paths its task names count only while those files
+/// are not known: it is not in review and has no PR open, or a PR's list could not be read (an open
+/// PR changes a file, so an empty list is a failed read). A task also names files it never edits,
+/// and 8 of 15 false waits were on one of those (ar-11164).
 fn item_files(it: &Value, lists: &Lists, root: &Path, me: &str) -> BTreeSet<String> {
     let prs = open_prs(it);
     let mut unknown = prs.is_empty() && it.at("state").as_str() != Some("review");
@@ -490,21 +497,29 @@ fn item_files(it: &Value, lists: &Lists, root: &Path, me: &str) -> BTreeSet<Stri
     for r in &prs {
         let list = if agent_core::forge::pr_ref(r) {
             let (repo, n) = sys::split_ref(r);
-            let key = format!("pr-{}_{n}", repo.replace('/', "_"));
+            let key = format!("prl-{}_{n}", repo.replace('/', "_"));
             lists.get(&key, PR_TTL, || {
-                let got = sys::forge_pr(&["files", repo, n], false);
+                let got = sys::forge_pr(&["files", "--lines", repo, n], false);
                 got.ok().then_some(got.out)
             })
         } else {
             vec![]
         };
         unknown |= list.is_empty();
-        files.extend(list);
+        files.extend(list.iter().filter_map(|l| locked(l)).map(String::from));
     }
     if unknown {
         files.extend(named_paths(it));
     }
     files
+}
+
+/// The path of one `<lines> TAB <path>` line of a PR's list when its change is worth a lock: more
+/// than `SMALL` lines, or no count (a binary file, or a rename or mode change at 0 lines).
+fn locked(line: &str) -> Option<&str> {
+    let (count, path) = line.split_once('\t').unwrap_or(("-", line));
+    let lines = count.parse::<u64>().ok().filter(|&n| n > 0);
+    lines.is_none_or(|n| n > SMALL).then_some(path)
 }
 
 /// Each lock an active item holds, as (slug, key).
@@ -915,8 +930,8 @@ mod tests {
         let lists = Lists(dir.clone());
         let hour = Duration::from_secs(3600);
         // the PR's list as a pass kept it, so no forge is asked
-        lists.get("pr-o_r_1", hour, || Some("x/a.rs\n".into()));
-        lists.get("pr-o_r_2", hour, || None);
+        lists.get("prl-o_r_1", hour, || Some("40\tx/a.rs\n".into()));
+        lists.get("prl-o_r_2", hour, || None);
         let files = |head: &str| {
             let it = item(&format!(r#"{{"task":"fix x/b.rs",{head}}}"#));
             Vec::from_iter(item_files(&it, &lists, Path::new("/nonexistent"), "me"))
@@ -937,6 +952,62 @@ mod tests {
             files(r#""state":"review","pr":"o/r#1 o/r#2","landed_by":"s=o/r#2""#),
             ["x/a.rs"]
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_sweep_of_one_line_a_file_holds_no_queued_item_and_a_rewrite_still_does() {
+        let dir = std::env::temp_dir().join(format!("locks-sweep-{}", std::process::id()));
+        let lists = Lists(dir.clone());
+        let hour = Duration::from_secs(3600);
+        // #7051: one header line added to each of 366 bash files
+        let sweep: String = (0..366).map(|i| format!("1\tx/f{i}.sh\n")).collect();
+        lists.get("prl-o_r_1", hour, || Some(sweep));
+        lists.get("prl-o_r_2", hour, || {
+            Some("120\tx/f7.sh\n2\tx/doc.md\n".into())
+        });
+        lists.get("prl-o_r_3", hour, || {
+            Some("-\tx/logo.png\n0\tx/moved.sh\n".into())
+        });
+        let holds = |slug: &str, pr: &str| {
+            let it = item(&format!(
+                r#"{{"slug":"{slug}","project":"p","state":"review","pr":"{pr}","task":"sweep"}}"#
+            ));
+            let files = item_files(&it, &lists, Path::new("/nonexistent"), "me");
+            Vec::from_iter(
+                files
+                    .into_iter()
+                    .map(|f| (slug.to_string(), format!("p:{f}"))),
+            )
+        };
+        let queued: Vec<Value> = [
+            "x/f7.sh",
+            "x/f300.sh",
+            "x/doc.md",
+            "x/logo.png",
+            "x/moved.sh",
+        ]
+        .map(|f| {
+            item(&format!(
+                r#"{{"slug":"q-{f}","project":"p","task":"fix {f}"}}"#
+            ))
+        })
+        .into();
+        let none = HashSet::new();
+        let sweep = holds("sweep", "o/r#1");
+        assert!(sweep.is_empty(), "{sweep:?}");
+        let r = split(&queued, &sweep, &none);
+        assert_eq!((r.kept.len(), r.held.len()), (5, 0));
+        // NEGATIVE CONTROL: a PR that rewrites x/f7.sh still holds the item naming it, its two-line
+        // doc fix does not; a binary file and a 0-line change have no count, so they lock
+        let r = split(&queued, &holds("rewrite", "o/r#2"), &none);
+        let why: Vec<String> = r.held.iter().map(|i| i.at("held").to_json()).collect();
+        assert_eq!(
+            why,
+            [r#"{"gate":"files","by":"rewrite","lock":"p:x/f7.sh"}"#]
+        );
+        let held = split(&queued, &holds("bin", "o/r#3"), &none).held;
+        assert_eq!(held.len(), 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
