@@ -15,7 +15,7 @@ use super::routing::{agent, last_thread, tagged};
 use super::sys::{self, TOOL};
 use super::{key_text, ladder, locks, shell_text};
 use crate::call::{need, say, Call};
-use crate::json::{self, Value};
+use crate::json::Value;
 use crate::runtypes::RunTypes;
 use std::path::Path;
 
@@ -74,12 +74,6 @@ fn stop(rc: i32, why: &str) -> i32 {
     rc
 }
 
-/// The item with its points: a trainee row's may live on its board row alone.
-fn show_points(slug: &str) -> Option<Value> {
-    let r = sys::queue_read(&["show", slug, "--json", "--points"]);
-    json::parse(&r.out).filter(|_| r.ok())
-}
-
 fn start_load(c: &Call) -> Result<i32, String> {
     let slug = c.word(0, "the item's slug")?;
     let wait = need(c, "--watch-wait")?;
@@ -92,7 +86,7 @@ fn start_load(c: &Call) -> Result<i32, String> {
     };
     let flag = |name: &str| c.flag(name).unwrap_or("");
     let (resume, session) = (flag("--resume"), flag("--session"));
-    let Some(it) = show_points(slug) else {
+    let Some(it) = sys::show_points(slug) else {
         return Ok(stop(2, &format!("no queue item: {slug}")));
     };
     if let Some(why) = self_why(&it, resume, session, sys::show) {
@@ -142,7 +136,7 @@ fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<i32,
     // start_merged drops a partial's fix or land try on a PR that merged (ar-10647), so the brief
     // reads the item it left.
     if stale_try(&it) {
-        match show_points(slug) {
+        match sys::show_points(slug) {
             Some(fresh) => it = fresh,
             None => return Ok(stop(2, &format!("no queue item: {slug}"))),
         }

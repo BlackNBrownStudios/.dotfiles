@@ -188,8 +188,6 @@ DISPATCH_CLOSE_COMMENT_S=300   # mechanism: how long before closedAt a PR commen
 : "${DISPATCH_SCHEMA:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${SCHEMA:-}")}"
 # .local/bin: where the sibling tools and ../lib are (SPLIT_BIN, set by the tool libs block).
 HERE=$SPLIT_BIN
-# shellcheck source=../lib/row-tags.sh
-. "$HERE/../lib/row-tags.sh"   # tag_of, row_size_set: a row's #<namespace>/ tags and its size
 # shellcheck source=../lib/fmt.sh
 . "$HERE/../lib/fmt.sh"   # JQ_EPOCH: IN_FORCE_JQ reads a stamp with its offset
 # shellcheck source=../lib/judge.sh
