@@ -294,7 +294,6 @@ mod tests {
     /// the base and every other on it. These were agent_land_forgejo.bats cases.
     fn method_of(merges: &str, off: &[&str]) -> (Script, Gate<String>) {
         let s = Script::new();
-        s.takes("git").takes("forge-pr");
         for rev in off {
             s.on(&format!("--is-ancestor {rev} origin/main"), 1, "", "");
         }
@@ -346,7 +345,6 @@ mod tests {
     #[test]
     fn a_merge_commit_asked_for_is_the_method_with_no_git_read() {
         let s = Script::new();
-        s.takes("git");
         let c = Ctx {
             method: "--merge".into(),
             ..Ctx::default()

@@ -9,7 +9,6 @@ use std::time::Instant;
 use agent_core::forge::remote::{url_host, url_repo};
 
 use super::args::{self, Args};
-use super::base::Up;
 use super::{outage, place, Gate, Knobs, Land};
 use crate::land::gate::ctx::{cut, last, run, Ctx};
 use crate::land::gate::{
@@ -206,7 +205,6 @@ impl Land {
         self.c.project = self.c.of("project");
         self.on_forge()?;
         self.set_row();
-        self.hand_plan();
         self.check_plan()?;
         if self.c.of("state") == "done" {
             let item = &self.c.item;
@@ -393,10 +391,8 @@ impl Land {
         item::loose(&self.c)?;
         if self.c.outage {
             self.outage_gate()?;
-        } else if self.queue_base() {
-            self.queue_conflict()?;
-        } else if !self.head_checks_live() {
-            self.catch_up(Up::Before)?;
+        } else {
+            self.catch_up_before()?;
         }
         review::workflow(&self.c)?;
         pin::gate(&self.c)?;
@@ -406,29 +402,13 @@ impl Land {
         tree::dups(&self.c)
     }
 
-    /// After a checks run, each catch-up that merges the moved base in runs the checks again, until one merges nothing.
-    // gate: none
-    pub(super) fn recheck_behind(&mut self) -> Gate {
-        let mut waits = self.before_waits;
-        while self.catch_up(Up::After(waits))? {
-            self.wait_checks()?;
-            waits += 1;
-        }
-        Ok(())
-    }
-
     /// The checks, on a head the base has not moved under, then the gates that judge the head that merges.
     // gate: none
     fn checked(&mut self) -> Gate {
         if self.c.outage {
             self.outage_run()?;
         } else {
-            self.wait_checks()?;
-            if self.queue_base() {
-                self.queue_conflict()?;
-            } else {
-                self.recheck_behind()?;
-            }
+            self.checks_caught_up()?;
         }
         self.c.head = self.here();
         // Before the gates below: it may wait long for the host's build slot, and a hold set meanwhile stops the merge.
@@ -615,7 +595,7 @@ mod tests {
     fn a_forgejo_dry_run_finds_its_forge_and_reads_no_token() {
         let s = crate::test_util::calls::Script::new();
         s.ok("fj-detect", "origin forgejo.example/o/r\n");
-        let mut l = super::super::tests::scripted("");
+        let mut l = super::super::tests::scripted(&s, "");
         l.c.dry = true;
         assert_eq!(l.find_forge(), Ok(()));
         assert_eq!(
@@ -634,7 +614,7 @@ mod tests {
         let s = crate::test_util::calls::Script::new();
         let why = "/hc is Forgejo-canonical, but none of its remotes is on a host SO_FORGEJO_HOSTS lists (elsewhere.example): add the Forgejo remote, or list its host in nightly-measure.conf";
         s.on("fj-detect", 1, &format!("{why}\n"), "");
-        let mut l = super::super::tests::scripted("");
+        let mut l = super::super::tests::scripted(&s, "");
         assert_eq!(l.find_forge(), Err(Stop::Die(why.into())));
         assert_eq!(l.c.fj, "");
         assert_eq!(s.log().len(), 1, "{:?}", s.log());

@@ -131,16 +131,6 @@ impl Got {
     }
 }
 
-/// `git ARGS` for a read a test's held script answers in place of the checkout (`test_util::calls`): under cargo test
-/// the cwd is the crate dir, so the real read would answer for this repo.
-fn git_read(args: &[&str]) -> Result<String, String> {
-    #[cfg(test)]
-    if let Some(r) = crate::test_util::calls::answer("git", &crate::call::strs(args)) {
-        return if r.rc == 0 { Ok(r.out) } else { Err(r.err) };
-    }
-    git(args)
-}
-
 /// One landing.
 struct Land {
     c: Ctx,
@@ -333,7 +323,7 @@ impl Land {
             .chain(paths)
             .copied()
             .collect();
-        git_read(&args).is_ok_and(|out| !out.is_empty())
+        git(&args).is_ok_and(|out| !out.is_empty())
     }
 
     /// Push HEAD to the PR's head branch; a refusal shows the end of git's output and stops the landing.
@@ -399,8 +389,6 @@ impl Land {
 mod tests {
     use super::*;
 
-    /// The head a scripted checkout holds.
-    pub const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
     /// A Forgejo head's checks read, as agent-core's statuses reading prints them.
     pub const FJ_CHECKS: &str = "pr-head-checks";
     /// The read of the head's workflow directories (has_workflows): only a head with one waits for a first run or an
@@ -422,10 +410,14 @@ mod tests {
         Land::of(c, Knobs::new(), &a, vec![a.pr.clone()])
     }
 
-    /// A landing of PR 42 for a test whose gh calls and store ops answer from a held `test_util::calls::Script`: the
-    /// base's policy is POLICY (`branch-policy`'s `KEY VALUE` lines), the item's session never hands it off, and a land
-    /// with no check reported waits for no first run, as the bats setup had it.
-    pub fn scripted(policy: &str) -> Land {
+    /// The checkout's HEAD in a scripted landing.
+    pub const HEAD: &str = "0123456789abcdef";
+
+    /// A landing of PR 42 for a test whose program calls and store ops answer from S: the checkout's HEAD reads
+    /// [`HEAD`], the base's policy is POLICY (`branch-policy`'s `KEY VALUE` lines), the item's session never hands it
+    /// off, and a land with no check reported waits for no first run, as the bats setup had it.
+    pub fn scripted(s: &crate::test_util::calls::Script, policy: &str) -> Land {
+        s.ok("git rev-parse HEAD", HEAD);
         let mut l = landing();
         l.k.handoff_after = 0;
         l.k.first_run_tries = 0;

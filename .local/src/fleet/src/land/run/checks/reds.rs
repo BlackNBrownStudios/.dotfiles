@@ -4,16 +4,14 @@
 
 use super::super::tests::scripted;
 use super::flow::{
-    checks_failed, CANCELLED, HEAD_RUNS, LISTED, NEWER_RUNS, NO_ROLLUP, OPEN_COUNT, ROLLUP, WATCH,
+    checks_failed, CANCELLED, HEAD_RUNS, LISTED, LOST_RUNNER, NEWER_RUNS, NO_ROLLUP, OPEN_COUNT,
+    ROLLUP, STALE_READ, WATCH,
 };
 use crate::land::checks::TIMED_OUT;
 use crate::test_util::calls::Script;
 
 /// The failed checks' names (after_red_watch).
 const FAILED: &str = "--json name,bucket -q";
-/// The failed checks with their workflow, event, end and link (failed_or_replaced); it goes before LISTED, whose needle
-/// it holds.
-const STALE_READ: &str = "completedAt,link";
 /// Whether every check reads skipping.
 const SKIPPING: &str = "--json bucket -q";
 /// The edit that adds the gate line re-runs Checks; a watch read seconds later still saw the old red, and
@@ -41,7 +39,7 @@ fn then_green(s: &Script) {
 fn red_stays(stale: &str, runs: &str) {
     let s = Script::new();
     red_watch(&s, stale, runs);
-    let why = checks_failed(scripted("").wait_checks());
+    let why = checks_failed(scripted(&s, "").wait_checks());
     assert_eq!(why, "Checks");
     assert_eq!(s.count(WATCH), 1);
 }
@@ -57,7 +55,7 @@ fn a_failed_check_with_a_run_of_its_workflow_and_event_created_after_it_waits_th
         r#"[{"status":"queued","workflowName":"Checks","event":"pull_request","createdAt":"2026-11-21T15:32:03Z","startedAt":"0001-01-01T00:00:00Z"}]"#,
     );
     then_green(&s);
-    assert_eq!(scripted("").wait_checks(), Ok(()));
+    assert_eq!(scripted(&s, "").wait_checks(), Ok(()));
     assert_eq!(s.count(WATCH), 2);
     assert_eq!(s.sleeps(), ["sleep 60"]);
 }
@@ -72,7 +70,7 @@ fn a_failed_check_with_a_higher_id_run_of_its_workflow_opened_before_it_failed_w
         r#"[{"databaseId":44993676563,"status":"in_progress","workflowName":"Checks","event":"pull_request","createdAt":"2026-11-22T06:25:44Z","startedAt":"2026-11-22T06:25:44Z"}]"#,
     );
     then_green(&s);
-    assert_eq!(scripted("").wait_checks(), Ok(()));
+    assert_eq!(scripted(&s, "").wait_checks(), Ok(()));
     assert_eq!(s.count(WATCH), 2);
 }
 
@@ -109,7 +107,7 @@ fn a_lost_read_of_the_runs_behind_a_failed_check_reads_again() {
     s.ok(STALE_READ, STALE).ok(FAILED, "Checks");
     s.on(NEWER_RUNS, 1, "", LOST);
     then_green(&s);
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     l.k.poll = 0;
     assert_eq!(l.wait_checks(), Ok(()));
     assert_eq!(s.count(WATCH), 2);
@@ -122,7 +120,7 @@ fn a_failed_read_of_the_runs_behind_a_failed_check_that_is_no_lost_connection_st
     s.on(WATCH, 1, "Checks\tfail\t1m\n", "");
     s.ok(STALE_READ, STALE).ok(FAILED, "Checks");
     s.on(NEWER_RUNS, 1, "", LIMITED);
-    let why = checks_failed(scripted("").wait_checks());
+    let why = checks_failed(scripted(&s, "").wait_checks());
     assert_eq!(
         why,
         "Checks (reading the runs on the head: gh: API rate limit exceeded (HTTP 403))"
@@ -135,7 +133,7 @@ fn a_lost_read_of_the_checks_after_a_green_watch_reads_again() {
     s.ok(WATCH, "");
     s.on(LISTED, 1, "", LOST).ok(LISTED, "[]");
     s.ok(HEAD_RUNS, "[]");
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     l.k.poll = 0;
     assert_eq!(l.wait_checks(), Ok(()));
     assert_eq!(s.count(WATCH), 2);
@@ -145,7 +143,7 @@ fn a_lost_read_of_the_checks_after_a_green_watch_reads_again() {
 fn a_failed_read_of_the_checks_after_a_green_watch_is_never_green() {
     let s = Script::new();
     s.ok(WATCH, "").on(LISTED, 1, "", LIMITED);
-    let why = checks_failed(scripted("").wait_checks());
+    let why = checks_failed(scripted(&s, "").wait_checks());
     assert_eq!(
         why,
         "reading the checks after the watch: gh: API rate limit exceeded (HTTP 403)"
@@ -157,7 +155,7 @@ fn a_watch_that_dies_on_a_403_with_no_check_named_stops_as_a_read_error_not_a_re
     let s = Script::new();
     s.on(WATCH, 1, "gh: API rate limit exceeded (HTTP 403)\n", "");
     s.ok(FAILED, "").ok(SKIPPING, "false");
-    let why = checks_failed(scripted("").wait_checks());
+    let why = checks_failed(scripted(&s, "").wait_checks());
     assert_eq!(
         why,
         "the watch ended with no failed check to name: gh: API rate limit exceeded (HTTP 403)"
@@ -170,7 +168,7 @@ fn only_skipping_checks_wait_while_a_run_is_open_then_read_green_ar_2485() {
     s.on(WATCH, 1, "Run Checks\tthe slot refused\tskipping\n", "");
     s.ok(FAILED, "").ok(SKIPPING, "true").ok(OPEN_COUNT, "1");
     then_green(&s);
-    assert_eq!(scripted("").wait_checks(), Ok(()));
+    assert_eq!(scripted(&s, "").wait_checks(), Ok(()));
     assert_eq!(s.count(WATCH), 2);
     assert_eq!(s.sleeps(), ["sleep 60"]);
 }
@@ -183,7 +181,7 @@ fn a_cancelled_check_whose_open_run_already_has_a_conclusion_is_no_newer_run_ar_
         NEWER_RUNS,
         r#"[{"status":"in_progress","conclusion":"success","workflowName":"Checks"}]"#,
     );
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     (l.k.poll, l.k.tries) = (0, 1);
     let why = checks_failed(l.wait_checks());
     assert!(
@@ -207,7 +205,7 @@ fn a_watch_that_times_out_on_a_check_in_progress_with_conclusion_success_is_gree
     s.on(WATCH, TIMED_OUT, "", "");
     s.ok(ROLLUP, &docs("IN_PROGRESS", "SUCCESS"))
         .ok(HEAD_RUNS, "[]");
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     l.k.watch_timeout = 45;
     assert_eq!(l.wait_checks(), Ok(()));
     assert_eq!(s.count(ROLLUP), 1);
@@ -220,10 +218,11 @@ fn a_watch_that_times_out_on_a_check_in_progress_with_conclusion_success_is_gree
 fn a_watch_that_times_out_on_a_check_in_progress_with_conclusion_failure_stops_at_checks_naming_it_ar_4595(
 ) {
     let s = Script::new();
+    s.ok(LOST_RUNNER, "");
     s.on(WATCH, TIMED_OUT, "", "");
     s.ok(ROLLUP, &docs("IN_PROGRESS", "FAILURE"))
         .ok(NEWER_RUNS, "[]");
-    let why = checks_failed(scripted("").wait_checks());
+    let why = checks_failed(scripted(&s, "").wait_checks());
     assert!(why.starts_with("Checks (docs)"), "{why}");
 }
 
@@ -231,6 +230,7 @@ fn a_watch_that_times_out_on_a_check_in_progress_with_conclusion_failure_stops_a
 fn a_red_read_after_a_watch_timeout_waits_on_a_newer_run_of_its_workflow_then_stops_once_none_is_left_ar_4595(
 ) {
     let s = Script::new();
+    s.ok(LOST_RUNNER, "");
     s.on(WATCH, TIMED_OUT, "", "");
     s.ok(ROLLUP, &docs("COMPLETED", "CANCELLED"));
     s.ok(
@@ -238,7 +238,7 @@ fn a_red_read_after_a_watch_timeout_waits_on_a_newer_run_of_its_workflow_then_st
         r#"[{"status":"in_progress","workflowName":"Checks"}]"#,
     );
     s.ok(NEWER_RUNS, "[]");
-    let why = checks_failed(scripted("").wait_checks());
+    let why = checks_failed(scripted(&s, "").wait_checks());
     assert!(why.starts_with("Checks (docs)"), "{why}");
     assert_eq!(s.count(WATCH), 2);
     assert_eq!(s.sleeps(), ["sleep 60"]);
@@ -248,9 +248,50 @@ fn a_red_read_after_a_watch_timeout_waits_on_a_newer_run_of_its_workflow_then_st
 fn a_rollup_with_no_readable_verdict_after_a_watch_timeout_stops_at_checks_never_green_ar_4595() {
     let s = Script::new();
     s.on(WATCH, TIMED_OUT, "", "").ok(ROLLUP, "not json");
-    let why = checks_failed(scripted("").wait_checks());
+    let why = checks_failed(scripted(&s, "").wait_checks());
     assert_eq!(
         why,
         "reading the checks after the watch timed out: the rollup gave no verdict"
     );
+}
+
+/// A watch that lost its connection, as gh prints it.
+const RESET: &str = "Post \"https://api.github.com/graphql\": read tcp 10.0.0.1:1->10.0.0.2:443: read: connection reset by peer\n";
+
+#[test]
+fn a_watch_that_loses_its_api_connection_watches_again_and_reads_its_green_binks_1531() {
+    let s = Script::new();
+    s.on(WATCH, 1, RESET, "").ok(FAILED, "");
+    then_green(&s);
+    let mut l = scripted(&s, "");
+    l.k.poll = 0;
+    assert_eq!(l.wait_checks(), Ok(()));
+    assert_eq!(s.count(WATCH), 2);
+}
+
+#[test]
+fn a_watch_that_keeps_losing_its_api_connection_stops_at_checks_past_its_retries() {
+    let s = Script::new();
+    s.on(WATCH, 1, RESET, "").ok(FAILED, "");
+    let mut l = scripted(&s, "");
+    (l.k.poll, l.k.net_tries) = (0, 5);
+    let why = checks_failed(l.wait_checks());
+    assert!(
+        why.starts_with("lost the connection to the API 6 times"),
+        "{why}"
+    );
+    assert_eq!(s.count(WATCH), 6);
+}
+
+#[test]
+fn a_red_watch_whose_table_names_a_check_after_a_transport_error_stops_at_checks_not_retried() {
+    let s = Script::new();
+    s.on(WATCH, 1, "retry on HTTP 503\tfail\t1m\n", "");
+    s.ok(STALE_READ, "[]").ok(FAILED, "retry on HTTP 503");
+    s.ok(NEWER_RUNS, "[]").ok(ROLLUP, NO_ROLLUP);
+    assert_eq!(
+        checks_failed(scripted(&s, "").wait_checks()),
+        "retry on HTTP 503"
+    );
+    assert_eq!(s.count(WATCH), 1);
 }

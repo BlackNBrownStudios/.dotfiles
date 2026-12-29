@@ -25,6 +25,8 @@ const OWN_HUNKS: &str = "git diff -U0 --no-renames mb HEAD --";
 const BASE_HUNKS: &str = "git diff -U0 --no-renames mb origin/main --";
 /// A non-strict base, as a Forgejo rule without block_on_outdated_branch or a branch read reads.
 const LOOSE: &str = "strict no";
+/// The board record of a landing that stops short of its merge.
+const FAILED: &str = "notes ingest record --stage land --action land-failed";
 /// agent-land's own file, which a hot-file case changes on both sides with no readable hunk (so near).
 const OWN_FILE: &str = ".local/bin/agent-land";
 
@@ -32,7 +34,6 @@ const OWN_FILE: &str = ".local/bin/agent-land";
 /// unless a case scripts otherwise, and each read of how far it is behind answers the next of BEHIND_SEQ, the last
 /// repeating. Rules a case adds after this lose to these, so a case scripts its own answers first.
 fn forgejo(s: &Script, policy: &str, behind_seq: &[u64]) -> Land {
-    s.takes("git").takes("forge-pr");
     for n in behind_seq {
         s.ok(BEHIND, &n.to_string());
     }
@@ -41,12 +42,10 @@ fn forgejo(s: &Script, policy: &str, behind_seq: &[u64]) -> Land {
     s.on("git rev-parse -q --verify HEAD^2", 1, "", "");
     // no submodules to follow after a merge-up
     s.on("git rev-parse --show-toplevel", 1, "", "");
-    s.ok("git rev-parse HEAD", HEAD)
-        .ok(MERGE, "")
-        .ok("git push", "");
+    s.ok(MERGE, "").ok("git push", "");
     s.ok("headRefOid,mergeable", &format!("{HEAD} MERGEABLE"));
     s.ok(READ, GREEN);
-    let mut l = scripted(policy);
+    let mut l = scripted(s, policy);
     l.c.fj = "forgejo.example/o/r".into();
     l.c.head_ref = "pr-42".into();
     l.k.poll = 0;
@@ -54,13 +53,12 @@ fn forgejo(s: &Script, policy: &str, behind_seq: &[u64]) -> Land {
 }
 
 /// The landing's catch-up as gates and checked run it on a base with no merge queue: the pre-check's merge-up when the
-/// head's own checks are not live, then the checks and [`Land::recheck_behind`].
+/// head's own checks are not live, then [`Land::checks_caught_up`].
 fn land(l: &mut Land) -> Gate {
     if !l.head_checks_live() {
         l.catch_up(Up::Before)?;
     }
-    l.wait_checks()?;
-    l.recheck_behind()
+    l.checks_caught_up()
 }
 
 /// A head behind a move that shares FILES with it on both sides, with these `-U0` hunks of each side.
@@ -144,8 +142,13 @@ fn a_merge_up_that_conflicts_exits_3_with_nothing_pushed() {
     let s = Script::new();
     s.on(AHEAD, 1, "", "").on(TRIAL, 1, "", "");
     s.on(MERGE, 1, "", "CONFLICT (content)").ok(ABORT, "");
+    s.ok(FAILED, "");
     let mut l = forgejo(&s, LOOSE, &[2]);
     assert_eq!(land(&mut l), Err(Stop::Exit(EX_CONFLICT)));
+    assert_eq!(
+        s.count(&format!("{FAILED} --from - --item  --pr  --why conflict: ")),
+        1
+    );
     assert_eq!((s.count(MERGE), s.count(ABORT)), (1, 1));
     assert_eq!((s.count("git push"), s.count(READ)), (0, 0));
 }
@@ -196,8 +199,10 @@ fn a_base_moving_near_the_heads_lines_is_merged_up_after_each_run_until_current(
 fn a_base_still_moving_near_the_heads_lines_after_3_runs_exits_3_naming_the_file() {
     let s = Script::new();
     shares(&s, OWN_FILE, "", "");
+    s.ok(FAILED, "");
     let mut l = forgejo(&s, LOOSE, &[0, 1]);
     assert_eq!(land(&mut l), Err(Stop::Exit(EX_CONFLICT)));
+    assert_eq!(s.count("(.local/bin/agent-land) -- #42"), 1);
     assert_eq!((s.count(PUSH), s.count(READ)), (3, 4));
     // NEGATIVE CONTROL: one run fewer still merges up
     let s = Script::new();

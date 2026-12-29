@@ -41,8 +41,7 @@ fn zomboid(old: &str, new: &str) -> String {
 
 /// A landing of a Forgejo PR on POLICY, its HEAD read from the scripted checkout.
 fn forgejo(s: &Script, policy: &str) -> Land {
-    s.takes("git").ok("git rev-parse HEAD", HEAD);
-    let mut l = scripted(policy);
+    let mut l = scripted(s, policy);
     l.c.fj = "forgejo.example/o/r".into();
     l.k.poll = 0;
     l

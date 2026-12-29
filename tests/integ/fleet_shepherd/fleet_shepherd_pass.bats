@@ -250,7 +250,7 @@ aged() {
   stub_bin systemctl "printf '%s\n' HOME=/h PATH=/p \"ESC=\\\$'a\\\\nb'\""
   STUB_TMUX_FAIL='has-session|list-sessions' AGENTCTL_NAME=shepherd run "$SH" run
   assert_success
-  assert_equal "$(cat "$HOME/systemd-run.calls")" "--user --scope --quiet env -i HOME=/h PATH=/p $SANDBOX/bin/tmx ensure hub hub"
+  assert_equal "$(cat "$HOME/systemd-run.calls")" "--user --scope --expand-environment=no --quiet env -i HOME=/h PATH=/p $SANDBOX/bin/tmx ensure hub hub"
   # With no user manager to read, it says so and starts nothing, never a server on the runner's env
   rm "$HOME/systemd-run.calls" "$FLEET_SHEPHERD_DIR/.pass"
   stub_bin systemctl 'exit 1'

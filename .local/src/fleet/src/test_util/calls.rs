@@ -1,13 +1,11 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
-//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op), agent-land's git reads of
-//! the checkout (`git ls-tree`, `git rev-parse --show-toplevel`; `land::run::git_read`) and its board reads and closes
-//! (`notes`, `land::run::record`) made on its thread answers from the script in place of running, and agent-land's
-//! waits (`land::pr::pause`) return at once. Each call and each wait is logged in order, as `<program> <args>` and
-//! `sleep <secs>`. A program agent-land starts itself (`land::gate::ctx::run`: git, the forge-pr fetch, notes) answers
-//! from the script only once the script [`Script::takes`] it, so a test that scripts no git still reads the real
-//! checkout. A variable the script sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats
-//! `VAR=x run` set it for one run; agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A thread with
-//! no script runs everything for real, so tests on other threads are untouched.
+//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op) and every program run through
+//! `crate::output` (git, forge-pr's fetch, agent-land's `notes` board reads and closes, each logged by its file name)
+//! made on its thread answers from the script in place of running, and agent-land's waits (`land::pr::pause`) return at
+//! once. Each call and each wait is logged in order, as `<program> <args>` and `sleep <secs>`. A variable the script
+//! sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats `VAR=x run` set it for one run;
+//! agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A thread with no script runs everything for
+//! real, so tests on other threads are untouched.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -30,8 +28,6 @@ struct Rule {
 struct State {
     rules: Vec<Rule>,
     log: Vec<String>,
-    /// The programs `ctx::run` starts that answer from the script.
-    takes: Vec<String>,
     env: HashMap<String, String>,
 }
 
@@ -66,18 +62,6 @@ impl Script {
                     replies: VecDeque::from([reply]),
                 }),
             }
-        });
-        self
-    }
-
-    /// Every PROGRAM agent-land starts itself (`ctx::run`) answers from the script from now on, by its file name.
-    pub(crate) fn takes(&self, program: &str) -> &Script {
-        HELD.with(|h| {
-            let mut h = h.borrow_mut();
-            h.as_mut()
-                .expect("a held script")
-                .takes
-                .push(program.into());
         });
         self
     }
@@ -150,22 +134,24 @@ pub(crate) fn answer(program: &str, args: &[String]) -> Option<Reply> {
     })
 }
 
-/// The scripted answer to PROGRAM ARGS that `ctx::run` starts, None unless this thread's script takes PROGRAM (by its
-/// file name, which is how the call is logged).
-pub(crate) fn started(program: &str, args: &[String]) -> Option<Reply> {
-    let name = std::path::Path::new(program)
+/// The scripted output of CMD, logged as `<file name> <args>`, None when this thread holds no script.
+pub(crate) fn ran(cmd: &std::process::Command) -> Option<std::process::Output> {
+    use std::os::unix::process::ExitStatusExt;
+    let path = std::path::Path::new(cmd.get_program());
+    let name = path
         .file_name()
-        .map_or(program.into(), |n| n.to_string_lossy().into_owned());
-    let taken = HELD.with(|h| {
-        h.borrow()
-            .as_ref()
-            .is_some_and(|st| st.takes.contains(&name))
-    });
-    if taken {
-        answer(&name, args)
-    } else {
-        None
-    }
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy();
+    let args: Vec<String> = cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let r = answer(&name, &args)?;
+    Some(std::process::Output {
+        status: std::process::ExitStatus::from_raw((r.rc & 0xff) << 8),
+        stdout: r.out.into_bytes(),
+        stderr: r.err.into_bytes(),
+    })
 }
 
 /// What this thread's script set K to, None when it holds no script or the script left K alone.
@@ -204,18 +190,6 @@ mod tests {
         drop(s);
         // NEGATIVE CONTROL: with no script held, nothing is answered and no wait is taken.
         assert!(answer("gh", &[]).is_none() && !napped(1) && var("AGENT_QUEUE_ITEM").is_none());
-    }
-
-    #[test]
-    fn a_started_program_answers_only_once_the_script_takes_it_by_its_file_name() {
-        let s = Script::new();
-        s.ok("git rev-parse", "abc");
-        let args = crate::call::strs(&["rev-parse", "HEAD"]);
-        // NEGATIVE CONTROL: not taken, so the real program would run
-        assert!(started("git", &args).is_none());
-        s.takes("git");
-        assert_eq!(started("/usr/bin/git", &args).unwrap().out, "abc");
-        assert_eq!(s.log(), ["git rev-parse HEAD"]);
     }
 
     #[test]

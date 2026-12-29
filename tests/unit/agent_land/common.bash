@@ -323,34 +323,12 @@ item() {
   } >"$AGENT_QUEUE_DIR/running/20261103-100000-$1.md"
 }
 
-# second_wait: the catch-up push was followed by a second checks wait, before the merge
-second_wait() {
-  assert_success
-  assert_line 'checks: waiting on them for the pushed head'
-  assert_line 'landed #42'
-  run grep -c 'pr checks 42$' "$LOG"
-  assert_output 2
-  [ "$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | cut -d: -f1)" -lt "$(grep -n 'pr checks' "$LOG" | tail -1 | cut -d: -f1)" ]
-  [ "$(grep -n 'pr checks' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)" ]
-}
-
 # own_lines_move: the base's move changes a file the head changes, with no readable hunk (which counts
 # as near), so base_touches_head holds and a moved base is merged up and re-checked on any base: the
 # cases about the merge-up itself use it, since a non-strict base lands any other move behind (ar-6934)
 own_lines_move() {
   printf '%s\n' .local/bin/agent-land >"$NOTES_FIXTURE/base.files"
   printf '%s\n' .local/bin/agent-land >"$NOTES_FIXTURE/head.files"
-}
-
-# moved_again <pushes> <checks>: the base moved on during the checks (after any merge-up before them)
-# and the head landed; <pushes> catch-up pushes and <checks> check waits in all
-moved_again() {
-  assert_success
-  assert_line 'landed #42'
-  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
-  assert_output "$1"
-  run grep -c 'pr checks 42$' "$LOG"
-  assert_output "$2"
 }
 
 # gh's watch exits 0 when the only Checks is a cancelled run, while the newer run on the same head

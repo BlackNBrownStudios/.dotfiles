@@ -709,7 +709,7 @@ mod tests {
         let proxy = "forgejo.example: the proxy in front of Forgejo refused pulls/42 4 times with a plain-text 403 \"Forbidden\", not Forgejo's";
         let s = crate::test_util::calls::Script::new();
         s.on("pr-edit-body", 1, "", &format!("{proxy}\n"));
-        let mut l = super::super::tests::scripted("");
+        let mut l = super::super::tests::scripted(&s, "");
         (l.c.fj, l.c.item, l.c.body) = (
             "forgejo.example/o/r".into(),
             "ship".into(),

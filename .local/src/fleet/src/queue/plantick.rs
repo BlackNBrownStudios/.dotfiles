@@ -66,101 +66,182 @@ fn rewrite<T>(
     })
 }
 
-/// plan-tick-taken: each open phase of `plans` whose every taken row (plans::phase_takes) the board reads
-/// closed done, not dropped or dup-closed, ticked `(<the rows' PRs>)`, or `(no PR: row <id>)` for a row
-/// closed with none, a line said for each. One board read takes every row: None when it failed, and then
-/// nothing is ticked. A row open, dropped or not found, or a phase that takes none, ticks nothing.
+/// plan-tick-taken: each open phase of `plans` whose board rows other work closed, settled so ([`settled`]),
+/// a line said for each. One board read takes every row: None when it failed, and then nothing is written.
 /// Why: plans approved before the cutover sat in plans_unqueued for the human to file or drop, with
-/// phases whose rows other work had already landed (ar-11546).
+/// phases whose rows other work had already landed (ar-11546); a line whose own row another plan's takes
+/// closed, or the human dropped, stayed open and add --plan filed it again (ar-11961).
 pub(crate) fn tick_taken(plans: &[String], f: &dyn Feeds) -> Option<Vec<String>> {
-    let due: Vec<(&String, u64, Vec<String>)> = plans
+    let lists: Vec<(&String, Vec<String>)> = plans
         .iter()
-        .flat_map(|plan| {
-            plans::phase_list(plan)
-                .into_iter()
-                .filter(|p| p.str_at("state") == "open")
-                .filter_map(move |p| {
-                    let n = match p.at("n") {
-                        Value::Num(_) | Value::Lit(..) => p.at("n").as_f64()? as u64,
-                        _ => return None,
-                    };
-                    let ids = plans::phase_takes(p.str_at("name"));
-                    (!ids.is_empty()).then_some((plan, n, ids))
-                })
-        })
+        .map(|p| (p, row_ids(&plans::phase_list(p))))
+        .filter(|l| !l.1.is_empty())
         .collect();
-    if due.is_empty() {
-        return Some(Vec::new());
-    }
-    let mut ids: Vec<String> = due.iter().flat_map(|d| d.2.iter().cloned()).collect();
-    ids.sort();
-    ids.dedup();
-    let closed = closed_rows(&json::parse(&f.board(&ids)?)?);
+    let closed = closes_of(lists.iter().flat_map(|l| l.1.clone()), &|ids| f.board(ids))?;
     let mut said = Vec::new();
-    for (plan, n, ids) in due {
-        let Some(mut proofs) = ids
-            .iter()
-            .map(|i| closed.get(i).cloned())
-            .collect::<Option<Vec<_>>>()
-        else {
-            continue;
-        };
-        proofs.sort();
-        proofs.dedup();
-        let proof = proofs.join(", ");
-        let ticked = rewrite(plan, &proof, |text| {
-            match find(text, &Pick::Number(n), &proof) {
-                Found::Open(row) => (true, Some(row)),
-                _ => (false, None),
-            }
-        });
-        match ticked {
-            Ok(true) => said.push(format!(
-                "ticked phase {n} of {}: the rows it takes ({}) closed ({proof})",
-                basename(plan),
-                ids.join(" ")
-            )),
-            Ok(false) => {}
+    for (plan, _) in lists {
+        match planfile::rewrite_bytes(plan, false, |text| Ok(settled(text, plan, &closed, false))) {
+            Ok(s) => said.extend(s),
             Err(e) => eprintln!("agent-queue: plan-tick-taken: {plan}: {e}"),
         }
     }
     Some(said)
 }
 
-/// The rows of a `notes board --json --id` feed that closed done, not dropped or dup-closed, by id:
-/// the proof a tick of them carries. An id the feed also lists open (a reopened row beside its old
-/// done copy) is not closed: open beats done, as `queue::board::states` reads it.
-fn closed_rows(board: &Value) -> HashMap<String, String> {
+/// The board rows the open phases of `list` stand on: the rows each takes and the one its line marks.
+pub(super) fn row_ids(list: &[Value]) -> Vec<String> {
+    list.iter()
+        .filter(|p| p.str_at("state") == "open")
+        .flat_map(|p| {
+            let mut ids = plans::phase_takes(p.str_at("name"));
+            ids.extend(p.at("row").as_str().map(str::to_string));
+            ids
+        })
+        .collect()
+}
+
+/// How the board closed each of `ids`, read in one `board` call; empty with no ids, None when the read failed.
+pub(super) fn closes_of(
+    ids: impl Iterator<Item = String>,
+    board: &dyn Fn(&[String]) -> Option<String>,
+) -> Option<HashMap<String, Close>> {
+    let mut ids: Vec<String> = ids.collect();
+    ids.sort();
+    ids.dedup();
+    if ids.is_empty() {
+        return Some(HashMap::new());
+    }
+    Some(closes(&json::parse(&board(&ids)?)?))
+}
+
+/// `text` with each open phase whose rows closed settled, and a line for each (`dry`: what it would do):
+/// a phase whose every taken row closed done is ticked with their proof; else one whose marked row
+/// (`<!-- row:<id> -->`) closed done is ticked with its proof, and one whose marked row was dropped is
+/// deferred `(dropped: row <id>)`. A marked row closed on its item's word with no PR did no phase work and
+/// settles nothing (ar-10505); a row open, dup-closed or not found settles nothing. None when no line changed.
+pub(super) fn settled(
+    text: &[u8],
+    plan: &str,
+    closed: &HashMap<String, Close>,
+    dry: bool,
+) -> (Vec<String>, Option<Vec<u8>>) {
+    let read = String::from_utf8_lossy(text).into_owned();
+    let mut out = text.to_vec();
+    let mut said = Vec::new();
+    for p in plans::phase_list_text(&read) {
+        let Some((n, (mark, note, why))) = phase_n(&p).zip(settle_of(&p, closed)) else {
+            continue;
+        };
+        let Found::Open(at) = find(&read, &Pick::Number(n), &note) else {
+            continue;
+        };
+        let verb = match (mark, dry) {
+            (b'x', false) => "ticked",
+            (b'x', true) => "would tick",
+            (_, false) => "dropped",
+            (_, true) => "would drop",
+        };
+        said.push(format!("{verb} phase {n} of {}: {why}", basename(plan)));
+        out = plans::boxed(&out, at, mark, &note);
+    }
+    let changed = !said.is_empty();
+    (said, changed.then_some(out))
+}
+
+/// The number of a phase a box can be found by: none for a sub-phase's label.
+fn phase_n(p: &Value) -> Option<u64> {
+    match p.at("n") {
+        Value::Num(_) | Value::Lit(..) => p.at("n").as_f64().map(|n| n as u64),
+        _ => None,
+    }
+}
+
+/// How an open phase settles on `closed`, as [`settled`] says: `(box mark, note after its line, why)`.
+fn settle_of(p: &Value, closed: &HashMap<String, Close>) -> Option<(u8, String, String)> {
+    if p.str_at("state") != "open" {
+        return None;
+    }
+    let takes = plans::phase_takes(p.str_at("name"));
+    let taken = takes
+        .iter()
+        .map(|i| match closed.get(i) {
+            Some(Close::Done { proof, .. }) => Some(proof.clone()),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()
+        .filter(|_| !takes.is_empty());
+    if let Some(mut proofs) = taken {
+        proofs.sort();
+        proofs.dedup();
+        let proof = proofs.join(", ");
+        let why = format!("the rows it takes ({}) closed ({proof})", takes.join(" "));
+        return Some((b'x', proof, why));
+    }
+    let id = p.at("row").as_str()?;
+    match closed.get(id)? {
+        Close::Done { proof, word: false } => Some((
+            b'x',
+            proof.clone(),
+            format!("its row {id} closed ({proof})"),
+        )),
+        Close::Dropped => Some((
+            b'-',
+            format!("dropped: row {id}"),
+            format!("its row {id} was dropped"),
+        )),
+        Close::Done { .. } => None,
+    }
+}
+
+/// How the board closed a row.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Close {
+    /// Closed done: its PRs, or `no PR: row <id>`; `word` when it closed on its item's word with no PR.
+    Done { proof: String, word: bool },
+    /// Dropped (`dropped:` in its marker).
+    Dropped,
+}
+
+/// The rows of a `notes board --json --id` feed that closed, by id. A dropped row reads closed though the
+/// feed gives it no `closed` date; a dup-closed row is not closed here. An id the feed also lists open (a
+/// reopened row beside its old closed copy) is not closed: open beats done, as `queue::board::states` reads it.
+fn closes(board: &Value) -> HashMap<String, Close> {
     let rows = board.at("rows").items();
+    let dropped = |r: &Value| {
+        r.str_at("marker")
+            .split(' ')
+            .any(|w| w.starts_with("dropped:"))
+    };
     let reopened: Vec<&str> = rows
         .iter()
-        .filter(|r| *r.at("closed") == Value::Null)
+        .filter(|r| *r.at("closed") == Value::Null && !dropped(r))
         .map(|r| r.str_at("id"))
         .collect();
     rows.iter()
-        .filter(|r| {
-            *r.at("closed") != Value::Null
-                && !reopened.contains(&r.str_at("id"))
-                && *r.at("dup") == Value::Null
-                && !r
-                    .str_at("marker")
-                    .split(' ')
-                    .any(|w| w.starts_with("dropped:"))
-        })
+        .filter(|r| !reopened.contains(&r.str_at("id")) && *r.at("dup") == Value::Null)
         .map(|r| {
             let id = r.str_at("id").to_string();
+            if dropped(r) {
+                return (id, Close::Dropped);
+            }
             let prs: Vec<&str> = r
                 .at("prs")
                 .items()
                 .iter()
                 .filter_map(Value::as_str)
                 .collect();
-            let proof = if prs.is_empty() {
-                format!("no PR: row {id}")
+            let close = if prs.is_empty() {
+                Close::Done {
+                    proof: format!("no PR: row {id}"),
+                    word: r.str_at("marker").contains(" item:"),
+                }
             } else {
-                prs.join(", ")
+                Close::Done {
+                    proof: prs.join(", "),
+                    word: false,
+                }
             };
-            (id, proof)
+            (id, close)
         })
         .collect()
 }
@@ -357,6 +438,60 @@ mod tests {
         // a reopened row (an open copy beside its old done one) is not closed
         assert!(text.contains("- [ ] P6 six, takes gm-10\n"));
         assert!(text.contains("- [ ] P5 five\n"));
+    }
+
+    // ar-11961: a line's own row closed by other work ticks it, a dropped one defers it, and a dry run
+    // says so and writes nothing.
+    #[test]
+    fn a_line_whose_own_row_closed_or_dropped_is_settled() {
+        let feed = r#"{"rows":[
+            {"id":"gm-5","closed":"2026-12-20","dup":null,"marker":"id:gm-5 done:2026-12-20","prs":["o/r#12"]},
+            {"id":"gm-7","closed":null,"dup":null,"marker":"id:gm-7 dropped: duplicate of gm-1","prs":[]},
+            {"id":"gm-8","closed":null,"dup":null,"marker":"id:gm-8","prs":[]},
+            {"id":"gm-9","closed":"2026-12-21","dup":null,"marker":"id:gm-9 done:2026-12-21 item:x-p4","prs":[]},
+            {"id":"gm-11","closed":"2026-12-21","dup":"gm-1","marker":"id:gm-11 done:2026-12-21","prs":[]}]}"#;
+        let text = "## Phases\n- [ ] P1 one <!-- row:gm-5 -->\n- [ ] P2 two <!-- row:gm-7 -->\n- [ ] P3 three <!-- row:gm-8 -->\n- [ ] P4 four <!-- row:gm-9 -->\n- [ ] P5 five <!-- row:gm-11 -->\n- [ ] P6 six\n";
+        let list = plans::phase_list_text(text);
+        let ids = row_ids(&list);
+        assert_eq!(ids, ["gm-5", "gm-7", "gm-8", "gm-9", "gm-11"]);
+        // NEGATIVE CONTROL: a board that cannot be read settles nothing
+        assert_eq!(closes_of(ids.clone().into_iter(), &|_| None), None);
+        let closed = closes_of(ids.into_iter(), &|_| Some(feed.to_string())).unwrap();
+        let (said, new) = settled(text.as_bytes(), "/x/p.md", &closed, false);
+        assert_eq!(
+            said,
+            [
+                "ticked phase 1 of p.md: its row gm-5 closed (o/r#12)",
+                "dropped phase 2 of p.md: its row gm-7 was dropped",
+            ]
+        );
+        let new = String::from_utf8(new.unwrap()).unwrap();
+        assert!(
+            new.contains("- [x] P1 one <!-- row:gm-5 --> (o/r#12)\n"),
+            "{new}"
+        );
+        assert!(
+            new.contains("- [-] P2 two <!-- row:gm-7 --> (dropped: row gm-7)\n"),
+            "{new}"
+        );
+        // an open row, one closed on its item's word with no PR (ar-10505), a dup-closed one and an unmarked line stay open
+        for l in ["P3 three", "P4 four", "P5 five", "P6 six"] {
+            assert!(new.contains(&format!("- [ ] {l}")), "{l}: {new}");
+        }
+        let after: Vec<String> = plans::phase_list_text(&new)
+            .iter()
+            .map(|p| p.str_at("state").to_string())
+            .collect();
+        assert_eq!(after, ["done", "deferred", "open", "open", "open", "open"]);
+        let (said, _) = settled(text.as_bytes(), "/x/p.md", &closed, true);
+        assert_eq!(
+            said[0],
+            "would tick phase 1 of p.md: its row gm-5 closed (o/r#12)"
+        );
+        assert_eq!(
+            said[1],
+            "would drop phase 2 of p.md: its row gm-7 was dropped"
+        );
     }
 
     #[test]
