@@ -743,7 +743,10 @@ mod tests {
         ))
         .unwrap();
         let mut n = 0;
-        for line in rows.lines().filter(|l| !l.starts_with("# ") && !l.is_empty()) {
+        for line in rows
+            .lines()
+            .filter(|l| !l.starts_with("# ") && !l.is_empty())
+        {
             let (tags, want) = line.split_once('\t').unwrap();
             let tags = if tags == "-" { "" } else { tags };
             assert_eq!(requested(tags), want == "true", "tags={tags:?}");
