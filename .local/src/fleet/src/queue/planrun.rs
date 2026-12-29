@@ -16,6 +16,7 @@ use super::planepic;
 use super::planfile;
 use super::planhold::{base, word_in};
 use super::plantakes::{self, Rank, Waits};
+use super::plantick;
 use super::story::Notes;
 use super::{addcheck, additem, addops, addsteps, gate, hold, planscan, store, takes, writers};
 use crate::json::Value;
@@ -141,7 +142,11 @@ impl std::fmt::Display for By {
 
 /// plan_groups: the plan's open phases as one list and the groups the items are cut from.
 pub(super) fn groups(planf: &str) -> R<(Vec<plan::Phase>, Vec<Group>)> {
-    let vals = plans::phase_list(planf);
+    groups_of(planf, plans::phase_list(planf))
+}
+
+/// [`groups`] over the plan's phases as `vals` lists them.
+fn groups_of(planf: &str, vals: Vec<Value>) -> R<(Vec<plan::Phase>, Vec<Group>)> {
     let text = Value::Arr(vals.clone()).to_json();
     let list = plan::phases(&text).map_err(|e| {
         addops::die(format!(
@@ -249,7 +254,7 @@ impl<'a> Run<'a> {
         }
         self.planf = super::planscan::realpath_m(&planf);
         let planf = self.planf.clone();
-        let (list, gs) = groups(&planf)?;
+        let (list, gs) = groups_of(&planf, self.settle_closed(&planf))?;
         self.settle_project()?;
         let asks = agent_core::asks::root();
         planepic::gate(
@@ -289,6 +294,40 @@ impl<'a> Run<'a> {
         self.ranked = plantakes::rank(self.n, &items, &self.a.priority, &planf)?;
         self.mark_urgent();
         self.check_keep()
+    }
+
+    /// The plan's phases once each line whose board row closed is settled (plantick::settled): written to
+    /// the file, or on --dry-run only read so, so neither queues a phase its row already closed (ar-11961).
+    /// The phases as they read when the board cannot be read.
+    fn settle_closed(&self, planf: &str) -> Vec<Value> {
+        let board = |ids: &[String]| {
+            let mut ask = vec!["board", "--json"];
+            ask.extend(ids.iter().flat_map(|i| ["--id", i.as_str()]));
+            let (rc, out) = super::story::call(self.n, "", &ask);
+            (rc == 0).then_some(out)
+        };
+        let Some(closed) = plantick::closes_of(
+            plantick::row_ids(&plans::phase_list(planf)).into_iter(),
+            &board,
+        ) else {
+            eprintln!("agent-queue: could not read the board rows of {planf}'s phases, so a phase whose row closed is not settled first");
+            return plans::phase_list(planf);
+        };
+        if closed.is_empty() {
+            return plans::phase_list(planf);
+        }
+        let dry = self.a.dry;
+        let mut text = None;
+        let said = planfile::rewrite_bytes(planf, false, |b| {
+            let (said, new) = plantick::settled(b, planf, &closed, dry);
+            text = Some(String::from_utf8_lossy(new.as_deref().unwrap_or(b)).into_owned());
+            Ok((said, new.filter(|_| !dry)))
+        });
+        match said {
+            Ok(said) => said.iter().for_each(|l| println!("{l}")),
+            Err(e) => eprintln!("agent-queue: could not settle the closed phases of {planf}: {e}"),
+        }
+        text.map_or_else(|| plans::phase_list(planf), |t| plans::phase_list_text(&t))
     }
 
     /// Each `(urgent)` item at urgent, or at high for a filer that may not say urgent.
