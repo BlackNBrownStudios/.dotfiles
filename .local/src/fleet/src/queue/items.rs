@@ -286,21 +286,21 @@ fn at_ready(tags: &str, queued: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-/// `by` from the item's origin: who started its session.
+/// `by` from the item's origin: who started its session. `last_by` from its last_origin: who started
+/// the run a requeue took it from (moveverbs.rs queued_stamps), whose window may still be open.
 fn derive_by(o: &mut Value) {
-    let origin = sv(o, "origin");
-    if origin.is_empty() {
-        return;
+    for (from, to) in [("origin", "by"), ("last_origin", "last_by")] {
+        let by = match sv(o, from) {
+            "" => continue,
+            "run" => "dispatch",
+            "resume" => "resume",
+            "hand" | "scratch" => "hand",
+            "ask" => "ask",
+            other => other,
+        }
+        .to_string();
+        o.put(to, Value::Str(by));
     }
-    let by = match origin {
-        "run" => "dispatch",
-        "resume" => "resume",
-        "hand" | "scratch" => "hand",
-        "ask" => "ask",
-        other => other,
-    }
-    .to_string();
-    o.put("by", Value::Str(by));
 }
 
 /// `row` from the item's `row:`, else its `from: board:`, else no key.
@@ -1063,8 +1063,11 @@ mod tests {
             "t",
         );
         let o = item(&r, None);
-        assert_eq!(sv(&o, "by"), "dispatch");
+        assert_eq!((sv(&o, "by"), sv(&o, "last_by")), ("dispatch", ""));
         assert_eq!(sv(&o, "row"), "ar-1");
+        // Back in the queue it runs nowhere: no by, and who started its last run beside it.
+        let o = item(&rec("queued", &[("last_origin", "run")], "t"), None);
+        assert_eq!((sv(&o, "by"), sv(&o, "last_by")), ("", "dispatch"));
         let r = rec("done", &[("row", "")], "t");
         assert!(item(&r, None).get("row").is_none());
     }

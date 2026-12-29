@@ -93,7 +93,8 @@ cmd_send() {
       [ "$rc" -eq 0 ] || die "send: agent-queue add failed for ${to#new:}"
       read -r _ slug _ <<<"$out"
       [ -n "$slug" ] || die "send: agent-queue add printed no item: $out"
-      fleet-dispatch start --item "$slug" >&2 && return 0
+      # The human's own words, through whatever key or service heard them.
+      START_ORIGIN=hand fleet-dispatch start --item "$slug" >&2 && return 0
       echo "agent-voice: queued $slug, but it did not start; a dispatch pass starts it" >&2
       exit 4 ;;
     tmux:?*) key=target ;;

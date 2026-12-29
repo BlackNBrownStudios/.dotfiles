@@ -17,7 +17,7 @@ setup() {
   stub kitty ':'
   stub notify-send ':'
   stub agent-queue 'cat > "$NOTES_FIXTURE/queue.stdin"; echo "queued said-it -> /q/said-it.md"'
-  stub fleet-dispatch '[ -f "$NOTES_FIXTURE/start.fail" ] && exit 1; echo "started x"'
+  stub fleet-dispatch '[ -f "$NOTES_FIXTURE/start.fail" ] && exit 1; echo "origin=$START_ORIGIN" >> "$NOTES_FIXTURE/calls.log"; echo "started x"'
   printf '{"paths":{"/r/dot":"dotfiles","/r/dot2":"dotfiles","/r/game":"unity-core"}}\n' > "$SANDBOX/map.json"
   export PROJECT_MAP_FILE="$SANDBOX/map.json"
 }
@@ -72,8 +72,9 @@ row() { # <pane> <target> [status] [idle_since]
   assert_equal "$(cat "$NOTES_FIXTURE/queue.stdin")" 'Add a voice hotkey.'
   run grep -c '^agent-queue add --project dotfiles --from human --want voice$' "$NOTES_FIXTURE/calls.log"
   assert_output 1
-  run grep -c '^fleet-dispatch start --item said-it$' "$NOTES_FIXTURE/calls.log"
-  assert_output 1
+  run grep -A1 '^fleet-dispatch start --item said-it$' "$NOTES_FIXTURE/calls.log"
+  # The text was the human's own, so the session it starts is theirs.
+  assert_output $'fleet-dispatch start --item said-it\norigin=hand'
   assert_not_called 'agent-panel send'
 }
 

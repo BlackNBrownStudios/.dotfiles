@@ -467,7 +467,15 @@ fn dispatch_rows() -> Vec<Def> {
             verb: "start",
             params: ON_NAME,
             cli: &["fleet-dispatch start"],
-            build: Build::Do(|_, a, _| Ok(vec![cmd(&["fleet-dispatch", "start", "--item", a["target"].as_str()])])),
+            build: Build::Do(|_, a, _| Ok(vec![cmd(&[
+                    // The human's click, through a service: a start reads its own caller, which here is the hub.
+                    "env",
+                    "START_ORIGIN=hand",
+                    "fleet-dispatch",
+                    "start",
+                    "--item",
+                    a["target"].as_str(),
+                ])])),
         },
     ]
 }
@@ -1262,7 +1270,7 @@ mod tests {
                 "agentctl reload",
                 "fleet-dispatch restore --server agents",
                 "fleet-dispatch restore",
-                "fleet-dispatch start --item ar-1",
+                "env START_ORIGIN=hand fleet-dispatch start --item ar-1",
                 "fleet-shepherd skip stalled: lab/x:1 idle 40m waits on CI",
                 "fleet-shepherd say lab/x:1 land #12",
             ]

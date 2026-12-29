@@ -371,7 +371,13 @@ pub fn row_item(p: &Pass, q: &str, prs: &str, r: &ItemRow, canary: &str, now: i6
             _ => from.strip_prefix("board:").unwrap_or("").to_string(),
         };
         f.row = none(row);
-        f.by = none(tsv_cell(it.or("by", &Value::Null)).unwrap_or_default());
+        // A requeue took its origin, and this window is the run it left: last_by says who started that.
+        let last = if rel == "moved" {
+            it.at("last_by")
+        } else {
+            &Value::Null
+        };
+        f.by = none(tsv_cell(it.or("by", last)).unwrap_or_default());
     }
     f.carried = own_prs::session_carried(p, q, [r.sid, r.item, r.me, r.slugs], now);
     if rel == "own" {
@@ -593,6 +599,21 @@ mod tests {
         let f = row_item(&p, q, "[]", &r, "^canary-", 0);
         assert_eq!((f.rel.as_str(), f.slug.as_str()), ("own", "canary-1"));
         assert_eq!((f.row.as_str(), f.by.as_str()), ("ar-9", "dispatch"));
+        // A window whose item went back to the queue reads who started the run it left; the item's next run is not it.
+        let back = r#"{"slug":"m","state":"queued","last_by":"dispatch"}"#;
+        let by = |item: &str| {
+            let r = ItemRow {
+                item,
+                slugs: "m",
+                sid: "sid-me",
+                me: "hub:dotfiles",
+            };
+            row_item(&p, back, "[]", &r, "", 0).by
+        };
+        assert_eq!(
+            (by("moved:m"), by("own:m")),
+            ("dispatch".into(), "-".into())
+        );
         assert_eq!(
             (f.landers.as_str(), f.canary.as_str()),
             ("canary-1", "canary-1")
