@@ -49,17 +49,6 @@ set_key() {
     !d && index($0, k ":") == 1 {print k ": " v; s = 1; next} {print}' "$f" > "$f.t" && mv "$f.t" "$f"
 }
 
-# run_item <machine> <slug>: a running item with a run header, as a worker's start writes it. The body
-# is load-bearing: it keeps a requeued copy above git's 50% rename similarity, so the driver sees one item.
-run_item() {
-  mkdir -p "$SANDBOX/$1/queue/running"
-  { printf 'slug: %s\nproject: p\nagent: ocfree\nqueued: 2026-11-23T21:19:07Z\nowner: agent\n' "$2"
-    printf 'session: lab:w-29\naccount: ocfree\norigin: run\nmodel: beam\nhost: b\nstarted: 2026-11-23T21:38:06Z\n'
-    printf 'sessions: ses_1\nlane_run: caff\n---\nfix(x): a task title long enough to read as one item\n'
-    printf 'The body of the item, so a requeue that drops the run header is still the same file to git rename detection.\n'; } > "$SANDBOX/$1/queue/running/$2.md"
-  on "$1" --now >/dev/null
-}
-
 # requeue_item <machine> <slug>: what agent-queue move <slug> queued does after a run, plus the route reset.
 requeue_item() {
   local f="$SANDBOX/$1/queue/running/$2.md"

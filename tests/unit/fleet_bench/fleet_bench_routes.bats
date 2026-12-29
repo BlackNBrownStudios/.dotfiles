@@ -322,6 +322,22 @@ load 'common'
   assert_output ''
 }
 
+# Below high the intake gate refuses a watch's row, so an agent route's fix would never get an item (ar-11757).
+@test "triage --coverage: a watch on an agent route below high fails and names it; at high, or on an alert route, it resolves" {
+  coverage_setup
+  sed -i '/standing/s/\talert\t/\tagent\t/' "$TRIAGE_ROUTES"
+  run "$SUBJECT_TRIAGE" triage --coverage
+  assert_success
+  sed -i 's/^severity: high$/severity: normal/' "$TRIAGE_WATCHES/standing.yaml"
+  run "$SUBJECT_TRIAGE" triage --coverage
+  assert_failure
+  assert_output 'watch standing below high'
+  sed -i '/standing/s/\tagent\t/\talert\t/' "$TRIAGE_ROUTES"
+  run "$SUBJECT_TRIAGE" triage --coverage
+  assert_success
+  assert_output ''
+}
+
 @test "triage --coverage: a runner whose SKILL resolves to nothing fails and names it (negative control)" {
   coverage_setup
   printf '#!/usr/bin/env bash\nexec "%s" skill --dangling\n' "$REPO_ROOT/.local/bin/agentctl" > "$SANDBOX/bin/skill-stub"

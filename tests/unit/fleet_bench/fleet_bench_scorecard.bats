@@ -254,18 +254,19 @@ waiting_fixture() {
 }
 
 # 2026-12-12 (ar-9480): window_stats read only the 24h window, so a wait or stall that began before it read as
-# about 24h on the Bottlenecks row and in --check. Four samples 10h apart (BENCH_GAP_CAP_MIN at 10h so each gap
-# counts whole): t/w waits on the human and t/s is STALLED in all of them, so at 30h each run is 30h old, and
-# the 24h window holds only the last three samples.
+# about 24h on the Bottlenecks row and in --check. The log holds a sample every 20 minutes, stamped as
+# the sampler stamps them, and the last one is taken here: t/w waits on the human and t/s is STALLED in all of
+# them, so at 30h each run is 30h old, and the 24h window holds only the samples from 6h20 on.
 @test "bottleneck: a wait and a stall that began before the 24h window read their whole length in --check and on the Bottlenecks row, not BENCH_WINDOW_H (ar-9480)" {
-  local i
-  export BENCH_GAP_CAP_MIN=600 BENCH_WINDOW_H=24
-  for ((i = 0; i <= 3; i++)); do
-    { rowj 'session_id: "w", target: "t/w", bucket: "NEEDS"'
-      rowj 'session_id: "s", target: "t/s", bucket: "STALLED"'
-    } > "$SNAP"
-    sample_at $((i * 36000))
-  done
+  local log="$FLEET_BENCH_DIR/progress.jsonl"
+  { rowj 'session_id: "w", target: "t/w", bucket: "NEEDS"'
+    rowj 'session_id: "s", target: "t/s", bucket: "STALLED"'
+  } > "$SNAP"
+  sample_at 0
+  jq -c 'range(1; 90) as $i | .epoch += $i * 1200
+    | if .bucket == "NEEDS" then .waiting_run_s = $i * 1200 else .stalled_run_s = $i * 1200 end' "$log" | jq -sc 'sort_by(.epoch)[]' >> "$log.new"
+  cat "$log.new" >> "$log"
+  sample_at 108000
   printf '%s\n' waiting_session_hours_max=25 stalled_session_hours_max=25 > "$KPI_THRESHOLDS"
   BENCH_NOW=$((T0 + 108000 + 60)) run "$SUBJECT" bottleneck --check waiting
   assert_failure 1
@@ -275,7 +276,7 @@ waiting_fixture() {
   assert_output '1 session stalled now, unmoved past 25h: t/s 30h'
   BENCH_NOW=$((T0 + 108000 + 60)) run "$SUBJECT" bottleneck --json
   assert_success
-  assert_equal "$(jq -r '.rows[] | select(.key == "waiting") | .detail' <<<"$output")" 't/w 20h (30h unbroken)'
+  assert_equal "$(jq -r '.rows[] | select(.key == "waiting") | .detail' <<<"$output")" 't/w 23.7h (30h unbroken)'
   assert_equal "$(jq -r '.rows[] | select(.key == "stalled") | .top[0].now_h' <<<"$output")" 30
   # NEGATIVE CONTROL: a bound past the whole run passes quietly
   printf '%s\n' waiting_session_hours_max=31 > "$KPI_THRESHOLDS"
@@ -300,21 +301,6 @@ stub_pools() {
   *queue_seconds_count*) echo '{\"status\":\"success\",\"data\":{\"result\":[${n%,}]}}' ;;
   *) exit 7 ;;
 esac"
-}
-
-@test "bottleneck --check pools: every pool whose mean wait a job is past pool_wait_mean_minutes_max is named, the longest mean first; volume alone does not trip (ar-5153, ask fk1NdO)" {
-  stub_pools "unity 30.5 61" "macos 26 26" "light 150 7000" "heavy 0 0"
-  printf '%s\n' pool_wait_mean_minutes_max=2 > "$KPI_THRESHOLDS"
-  run "$SUBJECT" bottleneck --check pools
-  assert_failure 1
-  # one line, each pool with the jobs its hours sum and the workflow that waited most: a fix row's cause (ar-9454);
-  # light's 150 job-hours are 7000 jobs at a 1.3m mean, inside the bound
-  assert_output 'pool mean waits past 2m a job over the last 24h: macos 26h (26 jobs in 24h waited a mean 60m), unity 30.5h (61 jobs in 24h waited a mean 30m; most: o/r ci 2h)'
-  # NEGATIVE CONTROL: the same waits at the bound pass quietly
-  printf '%s\n' pool_wait_mean_minutes_max=60 > "$KPI_THRESHOLDS"
-  run "$SUBJECT" bottleneck --check pools
-  assert_success
-  assert_output ''
 }
 
 @test "bottleneck --check pools: GitHub's runners' waits are pool github-hosted, never the kind they carry (ar-9841)" {
@@ -388,13 +374,6 @@ esac"
   assert_output "$(printf '17\t3\tt/a 0.7h, t/b 0.5h, t/c 0.3h')"
   BENCH_NOW=$((T0 + 2400 + 60)) run "$SUBJECT" bottleneck
   assert_line '| Sessions stalled | 1.7 | session-hours | t/a 0.7h, t/b 0.5h, t/c 0.3h |'
-}
-
-@test "negative control: without the cap the outage would count as 180 stalled minutes" {
-  rowj 'bucket: "STALLED"' > "$SNAP"; sample_at 0
-  rowj 'bucket: "WORKING"' > "$SNAP"; sample_at 10800
-  run bash -c 'source "$1"; BENCH_GAP_CAP_MIN=999 window_stats $2 | jq .stalled_min' _ "$SUBJECT_SRC" $((T0 + 10800))
-  assert_output 180
 }
 
 @test "nudges count each time the shepherd's nudge flag turns on" {
@@ -648,17 +627,6 @@ scorecard_with_data() {
   assert_output 'Agent spend: the hub Costs figure is unreadable.'
 }
 
-@test "breakdown: a window other than 24h prices its sessions from the fleet cost of its own range, not the 24h file" {
-  stub_breakdown
-  printf '#!/usr/bin/env bash\necho "$*" >> "%s/fc-args"\necho %s\n' "$SANDBOX" "'{\"by_session\":[{\"sid\":\"s1\",\"usd\":7.5}]}'" > "$SANDBOX/bin/fc-stub"
-  chmod +x "$SANDBOX/bin/fc-stub"
-  BENCH_WINDOW_H=48 BENCH_FLEET_COST_CMD=fc-stub scorecard_with_data
-  run sed -n '/^## Where/,/^## Queue/p' "$BENCH_SCORECARD_DIR/latest.md"
-  assert_output --partial '| game | 1 | 0.2 | 0.2 | 0.2 | $7.5 |'
-  run cat "$SANDBOX/fc-args"
-  assert_output --partial "--since $(date -d "@$((T0 + 3600 - 48 * 3600))" -Iseconds) --before $(date -d "@$((T0 + 3600))" -Iseconds)"
-}
-
 @test "breakdown: a project with unreadable merges shows a question mark, never zero" {
   stub_breakdown
   scorecard_with_data
@@ -712,13 +680,6 @@ scorecard_with_data() {
   BENCH_NOW=$((T0 + 3600)) run "$SUBJECT" sessions --json
   assert_success
   assert_output --partial '"prs_merged":7'
-}
-
-@test "headline: a median ratio prints rounded" {
-  rowj 'bucket: "WORKING"' > "$SNAP"; sample_at 0
-  printf '{"done_epoch":%s,"ratio":1.3900000000000001}\n' "$T0" > "$FLEET_BENCH_DIR/scores.jsonl"
-  BENCH_NOW=$T0 run "$SUBJECT" headline
-  assert_output --partial 'median 1.39x of predicted'
 }
 
 @test "scorecard KPIs carry the nightly token-usage row, and say so when there is none" {

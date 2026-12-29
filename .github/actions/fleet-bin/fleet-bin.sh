@@ -6,26 +6,30 @@
 #   fleet-bin.sh inputs              what the fronts build from, one path a line (files and folders)
 #   fleet-bin.sh fronts              the front binaries, one path a line
 #   fleet-bin.sh key [rev]           the cache key of rev's fronts (default HEAD), from git object ids
+#   fleet-bin.sh ids [rev]           what that key hashes (the machine, then "<input> <git id>" a line), with
+#                                    this script's own id second: queue-bin's fleet-bin.ids
 #   fleet-bin.sh base-key <rev>      the key rev's own fleet-bin.sh gives rev, the one queue-bin-save saved
 #                                    rev's fronts under even when this checkout edits the inputs
 #   fleet-bin.sh fetch <checkout> <front>...
 #                                    env REGISTRY, PASSWORD: restore the checkout HEAD's fronts from
 #                                    the registry and check each named front's --version against it
-#   fleet-bin.sh held <checkout>     env REGISTRY, PASSWORD: exit 0 when the registry holds the checkout
-#                                    HEAD's fronts whole, 1 when it holds none, 3 when it cannot be read
 #
 # The key hashes the git ids of the inputs, not their bytes, so a blob:none sparse checkout (the
 # private jobs' view of this repo) computes the same key as queue-bin-save's text-only one. That job saves
-# under it on every run that is not a pull request, merge_group included, so the tree that lands on
-# main is in the registry before the Forgejo mirror shows it. A fetch takes the exact key or fails:
+# under it on the schedule and a manual run, and main-fronts.yml on each merge, a minute or so after the
+# commit is on main, so a fetch waits for a missing key (FRONTS_TRIES). It takes the exact key or fails:
 # a nearby build would carry other bash than the checkout's, and the front's --version refuses that.
-# A merge around the queue (unjam's bypass, agent-land --outage, the GitHub UI) has no merge_group run,
-# so main-fronts.yml asks `held` on each push to main and on a miss starts tests.yml there (ar-11871).
-# Callers: tests.yml (queue-bin's paths, queue-bin-save's key and save, picks' fail-before-base, the pick jobs' base-key), main-fronts.yml (held) and action.yml beside this.
+# Callers: tests.yml (queue-bin's paths, queue-bin-save's key and save, picks' fail-before-base, the pick jobs' base-key) and action.yml beside this.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REL=.local/src/target/release
+# A fetch of main's newest commit can come before main-fronts.yml has saved it. The registry sends no event when a tag
+# lands and this job may be on another forge, so the fetch asks again: one loop, one cadence.
+# measured: over 25 merge queue runs to 2026-12-28 the save job took at most 95 s from created to done (its p99), so
+# 15 waits of 10 s cover it and leave half of the callers' 5 minutes.
+FRONTS_EVERY_S=10
+FRONTS_TRIES=16
 
 inputs() {
   # The toolchain, image and cargo settings the build runs with, the crates (unit/ci_bin_keys.bats
@@ -40,24 +44,31 @@ inputs() {
     .local/lib/test-pick.sh .local/lib/triage-routes.sh .local/lib/fleet-hosts.sh .local/lib/main-state.sh .local/lib/fleet-worker-panel.sh \
     .local/lib/dotfiles-repos.sh .local/lib/pr-ci.sh .local/lib/scratch.sh \
     .config/agent-panel .config/machine-mode/modes .config/machine-mode/levels .local/src/docs/capabilities.md \
-    .config/priority/priorities.json tests/fixtures/flow/flow.json .config/fleet-bench/canary-harvest.json \
+    .config/priority/priorities.json tests/fixtures/flow/flow.json tests/fixtures/factory/factory/factory.json .config/fleet-bench/canary-harvest.json \
     tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv
 }
 
 front_paths() { printf "$REL/%s\n" agent-queue agent-land agent-usage claude-acct agent-ask day-log fleet-bench fleet-dispatch fleet-sessions judge-eval fleet-forge fleet-shepherd agent-core agentctl-session-outcomes release-state; }
 
-# fronts_key <rev>: an input missing at rev hashes as missing, so adding it later moves the key.
-fronts_key() {
-  local rev=$1 p id sum
+# fronts_ids <rev> [list]: what the key hashes, the machine then "<input> <git id>" a line; an input missing at rev reads
+# as missing, so adding it later moves the key. With list, the second line is this script's own id at rev, which names
+# the inputs: agent-land's overlay gate checks an artifact's lines against its rev, and an input a newer list adds must
+# not go unchecked (ar-11875).
+fronts_ids() {
+  local rev=$1 p id self=.github/actions/fleet-bin/fleet-bin.sh
   git rev-parse -q --verify "$rev^{commit}" >/dev/null || { echo "fleet-bin: $rev is not a commit here" >&2; return 1; }
-  sum=$({
-    uname -m
-    while read -r p; do
-      id=$(git rev-parse -q --verify "$rev:$p") || id=missing
-      echo "$p $id"
-    done < <(inputs)
-  } | sha256sum | cut -c1-32)
-  echo "fleet-bin-$sum"
+  uname -m
+  [ -z "${2-}" ] || echo "$self $(git rev-parse -q --verify "$rev:$self" || echo missing)"
+  while read -r p; do
+    id=$(git rev-parse -q --verify "$rev:$p") || id=missing
+    echo "$p $id"
+  done < <(inputs)
+}
+
+fronts_key() {
+  local ids
+  ids=$(fronts_ids "$1")
+  echo "fleet-bin-$(printf '%s\n' "$ids" | sha256sum | cut -c1-32)"
 }
 
 # base_key <rev>: rev's own script over rev's own inputs, as queue-bin-save keyed rev when it ran.
@@ -70,84 +81,44 @@ base_key() {
   return "$rc"
 }
 
-# registry_fronts <mode> <dir> <key>: cargo-cache.sh's lookup or restore (into dir) of the fronts under key.
-# Exit 0 on the exact copy, 1 when the registry holds none, 3 when it could not be read, the why then in
-# $miss_why.
-miss_why=
-registry_fronts() {
-  local mode=$1 dir=$2 k=$3 out rc=0
-  out=$(mktemp "${RUNNER_TEMP:-/tmp}/fleet-bin.XXXXXX")
-  CACHE_NAME=fleet-bin CACHE_DIR=$dir KEY=$k RESTORE_KEYS='' GITHUB_OUTPUT=$out "$here/../cargo-cache/cargo-cache.sh" "$mode" || rc=$?
-  miss_why=$(sed -n 's/^cache-miss=//p' "$out")
-  if grep -qx cache-hit=true "$out"; then
-    rm -f "$out"
-    return 0
-  fi
-  rm -f "$out"
-  [ "$rc" -eq 0 ] || miss_why=${miss_why:-cargo-cache.sh $mode exited $rc}
-  [ -z "$miss_why" ] || return 3
-  return 1
-}
-
 fetch_fronts() {
-  local dir=$1 k f rc=0
+  local dir=$1 k out f why try
   shift
   [ $# -gt 0 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }
   : "${REGISTRY:?}" "${PASSWORD:?}"
   k=$(cd "$dir" && fronts_key HEAD)
-  registry_fronts restore "$dir" "$k" || rc=$?
-  case $rc in
-    0) ;;
-    3)
-      echo "::error::fleet-bin: runner ${RUNNER_NAME:-?} could not read the fronts for $(git -C "$dir" rev-parse --short HEAD) from the LAN registry $REGISTRY: $miss_why. A runner that cannot reach the registry cannot run this job (ar-10617)."
+  out=$(mktemp "${RUNNER_TEMP:-/tmp}/fleet-bin.XXXXXX")
+  for ((try = 1; try <= FRONTS_TRIES; try++)); do
+    [ "$try" -eq 1 ] || sleep "$FRONTS_EVERY_S"
+    CACHE_NAME=fleet-bin CACHE_DIR=$dir KEY=$k RESTORE_KEYS='' GITHUB_OUTPUT=$out "$here/../cargo-cache/cargo-cache.sh" restore
+    # Found, or a registry that failed: only a key not there yet is worth another look.
+    ! grep -qE '^cache-(hit=true$|miss=)' "$out" || break
+  done
+  if ! grep -qx cache-hit=true "$out"; then
+    why=$(sed -n 's/^cache-miss=//p' "$out")
+    rm -f "$out"
+    if [ -n "$why" ]; then
+      echo "::error::fleet-bin: runner ${RUNNER_NAME:-?} could not read the fronts for $(git -C "$dir" rev-parse --short HEAD) from the LAN registry $REGISTRY: $why. A runner that cannot reach the registry cannot run this job (ar-10617)."
       exit 1
-      ;;
-    *)
-      echo "::error::fleet-bin: the registry holds no fronts for $(git -C "$dir" rev-parse --short HEAD) ($k). queue-bin-save puts them there on every tests.yml run that is not a pull request (merge_group, the schedule), and main-fronts.yml starts one on main after a merge around the queue; a workflow_dispatch run on main does it now."
-      exit 1
-      ;;
-  esac
+    fi
+    echo "::error::fleet-bin: the registry holds no fronts for $(git -C "$dir" rev-parse --short HEAD) ($k) after $(((FRONTS_TRIES - 1) * FRONTS_EVERY_S)) s. main-fronts.yml puts them there after each merge: read its run for that commit, and rerun this job once it is green. A merge around the queue has none to copy: main-fronts.yml then starts tests.yml on main, and its run saves them."
+    exit 1
+  fi
+  rm -f "$out"
   for f in "$@"; do
     "$dir/$REL/$f" --version || { echo "::error::fleet-bin: $f --version failed (exit 3 is a build of other bash than this checkout's)"; exit 1; }
   done
-}
-
-# held <checkout>: whether the registry holds the checkout HEAD's fronts whole. Exit 0 yes, 1 no, 3 it could
-# not be read (an empty REGISTRY or PASSWORD too: a 1 there would start a run that cannot save). A lookup
-# that answers tells a readable registry from a dead one; a restore into scratch follows it, since a tag
-# whose layer does not unpack fails fetch too, so that is a 1, which queue-bin-save then saves again.
-# main-fronts.yml asks it of main's new tip (ar-11871).
-held_fronts() {
-  local dir=$1 k sha scratch rc=0
-  sha=$(git -C "$dir" rev-parse --short HEAD)
-  if [ -z "${REGISTRY-}" ] || [ -z "${PASSWORD-}" ]; then
-    echo "::error::fleet-bin: REGISTRY and PASSWORD must both be set to ask the LAN registry for the fronts of $sha"
-    return 3
-  fi
-  k=$(cd "$dir" && fronts_key HEAD)
-  scratch=$(mktemp -d "${RUNNER_TEMP:-/tmp}/fleet-bin-held.XXXXXX")
-  registry_fronts lookup "$scratch" "$k" || rc=$?
-  if [ "$rc" -eq 0 ]; then
-    registry_fronts restore "$scratch" "$k" || { rc=1; echo "fleet-bin: the copy for $k did not restore: $miss_why"; }
-  fi
-  rm -rf "$scratch"
-  case $rc in
-    0) echo "fleet-bin: the registry holds the fronts for $sha ($k)" ;;
-    1) echo "fleet-bin: the registry holds no fronts for $sha ($k)" ;;
-    *) echo "::error::fleet-bin: runner ${RUNNER_NAME:-?} could not read the fronts of $sha from the LAN registry $REGISTRY: $miss_why" ;;
-  esac
-  return "$rc"
 }
 
 case "${1-}" in
   inputs) inputs ;;
   fronts) front_paths ;;
   key) fronts_key "${2:-HEAD}" ;;
+  ids) fronts_ids "${2:-HEAD}" list ;;
   base-key) [ $# -eq 2 ] || { echo "usage: fleet-bin.sh base-key <rev>" >&2; exit 2; }; base_key "$2" ;;
-  held) [ $# -eq 2 ] || { echo "usage: fleet-bin.sh held <checkout>" >&2; exit 2; }; held_fronts "$2" ;;
   fetch) [ $# -ge 2 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }; shift; fetch_fronts "$@" ;;
   *)
-    echo "usage: fleet-bin.sh inputs | fronts | key [rev] | base-key <rev> | held <checkout> | fetch <checkout> <front>..." >&2
+    echo "usage: fleet-bin.sh inputs | fronts | key [rev] | ids [rev] | base-key <rev> | fetch <checkout> <front>..." >&2
     exit 2
     ;;
 esac

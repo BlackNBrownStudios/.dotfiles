@@ -20,7 +20,7 @@
 #                                    or board rows no pass has judged in that time (the human here or away; not at a full fleet),
 #                                    or any slug in two active queue files (store op queue-twins), which nothing else clears,
 #                                    or a fill held on a board behind origin on every pass for that long with rows to pick, starts or not,
-#                                    or a queue item with a board row held that long on what the row could carry (held_queued), starts or not,
+#                                    or a queue item with a board row held that long on what the row could carry, or with a branch or salvage on its own row's dead gate (held_queued), starts or not,
 #                                    (a trainee pool dry that long is printed, and trips nothing); a trip leads with a
 #                                    `reason:` line naming its branches, and each run records them for stats (STARVED_REC);
 #                                    rc 2 `unreadable:` when the open rows could not be read and nothing else trips
@@ -358,6 +358,10 @@ PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 . "${CHAIN_EVENT_LIB:-$HERE/../lib/chain-event.sh}"
 # shellcheck source=../lib/stage-hold.sh
 . "$HERE/../lib/stage-hold.sh"   # stage_held: each stage's one switch, its hold in flow.json
+# runners_held: the fleet's pause, read through the same agent-hold as stage_held. Its conf's HOLD_SELF=yes lets a pass run
+# under it, and the pass then only settles ended sessions (cmd_run, reap_once, settle_item; ar-11644).
+# shellcheck source=../lib/runners-hold.sh
+RUNNERS_HOLD_BIN=${STAGE_HOLD_BIN:-agent-hold}; . "$HERE/../lib/runners-hold.sh"
 
 # The kind registry, kinds.json, is keyed by notes-cli's ROW_TYPES (a bats test pins the two): per
 # type its `rank` within a priority, the `entry` skill a session starts on,
@@ -564,7 +568,7 @@ FLOOR_SHUT=10
 # host in it, this machine's row among them (host_takers); the counts over workers leave it out (probed_workers). With no
 # worker, every pass runs as it does with no workers.
 
-# probe_hosts [worker] -- one ssh to each placed worker (fleet_place), and the same probe run here for the lease holder's own row, for its load, its cores,
+# probe_hosts -- one ssh to each placed worker (fleet_place), and the same probe run here for the lease holder's own row, for its load, its cores,
 # whether wt is on its PATH and its agent-queue forwards (an older one would write the queue on the
 # worker), its MemAvailable as a whole percent of MemTotal (-1 when it cannot say, so no later field shifts
 # into its place), whether its store is in a merge conflict with origin (.sync/conflict: a session

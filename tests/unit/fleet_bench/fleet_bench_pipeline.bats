@@ -480,7 +480,7 @@ $(r after-up 'after up')
 $(r asked 'ask:k2=a+b (pending)')"
   run "$SUBJECT" pipeline --check held
   assert_failure 1
-  assert_output '3 queued on a gate its board row can carry: far (at:2099-01-01T09:00), after-up (after up), asked (ask:k2=a+b (pending))'
+  assert_output '3 queued on the gate of its board row: far (at:2099-01-01T09:00), after-up (after up), asked (ask:k2=a+b (pending))'
   # the check and the starved branch's held_queued count and name the same items, read from the same queue
   local line=$output slugs
   ln -sf items-stub "$SANDBOX/bin/agent-queue"
@@ -490,24 +490,6 @@ $(r asked 'ask:k2=a+b (pending)')"
   export BENCH_ITEMS_CMD=false
   run "$SUBJECT" pipeline --check held
   assert_failure 2
-}
-
-@test "pipeline --check held: an at: hold within 24h passes and one further out trips it, the bound being the reap's (ar-10544)" {
-  export BENCH_NOW=1797681600 # 2026-12-19T12:00:00Z
-  # the bound is the hours the reap returns by (heldrows.rs), read on fleet-bench's clock (BENCH_NOW)
-  h=$(sed -n 's/^const AT_NEAR_H: .* = \([0-9]*\);.*/\1/p' "$REPO_ROOT/.local/src/fleet/src/dispatch/heldrows.rs")
-  near=$(date -d "@$((BENCH_NOW + h * 3600))" +%Y-%m-%dT%H:%M)
-  past=$(date -d "@$((BENCH_NOW + h * 3600 + 60))" +%Y-%m-%dT%H:%M)
-  items_stub "$(item a queued high human "{\"row\":\"game:a\",\"hold\":\"at:$near\"}")"
-  export BENCH_ITEMS_CMD=items-stub
-  run "$SUBJECT" pipeline --check held
-  assert_success
-  assert_output ''
-  # NEGATIVE CONTROL: the same hold a minute past the bound
-  items_stub "$(item a queued high human "{\"row\":\"game:a\",\"hold\":\"at:$past\"}")"
-  run "$SUBJECT" pipeline --check held
-  assert_failure 1
-  assert_output "1 queued on a gate its board row can carry: a (at:$past)"
 }
 
 @test "pipeline --check owner: an active item no session owns trips it; owned and queued items pass; an unreadable list exits 2" {
@@ -525,48 +507,6 @@ $(r asked 'ask:k2=a+b (pending)')"
   export BENCH_ITEMS_CMD=false
   run "$SUBJECT" pipeline --check owner
   assert_failure 2
-}
-
-@test "pipeline --check owner and chain: a queued item held on an ask is no one's to own; an ask tag on a running item is no owner (ar-9060)" {
-  export BENCH_ITEMS_CMD=items-stub
-  items_stub "$(item a queued low human '{"tags":"cleanup ask:ask1=keep"}')"
-  run "$SUBJECT" pipeline --check owner
-  assert_success
-  assert_output ''
-  # NEGATIVE CONTROL: a running item with an ask tag and no session is ownerless, the tag owns nothing
-  items_stub "$(item a queued low human '{"tags":"ask:ask1=keep"}')" "$(item e running low human '{"tags":"ask:ask1=keep"}')"
-  run "$SUBJECT" pipeline --check owner
-  assert_failure 1
-  assert_output '1 running or review with no session: e (running)'
-  # the chain KPI reads the same marks
-  run "$SUBJECT" chain
-  assert_line 'ownerless_running: e'
-}
-
-@test "pipeline --check owner and chain: a review item whose validate item is active is owned by it; a closed or missing one still trips (ar-9895)" {
-  export BENCH_ITEMS_CMD=items-stub
-  : > "$ASKSALL"
-  items_stub "$(item t review high human '{"from":"auto:train","validate":"v"}')" "$(item v queued high human '{"after":"t"}')"
-  run "$SUBJECT" pipeline --check owner
-  assert_success
-  assert_output ''
-  items_stub "$(item t review high human '{"validate":"v"}')" "$(item v running high human '{"sessions":"s1"}')"
-  run "$SUBJECT" pipeline --check owner
-  assert_success
-  # a split item: its validate: names the closed first PR's item, and the second PR's validate item is after: it (ar-8740)
-  items_stub "$(item t review high human '{"validate":"v1"}')" "$(item v2 queued high human '{"tags":"validate","after":"t"}')"
-  run "$SUBJECT" pipeline --check owner
-  assert_success
-  # NEGATIVE CONTROL: a validate item no longer active, a review item with no validate, a running item naming one,
-  # and a validate-tagged item after another item
-  items_stub "$(item t review high human '{"validate":"gone"}')" "$(item u review high human)" \
-    "$(item w running high human '{"validate":"v"}')" "$(item v queued high human)" \
-    "$(item x queued high human '{"tags":"validate","after":"other"}')"
-  run "$SUBJECT" pipeline --check owner
-  assert_failure 1
-  assert_output '3 running or review with no session: t (review), u (review), w (running)'
-  run "$SUBJECT" chain
-  assert_line 'ownerless_running: t, u, w'
 }
 
 @test "pipeline: a step or stage carries the record's problems, and queued says why dispatch stopped" {

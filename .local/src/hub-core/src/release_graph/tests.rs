@@ -1078,7 +1078,7 @@ fn a_pr_on_no_items_record_reaches_its_item_by_its_body() {
     assert_eq!(rows, ["app app-v1.3.0: acme/app#17 has no board row"]);
 }
 
-/// The items of `a_pr_maps_by_any_item_its_takes_or_its_trains_members`, one case per PR.
+/// The items of `a_pr_maps_by_any_item_its_takes_its_parent_or_its_trains_members`, one case per PR.
 fn mapping_items() -> Vec<Item> {
     let bare = |slug: &str, pr: &str| Item {
         row_id: None,
@@ -1091,6 +1091,10 @@ fn mapping_items() -> Vec<Item> {
     let train = |slug: &str, pr: &str, body: &str| Item {
         from: Some("auto:train".into()),
         item_text: body.into(),
+        ..bare(slug, pr)
+    };
+    let spawned = |slug: &str, pr: &str, parent: &str| Item {
+        from: Some(format!("item:{parent}")),
         ..bare(slug, pr)
     };
     vec![
@@ -1109,19 +1113,20 @@ fn mapping_items() -> Vec<Item> {
         train("train-25", "Acme/app#25", "land train #25: #23 #26"),
         bare("m-26", "Acme/app#26"),
         // 27: its members map, but a list read short (#23 alone) is no list to trust.
-        train(
-            "train-27",
-            "Acme/app#27",
-            "land train #27: #23 (rebased) #24",
-        ),
+        train("t-27", "Acme/app#27", "land train #27: #23 (rebased) #24"),
+        // 28: a perf round an item queued maps by that item's row; 29's parent has none.
+        promoted("round-parent", "", "app:a-28"),
+        spawned("round-28", "Acme/app#28", "round-parent"),
+        spawned("step-29", "Acme/app#29", "human-20"),
     ]
 }
 
 #[test]
-fn a_pr_maps_by_any_item_its_takes_or_its_trains_members() {
+fn a_pr_maps_by_any_item_its_takes_its_parent_or_its_trains_members() {
     let since = 1_794_384_000; // 2026-11-11
+    let nums = [20, 21, 22, 25, 27, 28, 29];
     let mut t = tag("app-v1.3.0", "1.3.0", since + 10);
-    t.prs = vec![20, 21, 22, 25, 27];
+    t.prs = nums.to_vec();
     let line = Line {
         kind: "release".into(),
         repo: Some("Acme/app".into()),
@@ -1133,7 +1138,7 @@ fn a_pr_maps_by_any_item_its_takes_or_its_trains_members() {
         author: Some("kb".into()),
         ..pr("Acme/app", n, "x", "2026-11-05T00:00:00Z", None, None)
     };
-    let prs: Vec<Pr> = [20, 21, 22, 25, 27].into_iter().map(human).collect();
+    let prs: Vec<Pr> = nums.into_iter().map(human).collect();
     let (items, live) = (mapping_items(), HashMap::new());
     let g = Graph::new(Inputs {
         lines: &lines,
@@ -1149,11 +1154,7 @@ fn a_pr_maps_by_any_item_its_takes_or_its_trains_members() {
         since,
         ..Default::default()
     };
-    let versions = Versions {
-        list: vec![],
-        error: None,
-    };
-    links.versions.insert("app".into(), versions);
+    links.versions.insert("app".into(), Versions::default());
     let facts = Facts {
         links: Some(&links),
         ..Default::default()
@@ -1165,6 +1166,7 @@ fn a_pr_maps_by_any_item_its_takes_or_its_trains_members() {
         [
             "app app-v1.3.0: acme/app#25 has no board row",
             "app app-v1.3.0: acme/app#27 has no board row",
+            "app app-v1.3.0: acme/app#29 has no board row",
         ]
     );
     assert_eq!(g.pr_rows("Acme/app", 20), [("app", "a-20")]);
