@@ -384,7 +384,10 @@ mod tests {
         assert_eq!(lane_body(&format!("#key\tk1\n{line}"), "k1"), line);
         assert_eq!(lane_body(&format!("#key\tk1\n{line}"), "k2"), "");
         assert_eq!(lane_body(line, "k2"), line);
-        assert_eq!(lane_synced(&format!("#key\tk1\n{line}"), "k2"), "#key\tk2\n");
+        assert_eq!(
+            lane_synced(&format!("#key\tk1\n{line}"), "k2"),
+            "#key\tk2\n"
+        );
         assert_eq!(lane_synced(line, "k2"), format!("#key\tk2\n{line}"));
         assert_eq!(lane_synced("", "k2"), "#key\tk2\n");
     }
