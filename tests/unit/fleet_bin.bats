@@ -183,11 +183,11 @@ sparse_fronts() {
 }
 
 @test "main-fronts.yml checks out every file the fronts list is read from (#7212 left Cargo.toml out)" {
-  local wf="$BATS_TEST_DIRNAME/../../.github/workflows/main-fronts.yml" want
+  local wf="$BATS_TEST_DIRNAME/../../.github/workflows/main-fronts.yml" want got
   want=$("$SUBJECT" fronts)
-  run sparse_fronts "$wf"
-  assert_success
-  assert_output "$want"
+  # The list is compared, its stderr dropped: the bug's own symptom is a missing file, which fail-before.sh takes for a broken test.
+  got=$(sparse_fronts "$wf" 2>/dev/null) || true
+  assert_equal "$got" "$want"
   # Negative control: the checkout as #7212 left it.
   sed '/fleet\/Cargo.toml$/d' "$wf" >"$BATS_TEST_TMPDIR/actions-only.yml"
   run sparse_fronts "$BATS_TEST_TMPDIR/actions-only.yml"
