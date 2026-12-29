@@ -133,7 +133,7 @@ fn item_refs(i: &Value) -> Vec<String> {
     refs
 }
 
-/// The returned items that keep a PR, each with its board row's id: the newest of each row in `done`
+/// The returned items that keep a PR, each with its board row's id (`rowkey`): the newest of each row in `done`
 /// whose end is `returned` (ar-11992: a held item with a PR goes back to its row, and the row's promote
 /// reopens it). While that row is open it owns the PR, waiting on the row's gate, so prs_json adds
 /// each one whose row the board reads open to the items, its state `returned` (ar-11823: #6347 read
@@ -141,9 +141,10 @@ fn item_refs(i: &Value) -> Vec<String> {
 pub fn returned(done: &[Value]) -> Vec<(String, Value)> {
     let mut newest: HashMap<String, &Value> = HashMap::new();
     for i in done {
-        let row = str_or_empty(i, "from")
-            .strip_prefix("board:")
-            .and_then(|r| r.split_once(':'))
+        let key = super::chain::rowkey(i);
+        let row = key
+            .as_deref()
+            .and_then(|k| k.split_once(':'))
             .map(|(_, id)| id);
         let kept = str_or_empty(i, "status") == "cancelled"
             && str_or_empty(i, "end_reason") == "returned"
@@ -601,7 +602,9 @@ mod tests {
             "\n",
             r#"{"slug":"y","state":"done","status":"ok","from":"board:p:r-3","pr":"o/a#3","finished":"2026-12-06T00:00:00Z"}"#,
             "\n",
-            r#"{"slug":"z","state":"done","status":"cancelled","end_reason":"returned","from":"item:a","pr":"o/a#4","finished":"2026-12-06T00:00:00Z"}"#
+            r#"{"slug":"z","state":"done","status":"cancelled","end_reason":"returned","from":"item:a","pr":"o/a#4","finished":"2026-12-06T00:00:00Z"}"#,
+            "\n",
+            r#"{"slug":"w","state":"done","status":"cancelled","end_reason":"returned","from":"story:s","row":"p:r-9","pr":"o/a#5","finished":"2026-12-06T00:00:00Z"}"#
         ));
         // only the newest item of a row that keeps a PR and went back to it
         let back = returned(&done);
@@ -609,7 +612,7 @@ mod tests {
             .iter()
             .map(|(r, i)| format!("{r} {}", str_or_empty(i, "slug")))
             .collect();
-        assert_eq!(slugs, ["r-1 i"]);
+        assert_eq!(slugs, ["r-1 i", "r-9 w"]);
         assert_eq!(back[0].1.at("state"), &Value::Str("returned".into()));
         assert_eq!(class(vec![back[0].1.clone()]), Value::Str("none".into()));
         // NEGATIVE CONTROLS: with its row closed prs_json adds no item, so the PR is stranded, as it
