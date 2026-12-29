@@ -110,7 +110,7 @@ mod tests {
             "Epic a-1 (3 leaves landed) has no check left",
         ) + &ask(
             "Old",
-            "answered",
+            "resumed",
             "Epic a-3 (1 leaves landed) has no check left",
         );
         assert_eq!(
