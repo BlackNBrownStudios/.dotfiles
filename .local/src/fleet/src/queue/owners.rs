@@ -517,14 +517,26 @@ pub struct Ask<'a> {
 }
 
 /// The order PR owners rank in: queued and running ones first, as listed, then review ones by
-/// `(queued, slug)`, so of two items parked on one PR the first queued owns it.
+/// `(queued, slug)`, so of two items parked on one PR the first queued owns it; a stand-in last.
 pub fn rank(found: &mut [&Item]) {
     found.sort_by_key(|it| rank_key(it));
 }
 
-/// An owner's `rank` key: none for a queued or running one, which keeps its listed place first.
-pub fn rank_key(it: &Item) -> Option<(String, String)> {
-    (it.state == "review").then(|| (it.queued.clone(), it.slug.clone()))
+/// An owner's `rank` key: a stand-in after every other owner, and none for a queued or running
+/// one, which keeps its listed place first.
+pub fn rank_key(it: &Item) -> (bool, Option<(String, String)>) {
+    (
+        stand_in(it),
+        (it.state == "review").then(|| (it.queued.clone(), it.slug.clone())),
+    )
+}
+
+/// An item adopt-prs filed (`from: auto:adopt`) for a PR no item named, with no session running: it
+/// stands in for the PR's own item, so any other owner of the PR outranks it. ar-11167 named
+/// .dotfiles#6832 after its adopted item pr-<owner>-dotfiles-6832 was filed, and the
+/// earlier-queued adopted item outranked it, so both got authors and validators (ar-11516).
+pub fn stand_in(it: &Item) -> bool {
+    it.from == "auto:adopt" && it.state != "running"
 }
 
 /// live_owner: the items, `me` aside, that own the value. Kinds, by value:
@@ -532,7 +544,7 @@ pub fn rank_key(it: &Item) -> Option<(String, String)> {
 /// <file>[#<phase>]`, and `pr <owner>/<repo>#<N>` (`owns_pr`). With `twin` the PR owners are
 /// ranked by `rank`, and for a `me` in the queue a review item owns it only when it was queued
 /// before `me` (ucp-486 and ucp-486-finish-landing both parked on #2127 and each got a lander,
-/// ar-6427).
+/// ar-6427); a `stand_in` owns it over no other item, and any other item owns it over a stand-in.
 pub fn owners<'a>(items: &'a [Item], q: &Ask) -> Result<Vec<&'a Item>, String> {
     let lv = q.value.to_ascii_lowercase();
     let mut hash = q.value.split('#');
@@ -556,7 +568,12 @@ pub fn owners<'a>(items: &'a [Item], q: &Ask) -> Result<Vec<&'a Item>, String> {
     };
     let mine = items.iter().find(|it| it.slug == q.me);
     let before_me = |it: &Item| {
-        it.state != "review" || mine.is_none_or(|m| (&it.queued, &it.slug) < (&m.queued, &m.slug))
+        let Some(m) = mine else { return true };
+        match (stand_in(it), stand_in(m)) {
+            (true, false) => false,
+            (false, true) => true,
+            _ => it.state != "review" || (&it.queued, &it.slug) < (&m.queued, &m.slug),
+        }
     };
     let mut out = Vec::new();
     for it in items
@@ -1366,5 +1383,45 @@ mod tests {
         assert!(!held("Phase 2 of /a/q.md: see /a/p.md"));
         assert!(!held("Phase 2 and  3 of /a/p.md"));
         assert!(!held("Phase 2 of the plan p.md"));
+    }
+
+    #[test]
+    fn an_adopted_stand_in_yields_its_pr_to_the_item_that_names_it_unless_its_session_runs() {
+        // ar-11516: the adopted item was queued first, so by queue order alone it outranked ar-11167.
+        let mut items = [
+            item(
+                "slug: pr-o-r-6832\nfrom: auto:adopt\nqueued: 2026-12-22T13:41:07Z\npr: o/r#6832",
+                "t",
+            ),
+            item(
+                "slug: ar-11167\nfrom: board:agent-runtime:ar-11167\nqueued: 2026-12-22T14:36:26Z\nopen_pr: o/r#6832",
+                "t",
+            ),
+        ];
+        let of = |items: &[Item], me: &'static str| -> Vec<String> {
+            let q = Ask {
+                kind: "pr",
+                value: "o/r#6832",
+                me,
+                twin: true,
+                ..Ask::default()
+            };
+            owners(items, &q)
+                .unwrap()
+                .into_iter()
+                .map(|it| it.slug.clone())
+                .collect()
+        };
+        for st in ["review", "queued"] {
+            items.iter_mut().for_each(|it| it.state = st.into());
+            assert_eq!(of(&items, "pr-o-r-6832"), ["ar-11167"], "{st}");
+            assert_eq!(of(&items, "ar-11167"), Vec::<String>::new(), "{st}");
+            assert_eq!(of(&items, "new"), ["ar-11167", "pr-o-r-6832"], "{st}");
+        }
+        // NEGATIVE CONTROL: a running adopted item is a live session on the PR, so it owns it.
+        items[0].state = "running".into();
+        items[1].state = "review".into();
+        assert_eq!(of(&items, "ar-11167"), ["pr-o-r-6832"]);
+        assert!(!stand_in(&items[0]) && !stand_in(&items[1]));
     }
 }
