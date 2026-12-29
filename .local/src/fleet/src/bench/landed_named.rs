@@ -29,14 +29,16 @@ fn open_ask(asks: &str, id: &str) -> Option<String> {
     let head = format!("Epic {id} (");
     asks.lines()
         .map(|l| l.split('\t').collect::<Vec<_>>())
-        .find(|f| f.len() > cq && f[cs] == "pending" && f[cq].starts_with(&head))
+        .find(|f| {
+            f.len() > cq && (f[cs] == "pending" || f[cs] == "answered") && f[cq].starts_with(&head)
+        })
         .map(|f| f[ci].to_string())
 }
 
 /// `landed_unverified: <project>:<id> (<last check>, <ask>), ...`; none with no epic landed. An epic
 /// with no check and no ask reads `UNCHECKED`: nothing is working it.
 pub fn line(epics: &[Value], items: &[Value], asks: &str) -> Option<String> {
-    let rows: Vec<String> = epics
+    let mut rows: Vec<String> = epics
         .iter()
         .map(|e| {
             let (id, done) = (e.at("id").text(), e.at("done").text());
@@ -66,6 +68,8 @@ pub fn line(epics: &[Value], items: &[Value], asks: &str) -> Option<String> {
             format!("{}:{id} ({detail})", e.at("project").text())
         })
         .collect();
+    // the unchecked first, so `few` never cuts them off
+    rows.sort_by_key(|r| !r.ends_with("UNCHECKED)"));
     (!rows.is_empty()).then(|| format!("landed_unverified: {}", few(&rows)))
 }
 
@@ -111,7 +115,7 @@ mod tests {
         );
         assert_eq!(
             line(&epics, &items, &asks).unwrap(),
-            "landed_unverified: p:a-1 (verify-a-1-3-t2 done ok, ask Zz9), p:a-2 (verify-a-2-2 running, no ask), q:a-3 (no check, no ask: UNCHECKED)"
+            "landed_unverified: q:a-3 (no check, no ask: UNCHECKED), p:a-1 (verify-a-1-3-t2 done ok, ask Zz9), p:a-2 (verify-a-2-2 running, no ask)"
         );
         assert_eq!(line(&[], &items, &asks), None);
     }

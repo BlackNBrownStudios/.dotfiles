@@ -97,7 +97,7 @@ epic_gaps_live() {
 #    and nothing else would check the epic again (ar-6520: 16 epics sat in landed_unverified so).
 # 3. It was returned to its row by hand (cancelled, end returned), and nothing live carries the epic's gaps:
 #    its story row is closed or gone, so the return queued no check and nothing would (ar-11962: ar-7292 and
-#    db-129 sat in landed_unverified so). An open story row refuses the add (AQ_EX_OWNED): dispatch starts that row.
+#    db-129 sat in landed_unverified so). An open story row refuses the add (AQ_EX_OWNED, not a try): dispatch starts that row.
 # A hand cancel, any other close, an active item, or a show that answers but does not parse
 # keeps the slug spent. It fails 1 with `slug` the last try's, which epic-spent-ask reads.
 epic_verify_slug() {
@@ -106,8 +106,7 @@ epic_verify_slug() {
   while it=$(agent-queue show "$slug" --json 2>/dev/null </dev/null); do
     try=$((try + 1)); [ "$try" -le "$DISPATCH_FIX_TRIES" ] || return 1
     st=$(jq -r '"\(.state // "") \(.status // "") \(.end_reason // "")"' <<<"$it" 2>/dev/null); st=${st% }
-    if { [[ "$st" == "done failed"* ]] && [[ "$(note_head "$it")" == "session "*"$REAP_DIED_NOTE"* ]]; } \
-      || { [ "$st" = "done cancelled returned" ] && ! epic_gaps_live "$1" "$2"; }; then again=
+    if [[ "$st" == "done failed"* && "$(note_head "$it")" == "session "*"$REAP_DIED_NOTE"* ]] || { [ "$st" = "done cancelled returned" ] && ! epic_gaps_live "$1" "$2"; }; then again=
     elif [[ "$st" == "done ok"* ]] && ! epic_gaps_live "$1" "$2"; then again=$slug
     else return 1; fi
     slug="verify-$2-$3-t$try"

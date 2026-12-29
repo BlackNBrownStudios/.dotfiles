@@ -289,7 +289,7 @@ fn stores_behind(cache: &Cache) -> String {
     }
 }
 
-/// The line naming each landed_unverified epic with its last verify check and open ask (bench/landed.rs);
+/// The line naming each landed_unverified epic with its last verify check and open ask (bench/landed_named.rs);
 /// nothing when none landed or the board, the queue or the asks cannot be read.
 fn landed_note(cache: &Cache) -> String {
     let read = |var: &str| {
