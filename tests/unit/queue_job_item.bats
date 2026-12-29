@@ -14,7 +14,7 @@ job_fixture() {
   export FLEET_TOOL_STUBS="$SANDBOX/bin"   # start-jobs lists the queue in its own process, whose holds must read this file's agent-hold
   stub agentctl 'echo "agentctl $*" >> "$NOTES_FIXTURE/calls.log"; [ ! -e "$NOTES_FIXTURE/agentctl.refuse" ] || { echo "game-build: already running" >&2; exit 1; }'
   stub claude 'echo "claude $*" >> "$NOTES_FIXTURE/calls.log"'
-  stub systemctl 'echo "systemctl $*" >> "$NOTES_FIXTURE/calls.log"; [ "$2" != reset-failed ] || exit 0; cat "$NOTES_FIXTURE/unit.state" 2>/dev/null || echo inactive'
+  stub systemctl '[ "$2" != reset-failed ] || { echo "systemctl $*" >> "$NOTES_FIXTURE/calls.log"; exit 0; }; cat "$NOTES_FIXTURE/unit.state" 2>/dev/null || echo inactive'
   stub agent-hold '[ ! -e "$NOTES_FIXTURE/dispatch.held" ] || [ "$2" != dispatch ] || exit 1
 if [ "$1 $2" = "check unity" ] && [ ! -e "$NOTES_FIXTURE/unity.free" ]; then echo "held: unity (since 11:00 by unity-agent-1: a build)"; exit 1; fi; exit 0'
 }
@@ -207,6 +207,18 @@ job_running() {
   reap_jobs
   assert_called "filed owned-fix for a session"
   assert_called "systemctl --user reset-failed agentctl@game-build.service"
+}
+
+@test "reap: a later run of the runner in the ledger keeps the unit's failed state, which no item owns (ar-11926)" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add first; job_running first 600
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  job_run_line FAILED "$(date -d '-100 seconds' +%s)"
+  stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
+  reap_jobs
+  assert_called "filed first-fix for a session"
+  assert_not_called "reset-failed"
 }
 
 @test "reap: a refused session item leaves no fail_filed, so fleet-liveness still pages the failed run" {
