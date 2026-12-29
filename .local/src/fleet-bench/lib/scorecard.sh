@@ -113,7 +113,7 @@ cmd_scorecard() {
     echo
     bench_store models-section --now "$t" --read-cache "$BENCH_READ_CACHE"
     echo
-    bench_store scorecard-part --now "$t" --read-cache "$BENCH_READ_CACHE" trainee
+    trainee_section "$t"
     echo
     bench_store scorecard-part --now "$t" --read-cache "$BENCH_READ_CACHE" sources
     echo

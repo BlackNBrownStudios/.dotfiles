@@ -216,7 +216,7 @@ fn models_args(m: &ModelsIn) -> Vec<String> {
 
 /// models_json's object for the last `days` days, one line. `sessions` is the cache to read the
 /// sources' sessions through; None reads none, for a caller that counts items only.
-pub(super) fn models_json(
+fn models_json(
     now: i64,
     days: i64,
     by: &str,

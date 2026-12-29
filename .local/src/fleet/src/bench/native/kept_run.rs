@@ -41,14 +41,14 @@ fn read_main(args: &[String]) -> i32 {
     let json = match rest {
         [] => false,
         [o] if o == "--json" => true,
-        _ if verb == "kpi" => return kpi_run::read(rest),
+        _ if verb == "kpi" => return kpi_run::kpi_read(rest),
         [o, ..] => {
             io::say(&format!("{verb}: unknown option {o}"));
             return 2;
         }
     };
     match verb {
-        "kpi" => kpi_run::read(rest),
+        "kpi" => kpi_run::kpi_read(rest),
         "ledger" => ledger_run::print_counts(json),
         "rules" => rules_run::read(if json { "--json" } else { "" }),
         _ => {

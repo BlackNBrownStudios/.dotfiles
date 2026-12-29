@@ -5,7 +5,7 @@
 //!
 //! - `store kpi-now --now T [--read-cache DIR] [--counts-to FILE]`: the KPI object as of T, its ledger
 //!   counts and live KPIs taken at once; `--counts-to` keeps the counts for the scorecard's ledger lines.
-//! - `store scorecard-part --now T [--read-cache DIR] queue|trainee|sources|sizes`: that scorecard section.
+//! - `store scorecard-part --now T [--read-cache DIR] queue|sources|sizes`: that scorecard section (the Trainee section is lib/trainee.sh until P254).
 
 use super::io::{self, Cache, Temp};
 use super::{chain_verbs, conf, kept_run, ledger_run, models_run, reads};
@@ -345,7 +345,7 @@ fn check(re: &str, t: i64, cache: &Cache) -> i32 {
 }
 
 /// `kpi` read now: what kept answers and runs for every other option.
-pub(super) fn read(args: &[String]) -> i32 {
+pub(super) fn kpi_read(args: &[String]) -> i32 {
     let a = match ask(args) {
         Ok(a) => a,
         Err(e) => {
@@ -353,33 +353,14 @@ pub(super) fn read(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let mut t = io::now();
-    if let Some(at) = &a.at {
-        let Some(e) = io::epoch(at) else {
-            io::say(&format!("kpi: cannot read the time {at}"));
-            return 2;
-        };
-        t = e;
-    }
+    let Some(t) = at_time(a.at.as_deref()) else {
+        return 2;
+    };
     let Ok(cache) = super::verbs::cache() else {
         return 1;
     };
     if let Some(days) = &a.trend {
-        let Some(days) = days.parse::<i64>().ok().filter(|d| {
-            *d > 0 && !days.starts_with('0') && days.bytes().all(|b| b.is_ascii_digit())
-        }) else {
-            io::say("kpi: --trend takes a day count");
-            return 2;
-        };
-        let Some(rows) = trend(t, days, &cache) else {
-            return 1;
-        };
-        io::out(&if a.json {
-            line(&rows)
-        } else {
-            trend_table(&rows)
-        });
-        return 0;
+        return trend_out(t, days, a.json, &cache);
     }
     if let Some(re) = &a.check {
         return check(re, t, &cache);
@@ -388,31 +369,77 @@ pub(super) fn read(args: &[String]) -> i32 {
         Some(_) => json_of(t, "", "{}", true),
         None => now_of(t, &cache, None).map(|(k, _)| k),
     };
-    let Some(kpis) = kpis else {
+    match kpis {
+        None => 1,
+        Some(k) if a.vitals => vitals_out(&k, a.json),
+        Some(k) => {
+            io::out(&kpis_text(&k, a.json));
+            0
+        }
+    }
+}
+
+/// The time a read is at: `--at`'s when given, else now; none (said) when `--at` does not read.
+fn at_time(at: Option<&str>) -> Option<i64> {
+    let Some(at) = at else {
+        return Some(io::now());
+    };
+    let e = io::epoch(at);
+    if e.is_none() {
+        io::say(&format!("kpi: cannot read the time {at}"));
+    }
+    e
+}
+
+/// `--trend`'s day count: a whole number over 0 with no leading zero.
+fn trend_days(days: &str) -> Option<i64> {
+    let digits =
+        !days.is_empty() && !days.starts_with('0') && days.bytes().all(|b| b.is_ascii_digit());
+    digits.then(|| days.parse().ok()).flatten()
+}
+
+/// `kpi --trend D`: a row a day, as JSON lines or a table.
+fn trend_out(t: i64, days: &str, json: bool, cache: &Cache) -> i32 {
+    let Some(days) = trend_days(days) else {
+        io::say("kpi: --trend takes a day count");
+        return 2;
+    };
+    let Some(rows) = trend(t, days, cache) else {
         return 1;
     };
-    if a.vitals {
-        return match prom::vital_rows(&conf::get("BENCH_VITALS"), &kpis) {
-            Ok(rows) if a.json => {
-                io::out(&(rows.to_json() + "\n"));
-                0
-            }
-            Ok(rows) => {
-                io::out(&prom::vitals_table(&rows));
-                0
-            }
-            Err(e) => {
-                io::say(&e);
-                1
-            }
-        };
-    }
-    if a.json {
-        io::out(&(kpis.to_json() + "\n"));
+    io::out(&if json {
+        line(&rows)
     } else {
-        io::out(&kpi::table(&kpis, models_run::days()));
-    }
+        trend_table(&rows)
+    });
     0
+}
+
+/// `kpi --vitals`: the vitals rows of the KPIs, as JSON or a table.
+fn vitals_out(kpis: &Value, json: bool) -> i32 {
+    match prom::vital_rows(&conf::get("BENCH_VITALS"), kpis) {
+        Ok(rows) => {
+            io::out(&if json {
+                rows.to_json() + "\n"
+            } else {
+                prom::vitals_table(&rows)
+            });
+            0
+        }
+        Err(e) => {
+            io::say(&e);
+            1
+        }
+    }
+}
+
+/// The KPIs as one JSON line or the table.
+fn kpis_text(kpis: &Value, json: bool) -> String {
+    if json {
+        kpis.to_json() + "\n"
+    } else {
+        kpi::table(kpis, models_run::days())
+    }
 }
 
 /// `fleet-bench kpi`: its plain and `--json` reads are kept answers.
@@ -439,73 +466,6 @@ fn queue_part(t: i64) {
         _ => io::out(&format!(
             "- queue {d}d: ? (`agent-queue stats` has a table that does not read)\n"
         )),
-    }
-}
-
-/// The one pair and class of `model-lane score --dry` (BENCH_PROMOTE_CMD) that fails the fewest bars,
-/// each bar as that command words it (store nearest-promotion says how it is picked).
-fn nearest_promotion() -> String {
-    let (rc, out) = run_cmd("BENCH_PROMOTE_CMD", &[], &[]);
-    if rc != 0 {
-        return "- Nearest to promotion: ? (model-lane score --dry unreadable)\n".into();
-    }
-    match io::store(
-        &strs(&["nearest-promotion", "--kinds", &conf::kinds()]),
-        out.as_bytes(),
-    ) {
-        (0, line) => line,
-        _ => "- Nearest to promotion: ? (store nearest-promotion unreadable)\n".into(),
-    }
-}
-
-/// One line for each of the last 7 UTC days, newest first: the items a free agent landed that day,
-/// and on a day with none the floor's causes (store trainee-days says how). The read starts a day
-/// before the oldest day: --since goes by the done/<date> an item is filed under, and one filed late
-/// on the day before can finish on the oldest day (ar-11531).
-fn trainee_days(t: i64, cache: &Cache) -> String {
-    let mut argv = io::words(&conf::get("BENCH_DONE_ITEMS_CMD"));
-    let since = crate::clock::utc_iso(t - 7 * 86400)[..10].to_string();
-    argv.extend(strs(&["--keys", conf::DONE_KEYS_MODELS, "--since", &since]));
-    let (rc, items) = cache.read(&argv);
-    if rc != 0 {
-        return "- Last 7 days: ? (the queue's done items unreadable)\n".into();
-    }
-    let args = strs(&[
-        "trainee-days",
-        "--now",
-        &t.to_string(),
-        "--lanes",
-        &conf::lane_log(),
-        "--floor",
-        &conf::trainee_floor_log(),
-    ]);
-    io::store(&args, items.as_bytes()).1
-}
-
-/// `## Trainee`: the trainee ladder. Per pair (lane trainee in model-lane's log, the models table's
-/// own join): runs, approved, rejected, landed; then the pool and the floor as fleet-dispatch reads
-/// them, and the pair class nearest to promotion with the bars it still fails.
-fn trainee_part(t: i64, cache: &Cache) {
-    let d = models_run::days();
-    io::out(&format!("## Trainee\n\nFree-model pairs on easy rows, over the last {d} days: runs logged under lane trainee (a promoted pair's direct runs log there too, with no review), approved and rejected by the batch review or the run's own outcome, landed is done ok with a PR, split by what the review changed first (the item's `review_fix`: none, small; a landing the review did not record counts in neither, and a rejected diff is the Rejected column). Pool is the open agent-board rows a trainee takes, with the commonest refusal; floor is whether dispatch starts trainee runs at the time this scorecard ran, and why not (`fleet-dispatch trainee-pool`). Nearest to promotion is the pair and class that fails the fewest bars of `model-lane score --dry`, with each bar it fails. Last 7 days counts the items a free agent landed each UTC day (a row Claude landed, its redo of a rejected diff or its landing of an approved one, is not one), and on a day with none names why the floor started no trainee run, each cause with the host whose pass logged it (`trainee-floor.jsonl` in the dispatch store).\n\n"));
-    let pool = match run_cmd("BENCH_TRAINEE_CMD", &[], &[]) {
-        (0, p) => io::store_quiet(&strs(&["trainee-pool"]), p.as_bytes()),
-        _ => (1, String::new()),
-    };
-    match pool {
-        (0, out) => io::out(&out),
-        _ => io::out("- Pool and floor: ? (fleet-dispatch trainee-pool unreadable)\n"),
-    }
-    io::out(&nearest_promotion());
-    io::out(&trainee_days(t, cache));
-    let Ok(j) = models_run::models_json(t, d, "lane", Some(cache), cache) else {
-        io::out("- Pairs: ? (queue, outcomes or run-type profiles unreadable)\n");
-        return;
-    };
-    io::out("\n");
-    match io::store_quiet(&strs(&["trainee-pairs"]), j.as_bytes()) {
-        (0, rows) => io::out(&format!("| Pair | Runs | Approved | Rejected | Landed | Landed as is | Landed with a small fix |\n|---|---|---|---|---|---|---|\n{}", line(&rows))),
-        _ => io::out("- Pairs: no trainee runs in the window\n"),
     }
 }
 
@@ -549,10 +509,9 @@ pub(super) fn op(c: &Call) -> Option<i32> {
         if c.op == "scorecard-part" {
             match c.words.first().map(String::as_str) {
                 Some("queue") => queue_part(t),
-                Some("trainee") => trainee_part(t, &cache),
                 Some("sources") => sources_part(t, &cache),
                 Some("sizes") => sizes_part(t, &cache),
-                _ => return Err("scorecard-part takes queue, trainee, sources or sizes".into()),
+                _ => return Err("scorecard-part takes queue, sources or sizes".into()),
             }
             return Ok(0);
         }
@@ -591,6 +550,21 @@ mod tests {
         ] {
             assert_eq!(ask(&a(args)), Err(USAGE.into()), "{args:?}");
         }
+    }
+
+    #[test]
+    fn a_trend_is_a_whole_day_count_over_0_with_no_leading_zero() {
+        assert_eq!(trend_days("7"), Some(7));
+        assert_eq!(trend_days("28"), Some(28));
+        for bad in ["", "0", "07", "-1", "+3", "3d", "99999999999999999999"] {
+            assert_eq!(trend_days(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn kpis_as_json_are_one_line() {
+        let k = json::parse("{\"a\":1}").unwrap();
+        assert_eq!(kpis_text(&k, true), "{\"a\":1}\n");
     }
 
     #[test]

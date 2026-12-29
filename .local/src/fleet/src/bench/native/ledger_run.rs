@@ -14,7 +14,7 @@ use super::io::{self, Cache};
 use super::reds::live;
 use super::{conf, launches, reads, room};
 use crate::ask::sys::Opt;
-use crate::bench::{ledger, rules, vals, verbs, worktrees};
+use crate::bench::{ledger, own_reads, rules, vals, verbs, worktrees};
 use crate::call::Call;
 use crate::ere::Ere;
 use crate::json::{self, Value};
@@ -256,9 +256,13 @@ pub(super) fn unreadable(kpis: &Value, t: i64) -> Result<String, String> {
     Ok(lines)
 }
 
-/// The JSON a setting's command printed, none when it printed none.
+/// The JSON a setting's command printed, none when it printed none; a default naming a read of this
+/// crate's own tools (own_reads.rs) is that read, made here.
 fn command_json(key: &str) -> Option<Value> {
     let words = io::words(&conf::get(key));
+    if let Some((_, out)) = own_reads::run(&words) {
+        return json::parse(&out);
+    }
     let argv: Vec<&str> = words.iter().map(String::as_str).collect();
     json::parse(&io::command_any(&argv))
 }

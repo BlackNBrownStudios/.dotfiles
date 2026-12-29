@@ -256,6 +256,16 @@ pub fn verb(args: &[String]) -> i32 {
     }
 }
 
+/// `lessons --cached --json`, made in this process: the JSON fleet-bench's ledger reads (bench/own_reads.rs).
+pub fn cached_json() -> Result<String, String> {
+    report(&Ask {
+        days: DAYS,
+        as_json: true,
+        with_seen: false,
+        only_cached: true,
+    })
+}
+
 fn usage() -> i32 {
     eprintln!("usage: {NAME} {USAGE}");
     2
