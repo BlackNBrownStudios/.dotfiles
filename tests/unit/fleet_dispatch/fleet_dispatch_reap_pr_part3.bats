@@ -238,6 +238,27 @@ taken_over() {
   assert_equal "$(agent-queue show later --json | jq -r .state)" running
 }
 
+# A running item on the session is live there whatever its start reads or Claude it shares: ar-11358's handoff close
+# ended plesa-wlak-me-through-expressive-p119's run two minutes after it took lab:dotfiles-agent-56 on razer-laptop
+# (2026-12-23, ar-11491). NEGATIVE CONTROL: with session_reused's rule (a later start, no shared Claude) as the read
+# before the close, both runs here were closed.
+@test "reap: a handed-off review item leaves its reused session open while any running item records it (ar-11491)" {
+  taken_over 's/^started: .*/started: 2000-01-01T00:00:00Z/'
+  run cmd_reap
+  assert_success
+  assert_not_called "tmux-close -L lab session game-agent-1"
+  assert_output --partial 'fix-ci queue item fix-crash (PR o/game#12 red at 111111111111, try 1 of 2)'
+  assert_equal "$(agent-queue show later --json | jq -r .state)" running
+}
+
+@test "reap: a handed-off review item leaves its session open to a running item that shares its Claude (ar-11491)" {
+  taken_over 's/^agent: claude$/agent: claude\nsessions: c1/'
+  sed -i 's/^agent: claude$/agent: claude\nsessions: c0 c1/' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md
+  run cmd_reap
+  assert_success
+  assert_not_called "tmux-close -L lab session game-agent-1"
+}
+
 # start_record writes session: and then moves the item to running, so a run mid-start reads queued with no started.
 @test "reap: a handed-off review item whose session name a start still recording holds leaves that session open (ar-11265)" {
   taken_over '/^started: /d'

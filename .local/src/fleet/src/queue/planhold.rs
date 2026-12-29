@@ -7,10 +7,12 @@ use super::addops;
 use super::cli;
 use super::gate;
 use super::hold;
+use super::owners;
 use super::plan;
 use super::planfile;
 use super::planrun::{By, Run, R};
 use super::planscan;
+use super::plantakes::{self, Worked};
 use super::store;
 use super::story;
 use super::writers;
@@ -195,6 +197,37 @@ impl Run<'_> {
             )));
         }
         self.promoted_holder(r, phases)
+    }
+
+    /// The live item that works every row a fresh phase takes holds it, since filed beside it the phase
+    /// ran a second session on the same work (ar-11954); one with some rows worked waits after their
+    /// items (`taken_by`). Empty when the phase is the plan's to file.
+    fn taken_holder(&mut self, slug: &str, phases: &str) -> String {
+        let rows = plantakes::rows(&self.ranked, slug).to_vec();
+        if rows.is_empty() {
+            return String::new();
+        }
+        let items = owners::active_items(&self.s.dir);
+        match plantakes::worked(&rows, &items, slug, &self.planf) {
+            Worked::Free => String::new(),
+            Worked::Held(o) => {
+                eprintln!(
+                    "agent-queue: phase {phases} of {} takes {}, which {o} already works: no second item",
+                    self.planf,
+                    rows.join(" ")
+                );
+                o
+            }
+            Worked::Wait(by) => {
+                eprintln!(
+                    "agent-queue: phase {phases} of {} takes rows that {} already work: it waits after them",
+                    self.planf,
+                    by.join(" ")
+                );
+                self.taken_by.insert(slug.to_string(), by);
+                String::new()
+            }
+        }
     }
 
     /// plan_claimless_holder: the live item `slug` holds the one phase its slug stands for, though it claims
@@ -432,6 +465,11 @@ impl Run<'_> {
             }
             self.holder.insert(s.clone(), s.clone());
         } else if self.phase_picked(ph) {
+            let by = self.taken_holder(s, ph);
+            if !by.is_empty() {
+                self.holder.insert(s.clone(), by);
+                return Ok(());
+            }
             self.fresh.push(s.clone());
             self.check_deps(r)?;
         } else {

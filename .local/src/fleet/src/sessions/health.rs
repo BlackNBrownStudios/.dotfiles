@@ -461,7 +461,7 @@ pub fn own_slugs(owner: &str) -> &str {
 mod cases;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     pub(super) const RULES: Rules = Rules {
@@ -607,7 +607,7 @@ mod tests {
 
     /// A Forgejo-canonical clone whose master went red at a commit (#7) after a green one, pushed
     /// to both remotes, with the forgejo run ledger of the two in `fj-runs.json`; the red sha.
-    fn forgejo_red_main(s: &crate::test_util::Scratch, wt: &std::path::Path) -> String {
+    pub(crate) fn forgejo_red_main(s: &crate::test_util::Scratch, wt: &std::path::Path) -> String {
         use super::super::git::tests::sh;
         let d = wt.to_str().unwrap();
         let sha = |r: &str| agent_core::forge::remote::git(d, &["rev-parse", r]).unwrap();

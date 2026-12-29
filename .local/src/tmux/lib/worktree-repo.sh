@@ -327,12 +327,13 @@ wt_revs_not() {
 # exported, so the $(...) subshells the reap policy runs in see them). A repo whose fetch fails
 # stays off the second list, so its trees are judged without the remote-branch rule: offline only
 # ever keeps a tree, and the fetch is not retried for every tree of that repo.
+WT_FETCH_TIMEOUT=120   # seconds one repo's fetch may take
 wt_fetch_pruned() {
   local main cause
   for main in "$@"; do
     grep -qxF "$main" <<<"${WT_FETCHED_REPOS-}" && continue
     WT_FETCHED_REPOS="${WT_FETCHED_REPOS:+$WT_FETCHED_REPOS$'\n'}$main"
-    if cause=$(host_creds repo_fetch "$main" "${WT_FETCH_TIMEOUT:-120}" --all --prune); then
+    if cause=$(host_creds repo_fetch "$main" "$WT_FETCH_TIMEOUT" --all --prune); then
       WT_PRUNED_REPOS="${WT_PRUNED_REPOS:+$WT_PRUNED_REPOS$'\n'}$main"
     else
       panel_warn "fetch --prune failed in $main${cause:+ ($cause)}; its pushed-branch trees stay held this run"
