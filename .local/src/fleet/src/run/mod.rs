@@ -277,22 +277,7 @@ fn run(argv: &[String]) -> Result<i32, Exit> {
             .map_err(|w| refuse(&role.name, &harness, &w))?;
     gh_token(&role.gh_token_file, lane.is_some());
 
-    // ROUTE, then the interlock, BEFORE the harness is chosen: the harness is never invoked on a
-    // refused pair.
-    let mut route = route::load(&route::resolve(&declared_route, &role.route, &harness))?;
-    let class = crate::env_set("AGENTCTL_DATA_CLASS").unwrap_or_else(|| "personal".into());
-    if from.is_empty() {
-        set(
-            "ROUTE_FROM",
-            if role.route.is_empty() {
-                "built-in default"
-            } else {
-                "role default"
-            },
-        );
-    }
-    route.check_pair(&class, &harness)?;
-    route.apply()?;
+    let (route, class) = routed(&declared_route, from, &role.route, &harness)?;
     harness_check(&harness, &f.agent)?;
     let call = Call {
         role,
@@ -310,6 +295,29 @@ fn run(argv: &[String]) -> Result<i32, Exit> {
         &model,
         loaded.as_ref(),
     )
+}
+
+/// ROUTE, then the interlock, BEFORE the harness is chosen: the harness is never invoked on a
+/// refused pair. The applied route and the call's data class.
+fn routed(
+    declared: &str,
+    from: &str,
+    role_route: &str,
+    harness: &str,
+) -> Result<(route::Route, String), Exit> {
+    let mut route = route::load(&route::resolve(declared, role_route, harness))?;
+    let class = crate::env_set("AGENTCTL_DATA_CLASS").unwrap_or_else(|| "personal".into());
+    if from.is_empty() {
+        let default = if role_route.is_empty() {
+            "built-in default"
+        } else {
+            "role default"
+        };
+        set("ROUTE_FROM", default);
+    }
+    route.check_pair(&class, harness)?;
+    route.apply()?;
+    Ok((route, class))
 }
 
 /// A refusal recorded against this call's agent, exit 78.

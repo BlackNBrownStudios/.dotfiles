@@ -83,6 +83,13 @@ EOF
   refute_output --partial 'evil.example'
 }
 
+@test "an unreadable scrub list refuses the run instead of skipping the scrub" {
+  AGENTCTL_SCRUB_LIST="$BATS_TEST_TMPDIR/missing.list" \
+    run "$RUN" --role fixture --route safe --data-class personal --explain
+  assert_failure 78
+  assert_output --partial 'scrub list is unreadable'
+}
+
 @test "a clean environment reports (none), so the line is not a stuck string" {
   run "$RUN" --role fixture --route safe --data-class personal --explain
   assert_success
