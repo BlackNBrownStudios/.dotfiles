@@ -49,6 +49,19 @@ impl Row {
         notes(&[&self.sheet()[..], tail].concat())
     }
 
+    /// A row of TEXT with its DETAIL line added to the sheet as agent-land's: the add's exit and output.
+    pub(super) fn add(&self, detail: &str, text: &str) -> (i32, String) {
+        self.notes(&[
+            "add",
+            "--origin",
+            "agent-land",
+            "--detail",
+            detail,
+            "--",
+            text,
+        ])
+    }
+
     /// `<board>:<key>`.
     pub fn id(&self) -> String {
         format!("{}:{}", self.board, self.key)
@@ -363,15 +376,7 @@ impl Land {
             row_tags(&self.c.of("priority"), &self.c.of("tags"))
         );
         let detail = format!("item: {item}");
-        let (rc, out) = row.notes(&[
-            "add",
-            "--origin",
-            "agent-land",
-            "--detail",
-            &detail,
-            "--",
-            &full,
-        ]);
+        let (rc, out) = row.add(&detail, &full);
         let id = marker_id(&out);
         let board = &row.board;
         match (rc, id) {

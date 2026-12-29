@@ -6,6 +6,7 @@ use std::process::Command;
 
 use super::Land;
 use crate::json;
+use crate::kept::Ran;
 use crate::land::body;
 use crate::land::gate::ctx::{git, last, piped, run};
 use crate::land::plumb::lastline;
@@ -622,39 +623,26 @@ impl Land {
             run: format!("deploy-step {slug}"),
             after,
         };
-        let mut session = false;
-        let r = loop {
-            let mut args = vec![
-                "add",
-                "--project",
-                project,
-                "--priority",
-                "high",
-                "--from",
-                &from,
-                "--slug",
+        let base = [
+            "add",
+            "--project",
+            project,
+            "--priority",
+            "high",
+            "--from",
+            &from,
+            "--slug",
+            &slug,
+            "--tags",
+            &tags,
+        ];
+        let Some((r, session)) = self.add_tries(label, &slug, &base, &text, &mut mode) else {
+            return self.deploy_row(
                 &slug,
-                "--tags",
                 &tags,
-            ];
-            args.extend(mode.flags());
-            args.push(&text);
-            let r = self.c.aq(&args);
-            let l = last(&r);
-            if label == "deploy" && l.starts_with("agent-queue: --run ") {
-                eprintln!("{label}: warning: {slug}: {l}");
-                return self.deploy_row(
-                    &slug,
-                    &tags,
-                    &step,
-                    "is a job the queue refused for its runner",
-                );
-            }
-            let Some(warn) = mode.step_back(&l) else {
-                break r;
-            };
-            session |= !mode.job;
-            eprintln!("{label}: warning: {slug} {warn}: {l}");
+                &step,
+                "is a job the queue refused for its runner",
+            );
         };
         let form = mode.form(session);
         match r.rc {
@@ -668,6 +656,36 @@ impl Land {
             _ => eprintln!("{label}: not added ({}): agent-queue add --project {project} --priority high --from {from} --slug {slug} --tags '{tags}'{} '{title}'", last(&r), mode.shown()),
         }
         r.rc == 0
+    }
+
+    /// The add of BASE, MODE's flags and TEXT, tried again as step_back says: its result and whether a refused runner
+    /// made it a session, or None for a deploy job the queue refused for its runner, which is a row's (deploy_row),
+    /// since the queue takes an after-deploy slug only as a job (ar-12015).
+    fn add_tries(
+        &self,
+        label: &str,
+        slug: &str,
+        base: &[&str],
+        text: &str,
+        mode: &mut Mode,
+    ) -> Option<(Ran, bool)> {
+        let mut session = false;
+        loop {
+            let mut args = base.to_vec();
+            args.extend(mode.flags());
+            args.push(text);
+            let r = self.c.aq(&args);
+            let l = last(&r);
+            if label == "deploy" && l.starts_with("agent-queue: --run ") {
+                eprintln!("{label}: warning: {slug}: {l}");
+                return None;
+            }
+            let Some(warn) = mode.step_back(&l) else {
+                return Some((r, session));
+            };
+            session |= !mode.job;
+            eprintln!("{label}: warning: {slug} {warn}: {l}");
+        }
     }
 
     /// A deploy step no job runs (WHY: prose, or a runner the queue refuses) is a row of its own on the project's agent
@@ -693,15 +711,7 @@ impl Land {
             self.c.pr_ref,
             json::head(&self.oid, 12)
         );
-        let (rc, out) = row.notes(&[
-            "add",
-            "--origin",
-            "agent-land",
-            "--detail",
-            &detail,
-            "--",
-            &text,
-        ]);
+        let (rc, out) = row.add(&detail, &text);
         let (board, id) = (&row.board, super::record::marker_id(&out).unwrap_or("?"));
         match rc {
             0 => println!("deploy: {slug} {why}, so it is row {board}:{id}: {step}"),
