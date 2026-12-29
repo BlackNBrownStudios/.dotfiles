@@ -1,13 +1,13 @@
 //! The hand-off of a landing whose session has waited out the prompt cache: the item goes to review awaiting its PR,
 //! with a note a fresh session lands it from.
 
-use super::{Gate, Land};
-use crate::land::gate::ctx::{git, last};
+use super::{git_read, Gate, Land};
+use crate::land::gate::ctx::last;
 use crate::land::gate::Stop;
 
 pub(super) const HANDED_OFF: i32 = 6; // mechanism: the exit one-shot and the wind-down read as handed off
 /// A repo's own gate and landing, which takes the seat its landing lane reads.
-const REPO_LAND_WRAPPER: &str = include_str!("repo-wrapper.txt");
+pub(super) const REPO_LAND_WRAPPER: &str = include_str!("repo-wrapper.txt");
 
 /// S as `printf %q` writes it: bare when plain, else each special character behind a backslash.
 fn word_of(s: &str) -> String {
@@ -29,6 +29,10 @@ fn cwd() -> String {
 
 /// The handoffs store's directory, made on use; its own refusal goes to stderr.
 fn store() -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    if let Some(root) = crate::test_util::calls::var("AGENT_STORE_DIR") {
+        return Some(std::path::Path::new(&root).join("handoffs"));
+    }
     agent_core::store_write_dir!("handoffs")
         .inspect_err(|e| eprintln!("{e:#}"))
         .ok()
@@ -104,7 +108,7 @@ impl Land {
     /// wrapper, since a bare agent-land never takes its seat (ar-8795).
     fn handoff_cmd(&self) -> (String, &'static str) {
         let c = &self.c;
-        let top = git(&["rev-parse", "--show-toplevel"]).unwrap_or_else(|_| cwd());
+        let top = git_read(&["rev-parse", "--show-toplevel"]).unwrap_or_else(|_| cwd());
         let own = format!("{top}/{}", REPO_LAND_WRAPPER.trim_end());
         let plain =
             c.verdict.is_empty() && self.sup.is_empty() && self.repo_from.is_empty() && !self.admin;
