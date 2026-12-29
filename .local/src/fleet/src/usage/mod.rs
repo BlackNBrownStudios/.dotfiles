@@ -1,6 +1,6 @@
-//! agent-usage's Rust side: what a Claude session cost, in tokens, models, wall time and dollars.
-//! The verbs in [`VERBS`] run native behind its front; the bash entry keeps the rest, and its
-//! header is the one usage text.
+//! agent-usage: what a Claude session cost, in tokens, models, wall time and dollars, and what the
+//! fleet pays this month (`budget`). Native in full: [`cli`] serves every verb in [`VERBS`], and
+//! `usage.txt` is the one usage text.
 //!
 //! Two sources, and they are not equivalent:
 //! 1. Prometheus: Claude Code's own OTel metrics, keyed by `session_id`, which is also the
@@ -20,6 +20,7 @@
 //! the registry and nothing else. `session` and `backfill` may query Prometheus.
 
 pub mod backfill;
+pub mod budget;
 pub mod burn;
 mod burn_lanes;
 mod burn_peers;
@@ -58,12 +59,28 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("export", export::run),
     ("fleet-cost", fleet_cost::run),
     ("wakes", wakes::run),
+    ("budget", budget::run),
 ];
 
-/// agent-usage has no store ops: `store` is a usage error, as any other unknown verb is.
-pub fn store(_args: &[String]) -> i32 {
-    eprintln!("agent-usage: store has no ops");
-    2
+const USAGE: &str = include_str!("usage.txt");
+
+/// The whole command line: a verb in [`VERBS`] runs, no verb or `-h` prints the usage, and an
+/// unknown one is refused with it.
+pub fn cli(args: &[String]) -> i32 {
+    let (verb, rest) = match args.split_first() {
+        Some((verb, rest)) => (verb.as_str(), rest),
+        None => ("", args),
+    };
+    if matches!(verb, "" | "-h" | "--help" | "help") {
+        return put(USAGE);
+    }
+    match VERBS.iter().find(|(name, _)| *name == verb) {
+        Some((_, run)) => run(rest),
+        None => {
+            eprint!("agent-usage: unknown command '{verb}'\n{USAGE}");
+            1
+        }
+    }
 }
 
 /// A verb's command line: its one positional (the last wins) and its flags.

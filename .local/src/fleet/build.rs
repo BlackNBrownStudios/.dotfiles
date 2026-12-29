@@ -38,8 +38,7 @@ fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-const TOOLS: [&str; 5] = [
-    "agent-usage",
+const TOOLS: [&str; 4] = [
     "fleet-bench",
     "fleet-dispatch",
     "judge-eval",

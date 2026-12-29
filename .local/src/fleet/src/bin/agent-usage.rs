@@ -1,5 +1,5 @@
-//! agent-usage's front: usage::VERBS run natively; the bash entry serves the remaining commands.
+//! agent-usage: native in full (usage::cli), with no bash entry.
 
 fn main() {
-    fleet::front::main_with("agent-usage", fleet::usage::store, fleet::usage::VERBS)
+    fleet::front::main_native("agent-usage", fleet::usage::cli)
 }
