@@ -55,7 +55,8 @@ if [ -n "$edit_path" ]; then
   # name (an archived plan) would have dispatch read the new text's phases by the numbers those items
   # landed (planscan::plan_landed), so it is denied; any other new file has no box to keep.
   if [ ! -e "$edit_path" ]; then
-    qdone=${AGENT_QUEUE_DIR:-$HOME/.agent/queue}/done
+    # shellcheck source=/dev/null
+    qdone=$(. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.local/lib/agent-store.sh" && store_dir queue)/done || exit 0
     [ "$(jq -r '.tool_name' <<<"$INPUT")" = Write ] && [ -d "$qdone" ] \
       && grep -rqF -e "$edit_path" -e "~/${edit_path#"$HOME"/}" "$qdone" 2>/dev/null \
       && deny "plan-standard: done items still name the plan path $edit_path, so dispatch would read a new plan written there as landing their phases (ar-10607). Write it to $fresh."

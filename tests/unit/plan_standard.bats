@@ -318,9 +318,9 @@ write() {
   assert_output --partial 'has P1 ticked'
   # A new plan written to a path its plan left (archived) that done items still name is denied; a path no
   # item names is a new plan like any other.
-  export AGENT_QUEUE_DIR="$HOME/.agent/queue"
-  mkdir -p "$AGENT_QUEUE_DIR/done/2026-12-18"
-  printf 'slug: ar-1\nstatus: ok\nplan: %s\nphases: 1\npr: o/r#1\n---\nP1 one\n' "$live/gone.md" > "$AGENT_QUEUE_DIR/done/2026-12-18/a-ar-1.md"
+  done_dir="$HOME/.agent/queue/done/2026-12-18"
+  mkdir -p "$done_dir"
+  printf 'slug: ar-1\nstatus: ok\nplan: %s\nphases: 1\npr: o/r#1\n---\nP1 one\n' "$live/gone.md" > "$done_dir/a-ar-1.md"
   run write "$live/gone.md" $'# new\n\n## Phases\n\n- [ ] P1 other\n'
   assert_output --partial 'done items still name the plan path'
   assert_output --partial "Write it to $live/gone-2.md"
