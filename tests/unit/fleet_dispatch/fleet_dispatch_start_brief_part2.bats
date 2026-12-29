@@ -209,7 +209,7 @@ load 'common'
 
 # 2026-11-12: every restored or scratch-sent hand session came back labelled dispatch, and so
 # did each window the human opened in it with Prefix+c.
-@test "start --resume of a hand item (no origin) does not tag the session; the item records no origin (ar-11643)" {
+@test "start --resume of a hand item (no origin) does not tag the session; the item records no origin, a scratch one keeps scratch (ar-11643)" {
   project game beta "$SANDBOX/repos/game"
   started_item mine hub:dotfiles
   : > "$NOTES_FIXTURE/tmux.sessions.default"
@@ -220,6 +220,15 @@ load 'common'
   f=$(qitem running mine)
   # No origin: origin=resume would read as a fleet item, whose next resume carries the model pin.
   assert_equal "$(qfield "$f" session)|$(qfield "$f" origin)|$(qfield "$f" sessions)" 'default:mine||abc-123'
+  # A scratch send's item keeps scratch, and only a fleet item resumed records origin=resume.
+  started_item sent hub:dotfiles scratch
+  started_item ran hub:dotfiles run
+  for s in sent:def-456 ran:ghi-789; do
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" start --server default --session "${s%%:*}" \
+      --cwd "$SANDBOX/repos/game" --resume "${s#*:}" --item "${s%%:*}"
+    assert_success
+  done
+  assert_equal "$(qfield "$(qitem running sent)" origin)|$(qfield "$(qitem running ran)" origin)" 'scratch|resume'
 }
 
 

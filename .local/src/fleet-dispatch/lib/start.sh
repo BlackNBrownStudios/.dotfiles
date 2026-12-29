@@ -233,7 +233,7 @@ start_resumed() {
   # scratch send's) unless the caller names one (START_ORIGIN), so origin=resume always means a fleet
   # item resumed, which keeps its model pin on the next resume or account move (fleet_started,
   # ar-11643); `by` resume holds no run slot (live_runs).
-  was=$(jq -r '.origin // empty' <<<"${it:-null}"); [ -n "$was" ] || agent_work=''
+  kept=$(jq -r '.origin // empty' <<<"${it:-null}"); [ -n "$kept" ] || agent_work=''; case "${START_ORIGIN:-}:$kept" in : | :scratch) ;; *) kept=$origin ;; esac
   if [ -n "$rh" ]; then
     [ -z "$prompt" ] || { say "start: --prompt resumes a claude conversation, not a $rh thread"; return 2; }
     [ -z "$DISPATCH_SANDBOX_PROFILE" ] || { say "start: $item runs on $rh, which cannot enforce lane sandbox '$DISPATCH_SANDBOX_PROFILE'; nothing started"; return 2; }
@@ -252,8 +252,7 @@ start_resumed() {
   fi
   # A window joined into a live session is one Claude among others there, so the item does not
   # take that session: reap goes by its `sessions:` ids instead (claude_gone).
-  rec=("origin=$origin"); case "${START_ORIGIN:-}:$was" in : | :scratch) rec=("origin=$was") ;; esac
-  [ -n "$joined" ] || rec+=("session=$server:$session")
+  rec=("origin=$kept"); [ -n "$joined" ] || rec+=("session=$server:$session")
   # --resume keeps the conversation's session id, so that is the one the item claims.
   [ -z "$item" ] || { agent-queue set "$item" "${rec[@]}" >/dev/null && agent-queue claim "$item" --sid "$resume" >/dev/null; } ||
     say "restored $session, but could not record it on queue item $item"
@@ -444,7 +443,7 @@ start_mark() { st_times+="${st_times:+, }$1 $(( SECONDS - ${st_mark:-$SECONDS} )
 #                           only): how agent-ask reopen hands an ended session the answer to its ask.
 #                           It leaves the pane it opened in START_PANE, which its caller clears (restore_world tags it).
 cmd_start() {
-  local base='' start_now='' queue_only='' START_NOW='' PROMOTE_RESTART='' PROMOTE_HAND=1 project='' prof='' lane=human agent_work=1 was='' key='' server='' model='' pin='' brief_file='' trn='' drc='' \
+  local base='' start_now='' queue_only='' START_NOW='' PROMOTE_RESTART='' PROMOTE_HAND=1 project='' prof='' lane=human agent_work=1 kept='' key='' server='' model='' pin='' brief_file='' trn='' drc='' \
     resume='' cwd='' session='' window='' joined='' target='' area='' item='' it='' ready='' harness='' prompt='' sid='' srt_out='' on='' verdict='' host='' hjson='' hwhy='' rh='' qmode='' brief cmd label origin acct rec size
   local st_times='' st_mark=$SECONDS st_t0=$SECONDS
   start_parse_args "$@" || return
