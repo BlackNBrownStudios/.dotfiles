@@ -240,13 +240,11 @@ pub fn ladder_counts(items: &[Value], harness: &str) -> Result<usize, String> {
     Ok(n)
 }
 
-pub(crate) const OPS: &Ops = &[
-    ("ladder-counts", &["--harness"], 0, |c| {
-        let n = ladder_counts(&slurp(&c.stdin_text()?)?, need(c, "--harness")?)?;
-        emit(n.to_string());
-        Ok(0)
-    }),
-];
+pub(crate) const OPS: &Ops = &[("ladder-counts", &["--harness"], 0, |c| {
+    let n = ladder_counts(&slurp(&c.stdin_text()?)?, need(c, "--harness")?)?;
+    emit(n.to_string());
+    Ok(0)
+})];
 
 /// harness_launcher: the wrapper that runs harness `h`, its `launcher` in the harness map at `path`
 /// when jq reads one as true, else `h` itself (no map, no entry, a map that is no JSON).
@@ -518,13 +516,33 @@ mod tests {
     #[test]
     fn canary_superseded_is_an_earlier_week_canary_outside_an_ablation() {
         let it = |t: &str| json::parse(t).unwrap();
-        assert!(canary_superseded(&it(r#"{"from":"canary","title":"check(canary): a 2026w52"}"#), "2026w53"));
-        assert!(canary_superseded(&it(r#"{"from":"canary","task":"check(canary): b 2026w52 codex/sol@high"}"#), "2026w53"));
+        assert!(canary_superseded(
+            &it(r#"{"from":"canary","title":"check(canary): a 2026w52"}"#),
+            "2026w53"
+        ));
+        assert!(canary_superseded(
+            &it(r#"{"from":"canary","task":"check(canary): b 2026w52 codex/sol@high"}"#),
+            "2026w53"
+        ));
         // NEGATIVE CONTROL: its own week, an ablation cell, a weekless title and an item not from canary
-        assert!(!canary_superseded(&it(r#"{"from":"canary","title":"check(canary): c 2026w53"}"#), "2026w53"));
-        assert!(!canary_superseded(&it(r#"{"from":"canary","title":"check(canary): d 2026w52 claude#domain","context":"domain"}"#), "2026w53"));
-        assert!(!canary_superseded(&it(r#"{"from":"canary","title":"check(canary): e"}"#), "2026w53"));
-        assert!(!canary_superseded(&it(r#"{"from":"human","title":"check(canary): f 2026w52"}"#), "2026w53"));
+        assert!(!canary_superseded(
+            &it(r#"{"from":"canary","title":"check(canary): c 2026w53"}"#),
+            "2026w53"
+        ));
+        assert!(!canary_superseded(
+            &it(
+                r#"{"from":"canary","title":"check(canary): d 2026w52 claude#domain","context":"domain"}"#
+            ),
+            "2026w53"
+        ));
+        assert!(!canary_superseded(
+            &it(r#"{"from":"canary","title":"check(canary): e"}"#),
+            "2026w53"
+        ));
+        assert!(!canary_superseded(
+            &it(r#"{"from":"human","title":"check(canary): f 2026w52"}"#),
+            "2026w53"
+        ));
     }
 
     #[test]
