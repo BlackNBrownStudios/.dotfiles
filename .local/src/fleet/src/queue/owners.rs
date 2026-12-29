@@ -246,6 +246,11 @@ impl Item {
                 && self.sessions.split(' ').any(|x| x == sid))
     }
 
+    /// The session `sid` works this item: its `sessions:` lists it. False for no id.
+    pub fn builds_for(&self, sid: &str) -> bool {
+        !sid.is_empty() && self.sessions.split(' ').any(|x| x == sid)
+    }
+
     /// `of_session` reads its `sessions:`: its `session:` is not `me` but is empty or `me` past
     /// its `<host>@`.
     pub fn reads_sessions(&self, me: &str) -> bool {
