@@ -418,7 +418,9 @@ mod tests {
             "hold:ar-8003-rewrites (since 2026-12-28T15:54:28-0800 by hub/dotfiles:1: paused)";
         let items = [
             it("paused", pause, "{}"),
-            // none of these: a desk turn, a failed check, its own PR, a branch, no row
+            it("owned", pause, r##"{"open_pr":"o/r#4"}"##),
+            it("branched", pause, r#"{"branch":"b"}"#),
+            // none of these: a desk turn, a failed check, no row
             it("turn", "hold:mac-desktop (behind ar-2, auth)", "{}"),
             it("starting", "hold:mac-desktop (behind ar-2, starting)", "{}"),
             it(
@@ -427,12 +429,10 @@ mod tests {
                 "{}",
             ),
             it("unread", "hold:x (agent-hold check failed, exit 2)", "{}"),
-            it("owned", pause, r##"{"open_pr":"o/r#4"}"##),
-            it("branched", pause, r#"{"branch":"b"}"#),
             it("norow", pause, r#"{"row":""}"#),
         ];
-        assert_eq!(roots(&items), ["paused"]);
-        assert_eq!(held(&items), ["paused"]);
+        assert_eq!(roots(&items), ["paused", "owned", "branched"]);
+        assert_eq!(held(&items), ["paused", "owned", "branched"]);
         assert_eq!(Queue::of(&items, 0).roots()[0].1, pause);
     }
 
