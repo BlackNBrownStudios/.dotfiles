@@ -32,10 +32,10 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
 }
 
 @test "an installer build runs in its own scope with a MemoryMax, jobs capped by it, as the OOM killer's first pick (ar-10035)" {
-  # 8 CPUs would give 4 jobs; 6400 MiB of budget holds 2 jobs of BUILD_JOB_MB (3111).
-  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run build_local_rust_tools timebox
+  # 8 CPUs would give 4 jobs; 6500 MiB of budget holds 2 jobs of BUILD_JOB_MB (3211).
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox
   assert_success
-  run grep -c '^systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=6400M -p MemorySwapMax=0 .*choom -n 1000 -- cargo build --release --bin timebox$' "$LOG"
+  run grep -c '^systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=6500M -p MemorySwapMax=0 .*choom -n 1000 -- cargo build --release --bin timebox$' "$LOG"
   assert_output 1
   run grep '^cargo ' "$LOG"
   assert_output 'cargo build --release --bin timebox jobs=2 nice=19'
@@ -51,9 +51,9 @@ dropin() {
 @test "build_jobs is half the CPUs, capped by the memory budget and never 0 (ar-11107)" {
   source "$REPO_ROOT/.local/lib/build-scope.sh"
   PATH="$BIN:$PATH"
-  DOTFILES_AUTOPULL_BUILD_MEM_MB=64000 run build_jobs
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=65000 run build_jobs
   assert_output 4
-  DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run build_jobs
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_jobs
   assert_output 2
   DOTFILES_AUTOPULL_BUILD_MEM_MB=1000 run build_jobs
   assert_output 1
@@ -62,16 +62,16 @@ dropin() {
 @test "a build's scope is held to the host's agent_cpus, its jobs half of that set (ar-10762)" {
   dropin app-agentctl.slice 2-3
   dropin agent-web.service 2-3
-  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run build_local_rust_tools timebox
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox
   assert_success
-  run grep -c '^systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=6400M -p MemorySwapMax=0 -p AllowedCPUs=2-3 choom ' "$LOG"
+  run grep -c '^systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=6500M -p MemorySwapMax=0 -p AllowedCPUs=2-3 choom ' "$LOG"
   assert_output 1
-  # 8 CPUs and 6400 MiB would give 2 jobs; the 2 CPUs of agent_cpus give 1.
+  # 8 CPUs and 6500 MiB would give 2 jobs; the 2 CPUs of agent_cpus give 1.
   run grep -c '^cargo build --release --bin timebox jobs=1 nice=19$' "$LOG"
   assert_output 1
   # DOTFILES_AUTOPULL_BUILD_CPUS wins over the drop-ins, a list with a space included.
   : >"$LOG"
-  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 DOTFILES_AUTOPULL_BUILD_CPUS='2-11 18-27' run build_local_rust_tools timebox
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 DOTFILES_AUTOPULL_BUILD_CPUS='2-11 18-27' run build_local_rust_tools timebox
   run grep -c -- '-p AllowedCPUs=2-11 18-27 choom ' "$LOG"
   assert_output 1
 }
@@ -80,22 +80,22 @@ dropin() {
   dropin app-agentctl.slice 2-3
   stub systemd-run 'printf "systemd-run %s\n" "$*" >>"'"$LOG"'"; case " $* " in *" AllowedCPUs="*" true "*) exit 1 ;; *" true "*) exit 0 ;; esac
 while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; exec "$@"'
-  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run build_local_rust_tools timebox
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox
   assert_success
-  run grep -c '^systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=6400M -p MemorySwapMax=0 choom ' "$LOG"
+  run grep -c '^systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=6500M -p MemorySwapMax=0 choom ' "$LOG"
   assert_output 1
   run grep -c '^cargo build --release --bin timebox jobs=1 nice=19$' "$LOG"
   assert_output 1
 }
 
 @test "negative control: drop-ins that disagree, or none, leave the build on every CPU (ar-10762)" {
-  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run build_local_rust_tools timebox
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox
   assert_success
   run grep -c 'AllowedCPUs' "$LOG"
   assert_output 0
   dropin app-agentctl.slice 2-3
   dropin agent-web.service 0-3
-  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run build_local_rust_tools timebox
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox
   assert_success
   run grep -c 'AllowedCPUs' "$LOG"
   assert_output 0
@@ -105,7 +105,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
 
 @test "a host whose user manager refuses the scope still builds, unscoped (ar-10035)" {
   stub systemd-run 'printf "systemd-run %s\n" "$*" >>"'"$LOG"'"; exit 1'
-  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run build_local_rust_tools timebox
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox
   assert_success
   run grep -c 'MemoryMax=' "$LOG"
   assert_output 0
@@ -138,16 +138,16 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   run build_mem_mb
   assert_output "$ram"
   slice_fixture "$BATS_TEST_TMPDIR/cg" 1000 0
-  DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run build_mem_mb
-  assert_output 6400
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_mem_mb
+  assert_output 6500
 }
 
 @test "an installer build is held to the room the user slice has once it holds the slot (ar-11029)" {
-  # hp-victus's 9216 MiB with 5900 used: 9216 - 1152 - 4400 - 200 = 3464, under the 6400 a build may ask for.
-  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 5900
-  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run build_local_rust_tools timebox
+  # hp-victus's 9216 MiB with 5800 used: 9216 - 1152 - 4300 - 200 = 3564, under the 6500 a build may ask for.
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 5800
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox
   assert_success
-  run grep -c -- '-p MemoryMax=3464M .*cargo build --release --bin timebox$' "$LOG"
+  run grep -c -- '-p MemoryMax=3564M .*cargo build --release --bin timebox$' "$LOG"
   assert_output 1
   run grep '^cargo ' "$LOG"
   assert_output 'cargo build --release --bin timebox jobs=1 nice=19'
@@ -187,21 +187,21 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
   run build_slot 0
   assert_failure 76
-  assert_output 'waiting for memory: a build needs 3422 MiB and the user slice has 1208 MiB of room'
+  assert_output 'waiting for memory: a build needs 3532 MiB and the user slice has 1208 MiB of room'
   # A step that compiles nothing needs less, and starts in the same room.
   run build_slot 0 "$BUILD_LIGHT_MB"
   assert_success
   # The wait's own sleep is where the session ends, so the test waits on no clock.
   # The slot is free by then, so a build that fits is never held back by one waiting for memory.
-  sleep() { ! command -v flock >/dev/null || flock -n "$BUILD_SLOT" echo slept; slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 5900; }
+  sleep() { ! command -v flock >/dev/null || flock -n "$BUILD_SLOT" echo slept; slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 5800; }
   after() { build_slot 600 && build_mem_mb; }
-  DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run after
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run after
   assert_success
-  assert_output $'waiting for memory: a build needs 3422 MiB and the user slice has 1208 MiB of room\nslept\n3464'
+  assert_output $'waiting for memory: a build needs 3532 MiB and the user slice has 1208 MiB of room\nslept\n3564'
   # Negative control: with no limit on the slice a build never waits.
   slice_fixture "$BATS_TEST_TMPDIR/cg" max 8156
-  DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run after
-  assert_output 6400
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run after
+  assert_output 6500
 }
 
 @test "a build that gets the slot while the deploy holds its claim lets it go and waits, and the deploy builds first (ar-11632)" {
@@ -270,7 +270,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   slot="$XDG_CACHE_HOME/dotfiles-autopull/build/build.lock"
   # -E 9: a held lock exits 9, so a missing lock file (another exit) cannot read as held.
   stub cargo 'flock -n -E 9 "'"$slot"'" true; echo "slot rc=$?" >>"'"$LOG"'"'
-  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run build_local_rust_tools timebox
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox
   assert_success
   run grep '^slot ' "$LOG"
   assert_output 'slot rc=9'
@@ -284,14 +284,14 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   cp "$REPO_ROOT/.local/lib/"{build-scope,crate-links}.sh "$HOME/.dotfiles/.local/lib/"
   printf '#!/bin/sh\n' >"$HOME/.dotfiles/.local/src/timebox/target/release/timebox"
   chmod +x "$HOME/.dotfiles/.local/src/timebox/target/release/timebox"
-  PATH="$BIN:$PATH" FLEET_PREBUILT_TOOLS=1 DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run build_local_rust_tools timebox agent-panel
+  PATH="$BIN:$PATH" FLEET_PREBUILT_TOOLS=1 DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox agent-panel
   assert_success
   [ "$(readlink "$HOME/.local/bin/timebox")" = "$HOME/.dotfiles/.local/src/timebox/target/release/timebox" ]
   run grep -c '^cargo ' "$LOG"
   assert_output 1
   # Negative control: unset, the binary in place is built over like any other.
   : >"$LOG"
-  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run build_local_rust_tools timebox
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox
   run grep -c '^cargo ' "$LOG"
   assert_output 1
 }
@@ -328,7 +328,7 @@ STUB
 @test "an installer build of a workspace member's bin runs in that member's dir, so cargo selects that package alone; timebox builds at its own root (ar-10965)" {
   # From .local/src cargo selects every member: fleet's default `front` then lands in hub-core's build and fails it.
   stub cargo 'printf "cargo %s in %s\n" "$*" "$PWD" >>"'"$LOG"'"'
-  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run build_local_rust_tools hub timebox agent-queue
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools hub timebox agent-queue
   assert_success
   run grep '^cargo ' "$LOG"
   assert_output "$(printf '%s\n' "cargo build --release --bin hub in $HOME/.dotfiles/.local/src/hub-tui" \
