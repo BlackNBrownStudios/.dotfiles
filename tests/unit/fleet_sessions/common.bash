@@ -8,7 +8,6 @@ setup() {
   sandbox_init basic
   agent_conf_seed   # fleet-shepherd due reads its pass timing as settings
   export FLEET_SHEPHERD_DIR="$HOME/.agent/shepherd"
-  export FLEET_MAIN_TTL=0 # each test's gh answers decide
   # The run ledger stand-in: `runs <repo>` answers every $LEDGER_DIR/<branch>.json (see ledger),
   # no runs when there is none, and fails like a stale sync while $LEDGER_DIR/FAIL exists, or like a
   # ledger down for every repo (exit 5, the file's line on stderr: a rate limit) while $LEDGER_DIR/DOWN does.
@@ -23,8 +22,6 @@ setup() {
   # No estimates unless a test writes one: the host's fleet-bench reads the host's sessions, and a
   # failed read there is named unreadable (fleet-bench eta), so a test must never reach it.
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-bench"; chmod +x "$SANDBOX/bin/fleet-bench"
-  # The age at which a dispatch hold rides along as the Stopped line; unset, --write names it unreadable.
-  export DISPATCH_STARVED_MIN=60
   ss_script <<'SS'
 echo "$*" >> "$LEDGER_DIR/calls"
 case "$1" in
@@ -70,8 +67,52 @@ SS
   # sets FLEET_HOST to the hostname, so on razer-laptop the fake worker read as this machine (ar-8490).
   # A test that plays the worker exports FLEET_HOST=razer-laptop itself.
   export FLEET_HOST=state
-  source_untraced "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions"
+  export FLEET_STATE_FILE="$XDG_STATE_HOME/fleet/state.json"
+  # Marked before a test sets one, so its plain assignment reaches the binary.
+  export MAIN_CACHE MAIN_STALE_HOURS FLEET_IDLE_MIN FLEET_SHELL_STALE_MIN
+  # Shared libs whose functions some tests call themselves
+  local lib
+  for lib in origin-repo pr-ci agent-merge-proof fleet-worker-panel plan-phases; do
+    source_untraced "$REPO_ROOT/.local/lib/$lib.sh"
+  done
 }
+
+# The reads and ledger verbs a test asks one at a time, each the binary's own `store <op>`
+# (src/sessions/cli.rs), and the two views under the names the tests call them by.
+fs() { "$REPO_ROOT/.local/bin/fleet-sessions" "$@"; }
+explain() { fs explain "$@"; }
+close_view() { fs close "$@"; }
+rows() { fs store collect --cache "$(mktemp -d "$SANDBOX/rows.XXXXXX")" --close-self "${CLOSE_SELF:-}"; }
+
+nudged() { fs store nudged -- "$@"; }
+escalated() { fs store escalated -- "$@"; }
+escalate() { fs store escalate -- "$@"; }
+mark() {
+  case "${1:-}" in
+    --close|--release) fs store "mark-${1#--}" -- "${@:2}" ;;
+    *) fs store mark -- "$@" ;;
+  esac
+}
+
+session_bucket() { fs store bucket -- "$@"; }
+session_finished() { fs store finished -- "$@"; }
+work_blockers() { fs store blockers -- "$@"; }
+
+main_state() { fs store main-state; }
+pr_stuck() { fs store pr-stuck; }
+phases_word() { fs store phases-word -- "$@"; }
+pr_made_here() { fs store pr-made-here -- "$@"; }
+
+live_wait() { fs store live-wait --snap "${PROC_SNAP:-}" --wait "${3:-}" -- "$1" "${2:-0}"; }
+watched_gate() { fs store watched-gate --cwd "${2:-}" -- "$1"; }
+self_wait() { fs store self-wait -- "$1"; }
+
+# in_pass <op> <word>...: an op over a pass, its scratch dir $CACHE; CLOSE_SELF names a `close --self` pass.
+in_pass() { fs store "$1" --cache "${CACHE:-}" --close-self "${CLOSE_SELF:-}" -- "${@:2}"; }
+pr_of_head() { in_pass pr-of-head "$@"; }
+branch_runs() { in_pass branch-runs "$@"; }
+gate_ci() { in_pass gate-ci "$@"; }
+activity_line() { in_pass activity "$@"; }
 
 # A test that starts stand-in processes lists them here, so they die even when it fails.
 teardown() {
@@ -305,7 +346,6 @@ forgejo_stale_fixture() {
 # explain_state: a state document with one session, in $FLEET_STATE_FILE.
 explain_state() {
   export FLEET_STATE_FILE="$SANDBOX/state.json" TZ=UTC
-  STATE_FILE="$FLEET_STATE_FILE"
   # bounded: a test fixture value
   jq -n --argjson e "$(( $(date +%s) - 180 ))" '{generated_epoch: $e, sessions: [{
     target: "lab/s1:1", bucket: "WORKING", session_id: "sid-1", branch: "feat/x", pr: "9", reason: "shell",
@@ -363,13 +403,12 @@ main_change() {
   git -C "$SANDBOX/wt" fetch -q origin
 }
 
-# closed <jq row>: the row jq builds, as `store close-verdict` writes it (src/sessions/close.rs, the
+# closed <jq row>: the row jq builds, as `close --judge` writes it (src/sessions/close.rs, the
 # close flow in fleet-states.md), at a 60 minute idle timer and a 24 hour chat timer. SELF names the
-# session asking about itself (close --self). KEEP_HAND_OPEN is the session.KEEP_HAND_OPEN switch,
-# true here (the registry default is false) so the stay and chat cases hold until a test turns it off.
+# session asking about itself (close --self).
 closed() {
-  jq -nc "$1" | FLEET_IDLE_CLOSE_MIN=60 FLEET_CHAT_CLOSE_H=24 FLEET_KEEP_HAND_OPEN="${KEEP_HAND_OPEN:-true}" \
-    CLOSE_SELF="${SELF:-}" close_verdicts
+  jq -nc "$1" | FLEET_IDLE_CLOSE_MIN=60 FLEET_CHAT_CLOSE_H=24 \
+    fs close --judge "${SELF:-}"
 }
 
 # verdict <row json>: the row's close verdict as "<verdict>: <why>". The base row is a lab session,
@@ -420,30 +459,8 @@ killed_gate_transcript() {
 JSONL
 }
 
-# pending_wakes reads a transcript's CronCreate results ("Scheduled recurring job <id>") less its CronDelete
-# ones ("Cancelled job <id>"); a "cron" line is a live recurring job.
-cron_line() {   # <ts> <result text>
-  jq -nc --arg ts "$1" --arg c "$2" '{type: "user", timestamp: $ts, message: {content: [{type: "tool_result", tool_use_id: "t", content: $c}]}}'
-}
-
-# A session-only job a --resume carried over keeps firing: its "Running scheduled task" rows
-# (scheduled_task_fire, taskId = the job id) after the claude start prove it live (ar-2604: hub/dotfiles:1).
-fire_line() {   # <ts> <task id>
-  jq -nc --arg ts "$1" --arg id "$2" '{type: "system", subtype: "scheduled_task_fire", content: "Running scheduled task (Nov 16 9:36am)", timestamp: $ts, taskId: $id}'
-}
-
-# pending_wakes <transcript> <start epoch|-> <now epoch>: what will wake the session by itself, read from the
-# shapes Claude Code writes (probed 2026-11-20 for ar-3598): a tool_result line with its toolUseResult, the
-# assistant tool_use of ScheduleWakeup, the <task-notification> and the TaskStop result that end a Monitor.
+# result_line: a tool_result line with its toolUseResult, the shape Claude Code writes (probed 2026-11-20 for ar-3598).
 result_line() {   # <ts> <result text> <toolUseResult json>
   # bounded: a test fixture value
   jq -nc --arg ts "$1" --arg c "$2" --argjson r "$3" '{type: "user", timestamp: $ts, toolUseResult: $r, message: {content: [{type: "tool_result", tool_use_id: "t", content: $c}]}}'
-}
-wakeup_line() {   # <ts> <ScheduleWakeup input json>
-  # bounded: a test fixture value
-  jq -nc --arg ts "$1" --argjson i "$2" '{type: "assistant", timestamp: $ts, message: {content: [{type: "tool_use", id: "w", name: "ScheduleWakeup", input: $i}]}}'
-}
-notice_line() {   # <ts> <task id> <status>
-  jq -nc --arg ts "$1" --arg id "$2" --arg s "$3" '{type: "queue-operation", operation: "enqueue", timestamp: $ts,
-    content: "<task-notification>\n<task-id>\($id)</task-id>\n<tool-use-id>t</tool-use-id>\n<status>\($s)</status>\n<summary>Monitor \"x\" stream ended</summary>\n</task-notification>"}'
 }

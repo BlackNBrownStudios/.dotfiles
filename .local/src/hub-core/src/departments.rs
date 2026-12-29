@@ -1,7 +1,7 @@
 //! A product's department tabs and Projects > Coverage, both surfaces, from one read
 //! (dashboards rule 8). Stores: pipelines from `~/.config/agentctl/departments.tsv` checked
 //! against this machine, numbers from VictoriaMetrics `kb_project_number`, Marketing's outbound
-//! ledger (`outbound`) and `mkt doctor`'s problems with the marketing lab, Legal from
+//! ledger (`outbound`), Legal from
 //! `game.json` or `metadata.yaml` with each URL probed, and the stage that makes a department
 //! due from stages.md. A cell is `ok` (fed, no gap), `amber` (a gap not due yet), `red` (a gap
 //! its stage requires) or `off` (nothing feeds it, nothing due). Only the product's own
@@ -110,7 +110,7 @@ pub struct Paths {
     pub home: PathBuf,
     /// `schedules-sync`'s state.json, the last runs of scheduled workflows.
     pub ci: PathBuf,
-    /// The outbound ledger `mkt` writes, which Marketing lists.
+    /// The outbound ledger, which Marketing lists.
     pub outbound: PathBuf,
 }
 
@@ -240,10 +240,6 @@ pub struct Dept {
     /// Why the ledger was not read; empty when it was.
     #[serde(deserialize_with = "crate::display::read::note")]
     pub outbound_says: Shown,
-    /// Marketing only: `mkt doctor: 0 problems`, its count of this product's problems (each one
-    /// a need), or why it was not read; empty on the other departments.
-    #[serde(default, deserialize_with = "crate::display::read::note")]
-    pub doctor_says: Shown,
 }
 
 /// One project with department tabs (a product, or infra with engineering and ops): a Coverage
@@ -455,8 +451,6 @@ pub struct Inputs<'a> {
     pub numbers: Result<Vec<Series>, String>,
     pub ci: Option<CiState>,
     pub grafana: Option<String>,
-    /// `mkt doctor`'s problem lines over the whole marketing lab, or why it was not read.
-    pub doctor: Result<Vec<String>, String>,
     /// The clock a review's wait and the 30-day window are measured at.
     pub now: i64,
 }
@@ -464,7 +458,7 @@ pub struct Inputs<'a> {
 /// Reads every store and builds the grid. URL probes run in parallel through `runner`'s curl.
 pub fn read(runner: &(dyn Runner + Sync), paths: &Paths) -> Coverage {
     let registry = project_map::cached();
-    let (cards, requirements, numbers, doctor) = std::thread::scope(|s| {
+    let (cards, requirements, numbers) = std::thread::scope(|s| {
         let cards = s.spawn(|| {
             crate::projects::stats(runner).map(|st| {
                 st.into_iter()
@@ -474,10 +468,6 @@ pub fn read(runner: &(dyn Runner + Sync), paths: &Paths) -> Coverage {
         });
         let reqs = s.spawn(|| crate::stages::standard(runner));
         let nums = s.spawn(|| crate::prom::vm(runner, "kb_project_number", None));
-        let doctor = s.spawn(|| {
-            let (code, out) = runner.output(&crate::session_actions::argv(&["mkt", "doctor"]))?;
-            doctor_answer(code, &out)
-        });
         fn join<T>(r: std::thread::Result<Result<T, String>>, what: &str) -> Result<T, String> {
             r.unwrap_or_else(|_| Err(format!("{what} panicked")))
         }
@@ -485,7 +475,6 @@ pub fn read(runner: &(dyn Runner + Sync), paths: &Paths) -> Coverage {
             join(cards.join(), "notes projects"),
             join(reqs.join(), "project-stage-check"),
             join(nums.join(), "kb_project_number"),
-            join(doctor.join(), "mkt doctor"),
         )
     });
     let ci = std::fs::read_to_string(&paths.ci)
@@ -500,62 +489,17 @@ pub fn read(runner: &(dyn Runner + Sync), paths: &Paths) -> Coverage {
         numbers,
         ci,
         grafana: crate::infra::grafana(),
-        doctor,
         now: chrono::Utc::now().timestamp(),
     };
     build(&inputs, paths, &|url: &str| probe(runner, url))
 }
 
-/// `mkt doctor`'s problem lines: exit 0 (clean) and 1 (a problem) print one line per problem, then
-/// a count line; exit 2 is an unreadable docs dir (docs/operations/mkt.md "Verbs").
-fn doctor_answer(code: i32, out: &str) -> Result<Vec<String>, String> {
-    let mut lines: Vec<String> = out
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(String::from)
-        .collect();
-    match code {
-        0 | 1 => {
-            lines.pop();
-            Ok(lines)
-        }
-        _ if lines.is_empty() => Err(format!("mkt doctor exited {code}")),
-        _ => Err(lines.join("; ")),
-    }
-}
-
-/// Marketing's own reads of product `key`: its outbound ledger and its `mkt doctor` lines; none
-/// for another department.
-#[allow(clippy::type_complexity)]
-fn marketing_reads(
-    dept: &str,
-    paths: &Paths,
-    doctor: &Result<Vec<String>, String>,
-    key: &str,
-) -> (
-    Result<Vec<Item>, String>,
-    Option<Result<Vec<String>, String>>,
-) {
+/// Marketing's own read of product `key`: its outbound ledger; none for another department.
+fn marketing_ledger(dept: &str, paths: &Paths, key: &str) -> Result<Vec<Item>, String> {
     if dept != "marketing" {
-        return (Ok(vec![]), None);
+        return Ok(vec![]);
     }
-    let lines = doctor.as_ref().map(|all| doctor_lines(all, key));
-    (
-        outbound::read(&paths.outbound, key),
-        Some(lines.map_err(Clone::clone)),
-    )
-}
-
-/// The doctor lines that concern product `key`: its own (`products/<key>/...`) and the lab-wide
-/// ones, every line not about another product's folder.
-fn doctor_lines(all: &[String], key: &str) -> Vec<String> {
-    all.iter()
-        .filter(|l| {
-            l.strip_prefix("products/")
-                .is_none_or(|rest| rest.split(['/', ':']).next() == Some(key))
-        })
-        .cloned()
-        .collect()
+    outbound::read(&paths.outbound, key)
 }
 
 /// The HTTP status `url` answers with, redirects followed.
@@ -718,13 +662,12 @@ pub fn build(
                     vec![]
                 };
                 let due = due_at(d, kind, reqs);
-                let (ledger, doctor) = marketing_reads(&d.id, paths, &inputs.doctor, key);
+                let ledger = marketing_ledger(&d.id, paths, key);
                 let own = Own {
                     pipes,
                     checks: legal,
                     numbers: nums,
                     ledger,
-                    doctor,
                 };
                 dept(d, due, rank, own, grafana.clone(), inputs.now)
             })
@@ -779,8 +722,6 @@ struct Own {
     numbers: Option<Vec<Number>>,
     /// The product's outbound items, read for Marketing only.
     ledger: Result<Vec<Item>, String>,
-    /// The `mkt doctor` lines that concern the product, for Marketing only.
-    doctor: Option<Result<Vec<String>, String>>,
 }
 
 fn dept(
@@ -796,7 +737,6 @@ fn dept(
         mut checks,
         numbers,
         ledger,
-        doctor,
     } = own;
     let required = matches!((due, rank), (Some(due), Some(r)) if r >= due);
     let level = if required { Level::Bad } else { Level::Warn };
@@ -821,7 +761,6 @@ fn dept(
             Shown::note(&State::NotRead(e).sentence("outbound ledger")),
         ),
     };
-    needs.extend(ledger_needs(&items, now));
     let fed = pipes.iter().any(|p| !p.shared && p.found == FOUND)
         || checks.iter().any(|c| c.state == MET)
         || numbers.as_ref().is_some_and(|n| !n.is_empty())
@@ -836,8 +775,6 @@ fn dept(
             )),
         });
     }
-    // After the nothing-feeds check: a lab problem is amber and must not hide that red need.
-    let doctor_says = doctor_needs(doctor, &mut needs);
     needs.sort_by_key(|n| n.level);
     let cell = cell_of(needs.first().map(|n| n.level), fed);
     Dept {
@@ -855,7 +792,6 @@ fn dept(
         grafana,
         outbound: outbound::shown(&items, now),
         outbound_says,
-        doctor_says,
     }
 }
 
@@ -870,26 +806,6 @@ fn cell_of(worst: Option<Level>, fed: bool) -> Cell {
     }
 }
 
-/// Marketing's `mkt doctor` count, each of its lines an amber need on `needs`; empty for another
-/// department, and `not read` when the doctor did not answer.
-fn doctor_needs(doctor: Option<Result<Vec<String>, String>>, needs: &mut Vec<Need>) -> Shown {
-    match doctor {
-        None => Shown::default(),
-        Some(Ok(lines)) => {
-            let n = lines.len();
-            needs.extend(lines.into_iter().map(|l| Need {
-                level: Level::Warn,
-                says: Shown::note(&format!("mkt doctor: {l}")),
-            }));
-            Shown::note(&format!(
-                "mkt doctor: {}",
-                agent_core::fmt::counted(n, "problem")
-            ))
-        }
-        Some(Err(e)) => Shown::note(&State::NotRead(e).sentence("mkt doctor")),
-    }
-}
-
 /// What NUMBERS says when it has no rows: not read, or read with no series; nothing beside rows.
 fn numbers_says<T>(numbers: Option<&[T]>) -> Shown {
     match numbers {
@@ -897,33 +813,6 @@ fn numbers_says<T>(numbers: Option<&[T]>) -> Shown {
         Some([]) => Shown::note(reading::NO_DATA),
         Some(_) => Shown::default(),
     }
-}
-
-/// What the ledger asks of the human: each draft that has waited `STALE_DAYS` on review (a
-/// fresh one is on Waiting and in Outbound), and each one approved for a hand post.
-fn ledger_needs(items: &[Item], now: i64) -> Vec<Need> {
-    let mut out = vec![];
-    for i in items {
-        let what = format!("{} \"{}\" on {}", i.kind, i.title.full(), i.channel);
-        match (i.state.as_ref(), i.waited_days(now)) {
-            ("review", Some(w)) if w >= outbound::STALE_DAYS => out.push(Need {
-                level: Level::Warn,
-                says: Shown::note(&format!(
-                    "{what} has waited {w} days on your review (ask {})",
-                    i.ask_id
-                )),
-            }),
-            ("approved", _) if i.verdict == "hand" => out.push(Need {
-                level: Level::Warn,
-                says: Shown::note(&format!(
-                    "{what} is approved: post it by hand, then: mkt log {} <url>",
-                    i.id
-                )),
-            }),
-            _ => {}
-        }
-    }
-    out
 }
 
 fn numbers_of(series: &[Series], project: &str, dept: &str) -> Vec<Number> {
@@ -1021,7 +910,7 @@ fn look(paths: &Paths, reg: &Registry, ci: Option<&CiState>, kind: &str, src: &s
             let flat = paths.skills.join(src).join("SKILL.md").is_file();
             have(flat || !glob(&paths.skills.join("*").join(src).join("SKILL.md")).is_empty())
         }
-        "exporter" => have(is_executable(&paths.bin.join(src))),
+        "exporter" => have(agent_core::paths::executable(&paths.bin.join(src))),
         "workflow" => {
             let Some((repo, file)) = src.split_once(':') else {
                 return have(false);
@@ -1077,11 +966,6 @@ fn look(paths: &Paths, reg: &Registry, ci: Option<&CiState>, kind: &str, src: &s
         }
         _ => have(false),
     }
-}
-
-fn is_executable(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 /// The newest run of scheduled workflow `file` in repo key `repo`, from schedules-sync's state.

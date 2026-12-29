@@ -1,6 +1,6 @@
-//! Which sessions of the fleet state document count as live: the one definition. pace_target counts
-//! these against the pace target and fleet-sessions' state write wakes a kick when the count drops
-//! (ar-5046), so a session the pace target stopped counting is one the write sees leave. A leaf, so
+//! Which sessions of the fleet state document count as live: the one definition. Dispatch
+//! reports this count and fleet-sessions' state write wakes a kick when it drops (ar-5046), so a
+//! session dispatch stopped counting is one the write sees leave. A leaf, so
 //! the write does not build the dispatch module into its binary.
 
 use crate::json::{self, Value};
@@ -48,7 +48,7 @@ fn queued(s: &Value) -> bool {
     s.at("open_job").as_str() == Some("queue")
 }
 
-/// Neither a live session in pace_target nor the holder of a run unit (freed_item): the two read one
+/// Neither a live session in live_total nor the holder of a run unit (freed_items): the two read one
 /// rule.
 fn frees(s: &Value, idle_line: Option<f64>) -> bool {
     waits(s, idle_line) || queued(s)
@@ -89,7 +89,7 @@ pub fn live(doc: &Value) -> Option<Vec<&Value>> {
 
 /// `{live, needs, working, dispatch, stalled}`: `needs` is the eligible sessions waiting on the
 /// human, `dispatch` how many of the live ones dispatch started, `stalled` how many of those read
-/// STALLED (stalled_full).
+/// STALLED (status.rs stalled_most).
 pub fn counts(doc: &Value) -> Option<Value> {
     let line = idle_line(doc);
     let live = live(doc)?;
@@ -118,7 +118,7 @@ pub fn counts(doc: &Value) -> Option<Value> {
 /// the slugs are slug and also while the item runs or waits there (is own or here), never one that
 /// moved on to another session; a bare string is read too. Why: read as a string alone it matched
 /// nobody, and 11 heavy landing waiters plus a NEEDS one held 24 of 25 units while 49 items waited
-/// (queue-age red, ar-4554).
+/// (ar-4554).
 pub fn freed_items(doc: &Value) -> Vec<String> {
     let line = idle_line(doc);
     let mut slugs = Vec::new();

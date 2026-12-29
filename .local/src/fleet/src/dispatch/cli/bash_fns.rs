@@ -1,24 +1,20 @@
 //! Ops that each replace one fleet-dispatch bash function whole, its body now one call to the op
-//! (bash-callgraph's band 0 of settle, status, adopt, reconcile, fill, queue and pass, plan P127).
+//! (the call graph's band 0 of settle, status, adopt, reconcile, fill, queue and pass, plan P127).
 //! The logic lives in its domain module; an arm here reads the flags and stdin and prints.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! held-why --full --chit --mhit --head --waits   a held pass's PICK_WHY from the cause lines on stdin (queue.sh)
-//! steps-cut --file F                     how many newest passes in a row started nothing; 0 with no log (pass.sh)
-//! slowest --times T --open S             the pass's longest step (pass.sh)
-//! queue-twins --dir D                    a line for each slug two active queue files hold (status.sh)
-//! starve-record --file F                 the starve record rewritten from the run's marks on stdin (status.sh)
-//! unowned-last --file F --stale M        the last pass's unowned-row count (status.sh)
+//! queue-twins --dir D                    a line for each slug two active queue files hold (headroom.sh)
+//! starve-record --file F                 the starve record rewritten from the run's marks on stdin (headroom.sh)
+//! unowned-last --file F --stale M        the last pass's unowned-row count (headroom.sh)
 //! parked-by --dir D WHY                  `<parked>\t<ledger>` of each parked ledger of that cause, oldest first (queue.sh)
-//! shorts-keep --file F --keep PROJECTS   the floor shortfall stamps of every other project dropped (fill.sh)
-//! shorts-mark --file F PROJECT SHORT     stamp a floor shortfall; exit 1 when it is stamped within the day (fill.sh)
 
 use super::Call;
 use crate::call::{need, whole};
 use crate::clock;
 use crate::dispatch::held::{self, Held};
 use crate::dispatch::op::Ops;
-use crate::dispatch::{ledgers, pass_log, starve};
+use crate::dispatch::{ledgers, starve};
 use std::io::Write;
 use std::path::Path;
 
@@ -29,14 +25,10 @@ pub(super) const OPS: &Ops = &[
         0,
         held_why,
     ),
-    ("steps-cut", &["--file"], 0, steps_cut),
-    ("slowest", &["--times", "--open"], 0, slowest),
     ("queue-twins", &["--dir"], 0, queue_twins),
     ("starve-record", &["--file"], 0, starve_record),
     ("unowned-last", &["--file", "--stale"], 0, unowned_last),
     ("parked-by", &["--dir"], 1, parked_by),
-    ("shorts-keep", &["--file", "--keep"], 0, shorts_keep),
-    ("shorts-mark", &["--file"], 2, shorts_mark),
 ];
 
 /// A file's text; None when it is missing (each caller's answer for no log yet).
@@ -78,19 +70,6 @@ fn held_why(c: &Call) -> Result<i32, String> {
         waits: need(c, "--waits")?,
     };
     print(&(held::why(&h, &c.stdin_text()?) + "\n"))
-}
-
-/// steps-cut --file <PASS_STEPS_LOG>: how many newest passes in a row stopped having started
-/// nothing; 0 with no log.
-fn steps_cut(c: &Call) -> Result<i32, String> {
-    let n = file_text(c, "--file")?.map_or(0, |t| pass_log::steps_cut(&t));
-    print(&format!("{n}\n"))
-}
-
-/// slowest --times <PASS_TIMES> --open <secs>: the pass's longest step.
-fn slowest(c: &Call) -> Result<i32, String> {
-    let s = pass_log::slowest(need(c, "--times")?, whole(c, "--open")?);
-    print(&(s + "\n"))
 }
 
 /// queue-twins --dir <queue>: a line for each slug two active queue files hold.
@@ -135,39 +114,6 @@ fn parked_by(c: &Call) -> Result<i32, String> {
     print(&lines.iter().map(|l| format!("{l}\n")).collect::<String>())
 }
 
-/// shorts-keep --file <FLOOR_SHORTS> --keep <projects>: the floor shortfall stamps of every other
-/// project dropped; no file is nothing to drop.
-fn shorts_keep(c: &Call) -> Result<i32, String> {
-    let path = need(c, "--file")?;
-    let Some(text) = file_text(c, "--file")?.filter(|t| !t.is_empty()) else {
-        return Ok(0);
-    };
-    replace(path, &ledgers::shorts_keep(&text, need(c, "--keep")?))
-        .map(|()| 0)
-        .map_err(|e| format!("{}: {path}: {e}", c.op))
-}
-
-/// shorts-mark --file <FLOOR_SHORTS> <project> <short>: exit 1 when the project's shortfall of that
-/// count is stamped within the day, else stamp it and exit 0 (write the event). A stamp that cannot
-/// be written is said on stderr and still exits 0, as the event goes out with or without it.
-fn shorts_mark(c: &Call) -> Result<i32, String> {
-    let path = need(c, "--file")?;
-    let (project, short) = (c.word(0, "a project")?, c.word(1, "a short count")?);
-    let text = file_text(c, "--file").ok().flatten().unwrap_or_default();
-    let Some(next) = ledgers::shorts_mark(&text, project, short, clock::now()) else {
-        return Ok(1);
-    };
-    let wrote = match Path::new(path).parent() {
-        Some(d) if !d.as_os_str().is_empty() => std::fs::create_dir_all(d),
-        _ => Ok(()),
-    }
-    .and_then(|()| replace(path, &next));
-    if let Err(e) = wrote {
-        crate::call::say("fleet-dispatch", &format!("{}: {path}: {e}", c.op));
-    }
-    Ok(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,8 +125,8 @@ mod tests {
 
     #[test]
     fn each_op_refuses_a_flag_or_word_it_does_not_take() {
-        let e = op(&call(&["steps-cut", "--file", "x", "--bogus", "1"]));
-        assert_eq!(e, Err("steps-cut: no flag --bogus".to_string()));
+        let e = op(&call(&["unowned-last", "--file", "x", "--bogus", "1"]));
+        assert_eq!(e, Err("unowned-last: no flag --bogus".to_string()));
         let e = op(&call(&[
             "parked-by",
             "--dir",
@@ -192,34 +138,21 @@ mod tests {
         // NEGATIVE CONTROL: the same op with only its own flags runs
         assert_eq!(
             op(&call(&[
-                "shorts-keep",
+                "unowned-last",
                 "--file",
                 "/nonexistent",
-                "--keep",
-                "a"
+                "--stale",
+                "1"
             ])),
             Ok(0)
         );
     }
 
     #[test]
-    fn a_missing_file_reads_as_none_yet() {
+    fn a_record_is_written_through_a_missing_directory() {
         let d = std::env::temp_dir().join(format!("fleet-dispatch-fns-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let f = d.join("shorts").display().to_string();
-        assert_eq!(
-            op(&call(&["shorts-keep", "--file", &f, "--keep", "a"])),
-            Ok(0)
-        );
-        assert!(!Path::new(&f).exists());
         std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(&f, "a\t1\t9\nb\t1\t9\n").unwrap();
-        assert_eq!(
-            op(&call(&["shorts-keep", "--file", &f, "--keep", "a"])),
-            Ok(0)
-        );
-        // NEGATIVE CONTROL: a file that is there is rewritten, the other project's stamp gone
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "a\t1\t9\n");
         let rec = d.join("sub/starved.json").display().to_string();
         assert_eq!(
             record_marks(&call(&["starve-record", "--file", &rec]), "twin\n"),

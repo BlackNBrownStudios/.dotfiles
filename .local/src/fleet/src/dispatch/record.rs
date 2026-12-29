@@ -9,6 +9,7 @@
 //! record-here                 this machine's pane records, under record's lock
 //! on-workers -- VERB [ARG..]  `fleet-dispatch VERB --here ARG..` on every fleet worker
 
+use super::load::{cpu_set, CPU_SPAN_MAX};
 use super::op::Ops;
 use super::sys::{logline, var, TOOL};
 use crate::ask::sys::{run, Opt, Ran};
@@ -30,14 +31,13 @@ use std::process::{Command, Stdio};
 /// A start of dotfiles-autopull that fails on a host that answers is a fault to say, not a minute retry.
 const PULL_TRIES: u32 = 3; // mechanism: tries before the pair is dropped, said with the command to run
 /// A lost server this soon after a planned reboot's boot does not page.
-const PLANNED_REBOOT_WINDOW_S: i64 = 1800; // mechanism: the boot window in which a lost server is the planned reboot's own; env of this name
+const PLANNED_REBOOT_WINDOW_S: i64 = 1800; // mechanism: the boot window in which a lost server is the planned reboot's own
 /// One worker's read; ssh answers or the next minute asks again.
-const WORKER_RECORD_SECS: i64 = 20; // mechanism: bounds one read inside the minute tick, which the next tick repeats; env of this name
+const WORKER_RECORD_SECS: i64 = 20; // mechanism: bounds one read inside the minute tick, which the next tick repeats
 /// The longest local end of each worker call of the fan-out; a tighter FLEET_SSH_DEADLINE wins. The
 /// `timeout` inside a worker call runs on the worker, where a wedged one (hp-victus, sshd up and the
 /// command never returned, 2026-12-10, ar-8759) never starts it.
 const WORKER_CALL_SECS: i64 = 50; // mechanism: keeps one wedged worker inside the minute tick; env of this name
-const CPU_SPAN_MAX: i64 = 300; // mechanism: the oldest sample cpu_busy reads (the entry's CPU_SPAN_MAX)
 
 /// The variables every worker call of one fan-out gets.
 type Env<'a> = [(&'a str, &'a str)];
@@ -309,13 +309,14 @@ fn planned_reboot() -> bool {
                 .find_map(|l| l.strip_prefix("btime "))
                 .and_then(|v| v.trim().parse().ok())
         });
-    let window = number("PLANNED_REBOOT_WINDOW_S", PLANNED_REBOOT_WINDOW_S);
-    boot.is_some_and(|b: i64| (marked.as_secs() as i64) < b && clock::now() - b < window)
+    boot.is_some_and(|b: i64| {
+        (marked.as_secs() as i64) < b && clock::now() - b < PLANNED_REBOOT_WINDOW_S
+    })
 }
 
 /// A walk that left wakes owed walks again once the wake budget has room.
 fn restore_tick() {
-    let owed = crate::dispatch_conf::dir().join("panes/.restore-owed");
+    let owed = super::restore::owed_file();
     if !owed.exists() {
         return;
     }
@@ -329,31 +330,14 @@ fn restore_tick() {
     if !room.out.trim().parse::<i64>().is_ok_and(|n| n > 0) {
         return;
     }
-    let start = run(
-        &[
-            "systemctl",
-            "--user",
-            "start",
-            "--no-block",
-            "fleet-restore.service",
-        ],
-        &Opt::default(),
-    );
-    if start.code != 0 {
+    if super::restore::start_walk() != 0 {
         say(TOOL, &format!("restore: could not start fleet-restore.service; {} still wait (fleet-dispatch restore)", waiting()));
     }
 }
 
 /// This minute's /proc/stat sample, kept for CPU_SPAN_MAX seconds in a file of this machine's.
 fn cpu_sample() {
-    let allow = var("DISPATCH_CPUS_ALLOWED").unwrap_or_else(|| {
-        text(Path::new("/proc/self/status"))
-            .lines()
-            .find_map(|l| l.strip_prefix("Cpus_allowed_list:"))
-            .unwrap_or_default()
-            .trim()
-            .to_string()
-    });
+    let allow = cpu_set(&var("DISPATCH_CPUS_ALLOWED").unwrap_or_default());
     let stat = var("DISPATCH_PROC_STAT").unwrap_or_else(|| "/proc/stat".to_string());
     let Some(jiffies) = super::pace::cpu_jiffies(&text(Path::new(&stat)), &allow) else {
         return;
@@ -463,7 +447,7 @@ fn worker_records(names: &[String], env: &Env) {
 fn worker_record_one(name: &str, dir: &Path, env: &Env) {
     let cursor = dir.join(name);
     let cur = text(&cursor);
-    let secs = number("WORKER_RECORD_SECS", WORKER_RECORD_SECS).to_string();
+    let secs = WORKER_RECORD_SECS.to_string();
     let read = r#"f="$HOME/.local/state/notes/ingest.jsonl"; [ -r "$f" ] && awk -v c="$1" 'substr($0, 8, length(c)) >= c' "$f""#;
     let host_run = hosts::host_run();
     let got = run(
@@ -812,7 +796,14 @@ fn pull_here(dir: &str) -> i32 {
     let mut cmd = match var("INVOCATION_ID") {
         Some(_) => {
             let mut c = Command::new("systemd-run");
-            c.args(["--user", "--scope", "--quiet", "--collect", &autopull]);
+            c.args([
+                "--user",
+                "--scope",
+                "--expand-environment=no",
+                "--quiet",
+                "--collect",
+                &autopull,
+            ]);
             c
         }
         None => Command::new(&autopull),

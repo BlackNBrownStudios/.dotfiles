@@ -1,18 +1,13 @@
-//! The launch flags of a claude start (launch.sh, depth 0): effort, context, pin, the claude-only
-//! candidate test and a harness's key file.
+//! What a claude start's launch reads off its item and the harness map: effort, context, pin, the
+//! claude-only candidate test, a harness's key file and the route id of its model. claude_start.rs,
+//! gateway.rs and routing.rs build on them.
 //!
-//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! claude-effort                          ` --effort <level>` of an item, or nothing; exit 2 refuses an unknown level (launch.sh)
-//! claude-context [--sandbox P]           the launch flags of an item's `context:`; exit 2 refuses an unknown one, or any under lane sandbox P (launch.sh)
-//! claude-pin                             the model a claude item no start ran names, or one a start ran as its pin (pin:), or nothing (launch.sh, ladder.sh)
-//! claude-only                            exit 0 when every start candidate on stdin is claude, else 1 (launch.sh)
-//! harness-key-file --harnesses F H       the key file harness H spends, from the harness map F; exit 1 for none (launch.sh, hosts.sh)
-//! harness-route --harnesses F H M        the route id model M of harness H runs on, from the harness map F, or nothing (launch.sh, canary-return.sh; depth 1, P216)
+//! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
+//! claude-pin                             the model a claude item no start ran names, or one a start ran as its pin (pin:), or nothing (trainee.sh)
 
 use super::key_text;
-use super::op::{self, item, text_out, Ops};
-use crate::call::{emit, need, Call};
-use crate::json::{self, Value};
+use super::op::{item, text_out, Ops};
+use crate::json::Value;
 
 /// ` --effort <level>` for an item that carries an effort (a canary lane's), or nothing. A level
 /// claude does not take is the refusal's text, so a typo never runs, and scores, at the default
@@ -30,7 +25,10 @@ pub fn effort(it: &Value) -> Result<String, String> {
 /// The launch flags of an item's `context:` (fleet-triage canary queue --context): nothing for
 /// full; domain keeps the repo's CLAUDE.md and AGENTS.md alone, minimal no CLAUDE.md.
 /// --setting-sources drops the files on the subscription, so no --bare (API key only). Every hook
-/// goes, the project's too: there the project settings hold the fleet's hooks. A lane sandbox
+/// goes, the project's too: there the project settings hold the fleet's hooks. Dropping the user
+/// settings drops their skipDangerousModePermissionPrompt as well, so --settings carries it: without
+/// it a bypassPermissions start sits on claude's warning, whose default is "No, exit", and every
+/// domain and minimal run ended unscored with no transcript (ar-11975). A lane sandbox
 /// (`sandbox`, empty for none) is refused, as its --settings and this one would replace each other,
 /// and so is an unknown condition, so a typo never scores as full.
 pub fn context(it: &Value, sandbox: &str) -> Result<String, String> {
@@ -50,7 +48,7 @@ pub fn context(it: &Value, sandbox: &str) -> Result<String, String> {
     }
     // The settings JSON as bash's printf %q quotes it, so the launch line's eval reads it back whole.
     Ok(format!(
-        r#" --setting-sources {src} --disable-slash-commands --settings \{{\"disableAllHooks\":true\}}"#
+        r#" --setting-sources {src} --disable-slash-commands --settings \{{\"disableAllHooks\":true,\"skipDangerousModePermissionPrompt\":true\}}"#
     ))
 }
 
@@ -118,58 +116,7 @@ pub fn route(map: &Value, harness: &str, model: &str) -> String {
     }
 }
 
-pub(crate) const OPS: &Ops = &[
-    ("claude-effort", &[], 0, |c| {
-        Ok(op::flags(effort(&item(c)?)))
-    }),
-    ("claude-context", &["--sandbox"], 0, |c| {
-        Ok(op::flags(context(
-            &item(c)?,
-            c.flag("--sandbox").unwrap_or(""),
-        )))
-    }),
-    ("claude-pin", &[], 0, |c| Ok(text_out(&pin(&item(c)?)))),
-    ("claude-only", &[], 0, claude_only_op),
-    ("harness-key-file", &["--harnesses"], 1, harness_key_file),
-    ("harness-route", &["--harnesses"], 2, harness_route),
-];
-
-fn harness_route(c: &Call) -> Result<i32, String> {
-    let (h, m) = (c.word(0, "a harness")?, c.word(1, "a model")?);
-    Ok(text_out(&route(&harness_map(c)?, h, m)))
-}
-
-/// The harness map in the `--harnesses` file: null when it cannot be read or holds no JSON, as jq's
-/// 2>/dev/null read it, so a caller routes nothing and trains no harness.
-pub(crate) fn harness_map(c: &Call) -> Result<Value, String> {
-    let text = std::fs::read_to_string(need(c, "--harnesses")?).unwrap_or_default();
-    Ok(json::parse(text.trim()).unwrap_or(Value::Null))
-}
-
-fn claude_only_op(c: &Call) -> Result<i32, String> {
-    // jq -e read a text that is no JSON, or none, as false
-    let text = c.stdin_text()?;
-    let only = json::parse(text.trim()).is_some_and(|v| claude_only(&v));
-    Ok(if only { 0 } else { 1 })
-}
-
-fn harness_key_file(c: &Call) -> Result<i32, String> {
-    let h = c.word(0, "a harness")?;
-    let f = need(c, "--harnesses")?;
-    let map = match std::fs::read_to_string(f).map(|t| json::parse(t.trim())) {
-        Ok(Some(m)) => m,
-        Ok(None) => return Err(format!("harness-key-file: {f} is no JSON value")),
-        Err(e) => return Err(format!("harness-key-file: {f}: {e}")),
-    };
-    let home = std::env::var("HOME").unwrap_or_default();
-    Ok(match key_file(&map, h, &home) {
-        Some(p) => {
-            emit(p);
-            0
-        }
-        None => 1,
-    })
-}
+pub(crate) const OPS: &Ops = &[("claude-pin", &[], 0, |c| Ok(text_out(&pin(&item(c)?))))];
 
 #[cfg(test)]
 mod tests {
@@ -204,11 +151,15 @@ mod tests {
         assert_eq!(context(&v(r#"{"context":"full"}"#), "strict").unwrap(), "");
         assert_eq!(
             context(&v(r#"{"context":"domain"}"#), "").unwrap(),
-            r#" --setting-sources project,local --disable-slash-commands --settings \{\"disableAllHooks\":true\}"#
+            r#" --setting-sources project,local --disable-slash-commands --settings \{\"disableAllHooks\":true,\"skipDangerousModePermissionPrompt\":true\}"#
         );
         assert!(context(&v(r#"{"context":"minimal"}"#), "")
             .unwrap()
             .starts_with(" --setting-sources local "));
+        // The user settings are dropped, so the bypass warning's skip rides on --settings or the start exits at it
+        assert!(context(&v(r#"{"context":"minimal"}"#), "")
+            .unwrap()
+            .contains(r#"\"skipDangerousModePermissionPrompt\":true"#));
         // NEGATIVE CONTROL: a sandboxed lane and an unknown condition both refuse the start
         assert!(context(&v(r#"{"context":"minimal"}"#), "strict")
             .unwrap_err()

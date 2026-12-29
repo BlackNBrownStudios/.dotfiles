@@ -1,11 +1,15 @@
 //! `fleet-dispatch adopt-prs [--dry-run]`, native: give each stranded or blocked PR that no queue
-//! item names the owner own_parked_pr gives a parked one: a queued oneshot item stamped pr:,
-//! pr_owner and `<owner>_tries: 1 <head>[ conflict]`, so item_brief hands its session land_brief
-//! (green, or in conflict with its base) or fix_ci_brief (red), and once that session parks it in
+//! item names (bench/prs.rs owners, which reads the PR's body too, ar-11358) the owner own_parked_pr gives a parked one: a queued oneshot item stamped pr:,
+//! pr_owner and `<owner>_tries: 1 <head>[ conflict]`, so its brief (brief.rs) is land
+//! (green, or in conflict with its base) or fix_ci (red), and once that session parks it in
 //! review/, own_parked_pr's tries and escalation carry it. On 2026-11-28 34 of the 43 stranded PRs
 //! had no item, and only a red session working the whole pile by hand ever owned one, so the pile
 //! grew back after each (ar-4011). A blocked PR (idle past pr_blocked_h_max on a conflict or a red)
 //! is the same PR sooner, and pr-blocked tripped on it with nobody to own it (ar-9893).
+//!
+//! It reads the PRs from the bench store's report (bench_store::prs), which the probe that tripped the
+//! watch wrote, and files no owner for one its forge no longer reads as open at the head the
+//! report read (head_of) or one a live item has come to own since (unowned).
 //!
 //! A GitHub PR, or a Forgejo one, which fleet-bench names host/owner/repo#N: its item records the
 //! bare owner/repo#N, as every Forgejo item does (ar-9902). A PR on neither forge is left alone. A
@@ -39,6 +43,7 @@ struct Ctx {
 struct Pr {
     full: String,
     url: String,
+    head: String,
     checks: String,
     mergeable: String,
     title: String,
@@ -56,12 +61,17 @@ pub fn verb(args: &[String]) -> i32 {
     if !cx.dry {
         stamp_probe();
     }
-    let Some(prs) = rows() else {
-        say(
-            TOOL,
-            "adopt-prs: fleet-bench prs could not be read, so no PR was adopted",
-        );
-        return 1;
+    let prs = match rows() {
+        Ok(prs) => prs,
+        Err(e) => {
+            say(
+                TOOL,
+                &format!(
+                    "adopt-prs: fleet-bench prs could not be read, so no PR was adopted ({e})"
+                ),
+            );
+            return 1;
+        }
     };
     let mut adopted = false;
     for pr in &prs {
@@ -73,16 +83,9 @@ pub fn verb(args: &[String]) -> i32 {
     0
 }
 
-/// The conf, the off list, the lease, the forge client and the arguments, in the bash's order: a
-/// conf that lost a key exits 78 before anything runs, a lease held elsewhere with fleet-lease's rc,
-/// an unbuilt fleet-forge with 1.
-fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
-    let conf = |e: String| (e, EX_CONFIG);
-    let tries = Conf::load()
-        .and_then(|c| c.need("DISPATCH_FIX_TRIES"))
-        .map_err(conf)?;
-    let off = crate::switches::off_list().map_err(|e| conf(format!("adopt-prs: {e}")))?;
-    let watches = crate::queue::redclose::adopt_watches().join(" ");
+/// lease_guard and forge_ready: a verb that writes the queue or the boards runs on the lease holder alone,
+/// with a forge reader built; else the line to say and its exit.
+pub(super) fn ready(verb: &str) -> Result<(), (String, i32)> {
     let lease = run(
         &["fleet-lease", "held"],
         &Opt {
@@ -94,7 +97,7 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
         let said = format!("{}{}", lease.out, lease.err);
         let said = said.trim_end_matches('\n');
         let said = said.strip_prefix("fleet-lease: ").unwrap_or(said);
-        return Err((format!("adopt-prs: {said}"), lease.code));
+        return Err((format!("{verb}: {said}"), lease.code));
     }
     // forge_ready: past the lease an unbuilt fleet-forge stops it, or ref-forge would read every
     // Forgejo repo as GitHub. The bin is this one's sibling, as lib/origin-repo.sh finds it.
@@ -112,8 +115,22 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
     if !ready.ok() {
         let why = Some(last_line(&ready)).filter(|w| !w.is_empty());
         let why = why.unwrap_or_else(|| format!("fleet-forge is not built at {}", forge.display()));
-        return Err((format!("adopt-prs: {why}"), 1));
+        return Err((format!("{verb}: {why}"), 1));
     }
+    Ok(())
+}
+
+/// The conf, the off list, the lease, the forge client and the arguments, in the bash's order: a
+/// conf that lost a key exits 78 before anything runs, a lease held elsewhere with fleet-lease's rc,
+/// an unbuilt fleet-forge with 1.
+fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
+    let conf = |e: String| (e, EX_CONFIG);
+    let tries = Conf::load()
+        .and_then(|c| c.need("DISPATCH_FIX_TRIES"))
+        .map_err(conf)?;
+    let off = crate::switches::off_list().map_err(|e| conf(format!("adopt-prs: {e}")))?;
+    let watches = crate::queue::redclose::adopt_watches().join(" ");
+    ready("adopt-prs")?;
     let dry = match args {
         [] => false,
         [a] if a == "--dry-run" => true,
@@ -142,18 +159,12 @@ fn stamp_probe() {
     }
 }
 
-/// fleet-bench's stranded and blocked PRs with no owner; None when its read fails or is no list.
-fn rows() -> Option<Vec<Pr>> {
-    let r = run(&["fleet-bench", "prs", "--json"], &Opt::quiet());
-    if !r.ok() {
-        return None;
-    }
-    if r.out.trim().is_empty() {
-        return Some(Vec::new());
-    }
-    let v = json::parse(r.out.trim())?;
+/// The stranded and blocked PRs with no owner in fleet-bench's last report; Err when there is none
+/// to act on.
+fn rows() -> Result<Vec<Pr>, String> {
+    let v = crate::bench_store::prs::read()?;
     let Value::Arr(prs) = v.at("prs") else {
-        return None;
+        return Err("prs.json: no prs".into());
     };
     // gsub("[\r\n\u001f]+"; " "): each run of line breaks and unit separators one space.
     let one_line = |s: String| {
@@ -169,20 +180,20 @@ fn rows() -> Option<Vec<Pr>> {
         }
         out
     };
-    Some(
-        prs.iter()
-            .filter(|p| matches!(p.at("class").as_str(), Some("stranded" | "blocked")))
-            .filter(|p| matches!(p.at("owner"), Value::Null))
-            .map(|p| Pr {
-                full: json::join_cell(p.at("ref")),
-                url: key_text(p, "url"),
-                checks: key_text(p, "checks"),
-                mergeable: key_text(p, "mergeable"),
-                title: one_line(key_text(p, "title")),
-                class: key_text(p, "class"),
-            })
-            .collect(),
-    )
+    Ok(prs
+        .iter()
+        .filter(|p| matches!(p.at("class").as_str(), Some("stranded" | "blocked")))
+        .filter(|p| matches!(p.at("owner"), Value::Null))
+        .map(|p| Pr {
+            full: json::join_cell(p.at("ref")),
+            url: key_text(p, "url"),
+            head: key_text(p, "head"),
+            checks: key_text(p, "checks"),
+            mergeable: key_text(p, "mergeable"),
+            title: one_line(key_text(p, "title")),
+            class: key_text(p, "class"),
+        })
+        .collect())
 }
 
 /// The ref an adopt item records: a GitHub PR's as it is, a Forgejo PR's bare owner/repo#N, as
@@ -235,14 +246,14 @@ fn adopt(cx: &Ctx, pr: &Pr) -> bool {
         return false;
     };
     let slug = pr_item_slug(repo, n);
-    if !item_state(&slug).is_empty() {
+    if !item_state(&slug).is_empty() || !unowned(&rf, class) {
         return false;
     }
     if cx.dry {
         println!("would adopt {rf} as {slug} ({label}{why})");
         return false;
     }
-    let head = match head_of(&pr.full, &rf, &project) {
+    let head = match head_of(pr, &rf, &project) {
         Ok(h) => h,
         Err(e) => {
             logline(&format!(
@@ -279,6 +290,22 @@ fn adopt(cx: &Ctx, pr: &Pr) -> bool {
     true
 }
 
+/// No live queue item owns PR `rf` now, by the queue's own rule (`owner-check`, a land step counted as
+/// `fleet-bench prs` counts it): the report can be hours old, and a session may have taken the PR
+/// under another slug since. A queue that cannot be read is no yes; the next probe tries again.
+fn unowned(rf: &str, class: &str) -> bool {
+    let r = sys::queue_read(&["owner-check", "--land-steps", "--pr", rf]);
+    if r.ok() {
+        return true;
+    }
+    let why = r.out.split('\t').nth(1).map_or_else(
+        || format!("its owner could not be read ({})", last_line(&r)),
+        |slug| format!("{slug} owns it since the report"),
+    );
+    logline(&format!("adopt-prs: PR {rf} is {class}, but {why}"));
+    false
+}
+
 /// The project a worker covers that holds PR `rf`'s repo; None, with the log line saying why, for a
 /// repo no project maps or a project on the off list. An off project gets no session from a probe
 /// either: its PR waits for the human or the project's return. A backfill project's PR is adopted:
@@ -298,11 +325,13 @@ fn covered(cx: &Ctx, rf: &str, class: &str) -> Option<String> {
     Some(project)
 }
 
-/// The PR's head sha, read by forge-pr's view where ref-forge says, as the briefs and agent-land
+/// The head sha of a PR still open at the head the report read, for the report can be hours old and a
+/// push since makes its checks and mergeable another commit's. Read by forge-pr's view where ref-forge says, as the briefs and agent-land
 /// read the bare ref. A Forgejo PR whose bare ref no remote of the checkout or the project map
 /// resolves to its repo is not read: its owner would work the GitHub mirror's same-numbered PR,
 /// so it waits for the remote or the map to name it.
-fn head_of(full: &str, rf: &str, project: &str) -> Result<String, String> {
+fn head_of(pr: &Pr, rf: &str, project: &str) -> Result<String, String> {
+    let full = pr.full.as_str();
     let dir = pr_dir(rf, project);
     if full != rf && ref_forge(rf, &dir).1 != split_ref(full).0 {
         let at = if dir.is_empty() { "no checkout" } else { &dir };
@@ -311,10 +340,16 @@ fn head_of(full: &str, rf: &str, project: &str) -> Result<String, String> {
             split_ref(full).0
         ));
     }
-    let r = forge_pr(&["view", rf, &dir, "headRefOid", ".headRefOid"], false);
+    let open_head = "select(.state == \"OPEN\") | .headRefOid";
+    let r = forge_pr(&["view", rf, &dir, "state,headRefOid", open_head], false);
     let head = r.out.trim().to_string();
     if !r.ok() || head.is_empty() {
-        return Err("its forge did not give its head".into());
+        return Err("it is no longer open, or its forge did not give its head".into());
+    }
+    if head != pr.head {
+        return Err(
+            "its head is not the one the report read, so its checks there say nothing of it".into(),
+        );
     }
     Ok(head)
 }
@@ -338,7 +373,7 @@ fn queue(rf: &str, title: &str, project: &str, slug: &str) -> Option<Value> {
         "auto:adopt",
     ];
     let add = sys::queue(&words).stdin(&task);
-    let r = sys::queue_ran(add.env("AGENT_QUEUE_START", "0"));
+    let r = sys::call_ran(add.env("AGENT_QUEUE_START", "0"));
     if !r.ok() {
         say(
             TOOL,
@@ -385,7 +420,7 @@ fn stamp(cx: &Ctx, it: &Value, slug: &str, rf: &str, owner: &str, try1: &str, cl
 }
 
 /// The item's tier as `fleet-dispatch item-tier` prints it, the gate agent-land checks at land;
-/// "3" when it cannot be read, as agent-land's gates.sh counts an unreadable tier.
+/// "3" when it cannot be read, as agent-land's review gate counts an unreadable tier.
 fn tier(slug: &str) -> String {
     let Ok(exe) = crate::front::own_exe() else {
         return "3".into();
@@ -524,8 +559,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pr_slug_is_the_bash_pr_item_slugs() {
-        // Each value is what pr-slug.sh's pr_item_slug printed before it was deleted.
+    fn a_pr_slug_keeps_the_names_live_items_carry() {
         assert_eq!(
             pr_item_slug("Kblack0610/.dotfiles", "3231"),
             "pr-kblack0610-dotfiles-3231"

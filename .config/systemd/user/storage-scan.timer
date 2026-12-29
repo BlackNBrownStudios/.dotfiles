@@ -8,7 +8,6 @@ Description=Daily sizing of the storage buckets
 # rescan on ctrl-r. The disk alert reads node_exporter, not this cache.
 OnBootSec=5min
 OnUnitActiveSec=1d
-Persistent=true
 
 [Install]
 WantedBy=timers.target

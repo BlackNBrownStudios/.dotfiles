@@ -10,18 +10,10 @@ use super::landing::{self, Ask, Keep};
 use super::pass::Pass;
 use crate::ere::{digits, Ere};
 use crate::json::{self, Value};
+use crate::links_rules::joined;
 use agent_core::forge::remote;
 use std::collections::BTreeSet;
 use std::process::{Command, Stdio};
-
-/// A row field as jq's `. // ""` reads it, joined by `sep` when it is an array.
-pub(super) fn joined(v: &Value, sep: &str) -> String {
-    match v {
-        Value::Arr(a) => a.iter().map(Value::text).collect::<Vec<_>>().join(sep),
-        v if v.truthy() => v.text(),
-        _ => String::new(),
-    }
-}
 
 /// `row:<id>` when board row `row` (project:id) is open, waits on a gate (`gated_re`, plan-phases.sh
 /// BOARD_GATED_RE) and names PR `n` of `repo` (owner/repo, lowercased) in its text or details, as
@@ -170,14 +162,14 @@ pub fn superseded_here(q: &str, slug: &str, dir: &str, paths: &str, head_at: &st
 
 /// fleet-worker-panel.sh's `ahead_paths <dir> <base>`: the files `dir`'s branch holds ahead of the
 /// base. A bridge until that lib is ported: one home for the rule the panel and the row share.
-fn ahead_paths(lib: &str, dir: &str, base: &str) -> String {
+fn ahead_paths(lib_dir: &str, dir: &str, base: &str) -> String {
     crate::output(
         Command::new("bash")
             .args([
                 "-c",
-                r#". "$1" && ahead_paths "$2" "$3""#,
+                r#". "$1/fleet-worker-panel.sh" && ahead_paths "$2" "$3""#,
                 "_",
-                lib,
+                lib_dir,
                 dir,
                 base,
             ])
@@ -199,7 +191,7 @@ pub fn handed_on(p: &Pass, q: &str, w: [&str; 5]) -> bool {
             return true;
         }
         let base = git::default_base(cwd, &p.base());
-        let paths = ahead_paths(p.panel_lib, cwd, &base);
+        let paths = ahead_paths(p.lib_dir, cwd, &base);
         let head_at = remote::git(cwd, &["log", "-1", "--format=%ct", "HEAD"]).unwrap_or_default();
         return superseded_here(q, slug, cwd, &paths, head_at.trim());
     }
@@ -333,6 +325,112 @@ mod tests {
         assert_eq!(gated_row_owner(&c, RE, "p:p-1", "o/r.x", "x"), None);
     }
 
+    /// ar-8167: a full name or a pull URL names the PR; a closed row owns nothing.
+    #[test]
+    fn an_open_pr_its_returned_items_gated_board_row_names_was_handed_back_to_that_row_done_naming_it_close_self_now(
+    ) {
+        let s = Scratch::new("handed-gated-returned");
+        let row = |details: &str, tags: &str, state: &str| {
+            board(
+                &s,
+                &format!(
+                    r#"{{"project":"dodginballs","id":"db-527","state":"{state}","tags":{tags},"text":"feat(gameplay): dive","details":["{details}"]}},
+                       {{"project":"dodginballs","id":"db-9","state":"open","tags":["after/x"],"text":"follow-up from o/c#9"}}"#
+                ),
+            )
+        };
+        let own = |c: &str| gated_row_owner(c, RE, "dodginballs:db-527", "o/c", "9");
+        let c = row("land o/c#9", r#"["hold/gpu"]"#, "open");
+        assert_eq!(own(&c).as_deref(), Some("row:db-527"));
+        let c = row(
+            "see https://github.com/O/C/pull/9",
+            r#"["ask/abc"]"#,
+            "open",
+        );
+        assert_eq!(own(&c).as_deref(), Some("row:db-527"));
+        let c = row("land o/c#9", r#"["after/x"]"#, "done");
+        assert_eq!(own(&c), None);
+    }
+
+    /// pr_owner over the `pr` field, with no own slugs.
+    fn owner(q: &str, clone: &str, xr: &str, pr: &str, sid: &str, me: &str) -> Option<String> {
+        let o = Owner {
+            clone,
+            xr,
+            pr,
+            fields: "pr",
+            own: "-",
+            sid,
+            me,
+        };
+        pr_owner(q, &o)
+    }
+
+    /// ar-5184: an open item whose pr: lists <repo>#<pr>, the repo the clone's origin (any case) or a sibling repo's.
+    #[test]
+    fn an_open_pr_another_open_item_names_in_its_pr_is_handed_to_it_done_naming_the_item_close_self_now(
+    ) {
+        let s = Scratch::new("handed-pr-owner");
+        let clone = super::super::fills::tests::clone_of(&s.0, "c", "git@github.com:O/c.git");
+        let q = r#"{"slug":"own","state":"done","pr":"o/c#9"}
+{"slug":"bare","state":"queued","pr":"9"}
+{"slug":"other","state":"queued","pr":"o/c#90 o/d#9"}
+{"slug":"ucp-3413","state":"queued","pr":"o/x#1 O/C#9"}
+{"slug":"sib","state":"running","pr":"o/s#9"}"#;
+        assert_eq!(
+            owner(q, &clone, "-", "9", "", "").as_deref(),
+            Some("ucp-3413")
+        );
+        assert_eq!(owner(q, &clone, "o/s", "9", "", "").as_deref(), Some("sib"));
+        // no open item names it: a done one, a bare number, another repo's or another number's
+        let without: String = q
+            .lines()
+            .filter(|l| !l.contains("ucp-3413"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(owner(&without, &clone, "-", "9", "", ""), None);
+        assert_eq!(owner(q, "-", "-", "9", "", ""), None);
+        assert_eq!(owner(q, &clone, "-", "-", "", ""), None);
+    }
+
+    /// ar-5184, ar-5878: the session's own running or review item, and a worker's, own nothing here.
+    #[test]
+    fn an_open_pr_this_sessions_own_item_names_is_not_handed_unless_requeued() {
+        let s = Scratch::new("handed-pr-owner-own");
+        let clone = super::super::fills::tests::clone_of(&s.0, "c", "git@github.com:O/c.git");
+        // an item running or in review in this session is its own; a queued one that last ran here was
+        // requeued and owns the PR, and a stateless row stops nothing
+        let mine = r#"{"slug":"x"}
+{"slug":"r1","state":"running","session":"lab:s1","pr":"o/c#9"}
+{"slug":"r2","state":"review","sessions":"sid-1 sid-9","pr":"o/c#9"}
+{"slug":"q1","state":"queued","session":"lab:s1","pr":"o/c#9"}"#;
+        assert_eq!(
+            owner(mine, &clone, "-", "9", "sid-9", "lab:s1").as_deref(),
+            Some("q1")
+        );
+        let no_q1: String = mine
+            .lines()
+            .filter(|l| !l.contains("q1"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(owner(&no_q1, &clone, "-", "9", "sid-9", "lab:s1"), None);
+        assert_eq!(
+            owner(&no_q1, &clone, "-", "9", "sid-2", "lab:s2").as_deref(),
+            Some("r1")
+        );
+        // a fleet worker's own item records its bare server:session; with its id it owns nothing here, without it it does (ar-5878)
+        let wk =
+            r#"{"slug":"w1","state":"running","session":"lab:s1","sessions":"sid-9","pr":"o/c#9"}"#;
+        assert_eq!(
+            owner(wk, &clone, "-", "9", "sid-9", "razer-laptop@lab:s1"),
+            None
+        );
+        assert_eq!(
+            owner(wk, &clone, "-", "9", "sid-2", "razer-laptop@lab:s1").as_deref(),
+            Some("w1")
+        );
+    }
+
     // ar-10339: ar-10189 closed done stacked on ar-10188, which records #6205 as open_pr:.
     const MOVED: &str = "moved:ar-10189 moved on (done)";
     const STACKED: &str = r#"{"slug":"ar-10189","state":"done","session":"lab:s1","pr":"o/r#6210"}
@@ -452,6 +550,19 @@ mod tests {
             "a path no merge changed"
         );
         assert!(!superseded_here(&q, "y", &d, "a", &now));
+        assert!(!superseded_here(&q, "x", &d, "", &now), "no ahead path");
+        assert!(!superseded_here(&q, "x", "-", "a", &now), "no checkout");
+        assert!(!superseded_here(&q, "x", &d, "a", ""), "no head time");
+        let failed = q.replace(r#""outcome":"landed""#, r#""outcome":"failed""#);
+        assert!(
+            !superseded_here(&failed, "x", &d, "a", &now),
+            "a failed item"
+        );
+        let unmerged = r#"{"slug":"x","outcome":"landed"}"#;
+        assert!(
+            !superseded_here(unmerged, "x", &d, "a", &now),
+            "no merge recorded"
+        );
         let gone = r#"{"slug":"x","outcome":"landed","merged":"0123456789abcdef0123456789abcdef01234567"}"#;
         assert!(
             !superseded_here(gone, "x", &d, "a", &now),

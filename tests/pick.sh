@@ -17,7 +17,7 @@
 # (_test_pick_helpers: a helper the files that load it, a stub the files that run, stub or name it and
 # the tests of the code that runs it; ar-10251). Two harness changes are narrower
 # on the fast tiers (unit, integ): shard.sh picks the tests that name it, and tests.yml runs the
-# whole tier only when the change reaches its weights, image or fast job or what sits outside every
+# whole tier only when the change reaches its weights, image, queue-bin or fast job or what sits outside every
 # job (plan ar-7175 P4; a diff that cannot be read runs the whole tier). For rust it is the crates the
 # change touches (its directory and its tests/rust-inputs.txt lines), plus every crate that names
 # one of them as a path dependency, at any depth; only the rust gate's own files count as harness.
@@ -29,182 +29,8 @@
 # file names) or anything the rust pick says reaches the agent-panel binary the job builds for it
 # (agent-core, .local/src/tmux/ too); the job ran on every pull request,
 # p90 356 s of a pool pod (plan ar-7120 P5).
-# With PICK_FN_MAP=<map> (tests/fn-trace.sh's function trace map of a full run, which tests.yml's weights
-# job reads from main's newest `fn-trace` artifact), a unit or integ change to fleet-dispatch or
-# agent-queue bash made only inside functions picks the tests whose traced run called a changed function,
-# or a function whose body names one that changed since the map, the tests whose code or helpers name
-# a changed file (they read it as text, which no trace shows), and the static pick of the rest of the
-# change; a test changed since the map or not traced is read as before, and a change the map
-# cannot speak for (a top-level statement changed since the map that names a function the change reaches,
-# a function the map lacks, a map more than 3 days older than the base
-# or whose commit is not in the checkout) falls back to the read with a line saying why; a test that runs
-# a file changed since the map which names what the change reaches is read as before too (test_pick_trace
-# in tests/pick-trace.sh). Why: a one-line change to start.sh's
-# land_brief picked 81 fleet_dispatch files, since `fleet-dispatch run` reaches it statically (plan
-# ci-queue-run-pick P5).
 # Why: on 2026-11-10 every PR ran all 4,623 tests, a 9-minute gate, for changes that could
 # affect a few files (~/.local/src/docs/ci.md, "the gate runs what the change can affect").
-set -euo pipefail
-
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-[ $# -ge 1 ] && { [ "${1-}" = rust ] || [ "${1-}" = notes ] || [ -d "$DIR/${1-}" ]; } || {
-  echo "usage: pick.sh <unit|integ|ui|rust|notes> [<base rev>]" >&2
-  exit 2
-}
-tier=$1 base=${2-}
-ROOT=$(cd "$DIR/.." && pwd -P)
-if [ "$tier" = rust ]; then
-  all=$("$DIR/rust-crates.sh")
-  what=crates
-elif [ "$tier" = notes ]; then
-  all=$(sed -n '/^  notes:$/,/^  [a-z][a-z-]*:$/ s/.* FILES="\([^"]*\)".*/\1/p' "$ROOT/.github/workflows/tests.yml" | tr ' ' '\n' | grep . | sort -u)
-  [ -n "$all" ] || { echo "pick.sh: no FILES read from tests.yml's notes job" >&2; exit 2; }
-  tests=$(cd "$DIR" && cat $all | grep -c '^@test' || true)
-  what="files of the notes job, $tests tests"
-else
-  # A tool's files sit one folder down, tests/<tier>/<tool>/*.bats (the fleet tool folders, epic ar-6688).
-  all=$(cd "$DIR" && shopt -s nullglob && printf '%s\n' "$tier"/*.bats "$tier"/*/*.bats)
-  tests=$(cd "$DIR" && cat $all | grep -c '^@test' || true)
-  what="files, $tests tests"
-fi
-
-full() {
-  echo "$tier: all $(wc -l <<<"$all") $what (full: $*)" >&2
-  printf '%s\n' "$all"
-  exit 0
-}
-
-# PICK_DEADLINE_S=<seconds>: the pick runs under timeout, and one that runs past it (or a budget of
-# 0 or less) is the whole tier. timeout signals its whole process group, so the pick's forks die with
-# it and nothing holds the output open. Why: on a loaded pod a 31-file pick ran 227 s against 78 s
-# on another run, and the weights job's 5-minute guard cut it, turning the gate red (run 50462853859, ar-10627).
-if [ -n "${PICK_DEADLINE_S:-}" ]; then
-  [[ $PICK_DEADLINE_S =~ ^-?[0-9]+$ ]] || { echo "pick.sh: PICK_DEADLINE_S '$PICK_DEADLINE_S' is not a whole number of seconds" >&2; exit 2; }
-  [ "$PICK_DEADLINE_S" -gt 0 ] || full "no time was left for the pick (${PICK_DEADLINE_S} s)"
-  out=$(PICK_DEADLINE_S='' timeout -k 5 "$PICK_DEADLINE_S" "$DIR/pick.sh" "$@") && { [ -z "$out" ] || printf '%s\n' "$out"; exit 0; }
-  st=$?
-  [ "$st" -eq 124 ] || [ "$st" -eq 137 ] || exit "$st"
-  full "the pick ran past its ${PICK_DEADLINE_S} s deadline"
-fi
-
-# workflow_reaches_tier: status 0 when the change from base to HEAD touches tests.yml outside the
-# jobs that cannot reach a unit or integ file's result: its lines before `jobs:`, a job added or
-# removed, or any line of weights (the pick and the shard table), image (the environment the
-# files run in) and fast (the run). picks (the rust, notes, ui and fail-before picks) is outside on
-# purpose: it reaches no unit or integ result, and ci_gate.bats and fail_before.bats, which pin it, name
-# tests.yml, so they are picked. Seam: PICK_WORKFLOW_DIFF, the `git diff -U0` text, replaces the read.
-PICK_GATE_JOBS='weights|image|fast'
-workflow_reaches_tier() {
-  local wf=.github/workflows/tests.yml diff
-  if [ -n "${PICK_WORKFLOW_DIFF+x}" ]; then
-    diff=$PICK_WORKFLOW_DIFF
-  else
-    diff=$(git -C "$ROOT" diff -U0 --no-renames "$base" HEAD -- "$wf") || return 0
-  fi
-  [ -n "$diff" ] || return 0
-  # A job or top-level key added, removed or edited is a change to the structure.
-  grep -qE '^[-+]([A-Za-z0-9_-]+|  [A-Za-z0-9_-]+):' <<<"$diff" && return 0
-  local st
-  set +e
-  git -C "$ROOT" show "HEAD:$wf" 2>/dev/null | PICK_WF_DIFF=$diff awk -v gate="$PICK_GATE_JOBS" '
-    BEGIN {
-      n = split(ENVIRON["PICK_WF_DIFF"], dl, "\n")
-      for (i = 1; i <= n; i++) {
-        if (dl[i] !~ /^@@ /) continue
-        h = dl[i]; sub(/^@@ -[0-9,]+ \+/, "", h); sub(/ @@.*/, "", h)
-        split(h, p, ","); c = (p[2] == "" ? 1 : p[2])
-        # A pure deletion (count 0) sits after line p[1]: both neighbours count.
-        for (k = p[1]; k < p[1] + (c == 0 ? 2 : c); k++) want[k] = 1
-      }
-      job = ""; seen = 0
-    }
-    /^jobs:/ { job = ""; seen = 1 }
-    seen && /^  [A-Za-z0-9_-]+:([[:space:]]|$)/ { job = $0; sub(/^  /, "", job); sub(/:.*/, "", job) }
-    want[NR] && (job == "" || job ~ ("^(" gate ")$")) { hit = 1 }
-    END { exit(!hit) }
-  '
-  st=("${PIPESTATUS[@]}")
-  set -e
-  # awk exits 1 for no hit; a file git could not show is unreadable, which counts as reaching.
-  [ "${st[0]}" -eq 0 ] && [ "${st[1]}" -eq 1 ] && return 1
-  return 0
-}
-
-# dependents <crates> <picked>: the picked crates plus each of <crates> with a path dependency
-# inside a picked one, at any depth, one a line. Each pass adds those of the last, until none is added.
-dependents() {
-  local all=$1 picked=$2 more c m dep d p
-  while :; do
-    more=$(
-      for c in $all; do
-        grep -qxF "$c" <<<"$picked" && continue
-        for m in $(git -C "$ROOT" ls-files "$c" | grep '/Cargo.toml$'); do
-          for dep in $(sed 's/#.*//' "$ROOT/$m" | grep -oE 'path *= *"[^"]*"' | cut -d'"' -f2); do
-            d=$(cd "$ROOT/${m%/Cargo.toml}/$dep" 2>/dev/null && pwd -P) || continue
-            while read -r p; do
-              [ -n "$p" ] && case "$d/" in "$ROOT/$p"/*) echo "$c" ;; esac
-            done <<<"$picked"
-          done
-        done
-      done | sort -u
-    )
-    [ -n "$more" ] || break
-    picked=$(printf '%s\n%s\n' "$picked" "$more" | grep . | sort -u)
-  done
-  printf '%s\n' "$picked" | grep . || true
-}
-
-# fronts <changed>: the .local/bin link of each built binary a test runs (crate_links, crate-links.sh:
-# .local/src/<crate>/target/, today the fleet fronts tests.yml's queue-bin job builds for every
-# bats job) whose binary the change rebuilds: a path in its crate's directory or in one the crate
-# names as a path dependency, at any depth, or a file line of rust-inputs.txt of any of those crates
-# (board-keys.sh, whose EREs fleet's build.rs embeds; priorities.json, which agent-core embeds). A
-# directory line of fleet is a bash tool tree its build only hashes (its one include_str! of one sits
-# in a #[test], the rust tier's), whose own tests the picker finds by verb (ar-8506). Why: a test names
-# agent-queue, never src/queue/hold.rs, so #5705's hold.rs change picked no agent_queue file and
-# went green while two agent_queue_holds.bats tests failed (ar-9382). A change only to a crate's own
-# files rebuilds only the binaries whose code reaches it (crate_bins): a binary is affected only when
-# it runs changed code, and a bin that names no path into a module runs none of it (ci-queue-run-pick P4).
-fronts() {
-  local name t c b l links all crates seed own files rest
-  local -A reach=()
-  # shellcheck source=../.local/lib/crate-links.sh
-  . "$ROOT/.local/lib/crate-links.sh"
-  links=$(
-    crate_links "$ROOT" | while IFS=$'\t' read -r name t; do
-      t=${t#"$ROOT/"}
-      printf '%s %s .local/bin/%s\n' "${t%%/target/*}" "${t##*/}" "$name"
-    done
-  )
-  [ -n "$links" ] || return 0
-  all=$("$DIR/rust-crates.sh")
-  own=$(
-    for c in $all; do
-      awk -v p="$c/" 'index($0, p) == 1 { f = 1 } END { exit !f }' <<<"$1" && echo "$c"
-    done
-  )
-  # A file line of any crate: agent-core embeds priorities.json, and the fronts build from agent-core.
-  files=$(awk 'NR == FNR { if ($1 !~ /^#/ && $2 != "" && $2 !~ /\/$/) in_[$2] = in_[$2] " " $1; next }
-    ($0 in in_) { print substr(in_[$0], 2) }' "$DIR/rust-inputs.txt" - <<<"$1" | tr ' ' '\n' | grep . | sort -u || true)
-  seed=$(printf '%s\n%s\n' "$own" "$files" | grep . | sort -u || true)
-  [ -n "$seed" ] || return 0
-  crates=$(dependents "$all" "$seed")
-  while read -r c b l; do
-    grep -qxF "$c" <<<"$crates" || continue
-    # Every binary of a crate a dependency or an embedded file rebuilt; of a crate whose own files
-    # are all that changed in its build, only those that reach the change.
-    if [ -z "${reach[$c]+x}" ]; then
-      rest=$(grep -vxF "$c" <<<"$seed" || true)
-      if grep -qxF "$c" <<<"$files" || { [ -n "$rest" ] && grep -qxF "$c" <<<"$(dependents "$all" "$rest")"; }; then
-        reach[$c]='*'
-      else
-        reach[$c]=$(crate_bins "$c" "$(awk -v p="$c/" 'index($0, p) == 1' <<<"$1")")
-      fi
-    fi
-    { [ "${reach[$c]}" = '*' ] || grep -qxF "$b" <<<"${reach[$c]}"; } && echo "$l"
-  done <<<"$links"
-  return 0
-}
 
 # crate_bins <crate> <changed paths in it>: the [[bin]] names whose code can run a change to those
 # paths, one a line, or * for every bin of the crate. A bin reaches the lib root (src/lib.rs, which
@@ -213,7 +39,10 @@ fronts() {
 # depth, and from a module to each one that writes an impl for its types (impl_edges). A change to
 # src/bin/<file> reaches its own bin; one to src/<mod>.rs or src/<mod>/ the bins
 # that reach <mod>; anything else (lib.rs, Cargo.toml, build.rs) every bin, as does a crate with a
-# macro or a #[path] module, which can carry code where no path names it. Over-reading is safe: a
+# macro or a #[path] module, which can carry code where no path names it. A #[path] module is an
+# attribute (`#[path = ...]` at the line's start or after `{` or `;`, after any other attributes,
+# its `=` on that line or the next), so the words
+# `#[path]` in a comment or a string do not count (ar-11813). Over-reading is safe: a
 # word that only looks like a path (std::hash::) adds a bin, never drops one. Measured on the window
 # of ci-queue-run-pick P1: 8 of 17 commits that rebuilt all five fleet fronts changed only
 # src/bench/ (and src/ask/), which only fleet-bench (and agent-ask) run, and picked all 48 unit shards.
@@ -221,7 +50,8 @@ crate_bins() {
   local c=$1 src=$ROOT/$1/src p rel m mods bins b f list edges own
   local modre='^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?mod[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*;'
   local -A changed=() bfile=() bpath=()
-  [ -f "$src/lib.rs" ] && ! grep -rqE 'macro_rules!|#\[path' "$src" || { echo '*'; return 0; }
+  [ -f "$src/lib.rs" ] && ! grep -rqE 'macro_rules!' "$src" \
+    && ! grep -rqE '(^|[{;])[[:space:]]*(#!?\[[^]]*\][[:space:]]*)*#\[path[[:space:]]*(=|$)' "$src" || { echo '*'; return 0; }
   mods=$(sed -nE "s/$modre.*/\3/p" "$src/lib.rs" | sort -u)
   # name<TAB>path of each [[bin]], from Cargo.toml.
   bins=$(awk '/^\[\[bin\]\]/ { s = 1; n = p = ""; next } /^\[/ { s = 0 }
@@ -325,6 +155,171 @@ impl_edges() {
     } }' "$@" | sort -u
 }
 
+# Sourced (tests/unit/pick_crate_bins.bats), it defines the functions above and runs nothing.
+[[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
+
+set -euo pipefail
+
+DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+[ $# -ge 1 ] && { [ "${1-}" = rust ] || [ "${1-}" = notes ] || [ -d "$DIR/${1-}" ]; } || {
+  echo "usage: pick.sh <unit|integ|ui|rust|notes> [<base rev>]" >&2
+  exit 2
+}
+tier=$1 base=${2-}
+ROOT=$(cd "$DIR/.." && pwd -P)
+if [ "$tier" = rust ]; then
+  all=$("$DIR/rust-crates.sh")
+  what=crates
+elif [ "$tier" = notes ]; then
+  all=$(sed -n '/^  notes:$/,/^  [a-z][a-z-]*:$/ s/.* FILES="\([^"]*\)".*/\1/p' "$ROOT/.github/workflows/tests.yml" | tr ' ' '\n' | grep . | sort -u)
+  [ -n "$all" ] || { echo "pick.sh: no FILES read from tests.yml's notes job" >&2; exit 2; }
+  tests=$(cd "$DIR" && cat $all | grep -c '^@test' || true)
+  what="files of the notes job, $tests tests"
+else
+  # A tool's files sit one folder down, tests/<tier>/<tool>/*.bats (the fleet tool folders, epic ar-6688).
+  all=$(cd "$DIR" && shopt -s nullglob && printf '%s\n' "$tier"/*.bats "$tier"/*/*.bats)
+  tests=$(cd "$DIR" && cat $all | grep -c '^@test' || true)
+  what="files, $tests tests"
+fi
+
+full() {
+  echo "$tier: all $(wc -l <<<"$all") $what (full: $*)" >&2
+  printf '%s\n' "$all"
+  exit 0
+}
+
+# PICK_DEADLINE_S=<seconds>: the pick runs under timeout, and one that runs past it (or a budget of
+# 0 or less) is the whole tier. timeout signals its whole process group, so the pick's forks die with
+# it and nothing holds the output open. Why: on a loaded pod a 31-file pick ran 227 s against 78 s
+# on another run, and the weights job's 5-minute guard cut it, turning the gate red (run 50462853859, ar-10627).
+if [ -n "${PICK_DEADLINE_S:-}" ]; then
+  [[ $PICK_DEADLINE_S =~ ^-?[0-9]+$ ]] || { echo "pick.sh: PICK_DEADLINE_S '$PICK_DEADLINE_S' is not a whole number of seconds" >&2; exit 2; }
+  [ "$PICK_DEADLINE_S" -gt 0 ] || full "no time was left for the pick (${PICK_DEADLINE_S} s)"
+  out=$(PICK_DEADLINE_S='' timeout -k 5 "$PICK_DEADLINE_S" "$DIR/pick.sh" "$@") && { [ -z "$out" ] || printf '%s\n' "$out"; exit 0; }
+  st=$?
+  [ "$st" -eq 124 ] || [ "$st" -eq 137 ] || exit "$st"
+  full "the pick ran past its ${PICK_DEADLINE_S} s deadline"
+fi
+
+# workflow_reaches_tier: status 0 when the change from base to HEAD touches tests.yml outside the
+# jobs that cannot reach a unit or integ file's result: its lines before `jobs:`, a job added or
+# removed, or any line of weights (the pick), queue-bin (the shard split), image (the environment the
+# files run in) and fast (the run). picks (the rust, notes, ui and fail-before picks) is outside on
+# purpose: it reaches no unit or integ result, and ci_gate.bats and fail_before.bats, which pin it, name
+# tests.yml, so they are picked. Seam: PICK_WORKFLOW_DIFF, the `git diff -U0` text, replaces the read.
+PICK_GATE_JOBS='weights|image|queue-bin|fast'
+workflow_reaches_tier() {
+  local wf=.github/workflows/tests.yml diff
+  if [ -n "${PICK_WORKFLOW_DIFF+x}" ]; then
+    diff=$PICK_WORKFLOW_DIFF
+  else
+    diff=$(git -C "$ROOT" diff -U0 --no-renames "$base" HEAD -- "$wf") || return 0
+  fi
+  [ -n "$diff" ] || return 0
+  # A job or top-level key added, removed or edited is a change to the structure.
+  grep -qE '^[-+]([A-Za-z0-9_-]+|  [A-Za-z0-9_-]+):' <<<"$diff" && return 0
+  local st
+  set +e
+  git -C "$ROOT" show "HEAD:$wf" 2>/dev/null | PICK_WF_DIFF=$diff awk -v gate="$PICK_GATE_JOBS" '
+    BEGIN {
+      n = split(ENVIRON["PICK_WF_DIFF"], dl, "\n")
+      for (i = 1; i <= n; i++) {
+        if (dl[i] !~ /^@@ /) continue
+        h = dl[i]; sub(/^@@ -[0-9,]+ \+/, "", h); sub(/ @@.*/, "", h)
+        split(h, p, ","); c = (p[2] == "" ? 1 : p[2])
+        # A pure deletion (count 0) sits after line p[1]: both neighbours count.
+        for (k = p[1]; k < p[1] + (c == 0 ? 2 : c); k++) want[k] = 1
+      }
+      job = ""; seen = 0
+    }
+    /^jobs:/ { job = ""; seen = 1 }
+    seen && /^  [A-Za-z0-9_-]+:([[:space:]]|$)/ { job = $0; sub(/^  /, "", job); sub(/:.*/, "", job) }
+    want[NR] && (job == "" || job ~ ("^(" gate ")$")) { hit = 1 }
+    END { exit(!hit) }
+  '
+  st=("${PIPESTATUS[@]}")
+  set -e
+  # awk exits 1 for no hit; a file git could not show is unreadable, which counts as reaching.
+  [ "${st[0]}" -eq 0 ] && [ "${st[1]}" -eq 1 ] && return 1
+  return 0
+}
+
+# dependents <crates> <picked>: the picked crates plus each of <crates> with a path dependency
+# inside a picked one, at any depth, one a line. Each pass adds those of the last, until none is added.
+dependents() {
+  local all=$1 picked=$2 more c m dep d p
+  while :; do
+    more=$(
+      for c in $all; do
+        grep -qxF "$c" <<<"$picked" && continue
+        for m in $(git -C "$ROOT" ls-files "$c" | grep '/Cargo.toml$'); do
+          for dep in $(sed 's/#.*//' "$ROOT/$m" | grep -oE 'path *= *"[^"]*"' | cut -d'"' -f2); do
+            d=$(cd "$ROOT/${m%/Cargo.toml}/$dep" 2>/dev/null && pwd -P) || continue
+            while read -r p; do
+              [ -n "$p" ] && case "$d/" in "$ROOT/$p"/*) echo "$c" ;; esac
+            done <<<"$picked"
+          done
+        done
+      done | sort -u
+    )
+    [ -n "$more" ] || break
+    picked=$(printf '%s\n%s\n' "$picked" "$more" | grep . | sort -u)
+  done
+  printf '%s\n' "$picked" | grep . || true
+}
+
+# fronts <changed>: the .local/bin link of each built binary a test runs (crate_links, crate-links.sh:
+# .local/src/target/, its crate the member that declares the bin, bin_crate; today the fleet fronts tests.yml's queue-bin job builds for every
+# bats job) whose binary the change rebuilds: a path in its crate's directory or in one the crate
+# names as a path dependency, at any depth, or a file line of rust-inputs.txt of any of those crates
+# (board-keys.sh, whose EREs fleet's build.rs embeds; priorities.json, which agent-core embeds). A
+# directory line of fleet is a bash tool tree its build only hashes (its one include_str! of one sits
+# in a #[test], the rust tier's), whose own tests the picker finds by verb (ar-8506). Why: a test names
+# agent-queue, never src/queue/hold.rs, so #5705's hold.rs change picked no agent_queue file and
+# went green while two agent_queue_holds.bats tests failed (ar-9382). A change only to a crate's own
+# files rebuilds only the binaries whose code reaches it (crate_bins): a binary is affected only when
+# it runs changed code, and a bin that names no path into a module runs none of it (ci-queue-run-pick P4).
+fronts() {
+  local name t c b l links all crates seed own files rest
+  local -A reach=()
+  # shellcheck source=../.local/lib/crate-links.sh
+  . "$ROOT/.local/lib/crate-links.sh"
+  links=$(
+    crate_links "$ROOT" | while IFS=$'\t' read -r name t; do
+      c=$(bin_crate "$ROOT" "${t##*/}") || continue
+      printf '%s %s .local/bin/%s\n' "$c" "${t##*/}" "$name"
+    done
+  )
+  [ -n "$links" ] || return 0
+  all=$("$DIR/rust-crates.sh")
+  own=$(
+    for c in $all; do
+      awk -v p="$c/" 'index($0, p) == 1 { f = 1 } END { exit !f }' <<<"$1" && echo "$c"
+    done
+  )
+  # A file line of any crate: agent-core embeds priorities.json, and the fronts build from agent-core.
+  files=$(awk 'NR == FNR { if ($1 !~ /^#/ && $2 != "" && $2 !~ /\/$/) in_[$2] = in_[$2] " " $1; next }
+    ($0 in in_) { print substr(in_[$0], 2) }' "$DIR/rust-inputs.txt" - <<<"$1" | tr ' ' '\n' | grep . | sort -u || true)
+  seed=$(printf '%s\n%s\n' "$own" "$files" | grep . | sort -u || true)
+  [ -n "$seed" ] || return 0
+  crates=$(dependents "$all" "$seed")
+  while read -r c b l; do
+    grep -qxF "$c" <<<"$crates" || continue
+    # Every binary of a crate a dependency or an embedded file rebuilt; of a crate whose own files
+    # are all that changed in its build, only those that reach the change.
+    if [ -z "${reach[$c]+x}" ]; then
+      rest=$(grep -vxF "$c" <<<"$seed" || true)
+      if grep -qxF "$c" <<<"$files" || { [ -n "$rest" ] && grep -qxF "$c" <<<"$(dependents "$all" "$rest")"; }; then
+        reach[$c]='*'
+      else
+        reach[$c]=$(crate_bins "$c" "$(awk -v p="$c/" 'index($0, p) == 1' <<<"$1")")
+      fi
+    fi
+    { [ "${reach[$c]}" = '*' ] || grep -qxF "$b" <<<"${reach[$c]}"; } && echo "$l"
+  done <<<"$links"
+  return 0
+}
+
 [ -n "$base" ] || full "not a pull request"
 # Seam: PICK_CHANGED (newline list of repo-relative paths) replaces the git read.
 if [ -n "${PICK_CHANGED+x}" ]; then
@@ -404,7 +399,7 @@ test_pick_files() {
 # tests it reaches (_test_pick_helpers), and broad.txt is not here: its tier lines join every pick below.
 # The picker's Rust half (agent-core pick, which uncomment.sh runs) is here too: CI picks with the
 # pick base's build (the weights and picks jobs), so a change to it is not what picked its own run.
-harness='^(tests/(bootstrap\.sh|cpus\.sh|pick\.sh|pick-trace\.sh)$|\.local/lib/(test-pick|crate-links|uncomment)\.sh$|\.local/src/agent-core/src/pick(\.rs$|/)|\.local/src/fleet/src/(core_cli/pick|ere)\.rs$|\.local/src/fleet/src/test_pick/)'
+harness='^(tests/(bootstrap\.sh|cpus\.sh|pick\.sh)$|\.local/lib/(test-pick|crate-links|uncomment)\.sh$|\.local/src/agent-core/src/pick(\.rs$|/)|\.local/src/fleet/src/(core_cli/pick|ere)\.rs$|\.local/src/fleet/src/test_pick/)'
 grep -qE "$harness|$TEST_PICK_HARNESS_RE" <<<"$changed" && full "the change touches the test harness"
 # An agent-core that is not built or predates `pick files` (P214) judges no test, so test_pick_files
 # would hand back every file unread: name that here, once. pick_core's own stderr says which, and how
@@ -422,7 +417,7 @@ _test_pick_helpers "$changed"
 # notes tiers keep the whole tier for all of them.
 workflow=.github/workflows/tests.yml
 if [ "$tier" = unit ] || [ "$tier" = integ ]; then
-  # A tests.yml change reaches the tier only through the weights, image and fast jobs or what sits
+  # A tests.yml change reaches the tier only through the weights, image, queue-bin and fast jobs or what sits
   # outside every job (its triggers, env, defaults); the jobs that run the other tiers and the
   # lint cannot change what a unit or integ file does. A diff that cannot be read counts as reaching,
   # and so does a change list given by PICK_CHANGED without its diff (the Makefile's local gate,
@@ -460,64 +455,14 @@ if [ -n "$rebuilt" ]; then
   changed=$(printf '%s\n%s\n' "$changed" "$rebuilt" | sort -u)
 fi
 
-# shellcheck source=pick-trace.sh
-[ -z "${PICK_FN_MAP:-}" ] || . "$DIR/pick-trace.sh"
 # The base lets the picker read a changed lib's diff, so a sourcer joins only when it calls a
 # function the change touched (`agent-core pick touched`).
 TEST_PICK_BASE=$base
-# With the function trace map of a full run (PICK_FN_MAP, tests.yml's weights job), a change to a fast
-# fleet tool's bash picks the tests whose run called a function it reaches, and the read above judges
-# the rest of the change; a test the map cannot speak for is judged against the whole change. A
-# map that cannot speak for the change leaves all of it to the read (test_pick_trace says why).
-trace= since=
-if [ -n "${PICK_FN_MAP:-}" ] && [ -n "$base" ] && { [ "$tier" = unit ] || [ "$tier" = integ ]; }; then
-  test_pick_trace "$changed" "$PICK_FN_MAP"
-  if [ -z "$_TEST_PICK_TRACE_WHY" ]; then
-    trace=1
-    # A file outside the scope that changed since the map and names what the change reaches may now call
-    # it where the trace saw no call, so a test that runs one is judged by the read, as a stale one is;
-    # its change is read from the map's commit.
-    if [ -n "$_TEST_PICK_TRACE_SINCE" ]; then
-      echo "$tier: changed since the function trace map and naming what the change reaches: $(paste -sd' ' <<<"$_TEST_PICK_TRACE_SINCE"); the tests that run them are judged by the read" >&2
-      since=$(printf 'tests/%s\n' $all | TEST_PICK_BASE=$_TEST_PICK_TRACE_SHA test_pick_files "$_TEST_PICK_TRACE_SINCE" | sed 's#^tests/##')
-    fi
-  elif [ "$_TEST_PICK_TRACE_WHY" != "no traced file changed" ]; then
-    echo "$tier: the function trace map cannot speak for this change ($_TEST_PICK_TRACE_WHY), so the read judges it" >&2
-  fi
-fi
 picked=$(
   cd "$DIR"
-  if [ -n "$trace" ]; then
-    # A test that names a changed file reads it as text or sources it, which no trace shows: its own
-    # code or a helper beside it (a .bash file it may load), comments left out.
-    named_dirs=
-    for d in $(printf '%s\n' $all | sed 's#/[^/]*$##' | sort -u); do
-      # The text is read whole before grep: grep -q stops at its first match, and under pipefail the
-      # writer's SIGPIPE would fail the pipe and drop the test (code-review).
-      ! compgen -G "$d/*.bash" >/dev/null || ! grep -qE "$_TEST_PICK_TRACE_NAMED" <<<"$(cat "$d"/*.bash | uncomment)" || named_dirs+=$d$'\n'
-    done
-    rest= reread=
-    for t in $all; do
-      # A test that runs a file changed since the map keeps what the map says of it, and the read may add it.
-      if grep -qxF "$t" <<<"$_TEST_PICK_TRACE_STALE"; then reread+=$t$'\n' && continue; fi
-      grep -qxF "$t" <<<"$since" && reread+=$t$'\n'
-      if grep -qxF "$t" <<<"$_TEST_PICK_TRACE_HIT" || grep -qxF "${t%/*}" <<<"$named_dirs" || grep -qE "$_TEST_PICK_TRACE_NAMED" <<<"$(uncomment <"$t")"; then
-        echo "$t"
-      else
-        rest+=$t$'\n'
-      fi
-    done
-    # The rest of the change judges the tests the trace did not pick, and the whole change the ones it cannot speak for.
-    if [ -n "$_TEST_PICK_TRACE_REST" ] && [ -n "$rest" ]; then printf 'tests/%s\n' $rest | test_pick_files "$_TEST_PICK_TRACE_REST" | sed 's#^tests/##'; fi
-    if [ -n "$reread" ]; then printf 'tests/%s\n' $reread | test_pick_files "$changed" | sed 's#^tests/##'; fi
-  else
-    printf 'tests/%s\n' $all | test_pick_files "$changed" | sed 's#^tests/##'
-  fi
+  printf 'tests/%s\n' $all | test_pick_files "$changed" | sed 's#^tests/##'
   sed -n "s#^\($tier/[^[:space:]#]*\.bats\).*#\1#p" broad.txt
 )
-if [ -n "$trace" ]; then
-  echo "$tier: the function trace map ($(sed -n '1s/^# fn-trace //p' "$PICK_FN_MAP" | cut -c1-12)) speaks for the change to $(grep -c . <<<"$_TEST_PICK_TRACE_COVERED") traced files: $(grep -cxFf <(printf '%s\n' $all) <<<"$_TEST_PICK_TRACE_HIT" || true) of the tier's files ran a function it reaches; $(grep -cxFf <(printf '%s\n' $all) <<<"$_TEST_PICK_TRACE_STALE" || true) of the tier's files changed since the trace or were not traced, judged by the read; $(grep -cxFf <(printf '%s\n' $all) <<<"$since" || true) run a file changed since it, judged by the read too" >&2
-fi
 picked=$(sort -u <<<"$picked" | grep . || true)
 if [ "$tier" = notes ]; then scope="any pick runs the whole job, $tests tests"; else scope="the tier has $tests tests"; fi
 echo "$tier: picked $(grep -c . <<<"$picked" || true) of $(wc -l <<<"$all") files for $given changed; $scope" >&2

@@ -1,8 +1,8 @@
 //! The fleet roster: home-config's `ansible/inventory.yml` read as the fleet's hosts, its fetch, and
-//! the worker panel file, the reads `.local/lib/fleet-hosts.sh` sends to `agent-core hosts`. The ssh
-//! path (`fleet_host`, `_fh_ssh`, the panel walk) stays in that lib: it runs ssh and tmux.
+//! the worker panel file, the reads `.local/lib/fleet-hosts.sh` sends to `agent-core hosts`. The
+//! panel walk stays in that lib: it runs ssh and tmux; the ssh path is `host_ssh.rs`.
 //!
-//! The defaults (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP and the three roster times) are [`DEFAULTS`];
+//! The defaults (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP and FLEET_FETCH_SECS) are [`DEFAULTS`];
 //! [`Cfg::from_env`] reads each from the environment and falls back to it, so a Rust caller
 //! (fleet-bench's worktrees op) reads the roster with no bash. The lib keeps its own copies of the
 //! two other bash tools read (FLEET_HOSTS_GROUP, FLEET_FETCH_SECS); `agent-core hosts default NAME`
@@ -49,6 +49,47 @@ pub fn this_host() -> String {
         .unwrap_or_else(short_name)
 }
 
+/// Another machine holds the fleet lease: `fleet-lease held` says 1 only then, 2 with no holder known.
+pub fn lease_elsewhere() -> bool {
+    const HELD_ELSEWHERE: i32 = 1; // mechanism: fleet-lease held's exit code
+    let held = crate::status(
+        Command::new(lease_tool())
+            .arg("held")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    );
+    held.is_ok_and(|s| s.code() == Some(HELD_ELSEWHERE))
+}
+
+/// The machine that holds `lease` (fleet or tools), as fleet-hosts.sh's fleet_lease_host reads it: empty
+/// for this one, the other machine's name, none when no holder is known (a holder named for this machine
+/// is its own lapsed record). Both reads are local, no network.
+pub fn lease_holder(lease: &str) -> Option<String> {
+    let ask = |verb: &str| {
+        crate::output(
+            Command::new(lease_tool())
+                .args([verb, "--lease", lease])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .ok()
+    };
+    if ask("held").is_some_and(|o| o.status.success()) {
+        return Some(String::new());
+    }
+    let o = ask("holder").filter(|o| o.status.success())?;
+    let host = String::from_utf8_lossy(&o.stdout).trim_end().to_string();
+    (!host.is_empty() && host != this_host()).then_some(host)
+}
+
+/// This machine holds the fleet lease, as it last read it (no network): `fleet-lease held` exits 0.
+pub fn lease_held() -> bool {
+    let mut held = Command::new(lease_tool());
+    held.arg("held").stdin(Stdio::null()).stderr(Stdio::null());
+    crate::output(&mut held).is_ok_and(|o| o.status.success())
+}
+
 /// The fleet lease tool: FLEET_LEASE, else `fleet-lease`.
 pub fn lease_tool() -> String {
     std::env::var("FLEET_LEASE")
@@ -67,17 +108,18 @@ pub struct Timing {
 }
 
 /// Each roster setting's environment name and default.
-pub const DEFAULTS: [(&str, &str); 5] = [
+pub const DEFAULTS: [(&str, &str); 3] = [
     ("FLEET_HOSTS_GROUP", "fleet_workers"),
     // home-config's group of hosts that run CI
     ("FLEET_CI_HOSTS_GROUP", "ci_hosts"),
     // seconds a fetch may take before the roster stays as last fetched
     ("FLEET_FETCH_SECS", "20"),
-    // a roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence
-    ("FLEET_ROSTER_MAX_SECS", "900"),
-    // seconds after a failed fetch before a read tries again
-    ("FLEET_ROSTER_RETRY_SECS", "60"),
 ];
+
+/// A roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence.
+const ROSTER_FRESH_SECS: u64 = 900; // mechanism: a roster younger than one pass cadence is read as it is
+/// Seconds after a failed fetch before a read tries again.
+const ROSTER_RETRY_SECS: u64 = 60; // mechanism: one retry a minute
 
 /// The default of the setting named `name`.
 pub fn default_of(name: &str) -> Option<&'static str> {
@@ -119,8 +161,8 @@ impl Cfg {
             timing: (|| {
                 Ok(Timing {
                     fetch_secs: env_secs("FLEET_FETCH_SECS")?,
-                    max_secs: env_secs("FLEET_ROSTER_MAX_SECS")?,
-                    retry_secs: env_secs("FLEET_ROSTER_RETRY_SECS")?,
+                    max_secs: ROSTER_FRESH_SECS,
+                    retry_secs: ROSTER_RETRY_SECS,
                 })
             })(),
         }
@@ -581,17 +623,24 @@ pub fn list(cfg: &Cfg, group: &str) -> Vec<Value> {
     text(cfg).map_or_else(Vec::new, |t| hosts_of(&t, group))
 }
 
-/// The fleet roster: the caller's FLEET_HOSTS_JSON (fleet-hosts.sh's once-per-shell copy, or a test's)
-/// when it holds one, else read now.
-pub fn roster() -> Vec<Value> {
-    match std::env::var("FLEET_HOSTS_JSON") {
-        Ok(text) => crate::json::values(&text),
-        Err(_) => {
-            let cfg = Cfg::from_env();
-            list(&cfg, &cfg.group)
-        }
-    }
+/// The fleet roster, one JSON object a line: the caller's FLEET_HOSTS_JSON (fleet-hosts.sh's
+/// once-per-shell copy, or a test's) when it holds one, else read now. A caller that starts others
+/// that read it hands them this text as their FLEET_HOSTS_JSON.
+pub fn roster_text() -> String {
+    std::env::var("FLEET_HOSTS_JSON").unwrap_or_else(|_| {
+        let cfg = Cfg::from_env();
+        let rows: Vec<String> = list(&cfg, &cfg.group).iter().map(Value::to_json).collect();
+        rows.join("\n")
+    })
 }
+
+/// [`roster_text`], parsed.
+pub fn roster() -> Vec<Value> {
+    crate::json::values(&roster_text())
+}
+
+/// ssh's own exit, which `fleet-host-run` passes on, for a host that did not answer.
+pub const SSH_LOST: i32 = 255; // mechanism: ssh(1), EXIT STATUS
 
 /// `fleet-host-run`, the one ssh path to a worker: the checkout's own, else the one on PATH.
 pub fn host_run() -> String {
@@ -933,7 +982,7 @@ all:
     #[test]
     fn each_setting_has_one_default_and_an_unknown_name_has_none() {
         assert_eq!(default_of("FLEET_HOSTS_GROUP"), Some("fleet_workers"));
-        assert_eq!(default_of("FLEET_ROSTER_MAX_SECS"), Some("900"));
+        assert_eq!(default_of("FLEET_FETCH_SECS"), Some("20"));
         assert!(DEFAULTS
             .iter()
             .all(|(k, v)| !k.ends_with("_SECS") || v.parse::<u64>().is_ok()));

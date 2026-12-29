@@ -6,7 +6,7 @@
 load 'run'
 
 @test "a plan item goes to a headless harness only when it resumes; the same item in oneshot mode always may" {
-  export ACCT_FLEET_CAP=1
+  run_room 1
   route_ready
   srcs codex:ok:1 reserve:ok:20
   harness_set '.harnesses.codex |= del(.resume)'
@@ -16,6 +16,7 @@ load 'run'
   assert_not_called 'agent-codex'
   # With resume, codex takes a plan item: it posts the plan and is resumed on the answer.
   harness_set '.harnesses.codex.resume = true'
+  run_room 2   # a plan item is heavy
   agent-queue add --project game --slug plan-next --mode plan --priority urgent "Plan the next menu" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item plan-next on codex (sol)'
@@ -49,7 +50,7 @@ load 'run'
 }
 
 # ar-4554: on 2026-12-18 about 94 claude-only items waited on account room for 5 h while each pass read a green NOOP
-# naming only the one item with no checkout here, so queue-age tripped with no stall shown.
+# naming only the one item with no checkout here, so the queue aged with no stall shown.
 @test "a pass whose other items are held names the claude-only items no account has room for, and is BLOCKED, never NOOP" {
   route_ready
   srcs codex:reserve:1 reserve:ok:20

@@ -532,7 +532,8 @@ pub fn step(
 ///   instinct: `n/a - <why>` mandatory rather than blank.
 ///
 /// Either way the stamp stays on the row, which is what turns a pile of ticked boxes into an
-/// evidence trail somebody can audit.
+/// evidence trail somebody can audit. A `#security` or `#prod-data` row's `--proof` also names
+/// the release tag that ships it (`tag:<T>`, [`check_release_proof`]).
 #[allow(clippy::too_many_arguments)]
 pub fn done(
     p: &Profile,
@@ -549,11 +550,15 @@ pub fn done(
     let day = close_day(on)?;
     if proof.is_some() {
         refuse_landed_as_proof(p, name, pick, &stamp)?;
+        refuse_unreleased(p, name, pick, &stamp)?;
     }
     let on = done_token(day);
     let close = |l: &str| md::add_marker(&md::add_marker(&closed(l), &on), &stamp);
     let check = |row: &str| match proof {
-        Some(_) => check_epic_proof(row, &stamp),
+        Some(_) => check_epic_proof(row, &stamp).and_then(|()| match is_release_gated(row) {
+            true => check_release_proof(row, &stamp, checkout_of(name)),
+            false => Ok(()),
+        }),
         None => Ok(()),
     };
     settle_children(
@@ -666,6 +671,17 @@ pub fn reopen(
     }
     eprintln!("no closed task with id {id} in {name}, on its sheet or in its archive");
     Ok(1)
+}
+
+/// Take the `#at/` gates off the open row `id`, for a [`reopen`] of a row whose cause is back
+/// (`--drop-hold`). A date set for the last trip says nothing about this one, and dispatch starts no
+/// row before it (ucp-4844: a release with no server sat two days under one). `#after/` and `#ask/`
+/// stay: each clears on its own event.
+pub fn drop_holds(p: &Profile, log: &Logger, name: &str, id: &str, why: &str) -> Result<()> {
+    let held =
+        |l: &str| md::row_id(l).as_deref() == Some(id) && crate::at_gate::tags(l).next().is_some();
+    rewrite_rows(p, log, name, "tagged", why, held, crate::at_gate::dropped)?;
+    Ok(())
 }
 
 /// The first closed row `closed` matches in an agent note of `name`, under either archive

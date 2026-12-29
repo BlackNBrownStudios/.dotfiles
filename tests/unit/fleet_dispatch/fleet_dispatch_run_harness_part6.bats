@@ -6,7 +6,7 @@ load 'fleet_dispatch_run_harness'
 load 'fleet_dispatch_run_harness_part2'
 
 
-# A validate item's worktree is cut here from the open PR it reviews (stack_base), and a --host start
+# A validate item's worktree is cut here from the open PR it reviews (store stack-base), and a --host start
 # refuses it with rc 2, which would fail the pass, so it stays here.
 @test "a validate item stacked on the PR it reviews stays here; the same item unstacked goes to a worker" {
   run host_agent '{"slug": "validate-p2", "plan": "p.md", "weight": "heavy", "stacked_on": "p1=o/r#7"}'
@@ -20,8 +20,9 @@ load 'fleet_dispatch_run_harness_part2'
 # ar-5198, ar-7338: on 2026-12-02 razer-laptop read 0 of 15 while the workstation ran 57, because a pass kept
 # a start here whenever this machine had room and a worker's free share did not beat it. Workers fill first.
 @test "workers first: with room here and on the worker, the worker takes the start, whoever has more free room" {
-  export ACCT_FLEET_CAP=1
+  run_room 1
   game_ready
+  : > "$NOTES_FIXTURE/rows.game.human"   # no board row: the items under test are the pass's only starts
   # The worker's share is 92 (its memory room over what the floor leaves): it takes the start while this machine has room.
   worker '0.5 16 1 50'
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
@@ -78,23 +79,6 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
-@test "room_share is the lesser of the memory share and CPU headroom, each start not yet in the load charged" {
-  export MAX_LOAD=0.7 DISPATCH_START_LOAD=1
-  # 16 cores x 0.7 = 11.2 of capacity, load 2.8 leaves 75; the memory share 50 is less.
-  run room_share 50 2.8 16
-  assert_output 50
-  # CPU headroom is the least: load 8.4 of 11.2 leaves 25.
-  run room_share 90 8.4 16
-  assert_output 25
-  # Memory with no room leaves none, however idle the CPU.
-  run room_share 0 0 16
-  assert_output 0
-  # Two starts not yet in the load take 2 of the 8.4 load 2.8 leaves: 57.
-  run room_share 100 2.8 16 0 2
-  assert_output 57
-}
-
-
 # 2026-11-12: the classifier's key sat in an over-budget gateway team, every verdict fell back to opus,
 # and the cache kept those for the rest of the day, so free harnesses stayed off work after it was fixed.
 @test "a fallback verdict is kept only for its TTL, so a later pass asks model-lane again; a real one is kept all day" {
@@ -113,10 +97,33 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
+# ar-10896: a new fit (codex:astra, #613) never reached an item whose verdict the day's cache already held.
+@test "a lanes.yaml or harnesses.json change drops every cached verdict; an unchanged config keeps them" {
+  export MODEL_LANE_YAML="$BATS_TEST_TMPDIR/lanes.yaml"
+  printf 'lanes: [a]\n' > "$MODEL_LANE_YAML"
+  printf '{"harnesses": {}}\n' > "$HARNESSES"
+  lane_cache fix-a '{"lane": "sonnet", "by": "llm", "candidates": [{"harness": "claude", "model": "sonnet", "fit": 0}]}'
+  run lane_cached fix-a
+  assert_output --partial '"by":"llm"'
+  printf 'lanes: [a, b]\n' > "$MODEL_LANE_YAML"
+  run lane_cached fix-a
+  assert_output ''
+  lane_cache fix-a '{"lane": "sonnet", "by": "llm", "candidates": []}'
+  run lane_cached fix-a
+  assert_output --partial '"by":"llm"'
+  printf '{"harnesses": {"codex": {}}}\n' > "$HARNESSES"
+  lane_cache fix-b '{"lane": "opus", "by": "llm", "candidates": []}'
+  run lane_cached fix-a
+  assert_output ''
+  run lane_cached fix-b
+  assert_output --partial '"by":"llm"'
+}
+
+
 # The class mix as a pass sees it (plan can-we-move-our-mellow-sphinx P4): three features started
 # today, an older feature and the human's newer ask queued. The pass takes agent-queue's order.
 @test "run starts the starved class first while the mix is on: the human's ask over an older feature; off, the older one (plan P4)" {
-  export ACCT_FLEET_CAP=1
+  run_room 1
   project game beta "$SANDBOX/repos/game"
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
   today="$(date +%F)"

@@ -30,7 +30,7 @@ fn chain_with(
             queue: q,
             sessions: &[],
             hosts: &[],
-            unheld: None,
+            unheld: Unheld::Unasked,
             ready: &ready,
             candidates: &[],
             merged: None,
@@ -106,12 +106,12 @@ fn an_unread_source_reads_dash_and_red_never_zero() {
     }
 }
 
-#[test]
-fn a_node_is_amber_past_its_bound_and_red_when_the_arrow_leaving_it_is_held() {
-    let hold = |r: &str| HoldRow {
-        resource: r.into(),
-        kind: "resource".into(),
-        by: "human".into(),
+/// Stages under one hold on `dispatch` of this kind, set by this actor.
+fn dispatch_held(kind: &str, by: &str) -> Stages {
+    let row = HoldRow {
+        resource: "dispatch".into(),
+        kind: kind.into(),
+        by: by.into(),
         since: "Dec 01 10:00".into(),
         until: "-".into(),
         reason: Shown::note("verify"),
@@ -119,19 +119,22 @@ fn a_node_is_amber_past_its_bound_and_red_when_the_arrow_leaving_it_is_held() {
         level: "ok",
         ..HoldRow::default()
     };
-    let held = Stages::of(
-        Ok(agent_core::stages::fixture()),
-        &Holds {
-            rows: vec![hold("dispatch")],
-            ..Holds::default()
-        },
-    );
+    let holds = Holds {
+        rows: vec![row],
+        ..Holds::default()
+    };
+    Stages::of(Ok(agent_core::stages::fixture()), &holds)
+}
+
+#[test]
+fn a_node_is_neutral_when_the_arrow_leaving_it_is_held_on_purpose() {
+    let held = dispatch_held("resource", "human");
     let read = Ok(Some(pipe(0.5)));
     let c = chain_of(&queue(), &read, &held);
-    // Dispatch leaves up next: it is red, its why is the hold, and no row says it again (Home's
-    // line and the waybar hover print the why and then the first row).
+    // Dispatch leaves up next: it is off, not broken, its why is the hold, and no row says it
+    // again (Home's line and the waybar hover print the why and then the first row).
     let q = node(&c, "queued");
-    assert_eq!(q.tone, Level::Bad);
+    assert_eq!(q.tone, Level::Neutral);
     let why = q.why.as_ref().map(Shown::full).unwrap();
     assert!(why.starts_with("held by human"), "{why}");
     assert!(q.rows.iter().all(|r| r != why), "said twice: {:?}", q.rows);
@@ -142,6 +145,7 @@ fn a_node_is_amber_past_its_bound_and_red_when_the_arrow_leaving_it_is_held() {
     )));
     let u = chain_of(&unread, &read, &held);
     let u = node(&u, "queued");
+    assert_eq!(u.tone, Level::Bad, "unread stays red under a hold");
     assert_eq!(
         u.why.as_ref().map(Shown::full),
         Some(crate::reading::NOT_READ)
@@ -151,8 +155,8 @@ fn a_node_is_amber_past_its_bound_and_red_when_the_arrow_leaving_it_is_held() {
         "{:?}",
         u.rows
     );
-    // Promote is not held: the board node is not red for it.
-    assert_ne!(node(&c, "backlog").tone, Level::Bad);
+    // Promote is not held: the board node is not neutral for it.
+    assert_ne!(node(&c, "backlog").tone, Level::Neutral);
     // pipe(2.0) puts running past its bound, an age and no hold, so no chain node turns red for it.
     let c = chain_of(&queue(), &Ok(Some(pipe(2.0))), &stages());
     assert!(
@@ -160,6 +164,20 @@ fn a_node_is_amber_past_its_bound_and_red_when_the_arrow_leaving_it_is_held() {
         "{:?}",
         c.nodes
     );
+}
+
+/// NEGATIVE CONTROL of the test above: the fleet's own load hold, and holds that cannot be read.
+#[test]
+fn a_node_is_red_under_a_hold_nobody_set_on_purpose_or_one_that_cannot_be_read() {
+    let unreadable = Holds {
+        error: Some(Shown::note("denied")),
+        ..Holds::default()
+    };
+    let unreadable = Stages::of(Ok(agent_core::stages::fixture()), &unreadable);
+    for held in [dispatch_held("load", "shepherd"), unreadable] {
+        let c = chain_of(&queue(), &Ok(Some(pipe(0.5))), &held);
+        assert_eq!(node(&c, "queued").tone, Level::Bad);
+    }
 }
 
 #[test]
@@ -188,7 +206,7 @@ fn rows_are_capped_at_eight_and_the_rest_counted() {
             queue: &q,
             sessions: &[],
             hosts: &[],
-            unheld: None,
+            unheld: Unheld::Unasked,
             ready: &ready,
             candidates: &[],
             merged: None,
@@ -239,7 +257,7 @@ fn chain_with_sessions() -> Chain {
             queue: &q,
             sessions: &sessions,
             hosts: &[],
-            unheld: None,
+            unheld: Unheld::Unasked,
             ready: &ready,
             candidates: &[],
             merged: None,
@@ -337,7 +355,7 @@ fn only_the_running_node_sums_up_the_machines_and_the_strip_has_none() {
     let (q, st, ready) = (queue(), stages(), Ready::default());
     let read = Ok(Some(pipe(0.5)));
     let hosts = [host];
-    let with = |unheld: Option<usize>| {
+    let with = |unheld: Unheld| {
         Chain::build(
             &rail(&q, &read, &st),
             &st,
@@ -353,39 +371,104 @@ fn only_the_running_node_sums_up_the_machines_and_the_strip_has_none() {
             },
         )
     };
-    // A running item no session holds gets its own line, so the lines sum to the stage's count.
-    assert_eq!(
-        node(&with(Some(2)), "running").summary,
-        [
-            "razer-laptop 1 running, 14 free (opus 1)",
-            "2 running with no session"
-        ]
-    );
-    // Negative controls: none unheld, or the sessions not read, adds no line.
-    let c = with(Some(0));
-    assert_eq!(
-        node(&with(None), "running").summary,
-        node(&c, "running").summary
-    );
-    assert_eq!(
-        node(&c, "running").summary,
-        ["razer-laptop 1 running, 14 free (opus 1)"]
-    );
-    assert!(c
+    // An ended item is in the count's sub, not a summary line of its own.
+    for u in [
+        Unheld::Ended(1),
+        Unheld::Ended(0),
+        Unheld::Unasked,
+        Unheld::Unread,
+    ] {
+        assert_eq!(
+            node(&with(u), "running").summary,
+            ["razer-laptop 1 running, 14 free (opus 1)"],
+            "{u:?}"
+        );
+    }
+    assert!(with(Unheld::Ended(0))
         .nodes
         .iter()
         .filter(|n| n.key != "running")
         .all(|n| n.summary.is_empty()));
 }
 
+/// The chain over three running items, the sessions fed as `unheld` says.
+fn three_running(unheld: Unheld) -> Chain {
+    let mut q = queue();
+    for slug in ["r2", "r3"] {
+        q.items.push(crate::queue::Item {
+            slug: slug.into(),
+            state: crate::queue::State::Running,
+            ..crate::queue::Item::default()
+        });
+    }
+    let (st, ready) = (stages(), Ready::default());
+    let read = Ok(Some(pipe(0.5)));
+    Chain::build(
+        &rail(&q, &read, &st),
+        &st,
+        &Feeds {
+            queue: &q,
+            sessions: &[],
+            hosts: &[],
+            unheld,
+            ready: &ready,
+            candidates: &[],
+            merged: None,
+            now: NOW,
+        },
+    )
+}
+
+#[test]
+fn running_counts_live_sessions_and_says_the_ended_ones_return_to_the_queue() {
+    // 3 running items, 1 with a live session: Running reads 1, the other 2 beside it (ar-11644).
+    let c = three_running(Unheld::Ended(2));
+    let n = node(&c, "running");
+    assert_eq!(n.count.as_deref(), Some("1"));
+    assert_eq!(
+        n.sub.as_ref().map(Shown::full),
+        Some("2 ended, returning to queue")
+    );
+    assert!(c.line.full().contains(&format!("{} 1", n.chip.full())));
+    // Negative controls: every item held reads all 3 and no ended sub; a surface that reads no
+    // sessions keeps the queue's count.
+    let held = three_running(Unheld::Ended(0));
+    assert_eq!(node(&held, "running").count.as_deref(), Some("3"));
+    assert!(node(&held, "running")
+        .sub
+        .as_ref()
+        .is_none_or(|s| !s.full().contains("ended")));
+    assert_eq!(
+        node(&three_running(Unheld::Unasked), "running")
+            .count
+            .as_deref(),
+        Some("3")
+    );
+}
+
+#[test]
+fn running_reads_unknown_never_zero_when_the_sessions_were_not_read() {
+    let c = three_running(Unheld::Unread);
+    let n = node(&c, "running");
+    assert_eq!(n.count, None);
+    assert_eq!(n.said(), "-");
+    assert_eq!(n.tone, Level::Bad);
+    assert!(n
+        .why
+        .as_ref()
+        .is_some_and(|w| w.full().contains("not read")));
+    // Negative control: the other nodes keep their counts.
+    assert!(node(&c, "queued").count.is_some());
+}
+
 #[test]
 fn a_registry_that_cannot_be_read_gives_no_node_and_says_why() {
-    let st = Stages::of(Err("flow.json: not found".into()), &Holds::default());
+    let st = Stages::of(Err("pipeline: not found".into()), &Holds::default());
     let c = chain_of(&queue(), &Ok(None), &st);
     assert!(c.nodes.is_empty());
     assert_eq!(
         c.error.as_ref().map(Shown::full),
-        Some("flow.json: not found")
+        Some("pipeline: not found")
     );
 }
 
@@ -427,7 +510,7 @@ fn a_long_list_never_cuts_the_hold_that_explains_the_node() {
             queue: &q,
             sessions: &[],
             hosts: &[],
-            unheld: None,
+            unheld: Unheld::Unasked,
             ready: &ready,
             candidates: &[],
             merged: None,
@@ -452,7 +535,7 @@ fn a_registry_with_no_chip_says_so_instead_of_drawing_nothing() {
     assert!(c.nodes.is_empty());
     assert_eq!(
         c.error.as_ref().map(Shown::full),
-        Some("no state in flow.json has a chip")
+        Some("no state in the pipeline has a chip")
     );
 }
 

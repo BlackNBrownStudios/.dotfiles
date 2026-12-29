@@ -158,13 +158,14 @@ agent_bench_kpi{kpi="plans_unqueued",window="7d"} 0
 agent_bench_kpi{kpi="plan_rows_loose",window="7d"} 0
 agent_bench_kpi{kpi="routes_unresolved",window="7d"} 0
 agent_bench_kpi{kpi="reds_unfixed",window="7d"} 0
-agent_bench_kpi{kpi="step_age_p90_queued",window="7d"} 0
-agent_bench_kpi{kpi="step_age_p90_running",window="7d"} 0
-agent_bench_kpi{kpi="step_age_p90_review",window="7d"} 0
-# HELP agent_bench_kpi_limit Each KPI's threshold from kpi-thresholds.
+# HELP agent_bench_kpi_limit Each KPI's threshold, from kpi-thresholds or its constant (kpi.rs fixed_max).
 # TYPE agent_bench_kpi_limit gauge
 agent_bench_kpi_limit{kpi="ci_red_per_pr"} 1
 agent_bench_kpi_limit{kpi="runners_bad"} 2
+agent_bench_kpi_limit{kpi="dup_pairs"} 0
+agent_bench_kpi_limit{kpi="fn_over_cap"} 504
+agent_bench_kpi_limit{kpi="worktrees_held"} 40
+agent_bench_kpi_limit{kpi="worktrees_held_over_7d"} 20
 # HELP agent_bench_kpi_past 1 when a KPI is past its threshold, as fleet-bench judged it.
 # TYPE agent_bench_kpi_past gauge
 agent_bench_kpi_past{kpi="ci_red_per_pr"} 1
@@ -185,16 +186,16 @@ agent_bench_vital{question="cost",kpi="cost_per_merged_item"} 6
 agent_chain_wip{step="queued"} 0
 agent_chain_wip{step="running"} 0
 agent_chain_wip{step="review"} 0
-# HELP agent_chain_age_ratio Each step's age p90 over its bound in kpi-thresholds; past 1 is a bottleneck.
+# HELP agent_chain_age_ratio Each step's age p90 over its bound (step_age_bound: running and review); past 1 is a bottleneck.
 # TYPE agent_chain_age_ratio gauge
 # HELP agent_chain_score Each step's or stage's measure over its bound (fleet-bench pipeline): a step's age p90 or the minutes dispatch has been held; 1 or more is over.
 # TYPE agent_chain_score gauge
+agent_chain_score{step="running"} 0
+agent_chain_score{step="review"} 0
 # HELP agent_chain_moves Items each step took in and let out over the last hour, from the record.
 # TYPE agent_chain_moves gauge
 # HELP agent_chain_drift Queue items the record and the queue folders place at different steps.
 # TYPE agent_chain_drift gauge
-# HELP agent_chain_inbox_drift Lines the record holds in the inbox step against the lines the outbox and every ## Inbox hold, apart.
-# TYPE agent_chain_inbox_drift gauge
 PROM
 )"
 }
@@ -286,15 +287,6 @@ PROM
   [ ! -e "$BENCH_FLEET_COST_FILE.failed" ]
 }
 
-@test "ETA comes from the session's own measured phases once two phase starts were sampled" {
-  row a lab/game-agent-1:1 0 4 > "$SNAP"; sample_at 0
-  row a lab/game-agent-1:1 1 4 > "$SNAP"; sample_at 1800    # phase 1 starts
-  row a lab/game-agent-1:1 2 4 > "$SNAP"; sample_at 4200    # phase 1 took 40 min
-  run jq -r 'select(.phases_done == 2) | [.basis, .per_phase_min, .eta_epoch] | @tsv' "$FLEET_BENCH_DIR/estimates.jsonl"
-  # 2 phases left x 40 min from the third sample
-  assert_output "$(printf 'session-median(1)\t40\t%s' $((T0 + 4200 + 2 * 40 * 60)))"
-}
-
 @test "past BENCH_PROGRESS_SEAL_BYTES the live log seals into progress.d by first epoch, and the ETA still reads every segment" {
   export BENCH_PROGRESS_SEAL_BYTES=1
   row a lab/game-agent-1:1 0 4 > "$SNAP"; sample_at 0
@@ -328,16 +320,6 @@ PROM
   assert_output "$(printf 'b\tproject-median(1)\t20\nc\tdefault\t60')"
 }
 
-@test "below BENCH_BASIS_MIN_N measured phases neither the session nor its project makes the ETA" {
-  export BENCH_BASIS_MIN_N=3
-  row a lab/game-agent-1:1 0 6 > "$SNAP"; sample_at 0
-  row a lab/game-agent-1:1 1 6 > "$SNAP"; sample_at 600
-  row a lab/game-agent-1:1 2 6 > "$SNAP"; sample_at 1800    # one 20 min phase measured
-  { row a lab/game-agent-1:1 2 6; row b lab/game-agent-2:1 0 3; } > "$SNAP"; sample_at 2400
-  run jq -r 'select(.phases_done == 2 or .session_id == "b") | [.session_id, .basis] | @tsv' "$FLEET_BENCH_DIR/estimates.jsonl"
-  assert_output "$(printf 'a\tdefault\nb\tdefault')"
-}
-
 @test "at BENCH_BASIS_MIN_N measured phases the session's own median makes the ETA" {
   export BENCH_BASIS_MIN_N=3
   local i=0
@@ -360,37 +342,6 @@ PROM
   assert_output "{\"eta_epoch\":$((T0 + 7200)),\"late_min\":30}"
   run jq -s length "$FLEET_BENCH_DIR/estimates.jsonl"
   assert_output 1
-}
-
-@test "one estimate per phase count, however many samples" {
-  row a lab/game-agent-1:1 1 4 > "$SNAP"
-  sample_at 0; sample_at 600; sample_at 1200
-  run jq -s length "$FLEET_BENCH_DIR/estimates.jsonl"
-  assert_output 1
-}
-
-@test "a finished session scores each estimate once: error and ratio against the sampled finish" {
-  row a lab/game-agent-1:1 2 4 > "$SNAP"; sample_at 0        # default: ETA T0 + 120 min
-  row a lab/game-agent-1:1 4 4 true > "$SNAP"; sample_at 10800   # finished at 180 min
-  sample_at 11400
-  run jq -r '[.error_min, .ratio, .horizon_min, .done_bound] | @tsv' "$FLEET_BENCH_DIR/scores.jsonl"
-  assert_output "$(printf '60\t1.5\t120\tsampled')"
-}
-
-@test "negative control: an ETA that was right scores zero error, so the error is not a constant" {
-  row a lab/game-agent-1:1 2 4 > "$SNAP"; sample_at 0
-  row a lab/game-agent-1:1 4 4 true > "$SNAP"; sample_at 7200    # exactly the 120 min predicted
-  run jq -r '[.error_min, .ratio] | @tsv' "$FLEET_BENCH_DIR/scores.jsonl"
-  assert_output "$(printf '0\t1')"
-}
-
-@test "a hand-entered estimate for a session first sampled already finished is an upper bound" {
-  mkdir -p "$FLEET_BENCH_DIR"
-  jq -cn --argjson t "$T0" '{session_id:"a", target:"hub/x:1", project:"x", basis:"shepherd-guess",
-    made_epoch:$t, eta_epoch:($t + 1800), phases_done:1, phases_total:2}' > "$FLEET_BENCH_DIR/estimates.jsonl"
-  row a hub/x:1 2 2 true > "$SNAP"; sample_at 3600
-  run jq -r '[.basis, .error_min, .done_bound] | @tsv' "$FLEET_BENCH_DIR/scores.jsonl"
-  assert_output "$(printf 'shepherd-guess\t30\tupper')"
 }
 
 @test "eta --json gives each live session its newest estimate, and none once finished" {

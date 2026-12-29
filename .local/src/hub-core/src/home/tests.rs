@@ -76,7 +76,7 @@ fn state() -> Value {
              "phases_total": 4, "next_phase": "three"},
         ],
         "asks": [
-            {"id": "a1", "project": "repo", "question": "Which one?\nmore", "session": "repo-agent-1",
+            {"id": "a1", "project": "repo", "question": {"role": "note", "text": "Which one?"}, "session": "repo-agent-1",
              "claude_session": "sid-1", "created": 1793894400},
         ],
         "main": [{"repo": "repo", "reason": "repo red: Tests"}],
@@ -1242,6 +1242,28 @@ fn a_levelled_ask_is_a_decision_not_a_need() {
     assert!(h.decisions.iter().all(|n| n.rank >= 1));
     let v = serde_json::to_value(&h).unwrap();
     assert_eq!(v["decisions"].as_array().map(Vec::len), Some(1), "{v}");
+}
+
+/// A levelled ask that blocks an epic idle past the bar holds work: it leaves the daily batch,
+/// pages once with the epic and its idle hours, and a levelled ask holding nothing stays a decision
+/// (ar-11606).
+#[test]
+fn a_levelled_ask_blocking_an_idle_epic_pages_with_the_epic_and_its_hours() {
+    let mut st = state();
+    st["asks"] = json!([
+        {"id": "a2", "project": "repo", "question": "Fleet level?", "kind": "question",
+         "judge_level": "fleet", "created": 1793894400},
+        {"id": "a4", "project": "repo", "question": "Other?", "kind": "question",
+         "judge_level": "fleet", "created": 1793894400},
+    ]);
+    st["epic_holds"] = json!([{"ask": "a2", "epic": "pmp-178", "idle_h": 182}]);
+    let h = build(Some(&st), None, None, None, NOW);
+    let ids = |l: &[Need]| l.iter().map(|n| n.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&h.decisions), ["a4"]);
+    let held = h.needs.iter().find(|n| n.id == "a2").expect("a2 needs you");
+    assert_eq!(held.holds(), "epic pmp-178 idle 182h");
+    assert!(held.pages());
+    assert!(!h.decisions[0].pages());
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! A row's CI health reads (lib/core.sh wraps each): the red workflows of a default branch (`main_state`),
+//! A row's CI health reads: the red workflows of a default branch (`main_state`),
 //! the PR-only workflows no PR can start (`pr_stuck`), a checkout's main health line with its
 //! suspects (`main_health`, `main_blame`), what a session is doing now (`activity`), and the plan
 //! and slug words its row shows (`phases_word`, `own_slugs`). How a run reads as red is
@@ -178,13 +178,14 @@ pub fn main_health(p: &Pass, dir: &str, r: &Rules) -> String {
         return "OK".into();
     };
     let blame = p.file(&format!("blame_{slug}"));
-    let line = pass_fill(
-        &p.file(&format!("main_{slug}")),
-        || match agent_core::forge::remote::git(dir, &["remote", "get-url", "origin"]) {
-            Some(url) => health_fill(p, dir, &url, &blame, r),
-            None => "OK\n".into(),
-        },
-    );
+    let line =
+        pass_fill(
+            &p.file(&format!("main_{slug}")),
+            || match agent_core::forge::remote::name_url(dir) {
+                Some(url) => health_fill(p, dir, &url, &blame, r),
+                None => "OK\n".into(),
+            },
+        );
     let head: Vec<&str> = line
         .lines()
         .next()
@@ -457,10 +458,13 @@ pub fn own_slugs(owner: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
+mod cases;
+
+#[cfg(test)]
+pub(crate) mod tests {
     use super::*;
 
-    const RULES: Rules = Rules {
+    pub(super) const RULES: Rules = Rules {
         partial: r"\((named|affected)\)$",
         stale_hours: 72.0,
         deploy_probes: "Production Smoke",
@@ -472,7 +476,7 @@ mod tests {
         )
     }
 
-    fn arr(rows: &[String]) -> String {
+    pub(super) fn arr(rows: &[String]) -> String {
         format!("[{}]", rows.join(","))
     }
 
@@ -603,7 +607,7 @@ mod tests {
 
     /// A Forgejo-canonical clone whose master went red at a commit (#7) after a green one, pushed
     /// to both remotes, with the forgejo run ledger of the two in `fj-runs.json`; the red sha.
-    fn forgejo_red_main(s: &crate::test_util::Scratch, wt: &std::path::Path) -> String {
+    pub(crate) fn forgejo_red_main(s: &crate::test_util::Scratch, wt: &std::path::Path) -> String {
         use super::super::git::tests::sh;
         let d = wt.to_str().unwrap();
         let sha = |r: &str| agent_core::forge::remote::git(d, &["rev-parse", r]).unwrap();

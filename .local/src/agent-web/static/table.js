@@ -72,14 +72,17 @@ const tblPaged = (t, draw) => tblBodyFirst(t, () => draw() + tblPager(t));
 const tblFacets = (t) => { const d = tblDrawn.get(t.facets); return tblSort(t) + t.facets.filter((f) => !d?.has(f.key)).map((f) => tblFacet(f, t.q)).join(""); };
 // The state chips with their counts, the first the view the table opens on (hub-core
 // `Row::in_default`), what each means on hover. A table whose states its own column already says
-// (Home's kind, Sessions' bucket) draws them as this one row (`chips` on tblTab and tblBar), as
-// does the Sessions side list; any other draws them as tiles (tblTiles). A tap on the chip in force
-// clears it back to the first, as a tile's does.
-const tblChips = (t) => t.states.map((c, i) => {
+// (Home's kind, Sessions' bucket), or whose page already leads with its one tile row (Infra
+// Machines), draws them as this one row (`chips` on tblTab and tblBar), as does the Sessions side
+// list; any other draws them as tiles (tblTiles). A tap on the chip in force
+// clears it back to the first, as a tile's does. `headed`: the section's heading already states the
+// table's count (Home's Needs you, tblCount), so the first chip draws none, and no number shows twice.
+const tblChips = (t, headed = false) => t.states.map((c, i) => {
   const on = i ? c.name === t.state : !t.state;
-  return `<button class="${on ? "on" : ""}" data-ts="${i && !on ? esc(c.name) : ""}"${c.means ? ` title="${esc(shownFull(c.means))}"` : ""}>${esc(c.name)} <span class="n">${c.n}</span></button>`;
+  const n = i || !headed ? ` <span class="n">${c.n}</span>` : "";
+  return `<button class="${on ? "on" : ""}" data-ts="${i && !on ? esc(c.name) : ""}"${c.means ? ` title="${esc(shownFull(c.means))}"` : ""}>${esc(c.name)}${n}</button>`;
 }).join("");
-const tblChipRow = (t) => (t.states.length > 1 ? `<div class="seg fseg">${tblChips(t)}</div>` : "");
+const tblChipRow = (t, headed = false) => (t.states.length > 1 ? `<div class="seg fseg">${tblChips(t, headed)}</div>` : "");
 
 // The table's overview: each state as a tile with its count, in its hue (hub-core's Chip.tone,
 // rule 5) and with what it means on hover. A tap filters the table to it, a tap on the one in force
@@ -124,10 +127,10 @@ function tblDays({ key, on, windows, date }) {
 // the search box (its hover says the query syntax), the facets no header drew, the phone sort and
 // the window buttons. `id` names the parts a repaint while the search box has focus replaces around
 // it: `<id>-facets` and `<id>-tiles`. `tiles` is a tab's own tiles after the states; `chips` draws
-// the states as one chip row (tblChipRow) in place of tiles.
+// the states as one chip row (tblChipRow) in place of tiles, "headed" when the heading states the count.
 const TBL_SYNTAX = "key:value matches a column, a repeated key is any of them, -key:value excludes, a word searches the text";
 function tblBar(id, t, hint, tiles = "", days = "", chips = false) {
-  return `<div id="${id}-tiles">${chips ? tblChipRow(t) : tblTiles(t, tiles)}</div>` +
+  return `<div id="${id}-tiles">${chips ? tblChipRow(t, chips === "headed") : tblTiles(t, tiles)}</div>` +
     `<div class="tqbar"><input id="${id}-q" data-tsearch placeholder="${esc(hint)}" value="${esc(t.q)}" title="${esc(TBL_SYNTAX)}">` +
     `<span class="tqf" id="${id}-facets">${tblFacets(t)}${days}</span></div>`;
 }
@@ -264,7 +267,7 @@ const tblDropdown = (el) => el?.dataset?.tsv !== undefined || (el?.dataset?.twin
 //          api the tab reads itself and `refresh` is that read. tblReads makes its tab's reads
 //   hint   the search box's placeholder; wait: what shows before the first read, under lead(), the
 //          html that leads the tab on that path too (an inner strip); tiles(t): the tab's own
-//          tiles after the state tiles; chips: the states as one chip row, not tiles (tblChipRow);
+//          tiles after the state tiles; chips: the states as one chip row, not tiles (tblChipRow), "headed" when head() states the count;
 //          days(t): what tblDays draws in the bar
 //   (a paged summary draws tblPager under the body, and any view change but a page pick opens page 1)
 //   head, body, tail (t)  the html above the bar, the rows and below them; wrap(html): around the bar and rows (Costs' inner tab); table(t): the summary
@@ -283,7 +286,7 @@ function tblTab(o) {
   const open = () => o.open && o.open();
   const days = () => (o.days ? tblDays(o.days(t)) : "");
   const extra = () => (o.tiles ? o.tiles(t) : "");
-  const tiles = (v) => (o.chips ? tblChipRow(v) : tblTiles(v, extra()));
+  const tiles = (v) => (o.chips ? tblChipRow(v, o.chips === "headed") : tblTiles(v, extra()));
   const facets = (v) => tblFacets(v) + days();
   const body = o.body && (() => o.body(t) + tblPager(table()));
   // A re-read that failed over a table already drawn: the table stays, and this says so above it.

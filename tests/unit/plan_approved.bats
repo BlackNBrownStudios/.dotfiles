@@ -247,7 +247,7 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   AQ_RC=1 AQ_OUT='agent-queue: unknown project: agame' run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
   assert_success
   assert_output --partial 'was not queued (agent-queue exit 1)'
-  assert_output --partial 'File it with agent-queue add --plan'
+  assert_output --partial "File it with agent-queue add --plan $HOME/plans/p.md --from auto:plans."
   run jq -c 'select(.outcome != "started") | [.outcome, .rc]' "$HOME/.agent/plans/approved-chains.jsonl"
   assert_output $'["already queued",1]\n["held",5]\n["refused",1]'
 }
@@ -265,6 +265,23 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   assert_output $'["started",2,null]\n["timed out",2,124]'
 }
 
+# ar-10005: the human interrupting the approval signals the hook mid-add; it logs a reason, never only started.
+# The stub signals the hook: the last of the nearest run of plan-approved.sh processes above it (the hook, not its
+# command-substitution fork), never a farther ancestor whose command line only names the file.
+@test "a hook signalled during the add logs interrupted, or the add's own outcome when it finished" {
+  chaining "$HUMAN"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "agent-queue $*" >> "$CALLS"' 'p=$PPID top=' \
+    'while [ "${p:-1}" -gt 1 ]; do if grep -qF plan-approved.sh "/proc/$p/cmdline" 2>/dev/null; then top=$p; elif [ -n "$top" ]; then break; fi; p=$(awk "{print \$4}" "/proc/$p/stat"); done' \
+    'kill -TERM "$top"' 'exit "$AQ_RC"' > "$BATS_TEST_TMPDIR/bin/agent-queue"
+  AQ_RC=143 run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output --partial 'the hook was stopped during the add (exit 143)'
+  AQ_RC=0 run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  run jq -c 'select(.outcome != "started") | [.outcome, .open, .rc]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output $'["interrupted",2,143]\n["filed",2,0]'
+}
+
 @test "an epic: new plan is proposed and its chain waits behind the proposal: no add" {
   chaining "$HUMAN"
   proposing 0 '- [ ] epic(ui): a lobby #plan/p <!-- id:ag-9 -->'
@@ -274,6 +291,17 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   assert_success
   run grep -c 'agent-queue' "$CALLS"
   assert_output 0
+}
+
+# ar-10828: the add succeeds while a locked sprint's row stays unraised, and only the human can raise it.
+@test "a chain whose urgent row only the human can raise says so though the add succeeded" {
+  chaining "$HUMAN"
+  printf '# P\n\n## Phases\n\n- [ ] P1 one (urgent)\n- [ ] P2 two\n' > "$HOME/plans/p.md"
+  printf '#!/usr/bin/env bash\necho "agent-queue: row agame:ag-3 (p-p1) is not raised to #urgent, so a patch cut skips it" >&2\n' > "$BATS_TEST_TMPDIR/bin/agent-queue"
+  run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output --partial 'row agame:ag-3 (p-p1) is not raised to #urgent'
+  assert_output --partial 'is in the queue'
 }
 
 # ar-10006: an unknown epic verdict skips file_chain, so it must still log a chain_note and tell the session the chain was not queued.
@@ -286,6 +314,7 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   assert_success
   assert_output --partial 'could not read whether it already was'
   assert_output --partial 'was not queued'
+  assert_output --partial "add --plan $HOME/plans/p.md --project agame --from auto:plans"
   run grep -c 'ptask\|agent-queue' "$CALLS"
   assert_output 0
   run jq -c '[.outcome, .open, .project, .session]' "$HOME/.agent/plans/approved-chains.jsonl"

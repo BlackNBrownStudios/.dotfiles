@@ -8,6 +8,7 @@ name: queue doc
 # every intake exemption (ar-6692): its ids against the code that reads them, skipped here like QUEUE.md.
 # And tests/unit/agent_queue/flow_registry.bats on the overlay's flow.json, the one list of the work flow's
 # states, arrows, loops and exits (ar-7245, ar-7261): the overlay's copy against this repo's fixture, skipped here the same way.
+# And tests/unit/factory_definition.bats on the overlay's factory/, the factory definition (ar-11656), the same way.
 on:
   workflow_call:
     inputs:
@@ -32,7 +33,7 @@ jobs:
     # measured: p90 75 s over 13 runs before the agent-core dev build; that build took about a minute in notes-cli (2026-12-19)
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: private
           persist-credentials: false
@@ -40,7 +41,7 @@ jobs:
           filter: blob:none
       # The test and the code it reads come from the public repo at main, where this is called from.
       # The public dotfiles repo: BlackNBrownStudios/.dotfiles on GitHub; its Forgejo mirror, where the private overlay calls this workflow, keeps the old name.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: ${{ github.server_url == 'https://github.com' && 'BlackNBrownStudios/.dotfiles' || 'Kblack0610/.dotfiles' }}
           ref: main
@@ -85,7 +86,7 @@ jobs:
       - name: The agent-core build where the checkout's link points
         env:
           BUILT: ${{ steps.core.outputs.path }}
-        run: mkdir -p public/.local/src/fleet/target/release && ln -sfn "$BUILT" public/.local/src/fleet/target/release/agent-core
+        run: mkdir -p public/.local/src/target/release && ln -sfn "$BUILT" public/.local/src/target/release/agent-core
       - name: QUEUE.md against both checkouts
         run: |
           rc=0; QUEUE_DOC_PRIVATE_REPO="$PWD/private" public/tests/vendor/bats-core/bin/bats --tap public/tests/unit/agent_queue/queue_doc.bats > "$RUNNER_TEMP/tap" || rc=$?
@@ -114,4 +115,11 @@ jobs:
           rc=0; DOTFILES_PRIVATE="$PWD/private" public/tests/vendor/bats-core/bin/bats --tap public/tests/unit/agent_queue/flow_registry.bats > "$RUNNER_TEMP/flow-tap" || rc=$?
           cat "$RUNNER_TEMP/flow-tap"
           if grep -q '# skip' "$RUNNER_TEMP/flow-tap"; then echo "::error::a flow_registry.bats case skipped: the private checkout is not where DOTFILES_PRIVATE points"; exit 1; fi
+          exit "$rc"
+      - name: factory.json against its loader and its public fixture
+        if: ${{ !cancelled() }}   # its own check: a red step above must not hide a definition drift
+        run: |
+          rc=0; DOTFILES_PRIVATE="$PWD/private" public/tests/vendor/bats-core/bin/bats --tap public/tests/unit/factory_definition.bats > "$RUNNER_TEMP/factory-tap" || rc=$?
+          cat "$RUNNER_TEMP/factory-tap"
+          if grep -q '# skip' "$RUNNER_TEMP/factory-tap"; then echo "::error::a factory_definition.bats case skipped: the private checkout is not where DOTFILES_PRIVATE points"; exit 1; fi
           exit "$rc"

@@ -10,6 +10,7 @@ setup() {
   ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
   T="$BATS_TEST_TMPDIR"
   export HOME="$T/home" GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1
+  unset GITHUB_ACTIONS # local-identity passes in CI; these cases are a machine's
   mkdir -p "$HOME"
   cp -r "$ROOT/.config/git/hooks" "$T/hooks"
   echo acme-private > "$T/hooks/owners.private"
@@ -196,6 +197,22 @@ push() { git -C "$T/repo" push -q bare HEAD:refs/heads/x 2>&1; }
   assert_output --partial "committed pre-push"
 }
 
+@test "a git init a worktree's hook runs in a scratch dir leaves the main clone non-bare (hc-2397)" {
+  git remote add origin git@github.com:Kblack0610/x.git
+  committed_hook pre-push 'mkdir -p "'"$T"'/scratch" && cd "'"$T"'/scratch" && git init -q . && git -C "$OLDPWD" rev-parse --show-toplevel >> "'"$RAN"'"'
+  git add .githooks && git commit -q -m hook
+  git worktree add -q "$T/wt" -b wt
+  run git -C "$T/wt" push -q bare HEAD:refs/heads/y
+  assert_success
+  run git -C "$T/repo" config core.bare
+  assert_output false
+  run git -C "$T/repo" status --short
+  assert_success
+  [ -d "$T/scratch/.git" ]
+  run cat "$RAN"
+  assert_line "$T/wt"
+}
+
 @test "a repo-local core.hooksPath wins over the global dispatcher" {
   git remote add origin git@github.com:Kblack0610/x.git
   committed_hook pre-push
@@ -297,4 +314,69 @@ fake_lfs() {
   git commit -q --allow-empty -m two
   run cat "$RAN"
   assert_output --partial "git-dir prepare-commit-msg"
+}
+
+ours_origin() { git -C "$T/repo" remote add origin git@github.com:Kblack0610/x.git; }
+
+@test "a local user.name refuses a commit in our clone and names the unset that fixes it" {
+  ours_origin
+  git config user.name v
+  run git commit -q --allow-empty -m two
+  assert_failure
+  assert_output --partial 'git config --local --unset-all user.name'
+  run git -c user.name=other commit -q --allow-empty -m two
+  assert_failure
+  git config --unset-all user.name
+  run git commit -q --allow-empty -m two
+  assert_success
+}
+
+@test "an identity set from a linked worktree refuses commits there, in the main clone and on a merge" {
+  ours_origin
+  git checkout -q -b side && git commit -q --allow-empty -m side && git checkout -q main
+  git commit -q --allow-empty -m main2
+  git worktree add -q "$T/wt" -b wt
+  git -C "$T/wt" config user.email v@x
+  run git -C "$T/wt" commit -q --allow-empty -m two
+  assert_failure
+  run git commit -q --allow-empty -m two
+  assert_failure
+  run git merge -q --no-ff --no-edit side
+  assert_failure
+  assert_output --partial 'user.email v@x'
+}
+
+@test "an identity from a file the clone's config includes is refused and the file is named" {
+  ours_origin
+  git config -f "$T/repo/.git/id.inc" user.name v
+  git config include.path id.inc
+  run git commit -q --allow-empty -m two
+  assert_failure
+  assert_output --partial 'id.inc'
+}
+
+@test "a worktree-scoped identity is refused too" {
+  ours_origin
+  git config extensions.worktreeConfig true
+  git config --worktree user.name v
+  run git commit -q --allow-empty -m two
+  assert_failure
+  assert_output --partial 'git config --worktree --unset-all user.name'
+}
+
+@test "a local identity passes in someone else's clone and in CI" {
+  git config user.name v
+  run git commit -q --allow-empty -m two
+  assert_success
+  ours_origin
+  GITHUB_ACTIONS=true run git commit -q --allow-empty -m three
+  assert_success
+}
+
+@test "this repo's own .githooks/pre-commit refuses a local identity" {
+  git config core.hooksPath "$ROOT/.githooks"
+  git config user.name v
+  run git commit -q --allow-empty -m two
+  assert_failure
+  assert_output --partial 'git config --local --unset-all user.name'
 }

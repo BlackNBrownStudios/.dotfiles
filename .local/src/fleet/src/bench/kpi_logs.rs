@@ -1,18 +1,21 @@
-//! Two kpi.sh readers over the dispatch logs (bash-callgraph band 1, plan P145): close_start_kpi's
-//! close-to-start p90 over the room log and the queue, and trainee_days' week of trainee landings
-//! with the floor's causes. The bash keeps the queue reads; this is the jq that joined them.
+//! Two KPI readers over the dispatch logs (call-graph band 1, plan P145): the close-to-start p90
+//! over the room log and the queue, whose reads native/close.rs makes, and trainee_days' week of
+//! trainee landings with the floor's causes, whose queue reads kpi.sh makes.
 
+use super::kpi_why::{read, windows_of};
 use super::pipeline::epoch;
 use super::vals::cnt;
 use crate::clock;
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, HashSet};
 
-/// One room line kept: its time, the closes it owes a start, and the wake its kick served.
+/// One room line kept: its time, the closes it owes a start, the wake its kick served, and whether
+/// it names what held its picks (room.jsonl `held`, ar-10368).
 struct Room {
     e: f64,
     owed: f64,
     w: Option<f64>,
+    held: bool,
 }
 
 /// `lb($x)`: the first index of the sorted `v` whose value is not below `x`.
@@ -62,6 +65,7 @@ fn room_lines(c: &CloseStart, s: f64, t: f64) -> Vec<Room> {
                 e,
                 owed,
                 w: r.at("wake").as_f64(),
+                held: r.at("held").as_str().is_some_and(|h| !h.is_empty()),
             })
         })
         .collect();
@@ -145,9 +149,11 @@ fn owed(rm: &[Room], re: &[f64], closes: Vec<f64>, look: f64) -> Vec<(usize, f64
     list
 }
 
-/// close_start_kpi's `{close_to_start_p90_s: {"7d", "28d", n, unserved}}`: the seconds from a
+/// The `{close_to_start_p90_s: {"7d", "28d", n, held, unserved}}`: the seconds from a
 /// close that left a start owed (a room line within `look` after it shows runnable work and room)
-/// to the start that served it, or to the line that ended the room, or to now (unserved).
+/// to the start that served it, or to the line that ended the room, or to now. Of the 7d closes a
+/// line ended, `held` counts those whose line names a hold and `unserved` the rest, an older line
+/// with no `held` among them (ar-10368).
 pub fn close_start(c: &CloseStart) -> Value {
     let (t, s) = (c.t as f64, c.since as f64);
     let rm = room_lines(c, s, t);
@@ -155,38 +161,54 @@ pub fn close_start(c: &CloseStart) -> Value {
     let st = starts(c);
     // each owed close takes the first start after its room opened that no earlier close took
     let mut p = 0;
-    let gaps: Vec<(f64, f64, bool)> = owed(&rm, &re, closes(c, s, t), c.look)
+    let gaps: Vec<(f64, f64, End)> = owed(&rm, &re, closes(c, s, t), c.look)
         .into_iter()
         .map(|(j, f, t0)| {
-            let end = (j + 1..rm.len())
-                .find(|&k| rm[k].owed <= 0.0)
-                .map_or(t, |k| re[k]);
+            let line = (j + 1..rm.len()).find(|&k| rm[k].owed <= 0.0);
+            let end = line.map_or(t, |k| re[k]);
             let k = lb(&st, t0).max(p);
             if k < st.len() && st[k] <= end {
                 p = k + 1;
-                (f, st[k] - t0, false)
+                (f, st[k] - t0, End::Start)
             } else {
-                (f, end - t0, end < t)
+                let by = match line {
+                    Some(k) if end < t && rm[k].held => End::Held,
+                    Some(_) if end < t => End::Unserved,
+                    _ => End::Now,
+                };
+                (f, end - t0, by)
             }
         })
         .collect();
     let win = |days: f64| gaps.iter().filter(move |g| g.0 > t - days * 86400.0);
     let week: Vec<_> = win(7.0).collect();
     let tenure_short = c.ten.unwrap_or(0) as f64 > t - 28.0 * 86400.0;
+    let none = "no close left a start owed";
     let p28 = if tenure_short {
-        Value::Null
+        let since = clock::local_day(c.ten.unwrap_or(0));
+        Err(format!(
+            "this host has held the fleet lease only since {since}"
+        ))
     } else {
-        p90(win(28.0).map(|g| g.1).collect())
+        read(p90(win(28.0).map(|g| g.1).collect()), none)
     };
-    Value::obj(vec![(
-        "close_to_start_p90_s",
-        Value::obj(vec![
-            ("7d", p90(week.iter().map(|g| g.1).collect())),
-            ("28d", p28),
-            ("n", cnt(week.len())),
-            ("unserved", cnt(week.iter().filter(|g| g.2).count())),
-        ]),
-    )])
+    let p7 = read(p90(week.iter().map(|g| g.1).collect()), none);
+    let mut o = windows_of(p7, p28);
+    o.push(("n".into(), cnt(week.len())));
+    let ended = |by: End| cnt(week.iter().filter(|g| g.2 == by).count());
+    o.push(("held".into(), ended(End::Held)));
+    o.push(("unserved".into(), ended(End::Unserved)));
+    Value::obj(vec![("close_to_start_p90_s", Value::Obj(o))])
+}
+
+/// What ended a close's gap: the start that served it, a line that named a hold, any other line,
+/// or now.
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    Start,
+    Held,
+    Unserved,
+    Now,
 }
 
 /// The JSON objects among a log's lines, a line that is not one skipped (`fromjson? | objects`).
@@ -196,9 +218,10 @@ fn objects(text: &str) -> impl Iterator<Item = Value> + '_ {
         .filter(|v| matches!(v, Value::Obj(_)))
 }
 
-/// trainee_days' lines for the 7 UTC days up to `now`, newest first: the trainee items landed
-/// that day (a done item landed that names a trainee or whose lane_run the lane log calls a
-/// trainee run), and on a day with none the floor's causes, the last three and a count before.
+/// trainee_days' lines for the 7 UTC days up to `now`, newest first: the items a free agent landed
+/// that day (a done item landed whose lane_run the lane log calls a trainee run, its agent not
+/// claude), and on a day with none the floor's causes, the last three and a count before. The
+/// item's `trainee` field is no landing: a row Claude redid, or landed for a trainee, keeps it.
 pub fn trainee_days(now: i64, items: &str, lanes: &str, floor: &str) -> String {
     let runs: HashSet<String> = objects(lanes)
         .filter(|l| l.at("lane").as_str() == Some("trainee"))
@@ -207,14 +230,14 @@ pub fn trainee_days(now: i64, items: &str, lanes: &str, floor: &str) -> String {
     let landed: Vec<String> = objects(items)
         .filter(|i| i.at("outcome").as_str() == Some("landed"))
         .filter(|i| {
-            i.at("trainee") != &Value::Null
-                || i.at("lane_run").as_str().is_some_and(|r| runs.contains(r))
+            i.at("agent").as_str() != Some("claude")
+                && i.at("lane_run").as_str().is_some_and(|r| runs.contains(r))
         })
         .map(|i| json::head(i.at("finished").as_str().unwrap_or(""), 10).to_string())
         .collect();
     let causes: Vec<Value> = objects(floor).collect();
     let mut out = String::from(
-        "- Last 7 days (UTC), trainee items landed, else why the floor started no trainee run that day:\n",
+        "- Last 7 days (UTC), items a free agent landed, else why the floor started no trainee run that day:\n",
     );
     for i in 0..7 {
         let day = clock::utc_z(now - i * 86400);
@@ -254,6 +277,46 @@ mod tests {
 
     fn at(s: &str) -> i64 {
         clock::epoch(s).unwrap()
+    }
+
+    #[test]
+    fn a_close_a_line_naming_a_hold_ended_counts_in_held_and_one_naming_none_in_unserved() {
+        let line = |held: &str| {
+            [
+                r#"{"ts":"2026-12-19T10:00:00Z","runnable":0,"room":2}"#.to_string(),
+                r#"{"ts":"2026-12-19T10:05:00Z","runnable":1,"room":1}"#.to_string(),
+                format!(r#"{{"ts":"2026-12-19T10:20:00Z","runnable":2,"room":0,"held":{held}}}"#),
+            ]
+            .iter()
+            .map(|l| v(l.as_str()))
+            .collect::<Vec<Value>>()
+        };
+        let done = [v(
+            r#"{"slug":"a","started":"2026-12-19T09:00:00Z","finished":"2026-12-19T10:04:00Z"}"#,
+        )];
+        let t = at("2026-12-19T11:00:00");
+        let read = |room: &[Value]| {
+            close_start(&CloseStart {
+                t,
+                since: t - 28 * 86400,
+                ten: None,
+                look: 600.0,
+                room,
+                done: &done,
+                act: &[],
+            })
+            .to_json()
+        };
+        // a (10:04) is owed by the 10:05 line, and the 10:20 line, its picks held on route, ends it: 960
+        assert_eq!(
+            read(&line(r#""route""#)),
+            r#"{"close_to_start_p90_s":{"7d":960,"28d":960,"n":1,"held":1,"unserved":0}}"#
+        );
+        // NEGATIVE CONTROL: the same line naming no hold, as an older line, is unserved
+        assert_eq!(
+            read(&line("null")),
+            r#"{"close_to_start_p90_s":{"7d":960,"28d":960,"n":1,"held":0,"unserved":1}}"#
+        );
     }
 
     #[test]
@@ -298,7 +361,7 @@ mod tests {
         // 10:40 line ends the room: 1260, unserved
         assert_eq!(
             close_start(&c).to_json(),
-            r#"{"close_to_start_p90_s":{"7d":1260,"28d":1260,"n":2,"unserved":1}}"#
+            r#"{"close_to_start_p90_s":{"7d":1260,"28d":1260,"n":2,"held":0,"unserved":1}}"#
         );
         let short = CloseStart {
             ten: Some(t - 86400),
@@ -308,12 +371,18 @@ mod tests {
             close_start(&short).at("close_to_start_p90_s").at("28d"),
             &Value::Null
         );
+        assert_eq!(
+            close_start(&short)
+                .dig(&["close_to_start_p90_s", "why"])
+                .to_json(),
+            r#"{"28d":"this host has held the fleet lease only since 2026-12-18"}"#
+        );
     }
 
     #[test]
     fn trainee_days_names_the_floor_causes_on_a_day_with_no_landing() {
         let now = at("2026-12-19T12:00:00");
-        let items = "{\"outcome\":\"landed\",\"trainee\":\"x\",\"finished\":\"2026-12-19T01:00:00Z\"}\n\
+        let items = "{\"outcome\":\"landed\",\"agent\":\"nim\",\"trainee\":\"nim:x\",\"lane_run\":\"r1\",\"finished\":\"2026-12-19T01:00:00Z\"}\n\
                      {\"outcome\":\"landed\",\"lane_run\":\"r1\",\"finished\":\"2026-12-19T02:00:00Z\"}\n\
                      {\"outcome\":\"landed\",\"lane_run\":\"r2\",\"finished\":\"2026-12-18T02:00:00Z\"}\n\
                      not json\n";
@@ -342,5 +411,25 @@ mod tests {
             lines[7],
             "  - 2026-12-13: 0 landed; no floor cause recorded"
         );
+    }
+
+    #[test]
+    fn trainee_days_leaves_out_claudes_redo_of_a_rejected_row() {
+        let now = at("2026-12-19T12:00:00");
+        // Claude's redo keeps the trainee field, its lane_run its own run's or still the trainee's.
+        let items = r#"{"outcome":"landed","agent":"claude","trainee":"agy:carbon","lane_run":"c1","finished":"2026-12-19T01:00:00Z"}
+{"outcome":"landed","agent":"claude","trainee":"agy:carbon","lane_run":"t1","finished":"2026-12-19T02:00:00Z"}
+{"outcome":"landed","agent":"claude","trainee":"agy:carbon","lane_run":"c1","finished":"2026-12-18T01:00:00Z"}
+{"outcome":"landed","agent":"agy","trainee":"agy:carbon","lane_run":"t2","finished":"2026-12-18T02:00:00Z"}"#;
+        let lanes = r#"{"lane":"trainee","id":"t1"}
+{"lane":"trainee","id":"t2"}
+{"lane":"opus","id":"c1"}"#;
+        let got = trainee_days(now, items, lanes, "");
+        let lines: Vec<&str> = got.lines().collect();
+        assert_eq!(
+            lines[1],
+            "  - 2026-12-19: 0 landed; no floor cause recorded"
+        );
+        assert_eq!(lines[2], "  - 2026-12-18: 1 landed");
     }
 }

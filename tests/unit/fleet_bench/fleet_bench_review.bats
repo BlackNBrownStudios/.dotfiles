@@ -37,7 +37,7 @@ GH
   cat >> "$SANDBOX/bin/agentctl-run" <<'AR'
 echo "agentctl-run $*" >> "$D/reviewer.log"
 AR
-  export SS_FIXTURE="$GHD" BENCH_SO_LIB="$REPO_ROOT/.local/lib/session-outcomes.sh"   # review reads a PR through forge-pr view
+  export SS_FIXTURE="$GHD" BENCH_SO_LIB="$REPO_ROOT/.local/lib/forge-pr.sh"   # review reads a PR through forge-pr view
   ss_script <<'SS'
 D=$_dir
 if [ "$1" = sync-prs ]; then
@@ -155,7 +155,7 @@ merged_pr() {
 # answers with head.ref as a merged PR's deleted branch reads, and the ledger files its runs under
 # #12: one red, one green, and one before the PR opened, which is out of the count
 stub_forgejo() {
-  export BENCH_SO_LIB="$REPO_ROOT/.local/lib/session-outcomes.sh" SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
+  export BENCH_SO_LIB="$REPO_ROOT/.local/lib/forge-pr.sh" SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
   export RBW_FIXTURE="$SANDBOX/rbw"; mkdir -p "$RBW_FIXTURE"
   printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
   cat > "$SANDBOX/bin/curl-fj" <<'STUB'
@@ -665,7 +665,7 @@ lane_fixture() {
   jq -cn --arg c "$c" '
     def lane($n): {context: "Landing lane", state: "PENDING", description: "waiting for lane, #\($n) holds it"};
     def node($n; $nodes): {number: $n, title: "t", isDraft: false, createdAt: $c, updatedAt: $c, mergeable: "MERGEABLE", isInMergeQueue: false,
-      url: "u", headRefName: "b\($n)", repository: {nameWithOwner: "o/ucp"},
+      url: "u", headRefName: "b\($n)", headRefOid: "s\($n)", repository: {nameWithOwner: "o/ucp"},
       commits: {nodes: [{commit: {committedDate: $c, statusCheckRollup: {state: "PENDING", contexts: {totalCount: ($nodes | length), nodes: $nodes}}}}]}};
     {data: {search: {pageInfo: {hasNextPage: false}, nodes: [
       node(4017; [{name: "Checks (harness)", status: "COMPLETED"}, lane(4012)]),
@@ -683,6 +683,8 @@ lane_fixture() {
   lane_fixture
   run "$SUBJECT" prs --json
   assert_success
+  # the head each PR's checks were read at, which adopt-prs holds it to
+  assert_equal "$(jq -c '[.prs[].head]' <<<"$output")" '["s4017","s4012","s4020"]'
   [ "$(jq -c '[.prs[] | [.ref, .checks, .lane_holder, .class]]' <<<"$output")" = \
     '[["o/ucp#4017","LANE",4012,"none"],["o/ucp#4012","PENDING",null,"blocked"],["o/ucp#4020","PENDING",null,"blocked"]]' ]
   run "$SUBJECT" prs
@@ -723,6 +725,8 @@ lane_fixture() {
   [ "$(jq -c '[.prs[] | [.ref, .class]]' <<<"$output")" = \
     '[["o/r#1","stranded"],["o/r#2","stranded"],["o/r#3","none"],["o/r#4","blocked"],["o/r#5","none"],["o/r#6","blocked"],["o/r#7","none"],["o/r#8","aged"],["o/r#9","aged"],["o/r#10","none"],["o/r#11","none"],["o/r#12","blocked"]]' ]
   [ "$(jq -c '.prs[] | select(.ref == "o/r#11") | .owner' <<<"$output")" = '{"slug":"g","state":"running"}' ]
+  # the read is also the bench store's report, which dispatch's adopt-prs acts on
+  assert_equal "$(jq -c '.prs' "$FLEET_BENCH_DIR/prs.json")" "$(jq -c '.prs' <<<"$output")"
   run "$SUBJECT" prs
   assert_success
   assert_line --partial 'open PRs: 12,'

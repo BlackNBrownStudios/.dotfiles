@@ -21,6 +21,7 @@ setup() {
   load '../../vendor/bats-support/load'
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
+  load '../../helpers/git_repo'
   sandbox_init basic
 
   # No global git config exists under the sandbox HOME, so identity comes from the env.
@@ -52,20 +53,6 @@ setup() {
 merged_in_store() {
   local key="${2:-me/repo}"
   ss_answer "prs.${key//\//_}.out" "$(printf '[{"number":7,"branch":"feat/x","state":"%s","head_sha":"%s"}]' "${3:-MERGED}" "$1")"
-}
-
-# A repo with a real origin, so `origin/main`, upstreams and push all behave normally.
-make_repo() {
-  ORIGIN="$SANDBOX/origin.git"
-  MAIN="$SANDBOX/repo"
-  git init --quiet --bare -b main "$ORIGIN"
-  git init --quiet -b main "$MAIN"
-  printf 'seed\n' > "$MAIN/file.txt"
-  git -C "$MAIN" add file.txt
-  git -C "$MAIN" commit --quiet -m seed
-  git -C "$MAIN" remote add origin "$ORIGIN"
-  git -C "$MAIN" push --quiet -u origin main
-  export ORIGIN MAIN
 }
 
 # ── Submodules: a stale pointer is not work ──────────────────────────────────

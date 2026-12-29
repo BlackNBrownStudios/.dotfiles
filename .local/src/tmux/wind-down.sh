@@ -221,7 +221,7 @@ write_sentinel() {
 # not (fleet-shepherd close_refused). The same fire as the Stop hook's: scrollback saved, the window
 # killed, the worktree reaped only when clean and landed. The sentinel is written straight to .fired,
 # so fleet-dispatch restore skips the conversation, as it does one that closed itself. The id is a Claude
-# session's or a headless opencode run's (ses_..., fleet-dispatch gateway_launch), which fleet-shepherd's
+# session's or a headless opencode run's (ses_..., fleet-dispatch gateway.rs), which fleet-shepherd's
 # takeover closes since no nudge reaches it (ar-9347); only a Claude id has asks and a scratchpad to settle.
 cmd_close() {
   local server='' pane='' sid=''
@@ -504,3 +504,4 @@ case "${1:-}" in
     exit 2
     ;;
 esac
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: sessions

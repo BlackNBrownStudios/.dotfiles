@@ -27,15 +27,18 @@ pub struct Registry {
 /// The shell side is `project_map_file` in `project-name.sh` and `AQ_MAP` in agent-queue. Read it
 /// through `agent_core::paths::map_path`, the one accessor the views use.
 pub fn map_path() -> PathBuf {
-    let set = |k| {
-        std::env::var_os(k)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
+    map_path_by(|k| std::env::var(k).unwrap_or_default())
+}
+
+/// [`map_path`] with each variable read by VAR, "" being unset: a caller whose tests set variables per thread passes
+/// its own reader.
+pub fn map_path_by(var: impl Fn(&str) -> String) -> PathBuf {
+    let set = |k| Some(var(k)).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let home = Some(var("HOME")).filter(|v| !v.is_empty());
     map_path_from(
         set("AGENT_QUEUE_PROJECT_MAP"),
         set("PROJECT_MAP_FILE"),
-        std::env::var("HOME").unwrap_or_else(|_| ".".into()),
+        home.unwrap_or_else(|| ".".into()),
     )
 }
 
@@ -521,11 +524,11 @@ impl Registry {
         }
     }
 
-    /// The flake cause table of the repo whose `github` slug is `slug`: `flakeCauses` on its
-    /// tracker (a path inside the repo), else `DEFAULT_FLAKE_CAUSES`, under the repo's checkout
-    /// here. None when the registry does not know the repo or it is not cloned on this machine;
-    /// whether the file is there is the reader's to say.
-    pub fn flake_causes_file(&self, slug: &str) -> Option<PathBuf> {
+    /// The flake cause table of the repo whose `github` slug is `slug`: the repo's checkout here
+    /// and the table's path inside the repo, `flakeCauses` on its tracker, else
+    /// `DEFAULT_FLAKE_CAUSES`. None when the registry does not know the repo or it is not cloned on
+    /// this machine; which commit of the checkout to read it at is the reader's to say.
+    pub fn flake_causes(&self, slug: &str) -> Option<(PathBuf, String)> {
         let (key, t) = self.trackers().find(|(_, t)| {
             t.get("github")
                 .and_then(Value::as_str)
@@ -536,7 +539,7 @@ impl Registry {
             .and_then(Value::as_str)
             .filter(|p| !p.is_empty())
             .unwrap_or(DEFAULT_FLAKE_CAUSES);
-        Some(self.checkout(key)?.join(rel))
+        Some((self.checkout(key)?, rel.to_string()))
     }
 
     /// The workflow files whose runs build something a person or a deploy then takes: `buildWorkflows`
@@ -592,6 +595,12 @@ impl Registry {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .collect()
+    }
+
+    /// The stage rung a deploy channel serves (the registry's `channels`), None for a word it does
+    /// not map.
+    pub fn channel_stage(&self, channel: &str) -> Option<&str> {
+        self.raw.get("channels")?.get(channel)?.as_str()
     }
 
     /// The project whose release tag numbers `name`'s versions (stages.md, "Versions"): a key
@@ -994,16 +1003,16 @@ mod tests {
             .unwrap()
         };
         assert_eq!(
-            reg("").flake_causes_file("org/unity"),
-            Some(here.join(DEFAULT_FLAKE_CAUSES))
+            reg("").flake_causes("org/unity"),
+            Some((here.clone(), DEFAULT_FLAKE_CAUSES.to_string()))
         );
         assert_eq!(
-            reg(r#", "flakeCauses": "ci/causes.json""#).flake_causes_file("Org/Unity"),
-            Some(here.join("ci/causes.json"))
+            reg(r#", "flakeCauses": "ci/causes.json""#).flake_causes("Org/Unity"),
+            Some((here.clone(), "ci/causes.json".to_string()))
         );
         // negative control: a repo with no checkout here, and one the registry does not know.
-        assert_eq!(reg("").flake_causes_file("Org/bats"), None);
-        assert_eq!(reg("").flake_causes_file("Org/nobody"), None);
+        assert_eq!(reg("").flake_causes("Org/bats"), None);
+        assert_eq!(reg("").flake_causes("Org/nobody"), None);
     }
 
     #[test]
@@ -1054,6 +1063,16 @@ mod tests {
         assert!(r.build_workflows("Org/bats").is_empty());
         assert_eq!(r.artifact_store("Org/bats"), None);
         assert_eq!(r.artifact_store("Org/nobody"), None);
+    }
+
+    #[test]
+    fn a_channel_names_the_rung_it_serves() {
+        let r = Registry::parse(r#"{"channels": {"internal": "alpha", "odd": 1}}"#).unwrap();
+        assert_eq!(r.channel_stage("internal"), Some("alpha"));
+        // negative control: a word the map does not name, a value that is no rung, no map at all.
+        assert_eq!(r.channel_stage("prod"), None);
+        assert_eq!(r.channel_stage("odd"), None);
+        assert_eq!(Registry::parse("{}").unwrap().channel_stage("prod"), None);
     }
 
     #[test]

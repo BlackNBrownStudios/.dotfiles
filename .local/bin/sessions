@@ -490,8 +490,7 @@ plan_lib() {
 
 plans_build() {
   local tmp; tmp="$(mktemp "$PLANS_DIR/.plans.XXXXXX")" || return 1
-  # The scratch goes however plans_build_into ends. Not a RETURN trap: a traced test run (tests/run-bats.sh
-  # FN_TRACE) owns that trap, and under its functrace one fires on every nested return (tests/lint.sh rule 8).
+  # The scratch goes however plans_build_into ends.
   # The `||` turns set -e off inside it; sessions runs without it (set -uo pipefail), so nothing changes.
   local rc=0
   plans_build_into || rc=$?
@@ -943,6 +942,13 @@ cmd_resume() {
     echo "          'cl -r $id --fork-session' branches a new session from it." >&2
     return 1
   fi
+  # load_live shows a failed read as no sessions; only rc 1 (read, and not running) may resume.
+  local rc=0; "$SESSIONS_CORE" live alive "$id" || rc=$?
+  if [ "$rc" != 1 ]; then
+    echo "sessions: $id may already be running (agent-core live alive: rc $rc), so not resumed." >&2
+    echo "          If it is not: claude-acct run -r $id" >&2
+    return 1
+  fi
 
   local dir; dir="$(session_cwd "$id")"
 
@@ -1029,3 +1035,4 @@ case "$sub" in
   -h|--help|help) usage ;;
   *) echo "sessions: unknown command '$sub'" >&2; usage; exit 1 ;;
 esac
+# Rust or bash: Rust: joins over the session registry, its transcripts and the stores a session starts from | carried by: outbox: the session registry readers in Rust | system: sessions

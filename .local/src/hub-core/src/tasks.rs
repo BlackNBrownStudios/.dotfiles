@@ -123,7 +123,7 @@ pub struct Row {
     /// The state of the queue item whose `row:` names it (`queued`, `running`, `waiting`,
     /// `review`), set by `queue_states`.
     pub queue: Option<String>,
-    /// Where the task sits in the flow: a `flow.json` state id (`inbox`, `backlog`, `queued`,
+    /// Where the task sits in the flow: a pipeline state id (`inbox`, `backlog`, `queued`,
     /// `running`, `waiting`, `review`, `done`). Set by [`all`], empty on a row read straight from
     /// the feed.
     pub stage: String,
@@ -321,7 +321,7 @@ impl Row {
 
     /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
     /// started, never an epic nor held, or an agent row on the agent board.
-    /// The Board card ranks its late and requested rows over these, so its parts sum to `open`.
+    /// The Tasks card ranks its late and requested rows over these, so its parts sum to `open`.
     pub fn on_board(&self) -> bool {
         match self.who() {
             "human" => self.state != "done" && !self.is_epic() && !self.held(),
@@ -696,7 +696,7 @@ impl Feed {
         })
     }
 
-    /// The rows `totals.open` counts ([`Row::on_board`]), in `open_rows`' order: the Board card ranks these.
+    /// The rows `totals.open` counts ([`Row::on_board`]), in `open_rows`' order: the Tasks card ranks these.
     pub fn counted_rows(&self) -> Vec<&Row> {
         let mut rows = self.open_rows(None);
         rows.retain(|r| r.on_board());

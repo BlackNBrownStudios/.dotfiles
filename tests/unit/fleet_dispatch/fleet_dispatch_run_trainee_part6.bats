@@ -24,9 +24,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: a harness with a slot and no row it takes marks the pool dry, starved names it past DISPATCH_STARVED_MIN without tripping, and a start clears it (ar-4739, ar-5747)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  kpi_bar 99   # each pass writes its row-state record, so two passes with no bar page as a failing write (ar-9357)
-  fleet_state 8
+  run_room 1
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"
   printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
@@ -50,8 +48,9 @@ load 'fleet_dispatch_run_trainee'
   assert_output --partial 'trainee pool dry since '
   assert_output --partial ': gotrain had a slot and no queued or board row a trainee takes'
   # Younger than the window: not starved for it.
-  run trainee_dry "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 - 120 ))"
-  assert_output ''
+  printf 'gotrain\t%s\n' "$(date +%s)" > "$TRAINEE_DRY"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" starved
+  refute_output --partial 'trainee pool dry since '
   # A row it takes starts, and the mark goes.
   row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
   verdict game agent tr-ok dispatch
@@ -70,8 +69,8 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee-pool: a harness the floor passes over takes no row in the readout, so the next harness shows it (ar-7624)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
-  fleet_state 8
+  run_room 1
+  export DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
   harness_set '.harnesses.atrain = (.harnesses.gotrain + {source: "nim"})'
   srcs go:ok:0.1 nim:ok:0.2 codex:ok:5
   TRAINEE_LANE=$(jq -c '.candidates += [{harness: "atrain", model: "glm"}]' <<<"$TRAINEE_LANE"); export TRAINEE_LANE
@@ -95,8 +94,8 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: a harness one of whose trainee routes the upstream refuses is shut, and trainee-pool shows its source shut with that why (ar-7867)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
-  fleet_state 8
+  run_room 1
+  export DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
   : > "$DISPATCH_LANE_RUNS"
   row game agent tr-go "- [ ] fix(menu): the pause menu title is wrong #pts/1 #high $T <!-- id:tr-go -->"
   verdict game agent tr-go dispatch
@@ -150,7 +149,7 @@ load 'fleet_dispatch_run_trainee'
   assert_not_called 'opencode run'
   # Claude's own dispatch hold still holds trainee_land_start and trainee_batch_start.
   : > "$log"
-  stub agent-hold '[ "$1" = check ] || exit 0; echo "held: dispatch since 2026-12-13T00:00:00Z by human: a test"; exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; [ "$1" = check ] || exit 0; echo "held: dispatch since 2026-12-13T00:00:00Z by human: a test"; exit 1'
   DRY=0 run trainee_floor_start
   assert_equal "$status" "$FLOOR_SHUT"
   assert_line 'fleet-dispatch: trainee floor: the batch review and a trainee PR'"'"'s owner (claude) wait: held (agent-hold dispatch) by human: a test; the trainee floor is shut'

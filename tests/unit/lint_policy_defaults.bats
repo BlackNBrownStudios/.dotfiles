@@ -2,7 +2,8 @@
 # tests/lint-policy-defaults.py: the hard-coded policy lint behind tests/lint.sh house rule 5. A shell
 # ${NAME:-<number>} or a Rust const NAME: <int> under .local/{bin,lib,src} is a settings row, carries a
 # mechanism: marker, or was uncovered in its file at the base already: the uncovered ones only shrink (plan
-# deep-bubbling-barto P16), counted against the base and not a shared baseline file (ar-10691).
+# deep-bubbling-barto P16), counted against the base and not a shared baseline file (ar-10691). A limit, time or count
+# switch is set by something or is a constant (plan failed-jobs-graceful-parasol P4).
 
 bats_require_minimum_version 1.5.0
 
@@ -11,8 +12,15 @@ setup() {
   load '../vendor/bats-assert/load'
   LINT="$BATS_TEST_DIRNAME/../lint-policy-defaults.py"
   REG="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json"
+  GATES="$BATS_TEST_DIRNAME/../../.config/fleet-dispatch/gates.tsv"
   D="$BATS_TEST_TMPDIR"
   : >"$D/empty"
+}
+
+# sets TEXT -> $D/sets, an export of every NAME a shell default in TEXT reads, so a case of another rule is not
+# also a switch nothing sets
+sets() {
+  { printf 'export'; grep -oE '\$\{[A-Z_][A-Z0-9_]*:[-=]' <<<"$1" | sed -E 's/^\$\{(.*):.$/ \1/' | tr -d '\n'; echo; } >"$D/sets"
 }
 
 # lint FILE TEXT [args...] -> the lint over one file holding TEXT (named files have no base: every uncovered one fails)
@@ -20,53 +28,72 @@ lint() {
   local f="$D/$1" text=$2
   shift 2
   printf '%s\n' "$text" >"$f"
-  python3 "$LINT" --registry "$REG" "$@" "$f"
+  sets "$text"
+  python3 "$LINT" --registry "$REG" "$@" "$f" "$D/sets"
+}
+
+# unset FILE TEXT [FILE TEXT]... -> the lint over these files alone, nothing else setting a switch
+unset_lint() {
+  local files=()
+  while [ $# -ge 2 ]; do
+    mkdir -p "$(dirname "$D/$1")"
+    printf '%s\n' "$2" >"$D/$1"
+    files+=("$D/$1")
+    shift 2
+  done
+  python3 "$LINT" --registry "$REG" "${files[@]}"
+}
+
+# lint_gates ROW -> the lint over a gates table holding ROW
+lint_gates() {
+  printf '%s\n' "$1" >"$D/gates"
+  python3 "$LINT" --registry "$REG" --gates "$D/gates" "$D/empty"
 }
 
 @test "negative control: a planted default with no row and no marker fails, naming its line" {
-  run lint planted $'#!/bin/sh\ncap="${NEW_CAP:-10}"'
+  run lint planted $'#!/bin/sh\ncap="${NEW_TRIES:-10}"'
   assert_failure 1
-  assert_output --partial "planted:2: NEW_CAP"
+  assert_output --partial "planted:2: NEW_TRIES"
 }
 
 @test "a mechanism: marker on the line or the comment line above passes it; a bare marker does not" {
-  run lint same 'cap="${NEW_CAP:-10}" # mechanism: retry count'
+  run lint same 'cap="${NEW_TRIES:-10}" # mechanism: retry count'
   assert_success
   assert_output --partial "1 marked mechanism"
-  run lint above $'# mechanism: retry count\ncap="${NEW_CAP:-10}"'
+  run lint above $'# mechanism: retry count\ncap="${NEW_TRIES:-10}"'
   assert_success
-  run lint bare 'cap="${NEW_CAP:-10}" # mechanism:'
+  run lint bare 'cap="${NEW_TRIES:-10}" # mechanism:'
   assert_failure 1
-  run lint gap $'# mechanism: retry count\n\ncap="${NEW_CAP:-10}"'
+  run lint gap $'# mechanism: retry count\n\ncap="${NEW_TRIES:-10}"'
   assert_failure 1
   # One marker speaks for one default: a line of two needs a row or a line each.
   run lint two $'# mechanism: retry count\nw=$(( ${A_TRIES:-3} * ${B_SECS:-600} ))'
   assert_failure 1
-  run lint assign ': "${NEW_CAP:=10}"'
+  run lint assign ': "${NEW_TRIES:=10}"'
   assert_failure 1
-  assert_output --partial "assign:1: NEW_CAP"
+  assert_output --partial "assign:1: NEW_TRIES"
 }
 
 @test "a row of the file's tool covers a default by its env name or the variable it is assigned to" {
-  jq '.settings += [{key: "runner.x.NEW_CAP", type: "int", reader: "row-tool run"}, {key: "land.MY_TRIES", type: "locked", file: "row-tool"}]' "$REG" >"$D/reg.json"
-  REG="$D/reg.json" run lint row-tool 'cap="${NEW_CAP:-10}"'
+  jq '.settings += [{key: "runner.x.NEW_TRIES", type: "int", reader: "row-tool run"}, {key: "land.MY_TRIES", type: "locked", file: "row-tool"}]' "$REG" >"$D/reg.json"
+  REG="$D/reg.json" run lint row-tool 'cap="${NEW_TRIES:-10}"'
   assert_success
   assert_output --partial "1 settings rows"
   REG="$D/reg.json" run lint row-tool 'MY_TRIES="${AGENT_MY_TRIES:-3}"'
   assert_success
   # A conf prefix: dispatch.X is the DISPATCH_X line of fleet-dispatch.conf.
-  jq '.settings += [{key: "dispatch.NEW_CAP", type: "int", conf: "dispatch", reader: "row-tool"}]' "$REG" >"$D/pre.json"
-  REG="$D/pre.json" run lint row-tool 'cap="${DISPATCH_NEW_CAP:-10}"'
+  jq '.settings += [{key: "dispatch.NEW_TRIES", type: "int", conf: "dispatch", reader: "row-tool"}]' "$REG" >"$D/pre.json"
+  REG="$D/pre.json" run lint row-tool 'cap="${DISPATCH_NEW_TRIES:-10}"'
   assert_success
 }
 
 @test "a row of another tool, or an alias on a line of two defaults, covers nothing" {
-  jq '.settings += [{key: "hook.x.MAX", type: "int", reader: "other-tool"}]' "$REG" >"$D/reg.json"
-  REG="$D/reg.json" run lint row-tool 'MAX="${SOME_LIMIT:-50}"'
+  jq '.settings += [{key: "hook.x.TRIES", type: "int", reader: "other-tool"}]' "$REG" >"$D/reg.json"
+  REG="$D/reg.json" run lint row-tool 'TRIES="${SOME_TRIES:-50}"'
   assert_failure 1
-  assert_output --partial "row-tool:1: SOME_LIMIT"
-  jq '.settings += [{key: "hook.x.MAX", type: "int", reader: "row-tool"}]' "$REG" >"$D/reg2.json"
-  REG="$D/reg2.json" run lint row-tool 'MAX=$(( ${A_TRIES:-3} * ${B_SECS:-600} ))'
+  assert_output --partial "row-tool:1: SOME_TRIES"
+  jq '.settings += [{key: "hook.x.TRIES", type: "int", reader: "row-tool"}]' "$REG" >"$D/reg2.json"
+  REG="$D/reg2.json" run lint row-tool 'TRIES=$(( ${A_TRIES:-3} * ${B_SECS:-600} ))'
   assert_failure 1
   assert_output --partial "A_TRIES"
   assert_output --partial "B_SECS"
@@ -111,10 +138,11 @@ lint() {
 # baserepo: a scratch repo with the lint and its registry where the tree has them, one uncovered default committed.
 baserepo() {
   R="$D/repo"
-  mkdir -p "$R/tests/fixtures/settings" "$R/.local/bin"
+  mkdir -p "$R/tests/fixtures/settings" "$R/.local/bin" "$R/.config/fleet-dispatch"
+  cp "$GATES" "$R/.config/fleet-dispatch/"
   cp "$LINT" "$R/tests/"
   cp "$REG" "$R/tests/fixtures/settings/settings.json"
-  echo 'a="${OLD_CAP:-1}"' >"$R/.local/bin/f1"
+  echo 'a="${OLD_TRIES:-1}"' >"$R/.local/bin/f1"
   # a file with no default, so deleting f1 leaves a listing (an empty one is a broken gate, exit 2)
   echo 'true' >"$R/.local/bin/f0"
   git -C "$R" init -q
@@ -126,8 +154,8 @@ baserepo() {
   baserepo
   run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
   assert_success
-  assert_output --partial "1 uncovered, none new against HEAD"
-  echo 'a="${OLD_CAP:-1}" # mechanism: retry count' >"$R/.local/bin/f1"
+  assert_output --partial "1 uncovered, 1 switches nothing sets, none new against HEAD"
+  echo 'a="${OLD_TRIES:-1}" # mechanism: retry count' >"$R/.local/bin/f1"
   run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
   assert_success
   assert_output --partial "0 uncovered"
@@ -138,22 +166,22 @@ baserepo() {
 
 @test "with --base, a new uncovered default fails naming the base count, a second of a NAME too" {
   baserepo
-  echo 'b="${NEW_CAP:-2}"' >"$R/.local/bin/f2"
+  echo 'b="${NEW_TRIES:-2}"' >"$R/.local/bin/f2"
   git -C "$R" add -A
   run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
   assert_failure 1
-  assert_output --partial ".local/bin/f2:1: NEW_CAP: 1 uncovered here, 0 at HEAD"
+  assert_output --partial ".local/bin/f2:1: NEW_TRIES: 1 uncovered here, 0 at HEAD"
   git -C "$R" rm -q -f .local/bin/f2
-  printf 'a="${OLD_CAP:-1}"\nb="${OLD_CAP:-3}"\n' >"$R/.local/bin/f1"
+  printf 'a="${OLD_TRIES:-1}"\nb="${OLD_TRIES:-3}"\n' >"$R/.local/bin/f1"
   run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
   assert_failure 1
-  assert_output --partial ".local/bin/f1:1: OLD_CAP: 2 uncovered here, 1 at HEAD"
+  assert_output --partial ".local/bin/f1:1: OLD_TRIES: 2 uncovered here, 1 at HEAD"
 }
 
 @test "with --base, the base's registry speaks for the base: dropping the row that covered a default fails" {
   baserepo
-  echo 'c="${ROW_CAP:-4}"' >"$R/.local/bin/f3"
-  jq '.settings += [{key: "x.ROW_CAP", type: "int", file: ".local/bin/f3"}]' "$REG" >"$R/tests/fixtures/settings/settings.json"
+  echo 'c="${ROW_TRIES:-4}"' >"$R/.local/bin/f3"
+  jq '.settings += [{key: "x.ROW_TRIES", type: "int", file: ".local/bin/f3"}]' "$REG" >"$R/tests/fixtures/settings/settings.json"
   git -C "$R" add -A
   git -C "$R" -c user.name=t -c user.email=t@t commit -qm row
   run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
@@ -161,7 +189,7 @@ baserepo() {
   cp "$REG" "$R/tests/fixtures/settings/settings.json"
   run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
   assert_failure 1
-  assert_output --partial ".local/bin/f3:1: ROW_CAP: 1 uncovered here, 0 at HEAD"
+  assert_output --partial ".local/bin/f3:1: ROW_TRIES: 1 uncovered here, 0 at HEAD"
 }
 
 @test "the tree is clean against its own head" {
@@ -170,12 +198,59 @@ baserepo() {
   assert_output --partial "none new against HEAD"
 }
 
+@test "a limit passes only with a class from the closed list, never a mechanism: marker or a settings row" {
+  jq '.settings += [{key: "runner.x.FOO_MAX", type: "int", reader: "row-tool"}]' "$REG" >"$D/reg.json"
+  local line
+  for line in 'FOO_MAX=3 # mechanism: a safety cap' 'n="${FOO_MAX:-3}" # mechanism: a safety cap' \
+    'n="${FOO_MAX:-3}"' 'FIX_CAP = 4' 'n="${FOO_MAX:-3}" # limit(safety): too many' 'n="${FOO_MAX:-3}" # limit(load):'; do
+    REG="$D/reg.json" run lint row-tool "$line"
+    assert_failure 1
+    assert_output --partial "a limit with no class"
+  done
+  run lint lib.rs 'const OPEN_LIMIT: usize = 12; // mechanism: a safety cap'
+  assert_failure 1
+  run lint ok 'MAX_LOAD="${MAX_LOAD:-16}" # limit(load): the machine stays responsive'
+  assert_success
+  assert_output --partial "1 limits with a class"
+  run lint above $'# limit(size): one prompt, the rest go in the next batch\nBATCH_MAX=40'
+  assert_success
+  # A word that only contains one is no limit.
+  run lint word 'n="${CAPTURE_TRIES:-3}" # mechanism: retry count'
+  assert_success
+}
+
+@test "with --base, an old limit with no class passes, a new one fails even with its mechanism: marker" {
+  baserepo
+  echo 'FOO_MAX=3 # mechanism: old' >"$R/.local/bin/f1"
+  git -C "$R" add -A
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qm limit
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_success
+  echo 'BAR_CAP=3 # mechanism: new' >"$R/.local/bin/f2"
+  git -C "$R" add -A
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_failure 1
+  assert_output --partial ".local/bin/f2:1: BAR_CAP: 1 with no class here, 0 at HEAD"
+}
+
+@test "a dispatch gate whose class is not load, cost, order or fact fails, and so does one with no class" {
+  run lint_gates $'machine\titem\tload\tthe machine is full'
+  assert_success
+  run lint_gates $'github\titem\tother\ttoo few calls left'
+  assert_failure 1
+  assert_output --partial "github: class other"
+  run lint_gates $'github\titem\ttoo few calls left'
+  assert_failure 1
+  assert_output --partial "github: class missing"
+}
+
 # start FILE TEXT -> the lint over one file holding TEXT on the start path (fleet-dispatch), empty baselines
 start() {
   mkdir -p "$D/.local/src/fleet-dispatch"
   local f="$D/.local/src/fleet-dispatch/$1"
   printf '%s\n' "$2" >"$f"
-  python3 "$LINT" --registry "$REG" --start-baseline "$D/empty" "$f"
+  sets "$2"
+  python3 "$LINT" --registry "$REG" --start-baseline "$D/empty" "$f" "$D/sets"
 }
 
 @test "start path: #5454's guessed deadline under a mechanism: marker fails, naming its line" {
@@ -209,6 +284,65 @@ start() {
   run lint off 'w="${SOME_WAIT_S:-20}" # mechanism: poll'
   assert_success
   # Off the start path nothing checks a p99, so measured: is no marker there.
-  run lint offm 'n="${SOME_CAP:-50}" # measured: guess'
+  run lint offm 'n="${SOME_TRIES:-50}" # measured: guess'
   assert_failure 1
+}
+
+@test "negative control: a limit, time or count switch nothing sets fails; a setter in another file or a set-by: marker passes" {
+  run unset_lint planted 'n="${NEW_TRIES:-10}" # mechanism: retry count'
+  assert_failure 1
+  assert_output --partial "a limit, time or count switch that nothing in the tree sets"
+  assert_output --partial "planted:1: NEW_TRIES"
+  # A line that reads the NAME sets nothing: X="${X:-5}" is a default, not a setter.
+  run unset_lint self 'NEW_TRIES="${NEW_TRIES:-10}" # mechanism: retry count'
+  assert_failure 1
+  assert_output --partial "self:1: NEW_TRIES"
+  run unset_lint planted 'n="${NEW_TRIES:-10}" # mechanism: retry count' caller 'NEW_TRIES=3 run'
+  assert_success
+  assert_output --partial "0 switches nothing sets"
+  # An export list sets every NAME in it, across a continued line too.
+  run unset_lint planted 'n="${NEW_TRIES:-10}" # mechanism: retry count' caller $'export A_X \\\n  NEW_TRIES B_Y'
+  assert_success
+  run unset_lint planted 'n="${NEW_TRIES:-10}" # mechanism: retry count # set-by: home-config fleet.service'
+  assert_success
+  run unset_lint above $'# set-by: home-config fleet.service\nn="${NEW_TRIES:-10}" # mechanism: retry count'
+  assert_success
+  # A NAME with no limit, time or count word is no switch.
+  run unset_lint color 'n="${NEW_COLOR:-10}" # mechanism: the palette index'
+  assert_success
+}
+
+@test "a Rust or Python env read of a switch nothing sets fails; fleet-bench's conf:: table and a test mod do not" {
+  run unset_lint requests.rs 'let h = std::env::var("BENCH_WINDOW_H").ok();'
+  assert_failure 1
+  assert_output --partial "requests.rs:1: BENCH_WINDOW_H"
+  run unset_lint helper.rs 'let s = env_secs("LAND_RUN_SECS", RUN_S);'
+  assert_failure 1
+  assert_output --partial "helper.rs:1: LAND_RUN_SECS"
+  run unset_lint requests.rs 'let h = std::env::var("BENCH_WINDOW_H").ok();' set.rs 'cmd.env("BENCH_WINDOW_H", "24");'
+  assert_success
+  run unset_lint bench.rs 'let h = conf::whole("BENCH_WINDOW_H")?;'
+  assert_success
+  run unset_lint lib.rs $'fn f() {}\n#[cfg(test)]\nmod tests {\n    fn t() { let _ = std::env::var("BENCH_WINDOW_H"); }\n}'
+  assert_success
+  run unset_lint cfg.py 'PAGES = int(os.environ.get("SYNC_MAX_PAGES", "20"))'
+  assert_failure 1
+  assert_output --partial "cfg.py:1: SYNC_MAX_PAGES"
+  run unset_lint cfg.py 'PAGES = int(os.environ.get("SYNC_MAX_PAGES", "20"))' t.py 'os.environ["SYNC_MAX_PAGES"] = "3"'
+  assert_success
+}
+
+@test "with --base, a switch the base read unset passes, a new one fails naming both counts, and real code's setter passes it" {
+  baserepo
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_success
+  echo 'b="${NEW_TRIES:-2}" # mechanism: retry count' >"$R/.local/bin/f2"
+  git -C "$R" add -A
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_failure 1
+  assert_output --partial ".local/bin/f2:1: NEW_TRIES: 1 here, 0 at HEAD"
+  echo 'NEW_TRIES=4 f2' >"$R/.local/bin/f3"
+  git -C "$R" add -A
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_success
 }

@@ -17,13 +17,12 @@
 # sets what it names aside without deleting it.
 #
 # Usage: dirty-mains [--quiet]    exit 0 clean (an info line may print), 1 something tripped, 2 map or a lib unreadable
-# Env:   DIRTY_MAINS_MAP (default ~/.config/shared-hooks/project-map.json),
-#        DIRTY_MAINS_AGE_MIN (60), DIRTY_MAINS_STASH_DAYS (30)
+# Env:   DIRTY_MAINS_MAP (default ~/.config/shared-hooks/project-map.json)
 set -uo pipefail
 
 MAP="${DIRTY_MAINS_MAP:-$HOME/.config/shared-hooks/project-map.json}"
-AGE_MIN="${DIRTY_MAINS_AGE_MIN:-60}"
-STASH_DAYS="${DIRTY_MAINS_STASH_DAYS:-30}"
+AGE_MIN=60
+STASH_DAYS=30
 QUIET=0
 
 case "${1:-}" in
@@ -118,3 +117,4 @@ while IFS= read -r repo; do
 done <<< "$paths"
 
 exit "$found"
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

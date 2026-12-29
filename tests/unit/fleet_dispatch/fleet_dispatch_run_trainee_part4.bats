@@ -10,7 +10,7 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: with no fleet worker a trainee start reads this machine's pace itself, and the batch review waits on it; under the pace both start" {
   trainee_ready
   acct main:ok
-  export ACCT_FLEET_CAP=6
+  run_room 6
   export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"}'
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
@@ -34,8 +34,7 @@ load 'fleet_dispatch_run_trainee'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   run jq -r .why "$FLEET_DISPATCH_DIR/trainee-floor.jsonl"
   assert_line "the batch review and a trainee PR's owner (claude) wait on this machine's pace"
-  run grep -c "wait on this machine's pace" "$FLEET_DISPATCH_DIR/trainee-floor.jsonl"
-  assert_output 1
+  floor_once_a_day "wait on this machine's pace"
   # Under it with Claude usage unreadable, the trainee row starts and the batch review waits, never a BLOCKED pass.
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   acct main:unread
@@ -55,8 +54,7 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: a batch review of the waiting diffs starts at review_batch, or when a trainee holds max_waiting diffs, and not before; one at a time" {
   trainee_ready
   acct "main:ok"
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
   local s lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"reviewer":"opus","reviewer_model":"opus"'
   for s in w-1 w-2; do
@@ -120,8 +118,7 @@ load 'fleet_dispatch_run_trainee'
 # synced store once a cause or a day, so a day's cause outlives a lease move and a journal roll (ar-10582).
 @test "trainee floor: a pass with no trainee run writes its why to the journal and the store's trainee-floor.jsonl, a dry pool and a shut floor, a steady cause once a day; a pass that starts one writes none (ar-8512, ar-10582)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"
   printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
@@ -140,14 +137,15 @@ load 'fleet_dispatch_run_trainee'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   run grep -c 'trainee floor: gotrain has a slot' "$FLEET_DISPATCH_JOURNAL"
   assert_output 2
-  run wc -l < "$floor"
-  assert_output 1
+  floor_once_a_day 'gotrain has a slot'
+  run jq -sr 'map(.why) | unique[]' "$floor"
+  assert_output 'gotrain has a slot, and no queued or board row is one it takes'
   # A new UTC day writes the steady cause again, so each day has its line.
-  jq -c --arg ts "$(date -u -d yesterday +%FT%TZ)" '.ts = $ts' "$floor" > "$floor.new" && mv "$floor.new" "$floor"
+  old=$(date -u -d yesterday +%FT%TZ)
+  jq -sc --arg ts "$old" '.[0] | .ts = $ts' "$floor" > "$floor.new" && mv "$floor.new" "$floor"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  run jq -r '.ts[0:10]' "$floor"
-  assert_output "$(date -u -d yesterday +%F)
-$(date -u +%F)"
+  run jq -sr --arg ts "$old" '"\(length) \(.[0].ts == $ts) \(.[1].ts[0:10] > $ts[0:10])"' "$floor"
+  assert_output '2 true true'
   # A row it takes starts: no trainee floor line.
   : > "$FLEET_DISPATCH_JOURNAL"
   row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"

@@ -1,5 +1,5 @@
 //! The Flow tab's action menus (`actmenu`), one per record the page lists, each from what
-//! agent-web draws on that record: an item's from flow.json's `actions` for its state (the rail
+//! agent-web draws on that record: an item's from the pipeline's `actions` for its state (the rail
 //! state's `actions`, `queue.js` `qBars`), a candidate's the backlog's Start, Sooner, Later,
 //! Priority and Drop (`candidates.js`), an inbox line's the triage buttons (`triage.js`) with the
 //! inbox's Propose, Apply and `#inbox/off` switches, and a rail stage's its hold switch
@@ -27,12 +27,12 @@ fn args(kv: &[(&str, &str)]) -> Args {
         .collect()
 }
 
-/// A table row by name; None when the table has no such row (flow.json names one it lost).
+/// A table row by name; None when the table has no such row (the pipeline names one it lost).
 fn row(name: &str, kv: &[(&str, &str)]) -> Option<Entry> {
     action_table::find(name).map(|d| Entry::row(&d, args(kv)))
 }
 
-/// The rows flow.json lists for a row in `i`'s state: the rail's `actions` for that state id.
+/// The rows the pipeline lists for a row in `i`'s state: the rail's `actions` for that state id.
 pub fn actions_of(rail: &Rail, i: &Item) -> Vec<String> {
     let key = serde_json::to_value(i.state)
         .ok()
@@ -52,7 +52,7 @@ pub fn session_of(s: &Snapshot, slug: &str) -> Result<String, String> {
         .ok_or_else(|| format!("no live session holds {slug}"))
 }
 
-/// An item's menu: each row flow.json lists for its state, on the record it acts on. An item row
+/// An item's menu: each row the pipeline lists for its state, on the record it acts on. An item row
 /// acts on the slug, a repo hold on the repo its PR is in for `HOLD_HOURS`, a session row on the
 /// live session holding the slug (found when it runs). A done item reopens only from a failed
 /// close, as on the web.
@@ -89,7 +89,7 @@ pub fn item(i: &Item, actions: &[String]) -> Menu {
     Menu::new(format!("item {}", i.slug), out)
 }
 
-/// `c` on an item: its menu at Cancel's confirm. A state whose flow.json row lists no cancel
+/// `c` on an item: its menu at Cancel's confirm. A state whose pipeline row lists no cancel
 /// still gets the table's, so `c` cancels any item it is pressed on (the tab refuses a done one).
 pub fn cancel(i: &Item, actions: &[String]) -> Result<Menu, String> {
     let mut m = item(i, actions);
@@ -579,6 +579,7 @@ mod tests {
             resource: "dispatch".into(),
             switch: Toggle::Hold,
             stop: None,
+            calm: false,
             held: None,
             hot: false,
             question: None,

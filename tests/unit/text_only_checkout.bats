@@ -78,7 +78,7 @@ checkouts() {
   refute_output --partial orphan
   refute_output --partial unpaired
   assert_equal "$(grep -c '^first$' <<<"$output")" "$(grep -c '^retry$' <<<"$output")"
-  ((${#lines[@]} >= 8)) || fail "found ${#lines[@]} text-only checkouts, expected the weights, picks, fast-shard and rust pairs"
+  ((${#lines[@]} >= 8)) || fail "found ${#lines[@]} text-only checkouts, expected the image, fast-shard, queue-bin-save and rust pairs"
 }
 
 @test "the rust job's checkout is a capped, retried pair whose list is &text-only's plus .local/src (ar-10597)" {
@@ -106,9 +106,19 @@ checkouts() {
   run checkouts <(printf '%s\n' "$img")
   assert_output $'first\nretry'
   [ "$(grep -c 'uses: actions/checkout@' <<<"$img")" -eq 2 ] || fail "the image job has a checkout outside its capped pair"
-  [ "$(grep -c 'with: \*text-only$' <<<"$img")" -eq 2 ] || fail "the image job's pair is not both &text-only"
+  [ "$(grep -c 'with: [&*]text-only$' <<<"$img")" -eq 2 ] || fail "the image job's pair is not both &text-only"
   # The tag hashes tests/docker.sh's CONTEXT, so that directory must hold no file the list excludes.
-  ! git -C "$BATS_TEST_DIRNAME/../.." ls-files .local/src/tmux/patched | grep -qE '\.(ttf|jpe?g|png|woff2|webp|wav|pb)$' || fail "a binary type sits in the image's build context, which the text-only checkout drops"
+  ! grep -qE '\.(ttf|jpe?g|png|woff2|webp|wav|pb)$' <<<"$(git -C "$BATS_TEST_DIRNAME/../.." ls-files .local/src/tmux/patched)" || fail "a binary type sits in the image's build context, which the text-only checkout drops"
+}
+
+@test "queue-bin-save's checkout is a capped, retried text-only pair (ar-11145)" {
+  # The merge queue waits for this pool job, so one slow full checkout there would drop a good PR.
+  local save
+  save=$(sed -n '/^  queue-bin-save:$/,/^  [a-z][a-z-]*:$/p' "$WF/tests.yml")
+  [ -n "$save" ] || fail "tests.yml has no queue-bin-save job"
+  run checkouts <(printf '%s\n' "$save")
+  assert_output $'first\nretry'
+  [ "$(grep -c 'uses: actions/checkout@' <<<"$save")" -eq 2 ] || fail "queue-bin-save has a checkout outside its capped pair"
 }
 
 @test "anchor_lines reads one anchored step and not the next" {
@@ -131,7 +141,7 @@ workflow_env() {
   # action's fetch retry never ran. The action fetches up to 3 times with waits of up to 20 s, so
   # three silent attempts must end inside tests.yml's shortest checkout guard.
   local f limit time guard n=0
-  guard=$(sed -nE '/^      - id: checkout$/,/^      - /s/^ {8}timeout-minutes: ([0-9]+)$/\1/p' "$WF/tests.yml" | sort -n | head -1)
+  guard=$(sed -nE '/^      - id: checkout$/,/^      - /s/^ {8}timeout-minutes: ([0-9]+)$/\1/p' "$WF/tests.yml" | sort -n | awk 'NR<=1')
   [ -n "$guard" ] || fail "tests.yml has no id: checkout step with a timeout-minutes: the guard moved"
   for f in "$WF"/*.yml; do
     grep -qE '^ +filter: blob:none$' "$f" || continue
@@ -169,31 +179,50 @@ workflow_env() {
   assert_output orphan
 }
 
-# jobpod_checkouts FILE -> "capped JOB" or "uncapped JOB" for each actions/checkout step in a job whose
-# runs-on is &job-pod or *job-pod, capped when the step has its own timeout-minutes (8 spaces, never the job's).
-jobpod_checkouts() {
-  awk '
-    function end_step() { if (co) print (to ? "capped " : "uncapped ") job; co = 0; to = 0 }
-    /^  [A-Za-z0-9_-]+:/ { end_step(); job = $1; sub(/:$/, "", job); pod = 0; next }
-    /^    runs-on: [&*]job-pod( |$)/ { pod = 1 }
-    /^      - / { end_step() }
-    pod && /^( {6}- | {8})uses: actions\/checkout@/ { co = 1 }
-    pod && /^ {8}timeout-minutes: [0-9]+$/ { to = 1 }
-    END { end_step() }
-  ' "$1"
+# once_only FILE -> "JOB: fault" for each job whose checkout is not a capped pair: a first with id: checkout,
+# a step timeout and continue-on-error, then one more capped actions/checkout with the same `with:`, run when the
+# first did not succeed. A step that runs after a failure must also accept the second try, or it is skipped green.
+# The gate job is left out: its checkout only draws results, and a failure there is reported, not fatal.
+once_only() {
+  python3 -I -c 'import sys, yaml
+for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
+    cos = [s for s in job.get("steps", []) if str(s.get("uses", "")).startswith("actions/checkout@")]
+    if name == "gate" or not cos:
+        continue
+    if any("timeout-minutes" not in s for s in cos):
+        print(name + ": uncapped")
+    first, again = cos[0], cos[1] if len(cos) == 2 else {}
+    if not (first.get("id") == "checkout" and first.get("continue-on-error") is True and again.get("if") == "steps.checkout.outcome != \x27success\x27"
+            and not again.get("continue-on-error") and first.get("with") == again.get("with")):
+        print(name + ": no second try")
+    for s in job["steps"]:
+        cond = str(s.get("if", ""))
+        if "steps.checkout.outcome == " in cond and "steps.%s.outcome == " % again.get("id") not in cond:
+            print("%s: %s is skipped after a second try" % (name, s.get("name")))' "$1"
 }
 
-@test "every checkout on a job-pod job in tests.yml has its own step guard (ar-10235)" {
-  # queue-bin's checkout printed nothing for 10 minutes until the job cap cancelled it (run 49605918967):
-  # a step guard fails it at the checkout step in 2 minutes instead.
-  run jobpod_checkouts "$WF/tests.yml"
+@test "every job in tests.yml checks out at most twice, each try capped (ar-10235, ar-1304)" {
+  # Lint had one try; its checkout hung on a hosted runner and threw a queue build out (run 52424562781).
+  run once_only "$WF/tests.yml"
   assert_success
-  refute_output --partial uncapped
-  ((${#lines[@]} >= 7)) || fail "found ${#lines[@]} job-pod checkouts, expected fast's pair and queue-bin, queue-bin-base, notes-bin, notes and lint"
+  assert_output ''
 }
 
-@test "jobpod_checkouts flags an uncapped checkout on a job-pod job and skips other runners" {
-  printf '  a:\n    runs-on: *job-pod\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v4\n      - run: echo\n        timeout-minutes: 1\n  b:\n    runs-on: *pool\n    steps:\n      - uses: actions/checkout@v4\n  c:\n    runs-on: *job-pod\n    steps:\n      - uses: actions/checkout@v4\n        timeout-minutes: 2\n' > "$BATS_TEST_TMPDIR/wf.yml"
-  run jobpod_checkouts "$BATS_TEST_TMPDIR/wf.yml"
-  assert_output $'uncapped a\ncapped c'
+@test "once_only names an uncapped checkout, a lone one, and a step the second try would skip" {
+  cat > "$BATS_TEST_TMPDIR/wf.yml" <<'YML'
+jobs:
+  lone:
+    steps:
+      - uses: actions/checkout@v4
+  gate:
+    steps:
+      - uses: actions/checkout@v4
+  skips:
+    steps:
+      - {id: checkout, uses: actions/checkout@v4, timeout-minutes: 2, continue-on-error: true}
+      - {id: checkout-again, if: "steps.checkout.outcome != 'success'", uses: actions/checkout@v4, timeout-minutes: 2}
+      - {name: scan, if: "!cancelled() && steps.checkout.outcome == 'success'", run: scan}
+YML
+  run once_only "$BATS_TEST_TMPDIR/wf.yml"
+  assert_output $'lone: uncapped\nlone: no second try\nskips: scan is skipped after a second try'
 }

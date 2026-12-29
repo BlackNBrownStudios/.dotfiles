@@ -69,12 +69,22 @@ pub fn floor_hit(policy: &str, text: &str, headings: &[&str]) -> Option<String> 
 /// AGENT_ASK_<key> when set (empty too), else ask-judge.conf's `<key>` when not empty, else
 /// `default`. The conf's lines are read as it is sourced: quotes dropped, `$HOME` filled.
 pub fn conf(key: &str, default: &str) -> String {
-    if let Ok(v) = std::env::var(format!("AGENT_ASK_{key}")) {
+    let var = |k: &str| std::env::var(k).ok();
+    conf_from(key, default, &var, &agent_core::session::home())
+}
+
+/// [`conf`] with the environment read through `var` and `home` as HOME, so a test can give it the
+/// lander's environment (ar-11556).
+fn conf_from(
+    key: &str,
+    default: &str,
+    var: &dyn Fn(&str) -> Option<String>,
+    home: &Path,
+) -> String {
+    if let Some(v) = var(&format!("AGENT_ASK_{key}")) {
         return v;
     }
-    let home = agent_core::session::home();
-    let dir = std::env::var("AGENTCTL_CONF_DIR")
-        .ok()
+    let dir = var("AGENTCTL_CONF_DIR")
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/agentctl/agents"));
@@ -219,15 +229,21 @@ fn widest<'a>(ds: &'a [Value], levels: &[String]) -> &'a Value {
         .unwrap_or(&Value::Null)
 }
 
-/// The first evidence said for an `external` met or a `reversible` not met, over the decisions.
+/// The human criteria that flag an ask `human_only` when met, beside a `reversible` not met: its
+/// harm reaches someone who was not asked, outside the fleet or in the work that loses something.
+const HUMAN_ONLY: [&str; 2] = ["external", "takes-away"];
+
+/// The first evidence said for a `HUMAN_ONLY` criterion met or a `reversible` not met, over the
+/// decisions.
 fn human_only_said(ds: &[Value]) -> Value {
     first_said(ds.iter().flat_map(|d| {
-        let ext = met(d, "external")
-            .truthy()
-            .then(|| d.at("external").at("evidence").clone());
+        let stops = HUMAN_ONLY
+            .iter()
+            .filter(|c| met(d, c).truthy())
+            .map(|c| d.at(c).at("evidence").clone());
         let rev =
             (!met(d, "reversible").truthy()).then(|| d.at("reversible").at("evidence").clone());
-        ext.into_iter().chain(rev)
+        stops.chain(rev)
     }))
 }
 
@@ -276,7 +292,7 @@ pub fn derive(reply: &str) -> Option<Value> {
         .find(|c| holds(c))
         .or_else(|| needed.iter().find(|c| !holds(c)));
     let top = widest(ds, &levels);
-    let human_only = holds("external") || !holds("reversible");
+    let human_only = HUMAN_ONLY.iter().any(|c| holds(c)) || !holds("reversible");
     let evidence = rule_said(ds, by, is_human);
     let human_only_evidence = if human_only {
         human_only_said(ds)
@@ -349,13 +365,13 @@ fn called(v: &Value) -> bool {
     v.at("judge_call").len() > 0.0
 }
 
-/// Every verdict that names its call, one JSON line each: {agent, subject, project, value, rule,
-/// reason, level, judge_call, at}. The level is the ask's judge_level, or the dispatch verdict's
-/// tier ("tier 2"), empty when none was recorded.
-pub fn verdicts(asks: &Path, verdicts: &Path) -> Vec<String> {
+/// Every verdict that names its call: {agent, subject, project, value, rule, reason, level, judge_call,
+/// at}. The level is the ask's judge_level, or the dispatch verdict's tier ("tier 2"), empty when none
+/// was recorded.
+pub fn verdicts(asks: &Path, verdicts: &Path) -> Vec<Value> {
     let empty = Value::Str(String::new());
     let s = |x: String| Value::Str(x);
-    let mut out: Vec<String> = ask_docs(asks)
+    let mut out: Vec<Value> = ask_docs(asks)
         .iter()
         .filter(|d| called(d))
         .map(|d| {
@@ -371,7 +387,6 @@ pub fn verdicts(asks: &Path, verdicts: &Path) -> Vec<String> {
                 ("judge_call", d.at("judge_call").clone()),
                 ("at", d.at("judged_at").clone()),
             ])
-            .to_json()
         })
         .collect();
     let text = std::fs::read_to_string(verdicts).unwrap_or_default();
@@ -401,7 +416,6 @@ pub fn verdicts(asks: &Path, verdicts: &Path) -> Vec<String> {
             ("judge_call", v.at("judge_call").clone()),
             ("at", v.at("at").clone()),
         ])
-        .to_json()
     }));
     out
 }
@@ -437,17 +451,20 @@ fn score_meta(v: &Value) -> Value {
     meta
 }
 
-/// One Langfuse score-create event per verdict (`verdicts` lines) judged after `mark` and since
-/// `since` whose call in `calls` has a session id: a CATEGORICAL score named for the agent, valued
+/// One Langfuse score-create event per verdict judged after `mark` and since `since` whose call in `calls` has a session id: a CATEGORICAL score named for the agent, valued
 /// with its call, its comment the rule and reason, its level in metadata when it has one (a score
 /// takes no tags), on the session its call ran as. The score id is the verdict's, so a resend
 /// overwrites it. The timestamp is UTC, since an ask's judged_at has a basic offset that
-/// Langfuse's datetime check rejects. Each event carries `epoch` at the top level for the
-/// caller's mark; strip it before sending.
-pub fn langfuse_events(calls: &str, since: i64, mark: i64, verdicts: &str) -> Vec<String> {
+/// Langfuse's datetime check rejects. Beside each event is its epoch, for the caller's mark.
+pub fn langfuse_events(
+    calls: &str,
+    since: i64,
+    mark: i64,
+    verdicts: &[Value],
+) -> Vec<(i64, Value)> {
     let sid = call_sessions(calls);
     let s = |x: String| Value::Str(x);
-    json::values(verdicts)
+    verdicts
         .iter()
         .filter_map(|v| {
             let e = v.at("at").as_str().and_then(crate::clock::epoch)?;
@@ -458,12 +475,12 @@ pub fn langfuse_events(calls: &str, since: i64, mark: i64, verdicts: &str) -> Ve
             }
             let subject = v.at("subject").text();
             let meta = score_meta(v);
-            Some(
+            Some((
+                e,
                 Value::obj(vec![
                     ("id", s(format!("jv:{call}:{subject}:{e}"))),
                     ("type", s("score-create".into())),
                     ("timestamp", s(crate::clock::utc_z(e))),
-                    ("epoch", Value::Num(e as f64)),
                     (
                         "body",
                         Value::obj(vec![
@@ -483,9 +500,8 @@ pub fn langfuse_events(calls: &str, since: i64, mark: i64, verdicts: &str) -> Ve
                             ("metadata", meta),
                         ]),
                     ),
-                ])
-                .to_json(),
-            )
+                ]),
+            ))
         })
         .collect()
 }
@@ -502,6 +518,40 @@ mod tests {
     }
 
     const POLICY: &str = "# p\n- (gate) a rule\n- (Bad) no\n- (fleet-scope) x\n- (x)y\n\n### Judge authority\n- `capabilities.sh`\n- `Policy.md`\n### Fleet floor\n- `fleet-dispatch`\n## other\n- `not-a-floor`\n";
+
+    /// The lander's environment: no AGENT_ASK_PROMPT, so PROMPT comes from ask-judge.conf as
+    /// razer's sets it (`"$HOME/..."`, quoted), under HOME or AGENTCTL_CONF_DIR, and the validate
+    /// gate's work_level reads that policy (ar-11556).
+    #[test]
+    fn the_lander_env_reads_prompt_from_the_conf() {
+        let home = tmp("lander");
+        let policy = home.join(".config/agent-ask/policy.md");
+        std::fs::create_dir_all(policy.parent().unwrap()).unwrap();
+        std::fs::write(&policy, POLICY).unwrap();
+        let agents = home.join(".config/agentctl/agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(
+            agents.join("ask-judge.conf"),
+            "# the judge\nPROMPT=\"$HOME/.config/agent-ask/policy.md\"\n",
+        )
+        .unwrap();
+        let want = policy.to_str().unwrap();
+        let none = |_: &str| -> Option<String> { None };
+        assert_eq!(conf_from("PROMPT", "dflt", &none, &home), want);
+        let dir = agents.to_string_lossy().into_owned();
+        let named = move |k: &str| (k == "AGENTCTL_CONF_DIR").then(|| dir.clone());
+        assert_eq!(
+            conf_from("PROMPT", "dflt", &named, Path::new("/nowhere")),
+            "/nowhere/.config/agent-ask/policy.md"
+        );
+        assert_eq!(
+            conf_from("PROMPT", "dflt", &none, Path::new("/nowhere")),
+            "dflt"
+        );
+        let asks = home.join("asks");
+        let (l, _) = work_level(want, &asks, "{}", "a.sh").expect("the policy reads");
+        assert_eq!(l, "repo");
+    }
 
     #[test]
     fn rules_and_floors_read_the_policy() {
@@ -573,6 +623,8 @@ mod tests {
             "unclear-ask",
             "against-precedent",
             "fleet-scope",
+            "ci-capacity",
+            "takes-away",
             "grounded",
         ]
         .iter()
@@ -612,10 +664,67 @@ mod tests {
         assert_eq!(v.at("evidence").text(), "ext ev");
         assert_eq!(v.at("level").text(), "fleet");
         assert_eq!(v.at("human_only_evidence").text(), "ext ev");
+        // a loss to other work is human-only too, though a revert would undo it (p11Rae)
+        let cut = ok.replacen(
+            "\"takes-away\":{\"met\":false",
+            "\"takes-away\":{\"met\":true",
+            1,
+        );
+        let v = derive(&cut).unwrap();
+        assert_eq!(v.at("rule").text(), "takes-away");
+        assert_eq!(v.at("answerable"), &Value::Bool(false));
+        assert_eq!(v.at("human_only"), &Value::Bool(true));
+        assert_eq!(v.at("human_only_evidence").text(), "takes-away ev");
         assert!(derive("{\"type\":\"t\",\"decisions\":[]}").is_none());
         assert!(derive("not json").is_none());
         let missing = ok.replace("\"taste\":{\"met\":false", "\"taste\":{\"met\":null");
         assert!(derive(&missing).is_none());
+    }
+
+    // ar-10173 (fleet-scope), ar-11485 (ci-capacity), p11Rae (takes-away)
+    #[test]
+    fn every_human_criterion_and_an_irreversible_act_names_the_rule_however_safe_the_type() {
+        let one = |d: &str| format!("{{\"type\":\"ship_deploy\",\"decisions\":[{d}]}}");
+        let clear = decision("self", false, true);
+        for c in ["fleet-scope", "ci-capacity", "takes-away"] {
+            assert!(words("HUMAN_CRITERIA").iter().any(|w| w == c), "{c}");
+        }
+        for c in words("HUMAN_CRITERIA") {
+            let set = clear.replacen(
+                &format!("\"{c}\":{{\"met\":false"),
+                &format!("\"{c}\":{{\"met\":true"),
+                1,
+            );
+            assert_ne!(set, clear, "{c}");
+            let v = derive(&one(&set)).unwrap();
+            assert_eq!(v.at("rule").text(), c);
+            assert_eq!(v.at("answerable"), &Value::Bool(false), "{c}");
+            if c == "external" {
+                assert_eq!(v.at("human_only"), &Value::Bool(true));
+            }
+        }
+        let irreversible = decision("self", false, false);
+        let bundle = format!("{clear},{irreversible}");
+        for d in [&irreversible, &bundle] {
+            let v = derive(&one(d)).unwrap();
+            assert_eq!(v.at("rule").text(), "reversible");
+            assert_eq!(v.at("answerable"), &Value::Bool(false));
+            assert_eq!(v.at("human_only"), &Value::Bool(true));
+        }
+        // grounded is noted, never a stop
+        let ungrounded = clear.replacen(
+            "\"grounded\":{\"met\":true",
+            "\"grounded\":{\"met\":false",
+            1,
+        );
+        let v = derive(&one(&ungrounded)).unwrap();
+        assert_eq!(v.at("rule").text(), "ship_deploy");
+        assert_eq!(v.at("answerable"), &Value::Bool(true));
+        assert_eq!(v.at("met").text(), "reversible");
+        // no type, no impact, or a level the judge may not give: no verdict
+        assert!(derive(&one(&clear).replace("\"type\":\"ship_deploy\",", "")).is_none());
+        assert!(derive(&one(&clear.replace("\"impact\"", "\"other\""))).is_none());
+        assert!(derive(&one(&decision("critical", false, true))).is_none());
     }
 
     #[test]
@@ -634,20 +743,21 @@ mod tests {
         let vs = verdicts(&d, &vf);
         assert_eq!(vs.len(), 2);
         assert_eq!(
-            vs[0],
+            vs[0].to_json(),
             r#"{"agent":"ask-judge","subject":"b","project":"p","value":"answer","rule":"","reason":"","level":"","judge_call":"c1","at":"2026-12-07T13:00:05-0800"}"#
         );
-        assert!(
-            vs[1].contains(r#""subject":"q/agent/k""#) && vs[1].contains(r#""level":"tier 2""#)
-        );
+        assert!(vs[1].at("subject").text() == "q/agent/k" && vs[1].at("level").text() == "tier 2");
         let calls = "{\"id\":\"c1\",\"session_id\":\"s1\"}\n{\"id\":\"c3\"}\n";
-        let ev = langfuse_events(calls, 0, 0, &vs.join("\n"));
+        let ev = langfuse_events(calls, 0, 0, &vs);
         assert_eq!(ev.len(), 1, "{ev:?}");
         assert_eq!(
-            ev[0],
-            r#"{"id":"jv:c1:b:1796677205","type":"score-create","timestamp":"2026-12-07T21:00:05Z","epoch":1796677205,"body":{"id":"jv:c1:b","sessionId":"s1","name":"ask-judge","value":"answer","dataType":"CATEGORICAL","comment":": ","metadata":{"subject":"b","project":"p","rule":"","judge_call":"c1"}}}"#
+            (ev[0].0, ev[0].1.to_json().as_str()),
+            (
+                1796677205,
+                r#"{"id":"jv:c1:b:1796677205","type":"score-create","timestamp":"2026-12-07T21:00:05Z","body":{"id":"jv:c1:b","sessionId":"s1","name":"ask-judge","value":"answer","dataType":"CATEGORICAL","comment":": ","metadata":{"subject":"b","project":"p","rule":"","judge_call":"c1"}}}"#
+            )
         );
-        assert!(langfuse_events(calls, 0, i64::MAX, &vs.join("\n")).is_empty());
+        assert!(langfuse_events(calls, 0, i64::MAX, &vs).is_empty());
         let _ = std::fs::remove_dir_all(d);
     }
 }

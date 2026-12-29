@@ -1,13 +1,13 @@
 //! Whose a PR is and what holds it: a plan's `## Phases` naming it, the session that opened or
 //! pushed it (`pr_made_here`), and the second agent's validate verdict on its head (`validate_hold`,
-//! `validate_failed_here`), read as agent-land's validate_gate reads them.
+//! `validate_failed_here`), read as agent-land's validate gate reads them.
 
 use super::git::{self, Base};
-use super::prs::{is_ancestor, re_quote};
 use super::prs_store::{each, field, values};
+use crate::ancestry::adds_only_merges;
+use crate::ere::re_quote;
 use crate::ere::Ere;
 use crate::json::{self, Value};
-use agent_core::forge::remote;
 use std::io::{BufRead, BufReader};
 
 /// The lines of each `## Phases` section, its closing `## ` heading included (sed's
@@ -251,18 +251,26 @@ fn validate_of<'a>(all: &'a [Value], set: &str) -> Option<(&'a Value, &'a Value)
         }
     }
     let v = v?;
+    // A review filed again on the same head keeps its slug, so a live record speaks over a ruled one.
+    let mut named = None;
     for rec in all {
-        if field(rec, "slug").ok()? == v {
+        if field(rec, "slug").ok()? != v {
+            continue;
+        }
+        let state = rec.at("state").as_str().unwrap_or_default();
+        if crate::queue::store::ACTIVE.contains(&state) {
             return Some((v, rec));
         }
+        named = named.or(Some(rec));
     }
-    None
+    named.map(|rec| (v, rec))
 }
 
-/// What agent-land's validate_gate would say of this head: `failed <slug>` when the item's
+/// What agent-land's validate gate would say of this head: `failed <slug>` when the item's
 /// validate item (its `validate:`) records a fail verdict that covers it, `<slug>, a second agent's
 /// review` while that item is live on it and has not landed it (a pass included), else None.
-/// The live states follow validate_gate's; change them together.
+/// The live states follow the validate gate's; change them together. A `--body-only` fail reads failed
+/// here until agent-land next runs and files the review again: a pass reads no PR body.
 pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     if [slugs, h.oid].iter().any(|s| s.is_empty() || *s == "-") {
         return None;
@@ -274,7 +282,7 @@ pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     let vd = json::tsv_cell(rec.or("verdict", &dash)).ok()?;
     let vh = json::tsv_cell(rec.or("verdict_head", &dash)).ok()?;
     let st = json::tsv_cell(rec.at("state")).ok()?;
-    if vd == "fail" && head_covers(h, &vh) && merges_clean(h, &vh) {
+    if vd == "fail" && head_covers(h, &vh) {
         return Some(format!("failed {v}"));
     }
     let live = crate::queue::store::ACTIVE.contains(&st.as_str());
@@ -287,14 +295,7 @@ fn clone_of<'a>(h: &Head<'a>) -> Option<&'a str> {
     Some(h.clone).filter(|c| !c.is_empty() && *c != "-")
 }
 
-/// The `rev-list` exclusions of what the head adds to `sha` outside the base: `^sha`, `^<base>`.
-fn outside(clone: &str, h: &Head, sha: &str) -> [String; 2] {
-    let base = git::default_base(clone, h.base);
-    [format!("^{sha}"), format!("^{base}")]
-}
-
-/// The head is `sha`, or adds to it nothing but merges of the base (agent-land's covers: its
-/// catch_up merges the base in before validate_gate reads the verdict). A clone that lacks either
+/// `adds_only_merges` of the head in its clone, over that clone's base. A clone that lacks either
 /// commit, or no clone, covers only the head itself.
 fn head_covers(h: &Head, sha: &str) -> bool {
     if sha.is_empty() || sha == "-" {
@@ -303,41 +304,7 @@ fn head_covers(h: &Head, sha: &str) -> bool {
     if h.oid.starts_with(sha) {
         return true;
     }
-    let Some(clone) = clone_of(h).filter(|c| is_ancestor(c, sha, h.oid)) else {
-        return false;
-    };
-    let [not_sha, base] = outside(clone, h, sha);
-    let args = ["rev-list", "--count", "--no-merges", h.oid, &not_sha, &base];
-    remote::git(clone, &args).as_deref() == Some("0")
-}
-
-/// Every merge the head adds to `sha` outside the base is git's own merge of its two parents (the
-/// tree `git merge-tree --write-tree` makes): agent-land's clean_merges, across which a fail
-/// verdict holds; a merge that resolved a conflict gets a new validate item.
-fn merges_clean(h: &Head, sha: &str) -> bool {
-    if h.oid.starts_with(sha) {
-        return true;
-    }
-    let Some(clone) = clone_of(h) else {
-        return false;
-    };
-    let [not_sha, base] = outside(clone, h, sha);
-    let args = ["rev-list", "--merges", "--parents", h.oid, &not_sha, &base];
-    let Some(out) = remote::git(clone, &args) else {
-        return false;
-    };
-    out.lines().all(|line| {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        match f[..] {
-            [] => true,
-            [m, p1, p2] => {
-                let made = remote::git(clone, &["merge-tree", "--write-tree", p1, p2]);
-                let tree = remote::git(clone, &["rev-parse", &format!("{m}^{{tree}}")]);
-                made.is_some_and(|t| Some(t.lines().next().unwrap_or_default()) == tree.as_deref())
-            }
-            _ => false,
-        }
-    })
+    clone_of(h).is_some_and(|c| adds_only_merges(c, h.oid, sha, || git::default_base(c, h.base)))
 }
 
 /// The numbers of the PRs of `repo` (`owner/repo`, case-blind) a session owns, ascending and once
@@ -380,6 +347,32 @@ pub fn own_prs(q: &str, own: &str, session_prs: &str, repo: &str) -> Vec<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_review_filed_again_on_one_head_reads_live_not_failed() {
+        let q = concat!(
+            r#"{"slug":"a","state":"running","validate":"validate-a-abc"}"#,
+            "\n",
+            r#"{"slug":"validate-a-abc","state":"done","verdict":"fail","verdict_head":"abc"}"#,
+            "\n",
+            r#"{"slug":"validate-a-abc","state":"queued"}"#,
+        );
+        let base = Base {
+            cache: "",
+            main_cache: "",
+            ttl: 0,
+        };
+        let head = Head {
+            oid: "abc",
+            clone: "-",
+            base: &base,
+        };
+        let got = validate_hold(q, "a", &head);
+        assert_eq!(
+            got.as_deref(),
+            Some("validate-a-abc, a second agent's review")
+        );
+    }
     use crate::test_util::{write, Scratch};
 
     const PLAN: &str = "# p\n## Goal\n#7 here is not phases\n## Phases\n- [x] P1 #12 landed\n- [ ] other/repo#30\n## Results\n#40 heading line\n#41 after\n";
@@ -572,5 +565,121 @@ mod tests {
             own_prs(q, "s1", "[]", "").is_empty(),
             "no origin repo owns nothing"
         );
+    }
+
+    /// `pr_made_here <clone> 875 feat/x <prs> <transcript> <plan> [others]` as the bats cases
+    /// called it, on a clone whose origin is github.com/O/R.
+    struct Made {
+        s: Scratch,
+        dir: String,
+    }
+
+    impl Made {
+        fn new(name: &str) -> Self {
+            let s = Scratch::new(name);
+            let dir =
+                crate::sessions::fills::tests::clone_of(&s.0, "r", "https://github.com/O/R.git");
+            Made { s, dir }
+        }
+        fn path(&self, rel: &str) -> String {
+            self.s.0.join(rel).display().to_string()
+        }
+        /// Writes `rel` and returns its path.
+        fn file(&self, rel: &str, body: &str) -> String {
+            write(&self.s.0.join(rel), body);
+            self.path(rel)
+        }
+        /// `plan.md` with a `## Phases` checklist of `lines`.
+        fn plan(&self, lines: &[&str]) -> String {
+            self.file(
+                "plan.md",
+                &format!("# Plan\n\n## Phases\n\n{}\n", lines.join("\n")),
+            )
+        }
+        fn transcript(&self, body: &str) -> String {
+            self.file("t.jsonl", &format!("{body}\n"))
+        }
+        fn made(&self, prs: &str, t: &str, plan: &str, others: &str) -> bool {
+            pr_made_here(&Claim {
+                dir: &self.dir,
+                n: "875",
+                branch: "feat/x",
+                prs,
+                transcript: t,
+                plan,
+                others,
+            })
+        }
+    }
+
+    #[test]
+    fn pr_made_here_its_own_pr_by_session_prs_plan_phases_url_or_a_push_of_the_branch_nothing_else()
+    {
+        // ar-455
+        let m = Made::new("proof-ar455");
+        let t = m.transcript(r#"{"type":"user","message":{"content":"nothing about it"}}"#);
+        let plan = m.plan(&["- [x] Phase 1: work (#8750)"]);
+        assert!(!m.made("[]", &t, &plan, ""));
+        assert!(m.made(r#"[{"repo":"o/r","number":875}]"#, &t, "-", ""));
+        assert!(!m.made(r#"[{"repo":"o/other","number":875}]"#, &t, "-", ""));
+        let plan = m.plan(&["- [x] Phase 1: work (o/other#875)"]);
+        assert!(!m.made("[]", &t, &plan, ""));
+        let plan = m.plan(&["- [x] Phase 1: work (#875)"]);
+        assert!(m.made("[]", &t, &plan, ""));
+        let t = m.transcript(
+            r#"{"content":"see https://github.com/o/r/pull/8750 and https://github.com/o/r2/pull/875"}"#,
+        );
+        assert!(!m.made("[]", &t, "-", ""));
+        let t = m.transcript(r#"{"content":"opened https://github.com/o/r/pull/875"}"#);
+        assert!(m.made("[]", &t, "-", ""));
+        let t = m.transcript(r#"{"input":{"command":"git push -u origin feat/xy"}}"#);
+        assert!(!m.made("[]", &t, "-", ""));
+        // a pull, not a push
+        let t = m.transcript(r#"{"content":"   abc..def  feat/x -> origin/feat/x"}"#);
+        assert!(!m.made("[]", &t, "-", ""));
+        // a bare git push: the -> line, here split by a JSON \n
+        let t = m.transcript(
+            r#"{"content":"To github.com:o/r.git\n * [new branch]      HEAD -> feat/x\n"}"#,
+        );
+        assert!(m.made("[]", &t, "-", ""));
+        for c in [
+            "git push -u origin feat/x",
+            "git push origin HEAD:feat/x",
+            "git push origin refs/heads/feat/x",
+        ] {
+            let t = m.transcript(&format!(r#"{{"input":{{"command":"{c}"}}}}"#));
+            assert!(m.made("[]", &t, "-", ""), "{c}");
+        }
+    }
+
+    #[test]
+    fn pr_made_here_a_pr_another_windows_plan_names_served_that_plan_unless_this_plan_names_it_too()
+    {
+        // ar-492: calm-lagoon ran `gh pr view` on velvet-pine's #875 and once pushed the recycled branch name.
+        let m = Made::new("proof-ar492");
+        let t = m.transcript(concat!(
+            r#"{"content":"https://github.com/o/r/pull/875"}"#,
+            "\n",
+            r#"{"input":{"command":"git push -u origin feat/x"}}"#,
+        ));
+        let velvet = m.file("b/velvet.md", "# v\n\n## Phases\n- [x] 5 FreqAI (#875)\n");
+        let plan = m.plan(&["- [x] Phase 1: costs (#20)", "- [ ] Phase 2: walk-forward"]);
+        assert!(!m.made("[]", &t, &plan, &velvet));
+        // Opening or merging it is this session's own act: no other plan overrides that.
+        assert!(m.made(r#"[{"repo":"o/r","number":875}]"#, &t, &plan, &velvet));
+        // Another plan naming #8750, or none at all, leaves the session's own evidence standing.
+        m.file("b/velvet.md", "# v\n\n## Phases\n- [x] 5 FreqAI (#8750)\n");
+        assert!(m.made("[]", &t, &plan, &velvet));
+        assert!(m.made("[]", &t, &plan, ""));
+        // Its own plan naming #875 wins.
+        m.file("b/velvet.md", "# v\n\n## Phases\n- [x] 5 FreqAI (#875)\n");
+        let plan = m.plan(&["- [x] Phase 1: costs (#875)"]);
+        assert!(m.made("[]", &t, &plan, &velvet));
+        // A plan with this plan's file name under another dir is its account copy: no veto, even when
+        // only the copy has #875 ticked; with no plan of its own the other window's plan vetoes.
+        let copy = m.file("a/plan.md", "# v\n\n## Phases\n- [x] 5 FreqAI (#875)\n");
+        let plan = m.plan(&["- [ ] Phase 1: costs"]);
+        assert!(m.made("[]", &t, &plan, &copy));
+        assert!(!m.made("[]", &t, "-", &copy));
     }
 }

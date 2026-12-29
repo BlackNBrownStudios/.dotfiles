@@ -1,7 +1,7 @@
 //! The Settings tab: `hub_core::settings_page`, the page model the hub TUI draws too. One read
-//! runs `settings --json` and words every registry key; Fleet and Bars are each one shared table of
-//! those keys (`hub_core::settings_rows::SettingRow`, a section column and facet), cut to the view
-//! their keys ask for, and `groups` keeps only the sections Flow's link panels draw. History is read
+//! runs `settings --json` and words every registry key; Fleet is one shared table of those keys
+//! (`hub_core::settings_rows::SettingRow`, a section column and facet), cut to the view its keys
+//! ask for, and `groups` keeps only the sections Flow's link panels draw. History is read
 //! when asked: one key's, or with no key the newest changes of every key (Fleet's Recent changes), a shared table under its own view keys. The writes are action table rows through `/api/action` (`hub_core::action_table`, `write_rows`): `setting-set` and `setting-end` check the key against the registry and the value's type, bounds and times before any argv is built, `project-switch` sets a project's switch (intake and inbox on the Intake inner tab, dispatch and share on Projects) through `notes projects`, `machine-mode` switches the live mode and `flag-set` flips an app flag; `action::written` drops these reads after each. The Apps inner tab is `hub_core::app_flags`: the
 //! flags of home-config's apps read from Forgejo master; a flip is a commit that Flux rolls out. The same read cut to one Releases app is that app's page's Flags (`?app=`), and its
 //! sizes are the counts on a project's Releases tab (`/api/settings/apps/counts`).
@@ -79,11 +79,10 @@ pub async fn projects_read() -> Result<Arc<ProjectsGroup>, String> {
 }
 
 /// The view keys' prefixes of the registry, switch and history tables, the same in each page's URL
-/// and here: Settings' Fleet and Bars (settings.js), Flow's intake link (flow-intake.js) and dispatch
+/// and here: Settings' Fleet (settings.js), Flow's intake link (flow-intake.js) and dispatch
 /// link (flow-dispatch.js), Settings' Holds (settings-live.js) and Recent changes
 /// (settings.js).
 const FLEET_PRE: &str = "f";
-const BARS_PRE: &str = "k";
 const INTAKE_PRE: &str = "gb";
 const DISPATCH_PRE: &str = "dp";
 const HOLDS_PRE: &str = "h";
@@ -114,8 +113,8 @@ fn projects_shown(g: &ProjectsGroup, q: &HashMap<String, String>) -> Value {
     })
 }
 
-/// The registry page as Settings and Flow draw it: Fleet's and Bars' keys each one table cut to its
-/// view (`f` and `k` keys), and `groups` only the sections Flow's link panels draw, so no key rides
+/// The registry page as Settings and Flow draw it: Fleet's keys one table cut to its view (`f`
+/// keys), and `groups` only the sections Flow's link panels draw, so no key rides
 /// twice. Its `projects` is Flow's, at `/api/settings/projects`, so it is not sent empty here.
 fn page_shown(p: &Page, q: &HashMap<String, String>) -> Value {
     let flow: Vec<_> = p
@@ -128,7 +127,6 @@ fn page_shown(p: &Page, q: &HashMap<String, String>) -> Value {
         "tally": p.tally,
         "groups": flow,
         "fleet": cut(&setting_rows(&p.groups, "fleet"), q, FLEET_PRE, "settings/fleet"),
-        "bars": cut(&setting_rows(&p.groups, "bars"), q, BARS_PRE, "settings/bars"),
     })
 }
 
@@ -214,7 +212,7 @@ pub(crate) fn live_written() {
     LIVE.clear();
 }
 
-/// The page, and Costs' allowance line, read afresh. The Projects tab's focus write calls it too, because the page's projects group shows the focus.
+/// The page, and Costs, which shows the runners' budgets, read afresh. The Projects tab's focus write calls it too, because the page's projects group shows the focus.
 pub(crate) fn written() {
     LAST.clear();
     PROJECTS.clear();
@@ -222,7 +220,7 @@ pub(crate) fn written() {
 }
 
 /// The flags read, kept `APPS_SECS`. An unread page is answered and tried again on the next request.
-async fn flags() -> ApiResult<Arc<app_flags::Page>> {
+pub(crate) async fn flags() -> ApiResult<Arc<app_flags::Page>> {
     let read = off(|| app_flags::read(&System));
     APPS.get_if((), read, |p| p.error.is_none())
         .await
@@ -365,7 +363,7 @@ mod tests {
     }
 
     #[test]
-    fn fleet_and_bars_are_tables_with_their_own_views_and_groups_keep_flows_sections() {
+    fn fleet_is_one_table_with_its_own_view_and_groups_keep_flows_sections() {
         use hub_core::settings_page::{Group, Item};
         let item = |key: &str| Item {
             key: key.into(),
@@ -382,21 +380,16 @@ mod tests {
             groups: vec![
                 group("capacity", "Capacity", "fleet", &["pace.A"]),
                 group("hooks", "Hooks", "fleet", &["hook.B", "hook.C"]),
-                group("kpi", "KPI bars", "bars", &["kpi.D"]),
                 group("queue", "Queue", "intake", &["queue.E"]),
                 group("dispatch", "Dispatch", "dispatch", &["dispatch.F"]),
             ],
             ..Page::default()
         };
-        let v = page_shown(&p, &q(&[("fq", "section:hooks"), ("ks", "changed")]));
+        let v = page_shown(&p, &q(&[("fq", "section:hooks")]));
         assert_eq!(names(&v["fleet"], "key"), ["hook.B", "hook.C"]);
         assert_eq!(v["fleet"]["table"]["total"], 3);
         assert_eq!(v["fleet"]["rows"][0]["section"]["text"], "Hooks");
-        assert_eq!(
-            v["bars"]["table"]["state"], "changed",
-            "the k keys are Bars' own"
-        );
-        assert_eq!(v["bars"]["table"]["total"], 1);
+        assert!(v.get("bars").is_none());
         let ids: Vec<_> = v["groups"]
             .as_array()
             .unwrap()

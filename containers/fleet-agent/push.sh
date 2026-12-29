@@ -8,7 +8,8 @@
 # A retry re-sends only the layers the registry lacks. The delay is a retry backoff: no event says
 # the registry is back.
 set -uo pipefail
-: "${PUSH_ATTEMPTS:=3}" "${PUSH_RETRY_DELAY:=15}"
+PUSH_ATTEMPTS=3
+: "${PUSH_RETRY_DELAY:=15}"   # the tests set 0 to run fast
 TRANSIENT=': 5[0-9]{2}( |$)|timeout|timed out|connection reset|unexpected EOF|use of closed network connection|broken pipe'
 
 [ $# -gt 0 ] || { echo "usage: push.sh <ref>..." >&2; exit 2; }

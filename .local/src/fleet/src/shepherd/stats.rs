@@ -8,8 +8,8 @@ use super::budget::size_of;
 use super::conf;
 use super::ledger::die;
 use super::sys::{self, cmd};
-use crate::acct::accounts::env_set;
-use crate::json::{count as num, Value};
+use crate::env_set;
+use crate::json::{count as num, str_or_null, Value};
 use agent_core::settings::{Paths, Settings};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -106,23 +106,22 @@ impl Reader {
         read_pass(&self.ledger)
     }
 
-    /// The registry file of the live claude holding session `id`, in any account.
-    fn entry(&self, id: &str) -> Option<Value> {
-        let f = agent_core::live::rows()
-            .ok()?
-            .into_iter()
-            .find(|r| r.sid == id)?
-            .file;
-        Some(crate::json::parse(&sys::slurp(&f)).unwrap_or(Value::Null))
+    /// The registry file of the live claude holding session `id`, in any account; Err when the
+    /// registry cannot be read, so the session is unseen, not gone.
+    fn entry(&self, id: &str) -> std::io::Result<Option<Value>> {
+        let row = agent_core::live::rows()?.into_iter().find(|r| r.sid == id);
+        Ok(row.map(|r| crate::json::parse(&sys::slurp(&r.file)).unwrap_or(Value::Null)))
     }
 
     /// The pass session's claude status (idle, busy, shell, waiting), `gone` when no live claude
-    /// holds it, empty when its registry file reads as no object.
+    /// holds it, `unknown` when the registry cannot be read (readers take it for a pass still working
+    /// until PASS_MAX_MIN, and `replace_pass` leaves its live pane alone), empty when its registry file reads as no object.
     pub fn status(&self, id: &str) -> String {
         match self.entry(id) {
-            None => "gone".into(),
-            Some(Value::Null) => String::new(),
-            Some(e) => match e.at("status") {
+            Err(_) => "unknown".into(),
+            Ok(None) => "gone".into(),
+            Ok(Some(Value::Null)) => String::new(),
+            Ok(Some(e)) => match e.at("status") {
                 Value::Null | Value::Bool(false) => "idle".into(),
                 Value::Str(s) => s.to_string(),
                 v => v.to_json(),
@@ -152,6 +151,8 @@ impl Reader {
             .collect();
         let at = self
             .entry(id)
+            .ok()
+            .flatten()
             .and_then(|e| e.at("tmux").as_str().map(str::to_string))
             .unwrap_or_default();
         let found = if at.is_empty() {
@@ -220,14 +221,14 @@ impl Reader {
             ("takeovers_failed_24h", n("takeover-failed")),
             ("passes_24h", num(passes_24h)),
             ("pass_running", Value::Bool(!pass.id.is_empty())),
-            ("pass_id", opt(&pass.id)),
-            ("pass_status", opt(&st)),
+            ("pass_id", str_or_null(&pass.id)),
+            ("pass_status", str_or_null(&st)),
             ("pass_age_s", fnum(pstart.map(|p| now as f64 - p))),
             ("attach", attach),
             ("last_pass_epoch", fnum(start)),
             ("last_pass_age_s", fnum(age)),
-            ("last_pass_id", opt(lid)),
-            ("last_verdict", opt(lverdict)),
+            ("last_pass_id", str_or_null(lid)),
+            ("last_verdict", str_or_null(lverdict)),
             ("stuck", Value::Bool(stuck_why.is_some())),
             ("stuck_why", stuck_why.map_or(Value::Null, Value::Str)),
         ]))
@@ -530,15 +531,6 @@ fn log_verbs(log: &str, now: i64) -> Vec<String> {
             (!v.is_empty()).then(|| v.to_string())
         })
         .collect()
-}
-
-/// `s` as a JSON string, null when empty.
-fn opt(s: &str) -> Value {
-    if s.is_empty() {
-        Value::Null
-    } else {
-        Value::Str(s.into())
-    }
 }
 
 fn reader() -> Result<Reader, i32> {

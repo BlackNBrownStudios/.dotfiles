@@ -1,263 +1,13 @@
 #!/usr/bin/env bats
-# fleet-sessions state (lib/state.sh): the state document, tick, --write, the metrics file, labels, explain, ETA and board cells,
-# and the ledger that keeps every nudge to once per fact.
+# fleet-sessions state, the command-line half (src/sessions/driver/, tick.rs, views.rs, shepherd/marks.rs): tick and --write as processes (lease, signals, timeouts,
+# the dispatch wake, a failing source), the label and explain verbs, and --help. The logic under them is tested in Rust beside its code.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 70 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
-# live_count <state document> -- its live sessions, as fleet-dispatch's pace target counts them.
+# live_count <state document> -- its live sessions, as fleet-dispatch's run units count them.
 live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "$1" | jq .live; }
-
-@test "the ledger nudges once per fact, and a new fact is nudgeable again" {
-  run nudged sid-1 'STALLED PR #9 CI red @feat/x'
-  assert_failure
-  mark sid-1 'STALLED PR #9 CI red @feat/x'
-  run nudged sid-1 'STALLED PR #9 CI red @feat/x'
-  assert_success
-  run nudged sid-1 'LANDED PR #9 merged, tree clean @feat/x'
-  assert_failure
-}
-
-@test "three passes marking a DONE fact whose tail shrank send one nudge, and the escalation survives (2026-11-07)" {
-  # dotfiles-agent-6 was told to wind down by three passes: its queued phases started between them
-  mark sid-3 'DONE clean, nothing on the branch, plan finished, its next phases are queue items: p3 p4 p5'
-  escalate sid-3 'DONE clean, nothing on the branch, plan finished, its next phases are queue items: p3 p4 p5'
-  run mark sid-3 'DONE clean, nothing on the branch, plan finished, its next phases are queue items: p4 p5'
-  assert_failure 1
-  assert_output --partial 'already nudged for this fact'
-  run mark sid-3 'DONE clean, nothing on the branch, its PRs #658,#1479 merged, no plan file, its PR landed'
-  assert_failure 1
-  run nudged sid-3 'DONE clean, no plan file'
-  assert_success
-  run escalated sid-3 'DONE clean, no plan file'
-  assert_success
-  # another bucket is a new fact: it is nudged, and clears the escalation
-  mark sid-3 'LANDED PR #9 merged, tree clean @feat/x'
-  run escalated sid-3 'LANDED PR #9 merged, tree clean @feat/x'
-  assert_failure
-  # a LANDED fact is one fact too: its queued tail shrinks as the items start (ar-1576)
-  run mark sid-3 'LANDED PR #9 merged, next phase: queued:p4'
-  assert_failure 1
-  # a STALLED fact stays exact
-  mark sid-3 'STALLED PR #9 CI red @feat/x'
-  run mark sid-3 'STALLED PR #9 CI red @feat/y'
-  assert_success
-}
-
-@test "a close claim is one per session for good, and marks no fact (ar-1863)" {
-  mark sid-4 'DONE clean, no plan file'
-  mark --close sid-5
-  mark sid-6 'STALLED PR #9 CI red @feat/x'
-  run nudged sid-4 'DONE clean, no plan file'
-  assert_success
-  # a second close is refused
-  run mark --close sid-5
-  assert_failure 1
-  assert_output --partial 'already sent its close nudge'
-  run mark --close ../x
-  assert_failure 2
-  # a STALLED fact is not a close and is marked as before
-  run nudged sid-6 'STALLED PR #9 CI red @feat/x'
-  assert_success
-  run mark sid-6 'STALLED PR #9 green, not merged @feat/x'
-  assert_success
-}
-
-@test "the close claim and the fact ledger never block each other (ar-1848, 2026-11-18)" {
-  # 2026-11-18: a LANDED message held unseen in a manual-mode session marked its fact, and the close keyed on that mark was never typed
-  mark sid-8 'LANDED PR #1903 merged, tree clean @agent-15-stop-upstream-deletes'
-  escalate sid-8 'LANDED PR #1903 merged, tree clean @agent-15-stop-upstream-deletes'
-  run mark --close sid-8
-  assert_success
-  # the claim left the fact and its escalation alone
-  run nudged sid-8 'LANDED PR #1903 merged, tree clean @agent-15-stop-upstream-deletes'
-  assert_success
-  run escalated sid-8 'LANDED PR #1903 merged, tree clean @agent-15-stop-upstream-deletes'
-  assert_success
-  # 2026-11-12: a mark of another fact replaced the single ledger slot; the claim is apart from it
-  mark sid-8 'STALLED PR #1904 CI red @agent-15-stop-upstream-deletes@0123456789ab'
-  run mark --close sid-8
-  assert_failure 1
-  assert_output --partial 'already sent its close nudge'
-}
-
-@test "each claim mark takes is appended to nudges.jsonl, keyed by session, and a refused one is not (ar-461)" {
-  mkdir -p "$(dirname "$STATE_FILE")"
-  jq -n '{sessions: [{session_id: "sid-1", target: "lab/dotfiles-agent-3:1", project: "dotfiles", bucket: "STALLED"}]}' > "$STATE_FILE"
-  mark sid-1 'STALLED PR #9 CI red @feat/x'
-  run mark sid-1 'STALLED PR #9 CI red @feat/x'
-  assert_failure 1
-  mark sid-1 'LANDED PR #9 merged, tree clean @feat/x'
-  mark --close sid-1
-  run mark --close sid-1
-  assert_failure 1
-  # a close nothing was typed into is given back, and logged as such; the next claim is a new line
-  mark --release sid-1
-  mark --release sid-1
-  mark --close sid-1
-  # a row the document no longer lists is still logged, with no row fields
-  mark sid-gone 'DONE clean, no plan file'
-  run jq -sc 'map([.sid, .kind, .fact, .target, .project, .bucket])' "$FLEET_SHEPHERD_DIR/nudges.jsonl"
-  assert_output '[["sid-1","nudge","STALLED PR #9 CI red @feat/x","lab/dotfiles-agent-3:1","dotfiles","STALLED"],["sid-1","nudge","LANDED PR #9 merged, tree clean @feat/x","lab/dotfiles-agent-3:1","dotfiles","STALLED"],["sid-1","close",null,"lab/dotfiles-agent-3:1","dotfiles","STALLED"],["sid-1","close-released",null,"lab/dotfiles-agent-3:1","dotfiles","STALLED"],["sid-1","close",null,"lab/dotfiles-agent-3:1","dotfiles","STALLED"],["sid-gone","nudge","DONE clean, no plan file",null,null,null]]'
-  run jq -se 'all(.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}([+-][0-9]{2}:[0-9]{2}|Z)$"))' "$FLEET_SHEPHERD_DIR/nudges.jsonl"
-  assert_success
-  # an unreadable document is not a lost nudge
-  rm -f "$STATE_FILE"
-  mark sid-2 'STALLED PR #10 CI red @feat/y'
-  echo '{not json' > "$STATE_FILE"
-  mark sid-3 'STALLED PR #11 CI red @feat/z'
-  run jq -c 'select(.sid == "sid-2" or .sid == "sid-3") | [.kind, .target]' "$FLEET_SHEPHERD_DIR/nudges.jsonl"
-  assert_output $'["nudge",null]\n["nudge",null]'
-  # a log it cannot append to is reported, and the claim still stands
-  rm -f "$FLEET_SHEPHERD_DIR/nudges.jsonl"; mkdir "$FLEET_SHEPHERD_DIR/nudges.jsonl"
-  run mark sid-4 'STALLED PR #12 CI red @feat/w'
-  assert_success
-  assert_output --partial 'could not append the nudge for sid-4'
-  run nudged sid-4 'STALLED PR #12 CI red @feat/w'
-  assert_success
-  # a release refused for a bad id, like the claim
-  run mark --release ../x
-  assert_failure 2
-}
-
-@test "a NEEDS fact is one key across branch and head (ar-233)" {
-  # an escalation written in the old shape, with the branch and head, still matches
-  escalate sid-7 'NEEDS 1 pending ask(s) @feat/x@0123456789ab'
-  run escalated sid-7 'NEEDS 1 pending ask(s)'
-  assert_success
-  run escalated sid-7 'NEEDS 1 pending ask(s) @feat/y'
-  assert_success
-  run escalated sid-7 'NEEDS waiting on a prompt or permission'
-  assert_failure
-}
-
-@test "escalate pages once per fact, keeps the nudge, and a new nudge clears it" {
-  mark sid-2 'STALLED PR #9 CI red @feat/x'
-  run escalated sid-2 'STALLED PR #9 CI red @feat/x'
-  assert_failure
-  escalate sid-2 'STALLED PR #9 CI red @feat/x'
-  run escalated sid-2 'STALLED PR #9 CI red @feat/x'
-  assert_success
-  run nudged sid-2 'STALLED PR #9 CI red @feat/x'
-  assert_success
-  mark sid-2 'STALLED PR #9 green, not merged @feat/x'
-  run escalated sid-2 'STALLED PR #9 CI red @feat/x'
-  assert_failure
-}
-
-@test "escalating a finding to the human records a page on its episode; a session or shepherd-class one does not" {
-  printf '#!/usr/bin/env bash\necho "$*" >> "%s/bench.calls"\n' "$SANDBOX" > "$SANDBOX/bin/fleet-bench"
-  chmod +x "$SANDBOX/bin/fleet-bench"
-  escalate finding-starved-pool-other 'starved pool:other @1700000000 human'
-  escalate finding-starved-pool-other 'starved pool:other @1700000000 shepherd'
-  escalate sid-2 'STALLED PR #9 CI red @feat/x human'
-  run cat "$SANDBOX/bench.calls"
-  assert_output 'respond starved pool:other @1700000000 shepherd paged'
-}
-
-@test "mark refuses a session id that would escape the ledger" {
-  run mark ../evil 'x'
-  assert_failure 2
-  [ ! -e "$HOME/.agent/evil" ]
-}
-
-@test "end to end: a row carries agent-panel's context window, and null when it knows none" {
-  landed_fixture
-  PANEL_WINDOW=200000 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -r '"\(.context_tokens) \(.context_window)"' <<<"$output")" = "5 200000" ]
-  # Negative control: an unknown window stays null, never 0, so no reader draws an empty meter.
-  panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -r '"\(.context_tokens) \(.context_window)"' <<<"$output")" = "5 null" ]
-}
-
-@test "end to end: a row carries the model id running, and null before the first turn" {
-  landed_fixture
-  PANEL_MODEL=claude-sonnet-5-5 PANEL_HARNESS=claude panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -r '"\(.model) \(.harness)"' <<<"$output")" = "claude-sonnet-5-5 claude" ]
-  # Another harness model id passes through too.
-  PANEL_MODEL=gpt-5.1-codex PANEL_HARNESS=codex panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -r '"\(.model) \(.harness)"' <<<"$output")" = "gpt-5.1-codex codex" ]
-  # Negative control: no transcript turn yet is null, never a guessed model.
-  panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -r .model <<<"$output")" = null ]
-}
-
-@test "end to end: a row carries the open job its shell waits on, and null when none is known" {
-  # fleet-dispatch counts no open_job queue session toward its pace target (pipeline-eval-p2).
-  landed_fixture
-  PANEL_STATUS=shell PANEL_JOB=queue panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -r .open_job <<<"$output")" = "queue" ]
-  # Negative control: no open job known reads null, never the "-" placeholder.
-  panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -r .open_job <<<"$output")" = "null" ]
-}
-
-@test "end to end: a row carries attached from agent-panel, and no close step reads it" {
-  # session-close-overdue skips a row on screen: close_sample never closes it (ar-4271).
-  landed_fixture
-  PANEL_ATTACHED=true panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -r .attached <<<"$output")" = true ]
-  local shown="$(jq -c .close <<<"$output")"
-  # Negative control: off screen reads false, with the same close verdict.
-  panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -r .attached <<<"$output")" = false ]
-  [ "$(jq -c .close <<<"$output")" = "$shown" ]
-}
-
-@test "end to end: a row carries in_manual_mode from agent-panel's manual_mode (ar-4046)" {
-  landed_fixture
-  PANEL_MANUAL=true panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -r .in_manual_mode <<<"$output")" = true ]
-  # Negative control: the default (non-manual) mode reads false.
-  panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -r .in_manual_mode <<<"$output")" = false ]
-}
-
-@test "end to end: a pane fleet-dispatch restore reopened adds the quiet it had before the reboot to its age, never the outage (ar-4141)" {
-  landed_fixture
-  # A claude started 10 minutes ago on a conversation quiet two hours: the bare age holds it.
-  PANEL_AGE_S=600 PANEL_IDLE_S=7200 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  rm -f "$NOTES_FIXTURE/tmux.panes"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -r .quiet_before_min <<<"$output")" = null ]
-  [ "$(jq -r .close.why <<<"$output")" = "quiet 10m of 60m" ]
-  # Its pane carries @fleet_restored: the server was last seen 30 minutes ago, after 90 quiet minutes.
-  printf '%s\n' "%7 $(( $(date +%s) - 1800 ))" > "$NOTES_FIXTURE/tmux.panes.lab"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -r .quiet_before_min <<<"$output")" = 90 ]
-  [ "$(jq -r '"\(.close.verdict): \(.close.why)"' <<<"$output")" = "now: quiet 100m, nothing to land" ]
-  assert_called "tmux -L lab list-panes -a -f #{@fleet_restored} -F #{pane_id} #{@fleet_restored}"
-  # Active 5 minutes before the server died 100 minutes ago: the outage is not quiet, 5 + 10 is.
-  printf '%s\n' "%7 $(( $(date +%s) - 6900 ))" > "$NOTES_FIXTURE/tmux.panes.lab"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -r .close.why <<<"$output")" = "quiet 15m of 60m" ]
-}
 
 @test "end to end: a row with an empty field keeps every later field in its slot (ar-1500)" {
   # 2026-11-10 fleet-bench: jq "string (\"-\") cannot be parsed as a number". read collapses an empty
@@ -313,154 +63,6 @@ live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "
   [ ! -e "$FLEET_SHEPHERD_DIR/labels/sid-9" ]
 }
 
-@test "label self in tmux is the live row in this pane, not CLAUDE_CODE_SESSION_ID (ar-4148)" {
-  bats_require_minimum_version 1.5.0
-  landed_fixture
-  # the env id differs from the row's transcript id, as on hub/dotfiles:3 (2026-11-20)
-  TMUX="$SANDBOX/tmux/lab,1,0" TMUX_PANE=%7 CLAUDE_CODE_SESSION_ID=sid-env \
-    run "$REPO_ROOT/.local/bin/fleet-sessions" label self +stay
-  assert_success
-  assert_output stay
-  [ -f "$FLEET_SHEPHERD_DIR/labels/sid-9" ]
-  [ ! -e "$FLEET_SHEPHERD_DIR/labels/sid-env" ]
-  # a pane with no live row is refused, not filed under the env id
-  TMUX="$SANDBOX/tmux/lab,1,0" TMUX_PANE=%99 CLAUDE_CODE_SESSION_ID=sid-env \
-    run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" label self +chat
-  assert_failure 2
-  [[ "$stderr" == *"no live session matches 'lab/%99'"* ]]
-  [ ! -e "$FLEET_SHEPHERD_DIR/labels/sid-env" ]
-  # the same pane id on another server is not this session
-  TMUX="$SANDBOX/tmux/hub,1,0" TMUX_PANE=%7 run "$REPO_ROOT/.local/bin/fleet-sessions" label self +chat
-  assert_failure 2
-  # a pane no row holds (a popup) falls back to the env id only when a live row carries it
-  TMUX="$SANDBOX/tmux/lab,1,0" TMUX_PANE=%99 CLAUDE_CODE_SESSION_ID=sid-9 \
-    run "$REPO_ROOT/.local/bin/fleet-sessions" label self +chat
-  assert_output stay,chat
-  "$REPO_ROOT/.local/bin/fleet-sessions" label s1 -chat >/dev/null
-  # NEGATIVE CONTROL: outside tmux the env id is the only identity
-  CLAUDE_CODE_SESSION_ID=sid-env run "$REPO_ROOT/.local/bin/fleet-sessions" label self +chat
-  assert_output chat
-  [ -f "$FLEET_SHEPHERD_DIR/labels/sid-env" ]
-}
-
-@test "tick prunes a label file unseen FLEET_LABEL_GRACE_H, and a row it reads keeps its file fresh (ar-4148)" {
-  landed_fixture
-  "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  "$REPO_ROOT/.local/bin/fleet-sessions" label s1 +manual >/dev/null
-  mkdir -p "$FLEET_SHEPHERD_DIR/labels"
-  echo manual > "$FLEET_SHEPHERD_DIR/labels/sid-gone"
-  echo manual > "$FLEET_SHEPHERD_DIR/labels/sid-recent"
-  touch -d '-2 days' "$FLEET_SHEPHERD_DIR/labels/sid-gone" "$FLEET_SHEPHERD_DIR/labels/sid-9"
-  touch -d '-1 hour' "$FLEET_SHEPHERD_DIR/labels/sid-recent"
-  # a failed agent-panel read keeps the last rows, so sid-9 is seen; sid-gone is past the grace
-  cp "$SANDBOX/bin/agent-panel" "$SANDBOX/panel.ok"
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/agent-panel"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  assert_success
-  [ "$(cat "$FLEET_SHEPHERD_DIR/labels/sid-9")" = manual ]
-  [ ! -e "$FLEET_SHEPHERD_DIR/labels/sid-gone" ]
-  [ -f "$FLEET_SHEPHERD_DIR/labels/sid-recent" ]
-  # the tick touched sid-9, so an empty read that succeeds (a reboot before the restore) keeps it
-  [ "$(stat -c %Y "$FLEET_SHEPHERD_DIR/labels/sid-9")" -gt $(( $(date +%s) - 600 )) ]
-  printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/agent-panel"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  assert_success
-  [ "$(cat "$FLEET_SHEPHERD_DIR/labels/sid-9")" = manual ]
-  # NEGATIVE CONTROL: a zero grace prunes every file whose session has no row
-  FLEET_LABEL_GRACE_H=0 run "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  assert_success
-  [ ! -e "$FLEET_SHEPHERD_DIR/labels/sid-recent" ]
-}
-
-@test "tick prunes a gone session's nudge entry and close claim unseen FLEET_LEDGER_KEEP_D, never a key that is not a session id (ar-10961)" {
-  landed_fixture
-  "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  local gone=e771a769-45af-4e68-8e96-96ecc365031b fresh=b92ceac5-044b-437a-b01d-b7658b2b22bd
-  mkdir -p "$FLEET_SHEPHERD_DIR/.closed"
-  for f in "$gone" "$fresh" .closed/"$gone" finding-throughput-drop; do echo 'fact: DONE' > "$FLEET_SHEPHERD_DIR/$f"; done
-  touch -d '-15 days' "$FLEET_SHEPHERD_DIR/$gone" "$FLEET_SHEPHERD_DIR/.closed/$gone" "$FLEET_SHEPHERD_DIR/finding-throughput-drop"
-  touch -d '-1 day' "$FLEET_SHEPHERD_DIR/$fresh"
-  # NEGATIVE CONTROL: a keep longer than the entry's age keeps it
-  FLEET_LEDGER_KEEP_D=30 run "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  assert_success
-  [ -f "$FLEET_SHEPHERD_DIR/$gone" ]
-  run "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  assert_success
-  [ ! -e "$FLEET_SHEPHERD_DIR/$gone" ]
-  [ ! -e "$FLEET_SHEPHERD_DIR/.closed/$gone" ]
-  [ -f "$FLEET_SHEPHERD_DIR/$fresh" ]
-  [ -f "$FLEET_SHEPHERD_DIR/finding-throughput-drop" ]
-  [ -f "$FLEET_SHEPHERD_DIR/watch.state" ]
-}
-
-@test "label takes the short id the list views print: a unique prefix of 8 or more characters (2026-11-30)" {
-  export PANEL_SID=a34ec339-5fff-41cc-85f6-9332e1e799e0
-  landed_fixture
-  run "$REPO_ROOT/.local/bin/fleet-sessions" label a34ec339 +manual
-  assert_success; assert_output manual
-  [ -e "$FLEET_SHEPHERD_DIR/labels/$PANEL_SID" ]
-  # Negative control: a prefix under 8 characters is no id.
-  run "$REPO_ROOT/.local/bin/fleet-sessions" label a34ec33 +x
-  assert_failure 2
-}
-
-@test "label names an id prefix that starts two live sessions as ambiguous" {
-  bats_require_minimum_version 1.5.0
-  landed_fixture
-  printf '%s\n' '#!/usr/bin/env bash' \
-    "echo '{\"target\":\"lab/s1:1\",\"pane\":\"lab/%7\",\"session_id\":\"a34ec339-1\"}'" \
-    "echo '{\"target\":\"lab/s2:1\",\"pane\":\"lab/%8\",\"session_id\":\"a34ec339-2\"}'" > "$SANDBOX/bin/agent-panel"
-  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" label a34ec339 +manual
-  assert_failure 2
-  [[ "$stderr" == *"'a34ec339' starts 2 live session ids"* ]]
-  run "$REPO_ROOT/.local/bin/fleet-sessions" label a34ec339-2 +manual
-  assert_success; assert_output manual
-}
-
-@test "label refuses an unknown session and a malformed op" {
-  landed_fixture
-  run "$REPO_ROOT/.local/bin/fleet-sessions" label nope +x
-  assert_failure 2
-  run "$REPO_ROOT/.local/bin/fleet-sessions" label s1 manual
-  assert_failure 2
-  run "$REPO_ROOT/.local/bin/fleet-sessions" label s1 '+../x'
-  assert_failure 2
-  [ ! -d "$FLEET_SHEPHERD_DIR/labels" ] || [ -z "$(ls -A "$FLEET_SHEPHERD_DIR/labels")" ]
-}
-
-@test "label lets a gone coordinator go: its full id takes -name, the file goes and the watch's label store reads clear (ar-10529)" {
-  bats_require_minimum_version 1.5.0
-  landed_fixture
-  # ffc503dc on 2026-12-18: the coordinator left the fleet, its transcript gone, and paged until the 24h prune
-  local gone=ffc503dc-59d3-42a8-8f0c-7d6b7e13482b
-  mkdir -p "$FLEET_SHEPHERD_DIR/labels"
-  printf 'coordinator\nstay\n' > "$FLEET_SHEPHERD_DIR/labels/$gone"
-  # a gone session takes only removals: nothing labels a session that cannot run
-  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" label "$gone" +manual
-  assert_failure 2
-  [[ "$stderr" == *"a gone session takes only -name, got '+manual'"* ]]
-  [ "$(cat "$FLEET_SHEPHERD_DIR/labels/$gone")" = "$(printf 'coordinator\nstay')" ]
-  run "$REPO_ROOT/.local/bin/fleet-sessions" label "$gone" -coordinator
-  assert_success; assert_output stay
-  run "$REPO_ROOT/.local/bin/fleet-sessions" label "$gone" -stay
-  assert_success; [ "$output" = - ]
-  [ ! -e "$FLEET_SHEPHERD_DIR/labels/$gone" ]
-  # the coordinator-gone watch's half in the label store: no file holds coordinator
-  ! grep -rlxF coordinator "$FLEET_SHEPHERD_DIR/labels"
-  # NEGATIVE CONTROL: with no label file the id names nothing, and a short id never names a gone session
-  run "$REPO_ROOT/.local/bin/fleet-sessions" label "$gone" -coordinator
-  assert_failure 2
-  echo coordinator > "$FLEET_SHEPHERD_DIR/labels/$gone"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" label ffc503dc -coordinator
-  assert_failure 2
-  [ "$(cat "$FLEET_SHEPHERD_DIR/labels/$gone")" = coordinator ]
-  # a dot file in the store is a replace's temp, never a session
-  echo coordinator > "$FLEET_SHEPHERD_DIR/labels/.tmp-x"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" label .tmp-x -coordinator
-  assert_failure 2
-  [ -f "$FLEET_SHEPHERD_DIR/labels/.tmp-x" ]
-}
-
 @test "label ^name flips a label, and a change lands on the session's tmux window" {
   landed_fixture
   export FLEET_STATE_FILE="$SANDBOX/state.json"
@@ -472,25 +74,6 @@ live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "
   [ "$output" = - ]
   grep -qxF "tmux -L lab set-option -wqu -t =s1:1 @fleet_labels" "$NOTES_FIXTURE/calls.log"
   [ ! -e "$FLEET_SHEPHERD_DIR/labels/sid-9" ]
-}
-
-@test "publishing a state document sets stage and labels per server in one call and clears windows with no session" {
-  local doc="$SANDBOX/state.json"
-  jq -n '{sessions: [
-    {session_id: "a", target: "lab/s1:1", bucket: "STALLED", labels: ["manual", "quality:x"]},
-    {session_id: "b", target: "lab/s2:3", bucket: "WORKING", labels: []},
-    {session_id: "c", target: "hub/dotfiles:2", bucket: "LANDED"},
-    {session_id: "d", target: "no-server-here", bucket: "DONE"}]}' > "$doc"
-  printf 's1:1\ngone:4\n' > "$NOTES_FIXTURE/tmux.fleet_windows.lab"
-  : > "$NOTES_FIXTURE/calls.log"
-  rm -f "$SANDBOX/lease-held"   # the tmux options are every machine's; the metrics and the workers' copies are not
-  "$REPO_ROOT/.local/bin/fleet-sessions" store publish --state "$doc"
-  local lab hub
-  lab="$(grep -F 'tmux -L lab set-option' "$NOTES_FIXTURE/calls.log")"
-  hub="$(grep -F 'tmux -L hub set-option' "$NOTES_FIXTURE/calls.log")"
-  [ "$(grep -c 'set-option' "$NOTES_FIXTURE/calls.log")" = 2 ]
-  [ "$lab" = "tmux -L lab set-option -wq -t =s1:1 @fleet_stage STALLED ; set-option -wq -t =s1:1 @fleet_labels manual,quality:x ; set-option -wq -t =s2:3 @fleet_stage WORKING ; set-option -wqu -t =s2:3 @fleet_labels ; set-option -wqu -t =gone:4 @fleet_stage ; set-option -wqu -t =gone:4 @fleet_labels" ]
-  [ "$hub" = "tmux -L hub set-option -wq -t =dotfiles:2 @fleet_stage LANDED ; set-option -wqu -t =dotfiles:2 @fleet_labels" ]
 }
 
 @test "end to end: tick writes the state document and logs a change once, on the next tick" {
@@ -511,26 +94,6 @@ live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "
   assert_line --regexp '^[0-9-]+ [0-9:]+  s1:1  quality - -> simplifying$'
   "$REPO_ROOT/.local/bin/fleet-sessions" tick
   [ "$(wc -l < "$FLEET_SHEPHERD_DIR/watch.log")" -eq 1 ]
-}
-
-@test "tick with FLEET_SESSIONS_PROFILE ends on one journal line with its wall and CPU time and each stage's (ar-8456)" {
-  bats_require_minimum_version 1.5.0
-  landed_fixture
-  export FLEET_SESSIONS_PROFILE="$BATS_TEST_TMPDIR/prof.tsv"
-  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  assert_success
-  assert_output ''
-  [ "$(grep -c . <<<"$stderr")" -eq 1 ]
-  local s
-  for s in sources parked remote rows main_rows checkout_rows shared_rows collect eta write_state; do
-    [[ "$stderr" =~ " $s "[0-9.]+/[0-9.]+ ]] || fail "no $s step in: $stderr"
-  done
-  [[ "$stderr" =~ ^"fleet-sessions: tick took "[0-9.]+"s wall "[0-9.]+"s cpu; " ]] || fail "$stderr"
-  # Off, a tick prints nothing.
-  unset FLEET_SESSIONS_PROFILE
-  run "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  assert_success
-  assert_output ''
 }
 
 @test "a tick its unit's timeout stops still logs its line, as stopped, with the steps that finished (ar-8456)" {
@@ -645,17 +208,6 @@ seed_live() {
   interrupt_pass TERM
 }
 
-@test "end to end: tick puts the session's ETA in the state document, and its moving is not a change" {
-  landed_fixture
-  local doc="$XDG_STATE_HOME/fleet/state.json"
-  "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  bench_eta "{\"session_id\":\"sid-9\",\"finished\":false,\"eta_epoch\":$(( $(date +%s) + 2 * 86400 )),\"basis\":\"project-median(12)\"}"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  assert_success
-  [[ "$(jq -r '.sessions[0].eta' "$doc")" =~ ^[A-Z][a-z]{2}\ [0-9]{2}:[0-9]{2}\ p12$ ]]
-  [ ! -s "$FLEET_SHEPHERD_DIR/watch.log" ]
-}
-
 @test "--write: rows that get no close verdict keep the last document, here a mistyped FLEET_CHAT_CLOSE_H" {
   landed_fixture
   local doc="$XDG_STATE_HOME/fleet/state.json"
@@ -663,7 +215,7 @@ seed_live() {
   cp "$doc" "$SANDBOX/before.json"
   FLEET_CHAT_CLOSE_H=x run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   assert_failure 1
-  assert_output --partial '--chat-close-h "x" is not a number'
+  assert_output --partial 'FLEET_CHAT_CLOSE_H "x" is not a number'
   cmp "$doc" "$SANDBOX/before.json"
 }
 
@@ -700,39 +252,6 @@ seed_live() {
   [ "$(jq -r '.sessions[0].overdue' "$doc")" = null ]
 }
 
-@test "active_min: the open gap counts while a job runs, not while it waits on the human or nothing (ar-528)" {
-  landed_fixture
-  local t='{"work_min":20,"gate_min":5,"test_min":5,"jobs_min":10,"human_min":300}'
-  PANEL_TIME="$t" PANEL_JOB=gate panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_equal "$(jq -r .active_min <<<"$output")" 100   # 40m closed plus the hour the gate has run
-  PANEL_TIME="$t" PANEL_JOB=human panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_equal "$(jq -r .active_min <<<"$output")" 40
-  PANEL_TIME="$t" panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_equal "$(jq -r .active_min <<<"$output")" 40
-}
-
-@test "explain: one session's task, time, plan, PRs, action and blockers, by any name for it" {
-  explain_state
-  run explain s1
-  assert_success
-  assert_line --regexp '^lab/s1:1  WORKING  \(state 3m old\)$'
-  assert_line 'task     the-topic'
-  assert_line 'time     open 24h: 3h work, 2h gate, 30m test, 5h jobs, 45m you, 10h parked; idle 12m now; 4 compactions'
-  assert_line 'plan     2/5, next: Phase 3: board'
-  assert_line 'branch   feat/x (PR #9)'
-  assert_line 'PRs      1 merged of 3'
-  assert_line '  o/one#7  open'
-  assert_line '  o/two#9  merged  Fri 12:00'
-  assert_line '  o/two#8  unknown'
-  assert_line 'doing    Bash: Run the gate'
-  assert_line 'said     Gate is running.'
-  assert_line '  - 2 dirty file(s)'
-  for who in lab/s1:1 s1:1 sid-1; do run explain "$who"; assert_success; done
-}
-
 @test "explain: a name that matches nothing, a missing argument and no state document are errors" {
   explain_state
   run explain nobody
@@ -740,18 +259,9 @@ seed_live() {
   assert_output --partial "matches 'nobody'"
   run explain
   assert_failure 2
-  STATE_FILE="$SANDBOX/absent"
+  FLEET_STATE_FILE="$SANDBOX/absent"
   run explain s1
   assert_failure 1
-}
-
-@test "explain: a row written before the newer fields still prints" {
-  explain_state
-  jq '.sessions[0] |= del(.time, .prs, .compactions, .topic, .doing, .said)' "$STATE_FILE" > "$STATE_FILE.n" && mv "$STATE_FILE.n" "$STATE_FILE"
-  run explain s1
-  assert_success
-  assert_line 'time     open 24h: 0m work, 0m gate, 0m test, 0m jobs, 0m you, 0m parked; idle 12m now; 0 compactions'
-  assert_line 'PRs      0 merged of 0'
 }
 
 @test "end to end: the state row carries a session's PRs, time and last action" {
@@ -767,28 +277,6 @@ seed_live() {
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -c '[.prs[].number, .time.gate_min, .time.test_min, .time.parked_min, .compactions, .doing]' <<<"$output")" = '[7,9,900,7,620,2,"Bash: Run the gate"]' ]
-}
-
-@test "end to end: a tick that cannot read agent-panel or the PR store keeps the last stage cells and logs nothing" {
-  landed_fixture
-  local doc="$XDG_STATE_HOME/fleet/state.json"
-  "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  cp "$FLEET_SHEPHERD_DIR/watch.state" "$SANDBOX/state.ok"
-  cp "$SANDBOX/bin/agent-panel" "$SANDBOX/panel.ok"
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/agent-panel"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  assert_success
-  [ "$(jq -c .unreadable "$doc")" = '["agent-panel"]' ]
-  cmp "$SANDBOX/state.ok" "$FLEET_SHEPHERD_DIR/watch.state"
-  [ ! -s "$FLEET_SHEPHERD_DIR/watch.log" ]
-
-  # the store stale: every PR would read "-", which is a blink, not a change
-  cp "$SANDBOX/panel.ok" "$SANDBOX/bin/agent-panel"
-  touch "$LEDGER_DIR/PRS_FAIL"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  jq -r '.unreadable[]' "$doc" | grep -q '^PR store (.*/origin)$'
-  cmp "$SANDBOX/state.ok" "$FLEET_SHEPHERD_DIR/watch.state"
-  [ ! -s "$FLEET_SHEPHERD_DIR/watch.log" ]
 }
 
 @test "end to end: a source that fails for one repo holds only that repo's rows; every other row still logs (ar-1116)" {
@@ -818,7 +306,7 @@ seed_live() {
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
   [ "$(jq -r '.unreadable | length' "$doc")" = 1 ]
-  jq -r '.unreadable[]' "$doc" | grep -q '^PR store (.*/origin2)$'
+  grep -q '^PR store (.*/origin2)$' <<<"$(jq -r '.unreadable[]' "$doc")"
   # the doc marks the row a failed source fed blind, so fleet-bench never counts it as a stall (ar-5878)
   [ "$(jq -c '.sessions[] | select(.session_id == "sid-8") | .blind' "$doc")" = true ]
   [ "$(jq -c '.sessions[] | select(.session_id == "sid-9") | .blind' "$doc")" = false ]
@@ -846,20 +334,6 @@ seed_live() {
   assert_line --regexp '^[0-9-]+ [0-9:]+  s1:1  quality simplifying -> -$'
   refute_line --partial 's2:1  gone'
   grep -qP '^sid-8\t' "$FLEET_SHEPHERD_DIR/watch.state"
-}
-
-@test "--write: an audit ask carries audit_of into the state document, any other ask carries none" {
-  landed_fixture
-  PANEL_STATUS=shell panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  CLAUDE_CODE_SESSION_ID=sid-9 "$AGENT_ASK" post --project demo --session s1 'plain?' >/dev/null
-  env -u CLAUDE_CODE_SESSION_ID "$AGENT_ASK" post --project demo --kind approval --audit-of q1 \
-    --options 'yes=keep|no=override' 'The judge answered "a?" with "yes"; your pick?' >/dev/null
-  local doc="$XDG_STATE_HOME/fleet/state.json"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --write
-  assert_success
-  [ "$(jq -r '.asks | length' "$doc")" = 2 ]
-  [ "$(jq -r '[.asks[] | select(.audit_of == "q1")] | length' "$doc")" = 1 ]
-  [ "$(jq -r '[.asks[] | select(has("audit_of") | not)] | length' "$doc")" = 1 ]
 }
 
 @test "--write: the state document holds the --json rows, their activity, and pending asks" {
@@ -895,57 +369,6 @@ seed_live() {
   [ "$(find "$XDG_STATE_HOME/fleet" -name '.state.*' | wc -l)" = 0 ]
 }
 
-@test "--write: rows and asks past the 128 KB one-argument cap still build the document" {
-  landed_fixture
-  local doc="$XDG_STATE_HOME/fleet/state.json" q
-  q="$(head -c 70000 /dev/zero | tr '\0' q)"
-  CLAUDE_CODE_SESSION_ID=sid-9 "$AGENT_ASK" post --project demo --session s1 --context "$q" 'ship it?' >/dev/null
-  CLAUDE_CODE_SESSION_ID=sid-8 "$AGENT_ASK" post --project demo --session s2 --context "$q" 'hold it?' >/dev/null
-  [ "$("$AGENT_ASK" list --all --pending | wc -c)" -gt 131072 ]
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --write
-  assert_success
-  [ "$(jq -r '.asks | length' "$doc")" = 2 ]
-}
-
-@test "--write: a dispatch hold past its limit rides along as the Stopped line; none is an empty list" {
-  landed_fixture
-  local doc="$XDG_STATE_HOME/fleet/state.json"
-  local hold="$HOME/.local/state/agentctl/fleet-dispatch"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --write
-  assert_success
-  [ "$(jq -c .stopped "$doc")" = '[]' ]
-  mkdir -p "$hold"; echo 1000 > "$hold/held_since"; echo 'load 40' > "$hold/held_why"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --write
-  assert_success
-  [ "$(jq -r '.stopped[0].since' "$doc")" = 1000 ]
-  [[ "$(jq -r '.stopped[0].line' "$doc")" == 'Dispatch stopped '*': load 40. '* ]]
-  jq -e '(.unreadable // []) | index("dispatch stopped") | not' "$doc" >/dev/null
-  # NEGATIVE CONTROL: a hold younger than the limit is no line
-  date +%s > "$hold/held_since"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --write
-  assert_success
-  [ "$(jq -c .stopped "$doc")" = '[]' ]
-  # a limit that reads as no number is no answer: no line, and "dispatch stopped" is named unreadable
-  DISPATCH_STARVED_MIN=x run "$REPO_ROOT/.local/bin/fleet-sessions" --write
-  assert_success
-  [ "$(jq -c .stopped "$doc")" = '[]' ]
-  jq -e '.unreadable | index("dispatch stopped")' "$doc" >/dev/null
-}
-
-@test "--write: publishes the document to node_exporter as fleet_sessions.prom" {
-  landed_fixture
-  mkdir -p "$PROM_TEXTFILE_DIR"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --write
-  assert_success
-  # the clone's project is its checkout's name, with no project map in the sandbox
-  run grep '^agent_session_context_tokens' "$PROM_TEXTFILE_DIR/fleet_sessions.prom"
-  assert_output 'agent_session_context_tokens{target="lab/s1:1",project="wt",bucket="LANDED"} 5'
-  run grep -c '^agent_sessions{' "$PROM_TEXTFILE_DIR/fleet_sessions.prom"
-  assert_output 7
-  # the document carries the same counts, every bucket named, for the feed to publish
-  assert_equal "$(jq -c '.counts | [.LANDED, .STALLED, length]' "$XDG_STATE_HOME/fleet/state.json")" '[1,0,7]'
-}
-
 @test "--write: a machine without the fleet lease writes the document but no fleet_sessions.prom (ar-4375)" {
   landed_fixture
   mkdir -p "$PROM_TEXTFILE_DIR"
@@ -961,23 +384,6 @@ seed_live() {
   [ -e "$PROM_TEXTFILE_DIR/fleet_sessions.prom" ]
 }
 
-@test "--write: the shepherd pass (label shepherd) is listed with its label but counted nowhere" {
-  landed_fixture
-  mkdir -p "$PROM_TEXTFILE_DIR" "$FLEET_SHEPHERD_DIR/labels"
-  printf 'manual\nshepherd\n' > "$FLEET_SHEPHERD_DIR/labels/sid-9"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --write
-  assert_success
-  local doc="$XDG_STATE_HOME/fleet/state.json"
-  assert_equal "$(jq -c '.sessions[0].labels' "$doc")" '["manual","shepherd"]'
-  assert_equal "$(jq -c '.counts | [.LANDED, add]' "$doc")" '[0,0]'
-  run grep -c '^agent_session_idle_minutes{' "$PROM_TEXTFILE_DIR/fleet_sessions.prom"
-  assert_output 0
-  # negative control: manual alone is an agent session the shepherd leaves alone, still counted
-  echo manual > "$FLEET_SHEPHERD_DIR/labels/sid-9"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --write
-  assert_equal "$(jq -c '.counts | [.LANDED, add]' "$doc")" '[1,1]'
-}
-
 @test "--write: an unreadable agent-panel is named, not passed off as an empty fleet" {
   printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/agent-panel"
   chmod +x "$SANDBOX/bin/agent-panel"
@@ -987,37 +393,6 @@ seed_live() {
 
 # A fake agent browser: a process whose arguments carry `-profile <dir>`, as Playwright launches Firefox. $1 is the
 # profile dir, $2 how many minutes ago its history was last written.
-fake_browser() {
-  local prof="$1" ago="$2"
-  mkdir -p "$prof"; touch -d "$ago minutes ago" "$prof/places.sqlite-wal"
-  python3 -c 'import time; time.sleep(300)' firefox -profile "$prof" &
-  LIVE_PIDS="${LIVE_PIDS:-} $!"
-}
-
-@test "tick closes agent Playwright browsers idle over 1h and the surplus past 4 once idle 10m (ar-6856)" {
-  bats_require_minimum_version 1.5.0
-  landed_fixture
-  export AGENT_BROWSER_ROOT="$SANDBOX/ms-playwright"
-  local root="$AGENT_BROWSER_ROOT" i
-  # 61m idle is closed, 59m is past the cap; five used within 5m all stay, though that is one over the cap;
-  # two used 11m and 12m ago are past the cap and its grace; the human's own profile is left
-  fake_browser "$root/mcp-firefox-idle" 61
-  fake_browser "$root/mcp-firefox-edge" 59
-  for i in 1 2 3 4 5 11 12; do fake_browser "$root/mcp-firefox-m$i" "$i"; done
-  fake_browser "$SANDBOX/human-profile" 500
-  # a content process of a browser is no browser of its own
-  python3 -c 'import time; time.sleep(300)' firefox -contentproc -profile "$root/mcp-firefox-m1" &
-  LIVE_PIDS="${LIVE_PIDS:-} $!"
-  "$REPO_ROOT/.local/bin/fleet-sessions" tick 2>"$SANDBOX/tick.err"
-  # the closing line is logged before the kill, so the log is the proof and nothing waits on a process
-  grep -q "closed agent browser .*mcp-firefox-idle).*: idle 61m" "$SANDBOX/tick.err"
-  grep -q "closed agent browser .*mcp-firefox-edge).*: over the cap of 4" "$SANDBOX/tick.err"
-  grep -q "closed agent browser .*mcp-firefox-m11).*: over the cap of 4" "$SANDBOX/tick.err"
-  grep -q "closed agent browser .*mcp-firefox-m12).*: over the cap of 4" "$SANDBOX/tick.err"
-  [ "$(grep -c 'closed agent browser' "$SANDBOX/tick.err")" = 4 ]
-  run ! grep -q "human-profile" "$SANDBOX/tick.err"
-}
-
 @test "a verb's --help prints the usage and writes no ledger entry (ar-9604)" {
   # 2026-12-13: `fleet-sessions escalate --help` died on 'state.sh line 89: $2: unbound variable'.
   local before

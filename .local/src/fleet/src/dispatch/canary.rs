@@ -1,5 +1,5 @@
 //! `fleet-dispatch canary-close <slug> [--no-start <output>]`: a canary's item closed from its
-//! fleet-bench score, its pane's last step (fleet-triage's canary-queue.sh, launch.sh) once the run
+//! fleet-bench score, its pane's last step (fleet-triage's canary-queue.sh, gateway.rs) once the run
 //! is scored. A verdict of pass or fail closes it ok or failed, so a model's failure is a finished
 //! measurement, not a fault of the harness or instrument (the model did not fail it). A run that
 //! ended outside the model (its profile's outside_ends: a provider fault, a refusal, a limit, a cut,
@@ -10,7 +10,6 @@
 //! item closes cancelled with that output as its why, and the next canary top-up files the task again.
 
 use super::sys::{self, TOOL};
-use crate::ask::sys::{run, Opt};
 use crate::call::say;
 use crate::queue::moveverbs::Ends;
 use crate::runtypes::RunTypes;
@@ -104,15 +103,20 @@ fn queue_again(slug: &str, end: &str) -> i32 {
 
 /// fleet-bench's verdict closes the item: fail as failed, any other as ok; no score leaves it open.
 fn by_verdict(slug: &str) -> i32 {
-    let v = run(&["fleet-bench", "canary", "verdict", slug], &Opt::default());
-    if !v.ok() {
-        say(
-            TOOL,
-            &format!("canary-close: {slug} has no score, so it stays open"),
-        );
-        return 1;
-    }
-    if v.out.trim_end_matches('\n') == "fail" {
+    let why_none = match crate::bench_store::canary::scored(slug) {
+        Ok(Some((word, _))) => return close_scored(slug, word),
+        Ok(None) => "has no score".to_string(),
+        Err(e) => format!("has no readable score ({e})"),
+    };
+    say(
+        TOOL,
+        &format!("canary-close: {slug} {why_none}, so it stays open"),
+    );
+    1
+}
+
+fn close_scored(slug: &str, word: &str) -> i32 {
+    if word == "fail" {
         let why = format!("fleet-bench canary verdict {slug} reported fail");
         sys::queue_shown(&["move", slug, "done", "--status", "failed", "--why", &why])
     } else {
@@ -120,19 +124,9 @@ fn by_verdict(slug: &str) -> i32 {
     }
 }
 
-/// lib/end-reasons.conf, the one copy of the end lists, beside this checkout's bash.
-fn ends() -> Option<Ends> {
-    let p = crate::front::local().ok()?.join("lib/end-reasons.conf");
-    match std::fs::read_to_string(&p) {
-        Ok(t) => Some(Ends::parse(&t)),
-        Err(e) => {
-            say(
-                TOOL,
-                &format!("canary-close: cannot read {}: {e}", p.display()),
-            );
-            None
-        }
-    }
+/// lib/end-reasons.conf's lists, a failed read said here.
+pub(super) fn ends() -> Option<Ends> {
+    sys::end_lists().map_err(|e| say(TOOL, &e)).ok()
 }
 
 #[cfg(test)]

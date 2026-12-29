@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-dispatch, a `run` pass: the queue, the board fill, the pace target and the model-lane and source routing of a start.
+# fleet-dispatch, a `run` pass: the queue, the board fill, the run units and the model-lane and source routing of a start.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
 # the fixtures and setup they share are in common.bash beside it.
 # One of ten files (fleet_dispatch_run.bats, then _part2 to _part10), split so CI shards can spread them: as one file it was
@@ -99,7 +99,7 @@ load 'run'
 
 @test "run starts nothing while dispatch is held" {
   game_ready
-  stub agent-hold 'exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'held'
   assert_not_called 'wt new'
@@ -119,11 +119,13 @@ load 'run'
 
 
 @test "run promotes every row the board offers after the queue pass, however deep the queue" {
-  export ACCT_FLEET_CAP=1
+  run_room 1
   game_ready
   row game human 'second row' "- [ ] second row #high $T"
   verdict game human 'second row' dispatch S 1 other
   agent-queue add --project game --slug mine "mine"
+  # queued in whole seconds, and a tie goes by name: gm-1, promoted within the same second, would start first
+  sed -i "s/^queued: .*/queued: $(date -u -d '1 minute ago' +%FT%TZ)/" "$(qitem queued mine)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started game-agent-1: game: mine'
@@ -135,7 +137,7 @@ load 'run'
 
 
 @test "run queues an open sprint's dispatchable row before the queue pass, which starts it ahead of queued off-sprint items" {
-  export ACCT_FLEET_CAP=1
+  run_room 1
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug one --priority low "one"
   agent-queue add --project game --slug two --priority low "two"
@@ -157,7 +159,7 @@ load 'run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   refute_output --partial 'ahead of the queue pass'
   [ -z "$(qitem queued gm-9)" ] || fail "a dry run queued the sprint row"
-  stub agent-hold 'exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'ahead of the queue pass'
   [ -z "$(qitem queued gm-9)" ] || fail "a held pass queued the sprint row"
@@ -174,40 +176,14 @@ load 'run'
 }
 
 
-# A command lists the active queue once and shares it, re-reading only after an item write (active_items, ar-10255:
-# one run pass listed it 7 times, each read 0.6 to 0.85 s).
-@test "active_items: a command answers from one read until an item write, a failed read keeps nothing" {
-  mkdir -p "$AGENT_QUEUE_DIR"/{queued,running,review}
-  touch -d '2026-01-01' "$AGENT_QUEUE_DIR"/{queued,running,review}   # so the write below moves the stamp whatever the clock's grain
-  SCRATCH=$BATS_TEST_TMPDIR/scratch; mkdir -p "$SCRATCH"
-  agent-queue() { echo read >>"$BATS_TEST_TMPDIR/reads"; [ ! -e "$BATS_TEST_TMPDIR/down" ] || return 1; echo '{"slug":"a"}'; }
-  reads() { wc -l <"$BATS_TEST_TMPDIR/reads"; }
-  assert_equal "$(active_items)" '{"slug":"a"}'
-  assert_equal "$(active_items)" '{"slug":"a"}'
-  assert_equal "$(reads)" 1
-  touch "$AGENT_QUEUE_DIR/running/x.md"
-  touch "$BATS_TEST_TMPDIR/down"
-  run active_items
-  assert_failure
-  run active_items
-  assert_failure
-  assert_equal "$(reads)" 3
-  rm "$BATS_TEST_TMPDIR/down"
-  assert_equal "$(active_items)" '{"slug":"a"}'
-  assert_equal "$(reads)" 4
-  run ls "$SCRATCH"
-  assert_output --regexp '^active\.[0-9.]+$'   # one copy a command, and no part file left
-  SCRATCH=''
-  active_items >/dev/null
-  assert_equal "$(reads)" 5
-}
-
-@test "run: a pass that moves no item lists the active queue once" {
+# Every read of the active items goes through active_items, whose one-read-until-a-write answer is `store active-items`'
+# own test (fleet src/dispatch/snap.rs): a step that lists the queue itself reads it again each time (ar-10255).
+@test "run: no step of a pass lists the active queue itself" {
   game_ready
   agent-queue add --project game --slug one "one"
   agent-queue() { [ "$*" != 'list --json --state active' ] || echo read >>"$BATS_TEST_TMPDIR/reads"; command agent-queue "$@"; }
   export -f agent-queue
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_success
-  assert_equal "$(wc -l <"$BATS_TEST_TMPDIR/reads")" 1
+  [ ! -e "$BATS_TEST_TMPDIR/reads" ] || fail "a step listed the active queue itself: $(wc -l <"$BATS_TEST_TMPDIR/reads")"
 }

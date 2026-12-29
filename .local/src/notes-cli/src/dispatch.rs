@@ -4,15 +4,14 @@
 use crate::agent_sheet::Lane;
 use crate::project_tasks::Pick;
 use crate::{
-    archive, backfill, backlog, board, clickup, comms, config, daily, doctor, find, focus,
-    focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, meeting, outbox, phone,
-    project_space, project_tasks, projects, propose, report, shipped, show, standing, steps, tags,
-    zettel,
+    archive, backfill, backlog, board, comms, config, daily, doctor, find, focus, focus_move,
+    focus_sweep, improve, inbox, index, ingest, lab_refresh, meeting, outbox, phone, project_space,
+    project_tasks, projects, propose, report, shipped, show, standing, steps, tags, zettel,
 };
 use crate::{
-    ptask_add, ptask_close, ptask_move, ptask_tag, read_stdin, summarize_nightly, ClickupCmd, Cmd,
-    CommsCmd, FocusCmd, InboxCmd, MeetingCmd, OutboxCmd, ProjectsArgs, PtaskCmd, PtaskInboxCmd,
-    ZettelCmd,
+    ptask_add, ptask_close, ptask_move, ptask_reopen, ptask_tag, read_stdin, summarize_nightly,
+    Cmd, CommsCmd, FocusCmd, InboxCmd, MeetingCmd, OutboxCmd, ProjectsArgs, PtaskCmd,
+    PtaskInboxCmd, ZettelCmd,
 };
 use anyhow::{bail, Result};
 
@@ -52,8 +51,8 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
             archive::run(prof, log, month.as_deref(), dry_run, backfill)?;
             0
         }
-        Cmd::Backlog { name, add, task } => {
-            backlog::run(prof, log, &name, add, task.as_deref())?;
+        Cmd::Backlog { add, task } => {
+            backlog::run(prof, log, add, task.as_deref())?;
             0
         }
         Cmd::Focus { all, sub } => cmd_focus(prof, log, all, sub)?,
@@ -110,10 +109,6 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
         Cmd::Projects(a) => cmd_projects(prof, log, a)?,
         Cmd::Comms { sub } => cmd_comms(prof, log, sub)?,
         Cmd::Row { .. } => unreachable!("handled before the profile resolves"),
-        Cmd::Clickup { sub } => match sub {
-            ClickupCmd::Sync => clickup::sync(prof, log)?,
-            ClickupCmd::Push => clickup::push(prof, log)?,
-        },
         Cmd::SheetSweep {
             path,
             stdin,
@@ -327,7 +322,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         cmd @ (PtaskCmd::Done { .. } | PtaskCmd::Drop { .. }) => {
             ptask_close(prof, log, name, pick, cmd, lane)
         }
-        PtaskCmd::Reopen { why, id } => project_tasks::reopen(prof, log, name, &id, &why, lane),
+        cmd @ PtaskCmd::Reopen { .. } => ptask_reopen(prof, log, name, cmd, lane),
         PtaskCmd::Unfile { why, query } => {
             project_tasks::unfile(prof, log, name, &pick(&query)?, &why, lane)
         }

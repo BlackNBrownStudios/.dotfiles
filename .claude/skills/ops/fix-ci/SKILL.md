@@ -1,14 +1,14 @@
 ---
 name: fix-ci
 description: >-
-  Fix a red CI run at its root cause: one PR's checks or a suite on main (the nightly); two attempts, then file it. Use for "fix CI on this PR", "the checks are red", "fix the nightly", "main is red", `/fix-ci <pr>`. Reds across runs: ci-cleanup.
+  Fix a red CI run at its root cause (a PR's checks, a suite on main), or unjam a stuck merge queue. Use for "fix CI on this PR", "the checks are red", "fix the nightly", "main is red", "unjam the queue", "nothing is merging". Reds across runs: ci-cleanup.
 argument-hint: "[pr | owner/repo#N]"
 allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, Task]
 metadata:
   category: ops
   tags: [ci, github, pr]
   system: [ci]
-  reviewed: "2026-11-30"
+  reviewed: "2026-12-23"
 ---
 
 # fix-ci
@@ -20,7 +20,7 @@ Fix a red CI run: the failing checks on the current branch's PR, or a suite red 
 - One PR's red checks: `/fix-ci <pr>`, or the current branch's PR with no argument. fleet-dispatch starts a session on it for a parked PR that went red.
 - A suite red on main (unity-core-playground's `Tests (all)` nightly): the `playground-nightly` route starts this skill the hour the watch trips, or "fix the nightly", "main is red", a Nightly row on Home. Steps 2 to 6 apply to each cause; "A red on main" below adds the owner and rows.
 
-Not for reds that recur across many runs or a whole CI cleanup pass - that is `ci-cleanup`.
+Not for reds that recur across many runs or a whole CI cleanup pass - that is `ci-cleanup`. The human is here and wants to work through several: `fix`.
 
 ## Steps
 
@@ -31,9 +31,9 @@ Not for reds that recur across many runs or a whole CI cleanup pass - that is `c
 5. Push, then wait on the run: `gh-run-wait <run-id>` on the new head's run (`gh run list --commit <sha>`), in the background past 10 minutes. Never `gh pr checks --watch` (denied: gh-workflows) and never a sleep loop. Landing waits on the checks itself (`agent-land`).
 6. Two fix attempts at most. Still red: file a board row with the run URL and what you tried, and stop.
 
-## A Forgejo repo (home-config, bnb-game-servers)
+## A Forgejo repo (home-config, bnb-game-servers, .dotfiles-private)
 
-`gh` cannot see these repos (`gh pr checks` and `gh run view` fail), so steps 1, 2 and 5 use the Forgejo API; the token, `$API` (the repo-scoped form from its "Pull requests" block) and the PR routes are in `forgejo-ops`. Steps 3, 4 and 6 are unchanged.
+A checkout is Forgejo-canonical when `fleet-forge canonical <checkout>` exits 0; its PR numbers are Forgejo's. `gh` cannot see these repos (`gh pr checks` and `gh run view` fail), and on one with a GitHub mirror (`.dotfiles-private`) `gh pr view -R` reads an unrelated PR under the same number (ar-11678). So steps 1, 2 and 5 use the Forgejo API; the token, `$API` (the repo-scoped form from its "Pull requests" block) and the PR routes are in `forgejo-ops`. Steps 3, 4 and 6 are unchanged.
 
 - Checks: `curl -s -H "Authorization: token $(forgejo-token)" "$API/commits/<head sha>/statuses" | jq '.[] | {context, status, target_url}'` (one row per check; take the newest per `context`). The PR's head sha is `.head.sha` from `$API/pulls/<N>`.
 - Runs: `$API/actions/runs` gives `.workflow_runs[] | {index_in_repo, status, conclusion}`; `$API/actions/tasks` lists recent jobs (status, head sha) and its ids are task ids, not run indexes. There is no `gh run list`.
@@ -48,6 +48,10 @@ The repo's runbook owns the steps only it has: reading the run, naming the merge
 2. **One row per cause** (content, code, multiplayer, host; row naming and `#urgent` per the runbook, never `#urgent` on the owner row): grep the board for the class or host and fold into the open row. One fix item per cause, pulled from its row by dispatch (`nightly-fix-<id>`; never a board-origin `kblab item add` of it, which writes no item).
 3. **Prove each fix on its affected tests**, as the runbook says. The full proof is the next scheduled run on main: start no full run by hand (`Tests (all)`, `agentctl-playground-night`). On main, the runbook's quarantine deadline replaces step 6's "file and stop": a cause not fixed by it is quarantined with an owner and an expiry.
 4. **Close the owner row** on the close item the owner files held for the next nightly (the runbook's last step), never on a merge: `kblab board done <project> --owner agent <owner row> --proof run:<id>`, then `agent-queue move nightly-green-<id> done --status ok --why "nightly green, no PR to land"`. A bare `kblab land merge <N>` closes only its own item, so the owner session lands each PR on an item of its own.
+
+## Stuck merge queue
+
+Nothing merges into a GitHub `main` that has a merge queue, or the human says "unjam the queue": follow the runbook, dotfiles `docs/operations/merge-queue.md`, in its order. One session leads (item `queue-unjam`) and the rest report to it; `kblab land unjam --repo <owner>/<repo>` reads what holds the queue; a forced merge is one line for the human's own terminal, never a hand-written `gh api` call.
 
 ## Do NOT, to get green
 

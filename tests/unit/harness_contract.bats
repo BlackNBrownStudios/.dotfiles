@@ -106,7 +106,7 @@ read_facts() {
       end=$(DISPATCH_CLAUDE_PROJECTS="$w/p" end_of "$w" claude-lazer claude cl-contract)
       jq -cn --arg t "$FIX/claude-transcript.jsonl" '{session_id: "cl", transcript: $t}' |
         "$REPO_ROOT/.local/bin/agentctl-session-outcomes" transcript-reads |
-        jq -c --arg end "$end" '.m | {end_reason: (if $end == "" then null else $end end), tokens: .activity.tokens, hard_errors, tests: .activity.test_runs}' ;;
+        jq -c --arg end "$end" '.m | {end_reason: (if $end == "" then null else $end end), tokens: .activity.tokens, hard_errors, tests: .activity.test_runs, effort}' ;;
     *) echo '{}' ;;
   esac
 }
@@ -132,7 +132,7 @@ problems() {
     jq -r --arg h "$h" --arg keys "$KEYS" '.harnesses[$h] as $e | (($e.reports // {}) | (keys - ($keys | split(" ")))[] | "\($h) reports.\(.): not a contract fact"),
       (($e.why_not // {}) | keys[] | select((if . == "resume" then $e.resume else $e.reports[.] end) != false) | "\($h) why_not.\(.): the fact is not false"),
       ($e | select(has("max_tier") and ([1, 2, 3] | index($e.max_tier) | not)) | "\($h) max_tier: \(.max_tier | tojson) is not 1, 2 or 3")' "$map"
-    # route() reads `capabilities` (fleet-dispatch harness_needs_why): a harness lists, from the map's vocabulary, each one it has.
+    # route reads `capabilities` (fleet-dispatch routing.rs needs_why): a harness lists, from the map's vocabulary, each one it has.
     jq -r --arg h "$h" '.harnesses[$h].capabilities as $c | (.capabilities // {}) as $voc
       | (select($c | type != "array") | "\($h) capabilities: not a list (\($c | tojson))"),
         (select($c | type == "array") | $c[] | select(. as $n | ($voc | has($n | tostring)) | not) | "\($h) capabilities: \(. | tojson) is not in the map'"'"'s capabilities")' "$map"
@@ -182,10 +182,10 @@ fixture_map() {
             prices: {"gpt-6.1-sol": {input: 2, cached_input: 0.1, output: 10}}},
     "opencode-go": {launcher: "opencode", capabilities: [], end_classifier: "opencode", resume: false, reports: {end_reason: true, tokens: true, cost: true, hard_errors: false, tests: false, effort: false},
           why_not: {resume: "r", hard_errors: "h", tests: "t", effort: "f"}},
-    "lazer-reserve": {launcher: "claude-lazer", capabilities: ["code_review", "unity_gate"], end_classifier: "claude", resume: false, reports: {end_reason: true, tokens: true, cost: false, hard_errors: true, tests: true, effort: false},
-                     why_not: {resume: "r", cost: "c", effort: "f"}},
-    "claude-lazer": {capabilities: ["code_review", "unity_gate"], end_classifier: "claude", resume: false, reports: {end_reason: true, tokens: true, cost: false, hard_errors: true, tests: true, effort: false},
-                     why_not: {resume: "r", cost: "c", effort: "f"}},
+    "lazer-reserve": {launcher: "claude-lazer", capabilities: ["code_review", "unity_gate"], end_classifier: "claude", resume: false, reports: {end_reason: true, tokens: true, cost: false, hard_errors: true, tests: true, effort: true},
+                     why_not: {resume: "r", cost: "c"}},
+    "claude-lazer": {capabilities: ["code_review", "unity_gate"], end_classifier: "claude", resume: false, reports: {end_reason: true, tokens: true, cost: false, hard_errors: true, tests: true, effort: true},
+                     why_not: {resume: "r", cost: "c"}},
     agy: {launcher: "agy", capabilities: [], end_classifier: "agy", resume: false, reports: {end_reason: true, tokens: true, cost: false, hard_errors: true, tests: true, effort: true},
           why_not: {resume: "r", cost: "c"}}}}' > "$SANDBOX/harnesses.json"
 }
@@ -206,12 +206,12 @@ fixture_map() {
   assert_output ''
 }
 
-@test "each reader gives its facts on its fixture: codex all six and resume, opencode end_reason, tokens and cost, claude transcripts end_reason, tokens, errors and tests, agy end_reason, tokens and effort" {
+@test "each reader gives its facts on its fixture: codex all six and resume, opencode end_reason, tokens and cost, claude transcripts end_reason, tokens, errors, tests and effort, agy end_reason, tokens and effort" {
   fixture_map
   assert_equal "$(reader codex "$SANDBOX/harnesses.json" | jq -c '[.resume, .end_reason, .tokens, .cost, .hard_errors.tool_errors, .tests, .effort]')" '["cx-contract","limit",240,0.00061,1,2,"medium"]'
   # cost in thousandths: jq 1.6 prints the stored 0.042 as 0.0420000000000000026.
   assert_equal "$(reader opencode "$SANDBOX/harnesses.json" | jq -c '[.end_reason, .tokens, (.cost * 1000 | round)]')" '["stopped",480,42]'
-  assert_equal "$(reader claude-lazer "$SANDBOX/harnesses.json" | jq -c '[.end_reason, .tokens, .hard_errors.tool_errors, .tests]')" '["provider",35,1,1]'
+  assert_equal "$(reader claude-lazer "$SANDBOX/harnesses.json" | jq -c '[.end_reason, .tokens, .hard_errors.tool_errors, .tests, .effort]')" '["provider",35,1,1,"high"]'
   assert_equal "$(reader agy "$SANDBOX/harnesses.json" | jq -c '[.end_reason, .tokens, .effort, .hard_errors.tool_errors, .hard_errors.api_error, .tests]')" '["stopped",17998,"low",2,1,1]'
 }
 

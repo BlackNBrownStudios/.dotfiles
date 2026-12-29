@@ -1,6 +1,6 @@
 //! agent-land `--outage`, the break-glass merge during a GitHub Actions incident, as `agent-land store`
-//! ops: its gate, the worker run and the record a merge past the gate leaves. The entry keeps the two
-//! `git fetch`es, the head checks it already reads (no workflow, open runs) and `merge_step_add`.
+//! ops: its gate, the worker run and the record a merge past the gate leaves. The landing (`run`)
+//! keeps the two `git fetch`es, the head checks it already reads (no workflow, open runs) and `add_step`.
 //!
 //! Ops that take the landing (`--pr --repo --fj --pr-ref --base`, the held token on stdin); each prints
 //! its answer on stdout, or the line saying why not with exit 1:
@@ -10,14 +10,13 @@
 //!   progress on stderr; two lines, the test count (may be empty) then the worker.
 //! - `outage-note --incident I --worker W --tests N`: the body's Outage-land line, written and printed.
 //! - `outage-recall`: the Outage-land line a merged PR's body holds, nothing for none; always exit 0.
-//! - `outage-record --merged SHA --line L`: `merge_step_add`'s slug, tags, label, title and
+//! - `outage-record --merged SHA --line L`: `add_step`'s slug, tags, label, title and
 //!   detail, one a line.
 //!
 //! The rest:
 //! - `outage-incident`: GitHub's open incidents on a `COMPONENTS` component, `<name> (<impact>)` joined by
-//!   "; " (empty for none), exit 1 when provider-status read no ok or incident row (checks.sh's
-//!   outage_wait).
-//! - `outage-plan --pr N`: the `--dry-run` line.
+//!   "; " (empty for none), exit 1 when provider-status read no ok or incident row (the
+//!   checks wait).
 //! - `outage-probe --slug O/R -- CHECKOUT...`: on a worker, exit 0 when one of the checkouts is that
 //!   repo's and docker answers.
 //! - `outage-worker --slug O/R --pr N --head SHA --base-sha SHA --files F -- CHECKOUT...`: on a worker,
@@ -34,6 +33,7 @@ use agent_core::forge::remote;
 
 use super::checks::TIMED_OUT;
 use super::cli::NO_ANSWER;
+use super::gate::ctx::run;
 use super::plumb::{lastline, push_why};
 use super::pr::{body_of, gh, gh_text, pr_args, Pr, PR_FLAGS};
 use crate::call::{emit, need, strs, Call};
@@ -64,21 +64,20 @@ const TIERS: [&str; 5] = ["unit", "integ", "rust", "notes", "ui"]; // mechanism:
 const REPO_FILE: &str = ".agent-land/outage";
 
 /// The ops this module answers, each with the words it takes (probe and worker take any number).
-pub(super) const OPS: [(&str, usize); 9] = [
+pub(super) const OPS: [(&str, usize); 8] = [
     ("outage-incident", 0),
     ("outage-gate", 0),
     ("outage-run", 0),
     ("outage-note", 0),
     ("outage-recall", 0),
     ("outage-record", 0),
-    ("outage-plan", 0),
     ("outage-probe", 0),
     ("outage-worker", 0),
 ];
 
 /// The flags OP takes.
 pub(super) fn takes(op: &str, k: &str) -> bool {
-    // The entry's queue_op, which names the base on every call.
+    // The landing names the base on every call.
     let of = |own: &[&str]| PR_FLAGS.contains(&k) || k == "--base" || own.contains(&k);
     match op {
         "outage-gate" => of(&["--remote", "--head-ref", "--open-runs"]),
@@ -86,7 +85,6 @@ pub(super) fn takes(op: &str, k: &str) -> bool {
         "outage-note" => of(&["--incident", "--worker", "--tests"]),
         "outage-recall" => of(&[]),
         "outage-record" => of(&["--merged", "--line"]),
-        "outage-plan" => k == "--pr",
         "outage-probe" => k == "--slug",
         "outage-worker" => ["--slug", "--pr", "--head", "--base-sha", "--files"].contains(&k),
         _ => false,
@@ -127,17 +125,11 @@ fn incidents(status: &str) -> Option<String> {
 }
 
 fn read_incidents() -> Option<String> {
-    let bin = Some(crate::var("PROVIDER_STATUS_BIN"))
-        .filter(|b| !b.is_empty())
-        .unwrap_or_else(|| "provider-status".to_string());
-    let out = crate::output(
-        Command::new(bin)
-            .args(["--json", "GitHub"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
-    )
-    .ok()?;
-    incidents(&String::from_utf8_lossy(&out.stdout))
+    let bin = crate::var_or("PROVIDER_STATUS_BIN", "provider-status");
+    let (_, out, _) = run(Command::new(bin)
+        .args(["--json", "GitHub"])
+        .stdin(Stdio::null()));
+    incidents(&out)
 }
 
 /// git in the cwd: its stdout without the trailing newlines, else the line naming the cause.
@@ -146,20 +138,15 @@ fn git(args: &[&str]) -> Result<String, String> {
 }
 
 fn run_text(cmd: &mut Command) -> Result<String, String> {
-    match crate::output(cmd.stdin(Stdio::null())) {
-        Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout)
-            .trim_end_matches('\n')
-            .to_string()),
-        Ok(o) => {
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&o.stdout),
-                String::from_utf8_lossy(&o.stderr)
-            );
-            Err(push_why(text.trim_end_matches('\n')))
-        }
-        Err(e) => Err(e.to_string()),
+    match run(cmd.stdin(Stdio::null())) {
+        (0, out, _) => Ok(out),
+        (_, out, err) => Err(push_why(&both(&out, &err))),
     }
+}
+
+/// A call's stdout then its stderr, one text.
+fn both(out: &str, err: &str) -> String {
+    format!("{out}\n{err}").trim_matches('\n').to_string()
 }
 
 /// Every ruleset that requires checks on `base` lets this caller bypass it (gh's
@@ -299,6 +286,15 @@ fn repo_steps(dir: &str, rev: &str) -> Result<Vec<Line>, String> {
     }
 }
 
+/// `dir`'s checkout made ready to test as `rev`'s `setup` lines say, for a gate that runs its tests.
+pub(super) fn set_up(dir: &str, rev: &str) -> Result<(), String> {
+    let at = Path::new(dir);
+    repo_steps(dir, rev)?
+        .iter()
+        .filter(|l| l.verb == "setup")
+        .try_for_each(|l| run_line(l, at, at, "").map_err(|(_, why)| why))
+}
+
 /// What one tier's pick adds to the run: the unit and integ files, or why the run cannot stand in for
 /// CI. A whole-tier pick refuses: a full local run took 1.5h and failed on host-only tests (lesson
 /// 2026-11-30). So does a change that reaches the rust, notes or ui tier, which need the bigger images
@@ -352,17 +348,15 @@ fn pick(pr: &Pr, remote: &str, base: &str) -> Result<String, String> {
     }
     let mb = git(&["merge-base", "HEAD", &upstream])
         .map_err(|e| format!("git merge-base HEAD {upstream}: {e}"))?;
+    picked(&pr.n, &pick, &mb)
+}
+
+/// The files PICK names for each tier against the merge-base MB, as [`judge_pick`] lets them stand.
+fn picked(n: &str, pick: &str, mb: &str) -> Result<String, String> {
     let mut files = Vec::new();
     for tier in TIERS {
-        let o = crate::output(Command::new(&pick).args([tier, &mb]).stdin(Stdio::null()))
-            .map_err(|e| format!("the test pick, {tier} tier: {e}"))?;
-        files.extend(judge_pick(
-            &pr.n,
-            tier,
-            o.status.success(),
-            &String::from_utf8_lossy(&o.stdout),
-            &String::from_utf8_lossy(&o.stderr),
-        )?);
+        let (rc, out, err) = run(Command::new(pick).args([tier, mb]).stdin(Stdio::null()));
+        files.extend(judge_pick(n, tier, rc == 0, &out, &err)?);
     }
     Ok(files.join(" "))
 }
@@ -371,7 +365,7 @@ fn pick(pr: &Pr, remote: &str, base: &str) -> Result<String, String> {
 // open incident on Actions or Webhooks, a ruleset this caller may bypass, a head with no check and no
 // run that reached the remote the quiet time ago or more, and a pick the worker can run in minutes. Each
 // refusal names the normal landing, which outage_wait carries to recovery. That the caller is the human
-// is checked by the entry, with --admin's.
+// is checked by the landing, with --admin's.
 fn gate(c: &Call, pr: &Pr) -> Result<(String, String), String> {
     let n = &pr.n;
     // gate: al-outage-land
@@ -430,17 +424,22 @@ fn first_worker(ssh: &str, slug: &str) -> Result<(String, Vec<String>), String> 
         &crate::var("AGENT_LAND_OUTAGE_WORKERS"),
         &crate::hosts::this_host(),
     );
+    first_of(&found, ssh, slug)
+}
+
+/// The first of FOUND that outage-probe answers yes on, over SSH.
+fn first_of(
+    found: &[(String, Vec<String>)],
+    ssh: &str,
+    slug: &str,
+) -> Result<(String, Vec<String>), String> {
     let probe = |(w, repos): &(String, Vec<String>)| {
-        crate::status(
-            Command::new(ssh)
-                .args([w, "agent-land", "store", "outage-probe"])
-                .args(["--slug", slug, "--"])
-                .args(repos)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null()),
-        )
-        .is_ok_and(|s| s.success())
+        run(Command::new(ssh)
+            .args([w, "agent-land", "store", "outage-probe"])
+            .args(["--slug", slug, "--"])
+            .args(repos)
+            .stdin(Stdio::null()))
+        .0 == 0
     };
     if let Some(w) = found.iter().find(|w| probe(w)) {
         return Ok(w.clone());
@@ -478,35 +477,27 @@ fn run_on_worker(c: &Call, pr: &Pr) -> Result<(String, String), String> {
     let files = c.flag("--files").unwrap_or("");
     let ssh = crate::hosts::host_run();
     let (w, repos) = first_worker(&ssh, slug)?;
-    let limit = env_secs("AGENT_LAND_OUTAGE_RUN_TIMEOUT", RUN_TIMEOUT_S);
+    let limit = RUN_TIMEOUT_S;
     eprintln!(
         "outage: on {w}: the merge into {}, the {REPO_FILE} checks and the picked files: {}",
         cut(bsha),
         if files.is_empty() { "none" } else { files }
     );
     let secs = limit.to_string();
-    let out = crate::output(
-        Command::new(&ssh)
-            .args([&w, "timeout", &secs, "agent-land", "store", "outage-worker"])
-            .args(["--slug", slug, "--pr", n, "--head", head])
-            .args(["--base-sha", bsha, "--files", files, "--"])
-            .args(&repos)
-            .stdin(Stdio::null()),
-    )
-    .map_err(|e| format!("{ssh}: {e}"))?;
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    if !out.status.success() {
-        let rc = out.status.code().unwrap_or(NO_ANSWER);
+    let (rc, out, err) = run(Command::new(&ssh)
+        .args([&w, "timeout", &secs, "agent-land", "store", "outage-worker"])
+        .args(["--slug", slug, "--pr", n, "--head", head])
+        .args(["--base-sha", bsha, "--files", files, "--"])
+        .args(&repos)
+        .stdin(Stdio::null()));
+    let text = both(&out, &err);
+    if rc != 0 {
         return Err(failed_run(n, &w, rc, limit, &text));
     }
     Ok((counted(&text).unwrap_or("").to_string(), w))
 }
 
-/// The forge's name as the entry says it.
+/// The forge's name as a landing says it.
 fn api(pr: &Pr) -> &'static str {
     if pr.fj.is_empty() {
         "gh"
@@ -550,7 +541,7 @@ fn recall(pr: &Pr) {
     let n = &pr.n;
     match body_of(pr) {
         Ok(body) => {
-            if let Some(l) = body.lines().find(|l| l.starts_with(MARK)) {
+            if let Some(l) = recalled(&body) {
                 emit(l);
             }
         }
@@ -559,6 +550,11 @@ fn recall(pr: &Pr) {
             api(pr)
         ),
     }
+}
+
+/// The Outage-land line of BODY.
+fn recalled(body: &str) -> Option<&str> {
+    body.lines().find(|l| l.starts_with(MARK))
 }
 
 /// A merge with an Outage-land line had no CI judge it, so one item, held `RECHECK_S`, runs tests.yml on
@@ -585,9 +581,9 @@ fn record(pr: &Pr, base: &str, merged: &str, line: &str, now: i64) -> [String; 5
 }
 
 /// The `--dry-run` line.
-fn plan(pr: &str) -> String {
+pub(super) fn plan(pr: &str) -> String {
     let quiet = env_secs("AGENT_LAND_OUTAGE_QUIET", QUIET_S);
-    let limit = env_secs("AGENT_LAND_OUTAGE_RUN_TIMEOUT", RUN_TIMEOUT_S);
+    let limit = RUN_TIMEOUT_S;
     let given = crate::var("AGENT_LAND_OUTAGE_WORKERS");
     let workers = if given.is_empty() {
         "the roster peers but the workstation"
@@ -866,10 +862,6 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
             for field in record(&pr, flag("--base"), flag("--merged"), flag("--line"), now) {
                 emit(field);
             }
-            0
-        }
-        "outage-plan" => {
-            emit(plan(&pr.n));
             0
         }
         "outage-probe" => probe(c)?,

@@ -32,6 +32,8 @@ const waitQ = queryTab("waiting", {
   draw() {
     renderBadge();
     if (st.tab === "flow") qst.render();
+    // Log Day's waiting tile takes its link from this read.
+    if (logShows("day")) renderLog();
   },
 });
 // Resolves when the read has landed.
@@ -136,7 +138,7 @@ function askCard(n) {
   const a = n.ask;
   const owner = st.agents.find((x) => a.claude_session && x.session === a.claude_session);
   const from = owner ? owner.short || owner.target : a.session;
-  // What follows the question: its context, its preview images (`mkt draft`), the judge's view,
+  // What follows the question: its context, its preview images, the judge's view,
   // then the answers.
   const prev = (a.previews || []).map((p, i) => `<a href="/api/asks/${encodeURIComponent(a.id)}/preview/${i}" target="_blank" rel="noopener">` +
     `<img src="/api/asks/${encodeURIComponent(a.id)}/preview/${i}" alt="${esc(p)}" loading="lazy"></a>`).join("");

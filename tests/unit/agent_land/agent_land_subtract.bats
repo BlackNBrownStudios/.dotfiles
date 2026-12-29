@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# agent-land: the subtract gate (subtract_gate, the store's body-removed op): a PR body's one Removed: line names
-# in backticks what the diff deletes, or says why nothing could go. gh, git and notes are stubbed (common.bash);
-# hunks.head is what `git diff -U0 <merge-base> HEAD -- :/` prints.
+# agent-land: the subtract gate (land/body.rs removed): a PR body's one Removed: line names
+# in backticks what the diff deletes, or says why nothing could go, with a Cleanup: line when it adds code. gh,
+# git and notes are stubbed (common.bash); hunks.head is what `git diff -U0 <merge-base> HEAD -- :/` prints, head.files what `git diff --summary` does.
 
 load 'common'
 
@@ -29,28 +29,34 @@ load 'common'
   printf 'diff --git a/a.sh b/a.sh\n--- a/a.sh\n+++ b/a.sh\n@@ -3 +3 @@\n-old_fn() { :; }\n+kept_fn() { :; }\n' >"$NOTES_FIXTURE/hunks.head"
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial 'subtract failed: "Removed:" names kept_fn but this change deletes no line or file of it'
+  assert_output --partial 'subtract failed: "Removed:" names kept_fn but this change deletes no line of it, or neither deletes nor shrinks its file'
   run grep -c 'pr merge' "$LOG"
   assert_output 0
 }
 
-@test "subtract: none needs a why, prose with no backticked name is refused, and two lines are one too many" {
-  printf 'The change.\n\nRemoved: none\n' >"$NOTES_FIXTURE/body"
+@test "subtract: a named file the change leaves whole is refused though a deleted caller line names it (ar-11173)" {
+  printf 'The change.\n\nRemoved: `lib/old.sh`\n' >"$NOTES_FIXTURE/body"
+  printf 'lib/old.sh\nmain.sh\n' >"$NOTES_FIXTURE/tree"
+  printf 'diff --git a/main.sh b/main.sh\n--- a/main.sh\n+++ b/main.sh\n@@ -1 +1 @@\n-. lib/old.sh\n+. lib/new.sh\n' >"$NOTES_FIXTURE/hunks.head"
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial 'gives no why'
-  printf 'The change.\n\nRemoved: the jq bodies of those five\n' >"$NOTES_FIXTURE/body"
+  assert_output --partial 'subtract failed: "Removed:" names lib/old.sh but'
+  run grep -c 'pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "subtract: a Cleanup: line naming a row this landing closes is refused, one a --partial leaves open is not" {
+  printf ' create mode 100644 lib/new.sh\n' >"$NOTES_FIXTURE/head.files"
+  mkdir -p "$HOME/.notes/lab/projects/current/x"
+  printf -- '- [ ] refactor: delete old_fn #high <!-- id:hc-1 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
+  item ship human '' '' x:hc-1
+  printf 'The change.\n\nRemoved: none, the old path stays for now\nCleanup: hc-1 old_fn\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial 'names nothing in backticks'
-  printf 'The change.\n\nRemoved: `a`\nRemoved: none, it adds a verb\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial '2 "Removed:" lines in the PR body: keep one'
-  printf 'The change.\n\nRemoved: nothing, the fix edits one guard in place\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
+  assert_output --partial 'subtract failed: Cleanup: hc-1 is a row this landing closes'
+  run "$LAND" 42 --item ship --partial
   assert_success
-  assert_output --partial 'subtract: none, the fix edits one guard in place'
+  assert_output --partial 'hc-1 owes old_fn'
 }
 
 @test "subtract: a PR already merged is only recorded, so its body is not held to the line" {

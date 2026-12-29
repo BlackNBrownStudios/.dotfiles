@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # agentctl-docs-cleanup queues its pass where the queue lets it start (high, tagged cleanup), and a
-# pass that sat queued past DOCS_CLEANUP_STARVED_DAYS is a failure, not another quiet NOOP night.
+# pass that sat queued past STARVED_DAYS (agentctl-docs-cleanup) is a failure, not another quiet NOOP night.
 # A pass the add filed as a board row (exit 5, QUEUE.md "Admission") and left unstarted that long is starved the same way. agent-queue, notes and skill-drift are stubs; the stub queue records what it was asked to add.
 # Each drifted area is its own pass, add and row line (ar-5138): the stub baseline drifts in docs alone unless SKILLS_JSON adds a skills finding.
 
@@ -49,7 +49,7 @@ STUB
 case "$1" in
   --json) if [ -n "${SKILLS_JSON:-}" ]; then echo "$SKILLS_JSON"; else echo '{"findings":[]}'; fi ;;
   --docs) echo '{"drift":3}' ;;
-  --dups) echo '{"pairs":60,"max":60,"over":0}' ;;
+  --dups) echo '{"pairs":0}' ;;
 esac
 STUB
   chmod +x "$BIN"/*

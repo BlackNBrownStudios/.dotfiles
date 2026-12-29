@@ -13,11 +13,8 @@ setup() {
   # The host's own claude processes count as live sessions, which now move the rank.
   export CLAUDE_ACCT_PROC="$SANDBOX/proc"
   export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
-  # the verdicts below are at a week held to its reset, a standing 0 over pace.conf's allowance,
-  # which has its own tests (settings.bats pins the row format), and every test source alerts over pace
-  # (source.ALERT all: the registry default names the shipped sources, not these)
+  # no live override: a test that needs one writes its own row (settings.bats pins the row format)
   export SETTINGS_OVERRIDES="$SANDBOX/overrides" SETTINGS_BIN="$REPO_ROOT/.local/bin/settings"
-  printf 'pace.BURN_OVER_PCT|0|0||test\nsource.ALERT|all|0||test\n' > "$SETTINGS_OVERRIDES"
   # the verdicts below are at 5 points of slack and 10 kept back, held in a copy of pace.conf so a
   # verdict's arithmetic does not move when the shipped numbers do (10 and 7 since 2026-12-08)
   sed -e 's/^PACE_SLACK_PCT=.*/PACE_SLACK_PCT=5/' -e 's/^RESERVE_PCT=.*/RESERVE_PCT=10/' \
@@ -31,9 +28,11 @@ setup() {
   chmod +x "$SANDBOX/bin/curl" "$SANDBOX/bin/claude"
 }
 
-# session_rates RATE -- the queue-item and Claude session rates (pace.SESSION_RATE, pace.CLAUDE_SESSION_RATE)
-# held at RATE as standing overrides, so a verdict's arithmetic does not move when pace.conf's numbers do
-session_rates() { printf 'pace.SESSION_RATE|%s|0||test\npace.CLAUDE_SESSION_RATE|%s|0||test\n' "$1" "$1" >> "$SETTINGS_OVERRIDES"; }
+# session_rates RATE -- measured rates kept for Claude and the test's paced Codex source.
+session_rates() {
+  printf '%s\n' "$1" > "$XDG_CACHE_HOME/claude-acct/session_rate"
+  printf '%s\n' "$1" > "$XDG_CACHE_HOME/claude-acct/session_rate.codex"
+}
 
 # usage <account> <5h%> <7d%> [resets_at] -- a fresh cached answer from the usage endpoint;
 # without resets_at the week counts as fully ahead

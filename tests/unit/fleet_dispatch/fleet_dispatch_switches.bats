@@ -29,23 +29,22 @@ SW
 @test "a live dispatch.* setting beats its conf line and the environment beats both; a malformed row exits 78 naming it" {
   export SETTINGS_OVERRIDES="$SANDBOX/overrides"
   local conf_value
-  conf_value=$(sed -n 's/^DISPATCH_FIX_TRIES=//p' "$DISPATCH_CONF")
+  conf_value=$(sed -n 's/^DISPATCH_YOUNG_SESSION_MIB=//p' "$DISPATCH_CONF")
   # negative control: no override, the conf line
-  unset DISPATCH_FIX_TRIES
+  unset DISPATCH_YOUNG_SESSION_MIB
   dispatch_conf_load
-  assert_equal "$DISPATCH_FIX_TRIES" "$conf_value"
-  printf 'dispatch.FIX_TRIES|%s|0||test\n' "$((conf_value + 7))" > "$SETTINGS_OVERRIDES"
-  unset DISPATCH_FIX_TRIES
+  assert_equal "$DISPATCH_YOUNG_SESSION_MIB" "$conf_value"
+  printf 'dispatch.YOUNG_SESSION_MIB|%s|0||test\n' "$((conf_value + 7))" > "$SETTINGS_OVERRIDES"
+  unset DISPATCH_YOUNG_SESSION_MIB
   dispatch_conf_load
-  assert_equal "$DISPATCH_FIX_TRIES" "$((conf_value + 7))"
-  assert_equal "$(dispatch_conf_value "$DISPATCH_CONF" DISPATCH_FIX_TRIES)" "$((conf_value + 7))"
-  DISPATCH_FIX_TRIES=2
+  assert_equal "$DISPATCH_YOUNG_SESSION_MIB" "$((conf_value + 7))"
+  DISPATCH_YOUNG_SESSION_MIB=2
   dispatch_conf_load
-  assert_equal "$DISPATCH_FIX_TRIES" 2
-  printf 'dispatch.FIX_TRIES|many|0||test\n' > "$SETTINGS_OVERRIDES"
-  run env -u DISPATCH_FIX_TRIES "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$DISPATCH_YOUNG_SESSION_MIB" 2
+  printf 'dispatch.YOUNG_SESSION_MIB|many|0||test\n' > "$SETTINGS_OVERRIDES"
+  run env -u DISPATCH_YOUNG_SESSION_MIB "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_failure 78
-  assert_output --partial "a dispatch.FIX_TRIES row in $SETTINGS_OVERRIDES"
+  assert_output --partial "a dispatch.YOUNG_SESSION_MIB row in $SETTINGS_OVERRIDES"
 }
 
 @test "a worker's tier ceiling is its workers.json max_tier, capped at the unattended ceiling, and a file that is no object names no worker" {

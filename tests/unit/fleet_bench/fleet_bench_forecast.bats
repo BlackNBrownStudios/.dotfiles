@@ -18,8 +18,10 @@ merge_repo() {
   git -C "$dir" remote set-head origin main
 }
 
+# live_merges: the platform clone and its sampled project; the PR store does not list its repo
 live_merges() {
   unset BENCH_MERGES_TSV
+  ss_answer prs.rc 3
   export BENCH_PROJECT_MAP="$SANDBOX/map.json"
   mkdir -p "$FLEET_BENCH_DIR"
   merge_repo "$SANDBOX/plat" $((T0 - 108000)) $((T0 - 1800))
@@ -27,11 +29,48 @@ live_merges() {
   printf '{"epoch":%s,"project":"platform","bucket":"WORKING"}\n' $((T0 - 600)) $((T0 - 118000)) > "$FLEET_BENCH_DIR/progress.jsonl"
 }
 
-@test "throughput: merges come from git, reaching a repo through another spelling in the map" {
+@test "throughput: merges of a repo the PR store does not list come from git, reaching a repo through another spelling in the map" {
   live_merges
   BENCH_NOW=$T0 run "$SUBJECT" throughput
   assert_success
   assert_output --partial 'merges/h: platform 0.5'
+}
+
+@test "throughput: a PR counts at its merged_at, not at the older date of the commit its landing pushed (ar-11458)" {
+  live_merges
+  # Built at 11:14Z, merged at 22:14Z: the head's commit is 11 hours older than its merge.
+  local built merged now sha
+  built=$(date -ud '2026-12-22T11:14:48Z' +%s) merged=$(date -ud '2026-12-22T22:14:10Z' +%s) now=$(date -ud '2026-12-22T23:00:00Z' +%s)
+  GIT_AUTHOR_DATE="$built +0000" GIT_COMMITTER_DATE="$built +0000" git -C "$SANDBOX/plat" -c user.name=t -c user.email=t@t commit -q --allow-empty -m queued
+  git -C "$SANDBOX/plat" push -q origin HEAD:main
+  sha=$(git -C "$SANDBOX/plat" rev-parse HEAD)
+  printf '{"epoch":%s,"project":"platform","bucket":"WORKING"}\n' $((now - 600)) >> "$FLEET_BENCH_DIR/progress.jsonl"
+  # NEGATIVE CONTROL: by commit date alone the hour reads no merge
+  run "$SUBJECT" store merge-rows --until "$now" --since $((now - 3600))
+  assert_success
+  refute_output --partial platform
+  ss_answer prs.rc 0
+  ss_answer prs.out "[{\"base\":\"main\",\"merged_at\":\"2026-12-22T22:14:10Z\",\"merge_sha\":\"$sha\"}]"
+  run "$SUBJECT" store merge-rows --until "$now" --since $((now - 3600))
+  assert_success
+  assert_output "platform	$merged"
+}
+
+@test "throughput: a push under a head whose commit is older than the window still counts (ar-11458)" {
+  live_merges
+  local old=$((T0 - 40000))
+  GIT_AUTHOR_DATE="$old +0000" GIT_COMMITTER_DATE="$old +0000" git -C "$SANDBOX/plat" -c user.name=t -c user.email=t@t commit -q --allow-empty -m queued
+  git -C "$SANDBOX/plat" push -q origin HEAD:main
+  run "$SUBJECT" store merge-rows --until "$T0" --since $((T0 - 7200))
+  assert_success
+  assert_output "platform	$((T0 - 1800))"
+}
+
+@test "throughput: a PR store that cannot be read leaves the merges unread, never counted by commit date" {
+  live_merges
+  ss_answer prs.rc 1
+  BENCH_NOW=$T0 run "$SUBJECT" throughput
+  assert_line 'merges unread (no mapped repo, no clone here that fetches, or no PR store read): platform'
 }
 
 @test "throughput: --from older than a day counts the whole window" {
@@ -47,7 +86,7 @@ live_merges() {
   assert_success
   assert_line 'merges: none in the repos read'
   refute_line 'merges: none'
-  assert_line 'merges unread (no mapped repo, or no clone here that fetches): platform'
+  assert_line 'merges unread (no mapped repo, no clone here that fetches, or no PR store read): platform'
 }
 
 @test "throughput: a readable repo keeps its merges/h beside an unmapped project's unread line (nc-56)" {
@@ -55,7 +94,7 @@ live_merges() {
   printf '{"epoch":%s,"project":"unmapped","bucket":"WORKING"}\n' $((T0 - 600)) >> "$FLEET_BENCH_DIR/progress.jsonl"
   BENCH_NOW=$T0 run "$SUBJECT" throughput
   assert_line 'merges/h: platform 0.5'
-  assert_line 'merges unread (no mapped repo, or no clone here that fetches): unmapped'
+  assert_line 'merges unread (no mapped repo, no clone here that fetches, or no PR store read): unmapped'
 }
 
 @test "throughput: an unreadable project map is named as such, never as a project (nc-56)" {
@@ -302,15 +341,15 @@ rowp() {
 }
 
 @test "forecast says not draining when inflow is at or above burn, and gives a drain time otherwise" {
-  row a lab/game-agent-1:1 0 2 > "$SNAP"; sample_at 0
-  row a lab/game-agent-1:1 1 6 > "$SNAP"; sample_at 3600
-  BENCH_WINDOW_H=1 BENCH_NOW=$((T0 + 3600)) run "$SUBJECT" forecast
+  row a lab/game-agent-1:1 0 26 > "$SNAP"; sample_at 0
+  row a lab/game-agent-1:1 24 122 > "$SNAP"; sample_at 86400
+  BENCH_NOW=$((T0 + 86400)) run "$SUBJECT" forecast
   assert_line --partial 'drain: not draining at current inflow (in 4/h, out 1/h)'
-  row a lab/game-agent-1:1 5 6 > "$SNAP"; sample_at 7200
-  BENCH_WINDOW_H=1 BENCH_NOW=$((T0 + 7200)) run "$SUBJECT" forecast --json
-  # 1 open at 4/h out and none in: a quarter hour
-  run jq -c '.drain | [.out_per_h, .in_per_h, .epoch - '"$((T0 + 7200))"']' <<<"$output"
-  assert_output '[4,0,900]'
+  row a lab/game-agent-1:1 120 122 > "$SNAP"; sample_at 172800
+  BENCH_NOW=$((T0 + 172800)) run "$SUBJECT" forecast --json
+  # 2 open at 4/h out and none in: half an hour
+  run jq -c '.drain | [.out_per_h, .in_per_h, .epoch - '"$((T0 + 172800))"']' <<<"$output"
+  assert_output '[4,0,1800]'
 }
 
 @test "forecast --baseline freezes one labelled line with the queue, and a dead queue still forecasts" {
@@ -361,14 +400,14 @@ rowp() {
   assert_line --partial 'queue:game  q2'
 }
 
-@test "forecast reads the slot count from the pace target dispatch published, never a conf number (ar-4200)" {
+@test "forecast reads the slot count from the run units dispatch published, never a conf number (ar-4200)" {
   row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
   iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
   items_stub \
     '{"slug":"q1","project":"game","mode":"oneshot","state":"queued","queued":"'"$(iso "$T0")"'"}' \
     '{"slug":"q2","project":"game","mode":"oneshot","state":"queued","queued":"'"$(iso "$T0")"'"}'
   # the accounts carry 2 now: the slots are the last pass's headroom target, from stats
-  printf '#!/bin/sh\necho "{\\"room_max_live\\":2}"\n' > "$SANDBOX/bin/stats-stub"; chmod +x "$SANDBOX/bin/stats-stub"
+  printf '#!/bin/sh\necho "{\\"room_slots\\":2}"\n' > "$SANDBOX/bin/stats-stub"; chmod +x "$SANDBOX/bin/stats-stub"
   unset BENCH_QUEUE_SLOTS
   BENCH_DISPATCH_STATS_CMD=stats-stub BENCH_ITEMS_CMD=items-stub BENCH_NOW=$((T0 + 600)) run bash -c '"$0" forecast --json 2>/dev/null' "$SUBJECT"
   assert_success
@@ -380,7 +419,7 @@ rowp() {
   assert_success
   assert_line --partial "the dispatcher's slot count is unread, zero or stale"
   # a zero target and a failing stats read the same: one slot, said out loud
-  printf '#!/bin/sh\necho "{\\"room_max_live\\":0}"\n' > "$SANDBOX/bin/stats-stub"
+  printf '#!/bin/sh\necho "{\\"room_slots\\":0}"\n' > "$SANDBOX/bin/stats-stub"
   BENCH_DISPATCH_STATS_CMD=stats-stub BENCH_ITEMS_CMD=items-stub BENCH_NOW=$((T0 + 600)) run "$SUBJECT" forecast
   assert_line --partial "the dispatcher's slot count is unread, zero or stale"
   BENCH_DISPATCH_STATS_CMD=false BENCH_ITEMS_CMD=items-stub BENCH_NOW=$((T0 + 600)) run "$SUBJECT" forecast
@@ -444,12 +483,12 @@ rowp() {
   BENCH_NOW=$((T0 + 60)) "$SUBJECT" forecast --baseline open 2>/dev/null >/dev/null
   { rowp a lab/game-agent-1:1 2 3 pa; rowp b lab/game-agent-2:1 2 2 pb true; rowp c lab/game-agent-3:1 1 5 pc; } > "$SNAP"; sample_at 7200
   { rowp a lab/game-agent-1:1 3 3 pa true; rowp c lab/game-agent-3:1 2 5 pc; } > "$SNAP"
-  BENCH_FORECAST_HORIZON_H=4 sample_at 9000
+  sample_at 9000
   # done: a and b were gone from the first sample after it (only c was sampled), so both ended then
   run jq -sc 'map({label, resolved_by, gone, actual_last: (.actual_last - '"$T0"'), ratio_p50})' "$FLEET_BENCH_DIR/forecast-scores.jsonl"
   assert_output '[{"label":"done","resolved_by":"all done","gone":2,"actual_last":60,"ratio_p50":0.01}]'
-  BENCH_FORECAST_HORIZON_H=4 sample_at 9600
-  BENCH_FORECAST_HORIZON_H=4 sample_at 14460
+  sample_at 9600
+  sample_at 172860
   run jq -sc 'map({label, resolved_by, bound, open})' "$FLEET_BENCH_DIR/forecast-scores.jsonl"
   assert_output '[{"label":"done","resolved_by":"all done","bound":"exact","open":0},{"label":"open","resolved_by":"horizon","bound":"lower","open":1}]'
   run "$SUBJECT" report
@@ -462,7 +501,7 @@ rowp() {
   BENCH_NOW=$T0 "$SUBJECT" forecast --baseline real 2>/dev/null >/dev/null
   printf '%s\n' '{"label":"empty","made_epoch":'"$T0"',"last_p50":null,"last_slow":null,"drain":{"in_per_h":1,"epoch":null},"schedule":[]}' \
     '{"label":"legacy","made_epoch":'"$T0"',"last_p50":null,"last_slow":null,"drain":{"in_per_h":1,"epoch":null}}' >> "$FLEET_BENCH_DIR/forecasts.jsonl"
-  BENCH_FORECAST_HORIZON_H=1 run sample_at 7200
+  run sample_at 172800
   assert_success
   refute_output --partial 'cannot be subtracted'
   run outcome
@@ -639,7 +678,7 @@ epics_fixture() {
   epics_fixture
   row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
   printf '#!/usr/bin/env bash\necho q >> "%s"\ncat "%s"\n' "$SANDBOX/calls" "$SANDBOX/all-items.jsonl" > "$SANDBOX/bin/all-items-stub"
-  printf '#!/bin/sh\necho s >> "%s"\necho "{\\"room_max_live\\":1}"\n' "$SANDBOX/calls" > "$SANDBOX/bin/stats-stub"
+  printf '#!/bin/sh\necho s >> "%s"\necho "{\\"room_slots\\":1}"\n' "$SANDBOX/calls" > "$SANDBOX/bin/stats-stub"
   chmod +x "$SANDBOX/bin/all-items-stub" "$SANDBOX/bin/stats-stub"
   unset BENCH_QUEUE_SLOTS
   : > "$SANDBOX/calls"
@@ -658,7 +697,7 @@ epics_fixture() {
 @test "epics runs a failing stats read once a call, not once per section, and answers as stats with no target (ar-9142)" {
   epics_fixture
   row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
-  printf '#!/bin/sh\necho s >> "%s"\necho "{\\"room_max_live\\":5}"\nexit 124\n' "$SANDBOX/calls" > "$SANDBOX/bin/stats-fail"
+  printf '#!/bin/sh\necho s >> "%s"\necho "{\\"room_slots\\":5}"\nexit 124\n' "$SANDBOX/calls" > "$SANDBOX/bin/stats-fail"
   printf '#!/bin/sh\necho "{}"\n' > "$SANDBOX/bin/stats-none"
   chmod +x "$SANDBOX/bin/stats-fail" "$SANDBOX/bin/stats-none"
   unset BENCH_QUEUE_SLOTS

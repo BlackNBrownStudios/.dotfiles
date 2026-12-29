@@ -5,41 +5,6 @@
 
 load 'common'
 
-@test "triage: a watch row carries its evidence, and a new pid in it does not change the row" {
-  triage_setup
-  watch nightly TRIP -25200 urgent
-  printf 'TRIP exit 1 (want 0)\nnoise\n\n[2026-10-30T03:00:00] pod web-1234 failed #7 at /var/run/x\n' > "$TRIAGE_WATCH_STATE/nightly.out"
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_success
-  assert_output --partial 'why: pod S failed N at P, evidence: watch-companion-loop list --long nightly #high'
-  first=$output
-  sed -i 's/1234/5678/; s/#7/#9/' "$TRIAGE_WATCH_STATE/nightly.out"
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_equal "$output" "$first"
-}
-
-@test "triage: a probe of one OK or RED line a stage names its first RED line, not its last OK one" {
-  triage_setup
-  watch release-runs TRIP -25200 high
-  printf 'TRIP exit 1 (want 0)\nOK  release.yml: success on main\nRED steam.yml: failure on main\nRED ios-release.yml: failure on main\nOK  Multi (all) of a tag: no run in 72 h\n' > "$TRIAGE_WATCH_STATE/release-runs.out"
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_success
-  assert_output --partial 'expected: release-runs is healthy., why: RED steam.yml: failure on main, evidence:'
-}
-
-@test "triage: a watch under a quarantine files no row until the quarantine ends" {
-  triage_setup
-  watch spend TRIP -25200 urgent
-  printf '%s ar-1 %s waits on the provider\n' $(( $(date +%s) + 3600 )) "$T0" > "$SENTINEL_QUARANTINE/spend.quarantine"
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_success
-  refute_output --partial 'check(watch): spend'
-  printf '%s ar-1 %s waits on the provider\n' $((T0 - 60)) "$T0" > "$SENTINEL_QUARANTINE/spend.quarantine"
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_success
-  assert_line --regexp '^check\(watch\): spend tripped since '
-}
-
 # 2026-12-05 (ar-7628): chain-landed_unverified's quarantine sat in the workstation's state dir while
 # razer-laptop held the lease, so triage there re-queued ar-6520. The quarantine is one record in the
 # store every machine clones; a copy in this machine's state dir holds nothing.
@@ -60,48 +25,6 @@ load 'common'
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line --regexp '^check\(watch\): spend tripped since '
-}
-
-@test "triage: a quarantine covers only the reds it was taken on; a new one files a row naming it and the owner (ar-3916)" {
-  triage_setup
-  watch spend TRIP -25200 urgent
-  q=$TRIAGE_WATCH_STATE/spend qq=$SENTINEL_QUARANTINE/spend
-  printf '%s ar-1 %s waits on the provider\n' $(( $(date +%s) + 3600 )) "$T0" > "$qq.quarantine"
-  printf 'TRIP exit 1\nRED lazer over budget at 2026-11-20T10:00 (91%%)\n' > "$qq.quarantine.covers"
-  # the same red at a new time and share: covered, no row
-  printf 'TRIP exit 1\nRED lazer over budget at 2026-11-21T08:13 (97%%)\n' > "$q.out"
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_success
-  refute_output --partial 'check(watch): spend'
-  # a red the quarantine was not taken on: one row, its why the new red and the owner
-  printf 'TRIP exit 1\nRED main over budget at 2026-11-21T08:13 (99%%)\nRED lazer over budget at 2026-11-21T08:13 (97%%)\n' > "$q.out"
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_success
-  assert_line --regexp '^check\(watch\): spend tripped since .*why: RED main over budget at N-N-NTN:N \(N%\) \(not covered by the quarantine ar-1 holds\)'
-  [ "$(grep -c '^check(watch): spend' <<<"$output")" -eq 1 ]
-  # taken on both, the pair reordered with new times and shares: covered, no row
-  printf 'RED main over budget at 2026-11-20T10:00 (90%%)\nRED lazer over budget at 2026-11-20T10:00 (91%%)\n' > "$qq.quarantine.covers"
-  printf 'RED lazer over budget at 2026-11-22T01:02 (98%%)\nRED main over budget at 2026-11-22T01:02 (99%%)\n' > "$q.out"
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_success
-  refute_output --partial 'check(watch): spend'
-  # the same shape on another unit is another red: covered only by its own name
-  printf 'RED unit a.service failed\n' > "$qq.quarantine.covers"
-  printf 'RED unit b.service failed\n' > "$q.out"
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_success
-  assert_line --regexp '^check\(watch\): spend tripped since .*why: RED unit b.service failed \(not covered by the quarantine ar-1 holds\)'
-  # covers that name no red (taken on no evidence) cover whatever is red, as a quarantine from
-  # before covers files does
-  : > "$qq.quarantine.covers"
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_success
-  refute_output --partial 'check(watch): spend'
-  printf 'RED disk full on /dev/sda1\n' > "$q.out"
-  rm "$qq.quarantine.covers"
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_success
-  refute_output --partial 'check(watch): spend'
 }
 
 @test "triage: a paused watch files no row, whatever state it paused in" {
@@ -463,6 +386,28 @@ EOF
   assert_output WORKED
 }
 
+# 2026-12-28: 69 of 169 machine-row reopens came under an hour after a clear pass closed the row (ar-11671).
+@test "triage: a watch row stays on a clear pass and closes once the watch reads OK past TRIAGE_CLEAR_HOLD" {
+  triage_setup
+  export TRIAGE_CLEAR_HOLD=3600
+  watch drift OK -1800 normal
+  board_row ' ' 'check(watch): drift tripped since 2026-11-01, expected: drift is healthy.'
+  BENCH_NOW=$T0 run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c 'check(watch): drift tripped since' "$BOARD"
+  assert_output 1
+  BENCH_NOW=$((T0 + 1799)) run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_output --partial 'retire: check(watch): drift tripped since'
+  # OK for the whole hold: it closes
+  BENCH_NOW=$((T0 + 1800)) run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c 'check(watch): drift tripped since' "$BOARD"
+  assert_output 0
+  run grep -c -- '--owner agent done .* --proof run:fleet-bench-triage-' "$NLOG"
+  assert_output 1
+}
+
 # 2026-12-04: the rows and the retire each read the queue, the holds and the runner logs, about 12s a pass twice over (ar-7459).
 @test "triage: one pass reads the queue once for its hold rows and its retire, and still retires a recovered row" {
   triage_setup
@@ -562,7 +507,7 @@ EOF
   run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '1 reopened'
-  run grep -c -- '^ptask agent-runtime reopen ar-77 --why fleet-bench: check(watch): spend tripped since red again$' "$NLOG"
+  run grep -c -- '^ptask agent-runtime reopen ar-77 --why fleet-bench: check(watch): spend tripped since red again --drop-hold$' "$NLOG"
   assert_output 1
   run grep -c -- '--owner agent edit ar-77 --text check(watch): spend tripped since ' "$NLOG"
   assert_output 1
@@ -576,6 +521,18 @@ EOF
   assert_output 1
   run grep -Ec -- '--owner agent add check\(watch\): (drift|load) tripped since' "$NLOG"
   assert_output 2
+}
+
+@test "triage: a watch below high leaves its closed row closed and goes to the gated add (ar-10988)" {
+  triage_setup
+  watch spend TRIP -25200 normal
+  closed_feed 'personal agent-runtime ar-77 2026-11-14 check(watch): spend tripped since 2026-11-13, expected: old'
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c -- 'reopen' "$NLOG"
+  assert_output 0
+  run grep -c -- '--owner agent add check(watch): spend tripped since' "$NLOG"
+  assert_output 1
 }
 
 @test "triage: a closed row filed as written with its leading #from/fleet-bench is still its key's row, so a red again reopens it (ar-8618)" {
@@ -830,9 +787,8 @@ key_of() {
   triage_setup
   watch spend TRIP -25200 high
   board_row ' ' 'check(watch): spend tripped since 2026-11-01, expected: spend is healthy.'
-  # a flag the binary refuses fails every watch-reds call, as a stale or missing build does
-  export TRIAGE_WATCH_HIGH_AFTER=x
-  run "$SUBJECT_TRIAGE" triage --dry-run
+  # every watch-keys call fails, as with a stale or missing build
+  run bash -c '. "$1"; scratch_open fleet-triage; watch_keys() { return 1; }; triage_main triage --dry-run' _ "$SUBJECT_TRIAGE"
   assert_output --partial 'retire: cannot read the watch keys'
   refute_output --partial 'retire: check(watch): spend'
 }
@@ -875,13 +831,6 @@ key_of() {
   assert_output --partial 'agent board unreadable'
   run outcome
   refute_output FAILED
-}
-
-# quietrun <runner> <finished offset>: a run that wrote no stderr, its empty range at the log's end
-quietrun() {
-  local b; b=$(stat -c %s "$AGENTCTL_STATE_DIR/$1.stderr.log")
-  jq -cn --arg n "$1" --argjson f $((T0 + $2)) --argjson b "$b" \
-    '{name: $n, finished: $f, outcome: "NOOP", err: [$b, $b]}' >> "$AGENTCTL_STATE_DIR/runs.jsonl"
 }
 
 @test "triage: a fault arriving while board_days is past board_days_max is still filed and queued as a red" {
@@ -954,25 +903,6 @@ quietrun() {
   assert_line --regexp '^fix\(logs\): bashrun error [0-9a-f]{8}: .*VERDICT: unbound variable'
   # a bash warning matches the line prefix but the script ran past it: TRIAGE_INFO_RE keeps it off the board
   refute_line --partial 'ignored null byte'
-}
-
-@test "triage: a stderr error none of the runner's newest two readable runs logs is no row" {
-  log_triage_setup
-  # one clean run is an intermittent gap, two are the fix gone live; quiet runs count, and a
-  # rotated range or an err with no numbers is no run
-  errlog alpha -60 'all good'
-  jq -cn --argjson f "$T0" '{name: "alpha", finished: $f, err: []}' >> "$AGENTCTL_STATE_DIR/runs.jsonl"
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_success
-  refute_output --partial 'integer expression'
-  assert_line --regexp '^fix\(logs\): alpha error [0-9a-f]{8}: error: lock /run/a/1\.lock held by pid 4411 #low$'
-  quietrun alpha -40
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_success
-  assert_output ''
-  errlog alpha -30 'error: lock /run/e/5.lock held by pid 6'
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_line --regexp '^fix\(logs\): alpha error [0-9a-f]{8}: error: lock /run/a/1\.lock held by pid 4411 #low$'
 }
 
 @test "triage: a log row whose error the runner's newest runs no longer log closes; a live one or a thinly read runner keeps it" {

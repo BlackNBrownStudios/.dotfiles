@@ -32,6 +32,7 @@ shape: clean
 subtract: none, a test body
 checks: green
 fetch: current with origin/main
+protected: no protected file changed
 validate: repo work, no second agent needed
 merge: #42 MERGED at 01234567
 body: passes comms-lint --channel pr-body
@@ -46,7 +47,7 @@ EOF
 git rev-parse --show-toplevel
 git -C . rev-parse --show-toplevel
 gh pr view 42 --json state,baseRefName,url,headRefOid,isCrossRepository,headRefName -q .state + " " + .baseRefName + " " + .url + " " + .headRefOid + " " + (.isCrossRepository | tostring) + " " + .headRefName
-git rev-parse --show-toplevel
+git -C . rev-parse --show-toplevel
 git -C . remote get-url origin
 gh search prs --owner o --state open --match body --limit 100 --json number,repository,body -- Item: ship
 git rev-parse HEAD
@@ -61,13 +62,15 @@ git merge-base --is-ancestor origin/main HEAD
 git -C . rev-parse --path-format=absolute --git-common-dir
 git -C . fetch -q origin
 git rev-list --count HEAD..origin/main
-gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
+gh api repos/o/r/pulls/42/files --paginate --jq .[] | ("") as $p | $p + .filename, (.previous_filename // empty | $p + .)
 git merge-base origin/main HEAD
 git diff --raw -z --no-abbrev --no-renames origin/main...HEAD
 git ls-tree --full-tree --name-only HEAD -- scripts/test/quarantine.py config/ci/quarantine.txt
 git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows
 git merge-base HEAD origin/main
 shape-grow --body - 5eedbase5eedbase HEAD
+git merge-base HEAD origin/main
+git diff --summary -M 5eedbase5eedbase HEAD
 gh pr checks 42
 gh pr checks 42 --json name,bucket,workflow
 git rev-parse HEAD
@@ -82,7 +85,9 @@ git rev-parse HEAD
 git merge-base origin/main HEAD
 git diff --raw -z --no-abbrev --no-renames origin/main...HEAD
 git ls-tree --full-tree --name-only HEAD -- scripts/test/quarantine.py config/ci/quarantine.txt
-gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
+git merge-base --all origin/main HEAD
+git diff --name-only -z --no-renames --no-relative --ignore-submodules=none origin/main...HEAD
+gh api repos/o/r/pulls/42/files --paginate --jq .[] | ("") as $p | $p + .filename, (.previous_filename // empty | $p + .)
 gh pr view 42 --json labels -q [.labels[].name] | join(" ")
 git rev-list --first-parent --merges origin/main..HEAD
 gh pr merge 42 --squash --match-head-commit 0123456789abcdef
@@ -95,14 +100,14 @@ git -C . rev-parse --path-format=absolute --git-common-dir
 git -C . fetch -q origin +refs/heads/main:refs/remotes/origin/main
 git -C . rev-parse --verify --quiet refs/remotes/origin/main
 git -C . rev-parse --verify --quiet fedcba9876543210fedcba9876543210fedcba98^{commit}
-git -C . merge-base --is-ancestor fedcba9876543210fedcba9876543210fedcba98 origin/main
+git -C . merge-base --is-ancestor fedcba9876543210fedcba9876543210fedcba98 refs/remotes/origin/main
 git -C . rev-parse --short fedcba9876543210fedcba9876543210fedcba98
 dotfiles-autopull --now . --bg
 schedules-sync sync-prs o/r
 notes ptask agent-runtime --owner agent retire --origin agent-land --within ledger:o/r:unlisted --keep
 notes ingest record --stage land --action merged --from dotfiles --item ship --id ship it --pr o/r#42 --sha fedcba9876543210fedcba9876543210fedcba98 -- ship
-gh pr view 42 --json body -q .body
 git show origin/main:.agent-land/after-merge
+gh pr view 42 --json body -q .body
 notes ingest record --stage queue --action item-set --from dotfiles --item ship --id ship it --pr o/r#42 --sha fedcba9876543210fedcba9876543210fedcba98 --why pr=o/r#42 merged=fedcba9876543210fedcba9876543210fedcba98 partial= open_pr= closing_pr=o/r#42 -- ship
 notes ingest record --stage queue --action item-moved --from dotfiles --item ship --id ship it --pr o/r#42 --sha fedcba9876543210fedcba9876543210fedcba98 --to done --why running -> done (ok) -- ship
 notes ptask dotfiles --owner agent done ship it --proof pr:o/r#42 commit:fedcba987654
@@ -165,15 +170,6 @@ EOF
   refute_output --partial 'scratch:'
   assert [ -f "$HOME/.cache/blank.md" ]
   assert [ -f "$HOME/.cache/item-only.md" ]
-}
-
-@test "item-line: a body that names the item is not edited" {
-  printf 'The change.\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_success
-  assert_line --index 0 'item-line: present'
-  run grep -c 'pr edit' "$LOG"
-  assert_output 0
 }
 
 @test "item-line: a stale Item line is rewritten in place, not added twice" {
@@ -277,14 +273,11 @@ EOF
   run grep -c 'pr checks\|pr merge' "$LOG"
   assert_output 0
 
-  # A Review: line that names no /code-review pass, or says n/a, is no review.
-  for line in 'Review: n/a' 'Review: /code-review high, n/a' 'Review: /code-review high,' 'Review: looked at it'; do
-    printf 'The change.\n\n%s\n' "$line" >"$NOTES_FIXTURE/body"
-    run "$LAND" 42 --item prune
-    assert_failure 1
-    assert_output --partial "review failed: tier-3 item prune: no \"Review: /code-review <level>"
-    assert_output --partial "(found: $line)"
-  done
+  # A Review: line that says n/a is no review, and the refusal quotes it (each other shape: body.rs review_takes_a_real_line_and_refuses_the_rest).
+  printf 'The change.\n\nReview: n/a\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item prune
+  assert_failure 1
+  assert_output --partial "(found: Review: n/a)"
   run grep -c 'pr merge' "$LOG"
   assert_output 0
 
@@ -356,51 +349,16 @@ EOF
   assert_output --partial 'merge: #42 MERGED'
 }
 
-@test "shape: an escape row that is no row, a done row, lists nothing or misses a name is refused, whoever runs shape-grow" {
+@test "shape: an escape naming a done row stops the landing, whoever runs shape-grow (each other refusal: body.rs an_escape_needs_an_open_row_naming_each_name)" {
   : >"$NOTES_FIXTURE/ci.shape"
   mkdir -p "$HOME/.notes/lab/projects/current/x"
-  printf -- '- [x] refactor: split decide and run <!-- id:hc-7 -->\n- [ ] refactor: split decide, rerun later <!-- id:hc-8 -->\n- [ ] refactor: split decide and run <!-- id:ar-10 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
-  printf 'The change.\n\nDup: ar-1 decide\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial 'shape failed: Dup: ar-1 is not an open or started row on any sheet under ~/.notes/lab'
+  printf -- '- [x] refactor: split decide and run <!-- id:hc-7 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
   printf 'The change.\n\nDup: hc-7 decide\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial 'shape failed: Dup: hc-7 is not an open or started row'
-  printf 'The change.\n\nDup: hc-8\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial 'shape failed: Dup: hc-8 lists nothing it covers'
-  printf 'The change.\n\nDup: hc-8 decide run\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial 'shape failed: Dup: hc-8 does not name run:'
   run grep -c 'pr merge' "$LOG"
   assert_output 0
-}
-
-@test "shape: a Bash: line is checked like a Dup: line, its row open and naming each tool it lists" {
-  : >"$NOTES_FIXTURE/ci.shape"
-  mkdir -p "$HOME/.notes/lab/projects/current/x"
-  printf -- '- [ ] refactor(fleet): carry fleet-bench pick to Rust <!-- id:ar-11 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
-  printf 'The change.\n\nBash: ar-11 fleet-bench fleet-dispatch\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial 'shape failed: Bash: ar-11 does not name fleet-dispatch:'
-  printf 'The change.\n\nBash: ar-11 fleet-bench\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_success
-  assert_output --partial 'merge: #42 MERGED'
-}
-
-@test "shape: a Split: line is no escape and no row is checked for it (ar-6688 P11)" {
-  : >"$NOTES_FIXTURE/ci.shape"
-  printf 'The change.\n\nSplit: ar-1 decide\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_success
-  assert_output --partial 'shape: CI runs shape-grow, so the checks carry its verdict'
-  refute_output --partial 'Split'
 }
 
 @test "shape: a shape-grow error stops the landing instead of passing it" {

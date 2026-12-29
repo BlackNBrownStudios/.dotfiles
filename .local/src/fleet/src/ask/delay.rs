@@ -230,7 +230,7 @@ pub fn told_at_post(env: &Env, file: &Path, line: &str) {
 
 /// Whether the asker posted with --file-answer: delivery files the answer even when the judge gave
 /// it at post.
-fn files_answer(ask: &Ask) -> bool {
+pub(super) fn files_answer(ask: &Ask) -> bool {
     ask.get("file_answer") == "yes"
 }
 
@@ -268,6 +268,22 @@ mod tests {
     fn a_demoted_cell_is_left_out() {
         let (c, _) = read("t@repo=5", &["t@self"]);
         assert_eq!(c, [t("t", "repo", 5)]);
+    }
+
+    #[test]
+    fn the_judges_own_hard_stops_refuse_other_and_ci_sizing_while_the_row_beside_them_stands() {
+        let stops = agent_core::shlib::judge_words("HARD_STOPS");
+        let stops: Vec<&str> = stops.split_whitespace().collect();
+        let mut said = Vec::new();
+        let c = cells(
+            "other@self=0,ci_capacity_ops@repo=0,ship_deploy@repo=0",
+            LEVELS,
+            &stops,
+            &[],
+            &mut |e| said.push(e),
+        );
+        assert!(!c.is_empty() && c.iter().all(|c| c.rule == "ship_deploy"));
+        assert_eq!(said.len(), 2, "{said:?}");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Which Claude account a session runs on, and the one reader of the accounts file: hub-core, the
 //! shepherd and the fleet crate read it here, and the bash tools through `agent-queue store
-//! accounts` / `account-name`. Read-only.
+//! accounts`. Read-only.
 //!
 //! An account is a `CLAUDE_CONFIG_DIR`. The accounts file has one `name dir` per line, `-`
 //! for the default (`~/.claude`) account and `#` for a comment; a process with no

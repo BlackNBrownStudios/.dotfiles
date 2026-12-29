@@ -35,6 +35,9 @@ use serde_json::Value;
 
 use crate::display::{Notes, Shown};
 use crate::junit::{self, PickRun};
+use turns::{Turn, Turns};
+
+mod turns;
 
 /// The ledger's columns, in order. A reader skips lines that start with `#`.
 pub const COLUMNS: &[&str] = &[
@@ -56,8 +59,8 @@ pub const KEEP_DAYS: i64 = 90;
 pub const LIVE_DAYS: i64 = 3;
 /// How far back `--backfill` reaches by default, the span of the runs ledger.
 pub const BACKFILL_DAYS: i64 = 30;
-/// A run with no results is marked `.none` only once it started this long ago: its last upload
-/// may still be coming.
+/// A run of a store repo with no results is marked `.none` only once it started this long ago: its
+/// last put may still be coming. GitHub takes no upload after a run ends, so its none is final.
 pub const NONE_SETTLE_SECS: i64 = 4 * 3600;
 /// The most runs one pass fetches, newest first, so a backlog drains over passes and one pass
 /// never spends the provider's budget or the store's time at a gulp.
@@ -68,8 +71,6 @@ pub const PASS_FETCHES: usize = 40;
 pub const PROOF_MARKS: &[&str] = &["all red", "readmit", "flake-hunt", "proof"];
 /// The most of a failure's first line kept.
 pub const MESSAGE_CHARS: usize = 400;
-/// What the gh wrapper prints when a read waits for the reset (`~/.local/bin/gh`): the pass stops.
-const DEFERRED: &str = "REST calls left";
 
 /// One execution of one case.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -467,24 +468,51 @@ fn stem(run: &PickRun) -> String {
     format!("{}-{}", run.id, run.attempt)
 }
 
-const MARKS: [&str; 4] = ["tsv.gz", "infra", "refused", "none"];
+const MARKS: [&str; 4] = ["tsv.gz", "infra", "refused", NONE_EXT];
 
 /// Whether `run` has been read: it has rows or one of the three marks.
 pub fn done(root: &Path, run: &PickRun) -> bool {
     let d = repo_dir(root, &run.repo);
-    MARKS
-        .iter()
-        .any(|m| d.join(format!("{}.{m}", stem(run))).exists())
+    MARKS.iter().any(|m| {
+        let p = d.join(format!("{}.{m}", stem(run)));
+        if *m != NONE_EXT {
+            return p.exists();
+        }
+        // a mark from before the globs were in it stands
+        std::fs::read_to_string(&p).is_ok_and(|t| t.trim() == none_why(run) || !t.contains(NONE_OF))
+    })
+}
+
+const NONE_EXT: &str = "none";
+const NONE_OF: &str = "no results artifact of ";
+
+/// What a none mark says: the globs asked for, so a run is read again once its repo's
+/// `testArtifacts` is corrected.
+fn none_why(run: &PickRun) -> String {
+    format!("{NONE_OF}{}", run.globs().join(" or "))
 }
 
 /// The ledger's row files of a repo, oldest name first.
 pub fn files(root: &Path, repo: &str) -> Vec<PathBuf> {
+    with_ext(root, repo, &["gz"])
+}
+
+/// The marks of a repo's runs that left no rows, oldest name first.
+pub fn lost(root: &Path, repo: &str) -> Vec<PathBuf> {
+    with_ext(root, repo, &MARKS[1..])
+}
+
+fn with_ext(root: &Path, repo: &str, exts: &[&str]) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(repo_dir(root, repo))
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "gz"))
+        .filter(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| exts.contains(&e))
+        })
         .collect();
     v.sort();
     v
@@ -651,7 +679,7 @@ impl Report {
             s.push_str(&format!(", {} run(s) still to read", self.pending));
         }
         if self.deferred {
-            s.push_str(" (GitHub budget reserve: stopped until its reset)");
+            s.push_str(" (a GitHub budget is spent: that owner's runs wait for its reset)");
         }
         if self.timed_out {
             s.push_str(" (out of time: the rest next pass)");
@@ -663,9 +691,48 @@ impl Report {
     }
 }
 
+/// Writes what a run's results came to, its rows or its mark, and counts it.
+fn record(
+    root: &Path,
+    run: &PickRun,
+    outcome: Outcome,
+    now: i64,
+    rep: &mut Report,
+) -> Result<(), String> {
+    let tag = format!("{} run {}", run.repo, run.id);
+    if !matches!(outcome, Outcome::None) {
+        // a none mark whose globs were corrected
+        let mark = format!("{}.{NONE_EXT}", stem(run));
+        let _ = std::fs::remove_file(repo_dir(root, &run.repo).join(mark));
+    }
+    match outcome {
+        Outcome::Rows(rows, left) => {
+            let rows = without_earlier_attempts(root, run, rows);
+            rep.ingested += 1;
+            rep.rows += rows.len();
+            rep.left += left.cases + left.files;
+            write_rows(root, run, &rows)
+        }
+        Outcome::Infra(why) => {
+            rep.infra.push(Shown::note_kept(&format!("{tag}: {why}")));
+            write_mark(root, run, "infra", &why)
+        }
+        Outcome::Refused(why) => {
+            rep.refused.push(Shown::note_kept(&format!("{tag}: {why}")));
+            write_mark(root, run, "refused", &why)
+        }
+        Outcome::None if run.store.is_none() || now - run.started >= NONE_SETTLE_SECS => {
+            rep.none += 1;
+            write_mark(root, run, NONE_EXT, &none_why(run))
+        }
+        Outcome::None => Ok(()),
+    }
+}
+
 /// Reads each of `runs` not yet in the ledger under `root`, newest first, at most `opts.cap` of them.
 /// `fetch` gives a run's artifacts on disk, None when it has none. A fetch that fails leaves the
-/// run unmarked, so the next pass asks again.
+/// run unmarked, so the next pass asks again. A deferred read leaves the rest of that owner's GitHub
+/// runs for a later pass, since the App's budget is each owner's own; the other runs are read.
 pub fn ingest(
     root: &Path,
     mut runs: Vec<PickRun>,
@@ -682,13 +749,19 @@ pub fn ingest(
             && !done(root, r)
     });
     runs.sort_by(|a, b| b.started.cmp(&a.started).then(b.id.cmp(&a.id)));
-    rep.pending = runs.len().saturating_sub(opts.cap);
-    runs.truncate(opts.cap);
+    let mut turns = Turns::new(opts);
     for (n, run) in runs.iter().enumerate() {
-        if opts.until.is_some_and(|t| std::time::Instant::now() >= t) {
-            rep.timed_out = true;
-            rep.pending += runs.len() - n;
-            break;
+        match turns.next(run) {
+            Turn::Ask => {}
+            Turn::Skip => {
+                rep.pending += 1;
+                continue;
+            }
+            stop => {
+                rep.timed_out = stop == Turn::OutOfTime;
+                rep.pending += runs.len() - n;
+                break;
+            }
         }
         let run = run.clone();
         let tag = format!("{} run {}", run.repo, run.id);
@@ -704,10 +777,11 @@ pub fn ingest(
         }
         let dir = match got {
             Ok(d) => d,
-            Err(e) if e.contains(DEFERRED) => {
+            Err(e) if e.starts_with(junit::DEFERRED) => {
                 rep.deferred = true;
-                rep.pending += runs.len() - n;
-                break;
+                rep.pending += 1;
+                turns.deferred(&run);
+                continue;
             }
             Err(e) => {
                 rep.errors.note(format!("{tag}: {e}"));
@@ -717,29 +791,7 @@ pub fn ingest(
         let outcome = dir
             .as_deref()
             .map_or(Outcome::None, |d| load_run(d, &run, bundle));
-        let wrote = match outcome {
-            Outcome::Rows(rows, left) => {
-                let rows = without_earlier_attempts(root, &run, rows);
-                rep.ingested += 1;
-                rep.rows += rows.len();
-                rep.left += left.cases + left.files;
-                write_rows(root, &run, &rows)
-            }
-            Outcome::Infra(why) => {
-                rep.infra.push(Shown::note_kept(&format!("{tag}: {why}")));
-                write_mark(root, &run, "infra", &why)
-            }
-            Outcome::Refused(why) => {
-                rep.refused.push(Shown::note_kept(&format!("{tag}: {why}")));
-                write_mark(root, &run, "refused", &why)
-            }
-            Outcome::None if now - run.started >= NONE_SETTLE_SECS => {
-                rep.none += 1;
-                write_mark(root, &run, "none", "no results artifact")
-            }
-            Outcome::None => Ok(()),
-        };
-        if let Err(e) = wrote {
+        if let Err(e) = record(root, &run, outcome, now, &mut rep) {
             rep.errors.note(format!("{tag}: {e}"));
         }
     }
@@ -1264,6 +1316,7 @@ mod tests {
         let root = scratch("fresh-root");
         let mut run = pick(1);
         run.started = 1_000_000;
+        run.store = Some(Ok("tools/art.py".into()));
         let opts = Opts {
             days: 30,
             ..Default::default()
@@ -1276,7 +1329,7 @@ mod tests {
             &mut |_| Ok(None),
         );
         assert_eq!(fresh.none, 0);
-        assert!(!done(&root, &run), "its last upload may still be coming");
+        assert!(!done(&root, &run), "its last put may still be coming");
         let err = ingest(
             &root,
             vec![run.clone()],
@@ -1286,6 +1339,73 @@ mod tests {
         );
         assert_eq!(err.errors.len(), 1);
         assert!(!done(&root, &run));
+    }
+
+    /// Asked again every pass for days, such runs spent the App's hourly budget (2026-12-28).
+    #[test]
+    fn a_finished_github_run_with_no_results_is_marked_the_first_time() {
+        let root = scratch("github-none");
+        let mut run = pick(1);
+        run.started = 1_000_000;
+        let opts = Opts::default();
+        let rep = ingest(&root, vec![run.clone()], &opts, 1_000_600, &mut |_| {
+            Ok(None)
+        });
+        assert_eq!(rep.none, 1);
+        assert!(done(&root, &run));
+    }
+
+    #[test]
+    fn one_owners_spent_budget_leaves_the_other_owners_and_the_store_runs_to_read() {
+        let root = scratch("owners");
+        let mut runs: Vec<PickRun> = (1..=4).map(pick).collect();
+        for (i, r) in runs.iter_mut().enumerate() {
+            r.started = 1_000_000 - i as i64;
+        }
+        runs[2].repo = "Other/app".into();
+        runs[3].store = Some(Ok("tools/art.py".into()));
+        let mut asked = vec![];
+        let opts = Opts {
+            cap: 3,
+            ..Default::default()
+        };
+        let rep = ingest(&root, runs, &opts, 1_000_600, &mut |r| {
+            asked.push(r.id);
+            match r.id {
+                1 => Err(format!("{}: spent", junit::DEFERRED)),
+                _ => Ok(None),
+            }
+        });
+        assert_eq!(asked, [1, 3, 4], "a run skipped is not one of the cap");
+        assert_eq!((rep.deferred, rep.pending), (true, 2));
+    }
+
+    #[test]
+    fn a_none_mark_stands_until_the_repos_globs_change() {
+        let root = scratch("globs");
+        let mut run = pick(1);
+        run.started = 1_000_000;
+        let opts = Opts::default();
+        ingest(&root, vec![run.clone()], &opts, 1_000_600, &mut |_| {
+            Ok(None)
+        });
+        assert!(done(&root, &run));
+        run.artifacts = vec!["results-*".into()];
+        assert!(!done(&root, &run), "the corrected globs are asked for");
+        let src = scratch("globs-src");
+        let art = src.join("results-unit-1");
+        std::fs::create_dir_all(&art).unwrap();
+        std::fs::write(art.join("report.xml"), "<testsuites><testsuite name=\"a.bats\" time=\"1\"><testcase classname=\"a.bats\" name=\"ok\" time=\"0.1\"/></testsuite></testsuites>").unwrap();
+        let rep = ingest(&root, vec![run.clone()], &opts, 1_000_600, &mut |_| {
+            Ok(Some(src.clone()))
+        });
+        assert_eq!((rep.ingested, rep.none), (1, 0));
+        let mark = repo_dir(&root, &run.repo).join(format!("{}.none", stem(&run)));
+        assert!(done(&root, &run) && !mark.exists());
+        run.id = 2;
+        let mark = repo_dir(&root, &run.repo).join(format!("{}.none", stem(&run)));
+        std::fs::write(&mark, "no results artifact\n").unwrap();
+        assert!(done(&root, &run), "an older mark names no globs and stands");
     }
 
     #[test]
@@ -1316,11 +1436,11 @@ mod tests {
             now,
             &mut |_| {
                 n += 1;
-                Err("gh: 400 REST calls left, under the 1000 kept".into())
+                Err(format!("{}: the budget is spent", junit::DEFERRED))
             },
         );
         assert!(rep.deferred);
-        assert_eq!(n, 1, "one deferred read ends the pass");
+        assert_eq!(n, 1, "one deferred read ends the owner's");
         assert!(rep.errors.is_empty());
     }
 

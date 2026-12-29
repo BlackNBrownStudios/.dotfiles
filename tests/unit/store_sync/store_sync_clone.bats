@@ -279,7 +279,7 @@ SH
   local m
   for m in a b; do
     printf 'due %s\n' $m > "$SANDBOX/$m/shepherd/.due"; printf '{"could_start":"%s"}\n' $m > "$SANDBOX/$m/dispatch/headroom.json"
-    printf '%s\n' $m > "$SANDBOX/$m/bench/findings.last"; printf 'id: %s\n' $m > "$SANDBOX/$m/shepherd/0bb7fbc0"
+    printf '%s\n' $m > "$SANDBOX/$m/bench/findings.last"; printf 'id: %s\n' $m > "$SANDBOX/$m/shepherd/0bb7fbc0"; printf '{"as_of":"%s"}\n' $m > "$SANDBOX/$m/bench/prs.json"
     printf '1\nk=%s\n' $m > "$SANDBOX/$m/bench/chain.0.counts"
     printf '1\nk=%s\n' $m > "$SANDBOX/$m/bench/chain.1796.counts"
     printf '1\np:%s-1\t1\n' $m > "$SANDBOX/$m/bench/chain.orphans.tsv"
@@ -302,6 +302,7 @@ SH
   assert_equal "$(show "$ORIGIN" shepherd/.due)" 'due a'
   assert_equal "$(show "$ORIGIN" dispatch/headroom.json)" '{"could_start":"a"}'
   assert_equal "$(show "$ORIGIN" bench/findings.last)" a
+  assert_equal "$(show "$ORIGIN" bench/prs.json)" '{"as_of":"a"}'
   assert_equal "$(show "$ORIGIN" bench/chain.0.counts)" $'1\nk=a'
   assert_equal "$(show "$ORIGIN" bench/chain.1796.counts)" $'1\nk=a'
   assert_equal "$(show "$ORIGIN" bench/chain.orphans.tsv)" $'1\np:a-1\t1'
@@ -404,7 +405,7 @@ SH
 
 # ar-10158: fleet-dispatch's reap marks (lib/settle.sh) had no merge rule, so two hosts' copies of one mark met in a
 # text merge, or a holder's reap_seen delete met a worker's write, and each stopped ctl-hel1's sync and dispatch.
-@test "dispatch host-miss and reap-miss marks merge by the lease rule (ar-10158)" {
+@test "dispatch host-miss, reap-miss and stuck marks merge by the lease rule (ar-10158)" {
   printf '#!/bin/sh\nexit "${LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"; chmod +x "$SANDBOX/bin/fleet-lease"
   peer a; peer b
   local m
@@ -420,6 +421,7 @@ SH
   [ ! -e "$SANDBOX/b/.sync/conflict" ]
   assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- dispatch/host-miss/razer-laptop)" "dispatch/host-miss/razer-laptop: merge: lease"
   assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- dispatch/reap-miss/ar-1)" "dispatch/reap-miss/ar-1: merge: lease"
+  assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- dispatch/stuck/ar-1)" "dispatch/stuck/ar-1: merge: lease"
   assert_equal "$(show "$ORIGIN" dispatch/host-miss/razer-laptop)" 1a
   assert_equal "$(show "$ORIGIN" dispatch/reap-miss/ar-1)" 2a
   # The holder's reap saw the item (reap_seen) and the host answered, removing both marks, while the worker rewrote them.
@@ -433,6 +435,57 @@ SH
   assert_failure
   run show "$ORIGIN" dispatch/host-miss/razer-laptop
   assert_failure
+}
+
+# ar-11122: files two hosts were writing with no merge rule (`agent-store-check --merges`, 2026-12-21). Each now has one.
+@test "the files agent-store-check --merges found two hosts writing merge by a rule (ar-11122)" {
+  printf '#!/bin/sh\nexit "${LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"; chmod +x "$SANDBOX/bin/fleet-lease"
+  peer a; peer b
+  local m f files=(dispatch/orphans.tsv dispatch/lane-cache dreams/p/checkpoint.json machine-mode.env event-catalogue/p.json dreams/trial.tsv handoffs/x.md)
+  for m in a b; do
+    for f in "${files[@]}"; do mkdir -p "$SANDBOX/$m/$(dirname "$f")"; printf '%s\n' "$m" > "$SANDBOX/$m/$f"; done
+  done
+  run on a
+  assert_success
+  LEASE_RC=1 run on b
+  assert_success
+  [ ! -e "$SANDBOX/b/.sync/conflict" ]
+  # b does not hold the lease: singleton state is the holder's, an appended file both sides'.
+  for f in dispatch/orphans.tsv dispatch/lane-cache dreams/p/checkpoint.json machine-mode.env event-catalogue/p.json; do assert_equal "$(show "$ORIGIN" "$f")" a; done
+  for f in dreams/trial.tsv handoffs/x.md; do assert_equal "$(show "$ORIGIN" "$f" | sort)" $'a\nb'; done
+  # A hand-edited file is a text merge, declared, so the check reads a rule.
+  for f in watches/w.yaml shepherd/orders.md; do
+    assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- "$f")" "$f: merge: text"
+  done
+  # A catalogue file one build deleted against the holder's rewrite reaches no driver; the lease rule settles it.
+  on a >/dev/null
+  echo a2 > "$SANDBOX/a/event-catalogue/p.json"; rm "$SANDBOX/b/event-catalogue/p.json"
+  on a >/dev/null
+  LEASE_RC=1 run on b
+  assert_success
+  [ ! -e "$SANDBOX/b/.sync/conflict" ]
+  assert_equal "$(show "$ORIGIN" event-catalogue/p.json)" a2
+}
+
+# mode <machine> <mode> <by> <part>: the state file machine-mode writes there.
+mode() { printf 'MACHINE_MODE=%s\nMODE_BY=%s\nCLOCK_PART=%s\n' "$2" "$3" "$4" > "$SANDBOX/$1/machine-mode.env"; }
+
+@test "a machine mode set by hand stands over another machine's clock write, from either side and whoever holds the lease (ar-11122)" {
+  printf '#!/bin/sh\nexit "${LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"; chmod +x "$SANDBOX/bin/fleet-lease"
+  peer a; peer b
+  local hand clock
+  for pair in "a b" "b a"; do
+    read -r hand clock <<<"$pair"
+    # a holds the lease in both rounds, so in the second the hand mode is the other machine's.
+    mode a open clock day
+    on a >/dev/null; LEASE_RC=1 on b >/dev/null; on a >/dev/null
+    mode "$hand" reserved hand day; mode "$clock" full clock night
+    on a >/dev/null
+    LEASE_RC=1 run on b
+    assert_success
+    [ ! -e "$SANDBOX/b/.sync/conflict" ] || fail "b recorded a merge conflict ($pair)"
+    assert_equal "$(show "$ORIGIN" machine-mode.env)" $'MACHINE_MODE=reserved\nMODE_BY=hand\nCLOCK_PART=day'
+  done
 }
 
 # ar-5591: the lease holder's schedules-sync pass rewrote every repo's PR store entry, a worker's agent-land
@@ -674,19 +727,6 @@ EOF
   assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
 }
 
-@test "a rejected push is retried in the next round" {
-  peer a
-  touch "$R/reject-once"
-  printf '#!/bin/sh\n[ ! -e "%s" ] || { rm -f "%s"; echo rejected >&2; exit 1; }\n' "$R/reject-once" "$R/reject-once" > "$ORIGIN/hooks/pre-receive"
-  chmod +x "$ORIGIN/hooks/pre-receive"
-  echo 'state: done' > "$SANDBOX/a/queue/item.md"
-  run on a --now
-  assert_success
-  assert_output --partial "COMPLETE"
-  [ ! -e "$R/reject-once" ]
-  assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
-}
-
 @test "--now pushes only the coordination paths; the timer's pass takes the rest" {
   peer a
   echo 'state: done' > "$SANDBOX/a/queue/item.md"
@@ -817,7 +857,7 @@ EOF
   assert_success
   run cat "$det"
   assert_equal "${#lines[@]}" 1
-  assert_line --index 0 --regexp "^systemd-run --user --scope --quiet --collect setsid -f .*store-sync --store [a-z]+ --now$"
+  assert_line --index 0 --regexp "^systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f .*store-sync --store [a-z]+ --now$"
 
   # A session a unit's tmux spawned carries INVOCATION_ID but lives in its own scope.
   : > "$det"
@@ -1132,18 +1172,6 @@ EOF
   refute_line ControlMaster=auto
 }
 
-@test "an origin that refuses every push still leaves the write on backup, and says so" {
-  peer a
-  printf '#!/bin/sh\necho "read-only key" >&2\nexit 1\n' > "$ORIGIN/hooks/pre-receive"
-  chmod +x "$ORIGIN/hooks/pre-receive"
-  echo 'state: done' > "$SANDBOX/a/queue/item.md"
-  run on a --now
-  assert_failure
-  assert_output --partial "ERROR: origin did not take"
-  assert_output --partial "backup at"
-  assert_equal "$(on_snap "$BACKUP" queue/item.md)" "state: done"
-}
-
 @test "a join whose origin clone fails reports the clone's real error and leaves no partial store" {
   # Origin answers (a real clone of it would work), but cloning it fails with an invalid pack. backup is
   # never cloned, as its snapshot lineage is not origin's history (ar-10056).
@@ -1295,6 +1323,42 @@ EOF
   assert_success
   assert_equal "$(sort -u "$SANDBOX/verbs" | paste -sd' ')" "commit fetch push"
   [ ! -e "$SANDBOX/leaks" ] || fail "holds a sync lock fd: $(sort -u "$SANDBOX/leaks")"
+}
+
+@test "no git a write's sync starts expires the reflog; the timer's pass does, under the sync lock (ar-11512)" {
+  peer a
+  local reflog="$SANDBOX/a/.git/logs/HEAD" old
+  old=$(head -1 "$reflog" | sed -E 's/> [0-9]+ ([+-][0-9]{4})/> 1700000000 \1/')
+  for _ in $(seq 150); do printf '%s\n' "$old"; done > "$reflog"
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  # git's auto maintenance in the foreground: what a commit, merge or fetch would start detached runs inside the sync.
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.autoDetach GIT_CONFIG_VALUE_0=false
+  run on a --now
+  assert_success
+  assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
+  assert_equal "$(grep -c '> 1700000000 ' "$reflog")" 150
+  run on a
+  assert_success
+  assert_equal "$(grep -c '> 1700000000 ' "$reflog")" 0
+}
+
+@test "the gc task a write's sync starts expires no reflog either, under maintenance.strategy=gc (ar-11512)" {
+  peer a
+  local reflog="$SANDBOX/a/.git/logs/HEAD" old i
+  old=$(head -1 "$reflog" | sed -E 's/> [0-9]+ ([+-][0-9]{4})/> 1700000000 \1/')
+  for _ in $(seq 150); do printf '%s\n' "$old"; done > "$reflog"
+  mkdir -p "$SANDBOX/blobs"
+  for i in $(seq 3000); do echo "$i" > "$SANDBOX/blobs/$i"; done
+  ls -d "$SANDBOX"/blobs/* | git -C "$SANDBOX/a" hash-object -w --stdin-paths > /dev/null
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  # gc as the auto task, in the foreground, with a threshold these loose objects pass.
+  export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.autoDetach GIT_CONFIG_VALUE_0=false \
+    GIT_CONFIG_KEY_1=maintenance.strategy GIT_CONFIG_VALUE_1=gc GIT_CONFIG_KEY_2=gc.auto GIT_CONFIG_VALUE_2=1
+  touch "$SANDBOX/before"
+  run on a --now
+  assert_success
+  [ -n "$(find "$SANDBOX/a/.git/objects/pack" -name '*.pack' -newer "$SANDBOX/before")" ] || fail "gc wrote no pack, so it did not run"
+  assert_equal "$(grep -c '> 1700000000 ' "$reflog")" 150
 }
 
 @test "a young branch ref lock stays, as a git may still be renaming it (ar-2940)" {

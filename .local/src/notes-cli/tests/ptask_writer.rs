@@ -5,6 +5,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+#[path = "ptask_writer/brief_limit.rs"]
+mod brief_limit;
 #[path = "support/caller.rs"]
 mod caller;
 #[path = "ptask_writer/epics.rs"]
@@ -277,6 +279,10 @@ fn briefed(args: &mut Vec<&str>) {
     if adds && !args.iter().any(|a| a.starts_with("goal: ")) {
         args.extend(["--detail", GOAL, "--detail", CHECK]);
     }
+}
+
+fn err(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
 fn ok(o: &Output) {

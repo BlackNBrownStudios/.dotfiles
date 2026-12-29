@@ -60,23 +60,16 @@ VERBOSE="${CLAUDE_STOP_VERBOSE:-0}"
 REPLAY_LINES="${CLAUDE_STOP_REPLAY_LINES:-40}"
 # Guard per check (seconds). A hung check would otherwise run until Claude Code kills the
 # whole hook, and the post phase (session register, wind-down) would never run.
-# 0 is no guard. The codex Stop hook's own limit (.config/codex/hooks.json, 600 s) sits above it.
-CHECK_TIMEOUT="${CLAUDE_STOP_CHECK_TIMEOUT:-300}"
-[[ "$CHECK_TIMEOUT" =~ ^[0-9]+$ ]] || CHECK_TIMEOUT=300
+# 0 is no guard. The harness limits on the whole hook (Stop in .claude/settings.json and
+# .config/codex/hooks.json) sit above it. The slowest check is git-workflow's push, whose pre-push is
+# measured: p99 698s over 1431 runs, 2026-12-08..22 (ar-11360).
+CHECK_TIMEOUT="${CLAUDE_STOP_CHECK_TIMEOUT:-}"
+[[ "$CHECK_TIMEOUT" =~ ^[0-9]+$ ]] || CHECK_TIMEOUT=900
 
 note() {
   printf '%s\n' "$*" >>"$LOG" 2>/dev/null || true
   [ "$VERBOSE" = "1" ] && printf '%s\n' "$*" >&2
   return 0
-}
-
-# script_off FILE: true when hook.<name>.MODE is off for the stop script FILE: its name less the NN- prefix and
-# .sh (10-git-workflow.sh is hook.git-workflow.MODE). The old off switch, chmod -x, is gone: bash runs a file
-# whatever its mode.
-script_off() {
-  local n
-  n=$(basename "$1" .sh)
-  [ "$(agent-core settings hook-mode "${n#[0-9][0-9]-}" 2>/dev/null)" = off ]
 }
 
 emit() {
@@ -130,7 +123,6 @@ run_post() {
   out=$(mktemp "$CACHE_DIR/post-out.XXXXXX" 2>/dev/null) || out=""
   for s in "$dir"/*.sh; do
     [ -e "$s" ] || continue
-    ! script_off "$s" || continue
     if [ "${s##*/}" = 95-wind-down.sh ]; then
       [ -z "$blocked" ] || { note "wind-down held: a post script blocked this Stop"; continue; }
     else
@@ -200,8 +192,7 @@ dirty_fingerprint() {
     git diff HEAD --name-status 2>/dev/null
     { git diff HEAD --name-only -z; git ls-files --others --exclude-standard -z; } 2>/dev/null \
       | xargs -0 -r stat -c '%n %s %y' 2>/dev/null
-    # each check's mode too: a pass with it off must not stand for a run once it is back on
-    for s in "$CHECKS_DIR"/*.sh; do [ -f "$s" ] && { stat -c '%n %s %y' "$s"; script_off "$s"; echo $?; }; done
+    for s in "$CHECKS_DIR"/*.sh; do [ -f "$s" ] && stat -c '%n %s %y' "$s"; done
   } | sha256sum | cut -d' ' -f1
 }
 
@@ -241,7 +232,6 @@ declare -a pids=() names=()
 if [ -d "$CHECKS_DIR" ]; then
   for s in "$CHECKS_DIR"/*.sh; do
     [ -e "$s" ] || continue
-    ! script_off "$s" || continue
     name=$(basename "$s" .sh)
     timeout "$CHECK_TIMEOUT" bash "$s" >"$OUT_DIR/$name.out" 2>"$OUT_DIR/$name.err" &
     pids+=("$!")
@@ -344,3 +334,4 @@ POST_RC=$?
 if [ $CONTENT_BLOCKED -eq 1 ]; then exit 2; fi
 [ "$POST_RC" -gt 1 ] && exit "$POST_RC"
 exit 0
+# Rust or bash: Bash: glue, a Claude hook that reads its payload and calls our tools as programs | carried by: stays | system: sessions

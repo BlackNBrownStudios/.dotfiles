@@ -14,11 +14,10 @@ setup() {
   export XDG_RUNTIME_DIR="$HOME/run" TMUX_TMPDIR="$HOME/tmuxdir" AWAY_AFTER_MIN=30
   mkdir -p "$XDG_RUNTIME_DIR" "$TMUX_TMPDIR/tmux-$(id -u)"
   NOW="$(date +%s)"
-  stub pgrep 'for p in ${STUB_PROCS:-hyprland hypridle}; do [ "${!#}" = "$p" ] && exit 0; done; exit 1'
+  stub_bin pgrep 'for p in ${STUB_PROCS:-hyprland hypridle}; do [ "${!#}" = "$p" ] && exit 0; done; exit 1'
   tmux_script 'printf "%b" "${STUB_CLIENTS:-}"'
 }
 
-stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
 
 # socket: a real unix socket for the glob to find; python because bash cannot make one.
 socket() { unix_sock "$TMUX_TMPDIR/tmux-$(id -u)/$1"; }
@@ -135,7 +134,7 @@ report() { mkdir -p "$HOME/.agent/presence"; echo "$(ago "$2") $3" > "$HOME/.age
 # publish: store-sync is a stub that logs its call.
 publish_fixture() {
   export FLEET_HOST="$1"
-  stub store-sync 'echo "store-sync $*" >> "$HOME/sync.log"'
+  stub_bin store-sync 'echo "store-sync $*" >> "$HOME/sync.log"'
 }
 
 @test "publish writes this machine's last input to the store and pushes it, then rewrites it only once it moved 5 minutes" {

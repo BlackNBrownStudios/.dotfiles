@@ -196,7 +196,7 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
     assert_eq!((at("done").tab, at("done").big.full()), ("done", "0"));
     assert_eq!(at("done").level, Level::Warn);
     assert_eq!(
-        at("done").parts.last().map(|p| p.value.full()),
+        at("done").parts.first().map(|p| p.value.full()),
         Some(crate::reading::NOT_READ)
     );
     assert_eq!((g[0].big.full(), g[0].unit.as_str()), ("-", "reading"));
@@ -357,8 +357,8 @@ fn held_queue() -> crate::queue::Queue {
             mqtt("summary_dispatch", "room_load", 11.0),
             mqtt("summary_dispatch", "room_load_at_hold", 30.0),
             mqtt("summary_dispatch", "room_load_cap", 25.0),
-            mqtt("summary_dispatch", "room_max_live", 40.0),
-            mqtt("summary_dispatch", "room_total_live", 20.0),
+            mqtt("summary_dispatch", "room_units_max", 40.0),
+            mqtt("summary_dispatch", "room_live_runs", 20.0),
             mqtt("summary_shepherd", "unhandled", 1.0),
             mqtt("watch_queue_starved", "tripped", 1.0),
         ],
@@ -395,7 +395,7 @@ fn the_card_wears_the_verdict_worst_and_its_flow_rows_are_the_headline_then_the_
             .find(|p| p.label == l)
             .map(|p| (p.value.full(), p.level))
     };
-    assert_eq!(part("Sessions"), Some(("20 of 40", Level::Ok)));
+    assert_eq!(part("Run units"), Some(("20 of 40", Level::Ok)));
     assert_eq!(part("Load"), Some(("30 of 25", Level::Red)));
 }
 
@@ -415,25 +415,25 @@ fn the_same_queue_flowing_is_one_green_row_and_an_ok_card() {
         flow(&c).iter().map(|r| r.text.full()).collect::<Vec<_>>(),
         ["Flowing"]
     );
-    assert!(c.parts.iter().all(|p| p.label != "Sessions"));
+    assert!(c.parts.iter().all(|p| p.label != "Run units"));
 }
 
 #[test]
 fn the_load_is_judged_on_its_fractions_and_a_pass_with_no_load_has_no_load_part() {
-    // 24.6 is over a cap of 24.5; a pass that sent no load has a Sessions part and no Load part.
+    // 24.6 is over a cap of 24.5; a pass that sent no load has a Run units part and no Load part.
     let mut held = held_queue();
     let mut room = |load: &[(&str, f64)]| {
         let mut series = vec![
             mqtt("summary_dispatch", "last_pass_epoch", 990.0),
-            mqtt("summary_dispatch", "room_max_live", 40.0),
-            mqtt("summary_dispatch", "room_total_live", 20.0),
+            mqtt("summary_dispatch", "room_units_max", 40.0),
+            mqtt("summary_dispatch", "room_live_runs", 20.0),
         ];
         series.extend(load.iter().map(|(k, v)| mqtt("summary_dispatch", k, *v)));
         held.verdict = Some(crate::queue_verdict::Verdict::from_series(&series, 1000));
         let c = queue(&held, None, 1000);
         let load = c.parts.iter().find(|p| p.label == "Load");
         (
-            c.parts.iter().any(|p| p.label == "Sessions"),
+            c.parts.iter().any(|p| p.label == "Run units"),
             load.map(|p| (p.value.full().to_string(), p.level)),
         )
     };
@@ -514,6 +514,22 @@ fn health_that_did_not_answer_is_no_data_with_why() {
         (c.big.full(), c.level, c.error.as_ref().map(Shown::full)),
         ("NO DATA", Level::Nodata, Some("timeout"))
     );
+}
+
+/// A paused fleet is said on the card and leaves its level alone: a pause is no fault.
+#[test]
+fn health_says_the_fleet_is_paused_and_keeps_its_level() {
+    let hold = |r: &str| crate::holds::Hold::parse(r, "kind: resource\nby: human\n");
+    let f = crate::fleet_switch::FleetSwitch::of(Ok(vec![hold("dispatch"), hold("runners")]), 0);
+    let i = crate::infra::Infra {
+        ok: true,
+        ..Default::default()
+    };
+    let plain = health(&i);
+    let c = super::health::with_fleet(health(&i), Some(&f));
+    let part = c.parts.iter().find(|p| p.label == "Fleet").unwrap();
+    assert_eq!((part.value.full(), part.level), ("PAUSED", Level::Nodata));
+    assert_eq!(c.level, plain.level);
 }
 
 /// The fleet chip's hover reads the Health card's "N of M machines up" as two figures, since the
@@ -778,7 +794,7 @@ fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
     });
     let growing = read.parts.iter().find(|p| p.label == "Growing").unwrap();
     assert_eq!((growing.value.full(), growing.level), ("2", Level::Warn));
-    // Nothing grew: the part reads 0 and is green (Home's grid then leaves it out).
+    // Nothing grew: the part reads 0 and is green (`Card::drawn` then leaves it out).
     let calm = projects(&crate::projects::Projects {
         cards: vec![grew(-5), grew(0)],
         ..Default::default()
@@ -1185,13 +1201,17 @@ fn the_done_card_is_the_items_shipped_with_prs_and_deploys_as_detail() {
         .collect();
     assert_eq!(
         parts,
-        [
-            ("Shipped", "0"),
-            ("Checks", "0"),
-            ("PRs merged", "9"),
-            ("Deploys", "3")
-        ]
+        [("PRs merged", "9"), ("Checks", "0"), ("Deploys", "3")]
     );
+    // A 4x4 widget has room for one pill: it is the PRs merged, never the headline again (ar-11128).
+    let doc = crate::widget_doc::document(std::slice::from_ref(&c), &[], 0, None);
+    let first = doc.sections[0].items.iter().find_map(|i| match i {
+        crate::widget_doc::Item::Pill { label, value, .. } => {
+            Some((label.as_str(), value.as_str()))
+        }
+        _ => None,
+    });
+    assert_eq!(first, Some(("PRs merged", "9")));
     let rows: Vec<_> = c.lists[1]
         .rows
         .iter()
@@ -1287,7 +1307,7 @@ fn an_overview_card_opens_a_tab_on_its_own_site() {
 }
 
 #[test]
-fn home_draws_only_its_own_sites_cards() {
+fn a_section_holds_only_its_own_sites_cards() {
     let mut all = vec![
         Card::new("needs", "Needs you", ""),
         Card::new("red", "Main red", ""),
@@ -1299,11 +1319,9 @@ fn home_draws_only_its_own_sites_cards() {
         ["needs", "board", "projects"],
         "work's cards, in ORDER"
     );
-    let want: Vec<_> = in_section("work").collect();
-    assert_eq!(ids, want, "Home's cards are the Overview's Work section");
 }
 
-// The Board card's Requested and Late rank the rows `totals.open` counts: a parked agent row that
+// The Tasks card's Requested and Late rank the rows `totals.open` counts: a parked agent row that
 // was asked for, or an epic past its due day, is in neither part (ar-7922).
 #[test]
 fn the_board_card_ranks_only_the_rows_open_counts() {

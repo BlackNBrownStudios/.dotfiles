@@ -10,3 +10,4 @@
 # Under XWayland it cannot take the Wayland shortcuts grab, so full keyboard passthrough is
 # the Hyprland `passthru` submap (hypr/conf/keybindings.lua).
 exec env GDK_BACKEND=x11 /usr/bin/rustdesk "$@"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

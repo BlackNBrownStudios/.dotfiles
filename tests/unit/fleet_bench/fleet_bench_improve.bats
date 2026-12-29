@@ -6,7 +6,7 @@
 load 'common'
 bats_require_minimum_version 1.5.0
 
-@test "improve: the KPI furthest past its threshold, relative to it; a live claim's KPI is skipped; exit 1 at the cap or when none is past" {
+@test "improve: the KPI furthest past its threshold, relative to it; a live claim's KPI is skipped; exit 1 when none is past, whatever is claimed" {
   kpi_setup; kpi_fixture
   run "$SUBJECT_TRIAGE" improve --json
   assert_success
@@ -16,9 +16,6 @@ bats_require_minimum_version 1.5.0
   claim ar-139 revert_rate 0.3 max 0.1 2
   run "$SUBJECT_TRIAGE" improve --json
   [ "$(jq -r .kpi <<<"$output")" = interrupts_per_day ]
-  BENCH_IMPROVE_MAX=1 run "$SUBJECT_TRIAGE" improve --json
-  assert_failure 1
-  assert_output ''
   printf '%s\n' revert_rate_max=1 interrupts_per_day_max=5 > "$KPI_THRESHOLDS"
   : > "$FLEET_BENCH_DIR/effect.jsonl"
   run "$SUBJECT_TRIAGE" improve
@@ -96,6 +93,41 @@ bats_require_minimum_version 1.5.0
   [ "$(wc -l < "$FLEET_BENCH_DIR/effect.jsonl")" -eq 1 ]
 }
 
+@test "improve: a row tagged #kpi/<k> no claim names is claimed, open before closed; a tagged outbox line owns its KPI; no twin is filed (ar-11979)" {
+  kpi_setup; kpi_fixture
+  # a row improve file sent to the outbox (notes add exit 4) owns its KPI while it waits there
+  printf '1\t- [ ] fix(ci): retry flaky steps once #kpi/revert_rate #agent\n' > "$BOARD.outbox"
+  run "$SUBJECT_TRIAGE" improve --json
+  assert_success
+  assert_equal "$(jq -r .kpi <<<"$output")" interrupts_per_day
+  run "$SUBJECT_TRIAGE" improve file revert_rate 'fix(ci): retry flaky steps once'
+  assert_failure 1
+  assert_output --partial 'waits in the outbox'
+  refute grep -q ' add ' "$NLOG"
+  # inbox-triage gave it an id: the newest open row is claimed from its filed check line, before the
+  # closed one or the older twin. A closed row is claimed only from its check line, never a dup; a row of
+  # another lane, project or profile, one whose claim already got its verdict, and a KPI not past are left
+  rm "$BOARD.outbox"
+  export BENCH_BOARD_CMD='notes board --json'
+  jq -nc 'def r($id; $k): {id: $id, project: "agent-runtime", owner: "agent", profile: "personal", tags: ["kpi/\($k)"]};
+    def chk($k; $v): {details: ["was: x", "check: kpi \($k) from \($v) (max 1), read 14d after the PR lands; kpi-thresholds is not edited"]};
+    {rows: [r("ar-50"; "revert_rate"), r("ar-51"; "revert_rate") + chk("revert_rate"; 0.4), r("ar-52"; "ci_red_per_pr"),
+            r("ar-70"; "interrupts_per_day") + {owner: "human"}, r("ar-71"; "interrupts_per_day") + {project: "game"},
+            r("ar-72"; "interrupts_per_day") + {profile: "work"}],
+     done: [r("ar-60"; "revert_rate") + chk("revert_rate"; 0.3), r("ar-61"; "interrupts_per_day") + chk("interrupts_per_day"; 1),
+            r("ar-62"; "interrupts_per_day"), r("ar-64"; "interrupts_per_day") + chk("interrupts_per_day"; 0.6) + {dup: "ar-1"},
+            r("ar-65"; "interrupts_per_day") + chk("interrupts_per_day"; 0.5)]}' > "$BOARD.feed"
+  jq -nc '{type: "claim", at: 1, kpi: "interrupts_per_day", subject: "ar-61", from: 1, bound: "max", threshold: 0.2},
+    {type: "verdict", at: 2, kpi: "interrupts_per_day", subject: "ar-61", verdict: "flat"}' > "$FLEET_BENCH_DIR/effect.jsonl"
+  run "$SUBJECT_TRIAGE" improve --json
+  assert_failure 1
+  run jq -sc '[.[] | select(.at > 2) | del(.at)] | sort_by(.subject)' "$FLEET_BENCH_DIR/effect.jsonl"
+  assert_output '[{"type":"claim","kpi":"revert_rate","subject":"ar-51","from":0.4,"bound":"max","threshold":0.1},{"type":"claim","kpi":"interrupts_per_day","subject":"ar-65","from":0.5,"bound":"max","threshold":0.2}]'
+  # a rerun claims nothing more
+  run "$SUBJECT_TRIAGE" improve --json
+  [ "$(wc -l < "$FLEET_BENCH_DIR/effect.jsonl")" -eq 4 ]
+}
+
 @test "improve claim: a row id or item:slug adopts a KPI with no board write; a bad subject exits 2, a claimed KPI is refused; list shows both" {
   kpi_setup; kpi_fixture
   run "$SUBJECT_TRIAGE" improve claim revert_rate ar-141
@@ -108,25 +140,20 @@ bats_require_minimum_version 1.5.0
   assert_output --partial 'already claimed by ar-141'
   run "$SUBJECT_TRIAGE" improve claim interrupts_per_day item:judge-stage-3
   assert_success
-  # the only notes call is the feed read for the claims' closes, never a board write
-  [ -f "$NLOG" ]
-  run grep -v '^board --json --id ' "$NLOG"
-  assert_failure 1
+  # a claim makes no board write: its one notes call reads the outbox
+  ! grep -v '^outbox list$' "$NLOG" || fail "a claim called notes: $(cat "$NLOG")"
   run "$SUBJECT_TRIAGE" improve list
-  assert_line 'live claims: 2, 2 on open work of 3'
+  assert_line 'live claims: 2, 2 on open work'
   assert_line '  ar-141 revert_rate from 0.25 (max 0.1), 0d'
   assert_line '  item:judge-stage-3 interrupts_per_day from 0.286 (max 0.2), 0d'
 }
 
-@test "improve claim: one row claims each KPI its lever moved, at the cap too, and each claim ends on its own verdict; file at the cap is refused" {
+@test "improve claim: one row claims each KPI its lever moved, beside any other live claim, and each claim ends on its own verdict" {
   kpi_setup; kpi_fixture
   claim ar-7 cost_per_pr 2 max 1 1
-  BENCH_IMPROVE_MAX=1 run "$SUBJECT_TRIAGE" improve file revert_rate 'another lever'
-  assert_failure 1
-  assert_output --partial 'claims on open work are live (BENCH_IMPROVE_MAX 1)'
-  BENCH_IMPROVE_MAX=1 run "$SUBJECT_TRIAGE" improve claim revert_rate ar-596
+  run "$SUBJECT_TRIAGE" improve claim revert_rate ar-596
   assert_success
-  BENCH_IMPROVE_MAX=1 run "$SUBJECT_TRIAGE" improve claim interrupts_per_day ar-596
+  run "$SUBJECT_TRIAGE" improve claim interrupts_per_day ar-596
   assert_success
   assert_output 'ar-596 claims interrupts_per_day from 0.286'
   run "$SUBJECT_TRIAGE" improve claim revert_rate ar-596
@@ -176,7 +203,7 @@ check_fixture() {
   assert_output --partial WORKED
 }
 
-@test "retro check: a row closed with no log line gets its verdict from the feed's close; the cap counts only claims on open work (ar-4768)" {
+@test "retro check: a row closed with no log line gets its verdict from the feed's close; list counts the claims on open work (ar-4768)" {
   kpi_setup; kpi_fixture
   claim ar-579 revert_rate 0.5 max 0.1 16
   claim ar-575 cost_per_pr 3 max 0.2 16
@@ -187,13 +214,11 @@ check_fixture() {
                  {id: "ar-575", state: "done", closed: "'"$(date -u -d @$((T0 - 15 * 86400)) +%F)"'", marker: "id:ar-575 done pr:1700", prs: ["1700"]},
                  {id: "ar-575", state: "open"}]}' > "$BOARD.feed"
   # ar-575 was reopened: its old close stays in a version note, but the open copy means it is open
-  # two of the three live claims are on closed rows, so the cap of 2 leaves room for a pick.
-  # NEGATIVE CONTROL: before ar-4768 three live claims held a cap of 2 and nothing was picked.
-  BENCH_IMPROVE_MAX=2 run "$SUBJECT_TRIAGE" improve --json
+  run "$SUBJECT_TRIAGE" improve --json
   assert_success
   [ "$(jq -r .kpi <<<"$output")" = interrupts_per_day ]
   run "$SUBJECT_TRIAGE" improve list
-  assert_line 'live claims: 3, 1 on open work of 3'
+  assert_line 'live claims: 3, 1 on open work'
   assert_line --partial 'ar-579 revert_rate from 0.5 (max 0.1), 16d, closed: waits for its verdict'
   # ar-579 closed 15d ago: its verdict comes now; ar-2777's is not due, and ar-575 is open
   run "$SUBJECT_TRIAGE" retro
@@ -227,6 +252,25 @@ check_fixture() {
   assert_success
   run grep -c 'cause:kpi:merged_prs' "$BOARD"
   assert_output 0
+}
+
+@test "retro check: a regressed claim whose row goes to the outbox gets its verdict and no new claim; a rerun files nothing (ar-10995)" {
+  kpi_setup; kpi_fixture; check_fixture
+  # notes add exits 4: the row waits in the outbox with no id yet
+  export ADD_RC=4
+  run "$SUBJECT_TRIAGE" retro
+  assert_success
+  assert_output --partial '5 checked: 2 improved, 1 flat, 1 regressed, 1 unproven'
+  run grep -c 'add fix(kpi): find why merged_prs' "$NLOG"
+  assert_output 1
+  run jq -sc '[.[] | select(.kpi == "merged_prs") | [.type, .subject, .verdict]]' "$FLEET_BENCH_DIR/effect.jsonl"
+  assert_output '[["claim","ar-3",null],["verdict","ar-3","regressed"]]'
+  # NEGATIVE CONTROL: before ar-10995 the claim stayed live, so each pass filed the row again
+  run "$SUBJECT_TRIAGE" retro
+  assert_success
+  assert_output --partial '2 improvement claims not yet due'
+  run grep -c 'add fix(kpi): find why merged_prs' "$NLOG"
+  assert_output 1
 }
 
 @test "retro check: a row closed with a bare pr:N names <owner/repo>#N from the done item that landed it, and asks for the cause (ar-8315)" {
@@ -531,6 +575,30 @@ check_fixture() {
   run "$SUBJECT_TRIAGE" retro
   run grep -c '^check(lesson): guard ' <(cut -f3 "$BOARD")
   assert_output 1
+}
+
+@test "retro: a lesson file that does not read is named, files the other lessons' rows and retires none (ar-10952)" {
+  kpi_setup; rm "$KPI_THRESHOLDS"
+  mkdir -p "$SO_LESSONS_DIR"
+  printf -- '- **2026-10-02** **Never killall node.** why <!-- sig:2026-10-02 (^|\\s)killall\\s -->\n' > "$SO_LESSONS_DIR/dotfiles.md"
+  ln -s "$SANDBOX/gone" "$SO_LESSONS_DIR/a.md"
+  out_row game '{session_id: "s1", project: "game", lesson_hits: {"(^|\\s)killall\\s": 1}}'
+  out_row game '{session_id: "s2", project: "game", lesson_hits: {"(^|\\s)killall\\s": 2}}'
+  board_row ' ' 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps'
+  run "$SUBJECT_TRIAGE" retro
+  assert_success
+  assert_output --partial 'a lesson file did not read, so no lesson row retires'
+  run grep -c 'lesson "never killall node." recurred in 2 sessions' "$BOARD"
+  assert_output 1
+  run grep -c 'guard 0a1b2c3d' "$BOARD"
+  assert_output 1
+  # negative control: once every file reads, the row whose lesson is gone retires
+  rm "$SO_LESSONS_DIR/a.md"
+  run "$SUBJECT_TRIAGE" retro
+  assert_success
+  refute_output --partial 'did not read'
+  run grep -c 'guard 0a1b2c3d' "$BOARD"
+  assert_output 0
 }
 
 @test "retro: a lesson row whose lesson no longer recurs retires by its cause; a hand row stays (P6)" {

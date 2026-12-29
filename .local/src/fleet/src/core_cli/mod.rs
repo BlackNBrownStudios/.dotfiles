@@ -7,14 +7,16 @@ mod audit;
 mod budget;
 mod calls;
 mod capabilities;
+mod factory;
 mod hosts;
 mod judge;
 mod machine_mode;
 pub(crate) mod pick;
+mod pr_ci;
 mod project;
 mod prom;
 mod proof;
-mod run_types;
+mod sandbox;
 mod session;
 mod settings;
 pub mod state;
@@ -27,18 +29,9 @@ use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, budget, calls, capabilities, hosts, judge, machine-mode, pick, project, prom, proof, run-types, live, transcript, state, settings, telemetry, wake)"
+        "agent-core: {msg} (groups: audit, budget, calls, capabilities, factory, hosts, judge, machine-mode, pick, pr-ci, project, prom, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
     );
     EX_USAGE
-}
-
-/// All of stdin as text, bytes that are not UTF-8 replaced (as `$(cat)` keeps them); an
-/// unreadable stdin reads as empty.
-pub(crate) fn stdin() -> String {
-    use std::io::Read;
-    let mut b = Vec::new();
-    let _ = std::io::stdin().read_to_end(&mut b);
-    String::from_utf8_lossy(&b).into_owned()
 }
 
 /// Print each line, stopping quietly when the reader has gone.
@@ -63,14 +56,16 @@ pub fn run(args: &[String]) -> i32 {
         "budget" => budget::run(rest),
         "calls" => calls::run(rest),
         "capabilities" => capabilities::run(rest),
+        "factory" => factory::run(rest),
         "hosts" => hosts::run(rest),
         "judge" => judge::run(rest),
         "machine-mode" => machine_mode::run(rest),
         "pick" => pick::run(rest),
+        "pr-ci" => pr_ci::run(rest),
         "project" => project::run(rest),
         "prom" => prom::run(rest),
         "proof" => proof::run(rest),
-        "run-types" => run_types::run(rest),
+        "sandbox" => sandbox::run(rest),
         "live" => session::live(rest),
         "transcript" => session::transcript(rest),
         "state" => state::run(rest),
@@ -98,6 +93,9 @@ mod tests {
         assert_eq!(code(&["hosts"]), EX_USAGE);
         assert_eq!(code(&["hosts", "ref"]), EX_USAGE);
         assert_eq!(code(&["pick"]), EX_USAGE);
+        assert_eq!(code(&["pr-ci"]), EX_USAGE);
+        assert_eq!(code(&["pr-ci", "verdict"]), EX_USAGE);
+        assert_eq!(code(&["pr-ci", "ci", "extra"]), EX_USAGE);
         assert_eq!(code(&["prom"]), EX_USAGE);
         assert_eq!(code(&["prom", "q"]), EX_USAGE);
         assert_eq!(code(&["prom", "range", "up", "1", "2"]), EX_USAGE);
@@ -118,9 +116,5 @@ mod tests {
         assert_eq!(code(&["calls", "record", "claude", "", "x", "0"]), EX_USAGE);
         assert_eq!(code(&["calls", "session", "n"]), EX_USAGE);
         assert_eq!(code(&["judge", "work-level", "p"]), EX_USAGE);
-        assert_eq!(
-            code(&["judge", "langfuse-events", "c", "now", "0"]),
-            EX_USAGE
-        );
     }
 }

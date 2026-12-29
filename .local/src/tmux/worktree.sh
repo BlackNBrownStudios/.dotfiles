@@ -23,8 +23,7 @@
 #                     detached; <dir> is then a path on the worker. --base <commit> cuts
 #                     the branch from that commit, not the trunk (fleet-dispatch: a validate
 #                     item stacked on the open PR it reviews), refused when it is not there
-#                     after the fetch. Exits 75 (EX_TEMPFAIL) when every agent-N
-#                     slot is taken or busy, here or on the --host worker.
+#                     after the fetch.
 #                                                                               [Prefix+F]
 #   (no verb)         pick a worktree. Enter lands in its session, ctrl-n cuts a new one,
 #                     ctrl-x reaps the row under the cursor, ctrl-r reloads. Typed, NOT
@@ -95,10 +94,8 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/panel-lib.sh" || exit 1
 . "${SELF%/*}/worlds.sh" || exit 1
 # origin-repo.sh (main_checkout, is_linked_checkout), and the one Forgejo client (so_forge_remote, so_forgejo_*).
-# shellcheck source=../../lib/session-outcomes.sh
-. "${SELF%/*}/../../lib/session-outcomes.sh" || exit 1
-# shellcheck source=../../lib/exit-codes.sh
-. "${SELF%/*}/../../lib/exit-codes.sh" || exit 1             # EX_TEMPFAIL: new's exit when no slot is free (wt_next_slot)
+# shellcheck source=../../lib/forge-pr.sh
+. "${SELF%/*}/../../lib/forge-pr.sh" || exit 1
 # shellcheck source=../../lib/agent-merge-proof.sh
 . "${SELF%/*}/../../lib/agent-merge-proof.sh" || exit 1   # merge_proof_branch, for wt_default_branch
 # shellcheck source=../../lib/agent-units.sh
@@ -143,6 +140,7 @@ WT_LOCK_DIR="${WT_LOCK_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}"
 WT_CMD_DIR="$WT_LOCK_DIR/cmd"
 # agent-queue's store (its AQ_DIR): an active item there that names a tree's session owns it.
 WT_QUEUE_DIR="${AGENT_QUEUE_DIR:-$(store_dir queue)}" || exit 2
+WT_PARKED_DIR="${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}" || exit 2
 # Git prints this beside its own hint to unlock, so it is what the reader of a refusal acts on.
 WT_HOLD_REASON='held by wt: wt done or wt reap frees it and refuses a live session; do not unlock it or use -f -f'
 
@@ -157,7 +155,7 @@ WT_LIB="${SELF%/*}/lib"
 # shellcheck source=lib/worktree-new.sh
 . "$WT_LIB/worktree-new.sh" || exit 1       # wt_ensure_session, cmd_new, wt_prepare, cmd_prepare
 # shellcheck source=lib/worktree-reap.sh
-. "$WT_LIB/worktree-reap.sh" || exit 1      # wt_land, cmd_reap, cmd_revive
+. "$WT_LIB/worktree-reap.sh" || exit 1      # wt_land, wt_reap, cmd_reap, cmd_revive
 # shellcheck source=lib/worktree-archive.sh
 . "$WT_LIB/worktree-archive.sh" || exit 1   # cmd_archive, cmd_bundle_state, wt_revive_bundle
 # shellcheck source=lib/worktree-done.sh
@@ -215,7 +213,7 @@ done)
   ;;
 reap)
   shift
-  cmd_reap "$@"
+  wt_reap "$@"
   ;;
 revive)
   shift
@@ -245,3 +243,4 @@ preview)
 -h | --help) panel_usage ;;
 *) panel_die "unknown verb: $1 (try --help)" ;;
 esac
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch

@@ -6,7 +6,6 @@
 //! items as JSON on stdin, as `jq -s` did, and refuses a stdin that does not parse, as jq failed:
 //! pass-order --now N --fresh-h H            the items in the order a pass tries them, one JSON line each (queue.sh pass_order)
 //! preempt-victims --now N --fresh-h H --me HOST --units U   `<slug> <server> <session> <sessions>` of each runner session a run-now item of U units may park (queue.sh)
-//! starved-items --now N --fresh-h H --cut EPOCH             `<slug> (<priority>[, red][, ask], queued <time>)` of each urgent, high or run-now item queued (`t`) before EPOCH (status.sh starved_items)
 
 use super::op::{lines, Ops};
 use crate::call::{need, whole, Call};
@@ -185,7 +184,7 @@ pub fn preempt_victims(
         .collect())
 }
 
-/// status.sh `starved_items`: the urgent, high and run-now items whose `t` is before `cut`, oldest
+/// The former bash `starved_items`: the urgent, high and run-now items whose `t` is before `cut`, oldest
 /// first, each as its slug, priority, the red or ask mark and its queued time.
 pub fn starved_items(
     items: &[Value],
@@ -245,11 +244,6 @@ pub(crate) const OPS: &Ops = &[
             )?)
         },
     ),
-    ("starved-items", &["--now", "--fresh-h", "--cut"], 0, |c| {
-        let (now, h) = fresh(c)?;
-        let cut = json::parse(need(c, "--cut")?).ok_or("starved-items: --cut is no JSON value")?;
-        lines(starved_items(&slurp(&c.stdin_text()?)?, &cut, now, h)?)
-    }),
 ];
 
 #[cfg(test)]
@@ -299,6 +293,39 @@ mod tests {
         assert_eq!(slugs(pass_order(&q, NOW, 24.0).unwrap()), ["b", "a", "c"]);
         let bad = items(&[r#"{"slug":"a","tags":["red"]}"#]);
         assert!(pass_order(&bad, NOW, 24.0).is_err());
+    }
+
+    #[test]
+    fn a_red_with_a_pos_stays_a_red_and_only_a_whole_cause_tag_owns_one() {
+        let q = items(&[
+            r#"{"slug":"r1","tags":"red"}"#,
+            r#"{"slug":"b2","pos":2}"#,
+            r#"{"slug":"b1","pos":1}"#,
+            r#"{"slug":"r2","tags":"red","pos":3}"#,
+        ]);
+        assert_eq!(
+            slugs(pass_order(&q, NOW, 24.0).unwrap()),
+            ["r1", "r2", "b1", "b2"]
+        );
+        // NEGATIVE CONTROL: a tag that only starts with "cause", or a bare "cause:", owns no red
+        let q = items(&[
+            r#"{"slug":"z","priority":"high"}"#,
+            r#"{"slug":"o1","tags":"caused-by-x"}"#,
+            r#"{"slug":"o2","tags":"needs:cluster cause:"}"#,
+            r#"{"slug":"o3","tags":"needs:cluster cause:ff3d2046"}"#,
+        ]);
+        assert_eq!(
+            slugs(pass_order(&q, NOW, 24.0).unwrap()),
+            ["o3", "z", "o1", "o2"]
+        );
+        // with no red, place, run-now, cause, chain or short item the order is the queue's
+        let q = items(&[
+            r#"{"slug":"b"}"#,
+            r#"{"slug":"a","tags":""}"#,
+            r#"{"slug":"c","priority":"high","plan":"/p.md"}"#,
+        ]);
+        assert_eq!(slugs(pass_order(&q, NOW, 24.0).unwrap()), ["b", "a", "c"]);
+        assert!(pass_order(&[], NOW, 24.0).unwrap().is_empty());
     }
 
     #[test]

@@ -60,7 +60,9 @@ manifest CRUD; the running service does the watching.
    One bad pass pages nothing: a change needs 2 agreeing probes in a row, so leave `confirm:` out.
    Raise it for a noisy sample. Set `confirm: 1` only when a second probe would not read the same fault
    (a counter that grew since the last pass, a window shorter than two intervals) or the probe already
-   repeats the check, and say which in `confirm_why:`; `--strict` refuses it without one.
+   repeats the check, and say which in `confirm_why:`; `--strict` refuses it without one, and refuses it on
+   a probe that names a store synced between machines (`~/.agent`, `~/.notes`, or a CLI that reads one, such as
+   `agent-queue` or `fleet-bench`), where a late sync reads red once: give such a probe a window over two intervals.
 4. **Deterministic-first.** Only set `probe: agent` / `agent_evaluate: true` when a fuzzy judgment
  is genuinely needed - it is the only path that spends tokens. Prefer an http/metric/command
    probe whenever the health question can be expressed as a status/threshold/exit code.
@@ -87,7 +89,7 @@ Picking the probe (deterministic-first):
 Always stamp `created:` (current ISO-8601) and `source: user`. Set `severity` (low/normal/high/urgent, meanings in `~/.local/src/docs/priority.md`) and
 `expiry`: a duration like `60m` from `created` or an ISO timestamp for a temporary ask, `null` for a standing watch (`--strict` refuses a missing, bare or `~` expiry).
 
-A standing watch's owner is its line in `~/.config/agentctl/triage-routes` (route, skill, fix), not a manifest field: add that line in the same change, before the manifest (`validate --strict` refuses a standing watch whose line is missing, by asking `fleet-triage triage --coverage`, ar-5748), and `kblab triage run --coverage` prints `watch <name>` for each standing watch that has none, and `watch <name> owned:<row> ...` when an `owned:<row>` route names a row that is not open.
+A standing watch's owner is its line in `~/.config/agentctl/triage-routes` (route, skill, fix), not a manifest field: add that line in the same change, before the manifest (`validate --strict` refuses a standing watch whose line is missing, by asking `fleet-triage triage --coverage`, ar-5748), and `kblab triage run --coverage` prints `watch <name>` for each standing watch that has none, `watch <name> below high` for a watch on an `agent` route at low or normal (the intake gate refuses its row, so the fix never gets an item: raise it to high with `notify_priority:` at the old level, or route it `alert`; ar-11757), and `watch <name> owned:<row> ...` when an `owned:<row>` route names a row that is not open.
 
 A watch whose trip has one known fix sets `row: <type>(<area>)`, such as `row: fix(tests)`: triage then files each trip as `<type>(<area>): <name> flipped red <day>, expected: ...` in place of `check(watch): <name> tripped since`, one row a trip (a pass on the same trip refreshes it, a new trip files a new one), and its triage-routes line matches that shape (`^fix\(tests\): <name> flipped red`). `--strict` checks the shape; a value of another shape files the plain `check(watch)` row.
 
@@ -180,6 +182,8 @@ jq -r --arg w <name> '.. | objects | select(has("channel")) | select(.telemetry 
 ```
 
 Why: a target naming a gone watch trips `release-links` (`hub releases check`); ar-6865 removed `prod-mercury-payouts` without it (ar-5591).
+
+Then run `fleet-bench health | rg '<name>='`, which lists each fleet part the watch probes (`flows:`) beside every live watch on it. Where it is the only one, first add the part to the `flows:` of a live watch whose probe covers it, or `fleet-health-coverage` trips (ar-11575).
 
 Then `watch-companion-loop unquarantine <name>` if it is quarantined (an end empties its file in `~/.agent/quarantine/`; never `rm` one there, as a delete against a renewal on another machine stops the store sync), then `rm ~/.agent/watches/<name>.yaml` and its `~/.local/state/watch-companion/<name>.*` state. The
 watch is gone on the next pass. (Removing a manifest does **not** notify.)

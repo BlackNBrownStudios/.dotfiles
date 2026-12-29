@@ -358,16 +358,15 @@ pub(super) fn close_spent_parents(
             rows
         } else {
             // The proof is on the children; one closed unverified leaves the parent unverified too.
-            let ids = match spent.ids.join(" ") {
-                ids if ids.is_empty() => "closed".to_string(),
-                ids => ids,
-            };
+            let ids = Some(spent.ids.join(" ")).filter(|i| !i.is_empty());
+            let ids = ids.unwrap_or_else(|| "closed".to_string());
             let stamp = if spent.unverified {
                 format!("unverified: its children closed, {ids}")
             } else {
                 format!("children: {ids}")
             };
             let on = done_token(day);
+            let hit = |l: &str| hit(l) && !held_for_release(l, &id, &name);
             rewrite_rows(p, log, &name, "done", &stamp, hit, |l| {
                 md::add_marker(&md::add_marker(&closed(l), &on), &stamp)
             })?
@@ -654,7 +653,8 @@ pub(super) fn fit_title(text: &str) -> (String, Option<String>) {
 /// owns its task's brief, so a correction lands here and a queue item re-snapshots it. A brief
 /// that leaves an open agent row with no brief is refused and nothing is written
 /// ([`left_unbriefed`]), as `split` refuses a row that is not ready, unless `allow_unbriefed`
-/// (`--allow-unbriefed`): a writer copying text another record owns.
+/// (`--allow-unbriefed`): a writer copying text another record owns. One over what the dispatch
+/// judge reads is written with a warning ([`warn_long`]), as every verb that writes a brief does.
 pub fn rebrief(
     p: &Profile,
     log: &Logger,
@@ -681,6 +681,7 @@ pub fn rebrief(
         "ptask",
         &format!("rebriefed in {} ({name})", sheet.display()),
     );
+    warn_long(edited_agent_row(&new, |l| pick.hits(l)));
     let row = content.lines().find(|l| pick.hits(l));
     let mut ev = crate::ingest::Event::row(
         "detailed",
@@ -892,6 +893,7 @@ pub(super) fn write_details(
         "ptask",
         &format!("detailed in {} ({name})", sheet.display()),
     );
+    warn_long(edited_agent_row(&new, |l| pick.hits(l)));
     let row = content.lines().find(|l| pick.hits(l));
     let mut ev = crate::ingest::Event::row(
         "detailed",

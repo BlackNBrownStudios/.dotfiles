@@ -27,6 +27,10 @@ pub use agent_core::now;
 
 /// jq's `now`: seconds since the epoch with their fraction, for a port of a jq that compares against it.
 pub fn now_f64() -> f64 {
+    #[cfg(test)]
+    if let Some(t) = crate::test_util::calls::tick() {
+        return t as f64;
+    }
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64())
@@ -145,17 +149,6 @@ pub fn next_midnight(t: i64) -> Option<i64> {
     civil_epoch([y, m, d + 1], [0; 3])
 }
 
-/// Days from 1970-01-01 to the civil date (Howard Hinnant's days_from_civil); a day past its month's
-/// end carries into the next, as timegm does.
-pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
 /// C's isspace in the C locale.
 pub(crate) fn c_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
@@ -190,7 +183,7 @@ pub fn iso_epoch(s: &str) -> Option<i64> {
             sign * ((v / 100) * 3600 + (v % 100) * 60)
         }
     };
-    let days = days_from_civil(n[0], n[1], n[2]);
+    let days = agent_core::days_from_civil(n[0], n[1], n[2]);
     Some(days * 86_400 + n[3] * 3600 + n[4] * 60 + n[5] - off)
 }
 
@@ -278,7 +271,8 @@ fn clock_on([y, m, d]: [i64; 3], s: &str) -> Option<i64> {
     match zone.trim_start() {
         "" => civil_epoch([y, m, d], hms),
         zone => Some(
-            days_from_civil(y, m, d) * 86_400 + hour * 3600 + min * 60 + sec - zone_secs(zone)?,
+            agent_core::days_from_civil(y, m, d) * 86_400 + hour * 3600 + min * 60 + sec
+                - zone_secs(zone)?,
         ),
     }
 }
@@ -396,6 +390,16 @@ pub fn day_shape(s: &str) -> bool {
         })
 }
 
+/// Today's local date as a day number.
+pub fn today_num() -> i64 {
+    day_num(&local_day(now())).unwrap_or_default()
+}
+
+/// The `YYYY-MM-DD` of a day number.
+pub fn day_of(n: i64) -> String {
+    utc_z(n * 86400)[..10].to_string()
+}
+
 /// Days since 1970-01-01 of a `YYYY-MM-DD` (strptime's `%Y-%m-%d`, then timegm, which carries a
 /// day past its month into the next).
 pub fn day_num(s: &str) -> Option<i64> {
@@ -410,7 +414,7 @@ pub fn day_num(s: &str) -> Option<i64> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&dd) {
         return None;
     }
-    Some(days_from_civil(y, m, dd))
+    Some(agent_core::days_from_civil(y, m, dd))
 }
 
 /// jq's `fromdateiso8601` as UTC seconds: glibc strptime of `%Y-%m-%dT%H:%M:%SZ`, where each

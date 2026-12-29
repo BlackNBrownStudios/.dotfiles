@@ -11,12 +11,19 @@
 //! hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]
 //! hub-cases check false-red|stale
 //! hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]
+//! hub-cases main-green --project NAME|--repo OWNER/NAME [--base BRANCH] [--from EPOCH] --by EPOCH FILE...
 //! ```
 //!
 //! `red-main` prints each test red on the base (main by default) that none of `--files` (one changed
 //! path a line, `-` for stdin) fixes and no passing pull_request run of the PR branch `--head` since
 //! the red began clears, one a line, and exits 1; with none it exits 0, and 2 when the
 //! ledger cannot be read (`hub_core::red_main`). agent-land asks it before a merge-queue enqueue.
+//!
+//! `main-green` answers whether each test file named passes on the base's own runs since its red was
+//! filed, some time from `--from` (`--by` when not given) to `--by`: it prints the runs that say so and
+//! exits 0, or prints why not on stderr and exits 1, and 2 when the ledger cannot be read
+//! (`hub_core::main_green`). `--project` reads the repos of that project that declare a test workflow.
+//! agent-queue asks it for a hold on a `#why/red-main` row.
 //!
 //! `check` is what Sentinel's `flake-false-red` and `flake-json-stale` watches run: it prints each
 //! problem with `flake.json` a line and exits 1, or prints nothing and exits 0
@@ -33,7 +40,7 @@
 //! the GitHub budget reserve); exit 1 when a fetch or a write failed. The summary goes to stderr,
 //! which a unit's journal keeps.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -44,14 +51,15 @@ use hub_core::flake;
 use hub_core::flake_read;
 use hub_core::flake_watch;
 use hub_core::junit;
+use hub_core::main_green::{self, Filed, Verdict};
 use hub_core::red_main;
-use hub_core::session_actions::System;
+use hub_core::session_actions::{Runner, System};
 
 /// The wall time a pass keeps to when no `--budget-secs` is given: under the unit's 600 s start
 /// timeout, which `schedules-sync` has used some of.
 const BUDGET_SECS: u64 = 240;
 
-const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]\n       hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]\n       hub-cases check false-red|stale\n       hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]";
+const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]\n       hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]\n       hub-cases check false-red|stale\n       hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]\n       hub-cases main-green --project NAME|--repo OWNER/NAME [--base BRANCH] [--from EPOCH] --by EPOCH FILE...";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts::default();
@@ -149,24 +157,31 @@ fn parse_score(args: &[String]) -> Result<ScoreArgs, String> {
     Ok(o)
 }
 
-/// The repo's cause table when this machine has its checkout; an unreadable table is an error, a
-/// missing one is said and the score carries no causes.
+/// The repo's cause table at `flake::CAUSES_REF` in its checkout here. A table git says is not
+/// there (no checkout, no such ref or file: a non-zero exit) is said and the score carries no
+/// causes; git that could not run, or a table that does not parse, is an error, so a score is
+/// never written on the default bound because a read failed.
 fn causes_of(
+    runner: &dyn Runner,
     registry: Option<&project_map::Registry>,
     repo: &str,
 ) -> Result<Option<flake::Causes>, String> {
-    let Some(path) = registry.and_then(|r| r.flake_causes_file(repo)) else {
+    let Some((checkout, rel)) = registry.and_then(|r| r.flake_causes(repo)) else {
         eprintln!("hub-cases: {repo}: no checkout here, so no cause table: causes are not named");
         return Ok(None);
     };
-    if !path.is_file() {
-        eprintln!(
-            "hub-cases: {repo}: no {}: causes are not named",
-            path.display()
-        );
-        return Ok(None);
+    let at = format!("{}:{rel}", flake::CAUSES_REF);
+    let dir = checkout.to_string_lossy();
+    let argv = ["git", "-C", &dir, "show", &at].map(String::from);
+    match runner.output(&argv)? {
+        (0, text) => flake::Causes::parse(&text, Path::new(&at)).map(Some),
+        (code, _) => {
+            eprintln!(
+                "hub-cases: {repo}: git show {at} in {dir} exited {code} (fetch it?): causes are not named"
+            );
+            Ok(None)
+        }
     }
-    flake::Causes::load(&path).map(Some)
 }
 
 /// `hub-cases score` and `hub-cases causes`: the flake score of the ledger.
@@ -200,7 +215,7 @@ fn score_main(args: &[String], causes_only: bool) -> ExitCode {
     let mut scores = vec![];
     let mut failed = false;
     for repo in &repos {
-        let scored = causes_of(registry.as_ref(), repo).and_then(|c| {
+        let scored = causes_of(&System, registry.as_ref(), repo).and_then(|c| {
             let opts = flake::Opts {
                 since: a.opts.since,
                 until: a.opts.until,
@@ -453,6 +468,94 @@ fn red_main_main(args: &[String]) -> ExitCode {
     ExitCode::from(!held.is_empty() as u8)
 }
 
+/// The flags of `hub-cases main-green`.
+struct MainGreenArgs {
+    repos: Vec<String>,
+    base: String,
+    filed: Filed,
+    files: Vec<String>,
+}
+
+/// Parses `hub-cases main-green`'s flags; Err is the message to print before USAGE. A project is its
+/// repos that declare a test workflow, by `registry`: none is no error here, as nothing can be green.
+fn main_green_args(
+    args: &[String],
+    registry: impl FnOnce() -> Option<project_map::Registry>,
+) -> Result<MainGreenArgs, String> {
+    let (mut repo, mut project, mut from, mut by) = (None, None, None, None);
+    let (mut base, mut files) = ("main".to_string(), Vec::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if !a.starts_with("--") {
+            files.push(a.rsplit('/').next().unwrap_or(a).to_string());
+            continue;
+        }
+        let v = it.next().ok_or(format!("{a} needs a value"))?;
+        let epoch = || v.parse::<i64>().map_err(|e| format!("{a}: {e}"));
+        match a.as_str() {
+            "--repo" => repo = Some(v.clone()),
+            "--project" => project = Some(v.clone()),
+            "--base" => base = v.clone(),
+            "--from" => from = Some(epoch()?),
+            "--by" => by = Some(epoch()?),
+            _ => return Err(format!("unknown argument {a}")),
+        }
+    }
+    let by = by.ok_or("main-green needs --by")?;
+    if files.is_empty() {
+        return Err("main-green needs a test file".into());
+    }
+    let repos = match (repo, project) {
+        (Some(r), None) => vec![r],
+        (None, Some(p)) => {
+            let map = registry().ok_or("main-green --project: no project map to read")?;
+            let mut repos = map.repos(&p);
+            repos.retain(|r| !map.test_workflows(r).is_empty());
+            repos
+        }
+        _ => return Err("main-green needs one of --repo and --project".into()),
+    };
+    Ok(MainGreenArgs {
+        repos,
+        base,
+        filed: Filed {
+            from: from.unwrap_or(by),
+            by,
+        },
+        files,
+    })
+}
+
+/// `hub-cases main-green`: exit 0 with the reason when every file named is green on the base of one of
+/// the repos, 1 when none says so, 2 on a bad argument or an unreadable ledger.
+fn main_green_main(args: &[String]) -> ExitCode {
+    let a = match main_green_args(args, project_map::Registry::load) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("hub-cases: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    if a.repos.is_empty() {
+        eprintln!("hub-cases: no repo of that project declares a test workflow");
+    }
+    let (root, now) = (cases::root(), hub_core::jobs::now());
+    for repo in &a.repos {
+        match main_green::ask(&root, repo, &a.base, a.filed, &a.files, now) {
+            Ok(Verdict::Green(why)) => {
+                println!("{why}");
+                return ExitCode::SUCCESS;
+            }
+            Ok(Verdict::Red(why)) => eprintln!("hub-cases: {repo}: {why}"),
+            Err(e) => {
+                eprintln!("hub-cases: {repo}: {e}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    ExitCode::from(1)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
@@ -463,6 +566,7 @@ fn main() -> ExitCode {
         Some("class-history") => return class_history_main(rest),
         Some("check") => return check_main(rest),
         Some("red-main") => return red_main_main(rest),
+        Some("main-green") => return main_green_main(rest),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -497,5 +601,114 @@ fn main() -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MAP: &str = r#"{"paths":{},"trackers":{
+        "dotfiles":{"github":"acme/dot","testWorkflows":["tests.yml"]},
+        "runtime":{"repo":"dotfiles"},"plain":{"github":"acme/plain"}}}"#;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .args(["-c", "user.email=t@t", "-c", "user.name=t", "-C"])
+            .arg(dir)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .expect("git runs")
+            .status
+            .success();
+        assert!(ok, "git {args:?} in {}", dir.display());
+    }
+
+    #[test]
+    fn the_cause_table_is_read_at_origin_main_not_the_working_tree() {
+        let root = std::env::temp_dir().join(format!("hub-cases-causes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (origin, clone) = (root.join("origin"), root.join("clone"));
+        let rel = "config/ci/flake-causes.json";
+        std::fs::create_dir_all(origin.join("config/ci")).unwrap();
+        git(&origin, &["init", "-q", "-b", "main"]);
+        git(
+            &origin,
+            &["commit", "-q", "--allow-empty", "-m", "before the move"],
+        );
+        std::fs::write(
+            origin.join(rel),
+            r#"{"causes": [{"name": "frame-timing", "signatures": [{"regex": "frame"}]}],
+                "policy": {"gateFalseRedBudget": {"value": 0.01}}}"#,
+        )
+        .unwrap();
+        git(&origin, &["add", rel]);
+        git(
+            &origin,
+            &["commit", "-q", "-m", "the table moves to config/ci"],
+        );
+        git(&root, &["clone", "-q", &origin.to_string_lossy(), "clone"]);
+        // the checkout sits behind main, with a stale table of its own in the working tree
+        git(&clone, &["reset", "-q", "--hard", "HEAD~1"]);
+        std::fs::create_dir_all(clone.join("config/ci")).unwrap();
+        std::fs::write(clone.join(rel), r#"{"causes": []}"#).unwrap();
+        let reg = |table: &str| {
+            project_map::Registry::parse(&format!(
+                r#"{{"paths": {{"{}": "ucp"}},
+                    "trackers": {{"ucp": {{"github": "Org/Unity", "flakeCauses": "{table}"}}}}}}"#,
+                clone.display()
+            ))
+            .unwrap()
+        };
+        let c = causes_of(&System, Some(&reg(rel)), "Org/Unity")
+            .unwrap()
+            .unwrap();
+        assert_eq!(c.classify("a frame was late"), Some("frame-timing"));
+        let s = flake::Scorer::new(flake::Opts::default()).finish("Org/Unity", Some(&c), 0);
+        assert_eq!(s.false_red_window.budget, 0.01);
+        assert_eq!(
+            s.false_red_window.budget_from,
+            "origin/main:config/ci/flake-causes.json"
+        );
+        // negative control: a table origin/main does not hold names no causes and is not an error
+        let none = causes_of(&System, Some(&reg("no.json")), "Org/Unity").unwrap();
+        assert!(none.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn args(words: &str) -> Result<MainGreenArgs, String> {
+        let words: Vec<String> = words.split(' ').map(String::from).collect();
+        main_green_args(&words, || project_map::Registry::parse(MAP))
+    }
+
+    #[test]
+    fn main_green_reads_a_projects_test_repos_and_file_names() {
+        let a = args("--project runtime --by 9 tests/unit/a.bats b.bats").unwrap();
+        assert_eq!(a.repos, ["acme/dot"]);
+        assert_eq!(a.files, ["a.bats", "b.bats"]);
+        assert_eq!((a.filed.from, a.filed.by, a.base.as_str()), (9, 9, "main"));
+        let a = args("--repo o/r --base dev --from 3 --by 9 a.bats").unwrap();
+        assert_eq!((a.filed.from, a.filed.by, a.base.as_str()), (3, 9, "dev"));
+        assert_eq!(a.repos, ["o/r"]);
+        // a project with no test workflow has no repo to be green in
+        assert!(args("--project plain --by 9 a.bats")
+            .unwrap()
+            .repos
+            .is_empty());
+    }
+
+    #[test]
+    fn main_green_refuses_a_call_it_cannot_judge() {
+        for bad in [
+            "--project runtime a.bats",
+            "--project runtime --by 9",
+            "--by 9 a.bats",
+            "--project runtime --repo o/r --by 9 a.bats",
+            "--project runtime --by soon a.bats",
+            "--project runtime --by 9 --hours 3 a.bats",
+        ] {
+            assert!(args(bad).is_err(), "{bad}");
+        }
     }
 }

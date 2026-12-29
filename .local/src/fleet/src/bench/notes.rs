@@ -1,6 +1,6 @@
 //! The lines under `fleet-bench chain`'s table that say which rows sit behind its numbers
-//! (`store chain-notes`): chain.sh's chain_notes gathers each source into a file, this lays them
-//! out as the jq it replaced did. A source that could not be read is `None`; each says what it
+//! (`store chain-notes`): native/chain_verbs.rs `notes` gathers each source into a file, this lays
+//! them out. A source that could not be read is `None`; each says what it
 //! skips and what it prints in its place.
 
 use crate::json::{self, Value};
@@ -16,10 +16,12 @@ pub struct Notes<'a> {
     pub links: Option<Value>,
     /// the line naming the old plans that wait on the human, passed through; "" for none
     pub plans_old: &'a str,
+    /// the line naming each landed_unverified epic with its check and ask (landed.rs), "" for none
+    pub landed: &'a str,
     /// planlinks::loose's rows
     pub loose: Vec<Value>,
     pub prio: Option<Value>,
-    /// release_kpis' `{overdue, drift}`
+    /// The release link's `{overdue, drift}` (native/release.rs)
     pub release: Option<Value>,
     pub lead: Option<Value>,
     /// CHAIN_DAYS and BENCH_LEAD_DAYS, as written
@@ -28,7 +30,7 @@ pub struct Notes<'a> {
 }
 
 /// jq's `few`: the first 8, then how many more.
-fn few(xs: &[String]) -> String {
+pub(super) fn few(xs: &[String]) -> String {
     let more = if xs.len() > 8 {
         format!(", {} more", xs.len() - 8)
     } else {
@@ -67,6 +69,9 @@ pub fn lines(n: &Notes) -> String {
     }
     if !n.plans_old.is_empty() {
         put(n.plans_old.trim_end_matches('\n').to_string());
+    }
+    if !n.landed.is_empty() {
+        put(n.landed.trim_end_matches('\n').to_string());
     }
     if !n.loose.is_empty() {
         put(loose(&n.loose));
@@ -238,6 +243,7 @@ mod tests {
             oldest: None,
             links: None,
             plans_old: "",
+            landed: "",
             loose: Vec::new(),
             prio: None,
             release: None,

@@ -80,7 +80,7 @@ pub fn row_waits(
         if found.is_none() && ojob != "gate" && r.local && !r.me {
             found = watched();
         }
-        if ojob == "gate" && found != Some("queue") {
+        if ojob == "gate" && !matches!(found, Some("queue" | "marked")) {
             found = None;
         }
         if let Some(k) = found {
@@ -164,6 +164,8 @@ pub struct Asks {
     pub heavy: bool,
     /// How many of `ids` are parked.
     pub parked: usize,
+    /// `<slug>=<ask id>` of each item running here that waits on one of `ids` (asks_waited).
+    pub waited: Vec<String>,
 }
 
 /// `s` without its last `:<segment>` (bash `${s%:*}`).
@@ -222,12 +224,14 @@ pub fn row_asks(p: &AskPass, r: &AskRow, asks: &Path, host: &str, home: &str) ->
         }
     }
     let parked = facts::parked_of(&p.pending, &ids.join(","));
+    let waited = facts::asks_waited(&p.pending, &p.live, &item, &ids);
     Asks {
         item,
         own: own.len(),
         ids,
         heavy,
         parked,
+        waited,
     }
 }
 
@@ -491,6 +495,10 @@ mod tests {
         let mut idle = row("idle", "test");
         idle.me = true;
         assert_eq!(job(&idle, None, None, Some("hung")), "none");
+        // a subagent makes no Bash call, so it is never the asking one: it stays
+        let mut agent = row("busy", "agent");
+        agent.me = true;
+        assert_eq!(job(&agent, None, None, None), "agent");
     }
 
     fn ask_pass() -> AskPass {
@@ -537,6 +545,7 @@ mod tests {
             "H1 is handed on; sorted, each once"
         );
         assert_eq!((a.own, a.parked, a.heavy), (5, 1, true));
+        assert_eq!(a.waited, ["it=A1"], "a run of its own posted it");
         let mut r = ask_row();
         r.local = false;
         assert!(

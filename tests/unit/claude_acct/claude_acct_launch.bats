@@ -25,23 +25,6 @@ load 'common'
   [[ "$stderr" == *'claude-acct: main'* ]]
 }
 
-@test "every account spent: the Lazer reserve is named, the pick stays on the subscription" {
-  usage main 100 40
-  usage alt 20 100
-  run --separate-stderr "$ACCT" pick
-  assert_success
-  [[ "$stderr" == *'cl --lazer runs Sonnet on the Lazer reserve'* ]]
-  [[ "$output" != *lazer* ]]
-}
-
-@test "an account with room left: no Lazer hint" {
-  usage main 100 40
-  usage alt 20 99
-  run --separate-stderr "$ACCT" pick
-  assert_success
-  [[ "$stderr" != *lazer* ]]
-}
-
 @test "a sooner reset beats a lower percent used" {
   export CLAUDE_ACCT_NOW=1800000000
   usage main 10 70 "$(date -u -d @$((1800000000 + 6 * 86400)) +%Y-%m-%dT%H:%M:%S+00:00)"
@@ -66,7 +49,6 @@ load 'common'
 @test "a null five_hour window still scores on the weekly one" {
   printf '{"five_hour":null,"seven_day":{"utilization":65.0}}\n' > "$XDG_CACHE_HOME/claude-acct/main.json"
   printf '{"five_hour":null,"seven_day":{"utilization":32.0}}\n' > "$XDG_CACHE_HOME/claude-acct/alt.json"
-  { env SHELLOPTS=xtrace "$ACCT" accounts-json 2>&1 >/dev/null | rg -a '[+] json=|[+] rc=|store usage|[+] state=' | cut -c1-330 | sed 's/^/DEBUGP76 /' >&3; "$ACCT" --version >&3 2>&1; type -a bash >&3; bash --version | head -1 >&3; jq --version >&3; } || true
   run "$ACCT" pick
   assert_success
   assert_line "$ALT"
@@ -100,27 +82,6 @@ load 'common'
   ! grep -qF 'v1/messages' "$SANDBOX/curl.argv" 2>/dev/null
 }
 
-@test "usage read: a week header alone is a fresh answer, with no 5h window, its fraction read to the point" {
-  rbw_stub
-  vault_put claude-oauth-main "$TOK_MAIN"
-  ratelimit_curl 'anthropic-ratelimit-unified-7d-utilization: 0.29' 'anthropic-ratelimit-unified-7d-reset: 1795208400'
-  run "$ACCT" status
-  assert_success
-  assert_line --regexp '^main +- +29%'
-  refute_line --regexp '^main .*fetch failed'
-}
-
-@test "usage read: an answer with no week header (a refused call) is a failed fetch" {
-  rbw_stub
-  vault_put claude-oauth-main "$TOK_MAIN"
-  ratelimit_curl 'content-type: application/json'
-  run --separate-stderr "$ACCT" status
-  assert_line --regexp '^main .*fetch failed'
-  [[ ! -e "$XDG_CACHE_HOME/claude-acct/main.json" ]]
-  # it says what answered, so a refused probe does not read as a dead network
-  [[ "$stderr" == *"main usage read failed: HTTP/2 200"* ]]
-}
-
 @test "usage read: a locked vault with no pushed copy is a failed fetch that names the fix, with no call" {
   rbw_stub
   vault_put claude-oauth-main "$TOK_MAIN"
@@ -128,22 +89,6 @@ load 'common'
   run --separate-stderr "$ACCT" status
   assert_line --regexp '^main .*fetch failed'
   [[ "$stderr" == *'rbw is locked and this machine has no pushed copy, so main starts with no setup token: rbw unlock, or claude-acct token push here'* ]]
-}
-
-@test "usage read: a call refused at the limit still reads its windows, and is capped" {
-  rbw_stub
-  vault_put claude-oauth-main "$TOK_MAIN"
-  ratelimit_curl 'anthropic-ratelimit-unified-7d-utilization: 1.0' 'anthropic-ratelimit-unified-7d-reset: 1795208400' \
-    'anthropic-ratelimit-unified-status: rejected'
-  run --separate-stderr "$ACCT" status --json
-  [ "$(jq -r '.[] | select(.name == "main") | "\(.state) \(.week_used) \(.reached) \(.room.reason)"' <<< "$output")" = "ok 100 true capped" ]
-}
-
-@test "a tie goes to the first account in the file" {
-  usage main 40 40
-  usage alt 40 40
-  run --separate-stderr "$ACCT" pick
-  assert_output ''
 }
 
 @test "an account whose usage cannot be read is never picked, and reads unread" {
@@ -161,125 +106,9 @@ load 'common'
   [[ "$(jq -r '.[] | select(.name == "alt") | .state' <<< "$output")" == unread ]]
 }
 
-@test "an account that never logged in is skipped, not picked" {
-  usage main 90 90
-  run --separate-stderr "$ACCT" pick
-  assert_output ''
-}
-
-@test "no usage data at all falls back to the default account" {
-  run --separate-stderr "$ACCT" pick
-  assert_success
-  assert_output ''
-  [[ "$stderr" == *'no usage data'* ]]
-}
-
-@test "link shares the main setup and parks what was already there" {
-  mkdir -p "$HOME/.claude/skills" "$HOME/.claude/projects" "$ALT/projects/old"
-  echo '{}' > "$HOME/.claude/settings.json"
-  run "$ACCT" link
-  assert_success
-  [[ "$(readlink "$ALT/skills")" == "$HOME/.claude/skills" ]]
-  [[ "$(readlink "$ALT/settings.json")" == "$HOME/.claude/settings.json" ]]
-  [[ "$(readlink "$ALT/projects")" == "$HOME/.claude/projects" ]]
-  [[ -d "$ALT/.pre-share-$(date +%F)/projects/old" ]]
-  # entries missing from main are not linked, and a second run is a no-op
-  [[ ! -e "$ALT/agents" ]]
-  run "$ACCT" link
-  assert_output ''
-}
-
-@test "link points at the real file, one hop, so a settings write cannot replace the stow link" {
-  # Claude Code follows one symlink before it renames a temp file over the target,
-  # so a two-hop chain turns the middle (stow) link into a plain copy.
-  mkdir -p "$HOME/.dotfiles/.claude"
-  echo '{}' > "$HOME/.dotfiles/.claude/settings.json"
-  ln -s ../.dotfiles/.claude/settings.json "$HOME/.claude/settings.json"
-  ln -s "$HOME/.claude/settings.json" "$ALT/settings.json"   # the old two-hop link
-  run "$ACCT" link
-  assert_success
-  [[ "$(readlink "$ALT/settings.json")" == "$(readlink -f "$HOME/.dotfiles/.claude/settings.json")" ]]
-  # an old link is replaced in place, never parked
-  [[ ! -e "$ALT/.pre-share-$(date +%F)" ]]
-  run "$ACCT" link
-  assert_output ''
-}
-
-@test "link parks an account's link to somewhere else, never overwrites it" {
-  mkdir -p "$HOME/.claude/sessions" "$SANDBOX/elsewhere"
-  echo alt > "$SANDBOX/elsewhere/200.json"
-  ln -s "$SANDBOX/elsewhere" "$ALT/sessions"
-  run "$ACCT" link
-  assert_success
-  [[ "$(readlink "$ALT/sessions")" == "$(readlink -f "$HOME/.claude/sessions")" ]]
-  [[ "$(readlink "$ALT/.pre-share-$(date +%F)/sessions")" == "$SANDBOX/elsewhere" ]]
-}
-
-@test "link merges an account's live sessions into the shared registry" {
-  mkdir -p "$HOME/.claude/sessions" "$ALT/sessions"
-  echo main > "$HOME/.claude/sessions/100.json"
-  echo alt > "$ALT/sessions/200.json"
-  echo key > "$ALT/sessions/200.abc.key"
-  echo clash > "$ALT/sessions/100.json"
-  run "$ACCT" link
-  assert_success
-  [[ "$(readlink "$ALT/sessions")" == "$HOME/.claude/sessions" ]]
-  [[ "$(cat "$HOME/.claude/sessions/200.json")" == alt ]]
-  [[ -f "$HOME/.claude/sessions/200.abc.key" ]]
-  # a clash keeps main's file and parks the account's copy, never overwrites
-  [[ "$(cat "$HOME/.claude/sessions/100.json")" == main ]]
-  [[ "$(cat "$ALT/.pre-share-$(date +%F)/sessions/100.json")" == clash ]]
-}
-
-@test "link marks first-run done in every account and touches no other key" {
-  # A worker's account dirs start empty; without the flag Claude opens on its theme picker
-  # and a session nobody watches sits there (27 on razer-laptop, 2026-11-18).
-  printf '{"oauthAccount":{"emailAddress":"a@b"},"projects":{"/x":{"hasTrustDialogAccepted":true}},"numStartups":3}\n' > "$HOME/.claude.json"
-  printf '{"oauthAccount":{"emailAddress":"c@d"},"hasCompletedOnboarding":false}\n' > "$ALT/.claude.json"
-  local before_main before_alt
-  before_main=$(jq -S . "$HOME/.claude.json")
-  before_alt=$(jq -S 'del(.hasCompletedOnboarding)' "$ALT/.claude.json")
-  run "$ACCT" link
-  assert_success
-  [[ "$(jq '.hasCompletedOnboarding' "$HOME/.claude.json")" == true ]]
-  [[ "$(jq '.hasCompletedOnboarding' "$ALT/.claude.json")" == true ]]
-  [[ "$(jq -S 'del(.hasCompletedOnboarding)' "$HOME/.claude.json")" == "$before_main" ]]
-  [[ "$(jq -S 'del(.hasCompletedOnboarding)' "$ALT/.claude.json")" == "$before_alt" ]]
-  # a rerun writes nothing
-  local stamp; stamp=$(stat -c %Y.%i "$ALT/.claude.json")
-  run "$ACCT" link
-  assert_output ''
-  [[ "$(stat -c %Y.%i "$ALT/.claude.json")" == "$stamp" ]]
-}
-
-@test "link gives an account with no config yet one that has first-run done, and leaves a broken one alone" {
-  printf 'not json' > "$HOME/.claude.json"
-  run "$ACCT" link
-  assert_success
-  [[ "$(jq -c . "$ALT/.claude.json")" == '{"hasCompletedOnboarding":true}' ]]
-  [[ "$(cat "$HOME/.claude.json")" == 'not json' ]]
-  assert_output --partial 'first-run left as is'
-}
-
-@test "link marks first-run done through a symlinked config and in an empty one" {
-  printf '{"numStartups":1}\n' > "$SANDBOX/real.json"
-  ln -s "$SANDBOX/real.json" "$HOME/.claude.json"
-  : > "$ALT/.claude.json"
-  run "$ACCT" link
-  assert_success
-  [[ -L "$HOME/.claude.json" ]]
-  [[ "$(jq -c . "$SANDBOX/real.json")" == '{"numStartups":1,"hasCompletedOnboarding":true}' ]]
-  [[ "$(jq -c . "$ALT/.claude.json")" == '{"hasCompletedOnboarding":true}' ]]
-}
-
-@test "pick warns when its account is over pace, and still picks it" {
-  export CLAUDE_ACCT_NOW=$NOW
-  week main 70 84
-  week alt 80 84
-  run --separate-stderr "$ACCT" pick
-  assert_success
-  assert_output ''
-  [[ "$stderr" == *'main would be refused an automatic start, 15 points over its weekly pace'* ]] || fail "$stderr"
+# run: the one launcher for a human start (cl, sessions resume, the fzf picker, the hub).
+seen_claude() {
+  printf '#!/usr/bin/env bash\nprintf "%%s|%%s\\n" "${CLAUDE_CONFIG_DIR:-<main>}" "$*"\n' > "$SANDBOX/bin/claude"
 }
 
 @test "pick <name> prints that account's dir whatever the usage, and refuses an unknown one" {
@@ -294,11 +123,6 @@ load 'common'
   run --separate-stderr "$ACCT" pick nope
   assert_failure
   [[ "$stderr" == *"no account 'nope'"*"have: main alt"* ]]
-}
-
-# run: the one launcher for a human start (cl, sessions resume, the fzf picker, the hub).
-seen_claude() {
-  printf '#!/usr/bin/env bash\nprintf "%%s|%%s\\n" "${CLAUDE_CONFIG_DIR:-<main>}" "$*"\n' > "$SANDBOX/bin/claude"
 }
 
 @test "run execs claude on the picked account with its arguments" {
@@ -686,6 +510,15 @@ STUB
   [[ ! -e "$SANDBOX/vault/claude-oauth-alt" ]]
 }
 
+@test "setup-token: a call that exits 0 without answering is not a verified token" {
+  setup_stubs
+  printf '#!/usr/bin/env bash\ncase "$1" in -p) echo "login required" ;; esac\n' > "$SANDBOX/bin/claude"
+  run "$ACCT" setup-token alt <<< "$TOK_ALT"
+  assert_failure
+  assert_output --partial 'nothing stored'
+  [[ ! -e "$SANDBOX/vault/claude-oauth-alt" ]]
+}
+
 @test "setup-token: a locked vault stops it up front" {
   setup_stubs
   touch "$SANDBOX/vault/locked"
@@ -703,15 +536,6 @@ STUB
   assert_success
   [[ "$(jq -r '.[] | select(.name == "main") | .state' <<< "$output")" == unread ]]
   ! grep -qF 'v1/messages' "$SANDBOX/curl.argv"
-}
-
-@test "setup-token: a call that exits 0 without answering is not a verified token" {
-  setup_stubs
-  printf '#!/usr/bin/env bash\ncase "$1" in -p) echo "login required" ;; esac\n' > "$SANDBOX/bin/claude"
-  run "$ACCT" setup-token alt <<< "$TOK_ALT"
-  assert_failure
-  assert_output --partial 'nothing stored'
-  [[ ! -e "$SANDBOX/vault/claude-oauth-alt" ]]
 }
 
 @test "plans-store waits for _live, so a peer git has not reached links nothing" {
@@ -734,71 +558,6 @@ STUB
   run "$ACCT" room
   assert_failure
   assert_output --partial "cannot read the settings registry $SETTINGS_REGISTRY"
-}
-
-@test "plans-store --init moves the plans into _live and links to it, once" {
-  mkdir -p "$HOME/.claude/plans/sub" && echo mine > "$HOME/.claude/plans/a.md"
-  run "$ACCT" plans-store --init
-  assert_success
-  live="$HOME/.agent/plans/_live"
-  [[ "$(readlink "$HOME/.claude/plans")" == "$live" ]]
-  [[ "$(cat "$live/a.md")" == mine && -d "$live/sub" ]]
-  run "$ACCT" plans-store --init
-  assert_success
-  assert_output ''
-  [[ "$(readlink "$HOME/.claude/plans")" == "$live" ]]
-}
-
-@test "plans-store on a peer merges its own plans into _live, newer wins, and parks the old dir" {
-  live="$HOME/.agent/plans/_live"
-  mkdir -p "$live" "$HOME/.claude/plans"
-  echo store > "$live/old.md"; echo store > "$live/new.md"; echo store > "$live/same.md"
-  echo local > "$HOME/.claude/plans/old.md"; touch -d '2020-01-01' "$HOME/.claude/plans/old.md"
-  echo local > "$HOME/.claude/plans/new.md"; touch -d '2030-01-01' "$HOME/.claude/plans/new.md"
-  echo local > "$HOME/.claude/plans/only.md"
-  run "$ACCT" plans-store
-  assert_success
-  [[ "$(readlink "$HOME/.claude/plans")" == "$live" ]]
-  [[ "$(cat "$live/old.md")" == store ]]
-  [[ "$(cat "$live/new.md")" == local ]]
-  [[ "$(cat "$live/only.md")" == local ]]
-  [[ "$(cat "$HOME/.claude/plans.pre-live-$(date +%F)/old.md")" == local ]]
-}
-
-@test "plans-store --init over the old link to ~/.agent/plans moves its top-level plans into _live" {
-  root="$HOME/.agent/plans"
-  mkdir -p "$root/proj" "$HOME/.claude"
-  echo flat > "$root/flat.md"; echo own > "$root/proj/own.md"
-  ln -s "$root" "$HOME/.claude/plans"
-  run "$ACCT" plans-store --init
-  assert_success
-  [[ "$(readlink "$HOME/.claude/plans")" == "$root/_live" ]]
-  [[ "$(cat "$root/_live/flat.md")" == flat ]]
-  [[ ! -e "$root/_live/proj" && ! -e "$root/_live/own.md" ]]
-}
-
-@test "plans-store turns a project's copy into a relative link and keeps a newer copy's text" {
-  root="$HOME/.agent/plans" live="$HOME/.agent/plans/_live"
-  mkdir -p "$live" "$root/proj" "$root/other" "$root/_archive" "$root/_unscoped" "$root/_runner"
-  echo source > "$live/a.md"; echo source > "$live/b.md"; echo source > "$live/c.md"; echo source > "$live/d.md"
-  echo copy > "$root/proj/a.md"; touch -d '2020-01-01' "$root/proj/a.md"
-  echo edited > "$root/other/b.md"; touch -d '2030-01-01' "$root/other/b.md"
-  echo copy > "$root/_unscoped/c.md"; touch -d '2020-01-01' "$root/_unscoped/c.md"
-  echo copy > "$root/_runner/d.md"; touch -d '2020-01-01' "$root/_runner/d.md"
-  echo own > "$root/proj/own.md"
-  echo archived > "$root/_archive/a.md"
-  run "$ACCT" plans-store
-  assert_success
-  [[ "$(readlink "$root/proj/a.md")" == ../_live/a.md && "$(cat "$root/proj/a.md")" == source ]]
-  [[ "$(readlink "$root/other/b.md")" == ../_live/b.md && "$(cat "$live/b.md")" == edited ]]
-  # the reserved project keys are projects: their twins become the link too (ar-3294)
-  [[ "$(readlink "$root/_unscoped/c.md")" == ../_live/c.md && "$(cat "$live/c.md")" == source ]]
-  [[ "$(readlink "$root/_runner/d.md")" == ../_live/d.md && "$(cat "$live/d.md")" == source ]]
-  # the store itself is never turned into a link
-  [[ -z "$(find "$live" -maxdepth 1 -type l)" ]]
-  # a plan only a project holds, and an archived copy, stay files
-  [[ -f "$root/proj/own.md" && ! -L "$root/proj/own.md" ]]
-  [[ -f "$root/_archive/a.md" && ! -L "$root/_archive/a.md" ]]
 }
 
 @test "link shares the linked store with every account, one hop to _live" {

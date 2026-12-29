@@ -100,3 +100,15 @@ hits() { printf '%s\n' "$1" | awk -f "$AWK"; }
   run hits 'c=$(jq -r ".a | .b" f | grep -q x)'
   assert_output --partial '1:'
 }
+
+@test "many files in one run: each hit names its file and line, and a quote or heredoc open at one file's end does not hide the next" {
+  local d=$BATS_TEST_TMPDIR
+  printf '%s\n' 'x=1' 'sort f | head -1' >"$d/a"
+  printf '%s\n' "echo 'open" >"$d/b"
+  printf '%s\n' 'cat <<EOF' 'never closed' >"$d/c"
+  printf '%s\n' 'cmd | grep -q x' >"$d/e"
+  run awk -f "$AWK" "$d/a" "$d/b" "$d/c" "$d/e"
+  assert_success
+  assert_output "$d/a:2:sort f | head -1
+$d/e:1:cmd | grep -q x"
+}

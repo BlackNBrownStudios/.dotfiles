@@ -1,26 +1,10 @@
 //! The pure parts of the set verbs: what `set` accepts for a field (check_field, read by
-//! setlink.rs), which queued items follow a returned one (`chain-of`), and the order native `place` writes (step_target,
+//! setlink.rs), which queued items follow a returned one (chain_of), and the order native `place` writes (step_target,
 //! place_plan; src/queue/rowverbs.rs).
-//!
-//! Exit: 0 done (the answer on stdout, none when there is none); 1 a refusal as die said it
-//! (`agent-queue: <why>` on stderr) or a map that cannot be read; 64 a bad call.
 
 use super::{hold, store, writers};
-use crate::call::Call;
 use crate::json::{self, Value};
-use std::io::Read;
 use std::path::Path;
-
-/// The ops and their own flags.
-pub const OPS: [(&str, &[&str]); 1] = [("chain-of", &["--slug", "--file"])];
-
-pub(super) fn stdin() -> String {
-    let mut b = Vec::new();
-    // An unreadable stdin reads as empty, as `jq -R` over a closed one did; a stray non-UTF-8 byte reads as
-    // a replacement character, which no word match takes for a letter, as grep read it.
-    let _ = std::io::stdin().read_to_end(&mut b);
-    String::from_utf8_lossy(&b).into_owned()
-}
 
 /// A comma or space list as its words, each once, joined by single spaces (word_list).
 fn words(v: &str) -> String {
@@ -332,19 +316,6 @@ pub fn chain_of(queued_dir: &Path, slug: &str, file: &str) -> Vec<(String, Strin
     chain
 }
 
-fn op_chain_of(c: &Call) -> Result<i32, String> {
-    let dir = Path::new(c.need("--dir")?).join("queued");
-    for (s, f) in chain_of(&dir, c.need("--slug")?, c.need("--file")?) {
-        println!("{s}\t{f}");
-    }
-    Ok(0)
-}
-
-/// The op `c` names, none when it is not one of these.
-pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    c.route(&OPS, op_chain_of)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,6 +357,7 @@ mod tests {
             ("proves_at", "2026-11-22T12:00:00Z"),
             ("proves_at", "2028-02-29T00:00:00Z"),
             ("review_fix", "none"),
+            ("review_fix", "small"),
             ("review_fix", ""),
             ("verdict", "pass"),
             ("verdict_head", "abcdef0"),
@@ -418,13 +390,19 @@ mod tests {
         };
         for (k, v) in [
             ("phases", "3 x"),
+            // A P<n> label is no checklist number.
+            ("phases", "P3"),
             ("merged", "ABC"),
             ("merged", "o/r#1"),
+            // ar-2779: the outcomes pass credits nothing from any other shape.
+            ("landed_by", "sid-a"),
             ("landed_by", "s=o#1"),
             ("landed_by", "s=o/#1"),
             ("landed_by", "=o/r#1"),
             ("landed_by", "s=o/r#x"),
             ("landed_by", "s=o/r#1 junk"),
+            // ar-4215: fleet-triage reads it with fromdateiso8601, so an unparsed time holds nothing.
+            ("proves_at", "tomorrow"),
             ("proves_at", "2026-11-31T00:00:00Z"),
             ("proves_at", "2027-02-29T00:00:00Z"),
             ("proves_at", "2026-11-22 12:00"),

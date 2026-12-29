@@ -5,10 +5,12 @@
 # store-sync) run here as on a native host; fleet-agent up passes the flags it needs.
 #
 # Build from the repo root: docker build -f containers/fleet-agent/Containerfile .  CI runs build.sh, which
-# builds the same stages but pulls `base` and `tools` from the registry when their content key (stage-key.sh)
+# builds the same stages but pulls `os`, `base` and `tools` from the registry when their content key (stage-key.sh)
 # already has an image there. Each stage is the work of one input set:
-#   base   debian, the user, and install.sh --only base,fleet minus the Rust builds: apt, the Rust toolchain,
-#          node, the harnesses, tmux, pnpm, uv and kubectl. Moves only when the installer or its package lists do.
+#   os     debian, the user, and the apt packages of the installer's base and fleet catalogs (firefox-esr too).
+#          Moves only when packages.conf does, so an installer edit reinstalls none of them (ar-11878).
+#   base   os plus install.sh --only base,fleet minus the Rust builds: the Rust toolchain, node, the harnesses,
+#          tmux, pnpm, uv and kubectl; its apt steps find their packages in place. Moves with the installer.
 #   tools  the Rust tools, built on base, as just their binaries (collect-tools.sh). Moves only when a crate does.
 #   image  the final stage: base, this commit's tree stowed, and the tools copied into place.
 # A run whose inputs did not move pulls two images and stows; it does not repeat the installs and compiles
@@ -24,21 +26,33 @@
 # /home/kblack0610, and sshd.conf, fleet-agent and the smoke name the same user.
 
 # What a build starts from: the stages below by default, a registry image when CI has one for the key.
+ARG OS_IMAGE=os
 ARG BASE_IMAGE=base
 ARG TOOLS_IMAGE=tools
 # The fleet steps `base` ran, which the later stages do not run again.
 ARG BASE_DONE=install_fleet_packages,install_tmux,install_agent_harnesses,install_fleet_build_tools
 
-FROM debian:trixie-slim AS base
+FROM debian:trixie-slim AS os
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 FLEET_USER=kblack0610 container=docker
 LABEL org.opencontainers.image.source=https://github.com/BlackNBrownStudios/.dotfiles
+# The packages.conf catalogs the installer's base and fleet modules install on Debian (install_basics,
+# install_runtime, install_fleet_packages, install_tmux), installed here ahead of it. A catalog left out
+# only costs `base` time; it installs what this stage did not.
+ARG OS_CATALOGS="BASIC RUNTIME FLEET TMUX_BUILD"
 
 # The floor fleet-node install itself needs (sudo, curl, git, stow), plus what the entrypoint
 # uses (rsync, sshd) and the init (systemd, with dbus and pam_systemd for the user manager and
-# each ssh login's session). zsh is the login shell, as on every native host.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# each ssh login's session). zsh is the login shell, as on every native host. Then the catalogs,
+# with recommends, as the installer's own apt install takes them. One that will not install fails no
+# build, as install_apt_package only warns: it is tried one at a time, and `base` tries it again.
+RUN --mount=type=bind,source=.local/src/installation_scripts/packages.conf,target=/tmp/packages.conf \
+    --mount=type=bind,source=containers/fleet-agent/os-packages.sh,target=/tmp/os-packages.sh \
+    apt-get update && apt-get install -y --no-install-recommends \
       sudo ca-certificates curl git stow rsync zsh openssh-server procps less \
       systemd systemd-sysv dbus dbus-user-session libpam-systemd \
+    && pkgs=$(bash /tmp/os-packages.sh /tmp/packages.conf $OS_CATALOGS) \
+    && { apt-get install -y $pkgs \
+         || for p in $pkgs; do apt-get install -y "$p" || echo "os: $p failed to install, base's installer tries it again"; done; } \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /opt/fleet \
     && useradd -m -d /opt/fleet/home -u 1000 -p '*' -s /bin/zsh kblack0610 \
@@ -46,6 +60,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ln -s /opt/fleet/home /home/kblack0610 \
     && echo "kblack0610 ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/fleet-agent
 
+FROM ${OS_IMAGE} AS os-in
+
+FROM os-in AS base
 USER kblack0610
 WORKDIR /home/kblack0610
 # One layer: the copy of the tree the installer runs from, the install, and the trim, so nothing is stored
@@ -94,7 +111,7 @@ RUN --mount=type=bind,source=.,target=/src \
     && cp -a --no-preserve=ownership /tools/. ~/.dotfiles/.local/src/ \
     && FLEET_PREBUILT_TOOLS=1 ~/.dotfiles/.local/bin/fleet-node install --only fleet,dotfiles --skip-steps "$BASE_DONE" \
     && rm -rf ~/.cargo/registry ~/.cargo/git ~/.cache ~/.npm \
-    && for t in ~/.dotfiles/.local/src/*/target; do \
+    && for t in ~/.dotfiles/.local/src/target ~/.dotfiles/.local/src/*/target; do \
          rm -rf "$t/debug" "$t/release/deps" "$t/release/build" "$t/release/.fingerprint" "$t/release/incremental"; \
        done \
     && echo "$FLEET_REV $(date -u +%Y%m%dT%H%M%SZ)" >~/.fleet-agent-rev \

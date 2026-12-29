@@ -56,7 +56,7 @@ load 'fleet_dispatch_run_floors'
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_equal "$(grep -o 'started queue item [a-z0-9-]*' <<<"$output" | head -n 1)" 'started queue item r'
+  assert_equal "$(grep -o 'started queue item [a-z0-9-]*' <<<"$output" | awk 'NR<=1')" 'started queue item r'
   refute_output --partial 'started queue item p '
 }
 
@@ -64,7 +64,7 @@ load 'fleet_dispatch_run_floors'
 
 @test "floors obey load: a critical CPU temperature holds a red like any start, and the skip names its temperature" {
   red_held_machine
-  stub fleet-assess '[ "$1" = --watch-probe ] && { echo "HOLD tctl 105.0 C >= 100 C critical (load 0.5/24, tctl 105.0 C, mem 60% free, stall 0%)"; exit 1; }; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess '[ "$1" = --watch-probe ] && { echo "HOLD tctl 105.0 C >= 100 C critical (load 0.5/24, tctl 105.0 C, mem 60% free, stall 0%)"; exit 1; }; exit 0'
   agent-queue add --project game --slug r --tags 'red cause:ab12' "fix r" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'fleet-assess says HOLD tctl 105.0 C >= 100 C critical'
@@ -76,7 +76,7 @@ load 'fleet_dispatch_run_floors'
 @test "floors obey load: agent-hold and an account in its reserve hold a red" {
   red_held_machine
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess 'exit 0'
   agent-queue add --project game --slug r --tags 'red cause:ab12' "fix r" >/dev/null
   stub agent-hold '[ "$2" = dispatch ] && exit 1; exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -98,7 +98,7 @@ load 'fleet_dispatch_run_floors'
   queued_item mine urgent "$old"
   plan_queued pa '- [ ] one'
   sed -i "s/^queued: .*/queued: $old/" "$AGENT_QUEUE_DIR"/queued/*-pa-p1.md
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial "and the human's urgent items wait on it:"
   assert_output --partial 'mine (urgent from the human'
@@ -107,13 +107,13 @@ load 'fleet_dispatch_run_floors'
   agent-queue move mine done --status cancelled --why test >/dev/null
   agent-queue move pa-p1 done --status cancelled --why test >/dev/null
   queued_item plain high "$old"
-  run cmd_starved
+  run starved_run
   assert_output --partial 'so nothing is starved'
 }
 
 
 
-@test "sprint rows: an urgent sprint row still on the board is promoted ahead of the queue pass with the rest, and a full pace target holds its start" {
+@test "sprint rows: an urgent sprint row still on the board is promoted ahead of the queue pass with the rest, and with every run unit held it does not start" {
   full_fleet
   row game human sp-1 "- [ ] fix(game): boss soft-locks #urgent $T <!-- id:sp-1 -->"
   verdict game human sp-1 dispatch S 1 boss

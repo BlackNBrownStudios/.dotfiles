@@ -108,7 +108,7 @@ fn alert_out() -> PathBuf {
 /// row's title (ar-9641).
 pub fn alerts() -> String {
     let st = state().join(format!("{}.state", set("TRIAGE_ALERT_WATCH")));
-    let Some(out) = (watch::cat(&st.display().to_string()).as_deref() == Some("TRIP"))
+    let Some(out) = (crate::text::cat(st.display().to_string()).as_deref() == Some("TRIP"))
         .then(|| std::fs::read_to_string(alert_out()).ok())
         .flatten()
     else {
@@ -203,12 +203,17 @@ pub fn conf_value(text: &str, key: &str) -> Option<String> {
         .find_map(|l| l.strip_prefix(&head).map(str::to_string))
 }
 
-/// The runner confs of LEDGER_CONF_DIR, by name.
+/// The runner confs of LEDGER_CONF_DIR, by name, as the glob `*.conf` lists them.
 pub fn confs() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(conf::get("LEDGER_CONF_DIR"))
         .map(|d| d.filter_map(|e| e.ok().map(|e| e.path())).collect())
         .unwrap_or_default();
-    v.retain(|p| p.extension().is_some_and(|x| x == "conf"));
+    v.retain(|p| {
+        let hidden = p
+            .file_name()
+            .is_some_and(|n| n.as_encoded_bytes()[0] == b'.');
+        !hidden && p.extension().is_some_and(|x| x == "conf") && p.exists()
+    });
     v.sort();
     v
 }
@@ -216,7 +221,7 @@ pub fn confs() -> Vec<PathBuf> {
 /// The runner's name when it is scheduled, None for one fired by hand: fleet-liveness's roster. A
 /// retired runner keeps its state dir, and a conf with no SCHEDULE or AUTOSTART=yes is fired by
 /// hand, so neither can count as bad.
-fn scheduled_runner(c: &Path, text: &str) -> Option<String> {
+pub fn scheduled_runner(c: &Path, text: &str) -> Option<String> {
     let on = Ere::new(r#"^SCHEDULE=["']?[^"' ]"#);
     let auto = Ere::new(r#"^AUTOSTART=["']?yes"#);
     text.lines()
@@ -232,8 +237,9 @@ fn scheduled_runner(c: &Path, text: &str) -> Option<String> {
 /// verdict is empty when its last-outcome is unread. A singleton runner runs only on the holder of
 /// the lease its conf names, so off that holder its last-outcome is whatever it said before the
 /// lease moved (ar-6922: comms STALLED filed from an 11-19 verdict while the holder ran it WORKED).
-/// Off its lease's holder (fleet-lease tenure --lane exit 1) a runner is skipped, as in agentctl
-/// liveness; an unknown holder (exit 2) or no fleet-lease counts it, as a fault detector errs loud.
+/// Off its lease's holder (fleet-lease tenure --lane exit 1: another machine holds it, or was the
+/// last one read to) a runner is skipped, as in agentctl liveness; an unknown holder (exit 2) or no
+/// fleet-lease counts it, as a fault detector errs loud.
 /// On the holder, a verdict written before this machine's tenure began is skipped too: its next
 /// run here writes a fresh one (ar-4272: nightly-measure reopened from a 12-02 FAILED after the
 /// workstation took `fleet` back on 2026-12-05).
@@ -258,7 +264,7 @@ pub fn runner_verdicts(sd: &Path) -> String {
         let Some(name) = scheduled_runner(&c, &text) else {
             continue;
         };
-        let (rc, tenure) = lease_tenure(&lane);
+        let (rc, tenure) = lease_tenure(&["--lane", &lane]);
         if rc == 1 {
             continue;
         }
@@ -271,12 +277,13 @@ pub fn runner_verdicts(sd: &Path) -> String {
     out
 }
 
-/// `fleet-lease tenure --lane <lane>`: its exit (127 with no fleet-lease) and the epoch this
+/// `fleet-lease tenure` of the fleet lease, or with `--lane <lane>` of the lease that lane's conf names: its exit (127 with no fleet-lease) and the epoch this
 /// machine's tenure began, when it printed one.
-fn lease_tenure(lane: &str) -> (i32, Option<i64>) {
+pub fn lease_tenure(of: &[&str]) -> (i32, Option<i64>) {
     let ten = crate::output(
-        std::process::Command::new("fleet-lease")
-            .args(["tenure", "--lane", lane])
+        std::process::Command::new(crate::hosts::lease_tool())
+            .arg("tenure")
+            .args(of)
             .env("AGENTCTL_CONF_DIR", conf::get("LEDGER_CONF_DIR"))
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()),
@@ -342,14 +349,45 @@ fn runner_rows() -> String {
     out
 }
 
+/// The agentctl unit of each runner whose failed run a job item in `running` (the queue's running
+/// dir) owns: the runner hands a failed job to a session item (JOB_FAIL=session) and its last-outcome
+/// was written at or after the item started, so the verdict is that item's run. Dispatch's reap then
+/// files the session item and resets the unit (jobs.rs reap_job); a refused filing leaves the unit
+/// failed once the item has left running, and the next pass files it. Read before the reap, the unit
+/// was a second red for one failed step (ar-11926: triage filed deploy-step's unit 14s after the step
+/// exited 1). Left open: the reap moves the item to done before its `agent-queue add` and reset, so a
+/// pass inside that one call still files the unit.
+fn reaping_units(running: &Path, sd: &Path, owns: impl Fn(&str) -> bool) -> BTreeSet<String> {
+    use crate::queue::store;
+    store::items_in(running)
+        .iter()
+        .filter(|f| store::field(f, "mode") == "job")
+        .filter_map(|f| {
+            let run = store::field(f, "run");
+            let r = run.split_whitespace().next()?.to_string();
+            let started = crate::clock::epoch_of(&store::field(f, "started"))?;
+            let (_, at) = last_outcome(&sd.join(&r).join("last-outcome"));
+            (owns(&r) && at? >= started).then(|| format!("agentctl@{r}.service"))
+        })
+        .collect()
+}
+
 /// key, text and priority for each runtime fault that persists: a runner row, a failed user unit
 /// less the ones `gone` names (triage_reset_gone cleared them, or on a dry run would), and a watch
-/// held at TRIP past its patience (WatchReds rows; a quarantine files no row until its UNTIL unless
-/// the probe names a red it was not taken on, ar-3916).
+/// held at TRIP or ERROR past its patience (WatchReds rows; a quarantine files no row until its UNTIL unless
+/// the probe names a red it was not taken on, ar-3916). A runner unit a job item still waiting on its
+/// reap holds is that item's, not a row ([`reaping_units`]).
 pub fn triage_rows(now: i64, gone: &str, reds: Option<&triage::WatchReds>) -> String {
-    let gone: BTreeSet<&str> = gone.lines().filter(|l| !l.is_empty()).collect();
+    let queue = agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue");
+    let reaping = reaping_units(
+        &queue.join("running"),
+        &state_dir(),
+        crate::dispatch::jobs::runner_opens_session,
+    );
+    let mut skip: BTreeSet<&str> = gone.lines().filter(|l| !l.is_empty()).collect();
+    skip.extend(reaping.iter().map(String::as_str));
     let mut out = runner_rows();
-    out += &triage::unit_rows(&failed_units().unwrap_or_default(), &gone);
+    out += &triage::unit_rows(&failed_units().unwrap_or_default(), &skip);
     if let Some(r) = reds {
         out += &r.rows(now);
     }
@@ -467,4 +505,62 @@ pub fn reds_live(now: i64, holds: &[json::Value], reds: Option<&triage::WatchRed
     }
     live.remove("");
     live.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_running_job_item_holds_its_runners_failed_unit_until_the_reap() {
+        use crate::test_util::{write, Scratch};
+        let (q, sd) = (Scratch::new("reaping-q"), Scratch::new("reaping-sd"));
+        let item = |n: &str, head: &str| write(&q.0.join(n), &format!("{head}---\nbody\n"));
+        let at = "started: 2000-01-01T00:00:00Z\n";
+        item(
+            "1-a.md",
+            &format!("slug: a\nmode: job\nrun: deploy-step a\n{at}"),
+        );
+        item(
+            "2-b.md",
+            &format!("slug: b\nmode: oneshot\nrun: game-build b\n{at}"),
+        );
+        item("3-c.md", &format!("slug: c\nmode: job\n{at}"));
+        item(
+            "4-d.md",
+            &format!("slug: d\n---\nmode: job\nrun: gc d\n{at}"),
+        );
+        item(
+            "5-e.md",
+            &format!("slug: e\nmode: job\nrun: no-session e\n{at}"),
+        );
+        item("6-f.md", "slug: f\nmode: job\nrun: no-start f\n");
+        for r in ["deploy-step", "game-build", "gc", "no-session", "no-start"] {
+            write(&sd.0.join(r).join("last-outcome"), "FAILED\n");
+        }
+        let owns = |r: &str| r != "no-session";
+        assert_eq!(
+            reaping_units(&q.0, &sd.0, owns),
+            ["agentctl@deploy-step.service".to_string()].into(),
+            "a session item, no run, a body line, a runner with no JOB_FAIL=session or no start names none"
+        );
+        let late = Scratch::new("reaping-late");
+        write(
+            &late.0.join("1-a.md"),
+            "slug: a\nmode: job\nrun: deploy-step a\nstarted: 2999-01-01T00:00:00Z\n---\n",
+        );
+        assert!(
+            reaping_units(&late.0, &sd.0, owns).is_empty(),
+            "a verdict older than the item's start is an earlier run's failure, still triage's"
+        );
+        assert!(reaping_units(&q.0.join("missing"), &sd.0, owns).is_empty());
+    }
+
+    #[test]
+    fn a_runner_is_scheduled_by_its_schedule_or_autostart() {
+        let name = |text: &str| scheduled_runner(Path::new("/x/c.conf"), text);
+        assert_eq!(name("NAME=x\nSCHEDULE=\"daily\"\n").as_deref(), Some("x"));
+        assert_eq!(name("AUTOSTART=yes\n").as_deref(), Some("c"));
+        assert_eq!(name("SCHEDULE=\"\"\nNAME=x\n"), None);
+    }
 }

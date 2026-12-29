@@ -23,19 +23,15 @@ use crate::settings::{at, source_text, text, Row, Setting, Settings};
 /// giant list"). A group listed nowhere is its own section, its id with a capital, after these;
 /// the locked rows are one section whatever their group's.
 pub const SECTIONS: &[(&str, &str, &[&str])] = &[
-    ("capacity", "Capacity", &["pace", "source", "gh"]),
+    ("capacity", "Capacity", &["pace", "gh"]),
     ("runners", "Runners", &["runner"]),
-    ("hooks", "Hooks", &["hook"]),
     (
         "sessions",
         "Sessions and landing",
         &["session", "land", "propose", "notify", "settings"],
     ),
-    ("models", "Models", &["model"]),
-    ("kpi", "KPI bars", &["kpi"]),
     ("queue", "Queue", &["queue"]),
     ("dispatch", "Dispatch", &["dispatch"]),
-    ("classes", "Class mix", &["classes"]),
     // `locked` is no registry group: every locked row comes here, whatever its key's
     ("locked", "Locked", &["locked"]),
 ];
@@ -47,11 +43,7 @@ pub const INTAKE_GROUPS: &[&str] = &["queue"];
 /// The registry groups Flow's dispatch link draws: what fleet-dispatch reads to pick and start a row
 /// (2026-12-07, the human: dispatch's controls go where intake's went). Every other group is
 /// Settings' Fleet.
-pub const DISPATCH_GROUPS: &[&str] = &["dispatch", "classes"];
-
-/// The sections Settings' Bars inner tab draws: the scorecard's bars, targets the work is held to
-/// rather than controls the fleet runs on, so they no longer fill half of Fleet.
-pub const BARS_GROUPS: &[&str] = &["kpi"];
+pub const DISPATCH_GROUPS: &[&str] = &["dispatch"];
 
 /// One entry of a setting's schedule, worded: the value, when it runs, who set it and its state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -148,7 +140,7 @@ pub struct Group {
     pub title: Shown,
     pub items: Vec<Item>,
     /// Where it is drawn: `intake` (`INTAKE_GROUPS`) or `dispatch` (`DISPATCH_GROUPS`), each a Flow
-    /// link's panel, `bars` (`BARS_GROUPS`), Settings' Bars, or `fleet`, Settings' Fleet.
+    /// link's panel, or `fleet`, Settings' Fleet.
     pub inner: Cow<'static, str>,
 }
 
@@ -478,14 +470,12 @@ pub fn page(s: Result<Settings, String>) -> Page {
     }
 }
 
-/// Where a section is drawn ([`Group::inner`]): a Flow link's panel, Settings' Bars, or Fleet.
+/// Where a section is drawn ([`Group::inner`]): a Flow link's panel or Settings' Fleet.
 pub fn inner_of(section: &str) -> &'static str {
     if INTAKE_GROUPS.contains(&section) {
         "intake"
     } else if DISPATCH_GROUPS.contains(&section) {
         "dispatch"
-    } else if BARS_GROUPS.contains(&section) {
-        "bars"
     } else {
         "fleet"
     }
@@ -664,14 +654,14 @@ mod tests {
             r#"{{"now":{NOW},"window_max_days":7,{stale_days}
         "settings":[
           {{"key":"pace.PACE_SLACK_PCT","group":"pace","label":"Pace slack","type":"int","value":9,"default":5,"source":"override","min":0,"max":50,"description":"d","reader":"claude-acct room"}},
-          {{"key":"pace.SESSION_RATE","group":"pace","type":"float","value":0.07,"default":0.07,"source":"default","min":0,"max":1}},
-          {{"key":"pace.BURN_OVER_PCT","group":"pace","type":"int","value":300,"default":400,"source":"window","until":{NOW_END},"min":0,"max":1000}},
+          {{"key":"pace.WAKE_SETTLE_MIN","group":"pace","type":"int","value":5,"default":5,"source":"default","min":1,"max":60}},
+          {{"key":"pace.EXAMPLE_PCT","group":"pace","type":"int","value":300,"default":400,"source":"window","until":{NOW_END},"min":0,"max":1000}},
           {{"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":null,"default":10,"source":"malformed"}},
           {{"key":"runner.shepherd.ENABLED","group":"runner","type":"bool","value":true,"default":true,"source":"default"}}],
         "schedule":[
           {{"key":"pace.PACE_SLACK_PCT","value":9,"from":{OLD},"until":null,"by":"hand","state":"in_force"}},
-          {{"key":"pace.BURN_OVER_PCT","value":300,"from":{FROM},"until":{NOW_END},"by":"agent-web","state":"in_force"}},
-          {{"key":"pace.BURN_OVER_PCT","value":200,"from":{LATER},"until":{LATER_END},"by":"hand","state":"upcoming"}}]}}"#,
+          {{"key":"pace.EXAMPLE_PCT","value":300,"from":{FROM},"until":{NOW_END},"by":"agent-web","state":"in_force"}},
+          {{"key":"pace.EXAMPLE_PCT","value":200,"from":{LATER},"until":{LATER_END},"by":"hand","state":"upcoming"}}]}}"#,
             NOW_END = NOW + 70_000,
             OLD = NOW - 20 * 86_400,
             FROM = NOW - 600,
@@ -706,21 +696,21 @@ mod tests {
             (slack.min, slack.max, slack.range.text()),
             (Some(0.0), Some(50.0), "0 to 50")
         );
-        assert_eq!(it[1].label, "SESSION_RATE", "no label: the key's own name");
+        assert_eq!(
+            it[1].label, "WAKE_SETTLE_MIN",
+            "no label: the key's own name"
+        );
         assert_eq!(it[4].range, "true, false");
         assert_eq!(slack.default_str, "5");
     }
 
     #[test]
-    fn intakes_and_dispatchs_groups_are_their_flow_links_kpi_is_bars_and_the_rest_fleet() {
+    fn intakes_and_dispatchs_groups_are_their_flow_links_and_the_rest_fleet() {
         let s: Settings = serde_json::from_str(
             r#"{"now":1795516600,"settings":[
               {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"},
               {"key":"queue.HANDOFF_KEEP_D","group":"queue","type":"int","value":14,"default":14,"source":"default"},
-              {"key":"dispatch.ORPHAN_HOURS","group":"dispatch","type":"int","value":72,"default":72,"source":"default"},
-              {"key":"classes.on","group":"classes","type":"bool","value":true,"default":true,"source":"default"},
-              {"key":"kpi.judge_precision_min","group":"kpi","type":"int","value":90,"default":90,"source":"default"},
-              {"key":"model.gate.on","group":"model","type":"bool","value":true,"default":true,"source":"default"}],
+              {"key":"dispatch.FIX_TRIES","group":"dispatch","type":"int","value":2,"default":2,"source":"default"}],
               "schedule":[]}"#,
         )
         .unwrap();
@@ -734,11 +724,8 @@ mod tests {
             inner,
             [
                 ("capacity", "fleet"),
-                ("models", "fleet"),
-                ("kpi", "bars"),
                 ("queue", "intake"),
                 ("dispatch", "dispatch"),
-                ("classes", "dispatch"),
             ]
         );
     }
@@ -752,7 +739,7 @@ mod tests {
               {"key":"land.REVIEW_SHARE","group":"land","type":"int","value":50,"default":50,"source":"default"},
               {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"},
               {"key":"session.AWAY_AFTER_MIN","group":"session","type":"int","value":30,"default":30,"source":"default"},
-              {"key":"pace.SESSION_RATE","group":"pace","type":"float","value":0.07,"default":0.07,"source":"default"}],
+              {"key":"pace.WAKE_SETTLE_MIN","group":"pace","type":"int","value":5,"default":5,"source":"default"}],
               "schedule":[]}"#,
         )
         .unwrap();
@@ -771,7 +758,11 @@ mod tests {
                 (
                     "capacity",
                     "Capacity",
-                    vec!["pace.RESERVE_PCT", "pace.SESSION_RATE", "gh.BUDGET_RESERVE"]
+                    vec![
+                        "pace.RESERVE_PCT",
+                        "pace.WAKE_SETTLE_MIN",
+                        "gh.BUDGET_RESERVE"
+                    ]
                 ),
                 (
                     "sessions",
@@ -788,11 +779,7 @@ mod tests {
     fn every_id_inner_of_routes_is_a_section_id() {
         // inner_of matches section ids, so a renamed section would fall back to Fleet unseen
         let ids: Vec<&str> = SECTIONS.iter().map(|(id, _, _)| *id).collect();
-        for id in INTAKE_GROUPS
-            .iter()
-            .chain(DISPATCH_GROUPS)
-            .chain(BARS_GROUPS)
-        {
+        for id in INTAKE_GROUPS.iter().chain(DISPATCH_GROUPS) {
             assert!(ids.contains(id), "{id} is no SECTIONS id");
         }
     }
@@ -968,8 +955,11 @@ mod tests {
                 {"at":200,"op":"set","key":"k","value":"3","from":200,"until":900,"by":"agent-web"}]"#
                 .into(),
         );
-        let h = history(&r, Some("pace.WAKE_BUDGET")).unwrap();
-        assert_eq!(r.0.borrow()[0], "settings history pace.WAKE_BUDGET --json");
+        let h = history(&r, Some("pace.WAKE_SETTLE_MIN")).unwrap();
+        assert_eq!(
+            r.0.borrow()[0],
+            "settings history pace.WAKE_SETTLE_MIN --json"
+        );
         let ops: Vec<_> = h.iter().map(|e| e.op.as_str()).collect();
         assert_eq!(ops, ["end", "set", "set"]);
         assert_eq!(h[0].what.full(), "ended the standing override");
@@ -1006,7 +996,7 @@ mod tests {
         assert_eq!(h[0].when, RECENT_MAX as i64 + 4);
         // negative control: one key keeps every change, past the cap
         assert_eq!(
-            history(&r, Some("pace.WAKE_BUDGET")).unwrap().len(),
+            history(&r, Some("pace.WAKE_SETTLE_MIN")).unwrap().len(),
             RECENT_MAX + 5
         );
     }
@@ -1018,7 +1008,7 @@ mod tests {
             assert!(history(&r, Some(bad)).is_err(), "{bad:?}");
         }
         assert!(r.0.borrow().is_empty(), "no command ran");
-        assert!(history(&r, Some("pace.WAKE_BUDGET")).is_ok());
+        assert!(history(&r, Some("pace.WAKE_SETTLE_MIN")).is_ok());
     }
 
     #[test]

@@ -15,7 +15,6 @@ mod at_gate;
 mod backfill;
 mod backlog;
 mod board;
-mod clickup;
 mod comms;
 mod config;
 mod daily;
@@ -28,6 +27,7 @@ mod focus;
 mod focus_move;
 mod focus_sweep;
 mod gate;
+mod headings;
 mod history;
 mod improve;
 mod inbox;
@@ -40,6 +40,7 @@ mod knowledge_gate;
 mod knowledge_hubs;
 mod knowledge_lint;
 mod knowledge_mv;
+mod knowledge_read;
 mod knowledge_registry;
 mod knowledge_repo;
 mod knowledge_retired;
@@ -166,11 +167,8 @@ enum Cmd {
         #[arg(long)]
         backfill: bool,
     },
-    /// Open + tidy a standing list (`backlog`, `scheduled`, or `recurring`); prints its path
+    /// Open + tidy the backlog; prints its path
     Backlog {
-        /// List name: backlog (default) | scheduled | recurring
-        #[arg(default_value = "backlog")]
-        name: String,
         /// File the task lines on stdin into the backlog, stamped with today (nvim `<leader>tb`)
         #[arg(long)]
         add: bool,
@@ -361,12 +359,6 @@ enum Cmd {
         #[command(subcommand)]
         sub: RowCmd,
     },
-    /// Mirror in-progress ClickUp tickets assigned to me into today's `## Focus`.
-    /// Opt-in per profile via `clickup_list`; a no-op where it is unset.
-    Clickup {
-        #[command(subcommand)]
-        sub: ClickupCmd,
-    },
     /// Sweep one sheet file by path into Now / Next up / Backlog / Done (the editor's save hook)
     SheetSweep {
         /// The sheet: a project README.md
@@ -419,8 +411,7 @@ enum Cmd {
         item: Option<String>,
         /// The whole record replayed into the chain's steps, inbox to done: per step what it holds,
         /// its oldest, in and out over 1h, 6h and 24h, done as ok, failed and cancelled with its
-        /// lead from the add, dwell p50/p90 in minutes; `fleet-bench chain` sets inbox open against
-        /// the live inbox as chain_inbox_drift
+        /// lead from the add, dwell p50/p90 in minutes
         #[arg(long, conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item"])]
         steps: bool,
         #[command(flatten)]
@@ -663,15 +654,6 @@ struct ProjectsArgs {
 }
 
 #[derive(Subcommand)]
-enum ClickupCmd {
-    /// Fetch + reconcile: push status edits up, then pull in-progress tickets into `## Focus`.
-    Sync,
-    /// Push status edits (`[/]`/`[x]`) on cu-linked `## Focus` items up to ClickUp (no fetch;
-    /// the fast on-save path).
-    Push,
-}
-
-#[derive(Subcommand)]
 enum RowCmd {
     /// One row or row text per stdin line -> one `type area title ok` TSV line each, `ok` 1
     /// when it parses; an empty field prints as `-`. Hashtags and stamps are not the title
@@ -788,7 +770,7 @@ enum PtaskCmd {
         /// Only the rows of this release (`vX.Y.Z`), open or later
         #[arg(long, value_name = "VERSION")]
         version: Option<String>,
-        /// Every open row on the sheet, whichever release it is aimed at
+        /// Every open row on the sheet, whichever release it is aimed at, `## Waiting` included
         #[arg(long)]
         all: bool,
     },
@@ -901,6 +883,9 @@ enum PtaskCmd {
         /// What made the close false: `notes log --id <id>` shows it on the `reopened` event (the record keeps a week); the row keeps no trace of it
         #[arg(long, value_name = "WHY")]
         why: String,
+        /// Drop the row's `#at/` hold too: it was set for the work before the close
+        #[arg(long)]
+        drop_hold: bool,
         /// The row's id, as `ar-142`
         id: String,
     },
@@ -1271,6 +1256,8 @@ struct RecordArgs {
 
 #[derive(Subcommand)]
 enum KnowledgeCmd {
+    #[command(flatten)]
+    Read(knowledge_read::Cmd),
     /// Write knowledge/SCHEMA.md, the article contract, from the built-in template, and
     /// regenerate knowledge/README.md, the hub's front door
     Init {
@@ -1278,7 +1265,7 @@ enum KnowledgeCmd {
         #[arg(long)]
         force: bool,
     },
-    /// List the N articles most due for a whole-article review (oldest `reviewed` first)
+    /// List the N articles most due for a whole-article review: pages over the size limit first (to split), then oldest `reviewed`
     Due {
         #[arg(short, default_value_t = 3)]
         n: usize,

@@ -1,13 +1,11 @@
-//! The store ops of a plan file's own lines (plans.rs: its epic, rows, phase titles and taken rows),
-//! what plan-phases.sh's wrappers and add --plan call. A read that would run once a phase reads a line
-//! a phase on stdin, `<key>\t...` a line in and `<key>\t<answer>` a line out, so `add --plan` calls
-//! it once a pass: phase-takes (`<key>\t<phase name>` in, the rows it takes space-separated out, a
-//! line only for a phase that takes one) and plan-phase-title (`<key>\t<phases>\t<name>` in, its title out).
-//! The checklist reads plan-phases.sh wraps: plan-phases, plan-superseded, plan-pointer, plan-open, plan-rows-due,
+//! The store ops of a plan file's own lines (plans.rs: its epic and rows),
+//! what plan-phases.sh's wrappers call (add --plan reads phase titles and taken rows from plans.rs in
+//! process).
+//! The checklist reads plan-phases.sh wraps: plan-phases, plan-superseded, plan-pointer, plan-open,
 //! plan-phase-list and plan-headings (NUL-separated paths in, `<path>\t<heading>` out).
 //!
-//! Exit: 0 done (the answer on stdout); 1 a refusal (plan-epic-settle's file or id, a plan-epic-propose that
-//! filed nothing: its sentence on stdout either way; plan-superseded's no; plan-rows-due's 1 a phase open or no rows:, 2 superseded, 3 a deferred phase); 3 a plan-epic-settle with an old id whose plan has no `epic: <old>` line; 64 a bad call.
+//! Exit: 0 done (the answer on stdout); 1 a refusal (a plan-epic-propose that filed nothing: its sentence on stdout
+//! either way; a plan-row-follow that could not write a plan; plan-superseded's no); 64 a bad call.
 
 use super::addops::stdin_text;
 use super::cli::EX_NO;
@@ -15,23 +13,20 @@ use super::story::{Extra, Notes};
 use crate::call::{emit, Call};
 use crate::json::{self, Value};
 use crate::plans;
-use std::path::Path;
+use agent_core::files::{flock_within, Mode};
 
-pub(crate) const OPS: [(&str, &[&str]); 16] = [
+pub(crate) const OPS: [(&str, &[&str]); 13] = [
     ("plan-epic", &[]),
     ("plan-epic-new", &[]),
     ("plan-epic-verdicts", &["--board", "--log"]),
-    ("plan-epic-settle", &[]),
+    ("plan-row-follow", &["--epics", "--ours", "--theirs"]),
     ("plan-epic-propose", &["--board", "--title"]),
     ("plan-rows", &[]),
-    ("plan-phase-title", &["--plan"]),
-    ("phase-takes", &[]),
     ("epic-plans", &["--dirs"]),
     ("plan-phases", &[]),
     ("plan-superseded", &[]),
     ("plan-pointer", &[]),
     ("plan-open", &[]),
-    ("plan-rows-due", &[]),
     ("plan-phase-list", &[]),
     ("plan-headings", &[]),
 ];
@@ -111,35 +106,50 @@ pub(crate) fn epic(n: &dyn Notes, file: &str) -> Option<String> {
     said.strip_prefix("epic ").map(String::from)
 }
 
-/// A plan's text to rewrite in place: none for a file that is not there or not UTF-8, whose lossy
-/// read would write U+FFFD over every byte the awk this replaces passed through.
-fn editable(file: &str) -> Option<String> {
-    Path::new(file)
-        .is_file()
-        .then(|| std::fs::read(file).ok())??
-        .try_into()
-        .ok()
-}
-
-/// plan_epic_settle: the plan's `epic: new` line reads `epic: <id>` (plans::settle_text), written in
-/// place so a link stays a link; false for no file, one not UTF-8, an id that is not one, or a failed
-/// write.
+/// The plan's `epic: new` line reads `epic: <id>` (plans::settle_text); false for an
+/// id that is not one, or a plan `rewrite` could not write.
 pub(crate) fn settle(file: &str, id: &str) -> bool {
-    let Some(text) = editable(file).filter(|_| plans::is_epic_id(id)) else {
-        return false;
-    };
-    std::fs::write(file, plans::settle_text(&text, id)).is_ok()
+    plans::is_epic_id(id) && rewrite(file, false, |t| Some(plans::settle_text(t, id))).is_ok()
 }
 
-/// plan_epic_settle with an old id (plan_epic_follow): the plan's `epic: <old>` line reads
-/// `epic: <id>` (plans::follow_text). 0 written; 3 no such line, the file untouched; 1 no file, one
-/// not UTF-8, an id that is not one, or a failed write.
-fn follow(file: &str, id: &str, old: &str) -> i32 {
-    let ids = plans::is_epic_id(id) && plans::is_epic_id(old);
-    let Some(text) = editable(file).filter(|_| ids) else {
-        return 1;
+/// The wait for a plan file's lock, the one plan_phase_append takes.
+const LOCK_S: u64 = 10; // mechanism: as long as plan_phase_append's flock -w
+
+/// `plan` rewritten under its lock to what `edit` makes of its text, none for no change; whether it
+/// changed. A file that is not UTF-8 is an error: a lossy read would write U+FFFD over its bytes.
+pub(super) fn rewrite(
+    plan: &str,
+    keep_time: bool,
+    edit: impl FnOnce(&str) -> Option<String>,
+) -> std::io::Result<bool> {
+    rewrite_bytes(plan, keep_time, |b| {
+        // The kind read_to_string gives: planfollow.rs reads it as a fault that lasts, not one to retry.
+        let bad = |e| std::io::Error::new(std::io::ErrorKind::InvalidData, e);
+        let new = edit(std::str::from_utf8(b).map_err(bad)?);
+        Ok((new.is_some(), new.map(String::into_bytes)))
+    })
+}
+
+/// `rewrite` over the file's bytes, answering what `edit` says beside the new text. The one write of
+/// a plan here, so no writer loses another's line. `keep_time` leaves its modified time as it was.
+pub(super) fn rewrite_bytes<T>(
+    plan: &str,
+    keep_time: bool,
+    edit: impl FnOnce(&[u8]) -> std::io::Result<(T, Option<Vec<u8>>)>,
+) -> std::io::Result<T> {
+    let Some(_held) = flock_within(std::fs::File::open(plan)?, Mode::Exclusive, LOCK_S)? else {
+        return Err(std::io::Error::other("its lock is busy"));
     };
-    plans::follow_text(&text, old, id).map_or(3, |t| i32::from(std::fs::write(file, t).is_err()))
+    let (out, new) = edit(&std::fs::read(plan)?)?;
+    let Some(new) = new else { return Ok(out) };
+    let was = std::fs::metadata(plan)?.modified()?;
+    // Written in place: a renamed copy would leave the next writer's lock on the old inode.
+    std::fs::write(plan, new)?;
+    if keep_time {
+        let f = std::fs::File::options().write(true).open(plan)?;
+        f.set_modified(was)?;
+    }
+    Ok(out)
 }
 
 /// The id notes printed for a row it added: `<!-- id:<code>-<N> -->`.
@@ -178,43 +188,16 @@ pub(crate) fn propose(n: &dyn Notes, plan: &str, board: &str, title: &str) -> (i
     }
 }
 
-/// plan_rows_add: `id` on the plan's `rows:` line (plans::rows_add_text), written in place; false for
-/// no file, one not UTF-8, or a failed write. A row already on it is left as is.
+/// plan_rows_add: `id` on the plan's `rows:` line (plans::rows_add_text); false for a plan `rewrite`
+/// could not write. A row already on it is left as is.
 pub(crate) fn rows_add(file: &str, id: &str) -> bool {
-    let Some(text) = editable(file) else {
-        return false;
-    };
-    plans::rows_add_text(&text, id).is_none_or(|t| std::fs::write(file, t).is_ok())
+    rewrite(file, false, |t| plans::rows_add_text(t, id)).is_ok()
 }
 
 /// Each line, then exit 0.
 fn lines(out: impl IntoIterator<Item = String>) -> i32 {
     out.into_iter().for_each(emit);
     0
-}
-
-/// phase-takes' answer for one phase name: the rows it takes, space-separated, or none.
-fn takes(name: &str) -> Option<String> {
-    let ids = plans::phase_takes(name);
-    (!ids.is_empty()).then(|| ids.join(" "))
-}
-
-/// plan-phase-title's answer for one `<phases>\t<name>`, under the plan's heading `h`.
-fn title(h: Option<&str>, l: &str) -> Option<String> {
-    let (ph, name) = l.split_once('\t').unwrap_or((l, ""));
-    Some(plans::phase_title(h, ph, name))
-}
-
-/// Each `<key>\t<rest>` line of `text` as `<key>\t<answer>`, a line with no answer or no key left out.
-fn keyed(text: &str, answer: impl Fn(&str) -> Option<String>) -> Vec<String> {
-    text.lines()
-        .filter_map(|l| {
-            let (k, rest) = l.split_once('\t')?;
-            answer(rest)
-                .filter(|_| !k.is_empty())
-                .map(|a| format!("{k}\t{a}"))
-        })
-        .collect()
 }
 
 /// plan-headings' answer: `<path>\t<heading>` for each NUL-separated path on stdin whose plan has a
@@ -242,10 +225,6 @@ fn checklist(c: &Call) -> Result<i32, String> {
             plans::pointer(w(0, "a plan file")?, &home()).map(|(plan, n)| format!("{plan}\t{n}")),
         ),
         "plan-open" => i32::from(!plans::open(w(0, "a plan file")?, &home())),
-        "plan-rows-due" => match plans::rows_due(w(0, "a plan file")?) {
-            Ok(ids) => lines(ids),
-            Err(rc) => rc,
-        },
         "plan-phase-list" => lines([Value::Arr(plans::phase_list(w(0, "a plan file")?)).to_json()]),
         "plan-headings" => lines(headings(&c.stdin_bytes()?)),
         _ => unreachable!("run routes only the checklist ops here"),
@@ -261,10 +240,7 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
             None => plans::epic_new(&stdin_text(&c.op)?),
         }),
         "plan-epic-verdicts" => lines(verdicts(n, c.flag("--board"), c.flag("--log"), &c.words)),
-        "plan-epic-settle" => match c.words.get(2) {
-            Some(old) => follow(w(0, "a plan file")?, w(1, "an epic id")?, old),
-            None => i32::from(!settle(w(0, "a plan file")?, w(1, "an epic id")?)),
-        },
+        "plan-row-follow" => super::planfollow::run(c)?,
         "plan-epic-propose" => {
             let (rc, said) = propose(
                 n,
@@ -278,13 +254,8 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         "plan-rows" => {
             lines(plans::read(w(0, "a plan file")?).map_or(Vec::new(), |t| plans::rows(&t)))
         }
-        "plan-phase-title" => {
-            let h = plans::read(c.need("--plan")?).and_then(|t| plans::heading(&t));
-            lines(keyed(&stdin_text(&c.op)?, |l| title(h.as_deref(), l)))
-        }
-        "phase-takes" => lines(keyed(&stdin_text(&c.op)?, takes)),
-        "plan-phases" | "plan-superseded" | "plan-pointer" | "plan-open" | "plan-rows-due"
-        | "plan-phase-list" | "plan-headings" => checklist(c)?,
+        "plan-phases" | "plan-superseded" | "plan-pointer" | "plan-open" | "plan-phase-list"
+        | "plan-headings" => checklist(c)?,
         "epic-plans" => lines(
             super::epicplans::read(n, c.need("--dirs")?)
                 .iter()
@@ -455,9 +426,6 @@ mod tests {
         // an id the plan cannot take, or no plan, settles nothing
         assert!(!settle(&ps[1], "Gm-1"));
         assert!(!settle("/no/such/plan.md", "gm-1"));
-        assert_eq!(follow("/no/such/plan.md", "gm-2", "gm-1"), 1);
-        assert_eq!(follow(&ps[1], "gm-2", "Gm-1"), 1);
-        assert_eq!(follow(&ps[1], "gm-2", "zz-404"), 3);
         assert_eq!(
             filed_id("x <!-- id:ab-1-2 --> <!-- id:cd-3 -->"),
             Some("cd-3")
@@ -486,6 +454,51 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_write_waits_for_another_writers_lock_and_keeps_its_line() {
+        use super::super::planfollow::{follow, Rows};
+        use std::sync::mpsc::{channel, RecvTimeoutError};
+        type Write = fn(&str) -> bool;
+        let writes: [(Write, &str); 3] = [
+            (|f| settle(f, "ar-9"), "epic: ar-9\n"),
+            (|f| rows_add(f, "ar-7"), "rows: ar-7\n"),
+            (
+                |f| {
+                    let rows = Rows {
+                        epics: "",
+                        ours: "port one",
+                        theirs: "two",
+                    };
+                    follow("ar-1", "ar-2", &rows, &[f.to_string()]).0 == 0
+                },
+                "<!-- row:ar-2 -->",
+            ),
+        ];
+        let s = Scratch::new("planfile-lock");
+        for (i, (edit, want)) in writes.into_iter().enumerate() {
+            let p = s.0.join(format!("p{i}.md"));
+            let text =
+                "# p\nepic: new epic(x): y\n\n## Phases\n- [ ] P1 port one <!-- row:ar-1 -->\n";
+            write(&p, text);
+            let held = std::fs::File::open(&p).unwrap();
+            held.lock().unwrap();
+            let (tx, rx) = channel();
+            let f = p.to_string_lossy().into_owned();
+            std::thread::spawn(move || tx.send(edit(&f)));
+            // A write that takes no lock answers here; one that takes it cannot, however slow the host.
+            let early = rx.recv_timeout(std::time::Duration::from_millis(200));
+            assert_eq!(early, Err(RecvTimeoutError::Timeout), "write {i}");
+            write(&p, &format!("{text}- [x] P2 two (#5)\n"));
+            drop(held);
+            assert!(rx.recv().unwrap(), "write {i}");
+            let new = std::fs::read_to_string(&p).unwrap();
+            assert!(
+                new.contains(want) && new.contains("- [x] P2 two (#5)"),
+                "{new}"
+            );
+        }
+    }
+
+    #[test]
     fn the_plan_reads_answer_as_the_bash_readers_did() {
         let s = Scratch::new("planfile-reads");
         let p = s.0.join("p.md");
@@ -502,14 +515,5 @@ mod tests {
             plans::pointer(&stub.to_string_lossy(), "/h").map(|(_, n)| n),
             Some(2)
         );
-    }
-
-    #[test]
-    fn keyed_reads_answer_each_keyed_line_and_drops_one_with_none() {
-        let rows = "s-p1\tone takes ar-12\ns-p2\ttwo\n\tlone takes ar-3\nno tab\ns-p3\tthree takes row hc-9, takes ar-12\n";
-        assert_eq!(keyed(rows, takes), ["s-p1\tar-12", "s-p3\thc-9 ar-12"]);
-        let h = plans::heading("# My plan\n");
-        let t = keyed("s-p1\t1\tone\ns-p2\t2 3\ttwo\n", |l| title(h.as_deref(), l));
-        assert_eq!(t, ["s-p1\tone (P1, My plan)", "s-p2\ttwo (P2+3, My plan)"]);
     }
 }

@@ -8,6 +8,7 @@
 use super::addcheck::named_row;
 use super::gate::find_item;
 use super::hold::{Eval, World};
+use super::owners::own_refs;
 use super::takes::{slugify, word_list, SLUG_MAX, SLUG_TEXT_MAX};
 use super::{admit, store, writers};
 use project_map::Registry;
@@ -200,8 +201,8 @@ fn names_landing(text: &str) -> bool {
 }
 
 /// landing_after: the `after:` of a queue item's session's landing of its own open PR (the item has a `pr:`
-/// or `open_pr:`, the text names a landing): the item's own `after:` slugs that are still live, so the
-/// landing waits on what its item waited on. Nothing for a board pull (`pull`) or any other follow-up.
+/// or `open_pr:`, the text names a landing): the item's own `after:` slugs that are still live, or are a
+/// review of another PR not merged yet, so the landing waits on what its item waited on. Nothing for a board pull (`pull`) or any other follow-up.
 pub fn landing_after(w: &World, item: &str, pull: bool, text: &str) -> String {
     if item.is_empty() || pull {
         return String::new();
@@ -214,9 +215,14 @@ pub fn landing_after(w: &World, item: &str, pull: bool, text: &str) -> String {
         return String::new();
     }
     let mut e = Eval::new(w);
+    let own = own_refs(&f);
     word_list(&head("after"))
         .into_iter()
-        .filter(|s| e.after_status(s).is_empty())
+        .filter(|s| match e.after_status(s).as_str() {
+            "" => true,
+            "ok" => e.unmerged_review(s, &own).is_some(),
+            _ => false,
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -243,6 +249,8 @@ pub struct Admit<'a> {
     pub pulled: bool,
     /// AQ_ROWS_FILED, as add_gates reads it.
     pub rows_filed: &'a str,
+    /// The gates holding a row the phase takes in Waiting: the add waits on them too, filed as that row.
+    pub held: &'a str,
     /// The caller's own machinery may queue an item still held: dispatch's adds (a validate item waits
     /// on its author) and a plan's phases (fleet-dispatch reap_held_rows returns them once rows exist).
     pub queue_holds: bool,
@@ -274,15 +282,20 @@ pub struct Admitted {
 /// admission row of a land step is on, asked only for a land step. A queue item's session adding with no
 /// --from is from the item.
 pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<Admitted, String> {
+    // The PRs that are the add's own work, as owners.rs own_refs reads them once it is an item.
+    let head = if a.title.is_empty() { a.line } else { a.title };
+    let mut own = admit::pr_list(a.pr);
+    own.extend(admit::land_objects(head));
+    let own = own.join(" ");
     let mut out = Admitted {
         from: a.from.to_string(),
         after: a.after.to_string(),
         ..Admitted::default()
     };
     if a.running && !a.after.is_empty() {
-        writers::check_after(&w.dir, a.after, a.slug)?;
+        writers::check_after(&w.dir, "", a.after, a.slug)?;
         writers::start_gate(
-            w,
+            Eval::new(w).owning(&own),
             a.slug,
             a.after,
             "",
@@ -295,16 +308,17 @@ pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<A
         let mut e = Eval::new(w);
         out.under_way = admit::land_step(a.caller_item, a.title, a.line, a.pr, |r| e.pr_state(r));
     }
-    if !a.running && (!a.pull || !a.from.starts_with("board:")) {
+    if !a.running && (!a.held.is_empty() || !a.pull || !a.from.starts_with("board:")) {
         let after = if a.after.is_empty() {
             landing_after(w, a.caller_item, a.pull, a.text)
         } else {
             a.after.to_string()
         };
-        let g = writers::add_gates(w, a.slug, &after, a.tags, a.rows_filed)?;
+        let g = writers::add_gates(w, a.slug, &after, a.tags, a.rows_filed, &own)?;
         let pulled = a.pulled || (out.under_way && land_pull());
         admit::job_keep_gates(a.mode, pulled, &g.rows)?;
-        out.held_board = a.pulled && !a.queue_holds && a.mode != "job" && !g.hold.is_empty();
+        out.held_board = !a.held.is_empty()
+            || (a.pulled && !a.queue_holds && a.mode != "job" && !g.hold.is_empty());
         if !g.rows.is_empty() || !pulled || out.held_board {
             let p = writers::Pending {
                 slug: a.slug,
@@ -313,9 +327,10 @@ pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<A
                 chain: "",
                 verb: "hold",
                 keep_after: "",
-                own_pr_set: "",
+                own_pr_set: &own,
             };
-            out.gates = writers::board_gates(w, &p, !g.hold.is_empty(), &g.rows)?;
+            let own = writers::board_gates(w, &p, !g.hold.is_empty(), &g.rows)?;
+            out.gates = word_list(&format!("{own} {}", a.held)).join(" ");
         }
         (out.after, out.rows, out.hold) = (g.items, g.rows, g.hold);
     }
@@ -545,8 +560,35 @@ mod tests {
             pull: false,
             pulled: true,
             rows_filed: "",
+            held: "",
             queue_holds: true,
         }
+    }
+
+    // ar-11105: an add waits for the merge of a PR it only follows, never of the one it lands.
+    #[test]
+    fn admit_holds_an_add_on_a_review_only_when_the_pr_is_not_its_own() {
+        let s = Scratch::new("addsteps-review");
+        let w = world(&s);
+        done(&w, "v", "ok", "tags: validate\nreview_pr: o/r#7\n");
+        let try_add = |running: bool, line: &str, pr: &str| {
+            let mut a = add();
+            (a.running, a.after, a.queue_holds) = (running, "v", true);
+            (a.title, a.line, a.text, a.pr) = (line, line, line, pr);
+            admit(&w, &a, || false)
+        };
+        let held = try_add(false, "land o/s#1 once o/r#7 merges", "").unwrap();
+        assert_eq!(held.hold, "pr:o/r#7 not merged, which v reviewed");
+        assert_eq!(try_add(false, "land o/r#7 (b)", "").unwrap().hold, "");
+        assert!(try_add(true, "carry on", "").is_err());
+        assert!(try_add(true, "carry on", "o/r#7").is_ok());
+        // A landing its session files waits on what its item waits on: that merge, unless it is the item's own.
+        let after = |pr: &str| {
+            item(&w, "running", "me", &format!("after: v\npr: {pr}\n"));
+            landing_after(&w, "me", false, "land it")
+        };
+        assert_eq!(after("o/s#1"), "v");
+        assert_eq!(after("o/r#7"), "");
     }
 
     #[test]

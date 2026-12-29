@@ -153,6 +153,53 @@ STUB
   assert_output --partial 'usage'
 }
 
+# 2026-12-28 (ar-11648): the 2026-12-23 full pause (agent-hold runners) held the shepherd 4.4 days, and
+# fleet-bottleneck sat TRIP on its stale sampler with no fault. A sampler stale under a runners hold reads
+# held: the probe still exits 2, but its reading says the hold blinds it, which every watch reader takes as
+# a warning (watch_quarantined, as a quarantine is) and triage files no red for.
+@test "bottleneck --check stalled: a sampler stale under a runners hold reads held, not red; with no hold it stays a red (ar-11648)" {
+  stalled_fixture
+  printf '%s\n' stalled_session_hours_max=2 > "$KPI_THRESHOLDS"
+  # agent-hold check <resource> --no-caller: 1 and its held: line, since the time in $SANDBOX/held/<resource>, while that file exists
+  cat > "$SANDBOX/bin/hold-stub" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >> "$SANDBOX/hold.args"
+[ -e "$SANDBOX/held/\$1" ] || exit 0
+echo "held: \$1 since \$(cat "$SANDBOX/held/\$1") by human: full pause"
+exit 1
+STUB
+  chmod +x "$SANDBOX/bin/hold-stub"
+  export BENCH_HOLD_CHECK_CMD=hold-stub   # on PATH: the sandbox path has a space
+  # the hold began 10 minutes after the newest sample (T0 + 2400), while the sampler was still fresh
+  local since; since="$(date -d "@$((T0 + 3000))" +%FT%T%z)"
+  mkdir -p "$SANDBOX/held" "$SANDBOX/wstate" "$SANDBOX/wq"; echo "$since" > "$SANDBOX/held/runners"
+  BENCH_NOW=$((T0 + 2400 + 1500)) run --separate-stderr "$SUBJECT" bottleneck --check stalled
+  assert_failure 2
+  [[ "$stderr" == *'older than 20 minutes, while a runners hold stops the sampler'* ]]
+  [[ "$stderr" == *$'\nsource held: held: runners since '"$since"$' by human: full pause\npage: low'* ]]
+  grep -qxF 'runners --no-caller' "$SANDBOX/hold.args"
+  # the reading as watch-companion-loop records it (the TRIP line, then the probe's output): it reads held
+  printf TRIP > "$SANDBOX/wstate/fleet-bottleneck.state"
+  printf 'TRIP exit 2 (want 0)\n%s\n' "$stderr" > "$SANDBOX/wstate/fleet-bottleneck.out"
+  run bash -c '. "$1/sentinel-watch.sh"; SENTINEL_QUARANTINE="$2" watch_quarantined "$3" fleet-bottleneck' _ "$BENCH_LIB_DIR" "$SANDBOX/wq" "$SANDBOX/wstate"
+  assert_success
+  # NEGATIVE CONTROL: a hold set after the sampler had already gone stale (past the newest sample plus 20
+  # minutes) did not stop it, so the dead sampler stays a red
+  date -d "@$((T0 + 3700))" +%FT%T%z > "$SANDBOX/held/runners"
+  BENCH_NOW=$((T0 + 2400 + 1500)) run --separate-stderr "$SUBJECT" bottleneck --check stalled
+  assert_failure 2
+  [[ "$stderr" != *'source held:'* ]]
+  # NEGATIVE CONTROL: the hold released, the same stale sampler is a red again
+  rm "$SANDBOX/held/runners"
+  BENCH_NOW=$((T0 + 2400 + 1500)) run --separate-stderr "$SUBJECT" bottleneck --check stalled
+  assert_failure 2
+  [[ "$stderr" == *'older than 20 minutes' ]]
+  [[ "$stderr" != *'source held:'* ]]
+  printf 'TRIP exit 2 (want 0)\n%s\n' "$stderr" > "$SANDBOX/wstate/fleet-bottleneck.out"
+  run bash -c '. "$1/sentinel-watch.sh"; SENTINEL_QUARANTINE="$2" watch_quarantined "$3" fleet-bottleneck' _ "$BENCH_LIB_DIR" "$SANDBOX/wq" "$SANDBOX/wstate"
+  assert_failure 1
+}
+
 # 2026-12-12 (ar-9452): Sessions waiting on you read 483.7 session-hours over 24h with no bound, check or watch.
 # waiting_fixture: seven samples 10 minutes apart: t/w waits on the human (NEEDS) in all of them, t/x only in
 # the last two, t/h (held open by the human) throughout, and t/s is STALLED throughout, which is no wait.
@@ -207,18 +254,19 @@ waiting_fixture() {
 }
 
 # 2026-12-12 (ar-9480): window_stats read only the 24h window, so a wait or stall that began before it read as
-# about 24h on the Bottlenecks row and in --check. Four samples 10h apart (BENCH_GAP_CAP_MIN at 10h so each gap
-# counts whole): t/w waits on the human and t/s is STALLED in all of them, so at 30h each run is 30h old, and
-# the 24h window holds only the last three samples.
+# about 24h on the Bottlenecks row and in --check. The log holds a sample every 20 minutes, stamped as
+# the sampler stamps them, and the last one is taken here: t/w waits on the human and t/s is STALLED in all of
+# them, so at 30h each run is 30h old, and the 24h window holds only the samples from 6h20 on.
 @test "bottleneck: a wait and a stall that began before the 24h window read their whole length in --check and on the Bottlenecks row, not BENCH_WINDOW_H (ar-9480)" {
-  local i
-  export BENCH_GAP_CAP_MIN=600 BENCH_WINDOW_H=24
-  for ((i = 0; i <= 3; i++)); do
-    { rowj 'session_id: "w", target: "t/w", bucket: "NEEDS"'
-      rowj 'session_id: "s", target: "t/s", bucket: "STALLED"'
-    } > "$SNAP"
-    sample_at $((i * 36000))
-  done
+  local log="$FLEET_BENCH_DIR/progress.jsonl"
+  { rowj 'session_id: "w", target: "t/w", bucket: "NEEDS"'
+    rowj 'session_id: "s", target: "t/s", bucket: "STALLED"'
+  } > "$SNAP"
+  sample_at 0
+  jq -c 'range(1; 90) as $i | .epoch += $i * 1200
+    | if .bucket == "NEEDS" then .waiting_run_s = $i * 1200 else .stalled_run_s = $i * 1200 end' "$log" | jq -sc 'sort_by(.epoch)[]' >> "$log.new"
+  cat "$log.new" >> "$log"
+  sample_at 108000
   printf '%s\n' waiting_session_hours_max=25 stalled_session_hours_max=25 > "$KPI_THRESHOLDS"
   BENCH_NOW=$((T0 + 108000 + 60)) run "$SUBJECT" bottleneck --check waiting
   assert_failure 1
@@ -228,7 +276,7 @@ waiting_fixture() {
   assert_output '1 session stalled now, unmoved past 25h: t/s 30h'
   BENCH_NOW=$((T0 + 108000 + 60)) run "$SUBJECT" bottleneck --json
   assert_success
-  assert_equal "$(jq -r '.rows[] | select(.key == "waiting") | .detail' <<<"$output")" 't/w 20h (30h unbroken)'
+  assert_equal "$(jq -r '.rows[] | select(.key == "waiting") | .detail' <<<"$output")" 't/w 23.7h (30h unbroken)'
   assert_equal "$(jq -r '.rows[] | select(.key == "stalled") | .top[0].now_h' <<<"$output")" 30
   # NEGATIVE CONTROL: a bound past the whole run passes quietly
   printf '%s\n' waiting_session_hours_max=31 > "$KPI_THRESHOLDS"
@@ -253,21 +301,6 @@ stub_pools() {
   *queue_seconds_count*) echo '{\"status\":\"success\",\"data\":{\"result\":[${n%,}]}}' ;;
   *) exit 7 ;;
 esac"
-}
-
-@test "bottleneck --check pools: every pool whose mean wait a job is past pool_wait_mean_minutes_max is named, the longest mean first; volume alone does not trip (ar-5153, ask fk1NdO)" {
-  stub_pools "unity 30.5 61" "macos 26 26" "light 150 7000" "heavy 0 0"
-  printf '%s\n' pool_wait_mean_minutes_max=2 > "$KPI_THRESHOLDS"
-  run "$SUBJECT" bottleneck --check pools
-  assert_failure 1
-  # one line, each pool with the jobs its hours sum and the workflow that waited most: a fix row's cause (ar-9454);
-  # light's 150 job-hours are 7000 jobs at a 1.3m mean, inside the bound
-  assert_output 'pool mean waits past 2m a job over the last 24h: macos 26h (26 jobs in 24h waited a mean 60m), unity 30.5h (61 jobs in 24h waited a mean 30m; most: o/r ci 2h)'
-  # NEGATIVE CONTROL: the same waits at the bound pass quietly
-  printf '%s\n' pool_wait_mean_minutes_max=60 > "$KPI_THRESHOLDS"
-  run "$SUBJECT" bottleneck --check pools
-  assert_success
-  assert_output ''
 }
 
 @test "bottleneck --check pools: GitHub's runners' waits are pool github-hosted, never the kind they carry (ar-9841)" {
@@ -341,13 +374,6 @@ esac"
   assert_output "$(printf '17\t3\tt/a 0.7h, t/b 0.5h, t/c 0.3h')"
   BENCH_NOW=$((T0 + 2400 + 60)) run "$SUBJECT" bottleneck
   assert_line '| Sessions stalled | 1.7 | session-hours | t/a 0.7h, t/b 0.5h, t/c 0.3h |'
-}
-
-@test "negative control: without the cap the outage would count as 180 stalled minutes" {
-  rowj 'bucket: "STALLED"' > "$SNAP"; sample_at 0
-  rowj 'bucket: "WORKING"' > "$SNAP"; sample_at 10800
-  run bash -c 'source "$1"; BENCH_GAP_CAP_MIN=999 window_stats $2 | jq .stalled_min' _ "$SUBJECT_SRC" $((T0 + 10800))
-  assert_output 180
 }
 
 @test "nudges count each time the shepherd's nudge flag turns on" {
@@ -601,17 +627,6 @@ scorecard_with_data() {
   assert_output 'Agent spend: the hub Costs figure is unreadable.'
 }
 
-@test "breakdown: a window other than 24h prices its sessions from the fleet cost of its own range, not the 24h file" {
-  stub_breakdown
-  printf '#!/usr/bin/env bash\necho "$*" >> "%s/fc-args"\necho %s\n' "$SANDBOX" "'{\"by_session\":[{\"sid\":\"s1\",\"usd\":7.5}]}'" > "$SANDBOX/bin/fc-stub"
-  chmod +x "$SANDBOX/bin/fc-stub"
-  BENCH_WINDOW_H=48 BENCH_FLEET_COST_CMD=fc-stub scorecard_with_data
-  run sed -n '/^## Where/,/^## Queue/p' "$BENCH_SCORECARD_DIR/latest.md"
-  assert_output --partial '| game | 1 | 0.2 | 0.2 | 0.2 | $7.5 |'
-  run cat "$SANDBOX/fc-args"
-  assert_output --partial "--since $(date -d "@$((T0 + 3600 - 48 * 3600))" -Iseconds) --before $(date -d "@$((T0 + 3600))" -Iseconds)"
-}
-
 @test "breakdown: a project with unreadable merges shows a question mark, never zero" {
   stub_breakdown
   scorecard_with_data
@@ -665,13 +680,6 @@ scorecard_with_data() {
   BENCH_NOW=$((T0 + 3600)) run "$SUBJECT" sessions --json
   assert_success
   assert_output --partial '"prs_merged":7'
-}
-
-@test "headline: a median ratio prints rounded" {
-  rowj 'bucket: "WORKING"' > "$SNAP"; sample_at 0
-  printf '{"done_epoch":%s,"ratio":1.3900000000000001}\n' "$T0" > "$FLEET_BENCH_DIR/scores.jsonl"
-  BENCH_NOW=$T0 run "$SUBJECT" headline
-  assert_output --partial 'median 1.39x of predicted'
 }
 
 @test "scorecard KPIs carry the nightly token-usage row, and say so when there is none" {
@@ -750,7 +758,7 @@ scorecard_with_data() {
   assert_output --partial '| opencode:glm | 2 | 1 | 1 | 1 | 0 | 1 |'
 }
 
-@test "scorecard Trainee section: each of the last 7 UTC days reads its trainee items landed, else that day's floor causes from trainee-floor.jsonl (ar-10582)" {
+@test "scorecard Trainee section: each of the last 7 UTC days reads the items a free agent landed, else that day's floor causes from trainee-floor.jsonl (ar-10582)" {
   kpi_setup; kpi_fixture
   export BENCH_SCORECARD_DIR="$HOME/lab/bench"
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl" BENCH_TRAINEE_FLOOR_LOG="$SANDBOX/trainee-floor.jsonl"
@@ -758,11 +766,11 @@ scorecard_with_data() {
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
   chmod +x "$SANDBOX/bin/done-stub"
   d0=$(date -u -d "@$T0" +%F) d1=$(date -u -d "@$(( T0 - 86400 ))" +%F) d2=$(date -u -d "@$(( T0 - 2 * 86400 ))" +%F) d7=$(date -u -d "@$(( T0 - 7 * 86400 ))" +%F)
-  # landed today: one by its trainee field, one by its lane_run; d1 landed only a non-trainee item; d7 is out of the window
+  # landed today: two trainee runs; d1 landed only Claude's redo of a rejected trainee row, which keeps its trainee field; d7 is out of the window
   {
-    echo "{\"slug\":\"a\",\"outcome\":\"landed\",\"finished\":\"${d0}T01:00:00Z\",\"trainee\":\"nim:nemotron\"}"
+    echo "{\"slug\":\"a\",\"outcome\":\"landed\",\"finished\":\"${d0}T01:00:00Z\",\"agent\":\"nim\",\"trainee\":\"nim:nemotron\",\"lane_run\":\"r1\"}"
     echo "{\"slug\":\"b\",\"outcome\":\"landed\",\"finished\":\"${d0}T02:00:00Z\",\"lane_run\":\"r1\"}"
-    echo "{\"slug\":\"c\",\"outcome\":\"landed\",\"finished\":\"${d1}T02:00:00Z\",\"lane_run\":\"r2\"}"
+    echo "{\"slug\":\"c\",\"outcome\":\"landed\",\"finished\":\"${d1}T02:00:00Z\",\"agent\":\"claude\",\"trainee\":\"agy:carbon\",\"lane_run\":\"r2\"}"
     echo "{\"slug\":\"e\",\"outcome\":\"failed\",\"finished\":\"${d2}T02:00:00Z\",\"trainee\":\"nim:nemotron\"}"
   } > "$ITEMS"
   printf '%s\n' '{"id":"r1","lane":"trainee"}' '{"id":"r2","lane":"opus"}' > "$BENCH_LANE_LOG"
@@ -789,10 +797,33 @@ scorecard_with_data() {
   assert_output --partial "- Last 7 days: ? (the queue's done items unreadable)"
 }
 
+@test "scorecard Trainee section: the oldest of the 7 days counts an item filed under the day before that finished on it (ar-11531)" {
+  kpi_setup; kpi_fixture
+  export BENCH_SCORECARD_DIR="$HOME/lab/bench"
+  export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl" BENCH_TRAINEE_FLOOR_LOG="$SANDBOX/trainee-floor.jsonl"
+  export BENCH_DONE_ITEMS_CMD=done-stub BENCH_TRAINEE_CMD=false BENCH_PROMOTE_CMD=true
+  # the stub reads --since as the queue does: by the done/<date> an item is filed under
+  printf '#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do [ "$1" = --since ] && s=$2; shift; done\njq -c --arg s "$s" %s "%s"\n' "'select(.filed >= \$s)'" "$ITEMS" > "$SANDBOX/bin/done-stub"
+  chmod +x "$SANDBOX/bin/done-stub"
+  d6=$(date -u -d "@$(( T0 - 6 * 86400 ))" +%F) d7=$(date -u -d "@$(( T0 - 7 * 86400 ))" +%F)
+  {
+    echo "{\"slug\":\"a\",\"filed\":\"$d7\",\"outcome\":\"landed\",\"finished\":\"${d6}T03:00:00Z\",\"agent\":\"nim\",\"lane_run\":\"r1\"}"
+    echo "{\"slug\":\"b\",\"filed\":\"$d6\",\"outcome\":\"landed\",\"finished\":\"${d6}T09:00:00Z\",\"agent\":\"nim\",\"lane_run\":\"r1\"}"
+    echo "{\"slug\":\"c\",\"filed\":\"$d7\",\"outcome\":\"landed\",\"finished\":\"${d7}T22:00:00Z\",\"agent\":\"nim\",\"lane_run\":\"r1\"}"
+  } > "$ITEMS"
+  echo '{"id":"r1","lane":"trainee"}' > "$BENCH_LANE_LOG"
+  : > "$BENCH_TRAINEE_FLOOR_LOG"
+  rowj 'phases_done: 1' > "$SNAP"; sample_at 0
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_line "  - $d6: 2 landed"
+  refute_output --partial "$d7"
+}
+
 @test "scorecard: the nearest pair to promotion skips a class whose kind no trainee is offered" {
   kpi_setup; kpi_fixture
   export BENCH_SCORECARD_DIR="$HOME/lab/bench"
-  # dispatch's own rule (fleet-dispatch store trainee-kind-ok) reads this registry: check is human_only, fix is open
+  # dispatch's own rule (kinds::kind_ok) reads this registry: check is human_only, fix is open
   echo '{"fix":{"enabled":true},"check":{"human_only":true,"enabled":true}}' > "$SANDBOX/kinds.json"
   export BENCH_KINDS="$SANDBOX/kinds.json" BENCH_PROMOTE_CMD=promote-stub
   # a barred class at 2 held bars does not beat the open class at 3

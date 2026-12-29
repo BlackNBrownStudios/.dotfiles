@@ -18,6 +18,7 @@
 //! `<vault>/.search/aliases.toml`, never in this file.
 
 use crate::config::Profile;
+use crate::headings::headings;
 use crate::index::extract_tags;
 use crate::md;
 use crate::tags::collect_md;
@@ -120,18 +121,24 @@ pub fn parse_query(q: &str) -> Query {
         out.joins.push((pair[0].clone(), joined.clone()));
         out.joins.push((pair[1].clone(), joined));
     }
-    let content: Vec<String> = out
-        .words
+    out.words = content_words(out.words);
+    let mut seen = HashSet::new();
+    out.words.retain(|w| seen.insert(w.clone()));
+    out
+}
+
+/// `words` without the stopwords, or as they are when nothing else is left.
+pub(crate) fn content_words(words: Vec<String>) -> Vec<String> {
+    let content: Vec<String> = words
         .iter()
         .filter(|w| !STOPWORDS.contains(&w.as_str()))
         .cloned()
         .collect();
-    if !content.is_empty() {
-        out.words = content;
+    if content.is_empty() {
+        words
+    } else {
+        content
     }
-    let mut seen = HashSet::new();
-    out.words.retain(|w| seen.insert(w.clone()));
-    out
 }
 
 /// Call `f` with each token of `text`: a lowercase alphanumeric run of length 2+ (or any
@@ -245,7 +252,7 @@ struct Doc {
     first_line: usize,
 }
 
-fn front_matter(content: &str) -> (&str, &str) {
+pub(crate) fn front_matter(content: &str) -> (&str, &str) {
     if let Some(body) = content.strip_prefix("---\n") {
         if let Some(end) = body.find("\n---") {
             let after = &body[end + 4..];
@@ -273,17 +280,11 @@ fn add(tf: &mut TermMap, text: &str, w: f64) -> usize {
 /// The `## ` section starts of a page, as (line index, byte offset) pairs, outside code fences
 /// and after the front matter. A page with fewer than two gets none: it is scored whole.
 fn sections(content: &str, body_at: usize) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    let (mut at, mut fence) = (0usize, false);
-    for (i, line) in content.split_inclusive('\n').enumerate() {
-        let t = line.trim_start();
-        if t.starts_with("```") || t.starts_with("~~~") {
-            fence = !fence;
-        } else if !fence && at >= body_at && line.starts_with("## ") {
-            out.push((i, at));
-        }
-        at += line.len();
-    }
+    let mut out: Vec<(usize, usize)> = headings(content, body_at)
+        .iter()
+        .filter(|h| h.level == 2)
+        .map(|h| (h.line, h.at))
+        .collect();
     if out.len() < 2 {
         out.clear();
     }
@@ -404,8 +405,9 @@ fn parse_docs(path: &Path, content: &str, roots: &Roots) -> Vec<Doc> {
         .collect()
 }
 
-/// Every `.md` under the search dirs, minus [`SKIP_DIRS`] and hidden dirs, each read once.
-fn files(dirs: &[PathBuf]) -> Vec<PathBuf> {
+/// Every `.md` under the search dirs, minus [`SKIP_DIRS`] and hidden dirs, each read once. Under
+/// `knowledge` only the diary is skipped: there `agent` and `versions` are topics like any other.
+pub(crate) fn files(dirs: &[PathBuf], knowledge: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for d in dirs {
         let mut found = Vec::new();
@@ -413,10 +415,11 @@ fn files(dirs: &[PathBuf]) -> Vec<PathBuf> {
         // Only the part below the search dir counts: a root that itself sits under a dir
         // named `agent` or `versions` must not lose every note.
         found.retain(|p| {
+            let compiled = p.starts_with(knowledge);
             !p.strip_prefix(d).unwrap_or(p).components().any(|c| {
                 c.as_os_str()
                     .to_str()
-                    .is_some_and(|s| SKIP_DIRS.contains(&s))
+                    .is_some_and(|s| SKIP_DIRS.contains(&s) && (!compiled || s == "_log"))
             })
         });
         out.append(&mut found);
@@ -448,7 +451,7 @@ impl Roots {
 /// next file from a shared counter, so one thread never gets every big file.
 fn load(dirs: &[PathBuf], roots: &Roots) -> Vec<Doc> {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let paths = files(dirs);
+    let paths = files(dirs, &roots.knowledge);
     let next = AtomicUsize::new(0);
     let n = std::thread::available_parallelism()
         .map_or(4, |n| n.get())
@@ -801,7 +804,17 @@ fn rank(docs: &[Doc], q: &Query, aliases: &HashMap<String, Vec<String>>, limit: 
 
 /// Search the profile's `search_dirs` for `query`; at most `limit` hits.
 pub fn search(p: &Profile, query: &str, limit: usize) -> Result<Vec<Hit>> {
-    let docs = load(&p.search_dirs, &Roots::of(p));
+    search_in(p, &p.search_dirs, query, limit)
+}
+
+/// [`search`] over `dirs` alone, by the same ranking and aliases.
+pub(crate) fn search_in(
+    p: &Profile,
+    dirs: &[PathBuf],
+    query: &str,
+    limit: usize,
+) -> Result<Vec<Hit>> {
+    let docs = load(dirs, &Roots::of(p));
     let aliases = load_aliases(&aliases_path(p))?;
     let hits = rank(&docs, &parse_query(query), &aliases, limit);
     // The process exits right after printing: freeing millions of term strings one by one
@@ -888,7 +901,7 @@ pub fn eval(p: &Profile, file: &Path) -> Result<EvalScore> {
         let hits = rank(&docs, &parse_query(&c.query), &aliases, EVAL_DEPTH);
         if c.expect.is_empty() {
             neg += 1;
-            match hits.iter().find(|h| h.coverage >= 1.0) {
+            match negative_match(&docs, &c.query, &aliases, &hits) {
                 None => neg_ok += 1,
                 Some(h) => misses.push(format!(
                     "NEG  {}  matched {}",
@@ -948,6 +961,61 @@ pub fn eval(p: &Profile, file: &Path) -> Result<EvalScore> {
         misses,
         millis_per_query: load_ms + query_ms,
     })
+}
+
+/// The hit that fails a negative case: one holding every query word inside one paragraph.
+fn negative_match<'a>(
+    docs: &[Doc],
+    query: &str,
+    aliases: &HashMap<String, Vec<String>>,
+    hits: &'a [Hit],
+) -> Option<&'a Hit> {
+    let q = parse_query(query);
+    let terms = expand(&q.words, &q.joins, docs, aliases);
+    hits.iter()
+        .find(|h| h.coverage >= 1.0 && stated_together(docs, &h.path, &terms))
+}
+
+/// Whether one paragraph or list item of the page at `path` holds a term of every query word.
+/// A negative case is matched only so: as the vault grows, a long page holds every word of an
+/// unrelated query somewhere ("kafka" in a skills list, "grouping" 200 lines on, three rows of
+/// a sheet), which is not coverage.
+fn stated_together(docs: &[Doc], path: &Path, terms: &[Vec<(String, f64)>]) -> bool {
+    docs.iter().filter(|d| d.path == path).any(|d| {
+        blocks(&d.content).iter().any(|block| {
+            let toks: HashSet<String> = tokenize(block).into_iter().collect();
+            terms
+                .iter()
+                .all(|g| g.iter().any(|(t, _)| toks.contains(t)))
+        })
+    })
+}
+
+/// `content` cut into paragraphs: a blank line ends one, and a heading or a list item starts
+/// one, so each row of a sheet is its own; a wrapped line stays with the line before it.
+fn blocks(content: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut open = false;
+    for line in content.lines() {
+        let t = line.trim_start();
+        let item = t.starts_with('#')
+            || ["- ", "* ", "+ "].iter().any(|m| t.starts_with(m))
+            || t.split_once(". ")
+                .is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if t.is_empty() {
+            open = false;
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if open && !item => {
+                last.push('\n');
+                last.push_str(line);
+            }
+            _ => out.push(line.to_string()),
+        }
+        open = true;
+    }
+    out
 }
 
 /// The eval file's own floor, a comment line such as `# floor: recall5=0.90 ms=400`: the
@@ -1215,6 +1283,39 @@ mod tests {
     }
 
     #[test]
+    fn a_negative_matches_only_words_stated_in_one_paragraph() {
+        let docs = vec![
+            doc(
+                "lab/resume.md",
+                "# Resume\nData: Kafka, Spark.\n\nConsumer apps shipped.\n\nGrouping by team.\n",
+            ),
+            doc(
+                "knowledge/software/kafka.md",
+                "# Kafka\nKafka consumer groups split a topic's partitions.\n",
+            ),
+            doc(
+                "lab/sheet.md",
+                "# Sheet\n- fix(kafka): bump the client\n- fix: grouping\n  wrapped kafka consumer note\n",
+            ),
+            doc(
+                "lab/rows.md",
+                "# Rows\n- fix(kafka): bump the client\n- feat: consumer page\n1. grouping\n",
+            ),
+        ];
+        let query = parse_query("kafka consumer groups");
+        let terms = expand(&query.words, &query.joins, &docs, &HashMap::new());
+        let together = |rel: &str| stated_together(&docs, &Path::new("/v").join(rel), &terms);
+        assert!(!together("lab/resume.md"), "scattered words are no match");
+        assert!(together("knowledge/software/kafka.md"));
+        // Each row of a sheet is its own paragraph; a wrapped line stays with its row.
+        assert!(
+            together("lab/sheet.md"),
+            "the last row and its wrapped line hold all three"
+        );
+        assert!(!together("lab/rows.md"), "three rows, one word each");
+    }
+
+    #[test]
     fn stem_meets_inflections() {
         assert_eq!(stem("tests"), stem("testing"));
         assert_eq!(stem("tested"), "test");
@@ -1260,7 +1361,7 @@ mod tests {
         fs::create_dir_all(root.join("_log")).unwrap();
         fs::write(root.join("keep.md"), "# Keep\n").unwrap();
         fs::write(root.join("_log/drop.md"), "# Drop\n").unwrap();
-        let got = files(std::slice::from_ref(&root));
+        let got = files(std::slice::from_ref(&root), &root.join("knowledge"));
         fs::remove_dir_all(&d).unwrap();
         assert_eq!(got, vec![root.join("keep.md")]);
     }

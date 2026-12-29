@@ -18,6 +18,7 @@ use crate::bench::items::sids;
 use crate::bench::kpi;
 use crate::bench::sources_read;
 use crate::bench::vals::s;
+use crate::dispatch::ladder::project_ok;
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
@@ -93,22 +94,6 @@ fn tagged(v: &Value, t: &str) -> bool {
         .unwrap_or("")
         .split(' ')
         .any(|x| x == t)
-}
-
-/// harness_project_why's verdict on `p` for an entry with a `projects` key: whether it may run the
-/// project; why not, when its list is not a list of names.
-fn project_ok(entry: &Value, p: &str, file: &str) -> Result<bool, String> {
-    let Value::Arr(ps) = entry.at("projects") else {
-        return Err(format!(
-            "its projects in {file} is not a list of project names"
-        ));
-    };
-    if ps.iter().any(|x| x.as_str().is_none_or(str::is_empty)) {
-        return Err(format!(
-            "its projects in {file} is not a list of project names"
-        ));
-    }
-    Ok(ps.iter().any(|x| x.as_str() == Some(p)))
 }
 
 /// One piece of evidence for a cell or a mode: its verdict (pass, fail, none), when, and what.
@@ -629,7 +614,7 @@ fn text_or_empty(v: &Value) -> String {
 
 /// UNRATED_ENDS from lib/end-reasons.conf beside the tools, the one copy every reader reads; an
 /// unreadable one fails the matrix, since every unrated fail would read as the model's.
-fn unrated_ends() -> Result<Vec<String>, String> {
+pub(crate) fn unrated_ends() -> Result<Vec<String>, String> {
     let f = crate::front::local()?.join("lib/end-reasons.conf");
     let text = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
     let home = std::env::var("HOME").unwrap_or_default();

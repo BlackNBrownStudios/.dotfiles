@@ -31,7 +31,13 @@ pub fn tag_of<'a>(text: &'a str, ns: &str) -> &'a str {
 
 /// `row_size_set`: S, M, L or XL from the row's `#size/` tag in any case, "" for none or another word.
 pub fn size(text: &str) -> &'static str {
-    match tag_of(text, "size").to_ascii_lowercase().as_str() {
+    size_word(tag_of(text, "size"))
+}
+
+/// S, M, L or XL from a size word in any case (a `#size/` tag's value, a board row's `size`), "" for
+/// another word.
+pub fn size_word(word: &str) -> &'static str {
+    match word.to_ascii_lowercase().as_str() {
         "s" => "S",
         "m" => "M",
         "l" => "L",
@@ -49,9 +55,28 @@ pub fn owner(text: &str, lane: &str) -> String {
     }
 }
 
+/// Whether a queue item's `tags` make its PR the human's to approve whatever its `pr_owner`: a
+/// `legal-pr` or `auth-pr` item, as fleet-dispatch's human_approves_pr (adopt.sh) reads it.
+pub fn human_approves(tags: &str) -> bool {
+    tags.split_whitespace()
+        .any(|t| t == "legal-pr" || t == "auth-pr")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_legal_or_auth_pr_item_is_the_humans_to_approve() {
+        for (tags, want) in [
+            ("agent auth-pr", true),
+            ("legal-pr", true),
+            ("red legal-prose", false),
+            ("", false),
+        ] {
+            assert_eq!(human_approves(tags), want, "{tags}");
+        }
+    }
 
     #[test]
     fn tag_of_reads_the_first_tag_before_any_comment() {

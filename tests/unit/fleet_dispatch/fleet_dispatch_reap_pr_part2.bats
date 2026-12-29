@@ -22,7 +22,7 @@ load 'fleet_dispatch_reap_pr'
   ask=$(agent-ask show "$id")
   grep -qx 'status: pending' <<<"$ask" || fail "ask $id is not pending: $ask"
   grep -qx 'blocker: fleet-dispatch/game:cause-ab12cd34' <<<"$ask" || fail "ask $id is not keyed by the cause: $ask"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "queued|$h1 fix"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "done|$h1 fix"
   # asked once: the stamp holds, so the next pass posts nothing more
   run cmd_reap
   refute_output --partial 'asked about queue item fix-crash'
@@ -44,7 +44,7 @@ load 'fleet_dispatch_reap_pr'
 
 
 # ar-4229 (2026-11-23): its green PR got a lander while ask yaEAMh, which an earlier run of it posted with no --task, held the merge.
-@test "reap: a green parked PR whose run posted an untagged ask gets no lander: the item waits queued on that ask (ar-4892, ar-7309, ar-10131)" {
+@test "reap: a green parked PR whose run posted an untagged ask gets no lander: the item goes back to its row behind that ask (ar-4892, ar-7309, ar-10131, ar-11992)" {
   local h1=1111111111111111111111111111111111111111 it id x
   pr_item OPEN
   agent-queue claim fix-crash --sid run-2 >/dev/null
@@ -71,7 +71,7 @@ load 'fleet_dispatch_reap_pr'
   fix_ended "$h1" PASS
   run cmd_reap
   assert_success
-  assert_output --partial "queue item fix-crash queued on ask $id"
+  assert_output --partial "queue item fix-crash returned to its board row behind ask $id"
   refute_output --partial 'land queue item fix-crash'
 }
 
@@ -85,14 +85,15 @@ load 'fleet_dispatch_reap_pr'
   for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
   assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries"
   id=$(agent-queue show fix-crash --json | jq -r .ask)
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .tags] | join("|")')" "queued|ask:$id=retry+close"
-  # held queued on the ask, its head going green starts nothing: no run, no lander (ar-10131)
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr, .ask] | join("|")')" "done|o/game#12|$id"
+  # back on its row behind the ask, its head going green starts nothing: no run, no lander (ar-10131, ar-11992)
   printf 'OPEN - %s PASS\n' "$h1" > "$NOTES_FIXTURE/pr.state"
   run cmd_reap
   refute_output --partial 'land queue item fix-crash'
   run agent-queue next
   assert_failure
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
+  promote_back
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
   # the answered run ended with the PR open and green: the lander's count is its own
   fix_ended "$h1" PASS
@@ -105,7 +106,7 @@ load 'fleet_dispatch_reap_pr'
   fix_ended "$h1" PASS; run cmd_reap
   fix_ended "$h1" PASS; run cmd_reap
   assert_output --partial "asked about queue item fix-crash (PR o/game#12 is green at ${h1:0:12} after 2 land tries"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "queued|$h1 fix land"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "done|$h1 fix land"
   for ci in PASS FAIL; do
     printf 'OPEN - %s %s\n' "$h1" "$ci" > "$NOTES_FIXTURE/pr.state"; run cmd_reap
     refute_output --partial 'fix-crash'
@@ -114,6 +115,7 @@ load 'fleet_dispatch_reap_pr'
   # asked about once, not held forever (ar-9901: ar-9452's PR sat parked); the answer releases it, and it still quiets only the spent owner
   id=$(agent-queue show fix-crash --json | jq -r .ask)
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
+  promote_back
   local h2=2222222222222222222222222222222222222222
   agent-queue set fix-crash "fix_human=$h2" "fix_tries=2 $h2" land_tries= ask= >/dev/null
   fix_ended "$h2" FAIL; run cmd_reap
@@ -122,8 +124,9 @@ load 'fleet_dispatch_reap_pr'
   id=$(agent-queue show fix-crash --json | jq -r '.ask // ""')
   [ -n "$id" ] || fail "the row-stamped item records no ask"
   grep -qx 'kind: gate' <<<"$(agent-ask show "$id")" || fail "a row-stamp's first ask is not a gate: $(agent-ask show "$id")"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "queued|$h2 fix"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "done|$h2 fix"
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
+  promote_back
   fix_ended "$h2" PASS; run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
   # its lander carries the stamp written out, so the hub reads its owners as this pass did
@@ -135,10 +138,11 @@ load 'fleet_dispatch_reap_pr'
   # answered retry, its run left the same head: asked again (ar-9811), the stamp naming each owner once; while that ask is open, quiet
   id=$(agent-queue show fix-crash --json | jq -r .ask)
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
+  promote_back
   fix_ended "$h2" PASS; run cmd_reap
   assert_output --partial "asked about queue item fix-crash (PR o/game#12 is green at ${h2:0:12} after 2 land tries"
   refute_output --partial "asked about queue item fix-crash (PR o/game#12 is green at ${h2:0:12} after 2 land tries, ask $id"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "queued|$h2 fix land"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "done|$h2 fix land"
 }
 
 
@@ -186,7 +190,7 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.pr_owner, .land_tries] | join("|")')" "fix|1 $h1"
   run item_brief "$(agent-queue show fix-crash --json)"
   assert_line --index 0 '/fix-ci o/game#12'
-  # green again and the lander ended without landing, twice: one ask the item waits on, no row, then quiet
+  # green again and the lander ended without landing, twice: one ask its row waits on, no row filed, then quiet
   fix_ended "$h2" PASS
   run cmd_reap
   assert_output --partial 'land queue item fix-crash (PR o/game#12 green at 222222222222, try 2 of 2)'
@@ -196,9 +200,10 @@ load 'fleet_dispatch_reap_pr'
   assert_not_called 'ptask game --owner agent add'
   run cmd_reap
   refute_output --partial 'fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" done
   # answered, a pushed red head: both counts start again, so its green after fix-ci gets a lander, not a second ask
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$(agent-queue show fix-crash --json | jq -r .ask)" retry && agent-ask deliver --all ) >/dev/null 2>&1
+  promote_back
   fix_ended 3333333333333333333333333333333333333333 FAIL
   run cmd_reap
   assert_output --partial 'fix-ci queue item fix-crash (PR o/game#12 red at 333333333333, try 1 of 2)'
@@ -239,19 +244,19 @@ load 'fleet_dispatch_reap_pr'
 - [ ] P3 last
 EOF
   agent-queue set fix-crash "land_tries=1 $OID" pr_owner=land "plan=$SANDBOX/plan.md" phases=2 >/dev/null
-  run land_brief "$(agent-queue show fix-crash --json)" claude
+  run item_brief "$(agent-queue show fix-crash --json)"
   assert_output --partial "agent-land 12 --repo o/game --item fix-crash --plan $SANDBOX/plan.md --phase 'P2 the user'\\''s fix (after 1)' in the foreground"
   # NEGATIVE CONTROL: an item holding two phases, or none, gets the bare landing.
   agent-queue set fix-crash phases='2 3' >/dev/null
-  run land_brief "$(agent-queue show fix-crash --json)" claude
+  run item_brief "$(agent-queue show fix-crash --json)"
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash in the foreground'
   refute_output --partial '--phase'
   # a held phase already ticked, and an item with no plan, get the bare landing too
   sed -i 's/^- \[ \] P2/- [x] P2/' "$SANDBOX/plan.md"
   agent-queue set fix-crash phases=2 >/dev/null
-  run land_brief "$(agent-queue show fix-crash --json)" claude
+  run item_brief "$(agent-queue show fix-crash --json)"
   refute_output --partial '--phase'
-  run land_brief "$(agent-queue show fix-crash --json | jq -c 'del(.plan)')" claude
+  run item_brief "$(agent-queue show fix-crash --json | jq -c 'del(.plan)')"
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash in the foreground'
 }
 
@@ -260,41 +265,43 @@ EOF
 @test "a land, fix-ci or continue brief reads, checks out and closes a Forgejo PR through Forgejo, never gh" {
   fj_item open success
   agent-queue set fix-crash "land_tries=1 $OID" "fix_tries=1 $OID" pr_owner=land >/dev/null
-  local it; it=$(agent-queue show fix-crash --json)
-  run land_brief "$it" claude
+  local it fix rest
+  it=$(agent-queue show fix-crash --json)
+  fix=$(jq -c '.pr_owner = "fix"' <<<"$it"); rest=$(jq -c 'del(.pr_owner, .fix_tries, .land_tries)' <<<"$it")
+  run item_brief "$it"
   assert_output --partial 'it is on Forgejo (git.example.test/o/game), not GitHub'
   assert_output --partial '| curl -s -K - https://git.example.test/api/v1/repos/o/game/pulls/12'
   assert_output --partial 'git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>'
   assert_output --partial 'POST https://git.example.test/api/v1/repos/o/game/issues/12/comments'
-  # ar-10037: the close waits on the comment's 201, and a non-201 POST or non-200 PATCH fails the item naming the status
+  # ar-10037: the close waits on the comment's 201, and a non-201 POST or PATCH fails the item naming the status (ar-11251: Forgejo answers a PATCH close 201)
   assert_output --partial "issues/12/comments with {\"body\": \"<reason>\"}, reading its HTTP status (curl -w '%{http_code}'); only when that POST returns 201, PATCH https://git.example.test/api/v1/repos/o/game/pulls/12 with {\"state\": \"closed\"}, reading its status the same way."
-  assert_output --partial 'On any other POST status do not PATCH, and on a PATCH status other than 200: the PR is still open, so end the item naming that status, agent-queue move fix-crash done --status failed --why "Forgejo <POST comment|PATCH close> on #12 returned <status>, PR left open", never deleting the branch'
+  assert_output --partial 'On any other POST status do not PATCH, and on a PATCH status other than 201: the PR is still open, so end the item naming that status, agent-queue move fix-crash done --status failed --why "Forgejo <POST comment|PATCH close> on #12 returned <status>, PR left open", never deleting the branch'
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash'
   refute_output --partial 'gh pr '
-  run fix_ci_brief "$it" claude
+  run item_brief "$fix"
   assert_output --partial 'never a new one: it is on Forgejo (git.example.test/o/game)'
   refute_output --partial 'gh pr '
-  run pr_line "$it"
+  run item_brief "$rest"
   assert_output --partial 'check out its head branch (it is on Forgejo (git.example.test/o/game)'
   refute_output --partial 'gh pr '
   # NEGATIVE CONTROL: the same ref with no Forgejo remote is a GitHub PR, read with gh.
   git -C "$SANDBOX/repos/game" remote remove forgejo
-  run land_brief "$it" claude
+  run item_brief "$it"
   assert_output --partial 'gh pr view 12 -R o/game, its diff and checks'
   assert_output --partial 'gh pr checkout 12 -R o/game;'
   refute_output --partial 'Forgejo'
-  run fix_ci_brief "$it" claude
+  run item_brief "$fix"
   assert_output --partial 'never a new one: gh pr checkout 12 -R o/game here (when git'
-  run pr_line "$it"
+  run item_brief "$rest"
   assert_output --partial 'check out its head branch (gh pr checkout 12 -R o/game)'
 }
 
 # ar-10646: ar-10626 landed BlackNBrownStudios/.dotfiles#6428 --partial, and its requeued run's brief said Forgejo
-# .dotfiles-private#583 "merged as a partial landing" while it was open: pr_line named the first pr: ref.
+# .dotfiles-private#583 "merged as a partial landing" while it was open: its brief named the first pr: ref.
 @test "a partial's brief names the PR it merged and the open Forgejo PR still to land, through Forgejo, never gh" {
   fj_item open success
   AQ_PR_PROVEN=1 agent-queue set fix-crash partial=yes 'pr=o/game#12 o/core#5' landed_by=s1=o/core#5 >/dev/null
-  run pr_line "$(agent-queue show fix-crash --json)"
+  run item_brief "$(agent-queue show fix-crash --json)"
   assert_success
   # NEGATIVE CONTROL: before partial_landed this read "merged o/game#12 as a partial landing".
   assert_output --partial 'merged o/core#5 as a partial landing (agent-land --partial), and o/game#12 has no landing recorded yet'
@@ -303,7 +310,7 @@ EOF
   refute_output --partial 'gh pr '
   # With nothing left to land, it names the merged PR to close on.
   AQ_PR_PROVEN=1 agent-queue set fix-crash 'landed_by=s1=o/core#5 s2=o/game#12' >/dev/null
-  run pr_line "$(agent-queue show fix-crash --json)"
+  run item_brief "$(agent-queue show fix-crash --json)"
   assert_output --partial 'merged o/core#5 o/game#12 as a partial landing'
   assert_output --partial 'close it that way on o/game#12.'
 }

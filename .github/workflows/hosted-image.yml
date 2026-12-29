@@ -1,7 +1,7 @@
 name: hosted test image
-# Keeps one copy of this week's lean and editors test images in the Actions cache on main, the copies
-# every hosted fast shard restores (tests.yml `fast`, the shards the live hosted-free count sends hosted;
-# a shard restores editors when its files run bun or nvim, tests/editors.txt, else lean). A pull request's run
+# Keeps one copy of this week's three test images in the Actions cache on main: rust is what tests.yml's
+# queue-bin job builds the fleet fronts in, editors is the copy every fast shard restores (tests.yml
+# `fast`), and a merge queue run, all hosted, loads full too. A pull request's run
 # can restore only its own branch's caches and main's, and tests.yml's main runs rarely reach their
 # shards, so with no main copy every hosted shard built the image cold and each PR saved its own
 # 193 MB copy, over the repo's 10 GB cache (2026-11-30: 22 of 22 hosted shards missed, 26 caches).
@@ -27,15 +27,15 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # One job a kind the fast matrix names (tests/shard.sh --matrix); unit/ci_gate.bats keeps the list equal.
+    # One job a kind the fast job names and one for queue-bin's and each merge queue job's; unit/ci_gate.bats keeps the list equal.
     strategy:
       fail-fast: false
       matrix:
-        kind: [lean, editors]
+        kind: [editors, rust, full]
     env:
       TEST_IMAGE_KIND: ${{ matrix.kind }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - id: key
         run: |
           week=$(date -u +%G-W%V)
@@ -43,7 +43,7 @@ jobs:
           echo "key=test-image-$(tests/docker.sh --image)-$week" >> "$GITHUB_OUTPUT"
       # A hit means main already holds this tag's copy: done, without downloading it.
       - id: look
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/test-image.tar
           key: ${{ steps.key.outputs.key }}

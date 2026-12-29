@@ -574,7 +574,7 @@ mod tests {
         ("agent-propose", &["../../bin/agent-propose"]),
         ("agent-request", &["../../bin/agent-request"]),
         ("agent-hold", &["../../bin/agent-hold"]),
-        ("fleet-sessions", &["../fleet-sessions/fleet-sessions"]),
+        ("fleet-sessions", &["../fleet/src/sessions/usage.txt"]),
         ("sessions", &["../../bin/sessions"]),
         ("fleet-dispatch", &["../fleet-dispatch/fleet-dispatch"]),
         ("fleet-shepherd", &["../fleet/src/shepherd/usage.txt"]),
@@ -582,16 +582,18 @@ mod tests {
         ("fleet-bench", &["../fleet-bench/fleet-bench"]),
         ("agent-usage", &["../agent-usage/agent-usage"]),
         ("claude-acct", &["../fleet/src/acct/usage.txt"]),
-        ("agent-land", &["../agent-land/agent-land"]),
+        ("agent-land", &["../fleet/src/land/usage.txt"]),
         ("fleet-lease", &["../../bin/fleet-lease"]),
         ("watch-companion-loop", &[]),
         ("agent-notify", &[]),
-        ("release-state", &["../../bin/release-state"]),
+        ("release-state", &["../release-state/release-state"]),
         ("settings", &["../../bin/settings"]),
+        ("agent-core", &["../fleet/src/core_cli/mod.rs"]),
         ("machine-mode", &["../../bin/machine-mode"]),
         ("lessons", &["../../bin/lessons"]),
+        ("mem0", &["../../lib/mem0.sh"]),
         ("claude-recall", &["../claude-recall/claude-recall"]),
-        ("day-log", &["../day-log/day-log"]),
+        ("day-log", &["../fleet/src/day_log/verbs.rs"]),
         (
             "notes",
             &["../notes-cli/src/main.rs", "../notes-cli/src/outbox_cmd.rs"],
@@ -605,7 +607,7 @@ mod tests {
 
     /// Whether `text` lists `word` as a subcommand of `bin`: a usage line that starts with it
     /// (`  list ...`, `#   bin list ...`), a shell case arm (`list)`,
-    /// `a|list)`), a Rust verb table entry (`("list", ...)`) or a clap derive variant (`List {`,
+    /// `a|list)`), a Rust verb table entry (`("list", ...)`) or match arm (`"list" =>`) or a clap derive variant (`List {`,
     /// `PrLine(..)`, `Epics,`).
     fn lists(text: &str, bin: &str, word: &str) -> bool {
         let ends = |r: &str| r.is_empty() || r.starts_with([' ', '|', ')', '\t']);
@@ -619,6 +621,7 @@ mod tests {
             l.strip_prefix(word).is_some_and(ends)
                 || line.contains(&format!("|{word})"))
                 || line.contains(&format!("(\"{word}\","))
+                || l.starts_with(&format!("\"{word}\" =>"))
                 || line
                     .trim_start()
                     .strip_prefix(&variant)
@@ -811,7 +814,7 @@ mod tests {
     #[test]
     fn the_lab_nouns_are_the_plans() {
         let t = Tree::build();
-        for noun in ["board", "inbox", "work", "ops", "site"] {
+        for noun in ["board", "inbox", "knowledge", "work", "ops", "site"] {
             assert!(t.noun(noun).is_some(), "kblab {noun}: {:?}", t.words());
         }
         let power = t.noun("ops").unwrap().verb("power").unwrap();
@@ -842,6 +845,7 @@ mod tests {
         assert!(!lists("  listing things", "x", "list"));
         assert!(!lists("  shown", "x", "show"));
         assert!(lists("    List {", "x", "list"));
+        assert!(lists("        \"list\" => list::run(rest),", "x", "list"));
         assert!(lists("    Split(project_tasks::SplitArgs),", "x", "split"));
         assert!(lists("    Epics,", "x", "epics"));
         assert!(lists("    PrLine(Args),", "x", "pr-line"));
@@ -853,8 +857,8 @@ mod tests {
         let t = Tree::build();
         for noun in [
             "item", "ask", "hold", "session", "dispatch", "shepherd", "triage", "bench", "usage",
-            "acct", "land", "lease", "watch", "notify", "release", "setting", "lessons", "recall",
-            "day",
+            "acct", "land", "lease", "watch", "notify", "release", "factory", "setting", "lessons",
+            "memory", "recall", "day",
         ] {
             assert!(t.noun(noun).is_some(), "kblab {noun}: {:?}", t.words());
         }

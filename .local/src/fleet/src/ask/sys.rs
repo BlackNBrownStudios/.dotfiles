@@ -1,5 +1,5 @@
-//! What the verbs reach outside the ask files: a child process, a shared bash lib as a library (the
-//! functions that stay bash in `.local/lib`), and agent-ask's settings: each default's one home is
+//! What the verbs reach outside the ask files: a child process, a shared bash file run as a program
+//! (what stays bash in `.local/lib` and `.local/bin`), and agent-ask's settings: each default's one home is
 //! `Ctx::defaults` here, and a lib's own values are read from that lib.
 
 use super::state;
@@ -14,8 +14,8 @@ use std::process::{Command, Stdio};
 
 /// The exit a child that could not start gives, as a shell does.
 pub const EX_NO_RUN: i32 = 127; // mechanism: sh's command-not-found exit
-/// The lowest exit that says the bridge failed, not that a bridged function answered no.
-const EX_BRIDGE: i32 = 126; // mechanism: sh's found-but-not-executable exit
+/// The lowest exit that says the program did not run, not that it answered no.
+const EX_UNRUN: i32 = 126; // mechanism: sh's found-but-not-executable exit
 
 /// What a child printed on stdout, and how it ended.
 pub struct Ran {
@@ -30,11 +30,11 @@ impl Ran {
         self.code == 0
     }
 
-    /// The bridge itself failed, not the function it called: the shell could not start (127), the
-    /// lib would not load so the function was not found (127), the script was not runnable
-    /// (126), or a signal ended it (128 and up). A bridged function answers 0 or 1.
+    /// The program did not run, so it answered nothing: no shell or no such file (127), a lib it
+    /// sources would not load (127), not runnable (126), or a signal ended it (128 and up). One that
+    /// ran answers below that.
     pub fn failed(&self) -> bool {
-        self.code >= EX_BRIDGE
+        self.code >= EX_UNRUN
     }
 
     /// The stdout as lines, none empty.
@@ -161,56 +161,28 @@ pub fn plain(words: &[&str]) -> Ran {
     run(words, &Opt::default())
 }
 
-/// The shared bash lib `name`: `.local/lib/<name>`, and the override a test gives fleet-hosts.sh.
-fn lib_path(name: &str) -> Result<PathBuf, String> {
-    let over = match name {
-        "fleet-hosts.sh" => "FLEET_HOSTS_LIB",
-        _ => "",
-    };
-    if let Some(p) = std::env::var_os(over).filter(|p| !over.is_empty() && !p.is_empty()) {
-        return Ok(PathBuf::from(p));
-    }
-    Ok(crate::front::local()?.join("lib").join(name))
-}
-
-/// Run `script` in a bash that has sourced the shared libs `libs` (`.local/lib` names) and nothing
-/// else, under the `set -uo pipefail` the libs were written for. `args` are `$1`... of the script.
-/// A function that stays bash in a shared lib (the judge's policy reads, settings, the hosts)
-/// is called this way, so it keeps one home.
-pub fn bash(libs: &[&str], script: &str, args: &[&str], o: &Opt) -> Ran {
-    let mut paths = Vec::with_capacity(libs.len());
-    for l in libs {
-        match lib_path(l) {
-            Ok(p) => paths.push(p.to_string_lossy().into_owned()),
-            Err(e) => {
-                eprintln!("agent-ask: {e}");
-                return Ran::none(EX_NO_RUN);
-            }
+/// Run the shared bash file `rel` (`lib/mem0.sh`, `bin/fleet-host-panel`, under this checkout's
+/// `.local`) as a program, so what stays bash keeps one home.
+pub fn shared(rel: &str, args: &[&str], o: &Opt) -> Ran {
+    let file = match crate::front::local() {
+        Ok(l) => l.join(rel).to_string_lossy().into_owned(),
+        Err(e) => {
+            eprintln!("agent-ask: {e}");
+            return Ran::none(EX_NO_RUN);
         }
-    }
-    let body = format!(
-        "set -uo pipefail; {}{script}",
-        ". \"$1\"; shift; ".repeat(paths.len())
-    );
-    let mut words = vec!["bash", "-c", body.as_str(), "bash"];
-    words.extend(paths.iter().map(String::as_str));
+    };
+    let mut words = vec!["bash", file.as_str()];
     words.extend_from_slice(args);
     run(&words, o)
 }
 
-/// `script` in a bash that has sourced fleet-hosts.sh: the one crossing to the shared ssh path.
-pub fn fleet_hosts(script: &str, args: &[&str], o: &Opt) -> Ran {
-    bash(&["fleet-hosts.sh"], script, args, o)
-}
-
-/// Wake a fleet-dispatch kick (dispatch-wake.sh `dispatch_wake`), `why` its reason.
+/// Wake a fleet-dispatch kick (dispatch-wake.sh `wake`), `why` its reason.
 pub fn dispatch_wake(why: &str) {
-    bash(
-        &["dispatch-wake.sh"],
-        "dispatch_wake \"$1\"",
-        &[why],
-        &Opt::silent(),
-    );
+    use crate::queue::itemevent::{wake, WAKE_LIB};
+    match crate::front::local() {
+        Ok(l) => wake(&l.join("lib").join(WAKE_LIB).to_string_lossy(), "wake", why),
+        Err(e) => eprintln!("dispatch wake: {e}"),
+    }
 }
 
 /// The sessions waiting on `ask`, the asker first.
@@ -585,7 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bridge_that_could_not_run_is_not_a_no() {
+    fn a_program_that_could_not_run_is_not_a_no() {
         assert!(Ran::none(EX_NO_RUN).failed());
         assert!(Ran::none(128 + 9).failed());
         assert!(!Ran::none(1).failed());

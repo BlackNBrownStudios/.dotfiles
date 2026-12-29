@@ -20,10 +20,13 @@ setup_suite() {
   export ACCOUNT_HOME="$HOME"
   export HOME="$BATS_SUITE_TMPDIR/home"
   export AGENT_ADMISSION_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/fixtures/admission/admission.json"
-  # The stage registry notes checks each ledger write against (flow.json): the fixture, never the overlay's.
-  export AGENT_FLOW_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/fixtures/flow/flow.json"
+  # The factory definition whose pipeline notes checks each ledger write against: the fixture, never the overlay's.
+  export AGENT_FACTORY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/fixtures/factory/factory"
   export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache"
   export XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state"
+  # build-scope.sh reads the user slice's limit and use under this: no limit here, or a build a test starts waits for
+  # room in the runner's own slice. slice_fixture (helpers/slice.bash) sets one.
+  export BUILD_CGROUP="$HOME/no-cgroup"
   unset CLAUDE_CONFIG_DIR GH_CONFIG_DIR CODEX_HOME GNUPGHOME \
     GH_TOKEN GITHUB_TOKEN GITHUB_PERSONAL_ACCESS_TOKEN \
     AGENT_QUEUE_ITEM AGENT_QUEUE_SID AGENTCTL_STATE_DIR AGENTCTL_NAME AGENTCTL_INBOX PASS_TOOLS FLEET_HOSTS_JSON

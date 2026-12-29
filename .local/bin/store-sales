@@ -25,7 +25,7 @@ set -uo pipefail
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-proof.sh"
 
 # Timeout guard on every external call, in seconds.
-PROBE_TIMEOUT="${STORE_SALES_TIMEOUT:-15}" # mechanism: a guard on each external call
+PROBE_TIMEOUT=15 # mechanism: a guard on each external call
 # The read-only sales credentials: one rbw entry per store. Never the release keys.
 RBW_ASC=store_sales_asc
 RBW_PLAY=store_sales_play
@@ -281,3 +281,4 @@ if [ "$MODE" = publish ]; then
   proof_runner_outcome WORKED "${read_n:-0} of ${total_n:-0} stores read"
 fi
 jq . <<<"$doc"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

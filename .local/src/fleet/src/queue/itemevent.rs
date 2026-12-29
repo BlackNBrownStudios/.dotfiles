@@ -31,7 +31,7 @@ pub struct Event<'a> {
 pub(crate) const WAKE_LIB: &str = "dispatch-wake.sh";
 
 /// `dispatch-wake.sh <verb> <why>`: `wake`, or `holder` for the lease holder's. Its failures are its own.
-pub(super) fn wake(lib: &str, verb: &str, why: &str) {
+pub(crate) fn wake(lib: &str, verb: &str, why: &str) {
     if lib.is_empty() {
         return;
     }

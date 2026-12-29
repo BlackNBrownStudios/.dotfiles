@@ -113,12 +113,18 @@ mod tests {
         assert_eq!(calls_rc_capped(), 76);
         assert_eq!(judge_words("LEVELS"), "self repo fleet");
         let stops = judge_words("HARD_STOPS");
-        assert!(stops.starts_with("knowledge external taste"), "{stops}");
+        assert!(
+            stops.starts_with("takes-away knowledge external taste "),
+            "{stops}"
+        );
         assert!(
             stops.contains(" reversible gate grounded other "),
             "{stops}"
         );
-        assert!(stops.ends_with("credential_or_account"), "{stops}");
+        assert!(
+            stops.ends_with(" credential_or_account ci_capacity_ops"),
+            "{stops}"
+        );
     }
 
     #[test]

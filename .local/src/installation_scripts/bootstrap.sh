@@ -63,3 +63,4 @@ else
     # reads no answer here, so it cancels; pass --yes to install unattended.
     exec bash "$INSTALLER" "$@"
 fi
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

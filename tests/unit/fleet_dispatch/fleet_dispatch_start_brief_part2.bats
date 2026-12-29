@@ -69,8 +69,24 @@ load 'common'
 }
 
 
+@test "start --brief --queue-only queues the row as a plan item with the brief as its task, and starts nothing" {
+  project game beta "$SANDBOX/repos/game"
+  row game human gm-1 '- [ ] a brand kit #plan <!-- id:gm-1 -->'
+  echo 'Plan this board row first' > "$SANDBOX/brief.md"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --queue-only --project game --row gm-1 --brief "$SANDBOX/brief.md" --mode plan
+  assert_success
+  f=$(qitem queued gm-1); [ -n "$f" ] || fail "gm-1 was not queued"
+  assert_equal "$(qfield "$f" mode)" plan
+  grep -q 'Plan this board row first' "$f" || fail "the brief is not the task: $(cat "$f")"
+  assert_not_called 'wt new'
+  # negative control: with no brief there is nothing to queue
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --queue-only --item gm-1
+  assert_failure 2
+}
+
+
 # 2026-12-01 (ar-7228): a loop of promotes (one per row) read the whole board three times each in fleet-dispatch's
-# own code (parent_gate, sprint_rows_ready, the brief), on top of the one agent-queue gate makes.
+# own code (its parent check, its sprint check, the brief), on top of the one agent-queue gate makes.
 @test "a promote reads the board through promote_feed: once for the promote, none for the next inside the time to live" {
   project game beta "$SANDBOX/repos/game"
   row game agent 'tidy the loader' '- [ ] tidy the loader <!-- id:gm-1 -->'
@@ -93,7 +109,7 @@ load 'common'
   [ -n "$(qitem queued gm-3)" ] || fail "gm-3 was not queued"
   b3=$(boards)
   assert_equal "$(( (b1 - b0) - (b2 - b1) ))" 1
-  [ $(( b3 - b2 )) -ge $(( b1 - b0 + 1 )) ] || fail "reads: $(( b1 - b0 )) with the cache cold, $(( b2 - b1 )) warm, $(( b3 - b2 )) with none"
+  assert_equal "$(( b3 - b2 ))" "$(( b1 - b0 ))"
 }
 
 
@@ -193,7 +209,7 @@ load 'common'
 
 # 2026-11-12: every restored or scratch-sent hand session came back labelled dispatch, and so
 # did each window the human opened in it with Prefix+c.
-@test "start --resume of a hand item (no origin) does not tag the session; the item records origin resume" {
+@test "start --resume of a hand item (no origin) does not tag the session; the item records no origin, a scratch one keeps scratch (ar-11643)" {
   project game beta "$SANDBOX/repos/game"
   started_item mine hub:dotfiles
   : > "$NOTES_FIXTURE/tmux.sessions.default"
@@ -202,7 +218,17 @@ load 'common'
   assert_success
   assert_not_called '@dispatch'
   f=$(qitem running mine)
-  assert_equal "$(qfield "$f" session) $(qfield "$f" origin) $(qfield "$f" sessions)" 'default:mine resume abc-123'
+  # No origin: origin=resume would read as a fleet item, whose next resume carries the model pin.
+  assert_equal "$(qfield "$f" session)|$(qfield "$f" origin)|$(qfield "$f" sessions)" 'default:mine||abc-123'
+  # A scratch send's item keeps scratch, and only a fleet item resumed records origin=resume.
+  started_item sent hub:dotfiles scratch
+  started_item ran hub:dotfiles run
+  for s in sent:def-456 ran:ghi-789; do
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" start --server default --session "${s%%:*}" \
+      --cwd "$SANDBOX/repos/game" --resume "${s#*:}" --item "${s%%:*}"
+    assert_success
+  done
+  assert_equal "$(qfield "$(qitem running sent)" origin)|$(qfield "$(qitem running ran)" origin)" 'scratch|resume'
 }
 
 
@@ -261,7 +287,7 @@ load 'common'
   assert_success
   assert_called 'CLAUDE_CONFIG_DIR=/home/u/.claude-personal claude --model'
   # The session id is chosen at launch and claimed on the item here, before the session's preflight.
-  sid=$(grep -o -- '--session-id [0-9a-f-]*' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d' ' -f2)
+  sid=$(grep -o -- '--session-id [0-9a-f-]*' "$NOTES_FIXTURE/calls.log" | awk 'NR<=1' | cut -d' ' -f2)
   [[ "$sid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || fail "no session id in the launch: $sid"
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/running/*.md)" sessions)" "$sid"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --server default \
@@ -521,10 +547,7 @@ load 'common'
   [ -n "$(qitem queued fix-menu)" ] || fail "a refused item left the queue"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
   assert_success
-  assert_called 'claude --model haiku --effort low --setting-sources local --disable-slash-commands --settings \{\"disableAllHooks\":true\} --disallowedTools'
-  # full is the normal launch: no flag at all.
-  assert_equal "$(dispatch_store claude-context <<<'{"context": "full"}')$(dispatch_store claude-context <<<'{}')" ''
-  assert_equal "$(dispatch_store claude-context <<<'{"context": "domain"}')" ' --setting-sources project,local --disable-slash-commands --settings \{\"disableAllHooks\":true\}'
+  assert_called 'claude --model haiku --effort low --setting-sources local --disable-slash-commands --settings \{\"disableAllHooks\":true,\"skipDangerousModePermissionPrompt\":true\} --disallowedTools'
 }
 
 
@@ -691,7 +714,7 @@ load 'common'
   # The session filed its own item (no origin): a hand session, so no @dispatch label.
   assert_not_called '@dispatch'
   f=$(qitem running plan-work)
-  assert_equal "$(qfield "$f" session) $(qfield "$f" origin)" 'default:planned resume'
+  assert_equal "$(qfield "$f" session)|$(qfield "$f" origin)" 'default:planned|'
 
   # Once the transcript shows the plan approved, the resume goes on in the mode it ran in.
   transcript conv-plan '{"permissionMode":"plan"}

@@ -12,7 +12,7 @@
 //!   separated; with no session, this process's own; the session qualified with its world.
 //! - `plan-phases <plan>`: the plan's phases numbered (crate::plans), for phases-resolve.
 //! - `class-cfg [--mix]`: the class mix config on one line, nothing when the mix is off or its
-//!   settings cannot be read (`class_cfg`), for list, next, place and mix.
+//!   file cannot be read (`class_cfg`), for list, next, place and mix.
 //! - `handoff-head <dir>`: the head a handoff carries (`handoff_head`), for handoff.
 //! - `pr-list-refresh <owner/repo> <list>`: the background refresh `listed_open` starts.
 //!
@@ -24,8 +24,7 @@
 use super::add::{self, env, Setting};
 use super::addops::die;
 use super::reads::own_session;
-use crate::front;
-use crate::hosts::this_host;
+use crate::hosts::{lease_holder, this_host};
 use crate::json::{self, Value};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -136,22 +135,6 @@ fn on_roster(name: &str) -> bool {
         .any(|h| h.get("name").and_then(Value::as_str) == Some(name))
 }
 
-/// fleet_tools_host: Some("") when this machine holds the tools lease, Some(host) for another holder,
-/// None when no holder is known (a holder named for this machine is its own lapsed record).
-fn tools_host() -> Option<String> {
-    let lease = |verb: &str| {
-        ran(Command::new("fleet-lease")
-            .args([verb, "--lease", "tools"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()))
-    };
-    if lease("held").code == 0 {
-        return Some(String::new());
-    }
-    let h = lease("holder");
-    (h.code == 0 && !h.out.is_empty() && h.out != this_host()).then_some(h.out)
-}
-
 fn print_line(text: &str) {
     if !text.is_empty() {
         println!("{text}");
@@ -193,7 +176,7 @@ fn pr_state(s: &Setting, r: &str, now: bool) -> i32 {
 
 /// `owner/repo` of a ref `<owner>/<repo>#<N>` (a repo with no `/` or `#`, N digits); None for any
 /// other shape, which is read alone.
-fn ref_repo(r: &str) -> Option<&str> {
+pub(crate) fn ref_repo(r: &str) -> Option<&str> {
     let (repo, n) = r.rsplit_once('#')?;
     let (owner, name) = repo.split_once('/')?;
     let ok = !owner.is_empty()
@@ -303,7 +286,7 @@ fn refresh_bg(s: &Setting, repo: &str, list: &Path) {
 /// no rbw at all: razer-laptop read every rbw gate as locked, so none could clear (ar-7769).
 fn rbw_listing(s: &Setting) -> i32 {
     let script = "timeout \"$2\" \"$1\" unlocked </dev/null >/dev/null 2>&1 || exit 3\ntimeout \"$2\" \"$1\" list --fields folder,name </dev/null 2>/dev/null || exit 4";
-    let Some(host) = tools_host() else {
+    let Some(host) = lease_holder("tools") else {
         println!("rbw not read: no machine is known to hold the tools lease, where rbw is (fleet-lease status --lease tools)");
         return 0;
     };
@@ -424,8 +407,7 @@ fn class_cfg_verb(mix: bool) -> i32 {
     }
 }
 
-/// classes.json (AGENT_QUEUE_CLASSES), with a live `settings set classes.on` laid over it (agent-core
-/// settings json-overlay, whose malformed row fails it, named on stderr), when it is a class list, a
+/// classes.json (AGENT_QUEUE_CLASSES), when it is a class list, a
 /// window_days of whole days (default 7) and a min_live per class, when set, of a whole number not
 /// below 0. Plain, it is the order's config and needs `on: true`; with `mix` (agent-queue mix) it may
 /// be on or off and its window must hold order.rs `STARVE_DAYS`. Only mix checks that, so a short
@@ -435,14 +417,7 @@ pub(super) fn class_cfg(mix: bool) -> Option<Value> {
         || agent_core::session::home().join(".config/fleet-dispatch/classes.json"),
         PathBuf::from,
     );
-    File::open(&file).ok()?;
-    let text = match front::settings().and_then(|st| st.json_overlay("classes", &file)) {
-        Ok(t) => t,
-        Err(e) => {
-            super::addops::note(e);
-            return None;
-        }
-    };
+    let text = std::fs::read_to_string(&file).ok()?;
     let doc = json::parse(text.trim())?;
     class_ok(&doc, mix).then_some(doc)
 }
