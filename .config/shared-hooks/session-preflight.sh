@@ -28,6 +28,18 @@ elif [[ "$PAYLOAD" == *UserPromptSubmit* ]]; then
   exit 0
 fi
 
+# One size budget, here and nowhere else. Past Claude Code's ~10 KB hook-output cap the
+# whole preflight is saved to a file and the model gets a 2 KB preview, which on
+# 2026-11-02 was the anchor header and one decisions entry: board, focus, lessons,
+# plans, commits and PRs never arrived. So sections go in priority order, and the first
+# one that would take the total past the budget is left out with everything after it,
+# named on a final line with where to read it. The reserve keeps that line inside the
+# budget too. The first prompt's lessons, plans and hub pages keep to it as well. Bytes,
+# not characters: the emoji are 4 bytes each.
+PREFLIGHT_BUDGET=9000
+PREFLIGHT_RESERVE=400
+bytes() { local LC_ALL=C; printf '%s' "${#1}"; }
+
 # Lessons and plans for the first prompt. SessionStart sees only the cwd, branch and queue title, so a hand
 # session on main got lessons matched to none of its work; the first prompt says what the work is.
 # On the first UserPromptSubmit of a session only: the top 3 of `lessons pick --matched` against
@@ -40,8 +52,57 @@ SHOWN_DIR="${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/lessons-shown}"
 valid_sid() { [ -n "$1" ] && [ "${1//[^A-Za-z0-9_-]/}" = "$1" ]; }
 # A queue item's title from its `agent-queue show --json`, less the "<plan> P<n>: " prefix.
 item_title() { jq -r '.title // empty' <<<"$1" 2>/dev/null | sed -E 's/^[a-z0-9-]+ P[0-9]+: //' || true; }
+# Hub pages for the first prompt: the compiled knowledge pages (`kblab knowledge`) the work matches, so a
+# session learns one exists and opens it on demand (3 of 1,522 sessions opened one in a week, the plan's
+# count). Tuning: knowledge-hint.conf beside this hook; without it, no hint. P5 of the plan that file
+# names keeps or deletes this on the hub-opens KPI; the line's prefix marks the sessions shown one.
+KNOWLEDGE_HINT_CONF="${KNOWLEDGE_HINT_CONF:-$(dirname "$0")/knowledge-hint.conf}"
+# knowledge_hint <query> <project> -> one "Hub page for this work:" line per page the query's first
+# QUERY_WORDS distinct words score above MIN_SCORE, at most MAX_PAGES, each with its summary. Only
+# core/ pages and the project's own (projects/<project>/) count: health, finance, other projects' and
+# reference pages never show. A failed or slow kblab call prints nothing and says so on stderr.
+knowledge_hint() {
+  local query k v min="" words="" max="" chars="" secs="" rows names name summary list line out="" rc=0
+  [ -r "$KNOWLEDGE_HINT_CONF" ] && command -v kblab >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 || return 0
+  # The last line counts with or without its newline.
+  while IFS='=' read -r k v || [ -n "$k" ]; do
+    case "$k" in MIN_SCORE) min=$v ;; QUERY_WORDS) words=$v ;; MAX_PAGES) max=$v ;; SUMMARY_CHARS) chars=$v ;; TIMEOUT_S) secs=$v ;; esac
+  done < "$KNOWLEDGE_HINT_CONF"
+  [[ "$min" =~ ^[0-9]+(\.[0-9]+)?$ && "$secs" =~ ^[0-9]+(\.[0-9]+)?$ && "$words$max$chars" =~ ^[0-9]+$ && -n "$words" && -n "$max" && -n "$chars" ]] ||
+    { echo "session-preflight: $KNOWLEDGE_HINT_CONF lacks a number for one of its keys, so no hub page is named" >&2; return 0; }
+  query=$(tr -s '[:space:]' '\n' <<<"$1" | awk -v n="$words" 'NF && !seen[$0]++ { printf "%s%s", (k++ ? " " : ""), $0; if (k == n) exit }')
+  [ -n "$query" ] || return 0
+  # 20 sections, so pages the filter below drops (other projects', subjects') cannot crowd out a core one.
+  rows=$(timeout "$secs" kblab knowledge search --json -n 20 -- "$query" 2>/dev/null) || rc=$?
+  # bounded: min and max are numbers the conf check above passed
+  names=$(jq -r --argjson min "$min" --argjson max "$max" --arg own "projects/$2/" '
+    [.[] | select(.score > $min and ((.name | startswith("core/")) or (.name | startswith($own)))) | .name]
+    | reduce .[] as $n ([]; if index([$n]) then . else . + [$n] end) | .[:$max][]' <<<"$rows" 2>/dev/null) || { [ "$rc" != 0 ] || rc=1; }
+  if [ "$rc" != 0 ]; then
+    echo "session-preflight: kblab knowledge search failed or took over ${secs} s (exit $rc), so no hub page is named" >&2
+    return 0
+  fi
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    # A page whose summary cannot be read is still named, without it.
+    if ! list=$(timeout "$secs" kblab knowledge list "${name%/*}" --json 2>/dev/null) ||
+       ! summary=$(jq -r --arg n "$name" 'first(.[] | select(.name == $n) | .summary // "") | gsub("\\s+"; " ")' <<<"$list" 2>/dev/null); then
+      echo "session-preflight: kblab knowledge list ${name%/*} failed or took over ${secs} s, so $name is named without its summary" >&2
+      summary=""
+    fi
+    # Cut at the last word end before the limit (a cut that falls on one keeps its last word).
+    if [ "${#summary}" -gt "$chars" ]; then
+      local cut="${summary:0:$chars}"
+      [ "${summary:$chars:1}" = " " ] || [[ "$cut" != *" "* ]] || cut="${cut% *}"
+      summary="${cut% }..."
+    fi
+    line="Hub page for this work: \`kblab knowledge show $name\`${summary:+: $summary}"
+    out+="${out:+$'\n'}$line"
+  done <<<"$names"
+  [ -z "$out" ] || printf '%s\n' "$out"
+}
 first_prompt_lessons() {
-  local sid="$EVENT_SID" prompt project file pick query on="the first prompt"
+  local sid="$EVENT_SID" prompt project file pick query item_json="" hint on="the first prompt"
   [ -n "$SHOWN_DIR" ] || return 0
   valid_sid "$sid" && [ ! -e "$SHOWN_DIR/$sid.done" ] || return 0
   # The ranker reads the first 12 distinct words, so 2000 chars is plenty and keeps a pasted log
@@ -52,7 +113,6 @@ first_prompt_lessons() {
   { mkdir -p "$SHOWN_DIR" && : > "$SHOWN_DIR/$sid.done"; } 2>/dev/null || return 0
   # shellcheck disable=SC2064 # sid is a plain token (valid_sid), fixed now on purpose
   trap "rm -f '$SHOWN_DIR/$sid'" EXIT
-  command -v lessons >/dev/null 2>&1 || return 0
   project=$(resolve_project_name "$PROJECT_DIR")
   file="$(store lessons)/$project.md"
   # A dispatched session's lessons match its item's title, as SessionStart's do: its first prompt is
@@ -63,7 +123,8 @@ first_prompt_lessons() {
   query="$prompt"
   if [ -n "${AGENT_QUEUE_ITEM:-}" ] && command -v agent-queue >/dev/null 2>&1; then
     on="its queue item's title"
-    query=$(item_title "$(AGENT_QUEUE_LOCK_WAIT=1 agent-queue show "$AGENT_QUEUE_ITEM" --json 2>/dev/null || true)")
+    item_json=$(AGENT_QUEUE_LOCK_WAIT=1 agent-queue show "$AGENT_QUEUE_ITEM" --json 2>/dev/null || true)
+    query=$(item_title "$item_json")
     # A missed lookup (the queue lock is busy) leaves this prompt unspent, so the next one tries
     # once more; an item that never resolves (reaped, no title) then gets none, not the brief's.
     if [ -z "$query" ]; then
@@ -74,7 +135,8 @@ first_prompt_lessons() {
       return 0
     fi
   fi
-  pick=$(lessons pick -n 3 --matched "$file" "$query" 2>/dev/null || true)
+  pick=""
+  ! command -v lessons >/dev/null 2>&1 || pick=$(lessons pick -n 3 --matched "$file" "$query" 2>/dev/null || true)
   # `lessons log` counts the lines after the header, so the header says how many are left.
   pick=$(awk -v sf="$SHOWN_DIR/$sid" -v on="$on" 'BEGIN { while ((getline l < sf) > 0) seen[l] = 1 }
     NR == 1 { next }
@@ -93,6 +155,16 @@ first_prompt_lessons() {
   [ -z "$plans" ] ||
     plans="## Plans whose titles match the first prompt (a question about past work: run \`sessions plans <topic>\` and read the Phases and Results first)"$'\n'"$plans"
   pick="$pick${pick:+${plans:+$'\n'}}$plans"
+  # Not for a canary: the context ablation's full condition (fleet-bench canary ablate) scores runs
+  # against the context its first ones had, and the hub pages were not in it (ar-11588).
+  if [ "$(jq -r '.from // empty' <<<"$item_json" 2>/dev/null)" != canary ]; then
+    hint=$(knowledge_hint "$query" "$project")
+    if [ -n "$hint" ] && [ $(( $(bytes "$pick") + $(bytes "$hint") + 1 + PREFLIGHT_RESERVE )) -le "$PREFLIGHT_BUDGET" ]; then
+      pick="$pick${pick:+$'\n'}$hint"
+    elif [ -n "$hint" ]; then
+      echo "session-preflight: the first prompt's lessons and plans leave no room in the ${PREFLIGHT_BUDGET} B budget, so no hub page is named" >&2
+    fi
+  fi
   [ -n "$pick" ] || return 0
   jq -nc --arg c "$pick" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}}'
 }
@@ -487,17 +559,6 @@ if [ "$HOOK_SOURCE" = startup ] && [ -z "${AGENT_QUEUE_ITEM:-}" ] && [ -n "${XDG
       ' "${earlier[@]}" 2>/dev/null) || SEC_YESTERDAY=""
   fi
 fi
-
-# One size budget, here and nowhere else. Past Claude Code's ~10 KB hook-output cap the
-# whole preflight is saved to a file and the model gets a 2 KB preview, which on
-# 2026-11-02 was the anchor header and one decisions entry: board, focus, lessons,
-# plans, commits and PRs never arrived. So sections go in priority order, and the first
-# one that would take the total past the budget is left out with everything after it,
-# named on a final line with where to read it. The reserve keeps that line inside the
-# budget too. Bytes, not characters: the emoji are 4 bytes each.
-PREFLIGHT_BUDGET=9000
-PREFLIGHT_RESERVE=400
-bytes() { local LC_ALL=C; printf '%s' "${#1}"; }
 
 CONTEXT="$HEADER"
 OMITTED=""

@@ -1,7 +1,6 @@
 //! `agent-core hosts <verb>`: the fleet roster reads fleet-hosts.sh's functions wrap, over
-//! [`crate::hosts`]. Each setting (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP, FLEET_FETCH_SECS,
-//! FLEET_ROSTER_MAX_SECS, FLEET_ROSTER_RETRY_SECS) is read from the environment, else
-//! [`crate::hosts::DEFAULTS`].
+//! [`crate::hosts`]. Each setting (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP, FLEET_FETCH_SECS) is read
+//! from the environment, else [`crate::hosts::DEFAULTS`].
 //!
 //! - `repo`, `ref CHECKOUT`, `stamp CHECKOUT`, `inventory`: the roster's home-config checkout, the ref
 //!   it is read at, its fetch stamp, and where it is read from; exit 1 when there is none

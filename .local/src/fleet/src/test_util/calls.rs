@@ -1,13 +1,13 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
 //! (`land::pr::gh`, its stdin logged after `<<< `), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store`
 //! op), agent-land's git reads (`gate::ctx::git`; under cargo test the cwd is the crate dir, so a real read would
-//! answer for this repo) and forge-pr calls (`Ctx::forge_pr`), the caller read (`agent-panel caller --json`,
-//! `Caller::load`) and unjam's y/N (`tty <question>`) made on its thread answers from the script in place of running,
-//! and agent-land's waits (`land::pr::pause`) return at once. Each call and each wait is logged in order, as
-//! `<program> <args>` and `sleep <secs>`, and each line unjam prints as `> <line>`. A variable the script sets
-//! ([`Script::env`]) is what `crate::var` reads on that thread, as a bats `VAR=x run` set it for one run; agent-land's
-//! handoffs store sits under the script's `AGENT_STORE_DIR`. A thread with no script runs everything for real, so tests
-//! on other threads are untouched.
+//! answer for this repo), forge-pr calls (`Ctx::forge_pr`), its board reads and closes (`notes`, `land::run::record`),
+//! the caller read (`agent-panel caller --json`, `Caller::load`) and unjam's y/N (`tty <question>`) made on its thread
+//! answers from the script in place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call
+//! and each wait is logged in order, as `<program> <args>` and `sleep <secs>`, and each line unjam prints as `> <line>`.
+//! A variable the script sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats `VAR=x run` set it
+//! for one run; agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A thread with no script runs
+//! everything for real, so tests on other threads are untouched.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};

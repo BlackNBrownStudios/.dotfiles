@@ -294,9 +294,11 @@ settle_answered_gates() {
         [ "$rc" = 1 ] && ! settle_routed_gate "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn" "$t" "$board" || continue 2
         settle_cancelled_gate "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn" "$t" "$board" "$sheet"
         continue 2
-      else
-        [ "$st" = answered ] || continue
-      fi
+      # An open ask the gate can never match (#ask/JishZD/done on an ask offering run or skip): no answer will
+      # settle it, so it goes on the sheet now, not after the answer (ar-11937). An unread ask is no verdict.
+      elif [ "$st" = pending ]; then [[ ${GATE_WHY[$g]:-} == *'could not be read'* ]] ||
+        sheet_leave "$prof" "$p" "$id" "$g" "ask $aid is open, but $(tr -cd ' -~' <<<"${GATE_WHY[$g]:-its gate reads dead}" | tr -d '#<>' | cut -c1-200)" "$board"; continue 2
+      elif [ "$st" != answered ]; then continue; fi
       if [ -n "$sheet" ]; then settle_sheet_line "$prof" "$p" "$id" "$g" "$aid" "$ask" "$t" "$board"
       else settle_other_answer "$prof" "$p" "$id" "$g" "$aid" "$ask" "$board"; fi
       continue 2

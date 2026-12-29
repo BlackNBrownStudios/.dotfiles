@@ -92,8 +92,7 @@ Four layers, most-to-least passive:
 - Desktop notification via `agent-notify` at each boundary.
 - Sound - opt-in per stopwatch (`--sound`) or globally (`sound = true`).
 - Screen flash - three red pulses via Hyprland's `screen_shader` (`flash = true`, runs
-  `timebox-flash`, which restores any pre-existing shader; `TIMEBOX_FLASH_COUNT` changes
-  the count).
+  `timebox-flash`, which restores any pre-existing shader).
 
 `timebox toggle sound|flash [on|off]` overrides `sound` / `flash` at runtime (stored in
 `state.json`, shown in the tooltip and `timebox status`). `flash` covers both the screen
