@@ -491,7 +491,9 @@ fn not_cmd(step: &str) -> Option<String> {
         return Some("it names no program".into());
     }
     if let Some(w) = words.iter().find(|w| prose(w)) {
-        return Some(format!("'{w}' reads as prose (quote it if the command needs it)"));
+        return Some(format!(
+            "'{w}' reads as prose (quote it if the command needs it)"
+        ));
     }
     (!runs(step, first)).then(|| format!("it does not parse as bash, or '{first}' is no program on this host's PATH (name a repo script by its path)"))
 }
@@ -856,18 +858,29 @@ mod tests {
             assert!(!is_cmd(s), "{s:?}");
         }
         assert_eq!(bare_words("a \"b \\\" c\" d 'e f"), "a  d ");
-        assert!(not_cmd("ls the dir").unwrap().contains("'the' reads as prose"));
+        assert!(not_cmd("ls the dir")
+            .unwrap()
+            .contains("'the' reads as prose"));
         assert_eq!(bare_words("a#b 'x # y' # c"), "a#b  ");
     }
 
     #[test]
     fn deploy_cmds_takes_command_steps_and_names_each_prose_one() {
-        assert_eq!(deploy_cmds("x\nAfter deploy: true\nAfter deploy: at:09:30 ls -la\n"), Ok(2));
+        assert_eq!(
+            deploy_cmds("x\nAfter deploy: true\nAfter deploy: at:09:30 ls -la\n"),
+            Ok(2)
+        );
         assert_eq!(deploy_cmds("no steps\nAfter deploy: none\n"), Ok(0));
         let e = deploy_cmds("After deploy: true\nAfter deploy: confirm the alert resolves\n```\nAfter deploy: in a fence\n```\n")
             .unwrap_err();
-        assert!(e.starts_with("\"After deploy: confirm the alert resolves\": 'confirm' reads as prose"), "{e}");
-        assert!(!e.contains("in a fence") && !e.contains("After deploy: true\""), "{e}");
+        assert!(
+            e.starts_with("\"After deploy: confirm the alert resolves\": 'confirm' reads as prose"),
+            "{e}"
+        );
+        assert!(
+            !e.contains("in a fence") && !e.contains("After deploy: true\""),
+            "{e}"
+        );
         let e = deploy_cmds("After deploy: run `ls`\n").unwrap_err();
         assert!(e.contains("it has a backtick"), "{e}");
     }

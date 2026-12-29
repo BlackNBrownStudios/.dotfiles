@@ -90,7 +90,9 @@ pub fn subtract(c: &Ctx) -> Gate {
 pub fn deploy_cmd(c: &Ctx) -> Gate {
     match body::deploy_cmds(&c.body) {
         Ok(0) => Ok(()),
-        Ok(n) => Ok(println!("deploy-cmd: {n} After deploy: step(s), each a command")),
+        Ok(n) => Ok(println!(
+            "deploy-cmd: {n} After deploy: step(s), each a command"
+        )),
         // gate: al-deploy-cmd-gate
         Err(e) => fail("deploy-cmd", e),
     }
@@ -316,8 +318,9 @@ mod tests {
         let body = "x\nAfter deploy: true\nAfter deploy: confirm the alert resolves\n";
         match gate(body) {
             Err(Stop::Fail("deploy-cmd", why)) => assert!(
-                why.starts_with("\"After deploy: confirm the alert resolves\": 'confirm' reads as prose")
-                    && !why.contains("\"After deploy: true\""),
+                why.starts_with(
+                    "\"After deploy: confirm the alert resolves\": 'confirm' reads as prose"
+                ) && !why.contains("\"After deploy: true\""),
                 "{why}"
             ),
             other => panic!("not a deploy-cmd failure: {other:?}"),
