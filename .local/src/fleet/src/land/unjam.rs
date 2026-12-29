@@ -891,7 +891,7 @@ pub(super) fn main(argv: &[String]) -> i32 {
 }
 
 #[cfg(test)]
-mod flow;
+mod flow_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

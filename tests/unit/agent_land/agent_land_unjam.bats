@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agent-land unjam: what holds a merge queue, and the human's forced merge past it, whose bypass closes however the run
 # ends (fleet src/land/unjam.rs; docs/operations/merge-queue.md). gh is a fake throughout: no test reaches a real ruleset.
-# The rest of unjam runs on the scripted-calls harness (src/land/unjam/flow.rs); this case stays here because it needs a
+# The rest of unjam runs on the scripted-calls harness (src/land/unjam/flow_tests.rs); this case stays here because it needs a
 # real signal sent to the process mid-merge.
 # shard-seconds: 1 (an estimate, never measured)
 
