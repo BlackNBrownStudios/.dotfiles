@@ -509,7 +509,7 @@ impl Settle<'_> {
     }
 
     /// settle_stamp: each queued item after the failed `slug` that does not name the ask yet gets dead_ask: <aid>,
-    /// and the record an item-set line for it (the queue stage takes only item-* actions, flow.json).
+    /// and the record an item-set line for it (the queue stage takes only item-* actions, the pipeline).
     fn stamp(&self, slug: &str, aid: &str) -> Result<(), i32> {
         let _lock = exclusive(self.s)?;
         let Some(c) = self.failed(slug)? else {
