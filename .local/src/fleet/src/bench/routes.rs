@@ -727,7 +727,7 @@ fn route_known(r: &str) -> bool {
 }
 
 fn short_sha(s: &str) -> String {
-    crate::sha256::hex(s.as_bytes())[..8].to_string()
+    agent_core::sha256::hex(s.as_bytes())[..8].to_string()
 }
 
 /// The words between a watch's name and the day in its ERROR row's title (watch_error_title).

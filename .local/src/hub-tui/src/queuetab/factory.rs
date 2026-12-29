@@ -48,10 +48,7 @@ pub(super) fn lines(f: Option<&Factories>, p: Palette, w: usize) -> Vec<Line<'st
         for c in &d.changes {
             out.push(clip_line(
                 Line::styled(
-                    format!(
-                        "  {:<name_w$}  {} {} -> {}",
-                        "", c.path, c.base, c.value
-                    ),
+                    format!("  {:<name_w$}  {} {} -> {}", "", c.path, c.base, c.value),
                     p.dim(),
                 ),
                 w,

@@ -77,8 +77,8 @@ pub fn site_tabs(id: &str) -> impl Iterator<Item = &'static Tab> + '_ {
     TABS.iter().filter(move |t| t.site == id)
 }
 
-// Flow's sections, each listed once: the first `FLOW_WORK` are its Work inner tab's, the rest its
-// Stats'.
+// Flow's sections, each listed once: the first `FLOW_WORK` are its Work inner tab's, those to
+// `FLOW_STATS` its Stats', the rest its Factory's.
 const FLOW_SECTIONS: &[&str] = &[
     "flow",
     "state",
@@ -88,8 +88,10 @@ const FLOW_SECTIONS: &[&str] = &[
     "intake",
     "controls",
     "stats",
+    "factory",
 ];
 const FLOW_WORK: usize = 7; // mechanism: where Work's sections end in FLOW_SECTIONS, layout and no operator choice
+const FLOW_STATS: usize = 8; // mechanism: where Stats' sections end in FLOW_SECTIONS, layout and no operator choice
 
 pub const TABS: [Tab; 15] = [
     // The Overview, the front page: is everything OK? Work's, the agents' and ops' headline cards
@@ -229,7 +231,9 @@ pub const TABS: [Tab; 15] = [
         // dispatch link, its controls (`controls`: the dispatch and class mix settings,
         // and each project's dispatch, share and focus). Those are Work; Stats (`stats`) holds the
         // head line, the verdict lines and the picked entry's snapshot figures, and the lanes.
-        // Both draw the rail, since picking a node is how either moves between stages.
+        // Both draw the rail, since picking a node is how either moves between stages. Factory
+        // (`factory`, `hub_core::factory`) is the definition each project runs on: its hash, what
+        // it changes from the base, its stages, workers and gates.
         sections: FLOW_SECTIONS,
         inner: &[
             Inner {
@@ -240,7 +244,12 @@ pub const TABS: [Tab; 15] = [
             Inner {
                 id: "stats",
                 title: "Stats",
-                sections: FLOW_SECTIONS.split_at(FLOW_WORK).1,
+                sections: FLOW_SECTIONS.split_at(FLOW_STATS).0.split_at(FLOW_WORK).1,
+            },
+            Inner {
+                id: "factory",
+                title: "Factory",
+                sections: FLOW_SECTIONS.split_at(FLOW_STATS).1,
             },
         ],
     },

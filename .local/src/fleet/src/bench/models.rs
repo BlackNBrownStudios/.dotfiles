@@ -231,9 +231,11 @@ fn finished_since(v: &Value, t: i64) -> bool {
     }
 }
 
+/// A row's key: model, run type, then the class, role, lane and factory hash `--by` splits by.
 type Pair = (
     Option<String>,
     String,
+    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -265,6 +267,7 @@ struct Ctx<'a> {
     cl: bool,
     ln: bool,
     rl: bool,
+    fy: bool,
 }
 
 fn entries(v: &Value) -> HashMap<&str, &Value> {
@@ -275,6 +278,12 @@ fn entries(v: &Value) -> HashMap<&str, &Value> {
 }
 
 impl<'a> Ctx<'a> {
+    /// A class or factory split keys rows by a fact only an item has, so the model-lane runs, subagent
+    /// runs and runner calls, none of which is an item, are in no row.
+    fn item_only(&self) -> bool {
+        self.cl || self.fy
+    }
+
     /// `$o[.]`
     fn orow(&self, sid: &str) -> &'a Value {
         self.o.get(sid).copied().unwrap_or(&Value::Null)
@@ -403,6 +412,14 @@ impl<'a> Ctx<'a> {
                     l.text()
                 } else {
                     "unrouted".into()
+                }
+            }),
+            self.fy.then(|| {
+                let f = v.at("factory");
+                if f.truthy() && f.as_str() != Some("") {
+                    f.text()
+                } else {
+                    "unstamped".into()
                 }
             }),
         );
@@ -544,7 +561,7 @@ struct Runner {
 /// (a headless call made elsewhere, named by the outcome writer's ledger).
 fn runner_calls(ctx: &Ctx, i: &Inputs, since: i64) -> BTreeMap<Pair, Runner> {
     let mut out: BTreeMap<Pair, Runner> = BTreeMap::new();
-    if !ctx.rl || ctx.cl {
+    if !ctx.rl || ctx.item_only() {
         return out;
     }
     let mut add = |v: &Value, at: &str, model: Option<String>| {
@@ -560,6 +577,7 @@ fn runner_calls(ctx: &Ctx, i: &Inputs, since: i64) -> BTreeMap<Pair, Runner> {
             None,
             Some(agent.to_string()),
             ctx.ln.then(|| "unrouted".to_string()),
+            None,
         );
         let r = out.entry(key).or_default();
         r.runs += 1;
@@ -613,7 +631,7 @@ fn first_rated<'b, 'a>(rs: &'b [Run<'a>]) -> Vec<&'b Run<'a>> {
     firsts
 }
 
-/// Every pair that has an item, a subagent run or a runner call, and with no class split every pair that has a run.
+/// Every pair that has an item, a subagent run or a runner call, and with no class or factory split every pair that has a run.
 fn pair_set(
     ctx: &Ctx,
     items: &[&It],
@@ -623,7 +641,7 @@ fn pair_set(
 ) -> BTreeSet<Pair> {
     let mut pairs: BTreeSet<Pair> = items.iter().map(|x| x.key.clone()).collect();
     pairs.extend(subagents.keys().cloned());
-    if !ctx.cl {
+    if !ctx.item_only() {
         pairs.extend(rs.iter().map(|x| {
             (
                 x.ran.clone(),
@@ -631,6 +649,7 @@ fn pair_set(
                 None,
                 ctx.rl.then(|| x.r.clone()),
                 ctx.ln.then(|| x.lane.clone()),
+                None,
             )
         }));
     }
@@ -672,6 +691,7 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         cl: bys.contains(&"class"),
         ln: bys.contains(&"lane"),
         rl: bys.contains(&"role"),
+        fy: bys.contains(&"factory"),
     };
     let every: Vec<It> = ran(i.items).map(|v| ctx.annotate(v)).collect();
     let all: Vec<&It> = every
@@ -793,7 +813,7 @@ fn item_fields(ctx: &Ctx, p: &Pair, c: &Cells, ia: &[&It], it: &[&It], li: &[&It
 /// The pair's model-lane runs, `runs` to `first_attempt_ci`; `runs` also counts its subagent runs and runner calls.
 fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
     let mine = |x: &&Run| {
-        !ctx.cl
+        !ctx.item_only()
             && x.ran == p.0
             && x.h == p.1
             && (!ctx.rl || p.3.as_deref() == Some(x.r.as_str()))
@@ -1018,10 +1038,13 @@ fn escape_fields(o: &mut Obj, ctx: &Ctx, p: &Pair, c: &Cells) {
     }
 }
 
-/// The class, role and lane keys of a split row, and the run cells a class split has none of.
+/// The class, role, lane and factory keys of a split row, and the run cells a class or factory split
+/// has none of.
 fn shape_fields(o: &mut Obj, ctx: &Ctx, p: &Pair) {
     if ctx.cl {
         put(o, "class", opt(&p.2));
+    }
+    if ctx.item_only() {
         for k in ["runs", "approved", "rated", "redo", "redo_rate"] {
             put(o, k, Value::Null);
         }
@@ -1031,6 +1054,9 @@ fn shape_fields(o: &mut Obj, ctx: &Ctx, p: &Pair) {
     }
     if ctx.ln {
         put(o, "lane", opt(&p.4));
+    }
+    if ctx.fy {
+        put(o, "factory", opt(&p.5));
     }
 }
 
@@ -1081,8 +1107,9 @@ fn sorted(
     Ok(rows.into_iter().map(|(_, r)| r).collect())
 }
 
-/// models_section's rows, one a line: `by` (a comma list) adds the class, role and lane cells in
-/// that order; role adds Runs, and class drops it and Redo, which are counted with no class.
+/// models_section's rows, one a line: `by` (a comma list) adds the class, role, lane and factory
+/// cells in that order; role adds Runs, and class or factory drops it and Redo, which are counted per
+/// model-lane run, not per item.
 pub fn table(j: &Value, by: &str) -> Result<String, String> {
     let bys: Vec<&str> = by.split(',').collect();
     let mut out = String::new();
@@ -1094,6 +1121,7 @@ pub fn table(j: &Value, by: &str) -> Result<String, String> {
                 r.at("class").clone(),
                 r.at("role").clone(),
                 r.at("lane").clone(),
+                r.at("factory").clone(),
                 neg(r.at("done"))?,
             ])
         },
@@ -1108,7 +1136,7 @@ pub fn table(j: &Value, by: &str) -> Result<String, String> {
 fn table_row(r: &Value, bys: &[&str]) -> String {
     let mut out = String::new();
     out += "| ";
-    for dim in ["class", "role", "lane"] {
+    for dim in ["class", "role", "lane", "factory"] {
         if bys.contains(&dim) {
             out += &format!("{} | ", r.at(dim).text());
         }
@@ -1117,12 +1145,13 @@ fn table_row(r: &Value, bys: &[&str]) -> String {
         Value::Null => "-".to_string(),
         v => format!("${}", v.text()),
     };
-    let runs = if bys.contains(&"role") && !bys.contains(&"class") {
+    let item_only = bys.contains(&"class") || bys.contains(&"factory");
+    let runs = if bys.contains(&"role") && !item_only {
         format!("{} | ", r.at("runs").text())
     } else {
         String::new()
     };
-    let redo = if bys.contains(&"class") {
+    let redo = if item_only {
         String::new()
     } else {
         format!("{} | ", r.at("redo").text())
@@ -1455,6 +1484,49 @@ mod tests {
             .map(|r| format!("{}:{}", r.at("model").text(), r.at("done").text()))
             .collect();
         assert_eq!(rows, ["opus:1", "sonnet:1", "unrecorded:2"]);
+    }
+
+    #[test]
+    fn a_factory_split_is_a_row_per_definition_hash_with_no_run_cells() {
+        let rt = rt();
+        let items: Vec<Value> = [
+            r#"{"slug":"a","model":"opus","factory":"aaaaaaaaaaaa","outcome":"landed","finished":"2026-12-01T00:00:00Z","sessions":"s1","lane_run":"r1"}"#,
+            r#"{"slug":"b","model":"opus","factory":"bbbbbbbbbbbb","outcome":"failed","finished":"2026-12-01T00:00:00Z","sessions":"s2"}"#,
+            r#"{"slug":"c","model":"opus","factory":"aaaaaaaaaaaa","outcome":"landed","finished":"2026-12-01T00:00:00Z","sessions":"s3"}"#,
+            r#"{"slug":"d","model":"opus","outcome":"landed","finished":"2026-12-01T00:00:00Z","sessions":"s4"}"#,
+        ]
+        .iter()
+        .map(|s| v(s))
+        .collect();
+        let o = v(
+            r#"{"s1":{"cost_usd":1},"s2":{"cost_usd":2},"s3":{"cost_usd":3},"s4":{"cost_usd":4}}"#,
+        );
+        let log = r#"{"id":"r1","ts":"2026-12-01T00:00:00Z","ran":"opus","outcome":"redo","lane":"trial","item":"a"}"#;
+        let days = v("28");
+        let j = models_json(&inputs(&rt, &items, &o, "factory", log, &days, &v("{}"))).unwrap();
+        let rows: Vec<String> = j
+            .at("models")
+            .items()
+            .iter()
+            .map(|r| {
+                ["factory", "done", "landed", "cost_usd", "runs", "redo"]
+                    .map(|k| r.at(k).text())
+                    .join(" ")
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "aaaaaaaaaaaa 2 2 4 null null",
+                "bbbbbbbbbbbb 1 0 2 null null",
+                "unstamped 1 1 4 null null",
+            ]
+        );
+        let table = table(&j, "factory").unwrap();
+        assert!(
+            table.starts_with("| aaaaaaaaaaaa | opus | claude | 2 |"),
+            "{table}"
+        );
     }
 
     mod outcomes;

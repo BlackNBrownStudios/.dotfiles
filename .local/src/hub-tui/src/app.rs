@@ -520,6 +520,8 @@ pub enum Msg {
     Inbox(Box<hub_core::intake_review::Review>),
     /// A Flow link panel's read (`flowgates::read`) and the link it was read for.
     Gates(&'static str, Box<crate::flowgates::Gates>),
+    /// The factory definitions for Flow's FACTORY lines (`hub_core::factory::read`).
+    Factory(Box<hub_core::factory::Factories>),
     /// fleet-dispatch's Candidates snapshot (hub_core::queue::candidates), or why it failed.
     Candidates(Result<Candidates, String>),
     /// `notes board --json`, or why it failed.

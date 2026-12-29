@@ -21,7 +21,7 @@ use crate::call::{emit, need, Call};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::row_tags::said;
-use crate::sha256;
+use agent_core::sha256;
 use std::collections::BTreeMap;
 use std::path::Path;
 

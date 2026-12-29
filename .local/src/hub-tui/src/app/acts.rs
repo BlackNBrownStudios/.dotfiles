@@ -3,11 +3,32 @@
 use super::*;
 
 impl App {
-    /// The folds under Flow's table: the candidates, and the inbox while its fold is open.
+    /// The folds under Flow's table: the candidates, the inbox while its fold is open, and the
+    /// factory definitions.
     pub fn read_folds(&mut self) {
         self.read_candidates();
         self.read_inbox();
         self.read_gates();
+        self.read_factory();
+    }
+
+    /// The factory definitions (`hub_core::factory::read`), in a worker: on entering the Flow tab
+    /// and on `r` there, as the other folds.
+    fn read_factory(&mut self) {
+        if self.qv.factory_read.want() {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::Factory(Box::new(hub_core::factory::read())));
+            });
+        }
+    }
+
+    /// A factory read came back; read again if asked meanwhile.
+    pub(super) fn got_factory(&mut self, f: hub_core::factory::Factories) {
+        self.qv.factory = Some(f);
+        if self.qv.factory_read.done() {
+            self.read_factory();
+        }
     }
 
     /// The rail picked intake or dispatch: an open panel with no read reads now.

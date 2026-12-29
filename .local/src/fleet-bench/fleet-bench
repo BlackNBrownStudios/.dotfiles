@@ -406,7 +406,7 @@ BENCH_FORECAST_HORIZON_H=48   # a baseline still open this long is scored as a l
 # comes to read goes in its list, or it reads the item without it: sizes_run's and lead-read's
 # (one list, so the two share one read) and models-json's, with the helpers it takes from JQ_LIB and a run-type's item_match (canary matrix keeps its own, canary_cmd/matrix.rs KEYS).
 DONE_KEYS_SIZES=finished,queued,row,size,started,status,type,work_min,outcome,from,merged,project
-DONE_KEYS_MODELS=agent,ask,branch,by,canary,cost_usd,effort,end_reason,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type
+DONE_KEYS_MODELS=agent,ask,branch,by,canary,cost_usd,effort,end_reason,factory,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type
 BENCH_LANE_LOG="${BENCH_LANE_LOG:-$(store_dir model-lane)/runs.jsonl}" || exit 2   # model-lane log: one row per dispatched run, its outcome
 : "${LANDED_DAYS:=14}"   # the window landed scores over: two weeks, the span effect and retro judge a change by
 : "${BENCH_DOCTOR_PROJECTS_CMD:=notes doctor --projects}"   # one `<profile>/<project>: <finding>` line each, read by board (about 0.2 s)

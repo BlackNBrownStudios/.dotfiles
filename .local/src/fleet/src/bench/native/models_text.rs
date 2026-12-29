@@ -21,6 +21,10 @@ pub(super) fn lane_note() -> String {
     r#"Lane is the model-lane lane the item's run logged under (the run its `lane_run=` names); unrouted is an item that started with none."#.to_string()
 }
 
+pub(super) fn factory_note() -> String {
+    r#"Factory is the hash of the factory definition the item's last start ran on (its `factory:` stamp, `agent_core::factory::hash`; `kblab factory show <project>` prints a project's current one), so a row is one version of the definition; unstamped is an item started before the stamp, or on a definition that did not load. Redo is model-lane's and has no item, so it is left out."#.to_string()
+}
+
 pub(super) fn unrated_note(unrated: &str) -> String {
     format!(
         r#"An item that ended for a cause outside the model (`end_reason` {unrated}: a quota end, a provider failure, a kill) is Unrated: in Done, not in Rate or Failed. A canary item (`from: canary`) is an eval, not work: it is in the Canary column and in no other count of the row but Cost, so Done, Landed and Rate are real work only. First attempt is the share of items whose first rated run, on any pairing, was this one's and approved (a trainee diff the review rejected is a miss for its harness, and no first success for the Claude run that lands the row after); runs in lane eval are left out. Redo counts model-lane runs, not items, so a canary run outside lane eval still shows there. Cost and Points count only the sessions the pairing ran itself, never the Claude reviewer's or lander's, and Cost reads - when none of them has a price (agy publishes none)."#,

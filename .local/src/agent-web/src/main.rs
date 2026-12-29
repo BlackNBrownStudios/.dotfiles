@@ -31,6 +31,7 @@ mod departments;
 mod dispatch_now;
 use departments::get_project as project_departments;
 mod epics;
+mod factory;
 mod feed;
 mod fleet;
 mod flow_lanes;
@@ -414,6 +415,7 @@ fn router(state: Shared) -> Router {
         .route("/api/sprints/page", get(sprints::page))
         .route("/api/sprints/across", get(sprints::across))
         .route("/api/deliverables", get(deliverables::get))
+        .route("/api/factory", get(factory::get))
         .route("/api/stages", get(stages::get_projects))
         .route("/api/stages/requirements", get(stages::get_requirements))
         .route("/api/projects", get(projects::get))

@@ -43,6 +43,7 @@ pub mod departments;
 pub mod dispatch_now;
 pub mod display;
 pub mod epics;
+pub mod factory;
 pub mod fix_owner;
 pub mod flake;
 pub mod flake_read;

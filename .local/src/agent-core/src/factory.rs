@@ -316,6 +316,51 @@ pub fn load(dir: &Path, project: Option<&str>) -> Result<Effective, String> {
     })
 }
 
+impl Effective {
+    /// The definition's version: see [`hash`].
+    pub fn hash(&self) -> String {
+        hash(&self.value)
+    }
+}
+
+/// The version of a merged definition: the first 12 hex digits of the SHA-256 of its JSON with every
+/// object's keys sorted, so the same definition hashes the same whatever order its files list keys in.
+/// A queue item carries the hash of the definition it started on (`factory:`), and fleet-bench splits
+/// its figures by it (`fleet-bench models --by factory`).
+pub fn hash(v: &Value) -> String {
+    fn canon(v: &Value, out: &mut String) {
+        match v {
+            Value::Object(m) => {
+                let keys: BTreeSet<&String> = m.keys().collect();
+                out.push('{');
+                for (i, k) in keys.into_iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&Value::from(k.as_str()).to_string());
+                    out.push(':');
+                    canon(&m[k], out);
+                }
+                out.push('}');
+            }
+            Value::Array(a) => {
+                out.push('[');
+                for (i, x) in a.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    canon(x, out);
+                }
+                out.push(']');
+            }
+            _ => out.push_str(&v.to_string()),
+        }
+    }
+    let mut s = String::new();
+    canon(v, &mut s);
+    crate::sha256::hex(s.as_bytes())[..12].to_string()
+}
+
 /// The leaves on which `b` differs from `a`: path, `a`'s value, `b`'s.
 pub fn diff(a: &Value, b: &Value) -> Vec<(String, Option<Value>, Option<Value>)> {
     let (a, b) = (leaves(a), leaves(b));

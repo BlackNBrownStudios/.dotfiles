@@ -1,6 +1,6 @@
-//! SHA-256 (FIPS 180-4), hand-written because the crate takes no dependency: a red's cause is the
-//! first 8 hex digits of `sha256sum` over its key, and the queue's `cause:` tags already hold those
-//! digits, so the port must hash byte for byte as the shell did.
+//! SHA-256 (FIPS 180-4), hand-written so agent-core takes no dependency for it. Byte for byte as
+//! `sha256sum`: a red's cause is the first 8 hex digits over its key, and the factory definition's
+//! hash ([`crate::factory::hash`]) the first 12 over its canonical JSON.
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -63,7 +63,7 @@ pub fn hex(data: &[u8]) -> String {
 
 /// The Merkle-Damgard frame SHA-1 and SHA-256 share: `data` padded to 64-byte blocks with its bit
 /// length last (big-endian), each block folded into the state `h` by `block`, the state as hex words.
-pub(crate) fn digest_hex<const N: usize>(
+pub fn digest_hex<const N: usize>(
     data: &[u8],
     mut h: [u32; N],
     block: fn(&mut [u32; N], &[u8; 64]),

@@ -1,4 +1,4 @@
-//! `fleet-bench models [--by class,role,lane] [--json]` and `fleet-bench effect <T | owner/repo#N>
+//! `fleet-bench models [--by class,role,lane,factory] [--json]` and `fleet-bench effect <T | owner/repo#N>
 //! [--days N] [--compare C] [--json]`, with the gathers they and the scorecard share:
 //!
 //! - `models-read --now T [--by LIST] [--read-cache DIR]`: models_json's object, one line; exit 1
@@ -25,8 +25,9 @@ use std::path::Path;
 const OPS: [&str; 3] = ["models-read", "models-section", "unrecorded-read"];
 
 /// The fields models_json reads of a done item: each item is cut to them before it is held.
-const ITEM_FIELDS: [&str; 14] = [
+const ITEM_FIELDS: [&str; 15] = [
     "slug",
+    "factory",
     "model",
     "harness",
     "agent",
@@ -46,25 +47,21 @@ fn has_role(by: &str) -> bool {
     by.split(',').any(|d| d == "role")
 }
 
-/// `--by`'s comma list as the one order the table's columns take (class, role, lane); None for an
+/// The dimensions `--by` splits rows by, in the order the table's columns take.
+const BY_DIMS: [&str; 4] = ["class", "role", "lane", "factory"];
+
+/// `--by`'s comma list as the one order the table's columns take ([`BY_DIMS`]); None for an
 /// empty list, an unknown word or a repeat.
 fn by_dims(list: &str) -> Option<String> {
     let words: Vec<&str> = list.split(',').collect();
-    if list.is_empty()
-        || words
-            .iter()
-            .any(|w| !matches!(*w, "class" | "role" | "lane"))
-    {
+    if list.is_empty() || words.iter().any(|w| !BY_DIMS.contains(w)) {
         return None;
     }
     let mut seen = std::collections::HashSet::new();
     if !words.iter().all(|w| seen.insert(*w)) {
         return None;
     }
-    let ordered: Vec<&str> = ["class", "role", "lane"]
-        .into_iter()
-        .filter(|d| words.contains(d))
-        .collect();
+    let ordered: Vec<&str> = BY_DIMS.into_iter().filter(|d| words.contains(d)).collect();
     Some(ordered.join(","))
 }
 
@@ -328,11 +325,15 @@ fn section(now: i64, by: &str, cache: &Cache) -> (String, bool) {
         o.push_str(&format!("{}\n\n", models_text::lane_note()));
         cols.push_str("Lane | ");
     }
+    if split("factory") {
+        o.push_str(&format!("{}\n\n", models_text::factory_note()));
+        cols.push_str("Factory | ");
+    }
     let unrated = unrated_ends().join(", ");
     o.push_str(&format!("{}\n\n", models_text::unrated_note(&unrated)));
     o.push_str(&format!("{}\n\n", models_text::interval_note()));
     o.push_str(&format!("{}\n\n", models_text::escaped_note(esc)));
-    let (redo_h, runs_h) = if split("class") {
+    let (redo_h, runs_h) = if split("class") || split("factory") {
         ("", "")
     } else if split("role") {
         ("Redo | ", "Runs | ")
@@ -354,24 +355,22 @@ fn unrated_ends() -> Vec<String> {
     canary_cmd::unrated_ends().unwrap_or_default()
 }
 
-/// `fleet-bench models [--by class,role,lane] [--json]`.
+/// `fleet-bench models [--by class,role,lane,factory] [--json]`.
 pub fn models_verb(args: &[String]) -> i32 {
     let (mut by, mut json) = (String::new(), false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => json = true,
-            "--by" => {
-                match by_dims(it.next().map_or("", String::as_str)) {
-                    Some(b) => by = b,
-                    None => {
-                        io::say("models: --by takes class, role, lane or a comma list of them, each once");
-                        return 2;
-                    }
+            "--by" => match by_dims(it.next().map_or("", String::as_str)) {
+                Some(b) => by = b,
+                None => {
+                    io::say("models: --by takes class, role, lane, factory or a comma list of them, each once");
+                    return 2;
                 }
-            }
+            },
             _ => {
-                io::say("usage: fleet-bench models [--by class,role,lane] [--json]");
+                io::say("usage: fleet-bench models [--by class,role,lane,factory] [--json]");
                 return 2;
             }
         }

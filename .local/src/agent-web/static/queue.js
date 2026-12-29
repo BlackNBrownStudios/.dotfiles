@@ -52,8 +52,8 @@ const qst = tblTab({
   head: (t) => qInnerStrip() + qHead() + (t.msg ? (t.bad ? errPanel(t.msg) : `<div class="cline muted">${esc(t.msg)}</div>`) : "") + qFlow(),
   lead: () => qInnerStrip() + qHead(),
   // On Work the picked panel holds the table, the Candidates instead, or no table at all; Stats
-  // draws no table.
-  wrap: (h) => (qOnStats() ? "" : innerWrap("flow", "state", qPanelBody(h))),
+  // and Factory draw no table.
+  wrap: (h) => (qOnWork() ? innerWrap("flow", "state", qPanelBody(h)) : ""),
   body: qBody,
   draw: (html) => {
     // Focus in the Candidates' bar: their table repaints around it. Otherwise a redraw keeps a
@@ -66,6 +66,9 @@ const qst = tblTab({
 // Whether Stats is the inner tab open (`#flow/stats`). A section link (`#flow/candidates`) is
 // Work's: app.js innerRoute makes it Work's arg, with the section left to scroll to.
 const qOnStats = () => innerOf("flow", st.arg)[0] === "stats";
+// Whether Factory is (`#flow/factory`, flow-factory.js), and so whether Work is.
+const qOnFactory = () => innerOf("flow", st.arg)[0] === "factory";
+const qOnWork = () => !qOnStats() && !qOnFactory();
 // The item a link names (`#flow/<slug>`), "" when the arg is an inner tab's id or empty.
 const qItemArg = () => (INNER_TABS.flow.tabs.some((t) => t[0] === st.arg) ? "" : st.arg);
 // The states the one table lists, by their chip, each with the stage its read is under
@@ -614,13 +617,16 @@ function qInnerStrip() {
   return innerStrip("flow", [], { stats: f.n }, { stats: f.tone });
 }
 
-// The rail under the page head, always open, on both inner tabs. Work: the active chip, then the
+// The rail under the page head, always open, on every inner tab. Work: the active chip, then the
 // picked entry's panel card: its label and count, state, question and its own controls (flow.js
-// `railPanel`); the table or the Candidates follow it (`qPanelBody`). Stats: `qStats`.
+// `railPanel`); the table or the Candidates follow it (`qPanelBody`). Stats: `qStats`. Factory:
+// the definitions (flow-factory.js `factoryHtml`).
 function qFlow() {
   const r = qfl.data?.line;
   const rail = r ? railHtml(r, qPicked()) : `<div class="flow muted">${qfl.err ? esc(qfl.err) : "reading"}</div>`;
-  return rail + (qOnStats() ? innerWrap("flow", "stats", qStats(r)) : innerWrap("flow", "state", qActiveChip() + qPanelHead()));
+  if (qOnStats()) return rail + innerWrap("flow", "stats", qStats(r));
+  if (qOnFactory()) return rail + innerWrap("flow", "factory", factoryHtml());
+  return rail + innerWrap("flow", "state", qActiveChip() + qPanelHead());
 }
 
 // Stats under the rail: the one worst thing in its tone (hub-core `Rail::head`), every verdict
@@ -675,9 +681,9 @@ function qPanelBody(h) {
   return qOpened();
 }
 
-// The entry whose panel shows under Work's panel head, "" on Stats or off Flow: its reads follow it
+// The entry whose panel shows under Work's panel head, "" on Stats, Factory or off Flow: its reads follow it
 // (dashboards rule 10).
-const qWorkPick = () => (st.tab === "flow" && !qOnStats() && qPick()?.[0]?.key) || "";
+const qWorkPick = () => (st.tab === "flow" && qOnWork() && qPick()?.[0]?.key) || "";
 // The inbox's panel reads its lines when it is picked and on the kinds that move one.
 const qInboxShown = () => qWorkPick() === "inbox";
 const qIntakeShown = () => qWorkPick() === "intake";
@@ -921,18 +927,19 @@ $("flow").addEventListener("keydown", (e) => {
 });
 
 // Flow's reads, all at once: the table, the rail, the projects the add form picks from (once), and
-// the picked panel's rows (Candidates, the inbox, the intake's hours, the settings intake and dispatch edit, and the dispatch picture). A panel the
+// Factory's definitions while it shows, the picked panel's rows (Candidates, the inbox, the intake's hours, the settings intake and dispatch edit, and the dispatch picture). A panel the
 // rail's answer opens reads as it lands, still beside the table's read.
 const flowQ = queryTab("flow", {
   reads: () => [qPath(), "/api/flow", !qst.projects.length && "/api/queue/projects",
-    qOnStats() && stg.path(), qOnStats() && lnt.path(), qCandShown() && qcd.path(), qInboxShown() && triTable().path(), qIntakeShown() && "/api/log/intake/hours", qIntakeShown() && intakeTab.path(), (qIntakeShown() || qDispatchShown()) && settingsPath(), (qIntakeShown() || qDispatchShown()) && settingsProjectsPath(), qDispatchShown() && DNOW_PATH],
-  keys: [...Q_KEYS, "/api/flow", "/api/queue/projects", STATS_API, LANES_API, Q_CANDS, TRI_API, TRI_DROPPED_API, "/api/log/intake/hours", INTAKE_TRACE_API, "/api/settings", "/api/settings/projects", "/api/dispatch/now"],
+    qOnStats() && stg.path(), qOnStats() && lnt.path(), qOnFactory() && FACTORY_API, qCandShown() && qcd.path(), qInboxShown() && triTable().path(), qIntakeShown() && "/api/log/intake/hours", qIntakeShown() && intakeTab.path(), (qIntakeShown() || qDispatchShown()) && settingsPath(), (qIntakeShown() || qDispatchShown()) && settingsProjectsPath(), qDispatchShown() && DNOW_PATH],
+  keys: [...Q_KEYS, "/api/flow", "/api/queue/projects", STATS_API, LANES_API, FACTORY_API, Q_CANDS, TRI_API, TRI_DROPPED_API, "/api/log/intake/hours", INTAKE_TRACE_API, "/api/settings", "/api/settings/projects", "/api/dispatch/now"],
   got(p, path) {
     if (Q_KEYS.includes(p.key)) return qTake(p, path);
     if (p.key === "/api/flow") { if (p.data !== undefined) qfl.data = p.data; qfl.err = p.err; if (st.tab === "flow" && p.data) qSync(); return; }
     if (p.key === "/api/queue/projects") { if (p.data !== undefined) qst.projects = p.data; qst.projectsErr = p.err; return; }
     if (p.key === STATS_API) return stg.take(p);
     if (p.key === LANES_API) return lnt.take(p);
+    if (p.key === FACTORY_API) return factoryTake(p);
     if (p.key === Q_CANDS) return qcd.take(p);
     if (p.key === TRI_API) return tri.take(p);
     if (p.key === TRI_DROPPED_API) return triDropped.take(p);

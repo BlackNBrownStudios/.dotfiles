@@ -56,7 +56,6 @@ pub mod schedules;
 pub mod session_outcomes;
 pub mod sessions;
 pub mod sha1;
-pub mod sha256;
 pub mod shepherd;
 pub mod signals;
 pub mod stopped_line;

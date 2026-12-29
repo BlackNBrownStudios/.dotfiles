@@ -39,7 +39,7 @@ fn block(h: &mut [u32; 5], b: &[u8; 64]) {
 
 /// The digest of `data` as `sha1sum` prints it: 40 lowercase hex digits.
 pub fn hex(data: &[u8]) -> String {
-    crate::sha256::digest_hex(data, H0, block)
+    agent_core::sha256::digest_hex(data, H0, block)
 }
 
 #[cfg(test)]

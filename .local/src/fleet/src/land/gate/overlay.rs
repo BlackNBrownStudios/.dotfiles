@@ -100,7 +100,7 @@ fn cases(suite: &str, tap: &str) -> Vec<String> {
             continue;
         }
         let detail = lines[i + 1..].iter().take_while(|d| d.starts_with('#'));
-        let digest = crate::sha256::hex(failure(detail.copied()).as_bytes());
+        let digest = agent_core::sha256::hex(failure(detail.copied()).as_bytes());
         out.push(format!("{suite}: {case} [detail {}]", &digest[..8]));
     }
     out

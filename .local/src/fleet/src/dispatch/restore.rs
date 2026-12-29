@@ -98,7 +98,7 @@ fn restore_page(dir: &Path, kind: &str, host: &str) -> Option<[String; 3]> {
         _ => return None,
     };
     let texts: String = lost_records(dir).into_iter().filter_map(|r| r.1).collect();
-    let records = &crate::sha256::hex(texts.as_bytes())[..12];
+    let records = &agent_core::sha256::hex(texts.as_bytes())[..12];
     let left = lost_counts(dir).into_iter().sum::<Option<usize>>();
     let left = left.map_or("?".to_string(), |n| n.to_string());
     Some([

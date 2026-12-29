@@ -96,6 +96,11 @@ const FILES: &[(&str, &str, &[u8])] = &[
         JS,
         include_bytes!("../static/flow-dispatch.js"),
     ),
+    (
+        "flow-factory.js",
+        JS,
+        include_bytes!("../static/flow-factory.js"),
+    ),
     ("alerts.js", JS, include_bytes!("../static/alerts.js")),
     ("releases.js", JS, include_bytes!("../static/releases.js")),
     ("costs.js", JS, include_bytes!("../static/costs.js")),
@@ -769,11 +774,18 @@ mod tests {
             "controls",
         ];
         let groups: Vec<(&str, &[&str])> = tab.inner.iter().map(|i| (i.id, i.sections)).collect();
-        assert_eq!(groups, [("work", &work[..]), ("stats", &["stats"][..])]);
+        assert_eq!(
+            groups,
+            [
+                ("work", &work[..]),
+                ("stats", &["stats"][..]),
+                ("factory", &["factory"][..])
+            ]
+        );
         // Work's panels share one slot under the panel head, and the rail draws on both: queue.js
         // puts the slot in Work's group and the figures in Stats'.
         let js = include_str!("../static/queue.js");
-        for s in ["state", "stats"] {
+        for s in ["state", "stats", "factory"] {
             assert!(
                 js.contains(&format!("innerWrap(\"flow\", \"{s}\"")),
                 "queue.js never puts {s} in its inner tab"

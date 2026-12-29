@@ -46,6 +46,7 @@ pub mod prom;
 pub mod send;
 pub mod session;
 pub mod settings;
+pub mod sha256;
 pub mod sheet_rows;
 pub mod shlib;
 pub mod stages;

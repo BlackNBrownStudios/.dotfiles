@@ -322,3 +322,25 @@ fn check_names_each_bad_project_file_and_passes_a_good_tree() {
     );
     std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn the_hash_is_the_definition_whatever_its_key_order_and_moves_with_a_project_file() {
+    let a = json!({"b": [1, {"y": 1, "x": 2}], "a": "s"});
+    let b: Value = serde_json::from_str(r#"{"a": "s", "b": [1, {"x": 2, "y": 1}]}"#).unwrap();
+    assert_eq!(hash(&a), hash(&b));
+    assert_eq!(hash(&a).len(), 12);
+    // printf '%s' '{"a":"s","b":[1,{"x":2,"y":1}]}' | sha256sum | cut -c1-12
+    assert_eq!(
+        hash(&a),
+        crate::sha256::hex(br#"{"a":"s","b":[1,{"x":2,"y":1}]}"#)[..12]
+    );
+    assert_ne!(
+        hash(&a),
+        hash(&json!({"a": "s", "b": [{"x": 2, "y": 1}, 1]}))
+    );
+    let dir = tree("hash", r#"{"stages": {"review": {"max_runs": 2}}}"#);
+    let (base, p) = (load(&dir, None).unwrap(), load(&dir, Some("p")).unwrap());
+    assert_eq!(load(&dir, Some("q")).unwrap().hash(), base.hash());
+    assert_ne!(p.hash(), base.hash());
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}

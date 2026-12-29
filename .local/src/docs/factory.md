@@ -14,6 +14,12 @@ One definition says how work moves through the factory: the pipeline of states a
 
 To check an edit before it lands: `AGENT_FACTORY_DIR=<worktree>/.config/agentctl/factory kblab factory check`.
 
+## Its hash, the stamp and the views
+
+A definition's hash is the first 12 hex digits of SHA-256 over its merged JSON with every object's keys sorted (`agent_core::factory::hash`), so a reorder of keys keeps it and any changed value moves it. `kblab factory show` prints it first. Each move of a queue item to `running` stamps the hash of its project's definition as `factory:` (agent-queue `docs/contract.md`), and `fleet-bench models --by factory` gives one row per hash with its cost, escaped rework and first-pass CI, so two versions of the definition compare by the work that ran on each. An item started before the stamp, or on a definition that did not load, reads `unstamped`.
+
+agent-web's Flow tab shows each definition on its Factory inner tab (`#flow/factory`, `/api/factory`, `hub_core::factory`): the base, then each project file, each with its hash, what it changes from the base, its stages with their workers and routes, and its gates in order. The hub TUI's Flow tab draws the short form under INBOX, a line per definition with its hash, stages and gate count.
+
 ## The parts
 
 | Part | Holds |

@@ -38,11 +38,20 @@ fn the_base_is_one_row_with_its_stages_in_flow_order_and_its_gates_in_landing_or
     assert_eq!(order.len(), 4, "every stage once: {order:?}");
     let build = &b.stages[1];
     assert!(build.worker.starts_with("builder: "), "{}", build.worker);
-    assert!(build.routes.contains(&"-> land when verdict pr".to_string()), "{:?}", build.routes);
+    assert!(
+        build
+            .routes
+            .contains(&"-> land when verdict pr".to_string()),
+        "{:?}",
+        build.routes
+    );
     let land = b.stages.iter().find(|s| s.stage == "land").unwrap();
     assert_eq!(land.worker, "the session before (agent-land)");
     let gates: Vec<_> = b.gates.iter().map(|g| g.gate.as_str()).collect();
-    assert_eq!(gates, factory::load(&dir, None).unwrap().factory.gates.order);
+    assert_eq!(
+        gates,
+        factory::load(&dir, None).unwrap().factory.gates.order
+    );
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
 
@@ -70,7 +79,11 @@ fn a_project_file_is_its_own_row_with_its_changes_and_hash_and_a_bad_one_is_a_fa
         }]
     );
     assert_eq!(
-        a.stages.iter().find(|s| s.stage == "build").unwrap().max_runs,
+        a.stages
+            .iter()
+            .find(|s| s.stage == "build")
+            .unwrap()
+            .max_runs,
         Some(3)
     );
     assert_eq!(f.faults.len(), 1, "{:?}", f.faults);

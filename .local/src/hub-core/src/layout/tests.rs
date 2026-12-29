@@ -717,6 +717,7 @@ fn flow_opens_on_work_and_its_old_links_still_land_there() {
         assert_eq!(at(Some(sec)), Some("work"), "{sec}");
     }
     assert_eq!(at(Some("stats")), Some("stats"));
+    assert_eq!(at(Some("factory")), Some("factory"));
     // an item's slug (`#flow/<slug>`) is no inner tab: it opens Work
     assert_eq!(at(Some("ucp-412")), Some("work"));
 }

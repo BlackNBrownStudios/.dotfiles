@@ -641,11 +641,22 @@ fn state_write(s: &Setting, m: &Move, f: &Path, why: &str) -> Result<String, i32
     Ok(end)
 }
 
-/// A start's writes: `started` once, the plan phases found again, and the last run's end, place and hold
-/// tags gone (a new run has not ended yet; a place, ar-8246, ends with the start).
+/// A start's writes: `started` once, the factory definition the run starts on, the plan phases found
+/// again, and the last run's end, place and hold tags gone (a new run has not ended yet; a place,
+/// ar-8246, ends with the start).
 fn start_write(s: &Setting, f: &Path, now: &str) -> Result<(), i32> {
     if store::field(f, "started").is_empty() {
         write(f, &[pair("started", now)], &[])?;
+    }
+    match factory_stamp(&store::field(f, "project")) {
+        Ok(hash) => write(f, &[pair("factory", &hash)], &[])?,
+        Err(e) => {
+            eprintln!(
+                "agent-queue: {} starts with no factory: stamp: {e}",
+                f.display()
+            );
+            write(f, &[], &["factory"])?
+        }
     }
     phases_resolve(s, &f.to_string_lossy(), !env("AQ_RESOLVE_QUIET").is_empty())?;
     match start_holds(&store::field(f, "tags")) {
@@ -661,6 +672,16 @@ fn start_write(s: &Setting, f: &Path, now: &str) -> Result<(), i32> {
         ),
         None => write(f, &[], &["end_reason", "pos"]),
     }
+}
+
+/// The hash of the factory definition `project` runs on (`agent_core::factory::hash`), which each start
+/// stamps as `factory:` so fleet-bench splits cost, rework and first pass by definition. A restart
+/// stamps again: the run that lands an item is the one its definition governs. A definition that does
+/// not load leaves the item unstamped, said on stderr, and fleet-bench counts it as such.
+fn factory_stamp(project: &str) -> Result<String, String> {
+    use agent_core::factory;
+    let project = Some(project).filter(|p| !p.is_empty());
+    factory::load(&factory::dir(), project).map(|e| e.hash())
 }
 
 /// The item-moved event's why: `<from> -> <to>`, the status in brackets and the move's why after a colon.

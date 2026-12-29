@@ -34,6 +34,7 @@ use agent_core::fmt::{counted, dur_min, usd};
 
 pub mod acts;
 mod cells;
+mod factory;
 mod inbox;
 use cells::{row, HEADER};
 
@@ -88,6 +89,10 @@ pub struct QueueView {
     pub gates: Option<crate::flowgates::Gates>,
     /// The panel read's gate.
     pub gates_read: crate::app::Read,
+    /// The factory definitions (`hub_core::factory`), None until read; read with the folds.
+    pub factory: Option<hub_core::factory::Factories>,
+    /// The factory read's gate.
+    pub factory_read: crate::app::Read,
     /// The action now running, as "cancel <slug>".
     pub running: Option<String>,
     /// The last action's answer: agent-queue's output, or why it failed.
@@ -120,6 +125,8 @@ impl Default for QueueView {
             gates_open: None,
             gates: None,
             gates_read: Default::default(),
+            factory: None,
+            factory_read: Default::default(),
             running: None,
             said: None,
             history: None,
@@ -789,8 +796,8 @@ fn menu_or_status(
     Some(at)
 }
 
-/// The folds under the table, CANDIDATES (drawn already, with its selected line) then INBOX; the
-/// selected line's index in `out` when it is in one of them.
+/// The folds under the table, CANDIDATES (drawn already, with its selected line) then INBOX, then
+/// the FACTORY lines; the selected line's index in `out` when it is in one of the folds.
 fn folds(
     out: &mut Vec<Line<'static>>,
     rows: usize,
@@ -811,6 +818,8 @@ fn folds(
     let top = out.len();
     let (lines, inbox_at) = inbox::fold(above, v, p, w);
     out.extend(lines);
+    out.push(Line::raw(""));
+    out.extend(factory::lines(v.factory.as_ref(), p, w));
     cand_at.or(inbox_at.map(|a| a + top))
 }
 

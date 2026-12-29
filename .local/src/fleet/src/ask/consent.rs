@@ -137,7 +137,7 @@ fn mark(of: &str) -> String {
 /// The token of a change to the PR `of`: each file's path and its content before and after.
 fn token(diff: &str, of: &str) -> String {
     let files: Vec<&str> = diff.lines().filter(|l| l.starts_with(':')).collect();
-    let hex = crate::sha256::hex(files.join("\n").as_bytes());
+    let hex = agent_core::sha256::hex(files.join("\n").as_bytes());
     format!("(change {}{}", &hex[..12], mark(of))
 }
 

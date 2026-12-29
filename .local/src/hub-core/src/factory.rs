@@ -98,9 +98,10 @@ pub fn read_dir(dir: &Path) -> Factories {
 }
 
 fn definition(project: Option<String>, e: &Effective, base: &Effective) -> Definition {
-    let file = project
-        .as_ref()
-        .map_or_else(|| "factory.json".to_string(), |p| format!("projects/{p}.json"));
+    let file = project.as_ref().map_or_else(
+        || "factory.json".to_string(),
+        |p| format!("projects/{p}.json"),
+    );
     let shown = |v: &Option<Value>| v.as_ref().map_or_else(|| "-".to_string(), Value::to_string);
     let changes = factory::diff(&base.value, &e.value)
         .into_iter()
@@ -136,10 +137,7 @@ fn definition(project: Option<String>, e: &Effective, base: &Effective) -> Defin
 
 /// The stages in the order work reaches them: breadth first from the entry rules, each stage's
 /// routes in their order; any the walk misses (the validator refuses one) last, by name.
-fn flow_order<'a>(
-    entry: &'a [Route],
-    stages: &'a BTreeMap<String, Stage>,
-) -> Vec<&'a str> {
+fn flow_order<'a>(entry: &'a [Route], stages: &'a BTreeMap<String, Stage>) -> Vec<&'a str> {
     let mut seen: Vec<&str> = Vec::new();
     let mut next: VecDeque<&str> = entry.iter().map(|r| r.stage.as_str()).collect();
     while let Some(s) = next.pop_front() {
@@ -161,11 +159,7 @@ fn flow_order<'a>(
     seen
 }
 
-fn stage_row(
-    name: &str,
-    st: &Stage,
-    workers: &BTreeMap<String, Worker>,
-) -> StageRow {
+fn stage_row(name: &str, st: &Stage, workers: &BTreeMap<String, Worker>) -> StageRow {
     let worker = match &st.worker {
         None => "the session before (agent-land)".to_string(),
         Some(w) => match workers.get(w) {
@@ -176,11 +170,9 @@ fn stage_row(
     let routes = st
         .to
         .iter()
-        .map(|r| {
-            match when_text(&r.when) {
-                w if w.is_empty() => format!("-> {}", r.stage),
-                w => format!("-> {} when {w}", r.stage),
-            }
+        .map(|r| match when_text(&r.when) {
+            w if w.is_empty() => format!("-> {}", r.stage),
+            w => format!("-> {} when {w}", r.stage),
         })
         .collect();
     StageRow {

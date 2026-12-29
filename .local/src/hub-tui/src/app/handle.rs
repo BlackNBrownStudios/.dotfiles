@@ -506,6 +506,7 @@ impl App {
             }
             Msg::Inbox(r) => self.got_inbox(*r),
             Msg::Gates(link, g) => self.got_gates(link, *g),
+            Msg::Factory(f) => self.got_factory(*f),
             Msg::ItemHistory(h) => self.qv.read_history(h.0, h.1),
             Msg::Candidates(c) => {
                 self.candidates = Some(c);
