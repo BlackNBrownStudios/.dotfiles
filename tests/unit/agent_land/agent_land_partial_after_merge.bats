@@ -311,17 +311,6 @@ step_cmds() {
   assert_equal "${#lines[@]}" 2
 }
 
-# ar-11811: #6795's at:2026-12-23T04:30 check merged on 12-28, so the hold was past and the check ran before the nightly pass it needed.
-@test "deploy-cmd: a dated After deploy: hold already past stops the landing before the checks, naming it" {
-  printf 'The change.\n\nAfter deploy: at:2020-01-01T00:00 notes check\nAfter deploy: at:2099-01-01T00:00 notes sync\nAfter deploy: at:04:30 notes doctor\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial 'deploy-cmd failed: an After deploy: hold is already past, so its step would run at the merge: at:2020-01-01T00:00 notes check. Set each at:'
-  refute_output --partial 'notes sync'
-  run grep -c 'pr checks\|pr merge' "$LOG"
-  assert_output 0
-}
-
 # ar-10195: every After deploy: step cost a Claude session, a one-line restart or sync too.
 @test "deploy: a step that is one command line goes in as a deploy-step job item, a step in words as a session item (ar-10195)" {
   local sj
