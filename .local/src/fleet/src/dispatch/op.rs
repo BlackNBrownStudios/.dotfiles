@@ -15,7 +15,7 @@ pub(crate) type Ops = [(&'static str, &'static [&'static str], usize, Op)];
 /// flags (headroom takes the load and live-held ones) names that table's list, never a copy of it.
 macro_rules! flags {
     ($($list:expr),+ $(,)?) => {{
-        const N: usize = 0 $(+ $list.len())+;
+        const N: usize = 0 $(+ $list.len())+; // mechanism: the summed list lengths, no operator choice
         const ALL: [&str; N] = {
             let mut all = [""; N];
             let mut i = 0;
