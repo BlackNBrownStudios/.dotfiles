@@ -190,7 +190,7 @@ impl Land {
 
     /// The PR on its item, and what the item line says beside it.
     // gate: none
-    fn record_item(&mut self) -> Gate<String> {
+    pub(super) fn record_item(&mut self) -> Gate<String> {
         let sid = crate::var("CLAUDE_CODE_SESSION_ID");
         let item = self.c.item.clone();
         match self.c.done_as.as_str() {
@@ -345,7 +345,7 @@ impl Land {
 
     /// The item's row closes with this PR as proof, unless another open item works it.
     // gate: none
-    fn board_step(&mut self) -> Gate {
+    pub(super) fn board_step(&mut self) -> Gate {
         if self.c.partial {
             println!("board: left open until the final landing");
             return Ok(());
