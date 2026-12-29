@@ -389,6 +389,18 @@ impl Land {
 mod tests {
     use super::*;
 
+    /// The pr-merge store op: the enqueue (or the direct merge) and the queue's wait.
+    pub const PR_MERGE: &str = "agent-land-store pr-merge";
+    /// The queue's hand-off verb.
+    pub const HANDOFF: &str = "agent-queue handoff";
+    /// The read of the checkout's top, where a hand-off note looks for the repo's own landing wrapper.
+    pub const TOP: &str = "git rev-parse --show-toplevel";
+    /// agent-queue's answer to a hand-off of item ship awaiting o/r#42.
+    pub const HANDED: &str = "ship: handed off (1 of 2) to wait on o/r#42 in review\n";
+    /// agent-queue's refusal of a third hand-off of item ship.
+    pub const REFUSED: &str =
+        "agent-queue: ship has handed off 2 times (AGENT_HANDOFF_MAX 2): finish it in this session\n";
+
     /// A landing of PR 42 before its first step.
     pub fn landing() -> Land {
         let a = args::Args {

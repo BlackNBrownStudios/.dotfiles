@@ -4,7 +4,7 @@
 //! agent_land_merge_queue.bats cases, which ran the agent-land binary with an agent-queue stub and AGENT_LAND_CLOCK.
 
 use super::super::handoff::HANDED_OFF;
-use super::super::tests::scripted;
+use super::super::tests::{scripted, HANDED, HANDOFF, PR_MERGE, REFUSED, TOP};
 use super::super::Land;
 use crate::land::gate::Stop;
 use crate::land::queue::waits::HEAD;
@@ -12,15 +12,8 @@ use crate::test_util::calls::Script;
 use crate::test_util::Scratch;
 use std::time::{Duration, Instant};
 
-const PR_MERGE: &str = "agent-land-store pr-merge";
 const PR_VIEW: &str = "agent-land-store pr-view";
-const HANDOFF: &str = "agent-queue handoff";
 const PARTIAL: &str = "agent-queue set ship partial=yes";
-const RECORD: &str = "ingest record --stage land --action land-failed";
-const TOP: &str = "git rev-parse --show-toplevel";
-const HANDED: &str = "ship: handed off (1 of 2) to wait on o/r#42 in review\n";
-const REFUSED: &str =
-    "agent-queue: ship has handed off 2 times (AGENT_HANDOFF_MAX 2): finish it in this session\n";
 const RED: &str =
     "#42 left main's merge queue unmerged (failed status checks; run 9, failed: bats (3))";
 
@@ -139,7 +132,7 @@ fn a_queue_handoff_agent_queue_refuses_is_asked_once_and_the_wait_goes_on_to_the
 fn after_a_refused_queue_handoff_the_second_wait_reads_the_first_enqueues_since_and_fails_on_its_red_ar_11411(
 ) {
     let w = world("ship", &[(HANDED_OFF, ""), (1, &format!("{RED}\n"))]);
-    w.s.on(HANDOFF, 2, "", REFUSED).ok(RECORD, "");
+    w.s.on(HANDOFF, 2, "", REFUSED);
     assert_eq!(
         landing(&w.s, false).merge(),
         Err(Stop::Fail("merge", RED.into()))
