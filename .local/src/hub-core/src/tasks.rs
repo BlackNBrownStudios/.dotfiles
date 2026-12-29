@@ -376,7 +376,7 @@ impl Row {
         match self.waits() {
             Some(group) => group,
             // Its queue item is live and the sheet does not say so yet.
-            None if self.group.as_ref().is_some_and(|g| g.group == STARTED) => "doing",
+            None if self.state == "open" && self.started() => "doing",
             None if self.held() => "held",
             None if self.parked && self.state == "open" => "parked",
             None => &self.state,
@@ -415,6 +415,11 @@ impl Row {
         (self.stage == "done" || self.state == "done")
             .then(|| self.finished.as_deref().or(self.closed.as_deref()))
             .flatten()
+    }
+
+    /// In the group dispatch calls started, whatever its sheet says.
+    fn started(&self) -> bool {
+        self.group.as_ref().is_some_and(|g| g.group == STARTED)
     }
 
     /// Started (`[/]`).

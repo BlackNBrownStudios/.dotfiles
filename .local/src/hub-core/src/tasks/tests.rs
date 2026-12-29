@@ -1292,7 +1292,19 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
         ids.sort();
         ids
     };
-    assert_eq!(Row::STATES[..5], ["mine", "agents", "epics", "tree", "all"]);
+    assert_eq!(
+        Row::STATES[..8],
+        [
+            "mine",
+            "agents",
+            "ready",
+            "blocked",
+            "scheduled",
+            "epics",
+            "tree",
+            "all"
+        ]
+    );
     // NEGATIVE CONTROL: at HEAD the first chip was `all`, every owner's tasks open and closed.
     assert_eq!(on("", ""), ["ar-2", "ar-3"], "your open tasks, no epic");
     assert_eq!(
@@ -1363,6 +1375,16 @@ fn the_agents_chip_matches_the_shared_agent_board_fixture() {
             usize::from(want == "1" && state == "open"),
             "backlog: {l}"
         );
+        // Dispatch started it and the sheet still says open: in no count of rows to start.
+        let begun = Row {
+            group: Some(RowGroup {
+                group: STARTED.into(),
+                ..RowGroup::default()
+            }),
+            ..listed
+        };
+        let still = View::new::<Row>(&q, "", "", "").apply(std::slice::from_ref(&begun));
+        assert_eq!(still.len(), 0, "started: {l}");
         n += 1;
     }
     assert!(n >= 8, "the fixture lost its rows");

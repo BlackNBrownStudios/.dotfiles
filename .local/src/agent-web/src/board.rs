@@ -384,11 +384,9 @@ mod tests {
         assert_eq!(texts(&one), ["tidy"]);
         assert_eq!(one["table"]["total"], 3, "the total is the scope's");
         assert_eq!(one["table"]["shown"], 1);
-        assert_eq!(one["table"]["states"][8]["name"], "urgent");
-        assert_eq!(
-            one["table"]["states"][8]["n"], 0,
-            "the query narrows the chips"
-        );
+        let states = one["table"]["states"].as_array().unwrap();
+        let urgent = states.iter().find(|c| c["name"] == "urgent").unwrap();
+        assert_eq!(urgent["n"], 0, "the query narrows the chips");
     }
 
     #[test]
