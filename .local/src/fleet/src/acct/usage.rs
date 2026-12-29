@@ -9,7 +9,7 @@
 //! absent), and its `max_by`/`min` and `floor`/`ceil` on the numbers.
 
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::{self, num_or_null, Value};
 
 /// What bash hands one row: the strings its sources-file reader and its lives awk produced, the
 /// reading, and the settings it owns (pace.conf, the machine-mode level).
@@ -216,10 +216,10 @@ pub fn row(i: &Inputs) -> Value {
         ("rpd", text_num(&i.rpd)),
         ("usd_used", kept(i.usage.at("usd_used"))),
         ("usd_max", kept(i.usage.at("usd_max"))),
-        ("five_hour", json::num_or_null(r.five)),
+        ("five_hour", num_or_null(r.five)),
         ("five_hour_resets", at(r.five_resets)),
-        ("week_used", json::num_or_null(r.used)),
-        ("week_gone", json::num_or_null(r.gone)),
+        ("week_used", num_or_null(r.used)),
+        ("week_gone", num_or_null(r.gone)),
         ("resets", at(r.resets)),
         ("read_at", text_num(&i.read_at)),
         ("live", Value::Num(i.live)),
@@ -237,11 +237,8 @@ pub fn row(i: &Inputs) -> Value {
             },
         ),
         ("run_out", r.run_out().map_or(Value::Null, Value::Num)),
-        ("on_pace_idle", json::num_or_null(r.on_pace(0.0, i.slack))),
-        (
-            "on_pace_burn",
-            json::num_or_null(r.on_pace(r.burn, i.slack)),
-        ),
+        ("on_pace_idle", num_or_null(r.on_pace(0.0, i.slack))),
+        ("on_pace_burn", num_or_null(r.on_pace(r.burn, i.slack))),
         ("rank", Value::Num(r.rank(i.reserve))),
         ("room", room),
     ])
@@ -555,10 +552,10 @@ pub fn fleet(rows: &[Value], now: i64) -> Value {
         ("working_cost", total("working_cost")),
         ("rows", Value::Arr(a.iter().map(|r| (*r).clone()).collect())),
         ("rate", rate.unwrap_or(Value::Null)),
-        ("burn", json::num_or_null(burn)),
-        ("keeps", json::num_or_null(keeps)),
+        ("burn", num_or_null(burn)),
+        ("keeps", num_or_null(keeps)),
         ("unread", Value::Arr(unread_of(&c))),
-        ("runs_out", json::num_or_null(runs_out)),
+        ("runs_out", num_or_null(runs_out)),
     ])
 }
 

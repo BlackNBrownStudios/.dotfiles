@@ -9,7 +9,7 @@
 //! `lane_runs` (crate::lane_runs) is the fold lib/lane-runs.jq holds, shared with fleet-dispatch's rollup.
 
 use super::board;
-use super::items::sids;
+use super::items::{landed as is_landed, sids};
 use super::kpi::{put, round_to, Obj};
 use crate::clock::epoch;
 use crate::json::{self, count, text, Value};
@@ -676,7 +676,7 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         .collect();
     let elanded: Vec<&It> = every
         .iter()
-        .filter(|x| finished_since(x.v, i.eday) && super::items::landed(x.v) && !canary(x.v))
+        .filter(|x| finished_since(x.v, i.eday) && is_landed(x.v) && !canary(x.v))
         .collect();
     let cancelled = |x: &&&It| x.v.at("outcome").as_str() == Some("cancelled");
     let done: Vec<&It> = all.iter().filter(|x| !cancelled(x)).copied().collect();
@@ -732,11 +732,7 @@ fn row(ctx: &Ctx, p: &Pair, c: &Cells) -> Result<Value, String> {
     let h = p.1.as_str();
     let ia: Vec<&It> = c.done.iter().filter(|x| x.key == *p).copied().collect();
     let it: Vec<&It> = ia.iter().filter(|x| !canary(x.v)).copied().collect();
-    let li: Vec<&It> = it
-        .iter()
-        .filter(|x| super::items::landed(x.v))
-        .copied()
-        .collect();
+    let li: Vec<&It> = it.iter().filter(|x| is_landed(x.v)).copied().collect();
     let mut o = item_fields(ctx, p, c, &ia, &it, &li);
     o.extend(run_fields(ctx, p, c));
     let subagents_only = ia.is_empty() && c.subagents.contains_key(p);
@@ -871,13 +867,7 @@ fn cost_fields(
 ) -> Result<Obj, String> {
     let priced_items: Vec<(bool, bool, Option<&str>)> = ia
         .iter()
-        .map(|x| {
-            (
-                super::items::landed(x.v),
-                canary(x.v),
-                price_source(ctx, h, x),
-            )
-        })
+        .map(|x| (is_landed(x.v), canary(x.v), price_source(ctx, h, x)))
         .collect();
     let mut cost = ctx.cost_of(ia, h)?;
     let work = ctx.cost_of(it, h)?;

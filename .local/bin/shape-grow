@@ -1346,7 +1346,7 @@ def long_lines(cwd, ref):
     return [f'{length} {path}:{line} {name}' for length, path, line, name in long_functions(cwd, ref)]
 
 
-def body_lines(cwd, ref):
+def group_lines(cwd, ref):
     return [' = '.join(f'{path}:{line} {name}' for path, line, name in g) for g in same_bodies(key_index(*stock_tree(cwd, None, ref)))]
 
 
@@ -1445,7 +1445,7 @@ def main(argv):
     if argv and argv[0] == '--stock':
         return stock_main(argv[1:])
     if argv and argv[0] in ('--long', '--bodies'):
-        return list_main(argv[1:], long_lines if argv[0] == '--long' else body_lines)
+        return list_main(argv[1:], long_lines if argv[0] == '--long' else group_lines)
     if argv and argv[0] == '--coupling':
         return coupling_main(argv[1:])
     cwd, body, conf = '.', '', None
