@@ -42,7 +42,7 @@ const STREAM_PRE = "t";
 // repaints around a search or dropdown in use. A search in Proposals reads only that section.
 const needT = tblTab({
   tab: "home", id: "home-need", el: "home", pre: NEED_PRE, refresh: () => homeQ.read(), table: () => hst.data?.table,
-  chips: true, head: () => needsHead(hst.data.table), body: () => needsBody(hst.data), render: () => renderHome(),
+  chips: "headed", head: () => needsHead(hst.data.table), body: () => needsBody(hst.data), render: () => renderHome(),
 });
 const propT = tblTab({
   tab: "home", id: "home-prop", el: "home", refresh: () => refreshProposals(), table: () => hst.data?.proposals_table,
@@ -375,7 +375,7 @@ function drawHome() {
     [hst.err, ...h.errors].map(errText).filter(Boolean).map((e) => `<div class="cline warn">${esc(e)}</div>`).join("");
   const t = h.table;
   const body = tblPaged(t, () => needsBody(h));
-  const bar = t.total || t.q || t.state ? tblBar("home-need", t, "search, or kind:ask project:dotfiles -kind:red", "", "", true) : "";
+  const bar = t.total || t.q || t.state ? tblBar("home-need", t, "search, or kind:ask project:dotfiles -kind:red", "", "", "headed") : "";
   const needs = `<div data-tbl="${NEED_PRE}"><div id="home-need-head">${needsHead(t)}</div>${bar}<div id="home-need-body">${body}</div></div>`;
   // Needs you leads the page, its head in the first phone screen (the Needs-you pattern,
   // tests/agent-web/phone/render.mjs); a red Since last night leads the sections after it (dashboards rule 4).

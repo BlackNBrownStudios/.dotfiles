@@ -391,7 +391,7 @@ own_parked_pr() {
 # Forgejo PR, a bare number or a split item (agent-land clones only GitHub; a split item's final landing is
 # settle_partial's), a forge pr_fj cannot read, and when the stamp or the unit's start fails (no user manager). The
 # stamp goes first, so a started unit always has one and the bound holds. A start is gated as a session's is: none
-# under the dispatch hold or this machine's own load (machine_why: agent-land's overlay_gate runs bats here), and
+# under the dispatch hold or a runners hold (fleet_paused), or this machine's own load (machine_why: agent-land's overlay_gate runs bats here), and
 # one a pass, so a backlog of green PRs (11 on 2026-11-12) adds one unit a pass while the load reads under the pace,
 # never all at once. Held, it returns 0 and says why: the PR stays parked with no lander, and the next pass asks
 # again. Under this machine's load with a fleet worker open (remote_open), it returns 1 with no stamp instead, so
@@ -412,7 +412,7 @@ headless_land() {
   fi
   # This machine's load with a worker open: a lander placed there lands it now, as before (machine_here_why). The
   # reap runs before pass_room's probe_hosts, so the workers are probed here, once a reap, only when the load holds.
-  if ! why=$(stage_held dispatch) && why=$(machine_why) && [ -n "$why" ] && [ -z "$(jq -r '.merged // ""' <<<"$it")" ] &&
+  if ! why=$(fleet_paused) && why=$(machine_why) && [ -n "$why" ] && [ -z "$(jq -r '.merged // ""' <<<"$it")" ] &&
     { [ "${#HOST_PROBE[@]}" -gt 0 ] || probe_hosts; } && remote_open; then
     logline "queue item $slug: PR $pr green at ${head:0:12} goes to a lander on an open worker, not headless here: $why"
     return 1

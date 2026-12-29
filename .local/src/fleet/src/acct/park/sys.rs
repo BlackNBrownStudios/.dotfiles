@@ -720,6 +720,25 @@ mod tests {
     }
 
     #[test]
+    fn a_shell_listing_is_its_pid_and_command_cut_at_100_characters() {
+        let long = "x".repeat(150);
+        let shells = [
+            Shell {
+                pid: "302".into(),
+                cmd: "scripts/test/suite.sh'".into(),
+            },
+            Shell {
+                pid: "303".into(),
+                cmd: long,
+            },
+        ];
+        let got = shell_lines(&shells, "  shell ");
+        assert_eq!(got[0], "  shell 302  scripts/test/suite.sh'");
+        assert_eq!(got[1], format!("  shell 303  {}", "x".repeat(95)));
+        assert!(shell_lines(&[], "    ").is_empty());
+    }
+
+    #[test]
     fn the_registry_reads_its_json_files_in_order_and_skips_dot_files() {
         let s = Scratch::new("reg");
         let env = Env {

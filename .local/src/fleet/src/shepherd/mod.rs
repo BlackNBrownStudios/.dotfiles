@@ -3,7 +3,8 @@
 //! passes, budget) the front runs and hub-core calls in process (stats), the due lines a check
 //! raises (due, checks, infra, ghost), and the check itself with its receipts, skips and routing
 //! table (check, receipts, routes), and the run that scores the last pass and starts the next in
-//! its tmux pane (pass, launch, score). cli is the verb switch; conf reads the context every verb
+//! its tmux pane (pass, launch, score), the ledger of nudges, closes and labels (marks) and the
+//! human's requests a rundown opens with (requests). cli is the verb switch; conf reads the context every verb
 //! but help and the read verbs runs on.
 
 mod budget;
@@ -19,8 +20,10 @@ mod ghost;
 mod infra;
 mod launch;
 mod ledger;
+pub mod marks;
 mod pass;
 mod receipts;
+mod requests;
 mod routes;
 pub(crate) mod rows;
 mod say;
@@ -80,5 +83,16 @@ impl Ctx {
 
     pub fn lib(&self, name: &str) -> PathBuf {
         self.libs().join(name)
+    }
+
+    /// Run `f` on this ledger's claims (marks.rs).
+    fn marks<T>(&self, f: impl FnOnce(&marks::Ledger) -> T) -> T {
+        f(&marks::Ledger {
+            dir: &self.ledger,
+            closed: &self.ledger.join(".closed"),
+            nudges: &self.ledger.join("nudges.jsonl"),
+            labels: &self.ledger.join("labels"),
+            state: &self.state,
+        })
     }
 }

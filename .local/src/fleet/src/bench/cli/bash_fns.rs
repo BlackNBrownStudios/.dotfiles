@@ -223,7 +223,7 @@ fn canary_retire(c: &Call) -> Result<(), Fail> {
     }
 }
 
-/// canary-pair-due --canary F --room CMD: the lanes the model pair set owes a run (canary_cmd's
+/// canary-pair-due --canary F --room CMD: the lanes the model pair sets owe a run (canary_cmd's
 /// pairs), one `claude|<model>|<effort>\t<id,id>` a line; why it asks none is said, exit 1.
 fn canary_pair_due(c: &Call) -> Result<(), Fail> {
     flags_only(c, &["--canary", "--room"])?;
