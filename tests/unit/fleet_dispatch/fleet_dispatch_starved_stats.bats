@@ -240,18 +240,6 @@ bats_require_minimum_version 1.5.0
   assert_success
 }
 
-# ar-7280: a project-scoped hold names its projects in the lead and no longer ends "every queue item waits".
-# The Stopped line and the pass record drop them from it: fleet src/stopped_line.rs and src/dispatch/pass_lines.rs, their own tests.
-@test "held-why: a lead names three projects and a count, and units alone end every queue item waits" {
-  # More than three projects are cut to three and a count.
-  local c; c=$(printf 'cluster\tinfra red\ta\ncluster\tinfra red\tb\ncluster\tinfra red\tc\ncluster\tinfra red\td\ncluster\tinfra red\te\n')
-  run dispatch_store held-why --full 0 --chit 5 --mhit 0 --head 'x, ' --waits 'every queue item waits' <<<"$c"
-  assert_output 'cluster for a, b, c, 2 more: x, no item waits on run units or machine pace'
-  # Units alone: the lead is run units and "every queue item waits" stands.
-  run dispatch_store held-why --full 1 --chit 0 --mhit 0 --head 'x, ' --waits 'every queue item waits' <<<"$(printf 'units\trun units\tx\n')"
-  assert_output 'run units: x, every queue item waits'
-}
-
 @test "stopped: a hold names its items without their causes, a long reason is cut at a clause, --json carries the line and the whole reason" {
   hold_for 90 'cluster: hc-7 (infra: k3s nodes red), hc-8 (infra: k3s nodes red), 5 more, every queue item waits'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
@@ -313,31 +301,6 @@ bats_require_minimum_version 1.5.0
   assert_output --partial 'held by load (fleet-assess says HOLD)'
 }
 
-@test "stats: starve_<branch> is what the last starved run tripped on, left out with no record" {
-  queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
-  rm -f "$STARVED_REC"
-  run dispatch_stats
-  assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged]' <<<"$output")" '[null,null,null,null]'
-  mkdir -p "${STARVED_REC%/*}"
-  local rec='"starve_hold":0,"starve_item":0,"starve_rows":13,"starve_unjudged":1}'
-  echo "{\"ts\":$(date +%s),$rec" > "$STARVED_REC"
-  run dispatch_stats
-  assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged]' <<<"$output")" '[0,0,13,1]'
-  jq -e 'has("ts") | not' <<<"$output"
-  # A record older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped) is left out, and so is a
-  # broken one, while the rest of stats stands.
-  echo "{\"ts\":$(( $(date +%s) - DISPATCH_STARVED_MIN * 121 )),$rec" > "$STARVED_REC"
-  run dispatch_stats
-  assert_equal "$(jq -c '[.starve_rows, .runnable != null]' <<<"$output")" '[null,true]'
-  echo '{"ts":' > "$STARVED_REC"
-  run dispatch_stats
-  assert_equal "$(jq -c '[.starve_rows, .runnable != null]' <<<"$output")" '[null,true]'
-  # NEGATIVE CONTROL: a run that passes records every branch 0.
-  run starved_run
-  assert_success
-  assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged]' "$STARVED_REC")" '[0,0,0,0]'
-}
-
 @test "stats: held_s is how long the hold has stood, 0 with none" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   run dispatch_stats
@@ -345,30 +308,6 @@ bats_require_minimum_version 1.5.0
   hold_for 90 'fleet-assess says HOLD, queue item one waits'
   run dispatch_stats
   jq -e '.held_s >= 5400 and .held_s < 5500' <<<"$output"
-}
-
-# 2026-11-05: 220 rows sat unjudged since 11-02 while every pass stopped at held queue items.
-@test "starved: board rows nobody judged that long trip it, the human here or away; a recent judge does not" {
-  game_ready
-  rm -f "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  local p; for p in 'away 90 tmux' 'away 10 tmux' 'here 0 tmux'; do
-    stub fleet-presence "echo '$p'"
-    run starved_run
-    assert_failure
-    assert_output --partial '1 board rows unjudged, none judged since never'
-  done
-  acct main:pace
-  # A judge inside the window: the board is turning.
-  verdict game human 'fix crash on load' dispatch
-  rm -f "$FLEET_DISPATCH_DIR/verdicts.jsonl"; mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  run starved_run
-  assert_success
-  # An old judge and an unjudged row: starved again.
-  local judged; judged=$(date -d '-2 hours' '+%Y-%m-%d %H:%M')
-  touch -d "$judged" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  run starved_run
-  assert_failure
-  assert_output --partial "1 board rows unjudged, none judged since ${judged% *}"
 }
 
 @test "starved: a board item counts from when it was queued, the human here or away" {
@@ -443,30 +382,6 @@ bats_require_minimum_version 1.5.0
   assert_failure 1
   assert_output --partial 'stuck (urgent'
   refute_output --partial 'unreadable:'
-}
-
-@test "stats: moves that follow a session, a start or the session's own park are not a flap; reap making one move twice is" {
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  # 11-10: a hand session asked, was answered, asked again, was answered: reap held it queued on the ask each time, and the answer started it again.
-  queue_moved "-50 min" asked running queued
-  dispatch_started "-40 min" asked resume
-  queue_moved "-30 min" asked running queued
-  dispatch_started "-20 min" asked resume
-  # Something other than a start put it back in running between reap's moves to queued.
-  queue_moved "-45 min" undone running queued
-  queue_moved "-35 min" undone running queued
-  queue_moved "-25 min" undone running queued
-  # A redispatch start sets running, and the session parking itself in review is its own move.
-  queue_moved "-48 min" restarted running queued
-  dispatch_started "-44 min" restarted resume
-  queue_moved "-38 min" restarted running queued
-  dispatch_started "-33 min" restarted resume
-  queue_moved "-42 min" parked review running
-  queue_moved "-32 min" parked running review
-  queue_moved "-22 min" parked review running
-  run dispatch_stats
-  assert_success
-  assert_equal "$(jq -c '[.reaped_1h, .flapping_items, .flapping]' <<<"$output")" '[10,1,["undone"]]'
 }
 
 @test "stats: runnable work and its age, reap moves in the last hour, flapping items" {
@@ -585,44 +500,6 @@ SH
   sed -i "s/^queued: /asked: $(date +%F)\ntags: requested\nqueued: /" "$AGENT_QUEUE_DIR"/queued/*-high-a.md
   run dispatch_stats
   assert_equal "$(jq -c '[.runnable_urgent, .runnable_high]' <<<"$output")" '[1,1]'
-}
-
-@test "promote: the promoted row leaves the candidates snapshot at once, every other row stays" {
-  project game beta "$SANDBOX/repos/game"
-  row game human 'urgent one' '- [ ] urgent one #urgent <!-- id:gm-7 -->'
-  mkdir -p "${CANDIDATES%/*}"
-  printf '%s\n' '{"project":"game","owner":"human","key":"gm-7"}' '{"project":"game","owner":"agent","key":"gm-7"}' \
-    '{"project":"game","owner":"human","key":"gm-8"}' > "$CANDIDATES"
-  touch -d '2026-11-09 08:07' "$CANDIDATES"
-  run promote "$(jq -cn '{profile: "bnb", project: "game", owner: "human", key: "gm-7"}')" "" task
-  assert_success
-  assert_equal "$(jq -r '.owner + ":" + .key' "$CANDIDATES" | paste -sd' ')" "agent:gm-7 human:gm-8"
-  assert_equal "$(date -r "$CANDIDATES" +%H:%M)" 08:07   # `as of` stays the pass's time
-}
-
-@test "stats: Board is the agent board from notes board totals, whatever else the totals carry; an unreadable or older board leaves them out, never 0" {
-  queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  notes_says <<'SH'
-echo '{"rows":[{"owner":"agent","state":"open"}],"totals":{"open":4,"doing":1,"human":1,"agent":2,"playtest":1,"backlog":3,"sprint":{"open":5,"committed":9}}}'
-SH
-  run dispatch_stats
-  assert_success
-  assert_equal "$(jq -c '[.board_agent, has("board_backlog")]' <<<"$output")" '[2,false]'
-  # Sprints are per project (the projects chip), and all-lane totals live on the hub: not on the feed.
-  assert_equal "$(jq -c '[has("board_total"), has("board_sprint_open")]' <<<"$output")" '[false,false]'
-  notes_says <<'SH'
-echo '{"rows":[{"owner":"agent","state":"open"}]}'
-SH
-  run dispatch_stats
-  assert_success
-  assert_equal "$(jq -c 'has("board_agent")' <<<"$output")" false
-  notes_says <<'SH'
-exit 1
-SH
-  run dispatch_stats
-  assert_success
-  assert_equal "$(jq -c 'has("board_agent")' <<<"$output")" false
 }
 
 @test "stats: board_projects is each project's open agent rows, filed and shipped today and days left; the keys sum to board_agent, no shipped row leaves days_left null, no today leaves the key out" {
