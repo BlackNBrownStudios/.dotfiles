@@ -225,7 +225,19 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
             now,
             Some(&counts),
         );
-        serde_json::json!({ "line": line, "grafana": hub_core::infra::grafana() })
+        // The picked entry's figures, described once in hub-core (`flow::figures`) and drawn here by page.js.
+        let figures: serde_json::Map<String, serde_json::Value> = line
+            .walk()
+            .iter()
+            .map(|e| {
+                let parts: Vec<_> = hub_core::flow::figures::head(&line, *e)
+                    .into_iter()
+                    .chain(hub_core::flow::figures::figures(*e, None))
+                    .collect();
+                (e.key().to_string(), serde_json::json!(parts))
+            })
+            .collect();
+        serde_json::json!({ "line": line, "figures": figures, "grafana": hub_core::infra::grafana() })
     })
     .await
     .map(Json)

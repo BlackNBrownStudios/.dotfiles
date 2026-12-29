@@ -316,7 +316,8 @@ pub enum How {
     Join,
 }
 
-/// One cell: its printed figure, its tone, its words on hover, and a meter drawn before it.
+/// One cell: its printed figure, its tone, its words on hover, a meter drawn before it, and the
+/// address it links to.
 #[derive(Serialize, Debug, Default)]
 pub struct Cell {
     #[serde(rename = "v")]
@@ -327,6 +328,8 @@ pub struct Cell {
     pub tip: Option<Shown>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meter: Option<Meter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
 }
 
 impl Cell {

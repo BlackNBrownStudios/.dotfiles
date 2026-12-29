@@ -1436,6 +1436,7 @@ impl Rail {
 mod action_tests;
 #[cfg(test)]
 mod age_tests;
+pub mod figures;
 pub mod lanes;
 mod strip;
 pub use strip::{stats, StageRow};
