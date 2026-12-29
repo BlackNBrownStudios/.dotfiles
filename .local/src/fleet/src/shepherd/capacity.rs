@@ -4,6 +4,7 @@
 //! slot, DARK). `fleet-sessions escalate` runs it after the page it records.
 
 use super::sys;
+use crate::board_keys::{NOTES_ADD_GATED, NOTES_ADD_OUTBOX, NOTES_ADD_TWIN};
 use crate::json::Value;
 use std::path::Path;
 
@@ -11,8 +12,6 @@ use std::path::Path;
 const BOARD: &str = "home-config"; // mechanism: the repo that defines the runners
 /// The writer `notes` vouches for by its parent's name (`--origin` of an automated add).
 const ORIGIN: &str = "fleet-sessions"; // mechanism: this binary's name
-const NOTES_TWIN: i32 = 3; // mechanism: notes ptask add: an open row has this cause already
-const NOTES_OUTBOX: i32 = 4; // mechanism: notes ptask add: filed to the outbox for triage
 
 /// The row a finding files: its title and cause and its detail lines.
 struct Row {
@@ -61,22 +60,22 @@ fn row_of(f: &Value) -> Option<Row> {
 /// `notes ptask add` filed the row, sent it to the outbox, or found the open row with its cause:
 /// a row answers the finding in each.
 fn answered(rc: i32) -> bool {
-    matches!(rc, 0 | NOTES_TWIN | NOTES_OUTBOX)
+    matches!(rc, 0 | NOTES_ADD_TWIN | NOTES_ADD_OUTBOX)
 }
 
 /// File the runner-capacity row of the open finding `fact` names, when it is one, and record it
-/// in `bench` as `filed-row`. Best effort, as the page is: what failed is said on stderr.
-pub fn file_row(fact: &str, bench: &Path, now: i64) {
-    let open = match crate::bench_store::findings::open_now() {
-        Ok((open, _)) => open,
-        Err(e) => return eprintln!("fleet-sessions: runner-capacity row: findings unread: {e}"),
-    };
+/// in `bench` as `filed-row`. The page is out by then, so a row not filed is the error returned,
+/// for the escalation to exit 1 on: with no `filed-row` the episode stays DARK in `fleet-bench
+/// loop`, which `loop_dark` counts, so nothing hides a lost row.
+pub fn file_row(fact: &str, bench: &Path, now: i64) -> Result<(), String> {
+    let (open, _) = crate::bench_store::findings::open_now()
+        .map_err(|e| format!("runner-capacity row for {fact}: findings unread: {e}"))?;
     let Some(r) = open
         .iter()
         .filter(|f| f.at("fact").as_str() == Some(fact))
         .find_map(row_of)
     else {
-        return;
+        return Ok(());
     };
     let mut w = vec![
         "notes",
@@ -98,16 +97,14 @@ pub fn file_row(fact: &str, bench: &Path, now: i64) {
     w.extend(["--", r.title.as_str()]);
     let out = sys::run_both(sys::cmd(&w));
     if !answered(out.rc) {
-        return eprintln!(
-            "fleet-sessions: runner-capacity row for {fact} not filed (notes exit {}): {}",
+        return Err(format!(
+            "runner-capacity row for {fact} not filed (notes exit {}): {}",
             out.rc, out.out
-        );
+        ));
     }
-    if let Err(e) =
-        crate::bench_store::respond_in(bench, now, fact, "shepherd", "filed-row", &r.title)
-    {
-        eprintln!("fleet-sessions: runner-capacity row filed, its response not recorded: {e}");
-    }
+    crate::bench_store::respond_in(bench, now, fact, "shepherd", "filed-row", &r.title).map_err(
+        |e| format!("runner-capacity row for {fact} filed, its response not recorded: {e}"),
+    )
 }
 
 #[cfg(test)]
@@ -142,7 +139,7 @@ mod tests {
 
     #[test]
     fn a_filed_an_outboxed_or_a_twin_row_answers_and_a_refusal_does_not() {
-        assert!(answered(0) && answered(NOTES_TWIN) && answered(NOTES_OUTBOX));
-        assert!(!answered(1) && !answered(6) && !answered(127));
+        assert!(answered(0) && answered(NOTES_ADD_TWIN) && answered(NOTES_ADD_OUTBOX));
+        assert!(!answered(1) && !answered(NOTES_ADD_GATED) && !answered(127));
     }
 }

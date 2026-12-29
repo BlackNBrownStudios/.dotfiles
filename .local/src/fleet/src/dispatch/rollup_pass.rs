@@ -14,6 +14,7 @@
 use super::rollup;
 use super::sys::{self, TOOL};
 use crate::ask::sys::{run, Opt};
+use crate::board_keys::{NOTES_ADD_GATED, NOTES_ADD_OUTBOX, NOTES_ADD_TWIN};
 use crate::call::{emit, say};
 use crate::clock;
 use crate::dispatch_constants::{
@@ -21,10 +22,6 @@ use crate::dispatch_constants::{
 };
 use crate::json::{self, Value};
 use std::io::ErrorKind;
-
-const NOTES_OUTBOX: i32 = 4; // mechanism: notes ptask add: filed to the outbox
-const NOTES_TWIN: i32 = 3; // mechanism: notes ptask add: refused as a twin of an open row
-const NOTES_GATED: i32 = 6; // mechanism: notes ptask add: held by the board's daily cap
 
 struct Pass {
     dry: bool,
@@ -431,16 +428,16 @@ fn file(p: &Pass, [kind, c, title, n, pairs, hs, why]: [&str; 7]) -> Filed {
     ]);
     let rc = run(&words, &Opt::silent()).code;
     match rc {
-        0 | NOTES_OUTBOX => {
+        0 | NOTES_ADD_OUTBOX => {
             emit(format!("filed: {title} ({n} since {}: {pairs})", p.day()));
             sys::logline(&format!("rollup: filed {title} ({n}: {pairs})"));
             Filed::Yes
         }
-        NOTES_TWIN => {
+        NOTES_ADD_TWIN => {
             emit(format!("joined its twin, which notes refused it as (or the item that owns its cause holds it): {title}"));
             Filed::Yes
         }
-        NOTES_GATED => {
+        NOTES_ADD_GATED => {
             emit(format!(
                 "held by the {} board's daily cap, filed again next night: {title}",
                 p.board

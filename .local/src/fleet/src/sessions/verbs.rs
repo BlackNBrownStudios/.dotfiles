@@ -222,9 +222,11 @@ pub(super) fn ledger(conf: &Conf, op: &str, words: &[String]) -> i32 {
         "mark-release" => l.mark_release(sid, now()),
         "mark" => l.mark(sid, fact, now()),
         _ => match crate::bench_store::bench_write_dir() {
-            Ok(bench) => l.escalate(sid, fact, &bench, now()).map(|()| {
-                if let Some(key) = crate::shepherd::marks::human_finding(sid, fact) {
-                    crate::shepherd::capacity::file_row(key, &bench, now());
+            Ok(bench) => l.escalate(sid, fact, &bench, now()).and_then(|()| {
+                match crate::shepherd::marks::human_finding(sid, fact) {
+                    Some(key) => crate::shepherd::capacity::file_row(key, &bench, now())
+                        .map_err(|why| Refused(1, format!("fleet-sessions: {why}"))),
+                    None => Ok(()),
                 }
             }),
             Err(why) => Err(Refused(1, why)),

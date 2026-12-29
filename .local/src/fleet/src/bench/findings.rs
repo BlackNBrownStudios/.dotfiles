@@ -271,7 +271,8 @@ impl Pool<'_> {
     /// another binding: off, node room, a set's listener, a pin, labels or admission.
     fn over_matching(&self, bind: &str) -> bool {
         bind == "capacity"
-            && self.ms.is_some()
+            && self.ms.is_some_and(|s| s > 0.0)
+            && self.mu.is_some()
             && !self.pod_backed()
             && !self.set_idle()
             && !pinned(self)
