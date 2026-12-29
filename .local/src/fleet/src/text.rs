@@ -32,7 +32,8 @@ pub fn dash(s: &str) -> &str {
     }
 }
 
-/// The newline-ended records of `text`, a blank one kept; none of an empty text.
+/// The records of `text` as awk reads them: split on `\n` alone, so a `\r` stays and a blank one is
+/// kept; none of an empty text.
 pub fn records(text: &str) -> impl Iterator<Item = &str> {
     text.strip_suffix('\n')
         .unwrap_or(text)
