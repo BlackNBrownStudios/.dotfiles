@@ -503,29 +503,34 @@ mod tests {
         answer_with(q, None)
     }
 
+    /// The agent's row and the human's.
+    fn two_rows() -> Vec<Row> {
+        vec![
+            Row {
+                project: Some("dotfiles".into()),
+                owner: Some("agent".into()),
+                state: "open".into(),
+                id: Some("ar-1".into()),
+                row_text: "fix(x): one".into(),
+                raw_line: "- [ ] one".into(),
+                ..Row::default()
+            },
+            Row {
+                project: Some("dotfiles".into()),
+                owner: Some("human".into()),
+                state: "open".into(),
+                id: Some("ar-2".into()),
+                row_text: "fix(x): two".into(),
+                raw_line: "- [ ] two".into(),
+                ..Row::default()
+            },
+        ]
+    }
+
     fn answer_with(q: &TasksQuery, totals: Option<Value>) -> Value {
         let feed = Feed {
             totals: totals.map(|t| serde_json::from_value(t).unwrap()),
-            rows: vec![
-                Row {
-                    project: Some("dotfiles".into()),
-                    owner: Some("agent".into()),
-                    state: "open".into(),
-                    id: Some("ar-1".into()),
-                    row_text: "fix(x): one".into(),
-                    raw_line: "- [ ] one".into(),
-                    ..Row::default()
-                },
-                Row {
-                    project: Some("dotfiles".into()),
-                    owner: Some("human".into()),
-                    state: "open".into(),
-                    id: Some("ar-2".into()),
-                    row_text: "fix(x): two".into(),
-                    raw_line: "- [ ] two".into(),
-                    ..Row::default()
-                },
-            ],
+            rows: two_rows(),
             day: "2026-12-07".into(),
             ..Feed::default()
         };

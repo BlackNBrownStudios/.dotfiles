@@ -1292,19 +1292,8 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
         ids.sort();
         ids
     };
-    assert_eq!(
-        Row::STATES[..8],
-        [
-            "mine",
-            "agents",
-            "ready",
-            "blocked",
-            "scheduled",
-            "epics",
-            "tree",
-            "all"
-        ]
-    );
+    let chips = Row::STATES[..8].join(" ");
+    assert_eq!(chips, "mine agents ready blocked scheduled epics tree all");
     // NEGATIVE CONTROL: at HEAD the first chip was `all`, every owner's tasks open and closed.
     assert_eq!(on("", ""), ["ar-2", "ar-3"], "your open tasks, no epic");
     assert_eq!(

@@ -243,6 +243,14 @@ impl TaskView {
         self.ask(label, on(&r, verb))
     }
 
+    /// The table's `s`, which is Start here; past HEADER are terms with no column to mark.
+    fn next_sort(&mut self) {
+        self.table.key::<Row>(KeyCode::Char('s'));
+        while (self.table.mark::<Row>()).is_some_and(|(at, _)| at >= HEADER.len()) {
+            self.table.key::<Row>(KeyCode::Char('s'));
+        }
+    }
+
     /// `page` is the body's height, for PgUp/PgDn.
     pub fn key(&mut self, k: KeyEvent, f: Option<&Feed>, page: usize) -> Ask {
         if let Some(p) = self.prompt.as_mut() {
@@ -283,17 +291,7 @@ impl TaskView {
             KeyCode::Char('/' | 'S') => {
                 self.table.key::<Row>(k.code);
             }
-            // The table's `s`, which is Start here; past HEADER are terms with no column to mark.
-            KeyCode::Char('c') => {
-                self.table.key::<Row>(KeyCode::Char('s'));
-                while self
-                    .table
-                    .mark::<Row>()
-                    .is_some_and(|(at, _)| at >= HEADER.len())
-                {
-                    self.table.key::<Row>(KeyCode::Char('s'));
-                }
-            }
+            KeyCode::Char('c') => self.next_sort(),
             KeyCode::Esc => {
                 self.table.clear();
                 self.said = None;
@@ -813,6 +811,15 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn f_steps_past_the_groups_no_record_counts() {
+        let f = fixture();
+        let mut v = every_owner();
+        v.table.view.state = "agents".into();
+        v.key(key('f'), Some(&f), 10);
+        assert_eq!(v.table.view.state, "epics", "their chips are not drawn");
+    }
+
+    #[test]
     fn the_view_keys_go_through_the_table_and_the_row_keys_stay_the_rows() {
         let f = fixture();
         let mut v = every_owner();
@@ -843,12 +850,6 @@ pub(crate) mod tests {
         // f steps the chips, c the sort column, S its direction; s is still Start.
         v.key(key('f'), Some(&f), 10);
         assert_eq!(v.table.view.state, "agents", "f steps from mine to agents");
-        v.key(key('f'), Some(&f), 10);
-        assert!(
-            !["ready", "blocked", "scheduled"].contains(&v.table.view.state.as_str()),
-            "f steps past a group no record counts, whose chip is not drawn: {}",
-            v.table.view.state
-        );
         v.key(KeyEvent::from(KeyCode::Esc), Some(&f), 10);
         v.key(key('c'), Some(&f), 10);
         assert_eq!(v.table.view.sort, "section");
