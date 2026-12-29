@@ -286,8 +286,9 @@ fn show_changelog(
 }
 
 /// The project's release tags newest first and the glob that read them: a game with no release
-/// family yet reads its per-build tags, as history does. None when it has neither; Err when git
-/// does not list the checkout's tags, which is not the same as having none.
+/// family yet reads its per-build tags, as history does. None when it has neither and declares
+/// neither; Err when git does not list the checkout's tags, which is not the same as having none,
+/// or when a declared tagGlob or buildTags matches nothing (a checkout that has not fetched them).
 fn release_tags(proj: &str, s: &scope::Scope) -> Result<Option<(Vec<String>, String)>, String> {
     // Resolved here, so prev_tag reads the glob these tags came by without probing the ladder again.
     let glob = tags::tag_glob(&s.repo, proj, s.scoped, &s.glob);
@@ -303,6 +304,17 @@ fn release_tags(proj: &str, s: &scope::Scope) -> Result<Option<(Vec<String>, Str
     }
     if !tags::git(&s.repo, &["tag", "--list"]).0 {
         return Err(format!("{proj}: git did not list the tags of {}", s.repo));
+    }
+    // A project that names its tag line ships by tags, so zero is a checkout behind, not a board.
+    if !s.glob.is_empty() || !s.builds.is_empty() {
+        let b = if s.builds.is_empty() {
+            ""
+        } else {
+            " and no build tags"
+        };
+        return Err(format!(
+            "{proj} has no release tags{b} though it declares them: fetch the checkout's tags"
+        ));
     }
     Ok(None)
 }

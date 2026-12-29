@@ -523,6 +523,12 @@ EOF
   NOTES_FAIL=1 run "$RS" changelog web
   assert_failure 2
   assert_output --partial 'its board was not read'
+  # Negative control: a declared tagGlob that matches nothing is a checkout behind, never the board.
+  jq '.trackers.web.tagGlob = "web-v*"' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  run "$RS" changelog web
+  assert_failure 2
+  assert_output --partial 'web has no release tags though it declares them'
+  jq 'del(.trackers.web.tagGlob)' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
   # Negative control: one release tag, and the board is not read at all.
   ship "first (#1)" web-v1.0.0
   NOTES_FAIL=1 run cl web
