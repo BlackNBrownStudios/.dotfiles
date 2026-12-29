@@ -653,8 +653,8 @@ live_canaries() {
 # an opencode harness with a source, each classified once by item_end into PROVIDER_ENDS. A run that
 # ended `provider` holds its source until its end plus the harness's provider_hold_min
 # (DISPATCH_PROVIDER_HOLD_MIN when it names none). One ledger row a run, dropped once the run is older
-# than the window; an item whose trainee or direct run was sent back on a provider end (`trainee-reject --end provider`, agent claude)
-# carries ladder_provider_end:, read in any state as that run on its `trainee:`/`direct:` harness, its hold counted from the stamp: the
+# than the window; an item whose trainee run was sent back on a provider end (`trainee-reject --end provider`, agent claude)
+# carries ladder_provider_end:, read in any state as that run on its `trainee:` harness, its hold counted from the stamp: the
 # end_reason: a start clears is gone once a kick restarts the row on claude before a pass reads it (ar-10063, ar-11966); a run item_end cannot read (a worker that does not answer) is asked again next pass.
 # The scan is the dispatcher's, so a hold covers runs on every fleet worker, which a worker's own tail could not.
 provider_hold_scan() {
@@ -690,12 +690,11 @@ provider_hold_scan() {
     agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.end_reason == "provider" or (.ladder_provider_end // "") != "")'
     agent-queue list --json --state running 2>/dev/null | jq -c 'select((.ladder_provider_end // "") != "")'; } |
     jq -c --slurpfile H "$HARNESSES" '
-      # A ladder run sent back on a provider end is on claude, its harness the `trainee:` or `direct:` stamp and its end the
+      # A trainee run sent back on a provider end is on claude, its harness the `trainee:` stamp and its end the
       # ladder_provider_end: stamp, so that run is what is read, whatever claude ran or ended since. A claude run'"'"'s own end
       # is no refusal of the ladder'"'"'s source (ar-4264: 9 ocfree trainee runs ended on a refusal with no hold, since the scan read the claude item).
-      (([.trainee, .direct] | map(select(. != null and . != "")) | first // "") as $ladder
-       | if (.ladder_provider_end // "") != "" and $ladder != ""
-         then .agent = ($ladder | split(":")[0]) | .end_reason = "provider" | .scan_end = .ladder_provider_end | .scan_run = .ladder_provider_end else . end)
+      (if (.ladder_provider_end // "") != "" and (.trainee // "") != ""
+         then .agent = (.trainee | split(":")[0]) | .end_reason = "provider" | .scan_end = .ladder_provider_end | .scan_run = .ladder_provider_end else . end)
       | select(.agent != null and ($H[0].harnesses[.agent].source // null) != null and (($H[0].harnesses[.agent].launcher // "") | IN("opencode", "agy")))' 2>/dev/null)
   mkdir -p "${PROVIDER_ENDS%/*}" && for key in "${!keep[@]}"; do [ -z "${keep[$key]}" ] || printf '%s\t%s\n' "$key" "${keep[$key]}"; done >"$PROVIDER_ENDS.tmp" &&
     mv "$PROVIDER_ENDS.tmp" "$PROVIDER_ENDS"

@@ -114,15 +114,9 @@ LOG
   provider_hold_scan
   run provider_hold_why go
   assert_failure
-  # A direct run sent back on a provider end holds its source like a trainee's.
-  rm -f "$PROVIDER_ENDS"
-  agent-queue set tr trainee= direct=go:glm end_reason=provider "ladder_provider_end=$(date -u +%FT%TZ)" >/dev/null; tr_sessions ses_evald
-  provider_hold_scan
-  run provider_hold_why go
-  assert_success
   # A trainee item sent back on a non-provider end holds nothing.
   rm -f "$PROVIDER_ENDS"
-  agent-queue set tr direct= trainee=go:glm end_reason=timeout ladder_provider_end= >/dev/null; tr_sessions ses_evalt
+  agent-queue set tr end_reason=timeout >/dev/null; tr_sessions ses_evalt
   provider_hold_scan
   run provider_hold_why go
   assert_failure
