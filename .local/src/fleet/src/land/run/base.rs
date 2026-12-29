@@ -118,6 +118,20 @@ impl Land {
         self.c.fj.is_empty() && (self.policy().queue || self.policy().unread)
     }
 
+    /// The `base` gate, before the checks: an outage landing's own gate, a queue base's conflict read, else the merge of
+    /// a base that moved under a head whose checks are not live.
+    pub(super) fn base_gate(&mut self) -> Gate {
+        if self.c.outage {
+            self.outage_gate()
+        } else if self.queue_base() {
+            self.queue_conflict()
+        } else if !self.head_checks_live() {
+            self.catch_up(Up::Before).map(drop)
+        } else {
+            Ok(())
+        }
+    }
+
     /// Whether the merge goes through the base's merge queue. Its merge_group run tests the head merged with the base
     /// and the PRs ahead of it, so no merge-up is pushed before or after the checks, and landers take no turns: the
     /// queue orders them (~/.local/src/docs/ci.md, Gate correctness).

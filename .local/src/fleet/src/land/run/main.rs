@@ -9,12 +9,9 @@ use std::time::Instant;
 use agent_core::forge::remote::{url_host, url_repo};
 
 use super::args::{self, Args};
-use super::base::Up;
 use super::{outage, place, Gate, Knobs, Land};
 use crate::land::gate::ctx::{cut, last, run, Ctx};
-use crate::land::gate::{
-    die, fail, handoff, hold, item, overlay, pin, quarantine, review, split, tree, validate,
-};
+use crate::land::gate::{die, fail, handoff, item, review, tree};
 use crate::land::plumb::lastline;
 use crate::queue::planscan::realpath_m;
 use crate::{plans, signals};
@@ -151,6 +148,7 @@ impl Land {
             row: None,
             part_row: None,
             land_phases: Vec::new(),
+            gates: None,
         }
     }
 
@@ -172,11 +170,24 @@ impl Land {
         self.finish()
     }
 
-    /// The gates and checks ahead of the merge: where a rebuilt agent-core can fail a step the old code runs.
+    /// The gates and checks ahead of the merge, in the factory definition's order: where a rebuilt agent-core can fail a
+    /// step the old code runs.
     // gate: none
     fn before_merge(&mut self) -> Gate {
-        self.gates()?;
-        self.checked()
+        let open = item::record_open(&self.c);
+        // A fresh run before the merge keeps the open_pr its first run read, before that run put this PR there.
+        if crate::var("AGENT_LAND_RERUN").is_empty() {
+            self.prior_open = open;
+        }
+        let tool = format!("{}/fleet-dispatch", self.c.land_bin);
+        let (rc, tier, _) = run(std::process::Command::new(tool).args(["item-tier", &self.c.item]));
+        self.c.tier = if rc == 0 { tier } else { TIER_UNREAD.into() };
+        self.ordered_gates()?;
+        if self.c.outage {
+            self.outage_note()?;
+        }
+        self.c.method = tree::merge_method(&self.c)?;
+        Ok(())
     }
 
     /// Everything read before the PR: the item, the checkout, the forge and the plan. A dry run ends here.
@@ -195,6 +206,7 @@ impl Land {
             self.reopen_returned()?;
         }
         self.c.project = self.c.of("project");
+        self.read_definition()?;
         self.on_forge()?;
         self.set_row();
         self.hand_plan();
@@ -356,7 +368,7 @@ impl Land {
         self.c.done_as = self.item_pr_gate()?;
         if self.c.done_as.is_empty() {
             self.settle_prior()?;
-            split::gate(&self.c)?;
+            self.owned_gates()?;
         }
         if merged {
             self.own_merged()?;
@@ -366,67 +378,6 @@ impl Land {
         self.c.landed = merged;
         self.stamp_item()?;
         self.link_task_row()
-    }
-
-    /// The gates that need no check result, cheapest first, before anything waits.
-    // gate: none
-    fn gates(&mut self) -> Gate {
-        let open = item::record_open(&self.c);
-        // A fresh run before the merge keeps the open_pr its first run read, before that run put this PR there.
-        if crate::var("AGENT_LAND_RERUN").is_empty() {
-            self.prior_open = open;
-        }
-        let tool = format!("{}/fleet-dispatch", self.c.land_bin);
-        let (rc, tier, _) = run(std::process::Command::new(tool).args(["item-tier", &self.c.item]));
-        self.c.tier = if rc == 0 { tier } else { TIER_UNREAD.into() };
-        review::gate(&self.c)?;
-        hold::gate(&self.c)?;
-        item::loose(&self.c)?;
-        if self.c.outage {
-            self.outage_gate()?;
-        } else if self.queue_base() {
-            self.queue_conflict()?;
-        } else if !self.head_checks_live() {
-            self.catch_up(Up::Before)?;
-        }
-        review::workflow(&self.c)?;
-        pin::gate(&self.c)?;
-        quarantine::gate(&self.c)?;
-        tree::shape(&self.c)?;
-        tree::subtract(&self.c)?;
-        tree::dups(&self.c)
-    }
-
-    /// The checks, on a head the base has not moved under, then the gates that judge the head that merges.
-    // gate: none
-    fn checked(&mut self) -> Gate {
-        if self.c.outage {
-            self.outage_run()?;
-        } else {
-            self.wait_checks()?;
-            if self.queue_base() {
-                self.queue_conflict()?;
-            } else {
-                let mut waits = self.before_waits;
-                while self.catch_up(Up::After(waits))? {
-                    self.wait_checks()?;
-                    waits += 1;
-                }
-            }
-        }
-        self.c.head = self.here();
-        // Before the gates below: it may wait long for the host's build slot, and a hold set meanwhile stops the merge.
-        overlay::gate(&self.c)?;
-        hold::gate(&self.c)?;
-        pin::gate(&self.c)?;
-        quarantine::gate(&self.c)?;
-        validate::gate(&mut self.c)?;
-        if self.c.outage {
-            self.outage_note()?;
-        }
-        self.red_main_wait()?;
-        self.c.method = tree::merge_method(&self.c)?;
-        Ok(())
     }
 
     // gate: none

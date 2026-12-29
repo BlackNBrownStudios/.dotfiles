@@ -13,6 +13,7 @@ mod head;
 mod item;
 mod main;
 pub(super) mod one;
+mod order;
 mod outage;
 mod place;
 mod record;
@@ -193,6 +194,8 @@ struct Land {
     part_row: Option<record::PartRow>,
     /// Each plan phase this landing finishes, as (plan, N).
     land_phases: Vec<(String, String)>,
+    /// The gates of the factory definition this landing runs on, read once its project is known.
+    gates: Option<agent_core::factory::Gates>,
 }
 
 /// SECS as a refusal says it: seconds under two minutes, else whole minutes.

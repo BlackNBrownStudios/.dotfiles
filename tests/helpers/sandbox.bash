@@ -82,6 +82,9 @@ export SETTINGS_REGISTRY="$TESTS_DIR/fixtures/settings/settings.json"
 # The stage registry (~/.config/agentctl/flow.json, private): `notes ingest record` refuses every chain write
 # without it, so every suite reads the public fixture, which flow_registry.bats keeps equal to the private file.
 export AGENT_FLOW_FILE="$TESTS_DIR/fixtures/flow/flow.json"
+# The factory definition (~/.config/agentctl/factory, private): agent-land runs its gates from it and stops
+# without it, so every suite reads the public fixture, which factory_definition.bats keeps equal to the private file.
+export AGENT_FACTORY_DIR="$TESTS_DIR/fixtures/factory/factory"
 unset SETTINGS_OVERRIDES SETTINGS_HISTORY SETTINGS_NOW
 
 # sandbox_worlds -- the manifests the fleet scripts ask `tmux-world` about: agents on lab, the

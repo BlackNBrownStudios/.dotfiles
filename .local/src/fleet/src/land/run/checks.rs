@@ -1,5 +1,6 @@
 //! The checks step: the wait for the PR's checks to run green on the head, on GitHub or Forgejo.
 
+use super::base::Up;
 use super::{names, Gate, Land};
 use crate::json::{self, Value};
 use crate::land::checks::TIMED_OUT;
@@ -80,6 +81,26 @@ fn lists_all(rollup: &Value, checks: &[Value]) -> bool {
 }
 
 impl Land {
+    /// The `checks` gate: the checks, on a head the base has not moved under; the gates after it judge that head.
+    pub(super) fn checks_gate(&mut self) -> Gate {
+        if self.c.outage {
+            self.outage_run()?;
+        } else {
+            self.wait_checks()?;
+            if self.queue_base() {
+                self.queue_conflict()?;
+            } else {
+                let mut waits = self.before_waits;
+                while self.catch_up(Up::After(waits))? {
+                    self.wait_checks()?;
+                    waits += 1;
+                }
+            }
+        }
+        self.c.head = self.here();
+        Ok(())
+    }
+
     /// The wait for the PR's checks, on whichever forge holds it.
     pub(super) fn wait_checks(&mut self) -> Gate {
         let deadline = self.secs() + self.k.wait_timeout;
