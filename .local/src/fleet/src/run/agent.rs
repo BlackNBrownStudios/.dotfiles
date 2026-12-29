@@ -41,13 +41,8 @@ fn sha(file: &str) -> String {
 /// Agent `name`'s conf, checked: its NAME, its JSON schema, its call context, its role and that
 /// each PROMPT file expands.
 pub(crate) fn load(name: &str) -> Result<Agent, Exit> {
-    let named = name
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    let named = name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
     if !named {
         return Err(die(format!("--agent '{name}' is not an agent name")));
     }
@@ -60,9 +55,7 @@ pub(crate) fn load(name: &str) -> Result<Agent, Exit> {
     let v = |k: &str| confs.var(name, k).map_err(die);
     let set = v("NAME")?;
     if set != name {
-        return Err(die(format!(
-            "agent conf {shown} has NAME='{set}', not '{name}'"
-        )));
+        return Err(die(format!("agent conf {shown} has NAME='{set}', not '{name}'")));
     }
     let mut a = Agent {
         name: name.into(),
@@ -81,39 +74,37 @@ pub(crate) fn load(name: &str) -> Result<Agent, Exit> {
         ..Agent::default()
     };
     let [call, day, hour] = crate::budget::conf(name);
-    for (k, val) in [
-        ("BUDGET_CALL_USD", call),
-        ("BUDGET_DAY_USD", day),
-        ("MAX_CALLS_HOUR", hour),
-    ] {
+    for (k, val) in [("BUDGET_CALL_USD", call), ("BUDGET_DAY_USD", day), ("MAX_CALLS_HOUR", hour)] {
         std::env::set_var(k, val);
     }
-    if !a.schema.is_empty() && !super::json_file(&a.schema) {
-        return Err(die(format!(
-            "agent '{name}' SCHEMA={} is not a readable JSON file",
-            a.schema
-        )));
-    }
-    if !matches!(a.call_context.as_str(), "" | "lean") {
-        return Err(die(format!(
-            "agent '{name}' CALL_CONTEXT='{}' is not empty or lean ({shown})",
-            a.call_context
-        )));
-    }
-    if a.role.is_empty() {
-        return Err(die(format!("agent '{name}' declares no ROLE ({shown})")));
-    }
     a.prompts = colon_list(&v("PROMPT")?);
-    if let Some(p) = a.prompts.iter().find(|p| expanded(p).is_err()) {
-        return Err(die(format!(
-            "agent '{name}' PROMPT={p} is not readable ({shown})"
-        )));
-    }
+    a.check(&shown)?;
     if let [one] = a.prompts.as_slice() {
         a.prompt = one.clone();
         a.sha = sha(one);
     }
     Ok(a)
+}
+
+impl Agent {
+    /// The conf's schema reads as JSON, its call context is known, it names a role, and each
+    /// PROMPT file expands; `shown` is the conf's path for the refusal.
+    fn check(&self, shown: &str) -> Result<(), Exit> {
+        let name = &self.name;
+        if !self.schema.is_empty() && !super::json_file(&self.schema) {
+            return Err(die(format!("agent '{name}' SCHEMA={} is not a readable JSON file", self.schema)));
+        }
+        if !matches!(self.call_context.as_str(), "" | "lean") {
+            return Err(die(format!("agent '{name}' CALL_CONTEXT='{}' is not empty or lean ({shown})", self.call_context)));
+        }
+        if self.role.is_empty() {
+            return Err(die(format!("agent '{name}' declares no ROLE ({shown})")));
+        }
+        if let Some(p) = self.prompts.iter().find(|p| expanded(p).is_err()) {
+            return Err(die(format!("agent '{name}' PROMPT={p} is not readable ({shown})")));
+        }
+        Ok(())
+    }
 }
 
 /// Whether the runner switch lets the agent call: `no` and a malformed override both stop it

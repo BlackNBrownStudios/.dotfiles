@@ -167,6 +167,15 @@ pub(crate) fn rc_of(s: std::process::ExitStatus) -> i32 {
     s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))
 }
 
+/// The exit a command that could not start takes, as bash's: 127 not found, else 126.
+pub(crate) fn exec_rc(e: &std::io::Error) -> i32 {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        127
+    } else {
+        126
+    }
+}
+
 /// `${K:-default}`.
 pub(crate) fn var_or(k: &str, default: &str) -> String {
     env_set(k).unwrap_or_else(|| default.into())

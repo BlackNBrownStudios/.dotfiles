@@ -628,9 +628,7 @@ main() {
     mapfile -t v < <(agent-core budget conf inbox-plan)
     if over="$(BUDGET_DAY_USD="${v[1]:-}" MAX_CALLS_HOUR="${v[2]:-}" agent-core budget over inbox-plan)"; then
       say "at its budget, not started: $over"
-      # The stop is recorded once, with the reasons proof_why gathered, which it spends.
       agent-core budget skip inbox-plan "$over" "${_AGENT_PROOF_WHY[@]}" || true
-      _AGENT_PROOF_WHY=()
       return 0
     fi
     systemctl --user start --no-block agentctl@inbox-plan.service || { say "could not start inbox-plan"; return 1; }

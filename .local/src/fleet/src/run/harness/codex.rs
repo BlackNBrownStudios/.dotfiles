@@ -135,17 +135,13 @@ fn fold(events: &str, model: &str, schema: bool) -> String {
     r.to_json()
 }
 
-pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
-    let model = crate::var("ANTHROPIC_MODEL");
-    if !model.is_empty() && family_of(&model) != "openai" {
-        eprintln!("agentctl-run: model '{model}' is not a Codex model; set MODEL to an OpenAI id for HARNESS=codex.");
-        return Ok(2);
-    }
+/// The codex exec flags: the model, the role as sandbox and feature flags, its MCP set and schema.
+fn flags(call: &Call, held: &Held, model: &str, schema: &str) -> Result<Vec<String>, Exit> {
     let role = &call.role;
     let mut flags: Vec<String> = Vec::new();
     let mut add = |f: &[&str]| flags.extend(f.iter().map(|s| s.to_string()));
     if !model.is_empty() {
-        add(&["-m", &model]);
+        add(&["-m", model]);
     }
     if role.write == "no" {
         add(&["--sandbox", "read-only"]);
@@ -166,11 +162,21 @@ pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
             add(&["-c", &o]);
         }
     }
-    let schema = crate::var("AGENT_SCHEMA");
     if !schema.is_empty() {
-        add(&["--output-schema", &schema]);
+        add(&["--output-schema", schema]);
     }
     add(&["--skip-git-repo-check", "--color", "never"]);
+    Ok(flags)
+}
+
+pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
+    let model = crate::var("ANTHROPIC_MODEL");
+    if !model.is_empty() && family_of(&model) != "openai" {
+        eprintln!("agentctl-run: model '{model}' is not a Codex model; set MODEL to an OpenAI id for HARNESS=codex.");
+        return Ok(2);
+    }
+    let schema = crate::var("AGENT_SCHEMA");
+    let flags = flags(call, held, &model, &schema)?;
     // Callers speak claude's dialect (-p "<prompt>"): the prompt goes in on stdin.
     let (text, rest) = prompt(&call.args);
     if call.explain {
@@ -180,18 +186,9 @@ pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
     let mut cmd = Command::new(bin());
     cmd.arg("exec");
     if named() {
-        cmd.arg("--json")
-            .args(&flags)
-            .args(&rest)
-            .arg("-")
-            .stdin(Stdio::from(stdin))
-            .stderr(Stdio::null());
+        cmd.arg("--json").args(&flags).args(&rest).arg("-").stdin(Stdio::from(stdin)).stderr(Stdio::null());
         let has_schema = !schema.is_empty();
-        return Ok(record(
-            "codex",
-            cmd,
-            Some(&|out: &str| fold(out, &model, has_schema)),
-        ));
+        return Ok(record("codex", cmd, Some(&|out: &str| fold(out, &model, has_schema))));
     }
     cmd.args(&flags).args(&rest).arg("-").stdin(Stdio::from(stdin));
     Ok(replace(cmd))

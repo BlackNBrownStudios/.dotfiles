@@ -135,10 +135,7 @@ fn replace(mut cmd: Command) -> i32 {
     let e = cmd.exec();
     let program = cmd.get_program().to_string_lossy().into_owned();
     eprintln!("agentctl-run: {program}: {e}");
-    match e.kind() {
-        std::io::ErrorKind::NotFound => 127,
-        _ => 126,
-    }
+    crate::exec_rc(&e)
 }
 
 /// Run a named call's `cmd` with its stdout captured, then record it in calls.jsonl and print the

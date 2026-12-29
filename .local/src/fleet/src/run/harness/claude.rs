@@ -31,16 +31,14 @@ fn hold_cmd() -> Command {
     c
 }
 
-pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
+/// The claude flags for this call: the role's tools, MCP set and sandbox settings, and for a print
+/// call its budget cap, schema and lean context. Also says whether the call runs lean.
+fn flags(call: &Call, held: &Held, print: bool) -> Result<(Vec<String>, bool), Exit> {
     let role = &call.role;
     let mcp = role.mcp_file()?;
     let mut denied = role.denied_tools();
     if let Some(drop) = crate::env_set("CLAUDE_AUTO_DROP_TOOLS") {
-        denied = [denied, drop]
-            .into_iter()
-            .filter(|d| !d.is_empty())
-            .collect::<Vec<_>>()
-            .join(",");
+        denied = [denied, drop].into_iter().filter(|d| !d.is_empty()).collect::<Vec<_>>().join(",");
     }
     let mut flags: Vec<String> = Vec::new();
     let mut add = |f: &[&str]| flags.extend(f.iter().map(|s| s.to_string()));
@@ -57,10 +55,6 @@ pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
     if call.sandbox.is_some() {
         add(&["--settings", &held.claude_settings]);
     }
-    let mut args = call.args.clone();
-    let print = args.iter().any(|a| a == "-p" || a == "--print");
-    // The -p value goes on stdin: an argument is capped at 128 KiB by the kernel.
-    let text = print_value(&args).map(|i| args.remove(i));
     let schema = crate::var("AGENT_SCHEMA");
     let cap = crate::budget::call_usd();
     if print && !cap.is_empty() {
@@ -82,6 +76,15 @@ pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
         std::env::set_var("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1");
     }
     add(&["--append-system-prompt", if print { PRINT_RULE } else { SESSION_RULE }]);
+    Ok((flags, lean))
+}
+
+pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
+    let mut args = call.args.clone();
+    let print = args.iter().any(|a| a == "-p" || a == "--print");
+    // The -p value goes on stdin: an argument is capped at 128 KiB by the kernel.
+    let text = print_value(&args).map(|i| args.remove(i));
+    let (flags, lean) = flags(call, held, print)?;
     if call.explain {
         explain("claude", &flags);
         if lean {
@@ -93,30 +96,15 @@ pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
         Some(t) => Some(input(t).map_err(|e| crate::run::die(format!("no stdin for claude: {e}")))?),
         None => None,
     };
-    let own = args
-        .iter()
-        .any(|a| a == "--output-format" || a.starts_with("--output-format="));
-    let sandboxed = call.sandbox.is_some();
-    if named() && print && !own {
-        let mut cmd = if sandboxed {
-            hold_cmd()
-        } else {
-            Command::new("claude")
-        };
-        cmd.args(["--output-format", "json"]).args(&flags).args(&args);
-        if let Some(f) = stdin {
-            cmd.stdin(Stdio::from(f));
-        }
-        return Ok(record("claude", cmd, None));
+    let own = args.iter().any(|a| a == "--output-format" || a.starts_with("--output-format="));
+    let recorded = named() && print && !own;
+    let mut cmd = if call.sandbox.is_some() { hold_cmd() } else { Command::new("claude") };
+    if recorded {
+        cmd.args(["--output-format", "json"]);
     }
-    let mut cmd = if sandboxed {
-        hold_cmd()
-    } else {
-        Command::new("claude")
-    };
     cmd.args(&flags).args(&args);
     if let Some(f) = stdin {
         cmd.stdin(Stdio::from(f));
     }
-    Ok(replace(cmd))
+    Ok(if recorded { record("claude", cmd, None) } else { replace(cmd) })
 }

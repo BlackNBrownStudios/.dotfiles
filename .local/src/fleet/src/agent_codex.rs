@@ -118,14 +118,7 @@ fn stream(args: &[String]) -> Run {
         Ok(c) => c,
         Err(e) => {
             eprintln!("agent-codex: {bin}: {e}");
-            return Run {
-                rc: if e.kind() == std::io::ErrorKind::NotFound {
-                    127
-                } else {
-                    126
-                },
-                ..run
-            };
+            return Run { rc: crate::exec_rc(&e), ..run };
         }
     };
     let mut reader = BufReader::new(rd);

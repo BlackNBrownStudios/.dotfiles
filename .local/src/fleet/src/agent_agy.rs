@@ -92,47 +92,36 @@ fn run(log: &str, cmd: &[String]) -> std::io::Result<i32> {
     let mut out = OpenOptions::new().append(true).open(log)?;
     let rc = match crate::spawn(&mut c) {
         Ok(mut child) => {
-            let mut reader = BufReader::new(child.stdout.take().expect("piped"));
-            let mut buf = Vec::new();
-            while reader.read_until(b'\n', &mut buf).is_ok_and(|n| n > 0) {
-                out.write_all(&buf)?;
-                let text = String::from_utf8_lossy(&buf);
-                if let Some(s) = show_line(text.trim_end_matches('\n')) {
-                    println!("{s}");
-                }
-                buf.clear();
-            }
+            pump(child.stdout.take().expect("piped"), &mut out)?;
             child.wait().map_or(1, rc_of)
         }
         Err(e) => {
             eprintln!("agent-agy: {}: {e}", cmd[0]);
-            if e.kind() == std::io::ErrorKind::NotFound {
-                127
-            } else {
-                126
-            }
+            crate::exec_rc(&e)
         }
     };
     let text = std::fs::read_to_string(&err).unwrap_or_default();
-    for l in text
-        .strip_suffix('\n')
-        .unwrap_or(&text)
-        .split('\n')
-        .filter(|_| !text.is_empty())
-    {
-        writeln!(
-            out,
-            "{}",
-            event("stderr", &format!(",\"text\":{}", json::quote(l)))
-        )?;
+    for l in text.strip_suffix('\n').unwrap_or(&text).split('\n').filter(|_| !text.is_empty()) {
+        writeln!(out, "{}", event("stderr", &format!(",\"text\":{}", json::quote(l))))?;
     }
     let _ = std::fs::remove_file(&err);
-    writeln!(
-        out,
-        "{}",
-        event("exit", &format!(",\"rc\":{rc},\"at\":{}", now()))
-    )?;
+    writeln!(out, "{}", event("exit", &format!(",\"rc\":{rc},\"at\":{}", now())))?;
     Ok(rc)
+}
+
+/// CMD's stdout into the log as written, each line shown readable as it comes.
+fn pump(stdout: impl std::io::Read, out: &mut std::fs::File) -> std::io::Result<()> {
+    let mut reader = BufReader::new(stdout);
+    let mut buf = Vec::new();
+    while reader.read_until(b'\n', &mut buf).is_ok_and(|n| n > 0) {
+        out.write_all(&buf)?;
+        let text = String::from_utf8_lossy(&buf);
+        if let Some(s) = show_line(text.trim_end_matches('\n')) {
+            println!("{s}");
+        }
+        buf.clear();
+    }
+    Ok(())
 }
 
 pub fn main(args: &[String]) -> i32 {

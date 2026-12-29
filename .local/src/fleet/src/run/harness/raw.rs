@@ -132,88 +132,18 @@ fn body(input: &str, system: &str) -> Option<String> {
     Some(b.to_json())
 }
 
-/// One chat call: the exit and the response JSON (what stdout would carry). The input goes
-/// through a file, never argv (a changelog outgrew ARG_MAX once, #264), and the key goes to curl as
-/// a config line on stdin, never argv, where any `ps` would show it.
+/// One chat call: the exit and the response JSON (what stdout would carry).
 fn chat(input: &str) -> (i32, String) {
-    let base = crate::var("LLM_BASE_URL");
-    if base.is_empty() {
-        eprintln!(
-            "agentctl-run: raw: route '{}' set no LLM_BASE_URL",
-            crate::var("ROUTE_NAME")
-        );
-        return (69, String::new());
-    }
-    let key = crate::var("LLM_API_KEY");
-    // In a curl config line a quote or backslash would be parsed, and a newline would end the line.
-    if key.contains(['"', '\\', '\n']) {
-        eprintln!("agentctl-run: raw: the key has a quote, backslash or newline");
-        return (78, String::new());
-    }
-    let messages = crate::var("RAW_MESSAGES");
-    if !messages.is_empty() && std::fs::File::open(&messages).is_err() {
-        eprintln!("agentctl-run: raw: cannot read RAW_MESSAGES {messages}");
-        return (78, String::new());
-    }
-    // The PROMPT file is the system message, unless its caller rendered it into the input.
-    let mut system = String::new();
-    let prompt = crate::var("AGENT_PROMPT");
-    if !prompt.is_empty() && crate::var("AGENT_PROMPT_RENDERED").is_empty() {
-        match crate::run::agent::expanded(&prompt) {
-            Ok(b) => system = String::from_utf8_lossy(&b).into_owned(),
-            Err(e) => {
-                eprintln!("agentctl-run: {e}");
-                return (78, String::new());
-            }
-        }
-    }
-    let Some(body) = body(input, &system) else {
-        eprintln!("agentctl-run: raw: RAW_MESSAGES or RAW_RESPONSE_FORMAT is not JSON");
-        return (78, String::new());
+    let (base, key, body) = match request(input) {
+        Ok(r) => r,
+        Err(rc) => return (rc, String::new()),
     };
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let dir = Scratch(std::env::temp_dir().join(format!("agentctl-raw.{}.{nonce}", std::process::id())));
+    let dir = Scratch(std::env::temp_dir().join(format!("agentctl-raw.{}.{}", std::process::id(), nonce())));
     if std::fs::create_dir(&dir.0).is_err() || std::fs::write(dir.0.join("body"), &body).is_err() {
         return (1, String::new());
     }
     let url = format!("{}/chat/completions", base.trim_end_matches('/'));
-    let out = dir.0.join("out");
-    let mut cmd = Command::new("curl");
-    if !key.is_empty() {
-        cmd.args(["-K", "-"]);
-    }
-    cmd.args(["-sS", "--max-time", &crate::var_or("RAW_TIMEOUT_S", "240"), "-o"])
-        .arg(&out)
-        .args(["-w", "%{http_code}", "-H", "Content-Type: application/json"]);
-    if let Some(tags) = crate::env_set("RAW_TAGS") {
-        cmd.args(["-H", &format!("x-litellm-tags: {tags}")]);
-    }
-    cmd.arg("--data-binary")
-        .arg(format!("@{}", dir.0.join("body").display()))
-        .arg(&url)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let (rc, code, err) = match crate::spawn(&mut cmd) {
-        Ok(mut child) => {
-            if let Some(mut i) = child.stdin.take() {
-                if !key.is_empty() {
-                    let _ = writeln!(i, "header = \"Authorization: Bearer {key}\"");
-                }
-            }
-            match child.wait_with_output() {
-                Ok(o) => (
-                    crate::rc_of(o.status),
-                    String::from_utf8_lossy(&o.stdout).into_owned(),
-                    String::from_utf8_lossy(&o.stderr).into_owned(),
-                ),
-                Err(e) => (1, String::new(), e.to_string()),
-            }
-        }
-        Err(e) => (127, String::new(), e.to_string()),
-    };
+    let (rc, code, err) = post(&url, &key, &dir.0);
     let code = if code.is_empty() { "000".to_string() } else { code };
     if let Some(f) = crate::env_set("RAW_STATUS_FILE") {
         let _ = std::fs::write(f, format!("{code}\n"));
@@ -222,11 +152,96 @@ fn chat(input: &str) -> (i32, String) {
         eprintln!("agentctl-run: raw: no answer from {url}: {}", err.replace('\n', " "));
         return (rc.max(1), String::new());
     }
-    let resp = std::fs::read_to_string(&out).unwrap_or_default();
-    let resp = resp.trim_end_matches('\n').to_string();
+    let resp = std::fs::read_to_string(dir.0.join("out")).unwrap_or_default();
+    reply(&code, resp.trim_end_matches('\n'), &key)
+}
+
+fn nonce() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+}
+
+/// The route's base URL, its key and the request body, or the exit a refusal takes.
+fn request(input: &str) -> Result<(String, String, String), i32> {
+    let base = crate::var("LLM_BASE_URL");
+    if base.is_empty() {
+        eprintln!("agentctl-run: raw: route '{}' set no LLM_BASE_URL", crate::var("ROUTE_NAME"));
+        return Err(69);
+    }
+    let key = crate::var("LLM_API_KEY");
+    // In a curl config line a quote or backslash would be parsed, and a newline would end the line.
+    if key.contains(['"', '\\', '\n']) {
+        eprintln!("agentctl-run: raw: the key has a quote, backslash or newline");
+        return Err(78);
+    }
+    let messages = crate::var("RAW_MESSAGES");
+    if !messages.is_empty() && std::fs::File::open(&messages).is_err() {
+        eprintln!("agentctl-run: raw: cannot read RAW_MESSAGES {messages}");
+        return Err(78);
+    }
+    // The PROMPT file is the system message, unless its caller rendered it into the input.
+    let mut system = String::new();
+    let prompt = crate::var("AGENT_PROMPT");
+    if !prompt.is_empty() && crate::var("AGENT_PROMPT_RENDERED").is_empty() {
+        let b = crate::run::agent::expanded(&prompt).map_err(|e| {
+            eprintln!("agentctl-run: {e}");
+            78
+        })?;
+        system = String::from_utf8_lossy(&b).into_owned();
+    }
+    let Some(body) = body(input, &system) else {
+        eprintln!("agentctl-run: raw: RAW_MESSAGES or RAW_RESPONSE_FORMAT is not JSON");
+        return Err(78);
+    };
+    Ok((base, key, body))
+}
+
+/// curl the body in `dir` to `url`, the reply into `dir`/out: the exit, the HTTP code and stderr.
+/// The input goes through a file, never argv (a changelog outgrew ARG_MAX once, #264), and the key
+/// goes to curl as a config line on stdin, never argv, where any `ps` would show it.
+fn post(url: &str, key: &str, dir: &std::path::Path) -> (i32, String, String) {
+    let mut cmd = Command::new("curl");
+    if !key.is_empty() {
+        cmd.args(["-K", "-"]);
+    }
+    cmd.args(["-sS", "--max-time", &crate::var_or("RAW_TIMEOUT_S", "240"), "-o"])
+        .arg(dir.join("out"))
+        .args(["-w", "%{http_code}", "-H", "Content-Type: application/json"]);
+    if let Some(tags) = crate::env_set("RAW_TAGS") {
+        cmd.args(["-H", &format!("x-litellm-tags: {tags}")]);
+    }
+    cmd.arg("--data-binary")
+        .arg(format!("@{}", dir.join("body").display()))
+        .arg(url)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = match crate::spawn(&mut cmd) {
+        Ok(c) => c,
+        Err(e) => return (127, String::new(), e.to_string()),
+    };
+    if let Some(mut i) = child.stdin.take() {
+        if !key.is_empty() {
+            let _ = writeln!(i, "header = \"Authorization: Bearer {key}\"");
+        }
+    }
+    match child.wait_with_output() {
+        Ok(o) => (
+            crate::rc_of(o.status),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        ),
+        Err(e) => (1, String::new(), e.to_string()),
+    }
+}
+
+/// An answered call's exit and printed response: a refused or failed call, or one with no content,
+/// exits 1 and says why.
+fn reply(code: &str, resp: &str, key: &str) -> (i32, String) {
     let printed = format!("{resp}\n");
-    let v = json::parse(&resp);
-    let error = v.as_ref().map(|v| v.at("error").truthy()).unwrap_or(false);
+    let v = json::parse(resp);
+    let error = v.as_ref().is_some_and(|v| v.at("error").truthy());
     if code != "200" || error {
         let msg = v
             .as_ref()
@@ -238,15 +253,12 @@ fn chat(input: &str) -> (i32, String) {
             })
             .map(|m| m.chars().take(600).collect::<String>())
             .unwrap_or_else(|| String::from_utf8_lossy(&resp.as_bytes()[..resp.len().min(300)]).into_owned());
-        match code.as_str() {
-            "401" | "403" => {
-                let what = if key.is_empty() { "call, and the route sent no key" } else { "key" };
-                eprintln!("agentctl-run: raw: the gateway refused the {what} ({code}): {msg}");
-            }
-            _ => {
-                let model = crate::env_set("LLM_MODEL").unwrap_or_else(|| "the model".into());
-                eprintln!("agentctl-run: raw: {model} failed ({code}): {msg}");
-            }
+        if matches!(code, "401" | "403") {
+            let what = if key.is_empty() { "call, and the route sent no key" } else { "key" };
+            eprintln!("agentctl-run: raw: the gateway refused the {what} ({code}): {msg}");
+        } else {
+            let model = crate::env_set("LLM_MODEL").unwrap_or_else(|| "the model".into());
+            eprintln!("agentctl-run: raw: {model} failed ({code}): {msg}");
         }
         return (1, printed);
     }
@@ -258,10 +270,7 @@ fn chat(input: &str) -> (i32, String) {
     let content = choice.dig(&["message", "content"]);
     if !content.truthy() || content.as_str() == Some("") {
         let finish = choice.at("finish_reason").as_str().unwrap_or("none").to_string();
-        eprintln!(
-            "agentctl-run: raw: the reply has no content ({}, finish_reason {finish})",
-            crate::var("LLM_MODEL")
-        );
+        eprintln!("agentctl-run: raw: the reply has no content ({}, finish_reason {finish})", crate::var("LLM_MODEL"));
         return (1, printed);
     }
     (0, printed)

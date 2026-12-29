@@ -752,10 +752,7 @@ pub fn hold(cmd: &[String]) -> i32 {
     }
     let e = Command::new(program).args(args).exec();
     eprintln!("sandbox-hold: {program}: {e}");
-    match e.kind() {
-        std::io::ErrorKind::NotFound => 127,
-        _ => 126,
-    }
+    crate::exec_rc(&e)
 }
 
 #[cfg(test)]
