@@ -1,6 +1,6 @@
 //! The one move rule: the slug GitHub answers now
 //! for a repo that moved (renamed or transferred). Its readers: fleet-bench (the reds hold and the CI
-//! ledger's moved map) and session-outcomes (its `run-inputs`), since a record keeps a repo's slug
+//! ledger's moved map) and session-outcomes, since a record keeps a repo's slug
 //! from when it was written and the run ledger and PR store list only the current one.
 //!
 //! A move is kept under `$XDG_CACHE_HOME/repo-moved` for 30 days, a "not moved" never (the repo's next

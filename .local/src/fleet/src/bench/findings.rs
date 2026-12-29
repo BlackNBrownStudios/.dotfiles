@@ -102,7 +102,7 @@ impl Limits {
     }
 }
 
-/// finding_limits: DEFAULTS with each `finding_<a-z_>=<number>` line of `kpi` (kpi_lines' text of
+/// finding_limits: DEFAULTS with each `finding_<a-z_>=<number>` line of `kpi` (vals::bars' text of
 /// kpi-thresholds) over it, in the default's place or after them; a value that is no number (null in
 /// kv_json) keeps the default.
 pub fn kpi_limits(kpi: &str) -> Value {
@@ -724,7 +724,7 @@ fn throughput_drop(f: &Value, l: &Limits) -> Vec<Value> {
         let ev = (
             numbers,
             "2h against 24h",
-            "git log --first-parent, progress.jsonl",
+            "PR store merged_at, git log --first-parent, progress.jsonl",
         );
         let (b, l2, l24) = (
             json::num(round1(base)),
@@ -993,8 +993,9 @@ pub fn health_rows(parts: &str, tags: &str) -> String {
 /// with live watches unprobed (2026-12-17, ar-10182). watch-companion-loop writes `.since` beside every
 /// reading, so with no `.since` and no reading in the lines the state has not begun: it began `now`.
 pub fn pending_tags(tags: &str, watches: &str, state: &str, now: i64) -> String {
-    let since =
-        |w: &str| watch::cat(&format!("{state}/{w}.since")).and_then(|s| s.parse::<i64>().ok());
+    let since = |w: &str| {
+        crate::text::cat(format!("{state}/{w}.since")).and_then(|s| s.parse::<i64>().ok())
+    };
     let lines: Vec<Vec<&str>> = tags
         .split_terminator('\n')
         .map(|l| l.split('\t').collect())
@@ -1382,6 +1383,18 @@ mod tests {
             "C\nstale flows name: w9 names Ghost\n"
         );
         assert_eq!(health_coverage("A\tOK\tw1=OK\n"), "");
+    }
+
+    #[test]
+    fn a_part_takes_its_worst_reading_error_over_trip_over_ok() {
+        assert_eq!(
+            health_rows("R\n", "a\tR\tOK\nb\tR\tTRIP\n"),
+            "R\tTRIP\ta=OK, b=TRIP\n"
+        );
+        assert_eq!(
+            health_rows("R\n", "a\tR\tOK\nb\tR\tTRIP\nc\tR\tERROR\n"),
+            "R\tERROR\ta=OK, b=TRIP, c=ERROR\n"
+        );
     }
 
     #[test]

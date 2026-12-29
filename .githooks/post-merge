@@ -1,6 +1,7 @@
 #!/bin/bash
 # Post-merge hook: reload systemd --user when a merge changed a user unit, restart Noctalia when it
-# changed its plugins, reload sketchybar when it changed its config (below), and re-render
+# changed its plugins, reload sketchybar when it changed its config, render Codex's hooks when it changed
+# them (below), and re-render
 # theme-switch's generated files when a merge removed them.
 #
 # THE HAZARD THIS EXISTS FOR
@@ -28,12 +29,14 @@
 # which reloads the live Hyprland, on every merge while main lacks a new render
 # (ar-3266).
 #
-# Costs one -ef test, two git diffs and ten [ -f ] tests on a merge that changed nothing relevant.
+# Costs one -ef test, four git diffs and ten [ -f ] tests on a merge that changed nothing relevant.
 
 set -euo pipefail
 
 # shellcheck source=../.local/lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "$0")")/../.local/lib/dotfiles-repos.sh"
+# shellcheck source=../.local/lib/gone-units.sh
+. "$(dirname "$(readlink -f "$0")")/../.local/lib/gone-units.sh"
 # Only the main checkout is stowed, so only a merge there acts; Git runs a hook at the toplevel,
 # so $PWD is it.
 [ "$PWD" -ef "$PUB" ] || exit 0
@@ -44,9 +47,14 @@ set -euo pipefail
 # so this fires on every pull. macOS has no systemctl, and a shell with no user manager (ssh without
 # linger) has nothing to reload.
 # environment.d is read on the same reload, so an edit to the manager's PATH reaches the next unit run.
+# A timer or path unit the merge deleted is stopped first, or the reload fails it (gone-units.sh); a
+# renamed one is a deletion of its old name, hence --no-renames.
 SYSTEMD_USER=".config/systemd/user"
 if ! git diff --quiet ORIG_HEAD HEAD -- "$SYSTEMD_USER" .config/environment.d 2>/dev/null \
   && command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+  while IFS= read -r gone; do
+    stop_gone_unit "$gone"
+  done < <(git diff --no-renames --diff-filter=D --name-only ORIG_HEAD HEAD -- "$SYSTEMD_USER")
   echo "post-merge: $SYSTEMD_USER or .config/environment.d changed, reloading systemd --user"
   systemctl --user daemon-reload || echo "post-merge: daemon-reload failed; run it by hand" >&2
 fi
@@ -68,6 +76,15 @@ if ! git diff --quiet ORIG_HEAD HEAD -- "$SKETCHYBAR" 2>/dev/null \
   && command -v sketchybar >/dev/null && sketchybar --query bar >/dev/null 2>&1; then
   echo "post-merge: $SKETCHYBAR changed, reloading sketchybar"
   sketchybar --reload || echo "post-merge: sketchybar reload failed; run it by hand" >&2
+fi
+
+# Codex reads a rendered copy of its hooks, not the stowed file, so a pulled hooks.json never reached it
+# until someone ran the sync: its old 600 s limit on the Stop hook would sit under the new 900 s check
+# limit in the scripts it runs, which are live at once (ar-11360).
+CODEX_HOOKS=".config/codex/hooks.json"
+if ! git diff --quiet ORIG_HEAD HEAD -- "$CODEX_HOOKS" 2>/dev/null && [ -d "${CODEX_HOME:-$HOME/.codex}" ]; then
+  echo "post-merge: $CODEX_HOOKS changed, rendering it for Codex; an interactive codex asks once to trust it"
+  "$PUB/.config/codex/sync-codex-home.sh" || echo "post-merge: Codex sync failed; run .config/codex/sync-codex-home.sh by hand" >&2
 fi
 
 THEME_SWITCH="$PUB/.local/src/theme/theme-switch"

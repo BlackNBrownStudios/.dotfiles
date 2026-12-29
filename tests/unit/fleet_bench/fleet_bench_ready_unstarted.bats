@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, ready_unstarted_h (lib/chain.sh chain_ready, src/bench/ready.rs): the hours the oldest ready row has waited while live sat under the pace target, and its RED lines naming the row and the reason dispatch gave.
+# fleet-bench, ready_unstarted_h (src/bench/native/chain_run.rs ready_unstarted, src/bench/ready.rs): the hours the oldest ready row has waited while live sat under the pace target, and its RED lines naming the row and the reason dispatch gave.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 6 (estimated at 0.9 s a test plus the chain counts)
 
@@ -47,14 +47,6 @@ room() {
   run jq -c '.ready_unstarted_h | [.["7d"], .status]' <<<"$output"
   assert_output '[0,"ok"]'
   assert_equal "$(cat "$FLEET_BENCH_DIR/chain.ready.tsv")" "$T0"
-}
-
-@test "chain: a ready row dispatch ranked out names that reason once it is the one past the bound" {
-  ready_fixture
-  printf '%s\ngame:g-8\t%s\n' $((T0 - 600)) $((T0 - 108000)) > "$FLEET_BENCH_DIR/chain.ready.tsv"
-  run "$SUBJECT" chain --check --kpi ready_unstarted_h
-  assert_failure 1
-  assert_line 'RED ready game:g-8: ready under the target, dispatch: eligible but ranked out (area, rank or share)'
 }
 
 @test "chain: ready_unstarted_h reads ? when a fresh row-state or room line cannot be read, and --check says it is unreadable" {

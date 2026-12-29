@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 /// A KPI the source of which could not be read (a `None` input) prints `?`.
 const UNREAD: &str = "?";
 
-/// One chain_links reading: the clock and windows, and each source as the bash read it
+/// One chain_links reading: the clock and windows, and each source as its caller read it
 /// (`None` where its command did not answer).
 pub struct Links {
     pub t: i64,
@@ -380,9 +380,9 @@ pub fn lines(l: &Links) -> Result<Vec<String>, String> {
     Ok(rows.iter().map(|(k, v)| format!("{k}={v}")).collect())
 }
 
-/// chain_release's two lines from release_kpis' `{overdue, drift}`.
-pub fn release_lines(rel: &Value) -> Vec<String> {
-    let n = |k: &str| json::num(rel.at(k).len());
+/// The release link's two lines from its `{overdue, drift}` (native/release.rs), `?` when it was not read.
+pub fn release_lines(rel: Option<&Value>) -> Vec<String> {
+    let n = |k: &str| rel.map_or("?".into(), |r| json::num(r.at(k).len()));
     vec![
         format!("release_overdue={}", n("overdue")),
         format!("version_tag_drift={}", n("drift")),
@@ -563,6 +563,58 @@ mod tests {
     }
 
     #[test]
+    fn a_ci_row_with_no_repo_is_a_pr_no_item_names_and_the_other_links_still_count() {
+        let mut l = links();
+        l.ci = Some(v(&format!(
+            r#"[{{"number":9,"merged_epoch":{}}}]"#,
+            T - 3600
+        )));
+        assert_eq!(at(&l, "untracked_merged_prs"), "1");
+        assert_eq!(at(&l, "ownerless_running"), "0");
+    }
+
+    #[test]
+    fn a_requested_parent_is_a_lost_close_unless_a_child_did_work_on_or_after_the_finish() {
+        let mut l = links();
+        let f = clock::utc_z(T - 3600);
+        l.done = Some(v(&format!(
+            r#"[{{"outcome":"landed","row":"p:r1","finished":"{f}"}}]"#
+        )));
+        let rows = r#"[{"project":"p","id":"r1","owner":"agent","state":"open","requested":true}]"#;
+        let no_ask = r#"[{"project":"p","id":"r1","owner":"agent","state":"open"}]"#;
+        let feed = |rows: &str, closed: &str, of: &str| {
+            v(&format!(
+                r#"{{"rows":{rows},"open_of":{{}},"done":[{{"state":"done","closed":"{closed}","tags":["of/{of}"]}}]}}"#
+            ))
+        };
+        // a child done before the item finished took nothing from this landing
+        let before = clock::local_day(T - 3600 - 2 * 86400);
+        l.feed = Some(feed(rows, &before, "r1"));
+        assert_eq!(at(&l, "merged_open_rows"), "1");
+        // a child of another row frees nothing
+        let after = clock::local_day(T - 3600 + 86400);
+        l.feed = Some(feed(rows, &after, "r2"));
+        assert_eq!(at(&l, "merged_open_rows"), "1");
+        // a parent with no #requested closes with its last child, so one left open is still a lost close
+        l.feed = Some(feed(no_ask, &after, "r1"));
+        assert_eq!(at(&l, "merged_open_rows"), "1");
+        // negative control: a child done after the finish, of a #requested parent, frees the row
+        l.feed = Some(feed(rows, &after, "r1"));
+        assert_eq!(at(&l, "merged_open_rows"), "0");
+    }
+
+    #[test]
+    fn the_cost_leaves_out_an_item_that_finished_before_the_window() {
+        let mut l = links();
+        let new = clock::utc_z(T - 86400);
+        let old = clock::utc_z(T - 9 * 86400);
+        l.done = Some(v(&format!(
+            r#"[{{"outcome":"landed","finished":"{new}","cost_usd":"4"}},{{"outcome":"landed","finished":"{old}","cost_usd":"50"}}]"#
+        )));
+        assert_eq!(at(&l, "cost_per_merged_item"), "4");
+    }
+
+    #[test]
     fn reopened_at_reads_the_first_marker_token() {
         let t = clock::utc_z(T);
         assert_eq!(
@@ -632,7 +684,7 @@ mod tests {
     fn release_lines_count_the_overdue_and_the_drift() {
         let r = v(r#"{"overdue":[{"project":"a"},{"project":"b"}],"drift":[]}"#);
         assert_eq!(
-            release_lines(&r),
+            release_lines(Some(&r)),
             ["release_overdue=2", "version_tag_drift=0"]
         );
     }

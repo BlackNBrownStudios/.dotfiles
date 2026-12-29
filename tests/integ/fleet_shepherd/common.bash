@@ -5,6 +5,7 @@ setup() {
   load '../../vendor/bats-support/load'
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
+  load '../../helpers/shepherd_pass'
   sandbox_init basic
   agent_conf_seed
   sandbox_worlds
@@ -115,13 +116,6 @@ pass_id() { cut -f1 "$FLEET_SHEPHERD_DIR/.pass"; }
 prompt() { bash "$FLEET_SHEPHERD_DIR/.pass.sh" && cat "$HOME/last-prompt"; }
 
 starts() { grep -cE 'new-window|respawn-pane' "$HOME/tmux.calls"; }
-
-# live <id> <status> [tmux field]: claude's session file for the pass, on a live pid (this test's).
-live() {
-  mkdir -p "$HOME/.claude/sessions"
-  # bounded: a test fixture value
-  jq -n --argjson p "$$" --arg s "$1" --arg st "$2" --arg t "${3:-}" '{pid:$p, sessionId:$s, status:$st} + (if $t == "" then {} else {tmux:$t} end)' > "$HOME/.claude/sessions/$(cksum <<<"$1" | cut -d" " -f1).json"   # Claude names the file for its pid: one number per id
-}
 
 gone() { rm -f "$HOME/.claude/sessions"/*.json; }
 

@@ -94,7 +94,7 @@ sayrun() { run --separate-stderr env -u SAY_PREFIX -u SAY_COLOR -u SAY_QUIET bas
   # fleet-dispatch sets it in lib/core.sh, the first lib its entry sources.
   run grep -cE "^SAY_PREFIX='fleet-dispatch'(;|$)" "$ROOT/.local/src/fleet-dispatch/lib/core.sh"
   assert_output 1
-  run grep -cE "^SAY_PREFIX='judge-eval'(;|$)" "$ROOT/.local/bin/judge-eval"
+  run grep -cE "^SAY_PREFIX='judge-eval'(;|$)" "$ROOT/.local/src/judge-eval/judge-eval"
   assert_output 1
   run grep -cx 'SAY_COLOR=1' "$ROOT/.local/bin/notes-phone-setup"
   assert_output 1

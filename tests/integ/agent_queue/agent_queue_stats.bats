@@ -193,8 +193,7 @@ load '../../helpers/pin_zone'
   chain p1 f1 270 180
   printf '#!/usr/bin/env bash\nexec "%s" stats --json "$@"\n' "$AQ" > "$SANDBOX/bin/aq-stats"
   chmod +x "$SANDBOX/bin/aq-stats"
-  export BENCH_QUEUE_STATS_CMD=aq-stats KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
-  echo chain_handoff_p90_max=60 > "$KPI_THRESHOLDS"
+  export BENCH_QUEUE_STATS_CMD=aq-stats
   FB="$REPO_ROOT/.local/bin/fleet-bench"
   # with no watermark the late handoff trips
   run "$FB" pipeline --check chain-lag
@@ -228,8 +227,7 @@ load '../../helpers/pin_zone'
   "$AQ" move f1 running; "$AQ" set f1 started="$(at 30)"
   printf '#!/usr/bin/env bash\nexec "%s" stats --json "$@"\n' "$AQ" > "$SANDBOX/bin/aq-stats"
   chmod +x "$SANDBOX/bin/aq-stats"
-  export BENCH_QUEUE_STATS_CMD=aq-stats KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
-  echo chain_handoff_p90_max=60 > "$KPI_THRESHOLDS"
+  export BENCH_QUEUE_STATS_CMD=aq-stats
   FB="$REPO_ROOT/.local/bin/fleet-bench"
   run "$FB" pipeline --check chain-lag
   assert_failure 1
@@ -475,4 +473,35 @@ EOF
   assert_output "gone2 gone1 "
   run "$AQ" dropped --bogus
   assert_failure
+}
+
+# ar-11821: chain-lag tripped on an urgent phase that became ready inside the human's fleet pause (the
+# runners and dispatch holds, 12-23 to 12-28) and started 10 min after the release: the minutes a stop hold
+# stood are the hold's, read from the audit log, not the chain's.
+@test "pipeline --check chain-lag: the minutes a dispatch or runners hold stood are taken out of a handoff (ar-11821)" {
+  now=$(date +%s)
+  at() { date -u -d "@$((now - $1 * 60))" +%FT%TZ; }
+  "$AQ" add --project game --slug p1 --priority urgent p1
+  legacy f1 "after: p1" --project game --priority urgent f1
+  "$AQ" move p1 running; "$AQ" move p1 done --status ok; "$AQ" set p1 finished="$(at 120)"
+  sed -i "s/^queued: .*/queued: $(at 180)/" "$(item queued f1)"
+  "$AQ" move f1 running; "$AQ" set f1 started="$(at 30)"
+  printf '#!/usr/bin/env bash\nexec "%s" stats --json "$@"\n' "$AQ" > "$SANDBOX/bin/aq-stats"
+  chmod +x "$SANDBOX/bin/aq-stats"
+  export BENCH_QUEUE_STATS_CMD=aq-stats
+  FB="$REPO_ROOT/.local/bin/fleet-bench"
+  export AGENT_AUDIT_LOG="$SANDBOX/actions.jsonl"
+  line() { printf '{"at":%s,"actor":"human","action":"%s","target":"%s","outcome":"ok","via":"cli"}\n' "$((now - $1 * 60))" "$2" "$3"; }
+  # runners held from before the ready until 40 min ago: 80 of the 90 min are the hold's
+  { line 300 hold.placed runners; line 40 hold.released runners; } > "$AGENT_AUDIT_LOG"
+  run "$FB" pipeline --check chain-lag
+  assert_success
+  assert_output ''
+  run "$AQ" stats --json --since 2000-01-01
+  assert_equal "$(jq -c '.chain.h24' <<<"$output")" '{"urgent":{"n":1,"p50":10,"p90":10,"held":80}}'
+  # NEGATIVE CONTROL: a cpu load hold over the same span is the chain's, so the 90 min trips
+  { line 300 hold.placed cpu; line 40 hold.released cpu; } > "$AGENT_AUDIT_LOG"
+  run "$FB" pipeline --check chain-lag
+  assert_failure 1
+  assert_output 'chain handoff over 24h is past its bound of 60m: urgent p90 90m over 1 handoffs'
 }

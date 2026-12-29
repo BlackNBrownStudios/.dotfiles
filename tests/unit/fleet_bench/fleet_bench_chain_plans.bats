@@ -1,25 +1,10 @@
 #!/usr/bin/env bats
-# fleet-bench, the chain's intake and plan links (lib/chain.sh, src/bench/native/plan_links.rs): requested_unstarted_h, plans_unqueued, plan_rows_loose.
+# fleet-bench, the chain's intake and plan links (src/bench/native/chain_run.rs, plan_links.rs): requested_unstarted_h, plans_unqueued, plan_rows_loose.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 14 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
-
-@test "chain: requested_unstarted_h is the oldest open #requested agent row; started and unrequested rows do not count" {
-  chain_fixture
-  local old new
-  old=$(date -u -d "@$((T0 - 3 * 86400))" +%F) new=$(date -u -d "@$((T0 - 86400))" +%F)
-  jq -cn --arg old "$old" --arg new "$new" '{rows: [
-    {project: "game", id: "g-2", owner: "agent", state: "open", requested: true, since: $new, tags: []},
-    {project: "game", id: "g-3", owner: "agent", state: "doing", requested: true, since: "2020-01-01", tags: []},
-    {project: "game", id: "g-4", owner: "agent", state: "open", requested: false, since: "2020-01-01", tags: []},
-    {project: "game", id: "g-5", owner: "agent", state: "open", requested: true, since: $old, tags: []}]}' > "$BJSON"
-  run "$SUBJECT" chain --json
-  assert_success
-  local h; h=$(jq -r '.requested_unstarted_h["7d"]' <<<"$output")
-  [ "$h" -ge 72 ] && [ "$h" -lt 96 ] || fail "oldest open requested row reads $h hours"
-}
 
 @test "chain: the table names the oldest open #requested row behind requested_unstarted_h" {
   chain_fixture
@@ -99,7 +84,7 @@ bats_require_minimum_version 1.5.0
 # 2026-12-08: reconcile_plans lost its switch and day cap, so nothing it holds on purpose is left out (merry-wondering-gizmo P9).
 @test "chain: plans_unqueued counts a plan approved before the cutover too, and the table names it as the human's pick" {
   chain_fixture
-  export PLAN_LEDGER="$SANDBOX/approved.jsonl" FLEET_DISPATCH_DIR="$SANDBOX/dispatch" BENCH_DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf"
+  export PLAN_LEDGER="$SANDBOX/approved.jsonl" FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   export PLAN_CUTOVER_EPOCH=$(( $(date +%s) - 3600 ))
   printf '%s\n' plans_unqueued_max=0 >> "$KPI_THRESHOLDS"
   printf '## Phases\n\n- [x] one\n- [ ] two\n' > "$SANDBOX/old.md"
@@ -108,8 +93,7 @@ bats_require_minimum_version 1.5.0
   jq -nc --arg p "$SANDBOX/new.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
-  # what the retired switch and day cap left on disk holds nothing now: an off conf line and today's plans-held record
-  printf 'DISPATCH_PLAN_RECONCILE=0\n' > "$BENCH_DISPATCH_CONF"
+  # The retired day cap's plans-held record holds nothing now.
   mkdir -p "$FLEET_DISPATCH_DIR"
   printf '%s\t%s\tday\n%s\t%s\tbig\n' "$SANDBOX/old.md" "$(date +%F)" "$SANDBOX/new.md" "$(date +%F)" > "$FLEET_DISPATCH_DIR/plans-held"
   run "$SUBJECT" chain --check --kpi plans_unqueued
@@ -185,18 +169,6 @@ loose_fixture() {
   assert_failure 1
   # NEGATIVE CONTROL above: the open phase makes ar-91 loose; ticked, the epic's row is its own work
   sed -i 's/^- \[ \] P4 later$/- [x] P4 later/' "$SANDBOX/done.md"
-  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
-  run "$SUBJECT" chain --check --kpi plan_rows_loose
-  assert_success
-}
-
-@test "chain: plan_rows_loose counts no row of the epic of a one-change plan with Results, and counts it before (plan_open)" {
-  loose_fixture
-  printf '# Plan\n\nepic: ar-9\n\nOne change.\n' > "$SANDBOX/done.md"
-  run "$SUBJECT" chain --check --kpi plan_rows_loose
-  # NEGATIVE CONTROL: no checklist and no Results yet is live work, so its epic's rows are loose
-  assert_failure 1
-  printf '\n## Results\n\nLanded.\n' >> "$SANDBOX/done.md"
   rm -f "$FLEET_BENCH_DIR"/chain.*.counts
   run "$SUBJECT" chain --check --kpi plan_rows_loose
   assert_success

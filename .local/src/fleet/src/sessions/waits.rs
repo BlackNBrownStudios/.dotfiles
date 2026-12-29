@@ -6,8 +6,8 @@
 //! probes::session_procs (the pass's /proc snapshot, or a worker's wait).
 
 use super::facts::lines;
-use super::prs::re_quote;
 use super::tasks::{bash_command, open_tasks};
+use crate::ere::re_quote;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use agent_core::cmd::stdout_of;

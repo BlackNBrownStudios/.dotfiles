@@ -49,9 +49,28 @@ pub fn owner(text: &str, lane: &str) -> String {
     }
 }
 
+/// Whether a queue item's `tags` make its PR the human's to approve whatever its `pr_owner`: a
+/// `legal-pr` or `auth-pr` item, as fleet-dispatch's human_approves_pr (adopt.sh) reads it.
+pub fn human_approves(tags: &str) -> bool {
+    tags.split_whitespace()
+        .any(|t| t == "legal-pr" || t == "auth-pr")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_legal_or_auth_pr_item_is_the_humans_to_approve() {
+        for (tags, want) in [
+            ("agent auth-pr", true),
+            ("legal-pr", true),
+            ("red legal-prose", false),
+            ("", false),
+        ] {
+            assert_eq!(human_approves(tags), want, "{tags}");
+        }
+    }
 
     #[test]
     fn tag_of_reads_the_first_tag_before_any_comment() {

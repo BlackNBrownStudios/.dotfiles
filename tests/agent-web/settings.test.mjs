@@ -69,14 +69,14 @@ const cut = (rows, cols, chips) => ({ rows, table: summary(rows.length, cols, ch
 // shape: the projects as Flow's two tables, the holds with its table and
 // `held`. Data already in the served shape passes through.
 // /api/settings carries no projects (they are Flow's own read, /api/settings/projects): a test's page keeps them for its helpers.
-// Its Fleet and Bars keys are each one table of SettingRow rows (an item plus its section's title),
+// Its Fleet keys are one table of SettingRow rows (an item plus its section's title),
 // and its groups only Flow's (intake, dispatch).
 const SET_COLS = ["setting", "section", "value", "source", "by", "since"];
 const setTableOf = (p, inner) => cut(p.groups.filter((g) => g.inner === inner).flatMap((g) => g.items.map((it) => ({ ...it, section: g.title }))), SET_COLS);
 const served = (p) => {
   if (!p) return p;
   const { projects, ...rest } = p;
-  return rest.fleet ? rest : { ...rest, fleet: setTableOf(p, "fleet"), bars: setTableOf(p, "bars"), groups: p.groups.filter((g) => g.inner === "intake" || g.inner === "dispatch") };
+  return rest.fleet ? rest : { ...rest, fleet: setTableOf(p, "fleet"), groups: p.groups.filter((g) => g.inner === "intake" || g.inner === "dispatch") };
 };
 const servedProjects = (p) => {
   if (!p?.projects?.rows) return p?.projects;
@@ -204,8 +204,8 @@ test("a search in Fleet's table reads the registry under its own view keys, and 
   await tick(); await tick();
   assert.ok(asked.some(([u]) => u === "/api/settings?fq=section%3Arunners"), JSON.stringify(asked));
   assert.equal(run("settingsPath()"), "/api/settings?fq=section%3Arunners", "Fleet's view rides on the registry read");
-  run(`st.views.settings = "kq=judge&hq=x"`);
-  assert.equal(run("settingsPath()"), "/api/settings?kq=judge", "Bars' view rides too, and another table's keys do not");
+  run(`st.views.settings = "fq=judge&hq=x"`);
+  assert.equal(run("settingsPath()"), "/api/settings?fq=judge", "another table's keys do not ride");
   run(`st.views.settings = ""`);
   assert.equal(run("settingsPath()"), "/api/settings", "no view: the bare read");
 });
@@ -512,41 +512,24 @@ test("Flow's dispatch panel draws each project's switches: dispatch is a segment
   assert.match(failed, /projects: stats failed/);
 });
 
-test("Flow's dispatch panel draws the dispatch and class mix groups as setting rows, and Settings' Fleet no longer does", () => {
+test("Flow's dispatch panel draws the dispatch group as setting rows, and Settings' Fleet no longer does", () => {
   const p = page([item()], {
     groups: [
       { id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items: [item()] },
       { id: "dispatch", inner: "dispatch", title: { role: "title", text: "Dispatch" }, items: [item({ key: "dispatch.ORPHAN_HOURS", label: lname("Orphan hours"), value_text: "2" })] },
-      { id: "classes", inner: "dispatch", title: { role: "title", text: "Class mix" }, items: [item({ key: "classes.on", label: lname("Class mix"), kind: "bool", value_text: "true" })] },
     ],
   });
   const h = showControls(p);
   assert.match(h, /<h3 class="sec">Dispatch <span class="n">1<\/span><\/h3>/);
   assert.match(h, /<tr class="setrow" data-key="dispatch\.ORPHAN_HOURS">/);
-  assert.match(h, /<tr class="setrow" data-key="classes\.on">/);
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "Pace stays on Settings' Fleet");
   const fleet = show(p);
   assert.match(fleet, /<tr class="setrow" data-key="pace\.PACE_SLACK_PCT">/);
-  assert.doesNotMatch(fleet, /dispatch\.ORPHAN_HOURS|classes\.on|id="sec-settings-dispatch"/, "Settings draws no dispatch group");
+  assert.doesNotMatch(fleet, /dispatch\.ORPHAN_HOURS|id="sec-settings-dispatch"/, "Settings draws no dispatch group");
 });
 
-test("the KPI bars draw on Settings' Bars and not on Fleet, and the old KPI link opens Bars", () => {
-  const p = page([item()], {
-    groups: [
-      { id: "capacity", inner: "fleet", title: { role: "title", text: "Capacity" }, items: [item()] },
-      { id: "kpi", inner: "bars", title: { role: "title", text: "KPI bars" }, items: [item({ key: "kpi.judge_precision_min", label: lname("Judge precision"), value_text: "90" })] },
-    ],
-  });
-  const fleet = show(p);
-  assert.match(fleet, /data-key="pace\.PACE_SLACK_PCT">.*?<td class="muted">Capacity<\/td>/s);
-  assert.doesNotMatch(fleet, /kpi\.judge_precision_min/, "Fleet draws no bar");
-  const bars = show(p, "bars");
-  assert.match(bars, /<div data-in="bars"/);
-  assert.match(bars, /<div data-tbl="k">/, "Bars is its own table under its own view keys");
-  assert.match(bars, /data-key="kpi\.judge_precision_min">.*?<td class="muted">KPI bars<\/td>/s);
-  assert.match(bars, /<tr class="setrow" data-key="kpi\.judge_precision_min">/);
-  assert.doesNotMatch(bars, /pace\.PACE_SLACK_PCT/, "Bars draws only the bars");
-  assert.deepEqual([...run(`MOVED["settings/settings-kpi"]`)], ["settings", "bars"]);
+test("the old KPI links open the vitals: the bars are no settings (ar-11681)", () => {
+  for (const old of ["settings-kpi", "bars"]) assert.deepEqual([...run(`MOVED["settings/${old}"]`)], ["kblab", "agents"], old);
 });
 
 test("every old Settings link to dispatch's controls opens Flow's dispatch panel", () => {
@@ -574,9 +557,9 @@ const showLive = (l, arg = "switches") => {
 const lclick = (lk, la = "", yes = false) => click({ lk, la, ...(yes ? { yes: "" } : {}) });
 const posted = () => asked.filter(([u, b]) => b !== undefined);
 
-test("the strip has the three inner tabs, neither Intake, Projects nor Watches (on Alerts), and Switches draws in its own group", () => {
+test("the strip has the two inner tabs, neither Intake, Projects nor Watches (on Alerts), and Switches draws in its own group", () => {
   const h = showLive(live());
-  assert.deepEqual([...h.matchAll(/data-itab="(\w+)"/g)].map((m) => m[1]), ["fleet", "bars", "switches"]);
+  assert.deepEqual([...h.matchAll(/data-itab="(\w+)"/g)].map((m) => m[1]), ["fleet", "switches"]);
   assert.match(h, /<div data-in="switches"[^>]*><h2 class="sec" id="sec-settings-switches">Switches/);
   assert.doesNotMatch(h, /Fleet pause|agentctl pause/, "the runners hold is the stop, shown under Holds");
   assert.doesNotMatch(h, /data-qopen|\/api\/settings\/watch/, "a watch's pause and quarantine are on Alerts");
@@ -616,7 +599,7 @@ test("a hold asks for a span and posts the action table's hold-set on the resour
 test("Switches' Stages is one line to Flow, where each stage's switch and hold are; a held stage is named there, not under Holds (ar-7723)", () => {
   const h = showLive(live({ holds: { ...live().holds, rows: [holdRow({ resource: "unity" })], on_flow: ["promote"] } }));
   assert.match(h, /id="sec-settings-stages">Stages<\/h3>/);
-  assert.match(h, /Each stage's switch and its hold are on its connector in <a href="#flow">Flow<\/a>\. Held now: promote\./);
+  assert.match(h, /Stage switches and holds: <a href="#flow">Flow<\/a>\. Held now: promote\./);
   // NEGATIVE CONTROL: no stage row and no stage button is left here, and the held stage is no Holds row.
   assert.doesNotMatch(h, /data-label="stage"|data-lk="stage-/);
   assert.doesNotMatch(h, /data-key="hold:promote"/);
@@ -727,11 +710,6 @@ test("a hold on a stage already held from Flow names it replaced and offers no U
   assert.doesNotMatch(box.innerHTML, /data-undo/);
 });
 
-test("the machine mode row links Infra and CI", () => {
-  const h = showLive(live());
-  assert.match(h, /<a href="#infra\/machines">Infra<\/a> and <a href="#ci">CI<\/a>/);
-});
-
 test("a project's focus on Flow's dispatch panel is a pick on the Projects tab's own route: normal clears it, focus takes a length", async () => {
   const on = { profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", prio: "focus", focus_until: "12-01 14:30" };
   const off = { ...on, name: "calm", prio: "normal", focus_until: "" };
@@ -798,7 +776,6 @@ test("Flow's intake panel says per hour what came in, what the gate did, and wha
   const rows = [...h.matchAll(/<tr><td class="n">(\d\d):00<\/td>((?:<td[^>]*>\d+<\/td>){5})<\/tr>/g)].map((m) => [...m[2].matchAll(/>(\d+)</g)].map((n) => Number(n[1])));
   assert.deepEqual(rows, [[3, 2, 1, 1, 0], [0, 0, 0, 0, 2]]);
   assert.match(h, /<td class="n warn">1<\/td>/, "a refused count is amber");
-  assert.match(h, /Every line is in the trace below\./, "every line is the trace under the same panel, no link away");
 });
 
 test("a failed hours read says so and still draws the gates", () => {

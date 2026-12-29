@@ -264,7 +264,7 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
     }];
     let l = draw(&c, None, &pv);
     assert_eq!(l[3], "  epics    v0.3.0: 2 open epics, 5 of 20 points done");
-    assert!(l[1].ends_with("; no target"), "{l:?}");
+    assert!(l[1].ends_with(", no target"), "{l:?}");
 }
 
 #[test]

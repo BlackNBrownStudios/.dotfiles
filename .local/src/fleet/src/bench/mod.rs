@@ -4,6 +4,7 @@
 pub mod board;
 pub mod canary;
 pub mod canary_cmd;
+mod causes;
 pub mod chain;
 pub mod chain_local;
 pub mod chain_view;
@@ -54,7 +55,7 @@ pub mod requests;
 pub mod review;
 pub mod routes;
 pub mod rules;
-pub mod rules_ops;
+pub mod rules_source;
 pub mod sample;
 pub mod scorecard;
 pub mod sizes;

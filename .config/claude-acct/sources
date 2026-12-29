@@ -1,5 +1,5 @@
 # Model sources that are not Claude accounts (claude-acct). One per line:
-#   name kind ref [reserve=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [priority=must|low] [host=a,b]
+#   name kind ref [reserve=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [priority=must|low] [alert=off] [host=a,b]
 # Kinds: codex (ref: the Codex sessions dir), agy (ref: the bucket stem of one AI Pro quota group in
 # `agy -p /usage`), litellm-key (ref: the key file; its budget from the
 # gateway), litellm-team (ref: a member key file; the team's budget). reserve is the last percent of
@@ -11,8 +11,7 @@
 # run costs: a route with a deployment budget (home-config apps/litellm) takes that budget over run_usd
 # starts a window (route.rs route_paced). rpd is a route's request cap a UTC day: room --source --model refuses a
 # start once the gateway took that many requests on the model since 00:00 UTC (route.rs route_rpd). parent names the pool a key spends inside: it has room only when the pool does.
-# The sources `check pace` (the source-pace watch) calls over pace are the one setting source.ALERT (all, none or a
-# list of names; its default is its registry row): one it leaves out never trips over pace, though an unread one
+# `check pace` (the source-pace watch) trips on a source over pace, but never on one with alert=off, though that one unread
 # still does; dispatch keeps to its room either way. priority is the consumer class the source serves,
 # for a source the gateway does not label (a gateway team or key carries its own metadata.priority): the
 # Costs tab's Consumers calls a priority-must consumer on a priority=low source a MISMATCH.
@@ -39,20 +38,18 @@
 # ocfree rpd, nim run_rpm and go run_usd: provisional, low confidence, revisit on a 429 or a provider hold (rules.jsonl).
 # host=<hostname,...>: the hosts that read the row (CLAUDE_ACCT_HOST overrides the name), for a source whose login is
 # on them only; any other host asks the first of them over ssh (claude-acct usage-source), so the fleet lease holder,
-# wherever it runs, paces the runs fleet-dispatch places on that host and starts none of them itself (here_harness_why).
+# wherever it runs, paces the runs fleet-dispatch places on that host; which machine starts one is read from its own probe (fleet-dispatch hosts).
 # Codex runs on the workstation only (the human, 2026-11-19), so its two rows name it.
 # `agy` is the Google AI Pro login the agy harness runs on; ref gemini is the "Gemini Models" group (Neon, Hydrogen,
 # 3.8 Flash), whose weekly and 5h buckets are gemini-weekly and gemini-5h. `agy-3p` is the "Claude and GPT models"
 # group (Claude Opus and Sonnet), buckets 3p-weekly and 3p-5h, the source of the agy-claude harness (ar-3990): a
 # run of a Claude model through agy spends that group, so it is gated on its own week, never on gemini's. The
 # gemini-argon-wtu group (Argon, weekly only) is not read until a lane runs a model in it. The human uses agy
-# by hand too, so each keeps 30% back like codex. Both are left out of source.ALERT: dispatch rides them
+# by hand too, so each keeps 30% back like codex. Both have alert=off: dispatch rides them
 # at their pace line and one run moves a week by up to 20 points, so over pace flips with each run, which pages and asks
 # nothing (the counts: ar-8287); unread still trips. Logged in on the workstation only, so host= names it.
 # The Claude accounts are in `accounts`; each source is in exactly one of the two. harnesses.json
-# ties a harness to its source with `source`. Each cap token (reserve, rpm, rpd, run_usd) is
-# the setting source.<name>.<opt>: the token here is its default, a `settings set` override wins over it
-# (claude-acct lays it over the line), and a new token needs its registry row (settings_coverage.bats).
+# ties a harness to its source with `source`. A cap changes by a PR to its line here.
 codex      codex         ~/.codex/sessions                        reserve=15 priority=low host=cachyos-x8664-main
 codex-core codex         ~/.codex/sessions                        reserve=5 priority=must host=cachyos-x8664-main
 core       litellm-team  ~/.local/state/agentctl/lazer-eval.key   reserve=10
@@ -62,5 +59,5 @@ eval       litellm-key   ~/.local/state/agentctl/lazer-eval.key   parent=core re
 go         litellm-key   ~/.local/state/agentctl/fleet-go.key     run_usd=0.55 priority=low
 nim        litellm-key   ~/.local/state/agentctl/fleet-nim.key    rpm=40 run_rpm=13 priority=low
 ocfree     litellm-key   ~/.local/state/agentctl/fleet-ocfree.key rpd=1800 priority=low
-agy        agy           gemini                                   reserve=30 priority=low host=cachyos-x8664-main
-agy-3p     agy           3p                                       reserve=30 priority=low host=cachyos-x8664-main
+agy        agy           gemini                                   reserve=30 priority=low alert=off host=cachyos-x8664-main
+agy-3p     agy           3p                                       reserve=30 priority=low alert=off host=cachyos-x8664-main

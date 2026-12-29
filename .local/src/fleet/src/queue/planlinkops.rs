@@ -1,7 +1,7 @@
 //! The store ops of crate::planlinks, what plan-phases.sh's wrappers call: plan-unheld
 //! (`--ledger --days --quiet-min`), plan-orphaned (plan-unheld's lines on stdin), plan-board-rows (a board
-//! feed on stdin), plan-carried (`--filed`, a plan, plan-board-rows' lines on stdin), plans-loose
-//! (`--ledger --days --cut`, or one plan) and plan-loose-rows (a plan, an item, its own row).
+//! feed on stdin), plan-carried (`--filed`, a plan, plan-board-rows' lines on stdin) and plans-loose
+//! (`--ledger --days --cut`, or one plan), and plan-tick-taken (plan-orphaned's lines on stdin; plantick::tick_taken).
 //!
 //! Exit: 0 done (the answer on stdout); 1 a read that failed, so no answer, and plan-carried's no;
 //! 64 a bad call.
@@ -16,7 +16,7 @@ pub(crate) const OPS: [(&str, &[&str]); 6] = [
     ("plan-board-rows", &[]),
     ("plan-carried", &["--filed"]),
     ("plans-loose", &["--ledger", "--days", "--cut"]),
-    ("plan-loose-rows", &[]),
+    ("plan-tick-taken", &[]),
 ];
 
 /// Each line and exit 0, or exit 1 for a read that failed.
@@ -67,10 +67,18 @@ pub(crate) fn run(c: &Call) -> Result<i32, String> {
             };
             json_lines(found)
         }
-        "plan-loose-rows" => {
-            let own = c.words.get(2).map_or("", String::as_str);
-            let (plan, item) = (w(0, "a plan file")?, w(1, "a queue item")?);
-            answer(planlinks::loose_rows(plan, item, own, &Commands))
+        "plan-tick-taken" => {
+            let Some(lines) = planlinks::slurp(&c.stdin_text()?, "plan-tick-taken's stdin") else {
+                return Ok(1);
+            };
+            let mut plans: Vec<String> = lines
+                .iter()
+                .map(|l| l.str_at("plan").to_string())
+                .filter(|p| !p.is_empty())
+                .collect();
+            plans.sort();
+            plans.dedup();
+            super::setverbs::synced(|_| answer(super::plantick::tick_taken(&plans, &Commands)))
         }
         _ => unreachable!("OPS lists only the ops above"),
     })

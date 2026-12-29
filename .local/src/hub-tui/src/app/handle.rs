@@ -24,7 +24,7 @@ impl App {
             Msg::BuildFile => {}
             Msg::BoardFiles => self.boards_changed(),
             Msg::ProposalFiles => self.read_proposals(),
-            Msg::SessionFiles if self.tab.cards() => self.read_boards(),
+            Msg::SessionFiles if self.tab.home_reads() => self.read_boards(),
             Msg::SessionFiles => {}
             Msg::Tab(t, q) => {
                 self.go(t);
@@ -58,31 +58,25 @@ impl App {
         if self.tab == Tab::Releases {
             self.sync_changelog();
         }
-        // Home's cards read each tab's reads at that tab's own cadence.
-        let home = self.tab.cards();
-        if (home || self.tab == Tab::Alerts)
+        // The cards read each tab's reads at that tab's own cadence.
+        let cards = self.tab.cards();
+        if (cards || self.tab == Tab::Alerts)
             && self.reds_at.is_none_or(|t| t.elapsed() >= REDS_REFRESH)
         {
             self.read_reds();
         }
         self.read_deliverables_due();
-        if (home || self.tab == Tab::Costs)
+        if (cards || self.tab == Tab::Costs)
             && self.costs_at.is_none_or(|t| t.elapsed() >= COSTS_REFRESH)
         {
             self.read_costs();
         }
         self.read_polled(self.tab, true);
-        if self.tab == Tab::Home {
-            self.read_night();
-        }
-        if home {
-            self.read_pipeline();
-        }
         // With no file watch, the board files are only read here.
         if self.watch_failed.is_some() {
             self.boards_changed();
             self.read_queue();
-            if home || self.tab == Tab::Releases {
+            if cards || self.tab == Tab::Releases {
                 self.read_releases();
             }
             if reads_runs(self.tab) {
@@ -91,10 +85,10 @@ impl App {
         }
         if self.tab == Tab::Sessions {
             self.read_sessions_shown();
-        } else if home {
+        } else if cards {
             self.read_sessions();
         }
-        if (home || self.tab == Tab::Schedules) && self.schedules_due() {
+        if (cards || self.tab == Tab::Schedules) && self.schedules_due() {
             self.read_schedules();
         }
         if self.tab == Tab::Flow {
@@ -107,8 +101,10 @@ impl App {
         if self.tab.rows() {
             self.read_projects();
         }
-        if home {
+        if self.tab.home_reads() {
             self.read_home();
+        }
+        if cards {
             self.read_cards();
         }
     }
@@ -493,8 +489,11 @@ impl App {
                     .and_then(|old| self.qv.selected(old, now))
                     .map(|i| i.slug.clone());
                 self.qv.reselect(was, &q, cands_of(&self.candidates), now);
-                self.queue = Some(*q);
+                let first = self.queue.replace(*q).is_none();
                 self.read_history();
+                if first {
+                    self.read_queue_joins();
+                }
                 if self.queue_read.done() {
                     self.read_queue();
                 }
@@ -546,6 +545,11 @@ impl App {
         if k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
             self.quit = true;
             return;
+        }
+        // The reader is using the page, so a project named at launch no longer opens over it. `r`
+        // only asks for the reads that open is waiting on.
+        if k.code != KeyCode::Char('r') {
+            self.pv.want = None;
         }
         if self.half_page_key(k) || self.tab_key(k) {
             return;
@@ -733,10 +737,7 @@ impl App {
         if self.tab == Tab::Home {
             self.night_at = None;
         }
-        if self.tab.cards() {
-            self.read_home();
-            self.read_home_cards();
-        }
+        self.read_home_and_cards(self.tab);
         self.read_dated();
         if self.tab.rows() {
             self.read_projects();
@@ -1064,8 +1065,14 @@ impl App {
     }
 
     /// `hub tab projects <name>`: open that project's rows (or All searched for the name)
-    /// once the cards are read; None leaves the tab as it is.
-    pub fn open_project(&mut self, q: Option<String>) {
+    /// once its reads are in, and ask for its page; None leaves the tab as it is.
+    fn open_project(&mut self, q: Option<String>) {
+        self.open_named(q);
+        self.want_proj_page();
+    }
+
+    /// `open_project` with no page asked for: `--once` reads the page itself.
+    pub fn open_named(&mut self, q: Option<String>) {
         if let Some(q) = q.filter(|q| !q.trim().is_empty()) {
             self.pv.want = Some(q.trim().to_string());
             self.open_wanted();

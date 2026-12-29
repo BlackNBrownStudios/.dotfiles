@@ -383,7 +383,7 @@ print(h.row_problems({"match": "x", "use": "y", "unless_live": ["dead-queue-ref"
   allowed
 }
 
-@test "a row with setting: denies unless hook.<setting>.MODE is off, and a row with the old mode: key is invalid" {
+@test "a row with an old key (setting:, mode:) is invalid, and an old hook.<name>.MODE off override skips no row (ar-11682)" {
   export SETTINGS_REGISTRY="$REPO/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
   cat >"$CLAUDE_SKILLS/fixture/SKILL.md" <<'EOS'
 ---
@@ -393,6 +393,8 @@ metadata:
   replaces:
     - match: 'run-everything'
       use: let CI run it
+    - match: 'old-setting'
+      use: x
       setting: test-suite
     - match: 'old-key'
       use: x
@@ -402,12 +404,68 @@ body
 EOS
   run run_guard 'run-everything now'
   denied
+  run run_guard 'old-setting now'
+  allowed
   run run_guard 'old-key now'
   allowed
-  printf 'hook.test-suite.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
+  printf 'hook.test-suite.MODE|off|0||t\nhook.hand-methods.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
   run run_guard 'run-everything now'
+  denied
+}
+
+# The one-shot writes: row over a throwaway HOME, so the store is real and empty.
+plan_rows() {
+  ln -s "$REPO/.claude/skills/workstreams/one-shot" "$CLAUDE_SKILLS/one-shot"
+  export HOME="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$HOME/.agent/plans/dotfiles" "$HOME/.agent/plans/_live"
+}
+
+@test "a .md put at the top of the plan store by redirect or tee is denied (ar-9974)" {
+  plan_rows
+  for c in $'cat > ~/.agent/plans/ar-1-pr.md <<\'E\'\nbody\nE' 'cat > "$HOME/.agent/plans/a.md"' \
+    "echo x >>'$HOME/.agent/plans/a.md'" 'echo x >| $HOME/.agent/plans/a.md' 'echo x >& ~/.agent/plans/a.md' \
+    'echo x | tee /tmp/body.md "${HOME}/.agent/plans/a.md"' 'cat > ~/.agent/plans/pr-$(date +%s).md' \
+    'cat > ~/.agent/plans/pr-`date +%F`.md' 'cd ~/.agent/plans && cat > a.md' "bash -c 'echo x > ~/.agent/plans/a.md'" \
+    $'# the body, it\'s long\ncat > ~/.agent/plans/a.md' 'echo "$body">"$HOME/.agent/plans/a.md"' '(cat x)>~/.agent/plans/a.md'; do
+    echo "$c"
+    run run_guard "$c"
+    denied
+    assert_output --partial 'one-shot'
+    assert_output --partial '~/.claude/plans/<slug>.md'
+  done
+  run run_guard 'echo x > a.md' "$HOME/.agent/plans"
+  denied
+}
+
+@test "a plan write below the top, another store, a non-md, a read and a move out of the top all pass" {
+  plan_rows
+  for c in 'cat > ~/.agent/plans/dotfiles/ar-1.md' 'echo x >> ~/.agent/plans/_live/ar-1.md' \
+    'echo x > ~/.agent/plans/$(basename "$PWD")/ar-1.md' 'echo x > ~/.agent/plans/list.txt' \
+    'echo x > /tmp/fx/.agent/plans/a.md' 'grep ">" ~/.agent/plans/note.md' 'cat ~/.agent/plans/note.md > /tmp/note.md' \
+    'mv -n ~/.agent/plans/note.md ~/.agent/plans/_archive/_root/note.md' 'git commit -m "no > ~/.agent/plans/x.md"' \
+    'echo hi # later (maybe > ~/.agent/plans/a.md)' \
+    $'gh pr create --body "$(cat <<\'E\'\necho x > ~/.agent/plans/x.md\nE\n)"'; do
+    echo "$c"
+    run run_guard "$c"
+    allowed
+  done
+}
+
+@test "the Write tool cannot put a .md at the top of the plan store either" {
+  plan_rows
+  write() { jq -nc --arg p "$1" '{tool_name:"Write", cwd:"/tmp", tool_input:{file_path:$p, content:"x"}}' | python3 "$GUARD"; }
+  run write "$HOME/.agent/plans/ar-1-note.md"
+  denied
+  run write "$HOME/.agent/plans/dotfiles/ar-1.md"
   allowed
-  printf 'hook.hand-methods.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
-  run run_guard 'let x=1; -executeMethod ' /tmp
-  allowed
+  run jq -r '.hooks.PreToolUse[] | select(.matcher == "Write") | .hooks[].command' "$REPO/.claude/settings.json"
+  assert_output 'python3 ~/.claude/hooks/hand_methods.py || true'
+}
+
+@test "a row takes one of match and writes" {
+  run python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hand_methods as h
+print(h.row_problems({"match": "x", "writes": "~/a/*.md", "use": "y"}), h.row_problems({"use": "y"}))
+print(h.row_problems({"writes": "*.md", "use": "y"}), h.row_problems({"writes": "~/*/x.md", "use": "y"}))' "$REPO/.claude/hooks"
+  assert_line "['replaces row needs one non-empty match or writes'] ['replaces row needs one non-empty match or writes']"
+  assert_line "['replaces writes must be an absolute or ~/ folder, then a name glob'] ['replaces writes must be an absolute or ~/ folder, then a name glob']"
 }

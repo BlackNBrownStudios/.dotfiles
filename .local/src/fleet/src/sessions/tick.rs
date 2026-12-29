@@ -401,8 +401,9 @@ fn ask(line: &str) -> Value {
         ("judge", cell_or_null(&c, 16)),
     ]);
     // audit_of is set only on an audit (hub-core Needs you leaves those out); judge_level is the
-    // answer judge's level (self, repo, fleet, critical), and the briefing batches an ask below critical.
-    for (key, i) in [("audit_of", 32), ("judge_level", 33)] {
+    // answer judge's level (self, repo, fleet, critical), and the briefing batches an ask below critical
+    // unless its judge_rule is takes-away.
+    for (key, i) in [("judge_rule", 21), ("audit_of", 32), ("judge_level", 33)] {
         if let v @ Value::Str(_) = cell_or_null(&c, i) {
             a.put(key, v);
         }
@@ -889,14 +890,16 @@ mod tests {
     }
 
     #[test]
-    fn an_ask_carries_audit_of_and_judge_level_only_when_set() {
+    fn an_ask_carries_its_rule_audit_of_and_level_only_when_set() {
         let long = "x".repeat(200);
         let mut c = vec![""; 34];
         c[0] = "k";
         c[5] = &long;
+        c[21] = "takes-away";
         c[32] = "k0";
         let a = ask(&c.join("\t"));
         assert_eq!(a.at("question").text().len(), 160);
+        assert_eq!(a.at("judge_rule").text(), "takes-away");
         assert_eq!(a.at("audit_of").text(), "k0");
         assert_eq!(a.get("judge_level"), None);
     }

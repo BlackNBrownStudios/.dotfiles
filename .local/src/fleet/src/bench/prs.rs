@@ -87,13 +87,32 @@ pub(super) fn canon_ref(r: &str, forgejo: &[String]) -> String {
         .map_or_else(|| r.to_owned(), |f| format!("{f}#{n}"))
 }
 
+/// An item a session works or will start on.
+fn live(i: &Value) -> bool {
+    matches!(i.at("state").as_str(), Some("running" | "queued"))
+}
+
+/// The refs of the open PRs whose body names the live item `i` on an `Item:` line. An item records its
+/// PR only once agent-land starts on it, so between the PR's opening and its landing the body is the only
+/// tie: ar-11238 ran, waiting on a CI rerun of .dotfiles#6858, while its `pr:` held only the PR it had
+/// landed, and adopt-prs gave #6858 a second session whose push cancelled the rerun (ar-11358). An item
+/// in any other state has no session to work it, so it owns only the PRs it records.
+fn body_refs<'a>(i: &Value, prs: &'a [Value]) -> impl Iterator<Item = &'a str> {
+    let slug = Some(str_or_empty(i, "slug").to_owned()).filter(|s| live(i) && !s.is_empty());
+    prs.iter()
+        .filter(move |p| {
+            slug.as_deref()
+                .is_some_and(|s| p.at("items").items().iter().any(|x| x.as_str() == Some(s)))
+        })
+        .filter_map(|p| p.at("ref").as_str())
+}
+
 /// The PR refs an item names: its `pr:` and `open_pr:`, a validate item's `review_pr:` while it is running
-/// or queued, and the PRs it lands as a land step. A validate item lands the PR it reviews on a pass
+/// or queued, and the PRs it lands as a land step, but for those it only waits for the merge of (`awaits`). A validate item lands the PR it reviews on a pass
 /// (agent-land --verdict), so a live one owns the PR its author's agent-land handed over by exit 5 (ar-9842); in
 /// any other state its `review_pr:` owns nothing, since nobody will run it.
 fn item_refs(i: &Value) -> Vec<String> {
-    let live = matches!(i.at("state").as_str(), Some("running" | "queued"));
-    let fields: &[&str] = if live {
+    let fields: &[&str] = if live(i) {
         &["pr", "open_pr", "review_pr"]
     } else {
         &["pr", "open_pr"]
@@ -105,17 +124,31 @@ fn item_refs(i: &Value) -> Vec<String> {
         .map(str::to_owned)
         .collect();
     let head = headline(i);
-    refs.extend(land_step_refs(&head, &head, ""));
+    let waits = str_or_empty(i, "awaits").to_ascii_lowercase();
+    refs.extend(
+        land_step_refs(&head, &head, "")
+            .into_iter()
+            .filter(|r| !waits.split(' ').any(|w| r.eq_ignore_ascii_case(w))),
+    );
     refs
 }
 
-/// The queue item that owns each PR ref (`item_refs`, by `canon_ref`, lowercased: dispatch's pr_twin_pick matches
+/// The queue item that owns each PR ref (`item_refs` by `canon_ref`, and `body_refs`, lowercased: dispatch's pr_twin_pick matches
 /// refs in any case), the one furthest along: running, queued, then any other; the
 /// first of equals. An item with a ref whose state is no string fails, as jq fails to index `{running: 0, ...}` with it.
-fn owners(items: &[Value], forgejo: &[String]) -> Result<HashMap<String, (u8, Value)>, String> {
+fn owners(
+    items: &[Value],
+    prs: &[Value],
+    forgejo: &[String],
+) -> Result<HashMap<String, (u8, Value)>, String> {
     let mut own: HashMap<String, (u8, Value)> = HashMap::new();
     for i in items {
-        let refs = item_refs(i);
+        let refs: Vec<String> = item_refs(i)
+            .iter()
+            .map(|r| canon_ref(r, forgejo))
+            .chain(body_refs(i, prs).map(str::to_owned))
+            .map(|r| r.to_ascii_lowercase())
+            .collect();
         if refs.is_empty() {
             continue;
         }
@@ -137,14 +170,15 @@ fn owners(items: &[Value], forgejo: &[String]) -> Result<HashMap<String, (u8, Va
         // the human merges it: stamped pr_owner human, or a legal-pr or auth-pr item whatever its pr_owner, as
         // fleet-dispatch's human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it
         if str_or_empty(i, "pr_owner") == "human"
-            || str_or_empty(i, "tags")
-                .split_whitespace()
-                .any(|t| t == "legal-pr" || t == "auth-pr")
+            || crate::row_tags::human_approves(str_or_empty(i, "tags"))
         {
             who.put("human_merges", Value::Bool(true));
         }
+        // the approval ask dispatch files for it (merge_ask in fleet-dispatch's asks.sh, `<id> <head>`)
+        if !str_or_empty(i, "merge_ask").is_empty() {
+            who.put("merge_ask", i.at("merge_ask").clone());
+        }
         for r in refs {
-            let r = canon_ref(&r, forgejo).to_ascii_lowercase();
             if own.get(&r).is_none_or(|(k, _)| rank < *k) {
                 own.insert(r, (rank, who.clone()));
             }
@@ -174,6 +208,16 @@ fn ran_h(p: &Value, t: i64) -> Value {
     }
 }
 
+/// Whether a PR's owner leaves it with nobody to land it: no item names it, or a review item does. A review
+/// item the human merges, with the merge ask dispatch filed for it (`merge_ask: <id> <head>`, fleet-dispatch
+/// asks.sh), waits on the human, not an agent (ar-11823: #6855, auth-pr, read stranded 9 days while ask
+/// lJByYs sat parked with them); with no ask recorded nobody was asked, so it stays stranded.
+fn orphan(p: &Value) -> bool {
+    let o = p.at("owner");
+    let asked = *o.at("human_merges") == Value::Bool(true) && *o.at("merge_ask") != Value::Null;
+    *o == Value::Null || o.at("state").as_str() == Some("review") && !asked
+}
+
 /// One open PR with its idle hours, owner and class: mirror, off, aged, stranded, blocked or none.
 /// A mirror PR is a GitHub PR of a repo whose canonical forge is Forgejo: no item can name it (a
 /// bare ref names the Forgejo PR), and the fleet never lands one, so it is never stranded or
@@ -195,7 +239,7 @@ fn class_pr(
     );
     let state = p.at("owner").at("state").as_str().unwrap_or("");
     let enqueued = p.at("merge_queue").truthy();
-    let orphan = !enqueued && (*p.at("owner") == Value::Null || state == "review");
+    let orphan = !enqueued && orphan(&p);
     let worked = worked(&p);
     let checks = p.at("checks").as_str();
     // A green PR whose running item has not landed it past blocked_h is stuck too: a live item is no
@@ -290,7 +334,7 @@ pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
         ("window_d", r.lim.or("pr_window_d", &n(30.0)).clone()),
         ("queued_h", r.lim.or("pr_queued_h_max", &n(4.0)).clone()),
     ]);
-    let own = owners(&r.items, &r.forgejo)?;
+    let own = owners(&r.items, &r.prs, &r.forgejo)?;
     let prs = r
         .prs
         .iter()
@@ -438,6 +482,50 @@ mod tests {
             class(
                 r#"{"slug":"i","state":"running","pr":"o/a#1","pr_owner":"fix","tags":"agent auth-pr"}"#,
                 1_796_688_000
+            ),
+            Value::Str("none".into())
+        );
+    }
+
+    #[test]
+    fn a_review_item_strands_its_pr_unless_the_human_merges_it() {
+        // idle 48h at as_of, green: past idle_h
+        let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
+        let class = |items: &str| {
+            let r = PrsIn {
+                prs: vals(pr),
+                items: vals(items),
+                branches: Vec::new(),
+                lim: one("{}"),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+                mergeable: Vec::new(),
+            };
+            prs(1_796_688_000, &r).unwrap().at("prs").items()[0]
+                .at("class")
+                .clone()
+        };
+        assert_eq!(
+            class(r#"{"slug":"i","state":"review","pr":"o/a#1"}"#),
+            Value::Str("stranded".into())
+        );
+        // a human-merge item nobody filed the merge ask for has nobody asked
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"review","pr":"o/a#1","pr_owner":"human","tags":"auth-pr"}"#
+            ),
+            Value::Str("stranded".into())
+        );
+        // NEGATIVE CONTROLS (ar-11823): an auth-pr item, or one stamped pr_owner human, waits on the merge ask it records
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"review","pr":"o/a#1","pr_owner":"fix","tags":"tier3 auth-pr","merge_ask":"lJByYs 4324825"}"#
+            ),
+            Value::Str("none".into())
+        );
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"review","pr":"o/a#1","pr_owner":"human","merge_ask":"x h"}"#
             ),
             Value::Str("none".into())
         );
@@ -648,10 +736,12 @@ mod tests {
         assert_eq!(pr_repos(&r.prs).unwrap(), ["a", "off"]);
         assert_eq!(pr_repos(&vals(r##"{"ref":"#1"}"##)).unwrap(), ["null"]);
         // jq fails to index the ranks with a missing state, but only for an item with a ref
-        assert!(owners(&vals(r#"{"slug":"i","pr":"o/a#2"}"#), &[]).is_err());
-        assert!(owners(&vals(r#"{"slug":"i","pr":"","state":null}"#), &[])
-            .unwrap()
-            .is_empty());
+        assert!(owners(&vals(r#"{"slug":"i","pr":"o/a#2"}"#), &[], &[]).is_err());
+        assert!(
+            owners(&vals(r#"{"slug":"i","pr":"","state":null}"#), &[], &[])
+                .unwrap()
+                .is_empty()
+        );
         // a draft never reads the window, so a window that is no number still classes it aged
         let draft = PrsIn {
             prs: vals(
@@ -693,9 +783,11 @@ mod tests {
         let items = r#"{"slug":"land-1","state":"queued","title":null,"task":"\n  Land PR O/A#1 (branch b): agent-land 1\nmore","after":"x"}
 {"slug":"s2","state":"review","pr":"O/a#2","after":"b3"}
 {"slug":"b3","state":"running","pr":"o/a#3"}
-{"slug":"t4","state":"queued","title":"landing o/a#4"}"#;
+{"slug":"t4","state":"queued","title":"landing o/a#4"}
+{"slug":"s5","state":"queued","title":"land o/b#9 once o/a#5 merges","after":"v","awaits":"O/a#5"}
+{"slug":"a5","state":"review","pr":"o/a#5"}"#;
         let r = PrsIn {
-            prs: vals(&(1..=4).map(pr).collect::<Vec<_>>().join("\n")),
+            prs: vals(&(1..=5).map(pr).collect::<Vec<_>>().join("\n")),
             items: vals(items),
             branches: Vec::new(),
             lim: one("{}"),
@@ -727,8 +819,55 @@ mod tests {
                 r#"o/a#3 {"slug":"b3","state":"running"} blocked"#,
                 // NEGATIVE CONTROL: not the word land
                 "o/a#4 null stranded",
+                // a queued land step that only waits for the merge leaves the PR to its author (ar-11105)
+                r#"o/a#5 {"slug":"a5","state":"review"} stranded"#,
             ]
         );
+    }
+
+    #[test]
+    fn a_live_item_owns_the_pr_whose_body_names_it_before_it_records_it_ar11358() {
+        // .dotfiles#6858 as adopt-prs read it at 2026-12-22T15:06:18Z: red, last commit 11:02:03Z
+        let read = |body_items: &str, item: &str| {
+            let r = PrsIn {
+                prs: vals(&format!(
+                    r#"{{"ref":"O/.dotfiles#6858","items":{body_items},"draft":false,"created":"2026-12-22T11:03:44Z","updated":"2026-12-22T11:03:44Z","commit":"2026-12-22T11:02:03Z","mergeable":"MERGEABLE","checks":"FAILURE"}}"#
+                )),
+                items: vals(item),
+                branches: Vec::new(),
+                lim: one("{}"),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+                mergeable: Vec::new(),
+            };
+            let p = prs(1_797_951_978, &r).unwrap().at("prs").items()[0].clone();
+            format!(
+                "{} {}",
+                p.at("owner").at("slug").text(),
+                p.at("class").text()
+            )
+        };
+        let named = r#"["ar-11238"]"#;
+        // its pr: held only the PR it had landed (partial)
+        let running = r#"{"slug":"ar-11238","state":"running","pr":"O/ucp#4081"}"#;
+        assert_eq!(read(named, running), "ar-11238 none");
+        let queued = r#"{"slug":"ar-11238","state":"queued"}"#;
+        assert_eq!(read(named, queued), "ar-11238 none");
+        // a running item the body names outranks a parked one that records the PR
+        let parked = r#"{"slug":"pr-6858","state":"review","pr":"O/.dotfiles#6858"}"#;
+        assert_eq!(
+            read(named, &format!("{parked}\n{running}")),
+            "ar-11238 none"
+        );
+        // NEGATIVE CONTROLS: an item nobody works, another item, and a body that names none
+        for (body, item) in [
+            (named, r#"{"slug":"ar-11238","state":"review"}"#),
+            (named, r#"{"slug":"ar-1123","state":"running"}"#),
+            ("[]", running),
+            ("null", running),
+        ] {
+            assert_eq!(read(body, item), "null blocked", "{body} {item}");
+        }
     }
 
     #[test]

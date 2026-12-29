@@ -26,8 +26,6 @@ case "$1" in
 esac
 STUB
   chmod +x "$SANDBOX/bin/rbw"
-  printf 'TOKEN_WARN_DAYS=30\n' > "$SANDBOX/pace.conf"
-  export CLAUDE_ACCT_PACE_CONF="$SANDBOX/pace.conf" SETTINGS_OVERRIDES="$SANDBOX/none"
   printf 'tok- renew-tok\n' > "$SANDBOX/renew"
   export TOKEN_EXPIRY_RENEW="$SANDBOX/renew"
   export TOKEN_EXPIRY_NOW=$(date -d 2026-11-30 +%s)
@@ -94,13 +92,6 @@ expires: 2026-12-05'
   run "$TE"
   assert_failure 2
   assert_output --regexp '^unreadable: rbw is missing or locked'
-}
-
-@test "an unset TOKEN_WARN_DAYS is unreadable, not a default" {
-  : > "$SANDBOX/pace.conf"
-  run "$TE"
-  assert_failure 2
-  assert_output --partial 'TOKEN_WARN_DAYS is not set'
 }
 
 @test "rbw unlocked but its list or one read failing is unreadable, never a green or a no-token page" {

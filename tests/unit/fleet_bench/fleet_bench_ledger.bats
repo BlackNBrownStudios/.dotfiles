@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, asks and the ledger (lib/ledger.sh): asks in hub Home's order, and the worktrees_held and lesson_held_share KPIs.
+# fleet-bench, asks and the ledger (src/bench/native): asks in hub Home's order, and the worktrees_held and lesson_held_share KPIs.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 8 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
@@ -20,8 +20,6 @@ jq -cs --slurpfile e "%s/errors.json" "{needs: ., errors: \$e[0]}" "%s/needs.jso
   : > "$SANDBOX/needs.jsonl"; echo '[]' > "$SANDBOX/errors.json"
 }
 
-asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$SUBJECT_SRC"; }
-
 @test "asks keep hub Home's ranked order and list the ones holding a live session first" {
   stub_needs
   {
@@ -29,13 +27,12 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
     need z "" 100
     need y lab/other:1 8 land
     # a session row is Home's, not an ask
-    jq -nc '{kind: "session", id: "lab/s:1", project: "game", text: "dialog", score: {session: true, phases: 0, holds: "session", age_min: 5}}'
+    jq -nc '{kind: "session", id: "lab/s:1", project: "game", text: {role: "note", text: "dialog"}, score: {session: true, phases: 0, holds: {role: "note", text: "session"}, age_min: 5}}'
   } > "$SANDBOX/needs.jsonl"
-  run asks_order
-  # negative control: by age alone z (100h) would lead and y (8h) would beat x (4h)
-  assert_output 'x z y'
   BENCH_NOW=$T0 run "$SUBJECT" asks
   assert_success
+  # negative control: by age alone y (8h) would beat x (4h) among the live ones
+  assert_equal "$(grep -o '^| [xyz] ' <<<"$output" | tr -d '| \n')" xyz
   assert_output --partial '| x | lab/game-agent-1:1 | 4h | session, 3 phases | - | x question |'
   assert_output --partial '| y | lab/other:1 | 8h | session | land | y question |'
   assert_output --partial '| z | game | 4d | - | - | z question |'
@@ -55,21 +52,6 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
   assert_output 1
 }
 
-@test "asks quotes a question's first sentence whole, and names one too long instead of cutting it" {
-  stub_needs
-  q() { need a "" 2 "" 0 "$1" > "$SANDBOX/needs.jsonl"; }
-  q 'Real money: which US state do you live in? It decides whether the bot may trade at all.'
-  AGENTCTL_NAME=briefing BENCH_NOW=$T0 run "$SUBJECT" asks --write
-  assert_output '1 question waits on you, none holding up a session. Top: Real money: which US state do you live in? (2h). List: fleet-bench asks.'
-  q 'Should the nightly retry every red shard on the spare runner pool before it pages anyone about it'
-  AGENTCTL_NAME=briefing BENCH_NOW=$T0 run "$SUBJECT" asks --write
-  assert_output '1 question waits on you, none holding up a session. Top: a game question, ask a (2h). List: fleet-bench asks.'
-  q 'Nightly retries: should the nightly retry every red shard on the spare runner pool before it pages anyone'
-  AGENTCTL_NAME=briefing BENCH_NOW=$T0 run "$SUBJECT" asks --write
-  assert_output '1 question waits on you, none holding up a session. Top: Nightly retries, ask a (2h). List: fleet-bench asks.'
-  refute_output --partial '...'
-}
-
 @test "asks rejects --page, whose page is hub needs --page now (negative control)" {
   stub_needs
   run "$SUBJECT" asks --page
@@ -84,7 +66,7 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
   assert_output ''
   run grep -c '^None\.$' "$BENCH_SCORECARD_DIR/asks.md"
   assert_output 2
-  echo '["agent-ask could not be read, so no asks are shown"]' > "$SANDBOX/errors.json"
+  echo '[{"role":"note","text":"agent-ask could not be read, so no asks are shown"}]' > "$SANDBOX/errors.json"
   BENCH_NOW=$T0 run "$SUBJECT" asks --write
   assert_failure
   echo '[]' > "$SANDBOX/errors.json"; touch "$SANDBOX/needs.fail"
@@ -148,7 +130,6 @@ roster_of() {
   kpi_setup
   export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl"; roster_of a b c
   export BENCH_NOW=$(date +%s); now=$BENCH_NOW
-  printf '%s\n' worktrees_held_max=40 >> "$KPI_THRESHOLDS"
   # b wrote 3 days ago and stopped; a and c write each night; a row with no host or off the roster stands for none
   printf '%s\n' "{\"epoch\":$((now - 3 * 86400)),\"host\":\"b\",\"held\":49,\"held_over_7d\":30}" \
     "{\"epoch\":$((now - 600)),\"host\":\"a\",\"held\":12,\"held_over_7d\":2}" \
@@ -179,15 +160,14 @@ roster_of() {
   assert_output --partial 'fleet_hosts read no roster'
 }
 
-@test "kpi: worktrees_held_over_7d trips past its --check bound" {
+@test "kpi: worktrees_held_over_7d trips --check past its fixed bar" {
   kpi_setup
   export BENCH_NOW=$(date +%s)
   export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl"; roster_of a
-  printf '%s\n' worktrees_held_over_7d_max=10 >> "$KPI_THRESHOLDS"
-  printf '%s\n' "{\"host\":\"a\",\"epoch\":$BENCH_NOW,\"held\":36,\"held_over_7d\":17}" > "$WORKTREE_GC_LOG"
+  printf '%s\n' "{\"host\":\"a\",\"epoch\":$BENCH_NOW,\"held\":36,\"held_over_7d\":21}" > "$WORKTREE_GC_LOG"
   run "$SUBJECT" kpi --check worktrees_held
   assert_failure
-  assert_output --partial 'worktrees_held_over_7d 17 (max 10)'
+  assert_output --partial 'worktrees_held_over_7d 21 (max 20)'
   printf '%s\n' "{\"host\":\"a\",\"epoch\":$BENCH_NOW,\"held\":9,\"held_over_7d\":2}" > "$WORKTREE_GC_LOG"
   run "$SUBJECT" kpi --check worktrees_held
   assert_success

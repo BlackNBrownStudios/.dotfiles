@@ -203,6 +203,81 @@ load 'fleet_dispatch_reap_pr'
   assert_not_called "tmux-close -L lab session game-agent-1"
 }
 
+# taken_over <sed script> -- fix-crash is handed off on its red PR, and after the reap's snapshot (hooked on reap_prs,
+# which runs right after it) item `later` takes its session name, its header edited by <sed script>.
+taken_over() {
+  TAKE=$1
+  pr_item OPEN
+  stub agent-panel 'exit 0'
+  stub tmux-close 'echo "tmux-close $*" >> "$NOTES_FIXTURE/calls.log"'
+  stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"'
+  fix_ended 1111111111111111111111111111111111111111 FAIL
+  echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  agent-queue set fix-crash end_reason=handoff >/dev/null
+  sed -i 's/^agent: claude$/agent: claude\nawaiting: o\/game#12/' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md
+  eval "real_$(declare -f reap_prs)"
+  reap_prs() {
+    started_item later lab:game-agent-1
+    sed -i "$TAKE" "$AGENT_QUEUE_DIR"/running/*-later.md
+    real_reap_prs "$@"
+  }
+}
+
+# A session name is a worktree slot's, so a run started during the pass can take a handed-off item's: ar-11136's close
+# killed ar-11195's 67 s old run on razer-laptop (2026-12-22, ar-11265). NEGATIVE CONTROL: with no fresh read of the
+# queue before tmux-close, that run was closed. A start here records host: as this machine's name (state), which
+# reap_archive read as another machine's, so it archived the slot under that run.
+@test "reap: a handed-off review item whose session name a later run took during the pass leaves that run's session and tree (ar-11265)" {
+  taken_over 's/^started: .*/started: 2030-01-01T00:00:00Z\nhost: state/'
+  run cmd_reap
+  assert_success
+  assert_not_called "tmux-close -L lab session game-agent-1"
+  assert_not_called "wt archive game-agent-1"
+  # This item's own run is gone all the same: its red PR gets an owner.
+  assert_output --partial 'fix-ci queue item fix-crash (PR o/game#12 red at 111111111111, try 1 of 2)'
+  assert_equal "$(agent-queue show later --json | jq -r .state)" running
+}
+
+# start_record writes session: and then moves the item to running, so a run mid-start reads queued with no started.
+@test "reap: a handed-off review item whose session name a start still recording holds leaves that session open (ar-11265)" {
+  taken_over '/^started: /d'
+  reap_prs() {
+    started_item later lab:game-agent-1 '' '' '' queued
+    sed -i "$TAKE" "$AGENT_QUEUE_DIR"/queued/*-later.md
+    real_reap_prs "$@"
+  }
+  run cmd_reap
+  assert_success
+  assert_not_called "tmux-close -L lab session game-agent-1"
+}
+
+# NEGATIVE CONTROL: with any failure of the check read as "no other holder", a fleet binary older than this bash (its
+# store refuses the op with 64) closed the later run's session.
+@test "reap: a handed-off review item whose holder check fails leaves the session open and says so (ar-11265)" {
+  taken_over 's/^started: .*/started: 2030-01-01T00:00:00Z/'
+  eval "real_$(declare -f dispatch_store)"
+  dispatch_store() { [ "$1" != session-reused ] || return 64; real_dispatch_store "$@"; }
+  logline() { printf '%s\n' "$*"; }
+  run cmd_reap
+  assert_success
+  assert_not_called "tmux-close -L lab session game-agent-1"
+  assert_output --partial 'left game-agent-1 open: whether another item holds it did not read (rc 64, queue item fix-crash)'
+}
+
+# A start whose move to running failed leaves its item queued with session: set (start_record). NEGATIVE CONTROL: with
+# that record read as a holder at the start of the pass, the live run was settled and a second agent put on its red PR.
+@test "reap: a live review item is not ended by a queued item's leftover record of its session name (ar-11265)" {
+  pr_item OPEN
+  stub agent-panel 'exit 0'
+  fix_ended 1111111111111111111111111111111111111111 FAIL
+  echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  started_item later lab:game-agent-1 '' '' '' queued
+  run cmd_reap
+  assert_success
+  refute_output --partial 'fix-ci queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+}
+
 @test "reap: a Forgejo branch PR is looked for only among the PRs updated since its head was committed, a PR opened seconds ago or left by a restarted run is still found (ar-9665)" {
   fj_branch_item
   SO_FORGEJO_PAGE=2

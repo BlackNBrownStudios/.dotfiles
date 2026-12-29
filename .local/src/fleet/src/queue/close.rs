@@ -7,7 +7,8 @@
 //!   strands the open PR: nothing reads the item again and its after: items start on work that never
 //!   landed, #1145, #1146); an `open_pr:` waiting on its validate item's verdict, which lands it (closed
 //!   ok first it is stamped no-pr and the verdict has no item to land, #5194 sat 18 h, ar-8576), exit 7;
-//!   a phase item whose phase is still open in its plan, exit 9 ([`open_phase`]); a landed_by_other close
+//!   a phase item whose phase is still open in its plan, exit 9 ([`open_phase`]); a `check(epics)` verify
+//!   item whose epic is still open with no gap row of it filed ([`verify_open`]); a landed_by_other close
 //!   with no `pr:` and no --why naming the PR; and a close by a session or script (setverbs.rs who) that would
 //!   stamp no-pr with no --why (ar-9097: the reason sat in a body, a plan or a transcript).
 //! - `close-stamp <file> --status S [--why W] [--as A] [--end E] [--glue <entry>] --held`: status:,
@@ -46,7 +47,15 @@ pub(crate) const OPS: [(&str, &[&str]); 2] = [
     ),
     (
         "close-stamp",
-        &["--status", "--why", "--as", "--end", "--glue", "--held"],
+        &[
+            "--status",
+            "--why",
+            "--as",
+            "--end",
+            "--proves-run",
+            "--glue",
+            "--held",
+        ],
     ),
 ];
 
@@ -58,6 +67,8 @@ const NO_REASON: &str = "closed failed with no reason given";
 /// only" (the phase brief, plan_item_rows), so a phase whose prose only mentions "no PR" ("items with no
 /// PR open") is not one.
 const NO_PR: &str = r"\(no PR\b|[-,;] no PR\b|\bno PR[:)]|\bboard only\b";
+/// The title a verify item and its story row lead with (fleet-dispatch epics.sh reconcile_epics).
+const VERIFY_TITLE: &str = "check(epics): verify ";
 
 pub(crate) fn run(c: &Call) -> Result<i32, String> {
     op(c, &setverbs::who())
@@ -234,6 +245,61 @@ fn split_children_open(f: &Path, slug: &str) -> bool {
     !ids.is_empty() && board::read(board::NOTES, "", &ids).is_some_and(|kids| kid_open(&kids, id))
 }
 
+/// The epic a verify item checks: the id its title names, `check(epics): verify <id> ...` (fleet-dispatch
+/// reconcile_epics); none for any other item.
+fn verify_epic(f: &Path) -> Option<String> {
+    let t = store::field(f, "title");
+    let id = t.strip_prefix(VERIFY_TITLE)?.split_whitespace().next()?;
+    Some(id.to_lowercase())
+}
+
+/// Whether `s` carries `#of/<epic>` (`of/<epic>` for a row's tag) as a whole tag: `of/gm-5` is neither
+/// `of/gm-50` nor `of/gm-5_b`, and `prof/gm-5` is none; a tab, bracket or sentence mark around it is no part of it.
+fn names_epic(s: &str, epic: &str) -> bool {
+    let (s, want) = (s.to_lowercase(), format!("of/{epic}"));
+    let id_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '/');
+    s.match_indices(&want).any(|(i, _)| {
+        let tail = s[i + want.len()..].chars().next();
+        !s[..i].chars().next_back().is_some_and(id_char) && !tail.is_some_and(id_char)
+    })
+}
+
+/// Whether the feed (`notes board --json --waiting`) carries a gap of `epic`: an open or waiting row
+/// tagged `#of/<epic>` that is no verify of it, or such a line in the outbox or an Inbox, where the
+/// brief's `notes ptask --owner agent add` puts a gap row until inbox-triage files it.
+fn epic_gap_filed(feed: &board::Board, epic: &str) -> bool {
+    let row = |r: &board::Row| {
+        r.open() && !r.title.starts_with(VERIFY_TITLE) && r.tags.iter().any(|t| names_epic(t, epic))
+    };
+    feed.rows.iter().chain(&feed.waiting).any(row)
+        || feed
+            .inbox
+            .iter()
+            .any(|l| !l.contains(VERIFY_TITLE) && names_epic(l, epic))
+}
+
+/// The refusal of a verify item closed ok while its epic is still open and no gap row of it was filed: the
+/// run closes the epic on its proof or files a row per gap, else no landing queues the epic's next verify
+/// and it sits in landed_unverified (20 verify items closed ok in 3 days while it stayed at 8, ar-11555).
+/// A board that cannot be read, or an epic it does not find, is no refusal. `notes` is the board's
+/// reader ([`board::NOTES`]).
+fn verify_open(notes: &str, f: &Path, slug: &str) -> Option<String> {
+    let epic = verify_epic(f)?;
+    let st = board::read(notes, "", std::slice::from_ref(&epic))?;
+    if !st.rows.iter().any(|r| {
+        r.open()
+            && r.id
+                .as_deref()
+                .is_some_and(|i| i.eq_ignore_ascii_case(&epic))
+    }) {
+        return None;
+    }
+    let feed = board::read_live(notes, "")?;
+    (!epic_gap_filed(&feed, &epic)).then(|| format!(
+        "{slug} verifies epic {epic}, which is still open, and no open row, outbox or Inbox line carries #of/{epic}, so done ok would leave the epic landed and unverified with nothing to check it again. Close the epic on its proof (notes ptask <project> done {epic} --proof \"<evidence>\"), or file one gap row per gap (notes ptask <project> --owner agent add --detail \"goal: ...\" --detail \"check: ...\" -- \"fix(<area>): <gap> #of/{epic}\"), then close; when only the human can judge it, agent-ask post --task {slug} holds the item on their answer"
+    ))
+}
+
 fn close_check(c: &Call, who: &str) -> Result<i32, String> {
     let f = Path::new(c.word(0, "an item file")?);
     let dir = Path::new(c.need("--dir")?);
@@ -254,6 +320,9 @@ fn close_check(c: &Call, who: &str) -> Result<i32, String> {
         return Ok(refuse(&format!(
             "{slug} is phase {open} of {plan}, still \"- [ ]\" there, and has no pr:, so done ok would close it with nothing left to run that phase. A phase split into rows (notes ptask split <its row>) closes ok while one of them is open. A stopped phase is held: agent-ask post --task {slug}, which reap holds the item on once its session is gone, or an after: hold on the item that unblocks it (one-shot references/landing.md \"Blocked on another queue item\"). A phase that needed no change ticks its box \"(no PR: <why>)\" first; work no longer wanted closes done --status cancelled --why \"<why>\""
         ), EX_PHASE_OPEN));
+    }
+    if let Some(m) = verify_open(board::NOTES, f, &slug) {
+        return Ok(refuse(&m, EX_NO));
     }
     let lbo = end == "landed_by_other";
     // A landed_by_other close has its proof: pr: (settle_landed records the phases' PR first) or a --why
@@ -292,21 +361,33 @@ fn close_check(c: &Call, who: &str) -> Result<i32, String> {
 /// (ar-9031: 29 of 30 sampled failed items had none). A note a --why replaces stays after `; was: `.
 fn fail_note(f: &Path, end: &str, why: &str, who: &str) -> Option<String> {
     let old = store::field(f, "note");
-    let was = old.split_once("; was: ").map_or(old.as_str(), |(_, w)| w);
     let note = if !why.is_empty() {
         why.to_string()
-    } else if !end.is_empty() || !was.is_empty() || !store::field(f, "end_reason").is_empty() {
+    } else if !end.is_empty()
+        || !kept_note(&old).is_empty()
+        || !store::field(f, "end_reason").is_empty()
+    {
         return None;
     } else if who.is_empty() {
         NO_REASON.to_string()
     } else {
         format!("{NO_REASON} ({who})")
     };
-    Some(if was.is_empty() {
-        note
-    } else {
-        format!("{note}; was: {was}")
-    })
+    Some(note_over(&note, &old))
+}
+
+/// What a new note keeps of the item's old one: the oldest `was:`, so an item noted again and again
+/// grows no chain.
+fn kept_note(old: &str) -> &str {
+    old.split_once("; was: ").map_or(old, |(_, w)| w)
+}
+
+/// `note` with what the session itself wrote there kept after `; was: `.
+pub(crate) fn note_over(note: &str, old: &str) -> String {
+    match kept_note(old) {
+        "" => note.to_string(),
+        was => format!("{note}; was: {was}"),
+    }
 }
 
 /// The header keys a close sets past status and finished, and the keys it drops.
@@ -367,6 +448,19 @@ fn stamp_ok(f: &Path, end: &str, why: &str, check: bool) -> Stamp {
     (set, vec!["close_why"])
 }
 
+/// A close ok's times when its red is a CronJob's alert, `run` that job's next run (redclose.rs cron_run; empty for
+/// none): proves_run: takes it, and so does proves_at: unless its fixer set one. triage holds the cause to proves_at:, with
+/// a proves_run: beside it for up to TRIAGE_PROVES_DAYS, else for a day (bench/causes.rs holds_until). A proves_at: that repeats
+/// proves_run: is an earlier close's stamp, not a fixer's, so it is taken afresh (ar-10954).
+fn proves_stamp(f: &Path, run: &str) -> Vec<(String, String)> {
+    let own = store::field(f, "proves_at");
+    let stamped = own.is_empty() || own == store::field(f, "proves_run");
+    pairs(&[
+        ("proves_run", run),
+        ("proves_at", if stamped { run } else { "" }),
+    ])
+}
+
 fn close_stamp(c: &Call, who: &str) -> Result<i32, String> {
     let file = c.word(0, "an item file")?;
     let f = Path::new(file);
@@ -379,7 +473,11 @@ fn close_stamp(c: &Call, who: &str) -> Result<i32, String> {
     let (more, drop) = match status {
         "cancelled" => stamp_cancelled(why, at("--as"), who),
         "failed" => stamp_failed(f, end, why, who),
-        "ok" => stamp_ok(f, end, why, phase_is_check(f, c.need("--glue")?)),
+        "ok" => {
+            let (mut set, drop) = stamp_ok(f, end, why, phase_is_check(f, c.need("--glue")?));
+            set.extend(proves_stamp(f, at("--proves-run")));
+            (set, drop)
+        }
         s => {
             return Err(format!(
                 "close-stamp: --status is ok, failed or cancelled, not {s}"
@@ -643,6 +741,142 @@ mod tests {
     }
 
     #[test]
+    fn a_verify_closes_ok_only_once_a_gap_of_its_epic_is_filed() {
+        let w = world("close-verify");
+        let f = w.item(
+            "running",
+            "v",
+            "title: check(epics): verify GM-5 ranked matches\n",
+            "t",
+        );
+        assert_eq!(verify_epic(Path::new(&f)).as_deref(), Some("gm-5"));
+        let f = w.item("running", "x", "title: fix(ui): verify gm-5 by hand\n", "t");
+        assert_eq!(
+            verify_epic(Path::new(&f)),
+            None,
+            "only a check(epics) title is a verify"
+        );
+        let feed = |rows: &str, inbox: &str| {
+            board::parse(&format!(
+                r#"{{"rows":[{rows}],"inbox":{{"lines":[{inbox}]}}}}"#
+            ))
+            .unwrap()
+        };
+        let row = |st: &str, text: &str, tag: &str| {
+            format!(r#"{{"id":"gm-9","state":"{st}","text":"{text}","tags":["{tag}"]}}"#)
+        };
+        assert!(epic_gap_filed(
+            &feed(&row("open", "fix(ui): lobby", "of/GM-5"), ""),
+            "gm-5"
+        ));
+        assert!(epic_gap_filed(
+            &feed("", r#"{"raw":"- [ ] fix(ui): lobby #of/gm-5 #size/s"}"#),
+            "gm-5"
+        ));
+    }
+
+    #[test]
+    fn no_closed_own_or_other_epic_row_reads_as_a_gap() {
+        let feed = |rows: &str, inbox: &str| {
+            board::parse(&format!(
+                r#"{{"rows":[{rows}],"inbox":{{"lines":[{inbox}]}}}}"#
+            ))
+            .unwrap()
+        };
+        let row = |st: &str, text: &str, tag: &str| {
+            format!(r#"{{"id":"gm-9","state":"{st}","text":"{text}","tags":["{tag}"]}}"#)
+        };
+        // NEGATIVE CONTROLS: a closed gap, the verify's own row, another epic and a longer id are no gap
+        assert!(!epic_gap_filed(
+            &feed(&row("done", "fix(ui): lobby", "of/gm-5"), ""),
+            "gm-5"
+        ));
+        assert!(!epic_gap_filed(
+            &feed(&row("doing", "check(epics): verify gm-5 x", "of/gm-5"), ""),
+            "gm-5"
+        ));
+        assert!(!epic_gap_filed(
+            &feed(&row("open", "fix(ui): lobby", "of/gm-50"), ""),
+            "gm-5"
+        ));
+        assert!(!epic_gap_filed(
+            &feed("", r#"{"raw":"- [ ] fix(ui): x #of/gm-5-b"}"#),
+            "gm-5"
+        ));
+        assert!(
+            !names_epic("#prof/gm-5", "gm-5"),
+            "the tag must start at of/"
+        );
+        assert!(
+            names_epic("fix: x\t(#of/gm-5).", "gm-5"),
+            "a tab, bracket or stop is no part of the tag"
+        );
+        assert!(!names_epic("#of/gm-5_b", "gm-5"));
+        assert!(
+            !epic_gap_filed(
+                &feed(
+                    "",
+                    r#"{"raw":"- [ ] check(epics): verify gm-5 x #of/gm-5"}"#
+                ),
+                "gm-5"
+            ),
+            "the verify's own story row waiting in an Inbox is no gap"
+        );
+    }
+
+    #[test]
+    fn verify_open_refuses_only_an_open_epic_with_no_gap_filed() {
+        let w = world("close-verify-open");
+        let notes = w.s.0.join("bin/notes");
+        write(
+            &notes,
+            "#!/bin/sh\ncase \"$*\" in *--id*) cat \"$0.id\" ;; *) cat \"$0.feed\" ;; esac\n",
+        );
+        fs::set_permissions(&notes, fs::Permissions::from_mode(0o755)).unwrap();
+        let (n, ns) = (notes.display().to_string(), |e: &str| {
+            format!("{}.{e}", notes.display())
+        });
+        let epic =
+            |st: &str| format!(r#"{{"rows":[{{"id":"gm-5","type":"epic","state":"{st}"}}]}}"#);
+        let f = w.item(
+            "running",
+            "v",
+            "title: check(epics): verify gm-5 ranked\n",
+            "t",
+        );
+        let f = Path::new(&f);
+        write(Path::new(&ns("id")), &epic("open"));
+        write(
+            Path::new(&ns("feed")),
+            r#"{"rows":[],"inbox":{"lines":[]}}"#,
+        );
+        let m = verify_open(&n, f, "v").expect("an open epic with no gap is refused");
+        assert!(m.contains("epic gm-5, which is still open"), "{m}");
+        write(
+            Path::new(&ns("feed")),
+            r#"{"rows":[],"inbox":{"lines":[{"raw":"- [ ] fix(ui): lobby #of/gm-5"}]}}"#,
+        );
+        assert_eq!(
+            verify_open(&n, f, "v"),
+            None,
+            "a gap in the outbox lets it close"
+        );
+        // NEGATIVE CONTROLS: a closed epic, an unreadable board, another item
+        write(Path::new(&ns("feed")), r#"{"rows":[]}"#);
+        write(Path::new(&ns("id")), &epic("done"));
+        assert_eq!(verify_open(&n, f, "v"), None, "a closed epic is verified");
+        write(Path::new(&ns("id")), "not json");
+        assert_eq!(
+            verify_open(&n, f, "v"),
+            None,
+            "an unreadable board judges nothing"
+        );
+        let g = w.item("running", "x", "title: fix(ui): verify gm-5\n", "t");
+        write(Path::new(&ns("id")), &epic("open"));
+        assert_eq!(verify_open(&n, Path::new(&g), "x"), None);
+    }
+
+    #[test]
     fn a_session_says_why_a_close_ok_opened_no_pr() {
         let w = world("close-why");
         let f = w.item("running", "w", "type: fix\n", "t");
@@ -791,6 +1025,39 @@ mod tests {
             heads(&f, &keys),
             ["", "landed by o/r#3; was: earlier", "landed_by_other", ""]
         );
+    }
+
+    #[test]
+    fn an_ok_close_stamps_its_cronjobs_run_and_keeps_a_fixers_own_time() {
+        const RUN: &str = "2026-12-23T03:20:00Z";
+        let w = world("close-proves");
+        for (i, (head, status, run, want)) in [
+            ("", "ok", RUN, [RUN, RUN]),
+            // the fixer's own time stays, the job's run beside it
+            (
+                "proves_at: 2026-12-29T04:00:00Z\n",
+                "ok",
+                RUN,
+                ["2026-12-29T04:00:00Z", RUN],
+            ),
+            // an earlier close's stamp is taken afresh
+            (
+                "proves_at: 2026-12-22T03:20:00Z\nproves_run: 2026-12-22T03:20:00Z\n",
+                "ok",
+                RUN,
+                [RUN, RUN],
+            ),
+            ("", "ok", "", ["", ""]),
+            ("", "failed", RUN, ["", ""]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let f = w.item("running", &format!("p{i}"), head, "t");
+            let args = &["close-stamp", &f, "--status", status, "--proves-run", run];
+            assert_eq!(w.exit("s1", args), 0);
+            assert_eq!(heads(&f, &["proves_at", "proves_run"]), want, "case {i}");
+        }
     }
 
     #[test]

@@ -1,9 +1,7 @@
 //! The rest of the settings layer's readers, and its writer of a record (the history): the body of
-//! each `agent-core settings <verb>`, whose every answer
-//! tests/fixtures/settings-answers.jsonl holds.
+//! each `agent-core settings <verb>`.
 
-use super::ordered::Doc;
-use super::{conf_line, num, path_of, Conf, Form, Paths, Settings};
+use super::{conf_line, num, Conf, Paths, Settings};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -147,90 +145,6 @@ pub fn log(
     append(&paths.history(), &line)
 }
 
-/// The path array of dot path `p` in the JSON file, compact (`null` when a step before the last is
-/// not in it): what `settings promote` edits. Err when the file is not JSON.
-pub fn path_of_file(file: &Path, p: &str) -> Result<String, String> {
-    let (_, doc) = read_json(file)?;
-    Ok(path_of(&doc, p).map_or_else(|| "null".into(), |q| Value::from(q).to_string()))
-}
-
-/// The file's text, read once (a FILE may be a pipe), and its JSON.
-fn read_json(file: &Path) -> Result<(String, Value), String> {
-    let t = std::fs::read_to_string(file)
-        .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-    let doc =
-        serde_json::from_str(&t).map_err(|e| format!("{} is not JSON: {e}", file.display()))?;
-    Ok((t, doc))
-}
-
-/// Set `v` at path `q` of `doc`, as jq's setpath does for a path `path_of` found.
-fn set_path(doc: &mut Value, q: &[Value], v: Value) {
-    let Some((last, head)) = q.split_last() else {
-        *doc = v;
-        return;
-    };
-    let mut cur = doc;
-    for k in head {
-        let next = match k {
-            Value::String(n) => cur.get_mut(n.as_str()),
-            Value::Number(n) => n.as_u64().and_then(|i| cur.get_mut(i as usize)),
-            _ => None,
-        };
-        let Some(n) = next else { return };
-        cur = n;
-    }
-    match (cur, last) {
-        (Value::Object(o), Value::String(n)) => {
-            o.insert(n.clone(), v);
-        }
-        (Value::Array(a), Value::Number(n)) => {
-            if let Some(slot) = n.as_u64().and_then(|i| a.get_mut(i as usize)) {
-                *slot = v;
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Days since 1970-01-01 of a civil date (the civil-from-days inverse), truncating toward zero as
-/// awk's int() does.
-fn days(y: i64, m: i64, d: i64) -> i64 {
-    let y = y - i64::from(m <= 2);
-    (y / 400) * 146097 + (y % 400) * 365 + (y % 400) / 4 - (y % 400) / 100
-        + (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5
-        + d
-        - 1
-        - 719468
-}
-
-/// A burn-down bar, `<base> -<n>/week from <YYYY-MM-DD>`, stepped to `today` (days since 1970):
-/// <base> less <n> for each whole week since the date, never below 0; any other value as it is.
-fn bar(v: &str, today: i64) -> String {
-    let w: Vec<&str> = v.split(' ').collect();
-    let date: Vec<&str> = w.get(3).map_or_else(Vec::new, |d| d.split('-').collect());
-    let step = w
-        .get(1)
-        .and_then(|s| s.strip_prefix('-'))
-        .and_then(|s| s.strip_suffix("/week"));
-    let shaped = w.len() == 4
-        && crate::digits(w[0])
-        && step.is_some_and(crate::digits)
-        && w[2] == "from"
-        && date.len() == 3
-        && [4, 2, 2]
-            .iter()
-            .zip(&date)
-            .all(|(n, p)| p.len() == *n && crate::digits(p));
-    if !shaped {
-        return v.to_string();
-    }
-    let n = |s: &str| s.parse::<i64>().unwrap_or(0);
-    let weeks = (today - days(n(date[0]), n(date[1]), n(date[2]))) / 7;
-    (n(w[0]) - weeks.max(0) * n(step.unwrap_or("0")))
-        .max(0)
-        .to_string()
-}
-
 impl Settings {
     pub fn paths(&self) -> &Paths {
         &self.paths
@@ -322,11 +236,9 @@ impl Settings {
             .rows
             .get(key)
             .filter(|r| r.default.is_none())
-            .and_then(|r| {
-                let form = self.confs.get(&r.conf).and_then(|c| c.form);
+            .and_then(|_| {
                 let file = self.conf_file(key)?;
-                form.is_none()
-                    .then(|| conf_line(Path::new(&file), &self.conf_name(key), &['"', '\'']))?
+                conf_line(Path::new(&file), &self.conf_name(key), &['"', '\''])
             });
         match plain {
             Some(v) => format!("{v}\n"),
@@ -335,22 +247,11 @@ impl Settings {
     }
 
     /// The comment block directly above KEY's line in its conf, each leading `# ` dropped; None when
-    /// there is none (a registry row's own default, a json or yaml conf, no comment).
+    /// there is none (a registry row's own default, no comment).
     pub fn why(&self, key: &str) -> Option<String> {
-        let r = self.row(key)?;
         let file = self.conf_file(key).filter(|f| !f.is_empty())?;
         let text = std::fs::read_to_string(&file).ok()?;
-        let mut name = self.conf_name(key);
-        let opts = match self.confs.get(&r.conf).and_then(|c| c.form) {
-            Some(Form::Json | Form::Yaml) => return None,
-            Some(Form::Opts) => {
-                name = name
-                    .rsplit_once('.')
-                    .map_or(name.clone(), |(s, _)| s.to_string());
-                true
-            }
-            None => false,
-        };
+        let name = self.conf_name(key);
         let lead = format!("{name}=");
         let mut b = String::new();
         for l in records(&text) {
@@ -360,76 +261,12 @@ impl Settings {
                 b.push('\n');
                 continue;
             }
-            let hit = if opts {
-                l.split_whitespace().next() == Some(name.as_str())
-            } else {
-                l.starts_with(&lead)
-            };
-            if hit {
+            if l.starts_with(&lead) {
                 return (!b.is_empty()).then_some(b);
             }
             b.clear();
         }
         None
-    }
-
-    /// FILE, a json conf, with the live overrides of its GROUP.* keys laid on, compact on one line
-    /// in FILE's key order: each value as its type (a bool or a number as JSON, the rest a string), a
-    /// later row's path found in the document the earlier ones made. Err on a malformed row of one or
-    /// when FILE is not JSON.
-    pub fn json_overlay(&self, group: &str, file: &Path) -> Result<String, String> {
-        let rows = self.overrides(group)?;
-        let (text, mut doc) = read_json(file)?;
-        let mut out: Doc = serde_json::from_str(&text)
-            .map_err(|e| format!("{} is not JSON: {e}", file.display()))?;
-        for (k, v) in rows {
-            let Some(q) = path_of(&doc, &self.conf_name(&k)) else {
-                continue;
-            };
-            let typed = matches!(
-                self.row(&k).map(|r| r.ty.as_str()),
-                Some("bool" | "int" | "float")
-            );
-            let val = if typed {
-                serde_json::from_str(&v).map_err(|e| format!("{k} {v} is not JSON: {e}"))?
-            } else {
-                Value::from(v)
-            };
-            out.set(&q, &val);
-            set_path(&mut doc, &q, val);
-        }
-        serde_json::to_string(&out)
-            .map(|t| t + "\n")
-            .map_err(|e| e.to_string())
-    }
-
-    /// FILE's bare `name=value` lines (the KPI bars), each value replaced by the live override of
-    /// its kpi.<name> row, a burn-down bar stepped to today; nothing for an unreadable FILE.
-    pub fn kpi_lines(&self, file: &Path) -> Result<String, String> {
-        let ov = self.overrides("kpi")?;
-        let today = self.paths.now / 86400;
-        let Ok(text) = std::fs::read_to_string(file) else {
-            return Ok(String::new());
-        };
-        let mut out = String::new();
-        for l in records(&text) {
-            let Some((k, v)) = l.split_once('=') else {
-                continue;
-            };
-            if k.is_empty()
-                || !k
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-            {
-                continue;
-            }
-            let o = ov
-                .iter()
-                .find(|(key, _)| key.strip_prefix("kpi.") == Some(k));
-            let v = o.map_or_else(|| bar(v, today), |(_, val)| val.clone());
-            out.push_str(&format!("{k}={v}\n"));
-        }
-        Ok(out)
     }
 
     /// One `key|value|from|until` line for each live override row whose key is no setting (`has`).
@@ -446,18 +283,8 @@ impl Settings {
         out
     }
 
-    /// deny or off, for hook.NAME.MODE: a hook with no row, a locked row or an unreadable
-    /// value runs as deny, so a hook never relaxes by accident.
-    pub fn hook_mode(&self, name: &str) -> &'static str {
-        let key = format!("hook.{name}.MODE");
-        match self.get(&key).as_deref() {
-            Ok("off") => "off",
-            _ => "deny",
-        }
-    }
-
     /// One field of KEY's row as the registry holds it (`type`, `min`, `max`, `values`,
-    /// `conf`, `who`, `rule`, `file`, `reason`, `path`); None for a key or field it lacks.
+    /// `conf`, `who`, `rule`, `file`, `reason`); None for a key or field it lacks.
     pub fn meta(&self, key: &str, field: &str) -> Option<String> {
         let r = self.row(key)?;
         Some(
@@ -471,25 +298,18 @@ impl Settings {
                 "rule" => &r.rule,
                 "file" => &r.file,
                 "reason" => &r.reason,
-                "path" => &r.path,
                 _ => return None,
             }
             .clone(),
         )
     }
 
-    /// One field of registry conf CONF (`form`: json, yaml, opts or empty; `dir`, `env`, `path`,
+    /// One field of registry conf CONF (`dir`, `env`, `path`,
     /// `file`, `prefix`); empty for a conf it lacks.
     pub fn conf_meta(&self, conf: &str, field: &str) -> Option<String> {
         let empty = Conf::default();
         let c = self.confs.get(conf).unwrap_or(&empty);
         Some(match field {
-            "form" => match c.form {
-                Some(Form::Json) => "json".into(),
-                Some(Form::Yaml) => "yaml".into(),
-                Some(Form::Opts) => "opts".into(),
-                None => String::new(),
-            },
             "dir" => c.dir.clone(),
             "env" => c.env.clone(),
             "path" => c.path.clone(),
@@ -584,20 +404,6 @@ mod tests {
         assert!(glob("a*b*c", "a-b-c"));
         assert!(!glob("a*b*c", "a-c"));
         assert!(glob("exact", "exact") && !glob("exact", "exactly"));
-    }
-
-    #[test]
-    fn a_burn_down_bar_steps_by_whole_weeks_and_stops_at_zero() {
-        let today = days(2026, 12, 15);
-        assert_eq!(bar("10 -2/week from 2026-12-01", today), "6");
-        assert_eq!(bar("10 -2/week from 2027-01-01", today), "10");
-        assert_eq!(bar("40 -50/week from 2020-01-01", today), "0");
-        assert_eq!(
-            bar("10 -2/week from 2026-12", today),
-            "10 -2/week from 2026-12"
-        );
-        assert_eq!(days(1970, 1, 1), 0);
-        assert_eq!(days(2000, 3, 1), 11017);
     }
 
     #[test]

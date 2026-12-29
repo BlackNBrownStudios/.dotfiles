@@ -136,29 +136,38 @@ load 'common'
   assert_output 0
 }
 
+# ledger_gate <notes exit> listed|unlisted <repo key>: the shipped gate, with a notes that logs its argv to notes.calls and exits so.
+ledger_gate() {
+  rm -f "$SANDBOX/bin/notes"
+  printf '#!/usr/bin/env bash\necho "$*" >>"%s"\n[ %d -eq 0 ] || echo "board locked" >&2\nexit %d\n' "$SANDBOX/notes.calls" "$1" "$1" >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  gate_alone '{}' ledger "${@:2}"
+}
+
 @test "prs: the agent store is said and filed on no board, a repo beside it still is (ar-7236)" {
-  run bash -c 'source "$1"; f=$3; notes() { echo "$*" >>"$f"; }; unlisted_repo "$2"' _ "$REPO_ROOT/.local/src/agent-land/lib/gates.sh" forge.example/o/.agent "$SANDBOX/notes.calls"
+  run ledger_gate 0 unlisted forge.example/o/.agent
   assert_success
   assert_output --partial 'is the agent store'
   [ ! -e "$SANDBOX/notes.calls" ]
-  run bash -c 'source "$1"; f=$3; notes() { echo "$*" >>"$f"; }; unlisted_repo "$2"' _ "$REPO_ROOT/.local/src/agent-land/lib/gates.sh" forge.example/o/other "$SANDBOX/notes.calls"
+  run ledger_gate 0 unlisted forge.example/o/other
   assert_output --partial 'prs: filed on the agent-runtime outbox'
   run grep -c 'ptask agent-runtime --owner agent add' "$SANDBOX/notes.calls"
   assert_output 1
 }
 
-@test "prs: a ledger cause is one repo's, so a listed repo retires only its own row; a refused retire is said, never fails (P6)" {
-  run bash -c 'source "$1"; ledger_cause "o/r"; ledger_cause "forge.example/o/my repo--x"' _ "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
-  assert_output $'ledger:o/r:unlisted\nledger:forge.example/o/my_repo-_x:unlisted'
-  run bash -c 'source "$1"; notes() { echo "board locked" >&2; return 1; }; listed_repo o/r' _ "$REPO_ROOT/.local/src/agent-land/agent-land"
+@test "prs: a listed repo retires only its own ledger cause's row; a refused retire is said, never fails (P6)" {
+  run ledger_gate 1 listed o/r
   assert_success
   assert_output 'prs: the agent-runtime fix(ledger) row for o/r was not retired (board locked)'
+  run cat "$SANDBOX/notes.calls"
+  assert_output 'ptask agent-runtime --owner agent retire --origin agent-land --within ledger:o/r:unlisted --keep'
 }
 
 # aq_add_stub: the sandbox agent-queue logs each add's argv to aq.add, one call a line, and answers as the real one
 # does for a slug it already holds ("already in the queue", exit 1) or $SANDBOX/aq.add.rc says, and logs the
 # caller kind agent-panel gave it to aq.pull; other verbs run for real.
 aq_add_stub() {
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the gates call the queue in process (kept.rs)
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
   cat >"$SANDBOX/bin/agent-queue" <<EOS
 #!/usr/bin/env bash
@@ -167,6 +176,8 @@ if [ "\$1" = add ]; then
   ! grep -qxF "\$slug" "$SANDBOX/aq.slugs" 2>/dev/null || { echo "agent-queue: already in the queue: \$slug" >&2; exit 1; }
   # aq.norunner: this host has no stowed runner conf, so a job add is refused as the real one refuses it (ar-10744)
   [ ! -e "$SANDBOX/aq.norunner" ] || ! printf '%s\n' "\$@" | grep -qx -- --run || { echo "agent-queue: --run names no agentctl runner: deploy-step has no /h/.config/agentctl/agents/deploy-step.conf" >&2; exit 1; }
+  # aq.afterfail: an item the add waits on is gone, so the queue refuses its --after (hc-2345)
+  [ ! -e "$SANDBOX/aq.afterfail" ] || ! printf '%s\n' "\$@" | grep -qx -- --after || { echo "agent-queue: --after gone: no item has that slug" >&2; exit 1; }
   printf '%s\n' "\${*%%\$'\n'*}" >>"$SANDBOX/aq.add"
   printf '%s\n---\n' "\${@: -1}" >>"$SANDBOX/aq.task"
   agent-panel caller --json | jq -r .kind >>"$SANDBOX/aq.pull"
@@ -265,18 +276,35 @@ step_cmds() {
   local s1
   s1=after-deploy-42-$(printf '%s' 'agent-usage burn --since 2026-12-09' | sha1sum | cut -c1-7)-dotfiles
   aq_add_stub; step_cmds agent-usage notes
-  printf 'The change.\n\nAfter deploy: at:2026-12-10T09:00 agent-usage burn --since 2026-12-09\nAfter deploy: at:  notes doctor\nAfter deploy: at:2026-12-10 notes check\nAfter deploy: at:2026-13-01T09:00 notes verify\nAfter deploy: at:18:30 notes sync\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nAfter deploy: at:2026-12-10T09:00 agent-usage burn --since 2026-12-09\nAfter deploy: at:  notes doctor\nAfter deploy: at:2026-13-10 notes check\nAfter deploy: at:2026-13-01T09:00 notes verify\nAfter deploy: at:18:30 notes sync\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   assert_line "deploy: added $s1 as a job (deploy-step $s1): agent-usage burn --since 2026-12-09"
   run cat "$SANDBOX/aq.add"
   assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2026-12-10T09:00 --mode job --run deploy-step $s1 check(deploy): agent-usage burn --since 2026-12-09 (left by o/.dotfiles#42)"
-  # NEGATIVE CONTROL: a bare at:, a date with no time and a month agent-queue would refuse are no hold, so each line goes in whole and ungated, never lost
+  # NEGATIVE CONTROL: a bare at: and a month agent-queue would refuse, with a time or without, are no hold, so each line goes in whole and ungated, never lost
   assert_line --index 1 --partial "--tags needs:cluster check(deploy): at:  notes doctor (left by o/.dotfiles#42)"
-  assert_line --index 2 --partial "--tags needs:cluster check(deploy): at:2026-12-10 notes check (left by o/.dotfiles#42)"
+  assert_line --index 2 --partial "--tags needs:cluster check(deploy): at:2026-13-10 notes check (left by o/.dotfiles#42)"
   assert_line --index 3 --partial "--tags needs:cluster check(deploy): at:2026-13-01T09:00 notes verify (left by o/.dotfiles#42)"
   # a time of day holds as well
   assert_line --index 4 --partial "--tags needs:cluster at:18:30 --mode job --run deploy-step after-deploy-42-"
+}
+
+# ar-10279: trader#414's at:2027-01-21 check was queued ungated, the date left in its step, and started on 2026-12-18.
+@test "deploy: a step held to a date with no time is queued gated for that date's 00:00 (ar-10279)" {
+  local s1 s2
+  s1=after-deploy-42-$(printf '%s' 'Check the trading attempt.' | sha1sum | cut -c1-7)-dotfiles
+  s2=after-deploy-42-$(printf '%s' 'at:2027-01-28T00:00 Check the trading attempt.' | sha1sum | cut -c1-7)-dotfiles
+  aq_add_stub; step_cmds notes
+  printf 'The change.\n\nAfter deploy: at:2027-01-21 Check the trading attempt.\nAfter deploy: at:2027-01-28 Check the trading attempt.\nAfter deploy: at:2027-01-21 Check the trading attempt.\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: added $s1: Check the trading attempt."
+  run cat "$SANDBOX/aq.add"
+  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2027-01-21T00:00 check(deploy): Check the trading attempt. (left by o/.dotfiles#42)"
+  # the same check a week later is its own item; the same line twice is one
+  assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 --tags needs:cluster at:2027-01-28T00:00 check(deploy): Check the trading attempt. (left by o/.dotfiles#42)"
+  assert_equal "${#lines[@]}" 2
 }
 
 # ar-10195: every After deploy: step cost a Claude session, a one-line restart or sync too.
@@ -422,6 +450,65 @@ step_cmds() {
   assert_output --regexp "^o/r#42 \(merge [0-9a-f]+\) changed apps/monitoring/prometheus-rules.yaml, .* that changes apps/monitoring/: cd ansible && "
   run grep -c '^Command:' "$SANDBOX/aq.task"
   assert_output 0
+}
+
+# hc-2345: home-config#2684's check polled for a value only that merge's own helm upgrade sets. agent-land filed the
+# check first, it held the one deploy-step runner 40 minutes and timed out, and the upgrade ran 2 minutes later.
+@test "deploy: an After deploy: job is filed after its merge's after-merge items and waits --after on them, added or already queued (hc-2345)" {
+  local apply='systemctl --user restart monitoring' check='notes doctor' words='Check the shards read 50.' sa sd sd2
+  sa=after-merge-$(printf '%s' "$apply" | sha1sum | cut -c1-7)-42-dotfiles
+  sd=after-deploy-42-$(printf '%s' "$check" | sha1sum | cut -c1-7)-dotfiles
+  sd2=after-deploy-42-$(printf '%s' 'notes sync' | sha1sum | cut -c1-7)-dotfiles
+  aq_add_stub; step_cmds notes systemctl
+  printf '%s\n' "apps/monitoring/ $apply" >"$NOTES_FIXTURE/after-merge"
+  printf '%s\n' apps/monitoring/helm-values.yaml >"$NOTES_FIXTURE/files"
+  printf '%s\n' 'The change.' '' "After deploy: $check" "After deploy: $words" 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  # the apply goes in first, its slug in the queue's form for a repo with a dot (o/.dotfiles), and the check waits on it
+  assert_line "after-merge: added $sa as a job (deploy-step $sa): $apply"
+  assert_line "deploy: added $sd as a job (deploy-step $sd), after $sa: $check"
+  run cat "$SANDBOX/aq.add"
+  assert_line --index 0 --partial -- "--slug $sa --tags needs:cluster --mode job --run deploy-step $sa check(deploy): $apply"
+  assert_line --index 1 --partial -- "--slug $sd --tags needs:cluster --mode job --run deploy-step $sd --after $sa check(deploy): $check"
+  # NEGATIVE CONTROL: a step in words is a session, which holds no runner and takes no --after
+  assert_line --index 2 --partial -- "--tags needs:cluster check(deploy): $words"
+  refute_line --index 2 --partial -- '--after'
+  # a re-run finds the apply already queued, and a new job step still waits on it
+  printf '%s\n' 'The change.' '' 'After deploy: notes sync' 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: $sa already queued: $apply"
+  assert_line "deploy: added $sd2 as a job (deploy-step $sd2), after $sa: notes sync"
+  # NEGATIVE CONTROL: a merge that changes no after-merge path leaves its job step nothing to wait on
+  printf '%s\n' docs/x.md >"$NOTES_FIXTURE/files"
+  : >"$SANDBOX/aq.slugs"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: added $sd2 as a job (deploy-step $sd2): notes sync"
+  # a wait the queue refuses costs the wait, never the step: it goes in again waiting on nothing, said
+  printf '%s\n' apps/monitoring/helm-values.yaml >"$NOTES_FIXTURE/files"
+  : >"$SANDBOX/aq.slugs"; touch "$SANDBOX/aq.afterfail"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: warning: $sd2 goes in waiting on nothing: agent-queue: --after gone: no item has that slug"
+  assert_line "deploy: added $sd2 as a job (deploy-step $sd2): notes sync"
+}
+
+@test "deploy: an After deploy: job waits on an earlier merge's queued after-merge item that carries this merge's role (hc-2345)" {
+  local tpl='apply ansible role {role}' check='notes doctor' sha sd
+  sha=$(printf '%s' "$tpl" | sha1sum | cut -c1-7)
+  sd=after-deploy-42-$(printf '%s' "$check" | sha1sum | cut -c1-7)-r
+  aq_add_stub
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/notes"; chmod +x "$SANDBOX/bin/notes"
+  printf '%s\n' "ansible/roles/ $tpl" >"$NOTES_FIXTURE/after-merge"
+  printf '%s\n' ansible/roles/ci-host/tasks/main.yml >"$NOTES_FIXTURE/files"
+  printf '%s\n' 'The change.' '' "After deploy: $check" 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" $'check(deploy): earlier\n\nRoles: ci-host time-sync' >/dev/null
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: after-merge-$sha-41-r still queued, applying ci-host, so it carries #42 too: apply ansible role ci-host"
+  assert_line "deploy: added $sd as a job (deploy-step $sd), after after-merge-$sha-41-r: $check"
 }
 
 # ar-5918: the item named no role, and one queued for a role swallowed a later merge of another.

@@ -30,6 +30,9 @@
 #                                   mac-desktop); --class says why it needs it (`classes`)
 #   agent-hold classes              class<TAB>rank<TAB>meaning, best first: who takes a
 #                                   claimed resource next (agent-queue desk:<class>)
+#   agent-hold desks                the desks, one a line: resources sessions claim one at a
+#                                   time, which agent-queue hands to one waiter per release; a
+#                                   set hold's waiters all start on its release (ar-11679)
 #   agent-hold grant <resource> [--ask <id>] <name>...   GO for those names while the hold stays, keeping since:
 #                                   a session by its Claude session id (stable), or its fleet-sessions
 #                                   target (hub/dotfiles:3, or dotfiles:3) until windows renumber (a
@@ -128,6 +131,12 @@ legal	2	partner and developer program sign-ups, agreements, tax, bank, content r
 release	3	console steps a release waits on: first upload, app record, depot or branch, review submit
 listing	4	store text, art, screenshots
 other	5	setup, exploration, anything else (the default)'
+
+# Desks, one a line: resources a session claims for its own use, one at a time, so agent-queue
+# hands each to one waiter per release (desk turn, by class above). Any other resource's hold is a
+# pause, and all its waiters start on release: 38 items requeued behind the dispatch pause on
+# 2026-12-24 started one per turn behind a head dispatch never started (ar-11679).
+DESK_RESOURCES='mac-desktop'
 
 # class_rank <class> -> its rank, nothing for an unknown class
 class_rank() { awk -F'\t' -v c="$1" '$1 == c { print $2 }' <<<"$DESK_CLASSES"; }
@@ -315,10 +324,7 @@ cmd_set() {
   fi
   if [ "$(oneline "$by")" = human ]; then
     [ -n "$u$released" ] || { echo "agent-hold set: a hold by the human says when it ends: give --until <time>, at most 24h ahead, or --until released when they asked to hold it until they say so" >&2; exit 2; }
-    if [ -n "$in_agent" ]; then
-      [ -n "$quote" ] || { echo "agent-hold set: an agent session sets a hold --by human only with --quote '<their words>', typed in this session; else set it under its own name" >&2; exit 2; }
-      quote_is_human set "$resource" "$quote" "$now"
-    fi
+    human_word set "$resource" "$quote" "$now"
   fi
   mkdir -p "$HOLD_ROOT" || { echo "agent-hold: cannot mkdir $HOLD_ROOT" >&2; exit 1; }
 
@@ -606,6 +612,19 @@ quote_is_human() {
     || { echo "agent-hold $verb: cannot $verb $res as the human's: ${why:-agent-ask said failed}" >&2; exit 1; }
 }
 
+# human_word <set|release> <resource> <quote> <now>: --by human is the human's word. Outside a session the
+# caller must be the human: an unknown one may be an agent whose ancestors a sandbox hides (ar-11252), and a
+# timer's unit is nobody's hand. Exits 1 or 2 with why on stderr when it is refused.
+human_word() {
+  local verb=$1 res=$2 quote=$3 now=$4
+  if ! caller_in_session; then
+    caller_is human || { echo "agent-hold $verb: --by human is refused, since the caller is $(caller_kind) and not the human (agent-panel caller): run it from their own shell or the Flow tab" >&2; exit 1; }
+    return 0
+  fi
+  [ -n "$quote" ] || { echo "agent-hold $verb: an agent session runs $verb --by human only with --quote '<their words>', typed in this session; a hold of its own goes under its own name" >&2; exit 2; }
+  quote_is_human "$verb" "$res" "$quote" "$now"
+}
+
 # human_release <file> <resource> <by> <quote> <quoted>: the human's hold ends on the human's word, as
 # it was set on it: a session or sweep that read "only the human releases this" in its reason could
 # still run the release (ar-7723). Their own shell and agent-web's Flow switch are no session, so
@@ -621,9 +640,8 @@ human_release() {
   [ "$(field "$f" by)" = human ] && [ "$(field "$f" kind)" != claim ] && ! expired "$f" || return 0
   [ "$by" = human ] ||
     { echo "agent-hold release: the human set $resource ($(field "$f" reason)), so only the human releases it: from their own shell or the Flow tab with --by human, or a session relaying their words with --by human --quote '<their words>'" >&2; exit 1; }
+  human_word release "$resource" "$quote" "$(date +%s)"
   caller_in_session || { note=" (--by human, outside any session)"; return 0; }
-  [ -n "$quote" ] || { echo "agent-hold release: an agent session releases the human's $resource only with --quote '<their words>', typed in this session" >&2; exit 2; }
-  quote_is_human release "$resource" "$quote" "$(date +%s)"
   note=" (on the human's words: $(cut -c1-200 <<<"$quote"))"
 }
 
@@ -678,8 +696,8 @@ cmd_release() {
     return 1
   fi
   hold_locked rm -f "$f"
-  # A lifted hold is what held starts back: wake a kick (dispatch_wake) rather than wait for the timer.
-  dispatch_wake "agent-hold release $resource"
+  # A lifted hold is what held starts back: wake dispatch rather than wait for the timer.
+  release_wake "$resource"
   notify clear -i "hold:$resource"
   notify -p low -t "go: $resource" "released (was: $reason)"
   audit_append "$(default_by)" hold.released "$resource" ok "${note:+${note# }; }was: $reason"
@@ -863,6 +881,18 @@ cmd_show() {
 }
 
 cmd_classes() { printf '%s\n' "$DESK_CLASSES"; }
+cmd_desks() { printf '%s\n' "$DESK_RESOURCES"; }
+
+# holds_shared: rc 0 when a write here goes to the other machines: these holds are the store's, and this is no
+# write under the store hook's own sync.
+holds_shared() { [[ "$HOLD_ROOT/" == "$(store_root)/"* ]] && [ -z "${AGENT_STORE_HOOK:-}" ]; }
+
+# release_wake <resource>: wake dispatch here and, when another machine holds the fleet lease, there (a kick skips
+# itself off the holder).
+release_wake() {
+  dispatch_release_wake "agent-hold release $1"
+  ! holds_shared || dispatch_release_holder
+}
 
 # usage: the header up to its second blank comment line, the summary and the verbs (a line count went stale).
 usage() { awk 'NR == 1 { next } $0 == "#" && ++b == 2 { exit } { sub(/^# ?/, ""); print }' "$0"; }
@@ -875,7 +905,7 @@ verb="${1:-}"; shift || true
 # own sync starts none.
 case "$verb" in
   set | claim | grant | lower | release)
-    [[ "$HOLD_ROOT/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
+    ! holds_shared ||
       trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 2>/dev/null' EXIT ;;
 esac
 case "$verb" in
@@ -889,6 +919,7 @@ case "$verb" in
   list)    cmd_list "$@" ;;
   aged)    cmd_aged "$@" ;;
   classes) cmd_classes ;;
+  desks)   cmd_desks ;;
   show)    cmd_show "$@" ;;
   scopes)  cmd_scopes "$@" ;;
   covers)  cmd_covers "$@" ;;

@@ -139,7 +139,7 @@ lane_event() {
 @test "start --item of a validate item stacked on another repo's open PR cuts its worktree in that PR's repo (ar-2940)" {
   stacked_pair
   project tools alpha "$SANDBOX/repos/tools"
-  # Real checkouts: stack_base tells repos apart by their git common dir, and moves nothing it cannot read.
+  # Real checkouts: store stack-base tells repos apart by their git common dir, and moves nothing it cannot read.
   mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/tools"
   git init -q "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/tools"
   git -C "$SANDBOX/repos/tools" remote add origin git@github.com:Org/tools.git
@@ -606,6 +606,31 @@ EOF
   assert_equal "$(agent-queue show split-2 --json | jq -r '.pr_owner // ""')" land
   run item_brief "$(agent-queue show split-2 --json)"
   assert_output --partial 'in conflict with its base at 6df3beb69cfa'
+}
+
+# ar-11355: a partial handed off --await lists its open PR in open_pr: alone, so pr: reads MERGED while that PR is open.
+@test "start on a partial whose open PR is in open_pr: alone keeps its land try and briefs that PR (ar-11355)" {
+  local head=6df3beb69cfa4fa6cfd3aa55eba2545393a0ca30
+  pr_item MERGED
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ -s "$NOTES_FIXTURE/pr.$3" ] || exit 1; cat "$NOTES_FIXTURE/pr.$3"'
+  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.13"
+  printf 'OPEN - %s FAIL\n' "$head" > "$NOTES_FIXTURE/pr.14"
+  agent-queue add --project game --slug split-4 --pr o/game#13 "land the rest" >/dev/null
+  agent-queue set split-4 "merged=$OID" partial=yes open_pr=o/game#14 own_pr=o/game#14 pr_owner=land "land_tries=1 $head conflict" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item split-4
+  refute_output --partial 'already merged; closed done'
+  it=$(agent-queue show split-4 --json)
+  # NEGATIVE CONTROL: reading pr: alone, start took #13's merge for #14's and this read "||o/game#13|$OID".
+  assert_equal "$(jq -r '[.pr_owner // "", .land_tries // "", .pr, .merged // ""] | join("|")' <<<"$it")" "land|1 $head conflict|o/game#13|$OID"
+  run item_brief "$it"
+  assert_output --partial 'in conflict with its base at 6df3beb69cfa'
+  assert_output --partial 'o/game#14'
+  # With the open_pr: PR merged too, the try is stale and goes, as ar-10647's does.
+  printf 'MERGED %s\n' "$OID" | tee "$NOTES_FIXTURE/pr.15" > "$NOTES_FIXTURE/pr.16"
+  agent-queue add --project game --slug split-5 --pr o/game#15 "land the rest again" >/dev/null
+  agent-queue set split-5 "merged=$OID" partial=yes open_pr=o/game#16 own_pr=o/game#16 pr_owner=land "land_tries=1 $head conflict" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item split-5
+  assert_equal "$(agent-queue show split-5 --json | jq -r '[.pr_owner // "", .land_tries // "", .pr, .merged // ""] | join("|")')" "||o/game#15|$OID"
 }
 
 @test "start: a merged red watch item whose close finds the Sentinel lock busy waits REAP_WATCH_WAIT_S, not 600 s, stays queued and starts no session" {

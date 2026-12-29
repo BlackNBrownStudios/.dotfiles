@@ -225,6 +225,26 @@ STUB
   assert_output --partial "on the human's words: did you not open the intake"
 }
 
+@test "outside a session, --by human is the human's only when the caller is known to be them (ar-11252)" {
+  unset CLAUDE_CODE_SESSION_ID AGENT_QUEUE_ITEM
+  "$HOLD" set intake --kind resource --by human --until released "closed"
+  local kind
+  for kind in unknown machine; do
+    export AGENT_CALLER_FAKE="{\"kind\":\"$kind\",\"claude\":false}"
+    run "$HOLD" release intake --by human
+    assert_failure 1
+    assert_output --partial "the caller is $kind"
+    [ -e "$AGENT_HOLD_DIR/intake" ]
+    run "$HOLD" set critical --by human --until '+12 hours' "lockdown"
+    assert_failure 1
+    [ ! -e "$AGENT_HOLD_DIR/critical" ]
+  done
+  # NEGATIVE CONTROL: the human's shell releases it.
+  unset AGENT_CALLER_FAKE
+  run "$HOLD" release intake --by human
+  assert_success
+}
+
 @test "set --by human --until released writes no end; release refuses it but --by human, from a session only on the human's words; aged pages it at 7 days (ar-7723)" {
   cat > "$SANDBOX/bin/agent-ask" <<STUB
 #!/usr/bin/env bash
@@ -786,6 +806,11 @@ STUB
   assert_success
 }
 
+@test "desks lists the agent machine's desktop, the one resource sessions take one at a time (ar-11679)" {
+  run "$HOLD" desks
+  assert_success; assert_output 'mac-desktop'
+}
+
 @test "release frees a claim only for its holder; --force frees one whose holder is gone (ar-751)" {
   "$HOLD" claim mac-desktop --by agent-42 "store form"
   # another session, by its own names or another --by, is refused and the claim stays
@@ -1110,9 +1135,58 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
   "$HOLD" release dispatch
   [ -s "$FLEET_DISPATCH_DIR/.wake" ] || fail "a lifted hold wrote no wake"
   grep -q 'agent-hold release dispatch' "$FLEET_DISPATCH_DIR/.wake"
+  # A kick starts queued items only, so the release starts a promote of the ready rows too.
+  [ -e "$HOME/.local/state/notes/board.changed" ] || fail "a lifted hold woke no promote"
 }
 
-# A session a hold stops requeues its item behind it (agent-land hold_park) and posts no grant ask, so release has none
+# 2026-12-28: an unpause on the workstation woke only the workstation, whose kick skips itself off the lease holder.
+@test "a release off the lease holder pushes it, then has the holder pull it; one on the holder, or outside the store, does not" {
+  export FLEET_DISPATCH_DIR="$SANDBOX/dispatch" FLEET_HOST=wk
+  local runs="$SANDBOX/systemd-run.log"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$runs" > "$SANDBOX/bin/systemd-run"
+  printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/store-sync"
+  chmod +x "$SANDBOX/bin/systemd-run" "$SANDBOX/bin/store-sync"
+  : > "$runs"
+  # Negative control: on the holder the release's own wake is the kick's.
+  "$HOLD" set dispatch --by c "hot"
+  "$HOLD" release dispatch
+  [ ! -s "$runs" ] || fail "a release on the holder went over ssh: $(cat "$runs")"
+  export FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=hub
+  AGENT_HOLD_DIR="$SANDBOX/elsewhere" "$HOLD" set dispatch --by c "hot"
+  AGENT_HOLD_DIR="$SANDBOX/elsewhere" "$HOLD" release dispatch
+  "$HOLD" set dispatch --by c "hot"
+  [ ! -s "$runs" ] || fail "a set, or holds outside the store, reached the holder: $(cat "$runs")"
+  "$HOLD" release dispatch
+  run cat "$runs"
+  assert_output --regexp '^--user --quiet --collect --no-block -p RuntimeMaxSec=900 bash -c .*dispatch_release_push .* dispatch-release .*/dispatch-wake.sh hub '
+}
+
+@test "the holder is asked to pull a release only once origin holds it, though the sync exits 0 either way" {
+  local store="$SANDBOX/rel" calls="$SANDBOX/host-run.log"
+  git init -q --bare "$SANDBOX/rel.git"
+  git init -q "$store"
+  git -C "$store" remote add origin "$SANDBOX/rel.git"
+  mkdir -p "$store/holds"; echo hot > "$store/holds/dispatch"
+  git -C "$store" add -A
+  git -C "$store" -c user.name=t -c user.email=t@t commit -qm held
+  git -C "$store" push -qu origin HEAD
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$calls" > "$SANDBOX/bin/fleet-host-run"
+  printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/store-sync"
+  chmod +x "$SANDBOX/bin/fleet-host-run" "$SANDBOX/bin/store-sync"
+  rm "$store/holds/dispatch"
+  # A sync that left its write to another: exit 0, nothing pushed.
+  run bash -c '. "$1"; dispatch_release_push hub "$2"' _ "$REPO_ROOT/.local/lib/dispatch-wake.sh" "$store"
+  assert_failure
+  assert_output --partial 'hub was not asked to pull'
+  [ ! -e "$calls" ] || fail "the holder pulled before the push: $(cat "$calls")"
+  printf '#!/bin/sh\ncd "%s" && git -c user.name=t -c user.email=t@t commit -qam lifted && git push -q\n' "$store" > "$SANDBOX/bin/store-sync"
+  run bash -c '. "$1"; dispatch_release_push hub "$2"' _ "$REPO_ROOT/.local/lib/dispatch-wake.sh" "$store"
+  assert_success
+  run cat "$calls"
+  assert_output --regexp '^hub bash -c .*store-sync --store agent fresh'
+}
+
+# A session a hold stops requeues its item behind it (agent-land's hold gate) and posts no grant ask, so release has none
 # to settle: settle_grant_asks went with plan pasted-content-id-d0ae-no-rustling-anchor P4. Before it, release answered
 # or cancelled every grant-shaped ask naming the hold (ar-6045, ar-10142).
 @test "release calls no agent-ask: a hold's end answers and cancels no ask" {

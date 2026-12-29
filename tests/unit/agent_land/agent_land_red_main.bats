@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-land: a red main holds a merge-queue enqueue (red_main_gate, lib/redmain.sh; ar-10273). The ledger
+# agent-land: a red main holds a merge-queue enqueue (red-main gate, gate/redmain.rs; ar-10273). The ledger
 # reading itself (two queue heads on one base, a later pass, the fix's files) is hub-core's red_main tests;
 # here hub-cases is a stub, so these cases pin what the land does with each of its answers.
 # The setup and fixtures are in common.bash beside it.
@@ -121,5 +121,5 @@ EOF2
 @test "the dry run names the red-main step" {
   run "$LAND" 42 --item ship --dry-run
   assert_success
-  assert_output --partial 'red-main: on a GitHub base with a merge_queue rule and no --admin, pr_files | hub-cases red-main'
+  assert_output --partial 'red-main: on a GitHub base with a merge_queue rule and no --admin, its changed files | hub-cases red-main'
 }

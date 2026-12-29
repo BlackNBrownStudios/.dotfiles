@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions git facts (lib/core.sh, src/sessions/gitfacts.rs): ahead, dirty, behind, submodule pins, edited worktrees and the default branch,
+# fleet-sessions git facts (src/sessions/gitfacts.rs): ahead, dirty, behind, submodule pins, edited worktrees and the default branch,
 # the facts that decide whether a branch has anything left to land.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 63 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
@@ -442,7 +442,7 @@ SH
   [ "$(jq -r .target <<<"$row")" = dots ]
   [ "$(jq -r .escalated <<<"$row")" = true ]
   [ "$(jq -r .fact <<<"$row")" = "CHECKOUT dots @$(git -C "$DOTFILES" rev-parse --short=12 HEAD)" ]
-  jq -r .reason <<<"$row" | grep -q "dots checkout on origin/fix/x since .*, moved by session abcdef01 git<-claude: stowed scripts run it, git -C $DOTFILES switch main"
+  grep -q "dots checkout on origin/fix/x since .*, moved by session abcdef01 git<-claude: stowed scripts run it, git -C $DOTFILES switch main" <<<"$(jq -r .reason <<<"$row")"
   [ "$(jq -r .ahead <<<"$session")" = 0 ]
   [[ "$(jq -r .reason <<<"$session")" != *"not on the default branch"* ]]
 
@@ -572,7 +572,6 @@ SH
   # 2026-11-05 hub/dotfiles:8 sat on main with #920 and private #402 merged, and its row read
   # nothing merged: no branch PR, finished false, LANDED, so /wind-down auto would have refused.
   landed_fixture
-  export XDG_CACHE_HOME="$SANDBOX/xdg" # the sibling PR view cache stays in the sandbox
   git -C "$SANDBOX/wt" checkout -q -B main origin/main
   : > "$LEDGER_DIR/prs.tsv"
   pr_transcript "$SANDBOX/t.jsonl"
@@ -593,8 +592,6 @@ SH
   # negative control, the plan back: one still open is the row's PR (sibling_pr), unlanded, so not finished
   PANEL_TRANSCRIPT="$SANDBOX/t.jsonl" panel "$SANDBOX/wt" "$SANDBOX/plan.md"
   printf -- '-\t7\tOPEN\tPASS\t-\t-\n' > "$LEDGER_DIR/prs_o_one.tsv"
-  gh_script "$(printf 'case "$*" in api*) echo "[]" ;; *"pr view 7 --repo o/one"*) echo %q ;; *) exit 1 ;; esac' \
-    '{"headRefOid":"feedface0000beef","statusCheckRollup":[{"conclusion":"SUCCESS"}]}')"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -c '[.bucket, .pr, .finished, .blockers]' <<<"$output")" = '["STALLED","7",false,["PR o/one#7 open, CI PASS"]]' ]
@@ -884,6 +881,30 @@ SS
   jq -es 'any(.[]; .event == "def_param" and .param == "core.preloadindex" and .scope == "command" and .value == "false")' "$trace"
 }
 
+@test "dirty_paths: a branch behind its base holds no dirt in a path the base now ignores at any level (ar-11625)" {
+  local g=(git -c user.email=t@t -c user.name=t) d="$HOME/.worktrees/behind"
+  mkdir -p "$HOME/.worktrees"
+  git init -q --bare "$SANDBOX/behind.git"; git clone -q "$SANDBOX/behind.git" "$d" 2>/dev/null
+  mkdir -p "$d/src"; echo keep > "$d/src/keep"; "${g[@]}" -C "$d" add src; "${g[@]}" -C "$d" commit -qm one
+  "${g[@]}" -C "$d" push -q origin HEAD:main
+  # main ignores the build dir in a nested .gitignore (dotfiles: .local/src/.gitignore, #6691); the branch predates it.
+  echo 'target/' > "$d/src/.gitignore"; "${g[@]}" -C "$d" add src; "${g[@]}" -C "$d" commit -qm ignore
+  "${g[@]}" -C "$d" push -q origin HEAD:main; git -C "$d" fetch -q origin
+  "${g[@]}" -C "$d" checkout -q -b old HEAD~1
+  mkdir -p "$d/src/target"; echo out > "$d/src/target/out"; echo stray > "$d/stray"; echo edit >> "$d/src/keep"
+  # NEGATIVE CONTROL: with no base, the branch's own rules list the build dir.
+  run dirty_paths "$d" ''
+  assert_output $'src/keep\nsrc/target/\nstray'
+  run dirty_paths "$d" '' '' origin/main
+  assert_output $'src/keep\nstray'
+  # A shared checkout lists files one by one (-uall) and reads the same way.
+  mv "$d" "$SANDBOX/behind-shared"; d="$SANDBOX/behind-shared"
+  run dirty_paths "$d" "$d/src/target/out"$'\n'"$d/stray" '' origin/main
+  assert_output stray
+  run dirty_paths "$d" "$d/src/target/out" '' origin/main
+  assert_output ''
+}
+
 @test "dirty_paths skips an unstaged moved submodule pin with a clean tree, keeps every other submodule change (ar-4016)" {
   local d="$HOME/.worktrees/pin" sub="$SANDBOX/pinsub"
   mkdir -p "$d" "$sub"
@@ -1003,11 +1024,11 @@ SS
   printf 'agent-22\t11\tOPEN\tFAIL\t%s\t-\nagent-15\t10\tOPEN\tFAIL\t%s\t-\n' "$one" "$two" > "$LEDGER_DIR/prs_o_c.tsv"
   q="$(printf '%s\n' '{"slug":"s1","pr":"O/C#11"}' '{"slug":"s2","open_pr":"o/c#10","pr":"other/r#11"}' '{"slug":"x","pr":"o/c#12"}')"
   # own-prs: the clone's repo only, case-blind, from the session's own items and its transcript
-  run sess_store own-prs --dir "$SANDBOX/c" --prs '[]' -- s1 <<<"$q"
+  run fs store own-prs --dir "$SANDBOX/c" --prs '[]' -- s1 <<<"$q"
   assert_output '11'
-  run sess_store own-prs --dir "$SANDBOX/c" --prs '[{"repo":"o/c","number":13},{"repo":"other/r","number":14}]' -- s2 <<<"$q"
+  run fs store own-prs --dir "$SANDBOX/c" --prs '[{"repo":"o/c","number":13},{"repo":"other/r","number":14}]' -- s2 <<<"$q"
   assert_output '10 13'
-  run sess_store own-prs --dir "$SANDBOX/c" --prs '[]' -- - <<<"$q"
+  run fs store own-prs --dir "$SANDBOX/c" --prs '[]' -- - <<<"$q"
   assert_output ''
   # each session reads its own PR, and its STALLED verdict names that PR
   run pr_for_head "$SANDBOX/c" agent-20 1 "$shared" '' 11

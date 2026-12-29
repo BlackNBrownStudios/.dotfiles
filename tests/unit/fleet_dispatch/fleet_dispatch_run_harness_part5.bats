@@ -102,10 +102,8 @@ load 'fleet_dispatch_run_harness'
     run trainee_why "$(agent-queue show "t-$k" --json)" gotrain
     assert_failure; assert_output "its kind $k is one no trainee takes (kinds.json trainee, or human_only)"
   done
-  # A ci row here is tier 3, refused before its kind is read, so its kind is asked on its own.
-  run dispatch_store trainee-kind-ok --kinds "$DISPATCH_KINDS" ci; assert_failure
-  run dispatch_store trainee-kind-ok --kinds "$DISPATCH_KINDS" fix; assert_success
-  run dispatch_store trainee-kind-ok --kinds "$DISPATCH_KINDS" nosuch; assert_success
+  # A ci row here is tier 3, refused before its kind is read, so the registry is asked for it.
+  assert_equal "$(jq -r .ci.trainee "$DISPATCH_KINDS")" false
   # Negative control: with no trainee field, perf is taken again, and check stays refused as human_only.
   jq 'del(.perf.trainee)' "$DISPATCH_KINDS" > "$SANDBOX/kinds.json"
   DISPATCH_KINDS="$SANDBOX/kinds.json"

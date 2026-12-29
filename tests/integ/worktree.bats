@@ -15,6 +15,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/git_repo'
   sandbox_init basic
 
   WT="$REPO_ROOT/.local/src/tmux/worktree.sh"
@@ -32,20 +33,6 @@ setup() {
   # The stub answers has-session with EXISTS by default (wind-down.sh needs that shape).
   # For a worktree nobody is sitting in, "gone" is the honest answer.
   : > "$NOTES_FIXTURE/tmux.no-session"
-}
-
-# make_repo [dir] -- a repo with one pushed commit, at $SANDBOX/repo unless told otherwise.
-make_repo() {
-  ORIGIN="$SANDBOX/origin.git"
-  MAIN="${1:-$SANDBOX/repo}"
-  git init --quiet --bare -b main "$ORIGIN"
-  git init --quiet -b main "$MAIN"
-  printf 'seed\n' > "$MAIN/file.txt"
-  git -C "$MAIN" add file.txt
-  git -C "$MAIN" commit --quiet -m seed
-  git -C "$MAIN" remote add origin "$ORIGIN"
-  git -C "$MAIN" push --quiet -u origin main
-  export ORIGIN MAIN
 }
 
 # add_wt <name> [branch] -- a linked worktree off origin/main
@@ -663,6 +650,8 @@ EOS
   git -C "$MAIN" branch agent-7 origin/main              # merged, checked out nowhere
   git -C "$MAIN" branch worktree-agent-ab12 origin/main  # same, the harness's name
   git -C "$MAIN" branch agent-4-261110-120000 origin/main  # same, a stamped cut
+  git -C "$MAIN" branch agent-104 origin/main            # same, past two digits
+  git -C "$MAIN" branch agent-104-261222-120000 origin/main
   git -C "$MAIN" branch agent-5-hotfix origin/main       # merged, agent-shaped, not a slot
   git -C "$MAIN" branch feature origin/main              # merged, but not a slot branch
   git -C "$MAIN" branch agent-8 origin/main
@@ -680,6 +669,8 @@ EOS
   assert_output --partial 'deleted agent-7'
   assert_output --partial 'deleted worktree-agent-ab12'
   assert_output --partial 'deleted agent-4-261110-120000'
+  assert_line 'repo: deleted agent-104'
+  assert_line 'repo: deleted agent-104-261222-120000'
   refute_output --partial 'agent-5-hotfix'
   refute_output --partial 'agent-3'
   git -C "$MAIN" rev-parse --verify --quiet agent-7 >/dev/null && fail "merged slot branch survived gc"

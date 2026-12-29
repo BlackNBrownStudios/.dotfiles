@@ -118,13 +118,36 @@ cmd_preview() {
 
 # ── Verbs ────────────────────────────────────────────────────────────────────
 
-# wt_next_slot <repo-name> <main-repo> -- `N<TAB>fresh` or `N<TAB>recycle` for the
-# lowest agent-N that `new` may take; rc EX_TEMPFAIL (75) when all 99 are taken or
-# busy: fleet-dispatch holds that start for a slot to free instead of counting a failed launch (ar-9531).
-#
-# fresh: the directory is gone and no session holds the name. A branch left from an earlier
-# cut does not pin the slot: every cut starts on a new name (wt_branch_name), so nothing
-# here ever resets an old branch, and `wt gc` prunes the merged ones.
+# wt_slot_candidates <repo-name> <main-repo> -- the cut agent-N slots of <main-repo> that pass
+# wt_reap_reason now, lowest first, one number a line. Run before the repo lock: it is most of the
+# pick (dotfiles at load 20, 56 slots: 34s, of which 14s was a tmux has-session per slot per server,
+# and starts queued on the lock failed past WT_LOCK_WAIT, ar-11782).
+wt_slot_candidates() {
+  local repo="$1" main="$2" n path owner cut live
+  # one store read and one walk of its heads for the scan (wt_merged_heads_warm)
+  local WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ='' WT_MERGED_ONLY='' WT_MERGED_ONLY_MAINS=''
+  cut=$(for path in "$WT_ROOT/$repo-agent-"[1-9]*; do
+    [ ! -e "$path" ] || printf '%s\n' "${path##*-agent-}"
+  done | grep -xE '[0-9]+' | sort -n)
+  # wt_reap_reason includes the live-session and open-pane checks, on every server, but only
+  # AFTER its git work check: ~1s a slot on unity-core-playground (status across a 150k-file
+  # submodule). A live session pins the slot either way, and one read of the live names
+  # answers that for every slot.
+  live=$(wt_live_sessions)
+  for n in $cut; do
+    path="$WT_ROOT/$repo-agent-$n"
+    if ! grep -qxF -- "$repo-agent-$n" <<<"$live" && ! wt_slot_claimed "$repo-agent-$n" &&
+      owner=$(wt_main_repo "$path") && [ "$owner" = "$main" ] &&
+      { [ -n "$WT_MERGED_HEADS_READ" ] || wt_merged_heads_warm "$main"; } &&
+      wt_reap_reason "$path" >/dev/null; then
+      printf '%s\n' "$n"
+    fi
+  done
+  return 0
+}
+
+# wt_next_slot <repo-name> <main-repo> [<candidates>] -- `N<TAB>fresh` or `N<TAB>recycle` for the
+# agent-N that `new` takes: the lowest idle one, else the lowest free number. Numbers have no ceiling.
 #
 # recycle: the directory is a worktree of THIS repo and wt_reap_reason passes -- clean,
 # landed, no session, no pane. The same predicate that would let `gc` delete it, so reusing
@@ -132,53 +155,47 @@ cmd_preview() {
 # `wt done` pins its slot forever and N ratchets (unity-core-playground reached agent-15 with
 # eight of those idle).
 #
-# RECYCLE BEATS FRESH, whatever the numbers: the lowest idle slot wins, and a fresh slot is
+# fresh: the directory is gone and no session holds the name. A branch left from an earlier
+# cut does not pin the slot: every cut starts on a new name (wt_branch_name), so nothing
+# here ever resets an old branch, and `wt gc` prunes the merged ones.
+#
+# RECYCLE BEATS FRESH, whatever the numbers: a fresh slot is
 # cut only when no idle one exists (1 busy, 2 free, 3 idle -> 3). A fresh slot is a full
 # checkout with cold build state; on unity-core-playground that is the freeze Prefix+F was
 # known for plus a Unity reimport, and it was taking hole 15 while 20 and 27 sat idle. Small
 # numbers are nice for agent-panel's `3:1` labels, not worth minutes per agent.
+#
+# <candidates> is wt_slot_candidates' list, taken BEFORE the repo lock; only the occupied half of the
+# reap check runs again here, under it (ar-11782). Without it the list is taken now.
 wt_next_slot() {
-  local repo="$1" main="$2" n=1 path owner fresh=''
-  # one store read and one walk of its heads for the scan (wt_merged_heads_warm)
-  local WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ='' WT_MERGED_ONLY='' WT_MERGED_ONLY_MAINS=''
-  while [ "$n" -le 99 ]; do
+  local repo="$1" main="$2" n path live cands
+  if [ "$#" -ge 3 ]; then cands="$3"; else cands=$(wt_slot_candidates "$repo" "$main"); fi
+  for n in $cands; do
     path="$WT_ROOT/$repo-agent-$n"
-    if wt_slot_claimed "$repo-agent-$n"; then
-      :   # another `wt new` chose it and is preparing it
-    elif [ -e "$path" ]; then
-      # wt_reap_reason includes the live-session and open-pane checks, on every server, but
-      # only AFTER its git work check: ~1s a slot on unity-core-playground (status across a
-      # 150k-file submodule), with nothing on screen yet. A live session pins the slot either
-      # way, and asking tmux first is 45ms.
-      if ! wt_session_exists "$repo-agent-$n" &&
-        owner=$(wt_main_repo "$path") && [ "$owner" = "$main" ] &&
-        { [ -n "$WT_MERGED_HEADS_READ" ] || wt_merged_heads_warm "$main"; } &&
-        wt_reap_reason "$path" >/dev/null; then
-        printf '%s\trecycle\n' "$n"
-        return 0
-      fi
-    elif [ -z "$fresh" ] && ! wt_session_exists "$repo-agent-$n"; then
-      # A live session pins its slot even with the directory gone. Its worktree can be
-      # removed out from under it (an agent running `rm -rf` or `remove -f -f` past
-      # wt_hold), and handing the slot out again landed the new worktree in the OLD session:
-      # wt_ensure_session found the name taken and reused it, so you arrived among panes
-      # still sitting in the deleted directory.
-      #
-      # With no session, a hold that outlived its directory is dropped here: `rm -rf` or a husk
-      # reap leaves the entry, and `prune` skips a locked one, so it would pin the slot for good.
-      # An unlocked entry (a reap killed after its unlock) is dropped too: unlock fails on it, so
-      # it must not gate the remove, or `git worktree add` refuses the path (ar-5133).
-      { git -C "$main" worktree unlock "$path"; git -C "$main" worktree remove "$path"; } 2>/dev/null || :
-      fresh="$n"
+    # Between the list and the lock another `wt new` can claim the slot, or a session or a pane
+    # can open in it; that is the occupied half. The work half changes only by someone working in
+    # the tree, who is in that half too.
+    if [ -d "$path" ] && wt_occupied_reason "$path" >/dev/null; then
+      printf '%s\trecycle\n' "$n"
+      return 0
     fi
+  done
+  # A live session pins its slot even with the directory gone. Its worktree can be
+  # removed out from under it (an agent running `rm -rf` or `remove -f -f` past
+  # wt_hold), and handing the slot out again landed the new worktree in the OLD session:
+  # wt_ensure_session found the name taken and reused it, so you arrived among panes
+  # still sitting in the deleted directory. One read of the live names, so the search always ends.
+  live=$(wt_live_sessions)
+  n=1
+  while path="$WT_ROOT/$repo-agent-$n"; [ -e "$path" ] || wt_slot_claimed "$repo-agent-$n" || grep -qxF -- "$repo-agent-$n" <<<"$live"; do
     n=$((n + 1))
   done
-  if [ -n "$fresh" ]; then
-    printf '%s\tfresh\n' "$fresh"
-    return 0
-  fi
-  panel_warn "no free slot: $WT_ROOT/$repo-agent-{1..99} are all taken or busy"
-  return "$EX_TEMPFAIL"
+  # With no session, a hold that outlived its directory is dropped here: `rm -rf` or a husk
+  # reap leaves the entry, and `prune` skips a locked one, so it would pin the slot for good.
+  # An unlocked entry (a reap killed after its unlock) is dropped too: unlock fails on it, so
+  # it must not gate the remove, or `git worktree add` refuses the path (ar-5133).
+  { git -C "$main" worktree unlock "$path"; git -C "$main" worktree remove "$path"; } 2>/dev/null || :
+  printf '%s\tfresh\n' "$n"
 }
 
 # wt_recycle <path> <n> <base> -- put an idle worktree on a new branch (wt_branch_name) at <base>.

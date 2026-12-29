@@ -116,6 +116,46 @@ outcome() {
   assert_output --partial 'result=exec-condition'
 }
 
+# ar-11646: project-index skipped every start from 2026-12-23 to 12-28 under a runners hold, and liveness read
+# each skip as the hold working.
+@test "every start skipped for LIVENESS_SKIP_AGE_S is a fault: its own line, or one fleet line under a runners hold" {
+  runner beta 'SCHEDULE=daily'
+  local r
+  for r in alpha beta; do
+    show "agentctl@$r.service" Result exec-condition
+    outcome "$r" WORKED 300000
+    show "agentctl-$r.timer" LastTriggerUSec "$(stamp 3600)"
+  done
+  sandbox_hold_runners
+  # A day of skips is the hold working.
+  for r in alpha beta; do printf '%s' "$((NOW - 86400))" > "$AGENTCTL_STATE_DIR/$r/skip_since"; done
+  liveness_run
+  assert_success
+  # Two days: one fleet line names the hold and each runner it held, and no runner line.
+  for r in alpha beta; do printf '%s' "$((NOW - 180000))" > "$AGENTCTL_STATE_DIR/$r/skip_since"; done
+  liveness_run
+  assert_failure
+  assert_line --partial 'fleet: 2 runner(s) skipped every start for 2 days or more under a runners hold (held: runners since'
+  assert_output --partial 'alpha ('
+  assert_output --partial 'beta ('
+  refute_line --partial 'alpha: '
+  # Released, each runner its own line, naming why its last start skipped.
+  sandbox_release_runners
+  printf 'state=idle\ndetail=held: runners\n' > "$AGENTCTL_STATE_DIR/alpha/status"
+  liveness_run
+  assert_failure
+  assert_line --partial 'alpha: every start skipped on exec-condition for'
+  assert_output --partial '(held: runners; its start checks:'
+  refute_output --partial 'fleet: '
+  # A start since then (its result no longer a skip) reads nothing from a stamp left over.
+  show agentctl@alpha.service Result success
+  show agentctl@beta.service Result success
+  outcome alpha WORKED 60
+  outcome beta WORKED 60
+  liveness_run
+  assert_success
+}
+
 @test "a unit waiting to restart is not running" {
   show agentctl-alpha.timer LastTriggerUSec "$(stamp 600)"
   show agentctl@alpha.service ActiveState activating

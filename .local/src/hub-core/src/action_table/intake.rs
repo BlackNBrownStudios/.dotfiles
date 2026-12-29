@@ -1,7 +1,7 @@
 //! The intake rows: P10's status view, then P9's review (of the agent-web epic): the review itself (`crate::intake_review`), a
 //! triage dry run that keeps an answer for each waiting line, the human's own answer for one, the
 //! apply of the answers approved, an outbox line moved to a project or dropped, and a project inbox
-//! line dropped. Every write is the triager's (`agentctl-inbox-triage --dry-run`, `--change`,
+//! line dropped, and a dropped line of either, or of the captures, restored. Every write is the triager's (`agentctl-inbox-triage --dry-run`, `--change`,
 //! `apply --only`, so filing runs its own path, `link_item` included), the outbox's
 //! (`notes outbox move|drop`) or the sheet's own drop (`notes ptask <p> --exact inbox drop`),
 //! never one of this table's. A line is named by its kept answer's hash or its raw words, so a line changed since the
@@ -145,9 +145,11 @@ fn line_args(mut argv: Vec<String>, verb: &str, a: &Args) -> Vec<String> {
     argv
 }
 
-fn outbox_line(d: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
-    let verb = d.name.strip_prefix("outbox-").unwrap();
-    let argv = sa::argv(&["notes", "outbox", verb, "--exact"]);
+/// A line of a store with no project: the outbox, or the captures, whose noun is `notes inbox`.
+fn own_line(d: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
+    let (store, verb) = d.name.split_once('-').unwrap();
+    let noun = if store == "captures" { "inbox" } else { store };
+    let argv = sa::argv(&["notes", noun, verb, "--exact"]);
     Ok(one(line_args(argv, verb, a)))
 }
 
@@ -167,7 +169,7 @@ fn inbox_line(d: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     Ok(one(line_args(argv, verb, a)))
 }
 
-fn outbox_rows() -> Vec<Def> {
+fn own_rows() -> Vec<Def> {
     let on = Record::Intake;
     vec![
         super::row(
@@ -179,7 +181,7 @@ fn outbox_rows() -> Vec<Def> {
             on,
             EDIT,
             &["notes outbox edit"],
-            outbox_line,
+            own_line,
         ),
         super::row(
             (
@@ -190,7 +192,7 @@ fn outbox_rows() -> Vec<Def> {
             on,
             DROP,
             &["notes outbox drop"],
-            outbox_line,
+            own_line,
         ),
         super::row(
             (
@@ -201,7 +203,18 @@ fn outbox_rows() -> Vec<Def> {
             on,
             RESTORE,
             &["notes outbox restore"],
-            outbox_line,
+            own_line,
+        ),
+        super::row(
+            (
+                "captures-restore",
+                "Restore",
+                "Return the dropped line to its capture file",
+            ),
+            on,
+            RESTORE,
+            &["notes inbox restore"],
+            own_line,
         ),
     ]
 }
@@ -299,7 +312,7 @@ pub(super) fn rows() -> Vec<Def> {
             on, MOVE, &["notes outbox move"], move_line,
         ),
     ];
-    rows.extend(outbox_rows());
+    rows.extend(own_rows());
     rows.extend(inbox_rows());
     rows
 }
@@ -583,6 +596,12 @@ mod tests {
                 "notes", "outbox", "restore", "--exact", "--", target
             ])]
         );
+        assert_eq!(
+            ran("captures-restore", &[("target", target)]).unwrap(),
+            [words(&[
+                "notes", "inbox", "restore", "--exact", "--", target
+            ])]
+        );
         for verb in ["edit", "restore"] {
             let mut args = vec![
                 ("target", target),
@@ -661,6 +680,7 @@ mod tests {
             ("inbox-edit", Confirm::Once),
             ("outbox-restore", Confirm::Once),
             ("inbox-restore", Confirm::Once),
+            ("captures-restore", Confirm::Once),
         ] {
             assert_eq!(find(n).unwrap().confirm, c, "{n}");
         }

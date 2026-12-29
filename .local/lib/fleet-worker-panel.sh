@@ -20,14 +20,15 @@
 # ahead_paths names ahead_files' files and head_at is HEAD's committer epoch (superseded_here in fleet-sessions
 # reads both).
 #
-# wp_base needs merge_proof_ref (agent-merge-proof.sh) and wp_git needs main_checkout (origin-repo.sh)
-# defined first: fleet-sessions sources all three files, and fleet_host_panel sends their texts.
+# wp_base needs merge_proof_ref (agent-merge-proof.sh) and name_remote, and wp_git needs main_checkout
+# (both origin-repo.sh) defined first: fleet-sessions sources all three files, and fleet_host_panel sends their texts.
 
-# wp_base <dir> -> origin's default branch as a ref name (merge_proof_ref); nothing when it has none.
-# Thinner than fleet-sessions' default_base, which needs gh and this machine's cache: it reads origin
-# only, so a repo whose canonical remote is not origin (a Forgejo mirror) can read more files ahead.
+# wp_base <dir> -> the default branch of the remote that names <dir>'s repo (name_remote), as a ref name
+# (merge_proof_ref); nothing when it has none. Thinner than fleet-sessions' default_base, which needs gh
+# and this machine's cache: a clone with both an origin and a Forgejo remote reads origin, so a repo
+# whose canonical remote is not origin (a Forgejo mirror) can read more files ahead there.
 wp_base() {
-  MERGE_PROOF_REMOTE=origin merge_proof_ref "$1" && echo
+  MERGE_PROOF_REMOTE="$(name_remote "$1")" merge_proof_ref "$1" && echo
 }
 
 # ahead_files <dir> <base>: files the branch changed since the merge base whose content in
@@ -214,22 +215,47 @@ unlanded_files() {
   echo "$ahead"
 }
 
-# dirty_paths <dir> <edited files, one absolute path per line> [<foreign>]: the session's dirty files,
-# one repo-relative path per line. In its own worktree (under ~/.worktrees/) every dirty file
-# is its own. A repo's main checkout is shared with the human and other sessions, so there
+# base_unignored <dir> [<base>]: the NUL-separated status records on stdin, less each untracked one the
+# .gitignore files on <base> cover. A branch cut before the base ignored a path holds it untracked until
+# it merges the base, and that is build output, not dirt (ar-11625: dotfiles-agent-8 read STALLED on
+# .local/src/target/, ignored on main since #6691). check-ignore runs on a scratch tree holding only the
+# base's .gitignore files, so every level reads as the base has it; info/exclude and the user's still apply.
+base_unignored() {
+  local d="$1" base="${2:-}" t gd e p
+  local -a recs=() untracked=()
+  local -A gone=()
+  mapfile -d '' recs
+  for e in "${recs[@]}"; do [ "${e:0:3}" != '?? ' ] || untracked+=("${e:3}"); done
+  # A branch whose .gitignore files match the base's already reads its rules: no scratch tree per tick.
+  if [ -n "$base" ] && [ "${#untracked[@]}" -gt 0 ] \
+    && ! git -C "$d" diff --quiet HEAD "$base" -- ':(glob)**/.gitignore' 2>/dev/null \
+    && gd="$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" && t="$(mktemp -d)"; then
+    while IFS= read -r -d '' p; do
+      mkdir -p "$t/$(dirname -- "$p")" && git -C "$d" cat-file blob "$base:$p" >"$t/$p" 2>/dev/null
+    done < <(git -C "$d" ls-tree -r -z --name-only "$base" 2>/dev/null | grep -zE '(^|/)\.gitignore$')
+    while IFS= read -r -d '' p; do gone["$p"]=1; done \
+      < <(printf '%s\0' "${untracked[@]}" | git --git-dir="$gd" --work-tree="$t" check-ignore --no-index -z --stdin 2>/dev/null)
+    rm -rf -- "$t"
+  fi
+  for e in "${recs[@]}"; do [ "${e:0:3}" = '?? ' ] && [ -n "${gone[${e:3}]:-}" ] || printf '%s\0' "$e"; done
+}
+
+# dirty_paths <dir> <edited files, one absolute path per line> [<foreign>] [<base>]: the session's dirty
+# files, one repo-relative path per line, less the untracked ones <base> ignores (base_unignored). In its
+# own worktree (under ~/.worktrees/) every dirty file is its own. A repo's main checkout is shared with the human and other sessions, so there
 # only the files this session edited count: the human's half-done config is not this
 # session's to land. <foreign> (1) marks a worktree the session edited that is not its own
 # cwd (edited_work_blockers): there a submodule pointer is another writer's (foreign_pin).
 # -z: no quoting of odd names; --no-renames: one record per path.
 dirty_paths() {
-  local d="$1" edited="$2" foreign="${3:-}" top
+  local d="$1" edited="$2" foreign="${3:-}" base="${4:-}" top
   # Recursive status across many worktrees multiplies index reader and preload threads.
   # Keep these scans serial without changing the repo config or hiding submodule dirt. A read takes
   # no optional index.lock: a pass killed mid-scan would leave one and fail the repo's next commit.
   case "$d/" in
     "$HOME/.worktrees/"*)
       git --no-optional-locks -C "$d" -c index.threads=1 -c core.preloadIndex=false status --porcelain -z --no-renames 2>/dev/null \
-        | while IFS= read -r -d '' e; do
+        | base_unignored "$d" "$base" | while IFS= read -r -d '' e; do
             submodule_noise "$d" "$e" || { [ -n "$foreign" ] && foreign_pin "$d" "${e:3}" "$edited"; } || printf '%s\n' "${e:3}"
           done; return ;;
   esac
@@ -237,7 +263,7 @@ dirty_paths() {
   top="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" || return 0
   # -uall: an untracked file inside a new dir is listed by name, as edited_files names it.
   git --no-optional-locks -C "$d" -c index.threads=1 -c core.preloadIndex=false status --porcelain -z --no-renames -uall 2>/dev/null \
-    | while IFS= read -r -d '' e; do submodule_noise "$top" "$e" || printf '%s/%s\n' "$top" "${e:3}"; done \
+    | base_unignored "$d" "$base" | while IFS= read -r -d '' e; do submodule_noise "$top" "$e" || printf '%s/%s\n' "$top" "${e:3}"; done \
     | grep -xFf <(printf '%s\n' "$edited" | xargs -r -d '\n' realpath -m -- 2>/dev/null | grep .) \
     | cut -c"$(( ${#top} + 2 ))"-
 }
@@ -309,7 +335,7 @@ wp_git() {
   [ -n "$d" ] && [ -d "$d" ] || { echo '{"in":"gone"}'; return; }
   git -C "$d" rev-parse --git-dir >/dev/null 2>&1 || { echo '{"in":0}'; return; }
   # A credential in an https remote stays on the worker: the rows are published (worker-panel.json).
-  origin="$(git -C "$d" remote get-url origin 2>/dev/null)"
+  origin="$(name_url "$d")"
   [[ "$origin" =~ ^([a-z+]+://)[^/@]+@(.*)$ ]] && origin="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
   main="$(main_checkout "$d")"
   base="$(wp_base "$d")"
@@ -318,7 +344,7 @@ wp_git() {
   # The names only for a short list: superseded_here needs them for a draft branch, and a stale clone far
   # behind its base would ship thousands per row. Past the cap the list is empty, which holds the branch.
   [ "${ahead:-0}" = 0 ] || [ "$ahead" -gt "${WP_AHEAD_PATHS_MAX:-100}" ] || apaths="$(ahead_paths "$d" "$base")"
-  dirty_paths "$d" "$edited" | jq -Rsc \
+  dirty_paths "$d" "$edited" "" "$base" | jq -Rsc \
     --arg main "$main" \
     --arg origin "$origin" \
     --arg branch "$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)" \

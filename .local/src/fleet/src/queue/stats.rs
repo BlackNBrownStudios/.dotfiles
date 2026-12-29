@@ -10,7 +10,11 @@
 //! passes.jsonl: a pass held at `no account has room`, or a start it marked `paced`, one routed off
 //! Claude while no account had room or past an account's pace) are the weekly pace's, a cap the human
 //! keeps (plan floors-obey-load, 2026-12-08), not the chain's: they are taken out of it and counted as
-//! `paced` beside it (ask Wq57O8, ar-9852).
+//! `paced` beside it (ask Wq57O8, ar-9852). The minutes a `dispatch` or `runners` hold stood (the
+//! audit log's hold.placed to hold.released, or to now while it is still held) are
+//! the hold's, not the chain's: a held dispatcher starts nothing, and the hold has its own watch
+//! (hold-age). They are taken out and counted as `held` (ar-11821: the human's 4.5 day pause read
+//! as a 2589 min urgent handoff).
 //! `--fix-since` is a Sentinel watch's fix watermark: chain.h24 counts from the later of it and 24h ago
 //! (ar-9864). `--flow` adds the queue flow per local day from the chain record (flow), one `notes log
 //! --steps` window a day; day-log reads it.
@@ -24,6 +28,7 @@ use super::reads::{print, setting};
 use super::store::ACTIVE;
 use crate::clock;
 use crate::json::{self, Value};
+use crate::text::or_none;
 use agent_core::priority;
 use std::fs;
 use std::process::{Command, Stdio};
@@ -31,9 +36,13 @@ use std::process::{Command, Stdio};
 /// The tags whose gate is an event, not a predecessor: such an item's ready time is not its handoff.
 const EVENT_GATES: [&str; 5] = ["ask:", "pr:", "nightly:", "rbw:", "hold:"];
 
-/// The passes.jsonl gate of a pass the weekly pace held: claude-acct's verdict, cut by pass_gate
+/// The passes.jsonl gate of a pass the weekly pace held: claude-acct's verdict, cut by dispatch/pass_lines.rs
 /// (fleet-dispatch lib/pass.sh) to its first clause.
 const PACE_GATE: &str = "no account has room";
+
+/// The holds that stop every start: `runners` keeps fleet-dispatch's unit from running at all
+/// (agentctl@.service ExecCondition) and `dispatch` is the dispatch stage's own (dispatch/jobs.rs).
+const STOP_HOLDS: [&str; 2] = ["dispatch", "runners"];
 
 /// The longest a pass's record speaks for: past it no pass ran, so the gap is a quiet dispatcher's,
 /// not the pace's, and stays the chain's for chain-lag to see. measured: p99 1397 s of the 3312 gaps
@@ -126,7 +135,7 @@ pub fn stats(args: &[String]) -> i32 {
         Ok(v) => v,
         Err(rc) => return rc,
     };
-    let v = match tally(&items, &since, fix, flows, clock::now_f64(), &pace_record()) {
+    let v = match tally(&items, &since, fix, flows, clock::now_f64(), &off_record()) {
         Ok(v) => v,
         Err(e) => return die(e),
     };
@@ -308,36 +317,132 @@ fn tags_of(it: &Value) -> Result<&str, String> {
 }
 
 /// One chain handoff: its priority, its minutes with room, the minutes the weekly pace held it,
-/// and the start it ends at.
+/// the minutes a stop hold held it, and the start it ends at.
 struct Handoff {
     p: Value,
     m: i64,
     paced: i64,
+    held: i64,
     at: Value,
 }
 
-/// The pace spans of fleet-dispatch's passes.jsonl (pace_spans). A missing record takes nothing out,
-/// so every minute counts as the chain's; one that cannot be read is named and takes nothing out.
-fn pace_record() -> Vec<(i64, i64)> {
-    let path = crate::proof::Env::from_env()
-        .state_dir
-        .join("fleet-dispatch/passes.jsonl");
-    match fs::read_to_string(&path) {
-        Ok(text) => pace_spans(&text, clock::now_f64() as i64),
+/// The spans `[from, to)` a handoff's minutes are not the chain's: the weekly pace's and a stop hold's.
+#[derive(Default)]
+struct Off {
+    paced: Vec<(i64, i64)>,
+    held: Vec<(i64, i64)>,
+}
+
+/// A record's text, "" when it is missing; one that cannot be read is named, so its minutes stay
+/// the chain's.
+fn record_text(path: &std::path::Path, what: &str) -> String {
+    match fs::read_to_string(path) {
+        Ok(text) => text,
         Err(e) => {
             if e.kind() != std::io::ErrorKind::NotFound {
                 super::addops::note(format!(
-                    "{} could not be read ({e}), so chain handoffs keep the weekly pace's minutes",
+                    "{} could not be read ({e}), so chain handoffs keep {what}'s minutes",
                     path.display()
                 ));
             }
-            Vec::new()
+            String::new()
         }
     }
 }
 
+/// The pace spans of fleet-dispatch's passes.jsonl (pace_spans) and the stop hold spans of the audit
+/// log (hold_spans). A missing record takes nothing out, so every minute counts as the chain's.
+fn off_record() -> Off {
+    let passes = record_text(
+        &crate::proof::Env::from_env()
+            .state_dir
+            .join("fleet-dispatch/passes.jsonl"),
+        "the weekly pace",
+    );
+    let audit = record_text(&agent_core::audit::path(), "a dispatch hold");
+    let now = clock::now_f64() as i64;
+    Off {
+        paced: pace_spans(&passes, now),
+        held: hold_spans(&audit, &live_stop_holds(), now),
+    }
+}
+
+/// The STOP_HOLDS held now: `agent-hold check <res> --no-caller` exits 1, the test agentctl@.service's
+/// ExecCondition makes (an expired --until reads released). One that cannot be asked reads free, so
+/// its minutes stay the chain's.
+fn live_stop_holds() -> Vec<&'static str> {
+    STOP_HOLDS
+        .into_iter()
+        .filter(|h| {
+            crate::status(
+                Command::new("agent-hold")
+                    .args(["check", h, "--no-caller"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null()),
+            )
+            .is_ok_and(|st| st.code() == Some(1))
+        })
+        .collect()
+}
+
+/// The spans a STOP_HOLDS hold stood: each from an ok hold.placed line while it was not held to the
+/// next ok hold.released line. One with no release runs to `now` while the hold is in `live`; one
+/// not live is a hold past its --until, whose end no line records, so it takes nothing out.
+/// Overlapping spans are merged.
+fn hold_spans(audit: &str, live: &[&str], now: i64) -> Vec<(i64, i64)> {
+    let mut spans = Vec::new();
+    for hold in STOP_HOLDS {
+        let mut ev: Vec<(i64, bool)> = audit
+            .lines()
+            .filter_map(json::parse)
+            .filter(|v| {
+                v.at("target").as_str() == Some(hold) && v.at("outcome").as_str() == Some("ok")
+            })
+            .filter_map(|v| {
+                let placed = match v.at("action").as_str()? {
+                    "hold.placed" => true,
+                    "hold.released" => false,
+                    _ => return None,
+                };
+                Some((v.at("at").as_f64()? as i64, placed))
+            })
+            .collect();
+        ev.sort_by_key(|e| e.0);
+        let mut open: Option<i64> = None;
+        for (t, placed) in ev {
+            match (open, placed) {
+                (None, true) => open = Some(t),
+                (Some(f), false) => {
+                    spans.push((f, t));
+                    open = None;
+                }
+                _ => {}
+            }
+        }
+        if let (Some(f), true) = (open, live.contains(&hold)) {
+            spans.push((f, now));
+        }
+    }
+    spans.retain(|(f, t)| t > f);
+    merged(&mut spans)
+}
+
+/// The spans sorted and merged, so no second counts twice.
+fn merged(spans: &mut [(i64, i64)]) -> Vec<(i64, i64)> {
+    spans.sort_unstable();
+    let mut out: Vec<(i64, i64)> = Vec::new();
+    for &(f, t) in spans.iter() {
+        match out.last_mut() {
+            Some(last) if f <= last.1 => last.1 = last.1.max(t),
+            _ => out.push((f, t)),
+        }
+    }
+    out
+}
+
 /// The spans `[from, to)` the weekly pace held dispatch: each pass whose gate is PACE_GATE or whose
-/// start is marked `paced` (pass_record), to the next pass (any outcome) or `now`, at most
+/// start is marked `paced` (dispatch/pass_lines.rs), to the next pass (any outcome) or `now`, at most
 /// PACE_SPAN_MAX_S. A line with no readable `ts` is skipped.
 fn pace_spans(passes: &str, now: i64) -> Vec<(i64, i64)> {
     let mut at: Vec<(i64, bool)> = passes
@@ -370,9 +475,10 @@ fn overlap(spans: &[(i64, i64)], a: i64, b: i64) -> i64 {
 }
 
 /// `handoffs`: the after: items no event gates, each from its ready to its start, or a restart's first
-/// ready to its first start, less the time inside `paced`; one requeued before first_started was
-/// kept is left out.
-fn handoffs(items: &[&Value], paced: &[(i64, i64)]) -> Result<Vec<Handoff>, String> {
+/// ready to its first start, less the time inside `off` (a second both a pace and a hold span cover
+/// is the hold's); one requeued before first_started was kept is left out.
+fn handoffs(items: &[&Value], off: &Off) -> Result<Vec<Handoff>, String> {
+    let both = merged(&mut [off.paced.as_slice(), off.held.as_slice()].concat());
     let high = Value::Str("high".into());
     let mut out = Vec::new();
     for it in items {
@@ -396,11 +502,13 @@ fn handoffs(items: &[&Value], paced: &[(i64, i64)]) -> Result<Vec<Handoff>, Stri
         };
         if let Some(whole) = minutes_between(it.at(ready), it.at(start))? {
             let (r, s) = (ep(it.at(ready))?, ep(it.at(start))?);
-            let m = (s - r - overlap(paced, r, s)).div_euclid(60);
+            let m = (s - r - overlap(&both, r, s)).div_euclid(60);
+            let held = overlap(&off.held, r, s) / 60;
             out.push(Handoff {
                 p: it.or("priority", &high).clone(),
                 m,
-                paced: whole - m,
+                paced: (whole - m - held).max(0),
+                held,
                 at: it.at(start).clone(),
             });
         }
@@ -408,13 +516,14 @@ fn handoffs(items: &[&Value], paced: &[(i64, i64)]) -> Result<Vec<Handoff>, Stri
     Ok(out)
 }
 
-/// `by_priority`: each priority's handoffs as {n, p50, p90}, plus `paced`, the minutes the weekly
-/// pace held them in all, when there are any.
+/// `by_priority`: each priority's handoffs as {n, p50, p90}, plus `paced` and `held`, the minutes
+/// the weekly pace and a stop hold held them in all, each when there are any.
 fn by_priority(h: &[&Handoff]) -> Value {
     let mut out = Value::Obj(Vec::new());
     for grp in json::group_by(h.to_vec(), |x| x.p.clone()) {
         let m: Vec<i64> = grp.iter().map(|x| x.m).collect();
         let paced: i64 = grp.iter().map(|x| x.paced).sum();
+        let held: i64 = grp.iter().map(|x| x.held).sum();
         let mut kv = vec![
             ("n", json::count(m.len())),
             ("p50", median(m.clone())),
@@ -422,6 +531,9 @@ fn by_priority(h: &[&Handoff]) -> Value {
         ];
         if paced > 0 {
             kv.push(("paced", Value::Num(paced as f64)));
+        }
+        if held > 0 {
+            kv.push(("held", Value::Num(held as f64)));
         }
         out.put(&key_text(&grp[0].p), Value::obj(kv));
     }
@@ -532,8 +644,8 @@ fn runnable(queued: &[&Value], now: f64) -> Result<Vec<Value>, String> {
 /// stats' JSON over the listing (`items`) at `now`: see the module doc.
 /// `chain`: the handoffs by priority over the window, and over the last 24h or since epoch `fix`,
 /// whichever is later (`h24`).
-fn chain(all: &[&Value], fix: i64, now: f64, paced: &[(i64, i64)]) -> Result<Value, String> {
-    let h = handoffs(all, paced)?;
+fn chain(all: &[&Value], fix: i64, now: f64, off: &Off) -> Result<Value, String> {
+    let h = handoffs(all, off)?;
     let from = (now - 86400.0).max(fix as f64);
     let mut h24 = Vec::new();
     for x in &h {
@@ -629,7 +741,7 @@ fn tally(
     fix: i64,
     flow: Value,
     now: f64,
-    paced: &[(i64, i64)],
+    off: &Off,
 ) -> Result<Value, String> {
     let all: Vec<&Value> = items.iter().collect();
     let state = |s: &str| -> Vec<&Value> {
@@ -663,7 +775,7 @@ fn tally(
             "started_at_once",
             json::count(w.iter().filter(|m| **m == 0).count()),
         ),
-        ("chain", chain(&all, fix, now, paced)?),
+        ("chain", chain(&all, fix, now, off)?),
         ("sitting", sitting(&queued, &run)?),
         ("added_per_day", added_per_day(&all, since)?),
         ("recent", recent(&all, &done, now)?),
@@ -702,14 +814,6 @@ fn pairs(v: &Value) -> String {
     }
 }
 
-fn or_none(s: String) -> String {
-    if s.is_empty() {
-        "none".into()
-    } else {
-        s
-    }
-}
-
 /// `chain_line`: each priority's p50/p90 (n), in priority rank order, or none.
 fn chain_line(v: &Value) -> String {
     let Value::Obj(kv) = v else {
@@ -727,8 +831,12 @@ fn chain_line(v: &Value) -> String {
                 Value::Null => String::new(),
                 p => format!(", {}m on the weekly pace", p.text()),
             };
+            let held = match v.at("held") {
+                Value::Null => String::new(),
+                h => format!(", {}m under a dispatch hold", h.text()),
+            };
             format!(
-                "{k} {}/{} ({}{paced})",
+                "{k} {}/{} ({}{paced}{held})",
                 v.at("p50").text(),
                 v.at("p90").text(),
                 v.at("n").text()
@@ -779,8 +887,8 @@ fn lines(v: &Value) -> Result<Vec<String>, String> {
     }
     let mut out = vec![
         format!("since {}", v.at("since").text()),
-        format!("active:  {}", or_none(pairs(v.at("active")))),
-        format!("done:    {}", or_none(pairs(v.at("done")))),
+        format!("active:  {}", or_none(&pairs(v.at("active")))),
+        format!("done:    {}", or_none(&pairs(v.at("done")))),
         format!(
             "wait:    median {} min, p90 {} min from ready to started, {} started at once and not counted",
             json::or_dash(v.at("wait_minutes_median")),
@@ -944,7 +1052,7 @@ mod tests {
             f = at(30),
             c = at(125)
         ));
-        let v = tally(&it, "2000-01-01", 0, Value::Null, NOW, &[]).unwrap();
+        let v = tally(&it, "2000-01-01", 0, Value::Null, NOW, &Off::default()).unwrap();
         assert_eq!(v.at("active").to_json(), r#"{"queued":2,"running":1}"#);
         assert_eq!(v.at("done").to_json(), r#"{"cancelled":1,"ok":1}"#);
         assert_eq!(v.at("wait_minutes_median"), &Value::Num(30.0));
@@ -975,7 +1083,7 @@ mod tests {
     fn a_queued_item_with_no_stamp_is_named() {
         let it = items(r#"[{"slug":"a","state":"queued","hold":null}]"#);
         assert_eq!(
-            tally(&it, "2000-01-01", 0, Value::Null, NOW, &[]).unwrap_err(),
+            tally(&it, "2000-01-01", 0, Value::Null, NOW, &Off::default()).unwrap_err(),
             "queued item a has no queued: stamp"
         );
     }
@@ -994,7 +1102,7 @@ mod tests {
             s = at(30),
             old = at(3000)
         ));
-        let v = tally(&it, "2000-01-01", 0, Value::Null, NOW, &[]).unwrap();
+        let v = tally(&it, "2000-01-01", 0, Value::Null, NOW, &Off::default()).unwrap();
         assert_eq!(
             v.at("chain").at("by_priority").to_json(),
             r#"{"high":{"n":2,"p50":0,"p90":0},"low":{"n":1,"p50":10,"p90":10}}"#
@@ -1002,7 +1110,15 @@ mod tests {
         assert_eq!(v.at("chain").at("h24").at("high").at("n"), &Value::Num(1.0));
         let l = chain_line(v.at("chain").at("by_priority"));
         assert_eq!(l, "high 0/0 (2), low 10/10 (1)");
-        let fixed = tally(&it, "2000-01-01", NOW as i64, Value::Null, NOW, &[]).unwrap();
+        let fixed = tally(
+            &it,
+            "2000-01-01",
+            NOW as i64,
+            Value::Null,
+            NOW,
+            &Off::default(),
+        )
+        .unwrap();
         assert_eq!(fixed.at("chain").at("h24").to_json(), "{}");
     }
 
@@ -1031,7 +1147,11 @@ mod tests {
         );
         let paced = pace_spans(&passes, NOW as i64);
         assert_eq!(paced.len(), 4);
-        let v = tally(&it, "2000-01-01", 0, Value::Null, NOW, &paced).unwrap();
+        let off = Off {
+            paced,
+            held: Vec::new(),
+        };
+        let v = tally(&it, "2000-01-01", 0, Value::Null, NOW, &off).unwrap();
         assert_eq!(
             v.at("chain").at("h24").to_json(),
             r#"{"high":{"n":1,"p50":30,"p90":30,"paced":60}}"#
@@ -1041,7 +1161,7 @@ mod tests {
             "high 30/30 (1, 60m on the weekly pace)"
         );
         // negative control: with no pace record the whole 90 min is the chain's
-        let raw = tally(&it, "2000-01-01", 0, Value::Null, NOW, &[]).unwrap();
+        let raw = tally(&it, "2000-01-01", 0, Value::Null, NOW, &Off::default()).unwrap();
         assert_eq!(
             raw.at("chain").at("h24").to_json(),
             r#"{"high":{"n":1,"p50":90,"p90":90}}"#
@@ -1083,6 +1203,102 @@ mod tests {
         assert_eq!(
             pace_spans(&starts, NOW as i64),
             vec![(NOW as i64 - 90 * 60, NOW as i64 - 70 * 60)]
+        );
+    }
+
+    #[test]
+    fn a_handoff_takes_out_the_minutes_a_dispatch_or_runners_hold_stood() {
+        // ar-11821: a phase ready inside the human's fleet pause started 10 min after its release,
+        // and the whole pause read as the chain's (2589 min)
+        let it = items(&format!(
+            r#"[{{"slug":"a","state":"running","after":"x","priority":"urgent","ready":"{r}","started":"{s}"}}]"#,
+            r = at(2600),
+            s = at(1000)
+        ));
+        let t = |m: i64| NOW as i64 - m * 60;
+        let line = |m: i64, action: &str, target: &str| {
+            format!(
+                "{{\"at\":{},\"actor\":\"human\",\"action\":\"{action}\",\"target\":\"{target}\",\"outcome\":\"ok\"}}\n",
+                t(m)
+            )
+        };
+        // runners and dispatch placed before the ready, re-placed while held, released twice; a cpu
+        // hold and a grant take nothing out
+        let audit = [
+            line(3000, "hold.placed", "runners"),
+            line(2990, "hold.placed", "dispatch"),
+            line(2000, "hold.placed", "dispatch"),
+            line(1500, "hold.granted", "dispatch"),
+            line(1010, "hold.released", "dispatch"),
+            line(1011, "hold.released", "runners"),
+            line(1005, "hold.released", "runners"),
+            line(1200, "hold.placed", "cpu"),
+            "not json\n".into(),
+        ]
+        .concat();
+        let held = hold_spans(&audit, &[], NOW as i64);
+        assert_eq!(held, vec![(t(3000), t(1010))]);
+        let off = Off {
+            paced: Vec::new(),
+            held,
+        };
+        let v = tally(&it, "2000-01-01", 0, Value::Null, NOW, &off).unwrap();
+        assert_eq!(
+            v.at("chain").at("h24").to_json(),
+            r#"{"urgent":{"n":1,"p50":10,"p90":10,"held":1590}}"#
+        );
+        assert_eq!(
+            chain_line(v.at("chain").at("h24")),
+            "urgent 10/10 (1, 1590m under a dispatch hold)"
+        );
+        // negative control: with no hold record the whole wait is the chain's
+        let raw = tally(&it, "2000-01-01", 0, Value::Null, NOW, &Off::default()).unwrap();
+        assert_eq!(
+            raw.at("chain").at("h24").at("urgent").at("p90"),
+            &Value::Num(1600.0)
+        );
+    }
+
+    #[test]
+    fn a_hold_span_with_no_release_runs_to_now_only_while_held_and_a_failed_line_is_none() {
+        let t = |m: i64| NOW as i64 - m * 60;
+        let line = |m: i64, action: &str, outcome: &str| {
+            format!(
+                "{{\"at\":{},\"action\":\"{action}\",\"target\":\"dispatch\",\"outcome\":\"{outcome}\"}}\n",
+                t(m)
+            )
+        };
+        let placed = line(120, "hold.placed", "ok");
+        // still held: it runs to now
+        assert_eq!(
+            hold_spans(&placed, &["dispatch"], NOW as i64),
+            vec![(t(120), NOW as i64)]
+        );
+        // not held now and no release line (a hold past its --until): its end is unknown, so none
+        assert_eq!(hold_spans(&placed, &["runners"], NOW as i64), vec![]);
+        // a refused placement opens nothing, and a refused release closes nothing
+        let failed = [
+            line(200, "hold.placed", "failed: held by human"),
+            line(120, "hold.placed", "ok"),
+            line(90, "hold.released", "failed: a hold by: human"),
+            line(60, "hold.released", "ok"),
+        ]
+        .concat();
+        assert_eq!(hold_spans(&failed, &[], NOW as i64), vec![(t(120), t(60))]);
+        // a pace span inside a hold span is counted once, as the hold's
+        let it = items(&format!(
+            r#"[{{"slug":"a","state":"running","after":"x","ready":"{r}","started":"{s}"}}]"#,
+            r = at(100),
+            s = at(10)
+        ));
+        let off = Off {
+            paced: vec![(t(80), t(40))],
+            held: vec![(t(90), t(50))],
+        };
+        let v = tally(&it, "2000-01-01", 0, Value::Null, NOW, &off).unwrap();
+        assert_eq!(
+            v.at("chain").at("h24").to_json(),
+            r#"{"high":{"n":1,"p50":40,"p90":40,"paced":10,"held":40}}"#
         );
     }
 

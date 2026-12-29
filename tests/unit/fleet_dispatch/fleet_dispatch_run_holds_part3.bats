@@ -38,7 +38,7 @@ load 'fleet_dispatch_run_holds'
 
 @test "the workstation as a worker takes a plain item when this machine's pace holds it (ar-7609)" {
   project game beta "$SANDBOX/repos/game"
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; exit 0'
   WORKER_LOCAL=1 worker '2.0 16 1 50'
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

@@ -1,7 +1,6 @@
 "use strict";
 // Sessions' Runners inner tab: every agentctl runner with no timer, and the leads (a scheduled one is a Schedules row), what it is doing and why it is deployed. One
-// table (the shared one, table.js), its KIND (lead or a lane) explained by the legend above it
-// (lanes.tsv, read by hub-core); a row opens its runner's page, and a lead's UNDER counts the live
+// table (the shared one, table.js), its KIND (lead or a lane) explained in the README; a row opens its runner's page, and a lead's UNDER counts the live
 // sessions it oversees, which are the Sessions inner tab's rows. Who pays, where the tokens go and
 // what Langfuse sees are Costs' (costs.js). A judge's verdicts are on its runner page. From
 // /api/fleet (hub-core `fleet`, the same reader as the hub's Runners).
@@ -105,7 +104,7 @@ function fleetBody(d) {
 }
 
 function fleetHead(d) {
-  return `<div class="ovbar">${actBar("runners", ["runners-reload"], {}, () => fst.refresh())}</div>` + pfold("fleet-legend", "Legend", `<div class="muted legend">${esc((d.legend || []).map(shownFull).join(" | ") || "-")}</div>`) +
+  return `<div class="ovbar">${actBar("runners", ["runners-reload"], {}, () => fst.refresh())}</div>` +
     errPanels(d.errors) +
     (shownFull(d.unled) ? `<div class="cline warn"><a class="tl" href="${hrefTo("section", "sessions/sessions")}">${esc(shownFull(d.unled))}</a></div>` : "");
 }
@@ -146,7 +145,7 @@ function judgeTiles(j) {
     tile(TILE_WORD.deferred, j.deferred, "var(--c-other)", "judge said: ask you") +
     tile(TILE_WORD.pending, j.pending, "var(--b-stalled)", "judged, unanswered") +
     tile(TILE_WORD.unscored, j.unscored, "var(--c3)", "free text, no option named");
-  return `<div class="muted">Under its current prompt, since it last changed; the 7d rates are a separate window.</div><div class="kb-tiles">${tiles}</div>`;
+  return `<div class="kb-tiles">${tiles}</div>`;
 }
 
 // The answer judge per type and impact level, judge-eval's cells under its current prompt. A live
@@ -293,7 +292,9 @@ function renderRunner(el) {
   const g = r.registry, day = r.calls.day, week = r.calls.week;
   let h = `<div class="bhead"><span>${esc(r.name)} <span class="muted">${esc(r.lane || "no lane")}</span></span>${back}</div>`;
   h += stalePanel(rst.err) + errPanels(r.errors);
-  if (shownFull(r.description)) h += `<div class="muted">${esc(shownFull(r.description))}</div>`;
+  // One line, as it is the conf's DESCRIPTION, whole on hover and in the Conf table below.
+  const about = shownFull(r.description);
+  if (about) h += `<div class="muted c1 wide" title="${esc(about)}">${esc(about)}</div>`;
   // A KIND=call conf runs only when its caller calls it, so it has no pass to start or stop.
   const verbs = ["oneshot", "persistent"].includes(g.kind || "oneshot") ? ["runner-run", "runner-stop", "runner-restart"] : [];
   h += `<div class="ovbar">${actBar(`runner:${r.name}`, [...verbs, "runners-reload"], verbs.length ? { target: r.name } : {}, refreshRunner)}</div>`;

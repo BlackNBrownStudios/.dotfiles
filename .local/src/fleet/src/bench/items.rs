@@ -191,8 +191,8 @@ pub fn red_again(outcome: &Value) -> bool {
 /// The verb and flags of every queue listing bench reads.
 pub const LISTING: [&str; 3] = ["list", "--json", "--cached"];
 
-/// The command line core.sh queue_view runs for the read `words`, `queue_view <args...>`: the name
-/// bash keeps a chain count's one listing under in the read cache.
+/// The command line of the read `words`, `queue_view <args...>` (core.sh queue_view): the name a
+/// chain count keeps its one listing under in the read cache.
 pub fn listing_line(words: &[String]) -> Vec<String> {
     std::iter::once(queue::TOOL.name)
         .chain(LISTING)
@@ -201,7 +201,7 @@ pub fn listing_line(words: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// core.sh queue_view's shared cut inside a chain count: for `queue_view --state S [--since D]
+/// The queue_view cut inside a chain count: for `queue_view --state S [--since D]
 /// [--brief]` with S a state it knows and D a day at or after `share`, the one `--state all --since
 /// share` listing the count reads and the states and day to cut from it; none for a view that lists
 /// on its own (other args, an older or malformed day).
@@ -244,7 +244,7 @@ pub fn shared_cut(words: &[String], share: &str) -> Option<(Vec<String>, &'stati
     Some((listing.map(String::from).to_vec(), states, since))
 }
 
-/// core.sh's queue_view filter over `agent-queue list --state all`: an item whose state is one of
+/// The cut's filter over `agent-queue list --state all`: an item whose state is one of
 /// `states` (space-separated), a done one only when its file sits in a day dir at or after `since`
 /// (`YYYY-MM-DD`). A done item with no file says the listing changed shape, so the read fails; as
 /// in jq, an item that fails is reported (the first such error) and the rest are still read.
@@ -386,16 +386,11 @@ mod tests {
     }
 
     #[test]
-    fn a_count_s_listing_is_kept_under_the_line_bash_runs() {
+    fn a_count_s_listing_is_kept_under_the_queue_s_command_line() {
         assert_eq!(
             listing_line(&w("queue_view --state all --since 2026-10-20")),
             w("agent-queue list --json --cached --state all --since 2026-10-20")
         );
-        let core =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-bench/lib/core.sh");
-        let core = std::fs::read_to_string(core).unwrap();
-        let line = r#"bench_read agent-queue list --json --cached --state all --since "$share""#;
-        assert!(core.contains(line), "queue_view no longer runs {line}");
     }
 
     #[test]

@@ -185,6 +185,8 @@ fn beside_blocked(env: &Env, f: &Path, id: &str, say: Say) -> bool {
     true
 }
 
+/// `human_answer` is the lasting copy: delivery clears `delivery_answer`, and `judge_override` holds
+/// only the first option they named, so a later or free-text answer had nowhere to stay (ar-10766).
 fn queue_beside(env: &Env, f: &Path, said: &str) {
     let now = env.now_iso();
     sys::fm_set(
@@ -193,6 +195,7 @@ fn queue_beside(env: &Env, f: &Path, said: &str) {
             ("delivery", "queued"),
             ("delivery_at", &now),
             ("delivery_answer", said),
+            ("human_answer", said),
         ],
     );
     env.changed();
@@ -332,6 +335,12 @@ pub(crate) fn review(env: &Env, file: &Path, text: &str, place: &str) {
                     ("judge_override_at", &now),
                 ],
             );
+            // Newer than any answer they gave before it; kept leaves the judge's standing. On a
+            // pending ask their full words become the ask's own answer, so no copy is made.
+            if !pending {
+                let over = if other { pick.as_str() } else { "" };
+                sys::fm_set(file, &[("human_answer", over)]);
+            }
             env.changed();
             // A standing order's answer is the human's own rule, not a judge cell: nothing to demote.
             if other && ask.get("standing_order").is_empty() {
