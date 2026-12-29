@@ -166,7 +166,8 @@ dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' 
 
 @test "the fixture is the private registry, byte for byte" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO; queue-doc.yml runs it)"
-  run cmp "$REG" "$SETTINGS_PRIVATE_REPO/.config/agentctl/settings.json"
+  # diff, not cmp: every drifted row is in the output, so agent-land's overlay gate reads more drift as a new red (ar-11865).
+  run diff "$REG" "$SETTINGS_PRIVATE_REPO/.config/agentctl/settings.json"
   assert_success
 }
 

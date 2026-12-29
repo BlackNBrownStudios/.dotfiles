@@ -48,6 +48,7 @@ const TABLES: &[&Ops] = &[
     super::route::OPS,
     super::hostrows::OPS,
     super::grants::OPS,
+    super::greenreap::OPS,
     super::hostlive::OPS,
     super::probe::OPS,
     super::board::OPS,

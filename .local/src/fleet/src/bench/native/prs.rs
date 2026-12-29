@@ -1,7 +1,8 @@
 //! fleet-bench's prs verb (once lib/review.sh): the fleet's open PRs and pushed branches, classed
 //! by `bench::prs`. This gathers what it reads: GitHub's open PRs by one GraphQL search, every open
 //! PR of the Forgejo repos from the PR store, the pushed branches of each project-map checkout, the
-//! off and hidden projects, the live queue items, and each unread PR's own mergeable read.
+//! off and hidden projects, the live queue items, and each unread PR's own mergeable read. A good read
+//! is also written to the bench store (bench_store::prs), where dispatch's adopt-prs reads it.
 //!
 //! Scope: GitHub PRs authored by the login gh runs as (every fleet session's), plus every open PR of
 //! the Forgejo repos `schedules-sync repos` lists (gh sees none of them: home-config's 20 open PRs, 11
@@ -27,19 +28,20 @@ const USAGE: &str =
 const GRAPHQL: &str = "query($q: String!, $endCursor: String) {
   search(query: $q, type: ISSUE, first: 50, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
-    nodes { ... on PullRequest { number title body isDraft createdAt updatedAt mergeable isInMergeQueue mergeQueueEntry { enqueuedAt } url headRefName
+    nodes { ... on PullRequest { number title body isDraft createdAt updatedAt mergeable isInMergeQueue mergeQueueEntry { enqueuedAt } url headRefName headRefOid
       repository { nameWithOwner } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state contexts(first: 100) { totalCount nodes { ... on StatusContext { context state description } ... on CheckRun { name status conclusion checkSuite { workflowRun { databaseId event workflow { databaseId } } } } } } } } } } } }
   }
 }";
 
-/// One {ref, branch, title, items, draft, created, updated, commit, mergeable, merge_queue, enqueued, url,
-/// checks, contexts} per open PR; items is the slugs its body's `Item: <slug>` lines name, read as the PR
+/// One {ref, branch, head, title, items, draft, created, updated, commit, mergeable, merge_queue, enqueued, url,
+/// checks, contexts} per open PR; head is the head sha checks and mergeable were read at, which
+/// adopt-prs holds the PR to; items is the slugs its body's `Item: <slug>` lines name, read as the PR
 /// store reads them (schedules_sync/prs.py pr_row); enqueued is when its merge queue entry was made (null out of the
 /// queue); commit is the last commit's date, which idle is measured from (updated
 /// moves on a comment, a label or CI churn); checks is the rollup state (SUCCESS, FAILURE, ERROR,
 /// PENDING, EXPECTED) or NONE, and contexts its first 100 checks and statuses (lane.rs reads the
 /// Landing lane and each check's newest run from them).
-const SEARCH_JQ: &str = r#".data.search.nodes[] | select(.number) | {ref: "\(.repository.nameWithOwner)#\(.number)", branch: .headRefName, title, draft: .isDraft,
+const SEARCH_JQ: &str = r#".data.search.nodes[] | select(.number) | {ref: "\(.repository.nameWithOwner)#\(.number)", branch: .headRefName, head: .headRefOid, title, draft: .isDraft,
       items: [(.body // "") | scan("(?m)^Item: *([A-Za-z0-9][A-Za-z0-9._-]*)\\s*$") | .[0]],
       created: .createdAt, updated: .updatedAt, commit: .commits.nodes[0].commit.committedDate, mergeable, merge_queue: .isInMergeQueue, enqueued: .mergeQueueEntry.enqueuedAt, url,
       checks: (.commits.nodes[0].commit.statusCheckRollup.state // "NONE"), contexts: .commits.nodes[0].commit.statusCheckRollup.contexts}"#;
@@ -400,6 +402,10 @@ pub fn prs(args: &[String]) -> i32 {
             return 2;
         }
     };
+    // Dispatch's adopt-prs acts on this report; one not written is an old one, which it refuses.
+    if let Err(e) = crate::bench_store::prs::write(&j) {
+        io::say(&format!("the report was not kept: {e}"));
+    }
     match a(0) {
         "--json" => io::out(&(j.to_json() + "\n")),
         "--check" => return check_out(&j, a(1)),

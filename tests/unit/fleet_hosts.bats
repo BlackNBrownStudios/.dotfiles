@@ -43,7 +43,7 @@ all:
           fleet_place: true
 EOF
   # ssh: log the call (with whether stdin was kept), answer from ssh.out, exit ssh.rc (default 0).
-  stub ssh 'stdin=none; [ "$1" = -n ] || stdin=$(cat)
+  stub_bin ssh 'stdin=none; [ "$1" = -n ] || stdin=$(cat)
 echo "ssh $* <<$stdin" >> "$NOTES_FIXTURE/calls.log"
 cat "$NOTES_FIXTURE/ssh.out" 2>/dev/null
 exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
@@ -51,7 +51,6 @@ exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
   source "$FLEET_HOSTS_LIB"
 }
 
-stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
 
 @test "the roster is the inventory group, with group, host and all.vars merged and ansible_host from another group" {
   run fleet_hosts
@@ -163,7 +162,7 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 @test "a call past FLEET_SSH_DEADLINE reads as a host that did not answer, and the run skips that host after it (ar-646)" {
   # hp-victus out of memory: its sshd kept the link up and the command never returned. The stub's
   # sleep is that hang; the deadline is what ends it.
-  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"; exec sleep 5'
+  stub_bin ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"; exec sleep 5'
   export FLEET_SSH_DEADLINE=1 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
   SECONDS=0
   run -255 fleet_host_run hp-victus fleet-dispatch record --here
@@ -186,7 +185,7 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 }
 
 @test "an interactive call never gets the deadline, and a call with none set runs ssh bare" {
-  stub timeout 'echo "local-timeout $*" >> "$NOTES_FIXTURE/calls.log"; exit 99'
+  stub_bin timeout 'echo "local-timeout $*" >> "$NOTES_FIXTURE/calls.log"; exit 99'
   FLEET_SSH_DEADLINE=1 FLEET_SSH_TTY=1 run fleet_host_run hp-victus tmux attach </dev/null   # the stub reads stdin to its end
   assert_success
   run fleet_host_run hp-victus true
@@ -213,7 +212,7 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 }
 
 @test "a worker agent-queue call inherits session and item identity literally in each login shell" {
-  stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM "$LOGIN_SH" -c "${*: -2}"'
+  stub_bin ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM "$LOGIN_SH" -c "${*: -2}"'
   mkdir -p "$SANDBOX/remote"
   printf '#!/bin/sh\nprintf "[%%s][%%s]" "$CLAUDE_CODE_SESSION_ID" "$AGENT_QUEUE_ITEM"\n' > "$SANDBOX/remote/agent-queue"
   chmod +x "$SANDBOX/remote/agent-queue"
@@ -229,7 +228,7 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 }
 
 @test "agent-queue or kblab behind another first word keeps the caller's session, on a worker and here (ar-11225)" {
-  stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
+  stub_bin ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
   export FLEET_HOST=razer-laptop CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
   mkdir -p "$HOME/.local/bin"
   local tool host
@@ -257,7 +256,7 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 }
 
 @test "a worker command that names no queue tool gets no queue identity" {
-  stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
+  stub_bin ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
   export CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
   run fleet_host_run hp-victus sh -c 'printf "[%s][%s]" "${CLAUDE_CODE_SESSION_ID:-}" "${AGENT_QUEUE_ITEM:-}"'
   assert_success
@@ -265,7 +264,7 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 }
 
 @test "remote running queue records belong to the caller with either identity variable" {
-  stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
+  stub_bin ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
   local identity slug
   for identity in CLAUDE_CODE_SESSION_ID AGENT_QUEUE_ITEM; do
     slug=remote-session
@@ -328,7 +327,7 @@ EOF
 
 @test "cancel closes a worker's session on that worker, never one here; a requeue forgets the host" {
   local q="$REPO_ROOT/.local/bin/agent-queue"
-  stub tmux-close-here 'echo "here $*" >> "$NOTES_FIXTURE/calls.log"'
+  stub_bin tmux-close-here 'echo "here $*" >> "$NOTES_FIXTURE/calls.log"'
   export TMUX_CLOSE="$SANDBOX/bin/tmux-close-here"
   "$q" add --project game --slug fix-menu "Fix the menu" >/dev/null
   "$q" set fix-menu session=lab:agent-1 origin=run host=hp-victus >/dev/null
@@ -510,7 +509,7 @@ wp_main'"
   echo a > "$w/a.txt"; git -C "$w" add a.txt; "${gitc[@]}" -C "$w" commit -q -m a
   echo b > "$w/b.txt"
   row() { printf '{"target":"lab/%s:1","cwd":"%s"}\n' "$1" "$2"; }
-  stub agent-panel "cat <<'EOF'
+  stub_bin agent-panel "cat <<'EOF'
 $(row wt "$w")
 $(row gone "$SANDBOX/nowhere")
 $(row plain "$SANDBOX")
@@ -552,7 +551,7 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
   source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
   local i
   for i in 1 2 3 4 5 6; do printf '{"target":"lab/s%s:1","cwd":"%s/s%s"}\n' "$i" "$SANDBOX" "$i"; done > "$SANDBOX/panel.jsonl"
-  stub agent-panel "cat '$SANDBOX/panel.jsonl'"
+  stub_bin agent-panel "cat '$SANDBOX/panel.jsonl'"
   mkfifo "$SANDBOX/meet"; : > "$SANDBOX/met"
   wp_git() {
     case "$1" in
@@ -652,7 +651,7 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
 @test "a session's worker row is the first worker listing it; this machine is never asked, and a down worker is skipped" {
   export FLEET_HOST=razer-laptop
   # hp-victus lists s1; razer-laptop (this machine) would too, but is never asked.
-  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
+  stub_bin ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
 case "$*" in *192.0.2.30*) [ -f "$NOTES_FIXTURE/hp.down" ] && exit 255; echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}" ;; *) echo "{\"target\":\"lab/r:1\",\"session_id\":\"s1\"}" ;; esac'
   run fleet_panel_row s1
   assert_success
@@ -695,7 +694,7 @@ publish() {
   export FLEET_HOST=razer-laptop
   printf '%s\n' '{"target":"razer-laptop@lab/r:1","pane":"lab/%1","session_id":"s1","host":"razer-laptop"}' |
     publish 180 hp-victus
-  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
+  stub_bin ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
 echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s2\"}"'
   run fleet_panel_row s2
   assert_success
@@ -719,7 +718,7 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s2\"}"'
 
 @test "with no snapshot, or one past its ttl, fleet_panel_row asks every peer, not only up to the first that has it" {
   export FLEET_HOST=razer-laptop
-  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
+  stub_bin ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
 echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   run fleet_panel_row s1
   assert_success
@@ -783,7 +782,7 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
 }
 
 @test "fleet-host-run with one shell-string arg containing = runs it as a command and never prints the worker env (ar-9969)" {
-  stub ssh 'exec env WORKER_SECRET=top-secret-token sh -c "${*: -2}"'
+  stub_bin ssh 'exec env WORKER_SECRET=top-secret-token sh -c "${*: -2}"'
   run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus 'x=ok; echo "res=$x"'
   assert_success
   assert_output 'res=ok'
@@ -856,7 +855,7 @@ YAML
 @test "fleet_lease_here is false only when another machine holds the lease (fleet-lease held exit 1), and passes --lease on" {
   local rc
   for rc in 0 1 2; do
-    stub fleet-lease "echo \"\$*\" >> \"\$NOTES_FIXTURE/lease.calls\"; echo noise; exit $rc"
+    stub_bin fleet-lease "echo \"\$*\" >> \"\$NOTES_FIXTURE/lease.calls\"; echo noise; exit $rc"
     run fleet_lease_here --lease tools
     if [ "$rc" = 1 ]; then assert_failure 1; else assert_success; fi
     assert_output ''
@@ -870,15 +869,15 @@ YAML
 @test "fleet_ssh_why names a refused login, an unknown host key or an unresolved address with rc 0, and a host down, slow or off the roster with rc 1" {
   # A refused login with no ssh-agent (ssh-add -l rc 2) or an empty one (rc 1) names the agent first, which a
   # passphrase-protected key needs (ar-10105); with a key in the agent (rc 0) it says to authorize the key.
-  stub ssh-add 'exit 2'
+  stub_bin ssh-add 'exit 2'
   run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
   assert_success
   assert_output "hp-victus refuses this machine's ssh login, and this shell reaches no ssh-agent (SSH_AUTH_SOCK), so a passphrase-protected key cannot sign; an unprotected key needs authorizing there: home-config authorized_keys_extra"
-  stub ssh-add 'exit 1'
+  stub_bin ssh-add 'exit 1'
   run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
   assert_success
   assert_output "hp-victus refuses this machine's ssh login, and this shell's ssh-agent holds no key (ssh-add), so a passphrase-protected key cannot sign; an unprotected key needs authorizing there: home-config authorized_keys_extra"
-  stub ssh-add 'exit 0'
+  stub_bin ssh-add 'exit 0'
   run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
   assert_success
   assert_output "hp-victus refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)"

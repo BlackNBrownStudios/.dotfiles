@@ -15,10 +15,9 @@ asked_add() {
 kick() { run "$REPO_ROOT/.local/bin/fleet-dispatch" kick; }
 no_events() { [ -z "$(ls -A "$AGENT_QUEUE_DIR/events" 2>/dev/null)" ] || fail "an event was left: $(ls -A "$AGENT_QUEUE_DIR/events")"; }
 
-@test "a kick starts an item the queue asked for, at the pace target and beside a pass in its start phase, once (ar-11080)" {
+@test "a kick starts an item the queue asked for, with no run unit free and beside a pass in its start phase, once (ar-11080)" {
   game_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 6
+  run_room 0
   asked_add mine
   # NEGATIVE CONTROL: an item no start was asked for waits on the room.
   agent-queue add --project game --slug other "other" >/dev/null
@@ -27,7 +26,7 @@ no_events() { [ -z "$(ls -A "$AGENT_QUEUE_DIR/events" 2>/dev/null)" ] || fail "a
   assert_success
   assert_output --partial 'kick: a pass is in its start phase'
   [ -n "$(qitem running mine)" ] || fail "the asked item did not start: $output"
-  [ -n "$(qitem queued other)" ] || fail "an item nobody asked for started past the pace target"
+  [ -n "$(qitem queued other)" ] || fail "an item nobody asked for started with no run unit free"
   no_events
   : > "$NOTES_FIXTURE/calls.log"
   kick
@@ -38,7 +37,7 @@ no_events() { [ -z "$(ls -A "$AGENT_QUEUE_DIR/events" 2>/dev/null)" ] || fail "a
 @test "a start asked under the dispatch hold is dropped, its item left queued for a pass, and one that fails is not asked again (ar-11080)" {
   game_ready
   asked_add mine
-  stub agent-hold 'exit 1'   # the kick's own read of the switch; the queue reads the checkout's agent-hold
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'   # the kick's own read of the switch; the queue reads the checkout's agent-hold
   AGENT_CALLER_FAKE='{"kind":"human"}' "$REPO_ROOT/.local/bin/agent-hold" set dispatch --by human --until released "a test hold" >/dev/null
   kick
   assert_success
@@ -48,8 +47,7 @@ no_events() { [ -z "$(ls -A "$AGENT_QUEUE_DIR/events" 2>/dev/null)" ] || fail "a
   assert_output --partial 'dispatch is held'
   AGENT_CALLER_FAKE='{"kind":"human"}' "$REPO_ROOT/.local/bin/agent-hold" release dispatch --by human >/dev/null
   stub agent-hold 'exit 0'
-  export ACCT_FLEET_CAP=6
-  fleet_state 6
+  run_room 0
   agent-queue drop mine --why "not now" >/dev/null
   asked_add late
   stub wt 'exit 1'
@@ -64,8 +62,7 @@ no_events() { [ -z "$(ls -A "$AGENT_QUEUE_DIR/events" 2>/dev/null)" ] || fail "a
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [/] feat(game): the map first <!-- id:ga-1 -->"
   row game agent ga-2 "- [ ] feat(game): then its doors $T #high #after/ga-1 <!-- id:ga-2 -->"
-  export ACCT_FLEET_CAP=6
-  fleet_state 6   # no room, so the kick's own pick starts nothing
+  run_room 0   # no room, so the kick's own pick starts nothing
   mkdir -p "$AGENT_QUEUE_DIR/events"
   printf 'pull\tga-1\tqueue-only\n' > "$AGENT_QUEUE_DIR/events/ga-1.pull"
   kick
@@ -73,7 +70,7 @@ no_events() { [ -z "$(ls -A "$AGENT_QUEUE_DIR/events" 2>/dev/null)" ] || fail "a
   [ -n "$(qitem queued ga-2)" ] || fail "the row after ga-1 was not queued: $output"
   assert_not_called 'wt new'
   no_events
-  # The same pull without queue-only starts the high row, at the pace target.
+  # The same pull without queue-only starts the high row, with no run unit free.
   row game agent ga-3 "- [ ] feat(game): then its roof $T #high #after/ga-1 <!-- id:ga-3 -->"
   printf 'pull\tga-1\n' > "$AGENT_QUEUE_DIR/events/ga-1.pull"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

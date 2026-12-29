@@ -11,7 +11,7 @@ runs:
       shell: bash
       run: echo "key=$(grep -E '^(BATS|SUPPORT|ASSERT)_REF=' tests/bootstrap.sh | sha256sum | cut -c1-16)" >>"$GITHUB_OUTPUT"
     - id: restore
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: tests/vendor
         key: bats-vendor-${{ steps.refs.outputs.key }}
@@ -19,7 +19,7 @@ runs:
       run: tests/bootstrap.sh
     # main saves it (as the cargo cache does) and every PR and merge queue run reads main's copy.
     - if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && steps.restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: tests/vendor
         key: ${{ steps.restore.outputs.cache-primary-key }}

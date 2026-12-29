@@ -57,7 +57,7 @@ pub(crate) const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-que
 
 /// The call's flags: the add's values after the verb's parse, the caller's identity and the queue's
 /// settings; with the hold world and the lock's common flags besides.
-pub(super) const FLAGS: [&str; 42] = [
+pub(super) const FLAGS: [&str; 41] = [
     "--map",
     "--project",
     "--mode",
@@ -91,7 +91,6 @@ pub(super) const FLAGS: [&str; 42] = [
     "--me",
     "--plan",
     "--phases",
-    "--phase-keys",
     "--item-takes",
     "--item-held",
     "--why",
@@ -220,6 +219,8 @@ struct Add<'a> {
     srow: String,
     overlap: String,
     intake: String,
+    /// notes' own line when the board's intake refused the add's row (story::Said's `refused`).
+    refused: String,
 }
 
 impl Add<'_> {
@@ -296,7 +297,10 @@ impl Add<'_> {
     /// the phase closes, as that add names only the row it comes from (ar-11151).
     fn phase_takes(&self) -> String {
         match self.f("--item-takes") {
-            "" if self.from.starts_with("board:") => planscan::closes_now(&self.text),
+            "" => match self.from.strip_prefix("board:") {
+                Some(row) => planscan::closes_now(&self.text, row),
+                None => String::new(),
+            },
             t => t.to_string(),
         }
     }
@@ -410,21 +414,22 @@ impl Add<'_> {
         if rc > 1 {
             return Ok(rc);
         }
-        let kept = self.keep()?;
-        let said = admit::overflow_said(&kept, &self.r.project, &self.r.slug, gates);
+        let (kept, why) = self.keep()?;
+        let said = admit::overflow_said(&kept, &self.r.project, &self.r.slug, gates, &why);
         keep_said(&said);
         let rc = admitops::say(&said);
         Ok(if rc == 0 { admit::EX_HELD } else { rc })
     }
 
-    /// overflow_row: the add's row kept on the board, gated by its gates; its lines as file_story said them.
-    fn keep(&self) -> Step<String> {
+    /// overflow_row: the add's row kept on the board, gated by its gates; its lines as file_story said
+    /// them, and notes' refusal line.
+    fn keep(&self) -> Step<(String, String)> {
         let want = match self.f("--want") {
             "" if tags::requested(self.f("--tags")) => "human",
             w => w,
         };
         let Some(reg) = &self.reg else {
-            return Ok(String::new());
+            return Ok(Default::default());
         };
         let f = Filing {
             keep: "keep",
@@ -434,7 +439,7 @@ impl Add<'_> {
         match file_with(self.c, self.dir, reg, self.n, &f) {
             Ok(said) => {
                 said.err.iter().for_each(|l| eprintln!("{l}"));
-                Ok(said.out.join("\n"))
+                Ok((said.out.join("\n"), said.refused))
             }
             Err(e) => die(&e),
         }
@@ -511,7 +516,14 @@ impl Add<'_> {
             }
         }
         self.story = kept.join("\n");
-        if let Some(msg) = admit::story_refused(&self.story, &self.r.slug) {
+        if admit::refused_row_queues(&self.story, &self.from) {
+            eprintln!(
+                "agent-queue: {} queues with no board row of its own: a second agent's review is a landing's gate, which the board's intake does not hold",
+                self.r.slug
+            );
+            self.story.clear();
+        }
+        if let Some(msg) = admit::story_refused(&self.story, &self.r.slug, &self.refused) {
             eprintln!("{msg}");
             return exit(admit::EX_GATED);
         }
@@ -588,6 +600,7 @@ impl Add<'_> {
             };
             said.err.iter().for_each(|l| eprintln!("{l}"));
             story = said.out.join("\n");
+            self.refused = said.refused;
         }
         self.priority_given = false;
         Ok((story, false))
@@ -713,7 +726,6 @@ impl Add<'_> {
             pr: f("--pr"),
             plan: f("--plan"),
             phases: f("--phases"),
-            phase_keys: f("--phase-keys"),
             from: &self.from,
             agent: f("--agent"),
             now,
@@ -917,6 +929,7 @@ impl<'a> Add<'a> {
             srow: String::new(),
             overlap: String::new(),
             intake: String::new(),
+            refused: String::new(),
             text,
         })
     }

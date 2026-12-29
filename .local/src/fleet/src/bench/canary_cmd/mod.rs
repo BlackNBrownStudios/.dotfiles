@@ -4,7 +4,7 @@
 //! - this file: the settings (each the entry's default, read here since the bash `: "${X:=...}"`
 //!   defaults are never exported), the dispatch, list, verdict, ablate, release, the scorecard's two sections, and what fleet-triage asks through the store (canary-tasks,
 //!   canary-retire, canary-source-why) until it is ported (P23);
-//! - `pairs`: the model pair set's due lanes, which fleet-triage asks as canary-pair-due;
+//! - `pairs`: the model pair sets' due lanes, which fleet-triage asks as canary-pair-due;
 //! - `tree`: start, score and verify, which move a checkout and run an oracle in it;
 //! - `harvest_run`: the harvest pass, merged PRs that added their own tests turned into tasks;
 //! - `matrix`: the task matrix of one harness.
@@ -34,6 +34,8 @@ mod harvest_run;
 mod matrix;
 pub(crate) mod pairs;
 mod tree;
+
+pub(crate) use matrix::unrated_ends;
 
 use super::native::conf;
 use super::{canary as can, sample, sources_read};
@@ -614,16 +616,10 @@ pub(crate) fn retire(queue: &Queue, week: &str) -> bool {
         say("canary: the queue is unreadable, so no earlier week's run is retired");
         return false;
     };
-    let title = crate::ere::Ere::new("^check\\(canary\\): [^ ]+ ([0-9]{4}w[0-9]{2})( |$)");
     let (mut ok, mut n) = (true, 0);
     let why = format!("canary: superseded by the {week} set");
     for v in json::values(&items) {
-        let none = Value::Str(String::new());
-        let t = v.at("title").as_str().unwrap_or("");
-        let old = v.at("from").as_str() == Some("canary")
-            && matches!(v.or("context", &none), Value::Str(c) if c.is_empty())
-            && title.captures(t).is_some()
-            && title.group(t, 1).as_str() < week;
+        let old = crate::dispatch::ladder::canary_superseded(&v, week);
         let Some(slug) = v.at("slug").as_str().filter(|s| old && !s.is_empty()) else {
             continue;
         };

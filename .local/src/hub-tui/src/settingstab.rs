@@ -505,10 +505,10 @@ mod tests {
                     "fleet",
                     vec![
                     item(
-                        "pace.BURN_OVER_PCT",
+                        "pace.EXAMPLE_PCT",
                         "400",
                         true,
-                        "a standing override is a second default: settings promote pace.BURN_OVER_PCT makes it the default, settings end pace.BURN_OVER_PCT drops it",
+                        "a standing override is a second default: settings promote pace.EXAMPLE_PCT makes it the default, settings end pace.EXAMPLE_PCT drops it",
                         "warn",
                     ),
                     item("pace.RESERVE_PCT", "10", false, "", "ok"),
@@ -581,7 +581,7 @@ mod tests {
         );
         let row = s.lines().find(|l| l.contains("pace.RESERVE_PCT")).unwrap();
         assert!(row.contains("reserve_pct") && row.contains("Pace"), "{s}");
-        assert!(s.contains("settings promote pace.BURN_OVER_PCT"), "{s}");
+        assert!(s.contains("settings promote pace.EXAMPLE_PCT"), "{s}");
         // the control: a setting with no note adds no note line
         assert_eq!(s.matches("pace.RESERVE_PCT").count(), 1, "{s}");
         // the other inner tabs' parts are not drawn
@@ -617,7 +617,7 @@ mod tests {
             "{s}"
         );
         assert!(
-            !s.contains("pace.BURN_OVER_PCT ") && s.contains("/reserve"),
+            !s.contains("pace.EXAMPLE_PCT ") && s.contains("/reserve"),
             "{s}"
         );
         // the chip: changed keeps only the override
@@ -676,15 +676,11 @@ mod tests {
         assert!(head.contains("VALUE ^") || head.contains("VALUE v"), "{s}");
         // the rows follow the column's direction, and `S` turns them round
         let up = head.contains("VALUE ^");
-        assert_eq!(at("pace.RESERVE_PCT") < at("pace.BURN_OVER_PCT"), up, "{s}");
+        assert_eq!(at("pace.RESERVE_PCT") < at("pace.EXAMPLE_PCT"), up, "{s}");
         t.key("fleet", key('S'), Some(&r));
         let s = text(&lines(Some(&r), "", &t, Palette::default(), 120));
         let at = |k: &str| s.find(k).unwrap();
-        assert_eq!(
-            at("pace.RESERVE_PCT") < at("pace.BURN_OVER_PCT"),
-            !up,
-            "{s}"
-        );
+        assert_eq!(at("pace.RESERVE_PCT") < at("pace.EXAMPLE_PCT"), !up, "{s}");
     }
 
     #[test]

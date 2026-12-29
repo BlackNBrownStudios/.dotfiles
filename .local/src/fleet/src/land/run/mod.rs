@@ -407,4 +407,15 @@ mod tests {
         };
         Land::of(c, Knobs::new(), &a, vec![a.pr.clone()])
     }
+
+    /// A landing of PR 42 for a test whose gh calls and store ops answer from a held `test_util::calls::Script`: the
+    /// base's policy is POLICY (`branch-policy`'s `KEY VALUE` lines), the item's session never hands it off, and a land
+    /// with no check reported waits for no first run, as the bats setup had it.
+    pub fn scripted(policy: &str) -> Land {
+        let mut l = landing();
+        l.k.handoff_after = 0;
+        l.k.first_run_tries = 0;
+        l.policy = Some(base::policy_of(policy));
+        l
+    }
 }

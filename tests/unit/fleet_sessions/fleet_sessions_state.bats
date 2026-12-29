@@ -6,7 +6,7 @@
 
 load 'common'
 
-# live_count <state document> -- its live sessions, as fleet-dispatch's pace target counts them.
+# live_count <state document> -- its live sessions, as fleet-dispatch's run units count them.
 live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "$1" | jq .live; }
 
 @test "the ledger nudges once per fact, and a new fact is nudgeable again" {
@@ -169,13 +169,12 @@ live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "
 }
 
 @test "escalating a finding to the human records a page on its episode; a session or shepherd-class one does not" {
-  printf '#!/usr/bin/env bash\necho "$*" >> "%s/bench.calls"\n' "$SANDBOX" > "$SANDBOX/bin/fleet-bench"
-  chmod +x "$SANDBOX/bin/fleet-bench"
+  export FLEET_BENCH_DIR="$SANDBOX/bench"
   escalate finding-starved-pool-other 'starved pool:other @1700000000 human'
   escalate finding-starved-pool-other 'starved pool:other @1700000000 shepherd'
   escalate sid-2 'STALLED PR #9 CI red @feat/x human'
-  run cat "$SANDBOX/bench.calls"
-  assert_output 'respond starved pool:other @1700000000 shepherd paged'
+  run jq -r '[.fact, .actor, .action, .ref] | join("|")' "$FLEET_BENCH_DIR/responses.jsonl"
+  assert_output 'starved pool:other @1700000000|shepherd|paged|'
 }
 
 @test "mark refuses a session id that would escape the ledger" {
@@ -216,7 +215,7 @@ live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "
 }
 
 @test "end to end: a row carries the open job its shell waits on, and null when none is known" {
-  # fleet-dispatch counts no open_job queue session toward its pace target (pipeline-eval-p2).
+  # fleet-dispatch counts no open_job queue session toward its run units (pipeline-eval-p2).
   landed_fixture
   PANEL_STATUS=shell PANEL_JOB=queue panel "$SANDBOX/wt" "$SANDBOX/plan.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
