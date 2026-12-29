@@ -32,6 +32,9 @@ const BUILD_TIMEOUT: &str = "600"; // mechanism: a guard on a hung build, about 
 /// No event says the base moved: a push to the forge reaches this host through no hook, so the one loop samples it.
 const WATCH_SECS: u64 = 30; // mechanism: one fetch and a local merge-tree, about the pace of build-scope's own waiting line
 
+/// The wait for a build's processes to exit after TERM, before KILL.
+const END_SECS: u64 = 10; // mechanism: a guard on a build that ignores TERM
+
 /// The public repo whose landings are checked.
 pub fn repo() -> String {
     crate::var_or("AGENT_LAND_OVERLAY_REPO", "BlackNBrownStudios/.dotfiles")
@@ -429,6 +432,35 @@ impl<'a> Trees<'a> {
     }
 }
 
+/// The processes under PID, found by walking `pgrep -P`: a `timeout` or a scope in the build's chain has a group of its
+/// own, so ending the build's group alone left cargo running (ar-11882 review).
+fn tree(pid: u32) -> Vec<String> {
+    let mut all = vec![pid.to_string()];
+    let mut at = 0;
+    while at < all.len() {
+        let (_, kids, _) = run(Command::new("pgrep").args(["-P", &all[at]]));
+        all.extend(kids.lines().map(str::to_string));
+        at += 1;
+    }
+    all
+}
+
+/// Ends the build under GROUP with TERM, then KILL when `ended` has no answer in `END_SECS`; said on stderr when `kill`
+/// itself fails. The wait is the reader thread's, whose pipe closes when the last process of the tree exits.
+fn end_tree(group: u32, ended: &mpsc::Receiver<std::io::Result<std::process::Output>>) {
+    let pids = tree(group);
+    for sig in ["-TERM", "-KILL"] {
+        let mut kill = Command::new("kill");
+        kill.arg(sig).arg("--").args(&pids).stderr(Stdio::null());
+        if !matches!(crate::status(&mut kill), Ok(s) if s.success()) {
+            eprintln!("overlay: kill {sig} of the build's processes failed");
+        }
+        if ended.recv_timeout(Duration::from_secs(END_SECS)).is_ok() {
+            return;
+        }
+    }
+}
+
 /// The seconds between reads of the PR for a conflict with the base, `AGENT_LAND_OVERLAY_WATCH` or `WATCH_SECS`.
 fn watch_tick() -> Duration {
     Duration::from_secs(
@@ -473,12 +505,7 @@ fn watched(
                 let Some(why) = conflict(c, dir) else {
                     continue;
                 };
-                let _ = crate::status(
-                    Command::new("kill")
-                        .args(["-TERM", "--", &format!("-{group}")])
-                        .stderr(Stdio::null()),
-                );
-                let _ = ended.recv();
+                end_tree(group, &ended);
                 crate::signals::release_group();
                 return handoff::conflicted(c, &why).map(|()| Err(std::io::Error::other(why)));
             }
@@ -506,7 +533,7 @@ fn conflict(c: &Ctx, dir: &str) -> Option<String> {
     }
     let (rc, _, _) =
         run(Command::new("git").args(["-C", dir, "merge-tree", "--write-tree", &c.head, &tip]));
-    (rc == 1).then(|| format!("#{} conflicts with {onto} at {} while the overlay gate waited for its build, so no build ran; merge {onto}, resolve, push, then re-run agent-land", c.pr, cut(&tip)))
+    (rc == 1).then(|| format!("#{} conflicts with {onto} at {} while the overlay gate's build waited or ran, so the build was ended; merge {onto}, resolve, push, then re-run agent-land", c.pr, cut(&tip)))
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
