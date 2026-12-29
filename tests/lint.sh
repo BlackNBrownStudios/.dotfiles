@@ -107,7 +107,8 @@ job() {
   names+=("$name")
   if [ "$busy" -ge "$JOBS" ]; then wait -n; busy=$((busy - 1)); fi
   # Past the deadline nothing ends a rule, so it does not start: it reads "did not finish" like one the clock ended.
-  if [ "$clock_s" -gt 0 ] && [ "$(date +%s)" -ge "$LINT_DEADLINE" ]; then : >"$T/$name.out" 2>"$T/$name.err"; return; fi
+  # Keyed on LINT_DEADLINE, not clock_s: a run that starts past it starts no rule, so the clock is never needed.
+  if [ -n "${LINT_DEADLINE:-}" ] && [ "$(date +%s)" -ge "$LINT_DEADLINE" ]; then : >"$T/$name.out" 2>"$T/$name.err"; return; fi
   busy=$((busy + 1))
   (rc=0; case $name in shellcheck-*) ;; *) echo "$BASHPID" >"$T/$name.pid" ;; esac; "$@"; echo "$rc" >"$T/$name.rc") >"$T/$name.out" 2>"$T/$name.err" &
   pids+=($!)

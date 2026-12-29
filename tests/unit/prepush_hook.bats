@@ -416,6 +416,17 @@ realrepo() {
   [[ "$stderr" == *"shellcheck: STOPPED at the lint deadline, 0 of 1 files checked"* ]] || fail "$stderr"
 }
 
+@test "lint.sh started past LINT_DEADLINE starts no rule, so a stalled one cannot hold the job (ar-11787)" {
+  realrepo
+  cd "$W"
+  stub sc 'exit 0'
+  sed -i.orig 's/^rule_layers() {$/&\n  read -rt 120 _ <> <(:)/' tests/lint.sh
+  LINT_DEADLINE=$(($(date +%s) - 1)) LINT_SHELLCHECK_BIN="$W/sc" run --separate-stderr timeout 60 tests/lint.sh --only tests/cpus.sh
+  assert_failure 1
+  [[ "$stderr" == *"lint: layers did not finish"* ]] || fail "$stderr"
+  [[ "$stderr" == *"lint: sed-subjects did not finish"* ]] || fail "$stderr"
+}
+
 @test "the lint job's LINT_GUARD is its timeout-minutes in seconds and its clock starts after the queue check (ar-10331)" {
   run python3 -I - "$WF" <<'PY'
 import sys, yaml
