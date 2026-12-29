@@ -15,6 +15,7 @@ use super::review::map_file;
 use super::{conf, io, reads};
 use crate::ask::sys::{run, Opt};
 use crate::bench::{board, prs, prs_view};
+use crate::clock;
 use crate::json::{self, Value};
 use std::time::Instant;
 
@@ -335,6 +336,48 @@ fn mergeable(r#ref: &str) -> String {
     .to_string()
 }
 
+/// The returned items (`prs::returned`) of the last pr_window_d days whose board row is still open or
+/// doing: each owns its PR while the row waits. A row the board no longer lists open owns nothing, so
+/// its PR reads stranded again. Err when the done items or the board cannot be read.
+fn parked(cache: &io::Cache, t: i64, lim: &Value) -> Result<Vec<Value>, String> {
+    let days = lim
+        .or("pr_window_d", &Value::Num(30.0))
+        .as_f64()
+        .unwrap_or(30.0) as i64;
+    let mut argv = io::words(&conf::get("BENCH_DONE_ITEMS_CMD"));
+    argv.extend(["--since".into(), clock::local_day(t - (days + 1) * 86_400)]);
+    let (rc, done) = cache.read(&argv);
+    if rc != 0 {
+        return Err("the queue's done items cannot be read".into());
+    }
+    let back = prs::returned(&board::values_in(&done, "the done items")?);
+    if back.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut argv = io::words(&conf::get("BENCH_BOARD_IDS_CMD"));
+    for (row, _) in &back {
+        argv.extend(["--id".into(), row.clone()]);
+    }
+    let (rc, out) = cache.read(&argv);
+    if rc != 0 {
+        return Err("the board rows of the returned items cannot be read".into());
+    }
+    let feed = json::slurp(&out, "the board ids")?.into_iter().next();
+    let open: Vec<&str> = feed
+        .as_ref()
+        .map(|f| f.at("rows").items())
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| matches!(r.at("state").as_str(), Some("open" | "doing")))
+        .filter_map(|r| r.at("id").as_str())
+        .collect();
+    Ok(back
+        .into_iter()
+        .filter(|(row, _)| open.contains(&row.as_str()))
+        .map(|(_, i)| i)
+        .collect())
+}
+
 /// {as_of, bounds, prs, branches}, classed by `bench::prs::prs` (its doc says how). Each PR the
 /// search read UNKNOWN that would be blocked on a conflict is read on its own, starting none past
 /// BENCH_MERGEABLE_BUDGET_S (30s; measured: one read's p99 0.7s, 15 reads 2026-12-18), then all are
@@ -354,9 +397,11 @@ fn prs_json(t: i64) -> Result<Value, String> {
         return Err("the queue items cannot be read".into());
     }
     let lim = json::parse(&reads::kpi_limits()).unwrap_or(Value::Null);
+    let mut items = board::values_in(&items, "the queue items")?;
+    items.extend(parked(&cache, t, &lim)?);
     let mut input = prs::PrsIn {
         prs: all,
-        items: board::values_in(&items, "the queue items")?,
+        items,
         branches,
         lim,
         off,

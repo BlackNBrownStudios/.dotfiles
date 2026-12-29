@@ -133,6 +133,47 @@ fn item_refs(i: &Value) -> Vec<String> {
     refs
 }
 
+/// The returned items that keep a PR, each with its board row's id: the newest of each row in `done`
+/// whose end is `returned` (ar-11992: a held item with a PR goes back to its row, and the row's promote
+/// reopens it). While that row is open it owns the PR, waiting on the row's gate, so prs_json adds
+/// each one whose row the board reads open to the items, its state `returned` (ar-11823: #6347 read
+/// stranded and was adopted twice while its row hc-1046 waited on the human's ask mdHvRs).
+pub fn returned(done: &[Value]) -> Vec<(String, Value)> {
+    let mut newest: HashMap<String, &Value> = HashMap::new();
+    for i in done {
+        let row = str_or_empty(i, "from")
+            .strip_prefix("board:")
+            .and_then(|r| r.split_once(':'))
+            .map(|(_, id)| id);
+        let kept = str_or_empty(i, "status") == "cancelled"
+            && str_or_empty(i, "end_reason") == "returned"
+            && !str_or_empty(i, "pr").is_empty();
+        let Some(row) = row.filter(|r| kept && !r.is_empty()) else {
+            continue;
+        };
+        let later = |o: &&Value| str_or_empty(o, "finished") < str_or_empty(i, "finished");
+        if newest.get(row).is_none_or(later) {
+            newest.insert(row.to_owned(), i);
+        }
+    }
+    let mut out: Vec<(String, Value)> = newest
+        .into_iter()
+        .map(|(row, i)| {
+            let mut i = i.clone();
+            i.put("state", Value::Str("returned".into()));
+            (row, i)
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// A PR whose owner is a returned item: it waits on its board row's gate, and the session the row's
+/// promote starts works it, so it is neither stranded nor blocked meanwhile.
+fn parked(p: &Value) -> bool {
+    p.at("owner").at("state").as_str() == Some("returned")
+}
+
 /// The queue item that owns each PR ref (`item_refs` by `canon_ref`, and `body_refs`, lowercased: dispatch's pr_twin_pick matches
 /// refs in any case), the one furthest along: running, queued, then any other; the
 /// first of equals. An item with a ref whose state is no string fails, as jq fails to index `{running: 0, ...}` with it.
@@ -252,10 +293,11 @@ fn class_pr(
     // A PR in GitHub's merge queue is landing with no session, whatever its item or head's rollup
     // reads: #6074 sat at queue position 1 with its running item's session ended and was classed
     // blocked (ar-10350).
-    let stuck = !enqueued && (matches!(checks, Some("PENDING" | "EXPECTED")) || unlanded)
-        || !worked
-            && (matches!(checks, Some("FAILURE" | "ERROR"))
-                || p.at("mergeable").as_str() == Some("CONFLICTING"));
+    let stuck = !parked(&p)
+        && (!enqueued && (matches!(checks, Some("PENDING" | "EXPECTED")) || unlanded)
+            || !worked
+                && (matches!(checks, Some("FAILURE" | "ERROR"))
+                    || p.at("mergeable").as_str() == Some("CONFLICTING")));
     // `.draft or ...`: a draft reads neither its created time nor the window, as jq's `or` skips them
     let old = p.at("draft").truthy()
         || (t - epoch(p.at("created"))?) as f64 > number(b.at("window_d"))? * 86_400.0;
@@ -315,6 +357,7 @@ fn worked(p: &Value) -> bool {
 fn unread_conflict(p: &Value, b: &Value) -> bool {
     p.at("class").as_str() == Some("none")
         && !worked(p)
+        && !parked(p)
         && json::cmp(p.at("idle_h"), b.at("blocked_h")) != Ordering::Less
         && p.at("mergeable").as_str() == Some("UNKNOWN")
         && p.at("ref")
@@ -528,6 +571,53 @@ mod tests {
                 r#"{"slug":"i","state":"review","pr":"o/a#1","pr_owner":"human","merge_ask":"x h"}"#
             ),
             Value::Str("none".into())
+        );
+    }
+
+    #[test]
+    fn a_returned_item_parks_its_pr_on_its_open_row() {
+        // idle 48h at as_of, red and conflicting: stranded with no owner, blocked with a review one
+        let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"CONFLICTING","checks":"FAILURE"}"#;
+        let class = |items: Vec<Value>| {
+            let r = PrsIn {
+                prs: vals(pr),
+                items,
+                branches: Vec::new(),
+                lim: one("{}"),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+                mergeable: Vec::new(),
+            };
+            prs(1_796_688_000, &r).unwrap().at("prs").items()[0]
+                .at("class")
+                .clone()
+        };
+        let done = vals(concat!(
+            r#"{"slug":"old","state":"done","status":"cancelled","end_reason":"returned","from":"board:p:r-1","pr":"o/a#9","finished":"2026-12-05T00:00:00Z"}"#,
+            "\n",
+            r#"{"slug":"i","state":"done","status":"cancelled","end_reason":"returned","from":"board:p:r-1","pr":"o/a#1","finished":"2026-12-06T00:00:00Z"}"#,
+            "\n",
+            r#"{"slug":"x","state":"done","status":"cancelled","end_reason":"returned","from":"board:p:r-2","finished":"2026-12-06T00:00:00Z"}"#,
+            "\n",
+            r#"{"slug":"y","state":"done","status":"ok","from":"board:p:r-3","pr":"o/a#3","finished":"2026-12-06T00:00:00Z"}"#,
+            "\n",
+            r#"{"slug":"z","state":"done","status":"cancelled","end_reason":"returned","from":"item:a","pr":"o/a#4","finished":"2026-12-06T00:00:00Z"}"#
+        ));
+        // only the newest item of a row that keeps a PR and went back to it
+        let back = returned(&done);
+        let slugs: Vec<_> = back
+            .iter()
+            .map(|(r, i)| format!("{r} {}", str_or_empty(i, "slug")))
+            .collect();
+        assert_eq!(slugs, ["r-1 i"]);
+        assert_eq!(back[0].1.at("state"), &Value::Str("returned".into()));
+        assert_eq!(class(vec![back[0].1.clone()]), Value::Str("none".into()));
+        // NEGATIVE CONTROLS: with its row closed prs_json adds no item, so the PR is stranded, as it
+        // is with a review owner
+        assert_eq!(class(Vec::new()), Value::Str("stranded".into()));
+        assert_eq!(
+            class(vals(r#"{"slug":"i","state":"review","pr":"o/a#1"}"#)),
+            Value::Str("stranded".into())
         );
     }
 
