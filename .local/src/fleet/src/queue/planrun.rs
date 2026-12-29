@@ -42,6 +42,8 @@ pub(super) struct Row {
     pub urgent: bool,
     /// The `needs:` tags of its lines, space-separated.
     pub needs: String,
+    /// The `size/<x>` of its lines, empty with none: the row it files carries it (ar-11986).
+    pub size: String,
 }
 
 impl Row {
@@ -59,6 +61,7 @@ impl Row {
             at: next(),
             urgent: next() == "urgent",
             needs: next(),
+            size: next(),
         }
     }
 
@@ -732,7 +735,7 @@ impl<'a> Run<'a> {
         (!row.is_empty()).then(|| (row, hold::head(&f, "profile"), hold::head(&f, "owner")))
     }
 
-    /// The row's priority and tags: the plan's own, the needs of its taken rows and of its lines, and a time hold.
+    /// The row's priority and tags: the plan's own, the needs of its taken rows and of its lines, its lines' size, and a time hold.
     fn phase_tags(&self, r: &Row) -> (String, String) {
         let s = r.slug.as_str();
         let mut ptags: Vec<String> = takes::word_list(&self.a.tags);
@@ -741,6 +744,10 @@ impl<'a> Run<'a> {
             if !ptags.iter().any(|x| x == t) {
                 ptags.push(t.to_string());
             }
+        }
+        // A size the add's own --tags gives wins: a row carries one.
+        if !r.size.is_empty() && !ptags.iter().any(|x| x.starts_with("size/")) {
+            ptags.push(r.size.clone());
         }
         plantakes::phase_hold(
             &plantakes::prio(&self.ranked, s, &self.a.priority),
@@ -964,6 +971,80 @@ fn held_id(said: &str, slug: &str, word: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_phase_lines_size_and_at_tags_reach_the_header_of_the_row_it_files() {
+        // ar-11986: P5 was filed with `size/s` among its words and no #at/ on its header, so it
+        // started on its after-gate, 8 days before its time.
+        use super::super::storyfile::{file_story, Filing};
+        use super::super::storytest::{reg, Fake};
+        fn free(_: &str) -> Result<bool, ()> {
+            Ok(false)
+        }
+        let line = "P5 Keep or delete the hint, decided on 7 days of the KPI #size/s #at/2027-01-06/0900 (after 4; needs 7 days of sessions with the hint live)";
+        let list = vec![
+            plan::Phase::new("done".into(), "P4 the hint".into(), Value::Num(4.0)),
+            plan::Phase::new("open".into(), line.into(), Value::Num(5.0)),
+        ];
+        let gs = plan::groups(&list).unwrap();
+        let v = Value::Arr(gs.iter().map(plan::Group::to_value).collect());
+        let r = Row::from_line(&plan::item_rows("ar", "/p/plan.md", &v).unwrap()[0]);
+        assert_eq!(
+            (r.at.as_str(), r.size.as_str()),
+            ("at:2027-01-06T09:00", "size/s")
+        );
+        // As phase_tags makes the item's tags and writers::tag_gates its held row's gates.
+        let (prio, tags) = plantakes::phase_hold("normal", &r.size, &r.at);
+        let gate = super::super::tags::board_tag(&r.at, None).unwrap();
+        let title = plans::phase_title(None, &r.phases, &r.title);
+        assert_eq!(
+            title,
+            "Keep or delete the hint, decided on 7 days of the KPI (P5)"
+        );
+        let n = Fake::new(&[
+            ("propose", 0, title.as_str()),
+            ("--owner agent add", 0, "row ar-9"),
+        ]);
+        let task = r.task();
+        file_story(
+            &n,
+            &reg(),
+            &free,
+            &Filing {
+                project: "dotfiles",
+                title: &title,
+                priority: &prio,
+                body: &task,
+                item: &r.slug,
+                gates: &gate,
+                tags: &tags,
+                keep: "keep",
+                ..Filing::default()
+            },
+        );
+        assert!(
+            n.saw(&format!("-- {title} #normal #at/2027-01-06/0900 #size/s")),
+            "{:?}",
+            n.calls
+        );
+        // NEGATIVE CONTROL: a line with no size files no #size/.
+        let bare = vec![plan::Phase::new(
+            "open".into(),
+            "P1 one".into(),
+            Value::Num(1.0),
+        )];
+        let v = Value::Arr(
+            plan::groups(&bare)
+                .unwrap()
+                .iter()
+                .map(plan::Group::to_value)
+                .collect(),
+        );
+        assert_eq!(
+            Row::from_line(&plan::item_rows("ar", "/p/plan.md", &v).unwrap()[0]).size,
+            ""
+        );
+    }
 
     #[test]
     fn held_line_gives_the_row_id() {

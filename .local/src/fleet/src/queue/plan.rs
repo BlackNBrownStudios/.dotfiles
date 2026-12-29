@@ -370,6 +370,8 @@ struct Line<'a> {
     at: Option<String>,
     /// The `needs:<x>` tags of its `#needs/` tags (plantags).
     needs: Vec<String>,
+    /// The `size/<x>` of its `#size/` tag (plantags).
+    size: Option<String>,
     urgent: bool,
 }
 
@@ -389,6 +391,8 @@ pub struct Group {
     pub urgent: bool,
     /// The `needs:` tags of its lines, each once.
     pub needs: Vec<String>,
+    /// The first `size/<x>` its lines carry, empty with none: its row's `#size/` (ar-11986).
+    pub size: String,
     pub names: Vec<String>,
 }
 
@@ -459,6 +463,7 @@ impl Group {
             ("at", Value::Str(self.at.clone())),
             ("urgent", Value::Bool(self.urgent)),
             ("needs", strs(self.needs.clone())),
+            ("size", Value::Str(self.size.clone())),
             ("names", strs(self.names.clone())),
             ("titles", strs(self.titles())),
             ("full", Value::Str(self.full())),
@@ -521,6 +526,7 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
             at: ls[0].at.clone().unwrap_or_default(),
             urgent: ls.iter().any(|l| l.urgent),
             needs: needs_of(&ls),
+            size: ls.iter().find_map(|l| l.size.clone()).unwrap_or_default(),
             names: ls.iter().map(|l| bare_name(&l.p.name)).collect(),
         })
         .collect())
@@ -564,6 +570,7 @@ fn lines_of(list: &[Phase]) -> Result<Vec<Line<'_>>, String> {
             },
             at: at.or(tags.at),
             needs: tags.needs,
+            size: tags.size,
             urgent: first(&p.name, urgent_at).is_some(),
         });
     }
@@ -736,7 +743,7 @@ pub fn goal_check_line(l: &str) -> bool {
 
 /// plan_item_rows: one TSV row per item of plan_groups' output: slug, dep, phases, brief, the full
 /// name, the names joined by ` | `, the at: tag (empty with none), `urgent` for a marked item (empty
-/// with none), and its needs: tags joined by a space.
+/// with none), its needs: tags joined by a space, and its size/ tag (empty with none).
 pub fn item_rows(prefix: &str, plan: &str, groups: &Value) -> Result<Vec<String>, String> {
     let Value::Arr(gs) = groups else {
         return Err("the groups on stdin are not an array".into());
@@ -771,6 +778,7 @@ pub fn item_rows(prefix: &str, plan: &str, groups: &Value) -> Result<Vec<String>
                     _ => String::new(),
                 }),
                 Value::Str(text(g.at("needs")).join(" ")),
+                g.at("size").clone(),
             ];
             Ok(cells
                 .iter()
@@ -1051,7 +1059,7 @@ mod tests {
         assert_eq!(gs[0].full(), "fix the thing. More words here; the other");
         assert_eq!(
             gs[0].to_value().to_json(),
-            r#"{"dep":"base","marked":false,"phases":[1,2],"at":"at:2026-12-01T09:30","urgent":false,"needs":[],"names":["fix the thing. More words here","the other"],"titles":["fix the thing","the other"],"full":"fix the thing. More words here; the other"}"#
+            r#"{"dep":"base","marked":false,"phases":[1,2],"at":"at:2026-12-01T09:30","urgent":false,"needs":[],"size":"","names":["fix the thing. More words here","the other"],"titles":["fix the thing","the other"],"full":"fix the thing. More words here; the other"}"#
         );
         assert_eq!(bare_name("3. step three"), "step three");
         assert_eq!(bare_name("3) step three"), "step three");
