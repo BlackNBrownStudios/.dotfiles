@@ -5,7 +5,8 @@
 //! answers from the script in place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call
 //! and each wait is logged in order, as `<program> <args>` and `sleep <secs>`, and each line unjam prints as `> <line>`.
 //! A variable the script sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats `VAR=x run` set it
-//! for one run; agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A reply may also run a side
+//! for one run; a clock it sets ([`Script::clock`]) is what `crate::clock::now_f64` reads there, a
+//! second on at each read; agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A reply may also run a side
 //! effect, as a stub that writes a file does (`gh run download`). A thread with no script runs everything for real, so
 //! tests on other threads are untouched. A call a [`Script::real`] needle takes runs for real in its place.
 
@@ -38,6 +39,7 @@ struct State {
     env: HashMap<String, String>,
     real: Vec<String>,
     dir: Option<std::path::PathBuf>,
+    clock: Option<i64>,
 }
 
 thread_local! {
@@ -126,6 +128,12 @@ impl Script {
     /// The calls [`Script::real`] runs start in DIR, as a bats `cd DIR` before `run` had it.
     pub(crate) fn dir(&self, dir: &std::path::Path) -> &Script {
         HELD.with(|h| h.borrow_mut().as_mut().expect("a held script").dir = Some(dir.into()));
+        self
+    }
+
+    /// `crate::clock::now_f64` reads SECS on this thread, then a second more at each read after, until the script drops.
+    pub(crate) fn clock(&self, secs: i64) -> &Script {
+        HELD.with(|h| h.borrow_mut().as_mut().expect("a held script").clock = Some(secs));
         self
     }
 
@@ -253,6 +261,16 @@ pub(crate) fn var(k: &str) -> Option<String> {
     HELD.with(|h| h.borrow().as_ref().and_then(|st| st.env.get(k).cloned()))
 }
 
+/// This thread's scripted clock, moved a second on, None when it holds no script or the script set no clock.
+pub(crate) fn tick() -> Option<i64> {
+    HELD.with(|h| {
+        let mut h = h.borrow_mut();
+        let at = h.as_mut()?.clock.as_mut()?;
+        *at += 1;
+        Some(*at - 1)
+    })
+}
+
 /// Whether CMD, as PROGRAM ARGS, runs for real: no rule answers it and a [`Script::real`] needle takes it. If so CMD is
 /// placed in the script's dir with its variables.
 fn real(cmd: &mut std::process::Command, program: &str, args: &[String]) -> bool {
@@ -305,8 +323,14 @@ mod tests {
         assert_eq!(var("NOT_SCRIPTED"), None);
         assert_eq!(s.count("gh pr view 42"), 3);
         assert_eq!(s.sleeps(), ["sleep 60"]);
+        assert_eq!(tick(), None);
+        s.clock(100);
+        assert_eq!(
+            (crate::clock::now_f64(), crate::clock::now_f64()),
+            (100.0, 101.0)
+        );
         drop(s);
-        // NEGATIVE CONTROL: with no script held, nothing is answered and no wait is taken.
+        // NEGATIVE CONTROL: with no script held, nothing is answered, no wait is taken and the clock is the wall's.
         assert!(
             answer("gh", &[]).is_none()
                 && !napped(1)
@@ -314,6 +338,7 @@ mod tests {
                 && !held()
                 && var("AGENT_QUEUE_ITEM").is_none()
         );
+        assert!(tick().is_none() && crate::clock::now_f64() > 1.7e9);
     }
 
     #[test]

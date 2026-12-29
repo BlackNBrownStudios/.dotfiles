@@ -510,6 +510,8 @@ fn pr_ref(url: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+mod queue_handoff;
+#[cfg(test)]
 mod queued;
 
 #[cfg(test)]
