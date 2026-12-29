@@ -120,17 +120,18 @@ load 'fleet_dispatch_run_trainee'
   export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"reviewer":"opus","reviewer_model":"opus"}'
   export LANE_HELD=gotrain:glm LANE_HELD_WHEN=menu
   # A land retry (its PR open) and three held rows lead the queue, more than any fixed count of tries; f-ok, last, is one the pair takes.
-  agent-queue add --project game --slug f-pr --priority urgent --tags tier1 "Fix the save label #pts/1" >/dev/null
-  agent-queue set f-pr "pr=o/game#9" pr_owner=land mode=oneshot >/dev/null
+  # The queue orders one second's items by slug, so e-pr leads whether or not the clock ticks between the adds.
+  agent-queue add --project game --slug e-pr --priority urgent --tags tier1 "Fix the save label #pts/1" >/dev/null
+  agent-queue set e-pr "pr=o/game#9" pr_owner=land mode=oneshot >/dev/null
   for s in f-held f-held2 f-held3; do agent-queue add --project game --slug "$s" --priority urgent --tags tier1 "Fix the menu title of $s #pts/1" >/dev/null; done
   agent-queue add --project game --slug f-ok --priority low --tags tier1 "Fix the save border #pts/1" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --regexp 'started queue item f-ok on gotrain \(glm\), a trainee run .*, on the trainee floor'
   # The other-source pass may start these rows on codex; the trainee takes none of them.
-  refute_output --regexp 'started queue item f-(pr|held[0-9]*) on gotrain'
+  refute_output --regexp 'started queue item (e-pr|f-held[0-9]*) on gotrain'
   # The harness started a row, so the floor names neither row as a cause: no slug heads its line pass after pass.
-  ! grep -qE 'f-(pr|held[0-9]*)' "$FLEET_DISPATCH_DIR/trainee-floor.jsonl" 2>/dev/null || fail "the floor still names a row it passed over: $(cat "$FLEET_DISPATCH_DIR/trainee-floor.jsonl")"
+  ! grep -qE '(e-pr|f-held[0-9]*)' "$FLEET_DISPATCH_DIR/trainee-floor.jsonl" 2>/dev/null || fail "the floor still names a row it passed over: $(cat "$FLEET_DISPATCH_DIR/trainee-floor.jsonl")"
 }
 
 # 2026-12-22: ar-11188 and ar-11156, approved and waiting on CI with open_pr: set, held agy-claude at max_waiting and
