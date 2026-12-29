@@ -68,6 +68,7 @@ pub mod text;
 pub mod timeline;
 pub mod triage_files;
 pub mod usage;
+pub mod version_notes;
 
 /// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,
 /// so naming it pulls no module into a front's build closure (tests/pick.sh crate_bins).
