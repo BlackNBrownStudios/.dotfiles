@@ -1313,11 +1313,11 @@ EOF
   assert_equal "$(jq -r '[.status, .cancel_as] | join(" ")' <<<"$output")" "cancelled duplicate"
 }
 
-@test "files that cannot be read on an open PR refuse the merge (workflow gate, before the checks)" {
+@test "files that cannot be read on an open PR refuse the merge (validate gate)" {
   touch "$NOTES_FIXTURE/files.fail"
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial "workflow failed: could not read #42's changed files"
+  assert_output --partial "validate failed: could not read #42's changed files"
   assert_equal "$(merges)" 0
 }
 
@@ -1355,7 +1355,6 @@ EOF
   printf '%s\n' README.md .github/workflows/ci.yml .github/workflows/gate-guard.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_failure 5
-  assert_output --partial 'workflow: it changes .github/workflows, so a second agent reviews it'
   assert_output --partial "needs a second agent's review (it changes .github/workflows; check it for a leaked secret"
   assert_equal "$(merges)" 0
   run agent-queue show ship --json

@@ -212,7 +212,7 @@
   },
   "gates": {
     "order": [
-      "split", "review-line", "hold", "loose", "base", "workflow", "pin", "quarantine", "shape", "subtract", "deploy-cmd", "dups",
+      "split", "review-line", "hold", "loose", "base", "pin", "quarantine", "shape", "subtract", "deploy-cmd", "dups",
       "checks",
       "overlay", "hold", "deploy-cmd", "pin", "quarantine", "protected", "second-review", "redmain"
     ],
