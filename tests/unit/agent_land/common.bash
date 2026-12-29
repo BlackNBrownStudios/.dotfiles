@@ -393,17 +393,9 @@ clock_sleep() {
   printf '#!/bin/sh\necho "sleep $1" >>"$NOTES_FIXTURE/calls.log"\necho $(($(cat "$AGENT_LAND_CLOCK") + $1)) >"$AGENT_LAND_CLOCK"\n' >"$SANDBOX/bin/sleep"
 }
 
-# A PR opened and pushed to in the same second got two pull_request runs on one head; concurrency
-# cancelled the older, whose gate failed on its cancelled needs and whose matrix job, cancelled before
-# it expanded, kept its template name, so gh still listed it after the newer run went green
-# (dotfiles#2437 runs 44346646978 and 44346649779, 2026-11-18, ar-3095).
-TWIN_CANCELLED='[{"name":"fast tier (${{ matrix.tier }} ${{ matrix.shard }})","bucket":"cancel","workflow":"shell tests"}]'
+# twin_entry and twin_rollup: a rollup entry, and the rollup a watch that timed out reads (checks.rollup).
 twin_entry() { printf '{"name":"%s","workflowName":"%s","status":"COMPLETED","conclusion":"%s","detailsUrl":"https://github.com/o/r/actions/runs/%s/job/%s"}' "$@"; }   # <name> <workflow> <conclusion> <run> <job>
 twin_rollup() { printf '{"statusCheckRollup":[%s]}\n' "$(IFS=,; echo "$*")" >"$NOTES_FIXTURE/checks.rollup"; }
-TWIN_TEMPLATE=$(twin_entry 'fast tier (${{ matrix.tier }} ${{ matrix.shard }})' 'shell tests' CANCELLED 100 7)
-TWIN_OLD_GATE=$(twin_entry gate 'shell tests' FAILURE 100 8)
-TWIN_NEW_GATE=$(twin_entry gate 'shell tests' SUCCESS 101 9)
-TWIN_NEW_FAST=$(twin_entry 'fast tier (unit 1)' 'shell tests' SUCCESS 101 10)
 
 # The edit that adds the gate line re-runs Checks; a watch read seconds later still saw the old red,
 # and unity-core-playground#2492 gave its landing slot back (2026-11-21, ar-3447).
