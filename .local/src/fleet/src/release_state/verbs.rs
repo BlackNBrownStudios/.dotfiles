@@ -10,6 +10,7 @@ use crate::front::Verb;
 use crate::json::{str_or_null, Value};
 
 pub const VERBS: &[(&str, Verb)] = &[
+    ("refresh", super::refresh::verb),
     ("provenance", provenance),
     ("changelog", changelog),
     ("released", released),
@@ -28,32 +29,11 @@ pub(super) fn die(msg: &str) -> i32 {
     2
 }
 
-/// The bash entry's header, the one home of the usage text, as its `usage` prints it, then `code`.
+/// The usage text, then `code`.
 pub(super) fn usage(code: i32) -> i32 {
-    let text = crate::front::own_exe()
-        .ok()
-        .and_then(|exe| crate::front::bash_dir(&exe, "release-state").ok())
-        .and_then(|d| std::fs::read_to_string(d.join("release-state")).ok())
-        .unwrap_or_default();
-    let text = header(&text);
-    emit(text.strip_suffix('\n').unwrap_or(&text));
+    let text = include_str!("usage.txt");
+    emit(text.strip_suffix('\n').unwrap_or(text));
     code
-}
-
-/// `sed -n '4,/^#$/p' | sed 's/^# \{0,1\}//'`: line 4 through the first bare `#` after it, each
-/// line's leading `#` and one space dropped.
-fn header(text: &str) -> String {
-    let mut out = String::new();
-    for l in text.lines().skip(3) {
-        let bare = l == "#";
-        let l = l.strip_prefix('#').unwrap_or(l);
-        out.push_str(l.strip_prefix(' ').unwrap_or(l));
-        out.push('\n');
-        if bare {
-            break;
-        }
-    }
-    out
 }
 
 /// The project's registry `branch`, else the checkout's default branch (merge_proof_branch).
@@ -140,7 +120,7 @@ fn placed(line: &Line, mode: &str, vals: &[String]) -> Result<Vec<Value>, &'stat
 /// The project's checkout fetches its remote's tags (the remote its default branch tracks),
 /// bounded by tags.rs PROBE_TIMEOUT; never forced, so a local tag is never moved. False when it
 /// has no checkout or the fetch failed.
-fn fetch_tags(reg: &project_map::Registry, proj: &str) -> bool {
+pub(super) fn fetch_tags(reg: &project_map::Registry, proj: &str) -> bool {
     let dir = scope::repo_path(reg, proj);
     if !tags::has_git(&dir) {
         return false;
@@ -191,33 +171,67 @@ fn changelog(args: &[String]) -> i32 {
     if proj.is_empty() {
         return usage(2);
     }
+    let read = if list {
+        read_tags(&proj).map(|t| t.all.join("\n"))
+    } else {
+        changelog_of(&proj, &tag, json)
+    };
+    match read {
+        Ok(out) => {
+            emit(out);
+            0
+        }
+        Err(msg) => die(&msg),
+    }
+}
+
+/// A project's tags as changelog reads them: the registry, its tag scope, its release tags newest
+/// first and the glob that read them.
+struct Tagged {
+    reg: project_map::Registry,
+    scope: scope::Scope,
+    all: Vec<String>,
+    glob: String,
+}
+
+/// The project's [`Tagged`]; Err is the refusal `changelog` dies with.
+fn read_tags(proj: &str) -> Result<Tagged, String> {
     let reg = scope::registry();
-    let Some(s) = scope::tag_scope(&reg, &proj) else {
-        return die(&format!("{proj} has no checkout, so no tags to read"));
+    let Some(scope) = scope::tag_scope(&reg, proj) else {
+        return Err(format!("{proj} has no checkout, so no tags to read"));
     };
-    let (all, glob) = match release_tags(&proj, &s) {
-        Ok(t) => t,
-        Err(msg) => return die(&msg),
+    let (all, glob) = release_tags(proj, &scope)?;
+    Ok(Tagged {
+        reg,
+        scope,
+        all,
+        glob,
+    })
+}
+
+/// What `tag` (empty: the newest release) shipped, as `changelog [--json]` prints it.
+pub(super) fn changelog_of(proj: &str, tag: &str, json: bool) -> Result<String, String> {
+    let Tagged {
+        reg,
+        scope: s,
+        all,
+        glob,
+    } = read_tags(proj)?;
+    let tag = match tag {
+        "" => tags::newest(&all).cloned().unwrap_or_default(),
+        t => t.to_string(),
     };
-    if list {
-        all.iter().for_each(emit);
-        return 0;
-    }
-    if tag.is_empty() {
-        tag = tags::newest(&all).cloned().unwrap_or_default();
-    }
     // Only a tag of this project's line: the argument reaches git, so it is never taken as typed.
     if !all.contains(&tag) {
-        return die(&format!("{tag} is not a release tag of {proj}"));
+        return Err(format!("{tag} is not a release tag of {proj}"));
     }
-    let prev = tags::prev_tag(&s.repo, &proj, s.scoped, &glob, &tag);
-    let found = shipped(&reg, &proj, &s, &tag, &prev);
-    show_changelog(json, &proj, &s.repo, &tag, &prev, found, all);
-    0
+    let prev = tags::prev_tag(&s.repo, proj, s.scoped, &glob, &tag);
+    let found = shipped(&reg, proj, &s, &tag, &prev);
+    Ok(changelog_text(json, proj, &s.repo, &tag, &prev, found, all))
 }
 
 /// The changelog as `--json` prints it (pretty, with every tag to pick from) or as text.
-fn show_changelog(
+fn changelog_text(
     json: bool,
     proj: &str,
     repo: &str,
@@ -225,7 +239,7 @@ fn show_changelog(
     prev: &str,
     (source, text): (&str, String),
     all: Vec<String>,
-) {
+) -> String {
     let range = tags::range(prev, tag);
     if json {
         // at: when the tag was made (epoch; a lightweight tag's commit date), so a caller can tell
@@ -244,14 +258,14 @@ fn show_changelog(
                 Value::Arr(all.into_iter().map(Value::Str).collect()),
             ),
         ]);
-        emit(v.to_pretty());
+        v.to_pretty()
     } else {
         let text = if text.is_empty() {
             format!("no merged PRs in {range}")
         } else {
             text
         };
-        emit(format!("{proj} {tag} ({range}, from {source})\n\n{text}"));
+        format!("{proj} {tag} ({range}, from {source})\n\n{text}")
     }
 }
 
@@ -490,14 +504,6 @@ fn place<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn usage_is_the_header_to_its_first_bare_hash() {
-        let text = "#!/bin/sh\n# tool\n#\n#   tool a\n#  b\n#\n# after\n";
-        assert_eq!(header(text), "  tool a\n b\n\n");
-        // NEGATIVE CONTROL: a header with no bare `#` prints to the end
-        assert_eq!(header("1\n2\n3\n# x\n"), "x\n");
-    }
 
     #[test]
     fn a_squash_subject_leads_with_its_pr() {

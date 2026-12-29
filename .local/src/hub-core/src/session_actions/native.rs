@@ -12,7 +12,10 @@ pub(super) enum Native {
 }
 
 pub(super) fn command(argv: &[String]) -> Option<Native> {
-    if crate::queue::runs_in_process(argv) || crate::outcomes::runs_in_process(argv) {
+    if crate::queue::runs_in_process(argv)
+        || crate::outcomes::runs_in_process(argv)
+        || crate::releases::runs_in_process(argv)
+    {
         return Some(Native::Read);
     }
     if argv.first().map(String::as_str) != Some("agent-ask") {
@@ -44,6 +47,7 @@ impl Native {
         match self {
             Self::Read => crate::queue::in_process(argv)
                 .or_else(|| crate::outcomes::in_process(argv))
+                .or_else(|| crate::releases::in_process(argv))
                 .unwrap_or_else(|| Err(format!("{}: not a read", argv[0]))),
             Self::Answer => crate::boards::ask_answer(&argv[2], &argv[3]),
             Self::Park(unpark) => crate::boards::ask_park(&argv[2], unpark),

@@ -14,13 +14,13 @@
 | `release-state provenance [--fetch] [--dated\|--tagged\|--line] <project> [value...]` | `--fetch` first fetches the remote's tags (a failure warns and reads the local ones). With no value, one JSON line per tag the project owns (its release family and its `buildTags`), newest first: `{tag, version, sha, at, tagger, provenance}`; with values, one `{value, provenance}` each, a value matched to its tag as a pin is; with `--dated`, the values come as `<value> <epoch>` pairs and each reads `{value, at, provenance}`, a value with no x.y.z placed by that date as a Deployment is. `--tagged` takes `<version> <tagger>` pairs, the rule read on that tagger (`{value, tagger, provenance}`), and `--line` prints the line's `{from, cutter, note}`; refresh reads both. The one door to Provenance, so the rule has no copy: refresh reads it |
 | `release-state check [--grace 30] [--max-age 60]` | Exit 1 naming each drift older than grace minutes, each floating prod target, each channel or tag the flow did not make (`OUTSIDE`), and a snapshot older than max-age minutes or one that does not parse; a row legacy on both sides is skipped (Provenance). The `release-drift` Sentinel watch runs it; the links between stores are `hub releases check` (Relationships) |
 
-`.local/bin/release-state` is the fleet crate's front (`src/release_state/`): every verb but `refresh` runs there, and `refresh` runs the bash entry `.local/src/release-state/release-state`, which the front execs and which calls the front back for each row's telemetry (`store telemetry`) and the stage and link facts (`store facts`). The front prints `--version` and refuses with exit 3 when it was built against other bash than the checkout's.
+`.local/bin/release-state` is the fleet crate's binary (`src/release_state/`), all Rust: `refresh` and its probes are `src/release_state/refresh/`, the read verbs the rest of that module, and the usage text `src/release_state/usage.txt`. `--version` prints `bash none`.
 
 The agentctl runner `release-state` refreshes every 15 minutes. Clusters and stores offer no event we can subscribe to, so this is a poll. A release skill runs `release-state refresh <project>` at the end of a cut.
 
 ## Declaring a target
 
-Targets live in `project-map.json` under `trackers.<project>.targets`, one object per line. The registry holds locators only: the pinned value stays in the manifest that owns it.
+Targets live in `project-map.json` under `trackers.<project>.targets`, one object per line. A refresh reads one map, the one every fleet reader takes (`project_map::map_path`): `AGENT_QUEUE_PROJECT_MAP`, else `PROJECT_MAP_FILE`, else `~/.config/shared-hooks/project-map.json`. The registry holds locators only: the pinned value stays in the manifest that owns it.
 
 ```json
 {"id": "shop-web-prod", "channel": "prod", "where": "prod-cluster",
@@ -67,7 +67,7 @@ A target nothing records under, or a project whose repo is not on GitHub, has an
 | `line` | `release` (the project's own release family: its `tagGlob`, else the monorepo `name-v*` ladder or `v*`), `build` (the registry's `buildTags` globs, read only while the project has no release tag), or `none` |
 | `glob` | The glob or globs the tags were listed with |
 | `repo` | The checkout's origin as the PR store names it: `owner/repo`, a non-GitHub host as `host/owner/repo`; null with no checkout or origin |
-| `tags` | The newest `HISTORY_TAGS` (20) tags, each `{tag, version, sha, at, tagger, provenance, prev, prs}`: `sha` is the commit the tag points at, `tagger` an annotated tag's tagger name (null for a lightweight tag), `provenance` as in Provenance, `at` git's creatordate (the tagger date, or a lightweight tag's commit date), `prev` the tag before it by ancestry, the changelog's range start, `prs` the PRs in `prev..tag` by `git_tag_prs`: the `(#N)` subjects (the changelog's own read, at most `HISTORY_PRS`, 500) plus the merge train's members and the train itself, whose `Merge ` subjects the changelog drops |
+| `tags` | The newest `HISTORY_TAGS` (20) tags, each `{tag, version, sha, at, tagger, provenance, prev, prs}`: `sha` is the commit the tag points at, `tagger` an annotated tag's tagger name (null for a lightweight tag), `provenance` as in Provenance, `at` git's creatordate (the tagger date, or a lightweight tag's commit date), `prev` the tag before it by ancestry, the changelog's range start, `prs` the PRs in `prev..tag` by `tag_prs` (refresh/history.rs): the `(#N)` subjects (the changelog's own read, at most `HISTORY_PRS`, 500) plus the merge train's members and the train itself, whose `Merge ` subjects the changelog drops |
 | `error` | Why the read failed: `no checkout` |
 | `from` | The `releaseFrom` the tags were placed against (Provenance), null when the project has none |
 | `note` | Why a tag may read wrong, `; `-joined: `tags not fetched` when this refresh could not fetch the checkout's tags, so a tag cut since the last fetch may be absent; `no cut_workflow for <project> or its repo <repo> in <file>` when the line has started but the release-cut registry names no cut workflow for the project or its repo (the repo alone when they share a name), so every tag past the start but its own reads `outside` |
@@ -109,7 +109,7 @@ The collector writes raw facts only, and every link between two of them is compu
 
 | Fact | Its one store | Read by `refresh` from |
 |---|---|---|
-| Release: tag, sha, date, the tag before it | the git tag | `git_tags`, `git_prev_tag` in `git-release.sh` |
+| Release: tag, sha, date, the tag before it | the git tag | `tags` and `prev_tag` in `release_state/tags.rs` |
 | Deploy on a channel | a GitHub Deployment under the target id | the project's repo (Deploy history) |
 | CI run: workflow, run name, status, start and end | the run ledger `~/.local/state/ci/runs.jsonl` | `schedules-sync` (the graph reads it, never `refresh`) |
 | The tag a run's log named, for runs whose name carries none | `~/.local/state/ci/run-tags.jsonl` (`SCHEDULES_RUN_TAGS`) | each `schedules-sync` pass, for the release workflows of each repo's tracker (`buildWorkflows`, and `deployWorkflows` files mapped to targets); `schedules-sync run-tags <repo> <workflow path>...` by hand (the ledger is never rewritten) <!-- skill-drift: ignore --> |
@@ -120,8 +120,8 @@ PRs have one store of their own, read by the graph (never by `refresh`): `~/.age
 
 | Link | Join | Computed in |
 |---|---|---|
-| release -> previous release | tag ancestry | `git-release.sh` (`git_prev_tag`) |
-| release -> PRs | `(#N)` subjects in `prev..tag`, plus merge-train member and train merges | `git-release.sh` (`git_tag_prs`), written as each tag's `prs` |
+| release -> previous release | tag ancestry | `release_state/tags.rs` (`prev_tag`) |
+| release -> PRs | `(#N)` subjects in `prev..tag`, plus merge-train member and train merges | `refresh/history.rs` (`tag_prs`), written as each tag's `prs` |
 | release -> channels it reached | a successful Deployment or the current pin whose version is the tag, or its version with or without `v`; then a Deployment whose version names no tag of the line, by its commit; the earliest successful deploy per channel; else a channel whose live reading names the tag, shown as `(live)` with no time | `hub_core::release_graph::reached` |
 | run -> PRs | the PR whose merge sha is the run's commit; else, off a shared branch (`main`, `master`, `develop`), the PRs on the run's head branch in its repo not closed before the run started | `Graph::run_prs` |
 | run -> release | the Deployment whose URL names the run (`.../actions/runs/<id>`); else a run on a tag of the line; else the tag its run name carries (`Release builds of <tag>`, `Phone release of <tag>`) or its log named; else, for a Steam upload (`Steam (<game> of <run id>)`), the release of the run it uploads | `Graph::release` |

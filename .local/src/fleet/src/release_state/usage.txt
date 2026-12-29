@@ -1,0 +1,27 @@
+  release-state refresh [project...]   probe the targets, write the snapshot (a subset merges)
+  release-state show [--json] [project] the snapshot, exceptions first
+  release-state check [--grace MIN] [--max-age MIN]
+                                        exit 1 naming each drift past grace (default 30), a
+                                        floating prod target, a channel or tag the flow did not
+                                        make (OUTSIDE), or a snapshot older than max-age
+                                        (default 60); the links between stores (a missing
+                                        telemetry watch among them): hub releases check
+  release-state changelog [--json|--list] <project> [tag]
+                                        what a tag shipped (default: the newest release): its
+                                        CHANGELOG.md section, else the merged PRs since the
+                                        release before it; --list names every tag to pick from
+  release-state merged [--days N] <project>
+                                        the PRs merged on the project's branch in the last N days
+                                        (default 7), one "#N subject" a line, newest first
+  release-state released <project> <sha>...
+                                        per commit, one JSON line: the first tag of the project's
+                                        line that holds it and when that tag was made
+  release-state provenance [--fetch] [--dated|--tagged|--line] <project> [value...]
+                                        one JSON line per tag the project owns (release and
+                                        build tags, newest first) with its tagger and provenance,
+                                        or per value given, the provenance of that version;
+                                        --dated takes <value> <epoch> pairs and places a value
+                                        with no x.y.z by its date; --tagged takes <version>
+                                        <tagger> pairs; --line prints {from, cutter, note};
+                                        --fetch reads remote tags first
+

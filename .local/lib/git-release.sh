@@ -40,10 +40,7 @@
 #   git_tag_for_version <repo> <product> <version> [glob]          -> the tag that shipped it, or ""
 #   git_shipping_next <repo> <tag> <branch> [pathfilter] [limit]     -> N subject lines
 #   git_tags          <repo> <name> <scoped> [glob]                  -> every tag, newest first
-#   git_prev_tag      <repo> <name> <scoped> <glob> <tag>            -> the release before <tag>
-#   git_tag_changes   <repo> <prev> <tag> [pathfilter] [limit]       -> N subject lines
 #   git_tags_since    <repo> <name> <scoped> <glob> <YYYY-MM-DD>     -> tags created that day or later, oldest version first
-#   git_tag_at        <repo> <tag>                                   -> "<sha> <epoch> [<tagger>]"
 #   git_tag_date      <repo> <tag>                                   -> YYYY-MM-DD
 #   git_version_ge    <a> <b>                                        -> 0 when a >= b
 #   git_version_max   < versions                                     -> the highest line
@@ -346,23 +343,6 @@ git_tags() {
   _gr_tags "$repo" --sort=-v:refname || true
 }
 
-# git_prev_tag <repo> <name> <scoped> <glob> <tag> - the release before <tag> on its own
-# history: the highest tag of the line that is an ancestor of <tag>'s parent. A release skips
-# its own release candidates and builds, so v1.10.0 compares against v1.9.0, not v1.10.0-rc1;
-# a prerelease compares against whatever came before it. Empty for the first tag.
-git_prev_tag() {
-  local repo="$1" name="$2" scoped="$3" glob="${4:-}" tag="$5" g all
-  [ -n "$repo" ] && [ -d "$repo/.git" ] && [ -n "$tag" ] && command -v git >/dev/null 2>&1 || return 0
-  g=$(_gr_glob "$repo" "$name" "$scoped" "$glob")
-  [ -n "$g" ] || return 0
-  _gr_pats "$g"
-  all=$(_gr_tags "$repo" --merged "${tag}^" --sort=-v:refname) || return 0
-  if ! grep -qE -- "$_GR_PRERELEASE" <<<"$tag"; then
-    all=$(printf '%s\n' "$all" | grep -vE -- "$_GR_PRERELEASE" || true)
-  fi
-  printf '%s' "${all%%$'\n'*}"
-}
-
 # git_tags_since <repo> <name> <scoped> <glob> <YYYY-MM-DD> - every tag in the family whose
 # creatordate (the one tag date, as git_tag_date) is on or after the day, lowest version first:
 # the tags a release note must exist for (agentctl-wave-roll, project-map-doctor 7b). One
@@ -378,50 +358,12 @@ git_tags_since() {
   return 0
 }
 
-# git_tag_at <repo> <tag> -> "<sha> <epoch> [<tagger>]": the commit the tag names (peeled
-# through an annotated tag), git's creatordate (the tagger date of an annotated tag or the
-# commit date of a lightweight one, a lower bound), and the annotated tag's tagger name, which
-# may hold spaces and is absent on a lightweight tag. The one reader of when a tag was cut and
-# who cut it (cut.yml tags as `cut.yml`; release-state's provenance reads it). Empty when the
-# tag does not exist.
-git_tag_at() {
-  [ -n "$1" ] && [ -d "$1/.git" ] && [ -n "$2" ] && command -v git >/dev/null 2>&1 || return 0
-  git -C "$1" for-each-ref --count=1 \
-    --format='%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end) %(creatordate:unix)%(if)%(taggername)%(then) %(taggername)%(end)' \
-    "refs/tags/$2" 2>/dev/null || true
-}
-
-# git_tag_date <repo> <tag> -> the day of git_tag_at's creatordate, in the tag's own timezone,
+# git_tag_date <repo> <tag> -> the day of the tag's creatordate (an annotated tag's tagger date, a
+# lightweight tag's commit date), in the tag's own timezone,
 # YYYY-MM-DD, or "". git formats it, so no platform `date` is involved.
 git_tag_date() {
   [ -n "$1" ] && [ -d "$1/.git" ] && [ -n "$2" ] && command -v git >/dev/null 2>&1 || return 0
   git -C "$1" for-each-ref --count=1 --format='%(creatordate:short)' "refs/tags/$2" 2>/dev/null || true
-}
-
-# git_tag_changes <repo> <prev> <tag> [pathfilter] [limit] - what <tag> shipped: the merged
-# PRs between <prev> and it (everything before it when <prev> is empty), as subject lines.
-git_tag_changes() {
-  local repo="$1" prev="$2" tag="$3" pf="${4:-}" limit="${5:-100}"
-  [ -n "$repo" ] && [ -d "$repo/.git" ] && [ -n "$tag" ] && command -v git >/dev/null 2>&1 || return 0
-  _gr_subjects "$repo" "${prev:+$prev..}$tag" "$pf" "$limit"
-}
-
-# git_tag_prs <repo> <prev> <tag> [pathfilter] [limit] -> the PR numbers a tag shipped, one a line:
-# each git_tag_changes subject's last `(#N)`, plus the merge train's merges, which that human filter
-# drops as `Merge ` subjects: a member `Merge #N (<branch>) into train/<id>` and the train's own
-# `Merge pull request #N from <owner>/train/<id>`. --full-history keeps the train-into-main merge a
-# path filter would otherwise prune as TREESAME to the train's tip. The changelog's release/ and
-# deploy/ exclusion holds for the merges too, and <limit> caps the whole list.
-git_tag_prs() {
-  local repo="$1" prev="$2" tag="$3" pf="${4:-}" limit="${5:-100}"
-  [ -n "$repo" ] && [ -d "$repo/.git" ] && [ -n "$tag" ] && command -v git >/dev/null 2>&1 || return 0
-  {
-    git_tag_changes "$repo" "$prev" "$tag" "$pf" "$limit" | sed -nE 's/.*\(#([0-9]+)\).*/\1/p'
-    # shellcheck disable=SC2086  # $pf is a deliberate multi-path filter, not one word
-    git -C "$repo" log --merges --full-history "${prev:+$prev..}$tag" --pretty='%s' -- ${pf:-.} 2>/dev/null \
-      | grep -vE 'release/|deploy/' \
-      | sed -nE 's,^Merge #([0-9]+) \([^)]*\) into train/.*,\1,p; s,^Merge pull request #([0-9]+) from [^ ]+/train/.*,\1,p'
-  } | awk -v n="$limit" '!seen[$0]++ { if (c++ < n) print }' || true
 }
 
 # git_open_prs <repo> [title-regex] [limit] - open, non-draft PRs as "#N title", newest first.
