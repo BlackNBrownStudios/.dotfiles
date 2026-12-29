@@ -51,10 +51,7 @@ item_end() {
 
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
-. "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)
-# The Claude accounts file, read by agent-core's account.rs through the one tool dispatch may call: "name US dir"
-# per account (dir empty for the main one).
-accounts() { agent-queue store accounts; }
+. "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, (dispatch_conf_load)
 
 # logline <text> -- an operational line to the journal (`journalctl --user -t fleet-dispatch`). A decision with a
 # reader is a chain event (dispatch_event, skip_event), never a logline.
@@ -84,14 +81,6 @@ stores_fresh() {
     if [ "$ok" = 1 ]; then printf -v "$var" yes; else printf -v "$var" no; [ -z "${2:-}" ] || logline "$2"; fi
   fi
   [ "${!var}" = yes ]
-}
-
-# off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
-# it is on DISPATCH_OFF_PROJECTS. The board walk reads it, as covered and promote read the same list (covered.rs).
-off_project() {
-  if dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$1"; then
-    echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
-  fi
 }
 
 # pr_fj <item json> <pr ref> -> host/owner/repo when <pr ref> is a Forgejo PR, read as reap reads it (so_ref_forgejo

@@ -1116,7 +1116,7 @@ impl App {
         }
         self.open_wanted();
         self.want_proj_page();
-        self.read_sprint_due();
+        self.read_inner_due();
     }
 
     /// The rows and the cards are read through `notes board --json` (hub_core::tasks) and
@@ -1365,7 +1365,7 @@ impl App {
             self.read_deliverables_due();
             self.read_ladder_due();
             self.read_coverage_due();
-            self.read_sprint_due();
+            self.read_inner_due();
         }
     }
 

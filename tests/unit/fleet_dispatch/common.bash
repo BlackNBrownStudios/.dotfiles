@@ -142,7 +142,6 @@ while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l";
   # No live run unless a test is about it (codex_run): process_run_live reads this empty /proc, so a sibling test's
   # agent-codex stub on the CI runner is not a live run here (run 49658115630 read one as cx's and failed a start).
   export DISPATCH_PROC="$SANDBOX/proc"
-  export DISPATCH_CANARY_IDLE_MIN=0   # every pass asks unless a test is about canary_idle, so one run's stamp holds no later run
   export DISPATCH_GRANT_CACHE="$SANDBOX/bot-grants"
   export DISPATCH_FEED_TTL=0 DISPATCH_FEED_CACHE="$SANDBOX/promote-feed.json"   # promote reads the board every time unless a test is about promote_feed
   export DISPATCH_KEPT_MIN=0   # headroom and hosts read now unless a test is about kept_read, as a test changes the fixtures after a pass
@@ -859,6 +858,18 @@ t3_taken() { picks_store day-ranked '' | jq -c '.[]'; }
 picks() {
   [ "$2" -gt 0 ] && [ -n "$1" ] || return 0
   (walk_env; export TRIAGE_ROUTES; dispatch_store picks --room "$2" <<<"$1")
+}
+
+# all_open -> candidates without the judged filter: every open, eligible row.
+all_open() { VERDICTS=/dev/null cmd_candidates; }
+
+# latest_verdicts -> the latest verdict in force per row, a JSON line each (`store latest-verdicts`): a
+# skip older than DISPATCH_SKIP_TTL_HOURS (0: none expires) and a row past its tries read as the walk reads them.
+latest_verdicts() {
+  [ -f "$VERDICTS" ] || return 0
+  local cut=''
+  [ "$DISPATCH_SKIP_TTL_HOURS" = 0 ] || cut=$(( $(date +%s) - DISPATCH_SKIP_TTL_HOURS * 3600 ))
+  dispatch_store latest-verdicts --file "$VERDICTS" --tries "$DISPATCH_FIX_TRIES" --skip-cut "$cut" 2>/dev/null
 }
 
 # unjudged_rows -> the rows the judge has yet to read, a JSON line each, as a dry fill lists them.

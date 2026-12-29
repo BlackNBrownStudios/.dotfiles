@@ -44,7 +44,7 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => a ?? [] };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "charts.js", "app.js", "table.js", "actions.js", "board.js", "ladder.js", "departments.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "changelog.js", "charts.js", "app.js", "table.js", "actions.js", "board.js", "ladder.js", "departments.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 // hub_core::projects::Status as sent: the headline, then a Fact (chip label, note value) per labelled line.
 const shown = (role, text, full) => ({ role, text, ...(full ? { full } : {}) });
@@ -236,10 +236,10 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   assert.match(head, /<div class="cline">checks: <a class="bad" href="#releases\/apps\/demo">Partial outage: api<\/a><\/div><div class="cline">alerts:/);
   assert.match(head, /<div class="cline warn">next stage: <a href="#" data-pgo="stage">beta 4 of 12 met, 1 failing/);
   // The strip: Overview open, its count what needs the human (1 verify, 2 plans, 2 checks), Stage's the failing checks.
-  assert.match(head, /role="tablist"><button role="tab" data-ptab="overview" class="on" aria-selected="true" tabindex="0"[^>]*>Overview <span class="pill warn">5<\/span><\/button><button role="tab" data-ptab="sprint"[^>]*>Sprint<\/button><button role="tab" data-ptab="rows" class="" aria-selected="false" tabindex="-1">Board<\/button><button role="tab" data-ptab="deliverables"[^>]*>Deliverables<\/button><button role="tab" data-ptab="releases"[^>]*>Releases<\/button><button role="tab" data-ptab="stage"[^>]*>Stage <span class="pill warn">1<\/span><\/button><button role="tab" data-ptab="activity"[^>]*>Activity<\/button><button role="tab" data-ptab="knowledge"[^>]*>Knowledge<\/button><\/div>$/);
+  assert.match(head, /role="tablist"><button role="tab" data-ptab="overview" class="on" aria-selected="true" tabindex="0"[^>]*>Overview <span class="pill warn">5<\/span><\/button><button role="tab" data-ptab="sprint"[^>]*>Sprint<\/button><button role="tab" data-ptab="rows" class="" aria-selected="false" tabindex="-1">Board<\/button><button role="tab" data-ptab="deliverables"[^>]*>Deliverables<\/button><button role="tab" data-ptab="releases"[^>]*>Releases<\/button><button role="tab" data-ptab="changelog"[^>]*>Changelog<\/button><button role="tab" data-ptab="stage"[^>]*>Stage <span class="pill warn">1<\/span><\/button><button role="tab" data-ptab="activity"[^>]*>Activity<\/button><button role="tab" data-ptab="knowledge"[^>]*>Knowledge<\/button><\/div>$/);
   const over = pinOf(pane, "overview");
   assert.match(over, /^<div data-pin="overview">/, "Overview shows");
-  for (const id of ["releases", "stage", "activity"]) assert.match(pinOf(pane, id), new RegExp(`^<div data-pin="${id}" hidden>`), `${id} is hidden`);
+  for (const id of ["releases", "changelog", "stage", "activity"]) assert.match(pinOf(pane, id), new RegExp(`^<div data-pin="${id}" hidden>`), `${id} is hidden`);
   assert.equal(pinOf(pane, "rows"), "", "Board is #p-board alone: its head, with New row, is board.js's bHead");
   // Needs you: each kind a shut fold with the inner tab that acts on it.
   assert.match(over, /id="sec-p-needs">Needs you <span class="n">5<\/span><\/h2>/);
@@ -1351,4 +1351,82 @@ test("an opened project's head shows its state pill and its merged PRs by hour, 
   head = await open(null);
   assert.match(head, /merged today: not read/);
   assert.doesNotMatch(head, /nothing yet/);
+});
+
+// The project's Changelog tab (changelog.js, the drawing the app page shares): any version of any
+// project, read once the tab shows.
+const CL = "/api/releases/changelog?project=demo";
+const changelog = (o) => ({ project: "demo", tag: "v0.2.0", prev: "v0.1.0", source: "board rows", range: "v0.1.x..v0.2.0", text: "Fixes\n- fix the <menu> (#9)", tags: ["v0.2.0", "v0.1.0"], ...o });
+const clAsked = () => ctx.sent.map((s) => s.u).filter((u) => u.startsWith("/api/releases/changelog"));
+async function changelogTab(first) {
+  ctx.answers = { "/api/projects/demo/page": page, "/api/projects": list(), [CL]: first };
+  vm.runInContext(`QUERY.delete("/api/releases/changelog")`, ctx);
+  await drawn(list(), "bnb/demo");
+  ctx.sent = [];
+  vm.runInContext(`pInner("changelog")`, ctx);
+  await settle();
+  return pinOf(read().pane, "changelog");
+}
+const pickVersion = async (v) => {
+  const select = { dataset: { project: "demo" }, value: v };
+  for (const f of box("projects").on.change) f({ type: "change", target: { closest: (s) => (s === "select.rel-tag" ? select : null), dataset: {} } });
+  await settle();
+  return pinOf(read().pane, "changelog");
+};
+
+test("the Changelog tab reads the newest version once it shows, and the picker reads another", async () => {
+  const cl = await changelogTab(changelog());
+  assert.deepEqual(clAsked(), [CL], "read when shown, the newest first");
+  assert.equal(vm.runInContext(`st.arg`, ctx), "bnb/demo/changelog", "it has its own link");
+  assert.match(cl, /id="sec-p-changelog">Changelog <span class="n">2<\/span>/);
+  assert.match(cl, /<option selected>v0\.2\.0<\/option><option>v0\.1\.0<\/option><\/select> <span class="muted">v0\.1\.x\.\.v0\.2\.0, from board rows<\/span>/);
+  assert.match(cl, /fix the &lt;menu&gt;/);
+  ctx.answers[CL + "&tag=v0.1.0"] = changelog({ tag: "v0.1.0", prev: null, range: "v0.1.0", text: "" });
+  const old = await pickVersion("v0.1.0");
+  assert.deepEqual(clAsked(), [CL, CL + "&tag=v0.1.0"]);
+  assert.match(old, /<option selected>v0\.1\.0<\/option>/);
+  assert.match(old, /No merged PRs in v0\.1\.0\./);
+  assert.doesNotMatch(old, /fix the/);
+});
+
+test("a changelog the collector refused is said on the tab, and a refused pick keeps the picker", async () => {
+  assert.match(await changelogTab("release-state: demo has no release tags and no shipped board version"), /class="warn">[^<]*no shipped board version/, "an empty project is told so");
+  await changelogTab(changelog());
+  ctx.answers[CL + "&tag=v0.1.0"] = "release-state: gone";
+  const cl = await pickVersion("v0.1.0");
+  assert.match(cl, /class="warn">[^<]*release-state: gone/);
+  assert.match(cl, /<select class="rel-tag"[^>]*>.*<option>v0\.1\.0<\/option>/);
+  assert.doesNotMatch(cl, /fix the/);
+});
+
+test("a changelog already held draws when the tab opens, and a refused one is read again", async () => {
+  await changelogTab(changelog());
+  vm.runInContext(`pInner("overview"); clOpen(pst.cl, null); clOpen(pst.cl, "demo"); renderProjects()`, ctx);
+  assert.match(pinOf(read().pane, "changelog"), /reading\.\.\./, "nothing held by the page yet");
+  ctx.sent.length = 0;
+  vm.runInContext(`pInner("changelog")`, ctx);
+  assert.match(pinOf(read().pane, "changelog"), /fix the &lt;menu&gt;/, "drawn at once from the held answer");
+  assert.deepEqual(clAsked(), [], "a fresh answer is not read again");
+  ctx.answers[CL + "&tag=v0.1.0"] = "release-state: gone";
+  await pickVersion("v0.1.0");
+  ctx.answers[CL + "&tag=v0.1.0"] = changelog({ tag: "v0.1.0", text: "- back" });
+  assert.match(await pickVersion("v0.1.0"), /back/, "the same pick again retries");
+});
+
+test("a release re-reads the shown changelog", async () => {
+  await changelogTab(changelog());
+  ctx.answers[CL] = changelog({ tag: "v0.3.0", tags: ["v0.3.0", "v0.2.0"], text: "- newest" });
+  ctx.sent.length = 0;
+  vm.runInContext(`projQ.onEvent({ kind: "releases" })`, ctx);
+  await vm.runInContext(`projQ.settle()`, ctx);
+  assert.deepEqual(clAsked(), [CL]);
+});
+
+test("the server's fresh changelog is read once it is ready", async () => {
+  await changelogTab(changelog());
+  ctx.answers[CL] = changelog({ tag: "v0.3.0", tags: ["v0.3.0", "v0.2.0"], text: "- newest" });
+  ctx.sent.length = 0;
+  vm.runInContext(`queryReady("changelog")`, ctx);
+  await vm.runInContext(`projQ.settle()`, ctx);
+  assert.deepEqual(clAsked(), [CL]);
 });

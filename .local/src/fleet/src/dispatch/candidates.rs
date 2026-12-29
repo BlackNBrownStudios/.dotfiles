@@ -130,7 +130,7 @@ fn line_set(lines: impl Iterator<Item = String>) -> HashSet<String> {
 }
 
 /// What a pass read of one gate: its state, why it is not clear, the queue words its item takes once it
-/// clears, and gate_wait's clause.
+/// clears, and its wait clause (gate.rs wait_clause).
 #[derive(Default)]
 struct Gate {
     state: String,
@@ -1118,7 +1118,7 @@ fn covered(held: &HashSet<String>, row: [&str; 3], line: &str, dsig: &str) -> bo
         .any(|(l, d)| held.contains(&format!("{k}\t{l}\t{d}")))
 }
 
-/// latest_verdicts over the caller's VERDICTS file (all_open reads /dev/null), else the
+/// latest_verdicts over the caller's VERDICTS file (the bats all_open reads /dev/null), else the
 /// store's.
 pub(super) fn latest() -> Result<Vec<Value>, i32> {
     let file = sys::var("VERDICTS").map(PathBuf::from);

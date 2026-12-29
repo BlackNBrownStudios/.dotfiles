@@ -96,7 +96,6 @@ case "$(uname -s)" in
                      "/opt/homebrew/opt/findutils/libexec/gnubin" \
                      "/opt/homebrew/opt/gnu-sed/libexec/gnubin" \
                      "/opt/homebrew/opt/grep/libexec/gnubin"
-        path_prepend "$HOME/.codeium/windsurf/bin"
         ;;
 esac
 
@@ -184,7 +183,6 @@ alias vi="nvim --listen /tmp/nvim-server.pipe"
 alias refreshfontcache="fc-cache -fv"
 alias e="exit"
 alias lg="lazygit"
-alias sysz="$HOME/.bin/sysz"
 alias python="/usr/bin/python3"
 alias o="nvim $HOME/.notes"
 

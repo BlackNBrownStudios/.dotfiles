@@ -5,9 +5,8 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), under the settings
 //! trainee.sh exports (trainee_store):
 //! cloud-routed SLUG                      exit 0 when the item is claude's, names no model but cloud, and is tagged cloud-ok (start.sh, queue.sh)
-//! resume-thread H                        "<thread id> <rollout file>" when a start of the item on stdin on H resumes its last run, or nothing (start.sh, hosts.sh)
 
-use super::op::{item, text_out, verdict, Ops};
+use super::op::{verdict, Ops};
 use super::source_gate::{names, Sources};
 use super::trainee_gate::{cksum, Gate};
 use super::{key_text, ladder, launch, sys, trainee};
@@ -493,19 +492,10 @@ fn cloud_routed(it: &Value) -> bool {
     own && matches!(key_text(it, "model").as_str(), "" | "cloud") && tagged(it, "cloud-ok")
 }
 
-pub(crate) const OPS: &Ops = &[
-    ("cloud-routed", &[], 1, |c| {
-        let it = sys::show(c.word(0, "a queue item")?);
-        Ok(verdict(it.is_some_and(|it| cloud_routed(&it))))
-    }),
-    ("resume-thread", &[], 1, |c| {
-        let (it, h) = (item(c)?, c.word(0, "a harness")?);
-        let t = Router::resume_thread(&Sources::load(), &it, h);
-        Ok(text_out(&t.map_or(String::new(), |(id, f)| {
-            format!("{id} {}", f.display())
-        })))
-    }),
-];
+pub(crate) const OPS: &Ops = &[("cloud-routed", &[], 1, |c| {
+    let it = sys::show(c.word(0, "a queue item")?);
+    Ok(verdict(it.is_some_and(|it| cloud_routed(&it))))
+})];
 
 #[cfg(test)]
 impl Router {

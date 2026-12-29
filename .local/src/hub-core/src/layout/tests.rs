@@ -488,12 +488,12 @@ fn a_project_page_has_one_departments_tab_with_the_chips_its_type_gets_and_old_i
         "rows",
         "deliverables",
         "releases",
+        "changelog",
         "stage",
         "activity",
         "knowledge",
     ];
-    let mut page = work.to_vec();
-    page.push("departments");
+    let page = [&work[..], &["departments"]].concat();
     assert_eq!(ids(project_page(&dept_tabs(Some("app")))), page);
     assert_eq!(ids(project_page(&dept_tabs(Some("infra")))), page);
     assert_eq!(ids(project_page::<&str>(&[])), work);

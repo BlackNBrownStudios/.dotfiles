@@ -137,7 +137,6 @@ probe_here() { probe_hosts || :; }
   probe_here
   HOST_PROBE=([state]="0.5 16 1 50 0 1 - 1 1" [razer-laptop]=unreachable)
   HOST_ROOM=([state]="9 0 50 0 x" [razer-laptop]="0 0 0 -")
-  assert_equal "$(host_why state)" ''   # the control: by its own row it takes a session
   assert_equal "$(probed_workers)" razer-laptop
   assert_equal "$(workers_free)" 0
   run remote_open

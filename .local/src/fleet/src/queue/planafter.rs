@@ -1,4 +1,4 @@
-//! The `(after ...)` text of a plan phase line that opens with no phase number yet is written as a
+//! The `(after ...)` text of a plan phase line that opens with no phase label (`2`, `1b`) yet is written as a
 //! wait on a PR, a row or a phase (ar-11241): add --plan refuses it, where read as no marker its phase
 //! would start at once. Prose such as `(after the session line)` stays words of the line.
 
@@ -13,7 +13,13 @@ fn names_wait(body: &str) -> bool {
         .as_bytes()
         .windows(2)
         .any(|w| w[0] == b'#' && w[1].is_ascii_digit());
-    let number = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    // A phase label: digits, or a sub-phase's digits and one letter (`1b`, ar-11893).
+    let number = |s: &str| {
+        digits(s)
+            || s.strip_suffix(|c: char| c.is_ascii_lowercase())
+                .is_some_and(digits)
+    };
     let lower_p = |s: &str| number(s.strip_prefix('p').unwrap_or(s));
     let words: Vec<&str> = head
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
@@ -71,6 +77,9 @@ mod tests {
             "phases P1, P2",
             "outreach Phase 2",
             "mighty-dawn P9",
+            "the P1b run",
+            "phase 1b",
+            "some-plan-p1b",
             "the gate; needs its table",
         ] {
             assert_eq!(unread(body).as_deref(), Some(body), "{body}");
@@ -96,5 +105,7 @@ mod tests {
         );
         assert_eq!(unread_after("P1 a (after ar-7"), Some("ar-7"));
         assert_eq!(unread_after("P2 b (after 1; needs a)"), None);
+        assert_eq!(unread_after("P2 b (after 1b; needs a)"), None);
+        assert_eq!(unread_after("P2 b (after P1b, 1c; needs a)"), None);
     }
 }
