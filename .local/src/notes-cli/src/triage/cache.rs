@@ -15,10 +15,7 @@ pub(super) fn key(owner: &str, raw: &str) -> String {
 
 impl Pass {
     pub(super) fn link_cache(&self, p: &str) -> PathBuf {
-        self.env
-            .state_dir
-            .join(NAME)
-            .join(format!("link-{p}.jsonl"))
+        self.env.state_dir.join(format!("{NAME}/link-{p}.jsonl"))
     }
 
     /// The cached answers whose row is still among `rows` (those of project `p` count), one
@@ -30,27 +27,27 @@ impl Pass {
         p: &str,
         rows: &[Value],
     ) -> std::io::Result<Vec<Value>> {
-        if let Some(d) = cache.parent() {
-            std::fs::create_dir_all(d)?;
-        }
+        std::fs::create_dir_all(cache.parent().unwrap_or(Path::new(".")))?;
         let live: HashSet<String> = rows
             .iter()
             .filter(|r| field(r, "project") == p)
             .map(|r| key(field(r, "owner"), field(r, "raw")))
             .collect();
-        let text = match std::fs::read_to_string(cache) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => return Err(e),
-        };
+        let read = std::fs::read_to_string(cache);
+        let text = read.or_else(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Ok(String::new()),
+            _ => Err(e),
+        })?;
         let kept: Vec<Value> = text
             .lines()
             .filter_map(|l| serde_json::from_str::<Value>(l).ok())
             .filter(|v| live.contains(&key(field(v, "owner"), field(v, "raw"))))
             .collect();
         if self.dry {
-            let body: String = kept.iter().map(|v| format!("{v}\n")).collect();
-            std::fs::write(cache, body)?;
+            std::fs::write(
+                cache,
+                kept.iter().map(|v| format!("{v}\n")).collect::<String>(),
+            )?;
         }
         Ok(kept)
     }
@@ -59,8 +56,7 @@ impl Pass {
     /// or changed since are left for the next dry run, not asked afresh with no one to review
     /// them. True when it left any.
     pub(super) fn answers_left(&self, cache: &Path, p: &str, lane: &str, total: usize) -> bool {
-        let kept = std::fs::metadata(cache).is_ok_and(|m| m.len() > 0);
-        if self.dry || total == 0 || !kept {
+        if self.dry || total == 0 || !std::fs::metadata(cache).is_ok_and(|m| m.len() > 0) {
             return false;
         }
         self.say(&format!("{p} ({lane}): {total} rows new or changed since the dry run left as they are; a dry run asks about them"));
@@ -83,12 +79,11 @@ impl Pass {
     /// Append one answer to the cache (a dry run's).
     pub(super) fn answer_put(&mut self, cache: &Path, v: &Value) {
         use std::io::Write;
-        let r = std::fs::OpenOptions::new()
+        let open = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(cache)
-            .and_then(|mut f| writeln!(f, "{v}"));
-        if r.is_err() {
+            .open(cache);
+        if open.and_then(|mut f| writeln!(f, "{v}")).is_err() {
             self.read_failed(&format!("the cache {}", cache.display()));
         }
     }

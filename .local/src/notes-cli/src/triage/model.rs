@@ -4,9 +4,8 @@
 
 use super::{Pass, CALLS_RC_CAPPED, NAME};
 use serde_json::Value;
-use std::io::{Read, Write};
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const START: &str = "INBOX-TRIAGE-START";
 const END: &str = "INBOX-TRIAGE-END";
@@ -14,41 +13,32 @@ const END: &str = "INBOX-TRIAGE-END";
 /// Model text as one printable ASCII line of at most `width` characters, punctuation folded
 /// rather than dropped (`md_ascii`, then every other byte outside space..~ removed).
 pub(super) fn clean(s: &str, width: usize) -> String {
-    let mut out = String::new();
-    for c in s.chars() {
-        match c {
-            '\u{2014}' => out.push_str(" - "),
-            '\u{2013}' | '\u{2022}' | '\u{b7}' => out.push('-'),
-            '\u{2018}' | '\u{2019}' => out.push('\''),
-            '\u{201c}' | '\u{201d}' => out.push('"'),
-            '\u{2026}' => out.push_str("..."),
-            '\u{2192}' => out.push_str("->"),
-            '\u{2190}' => out.push_str("<-"),
-            '\u{a0}' => out.push(' '),
-            c if (' '..='~').contains(&c) => out.push(c),
-            _ => {}
-        }
-    }
-    out.chars().take(width).collect()
+    let s = s.replace('\u{2014}', " - ").replace('\u{2026}', "...");
+    let s = s.replace('\u{2192}', "->").replace('\u{2190}', "<-");
+    let fold = |c: char| match c {
+        '\u{2013}' | '\u{2022}' | '\u{b7}' => Some('-'),
+        '\u{2018}' | '\u{2019}' => Some('\''),
+        '\u{201c}' | '\u{201d}' => Some('"'),
+        '\u{a0}' => Some(' '),
+        ' '..='~' => Some(c),
+        _ => None,
+    };
+    s.chars().filter_map(fold).take(width).collect()
 }
 
 /// The lines between each `INBOX-TRIAGE-START` and the `INBOX-TRIAGE-END` after it (or the end
 /// of the output); None when there is no start line.
 pub(super) fn answer_lines(out: &str) -> Option<Vec<&str>> {
     let mut inside = false;
-    let mut seen = false;
-    let mut lines = Vec::new();
-    for l in out.lines() {
-        if l == START {
-            inside = true;
-            seen = true;
-        } else if l == END {
-            inside = false;
-        } else if inside {
-            lines.push(l);
+    let keep = |l: &&str| match *l {
+        START | END => {
+            inside = *l == START;
+            false
         }
-    }
-    seen.then_some(lines)
+        _ => inside,
+    };
+    let lines = out.lines().filter(keep).collect();
+    out.lines().any(|l| l == START).then_some(lines)
 }
 
 /// A JSON field as text the way jq's `(. // "") | tostring` reads it: null and false are empty.
@@ -67,6 +57,28 @@ pub(super) fn answer_object(line: &str) -> Option<(i64, Value)> {
     Some((n, v))
 }
 
+/// The first valid answer to each of `rows` rows as (row index, object); a row with none is left.
+pub(super) fn answered(lines: &[String], rows: usize) -> Vec<(usize, Value)> {
+    let mut seen = vec![false; rows];
+    let mut keep = |(n, v): (i64, Value)| {
+        let i = usize::try_from(n - 1).ok().filter(|i| *i < rows)?;
+        (!std::mem::replace(&mut seen[i], true)).then_some((i, v))
+    };
+    lines
+        .iter()
+        .filter_map(|l| answer_object(l))
+        .filter_map(&mut keep)
+        .collect()
+}
+
+/// The numbered rows a model reads: `n. [id] text`, each cut to 300 characters.
+pub(super) fn numbered(i: usize, id: &str, note: &str, text: &str) -> String {
+    format!("{}. [{id}] {note}{text}", i + 1)
+        .chars()
+        .take(300)
+        .collect()
+}
+
 impl Pass {
     /// One model call over `items` rows: `template` (a file in the prompts directory) filled
     /// from `vars`, its answer lines back. Err is the call's exit code: the per-call cap, a
@@ -80,139 +92,79 @@ impl Pass {
         label: &str,
     ) -> Result<Vec<String>, i32> {
         let file = self.prompts.join(template);
-        let prompt = match render(&file, vars) {
-            Ok(p) => p,
-            Err(e) => {
-                self.say(&format!(
-                    "{label}: its prompt {} did not render",
-                    file.display()
-                ));
-                eprintln!("{e}");
-                self.why(&format!("{label}: its prompt did not render"));
-                return Err(1);
-            }
+        let val = |n: &str| {
+            vars.iter()
+                .find(|(k, _)| *k == n)
+                .map(|(_, v)| v.as_bytes())
         };
+        let prompt = fleet::prompt::render(&file, val).map_err(|e| {
+            self.fail(&format!(
+                "{label}: its prompt {} did not render: {e}",
+                file.display()
+            ))
+        })?;
         let (rc, out, err) = self.call(&file, &prompt);
-        for l in err.lines().take(20) {
-            eprintln!("{l}");
-        }
+        err.lines().take(20).for_each(|l| eprintln!("{l}"));
+        let n = items as i64;
         match rc {
-            0 => fleet::budget::batch_note(&self.env, NAME, false, items as i64),
+            0 => fleet::budget::batch_note(&self.env, NAME, false, n),
             CALLS_RC_CAPPED => {
-                fleet::budget::batch_note(&self.env, NAME, true, items as i64);
+                fleet::budget::batch_note(&self.env, NAME, true, n);
                 let next = fleet::budget::batch(&self.env, NAME, self.max);
-                self.say(&format!("{label}: the call stopped at its per-call cap with {items} items; the next carries {next}"));
-                self.why(&format!(
-                    "{label}: a call of {items} stopped at the per-call cap"
-                ));
+                self.fail(&format!("{label}: the call stopped at its per-call cap with {items} items; the next carries {next}"));
                 return Err(rc);
             }
-            r if r == fleet::EX_TEMPFAIL => {
+            fleet::EX_TEMPFAIL => {
                 self.budget_stop = true;
-                self.say(&format!("{label}: stopped at its budget"));
-                self.why("stopped at its budget");
+                self.fail(&format!("{label}: stopped at its budget"));
                 return Err(rc);
             }
             _ => {
                 let first = out
                     .lines()
                     .chain(err.lines())
-                    .find(|l| !l.trim().is_empty())
-                    .map(|l| clean(l, 120))
-                    .unwrap_or_default();
-                let first = if first.is_empty() {
-                    "no output".to_string()
-                } else {
-                    first
-                };
-                self.say(&format!("{label}: model call failed: {first}"));
-                self.why(&format!("model call failed: {first}"));
-                return Err(1);
+                    .find(|l| !l.trim().is_empty());
+                let first = clean(first.unwrap_or("no output"), 120);
+                return Err(self.fail(&format!("{label}: model call failed: {first}")));
             }
         }
         match answer_lines(&out) {
             Some(l) => Ok(l.into_iter().map(String::from).collect()),
-            None => {
-                self.say(&format!("{label}: model returned no answer block"));
-                self.why(&format!("{label}: the model returned no answer block"));
-                Err(1)
-            }
+            None => Err(self.fail(&format!("{label}: model returned no answer block"))),
         }
     }
 
-    /// Run the command over `prompt` in a scratch directory: (exit, stdout, stderr).
-    fn call(&self, template: &Path, prompt: &str) -> (i32, String, String) {
-        let wd = scratch_dir();
-        let Some(wd) = wd else {
-            return (1, String::new(), "no scratch dir for the model call".into());
-        };
-        let mut c = Command::new(&self.cmd[0]);
-        c.args(&self.cmd[1..])
-            .arg("--rendered-prompt")
-            .arg(template)
-            .arg("-p")
-            .current_dir(&wd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let res = c.spawn().map(|mut child| {
-            let mut stdin = child.stdin.take();
-            let text = format!("{prompt}\n");
-            // A thread writes the prompt, so a model that answers before reading all of it cannot deadlock the pipes.
-            let w = std::thread::spawn(move || {
-                if let Some(s) = stdin.as_mut() {
-                    let _ = s.write_all(text.as_bytes());
-                }
-            });
-            let (mut out, mut err) = (Vec::new(), Vec::new());
-            let mut so = child.stdout.take();
-            let mut se = child.stderr.take();
-            let e = std::thread::spawn(move || {
-                if let Some(s) = se.as_mut() {
-                    let _ = s.read_to_end(&mut err);
-                }
-                err
-            });
-            if let Some(s) = so.as_mut() {
-                let _ = s.read_to_end(&mut out);
-            }
-            let status = child.wait();
-            let _ = w.join();
-            let err = e.join().unwrap_or_default();
-            (status.ok().and_then(|s| s.code()).unwrap_or(1), out, err)
+    /// Run the command over `prompt` (a file on its stdin) from a scratch directory: (exit, stdout, stderr).
+    fn call(&self, template: &Path, prompt: &[u8]) -> (i32, String, String) {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let base = std::env::var_os("SCRATCH").map_or_else(std::env::temp_dir, PathBuf::from);
+        let wd = base.join(format!("{NAME}-call-{}-{n}", std::process::id()));
+        let stdin = std::fs::create_dir_all(&wd)
+            .and_then(|()| std::fs::write(wd.join("prompt"), [prompt, b"\n"].concat()))
+            .and_then(|()| std::fs::File::open(wd.join("prompt")));
+        let out = stdin.and_then(|f| {
+            Command::new(&self.cmd[0])
+                .args(&self.cmd[1..])
+                .args([
+                    "--rendered-prompt".as_ref(),
+                    template.as_os_str(),
+                    "-p".as_ref(),
+                ])
+                .current_dir(&wd)
+                .stdin(f)
+                .output()
         });
         let _ = std::fs::remove_dir_all(&wd);
-        match res {
-            Ok((rc, o, e)) => (
-                rc,
-                String::from_utf8_lossy(&o).into_owned(),
-                String::from_utf8_lossy(&e).into_owned(),
+        match out {
+            Ok(o) => (
+                o.status.code().unwrap_or(1),
+                String::from_utf8_lossy(&o.stdout).into_owned(),
+                String::from_utf8_lossy(&o.stderr).into_owned(),
             ),
             Err(e) => (127, String::new(), format!("{}: {e}", self.cmd[0])),
         }
     }
-}
-
-/// The template filled from `vars`; a name it uses that `vars` lacks is the renderer's to refuse.
-fn render(file: &Path, vars: &[(&str, &str)]) -> Result<String, String> {
-    let val = |n: &str| {
-        vars.iter()
-            .find(|(k, _)| *k == n)
-            .map(|(_, v)| v.as_bytes())
-    };
-    let bytes = fleet::prompt::render(file, val)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-/// A new empty directory under the session's scratch (`$SCRATCH`), else the temp dir.
-fn scratch_dir() -> Option<std::path::PathBuf> {
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let base = std::env::var_os("SCRATCH")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let d = base.join(format!("{NAME}-call-{}-{n}", std::process::id()));
-    std::fs::create_dir_all(&d).ok().map(|()| d)
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@
 //! invents would sit on the row as a dangling parent until `notes doctor --projects` found it.
 
 use super::cache::key;
-use super::model::{answer_object, clean, jstr};
+use super::model::{answered, clean, jstr, numbered};
 use super::{by_line, field, grouped, Pass, NAME};
 use crate::standing::{self, system_of, System};
 use serde_json::Value;
@@ -22,31 +22,24 @@ pub(super) struct Epic {
 
 /// Every open epic of the board, each line cut to 160 characters.
 fn epics_open(board: &Value) -> Vec<Epic> {
-    let rows = board
-        .get("rows")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    rows.iter()
-        .filter(|r| {
-            field(r, "type") == "epic"
-                && field(r, "state") != "done"
-                && r.get("id").is_some_and(|v| !v.is_null())
-        })
-        .map(|r| Epic {
-            id: field(r, "id").to_string(),
-            project: field(r, "project").to_string(),
-            line: format!(
-                "{}\t{}\t{}",
-                field(r, "id"),
-                field(r, "project"),
-                field(r, "text")
-            )
-            .chars()
-            .take(160)
-            .collect(),
-        })
-        .collect()
+    let rows = board["rows"].as_array().into_iter().flatten();
+    let open = |r: &&Value| {
+        field(r, "type") == "epic" && field(r, "state") != "done" && !field(r, "id").is_empty()
+    };
+    let line = |r: &Value| {
+        format!(
+            "{}\t{}\t{}",
+            field(r, "id"),
+            field(r, "project"),
+            field(r, "text")
+        )
+    };
+    let epic = |r: &Value| Epic {
+        id: field(r, "id").to_string(),
+        project: field(r, "project").to_string(),
+        line: line(r).chars().take(160).collect(),
+    };
+    rows.filter(open).map(epic).collect()
 }
 
 fn epic_known(id: &str, p: &str, epics: &[Epic]) -> bool {
@@ -56,46 +49,45 @@ fn epic_known(id: &str, p: &str, epics: &[Epic]) -> bool {
 /// `<project>: <id>, <id> (also: <alias>=<id>, ...)`, or nothing for a project with no systems.
 fn systems_line(p: &str, systems: &[System]) -> String {
     let ids: Vec<&str> = systems.iter().map(|s| s.id.as_str()).collect();
-    let aliases: Vec<String> = systems
+    let also: Vec<String> = systems
         .iter()
         .flat_map(|s| s.aliases.iter().map(move |a| format!("{a}={}", s.id)))
         .collect();
-    match (ids.is_empty(), aliases.is_empty()) {
+    match (ids.is_empty(), also.is_empty()) {
         (true, _) => String::new(),
         (_, true) => format!("{p}: {}", ids.join(", ")),
-        _ => format!("{p}: {} (also: {})", ids.join(", "), aliases.join(", ")),
+        _ => format!("{p}: {} (also: {})", ids.join(", "), also.join(", ")),
     }
 }
 
 /// The row's words without its checkbox and trailing id comment.
 fn row_text(raw: &str) -> String {
     let t = raw.trim_start();
-    let t = t
+    let boxed = t
         .strip_prefix("- [")
-        .and_then(|r| r.char_indices().nth(1).map(|(i, _)| &r[i..]))
+        .and_then(|r| r.char_indices().nth(1).map(|(i, _)| &r[i..]));
+    let t = boxed
         .and_then(|r| r.strip_prefix("] "))
-        .unwrap_or(t);
-    let t = t.trim_end();
-    match t.strip_suffix("-->").and(t.find("<!--")) {
-        Some(i) => t[..i].trim_end().to_string(),
-        None => t.to_string(),
-    }
+        .unwrap_or(t)
+        .trim_end();
+    let cut = t
+        .strip_suffix("-->")
+        .and(t.find("<!--"))
+        .map_or(t, |i| t[..i].trim_end());
+    cut.to_string()
 }
 
 /// The words without their hashtags (`#p:`, `#from/`, a priority), one space apart.
 fn untagged(s: &str) -> String {
     let tag = |w: &str| {
-        let mut c = w.chars();
-        c.next() == Some('#')
-            && c.next().is_some_and(|x| x.is_ascii_alphabetic())
-            && w[1..]
+        let rest = w.strip_prefix('#').unwrap_or("");
+        rest.starts_with(|x: char| x.is_ascii_alphabetic())
+            && rest
                 .chars()
                 .all(|x| x.is_ascii_alphanumeric() || "_/:.-".contains(x))
     };
-    s.split(' ')
-        .filter(|w| !w.is_empty() && !tag(w))
-        .collect::<Vec<_>>()
-        .join(" ")
+    let words: Vec<&str> = s.split(' ').filter(|w| !w.is_empty() && !tag(w)).collect();
+    words.join(" ")
 }
 
 /// The row with `#of/<id>` added unless it names a parent already.
@@ -105,13 +97,6 @@ fn under_epic(text: &str, id: &str) -> String {
     } else {
         format!("{text} #of/{id}")
     }
-}
-
-/// An epic filed on the model's say: its id, or why it was not (a dry run files none).
-enum Filed {
-    Id(String),
-    Dry,
-    No,
 }
 
 /// The id a `ptask add` printed for an epic row: the last `epic(...) ... <!-- ... id:<id>` line.
@@ -131,32 +116,26 @@ fn printed_id(out: &str) -> Option<String> {
 
 impl Pass {
     /// The model's new feature epic filed on the project's human sheet, tagged `#new`; an open
-    /// twin's id when it is already there. `No` (the reason said) when the text is not
+    /// twin's id when it is already there. None when the text is not
     /// `epic(<system>): <outcome>` or `notes` refuses it (no such system, a standing title): the
     /// rows are then filed without it and `ptask` puts them under their standing epics.
-    fn epic_new(&mut self, p: &str, epic: &str) -> Filed {
+    fn epic_new(&mut self, p: &str, epic: &str) -> Option<String> {
         let text = untagged(epic);
-        let shaped = text
-            .strip_prefix("epic(")
-            .and_then(|r| r.split_once("): "))
-            .is_some_and(|(sys, why)| {
-                sys.starts_with(|c: char| c.is_ascii_lowercase())
-                    && sys
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-                    && !why.is_empty()
-            });
+        let sys_ok = |s: &str| {
+            s.starts_with(|c: char| c.is_ascii_lowercase())
+                && s.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        };
+        let shaped = (text.strip_prefix("epic(").and_then(|r| r.split_once("): ")))
+            .is_some_and(|(sys, why)| sys_ok(sys) && !why.is_empty());
         if !shaped {
-            return Filed::No;
+            return None;
         }
         let arg = format!("{text} #new");
         if self.dry {
-            eprintln!(
-                "would run: notes ptask {} add -- {}",
-                agent_core::conf::shell_quote(p),
-                agent_core::conf::shell_quote(&arg)
-            );
-            return Filed::Dry;
+            let q = agent_core::conf::shell_quote;
+            eprintln!("would run: notes ptask {} add -- {}", q(p), q(&arg));
+            return Some("<new>".into());
         }
         // The add names inbox-triage, so `notes` checks the system against `project-stage-check <p> --list`
         // and files the epic directly; from any other caller it goes to the outbox (exit 4).
@@ -164,17 +143,15 @@ impl Pass {
             .args(["ptask", p, "add", "--", &arg])
             .env("AGENTCTL_NAME", NAME)
             .output();
-        let Ok(out) = out else { return Filed::No };
-        let rc = out.status.code().unwrap_or(1);
-        if rc != 0 && rc != 3 {
-            return Filed::No;
+        match out {
+            Ok(o) if matches!(o.status.code(), Some(0 | 3)) => {
+                let both = [o.stdout, o.stderr]
+                    .map(|b| String::from_utf8_lossy(&b).into_owned())
+                    .concat();
+                printed_id(&both)
+            }
+            _ => None,
         }
-        let both = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        printed_id(&both).map_or(Filed::No, Filed::Id)
     }
 
     /// One row under an epic. An area that already names a system (its id or an alias) stays; any
@@ -192,33 +169,28 @@ impl Pass {
         systems: &[System],
     ) {
         let (p, lane) = at;
-        let (sys, of, epic) = pick;
+        let (pick_sys, of, epic) = pick;
         let mut text = row_text(raw);
         let parsed = crate::projects::row_parse_tsv(&text);
         let mut cols = parsed.split('\t');
-        let ty = cols.next().unwrap_or("-").to_string();
-        let area = cols.next().filter(|a| *a != "-").unwrap_or("").to_string();
-        let own = system_of(systems, &area).unwrap_or("").to_string();
-        let sys = if !own.is_empty() {
-            own
-        } else {
-            let sys = system_of(systems, sys).unwrap_or("").to_string();
-            let prefix = format!(
-                "{ty}{}:",
-                if area.is_empty() {
-                    String::new()
-                } else {
-                    format!("({area})")
-                }
-            );
-            match text.strip_prefix(&prefix) {
-                Some(rest) if !sys.is_empty() => {
-                    text = format!("{ty}({sys}): {}", rest.trim_start_matches(' '));
-                    sys
-                }
-                _ => String::new(),
+        let ty = cols.next().unwrap_or("-");
+        let area = cols.next().filter(|a| *a != "-").unwrap_or("");
+        let mut sys = system_of(systems, area).unwrap_or("").to_string();
+        if sys.is_empty() {
+            let named = system_of(systems, pick_sys).unwrap_or("");
+            let paren = if area.is_empty() {
+                String::new()
+            } else {
+                format!("({area})")
+            };
+            if let (false, Some(rest)) = (
+                named.is_empty(),
+                text.strip_prefix(&format!("{ty}{paren}:")),
+            ) {
+                text = format!("{ty}({named}): {}", rest.trim_start_matches(' '));
+                sys = named.to_string();
             }
-        };
+        }
         let mut of = if epic_known(of, p, epics) {
             of.to_string()
         } else {
@@ -227,11 +199,7 @@ impl Pass {
         // A dry run files no epic, so its row prints under the placeholder `#of/<new>`. A proposal counts once a pass.
         if of.is_empty() && !sys.is_empty() && !epic.is_empty() {
             let epic = clean(epic, 150);
-            match self.epic_new(p, &epic) {
-                Filed::Id(id) => of = id,
-                Filed::Dry => of = "<new>".into(),
-                Filed::No => {}
-            }
+            of = self.epic_new(p, &epic).unwrap_or_default();
             if !of.is_empty() && self.new_seen.insert(format!("{p} {epic}")) {
                 self.new_epics += 1;
             }
@@ -261,19 +229,12 @@ impl Pass {
         batch: &[Value],
         epics: &[Epic],
         systems: &[System],
-    ) -> i32 {
+    ) -> Result<(), i32> {
         let (p, lane) = at;
-        let listing = batch
-            .iter()
-            .enumerate()
-            .map(|(i, r)| {
-                format!("{}. [{}] {}", i + 1, field(r, "id"), field(r, "text"))
-                    .chars()
-                    .take(300)
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let lines: Vec<String> = (batch.iter().enumerate())
+            .map(|(i, r)| numbered(i, field(r, "id"), "", field(r, "text")))
+            .collect();
+        let listing = lines.join("\n");
         let listed = systems_line(p, systems);
         let features: Vec<&str> = epics
             .iter()
@@ -288,21 +249,12 @@ impl Pass {
             ("project_systems", listed.as_str()),
             ("feature_epics", &features.join("\n")),
         ];
-        let answers = match self.ask("area.md", &vars, batch.len(), &label) {
-            Ok(a) => a,
-            Err(rc) => return rc,
-        };
+        let answers = self.ask("area.md", &vars, batch.len(), &label)?;
         let cache = self.link_cache(p);
-        let mut seen = vec![false; batch.len() + 1];
-        for line in &answers {
-            let Some((n, v)) = answer_object(line) else {
-                continue;
-            };
-            if n < 1 || n as usize > batch.len() || seen[n as usize] {
-                continue; // one answer per row
-            }
-            seen[n as usize] = true;
-            let raw = field(&batch[n as usize - 1], "raw").to_string();
+        let given = answered(&answers, batch.len());
+        self.kept += (batch.len() - given.len()) as u32;
+        for (i, v) in given {
+            let raw = field(&batch[i], "raw").to_string();
             let sys = clean(&one_line(&jstr(v.get("system"))), 40);
             let of = clean(&one_line(&jstr(v.get("of"))), 40);
             let epic = one_line(&jstr(v.get("epic")));
@@ -311,34 +263,25 @@ impl Pass {
             }
             self.link_row((p, lane), &raw, (&sys, &of, &epic), epics, systems);
         }
-        self.kept += seen[1..].iter().filter(|s| !**s).count() as u32;
-        0
+        Ok(())
     }
 
     /// The rows this pass asks.
     fn link_rows(&self, board: &Value) -> Vec<Value> {
-        let rows = board
-            .get("rows")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        rows.into_iter()
+        let live = |r: &&Value| {
+            let has = |k: &str| !r.get(k).is_none_or(Value::is_null);
+            let tags = r["tags"].as_array().into_iter().flatten();
+            let of = tags.filter_map(Value::as_str).any(|s| s.starts_with("of/"));
+            let state = field(r, "state");
+            has("owner") && has("id") && has("type") && (state == "open" || state == "doing") && !of
+        };
+        let rows = board["rows"].as_array().into_iter().flatten();
+        rows.filter(live)
             .filter(|r| {
-                let state = field(r, "state");
-                let tagged = r.get("tags").and_then(Value::as_array).is_some_and(|t| {
-                    t.iter()
-                        .any(|x| x.as_str().is_some_and(|s| s.starts_with("of/")))
-                });
-                let null = |k: &str| r.get(k).is_none_or(Value::is_null);
-                !null("owner")
-                    && !null("id")
-                    && (state == "open" || state == "doing")
-                    && !null("type")
-                    && field(r, "type") != "epic"
-                    && !tagged
-                    && !field(r, "raw").starts_with(char::is_whitespace)
-                    && (self.only.is_empty() || field(r, "project") == self.only)
+                field(r, "type") != "epic" && !field(r, "raw").starts_with(char::is_whitespace)
             })
+            .filter(|r| self.only.is_empty() || field(r, "project") == self.only)
+            .cloned()
             .collect()
     }
 
@@ -368,10 +311,7 @@ impl Pass {
                 Err(false) => failed = true,
             }
         }
-        match (failed, self.budget_stop) {
-            (false, true) => fleet::EX_TEMPFAIL,
-            (f, _) => i32::from(f),
-        }
+        self.verdict(failed)
     }
 
     /// One project: the kept answers replayed, then each lane's new rows asked. Ok(a batch
@@ -385,12 +325,9 @@ impl Pass {
     ) -> Result<bool, bool> {
         let cache = self.link_cache(p);
         let before = self.failed;
-        let kept = match self.answers_kept(&cache, p, rows) {
-            Ok(k) => k,
-            Err(_) => {
-                self.read_failed(&format!("{p}'s cached link answers"));
-                return Err(false);
-            }
+        let Ok(kept) = self.answers_kept(&cache, p, rows) else {
+            self.read_failed(&format!("{p}'s cached link answers"));
+            return Err(false);
         };
         for a in &kept {
             self.link_row(
@@ -401,22 +338,18 @@ impl Pass {
                 systems,
             );
         }
-        let have: std::collections::HashSet<String> = kept
+        let have: Vec<String> = kept
             .iter()
             .map(|a| key(field(a, "owner"), field(a, "raw")))
             .collect();
         let mut failed = false;
         for lane in ["human", "agent"] {
-            let mine: Vec<Value> = rows
-                .iter()
-                .filter(|r| {
-                    field(r, "project") == p
-                        && field(r, "owner") == lane
-                        && !have.contains(&key(lane, field(r, "raw")))
-                })
-                .cloned()
-                .collect();
-            let mine = by_line(mine);
+            let new = |r: &&Value| {
+                field(r, "project") == p
+                    && field(r, "owner") == lane
+                    && !have.contains(&key(lane, field(r, "raw")))
+            };
+            let mine = by_line(rows.iter().filter(new).cloned().collect());
             if self.answers_left(&cache, p, lane, mine.len()) {
                 continue;
             }

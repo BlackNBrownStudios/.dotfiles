@@ -630,14 +630,15 @@ pass_done() {
   return "$1"
 }
 
-# triage_rust <pass flags...>: a --backlog pass (`notes inbox-triage`, notes-cli's triage module) and its
+# triage_rust <--priority|--link>: a --backlog pass (`notes inbox-triage`, notes-cli's triage module) and its
 # verdict: the pass writes its count, summary and refusal reasons to a file, and pass_done reports them.
 triage_rust() {
   local res rc=0 count summary why
   local -a args=("$@")
   res="$(scratch_mktemp)" || { say "no scratch dir under ${TMPDIR:-/tmp}"; return 2; }
   [ "$DRY" = 0 ] || args+=(--dry-run)
-  [ -z "$ONLY" ] || args+=(--project "$ONLY")
+  [ "$REASONS" = 0 ] || args+=(--reasons)
+  args+=(${RETAG:+--retag "$RETAG"} ${ONLY:+--project "$ONLY"})
   notes inbox-triage "${args[@]}" --prompts "$PROMPTS/inbox-triage" --result "$res" || rc=$?
   if [ ! -s "$res" ]; then rm -f -- "$res"; return "$rc"; fi
   count="$(jq -r '.count' "$res")" && summary="$(jq -r '.summary' "$res")" || { rm -f -- "$res"; say "the pass's result did not read"; return 1; }
@@ -685,12 +686,7 @@ main() {
   if [ "$REPORT" = 1 ]; then intake_report; return; fi
   if [ -n "$CHANGE_H" ]; then intake_change "$CHANGE_H" "$CHANGE_J"; return; fi
   if [ "$LINK" = 1 ]; then triage_rust --link; return; fi
-  if [ "$PRIORITY" = 1 ]; then
-    local -a pflags=(--priority)
-    [ "$REASONS" = 0 ] || pflags+=(--reasons)
-    [ -z "$RETAG" ] || pflags+=(--retag "$RETAG")
-    triage_rust "${pflags[@]}"; return
-  fi
+  if [ "$PRIORITY" = 1 ]; then triage_rust --priority; return; fi
   cfg="$(notes config 2>/dev/null)"
   # `key   value`, the value to the end of the line: a path may hold a space.
   dir="$(sed -n '/^state  */{s///p;q;}' <<<"$cfg")"

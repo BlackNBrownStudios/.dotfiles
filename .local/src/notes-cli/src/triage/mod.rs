@@ -10,11 +10,11 @@ mod link;
 mod model;
 mod priority;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use clap::{ArgGroup, Args as ClapArgs};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 /// The runner's name: its conf, budget, chain events and last outcome.
 const NAME: &str = "inbox-triage";
@@ -30,13 +30,13 @@ pub(crate) struct Args {
     #[arg(long)]
     priority: bool,
     /// Put each open typed row with no `#of/` under an epic
-    #[arg(long, conflicts_with_all = ["reasons", "retag"])]
+    #[arg(long)]
     link: bool,
-    /// Also ask every open or started row with no `#why/`, keeping the priority it has
-    #[arg(long, requires = "priority")]
+    /// With `--priority`, also ask every open or started row with no `#why/`, keeping the priority it has
+    #[arg(long)]
     reasons: bool,
-    /// Also re-judge the open rows tagged `#<word>`
-    #[arg(long, requires = "priority")]
+    /// With `--priority`, also re-judge the open rows tagged `#<word>`
+    #[arg(long)]
     retag: Option<String>,
     /// Print each write instead of making it; `--link` keeps its answers for the apply
     #[arg(long)]
@@ -53,6 +53,7 @@ pub(crate) struct Args {
 }
 
 /// One pass's counters and settings; the batch functions of both passes are methods on it.
+#[derive(Default)]
 pub(super) struct Pass {
     dry: bool,
     only: String,
@@ -75,7 +76,8 @@ pub(super) struct Pass {
 }
 
 pub(crate) fn run(a: &Args) -> i32 {
-    match Pass::new(a) {
+    let max = agent_core::conf::runner_value(NAME, "INBOX_TRIAGE_MAX").map_err(anyhow::Error::msg);
+    match max.and_then(|v| Pass::with_max(a, v.parse()?)) {
         Ok(mut p) => p.run(a),
         Err(e) => {
             eprintln!("{NAME}: {e:#}");
@@ -85,66 +87,50 @@ pub(crate) fn run(a: &Args) -> i32 {
 }
 
 impl Pass {
-    fn new(a: &Args) -> Result<Pass> {
-        let retag = a.retag.clone().unwrap_or_default();
-        if !retag.is_empty() && !agent_core::priority::is_word(&retag) {
-            bail!("--retag takes {}", agent_core::priority::words().join(", "));
-        }
-        let max = agent_core::conf::runner_value(NAME, "INBOX_TRIAGE_MAX")
-            .map_err(anyhow::Error::msg)?
-            .parse::<i64>()?;
-        Pass::with_max(a, max)
-    }
-
     /// A pass with `max` lines a call.
     fn with_max(a: &Args, max: i64) -> Result<Pass> {
-        let retag = a.retag.clone().unwrap_or_default();
         let cmd = std::env::var("INBOX_TRIAGE_CMD")
             .unwrap_or_else(|_| format!("agentctl-run --agent {NAME}"));
-        let home = agent_core::session::home();
         let prompts = match a.prompts.strip_prefix("~/") {
-            Some(rest) => home.join(rest),
+            Some(rest) => agent_core::session::home().join(rest),
             None => PathBuf::from(&a.prompts),
         };
         Ok(Pass {
             dry: a.dry_run,
             only: a.project.clone().unwrap_or_default(),
             reasons: a.reasons,
-            retag,
+            retag: a.retag.clone().unwrap_or_default(),
             prompts,
             max,
             env: fleet::proof::Env::from_env(),
             cmd: cmd.split_whitespace().map(String::from).collect(),
             exe: std::env::current_exe()?,
-            whys: Vec::new(),
-            tagged: 0,
-            kept: 0,
-            failed: 0,
-            linked: 0,
-            standing: 0,
-            new_epics: 0,
-            new_seen: Default::default(),
-            budget_stop: false,
+            ..Default::default()
         })
     }
 
     fn run(&mut self, a: &Args) -> i32 {
-        let (rc, count, what) = if a.priority {
-            (self.priority_pass(), self.tagged, "priority")
+        let rc = if a.priority {
+            self.priority_pass()
         } else {
-            (self.link_pass(), self.linked + self.standing, "link")
+            self.link_pass()
         };
-        let batch = fleet::budget::batch(&self.env, NAME, self.max);
-        let summary = if a.priority {
-            format!(
-                "{what}: tagged {}, left {}, refused {}, batch {batch}",
-                self.tagged, self.kept, self.failed
+        let (batch, kept, failed) = (
+            fleet::budget::batch(&self.env, NAME, self.max),
+            self.kept,
+            self.failed,
+        );
+        let (count, summary) = if a.priority {
+            (
+                self.tagged,
+                format!(
+                    "priority: tagged {}, left {kept}, refused {failed}, batch {batch}",
+                    self.tagged
+                ),
             )
         } else {
-            format!(
-                "{what}: feature {}, standing {}, new epics {}, left {}, refused {}, batch {batch}",
-                self.linked, self.standing, self.new_epics, self.kept, self.failed
-            )
+            let (l, s, n) = (self.linked, self.standing, self.new_epics);
+            (l + s, format!("link: feature {l}, standing {s}, new epics {n}, left {kept}, refused {failed}, batch {batch}"))
         };
         if let Some(f) = &a.result {
             let v = serde_json::json!({"count": count, "summary": summary, "whys": self.whys});
@@ -156,9 +142,24 @@ impl Pass {
         rc
     }
 
+    /// A pass's exit: 1 when a batch failed, else the budget stop, else 0.
+    fn verdict(&self, failed: bool) -> i32 {
+        match (failed, self.budget_stop) {
+            (true, _) => 1,
+            (_, stop) => i32::from(stop) * fleet::EX_TEMPFAIL,
+        }
+    }
+
     /// A line of the log, on stderr like the runner's `say`.
     fn say(&self, msg: &str) {
         eprintln!("{NAME}: {msg}");
+    }
+
+    /// Say `msg` and record it as the verdict's reason; 1, the failed call's exit.
+    fn fail(&mut self, msg: &str) -> i32 {
+        self.say(msg);
+        self.why(msg);
+        1
     }
 
     /// The pass's reason for a verdict that is not a clean one (`proof_why`), once each.
@@ -171,8 +172,7 @@ impl Pass {
     /// A read that did not parse fails the pass, saying what, and counts as a refusal, so a
     /// `--link` apply never deletes the answer cache of a pass that did not read.
     fn read_failed(&mut self, what: &str) {
-        self.say(&format!("{what} did not read"));
-        self.why(&format!("{what} did not read"));
+        self.fail(&format!("{what} did not read"));
         self.failed += 1;
     }
 
@@ -189,29 +189,17 @@ impl Pass {
                 Err(e) => format!("its output is not JSON: {e}"),
             },
             Ok(o) => {
-                let first = String::from_utf8_lossy(&o.stderr)
-                    .lines()
-                    .find(|l| !l.trim().is_empty())
-                    .map(|l| model::clean(l, 120))
-                    .unwrap_or_default();
-                let code = o.status.code().unwrap_or(1);
+                let err = String::from_utf8_lossy(&o.stderr);
+                let first = err.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
                 format!(
-                    "failed (exit {code}){}",
-                    if first.is_empty() {
-                        String::new()
-                    } else {
-                        format!(": {first}")
-                    }
+                    "failed (exit {}): {}",
+                    o.status.code().unwrap_or(1),
+                    model::clean(first, 120)
                 )
             }
             Err(e) => format!("did not start: {e}"),
         };
-        let line = format!(
-            "notes board --json{} {why}",
-            flags.iter().map(|f| format!(" {f}")).collect::<String>()
-        );
-        self.say(&line);
-        self.why(&line);
+        self.fail(&format!("notes board --json {} {why}", flags.join(" ")));
         None
     }
 
@@ -223,10 +211,8 @@ impl Pass {
         }
         argv.extend_from_slice(args);
         if self.dry {
-            let q: Vec<String> = argv
-                .iter()
-                .map(|a| agent_core::conf::shell_quote(a))
-                .collect();
+            let q = agent_core::conf::shell_quote;
+            let q: Vec<String> = argv.iter().map(|a| q(a)).collect();
             println!("would run: notes {}", q.join(" "));
             return true;
         }
@@ -235,7 +221,7 @@ impl Pass {
         let ok = Command::new(&self.exe)
             .args(&argv)
             .env("AGENTCTL_NAME", NAME)
-            .stdout(std::process::Stdio::null())
+            .stdout(Stdio::null())
             .status()
             .is_ok_and(|s| s.success());
         if !ok {
@@ -248,10 +234,12 @@ impl Pass {
 
     /// Tell the runner which project the pass is on (`agentctl report`), a best effort.
     fn report_item(&self, p: &str) {
-        let _ = Command::new("agentctl")
-            .args(["report", "--name", NAME, &format!("item={p}")])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
+        let item = format!("item={p}");
+        let mut c = Command::new("agentctl");
+        let _ = c
+            .args(["report", "--name", NAME, &item])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .status();
     }
 
@@ -261,13 +249,13 @@ impl Pass {
     fn walk(
         &mut self,
         rows: &[Value],
-        mut f: impl FnMut(&mut Pass, &[Value]) -> i32,
+        mut f: impl FnMut(&mut Pass, &[Value]) -> Result<(), i32>,
     ) -> (bool, bool) {
         let (mut failed, mut off) = (false, 0usize);
         while off < rows.len() {
             let size = fleet::budget::batch(&self.env, NAME, self.max).max(1) as usize;
             let end = (off + size).min(rows.len());
-            let r = f(self, &rows[off..end]);
+            let r = f(self, &rows[off..end]).err().unwrap_or(0);
             if r == CALLS_RC_CAPPED && size > 1 {
                 continue;
             }

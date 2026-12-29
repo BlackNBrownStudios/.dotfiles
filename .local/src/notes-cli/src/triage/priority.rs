@@ -10,7 +10,7 @@
 //! it never surfaces untriaged the day its release opens (ar-6525, ar-11096).
 //! `--reasons` adds every open or started row with no `#why/` and keeps the priority it has.
 
-use super::model::{answer_object, jstr};
+use super::model::{answered, jstr, numbered};
 use super::{by_line, field, grouped, Pass, READ_RC};
 use crate::reasons;
 use serde_json::Value;
@@ -38,28 +38,12 @@ pub(super) fn closest_reason(why: &str, target: &str, list: &[reasons::Reason]) 
         ("work", "low") => "upkeep",
         _ => "",
     };
-    let gives = |slug: &str| {
-        list.iter()
-            .find(|r| r.slug == slug)
-            .map(|r| r.priority.as_str())
-    };
-    if !cand.is_empty() && gives(cand) == Some(target) {
+    if list.iter().any(|r| r.slug == cand && r.priority == target) {
         return Some(cand.to_string());
     }
     list.iter()
         .find(|r| r.priority == target)
         .map(|r| r.slug.clone())
-}
-
-/// Each priority's reasons in list order, `slug, slug`, for the listing.
-fn levels(list: &[reasons::Reason]) -> HashMap<&str, String> {
-    let mut m: HashMap<&str, Vec<&str>> = HashMap::new();
-    for r in list {
-        m.entry(r.priority.as_str())
-            .or_default()
-            .push(r.slug.as_str());
-    }
-    m.into_iter().map(|(k, v)| (k, v.join(", "))).collect()
 }
 
 /// More urgent first: a smaller rank is more urgent. A word off the table ranks as `normal`.
@@ -80,28 +64,20 @@ struct Asked {
 
 impl Asked {
     fn of(r: &Value) -> Asked {
-        let has_id = r.get("id").is_some_and(|v| !v.is_null());
-        let untriaged = r.get("untriaged") == Some(&Value::Bool(true));
+        let has_id = !r.get("id").is_none_or(Value::is_null);
+        let text: String = field(r, "text").chars().take(40).collect();
+        let (id, raw) = match has_id {
+            true => (field(r, "id").to_string(), String::new()),
+            false => (
+                format!("line {} ({text})", r["line"]),
+                field(r, "raw").to_string(),
+            ),
+        };
+        let triaged = r.get("untriaged") != Some(&Value::Bool(true));
         Asked {
-            id: if has_id {
-                field(r, "id").to_string()
-            } else {
-                let t: String = field(r, "text").chars().take(40).collect();
-                format!(
-                    "line {} ({t})",
-                    r.get("line").map(|v| v.to_string()).unwrap_or_default()
-                )
-            },
-            raw: if has_id {
-                String::new()
-            } else {
-                field(r, "raw").to_string()
-            },
-            cur: if untriaged {
-                String::new()
-            } else {
-                field(r, "priority").to_string()
-            },
+            id,
+            raw,
+            cur: if triaged { field(r, "priority") } else { "" }.to_string(),
             cur_why: field(r, "prio_why").to_string(),
             open: field(r, "state") == "open",
         }
@@ -111,43 +87,34 @@ impl Asked {
 impl Pass {
     /// The rows this pass asks, from the board with `later` and `waiting` read.
     fn priority_rows(&self, board: &Value) -> Vec<Value> {
-        let list = |k: &str| {
-            board
-                .get(k)
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-        };
-        let all: Vec<Value> = [list("rows"), list("later"), list("waiting")].concat();
-        let key = |r: &Value| {
-            format!(
-                "{}\0{}\0{}",
-                field(r, "project"),
-                field(r, "owner"),
-                field(r, "raw")
-            )
-        };
-        let mut twins: HashMap<String, u32> = HashMap::new();
-        for r in all
+        let all: Vec<&Value> = ["rows", "later", "waiting"]
             .iter()
-            .filter(|r| r.get("id").is_none_or(Value::is_null))
-        {
+            .flat_map(|k| board[k].as_array().into_iter().flatten())
+            .collect();
+        let no_id = |r: &Value| r.get("id").is_none_or(Value::is_null);
+        let key = |r: &Value| ["project", "owner", "raw"].map(|k| field(r, k).to_string());
+        let mut twins: HashMap<_, u32> = HashMap::new();
+        for r in all.iter().filter(|r| no_id(r)) {
             *twins.entry(key(r)).or_default() += 1;
         }
+        let want = |r: &Value| {
+            let (state, prio) = (field(r, "state"), field(r, "priority"));
+            let untriaged = r.get("untriaged") == Some(&Value::Bool(true));
+            (state == "open" && (untriaged || (!self.retag.is_empty() && prio == self.retag)))
+                || (self.reasons
+                    && (state == "open" || state == "doing")
+                    && field(r, "prio_why").is_empty())
+        };
         all.into_iter()
-            .filter(|r| r.get("id").is_some_and(|v| !v.is_null()) || twins.get(&key(r)) == Some(&1))
             .filter(|r| {
-                let state = field(r, "state");
-                r.get("owner").is_some_and(|v| !v.is_null())
-                    && field(r, "type") != "epic"
-                    && (self.only.is_empty() || field(r, "project") == self.only)
-                    && ((state == "open"
-                        && (r.get("untriaged") == Some(&Value::Bool(true))
-                            || (!self.retag.is_empty() && field(r, "priority") == self.retag)))
-                        || (self.reasons
-                            && (state == "open" || state == "doing")
-                            && field(r, "prio_why").is_empty()))
+                (!no_id(r) || twins[&key(r)] == 1) && r.get("owner").is_some_and(|v| !v.is_null())
             })
+            .filter(|r| {
+                field(r, "type") != "epic"
+                    && (self.only.is_empty() || field(r, "project") == self.only)
+                    && want(r)
+            })
+            .cloned()
             .collect()
     }
 
@@ -157,9 +124,8 @@ impl Pass {
             return 1;
         };
         let rows = self.priority_rows(&board);
-        let mut pairs = grouped(&rows, |r| {
-            format!("{}\0{}", field(r, "project"), field(r, "owner"))
-        });
+        let key = |r: &Value| ["project", "owner"].map(|k| field(r, k)).join("\0");
+        let mut pairs = grouped(&rows, key);
         pairs.sort_by_key(|(_, v)| std::cmp::Reverse(v.len()));
         let mut failed = false;
         for (k, v) in pairs {
@@ -174,10 +140,7 @@ impl Pass {
                 return fleet::EX_TEMPFAIL;
             }
         }
-        match (failed, self.budget_stop) {
-            (false, true) => fleet::EX_TEMPFAIL,
-            (f, _) => i32::from(f),
-        }
+        self.verdict(failed)
     }
 
     /// One call gives each row of `batch` a priority and its reason, and one `ptask tag --why`
@@ -187,46 +150,34 @@ impl Pass {
     /// and the rows answered with another level's reason or an unknown one are asked once more
     /// on their own (`again`), whose wrong answers are written with that level's closest reason.
     /// Even under `--retag` the human lane's lowering is said, never written.
-    fn priority_batch(&mut self, p: &str, lane: &str, batch: &[Value], again: bool) -> i32 {
-        let list = match reasons::load() {
-            Ok(l) => l,
-            Err(e) => {
-                self.say(&format!("{e:#}"));
-                self.why(&format!("{e:#}"));
-                self.failed += 1;
-                return READ_RC;
-            }
-        };
+    fn priority_batch(
+        &mut self,
+        p: &str,
+        lane: &str,
+        batch: &[Value],
+        again: bool,
+    ) -> Result<(), i32> {
+        let list = reasons::load().map_err(|e| {
+            self.fail(&format!("{e:#}"));
+            self.failed += 1;
+            READ_RC
+        })?;
         let rows: Vec<Asked> = batch.iter().map(Asked::of).collect();
-        let lv = levels(&list);
-        let listing = self.listing(batch, &rows, &lv);
+        let listing = self.listing(batch, &rows, &list);
         let label = format!(
             "{p} ({lane}) priority{}",
             if again { ", asked again" } else { "" }
         );
-        let answers = match self.ask(
-            "priority.md",
-            &[("p", p), ("lane", lane), ("listing", &listing)],
-            rows.len(),
-            &label,
-        ) {
-            Ok(a) => a,
-            Err(rc) => return rc,
-        };
-        let mut seen = vec![false; rows.len() + 1];
+        let vars = [("p", p), ("lane", lane), ("listing", listing.as_str())];
+        let answers = self.ask("priority.md", &vars, rows.len(), &label)?;
         let mut redo: Vec<usize> = Vec::new();
-        for line in &answers {
-            let Some((n, v)) = answer_object(line) else {
-                continue;
-            };
-            if n < 1 || n as usize > rows.len() || seen[n as usize] {
-                continue; // one answer per row
-            }
-            seen[n as usize] = true;
+        let given = answered(&answers, rows.len());
+        self.kept += (rows.len() - given.len()) as u32;
+        for (i, v) in given {
             let (prio, why) = (jstr(v.get("priority")), jstr(v.get("why")));
-            let a = &rows[n as usize - 1];
+            let a = &rows[i];
             match self.settle(&list, a, (prio, why), (p, lane), again) {
-                Settled::Ask => redo.push(n as usize - 1),
+                Settled::Ask => redo.push(i),
                 Settled::Skip => {}
                 Settled::Write(why) => {
                     let sel: Vec<&str> = if a.raw.is_empty() {
@@ -240,46 +191,42 @@ impl Pass {
                 }
             }
         }
-        self.kept += seen[1..].iter().filter(|s| !**s).count() as u32;
         if redo.is_empty() {
-            return 0;
+            return Ok(());
         }
         // The second ask is smaller than the batch the budget sized, so a cap or a failed answer
         // on it is not the batch's, whose answers are written: its rows wait for the next pass.
         // Only a budget stop carries up, so the walk stops there.
         let again_batch: Vec<Value> = redo.iter().map(|i| batch[*i].clone()).collect();
         match self.priority_batch(p, lane, &again_batch, true) {
-            r if r == fleet::EX_TEMPFAIL || r == READ_RC => r,
-            _ => 0,
+            Err(r) if r == fleet::EX_TEMPFAIL || r == READ_RC => Err(r),
+            _ => Ok(()),
         }
     }
 
     /// The numbered rows the model reads: `n. [id] text`, each carrying what it keeps.
-    fn listing(&self, batch: &[Value], rows: &[Asked], lv: &HashMap<&str, String>) -> String {
-        batch
-            .iter()
-            .zip(rows)
+    fn listing(&self, batch: &[Value], rows: &[Asked], list: &[reasons::Reason]) -> String {
+        let line = |i: usize, (r, a): (&Value, &Asked)| {
+            let id = r.get("id").and_then(Value::as_str).unwrap_or("-");
+            let note = if self.reasons && !a.cur.is_empty() && a.cur != self.retag {
+                let slugs: Vec<&str> = list
+                    .iter()
+                    .filter(|x| x.priority == a.cur)
+                    .map(|x| x.slug.as_str())
+                    .collect();
+                format!("(keeps #{}: {}) ", a.cur, slugs.join(", "))
+            } else if field(r, "state") == "doing" && a.cur.is_empty() {
+                "(started, never below #normal) ".to_string()
+            } else {
+                String::new()
+            };
+            numbered(i, id, &note, field(r, "text"))
+        };
+        let lines: Vec<String> = (batch.iter().zip(rows))
             .enumerate()
-            .map(|(i, (r, a))| {
-                let id = r.get("id").and_then(Value::as_str).unwrap_or("-");
-                let note = if self.reasons && !a.cur.is_empty() && a.cur != self.retag {
-                    format!(
-                        "(keeps #{}: {}) ",
-                        a.cur,
-                        lv.get(a.cur.as_str()).map_or("", String::as_str)
-                    )
-                } else if field(r, "state") == "doing" && a.cur.is_empty() {
-                    "(started, never below #normal) ".to_string()
-                } else {
-                    String::new()
-                };
-                format!("{}. [{id}] {note}{}", i + 1, field(r, "text"))
-                    .chars()
-                    .take(300)
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+            .map(|(i, p)| line(i, p))
+            .collect();
+        lines.join("\n")
     }
 
     /// What one answer comes to: write its reason, skip the row, or ask it again on its own.
@@ -293,12 +240,10 @@ impl Pass {
     ) -> Settled {
         let (mut prio, mut why) = answer;
         let (p, lane) = at;
-        let reason_prio = |w: &str| {
-            list.iter()
-                .find(|r| r.slug == w)
-                .map(|r| r.priority.clone())
-        };
-        let mut want = reason_prio(&why);
+        let mut want = list
+            .iter()
+            .find(|r| r.slug == why)
+            .map(|r| r.priority.clone());
         // --reasons adds a reason and keeps the priority a row has, whoever set it, unless --retag names that priority.
         if self.reasons && !a.cur.is_empty() && a.cur != self.retag {
             if want.as_deref() == Some(a.cur.as_str()) {
@@ -307,13 +252,12 @@ impl Pass {
                 return Settled::Ask;
             } else {
                 let closest = closest_reason(&why, &a.cur, list);
-                let what = if want.is_none() {
-                    format!(
+                let what = match want {
+                    None => format!(
                         "answered #why/{}, which is not on the reasons list",
                         if why.is_empty() { "none" } else { &why }
-                    )
-                } else {
-                    format!("would go #{} -> #{prio} (#why/{why})", a.cur)
+                    ),
+                    Some(_) => format!("would go #{} -> #{prio} (#why/{why})", a.cur),
                 };
                 let written = closest
                     .as_ref()
@@ -328,10 +272,7 @@ impl Pass {
                 why = closest.unwrap_or_default();
             }
         }
-        if want.as_deref() != Some(prio.as_str()) || want.is_none() {
-            return Settled::Skip;
-        }
-        if prio == a.cur && why == a.cur_why {
+        if want.as_deref() != Some(prio.as_str()) || (prio == a.cur && why == a.cur_why) {
             return Settled::Skip;
         }
         if self.reasons && lane == "human" && !a.cur.is_empty() && rank(&prio) > rank(&a.cur) {
