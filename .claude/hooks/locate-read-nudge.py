@@ -15,7 +15,7 @@ to the file between, gets the second line, naming that call: the lines are alrea
 is `tool_calls.reread_pair`, the rule `reread_same_lines` counts (reread_share 0.039 against a 0.03
 max, 2026-12-23: 1,889 re-reads in 7 days, 63.5% sed -n, ar-11608). A located read gets only the first line.
 
-hook.locate-read-nudge.MODE: deny (the default) prints the nudge, off skips the hook. Fail-open: any error prints nothing.
+Fail-open: any error prints nothing.
 """
 import os
 import sys
@@ -70,4 +70,4 @@ def nudge_text(data):
 
 
 if __name__ == "__main__":
-    hooklib.run(nudge_text, "locate-read-nudge", emit=hooklib.context)
+    hooklib.run(nudge_text, emit=hooklib.context)
