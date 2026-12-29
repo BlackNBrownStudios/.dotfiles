@@ -87,8 +87,7 @@ pub fn subtract(c: &Ctx) -> Gate {
 /// Each "After deploy:" line of the body is one shell command (body::deploy_cmds holds the rule and its why), so
 /// deploy_steps files it as a deploy-step job: a prose line went in as a session item that took a slot (ar-12004).
 /// And each dated `at:` hold is still ahead (body::past_holds): a past one holds nothing, so its step would run at the
-/// merge, before what it waits on (ar-11811). The factory order runs this gate before the checks and again after them,
-/// so a hold that passed before a long wait is read again at the merge.
+/// merge, before what it waits on (ar-11811).
 // gate: al-deploy-cmd-gate
 pub fn deploy_cmd(c: &Ctx) -> Gate {
     // gate: al-deploy-cmd-gate
@@ -98,7 +97,7 @@ pub fn deploy_cmd(c: &Ctx) -> Gate {
     }
     let past = body::past_holds(&c.body, crate::clock::now());
     if !past.is_empty() {
-        // gate: al-past-hold-gate
+        // gate: al-deploy-cmd-gate
         return fail(
             "deploy-cmd",
             format!(
