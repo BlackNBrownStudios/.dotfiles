@@ -63,15 +63,17 @@ KNOWLEDGE_HINT_CONF="${KNOWLEDGE_HINT_CONF:-$(dirname "$0")/knowledge-hint.conf}
 # reference pages never show. A failed or slow kblab call prints nothing and says so on stderr.
 knowledge_hint() {
   local query k v min="" words="" max="" chars="" secs="" rows names name summary list line out="" rc=0
-  [ -r "$KNOWLEDGE_HINT_CONF" ] && command -v kblab >/dev/null 2>&1 || return 0
-  while IFS='=' read -r k v; do
+  [ -r "$KNOWLEDGE_HINT_CONF" ] && command -v kblab >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 || return 0
+  # The last line counts with or without its newline.
+  while IFS='=' read -r k v || [ -n "$k" ]; do
     case "$k" in MIN_SCORE) min=$v ;; QUERY_WORDS) words=$v ;; MAX_PAGES) max=$v ;; SUMMARY_CHARS) chars=$v ;; TIMEOUT_S) secs=$v ;; esac
   done < "$KNOWLEDGE_HINT_CONF"
   [[ "$min" =~ ^[0-9]+(\.[0-9]+)?$ && "$secs" =~ ^[0-9]+(\.[0-9]+)?$ && "$words$max$chars" =~ ^[0-9]+$ && -n "$words" && -n "$max" && -n "$chars" ]] ||
     { echo "session-preflight: $KNOWLEDGE_HINT_CONF lacks a number for one of its keys, so no hub page is named" >&2; return 0; }
   query=$(tr -s '[:space:]' '\n' <<<"$1" | awk -v n="$words" 'NF && !seen[$0]++ { printf "%s%s", (k++ ? " " : ""), $0; if (k == n) exit }')
   [ -n "$query" ] || return 0
-  rows=$(timeout "$secs" kblab knowledge search --json -n 8 "$query" 2>/dev/null) || rc=$?
+  # 20 sections, so pages the filter below drops (other projects', subjects') cannot crowd out a core one.
+  rows=$(timeout "$secs" kblab knowledge search --json -n 20 -- "$query" 2>/dev/null) || rc=$?
   # bounded: min and max are numbers the conf check above passed
   names=$(jq -r --argjson min "$min" --argjson max "$max" --arg own "projects/$2/" '
     [.[] | select(.score > $min and ((.name | startswith("core/")) or (.name | startswith($own)))) | .name]
@@ -82,13 +84,18 @@ knowledge_hint() {
   fi
   while IFS= read -r name; do
     [ -n "$name" ] || continue
+    # A page whose summary cannot be read is still named, without it.
     if ! list=$(timeout "$secs" kblab knowledge list "${name%/*}" --json 2>/dev/null) ||
        ! summary=$(jq -r --arg n "$name" 'first(.[] | select(.name == $n) | .summary // "") | gsub("\\s+"; " ")' <<<"$list" 2>/dev/null); then
-      echo "session-preflight: kblab knowledge list ${name%/*} failed or took over ${secs} s, so no hub page is named" >&2
-      return 0
+      echo "session-preflight: kblab knowledge list ${name%/*} failed or took over ${secs} s, so $name is named without its summary" >&2
+      summary=""
     fi
-    # Cut at the last word end before the limit.
-    [ "${#summary}" -le "$chars" ] || { summary="${summary:0:$chars}"; summary="${summary% *}..."; }
+    # Cut at the last word end before the limit (a cut that falls on one keeps its last word).
+    if [ "${#summary}" -gt "$chars" ]; then
+      local cut="${summary:0:$chars}"
+      [ "${summary:$chars:1}" = " " ] || [[ "$cut" != *" "* ]] || cut="${cut% *}"
+      summary="${cut% }..."
+    fi
     line="Hub page for this work: \`kblab knowledge show $name\`${summary:+: $summary}"
     out+="${out:+$'\n'}$line"
   done <<<"$names"
@@ -106,7 +113,6 @@ first_prompt_lessons() {
   { mkdir -p "$SHOWN_DIR" && : > "$SHOWN_DIR/$sid.done"; } 2>/dev/null || return 0
   # shellcheck disable=SC2064 # sid is a plain token (valid_sid), fixed now on purpose
   trap "rm -f '$SHOWN_DIR/$sid'" EXIT
-  command -v lessons >/dev/null 2>&1 || return 0
   project=$(resolve_project_name "$PROJECT_DIR")
   file="$(store lessons)/$project.md"
   # A dispatched session's lessons match its item's title, as SessionStart's do: its first prompt is
@@ -129,7 +135,8 @@ first_prompt_lessons() {
       return 0
     fi
   fi
-  pick=$(lessons pick -n 3 --matched "$file" "$query" 2>/dev/null || true)
+  pick=""
+  ! command -v lessons >/dev/null 2>&1 || pick=$(lessons pick -n 3 --matched "$file" "$query" 2>/dev/null || true)
   # `lessons log` counts the lines after the header, so the header says how many are left.
   pick=$(awk -v sf="$SHOWN_DIR/$sid" -v on="$on" 'BEGIN { while ((getline l < sf) > 0) seen[l] = 1 }
     NR == 1 { next }
@@ -152,8 +159,10 @@ first_prompt_lessons() {
   # against the context its first ones had, and the hub pages were not in it (ar-11588).
   if [ "$(jq -r '.from // empty' <<<"$item_json" 2>/dev/null)" != canary ]; then
     hint=$(knowledge_hint "$query" "$project")
-    if [ -n "$hint" ] && [ $(( $(bytes "$pick") + $(bytes "$hint") + 1 )) -le "$PREFLIGHT_BUDGET" ]; then
+    if [ -n "$hint" ] && [ $(( $(bytes "$pick") + $(bytes "$hint") + 1 + PREFLIGHT_RESERVE )) -le "$PREFLIGHT_BUDGET" ]; then
       pick="$pick${pick:+$'\n'}$hint"
+    elif [ -n "$hint" ]; then
+      echo "session-preflight: the first prompt's lessons and plans leave no room in the ${PREFLIGHT_BUDGET} B budget, so no hub page is named" >&2
     fi
   fi
   [ -n "$pick" ] || return 0

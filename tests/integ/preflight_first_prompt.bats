@@ -170,15 +170,15 @@ prompt() { # SID PROMPT
 }
 
 # hub_fixture: the hint's conf beside the hook and a kblab that answers `knowledge search` with
-# $SANDBOX/search.json (each query it got appended to $SANDBOX/queries) and `knowledge list <d>`
-# with $SANDBOX/list.json; a $SANDBOX/fail file makes search fail.
+# $SANDBOX/search.json (the arguments after `search` appended to $SANDBOX/queries) and `knowledge list <d>`
+# with $SANDBOX/list.json; a $SANDBOX/fail file makes search fail, a $SANDBOX/listfail one list.
 hub_fixture() {
   cp "$REPO_ROOT/.config/shared-hooks/knowledge-hint.conf" "$DEPLOY/"
   cat > "$SANDBOX/bin/kblab" <<STUB
 #!/usr/bin/env bash
 case "\$2" in
-  search) [ ! -e "$SANDBOX/fail" ] || exit 1; printf '%s\n' "\${!#}" >> "$SANDBOX/queries"; cat "$SANDBOX/search.json" ;;
-  list) cat "$SANDBOX/list.json" ;;
+  search) [ ! -e "$SANDBOX/fail" ] || exit 1; printf '%s\n' "\${*:3}" >> "$SANDBOX/queries"; cat "$SANDBOX/search.json" ;;
+  list) [ ! -e "$SANDBOX/listfail" ] || exit 1; cat "$SANDBOX/list.json" ;;
 esac
 STUB
   chmod +x "$SANDBOX/bin/kblab"
@@ -206,9 +206,22 @@ hint_lines() { jq -r .hookSpecificOutput.additionalContext <<<"$1" | grep '^Hub 
   assert_line --index 1 --regexp '^Hub page for this work: `kblab knowledge show projects/repo/release`: (word ){39}word\.\.\.$'
   [ "${#lines[@]}" = 2 ] || fail "more than 2 pages: $output"
   [[ "$output" != *other/secret* && "$output" != *health* && "$output" != *deploys* ]] || fail "a page that never shows: $output"
-  # The query is the prompt's first 12 distinct words.
+  # The query is the prompt's first 12 distinct words, after `--`.
   run cat "$SANDBOX/queries"
-  assert_output "why is ci red on the waybar chip width 1 2 3"
+  assert_output -- "--json -n 20 -- why is ci red on the waybar chip width 1 2 3"
+}
+
+@test "a prompt that starts with a dash is a query, a conf with no final newline reads whole, a page with no summary is still named" {
+  hub_fixture
+  printf '%s' "$(cat "$DEPLOY/knowledge-hint.conf")" > "$DEPLOY/knowledge-hint.conf"
+  touch "$SANDBOX/listfail"
+  run --separate-stderr prompt h7 "- fix the flaky check on main"
+  assert_success
+  run hint_lines "$output"
+  assert_line --index 0 'Hub page for this work: `kblab knowledge show core/ops/ci`'
+  assert_line --index 1 'Hub page for this work: `kblab knowledge show projects/repo/release`'
+  run cat "$SANDBOX/queries"
+  assert_output -- "--json -n 20 -- - fix the flaky check on main"
 }
 
 @test "no page over the cut-off, a failed search and no conf add no hub page; a canary item gets none" {
@@ -243,5 +256,5 @@ hint_lines() { jq -r .hookSpecificOutput.additionalContext <<<"$1" | grep '^Hub 
   run hint_lines "$output"
   assert_output 'Hub page for this work: `kblab knowledge show core/ops/ci`: How CI runs and fails'
   run cat "$SANDBOX/queries"
-  assert_output "fix the ci red"
+  assert_output -- "--json -n 20 -- fix the ci red"
 }
