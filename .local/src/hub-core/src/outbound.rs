@@ -11,8 +11,6 @@ use serde_json::Value;
 
 use crate::costs::DAY;
 
-/// An item in review longer than this turns Marketing amber (the plan's telemetry rule).
-pub const STALE_DAYS: i64 = 7;
 /// How far back the tab lists a sent item.
 pub const SENT_DAYS: i64 = 30;
 
@@ -118,11 +116,6 @@ impl Item {
             }
         };
         self.state = state.into();
-    }
-
-    /// Days it has waited on its review ask, at `now`.
-    pub fn waited_days(&self, now: i64) -> Option<i64> {
-        (self.state == "review").then_some((now - self.asked?) / DAY)
     }
 }
 
@@ -330,8 +323,6 @@ mod tests {
             (b.ask_id.as_str(), b.verdict.as_str(), b.url.as_str()),
             ("Ef34Gh", "hand", "https://bsky.app/x")
         );
-        assert_eq!(items[0].waited_days(T0), Some(14));
-        assert_eq!(b.waited_days(T0), None, "only an item in review waits");
         // the last metrics event replaces the numbers, it does not merge into them
         assert_eq!(b.results, "9 wishlist adds 7d, so far to 2026-11-16");
         assert!(items[0].results.is_empty());

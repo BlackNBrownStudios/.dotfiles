@@ -502,6 +502,36 @@ fn marketing_ledger(dept: &str, paths: &Paths, key: &str) -> Result<Vec<Item>, S
     outbound::read(&paths.outbound, key)
 }
 
+/// The HTTP status `url` answers with, redirects followed.
+fn probe(runner: &dyn Runner, url: &str) -> Result<u16, String> {
+    let out = runner.run(&crate::session_actions::argv(&[
+        "curl",
+        "-sS",
+        "-o",
+        "/dev/null",
+        "-w",
+        "%{http_code}",
+        "-m",
+        PROBE_SECS,
+        "-L",
+        url,
+    ]))?;
+    out.trim()
+        .parse::<u16>()
+        .ok()
+        .filter(|c| *c > 0)
+        .ok_or_else(|| format!("no answer from {url}"))
+}
+
+/// A probe's words: met on 2xx or 3xx.
+fn probed(code: &Result<u16, String>) -> (bool, String) {
+    match code {
+        Ok(c) if (200..400).contains(c) => (true, format!("answers {c}")),
+        Ok(c) => (false, format!("answers {c}")),
+        Err(e) => (false, e.clone()),
+    }
+}
+
 /// One line of `Coverage::says`: the store `what` was not read, and why.
 fn unread(why: &str, what: &str) -> Shown {
     Shown::note(&State::NotRead(why.into()).sentence(what))
@@ -731,7 +761,6 @@ fn dept(
             Shown::note(&State::NotRead(e).sentence("outbound ledger")),
         ),
     };
-    needs.extend(ledger_needs(&items, now));
     let fed = pipes.iter().any(|p| !p.shared && p.found == FOUND)
         || checks.iter().any(|c| c.state == MET)
         || numbers.as_ref().is_some_and(|n| !n.is_empty())
@@ -784,30 +813,6 @@ fn numbers_says<T>(numbers: Option<&[T]>) -> Shown {
         Some([]) => Shown::note(reading::NO_DATA),
         Some(_) => Shown::default(),
     }
-}
-
-/// What the ledger asks of the human: each draft that has waited `STALE_DAYS` on review (a
-/// fresh one is on Waiting and in Outbound), and each one approved for a hand post.
-fn ledger_needs(items: &[Item], now: i64) -> Vec<Need> {
-    let mut out = vec![];
-    for i in items {
-        let what = format!("{} \"{}\" on {}", i.kind, i.title.full(), i.channel);
-        match (i.state.as_ref(), i.waited_days(now)) {
-            ("review", Some(w)) if w >= outbound::STALE_DAYS => out.push(Need {
-                level: Level::Warn,
-                says: Shown::note(&format!(
-                    "{what} has waited {w} days on your review (ask {})",
-                    i.ask_id
-                )),
-            }),
-            ("approved", _) if i.verdict == "hand" => out.push(Need {
-                level: Level::Warn,
-                says: Shown::note(&format!("{what} is approved: post it by hand")),
-            }),
-            _ => {}
-        }
-    }
-    out
 }
 
 fn numbers_of(series: &[Series], project: &str, dept: &str) -> Vec<Number> {
