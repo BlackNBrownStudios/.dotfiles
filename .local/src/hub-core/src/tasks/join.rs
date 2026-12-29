@@ -299,9 +299,9 @@ pub const SOURCED: [&str; 3] = ["inbox", "backlog", "done"];
 /// feed's local day. None for an id that is no stage.
 pub fn preset(stage: &str, today: &str) -> Option<String> {
     Some(match stage {
-        // The open agent rows nothing has picked up: notes' `totals.backlog`, never a held or parked
-        // row, nor one a `run:` marker says is doing with no live item behind it.
-        "backlog" => "stage:backlog owner:agent state:open".to_string(),
+        // The agent rows nothing has picked up (`Totals::board`'s `not_started`), one that cannot
+        // start yet included; never one a `run:` marker says is doing with no live item behind it.
+        "backlog" => "stage:backlog owner:agent -state:doing".to_string(),
         "done" => format!("stage:done closed:{today}"),
         "active" => ACTIVE.map(|s| format!("stage:{}", stage_of(s))).join(" "),
         s if PRESET_STAGES.contains(&s) => format!("stage:{s}"),

@@ -161,13 +161,13 @@ SH
   pipeline_fixture
   run "$SUBJECT" pipeline --json
   assert_success
-  # the fixture feed's totals.backlog, whatever rows it lists
+  # the fixture feed's totals.board, whatever rows it lists
   assert_equal "$(jq -c '.steps[] | select(.step == "backlog") | .wip' <<<"$output")" 2
   # NEGATIVE CONTROL: with no profile the ages cannot be read, so the step reads null, never a bare count
   run env BENCH_PROFILE= "$SUBJECT" pipeline --json
   assert_success
   assert_equal "$(jq -c '.steps[] | select(.step == "backlog") | .wip' <<<"$output")" null
-  # NEGATIVE CONTROL: a feed that carries no totals.backlog is no count either, never the rows counted here
+  # NEGATIVE CONTROL: a feed that carries no totals.board is no count either, never the rows counted here
   jq -c 'del(.totals)' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   run "$SUBJECT" pipeline --json
   assert_equal "$(jq -c '.steps[] | select(.step == "backlog") | .wip' <<<"$output")" null

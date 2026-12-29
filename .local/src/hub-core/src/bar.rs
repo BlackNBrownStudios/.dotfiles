@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::display::Shown;
 use crate::flow;
+use crate::holder;
 use crate::home::FLEET_STATE_STALE_SECS;
 use crate::queue::{self, Candidates, Queue, Stats};
 use crate::reading::State as Reading;
@@ -44,15 +45,6 @@ const HERE: &str = "local";
 
 /// The cleared board candidates sent: what dispatch would promote after the ready items.
 pub const CANDIDATES_SENT: usize = 3;
-
-/// How long the read of the lease holder's retained bar listens once subscribed, and how long the
-/// whole read may take, connect included: chain.sh's WAIT_SECS and its timeout (retained copies
-/// arrive with the subscribe, so 1 s reads them all).
-const BROKER_WAIT_SECS: &str = "1";
-const BROKER_TIMEOUT_SECS: &str = "4";
-
-/// The broker port when neither the env nor agent-mqtt.env names one.
-const BROKER_PORT: &str = "1883";
 
 /// One live session, the fields of its `SessionRow` a hover line needs.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -488,7 +480,7 @@ fn chain_of(bar: &Bar, queue: &Queue, reads: &ChainReads, now: i64) -> crate::ch
     let rail = flow::Rail::build(
         Some(queue),
         Some(&reads.pipeline),
-        reads.board,
+        reads.board.clone(),
         &reads.stages,
         now,
     );
@@ -699,7 +691,12 @@ pub fn gather() -> Bar {
 /// builds it here (`gather`).
 pub fn document() -> Value {
     use crate::session_actions::System;
-    document_with(&System, broker(), gather, chrono::Utc::now().timestamp())
+    document_with(
+        &System,
+        holder::broker(),
+        gather,
+        chrono::Utc::now().timestamp(),
+    )
 }
 
 /// `document` over a runner, the broker `host:port` (Err: why none) and the local build.
@@ -709,12 +706,10 @@ fn document_with(
     local: impl FnOnce() -> Bar,
     now: i64,
 ) -> Value {
-    // fleet-lease held: 0 this machine holds it, 1 another does, 2 none known.
-    let held = run.output(&crate::session_actions::argv(&["fleet-lease", "held"]));
-    if !matches!(held, Ok((1, _))) {
+    if !holder::elsewhere(run) {
         return serde_json::to_value(local()).unwrap_or_default();
     }
-    match broker.and_then(|b| holder_bar(run, &b)) {
+    match broker.and_then(|b| holder::sent(run, &b, holder::BAR)) {
         Ok(mut doc) => {
             let age = now - doc["as_of"].as_i64().unwrap_or(0);
             if age > FLEET_STATE_STALE_SECS {
@@ -735,91 +730,6 @@ fn document_with(
             serde_json::to_value(bar).unwrap_or_default()
         }
     }
-}
-
-/// The newest retained `agents/+/summary/bar` on the broker `host:port`. Only the lease holder sends
-/// it, but a former holder switched off keeps its retained copy, so the newest `as_of` wins (chain.sh
-/// reads it the same way).
-fn holder_bar(run: &dyn crate::session_actions::Runner, broker: &str) -> Result<Value, String> {
-    let (host, port) = broker.rsplit_once(':').unwrap_or((broker, BROKER_PORT));
-    // --retained-only ends the read once the retained copies arrive; -W bounds the listen, and
-    // timeout a broker that never answers the connect.
-    let argv = crate::session_actions::argv(&[
-        "timeout",
-        BROKER_TIMEOUT_SECS,
-        "mosquitto_sub",
-        "-h",
-        host,
-        "-p",
-        port,
-        "-v",
-        "-t",
-        "agents/+/summary/bar",
-        "--retained-only",
-        "-W",
-        BROKER_WAIT_SECS,
-    ]);
-    // mosquitto_sub exits 27 when -W ends; timeout exits 127 when it cannot start mosquitto_sub.
-    let (code, out) = run.output(&argv)?;
-    newest_bar(&out).ok_or_else(|| match code {
-        0 | 27 => format!("no summary/bar on {host}:{port}"),
-        127 => "mosquitto_sub is not installed".to_string(),
-        _ => format!("cannot reach the broker {host}:{port}"),
-    })
-}
-
-/// The bar document with the newest `as_of` among `mosquitto_sub -v` lines (`<topic> <payload>`).
-fn newest_bar(lines: &str) -> Option<Value> {
-    lines
-        .lines()
-        .filter_map(|l| {
-            let (topic, body) = l.split_once(' ')?;
-            let host = topic
-                .strip_prefix("agents/")?
-                .strip_suffix("/summary/bar")?;
-            if host.is_empty() || host.contains('/') {
-                return None;
-            }
-            let doc: Value = serde_json::from_str(body).ok()?;
-            (doc["as_of"].is_i64() && doc["errors"].is_array()).then_some(doc)
-        })
-        .max_by_key(|d| d["as_of"].as_i64())
-}
-
-/// The broker as `host:port`: `AGENT_MQTT_HOST`/`AGENT_MQTT_PORT`, else the lines of
-/// `$AGENT_MQTT_CONF` (default `${XDG_CONFIG_HOME:-~/.config}/agent-mqtt.env`), as chain.sh reads it.
-fn broker() -> Result<String, String> {
-    let conf = std::env::var_os("AGENT_MQTT_CONF")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .filter(|d| !d.is_empty())
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| agent_core::session::home().join(".config"))
-                .join("agent-mqtt.env")
-        });
-    let text = std::fs::read_to_string(&conf).unwrap_or_default();
-    broker_of(
-        std::env::var("AGENT_MQTT_HOST").ok(),
-        std::env::var("AGENT_MQTT_PORT").ok(),
-        &text,
-    )
-    .ok_or_else(|| format!("no broker: set AGENT_MQTT_HOST in {}", conf.display()))
-}
-
-/// `host:port` from the env values, else from the conf text's `KEY=value` lines; port 1883 by default.
-fn broker_of(host: Option<String>, port: Option<String>, conf: &str) -> Option<String> {
-    let line = |k: &str| {
-        conf.lines()
-            .find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
-            .map(|v| v.trim().to_string())
-    };
-    let set = |v: Option<String>| v.filter(|v| !v.is_empty());
-    let host = set(host).or_else(|| set(line("AGENT_MQTT_HOST")))?;
-    let port = set(port)
-        .or_else(|| set(line("AGENT_MQTT_PORT")))
-        .unwrap_or_else(|| BROKER_PORT.into());
-    Some(format!("{host}:{port}"))
 }
 
 #[cfg(test)]

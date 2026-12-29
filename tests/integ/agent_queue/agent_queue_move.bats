@@ -160,6 +160,9 @@ load 'common'
   AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked: prerequisite untriaged" --ask d1
   assert_failure
   assert_output --partial "from its own session with no --gate"
+  # `kblab item return` from the session: its runner clears the id, and the derived item says whose it is (ar-11243).
+  AGENT_CALLER_FAKE='{"kind":"session","claude":true,"session":"s9","item":"blk"}' run "$AQ" return blk --why "blocked"
+  assert_failure; assert_output --partial "from its own session with no --gate"
   # An answered ask holds nothing, and a tag that is no gate holds nothing either.
   AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked" --gate ask/d1
   assert_failure; assert_output --partial "already clear"
