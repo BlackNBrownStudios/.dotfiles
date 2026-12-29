@@ -39,6 +39,35 @@ def cwd_of(data):
     return data.get("cwd") or os.getcwd()
 
 
+_SCRATCH = None  # the scratch roots, normalised and resolved, built on first need
+
+
+def scratch(p):
+    """True when path p sits under a scratch root (the global scratch rule): /tmp, /var/tmp, /dev,
+    ~/.cache, $TMPDIR and $XDG_CACHE_HOME, as written or resolved."""
+    global _SCRATCH
+    if _SCRATCH is None:
+        roots = ["/tmp", "/var/tmp", "/dev", os.path.expanduser("~/.cache")]
+        roots += [os.environ[k] for k in ("TMPDIR", "XDG_CACHE_HOME") if os.environ.get(k)]
+        _SCRATCH = {f(r).rstrip("/") + "/" for r in roots for f in (os.path.normpath, os.path.realpath)}
+    return any((c + "/").startswith(r) for c in (p, os.path.realpath(p)) for r in _SCRATCH)
+
+
+def scratch_repo(d):
+    """True when the repo at d is scratch: its common git dir is (a linked worktree in /tmp of a real
+    clone shares that clone's stash, config and hooks, so it is not), or d is while it holds no repo
+    (`git init $(mktemp -d)` earlier in the same command)."""
+    if not d:
+        return False
+    import subprocess
+    common = ""
+    if os.path.isdir(d):
+        r = subprocess.run(["git", "-C", d, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           capture_output=True, text=True, timeout=3)
+        common = r.stdout.strip() if r.returncode == 0 else ""
+    return scratch(common or d)
+
+
 CONFIG_VALUE_OPTS = {"-f", "--file", "--blob", "--type", "--default", "--comment", "--value"}
 CONFIG_READ = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list"}
 

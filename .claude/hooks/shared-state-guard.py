@@ -14,6 +14,11 @@ makes every later commit of the clone author as it (2026-12-12: a probe's `v <v@
 days of playground commits). Denied: setting a `user.*` key in a repo's config (not `--global`,
 `--system` or `--file`), naming `git -c`. A read and an unset pass.
 
+Both git rules pass in a scratch repo (hooklib.scratch_repo: /tmp, $TMPDIR, ~/.cache...): one whose
+common git dir is scratch, or a scratch dir with no repo yet (`git init $(mktemp -d)` in the same
+command). No other session shares its stash or config. A linked worktree in /tmp of a real clone
+shares that clone's, so it is still denied (ar-11899).
+
 An agentctl runner is switched off in its conf: `systemctl --user stop`, `kill`, `disable` or `mask`
 of an `agentctl-*` timer, an `agentctl@*` service or an `agentctl*` pattern is undone by the next `agentctl reload` from any
 session (2026-11-10: a stopped comms timer was re-armed and work mail reached a non-work-safe
@@ -124,7 +129,9 @@ def identity_key(args):
 
 def check(head, argv, env, cwd):
     if head == "git":
-        _, i = FORGE.git_verb(cwd, argv)
+        d, i = FORGE.git_verb(cwd, argv)
+        if i < len(argv) and argv[i] in ("stash", "config") and hooklib.scratch_repo(d):
+            return None
         if i < len(argv) and argv[i] == "stash":
             r = stash_refusal(argv[i + 1 :])
             if r:
