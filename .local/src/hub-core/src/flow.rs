@@ -642,8 +642,8 @@ fn sourced(
         // The items that can start now, the rows its click lists; a held one is the subline's.
         "queued" => (
             queue
-                .filter(|q| q.list_read())
-                .map(|q| q.queued_counts().ready.to_string()),
+                .and_then(|q| q.queued_counts())
+                .map(|c| c.ready.to_string()),
             queue_to("ready"),
             queue_to("ready"),
         ),
@@ -1119,7 +1119,7 @@ impl Ctx<'_> {
             n.subs.extend(oldest_pr(q, at_time));
         }
         let part = match n.key.as_str() {
-            "queued" => Some((q.queued_counts().held as u64, "held", false)),
+            "queued" => q.queued_counts().map(|c| (c.held as u64, "held", false)),
             "running" => Some((q.stuck_running(at_time) as u64, "stuck", true)),
             _ => None,
         };

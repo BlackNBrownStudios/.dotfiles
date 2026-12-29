@@ -18,7 +18,7 @@ use std::borrow::Cow;
 use crate::display::{Fact, Shown};
 use crate::home::{self, Running};
 use crate::links::{Kind, Link};
-use crate::queue::{Item, Queue, State};
+use crate::queue::{Item, Queue, State, Wait};
 use crate::session_actions::Runner;
 use crate::table::Val;
 use crate::tasks::Feed;
@@ -450,8 +450,11 @@ pub struct Card {
     /// Rows tagged `#urgent` or `#high` among the ones `progress.open` counts.
     pub hot: usize,
     pub running: Vec<Running>,
-    /// Queued items something holds: a date, another item, an ask, a hold (`Item::held_by`).
+    /// Queued items held on an ask, the human's answer due.
     pub waiting: usize,
+    /// Queued items anything else holds: a date, another item, a hold (`Item::held_by`). Nobody
+    /// works or owes them now, so they put no project in flight.
+    pub held: usize,
     /// Every other queued item; each can start.
     pub queued: usize,
     /// Queue items closed since local midnight, shipped and checks (`queue::done_today`).
@@ -1087,7 +1090,8 @@ pub fn build(
         }
         for i in q.items.iter().filter(|i| i.state == State::Queued) {
             match owner(i, &labs).and_then(|o| at(&mut cards, &o)) {
-                Some(k) if i.held_by().is_some() => cards[k].waiting += 1,
+                Some(k) if i.waits_on() == Some(Wait::Ask) => cards[k].waiting += 1,
+                Some(k) if i.held_by().is_some() => cards[k].held += 1,
                 Some(k) => {
                     let c = &mut cards[k];
                     c.queued += 1;
@@ -1143,13 +1147,16 @@ pub fn summary(c: &Card) -> Vec<String> {
     ]
 }
 
-/// The card's queue in one line, at the head of `counts`: `1 running, 0 waiting, 2 queued`.
+/// The card's queue in one line, at the head of `counts`: `1 running, 0 waiting, 2 queued`, and the
+/// held ones when there are some.
 fn queue(c: &Card) -> String {
+    let held = (c.held > 0).then(|| format!(", {} held", c.held));
     format!(
-        "{} running, {} waiting, {} queued",
+        "{} running, {} waiting, {} queued{}",
         c.running.len(),
         c.waiting,
-        c.queued
+        c.queued,
+        held.unwrap_or_default()
     )
 }
 

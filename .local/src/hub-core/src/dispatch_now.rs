@@ -30,11 +30,12 @@ pub struct Limit {
 }
 
 /// The queue counted once, as the rail counts it: items ready to start, items a gate holds, and
-/// of those the ones waiting on the human's answer to an ask.
+/// of those the ones waiting on the human's answer to an ask. `ready` and `held` are None when the
+/// list was not read, so the page says `-`, never zero.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Counts {
-    pub ready: usize,
-    pub held: usize,
+    pub ready: Option<usize>,
+    pub held: Option<usize>,
     pub asks: usize,
 }
 
@@ -142,8 +143,8 @@ pub fn limits(h: &Value) -> Vec<Limit> {
 pub fn counts(q: &Queue) -> Counts {
     let queued = q.queued_counts();
     Counts {
-        ready: queued.ready,
-        held: queued.held,
+        ready: queued.map(|c| c.ready),
+        held: queued.map(|c| c.held),
         asks: q
             .items
             .iter()
@@ -330,7 +331,10 @@ mod tests {
 
     #[test]
     fn each_source_fails_alone() {
-        let q = Queue::default();
+        let q = Queue {
+            errors: vec![Shown::note(crate::queue::LIST_FAILED)],
+            ..Queue::default()
+        };
         let d = build(
             Err("no state".into()),
             Err("stale".into()),
@@ -343,7 +347,7 @@ mod tests {
         assert_eq!(
             d.counts,
             Some(Counts::default()),
-            "no stats reads as none, never zero"
+            "an unread list reads as none, never zero"
         );
     }
 }

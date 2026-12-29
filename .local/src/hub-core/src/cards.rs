@@ -408,10 +408,8 @@ pub fn queue(
     use crate::queue::State;
     let (running, review) = (q.count(State::Running), q.count(State::Review));
     // On deck is the queued items nothing holds; the rest are held.
-    let crate::queue::Queued {
-        ready: on_deck,
-        held,
-    } = q.queued_counts();
+    let queued = q.queued_counts();
+    let on_deck = queued.map_or(0, |c| c.ready);
     let mut c = Card::new(
         "queue",
         "Queue",
@@ -422,10 +420,10 @@ pub fn queue(
     // rows behind them (the Running and On a PR lists), not the count a second time.
     // The On deck and Held parts are what waybar's Q: reads, so for a list that was not read they
     // are absent and Q: says -, never 0.
-    if q.list_read() {
+    if let Some(n) = queued {
         c = c
-            .part("On deck", on_deck, Level::Ok)
-            .part("Held", held, Level::Ok);
+            .part("On deck", n.ready, Level::Ok)
+            .part("Held", n.held, Level::Ok);
     }
     c.big = Shown::note(&running.to_string());
     c.unit = "running".into();
@@ -495,9 +493,14 @@ pub fn queue(
         .rows(
             format!(
                 "Up next: {} ready, {} urgent, {} high",
-                on_deck, ready.urgent, ready.high
+                queued.map_or("?".into(), |c| c.ready.to_string()),
+                ready.urgent,
+                ready.high
             ),
-            said(next.take(SHOWN_FIRST).collect(), "Nothing ready"),
+            said(
+                next.take(SHOWN_FIRST).collect(),
+                queued.map_or("The queue list was not read", |_| "Nothing ready"),
+            ),
         );
     if let Some(v) = &q.verdict {
         c = room(c, v);

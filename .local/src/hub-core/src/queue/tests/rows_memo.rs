@@ -209,14 +209,14 @@ fn stuck_is_a_sub_count_of_running_and_never_of_a_pr() {
     );
 }
 
-/// Queued items as agent-queue lists them: a dated one, a red held from outside dispatch, one on an
+/// Queued items as agent-queue lists them: a dated one, a red held from outside dispatch with its ask answered, one on an
 /// ask nobody answered, one whose ask is answered (the tag stays, the hold is gone) and a plain one.
 fn mixed_queue() -> Queue {
     Queue {
         items: parse(
             r#"{"slug":"plain","state":"queued","hold":null}
                {"slug":"dated","state":"queued","hold":"at:2027-01-05T09:00","tags":"at:2027-01-05T09:00"}
-               {"slug":"red","state":"queued","hold":null,"outside_hold":"red main (since 10:20)"}
+               {"slug":"red","state":"queued","hold":null,"outside_hold":"red main (since 10:20)","tags":"ask:A3=go"}
                {"slug":"asked","state":"queued","hold":"ask:A1 (pending)","tags":"ask:A1"}
                {"slug":"answered","state":"queued","hold":null,"tags":"ask:A2=go+stop"}"#,
         ),
@@ -238,7 +238,16 @@ fn only_an_item_that_can_start_reads_as_ready_and_the_count_is_its_list() {
     assert_eq!(of("ready"), ["plain", "answered"]);
     assert_eq!(of("held"), ["asked", "dated", "red"]);
     assert_eq!(of("needs you"), ["asked"], "an answered ask needs nobody");
-    assert_eq!(q.queued_counts(), Queued { ready: 2, held: 3 });
+    assert_eq!(q.queued_counts(), Some(Queued { ready: 2, held: 3 }));
+    let unread = Queue {
+        errors: vec![Shown::note(LIST_FAILED)],
+        ..Queue::default()
+    };
+    assert_eq!(
+        unread.queued_counts(),
+        None,
+        "an unread list is no count, never 0"
+    );
     // The start order numbers what can start and nothing else.
     let started: Vec<_> = (rows.iter())
         .filter_map(|r| Some((r.start?, r.item.slug.as_str())))

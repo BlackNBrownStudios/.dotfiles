@@ -225,7 +225,7 @@ fn backlog_rows(f: &Feeds) -> Rows {
 }
 
 fn queued_rows(f: &Feeds) -> Rows {
-    let held = Some(f.queue.queued_counts().held).filter(|h| *h > 0);
+    let held = f.queue.queued_counts().map(|c| c.held).filter(|h| *h > 0);
     let item = |i: &crate::bar::BarItem| {
         let title = i.title.full();
         let line = format!("{} {}: {title}", i.priority, i.project);
@@ -404,7 +404,8 @@ fn rows_of(key: &str, rail: &Node, f: &Feeds) -> Rows {
 /// The sub-count of a state, in words.
 fn sub_of(key: &str, f: &Feeds) -> Option<String> {
     match key {
-        "queued" => Some(f.queue.queued_counts().held)
+        "queued" => (f.queue.queued_counts())
+            .map(|c| c.held)
             .filter(|n| *n > 0)
             .map(|n| format!("{n} held")),
         "running" => {

@@ -822,10 +822,18 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
             item("a", State::Running, "dotfiles", Some("agent-runtime:ar-1")),
             item("b", State::Running, "trader", None),
             Item {
-                extra: [("hold".to_string(), "after b".into())]
+                tags: "ask:a1".into(),
+                extra: [("hold".to_string(), "ask:a1 (pending)".into())]
                     .into_iter()
                     .collect(),
                 ..item("c", State::Queued, "freqtrade", Some("trader:tr-2"))
+            },
+            // Held on a date weeks out: said on the card, and it puts no project in flight.
+            Item {
+                extra: [("hold".to_string(), "at:2099-01-02T09:00".into())]
+                    .into_iter()
+                    .collect(),
+                ..item("g", State::Queued, "notes", Some("notes-cockpit:nc-1"))
             },
             item("d", State::Queued, "dotfiles", None),
             item("f", State::Queued, "freqtrade", None),
@@ -884,6 +892,8 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         "no row and no lab of that name: unlinked, never guessed from the repo"
     );
     assert!(p.cards[0].in_flight() && !p.cards[2].in_flight());
+    assert_eq!((p.cards[2].waiting, p.cards[2].held), (0, 1));
+    assert!(counts(&p.cards[2]).starts_with("0 running, 0 waiting, 0 queued, 1 held"));
 }
 
 #[test]
@@ -968,7 +978,7 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
     assert_eq!(wait_word(None), "-");
     let j = to_json(&p);
     assert_eq!(j["cards"][0]["oldest"], "30h");
-    assert!(j["cards"][0].get("held").is_none(), "no held count");
+    assert_eq!(j["cards"][0]["held"], 0);
 }
 
 #[test]
