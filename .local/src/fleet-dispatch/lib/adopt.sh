@@ -391,10 +391,11 @@ own_parked_pr() {
 # Forgejo PR, a bare number or a split item (agent-land clones only GitHub; a split item's final landing is
 # settle_partial's), a forge pr_fj cannot read, and when the stamp or the unit's start fails (no user manager). The
 # stamp goes first, so a started unit always has one and the bound holds. A start is gated as a session's is: none
-# under the dispatch hold or this machine's own load (machine_why: agent-land's overlay_gate runs bats here), and
-# one a pass, so a backlog of green PRs (11 on 2026-11-12) adds one unit a pass while the load reads under the pace,
-# never all at once. Held, it returns 0 and says why: the PR stays parked with no lander, and the next pass asks
-# again. Under this machine's load with a fleet worker open (remote_open), it returns 1 with no stamp instead, so
+# under the dispatch hold or a runners hold (fleet_paused), or this machine's own load (machine_why: agent-land's overlay_gate runs bats here). Each
+# live land unit counts in that load as a session start does until the load shows it (load.rs land_epochs), so a backlog of
+# green PRs (11 on 2026-11-12) starts as many as the load has room for, never all at once; one a pass left six green
+# PRs unlanded for hours with passes 15 to 30 minutes apart (ar-11873). Held, it returns 0 and says why: the PR stays
+# parked with no lander, and the next pass or green wake (store green-reap, greenreap.rs) asks again. Under this machine's load with a fleet worker open (remote_open), it returns 1 with no stamp instead, so
 # a lander placed on that worker lands it now, as machine_here_why lets any session start there. settle_item also calls
 # it for a handed-off item whose PR merged, <head> its merge commit: agent-land then only records, and it waits out the load.
 headless_land() {
@@ -412,12 +413,11 @@ headless_land() {
   fi
   # This machine's load with a worker open: a lander placed there lands it now, as before (machine_here_why). The
   # reap runs before pass_room's probe_hosts, so the workers are probed here, once a reap, only when the load holds.
-  if ! why=$(stage_held dispatch) && why=$(machine_why) && [ -n "$why" ] && [ -z "$(jq -r '.merged // ""' <<<"$it")" ] &&
+  if ! why=$(fleet_paused) && why=$(machine_why) && [ -n "$why" ] && [ -z "$(jq -r '.merged // ""' <<<"$it")" ] &&
     { [ "${#HOST_PROBE[@]}" -gt 0 ] || probe_hosts; } && remote_open; then
     logline "queue item $slug: PR $pr green at ${head:0:12} goes to a lander on an open worker, not headless here: $why"
     return 1
   fi
-  [ -n "$why" ] || [ -z "${headless_started:-}" ] || why="this pass started its one headless land"
   if [ -n "$why" ]; then
     logline "queue item $slug: PR $pr green at ${head:0:12} waits for its headless agent-land, no lander: ${why#held: }"
     return 0
@@ -431,7 +431,7 @@ headless_land() {
     logline "queue item $slug: headless agent-land of PR $pr at ${head:0:12} did not start (systemd-run --user --unit $unit), so a lander session takes it"
     return 1
   }
-  headless_started=1
+  ! declare -p LAND_STARTED >/dev/null 2>&1 || LAND_STARTED[$unit.service]=$EPOCHSECONDS
   logline "queue item $slug: PR $pr green at ${head:0:12}, landing headless by agent-land in unit $unit, no lander session"
   echo "landing queue item $slug headless (PR $pr green at ${head:0:12}, unit $unit)"
 }

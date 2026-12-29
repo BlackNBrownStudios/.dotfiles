@@ -4,15 +4,11 @@
 //! A default that is one bare name of bench/own_reads.rs is a read made in this process, no program.
 
 use crate::planlinks;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// `KEY`, its default as the entry writes it (`$HOME`, `$PUB`, `$PRIV` and `$BOARD_SHIP_DAYS` expand in [`get`]).
 pub const DEFAULTS: &[(&str, &str)] = &[
-    ("BENCH_WINDOW_H", "24"),
-    ("BENCH_GAP_CAP_MIN", "20"),
     ("BENCH_QUEUE_DAYS", "7"),
-    ("BENCH_SIZES_DAYS", "28"),
-    ("BENCH_SIZES_MIN", "10"),
     ("KPI_THRESHOLDS", "$HOME/.config/agentctl/kpi-thresholds"),
     (
         "BENCH_HARNESSES",
@@ -20,11 +16,14 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ),
     ("BENCH_SOURCES_CMD", "acct_status"),
     ("BENCH_HOLDS_CMD", "dispatch_holds"),
-    ("BENCH_ITEMS_CMD", "queue_view --state active"),
+    (
+        "BENCH_ITEMS_CMD",
+        concat!("queue_view ", crate::queue::requests::active_cut!()),
+    ),
     ("BENCH_HOLD_CHECK_CMD", "agent-hold check"),
     (
         "BENCH_DONE_ITEMS_CMD",
-        "queue_view --state done --brief",
+        concat!("queue_view ", crate::queue::requests::done_cut!()),
     ),
     (
         "BENCH_CHURN_MERGES_CMD",
@@ -54,18 +53,14 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "TRIAGE_INFO_RE",
         "^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in [^:]+: .*#from/fleet-bench |HEAD is now at |[^ :]+: line [0-9]+: warning: )",
     ),
-    ("TRIAGE_CAUSE_BACKS", "2"),
     ("REDS_DAYS", "7"),
-    ("REDS_ETA_SAMPLES", "5"),
     ("TRIAGE_ITEMS_CMD", "queue_view --state all"),
     ("TRIAGE_RED_CMD", "bench_red_items"),
     (
         "TRIAGE_RED_SINCE_FILE",
         "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-red-since",
     ),
-    ("TRIAGE_WATCH_HIGH_AFTER", "900"),
     ("LANDED_DAYS", "14"),
-    ("BENCH_DEFAULT_PHASE_MIN", "60"),
     ("BENCH_BASIS_MIN_N", "3"),
     ("BENCH_ASKS_ALL_CMD", "ask_list"),
     ("BENCH_QUEUE_CMD", "dispatch_fill"),
@@ -98,6 +93,9 @@ pub const FIXED: &[(&str, &str)] = &[
     ("BENCH_POINTS_STEP_MIN", "15"),
     // review: how far back a held cursor reaches, so a PR that never counts drops out
     ("BENCH_REVIEW_MAX_DAYS", "7"),
+    // effect: the window on each side of a change, and the relative move inside which it is flat
+    ("BENCH_EFFECT_DAYS", "14"),
+    ("BENCH_EFFECT_FLAT", "0.1"),
     // the oldest open rows `board` lists per board; --oldest picks another
     ("BOARD_OLDEST", "5"),
     // complete days running that filed must exceed closed for `churn --check` to trip
@@ -110,6 +108,22 @@ pub const FIXED: &[(&str, &str)] = &[
     ("TRIAGE_LOG_HOURS", "24"),
     // triage: seconds a red may be gone (a flap) and keep its since-day; past it, a red is a new one
     ("TRIAGE_RED_GAP", "21600"),
+    // hours a scorecard and the headline cover
+    ("BENCH_WINDOW_H", "24"),
+    // two sampler cadences: a longer gap is a sampler outage, not time spent
+    ("BENCH_GAP_CAP_MIN", "20"),
+    // the done items `sizes` calibrates on
+    ("BENCH_SIZES_DAYS", "28"),
+    // items with work_min a size needs before it is calibrated
+    ("BENCH_SIZES_MIN", "10"),
+    // closes of a red's family it came back after that make it a loop
+    ("TRIAGE_CAUSE_BACKS", "2"),
+    // merged fixes in the window before a fix in hand gets a due time
+    ("REDS_ETA_SAMPLES", "5"),
+    // triage: TRIAGE_WATCH_AFTER for a high or urgent watch
+    ("TRIAGE_WATCH_HIGH_AFTER", "900"),
+    // minutes a phase takes before anything is measured
+    ("BENCH_DEFAULT_PHASE_MIN", "60"),
 ];
 
 /// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`
@@ -303,6 +317,9 @@ fn env_epoch(key: &str) -> i64 {
 /// The entry's `BOARD_SHIP_DAYS=7` (a plain assignment, so no env override).
 pub const BOARD_SHIP_DAYS: &str = "7";
 
+/// The entry's `DONE_KEYS_MODELS=...`: the fields the models report reads of the done items.
+pub const DONE_KEYS_MODELS: &str = "agent,ask,branch,by,canary,cost_usd,effort,end_reason,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type";
+
 /// The entry's `DONE_KEYS_SIZES=...`: the fields the sizes read of the done items keeps.
 pub const DONE_KEYS_SIZES: &str =
     "finished,queued,row,size,started,status,type,work_min,outcome,from,merged,project";
@@ -377,6 +394,46 @@ pub fn shepherd_dir() -> Result<PathBuf, String> {
     match std::env::var_os("FLEET_SHEPHERD_DIR").filter(|v| !v.is_empty()) {
         Some(d) => Ok(PathBuf::from(d)),
         None => agent_core::store::dir("shepherd").map_err(|e| e.to_string()),
+    }
+}
+
+/// `BENCH_ESCAPE_DAYS`, else the window session-outcomes verifies a named fix in
+/// (`SO_REWORK_VERIFY_DAYS`, 30): the days models' Escaped per landed covers.
+pub fn escape_days() -> i64 {
+    ["BENCH_ESCAPE_DAYS", "SO_REWORK_VERIFY_DAYS"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(30)
+}
+
+/// `BENCH_CALLS`: the runner call ledger (`AGENTCTL_CALLS`, else the agentctl state's calls.jsonl).
+pub fn calls() -> String {
+    env_or("BENCH_CALLS", || {
+        env_or("AGENTCTL_CALLS", || agentctl_state("calls.jsonl"))
+    })
+}
+
+/// `BENCH_LANE_LOG`: model-lane's run log, one row per dispatched run.
+pub fn lane_log() -> String {
+    in_store("BENCH_LANE_LOG", "model-lane", "runs.jsonl")
+}
+
+/// `BENCH_LANE_VOIDS`: model-lane's voids, beside the run log.
+pub(super) fn lane_voids() -> String {
+    env_or("BENCH_LANE_VOIDS", || {
+        Path::new(&lane_log())
+            .with_file_name("voids.jsonl")
+            .display()
+            .to_string()
+    })
+}
+
+/// `BENCH_TOKENS_DIR`: the nightly token-usage snapshots.
+pub(super) fn tokens_dir() -> Result<PathBuf, String> {
+    match std::env::var_os("BENCH_TOKENS_DIR").filter(|v| !v.is_empty()) {
+        Some(d) => Ok(PathBuf::from(d)),
+        None => agent_core::store::dir("token-usage").map_err(|e| e.to_string()),
     }
 }
 
@@ -465,6 +522,7 @@ mod tests {
         assert!(plans.contains(&format!("\nPLAN_LEDGER_DAYS={}\n", planlinks::LEDGER_DAYS)));
         assert!(plans.contains(&format!("\nPLAN_QUIET_MIN={} ", planlinks::QUIET_MIN)));
         assert!(text.contains(&format!("\nDONE_KEYS_SIZES={DONE_KEYS_SIZES}\n")));
+        assert!(text.contains(&format!("\nDONE_KEYS_MODELS={DONE_KEYS_MODELS}\n")));
     }
 
     #[test]
@@ -480,6 +538,10 @@ mod tests {
         std::env::set_var("INFLOW_DAYS", "99");
         assert_eq!(get("INFLOW_DAYS"), "14");
         std::env::remove_var("INFLOW_DAYS");
+        assert_eq!(
+            whole("BENCH_WINDOW_H"),
+            Ok(crate::queue::requests::WINDOW_H)
+        );
     }
 
     #[test]

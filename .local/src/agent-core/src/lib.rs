@@ -24,6 +24,7 @@ pub mod cli;
 pub mod cmd;
 pub mod conf;
 pub mod dialog;
+pub mod factory;
 pub mod files;
 pub mod fleet_state;
 pub mod fmt;
