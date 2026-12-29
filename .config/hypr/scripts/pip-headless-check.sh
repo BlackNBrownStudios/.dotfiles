@@ -118,7 +118,8 @@ kitty --class "$CLASS" --title "$TITLE" -o linux_display_server=x11 sh -c 'sleep
 kitty_pid=$!
 until_ok sh -c "hyprctl --instance 0 -j clients | jq -e 'any(.[]; .class == \"$CLASS\" and .xwayland)'"
 until_ok xdotool search --classname "^$CLASS\$"
-xid=$(xdotool search --classname "^$CLASS\$" | head -n 1)
+xid=$(xdotool search --classname "^$CLASS\$")
+xid=${xid%%$'\n'*}
 
 client() { hc -j clients | jq -c --arg c "$CLASS" '.[] | select(.class == $c) | {floating, fullscreen, pinned, at, size, workspace: .workspace.id}'; }
 ev() { hc eval "$1" >/dev/null; }
