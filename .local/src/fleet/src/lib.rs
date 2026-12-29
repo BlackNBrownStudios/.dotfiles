@@ -7,6 +7,7 @@
 pub mod acct;
 pub mod ancestry;
 pub mod ask;
+pub mod ask_local;
 pub mod bench;
 pub mod bench_store;
 pub mod board_keys;
@@ -46,6 +47,7 @@ pub mod planlinks;
 pub mod plans;
 pub mod pr_ci;
 pub mod procs;
+pub mod prompt;
 pub mod promtext;
 pub mod proof;
 pub mod queue;
