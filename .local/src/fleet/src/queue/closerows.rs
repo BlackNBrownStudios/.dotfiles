@@ -633,6 +633,11 @@ mod tests {
         let said = close_merged(&n, "s", "", "", "pr:5", &["ar-7"], &|| Some(&busy[..]));
         assert_eq!(said, vec![(3, "rows: ar-7 left open, t still works it (if it is dropped: notes --profile p ptask ar --owner agent done ar-7 --proof pr:5)".to_string())]);
         assert!(!n.saw(" done "));
+        // a row held only through takes: is matched in any case (ar-10893)
+        let upper = [item("t", "", "AR:AR-7")];
+        let said = close_merged(&n, "s", "", "", "pr:5", &["ar-7"], &|| Some(&upper[..]));
+        assert_eq!(said[0].0, 3);
+        assert!(!n.saw(" done "));
         let only_me = [item("s", "ar:ar-7", "")];
         let said = close_merged(&n, "s", "", "", "pr:5", &["ar-7"], &|| Some(&only_me[..]));
         assert_eq!(said[0].0, 0);
