@@ -30,6 +30,7 @@ fn past_word(verb: &str) -> String {
         "cancel" => "canceled".into(),
         "set" => "set".into(),
         "take" => "taken".into(),
+        "hold" => "held".into(),
         v if v.ends_with('e') => format!("{v}d"),
         v if v.ends_with('y') && !v[..v.len() - 1].ends_with(['a', 'e', 'o', 'u']) => {
             format!("{}ied", &v[..v.len() - 1])

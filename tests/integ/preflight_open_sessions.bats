@@ -7,27 +7,12 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/preflight'
   sandbox_init basic
-
-  gh_script 'exit 1'
-
-  REPO="$SANDBOX/repo"
-  mkdir -p "$REPO"
-  git -C "$REPO" init -q .
-  git -C "$REPO" config user.email t@example.com
-  git -C "$REPO" config user.name tester
-  echo hello > "$REPO/a.txt"
-  git -C "$REPO" add -A
-  git -C "$REPO" commit -qm "first commit"
-  REPO="$(realpath "$REPO")"
-  export CLAUDE_PROJECT_DIR="$REPO"
-
-  DEPLOY="$SANDBOX/shared-hooks"
-  mkdir -p "$DEPLOY"
-  cp "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" "$DEPLOY/"
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$DEPLOY/"
+  preflight_fixture
 
   export FLEET_STATE_FILE="$SANDBOX/state.json" PREFLIGHT_AGENT_CORE="$REPO_ROOT/.local/bin/agent-core"
+  HOOK_INPUT=$(start_input)
 }
 
 # state <epoch> <session json>...: write a fleet state file generated at <epoch>.
@@ -42,18 +27,12 @@ row() {
     '{session_id: $s, bucket: $b, idle_min: $i, topic: $t, cwd: $c}'
 }
 
-context() {
-  printf '{"source":"startup","session_id":"%s"}' "${1:-me-0000-0000}" \
-    | bash "$DEPLOY/session-preflight.sh" 2>/dev/null \
-    | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null
-}
-
 @test "open sessions in this checkout are one count line, the session itself left out" {
   state "$(date +%s)" \
     "$(row aaaaaaaa-1111 WORKING 0 'CI runners held queue')" \
     "$(row bbbbbbbb-2222 CHAT 84 'Pi low voltage sag question')" \
     "$(row me-0000-0000 WORKING 0 'this very session')"
-  run context me-0000-0000
+  run context
   assert_success
   assert_output --partial '2 other session(s) open on repo (2 in this checkout) - `fleet-sessions` lists them.'
   # The count, not the topics: `fleet-sessions` has the list.

@@ -9,8 +9,8 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/notes_nvim'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
-  PLUGIN="$REPO_ROOT/.config/nvim/local-plugins/notes.nvim"
   FIND_SH="$REPO_ROOT/.local/src/tmux/notes-find.sh"
   mkdir -p "$BATS_TEST_TMPDIR/bin" "$BATS_TEST_TMPDIR/vault"
   printf 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nsso with oidc here\nl9\n' > "$BATS_TEST_TMPDIR/vault/sso.md"
@@ -27,12 +27,6 @@ STUB
 
 # Called first in each nvim test: a skip inside `run lua_run` would only end the subshell.
 need_nvim() { command -v nvim >/dev/null || skip "nvim not installed"; }
-
-lua_run() {
-  printf '%s\n' "$1" > "$BATS_TEST_TMPDIR/t.lua"
-  nvim --headless -u NONE -i NONE --cmd "set rtp^=$PLUGIN" \
-    -c "luafile $BATS_TEST_TMPDIR/t.lua" -c 'qa!' 2>&1
-}
 
 @test "a CLI row parses into file, line, title and snippet; a malformed row is dropped" {
   need_nvim

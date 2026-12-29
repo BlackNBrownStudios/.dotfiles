@@ -31,6 +31,133 @@
 # p90 356 s of a pool pod (plan ar-7120 P5).
 # Why: on 2026-11-10 every PR ran all 4,623 tests, a 9-minute gate, for changes that could
 # affect a few files (~/.local/src/docs/ci.md, "the gate runs what the change can affect").
+
+# crate_bins <crate> <changed paths in it>: the [[bin]] names whose code can run a change to those
+# paths, one a line, or * for every bin of the crate. A bin reaches the lib root (src/lib.rs, which
+# every front's `fleet::front` sits in) and, from it and from each module it reaches, every top
+# module the code names as a path (`json::`, `crate::queue::store`) or in a use statement, to any
+# depth, and from a module to each one that writes an impl for its types (impl_edges). A change to
+# src/bin/<file> reaches its own bin; one to src/<mod>.rs or src/<mod>/ the bins
+# that reach <mod>; anything else (lib.rs, Cargo.toml, build.rs) every bin, as does a crate with a
+# macro or a #[path] module, which can carry code where no path names it. A #[path] module is an
+# attribute (`#[path = ...]` at the line's start or after `{` or `;`, after any other attributes,
+# its `=` on that line or the next), so the words
+# `#[path]` in a comment or a string do not count (ar-11813). Over-reading is safe: a
+# word that only looks like a path (std::hash::) adds a bin, never drops one. Measured on the window
+# of ci-queue-run-pick P1: 8 of 17 commits that rebuilt all five fleet fronts changed only
+# src/bench/ (and src/ask/), which only fleet-bench (and agent-ask) run, and picked all 48 unit shards.
+crate_bins() {
+  local c=$1 src=$ROOT/$1/src p rel m mods bins b f list edges own
+  local modre='^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?mod[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*;'
+  local -A changed=() bfile=() bpath=()
+  [ -f "$src/lib.rs" ] && ! grep -rqE 'macro_rules!' "$src" \
+    && ! grep -rqE '(^|[{;])[[:space:]]*(#!?\[[^]]*\][[:space:]]*)*#\[path[[:space:]]*(=|$)' "$src" || { echo '*'; return 0; }
+  mods=$(sed -nE "s/$modre.*/\3/p" "$src/lib.rs" | sort -u)
+  # name<TAB>path of each [[bin]], from Cargo.toml.
+  bins=$(awk '/^\[\[bin\]\]/ { s = 1; n = p = ""; next } /^\[/ { s = 0 }
+    s && /^name[[:space:]]*=/ { n = $0; sub(/^[^"]*"/, "", n); sub(/".*/, "", n) }
+    s && /^path[[:space:]]*=/ { p = $0; sub(/^[^"]*"/, "", p); sub(/".*/, "", p) }
+    s && n != "" && p != "" { print n "\t" p; s = 0 }' "$ROOT/$c/Cargo.toml")
+  [ -n "$bins" ] || { echo '*'; return 0; }
+  # The crate's own name as its bins spell it in a path (`fleet::`): [lib] name, else the package's, dashes as underscores.
+  own=$(awk '/^\[/ { s = $0 } /^name[[:space:]]*=/ && (s == "[package]" || s == "[lib]") { n = $0; sub(/^[^"]*"/, "", n); sub(/".*/, "", n); v[s] = n }
+    END { print (v["[lib]"] != "" ? v["[lib]"] : v["[package]"]) }' "$ROOT/$c/Cargo.toml")
+  own=${own//-/_}
+  [ -n "$own" ] || { echo '*'; return 0; }
+  while IFS=$'\t' read -r b f; do bfile[$b]=$f bpath[$f]=1; done <<<"$bins"
+  while read -r p; do
+    [ -n "$p" ] || continue
+    rel=${p#"$c"/}
+    m=$(sed -nE 's#^src/([A-Za-z_][A-Za-z0-9_]*)(\.rs|/.*)$#\1#p' <<<"$rel")
+    if [ -n "${bpath[$rel]+x}" ]; then changed[$rel]=1
+    elif [ -n "$m" ] && [ "$m" != lib ] && [ "$m" != bin ] && grep -qxF "$m" <<<"$mods"; then changed[$m]=1
+    else echo '*'; return 0
+    fi
+  done <<<"$2"
+  # "<module> <file>" for every file of a module lib.rs declares.
+  list=$(find "$src" -name '*.rs' | sort | while read -r f; do
+    m=${f#"$src"/} m=${m%%[/.]*}
+    grep -qxF "$m" <<<"$mods" && echo "$m $f"
+  done || true)
+  # The reach graph, one "<from> <to>" edge a line: the root and each module to the modules it
+  # names, each bin to the root and to the modules its own file names.
+  # A method or trait impl a module writes for a type of another runs wherever that type is used,
+  # with no path to the module that holds it (acct and queue add methods to call::Call): an edge
+  # from each module that declares the type or the trait to it, from the root when none does.
+  # A parse that fails reads as every bin, never as no edge.
+  edges=$(impl_edges "$list") || { echo '*'; return 0; }
+  { {
+    grep -vE "$modre" "$src/lib.rs" | crate_refs "$mods" "$own" /dev/stdin | sed 's/^/@root /'
+    for m in $mods; do
+      crate_refs "$mods" "$own" $(awk -v m="$m" '$1 == m { print $2 }' <<<"$list") | sed "s/^/$m /"
+    done
+    awk 'NF == 2 { print $2, $1 }' <<<"$edges"
+    for b in "${!bfile[@]}"; do
+      echo "@bin:$b @root"
+      crate_refs "$mods" "$own" "$ROOT/$c/${bfile[$b]}" | sed "s/^/@bin:$b /"
+    done
+    } | awk -v ch="${!changed[*]}" 'BEGIN { n = split(ch, a, " "); for (i = 1; i <= n; i++) hit[a[i]] = 1 }
+    { adj[$1] = adj[$1] " " $2; if ($1 ~ /^@bin:/) bin[$1] = 1 }
+    END { for (s in bin) {
+      split("", seen); seen[s] = 1; q[1] = s; h = 1; t = 1
+      while (h <= t) {
+        u = q[h++]; if (u in hit) { print substr(s, 6); break }
+        n = split(adj[u], v, " "); for (i = 1; i <= n; i++) if (!(v[i] in seen)) { seen[v[i]] = 1; q[++t] = v[i] }
+      } } }'
+    for b in "${!bfile[@]}"; do [ -z "${changed[${bfile[$b]}]+x}" ] || echo "$b"; done
+  } | sort -u
+}
+
+# crate_refs <modules> <crate name> <files...>: those of the modules the files name as a path (`json::`) or in a use
+# statement. A token is a whole identifier, so `foo_json::` does not name json. Only a path's first segment names a
+# module, or the one after `crate::`, `self::`, `super::` or the crate's own name (a bin's `fleet::sessions::`): in
+# `agent_core::forge::remote` forge is agent-core's module, not this crate's. A use statement counts when its path
+# starts at one of those or at a module, so a sentence in a string ("sessions use the rest;") names nothing. A line
+# that is only a comment is skipped (a trailing one is kept: cutting at `//` would clip a URL in a string). P18's
+# `use agent_core::forge::...` and such a string made every fleet module change rebuild all six fronts.
+crate_refs() {
+  local mods=$1 own=$2 text u f
+  shift 2
+  [ "$#" -gt 0 ] || return 0
+  text=$(cat "$@" 2>/dev/null | grep -vE '^[[:space:]]*//' || true)
+  { grep -oE "(^|[^:A-Za-z0-9_])((crate|self|super|$own)::)*[A-Za-z0-9_]+::" <<<"$text" \
+      | sed -E "s/^[^A-Za-z0-9_]//; s/^((crate|self|super|$own)::)*//; s/::\$//"
+    while IFS= read -r u; do
+      [[ "$u" =~ ^[^A-Za-z0-9_]*use[[:space:]]+(::)?([A-Za-z0-9_]+) ]] || continue
+      f=${BASH_REMATCH[2]}
+      case "$f" in crate | self | super | "$own") ;; *) grep -qxF "$f" <<<"$mods" || continue ;; esac
+      grep -oE '[A-Za-z0-9_]+' <<<"$u"
+    done < <(tr '\n' ' ' <<<"$text" | grep -oE '(^|[^A-Za-z0-9_])use[[:space:]][^;]*;')
+  } | sort -u | grep -xFf <(printf '%s\n' "$mods") || true
+}
+
+# impl_edges <list>: for each impl in a top module whose self type and trait are both declared
+# outside it, "<module> <declaring module>", or "<module> @root" when no top module declares
+# either. The list has "<module> <file>" lines. A header that spans lines parses to no
+# names, so it lands on the root: over-reading again, never under.
+impl_edges() {
+  awk 'BEGIN { n = split(ARGV[1], l, "\n"); ARGV[1] = ""; for (i = 1; i <= n; i++) if (split(l[i], lf, " ") == 2) { mod[lf[2]] = lf[1]; ARGV[ARGC++] = lf[2] } }
+    { m = mod[FILENAME] }
+    match($0, /^[ \t]*(pub(\([^)]*\))?[ \t]+)?(unsafe[ \t]+)?(struct|enum|union|type|trait)[ \t]+[A-Z][A-Za-z0-9_]*/) {
+      w = substr($0, RSTART, RLENGTH); sub(/.*[ \t]/, "", w); decl[w] = decl[w] " " m; in_[m, w] = 1
+    }
+    /^[ \t]*(unsafe[ \t]+)?impl([ \t<]|$)/ { hdr[++n] = $0; hm[n] = m }
+    function last(s) { sub(/<.*/, "", s); r = ""; while (match(s, /[A-Z][A-Za-z0-9_]*/)) { r = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) }; return r }
+    END { for (i = 1; i <= n; i++) {
+      h = hdr[i]; m = hm[i]; sub(/\{.*/, "", h); sub(/[ \t]where[ \t].*/, "", h); sub(/^[ \t]*(unsafe[ \t]+)?impl/, "", h)
+      if (substr(h, 1, 1) == "<") { d = 0; for (j = 1; j <= length(h); j++) { c = substr(h, j, 1); if (c == "<") d++; else if (c == ">" && --d == 0) break }; h = substr(h, j + 1) }
+      tr = ""; self = h; if (index(h, " for ")) { tr = substr(h, 1, index(h, " for ") - 1); self = substr(h, index(h, " for ") + 5) }
+      sn = last(self); tn = last(tr)
+      if ((sn != "" && in_[m, sn]) || (tn != "" && in_[m, tn])) continue
+      split(decl[sn] decl[tn], ks, " "); f = 0
+      for (k in ks) if (ks[k] != m) { print m, ks[k]; f = 1 }
+      if (!f) print m, "@root"
+    } }' "$@" | sort -u
+}
+
+# Sourced (tests/unit/pick_crate_bins.bats), it defines the functions above and runs nothing.
+[[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
+
 set -euo pipefail
 
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -191,125 +318,6 @@ fronts() {
     { [ "${reach[$c]}" = '*' ] || grep -qxF "$b" <<<"${reach[$c]}"; } && echo "$l"
   done <<<"$links"
   return 0
-}
-
-# crate_bins <crate> <changed paths in it>: the [[bin]] names whose code can run a change to those
-# paths, one a line, or * for every bin of the crate. A bin reaches the lib root (src/lib.rs, which
-# every front's `fleet::front` sits in) and, from it and from each module it reaches, every top
-# module the code names as a path (`json::`, `crate::queue::store`) or in a use statement, to any
-# depth, and from a module to each one that writes an impl for its types (impl_edges). A change to
-# src/bin/<file> reaches its own bin; one to src/<mod>.rs or src/<mod>/ the bins
-# that reach <mod>; anything else (lib.rs, Cargo.toml, build.rs) every bin, as does a crate with a
-# macro or a #[path] module, which can carry code where no path names it. Over-reading is safe: a
-# word that only looks like a path (std::hash::) adds a bin, never drops one. Measured on the window
-# of ci-queue-run-pick P1: 8 of 17 commits that rebuilt all five fleet fronts changed only
-# src/bench/ (and src/ask/), which only fleet-bench (and agent-ask) run, and picked all 48 unit shards.
-crate_bins() {
-  local c=$1 src=$ROOT/$1/src p rel m mods bins b f list edges own
-  local modre='^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?mod[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*;'
-  local -A changed=() bfile=() bpath=()
-  [ -f "$src/lib.rs" ] && ! grep -rqE 'macro_rules!|#\[path' "$src" || { echo '*'; return 0; }
-  mods=$(sed -nE "s/$modre.*/\3/p" "$src/lib.rs" | sort -u)
-  # name<TAB>path of each [[bin]], from Cargo.toml.
-  bins=$(awk '/^\[\[bin\]\]/ { s = 1; n = p = ""; next } /^\[/ { s = 0 }
-    s && /^name[[:space:]]*=/ { n = $0; sub(/^[^"]*"/, "", n); sub(/".*/, "", n) }
-    s && /^path[[:space:]]*=/ { p = $0; sub(/^[^"]*"/, "", p); sub(/".*/, "", p) }
-    s && n != "" && p != "" { print n "\t" p; s = 0 }' "$ROOT/$c/Cargo.toml")
-  [ -n "$bins" ] || { echo '*'; return 0; }
-  # The crate's own name as its bins spell it in a path (`fleet::`): [lib] name, else the package's, dashes as underscores.
-  own=$(awk '/^\[/ { s = $0 } /^name[[:space:]]*=/ && (s == "[package]" || s == "[lib]") { n = $0; sub(/^[^"]*"/, "", n); sub(/".*/, "", n); v[s] = n }
-    END { print (v["[lib]"] != "" ? v["[lib]"] : v["[package]"]) }' "$ROOT/$c/Cargo.toml")
-  own=${own//-/_}
-  [ -n "$own" ] || { echo '*'; return 0; }
-  while IFS=$'\t' read -r b f; do bfile[$b]=$f bpath[$f]=1; done <<<"$bins"
-  while read -r p; do
-    [ -n "$p" ] || continue
-    rel=${p#"$c"/}
-    m=$(sed -nE 's#^src/([A-Za-z_][A-Za-z0-9_]*)(\.rs|/.*)$#\1#p' <<<"$rel")
-    if [ -n "${bpath[$rel]+x}" ]; then changed[$rel]=1
-    elif [ -n "$m" ] && [ "$m" != lib ] && [ "$m" != bin ] && grep -qxF "$m" <<<"$mods"; then changed[$m]=1
-    else echo '*'; return 0
-    fi
-  done <<<"$2"
-  # "<module> <file>" for every file of a module lib.rs declares.
-  list=$(find "$src" -name '*.rs' | sort | while read -r f; do
-    m=${f#"$src"/} m=${m%%[/.]*}
-    grep -qxF "$m" <<<"$mods" && echo "$m $f"
-  done || true)
-  # The reach graph, one "<from> <to>" edge a line: the root and each module to the modules it
-  # names, each bin to the root and to the modules its own file names.
-  # A method or trait impl a module writes for a type of another runs wherever that type is used,
-  # with no path to the module that holds it (acct and queue add methods to call::Call): an edge
-  # from each module that declares the type or the trait to it, from the root when none does.
-  # A parse that fails reads as every bin, never as no edge.
-  edges=$(impl_edges "$list") || { echo '*'; return 0; }
-  { {
-    grep -vE "$modre" "$src/lib.rs" | crate_refs "$mods" "$own" /dev/stdin | sed 's/^/@root /'
-    for m in $mods; do
-      crate_refs "$mods" "$own" $(awk -v m="$m" '$1 == m { print $2 }' <<<"$list") | sed "s/^/$m /"
-    done
-    awk 'NF == 2 { print $2, $1 }' <<<"$edges"
-    for b in "${!bfile[@]}"; do
-      echo "@bin:$b @root"
-      crate_refs "$mods" "$own" "$ROOT/$c/${bfile[$b]}" | sed "s/^/@bin:$b /"
-    done
-    } | awk -v ch="${!changed[*]}" 'BEGIN { n = split(ch, a, " "); for (i = 1; i <= n; i++) hit[a[i]] = 1 }
-    { adj[$1] = adj[$1] " " $2; if ($1 ~ /^@bin:/) bin[$1] = 1 }
-    END { for (s in bin) {
-      split("", seen); seen[s] = 1; q[1] = s; h = 1; t = 1
-      while (h <= t) {
-        u = q[h++]; if (u in hit) { print substr(s, 6); break }
-        n = split(adj[u], v, " "); for (i = 1; i <= n; i++) if (!(v[i] in seen)) { seen[v[i]] = 1; q[++t] = v[i] }
-      } } }'
-    for b in "${!bfile[@]}"; do [ -z "${changed[${bfile[$b]}]+x}" ] || echo "$b"; done
-  } | sort -u
-}
-
-# crate_refs <modules> <crate name> <files...>: those of the modules the files name as a path (`json::`) or in a use
-# statement. A token is a whole identifier, so `foo_json::` does not name json. Only a path's first segment names a
-# module, or the one after `crate::`, `self::`, `super::` or the crate's own name (a bin's `fleet::sessions::`): in
-# `agent_core::forge::remote` forge is agent-core's module, not this crate's. A use statement counts when its path
-# starts at one of those or at a module, so a sentence in a string ("sessions use the rest;") names nothing. A line
-# that is only a comment is skipped (a trailing one is kept: cutting at `//` would clip a URL in a string). P18's
-# `use agent_core::forge::...` and such a string made every fleet module change rebuild all six fronts.
-crate_refs() {
-  local mods=$1 own=$2 text u f
-  shift 2
-  [ "$#" -gt 0 ] || return 0
-  text=$(cat "$@" 2>/dev/null | grep -vE '^[[:space:]]*//' || true)
-  { grep -oE "(^|[^:A-Za-z0-9_])((crate|self|super|$own)::)*[A-Za-z0-9_]+::" <<<"$text" \
-      | sed -E "s/^[^A-Za-z0-9_]//; s/^((crate|self|super|$own)::)*//; s/::\$//"
-    while IFS= read -r u; do
-      [[ "$u" =~ ^[^A-Za-z0-9_]*use[[:space:]]+(::)?([A-Za-z0-9_]+) ]] || continue
-      f=${BASH_REMATCH[2]}
-      case "$f" in crate | self | super | "$own") ;; *) grep -qxF "$f" <<<"$mods" || continue ;; esac
-      grep -oE '[A-Za-z0-9_]+' <<<"$u"
-    done < <(tr '\n' ' ' <<<"$text" | grep -oE '(^|[^A-Za-z0-9_])use[[:space:]][^;]*;')
-  } | sort -u | grep -xFf <(printf '%s\n' "$mods") || true
-}
-
-# impl_edges <list>: for each impl in a top module whose self type and trait are both declared
-# outside it, "<module> <declaring module>", or "<module> @root" when no top module declares
-# either. The list has "<module> <file>" lines. A header that spans lines parses to no
-# names, so it lands on the root: over-reading again, never under.
-impl_edges() {
-  awk 'BEGIN { n = split(ARGV[1], l, "\n"); ARGV[1] = ""; for (i = 1; i <= n; i++) if (split(l[i], lf, " ") == 2) { mod[lf[2]] = lf[1]; ARGV[ARGC++] = lf[2] } }
-    { m = mod[FILENAME] }
-    match($0, /^[ \t]*(pub(\([^)]*\))?[ \t]+)?(unsafe[ \t]+)?(struct|enum|union|type|trait)[ \t]+[A-Z][A-Za-z0-9_]*/) {
-      w = substr($0, RSTART, RLENGTH); sub(/.*[ \t]/, "", w); decl[w] = decl[w] " " m; in_[m, w] = 1
-    }
-    /^[ \t]*(unsafe[ \t]+)?impl([ \t<]|$)/ { hdr[++n] = $0; hm[n] = m }
-    function last(s) { sub(/<.*/, "", s); r = ""; while (match(s, /[A-Z][A-Za-z0-9_]*/)) { r = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) }; return r }
-    END { for (i = 1; i <= n; i++) {
-      h = hdr[i]; m = hm[i]; sub(/\{.*/, "", h); sub(/[ \t]where[ \t].*/, "", h); sub(/^[ \t]*(unsafe[ \t]+)?impl/, "", h)
-      if (substr(h, 1, 1) == "<") { d = 0; for (j = 1; j <= length(h); j++) { c = substr(h, j, 1); if (c == "<") d++; else if (c == ">" && --d == 0) break }; h = substr(h, j + 1) }
-      tr = ""; self = h; if (index(h, " for ")) { tr = substr(h, 1, index(h, " for ") - 1); self = substr(h, index(h, " for ") + 5) }
-      sn = last(self); tn = last(tr)
-      if ((sn != "" && in_[m, sn]) || (tn != "" && in_[m, tn])) continue
-      split(decl[sn] decl[tn], ks, " "); f = 0
-      for (k in ks) if (ks[k] != m) { print m, ks[k]; f = 1 }
-      if (!f) print m, "@root"
-    } }' "$@" | sort -u
 }
 
 [ -n "$base" ] || full "not a pull request"

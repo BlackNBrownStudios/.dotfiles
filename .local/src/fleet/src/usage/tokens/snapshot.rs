@@ -224,6 +224,25 @@ fn add_reads(out: &mut Value, calls: &Value) {
         },
     );
     out.put("hot_targets", hot_targets(calls));
+    add_hub_opens(out, source);
+}
+
+/// The work sessions of the day and those that opened a knowledge hub page (claude-recall
+/// tool-calls), and their share: the fleet-bench KPI hub_open_share.
+fn add_hub_opens(out: &mut Value, all: &Value) {
+    let (sessions, opened) = (all.at("work_sessions"), all.at("hub_open_sessions"));
+    out.put("hub_open_share", ratio(opened.f(), sessions.f(), Some(4)));
+    out.put(
+        "hub_opens",
+        if sessions.f() != 0.0 {
+            Value::obj(vec![
+                ("sessions", sessions.clone()),
+                ("opened", Value::Num(opened.f())),
+            ])
+        } else {
+            Value::Null
+        },
+    );
 }
 
 fn hot_targets(calls: &Value) -> Value {

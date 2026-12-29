@@ -116,6 +116,10 @@ impl Call {
 
     /// LIVE: stdout is this process's own, and `Ran.out` is empty.
     fn ran(self, live: bool, to: Stderr) -> io::Result<Ran> {
+        #[cfg(test)]
+        if let Some(r) = crate::test_util::calls::answer(self.tool.name, &self.args) {
+            return Ok(scripted(r, live, to));
+        }
         let stdin = match &self.stdin {
             None => File::open("/dev/null")?,
             Some(t) => {
@@ -163,6 +167,29 @@ impl Call {
             },
         })
     }
+}
+
+/// A scripted answer (`test_util::calls`) as the call would have left it: a live call's stdout and a shown call's
+/// stderr are written, a joined call's stderr follows its stdout.
+#[cfg(test)]
+fn scripted(r: crate::test_util::calls::Reply, live: bool, to: Stderr) -> Ran {
+    let mut out = r.out;
+    if live {
+        print!("{out}");
+        out.clear();
+    }
+    let err = match to {
+        Stderr::Kept => r.err,
+        Stderr::Joined => {
+            out.push_str(&r.err);
+            String::new()
+        }
+        Stderr::Shown => {
+            eprint!("{}", r.err);
+            String::new()
+        }
+    };
+    Ran { rc: r.rc, out, err }
 }
 
 fn unstarted(e: io::Error) -> Ran {

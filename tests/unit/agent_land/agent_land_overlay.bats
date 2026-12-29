@@ -157,6 +157,16 @@ private_pr() {
   assert_output --partial 'the queue doc suites pass with #42'
 }
 
+@test "a case already red at the base that the head fails differently holds the landing (ar-11865)" {
+  echo z >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'no row a' && git -C "$T/priv" push -q origin main 2>/dev/null
+  printf 'b\na\n' >"$T/pub/code.ids"
+  git -C "$T/pub" commit -qam 'names b first'
+  run land
+  assert_failure
+  assert_output --partial 'tests/unit/ids.bats: every id the code names is a private row [detail '
+}
+
 @test "a fact checked both ways lands the head first, with a line naming the private PR to land next" {
   private_pr 8
   touch "$T/pub/both"
@@ -305,9 +315,9 @@ SH
 @test "the agent-core build is held to the room in the user slice, and with none in time the landing is refused, not failed (ar-11029)" {
   core_head
   printf '#!/bin/sh\necho 8\n' >"$T/bin/nproc" && chmod +x "$T/bin/nproc"
-  export DOTFILES_AUTOPULL_BUILD_MEM_MB=6000
-  # 6000 MiB of budget would give 2 jobs; the 3364 MiB of room gives 1.
-  slice_fixture "$T/cg" 9216 6000
+  export DOTFILES_AUTOPULL_BUILD_MEM_MB=6400
+  # 6400 MiB of budget would give 2 jobs; the 3464 MiB of room gives 1.
+  slice_fixture "$T/cg" 9216 5900
   run land
   assert_success
   grep -q ' jobs=1$' "$T/cargo.log"

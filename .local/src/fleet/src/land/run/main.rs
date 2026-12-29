@@ -164,8 +164,9 @@ impl Land {
             self.outage.line = recall.out.trim_end_matches('\n').into();
             println!("merge: #{} already MERGED, recording it", self.c.pr);
         } else {
-            self.before_merge()
-                .or_else(|stop| self.rerun_on_stop(stop))?;
+            let pre = self.before_merge();
+            self.restart_if_moved(&pre)?;
+            pre?;
             self.merge()?;
         }
         self.finish()
@@ -369,7 +370,11 @@ impl Land {
     /// The gates that need no check result, cheapest first, before anything waits.
     // gate: none
     fn gates(&mut self) -> Gate {
-        self.prior_open = item::record_open(&self.c);
+        let open = item::record_open(&self.c);
+        // A fresh run before the merge keeps the open_pr its first run read, before that run put this PR there.
+        if crate::var("AGENT_LAND_RERUN").is_empty() {
+            self.prior_open = open;
+        }
         let tool = format!("{}/fleet-dispatch", self.c.land_bin);
         let (rc, tier, _) = run(std::process::Command::new(tool).args(["item-tier", &self.c.item]));
         self.c.tier = if rc == 0 { tier } else { TIER_UNREAD.into() };

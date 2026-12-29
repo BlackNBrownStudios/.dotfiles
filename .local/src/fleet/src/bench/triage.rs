@@ -1419,4 +1419,6 @@ mod tests {
         assert!(r.rows(now).contains("expected: quiet, why: RED x"));
         assert_eq!(r.keys("TRIP").lines().count(), 1);
     }
+
+    mod watch_rows;
 }

@@ -19,7 +19,7 @@
 #                                runs and reds (session-outcomes joins it into its row)
 #   fleet-bench review [--days N]
 #                                count failed CI runs (any workflow) before merge on PRs merged in the
-#                                window (24h, or back to the last pass, review.last, at most BENCH_REVIEW_MAX_DAYS), and
+#                                window (24h, or back to the last pass, review.last, at most 7 days), and
 #                                on a repo with section roots each PR's sections and gate runs; --days sets the window and
 #                                recounts rows that lack them
 #   fleet-bench sections [--days N] [--json]
@@ -85,18 +85,18 @@
 #   fleet-bench inflow [--project P] [--days N] [--json]
 #                                every open agent-lane row of a project (default agent-runtime) attributed to its source (the ingest
 #                                origin, else the #from/ a triage carried in, else self-check, else the writer; below the first logged
-#                                id "pre-log"), with each source's arrivals per day over N days (INFLOW_DAYS, 14), how they ended
+#                                id "pre-log"), with each source's arrivals per day over N days (default 14), how they ended
 #                                (closed by PR, done with no PR, dropped, dup, still open) and the age of its open rows; --json lists each source's open_ids
 #   fleet-bench board [--json] [--vs FILE] [--oldest N] | --tree
 #                                the board-cleanup report: per board, the open agent-lane rows by category (priority, doing with no
 #                                live queue item, untriaged, no detail, no brief, no points, no epic, older than 14 and 30 days,
-#                                notes doctor findings), the room and chain lines, and the N oldest rows (BOARD_OLDEST, 5);
+#                                notes doctor findings), the room and chain lines, and the N oldest rows (default 5);
 #                                --vs reads an earlier --json and prints before against after; --tree lists every open row of
 #                                both lanes as epic trees per board, with who acts on each (you, agent and its item) and why
 #   fleet-bench churn [--days N] [--json|--check]
 #                                agent-runtime's churn a local day (N, default 7, complete days and today so far): dotfiles merges, rows
 #                                filed, closed, dropped, reopened and filed straight by a session; the rows behind the churn_* KPIs.
-#                                --check exits 1 when filed exceeded closed on each of the last CHURN_RUN_DAYS complete days (the
+#                                --check exits 1 when filed exceeded closed on each of the last 3 complete days (the
 #                                runtime-churn watch's probe)
 #   fleet-bench bottleneck [--json | --check [stalled|waiting|pools]]
 #                                the scorecard's Bottlenecks table on its own, or its rows as JSON;
@@ -177,7 +177,7 @@
 #                                with no merge, as when handed to an owner), cleared (ok with no PR,
 #                                or with a merge an earlier run of the same item already recorded)
 #                                or no fix (failed with no PR); and each
-#                                merged cleanup item, its hold: holding (under HOLD_HOURS old), held,
+#                                merged cleanup item, its hold: holding (under 24h old), held,
 #                                went red (a red now names it) or recovered (a red named it, now over).
 #                                A looping: line names each red queued again after TRIAGE_CAUSE_BACKS
 #                                or more of its items closed, with its item count
@@ -239,7 +239,7 @@
 #   fleet-bench sizes [--json|--check]
 #                                work minutes per row size over BENCH_SIZES_DAYS against the weight
 #                                the rollups use, and cycle and lead time per row kind; --check is the
-#                                pts-bands watch's probe: exit 1 when, over BENCH_BANDS_DAYS of closes,
+#                                pts-bands watch's probe: exit 1 when, over 7 days of closes,
 #                                the median l is not slower than m or m not slower than s
 #   fleet-bench requests [--json] [--since T]
 #                                the human's urgent requests, one row each (a plan chain is one row),
@@ -249,8 +249,8 @@
 # Seams: FLEET_BENCH_DIR, BENCH_NOW, BENCH_SESSIONS_CMD, BENCH_NEEDS_CMD, BENCH_LIB_DIR, BENCH_OUTCOMES_DIR,
 # BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD, BENCH_WAITS_REPO, BENCH_WAITS_JOB (the last four read by the native waits verb, fleet/src/bench/forecast_verbs.rs), BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP, BENCH_QUEUE_CMD,
 # BENCH_ITEMS_CMD, BENCH_GRANT_NAMES_CMD, BENCH_HOLD_CHECK_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD, BENCH_FORECAST_HORIZON_H,
-# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_TRAINEE_FLOOR_LOG, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_ABLATION, BENCH_CANARY_PAIRS, BENCH_CLAUDE_VERSION_CMD, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
-# FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_FLEET_COST_EVERY_MIN, BENCH_FLEET_COST_TIMEOUT, BENCH_HUB_FIGURE_CMD, BENCH_MERGEABLE_CMD, BENCH_MERGEABLE_BUDGET_S.
+# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_TRAINEE_FLOOR_LOG, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_ABLATION, BENCH_CANARY_PAIRS, BENCH_CLAUDE_VERSION_CMD, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
+# FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_HUB_FIGURE_CMD, BENCH_MERGEABLE_CMD, BENCH_MERGEABLE_BUDGET_S.
 
 # >>> tool libs: sources this tool's libs (docs/architecture.md "Fleet code")
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
@@ -313,35 +313,30 @@ bench_state_rows() { "$BENCH_BIN/agent-core" state rows "$@"; }
   { echo "fleet-bench: cannot read sentinel-watch.sh" >&2; exit 1; }
 
 : "${BENCH_DEFAULT_PHASE_MIN:=60}"   # before anything is measured: today's observed pace
-: "${BENCH_CAL_MIN_N:=5}"            # scored ETAs a basis needs before its median ratio scales new ones
+BENCH_CAL_MIN_N=5            # scored ETAs a basis needs before its median ratio scales new ones
 : "${BENCH_BASIS_MIN_N:=3}"          # measured phases a session or project needs before its median makes ETAs
-: "${BENCH_CAL_MIN:=0.25}"           # clamp on that factor: a few odd runs cannot shrink an ETA to nothing
-: "${BENCH_CAL_MAX:=4}"              # nor stretch it to days
+BENCH_CAL_MIN=0.25           # clamp on that factor: a few odd runs cannot shrink an ETA to nothing
+BENCH_CAL_MAX=4              # nor stretch it to days
 : "${BENCH_SESSIONS_CMD:=bench_state_rows}"   # <state file> <now>: the live session rows, not a --write pass of its own (ar-6797)
 : "${BENCH_CI_MATCH_CMD:=hub ci --pool-match}"   # given the wait (s) a job must have waited; hub_core::ci's pool match rows
 : "${BENCH_ASKS_ALL_CMD:=agent-ask list --all}"   # every ask, for the ask KPIs
 : "${BENCH_WINDOW_H:=24}"            # what a scorecard and the headline cover, and review's first window
-: "${BENCH_REVIEW_MAX_DAYS:=7}"      # review: how far back a held cursor reaches, so a PR that never counts drops out
 : "${BENCH_GAP_CAP_MIN:=20}"         # two sampler cadences: a longer gap is a sampler outage, not time spent
 : "${BENCH_SCORECARD_DIR:=$HOME/.notes/lab/projects/current/agent-runtime/docs/bench}"
 BENCH_OUTCOMES_DIR="${BENCH_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
-: "${BENCH_TIME_DAYS:=7}"
+BENCH_TIME_DAYS=7
 : "${BENCH_QUEUE_DAYS:=7}"           # what the queue line and the scorecard's queue tables cover
 : "${BENCH_ESCAPE_DAYS:=${SO_REWORK_VERIFY_DAYS:-30}}"   # mechanism: models' Escaped per landed covers the window session-outcomes verifies a named fix in
-: "${BENCH_POINTS_STEP_MIN:=15}"     # the subquery step of the points read, and the slack a series may start late by before its window reads short
 : "${BENCH_KINDS:=${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}}"   # fleet-dispatch's kinds: canary matrix reads which kinds open a PR
 : "${BENCH_TRAINEE_CMD:=timeout 120 fleet-dispatch trainee-pool --json}"   # the trainee pool and the floor's state, as dispatch reads them
 : "${BENCH_PROMOTE_CMD:=timeout 120 model-lane score --dry}"   # the promotion verdict of every trainee pair and class, whose bars are model-lane's; the scorecard names the nearest
 : "${BENCH_LESSONS_CMD:=agentctl-session-outcomes lessons --cached --json}"   # each lesson with a sig: did it hold; retro adds --seen
 : "${BENCH_SIZES_DAYS:=28}"          # the done items fleet-bench sizes calibrates on
-: "${BENCH_SECTIONS_DAYS:=7}"        # the merged PRs fleet-bench sections covers
-: "${BENCH_SECTIONS_TOP:=15}"        # sections the scorecard prints, by gate hours
 : "${BENCH_SIZES_MIN:=10}"           # items with work_min a size needs before it is calibrated
-: "${BENCH_BANDS_DAYS:=7}"           # the closes sizes --check orders the #pts bands over
 : "${LEDGER_CONF_DIR:=$HOME/.config/agentctl/agents}"
 : "${KPI_THRESHOLDS:=$HOME/.config/agentctl/kpi-thresholds}"
-: "${BENCH_EFFECT_DAYS:=14}"        # effect: the window on each side of a change
-: "${BENCH_EFFECT_FLAT:=0.1}"       # effect: a relative move inside this is flat
+BENCH_EFFECT_DAYS=14        # effect: the window on each side of a change
+BENCH_EFFECT_FLAT=0.1       # effect: a relative move inside this is flat
 : "${BENCH_LOG_CMD:=notes log --json}"   # improve: the row and item record, given --days N
 : "${TRIAGE_SYSTEMCTL:=systemctl}"     # triage: failed user units
 # The triage settings (TRIAGE_ROUTES, TRIAGE_WATCH_STATE, BENCH_SKILLS_DIR, TRIAGE_SYSTEM_SKILLS,
@@ -353,37 +348,33 @@ case "${BASH_SOURCE[0]}:${1-}:${2-}" in
      eval "$triage_settings"; unset triage_settings ;;
 esac
 TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: each watch's manifest, for its severity and what
-: "${TRIAGE_LOG_HOURS:=24}"        # triage: the runs whose stderr is read for error signatures
 : "${TRIAGE_ERR_RE:=error|fatal|traceback|failed|argument list too long|command not found|no such file|: line [0-9]+: }"   # triage: a stderr line that may be an error (case-blind); bash prints an exec failure as "<script>: line N: <cmd>: <why>" with none of the first four words (ar-9897)
 : "${TRIAGE_INFO_RE:=^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in [^:]+: .*#from/fleet-bench |HEAD is now at |[^ :]+: line [0-9]+: warning: )}"   # triage: an error-looking stderr line that is info, never a row (case-blind): a start count that repeats the launch failure said on its own line, inbox-triage echoing a fleet-bench row it left (a refusal of any other row stays an error), git naming the commit it reset to, a bash warning the script ran past
-: "${TRIAGE_FIX_DAYS:=7}"           # triage: the window a cause's fix items are counted in
+TRIAGE_FIX_DAYS=7           # triage: the window a cause's fix items are counted in
 : "${TRIAGE_FIX_TRIES:=2}"          # triage: fix items a cause gets in the window; past them one escalation, then it is spent
 : "${TRIAGE_ESCALATE_MODEL:=opus}"  # triage: the model the escalation item, a fix-red root-cause pass, is pinned to
 : "${TRIAGE_CAUSE_BACKS:=2}"        # triage: closes of a red's family it came back after in TRIAGE_FIX_DAYS make it a loop: one cause item, then spent with one ask; reds prints the loops
 : "${TRIAGE_ASK_CMD:=agent-ask}"   # triage: posts the one ask a spent cause gets, and cancels it once the cause leaves
 : "${TRIAGE_HELD_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-held}"   # triage: the ask of each cause that left the spent set, cause TAB ask id TAB epoch it left, kept TRIAGE_FIX_DAYS
-: "${TRIAGE_ASK_HOLD_SEC:=86400}"   # triage: a cause whose ask was cancelled (not by triage) is not asked again this long after the cancel (ar-6233)
+TRIAGE_ASK_HOLD_SEC=86400   # triage: a cause whose ask was cancelled (not by triage) is not asked again this long after the cancel (ar-6233)
 : "${REDS_DAYS:=7}"                 # reds: days of red fixes the report and its KPIs read
-: "${HOLD_HOURS:=24}"               # reds: hours after a cleanup merge that a new red counts against it
 : "${REDS_ETA_SAMPLES:=5}"          # reds: merged fixes in the window before a fix in hand gets a due time (their p90 minutes)
 : "${TRIAGE_HOLD_CMD:=stage_free promote}"   # triage: the promote stage's hold (stage-hold.sh) stops queueing, never filing
 : "${TRIAGE_ITEMS_CMD:=queue_view --state all}"   # triage: given --since <date>
 : "${TRIAGE_RED_CMD:=bench_red_items}"    # triage: given the epoch, the cc:red_now items that stayed red
 : "${TRIAGE_RED_SINCE_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-red-since}"   # triage: when each cc:red_now item went red, item TAB first seen TAB gone (0 while listed), rewritten by each triage pass that files (not --dry-run) and read its reds
-: "${TRIAGE_RED_GAP:=21600}"         # mechanism: triage, seconds a red may be gone from the passes that read reds (a flap) and keep its since-day; past it, a red is a new one
 : "${TRIAGE_NOTIFY_CMD:=agent-notify}"   # triage: pages a human route once, when its row lands
 : "${TRIAGE_PROMOTE_CMD:=fleet-dispatch promote}"   # triage: queue one board row as it stands
-: "${TRIAGE_WATCH_AFTER:=1800}"      # triage: seconds a watch must stay TRIP before it is a row and a red item: two dispatch passes, so its owner runs the hour it trips (human, 2026-11-10, ar-1531)
+TRIAGE_WATCH_AFTER=1800      # triage: seconds a watch must stay TRIP before it is a row and a red item: two dispatch passes, so its owner runs the hour it trips (human, 2026-11-10, ar-1531)
 : "${TRIAGE_PROVES_MAX:=86400}"     # triage: the latest a red fix's proves_at (agent-queue set) counts, after the item closed (ar-4215), TRIAGE_PROVES_DAYS when the close stamped its CronJob's next run beside it (proves_run, ar-10954); its cause is held TRIAGE_WATCH_AFTER past it
-: "${TRIAGE_PROVES_DAYS:=35}"       # mechanism: triage, days back a closed fix still waiting on its CronJob's run is read, and the latest its proves_at counts: a monthly job's longest wait, with room for its run
+TRIAGE_PROVES_DAYS=35       # triage, days back a closed fix still waiting on its CronJob's run is read, and the latest its proves_at counts: a monthly job's longest wait, with room for its run
 : "${TRIAGE_WATCH_HIGH_AFTER:=900}" # triage: the same for a high or urgent watch: one dispatch pass, so one flap is not a row
-: "${BENCH_GUARD_RECUR:=2}"         # retro: sessions a lesson must recur in before it wants a guard
-: "${BENCH_GUARD_SEEN:=3}"          # retro: dream sweeps that found a lesson again (its seen marker) before it wants a guard (provisional, rules.jsonl)
+BENCH_GUARD_RECUR=2         # retro: sessions a lesson must recur in before it wants a guard
+BENCH_GUARD_SEEN=3          # retro: dream sweeps that found a lesson again (its seen marker) before it wants a guard (provisional, rules.jsonl)
 : "${BENCH_SO_LIB:=$HOME/.local/lib/forge-pr.sh}"   # so_pr_view, so_pr_dir
 : "${BENCH_CANARY_DIR:=$HOME/.config/fleet-bench/canary}"   # canary: one <id>.json per task (content as data)
 : "${BENCH_CANARY_ORACLES:=$BENCH_CANARY_DIR/../canary-oracles}"   # canary: the answer-key scripts a task's oracle.script and oracle.answer.script name (content as data)
 : "${BENCH_CANARY_QUEUE_CMD:=agent-queue}"   # canary queue: show and add
-: "${BENCH_CANARY_TIMEOUT:=900}"   # canary: seconds an oracle may run
 : "${BENCH_CANARY_RETRIES:=1}"   # canary queue: times a canary a session cancelled is queued again in its week (a cancel by hand stays cancelled)
 : "${BENCH_CANARY_WRAP:=}"   # canary score: a shell prefix the oracle command runs inside (fleet-dispatch: a sandboxed lane's srt line)
 : "${BENCH_CANARY_HARNESS:=}"   # canary score: the harness and model the launcher started (fleet-dispatch's tail), read before the item records them
@@ -405,7 +396,7 @@ BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # th
 : "${BENCH_COMMS_CMD:=comms-lint}"                 # the newest nightly comms snapshot: `line` and `kpi --json`
 : "${BENCH_JUDGE_CMD:=judge-eval}"                 # the judge lanes scored against their ground truth: `kpi --json`
 : "${BENCH_OWNERS_CMD:=fact-owners}"               # the Owners table's counts: `count --json` is {owner_debt, unowned}, the one place they are worked out (kpi_live)
-: "${WAKE_CALLS_TARGET:=2}"          # calls a passing background-task wake should take: read the verdict, nothing else
+WAKE_CALLS_TARGET=2          # calls a passing background-task wake should take: read the verdict, nothing else
 : "${BENCH_FORECAST_HORIZON_H:=48}"   # a baseline still open this long is scored as a lower bound
 : "${BENCH_ITEMS_CMD:=queue_view --state active}"   # the queue's items: work already asked for
 : "${BENCH_GRANT_NAMES_CMD:=agent-queue grant-names}"   # an item's names an agent-hold grant can give (session_holds)
@@ -421,11 +412,8 @@ DONE_KEYS_MODELS=agent,ask,branch,by,canary,cost_usd,effort,end_reason,finished,
 BENCH_LANE_LOG="${BENCH_LANE_LOG:-$(store_dir model-lane)/runs.jsonl}" || exit 2   # model-lane log: one row per dispatched run, its outcome
 : "${BENCH_LANE_VOIDS:=${BENCH_LANE_LOG%/*}/voids.jsonl}"   # model-lane's voids beside it: runs to rate no more (`model-lane void`)
 : "${LANDED_DAYS:=14}"   # the window landed scores over: two weeks, the span effect and retro judge a change by
-: "${INFLOW_DAYS:=14}"   # the window inflow counts arrivals over
-: "${BOARD_OLDEST:=5}"   # mechanism: a display count, the oldest open rows board lists per board; --oldest picks another
 : "${BENCH_DOCTOR_PROJECTS_CMD:=notes doctor --projects}"   # one `<profile>/<project>: <finding>` line each, read by board (about 0.2 s)
 : "${BENCH_CHURN_MERGES_CMD:=git -C $PUB log origin/main --first-parent --since=60.days.ago --format=%cd --date=format-local:%Y-%m-%d}"   # one local date per dotfiles merge (churn_merges_per_day); the CI ledger lags a day behind
-: "${CHURN_RUN_DAYS:=3}"   # complete days running that filed must exceed closed for churn --check to trip
 : "${BENCH_INGEST:=$HOME/.local/state/notes/ingest.jsonl}"   # the notes CLI's record of every row it wrote: who, from where
 : "${BENCH_PROFILE:=}"                             # the profile board_open and board_days read; empty asks `notes config`
 BOARD_SHIP_DAYS=7                                    # days of shipped weight board_days reads: the notes sweep's BUDGET_WINDOW_DAYS
@@ -442,8 +430,8 @@ BENCH_TRAINEE_FLOOR_LOG="${BENCH_TRAINEE_FLOOR_LOG:-${FLEET_DISPATCH_DIR:-$(stor
 : "${PIPELINE_SNAPSHOT:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/pipeline/pipeline.json}"   # what the Queue tab's pipeline line reads
 : "${BENCH_FLEET_COST_CMD:=agent-usage fleet-cost --json}"
 : "${BENCH_FLEET_COST_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet/fleet-cost.json}"
-: "${BENCH_FLEET_COST_EVERY_MIN:=30}"
-: "${BENCH_FLEET_COST_TIMEOUT:=240}"
+BENCH_FLEET_COST_EVERY_MIN=30
+BENCH_FLEET_COST_TIMEOUT=240
 : "${BENCH_HUB_FIGURE_CMD:=hub-figure}"   # the hub Costs card's figures (costs_headline, costs_api_cash, costs_sub_burn): the fleet's 24h dollars
 : "${BENCH_SKILL_CMD:=agentctl skill --dangling}"   # each runner whose SKILL= names no skill, as "<runner> SKILL=<name>"
 : "${BENCH_RUNS_TSV:=${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/runs.tsv}"
@@ -460,7 +448,7 @@ CANARY="$DIR/canary.jsonl"   # canary: one score row per run; append-only, fleet
 : "${BENCH_CANARY_HARVEST_DIR:=$DIR/canary-harvest}"   # canary harvest: the tasks it kept, one <id>.json each, read beside BENCH_CANARY_DIR (generated, so state, not config)
 HARVEST_LOG="$DIR/canary-harvest.jsonl"   # canary harvest: one row per PR it decided on, kept or why not; append-only, canary harvest the one writer
 EFFECT="$DIR/effect.jsonl"   # improve: claims (each with its baseline) and verdicts; append-only, fleet-bench the one writer
-RESPONSES="$DIR/responses.jsonl"   # fleet-bench respond: what answered each finding
+RESPONSES="$DIR/responses.jsonl"   # what answered each finding: fleet-bench respond, and the shepherd's own (bench_store in the fleet crate)
 FORECASTS="$DIR/forecasts.jsonl"
 FORECAST_SCORES="$DIR/forecast-scores.jsonl"
 SHEPHERD_STORE="${FLEET_SHEPHERD_DIR:-$(store_dir shepherd)}" || exit 2

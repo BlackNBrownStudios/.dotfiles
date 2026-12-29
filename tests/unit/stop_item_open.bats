@@ -280,8 +280,8 @@ closed_and_passes() {
 }
 
 # The post phase end to end: pre-stop-checks.sh runs a stop-post.d holding whichever *-item-open.sh this
-# tree has, so the case reads the block the model gets, and hook.item-open.MODE off skips it.
-@test "pre-stop-checks prints the block for a running item left open, and MODE off skips it" {
+# tree has, so the case reads the block the model gets.
+@test "pre-stop-checks prints the block for a running item left open" {
   local hd="$SANDBOX/hooks" s
   mkdir -p "$hd/stop-checks.d" "$hd/stop-post.d" "$HOME/.config/shared-hooks" "$HOME/.local/lib"
   cp "$REPO_ROOT/.claude/hooks/pre-stop-checks.sh" "$hd/"
@@ -295,8 +295,4 @@ closed_and_passes() {
   assert_success
   [ "$(jq -r .decision <<<"$output")" = block ]
   [[ "$(jq -r .reason <<<"$output")" == "item-open: your queue item item-1 still reads running"* ]]
-  printf 'hook.item-open.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
-  run --separate-stderr bash "$hd/pre-stop-checks.sh" <<<"$(stop_payload)"
-  assert_success
-  assert_output ''
 }

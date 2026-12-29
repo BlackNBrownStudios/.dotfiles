@@ -392,11 +392,26 @@ impl Land {
         }
     }
 
+    /// The code this run came from changed before the merge, so a fresh run lands the PR from its first step: the
+    /// old process would go on reading data the new code reshaped and calling the tools rebuilt beside it, as #6798's
+    /// run did twice ('pr-disarm: no flag --pr', and 'could not read the ask policy' after #6760 moved it, ar-11565).
+    /// PRE is the steps before the merge: a wait or handoff they ended in (an exit) stands, a failed step may be the
+    /// old code's, so the fresh run takes it again. The fresh run owns the disarm from here.
+    pub(super) fn restart_if_moved(&mut self, pre: &Gate) -> Gate {
+        if matches!(pre, Err(crate::land::gate::Stop::Exit(_))) || !self.moved() {
+            return Ok(());
+        }
+        let pr = &self.c.pr;
+        println!("land: agent-land's code changed on disk before #{pr} merged, so a fresh run lands it on the new code");
+        self.armed = false;
+        self.fresh_run(self.record_args(false), false)
+    }
+
     /// The code this run came from changed since it began, so the record is a fresh run's of the merged path. An
     /// autopull moves the checkout and rebuilds the tools beside it while a landing waits: #6158 renamed a notes flag
     /// while #6163 was queued, and its record steps failed on clap's usage error (ar-10322). Once per landing.
     pub(super) fn rerun_if_moved(&mut self) -> Gate {
-        if !self.code_moved() {
+        if !self.moved() {
             return Ok(());
         }
         let pr = &self.c.pr;
@@ -404,19 +419,8 @@ impl Land {
         self.fresh_run(self.record_args(true), true)
     }
 
-    /// A gate failed before the merge while the tools were rebuilt under this run: the failure may be the old code
-    /// calling a verb the new build dropped ("judge conf" after #6760, run of #6968), so a fresh run takes the whole
-    /// landing again. Nothing is merged yet and the item and repo are pinned, so the restart lands the same PR. Once per landing.
-    pub(super) fn rerun_on_stop(&mut self, stop: Stop) -> Gate {
-        if self.c.landed || !restarts(&stop) || !self.code_moved() {
-            return Err(stop);
-        }
-        let pr = &self.c.pr;
-        println!("agent-land: its code changed on disk during this run and a step failed, so a fresh run lands #{pr}");
-        self.fresh_run(self.record_args(false), false)
-    }
-
-    fn code_moved(&self) -> bool {
+    /// Whether the code changed since this run began, in a run that is not already the fresh one.
+    fn moved(&self) -> bool {
         crate::var("AGENT_LAND_RERUN").is_empty() && code_sum() != self.code
     }
 
@@ -468,38 +472,10 @@ impl Land {
     }
 }
 
-/// A step that fails because the old code ran a verb or flag the rebuilt tools dropped says so in clap's or the verb
-/// table's words; a real red (CI, review, validate) does not, and is never restarted.
-fn restarts(stop: &Stop) -> bool {
-    let Stop::Fail(_, cause) = stop else {
-        return false;
-    };
-    let cause = cause.to_lowercase();
-    [
-        "unknown verb",
-        "unrecognized",
-        "unexpected argument",
-        "usage:",
-        "no such verb",
-        "command not found",
-    ]
-    .iter()
-    .any(|m| cause.contains(m))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_util::Scratch;
-
-    #[test]
-    fn only_a_dropped_verb_failure_restarts_the_landing() {
-        let dropped = Stop::Fail("validate", "agent-core: unknown verb 'judge conf'".into());
-        assert!(restarts(&dropped));
-        assert!(!restarts(&Stop::Fail("checks", "CI is red".into())));
-        assert!(!restarts(&Stop::Die("refused".into())));
-        assert!(!restarts(&Stop::Exit(3)));
-    }
 
     /// A repo and a worktree of it, as `wt` cuts one.
     fn trees(s: &Scratch) -> (String, String) {
