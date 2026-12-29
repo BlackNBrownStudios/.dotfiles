@@ -397,15 +397,6 @@ clock_sleep() {
 twin_entry() { printf '{"name":"%s","workflowName":"%s","status":"COMPLETED","conclusion":"%s","detailsUrl":"https://github.com/o/r/actions/runs/%s/job/%s"}' "$@"; }   # <name> <workflow> <conclusion> <run> <job>
 twin_rollup() { printf '{"statusCheckRollup":[%s]}\n' "$(IFS=,; echo "$*")" >"$NOTES_FIXTURE/checks.rollup"; }
 
-# The edit that adds the gate line re-runs Checks; a watch read seconds later still saw the old red,
-# and unity-core-playground#2492 gave its landing slot back (2026-11-21, ar-3447).
-STALE='[{"name":"Checks","bucket":"fail","workflow":"Checks","event":"pull_request","completedAt":"2026-11-21T15:05:34Z"}]'
-
-# The Item-line edit re-ran Checks while the gate-line edit's run was still cancelling: the re-run opened
-# 28s before the cancelled run's aggregate Checks failed, so only its run id says it is newer
-# (unity-core-playground#3108, 2026-11-21 22:25 local, so 06:25Z on the 22nd, ar-2940).
-STALE_LINKED='[{"name":"Checks","bucket":"fail","workflow":"Checks","event":"pull_request","completedAt":"2026-11-22T06:26:12Z","link":"https://github.com/o/r/actions/runs/44993658091/job/137120075783"}]'
-
 # loose gate: a row a phase's item filed is the plan's work (planning.md, Found work:), so the phase lands only once
 # a phase line takes it. ship files ar-77 (inbox-triage, #from/ship) and ar-78 (a direct add); ar-79 is another
 # item's, ar-80 a phase row of a chain, ar-81 closed and ar-82 the human's, so none of those holds it.
