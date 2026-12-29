@@ -242,17 +242,17 @@ load 'common'
 }
 
 # 2026-12-15 (ar-9764): sessions, ask-resume and the canary close failed with no --end, so hc-2137 and 10 more since
-# 2026-12-08 said nothing about how their run ended. Every failed close with none records stopped.
-@test "a failed close with no --end records end_reason stopped from any filer; --end, a reason already on the item, a cancel and a canary are left as given" {
+# 2026-12-08 said nothing about how their run ended. Every failed close with none records failed, not stopped (ar-11268).
+@test "a failed close with no --end records end_reason failed from any filer; --end, a reason already on the item, a cancel and a canary are left as given" {
   "$AQ" add --running --project game --from session --slug s1 "s1" >/dev/null
   CLAUDE_CODE_SESSION_ID= AGENT_QUEUE_ITEM=s1 run "$AQ" move s1 done --status failed
   assert_success
-  assert_equal "$(field "$(done_item s1)" end_reason)" stopped
+  assert_equal "$(field "$(done_item s1)" end_reason)" failed
   [[ "$(field "$(done_item s1)" note)" == "closed failed with no reason given"*"(s1)" ]] || fail "note: $(field "$(done_item s1)" note)"
   "$AQ" add --running --project game --slug s2 "s2" >/dev/null
   run "$AQ" move s2 done --status failed --why "the gate stayed red"
   assert_success
-  assert_equal "$(field "$(done_item s2)" end_reason) $(field "$(done_item s2)" note)" "stopped the gate stayed red"
+  assert_equal "$(field "$(done_item s2)" end_reason) $(field "$(done_item s2)" note)" "failed the gate stayed red"
   # NEGATIVE CONTROLS: a given --end, an end the run already recorded, and a cancel keep what they had.
   "$AQ" add --running --project game --slug s3 "s3" >/dev/null
   run "$AQ" move s3 done --status failed --end timeout

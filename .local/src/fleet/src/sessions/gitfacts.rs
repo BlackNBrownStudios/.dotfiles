@@ -749,6 +749,8 @@ mod tests {
     use super::*;
     use crate::test_util::Scratch;
 
+    mod bats_ported;
+
     #[test]
     fn dirty_names_lists_the_first_few() {
         assert_eq!(dirty_names(""), "-");
