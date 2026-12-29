@@ -74,7 +74,7 @@
 .local/bin/project-timeline 140
 .local/bin/provider-status 154
 .local/bin/quarantine-expiry 200
-.local/bin/repo-layout-check 64
+.local/bin/repo-layout-check 77
 .local/bin/research-pick 157
 .local/bin/runner-host-dark 50
 .local/bin/sessions 724
