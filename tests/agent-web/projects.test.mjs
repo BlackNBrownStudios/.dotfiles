@@ -464,6 +464,13 @@ test("an edit sends new text or words to add, and a detail line alone when the t
   assert.deepEqual(lastWrite(), { verb: "edit", text: "", detail: "why: x", ...target });
 });
 
+test("a start and a done draw their state in the STATE cell before the re-read answers", () => {
+  // The cell draws the server's `state_word`, so a patch of `state` alone would leave the old group on screen.
+  const patched = (verb) => vm.runInContext(`B_PATCH.${verb}({ id: "dm-1", state: "open", state_word: "blocked" }, {}).state_word`, ctx);
+  assert.equal(patched("start"), "doing");
+  assert.equal(patched("done"), "done");
+});
+
 test("a row action after the server filtered names the row on screen, not its place in the sheet", async () => {
   await onBoard("q=menu");
   assert.equal(read().rows.match(/<tr class="jr/g).length, 1, "the search left one row");

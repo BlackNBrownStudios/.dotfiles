@@ -64,6 +64,7 @@ fn the_agents_chip_matches_the_shared_agent_board_fixture() {
 fn sheet_row(owner: &str) -> Row {
     Row {
         owner: Some(owner.into()),
+        sheet: "/lab/ar/tasks.md".into(),
         state: "open".into(),
         ..Row::default()
     }
@@ -141,6 +142,12 @@ fn a_group_dispatch_could_not_give_has_no_chip_and_says_why_but_a_true_0_shows()
     assert_eq!(chips(&[grouped(STARTED, "", "")]), 3);
     assert_eq!(chips(&[grouped(READY, "", ""), sheet_row("agent")]), 3);
     assert_eq!(chips(&[sheet_row("human")]), 3);
+    let no_row = Row {
+        sheet: String::new(),
+        ..sheet_row("agent")
+    };
+    let begun = grouped(STARTED, "", "");
+    assert_eq!(chips(&[begun, no_row]), 3, "a queue item with no row");
 
     let feed = |board: serde_json::Value| -> Feed {
         serde_json::from_value(serde_json::json!({

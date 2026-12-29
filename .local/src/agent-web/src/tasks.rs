@@ -51,6 +51,10 @@ struct Read<'a> {
 /// told apart by position, never by its name, so the page's reads do not change.
 const FIRST_CHIP: &str = "every task";
 
+/// The Board's chips this tab says another way, `all` by its first chip and `urgent` by the Priority
+/// filter: each shows only while a link or a saved view has it on, so the row of tiles fits.
+const REPEATED: [&str; 2] = ["all", "urgent"];
+
 /// A row as both lists send it: the task, its key, its WHEN words, its owner and its stage's
 /// actions.
 fn row_json(r: &Read, t: &Row) -> Value {
@@ -76,6 +80,10 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
     if let Some(first) = table.states.first_mut() {
         first.state = FIRST_CHIP.into();
     }
+    let on = table.state.clone();
+    (table.states).retain(|c| !REPEATED.contains(&&*c.state) || c.state == on);
+    let uncounted = r.feed.uncounted().map(|e| e.full().to_string());
+    let errors: Vec<String> = r.errors.iter().cloned().chain(uncounted).collect();
     let tree = view.chip_order::<Row>().is_some();
     let rows: Vec<Value> = kept
         .iter()
@@ -88,7 +96,7 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
     json!({
         "today": r.feed.day,
         "rows": rows,
-        "errors": r.errors,
+        "errors": errors,
         "table": table,
     })
 }
@@ -492,7 +500,12 @@ mod tests {
     }
 
     fn answer(q: &TasksQuery) -> Value {
+        answer_with(q, None)
+    }
+
+    fn answer_with(q: &TasksQuery, totals: Option<Value>) -> Value {
         let feed = Feed {
+            totals: totals.map(|t| serde_json::from_value(t).unwrap()),
             rows: vec![
                 Row {
                     project: Some("dotfiles".into()),
@@ -573,6 +586,37 @@ mod tests {
             "the row count is the lit tile's, no sentence beside it: {v}"
         );
         assert_eq!(v["table"]["state"], "");
+    }
+
+    #[test]
+    fn a_chip_said_another_way_shows_only_while_it_is_on() {
+        let chips = |state: &str| -> Vec<String> {
+            let v = answer(&TasksQuery {
+                s: state.into(),
+                ..TasksQuery::default()
+            });
+            let all = v["table"]["states"].as_array().unwrap();
+            (all.iter())
+                .map(|c| c["name"].as_str().unwrap().to_string())
+                .filter(|c| REPEATED.contains(&c.as_str()))
+                .collect()
+        };
+        assert!(chips("").is_empty());
+        assert_eq!(chips("all"), ["all"]);
+        assert_eq!(chips("urgent"), ["urgent"]);
+    }
+
+    #[test]
+    fn groups_no_record_counts_are_said_on_the_tab() {
+        let errors = |board: Value| {
+            let v = answer_with(&query("", ""), Some(json!({ "board": board })));
+            v["errors"].clone()
+        };
+        assert_eq!(
+            errors(json!({"why": "the record is 70 minutes old"})),
+            json!(["ready, blocked and scheduled are not counted: the record is 70 minutes old"])
+        );
+        assert_eq!(errors(json!({"sorted": {}})), json!([]));
     }
 
     #[test]

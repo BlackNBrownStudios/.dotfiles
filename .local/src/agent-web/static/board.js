@@ -250,9 +250,9 @@ function bSaveDraft() {
 // agent's. hub-core's Row::actions decides the buttons, so the patched row offers what the
 // read one will.
 const B_PATCH = {
-  start: (x) => Object.assign(x, { state: "doing", actions: (x.actions || []).filter((a) => a !== "start") }),
+  start: (x) => Object.assign(x, { state: "doing", state_word: "doing", actions: (x.actions || []).filter((a) => a !== "start") }),
   lane: (x) => Object.assign(x, { owner: "agent", actions: (x.actions || []).filter((a) => a !== "lane") }),
-  done: (x) => Object.assign(x, { state: "done", actions: x.id ? ["reopen"] : [] }),
+  done: (x) => Object.assign(x, { state: "done", state_word: "done", actions: x.id ? ["reopen"] : [] }),
   priority: (x, b) => Object.assign(x, { priority: b.priority }),
 };
 // The keys a board write moves: the rows, the project cards' counts, the task list, Flow's backlog

@@ -276,7 +276,11 @@ impl TaskView {
             })
         };
         match k.code {
-            KeyCode::Char('/' | 'f' | 'S') => {
+            KeyCode::Char('f') => {
+                let rows = scoped(f, self);
+                self.table.view.cycle_shown(&rows);
+            }
+            KeyCode::Char('/' | 'S') => {
                 self.table.key::<Row>(k.code);
             }
             // The table's `s`, which is Start here; past HEADER are terms with no column to mark.
@@ -839,6 +843,12 @@ pub(crate) mod tests {
         // f steps the chips, c the sort column, S its direction; s is still Start.
         v.key(key('f'), Some(&f), 10);
         assert_eq!(v.table.view.state, "agents", "f steps from mine to agents");
+        v.key(key('f'), Some(&f), 10);
+        assert!(
+            !["ready", "blocked", "scheduled"].contains(&v.table.view.state.as_str()),
+            "f steps past a group no record counts, whose chip is not drawn: {}",
+            v.table.view.state
+        );
         v.key(KeyEvent::from(KeyCode::Esc), Some(&f), 10);
         v.key(key('c'), Some(&f), 10);
         assert_eq!(v.table.view.sort, "section");

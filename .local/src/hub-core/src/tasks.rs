@@ -560,7 +560,10 @@ impl crate::table::Row for Row {
     fn counted(rows: &[&Self], chip: &str) -> bool {
         !matches!(chip, READY | BLOCKED | SCHEDULED)
             || rows.iter().any(|r| r.waits().is_some())
-            || !(rows.iter()).any(|r| r.on_agent_board() && !r.doing() && r.group.is_none())
+            // A queue item with no row, or an inbox line, is on no sheet and in no group.
+            || !(rows.iter()).any(|r| {
+                !r.sheet.is_empty() && r.on_agent_board() && !r.doing() && r.group.is_none()
+            })
     }
 
     /// A bare word searches where the row lives and its whole line, so `#tag` still finds it.
@@ -777,21 +780,23 @@ impl Feed {
             .sum()
     }
 
-    /// What this board could not read, as a view says it: the feed's own errors, and why the three
-    /// groups carry no count, so their missing chips are never read as a clear board.
+    /// What this board could not read, as a view says it.
     pub fn unread(&self) -> Vec<Shown> {
         let feed =
             (self.errors.iter()).map(|e| Shown::note_led("no forecast or queue state", e.full()));
-        let board = self.totals.as_ref().and_then(|t| t.board.as_ref());
-        let groups = (board.filter(|b| b.sorted.is_none())).map(|b| {
+        feed.chain(self.uncounted()).collect()
+    }
+
+    /// Why the three groups carry no count, so their missing chips are never read as a clear board.
+    pub fn uncounted(&self) -> Option<Shown> {
+        let board = self.totals.as_ref()?.board.as_ref()?;
+        let why = board.why.as_deref();
+        board.sorted.is_none().then(|| {
             Shown::note_led(
                 "ready, blocked and scheduled are not counted",
-                b.why
-                    .as_deref()
-                    .unwrap_or("dispatch has not sorted the rows"),
+                why.unwrap_or("dispatch has not sorted the rows"),
             )
-        });
-        feed.chain(groups).collect()
+        })
     }
 
     /// The tiers line in the CLI's words ([`Tiers`]): every project's from the feed's `tiers`, one
