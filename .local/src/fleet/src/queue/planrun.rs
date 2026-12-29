@@ -972,78 +972,71 @@ fn held_id(said: &str, slug: &str, word: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_phase_lines_size_and_at_tags_reach_the_header_of_the_row_it_files() {
-        // ar-11986: P5 was filed with `size/s` among its words and no #at/ on its header, so it
-        // started on its after-gate, 8 days before its time.
+    /// The item plan::item_rows gives for the first open phase of `lines` (`(state, name, n)`).
+    fn first_row(lines: &[(&str, &str, f64)]) -> Row {
+        let list: Vec<plan::Phase> = lines
+            .iter()
+            .map(|(st, name, n)| plan::Phase::new(st.to_string(), name.to_string(), Value::Num(*n)))
+            .collect();
+        let gs = plan::groups(&list).unwrap();
+        let v = Value::Arr(gs.iter().map(plan::Group::to_value).collect());
+        Row::from_line(&plan::item_rows("ar", "/p/plan.md", &v).unwrap()[0])
+    }
+
+    /// The notes calls the held row of phase item `r` is filed with: its tags as phase_tags makes them, its
+    /// gate as writers::tag_gates makes it, its title as queue_row does.
+    fn filed_calls(r: &Row, title: &str) -> Vec<String> {
         use super::super::storyfile::{file_story, Filing};
         use super::super::storytest::{reg, Fake};
         fn free(_: &str) -> Result<bool, ()> {
             Ok(false)
         }
-        let line = "P5 Keep or delete the hint, decided on 7 days of the KPI #size/s #at/2027-01-06/0900 (after 4; needs 7 days of sessions with the hint live)";
-        let list = vec![
-            plan::Phase::new("done".into(), "P4 the hint".into(), Value::Num(4.0)),
-            plan::Phase::new("open".into(), line.into(), Value::Num(5.0)),
-        ];
-        let gs = plan::groups(&list).unwrap();
-        let v = Value::Arr(gs.iter().map(plan::Group::to_value).collect());
-        let r = Row::from_line(&plan::item_rows("ar", "/p/plan.md", &v).unwrap()[0]);
+        let (prio, tags) = plantakes::phase_hold("normal", &r.size, &r.at);
+        let gate = super::super::tags::board_tag(&r.at, None).unwrap_or_default();
+        let n = Fake::new(&[("propose", 0, title), ("--owner agent add", 0, "row ar-9")]);
+        let task = r.task();
+        let f = Filing {
+            project: "dotfiles",
+            title,
+            priority: &prio,
+            body: &task,
+            item: &r.slug,
+            gates: &gate,
+            tags: &tags,
+            keep: "keep",
+            ..Filing::default()
+        };
+        file_story(&n, &reg(), &free, &f);
+        n.calls.into_inner()
+    }
+
+    #[test]
+    fn a_phase_lines_size_and_at_tags_reach_the_header_of_the_row_it_files() {
+        // ar-11986: P5 was filed with `size/s` among its words and no #at/ on its header, so it
+        // started on its after-gate, 8 days before its time.
+        let p5 = "P5 Keep or delete the hint, decided on 7 days of the KPI #size/s #at/2027-01-06/0900 (after 4; needs 7 days of sessions with the hint live)";
+        let r = first_row(&[("done", "P4 the hint", 4.0), ("open", p5, 5.0)]);
         assert_eq!(
             (r.at.as_str(), r.size.as_str()),
             ("at:2027-01-06T09:00", "size/s")
         );
-        // As phase_tags makes the item's tags and writers::tag_gates its held row's gates.
-        let (prio, tags) = plantakes::phase_hold("normal", &r.size, &r.at);
-        let gate = super::super::tags::board_tag(&r.at, None).unwrap();
         let title = plans::phase_title(None, &r.phases, &r.title);
         assert_eq!(
             title,
             "Keep or delete the hint, decided on 7 days of the KPI (P5)"
         );
-        let n = Fake::new(&[
-            ("propose", 0, title.as_str()),
-            ("--owner agent add", 0, "row ar-9"),
-        ]);
-        let task = r.task();
-        file_story(
-            &n,
-            &reg(),
-            &free,
-            &Filing {
-                project: "dotfiles",
-                title: &title,
-                priority: &prio,
-                body: &task,
-                item: &r.slug,
-                gates: &gate,
-                tags: &tags,
-                keep: "keep",
-                ..Filing::default()
-            },
-        );
-        assert!(
-            n.saw(&format!("-- {title} #normal #at/2027-01-06/0900 #size/s")),
-            "{:?}",
-            n.calls
-        );
+        let calls = filed_calls(&r, &title);
+        let header = format!("-- {title} #normal #at/2027-01-06/0900 #size/s");
+        assert!(calls.iter().any(|c| c.contains(&header)), "{calls:?}");
         // NEGATIVE CONTROL: a line with no size files no #size/.
-        let bare = vec![plan::Phase::new(
-            "open".into(),
-            "P1 one".into(),
-            Value::Num(1.0),
-        )];
-        let v = Value::Arr(
-            plan::groups(&bare)
-                .unwrap()
-                .iter()
-                .map(plan::Group::to_value)
-                .collect(),
+        let r = first_row(&[("open", "P1 one", 1.0)]);
+        assert_eq!(r.size, "");
+        let calls = filed_calls(&r, "one (P1)");
+        assert!(
+            calls.iter().any(|c| c.contains("-- one (P1) #normal")),
+            "{calls:?}"
         );
-        assert_eq!(
-            Row::from_line(&plan::item_rows("ar", "/p/plan.md", &v).unwrap()[0]).size,
-            ""
-        );
+        assert!(!calls.iter().any(|c| c.contains("#size/")), "{calls:?}");
     }
 
     #[test]

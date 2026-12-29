@@ -51,6 +51,18 @@ fn hashtags(s: &str) -> Vec<&str> {
     out
 }
 
+/// `size/<x>`, `x` letters and digits: a size the board reads.
+fn size_word(t: &str) -> bool {
+    t.strip_prefix("size/")
+        .is_some_and(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// The first `size/<x>` of an item's tags: the size its plan line gave, which the row it files carries
+/// on its header, so the row's budget and pick read it; a row filed with none lost it (ar-11986).
+pub(super) fn size_tag(tags: &str) -> Option<&str> {
+    tags.split_whitespace().find(|t| size_word(t))
+}
+
 /// The `at:` hold an `at/` tag names, None for any other tag or one that names no time.
 fn at_of(t: &str) -> Option<String> {
     if t.starts_with("at/") {
@@ -70,8 +82,7 @@ pub(super) fn line_tags(name: &str) -> LineTags {
                 lt.needs.push(need);
             }
         } else if t.starts_with("size/") {
-            let sized = t.len() > 5 && t[5..].bytes().all(|b| b.is_ascii_alphanumeric());
-            if lt.size.is_none() && sized {
+            if lt.size.is_none() && size_word(t) {
                 lt.size = Some(t.to_string());
             }
         } else if lt.at.is_none() {

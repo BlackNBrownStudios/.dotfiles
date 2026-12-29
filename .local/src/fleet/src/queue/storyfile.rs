@@ -374,24 +374,15 @@ fn add_args(t: &Target, brief: &str, text: &str) -> Vec<String> {
     args
 }
 
-/// The first `size/<x>` item tag: the size a plan phase line gave (plantags), which only a new row takes,
-/// so its budget and pick read the size the plan set; a row filed with none lost it (ar-11986).
-fn size_tag(tags: &str) -> Option<&str> {
-    tags.split_whitespace().find(|t| {
-        t.strip_prefix("size/")
-            .is_some_and(|x| !x.is_empty() && hashtag(t))
-    })
-}
-
-/// The hashtags a new row carries after its words: its gates, then its needs tags (`needs_tags`), then
-/// its size (`size_tag`).
+/// The hashtags a new row carries after its words: its gates, its needs tags (`needs_tags`), its size
+/// (plantags::size_tag; only a new row takes it: a taken or twin row keeps its own).
 fn row_tags(t: &Target) -> String {
     let needs = needs_tags(t.f.tags);
     t.gate_tags
         .iter()
         .map(String::as_str)
         .chain(needs.iter().map(String::as_str))
-        .chain(size_tag(t.f.tags))
+        .chain(super::plantags::size_tag(t.f.tags))
         .map(|g| format!(" #{g}"))
         .collect()
 }
