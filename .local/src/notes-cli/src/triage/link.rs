@@ -160,7 +160,7 @@ impl Pass {
     /// --link`. A row with neither an open epic nor a system of the project is left as it is,
     /// and so is a row whose text does not start with its `type(area):` (a tag first, say),
     /// since its area cannot be swapped in place.
-    pub(super) fn link_row(
+    pub(super) fn link_one(
         &mut self,
         at: (&str, &str),
         raw: &str,
@@ -261,7 +261,7 @@ impl Pass {
             if self.dry {
                 self.answer_put(&cache, &serde_json::json!({"owner": lane, "raw": raw, "system": sys, "of": of, "epic": epic}));
             }
-            self.link_row((p, lane), &raw, (&sys, &of, &epic), epics, systems);
+            self.link_one((p, lane), &raw, (&sys, &of, &epic), epics, systems);
         }
         Ok(())
     }
@@ -330,7 +330,7 @@ impl Pass {
             return Err(false);
         };
         for a in &kept {
-            self.link_row(
+            self.link_one(
                 (p, field(a, "owner")),
                 field(a, "raw"),
                 (field(a, "system"), field(a, "of"), field(a, "epic")),

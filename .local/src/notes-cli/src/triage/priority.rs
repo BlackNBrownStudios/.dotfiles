@@ -387,79 +387,57 @@ mod tests {
         assert!(matches!(w(&mut p, "high", "no-such-reason"), Settled::Skip));
     }
 
-    #[test]
-    fn settle_never_lowers_a_started_row_and_asks_again_under_reasons() {
-        let l = list();
-        let started = Asked {
-            id: "s-2".into(),
+    fn asked(id: &str, cur: &str, open: bool) -> Asked {
+        let (id, cur) = (id.to_string(), cur.to_string());
+        Asked {
+            id,
             raw: String::new(),
-            cur: String::new(),
+            cur,
             cur_why: String::new(),
-            open: false,
-        };
+            open,
+        }
+    }
+
+    /// `settle` for project `s` on `lane`, the answer (priority, reason).
+    fn settled(p: &mut Pass, a: &Asked, ans: (&str, &str), lane: &str, again: bool) -> Settled {
+        p.settle(&list(), a, (ans.0.into(), ans.1.into()), ("s", lane), again)
+    }
+
+    #[test]
+    fn settle_never_lowers_a_started_row() {
+        let started = asked("s-2", "", false);
         let mut p = pass(false, "");
         assert!(matches!(
-            p.settle(
-                &l,
-                &started,
-                ("low".into(), "upkeep".into()),
-                ("s", "agent"),
-                false
-            ),
+            settled(&mut p, &started, ("low", "upkeep"), "agent", false),
             Settled::Skip
         ));
         assert!(matches!(
-            p.settle(
-                &l,
-                &started,
-                ("high".into(), "requested".into()),
-                ("s", "agent"),
-                false
-            ),
+            settled(&mut p, &started, ("high", "requested"), "agent", false),
             Settled::Write(_)
         ));
-        let keeps = Asked {
-            id: "s-3".into(),
-            raw: String::new(),
-            cur: "high".into(),
-            cur_why: String::new(),
-            open: true,
-        };
+    }
+
+    #[test]
+    fn settle_asks_again_under_reasons_then_keeps_the_rows_level() {
+        let keeps = asked("s-3", "high", true);
         let mut p = pass(true, "");
         // an answer with another level's reason is asked once more, then written at the row's own level
         assert!(matches!(
-            p.settle(
-                &l,
-                &keeps,
-                ("normal".into(), "feature".into()),
-                ("s", "agent"),
-                false
-            ),
+            settled(&mut p, &keeps, ("normal", "feature"), "agent", false),
             Settled::Ask
         ));
-        assert!(
-            matches!(p.settle(&l, &keeps, ("normal".into(), "feature".into()), ("s", "agent"), true), Settled::Write(s) if s == "blocks-work")
-        );
-        assert!(
-            matches!(p.settle(&l, &keeps, ("high".into(), "requested".into()), ("s", "agent"), false), Settled::Write(s) if s == "requested")
-        );
-        // the human lane's lowering is said, never written
-        let human = Asked {
-            id: "s-4".into(),
-            raw: String::new(),
-            cur: "high".into(),
-            cur_why: String::new(),
-            open: true,
-        };
+        let again = settled(&mut p, &keeps, ("normal", "feature"), "agent", true);
+        assert!(matches!(again, Settled::Write(s) if s == "blocks-work"));
+        let own = settled(&mut p, &keeps, ("high", "requested"), "agent", false);
+        assert!(matches!(own, Settled::Write(s) if s == "requested"));
+    }
+
+    #[test]
+    fn settle_says_the_human_lanes_lowering_and_never_writes_it() {
+        let human = asked("s-4", "high", true);
         let mut p = pass(true, "high");
         assert!(matches!(
-            p.settle(
-                &l,
-                &human,
-                ("low".into(), "upkeep".into()),
-                ("s", "human"),
-                false
-            ),
+            settled(&mut p, &human, ("low", "upkeep"), "human", false),
             Settled::Skip
         ));
     }
