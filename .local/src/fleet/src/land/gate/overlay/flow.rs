@@ -75,8 +75,8 @@ fn g(dir: &str, args: &[&str]) -> String {
     git(&all).unwrap_or_else(|e| panic!("git {}: {e}", args.join(" ")))
 }
 
-/// A script for one case: the sandbox repos' git, the real forge-pr fetch, the agent-core the gate built and the suite
-/// under its `timeout` guard run for real, as in the cases that hold no script.
+/// A script for one case: a call through `crate::output` to the sandbox repos' git, the real forge-pr fetch, the
+/// agent-core the gate built or the suite under its `timeout` guard runs for real, as in the cases that hold no script.
 fn script() -> Script {
     let s = Script::new();
     s.real("git")

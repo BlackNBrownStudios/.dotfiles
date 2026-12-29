@@ -111,7 +111,7 @@ pr_fj() {
 plan_land_args() { dispatch_store plan-land-args <<<"${1:-null}"; }
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
 # rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
-# steps go under their own stage of the registry (flow.json), promote's from promote.rs. An event naming a
+# steps go under their own stage of the registry (the pipeline), promote's from promote.rs. An event naming a
 # queue item names its board row too (chain_event_row, ar-10586); a caller that holds the item passes --id itself.
 dispatch_event() { chain_event_row dispatch "$@" --by fleet-dispatch; }
 # skip_event <project> <text> --item <slug> <gate id> -> the item waits on <gate id>, one `skipped` event with the why
@@ -486,14 +486,9 @@ item_headline() {
   jq -r '(.title // "" | select(test("\\S"))) // ([(.task // "") | split("\n")[] | select(test("\\S")) | sub("^\\s+"; "")][0] // "")' <<<"$1"
 }
 
-# item_size <item json> -> s, m or l from the `#size/` tag in its task, which promote copies from the
-# board row (size_back tags the row with the judge's size, so the row's tag is the effective size);
-# read by row_size_set; nothing for an unsized or `xl` item, a size model-lane does not take.
-item_size() {
-  local SIZE
-  row_size_set "$(jq -r '.task // ""' <<<"$1")"
-  case "$SIZE" in S | M | L) echo "${SIZE,,}" ;; esac
-}
+# item_size <item json> -> s, m or l, the size the item's lane is picked for (fleet src/dispatch/lanepick.rs
+# size_of: its board row's, else its task's `#size/` tag); nothing for an unsized or `xl` item.
+item_size() { dispatch_store item-size <<<"$1"; }
 
 # item_pinned <item json> -- rc 0 when the human pinned the item to a harness: an `agent:` other than
 # claude (or claude-cloud, which cloud_routed reads) that no route recorded (`routed:`, start_item), so a
@@ -540,7 +535,7 @@ main() {
   case "${1:-}" in
     run)
       PASS_TIMES='' PASS_MARK=$SECONDS
-      shift; local room_line='' room_picks=0 room_reads='' JUDGE_NOWAIT=1; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"; ! runners_held >/dev/null 2>&1 || { pass_steps_end ''; return "$rc"; }   # the pass's last room read (room_record), once its picks are known; a failed pass held none. Under a runners hold (run_paused) none of the tail below runs: no promote, judge or adopt, and its stop work goes, so a paused pass is no stopped one
+      shift; local room_line='' room_picks=0 room_held='' room_reads='' JUDGE_NOWAIT=1; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"; ! runners_held >/dev/null 2>&1 || { pass_steps_end ''; return "$rc"; }   # the pass's last room read (room_record), once its picks are known; a failed pass held none. Under a runners hold (run_paused) none of the tail below runs: no promote, judge or adopt, and its stop work goes, so a paused pass is no stopped one
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
       # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
@@ -566,7 +561,7 @@ main() {
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
       pass_steps_end "$ran" "$held"
       return "$rc" ;;
-    kick) local room_line='' room_picks=0 room_reads='' krc; stop_work 'room_flush 143'; cmd_kick; krc=$?; stop_work ''; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
+    kick) local room_line='' room_picks=0 room_held='' room_reads='' krc; stop_work 'room_flush 143'; cmd_kick; krc=$?; stop_work ''; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;
     fill) shift; cmd_fill "$@" ;;

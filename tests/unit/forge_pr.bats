@@ -114,4 +114,9 @@ EOS
   # NEGATIVE CONTROL: the ref's own repo is read there
   run so_pr_files o/game 12 "$BATS_TEST_TMPDIR"
   assert_output 'fj pr-files git.example.test/o/game 12'
+  # --lines asks each forge for the counts too (fleet-dispatch's file locks, src/dispatch/locks.rs)
+  run so_pr_files --lines o/game 12 "$BATS_TEST_TMPDIR"
+  assert_output 'fj pr-lines git.example.test/o/game 12'
+  run so_pr_files --lines other/game 12 "$BATS_TEST_TMPDIR"
+  assert_output "gh --lines other/game 12 $BATS_TEST_TMPDIR"
 }

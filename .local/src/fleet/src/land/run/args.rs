@@ -221,15 +221,16 @@ impl Land {
     }
 
     /// `--admin` and `--outage` are the human's. The caller is what the process tree derives, whatever its environment
-    /// claims, and the item's own origin is a second fact: an item dispatch or an ask started never skips a review. A
-    /// dispatched session refused for want of one found `--admin` in the help and merged a client's PR (ar-6083).
+    /// claims, and the item's own origin is a second fact: an item dispatch or an ask started, resumed or not (`resume`),
+    /// never skips a review. A dispatched session refused for want of one found `--admin` in the help and merged a
+    /// client's PR (ar-6083).
     pub(super) fn admin_human(&self) -> Gate {
         if !self.admin {
             return Ok(());
         }
         let origin = self.c.of("origin");
         let caller = crate::store::caller::Caller::load();
-        if caller.human() && ["", "hand", "resume"].contains(&origin.as_str()) {
+        if caller.human() && ["", "hand"].contains(&origin.as_str()) {
             return Ok(());
         }
         // gate: al-admin-human

@@ -140,6 +140,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       A check(epics) verify item closed ok while its epic is still open is refused unless an open row, outbox or Inbox line carries
       #of/<epic>: the run closes the epic on its proof or files its gap rows first (close-check verify_open, ar-11555)
       move <slug> running of a queued item is refused while its hold is pending (after:, a tag gate), as add --running --after is
+      move <slug> review of a queued item no session worked (no session: or sessions:, not a job) is refused: claim it first, so its PR has an owner (ar-11963)
       --end records why a run ended (end_reason:), one of END_REASONS (lib/end-reasons.sh). An
       UNRATED_ENDS one is not the model's doing, so the run's model-lane outcome is filed unrated, that end its cause.
       A failed close with no --end and no end_reason on the item records `failed` (a canary's: none, its oracle is its cause), so every failed run says how it ended (ar-8501, ar-9764); `stopped` is reap's, a run that ended without closing its item (ar-11268).
@@ -190,7 +191,7 @@ the human at hand (caller_at_hand), an urgent oneshot and each queued phase of a
 A held add waits in queued/ on its own after: and hold tags (src/queue/hold.rs), and dispatch starts it once they
 clear; only an add that waits on a board row (--after <row-id>) is filed as its board row carrying the gate, and
 exits AQ_EX_HELD (src/queue/add.rs, writers.rs board_gates). A plan phase held on another phase goes to its row gated #after/ once
-both have rows (fleet-dispatch reap_held_rows). An item that closes ok pulls the rows
+both have rows, and a row item with no PR or branch held on an agent-hold someone holds goes to its row gated #hold/ (fleet-dispatch reap_held_rows). An item that closes ok pulls the rows
 gated #after/<its row> at once (a pull event, src/queue/moveverbs.rs pull_after). A low one, or a machine
 filer's, waits for a dispatch pass, which starts the queue in priority order. AGENT_QUEUE_START=0 only queues, a pull included.
 Weight: heavy holds two of fleet-dispatch's run units, light one; see weight_of (src/queue/addsteps.rs).

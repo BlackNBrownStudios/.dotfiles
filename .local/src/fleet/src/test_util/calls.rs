@@ -5,12 +5,11 @@
 //! once. Each call and each wait is logged in order, as `<program> <args>` and `sleep <secs>`. A variable the script
 //! sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats `VAR=x run` set it for one run;
 //! agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A reply may also run a side effect, as a stub
-//! that writes a file does (`gh run download`), and a program the script names real ([`Script::real`]) is logged and
-//! runs, as a fixture's own git does. A thread with no script runs everything for real, so tests on other threads are
-//! untouched.
+//! that writes a file does (`gh run download`). A thread with no script runs everything for real, so tests on other
+//! threads are untouched. A call a [`Script::real`] needle takes runs for real in its place.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 /// What a reply does before it answers, given the call's args.
@@ -36,7 +35,8 @@ struct State {
     rules: Vec<Rule>,
     log: Vec<String>,
     env: HashMap<String, String>,
-    real: HashSet<String>,
+    real: Vec<String>,
+    dir: Option<std::path::PathBuf>,
 }
 
 thread_local! {
@@ -94,16 +94,6 @@ impl Script {
         self
     }
 
-    /// Every call to PROGRAM is logged and runs for real, no rule answering it.
-    pub(crate) fn real(&self, program: &str) -> &Script {
-        HELD.with(|h| {
-            let mut h = h.borrow_mut();
-            let st = h.as_mut().expect("a held script");
-            st.real.insert(program.into());
-        });
-        self
-    }
-
     /// A call whose line holds NEEDLE prints OUT and exits 0.
     pub(crate) fn ok(&self, needle: &str, out: &str) -> &Script {
         self.on(needle, 0, out, "")
@@ -116,6 +106,25 @@ impl Script {
             let st = h.as_mut().expect("a held script");
             st.env.insert(k.into(), v.into());
         });
+        self
+    }
+
+    /// A call through `crate::output` whose line holds NEEDLE, and that no rule answers, runs for real (unlogged), in
+    /// the script's dir ([`Script::dir`]) with its variables, so a test reads a scratch checkout with real git.
+    pub(crate) fn real(&self, needle: &str) -> &Script {
+        HELD.with(|h| {
+            h.borrow_mut()
+                .as_mut()
+                .expect("a held script")
+                .real
+                .push(needle.into())
+        });
+        self
+    }
+
+    /// The calls [`Script::real`] runs start in DIR, as a bats `cd DIR` before `run` had it.
+    pub(crate) fn dir(&self, dir: &std::path::Path) -> &Script {
+        HELD.with(|h| h.borrow_mut().as_mut().expect("a held script").dir = Some(dir.into()));
         self
     }
 
@@ -149,8 +158,8 @@ impl Drop for Script {
     }
 }
 
-/// The scripted answer to PROGRAM ARGS, None when this thread holds no script or the script names PROGRAM real. A call
-/// no rule answers panics with its line, so a test sees every call it did not expect.
+/// The scripted answer to PROGRAM ARGS, None when this thread holds no script. A call no rule answers panics with
+/// its line, so a test sees every call it did not expect.
 pub(crate) fn answer(program: &str, args: &[String]) -> Option<Reply> {
     let reply = pick(program, args)?;
     if let Some(effect) = &reply.effect {
@@ -169,9 +178,6 @@ fn pick(program: &str, args: &[String]) -> Option<Reply> {
             .collect::<Vec<_>>()
             .join(" ");
         st.log.push(line.clone());
-        if st.real.contains(program) {
-            return None;
-        }
         let Some(rule) = st.rules.iter_mut().find(|r| line.contains(&r.needle)) else {
             drop(h);
             panic!("an unscripted call: {line}");
@@ -184,18 +190,23 @@ fn pick(program: &str, args: &[String]) -> Option<Reply> {
     })
 }
 
-/// The scripted output of CMD, logged as `<file name> <args>`, None when this thread holds no script.
-pub(crate) fn ran(cmd: &std::process::Command) -> Option<std::process::Output> {
+/// The scripted output of CMD, logged as `<file name> <args>`, None when this thread holds no script or when no rule
+/// answers CMD and a [`Script::real`] needle takes it, which places CMD to run for real.
+pub(crate) fn ran(cmd: &mut std::process::Command) -> Option<std::process::Output> {
     use std::os::unix::process::ExitStatusExt;
     let path = std::path::Path::new(cmd.get_program());
     let name = path
         .file_name()
         .unwrap_or(path.as_os_str())
-        .to_string_lossy();
+        .to_string_lossy()
+        .into_owned();
     let args: Vec<String> = cmd
         .get_args()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
+    if real(cmd, &name, &args) {
+        return None;
+    }
     let r = answer(&name, &args)?;
     Some(std::process::Output {
         status: std::process::ExitStatus::from_raw((r.rc & 0xff) << 8),
@@ -207,6 +218,30 @@ pub(crate) fn ran(cmd: &std::process::Command) -> Option<std::process::Output> {
 /// What this thread's script set K to, None when it holds no script or the script left K alone.
 pub(crate) fn var(k: &str) -> Option<String> {
     HELD.with(|h| h.borrow().as_ref().and_then(|st| st.env.get(k).cloned()))
+}
+
+/// Whether CMD, as PROGRAM ARGS, runs for real: no rule answers it and a [`Script::real`] needle takes it. If so CMD is
+/// placed in the script's dir with its variables.
+fn real(cmd: &mut std::process::Command, program: &str, args: &[String]) -> bool {
+    HELD.with(|h| {
+        let h = h.borrow();
+        let Some(st) = h.as_ref() else {
+            return false;
+        };
+        let line = std::iter::once(program)
+            .chain(args.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let take = !st.rules.iter().any(|r| line.contains(&r.needle))
+            && st.real.iter().any(|n| line.contains(n.as_str()));
+        if take {
+            cmd.envs(&st.env);
+            if let Some(d) = &st.dir {
+                cmd.current_dir(d);
+            }
+        }
+        take
+    })
 }
 
 /// Whether this thread's script takes a wait of SECS, logged as `sleep <secs>`, in place of sleeping.
@@ -251,15 +286,6 @@ mod tests {
         let got = answer("gh", &crate::call::strs(&["run", "download", "11"])).unwrap();
         assert_eq!((got.rc, got.out.as_str()), (0, ""));
         assert_eq!(*seen.borrow(), ["run download 11"]);
-    }
-
-    #[test]
-    fn a_program_named_real_is_logged_and_left_to_run() {
-        let s = Script::new();
-        s.real("git").ok("gh", "scripted");
-        assert!(answer("git", &crate::call::strs(&["status"])).is_none());
-        assert_eq!(answer("gh", &[]).unwrap().out, "scripted");
-        assert_eq!(s.log(), ["git status", "gh"]);
     }
 
     #[test]
