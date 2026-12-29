@@ -28,7 +28,9 @@ done
 
 CONF="${RELEASE_CUT_CONF:-$HOME/.config/release-cut/projects.json}"
 HOOKS="${RELEASE_CUT_HOOKS:-$HOME/.config/shared-hooks/project-name.sh}"
-STATE="${AGENTCTL_INBOX:-$HOME/.local/state/agentctl/release-cut}"
+# Its state: $RELEASE_CUT_STATE, else the runner's INBOX, else release-window's, the dir release-state
+# provenance reads the cuts marks from (scope.rs cut_state), so a hand run shares the lane's marks.
+STATE="${RELEASE_CUT_STATE:-${AGENTCTL_INBOX:-$HOME/.local/state/agentctl/release-window}}"
 # Each cut workflow's budget: the repo's ci-budgets.json on its branch, `workflows.<stem>.jobs.*.p90` (minutes).
 BUDGETS=config/ci/ci-budgets.json
 # The wait on one cut run is this many times its budget, the hang guard ci.md gives timeout-minutes.
