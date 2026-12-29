@@ -318,6 +318,55 @@ load 'common'
   [ ! -s "$SANDBOX/ask.log" ]
 }
 
+# 2026-12-23: four "Approve the plan X and its new epic" asks stayed pending after each plan was approved at
+# ExitPlanMode and its epic: line settled, so the human was asked for an approval already given.
+@test "add --plan: an approved plan's epic, settled or in triage, closes its pending approve ask and no other (ar-11557)" {
+  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  plan_fixture
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/level"
+  ask_file() { printf 'id: %s\nstatus: %s\nkind: approval\nresume: run: plan-epic-answer %s level\nquestion: Approve?\n' "$1" "$2" "$3" > "$AGENT_ASK_ROOT/level/$1.md"; }
+  ask_file Pend01 pending "$SANDBOX/my-plan.md"
+  ask_file Answ01 answered "$SANDBOX/my-plan.md"
+  ask_file Othr01 pending "$SANDBOX/other-plan.md"
+  # proposed and waiting in triage: the approval is given, so the ask is moot, but a dry run closes nothing
+  sed -i '1a epic: new epic(ui): a lobby' "$SANDBOX/my-plan.md"
+  echo '{"action":"added","text":"epic(ui): a lobby #plan/my-plan"}' > "$NOTES_FIXTURE/trace"
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --dry-run
+  assert_failure 5
+  grep -qx 'status: pending' "$AGENT_ASK_ROOT/level/Pend01.md"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  assert_failure 5
+  assert_output --partial 'ask Pend01 closed: the plan was approved and its epic waits in inbox-triage'
+  grep -qx 'status: cancelled' "$AGENT_ASK_ROOT/level/Pend01.md"
+  grep -qx 'closed_by: agent-queue' "$AGENT_ASK_ROOT/level/Pend01.md"
+  grep -qx 'status: answered' "$AGENT_ASK_ROOT/level/Answ01.md"
+  grep -qx 'status: pending' "$AGENT_ASK_ROOT/level/Othr01.md"
+  # settled on the plan (the four asks of 2026-12-23): the add closes the ask and queues the chain. The ask
+  # names the plan's _live/ mirror and the add its account path: one plan
+  sed -i 's/^epic: new .*/epic: lv-50/' "$SANDBOX/my-plan.md"
+  ask_file Pend02 pending "$SANDBOX/_live/my-plan.md"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  assert_success
+  assert_output --partial 'ask Pend02 closed: the plan was approved and its epic is lv-50'
+  grep -qx 'status: cancelled' "$AGENT_ASK_ROOT/level/Pend02.md"
+  grep -qx 'status: pending' "$AGENT_ASK_ROOT/level/Othr01.md"
+  [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 1 ]
+  # its epic: new line rewritten to none (4QiDWm): the gate passes the plan, so the ask is moot too
+  sed -i 's/^epic: lv-50/epic: none, one item/' "$SANDBOX/my-plan.md"
+  ask_file Pend03 pending "$SANDBOX/my-plan.md"
+  # (the chain is queued already: the add keeps what it queued)
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  assert_success
+  assert_output --partial 'ask Pend03 closed: the plan was approved and its epic is no new one'
+  grep -qx 'status: cancelled' "$AGENT_ASK_ROOT/level/Pend03.md"
+  grep -qx 'status: pending' "$AGENT_ASK_ROOT/level/Othr01.md"
+  # NEGATIVE CONTROL: another project's plan of the same file name is another plan; its ask stays
+  sed -i 's/^epic: none, one item/epic: lv-50/' "$SANDBOX/my-plan.md"
+  ask_file Same01 pending "$SANDBOX/elsewhere/my-plan.md"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  grep -qx 'status: pending' "$AGENT_ASK_ROOT/level/Same01.md"
+}
+
 @test "add --plan: the epic a board row names on a was: line is the verdict, though this machine's log still reads pending (ar-8334)" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
@@ -622,6 +671,28 @@ EOF
   run "$AQ" add --plan "$SANDBOX/bad.md" --project level --slug bad --dry-run
   assert_failure
   assert_output --partial "phase 2: a (with 1) line takes the wait of phase 1's item; mark that line"
+}
+
+@test "add --plan carries a phase line's needs and start tags onto its item, and refuses a gate it cannot carry (ar-11450)" {
+  cat > "$SANDBOX/tagged.md" <<'EOF'
+## Phases
+
+- [ ] P1 Build the thing
+- [ ] P2 Restart the server (independent) #size/s #needs/cluster #at/2099-01-01/2100
+EOF
+  run "$AQ" add --plan "$SANDBOX/tagged.md" --project level --dry-run
+  assert_success
+  assert_line --regexp '^would queue tagged-p2	phases 2	after -	at:2099-01-01T21:00 [a-z]+	needs:cluster$'
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/tagged.md" --project level
+  assert_success
+  assert_equal "$("$AQ" show tagged-p2 --json | jq -r '.tags')" "needs:cluster at:2099-01-01T21:00"
+  [ -n "$("$AQ" show tagged-p2 --json | jq -r '.hold // empty')" ]
+  # NEGATIVE CONTROL: the untagged phase carries neither.
+  [ "$(field "$(item queued tagged-p1)" tags)" = "" ]
+  printf '## Phases\n\n- [ ] 1. One\n- [ ] 2. Two (independent) #after/ar-7\n' > "$SANDBOX/gated.md"
+  run "$AQ" add --plan "$SANDBOX/gated.md" --project level --slug gated --dry-run
+  assert_failure
+  assert_output --partial "phase 2: #after/ar-7 is a board gate add --plan does not carry onto the phase's item"
 }
 
 @test "bump to urgent names an after: hold and the set that lifts it, and never lifts it" {

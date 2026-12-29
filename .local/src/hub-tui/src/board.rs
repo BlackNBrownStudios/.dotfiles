@@ -25,16 +25,17 @@ impl<'a> Board<'a> {
         Line::styled(s, self.p.dim())
     }
 
-    /// `ci 4 running +2 github-hosted, waiting 5, 12/12 up`: jobs on our runners (the figure the
-    /// bar and the Runners head read), GitHub's own, the queue and the runners up of the roster.
+    /// `ci 6 running, waiting 5, 12/12 up`: the jobs running (the figure the bar and the Runners
+    /// head read, GitHub's own runners' jobs already in it), the queue and the runners up of the
+    /// roster.
     fn ci_line(&self) -> String {
         let g = &self.infra.ci.glance;
-        let mut out = format!("ci {} running", g.busy);
-        let hosted = self.infra.github_hosted();
-        if hosted > 0.0 {
-            out += &format!(" +{hosted:.0} github-hosted");
-        }
-        out + &format!(", waiting {}, {} up", g.queued, g.up_line())
+        format!(
+            "ci {} running, waiting {}, {} up",
+            g.busy,
+            g.queued,
+            g.up_line()
+        )
     }
 
     /// The Space head (`hub_core::workload::Space`): the cluster's cores, memory and disk, the
@@ -771,10 +772,10 @@ pub(crate) mod tests {
             runner("aws-burst-1", "aws-2", "idle", "0", json!({"site": "cloud"})),
         ]));
         kind_each(i);
-        i.instant.get_mut("cc").unwrap().extend(series(vec![(
-            json!({"__name__": "cc:github_hosted_running"}),
-            hosted,
-        )]));
+        i.instant.insert(
+            "hosted",
+            series(vec![(json!({"repo": "platform", "pool": "light"}), hosted)]),
+        );
     }
 
     #[test]
@@ -956,21 +957,21 @@ pub(crate) mod tests {
         assert_eq!(tab(&i, "cloud", 160), "");
     }
 
+    /// ar-11803: GitHub's own runners' jobs are in the running figure already (they count in
+    /// their kind), so the header shows each job once and never adds them again.
     #[test]
-    fn the_header_counts_every_slot_once_and_github_hosted_jobs() {
+    fn the_header_counts_every_job_once_github_hosted_ones_too() {
         let mut i = fixture();
         with_cloud(&mut i, "3");
+        assert_eq!(built(&i).ci.glance.busy, 7);
         let out = text(&i, 160);
-        assert!(
-            has(&out, "ci 4 running +3 github-hosted, waiting 4, 6/7 up"),
-            "{out}"
-        );
-        // No GitHub-hosted job running says nothing about them.
+        assert!(has(&out, "ci 7 running, waiting 4, 6/7 up"), "{out}");
+        assert!(!out.contains("+3"), "{out}");
+        // Negative control: none on GitHub's runners, the figure is our 4 alone.
         let mut i = fixture();
         with_cloud(&mut i, "0");
         let out = text(&i, 160);
         assert!(has(&out, "ci 4 running, waiting 4, 6/7 up"), "{out}");
-        assert!(!out.contains("github-hosted"));
     }
 
     #[test]

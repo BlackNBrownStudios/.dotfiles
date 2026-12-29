@@ -174,6 +174,30 @@ private_pr() {
   assert_output --partial 'land it next (agent-land 8 --repo kblack0610/.dotfiles-private --item hc-x)'
 }
 
+@test "a head behind main is checked merged with main, so a row private main dropped with it gives no land-first advice (ar-11510)" {
+  # #6823 and dotfiles-private#670: the head drops id a and its private PR row a, while public main and private main both
+  # dropped o after the head was cut. Read at the merge base, o was red on both sides and hid that #8 needs the head.
+  private_pr 8
+  git -C "$T/pub" checkout -q main
+  printf 'a\nc\nd\ne\no\n' >"$T/pub/code.ids" && touch "$T/pub/both"
+  git -C "$T/pub" add -A && git -C "$T/pub" commit -qm 'names o, both ways' && git -C "$T/pub" push -q origin main 2>/dev/null
+  git -C "$T/pub" checkout -qB pr-42
+  printf 'c\nd\ne\no\n' >"$T/pub/code.ids" && git -C "$T/pub" commit -qam 'drops a'
+  git -C "$T/pub" checkout -q main
+  printf 'a\nc\nd\ne\n' >"$T/pub/code.ids" && git -C "$T/pub" commit -qam 'drops o' && git -C "$T/pub" push -q origin main 2>/dev/null
+  git -C "$T/pub" checkout -q pr-42 && git -C "$T/pub" fetch -q origin
+  printf 'a\nc\nd\ne\no\n' >"$T/priv/rows" && git -C "$T/priv" commit -qam 'rows o' && git -C "$T/priv" push -q origin main 2>/dev/null
+  printf 'a\nc\nd\ne\n' >"$T/priv/rows" && git -C "$T/priv" commit -qam 'drops o' && git -C "$T/priv" push -q origin main 2>/dev/null
+  git -C "$T/priv" checkout -qb drop-a && printf 'c\nd\ne\n' >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'drops a' && git -C "$T/priv" push -q origin HEAD:refs/pull/8/head 2>/dev/null
+  git -C "$T/priv" checkout -q main
+  run land
+  assert_success
+  assert_output --partial "overlay: #42 is behind origin/main, so the gate checks it merged with $(git -C "$T/pub" rev-parse origin/main | cut -c1-8)"
+  assert_output --partial 'each need the other'
+  refute_output --partial 'land it first'
+}
+
 @test "a PR in any other repo runs nothing" {
   rm -rf "$T/priv"
   run land Kblack0610/other#42
@@ -281,9 +305,9 @@ SH
 @test "the agent-core build is held to the room in the user slice, and with none in time the landing is refused, not failed (ar-11029)" {
   core_head
   printf '#!/bin/sh\necho 8\n' >"$T/bin/nproc" && chmod +x "$T/bin/nproc"
-  export DOTFILES_AUTOPULL_BUILD_MEM_MB=6000
-  # 6000 MiB of budget would give 2 jobs; the 3364 MiB of room gives 1.
-  slice_fixture "$T/cg" 9216 6000
+  export DOTFILES_AUTOPULL_BUILD_MEM_MB=6400
+  # 6400 MiB of budget would give 2 jobs; the 3464 MiB of room gives 1.
+  slice_fixture "$T/cg" 9216 5900
   run land
   assert_success
   grep -q ' jobs=1$' "$T/cargo.log"
@@ -340,4 +364,29 @@ slot_held() {
   run land
   assert_success
   assert_output --partial "the queue doc suites pass with #42 against private main ${landed:0:8}"
+}
+
+# A fetch in the shared private checkout by another landing (dotfiles-autopull, wt) rewrites its FETCH_HEAD between the
+# gate's fetch and its read. The git shim replays that interleave with no timing: right after each gate fetch there, it
+# fetches the other ref, main after the PR head and the PR head after main. Read from FETCH_HEAD, private main reads as
+# #7's head and the red head passes, or #7's head reads as main and it is "still red with #7 applied" (ar-11558).
+@test "another fetch in the private checkout after the gate's own leaves the gate reading the heads it fetched (ar-11558)" {
+  private_pr
+  real=$(command -v git)
+  cat >"$T/forge/git" <<EOF
+#!/usr/bin/env bash
+"$real" "\$@"; rc=\$?
+case "\$*" in
+  "-C $T/priv fetch "*refs/pull/7/head*) "$real" -C "$T/priv" fetch -q origin main ;;
+  "-C $T/priv fetch "*" main" | "-C $T/priv fetch "*main:*) "$real" -C "$T/priv" fetch -q origin refs/pull/7/head ;;
+esac
+exit \$rc
+EOF
+  chmod +x "$T/forge/git"
+  run land
+  assert_failure 2
+  refute_output --partial 'still red with'
+  assert_output --partial 'until kblack0610/.dotfiles-private#7 lands'
+  # The gate's own ref was read and dropped.
+  assert_equal "$(git -C "$T/priv" for-each-ref refs/agent-land)" ''
 }

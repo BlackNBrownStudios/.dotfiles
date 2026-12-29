@@ -423,6 +423,10 @@ plans_orphaned() {
   _pp_store plan-orphaned <<<"$unheld"
 }
 
+# plan_tick_taken < <plans_orphaned lines> -> a line for each open phase ticked because every row it takes closed done
+# (crate::queue::plantick tick_taken: the proof, the one board read, why). Fails when the board cannot be read.
+plan_tick_taken() { plan_store_ready || return 2; _pp_store plan-tick-taken; }
+
 # plan_board_rows <board json> -> one line per open row that is not an epic, its raw line and detail lines
 # joined, for plan_carried; fails when the feed is empty or has no rows array, since a board that cannot be
 # read would show every plan as carried by nothing.

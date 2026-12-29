@@ -1161,6 +1161,29 @@ mod tests {
     }
 
     #[test]
+    fn a_finish_after_the_first_sample_scores_error_and_ratio_against_the_sampled_finish() {
+        let e = vals(r#"{"session_id":"s","made_epoch":0,"eta_epoch":7200,"basis":"default"}"#);
+        let late = vals(
+            r#"{"epoch":0,"session_id":"s","finished":false}
+{"epoch":10800,"session_id":"s","finished":true}
+{"epoch":11400,"session_id":"s","finished":true}"#,
+        );
+        let sc = scores(&late, &e, &[]).unwrap();
+        assert_eq!(sc.len(), 1, "scored once, off the first finished sample");
+        assert_eq!(sc[0].at("done_bound").text(), "sampled");
+        assert_eq!(sc[0].at("horizon_min").f(), 120.0);
+        assert_eq!(sc[0].at("error_min").f(), 60.0);
+        assert_eq!(sc[0].at("ratio").f(), 1.5);
+        let right = vals(
+            r#"{"epoch":0,"session_id":"s","finished":false}
+{"epoch":7200,"session_id":"s","finished":true}"#,
+        );
+        let sc = scores(&right, &e, &[]).unwrap();
+        assert_eq!(sc[0].at("error_min").f(), 0.0, "an ETA that was right");
+        assert_eq!(sc[0].at("ratio").f(), 1.0);
+    }
+
+    #[test]
     fn the_window_caps_gaps_and_counts_a_held_stall_as_held() {
         let p = vals(
             r#"{"epoch":0,"session_id":"s","bucket":"STALLED","held":true,"nudged":true}

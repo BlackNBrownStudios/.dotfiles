@@ -122,6 +122,7 @@ impl Land {
             unlisted: 0,
             dead_seen: None,
             stale_done: false,
+            landed_at: Default::default(),
             net: 0,
             policy: None,
             live_said: String::new(),
@@ -163,11 +164,19 @@ impl Land {
             self.outage.line = recall.out.trim_end_matches('\n').into();
             println!("merge: #{} already MERGED, recording it", self.c.pr);
         } else {
-            self.gates()?;
-            self.checked()?;
+            let pre = self.before_merge();
+            self.restart_if_moved(&pre)?;
+            pre?;
             self.merge()?;
         }
         self.finish()
+    }
+
+    /// The gates and checks ahead of the merge: where a rebuilt agent-core can fail a step the old code runs.
+    // gate: none
+    fn before_merge(&mut self) -> Gate {
+        self.gates()?;
+        self.checked()
     }
 
     /// Everything read before the PR: the item, the checkout, the forge and the plan. A dry run ends here.
@@ -341,7 +350,7 @@ impl Land {
                 ));
             }
             self.own_head()?;
-            review::verdict(&mut self.c)?;
+            review::verdict(&mut self.c, self.k.queue_poll)?;
             self.item_again()?;
         }
         self.c.done_as = self.item_pr_gate()?;
@@ -362,7 +371,11 @@ impl Land {
     /// The gates that need no check result, cheapest first, before anything waits.
     // gate: none
     fn gates(&mut self) -> Gate {
-        self.prior_open = item::record_open(&self.c);
+        let open = item::record_open(&self.c);
+        // A fresh run before the merge keeps the open_pr its first run read, before that run put this PR there.
+        if crate::var("AGENT_LAND_RERUN").is_empty() {
+            self.prior_open = open;
+        }
         let tool = format!("{}/fleet-dispatch", self.c.land_bin);
         let (rc, tier, _) = run(std::process::Command::new(tool).args(["item-tier", &self.c.item]));
         self.c.tier = if rc == 0 { tier } else { TIER_UNREAD.into() };
