@@ -3,7 +3,7 @@
 //! settings are the bash entry's, the same env names and defaults, so a caller or a bats seam that set
 //! one still does. `new_forecast_scores` is sample.sh's scoring of the frozen forecasts that resolved.
 
-use super::native::time_arg;
+use super::native::{conf, time_arg};
 use super::{board, flow, progress, waits};
 use crate::clock;
 use crate::json::Value;
@@ -15,14 +15,6 @@ const TOOL: &str = "fleet-bench";
 
 fn say(msg: &str) {
     crate::call::say(TOOL, msg);
-}
-
-/// A setting: the env var when set and not empty, else its default (`: "${X:=default}"`).
-fn setting(name: &str, default: &str) -> String {
-    std::env::var(name)
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| default.to_string())
 }
 
 /// BENCH_NOW, else the clock (core.sh now).
@@ -90,8 +82,8 @@ fn run(r: Result<i32, i32>) -> i32 {
 
 fn waits_run(args: &[String]) -> Result<i32, i32> {
     let usage = "usage: fleet-bench waits [--repo R] [--job PREFIX] [--from T] [--to T] [--json]";
-    let mut repo = setting("BENCH_WAITS_REPO", "BlackNBrownStudios/.dotfiles");
-    let mut job = setting("BENCH_WAITS_JOB", "fast tier");
+    let mut repo = crate::var_or("BENCH_WAITS_REPO", "BlackNBrownStudios/.dotfiles");
+    let mut job = crate::var_or("BENCH_WAITS_JOB", "fast tier");
     let (mut from, mut to, mut json) = (None, None, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -117,8 +109,8 @@ fn waits_run(args: &[String]) -> Result<i32, i32> {
     }
     let (from, to) = window(from, to, 7200)?;
     let since = clock::utc_z(from);
-    let jobs_cmd = setting("BENCH_JOBS_CMD", "schedules-sync jobs");
-    let runs_cmd = setting("BENCH_CI_RUNS_CMD", "schedules-sync runs");
+    let jobs_cmd = crate::var_or("BENCH_JOBS_CMD", "schedules-sync jobs");
+    let runs_cmd = crate::var_or("BENCH_CI_RUNS_CMD", "schedules-sync runs");
     let Some(jobs) = read(&jobs_cmd, &[&repo, "--since", &since]) else {
         say(&format!("waits: the job archive is unreadable for {repo}"));
         return Ok(1);
@@ -172,7 +164,10 @@ fn flow_run(args: &[String]) -> Result<i32, i32> {
             }
         }
     }
-    let window_h: i64 = setting("BENCH_WINDOW_H", "24").parse().unwrap_or(24);
+    let window_h: i64 = conf::whole("BENCH_WINDOW_H").map_err(|e| {
+        say(&e);
+        1
+    })?;
     let (from, to) = window(from, to, window_h * 3600)?;
     let log = progress::Log::at(&progress::dir());
     if !log.has() {

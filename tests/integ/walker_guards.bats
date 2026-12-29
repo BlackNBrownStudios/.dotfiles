@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# walker-guards.py: the Bash guards (forge, checkout, release, scratch-rm, empty-var, gh-login, host-power, remote-build,
+# walker-guards.py: the Bash guards (forge, checkout, release, scratch-rm, empty-var, unattended-rm, gh-login, host-power, remote-build, ansible-play,
 # shared-state, block-pip, block-poll, python-write-guard, skip) run in one process, each still refusing what it refused as its own hook. Each guard's
 # own cases are in its <name>_guard.bats; this checks the dispatch. The repos, the gh dir and the
 # cache are fixtures under the test dir; the other session is a real process holding a fixture id,
@@ -22,7 +22,8 @@ setup() {
   export PROJECT_MAP_FILE="$T/map.json"
   printf '{"paths": {"%s": "game"}}' "$T/game" >"$PROJECT_MAP_FILE"
   export HOME="$T/home" XDG_CACHE_HOME="$T/cache"
-  unset XDG_CONFIG_HOME GH_CONFIG_DIR
+  # AGENT_QUEUE_ITEM: a dispatched session running this file would add unattended-rm-guard denies.
+  unset XDG_CONFIG_HOME GH_CONFIG_DIR AGENT_QUEUE_ITEM
   mkdir -p "$HOME/.config/gh"
   echo 'github.com:' > "$HOME/.config/gh/hosts.yml"
   OTHER=0b7e5a00-0000-4000-8000-$(printf '%012x' "$BASHPID")
@@ -62,7 +63,8 @@ denied_by() { assert_success; assert_output --partial '"deny"'; assert_output --
   denied_by empty-var-guard
   run at /tmp 'gh auth logout'
   denied_by gh-login-guard
-  run at "$T/game" 'git stash pop'
+  # Not $T/game: a repo under the test dir is scratch, where shared-state passes git stash (ar-11899).
+  run at /srv/walker-guards-fake 'git stash pop'
   denied_by shared-state-guard
   run at /tmp 'ssh h sudo reboot'
   denied_by host-power-guard
@@ -71,11 +73,14 @@ denied_by() { assert_success; assert_output --partial '"deny"'; assert_output --
   chmod +x "$T/bin/agent-core"
   PATH="$T/bin:$PATH" run at /tmp 'ssh w1 cargo test'
   denied_by remote-build-guard
+  mkdir -p "$T/hc/ansible" && : >"$T/hc/ansible/play"
+  run at "$T/hc" 'ansible-playbook site.yml'
+  denied_by ansible-play-guard
   run at /tmp 'pip install x'
   denied_by block-pip
   run at /tmp 'until false; do sleep 5; done'
   denied_by block-poll
-  run at /tmp "python3 -c 'open(\"/w/CLAUDE.md\", \"w\").write(\"x\")'"
+  run at /tmp "python3 -c 'open(\"/w/.env\", \"w\").write(\"x\")'"
   denied_by python-write-guard
 }
 
@@ -127,14 +132,11 @@ denied_by() { assert_success; assert_output --partial '"deny"'; assert_output --
   refute_output --partial '"deny"'
 }
 
-@test "hook.<guard>.MODE: off skips the guard, and a locked guard ignores an override" {
+@test "an old hook.<guard>.MODE off override skips no guard: each still denies (ar-11682)" {
   export SETTINGS_REGISTRY="$ROOT/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$T/overrides"
   printf 'hook.block-pip.MODE|off|0||t\nhook.release-guard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
   run at /tmp 'pip install x'
-  assert_success; assert_output ''
+  denied_by block-pip
   run at "$T/game" 'git tag v0.5.5'
   denied_by release-guard
-  rm -f "$SETTINGS_OVERRIDES"
-  run at /tmp 'pip install x'
-  denied_by block-pip
 }

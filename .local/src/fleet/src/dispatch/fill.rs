@@ -714,7 +714,7 @@ fn judge_failed(why: &str) -> String {
 /// The fleet-promote unit's own outcome, never the pass's (settle, KICK); by hand (no AGENTCTL_NAME) it publishes nothing.
 fn outcome(verdict: &str, words: &str) {
     say(sys::TOOL, &format!("fill --wake: {words}"));
-    if let Some(name) = sys::var("AGENTCTL_NAME") {
+    if let Some(name) = crate::env_set("AGENTCTL_NAME") {
         crate::proof::outcome(&crate::proof::Env::from_env(), &name, verdict, words, &[]);
     }
 }
@@ -805,7 +805,7 @@ fn held_record_op(c: &Call) -> Result<i32, String> {
     if let Some(d) = file.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    if ledgers::write_whole(&file, &next).is_err() {
+    if agent_core::files::replace(&file, &next).is_err() {
         say(
             sys::TOOL,
             &format!("fill: could not write {}", file.display()),

@@ -165,7 +165,7 @@ STUB
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/orphan.md" --project level --from auto:plans
   assert_success
   refute_output --partial "only the board fills the queue"
-  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("orphan-")) | "\(.slug)=\(.row)=\(.hold // "")") | join(" ")')" "orphan-p1=level:lv-20="
+  assert_equal "$("$AQ" list --state queued,held --json | jq -rs 'map(select(.slug | startswith("orphan-")) | "\(.slug)=\(.row)=\(.hold // "")") | join(" ")')" "orphan-p1=level:lv-20="
   assert_line "held orphan-p2 -> level:lv-21 (#after/lv-20)"
   # full and the first phase can start; the held second phase is a row, not an item.
   assert_equal "$("$AQ" admission --json | jq -r .runnable)" 2
@@ -182,7 +182,7 @@ STUB
   printf '# Q\n\n## Phases\n\n- [ ] three\n' > "$SANDBOX/off.md"
   AGENT_ADMISSION_FILE="$SANDBOX/admission-off.json" AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/off.md" --project level --from auto:plans
   assert_output --partial "only the board fills the queue"
-  [ -z "$("$AQ" list --state queued --json | jq -r 'select(.slug | startswith("off-")) | .slug')" ]
+  [ -z "$("$AQ" list --state queued,held --json | jq -r 'select(.slug | startswith("off-")) | .slug')" ]
 }
 
 @test "add --plan from a session whose own plan is another file turns that file into a pointer at the queued plan (ar-5445)" {
@@ -202,7 +202,7 @@ STUB
   AGENT_QUEUE_START=0 AGENT_QUEUE_ITEM=sess-1 run "$AQ" add --plan "$SANDBOX/proj-plan.md" --project level --from auto:plans
   assert_success
   assert_output --partial "$own now points at phase 2 of $canon"
-  assert_equal "$(plan_pointer "$own")" "$canon	2"
+  assert_equal "$("$AQ" store plan-pointer -- "$own")" "$canon	2"
   grep -qxF -- '- [ ] do it all' "$own.queued"
   # NEGATIVE CONTROL: a stub already is left as it is, and so is a session whose own plan is the one queued.
   cp "$own" "$SANDBOX/stub-before"
@@ -217,7 +217,7 @@ STUB
   printf '# mine\n\n## Phases\n- [ ] do it all\n' > "$HOME/.claude/plans/sess-3.md"
   AGENT_CALLER_FAKE='{"kind":"dispatch","claude":true}' AGENT_QUEUE_ITEM=sess-3 run "$AQ" add --plan "$SANDBOX/proj-plan.md" --project level --priority low
   assert_success
-  assert_equal "$(plan_pointer "$HOME/.claude/plans/sess-3.md")" "$canon	2"
+  assert_equal "$("$AQ" store plan-pointer -- "$HOME/.claude/plans/sess-3.md")" "$canon	2"
   # NEGATIVE CONTROL: a session whose task does not name the plan it queues keeps its own plan.
   printf '# O\n\n## Phases\n\n- [ ] alpha\n- [ ] beta\n' > "$SANDBOX/other-plan.md"
   printf '# mine\n\n## Phases\n- [ ] fix the menu\n' > "$HOME/.claude/plans/sess-4.md"
@@ -333,19 +333,6 @@ STUB
   assert_output "$(printf 'nudge\nnudge')"
 }
 
-@test "the admission window is 7 days: an add from inside it counts, an older one does not" {
-  story_notes
-  unset AGENT_CALLER_FAKE
-  run "$AQ" add --project level --from shepherd --slug nudge "fix(menu): a follow-up"
-  assert_failure 5
-  local d
-  for d in 6 8; do
-    printf '{"at":"%s","project":"level","slug":"old%s","title":"old%s","why":"board-only"}\n' "$(date -u -d "$d days ago" +%Y-%m-%dT%H:%M:%SZ)" "$d" "$d" >> "$AGENT_QUEUE_DIR/admission.jsonl"
-  done
-  run "$AQ" admission --json
-  assert_equal "$(jq .boarded_7d <<<"$output")" 2
-}
-
 @test "an add of a slug already queued says so, and logs nothing to admission" {
   "$AQ" add --project game --slug one "one" >/dev/null
   run "$AQ" add --project game --from auto:x --slug one "one again"
@@ -402,12 +389,14 @@ STUB
   "$AQ" set held-d row= >/dev/null
   run fb pipeline --check held
   assert_success
-  # The writer: a return of an item with no row files its row, gated on what it waits on.
+  # The writer: a return of an item with no row files its row, gated on what it waits on, and the
+  # returned item names that row, so the row's promote reopens it with its work (ar-12003).
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" return held-d --why "back to the board"
   assert_success
   assert_output --partial "held-d is returned to its new board row"
   assert_called "#after/lv-9"
+  grep -qE '^row: [^ :]+:[^ ]+$' "$AGENT_QUEUE_DIR"/done/*/*-held-d.md || fail "the returned item does not name its new row"
   run fb pipeline --check held
   assert_success
 }

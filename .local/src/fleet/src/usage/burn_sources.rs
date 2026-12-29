@@ -75,6 +75,7 @@ pub struct Item {
     pub slug: String,
     pub mode: String,
     pub origin: String,
+    pub project: String,
     pub sessions: Vec<String>,
     pub tmux: String,
     pub started: Option<f64>,
@@ -99,6 +100,7 @@ pub fn items(root: &Path) -> Vec<Item> {
                 slug,
                 mode: f("mode"),
                 origin: f("origin"),
+                project: f("project"),
                 sessions: f("sessions")
                     .split_whitespace()
                     .map(str::to_owned)
@@ -180,6 +182,21 @@ pub fn origin<'a>(
         None,
     )
 }
+/// Each registry file's newest row per session, file by file: a session in two files is in both.
+pub fn registry_files(sessions: &Path) -> Vec<BTreeMap<String, Value>> {
+    super::registry::files(sessions, "")
+        .iter()
+        .map(|f| {
+            let mut last = BTreeMap::new();
+            for r in lines(f) {
+                if !text(r.at("session_id")).is_empty() {
+                    last.insert(text(r.at("session_id")).to_owned(), r);
+                }
+            }
+            last
+        })
+        .collect()
+}
 fn merge_key(reference: &str) -> (String, String) {
     let (repo, n) = reference.rsplit_once('#').unwrap_or(("", reference));
     (
@@ -198,13 +215,7 @@ impl Sources {
         )
     }
     fn registry(&mut self, start: f64, end: f64, sessions: &Path) {
-        for f in super::registry::files(sessions, "") {
-            let mut last = BTreeMap::new();
-            for r in lines(&f) {
-                if !text(r.at("session_id")).is_empty() {
-                    last.insert(text(r.at("session_id")).to_owned(), r);
-                }
-            }
+        for last in registry_files(sessions) {
             for (sid, r) in last {
                 if r.at("updated")
                     .as_f64()

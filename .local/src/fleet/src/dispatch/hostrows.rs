@@ -9,7 +9,6 @@
 
 use super::op::Ops;
 use super::place::Table;
-use super::sys;
 use crate::ask::sys::{run, Opt};
 use crate::call::emit;
 use crate::clock;
@@ -107,10 +106,10 @@ fn transcripts(host: &str, names: &[String]) -> Option<String> {
 /// one `<alert> <label>` line for each while the watch reads TRIP. Nothing while it reads OK, whose
 /// file may still hold the last trip's lines, or when it is unread.
 pub(crate) fn alerts(name: &str) -> Vec<String> {
-    let Ok(dir) = triage_files::setting("TRIAGE_WATCH_STATE", &sys::var) else {
+    let Ok(dir) = triage_files::setting("TRIAGE_WATCH_STATE", &crate::env_set) else {
         return vec![];
     };
-    let watch = sys::var("ALERTS_WATCH").unwrap_or_default();
+    let watch = crate::env_set("ALERTS_WATCH").unwrap_or_default();
     let read = |ext: &str| std::fs::read_to_string(format!("{dir}/{watch}.{ext}"));
     match read("state") {
         Ok(s) if s.trim_end() == "TRIP" => firing(&read("out").unwrap_or_default(), name),

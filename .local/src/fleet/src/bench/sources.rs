@@ -22,7 +22,7 @@
 //! by agentctl-session-outcomes, which `agent-usage budget` sums too. Each part that cannot be read
 //! is null.
 
-use super::kpi::{dash, in_win, ratio, round_to, string, Obj};
+use super::kpi::{dash, in_win, ratio, round_to, Obj};
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -48,7 +48,7 @@ pub struct Inputs {
     /// The newest outcome row of each session, its text, by session id.
     pub outcomes: BTreeMap<String, String>,
     /// The done queue items of the window.
-    pub items: Vec<Value>,
+    pub items: Option<Vec<Value>>,
 }
 
 /// `jq -ce arrays`: the one array a reader printed; none when its text is no JSON or holds no
@@ -119,7 +119,7 @@ fn dirkey(row: &Value) -> R<String> {
             Some(k) => ltrim_dot(k).to_string(),
             None => "null".into(),
         }),
-        d if !d.truthy() || *d == string("") => Ok("claude".into()),
+        d if !d.truthy() || *d == super::vals::s("") => Ok("claude".into()),
         _ => Err("a source dir that is not a path".into()),
     }
 }
@@ -161,7 +161,7 @@ impl Who<'_> {
 
     /// A session row's source: its account for claude, else its harness's.
     fn on(&self, row: &Value) -> R<Option<String>> {
-        let claude = string("claude");
+        let claude = super::vals::s("claude");
         let h = row.or("harness", &claude);
         if *h == claude {
             self.account(row.at("account"))
@@ -186,7 +186,7 @@ fn item_source(
     item: &Value,
     os: &BTreeMap<&str, Value>,
 ) -> R<(Option<String>, Option<&'static str>)> {
-    let claude = string("claude");
+    let claude = super::vals::s("claude");
     let h = item.or("agent", &claude);
     let ids = sids(item)?;
     let src = if *h != claude {
@@ -207,7 +207,7 @@ fn item_source(
         return Ok((src, None));
     }
     let account = item.at("account");
-    let why = if account.truthy() && *account != string("") {
+    let why = if account.truthy() && *account != super::vals::s("") {
         "unknown_account"
     } else if ids.is_empty() {
         "no_session"
@@ -293,7 +293,7 @@ fn session_points(ws: &[Ws], pts: &Option<Value>) -> R<Obj> {
             Some(p) if total != 0.0 => Value::Num(p * s.w / total),
             _ => Value::Null,
         };
-        let entry = Value::obj(vec![("source", string(&s.src)), ("points", points)]);
+        let entry = Value::obj(vec![("source", super::vals::s(&s.src)), ("points", points)]);
         // the ids are the keys of a map, so none repeats
         sessions.push((s.sid.clone(), entry));
     }
@@ -321,7 +321,7 @@ fn landed_items(who: &Who, items: &[Value], os: &BTreeMap<&str, Value>) -> R<Lan
         if !matches!(item, Value::Obj(_) | Value::Null) {
             return Err("a queue item that is not an object".into());
         }
-        if item.at("outcome") != &string("landed") {
+        if item.at("outcome") != &super::vals::s("landed") {
             continue;
         }
         let (src, reason) = item_source(who, item, os)?;
@@ -342,7 +342,7 @@ fn source_usd(i: &Inputs, r: &Value, p: Option<f64>, priced: Option<&f64>) -> R<
         p.map(|p| number(max, "usd_max").map(|m| p * m / 100.0))
             .transpose()?
     } else if kind == Some("claude") {
-        match (&i.usd, r.or("email", &string("")).as_str()) {
+        match (&i.usd, r.or("email", &super::vals::s("")).as_str()) {
             (Some(usd), Some(e)) if !e.is_empty() => Some(usd.at(e).as_f64().unwrap_or(0.0)),
             _ => None,
         }
@@ -353,19 +353,20 @@ fn source_usd(i: &Inputs, r: &Value, p: Option<f64>, priced: Option<&f64>) -> R<
     })
 }
 
-/// What a point of a source buys: dollars, landed items, and its points per landed item.
-fn per_point(d: Option<f64>, p: Option<f64>, l: f64) -> (Value, Value, Value) {
+/// What a point of a source buys: dollars, landed items, and its points per landed item; `l` is
+/// none when the done items were not read.
+fn per_point(d: Option<f64>, p: Option<f64>, l: Option<f64>) -> (Value, Value, Value) {
     let positive = p.unwrap_or(0.0) > 0.0;
     let usd = match (d, p) {
         (Some(d), Some(p)) if positive => Value::Num(round2(d / p)),
         _ => Value::Null,
     };
-    let prs = match p {
-        Some(p) if positive => ratio(l, p),
+    let prs = match (l, p) {
+        (Some(l), Some(p)) if positive => ratio(l, p),
         _ => Value::Null,
     };
-    let points = match p {
-        Some(p) if l != 0.0 => Value::Num(round2(p / l)),
+    let points = match (l, p) {
+        (Some(l), Some(p)) if l != 0.0 => Value::Num(round2(p / l)),
         _ => Value::Null,
     };
     (usd, prs, points)
@@ -384,27 +385,33 @@ fn source_row(
     let max = r.at("usd_max");
     let kind = r.at("kind").as_str();
     let d = source_usd(i, r, p, priced.get(n))?;
-    let l = landed
+    let count = landed
         .iter()
         .filter(|s| match s {
-            Some(s) => s == n || parent.get(s.as_str()).is_some_and(|p| **p == string(n)),
+            Some(s) => {
+                s == n
+                    || parent
+                        .get(s.as_str())
+                        .is_some_and(|p| **p == super::vals::s(n))
+            }
             None => false,
         })
         .count() as f64;
+    let l = i.items.is_some().then_some(count);
     let days = i.days as f64;
     let span = lookup(&i.first, n)?.map(|f| ((i.now as f64 - f) / 86400.0).min(days));
     let short = span.is_some_and(|s| s < days - i.step as f64 / 1440.0);
     let per = per_point(d, p, l);
     let hold = i.holds.as_ref().map(|h| h.at(n)).filter(|h| h.truthy());
     let usd_src = if *max != Value::Null {
-        string("gateway")
+        super::vals::s("gateway")
     } else if matches!(kind, Some("claude" | "codex" | "agy")) {
-        string("list")
+        super::vals::s("list")
     } else {
         Value::Null
     };
     Ok(Value::obj(vec![
-        ("name", string(n)),
+        ("name", super::vals::s(n)),
         ("kind", r.at("kind").clone()),
         ("parent", r.at("parent").clone()),
         ("used", r.at("week_used").clone()),
@@ -417,7 +424,7 @@ fn source_row(
         ("points_short", Value::Bool(short)),
         ("usd", d.map_or(Value::Null, |d| Value::Num(round2(d)))),
         ("usd_src", usd_src),
-        ("landed", Value::Num(l)),
+        ("landed", l.map_or(Value::Null, Value::Num)),
         ("usd_per_point", per.0),
         ("prs_per_point", per.1),
         ("points_per_pr", per.2),
@@ -427,7 +434,10 @@ fn source_row(
 /// The claude rows' config dirs and names, each to its name.
 fn who<'a>(rows: &[Value], harnesses: &'a HashMap<String, Value>) -> R<Who<'a>> {
     let mut acct = HashMap::new();
-    for r in rows.iter().filter(|r| r.at("kind") == &string("claude")) {
+    for r in rows
+        .iter()
+        .filter(|r| r.at("kind") == &super::vals::s("claude"))
+    {
         let name = r.at("name").as_str().ok_or("a source with no name")?;
         acct.insert(dirkey(r)?, name.to_string());
         acct.insert(name.to_string(), name.to_string());
@@ -453,7 +463,7 @@ pub fn report(i: &Inputs) -> R<Value> {
     let ws = window_sessions(&who, &os, i.now - i.days * 86400, i.now)?;
     let sessions = session_points(&ws, &i.pts)?;
     let priced = priced_sums(&ws);
-    let (landed, why) = landed_items(&who, &i.items, &os)?;
+    let (landed, why) = landed_items(&who, i.items.as_deref().unwrap_or(&none), &os)?;
     let parent: HashMap<&str, &Value> = rows
         .iter()
         .filter_map(|r| Some((r.at("name").as_str()?, r.at("parent"))))
@@ -472,12 +482,15 @@ pub fn report(i: &Inputs) -> R<Value> {
                 ("points_start", read(i.first.is_some())),
                 ("usd", read(i.usd.is_some())),
                 ("holds", read(i.holds.is_some() && i.rows.is_some())),
+                ("items", read(i.items.is_some())),
             ]),
         ),
         ("sessions", Value::Obj(sessions)),
         (
             "unattributed",
-            Value::Num(landed.iter().filter(|s| s.is_none()).count() as f64),
+            i.items.as_ref().map_or(Value::Null, |_| {
+                Value::Num(landed.iter().filter(|s| s.is_none()).count() as f64)
+            }),
         ),
         (
             "unattributed_why",
@@ -525,6 +538,9 @@ fn unread_notes(read: &Value) -> Vec<String> {
             "- holds: ? (fleet-dispatch provider-holds unreadable, so a held source reads as free)",
         );
     }
+    if !read.at("items").truthy() {
+        note("- landed: ? (the queue's done items unreadable, so no PR is counted)");
+    }
     out
 }
 
@@ -542,12 +558,12 @@ fn table_row(s: &Value, days: &str) -> R<String> {
         Value::Null => "-".to_string(),
         v => format!("{}%", json::num(number(v, "used")?.floor())),
     };
-    let hold = s.or("hold", &string("-")).text();
+    let hold = s.or("hold", &super::vals::s("-")).text();
     let usd = match s.at("usd") {
         Value::Null => "-".to_string(),
         u => {
             let text = format!("${} {}", u.text(), s.at("usd_src").text());
-            if s.at("usd_src") == &string("gateway") {
+            if s.at("usd_src") == &super::vals::s("gateway") {
                 pd(text)
             } else {
                 text
@@ -563,10 +579,10 @@ fn table_row(s: &Value, days: &str) -> R<String> {
         s.at("name").text(),
         s.at("kind").text(),
         pd(dash(s.at("points"))),
-        s.at("landed").text(),
+        s.or("landed", &super::vals::s("?")).text(),
         pd(dash(s.at("prs_per_point"))),
         pd(dash(s.at("points_per_pr"))),
-        s.or("parent", &string("-")).text(),
+        s.or("parent", &super::vals::s("-")).text(),
     ))
 }
 
@@ -640,6 +656,22 @@ mod tests {
         .to_vec()
     }
 
+    fn done_items() -> Vec<Value> {
+        json::stream(
+            r#"{"slug":"a","account":"main","outcome":"landed"}
+{"slug":"b","account":".claude-bnb","outcome":"landed"}
+{"slug":"c","sessions":"s1","outcome":"landed"}
+{"slug":"d","agent":"lazer-reserve","outcome":"landed"}
+{"slug":"e","sessions":"s6","outcome":"landed"}
+{"slug":"f","sessions":"gone","outcome":"landed"}
+{"slug":"g","outcome":"landed"}
+{"slug":"h","account":"nobody","outcome":"landed"}
+{"slug":"i","account":"main","outcome":"failed"}"#,
+        )
+        .map(|r| r.unwrap().0)
+        .collect()
+    }
+
     fn inputs() -> Inputs {
         let t = 1_800_000_000;
         let row = |id: &str, extra: &str| {
@@ -665,8 +697,11 @@ mod tests {
             usd: Some(v(r#"{"m@x":50,"b@x":30}"#)),
             holds: Some(v(r#"{"bnb":"until 5pm"}"#)),
             harnesses: [
-                ("codex".to_string(), string("codex")),
-                ("lazer-reserve".to_string(), string("reserve")),
+                ("codex".to_string(), crate::bench::vals::s("codex")),
+                (
+                    "lazer-reserve".to_string(),
+                    crate::bench::vals::s("reserve"),
+                ),
                 ("claude-cloud".to_string(), Value::Null),
             ]
             .into(),
@@ -685,19 +720,7 @@ mod tests {
                 row("s6", r#""tokens_total":10"#),
             ]
             .into(),
-            items: json::stream(
-                r#"{"slug":"a","account":"main","outcome":"landed"}
-{"slug":"b","account":".claude-bnb","outcome":"landed"}
-{"slug":"c","sessions":"s1","outcome":"landed"}
-{"slug":"d","agent":"lazer-reserve","outcome":"landed"}
-{"slug":"e","sessions":"s6","outcome":"landed"}
-{"slug":"f","sessions":"gone","outcome":"landed"}
-{"slug":"g","outcome":"landed"}
-{"slug":"h","account":"nobody","outcome":"landed"}
-{"slug":"i","account":"main","outcome":"failed"}"#,
-            )
-            .map(|r| r.unwrap().0)
-            .collect(),
+            items: Some(done_items()),
         }
     }
 
@@ -755,7 +778,7 @@ mod tests {
         let j = report(&i).unwrap();
         assert_eq!(
             j.at("read").to_json(),
-            r#"{"sources":true,"points":false,"points_start":false,"usd":false,"holds":false}"#
+            r#"{"sources":true,"points":false,"points_start":false,"usd":false,"holds":false,"items":true}"#
         );
         let s = j.at("sources").items();
         assert_eq!(s[0].at("points").to_json(), "null");
@@ -797,6 +820,21 @@ mod tests {
             "- points: ? (VictoriaMetrics unreadable)\n\n- holds: ? (fleet-dispatch provider-holds unreadable, so a held source reads as free)\n\n| Source |"
         ), "{t}");
         let mut i = inputs();
+        i.items = None;
+        let j = report(&i).unwrap();
+        assert_eq!(j.at("unattributed"), &Value::Null, "no count, not 0");
+        let t = table(&j).unwrap();
+        assert!(
+            t.starts_with("- landed: ? (the queue's done items unreadable"),
+            "{t}"
+        );
+        assert!(
+            t.contains(
+                "| main | claude | 40% | - | 10 (3d of 7) | $50 list | ? | $5 (3d of 7) | - | - | - |"
+            ),
+            "{t}"
+        );
+        let mut i = inputs();
         i.first = None;
         let t = table(&report(&i).unwrap()).unwrap();
         assert!(
@@ -817,8 +855,14 @@ mod tests {
 
     #[test]
     fn the_default_account_and_a_path_account_resolve_to_their_source() {
-        assert_eq!(acct_key(&string("default")).unwrap(), "claude");
-        assert_eq!(acct_key(&string("/h/.claude-bnb/")).unwrap(), "claude-bnb");
+        assert_eq!(
+            acct_key(&crate::bench::vals::s("default")).unwrap(),
+            "claude"
+        );
+        assert_eq!(
+            acct_key(&crate::bench::vals::s("/h/.claude-bnb/")).unwrap(),
+            "claude-bnb"
+        );
         assert_eq!(acct_key(&Value::Null).unwrap(), "");
         assert_eq!(dirkey(&v(r#"{"dir":"/"}"#)).unwrap(), "null");
         assert_eq!(dirkey(&v(r#"{"dir":""}"#)).unwrap(), "claude");

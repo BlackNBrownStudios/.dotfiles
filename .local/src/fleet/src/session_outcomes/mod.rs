@@ -11,7 +11,7 @@
 //! SO_PROJECT_MAP SO_HARNESSES SO_ROADMAP SO_TRANSCRIPT_ROOTS SO_QUEUE SO_BENCH SO_CURL
 //! SO_VERDICTS SO_LF_URL SO_LF_KEY_FILE SO_LF_MAX_ROWS SO_FORGEJO_HOSTS SO_LESSONS_DIR SO_LESSONS_CMD
 //! SO_LESSON_HELD_RATIO SO_LESSON_MIN_SESSIONS SO_OPENCODE_DB
-//! SO_CODEX_SESSIONS SO_AGY_RUNS SO_WORKERS SO_WORKER_RUN SO_WORKER_SECS SCHEDULES_SYNC.
+//! SO_CODEX_SESSIONS SO_AGY_RUNS SO_WORKERS SO_WORKER_RUN SCHEDULES_SYNC.
 //!
 //! What a line says beyond its counts:
 //! - PRs. A PR's state, merge and body come from the PR store (`schedules-sync prs`, one read per repo
@@ -103,17 +103,17 @@ fn print(rows: &[Value]) {
 
 /// The harness map; `SO_HARNESSES` names another file.
 fn harness_map() -> Value {
-    ladder::harness_map(&sys::var("SO_HARNESSES").unwrap_or_else(sys::harnesses))
+    ladder::harness_map(&crate::env_set("SO_HARNESSES").unwrap_or_else(sys::harnesses))
 }
 
 /// The queue's CLI; `SO_QUEUE` names another.
 fn queue() -> String {
-    sys::var("SO_QUEUE").unwrap_or_else(|| "agent-queue".into())
+    crate::env_set("SO_QUEUE").unwrap_or_else(|| "agent-queue".into())
 }
 
 /// `SO_CURL` names another.
 fn curl() -> String {
-    sys::var("SO_CURL").unwrap_or_else(|| "curl".into())
+    crate::env_set("SO_CURL").unwrap_or_else(|| "curl".into())
 }
 
 /// Whether `[--all]` was given; none, said on stderr, for any other word.

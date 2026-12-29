@@ -1,9 +1,11 @@
 //! The tag reads release-state's native verbs and fleet-bench's release link make: git-release.sh's
-//! read rules (`git_tags`, `git_latest_tag`, `git_product_tag`, `git_prev_tag`, `git_tag_at`,
-//! `git_tag_for_version`, `git_version_next_ok`, `_gr_subjects`) run as the same git, as a program. git-release.sh stays the shell's home for the rules its other sourcers read; a change to
+//! read rules (`git_tags`, `git_latest_tag`, `git_product_tag`, `git_tag_for_version`,
+//! `git_version_next_ok`, `_gr_subjects`) run as the same git, as a program; [`prev_tag`],
+//! [`tag_at`] and [`tag_changes`] are this file's alone since refresh left bash. git-release.sh stays the shell's home for the rules its other sourcers read; a change to
 //! one rule there changes it here in the same PR: tests/unit/git_release.bats pins the shell's rules
 //! and tests/unit/release_state*.bats the verbs', each against fixtures of the same shape.
-//! [`first_tags`] has no shell twin: `released` was its one caller.
+//! [`first_tags`], [`prev_tag`], [`tag_at`] and [`tag_changes`] have no shell twin, so their tests
+//! live here.
 
 use crate::ere::{glob, Ere};
 use std::path::Path;
@@ -17,9 +19,20 @@ pub fn prerelease(tag: &str) -> bool {
     Ere::new(PRERELEASE).is_match(tag)
 }
 
-/// `[ -d "$repo/.git" ]`: every git-release read needs a checkout (a worktree's `.git` file is none).
+/// Whether `repo` is a checkout of its own, which every git-release read needs: its `.git` is a
+/// directory, or a submodule's file naming its git dir under the parent's `.git/modules/`. A
+/// worktree's `.git` file names `.git/worktrees/` and is none. git-release.sh's `git_checkout` is
+/// the same rule in the shell.
 pub fn has_git(repo: &str) -> bool {
-    !repo.is_empty() && Path::new(repo).join(".git").is_dir()
+    if repo.is_empty() {
+        return false;
+    }
+    let dot = Path::new(repo).join(".git");
+    dot.is_dir()
+        || std::fs::read_to_string(dot).is_ok_and(|s| {
+            s.strip_prefix("gitdir: ")
+                .is_some_and(|d| d.contains(".git/modules/") && !d.contains("/worktrees/"))
+        })
 }
 
 /// `git -C repo <args>`'s stdout and whether it succeeded; stderr dropped, stdin closed.
@@ -65,13 +78,13 @@ pub fn default_branch(repo: &str) -> String {
     .unwrap_or_default()
 }
 
-/// How long a probe of an outside service or remote may take: RELEASE_PROBE_TIMEOUT, else this.
-const PROBE_TIMEOUT: &str = "20"; // mechanism: a guard on each external call
+/// How long a probe of an outside service or remote may take.
+pub const PROBE_TIMEOUT: &str = "20"; // mechanism: a guard on each external call
 
-/// `timeout <RELEASE_PROBE_TIMEOUT> <prog>`, its stdin closed and its stderr dropped.
+/// `timeout <PROBE_TIMEOUT> <prog>`, its stdin closed and its stderr dropped.
 pub fn probe(prog: &str) -> Command {
     let mut c = Command::new("timeout");
-    c.args([&crate::var_or("RELEASE_PROBE_TIMEOUT", PROBE_TIMEOUT), prog])
+    c.args([PROBE_TIMEOUT, prog])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     c
@@ -334,7 +347,7 @@ pub fn newest(all: &[String]) -> Option<&String> {
     all.iter().find(|t| !prerelease(t)).or(all.first())
 }
 
-/// `git_prev_tag`: the newest of the project's tags merged into `tag`'s parent, a prerelease
+/// The newest of the project's tags merged into `tag`'s parent, a prerelease
 /// only when `tag` is one; empty for the first.
 pub fn prev_tag(repo: &str, name: &str, scoped: bool, given: &str, tag: &str) -> String {
     if !has_git(repo) || tag.is_empty() {
@@ -350,7 +363,7 @@ pub fn prev_tag(repo: &str, name: &str, scoped: bool, given: &str, tag: &str) ->
         .unwrap_or_default()
 }
 
-/// `git_tag_at`: `<commit> <creatordate epoch>[ <tagger>]` of one tag; empty when there is none.
+/// `<commit> <creatordate epoch>[ <tagger>]` of one tag; empty when there is none.
 pub fn tag_at(repo: &str, tag: &str) -> String {
     if !has_git(repo) || tag.is_empty() {
         return String::new();
@@ -422,7 +435,7 @@ pub fn subjects(
         .collect()
 }
 
-/// `git_tag_changes`: [`subjects`] over `<prev>..<tag>` (all of `tag`'s history with no prev).
+/// [`subjects`] over `<prev>..<tag>` (all of `tag`'s history with no prev).
 pub fn tag_changes(repo: &str, prev: &str, tag: &str, pf: &str, limit: usize) -> Vec<String> {
     if !has_git(repo) || tag.is_empty() {
         return Vec::new();
@@ -587,11 +600,15 @@ fn section(text: &str, ver: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// `git -C dir <args>` as a test user with no global config, a tag's creation time `at` when given.
-    fn sh(dir: &std::path::Path, at: Option<u64>, args: &[&str]) -> String {
+    pub(in crate::release_state) fn sh(
+        dir: &std::path::Path,
+        at: Option<u64>,
+        args: &[&str],
+    ) -> String {
         let mut c = Command::new("git");
         c.arg("-C")
             .arg(dir)
@@ -634,6 +651,23 @@ mod tests {
         sh(r, None, &["tag", "app-v0.0.0-tree", &tree]);
         let late = commit("d");
         (base, sha, side, late)
+    }
+
+    #[test]
+    fn a_submodule_is_a_checkout_and_a_worktree_is_not() {
+        let d = std::env::temp_dir().join(format!("has-git-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let has = |git_file: &str| {
+            std::fs::write(d.join(".git"), git_file).unwrap();
+            has_git(d.to_str().unwrap())
+        };
+        assert!(has("gitdir: ../../.git/modules/src/app\n"));
+        // NEGATIVE CONTROL: a worktree, of a repo or of a submodule, and a file that names nothing
+        assert!(!has("gitdir: /r/.git/worktrees/app\n"));
+        assert!(!has("gitdir: /r/.git/modules/src/app/worktrees/x\n"));
+        assert!(!has(""));
+        assert!(!has_git(""));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -774,5 +808,73 @@ mod tests {
         // NEGATIVE CONTROL: a prefix of another version is not its heading
         assert_eq!(section(md, "1.2"), "");
         assert_eq!(section("## 1.2.0x\n- no\n", "1.2.0"), "");
+    }
+
+    /// A commit of `file` (a fresh line in it) with subject `m`, in the repo `sh` set up.
+    pub(in crate::release_state) fn commit(r: &std::path::Path, m: &str, file: &str) {
+        let f = r.join(file);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        let had = std::fs::read_to_string(&f).unwrap_or_default();
+        std::fs::write(&f, format!("{had}{m}\n")).unwrap();
+        sh(r, None, &["add", file]);
+        sh(r, None, &["commit", "-q", "-m", m]);
+    }
+
+    #[test]
+    fn prev_tag_skips_a_releases_own_candidates_and_honours_a_subtraction() {
+        let s = crate::test_util::Scratch::new("prev-tag");
+        let r = s.0.as_path();
+        let repo = r.to_str().unwrap();
+        sh(r, None, &["init", "-q", "-b", "main"]);
+        for (m, t) in [("a", "v1.9.0"), ("b", "v1.10.0-rc1"), ("c", "v1.10.0")] {
+            commit(r, m, "f.txt");
+            sh(r, None, &["tag", t]);
+        }
+        assert_eq!(prev_tag(repo, "proj", false, "", "v1.10.0"), "v1.9.0");
+        // a candidate follows what came before it, never another candidate of its own release
+        assert_eq!(prev_tag(repo, "proj", false, "", "v1.10.0-rc1"), "v1.9.0");
+        assert_eq!(prev_tag(repo, "proj", false, "", "v1.9.0"), "");
+        // a ! entry subtracts its matches, so nothing is left before v1.10.0
+        assert_eq!(prev_tag(repo, "proj", false, "v* !v1.9*", "v1.10.0"), "");
+    }
+
+    #[test]
+    fn tag_at_is_the_tagged_commit_creatordate_and_tagger() {
+        let s = crate::test_util::Scratch::new("tag-at");
+        let r = s.0.as_path();
+        let repo = r.to_str().unwrap();
+        sh(r, None, &["init", "-q"]);
+        commit(r, "a", "f.txt");
+        sh(r, Some(86400), &["tag", "-a", "-m", "v1.0.0", "v1.0.0"]);
+        let head = sh(r, None, &["rev-parse", "HEAD"]);
+        assert_eq!(tag_at(repo, "v1.0.0"), format!("{head} 86400 t"));
+        // a lightweight tag has no tagger: the line ends at the commit date
+        sh(r, None, &["tag", "v1.0.1"]);
+        let ct = sh(r, None, &["log", "-1", "--format=%ct"]);
+        assert_eq!(tag_at(repo, "v1.0.1"), format!("{head} {ct}"));
+        // NEGATIVE CONTROL: a missing tag is empty
+        assert_eq!(tag_at(repo, "v9.9.9"), "");
+    }
+
+    #[test]
+    fn tag_changes_lists_pr_subjects_between_two_tags_under_a_path_filter() {
+        let s = crate::test_util::Scratch::new("tag-changes");
+        let r = s.0.as_path();
+        let repo = r.to_str().unwrap();
+        sh(r, None, &["init", "-q"]);
+        commit(r, "base", "f.txt");
+        sh(r, None, &["tag", "v1.0.0"]);
+        commit(r, "web change (#1)", "apps/web/f.txt");
+        commit(r, "api change (#2)", "apps/api/f.txt");
+        commit(r, "Merge pull request #3", "apps/web/g.txt");
+        sh(r, None, &["tag", "v1.1.0"]);
+        let both = ["api change (#2)", "web change (#1)"];
+        assert_eq!(tag_changes(repo, "v1.0.0", "v1.1.0", "", 100), both);
+        assert_eq!(
+            tag_changes(repo, "v1.0.0", "v1.1.0", "apps/web", 100),
+            ["web change (#1)"]
+        );
+        // NEGATIVE CONTROL: no previous tag means the whole history, not nothing
+        assert_eq!(tag_changes(repo, "", "v1.1.0", "", 100), both);
     }
 }

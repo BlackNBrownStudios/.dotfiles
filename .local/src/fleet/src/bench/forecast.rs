@@ -8,7 +8,7 @@
 
 use super::flow;
 use super::sample::{self, Cal, Pace};
-use super::vals::{add, each, opt, round2};
+use super::vals::{add, each, round2};
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -39,15 +39,6 @@ pub struct Input<'a> {
     /// progress_pace: the progress rows that moved a session's phases.
     pub progress: &'a [Value],
     pub scores: &'a [Value],
-}
-
-/// The value at `floor((n - 1) * q)` of the sorted list.
-fn pct(mut v: Vec<f64>, q: f64) -> Value {
-    v.sort_by(|a, b| a.total_cmp(b));
-    match v.len() {
-        0 => Value::Null,
-        n => Value::Num(v[((n - 1) as f64 * q).floor() as usize]),
-    }
 }
 
 /// jq's `max` over values: the last largest in jq order, null of none.
@@ -123,15 +114,19 @@ pub fn fleet_finish(sch: &[Value]) -> Vec<(&'static str, Value)> {
     for (k, name) in [("finish_p50", "p50"), ("finish_slow", "slow")] {
         let v = ends(k);
         let (med, p90) = (
-            sample::median(v.clone()).map(f64::floor),
-            pct(v.clone(), 0.9),
+            agent_core::median(&v).map(f64::floor),
+            json::pct_of(v.clone(), 90),
         );
         let last = v.into_iter().reduce(f64::max);
         let keys: [&'static str; 3] = match name {
             "p50" => ["median_p50", "p90_p50", "last_p50"],
             _ => ["median_slow", "p90_slow", "last_slow"],
         };
-        out.extend([(keys[0], opt(med)), (keys[1], p90), (keys[2], opt(last))]);
+        out.extend([
+            (keys[0], crate::json::num_or_null(med)),
+            (keys[1], p90),
+            (keys[2], crate::json::num_or_null(last)),
+        ]);
     }
     out
 }
@@ -590,14 +585,14 @@ fn items(
 /// The median slot of the scores done in the last window: how much slower than estimated.
 fn slow_ratio(i: &Input) -> Option<f64> {
     let since = Value::Num(i.t as f64 - i.win * 3600.0);
-    sample::median(
-        i.scores
+    agent_core::median(
+        &i.scores
             .iter()
             .filter(|s| json::cmp(s.at("done_epoch"), &since).is_ge())
             .map(|s| s.at("ratio"))
             .filter(|r| r.truthy())
             .map(Value::f)
-            .collect(),
+            .collect::<Vec<_>>(),
     )
 }
 
@@ -625,11 +620,11 @@ fn phases_per_plan(progress: &[Value]) -> Value {
         .filter(|r| *r.at("phases_total") != Value::Null)
         .collect();
     let plan = |r: &&Value| Value::Arr(vec![r.at("session_id").clone(), r.at("plan_file").clone()]);
-    opt(sample::median(
-        json::group_by(withp, plan)
+    crate::json::num_or_null(agent_core::median(
+        &json::group_by(withp, plan)
             .into_iter()
             .map(|g| max_of(g.iter().map(|r| r.at("phases_total"))).f())
-            .collect(),
+            .collect::<Vec<_>>(),
     ))
 }
 
@@ -674,7 +669,7 @@ pub fn forecast(i: &Input) -> Result<Value, String> {
     let mut out = vec![
         ("made_epoch", Value::Num(t)),
         ("made_at", Value::Str(clock::local_iso(i.t))),
-        ("slow_ratio", opt(r24)),
+        ("slow_ratio", crate::json::num_or_null(r24)),
         ("sessions", Value::Num(sch.len() as f64)),
         ("unscheduled", Value::Num(unscheduled as f64)),
         ("open", Value::Num(open)),
@@ -1046,7 +1041,7 @@ mod tests {
         let f = Value::obj(fleet_finish(&sch));
         assert_eq!(
             f.to_json(),
-            r#"{"median_p50":12,"p90_p50":10,"last_p50":15,"median_slow":30,"p90_slow":20,"last_slow":40}"#
+            r#"{"median_p50":12,"p90_p50":15,"last_p50":15,"median_slow":30,"p90_slow":40,"last_slow":40}"#
         );
         let none = Value::obj(fleet_finish(&[]));
         assert_eq!(none.at("median_p50"), &Value::Null);

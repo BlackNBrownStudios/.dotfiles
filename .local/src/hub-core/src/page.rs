@@ -32,8 +32,6 @@ pub const NO_NEXT: &str = "no stage after this one";
 pub struct EpicLine {
     pub id: String,
     pub line: Shown,
-    /// Behind its frozen baseline, which a surface marks.
-    pub behind: bool,
 }
 
 /// A system's current wave (`lifecycle.md`, "What an epic is"): its first open feature epic in
@@ -85,14 +83,13 @@ pub struct System {
     pub closed: String,
     /// The head's numbers, for a surface that draws them as columns: its criteria (None when the
     /// project type does not list the system), its feature epics counted and done, its open
-    /// standard epics, the open rows under its open epics and how many of those epics run behind.
+    /// standard epics and the open rows under its open epics.
     pub criteria_met: Option<u32>,
     pub criteria_total: Option<u32>,
     pub features: usize,
     pub features_done: usize,
     pub standing: usize,
     pub open_rows: u32,
-    pub behind: usize,
 }
 
 /// One requirement of the next stage that is not met: FAIL, HUMAN or TODO.
@@ -282,8 +279,8 @@ pub fn standing(title: &str, system: &str) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case(system))
 }
 
-/// An epic's line on its system: title, percent, step, brief, plan phases, rows, PRs, ETA and track.
-pub fn epic_line(e: &Epic, now: i64) -> String {
+/// An epic's line on its system: title, percent, step, brief, plan phases, rows and PRs.
+pub fn epic_line(e: &Epic) -> String {
     let mut s = e.title.full().to_string();
     if let Some(p) = weighted([e]) {
         s += &format!("  {p}%");
@@ -306,20 +303,6 @@ pub fn epic_line(e: &Epic, now: i64) -> String {
     s += &format!("  rows {} of {}", e.done, e.done + e.open);
     if !e.prs.is_empty() {
         s += &format!("  PRs {}", e.prs.len());
-    }
-    if e.state == "open" {
-        if let Some(eta) = &e.eta {
-            if eta.p50 <= now {
-                s += "  ETA overdue";
-            } else {
-                // Rounded up, so a finish later today is 1d, never 0d.
-                let days = (eta.p50 - now + 86_399).div_euclid(86_400);
-                s += &format!("  ETA {days}d");
-            }
-        }
-    }
-    if let Some(t) = &e.track {
-        s += &format!("  {t}");
     }
     s
 }
@@ -411,7 +394,7 @@ fn stage_group(p: &Page) -> Option<NeedGroup> {
 /// The epics under their systems: every system the project's type has, in `systems.md` order,
 /// then any system an epic names that the type lacks, then epics with none. `in_open` is the ids
 /// of the epics closed in the open version, which count toward their system's percent.
-pub fn systems(c: &Chain, criteria: &[Criteria], in_open: &[String], now: i64) -> Vec<System> {
+pub fn systems(c: &Chain, criteria: &[Criteria], in_open: &[String]) -> Vec<System> {
     let mut by: BTreeMap<&str, Vec<&Epic>> = BTreeMap::new();
     for e in &c.epics {
         by.entry(e.system.as_str()).or_default().push(e);
@@ -489,8 +472,7 @@ pub fn systems(c: &Chain, criteria: &[Criteria], in_open: &[String], now: i64) -
                 .filter(|e| e.state == "open")
                 .map(|e| EpicLine {
                     id: e.id.clone(),
-                    line: Shown::note(&epic_line(e, now)),
-                    behind: e.track.as_deref() == Some("behind"),
+                    line: Shown::note(&epic_line(e)),
                 })
                 .collect();
             s.open_rows = es
@@ -498,7 +480,6 @@ pub fn systems(c: &Chain, criteria: &[Criteria], in_open: &[String], now: i64) -
                 .filter(|e| e.state == "open")
                 .map(|e| e.open)
                 .sum();
-            s.behind = s.epics.iter().filter(|e| e.behind).count();
             let mut open_features = es.iter().filter(|e| e.state == "open" && !is_standing(e));
             s.wave = open_features.next().map(|e| Wave {
                 id: e.id.clone(),
@@ -584,7 +565,7 @@ fn stage_json<T: serde::de::DeserializeOwned>(
     }
 }
 
-/// Read and join the page for one project at `stage`. `now` is epoch seconds, for ETAs. The
+/// Read and join the page for one project at `stage`. `now` is epoch seconds. The
 /// chain is a `fleet-bench epics` read over the whole fleet (its forecast places every queue
 /// item), most of the page's time, so it runs beside the page's other reads.
 pub fn read(runner: &(dyn Runner + Sync), name: &str, stage: &str, now: i64) -> Page {
@@ -697,10 +678,9 @@ pub fn read_with(
     if let Some(c) = &chain {
         p.flow_line = Some(Shown::note(&epics::flow_line(&c.flow)));
         p.need_groups = need_groups(c);
-        p.build =
-            crate::deliverables::build(std::slice::from_ref(c), *chrono::Local::now().offset());
+        p.build = crate::deliverables::build(std::slice::from_ref(c));
         let in_open = roadmap.as_ref().map(closed_in_open).unwrap_or_default();
-        p.systems = systems(c, &criteria, &in_open, now);
+        p.systems = systems(c, &criteria, &in_open);
     }
     close_needs(&mut p);
     let unlinked = chain.as_ref().map_or(0, |c| c.unlinked.row_ids.len());
@@ -884,8 +864,7 @@ mod tests {
                  "brief": "/b.md", "plans": [{"file": "/p/m.md", "done": 1, "total": 3}], "prs": ["101"],
                  "rows": [{"id": "gm-3", "kind": "feat", "title": "Main menu", "size": "m", "state": "done", "prs": ["101"]},
                           {"id": "gm-4", "kind": "untyped", "title": "Pause menu", "size": "", "state": "open", "prs": []},
-                          {"id": "gm-8", "kind": "fix", "title": "Back key", "size": "s", "state": "doing", "prs": []}],
-                 "eta": {"p50": NOW + 3 * 86_400, "slow": NOW + 5 * 86_400, "basis": "queue"}, "track": "behind"},
+                          {"id": "gm-8", "kind": "fix", "title": "Back key", "size": "s", "state": "doing", "prs": []}]},
                 {"id": "gm-2", "title": "Saves", "system": "ui", "state": "open", "step": "landed", "open": 0, "done": 4,
                  "done_weight": 4, "prs": ["102", "103"]},
                 {"id": "gm-6", "title": "ui to standard", "system": "ui", "state": "open", "step": "rows", "open": 1,
@@ -893,8 +872,7 @@ mod tests {
                 {"id": "gm-5", "title": "Shipped", "system": "ui", "state": "closed", "step": "verified", "verified": true,
                  "done": 1, "done_weight": 2},
                 {"id": "gm-10", "title": "Old", "system": "ui", "state": "closed", "step": "verified", "verified": true, "done": 9, "done_weight": 10},
-                {"id": "gm-9", "title": "Odd", "system": "", "state": "open", "step": "epic",
-                 "eta": {"p50": NOW - 60, "slow": NOW, "basis": "queue"}}
+                {"id": "gm-9", "title": "Odd", "system": "", "state": "open", "step": "epic"}
             ]}]})
         .to_string()
     }
@@ -1089,11 +1067,7 @@ mod tests {
             ),
             (Some(5), Some(7), 3, 1, 1)
         );
-        assert_eq!(
-            (ui.open_rows, ui.behind),
-            (3, 1),
-            "Menus 2, Saves 0, standard 1; Menus behind"
-        );
+        assert_eq!(ui.open_rows, 3, "Menus 2, Saves 0, standard 1");
         let none = &p.systems[2];
         assert_eq!((none.criteria_met, none.criteria_total), (None, None));
         let heads: Vec<&str> = p.systems.iter().map(|s| s.head.text()).collect();
@@ -1117,19 +1091,15 @@ mod tests {
         assert_eq!(
             ui.epics.iter().map(|e| e.line.text()).collect::<Vec<_>>(),
             vec![
-                "Menus 25% [rows] brief yes plan 1 of 3 rows 2 of 4 PRs 1 ETA 3d behind",
+                "Menus 25% [rows] brief yes plan 1 of 3 rows 2 of 4 PRs 1",
                 "Saves 100% [landed] brief no plan no rows 4 of 4 PRs 2",
                 "ui to standard 0% [rows] brief no plan no rows 0 of 1",
             ]
         );
-        assert_eq!(
-            ui.epics.iter().map(|e| e.behind).collect::<Vec<_>>(),
-            vec![true, false, false]
-        );
         assert_eq!(ui.closed, "+2 closed, 2 verified");
         assert_eq!(
-            p.systems[2].epics[0].line, "Odd [epic] brief no plan no rows 0 of 0 ETA overdue",
-            "an estimate already past says so, never 0d"
+            p.systems[2].epics[0].line, "Odd [epic] brief no plan no rows 0 of 0",
+            "no epic line gives a finish date: none is scored"
         );
         assert!(p.systems[1].epics.is_empty() && p.systems[1].closed.is_empty());
         assert_eq!(

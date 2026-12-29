@@ -17,11 +17,12 @@
 
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
-use std::sync::{mpsc, OnceLock};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::time::Duration;
 
 /// The agent row a `Snapshot` carries, so a caller needs no agent-panel dependency of its own.
 pub use agent_core::agent::Agent;
+pub use agent_core::cmd::argv;
 use agent_core::{account, agent, dialog, tmux};
 use serde::Serialize;
 
@@ -216,14 +217,6 @@ fn step(argv: &[&str]) -> Step {
 /// How long stop waits for claude to exit after `/exit` before it closes the window anyway.
 pub const STOP_WAIT_SECS: u32 = 10;
 
-/// A name that can sit in an argv without being read as an option or a path.
-pub(crate) fn is_word(s: &str) -> bool {
-    !s.is_empty()
-        && !s.starts_with('-')
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-}
-
 /// `%N` or `@N`.
 fn is_id(s: &str, sigil: char) -> bool {
     s.strip_prefix(sigil)
@@ -251,7 +244,7 @@ pub fn plan(
             _ => format!("{target} is not parked"),
         });
     }
-    if !is_word(&s.tmux_session) || !is_word(&s.server) {
+    if !crate::projects::safe_name(&s.tmux_session) || !crate::projects::safe_name(&s.server) {
         return Err(format!(
             "{target} has a session or server name this will not pass on"
         ));
@@ -332,17 +325,12 @@ pub fn plan(
         }
         Action::Cancel => {
             let slug = s.item_ids.last().map_or("", String::as_str);
-            if !is_word(slug) {
+            if !crate::projects::safe_name(slug) {
                 return Err(format!("{target} has a queue slug this will not pass on"));
             }
             vec![step(&["agent-queue", "drop", slug])]
         }
     })
-}
-
-/// A command as `Runner::run` takes it.
-pub fn argv(args: &[&str]) -> Vec<String> {
-    args.iter().map(|a| a.to_string()).collect()
 }
 
 /// How long agent-web waits on one command before it answers (`answer_within`), so a hung CLI (a
@@ -571,21 +559,25 @@ impl System {
             input,
             ANSWER_WITHIN.get().copied(),
             CHILD_DATA.get().copied(),
+            CHILDREN.get(),
         )
     }
 }
 
-/// The command with no shell, answered within `limit` (none: it waits for the command to end), and
-/// its data limit capped at `data` bytes when given.
+/// The command with no shell, answered within `limit` (none: it waits for the command to end), its
+/// data limit capped at `data` bytes and its start held for a slot in `slots`, when given. The
+/// wait for a slot counts against `limit`.
 fn exec_capped(
     argv: &[String],
     input: Option<&str>,
     limit: Option<Duration>,
     data: Option<u64>,
+    slots: Option<&Arc<Slots>>,
 ) -> Result<Output, Failure> {
     let (cmd, args) = argv
         .split_first()
         .ok_or_else(|| Failure::new(Fail::Refused, "empty command"))?;
+    let (slot, limit) = place(slots, cmd, limit)?;
     let not_run = |e: std::io::Error| Failure::new(Fail::NotRun, format!("{cmd}: {e}"));
     let mut command = Command::new(cmd);
     if let Some(bytes) = data {
@@ -624,15 +616,13 @@ fn exec_capped(
     });
     match rx.recv_timeout(limit) {
         Ok(out) => out.map_err(not_run),
-        Err(_) => Err(Failure::new(
-            Fail::TimedOut,
-            format!(
-                "{cmd}: no answer in {} s; it was left running, so read again for its result",
-                limit.as_secs()
-            ),
-        )),
+        Err(_) => Err(left_running(cmd, limit, slot, rx)),
     }
 }
+
+mod children;
+pub use children::limit_children;
+use children::{left_running, place, Slots, CHILDREN};
 
 mod native;
 
@@ -839,7 +829,7 @@ pub fn gather_unjoined(runner: &dyn Runner) -> Snapshot {
         // Only a session in plan mode can show the dialog, so only those panes are captured.
         if a.mode == agent_core::transcript::Mode::Plan
             && !s.parked
-            && is_word(&s.server)
+            && crate::projects::safe_name(&s.server)
             && is_id(&s.pane, '%')
         {
             let argv = ["tmux", "-L", &s.server, "capture-pane", "-p", "-t", &s.pane];
@@ -877,7 +867,8 @@ mod tests {
     fn a_command_still_running_at_the_limit_is_answered_and_without_one_is_waited_for() {
         let t = std::time::Instant::now();
         let slow = argv(&["sh", "-c", "sleep 3"]);
-        let e = exec_capped(&slow, None, Some(Duration::from_millis(300)), None).unwrap_err();
+        let limit = Some(Duration::from_millis(300));
+        let e = exec_capped(&slow, None, limit, None, None).unwrap_err();
         assert_eq!(e.kind, Fail::TimedOut, "{e:?}");
         assert!(e.words.contains("left running"), "{e:?}");
         assert!(
@@ -887,7 +878,7 @@ mod tests {
         );
         // The CLI and the TUI set no limit: the command's own end is the answer.
         let quick = argv(&["sh", "-c", "echo ok"]);
-        let out = exec_capped(&quick, None, None, None).unwrap();
+        let out = exec_capped(&quick, None, None, None, None).unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "ok\n");
     }
 
@@ -910,14 +901,63 @@ mod tests {
     fn a_capped_command_starts_with_its_data_limit_lowered() {
         // `ulimit -d` prints KiB; the shell reads the limit the child started with.
         let ask = argv(&["sh", "-c", "ulimit -d"]);
-        let out = exec_capped(&ask, None, None, Some(3 << 30)).unwrap();
+        let out = exec_capped(&ask, None, None, Some(3 << 30), None).unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "3145728");
-        let out = exec_capped(&ask, None, None, None).unwrap();
+        let out = exec_capped(&ask, None, None, None, None).unwrap();
         assert_ne!(String::from_utf8_lossy(&out.stdout).trim(), "3145728");
         // Its own soft limit is raisable up to the hard one, which the cap leaves alone.
         let raise = argv(&["sh", "-c", "ulimit -S -d unlimited 2>&1 || echo refused"]);
-        let out = exec_capped(&raise, None, None, Some(3 << 30)).unwrap();
+        let out = exec_capped(&raise, None, None, Some(3 << 30), None).unwrap();
         assert!(!String::from_utf8_lossy(&out.stdout).contains("refused"));
+    }
+
+    /// What `a_row_a_session_runs_still_reads_as_that_session` runs in two processes of this binary.
+    #[test]
+    #[ignore = "a process of the test below"]
+    #[cfg(target_os = "linux")]
+    fn caller_probe() {
+        const ME: &str = "session_actions::tests::caller_probe";
+        let id = |k: &str| std::env::var(k).unwrap_or_default();
+        if id("CALLER_PROBE") == "claude" {
+            // The claude: its row, run as `kblab item cancel` runs one.
+            let me = std::env::current_exe().unwrap();
+            let me = me.to_str().unwrap();
+            let row = argv(&[
+                "env",
+                "CALLER_PROBE=row",
+                me,
+                "--exact",
+                ME,
+                "--ignored",
+                "--nocapture",
+            ]);
+            print!("{}", System.run(&row).unwrap());
+        } else {
+            // The row's command, agent-queue's place.
+            let ids = id("CLAUDE_CODE_SESSION_ID") + &id("AGENT_QUEUE_ITEM");
+            let c = agent_core::caller::current();
+            println!("\nprobe ids=[{ids}] {} {} {}", c.claude, c.session, c.item);
+        }
+    }
+
+    // ar-11243: a hub's runner clears the ids, so what holds a session's cancel is that its claude is
+    // still found above the command (fleet store/caller.rs, agent_queue_settle.bats).
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_row_a_session_runs_still_reads_as_that_session() {
+        use std::os::unix::process::CommandExt;
+        let out = Command::new(std::env::current_exe().unwrap())
+            .arg0("claude")
+            .args(["--exact", "session_actions::tests::caller_probe"])
+            .args(["--ignored", "--nocapture"])
+            .env("CALLER_PROBE", "claude")
+            .env("CLAUDE_CODE_SESSION_ID", "sess-9")
+            .env("AGENT_QUEUE_ITEM", "x-p1")
+            .env_remove("AGENT_CALLER_FAKE")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("probe ids=[] true sess-9 x-p1"), "{said}");
     }
 
     #[test]

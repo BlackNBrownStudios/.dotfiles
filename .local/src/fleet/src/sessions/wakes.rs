@@ -6,7 +6,6 @@
 //! transcript, so no cache); api-request lines repeat the conversation and are skipped. 2026-11-19:
 //! d4b20268 waited on its 04:33 sprint-cut cron and was closed at 01:03 as quiet (ar-3598).
 
-use super::facts::lines;
 use crate::clock;
 use crate::json::{self, Value};
 use std::collections::HashSet;
@@ -304,7 +303,7 @@ pub fn pending_wakes(tx: &str, since: &str, now: f64) -> Vec<String> {
         NO_START
     };
     let mut book = Book::default();
-    let vals = lines(tx)
+    let vals = crate::text::records(tx)
         .filter(|l| {
             MARKS.iter().any(|m| l.contains(m)) && !l.starts_with("{\"type\":\"api-request")
         })
@@ -342,7 +341,7 @@ pub fn pending_wakes(tx: &str, since: &str, now: f64) -> Vec<String> {
 pub fn wake_phrase(wakes: &str) -> Option<String> {
     let mut first: Option<String> = None;
     let mut n = 0;
-    for line in lines(wakes) {
+    for line in crate::text::records(wakes) {
         let mut f = line.splitn(3, '\t');
         let (kind, id, at) = (
             f.next().unwrap_or(""),
@@ -569,6 +568,288 @@ mod tests {
         assert_eq!(
             wake_facts(&tx, start, now, 20, &finished),
             "a recurring cron b7b7b7b7\t-"
+        );
+    }
+
+    /// common.bash cron_line: a tool_result of `c` with no toolUseResult.
+    fn cron(ts: &str, c: &str) -> String {
+        format!(
+            r#"{{"type":"user","timestamp":"{ts}","message":{{"content":[{{"type":"tool_result","tool_use_id":"t","content":{}}}]}}}}"#,
+            json::quote(c)
+        ) + "\n"
+    }
+
+    /// common.bash fire_line: the "Running scheduled task" row of job `id`.
+    fn fire(ts: &str, id: &str) -> String {
+        format!(
+            r#"{{"type":"system","subtype":"scheduled_task_fire","content":"Running scheduled task (Nov 16 9:36am)","timestamp":"{ts}","taskId":"{id}"}}"#
+        ) + "\n"
+    }
+
+    /// common.bash wakeup_line: a ScheduleWakeup call with input `i`.
+    fn wakeup(ts: &str, i: &str) -> String {
+        format!(
+            r#"{{"type":"assistant","timestamp":"{ts}","message":{{"content":[{{"type":"tool_use","id":"w","name":"ScheduleWakeup","input":{i}}}]}}}}"#
+        ) + "\n"
+    }
+
+    /// common.bash notice_line: a Monitor's task notification with `status`.
+    fn notice(ts: &str, id: &str, status: &str) -> String {
+        format!(
+            r#"{{"type":"queue-operation","operation":"enqueue","timestamp":"{ts}","content":"<task-notification>\n<task-id>{id}</task-id>\n<tool-use-id>t</tool-use-id>\n<status>{status}</status>\n<summary>Monitor \"x\" stream ended</summary>\n</task-notification>"}}"#
+        ) + "\n"
+    }
+
+    fn has_cron(w: &[String]) -> bool {
+        w.iter().any(|l| l.starts_with("cron\t"))
+    }
+
+    // A phase a live cron of the session runs is the session's own, in place (ar-2449: the
+    // coordinator hub/dotfiles:1 read LANDED "P3 land today" and drew a wind-down nudge while its
+    // hourly cron ran P3).
+    #[test]
+    fn a_recurring_cron_is_live_until_cancelled_after_the_start_and_under_7_days() {
+        let (start, now) = (&stamp("2026-11-14T00:00:00Z"), at("2026-11-16T12:00:00Z"));
+        // prose, not a result
+        let mut t = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Scheduled recurring job zzzz"}]}}"#.to_string() + "\n";
+        t += &cron("2026-11-15T10:00:00.123Z", "Scheduled recurring job a6a8114f (Every hour at :17). Next run: Nov 15 11:17am. Session-only.");
+        assert!(has_cron(&pending_wakes(&t, start, now)));
+        // a one-shot is not in-place work
+        let o = cron(
+            "2026-11-15T10:00:00Z",
+            "Scheduled one-shot task f0f8a782 (43 9 13 11 *). Next run: Nov 13 9:43am.",
+        );
+        assert!(!has_cron(&pending_wakes(&o, start, now)));
+        t += &cron("2026-11-15T20:00:00Z", "Cancelled job a6a8114f.");
+        assert!(!has_cron(&pending_wakes(&t, start, now)));
+        // a second job keeps it live, a cancel of the first notwithstanding
+        t += &cron(
+            "2026-11-15T21:00:00Z",
+            "Scheduled recurring job b7b7b7b7 (7,27,47 * * * *). Next run: x. Session-only.",
+        );
+        assert!(has_cron(&pending_wakes(&t, start, now)));
+        // made before this claude started: the process that held it is gone
+        assert!(!has_cron(&pending_wakes(
+            &t,
+            &stamp("2026-11-15T22:00:00Z"),
+            now
+        )));
+        // past the 7-day expiry
+        assert!(!has_cron(&pending_wakes(
+            &t,
+            start,
+            at("2026-11-23T00:00:00Z")
+        )));
+        // no transcript, no cron
+        assert!(pending_wakes("", start, now).is_empty());
+    }
+
+    #[test]
+    fn a_durable_cron_survives_a_resume_an_unknown_start_counts_no_session_only_one() {
+        let (start, now) = (&stamp("2026-11-16T00:00:00Z"), at("2026-11-16T12:00:00Z"));
+        let durable = cron(
+            "2026-11-15T10:00:00Z",
+            "Scheduled recurring job c1c1c1c1 (Every hour at :17). Next run: x. Written to disk.",
+        );
+        assert!(has_cron(&pending_wakes(&durable, start, now)));
+        let session = "Scheduled recurring job d2d2d2d2 (Every hour at :17). Next run: x. Session-only (not written to disk, dies when Claude exits).";
+        let before = cron("2026-11-15T10:00:00Z", session);
+        assert!(!has_cron(&pending_wakes(&before, start, now)));
+        assert!(!has_cron(&pending_wakes(&before, "-", now)));
+        let after = cron("2026-11-16T10:00:00Z", session);
+        assert!(has_cron(&pending_wakes(&after, start, now)));
+    }
+
+    #[test]
+    fn a_session_only_cron_fired_since_the_start_is_live_one_fired_only_before_is_not() {
+        // ar-2604: a session-only job a --resume carried over keeps firing (hub/dotfiles:1)
+        let (start, now) = (&stamp("2026-11-16T17:18:00Z"), at("2026-11-17T12:00:00Z"));
+        let job = |text: &str| cron("2026-11-13T10:00:00Z", text);
+        let long = "Scheduled recurring job a6a8114f (Every hour at :17). Next run: x. Session-only (not written to disk, dies when Claude exits).";
+        let mut t = job(long) + &fire("2026-11-16T10:36:32.100Z", "a6a8114f");
+        assert!(!has_cron(&pending_wakes(&t, start, now)));
+        t += &fire("2026-11-16T17:36:32.100Z", "a6a8114f");
+        assert!(has_cron(&pending_wakes(&t, start, now)));
+        // an unknown claude start still counts no session-only job, fired or not
+        assert!(!has_cron(&pending_wakes(&t, "-", now)));
+        // a fire of another id does not revive it, and a cancel after the fire ends it
+        let short =
+            "Scheduled recurring job a6a8114f (Every hour at :17). Next run: x. Session-only.";
+        let other = job(short) + &fire("2026-11-16T17:36:00Z", "ffffffff");
+        assert!(!has_cron(&pending_wakes(&other, start, now)));
+        let fired = job(short) + &fire("2026-11-16T17:36:00Z", "a6a8114f");
+        let cancelled = fired.clone() + &cron("2026-11-16T18:00:00Z", "Cancelled job a6a8114f.");
+        assert!(!has_cron(&pending_wakes(&cancelled, start, now)));
+        // past the 7-day expiry of the job, fires or not
+        assert!(!has_cron(&pending_wakes(
+            &fired,
+            start,
+            at("2026-11-21T00:00:00Z")
+        )));
+    }
+
+    #[test]
+    fn pending_wakes_a_one_shot_cron_waits_until_it_fires_is_cancelled_or_its_time_passes() {
+        // ar-3598
+        let (start, now) = (&stamp("2026-11-18T20:00:00Z"), at("2026-11-19T01:03:00Z"));
+        let due = at("2026-11-19T04:33:00Z") as i64;
+        let t = result(
+            "2026-11-18T22:00:00.5Z",
+            "Scheduled one-shot task a31852b4 (33 4 19 11 *). Next run: Nov 19 4:33am. Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete.",
+            &format!(r#"{{"id":"a31852b4","recurring":false,"durable":false,"nextFireAt":{due}000}}"#),
+        ) + "\n";
+        // a one-shot is no recurring cron
+        assert_eq!(
+            pending_wakes(&t, start, now),
+            vec![format!("once\ta31852b4\t{due}")]
+        );
+        // past its time, made before this claude started (session-only), fired or cancelled: nothing
+        assert!(pending_wakes(&t, start, due as f64 + 1.0).is_empty());
+        assert!(pending_wakes(&t, &stamp("2026-11-18T23:00:00Z"), now).is_empty());
+        assert!(pending_wakes(&t, "-", now).is_empty());
+        let fired = t.clone() + &fire("2026-11-19T00:00:00Z", "a31852b4");
+        assert!(pending_wakes(&fired, start, now).is_empty());
+        let cancelled = t.clone() + &cron("2026-11-19T00:00:00Z", "Cancelled job a31852b4.");
+        assert!(pending_wakes(&cancelled, start, now).is_empty());
+        // a recurring job reads as cron, beside the one-shot, the one with a known time first
+        let both = t + &cron(
+            "2026-11-18T22:10:00Z",
+            "Scheduled recurring job b7b7b7b7 (7,27,47 * * * *). Next run: x. Session-only.",
+        );
+        assert_eq!(
+            pending_wakes(&both, start, now),
+            vec![
+                format!("once\ta31852b4\t{due}"),
+                "cron\tb7b7b7b7\t-".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn pending_wakes_the_last_schedule_wakeup_waits_its_delay_a_stop_ends_it() {
+        // ar-3598
+        let (start, now) = (&stamp("2026-11-20T10:00:00Z"), at("2026-11-20T12:30:00Z"));
+        let wake = |iso: &str| vec![format!("wakeup\t-\t{}", at(iso) as i64)];
+        let mut t = wakeup(
+            "2026-11-20T11:00:00Z",
+            r#"{"delaySeconds": 600, "prompt": "p"}"#,
+        ) + &wakeup(
+            "2026-11-20T12:10:00Z",
+            r#"{"delaySeconds": 1800, "prompt": "p"}"#,
+        );
+        assert_eq!(pending_wakes(&t, start, now), wake("2026-11-20T12:40:00Z"));
+        // the runtime clamps the delay to 3600s
+        let long = wakeup(
+            "2026-11-20T12:20:00Z",
+            r#"{"delaySeconds": 99999, "prompt": "p"}"#,
+        );
+        assert_eq!(
+            pending_wakes(&long, start, now),
+            wake("2026-11-20T13:20:00Z")
+        );
+        t += &wakeup("2026-11-20T12:20:00Z", r#"{"stop": true}"#);
+        assert!(pending_wakes(&t, start, now).is_empty());
+        // one already due, or one an earlier claude set, is nothing
+        let due = wakeup("2026-11-20T11:00:00Z", r#"{"delaySeconds": 600}"#);
+        assert!(pending_wakes(&due, start, now).is_empty());
+        assert!(pending_wakes(&long, &stamp("2026-11-20T12:25:00Z"), now).is_empty());
+        // the ScheduleWakeup schema an api-request line carries is no call
+        let blob = r#"{"type":"api-request-blob","tools":[{"name":"ScheduleWakeup","input":{"delaySeconds":600}}]}"#;
+        assert!(pending_wakes(blob, start, now).is_empty());
+    }
+
+    #[test]
+    fn pending_wakes_an_armed_monitor_waits_until_it_expires_or_a_notice_or_task_stop_ends_it() {
+        // ar-3598, ar-4158
+        let (start, now) = (&stamp("2026-11-20T10:00:00Z"), at("2026-11-20T12:10:00Z"));
+        let armed = |w: &[String]| w.iter().any(|l| l.starts_with("monitor\tblf2qpuvu"));
+        let t = result(
+            "2026-11-20T12:00:00Z",
+            "Monitor started (task blf2qpuvu, expires in 30m unless the source ends first).",
+            r#"{"taskId":"blf2qpuvu","timeoutMs":1800000,"persistent":false}"#,
+        ) + "\n";
+        assert_eq!(
+            pending_wakes(&t, start, now),
+            vec![format!(
+                "monitor\tblf2qpuvu\t{}",
+                at("2026-11-20T12:30:00Z") as i64
+            )]
+        );
+        assert!(pending_wakes(&t, start, at("2026-11-20T12:31:00Z")).is_empty());
+        // a running notice is an event, not the end; a completed one, or another task's, as named
+        let mut r = t.clone()
+            + &notice("2026-11-20T12:05:00Z", "blf2qpuvu", "running")
+            + &notice("2026-11-20T12:05:00Z", "other", "completed");
+        assert!(armed(&pending_wakes(&r, start, now)));
+        r += &notice("2026-11-20T12:06:00Z", "blf2qpuvu", "completed");
+        assert!(pending_wakes(&r, start, now).is_empty());
+        // Claude Code can write the end notice before the "Monitor started" line (a source that ends at once)
+        let early = notice("2026-11-20T12:00:00.725Z", "blf2qpuvu", "completed") + &t;
+        assert!(pending_wakes(&early, start, now).is_empty());
+        // a TaskStop result ends it with no notification: the JSON tool_result Claude Code writes, or
+        // the bare text; a stop of another task, or the words inside some other output, do not
+        let mut s = t.clone()
+            + &result(
+                "2026-11-20T12:03:00Z",
+                r#"{"message":"Successfully stopped task: other (sleep 9)","task_id":"other"}"#,
+                r#"{"task_id":"other"}"#,
+            )
+            + "\n"
+            + &result(
+                "2026-11-20T12:03:30Z",
+                "grep says: Successfully stopped task: blf2qpuvu",
+                "{}",
+            )
+            + "\n";
+        assert!(armed(&pending_wakes(&s, start, now)));
+        s += &result(
+            "2026-11-20T12:04:00Z",
+            r#"{"message":"Successfully stopped task: blf2qpuvu (tail -f x)","task_id":"blf2qpuvu"}"#,
+            r#"{"task_id":"blf2qpuvu"}"#,
+        );
+        assert!(pending_wakes(&s, start, now).is_empty());
+        let bare = t + &result(
+            "2026-11-20T12:04:00Z",
+            "Successfully stopped task: blf2qpuvu",
+            "{}",
+        );
+        assert!(pending_wakes(&bare, start, now).is_empty());
+    }
+
+    #[test]
+    fn pending_wakes_a_persistent_monitor_holds_7_days_as_a_recurring_cron_does() {
+        // ar-3598: a persistent Monitor has no expiry
+        let start = &stamp("2026-11-20T10:00:00Z");
+        let mut p = result(
+            "2026-11-20T12:00:00Z",
+            "Monitor started (task p1p1p1p1, persistent).",
+            r#"{"taskId":"p1p1p1p1","timeoutMs":1800000,"persistent":true}"#,
+        ) + "\n";
+        let held = vec!["monitor\tp1p1p1p1\t-".to_string()];
+        assert_eq!(pending_wakes(&p, start, at("2026-11-20T18:00:00Z")), held);
+        assert!(pending_wakes(&p, start, at("2026-11-27T13:00:00Z")).is_empty());
+        // a fire row with no taskId is skipped, not an error that blanks every wake
+        p += r#"{"type":"system","subtype":"scheduled_task_fire","timestamp":"2026-11-20T12:30:00Z"}"#;
+        assert_eq!(pending_wakes(&p, start, at("2026-11-20T18:00:00Z")), held);
+    }
+
+    #[test]
+    fn wake_phrase_names_the_soonest_wake_in_words_and_counts_the_rest() {
+        // ar-3598; the time in the local zone, by clock.rs local_hm_names_the_weekday_and_the_minute
+        let t = at("2026-11-19T04:33:00Z") as i64;
+        let hm = clock::local_hm(t);
+        let phrase = |w: String| wake_phrase(&w);
+        assert_eq!(
+            phrase(format!("once\ta318\t{t}\ncron\tb7b7\t-\n")),
+            Some(format!("a one-shot cron a318 at {hm}, +1 more"))
+        );
+        assert_eq!(
+            phrase(format!("monitor\tm1\t{t}\n")),
+            Some(format!("a Monitor m1 until {hm}"))
+        );
+        assert_eq!(
+            phrase(format!("wakeup\t-\t{t}\n")),
+            Some(format!("a ScheduleWakeup at {hm}"))
         );
     }
 }

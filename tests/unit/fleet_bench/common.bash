@@ -12,7 +12,6 @@ setup() {
   export BENCH_LIB_DIR="$REPO_ROOT/.local/lib"
   export FLEET_TOOL_STUBS="$SANDBOX/bin"   # fleet-bench reads the queue in its own process: a stub of agent-queue answers there too
   export BENCH_SESSIONS_CMD=sessions-stub   # on PATH: the sandbox path has a space
-  export BENCH_DEFAULT_PHASE_MIN=60
   export TRIAGE_ITEMS_CMD=true TRIAGE_WATCH_STATE="$SANDBOX/no-wc" TRIAGE_PROMOTE_CMD=false TRIAGE_ASK_CMD=false   # nor the real queue, watch state, dispatcher or asks for reds
   export BENCH_BASIS_MIN_N=1   # most fixtures measure one phase; the minimum has its own tests
   export BENCH_PROM_TSV=/dev/null BENCH_MERGES_TSV=/dev/null   # no test here reaches Prometheus or a remote
@@ -155,6 +154,8 @@ if [ "$1" = ptask ] && [ "$3" != --owner ]; then   # a human sheet: home-config'
 fi
 # `notes board --json --id ...`: the rows of $B.feed, the closes the feed holds (improve_closes)
 if [ "$1 $2" = "board --json" ]; then cat "$B.feed" 2>/dev/null || echo '{"rows":[]}'; exit 0; fi
+# `notes outbox list`: the lines of $B.outbox waiting for inbox-triage (improve_waiting)
+if [ "$1 $2" = "outbox list" ]; then cat "$B.outbox" 2>/dev/null; exit 0; fi
 [ "$1 $2 $3 $4" = "ptask agent-runtime --owner agent" ] || exit 9
 set -- "$1" "$2" "$3" "${@:5}"   # the owner as one word, so the verb stays $4
 case "$4" in
@@ -313,7 +314,7 @@ route() { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${5:--}" >> "$TRIAG
 coverage_setup() {
   export TRIAGE_ROUTES="$SANDBOX/triage-routes" TRIAGE_WATCHES="$SANDBOX/cov-watches" LEDGER_CONF_DIR="$SANDBOX/cov-confs"
   mkdir -p "$TRIAGE_WATCHES" "$LEDGER_CONF_DIR"
-  printf 'name: standing\nexpiry: null\n' > "$TRIAGE_WATCHES/standing.yaml"
+  printf 'name: standing\nexpiry: null\nseverity: high\n' > "$TRIAGE_WATCHES/standing.yaml"   # high: an agent route below high is a coverage line (ar-11757)
   printf 'name: bake\nexpiry: 2026-11-07T00:00:00Z\n' > "$TRIAGE_WATCHES/bake.yaml"
   : > "$LEDGER_CONF_DIR/alpha.conf"
   printf '^check.watch.: standing tripped\talert\t-\tpages\t-\n^fix.runner.: ([a-z-]+) is\tagent\t-\tfix it\t-\n^fix.hold.: ([a-z0-9-]+) went red\tagent\t-\tfix it\t-\n' > "$TRIAGE_ROUTES"
@@ -378,7 +379,7 @@ chain_fixture() {
   item fin done high board:game:g-2 '{"pr":"o/other#9","merged":"abc123","outcome":"landed"}' > "$DONE"
   printf '#!/usr/bin/env bash\necho "$*" >> "%s.calls"\ncat "%s"\n' "$DONE" "$DONE" > "$SANDBOX/bin/done-stub"
   BJSON="$SANDBOX/board.json" PJSON="$SANDBOX/projects.json"
-  jq -cn '{totals: {backlog: 0}, rows: [{project: "game", owner: "agent", state: "doing", id: "g-1", type: "fix", tags: ["of/g-0"]},
+  jq -cn '{totals: {board: {not_started: 0}}, rows: [{project: "game", owner: "agent", state: "doing", id: "g-1", type: "fix", tags: ["of/g-0"]},
                    {project: "game", owner: "human", state: "open", id: "g-0", type: "epic", tags: []},
                    {project: "tools", owner: "human", state: "open", id: "t-0", type: "epic", tags: []},
                    {project: "tools", owner: "agent", state: "open", id: "t-1", type: "fix", tags: ["of/t-0"]}],
@@ -416,7 +417,7 @@ pipeline_fixture() {
   DONE="$SANDBOX/done.jsonl" BJSON="$SANDBOX/board.json" RJSON="$SANDBOX/steps.json"
   { item d1 done high human "{\"finished\":\"$(at 1800)\"}"; item d0 done high human "{\"finished\":\"$(at 90000)\"}"; } > "$DONE"
   jq -cn --arg d "$(date -u -d "@$((T0 - 3 * 86400))" +%F)" '{inbox: {total: 3, outbox: 3, sheets: 0, projects: [], lines: [{source: "outbox", text: "one"}, {source: "outbox", text: "two"}, {source: "outbox", text: "three"}]},
-    totals: {backlog: 2}, rows: [
+    totals: {board: {not_started: 2}}, rows: [
     {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-1", since: $d},
     {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-2", since: $d},
     {profile: "personal", project: "game", owner: "agent", state: "doing", id: "g-3", since: $d},

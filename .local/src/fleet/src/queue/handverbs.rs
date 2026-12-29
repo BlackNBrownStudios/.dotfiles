@@ -475,7 +475,6 @@ pub fn handoff(args: &[String]) -> i32 {
             Err(rc) => return rc,
         };
         report(s, &m, &mv, &ends);
-        super::handoffprune::prune(&h.note, &s.dir);
         let (slug, note) = (&h.slug, &h.note);
         if h.wait.is_empty() {
             println!("{slug}: handed off ({n} of {max}); end this session now (/wind-down auto): the next start reads {note}");
@@ -669,6 +668,11 @@ mod tests {
             ("x".into(), "gpu".into(), "big".into())
         );
         assert_eq!(requeue_args(&a(&["x"])).unwrap_err(), REQUEUE_USAGE);
+        // ar-7309: a wait on the human is no requeue.
+        assert_eq!(
+            requeue_args(&a(&["x", "--ask", "q9"])).unwrap_err(),
+            REQUEUE_USAGE
+        );
         assert_eq!(
             requeue_args(&a(&["x", "--hold"])).unwrap_err(),
             "--hold needs a resource"

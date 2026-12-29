@@ -3,7 +3,7 @@
 //! stores keep their writers; this reads each through the cache that already holds it (the board
 //! feed, the queue, the inbox review, fleet-dispatch's candidates), so it adds no read of its own.
 //!
-//! Each row carries `actions`: the names `flow.json` gives its stage, the same ones the rail
+//! Each row carries `actions`: the names the pipeline gives its stage, the same ones the rail
 //! serves, so a row shows what its stage allows wherever it is drawn.
 
 use std::collections::{BTreeMap, HashMap};
@@ -857,7 +857,7 @@ mod tests {
     #[test]
     fn the_backlog_and_inbox_read_their_own_keys_and_rows() {
         let b = staged_answer("backlog", &[("cq", "ar-2")]);
-        assert_eq!(b["preset"], "stage:backlog owner:agent state:open");
+        assert_eq!(b["preset"], "stage:backlog owner:agent -state:doing");
         assert!(
             b["rows"].as_array().unwrap().is_empty(),
             "the human row is not the agent backlog"

@@ -445,25 +445,21 @@ fn left_and_right_step_the_settings_inner_tabs_and_hub_tab_names_one() {
     a.handle(Msg::Tab(Tab::Settings, None));
     assert!(strip(&mut a).contains("[Fleet]"), "Fleet opens first");
     a.handle(key(KeyCode::Right));
-    assert_eq!(a.on.settings, "bars", "the KPI bars follow Fleet");
-    assert!(strip(&mut a).contains("[Bars]"));
-    a.handle(key(KeyCode::Right));
     assert_eq!(
         a.on.settings, "switches",
-        "Intake and Projects moved to Flow"
+        "Intake and Projects moved to Flow, and the KPI bars are no settings (ar-11681)"
     );
     assert!(strip(&mut a).contains("[Switches]") && !strip(&mut a).contains("Projects"));
-    for _ in 0..2 {
-        a.handle(key(KeyCode::Left));
-    }
+    assert!(!strip(&mut a).contains("Bars"));
+    a.handle(key(KeyCode::Left));
     assert_eq!(a.on.settings, "fleet");
     a.handle(key(KeyCode::Left));
     assert_eq!(
         a.on.settings, "switches",
         "Left wraps from Fleet; Watches is Alerts' now"
     );
-    a.handle(Msg::Tab(Tab::Settings, Some("bars".into())));
-    assert_eq!(a.on.settings, "bars");
+    a.handle(Msg::Tab(Tab::Settings, Some("fleet".into())));
+    assert_eq!(a.on.settings, "fleet");
     // A request names the inner tab; a word naming none leaves it as it is.
     a.handle(Msg::Tab(Tab::Settings, Some("switches".into())));
     assert_eq!(a.on.settings, "switches");
@@ -495,12 +491,12 @@ fn settings_table_keys_go_to_the_table_before_the_inner_tabs_and_a_new_view_scro
     assert_eq!(a.scroll, 0, "a new view starts at the top");
     a.handle(key(KeyCode::Right));
     assert_eq!(
-        a.on.settings, "bars",
+        a.on.settings, "switches",
         "with no query typed, Right steps the inner tab"
     );
-    assert!(
-        a.on.tables.bars.view.q.is_empty(),
-        "each table keeps its own view"
+    assert_eq!(
+        a.on.tables.fleet.view.q, "x",
+        "the view stays with its table"
     );
 }
 
@@ -703,7 +699,6 @@ fn the_fleet_keys_query_the_table_and_esc_clears_them() {
 fn fleet_lands_on_sessions_runners_and_a_moved_section_opens_on_costs() {
     let mut a = app(Tab::Home);
     a.fleet_read.busy = true;
-    a.forecast_read.busy = true;
     let (t, q) = crate::tabreq::parse("fleet").unwrap();
     a.handle(Msg::Tab(t, q));
     assert_eq!((a.tab, a.sessions_inner), (Tab::Sessions, "runners"));
@@ -741,7 +736,6 @@ fn fleet_lands_on_sessions_runners_and_a_moved_section_opens_on_costs() {
 fn sessions_inner_tabs_step_and_each_reads_only_while_shown() {
     let press = |a: &mut App, c| a.handle(Msg::Input(Event::Key(KeyEvent::from(c))));
     let mut a = app(Tab::Sessions);
-    a.forecast_read.busy = true;
     a.fleet_read.busy = true;
     a.shepherd_pass.read.busy = true;
     a.polls.lanes.read.busy = true;
@@ -801,7 +795,6 @@ fn sessions_inner_tabs_step_and_each_reads_only_while_shown() {
 fn left_and_right_switch_inner_tabs_only_from_a_list() {
     let press = |a: &mut App, c| a.handle(Msg::Input(Event::Key(KeyEvent::from(c))));
     let mut a = app(Tab::Sessions);
-    a.forecast_read.busy = true;
     a.fleet_read.busy = true;
     a.shepherd_pass.read.busy = true;
     // A session's detail open: the arrows stay on it.
@@ -1214,6 +1207,49 @@ fn enter_reads_the_changelog_of_the_selected_app_and_brackets_walk_its_tags() {
         "release-state changelog --json alpha v3",
     ];
     assert_eq!(log, cl, "one read each, for the app the row is on");
+}
+
+/// An opened project's Changelog tab reads the newest version once it shows; `[` and `]` step the
+/// version, a late answer to an earlier ask is dropped, and the Releases pane's own is untouched.
+#[test]
+fn the_changelog_tab_reads_when_shown_and_brackets_step_its_version() {
+    let (mut a, rel, rx) = with_releases();
+    a.tab = Tab::Projects;
+    a.pv.open = true;
+    a.tv.project = Some(("personal".into(), "alpha".into()));
+    a.pv.inner = "releases";
+    let next = |a: &mut App| {
+        let m = std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(5)).ok())
+            .find(|m| matches!(m, Msg::ProjChangelog(..)))
+            .expect("a changelog answer");
+        a.handle(m);
+    };
+    let tag = |a: &App| {
+        a.pv.cl
+            .read
+            .as_ref()
+            .map(|r| r.as_ref().unwrap().tag.clone())
+    };
+    press(&mut a, KeyCode::Right);
+    assert_eq!(a.pv.inner, "changelog");
+    assert!(a.pv.cl.busy && tag(&a).is_none(), "reading");
+    press(&mut a, KeyCode::Char('['));
+    next(&mut a);
+    assert_eq!(tag(&a).as_deref(), Some("v3"), "no step while it reads");
+    press(&mut a, KeyCode::Char(']'));
+    assert!(!a.pv.cl.busy, "nothing newer than the newest");
+    press(&mut a, KeyCode::Char('['));
+    a.handle(Msg::ProjChangelog("alpha ".into(), Err("late".into())));
+    assert!(tag(&a).is_none(), "an answer to the earlier ask is dropped");
+    next(&mut a);
+    assert_eq!(tag(&a).as_deref(), Some("v2"));
+    assert!(a.rv.cl.read.is_none(), "the Releases pane keeps its own");
+    let log = rel.0.lock().unwrap().clone();
+    let asked = [
+        "release-state changelog --json alpha",
+        "release-state changelog --json alpha v2",
+    ];
+    assert_eq!(log, asked);
 }
 
 /// A release link (`releases apps/<app>/<version>`) selects the app and reads the release

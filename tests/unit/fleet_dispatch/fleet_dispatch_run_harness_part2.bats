@@ -98,12 +98,12 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
-@test "reap, start, fill and promote do nothing on a machine that does not hold the fleet lease" {
+@test "start, fill and promote do nothing on a machine that does not hold the fleet lease (reap runs on the holder: starved_stats)" {
   game_ready
   worker '2.0 16 1 50'
   agent-queue add --project game --slug x "x" >/dev/null
   local verb
-  for verb in reap start fill promote; do
+  for verb in start fill promote; do
     FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_OUT=$OTHER_HOLDS run "$REPO_ROOT/.local/bin/fleet-dispatch" "$verb" --item x
     assert_failure 1
     assert_output "fleet-dispatch: $verb: ${OTHER_HOLDS#fleet-lease: }"
@@ -224,8 +224,8 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
-# ar-8162: about 29 hand starts OOM-rebooted razer-laptop 2026-12-05; only a pass asked host_why.
-@test "a hand start --host on a worker whose memory has no room, or one with young sessions filling it, is refused with host_why's reason (ar-8162)" {
+# ar-8162: about 29 hand starts OOM-rebooted razer-laptop 2026-12-05; only a pass asked the host verdict.
+@test "a hand start --host on a worker whose memory has no room, or one with young sessions filling it, is refused with the host's reason (ar-8162)" {
   game_ready
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   export DISPATCH_HOST_MEM_MIN_PCT=20

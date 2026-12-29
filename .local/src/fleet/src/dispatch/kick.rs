@@ -187,12 +187,12 @@ fn nums(v: &[i64]) -> Vec<Value> {
 }
 
 /// `nearest($v; $p)` over a list that is already numbers.
-fn near(v: &[Value], p: f64) -> Value {
+fn near(v: &[Value], p: usize) -> Value {
     pct(v.iter().collect(), p)
 }
 
 fn p50_90(v: &[Value]) -> Value {
-    Value::obj(vec![("p50_s", near(v, 0.5)), ("p90_s", near(v, 0.9))])
+    Value::obj(vec![("p50_s", near(v, 50)), ("p90_s", near(v, 90))])
 }
 
 /// One log line as the lag program reads it: its time an epoch (None when it does not read), and
@@ -272,9 +272,9 @@ fn lag(log: &str, now: i64, days: i64, unread: &[String]) -> Value {
     Value::obj(vec![
         ("days", Value::Num(days as f64)),
         ("starts", Value::Num(lag.len() as f64)),
-        ("p50_s", near(&lag, 0.5)),
-        ("p90_s", near(&lag, 0.9)),
-        ("p95_s", near(&lag, 0.95)),
+        ("p50_s", near(&lag, 50)),
+        ("p90_s", near(&lag, 90)),
+        ("p95_s", near(&lag, 95)),
         ("max_s", lag.last().cloned().unwrap_or(Value::Null)),
         (
             "over_60s",
@@ -298,8 +298,8 @@ fn lag(log: &str, now: i64, days: i64, unread: &[String]) -> Value {
 fn pct_of(v: Vec<&Value>) -> Value {
     Value::obj(vec![
         ("n", Value::Num(v.len() as f64)),
-        ("p50_s", pct(v.clone(), 0.5)),
-        ("p90_s", pct(v, 0.9)),
+        ("p50_s", pct(v.clone(), 50)),
+        ("p90_s", pct(v, 90)),
     ])
 }
 
@@ -478,7 +478,7 @@ mod tests {
             "ws",
             NOW - 3000,
             "NOOP",
-            "kick: at the pace target",
+            "kick: run units full",
             NOW - 3500,
         ));
         log.push(kline(
@@ -543,7 +543,7 @@ mod tests {
                 "ws",
                 k + 5,
                 "NOOP",
-                &format!("kick: at the pace target [kick {k}]"),
+                &format!("kick: run units full [kick {k}]"),
                 w,
             ),
         ]

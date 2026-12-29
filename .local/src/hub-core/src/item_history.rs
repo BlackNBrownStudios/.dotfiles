@@ -3,7 +3,7 @@
 //! `chain-event.sh`). Read only when a row is opened; the record is never written here.
 
 use crate::display::Shown;
-use crate::queue::is_slug;
+use crate::projects::safe_name;
 use crate::session_actions::Runner;
 use serde::{Deserialize, Serialize};
 
@@ -45,7 +45,7 @@ pub struct History {
 }
 
 pub fn read(runner: &dyn Runner, slug: &str) -> Result<History, String> {
-    if !is_slug(slug) {
+    if !safe_name(slug) {
         return Err(format!("not a queue slug: {slug}"));
     }
     let argv = [

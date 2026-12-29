@@ -403,20 +403,13 @@ fn commits_before(
     first: NaiveDate,
     systems: &[standing::System],
 ) -> Result<BTreeMap<String, usize>> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(["log", "--no-merges", "--format=%s"])
-        .arg(format!("--before={first}T00:00:00"))
-        .output()?;
-    if !out.status.success() {
-        bail!(
-            "git log in {}: {}",
-            repo.display(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-    }
-    Ok(count_scopes(&String::from_utf8_lossy(&out.stdout), systems))
+    let before = format!("--before={first}T00:00:00");
+    let out = agent_core::forge::remote::git_result(
+        &repo.to_string_lossy(),
+        &["log", "--no-merges", "--format=%s", &before],
+    )
+    .map_err(|e| anyhow::anyhow!("git log in {}: {}", repo.display(), e.trim()))?;
+    Ok(count_scopes(&out, systems))
 }
 
 fn count_scopes(subjects: &str, systems: &[standing::System]) -> BTreeMap<String, usize> {

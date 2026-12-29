@@ -358,16 +358,15 @@ pub(super) fn close_spent_parents(
             rows
         } else {
             // The proof is on the children; one closed unverified leaves the parent unverified too.
-            let ids = match spent.ids.join(" ") {
-                ids if ids.is_empty() => "closed".to_string(),
-                ids => ids,
-            };
+            let ids = Some(spent.ids.join(" ")).filter(|i| !i.is_empty());
+            let ids = ids.unwrap_or_else(|| "closed".to_string());
             let stamp = if spent.unverified {
                 format!("unverified: its children closed, {ids}")
             } else {
                 format!("children: {ids}")
             };
             let on = done_token(day);
+            let hit = |l: &str| hit(l) && !held_for_release(l, &id, &name);
             rewrite_rows(p, log, &name, "done", &stamp, hit, |l| {
                 md::add_marker(&md::add_marker(&closed(l), &on), &stamp)
             })?

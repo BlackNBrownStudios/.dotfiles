@@ -136,7 +136,7 @@
     // runtime: while a module is off the gate prints nothing and waybar drops it.
     // "signal": 10 is the shared re-run signal every gated module listens on.
     // See modules.registry and PIN.md.
-    // The status cluster: the fleet switch, the heart, Needs, then the work chain in flow.json order (Noctalia's
+    // The status cluster: the fleet switch, the heart, Needs, then the work chain in pipeline order (Noctalia's
     // `work` pod), one divider line between each VISIBLE member (layout.css). A member added here
     // gets its divider for free, and one that is hidden (toggled off, or shown on the pin) takes
     // its line with it. Timebox, fleet and printer sit in config.desktop and config.laptop beside
@@ -241,7 +241,7 @@
         "on-click-right": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab projects",
         "tooltip": true
     },
-    // Projects: A: the Board count (hub's `board_backlog`, the chain's Board node) and H: the human sheets' rows, every org summed; the hover has the running sprints,
+    // Projects: the agent rows not started as R: ready, B: blocked and S: scheduled (hub's `board`), and H: the human sheets' rows, every org summed; the hover has the running sprints, why rows are blocked,
     // each project in flight, the open rows per org and per project (projects.sh, from the retained agents/+/summary/projects, the lease holder's `hub projects --json`). Click opens Projects, right-click Flow.
     "custom/projects": {
         "format": "{}",

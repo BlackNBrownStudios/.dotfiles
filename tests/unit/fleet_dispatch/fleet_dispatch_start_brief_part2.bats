@@ -209,7 +209,7 @@ load 'common'
 
 # 2026-11-12: every restored or scratch-sent hand session came back labelled dispatch, and so
 # did each window the human opened in it with Prefix+c.
-@test "start --resume of a hand item (no origin) does not tag the session; the item records origin resume" {
+@test "start --resume of a hand item (no origin) does not tag the session; the item records no origin, a scratch one keeps scratch (ar-11643)" {
   project game beta "$SANDBOX/repos/game"
   started_item mine hub:dotfiles
   : > "$NOTES_FIXTURE/tmux.sessions.default"
@@ -218,7 +218,17 @@ load 'common'
   assert_success
   assert_not_called '@dispatch'
   f=$(qitem running mine)
-  assert_equal "$(qfield "$f" session) $(qfield "$f" origin) $(qfield "$f" sessions)" 'default:mine resume abc-123'
+  # No origin: origin=resume would read as a fleet item, whose next resume carries the model pin.
+  assert_equal "$(qfield "$f" session)|$(qfield "$f" origin)|$(qfield "$f" sessions)" 'default:mine||abc-123'
+  # A scratch send's item keeps scratch, and only a fleet item resumed records origin=resume.
+  started_item sent hub:dotfiles scratch
+  started_item ran hub:dotfiles run
+  for s in sent:def-456 ran:ghi-789; do
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" start --server default --session "${s%%:*}" \
+      --cwd "$SANDBOX/repos/game" --resume "${s#*:}" --item "${s%%:*}"
+    assert_success
+  done
+  assert_equal "$(qfield "$(qitem running sent)" origin)|$(qfield "$(qitem running ran)" origin)" 'scratch|resume'
 }
 
 
@@ -380,7 +390,7 @@ load 'common'
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"
     case "$1" in classify) echo "{\"lane\":\"sonnet\",\"by\":\"rule\",\"model\":\"sonnet\",\"dispatch_model\":\"sonnet\"}" ;; log) echo run-8 ;; esac'
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
+  AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
   assert_success
   assert_called 'model-lane classify Fix the menu sides --floor sonnet'
   assert_called 'claude --model sonnet'
@@ -537,7 +547,7 @@ load 'common'
   [ -n "$(qitem queued fix-menu)" ] || fail "a refused item left the queue"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
   assert_success
-  assert_called 'claude --model haiku --effort low --setting-sources local --disable-slash-commands --settings \{\"disableAllHooks\":true\} --disallowedTools'
+  assert_called 'claude --model haiku --effort low --setting-sources local --disable-slash-commands --settings \{\"disableAllHooks\":true,\"skipDangerousModePermissionPrompt\":true\} --disallowedTools'
 }
 
 
@@ -704,7 +714,7 @@ load 'common'
   # The session filed its own item (no origin): a hand session, so no @dispatch label.
   assert_not_called '@dispatch'
   f=$(qitem running plan-work)
-  assert_equal "$(qfield "$f" session) $(qfield "$f" origin)" 'default:planned resume'
+  assert_equal "$(qfield "$f" session)|$(qfield "$f" origin)" 'default:planned|'
 
   # Once the transcript shows the plan approved, the resume goes on in the mode it ran in.
   transcript conv-plan '{"permissionMode":"plan"}
@@ -793,6 +803,46 @@ load 'common'
 
 # ar-7240: one door from board to queue. `agent-queue add --row` without --running queues nothing and names
 # this form, so a row is queued by its id through the same promote as the Board tab's Start (--raw).
+# ar-12064: ten items sat queued up to 11 days behind files other items changed, which the pass skipped and no reap returned.
+@test "promote leaves a row on its board while other work has a file it names, and a queued one goes back at a reap; it queues once the holder is gone (ar-12064)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "- [ ] fix(game): edit lib/a.sh to drop x $T <!-- id:gm-1 -->"
+  row game agent gm-2 "- [ ] fix(game): edit lib/b.sh to drop x $T <!-- id:gm-2 -->"
+  task_item first '' queued game 'fix lib/a.sh'
+  # A pass's promote, with no hand in it.
+  pass_row() { jq -cn --arg k "$1" --arg t "$2" '{profile: "bnb", project: "game", owner: "agent", key: $k, text: $t}' | dispatch_store promote-row; }
+  a="- [ ] fix(game): edit lib/a.sh to drop x $T <!-- id:gm-1 -->"
+  run pass_row gm-1 "$a"
+  assert_failure
+  assert_output --partial 'skip game: gm-1: waits on file lib/a.sh, which first changes'
+  assert_not_called 'ptask game --owner agent --exact start -- - [ ] fix(game): edit lib/a.sh'
+  # NEGATIVE CONTROL: a row that names another file.
+  run pass_row gm-2 "- [ ] fix(game): edit lib/b.sh to drop x $T <!-- id:gm-2 -->"
+  assert_success
+  # One queued before the check returns to its row; the item it waits on has no row, so that one stays.
+  agent-queue add --project game --slug late "edit lib/a.sh as well" >/dev/null
+  agent-queue set late row=game:gm-1 >/dev/null
+  run cmd_reap
+  assert_success
+  grep -qF 'reap: held item late returned to its board row (file lib/a.sh, which first changes)' "$FLEET_DISPATCH_JOURNAL" || fail "the blocked item was not returned"
+  [ -n "$(qitem queued first)" ] || fail "the item that has the file left the queue"
+  agent-queue drop first --why "not needed" >/dev/null
+  run pass_row gm-1 "$a"
+  assert_success
+}
+
+@test "a row a person promotes is queued past a file lock, and no reap sends it back (ar-12064)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "- [ ] fix(game): edit lib/a.sh to drop x $T <!-- id:gm-1 -->"
+  task_item first '' queued game 'fix lib/a.sh'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --row gm-1
+  assert_success
+  [[ " $(qfield "$(qitem queued gm-1)" tags) " == *' past-files '* ]] || fail "the item is not marked: $(cat "$(qitem queued gm-1)")"
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem queued gm-1)" ] || fail "the reap returned what a person queued"
+}
+
 @test "promote --row queues a row by its id as --raw does; an id not on the board, or both forms, is refused" {
   project game beta "$SANDBOX/repos/game"
   row game agent 'tidy the loader' '- [ ] tidy the loader <!-- id:gm-1 -->'

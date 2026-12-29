@@ -96,7 +96,6 @@ case "$(uname -s)" in
                      "/opt/homebrew/opt/findutils/libexec/gnubin" \
                      "/opt/homebrew/opt/gnu-sed/libexec/gnubin" \
                      "/opt/homebrew/opt/grep/libexec/gnubin"
-        path_prepend "$HOME/.codeium/windsurf/bin"
         ;;
 esac
 
@@ -184,7 +183,6 @@ alias vi="nvim --listen /tmp/nvim-server.pipe"
 alias refreshfontcache="fc-cache -fv"
 alias e="exit"
 alias lg="lazygit"
-alias sysz="$HOME/.bin/sysz"
 alias python="/usr/bin/python3"
 alias o="nvim $HOME/.notes"
 
@@ -211,7 +209,7 @@ alias kt=today
 alias kw="nvim ~/.notes/knowledge"
 # Standing backlogs (tidies done items into ## Done on open) + zettel quick-create
 alias backlog='nvim "$(notes backlog)"'
-alias co='nvim "$(notes backlog carryover)"'
+alias co='nvim "$(notes path schedule)"'
 alias zk='notes zettel new'
 alias ndoctor='notes doctor'
 # Tag finder: fzf window over vault tags (#hashtag + frontmatter) → open in nvim

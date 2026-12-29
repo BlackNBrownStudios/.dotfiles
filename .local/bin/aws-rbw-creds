@@ -10,3 +10,4 @@ rbw get --raw "$entry" | jq -ce '
   then error("rbw entry needs username = access key id, password = secret")
   else {Version: 1, AccessKeyId: .data.username, SecretAccessKey: .data.password}
   end'
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

@@ -19,7 +19,7 @@ use super::io::{self, Cache, Temp};
 use super::verbs::cache;
 use super::{chain_run, conf, reads};
 use crate::bench::pipeline::{holds, view};
-use crate::bench::{board, chain_local, chain_view, kpi, oldest_request, sources_read, vals};
+use crate::bench::{board, chain_local, chain_view, kpi, oldest_request, sources_read};
 use crate::call::{strs, Call};
 use crate::clock;
 use crate::ere::Ere;
@@ -105,7 +105,26 @@ pub(super) fn chain(args: &[String]) -> i32 {
 /// parse.
 fn grade(keys: &str, counts: &str, t: i64) -> Option<Value> {
     let limits = json::parse(reads::kpi_limits().trim())?;
-    Some(kpi::counted(keys, vals::kv_json(counts), limits, t))
+    Some(counted(keys, counts, limits, t))
+}
+
+/// The rows of the counted-now `keys` alone, graded as kpi_json grades them, from the count's
+/// `key=value` lines.
+fn counted(keys: &str, counts: &str, limits: Value, t: i64) -> Value {
+    let g = kpi::Grade {
+        live: Value::Obj(Vec::new()),
+        limits,
+        counts: counts.to_string(),
+        live_keys: String::new(),
+        owner_keys: String::new(),
+        counted_keys: String::new(),
+        past: false,
+    };
+    let mut out = kpi::Obj::new();
+    for k in kpi::split(keys) {
+        kpi::put(&mut out, k, g.graded(k, g.counted_row(k), t));
+    }
+    Value::Obj(out)
 }
 
 /// `chain --check`'s verdict and evidence: the KPIs past their bound (exit 1), else the bounded ones
@@ -212,6 +231,7 @@ fn notes(t: i64, cache: &Cache) -> i32 {
         }
     }
     add("--oldest", &oldest_requested(t, cache));
+    add("--landed", &landed_note(cache));
     add(
         "--links",
         &super::board_links::read(t, cache).unwrap_or_default(),
@@ -267,6 +287,23 @@ fn stores_behind(cache: &Cache) -> String {
     } else {
         String::new()
     }
+}
+
+/// The line naming each landed_unverified epic with its last verify check and open ask (bench/landed_named.rs);
+/// nothing when none landed or the board, the queue or the asks cannot be read.
+fn landed_note(cache: &Cache) -> String {
+    let read = |var: &str| {
+        let (rc, text) = cache.read(&io::words(&conf::get(var)));
+        (rc == 0).then_some(text)
+    };
+    let (Some(epics), Some(items), Some(asks)) = (
+        chain_run::landed_named(cache),
+        read("BENCH_ALL_ITEMS_CMD").and_then(|t| board::values_in(&t, "items").ok()),
+        read("BENCH_ASKS_ALL_CMD"),
+    ) else {
+        return String::new();
+    };
+    crate::bench::landed_named::line(&epics, &items, &asks).unwrap_or_default()
 }
 
 /// The oldest open #requested agent row, the row behind requested_unstarted_h; nothing when there is
@@ -328,7 +365,7 @@ fn cached(t: i64, cache: &Cache, fix: i64, keys: &[&str]) -> Option<String> {
     }
     let counts = format!("{}\n", count().trim_end_matches('\n'));
     // a snapshot that cannot be written is only counted again
-    let _ = agent_core::files::replace(&file, &format!("{t}\n{counts}"));
+    let _ = agent_core::files::replace(&file, format!("{t}\n{counts}"));
     prune(&dir);
     Some(counts)
 }
@@ -471,7 +508,7 @@ fn probe(kind: &str, cache: &Cache) -> Result<String, Unread> {
         "mix" => joined(mix_lines()),
         "held" => read("BENCH_ITEMS_CMD")
             .and_then(|items| board::values_in(&items, "the queue").ok())
-            .map(|items| holds::held(&items, io::now()).unwrap_or_default())
+            .map(|items| holds::held(items).unwrap_or_default())
             .ok_or(Unread::Source),
         "owner" => chain_run::owned(cache)
             .map(|items| chain_view::ownerless_check(&items))

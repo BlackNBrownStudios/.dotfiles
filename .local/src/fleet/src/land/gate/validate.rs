@@ -4,7 +4,7 @@
 use super::ctx::{cut, git, last, text, Ctx};
 use super::review::{self, covers, head_of, live, own_validate, reread, worked_item};
 use super::{fail, Gate, Stop};
-use crate::ancestry::merges_clean;
+use crate::ancestry::{is_ancestor, merges_clean};
 use crate::dispatch::validate::{validate_slug, verb};
 use crate::json::Value;
 use crate::judge;
@@ -34,10 +34,11 @@ pub fn gate(c: &mut Ctx) -> Gate {
         .filter(|v| !v.is_empty())
         .and_then(|v| c.show(v));
     if let Some(vit) = &vit {
-        let covered = covers(c, &c.head, head_of(&vslug)) && merged_clean(c, &vslug);
+        let covered = covers(c, &c.head, head_of(&vslug));
         let got = if covered {
             posted(c, &vslug, vit)?
         } else {
+            say_merged_by_hand(c, &vslug);
             Posted::None
         };
         if let Posted::Verdict(v) = got {
@@ -74,7 +75,6 @@ fn why(c: &Ctx) -> Gate<Option<String>> {
         // gate: al-validate-gate
         fail("validate", format!("could not read #{pr}'s changed files ({e}), so whether its work is critical is unknown; re-run"))
     })?;
-    protected(c)?;
     let policy = judge::conf(
         "PROMPT",
         &format!("{}/../../.config/agent-ask/policy.md", c.land_bin),
@@ -102,7 +102,7 @@ fn why(c: &Ctx) -> Gate<Option<String>> {
 
 /// A PR that changes a file `.config/agent-ask/protected-files.md` names merges only on the human's own yes, whatever
 /// else holds it (`land/protected.rs`, which posts the ask).
-fn protected(c: &Ctx) -> Gate {
+pub fn protected(c: &Ctx) -> Gate {
     let list = format!("{}/../../.config/agent-ask/protected-files.md", c.land_bin);
     let project = c.of("project");
     let mut flags = vec!["--base", &c.base, "--remote", &c.remote];
@@ -267,20 +267,18 @@ fn wait(c: &Ctx, why: &str) -> Gate {
     Err(Stop::Exit(VALIDATE_WAIT))
 }
 
-/// Whether HEAD adds to the head VSLUG reviews only git's own merges of the base. A merge that resolved a conflict (often
-/// the very fix a fail asked for) is the author's own code, which no verdict or waiting review on the older head saw, so
-/// a new validate item reviews it.
-fn merged_clean(c: &Ctx, vslug: &str) -> bool {
+/// HEAD descends from the head VSLUG reviews but merged the base with changes of its own (a conflict resolved by hand,
+/// often the very fix a fail asked for), which is why `covers` turned the review down: said, so the new validate item
+/// it gets reads as that (ar-11537).
+fn say_merged_by_hand(c: &Ctx, vslug: &str) {
     let vhead = head_of(vslug);
-    if c.head.starts_with(vhead) || merges_clean(".", "HEAD", vhead, &c.onto()) {
-        return true;
+    if is_ancestor(".", vhead, "HEAD") && !merges_clean(".", "HEAD", vhead, &c.onto()) {
+        println!("validate: HEAD {} merged {} with changes of its own since {vhead}, so a new validate item reviews it", cut(&c.head), c.base);
     }
-    println!("validate: HEAD {} merged {} with changes of its own since {vhead}, so a new validate item reviews it", cut(&c.head), c.base);
-    false
 }
 
-/// Whether the fail VSLUG posted on SHA, which HEAD covers by git's own merges alone, holds on HEAD. A fail on the body
-/// alone holds while the body reads as it did.
+/// Whether the fail VSLUG posted on SHA holds on HEAD, which `covers` already read as SHA plus git's own merges of the
+/// base alone. A fail on the body alone holds while the body reads as it did.
 fn ruled(c: &Ctx, (vslug, vit): (&str, &Value), sha: String, desc: String) -> Gate<Posted> {
     let body = if marked(&desc) {
         review::body_now(c).or_else(|e| {

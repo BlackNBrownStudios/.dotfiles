@@ -23,6 +23,7 @@
 
 use crate::config::{self, Profile};
 use crate::knowledge_gate::{Gate, Item, Kind as GateKind};
+use crate::knowledge_read::PAGE_MAX;
 use crate::knowledge_registry::{self as registry, Domain, Kind, Registry};
 use crate::knowledge_repo::Read;
 use crate::knowledge_retired::List;
@@ -35,8 +36,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+mod due;
 mod facts;
 mod owed;
+pub use due::due;
 pub use owed::*;
 
 const SCHEMA_TEMPLATE: &str = include_str!("knowledge_schema.md");
@@ -303,7 +306,9 @@ pub(crate) fn articles(p: &Profile) -> Vec<PathBuf> {
 
 /// The schema: the built-in template with the vault's registry in its `## Domains` section.
 pub fn schema(reg: Option<&Registry>) -> String {
-    SCHEMA_TEMPLATE.replace("{{domains}}", &registry::render(reg))
+    SCHEMA_TEMPLATE
+        .replace("{{domains}}", &registry::render(reg))
+        .replace("{{page_max}}", &PAGE_MAX.to_string())
 }
 
 /// Regenerate `knowledge/SCHEMA.md` from the template and the registry. Returns the file.
@@ -378,27 +383,6 @@ pub fn init(p: &Profile, log: &Logger, force: bool) -> Result<()> {
     let today = chrono::Local::now().date_naive();
     println!("{}", write_readme(p, &List::default(), today)?.display());
     Ok(())
-}
-
-/// The `n` articles that most need a whole-article review: oldest `reviewed` first, a missing
-/// one counting as oldest, ties by path. Vault-relative paths.
-pub fn due(p: &Profile, n: usize) -> Vec<String> {
-    let mut rows: Vec<(String, PathBuf)> = articles(p)
-        .into_iter()
-        .map(|f| {
-            let reviewed = fs::read_to_string(&f)
-                .ok()
-                .and_then(|c| frontmatter(&c))
-                .and_then(|fm| fm.get("reviewed").cloned())
-                .unwrap_or_default();
-            (reviewed, f)
-        })
-        .collect();
-    rows.sort();
-    rows.into_iter()
-        .take(n)
-        .map(|(_, f)| format!("{}.md", config::wikilink(&p.root, &f)))
-        .collect()
 }
 
 /// Where an op may write, or why it may not.

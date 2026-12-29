@@ -177,6 +177,34 @@ EOS
   assert_equal "$(cat "$SANDBOX/applies")" "--limit h-x --check --diff"
 }
 
+# ar-12082: an ansible --check --diff prints a templated secret, and step_fail points sessions at both files it went to.
+@test "a check run's diff body reaches neither the inbox log nor stdout, the runner's stdout.log; its headers and other lines do" {
+  upstream >/dev/null
+  am_task 'apply-stub --limit h-x'
+  cat > "$SANDBOX/bin/apply-stub" <<'EOS'
+#!/usr/bin/env bash
+out=$'TASK [x : env file] ***\n--- before: /etc/app/env\n+++ after: /etc/app/env\n@@ -1,2 +1,2 @@\n DB_PASS=context-s3cret\n-API_KEY=old-s3cret\n\e[0;32m+API_KEY=new-s3cret\e[0m\nfatal: [h-x]: FAILED! => check-said-no'
+  printf '%s\n' "$out" | tee "$SANDBOX/raw"
+  exit 2
+EOS
+  chmod +x "$SANDBOX/bin/apply-stub"
+  run "$STEP_BIN" after-merge-abc-42-x-r
+  assert_failure 1
+  assert_output --partial 'deploy-step: FAILED: the check run exited 2 on state, so nothing was applied'
+  log="$AGENTCTL_INBOX/after-merge-abc-42-x-r.log"
+  stdout=$output
+  for secret in context-s3cret old-s3cret new-s3cret; do
+    [[ "$stdout" != *"$secret"* ]] || fail "$secret reached stdout: $stdout"
+    run grep -c "$secret" "$log"
+    assert_output 0
+  done
+  run cat "$log"
+  assert_output --partial $'--- before: /etc/app/env\n+++ after: /etc/app/env\n@@ -1,2 +1,2 @@\n[3 diff lines dropped'
+  assert_output --partial 'fatal: [h-x]: FAILED! => check-said-no'
+  # NEGATIVE CONTROL: the run did print every secret, so the filter, not a quiet stub, kept them out
+  assert_equal "$(grep -c s3cret "$SANDBOX/raw")" 3
+}
+
 # ar-10657: home-config's mon-hel1 and helm steps had no Command: line, so each merge to apps/monitoring/ held a session.
 @test "an after-merge item with no Command: line runs its step once as written, at the base's tip (ar-10657)" {
   tip=$(upstream)
@@ -220,4 +248,60 @@ EOS
   assert_output --partial "FAILED: the change is not live on state: "
   assert_output --partial "$CHECKOUT does not fast-forward to its upstream"
   assert [ ! -e "$SANDBOX/applies" ]
+}
+
+# ar-10930: an inventory, group_vars or playbook change is the all item, which held a session per merge; as a job it
+# only checks every host, and a session is filed only for the hosts its PLAY RECAP shows are not clean.
+# all_task <recap lines>: the all item, its apply-stub printing a PLAY RECAP of those lines on the check run.
+all_task() {
+  am_task 'apply-stub site'
+  sed -i 's/^Roles: x$/Roles: all/' "$SANDBOX/task"
+  { echo 'PLAY RECAP *********************************************************************'; printf '%s\n' "$@"; } > "$SANDBOX/recap"
+  cat > "$SANDBOX/bin/apply-stub" <<'EOS'
+#!/usr/bin/env bash
+echo "$*" >> "$SANDBOX/applies"
+echo 'PLAY [an earlier play] *****'
+cat "$SANDBOX/recap"
+exit "$(cat "$SANDBOX/check.rc" 2>/dev/null || echo 0)"
+EOS
+}
+
+@test "the all item runs only its check, and with every recap host clean is WORKED with nothing applied (ar-10930)" {
+  upstream >/dev/null
+  all_task 'h-a                        : ok=12   changed=0    unreachable=0    failed=0    skipped=3    rescued=0    ignored=0' \
+    $'\e[0;32mh-b\e[0m                        : \e[0;32mok=4\e[0m    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0'
+  run "$STEP_BIN" after-merge-abc-42-r
+  assert_success
+  assert_output --partial 'deploy-step: WORKED: check only, every host clean: apply-stub site --check --diff'
+  # NEGATIVE CONTROL: the apply itself never runs, not even on clean hosts
+  assert_equal "$(cat "$SANDBOX/applies")" "site --check --diff"
+}
+
+@test "the all item with hosts the check would change or could not reach is FAILED naming them as an --limit list, nothing applied (ar-10930)" {
+  upstream >/dev/null
+  echo 4 > "$SANDBOX/check.rc"
+  all_task 'h-a                        : ok=12   changed=2    unreachable=0    failed=0    skipped=3    rescued=0    ignored=0' \
+    'h-b                        : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0' \
+    'h-c                        : ok=0    changed=0    unreachable=1    failed=0    skipped=0    rescued=0    ignored=0' \
+    'h-d                        : ok=9    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0'
+  run "$STEP_BIN" after-merge-abc-42-r
+  assert_failure 1
+  assert_output --partial 'deploy-step: FAILED: 3 hosts are not clean in the check run on state, nothing was applied; a session applies them: apply-stub site --limit h-a,h-c,h-d (recap: h-a changed=2 failed=0 unreachable=0; h-c changed=0 failed=0 unreachable=1; h-d changed=1 failed=0 unreachable=0;'
+  refute_output --partial 'h-b changed'
+  assert_equal "$(cat "$SANDBOX/applies")" "site --check --diff"
+}
+
+@test "the all item whose check prints no PLAY RECAP is FAILED as no host read (ar-10930)" {
+  upstream >/dev/null
+  all_task
+  : > "$SANDBOX/recap"
+  echo 1 > "$SANDBOX/check.rc"
+  run "$STEP_BIN" after-merge-abc-42-r
+  assert_failure 1
+  assert_output --partial 'deploy-step: FAILED: the check run exited 1 on state and printed no PLAY RECAP, so no host was read: apply-stub site --check --diff'
+  # NEGATIVE CONTROL: a clean recap with a non-zero exit is not WORKED either
+  all_task 'h-a                        : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0'
+  run "$STEP_BIN" after-merge-abc-42-r
+  assert_failure 1
+  assert_output --partial 'though every recap host is clean'
 }

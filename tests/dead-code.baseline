@@ -5,6 +5,7 @@ sh-fn caller_pull  # ar-8003: the admission parity gate (agent_queue_admission.b
 sh-fn plan_open_loose_rows  # ar-8003 P30: fleet_dispatch_reap.bats probes the reconcile with it
 sh-fn plan_row_task  # a bats fixture helper the plan-phases tests build rows with
 sh-fn dispatch_rewake  # private: .config/systemd/user/agentctl@fleet-dispatch-kick.service.d/rewake.conf
+sh-fn dispatch_events_mark  # private: .config/systemd/user/agentctl@fleet-dispatch-events.service.d/rewake.conf, its ExecStartPre
 sh-fn git_shipping_next  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh
 sh-fn git_tag_date  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh
 sh-fn git_version_max  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh and regen-project-index.sh
@@ -15,8 +16,6 @@ sh-fn proof_watch  # private: .local/bin/agentctl-nightly-sync, agentctl-project
 bin agentctl-deploy-step  # dynamic: agentctl runs agentctl-<name> for the `--run "deploy-step <slug>"` job agent-land files
 bin rbw-put  # private: the vendor-accounts and store-console skills
 bin tailnet-key-expiry  # private: .config/agentctl/triage-routes
-bin gh-run-chain  # run by hand: N green runs of one workflow in a row
 bin mercury-auth-probe  # run by hand: why an app's api pod cannot authenticate to Mercury
-bin path-trace  # run by hand: time every command another command spawns through PATH
-bin proc-callers  # run by hand: sample /proc and list each run of a command with its callers
+bin sysz  # run by hand: the fzf picker for systemd units (it left `.bin/`, whose alias and abbr named it)
 sh-fn _test_pick_files  # tests/pick.sh, the CI picker, sources it from tests/, which this lint reads as tests; its other caller, the fleet-bench hold check, judges in Rust since P247

@@ -36,3 +36,4 @@ rc=0
 agent-queue add --plan "$plan" --project "$project" || rc=$?
 [ "$rc" -eq 5 ] && exit 0
 exit "$rc"
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

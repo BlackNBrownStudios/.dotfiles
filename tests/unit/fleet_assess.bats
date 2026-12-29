@@ -394,18 +394,18 @@ EOF
 @test "run units: a worker's units are its session count and its size the one the holder's last pass measured; none read is no size series" {
   run_units_fixture
   FLEET_HOST=razer-laptop
-  echo '{"live_runs": 7, "max_live": 23, "hosts": {"razer-laptop": 5}}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  echo '{"live_runs": 7, "units_max": 23, "hosts": {"razer-laptop": 5}}' > "$FLEET_DISPATCH_DIR/headroom.json"
   write_textfile "$OUT"
   run cat "$OUT/fleet_local.prom"
   assert_line 'fleet_run_units 14'
   assert_line 'fleet_run_units_max 5'
   # NEGATIVE CONTROL: a pass that measured no size for it, or a stale one, publishes its units and no size, never 0.
-  echo '{"live_runs": 7, "max_live": 23, "hosts": {}}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  echo '{"live_runs": 7, "units_max": 23, "hosts": {}}' > "$FLEET_DISPATCH_DIR/headroom.json"
   write_textfile "$OUT"
   run cat "$OUT/fleet_local.prom"
   assert_line 'fleet_run_units 14'
   refute_line --partial 'fleet_run_units_max'
-  echo '{"live_runs": 7, "max_live": 23, "hosts": {"razer-laptop": 5}}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  echo '{"live_runs": 7, "units_max": 23, "hosts": {"razer-laptop": 5}}' > "$FLEET_DISPATCH_DIR/headroom.json"
   touch -d '2 hours ago' "$FLEET_DISPATCH_DIR/headroom.json"
   write_textfile "$OUT"
   run cat "$OUT/fleet_local.prom"
@@ -416,7 +416,7 @@ EOF
 @test "run units: no live session on a worker is 0 units of 5, not an absent series" {
   run_units_fixture
   FLEET_HOST=razer-laptop
-  echo '{"live_runs": 7, "max_live": 23, "hosts": {"razer-laptop": 5}}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  echo '{"live_runs": 7, "units_max": 23, "hosts": {"razer-laptop": 5}}' > "$FLEET_DISPATCH_DIR/headroom.json"
   agent_count() { echo 0; }
   write_textfile "$OUT"
   run cat "$OUT/fleet_local.prom"
@@ -424,10 +424,10 @@ EOF
   assert_line 'fleet_run_units_max 5'
 }
 
-@test "run units: the dispatching machine publishes the last pass's live units and pace target" {
+@test "run units: the dispatching machine publishes the last pass's live and max run units" {
   run_units_fixture
   FLEET_HOST=workstation
-  echo '{"live_runs": 7, "max_live": 23}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  echo '{"live_runs": 7, "units_max": 23}' > "$FLEET_DISPATCH_DIR/headroom.json"
   write_textfile "$OUT"
   run cat "$OUT/fleet_local.prom"
   assert_line 'fleet_run_units 7'
@@ -437,7 +437,7 @@ EOF
 @test "run units: the lease holder in the roster (every lease peer is) publishes its pass; a worker with the holder's synced pass reads its row" {
   run_units_fixture
   FLEET_HOST=razer-laptop
-  echo '{"live_runs": 7, "max_live": 23, "hosts": {"razer-laptop": 5}}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  echo '{"live_runs": 7, "units_max": 23, "hosts": {"razer-laptop": 5}}' > "$FLEET_DISPATCH_DIR/headroom.json"
   fleet-lease() { [ "$1" = held ]; }
   write_textfile "$OUT"
   run cat "$OUT/fleet_local.prom"
@@ -456,7 +456,7 @@ EOF
   write_textfile "$OUT"
   run grep -c '^fleet_run_units' "$OUT/fleet_local.prom"
   assert_output 0
-  echo '{"live_runs": 7, "max_live": 23}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  echo '{"live_runs": 7, "units_max": 23}' > "$FLEET_DISPATCH_DIR/headroom.json"
   touch -d '2 hours ago' "$FLEET_DISPATCH_DIR/headroom.json"
   write_textfile "$OUT"
   run grep -c '^fleet_run_units' "$OUT/fleet_local.prom"
@@ -469,7 +469,7 @@ EOF
   run_units_fixture
   FLEET_HOST=workstation
   local doc
-  for doc in '{"error": "agent-queue unreadable"}' '{"live_runs": null, "max_live": 23}' '{"live_runs": 7'; do
+  for doc in '{"error": "agent-queue unreadable"}' '{"live_runs": null, "units_max": 23}' '{"live_runs": 7'; do
     printf '%s\n' "$doc" > "$FLEET_DISPATCH_DIR/headroom.json"
     write_textfile "$OUT"
     run grep -c -E '^fleet_run_units|null' "$OUT/fleet_local.prom"
@@ -641,14 +641,13 @@ PS
 }
 
 @test "blocked_pick: most blocked threads first, and the age floor is FLEET_BLOCKED_MIN_AGE" {
-  FLEET_BLOCKED_MIN_AGE=5
   run blocked_pick <<'PS'
-10 1 6 D
-20 1 6 D
-20 1 6 D
-30 1 4 D
+10 1 600 D
+20 1 600 D
+20 1 600 D
+30 1 299 D
 PS
-  assert_output $'20 2 6\n10 1 6'
+  assert_output $'20 2 600\n10 1 600'
 }
 
 @test "d_threads counts every non-kernel thread in D state" {
@@ -854,7 +853,7 @@ rows_with() {
   classify() { printf 'shell\t-\t-\n'; }
   worktree_of() { echo wt; }
   ps() { printf '%s\n' "$PS_TABLE"; }
-  FLEET_ROW_CPU=50 rows
+  rows
 }
 
 @test "rows: a runner whose children are each under the line shows with its subtree CPU (ar-231)" {
@@ -1060,9 +1059,9 @@ gate_ledger() {
   run busy_line <<<$'workstation 0.96\nms-a2 0.50'
   assert_failure
   assert_output 'fleet: OVER 90% busy: workstation (workstation 96%; of 2 hosts)'
-  FLEET_HOST_BUSY_MAX=95 run busy_line <<<$'workstation 0.949'
+  run busy_line <<<$'workstation 0.899'
   assert_success
-  assert_output 'fleet: no host over 95% busy (1 hosts; busiest workstation 94%)'
+  assert_output 'fleet: no host over 90% busy (1 hosts; busiest workstation 89%)'
 }
 
 @test "busy_line: a CI-only host with its pool queued (ms-a2 97%) is counted, never judged (ar-8355)" {

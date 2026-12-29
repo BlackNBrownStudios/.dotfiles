@@ -105,7 +105,8 @@ write_map() {
 EOF
 }
 
-# notes_stub <stats-json> - `notes` answers the ladder and each lab project's stage;
+# notes_stub <stats-json> - `notes` answers the ladder, each lab project's stage, and
+# any project's roadmap from $SANDBOX/roadmap.json;
 # NOTES_FAIL=1 makes it answer nothing.
 notes_stub() {
   cat > "$SANDBOX/bin/notes" <<'EOF'
@@ -114,6 +115,7 @@ notes_stub() {
 case "$*" in
   "projects --stages") echo "draft dev alpha beta prod" ;;
   "projects --stats --json") cat "$SANDBOX/stats.json" ;;
+  "projects --roadmap "*" --json") cat "$SANDBOX/roadmap.json" ;;
 esac
 EOF
   chmod +x "$SANDBOX/bin/notes"

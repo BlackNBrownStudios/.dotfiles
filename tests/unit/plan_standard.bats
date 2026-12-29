@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # plan-standard.sh: the gate reads planning.md, so these run against the real doc. It checks the
-# Epic, Phases, Chain, Owners and Removes rules only; a plan with thin or missing sections passes.
+# Epic, Phases, Chain, Owners, Removes and Rejected rules only; a plan with thin or missing sections passes.
 
 load '../vendor/bats-support/load'
 load '../vendor/bats-assert/load'
@@ -268,9 +268,6 @@ edit() { # edit <file> <old> <new>: an Edit payload, as the tool sends it
   printf '# p\n\n## Phases\n\n- [ ] P1 one (independent)\n- [ ] P2 two (after 1; needs it)\n' > "$plan"
   run edit "$plan" 'not in the file' '- [-] P1 one'
   assert_output ''
-  printf 'hook.plan-standard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
-  run edit "$plan" '- [ ] P1 one' '- [-] P1 one'
-  assert_success; assert_output ''
 }
 
 # write <file> <content> -> the hook's answer to a Write of that plan file.
@@ -279,50 +276,56 @@ write() {
     | bash "$HOOK"
 }
 
-@test "a second plan written to a path whose landed phases done items name is denied with a fresh name; the first plan and its items stay (ar-10607)" {
-  export AGENT_QUEUE_DIR="$HOME/.agent/queue"
-  unset AGENT_STORE_DIR AGENT_STORE_HOOK
+@test "a second plan written over a plan with ticked boxes is denied with a fresh name; the first plan stays (ar-10607)" {
   live="$HOME/.agent/plans/_live"
-  mkdir -p "$live" "$AGENT_QUEUE_DIR/done/2026-12-18" "$HOME/.claude"
+  mkdir -p "$live" "$HOME/.claude"
   # Claude Code's plan dir is a link to the _live store (claude-acct plans-store), so both paths are one file.
   ln -s "$live" "$HOME/.claude/plans"
   plan="$live/buzzing.md"
   printf '# old\n\n## Phases\n\n- [x] P1 one (#1)\n- [x] P2 two (#2)\n- [ ] P3 three\n' > "$plan"
   first=$(cat "$plan")
-  # ar-1 landed P1 by plan: and phases:, ar-2 P2 by its task line, as add --plan and a hand queue write them.
-  printf 'slug: ar-1\nstatus: ok\nplan: %s\nphases: 1\npr: o/r#1\n---\nP1 one\n' "$plan" > "$AGENT_QUEUE_DIR/done/2026-12-18/a-ar-1.md"
-  printf 'slug: ar-2\nstatus: ok\npr: o/r#2\n---\nPhase 2 of the plan %s: two\n' "$plan" > "$AGENT_QUEUE_DIR/done/2026-12-18/a-ar-2.md"
-  items=$(cat "$AGENT_QUEUE_DIR"/done/2026-12-18/*)
   # NEGATIVE CONTROL: a new plan through the session's own path reopens P1 and P2.
   run write "$HOME/.claude/plans/buzzing.md" $'# new\n\n## Phases\n\n- [ ] P1 other\n- [ ] P2 more\n'
   assert_success
   assert_output --partial '"permissionDecision":"deny"'
-  assert_output --partial 'P1 (ar-1), P2 (ar-2)'
+  assert_output --partial 'has P1, P2 ticked as landed'
   assert_output --partial "write it to $HOME/.claude/plans/buzzing-2.md"
-  # The first plan and its done items are as they were.
   [ "$(cat "$plan")" = "$first" ]
-  [ "$(cat "$AGENT_QUEUE_DIR"/done/2026-12-18/*)" = "$items" ]
   # The fresh name is free and takes the new plan; a taken one moves the name on.
   run write "$live/buzzing-2.md" $'# new\n\n## Phases\n\n- [ ] P1 other\n- [ ] P2 more\n'
   assert_output ''
   : > "$live/buzzing-2.md"
   run write "$plan" $'# new\n\n## Phases\n\n- [ ] P1 other\n'
   assert_output --partial "write it to $live/buzzing-3.md"
-  # POSITIVE CONTROL: a revision that keeps the landed boxes ticked passes, and so does ticking P3.
+  # POSITIVE CONTROL: a revision that keeps the ticked boxes ticked passes, and so does ticking P3.
   run write "$plan" $'# old, revised\n\n## Phases\n\n- [x] P1 one (#1)\n- [x] P2 two (#2)\n- [ ] P3 three\n- [ ] P4 four\n'
   assert_output ''
   run edit "$plan" '- [ ] P3 three' '- [x] P3 three (#3)'
   assert_output ''
-  # An edit that unticks a landed box is the same fault; a box already open is plan-drift's to report.
+  # An edit that unticks a box is the same fault; a box ticked inside a code fence is no phase.
   run edit "$plan" '- [x] P2 two (#2)' '- [ ] P2 two'
-  assert_output --partial 'P2 (ar-2)'
-  printf '# old\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n- [ ] P3 three\n' > "$plan"
-  run edit "$plan" '- [ ] P3 three' '- [ ] P3 three, reworded'
+  assert_output --partial 'has P2 ticked'
+  printf '# old\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n- [ ] P3 three\n\n```\n- [x] P9 example\n```\n' > "$plan"
+  run edit "$plan" '- [x] P9 example' '- [ ] P9 example'
   assert_output ''
-  # A path its plan left (archived) that items still name is checked too.
-  rm "$plan"
-  run write "$plan" $'# new\n\n## Phases\n\n- [ ] P1 other\n'
-  assert_output --partial 'P1 (ar-1)'
+  # A box with a row mark is matched by it, as dispatch finds it: a step inserted above it passes. One with
+  # none is matched by its number, as plan_landed places it, so the same insert above it is denied.
+  printf '# old\n\n## Phases\n\n- [x] P1 one <!-- row:ar-1 --> (#1)\n- [ ] P2 two <!-- row:ar-2 -->\n' > "$plan"
+  run edit "$plan" '- [x] P1 one' $'- [ ] P0 first <!-- row:ar-9 -->\n- [x] P1 one'
+  assert_output ''
+  printf '# old\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n' > "$plan"
+  run edit "$plan" '- [x] P1 one' $'- [ ] P0 first\n- [x] P1 one'
+  assert_output --partial 'has P1 ticked'
+  # A new plan written to a path its plan left (archived) that done items still name is denied; a path no
+  # item names is a new plan like any other.
+  done_dir="$HOME/.agent/queue/done/2026-12-18"
+  mkdir -p "$done_dir"
+  printf 'slug: ar-1\nstatus: ok\nplan: %s\nphases: 1\npr: o/r#1\n---\nP1 one\n' "$live/gone.md" > "$done_dir/a-ar-1.md"
+  run write "$live/gone.md" $'# new\n\n## Phases\n\n- [ ] P1 other\n'
+  assert_output --partial 'done items still name the plan path'
+  assert_output --partial "Write it to $live/gone-2.md"
+  run write "$live/never.md" $'# new\n\n## Phases\n\n- [ ] P1 other\n'
+  assert_output ''
 }
 
 @test "an open phase sized L or XL is denied, an all S or M plan passes (ar-7752)" {
@@ -515,6 +518,39 @@ owned() {
   assert_output ''
   run gate untyped "$(owned '`.local/bin/foo`.' '' ; printf '\n```\nOwners: kinds\n```\n')"
   assert_output --partial 'has no Owners: line'
+}
+
+# rejected <changes> <line> -> a base plan with <changes> on Adds: and <line> for its Rejected: line.
+rejected() { base | sed "s|^Adds: .*|Adds: $1|" | L="$2" awk '/^Rejected: / { if (ENVIRON["L"] != "") print ENVIRON["L"]; next } 1'; }
+
+@test "a plan changing code needs a filled Rejected: line under ## Approach (the Rejected rule)" {
+  local l
+  for l in '' 'Rejected:' 'Rejected: none' 'Rejected: none: this is the only way' 'Rejected: n/a'; do
+    run gate untyped "$(rejected '`src/foo.ts` (20 lines).' "$l")"
+    assert_output --partial 'plan-standard: 1 gap'
+    assert_output --partial '## Changes names src/foo.ts but ## Approach has no filled Rejected: line'
+  done
+  run gate untyped "$(rejected '`src/foo.ts`.' 'Rejected: a null guard at the caller, which leaves the bad write.')"
+  assert_output ''
+  run gate untyped "$(rejected '`src/foo.ts`.' "$(printf 'Rejected:\n\n- a retry, which hides the race')")"
+  assert_output ''
+  # Code by its extension, or by its place when it has none.
+  for l in .zshrc.d/x.zsh game/Player.gd web/App.vue src/main.cpp .githooks/pre-commit scripts/release/deploy; do
+    run gate untyped "$(rejected "a guard in \`$l\`." '')"
+    assert_output --partial "## Changes names $l but ## Approach has no filled Rejected: line"
+  done
+  # A plan that changes only docs or data needs none.
+  for l in docs/foo.md scripts/README.md .githooks/sensitive-tokens.txt app/config.json '~/.claude/transcripts/archive'; do
+    run gate untyped "$(rejected "\`$l\` (4 lines)." '')"
+    assert_output ''
+  done
+  # Nor does docs or data in the script tree (the Owners rule still reads it), but code beside it does.
+  for l in .local/src/agent-queue/docs/contract.md .local/src/hub-core/prose-fields.txt; do
+    run gate untyped "$(rejected "\`$l\` (4 lines)." '')"
+    refute_output --partial 'no filled Rejected: line'
+    run gate untyped "$(rejected "\`$l\`, \`.local/bin/foo\`." '')"
+    assert_output --partial '## Changes names .local/bin/foo but ## Approach has no filled Rejected: line'
+  done
 }
 
 @test "the Owners rule reads a bare directory, a wrapped line and a private writer path" {
@@ -729,14 +765,4 @@ SH
   run gate aninfra ''
   assert_success
   assert_output ''
-}
-
-@test "hook.plan-standard.MODE: off skips the gate" {
-  bad="$(base; printf '\nRun with /one-shot, one phase after another in this session.\n'; phases 2)"
-  printf 'hook.plan-standard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
-  run gate untyped "$bad"
-  assert_success; assert_output ''
-  rm -f "$SETTINGS_OVERRIDES"
-  run gate untyped "$bad"
-  assert_output --partial 'plan-standard: 1 gap'
 }

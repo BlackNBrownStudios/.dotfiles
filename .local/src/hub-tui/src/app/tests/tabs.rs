@@ -208,7 +208,6 @@ fn a_tab_request_switches_the_running_board() {
     // Entering Runners and Sessions read the fleet and fleet-bench; mark them already reading
     // so no test runs them.
     a.fleet_read.busy = true;
-    a.forecast_read.busy = true;
     a.handle(Msg::Tab(Tab::Sessions, Some("fleet".into())));
     assert_eq!((a.tab, a.sessions_inner), (Tab::Sessions, "runners"));
     a.handle(key(Tab::Sessions.digit()));

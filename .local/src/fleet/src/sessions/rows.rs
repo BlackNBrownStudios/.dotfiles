@@ -8,7 +8,7 @@
 //!
 //! A NIGHTLY row's ledger id is `main-<slug>`, so the shepherd escalates a nightly red once per
 //! fact, and a red that shrinks as some of its workflows go green is the fact already paged
-//! (ledger.rs narrowed_red, ar-10615). Its owners are the live sessions whose merge is a suspect
+//! (shepherd marks.rs narrowed_red, ar-10615). Its owners are the live sessions whose merge is a suspect
 //! (the pass's `owners`, filed by stops.rs merged_red) and the sessions running a nightly item for
 //! that repo (`item_owners`). A red a later run may already have cleared waits for that run until
 //! main_health's settle epoch, its wait_until (ar-7198). A PR-only workflow that fails to start on
@@ -44,7 +44,6 @@
 //! branch's own diff, not a shared cause (ar-2448). A test the `own` ERE names fails by design on
 //! each branch's own change, so it makes no row (ar-7454).
 
-use super::gitfacts::dash;
 use crate::{clock, ere, json};
 use agent_core::forge::remote;
 use std::collections::HashMap;
@@ -242,7 +241,7 @@ fn main_row(slug: &str, line: &str, owners: &[String], down: &mut Vec<String>) -
         sid,
         reason,
         owners_of(owners, slug),
-        dash(&settle).into(),
+        crate::text::dash(&settle).into(),
     ))
 }
 

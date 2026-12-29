@@ -70,18 +70,6 @@ pub struct Item {
     pub row_id: String,
 }
 
-/// The epic's finish estimate, epoch seconds; `cal_p50` once its basis has scored epics.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Eta {
-    pub p50: i64,
-    pub slow: i64,
-    /// The method the estimate came from (`queue`, `pace`, `project-median(232) x1.12`).
-    #[serde(rename = "basis")]
-    pub eta_basis: String,
-    pub cal_p50: Option<i64>,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Epic {
@@ -109,12 +97,12 @@ pub struct Epic {
     pub rows: Vec<Row>,
     pub items: Vec<Item>,
     pub prs: Vec<String>,
-    pub eta: Option<Eta>,
-    /// Why an open epic has no ETA.
-    #[serde(deserialize_with = "crate::display::read::note_opt")]
-    pub no_eta: Option<crate::display::Shown>,
-    /// `on track` or `behind` its frozen baseline, once it has one.
-    pub track: Option<String>,
+    /// Whole hours since the epic last moved (`fleet-bench epics --json`'s idle fields).
+    pub idle_h: Option<f64>,
+    /// Whether epic_idle_h grades it: open, an open agent row, no item running.
+    pub idle_counts: bool,
+    /// The steps from its head row to what holds it (`ask <id>`, `review <slug>`, ...).
+    pub blocked_by: Vec<String>,
 }
 
 /// One project's chain.
@@ -172,6 +160,40 @@ pub fn pick(chains: &[Chain], name: &str) -> Result<Chain, String> {
         .ok_or_else(|| format!("fleet-bench epics lists no project {name}"))
 }
 
+/// An open ask that holds an idle epic: `epic` is the one idle longest when several wait on it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct IdleAsk {
+    pub ask: String,
+    pub epic: String,
+    pub idle_h: u64,
+}
+
+/// The asks named in `blocked_by` of an epic that epic_idle_h grades and that has idled past
+/// `max` hours, one per ask, ordered by ask id. An ask holding such an epic holds work, so the
+/// needs pager pages it instead of leaving it in the daily Decisions batch (ar-11606).
+pub fn idle_asks(chains: &[Chain], max: f64) -> Vec<IdleAsk> {
+    let mut by_ask: std::collections::BTreeMap<String, IdleAsk> = Default::default();
+    let idle = chains
+        .iter()
+        .flat_map(|c| &c.epics)
+        .filter(|e| e.idle_counts);
+    for e in idle.filter(|e| e.idle_h.is_some_and(|h| h > max)) {
+        let h = e.idle_h.unwrap_or_default() as u64;
+        let asks = e.blocked_by.iter().filter_map(|s| s.strip_prefix("ask "));
+        for id in asks.filter_map(|a| a.split(',').next()) {
+            let hold = by_ask.entry(id.to_string()).or_insert_with(|| IdleAsk {
+                ask: id.to_string(),
+                epic: e.id.clone(),
+                idle_h: h,
+            });
+            if h > hold.idle_h {
+                (hold.epic, hold.idle_h) = (e.id.clone(), h);
+            }
+        }
+    }
+    by_ask.into_values().collect()
+}
+
 /// The mockup's Flow line: `ideas 4 | briefs 2 | plans 3 | epics 5 | rows 38 | landed 2 | verified 1`.
 pub fn flow_line(f: &Flow) -> String {
     format!(
@@ -193,7 +215,7 @@ mod tests {
     }
 
     // trimmed from a live `fleet-bench epics --json --project agent-runtime`, with the fields
-    // this module does not type (pace, accuracy, baseline, score) left in to prove they are skipped
+    // this module does not type (pace, accuracy, eta, track, baseline, score) left in to prove they are skipped
     const OUT: &str = r#"{"made_epoch":1793984926,"projects":[{"project":"agent-runtime","profile":"personal","repo":"dotfiles",
       "pace":{"P":1344,"S":900,"basis":"project-median(232) x1.12"},
       "flow":{"ideas":19,"briefs":2,"plans":1,"epics":1,"rows":13,"landed":0,"verified":0},
@@ -235,8 +257,28 @@ mod tests {
         assert_eq!(e.rows[0].prs, ["1093"]);
         assert_eq!(e.items[0].pr, None);
         assert_eq!(e.items[1].pr.as_deref(), Some("o/r#1149"));
-        assert_eq!(e.eta.as_ref().unwrap().p50, 1794003682);
-        assert_eq!(e.track, None);
+    }
+
+    fn idle_chain(epics: &str) -> Vec<Chain> {
+        let doc = format!(r#"{{"projects":[{{"project":"p","epics":[{epics}]}}]}}"#);
+        serde_json::from_str::<Out>(&doc).unwrap().projects
+    }
+
+    #[test]
+    fn an_ask_blocking_an_epic_idle_past_the_bar_is_found_once_with_the_longest_idle() {
+        let c = idle_chain(
+            r#"{"id":"e1","idle_h":182,"idle_counts":true,"blocked_by":["after x","ask Mht, parked to 12-30 09:00"]},
+               {"id":"e2","idle_h":200,"idle_counts":true,"blocked_by":["ask Mht"]},
+               {"id":"e3","idle_h":300,"idle_counts":false,"blocked_by":["ask Off"]},
+               {"id":"e4","idle_h":10,"idle_counts":true,"blocked_by":["ask Fresh"]},
+               {"id":"e5","idle_h":90,"idle_counts":true,"blocked_by":["review r1 (o/r#1)"]}"#,
+        );
+        let want = IdleAsk {
+            ask: "Mht".into(),
+            epic: "e2".into(),
+            idle_h: 200,
+        };
+        assert_eq!(idle_asks(&c, 24.0), [want]);
     }
 
     #[test]

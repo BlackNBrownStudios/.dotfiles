@@ -1,17 +1,21 @@
 //! The readiness probe of the fleet's machines (plan P279): one ssh to each worker, all at once, for
 //! what a pass places by: load, memory, sessions, its kit, its harnesses and its missing checkouts.
 //!
+//! [`fill`] is the one probe of a pass: which machines, their answers, the cluster's bookings and each
+//! machine's room, into place.rs's [`Table`], which the place ops and headroom read in process.
+//!
 //! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
-//! probe-hosts --kept NAMES [--worker W] < rows   probe each inventory row, and print what fills the shell's HOST_* maps: a NUL-ended map, name and value each time (hosts.sh probe_hosts)
+//! probe-table < table   fill the table place_store hands it, and print it back in place_map's form (hosts.sh probe_hosts)
 
 use super::op::Ops;
+use super::place::{maps_text, Table};
 use crate::ask::sys::{run, Opt};
-use crate::call::{need, Call};
+use crate::call::Call;
 use crate::hosts;
-use crate::json::{self, Value};
+use crate::json::Value;
 use std::io::Write;
 
-pub(crate) const OPS: &Ops = &[("probe-hosts", &["--kept", "--worker"], 0, probe_op)];
+pub(crate) const OPS: &Ops = &[("probe-table", &[], 0, probe_op)];
 
 /// What a worker's own shell runs, `$0` the mode (`kept`, or `_` for a full probe) and `$@` the
 /// harnesses to ask about. One line in single-quote-free sh: tests/fleet-agent-smoke.sh reads it here.
@@ -40,30 +44,20 @@ fn repo_path(s: &str) -> bool {
 }
 
 impl Ask {
-    /// The ask of one inventory row: a placed worker, or the lease holder's own (`holder`), whose
-    /// fleet_place is only about taking a holder's items. With `worker`, that one alone, placed or not: a
-    /// hand start asks the one it names.
-    fn of(row: &Value, worker: Option<&str>, kept: &[&str]) -> Option<Ask> {
+    /// The ask of one inventory row, which the caller chose ([`wanted`], or the one worker a hand start names).
+    fn of(row: &Value, kept: &[&str]) -> Ask {
         let name = row.at("name").text();
-        let is_true = |k: &str| *row.at(k) == Value::Bool(true);
-        let wanted = match worker {
-            Some(w) => name == w,
-            None => is_true("place") || is_true("holder"),
-        };
-        if !wanted {
-            return None;
-        }
         let texts = |k: &str| row.at(k).items().iter().map(Value::text);
         let (listed, bad): (Vec<_>, Vec<_>) = texts("harnesses").partition(|h| harness_name(h));
         let repos: Vec<_> = texts("repos").filter(|r| repo_path(r)).collect();
         let kept = kept.contains(&name.as_str());
-        Some(Ask {
+        Ask {
             name,
             kept,
             harnesses: if kept { vec![] } else { listed },
             bad: bad.join(", ").replace('\n', "?"),
             repos: repos.join(" "),
-        })
+        }
     }
 
     /// The probe's output on that machine; None when it did not answer.
@@ -76,10 +70,10 @@ impl Ask {
         r.ok().then_some(r.out)
     }
 
-    /// Each map an answer fills for this machine, with its value.
+    /// Each map of the table an answer fills for this machine, with its value.
     fn facts(&self, out: Option<&str>) -> Vec<(&'static str, String)> {
         let Some(out) = out else {
-            return vec![("HOST_PROBE", "unreachable".into())];
+            return vec![("probe", super::place::UNREACHABLE.into())];
         };
         let lines: Vec<&str> = out.trim_end_matches('\n').split('\n').collect();
         let mem = between(&lines, "mem", "kit");
@@ -88,18 +82,18 @@ impl Ask {
             .filter(|l| l.starts_with("mem ") || l.starts_with("s "))
             .collect();
         let mut facts = vec![
-            ("HOST_PROBE", spaced(until(&lines, "mem"))),
-            ("HOST_MEM", mem.join("\n")),
+            ("probe", spaced(until(&lines, "mem"))),
+            ("mem", mem.join("\n")),
             (
-                "HOST_MISSING",
+                "missing",
                 between(&lines, "missing", "harnesses").join("\n"),
             ),
         ];
         if !self.kept {
             let (ready, why) = self.ready(after(&lines, "harnesses"));
-            facts.push(("HOST_KIT", spaced(between(&lines, "kit", "missing"))));
-            facts.push(("HOST_HARN", ready));
-            facts.push(("HOST_HARN_WHY", why));
+            facts.push(("kit", spaced(between(&lines, "kit", "missing"))));
+            facts.push(("harn", ready));
+            facts.push(("harn_why", why));
         }
         facts
     }
@@ -162,27 +156,113 @@ fn answers(asks: &[Ask]) -> Vec<Option<String>> {
     })
 }
 
-fn probe_op(c: &Call) -> Result<i32, String> {
-    let kept: Vec<&str> = need(c, "--kept")?.split_whitespace().collect();
-    let rows = json::values(&c.stdin_text()?);
-    let ask = |r| Ask::of(r, c.flag("--worker"), &kept);
-    let asks: Vec<Ask> = rows.iter().filter_map(ask).collect();
-    let mut out = String::new();
-    for (a, answer) in asks.iter().zip(answers(&asks)) {
+/// A pass probes the placed workers and, while this machine holds the fleet lease, this machine's own row,
+/// whose fleet_place is only about taking a holder's items. Off the lease this machine is another
+/// holder's worker, so its own table has no row for it.
+fn wanted(row: &Value, me: &str, holder: bool) -> bool {
+    if row.str_at("name") == me {
+        holder
+    } else {
+        *row.at("place") == Value::Bool(true)
+    }
+}
+
+/// Each answer's facts into the table, by machine.
+fn put(t: &mut Table, asks: &[Ask], answers: Vec<Option<String>>) {
+    for (a, answer) in asks.iter().zip(answers) {
         for (map, value) in a.facts(answer.as_deref()) {
-            out += &format!("{map}\0{}\0{value}\0", a.name);
+            let m = t.maps.entry(map.into()).or_default();
+            m.insert(a.name.clone(), value);
         }
     }
-    let _ = std::io::stdout().write_all(out.as_bytes());
+}
+
+/// One worker's probe into the table, placed or not: a hand start asks the one worker it names (place.rs hand-host-why).
+pub(crate) fn one(t: &mut Table, worker: &str) {
+    let asks: Vec<Ask> = t
+        .roster
+        .iter()
+        .filter(|r| r.str_at("name") == worker)
+        .map(|r| Ask::of(r, &[]))
+        .collect();
+    let answers = answers(&asks);
+    put(t, &asks, answers);
+}
+
+/// A pass's probe of every machine it places on, all at once, into the table: the probe, memory, missing
+/// checkouts and the starts since are read anew, and so are the kit and harnesses of each machine the table
+/// holds no kit for (a kick's later rounds keep the first's, ar-7539), and the cluster's bookings when the table
+/// holds none (a kick's first round reads them, two Prometheus queries). Then each machine's room, this one's from
+/// its own memory, whether the roster lists it or not.
+pub(crate) fn fill(t: &mut Table) {
+    let holder = hosts::lease_held();
+    fill_with(t, holder, answers, super::place::read_booked);
+}
+
+fn fill_with(
+    t: &mut Table,
+    holder: bool,
+    ask: impl FnOnce(&[Ask]) -> Vec<Option<String>>,
+    booked: impl FnOnce() -> String,
+) {
+    let kept: Vec<String> = t
+        .maps
+        .get("kit")
+        .into_iter()
+        .flat_map(|m| m.keys().cloned())
+        .collect();
+    let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
+    let asks: Vec<Ask> = t
+        .roster
+        .iter()
+        .filter(|r| wanted(r, &t.me, holder))
+        .map(|r| Ask::of(r, &kept))
+        .collect();
+    for m in ["probe", "mem", "missing", "taken", "room"] {
+        t.maps.remove(m);
+    }
+    if t.var("booked").is_empty() {
+        let b = booked();
+        t.maps
+            .entry("var".into())
+            .or_default()
+            .insert("booked".into(), b);
+    }
+    put(t, &asks, ask(&asks));
+    let rooms = super::place::rooms(t, true);
+    t.maps.insert("room".into(), rooms.into_iter().collect());
+}
+
+/// The maps a probe fills, and the bookings, in place_map's form for the shell's HOST_* maps.
+const FILLED: [&str; 7] = ["probe", "mem", "missing", "kit", "harn", "harn_why", "room"];
+
+fn probe_op(c: &Call) -> Result<i32, String> {
+    let mut t = Table::load(c)?;
+    fill(&mut t);
+    let _ = std::io::stdout().write_all(filled_text(&t).as_bytes());
     Ok(0)
+}
+
+fn filled_text(t: &Table) -> String {
+    let mut out = maps_text(&t.maps, &FILLED);
+    out += &format!("var\0booked\0{}\0", t.var("booked"));
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dispatch::place::maps;
+    use crate::dispatch::place::tests::table;
+    use crate::json;
+    use std::collections::BTreeMap;
 
-    fn ask(row: &str, worker: Option<&str>, kept: &[&str]) -> Option<Ask> {
-        Ask::of(&json::parse(row).unwrap(), worker, kept)
+    fn ask(row: &str, kept: &[&str]) -> Ask {
+        Ask::of(&json::parse(row).unwrap(), kept)
+    }
+
+    fn row(r: &str) -> Value {
+        json::parse(r).unwrap()
     }
 
     fn fact(facts: &[(&str, String)], map: &str) -> Option<String> {
@@ -193,22 +273,22 @@ mod tests {
     const ROW: &str = r#"{"name":"w","place":true,"harnesses":["nim","Bad|x","go"],"repos":["/r/a","/r b","rel"]}"#;
 
     #[test]
-    fn a_pass_asks_placed_workers_and_the_holder_and_a_hand_start_the_one_it_names() {
-        let off = r#"{"name":"w","place":false}"#;
-        assert!(ask(ROW, None, &[]).is_some() && ask(off, Some("w"), &[]).is_some());
-        assert!(ask(r#"{"name":"me","place":false,"holder":true}"#, None, &[]).is_some());
-        // NEGATIVE CONTROL: not placed, and another worker's name
-        assert!(ask(off, None, &[]).is_none() && ask(ROW, Some("v"), &[]).is_none());
+    fn a_pass_asks_placed_workers_and_this_machine_only_while_it_holds_the_lease() {
+        assert!(wanted(&row(ROW), "me", false));
+        assert!(wanted(&row(r#"{"name":"me","place":false}"#), "me", true));
+        // NEGATIVE CONTROL: a worker not placed, and this machine off the lease even when placed
+        assert!(!wanted(&row(r#"{"name":"w","place":false}"#), "me", true));
+        assert!(!wanted(&row(r#"{"name":"me","place":true}"#), "me", false));
     }
 
     #[test]
     fn an_ask_takes_the_harness_names_and_the_whole_paths_and_a_kept_one_asks_for_neither() {
-        let a = ask(ROW, None, &["v"]).unwrap();
+        let a = ask(ROW, &["v"]);
         assert_eq!(
             (a.harnesses.join(" "), a.bad.as_str(), a.repos.as_str()),
             ("nim go".into(), "Bad|x", "/r/a")
         );
-        let k = ask(ROW, None, &["v", "w"]).unwrap();
+        let k = ask(ROW, &["v", "w"]);
         assert!(k.kept && k.harnesses.is_empty() && k.repos == "/r/a");
         assert!(!harness_name("-a") && !harness_name(""));
     }
@@ -216,46 +296,106 @@ mod tests {
     #[test]
     fn a_full_answer_fills_every_map() {
         let out = "0.5\n16\n1\nmem\nmem 1 2\ns 3 4\nnoise\nkit\nclaude\nsrt\nmissing\n/r/a\n/r/b\nharnesses\nnim\ngo: no key\n";
-        let f = ask(ROW, None, &[]).unwrap().facts(Some(out));
+        let f = ask(ROW, &[]).facts(Some(out));
         let get = |m| fact(&f, m).unwrap();
-        assert_eq!(get("HOST_PROBE"), "0.5 16 1 ");
-        assert_eq!(get("HOST_MEM"), "mem 1 2\ns 3 4");
-        assert_eq!(get("HOST_KIT"), "claude srt ");
-        assert_eq!(get("HOST_MISSING"), "/r/a\n/r/b");
-        assert_eq!(get("HOST_HARN"), "nim");
+        assert_eq!(get("probe"), "0.5 16 1 ");
+        assert_eq!(get("mem"), "mem 1 2\ns 3 4");
+        assert_eq!(get("kit"), "claude srt ");
+        assert_eq!(get("missing"), "/r/a\n/r/b");
+        assert_eq!(get("harn"), "nim");
         assert_eq!(
-            get("HOST_HARN_WHY"),
+            get("harn_why"),
             "Bad|x: not a harness name ([a-z0-9-]), so its probe never asks; go: no key"
         );
     }
 
     #[test]
     fn a_kept_answer_leaves_the_kit_and_harnesses_alone_and_no_answer_is_unreachable() {
-        let k = ask(ROW, None, &["w"]).unwrap();
+        let k = ask(ROW, &["w"]);
         let f = k.facts(Some("1\nmem\nkit\nmissing"));
         assert_eq!(
-            (
-                fact(&f, "HOST_PROBE").as_deref(),
-                fact(&f, "HOST_MISSING").as_deref()
-            ),
+            (fact(&f, "probe").as_deref(), fact(&f, "missing").as_deref()),
             (Some("1 "), Some(""))
         );
-        assert!(["HOST_KIT", "HOST_HARN", "HOST_HARN_WHY"]
+        assert!(["kit", "harn", "harn_why"]
             .iter()
             .all(|m| fact(&f, m).is_none()));
-        assert_eq!(k.facts(None), [("HOST_PROBE", "unreachable".to_string())]);
+        assert_eq!(k.facts(None), [("probe", "unreachable".to_string())]);
     }
 
     #[test]
     fn a_harness_an_older_worker_says_nothing_of_is_not_ready() {
-        let a = ask(r#"{"name":"w","place":true,"harnesses":["go"]}"#, None, &[]).unwrap();
+        let a = ask(r#"{"name":"w","place":true,"harnesses":["go"]}"#, &[]);
         let f = a.facts(Some("1\nmem\nkit\nmissing"));
-        assert_eq!(fact(&f, "HOST_HARN").as_deref(), Some(""));
-        assert!(fact(&f, "HOST_HARN_WHY")
+        assert_eq!(fact(&f, "harn").as_deref(), Some(""));
+        assert!(fact(&f, "harn_why")
             .unwrap()
             .starts_with("go: no answer from its"));
         // NEGATIVE CONTROL: a name that only opens another's line
         assert_eq!(a.ready(&["go-lite", "go-lite: x"]).0, "");
+    }
+
+    /// The fixture table with its maps cleared, and an answer for each machine asked: w1 full, w2 none.
+    fn filled(holder: bool, kept_kit: bool, booked: &str) -> (Table, Vec<String>) {
+        let mut t = table();
+        t.maps.clear();
+        t.set("taken", "w1", "2");
+        t.set("var", "units_free", "3");
+        if kept_kit {
+            t.set("kit", "w1", "claude ");
+        }
+        if !booked.is_empty() {
+            t.set("var", "booked", booked);
+        }
+        let mut asked = vec![];
+        let answer = |asks: &[Ask]| {
+            asks.iter()
+                .map(|a| {
+                    asked.push(format!("{}{}", a.name, if a.kept { " kept" } else { "" }));
+                    (a.name != "w2").then(|| {
+                        "1.0 16 1 80 0 1 - 1 9\nmem\nkit\ncodex\nmissing\n/r/app".to_string()
+                    })
+                })
+                .collect()
+        };
+        fill_with(&mut t, holder, answer, || "{}".into());
+        (t, asked)
+    }
+
+    #[test]
+    fn a_fill_probes_the_placed_workers_and_rooms_every_one_and_this_machine() {
+        let (t, asked) = filled(false, false, "");
+        assert_eq!(asked, ["w1", "w2"]);
+        assert_eq!(t.get("probe", "w1"), Some("1.0 16 1 80 0 1 - 1 9 "));
+        assert_eq!(
+            (t.get("probe", "w2"), t.get("kit", "w1")),
+            (Some("unreachable"), Some("codex "))
+        );
+        assert_eq!(
+            (t.get("missing", "w1"), t.var("booked")),
+            (Some("/r/app"), "{}")
+        );
+        assert_eq!(t.get("room", "w2"), Some("0 0 0 -"));
+        assert!(t.get("room", "w1").is_some() && t.get("room", "here").is_some());
+        // NEGATIVE CONTROL: this machine off the lease is not probed, and the starts since go
+        assert!(t.get("probe", "here").is_none() && !t.maps.contains_key("taken"));
+    }
+
+    #[test]
+    fn a_kick_keeps_a_kit_and_the_bookings_it_holds_and_the_lease_holder_probes_itself() {
+        let (t, asked) = filled(true, true, r#"{"w1":{}}"#);
+        assert_eq!(asked, ["here", "w1 kept", "w2"]);
+        assert_eq!(
+            (t.get("kit", "w1"), t.var("booked")),
+            (Some("claude "), r#"{"w1":{}}"#)
+        );
+        assert_eq!(t.get("probe", "here"), Some("1.0 16 1 80 0 1 - 1 9 "));
+        let text = filled_text(&t);
+        assert!(
+            text.contains("kit\0w1\0claude \0") && text.ends_with("var\0booked\0{\"w1\":{}}\0")
+        );
+        // NEGATIVE CONTROL: the entry's other vars are not handed back
+        assert_eq!(maps(&text).get("var").map(BTreeMap::len), Some(1));
     }
 
     #[test]

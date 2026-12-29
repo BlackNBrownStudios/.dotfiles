@@ -81,12 +81,13 @@ uses() {
 
 @test "each verb the kblab test stub routes is a leaf of the tree and runs the tool the stub runs" {
   local stub="$REPO_ROOT/tests/helpers/stubs/kblab" noun verb bin sub n=0
-  # One-line routes: "noun verb") exec <bin> <sub> "$@" ;;
-  while read -r noun verb bin sub; do
+  # One-line routes: "noun verb") exec <bin> <sub>... "$@" ;;
+  while read -r noun verb bin subs; do
     n=$((n + 1))
+    sub="$(printf '%s' "$subs" | sed -E 's/ /", "/g')"
     grep -qF -- "b(\"$noun\", \"$verb\", \"$bin\", &[\"$sub\"]" "$TREE"/fleet.rs "$TREE"/lab.rs \
-      || { echo "stub routes $noun $verb to $bin $sub; the tree has no such leaf" >&2; return 1; }
-  done < <(sed -n -E 's/^  "([a-z]+) ([a-z]+)"\) exec ([a-z-]+) ([a-z-]+) .*$/\1 \2 \3 \4/p' "$stub")
+      || { echo "stub routes $noun $verb to $bin $subs; the tree has no such leaf" >&2; return 1; }
+  done < <(sed -n -E 's/^  "([a-z]+) ([a-z]+)"\) exec ([a-z-]+) ([a-z -]+) "\$@" ;;$/\1 \2 \3 \4/p' "$stub")
   [ "$n" -ge 10 ]
   # Ask answer/release and runner verbs are action rows.
   local asks="$REPO_ROOT/.local/src/hub-core/src/action_table/ask_rows.rs"

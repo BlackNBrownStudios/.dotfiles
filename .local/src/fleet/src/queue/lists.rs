@@ -77,6 +77,15 @@ pub(super) fn env() -> Result<Env, i32> {
     })
 }
 
+/// The aging clock a listing orders by, None when the env was refused.
+pub(crate) fn aging_clock() -> Option<super::order::Age> {
+    let env = env().ok()?;
+    Some(super::order::Age {
+        step: env.age_step.parse().ok()?,
+        now: env.age_now.unwrap_or_else(clock::now),
+    })
+}
+
 /// `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$`.
 fn is_minute(s: &str) -> bool {
     s.len() == 16
@@ -342,6 +351,53 @@ struct ListArgs {
     keys: String,
     state: String,
     sel: Sel,
+    queued: Queued,
+}
+
+/// Which items of the queued directory a listing prints: those that can start, those something holds, or both.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Queued {
+    Startable,
+    Held,
+    Both,
+}
+
+impl Queued {
+    fn keeps(self, item: &Value) -> bool {
+        match self {
+            _ if item.at("state").as_str() != Some("queued") => true,
+            Queued::Startable => super::stats::starts(item),
+            Queued::Held => !super::stats::starts(item),
+            Queued::Both => true,
+        }
+    }
+}
+
+/// The states `--state` names, comma-separated, and which queued items it means: `queued` is what can
+/// start, `held` what cannot yet; `active` and `all` print both (ar-12078). None for a word that is no state.
+fn states_of(state: &str) -> Option<(Vec<String>, Queued)> {
+    let words: Vec<&str> = state.split(',').collect();
+    let named = |w: &str| words.contains(&w);
+    let known = [
+        "queued", "held", "running", "review", "done", "active", "all",
+    ];
+    if !words.iter().all(|w| known.contains(w)) {
+        return None;
+    }
+    let live = named("active") || named("all");
+    let queued = match (live || named("queued"), live || named("held")) {
+        (true, false) => Queued::Startable,
+        (false, true) => Queued::Held,
+        _ => Queued::Both,
+    };
+    let reads = [
+        ("review", live || named("review")),
+        ("running", live || named("running")),
+        ("queued", live || named("queued") || named("held")),
+        ("done", named("all") || named("done")),
+    ];
+    let states = reads.iter().filter(|r| r.1).map(|r| r.0.to_string());
+    Some((states.collect(), queued))
 }
 
 /// `list`'s options, and the states `--state` names.
@@ -370,21 +426,19 @@ fn list_args(args: &[String]) -> Result<ListArgs, i32> {
             other => return Err(die(format!("unknown option: {other}"))),
         }
     }
-    let states: &[&str] = match state.as_str() {
-        "active" => &["review", "running", "queued"],
-        "all" => &["review", "running", "queued", "done"],
-        "queued" => &["queued"],
-        "running" => &["running"],
-        "review" => &["review"],
-        "done" => &["done"],
-        _ => {
-            return Err(die(
-                "--state is queued, running, review, done, active or all",
-            ))
-        }
+    let Some((states, queued)) = states_of(&state) else {
+        return Err(die(
+            "--state is queued, held, running, review, done, active or all, or several with commas",
+        ));
     };
+    // A --keys record is the item's header alone, so nothing has worked out whether it can start.
+    if !keys.is_empty() && queued != Queued::Both {
+        return Err(die(
+            "--keys cannot tell queued from held: ask --state queued,held",
+        ));
+    }
     let sel = Sel {
-        states: states.iter().map(|s| s.to_string()).collect(),
+        states,
         date,
         since,
     };
@@ -401,6 +455,7 @@ fn list_args(args: &[String]) -> Result<ListArgs, i32> {
         keys,
         state,
         sel,
+        queued,
     })
 }
 
@@ -477,10 +532,11 @@ pub fn list(args: &[String]) -> i32 {
     } else {
         snap(&s, &env, &a.sel, &How::Heads(&a.keys))
     };
-    let items = match items {
+    let mut items = match items {
         Ok(i) => i,
         Err(rc) => return rc,
     };
+    items.retain(|i| a.queued.keeps(i));
     if a.json_out {
         super::reads::print(&items.iter().map(Value::to_json).collect::<Vec<_>>());
         return 0;
@@ -488,7 +544,9 @@ pub fn list(args: &[String]) -> i32 {
     if items.is_empty() {
         super::reads::print(&[format!(
             "queue: nothing {}",
-            a.state.replacen("active", "queued, running or review", 1)
+            a.state
+                .replacen("active", "queued, running or review", 1)
+                .replace(',', " or ")
         )]);
         return 0;
     }
@@ -747,7 +805,7 @@ fn resolve_phases(
     let Ok(Some(f)) = cli::find_item(c, dir, slug, false, None)? else {
         return Ok(None);
     };
-    if store::header(&f, "phase_keys").is_none_or(|k| k.is_empty()) {
+    if store::header(&f, "plan").is_none_or(|k| k.is_empty()) {
         return Ok(None);
     }
     let lock = match cli::take_exclusive(c, dir)? {
@@ -889,8 +947,48 @@ fn dropped_line(i: &Value) -> Result<String, String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn queued_is_what_can_start_and_held_is_the_rest() {
+        let q = |s: &str| states_of(s).map(|(d, q)| (d.join(" "), q));
+        assert_eq!(q("queued"), Some(("queued".into(), Queued::Startable)));
+        assert_eq!(q("held"), Some(("queued".into(), Queued::Held)));
+        assert_eq!(q("queued,held"), Some(("queued".into(), Queued::Both)));
+        assert_eq!(q("running"), Some(("running".into(), Queued::Both)));
+        assert_eq!(
+            q("active"),
+            Some(("review running queued".into(), Queued::Both))
+        );
+        assert_eq!(q("parked"), None);
+        assert_eq!(q("queued,"), None);
+        let items = vals(concat!(
+            r#"{"state":"queued","hold":null}"#,
+            r#"{"state":"queued","hold":"not before 2099-01-01"}"#,
+            r#"{"state":"queued","hold":null,"outside_hold":"file x"}"#,
+            r#"{"state":"running","hold":null}"#
+        ));
+        let kept = |q: Queued| items.iter().map(|i| q.keeps(i)).collect::<Vec<_>>();
+        assert_eq!(kept(Queued::Startable), [true, false, false, true]);
+        assert_eq!(kept(Queued::Held), [false, true, true, true]);
+        assert_eq!(kept(Queued::Both), [true; 4]);
+    }
+
     fn vals(text: &str) -> Vec<Value> {
         json::values(text)
+    }
+
+    #[test]
+    fn the_cuts_are_for_json_alone_and_a_header_listing_cannot_tell_held_from_queued() {
+        let ok = |words: &str| {
+            let args: Vec<String> = words.split_whitespace().map(String::from).collect();
+            list_args(&args).is_ok()
+        };
+        assert!(ok("--json --keys slug") && ok("--json --brief"));
+        assert!(!ok("--keys slug") && !ok("--brief"));
+        assert!(!ok("--json --points --brief"));
+        assert!(!ok("--json --state queued --keys slug"));
+        assert!(!ok("--json --state held --keys slug"));
+        assert!(ok("--json --state queued,held --keys slug"));
+        assert!(!ok("--state parked"));
     }
 
     #[test]

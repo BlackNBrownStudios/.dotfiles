@@ -14,7 +14,7 @@
 #                   WATCH_ROW_RESERVED_ERE: the prefixes other row kinds own (triage_retire closes each
 #                   on its own signal), which a `row:` may not take.
 #   WATCH_KEY_ERE   a watch red's title, in either shape: `check(watch): <name> ...` (triage files
-#                   `tripped since`; items and fixtures carry shorter ones), or, for a manifest with a
+#                   `tripped since`, and `errored since` for a probe held in ERROR; items and fixtures carry shorter ones), or, for a manifest with a
 #                   `row:`, `<type>(<area>): <name> flipped red <day>`, whose day makes each trip its own
 #                   row (ar-6249). Group 2 or 3 is the name.
 #   watch_row_ok <row>  true when <row> may be a manifest's `row:`: no reserved prefix, and `notes row
@@ -33,7 +33,7 @@
 # for jq's test().
 #
 #   KPI_BOARD       the agent board fleet-bench files its keyed rows on and triage_promote queues them
-#                   from. fleet-dispatch's fill leaves a red row there to triage (ROW_JQ triage_queued),
+#                   from. fleet-dispatch's fill leaves a red row there to triage (suggest.rs triage_queued),
 #                   so it reads the name from here; exported for jq's $ENV.
 #
 #   board_key_rows <board> [--sheet]   the board's open agent rows (with --sheet, its human sheet's open
@@ -65,7 +65,7 @@ WATCH_ROW_ERE='[^ :()]+\([^ :()]+\)'
 # shellcheck disable=SC2034 # read by the scripts that source this file
 WATCH_ROW_RESERVED_ERE='^(check\([a-z0-9-]+\)|fix\((hold|logs|unit|runner)\))$'
 # shellcheck disable=SC2034 # read by the scripts that source this file
-BOARD_KEY_ERE='^(check\(watch\): [^ ]+ tripped since|'"$WATCH_ROW_ERE"': [^ ]+ flipped red [0-9]{4}-[0-9]{2}-[0-9]{2}|check\(alert\): [^ ]+ [^ ]+ firing|check\(red\): [^ ]+( [^ ]+)? is red|check\(lesson\): guard [0-9a-f]{8}:|fix\(hold\): [^ ]+ went red|fix\(logs\): [^ ]+ error [0-9a-f]{8}:|fix\(unit\): [^ ]+\.[a-z]+ failed|fix\(runner\): [^ ]+ is )'
+BOARD_KEY_ERE='^(check\(watch\): [^ ]+ tripped since|check\(watch\): [^ ]+ errored since|'"$WATCH_ROW_ERE"': [^ ]+ flipped red [0-9]{4}-[0-9]{2}-[0-9]{2}|check\(alert\): [^ ]+ [^ ]+ firing|check\(red\): [^ ]+( [^ ]+)? is red|check\(lesson\): guard [0-9a-f]{8}:|fix\(hold\): [^ ]+ went red|fix\(logs\): [^ ]+ error [0-9a-f]{8}:|fix\(unit\): [^ ]+\.[a-z]+ failed|fix\(runner\): [^ ]+ is )'
 # BOARD_TAGS_ERE: the leading #tags of a row's text (no checkbox), as a writer's `#from/fleet-bench` on a keyed row
 # filed as written (ar-8344). Every reader of a row's key cuts them first, so board_upsert, the fill and triage agree on
 # which row is a key's (ar-8618, ar-8987). Any leading tag counts, a person's `#high` as much as a writer's. POSIX
@@ -131,3 +131,4 @@ cause_key() {
   t=${BASH_REMATCH[1]//=/\\x} a=${BASH_REMATCH[2]//=/\\x} r=${BASH_REMATCH[3]//+/ }
   printf '%b(%b): %b\n' "$t" "$a" "${r//=/\\x}"
 }
+# Rust or bash: Rust: a Rust twin already holds the rule, so the lib goes with its last bash reader | carried by: outbox: delete each shared rule lib with a Rust twin | system: telemetry

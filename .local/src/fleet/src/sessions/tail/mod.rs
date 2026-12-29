@@ -104,6 +104,7 @@ pub const CELLS: &[&str] = &[
     "qslot",
     "iat",
     "age",
+    "asked",
 ];
 
 /// The row's values by name: every name of `CELLS` once, no other.
@@ -217,11 +218,6 @@ fn after_word(s: &str) -> &str {
     s.split_once(' ').map_or(s, |(_, b)| b)
 }
 
-/// `${s:0:n}`.
-fn head(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
-}
-
 /// A tab-separated pair as `IFS=$'\t' read -r a b` splits it.
 fn pair(s: &str) -> (String, String) {
     match s.split_once('\t') {
@@ -230,13 +226,13 @@ fn pair(s: &str) -> (String, String) {
     }
 }
 
-/// The 26 session_bucket arguments, with positions 22 to 25 given.
+/// The 27 session_bucket arguments, with positions 22 to 25 given.
 fn facts(c: &Cells, p22: &str, p23: &str, p24: &str, p25: &str) -> Facts {
     let mut a: Vec<String> = CELLS[..BUCKET_ARGS]
         .iter()
         .map(|n| c.v(n).to_string())
         .collect();
-    a.extend([p22, p23, p24, p25, c.v("landers")].map(String::from));
+    a.extend([p22, p23, p24, p25, c.v("landers"), c.v("asked")].map(String::from));
     Facts::new(&a)
 }
 
@@ -546,9 +542,9 @@ pub fn fact_step(c: &Cells, v: &Verdict, r: &dyn Reads) -> Fact {
         fact = format!("{fact} at {}", v.stopat);
     }
     if bucket == format!("STALLED PR #{pr} conflicts with the default branch") {
-        fact = format!("{fact} base {}", head(c.v("fork"), 12));
+        fact = format!("{fact} base {}", crate::store::text::cut(c.v("fork"), 12));
     } else if c.v("state") == "OPEN" && c.v("oid") != "-" {
-        fact = format!("{fact}@{}", head(c.v("oid"), 12));
+        fact = format!("{fact}@{}", crate::store::text::cut(c.v("oid"), 12));
     }
     let sid = c.v("sid");
     Fact {

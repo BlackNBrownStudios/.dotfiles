@@ -9,7 +9,7 @@
 //! `lane_runs` (crate::lane_runs) is the fold lib/lane-runs.jq holds, shared with fleet-dispatch's rollup.
 
 use super::board;
-use super::items::sids;
+use super::items::{landed as is_landed, sids};
 use super::kpi::{put, round_to, Obj};
 use crate::clock::epoch;
 use crate::json::{self, count, text, Value};
@@ -199,10 +199,6 @@ fn scan(t: &str) -> Vec<String> {
         }
     }
     out
-}
-
-fn is_landed(v: &Value) -> bool {
-    v.at("outcome").as_str() == Some("landed")
 }
 
 fn canary(v: &Value) -> bool {
@@ -1456,4 +1452,6 @@ mod tests {
             .collect();
         assert_eq!(rows, ["opus:1", "sonnet:1", "unrecorded:2"]);
     }
+
+    mod outcomes;
 }

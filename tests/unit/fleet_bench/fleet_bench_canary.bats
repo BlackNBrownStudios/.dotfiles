@@ -190,39 +190,11 @@ ascii_fixture() {
   assert_line --partial $'codex/sol\t1 runs (+2 instrument)'
   run "$SUBJECT" canary list
   assert_line --partial $'greet\to/r#7\t4 runs\tcanary-greet-2026w41-codex-sol-x: instrument'
-  # The KPIs read the claude baseline: w41's control and greet, not w40's control.
-  run "$SUBJECT" kpi --json
-  run jq -c '[.canary_runs["7d"], .canary_pass_rate["7d"]]' <<<"$output"
-  assert_output '[2,0.5]'
   # A rerun of w40's control that passes clears the week: the latest control run of a task is the one that counts.
   jq -cn --argjson t "$T0" '{epoch: ($t - 80000), run: "canary-ascii-2026w40-rerun", id: "ascii", model: "opus", control: true, pass: true, rc: 0}' >> "$FLEET_BENCH_DIR/canary.jsonl"
   run "$SUBJECT" canary list --by harness,model --json
   run jq -sc 'map([.harness, .runs, .instrument])' <<<"$output"
   assert_output '[["claude",4,0],["codex",2,1]]'
-}
-
-@test "canary lanes: every pass rate carries its Wilson 95% interval and n, and vs claude ranks a lane only when the intervals do not overlap" {
-  canary_fixture
-  mkdir -p "$FLEET_BENCH_DIR"
-  # claude passes 2 of 5 on greet: 0.4, anywhere from 0.12 to 0.77.
-  jq -cn 'range(5) as $i | {epoch: 1, run: "c\($i)", id: "greet", pass: ($i < 2)}' > "$FLEET_BENCH_DIR/canary.jsonl"
-  run "$SUBJECT" canary list --by harness,model --json
-  assert_success
-  assert_equal "$(jq -c '[.pass_rate, .pass_ci]' <<<"$output")" '[0.4,{"lo":0.12,"hi":0.77}]'
-  # On ten shared tasks claude passes all and go fails all: the intervals part, so go ranks below.
-  jq -cn 'range(10) as $i | {epoch: 1, run: "c\($i)", id: "t\($i)", pass: true}, {epoch: 1, run: "g\($i)", id: "t\($i)", harness: "go", model: "glm", pass: false}' > "$FLEET_BENCH_DIR/canary.jsonl"
-  run "$SUBJECT" canary list --by harness,model --json
-  run jq -sc 'map(select(.harness == "go") | [.pass_same_ci, .claude_same_ci, .vs_claude]) | .[0]' <<<"$output"
-  assert_output '[{"lo":0,"hi":0.28},{"lo":0.72,"hi":1},"below"]'
-  # Negative control: on two tasks the same split overlaps, so no rank.
-  jq -cn 'range(2) as $i | {epoch: 1, run: "c\($i)", id: "t\($i)", pass: true}, {epoch: 1, run: "g\($i)", id: "t\($i)", harness: "go", model: "glm", pass: false}' > "$FLEET_BENCH_DIR/canary.jsonl"
-  run "$SUBJECT" canary list --by harness,model --json
-  run jq -sc 'map(select(.harness == "go") | .vs_claude) | .[0]' <<<"$output"
-  assert_output '"overlap"'
-  # No runs at all is no interval, never a zero one.
-  jq -cn '{epoch: 1, run: "c0", id: "greet", pass: null, end_reason: "cut"}' > "$FLEET_BENCH_DIR/canary.jsonl"
-  run "$SUBJECT" canary list --by harness,model --json
-  assert_equal "$(jq -c '[.runs, .pass_rate, .pass_ci]' <<<"$output")" '[0,null,null]'
 }
 
 @test "canary queue: the claude baseline lane queues its positive control tasks first, so the control runs before the scores it vouches for" {

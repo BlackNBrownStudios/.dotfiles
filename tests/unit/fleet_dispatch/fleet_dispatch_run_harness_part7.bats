@@ -133,7 +133,7 @@ load 'fleet_dispatch_run_harness_part2'
 
 
 # ar-7611: the lease holder is in the roster but no worker, so its bar line read live 24 with no cap, free slots or note.
-@test "the hosts snapshot carries the lease holder's own row: its pace target, free run units, held reason, boot and rate since its tenure" {
+@test "the hosts snapshot carries the lease holder's own row: its run units, free run units, held reason, boot and rate since its tenure" {
   route_ready
   acct main:ok
   worker '2.0 16 1 50'
@@ -153,7 +153,7 @@ load 'fleet_dispatch_run_harness_part2'
   [ -e "$snap" ] || fail "a real pass wrote no hosts snapshot: $output"
   local hr="$FLEET_DISPATCH_DIR/headroom.json"
   assert_equal "$(jq -c '[.[] | .name]' "$snap")" '["razer-laptop","state"]'
-  assert_equal "$(jq -c '.[1] | [.holder, .max_live, .free, .why]' "$snap")" "$(jq -c '[true, .max_live, ([.slots_free, 0] | max), (.held // "")]' "$hr")"
+  assert_equal "$(jq -c '.[1] | [.holder, .max_live, .free, .why]' "$snap")" "$(jq -c '[true, .units_max, ([.slots_free, 0] | max), (.held // "")]' "$hr")"
   jq -e '.[1].boot | type == "number"' "$snap" >/dev/null || fail "the holder's boot is not a number: $(cat "$snap")"
   assert_equal "$(jq -c '.[1].fails' "$snap")" "{\"failed\":2,\"total\":3,\"since\":$ten}"
   assert_equal "$(jq -c '.[0].fails' "$snap")" '{"failed":1,"total":1}'
@@ -170,7 +170,7 @@ load 'fleet_dispatch_run_harness_part2'
   route_ready
   acct main:ok
   worker '2.0 16 1 50'
-  headroom_last() { echo '{"max_live": 50, "slots_free": 34}'; }
+  headroom_last() { echo '{"units_max": 50, "slots_free": 34}'; }
   machine_why() { echo "load 28.28 on 28 cores is over the 0.99 pace"; }
   remote_open() { return 0; }
   local row; row=$(holder_row '{}')
@@ -182,36 +182,36 @@ load 'fleet_dispatch_run_harness_part2'
   # Negative control: with machine_why empty the why is as before, empty; a gate that held the pass wins over machine_why.
   machine_why() { :; }
   assert_equal "$(holder_row '{}' | jq -r .why)" ''
-  headroom_last() { echo '{"max_live": 50, "slots_free": 0, "held": "slots full"}'; }
+  headroom_last() { echo '{"units_max": 50, "slots_free": 0, "held": "slots full"}'; }
   machine_why() { echo "load 28.28 on 28 cores is over the 0.99 pace"; }
   assert_equal "$(holder_row '{}' | jq -r .why)" 'slots full'
 }
 
 
 # ar-8387: razer-laptop read 8 running of 6 with an empty why: a worker was open, so the pass's gate held nothing, and
-# the machine hold was empty too. The row names this machine's memory room (units_max below the pace target) once no run unit is free.
+# the machine hold was empty too. The row names this machine's memory room once no run unit is free.
 @test "the lease holder's row names its memory room when its run units are full and nothing else held the pass" {
   route_ready
   acct main:ok
   worker '2.0 16 1 50'
   machine_why() { :; }
   remote_open() { return 0; }
-  headroom_last() { echo '{"max_live": 50, "units_max": 6, "live_runs": 8, "slots_free": 0, "workers_free": 3, "room_why": "6.0 GiB of room, 6 sessions of 1024 MiB"}'; }
+  headroom_last() { echo '{"units_max": 6, "live_runs": 8, "slots_free": 0, "workers_free": 3, "room_why": "6.0 GiB of room, 6 sessions of 1024 MiB"}'; }
   local row; row=$(holder_row '{}')
   assert_equal "$(jq -r .why <<<"$row")" 'memory room full: 8 run units of 6 (this machine'\''s memory: 6.0 GiB of room, 6 sessions of 1024 MiB); workers take them'
   assert_equal "$(jq -c '[.max_live, .free]' <<<"$row")" '[6,0]'
   # Freed sessions (waiting on the human) fill the room while the live runs leave some: the count says so; an unread room_why is left out.
-  headroom_last() { echo '{"max_live": 50, "units_max": 6, "live_runs": 4, "slots_free": 0}'; }
+  headroom_last() { echo '{"units_max": 6, "live_runs": 4, "slots_free": 0}'; }
   assert_equal "$(holder_row '{}' | jq -r .why)" 'memory room full: 4 run units and the sessions waiting on the human of 6; workers take them'
-  # Room for the pace target (units_max is the pace target) and no worker open: the same fullness is named without the memory or the workers.
+  # No worker open: the same fullness is named without the workers.
   remote_open() { return 1; }
-  headroom_last() { echo '{"max_live": 6, "units_max": 6, "live_runs": 6, "slots_free": 0}'; }
-  assert_equal "$(holder_row '{}' | jq -r .why)" 'run units full: 6 run units of 6'
+  headroom_last() { echo '{"units_max": 6, "live_runs": 6, "slots_free": 0}'; }
+  assert_equal "$(holder_row '{}' | jq -r .why)" 'memory room full: 6 run units of 6'
   # Negative controls: a free run unit leaves why empty, and a gate that held the pass wins.
-  headroom_last() { echo '{"max_live": 50, "units_max": 6, "live_runs": 4, "slots_free": 2}'; }
+  headroom_last() { echo '{"units_max": 6, "live_runs": 4, "slots_free": 2}'; }
   assert_equal "$(holder_row '{}' | jq -r .why)" ''
-  headroom_last() { echo '{"max_live": 50, "units_max": 6, "live_runs": 8, "slots_free": 0, "held": "pace target: 50 live sessions, the pace target is 50"}'; }
-  assert_equal "$(holder_row '{}' | jq -r .why)" 'pace target: 50 live sessions, the pace target is 50'
+  headroom_last() { echo '{"units_max": 6, "live_runs": 8, "slots_free": 0, "held": "run units: every one of the 6 is used"}'; }
+  assert_equal "$(holder_row '{}' | jq -r .why)" 'run units: every one of the 6 is used'
 }
 
 

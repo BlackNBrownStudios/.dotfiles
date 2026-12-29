@@ -10,17 +10,17 @@ setup() {
   PICK="$REPO_ROOT/.local/bin/research-pick"
   export RESEARCH_DIR="$SANDBOX/research" RESEARCH_FACETS="$SANDBOX/facets.json" RESEARCH_MAP="$SANDBOX/map.json"
   # The board: add appends the row (exit 3 when its cause's row is open, like notes), retire logs its arguments.
-  stub notes 'b="$NOTES_FIXTURE/board.$2"; touch "$b"; case "$5" in
+  stub_bin notes 'b="$NOTES_FIXTURE/board.$2"; touch "$b"; case "$5" in
     add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; grep -qxF "${@: -1}" "$b" && exit 3; printf "%s\n" "${@: -1}" >> "$b" ;;
     retire) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;;
   esac; exit 0'
   # The queue: list prints queue.jsonl (exit 1 when it holds "unreadable"), add logs its arguments and the runner name notes would credit as its writer.
-  stub agent-queue 'case "$1" in
+  stub_bin agent-queue 'case "$1" in
     list) grep -q unreadable "$NOTES_FIXTURE/queue.jsonl" 2>/dev/null && exit 1; cat "$NOTES_FIXTURE/queue.jsonl" 2>/dev/null ;;
     add) printf "agent-queue %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; printf "writer name=%s\n" "${AGENTCTL_NAME-}" >> "$NOTES_FIXTURE/calls.log" ;;
   esac; exit 0'
   # A full board: the picker must not ask, and files regardless, since the board has no limit.
-  stub fleet-bench 'echo "fleet-bench $*" >> "$NOTES_FIXTURE/calls.log"; echo "full: board_days 4 past board_days_max 2, board_open 9"; exit 1'
+  stub_bin fleet-bench 'echo "fleet-bench $*" >> "$NOTES_FIXTURE/calls.log"; echo "full: board_days 4 past board_days_max 2, board_open 9"; exit 1'
   repo hot 6; repo cold 1; repo other 1
   mkdir -p "$SANDBOX/excluded"
   jq -n --arg s "$SANDBOX" '{paths: {($s + "/hot"): "hot", ($s + "/cold"): "cold", ($s + "/other"): "other", ($s + "/excluded"): "excluded", ($s + "/gone"): "gone"}}' > "$RESEARCH_MAP"
@@ -29,7 +29,6 @@ setup() {
     {id: "hot", repo: ($s + "/hot"), paths: ["src"], board: "b2", lenses: ["hot paths", "duplication"]}]}' > "$RESEARCH_FACETS"
 }
 
-stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
 
 # repo <name> <commits>: a git repo with that many commits under src/.
 repo() {
@@ -51,7 +50,7 @@ repo() {
 }
 
 @test "a pick the queue sends to the board (exit 5) is said as filed and recorded with its row" {
-  stub agent-queue 'case "$1" in add) echo "agent-queue: only the board fills the queue" >&2; echo "held research-hot -> agent-runtime:ar-7"; exit 5 ;; esac; exit 0'
+  stub_bin agent-queue 'case "$1" in add) echo "agent-queue: only the board fills the queue" >&2; echo "held research-hot -> agent-runtime:ar-7"; exit 5 ;; esac; exit 0'
   run "$PICK" run
   assert_output --partial 'hot: filed on its board as agent-runtime:ar-7, nothing queued'
   refute_output --partial 'agent-queue add failed'
@@ -60,7 +59,7 @@ repo() {
 }
 
 @test "a pick the outbox took (exit 5, no held line) is recorded with no row, so tomorrow picks another facet" {
-  stub agent-queue 'case "$1" in add) echo "agent-queue: a session follow-up is no board row" >&2; echo "inboxed research-hot -> inbox"; exit 5 ;; esac; exit 0'
+  stub_bin agent-queue 'case "$1" in add) echo "agent-queue: a session follow-up is no board row" >&2; echo "inboxed research-hot -> inbox"; exit 5 ;; esac; exit 0'
   run "$PICK" run
   assert_output --partial 'hot: filed through the outbox'
   run jq -c '[.facet, .row]' "$RESEARCH_DIR/picks.jsonl"
@@ -73,7 +72,7 @@ repo() {
   printf '%s\n' '{"facet": "cold", "day": 1, "row": "agent-runtime:ar-7"}' '{"facet": "hot", "day": 2}' > "$RESEARCH_DIR/picks.jsonl"
   # The promoted item carries the row's slug and from, not research-cold: only the row says it is ours.
   echo '{"slug": "ar-7", "from": "board:agent-runtime:ar-7"}' > "$NOTES_FIXTURE/queue.jsonl"
-  stub notes 'case "$1" in board) cat "$NOTES_FIXTURE/board.json" ;; *) case "$5" in list) exit 0 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac ;; esac; exit 0'
+  stub_bin notes 'case "$1" in board) cat "$NOTES_FIXTURE/board.json" ;; *) case "$5" in list) exit 0 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac ;; esac; exit 0'
   echo '{"rows": [{"project": "agent-runtime", "id": "ar-7", "state": "doing"}]}' > "$NOTES_FIXTURE/board.json"
   run "$PICK" run
   assert_success
@@ -89,7 +88,7 @@ repo() {
   mkdir -p "$RESEARCH_DIR"
   # hot would lead (stale since day 1, the busier repo); its row ar-7 is filed and not started.
   echo '{"facet": "hot", "day": 1, "row": "agent-runtime:ar-7"}' > "$RESEARCH_DIR/picks.jsonl"
-  stub notes 'case "$1" in board) cat "$NOTES_FIXTURE/board.json" ;; *) case "$5" in list) exit 0 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac ;; esac; exit 0'
+  stub_bin notes 'case "$1" in board) cat "$NOTES_FIXTURE/board.json" ;; *) case "$5" in list) exit 0 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac ;; esac; exit 0'
   echo '{"rows": [{"project": "agent-runtime", "id": "ar-7", "state": "open"}]}' > "$NOTES_FIXTURE/board.json"
   run "$PICK" run
   assert_success
@@ -115,13 +114,13 @@ repo() {
 @test "a board that cannot be read while a pick has a row queues nothing" {
   mkdir -p "$RESEARCH_DIR"
   echo '{"facet": "cold", "day": 1, "row": "agent-runtime:ar-7"}' > "$RESEARCH_DIR/picks.jsonl"
-  stub notes 'case "$1" in board) exit 1 ;; esac; exit 0'
+  stub_bin notes 'case "$1" in board) exit 1 ;; esac; exit 0'
   run "$PICK" run
   assert_output --partial 'could not be read, nothing queued'
   assert_not_called 'agent-queue add'
   # A picks record jq cannot read holds the lane too, rather than reading as no row on any board.
   printf '{"facet": "cold", "day": 1, "row": "agent-runtime:ar-7"\n' > "$RESEARCH_DIR/picks.jsonl"
-  stub notes 'exit 0'
+  stub_bin notes 'exit 0'
   run "$PICK" run
   assert_output --partial 'could not be read, nothing queued'
   assert_not_called 'agent-queue add'
@@ -196,7 +195,7 @@ repo() {
 }
 
 @test "an open twin (notes exit 3) is said as already open, not as filed" {
-  stub notes 'case "$5" in add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 3 ;; esac; exit 0'
+  stub_bin notes 'case "$5" in add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 3 ;; esac; exit 0'
   run "$PICK" run
   assert_success
   assert_output --partial 'coverage: other uncovered, a roster row is already open'
@@ -212,7 +211,7 @@ repo() {
   assert_not_called 'retire'
   # negative control: a readable roster with a retire that fails
   jq -n --arg s "$SANDBOX" '{paths: {($s + "/hot"): "hot", ($s + "/cold"): "cold", ($s + "/other"): "other"}}' > "$RESEARCH_MAP"
-  stub notes 'case "$5" in retire) exit 2 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac; exit 0'
+  stub_bin notes 'case "$5" in retire) exit 2 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac; exit 0'
   run "$PICK" run
   assert_success
   assert_output --partial 'coverage: the roster rows of covered projects were not all retired'
@@ -220,7 +219,7 @@ repo() {
 }
 
 @test "an add that fails, even with exit 2, is said as failed" {
-  stub notes 'case "$5" in add) exit 2 ;; esac; exit 0'
+  stub_bin notes 'case "$5" in add) exit 2 ;; esac; exit 0'
   run "$PICK" run
   assert_success
   assert_output --partial 'coverage: other uncovered, notes ptask add failed (exit 2)'
@@ -261,7 +260,7 @@ repo() {
   run "$PICK" run
   assert_success
   assert_output --partial 'hot: nothing queued, agent-queue add failed: agent-queue: hot has no board row'
-  run agent-queue list --json --state queued
+  run agent-queue list --json --state queued,held
   assert_output ''
 }
 

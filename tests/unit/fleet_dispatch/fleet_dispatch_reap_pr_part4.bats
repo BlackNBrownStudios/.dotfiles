@@ -75,7 +75,8 @@ load 'fleet_dispatch_reap_pr'
   refute_output --partial 'asked about queue item fix-crash'
   refute_output --partial 'fix-ci queue item fix-crash'
   assert_equal "$(grep -c 'actions/jobs/11' "$NOTES_FIXTURE/calls.log")" 1
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .steps_read, .fix_human] | join("|")')" "queued|$h3 11,13|$h3 fix"
+  # the ask's row carries it, so the item with its PR goes back to that row behind the ask (ar-11992)
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .end_reason, .steps_read, .fix_human] | join("|")')" "done|returned|$h3 11,13|$h3 fix"
 }
 
 # ar-8724: PR 5268 run 48233639630 read FAIL on its ui tier job, whose only failure was the test image the registry
@@ -190,6 +191,25 @@ load 'fleet_dispatch_reap_pr'
   assert_output --partial 'fix-ci queue item twin (PR o/game#13'
 }
 
+# ar-11516: adopt-prs filed pr-<owner>-dotfiles-6832 for .dotfiles#6832, then ar-11167 named it in open_pr:; the
+# adopted item was queued first, so it outranked ar-11167, and the PR had two authors and two validators.
+@test "reap: an adopted item parked on a PR another item names in open_pr is dropped as its duplicate, one live item" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash open_pr=o/game#12 >/dev/null
+  started_item pr-o-game-12 lab:game-agent-2 '' '' auto:adopt review
+  sed -i 's/^queued: .*/queued: 2026-11-02T10:00:00Z/' "$AGENT_QUEUE_DIR"/review/*-pr-o-game-12.md
+  agent-queue set pr-o-game-12 pr=o/game#12 >/dev/null
+  fix_ended "$h1" FAIL
+  run cmd_reap
+  assert_success
+  refute_output --partial 'fix-ci queue item pr-o-game-12'
+  assert_equal "$(agent-queue list --json --state active | jq -r 'select((.pr // "") + " " + (.open_pr // "") | test("o/game#12")) | .slug')" fix-crash
+  assert_equal "$(agent-queue show pr-o-game-12 --json | jq -r .state)" done
+  assert_equal "$(grep -c 'queue item pr-o-game-12: PR o/game#12 .* is worked by queue item fix-crash, so its adopted item is dropped as a duplicate' "$FLEET_DISPATCH_JOURNAL")" 1
+}
+
 # 2026-12-13: agent-33 filed land-ar-9360-once-git-kblab-me-answers to land #5733 behind hold:forgejo; the step names the PR
 # in its title only (pr: takes only a PR whose body names the item), so reap read no owner and would start a second lander (ar-9523).
 @test "reap: a live land step naming a parked PR in its title owns it; the parked item stays in review, said once" {
@@ -207,4 +227,29 @@ load 'fleet_dispatch_reap_pr'
   agent-queue set land-fix-crash 'title=land o/game#13 once the forge answers' >/dev/null
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+}
+
+# 2026-12-21: knob-cut-p2's failed review closed its validate item ok, so the private half queued after it started with the
+# public PR open, and as its title names that PR, knob-cut-p2 sat in review behind it with no lander (ar-11105).
+@test "reap: a land item after a failed review stays held until the PR merges, and the author's item gets its lander" {
+  local h1=1111111111111111111111111111111111111111 v=validate-fix-crash-11111111
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  land_hold() { agent-queue list --json --state queued,held 2>/dev/null | jq -r 'select(.slug == "land-private") | .hold // ""'; }
+  pr_item OPEN
+  run cmd_reap
+  mkdir -p "$AGENT_QUEUE_DIR/done/2026-11-03"
+  printf 'slug: %s\nproject: game\ntags: validate\nreview_pr: o/game#12\nafter: fix-crash\nstatus: ok\nverdict: fail\nfinished: 2026-11-03T11:00:00Z\n---\nreview\n' \
+    "$v" > "$AGENT_QUEUE_DIR/done/2026-11-03/20261103-100000-$v.md"
+  started_item land-private "" "" "" item:fix-crash queued
+  agent-queue set land-private "after=$v" 'title=land o/private#30 once o/game#12 merges' >/dev/null
+  assert_equal "$(land_hold)" "pr:o/game#12 not merged, which $v reviewed"
+  run agent-queue move land-private running
+  assert_failure
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show land-private --json | jq -r .state)" queued
+  # The merge alone lets it start.
+  printf 'MERGED\n' > "$AGENT_QUEUE_PR_CACHE/o_game_12"
+  assert_equal "$(land_hold)" ""
 }

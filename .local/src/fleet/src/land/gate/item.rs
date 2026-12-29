@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::ctx::{text, Ctx};
+use super::ctx::Ctx;
 use super::{fail, Gate};
 use crate::{planlinks, plans};
 
@@ -32,18 +32,47 @@ pub fn loose(c: &Ctx) -> Gate {
     fail("loose", format!("{item} filed open row(s) {rows} that no phase of {plan} takes. Two ways out: take each into the plan, a phase line \"- [ ] P<N> <what> takes <row id> (after N; needs ...)\" then agent-queue add --plan {plan} (or \"takes <row id>\" on this phase's own line when this PR does that work); or ask the human to drop it (agent-ask post). Then re-run agent-land; nothing was merged"))
 }
 
-/// The item's own `open_pr:` set to this PR before the gates run, so a landing that ends unmerged leaves its item parked
-/// on it (fleet-dispatch settle, ar-4551). Returns the one it replaces, for a --partial landing to hand open_pr: back to
-/// (ar-9167), read now and not from the record the run began with: another landing may have moved it since.
-pub fn record_open(c: &Ctx) -> String {
-    if !c.done_as.is_empty() {
-        return String::new();
+/// " -<ref>" for each PR but this one the item's `open_pr:` names that --supersedes closes (`sup_ref`) or its forge
+/// reads merged, closed or missing (forge-pr view's exit 3). One the forge cannot say stays: nothing else names an
+/// unmerged PR (ar-11430).
+pub fn gone_prs(c: &Ctx, sup_ref: &str) -> String {
+    let project = c.of("project");
+    let mut gone = String::new();
+    for r in c.of("open_pr").split_whitespace() {
+        if r == c.pr_ref || r == c.pr {
+            continue;
+        }
+        let done = r == sup_ref || {
+            let dir = c.forge_pr(&["dir", r, &project]).unwrap_or_default();
+            match super::ctx::run(&mut c.forge_cmd(&[
+                "view",
+                r,
+                &dir,
+                "state,mergeCommit",
+                ".state",
+            ])) {
+                (0, st, _) => matches!(st.trim(), "MERGED" | "CLOSED"),
+                (rc, _, _) => rc == 3,
+            }
+        };
+        if done {
+            gone += &format!(" -{r}");
+        }
     }
-    let prior = c.show(&c.item).map(|it| text(&it, "open_pr"));
-    if c.aq(&["set", &c.item, &format!("open_pr={}", c.pr_ref)]).rc != 0 {
+    gone
+}
+
+/// This PR put first in the item's own `open_pr:` before the gates run, so a landing that ends unmerged leaves its item
+/// parked on it (fleet-dispatch settle, ar-4551). The store edits the list under its lock, so the item's other open PRs
+/// stay on it and only the finished ones go (gone_prs, ar-11430).
+pub fn record_open(c: &Ctx, sup_ref: &str) {
+    if !c.done_as.is_empty() {
+        return;
+    }
+    let edit = format!("open_pr=+{}{}", c.pr_ref, gone_prs(c, sup_ref));
+    if c.aq(&["set", &c.item, &edit]).rc != 0 {
         eprintln!("item: could not record open_pr:{} on {}", c.pr_ref, c.item);
     }
-    prior.unwrap_or_default()
 }
 
 /// A red item for a Sentinel watch cannot close ok while its watch's probe still trips; the PR merged (and autopull ran
@@ -121,6 +150,31 @@ fn rows(c: &Ctx) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::calls::Script;
+
+    #[test]
+    fn a_finished_pr_leaves_open_pr_and_one_the_forge_cannot_read_stays() {
+        use std::os::unix::fs::PermissionsExt;
+        // NEGATIVE CONTROL: record_open wrote open_pr: whole, so a re-run on the first of two PRs dropped the
+        // second (ar-11107, 2026-12-22); now only a PR the forge reads done, or --supersedes closes, goes (ar-11430).
+        let s = crate::test_util::Scratch::new("land-gone-prs");
+        let bin = s.0.display().to_string();
+        let tool = s.0.join("forge-pr");
+        // view prints the state its ref's number names: 1 merged, 2 closed, 3 open, 4 gone (exit 3), 5 unread (exit 1).
+        let script = "#!/bin/sh\n[ \"$1\" = dir ] && exit 0\ncase \"$2\" in\n*#1) echo MERGED;; *#2) echo CLOSED;; *#3) echo OPEN;;\n*#4) exit 3;; *) exit 1;;\nesac\n";
+        std::fs::write(&tool, script).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let c = Ctx {
+            land_bin: bin,
+            pr: "42".into(),
+            pr_ref: "o/r#42".into(),
+            it: crate::json::parse(r#"{"open_pr":"o/r#42 o/p#1 o/p#2 o/p#3 o/p#4 o/p#5 o/p#6"}"#)
+                .unwrap(),
+            ..Ctx::default()
+        };
+        assert_eq!(gone_prs(&c, ""), " -o/p#1 -o/p#2 -o/p#4");
+        assert_eq!(gone_prs(&c, "o/p#3"), " -o/p#1 -o/p#2 -o/p#3 -o/p#4");
+    }
 
     #[test]
     fn a_landing_closes_its_own_row_and_the_ones_it_takes() {
@@ -161,5 +215,87 @@ mod tests {
             };
             assert!(closing_rows(&c).is_empty(), "{partial} {done_as}");
         }
+    }
+
+    /// The log and board of loose_fixture in the old bats: ship filed ar-77 (by inbox-triage, #from/ship) and ar-78 to
+    /// ar-82; ar-79 is another item's, ar-80 a phase row of another plan, ar-81 closed, ar-82 on the human lane. The board
+    /// read is narrowed to the agent-lane ids ship filed, so it holds only those.
+    const LOG: &str = concat!(
+        r#"{"action":"filed","id":"ar-77","lane":"agent","by":"inbox-triage","to":"agent-runtime","text":"the blocker #from/ship #size/s"}"#,
+        "\n",
+        r#"{"action":"added","id":"ar-78","lane":"agent","by":"ship","to":"agent-runtime","text":"a second blocker"}"#,
+        "\n",
+        r#"{"action":"filed","id":"ar-79","lane":"agent","by":"inbox-triage","to":"agent-runtime","text":"not ours #from/shipper"}"#,
+        "\n",
+        r#"{"action":"added","id":"ar-80","lane":"agent","by":"ship","to":"agent-runtime","text":"a phase row"}"#,
+        "\n",
+        r#"{"action":"added","id":"ar-81","lane":"agent","by":"ship","to":"agent-runtime","text":"closed already"}"#,
+        "\n",
+        r#"{"action":"added","id":"ar-82","lane":"human","by":"ship","to":"agent-runtime","text":"the human's"}"#,
+        "\n",
+        r#"{"action":"added","lane":"agent","by":"ship","text":"an outbox add has no id"}"#,
+        "\n",
+    );
+    const BOARD: &str = r#"{"rows":[{"project":"agent-runtime","owner":"agent","id":"ar-77","state":"open"},{"project":"agent-runtime","owner":"agent","id":"ar-78","state":"open"},{"project":"agent-runtime","owner":"agent","id":"ar-80","state":"open","details":["Phase 3 of the plan /x/other.md: three."]}],"done":[{"project":"agent-runtime","owner":"agent","id":"ar-81","state":"done"}]}"#;
+
+    /// The loose gate on item ship, whose record names PLAN (none for ""), holding TEXT; its failure, "" for a pass.
+    fn loose_of(text: &str, named: bool, partial: bool) -> (String, String) {
+        let s = crate::test_util::Scratch::new("land-loose");
+        let plan = s.0.join("p.md");
+        std::fs::write(&plan, text).unwrap();
+        let plan = plan.display().to_string();
+        let it = if named {
+            format!(r#"{{"plan":"{plan}"}}"#)
+        } else {
+            "{}".into()
+        };
+        let c = Ctx {
+            item: "ship".into(),
+            it: crate::json::parse(&it).unwrap(),
+            partial,
+            ..Ctx::default()
+        };
+        let why = match loose(&c) {
+            Ok(()) => String::new(),
+            Err(super::super::Stop::Fail("loose", why)) => why,
+            Err(other) => panic!("{other:?}"),
+        };
+        (why, plan)
+    }
+
+    const OPEN: &str = "# plan\n\n## Phases\n\n- [x] 1. first (#1)\n- [ ] 2. last\n";
+
+    #[test]
+    fn a_phase_whose_item_filed_open_rows_no_phase_takes_is_refused_naming_both_ways_out() {
+        let c = Script::new();
+        c.ok("notes log --days 7 --json", LOG).ok(
+            "notes board --json --id ar-77 --id ar-78 --id ar-80 --id ar-81",
+            BOARD,
+        );
+        let (why, plan) = loose_of(OPEN, true, false);
+        assert!(why.starts_with(&format!("ship filed open row(s) ar-77 ar-78 that no phase of {plan} takes. Two ways out: take each into the plan")), "{why}");
+        assert!(
+            why.contains("or ask the human to drop it (agent-ask post)"),
+            "{why}"
+        );
+        // NEGATIVE CONTROL: each row taken, by a phase line or the plan's rows: line, passes
+        let taken = "# plan\nrows: ar-78\n\n## Phases\n\n- [x] 1. first (#1)\n- [ ] 3. fix the blocker, takes ar-77 (after 1)\n- [ ] 2. last\n";
+        assert_eq!(loose_of(taken, true, false).0, "");
+    }
+
+    #[test]
+    fn a_record_it_cannot_read_refuses_and_a_partial_or_an_item_of_no_plan_is_not_checked() {
+        let c = Script::new();
+        c.on("notes log --days 7 --json", 1, "", "");
+        let (why, _) = loose_of(OPEN, true, false);
+        assert!(
+            why.starts_with("could not read the rows ship filed (notes log, notes board)"),
+            "{why}"
+        );
+        // the plan is the item's plan:, not --plan; with none, or on a --partial landing, nothing is read
+        let c = Script::new();
+        assert_eq!(loose_of(OPEN, false, false).0, "");
+        assert_eq!(loose_of(OPEN, true, true).0, "");
+        assert!(c.log().is_empty());
     }
 }

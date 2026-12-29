@@ -7,7 +7,7 @@
 use super::board::{self, Board, DUP_HOPS, NOTES};
 use super::hold::redgreen::Red;
 use super::hold::{self, Eval, World};
-use super::{asks, cli, store, tags};
+use super::{asks, cli, owners, store, tags};
 use crate::json::quote;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -33,7 +33,7 @@ impl State {
 }
 
 /// Why a row may not start yet for one gate tag in state `state` (a `State::word`), the clause
-/// fleet-dispatch's gate_wait joins (row-facts.sh, through its `store gates`): none for a clear
+/// the walk joins (candidates.rs, through walkload gates): none for a clear
 /// gate or a tag that is no gate, a dead one "never clears", any other "waits on" its why (the tag
 /// when it has none). The one copy of that wording.
 pub fn wait_clause(tag: &str, state: &str, why: &str) -> Option<String> {
@@ -118,18 +118,14 @@ pub fn find_any(dir: &Path, slug: &str) -> Result<Option<PathBuf>, String> {
     Ok(find_item(dir, slug)?.or_else(|| store::latest_done(dir, slug)))
 }
 
-/// The PRs the item `slug` itself recorded (its `pr:` or `open_pr:`), after any the same `set`
+/// The PRs that are the item `slug`'s own work (owners.rs `own_refs`), after any the same `set`
 /// writes (`set`), space-separated. A `pr:` gate on one waits for the item's own work to merge, so
 /// it never releases (ar-4042).
 pub fn own_prs(dir: &Path, slug: &str, set: &str) -> Result<String, String> {
     let mut refs = set.to_string();
     if let Some(f) = find_item(dir, slug)? {
-        let f = f.display().to_string();
-        refs.push_str(&format!(
-            " {} {}",
-            hold::head(&f, "open_pr"),
-            hold::head(&f, "pr")
-        ));
+        refs.push(' ');
+        refs.push_str(&owners::own_refs(&f));
     }
     Ok(refs)
 }
