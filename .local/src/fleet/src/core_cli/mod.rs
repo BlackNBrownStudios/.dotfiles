@@ -16,6 +16,7 @@ pub(crate) mod pick;
 mod pr_ci;
 mod project;
 mod prom;
+mod prompt;
 mod proof;
 mod sandbox;
 mod session;
@@ -30,7 +31,7 @@ use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, budget, calls, capabilities, conf, factory, hosts, judge, machine-mode, pick, pr-ci, project, prom, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
+        "agent-core: {msg} (groups: audit, budget, calls, capabilities, conf, factory, hosts, judge, machine-mode, pick, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
     );
     EX_USAGE
 }
@@ -66,6 +67,7 @@ pub fn run(args: &[String]) -> i32 {
         "pr-ci" => pr_ci::run(rest),
         "project" => project::run(rest),
         "prom" => prom::run(rest),
+        "prompt" => prompt::run(rest),
         "proof" => proof::run(rest),
         "sandbox" => sandbox::run(rest),
         "live" => session::live(rest),

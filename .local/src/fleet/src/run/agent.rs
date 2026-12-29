@@ -4,7 +4,8 @@
 use std::path::Path;
 
 use super::{die, Exit};
-use crate::judge_eval::{blob_sha, colon_list, expand, Confs};
+use crate::judge_eval::{colon_list, Confs};
+use crate::prompt::{blob_sha, expand};
 
 /// What an agent's conf sets for a call.
 #[derive(Default)]
@@ -29,9 +30,9 @@ pub(crate) struct Agent {
     pub temperature: String,
 }
 
-/// The expanded prompt file, as prompt_expand gives it.
+/// The expanded prompt file, as `agent-core prompt expand` gives it.
 pub(crate) fn expanded(file: &str) -> Result<Vec<u8>, String> {
-    expand(Path::new(file), 0)
+    expand(Path::new(file))
 }
 
 fn sha(file: &str) -> String {
@@ -179,7 +180,7 @@ impl Agent {
             return Ok(());
         }
         let text = expanded(&self.prompt).unwrap_or_default();
-        if has_vars(&String::from_utf8_lossy(&text)) {
+        if !crate::prompt::vars(&text).is_empty() {
             return Err(die(format!("agent '{}' PROMPT={} is a template: its caller fills it (prompt_render) and passes --rendered-prompt", self.name, self.prompt)));
         }
         Ok(())
@@ -228,43 +229,5 @@ impl Agent {
             let a = crate::core_cli::telemetry::set_attr(&otel, "agentctl.runner", &self.name);
             std::env::set_var("OTEL_RESOURCE_ATTRIBUTES", a);
         }
-    }
-}
-
-/// Whether a prompt holds a `{{name}}`, `{{#name}}`, `{{^name}}` or `{{/name}}`.
-fn has_vars(t: &str) -> bool {
-    // every offset, not match_indices: `{{{name}}}` holds its variable at the second brace
-    (0..t.len())
-        .filter(|&i| t.as_bytes()[i..].starts_with(b"{{"))
-        .any(|i| {
-            let rest = &t[i + 2..];
-            let rest = rest.strip_prefix(['#', '^', '/']).unwrap_or(rest);
-            let name_len = rest
-                .char_indices()
-                .take_while(|(j, c)| {
-                    if *j == 0 {
-                        c.is_ascii_lowercase()
-                    } else {
-                        c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_'
-                    }
-                })
-                .count();
-            name_len > 0 && rest[name_len..].starts_with("}}")
-        })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_template_is_a_lowercase_name_in_braces() {
-        assert!(has_vars("x {{name}} y"));
-        assert!(has_vars("{{#rows}}{{/rows}}"));
-        assert!(has_vars("{{{name}}}"));
-        assert!(has_vars("\u{e9}{{name}}"));
-        assert!(has_vars("{{^a_1}}"));
-        assert!(!has_vars("{{> rule.md}}"));
-        assert!(!has_vars("{{Name}} {{ name }} {{1x}}"));
     }
 }
