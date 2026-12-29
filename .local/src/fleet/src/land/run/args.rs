@@ -288,15 +288,18 @@ impl Land {
     }
 }
 
-/// One tier-3 item in how many waits on a fresh review: `land.REVIEW_SHARE`, or the env's for a test. Only a landing
-/// reads it, so one gate on its own needs no settings registry.
+/// One tier-3 item in how many waits on a fresh review: REVIEW_SHARE, or the env's for a test.
+// mechanism: a sampling rate for the second-agent review, never changed while it was a setting; a change is a PR (P4, ar-11760)
+const REVIEW_SHARE: &str = "10";
+
+/// `REVIEW_SHARE`, or `AGENT_LAND_REVIEW_SHARE` when set.
 pub(super) fn review_share() -> Result<String, String> {
     let share = match crate::var("AGENT_LAND_REVIEW_SHARE") {
-        s if s.is_empty() => crate::front::settings()?.get("land.REVIEW_SHARE")?,
+        s if s.is_empty() => REVIEW_SHARE.to_string(),
         s => s,
     };
     if !digits(&share) || share.starts_with('0') {
-        return Err(format!("the tier-3 review share '{share}' is not a whole number above 0 (AGENT_LAND_REVIEW_SHARE, else settings get land.REVIEW_SHARE)"));
+        return Err(format!("the tier-3 review share '{share}' is not a whole number above 0 (AGENT_LAND_REVIEW_SHARE)"));
     }
     Ok(share)
 }

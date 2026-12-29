@@ -60,7 +60,7 @@ const OPS: [(&str, &[&str]); 8] = [
 
 /// `add-item`'s flags: where the item goes and one per header value. The task text comes on stdin,
 /// which has no argv size limit (a pasted log can pass 128 KiB, one argument's cap).
-const ITEM: [&str; 31] = [
+const ITEM: [&str; 30] = [
     "--state",
     "--slug",
     "--project",
@@ -78,7 +78,6 @@ const ITEM: [&str; 31] = [
     "--pr",
     "--plan",
     "--phases",
-    "--phase-keys",
     "--from",
     "--agent",
     "--now",
@@ -253,7 +252,6 @@ fn add_item(c: &Call, text: &str) -> Result<i32, String> {
         pr: v(c, "--pr"),
         plan: v(c, "--plan"),
         phases: v(c, "--phases"),
-        phase_keys: v(c, "--phase-keys"),
         from: v(c, "--from"),
         agent: v(c, "--agent"),
         now: v(c, "--now"),

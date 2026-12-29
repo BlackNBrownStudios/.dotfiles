@@ -103,6 +103,13 @@ BRANCH=master
 # shellcheck source=../lib/chain-event.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace twins turn renumber merge-item; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
 TRIES=3
+# A push refused because origin moved during the round lost a race to another peer, not a fault, so it
+# costs none of TRIES; this bounds those rounds. measured: a round is about 5 s (hp-victus 2026-12-28:
+# fetch 2.9 s, merge 1.3 s, push) and origin took a push every 6 s at peak (101 in 10 min), so a round
+# wins about 43% of the time and 13 rounds (65 s) win 99.9%. Three fixed rounds lost every time about
+# one sync in six, and two in a row on a worker that only syncs on its timer passed store-sync-fresh's
+# 30 min (ar-10911).
+PUSH_RACE_S=90 # mechanism: a bound measured from the round time and push rate above, no operator choice
 # A sync waits this long for another one on this machine to finish; past it the write stays
 # committed or on disk, and the next sync pushes it.
 LOCK_WAIT_S=${STORE_SYNC_LOCK_WAIT_S:-300} # mechanism: a bound on one sync's wait behind another; the env form lets a test shorten it
@@ -1101,6 +1108,15 @@ commit_and_merge() {
   fi
 }
 
+# next_stuck <stuck> <origin before the round> <deadline> -> the count of rounds that cost one of TRIES.
+# A round counts unless origin moved to another peer's push (PUSH_RACE_S); one where origin took ours
+# leaves only backup, whose tries stay counted. Past the deadline one last round runs, backup included.
+next_stuck() {
+  if [ "$SECONDS" -ge "$3" ]; then echo $(($1 < TRIES - 1 ? TRIES - 1 : TRIES))
+  elif [ "$(ref_of origin)" = "$2" ] || at_head origin; then echo $(($1 + 1))
+  else echo "$1"; fi
+}
+
 # push_head <remote>: sync_one's push of HEAD, with its return codes.
 push_head() {
   local r="$1"
@@ -1195,17 +1211,17 @@ cmd_sync() {
   SYNC_BASE=$(g rev-parse HEAD 2>/dev/null)
   exit_trap_add 'write_unlock; wake_on_pull; feed_pulled; follow_merges; reload_on_pull'
 
-  local round=0 again r rc rs=()
+  local round=0 stuck=0 before deadline=$((SECONDS + PUSH_RACE_S)) again r rc rs=() head bk
   declare -A down=() why=()
   mapfile -t rs < <(remotes)
   [ "${#rs[@]}" -gt 0 ] || { log "ERROR: $STORE has no origin or backup remote (${CONF:-notes-sync-bootstrap.sh sets them})"; exit 1; }
-  while [ "$round" -lt "$TRIES" ]; do
-    round=$((round + 1)) again=0
+  while [ "$stuck" -lt "$TRIES" ]; do
+    round=$((round + 1)) again=0 before=$(ref_of origin)
     for r in "${rs[@]}"; do
       [ -z "${down[$r]:-}" ] || continue
       # Backup takes a write after origin has it, while origin is unreachable, or in the last
       # round once origin has refused it; so it never runs ahead of an origin that takes writes.
-      if [ "$r" = backup ] && has_remote origin && [ -z "${down[origin]:-}" ] && ! at_head origin && [ "$round" -lt "$TRIES" ]; then
+      if [ "$r" = backup ] && has_remote origin && [ -z "${down[origin]:-}" ] && ! at_head origin && [ "$stuck" -lt $((TRIES - 1)) ]; then
         again=1; continue
       fi
       sync_paced "$r"; rc=$?
@@ -1219,9 +1235,9 @@ cmd_sync() {
     # A remote not yet at HEAD (a refused push, or backup held until origin had it) runs again.
     [ "$again" = 1 ] || for r in "${rs[@]}"; do [ -n "${down[$r]:-}" ] || at_head "$r" || again=1; done
     [ "$again" = 1 ] || break
+    stuck=$(next_stuck "$stuck" "$before" "$deadline")
   done
 
-  local head bk
   head=$(g rev-parse --short HEAD)
   bk=$(backup_verdict "$head")
   if has_remote origin && at_head origin; then
@@ -1231,7 +1247,7 @@ cmd_sync() {
   elif [ -n "${down[origin]:-}" ] && { ! uses_backup || [ -n "${down[backup]:-}" ]; }; then
     log "SKIP: no remote reachable (${why[origin]}); $(g rev-list --count "refs/remotes/origin/$BRANCH..HEAD" 2>/dev/null || echo some) commit(s) kept for the next sync"
   else
-    log "ERROR: origin did not take $head after $TRIES rounds: ${why[origin]:-unknown}; $bk"
+    log "ERROR: origin did not take $head after $round rounds: ${why[origin]:-unknown}; $bk"
     exit 1
   fi
 }

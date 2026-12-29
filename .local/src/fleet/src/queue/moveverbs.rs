@@ -441,7 +441,7 @@ pub(super) fn write(f: &Path, pairs: &[Pair], drop: &[&str]) -> Result<(), i32> 
 }
 
 /// phases_resolve <file> keep-after under the lock this process holds: a plan item's phases found again by
-/// their phase_keys. Its "nothing changed" (1) goes on, any other exit ends the verb.
+/// the plan lines that carry its row's id. Its "nothing changed" (1) goes on, any other exit ends the verb.
 fn phases_resolve(s: &Setting, f: &str, quiet: bool) -> Result<(), i32> {
     let mut more = owned(&[f, "keep-after", "--held"]);
     if quiet {
@@ -457,8 +457,8 @@ fn phases_resolve(s: &Setting, f: &str, quiet: bool) -> Result<(), i32> {
 /// ok_close_check: the store's close-check (close.rs) refuses a close ok that would strand an open PR
 /// (#1145, #1146) or one its validate item's verdict lands (ar-8576, exit 7), a phase item whose box is still
 /// open (ar-8827, ar-9064, exit 9), a landed_by_other close with no proof, and a session's close that stamps
-/// no-pr with no --why (ar-9097). A phase item add --plan filed is judged by its phase_keys once
-/// phases_resolve finds them again, never by a phases: number kept from before its line moved or was
+/// no-pr with no --why (ar-9097). A phase item add --plan filed is judged by the lines that carry its
+/// row's id once phases_resolve finds them, never by a phases: number kept from before its line moved or was
 /// reworded, so its phases are found again first when close-check judges its phase (no pr:, no report:, a
 /// plan:).
 fn ok_close_check(s: &Setting, f: &Path, m: &Move, why: &str, ends: &Ends) -> Result<(), i32> {

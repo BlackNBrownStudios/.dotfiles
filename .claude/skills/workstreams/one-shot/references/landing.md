@@ -4,7 +4,7 @@ The cases step 6 and step 7 of `../SKILL.md` name by section. Read the one the r
 
 ## Work that can only run later
 
-Work that can only run after a set time, a day of data or a night's log is not waited on. Land what is done, queue the rest with an `at:` tag and a task text that names the plan file (the `at:` rule in agentctl `QUEUE.md`; a new session's brief carries only the task text). That gated add sends a line tagged `#at/` to the outbox (inbox-triage files it as a board row), prints `inboxed <slug> -> inbox` and exits 5; mark those phases `- [-] <name>: waits on <time>, sent to the outbox` (its text names the plan file, which is how the filed row is found), and go to step 7. A session sitting on a `sleep` reads as STALLED, holds a dispatch unit, and holds back every row gated `#after/` on it.
+Work that can only run after a set time, a day of data or a night's log is not waited on. Land what is done, queue the rest with an `at:` tag and a task text that names the plan file (the `at:` rule in agentctl `QUEUE.md`; a new session's brief carries only the task text). That gated add sends a line tagged `#at/` to the outbox (inbox-triage files it as a board row; from a plan phase's session the add carries `#why/epic-turn`, the phase's own pass the intake gate admits), prints `inboxed <slug> -> inbox` and exits 5; mark those phases `- [-] <name>: waits on <time>, sent to the outbox` (its text names the plan file, which is how the filed row is found), and go to step 7. A session sitting on a `sleep` reads as STALLED, holds a dispatch unit, and holds back every row gated `#after/` on it.
 
 ## Blocked on another queue item
 
