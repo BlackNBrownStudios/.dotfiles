@@ -263,9 +263,10 @@ const DROP_READS: u32 = 5; // mechanism: bounds the re-reads GitHub's missing ev
 /// status, so a PR enqueued past validate_gate would merge on a failed review (#6935 sat at the head of
 /// main's queue with review=failure until a hand dequeue, ar-11467). It is out once a read shows neither
 /// after a read that did or cleared them: isInMergeQueue can lag the enqueue, and GitHub sends no event for
-/// it (`wait`). A failed read or write (a rate limit, a lost network) is tried again, up to DROP_READS. Stdout is
-/// where the PR stands for the author item's note: nothing when it is out, else that it merged or still can.
-fn drop_failed(pr: &Pr, base: &str, by: &str, poll: u64) -> i32 {
+/// it (`wait`). A failed read or write (a rate limit, a lost network) is tried again, up to DROP_READS. Returns where
+/// the PR stands for the author item's note, which dispatch prints: None when it is out, else that it merged or still
+/// can.
+fn drop_failed(pr: &Pr, base: &str, by: &str, poll: u64) -> Option<String> {
     let n = &pr.n;
     let (mut err, mut seen) = (String::new(), false);
     for i in 0..DROP_READS {
@@ -274,8 +275,7 @@ fn drop_failed(pr: &Pr, base: &str, by: &str, poll: u64) -> i32 {
         }
         let read = graphql(pr, ENTRY_QUERY);
         if read.as_ref().is_ok_and(|out| state(out) == "MERGED") {
-            emit(format!("#{n} MERGED into {base} before it could leave the merge queue, its review failed: revert it or land the fix"));
-            return 0;
+            return Some(format!("#{n} MERGED into {base} before it could leave the merge queue, its review failed: revert it or land the fix"));
         }
         let Some(Entry { id, queued, armed }) =
             read.as_ref().ok().and_then(|out| entry_verdict(out))
@@ -285,7 +285,7 @@ fn drop_failed(pr: &Pr, base: &str, by: &str, poll: u64) -> i32 {
             continue;
         };
         if seen && !queued && !armed {
-            return 0;
+            return None;
         }
         err.clear();
         let writes = [
@@ -300,8 +300,7 @@ fn drop_failed(pr: &Pr, base: &str, by: &str, poll: u64) -> i32 {
         }
         seen = err.is_empty();
     }
-    emit(format!("#{n} can still merge, since it may be in {base}'s merge queue or set to auto-merge ({err}): take it out by hand: gh pr merge {n} --disable-auto; {}", hand_dequeue(n)));
-    0
+    Some(format!("#{n} can still merge, since it may be in {base}'s merge queue or set to auto-merge ({err}): take it out by hand: gh pr merge {n} --disable-auto; {}", hand_dequeue(n)))
 }
 
 const WAIT_QUERY: &str = "query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) {
@@ -756,8 +755,8 @@ fn handoff_at(c: &Call) -> Result<Option<u64>, String> {
     Ok(Some(left.max(0) as u64))
 }
 
-/// pr-queue-wait's run on the live forge: its exit, the verdict on stderr.
-fn wait_live(c: &Call, pr: &Pr, head: &str, since: &str) -> Result<i32, String> {
+/// pr-queue-wait's run on the live forge: its exit and verdict line, which dispatch prints on stderr.
+fn wait_live(c: &Call, pr: &Pr, head: &str, since: &str) -> Result<(i32, String), String> {
     let stamp = stamp_of(c)?;
     let q = Q {
         n: &pr.n,
@@ -771,11 +770,7 @@ fn wait_live(c: &Call, pr: &Pr, head: &str, since: &str) -> Result<i32, String> 
         stamp,
         t0: Instant::now(),
     };
-    let (rc, line) = wait(&mut live, &q, head, since);
-    if !line.is_empty() {
-        eprintln!("{line}");
-    }
-    Ok(rc)
+    Ok(wait(&mut live, &q, head, since))
 }
 
 /// A failed gh write: what it printed, stdout first, on stderr for the caller's last line; exit 1.
@@ -784,8 +779,8 @@ fn failed(out: String) -> i32 {
     NO_ANSWER
 }
 
-/// pr-merge HEAD.
-fn merge(c: &Call, pr: &Pr, head: &str) -> Result<i32, String> {
+/// pr-merge HEAD: its exit and verdict line, as `wait_live`'s.
+fn merge(c: &Call, pr: &Pr, head: &str) -> Result<(i32, String), String> {
     let method = need(c, "--method")?;
     let (n, base) = (&pr.n, c.flag("--base").unwrap_or(""));
     let mut a = strs(&["pr", "merge", n]);
@@ -795,12 +790,10 @@ fn merge(c: &Call, pr: &Pr, head: &str) -> Result<i32, String> {
         // A queue run carries no head repo for tests.yml's routing, so a fork's code would run on the
         // home pool; tests.yml's queue-guard refuses it there too.
         if c.flag("--cross").is_some() {
-            eprintln!("#{n}'s head is on a fork, and the merge queue would run its code on the home pool: a fork PR merges only by the human's --admin landing");
-            return Ok(NO_ANSWER);
+            return Ok((NO_ANSWER, format!("#{n}'s head is on a fork, and the merge queue would run its code on the home pool: a fork PR merges only by the human's --admin landing")));
         }
         if method == "--merge" {
-            eprintln!("#{n} must land as a merge commit, and {base}'s merge queue squashes every PR: a merge-commit landing goes by the human's --admin");
-            return Ok(NO_ANSWER);
+            return Ok((NO_ANSWER, format!("#{n} must land as a merge commit, and {base}'s merge queue squashes every PR: a merge-commit landing goes by the human's --admin")));
         }
         // The first enqueue's time, less 2 min of clock skew: a removal event older than it is an earlier
         // entry's. A re-run on a PR already queued goes straight to the wait: gh pr merge says it is
@@ -812,7 +805,7 @@ fn merge(c: &Call, pr: &Pr, head: &str) -> Result<i32, String> {
         let since = crate::clock::utc_z(first - 120);
         a.extend(strs(&["--auto", "--match-head-commit", head]));
         if let Err(out) = gh_text(&a, pr) {
-            return Ok(failed(out));
+            return Ok((failed(out), String::new()));
         }
         return wait_live(c, pr, head, &since);
     }
@@ -822,21 +815,25 @@ fn merge(c: &Call, pr: &Pr, head: &str) -> Result<i32, String> {
             ("Do", Value::Str(method.into())),
             ("head_commit_id", Value::Str(head.into())),
         ]);
-        return Ok(fj_send(
-            &pr.fj,
-            "POST",
-            &format!("pulls/{n}/merge"),
-            &body.to_json(),
-        ));
+        let rc = fj_send(&pr.fj, "POST", &format!("pulls/{n}/merge"), &body.to_json());
+        return Ok((rc, String::new()));
     }
     if c.flag("--admin").is_some() {
         a.push("--admin".into());
     }
     a.extend(strs(&["--match-head-commit", head]));
     Ok(match gh_text(&a, pr) {
-        Ok(_) => 0,
-        Err(out) => failed(out),
+        Ok(_) => (0, String::new()),
+        Err(out) => (failed(out), String::new()),
     })
+}
+
+/// An op's exit, its verdict LINE printed on stderr first when it has one.
+fn said((rc, line): (i32, String)) -> i32 {
+    if !line.is_empty() {
+        eprintln!("{line}");
+    }
+    rc
 }
 
 /// One op of this module.
@@ -846,10 +843,15 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     let w = |i: usize| c.words[i].as_str();
     let pr = Pr::of(c);
     Ok(match c.op.as_str() {
-        "pr-merge" => merge(c, &pr, w(0))?,
-        "pr-queue-wait" => wait_live(c, &pr, w(0), w(1))?,
+        "pr-merge" => said(merge(c, &pr, w(0))?),
+        "pr-queue-wait" => said(wait_live(c, &pr, w(0), w(1))?),
         "pr-dequeue" => match c.flag("--failed-by") {
-            Some(by) => drop_failed(&pr, need(c, "--base")?, by, whole(c, "--poll")?),
+            Some(by) => {
+                if let Some(note) = drop_failed(&pr, need(c, "--base")?, by, whole(c, "--poll")?) {
+                    emit(note);
+                }
+                0
+            }
             None => dequeue(&pr, need(c, "--base")?),
         },
         "pr-disarm" => disarm(&pr, need(c, "--base")?),
@@ -870,6 +872,11 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
         op => return Err(format!("no op {op}")),
     })
 }
+
+#[cfg(test)]
+mod waits;
+#[cfg(test)]
+mod writes;
 
 #[cfg(test)]
 mod tests {

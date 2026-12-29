@@ -108,6 +108,10 @@ pub(crate) fn busy_retry<T>(
 /// `cmd.output()` through `busy_retry`: the one raw call clippy.toml allows.
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn output(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
+    #[cfg(test)]
+    if let Some(o) = test_util::calls::output_of(cmd) {
+        return Ok(o);
+    }
     busy_retry(BUSY_BUDGET, || cmd.output())
 }
 

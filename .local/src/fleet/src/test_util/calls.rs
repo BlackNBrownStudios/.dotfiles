@@ -1,6 +1,6 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
-//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op) and agent-land's read of the
-//! head's workflow directories (`git ls-tree`, `Land::has_workflows`) made on its thread answers from the script in
+//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op) and every other program run
+//! through `crate::output` (git, `forge-pr`, `notes ingest record`) made on its thread answers from the script in
 //! place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call and each
 //! wait is logged in order, as `<program> <args>` and `sleep <secs>`. A thread with no script runs everything for real,
 //! so tests on other threads are untouched.
@@ -121,6 +121,22 @@ pub(crate) fn answer(program: &str, args: &[String]) -> Option<Reply> {
     })
 }
 
+/// The scripted output of CMD, a program `crate::output` would run, None when this thread holds no script. Its
+/// line is the program as CMD names it (a path stays whole) and its args.
+pub(crate) fn output_of(cmd: &std::process::Command) -> Option<std::process::Output> {
+    use std::os::unix::process::ExitStatusExt;
+    let args: Vec<String> = cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let r = answer(&cmd.get_program().to_string_lossy(), &args)?;
+    Some(std::process::Output {
+        status: std::process::ExitStatus::from_raw((r.rc & 0xff) << 8),
+        stdout: r.out.into_bytes(),
+        stderr: r.err.into_bytes(),
+    })
+}
+
 /// Whether this thread's script takes a wait of SECS, logged as `sleep <secs>`, in place of sleeping.
 pub(crate) fn napped(secs: u64) -> bool {
     HELD.with(|h| {
@@ -149,6 +165,21 @@ mod tests {
         drop(s);
         // NEGATIVE CONTROL: with no script held, nothing is answered and no wait is taken.
         assert!(answer("gh", &[]).is_none() && !napped(1));
+    }
+
+    #[test]
+    fn a_program_run_through_output_answers_with_its_exit_and_both_streams() {
+        let s = Script::new();
+        s.on("git rev-list", 1, "out", "fatal: bad revision");
+        let mut cmd = std::process::Command::new("git");
+        cmd.args(["rev-list", "--count", "HEAD..origin/main"]);
+        let o = crate::output(&mut cmd).unwrap();
+        assert_eq!(o.status.code(), Some(1));
+        assert_eq!(
+            (&o.stdout[..], &o.stderr[..]),
+            (&b"out"[..], &b"fatal: bad revision"[..])
+        );
+        assert_eq!(s.log(), ["git rev-list --count HEAD..origin/main"]);
     }
 
     #[test]
