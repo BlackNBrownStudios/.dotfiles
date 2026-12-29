@@ -7,12 +7,13 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! pass-held --file PASS_HELD             the runnable items' JSON lines -> `[{kind, cause, n}]`, what the pass held each for (headroom.sh)
-//! claude-only-items --cache LANE_CACHE --ttl S --short-pass 0|1  items' JSON lines -> those claude alone may run (queue.sh claude_only_of)
+//! claude-only-items --cache LANE_CACHE --short-pass 0|1  items' JSON lines -> those claude alone may run (queue.sh claude_only_of)
 //! lane-cached SLUG                       the verdict LANE_CACHE keeps today for the item no source could take, or nothing (queue.sh lane_cached)
 //! lane-cache-sync                        re-key LANE_CACHE to the lanes.yaml and harnesses.json now in force, dropping its verdicts when they changed (queue.sh lane_cache)
 //! could-start --slots N --runnable N     pass-held's answer -> the count pick_item would start (headroom.sh)
 
 use super::op::{int, line, lines, Ops};
+use super::sys;
 use crate::call::{emit, need, Call};
 use crate::clock;
 use crate::json::{self, Value};
@@ -112,10 +113,7 @@ fn lane_synced(cache: &str, key: &str) -> String {
 }
 
 fn lane_cache_sync_op(_: &Call) -> Result<i32, String> {
-    let path = crate::var("LANE_CACHE");
-    if path.is_empty() {
-        return Err("lane-cache-sync: LANE_CACHE is not set".into());
-    }
+    let path = sys::lane_cache();
     let cache = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
     let synced = lane_synced(&cache, &config_key());
     if synced != cache {
@@ -129,12 +127,9 @@ fn lane_cache_sync_op(_: &Call) -> Result<i32, String> {
 
 /// lane_cached over this machine's LANE_CACHE, for today.
 pub(crate) fn lanes() -> impl Fn(&str) -> Value {
-    let cache = std::fs::read(crate::var("LANE_CACHE")).unwrap_or_default();
+    let cache = std::fs::read(sys::lane_cache()).unwrap_or_default();
     let cache = lane_body(&String::from_utf8_lossy(&cache), &config_key()).to_string();
-    let (now, ttl) = (
-        crate::clock::now(),
-        super::pace::num(&crate::var("LANE_FALLBACK_TTL")),
-    );
+    let (now, ttl) = (crate::clock::now(), sys::lane_fallback_ttl());
     let day = crate::clock::local_day(now);
     move |slug| lane_cached(&cache, slug, (&day, now as f64, ttl))
 }
@@ -330,7 +325,7 @@ pub(crate) const OPS: &Ops = &[
     ("pass-held", &["--file"], 0, pass_held_op),
     (
         "claude-only-items",
-        &["--cache", "--ttl", "--short-pass"],
+        &["--cache", "--short-pass"],
         0,
         claude_only_items_op,
     ),
@@ -357,7 +352,7 @@ fn claude_only_items_op(c: &Call) -> Result<i32, String> {
     let now = clock::now_f64();
     let day = clock::local_day(now as i64);
     let short_pass = need(c, "--short-pass")? == "1";
-    let at = (day.as_str(), now, int(c, "--ttl")? as f64);
+    let at = (day.as_str(), now, sys::lane_fallback_ttl());
     let cache = String::from_utf8_lossy(&cache);
     let only = claude_only_items(&items, lane_body(&cache, &config_key()), at, short_pass);
     lines(only.into_iter().map(Value::to_json).collect())

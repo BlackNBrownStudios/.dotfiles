@@ -114,8 +114,8 @@ fn repo_of(map: &Value, hosts: &Hosts, dir: &str) -> Option<String> {
 fn read(dirs: &[String]) -> Vec<Grant> {
     let map = sys::project_map();
     let hosts = Hosts::from_env();
-    let secs = sys::var("DISPATCH_GRANT_READ_S").unwrap_or_default();
-    let bot = sys::var("DISPATCH_FORGE_BOT").unwrap_or_default();
+    let secs = GRANT_READ_S.to_string();
+    let bot = sys::forge_bot();
     let listed: Vec<String> = map
         .at("paths")
         .entries()
@@ -142,8 +142,12 @@ fn read(dirs: &[String]) -> Vec<Grant> {
     grants(dirs, |d| repo_of(&map, &hosts, d), ask, &secs)
 }
 
+// mechanism: how long one read of the forge bot's grant on a repo may take (one try); a forge that
+// misses it skips the rest of the probe's reads
+const GRANT_READ_S: u32 = 10;
+
 fn cache() -> PathBuf {
-    PathBuf::from(sys::var("DISPATCH_GRANT_CACHE").unwrap_or_default())
+    PathBuf::from(sys::grant_cache())
 }
 
 /// The item's repo and the bot's grant on it, `<repo> <permission>`, when that is less than write.

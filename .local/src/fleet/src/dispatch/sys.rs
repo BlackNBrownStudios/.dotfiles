@@ -34,6 +34,84 @@ pub(super) fn state() -> String {
     or_home("FLEET_DISPATCH_STATE", ".local/state/agentctl/dispatch")
 }
 
+// The settings the start path's ops read: each the environment's value, else its default here, so a
+// native verb that skips the bash entry gates a start as a pass does (P292).
+
+/// DISPATCH_CLUSTER_PROJECTS: the projects whose work runs on the home cluster, space-separated. Only
+/// their items wait while the cluster is red or unreadable (`fleet-shepherd infra`, cluster_item): on
+/// 2026-11-23 a failing cluster-janitor watch turned the k3s domain red twice for 15 minutes and the
+/// machine-wide gate held every start, Unity included.
+pub fn cluster_projects() -> String {
+    crate::var_or("DISPATCH_CLUSTER_PROJECTS", "home-config")
+}
+
+/// DISPATCH_CLUSTER_WORDS, an ERE read case-blind: an item whose title or task names one needs the
+/// cluster login (rbw lives only where the login is), with no needs:cluster tag (lease.rs).
+pub fn cluster_words() -> String {
+    crate::var_or(
+        "DISPATCH_CLUSTER_WORDS",
+        "kubectl|home-k3s|port-forward|trader-db|rbw (get|add|list|unlock)",
+    )
+}
+
+/// DISPATCH_FLEET_SSH_WORDS, an ERE read case-blind: an item whose title or task names one needs a
+/// host that trusts only fleet_clients, a run on the Android emulator too (lease.rs).
+pub fn fleet_ssh_words() -> String {
+    crate::var_or(
+        "DISPATCH_FLEET_SSH_WORDS",
+        r"mac[- ]?mini|agent-machine|\b(on|an|use)( an| the)?( android)? emulator|emulator (run|screenshots?|bench)\b|device or emulator",
+    )
+}
+
+/// DISPATCH_FORGE_BOT: the Forgejo user whose token fleet workers push and merge with. A repo that
+/// grants it less than write starts only on the tools lease holder (grants.rs, lease.rs).
+pub fn forge_bot() -> String {
+    crate::var_or("DISPATCH_FORGE_BOT", "fleet-worker")
+}
+
+/// DISPATCH_GRANT_CACHE: the forge bot's grant on each checkout as the last probe read them, this
+/// machine's (grants.rs).
+pub fn grant_cache() -> String {
+    or_home("DISPATCH_GRANT_CACHE", ".cache/fleet-dispatch/bot-grants")
+}
+
+/// DISPATCH_TRAINEE_REPOS: the checkouts a trainee may work in, space-separated. Its provider is a
+/// free one that sees the row and the repo, so the public dotfiles checkout only (`store trainee-why`).
+pub fn trainee_repos() -> String {
+    crate::var_or("DISPATCH_TRAINEE_REPOS", &super::record::checkout("pub"))
+}
+
+/// LANE_CACHE: `<day> TAB <slug> TAB <verdict json>`, the verdict of an item no source could take, kept
+/// for the rest of the day while lanes.yaml and harnesses.json stay as they were (held.rs). The bash
+/// entry names the same file for queue.sh's writer until the entry goes.
+pub fn lane_cache() -> String {
+    crate::var_or("LANE_CACHE", &dir().join("lane-cache").display().to_string())
+}
+
+/// LANE_FALLBACK_TTL seconds: a fallback verdict (model-lane could not reach its LLM) is an error, not
+/// a pick, so the lane cache keeps it this long, so an outage costs one classify per item per TTL.
+/// A row with no cached_at (written before the TTL) is past it.
+pub fn lane_fallback_ttl() -> f64 {
+    // mechanism: a retry backoff on an unreachable classifier, not an operator choice
+    const TTL: f64 = 900.0;
+    crate::env_set("LANE_FALLBACK_TTL").map_or(TTL, |t| super::pace::num(&t))
+}
+
+/// ITEM_SKIPS: `<slug> TAB <gate id> TAB <epoch>`, the gate each held queue item last had a skipped
+/// event for (core.sh item_skip, which the bash entry points at the same file).
+pub fn item_skips() -> String {
+    crate::var_or("ITEM_SKIPS", &format!("{}/item-skips.tsv", state()))
+}
+
+/// The critical CPU temperature mark in C, as .local/lib/cpu-temp.sh sets FLEET_CRIT_TCTL for the
+/// bash: a worker at or over it is skipped at any load (place.rs).
+const CRIT_TCTL: &str = "100";
+
+/// FLEET_CRIT_TCTL, else cpu-temp.sh's default.
+pub fn crit_tctl() -> String {
+    crate::var_or("FLEET_CRIT_TCTL", CRIT_TCTL)
+}
+
 /// The files a run's end is read from, as `item_end` reads them.
 pub struct EndPaths {
     pub harnesses: String,
@@ -345,6 +423,21 @@ pub fn id_word(w: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The defaults the bash still keeps for its own readers name what these do, so a native
+    /// verb and a pass gate one start the same way until the entry goes.
+    #[test]
+    fn the_bash_twins_of_the_start_settings_match() {
+        let temp = include_str!("../../../../lib/cpu-temp.sh");
+        assert!(temp.contains(&format!(": \"${{FLEET_CRIT_TCTL:={CRIT_TCTL}}}\"")));
+        let entry = include_str!("../../../fleet-dispatch/fleet-dispatch");
+        assert!(entry.contains("\nLANE_CACHE=\"$DIR/lane-cache\""));
+        assert!(entry.contains(
+            "\nITEM_SKIPS=\"${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/item-skips.tsv\""
+        ));
+        // NEGATIVE CONTROL: a mark the lib does not set is not found
+        assert!(!temp.contains(": \"${FLEET_CRIT_TCTL:=99}\""));
+    }
 
     #[test]
     fn words_are_the_harness_and_session_id_shapes() {

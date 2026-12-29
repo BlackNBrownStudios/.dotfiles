@@ -94,7 +94,7 @@ held_mark() {
 # src/dispatch/marks.rs), and says what it could not write.
 outside_mark() {
   local line
-  while IFS= read -r line; do say "$line"; done < <(dispatch_store outside-mark --projects "$DISPATCH_CLUSTER_PROJECTS" --cluster "$(cluster_words)")
+  while IFS= read -r line; do say "$line"; done < <(dispatch_store outside-mark --cluster "$(cluster_words)")
 }
 
 # active_items -> the active queue items, one JSON object a line; rc the read's. Every read of them in fleet-dispatch

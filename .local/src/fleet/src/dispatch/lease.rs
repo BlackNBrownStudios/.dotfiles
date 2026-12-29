@@ -13,7 +13,6 @@ use super::{grants, key_text, sys};
 use crate::call::need;
 use crate::hosts::lease_holder;
 use crate::json::Value;
-use crate::var;
 
 const FLEET: &str = "fleet lease";
 const CLUSTER: &str = "cluster login";
@@ -128,10 +127,10 @@ impl Lease {
 impl Lease {
     pub fn load() -> Lease {
         Lease {
-            projects: var("DISPATCH_CLUSTER_PROJECTS"),
-            cluster_words: var("DISPATCH_CLUSTER_WORDS"),
-            ssh_words: var("DISPATCH_FLEET_SSH_WORDS"),
-            bot: var("DISPATCH_FORGE_BOT"),
+            projects: sys::cluster_projects(),
+            cluster_words: sys::cluster_words(),
+            ssh_words: sys::fleet_ssh_words(),
+            bot: sys::forge_bot(),
             map: sys::project_map(),
             holder: Box::new(lease_holder),
             grant: Box::new(grants::below_write),

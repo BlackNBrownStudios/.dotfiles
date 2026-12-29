@@ -2,7 +2,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! gateway-why --harnesses F                       why the LiteLLM gateway cannot serve a run now, else nothing (pace.sh load_gateway_down)
-//! outside-mark --projects LIST --cluster WORDS    records on each queued item what holds it from outside dispatch's own wait; prints what it could not write (pace.sh outside_mark)
+//! outside-mark --cluster WORDS    records on each queued item what holds it from outside dispatch's own wait; prints what it could not write (pace.sh outside_mark)
 //! sprint-tags < board                             keeps each queued board item's `sprint` tag in step with its row; prints each change (pace.sh sync_sprint_tags)
 //! human-urgent --fresh-h H --now N --started LIST < items   the human's own work among them, one JSON line each (pace.sh human_urgent)
 
@@ -73,7 +73,7 @@ fn set(slug: &str, pairs: &[&str]) -> bool {
 /// `ready` and the queued age count only the wait dispatch itself owns (ask eUUTE6, ar-4554). The item
 /// keeps no hold, so the pass weighs it as before. A board that cannot be read leaves a mark as it was.
 fn outside_mark(c: &Call) -> Result<i32, String> {
-    let projects = need(c, "--projects")?;
+    let projects = sys::cluster_projects();
     let now = clock::utc_z(clock::now());
     let words = need(c, "--cluster")?;
     let mut said = vec![];
@@ -82,7 +82,7 @@ fn outside_mark(c: &Call) -> Result<i32, String> {
             continue;
         }
         let mut why = String::new();
-        if !words.is_empty() && cluster_item(&it, projects) {
+        if !words.is_empty() && cluster_item(&it, &projects) {
             why = format!("cluster {words}");
         }
         let was = it.str_at("outside_hold");
@@ -224,7 +224,7 @@ pub(super) const OPS: &Ops = &[
     }),
     (
         "outside-mark",
-        &["--projects", "--cluster"],
+        &["--cluster"],
         0,
         outside_mark,
     ),

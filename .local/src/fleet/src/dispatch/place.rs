@@ -69,7 +69,7 @@ impl Table {
             me: var("FLEET_HOST"),
             group: var("FLEET_HOSTS_GROUP"),
             knobs: Knobs::load()?,
-            crit: var("FLEET_CRIT_TCTL"),
+            crit: super::sys::crit_tctl(),
             sandbox: var("DISPATCH_SANDBOX_PROFILE"),
             roster: hosts::roster(),
             harnesses: harness_map(&super::sys::harnesses()),

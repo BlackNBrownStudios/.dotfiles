@@ -613,7 +613,7 @@ fn stowed_rel(key: &str) -> &'static str {
 }
 
 /// This machine's checkout of `key` ($DOTFILES and $DOTFILES_PRIVATE point a sandbox at its own).
-fn checkout(key: &str) -> String {
+pub(super) fn checkout(key: &str) -> String {
     let name = if key == "pub" {
         "DOTFILES"
     } else {
