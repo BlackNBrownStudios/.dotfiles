@@ -179,16 +179,23 @@ build_fixture() {
   done < <(tr ':' '\n' <<<"$PATH")
   mv "$SANDBOX/bin/cargo" "$SANDBOX/bin/cargo-stub"
   # The first build spends the round's whole budget and is cut; the next must start with a budget of its own.
-  printf '#!/bin/sh\n[ -e "%s/cargo.cut" ] && rm "%s/cargo.cut" && sleep 2 && exit 124\nexec "%s/bin/cargo-stub" "$@"\n' \
-    "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$SANDBOX/bin/cargo"
+  # The cut moves a stub clock past the budget, so no real second counts and a slow runner changes nothing.
+  local real_date
+  real_date=$(command -v date)
+  printf '#!/bin/sh\n[ "$*" = +%%s ] && [ -e "%s/clock.moved" ] && exec "%s" -d "+1000 seconds" +%%s\nexec "%s" "$@"\n' \
+    "$SANDBOX" "$real_date" "$real_date" >"$SANDBOX/bin/date"
+  chmod +x "$SANDBOX/bin/date"
+  printf '#!/bin/sh\n[ -e "%s/cargo.cut" ] && rm "%s/cargo.cut" && touch "%s/clock.moved" && exit 124\nexec "%s/bin/cargo-stub" "$@"\n' \
+    "$SANDBOX" "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$SANDBOX/bin/cargo"
   chmod +x "$SANDBOX/bin/cargo"
   touch "$SANDBOX/cargo.cut"
   PATH=$keep run command -v flock
   assert_failure
-  PATH=$keep DOTFILES_AUTOPULL_BUILD_SECS=1 run "$PULL" --build agent-queue
+  PATH=$keep run "$PULL" --build agent-queue
   assert_success
   assert_line '~: rebuilt agent-queue (cargo build --release)'
-  refute_line --partial 'build budget of 1s spent'
+  assert [ -e "$SANDBOX/clock.moved" ]
+  refute_line --partial 'build budget of 900s spent'
 }
 
 @test "--build resumes a staged build its budget cut in a new round of the pass lock, and exits 1 past HOLD_PASSES more (hc-2333)" {
