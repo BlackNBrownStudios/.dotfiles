@@ -2,7 +2,7 @@
 //!
 //! It resolves ROLE (what this agent may do), ROUTE (whose endpoint, model and key) and HARNESS
 //! (what runs it) into an invocation that enforces the role, then execs. Every runner calls this
-//! instead of `claude -p` or `opencode run` directly: per-script flags drifted (an --mcp-config fix
+//! instead of starting claude or opencode headless itself: per-script flags drifted (an --mcp-config fix
 //! applied to one runner vanished twice in an hour on 2026-07-28), and a restriction an unrelated
 //! edit can remove is not a restriction. The role is the abstraction and claude is one
 //! implementation of it. Contract: .local/src/agent-run/docs/contract.md.
@@ -162,7 +162,7 @@ fn parse(argv: &[String]) -> Result<Flags, Exit> {
     Ok(f)
 }
 
-/// `-p` with no input after it takes the input from stdin, as `claude -p` does: a prompt passed
+/// `-p` with no input after it takes the input from stdin, as claude's print mode does: a prompt passed
 /// as an argument is capped at 128 KiB by the kernel (E2BIG), which inbox-triage's outgrew on
 /// 2026-11-05.
 fn stdin_prompt(args: &mut Vec<String>) {
