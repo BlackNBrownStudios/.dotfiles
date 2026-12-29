@@ -46,7 +46,7 @@ cancel_shaped_away() {
   local items closed slug id why out
   local -a ids=()
   ! stage_held land >/dev/null || return 0
-  items=$(agent-queue list --json --state queued 2>/dev/null | jq -c 'select(((" " + (.tags // "") + " ") | contains(" shaping "))
+  items=$(agent-queue list --json --state active 2>/dev/null | jq -c 'select(.state == "queued") | select(((" " + (.tags // "") + " ") | contains(" shaping "))
     and ((.row // "") | test(":[a-z]{2,4}-[0-9]+$"))) | {slug, id: (.row | split(":")[-1])}') || return 0
   [ -n "$items" ] || return 0
   while IFS= read -r id; do ids+=(--id "$id"); done < <(jq -r .id <<<"$items" | sort -u)

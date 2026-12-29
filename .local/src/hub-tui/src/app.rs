@@ -33,7 +33,6 @@ use crate::controls::{Ask, Controls};
 use crate::datatable::{DataTable, Took};
 use crate::flowline;
 use crate::fmt::{clock, Palette};
-use crate::forecast::{self, Forecast};
 use crate::infrapage::InfraPage;
 use crate::jobs::{log_lines, row_id, JobsView, LogPane};
 use crate::projtab::{self, ProjView};
@@ -454,7 +453,6 @@ pub enum Msg {
     SessionPage(Box<(String, Option<hub_core::session_page::SessionPage>)>),
     /// The history of the queue item whose detail is open, by slug.
     ItemHistory(Box<(String, Result<hub_core::item_history::History, String>)>),
-    Forecast(Box<Forecast>),
     /// `fleet-bench reds`, split for Alerts' Fixes section and its owners, or why it failed.
     Reds(Result<hub_core::reds::Reds, String>),
     /// The Alerts tab's join (hub_core::alerts) over the held Infra and reds.
@@ -778,7 +776,6 @@ pub struct App {
     boards_read: Read,
     /// A board file changed while no page shown draws it (`boards_shown`): read it when one shows.
     boards_stale: bool,
-    forecast_read: Read,
     reds_read: Read,
     deliverables_read: Read,
     ladder_read: Read,
@@ -992,7 +989,6 @@ impl App {
             feed_read: Read::default(),
             boards_read: Read::default(),
             boards_stale: false,
-            forecast_read: Read::default(),
             reds_read: Read::default(),
             deliverables_read: Read::default(),
             ladder_read: Read::default(),

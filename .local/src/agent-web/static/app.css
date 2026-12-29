@@ -157,6 +157,7 @@ details.csec > summary h2.sec { display: inline-flex; gap: var(--sp-2); margin: 
 .cline.warn { color: var(--b-stalled); } .cline.bad { color: var(--b-needs); }
 .cline.vital b { display: inline-block; min-width: 5em; }
 .cline { font-size: var(--fs-sm); color: var(--muted); margin-bottom: var(--sp-2); }
+.cline.cbody { color: var(--ink); }
 .cline a { color: var(--accent); }
 .cline select { max-width: 100%; } .cline select + a { white-space: nowrap; }
 .cfold dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-half) var(--sp-3); margin: 0 0 var(--sp-2); font-size: var(--fs-xs); font-family: var(--mono); }

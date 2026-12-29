@@ -48,6 +48,7 @@ inputs() {
 .local/lib/agent-proof.sh
 .local/lib/board-keys.sh
 .local/lib/chain-kpis.conf
+.local/lib/cpu-temp.sh
 .local/lib/dotfiles-repos.sh
 .local/lib/end-reasons.conf
 .local/lib/exit-codes.sh

@@ -27,7 +27,7 @@ body() { sed '1,/^---$/d' "$1"; }
   jq -e '.comments[0].at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$")' <<<"$after" >/dev/null
   # Negative control: apart from comments, the item reads as it did before the first comment.
   [ "$(jq -S 'del(.comments)' <<<"$before")" = "$(jq -S 'del(.comments)' <<<"$after")" ]
-  [ "$("$AQ" list --json --state queued | jq -r 'select(.slug == "c") | .task')" = "fix the lobby" ]
+  [ "$("$AQ" list --json --state queued,held | jq -r 'select(.slug == "c") | .task')" = "fix the lobby" ]
 }
 
 @test "the author is the calling session or item; a caller with neither names it with --by" {

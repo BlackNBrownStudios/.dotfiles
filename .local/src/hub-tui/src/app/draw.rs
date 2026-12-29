@@ -705,7 +705,7 @@ impl App {
             // Every dollar, cut nine ways (coststab.rs, the same board agent-web draws).
             (Tab::Costs, ..) => match &self.costs {
                 None => self.reading("the costs"),
-                Some(c) => self.cv.lines(c, self.p, now, w),
+                Some(c) => self.cv.lines(c, self.p, w),
             },
             // Daily's outbox view: the outbox and today's intake steps (outboxtab.rs); Enter
             // edits the file.
@@ -919,7 +919,7 @@ impl App {
         now: i64,
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
-        let table = self.controls.lines(self.p, now, w);
+        let table = self.controls.lines(self.p, w);
         let mut l = vec![self.sessions_strip(w)];
         match b {
             None => {

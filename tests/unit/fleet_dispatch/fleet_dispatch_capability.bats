@@ -173,7 +173,7 @@ approved_fixture() {
   run grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.human"
   assert_failure
   # dispatch ranks it from the agent board like any row; this step queues nothing itself
-  [ -z "$(agent-queue list --state queued --json)" ] || fail "take_approved_rows queued an item"
+  [ -z "$(agent-queue list --state queued,held --json)" ] || fail "take_approved_rows queued an item"
   # negative controls: a bare ask approves nothing, a pending or other answer holds, a human-merge row and a
   # draft project's row stay
   local k

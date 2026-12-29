@@ -298,7 +298,7 @@ mod tests {
         .join("\n")
     }
 
-    // fleet_dispatch_headroom.bats "preempt: a parked runner session holds no run unit" (ar-11951)
+    // a parked runner session holds no run unit (ar-11951)
     #[test]
     fn a_parked_runner_session_or_window_holds_no_run_unit() {
         let dir = std::env::temp_dir().join(format!("live-units-park-{}", std::process::id()));

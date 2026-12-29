@@ -69,8 +69,10 @@ pub mod streaks;
 pub mod switches;
 pub mod test_pick;
 pub mod text;
+pub mod timeline;
 pub mod triage_files;
 pub mod usage;
+pub mod version_notes;
 
 /// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,
 /// so naming it pulls no module into a front's build closure (tests/pick.sh crate_bins).
@@ -179,6 +181,11 @@ pub(crate) fn exec_rc(e: &std::io::Error) -> i32 {
 /// `${K:-default}`.
 pub(crate) fn var_or(k: &str, default: &str) -> String {
     env_set(k).unwrap_or_else(|| default.into())
+}
+
+/// The default a `(NAME, default)` settings table gives `name`, None for a name it does not list.
+pub(crate) fn table_default(table: &[(&str, &'static str)], name: &str) -> Option<&'static str> {
+    table.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
 }
 
 /// A variable as bash's `${NAME:-}` reads it: empty is unset.
