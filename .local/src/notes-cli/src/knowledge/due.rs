@@ -5,8 +5,9 @@ use std::cmp::Reverse;
 
 /// The `n` articles that most need a whole-article review. A page over [`PAGE_MAX`] comes first,
 /// so the curate pass splits it (the schema's "Size" rule): core domains before the rest, the
-/// largest first, and its line names its size. Then oldest `reviewed` first, a missing one
-/// counting as oldest, ties by path. Vault-relative paths.
+/// largest first, and its line names its size. Oversize pages take at most `n - 1` slots (all of
+/// one), so a split apply keeps refusing never stops the rotation. Then oldest `reviewed` first, a
+/// missing one counting as oldest, ties by path. Vault-relative paths.
 pub fn due(p: &Profile, n: usize) -> Result<Vec<String>> {
     let reg = registry::load(p)?;
     let mut rows: Vec<((bool, bool, Reverse<usize>, String, PathBuf), String)> = articles(p)
@@ -33,7 +34,18 @@ pub fn due(p: &Profile, n: usize) -> Result<Vec<String>> {
         })
         .collect();
     rows.sort();
-    Ok(rows.into_iter().take(n).map(|(_, line)| line).collect())
+    let (over, rest): (Vec<_>, Vec<_>) = rows.into_iter().partition(|((fits, ..), _)| !fits);
+    Ok(pick(over, rest, n))
+}
+
+/// The first `n` of `over` then `rest`, each already in order, with `over` held to `n - 1` (all
+/// of one) while `rest` has rows left to fill the slot.
+fn pick<T>(over: Vec<(T, String)>, rest: Vec<(T, String)>, n: usize) -> Vec<String> {
+    let cap = n.saturating_sub(1).max(1);
+    let spare = n.saturating_sub(over.len().min(cap) + rest.len());
+    let take = over.len().min(cap + spare);
+    let over = over.into_iter().take(take);
+    over.chain(rest).take(n).map(|(_, line)| line).collect()
 }
 
 #[cfg(test)]
@@ -120,5 +132,21 @@ mod tests {
         );
         assert_eq!(got[3], "knowledge/never.md");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn oversize_pages_leave_one_slot_to_the_rotation_unless_nothing_else_is_left() {
+        let rows = |names: &[&str]| -> Vec<((), String)> {
+            names.iter().map(|n| ((), n.to_string())).collect()
+        };
+        let got = pick(rows(&["o1", "o2", "o3"]), rows(&["r1", "r2"]), 3);
+        assert_eq!(got, vec!["o1", "o2", "r1"]);
+        // n = 1 is the split's slot.
+        assert_eq!(pick(rows(&["o1", "o2"]), rows(&["r1"]), 1), vec!["o1"]);
+        // Nothing else to review: oversize pages fill every slot.
+        let got = pick(rows(&["o1", "o2", "o3"]), rows(&[]), 3);
+        assert_eq!(got, vec!["o1", "o2", "o3"]);
+        let got = pick(rows(&["o1", "o2", "o3"]), rows(&["r1"]), 4);
+        assert_eq!(got, vec!["o1", "o2", "o3", "r1"]);
     }
 }
