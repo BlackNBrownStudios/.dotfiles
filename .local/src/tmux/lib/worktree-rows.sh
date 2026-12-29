@@ -198,6 +198,24 @@ wt_next_slot() {
   printf '%s\tfresh\n' "$n"
 }
 
+# wt_fill_unfilled <path> <heads> -- check out each submodule of <path> cloned but never checked
+# out (wt_submodule_unfilled) whose HEAD is the commit <path> records, and print <heads> (wt_recycle's
+# `<displaypath> <sha>` lines) without the modules it filled, so their LFS files get the full
+# checkout. wt_dirty_count reads such a module as idle, and `submodule update` skips it when its
+# HEAD is already the recorded commit, rc 0 and still empty. A clone that lacks the recorded commit
+# (HEAD on its default branch) is left empty for wt_empty_submodules to name.
+wt_fill_unfilled() {
+  local sub l filled=$'\n'
+  while IFS=$'\t' read -r _ sub; do
+    wt_submodule_unfilled "$1/$sub" || continue
+    [ "$(git -C "$1/$sub" rev-parse -q --verify HEAD)" = "$(git -C "$1" rev-parse -q --verify "HEAD:$sub")" ] || continue
+    GIT_LFS_SKIP_SMUDGE=1 git -C "$1/$sub" reset --quiet --hard HEAD >&2 && filled+="$sub"$'\n'
+  done < <(wt_submodule_list "$1")
+  while IFS= read -r l; do
+    [ -z "$l" ] || [[ $filled == *$'\n'"${l% *}"$'\n'* ]] || printf '%s\n' "$l"
+  done <<<"$2"
+}
+
 # wt_recycle <path> <n> <base> -- put an idle worktree on a new branch (wt_branch_name) at <base>.
 #
 # In place rather than reap + add: the tree is clean, so a switch loses nothing tracked, and
@@ -228,7 +246,7 @@ wt_recycle() {
   # (asset-library: 28k LFS files, 20s+); given paths it is 0.07s. wt_reap_reason already
   # proved the tree clean, so an unmoved file holds nothing its last checkout did not fill in.
   # A module with no recorded HEAD (initialised by this update) gets the full checkout.
-  local heads empty=''
+  local heads empty='' updated=1
   wt_heal_submodule_urls "$path"
   heads=$(git -C "$path" submodule foreach --quiet --recursive \
     'printf "%s %s\n" "$displaypath" "$(git rev-parse HEAD)"' 2>/dev/null)
@@ -248,22 +266,8 @@ wt_recycle() {
     git fetch --quiet --no-tags "$WT_MAIN/$displaypath" "+$sha1:refs/wt/main" >/dev/null 2>&1 || true' >&2
   # Over the host's own credentials (host_creds): a submodule's clone reads none of its
   # superproject's config, so on razer-laptop every recycle of a tree with an empty submodule failed.
-  local updated=1 sub l kept
   host_creds env GIT_LFS_SKIP_SMUDGE=1 git -C "$path" submodule update --recursive --quiet >&2 || updated=0
-  # A module cloned but never checked out (wt_submodule_unfilled) reads as idle to wt_dirty_count,
-  # and `update` skips it when its HEAD is already the recorded commit, rc 0 and still empty. Check
-  # it out here, and drop it from <heads> so the LFS step below gives it the full checkout. Only
-  # at that recorded commit: a clone that lacks it (HEAD on its default branch) stays empty.
-  while IFS=$'\t' read -r _ sub; do
-    wt_submodule_unfilled "$path/$sub" || continue
-    [ "$(git -C "$path/$sub" rev-parse -q --verify HEAD)" = "$(git -C "$path" rev-parse -q --verify "HEAD:$sub")" ] || continue
-    GIT_LFS_SKIP_SMUDGE=1 git -C "$path/$sub" reset --quiet --hard HEAD >&2 || continue
-    kept=''
-    while IFS= read -r l; do
-      [ "${l% *}" = "$sub" ] || kept+="$l"$'\n'
-    done <<<"$heads"
-    heads=$kept
-  done < <(wt_submodule_list "$path")
+  heads=$(wt_fill_unfilled "$path" "$heads")
   empty=$(wt_empty_submodules "$path")
   [ "$updated" = 1 ] || [ -n "$empty" ] || panel_warn "submodules in $path are not at $base; run git submodule update there"
   if panel_have git-lfs; then
