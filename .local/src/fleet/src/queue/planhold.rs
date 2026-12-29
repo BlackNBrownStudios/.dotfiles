@@ -12,7 +12,7 @@ use super::plan;
 use super::planfile;
 use super::planrun::{By, Run, R};
 use super::planscan;
-use super::plantakes;
+use super::plantakes::{self, Worked};
 use super::store;
 use super::story;
 use super::writers;
@@ -199,60 +199,35 @@ impl Run<'_> {
         self.promoted_holder(r, phases)
     }
 
-    /// The live item that works every row a fresh phase takes holds the phase: filed beside it, the
-    /// phase started a second session on the same work while it ran (ar-11954). Some rows worked, not
-    /// all: the phase stays fresh and waits after their items (`taken_by`). Empty when no taken row is
-    /// worked. An item is matched by the row's id, since its `row:` names the board and the board feed
-    /// the project, and an item of this plan is a sibling phase, not the row's own work.
+    /// The live item that works every row a fresh phase takes holds it, since filed beside it the phase
+    /// ran a second session on the same work (ar-11954); one with some rows worked waits after their
+    /// items (`taken_by`). Empty when the phase is the plan's to file.
     fn taken_holder(&mut self, slug: &str, phases: &str) -> String {
-        let ids: Vec<String> = plantakes::rows(&self.ranked, slug)
-            .iter()
-            .map(|r| r.rsplit(':').next().unwrap_or(r).to_ascii_lowercase())
-            .collect();
-        if ids.is_empty() {
+        let rows = plantakes::rows(&self.ranked, slug).to_vec();
+        if rows.is_empty() {
             return String::new();
         }
         let items = owners::active_items(&self.s.dir);
-        let id_of = |w: &str| w.rsplit(':').next().unwrap_or(w).to_ascii_lowercase();
-        let me = add::env("AGENT_QUEUE_ITEM").unwrap_or_default();
-        let (mut by, mut all): (Vec<String>, bool) = (Vec::new(), true);
-        for id in &ids {
-            let own = items.iter().find(|it| {
-                it.slug != slug
-                    && !it.names_plan(&self.planf)
-                    && std::iter::once(it.row.as_str())
-                        .chain(it.takes.split_whitespace())
-                        .any(|w| !w.is_empty() && id_of(w) == *id)
-            });
-            match own {
-                Some(it) if !by.contains(&it.slug) => by.push(it.slug.clone()),
-                Some(_) => {}
-                None => all = false,
+        match plantakes::worked(&rows, &items, slug, &self.planf) {
+            Worked::Free => String::new(),
+            Worked::Held(o) => {
+                eprintln!(
+                    "agent-queue: phase {phases} of {} takes {}, which {o} already works: no second item",
+                    self.planf,
+                    rows.join(" ")
+                );
+                o
+            }
+            Worked::Wait(by) => {
+                eprintln!(
+                    "agent-queue: phase {phases} of {} takes rows that {} already work: it waits after them",
+                    self.planf,
+                    by.join(" ")
+                );
+                self.taken_by.insert(slug.to_string(), by);
+                String::new()
             }
         }
-        if all && by.len() == 1 {
-            let o = by.remove(0);
-            let who = if o == me {
-                "this session's own item"
-            } else {
-                "a live item"
-            };
-            eprintln!(
-                "agent-queue: phase {phases} of {} takes {}, which {o} ({who}) already works: no second item",
-                self.planf,
-                ids.join(" ")
-            );
-            return o;
-        }
-        if !by.is_empty() {
-            eprintln!(
-                "agent-queue: phase {phases} of {} takes rows that {} already work: it waits after them",
-                self.planf,
-                by.join(" ")
-            );
-            self.taken_by.insert(slug.to_string(), by);
-        }
-        String::new()
     }
 
     /// plan_claimless_holder: the live item `slug` holds the one phase its slug stands for, though it claims

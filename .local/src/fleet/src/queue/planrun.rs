@@ -779,15 +779,7 @@ impl<'a> Run<'a> {
             filed: &self.filed,
         }
         .of(&r.dep, &tk);
-        let wait = self.taken_by.get(s).map_or(wait.clone(), |by| {
-            let mut w: Vec<&str> = wait.split(',').filter(|w| !w.is_empty()).collect();
-            w.extend(
-                by.iter()
-                    .map(String::as_str)
-                    .filter(|b| !wait.split(',').any(|x| x == *b)),
-            );
-            w.join(",")
-        });
+        let wait = plantakes::wait_also(&wait, self.taken_by.get(s));
         self.pend = pend;
         if let Some(by) = self.holder.get(s).cloned().filter(|b| !b.is_empty()) {
             self.kept_holder(s, &by, ph);

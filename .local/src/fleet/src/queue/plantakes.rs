@@ -2,6 +2,7 @@
 //! inherits from it, the why and hold of one phase, and what a phase waits on.
 
 use super::addops::die;
+use super::owners::Item;
 use super::planrun::By;
 use super::story::{self, Notes};
 use super::waiting::waiting_gate;
@@ -123,6 +124,53 @@ pub(super) fn ids<'a>(ranked: &'a [Rank], slug: &str) -> &'a str {
 /// The open or started rows the phase takes, as `<board>:<id>`.
 pub(super) fn rows<'a>(ranked: &'a [Rank], slug: &str) -> &'a [String] {
     of(ranked, slug).map_or(&[], |r| r.rows.as_slice())
+}
+
+/// Who works the rows a phase takes (ar-11954): `Held` by the one live item that works them all, so no
+/// second item is filed beside it; `Wait` after the items that work some; `Free` when none works any.
+#[derive(Debug, PartialEq)]
+pub(super) enum Worked {
+    Free,
+    Held(String),
+    Wait(Vec<String>),
+}
+
+/// The live items of `items` that work the taken `rows` (`<board>:<id>`) of the phase `slug` of `plan`. An
+/// item is matched by row id, on its `row:` or `takes:`, since its `row:` names the board and the board
+/// feed the project; an item of this plan is a sibling phase, not the row's own work.
+pub(super) fn worked(rows: &[String], items: &[Item], slug: &str, plan: &str) -> Worked {
+    let id_of = |w: &str| w.rsplit(':').next().unwrap_or(w).to_ascii_lowercase();
+    let (mut by, mut all): (Vec<String>, bool) = (Vec::new(), !rows.is_empty());
+    for id in rows.iter().map(|r| id_of(r)) {
+        let own = items.iter().find(|it| {
+            it.slug != slug
+                && !it.names_plan(plan)
+                && std::iter::once(it.row.as_str())
+                    .chain(it.takes.split_whitespace())
+                    .any(|w| !w.is_empty() && id_of(w) == id)
+        });
+        match own {
+            Some(it) if !by.contains(&it.slug) => by.push(it.slug.clone()),
+            Some(_) => {}
+            None => all = false,
+        }
+    }
+    match (all, by.len()) {
+        (_, 0) => Worked::Free,
+        (true, 1) => Worked::Held(by.remove(0)),
+        _ => Worked::Wait(by),
+    }
+}
+
+/// `wait` (a comma list) with each of `by` it lacks added after it.
+pub(super) fn wait_also(wait: &str, by: Option<&Vec<String>>) -> String {
+    let mut w: Vec<&str> = wait.split(',').filter(|w| !w.is_empty()).collect();
+    for b in by.into_iter().flatten() {
+        if !w.contains(&b.as_str()) {
+            w.push(b);
+        }
+    }
+    w.join(",")
 }
 
 /// The gates that hold a row the phase takes in Waiting, space-separated, empty with none.
@@ -330,6 +378,48 @@ mod tests {
             held(&rank(&n, &items, "normal", "/p.md").unwrap(), "p-p1"),
             ""
         );
+    }
+
+    fn it(slug: &str, head: &str) -> Item {
+        Item::parse("running", &format!("slug: {slug}\n{head}\n---\nt\n")).unwrap()
+    }
+
+    #[test]
+    fn a_phase_whose_taken_rows_one_live_item_works_is_that_items_and_a_partly_worked_one_waits() {
+        let rows = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // A row's `row:` names its board (ar), the board feed its project (dotfiles): one row by its id.
+        let items = [
+            it("ar-11922", "row: ar:ar-11922"),
+            it("other", "takes: dotfiles:ar-7"),
+            it("p-p3", "row: ar:ar-9\nplan: /x/plans/p.md"),
+        ];
+        let w = |r: &[&str], slug: &str| worked(&rows(r), &items, slug, "/x/plans/p.md");
+        assert_eq!(
+            w(&["dotfiles:ar-11922"], "p-p6"),
+            Worked::Held("ar-11922".into())
+        );
+        assert_eq!(w(&["dotfiles:ar-7"], "p-p6"), Worked::Held("other".into()));
+        assert_eq!(
+            w(&["dotfiles:ar-11922", "dotfiles:ar-5"], "p-p6"),
+            Worked::Wait(vec!["ar-11922".into()])
+        );
+        assert_eq!(
+            w(&["dotfiles:ar-11922", "dotfiles:ar-7"], "p-p6"),
+            Worked::Wait(vec!["ar-11922".into(), "other".into()])
+        );
+        // NEGATIVE CONTROLS: a row nobody works, a sibling phase of the plan, the phase's own item.
+        assert_eq!(w(&["dotfiles:ar-5"], "p-p6"), Worked::Free);
+        assert_eq!(w(&["dotfiles:ar-9"], "p-p6"), Worked::Free);
+        assert_eq!(w(&["dotfiles:ar-11922"], "ar-11922"), Worked::Free);
+        assert_eq!(w(&[], "p-p6"), Worked::Free);
+    }
+
+    #[test]
+    fn a_partly_worked_phase_waits_after_its_owners_once_each() {
+        let by = vec!["a".to_string(), "b".to_string()];
+        assert_eq!(wait_also("", Some(&by)), "a,b");
+        assert_eq!(wait_also("x,a", Some(&by)), "x,a,b");
+        assert_eq!(wait_also("x", None), "x");
     }
 
     #[test]
