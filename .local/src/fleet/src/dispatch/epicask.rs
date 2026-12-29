@@ -119,7 +119,7 @@ fn asked(root: &Path, key: &str) -> bool {
 }
 
 /// How much of the last check's note the context quotes.
-const NOTE_CHARS: usize = 800;
+const NOTE_CHARS: usize = 800; // mechanism: a quote length that keeps the ask readable, no operator choice
 
 /// The answer to recommend and why: refile when the note names a gap (a mention that is not "no gap"),
 /// else close, since nothing is left to refile.
