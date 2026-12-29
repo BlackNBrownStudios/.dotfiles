@@ -462,7 +462,8 @@ impl Gate {
     }
 
     /// Why a trainee's free provider may not see the row: its repo is not public, its words match the
-    /// repo's secret words, or it names a file the sandbox cannot build.
+    /// repo's secret words, it names a file the sandbox cannot build, or, in a repo with a cargo or
+    /// npm tree, it names no file the sandbox can build.
     fn public_why(&self, it: &Value) -> Option<String> {
         let repo = self.repo_path(&first_text(it, &["project"]));
         if !listed(&self.repos, &repo) {
@@ -493,6 +494,7 @@ impl Gate {
             }
         }
         let tree = self.tree(&repo);
+        let mut names_one = false;
         for word in row_paths(&text, &tree.cmds) {
             let files = self.named(&repo, &word);
             if files.is_empty() {
@@ -506,8 +508,13 @@ impl Gate {
                     "it names {f}, which is no markdown file, nor a shell or bats file outside a cargo or npm tree"
                 ));
             }
+            names_one = true;
         }
-        None
+        // In a repo with a cargo or npm tree, a row that names no file mostly needs one there, a .yml
+        // or another repo: 9 of 13 such trainee runs 2026-12-22..29 ended blocked (ar-11912).
+        (!names_one && !tree.manifests.is_empty()).then(|| {
+            format!("it names no file the sandbox can build, and {repo} holds a cargo or npm tree")
+        })
     }
 
     /// Why an item with no points is not sized for a trainee: its size, else its task's #size/
@@ -698,5 +705,63 @@ mod tests {
         assert!(file_ok("/nowhere", "crates/run.sh", &trees));
         assert!(!file_ok("/nowhere", "run.sh", &[".".to_string()]));
         assert!(!file_ok("/nowhere", "a/b.rs", &trees));
+    }
+
+    /// A committed git repo in the temp dir holding `files` and a secret-words file.
+    fn scratch_repo(tag: &str, files: &[(&str, &str)]) -> String {
+        let dir = std::env::temp_dir().join(format!("trainee-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tokens = (".githooks/sensitive-tokens.txt", "secretword\n");
+        for (f, body) in files.iter().chain([&tokens]) {
+            let path = dir.join(f);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
+        }
+        let r = dir.to_str().unwrap().to_string();
+        for a in [
+            &["init", "-q"][..],
+            &["add", "-A"],
+            &["commit", "-qm", "base"],
+        ] {
+            let mut git = std::process::Command::new("git");
+            git.args(["-C", &r, "-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(a);
+            let ok = crate::status(&mut git).is_ok_and(|s| s.success());
+            assert!(ok, "git {a:?}");
+        }
+        r
+    }
+
+    /// Why the public check refuses a row of project game, whose checkout is `repo`, with `task`.
+    fn public(repo: &str, task: &str) -> Option<String> {
+        let mut gate = Gate::of_kinds("{}");
+        gate.repos = repo.to_string();
+        gate.projects = json::parse(&format!(r#"{{"paths":{{"{repo}":"game"}}}}"#)).unwrap();
+        let it = format!(r#"{{"project":"game","title":"{task}","task":"{task}"}}"#);
+        gate.public_why(&json::parse(&it).unwrap())
+    }
+
+    #[test]
+    fn a_row_naming_no_buildable_file_is_refused_in_a_cargo_or_npm_repo() {
+        let script = ("scripts/setup", "#!/usr/bin/env bash\necho hi\n");
+        let r = scratch_repo(
+            "nofile",
+            &[script, ("README.md", "# r\n"), ("crate/Cargo.toml", "")],
+        );
+        let refused =
+            format!("it names no file the sandbox can build, and {r} holds a cargo or npm tree");
+        assert_eq!(public(&r, "fix the menu"), Some(refused.clone()));
+        // A word the repo does not track is no file either.
+        assert_eq!(public(&r, "fix the .fact in state.json"), Some(refused));
+        // NEGATIVE CONTROL: a row naming a shell script or a README outside the tree passes.
+        assert_eq!(public(&r, "fix scripts/setup"), None);
+        assert_eq!(public(&r, "fix README.md"), None);
+        // With no manifest in the repo, a row that names no file still passes (ar-4739).
+        let bare = scratch_repo("nofile-bare", &[script]);
+        assert_eq!(public(&bare, "fix the menu"), None);
+        for d in [r, bare] {
+            let _ = std::fs::remove_dir_all(d);
+        }
     }
 }

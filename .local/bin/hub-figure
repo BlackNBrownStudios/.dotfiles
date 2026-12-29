@@ -131,3 +131,4 @@ out="$(serve)"
 [ -n "$out" ] || out='?'
 echo "$out"
 [ "$out" != '?' ]
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: views

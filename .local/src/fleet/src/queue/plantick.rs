@@ -1,13 +1,13 @@
 //! The one writer of a plan's ticks. `move <slug> done --status ok` ticks each plan box the close
-//! landed, whoever closes: agent-land, fleet-dispatch or a session. What is due is what plan-drift
-//! would name for the item (planscan::landed_by), so the tick and that check cannot disagree. The
-//! close owns it because a closer that ticks in a step of its own can die before that step, or have
-//! the close reach another machine without the tick, and plan-drift reads the open box as a skipped
-//! one there (queue-plan-drift, ar-10505).
+//! landed, whoever closes: agent-land, fleet-dispatch or a session. The box is found by the board row
+//! the item works (planscan::landed_by: the line that carries its `<!-- row:<id> -->`), so a line
+//! reworded, moved or renumbered while the item ran is still the one ticked. The close owns it because
+//! a closer that ticks in a step of its own can die before that step, or have the close reach another
+//! machine without the tick (ar-10505).
 //!
-//! `agent-queue plan-tick` is the same write for a box the item does not name: the one agent-land
-//! is given by `--plan --phase`, or a taken row's brief names. The store op `plan-tick-taken` is the
-//! write for a box whose taken rows other work closed ([`tick_taken`]).
+//! `agent-queue plan-tick --phase` is the same write for a session's own plan, which no queue item
+//! names: the one agent-land is given by `--plan --phase`. The store op `plan-tick-taken` is the write
+//! for a box whose taken rows other work closed ([`tick_taken`]).
 
 use super::addops::die;
 use super::planfile;
@@ -23,7 +23,7 @@ use std::io;
 use std::path::Path;
 
 /// Ticks each box `item`, a done item file, landed. A plan that cannot be locked or written is a
-/// warning, never a failed close: plan-drift still reads the open box.
+/// warning, never a failed close.
 pub(super) fn tick(item: &Path) {
     let Ok(text) = fs::read(item) else { return };
     for l in planscan::landed_by(&String::from_utf8_lossy(&text)) {
@@ -211,8 +211,7 @@ fn names_pr(name: &str, proof: &str) -> bool {
             .any(|(i, _)| !name[i + tag.len()..].starts_with(|c: char| c.is_ascii_digit()))
 }
 
-const USAGE: &str =
-    "usage: agent-queue plan-tick <plan> <proof> (--n <N> | --phase <words>) [--dry-run]";
+const USAGE: &str = "usage: agent-queue plan-tick <plan> <proof> --phase <words> [--dry-run]";
 const SHUT: i32 = 3; // mechanism: the exit contract usage.txt documents for plan-tick
 const UNNAMED: i32 = 4; // mechanism: the exit contract usage.txt documents for plan-tick
 
@@ -228,10 +227,6 @@ pub fn plan_tick(args: &[String]) -> i32 {
         return die(USAGE.to_string());
     };
     let pick = match flag.as_str() {
-        "--n" => match words.parse() {
-            Ok(n) => Pick::Number(n),
-            Err(_) => return die(USAGE.to_string()),
-        },
         "--phase" if !words.is_empty() => Pick::Named(words),
         _ => return die(USAGE.to_string()),
     };

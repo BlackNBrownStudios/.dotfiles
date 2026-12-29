@@ -51,7 +51,7 @@ fn the_tick_names_its_phase_to_plan_tick_and_a_plan_with_a_phase_left_closes_no_
     );
     let c = Script::new();
     c.ok(TICK, "");
-    let mut l = landed("one", "{}", &p, "1. first");
+    let l = landed("one", "{}", &p, "1. first");
     l.tick();
     assert_eq!(c.log(), [format!("{TICK} {p} o/r#42 --phase 1. first")]);
 }
@@ -67,7 +67,7 @@ fn the_plans_rows_close_with_the_prs_proof_once_its_last_phase_is_ticked() {
     );
     let c = Script::new();
     c.ok(TICK, "").ok(CLOSE, "");
-    let mut l = landed("two", "{}", &p, "2. last");
+    let l = landed("two", "{}", &p, "2. last");
     l.tick();
     // each id once, lower case: close-merged finds each row's board and lane, and says one that is no open row
     assert_eq!(
@@ -97,7 +97,7 @@ fn a_deferred_phase_or_a_superseded_plan_leaves_the_plans_rows_open_3466() {
         let p = plan(&s, name, text);
         let c = Script::new();
         c.ok(TICK, "");
-        let mut l = landed("ship", "{}", &p, "2. last");
+        let l = landed("ship", "{}", &p, "2. last");
         l.tick();
         assert_eq!((c.count(TICK), c.count(CLOSE)), (1, 0), "{name}");
     }
@@ -115,7 +115,7 @@ fn a_close_merged_that_fails_after_the_merge_is_a_line_and_the_plan_still_ticks_
     // reaches close_plan_rows), and the landing goes on.
     let c = Script::new();
     c.ok(TICK, "").on(CLOSE, 75, "", "");
-    let mut l = landed("ship", "{}", &p, "1. only");
+    let l = landed("ship", "{}", &p, "1. only");
     l.tick();
     assert_eq!(c.log()[1], close_of("ship", "ar-9"));
     let ids = ["ar-9".to_string()];

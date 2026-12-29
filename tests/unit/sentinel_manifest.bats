@@ -466,7 +466,7 @@ EOF
 @test "--strict refuses confirm: 1 on a probe of a synced store, whatever its confirm_why (ar-11187)" {
   # queue-plan-drift said "a line it prints stands until someone ticks the box"; the tick was in transit.
   local cmd
-  for cmd in 'agent-queue plan-drift' '"$HOME/.local/bin/agent-hold" aged' 'kblab ask list' \
+  for cmd in 'agent-queue list' '"$HOME/.local/bin/agent-hold" aged' 'kblab ask list' \
     'fleet-bench chain --check lag' 'fleet-dispatch class-starved' 'ls ~/.agent/plans/x.md' \
     'grep -c x ~/.notes/lab/projects/agent-board.md' 'ls "$AGENT_STORE_DIR/queue"'; do
     legible; without probe; without target; without expect_status

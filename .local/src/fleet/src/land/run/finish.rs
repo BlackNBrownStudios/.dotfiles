@@ -270,7 +270,7 @@ impl Land {
             format!("merged={}", merges.oids()),
         ];
         args.push(format!("partial={marker}"));
-        args.extend(self.next_open(&merges).map(|n| format!("open_pr={n}")));
+        args.push(format!("open_pr={}", self.next_open(&merges)));
         if !c.partial {
             args.push(format!("closing_pr={}", c.pr_ref));
         }
@@ -331,37 +331,16 @@ impl Land {
         Ok(Merges(all))
     }
 
-    /// The `open_pr:` this landing leaves, None to leave it as it is. A full one ends it. A partial one merged the PR
-    /// the item::record_open gate put there, so it hands it on to the PR that held it before while its forge reads it
-    /// open, or to one `pr:` lists still open: an `open_pr:` on a merged PR parks the item in review on it (ar-9167).
-    /// One another run set during the checks stays.
-    fn next_open(&self, merges: &Merges) -> Option<String> {
+    /// The `open_pr:` this landing leaves. A full one ends it. A partial one takes out the PR it merged, which keeps the
+    /// item's others, less the finished ones, and adds each `pr:` lists still open: an `open_pr:` on a merged PR parks the
+    /// item in review on it (ar-9167). The store edits the list under its lock, so one another run set stays (ar-11430).
+    fn next_open(&self, merges: &Merges) -> String {
         let c = &self.c;
-        let own = |r: &str| r == c.pr_ref || r == c.pr;
         if !c.partial {
-            return Some(String::new());
+            return String::new();
         }
-        let cur = c.of("open_pr");
-        if !cur.is_empty() && !own(&cur) {
-            return None;
-        }
-        let next = &self.prior_open;
-        let merged = |r: &str| merges.0.iter().any(|(m, oid)| m == r && oid.is_some());
-        let live = |r: &str| {
-            let dir = c.forge_pr(&["dir", r]).unwrap_or_default();
-            c.forge_pr(&["view", r, &dir, "state,mergeCommit", ".state"])
-                .is_ok_and(|s| s == "OPEN")
-        };
-        if !next.is_empty() && !own(next) && !merged(next) && live(next) {
-            return Some(next.clone());
-        }
-        Some(
-            merges
-                .open()
-                .first()
-                .map(|r| r.to_string())
-                .unwrap_or_default(),
-        )
+        let adds: String = merges.open().iter().map(|r| format!(" +{r}")).collect();
+        format!("-{}{adds}{}", c.pr_ref, item::gone_prs(c, &self.sup_ref))
     }
 
     /// The item's row closes with this PR as proof, unless another open item works it.
@@ -473,47 +452,30 @@ impl Land {
         r.rc
     }
 
-    /// The boxes this PR ticks, each by the one writer. The PR is merged, so one that cannot be ticked is a line.
-    fn tick(&mut self) {
-        let (plan, phase, pr_ref) = (
-            self.c.plan.clone(),
-            self.c.phase.clone(),
-            self.c.pr_ref.clone(),
-        );
-        if !plan.is_empty() {
-            match self.plan_tick(&plan, ["--phase", &phase]) {
-                0 => {
-                    if !self.c.stub.is_empty() && self.plan_tick(&self.c.stub, ["--phase", &phase]) != 0 {
-                        println!("plan: could not tick the stub {}", self.c.stub);
-                    }
-                    println!("plan: ticked \"{phase}\"");
-                    self.close_plan_rows();
-                }
-                TICK_SHUT | TICK_UNNAMED => {
-                    println!("plan: no open line of {plan} matches \"- [ ] {phase}\" (a P<N> label by its number): tick it by hand");
-                }
-                _ => println!(
-                    "plan: could not tick \"{phase}\" in {plan}: agent-queue plan-tick {} {} --phase {}",
-                    crate::quoted(&plan),
-                    crate::quoted(&pr_ref),
-                    crate::quoted(&phase)
-                ),
-            }
-        }
-        if self.beside() {
+    /// The box of a session's own plan that --plan --phase names (the item's phases its close ticked). The PR is merged,
+    /// so one that cannot be ticked is a line.
+    fn tick(&self) {
+        let (plan, phase) = (&self.c.plan, &self.c.phase);
+        if plan.is_empty() {
             return;
         }
-        for (file, n) in std::mem::take(&mut self.land_phases) {
-            match self.plan_tick(&file, ["--n", &n]) {
-                0 => {
-                    println!("plan: ticked phase {n} of {file}");
-                    self.c.plan = file;
-                    self.close_plan_rows();
+        match self.plan_tick(plan, ["--phase", phase]) {
+            0 => {
+                if !self.c.stub.is_empty() && self.plan_tick(&self.c.stub, ["--phase", phase]) != 0 {
+                    println!("plan: could not tick the stub {}", self.c.stub);
                 }
-                TICK_SHUT => {}
-                TICK_UNNAMED => println!("plan: phase {n} of {file} is not one line there, or the plan is gone; left as is"),
-                _ => println!("plan: could not tick phase {n} of {file}: agent-queue plan-tick {file} {pr_ref} --n {n}"),
+                println!("plan: ticked \"{phase}\"");
+                self.close_plan_rows();
             }
+            TICK_SHUT | TICK_UNNAMED => {
+                println!("plan: no open line of {plan} matches \"- [ ] {phase}\" (a P<N> label by its number): tick it by hand");
+            }
+            _ => println!(
+                "plan: could not tick \"{phase}\" in {plan}: agent-queue plan-tick {} {} --phase {}",
+                crate::quoted(plan),
+                crate::quoted(&self.c.pr_ref),
+                crate::quoted(phase)
+            ),
         }
     }
 }

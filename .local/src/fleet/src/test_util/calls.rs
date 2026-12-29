@@ -1,12 +1,14 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
-//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op), agent-land's read of the
-//! head's workflow directories (`git ls-tree`, `Land::has_workflows`) and its board reads and closes (`notes`,
-//! `land::run::record`) made on its thread answers from the script in place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call and each
-//! wait is logged in order, as `<program> <args>` and `sleep <secs>`. A thread with no script runs everything for real,
-//! so tests on other threads are untouched.
+//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op), agent-land's git reads of
+//! the checkout (`git ls-tree`, `git rev-parse --show-toplevel`; `land::run::git_read`) and its board reads and closes
+//! (`notes`, `land::run::record`) made on its thread answers from the script in place of running, and agent-land's
+//! waits (`land::pr::pause`) return at once. Each call and each wait is logged in order, as `<program> <args>` and
+//! `sleep <secs>`. A variable the script sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats
+//! `VAR=x run` set it for one run; agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A thread with
+//! no script runs everything for real, so tests on other threads are untouched.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 /// One scripted answer: the exit, stdout and stderr.
 #[derive(Clone)]
@@ -26,6 +28,7 @@ struct Rule {
 struct State {
     rules: Vec<Rule>,
     log: Vec<String>,
+    env: HashMap<String, String>,
 }
 
 thread_local! {
@@ -66,6 +69,16 @@ impl Script {
     /// A call whose line holds NEEDLE prints OUT and exits 0.
     pub(crate) fn ok(&self, needle: &str, out: &str) -> &Script {
         self.on(needle, 0, out, "")
+    }
+
+    /// `crate::var(K)` reads V on this thread, "" being set and empty, until the script drops.
+    pub(crate) fn env(&self, k: &str, v: &str) -> &Script {
+        HELD.with(|h| {
+            let mut h = h.borrow_mut();
+            let st = h.as_mut().expect("a held script");
+            st.env.insert(k.into(), v.into());
+        });
+        self
     }
 
     /// Every call and wait so far, in order.
@@ -121,6 +134,11 @@ pub(crate) fn answer(program: &str, args: &[String]) -> Option<Reply> {
     })
 }
 
+/// What this thread's script set K to, None when it holds no script or the script left K alone.
+pub(crate) fn var(k: &str) -> Option<String> {
+    HELD.with(|h| h.borrow().as_ref().and_then(|st| st.env.get(k).cloned()))
+}
+
 /// Whether this thread's script takes a wait of SECS, logged as `sleep <secs>`, in place of sleeping.
 pub(crate) fn napped(secs: u64) -> bool {
     HELD.with(|h| {
@@ -144,11 +162,14 @@ mod tests {
         assert_eq!(call(&["pr", "view", "42"]), "MERGED");
         assert_eq!(call(&["pr", "view", "42"]), "MERGED");
         assert!(napped(60));
+        s.env("AGENT_QUEUE_ITEM", "ship");
+        assert_eq!(var("AGENT_QUEUE_ITEM").as_deref(), Some("ship"));
+        assert_eq!(var("NOT_SCRIPTED"), None);
         assert_eq!(s.count("gh pr view 42"), 3);
         assert_eq!(s.sleeps(), ["sleep 60"]);
         drop(s);
         // NEGATIVE CONTROL: with no script held, nothing is answered and no wait is taken.
-        assert!(answer("gh", &[]).is_none() && !napped(1));
+        assert!(answer("gh", &[]).is_none() && !napped(1) && var("AGENT_QUEUE_ITEM").is_none());
     }
 
     #[test]

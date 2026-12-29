@@ -46,3 +46,4 @@ autohide_apply() {
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 
 autohide_apply
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

@@ -131,3 +131,4 @@ cause_key() {
   t=${BASH_REMATCH[1]//=/\\x} a=${BASH_REMATCH[2]//=/\\x} r=${BASH_REMATCH[3]//+/ }
   printf '%b(%b): %b\n' "$t" "$a" "${r//=/\\x}"
 }
+# Rust or bash: Rust: a Rust twin already holds the rule, so the lib goes with its last bash reader | carried by: outbox: delete each shared rule lib with a Rust twin | system: telemetry

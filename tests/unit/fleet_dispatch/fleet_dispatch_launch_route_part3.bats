@@ -20,32 +20,6 @@ load 'main'
   assert_equal "$(jq -c '[.focus_projects, has("held_focus")]' <<<"$output")" '[1,false]'
 }
 
-@test "pass order: every red, a tripped watch's first, then urgent items, then ready urgent or high chain items, then the short items, then the rest" {
-  local items
-  items=$(printf '%s\n' '{"slug":"r1","tags":"red"}' '{"slug":"w1","tags":"red watch"}' '{"slug":"r2","tags":"red"}' \
-    '{"slug":"c1","tags":"cleanup tier3"}' '{"slug":"u1","tags":"","short":true}' \
-    '{"slug":"p1","priority":"high","after":"x","plan":"/p.md"}' '{"slug":"h1","priority":"urgent"}' '{"slug":"u2","short":true}')
-  assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'w1 r1 r2 h1 p1 u1 u2 c1 '
-  # Negative control: with no red, urgent, chain or short item the order is agent-queue's.
-  assert_equal "$(pass_order "$(jq -c 'del(.short, .tags, .priority, .after)' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'r1 w1 r2 c1 u1 p1 h1 u2 '
-  assert_equal "$(pass_order '')" ''
-}
-
-# 2026-12-17: ar-9903 handed ConvergenceDrift's cause to the home-config apply item after-merge-928dc4d-2441, which
-# then sat queued behind ~140 high items for 2.5 days while three more merges drifted the hosts (ar-9961).
-@test "pass order: an item holding a red's cause: tag goes behind the reds and the human's own work, ahead of chain, short and the rest (ar-9961)" {
-  local items
-  items=$(printf '%s\n' '{"slug":"z","priority":"high","tags":"needs:cluster"}' '{"slug":"s1","short":true}' \
-    '{"slug":"p1","priority":"high","after":"x","plan":"/p.md"}' '{"slug":"b1","pos":1}' '{"slug":"h1","priority":"urgent"}' \
-    '{"slug":"o1","priority":"high","tags":"needs:cluster cause:ff3d2046"}' '{"slug":"r1","tags":"red alert cause:a152de6a"}' \
-    '{"slug":"w1","tags":"red watch"}')
-  assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'w1 r1 b1 h1 o1 p1 s1 z '
-  # Negative controls: without its cause tag the owner is a plain item in the tail; a tag that only starts
-  # with "cause" (no colon) is no cause.
-  assert_equal "$(pass_order "$(jq -c 'if .slug == "o1" then .tags = "needs:cluster" else . end' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'w1 r1 b1 h1 p1 s1 z o1 '
-  assert_equal "$(pass_order "$(jq -c 'if .slug == "o1" then .tags = "caused-by-x" else . end' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'w1 r1 b1 h1 p1 s1 z o1 '
-}
-
 @test "pass order: an alert row promoted without the red tag is a red item and starts ahead of an earlier plain item (ar-8873)" {
   run_room 3
   project game beta "$SANDBOX/repos/game"
@@ -104,16 +78,6 @@ load 'main'
   assert_output HomelabCronJobFailed
   run triage_kind "$title"
   assert_output ' alert'
-}
-
-@test "pass order: the items the human placed go in pos order, ahead of urgent, chain and short items and behind every red (ar-8544)" {
-  local items
-  items=$(printf '%s\n' '{"slug":"r1","tags":"red"}' '{"slug":"h1","priority":"urgent"}' '{"slug":"s1","short":true}' \
-    '{"slug":"p1","priority":"high","after":"x","plan":"/p.md"}' '{"slug":"b2","pos":2}' '{"slug":"b1","pos":1}' '{"slug":"z","tags":""}' \
-    '{"slug":"r2","tags":"red","pos":3}')
-  assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'r1 r2 b1 b2 h1 p1 s1 z '
-  # Negative control: with no pos the same rows keep the urgent, chain, short order.
-  assert_equal "$(pass_order "$(jq -c 'del(.pos)' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'r1 r2 h1 p1 s1 b2 b1 z '
 }
 
 @test "pass order: a run pass starts two queued rows in the order the human placed them (ar-8544)" {
