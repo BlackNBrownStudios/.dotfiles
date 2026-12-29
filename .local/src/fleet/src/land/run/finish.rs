@@ -519,7 +519,7 @@ impl Land {
 }
 
 #[cfg(test)]
-mod plan;
+mod plan_tests;
 
 #[cfg(test)]
 mod tests {
