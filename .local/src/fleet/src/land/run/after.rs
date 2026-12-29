@@ -671,8 +671,9 @@ impl Land {
     }
 
     /// A deploy step no job runs (WHY: prose, or a runner the queue refuses) is a row of its own on the project's agent
-    /// board, its `at:` hold an `#at/` gate there and its cluster need `#needs/cluster`: the queue refuses a session under an after-deploy slug, since each one
-    /// took a session slot past the cap (ar-12015). A row waits its turn like any work. True when the step has a row,
+    /// board, its `at:` hold an `#at/` gate there and its cluster need `#needs/cluster`: the queue refuses a session
+    /// under an after-deploy slug, since each one took a session slot past the cap (ar-12015). A row waits its turn like
+    /// any work; a project with no agent board gets an outbox line instead (deploy_outbox). True when the step has a row,
     /// added now, waiting in the outbox, or already open; otherwise the add to run by hand is said.
     fn deploy_row(&self, slug: &str, tags: &str, step: &str, why: &str) -> bool {
         let gate: String = tags
@@ -685,8 +686,7 @@ impl Land {
             self.c.pr_ref
         );
         let Some(row) = self.agent_board() else {
-            eprintln!("deploy: {slug} {why}, and project {} has no agent board, so no row was added; file it by hand: {text}", self.c.of("project"));
-            return false;
+            return self.deploy_outbox(slug, why, &text);
         };
         let detail = format!(
             "{} (merge {}) left this step for once its change is live; {why}, so no job runs it",
@@ -714,6 +714,20 @@ impl Land {
                 return false;
             }
         }
+        true
+    }
+
+    /// The step's row TEXT for a project with no agent board, as an outbox line the inbox sweep routes (`#p:` and
+    /// `#agent`), so the step is never only a stderr line. True when the line is in the outbox.
+    fn deploy_outbox(&self, slug: &str, why: &str, text: &str) -> bool {
+        let p = self.c.of("project");
+        let line = format!("#agent #p:{p} {text}");
+        let (rc, out) = super::record::notes(&["outbox", "add", "--", &line]);
+        if rc != 0 {
+            eprintln!("deploy: {slug} {why}, project {p} has no agent board, and the outbox add failed ({}); by hand: notes outbox add -- \"{line}\"", lastline(&out));
+            return false;
+        }
+        println!("deploy: {slug} {why}, and project {p} has no agent board, so it went to the outbox: {line}");
         true
     }
 

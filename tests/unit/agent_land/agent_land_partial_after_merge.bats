@@ -294,6 +294,8 @@ step_cmds() {
   assert_line --regexp "^deploy: after-deploy-42-[0-9a-f]{7}-dotfiles is no one command line, .*check\(deploy\): at:  notes doctor \(left by o/.dotfiles#42\) #high #size/s #needs/cluster$"
   assert_line --regexp "check\(deploy\): at:2026-13-10 notes check \(left by o/.dotfiles#42\) #high #size/s #needs/cluster$"
   assert_line --regexp "check\(deploy\): at:2026-13-01T09:00 notes verify \(left by o/.dotfiles#42\) #high #size/s #needs/cluster$"
+  # with no agent board in the map the row goes to the outbox, never only to stderr (code-review of ar-12015)
+  grep -qF 'notes outbox add -- #agent #p:dotfiles check(deploy): at:  notes doctor (left by o/.dotfiles#42)' "$LOG"
   run cat "$SANDBOX/aq.add"
   assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2026-12-10T09:00 --mode job --run deploy-step $s1 check(deploy): agent-usage burn --since 2026-12-09 (left by o/.dotfiles#42)"
   # a time of day holds as well
