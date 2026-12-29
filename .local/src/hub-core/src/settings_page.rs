@@ -28,7 +28,7 @@ pub const SECTIONS: &[(&str, &str, &[&str])] = &[
     (
         "sessions",
         "Sessions and landing",
-        &["session", "land", "propose", "settings"],
+        &["session", "land", "propose", "notify", "settings"],
     ),
     ("queue", "Queue", &["queue"]),
     ("dispatch", "Dispatch", &["dispatch"]),
