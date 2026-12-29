@@ -14,6 +14,6 @@ for c in "$@"; do
   common="PACKAGES_$c" own="PACKAGES_${c}_DEBIAN"
   for p in ${!common:-} ${!own:-}; do
     p=${PACKAGE_NAME_DEBIAN[$p]:-$p}
-    if apt-cache policy "$p" 2>/dev/null | grep -q '^ *Candidate: [^(]'; then echo "$p"; fi
+    if grep -q '^ *Candidate: [^(]' <<<"$(apt-cache policy "$p" 2>/dev/null)"; then echo "$p"; fi
   done
 done | awk '!seen[$0]++'
