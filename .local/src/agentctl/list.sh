@@ -8,7 +8,7 @@
 list_hold_lead() {
     local held n crit=() self=()
     held=$(runners_held) || return 0
-    printf '%s - no oneshot runner starts until: agent-hold release %s\n' "$held" "$(runners_held_res "$held")"
+    printf '%s - no oneshot runner starts until: kblab hold release %s\n' "$held" "$(runners_held_res "$held")"
     for n in "$@"; do
         [ "$(agent_field "$n" CRITICAL)" = yes ] && crit+=("$n")
         [ "$(agent_field "$n" HOLD_SELF)" = yes ] && self+=("$n")

@@ -435,6 +435,7 @@ mod tests {
             Ok(Said {
                 out: self.filed.clone(),
                 err: vec!["agent-queue: a warning".into()],
+                ..Said::default()
             })
         }
         fn set(&self, slug: &str, pairs: &[String]) -> bool {

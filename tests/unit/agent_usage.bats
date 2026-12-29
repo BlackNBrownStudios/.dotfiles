@@ -19,6 +19,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/prom_lib_curl'
   sandbox_init basic
   export BURN_PEERS=true
 
@@ -309,6 +310,7 @@ wakes_row() { "$AU" wakes --since 3650d --project demo-proj --json | jq -r --arg
 burn_home() {
   rm -rf "$HOME/.claude/projects/-x"; cp -r "$REPO_ROOT/tests/fixtures/burn/home/." "$HOME/"
   export PROM_LIB="$REPO_ROOT/tests/fixtures/burn/prom-stub.sh"
+  prom_lib_curl
 }
 
 burn() {

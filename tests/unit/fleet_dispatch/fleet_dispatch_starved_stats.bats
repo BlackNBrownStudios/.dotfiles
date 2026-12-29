@@ -291,7 +291,7 @@ bats_require_minimum_version 1.5.0
   hold_for 120 'held (agent-hold dispatch) by dotfiles: human: until the next queue is set up, queue item x waits'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_failure
-  assert_output 'Dispatch stopped 2h00m: held by dotfiles: human: until the next queue is set up. Clears with agent-hold release dispatch.'
+  assert_output 'Dispatch stopped 2h00m: held by dotfiles: human: until the next queue is set up. Clears with kblab hold release dispatch.'
 }
 
 @test "stopped: every pass note ahead of the gate is dropped, and a judge budget stop alone clears at its reset" {
