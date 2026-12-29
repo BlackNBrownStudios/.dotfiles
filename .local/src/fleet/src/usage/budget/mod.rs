@@ -53,8 +53,8 @@ use crate::json::{self, Value};
 const UNATTRIBUTED: &str = "unattributed";
 /// hub-core fleet_cost::STALE_SECS; the fleet-budget runner writes every 30 minutes.
 const FILE_STALE_SECS: i64 = 2 * 3600; // mechanism: four missed passes of the 30-minute runner
-const USAGE: &str = "usage: agent-usage budget [-h] [--json] [--write] [{check}]";
-const HELP: &str = "\
+const BUDGET_USAGE: &str = "usage: agent-usage budget [-h] [--json] [--write] [{check}]";
+const BUDGET_HELP: &str = "\
 usage: agent-usage budget [-h] [--json] [--write] [{check}]
 
 what the fleet pays this month, one line per bill, and what each fee carries
@@ -359,9 +359,9 @@ pub fn run(args: &[String]) -> i32 {
     let runner = args.iter().any(|a| a == "--write") && args.first().is_none_or(|a| a != "check");
     let o = match opts(args) {
         Ok(Some(o)) => o,
-        Ok(None) => return super::put(HELP),
+        Ok(None) => return super::put(BUDGET_HELP),
         Err(why) => {
-            eprintln!("{USAGE}\nagent-usage budget: error: {why}");
+            eprintln!("{BUDGET_USAGE}\nagent-usage budget: error: {why}");
             if runner {
                 outcome("FAILED", &format!("agent-usage budget: error: {why}"));
             }
@@ -376,27 +376,9 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     if o.check {
-        let why = check(&now);
-        let text = if why.is_empty() {
-            "budget on pace".to_string()
-        } else {
-            why.join("\n")
-        };
-        let rc = super::put(&format!("{text}\n"));
-        return if why.is_empty() { rc } else { 1 };
+        return run_check(&now);
     }
-    let made = budget(&now).and_then(|d| {
-        let wrote = if o.write { Some(write(&d)?) } else { None };
-        Ok(match (o.json, wrote) {
-            (true, _) => format!("{}\n", d.to_json()),
-            (false, Some(path)) => format!(
-                "wrote {}: {} needs\n",
-                path.display(),
-                d.at("needs").items().len()
-            ),
-            (false, None) => show::text(&d),
-        })
-    });
+    let made = budget(&now).and_then(|d| render(&d, &o));
     match made {
         Ok(out) => {
             if runner {
@@ -417,6 +399,36 @@ pub fn run(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// `budget check`: each reason a line, or "budget on pace"; exit 1 on any reason.
+fn run_check(now: &Now) -> i32 {
+    let why = check(now);
+    let text = if why.is_empty() {
+        "budget on pace".to_string()
+    } else {
+        why.join("\n")
+    };
+    let rc = super::put(&format!("{text}\n"));
+    if why.is_empty() {
+        rc
+    } else {
+        1
+    }
+}
+
+/// What a built budget prints: its JSON, the path `--write` kept, or the table.
+fn render(d: &Value, o: &Opts) -> Result<String, String> {
+    let wrote = if o.write { Some(write(d)?) } else { None };
+    Ok(match (o.json, wrote) {
+        (true, _) => format!("{}\n", d.to_json()),
+        (false, Some(path)) => format!(
+            "wrote {}: {} needs\n",
+            path.display(),
+            d.at("needs").items().len()
+        ),
+        (false, None) => show::text(d),
+    })
 }
 
 /// The runner's verdict, under agentctl only ($AGENTCTL_NAME set).

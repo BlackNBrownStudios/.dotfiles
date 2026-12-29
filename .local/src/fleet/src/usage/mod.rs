@@ -62,7 +62,7 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("budget", budget::run),
 ];
 
-const USAGE: &str = include_str!("usage.txt");
+const USAGE_TEXT: &str = include_str!("usage.txt");
 
 /// The whole command line: a verb in [`VERBS`] runs, no verb or `-h` prints the usage, and an
 /// unknown one is refused with it.
@@ -72,12 +72,12 @@ pub fn cli(args: &[String]) -> i32 {
         None => ("", args),
     };
     if matches!(verb, "" | "-h" | "--help" | "help") {
-        return put(USAGE);
+        return put(USAGE_TEXT);
     }
     match VERBS.iter().find(|(name, _)| *name == verb) {
         Some((_, run)) => run(rest),
         None => {
-            eprint!("agent-usage: unknown command '{verb}'\n{USAGE}");
+            eprint!("agent-usage: unknown command '{verb}'\n{USAGE_TEXT}");
             1
         }
     }

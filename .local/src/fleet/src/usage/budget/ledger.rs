@@ -69,38 +69,13 @@ pub(super) fn parse(text: &str, path: &str) -> Result<Vec<Bill>, String> {
                 "a {kind} bill's cap comes from its system; write -"
             )));
         }
-        // A later k= wins, as a dict built from the line does.
-        let mut opts: Vec<(&str, &str)> = Vec::new();
-        for (k, v) in words[3..].iter().filter_map(|o| o.split_once('=')) {
-            match opts.iter_mut().find(|(have, _)| *have == k) {
-                Some(slot) => slot.1 = v,
-                None => opts.push((k, v)),
-            }
-        }
-        for (k, v) in &opts {
-            let ok = !v.is_empty()
-                && v.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
-            if !ok {
-                return Err(refuse(format!("{k}='{v}': letters, digits, _ . - only")));
-            }
-        }
+        let opts = options(&words[3..]).map_err(refuse)?;
         let opt = |k: &str| {
             opts.iter()
                 .find(|(have, _)| *have == k)
                 .map(|(_, v)| v.to_string())
         };
-        let renews = match opt("renews") {
-            None => None,
-            Some(_) if kind != "subscription" => {
-                return Err(refuse(format!(
-                    "renews= is a subscription's charge day; a {kind} bill has none"
-                )))
-            }
-            Some(day) => Some(month_day(&day).ok_or_else(|| {
-                refuse(format!("renews={day}: want a day of the month, 1 to 31"))
-            })?),
-        };
+        let renews = renews(kind, opt("renews")).map_err(refuse)?;
         bills.push(Bill {
             name: words[0].to_string(),
             kind: kind.to_string(),
@@ -115,6 +90,39 @@ pub(super) fn parse(text: &str, path: &str) -> Result<Vec<Bill>, String> {
         });
     }
     Ok(bills)
+}
+
+/// The `k=v` words of a line; a later k= wins, as a dict built from the line does.
+fn options<'a>(words: &[&'a str]) -> Result<Vec<(&'a str, &'a str)>, String> {
+    let mut opts: Vec<(&str, &str)> = Vec::new();
+    for (k, v) in words.iter().filter_map(|o| o.split_once('=')) {
+        match opts.iter_mut().find(|(have, _)| *have == k) {
+            Some(slot) => slot.1 = v,
+            None => opts.push((k, v)),
+        }
+    }
+    for (k, v) in &opts {
+        let ok = !v.is_empty()
+            && v.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
+        if !ok {
+            return Err(format!("{k}='{v}': letters, digits, _ . - only"));
+        }
+    }
+    Ok(opts)
+}
+
+/// `renews=`: a subscription's charge day, refused on any other kind.
+fn renews(kind: &str, day: Option<String>) -> Result<Option<u32>, String> {
+    match day {
+        None => Ok(None),
+        Some(_) if kind != "subscription" => Err(format!(
+            "renews= is a subscription's charge day; a {kind} bill has none"
+        )),
+        Some(day) => month_day(&day)
+            .map(Some)
+            .ok_or_else(|| format!("renews={day}: want a day of the month, 1 to 31")),
+    }
 }
 
 /// `1` to `31` written plainly: no sign, no leading zero.

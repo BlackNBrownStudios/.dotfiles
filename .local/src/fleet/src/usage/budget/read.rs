@@ -12,8 +12,6 @@ use crate::json::{self, Value};
 const READ_TIMEOUT: &str = "30";
 /// The textfile claude-acct writes goes stale after this; hub-core burn::STALE_AFTER_SECS reads the same file.
 const CLAUDE_ACCT_STALE_SECS: f64 = 3600.0; // mechanism: hub-core burn::STALE_AFTER_SECS for the same file
-/// A guard on a hung store, not a tuning; measured: 0.7s max over two 7d-window VictoriaMetrics reads (2026-12-15).
-const PROM_TIMEOUT: &str = "40";
 
 /// A bill as read: the ledger line plus what its system said.
 #[derive(Debug, Clone)]
@@ -133,8 +131,12 @@ fn litellm(line: &mut Line, cx: &Ctx) -> Result<(), String> {
         "{{__name__=~\"claude_account_(usd_used|usd_budget|resets_timestamp_seconds)\",account=\"{reference}\"}} or label_replace(max(time() - node_textfile_mtime_seconds{{file=~\".*claude_acct.prom\"}}), \"__name__\", \"claude_account_textfile_age_seconds\", \"\", \"\")"
     );
     let unanswered = || format!("Prometheus did not answer: {}", json::head(&q, 60));
-    let body = agent_core::prom::q_for(&q, Some(&cx.prom_at.to_string()), PROM_TIMEOUT)
-        .map_err(|_| unanswered())?;
+    let body = agent_core::prom::q_for(
+        &q,
+        Some(&cx.prom_at.to_string()),
+        super::super::fleet_cost::PROM_TIMEOUT,
+    )
+    .map_err(|_| unanswered())?;
     let doc = json::parse(&body).ok_or_else(unanswered)?;
     let result = doc.at("data").get("result").ok_or_else(unanswered)?;
     let mut t: Vec<(String, f64)> = Vec::new();

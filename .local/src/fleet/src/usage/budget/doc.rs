@@ -77,36 +77,37 @@ pub(super) fn list_work(dir: &Path, now: &Now) -> Work {
         let sessions = fc.at("by_session").items();
         w.split_days += usize::from(!sessions.is_empty());
         for r in sessions {
-            let usd = r.at("usd").as_f64().unwrap_or(0.0);
-            if usd == 0.0 {
-                continue;
-            }
-            let key = [r.str_at("account"), r.str_at("harness")]
-                .into_iter()
-                .find(|s| !s.is_empty())
-                .unwrap_or("unknown"); // codex sessions carry no account
-            let proj = match r.str_at("project") {
-                "" | "_unscoped" => UNATTRIBUTED,
-                p => p,
-            };
-            let lane = Some(r.str_at("origin"))
-                .filter(|o| !o.is_empty())
-                .unwrap_or(UNATTRIBUTED);
-            let at = match w.cells.iter().position(|(k, _)| k == key) {
-                Some(i) => i,
-                None => {
-                    w.cells.push((key.to_string(), Vec::new()));
-                    w.cells.len() - 1
-                }
-            };
-            add(
-                &mut w.cells[at].1,
-                (proj.to_string(), lane.to_string()),
-                usd,
-            );
+            add_session(&mut w.cells, r);
         }
     }
     w
+}
+
+/// One session's list-price dollars onto its payer's (project, lane) cell.
+fn add_session(cells: &mut Vec<(String, Cells)>, r: &Value) {
+    let usd = r.at("usd").as_f64().unwrap_or(0.0);
+    if usd == 0.0 {
+        return;
+    }
+    let key = [r.str_at("account"), r.str_at("harness")]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or("unknown"); // codex sessions carry no account
+    let proj = match r.str_at("project") {
+        "" | "_unscoped" => UNATTRIBUTED,
+        p => p,
+    };
+    let lane = Some(r.str_at("origin"))
+        .filter(|o| !o.is_empty())
+        .unwrap_or(UNATTRIBUTED);
+    let at = match cells.iter().position(|(k, _)| k == key) {
+        Some(i) => i,
+        None => {
+            cells.push((key.to_string(), Vec::new()));
+            cells.len() - 1
+        }
+    };
+    add(&mut cells[at].1, (proj.to_string(), lane.to_string()), usd);
 }
 
 /// Each counted line's cash on (project, lane), unrounded: a subscription by its account's share
@@ -256,6 +257,34 @@ fn line_value(x: &Line, now: &Now) -> Value {
     v
 }
 
+/// The month's totals over the lines we pay: spent and projected over the counted ones.
+fn totals(ours: &[&Line], ok: &[&&Line], spent: f64) -> Value {
+    let sum = |v: Vec<Option<f64>>| Value::Num(r2(v.into_iter().flatten().sum()));
+    Value::obj(vec![
+        ("spent", Value::Num(spent)),
+        ("projected", sum(ok.iter().map(|x| x.projected).collect())),
+        ("caps", sum(ours.iter().map(|x| x.cap).collect())),
+        ("list_usd", sum(ours.iter().map(|x| x.list_usd).collect())),
+    ])
+}
+
+/// The lines someone else pays, by name, payer and spend.
+fn others_pay(lines: &[Line]) -> Value {
+    Value::Arr(
+        lines
+            .iter()
+            .filter(|x| x.bill.paid_by.is_some())
+            .map(|x| {
+                Value::obj(vec![
+                    ("name", Value::Str(x.bill.name.clone())),
+                    ("paid_by", opt_str(&x.bill.paid_by)),
+                    ("spent", opt_num(x.spent)),
+                ])
+            })
+            .collect(),
+    )
+}
+
 /// The document `--json` prints and `--write` keeps.
 pub(super) fn document(lines: &[Line], work: &Work, cells: &Cells, now: &Now) -> Value {
     let ours: Vec<&Line> = lines.iter().filter(|x| x.bill.paid_by.is_none()).collect();
@@ -286,44 +315,12 @@ pub(super) fn document(lines: &[Line], work: &Work, cells: &Cells, now: &Now) ->
                 ("split", Value::Num(work.split_days as f64)),
             ]),
         ),
-        (
-            "total",
-            Value::obj(vec![
-                ("spent", Value::Num(spent)),
-                (
-                    "projected",
-                    Value::Num(r2(ok.iter().filter_map(|x| x.projected).sum())),
-                ),
-                (
-                    "caps",
-                    Value::Num(r2(ours.iter().filter_map(|x| x.cap).sum())),
-                ),
-                (
-                    "list_usd",
-                    Value::Num(r2(ours.iter().filter_map(|x| x.list_usd).sum())),
-                ),
-            ]),
-        ),
+        ("total", totals(&ours, &ok, spent)),
         (
             "partial",
             names(&|x| matches!(x.status, "unread" | "unpriced")),
         ),
-        (
-            "others_pay",
-            Value::Arr(
-                lines
-                    .iter()
-                    .filter(|x| x.bill.paid_by.is_some())
-                    .map(|x| {
-                        Value::obj(vec![
-                            ("name", Value::Str(x.bill.name.clone())),
-                            ("paid_by", opt_str(&x.bill.paid_by)),
-                            ("spent", opt_num(x.spent)),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
+        ("others_pay", others_pay(lines)),
         ("by_project", rollup(cells, 0, spent)),
         ("by_lane", rollup(cells, 1, spent)),
         (
@@ -339,70 +336,88 @@ pub(super) fn document(lines: &[Line], work: &Work, cells: &Cells, now: &Now) ->
     doc
 }
 
+/// One line's reasons: unread past a day, a product or cap ahead of pace, or projected past
+/// its cap when nothing is ahead of pace.
+fn line_reasons(x: &Value, el: f64, day: &str, now: &Now) -> Vec<String> {
+    let money = |v: f64| super::show::money(Some(v));
+    let name = x.str_at("name");
+    let mut why = Vec::new();
+    let since = x.str_at("unread_since");
+    if x.str_at("status") == "unread" && !since.is_empty() {
+        let old = crate::clock::iso_epoch(since).is_some_and(|t| now.epoch - t > UNREAD_SECS);
+        if old {
+            why.push(format!(
+                "{name} unread since {}: {}",
+                json::head(since, 16),
+                x.str_at("note")
+            ));
+        }
+    }
+    let subscription = x.str_at("kind") == "subscription";
+    let cap = x.at("cap").as_f64().filter(|c| *c != 0.0);
+    let mut ahead: Vec<String> = Vec::new();
+    for (who, cap, spent) in paced_caps(x, name, cap, subscription) {
+        let limit = (cap * el + PACE_SLACK_USD).min(CAP_WARN * cap);
+        if spent > limit {
+            ahead.push(format!(
+                "{who} {} is ahead of pace: past {} of its {} cap on day {day}",
+                money(spent),
+                money(limit),
+                money(cap)
+            ));
+        }
+    }
+    let projected = x.at("projected").as_f64().unwrap_or(0.0);
+    if let Some(cap) = cap.filter(|c| ahead.is_empty() && !subscription && projected > *c) {
+        ahead.push(format!(
+            "{name} projects to {} this month, past its {} cap",
+            money(projected),
+            money(cap)
+        ));
+    }
+    why.extend(ahead);
+    why
+}
+
+/// The (who, cap, spent) a line is paced on: each product, else the line's own cap; none for a
+/// subscription or a line whose spend covers another window.
+fn paced_caps(
+    x: &Value,
+    name: &str,
+    cap: Option<f64>,
+    subscription: bool,
+) -> Vec<(String, f64, f64)> {
+    if x.at("off_calendar").truthy() {
+        return Vec::new(); // its spend covers another window; the calendar share would misjudge its pace
+    }
+    let mut caps: Vec<(String, f64, f64)> = x
+        .at("products")
+        .entries()
+        .iter()
+        .map(|(k, v)| {
+            let n = |f| v.at(f).as_f64().unwrap_or(0.0);
+            (format!("{name} {k}"), n("cap"), n("spent"))
+        })
+        .collect();
+    if caps.is_empty() && !subscription {
+        if let (Some(c), Some(s)) = (cap, x.at("spent").as_f64()) {
+            caps.push((name.to_string(), c, s));
+        }
+    }
+    caps
+}
+
 /// What `check` trips on in one budget, other than its age; the file carries them as `needs`,
 /// which the Costs Budget tab shows, so the tab and the watch say the same thing. Fixed fees are
 /// never a trigger: they are spent whole.
 pub(super) fn reasons(d: &Value, now: &Now) -> Vec<String> {
-    let money = |v: f64| super::show::money(Some(v));
     let el = d.at("elapsed").as_f64().unwrap_or(0.0);
     let day = d.at("day").text();
     let mut why = Vec::new();
     for x in d.at("lines").items() {
-        if x.at("paid_by").truthy() {
-            continue;
+        if !x.at("paid_by").truthy() {
+            why.extend(line_reasons(x, el, &day, now));
         }
-        let name = x.str_at("name");
-        let since = x.str_at("unread_since");
-        if x.str_at("status") == "unread" && !since.is_empty() {
-            let old = crate::clock::iso_epoch(since).is_some_and(|t| now.epoch - t > UNREAD_SECS);
-            if old {
-                why.push(format!(
-                    "{name} unread since {}: {}",
-                    json::head(since, 16),
-                    x.str_at("note")
-                ));
-            }
-        }
-        let subscription = x.str_at("kind") == "subscription";
-        let cap = x.at("cap").as_f64().filter(|c| *c != 0.0);
-        let mut caps: Vec<(String, f64, f64)> = x
-            .at("products")
-            .entries()
-            .iter()
-            .map(|(k, v)| {
-                let n = |f| v.at(f).as_f64().unwrap_or(0.0);
-                (format!("{name} {k}"), n("cap"), n("spent"))
-            })
-            .collect();
-        if caps.is_empty() && !subscription {
-            if let (Some(c), Some(s)) = (cap, x.at("spent").as_f64()) {
-                caps.push((name.to_string(), c, s));
-            }
-        }
-        if x.at("off_calendar").truthy() {
-            caps.clear(); // its spend covers another window; the calendar share would misjudge its pace
-        }
-        let mut mine: Vec<String> = Vec::new();
-        for (who, cap, spent) in caps {
-            let limit = (cap * el + PACE_SLACK_USD).min(CAP_WARN * cap);
-            if spent > limit {
-                mine.push(format!(
-                    "{who} {} is ahead of pace: past {} of its {} cap on day {day}",
-                    money(spent),
-                    money(limit),
-                    money(cap)
-                ));
-            }
-        }
-        let projected = x.at("projected").as_f64().unwrap_or(0.0);
-        if let Some(cap) = cap.filter(|c| mine.is_empty() && !subscription && projected > *c) {
-            mine.push(format!(
-                "{name} projects to {} this month, past its {} cap",
-                money(projected),
-                money(cap)
-            ));
-        }
-        why.extend(mine);
     }
     why
 }
