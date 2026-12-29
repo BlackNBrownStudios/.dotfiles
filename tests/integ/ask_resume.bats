@@ -268,7 +268,7 @@ EOF
   INVOCATION_ID=abc run ask-resume "$id"
   assert_success
   run calls
-  assert_output --partial 'systemd-run --user --scope --quiet setsid -f env AGENT_QUEUE_ITEM=ask-resume-'
+  assert_output --partial 'systemd-run --user --scope --expand-environment=no --quiet setsid -f env AGENT_QUEUE_ITEM=ask-resume-'
   assert_output --partial $'\nagentctl-run --agent ask-resume -p /captain alpha go'
   # negative control: a resume started outside a unit uses setsid alone
   : > "$NOTES_FIXTURE/calls.log"
@@ -373,6 +373,23 @@ EOF
   run "$AGENT_ASK" resumable --all
   assert_output --partial "$mid"
   refute_output --partial "$rid"
+}
+
+@test "a runners hold keeps a model resume, unmarked, until ask-resume --all after the release" {
+  local id; id="$(gate alpha)"
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  "$REPO_ROOT/.local/bin/agent-hold" set runners --by ops "fleet pause"
+  "$AGENT_ASK" answer "$id" approve >/dev/null 2>&1
+  run ask-resume "$id"
+  assert_output --partial 'held: runners since'
+  run grep -c '^agentctl-run ' "$NOTES_FIXTURE/calls.log"
+  refute_output 1
+  run "$AGENT_ASK" resumable --all
+  assert_output --partial "$id"
+  "$REPO_ROOT/.local/bin/agent-hold" release runners --by ops
+  ask-resume --all
+  run grep -c '^agentctl-run ' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
 }
 
 # -- its queue item --
@@ -584,6 +601,25 @@ start_ask() { # $1=resume
   fleet_dispatch_stub
   local id; id="$(start_ask 'run: fleet-dispatch start --item ar-1')"
   AQ_STATE=queued ask-resume "$id"
+  run calls
+  assert_output --partial 'fleet-dispatch start --item ar-1'
+}
+
+@test "a dispatch hold keeps a run: start, unmarked, until the release, and one granted to its row goes" {
+  fleet_dispatch_stub
+  local id hold="$REPO_ROOT/.local/bin/agent-hold"
+  export AGENT_HOLD_DIR="$HOME/.agent/holds" AQ_STATE=queued AQ_ROW=p:ar-7
+  "$hold" set dispatch --by ops "fleet pause"
+  id="$(start_ask 'run: fleet-dispatch start --item ar-1')"
+  run ask-resume "$id"
+  assert_failure 75
+  assert_output --partial 'held: dispatch since'
+  run calls
+  refute_output --partial 'fleet-dispatch start'
+  run "$AGENT_ASK" resumable --all
+  assert_output --partial "$id"
+  "$hold" grant dispatch ar-7
+  ask-resume "$id"
   run calls
   assert_output --partial 'fleet-dispatch start --item ar-1'
 }

@@ -180,8 +180,7 @@ fn item_ok(gate: &Gate, it: &Value, h: &str) -> bool {
     gate.why(it, None).is_none() && gate.harness_takes(h, word(it, "project"))
 }
 
-/// The first queued item, in queue order, the harness's trainees may run: unpinned, with points or
-/// a size (row, #pts/N or any #size/ tag; the gate judges the band).
+/// The first queued item, in queue order, the harness's trainees may run: unpinned, with points or a size (row, #pts/N or any #size/ tag; the gate judges the band).
 fn queued_pick<'a>(gate: &Gate, h: &str, queued: &'a [Value], sized: &Ere) -> Option<&'a Value> {
     queued.iter().find(|it| {
         let points = match it.at("points") {

@@ -83,3 +83,4 @@ fm_set() { # file key value [key value]...
     _fm_write "$@"
   ) 9>>"${FM_LOCK:-$(dirname "$f")/.lock}"
 }
+# Rust or bash: Rust: a Rust twin already holds the rule, so the lib goes with its last bash reader | carried by: outbox: delete each shared rule lib with a Rust twin | system: dispatch

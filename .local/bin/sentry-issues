@@ -27,7 +27,7 @@ set -uo pipefail
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-proof.sh"
 
 # Timeout guard on every external call, in seconds.
-PROBE_TIMEOUT="${SENTRY_ISSUES_TIMEOUT:-15}" # mechanism: a guard on each external call
+PROBE_TIMEOUT=15 # mechanism: a guard on each external call
 # A read-only token (scopes project:read and event:read) in rbw, the whole entry password.
 RBW_SENTRY=sentry_read_only
 SENTRY_API="${SENTRY_API:-https://sentry.io/api/0}"
@@ -196,3 +196,4 @@ if [ "$MODE" = publish ]; then
   proof_runner_outcome "$verdict" "$why"
 fi
 printf '%s\n' "$doc"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

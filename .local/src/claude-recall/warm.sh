@@ -17,3 +17,4 @@ else
   proof_runner_outcome FAILED "claude-recall stats --warm exit $rc: ${err:-no output}"
   exit "$rc"
 fi
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: notes

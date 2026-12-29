@@ -20,7 +20,7 @@
 # Verdict: WORKED when it filed a pass. NOOP when there was no drift, every drifted area's pass is
 # still open, or the board's intake gate refused the pass (the human's policy, no fault). FAILED when
 # a count could not be taken, an add failed, or an area's open pass has sat unstarted (on the board,
-# or queued) past DOCS_CLEANUP_STARVED_DAYS; the other areas are filed first.
+# or queued) past STARVED_DAYS; the other areas are filed first.
 set -uo pipefail
 # shellcheck source=/dev/null
 . "$HOME/.local/lib/agent-proof.sh" || { echo "agentctl-docs-cleanup: agent-proof.sh not found; cannot publish an outcome" >&2; exit 1; }
@@ -30,7 +30,7 @@ SLUG=docs-cleanup-pass
 # Provisional, confidence medium: 2 nights unstarted is a starved pass, not a busy queue. The pass
 # queued 2026-11-06 at low sat 5 nights behind 678 high and urgent items, each night a quiet NOOP.
 # Revisit when a pass at high still waits more than one night.
-STARVED_DAYS="${DOCS_CLEANUP_STARVED_DAYS:-2}"
+STARVED_DAYS=2
 DRY=0; [ "${1:-}" = --dry-run ] && DRY=1
 case "${1:-}" in '' | --dry-run | --history) ;; *) echo "usage: agentctl-docs-cleanup [--dry-run | --history [N]]" >&2; exit 2 ;; esac
 # A dry run publishes no outcome: it is a look, not a run.
@@ -128,7 +128,7 @@ stock_scan() {
         mirrors+=("$m")
     done < <(sed -e 's/#.*//' "$STOCK_REPOS")
     [ ${#mirrors[@]} -gt 0 ] || { echo "$STOCK_REPOS names no repo"; return 2; }
-    timeout "${COPY_STOCK_TIMEOUT:-900}" "$HERE/shape-grow" --stock --check --ref "$STOCK_REF" "${mirrors[@]}" > "$dir/stock.txt"
+    timeout 900 "$HERE/shape-grow" --stock --check --ref "$STOCK_REF" "${mirrors[@]}" > "$dir/stock.txt"
 }
 publish_stock() {
     local d
@@ -333,3 +333,4 @@ elif [ "$DRY" != 1 ] && [ "${#gated[@]}" = 0 ]; then rm -f "$HELDF"; fi
 if [ "${#filed[@]}" -gt 0 ]; then report WORKED "$(join "${filed[@]}" ${held[@]+"${held[@]}"} ${gated[@]+"${gated[@]}"}) ($summary)"
 elif [ "${#held[@]}" -gt 0 ] || [ "${#gated[@]}" -gt 0 ]; then report NOOP "$(join ${held[@]+"${held[@]}"} ${gated[@]+"${gated[@]}"} ${open[@]+"${open[@]}"}) ($summary)"
 else report NOOP "passes still open: $(join "${open[@]}") ($summary)"; fi
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: notes

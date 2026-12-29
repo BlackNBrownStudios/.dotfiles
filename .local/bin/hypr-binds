@@ -30,3 +30,4 @@ printf '%s\n' "$json" | jq -r '
         end;
     .[] | [((path(.submap; 0) + " " + chord) | ltrimstr(" ")), (.description // ""), .dispatcher, .arg]
     | map(gsub("[\t\n]"; " ")) | @tsv'
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

@@ -215,22 +215,47 @@ unlanded_files() {
   echo "$ahead"
 }
 
-# dirty_paths <dir> <edited files, one absolute path per line> [<foreign>]: the session's dirty files,
-# one repo-relative path per line. In its own worktree (under ~/.worktrees/) every dirty file
-# is its own. A repo's main checkout is shared with the human and other sessions, so there
+# base_unignored <dir> [<base>]: the NUL-separated status records on stdin, less each untracked one the
+# .gitignore files on <base> cover. A branch cut before the base ignored a path holds it untracked until
+# it merges the base, and that is build output, not dirt (ar-11625: dotfiles-agent-8 read STALLED on
+# .local/src/target/, ignored on main since #6691). check-ignore runs on a scratch tree holding only the
+# base's .gitignore files, so every level reads as the base has it; info/exclude and the user's still apply.
+base_unignored() {
+  local d="$1" base="${2:-}" t gd e p
+  local -a recs=() untracked=()
+  local -A gone=()
+  mapfile -d '' recs
+  for e in "${recs[@]}"; do [ "${e:0:3}" != '?? ' ] || untracked+=("${e:3}"); done
+  # A branch whose .gitignore files match the base's already reads its rules: no scratch tree per tick.
+  if [ -n "$base" ] && [ "${#untracked[@]}" -gt 0 ] \
+    && ! git -C "$d" diff --quiet HEAD "$base" -- ':(glob)**/.gitignore' 2>/dev/null \
+    && gd="$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" && t="$(mktemp -d)"; then
+    while IFS= read -r -d '' p; do
+      mkdir -p "$t/$(dirname -- "$p")" && git -C "$d" cat-file blob "$base:$p" >"$t/$p" 2>/dev/null
+    done < <(git -C "$d" ls-tree -r -z --name-only "$base" 2>/dev/null | grep -zE '(^|/)\.gitignore$')
+    while IFS= read -r -d '' p; do gone["$p"]=1; done \
+      < <(printf '%s\0' "${untracked[@]}" | git --git-dir="$gd" --work-tree="$t" check-ignore --no-index -z --stdin 2>/dev/null)
+    rm -rf -- "$t"
+  fi
+  for e in "${recs[@]}"; do [ "${e:0:3}" = '?? ' ] && [ -n "${gone[${e:3}]:-}" ] || printf '%s\0' "$e"; done
+}
+
+# dirty_paths <dir> <edited files, one absolute path per line> [<foreign>] [<base>]: the session's dirty
+# files, one repo-relative path per line, less the untracked ones <base> ignores (base_unignored). In its
+# own worktree (under ~/.worktrees/) every dirty file is its own. A repo's main checkout is shared with the human and other sessions, so there
 # only the files this session edited count: the human's half-done config is not this
 # session's to land. <foreign> (1) marks a worktree the session edited that is not its own
 # cwd (edited_work_blockers): there a submodule pointer is another writer's (foreign_pin).
 # -z: no quoting of odd names; --no-renames: one record per path.
 dirty_paths() {
-  local d="$1" edited="$2" foreign="${3:-}" top
+  local d="$1" edited="$2" foreign="${3:-}" base="${4:-}" top
   # Recursive status across many worktrees multiplies index reader and preload threads.
   # Keep these scans serial without changing the repo config or hiding submodule dirt. A read takes
   # no optional index.lock: a pass killed mid-scan would leave one and fail the repo's next commit.
   case "$d/" in
     "$HOME/.worktrees/"*)
       git --no-optional-locks -C "$d" -c index.threads=1 -c core.preloadIndex=false status --porcelain -z --no-renames 2>/dev/null \
-        | while IFS= read -r -d '' e; do
+        | base_unignored "$d" "$base" | while IFS= read -r -d '' e; do
             submodule_noise "$d" "$e" || { [ -n "$foreign" ] && foreign_pin "$d" "${e:3}" "$edited"; } || printf '%s\n' "${e:3}"
           done; return ;;
   esac
@@ -238,7 +263,7 @@ dirty_paths() {
   top="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" || return 0
   # -uall: an untracked file inside a new dir is listed by name, as edited_files names it.
   git --no-optional-locks -C "$d" -c index.threads=1 -c core.preloadIndex=false status --porcelain -z --no-renames -uall 2>/dev/null \
-    | while IFS= read -r -d '' e; do submodule_noise "$top" "$e" || printf '%s/%s\n' "$top" "${e:3}"; done \
+    | base_unignored "$d" "$base" | while IFS= read -r -d '' e; do submodule_noise "$top" "$e" || printf '%s/%s\n' "$top" "${e:3}"; done \
     | grep -xFf <(printf '%s\n' "$edited" | xargs -r -d '\n' realpath -m -- 2>/dev/null | grep .) \
     | cut -c"$(( ${#top} + 2 ))"-
 }
@@ -318,8 +343,8 @@ wp_git() {
   ahead="$(unlanded_files "$d" "$base")"
   # The names only for a short list: superseded_here needs them for a draft branch, and a stale clone far
   # behind its base would ship thousands per row. Past the cap the list is empty, which holds the branch.
-  [ "${ahead:-0}" = 0 ] || [ "$ahead" -gt "${WP_AHEAD_PATHS_MAX:-100}" ] || apaths="$(ahead_paths "$d" "$base")"
-  dirty_paths "$d" "$edited" | jq -Rsc \
+  [ "${ahead:-0}" = 0 ] || [ "$ahead" -gt 100 ] || apaths="$(ahead_paths "$d" "$base")"
+  dirty_paths "$d" "$edited" "" "$base" | jq -Rsc \
     --arg main "$main" \
     --arg origin "$origin" \
     --arg branch "$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)" \
@@ -483,3 +508,4 @@ wp_row() {
   jq -c --slurpfile g <(printf '%s\n' "$g") --slurpfile w <(printf '%s\n' "${w:-null}") --arg e "$e" \
     '. + {git: $g[0], wait: $w[0]} + (if $e != "" then {end: $e} else {} end)' <<<"$row" 2>/dev/null || printf '%s\n' "$row"
 }
+# Rust or bash: Rust, `src/sessions/gitfacts.rs`: the git facts fleet-sessions' Rust sources it for (`dirty_paths`, `unlanded_files`, `ahead_paths`) move there and the panel calls them | carried by: are-we-positivel-all-glittery-sutherland P8 | system: sessions

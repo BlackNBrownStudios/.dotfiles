@@ -22,11 +22,23 @@ What to do when PRs stop merging into `main` of a GitHub repo with a merge queue
 | no job has been created | GitHub has not started the run | check for a GitHub Actions incident; with one open, `kblab land merge <pr> --outage` is the path |
 | `bypass: ON` with nobody merging | a forced run was killed before it could close it | the human runs `kblab land unjam --close --repo BlackNBrownStudios/.dotfiles` |
 
+## Merge window
+
+For when the human sits down to force-merge a batch (`/fix merge`). Steps 1, 6 and 7 above still apply: one session leads, it is over only when a PR nobody forced has merged, and then each forced PR is recorded and `queue-unjam` closed.
+
+1. Sort **every** open PR; deletions are one group of six. List them with one `gh pr list --state open --limit 200 --json number,title,isDraft,mergeable,headRefOid` call and the queue's order with one `gh api graphql` call on `repository.mergeQueue(branch:"main").entries`; read their files with git (`git fetch origin pull/<pr>/head`). Never one `gh` call per PR: the budget is shared. Groups: ready in the queue, front first; ready but not queued; deletions; needs `--anyway`, with the reason; blocked by a conflict (`CONFLICTING` in the list, `UNMERGEABLE` in the queue); leave to the tests (large rewrites). A list that could not be read is said so, never shown as empty.
+2. Preview the batch with `kblab land unjam <prs> --repo <owner>/<repo>`, which changes nothing when an agent runs it.
+3. Trial-merge the batch in order, since the preview checks each PR alone and calls two that collide both `ready`. From a fresh `origin/main`, set `base` to it, then for each PR: fetch its head, `tree=$(git merge-tree --write-tree "$base" FETCH_HEAD)` (drop the PR when either command fails; exit 1 from `merge-tree` is a conflict), and `base=$(git commit-tree "$tree" -p "$base" -m trial)`.
+4. Give the human one command for the whole batch, with what each PR fixes. Each forced merge restarts the queue's builds, so say when to stop.
+5. After it: confirm what merged, that the read says `bypass: off`, and that a PR nobody forced goes through.
+6. Name the tests that failed the most queue runs (`~/.claude/skills/ci-cleanup/ci-failures.py`) as deletion candidates, each with what still covers it. The human decides.
+
 ## What the forced merge does
 
 `kblab land unjam <pr>... --repo <owner>/<repo>` shows each PR and asks y/N once. On a yes it opens the ruleset's bypass, takes each PR out of the queue (GitHub refuses to merge a queued PR), squash merges it at the head it showed, and closes the bypass. It closes it after a failure, Ctrl-C or a closed terminal too, and reads it back. It exits 0 only when every PR named was merged.
 
 - A PR is skipped unless it is named as `--anyway <pr>` when its checks are red or unfinished, a check `main` requires has not passed, or its review failed. The same goes for a PR with no review status that is not in the queue: a landing queues a PR only after it has settled whether the PR needs a review.
+- A PR that changes `.github/workflows`, `.github/actions` or `tests/` is always skipped, `--anyway` or not, until its required check has passed. When CI itself is broken, revert the change that broke it: the revert runs the old CI, so its own check can pass. Why: #7129 was merged red on 2026-12-28 and no PR could merge for 96 minutes.
 - A draft, a conflict, a closed PR or a head that moved after it was shown is always skipped. So is a PR that merges a history from outside `main`, since a squash would drop that history: only `kblab land merge <pr>` lands it.
 - It does not start while a bypass is already on, and `--close` asks before it removes a bypass this command did not add.
 - The merge skips the test against the latest `main`. A bad one breaks `main` for every PR behind it.

@@ -1,5 +1,5 @@
 //! agent-queue `set` and `link`, native (the bash set they replace is gone). `set` writes an item's
-//! fields: each key=value is checked before the queue lock (its shape, a hold tag, a job, a priority, an
+//! fields (an `open_pr="+<ref> -<ref>"` edits the item's list in place): each key=value is checked before the queue lock (its shape, a hold tag, a job, a priority, an
 //! after:, an end, a PR's claim on the item, a project), then under the lock the owner checks run (a red, a
 //! plan phase, a taken row: one live item each) and every field goes on in one rename. The lock is let go
 //! before notes writes a row (the priority, a moved row, taken rows), as move does (ar-3025). `link` gives an
@@ -13,11 +13,13 @@ use super::additem;
 use super::addops::{self, die};
 use super::cancelverbs::{stranded, unlanded};
 use super::moveverbs::{fatal, stamp_outcome, world, Ends};
+use super::openpr::{open_pr_list, open_pr_named};
 use super::owners::{self, Ask, Item};
+use super::setmarks;
 use super::setverbs::{env, exclusive, find, item_set, synced, who};
 use super::{
     addsteps, admit, admitops, closerows, gate, hold, setops, setrows, store, story, storyprio,
-    takes, writers,
+    tagverb, takes, writers,
 };
 use crate::machine::Machine;
 use crate::store::set::{pair, write_header};
@@ -59,6 +61,7 @@ const SETTABLE: &[&str] = &[
     "context",
     "size",
     "lane_run",
+    "trainee_run",
     "end_reason",
     "salvage",
     "branch",
@@ -79,6 +82,7 @@ const SETTABLE: &[&str] = &[
     "own_pr",
     "takeover_tries",
     "provider_tries",
+    "ladder_provider_end",
     "rerun_tries",
     "regate_wait",
     "queue_stall",
@@ -126,12 +130,14 @@ const FILE_REFUSED: [&str; 9] = [
     "pr", "open_pr", "tags", "after", "plan", "phases", "takes", "row", "from",
 ];
 
-/// One `set` call: its slug, the --file it names (empty for none) and its key=value words.
-#[derive(Debug, PartialEq)]
-struct SetCall {
-    slug: String,
-    file: String,
-    kvs: Vec<String>,
+/// One `set` call: its slug, the --file it names (empty for none) and its key=value words. A `tag` call
+/// has `edits` instead (+tag, -tag), from which tagverb.rs makes its one tags= word.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct SetCall {
+    pub(super) slug: String,
+    pub(super) file: String,
+    pub(super) kvs: Vec<String>,
+    pub(super) edits: Vec<String>,
 }
 
 fn set_call(args: &[String]) -> Result<SetCall, String> {
@@ -156,6 +162,7 @@ fn set_call(args: &[String]) -> Result<SetCall, String> {
         slug,
         file,
         kvs: rest.to_vec(),
+        edits: Vec::new(),
     })
 }
 
@@ -167,11 +174,11 @@ fn file_keys(kvs: &[String]) -> Result<(), String> {
     }
 }
 
-fn key(kv: &str) -> &str {
+pub(super) fn key(kv: &str) -> &str {
     kv.split_once('=').map_or(kv, |(k, _)| k)
 }
 
-fn val(kv: &str) -> &str {
+pub(super) fn val(kv: &str) -> &str {
     kv.split_once('=').map_or("", |(_, v)| v)
 }
 
@@ -441,17 +448,18 @@ fn landed_refusal(c: &SetCall, item_landed_by: &str, old_pr: &str, new_pr: &str)
 }
 
 /// The written form of each key=value: takes the resolved rows, session its qualified name, after a word
-/// list, pr and open_pr a PR list (a space list, as agent-land and reap split it, ar-1228), phases a word
-/// list, title one line. `has_keys`: the item has phase_keys: (add --plan wrote them), so a hand after= is
-/// marked after_by_hand and a hand phases= drops the keys, as a number set by hand wins. The pairs to write and
-/// the header keys to drop.
+/// list, pr and open_pr a PR list (a space list, as agent-land and reap split it, ar-1228; an open_pr= edit
+/// applied to `open_pr`, the item's list now), phases a word
+/// list, title one line. `planned`: add --plan filed the item, so a hand after= is marked after_by_hand. A hand
+/// phases= on it holds while no plan line carries its row: phases-resolve finds a marked line by the mark.
 fn writes(
     kvs: &[String],
     takes_set: &str,
     sessions: &[String],
-    mut has_keys: bool,
-) -> (Vec<(String, String)>, Vec<&'static str>) {
-    let (mut pairs, mut drop) = (Vec::new(), Vec::new());
+    open_pr: &str,
+    planned: bool,
+) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
     let mut sessions = sessions.iter();
     for kv in kvs {
         let (k, v) = (key(kv), val(kv));
@@ -459,23 +467,20 @@ fn writes(
             "takes" => takes_set.to_string(),
             "session" => sessions.next().cloned().unwrap_or_default(),
             "after" => {
-                if has_keys {
+                if planned {
                     pairs.push(pair("after_by_hand", "yes"));
                 }
                 takes::word_list(v).join(" ")
             }
-            "pr" | "open_pr" => admit::pr_list(v).join(" "),
-            "phases" => {
-                drop.push("phase_keys");
-                has_keys = false;
-                takes::word_list(v).join(" ")
-            }
+            "pr" => admit::pr_list(v).join(" "),
+            "open_pr" => open_pr_list(v, open_pr).join(" "),
+            "phases" => takes::word_list(v).join(" "),
             "title" => oneline(v),
             _ => v.to_string(),
         };
         pairs.push(pair(k, &v));
     }
-    (pairs, drop)
+    pairs
 }
 
 /// The checks of each key=value before the lock, in the order the bash set ran them, and what they resolve:
@@ -492,15 +497,15 @@ fn pre(s: &Setting, c: &SetCall, ends: &Ends) -> Result<Pre, i32> {
         sessions: Vec::new(),
     };
     let me = env("AGENT_QUEUE_ITEM");
-    let own_set = admit::pr_list(
-        &c.kvs
-            .iter()
-            .filter(|kv| matches!(key(kv), "pr" | "open_pr"))
-            .map(|kv| val(kv))
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
-    .join(" ");
+    let mut own_set = Vec::new();
+    for kv in &c.kvs {
+        match key(kv) {
+            "pr" => own_set.extend(admit::pr_list(val(kv))),
+            "open_pr" => own_set.extend(open_pr_named(val(kv)).map_err(die)?),
+            _ => {}
+        }
+    }
+    let own_set = own_set.join(" ");
     for kv in &c.kvs {
         let (k, v) = (key(kv), val(kv));
         match k {
@@ -535,7 +540,8 @@ fn pre(s: &Setting, c: &SetCall, ends: &Ends) -> Result<Pre, i32> {
                     return Err(die(why));
                 }
             }
-            "pr" | "open_pr" => pr_checks(s, &c.slug, &me, v)?,
+            "pr" => pr_checks(s, &c.slug, &me, &admit::pr_list(v))?,
+            "open_pr" => pr_checks(s, &c.slug, &me, &open_pr_named(v).map_err(die)?)?,
             "project" => project_check(s, v)?,
             "session" => p.sessions.push(qualified(s, v)?),
             _ => {}
@@ -574,16 +580,15 @@ fn after_check(s: &Setting, c: &SetCall, v: &str) -> Result<(), i32> {
 
 /// A pr= or open_pr= a queue item's session adds must name the item (pr_claim); one written outside a
 /// session must name a PR its forge knows (pr_known). Both read the forge, so both run before the lock.
-fn pr_checks(s: &Setting, slug: &str, me: &str, v: &str) -> Result<(), i32> {
-    let refs = admit::pr_list(v);
+fn pr_checks(s: &Setting, slug: &str, me: &str, refs: &[String]) -> Result<(), i32> {
     let forge = Forge(s.entry());
     let item = find(s, slug, true)?.map(|f| PrItem::of(&f));
     if env("AQ_PR_PROVEN").is_empty() {
-        pr_claim(me, slug, item.as_ref(), &refs, &|r, p| forge.body(r, p)).map_err(die)?;
+        pr_claim(me, slug, item.as_ref(), refs, &|r, p| forge.body(r, p)).map_err(die)?;
     }
     if me.is_empty() {
         let old = item.map(|i| i.old).unwrap_or_default();
-        forge.known(&refs, &old).map_err(die)?;
+        forge.known(refs, &old).map_err(die)?;
     }
     Ok(())
 }
@@ -614,7 +619,7 @@ fn qualified(s: &Setting, v: &str) -> Result<String, i32> {
 
 /// target_item: the item a set writes: with no --file, the slug's active item, else its newest finished one;
 /// a --file only when it is a finished item of that slug (under done/, holding slug: <slug>).
-fn target_item(s: &Setting, slug: &str, file: &str) -> Result<PathBuf, i32> {
+pub(super) fn target_item(s: &Setting, slug: &str, file: &str) -> Result<PathBuf, i32> {
     if file.is_empty() {
         return find(s, slug, true)?.ok_or_else(|| die(format!("no item: {slug}")));
     }
@@ -724,7 +729,10 @@ fn drops_shaping(old_tags: &str, shape_sig: &str, kvs: &[String]) -> Option<Stri
 fn pr_moves(pr: &str, open_pr: &str, kvs: &[String]) -> (String, Option<String>) {
     let last = |k: &str| kvs.iter().rev().find(|kv| key(kv) == k).map(|kv| val(kv));
     let new_pr = admit::pr_list(last("pr").unwrap_or(pr)).join(" ");
-    let new_open = admit::pr_list(last("open_pr").unwrap_or(open_pr)).join(" ");
+    // An open_pr= edit (+<ref> -<ref>) is judged on the list it leaves, not on its words (ar-11430).
+    let new_open = last("open_pr")
+        .map_or_else(|| admit::pr_list(open_pr), |v| open_pr_list(v, open_pr))
+        .join(" ");
     let kept = format!("{new_pr} {new_open}");
     let gone: Vec<&str> = pr
         .split_whitespace()
@@ -786,12 +794,13 @@ fn prs_check(s: &Setting, f: &str, c: &SetCall) -> Result<(), i32> {
 }
 
 fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf, Before), i32> {
-    let _lock = exclusive(s)?;
-    let f = target_item(s, &c.slug, &c.file)?;
+    let (_lock, f) = (exclusive(s)?, target_item(s, &c.slug, &c.file)?);
     let fs = f.to_string_lossy().into_owned();
+    let c = &tagverb::resolved(c, &fs);
     let done = |f: &str| !c.file.is_empty() || store::state_of(&s.dir, f) == "done";
     if !done(&fs) {
         live_owners(s, &f, c, &p.takes_set)?;
+        setmarks::marks_check(&c.slug, &fs, &c.kvs)?;
         prs_check(s, &fs, c)?;
         let (tags, sig) = (hold::head(&fs, "tags"), hold::head(&fs, "shape_sig"));
         if let Some(why) = drops_shaping(&tags, &sig, &c.kvs) {
@@ -809,11 +818,13 @@ fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf
         owner: hold::head(&fs, "owner"),
         takes: takes::item_takes(&fs),
     };
-    let (pairs, mut drop) = writes(
+    let mut drop = Vec::new();
+    let pairs = writes(
         &c.kvs,
         &p.takes_set,
         &p.sessions,
-        !hold::head(&fs, "phase_keys").is_empty(),
+        &hold::head(&fs, "open_pr"),
+        !hold::head(&fs, "plan").is_empty(),
     );
     let set_merged = c.kvs.iter().any(|kv| key(kv) == "merged");
     if let Some(kv) = c.kvs.iter().rev().find(|kv| key(kv) == "pr") {
@@ -856,8 +867,9 @@ fn row_op(s: &Setting, op: &str, more: Vec<String>) -> Result<i32, i32> {
 
 /// set's run: checks, the locked write, then (the lock gone, the item read where it is now) the said line,
 /// the row's priority, a moved row and the rows taken or let go. Its exit.
-fn set_run(s: &Setting, c: &SetCall) -> Result<(), i32> {
+pub(super) fn set_run(s: &Setting, c: &SetCall) -> Result<(), i32> {
     let ends = Ends::read(s)?;
+    let c = &tagverb::early(s, c)?;
     let p = pre(s, c, &ends)?;
     let (mut f, before) = set_locked(s, c, &p, &ends)?;
     if c.file.is_empty() {
@@ -865,8 +877,8 @@ fn set_run(s: &Setting, c: &SetCall) -> Result<(), i32> {
             f = cur;
         }
     }
-    println!("{}: {}", c.slug, c.kvs.join(" "));
     let fs = f.to_string_lossy().into_owned();
+    println!("{}: {}", c.slug, tagverb::said(c, &fs));
     let done = !c.file.is_empty() || store::state_of(&s.dir, &fs) == "done";
     // priority= goes on the row too, as bump writes it: the order reads the row (item-list --order).
     for kv in c.kvs.iter().filter(|kv| key(kv) == "priority" && !done) {
@@ -1026,6 +1038,7 @@ fn link_run(s: &Setting, l: &LinkCall) -> Result<(), i32> {
         slug: l.slug.clone(),
         file: String::new(),
         kvs: l.kvs.clone(),
+        edits: Vec::new(),
     };
     set_run(s, &c)?;
     let Some(f) = find(s, &l.slug, true)? else {
@@ -1114,6 +1127,9 @@ mod tests {
         assert_eq!(m("o/r#1", "", &[url]), is("", ""));
         assert_eq!(m("o/r#1", "", &["merged="]), is("", ""));
         assert_eq!(m("o/r#1", "o/r#2", &["note=x"]), is("", ""));
+        // An edit keeps the item's other PRs and takes off only what it drops (ar-11430).
+        assert_eq!(m("", "o/r#42 o/p#9", &["open_pr=+o/r#42"]), is("", ""));
+        assert_eq!(m("", "o/r#42 o/p#9", &["open_pr=-o/p#9"]), is("o/p#9", ""));
     }
 
     #[test]
@@ -1395,21 +1411,22 @@ mod tests {
     }
 
     #[test]
-    fn writes_shape_each_value_and_drop_phase_keys_on_a_hand_phases() {
+    fn writes_shape_each_value_and_mark_a_hand_after_on_a_plan_item() {
         let kvs = words("after=a,b,a pr=https://github.com/o/r/pull/7,o/r#8 session=x title=t");
-        let (pairs, drop) = writes(&kvs, "", &["w:x".into()], true);
+        let pairs = writes(&kvs, "", &["w:x".into()], "", true);
         let get = |k: &str| pairs.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str());
         assert_eq!(get("after"), Some("a b"));
         assert_eq!(get("after_by_hand"), Some("yes"));
         assert_eq!(get("pr"), Some("o/r#7 o/r#8"));
         assert_eq!(get("session"), Some("w:x"));
-        assert!(drop.is_empty());
-        let (pairs, drop) = writes(&words("phases=3,4 after=a takes=x"), "ar:ar-1", &[], true);
-        assert_eq!(drop, ["phase_keys"]);
+        let pairs = writes(&words("phases=3,4 takes=x"), "ar:ar-1", &[], "", true);
         assert!(
             !pairs.iter().any(|(k, _)| k == "after_by_hand"),
-            "phases= first: no keys left"
+            "no after=, no mark"
         );
+        // NEGATIVE CONTROL: a hand after= on an item add --plan did not file is no plan order to keep.
+        let plain = writes(&words("after=a"), "", &[], "", false);
+        assert!(!plain.iter().any(|(k, _)| k == "after_by_hand"));
         assert!(pairs.contains(&pair("takes", "ar:ar-1")));
         assert!(pairs.contains(&pair("phases", "3 4")));
     }

@@ -8,7 +8,7 @@
 # its source has room, the room canary_top_up asks before it queues. Held, it kept a DISPATCH_CANARY_KEEP slot
 # and the queued age p90 with it: three agy-claude canaries sat 14-19.5h while agy-3p ran 4-10 points over
 # its weekly pace (2026-11-29, ar-4554). A Claude baseline canary is pinned to no source: the
-# pace target holds it, as any item. Room unreadable, nothing goes back.
+# run units hold it, as any item. Room unreadable, nothing goes back.
 canary_return() {
   local cut="$1" it slug h m src why err ACCT_ROWS=''
   while IFS= read -r it; do
@@ -33,3 +33,4 @@ canary_return() {
     jq -c --arg cut "$cut" "$CANARY_JQ"'select(canary_item) | select((.queued // "") != "" and .queued <= $cut)' 2>/dev/null)
   return 0
 }
+# Rust or bash: Rust, `src/dispatch/`: the entry goes once every verb is native | carried by: hamster P239 | system: dispatch

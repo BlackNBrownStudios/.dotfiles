@@ -159,7 +159,7 @@ pub fn host_fails(items: &[Value], since: &str, me: &str, ten: Option<&Value>) -
 }
 
 /// `holder-row`: the snapshot's figures for the lease holder, from the pass's headroom `hr`. Its size
-/// and free slots are units_max (its live units plus the ones its memory and the pace target leave)
+/// and free slots are units_max (its live units plus the ones its memory leaves)
 /// and slots_free, room_why the headroom's, which goes with that size; each null when unread. `why`
 /// is the gate that held the pass (`held`); when that held nothing, the hold this machine's own pace
 /// puts on local starts (`machine`); and when that is empty too, `full_why` (ar-8387). `probed` is
@@ -180,7 +180,7 @@ fn holder_row(hr: &Value, machine: &str, open: bool, read: Value, now: i64) -> V
     let free = hr.at("slots_free").as_f64();
     let mut row = Value::obj(vec![
         ("holder", Value::Bool(true)),
-        ("max_live", num(hr.or("units_max", hr.at("max_live")))),
+        ("max_live", num(hr.at("units_max"))),
         ("free", free.map_or(Value::Null, |n| Value::Num(n.max(0.0)))),
         ("why", Value::Str(why)),
         ("room_why", hr.at("room_why").clone()),
@@ -191,34 +191,33 @@ fn holder_row(hr: &Value, machine: &str, open: bool, read: Value, now: i64) -> V
     row
 }
 
-/// Why the holder takes no start of its own with nothing held: no run unit is free, for its memory
-/// when that sets the size below the pace target. None while one is free or the figures are unread.
+/// Why the holder takes no start of its own with nothing held: its memory has no run
+/// unit free. None while one is free or the figures are unread.
 fn full_why(hr: &Value) -> Option<String> {
     let max = hr.at("units_max").as_f64()?;
     hr.at("slots_free").as_f64().filter(|n| *n <= 0.0)?;
-    let mem = hr.at("max_live").as_f64().is_some_and(|m| max < m);
-    let lead = if mem {
-        "memory room full"
-    } else {
-        "run units full"
-    };
     let used = match hr.at("live_runs").as_f64() {
         None => format!("the {max} run units are used"),
         Some(n) if n >= max => format!("{n} run units of {max}"),
         Some(n) => format!("{n} run units and the sessions waiting on the human of {max}"),
     };
     let room = match hr.at("room_why").as_str() {
-        Some(r) if mem && !r.is_empty() => format!(" (this machine's memory: {r})"),
+        Some(r) if !r.is_empty() => format!(" (this machine's memory: {r})"),
         _ => String::new(),
     };
-    Some(format!("{lead}: {used}{room}"))
+    Some(format!("memory room full: {used}{room}"))
 }
 
 /// The memory, kB, one settled session is charged: the mean of the `s <kB> <age>` lines of a
 /// `mem` section whose age is at least `settle` seconds, whole kB, when that is a kB or more
-/// (`mem_figure`).
+/// (`mem_figure`). With two or more settled, the largest is set apart: what it holds is already in
+/// what the machine holds, and one build in it is no size for a session. A plain mean of two read
+/// 82 -> 797 -> 1214 MiB on razer-laptop on 2026-12-28 as one session's build grew to 2.3 GB, and
+/// with every young session charged that, its room went from 97 sessions to 0 (ar-11669). The
+/// median was not taken: razer's 29 settled sessions that day read 134 MiB by it, 437 by the mean,
+/// with builds in a third of them.
 pub fn mem_figure(mem: &str, settle: f64) -> Option<i64> {
-    let (mut total, mut n) = (0.0, 0u32);
+    let (mut total, mut n, mut top) = (0.0, 0u32, 0.0f64);
     for l in mem.lines() {
         let f: Vec<&str> = l.split_whitespace().collect();
         if let ["s", kb, age, ..] = f[..] {
@@ -226,9 +225,14 @@ pub fn mem_figure(mem: &str, settle: f64) -> Option<i64> {
                 if age >= settle {
                     total += kb;
                     n += 1;
+                    top = top.max(kb);
                 }
             }
         }
+    }
+    if n > 1 {
+        total -= top;
+        n -= 1;
     }
     let mean = total / f64::from(n);
     (n > 0 && mean >= 1.0).then_some(mean as i64)
@@ -458,14 +462,18 @@ mod tests {
         // The gate that held the pass wins over the machine's hold, read when the headroom was.
         assert_eq!(
             row(
-                r#"{"max_live":50,"units_max":6,"slots_free":-1,"held":"slots full","room_why":"2 GiB"}"#,
+                r#"{"units_max":6,"slots_free":-1,"held":"slots full","room_why":"2 GiB"}"#,
                 "load",
                 true
             ),
             r#"{"holder":true,"max_live":6,"free":0,"why":"slots full","room_why":"2 GiB","probed":5}"#
         );
         assert_eq!(
-            row(r#"{"max_live":50,"slots_free":34,"held":""}"#, "load", true),
+            row(
+                r#"{"units_max":50,"slots_free":34,"held":""}"#,
+                "load",
+                true
+            ),
             r#"{"holder":true,"max_live":50,"free":34,"why":"starts here held: load; workers take them","room_why":null,"probed":9}"#
         );
         // NEGATIVE CONTROL: an unread headroom is nulls, which clear the probe's figures, never a 0; its
@@ -477,20 +485,19 @@ mod tests {
     }
 
     #[test]
-    fn a_holder_with_no_free_unit_says_whether_its_memory_or_the_target_is_full() {
+    fn a_holder_with_no_free_unit_says_its_memory_is_full() {
         let why = |hr: &str| full_why(&json::parse(hr).unwrap());
         assert_eq!(
-            why(r#"{"max_live":50,"units_max":6,"live_runs":8,"slots_free":0,"room_why":"6 GiB"}"#)
-                .unwrap(),
+            why(r#"{"units_max":6,"live_runs":8,"slots_free":0,"room_why":"6 GiB"}"#).unwrap(),
             "memory room full: 8 run units of 6 (this machine's memory: 6 GiB)"
         );
         assert_eq!(
-            why(r#"{"max_live":50,"units_max":6,"live_runs":4,"slots_free":0}"#).unwrap(),
+            why(r#"{"units_max":6,"live_runs":4,"slots_free":0}"#).unwrap(),
             "memory room full: 4 run units and the sessions waiting on the human of 6"
         );
         assert_eq!(
-            why(r#"{"max_live":6,"units_max":6,"slots_free":0,"room_why":"6 GiB"}"#).unwrap(),
-            "run units full: the 6 run units are used"
+            why(r#"{"units_max":6,"slots_free":0,"room_why":"6 GiB"}"#).unwrap(),
+            "memory room full: the 6 run units are used (this machine's memory: 6 GiB)"
         );
         // NEGATIVE CONTROL: a free unit, or a size that is unread, names nothing.
         assert_eq!(why(r#"{"units_max":6,"slots_free":2}"#), None);
@@ -541,17 +548,37 @@ mod tests {
     }
 
     #[test]
-    fn a_session_is_charged_the_mean_of_the_settled_ones() {
-        let mem = "mem 100 50 - - - 0 0\ns 3000 600\ns 1000 900\ns 9000 10\nx 5 5\n";
-        assert_eq!(mem_figure(mem, 300.0), Some(2000));
+    fn a_session_is_charged_the_mean_of_the_settled_ones_but_the_largest() {
+        let mem = "mem 100 50 - - - 0 0\ns 3000 600\ns 1000 900\ns 2000 400\ns 9000 10\nx 5 5\n";
+        // 9000 is young, 3000 the largest settled one, set apart
+        assert_eq!(mem_figure(mem, 300.0), Some(1500));
+        // one settled is its own figure: nothing to set apart
         assert_eq!(mem_figure(mem, 700.0), Some(1000));
         // the mean truncates to whole kB
-        assert_eq!(mem_figure("s 1 9\ns 2 9\n", 5.0), Some(1));
+        assert_eq!(mem_figure("s 1 9\ns 2 9\ns 9 9\n", 5.0), Some(1));
         // NEGATIVE CONTROL: none settled, a mean under 1 kB, and a section with no session line
         assert_eq!(mem_figure(mem, 1000.0), None);
         assert_eq!(mem_figure("s 0 900\n", 300.0), None);
         assert_eq!(mem_figure("mem 1 1 - - - 0 0\n", 0.0), None);
         assert_eq!(mem_figure("", 0.0), None);
+    }
+
+    #[test]
+    fn one_build_does_not_move_the_figure_razer_2026_12_28() {
+        // Replay, MiB: two settled sessions at 82 while one of them grew to 1500 then 2346 for a
+        // build. The mean read 82 -> 791 -> 1214 and razer-laptop's room went 97 -> 0 (ar-11669).
+        let at = |build: i64| format!("s {} 3600\ns {} 3600\n", 82 * 1024, build * 1024);
+        for build in [82, 1500, 2346] {
+            assert_eq!(
+                mem_figure(&at(build), 300.0),
+                Some(82 * 1024),
+                "build at {build} MiB"
+            );
+        }
+        // NEGATIVE CONTROL: a second build does move it (to 791 MiB), so a host where builds are
+        // the usual size is charged for them.
+        let most = "s 83968 3600\ns 1536000 3600\ns 2402304 3600\n";
+        assert_eq!(mem_figure(most, 300.0), Some(809984));
     }
 
     #[test]

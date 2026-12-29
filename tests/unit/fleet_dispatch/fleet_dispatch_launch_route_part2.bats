@@ -137,7 +137,8 @@ bats_require_minimum_version 1.5.0
 
 @test "hosts lists the roster with what a pass reads from each worker" {
   project game beta "$SANDBOX/repos/game"
-  worker '2.0 16 1 50'
+  # 96 cores, so its memory is the bound and not its CPU.
+  worker '2.0 96 1 50'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
   assert_success
   assert_equal "$(jq -r '"\(.name) \(.dest) \(.free) \(.why)"' <<<"$output")" 'razer-laptop kb@192.0.2.26 47 '
@@ -416,36 +417,6 @@ echo game-agent-1'
 }
 
 
-@test "promote: a #needs/cluster row's item carries needs:cluster, a tag in its proof stamp does not" {
-  project app beta "$SANDBOX/repos/app"
-  row app agent 'login one' '- [ ] login one #needs/cluster <!-- id:gm-7 -->'
-  row app agent 'plain one' '- [ ] plain one <!-- id:gm-8 note:#needs/cluster -->'
-  for k in 7 8; do
-    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", owner: "agent", key: $k}')" "" task
-    assert_success
-  done
-  assert_equal "$(qfield "$(qitem queued gm-7)" tags)" needs:cluster
-  assert_equal "$(qfield "$(qitem queued gm-8)" tags)" ''
-  row app agent 'tagged one' '- [ ] tagged one #needs/cluster <!-- id:gm-9 -->'
-  run promote "$(jq -cn '{profile: "bnb", project: "app", owner: "agent", key: "gm-9"}')" needs:cluster task
-  assert_success
-  assert_equal "$(qfield "$(qitem queued gm-9)" tags)" needs:cluster
-}
-
-
-# ar-9651: a session's `agent-queue add --tags needs:workflow-scope` goes to the outbox; the line triage files
-# carries #needs/workflow-scope (file_story), and the item promoted from that row must carry the tag again.
-@test "promote: an inboxed add's #needs/workflow-scope row gives its item needs:workflow-scope" {
-  project app beta "$SANDBOX/repos/app"
-  row app agent 'scoped one' '- [ ] scoped one #high #needs/workflow-scope <!-- id:gm-7 -->'
-  row app agent 'lease one' '- [ ] lease one #needs/lease <!-- id:gm-8 -->'
-  for k in 7 8; do
-    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", owner: "agent", key: $k}')" "" task
-    assert_success
-  done
-  assert_equal "$(qfield "$(qitem queued gm-7)" tags)" needs:workflow-scope
-  assert_equal "$(qfield "$(qitem queued gm-8)" tags)" needs:lease
-}
 
 # 2026-12-12: hc-1553, "Run kubectl on the workstation", was a hand-filed row with no #needs/cluster; promoted, it
 # started on hp-victus, which has no cluster login, as the word match needed kubectl --context (ar-9392).

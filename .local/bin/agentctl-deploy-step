@@ -17,7 +17,9 @@
 #   tip, so the run carries every merge since. With a "Command: <command>" line (a role the repo's role-targets gave
 #   a command, ar-10524), "<command> --check --diff" runs, and only when it exits 0 the command itself; with none,
 #   the step itself runs once, agent-land having filed it as a job only when it reads as one command line that
-#   carries its own check (ar-10657).
+#   carries its own check (ar-10657). A "Roles: all" item (an inventory, group_vars or playbook change) runs only
+#   "<command> --check --diff" and applies nothing (ar-10930): WORKED when every host of its PLAY RECAP shows
+#   changed=0 failed=0 unreachable=0, else FAILED naming those hosts as the --limit list the session applies with.
 # Its output goes to stdout, which the agentctl run ledger keeps, and to $INBOX/<slug>.log.
 # WORKED when the step exits 0; FAILED when a run exits non-zero (a failed check run applies nothing), the checkout
 # lacks the merge or does not fast-forward, or the item, its step or the tools host cannot be read. reap_jobs closes
@@ -54,6 +56,8 @@ task=$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.task // empty') || 
 # ff: a fetch, then a fast-forward to the checkout's upstream; a checkout off its base or diverged fails it, which is
 # a session's. Never `git pull`: it merges what FETCH_HEAD lists, and a second fetch in the checkout meanwhile
 # (release-state's, every 15 minutes) adds its own line, so pull read two heads and refused (ar-10942).
+# check_only: a "Roles: all" item's run, read by its PLAY RECAP.
+check_only=
 # shellcheck disable=SC2016 # the host's shell expands these
 ff='{ { GIT_TERMINAL_PROMPT=0 git fetch -q && git merge -q --ff-only "@{u}"; } 2>&1 || { echo "$1 does not fast-forward to its upstream"; exit 1; }; }'
 if line=$(grep -m1 -E '^[^ ]+#[0-9]+ \(merge [0-9a-f]+\) left this step for once its change is live: ' <<<"$task"); then
@@ -71,6 +75,7 @@ elif line=$(grep -m1 -E '^[^ ]+#[0-9]+ \(merge [0-9a-f]+\) changed .* leaves thi
   if cmd=$(grep -m1 '^Command: ' <<<"$task"); then
     step=${cmd#Command: }
     runs=("$step --check --diff" "$step")
+    ! grep -qx 'Roles: all' <<<"$task" || { check_only=1; runs=("$step --check --diff"); }
   else
     runs=("$step")
   fi
@@ -99,9 +104,33 @@ out=$(fleet_host_run "$host" bash -c "$live" deploy-step "$dir" "$sha" "$pull" 2
   step_fail "the change is not live on $host: ${out//$'\n'/ }"
 }
 
+# not_clean <log>: "<host> changed=N failed=N unreachable=N" for each host of the log's last PLAY RECAP that is not
+# clean, one a line; exits 1 when the log holds no recap line, so no host was read.
+not_clean() {
+  sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
+    /^PLAY RECAP/ { r = 1; hosts = 0; bad = ""; next }
+    r && $2 == ":" && $3 ~ /^ok=/ {
+      hosts++; c = f = u = 0
+      for (i = 3; i <= NF; i++) { split($i, kv, "="); if (kv[1] == "changed") c = kv[2]; else if (kv[1] == "failed") f = kv[2]; else if (kv[1] == "unreachable") u = kv[2] }
+      if (c + f + u > 0) bad = bad $1 " changed=" c " failed=" f " unreachable=" u "\n"
+    }
+    END { if (!hosts) exit 1; printf "%s", bad }'
+}
+
 for run in "${runs[@]}"; do
   fleet_host_run "$host" bash -c 'cd "$1" && eval "$2"' deploy-step "$dir" "$run" 2>&1 | tee -a "$log"
   rc=${PIPESTATUS[0]}
+  if [ -n "$check_only" ]; then
+    # ansible exits non-zero on a failed or unreachable host, so the recap, not the exit code, says which hosts.
+    bad=$(not_clean "$log") || step_fail "the check run exited $rc on $host and printed no PLAY RECAP, so no host was read: $run (output: $log)"
+    if [ -n "$bad" ]; then
+      limit=$(cut -d' ' -f1 <<<"$bad" | paste -sd,)
+      step_fail "$(grep -c . <<<"$bad") hosts are not clean in the check run on $host, nothing was applied; a session applies them: $step --limit $limit (recap: ${bad//$'\n'/; }; output: $log)"
+    fi
+    [ "$rc" -eq 0 ] || step_fail "the check run exited $rc on $host though every recap host is clean: $run (output: $log)"
+    step="check only, every host clean: $run"
+    continue
+  fi
   [ "$rc" -eq 0 ] && continue
   [ "$run" = "$step" ] && step_fail "exit $rc on $host: $step (output: $log)"
   step_fail "the check run exited $rc on $host, so nothing was applied: $run (output: $log)"
@@ -109,3 +138,4 @@ done
 echo "deploy-step: WORKED: $step"
 [ "${AGENTCTL_NAME:-}" != "$NAME" ] || proof_report "$NAME" WORKED "$slug: $step"
 exit 0
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

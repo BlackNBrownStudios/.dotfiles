@@ -197,6 +197,22 @@ push() { git -C "$T/repo" push -q bare HEAD:refs/heads/x 2>&1; }
   assert_output --partial "committed pre-push"
 }
 
+@test "a git init a worktree's hook runs in a scratch dir leaves the main clone non-bare (hc-2397)" {
+  git remote add origin git@github.com:Kblack0610/x.git
+  committed_hook pre-push 'mkdir -p "'"$T"'/scratch" && cd "'"$T"'/scratch" && git init -q . && git -C "$OLDPWD" rev-parse --show-toplevel >> "'"$RAN"'"'
+  git add .githooks && git commit -q -m hook
+  git worktree add -q "$T/wt" -b wt
+  run git -C "$T/wt" push -q bare HEAD:refs/heads/y
+  assert_success
+  run git -C "$T/repo" config core.bare
+  assert_output false
+  run git -C "$T/repo" status --short
+  assert_success
+  [ -d "$T/scratch/.git" ]
+  run cat "$RAN"
+  assert_line "$T/wt"
+}
+
 @test "a repo-local core.hooksPath wins over the global dispatcher" {
   git remote add origin git@github.com:Kblack0610/x.git
   committed_hook pre-push

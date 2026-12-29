@@ -117,6 +117,32 @@ allowed() { assert_success; assert_output ""; }
   denied
   run run_guard "echo '# infra: runner lost'; gh run rerun 1"
   denied
+  # a retitle marker clears only a whole-run rerun, and only with both titles (ar-10908)
+  run run_guard 'gh run rerun 1 --failed  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1 --job 2  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1 -j 2  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1 --failed; gh run rerun 2  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1 --failed && gh run rerun 2  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1  # retitle:'
+  denied
+  run run_guard 'gh run rerun 1  # retitle: chore'
+  denied
+  run run_guard "echo '# retitle: chore -> fix'; gh run rerun 1"
+  denied
+  run run_guard 'gh api -X POST repos/o/r/actions/runs/1/rerun  # retitle: chore -> fix'
+  denied
+}
+
+@test "a whole-run rerun that names its retitle is allowed" {
+  run run_guard 'gh run rerun 1  # retitle: chore -> fix'
+  allowed
+  run run_guard 'gh run rerun 1 -R o/r  # retitle: chore(x): a -> fix(x): a'
+  allowed
 }
 
 @test "a rerun that names its infra fault, and gh run view or a quoted mention, are allowed" {
@@ -383,7 +409,7 @@ print(h.row_problems({"match": "x", "use": "y", "unless_live": ["dead-queue-ref"
   allowed
 }
 
-@test "a row with setting: denies unless hook.<setting>.MODE is off, and a row with the old mode: key is invalid" {
+@test "a row with an old key (setting:, mode:) is invalid, and an old hook.<name>.MODE off override skips no row (ar-11682)" {
   export SETTINGS_REGISTRY="$REPO/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
   cat >"$CLAUDE_SKILLS/fixture/SKILL.md" <<'EOS'
 ---
@@ -393,6 +419,8 @@ metadata:
   replaces:
     - match: 'run-everything'
       use: let CI run it
+    - match: 'old-setting'
+      use: x
       setting: test-suite
     - match: 'old-key'
       use: x
@@ -402,14 +430,13 @@ body
 EOS
   run run_guard 'run-everything now'
   denied
+  run run_guard 'old-setting now'
+  allowed
   run run_guard 'old-key now'
   allowed
-  printf 'hook.test-suite.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
+  printf 'hook.test-suite.MODE|off|0||t\nhook.hand-methods.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
   run run_guard 'run-everything now'
-  allowed
-  printf 'hook.hand-methods.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
-  run run_guard 'let x=1; -executeMethod ' /tmp
-  allowed
+  denied
 }
 
 # The one-shot writes: row over a throwaway HOME, so the store is real and empty.
@@ -467,4 +494,24 @@ print(h.row_problems({"match": "x", "writes": "~/a/*.md", "use": "y"}), h.row_pr
 print(h.row_problems({"writes": "*.md", "use": "y"}), h.row_problems({"writes": "~/*/x.md", "use": "y"}))' "$REPO/.claude/hooks"
   assert_line "['replaces row needs one non-empty match or writes'] ['replaces row needs one non-empty match or writes']"
   assert_line "['replaces writes must be an absolute or ~/ folder, then a name glob'] ['replaces writes must be an absolute or ~/ folder, then a name glob']"
+}
+
+@test "a row reads a tmux pane payload only with panes: true, so a nudge that names a form passes (ar-11974)" {
+  mkdir -p "$CLAUDE_SKILLS/panes"
+  printf '%s\n' '---' 'name: panes' 'description: test fixture' 'metadata:' '  replaces:' \
+    "    - match: '(?:^|\\s)paned-form(?:\\s|\$)'" '      panes: true' '      use: the paned tool' '---' >"$CLAUDE_SKILLS/panes/SKILL.md"
+  run run_guard "tmux send-keys -t x 'paned-form now' Enter"
+  denied
+  run run_guard "tmux new-window -t s 'paned-form now'"
+  denied
+  run run_guard "tmux send-keys -t w 'stop using gh run watch, use gh-run-wait' Enter"
+  allowed
+  run run_guard "tmux send-keys -t x 'ls' Enter"
+  allowed
+}
+
+@test "panes takes a boolean" {
+  run python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hand_methods as h
+print(h.row_problems({"match": "x", "use": "y", "panes": "yes"}), h.row_problems({"match": "x", "use": "y", "panes": True}))' "$REPO/.claude/hooks"
+  assert_output "['replaces panes must be true or false'] []"
 }

@@ -52,3 +52,4 @@ record_seen() {
                | {key: .text, value: (.near | split(",") | map(select(. != "")))}] | from_entries)}' "$RECORD" \
     || { say "the chain event log did not parse; every line is asked as new"; echo "$none"; }
 }
+# Rust or bash: Rust, notes-cli | carried by: outbox: inbox-triage routing in Rust | system: notes

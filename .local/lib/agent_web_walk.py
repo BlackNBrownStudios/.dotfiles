@@ -6,7 +6,7 @@ in (agent-queue pull_ok, lib/caller.sh); any other is filed on the board, leavin
 the walk adds by who calls it (`agent-panel caller`): the human's add is held behind a far `at:`
 (WALK_HOLD), so dispatch never starts it; a session's is `--running --session <its own tmux session>`
 with the same hold, pulled as a session's own record, then moved back to queued, where agent-web
-draws Return to board (flow.json's actions) and the hold keeps it. With the session named, agent-queue
+draws Return to board (the pipeline's actions) and the hold keeps it. With the session named, agent-queue
 records no window (add.rs session), and the move to queued drops the session, so neither the walk's cancel nor
 agent-web's Return closes anything of the caller's (cancelverbs.rs close, fleet src/queue/). Any other caller is
 refused, writing nothing. On every exit path (an error, Ctrl-C, SIGTERM or SIGHUP) the item is
@@ -380,7 +380,7 @@ const armReturn = async () => {
 """
 
 # The item's bar once agent-web shows the item queued, holding that state's own Return to board
-# (flow.json gives item-return to queued alone), or the failed read's line (not read): true once there.
+# (the pipeline gives item-return to queued alone), or the failed read's line (not read): true once there.
 # A session's item is added running and moved queued, and agent-web may still draw the running bar
 # (Comment, Stop and cancel) after the move (measured: over a minute in 2 of 3 live walks, 2026-12-16,
 # ar-10021), so any button is not enough (ar-10029).

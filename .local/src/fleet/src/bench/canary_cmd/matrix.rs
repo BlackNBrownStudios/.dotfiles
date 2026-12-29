@@ -614,7 +614,7 @@ fn text_or_empty(v: &Value) -> String {
 
 /// UNRATED_ENDS from lib/end-reasons.conf beside the tools, the one copy every reader reads; an
 /// unreadable one fails the matrix, since every unrated fail would read as the model's.
-fn unrated_ends() -> Result<Vec<String>, String> {
+pub(crate) fn unrated_ends() -> Result<Vec<String>, String> {
     let f = crate::front::local()?.join("lib/end-reasons.conf");
     let text = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
     let home = std::env::var("HOME").unwrap_or_default();

@@ -110,29 +110,40 @@ pub fn pick(c: &Ctx, name: &str) -> Result<String, i32> {
             1
         });
     }
-    let rows = accounts_json(c);
-    let Some(b) = best(&rows) else {
-        eprintln!("claude-acct: no usage data, using the default account");
-        return Ok(String::new());
+    let (say, dir) = told(&accounts_json(c));
+    for l in say {
+        eprintln!("{l}");
+    }
+    Ok(dir)
+}
+
+/// What `pick` with no name says on stderr for `rows`, and the dir it prints (empty: main).
+pub(crate) fn told(rows: &[Value]) -> (Vec<String>, String) {
+    let Some(b) = best(rows) else {
+        return (
+            vec!["claude-acct: no usage data, using the default account".into()],
+            String::new(),
+        );
     };
     let name = b.get("name").map(Value::text).unwrap_or_default();
-    eprintln!("claude-acct: {name} ({})", note(b));
+    let mut say = vec![format!("claude-acct: {name} ({})", note(b))];
     let room = b.get("room");
     if room.and_then(|r| r.get("ok")) == Some(&Value::Bool(false)) {
         let why = room
             .and_then(|r| r.get("why"))
             .map(Value::text)
             .unwrap_or_else(|| "null".into());
-        eprintln!(
+        say.push(format!(
             "claude-acct: {name} would be refused an automatic start, {why}; this start goes ahead"
-        );
+        ));
     }
-    if !rows.is_empty() && rows.iter().all(|r| r.at("room").at("capped").truthy()) {
-        eprintln!(
+    if rows.iter().all(|r| r.at("room").at("capped").truthy()) {
+        say.push(
             "claude-acct: every account is spent; cl --lazer runs Sonnet on the Lazer reserve, where dispatch passes already route Sonnet-lane items"
+                .into(),
         );
     }
-    Ok(b.get("dir").map(Value::text).unwrap_or_default())
+    (say, b.get("dir").map(Value::text).unwrap_or_default())
 }
 
 /// `~/.config/shared-hooks/claude-telemetry.sh`, the one home of a Claude start's export environment and
@@ -467,6 +478,41 @@ mod tests {
             "a rank that is not a number sorts first"
         );
         assert!(best(&rows(&[r#"{"name":"m","rank":1,"state":"unread"}"#])).is_none());
+    }
+
+    #[test]
+    fn told_names_the_pick_warns_past_its_pace_and_hints_lazer_only_when_every_account_is_spent() {
+        let (say, dir) = told(&[]);
+        assert_eq!(
+            say,
+            ["claude-acct: no usage data, using the default account"]
+        );
+        assert_eq!(dir, "", "no rows: the default account");
+        let r = rows(&[
+            r#"{"name":"main","dir":"","rank":1,"state":"ok","five_hour":100,"week_used":40,"room":{"ok":false,"why":"15 points over its weekly pace","capped":true}}"#,
+            r#"{"name":"alt","dir":"/a","rank":2,"state":"ok","five_hour":20,"week_used":99,"room":{"ok":true,"capped":false}}"#,
+        ]);
+        let (say, dir) = told(&r);
+        assert_eq!(dir, "", "refused, and still picked");
+        assert_eq!(
+            say,
+            [
+                "claude-acct: main (5h 100%, 7d 40%)",
+                "claude-acct: main would be refused an automatic start, 15 points over its weekly pace; this start goes ahead",
+            ],
+            "an account with room left: no Lazer hint"
+        );
+        let r = rows(&[
+            r#"{"name":"main","dir":"","rank":2,"state":"ok","five_hour":100,"week_used":40,"room":{"capped":true}}"#,
+            r#"{"name":"alt","dir":"/a","rank":1,"state":"ok","five_hour":20,"week_used":100,"room":{"capped":true}}"#,
+        ]);
+        let (say, dir) = told(&r);
+        assert_eq!(dir, "/a", "the pick stays on the subscription");
+        assert_eq!(say.len(), 2, "{say:?}");
+        assert!(
+            say[1].contains("cl --lazer runs Sonnet on the Lazer reserve"),
+            "{say:?}"
+        );
     }
 
     #[test]

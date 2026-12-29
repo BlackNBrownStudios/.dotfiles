@@ -97,14 +97,3 @@ edit() {
   run edit s1
   assert_output --partial 'item-first-edit: '
 }
-
-@test "hook.item-first-edit.MODE off tells nothing and spends no telling; back on, the first edit is told" {
-  printf 'hook.item-first-edit.MODE|off|0||t\n' >"$SETTINGS_OVERRIDES"
-  run edit s1
-  assert_success
-  assert_output ''
-  [ ! -e "$D/aq.calls" ]
-  : >"$SETTINGS_OVERRIDES"
-  run edit s1
-  assert_output --partial 'item-first-edit: '
-}

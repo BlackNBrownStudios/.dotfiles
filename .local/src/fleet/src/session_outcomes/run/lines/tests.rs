@@ -185,3 +185,19 @@ fn a_row_with_no_time_fails_the_run_by_name() {
     let got = f.line(&v(r#"{"session_id":"s"}"#), &Value::Null, &Value::Null);
     assert_eq!(got.unwrap_err(), "could not build the line for s");
 }
+
+#[test]
+fn a_claude_line_takes_its_transcripts_effort_and_a_rows_own_wins() {
+    let f = facts(INDEX, "{}");
+    let m = v(r#"{"effort":"medium","effort_mixed":true}"#);
+    let fields = |l: &Value| l.fields(&["effort", "effort_mixed"]).to_json();
+    let claude = f.line(&row(""), &m, &Value::Null).unwrap();
+    assert_eq!(
+        fields(&claude),
+        r#"{"effort":"medium","effort_mixed":true}"#
+    );
+    let codex = f
+        .line(&row(r#","effort":"high""#), &Value::Null, &Value::Null)
+        .unwrap();
+    assert_eq!(fields(&codex), r#"{"effort":"high","effort_mixed":null}"#);
+}
