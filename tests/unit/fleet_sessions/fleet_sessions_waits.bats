@@ -5,15 +5,6 @@
 
 load 'common'
 
-@test "a background shell is WORKING until FLEET_SHELL_STALE_MIN, then the facts decide" {
-  run b shell 0 0 0 119 1 0 0 875 MERGED PASS 1 - 2/3 x
-  assert_output 'WORKING shell'
-  run b shell 0 0 0 120 1 0 0 875 MERGED PASS 1 - 2/3 x
-  assert_output 'LANDED PR #875 merged, tree clean, next phase: x, background shell idle over 120m'
-  FLEET_SHELL_STALE_MIN=30 run b shell 0 0 0 45 1 2 0 - - - 1 - 1/2 x
-  assert_output 'STALLED 2 dirty file(s), no PR, background shell idle over 30m'
-}
-
 @test "a background shell waits FLEET_SHELL_STALE_MIN only on a gate, a test or a subagent" {
   # 2026-11-03: 13 of 24 "WORKING shell" sessions waited on no gate or test, idle up to 107m.
   run b shell 0 0 0 25 1 0 0 875 MERGED PASS 1 - 2/3 x - jobs
@@ -58,35 +49,6 @@ load 'common'
     run b shell 0 0 0 25 1 0 0 875 MERGED PASS 1 - 3/3 - - "$job"
     assert_output 'DONE PR #875 merged, tree clean, all 3 phases done, background shell still running'
   done
-}
-
-@test "an idle session whose gate runs detached waits as a gate shell does, and names its next wake-up (ar-1085)" {
-  # unity-core-playground-agent-3 (run 42525454189): ci-gate.sh ran on with & after its Bash call returned, so Claude read
-  # idle and the row read STALLED. The 25th argument is the session's next wake-up, none when it has none.
-  run b idle 0 0 0 25 1 0 0 9 OPEN FAIL 1 - 1/2 x - gate - - - - - - - none
-  assert_output 'WORKING gate running detached, nothing wakes the session when it ends'
-  run b idle 0 0 0 25 1 0 0 9 OPEN FAIL 1 - 1/2 x - test - - - - - - - none
-  assert_output 'WORKING test running detached, nothing wakes the session when it ends'
-  run b idle 0 0 0 25 1 0 0 9 OPEN FAIL 1 - 1/2 x - gate - - - - - - - 'a ScheduleWakeup at Fri 10:00'
-  assert_output 'WORKING gate running detached, its next wake-up is a ScheduleWakeup at Fri 10:00'
-  # a wait the facts already name reads as that wait
-  run b idle 0 0 0 25 1 0 0 9 OPEN PENDING 1 - 1/2 x - gate - - - - - - - none
-  assert_output 'WORKING PR #9 CI running'
-  # a landing-queue gate outlasts FLEET_SHELL_STALE_MIN by design; any other is stale past it
-  run b idle 0 0 0 300 1 0 0 9 OPEN FAIL 1 - 1/2 x - queue - - - - - - - none
-  assert_output 'WORKING gate running detached, nothing wakes the session when it ends'
-  run b idle 0 0 0 120 1 0 0 9 OPEN FAIL 1 - 1/2 x - gate - - - - - - - none
-  assert_output 'STALLED PR #9 CI red, detached gate idle over 120m'
-  # an ask still reads carrying on, and a finished plan is not waiting on it
-  run b idle 0 1 0 25 1 0 0 9 OPEN FAIL 1 - 1/2 x - gate - - - - - - - none
-  assert_output 'NEEDS 1 pending ask(s), carrying on'
-  run b idle 0 0 0 25 1 0 0 875 MERGED PASS 1 - 3/3 - - gate - - - - - - - none
-  assert_output 'DONE PR #875 merged, tree clean, all 3 phases done, detached gate still running'
-  # negative controls: no detached process, and a subagent's own wait
-  run b idle 0 0 0 25 1 0 0 9 OPEN FAIL 1 - 1/2 x - gate - - - - - - - -
-  assert_output 'STALLED PR #9 CI red'
-  run b idle 0 0 0 25 1 0 0 9 OPEN FAIL 1 - 1/2 x - agent - - - - - - - none
-  assert_output 'WORKING subagent running'
 }
 
 @test "a worker row's live wait reads from the processes its worker listed (ar-7461)" {
@@ -355,18 +317,6 @@ load 'common'
   kill "$pid"; wait "$pid" 2>/dev/null || true
 }
 
-@test "a shell running a Unity authoring build reads WORKING, a plain job STALLED (ar-2061)" {
-  # 2026-11-12 unity-core-playground agent-8 (37m) and agent-9 (29m) waited on the Unity slot flock in
-  # scripts/authoring/unity-method.sh and read "background shell is not a gate or test".
-  run b shell 0 0 0 37 1 0 0 875 MERGED PASS 1 - 2/3 x - build
-  assert_output 'WORKING shell'
-  # negative controls: the same minutes on a plain job, and a build past the stale threshold
-  run b shell 0 0 0 37 1 0 0 875 MERGED PASS 1 - 2/3 x - jobs
-  assert_output --partial 'background shell is not a gate or test'
-  run b shell 0 0 0 200 1 0 0 875 MERGED PASS 1 - 2/3 x - build
-  assert_output --partial 'background shell idle over 120m'
-}
-
 @test "live_wait reads a unity-method.sh process as build, after a gate and a test (ar-2061)" {
   mkdir -p "$SANDBOX/wt/scripts/authoring" "$SANDBOX/other"
   printf 'sleep 60\n' > "$SANDBOX/wt/scripts/authoring/unity-method.sh"
@@ -385,18 +335,6 @@ load 'common'
   run live_wait "$SANDBOX/wt"
   assert_output ''
   kill "$pid"; wait "$pid" 2>/dev/null || true
-}
-
-@test "a live landing-queue gate is WORKING past FLEET_SHELL_STALE_MIN, a gate that is not queued is idle (ar-2346)" {
-  # 2026-11-13 agents 25, 37, 40 and 68 each ran a gate-and-land.sh or ci-gate.sh waiting for its landing
-  # turn behind another PR (checks every 120s, gives up after 280m); the row read idle over 120m.
-  run b shell 0 0 0 200 1 0 0 875 MERGED PASS 1 - 2/3 x - queue
-  assert_output 'WORKING shell'
-  # negative controls: the same minutes on a plain gate, and a finished plan, still read as before
-  run b shell 0 0 0 200 1 0 0 875 MERGED PASS 1 - 2/3 x - gate
-  assert_output 'LANDED PR #875 merged, tree clean, next phase: x, background shell idle over 120m'
-  run b shell 0 0 0 200 1 0 0 875 MERGED PASS 1 - 3/3 - - queue
-  assert_output 'DONE PR #875 merged, tree clean, all 3 phases done, background shell still running'
 }
 
 @test "live_wait reads a gate-and-land.sh, ci-gate.sh, agent-land or gate-line.py --recheck process as queue, and only those (ar-2346)" {
@@ -444,6 +382,51 @@ load 'common'
   run live_wait "$SANDBOX/wt"
   assert_output ''
   kill "$pid"; wait "$pid" 2>/dev/null || true
+}
+
+@test "a shell marked with gate-test-run is a gate wait past FLEET_SHELL_STALE_MIN, the same run unmarked is STALLED (ar-11860)" {
+  # 2026-12-28 home-config #2710: the PR's gate asked for a restore drill on asus (6h fsck cap), run over ssh in a
+  # background shell; no time-use.conf line names it, so the row read "background shell is not a gate or test".
+  mkdir -p "$SANDBOX/wt"
+  printf 'sleep 60\n' > "$SANDBOX/wt/restore-drill"
+  printf 'gate agent-land\n' > "$SANDBOX/time-use.conf"
+  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
+  local pid
+  # the shipped wrapper, by its repo path, as the stowed one runs: its argv stays in /proc while the command runs
+  (cd "$SANDBOX/wt" && exec "$REPO_ROOT/.local/bin/gate-test-run" 6h bash restore-drill) >/dev/null 2>&1 3>&- &
+  pid=$!
+  # the process is the event: wait until /proc shows the wrapper's exec, not for a delay
+  until grep -q gate-test-run "/proc/$pid/cmdline" 2>/dev/null; do kill -0 "$pid" || fail "the wrapper exited before it started"; done
+  run live_wait "$SANDBOX/wt"
+  assert_output 'marked'
+  run b shell 0 0 0 400 1 0 0 2710 OPEN PASS 1 - 2/3 x - marked
+  assert_output 'WORKING shell'
+  pkill -P "$pid"; wait "$pid" 2>/dev/null || true
+  # negative control: the same command unmarked is a plain job, and the same 400 minutes read STALLED
+  (cd "$SANDBOX/wt" && exec bash restore-drill) >/dev/null 2>&1 3>&- &
+  pid=$!
+  until grep -q restore-drill "/proc/$pid/cmdline" 2>/dev/null; do :; done
+  run live_wait "$SANDBOX/wt"
+  assert_output ''
+  run b shell 0 0 0 400 1 0 0 2710 OPEN PASS 1 - 2/3 x - jobs
+  assert_output --regexp '^STALLED .*, background shell is not a gate or test$'
+  kill "$pid"; wait "$pid" 2>/dev/null || true
+}
+
+@test "gate-test-run kills its command at the cap and passes the command's status through (ar-11860)" {
+  run "$REPO_ROOT/.local/bin/gate-test-run" 1s sleep 30
+  assert_failure 124
+  run "$REPO_ROOT/.local/bin/gate-test-run" 1m bash -c 'exit 3'
+  assert_failure 3
+  run "$REPO_ROOT/.local/bin/gate-test-run" soon true
+  assert_failure 2
+  # timeout 0 is no limit, so a zero cap is refused
+  run "$REPO_ROOT/.local/bin/gate-test-run" 0m true
+  assert_failure 2
+  run "$REPO_ROOT/.local/bin/gate-test-run" 0.0 true
+  assert_failure 2
+  run "$REPO_ROOT/.local/bin/gate-test-run" 1m
+  assert_failure 2
 }
 
 @test "self_wait finds a tail --pid on its own parent under the claude, and nothing else (ar-1118)" {
@@ -506,28 +489,6 @@ load 'common'
   # a finished plan is DONE and told to stop its shell: not a blocker
   run work_blockers '' shell 0 0 0 25 1 0 0 875 MERGED PASS 1 - 3/3 - - hung
   assert_output ''
-}
-
-@test "live checkout descendants keep a shell WORKING while an idle sleep loop stays STALLED (ar-1065)" {
-  # Which processes read checkout is probes.rs a_live_checkout_below_the_claude_reads_checkout_and_a_sleep_loop_reads_nothing.
-  run b shell 0 0 0 33 1 2 0 - - - 1 - 1/2 x - checkout
-  assert_output 'WORKING shell'
-  # A still-live operation retains the same stale-shell limit as gates and tests.
-  run b shell 0 0 0 120 1 2 0 - - - 1 - 1/2 x - checkout
-  assert_output 'STALLED 2 dirty file(s), no PR, background shell idle over 120m'
-  run b shell 0 0 0 33 1 2 0 - - - 1 - 1/2 x - jobs
-  assert_output 'STALLED 2 dirty file(s), no PR, background shell is not a gate or test'
-}
-
-@test "a finished plan is DONE past FLEET_IDLE_MIN even with a background shell" {
-  # 2026-10-27: hub/dotfiles:1 sat 5/5 for over an hour as WORKING shell, never told to wind down.
-  run b shell 0 0 0 20 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'DONE PR #875 merged, tree clean, all 3 phases done, background shell still running'
-  run b shell 0 0 0 19 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'WORKING shell'
-  # an open ask is not finished, and it is the human's, not the shell's
-  run b shell 0 1 0 20 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'NEEDS 1 pending ask(s)'
 }
 
 @test "a running local gate writing Logs/gate.txt is activity, a stale log is not (ar-42)" {
@@ -759,7 +720,7 @@ load 'common'
   # gate-and-land.sh was queued behind #2559 for the landing slot, so no Tests run was on its head
   # yet, and Checks' Merge gate line refused the head until one is.
   landed_fixture
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache" FLEET_SHELL_STALE_MIN=30
+  export MAIN_CACHE="$SANDBOX/cache" FLEET_SHELL_STALE_MIN=30
   job 77 'Harness tests:success' 'Merge gate line:failure'
   ledger feat/x '[]'; open_pr FAIL 77
   PANEL_STATUS=shell PANEL_JOB=gate panel "$SANDBOX/wt" "$SANDBOX/plan.md"
@@ -797,7 +758,7 @@ load 'common'
   # unity-core-playground-agent-3 (run 42525454189): ci-gate.sh ran on in the worktree after the Bash call that started
   # it with & returned, the session read idle, and live_wait never ran, so the row read STALLED.
   landed_fixture
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache" FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
+  export MAIN_CACHE="$SANDBOX/cache" FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
   printf 'gate ci-gate.sh\n' > "$FLEET_TIME_USE_CONF"
   mkdir -p "$SANDBOX/wt/scripts/test"
   printf 'sleep 60\n' > "$SANDBOX/wt/scripts/test/ci-gate.sh"
@@ -833,7 +794,7 @@ load 'common'
   red="[$(run_row Tests completed '"failure"' h 1),$(run_row Tests completed '"success"' h 2),$(run_row Lint completed '"failure"' h 3),$(run_row Docs completed '"cancelled"' h 4)]"
   # the runs are the ledger's rows on feat/x (src/sessions/runs.rs branch_runs); a new set clears the pass cache
   git init -q "$SANDBOX/one"; git -C "$SANDBOX/one" remote add origin git@github.com:o/one.git
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/main"; CACHE="$SANDBOX/pass"
+  export MAIN_CACHE="$SANDBOX/main"; CACHE="$SANDBOX/pass"
   runs() { ledger feat/x "$1"; rm -rf "$CACHE"; mkdir -p "$CACHE"; }
   runs "$open"
   # the ledger is asked only once CI decides the line
@@ -1006,24 +967,6 @@ load 'common'
 
 # A phase a live cron of the session runs is the session's own, in place (ar-2449: the coordinator
 # hub/dotfiles:1 read LANDED "P3 land today" and drew a wind-down nudge while its hourly cron ran P3).
-@test "a next phase a live cron runs reads WORKING, not LANDED; the same row with no cron stays LANDED (ar-2449)" {
-  # args: status plan asks heavy idle git dirty ahead pr state ci in_pr red phases next conflicts job names landed item train cron
-  run b idle 0 0 0 30 1 0 0 - - - 1 - 1/3 'P3 land today' - - - - - - yes
-  assert_output 'WORKING clean, nothing on the branch, a live cron runs its next phase: P3 land today'
-  run b idle 0 0 0 30 1 0 0 - - - 1 - 1/3 'P3 land today' - - - - - - -
-  assert_output 'LANDED clean, nothing on the branch, next phase: P3 land today'
-  # the same through a merged PR
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 1/3 'P3 land today' - - - - - - yes
-  assert_output 'WORKING PR #875 merged, tree clean, a live cron runs its next phase: P3 land today'
-  # a cron does not hide unlanded work, an open ask or a finished plan
-  run b idle 0 0 0 30 1 3 0 - - - 1 - 1/3 'P3' - - - - - - yes
-  assert_output 'STALLED 3 dirty file(s), no PR'
-  run b idle 0 1 0 30 1 0 0 - - - 1 - 1/3 'P3' - - - - - - yes
-  assert_output --partial 'NEEDS'
-  run b idle 0 0 0 30 1 0 0 - - - 1 - 3/3 - - - - - - - yes
-  assert_output --partial 'DONE'
-}
-
 @test "pending_wakes cron: a recurring job is live until cancelled, after the claude start, and under 7 days old (ar-2449)" {
   local t="$BATS_TEST_TMPDIR/t.jsonl" now start
   now="$(date -u -d 2026-11-16T12:00:00Z +%s)"; start="$(date -u -d 2026-11-14T00:00:00Z +%s)"

@@ -119,8 +119,8 @@ impl Conf {
     }
 
     /// The launch-line prefix that says which model the names `opus` and `sonnet` mean in a session
-    /// the fleet starts or resumes, its subagents included: settings `dispatch.OPUS_MODEL` and
-    /// `dispatch.SONNET_MODEL`. A name with no conf line keeps Claude Code's own meaning, the newest.
+    /// the fleet starts or resumes, its subagents included: the conf's `DISPATCH_OPUS_MODEL` and
+    /// `DISPATCH_SONNET_MODEL` lines. A name with no conf line keeps Claude Code's own meaning, the newest.
     /// Never in .claude/settings.json: the human's own sessions keep the model they pick (ar-11600).
     pub fn model_env(&self) -> Result<String, String> {
         let mut out = String::new();

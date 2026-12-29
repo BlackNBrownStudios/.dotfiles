@@ -11,6 +11,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/shepherd_pass'
   load '../helpers/tmux_harness'
   sandbox_init basic
   require_tmux || return 1
@@ -24,32 +25,30 @@ setup() {
   export AGENTCTL_NAME=shepherd-test AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"
   mkdir -p "$FLEET_SHEPHERD_DIR" "$HOME/.dotfiles"
   jq -n '{schema:1, main:[], sessions:[{target:"a", bucket:"STALLED", nudged:false, escalated:false, labels:[], fact:"f", close:{verdict:"after"}}]}' > "$FLEET_STATE_FILE"
-  stub fleet-sessions ':'
   # fleet-state.service's start (agent-core state refresh): the document, generated now
-  stub state-refresh 'jq ".generated_epoch = (now | floor)" "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.r" && mv "$FLEET_STATE_FILE.r" "$FLEET_STATE_FILE"'
+  stub_bin state-refresh 'jq ".generated_epoch = (now | floor)" "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.r" && mv "$FLEET_STATE_FILE.r" "$FLEET_STATE_FILE"'
   export FLEET_STATE_REFRESH="$SANDBOX/bin/state-refresh"
-  stub fleet-assess '[ "${1:-}" = --blocked ] || echo "verdict: CLEAR load 0.5x"'
-  stub agent-hold ':'
-  stub agent-notify 'echo "$*" >> "$HOME/pages"'
-  stub watch-companion-loop ':'
-  stub fleet-bench ':'
+  stub_bin fleet-assess '[ "${1:-}" = --blocked ] || echo "verdict: CLEAR load 0.5x"'
+  stub_bin agent-hold ':'
+  stub_bin agent-notify 'echo "$*" >> "$HOME/pages"'
+  stub_bin watch-companion-loop ':'
   export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the shepherd runs claude-acct in its own process: the stub answers there too
-  stub claude-acct 'case "$1" in
+  stub_bin claude-acct 'case "$1" in
   room) [ -z "${STUB_NO_ROOM:-}" ] || { echo "claude-acct: no account has room; alt is the closest, 1 point over its weekly pace" >&2; exit 1; }
         printf "%s\n" "${STUB_ROOM:-}" ;;
   pick) echo "$HOME/.claude-best" ;;
 esac'
-  stub agentctl '[ "$1" != skill ] || echo fleet-lead'   # the conf's SKILL=
-  stub tmx 'echo "$*" >> "$HOME/tmx.calls"'
+  stub_bin agentctl '[ "$1" != skill ] || echo fleet-lead'   # the conf's SKILL=
+  stub_bin tmx 'echo "$*" >> "$HOME/tmx.calls"'
   # With $HOME/hold there, the pass stays in its pane the way a claude does, until the server goes.
-  stub agentctl-run "pwd >> \"\$HOME/pass.cwd\"
+  stub_bin agentctl-run "pwd >> \"\$HOME/pass.cwd\"
 echo \"\${AGENTCTL_ACCOUNT:-}\" >> \"\$HOME/pass.config\"
 printf '%s' \"\${@: -1}\" > \"\$HOME/last-prompt\"
 \"$REAL_TMUX\" -L $SRV wait-for -S pass
 [ ! -e \"\$HOME/hold\" ] || exec \"$REAL_TMUX\" -L $SRV wait-for hold"
   # The shepherd reads Prometheus in process over curl at CC_PROM_URL.
   export CC_PROM_URL=http://prom.test
-  stub curl 'printf %s "{\"status\":\"success\",\"data\":{\"result\":[{\"value\":[0,\"0\"]}]}}"'
+  stub_bin curl 'printf %s "{\"status\":\"success\",\"data\":{\"result\":[{\"value\":[0,\"0\"]}]}}"'
 
   # hub as the human has it: the landing session, and dotfiles with an agent window.
   t new-session -d -s dotfiles -n claude -c "$HOME"
@@ -63,7 +62,6 @@ teardown() {
   return 0
 }
 
-stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
 t() { "$REAL_TMUX" -L "$SRV" -f /dev/null "$@"; }
 windows() { t list-windows -t "=$1" -F '#{window_name}' | paste -sd' '; }
 # ran: block until the pass's stub has run in its pane (it signals channel pass), 10s guard.
@@ -76,10 +74,6 @@ aged() { awk -F'\t' -v OFS='\t' -v t="$(( $(date +%s) - $1 * 60 ))" '{ $2 = t } 
 pass_pane() { cut -f4 "$FLEET_SHEPHERD_DIR/.pass"; }
 # window_of <pane>: its window name; empty when the pane is gone.
 window_of() { t list-panes -a -F '#{pane_id} #{window_name}' | awk -v p="$1" '$1 == p { print $2 }'; }
-live() {
-  mkdir -p "$HOME/.claude/sessions"
-  jq -n --argjson p "$$" --arg s "$1" --arg st "$2" --arg t "${3:-}" '{pid:$p, sessionId:$s, status:$st} + (if $t == "" then {} else {tmux:$t} end)' > "$HOME/.claude/sessions/$(cksum <<<"$1" | cut -d" " -f1).json"   # Claude names the file for its pid: one number per id
-}
 said() {
   mkdir -p "$HOME/.claude/projects/-home"
   jq -nc --arg at "$(date -u -d "@$2" +%FT%T.000Z)" --arg text "$3" '{type:"user", turnOrigin:"human", timestamp:$at, message:{content:$text}}' >> "$HOME/.claude/projects/-home/$1.jsonl"
@@ -236,7 +230,7 @@ said() {
   export TMUX_SERVERS_DIR="$HOME/servers"
   mkdir -p "$TMUX_SERVERS_DIR"
   cp "$REPO_ROOT/.config/tmux-servers/hub.conf" "$TMUX_SERVERS_DIR/$SRV.conf"
-  stub tmx "exec \"$REPO_ROOT/.local/bin/tmx\" \"\$@\""
+  stub_bin tmx "exec \"$REPO_ROOT/.local/bin/tmx\" \"\$@\""
   # hub.conf roots session hub at ~/.notes, and tmx ensure skips an entry whose dir is missing
   mkdir -p "$HOME/.notes"
   t kill-session -t '=hub'
@@ -256,8 +250,8 @@ said() {
   assert_failure
   [ ! -e "$REPO_ROOT/.config/tmux-servers/shepherd.conf" ]
   unset FLEET_SHEPHERD_SERVER
-  stub tmux-world "exec \"$REPO_ROOT/.local/bin/tmux-world\" \"\$@\""
-  stub tmx "exec \"$REPO_ROOT/.local/bin/tmx\" \"\$@\""
+  stub_bin tmux-world "exec \"$REPO_ROOT/.local/bin/tmux-world\" \"\$@\""
+  stub_bin tmx "exec \"$REPO_ROOT/.local/bin/tmx\" \"\$@\""
   touch "$HOME/hold"
   run "$SH" run
   assert_success

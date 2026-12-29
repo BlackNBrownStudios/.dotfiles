@@ -2,7 +2,7 @@
 //! channel serves came through the release flow. A project's line has two facts: the registry's
 //! `releaseFrom` (where its line starts; absent, all of its history is legacy) and its cut workflow
 //! in the release-cut lane's registry (`RELEASE_CUT_CONF`, `cut_workflow` on the project's own key,
-//! else on its repo's), read here, never copied. The one home of the rule: refresh, release-legacy-archive and every
+//! else on its repo's), read here, never copied. The one home of the rule: refresh and every
 //! other reader ask `release-state provenance`.
 
 use super::scope::{self, Scope};

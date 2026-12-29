@@ -147,6 +147,8 @@ struct Land {
     /// The base's last merged PRs, read once (dead_required).
     dead_seen: Option<Value>,
     stale_done: bool,
+    /// When each base commit stale_workflow_run read landed, by sha, so a poll reads a commit's PR once.
+    landed_at: std::collections::HashMap<String, i64>,
     /// Connections lost in a row.
     net: u32,
     policy: Option<base::Policy>,
@@ -404,5 +406,16 @@ mod tests {
             ..Ctx::default()
         };
         Land::of(c, Knobs::new(), &a, vec![a.pr.clone()])
+    }
+
+    /// A landing of PR 42 for a test whose gh calls and store ops answer from a held `test_util::calls::Script`: the
+    /// base's policy is POLICY (`branch-policy`'s `KEY VALUE` lines), the item's session never hands it off, and a land
+    /// with no check reported waits for no first run, as the bats setup had it.
+    pub fn scripted(policy: &str) -> Land {
+        let mut l = landing();
+        l.k.handoff_after = 0;
+        l.k.first_run_tries = 0;
+        l.policy = Some(base::policy_of(policy));
+        l
     }
 }

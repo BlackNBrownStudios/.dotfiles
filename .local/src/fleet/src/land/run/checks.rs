@@ -637,6 +637,9 @@ impl Land {
 }
 
 #[cfg(test)]
+mod flow;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -520,6 +520,94 @@ DISARMED="merge: disarmed #42's auto-merge into main, so nothing merges it befor
   refute_output --partial 'dequeue failed'
 }
 
+# failed_review: the validate item of crit's PR posts a fail verdict from its own session.
+failed_review() {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict fail --note 'gate coverage lost'
+  assert_failure 1
+  assert_equal "$(jq -r '.[0].state' "$NOTES_FIXTURE/review.json")" failure
+  assert_equal "$(agent-queue show crit --json | jq -r .state)" queued
+}
+
+HELD='{"id":"PR_kw42","state":"OPEN","isInMergeQueue":true,"autoMergeRequest":null}'
+FREE='{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null}'
+AUTO='{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false,"autoMergeRequest":{"enabledAt":"2026-12-22T23:22:04Z"}}'
+
+# crit_note: the note the author's next session reads.
+crit_note() { agent-queue show crit --json | jq -r .note; }
+# writes MUTATION: how many times the land called it on the PR.
+writes() { grep -c "^gh api graphql -f id=PR_kw42 .*$1" "$LOG" || true; }
+
+@test "a queued PR whose review verdict is a fail leaves the merge queue as the verdict posts, before its item is requeued (#6935, ar-11467)" {
+  queue_base
+  fake_sleep
+  printf '%s\n' "$HELD" "$FREE" >"$NOTES_FIXTURE/queue.seq"
+  failed_review
+  assert_line "validate: #42 left the merge queue, since validate-crit-01234567 failed it"
+  assert_output --partial '#42 stays open and crit is back in the queue with its findings'
+  assert_equal "$(writes dequeuePullRequest)" 1
+  assert_equal "$(writes disablePullRequestAutoMerge)" 0
+  assert_equal "$(crit_note)" 'validation failed on #42 at 01234567 (validate-crit-01234567): gate coverage lost'
+}
+
+@test "a failed review turns off an auto-merge that would enqueue the PR once its checks pass" {
+  queue_base
+  fake_sleep
+  printf '%s\n' "$AUTO" "$FREE" >"$NOTES_FIXTURE/queue.seq"
+  failed_review
+  assert_line "validate: #42 lost its auto-merge, since validate-crit-01234567 failed it"
+  assert_equal "$(writes disablePullRequestAutoMerge)" 1
+  assert_equal "$(writes dequeuePullRequest)" 0
+}
+
+@test "a failed review reads again when isInMergeQueue lags the enqueue" {
+  queue_base
+  fake_sleep
+  printf '%s\n' "$FREE" "$HELD" "$FREE" >"$NOTES_FIXTURE/queue.seq"
+  failed_review
+  assert_equal "$(writes dequeuePullRequest)" 1
+  assert_output --partial '#42 stays open'
+  assert_equal "$(grep -c '^sleep 30$' "$LOG")" 2
+}
+
+@test "a failed review whose dequeue keeps failing still requeues the item, and its note says the PR can still merge and the hand step" {
+  queue_base
+  fake_sleep
+  printf '%s\n' "$HELD" "$HELD" "$HELD" "$HELD" "$HELD" >"$NOTES_FIXTURE/queue.seq"
+  echo 'HTTP 403: Resource not accessible by integration' >"$NOTES_FIXTURE/queue.dequeue.err"
+  failed_review
+  assert_output --partial 'dequeuePullRequest(input: {id: $id}): HTTP 403: Resource not accessible by integration'
+  refute_output --partial 'stays open'
+  assert_equal "$(writes dequeuePullRequest)" 5
+  run crit_note
+  assert_output --partial 'gate coverage lost; #42 can still merge'
+  assert_output --partial 'gh pr merge 42 --disable-auto'
+}
+
+@test "a failed review of a PR the queue merged first says it merged and needs a revert, never that it stays open" {
+  queue_base
+  fake_sleep
+  printf '%s\n' "$HELD" '{"id":"PR_kw42","state":"MERGED","isInMergeQueue":false}' >"$NOTES_FIXTURE/queue.seq"
+  echo 'GraphQL: Pull request is not in the merge queue' >"$NOTES_FIXTURE/queue.dequeue.err"
+  failed_review
+  refute_output --partial 'stays open'
+  run crit_note
+  assert_output --partial '#42 MERGED into main before it could leave the merge queue'
+  assert_output --partial 'revert it'
+}
+
+@test "negative control: a failed review of a PR neither queued nor set to auto-merge writes nothing to the queue" {
+  queue_base
+  fake_sleep
+  printf '%s\n' "$FREE" "$FREE" >"$NOTES_FIXTURE/queue.seq"
+  failed_review
+  assert_output --partial '#42 stays open'
+  assert_equal "$(writes dequeuePullRequest)" 0
+  assert_equal "$(writes disablePullRequestAutoMerge)" 0
+}
+
 @test "a queue base, behind main before the checks: no merge-up and no push, the queue tests the merged tree; the PR's own checks still pass first, then it is enqueued (toasty-spindle P5)" {
   queue_base
   printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
@@ -845,4 +933,57 @@ STUB
   assert_failure 1
   assert_output --partial '#42 was closed while in main'"'"'s merge queue'
   refute_output --partial 'queued land-crit-01234567'
+}
+
+# ar-11521 (#6928): an auto-merge armed before the protected-file gate asked was queued by GitHub on the next green head,
+# with the human's ask unanswered. So the gate's wait or no takes the auto-merge off and the queue entry out.
+protected_stub() {
+  queue_base
+  item ship
+  mv "$SANDBOX/bin/git" "$SANDBOX/bin/git.land"
+  printf '%s\n' ":100644 100644 blob46 blob19 M s" '' 'diff --git a/s b/s' '@@ -1 +1 @@' '-slots: 46' '+slots: 19' >"$NOTES_FIXTURE/protected.diff"
+  echo apps/actions-runner-controller/repo-scale-sets.yaml >"$NOTES_FIXTURE/files"
+  cat >"$SANDBOX/bin/git" <<'GIT'
+#!/usr/bin/env bash
+case "$*" in
+*' --raw '*' :(top,literal)'*) cat "$NOTES_FIXTURE/protected.diff" ;;
+'diff --name-only -z --no-renames --no-relative --ignore-submodules=none origin/main...HEAD') tr '\n' '\0' <"$NOTES_FIXTURE/files" ;;
+*) exec "$0.land" "$@" ;;
+esac
+GIT
+  chmod +x "$SANDBOX/bin/git"
+}
+
+@test "the protected gate waiting on the human disarms the auto-merge an earlier run set (ar-11521)" {
+  protected_stub
+  printf '%s\n' "$ARMED_READ" "$ARMED_READ" '{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null}' >"$NOTES_FIXTURE/queue.seq"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'which only the human may approve: posted ask '
+  assert_line "$DISARMED"
+  run grep -c "$DISARM" "$LOG"
+  assert_output 1
+  run merges
+  assert_output 0
+}
+
+@test "the protected gate refusing on the human's hold takes the PR out of the merge queue (ar-11521)" {
+  protected_stub
+  printf '%s\n' "$QUEUED_READ" "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  ask=$(find "$AGENT_ASK_ROOT" -mindepth 2 -name '*.md' | sort | sed -n 1p)
+  sed -i -E '/^(status|answer|answered_by): ?/d' "$ask"
+  printf 'status: answered\nanswer: hold\nanswered_by: human\n' >>"$ask"
+  printf '%s\n' "$QUEUED_READ" "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
+  : >"$LOG"
+  echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled" # the first run's read popped it
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'with "hold"'
+  assert_output --partial "took #42 out of main's merge queue"
+  run grep -c 'dequeuePullRequest' "$LOG"
+  assert_output 1
+  run merges
+  assert_output 0
 }

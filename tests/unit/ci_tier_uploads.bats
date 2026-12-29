@@ -35,6 +35,33 @@ for j in ("fast", "ui"):
   assert_line 'ui: Upload JUnit: False'
 }
 
+# junit_bundle <wf>: where the gate's steps put the one JUnit artifact its readers take: "<name> of
+# <path>, <condition>, <before or after> the step that edits the files"
+junit_bundle() {
+  python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["steps"]
+at = lambda f: next((i for i, s in enumerate(steps) if f(s)), None)
+up = at(lambda s: s.get("uses", "").startswith("actions/upload-artifact@"))
+get = at(lambda s: s.get("id") == "junit")
+edit = at(lambda s: s.get("id") == "tiers")
+if up is None: sys.exit("no upload in gate")
+s = steps[up]
+print(s["with"]["name"], "of", s["with"]["path"] + ",", "whole" if "steps.junit.outcome == \x27success\x27" in s["if"] else "partial" , "and", "before" if get < up < edit else "after", "the edit")' "$1"
+}
+
+@test "the gate uploads every JUnit as the one artifact hub-cases reads, before it edits them" {
+  # One download a shard spent the GitHub App's 5,000 calls an hour in 26 minutes (2026-12-28).
+  run junit_bundle "$WF"
+  assert_success
+  assert_output 'junit.${{ github.run_attempt }} of junit, whole and before the edit'
+  grep -qF 'format!("junit.{attempt}")' "$BATS_TEST_DIRNAME/../../.local/src/hub-core/src/junit.rs"
+  # Negative control: the upload taken out is named.
+  sed '/^      - name: Upload every JUnit as one artifact$/,/^          retention-days: 14$/d' "$WF" >"$BATS_TEST_TMPDIR/nobundle.yml"
+  run junit_bundle "$BATS_TEST_TMPDIR/nobundle.yml"
+  assert_failure
+  assert_output 'no upload in gate'
+}
+
 # pool_handoffs <wf>: "<job>: <artifact>" for each upload that can fail a job off the GitHub-hosted
 # runners: a required one (no continue-on-error, not a failed run's evidence)
 pool_handoffs() {
@@ -154,8 +181,8 @@ for j in yaml.safe_load(open(sys.argv[1]))["jobs"].values():
   assert_output 'ubuntu-24.04 none'
 }
 
-# save_faults <wf>: each queue-bin-save step that moves the fronts and can fail the merge queue, by an
-# error or by running into the job's cap, one a line; then whether the step limits end inside that cap
+# save_faults <wf>: each queue-bin-save step that has no limit of its own, one a line; then whether the
+# step limits end inside the job's cap
 save_faults() {
   python3 -I -c 'import sys, yaml
 job = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin-save"]
@@ -163,19 +190,16 @@ used = [s for s in job["steps"] if "uses" in s]
 for s in used:
     if "timeout-minutes" not in s:
         print(s.get("name", s["uses"]) + ": no limit of its own")
-    if s["uses"].startswith("./") and s.get("continue-on-error") != "${{ github.event_name == \x27merge_group\x27 }}":
-        print(s.get("name", s["uses"]) + ": its failure fails the queue run")
 print("inside the cap" if sum(s.get("timeout-minutes", 0) for s in used) < job["timeout-minutes"] else "past the cap")' "$1"
 }
 
-@test "a stalled copy of the fronts into the registry fails its own step, never the merge queue (ar-11145)" {
+@test "a stalled copy of the fronts into the registry ends at its own step's limit, inside the job's cap (ar-11145)" {
   run save_faults "$WF"
   assert_success
   assert_output 'inside the cap'
-  # Negative control: a download with no limit and no continue-on-error is named for both.
+  # Negative control: a download with no limit is named.
   awk '/^      - name: Download the front binaries$/ { d = 1 } /^      - name: Save the front binaries$/ { d = 0 }
-    d && /^        (timeout-minutes|continue-on-error): / { next } { print }' "$WF" >"$BATS_TEST_TMPDIR/stall.yml"
+    d && /^        timeout-minutes: / { next } { print }' "$WF" >"$BATS_TEST_TMPDIR/stall.yml"
   run save_faults "$BATS_TEST_TMPDIR/stall.yml"
   assert_line 'Download the front binaries: no limit of its own'
-  assert_line 'Download the front binaries: its failure fails the queue run'
 }

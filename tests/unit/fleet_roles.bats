@@ -18,7 +18,7 @@ setup() {
   SH="$BATS_TEST_TMPDIR/shepherd.rs"            # grep its whole text: fleet-shepherd is all Rust
   cat "$REPO_ROOT"/.local/src/fleet/src/shepherd/*.rs > "$SH"
   export FLEET_SHEPHERD_SERVER=hub   # else the script asks tmux-world, which a unit test does not have
-  # fleet-shepherd reads session.FLEET_IDLE_CLOSE_MIN at start, and the test HOME has no registry
+  # fleet-shepherd reads its debounce setting at start, and the test HOME has no registry
   export SETTINGS_REGISTRY="$REPO_ROOT/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
   # One sample of every due-line shape fleet-shepherd emits, and the skill it must reach.
   EMITTED=$'shepherd\tnudge DONE: s/a:1 f

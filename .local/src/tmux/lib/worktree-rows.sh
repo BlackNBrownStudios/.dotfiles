@@ -118,7 +118,35 @@ cmd_preview() {
 
 # ── Verbs ────────────────────────────────────────────────────────────────────
 
-# wt_next_slot <repo-name> <main-repo> -- `N<TAB>fresh` or `N<TAB>recycle` for the
+# wt_slot_candidates <repo-name> <main-repo> -- the cut agent-N slots of <main-repo> that pass
+# wt_reap_reason now, lowest first, one number a line. Run before the repo lock: it is most of the
+# pick (dotfiles at load 20, 56 slots: 34s, of which 14s was a tmux has-session per slot per server,
+# and starts queued on the lock failed past WT_LOCK_WAIT, ar-11782).
+wt_slot_candidates() {
+  local repo="$1" main="$2" n path owner cut live
+  # one store read and one walk of its heads for the scan (wt_merged_heads_warm)
+  local WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ='' WT_MERGED_ONLY='' WT_MERGED_ONLY_MAINS=''
+  cut=$(for path in "$WT_ROOT/$repo-agent-"[1-9]*; do
+    [ ! -e "$path" ] || printf '%s\n' "${path##*-agent-}"
+  done | grep -xE '[0-9]+' | sort -n)
+  # wt_reap_reason includes the live-session and open-pane checks, on every server, but only
+  # AFTER its git work check: ~1s a slot on unity-core-playground (status across a 150k-file
+  # submodule). A live session pins the slot either way, and one read of the live names
+  # answers that for every slot.
+  live=$(wt_live_sessions)
+  for n in $cut; do
+    path="$WT_ROOT/$repo-agent-$n"
+    if ! grep -qxF -- "$repo-agent-$n" <<<"$live" && ! wt_slot_claimed "$repo-agent-$n" &&
+      owner=$(wt_main_repo "$path") && [ "$owner" = "$main" ] &&
+      { [ -n "$WT_MERGED_HEADS_READ" ] || wt_merged_heads_warm "$main"; } &&
+      wt_reap_reason "$path" >/dev/null; then
+      printf '%s\n' "$n"
+    fi
+  done
+  return 0
+}
+
+# wt_next_slot <repo-name> <main-repo> [<candidates>] -- `N<TAB>fresh` or `N<TAB>recycle` for the
 # agent-N that `new` takes: the lowest idle one, else the lowest free number. Numbers have no ceiling.
 #
 # recycle: the directory is a worktree of THIS repo and wt_reap_reason passes -- clean,
@@ -136,24 +164,18 @@ cmd_preview() {
 # checkout with cold build state; on unity-core-playground that is the freeze Prefix+F was
 # known for plus a Unity reimport, and it was taking hole 15 while 20 and 27 sat idle. Small
 # numbers are nice for agent-panel's `3:1` labels, not worth minutes per agent.
+#
+# <candidates> is wt_slot_candidates' list, taken BEFORE the repo lock; only the occupied half of the
+# reap check runs again here, under it (ar-11782). Without it the list is taken now.
 wt_next_slot() {
-  local repo="$1" main="$2" n path owner cut live
-  # one store read and one walk of its heads for the scan (wt_merged_heads_warm)
-  local WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ='' WT_MERGED_ONLY='' WT_MERGED_ONLY_MAINS=''
-  cut=$(for path in "$WT_ROOT/$repo-agent-"[1-9]*; do
-    [ ! -e "$path" ] || printf '%s\n' "${path##*-agent-}"
-  done | grep -xE '[0-9]+' | sort -n)
-  for n in $cut; do
+  local repo="$1" main="$2" n path live cands
+  if [ "$#" -ge 3 ]; then cands="$3"; else cands=$(wt_slot_candidates "$repo" "$main"); fi
+  for n in $cands; do
     path="$WT_ROOT/$repo-agent-$n"
-    # Claimed: another `wt new` chose it and is preparing it.
-    # wt_reap_reason includes the live-session and open-pane checks, on every server, but
-    # only AFTER its git work check: ~1s a slot on unity-core-playground (status across a
-    # 150k-file submodule), with nothing on screen yet. A live session pins the slot either
-    # way, and asking tmux first is 45ms.
-    if ! wt_slot_claimed "$repo-agent-$n" && ! wt_session_exists "$repo-agent-$n" &&
-      owner=$(wt_main_repo "$path") && [ "$owner" = "$main" ] &&
-      { [ -n "$WT_MERGED_HEADS_READ" ] || wt_merged_heads_warm "$main"; } &&
-      wt_reap_reason "$path" >/dev/null; then
+    # Between the list and the lock another `wt new` can claim the slot, or a session or a pane
+    # can open in it; that is the occupied half. The work half changes only by someone working in
+    # the tree, who is in that half too.
+    if [ -d "$path" ] && wt_occupied_reason "$path" >/dev/null; then
       printf '%s\trecycle\n' "$n"
       return 0
     fi
@@ -185,7 +207,7 @@ wt_recycle() {
   local path="$1" branch base="$3" old main
   wt_end_leftovers "$path" || return 1
   old="$(wt_branch_of "$path")"
-  main=$(wt_main_repo "$path") || return 1
+  main=$(wt_main_repo "$path") || panel_fail "$path is no worktree of a repo now" || return 1
   branch=$(wt_branch_name "$main" "$2") || return 1
   host_creds git -C "$path" switch --quiet -c "$branch" "$base" >&2 || return 1
   # Bring the already-initialised submodules to what <base> records; wt_dirty_count waved
@@ -289,15 +311,48 @@ wt_repo_lock() {
 # `wt new` claims the slot it chose and lets the repo lock go, so the next `wt new` of the repo picks while this
 # one fetches and checks out (a dispatch round starts several at once); the claim keeps that slot out of the
 # next pick (wt_next_slot), and out of reap, gc and revive (wt_occupied_reason), until its session holds it.
-# A claim whose process is gone holds nothing.
+# A claim whose process is gone holds nothing. `reap` takes the same claim for its check and removal
+# (wt_slot_take), so the two never work one slot at once: reap took no claim, and a `new` that picked a
+# tree reap was removing failed "could not reset idle worktree" (ar-11282, 2026-12-28).
 wt_slot_claim_path() { printf '%s/slot-%s.claim' "$WT_LOCK_DIR" "$1"; }
 wt_slot_claim() {
   local claim
   claim=$(wt_slot_claim_path "$1")
-  ln -sfn "$$" "$claim" || panel_die "could not claim $1 at $claim"
+  wt_slot_take "$1" || return 1
   # shellcheck disable=SC2064 # expand $claim now: it is local, and gone by the time EXIT fires
   trap "rm -f $(printf '%q' "$claim")" EXIT
   rm -f "$WT_LOCK_DIR/new-$2.lock"
+}
+# wt_slot_take <name> -- take the claim on slot <name> for this process: rc 1 while another live process
+# holds it, or another taker is taking over a dead one. `ln -s` without -f is the atomic step, so of two
+# takers one gets it. Taking over a dead claim is a read, a remove and a link, so it runs inside a
+# `mkdir` guard: without one, two takers that both read the dead pid could each remove and link, and the
+# second's remove dropped the first's new claim, leaving both holding it. A guard older than a minute was
+# left by a taker killed inside those three steps, and goes.
+wt_slot_take() {
+  local claim pid guard rc=1
+  claim=$(wt_slot_claim_path "$1")
+  guard="$claim.take"
+  mkdir -p "${claim%/*}" 2>/dev/null
+  ln -s "$$" "$claim" 2>/dev/null && return 0
+  pid=$(readlink "$claim" 2>/dev/null)
+  [ "$pid" != "$$" ] || return 0
+  [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null || return 1
+  [ -z "$(find "$guard" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rmdir "$guard" 2>/dev/null
+  mkdir "$guard" 2>/dev/null || return 1
+  pid=$(readlink "$claim" 2>/dev/null)
+  if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+    rm -f "$claim"
+    ln -s "$$" "$claim" 2>/dev/null && rc=0
+  fi
+  rmdir "$guard" 2>/dev/null
+  return "$rc"
+}
+# wt_slot_drop <name> -- let go of this process's claim on <name>; another's stays.
+wt_slot_drop() {
+  local claim
+  claim=$(wt_slot_claim_path "$1")
+  [ "$(readlink "$claim" 2>/dev/null)" != "$$" ] || rm -f "$claim"
 }
 wt_slot_claimed() {
   local pid

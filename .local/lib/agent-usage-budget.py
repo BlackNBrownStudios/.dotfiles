@@ -43,7 +43,6 @@ import calendar
 import datetime as dt
 import functools
 import glob
-import importlib.util
 import json
 import os
 import subprocess
@@ -87,22 +86,19 @@ def run_json(cmd):
         raise Unread(f"{cmd[0]} returned no JSON") from e
 
 
-@functools.cache
-def burn_module():
-    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "agent-usage-burn.py")
-    spec = importlib.util.spec_from_file_location("agent_usage_burn", path)
-    burn = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(burn)
-    return burn
-
-
 def prom(query):
-    """One instant query through agent-usage-burn.py's prom(), the one owner of the Prometheus call."""
-    burn = burn_module()
+    """One instant query now, through prom.sh, the one owner of the Prometheus endpoint and its env."""
+    lib = os.environ.get("PROM_LIB") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "prom.sh")
+    # a guard on a hung store, not a tuning; measured: 0.7s max over two 7d-window VictoriaMetrics reads (2026-12-15)
+    env = {**os.environ, "PROM_TIMEOUT": "40"}
+    r = subprocess.run(["bash", "-c", '. "$0"; prom_q "$1" "$2"', lib, query, str(int(dt.datetime.now().timestamp()))],
+                       capture_output=True, text=True, env=env)
     try:
-        return burn.prom(query, dt.datetime.now().timestamp())
-    except burn.PromError as e:
-        raise Unread(str(e)) from e
+        if r.returncode:
+            raise ValueError
+        return json.loads(r.stdout)["data"]["result"]
+    except (ValueError, KeyError) as e:
+        raise Unread(f"Prometheus did not answer: {query[:60]}") from e
 
 
 def parse_ledger(path):

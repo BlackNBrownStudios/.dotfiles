@@ -41,6 +41,14 @@ setup() {
   assert_output ''
 }
 
+# The human's own sessions run Opus 5.6 and dispatch pins 5.5 (DISPATCH_OPUS_MODEL), so a level saved for 5.6 alone
+# raises theirs and leaves every dispatched session at the default. An entry for another model would raise the fleet.
+@test "only Opus 5.6 has a saved effort level, and it is high" {
+  run jq -c '.modelSettings | map_values(.effortLevel)' "$FULL"
+  assert_success
+  assert_output '{"claude-opus-5-6":"high"}'
+}
+
 @test "every core deny rule is in the personal deny list" {
   run jq -rn --slurpfile c "$CORE" --slurpfile f "$FULL" '$c[0].permissions.deny - $f[0].permissions.deny | .[]'
   assert_success

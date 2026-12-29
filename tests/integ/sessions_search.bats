@@ -117,3 +117,20 @@ logging_recall() {
   assert_output --partial '_filter --cached {q}'
   refute_output --partial 'start:'
 }
+
+@test "resume refuses while the running sessions cannot be read, and resumes once they can" {
+  printf '#!/usr/bin/env bash\necho "$*" >> "$HOME/acct.log"\n' > "$SANDBOX/bin/claude-acct"
+  chmod +x "$SANDBOX/bin/claude-acct"
+  mkdir -p "$HOME/.claude/projects/p"
+  printf '{"sessionId":"bbbbbbbb-2","cwd":"%s"}\n' "$HOME" > "$HOME/.claude/projects/p/bbbbbbbb-2.jsonl"
+  mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
+  run "$SUBJECT" resume bbbbbbbb-2
+  assert_failure
+  assert_output --partial 'bbbbbbbb-2 may already be running'
+  refute [ -e "$HOME/acct.log" ]
+  rm "$HOME/.claude-x/sessions"
+  run "$SUBJECT" resume bbbbbbbb-2
+  assert_success
+  run cat "$HOME/acct.log"
+  assert_output 'run -r bbbbbbbb-2'
+}

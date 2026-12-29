@@ -9,6 +9,7 @@ use crate::json;
 use crate::land::body;
 use crate::land::gate::ctx::{git, last, piped, run};
 use crate::land::plumb::lastline;
+use crate::queue::takes::{slugify, SLUG_MAX};
 
 /// The steps a repo leaves for every merge to some paths, one `<path>[,<path>...] <step>` a line on its base.
 const AFTER_MERGE_FILE: &str = ".agent-land/after-merge";
@@ -31,6 +32,71 @@ struct Step {
     body: String,
     /// `deploy-step <slug>` when the step is one command, which the runner runs with no session.
     job: bool,
+    /// The item slugs a job waits on (`--after`), dropped when it goes in as a session.
+    after: String,
+}
+
+/// How a step goes into the queue: a job with its runner and the items it waits on, or a session.
+struct Mode {
+    job: bool,
+    run: String,
+    after: String,
+}
+
+impl Mode {
+    /// The add's flags for it.
+    fn flags(&self) -> Vec<&str> {
+        let mut f = Vec::new();
+        if self.job {
+            f.extend(["--mode", "job", "--run", self.run.as_str()]);
+            if !self.after.is_empty() {
+                f.extend(["--after", self.after.as_str()]);
+            }
+        }
+        f
+    }
+
+    /// A refusal the add goes around, read from its last line L, never losing the step: a wait the queue refuses (an
+    /// apply reaped since it was read) costs the wait, and a runner it refuses makes it a session (ar-10744). The
+    /// warning, or None when the result stands.
+    fn step_back(&mut self, l: &str) -> Option<&'static str> {
+        if !self.job {
+            return None;
+        }
+        if !self.after.is_empty()
+            && (l.starts_with("agent-queue: --after ") || l.contains("would never start"))
+        {
+            self.after.clear();
+            return Some("goes in waiting on nothing");
+        }
+        if l.starts_with("agent-queue: --run ") {
+            (self.job, self.after) = (false, String::new());
+            return Some("goes in as a session, not a job");
+        }
+        None
+    }
+
+    /// What the added line says of it; SESSION when a refused runner made it one.
+    fn form(&self, session: bool) -> String {
+        match (self.job, self.after.is_empty()) {
+            (true, false) => format!(" as a job ({}), after {}", self.run, self.after),
+            (true, true) => format!(" as a job ({})", self.run),
+            _ if session => " as a session".into(),
+            _ => String::new(),
+        }
+    }
+
+    /// Its flags as the add to run by hand spells them.
+    fn shown(&self) -> String {
+        let mut s = String::new();
+        if self.job {
+            s = format!(" --mode job --run '{}'", self.run);
+            if !self.after.is_empty() {
+                s += &format!(" --after '{}'", self.after);
+            }
+        }
+        s
+    }
 }
 
 /// `after-deploy-<pr>-<hash of the key>-<repo>`, as a slug: the PR, the step and the repo name it, so a re-run of the
@@ -196,12 +262,14 @@ struct AfterMerge<'a> {
     queued: Vec<(String, String)>,
     /// What role-targets says of each role, read once a step needs it.
     known: Option<Vec<(String, Target)>>,
+    /// The items in the queue that apply this merge: added, already queued, or an earlier merge's that covers a role.
+    applies: Vec<String>,
 }
 
 impl AfterMerge<'_> {
     /// The items of STEP, when the PR changed one of PATHS.
     fn line(&mut self, paths: &str, step: &str) {
-        let (land, repo) = (self.land, &self.repo);
+        let (land, repo) = (self.land, self.repo.clone());
         let ps: Vec<&str> = paths.split(',').collect();
         let hit = ps
             .iter()
@@ -215,7 +283,9 @@ impl AfterMerge<'_> {
         if roles.is_empty() || roles == ["all"] {
             let (role, slug) = (roles.join(" "), format!("after-merge-{sha}-{pr}-{repo}"));
             let step = step.replace(ROLE, &role);
-            return land.add_after_merge(&self.project, slug, &step, &task, &role, "");
+            self.applies
+                .extend(land.add_after_merge(&self.project, slug, &step, &task, &role, ""));
+            return;
         }
         for r in &roles {
             self.role(r, &sha, step, &task);
@@ -223,7 +293,7 @@ impl AfterMerge<'_> {
     }
 
     /// The roles of STEP no queued item applies: none for a step with no {role}, and None when queued items carry all.
-    fn roles(&self, paths: &[&str], step: &str, sha: &str) -> Option<Vec<String>> {
+    fn roles(&mut self, paths: &[&str], step: &str, sha: &str) -> Option<Vec<String>> {
         if !step.contains(ROLE) {
             return Some(Vec::new());
         }
@@ -231,6 +301,7 @@ impl AfterMerge<'_> {
             .filter(|r| !r.is_empty())
             .unwrap_or_else(|| vec!["all".into()]);
         let (left, by) = uncovered(&changed, &self.queued, sha);
+        self.applies.extend(by.iter().cloned());
         if !left.is_empty() {
             return Some(left);
         }
@@ -258,7 +329,8 @@ impl AfterMerge<'_> {
             Some((_, Target::Cmd(c))) => c.as_str(),
             None => "",
         };
-        land.add_after_merge(&self.project, slug, &step.replace(ROLE, r), task, r, cmd);
+        let added = land.add_after_merge(&self.project, slug, &step.replace(ROLE, r), task, r, cmd);
+        self.applies.extend(added);
     }
 }
 
@@ -274,7 +346,14 @@ impl Land {
     /// step that is a command goes in as a job the deploy-step runner runs on the tools host with no Claude session, and
     /// reap files one session with its output only when it fails: each step was a full session, about half of them one
     /// command (ar-10195). A step in prose stays a session: run as shell it would do something nobody wrote.
-    pub(super) fn deploy_steps(&self) {
+    ///
+    /// A job waits (`--after`) on AFTER, the items this merge's after-merge steps are in: deploy-step runs one job at a
+    /// time, so a check started before its own apply polls for a value only that apply sets and holds the runner the
+    /// apply needs. Filing order alone does not do it: queued: is in whole seconds. A step in prose takes none (a gated
+    /// session add goes to a board row, and these items have none); its session does not hold the runner. Why:
+    /// home-config#2684's shard check held the runner 40 minutes and timed out, and its helm upgrade ran 2 minutes later
+    /// (2026-12-22, hc-2345).
+    pub(super) fn deploy_steps(&self, after: &[String]) {
         let (pr, pr_ref) = (&self.c.pr, &self.c.pr_ref);
         let text = match self.c.op("pr-view", &[], &["body", ".body"]) {
             Ok(t) => t,
@@ -291,7 +370,7 @@ impl Land {
             );
             let job = body::is_cmd(&step);
             if job {
-                body += "deploy-step runs it as soon as the checkout of the repo on the tools host holds the merge, before any rollout: a step that needs one waits on it in its own command. ";
+                body += "deploy-step runs it as soon as the checkout of the repo on the tools host holds the merge and the merge's after-merge items closed ok, before any other rollout: a step that needs one waits on it in its own command. ";
             }
             body += "Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.";
             if ssh_quote(&step) {
@@ -311,6 +390,7 @@ impl Land {
                     step,
                     body,
                     job,
+                    after: after.join(" "),
                 },
             );
         }
@@ -332,6 +412,7 @@ impl Land {
                 step,
                 body,
                 job: false,
+                after: String::new(),
             },
         );
     }
@@ -348,7 +429,9 @@ impl Land {
     /// have read an older base, hc-1875); otherwise a new item names the roles not yet covered (ar-5918). Each such role
     /// gets its own item, with the command role-targets gives it, so each apply names its hosts and tags and closes on
     /// its own (hc-1185); "all" stays one item.
-    pub(super) fn after_merge_steps(&self) {
+    ///
+    /// Returns the items in the queue that apply this merge, each once, for deploy_steps to wait on.
+    pub(super) fn after_merge_steps(&self) -> Vec<String> {
         let (pr, repo) = (
             &self.c.pr,
             self.c
@@ -362,11 +445,14 @@ impl Land {
         let text =
             git(&["show", &format!("{}:{AFTER_MERGE_FILE}", self.c.onto())]).unwrap_or_default();
         if text.is_empty() {
-            return;
+            return Vec::new();
         }
         let files = match self.c.files_kept() {
             Ok(f) => f,
-            Err(e) => return eprintln!("after-merge: no step added, {} could not list #{pr}'s files ({}); re-run agent-land {pr}", self.api(), lastline(&e)),
+            Err(e) => {
+                eprintln!("after-merge: no step added, {} could not list #{pr}'s files ({}); re-run agent-land {pr}", self.api(), lastline(&e));
+                return Vec::new();
+            }
         };
         let project = super::place::registry().map_or(repo.clone(), |r| r.canonical(&repo));
         let mut after = AfterMerge {
@@ -376,6 +462,7 @@ impl Land {
             project,
             files,
             known: None,
+            applies: Vec::new(),
         };
         for line in text.lines().map(|l| l.trim_end_matches('\r')) {
             let said = line.trim();
@@ -391,6 +478,7 @@ impl Land {
             };
             after.line(paths, step);
         }
+        crate::queue::takes::word_list(&after.applies.join(" "))
     }
 
     /// Each queued item of PROJECT that never started, with the roles its task says it applies.
@@ -420,7 +508,8 @@ impl Land {
     /// base's tip, runs it with --check --diff and, only when that exits 0, without; a failed run files one session with
     /// its output. With no command and no roles, a step that is itself one command line is a job too, run once as
     /// written, so it carries its own check. Any other stays a session, which works out what to apply (ar-10524,
-    /// ar-10657).
+    /// ar-10657). The slug is put in the form the queue files it (a repo name with a dot), so `--run` and `--after` find
+    /// it; returns it when the item is in the queue.
     fn add_after_merge(
         &self,
         project: &str,
@@ -429,7 +518,8 @@ impl Land {
         task: &str,
         role: &str,
         cmd: &str,
-    ) {
+    ) -> Option<String> {
+        let slug = slugify(&slug, SLUG_MAX);
         let mut body = format!(
             "{task} {step}{}",
             crate::land::gate::ctx::opt("\nRoles: ", role)
@@ -447,26 +537,29 @@ impl Land {
         } else {
             plain && body::is_cmd(cmd)
         };
-        self.add_step(
+        let queued = self.add_step(
             project,
             Step {
                 label: "after-merge",
-                slug,
+                slug: slug.clone(),
                 tags: "needs:cluster".into(),
                 title: String::new(),
                 step: step.into(),
                 body,
                 job,
+                after: String::new(),
             },
         );
+        queued.then_some(slug)
     }
 
     /// Add S at high priority from the landed item, and say what became of it. Its title's kind is check, whose exit is
     /// report, so a clean run reads unrated, not no-pr (queue/outcome.rs), and its area is deploy: `notes ptask` links a
     /// row to its area system's standing epic, and after-merge is no system (hc-1842). A job the queue refuses for its
     /// runner (this host's stowed confs lag a runner conf that just merged) goes in again as a session, which runs any
-    /// step: #6480 landed on hp-victus 13 minutes after deploy-step.conf merged and its step was lost (ar-10744).
-    fn add_step(&self, project: &str, s: Step) {
+    /// step: #6480 landed on hp-victus 13 minutes after deploy-step.conf merged and its step was lost (ar-10744). True
+    /// when the item is in the queue, added now or before.
+    fn add_step(&self, project: &str, s: Step) -> bool {
         let Step {
             label,
             slug,
@@ -474,17 +567,20 @@ impl Land {
             mut title,
             step,
             body,
-            mut job,
+            job,
+            after,
         } = s;
         if title.is_empty() {
             title = format!("check(deploy): {step} (left by {})", self.c.pr_ref);
         }
-        let (from, run) = (
-            format!("item:{}", self.c.item),
-            format!("deploy-step {slug}"),
-        );
+        let from = format!("item:{}", self.c.item);
         let text = format!("{title}\n\n{body}");
-        let mut why = String::new();
+        let mut mode = Mode {
+            job,
+            run: format!("deploy-step {slug}"),
+            after,
+        };
+        let mut session = false;
         let r = loop {
             let mut args = vec![
                 "add",
@@ -499,32 +595,28 @@ impl Land {
                 "--tags",
                 &tags,
             ];
-            if job {
-                args.extend(["--mode", "job", "--run", &run]);
-            }
+            args.extend(mode.flags());
             args.push(&text);
             let r = self.c.aq(&args);
-            if !job || !last(&r).starts_with("agent-queue: --run ") {
+            let l = last(&r);
+            let Some(warn) = mode.step_back(&l) else {
                 break r;
-            }
-            (why, job) = (last(&r), false);
-            eprintln!("{label}: warning: {slug} goes in as a session, not a job: {why}");
+            };
+            session |= !mode.job;
+            eprintln!("{label}: warning: {slug} {warn}: {l}");
         };
-        let form = if job {
-            format!(" as a job ({run})")
-        } else {
-            (if why.is_empty() { "" } else { " as a session" }).into()
-        };
+        let form = mode.form(session);
         match r.rc {
             0 => println!("{label}: added {slug}{form}: {step}"),
             5 => println!("{label}: {slug} filed on the {project} board, the queue takes it from there: {step}"),
             4 => println!("{label}: {slug} already ran: {step}"),
-            _ if format!("{}{}", r.out, r.err).contains("already in the queue") => println!("{label}: {slug} already queued: {step}"),
-            _ => {
-                let mode = if job { format!(" --mode job --run '{run}'") } else { String::new() };
-                eprintln!("{label}: not added ({}): agent-queue add --project {project} --priority high --from {from} --slug {slug} --tags '{tags}'{mode} '{title}'", last(&r));
+            _ if format!("{}{}", r.out, r.err).contains("already in the queue") => {
+                println!("{label}: {slug} already queued: {step}");
+                return true;
             }
+            _ => eprintln!("{label}: not added ({}): agent-queue add --project {project} --priority high --from {from} --slug {slug} --tags '{tags}'{} '{title}'", last(&r), mode.shown()),
         }
+        r.rc == 0
     }
 
     /// The command each changed role is applied with, from the repo's own ROLE_TARGETS_FILE at the merge, run over an
@@ -657,5 +749,42 @@ mod tests {
         assert!(matches!(&t[0], (r, Target::NoHost(w)) if r == "x" && w == "no host has it"));
         assert!(matches!(&t[1], (r, Target::Cmd(c)) if r == "y" && c.ends_with("--tags y")));
         assert_eq!(t.len(), 2);
+    }
+
+    #[test]
+    fn a_refused_wait_or_runner_costs_the_wait_or_the_job_never_the_step() {
+        let job = |after: &str| Mode {
+            job: true,
+            run: "deploy-step s".into(),
+            after: after.into(),
+        };
+        let mut m = job("a b");
+        assert_eq!(
+            m.flags(),
+            ["--mode", "job", "--run", "deploy-step s", "--after", "a b"]
+        );
+        assert_eq!(m.form(false), " as a job (deploy-step s), after a b");
+        assert_eq!(m.step_back("agent-queue: s: added"), None);
+        assert!(m
+            .step_back("agent-queue: --after a: no item has that slug")
+            .is_some());
+        assert_eq!((m.job, m.after.as_str()), (true, ""));
+        assert_eq!(m.shown(), " --mode job --run 'deploy-step s'");
+        let mut m = job("a");
+        assert!(m
+            .step_back("agent-queue: s would never start: a failed")
+            .is_some());
+        assert!(m.after.is_empty());
+        let mut m = job("a");
+        assert!(m
+            .step_back("agent-queue: --run names no agentctl runner")
+            .is_some());
+        assert!(!m.job && m.flags().is_empty());
+        assert_eq!(m.form(true), " as a session");
+        // NEGATIVE CONTROL: a session add goes around nothing
+        assert_eq!(
+            m.step_back("agent-queue: --after a: no item has that slug"),
+            None
+        );
     }
 }

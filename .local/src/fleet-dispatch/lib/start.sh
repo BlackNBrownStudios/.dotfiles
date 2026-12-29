@@ -188,7 +188,7 @@ start_lock_item() {
 start_load_item() {
   local out rc=0
   out=$(settled start-load --watch-wait "${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S}" --harnesses "$HARNESSES" --run-types "$DISPATCH_RUN_TYPES" \
-    --codex-sessions "$CODEX_SESSIONS" --proc "$DISPATCH_PROC" ${resume:+--resume "$resume"} ${session:+--session "$session"} ${key:+--row "$key"} -- "$item") || rc=$?
+    --codex-sessions "$CODEX_SESSIONS" --proc "$DISPATCH_PROC" --host-secs "$_FH_PANEL_SECS" ${resume:+--resume "$resume"} ${session:+--session "$session"} ${key:+--row "$key"} -- "$item") || rc=$?
   [ "$rc" = 0 ] || { [ -z "$out" ] || printf '%s\n' "$out"; exec 7>&-; return "$rc"; }
   it=$out
   [ -z "$resume" ] || { rh=$(jq -r '.agent // "claude"' <<<"$it"); [ "$rh" != claude ] || rh=''; }
@@ -276,7 +276,6 @@ start_claude_cmd() {
   start_brief claude || return
   start_launch claude-start --model "$model" --mode "$(jq -r .mode <<<"$it")" --brief "$brief" || return
   on=$acct${DISPATCH_SANDBOX_PROFILE:+, sandbox $DISPATCH_SANDBOX_PROFILE}${host:+, host $host}
-  return 0
 }
 
 # start_other_cmd: the launch of a fresh start on another harness; sets cmd_start's model, drc, cmd, acct and on. Returns 2 when the lane sandbox forbids it
@@ -295,7 +294,6 @@ start_other_cmd() {
   # account the launch chose (acct).
   [ "$(harness_launcher "$harness")" = claude-cloud ] || acct=$(harness_source "$harness")
   on=$harness
-  return 0
 }
 
 # start_hand_host_check -- a hand start has no placement (a pass's start was placed by host_why), so it asks the same
