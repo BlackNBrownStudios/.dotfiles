@@ -609,8 +609,7 @@ mod tests {
     // coordinator hub/dotfiles:1 read LANDED "P3 land today" and drew a wind-down nudge while its
     // hourly cron ran P3).
     #[test]
-    fn pending_wakes_cron_a_recurring_job_is_live_until_cancelled_after_the_claude_start_and_under_7_days_old(
-    ) {
+    fn a_recurring_cron_is_live_until_cancelled_after_the_start_and_under_7_days() {
         let (start, now) = (&stamp("2026-11-14T00:00:00Z"), at("2026-11-16T12:00:00Z"));
         // prose, not a result
         let mut t = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Scheduled recurring job zzzz"}]}}"#.to_string() + "\n";
@@ -647,8 +646,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_wakes_cron_a_durable_job_survives_a_resume_an_unknown_claude_start_counts_no_session_only_job(
-    ) {
+    fn a_durable_cron_survives_a_resume_an_unknown_start_counts_no_session_only_one() {
         let (start, now) = (&stamp("2026-11-16T00:00:00Z"), at("2026-11-16T12:00:00Z"));
         let durable = cron(
             "2026-11-15T10:00:00Z",
@@ -664,8 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_wakes_cron_a_session_only_job_that_fires_after_the_claude_start_is_live_one_that_fired_only_before_is_not(
-    ) {
+    fn a_session_only_cron_fired_since_the_start_is_live_one_fired_only_before_is_not() {
         // ar-2604: a session-only job a --resume carried over keeps firing (hub/dotfiles:1)
         let (start, now) = (&stamp("2026-11-16T17:18:00Z"), at("2026-11-17T12:00:00Z"));
         let job = |text: &str| cron("2026-11-13T10:00:00Z", text);

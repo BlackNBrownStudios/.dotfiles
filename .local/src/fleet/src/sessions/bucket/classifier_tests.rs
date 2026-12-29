@@ -911,8 +911,7 @@ fn a_sessions_own_background_ansible_playbook_apply_reads_as_a_build_wait_not_a_
 }
 
 #[test]
-fn a_silent_agent_land_waiting_on_its_checks_or_the_landing_slot_is_a_queue_gate_whatever_its_output_age(
-) {
+fn a_silent_agent_land_is_a_queue_gate_whatever_its_output_age() {
     // ar-2244, 2026-11-13: agent-1 (#2421 queued behind #2514), agent-13 and agent-3 read "background shell
     // idle over 120m": agent-land waits on a queued run with no limit. The process: waits.rs live_wait_reads_a_session_checkouts_gates.
     assert_eq!(
