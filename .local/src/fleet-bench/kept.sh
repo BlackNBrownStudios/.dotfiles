@@ -4,7 +4,7 @@
 # lease holder at load 30 (2026-12-08, ar-7988), while what they count moves by the hour. Sourced by fleet-bench (main,
 # and cmd_sample's kept_step).
 
-: "${BENCH_KEPT_FRESH_S:=600}"   # a kept read younger than this is the answer, with no refresh # mechanism: the fleet-bench runner's cadence
+BENCH_KEPT_FRESH_S=600   # a kept read younger than this is the answer, with no refresh # mechanism: the fleet-bench runner's cadence
 : "${BENCH_KEPT_MAX_S:=86400}"   # one older, up to this, is still the answer while one refresh runs behind; past it the read runs now; 0 keeps nothing (tests) # mechanism: a day, past which a count is no answer for a daily read
 : "${BENCH_KEPT_WAIT_S:=300}"   # how long a read with no kept result waits on one already running before it runs its own # mechanism: twice the slowest seen, kpi 112 s
 : "${BENCH_KEPT_DIR:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet-bench/kept}"   # <verb>[_<option>].out a kept read; derived, so host-local and out of the agent store

@@ -27,7 +27,7 @@ fn step(name: &str) -> Option<Step> {
         "dups" => |l| tree::dups(&l.c),
         CHECKS => Land::checks_gate,
         "overlay" => |l| overlay::gate(&l.c),
-        "protected" => |l| validate::protected(&l.c),
+        "protected" => Land::protected_gate,
         "second-review" => |l| validate::gate(&mut l.c),
         "redmain" => Land::red_main_wait,
         _ => return None,

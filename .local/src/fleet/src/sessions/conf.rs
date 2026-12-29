@@ -1,20 +1,19 @@
-//! fleet-sessions' settings, read once for a call: the env, else the settings registry for what the
-//! human sets, else defaults.conf, where each default has its why. A verb, a pass and the `store
+//! fleet-sessions' settings, read once for a call: the env, else defaults.conf, where each default
+//! has its why. A verb, a pass and the `store
 //! collect` child of a pass load the same Conf from the same env, so no setting crosses a command
 //! line, and each version fleet-close-diff builds judges under its own. The structs each step reads (pass::Pass, collect::Cfg, driver::Cfg) are views of it.
 
-use super::ledger::Ledger;
 use super::pass::Pass;
 use super::{browsers, bucket, close, collect, driver, facts, health};
 use crate::defaults::{whole, Defaults};
 use crate::json::{self, Value};
+use crate::shepherd::marks::Ledger;
 use crate::{env_set, which};
-use agent_core::settings::{checkout, Settings};
 use agent_core::store;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-const ENV: Defaults = Defaults(include_str!("defaults.conf"));
+pub(super) const ENV: Defaults = Defaults(include_str!("defaults.conf"));
 
 /// The bucket vocabulary, written once: state.json `vocab` and the agent_session_bucket gauge carry
 /// it to every reader (agent-web, hub, waybar, agent-panel, the phone), so none keeps its own list.
@@ -36,7 +35,7 @@ mod vocab {
 const CANARY_SLUG_RE: &str = r"^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$";
 
 /// The Playwright browsers the tick closes (browsers.rs): idle this long, then the least recently used
-/// beyond session.AGENT_BROWSER_CAP. Idle is the newest write to the profile's history, cookies or
+/// beyond AGENT_BROWSER_CAP. Idle is the newest write to the profile's history, cookies or
 /// session store. The human's ask, 2026-11-30: 1h idle; revisit if a window closes mid-task.
 const BROWSER_IDLE_MIN: i64 = 60; // mechanism: the human's ask, no env or setting moves it
 /// The cap spares a browser used this recently, so a busy fleet loses no live one.
@@ -50,27 +49,12 @@ fn number(key: &str, v: &str) -> Result<Value, String> {
     json::number(v).ok_or_else(|| format!("{key} {v:?} is not a number"))
 }
 
-/// A `session.<key>` threshold: the env, else the setting, in digits alone.
-fn threshold(s: &Settings, key: &str) -> Result<String, String> {
-    let v = env_set(key).map_or_else(|| s.get(&format!("session.{key}")), Ok);
-    v.ok().filter(|v| agent_core::digits(v)).ok_or_else(|| {
-        format!("{key} is not a whole number (the session.{key} setting, else the {key} env)")
-    })
-}
-
-/// session.KEEP_HAND_OPEN (who: human, default false): false releases a stay or chat label once the
-/// row is DONE (every plan phase ticked or queued, or its work landed) with no open ask, so the quiet
-/// timer closes it. A `coordinator` row is never released: its ledger outlives its own item
-/// (2026-12-18, the human). Any failed read stops the tool, as for the thresholds.
-fn keep_hand_open(s: &Settings) -> Result<bool, String> {
-    let v = env_set("FLEET_KEEP_HAND_OPEN").map_or_else(|| s.get("session.KEEP_HAND_OPEN"), Ok)?;
-    match v.as_str() {
-        "true" => Ok(true),
-        "false" => Ok(false),
-        v => Err(format!(
-            "FLEET_KEEP_HAND_OPEN is not true or false (the session.KEEP_HAND_OPEN setting, else the env): {v}"
-        )),
-    }
+/// A threshold's value `v` (the env, else defaults.conf, or crate::defaults::IDLE_CLOSE for the
+/// close minutes the shepherd reads too), in digits alone.
+fn threshold(v: &str, key: &str) -> Result<String, String> {
+    Some(v.to_string())
+        .filter(|v| agent_core::digits(v))
+        .ok_or_else(|| format!("{key} is not a whole number (the {key} env, else defaults.conf)"))
 }
 
 /// The shepherd's ledger dir and what is in it.
@@ -100,7 +84,7 @@ pub struct Conf {
     pub local: PathBuf,
     /// The state document (agent_core::vocab).
     pub state: PathBuf,
-    /// The shepherd's ledger (shepherd-stores.sh LEDGER). Its files are ledger.rs's: `labels/<sid>`
+    /// The shepherd's ledger (shepherd-stores.sh LEDGER). Its files are marks.rs's: `labels/<sid>`
     /// (one label a line), `.closed/<sid>` (the close claim) and `nudges.jsonl` (every claim taken).
     pub ledger: LedgerPaths,
     /// The bucket order, a space between.
@@ -117,7 +101,6 @@ pub struct Conf {
     /// 2026-11-30.
     idle_close: String,
     browser_cap: String,
-    keep_hand_open: bool,
     chat_close_h: String,
     shell_stale: String,
     stale_hours: String,
@@ -169,7 +152,6 @@ impl Conf {
 
     fn read() -> Result<Conf, String> {
         let local = crate::front::local()?;
-        let settings = Settings::from_env(&checkout(&local))?;
         let bin = |name: &str| text(local.join("bin").join(name));
         Ok(Conf {
             state: agent_core::vocab::fleet_state_file(),
@@ -177,10 +159,12 @@ impl Conf {
             order: vocab::BUCKET_ORDER.join(" "),
             finished: vocab::BUCKET_FINISHED.join(" "),
             progress: vocab::BUCKET_IN_PROGRESS.join(" "),
-            keep_hand_open: keep_hand_open(&settings)?,
-            idle_min: threshold(&settings, "FLEET_IDLE_MIN")?,
-            idle_close: threshold(&settings, "FLEET_IDLE_CLOSE_MIN")?,
-            browser_cap: threshold(&settings, "AGENT_BROWSER_CAP")?,
+            idle_min: threshold(&ENV.value("FLEET_IDLE_MIN"), "FLEET_IDLE_MIN")?,
+            idle_close: threshold(
+                &crate::defaults::IDLE_CLOSE.value("FLEET_IDLE_CLOSE_MIN"),
+                "FLEET_IDLE_CLOSE_MIN",
+            )?,
+            browser_cap: threshold(&ENV.value("AGENT_BROWSER_CAP"), "AGENT_BROWSER_CAP")?,
             chat_close_h: ENV.value("FLEET_CHAT_CLOSE_H"),
             shell_stale: ENV.value("FLEET_SHELL_STALE_MIN"),
             stale_hours: ENV.value("MAIN_STALE_HOURS"),
@@ -341,7 +325,6 @@ impl Conf {
         Ok(close::Cfg {
             idle_close: number("FLEET_IDLE_CLOSE_MIN", &self.idle_close)?,
             chat_close_h: number("FLEET_CHAT_CLOSE_H", &self.chat_close_h)?,
-            keep_hand_open: self.keep_hand_open,
             asker: asker.to_string(),
         })
     }

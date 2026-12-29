@@ -377,6 +377,7 @@ mod tests {
             ("proves_at", "2026-11-22T12:00:00Z"),
             ("proves_at", "2028-02-29T00:00:00Z"),
             ("review_fix", "none"),
+            ("review_fix", "small"),
             ("review_fix", ""),
             ("verdict", "pass"),
             ("verdict_head", "abcdef0"),
@@ -409,13 +410,19 @@ mod tests {
         };
         for (k, v) in [
             ("phases", "3 x"),
+            // A P<n> label is no checklist number.
+            ("phases", "P3"),
             ("merged", "ABC"),
             ("merged", "o/r#1"),
+            // ar-2779: the outcomes pass credits nothing from any other shape.
+            ("landed_by", "sid-a"),
             ("landed_by", "s=o#1"),
             ("landed_by", "s=o/#1"),
             ("landed_by", "=o/r#1"),
             ("landed_by", "s=o/r#x"),
             ("landed_by", "s=o/r#1 junk"),
+            // ar-4215: fleet-triage reads it with fromdateiso8601, so an unparsed time holds nothing.
+            ("proves_at", "tomorrow"),
             ("proves_at", "2026-11-31T00:00:00Z"),
             ("proves_at", "2027-02-29T00:00:00Z"),
             ("proves_at", "2026-11-22 12:00"),

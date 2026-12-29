@@ -1,6 +1,5 @@
-//! The outbound ledger `mkt` writes: append-only events in
-//! `~/.agent/outbound/<project>/<YYYY-MM>.jsonl`, folded by id into one item each, the same
-//! fold as mkt's `FOLD` (docs/operations/mkt.md). The Marketing tab lists them, and agent-web
+//! The outbound ledger, kept after `mkt` was deleted (ar-11906): append-only events in
+//! `~/.agent/outbound/<project>/<YYYY-MM>.jsonl`, folded by id into one item each. The Marketing tab lists them, and agent-web
 //! serves an ask's preview image only when it lies under this dir.
 
 use std::borrow::Cow;
@@ -12,8 +11,6 @@ use serde_json::Value;
 
 use crate::costs::DAY;
 
-/// An item in review longer than this turns Marketing amber (the plan's telemetry rule).
-pub const STALE_DAYS: i64 = 7;
 /// How far back the tab lists a sent item.
 pub const SENT_DAYS: i64 = 30;
 
@@ -51,7 +48,7 @@ pub struct Item {
     pub sent: Option<i64>,
     /// draft, review, approved, revise, skipped or sent: the last step it reached.
     pub state: Cow<'static, str>,
-    /// What `mkt metrics` last recorded for a sent item (docs/operations/mkt.md "Verbs"), one line
+    /// What a ledger event last recorded for a sent item, one line
     /// for the web and the TUI: "4 search clicks 7d, 9 wishlist adds 7d", "so far" until its week is read.
     #[serde(deserialize_with = "crate::display::read::note")]
     pub results: crate::display::Shown,
@@ -119,11 +116,6 @@ impl Item {
             }
         };
         self.state = state.into();
-    }
-
-    /// Days it has waited on its review ask, at `now`.
-    pub fn waited_days(&self, now: i64) -> Option<i64> {
-        (self.state == "review").then_some((now - self.asked?) / DAY)
     }
 }
 
@@ -331,8 +323,6 @@ mod tests {
             (b.ask_id.as_str(), b.verdict.as_str(), b.url.as_str()),
             ("Ef34Gh", "hand", "https://bsky.app/x")
         );
-        assert_eq!(items[0].waited_days(T0), Some(14));
-        assert_eq!(b.waited_days(T0), None, "only an item in review waits");
         // the last metrics event replaces the numbers, it does not merge into them
         assert_eq!(b.results, "9 wishlist adds 7d, so far to 2026-11-16");
         assert!(items[0].results.is_empty());

@@ -57,7 +57,7 @@ pub(crate) const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-que
 
 /// The call's flags: the add's values after the verb's parse, the caller's identity and the queue's
 /// settings; with the hold world and the lock's common flags besides.
-pub(super) const FLAGS: [&str; 42] = [
+pub(super) const FLAGS: [&str; 41] = [
     "--map",
     "--project",
     "--mode",
@@ -91,7 +91,6 @@ pub(super) const FLAGS: [&str; 42] = [
     "--me",
     "--plan",
     "--phases",
-    "--phase-keys",
     "--item-takes",
     "--item-held",
     "--why",
@@ -298,8 +297,34 @@ impl Add<'_> {
     /// the phase closes, as that add names only the row it comes from (ar-11151).
     fn phase_takes(&self) -> String {
         match self.f("--item-takes") {
-            "" if self.from.starts_with("board:") => planscan::closes_now(&self.text),
+            "" => match self.from.strip_prefix("board:") {
+                Some(row) => planscan::closes_now(&self.text, row),
+                None => String::new(),
+            },
             t => t.to_string(),
+        }
+    }
+
+    /// The row's `--why`: the one given, else `epic-turn` for the timed remainder of the caller's
+    /// own plan phase (storyfile::phase_remainder), which the intake gate admits as that phase's pass.
+    fn story_why(&self) -> &str {
+        let why = self.f("--why");
+        if !why.is_empty() || !self.f("--plan").is_empty() {
+            return why;
+        }
+        let me = super::add::env("AGENT_QUEUE_ITEM").unwrap_or_default();
+        if me.is_empty() || me == self.r.slug {
+            return why;
+        }
+        let plan = super::gate::find_item(self.dir, &me)
+            .ok()
+            .flatten()
+            .map(|f| store::field(&f, "plan"))
+            .unwrap_or_default();
+        if storyfile::phase_remainder(&plan, self.f("--tags"), &self.text) {
+            storyfile::PHASE_PASS
+        } else {
+            why
         }
     }
 
@@ -314,7 +339,7 @@ impl Add<'_> {
             tags: self.f("--tags"),
             plan: self.f("--plan"),
             takes: self.f("--item-takes"),
-            why: self.f("--why"),
+            why: self.story_why(),
             repeat: on(self.c, "--repeat"),
             in_session: on(self.c, "--in-session"),
             ..Default::default()
@@ -724,7 +749,6 @@ impl Add<'_> {
             pr: f("--pr"),
             plan: f("--plan"),
             phases: f("--phases"),
-            phase_keys: f("--phase-keys"),
             from: &self.from,
             agent: f("--agent"),
             now,

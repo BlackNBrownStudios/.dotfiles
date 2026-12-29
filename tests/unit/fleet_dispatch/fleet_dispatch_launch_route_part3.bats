@@ -47,7 +47,7 @@ load 'main'
 }
 
 @test "pass order: an alert row promoted without the red tag is a red item and starts ahead of an earlier plain item (ar-8873)" {
-  export ACCT_FLEET_CAP=3
+  run_room 3
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug p1 --priority high "fix the loader" >/dev/null
   row game agent gm-1 '- [ ] #from/fleet-bench check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->'
@@ -62,7 +62,8 @@ load 'main'
 
 # 2026-12-11: ar-9120's brief named .github/workflows/tests.yml; it started on hp-victus, whose gh token has no workflow scope, and could not push (ar-9127).
 @test "promote: a row whose brief names .github/workflows is stamped needs:workflow-scope and is not started here without the scope (ar-9127)" {
-  export ACCT_FLEET_CAP=3 WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"
+  run_room 3
+  export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"
   echo "$EPOCHSECONDS no" > "$WORKFLOW_SCOPE_FILE"   # this machine's gh token, read: no workflow scope
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug p1 --priority high "fix the loader" >/dev/null
@@ -116,7 +117,7 @@ load 'main'
 }
 
 @test "pass order: a run pass starts two queued rows in the order the human placed them (ar-8544)" {
-  export ACCT_FLEET_CAP=3
+  run_room 3
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   agent-queue add --project game --slug g1 --priority urgent "game g1" >/dev/null
@@ -148,7 +149,7 @@ load 'main'
 
 
 @test "pass order: a run pass starts the reds first, then fills a short class's gap ahead of a cleanup row" {
-  export ACCT_FLEET_CAP=3
+  run_room 3
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   agent-queue add --project app --slug r1 --tags 'red cause:a' "fix r1" >/dev/null
@@ -191,11 +192,11 @@ load 'main'
 }
 
 
-@test "pass order: the class floor lifts the pace reason alone: the reserve, the 5h window, committed burn and load still hold" {
+@test "pass order: the class floor lifts the pace reason alone: the reserve, the 5h window and load still hold" {
   project game beta "$SANDBOX/repos/game"
   short_game_classes 1
   agent-queue add --project game --slug g1 --priority low "game g1" >/dev/null
-  for r in pace,five_hour pace,committed reserve,pace; do
+  for r in pace,five_hour reserve,pace; do
     acct "alt:$r:/home/u/.claude-personal"
     run "$REPO_ROOT/.local/bin/fleet-dispatch" run
     assert_output --partial 'no account has room; alt is the closest'

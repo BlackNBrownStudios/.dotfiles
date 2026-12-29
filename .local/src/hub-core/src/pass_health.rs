@@ -275,7 +275,7 @@ pub(crate) mod tests {
     pub(crate) fn held_on_razer() -> String {
         STOPPED_ON_HEL1.replacen(
             r#""open":0}"#,
-            r#""open":0,"held":[{"kind":"hold","cause":"hold","n":9},{"kind":"units","cause":"memory on razer-laptop","n":3},{"kind":"pace","n":0}]}"#,
+            r#""open":0,"held":[{"kind":"hold","cause":"hold","n":9},{"kind":"units","cause":"memory on razer-laptop","n":3},{"kind":"state","n":0}]}"#,
             1,
         )
     }

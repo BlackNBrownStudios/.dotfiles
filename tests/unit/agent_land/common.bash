@@ -247,8 +247,8 @@ diff) case "$*" in *' -U0 '*)
   HEAD) cat "$NOTES_FIXTURE/head.files" 2>/dev/null || true ;;
   *) cat "$NOTES_FIXTURE/own.${*: -1}" 2>/dev/null || cat "$NOTES_FIXTURE/diff.status" 2>/dev/null || true ;;
   esac ;;
-# no.workflows: the head has no Actions workflow dir (it has .github/workflows by default)
-ls-tree) [ -f "$NOTES_FIXTURE/no.workflows" ] || echo .github/workflows ;;
+# no.workflows: the head has no Actions workflow dir (it has .github/workflows by default); tree: more paths it lists
+ls-tree) [ -f "$NOTES_FIXTURE/no.workflows" ] || echo .github/workflows; cat "$NOTES_FIXTURE/tree" 2>/dev/null || true ;;
 # ci.shape: a workflow at HEAD runs shape-grow (none does by default, so agent-land runs it);
 # ci.shape.dir: only a workflow in the directory it names does, so the grep must read that one
 grep) if [ -f "$NOTES_FIXTURE/ci.shape.dir" ]; then [[ " $* " == *" $(cat "$NOTES_FIXTURE/ci.shape.dir") "* ]]; else [ -f "$NOTES_FIXTURE/ci.shape" ]; fi ;;
