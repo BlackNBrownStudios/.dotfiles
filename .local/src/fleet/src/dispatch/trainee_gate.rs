@@ -513,9 +513,7 @@ impl Gate {
         // In a repo with a cargo or npm tree, a row that names no file mostly needs one there, a .yml
         // or another repo: 9 of 13 such trainee runs 2026-12-22..29 ended blocked (ar-11912).
         (!names_one && !tree.manifests.is_empty()).then(|| {
-            format!(
-                "it names no file the sandbox can build, and {repo} holds a cargo or npm tree"
-            )
+            format!("it names no file the sandbox can build, and {repo} holds a cargo or npm tree")
         })
     }
 
@@ -727,7 +725,16 @@ mod tests {
         let r = repo.to_str().unwrap().to_string();
         let git = |a: &[&str]| {
             let ok = std::process::Command::new("git")
-                .args(["-C", &r, "-c", "user.name=t", "-c", "user.email=t@t"])
+                .args([
+                    "-C",
+                    &r,
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
                 .args(a)
                 .output()
                 .unwrap()
