@@ -736,27 +736,36 @@ const NO_BRIEF_LINE: &str =
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_renumbered_line_is_held_by_the_item_that_works_its_row_mark() {
-        let line = |n: f64, row: Option<&str>| plan::Phase {
-            row: row.map(str::to_string),
+    fn line(n: f64, row: &str) -> plan::Phase {
+        plan::Phase {
+            row: (!row.is_empty()).then(|| row.to_string()),
             ..plan::Phase::new(
                 "open".into(),
                 format!("P{n} test(sessions): waits"),
                 Value::Num(n),
             )
-        };
-        // P4 relabelled P9 while ar-11840, promoted from its row, runs: no item holds plan#9.
-        let list = vec![line(9.0, Some("ar-11840")), line(6.0, None)];
-        let items = vec![owners::Item {
-            slug: "ar-11840".into(),
-            from: "board:agent-runtime:ar-11840".into(),
-            row: "agent-runtime:ar-11840".into(),
+        }
+    }
+
+    fn item(slug: &str, row: &str, plan: &str, phases: &str) -> owners::Item {
+        owners::Item {
+            slug: slug.into(),
+            row: format!("agent-runtime:{row}"),
+            plan: plan.into(),
+            phases: phases.into(),
             ..owners::Item::default()
-        }];
-        let held = |list: &[plan::Phase], items: &[owners::Item], group: &str, n: &str| {
-            marked_holder(list, items, "/p/plan.md", group, n)
-        };
+        }
+    }
+
+    fn held(list: &[plan::Phase], items: &[owners::Item], group: &str, n: &str) -> Option<String> {
+        marked_holder(list, items, "/p/plan.md", group, n)
+    }
+
+    #[test]
+    fn a_renumbered_line_is_held_by_the_item_that_works_its_row_mark() {
+        // P4 relabelled P9 while ar-11840, promoted from its row, runs: no item holds plan#9.
+        let list = [line(9.0, "ar-11840"), line(6.0, "")];
+        let items = [item("ar-11840", "ar-11840", "", "")];
         assert_eq!(held(&list, &items, "9", "9").as_deref(), Some("ar-11840"));
         assert_eq!(held(&list, &items, "6", "6"), None, "a line with no mark");
         assert_eq!(
@@ -765,43 +774,40 @@ mod tests {
             "no line has that label"
         );
         assert_eq!(held(&list, &[], "9", "9"), None, "no item works the row");
-        // Two phases share the row: the item of one holds no sibling, and a group the row now widens is
-        // not adopted by an item queued for one phase.
-        let shared = vec![line(4.0, Some("ar-1")), line(5.0, Some("ar-1"))];
-        let p4 = vec![owners::Item {
-            slug: "pl-p4".into(),
-            row: "agent-runtime:ar-1".into(),
-            plan: "/p/plan.md".into(),
-            phases: "4".into(),
-            ..owners::Item::default()
-        }];
+        let resume = owners::Item {
+            from: "ask:ar-11840".into(),
+            ..item("resume", "ar-11840", "", "")
+        };
+        assert_eq!(
+            held(&list, &[resume], "9", "9"),
+            None,
+            "an ask's resume item"
+        );
+    }
+
+    #[test]
+    fn a_row_two_phases_share_holds_only_their_whole_group() {
+        let shared = [line(4.0, "ar-1"), line(5.0, "ar-1")];
+        let p4 = [item("pl-p4", "ar-1", "/p/plan.md", "4")];
         assert_eq!(
             held(&shared, &p4, "5", "5"),
             None,
             "a sibling on the same row"
         );
-        assert_eq!(held(&shared, &p4, "4 5", "5"), None, "a widened group");
-        let both = vec![owners::Item {
-            phases: "1 2".into(),
-            ..p4[0].clone()
-        }];
+        assert_eq!(
+            held(&shared, &p4, "4 5", "5"),
+            None,
+            "a group the row widened"
+        );
+        let both = [item("pl-p4", "ar-1", "/p/plan.md", "1 2")];
         assert_eq!(held(&shared, &both, "4 5", "4").as_deref(), Some("pl-p4"));
         assert_eq!(held(&shared, &both, "4 5", "5").as_deref(), Some("pl-p4"));
-        let other = vec![owners::Item {
-            plan: "/p/other.md".into(),
-            ..both[0].clone()
-        }];
+        let other = [item("pl-p4", "ar-1", "/p/other.md", "1 2")];
         assert_eq!(
             held(&shared, &other, "4 5", "4"),
             None,
             "another plan's item"
         );
-        let resume = vec![owners::Item {
-            from: "ask:ar-11840".into(),
-            slug: "resume".into(),
-            ..items[0].clone()
-        }];
-        assert_eq!(held(&list, &resume, "9", "9"), None, "an ask's resume item");
     }
 
     #[test]
