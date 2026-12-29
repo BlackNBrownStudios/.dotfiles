@@ -82,23 +82,27 @@ fn sweep(root: &str, keep: &str) {
 /// One checksum over the code a landing runs: the crates its steps are compiled from and the shared libs, never the
 /// binary, whose bytes a relink changes. A file that cannot be read mid-replace reads as changed code.
 pub(super) fn code_sum() -> String {
-    fn walk(dir: PathBuf, ext: &str, all: &mut Vec<PathBuf>) {
-        for p in std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-        {
-            if p.is_dir() {
-                walk(p, ext, all);
-            } else if p.extension().is_some_and(|e| e == ext) {
-                all.push(p);
-            }
+    fleet_base::checkout::local().map_or(String::new(), |l| sum_of(&l))
+}
+
+/// Every file under DIR whose extension is EXT, at any depth.
+fn walk(dir: PathBuf, ext: &str, all: &mut Vec<PathBuf>) {
+    for p in std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+    {
+        if p.is_dir() {
+            walk(p, ext, all);
+        } else if p.extension().is_some_and(|e| e == ext) {
+            all.push(p);
         }
     }
-    let Ok(local) = fleet_base::checkout::local() else {
-        return String::new();
-    };
+}
+
+/// [`code_sum`] of the checkout whose `.local` is LOCAL.
+fn sum_of(local: &std::path::Path) -> String {
     let mut files = Vec::new();
     for krate in ["fleet", "fleet-base", "agent-core", "project-map"] {
         walk(local.join("src").join(krate).join("src"), "rs", &mut files);
@@ -494,7 +498,23 @@ impl Land {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fleet_base::test_util::Scratch;
+    use fleet_base::test_util::{write, Scratch};
+
+    #[test]
+    fn a_change_to_any_crate_a_landing_runs_moves_its_code_sum() {
+        let s = Scratch::new("code-sum");
+        let local = s.0.join(".local");
+        let sum = || sum_of(&local);
+        write(&local.join("src/fleet/src/lib.rs"), "a\n");
+        let before = sum();
+        // ar-10968: fleet-base's sources are compiled into agent-land too.
+        write(&local.join("src/fleet-base/src/moved.rs"), "// moved\n");
+        let after = sum();
+        assert_ne!(before, after);
+        // NEGATIVE CONTROL: a crate agent-land does not build from leaves the sum alone
+        write(&local.join("src/hub-tui/src/moved.rs"), "// moved\n");
+        assert_eq!(sum(), after);
+    }
 
     /// A repo and a worktree of it, as `wt` cuts one.
     fn trees(s: &Scratch) -> (String, String) {
