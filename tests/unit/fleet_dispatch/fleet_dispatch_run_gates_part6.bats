@@ -56,6 +56,9 @@ load 'common'
   assert_not_called 'judge called'
   [ -n "$(qitem queued gone)" ] || fail "the ended session's item did not go back to the queue: $(ls -R "$AGENT_QUEUE_DIR")"
   assert_equal "$(find "$AGENT_QUEUE_DIR/queued" -name '*.md' | wc -l)" 1
+  # Its early return clears its stop work (stop_work), so a paused pass is no stopped one (ar-11638 review).
+  refute_output --partial 'pass stopped after '
+  [ ! -s "$FLEET_DISPATCH_DIR/pass-steps.jsonl" ] || assert_equal "$(jq -r .stopped "$FLEET_DISPATCH_DIR/pass-steps.jsonl" | sort -u)" false
   # Negative control: released, the same pass promotes and starts.
   stub agent-hold 'exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
