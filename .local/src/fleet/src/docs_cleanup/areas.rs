@@ -175,7 +175,7 @@ fn area(n: &Night, a: &str, words: &str, skill: &str, row: Option<&Row>, t: &mut
             Some(_) => {}
         }
     }
-    if matches!(state.as_str(), "queued" | "running" | "review") {
+    if crate::queue::store::ACTIVE.contains(&state.as_str()) {
         t.open.push(format!("{slug} {state}"));
         return println!("docs-cleanup: pass {slug} still {state}, not queuing another");
     }
