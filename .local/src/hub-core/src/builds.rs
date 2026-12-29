@@ -976,11 +976,6 @@ pub fn pass_by_runner(
         .collect())
 }
 
-/// The value at quantile `q` of sorted `v`, nearest rank.
-fn rank(v: &[i64], q: f64) -> i64 {
-    v[((q * v.len() as f64).ceil() as usize).clamp(1, v.len()) - 1]
-}
-
 /// The run times and pass rate (`verdict`) of one set of runs, its names left blank: `time`'s
 /// per workflow, and any other grouping a view times (a pipeline's runs).
 pub fn time_of<'a>(runs: impl IntoIterator<Item = &'a Run>) -> RunTime {
@@ -1002,10 +997,15 @@ pub fn time_of<'a>(runs: impl IntoIterator<Item = &'a Run>) -> RunTime {
         }
     }
     took.sort_unstable();
-    let usual = (took.len() >= USUAL_MIN).then(|| Usual {
-        median: rank(&took, 0.5),
-        p90: rank(&took, 0.9),
-    });
+    let at = |pct| agent_core::percentile(&took, pct).copied();
+    let usual = (took.len() >= USUAL_MIN)
+        .then(|| {
+            Some(Usual {
+                median: at(50)?,
+                p90: at(90)?,
+            })
+        })
+        .flatten();
     RunTime {
         runs: took.len(),
         usual,

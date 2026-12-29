@@ -52,10 +52,6 @@ impl Ctx {
     }
 }
 
-fn words(v: &Value) -> Vec<String> {
-    v.items().iter().map(Value::text).collect()
-}
-
 /// `timeout <seconds> <argv>`.
 fn bounded(seconds: &str, argv: &[String]) -> Command {
     let mut c = Command::new("timeout");
@@ -69,10 +65,13 @@ fn bounded(seconds: &str, argv: &[String]) -> Command {
 /// command's exit code.
 fn probe_why(ctx: &Ctx, probe: &Value, h: &str) -> Option<String> {
     let text = |k: &str| probe.at(k).text();
-    if !words(probe.at("tools")).iter().all(|t| sandbox::on_path(t)) {
+    if !crate::json::texts(probe.at("tools"))
+        .iter()
+        .all(|t| sandbox::on_path(t))
+    {
         return Some(text("tools_missing"));
     }
-    let mut c = bounded(&text("timeout"), &words(probe.at("cmd")));
+    let mut c = bounded(&text("timeout"), &crate::json::texts(probe.at("cmd")));
     c.stdout(Stdio::null()).stderr(Stdio::null());
     let rc = crate::status(&mut c).map_or(127, |s| s.code().unwrap_or(1));
     match rc {
@@ -118,7 +117,7 @@ fn unlisted<'a>(ids: &'a [String], listed: &str) -> Vec<&'a str> {
 /// agy lists "Gemini 4 Carbon (Medium)" for the id gemini-4-carbon-medium. A retired model then
 /// reads as one refused start with its name, not a run per pass that agy refuses (ar-7425).
 fn models_why(ctx: &Ctx, models: &Value, seconds: &str, h: &str) -> Option<String> {
-    let argv = words(models.at("cmd"));
+    let argv = crate::json::texts(models.at("cmd"));
     let shown = argv.join(" ");
     let mut c = bounded(seconds, &argv);
     let (rc, out) = match crate::output(&mut c) {

@@ -74,10 +74,6 @@ pub(super) fn put(o: &mut Obj, k: &str, v: Value) {
     }
 }
 
-pub(super) fn string(s: &str) -> Value {
-    Value::Str(s.into())
-}
-
 /// jq's `d` in the tables: `-` for null, else the value's text.
 pub(super) fn dash(v: &Value) -> String {
     match v {
@@ -111,21 +107,6 @@ pub(super) fn ratio(a: f64, b: f64) -> Value {
 pub(super) fn round_to(x: f64, places: i32) -> Value {
     let k = 10f64.powi(places);
     Value::Num((x * k).round() / k)
-}
-
-/// The entry's `median`: the middle value in jq's order, as it was written, or the mean of the two
-/// middle numbers (null when either is not one, where the jq failed).
-pub(super) fn median(mut v: Vec<&Value>) -> Value {
-    v.sort_by(|a, b| json::cmp(a, b));
-    let len = v.len();
-    match (len, len % 2) {
-        (0, _) => Value::Null,
-        (_, 1) => v[(len - 1) / 2].clone(),
-        _ => match (v[len / 2 - 1].as_f64(), v[len / 2].as_f64()) {
-            (Some(a), Some(b)) => Value::Num((a + b) / 2.0),
-            _ => Value::Null,
-        },
-    }
 }
 
 /// `. > $since and . <= $t` in jq's order of values, so only a number in the window passes.
@@ -632,15 +613,6 @@ pub fn report(rows: &Rows, t: i64, g: &Grade) -> Value {
     Value::Obj(out)
 }
 
-/// `// "-"` in a table cell.
-fn cell(v: &Value) -> String {
-    if v.truthy() {
-        v.text()
-    } else {
-        "-".into()
-    }
-}
-
 /// kpi_table: the markdown table kpi prints and the scorecard carries, then why each `-` reads so.
 pub fn table(kpis: &Value, days: i64) -> String {
     let mut out = String::from("| KPI | 7d | 28d | threshold | status |\n|---|---|---|---|---|\n");
@@ -660,8 +632,8 @@ pub fn table(kpis: &Value, days: i64) -> String {
         };
         out.push_str(&format!(
             "| {k}{now} | {}{short} | {} | {bound} | {} |\n",
-            cell(d7),
-            cell(v.at("28d")),
+            json::or_dash(d7),
+            json::or_dash(v.at("28d")),
             v.at("status").text()
         ));
     }
@@ -813,8 +785,8 @@ pub fn effect_text(e: &Value) -> String {
         out.push_str(&format!(
             "| {} | {} | {} | {} | {} | {} |\n",
             k.at("kpi").text(),
-            cell(k.at("before")),
-            cell(k.at("after")),
+            json::or_dash(k.at("before")),
+            json::or_dash(k.at("after")),
             k.at("verdict").text(),
             k.at("control").text(),
             k.at("net").text()
@@ -1105,14 +1077,6 @@ mod tests {
             &v("0.5"),
             "a read field is kept"
         );
-    }
-
-    #[test]
-    fn a_median_keeps_the_middle_value_as_written() {
-        let (a, b, c) = (v("4.0"), v("1"), v("2.50"));
-        assert_eq!(median(vec![&a, &b, &c]).to_json(), "2.50");
-        assert_eq!(median(vec![&a, &b]).to_json(), "2.5");
-        assert_eq!(median(Vec::new()), Value::Null);
     }
 
     fn grade(limits: &str, counts: &str) -> Grade {

@@ -830,7 +830,7 @@ fn valid(kind: Kind, v: &str) -> bool {
     let line = |max: usize| v.chars().count() <= max && !v.chars().any(char::is_control);
     match kind {
         Kind::Target => line(VALUE_MAX),
-        Kind::Word => v.chars().count() <= VALUE_MAX && sa::is_word(v),
+        Kind::Word => v.chars().count() <= VALUE_MAX && crate::projects::safe_name(v),
         Kind::Text => line(TEXT_MAX) && !v.starts_with('-'),
         Kind::Number => hold_rows::is_amount(v),
         Kind::Arg => line(VALUE_MAX) && sessions::is_arg(v),
@@ -872,8 +872,8 @@ fn is_pr(v: &str) -> bool {
         return false;
     };
     v.len() <= VALUE_MAX
-        && sa::is_word(owner)
-        && sa::is_word(name)
+        && crate::projects::safe_name(owner)
+        && crate::projects::safe_name(name)
         && !n.is_empty()
         && n.chars().all(|c| c.is_ascii_digit())
 }

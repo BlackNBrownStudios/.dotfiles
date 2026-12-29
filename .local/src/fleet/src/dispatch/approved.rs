@@ -7,12 +7,11 @@ use super::candidates::{latest, Gates, Input};
 use super::op::Ops;
 use super::promote::{to_agent_lane, Rules};
 use super::rowfacts::{sig, t3_skips, Holds};
-use super::suggest::word;
 use super::walkload::row_kinds;
 use super::{covered, feed, sys, verbs, walk};
 use crate::call::say;
 use crate::dispatch_conf::Conf;
-use crate::json::{self, Value};
+use crate::json::{self, field, Value};
 use std::collections::HashSet;
 
 pub(super) const OPS: &Ops = &[("take-approved", &[], 0, |c| {
@@ -53,16 +52,16 @@ fn asked(board: &Value) -> Vec<&Value> {
     let rows = board.at("rows").items();
     let parents: HashSet<&str> = rows
         .iter()
-        .filter(|r| word(r, "state") != "done")
+        .filter(|r| field(r, "state") != "done")
         .filter_map(|r| r.at("parent").as_str())
         .collect();
     rows.iter()
         .filter(|r| {
-            word(r, "owner") == "human"
-                && word(r, "state") == "open"
-                && !word(r, "id").is_empty()
-                && word(r, "type") != "epic"
-                && !parents.contains(word(r, "id"))
+            field(r, "owner") == "human"
+                && field(r, "state") == "open"
+                && !field(r, "id").is_empty()
+                && field(r, "type") != "epic"
+                && !parents.contains(field(r, "id"))
                 && tags(r).iter().any(|t| t.starts_with("ask/"))
         })
         .collect()
@@ -76,7 +75,7 @@ fn answered(row: &Value, gates: &Gates) -> bool {
         let id = t.strip_prefix("ask/").and_then(|r| r.split_once('/'));
         id.is_some_and(|(id, option)| !id.is_empty() && !option.is_empty())
     };
-    known.iter().any(names_option) && gates.wait(&known.join(" "), word(row, "id")).is_empty()
+    known.iter().any(names_option) && gates.wait(&known.join(" "), field(row, "id")).is_empty()
 }
 
 /// The capability a current skip names that only the human has (capabilities.md): an answer settles a decision,
@@ -89,12 +88,12 @@ fn capability<'a>(
 ) -> Option<&'a str> {
     let line = sig(walk::sig_text(raw).as_bytes());
     let v = verdicts.iter().rfind(|v| {
-        word(v, "project") == word(row, "project")
-            && word(v, "key") == word(row, "id")
-            && word(v, "line") == line
+        field(v, "project") == field(row, "project")
+            && field(v, "key") == field(row, "id")
+            && field(v, "line") == line
     })?;
-    let cap = word(v, "capability");
-    (word(v, "verdict") == "skip"
+    let cap = field(v, "capability");
+    (field(v, "verdict") == "skip"
         && *v.at("agent_only") != Value::Bool(true)
         && keys.iter().any(|k| k == cap))
     .then_some(cap)
@@ -145,7 +144,7 @@ fn take(gates: &Gates) {
         repo: "",
     };
     for ((row, raw), kind) in rows.into_iter().zip(&raws).zip(&kinds) {
-        let (id, project) = (word(row, "id"), word(row, "project"));
+        let (id, project) = (field(row, "id"), field(row, "project"));
         if !eligible.contains(project) || !t3_skips(raw, kind, &holds).1.is_empty() {
             continue;
         }
@@ -154,7 +153,7 @@ fn take(gates: &Gates) {
             continue;
         }
         let what = format!("take_approved_rows: human row {id} is answered");
-        if to_agent_lane(word(row, "profile"), project, id, &what, "human") {
+        if to_agent_lane(field(row, "profile"), project, id, &what, "human") {
             sys::logline(&format!("{what}, now #owner/agent on {project}"));
         }
     }
@@ -180,7 +179,7 @@ mod tests {
             {"id":"a-6","owner":"human","state":"open","type":"fix","tags":["after/a-1"]},
             {"id":"a-7","owner":"human","state":"done","type":"fix","tags":["ask/x/yes"]}]}"#,
         );
-        let ids: Vec<&str> = asked(&b).iter().map(|r| word(r, "id")).collect();
+        let ids: Vec<&str> = asked(&b).iter().map(|r| field(r, "id")).collect();
         assert_eq!(ids, ["a-1"]);
     }
 

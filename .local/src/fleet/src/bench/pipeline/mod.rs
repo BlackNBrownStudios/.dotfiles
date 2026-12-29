@@ -104,27 +104,6 @@ fn tally(xs: Vec<Value>) -> Value {
     )
 }
 
-/// pipeline_json's `pct($p)`: the value at rank ceil(n * p / 100), at least the first.
-fn pct_rank(xs: &[f64], p: f64) -> Value {
-    let mut v = xs.to_vec();
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
-    if v.is_empty() {
-        return Value::Null;
-    }
-    let i = ((v.len() as f64 * p / 100.0).ceil()).max(1.0) as usize - 1;
-    num(v[i])
-}
-
-/// The value at index floor((n - 1) * q).
-fn pct_index(xs: &[f64], q: f64) -> Value {
-    let mut v = xs.to_vec();
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
-    if v.is_empty() {
-        return Value::Null;
-    }
-    num(v[((v.len() - 1) as f64 * q).floor() as usize])
-}
-
 fn max_of(xs: &[f64]) -> Value {
     or_null(xs.iter().copied().reduce(f64::max))
 }

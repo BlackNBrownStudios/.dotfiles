@@ -3,7 +3,7 @@
 //! hand-over it filed (`handoff_of`) and the plan its phases are read from (`row_plan`: the item's
 //! own plan, then that plan's one home) with its phases (`plan_facts`, over `crate::plans`).
 
-use super::facts::{lines, values};
+use super::facts::values;
 use super::{git, health};
 use crate::ere::digits;
 use crate::json::{self, Value};
@@ -144,7 +144,7 @@ pub fn item_of(
         start: digits(start).then(|| awk_num(start)),
     };
     let mut j = Join::default();
-    for l in lines(qitems) {
+    for l in crate::text::records(qitems) {
         j.read(&row, l);
     }
     match (j.own.is_empty(), j.rev, j.moved) {
@@ -198,7 +198,7 @@ pub fn dispatch_tag(items: &str, rel: &str, slugs: &str) -> String {
     let list = format!(",{slugs},");
     let tag = matches!(rel, "own" | "review")
         .then(|| {
-            lines(items).find_map(|l| {
+            crate::text::records(items).find_map(|l| {
                 let (slug, rest) = l.split_once('\t').unwrap_or((l, ""));
                 let tag = rest.split('\t').next().unwrap_or("");
                 list.contains(&format!(",{slug},")).then_some(tag)

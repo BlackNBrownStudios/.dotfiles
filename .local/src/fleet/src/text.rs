@@ -23,6 +23,24 @@ pub fn or_none(s: &str) -> &str {
     }
 }
 
+/// The string, or `-` for an empty one.
+pub fn dash(s: &str) -> &str {
+    if s.is_empty() {
+        "-"
+    } else {
+        s
+    }
+}
+
+/// The records of `text` as awk reads them: split on `\n` alone, so a `\r` stays and a blank one is
+/// kept; none of an empty text.
+pub fn records(text: &str) -> impl Iterator<Item = &str> {
+    text.strip_suffix('\n')
+        .unwrap_or(text)
+        .split('\n')
+        .filter(move |_| !text.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

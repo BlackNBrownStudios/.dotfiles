@@ -116,15 +116,6 @@ fn split_sibs<'a>(after: &'a str, sib_of: &str) -> (Vec<String>, Vec<&'a str>) {
     (keep, sib)
 }
 
-/// An `after:` as a message shows it: `none` when empty.
-fn none_if_empty(s: &str) -> &str {
-    if s.is_empty() {
-        "none"
-    } else {
-        s
-    }
-}
-
 impl Resolver {
     fn list(&mut self, plan: &str) -> Option<Rc<Vec<Phase>>> {
         let glue = &self.glue;
@@ -255,7 +246,7 @@ impl Resolver {
         if want_set == sib.iter().copied().collect() {
             return Ok(());
         }
-        let shown = none_if_empty(&cur);
+        let shown = crate::text::or_none(&cur);
         if let Some(why) = behind(f, plan, list, &sib) {
             self.note(
                 e,
@@ -278,7 +269,7 @@ impl Resolver {
         let new = keep.join(" ");
         e.said.push(format!(
             "agent-queue: {slug}: after: {shown} -> {}, as its line in {plan} reads now",
-            none_if_empty(&new)
+            crate::text::or_none(&new)
         ));
         if new.is_empty() {
             e.drop.push("after");
@@ -366,7 +357,7 @@ fn at_now(f: &Path, plan: &str, list: &[Phase], first: &str, slug: &str, e: &mut
     };
     e.said.push(format!(
         "agent-queue: {slug}: tags: {} -> {new}, as its line in {plan} holds it now",
-        none_if_empty(&tags)
+        crate::text::or_none(&tags)
     ));
     e.set("tags", new);
 }
