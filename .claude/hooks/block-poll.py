@@ -227,7 +227,7 @@ def sleep_seconds(body, text):
     return total
 
 
-def bounded(cond, body, text):
+def bounded_sample(cond, body, text):
     """True when a for loop's whole wait is counted in the text and fits BOUNDED_WAIT_S. A loop
     nested in the body multiplies the wait, so it is not counted."""
     if KEYWORD.search(body):
@@ -246,7 +246,7 @@ def polls(text):
             continue
         if kind == "while" and re.match(r"\s*read" + END, cond):
             continue
-        if kind == "for" and (not BREAK.search(body) or bounded(cond, body, text)):
+        if kind == "for" and (not BREAK.search(body) or bounded_sample(cond, body, text)):
             continue
         return True
     return False
