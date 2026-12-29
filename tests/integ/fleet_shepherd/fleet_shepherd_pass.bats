@@ -824,7 +824,7 @@ aged() {
 
 @test "log --rundown keeps each rundown as its own record and points at it from the log" {
   export FLEET_SHEPHERD_NOW=1793732700 TZ=UTC # 2026-11-03 19:05 UTC
-  stub agent-queue '[ "$1" = list ] || exit 1; [[ "$*" == *"--state active"* ]] || exit 0
+  stub_bin agent-queue '[ "$1" = list ] || exit 1; [[ "$*" == *"--state active"* ]] || exit 0
 for p in 1 2; do echo "{\"slug\":\"ci-cleanup-p$p\",\"after\":\"ci-cleanup-p$((p - 1))\",\"state\":\"queued\",\"priority\":\"urgent\",\"from\":\"human\",\"queued\":\"2026-11-03T18:00:00Z\"}"; done'
   run "$SH" log --rundown "what is agent-48 doing" <<< "agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
   assert_success
@@ -851,7 +851,7 @@ agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
 }
 
 @test "log --rundown keeps the record and says so when the requests cannot be read" {
-  stub agent-queue 'exit 1'
+  stub_bin agent-queue 'exit 1'
   run "$SH" log --rundown "fleet" <<< "3 working."
   assert_success
   run cat "$output"
