@@ -118,9 +118,15 @@ for n in sorted(b["name"] for b in tomllib.load(open(sys.argv[1], "rb"))["bin"])
   export REGISTRY=registry.test:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   FLEET_BIN_MERGE_BASE=true GITHUB_RUN_ID=4242 run "$SUBJECT" fetch "$REPO" agent-queue
   assert_failure 1
-  assert_output --partial 'holds no fronts for the merge base'
+  assert_output --partial '::error::fleet-bin: the registry holds no fronts for'
   assert_output --partial 'gh run rerun 4242'
   refute_output --partial 'starts tests.yml on main'
+}
+
+@test "the fail-before step passes merge-base to the action, which exports it to fleet-bin.sh" {
+  grep -q 'FLEET_BIN_MERGE_BASE: ${{ inputs.merge-base }}' "$BATS_TEST_DIRNAME/../../.github/actions/fleet-bin/action.yml"
+  run grep -A6 'uses: ./base/.github/actions/fleet-bin' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
+  assert_output --partial 'merge-base: true'
 }
 
 @test "fetch waits for fronts main-fronts.yml is still saving, and takes them once they land" {
