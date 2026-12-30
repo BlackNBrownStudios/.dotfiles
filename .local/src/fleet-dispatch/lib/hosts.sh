@@ -104,14 +104,15 @@ host_takers() { PLACE_ITEM=$1 place_routed host-takers ${2:+--may "$2"}; }
 # route_place <item json> <verdict json, or empty> -- the one step that puts a start on a machine (route.rs route_place):
 # the first harness the item may take that a machine runs, cheapest first, on the pick's place (PLACE_HOST, '' for here) or
 # moved off it. Sets ROUTE_HARNESS, ROUTE_MODEL (empty for claude, which runs the verdict's model) and ROUTE_HOST ('' for
-# here); rc 1 with every refusal in ROUTE_WHY, 2 when claude was the one candidate.
+# here); rc 1 with every refusal in ROUTE_WHY, 2 when claude was the one candidate. ROUTE_LASTING is 1 when the item's own
+# harness refuses it for what the item is, so no later pass starts it (refused_ask).
 route_place() {
   local r SELF_PACE=''
   [ -z "${PLACE_HOST:-}" ] || SELF_PACE=$(machine_why)   # a move here from a worker is a start here, so this machine's pace holds it
   trainee_load; load_gateway_down   # in this shell, so the pass keeps both reads
   mapfile -d '' -t r < <(PLACE_ITEM=$1 place_store route-place --verdict "$2" --host "${PLACE_HOST:-}")
-  [ "${#r[@]}" = 5 ] || r=(1 '' '' '' 'held: store route-place failed, so no harness can be picked')
-  ROUTE_HARNESS=${r[1]} ROUTE_MODEL=${r[2]} ROUTE_HOST=${r[3]} ROUTE_WHY=${r[4]}
+  [ "${#r[@]}" = 6 ] || r=(1 '' '' '' 'held: store route-place failed, so no harness can be picked' 0)
+  ROUTE_HARNESS=${r[1]} ROUTE_MODEL=${r[2]} ROUTE_HOST=${r[3]} ROUTE_WHY=${r[4]} ROUTE_LASTING=${r[5]}
   return "${r[0]}"
 }
 

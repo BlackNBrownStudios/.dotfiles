@@ -593,7 +593,7 @@ start_run() {
 # has room (an Opus item while only lazer-reserve has room, a pinned harness whose source is spent), its
 # project is hidden here: the pass goes on to the next item, which may.
 start_item_prep() {
-  local it="$1" i="$2" slug verdict='' cached floor='' harness=claude rrc=0 ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_HOST=''
+  local it="$1" i="$2" slug verdict='' cached floor='' harness=claude rrc=0 ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_HOST='' ROUTE_LASTING=0
   local ACCT_ROWS='' ACCT_DIR='' ACCT_WHY ACCT_PAST_PACE ACCT_RC=0 SHORT_PASS=${SHORT_PASS:-0}
   slug=$(jq -r .slug <<<"$it")
   r_slug[i]=$slug r_host[i]=${PLACE_HOST:-} r_harness[i]='' r_floor[i]='' r_verdict[i]='' r_acct[i]='' r_model[i]='' r_paced[i]=0
@@ -633,7 +633,9 @@ start_item_prep() {
   if [ -z "$ROUTE_HARNESS" ]; then
     say "queue item $slug has no source with room it may run on: $ROUTE_WHY"
     NO_ROUTE+=("$slug ($ROUTE_WHY)"); unrouted=1; [ "$ACCT_RC" = 0 ] || NO_ROOM=$ACCT_WHY
-    item_skip "$it" "$([ "$ACCT_RC" = 0 ] && echo no-route || echo room)"; return 5
+    item_skip "$it" "$([ "$ACCT_RC" = 0 ] && echo no-route || echo room)"
+    [ "${ROUTE_LASTING:-0}" != 1 ] || refused_ask "$it" "$ROUTE_WHY"
+    return 5
   fi
   harness=$ROUTE_HARNESS r_host[i]=$ROUTE_HOST
   prep_floor "$it"

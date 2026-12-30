@@ -55,6 +55,9 @@ pub(super) struct Routed {
     pub why: String,
     /// Claude was the one harness to try.
     pub claude_only: bool,
+    /// The item names its harness and that harness refuses it for what the item is (its project, tier,
+    /// kind, model or capabilities), which no later pass changes: an item no agent may ever take.
+    pub lasting: bool,
 }
 
 pub(super) struct Router {
@@ -400,23 +403,20 @@ impl Router {
         (tier > 1).then(|| format!("pay-per-use takes tier-1 work only, and this is tier {tier}"))
     }
 
-    /// Why the harness, not claude, cannot take the item now; the first refusal wins.
-    fn refusal(
+    /// Why the harness, not claude, cannot take the item for what the item is, whatever the pass: the
+    /// first refusal wins. No later pass lifts one, unlike a downed gateway, a metered source's account
+    /// room or a source that is spent (`pass_why`).
+    fn lasting_why(
         &self,
         it: &Value,
         v: &Value,
         (h, m): (&str, &str),
         pinned: bool,
         excluded: &mut Option<Excluded>,
-        pass: &Pass,
     ) -> Option<String> {
         let s = &self.sources;
-        let src = s.text(h, "source");
-        if src.is_empty() {
+        if s.text(h, "source").is_empty() {
             return Some(format!("no source in {}", s.file));
-        }
-        if super::gateway::spends_gateway(&s.map, h) && pass.gateway_down.is_some() {
-            return pass.gateway_down.clone();
         }
         let sandboxed = !s.text(h, "sandbox").is_empty();
         let own = s
@@ -429,15 +429,29 @@ impl Router {
         if m.is_empty() {
             return Some("the item names no model: for it".into());
         }
-        let metered = !pinned && s.is(h, "metered");
         self.headless_why(h, it, excluded)
             .or_else(|| self.needs_why(h, it, pinned))
-            .or_else(|| {
-                metered
-                    .then(|| self.metered_why(it, v, &format!("{h}:{m}"), pass))
-                    .flatten()
-            })
-            .or_else(|| s.held(h, m, &src))
+    }
+
+    /// Why a pass cannot give the harness the item now, though the item suits it: its gateway is down,
+    /// its metered overflow has no place, or its source is spent. The first wins.
+    fn pass_why(
+        &self,
+        it: &Value,
+        v: &Value,
+        (h, m): (&str, &str),
+        pinned: bool,
+        pass: &Pass,
+    ) -> Option<String> {
+        let s = &self.sources;
+        if super::gateway::spends_gateway(&s.map, h) && pass.gateway_down.is_some() {
+            return pass.gateway_down.clone();
+        }
+        let metered = !pinned && s.is(h, "metered");
+        metered
+            .then(|| self.metered_why(it, v, &format!("{h}:{m}"), pass))
+            .flatten()
+            .or_else(|| s.held(h, m, &s.text(h, "source")))
     }
 
     /// The harnesses that may take the item now, in cost order. Each refused one is named in `why`, so
@@ -457,13 +471,16 @@ impl Router {
                     ok: Vec::new(),
                     why: format!("the trainee floor starts {who} as a trainee only, and it is none for this item"),
                     claude_only: false,
+                    lasting: false,
                 };
             }
             cands = Value::Arr(kept);
         }
         let (mut ok, mut why, mut excluded) = (Vec::new(), Vec::new(), None);
+        let mut lasting = pinned && pass.floor.is_none();
         for (h, m) in self.ordered(&cands, &pass.account_dir) {
             let (no, model) = if h == "claude" {
+                lasting = false; // mechanism: claude's refusal is an account's room, which a later pass changes
                 let no = if !pass.account_room {
                     Some("no account has room".into())
                 } else {
@@ -471,7 +488,9 @@ impl Router {
                 };
                 (no, "")
             } else {
-                let no = self.refusal(it, v, (&h, &m), pinned, &mut excluded, pass);
+                let own = self.lasting_why(it, v, (&h, &m), pinned, &mut excluded);
+                lasting &= own.is_some();
+                let no = own.or_else(|| self.pass_why(it, v, (&h, &m), pinned, pass));
                 (no, m.as_str())
             };
             match no {
@@ -480,6 +499,7 @@ impl Router {
             }
         }
         Routed {
+            lasting: lasting && ok.is_empty() && !why.is_empty(),
             ok,
             why: why.join("; "),
             claude_only: pass.floor.is_none() && launch::claude_only(&cands),
@@ -634,6 +654,35 @@ mod tests {
         // NEGATIVE CONTROL: the harness route itself recorded is no pin
         let own = r#"{"slug":"x","project":"game","type":"fix","title":"t","agent":"codex","routed":"codex","model":"sol"}"#;
         assert_eq!(routed(&r, own, &[("claude", 0)], &pass()).0, ["claude "]);
+    }
+
+    #[test]
+    fn an_item_whose_own_harness_refuses_it_for_what_it_is_is_lasting() {
+        let r = router();
+        let lasting = |it: &str, p: &Pass| r.route(&v(it), &Value::Null, p).lasting;
+        let pin = |h: &str, m: &str| {
+            format!(
+                r#"{{"slug":"x","project":"game","type":"fix","title":"t","agent":"{h}","model":"{m}"}}"#
+            )
+        };
+        // no model, and a max_tier the map does not make sense of: nothing a later pass changes
+        assert!(lasting(&pin("codex", ""), &pass()));
+        assert!(lasting(&pin("bad", "m"), &pass()));
+        // NEGATIVE CONTROLS: a taker, a downed gateway, claude's account room and an unpinned item wait
+        assert!(!lasting(&pin("codex", "sol"), &pass()));
+        let down = Pass {
+            gateway_down: Some("the gateway is down".into()),
+            ..pass()
+        };
+        assert!(!lasting(&pin("gw", "m"), &down));
+        let full = Pass {
+            account_room: false,
+            ..pass()
+        };
+        assert!(!lasting(&pin("claude", ""), &full));
+        assert!(!lasting(ITEM, &full));
+        let unpinned = r.route(&v(ITEM), &v(r#"{"candidates":[{"harness":"bad","model":"m","fit":0}]}"#), &pass());
+        assert!(unpinned.ok.is_empty() && !unpinned.lasting);
     }
 
     #[test]

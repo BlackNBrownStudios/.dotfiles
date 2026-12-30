@@ -8,8 +8,9 @@
 //!                              --may, also a placed worker the last probe could not reach (oom_ask)
 //! workflow-scope-why --host H  why machine H (empty: here) cannot push the item's workflow change, or nothing
 //! route-place [--verdict V] [--host H]
-//!     `<rc> NUL <harness> NUL <model> NUL <host> NUL <why> NUL`: the first candidate a machine runs, on
-//!     H (where the pick put it, empty for here) or moved off it; rc 1 for none, 2 when claude was the one to try
+//!     `<rc> NUL <harness> NUL <model> NUL <host> NUL <why> NUL <lasting> NUL`: the first candidate a machine runs, on
+//!     H (where the pick put it, empty for here) or moved off it; rc 1 for none, 2 when claude was the one to try;
+//!     lasting 1 when the item names its harness and that harness refuses it for what the item is (refused_ask)
 //! unplaced                     a line for each project and reason no worker could take its queued items (`var queue`, not `var item`)
 //! room-fits --room N --before N
 //!     `<fits> <runnable>`: the queued items nothing holds (`var queue`) and the starts up to room N they make now; fits is null when
@@ -63,6 +64,8 @@ struct Placed {
     model: String,
     host: String,
     why: String,
+    /// No pass will place it: every refusal is for what the item is (Routed::lasting).
+    lasting: bool,
 }
 
 /// The free share of a machine, a whole percent: the lesser of its memory's and the pace's CPU
@@ -337,6 +340,7 @@ impl Placer {
             return Placed {
                 rc: if routed.claude_only { 2 } else { 1 },
                 why: routed.why,
+                lasting: routed.lasting,
                 ..Placed::default()
             };
         }
@@ -361,6 +365,7 @@ impl Placer {
                 model: m.clone(),
                 host: host.into(),
                 why: routed.why.clone(),
+                lasting: false,
             };
             if runs {
                 return placed(at);
@@ -537,8 +542,9 @@ pub(crate) const OPS: &Ops = &[
             model,
             host,
             why,
+            lasting,
         } = got;
-        print!("{rc}\0{harness}\0{model}\0{host}\0{why}\0");
+        print!("{rc}\0{harness}\0{model}\0{host}\0{why}\0{}\0", u8::from(lasting));
         Ok(0)
     }),
     ("unplaced", &[], 0, |c| {
