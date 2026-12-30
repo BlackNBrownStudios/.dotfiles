@@ -628,7 +628,7 @@ fn board_and_row_links_open_tasks_and_projects_is_the_list_again() {
         (rows(&a), a.tv.table.view.q.as_str()),
         ((Tab::Tasks, true, true, None), "id:=ar-1")
     );
-    // A row's link (links::Link::tab_args, `tasks id:=<id>`) is Tasks searched to it, on the
+    // A row's link (links::Kind::Row, `projects rows/<id>`) is Tasks searched to it, on the
     // default chip, which lists an open epic it names (hub-core `Row::PIN`).
     a.tv.table.view.state = "epics".into();
     a.go(Tab::Home);
@@ -646,6 +646,12 @@ fn board_and_row_links_open_tasks_and_projects_is_the_list_again() {
     assert_eq!(
         (a.tv.table.view.state.as_str(), a.tv.table.view.q.as_str()),
         ("tree", "tag:=of/ar-2")
+    );
+    // `hub tab 'projects rows/<id>'`, the row's page address, opens the same search.
+    a.handle(Msg::Tab(Tab::Projects, Some("rows/ar-3".into())));
+    assert_eq!(
+        (rows(&a), a.tv.table.view.q.as_str()),
+        ((Tab::Tasks, true, true, None), "id:=ar-3")
     );
     a.handle(Msg::Tab(Tab::Tasks, Some("open".into())));
     assert_eq!(

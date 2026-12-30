@@ -119,7 +119,7 @@ There are two ways out: `kblab setting end KEY` drops the override, and `setting
 
 agent-web's Settings tab is the human's editor; its layout and API are in `.local/src/agent-web/README.md` (Settings tab) and `hub_core::settings_page` (`SECTIONS` maps each group prefix to its section). Each key is one setting row (`static/setrow.js`), which Flow's dispatch panel draws too: a typed editor runs the action table's `setting-set` and `setting-end` rows, audited, so the row's `by` is `agent-web`. `hub_core::settings` checks key, type, bounds and times before building the `settings` argv, and a refusal shows the CLI's words. The hub TUI is read-only, and promote is CLI only.
 
-A project's own switches (`#intake/paused`, `#inbox/off`, `#dispatch/off`, its focus) are tags on its page, written through the action table's `project-switch` and `project-focus` rows; `notes projects --switches` lists every set one.
+A project's own switches (`#intake/paused`, `#inbox/off`, `#dispatch/off`, its focus) are tags on its page (`#intake/paused` takes no new want, while work under way still passes by the admission row `notes-continue`), written through the action table's `project-switch` and `project-focus` rows; `notes projects --switches` lists every set one.
 
 ### Switches and the watches' controls
 

@@ -141,6 +141,7 @@ fn fleet_tile(b: &Board) -> Tile {
         value: Shown::name(&value),
         hue: "c2",
         sub,
+        ..Tile::default()
     }
 }
 
@@ -191,6 +192,7 @@ fn totals(b: &Board) -> Vec<Part> {
             value: Shown::name(&value),
             hue: if t.window == b.window { "c1" } else { OTHER },
             sub,
+            ..Tile::default()
         });
     }
     let d = &b.direct;
@@ -199,6 +201,7 @@ fn totals(b: &Board) -> Vec<Part> {
         value: Shown::name(&usd_opt(Some(d.usd))),
         hue: "c3",
         sub: direct_sub(d),
+        ..Tile::default()
     });
     let mut out = vec![
         Part::Tiles { tiles },

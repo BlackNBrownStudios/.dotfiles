@@ -85,6 +85,7 @@ test("the Tasks table's reason breaks between words, never inside one that fits"
 test("a KPI tile's unit sits inline beside its number, never on a line under it (rule 8)", () => {
   const kit = (sel) => ALL.find(([s, x]) => s === "web-kit/components.css" && x === sel)?.[2] || "";
   assert.match(kit(".kb-tile"), /flex-wrap:\s*wrap/, "the tile is one wrapping row, so the unit follows the number");
+  assert.match(kit(".kb-tile"), /align-content:\s*flex-start/, "in a row of uneven tiles every number sits right under its label");
   assert.match(kit(".kb-tile .tl"), /flex:\s*0 0 100%/, "the label takes the first line, over the number");
   assert.match(kit(".kb-tile .ts1"), /color:\s*var\(--muted\)/, "the unit is muted text");
   // What would drop the unit under the number again: a column tile, or a unit drawn as a block or a full-width item.

@@ -181,7 +181,7 @@ fn counts(r: &Run, fix_only: bool) -> String {
                 let wait = conf::get("CHAIN_LOCK_WAIT_S");
                 ready_unstarted(r.t, &["--wait", &wait, "--count"]).1
             }),
-            sec("bash", bash_left),
+            sec("bash", port_figures),
         ]);
     }
     let done = run_all(sections);
@@ -522,11 +522,12 @@ fn local(r: &Run) -> String {
     .1
 }
 
-/// bash_left, the port's one progress figure: agent-system bash code lines left on origin/main, counted
-/// by BENCH_BASH_LEFT_CMD (`lint-port-ratchet.py --bash-left`); measured, never a bar.
-fn bash_left() -> String {
+/// The port's figures, counted on origin/main by BENCH_BASH_LEFT_CMD (`lint-port-ratchet.py --bash-left`):
+/// bash_left, its progress (agent-system bash code lines left), and code_total, the code lines of every
+/// bash, Python and Rust file, which a translation cannot lower; measured, never a bar.
+fn port_figures() -> String {
     let cmd = conf::get("BENCH_BASH_LEFT_CMD");
-    chain_local::bash_left_lines(chain_local::command_text(&cmd).as_deref())
+    chain_local::port_figure_lines(chain_local::command_text(&cmd).as_deref())
 }
 
 /// `date +%z`: the local zone's offset now.

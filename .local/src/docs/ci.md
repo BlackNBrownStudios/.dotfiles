@@ -83,7 +83,7 @@ One decision list. Walk it top to bottom for every red.
 1. Classify the red from its log and the same-commit history, never by rerunning it (`ci-cleanup` Reds buckets: infra, timeout, test, check, derived, pending).
 2. A test red is fixed, its cause reverted, or quarantined with an owner, an expiry of at most two weeks, and a board row. Why: a quarantine without an expiry is permanent.
 3. A hand rerun is allowed only for a red classified infra with evidence: the log shows a runner lost, a network error, a rate limit or a registry pull failure before the job's main work started, and the cause is filed on the board or queue first. A test assertion or a timeout inside the tests is never infra. Why: blanket reruns hide flakes until main is red every night.
-4. No automatic retry, at the job or test level, except one registry transfer retried on a transient answer (5xx, timeout, reset) with a `::warning::` (the test-image pull, `containers/fleet-agent/push.sh`, `cargo-cache`, `tests/agent-web/tilecast-schema.sh`), the playground train's one infra re-gate (`train.py regate`), and rule 5.
+4. No automatic retry, at the job or test level, except one registry transfer retried on a transient answer (5xx, timeout, reset) with a `::warning::` (the test-image pull, `containers/fleet-agent/push.sh`, `cargo-cache`, `tests/agent-web/tilecast-schema.sh`) and rule 5.
 5. fleet-dispatch reruns a parked PR's failed jobs once per head, with no session, when every red is a runner cut (`infra_rerun` in `.local/src/fleet/src/dispatch/prreds.rs`, the cut lines in `.local/src/fleet/src/pr_ci.rs`, `tests/unit/pr_ci.bats`). A red that repeats on the rerun is a test red under rule 2.
 6. Never raise a timeout or a ceiling to pass. Why: it moves the hang guard into the budget.
 
@@ -125,7 +125,7 @@ Checked against primary sources on 2026-12-28.
 | --- | --- | --- | --- | --- | --- |
 | unity-core-playground | `~/dev/bnb/games/engine/unity-core-playground/docs/operations/ci.md` | 15 min, `config/ci/ci-budgets.json` `tiers.gate` | affected classes on the pool, nightly every class | Sentinel `playground-gate-budget` | pre-push, gate-guard |
 | platform | `~/dev/bnb/platform/docs/deployment/PIPELINES.md` | fleet default 10 | turbo affected plus draft tier, nightly full | none | pre-push, gate-guard |
-| dotfiles | skill `shell-test-harness`, section 5 | 9.5 min of gate work (`schedules-sync work`, newest 150 PR runs) | fixed set on a PR, every file in the queue, full every three hours (`tests.yml` header) | Sentinel `dotfiles-gate-budget`, `dotfiles-pool-queue`, `dotfiles-drift-sweep` | pre-push, gate-guard |
+| dotfiles | skill `shell-test-harness`, section 5 | 9.5 min of gate work (`schedules-sync work`, newest 150 PR runs); the three-hourly full run 95.5 min of bats shard time | fixed set on a PR, every file in the queue, full every three hours (`tests.yml` header) | Sentinel `dotfiles-gate-budget`, `dotfiles-full-run-budget`, `dotfiles-pool-queue`, `dotfiles-drift-sweep` | pre-push, gate-guard |
 | unity-core | none | fleet default 10 | ruleset requires `Package declarations` | none | pre-push, gate-guard |
 | unity-core-harness | none | fleet default 10 | ruleset requires `EditMode Tests` | none | pre-push |
 | dotfiles-private | none | fleet default 10 | Forgejo-primary; requires `skill lint`, `ledger check` | none | pre-push, gate-guard |

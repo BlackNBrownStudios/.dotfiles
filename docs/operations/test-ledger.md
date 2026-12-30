@@ -14,7 +14,7 @@ One row per execution of a test case, read once from every finished run of a rep
 | Retention | rows and marks 90 days (`KEEP_DAYS`) |
 | The score | `hub_core::flake` (`.local/src/hub-core/src/flake.rs`), the one home of the Wilson bound and the verdict rules; output `~/.local/state/ci/flake.json` (`$HUB_FLAKE_JSON` moves it): `{generated_at, repos: {OWNER/NAME: Score}}`. Readers (agent-web, `quarantine.py lift`, Sentinel) read it and never recompute |
 | The cause table and the lift bound | the file the tracker's `flakeCauses` names (default `scripts/test/flake-causes.json`), read with `git show origin/main:<file>` in the repo's checkout (`flake::CAUSES_REF`), never its working tree, which may be on a branch or behind a move of the file (ar-11932): `causes`, `policy.liftBound.value` and `policy.gateFalseRedBudget`. The checkout's `origin/main` is as fresh as its last fetch. No checkout, or no file at `origin/main`: no cause is named and the bound is `DEFAULT_LIFT_BOUND` (5%); the score says so in `causes_from` and `lift_bound_from` |
-| Who writes it | `schedules-sync.service`: `ExecStartPost=-hub-cases score` after the ingest |
+| Who writes it | `schedules-sync.service`: `ExecStartPost=-hub-cases score --if-stale` after the ingest |
 
 ## Use
 
@@ -28,7 +28,7 @@ One row per execution of a test case, read once from every finished run of a rep
 
 ## The flake score
 
-`hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE]` scores every case per arm (`normal`, `frame_ms=N`, `random-order`, `repeat`) and pooled. A bare `score` scores every repo and writes `flake.json`; any filter or `--out` prints and writes only what you name (`--until` is exclusive). `hub-cases causes` lists the cases with flake evidence or a break, worst first.
+`hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE] [--if-stale]` scores every case per arm (`normal`, `frame_ms=N`, `random-order`, `repeat`) and pooled. A bare `score` scores every repo and writes `flake.json`; any filter or `--out` prints and writes only what you name (`--until` is exclusive). `hub-cases causes` lists the cases with flake evidence or a break, worst first. `--if-stale` (the unit's form) leaves a whole `flake.json` alone when it is under an hour old, or under 6 h old with no ledger file or cause table changed since it was written (the key is in `flake.json.key`); a manual `score` always rescores.
 
 | Field | Meaning |
 |---|---|
