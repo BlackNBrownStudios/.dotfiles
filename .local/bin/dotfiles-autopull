@@ -16,6 +16,8 @@
 #                                   the public checkout's HEAD, put in its target/release; it pulls and
 #                                   links nothing, waits for a pass or round that runs, and exits 1 when
 #                                   a named build failed at HEAD, a fleet front's did not end in its budget, or each after round gave way (build_named)
+#   dotfiles-autopull --ci-wake <run id> <owner/repo>  a held pass's waiter (ci_wake): awaits CI's run of the build the
+#                                   checkout waits for, then requests a pass
 #   dotfiles-autopull --flight-secs print the longest a fetched merge waits for a pass to check it out:
 #                                   the lock wait, then that pass's builds, and the builds of the pass
 #                                   it may give way to, before the fast-forward; the grace
@@ -1047,6 +1049,19 @@ pulled_since() {
 # The after round, as after_build runs it under after.lock.
 [ "${1:-}" != --after-round ] || { after_round; exit; }
 [ "${1:-}" != --staged-round ] || { staged_round; exit; }
+
+# --ci-wake <run id> <owner/repo>: ci_wake's waiter, started detached holding its run's lock and bg.lock shared. It
+# awaits the run's end (gh-run-wait: GitHub sends a host no event, so it reads the run at that tool's one cadence),
+# then requests a pass, which installs the build the run published or holds and finds the next open run.
+if [ "${1:-}" = --ci-wake ]; then
+  [[ "${2:-}" =~ ^[0-9]+$ ]] && [ -n "${3:-}" ] || { echo "usage: dotfiles-autopull --ci-wake <run id> <owner/repo>" >&2; exit 2; }
+  rc=0
+  GH_REPO=$3 "${AUTOPULL_SELF%/*}/gh-run-wait" "$2" >/dev/null 2>&1 || rc=$?
+  log "~: CI's run $2 of main-bins.yml ended (gh-run-wait exit $rc), so a pass looks for its build"
+  rm -f "$CACHE_DIR/ci-wake-$2.lock"
+  request_pass || log "~: the pass after CI's run $2 did not start; the next landing or shell pass moves the checkout"
+  exit 0
+fi
 
 if [ "${1:-}" = --build ]; then
   shift
