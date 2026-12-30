@@ -23,21 +23,6 @@ use crate::cache::{off, within, ReadCache};
 /// this is its cadence too.
 const CACHE_SECS: u64 = 30;
 
-/// The machine page's tables (`#infra/machines/<host>`) and the prefix of each one's view keys in
-/// the URL, beside the tab's own; infra.js `MACHINE_TABLES` is written from it.
-pub const MACHINE_TABLES: [(&str, &str); 10] = [
-    ("devices", "hd"),
-    ("slots", "hs"),
-    ("running", "hr"),
-    ("pods", "hp"),
-    ("containers", "hc"),
-    ("processes", "hx"),
-    ("sessions", "ha"),
-    ("down", "hw"),
-    ("recent", "hj"),
-    ("alerts", "hl"),
-];
-
 /// The Providers table's view-key prefix; infra.js `PROV_PRE` is written from it.
 pub const PROVIDERS_PRE: &str = "v";
 
@@ -106,17 +91,6 @@ impl Default for Cache {
 fn shown<R: Row + Serialize>(rows: &[R], q: &ViewQuery, pre: &str) -> Value {
     let (rows, table) = Keys::of(q, pre).view::<R>().summary(rows);
     json!({ "rows": rows, "table": table })
-}
-
-/// A record page's list `(name, pre)` under its view and cut to the page its keys ask for
-/// (`layout::page_rows` of `infra/<name>` a page), beside its name.
-fn page_shown<'a, R: Row + Serialize>(
-    rows: &[R],
-    q: &ViewQuery,
-    (name, pre): (&'a str, &str),
-) -> (&'a str, Value) {
-    let per = hub_core::layout::page_rows(&format!("infra/{name}"));
-    (name, paged(rows, q, pre, per))
 }
 
 /// One list of a record page under the view its `pre` keys ask for, cut to their page of `per`
@@ -222,42 +196,28 @@ impl<T> Pages<T> {
     }
 }
 
-/// The page, its lists sent once: as tables with their rows and links, each under its own view
-/// keys (`MACHINE_TABLES`) and paged, not also as the page's own fields.
+/// The page with its lists described once as `page` sections
+/// (`hub_core::infra::page::machine_page_of`), each table under its own view keys
+/// (`MACHINE_TABLES`) and paged, not also as the page's own fields.
 fn page_json(p: &MachinePage, q: &ViewQuery) -> String {
-    let down = p.history.as_ref().map_or(&[][..], |h| h.down.as_slice());
-    let empty = hub_core::host_now::HostNow::default();
-    let live = p.live.as_ref().unwrap_or(&empty);
-    let [devices, slots, running, pods, containers, processes, sessions, down_t, recent, alerts] =
-        MACHINE_TABLES;
-    with_tables(
-        p,
-        [
-            page_shown(&live.devices, q, devices),
-            page_shown(&p.slots, q, slots),
-            page_shown(&p.running, q, running),
-            page_shown(&live.pods, q, pods),
-            page_shown(&live.containers, q, containers),
-            page_shown(&live.processes, q, processes),
-            page_shown(&live.sessions, q, sessions),
-            page_shown(down, q, down_t),
-            page_shown(&p.recent, q, recent),
-            page_shown(&p.alerts, q, alerts),
-        ],
-        |o| {
-            // Whether any sensor runs hot, over the whole list: the rows sent are its view's page.
-            let hot = live.devices.iter().any(|d| d.in_state("hot"));
-            o.insert("sensors_hot".into(), hot.into());
-            if let Some(h) = o.get_mut("history").and_then(Value::as_object_mut) {
-                h.remove("down");
-            }
-            if let Some(l) = o.get_mut("live").and_then(Value::as_object_mut) {
-                for k in ["devices", "pods", "containers", "processes", "sessions"] {
-                    l.remove(k);
-                }
-            }
-        },
-    )
+    use hub_core::infra::page::{machine_page_of, MachineOpts};
+    let page = machine_page_of(p, &MachineOpts::of(q), p.at as i64);
+    let mut v = match serde_json::to_value(p) {
+        Ok(v) => v,
+        Err(e) => return json!({"error": e.to_string()}).to_string(),
+    };
+    if let Some(o) = v.as_object_mut() {
+        for k in ["slots", "slots_head", "running", "recent", "alerts"] {
+            o.remove(k);
+        }
+        if let Some(h) = o.get_mut("history").and_then(Value::as_object_mut) {
+            h.remove("down");
+        }
+        // The page's parts say everything a live reading holds; the lists are in `page`.
+        o.remove("live");
+        o.insert("page".into(), json!(page));
+    }
+    v.to_string()
 }
 
 /// A page as JSON with each of `tables` in place of its own field of that name, and `also`
@@ -387,90 +347,39 @@ impl Pages<PoolPage> {
 mod tests {
     use super::*;
 
-    /// A machine page sends its lists once, as tables.
+    /// A machine page sends its lists once, as `page` tables, not also as its own fields.
     #[test]
-    fn a_machine_page_sends_its_lists_once_as_tables() {
+    fn a_machine_page_sends_its_lists_once_as_page_tables() {
         let p = MachinePage {
             host: "ws".into(),
             recent: vec![hub_core::machine_page::RecentJob {
                 job: "bats".into(),
                 ..Default::default()
             }],
-            slots: vec![hub_core::machine_page::SlotUse {
-                slot: "ws-unity-1".into(),
-                state: "busy".into(),
-                ..Default::default()
-            }],
             history: Some(hub_core::host_history::HostHistory::default()),
-            ..Default::default()
-        };
-        let v: Value = serde_json::from_str(&page_json(&p, &ViewQuery::new())).unwrap();
-        assert_eq!(v["host"], "ws");
-        assert!(v.get("recent").is_none() && v.get("alerts").is_none() && v.get("slots").is_none());
-        let slot = &v["tables"]["slots"]["rows"][0];
-        assert_eq!(
-            (&slot["slot"], &slot["now"]),
-            (&json!("ws-unity-1"), &json!("busy"))
-        );
-        assert!(
-            slot["mem"].is_null(),
-            "no reading rides as null, never 0: {slot}"
-        );
-        assert!(v["history"].get("down").is_none() && v["history"].get("hours").is_some());
-        assert_eq!(v["tables"]["recent"]["rows"][0]["job"], "bats");
-        assert!(v["tables"]["down"]["rows"].is_array() && v["tables"]["alerts"]["rows"].is_array());
-        assert!(v["live"].is_null(), "not read: no live part");
-        assert!(v["tables"]["pods"]["rows"].as_array().unwrap().is_empty());
-    }
-
-    /// Its sensors, pods, containers, processes and sessions ride once, as tables; services stay in `live`.
-    #[test]
-    fn a_machine_pages_live_lists_ride_as_tables() {
-        let p = MachinePage {
             live: Some(hub_core::host_now::HostNow {
-                pods: vec![hub_core::host_now::Pod {
-                    pod: "frigate-0".into(),
-                    ..Default::default()
-                }],
                 services: vec!["nfs-server".into()],
-                sessions: vec![hub_core::host_now::Session {
-                    project: "dotfiles".into(),
-                    tests: hub_core::display::Shown::note("bats 1.20"),
-                    ..Default::default()
-                }],
                 inventory: true,
                 ..Default::default()
             }),
             ..Default::default()
         };
         let v: Value = serde_json::from_str(&page_json(&p, &ViewQuery::new())).unwrap();
-        assert!(v["live"].get("pods").is_none() && v["live"]["services"][0] == "nfs-server");
-        assert!(v["live"].get("sessions").is_none());
-        assert_eq!(v["tables"]["sessions"]["rows"][0]["project"], "dotfiles");
-        assert_eq!(v["tables"]["pods"]["rows"][0]["pod"], "frigate-0");
-        assert!(v["tables"]["devices"]["rows"].is_array());
-    }
-
-    #[test]
-    fn a_hot_sensor_warns_whatever_its_list_shows() {
-        let dev = |name: &str, c: f64| hub_core::host_now::Device {
-            device: name.into(),
-            hottest: Some(c),
-            ..Default::default()
-        };
-        let p = MachinePage {
-            live: Some(hub_core::host_now::HostNow {
-                devices: vec![dev("cpu", 96.0), dev("gpu", 52.0)],
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let v: Value = serde_json::from_str(&page_json(&p, &view(&[("hdq", "gpu")]))).unwrap();
-        assert_eq!(v["tables"]["devices"]["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(v["host"], "ws");
+        for k in ["recent", "alerts", "slots", "running", "live"] {
+            assert!(v.get(k).is_none(), "{k} rides once, in page");
+        }
+        assert!(v["history"].get("down").is_none() && v["history"].get("hours").is_some());
         assert_eq!(
-            v["sensors_hot"], true,
-            "a search hiding the hot sensor keeps the warning"
+            page_table(&v, "infra-hj")["rows"][0]["cells"][2]["v"],
+            "bats"
         );
+        let services = v["page"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "services");
+        assert!(services.unwrap().to_string().contains("nfs-server"));
     }
 
     /// The view keys of a request as a map.
@@ -509,22 +418,19 @@ mod tests {
         };
         let q = view(&[("hrq", "pool:unity"), ("hppg", "2")]);
         let v: Value = serde_json::from_str(&page_json(&p, &q)).unwrap();
-        assert!(v.get("running").is_none(), "Running rides once, as a table");
-        let run = &v["tables"]["running"];
+        let run = page_table(&v, "infra-hr");
         assert_eq!(run["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(run["rows"][0]["pool"], "unity");
-        assert_eq!(run["table"]["q"], "pool:unity");
+        assert_eq!(run["rows"][0]["cells"][1]["v"], "unity");
+        assert_eq!(run["view"]["q"], "pool:unity");
         assert_eq!(
-            v["tables"]["slots"]["table"]["q"], "",
+            page_table(&v, "infra-hs")["view"]["q"],
+            "",
             "another list's keys leave it alone"
         );
-        let pods = &v["tables"]["pods"];
-        assert_eq!(pods["table"]["shown"], n);
-        assert_eq!(pods["table"]["pager"]["page"], 2);
+        let pods = page_table(&v, "infra-hp");
+        assert_eq!(pods["view"]["shown"], n);
+        assert_eq!(pods["view"]["pager"]["page"], 2);
         assert_eq!(pods["rows"].as_array().unwrap().len(), 10);
-        for (name, _) in MACHINE_TABLES {
-            assert!(v["tables"][name]["table"].is_object(), "{name}");
-        }
     }
 
     /// A pool page's lists read their own o-prefixed keys.
@@ -541,14 +447,14 @@ mod tests {
         let v: Value =
             serde_json::from_str(&pool_json(&p, &view(&[("owq", "Lint"), ("q", "Tests")])))
                 .unwrap();
-        let w = pool_table(&v, "infra-ow");
+        let w = page_table(&v, "infra-ow");
         assert_eq!(w["rows"].as_array().unwrap().len(), 1);
         assert_eq!(w["rows"][0]["cells"][0]["v"], "Lint");
-        assert_eq!(pool_table(&v, "infra-om")["view"]["q"], "");
+        assert_eq!(page_table(&v, "infra-om")["view"]["q"], "");
     }
 
-    /// One table of a pool page's `page` sections, by its id.
-    fn pool_table(v: &Value, id: &str) -> Value {
+    /// One table of a record page's `page` sections, by its id.
+    fn page_table(v: &Value, id: &str) -> Value {
         v["page"]
             .as_array()
             .unwrap()
@@ -578,9 +484,9 @@ mod tests {
         assert_eq!(v["pool"], "unity");
         assert!(v.get("machines").is_none() && v.get("waiting").is_none());
         assert!(v.get("tables").is_none());
-        assert_eq!(pool_table(&v, "infra-om")["rows"][0]["cells"][0]["v"], "ws");
+        assert_eq!(page_table(&v, "infra-om")["rows"][0]["cells"][0]["v"], "ws");
         assert_eq!(
-            pool_table(&v, "infra-ow")["rows"][0]["cells"][0]["v"],
+            page_table(&v, "infra-ow")["rows"][0]["cells"][0]["v"],
             "Tests"
         );
     }

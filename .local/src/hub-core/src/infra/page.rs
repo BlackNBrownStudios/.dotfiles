@@ -1,7 +1,8 @@
 //! Infra's Machines inner tab described once (`view`): the headline tiles, the Space table, the
 //! machines table and the job kinds table, and Runners' waiting jobs, in `layout.rs`'s order. A
 //! word, a figure or a column of these sections is written here; hub-tui's `pagedraw.rs` and
-//! agent-web's `page.js` only draw it. A pool page's two tables are the same two (`pool_page_of`).
+//! agent-web's `page.js` only draw it. A pool page's two tables are the same two (`pool_page_of`); a
+//! machine page's lists are `machine`'s.
 
 use crate::machine_page::GIB;
 use agent_core::fmt::{counted, dur_secs, pct};
@@ -586,6 +587,9 @@ pub fn pool_page_of(
         ),
     ]
 }
+
+mod machine;
+pub use machine::{machine_page_of, MachineOpts, MACHINE_TABLES};
 
 #[cfg(test)]
 mod tests;
