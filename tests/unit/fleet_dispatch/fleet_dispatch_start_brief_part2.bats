@@ -196,7 +196,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game \
     --server default --session fix-crash --cwd "$SANDBOX/repos/game" --resume abc-123
   assert_success
-  assert_called "tmux -L default new-session -d -P -F #{pane_id} -s fix-crash -c $SANDBOX/repos/game ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --permission-mode bypassPermissions --resume abc-123"
+  assert_called "tmux -L default new-session -d -P -F #{pane_id} -s fix-crash -c $SANDBOX/repos/game ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --permission-mode bypassPermissions --resume abc-123 --settings $REPO_ROOT/.config/claude/hand-settings.json"
   # No item from a start: the human's own conversation (a scratch send, a restore of their session).
   assert_not_called '@dispatch'
   assert_not_called 'start fix crash'
@@ -237,7 +237,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --server default --session fix-crash \
     --cwd "$SANDBOX/repos/game" --resume abc-123 --prompt "Answer to ask Ab12: b"
   assert_success
-  assert_called "--resume abc-123 Answer\\ to\\ ask\\ Ab12:\\ b"
+  assert_called "--resume abc-123 --settings $REPO_ROOT/.config/claude/hand-settings.json Answer\\ to\\ ask\\ Ab12:\\ b"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --item x --prompt hi
   assert_failure 2
   assert_output --partial 'first message of a --resume'
@@ -560,6 +560,7 @@ load 'common'
   assert_success
   assert_called 'claude --model haiku --effort high'
   assert_called '--resume abc-123'
+  assert_not_called '--settings'   # a fleet item stays on the shared compaction window
 }
 
 

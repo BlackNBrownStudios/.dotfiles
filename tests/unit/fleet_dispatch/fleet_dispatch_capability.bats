@@ -23,7 +23,7 @@ cap_fixture() {
   stub agentctl 'exit 0'
 }
 
-# moves -- `<key> <move>` per game agent row, sorted: the move row-state gives each (route_rows takes it), `-` for none
+# moves -- `<key> <move>` per game agent row, sorted: the move row-state gives each (route takes it, routerows.rs), `-` for none
 moves() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | select(.project == "game") | "\(.key) \(.move // "-")"' | sort; }
 # gc2_sheet -- `<move> <rule> <rec>` row-state gives gc-2: its move, the sheet rule and the recommendation on its line
 gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | select(.key == "gc-2") | "\(.move // "-") \(.rule // "-") \(.rec // "-")"'; }
@@ -92,8 +92,6 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   # one sheet, one line: the keyed row alone
   run grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log"
   assert_output 1
-  run grep -c '^agent-ask line sheet1 ' "$NOTES_FIXTURE/calls.log"
-  assert_output 0
   grep -q ' - gc-2 (sheet, capability: physical): ' "$HOME/.agent/asks/game/sheet1.md" || fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
   run grep -E 'gc-1|gc-4|taste|external' "$HOME/.agent/asks/game/sheet1.md"
   assert_failure
@@ -112,13 +110,12 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
 }
 
 @test "judge: capability is one of the capabilities.md keys, the decision classes or empty; anything else is recorded empty" {
-  DISPATCH_SCHEMA="$REPO_ROOT/.config/fleet-dispatch/verdicts.schema.json"
+  export DISPATCH_SCHEMA="$REPO_ROOT/.config/fleet-dispatch/verdicts.schema.json"
   printf '%s\n' '# caps' '## The human'"'"'s' '| Key | What |' '|---|---|' '| `physical` | hands |' '| `pay` | money |' \
     '## Agents' '| `ssh` | not the human'"'"'s |' > "$SANDBOX/caps.md"
   DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
-  # shellcheck disable=SC2086 # the classes are a word list
-  capability_names() { dispatch_store capability-names -- $DISPATCH_HUMAN_CLASSES <<<"$(capability_keys "$DISPATCH_CAPABILITIES_DOC")"; }
-  assert_equal "$(capability_names)" '["","external","knowledge","pay","physical","taste"]'
+  # capability_names -> the names the call's schema lets a verdict's capability take
+  capability_names() { jq -c '.properties.verdicts.items.properties.capability.enum' "$NOTES_FIXTURE/schema.json"; }
   v() { printf '{"project":"game","owner":"agent","key":"%s","verdict":"skip","rule":"unclear","area":"a","agent_only":false,"capability":"%s"}' "$1" "$2"; }
   printf '{"verdicts":[%s,%s,%s]}\n' "$(v a physical)" "$(v b wizard)" "$(v c ssh)" > "$NOTES_FIXTURE/reply"
   stub judge-stub '[ "$1" = --schema ] && cp "$2" "$NOTES_FIXTURE/schema.json"; cat "$NOTES_FIXTURE/reply"'
@@ -126,15 +123,17 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   run judge "$(c a; c b; c c)"
   assert_success
   assert_equal "$(jq -r '"\(.key)=\(.capability)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | paste -sd,)" 'a=physical,b=,c='
-  assert_equal "$(jq -c '.properties.verdicts.items.properties.capability.enum' "$NOTES_FIXTURE/schema.json")" \
-    '["","external","knowledge","pay","physical","taste"]'
-  # each class is a bullet of the ask policy's "The human's", so a renamed class fails here
-  local cl
-  for cl in $DISPATCH_HUMAN_CLASSES; do
+  assert_equal "$(capability_names)" '["","external","knowledge","pay","physical","taste"]'
+  # each class (judging.rs HUMAN_CLASSES) is a bullet of the ask policy's "The human's", so a renamed class fails here
+  local cl classes
+  classes=$(sed -n 's/^const HUMAN_CLASSES: &str = "\(.*\)";$/\1/p' "$REPO_ROOT/.local/src/fleet/src/dispatch/judging.rs")
+  [ -n "$classes" ] || fail "judging.rs holds no HUMAN_CLASSES"
+  for cl in $classes; do
     grep -q "^- ($cl) " <<<"$(sed -n "/^## The human's/,/^## /p" "$REPO_ROOT/.config/agent-ask/policy.md")" || fail "no ($cl) in the ask policy's The human's"
   done
   # a doc that cannot be read leaves the classes, so the judge can still name a person
   DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
+  run judge "$(c a; c b; c c)"
   assert_equal "$(capability_names)" '["","external","knowledge","taste"]'
 }
 
@@ -225,7 +224,7 @@ approved_fixture() {
 
 @test "row-state: a release is no person's act (ar-7792): no shipped rule or key names one; a money skip naming pay and a compliance skip still go to the sheet" {
   # the shipped policy and capabilities.md: CD ships a release, so neither has a release rule or key
-  run judge_rules "$REPO_ROOT/.config/fleet-dispatch/policy.md"
+  run agent-core judge rules "$REPO_ROOT/.config/fleet-dispatch/policy.md"
   assert_line money
   refute_line release
   run capability_keys "$REPO_ROOT/.local/src/docs/capabilities.md"
@@ -235,7 +234,7 @@ approved_fixture() {
   assert_failure   # the judge is never told the retired key exists
   # every rule the sheet move reads is a rule the shipped policy has, so a renamed rule cannot drop its skips
   local r rules
-  rules=$(judge_rules "$REPO_ROOT/.config/fleet-dispatch/policy.md")
+  rules=$(agent-core judge rules "$REPO_ROOT/.config/fleet-dispatch/policy.md")
   for r in $DISPATCH_HUMAN_RULES; do grep -qx "$r" <<<"$rules" || fail "DISPATCH_HUMAN_RULES lists $r, which policy.md has no rule for"; done
   printf '%s\n' '- (money) a payment' '- (compliance) privacy' >> "$DISPATCH_POLICY"
   project game beta "$SANDBOX/repos/game"

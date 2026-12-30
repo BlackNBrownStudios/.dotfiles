@@ -1287,3 +1287,29 @@ for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
   assert_success
   assert_output --partial 'secret scan (gitleaks)'
 }
+
+# bash_entry_calls <dir>: each workflow or action line under <dir> that runs the bash file behind a
+# front whose .local/bin link points into target/release. The binary answers the native verbs and
+# hands the rest to that file, so the file alone answers a native verb with its usage and exit 2.
+bash_entry_calls() {
+  local root="$BATS_TEST_DIRNAME/../.." link name re=''
+  for link in "$root"/.local/bin/*; do
+    [[ $(readlink "$link") == ../src/target/release/* ]] || continue
+    name=${link##*/}
+    re+="${re:+|}\\.local/src/[a-z-]+/$name( |\$)"
+  done
+  [ -n "$re" ] || { echo "no .local/bin link points into target/release"; return 2; }
+  grep -rnE "$re" "$1" | grep -vE '^[^:]+:[0-9]+: *#'
+  return 0
+}
+
+@test "a workflow runs a native front by its .local/bin link, never the bash entry behind it (ar-12136)" {
+  run bash_entry_calls "$BATS_TEST_DIRNAME/../../.github"
+  assert_success
+  assert_output ''
+  # Negative control: the private overlay's ledger call before the fix is named.
+  mkdir -p "$BATS_TEST_TMPDIR/wf"
+  printf '%s\n' '      - run: |' '          rc=0; public/.local/src/fleet-bench/fleet-bench ledger --check || rc=$?' >"$BATS_TEST_TMPDIR/wf/ledger.yml"
+  run bash_entry_calls "$BATS_TEST_TMPDIR/wf"
+  assert_output --partial 'fleet-bench/fleet-bench ledger --check'
+}

@@ -255,6 +255,7 @@ impl Row for Run {
     const FACETS: &'static [&'static str] = &["repo", "forge", "event", "state"];
     const LEAD: &'static str = "workflow";
     const GLANCE: &'static [&'static str] = &["state", "repo", "took"];
+    const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &str| match s {

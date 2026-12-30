@@ -156,6 +156,10 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
         "timeout 30 store-sync-age --peers --notes",
     ),
     ("BENCH_DUPS_CMD", "timeout 60 skill-drift --dups --json"),
+    (
+        "BENCH_BASH_LEFT_CMD",
+        "timeout 60 $PUB/tests/lint-port-ratchet.py --root $PUB --bash-left origin/main",
+    ),
     ("BENCH_STEPS_CMD", "notes log --steps --json"),
     ("BENCH_INTAKE_TAIL", "1000"),
     ("PRIO_SAMPLE", "3"),

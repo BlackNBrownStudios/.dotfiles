@@ -401,6 +401,7 @@ impl Row for Case {
     const FACETS: &'static [&'static str] = &[];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["result", "time"];
+    const STATUS: &'static str = "result";
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -439,6 +440,7 @@ impl Row for Suite {
     const FACETS: &'static [&'static str] = &["tier"];
     const LEAD: &'static str = "suite";
     const GLANCE: &'static [&'static str] = &["state", "tier", "failed"];
+    const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
         let num = |n: usize| Val::Num(n as f64);

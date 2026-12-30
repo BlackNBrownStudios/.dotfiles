@@ -75,6 +75,8 @@ inputs() {
 tests/Dockerfile
 tests/cargo-ci.env
 tests/fixtures/factory
+tests/fixtures/fix-human-stamp.tsv
+tests/fixtures/human-merges-pr.tsv
 tests/fixtures/time-use-commands.tsv
 tests/fixtures/typed-prompts.tsv
 tests/rust-toolchain

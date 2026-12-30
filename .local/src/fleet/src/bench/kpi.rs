@@ -8,9 +8,10 @@
 //! $t; older outcome lines have no runner field, and `_runner` is where headless runs are filed. The
 //! token KPIs are sums over the nightly token-usage snapshots of the whole days in the window, all
 //! sessions (start_context_median is the median of those days' first-turn medians, a
-//! hand_*_to_compact one median over every session they list), so a token lever gets the same kpi,
-//! improve and effect verdicts as a process one. A canary session is an eval, not work: an outcome
-//! row whose items hold a canary slug leaves the human KPIs (it read canary.jsonl until ar-12044).
+//! hand_*_to_compact one median over every session they list, hand_compacted_share the compacted
+//! over all their hand sessions), so a token lever gets the same kpi, improve and effect verdicts
+//! as a process one. A canary session is an eval, not work: an outcome row whose items hold a
+//! canary slug leaves the human KPIs (it read canary.jsonl until ar-12044).
 //! The rework KPIs are shares of merged PRs (session_outcomes `run::rework`) that a fix rewrote within
 //! 7 days (candidate) or within 30 days and named (verified). Each reads the cohort that has had its
 //! whole window: sessions that ended the lag before the window, counting only PRs observed that long
@@ -22,7 +23,7 @@ use super::tokens;
 use super::vals::{cnt, kv_text};
 use crate::clock;
 use crate::ere::Ere;
-use crate::json::{self, Value};
+use crate::json::{self, put_key as put, Value};
 use crate::sessions::conf::CANARY_SLUG_RE;
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -35,7 +36,7 @@ const REWORK: [(&str, i64, &str); 2] = [
 ];
 
 /// Which way is better: -1 lower, 1 higher, 0 neither (sessions is volume, not quality).
-const BETTER: [(&str, i8); 22] = [
+const BETTER: [(&str, i8); 23] = [
     ("sessions", 0),
     ("merged_prs", 0),
     ("revert_rate", -1),
@@ -56,19 +57,12 @@ const BETTER: [(&str, i8); 22] = [
     ("compactions_per_session", -1),
     ("hand_prompts_to_compact", 1),
     ("hand_responses_to_compact", 0),
+    ("hand_compacted_share", -1),
     ("rework_candidate_7d", -1),
     ("rework_verified_30d", -1),
 ];
 
 pub(super) type Obj = Vec<(String, Value)>;
-
-/// jq's `. + {k: v}` on an object: a key it has keeps its place and takes the new value.
-pub(super) fn put(o: &mut Obj, k: &str, v: Value) {
-    match o.iter_mut().find(|(x, _)| x == k) {
-        Some(slot) => slot.1 = v,
-        None => o.push((k.to_string(), v)),
-    }
-}
 
 /// jq's `d` in the tables: `-` for null, else the value's text.
 pub(super) fn dash(v: &Value) -> String {
@@ -463,6 +457,10 @@ impl Grade {
         if short != Value::Null {
             v.push(("short_days".into(), short));
         }
+        // what a count is read beside (bash_left's start), printed after its value
+        if let Some(note) = kv_text(&self.counts, &format!("{k}_note")) {
+            v.push(("note".into(), Value::Str(note.into())));
+        }
         v
     }
 
@@ -539,13 +537,17 @@ pub fn table(kpis: &Value, days: i64) -> String {
             _ if d7 == &Value::Null => String::new(),
             s => format!(" ({}d of {days})", s.text()),
         };
+        let note = match (v.at("note"), d7) {
+            (Value::Str(n), d) if d != &Value::Null => format!(" ({n})"),
+            _ => String::new(),
+        };
         let bound = if v.at("bound").truthy() {
             format!("{} {}", v.at("bound").text(), v.at("threshold").text())
         } else {
             "-".into()
         };
         out.push_str(&format!(
-            "| {k}{now} | {}{short} | {} | {bound} | {} |\n",
+            "| {k}{now} | {}{short}{note} | {} | {bound} | {} |\n",
             json::or_dash(d7),
             json::or_dash(v.at("28d")),
             v.at("status").text()
@@ -878,6 +880,30 @@ mod tests {
             "\nWhy a 7d or 28d reads `-`:\n\n- (now) rows: 28d: counted at this run, no window\n"
         ));
         assert!(t.contains("\n- revert_rate, cost_per_pr: 7d, 28d: no human session merged a PR\n"));
+    }
+
+    #[test]
+    fn a_counted_note_prints_after_its_value_and_never_beside_a_dash() {
+        let g = Grade {
+            counted_keys: "bash_left sessions".into(),
+            ..grade(
+                "{}",
+                "bash_left=37952\nbash_left_note=start 70281 on 2026-12-17\nsessions_note=x\n",
+            )
+        };
+        let r = report(&Rows::new(Vec::new(), Vec::new(), Vec::new()), T, &g);
+        assert_eq!(
+            r.at("bash_left").at("note"),
+            &v(r#""start 70281 on 2026-12-17""#)
+        );
+        assert_eq!(
+            r.at("bash_left").at("status"),
+            &v(r#""-""#),
+            "measured, never graded"
+        );
+        let t = table(&r, 14);
+        assert!(t.contains("| bash_left (now) | 37952 (start 70281 on 2026-12-17) | - | - | - |\n"));
+        assert!(t.contains("| sessions (now) | - | - | - | - |\n"), "{t}");
     }
 
     #[test]
