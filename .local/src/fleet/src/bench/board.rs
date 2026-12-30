@@ -157,10 +157,7 @@ fn counts(
             count(&|r| r.or("details", &Value::Arr(vec![])).len() == 0.0),
         ),
         ("no_brief".into(), count(&|r| !brief(r))),
-        (
-            "no_size".into(),
-            count(&|r| !r.at("size").truthy()),
-        ),
+        ("no_size".into(), count(&|r| !r.at("size").truthy())),
         (
             "no_epic".into(),
             count(&|r| {

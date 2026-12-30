@@ -682,13 +682,7 @@ pub fn show(args: &[String]) -> i32 {
     }
 }
 
-fn show_in(
-    s: &Setting,
-    slug: &str,
-    json_out: bool,
-    sized: bool,
-    sid: &str,
-) -> Result<i32, String> {
+fn show_in(s: &Setting, slug: &str, json_out: bool, sized: bool, sid: &str) -> Result<i32, String> {
     let dir = s.dir.as_path();
     let world = add::world_args(s);
     let c = add::call("find", &world, vec![])?;

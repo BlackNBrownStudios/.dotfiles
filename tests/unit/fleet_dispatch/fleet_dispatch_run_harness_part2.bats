@@ -47,8 +47,8 @@ load 'fleet_dispatch_run_harness_part2'
   src_shut go 'go: its 2 live sessions are all it takes (max_live 2)'
   run direct_why "$(agent-queue show d-three --json)" gotrain glm '{"direct":["gotrain:glm"]}'
   assert_failure; assert_output 'gotrain: go: its 2 live sessions are all it takes (max_live 2)'
-  run trainee_why "$(agent-queue show d-two --json)" gotrain
-  assert_failure; assert_output 'a ladder run took it once already (gotrain:glm)'
+  run trainee_why "$(agent-queue show d-one --json)" gotrain
+  assert_failure; assert_output 'a ladder run took it once already (gotrain:kimi)'
 }
 
 

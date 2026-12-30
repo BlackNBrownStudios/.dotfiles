@@ -503,10 +503,7 @@ fn doctor_lists_each_untyped_row_with_the_edit_that_types_it() {
 #[test]
 fn edit_text_keeps_the_rows_size_tag() {
     let h = Home::new("edit-tags");
-    ok(&agent(
-        &h,
-        &["add", "fix(ui): menu flickers #size/s"],
-    ));
+    ok(&agent(&h, &["add", "fix(ui): menu flickers #size/s"]));
     // A tag other than the sizing is what --text types: leaving #plan out clears it. The board's
     // door takes no `#plan` row, so the tag goes on once the row is there.
     ok(&agent(&h, &["add", "fix(ui): sound lags #size/m"]));
@@ -540,10 +537,7 @@ fn edit_text_keeps_the_rows_size_tag() {
         ],
     ));
     let row = h.sheet();
-    assert!(
-        row.contains("#size/m") && !row.contains("#size/s"),
-        "{row}"
-    );
+    assert!(row.contains("#size/m") && !row.contains("#size/s"), "{row}");
 }
 
 #[test]

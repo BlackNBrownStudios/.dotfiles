@@ -96,15 +96,7 @@ mod tests {
         let items = s.0.join("items").display().to_string();
         write(&s.0.join("items"), "{");
         let sizes = |more: &[&str]| {
-            let a = [
-                "sizes",
-                "--now",
-                "1800000000",
-                "--days",
-                "28",
-                "--min",
-                "2",
-            ];
+            let a = ["sizes", "--now", "1800000000", "--days", "28", "--min", "2"];
             run_args(&[&a[..], &["--roadmap-cmd", "true", "--items", &items], more].concat())
         };
         assert_eq!(sizes(&[]), 1, "the items are unreadable");

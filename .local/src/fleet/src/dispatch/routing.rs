@@ -549,8 +549,7 @@ mod tests {
         }
     }
 
-    const ITEM: &str =
-        r#"{"slug":"x","project":"game","type":"fix","title":"fix the menu"}"#;
+    const ITEM: &str = r#"{"slug":"x","project":"game","type":"fix","title":"fix the menu"}"#;
 
     /// The candidates allowed and the reasons, for a verdict that lists each harness at its fit.
     fn routed(r: &Router, it: &str, cands: &[(&str, u8)], p: &Pass) -> (Vec<String>, String) {

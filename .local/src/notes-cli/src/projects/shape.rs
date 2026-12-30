@@ -542,7 +542,8 @@ pub(super) const RETIRED_FAMILIES: &[&str] = &["pts"];
 
 /// Is `t` (a bare, lower-cased tag) a value of a [`RETIRED_FAMILIES`] family (`pts/3`)?
 pub(crate) fn is_retired_family(t: &str) -> bool {
-    t.split_once('/').is_some_and(|(f, _)| RETIRED_FAMILIES.contains(&f))
+    t.split_once('/')
+        .is_some_and(|(f, _)| RETIRED_FAMILIES.contains(&f))
 }
 
 /// Is `t` retired: a [`RETIRED_TAGS`] word or a [`RETIRED_FAMILIES`] value?

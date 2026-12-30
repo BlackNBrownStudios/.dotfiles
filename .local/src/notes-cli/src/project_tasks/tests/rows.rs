@@ -331,7 +331,11 @@ fn a_row_weighs_its_size_tag_alone() {
     // removing a stray one still works, so the open rows can be stripped
     let t = |v: &[&str]| v.iter().map(|t| tag_token(t).unwrap()).collect::<Vec<_>>();
     assert_eq!(
-        retag("- [ ] row #pts/3 #size/m <!-- id:ar-1 -->", &[], &t(&["pts/3"])),
+        retag(
+            "- [ ] row #pts/3 #size/m <!-- id:ar-1 -->",
+            &[],
+            &t(&["pts/3"])
+        ),
         "- [ ] row #size/m <!-- id:ar-1 -->"
     );
 }
