@@ -20,7 +20,7 @@
 //! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
 //!   in `scorecard::show_op`, its inputs the files scorecard.sh gathers.
 //!
-//! The kpi ops read kpi_json's rows, files of JSON values: `--outcomes`, `--ci`, `--canary`; and
+//! The kpi ops read kpi_json's rows, files of JSON values: `--outcomes`, `--ci`; and
 //! `--tokens-dir`, the nightly token-usage snapshots.
 //!
 //! - `kpi-json <rows> --at EPOCH --counts FILE --limits FILE --live FILE --live-keys LIST
@@ -245,7 +245,6 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         _ if sample_op(c)? || bash_fns::op(c)? || band2::op(c)? => {}
         _ if super::causes::op(c)? || super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
-        "canary-ablate" => return bash_fns::canary(c),
         "churn" | "inflow" => return events_cmd::op(c),
         "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
@@ -327,13 +326,13 @@ fn sample_op(c: &Call) -> Result<bool, Fail> {
     Ok(true)
 }
 
-const ROWS: [&str; 4] = ["--outcomes", "--ci", "--canary", "--tokens-dir"];
+const ROWS: [&str; 3] = ["--outcomes", "--ci", "--tokens-dir"];
 
 /// The kpi ops' rows, after refusing any flag but those and `known`.
 fn kpi_rows(c: &Call, known: &[&str]) -> Result<kpi::Rows, Fail> {
     flags_only(c, &[&ROWS[..], known].concat())?;
-    let [o, ci, k, tk] = ROWS.map(|f| need(c, f).map(Path::new));
-    kpi::Rows::load(o?, ci?, k?, tk?).map_err(Fail::Read)
+    let [o, ci, tk] = ROWS.map(|f| need(c, f).map(Path::new));
+    kpi::Rows::load(o?, ci?, tk?).map_err(Fail::Read)
 }
 
 /// kpi-json: the windows graded against the live object, the thresholds and the counted-now keys.
@@ -653,31 +652,6 @@ mod tests {
     }
 
     #[test]
-    fn the_canary_ops_fleet_triage_calls_take_their_words() {
-        let none = "/nonexistent/canary";
-        assert_eq!(
-            run_args(&["canary-tasks", "--dir", none, "--", "x"]),
-            1,
-            "no task x"
-        );
-        let why = [
-            "canary-source-why",
-            "--harnesses",
-            none,
-            "--room",
-            "false",
-            "--holds",
-            "null",
-        ];
-        assert_eq!(
-            run_args(&[&why[..], &["--", "h", "m"]].concat()),
-            0,
-            "h has no source"
-        );
-        assert_eq!(run_args(&[&why[..], &["--", "h"]].concat()), EX_USAGE);
-    }
-
-    #[test]
     fn a_routes_op_without_its_settings_or_words_is_a_usage_error() {
         assert_eq!(
             run_args(&["watch-fault", "w"]),
@@ -740,9 +714,9 @@ mod tests {
         (s, e, b)
     }
 
-    /// A kpi op over `outcomes` and empty CI, canary and token rows, plus `more`.
+    /// A kpi op over `outcomes` and empty CI and token rows, plus `more`.
     fn kpi_call(op: &str, outcomes: &str, empty: &str, more: &[&str]) -> i32 {
-        let rows = ["--ci", empty, "--canary", empty, "--tokens-dir", "/no/such"];
+        let rows = ["--ci", empty, "--tokens-dir", "/no/such"];
         let mut a = vec![op, "--outcomes", outcomes];
         a.extend_from_slice(&rows);
         a.extend_from_slice(more);

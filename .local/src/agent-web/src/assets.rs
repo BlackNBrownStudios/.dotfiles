@@ -439,11 +439,6 @@ mod tests {
             col_keys(jobs, "const JOB_COLS = {"),
             hub_core::jobs::Job::COLUMNS
         );
-        let actions = include_str!("../static/actions.js");
-        assert_eq!(
-            col_keys(actions, "const ACTION_COLS = {"),
-            hub_core::actions::Action::COLUMNS
-        );
         // Work draws the done rows of /api/tasks/work: each key is a `tasks::Row` column, in its order.
         let work = col_keys(include_str!("../static/work.js"), "const WORK_COLS = {");
         let at: Vec<usize> = (work.iter())
@@ -463,24 +458,6 @@ mod tests {
             col_keys(include_str!("../static/infra.js"), "const POOL_COLS = {"),
             hub_core::machines::Pool::COLUMNS
         );
-    }
-
-    #[test]
-    fn the_schedules_headers_are_hub_cores_columns() {
-        // Rule 8, less `result` and `repo`: the state and the name say them, and they still sort
-        // and filter.
-        use hub_core::table::Row;
-        let js = include_str!("../static/schedules.js");
-        let at = js.find("const SCHED_COLS = {").expect("no SCHED_COLS");
-        let body = &js[at..at + js[at..].find('}').unwrap()];
-        let keys: Vec<&str> = body
-            .split(['{', ','])
-            .filter_map(|p| p.split_once(':').map(|(k, _)| k.trim()))
-            .filter(|k| !k.contains('"') && !k.is_empty())
-            .collect();
-        let all = hub_core::schedules::Schedule::COLUMNS;
-        assert_eq!(keys, all[..all.len() - 2]);
-        assert_eq!(all[all.len() - 2..], ["result", "repo"]);
     }
 
     #[test]

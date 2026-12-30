@@ -1,7 +1,7 @@
 "use strict";
 // A page hub-core describes (hub_core::view): each section's head, lines, tiles, switches, tables
 // and charts, drawn as the hub TUI's pagedraw.rs draws the same description. A word, a figure or
-// a column is the description's; this file only draws it, so a tab built on it (costs.js) keeps
+// a column is the description's; this file only draws it, so a tab built on it (costs.js, schedules.js) keeps
 // its wiring and nothing else.
 
 // A tone as its class; a hue as its colour.
@@ -26,7 +26,8 @@ const viewSwitch = (s) => `<div class="seg fseg"><span class="muted">${esc(s.lab
 
 // A cell: its value in its tone, a meter before it, its full words on hover when cut.
 function viewCell(c, col) {
-  const cls = [col.num ? "n" : "", viewCls(c.tone)].filter(Boolean).join(" ");
+  // A column that takes the room left (hub_core::view::Col::flex) wraps; the rest stay on one line.
+  const cls = [col.num ? "n" : "", col.flex ? "wrap" : "", viewCls(c.tone)].filter(Boolean).join(" ");
   const tip = c.tip ? ` title="${esc(shownFull(c.tip))}"` : "";
   const m = c.meter ? meter(c.meter.frac, c.meter.hue ? viewHue(c.meter.hue) : null, c.meter.mark ?? null) : "";
   const t = m ? `<span class="mp">${m}${c.v ? `<span>${esc(c.v)}</span>` : ""}</span>` : esc(c.v);
@@ -38,7 +39,8 @@ const VIEW_ROW = { total: "allrow", sel: "sel" };
 // A row: its cells in the order its columns are drawn; a row a click acts on carries what it sets.
 function viewRow(r, cols, order) {
   const go = r.go ? ` data-vk="${esc(r.go.key)}" data-vv="${esc(r.go.pick)}" data-vhow="${r.go.how}"` : "";
-  const cls = VIEW_ROW[r.kind] || "";
+  // A row a click acts on reads as one (app.css tr.click).
+  const cls = [VIEW_ROW[r.kind], r.go && "click"].filter(Boolean).join(" ");
   const cells = order.map((i) => {
     let td = viewCell(r.cells[i], cols[i]);
     if (i === order[0] && (r.depth || r.opens != null)) {
@@ -96,6 +98,7 @@ const VIEW_PART = {
   switch: viewSwitch,
   table: viewTable,
   chart: viewChart,
+  field: (p) => kvLine(esc(p.label), viewRuns(p.runs)),
   fold: (p, open) => cfold(p.fold.key, esc(shownFull(p.name)), viewParts(p.parts, open), open),
 };
 const viewPart = (p, open) => (Object.hasOwn(VIEW_PART, p.kind) ? VIEW_PART[p.kind](p, open) : "");
@@ -116,6 +119,17 @@ function viewSection(s, open) {
 
 // The sections of a page, each in its inner tab's group.
 const viewPage = (tab, sections, open) => sections.map((s) => innerWrap(tab, s.id, viewSection(s, open))).join("");
+
+// The page split around the tab's own table (prefix ""), in the section `id`: the sections before
+// it, that section's parts over the bar (its switches), the table, the parts under its rows, and
+// the rest. A tab draws the table through its tblTab and the rest through viewPage and viewParts.
+function viewSplit(d, id = "table") {
+  const page = d?.page || [], at = page.findIndex((s) => s.id === id);
+  if (at < 0) return { before: page, lead: [], table: null, rest: [], after: [] };
+  const parts = page[at].parts, i = parts.findIndex((p) => p.kind === "table" && !p.pre);
+  if (i < 0) return { before: page.slice(0, at), lead: parts, table: null, rest: [], after: page.slice(at + 1) };
+  return { before: page.slice(0, at), lead: parts.slice(0, i), table: parts[i], rest: parts.slice(i + 1), after: page.slice(at + 1) };
+}
 
 // Every table of a page with its own bar (a prefix and a search), for the tab's tblTab wiring.
 function viewTables(sections) {

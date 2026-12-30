@@ -227,13 +227,6 @@ pub fn queue_quiet(call: Call) -> i32 {
     call.run_shown().rc
 }
 
-/// `agent-queue <args>`: its exit, what it prints shown.
-pub fn queue_shown(args: &[&str]) -> i32 {
-    let r = queue(args).run_shown();
-    print!("{}", r.out);
-    r.rc
-}
-
 /// `agent-queue move <slug> done --status cancelled --why <why>`, its stdout dropped: the exit.
 pub fn cancel_item(slug: &str, why: &str) -> i32 {
     queue_quiet(queue(&[

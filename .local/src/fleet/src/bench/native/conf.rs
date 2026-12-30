@@ -234,7 +234,7 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     // a roster host whose newest row is older reads dark, a dead runner is not a flat count
     ("WORKTREE_GC_STALE_H", "48"),
     // the config repos by HEAD, colon-separated
-    ("BENCH_CANARY_CONFIG_REPOS", "$PUB:$PRIV"),
+    ("BENCH_CONFIG_REPOS", "$PUB:$PRIV"),
     ("BENCH_GATES_CMD", "gate-guard"),
     // the judge lanes scored against their ground truth: `kpi --json`
     ("BENCH_JUDGE_CMD", "judge-eval"),

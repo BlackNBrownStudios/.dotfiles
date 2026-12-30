@@ -77,6 +77,11 @@ test("every status hue and the accent have a dark value (rule 2)", () => {
   for (const t of ["--idle", "--busy", "--wait", "--accent"]) assert.match(dark, new RegExp(`${t}:`), `${t} has no dark value`);
 });
 
+test("the Tasks table's reason breaks between words, never inside one that fits", () => {
+  const last = ALL.filter(([, sel]) => sel.split(",").some((x) => x.trim() === ".tbl td.bwhen")).map(([, , body]) => body.match(/overflow-wrap:\s*([\w-]+)/)?.[1]).filter(Boolean).at(-1);
+  assert.equal(last, "break-word", "`anywhere` lets the column shrink under its longest word: \"you answer / ed leave\"");
+});
+
 test("a KPI tile's unit sits inline beside its number, never on a line under it (rule 8)", () => {
   const kit = (sel) => ALL.find(([s, x]) => s === "web-kit/components.css" && x === sel)?.[2] || "";
   assert.match(kit(".kb-tile"), /flex-wrap:\s*wrap/, "the tile is one wrapping row, so the unit follows the number");

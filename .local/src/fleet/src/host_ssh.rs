@@ -290,12 +290,13 @@ const PUT_SH: &str = r#"r=${XDG_STATE_HOME:-$HOME/.local/state}; f=$r/$1; shift
 mkdir -p "${f%/*}" && cat > "$f.tmp" && [ -s "$f.tmp" ] && mv -f "$f.tmp" "$f" || { rm -f "$f.tmp"; exit 1; }
 for s; do rm -f "$r/$s"; done"#; // mechanism: the worker script, not a setting
 
-/// `agent-core hosts put WORKER PATH [STALE...]`: `text`, a document the lease holder publishes, written on
-/// the worker as `path` under its ${XDG_STATE_HOME:-~/.local/state}, renamed into place so no reader there
-/// sees half of it, then each stale path removed. An empty document writes nothing and leaves the worker's
-/// last copy (exit 1). Callers: fleet-sessions' state.json (sessions/driver/publish.rs), fleet-bench's
-/// pipeline.json (bench/native/sample_run.rs) and fleet-dispatch's headroom.json (fleet-hosts.sh fleet_put).
-pub fn put(worker: &str, path: &str, stale: &[&str], text: &str, roster: Option<&[Value]>) -> i32 {
+/// `text`, a document the lease holder publishes, written on `worker` as `path` under its
+/// ${XDG_STATE_HOME:-~/.local/state}, renamed into place so no reader there sees half of it, then each stale
+/// path removed; `roster` is the FLEET_HOSTS_JSON rows the worker is looked up in. Whether it wrote: an
+/// empty document writes nothing and leaves the worker's last copy. Callers: fleet-sessions' state.json
+/// (sessions/driver/publish.rs), fleet-bench's pipeline.json (bench/native/sample_run.rs) and
+/// fleet-dispatch's headroom.json (dispatch/headroom.rs).
+pub fn put(worker: &str, path: &str, stale: &[&str], text: &str, roster: &str) -> bool {
     let mut cmd: Vec<String> = ["sh", "-c", PUT_SH, "fleet-put", path]
         .map(String::from)
         .into();
@@ -306,7 +307,7 @@ pub fn put(worker: &str, path: &str, stale: &[&str], text: &str, roster: Option<
         feed: Some(text.into()),
         ..Env::from_env()
     };
-    run_in(worker, cmd, &e, roster)
+    run_in(worker, cmd, &e, Some(&crate::json::values(roster))) == 0
 }
 
 #[cfg(test)]
@@ -324,6 +325,37 @@ mod tests {
             path: "/bin".into(),
             ..Env::default()
         }
+    }
+
+    /// The worker script run here with the document fed on stdin: written under the state root and the stale
+    /// path removed; an empty document keeps the last copy and exits 1, leaving no temp file.
+    #[test]
+    fn put_writes_the_fed_document_under_the_root_and_an_empty_one_keeps_the_last_copy() {
+        let root = std::env::temp_dir().join(format!("host-ssh-put-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("old.json"), "x").unwrap();
+        let call = |text: &str| {
+            let mut c = Command::new("sh");
+            c.args(["-c", PUT_SH, "fleet-put", "a/b.json", "old.json"])
+                .env("XDG_STATE_HOME", &root);
+            fed(&mut c, text).unwrap()
+        };
+        assert_eq!(call("{\"a\":1}\n"), 0);
+        assert_eq!(
+            std::fs::read_to_string(root.join("a/b.json")).unwrap(),
+            "{\"a\":1}\n"
+        );
+        assert!(!root.join("old.json").exists());
+        std::fs::write(root.join("old.json"), "x").unwrap();
+        // NEGATIVE CONTROL: an empty document writes nothing and removes nothing
+        assert_eq!(call(""), 1);
+        assert_eq!(
+            std::fs::read_to_string(root.join("a/b.json")).unwrap(),
+            "{\"a\":1}\n"
+        );
+        assert!(root.join("old.json").exists() && !root.join("a/b.json.tmp").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

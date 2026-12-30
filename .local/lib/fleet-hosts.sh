@@ -141,11 +141,6 @@ fleet_host() { fleet_hosts | jq -c --arg n "$1" 'select(.name == $n)' 2>/dev/nul
 # (fleet_hosts) and handed to the call, which is host_ssh.rs's.
 fleet_host_run() { fleet_hosts >/dev/null; _fh_core run "$@"; }
 
-# fleet_put <name> <path> [<stale path>...] -- stdin: a document the lease holder publishes, written on the
-# worker as <path> under its state root, renamed into place, then each <stale path> removed; an empty stdin
-# writes nothing (rc 1). The one write path for a push to a peer is host_ssh.rs's put.
-fleet_put() { fleet_hosts >/dev/null; _fh_core put "$@"; }
-
 # fleet_host_panel <name> -> that worker's `agent-panel list --json` rows, each with the worker in
 # `host`, its target as <host>@<server>/<session>:<window>, which names no tmux server here, so
 # nothing aimed at the row lands on a local session that shares its name, and `git`, its checkout's

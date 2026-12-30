@@ -322,11 +322,10 @@ fn reached(roster: &[Value], doc: &Value, me: &str) -> Vec<String> {
 /// --self read the fleet. A worker that does not answer keeps its last file, which ages out.
 fn workers(state: &Path, doc: &Value, roster: &str) {
     let me = crate::hosts::this_host();
-    let rows = json::values(roster);
-    let names = reached(&rows, doc, &me);
+    let names = reached(&json::values(roster), doc, &me);
     std::thread::scope(|s| {
         for name in &names {
-            let (me, rows) = (me.as_str(), rows.as_slice());
+            let me = me.as_str();
             s.spawn(move || {
                 let view = views::worker_view(state, name, me);
                 for line in &view.err {
@@ -334,7 +333,7 @@ fn workers(state: &Path, doc: &Value, roster: &str) {
                 }
                 let text: String = view.out.iter().map(|l| format!("{l}\n")).collect();
                 let stale = ["fleet/holder-state.json"];
-                crate::host_ssh::put(name, "fleet/state.json", &stale, &text, Some(rows));
+                crate::host_ssh::put(name, "fleet/state.json", &stale, &text, roster);
             });
         }
     });

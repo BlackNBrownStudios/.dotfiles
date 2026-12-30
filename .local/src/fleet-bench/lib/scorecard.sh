@@ -117,10 +117,6 @@ cmd_scorecard() {
     echo
     bench_store scorecard-part --now "$t" --read-cache "$BENCH_READ_CACHE" sources
     echo
-    "$SPLIT_BIN/fleet-bench" canary section lanes
-    echo
-    "$SPLIT_BIN/fleet-bench" canary section matrix
-    echo
     bench_store scorecard-part --now "$t" --read-cache "$BENCH_READ_CACHE" sizes
     echo
     bench_store sections-section --now "$t"

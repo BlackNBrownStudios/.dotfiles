@@ -3,7 +3,6 @@
 # One of six files (fleet_dispatch_run_trainee.bats, _part2 to _part6), split so CI shards can spread them, each under ci.md's
 # 220 s per-file ceiling (ar-8050, ar-5740; _part2 weighed 381 s until it was split into _part2 and _part5). The setup and
 # fixtures all five use are in fleet_dispatch_run_trainee.bash beside them.
-# shard-seconds: 140 (measured, PR run 47779928209 scaled to the 422 s main table; main's table replaces it once it lists this file)
 
 load 'fleet_dispatch_run_trainee'
 

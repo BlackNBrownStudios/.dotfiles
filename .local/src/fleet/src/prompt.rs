@@ -16,7 +16,7 @@
 //! an included rule is a new prompt for every template that includes it. Its bash callers reach it
 //! through `agent-core prompt` ([`crate::core_cli`]).
 
-use agent_core::pick::graph::find;
+use crate::text::find;
 use agent_core::trim_newlines;
 use std::path::Path;
 

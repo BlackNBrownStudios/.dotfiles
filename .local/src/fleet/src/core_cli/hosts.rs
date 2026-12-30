@@ -10,7 +10,6 @@
 //! - `default NAME`: the default of one of those settings; exit 1 for any other name
 //! - `ssh-why HOST STDERR`: why an ssh call failed; exit 0 when the cause is lasting, 1 when passing
 //! - `run WORKER CMD...`, `ssh DEST [OPTS...] -- CMD...`: the one ssh path to a worker (`host_ssh.rs`); the command's exit, 255 for a host that did not answer
-//! - `put WORKER PATH [STALE...]`: stdin written on the worker as PATH under its state root (`host_ssh::put`)
 //! - `panel-snapshot`: the published panel docs (exit 1 when there is none within its ttl); fleet-sessions'
 //!   pass publishes them (`sessions/collect/remote.rs`)
 
@@ -75,9 +74,6 @@ pub fn run(args: &[String]) -> i32 {
             ("run", [worker, cmd @ ..]) => {
                 let cmd = cmd.iter().map(|w| w.to_string()).collect();
                 host_ssh::run(worker, cmd, &host_ssh::Env::from_env())
-            }
-            ("put", [worker, path, stale @ ..]) => {
-                host_ssh::put(worker, path, stale, &crate::stdin(), None)
             }
             ("ssh", [dest, rest @ ..]) => {
                 let at = rest.iter().position(|w| *w == "--").unwrap_or(rest.len());

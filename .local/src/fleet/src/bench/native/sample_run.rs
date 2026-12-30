@@ -507,14 +507,16 @@ fn pipeline_push(snapshot: &Path) {
         return;
     };
     let peers = crate::hosts::peers(&crate::hosts::Cfg::from_env()).unwrap_or_default();
-    let roster = crate::hosts::roster();
+    let roster = crate::hosts::roster_text();
     let failed: Vec<String> = std::thread::scope(|s| {
         let pushes: Vec<_> = peers
             .iter()
             .map(|h| {
-                let (text, roster) = (&text, roster.as_slice());
-                let put = move || crate::host_ssh::put(h, PIPELINE_REL, &[], text, Some(roster));
-                (h, s.spawn(move || put() == 0))
+                let (text, roster) = (&text, &roster);
+                (
+                    h,
+                    s.spawn(move || crate::host_ssh::put(h, PIPELINE_REL, &[], text, roster)),
+                )
             })
             .collect();
         pushes
