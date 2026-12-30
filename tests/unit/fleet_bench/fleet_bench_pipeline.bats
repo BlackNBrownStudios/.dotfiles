@@ -489,6 +489,7 @@ $(item p2 queued high plan:x '{"hold":"after p1"}')"
   slugs=$("$REPO_ROOT/.local/bin/fleet-dispatch" store held-queued --cut 4102444800 | sed 's/ .*//')
   assert_equal "$(wc -l <<<"$slugs")" 6
   for s in $slugs; do [[ $s == p2 || $line == *" $s ("* ]] || fail "held_queued names $s, the check does not: $line"; done
+  grep -qx p2 <<<"$slugs" || fail "held_queued does not name p2, the sixth the check counts"
   export BENCH_ITEMS_CMD=false
   run "$SUBJECT" pipeline --check held
   assert_failure 2

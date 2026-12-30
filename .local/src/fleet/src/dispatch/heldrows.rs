@@ -107,10 +107,10 @@ pub(super) fn boards() -> impl Fn(&str) -> bool {
 /// A queued item a board row can stand in for: no red, validate or shaping tag (their own paths settle
 /// them, ar-10196). Its PR, branch or salvage, and the fields an item filed by another item carries
 /// (`run` included), stay on the returned item, which the row's promote reopens.
-fn row_kind(it: &Value) -> bool {
+fn may_stand_in(it: &Value) -> bool {
     !key_text(it, "tags")
-            .split(' ')
-            .any(|t| matches!(t, "red" | "validate" | "shaping"))
+        .split(' ')
+        .any(|t| matches!(t, "red" | "validate" | "shaping"))
 }
 
 /// The active items and what they say of each other.
@@ -127,7 +127,6 @@ pub struct Queue<'a> {
     rbw: Ere,
     pause: Ere,
     pr: Ere,
-    ask: Ere,
     file: Ere,
     /// The projects of the queued items whose rows go on a lab sheet (row_home).
     boarded: HashSet<String>,
@@ -161,7 +160,6 @@ impl<'a> Queue<'a> {
             rbw: Ere::new("^rbw[: ][^ ]+ \\(not in rbw yet\\)$"),
             pause: Ere::new(PAUSE),
             pr: Ere::new(OPEN_PR),
-            ask: Ere::new(PENDING_ASK),
             file: Ere::new(FILE_HOLD),
             boarded: active
                 .iter()
@@ -245,7 +243,7 @@ impl<'a> Queue<'a> {
         })
     }
 
-    /// Whether a return may send the item to a row: row_kind, and either its own row no other live
+    /// Whether a return may send the item to a row: may_stand_in, and either its own row no other live
     /// item names, or, for a job with none, the new row the return files it (job_filed).
     fn carriable(&self, it: &Value) -> bool {
         let row = key_text(it, "row");
@@ -254,7 +252,7 @@ impl<'a> Queue<'a> {
         } else {
             self.named.get(&row).is_none_or(|n| *n <= 1)
         };
-        row_kind(it) && home
+        may_stand_in(it) && home
     }
 
     /// A job (a deploy step, a check) has no row, since a row cannot carry its command: its return
@@ -262,6 +260,7 @@ impl<'a> Queue<'a> {
     /// same job with its `run` (owners::carries_work), so the queue holds it only once it can start.
     fn job_filed(&self, it: &Value) -> bool {
         key_text(it, "mode") == "job"
+            && has(it, &["run"])
             && hold::files_row_kind(&key_text(it, "from"), false)
             && self.boarded.contains(&key_text(it, "project"))
     }
@@ -342,8 +341,9 @@ impl<'a> Queue<'a> {
     }
 
     /// Held on a pending ask its row, old or filed by the return, can carry, which `reap_ask_held` returns.
+    #[cfg(test)]
     fn ask_carried(&self, it: &Value) -> bool {
-        self.ask.is_match(&key_text(it, "hold"))
+        Ere::new(PENDING_ASK).is_match(&key_text(it, "hold"))
             && row_home(it, &|p| self.boarded.contains(p))
             && self.followers_carried(&key_text(it, "slug"))
     }
@@ -358,12 +358,14 @@ impl<'a> Queue<'a> {
 
     /// Every queued item with a hold, whatever its kind and whether or not a step moves it: the queue
     /// holds only work that can start now, so one that stays held is the fault the check names. Not a
-    /// desk turn, which starts on the next release (hold.rs resource_hold), and not an item with
+    /// desk wait (hold.rs desk_wait: behind a turn, or the human away), which clears by its own path, and not an item with
     /// no hold shown.
     pub fn held(&self) -> Vec<&'a Value> {
         let held = |it: &&&Value| {
             let why = why(it);
-            !why.is_empty() && !(why.starts_with("hold:") && why.contains(" (behind "))
+            !why.is_empty()
+                && !(why.starts_with("hold:")
+                    && [" (behind ", " (desk:"].iter().any(|d| why.contains(d)))
         };
         self.queued.iter().filter(held).copied().collect()
     }
@@ -685,14 +687,18 @@ mod tests {
             it(
                 "nosheet",
                 "at:2026-12-29T15:00",
-                r#"{"row":"","mode":"job","project":"nosheet"}"#,
+                r#"{"row":"","mode":"job","run":"x","project":"nosheet"}"#,
             ),
             it(
                 "auto",
                 "at:2026-12-29T15:00",
-                r#"{"row":"","mode":"job","from":"auto:x"}"#,
+                r#"{"row":"","mode":"job","run":"x","from":"auto:x"}"#,
             ),
-            it("plain", "at:2026-12-29T15:00", r#"{"row":"","from":"item:a"}"#),
+            it(
+                "plain",
+                "at:2026-12-29T15:00",
+                r#"{"row":"","from":"item:a"}"#,
+            ),
         ];
         assert_eq!(held(&items), ["own", "row", "deploy"]);
         let why = "held until 2026-12-29T15:00".to_string();
@@ -777,10 +783,15 @@ mod tests {
     fn the_check_counts_every_queued_hold_but_a_desk_turn() {
         let items = [
             it("nosheet", "at:20:00", r#"{"row":""}"#),
-            it("red", "file a/b.rs, which hc-2271 changes", r#"{"tags":"red"}"#),
+            it(
+                "red",
+                "file a/b.rs, which hc-2271 changes",
+                r#"{"tags":"red"}"#,
+            ),
             it("outside", "", r#"{"outside_hold":"ask:k (pending)"}"#),
             it("free", "", "{}"),
             it("desk", "hold:unity (behind c, unity-build)", "{}"),
+            it("away", "hold:x (desk:auth waits for the human, away)", "{}"),
             it("run", "after x", r#"{"state":"running"}"#),
         ];
         let held: Vec<String> = q(&items)
