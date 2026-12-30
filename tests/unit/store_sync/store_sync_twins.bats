@@ -160,3 +160,24 @@ EOF
   [ ! -e "$SANDBOX/a/queue/queued/20261230-022322-v.md" ]
   grep -q 'merge: v was added on both hosts; keeping queue/queued/20261230-022320-v.md' "$SANDBOX/a/.sync/sync.log"
 }
+
+# A build that is missing or mid-rebuild fails `rs settle-twins`; main's bash twins had no build to lose, so a clean
+# merge must still land, its twins unread and logged, never reported as commit-tree failing (PR #7544 review).
+@test "a clean merge still lands when settle-twins cannot run, the ERROR logged" {
+  local t="$SANDBOX/tree/.local"
+  mkdir -p "$t/bin"
+  ln -s "$REPO_ROOT/.local/lib" "$t/lib"; ln -s "$REPO_ROOT/.local/src" "$t/src"
+  cp "$BIN" "$t/bin/store-sync"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$t/bin/agent-core"; chmod +x "$t/bin/agent-core"
+  peer a; peer b
+  twin b queued 20261230-090000 v; on b --now >/dev/null
+  twin a queued 20261230-090100 w
+  BIN="$t/bin/store-sync" run on a --now
+  assert_success
+  [ ! -e "$SANDBOX/a/.sync/conflict" ]
+  run copies "$ORIGIN" v
+  assert_output 'queue/queued/20261230-090000-v.md'
+  run copies "$ORIGIN" w
+  assert_output 'queue/queued/20261230-090100-w.md'
+  grep -q 'ERROR: agent-core store-sync settle-twins failed.*merged without them' "$SANDBOX/a/.sync/sync.log"
+}
