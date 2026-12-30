@@ -49,7 +49,7 @@ pub fn mark(args: &[String]) -> i32 {
     if sock.is_empty() || sess.is_empty() || win.is_empty() {
         return 0;
     }
-    let srv = sock.rsplit('/').next().unwrap_or("");
+    let srv = agent_core::names::basename(sock);
     let dir = tm::state("places");
     if std::fs::create_dir_all(&dir).is_err() {
         return 0;
@@ -163,12 +163,7 @@ fn closed() -> Vec<Closed> {
 }
 
 fn age(t: i64) -> String {
-    let s = crate::clock::now_f64() as i64 - t;
-    match s {
-        s if s < 3600 => format!("{}m", s / 60),
-        s if s < 86400 => format!("{}h", s / 3600),
-        s => format!("{}d", s / 86400),
-    }
+    super::rows::idle_text((crate::clock::now_f64() as i64 - t) / 60)
 }
 
 fn display(r: &Closed) -> String {

@@ -235,7 +235,7 @@ case "${1:-}" in
 -h | --help) panel_usage ;;
 '')
   # A hop client's key opens the picker on the machine it came from.
-  [ -z "${TMUX:-}" ] || ! tmx redirect popup @src/tmux/sessionizer.sh || exit 0
+  if [ -n "${TMUX:-}" ] && tmx redirect popup @src/tmux/sessionizer.sh; then exit 0; fi
   picked="$(cmd_pick)" || exit 1
   selected="${picked#*$'\n'}"
   [ -n "$selected" ] && [ "$selected" != "$picked" ] || exit 0 # cancelled; not an error

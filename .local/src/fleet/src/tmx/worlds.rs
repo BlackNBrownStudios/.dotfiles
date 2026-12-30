@@ -218,7 +218,7 @@ pub fn session_name(dir: &str) -> String {
     let base = if t.is_empty() && !dir.is_empty() {
         "/"
     } else {
-        t.rsplit('/').next().unwrap_or("")
+        agent_core::names::basename(t)
     };
     base.strip_prefix('.').unwrap_or(base).replace('.', "_")
 }

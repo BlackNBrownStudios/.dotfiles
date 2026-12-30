@@ -10,6 +10,7 @@
 
 use super::{die, land, tm, worlds};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 
 /// The widest a row may be: the hub runs in an 80-column tmux pane (dashboards rule 11).
 const ROW_WIDTH: usize = 80; // mechanism: the hub pane width
@@ -99,7 +100,7 @@ impl Fleet {
     }
 }
 
-fn idle_text(min: i64) -> String {
+pub(super) fn idle_text(min: i64) -> String {
     match min {
         m if m < 60 => format!("{m}m"),
         m if m < 1440 => format!("{}h", m / 60),
@@ -358,10 +359,7 @@ fn session_row(
             w = SESSION_NAME_WIDTH
         )
     } else {
-        let spath = match get(3).strip_prefix(ctx.home.as_str()) {
-            Some(rest) if !ctx.home.is_empty() => format!("~{rest}"),
-            _ => get(3).to_string(),
-        };
+        let spath = agent_core::paths::tilde_in(Path::new(&ctx.home), Path::new(get(3)));
         format!(
             "  {:<13} {:<22} {wins:>2} win  {wh}",
             mid(sess, SESSION_NAME_WIDTH),
@@ -561,7 +559,6 @@ pub fn pick() -> i32 {
         "--bind",
         &format!("change:reload:{q} tree-rows {{q}}"),
     ]);
-    c.env("TMX_PICK_DIR", &dir);
     let choice = tm::fed(&mut c, &tree_rows(""));
     // Before the hop: enter may exec tmux.
     let _ = std::fs::remove_dir_all(&dir);

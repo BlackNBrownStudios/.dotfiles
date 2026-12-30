@@ -28,7 +28,7 @@ pub fn out(srv: &str, args: &[&str]) -> String {
 
 /// Whether session `sess` exists on `srv`, matched exactly.
 pub fn has(srv: &str, sess: &str) -> bool {
-    ok(srv, &["has-session", "-t", &format!("={sess}")])
+    agent_core::tmux::has_session(srv, sess, |c| crate::output(c).map(|o| o.status))
 }
 
 /// The tmux the caller sits in, with no `-L` ($TMUX names it).

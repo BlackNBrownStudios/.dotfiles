@@ -44,7 +44,7 @@ pub fn current_loc() -> Option<(String, String, String, String)> {
     if sock.is_empty() || sess.is_empty() {
         return None;
     }
-    let srv = sock.rsplit('/').next().unwrap_or("").to_string();
+    let srv = agent_core::names::basename(&sock).to_string();
     Some((srv, sess, get(2), get(3)))
 }
 
@@ -455,8 +455,6 @@ fn focus_terminal(pid: &str) {
     }
 }
 
-/// popup <cmd> [arg...]: run it in a popup on the terminal typed in last and focus it, so a desktop
-/// key shows a tool where you work. No terminal attached: one floating kitty.
 /// The file `@<path>` names under this checkout's .local.
 fn shipped(word: &str) -> Option<String> {
     shipped_in(&crate::front::local().ok()?, word)
@@ -473,6 +471,9 @@ fn shipped_in(local: &std::path::Path, word: &str) -> Option<String> {
     (plain && !rel.is_empty() && full.is_file()).then(|| full.display().to_string())
 }
 
+/// popup <cmd> [arg...]: run it in a popup on the terminal typed in last and focus it, so a desktop
+/// key shows a tool where you work. No terminal attached: one floating kitty. A `@<path>` command
+/// is that file of this checkout.
 pub fn popup(args: &[String]) -> i32 {
     if args.is_empty() {
         return die("popup needs a command");
@@ -588,17 +589,18 @@ fn remote_ok(world: &str, sess: &str) -> bool {
         format!("goto {world} needs <host>@<server>/<session>[:<window>]")
     } else {
         let cfg = crate::hosts::Cfg::from_env();
-        match crate::hosts::rows(&cfg) {
-            Ok(rows) if rows.iter().any(|h| h.at("name").text() == host) => return true,
-            Ok(_) => format!(
-                "{host} is not a fleet worker ({} in home-config's inventory)",
-                cfg.group
-            ),
-            Err(e) => format!(
-                "{host} is not a fleet worker ({} in home-config's inventory): {e}",
-                cfg.group
-            ),
+        let rows = crate::hosts::rows(&cfg);
+        if rows
+            .as_ref()
+            .is_ok_and(|r| r.iter().any(|h| h.at("name").text() == host))
+        {
+            return true;
         }
+        let err = rows.err().map(|e| format!(": {e}")).unwrap_or_default();
+        format!(
+            "{host} is not a fleet worker ({} in home-config's inventory){err}",
+            cfg.group
+        )
     };
     refuse(&why);
     false
