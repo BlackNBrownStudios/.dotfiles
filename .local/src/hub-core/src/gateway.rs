@@ -119,7 +119,8 @@ pub struct Conf {
     pub route_model: Option<String>,
     pub route_key: Option<String>,
     /// Why `agentctl-run resolve` failed for this runner; set, the run fields above are unknown.
-    pub resolve_error: Option<String>,
+    /// Private: read here only, it reaches the page through the row's status.
+    resolve_error: Option<String>,
 }
 
 /// The inputs, read once with the rest of the tab.
@@ -809,6 +810,7 @@ mod tests {
         let failed = Conf {
             runner: "broken".into(),
             enabled: true,
+            priority: Some("must".into()),
             harness: "claude".into(),
             resolve_error: Some("agentctl-run resolve exited 3: route table unreadable".into()),
             ..Conf::default()
