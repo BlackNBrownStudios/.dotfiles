@@ -70,39 +70,6 @@ logline() { logger -t fleet-dispatch -- "$*" 2>/dev/null || :; }
 WAKE_REFUSED=""
 wake_take() { local out r=0; [ -z "$WAKE_REFUSED" ] || return 1; out=$(agent-core wake take "$@") || r=$?; [ "$r" -ne 0 ] || return 0; WAKE_REFUSED=${out:-"waits: agent-core wake take exit $r"}; return 1; }
 
-# stores_fresh board|queue [<line>] -- the stores a caller reads hold origin as of now, once a process (FRESH_BOARD, FRESH_QUEUE).
-# `board` is fill's: the board in ~/.notes and the queue in ~/.agent, since a clone behind origin promotes a row another host just
-# gated (#at/) or started (ar-5954). `queue` is reap's, the agent store alone: an item a peer host's session closed ok reads
-# closed here, not running, where a reap that fails the stale running copy makes a second close of it, a merge conflict that
-# stops the peer's sync (ar-4091), and a notes remote that is down is no reason to leave it. Each store runs `store-sync fresh`,
-# side by side, each bounded by WORKER_PULL_SECS: the exit is the verdict (the fetched origin tip is in HEAD), read from the
-# clone, never from the age of a sync.log line. Origin already in HEAD costs a fetch; otherwise it merges with the backup push
-# skipped, which a full sync waited on for minutes while GitHub refused two 160 MB bundles, so fill held 33 passes and its queue
-# drained (2026-12-08, ar-8263). <line> is logged once when the answer is no.
-stores_fresh() {
-  local var="FRESH_${1^^}" pa pn ok=1
-  if [ -z "${!var:-}" ]; then
-    timeout "$WORKER_PULL_SECS" store-sync fresh </dev/null >/dev/null 2>&1 & pa=$!
-    if [ "$1" = board ]; then timeout "$WORKER_PULL_SECS" store-sync --store notes fresh </dev/null >/dev/null 2>&1 & pn=$!; fi
-    wait "$pa" || ok=0
-    [ -z "${pn:-}" ] || wait "$pn" || ok=0
-    if [ "$ok" = 1 ]; then printf -v "$var" yes; else printf -v "$var" no; [ -z "${2:-}" ] || logline "$2"; fi
-  fi
-  [ "${!var}" = yes ]
-}
-
-# pr_fj <item json> <pr ref> -> host/owner/repo when <pr ref> is a Forgejo PR, read as reap reads it (so_ref_forgejo
-# on the ref's checkout, or the project map's forgejo slug with none), else nothing. A brief that names gh for it
-# reads the GitHub mirror, whose same number is another PR (ar-6518). A forge it cannot read (so_ref_forgejo past
-# rc 2: an unbuilt fleet-forge) is that rc, never gh: the brief says so (brief.rs). rc 2, a Forgejo-canonical
-# clone with no listed remote, keeps the ref's GitHub reading, as before.
-pr_fj() {
-  local fj rc=0
-  [[ "$2" == */*#* ]] || return 0
-  fj=$(so_ref_forgejo "$2" "$(so_pr_dir "$2" "$(jq -r '.project // ""' <<<"$1")")" 2>/dev/null) || rc=$?
-  case $rc in 0) printf '%s\n' "$fj" ;; 1 | 2) ;; *) return "$rc" ;; esac
-}
-
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
 # rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
 # steps go under their own stage of the registry (the pipeline), promote's from promote.rs. An event naming a
@@ -180,20 +147,6 @@ np() {
   if [ -n "$p" ]; then notes --profile "$p" "$@"; else notes "$@"; fi
 }
 
-# session_live <session> <server> [host] -- rc 1 only on evidence the tmux session is gone: tmux
-# says so, or its fleet worker left the roster, so nothing could ever answer for it (reap then reads
-# its PR). A worker that does not answer, or fails some other way, cannot tell, and cannot-tell is
-# live: every reader counts its units and reap leaves it be. A worker session pass_room already asked is
-# answered from its SESSION_SNAP, so the counts of one room ask it once. A host naming this machine is asked here.
-declare -gA SESSION_SNAP=()
-# PR_SNAP: the PR state lines a reap read at its start (reap_prs); settle_item and own_first_open alone read them (pr_snap_line), every other reader reads live.
-declare -gA PR_SNAP=()
-session_live() {
-  if [ -n "${3:-}" ] && [ "$3" != "${FLEET_HOST:-}" ] && [ -n "${SESSION_SNAP["$3|$2|$1"]+x}" ]; then return "${SESSION_SNAP["$3|$2|$1"]}"; fi
-  with_roster dispatch_store session-live -- "$1" "$2" "${3:-}"
-  [ $? -ne 1 ]
-}
-
 # start_session <start args> -- THE way an agent starts a session (fleet src/dispatch/startrun.rs; its flags: startargs.rs),
 # under place_store, so the start reads the machine table a pass reads. Every descriptor past stderr closes first: a tmux
 # server the start creates keeps the descriptors it was born with, so one born under a lock (a pass holds .lock and .beside)
@@ -205,12 +158,6 @@ start_session() {
     for f in /dev/fd/*; do f=${f##*/}; [[ $f =~ ^[0-9]+$ ]] && [ "$f" -gt 2 ] && eval "exec $f>&-"; done
     [ "${DRY:-0}" != 1 ] || set -- --dry "$@"   # mechanism: DRY is a dry run's own mark, never a setting
     place_store start -- "$@" )
-}
-
-# on_host <host> <command> [args...] -- run it on that fleet worker, or here when <host> is empty.
-on_host() {
-  local h="$1"; shift
-  if [ -n "$h" ]; then fleet_host_run "$h" "$@"; else "$@"; fi
 }
 
 # item_tier <item json> -> the item's tier: its title or task, else its `tier<N>` tag, else 3 on a DISPATCH_CLEANUP_PROJECTS project, else 1 (the item-tier store op, reads.rs).
@@ -235,9 +182,6 @@ rows() {
 # triage found a watch red's row aimed at v0.3.1 and promote refused it as "not on the board as given"
 # every pass, so store-sync-fresh sat 7h paged with no item (2026-12-01, ar-7282).
 row_line() { rows "$1" "$2" "$3" all | K="$4" awk -F'\t' '$1 == ENVIRON["K"] && !n++ { print substr($0, length($1) + 2) }'; }
-
-# harness_launcher <harness> -> the wrapper that runs it: its `launcher` in the map, else its own name.
-harness_launcher() { jq -er --arg h "$1" '.harnesses[$h].launcher // $h' "$HARNESSES" 2>/dev/null || echo "$1"; }
 
 # run_types_ok -> rc 0 while DISPATCH_RUN_TYPES passes its check (fleet src/runtypes/check.rs), said once per change of the file
 run_types_ok() {
@@ -271,45 +215,7 @@ item_state() {
   if [ $# -ge 2 ]; then jq -r '.state // empty' <<<"$2" 2>/dev/null; else agent-queue show "$1" --json 2>/dev/null | jq -r '.state // empty'; fi
 }
 
-# reap_item <slug> -> the item's json as reap_once's active snapshot read it (REAP_ITEM, the read its state came
-# from), else as the queue has it now. reap_once fills its own; the empty global keeps a call from anywhere else on
-# the fallback, where an unset name would read a slug as an arithmetic index. The per-item reads of a pass took one
-# `agent-queue show` each, about 0.1 s, for every review item every pass (ar-9667).
-declare -gA REAP_ITEM=()
-reap_item() {
-  if [ -n "${REAP_ITEM[$1]-}" ]; then printf '%s\n' "${REAP_ITEM[$1]}"; else agent-queue show "$1" --json 2>/dev/null; fi
-}
-
-# LIVE_STATES: the queue states an item is live in (live_validate). VALIDATE_AFTER_JQ: the
-# first validate item queued after author $a, from a slurped queue list.
-LIVE_STATES='^(queued|running|review)$'
-VALIDATE_AFTER_JQ='map(select(((.tags // "") | split(" ") | index("validate")) and .after == $a)) | (first // {}).slug // empty'
-# live_validate <author slug> <author item json>: a live validate item of the author, printed. Its one validate:
-# field names the latest filed, and a split item (two PRs) files one per PR (agent-land's review.rs own_validate), so the
-# field's item may be closed while the other PR's is live: any validate item after the author counts (ar-8740).
-# Within a reap the candidate comes from its one read of the queue (REAP_SNAP) and a hit is confirmed live: a
-# validate item a split item files mid-reap is seen on the next pass, while the validate: field is always read live.
-live_validate() {
-  local v; v=$(jq -r '.validate // ""' <<<"${2:-null}")
-  if [ -n "$v" ] && [[ "$(item_state "$v")" =~ $LIVE_STATES ]]; then printf '%s\n' "$v"; return 0; fi
-  if [ -n "${REAP_SNAP+x}" ]; then
-    v=$(jq -rs --arg a "$1" "$VALIDATE_AFTER_JQ" <<<"$REAP_SNAP" 2>/dev/null)
-    [ -n "$v" ] || return 0
-    if [[ "$(item_state "$v")" =~ $LIVE_STATES ]]; then printf '%s\n' "$v"; return 0; fi
-  fi
-  active_items | jq -rs --arg a "$1" "$VALIDATE_AFTER_JQ"
-}
-
-# note_add <slug> <item json> <text> -- the item's note becomes this text, with the note it had kept
-# after "; was: ", so what the session itself wrote there is not lost. Only the oldest "was:" is kept,
-# so a run requeued again and again does not grow a chain.
-note_add() {
-  local was; was=$(jq -r '.note // ""' <<<"$2")
-  [[ "$was" != *"; was: "* ]] || was=${was#*; was: }
-  agent-queue set "$1" "note=$3${was:+; was: $was}" >/dev/null
-}
-
-# note_head <item json> -> the newest note note_add wrote, without the `was:` it keeps. What the last run's
+# note_head <item json> -> the newest note the reap wrote (reapclose.rs note_add), without the `was:` it keeps. What the last run's
 # end says is here; a reader that matched the whole note read the run before as this one (ar-6900 parked on
 # its first run after an ask's answer, its was: holding the requeue before the ask, ar-7078).
 note_head() { local n; n=$(jq -r '.note // ""' <<<"$1"); printf '%s\n' "${n%%; was: *}"; }

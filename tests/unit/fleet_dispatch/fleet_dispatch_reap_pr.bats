@@ -46,7 +46,7 @@ load 'fleet_dispatch_reap_pr'
   started_item held lab:game-agent-1 '' '' human queued
   agent-queue set held ask="$id" >/dev/null
 
-  run settle_item held game-agent-1
+  run cmd_reap
   assert_success
   refute_output --partial 'failed queue item'
   assert_equal "$(agent-queue show held --json | jq -r .state)" queued
@@ -86,12 +86,12 @@ OUT
   local done_it; done_it=$(agent-queue show fix-crash --json)
   rm "$AGENT_QUEUE_DIR"/queued/*-asker.md
   started_item fix-crash '' '' '' 'board:game:fix crash' queued
-  run close_row fix-crash '' "$done_it"
+  run row_close fix-crash '' "$done_it"
   assert_success
   refute_output --partial 'closed game'
   # Negative control: with no other item on the row, the same close takes it.
   rm "$AGENT_QUEUE_DIR"/queued/*-fix-crash.md
-  run close_row fix-crash '' "$done_it"
+  run row_close fix-crash '' "$done_it"
   assert_success
   assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
 }
@@ -106,12 +106,12 @@ OUT
   local done_it; done_it=$(agent-queue show fix-crash --json | jq -c '.row = "game:gm-7"')
   started_item taker lab:game-agent-2 '' '' human queued
   sed -i '/^---$/i takes: game:GM-7' "$AGENT_QUEUE_DIR"/queued/*-taker.md
-  run close_row fix-crash '' "$done_it"
+  run row_close fix-crash '' "$done_it"
   assert_success
   refute_output --partial 'closed game: gm-7'
   # Negative control: with the taker gone, the same close takes the row.
   rm "$AGENT_QUEUE_DIR"/queued/*-taker.md
-  run close_row fix-crash '' "$done_it"
+  run row_close fix-crash '' "$done_it"
   assert_success
   assert_output --partial 'closed game: gm-7'
 }
@@ -127,8 +127,8 @@ OUT
   assert_output 0
   grep -q 'row left started, no merge proof' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged"
   # ar-2897: every later pass found the same and logged it again; now once, and no row yet
-  run close_row fix-crash
-  run close_row fix-crash
+  run row_close fix-crash
+  run row_close fix-crash
   assert_equal "$(grep -c 'row left started, no merge proof' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_not_called 'notes --profile bnb ptask game --owner agent add'
 }
@@ -143,27 +143,27 @@ OUT
   refute_output --partial 'closed game'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" ok
   grep -qF 'closing game row fix crash failed: fix crash not closed (error: fix crash: the agent sheet is locked by another writer)' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged: $(cat "$FLEET_DISPATCH_JOURNAL")"
-  run close_row fix-crash
-  run close_row fix-crash
+  run row_close fix-crash
+  run row_close fix-crash
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_not_called 'notes --profile bnb ptask game --owner agent add'
   grep -qF -- '- [/] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "row moved"
   # The error changing is the same fact: no new line.
   echo 'error: fix crash: the agent sheet is locked by a sync' > "$NOTES_FIXTURE/ptask.done.fail"
-  run close_row fix-crash
+  run row_close fix-crash
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
   # Past the orphan window it asks the human once, and files no board row (ar-9811).
   sed -i '1s/^[0-9]*/0/' "$FLEET_DISPATCH_DIR/stuck/fix-crash"   # stuck since the epoch: past its hours
-  run close_row fix-crash
+  run row_close fix-crash
   assert_output --partial 'queue item fix-crash (ask '
-  run close_row fix-crash
+  run row_close fix-crash
   refute_output --partial 'queue item fix-crash (ask '
   assert_equal "$(grep -rl 'dispatch cannot close game row fix crash' "$HOME/.agent/asks" | wc -l)" 1
   assert_not_called 'ptask game --owner agent add'
   # Once notes accepts the close, the row closes and the stuck marker goes.
   assert [ -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ]
   rm "$NOTES_FIXTURE/ptask.done.fail"
-  run close_row fix-crash
+  run row_close fix-crash
   assert_output --partial 'closed game: fix crash'
   assert [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ]
   grep -qF -- '- [x] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "row not closed"
@@ -184,17 +184,17 @@ OUT
   ! grep -qF 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL" || fail "logged as a failed close"
   assert [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ]
   # A later pass finds the row no longer started and leaves it: no second un-start, no board row.
-  run close_row fix-crash
+  run row_close fix-crash
   assert_success
   refute_output --partial 'un-started'
   assert_not_called 'notes --profile bnb ptask game --owner agent add'
   # land_row's `open` reaches the open parent: notes' unstart would be a no-op there, so it is no un-start,
   # but the refusal it logs once, as before.
-  run close_row fix-crash open "$(agent-queue show fix-crash --json)"
+  run row_close fix-crash open "$(agent-queue show fix-crash --json)"
   assert_success
   refute_output --partial 'un-started'
   grep -qF 'closing game row fix crash failed: it has open child rows (gm-7, gm-8)' "$FLEET_DISPATCH_JOURNAL" || fail "open parent's refusal not logged"
-  run close_row fix-crash open "$(agent-queue show fix-crash --json)"
+  run row_close fix-crash open "$(agent-queue show fix-crash --json)"
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
 }
 

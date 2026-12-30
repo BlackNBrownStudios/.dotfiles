@@ -94,6 +94,8 @@ pub struct Pass {
     pub judge_why: String,
     /// FRESH_BOARD: the board read of origin, once a process (P235 fill_op).
     pub fresh_board: String,
+    /// FRESH_QUEUE: whether the agent store held origin when a reap first asked, once a reap (reaploop.rs stores_fresh).
+    pub fresh_queue: Option<bool>,
     /// NEXT_QUEUED is unset when rows were queued: true once a fill moved the queue (P235 fill_op).
     pub queue_moved: bool,
     /// PROMOTED and EPIC_TOOK: the item the last promote queued and what an epic row took (P235 promote).
@@ -108,8 +110,6 @@ pub struct Pass {
     /// The round of picks and the machine table place_store hands the ops (P237b, kickround.rs).
     pub round: super::kickcycle::Round,
     pub place: super::kickcycle::Place,
-    /// LAND_STARTED: each headless land unit this reap started, `fleet-land-<slug>.service`, at its epoch (land_started).
-    pub land_started: HashMap<String, i64>,
     /// HOST_PROBE: the workers probed this pass, empty until probe_hosts read them (land_gate).
     pub host_probe: Vec<String>,
     /// PR_SNAP: the reap's prefetched PR line for each ref (reap_prs), dropped once read (pr_snap_line).
@@ -193,13 +193,6 @@ pub fn reap_item(pass: &mut Pass, slug: &str) -> Result<Value, String> {
         return Ok(it.clone());
     }
     Ok(super::sys::show(slug).unwrap_or(Value::Null))
-}
-
-/// lib/core.sh:45 `with_roster`: the command run with the roster this process holds in its environment
-/// (FLEET_HOSTS_JSON, which a child inherits), its stdout the answer.
-#[allow(dead_code, reason = "P231 reap_once calls it")]
-pub(super) fn with_roster(_pass: &mut Pass, rest: &[&str]) -> Result<String, String> {
-    Ok(super::sys::read(rest, None).out)
 }
 
 stub! {

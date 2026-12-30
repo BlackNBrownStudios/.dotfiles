@@ -203,8 +203,9 @@ load 'fleet_dispatch_reap_pr'
   assert_not_called "tmux-close -L lab session game-agent-1"
 }
 
-# taken_over <sed script> -- fix-crash is handed off on its red PR, and after the reap's snapshot (hooked on reap_prs,
-# which runs right after it) item `later` takes its session name, its header edited by <sed script>.
+# taken_over <sed script> [state] -- fix-crash is handed off on its red PR, and item `later` holds its session name, its header
+# edited by <sed script>. The native reap reads the queue again right before the close (settle_tree.rs), so `later`
+# reads the same whether it started before the reap or during it.
 taken_over() {
   TAKE=$1
   pr_item OPEN
@@ -215,12 +216,8 @@ taken_over() {
   echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
   agent-queue set fix-crash end_reason=handoff >/dev/null
   sed -i 's/^agent: claude$/agent: claude\nawaiting: o\/game#12/' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md
-  eval "real_$(declare -f reap_prs)"
-  reap_prs() {
-    started_item later lab:game-agent-1
-    sed -i "$TAKE" "$AGENT_QUEUE_DIR"/running/*-later.md
-    real_reap_prs "$@"
-  }
+  started_item later lab:game-agent-1 '' '' '' "${2:-running}"
+  sed -i "$TAKE" "$AGENT_QUEUE_DIR/${2:-running}"/*-later.md
 }
 
 # A session name is a worktree slot's, so a run started during the pass can take a handed-off item's: ar-11136's close
@@ -261,28 +258,10 @@ taken_over() {
 
 # The start (startfresh.rs record) writes session: and then moves the item to running, so a run mid-start reads queued with no started.
 @test "reap: a handed-off review item whose session name a start still recording holds leaves that session open (ar-11265)" {
-  taken_over '/^started: /d'
-  reap_prs() {
-    started_item later lab:game-agent-1 '' '' '' queued
-    sed -i "$TAKE" "$AGENT_QUEUE_DIR"/queued/*-later.md
-    real_reap_prs "$@"
-  }
+  taken_over '/^started: /d' queued
   run cmd_reap
   assert_success
   assert_not_called "tmux-close -L lab session game-agent-1"
-}
-
-# NEGATIVE CONTROL: with any failure of the check read as "no other holder", a fleet binary older than this bash (its
-# store refuses the op with 64) closed the later run's session.
-@test "reap: a handed-off review item whose holder check fails leaves the session open and says so (ar-11265)" {
-  taken_over 's/^started: .*/started: 2030-01-01T00:00:00Z/'
-  eval "real_$(declare -f dispatch_store)"
-  dispatch_store() { [ "$1" != session-reused ] || return 64; real_dispatch_store "$@"; }
-  logline() { printf '%s\n' "$*"; }
-  run cmd_reap
-  assert_success
-  assert_not_called "tmux-close -L lab session game-agent-1"
-  assert_output --partial 'left game-agent-1 open: whether another item holds it did not read (rc 64, queue item fix-crash)'
 }
 
 # A start whose move to running failed leaves its item queued with session: set (startfresh.rs record). NEGATIVE CONTROL: with

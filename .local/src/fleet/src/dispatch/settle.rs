@@ -2,144 +2,24 @@
 //!
 //! Each `pub fn` is the bash function of the same name, its arguments the bash's positional ones, its
 //! answer the bash's stdout (`Result<String, _>`) or its exit code (`Result<i32, _>`), and what the
-//! bash kept in globals read from the reap's [`Pass`]. The session witnesses reap_once judges a run by
-//! are ported, and so is the settle tree (settle_item and what it calls, in settle_tree.rs); a `stub!` is a function still to port. A thin store-op wrapper another part calls is not
-//! here: its Rust twin is the op's own function (the call map in the plan lists them).
-//!
-//! Until P231 ports reap_once, the bash reap asks each witness through its op here, the reap's
-//! settings as flags (settle.sh witness_store), and P239 deletes the ops once no bash calls them:
-//! claude-gone SERVER SESSION AGENT STARTED SIDS < agent-panel rows   exit 0: the item's Claude is gone (settle.sh claude_gone)
-//! process-gone SLUG AGENT STARTED                    exit 0: its process run is gone (settle.sh process_gone)
-//! run-label AGENT                                    the agent's run type, capitalised, for a log line (settle.sh run_label)
-//! reap-confirm SLUG [WHAT]                           exit 0 when a reap DISPATCH_REAP_CONFIRM ago also missed it; else mark this miss (settle.sh)
-//! reap-seen SLUG                                     clear the item's miss mark (settle.sh)
-//! restoring SERVER SESSION SID                       exit 0 while a lost pane record still holds the session (settle.sh)
-//! host-item-gone SLUG HOST SESSION SIDS STARTED AGENT   exit 0 when a worker's item settles: the worker lost, or its Claude gone twice (settle.sh)
-//! host-session-live SLUG SESSION SERVER [HOST]       exit 1 only on evidence the tmux session is gone; a live one on a worker is marked (settle.sh)
-//! Their flags (WITNESS): --profiles ok when the run-type file passed its check, --run-types F, --harnesses F,
-//! --proc D, --parked D, --panes D, --grace S, --confirm S, --secs S (_FH_PANEL_SECS), --me (FLEET_HOST),
-//! --host H with --answer A (its host_lost answer), --snap LINES (SESSION_SNAP, `<host>|<server>|<session> <rc>`).
+//! bash kept in globals read from the reap's [`Pass`]. These are the session witnesses reaploop.rs's
+//! reap_slot judges a run by; the settle tree (settle_item and what it calls) is settle_tree.rs.
 
 use super::closers::process_holds;
 use super::hostlive;
 use super::ladder::harness_launcher;
 use super::live::park_ledger as ledger_of;
 use super::lost::lost_held;
-use super::op::{text_out, verdict, Ops};
+use super::op::verdict;
 use super::switch::Pass;
 use super::sys;
-use crate::call::Call;
 use crate::clock;
 use crate::dispatch_constants::{
     DISPATCH_ORPHAN_HOURS, DISPATCH_REAP_CONFIRM, DISPATCH_REAP_GRACE,
 };
 use crate::json::{self, Value};
-use crate::runtypes::RunTypes;
 use agent_core::live;
 use std::path::PathBuf;
-
-/// The reap settings every witness op takes, which [`pass_of`] reads into a [`Pass`].
-const WITNESS: &[&str] = &[
-    "--profiles",
-    "--run-types",
-    "--harnesses",
-    "--proc",
-    "--parked",
-    "--panes",
-    "--grace",
-    "--confirm",
-    "--secs",
-    "--me",
-    "--host",
-    "--answer",
-    "--snap",
-];
-
-pub(crate) const OPS: &Ops = &[
-    ("claude-gone", WITNESS, 5, |c| {
-        let mut pass = pass_of(c)?;
-        pass.reap_panel = Some(claude_rows(&c.stdin_text()?));
-        let w = |i| c.words.get(i).map_or("", String::as_str);
-        claude_gone(&mut pass, w(0), w(1), w(2), w(3), w(4))
-    }),
-    ("process-gone", WITNESS, 3, |c| {
-        let w = |i| c.words.get(i).map_or("", String::as_str);
-        process_gone(&mut pass_of(c)?, c.word(0, "the item's slug")?, w(1), w(2))
-    }),
-    ("run-label", WITNESS, 1, |c| {
-        let agent = c.words.first().map_or("", String::as_str);
-        Ok(text_out(&run_label(&mut pass_of(c)?, agent)?))
-    }),
-    ("reap-confirm", WITNESS, 2, |c| {
-        let what = c.words.get(1).map_or("", String::as_str);
-        reap_confirm(&mut pass_of(c)?, c.word(0, "the item's slug")?, what)
-    }),
-    ("reap-seen", WITNESS, 1, |c| {
-        reap_seen(&mut pass_of(c)?, c.word(0, "the item's slug")?)
-    }),
-    ("restoring", WITNESS, 3, |c| {
-        let w = |i| c.words.get(i).map_or("", String::as_str);
-        restoring(&mut pass_of(c)?, w(0), w(1), w(2))
-    }),
-    ("host-item-gone", WITNESS, 6, |c| {
-        let w = |i| c.words.get(i).map_or("", String::as_str);
-        let (slug, host) = (c.word(0, "the item's slug")?, c.word(1, "the worker")?);
-        host_item_gone(&mut pass_of(c)?, slug, host, w(2), w(3), w(4), w(5))
-    }),
-    ("host-session-live", WITNESS, 4, |c| {
-        let w = |i| c.words.get(i).map_or("", String::as_str);
-        host_session_live(
-            &mut pass_of(c)?,
-            c.word(0, "the item's slug")?,
-            w(1),
-            w(2),
-            w(3),
-        )
-    }),
-];
-
-/// The reap's [`Pass`] as a witness op's flags give it: the bash reap's globals, for one call.
-fn pass_of(c: &Call) -> Result<Pass, String> {
-    let flag = |f| c.flag(f).unwrap_or_default();
-    let secs = |f: &str| match c.flag(f) {
-        None | Some("") => Ok(None),
-        Some(v) => v
-            .parse()
-            .map(Some)
-            .map_err(|_| format!("{}: {f} {v} is not whole seconds", c.op)),
-    };
-    let mut pass = Pass {
-        dir: sys::dir(),
-        fleet_host: flag("--me").to_string(),
-        harnesses: flag("--harnesses").to_string(),
-        proc_dir: PathBuf::from(flag("--proc")),
-        parked_dir: PathBuf::from(flag("--parked")),
-        panes: PathBuf::from(flag("--panes")),
-        panel_secs: flag("--secs").to_string(),
-        reap_grace: secs("--grace")?,
-        reap_confirm: secs("--confirm")?,
-        ..Pass::default()
-    };
-    if flag("--profiles") == "ok" {
-        pass.profiles = Some(RunTypes::load(flag("--run-types"))?);
-    }
-    if let Some(host) = c.flag("--host").filter(|h| !h.is_empty()) {
-        pass.reap_host
-            .insert(host.to_string(), flag("--answer").to_string());
-    }
-    pass.session_snap = snap(flag("--snap"));
-    Ok(pass)
-}
-
-/// SESSION_SNAP from its lines, `<host>|<server>|<session> <rc>`.
-fn snap(text: &str) -> std::collections::HashMap<String, i32> {
-    text.lines()
-        .filter_map(|l| {
-            let (key, rc) = l.rsplit_once(' ')?;
-            Some((key.to_string(), rc.trim().parse().ok()?))
-        })
-        .collect()
-}
 
 /// claude_rows: the `agent-panel list --json` lines that are Claude conversations (an old line has no
 /// harness). The witnesses treat a row as a Claude's pane or session; the other harnesses' rows are not that.
@@ -223,7 +103,8 @@ fn run_liveness(pass: &Pass, agent: &str) -> String {
     rt.liveness(agent, &launcher(pass, agent))
 }
 
-fn launcher(pass: &Pass, agent: &str) -> String {
+/// core.sh harness_launcher: the wrapper that runs the agent, from the pass's harness map; empty for no agent.
+pub(super) fn launcher(pass: &Pass, agent: &str) -> String {
     match agent {
         "" => String::new(),
         a => harness_launcher(&pass.harnesses, a),
@@ -505,6 +386,7 @@ pub fn host_session_live(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtypes::RunTypes;
     use crate::test_util::{write, Scratch};
 
     const RT: &str = r#"{"run_types":{
@@ -556,14 +438,6 @@ mod tests {
         ));
         assert!(!park_lapsed(&format!("why=pr\nparked={old}\n"), now));
         assert!(!park_lapsed("why=budget\n", now));
-    }
-
-    #[test]
-    fn the_session_snapshot_reads_each_line_and_skips_a_bad_one() {
-        let s = snap("razer|agents|lane-3 1\nasus|agents|lane-4 0\nno-rc\n");
-        assert_eq!(s.get("razer|agents|lane-3"), Some(&1));
-        assert_eq!(s.get("asus|agents|lane-4"), Some(&0));
-        assert_eq!(s.len(), 2);
     }
 
     #[test]

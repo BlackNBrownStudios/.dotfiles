@@ -137,7 +137,7 @@ pub(super) fn land_gate(pass: &mut Pass, it: &Value) -> (String, bool) {
     (why, remote)
 }
 
-/// lib/adopt.sh `land_started`: records the headless start a store op said (one a call) in the pass's land_started, which
+/// lib/adopt.sh `land_started`: records the headless start a store op said (one a call) in the pace's land_started, which
 /// machine_why reads.
 pub(super) fn land_started(pass: &mut Pass, said: &str) {
     const AT: &str = "landing queue item ";
@@ -147,8 +147,10 @@ pub(super) fn land_started(pass: &mut Pass, said: &str) {
         };
         if let Some((slug, _)) = rest.split_once(" headless (") {
             if !slug.is_empty() && !slug.contains(' ') {
-                pass.land_started
-                    .insert(format!("fleet-land-{slug}.service"), clock::now());
+                pass.pace.land_started.insert(
+                    format!("fleet-land-{slug}.service"),
+                    clock::now().to_string(),
+                );
                 return;
             }
         }
@@ -460,7 +462,6 @@ pub fn merged_handoff(
 /// one that will not close leaves the item for the next pass. A session another item on this host records running, starting
 /// or started since is that item's: left open, and this item's own has ended. A peer host's item keeps host_lost's witness.
 #[allow(clippy::too_many_arguments, reason = "the bash's positional arguments")]
-#[allow(dead_code, reason = "P231 reap_once calls it")]
 pub(super) fn handoff_ended(
     pass: &mut Pass,
     slug: &str,
@@ -724,7 +725,6 @@ pub fn settle_row(_pass: &mut Pass, slug: &str, item: Option<&Value>) -> Result<
 /// item_with_branch_pr finds one. Anything else stays put, never failed, since no-witness is not gone, and is flagged once on
 /// the item and in the log, ahead of any note it had. fleet-bench's ownerless_running counts it, so its chain-ownerless_running
 /// watch pages it.
-#[allow(dead_code, reason = "P231 reap_once calls it")]
 pub(super) fn settle_sessionless(
     pass: &mut Pass,
     slug: &str,
@@ -776,7 +776,6 @@ pub(super) fn settle_sessionless(
 /// the window to the moment between this read and settle_item's move, whose --if checks only the state. The item is read
 /// twice, before the settle and after (settle_row, the closed check), not 5 times (ar-9667).
 #[allow(clippy::too_many_arguments, reason = "the bash's positional arguments")]
-#[allow(dead_code, reason = "P231 reap_once calls it")]
 pub(super) fn reap_settle(
     pass: &mut Pass,
     slug: &str,
@@ -881,11 +880,11 @@ mod tests {
     fn a_land_start_is_recorded_by_its_unit() {
         let mut p = Pass::default();
         land_started(&mut p, "other\nlanding queue item ar-1 headless (unit)");
-        assert!(p.land_started.contains_key("fleet-land-ar-1.service"));
+        assert!(p.pace.land_started.contains_key("fleet-land-ar-1.service"));
         // NEGATIVE CONTROL: output with no headless start records nothing.
         let mut q = Pass::default();
         land_started(&mut q, "landing queue item ar-1 by a lander");
-        assert!(q.land_started.is_empty());
+        assert!(q.pace.land_started.is_empty());
     }
 
     #[test]

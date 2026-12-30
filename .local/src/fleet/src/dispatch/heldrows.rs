@@ -424,7 +424,7 @@ pub fn why(it: &Value) -> String {
 
 /// The reap step. A return the queue refused is logged once while its last line stays the same,
 /// kept in `held-rows-failed/<slug>`.
-fn reap() -> i32 {
+pub(super) fn reap() -> i32 {
     let read = active_whole();
     if !read.ok() {
         let why = sys::last_line(&read);

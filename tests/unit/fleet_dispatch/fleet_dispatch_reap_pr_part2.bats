@@ -30,7 +30,7 @@ load 'fleet_dispatch_reap_pr'
   started_item fix-crash-p2 lab:game-agent-2 run '' 'board:game:fix crash p2'
   sed -i 's/^---$/tags: red cause:ab12cd34\n---/' "$AGENT_QUEUE_DIR"/running/*-fix-crash-p2.md
   mkdir -p "$FLEET_DISPATCH_DIR/stuck"; printf '0 0\nchore(review): probe\n' > "$FLEET_DISPATCH_DIR/stuck/fix-crash-p2"   # stuck since the epoch: past its hours
-  run reap_stuck fix-crash-p2 "$(agent-queue show fix-crash-p2 --json)" "queue item fix-crash-p2: probe" "chore(review): probe"
+  run item_stuck fix-crash-p2 "$(agent-queue show fix-crash-p2 --json)" "queue item fix-crash-p2: probe" "chore(review): probe"
   assert_output "queue item fix-crash-p2 (ask $id, returned to its board row behind ask $id)"
   assert_equal "$(agent-queue show fix-crash-p2 --json | jq -r '.ask // ""')" "$id"
   assert_equal "$(grep -c '^blocker: fleet-dispatch/game:cause-ab12cd34$' "$HOME"/.agent/asks/*/*.md)" 1
@@ -38,7 +38,7 @@ load 'fleet_dispatch_reap_pr'
   # NEGATIVE CONTROL: an item with no cause keys the ask on itself, so it posts its own
   started_item lone lab:game-agent-3 run '' 'board:game:lone'
   printf '0 0\nchore(review): probe\n' > "$FLEET_DISPATCH_DIR/stuck/lone"
-  run reap_stuck lone "$(agent-queue show lone --json)" "queue item lone: probe" "chore(review): probe"
+  run item_stuck lone "$(agent-queue show lone --json)" "queue item lone: probe" "chore(review): probe"
   refute_output "queue item lone (ask $id)"
   assert_output --regexp '^queue item lone \(ask ([A-Za-z0-9_-]+), returned to its board row behind ask \1\)$'
 }
@@ -55,7 +55,7 @@ load 'fleet_dispatch_reap_pr'
   x=$(CLAUDE_CODE_SESSION_ID=else-9 agent-ask post --project game --options 'a=yes|b=no' 'something else?')
   o=$(CLAUDE_CODE_SESSION_ID=run-2 agent-ask post --project game --task other-x --options 'a=yes|b=no' 'about other-x?')
   it=$(agent-queue show fix-crash --json)
-  run item_ask fix-crash "$it"
+  run open_ask_of fix-crash "$it"
   assert_success
   assert_output ''
   # One open question per session (#990): the other-x ask closes before the run asks its own.
@@ -64,10 +64,10 @@ load 'fleet_dispatch_reap_pr'
   # post checks --project against the map agent-queue reads, so the other project is registered there.
   jq '.trackers.tools = {repo: null}' "$DISPATCH_PROJECT_MAP" > "$DISPATCH_PROJECT_MAP.tmp" && mv "$DISPATCH_PROJECT_MAP.tmp" "$DISPATCH_PROJECT_MAP"
   id=$(CLAUDE_CODE_SESSION_ID=run-2 agent-ask post --project tools --options 'land=land it|close=close it' 'land or close o/game#12?')
-  run item_ask fix-crash "$it"
+  run open_ask_of fix-crash "$it"
   assert_output "$id=land+close"
   # An ask the item names (ask:) still comes before an untagged one.
-  run item_ask fix-crash "$(jq --arg x "$x" '.ask = $x' <<<"$it")"
+  run open_ask_of fix-crash "$(jq --arg x "$x" '.ask = $x' <<<"$it")"
   assert_output "$x=a+b"
   fix_ended "$h1" PASS
   run cmd_reap

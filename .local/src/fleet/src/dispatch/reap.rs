@@ -1,20 +1,20 @@
-//! The P231 part of the fleet-dispatch switch-over (P295, branch `port/dispatch-switch`): lib/reconcile.sh, lib/asks.sh, and the reap_once group of lib/settle.sh.
-//!
-//! Signatures only. Each `pub fn` is the bash function of the same name, its arguments the bash's
-//! positional ones, its answer the bash's stdout (`Result<String, _>`) or its exit code (`Result<i32, _>`).
-//! Only the functions another part calls are here; the part adds its own as it ports them. The doc line
-//! of each names the bash it replaces and the parts that call it, so the part deletes that bash in the
-//! same commit and a caller on the branch calls this, never the bash. A thin store-op wrapper another
-//! part calls is not here: its Rust twin is the op's own function (the call map in the plan lists them).
+//! The P231 part of the fleet-dispatch switch-over (P295, branch `port/dispatch-switch`): lib/reconcile.sh, lib/asks.sh, and the
+//! reap_once group of lib/settle.sh, each now Rust. reaploop.rs is the reap itself (cmd_reap and its steps); this file
+//! keeps the asks (ask_read, oom_ask, host_takers), the archive of a reaped slot and the verify task of a landed epic.
+//! Each `pub fn` is the bash function of the same name, its arguments the bash's positional ones, its answer the bash's
+//! stdout (`Result<String, _>`) or its exit code (`Result<i32, _>`).
 
 use super::active::slot_holder;
+use super::board::item_ask;
 use super::hostlive::on_host;
 use super::kickpace::active_items;
 use super::op::{item, Ops};
-use super::switch::{item_state, stub, Pass};
+use super::pick::oom_here;
+use super::stuck::{ask_stuck, park_on_ask, Stuck};
+use super::switch::{item_state, Pass};
 use super::sys;
 use crate::ask::sys::Opt;
-use crate::call::{need, Call};
+use crate::call::{need, say, Call};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use std::path::Path;
@@ -70,33 +70,74 @@ pub fn ask_read(_pass: &mut Pass, rest: &[&str]) -> Result<String, String> {
     }
 }
 
-stub! {
-/// lib/settle.sh:671 `cmd_reap`; called by P238, P239 (cmd_run, main, run_paused).
-"P231" cmd_reap(_pass: &mut Pass) -> Result<i32, String> }
+/// lib/asks.sh `oom_ask` (deleted): an item held on gate oom (pick.rs oom_here) that no worker outside its `oom:` may
+/// ever take (host_takers may) gets one approval ask, as the judge answers a gate ask unseen, and waits on it
+/// (park_on_ask). Either answer starts it again, so a queued item's `oom:` loses this machine at once and the ask's hold
+/// keeps it off until then (ar-11286). A dry run and the trainee floor ask nobody. `item` is the item as the round read
+/// it; it is read again, since a later round of this pass still holds the item as it was before an earlier one parked it.
+pub fn oom_ask(pass: &mut Pass, item: &str) -> Result<i32, String> {
+    if pass.dry || pass.round.trainee_pass {
+        return Ok(0);
+    }
+    let slug = json::parse(item).map_or(String::new(), |v| super::key_text(&v, "slug"));
+    let Some(it) = sys::show(&slug) else {
+        return Ok(0);
+    };
+    let me = pass.fleet_host.clone();
+    if item_state(pass, &slug, Some(&it))? != "queued" || !oom_here(&it, &me) {
+        return Ok(0);
+    }
+    let oom = super::key_text(&it, "oom");
+    let killed: Vec<&str> = oom.split(' ').collect();
+    let takers = host_takers(pass, &it.to_json(), "may")?;
+    if takers.lines().any(|name| !killed.contains(&name)) {
+        return Ok(0);
+    }
+    let Ok(open) = crate::ask::cli::list_open() else {
+        return Ok(0);
+    };
+    if item_ask(&slug, &it, &open).is_empty() {
+        // The cause names the item: a shared one would join a second item's ask to the first's question and answer.
+        let ask = Stuck {
+            cause: &format!("oom-killed here {slug}"),
+            question: &format!("Queue item {slug} was OOM-killed on {me} and no other worker takes it: run it again?"),
+            context: &format!("its run was OOM-killed on {me}, and no other fleet worker takes it. Either answer starts a session on it again, there too: retry works it again, so it can be OOM-killed again; close has that session close it."),
+            kind: "approval",
+        };
+        if ask_stuck(&slug, &it, &ask).is_err() {
+            return Ok(0);
+        }
+    }
+    let why = format!("OOM-killed on {me} and no other worker takes it");
+    let Some(did) = park_on_ask(&slug, &why, &["queued"]) else {
+        return Ok(0);
+    };
+    sys::logline(&format!("queue item {slug}: {did}"));
+    if item_state(pass, &slug, None)? == "queued" {
+        let left: Vec<&str> = killed.into_iter().filter(|h| *h != me).collect();
+        let set = format!("oom={}", left.join(" "));
+        if !sys::call_ran(sys::queue(&["set", &slug, &set])).ok() {
+            say(
+                sys::TOOL,
+                &format!("queue item {slug}: parked on its ask, but its oom: mark was not cleared"),
+            );
+        }
+    }
+    Ok(0)
+}
 
-stub! {
-/// lib/settle.sh:691 `file_holders`; called by P238 (lock_stale).
-"P231" file_holders(_pass: &mut Pass, _arg1: &str, _arg2: &str) -> Result<String, String> }
-
-stub! {
-/// lib/asks.sh:18 `oom_ask`; called by P237 (pick_item).
-"P231" oom_ask(_pass: &mut Pass, _arg1: &str) -> Result<i32, String> }
-
-stub! {
-/// lib/settle.sh:713 `reap_reset`; called by P238 (route_settle).
-"P231" reap_reset(_pass: &mut Pass) -> Result<String, String> }
-
-stub! {
-/// lib/core.sh:271 `harness_launcher`; taken over from P239's core.sh, which only P231 calls (reap_once).
-"P231" harness_launcher(_pass: &mut Pass, _arg1: &str) -> Result<String, String> }
-
-stub! {
-/// lib/hosts.sh:102 `host_takers`; taken over from P239's hosts.sh, which only P231 calls (oom_ask).
-"P231" host_takers(_pass: &mut Pass, _arg1: &str, _arg2: &str) -> Result<String, String> }
-
-stub! {
-/// lib/hosts.sh:121 `oom_here`; taken over from P239's hosts.sh, which only P231 calls (oom_ask).
-"P231" oom_here(_pass: &mut Pass, _arg1: &str) -> Result<i32, String> }
+/// lib/hosts.sh `host_takers` (deleted): the machines provisioned for the item, one a line, in the inventory's order, this
+/// machine last when the roster does not list it (route.rs takers); with `may` "may", also an unreachable one (oom_ask).
+pub fn host_takers(pass: &mut Pass, item: &str, may: &str) -> Result<String, String> {
+    let mut args = vec!["host-takers"];
+    if !may.is_empty() {
+        args.extend(["--may", may]);
+    }
+    let kept = std::mem::replace(&mut pass.pace.place_item, item.to_string());
+    let out = super::pass::place_routed(pass, &args);
+    pass.pace.place_item = kept;
+    out
+}
 
 /// The bash `epic_verify_task` (lib/reconcile.sh, deleted): the task of a verify item (reapepics.rs reconcile_epics), its lines
 /// joined: what the epic promised, proof of it seen live, and the epic closed on that proof. item_brief gives

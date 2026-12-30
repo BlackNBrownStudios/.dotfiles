@@ -29,9 +29,9 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/fleet-dispatch` | `(top)` | name | conf keys, state paths and jq defs that name a run type: the Codex, opencode and agy record paths, TRAINEE_DIR, the worker-verb list, and the DISPATCH_CONF_KEYS trainee tuning keys | item_match | keep |
 | `.local/src/fleet/src/dispatch/adopt.rs` | `stamp` | branch | a tier-3 land owner item for an adopted PR is set to agent claude | default | keep |
 | `.local/src/fleet/src/dispatch/parked.rs` | `requeue` | branch | a tier-3 land owner item is reset to agent claude | default | keep |
-| `.local/src/fleet-dispatch/lib/asks.sh` | `oom_ask` | branch | a trainee pass asks nobody, as its marks are its own | item_match | keep |
+| `.local/src/fleet/src/dispatch/reap.rs` | `oom_ask` | branch | a trainee pass asks nobody, as its marks are its own | item_match | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `end_store` | branch | passes the Codex, opencode, agy and Claude record paths to the item-end and provider-hold-scan store ops, which decide (runend.rs) | end_classifier | done |
-| `.local/src/fleet-dispatch/lib/core.sh` | `harness_launcher` | owner | the one read of a harness's launcher, the harness name when the map has none | harnesses | keep |
+| `.local/src/fleet/src/dispatch/settle.rs` | `launcher` | owner | the one read of a harness's launcher, the harness name when the map has none | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `item_pinned` | branch | an item is pinned when its agent is neither claude nor claude-cloud nor its routed one | default | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `main` | name | the verb trainee-pool | item_match | keep |
 | `.local/src/fleet/src/dispatch/route.rs` | `host_agent` | branch | a cloud-ok or trainee-batch item has no agent pin; a trainee pass places on TRAINEE_HARNESS; any other on route's pick from its cached verdict, else the item's own agent, claude when it names none | harnesses | keep |
@@ -42,7 +42,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/route.rs` | `route_place` | branch | a trainee pass keeps its place, as its route reads only the floor's harness; any other start goes on the first harness route allows that its place runs, else moves to a worker that runs it (ar-10376, ar-11070) | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/row-facts.sh` | `starved_run` | name | exports the trainee dry record for the starved probe (starved.rs), which reads it; no run type is chosen | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `probe_hosts` | name | calls trainee_load once a probe, for the per-item routes that follow it (place_store) | item_match | keep |
-| `.local/src/fleet-dispatch/lib/hosts.sh` | `place_routed` | name | loads the trainee conf for the store ops that route an item (host_takers, unplaced), which decide | item_match | keep |
+| `.local/src/fleet-dispatch/lib/hosts.sh` | `place_routed` | name | loads the trainee conf for the store ops that route an item (host-takers, unplaced), which decide | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `route_place` | name | loads the trainee conf for its store op, which decides | item_match | keep |
 | `.local/src/fleet/src/dispatch/hostrows.rs` | `stuck` | branch | a stuck run is a claude one with a session | liveness | keep |
 | `.local/src/fleet/src/dispatch/hostlive.rs` | `oom_line` | name | the process names a kernel OOM kill must name to count as the run itself (claude, opencode or npm's opencode.exe, agy); a kill of any other process in the scope, a child, is no witness | process_match | keep |
@@ -83,10 +83,10 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/settle.rs` | `claude_rows` | branch | reap reads the panel rows whose harness is claude | liveness | ar-3981 |
 | `.local/src/fleet/src/dispatch/settle.rs` | `process_gone` | branch | the reap witness for a run type whose liveness is `process`: past the grace, no process_match process holds the item | liveness | done |
 | `.local/src/fleet/src/dispatch/closers.rs` | `process_holds` | owner | reads /proc for the run type's process_match process of one item | liveness | done |
-| `.local/src/fleet-dispatch/lib/settle.sh` | `item_sessions` | default | reads an item's .agent with claude as the default run type | default | ar-3981 |
+| `.local/src/fleet/src/dispatch/active.rs` | `item_sessions` | default | reads an item's .agent with claude as the default run type | default | ar-3981 |
 | `.local/src/fleet/src/dispatch/settle.rs` | `panel_lists` | branch | a run counts as a live Claude session only when its run type's liveness is panel (run_liveness) | liveness | done |
-| `.local/src/fleet-dispatch/lib/settle.sh` | `reap_once` | branch | closes a gone run by the panel witness, then the process one (process_gone); a claude-cloud run is never lost with a machine | liveness | done |
-| `.local/src/fleet-dispatch/lib/settle.sh` | `lost_ladder` | branch | a lost trainee or direct run is requeued on claude, as trainee_verbs.rs `requeue` sends one back | default | ar-3981 |
+| `.local/src/fleet/src/dispatch/reaploop.rs` | `settle_gone` | branch | closes a gone run by the panel witness, then the process one (process_gone); a claude-cloud run is never lost with a machine | liveness | done |
+| `.local/src/fleet/src/dispatch/settle_tree.rs` | `lost_ladder` | branch | a lost trainee or direct run is requeued on claude, as trainee_verbs.rs `requeue` sends one back | default | ar-3981 |
 | `.local/src/fleet/src/dispatch/settle.rs` | `restoring` | name | reads the claude session ids of the saved pane rows; no run type is chosen | liveness | keep |
 | `.local/src/fleet/src/dispatch/startrun.rs` | `run` | branch | parses the harness flag and hands a job item on with it | harnesses | keep |
 | `.local/src/fleet/src/dispatch/startrun.rs` | `lock_item` | branch | a cloud-routed item runs on claude-cloud; the lane picks for the item's harness | harnesses | keep |

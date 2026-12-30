@@ -152,7 +152,7 @@ fn holds_ask(tags: &str, ask: &str) -> bool {
 /// reap_ask_held: a queued item a pending ask holds goes back to its row once the row can carry the wait
 /// (its followers closed, say). An answered ask releases its item, and a cancelled one is a dead hold
 /// (settle-after).
-fn reap(hours: i64) {
+pub(super) fn reap(hours: i64) {
     for (slug, tag) in pending(&sys::queue_items(&QUEUED).unwrap_or_default()) {
         let Some(it) = sys::show(&slug).filter(row_carries) else {
             continue;

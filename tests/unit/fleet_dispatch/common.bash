@@ -242,6 +242,8 @@ class_floors() {
     {name: "rest", share: 30, default: true}]}' > "$AGENT_QUEUE_CLASSES"
 }
 
+load 'reap_steps'   # the reap's steps one at a time, by their store ops
+
 # store_fails <op> <command>... -- the command with that one store op failing, every other op real. Call it under
 # `run`, whose subshell ends the fake.
 store_fails() {

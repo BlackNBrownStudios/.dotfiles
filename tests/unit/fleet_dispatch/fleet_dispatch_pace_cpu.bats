@@ -202,7 +202,7 @@ export DISPATCH_CPUS_ALLOWED=0-3
 # stamps its own writer, and agent-queue reads it once, so a plain move (or anything that move starts) names its own.
 @test "reap's moves name REAP_BY as their writer, and a plain move does not" {
   two_items
-  reap_move fix-game running >/dev/null
+  AGENT_QUEUE_BY=fleet-dispatch-reap agent-queue move fix-game running >/dev/null   # reap's writer (stats.rs REAP_BY)
   agent-queue move fix-app running >/dev/null
   # the notes stub keeps only the flags it is given: a plain move passes no --by
   assert_equal "$(jq -rs '[.[] | select(.action == "item-moved") | "\(.item) \(.by // "-")"] | join(",")' "$NOTES_FIXTURE/log.jsonl")" \

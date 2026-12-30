@@ -38,10 +38,10 @@ pub(crate) const OPS: &Ops = &[(
 /// How long a row is seen orphaned before each settling: `grace` seconds before what its item or
 /// promote says of it (a session files its item a moment after it starts the row), `row_hours`
 /// before the timer. `orphan_hours` is how far back a landed item is looked for, plus a day.
-struct Limits {
-    grace: i64,
-    orphan_hours: i64,
-    row_hours: i64,
+pub(super) struct Limits {
+    pub(super) grace: i64,
+    pub(super) orphan_hours: i64,
+    pub(super) row_hours: i64,
 }
 
 /// What an item's PR says of its row.
@@ -282,7 +282,7 @@ fn first_seen(seen: &str, row: &BoardRow) -> Option<i64> {
 /// un-started with a failed verdict, so the row is judged again. A row that stops being an orphan drops
 /// out of orphans.tsv. A queue or board that does not read changes nothing. The board feed covers
 /// every profile, as the KPI does.
-fn unstart_orphans(limits: &Limits) {
+pub(super) fn unstart_orphans(limits: &Limits) {
     if verbs::held("land") {
         return;
     }

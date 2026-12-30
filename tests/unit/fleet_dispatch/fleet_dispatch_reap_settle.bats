@@ -23,13 +23,14 @@ load 'common'
   started_item redo lab:game-agent-1
   started_item gone lab:game-agent-3
   printf 'game-agent-2\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  # The pass reads its list, then dispatch requeues redo and starts it on game-agent-2 before the loop reaches it.
-  eval "listed_$(declare -f item_sessions)"
-  item_sessions() {
-    local snap; snap=$(listed_item_sessions)
-    sed -i 's/^session: .*/session: lab:game-agent-2/; s/^started: .*/started: 2026-11-03T10:05:00Z/' "$(qitem running redo)"
-    printf '%s\n' "$snap"
-  }
+  # The pass reads its list, then dispatch requeues redo and starts it on game-agent-2 before the settle reads it again:
+  # the native reap's first read of redo alone (settle_tree.rs) moves it, after the list the loop runs on.
+  local moved="$SANDBOX/redo.moved"
+  stub agent-queue "if [ \"\$1 \$2\" = 'show redo' ] && [ ! -e '$moved' ]; then
+  touch '$moved'
+  sed -i 's/^session: .*/session: lab:game-agent-2/; s/^started: .*/started: 2026-11-03T10:05:00Z/' '$(qitem running redo)'
+fi
+exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
   run cmd_reap
   assert_success
   refute_output --partial 'failed queue item redo'

@@ -137,12 +137,12 @@ load 'common'
   agent-queue set fix-w row=game:gm-9 >/dev/null
   mkdir -p "$FLEET_DISPATCH_DIR"
   # first sight and inside the grace: the row keeps its start
-  run unstart_orphans
+  run orphan_sweep
   assert_success
   grep -qF -- '- [/] fix w' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started on first sight"
   # past the grace, well short of 24h
   : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-9 1
-  run unstart_orphans
+  run orphan_sweep
   assert_success
   assert_output --partial 'un-started game: gm-9 (queue item fix-w ended failed)'
   grep -qF -- '- [ ] fix w' "$NOTES_FIXTURE/rows.game.agent" || fail "row still started"
@@ -151,7 +151,7 @@ load 'common'
   # NEGATIVE CONTROL: started again with no item, the same old failure is not charged a second time
   sed -i 's/- \[ \] fix w/- [\/] fix w/' "$NOTES_FIXTURE/rows.game.agent"
   orphan_seen game gm-9 1
-  run unstart_orphans
+  run orphan_sweep
   assert_success
   grep -qF -- '- [/] fix w' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started again on an old failure"
   assert_equal "$(jq -r 'select(.key == "gm-9") | .verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | wc -l)" 1
@@ -161,11 +161,11 @@ load 'common'
   project game beta "$SANDBOX/repos/game"
   row game agent gm-4 '- [/] outside dispatch <!-- id:gm-4 -->'
   jq -cn '{profile: "extra", project: "game", owner: "agent", id: "gm-4", state: "doing"}' > "$NOTES_FIXTURE/board.rows"
-  run unstart_orphans
+  run orphan_sweep
   assert_success
   grep -qP '^extra\tgame\tgm-4\t[0-9]+$' "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "profile outside dispatch unseen"
   printf 'extra\tgame\tgm-4\t%s\n' "$(( $(date +%s) - 73 * 3600 ))" > "$FLEET_DISPATCH_DIR/orphans.tsv"
-  run unstart_orphans
+  run orphan_sweep
   assert_success
   assert_output --partial 'un-started game: gm-4'
   grep -qxF 'notes --profile extra ptask game --owner agent unstart gm-4' "$NOTES_FIXTURE/calls.log"
@@ -176,7 +176,7 @@ load 'common'
   row game agent 'legacy fix' '- [/] Legacy fix'
   orphan_seen game 'legacy fix' 73
   echo '{"profile":"bnb","project":"game","owner":"agent","id":null,"text":"Legacy fix","state":"doing"}' > "$NOTES_FIXTURE/board.rows"
-  run unstart_orphans
+  run orphan_sweep
   assert_success
   assert_output --partial 'un-started game: legacy fix'
   grep -qxF 'notes --profile bnb ptask game --owner agent unstart legacy fix' "$NOTES_FIXTURE/calls.log"
@@ -186,15 +186,15 @@ load 'common'
   orphan_seen game gm-5 96
   cp "$FLEET_DISPATCH_DIR/orphans.tsv" "$SANDBOX/seen"
   stub notes 'exit 1'
-  run unstart_orphans
+  run orphan_sweep
   assert_success
   cmp "$SANDBOX/seen" "$FLEET_DISPATCH_DIR/orphans.tsv"
   stub notes 'echo "{\"rows\": []}"; exit 1'
-  run unstart_orphans
+  run orphan_sweep
   assert_success
   cmp "$SANDBOX/seen" "$FLEET_DISPATCH_DIR/orphans.tsv"
   stub notes 'printf "notes %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"rows\": null}"'
-  run unstart_orphans
+  run orphan_sweep
   assert_success
   cmp "$SANDBOX/seen" "$FLEET_DISPATCH_DIR/orphans.tsv"
   ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log"

@@ -106,7 +106,7 @@ fn open_agent_rows(board: &Value) -> Vec<(String, String, String, &Value)> {
 /// dropped it) is cancelled as moot, its why the row's marker: its brief is to rewrite a row no board shows open,
 /// and left queued it reads as live work. Only a queued one: a started item's session closes its own. A read that
 /// fails changes nothing. Why: ar-8625's shaping item sat queued after a plan split it (ar-10153).
-fn cancel_shaped_away() -> i32 {
+pub(super) fn cancel_shaped_away() -> i32 {
     if verbs::held("land") {
         return 0;
     }
@@ -212,7 +212,7 @@ impl Done {
 /// drop (plan naur P4). A `cleared` record naming the sheet ends the hold once the row is on it, so only the answer
 /// decides; a row that did not join keeps its hold and joins on the next reap. Work that merged though the row
 /// stayed open closes it instead (2026-11-21: ar-4041 and ar-225 asked after their PRs merged).
-fn ask_failed_rows() -> i32 {
+pub(super) fn ask_failed_rows() -> i32 {
     let held = match judged_keys() {
         Ok(k) => k,
         Err(_) => {

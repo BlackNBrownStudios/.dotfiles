@@ -83,7 +83,6 @@
 .local/src/fleet-dispatch/lib/hosts.sh 153
 .local/src/fleet-dispatch/lib/pass.sh 432
 .local/src/fleet-dispatch/lib/row-facts.sh 70
-.local/src/fleet-dispatch/lib/settle.sh 583
 .local/src/fleet-dispatch/lib/trainee.sh 311
 .local/src/fleet-triage/lib/improve.sh 241
 .local/src/fleet-triage/lib/spent-asks.sh 81

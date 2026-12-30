@@ -148,6 +148,7 @@ pub mod kickwake;
 pub mod pass;
 pub mod reap;
 mod reapepics;
+pub mod reaploop;
 mod reapplans;
 mod reconcile;
 pub mod restorepull;
