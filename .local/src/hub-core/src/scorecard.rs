@@ -28,6 +28,7 @@ pub const BOTTLENECK_ARGV: [&str; 3] = ["fleet-bench", "bottleneck", "--json"];
 pub const QUEUE_ARGV: [&str; 3] = ["fleet-bench", "queue", "--json"];
 
 /// The branches the bottlenecks section names, most hours first; the scorecard named five.
+// mechanism: the section's length, the bash scorecard's; every branch is in `fleet-bench bottleneck`
 const BRANCHES: usize = 5;
 
 /// One bottleneck row: what lost the hours, how many (None when its source was unreadable), in

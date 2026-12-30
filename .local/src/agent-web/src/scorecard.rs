@@ -22,6 +22,7 @@ use crate::Shared;
 /// Two fleet-bench reads (about 1 s cold, 2026-12-30) and one Prometheus query over counts that
 /// move by the hour: tabs and reloads share one read for this long, the hub TUI's
 /// `SCORECARD_REFRESH`.
+// mechanism: one read shared by tabs and reloads, as long as the TUI's refresh; no operator choice
 const SCORECARD_SECS: u64 = 300;
 
 pub(crate) static READ: ReadCache<Scorecard, SCORECARD_SECS> = ReadCache::new("scorecard");
