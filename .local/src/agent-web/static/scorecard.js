@@ -4,7 +4,7 @@
 // a section fleet-bench could not read says so in its own head.
 
 // fleet-bench and Prometheus push nothing to a browser. The server keeps one read for 5 minutes
-// (scorecard.rs CACHE_SECS) and refreshes it behind the request that finds it stale, so the open
+// (scorecard.rs SCORECARD_SECS) and refreshes it behind the request that finds it stale, so the open
 // tab asks every minute: a stale answer is replaced within a minute, not a whole TTL later.
 const SCORECARD_REFRESH_MS = 60e3;
 const SCORECARD = "/api/scorecard";

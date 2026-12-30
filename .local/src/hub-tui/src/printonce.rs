@@ -195,11 +195,7 @@ fn once_costs(a: &mut App, section: Option<String>) {
 /// Prints the scorecard page as the tab draws it; 1 when a source could not be read.
 fn once_scorecard(a: &App, w: usize, out: &mut impl Write) -> i32 {
     let c = hub_core::scorecard::read();
-    let draw = crate::pagedraw::Draw::plain(a.p, w);
-    let mut lines = vec![];
-    for sec in hub_core::scorecard::page(&c) {
-        draw.section(&sec, &mut lines);
-    }
+    let (lines, _) = crate::pagedraw::Draw::plain(a.p, w).page(&hub_core::scorecard::page(&c));
     for l in &lines {
         let _ = writeln!(out, "{}", plain(l));
     }

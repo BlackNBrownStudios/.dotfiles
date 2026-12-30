@@ -166,6 +166,16 @@ impl Draw<'_> {
         out.push(Line::raw(""));
     }
 
+    /// A whole page, each section's id at the line it starts on (the `n`/`N` anchors).
+    pub fn page(&self, page: &[Section]) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
+        let (mut out, mut at) = (vec![], vec![]);
+        for s in page {
+            at.push((s.id, out.len()));
+            self.section(s, &mut out);
+        }
+        (out, at)
+    }
+
     fn parts(&self, parts: &[Part], out: &mut Vec<Line<'static>>) {
         for part in parts {
             self.part(part, out);

@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::Router;
 use hub_core::agent_lanes::Lanes;
 use hub_core::display::Shown;
 use hub_core::scorecard::{self, Scorecard};
@@ -15,13 +17,14 @@ use serde::Serialize;
 
 use crate::agent_lanes;
 use crate::cache::{failed, off, ReadCache};
+use crate::Shared;
 
 /// Two fleet-bench reads (about 1 s cold, 2026-12-30) and one Prometheus query over counts that
 /// move by the hour: tabs and reloads share one read for this long, the hub TUI's
 /// `SCORECARD_REFRESH`.
-const CACHE_SECS: u64 = 300;
+const SCORECARD_SECS: u64 = 300;
 
-pub(crate) static READ: ReadCache<Scorecard, CACHE_SECS> = ReadCache::new("scorecard");
+pub(crate) static READ: ReadCache<Scorecard, SCORECARD_SECS> = ReadCache::new("scorecard");
 
 /// The page and when it was read; the errors are each section's own "unread" head.
 #[derive(Serialize)]
@@ -65,7 +68,11 @@ fn render(c: &Scorecard) -> String {
     serde_json::to_string(&out).unwrap_or_else(|e| failed(&["page"], e.to_string()))
 }
 
-pub async fn get() -> Response {
+pub fn routes() -> Router<Shared> {
+    Router::new().route("/api/scorecard", get(answer))
+}
+
+async fn answer() -> Response {
     let body = current()
         .await
         .map_or_else(|e| failed(&["page"], e), |c| render(&c));
