@@ -1008,29 +1008,22 @@ record_conflict() {
 # remote changed since the merge base that is dirty here goes into a commit first, so the merge sees
 # both sides instead of refusing to touch the working tree.
 paths_to_commit() {
-  local dirty changed files=()
-  dirty=$(g status -z --porcelain=v1 -uall --no-renames | tr '\0' '\n' | cut -c4- | sort -u)
-  changed=$(g diff -z --no-renames --name-only "HEAD...$1" | tr '\0' '\n' | sort -u)
-  mapfile -t files < <(comm -12 <(printf '%s\n' "$changed") <(printf '%s\n' "$dirty"))
-  [ "${#files[@]}" -eq 0 ] || printf '%s\n' "${files[@]}"
   # A queue item moved here since the last commit (a move mid-fetch) is dirty at both paths, and the
   # remote changed only the old one: its new path goes in too, so the merge reads a move, not a bare
   # delete, and the item driver keeps the close (razer-laptop 2026-11-23 18:05, ar-5087). Only a
   # path HEAD does not track (ls-tree, not the index: a path staged by a failed commit is still new) is
-  # such a new path, so a tracked item of the same name stays out.
-  # An active item added here under the slug of one the remote added (<stamp>-<slug>.md, another stamp) goes in
-  # too, so the merge holds both copies and slug_twins drops one. Left out, it was committed after the merge as a
-  # plain local edit no twin check reads: after-deploy-7541-* added on razer-laptop at 02:23:20 and the
-  # workstation at 02:23:22, both kept, and agent-queue refused the chain for 9 hours (2026-12-30, ar-12084).
+  # such a new path, so a tracked item of the same name stays out. Paths match on the slug, the name less
+  # agent-queue's <yyyymmdd-hhmmss>- stamp, so an item added here under a slug the remote added too goes in
+  # and the merge holds both copies for slug_twins. Left out, it was committed after the merge as a plain local
+  # edit no twin check reads: after-deploy-7541-* added on razer-laptop at 02:23:20 and the workstation at
+  # 02:23:22 both stayed, and agent-queue refused the chain for 9 hours (2026-12-30, ar-12084).
   awk '
-    function base(p) { sub(/.*\//, "", p); return p }
-    function slug(p) { p = base(p); sub(/^[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-/, "", p); return p }
-    function active(p) { return p ~ /^queue\/(queued|running|review)\/[^\/]+\.md$/ }
-    /^F\t/ { p = substr($0, 3); if (p ~ /^queue\//) { want[base(p)] = 1; have[p] = 1 } next }
-    /^C\t/ { p = substr($0, 3); if (active(p)) added[slug(p)] = 1; next }
-    /^queue\// && !($0 in have) && ((base($0) in want) || (active($0) && (slug($0) in added)))' \
-    <(printf 'F\t%s\n' "${files[@]}"; printf '%s\n' "$changed" | awk '{ print "C\t" $0 }') \
-    <(comm -23 <(printf '%s\n' "$dirty") <(g ls-tree -r -z --name-only HEAD | tr '\0' '\n' | sort -u))
+    { n = $0; sub(/.*\//, "", n); sub(/^[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-/, "", n) }
+    FILENAME == ARGV[1] { changed[$0] = 1; if ($0 ~ /^queue\//) want[n] = 1; next }
+    FILENAME == ARGV[2] { tracked[$0] = 1; next }
+    ($0 in changed) || (/^queue\// && (n in want) && !($0 in tracked))' \
+    <(g diff -z --no-renames --name-only "HEAD...$1" | tr '\0' '\n') <(g ls-tree -r -z --name-only HEAD | tr '\0' '\n') \
+    <(g status -z --porcelain=v1 -uall --no-renames | tr '\0' '\n' | cut -c4- | sort -u)
 }
 
 # merge_ref <ref> <message>: merge <ref> into HEAD, the way sync_one and join's carry_old do. The merge runs in
