@@ -23,7 +23,6 @@
 .local/bin/ask-resume 134
 .local/bin/ask-sweep 206
 .local/bin/boot-cause 217
-.local/bin/control-menu 195
 .local/bin/coord-watch 129
 .local/bin/dirty-mains 79
 .local/bin/dirty-park 73
@@ -110,7 +109,6 @@
 .local/src/store-sync/merge-hold.sh 63
 .local/src/store-sync/renumber.sh 104
 .local/src/store-sync/twins.sh 194
-.local/src/tmux/fleet.sh 303
 .local/src/tmux/lib/worktree-archive.sh 190
 .local/src/tmux/lib/worktree-done.sh 192
 .local/src/tmux/lib/worktree-new.sh 160
@@ -118,6 +116,4 @@
 .local/src/tmux/lib/worktree-reap.sh 139
 .local/src/tmux/lib/worktree-rows.sh 266
 .local/src/tmux/panel-lib.sh 139
-.local/src/tmux/projects.sh 197
-.local/src/tmux/pr-viewer.sh 130
 .local/src/tmux/worktree.sh 107

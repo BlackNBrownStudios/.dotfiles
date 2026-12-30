@@ -105,7 +105,7 @@ test("Settings: a project's switch spins and locks the project's others; a setti
     id: "set:pace.X:end:", start: `settingsAct("pace.X", "setting-end", { target: "pace.X", from: "" }, null, "set:pace.X:end:")`,
     draw: `setrowEnd({ key: "pace.X", source: "override", schedule: [{ value: "4", from: "", until: "", by: "", state: "In force", can_end: true }] })`,
   });
-  await midWrite({ id: "live:renew", start: `settingsRenew()`, draw: `settingsLeaseRow()` });
+  await midWrite({ id: "live:renew", start: `settingsRenew()`, draw: `VIEW_CTL["live-lease"]()` });
   await midWrite({ id: "live:mode:calm", start: `settingsLiveAct("mode", "calm")`, draw: `liveButton("mode", "calm", "calm")` });
 });
 

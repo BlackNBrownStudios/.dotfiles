@@ -110,12 +110,6 @@ fn state_file() -> PathBuf {
     PathBuf::from(base).join("fleet/state.json")
 }
 
-/// This binary, as a shell word for an fzf action.
-fn me() -> String {
-    let p = crate::front::own_exe().map_or_else(|_| PANEL.to_string(), |p| p.display().to_string());
-    shell_word(&p)
-}
-
 /// Home's Needs you count, from hub-figure's cache so a bar that ticks every 3 s starts no hub per tick.
 fn needs() -> String {
     let mut cmd = Command::new(crate::var_or("QUESTIONS_NEEDS", "hub-figure"));
@@ -259,7 +253,7 @@ impl State {
             parked: crate::env_set("QUESTIONS_PARKED").map(PathBuf::from),
             bg: crate::env_set("QUESTIONS_BG").is_some(),
             answered: crate::var("QUESTIONS_ANSWERED"),
-            me: me(),
+            me: panel::me(PANEL),
             c: panel::palette(),
         }
     }
@@ -972,7 +966,7 @@ fn pick() -> i32 {
     if crate::which("fzf").is_none() {
         return fail("fzf is not on PATH".into());
     }
-    let cycle = format!("{} layout", me());
+    let cycle = format!("{} layout", panel::me(PANEL));
     let layout = match panel::layout_args(PANEL, "side", &cycle) {
         Ok(l) => l,
         Err(e) => return fail(e),

@@ -37,8 +37,8 @@ const dotted = (s) => esc(s).replace(/\.(?=\S)/g, ".<wbr>");
 const PILL_LEVEL = { ok: "ok", warn: "warn", bad: "bad" };
 
 // A cell: its value in its tone (a link when it has an href), a meter before it, its full words on
-// hover when cut, then the runs and the control after it. A column that wraps may break a dotted
-// name after each dot.
+// hover when cut, then the runs and the control after it (before it when it leads, alone when
+// sole). A column that wraps may break a dotted name after each dot.
 function viewCell(c, col) {
   // A state word (hub_core::view::Col::pill) is ui.md rule 4's soft pill in its tone's hue.
   if (col.pill) return `<td>${c.v && c.v !== "-" ? statePill(c.v, PILL_LEVEL[c.tone] || "") : esc(c.v)}</td>`;
@@ -50,7 +50,9 @@ function viewCell(c, col) {
   const v = m ? `<span class="mp">${m}${c.v ? `<span>${text}</span>` : ""}</span>` : text;
   const more = c.more?.length ? ` ${viewRuns(c.more)}` : "";
   const ctl = c.ctl ? viewCtl(c.ctl, true) : "";
-  return `<td${cls ? ` class="${cls}"` : ""}${tip}>${c.ctl?.lead ? `${ctl} ${v}${more}` : `${v}${more}${ctl}`}</td>`;
+  // A sole control (a setting's editor) shows the value itself; a lead one goes before it.
+  const body = c.ctl?.sole ? ctl : c.ctl?.lead ? `${ctl} ${v}${more}` : `${v}${more}${ctl}`;
+  return `<td${cls ? ` class="${cls}"` : ""}${tip}>${body}</td>`;
 }
 
 const VIEW_ROW = { total: "allrow", sel: "sel" };
@@ -86,7 +88,7 @@ function viewRows(t, under = () => "") {
   if (!t.rows.length) return "";
   const has = t.view ? new Map(t.view.columns.map((c) => [c.key, c])) : null;
   const order = t.cols.map((c, i) => (!has || has.has(c.key) ? i : -1)).filter((i) => i >= 0);
-  const v = has ? { ...t.view, columns: order.map((i) => has.get(t.cols[i].key)) } : { columns: t.cols };
+  const v = has ? { ...t.view, columns: order.map((i) => has.get(t.cols[i].key)) } : { columns: t.cols.map((c) => ({ ...c, role: c.lead ? "lead" : "" })) };
   return tblPanel(tblHead(v, viewLabels(t), !has), t.rows.map((r) => viewRow(r, t.cols, order) + under(r, order.length)), "", { tail: more, id: has ? "" : t.id });
 }
 

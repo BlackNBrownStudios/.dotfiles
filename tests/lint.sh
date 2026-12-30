@@ -207,7 +207,7 @@ rule_source_guards() {
   done
   # Same empty-list reasoning as FILES above: zero files checked means the glob broke,
   # not that the tree is clean.
-  if [ ! -f .local/src/tmux/fleet.sh ]; then
+  if [ ! -f .local/src/tmux/editor.sh ]; then
     echo "house-rules: refusing to pass - .local/src/tmux/ did not enumerate" >&2
     rc=1
   elif [ "${#missing[@]}" -gt 0 ]; then

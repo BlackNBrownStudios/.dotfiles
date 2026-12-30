@@ -1051,6 +1051,7 @@ fn gates_and_controls_open_intakes_and_dispatchs_panels_and_a_new_one_drops_the_
         page: hub_core::settings_page::Page::default(),
         hours: vec![],
         errors: vec![],
+        now: None,
     };
     let mut v = QueueView::default();
     v.open("controls");

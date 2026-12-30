@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::display::Shown;
 use crate::pass_health::Pass;
 use crate::queue::{Queue, Wait};
-use crate::settings_page::ProjectRow;
+use crate::settings_page::{Page, ProjectRow};
 
 /// One limit the pass judges. `now` and `cap` are its figures (`6`, `6`; `12`, `12.6`; a gate's
 /// `now` is its hold in the pass's words), `room` what is left under it when it has one, and
@@ -199,6 +199,29 @@ pub fn build(
         Err(e) => out.counts_error = Some(Shown::note(&e)),
     }
     out
+}
+
+/// The lease holder's last pass, as the block reads it on every machine.
+pub fn read_pass(now: i64) -> Result<Option<Pass>, String> {
+    crate::pass_health::read(&crate::pass_health::path(), now)
+        .map_err(|e| format!("last pass: {e}"))
+}
+
+/// The queue as the counts' source: a read with no stats and errors is those errors.
+pub fn queue_source(q: &Queue) -> Result<&Queue, String> {
+    if q.stats.is_none() && !q.errors.is_empty() {
+        return Err(Shown::joined(&q.errors, "; "));
+    }
+    Ok(q)
+}
+
+/// The projects as the waiting list's source: the settings page's rows, the same the switch
+/// table draws, or why they were not read.
+pub fn projects_source(p: &Page) -> Result<&[ProjectRow], String> {
+    match p.error.as_ref().or(p.projects.error.as_ref()) {
+        Some(e) => Err(e.full().to_string()),
+        None => Ok(p.projects.rows.as_slice()),
+    }
 }
 
 #[cfg(test)]
