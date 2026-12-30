@@ -23,7 +23,7 @@ Super+Alt+R sends speech to a Claude session that you are not looking at, or sta
 
 gungan records the source named by `GUNGAN_SOURCE` in `~/.config/gungan/config`, not the system default, because audio work moves the default to an instrument input.
 
-Scripts send through the same path: `agent-voice send --to tmux:hub/dotfiles:3 "text"`, `--to pane:hub/%77`, or `--to new:dotfiles`. Typing goes through `agent-panel send` behind the one-pane guard in `.local/lib/agent-pane.sh`, which `agent-request send --session` uses too.
+Scripts send through the same path: `agent-voice send --to tmux:hub/dotfiles:3 "text"`, `--to pane:hub/%77`, or `--to new:dotfiles`. Typing goes through `agent-panel send` behind the one-pane guard in `.local/src/fleet/src/pane_guard.rs`; `agent-request send --session` runs the same guard in bash, `.local/lib/agent-pane.sh`. agent-voice is Rust, `.local/src/fleet/src/voice/`.
 
 ## Troubleshooting
 

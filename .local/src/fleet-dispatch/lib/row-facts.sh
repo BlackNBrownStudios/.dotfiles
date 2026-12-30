@@ -43,18 +43,6 @@ load_pool_idle() {
   POOL_IDLE=$(PROM_TIMEOUT=5 dispatch_store idle-repos "$DISPATCH_CLASSES") || POOL_IDLE=''
 }
 
-# row_lane <profile> <project> <lane> <key> -> the lane the row is on: the one given, else the other
-# board's, said on stderr; exit 1 when it is on neither. A hand start typed without --agent found
-# nothing and was told its open agent row was "no longer open" (2026-11-19).
-row_lane() {
-  local other=agent
-  [ "$3" = human ] || other=human
-  if [ -n "$(row_line "$1" "$2" "$3" "$4")" ]; then echo "$3"
-  elif [ -n "$(row_line "$1" "$2" "$other" "$4")" ]; then say "start: $4 is on the $other board, so it starts from there"; echo "$other"
-  else return 1
-  fi
-}
-
 # walk_env -- in the caller's subshell, export what a walk and judged_keys read besides their stdin.
 walk_env() {
   export SUGGEST OFF_SAY GATES_FAILED VERDICTS DISPATCH_T3_OBSERVER UNATTENDED_TIER_CEILING DISPATCH_WORKERS \

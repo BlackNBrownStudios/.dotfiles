@@ -454,9 +454,9 @@ epics_fixture() {
   printf '# extra\n\nepic: gm-8\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/p2/extra.md"
   run bash -c '"$1" store epic-plans --dirs "$2/p1:$2/p2" | jq -r "[.epic, (.phases | map(.state) | join(\"\"))] | @tsv" | tr "\t\n" " "' _ "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX"
   assert_output "gm-9 donedeferreddeferred gm-1 doneopen gm-2 doneopen gm-3 doneopen gm-4 doneopen gm-5 doneopen gm-6 doneopen gm-7 doneopen gm-10  gm-8 open "
-  # each plan's line is the one the single-plan readers give: plan-epic, and plan-phase-list (its n numbering too)
+  # each plan's phases are the ones the single-plan reader gives: plan-phase-list (its n numbering too)
   run bash -c '"$1" store epic-plans --dirs "$2/p1:$2/p2" | while IFS= read -r l; do f=$(jq -r .file <<<"$l")
-      [ "$(jq -c "[.epic, .phases]" <<<"$l")" = "$(jq -cn --arg e "$("$1" store plan-epic -- "$f")" --argjson p "$("$1" store plan-phase-list -- "$f")" "[\$e, \$p]")" ] || echo "differs: $f"; done; echo checked' _ "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX"
+      [ "$(jq -c .phases <<<"$l")" = "$("$1" store plan-phase-list -- "$f" | jq -c .)" ] || echo "differs: $f"; done; echo checked' _ "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX"
   assert_output checked
 }
 
@@ -472,8 +472,8 @@ epics_fixture() {
   # an empty id list once hid every filed proposal
   run bash -c 'PATH="$2/bin:$PATH"; "$1" store epic-plans --dirs "$2/p" | jq -r "[(.file | split(\"/\") | last), .epic] | @tsv"' _ "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX"
   assert_output $'a.md\tgm-5'
-  run bash -c 'PATH="$2/bin:$PATH"; "$1" store plan-epic -- "$2/p/a.md"; "$1" store plan-epic-verdicts -- "$2/p/b.md" | cut -f2-' _ "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX"
-  assert_output $'gm-5\ndropped not one'
+  run bash -c 'PATH="$2/bin:$PATH"; "$1" store plan-epic-verdicts -- "$2/p/b.md" | cut -f2-' _ "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX"
+  assert_output 'dropped not one'
 }
 
 @test "negative control: with no roadmap epics fails and says so, and the sample, which reads no epic, still writes its rows" {

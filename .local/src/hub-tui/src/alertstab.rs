@@ -102,6 +102,7 @@ impl AlertsView {
             typing: self.table.typing.as_deref(),
             fold: usize::MAX,
             cursor: Some(("al", self.table.sel)),
+            keyed: None,
             at: Default::default(),
         };
         let mut at = vec![];

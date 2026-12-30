@@ -131,7 +131,7 @@ fn scan(env: &Env, lessons: &[Lesson], days: i64) -> Result<usize, String> {
         ]);
         let file = cache_file(env);
         std::fs::create_dir_all(&env.out)
-            .and_then(|()| files::append(&file, &format!("{}\n", row.to_json())))
+            .and_then(|()| files::append(&file, format!("{}\n", row.to_json())))
             .map_err(|e| format!("append to {} failed: {e}", file.display()))?;
     }
     Ok(due.len())

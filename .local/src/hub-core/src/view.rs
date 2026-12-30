@@ -1,13 +1,15 @@
 //! A page described once: sections of lines, tiles, switches, tables, charts and folds. Each hub
-//! draws a description with its one drawer (hub-tui `pagedraw.rs`, agent-web `page.js`), so a
-//! figure, a word or a column is written here and nowhere else. Costs is the first page built on it
-//! (`costs::page`).
+//! draws a description with its one drawer (hub-tui `pagedraw.rs`, agent-web `page.js`, and
+//! `markdown` for a file such as the briefing's), so a figure, a word or a column is written here
+//! and nowhere else. Costs is the first page built on it (`costs::page`).
 
 use chrono::{Local, TimeZone};
 use serde::Serialize;
 
 use crate::display::Shown;
 use crate::table::Summary;
+
+pub mod markdown;
 
 /// One section of a page: its layout id (`layout.rs`), its head, and what is under it.
 #[derive(Serialize, Debug, Default)]
@@ -154,6 +156,22 @@ pub struct Ctl {
     /// A watch's pause and quarantine, which pick its buttons.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hold: Option<WatchHold>,
+    /// The board row a backlog row's verbs write (Start, Sooner, Later, Priority, Drop).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub board: Option<BoardAt>,
+}
+
+/// A board row as a board write finds it (profile, project, owner and its line), with the id a
+/// pending button is keyed by, its priority, and whether its `#at/` gate holds it from Start.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct BoardAt {
+    pub profile: String,
+    pub project: String,
+    pub owner: String,
+    pub raw: String,
+    pub id: String,
+    pub priority: String,
+    pub held: bool,
 }
 
 /// What a watch holds now: paused, quarantined, and whether it may be quarantined.
@@ -172,6 +190,7 @@ impl Ctl {
             pr: None,
             count: None,
             hold: None,
+            board: None,
         }
     }
 }
@@ -258,13 +277,16 @@ pub struct Opt {
 }
 
 /// A table: its view keys' prefix and element id on the web (`pre` "" is the tab's own table),
-/// the search box's hint, the view (sort, search, pager; None is a plain list), its columns and
-/// rows, and what shows with no row and under the rows.
+/// the search box's hint, its own head when a section holds more than one table (its state chips
+/// beside it), the view (sort, search, pager; None is a plain list), its columns and rows, and
+/// what shows with no row and under the rows.
 #[derive(Serialize, Debug, Default)]
 pub struct Table {
     pub pre: &'static str,
     pub id: &'static str,
     pub hint: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<Head>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<Summary>,
     pub cols: Vec<Col>,
@@ -350,6 +372,12 @@ pub struct Row {
     /// Whether it opens rows under it: Some(open) for one that does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opens: Option<bool>,
+    /// The record it stands for (a queue item's slug), which the tab's own click and keys act on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// It moves in the table's drag order, between the other rows that do.
+    #[serde(skip_serializing_if = "is_default")]
+    pub drag: bool,
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {

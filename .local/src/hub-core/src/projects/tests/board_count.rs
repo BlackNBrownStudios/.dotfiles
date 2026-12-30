@@ -5,13 +5,13 @@ use crate::flow::tests::{agents, pipe, queue, stages};
 
 const NOW: i64 = 1_794_000_000;
 
-/// A feed of 226 open agent rows, 156 of them not started.
+/// A feed of 156 open agent rows and 90 of the human's.
 fn feed() -> crate::tasks::Feed {
     crate::tasks::Feed {
         totals: Some(crate::tasks::Totals {
-            open: 316,
+            open: 246,
             human: 90,
-            agent: 226,
+            agent: 156,
             board: Some(agents(156)),
             ..Default::default()
         }),
@@ -70,12 +70,12 @@ fn a_card_and_a_chain_node_of_one_name_show_one_figure() {
     let found = clashes(&cards, &chain);
     assert!(found.is_empty(), "one word, two figures: {found:?}");
     let card = cards.iter_mut().find(|c| c.tab == "board").unwrap();
-    assert_eq!((card.title, card.big.full()), ("Tasks", "316"));
+    assert_eq!((card.title, card.big.full()), ("Tasks", "246"));
     // NEGATIVE CONTROL: the same card under the chain's word is a clash.
     card.title = "Board";
     assert_eq!(
         clashes(&cards, &chain),
-        [("Board".to_string(), "316".to_string(), "156".to_string())]
+        [("Board".to_string(), "246".to_string(), "156".to_string())]
     );
 }
 
@@ -92,7 +92,7 @@ fn the_projects_board_count_is_the_chains_board_node_from_one_feed() {
     p.set_board(Some(&feed));
     let j = serde_json::to_value(&p).unwrap();
     assert_eq!(
-        j["board"]["not_started"].as_u64().map(|n| n.to_string()),
+        j["board"]["open"].as_u64().map(|n| n.to_string()),
         node.count,
         "the chip's agent count and the chain's Board node are one figure"
     );

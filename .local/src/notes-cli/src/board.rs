@@ -30,6 +30,7 @@ use crate::md;
 use crate::project_sweep;
 use crate::project_tasks;
 use crate::sheet::{self, V};
+use agent_core::board_feed::tiers;
 use agent_core::board_feed::{self, ProfileTotal, Totals};
 use agent_core::cli::Logger;
 use anyhow::{Context, Result};
@@ -45,10 +46,10 @@ mod ids;
 mod open_of;
 pub use ids::*;
 use open_of::open_parents;
-// The open rows off the open version's board: the feed's `later` (--later) and `waiting` (--waiting).
+// The open rows out of the feed's `rows`: its `later` (--later) and `waiting` (--waiting).
 mod later;
-use later::{off_board, waits};
-// Which rows Today counts, and the test that pins it to the hub's AGENTS chip.
+use later::{later_rows, waiting_rows, waits};
+// Which rows Open counts, and the test that pins it to the hub's OPEN tile.
 mod agent_board;
 // Running (`run:`) vs queued: the split of the totals' `doing`.
 mod running;
@@ -144,27 +145,8 @@ fn counts(open: &[String], lane: Lane, name: &str, dir: &std::path::Path) -> Str
     }
 }
 
-/// `Sprint O/C | Today N | Release epics E | Epic backlog B`, as every surface shows it: the
-/// release windows' rows still open of the rows they hold ([`crate::window::Sprint`], left out
-/// when none counts: no window recorded, or in the totals no project that runs sprints), the agent board's rows
-/// ([`FeedRow::on_agent_board`]), and the human sheet's feature epics aimed at a release and not
-/// ([`crate::epics::strip_counts`]). The one formatter: the feed carries its words (`tiers`, on
-/// the feed and on each project), so hub-core and agent-web show them and format none.
-pub(crate) fn tiers(
-    sprint: crate::window::Sprint,
-    today: usize,
-    (epics, epic_backlog): (usize, usize),
-) -> String {
-    let head = if sprint.committed > 0 {
-        format!("Sprint {}/{} | ", sprint.open, sprint.committed)
-    } else {
-        String::new()
-    };
-    format!("{head}Today {today} | Release epics {epics} | Epic backlog {epic_backlog}")
-}
-
 /// The feed totals of `p`'s projects in [`tiers`]'s words: what `notes doctor` and each
-/// profile's heading on `agent-board.md` show.
+/// profile's heading on `agent-board.md` show. Counted by dispatch's groups, as the feed is, so Open is the bar's.
 pub(crate) fn agent_tiers(p: &config::Profile) -> String {
     let today = chrono::Local::now().date_naive();
     let (mut projects, mut rows) = (Vec::new(), Vec::new());
@@ -176,7 +158,7 @@ pub(crate) fn agent_tiers(p: &config::Profile) -> String {
         projects.push(proj);
         rows.extend(r);
     }
-    totals_tiers(&totals_of(&rows, &projects))
+    totals_tiers(&agent_board::totals(&mut rows, &mut projects))
 }
 
 /// More open `#urgent` rows than this on one agent board, and urgent says nothing about what
@@ -586,6 +568,10 @@ struct FeedProject {
     /// its tasks, and it is carried on the project's [`FeedSprint`], not here.
     #[serde(skip)]
     window: crate::window::WindowRows,
+    /// The open rows of its sheet's `## Waiting` ([`waiting_rows`]): counted with `rows` wherever
+    /// the agent board is, and listed only in [`Feed`]'s `waiting`.
+    #[serde(skip)]
+    waiting: Vec<FeedRow>,
 }
 
 /// The board's one count ([`Totals`], agent-core's, which hub-core reads), counted here: every
@@ -593,16 +579,20 @@ struct FeedProject {
 /// Focus or a closed row, nor a human row held to a later date ([`FeedRow::on_board`]); `agent` is
 /// the agent board dispatch pulls from ([`FeedRow::on_agent_board`]), whose split in `board`
 /// [`agent_board::sort`] fills, and `sprint` the windows of the
-/// projects that run sprints summed ([`tiers`]: `Sprint O/C | Today N | Release epics E | Epic
+/// projects that run sprints summed ([`tiers`]: `Sprint O/C | Open N | Release epics E | Epic
 /// backlog B`).
 fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
+    let board = || {
+        let waiting = projects.iter().flat_map(|p| &p.waiting);
+        rows.iter().chain(waiting)
+    };
     let mut t = Totals {
         epic_open: projects.iter().map(|p| p.wire.epic_open).sum(),
         epic_backlog: projects.iter().map(|p| p.wire.epic_backlog).sum(),
-        agent: rows.iter().filter(|r| r.on_agent_board()).count(),
+        agent: board().filter(|r| r.unstarted()).count(),
         ..Totals::default()
     };
-    for r in rows.iter().filter(|r| r.on_agent_board()) {
+    for r in board().filter(|r| r.unstarted()) {
         profile_total(&mut t, &r.profile).agent += 1;
     }
     for s in projects
@@ -612,9 +602,9 @@ fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
     {
         t.sprint += s;
     }
-    // `open` is `agent + human` by one rule each ([`FeedRow::on_board`]): a human row held to a
+    // `open` is every task, the agent rows started included ([`FeedRow::on_board`]): a human row held to a
     // future `#at/` date and an epic are in the feed (their chips list them) and in no count.
-    for r in rows.iter().filter(|r| r.on_board()) {
+    for r in board().filter(|r| r.on_board()) {
         if r.owner == Some("human") {
             t.human += 1;
             profile_total(&mut t, &r.profile).human += 1;
@@ -670,8 +660,8 @@ struct Feed {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     later: Vec<FeedRow>,
     /// With `--waiting` only: every open row of each sheet's `## Waiting` ([`later::waiting_rows`]), in
-    /// `rows`' shape with `section` `waiting`: rows held off the board until their gates clear.
-    /// Absent when empty; `rows` never holds them.
+    /// `rows`' shape with `section` `waiting`: rows out of the list to work from until their gates
+    /// clear. `totals` counts them on every feed. Absent when empty; `rows` never holds them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     waiting: Vec<FeedRow>,
     /// One line per open release window ([`sprint_lines`]), the words every surface shows beside
@@ -1147,7 +1137,8 @@ fn is_epic(line: &str) -> bool {
     crate::projects::row_type_area(line).is_some_and(|(t, _)| t == "epic")
 }
 
-/// Every open row of one project dir ([`open_rows_for_dir`]) and its project entry. Split from
+/// Every open row of one project dir ([`open_rows_for_dir`]) and its project entry, which holds
+/// the rows its sheet keeps in `## Waiting`. Split from
 /// [`print_json`] to test without a vault.
 fn feed_for_dir(
     profile: &str,
@@ -1165,7 +1156,10 @@ fn feed_for_dir(
     let (epic_open, epic_backlog) = crate::epics::strip_counts(dir);
     let window = window_rows(dir, version.as_deref());
     let sprint = window.as_ref().map(|w| crate::window::sprint_of(&w.tasks));
-    let agent_open = rows.iter().filter(|r| r.on_agent_board()).count();
+    let waiting = waiting_rows(profile, project, dir, today);
+    let agent_open = (rows.iter().chain(&waiting))
+        .filter(|r| r.unstarted())
+        .count();
     let tiers_line = tiers(
         sprint.unwrap_or_default(),
         agent_open,
@@ -1190,6 +1184,7 @@ fn feed_for_dir(
         automation: true,
         runs_sprints: crate::window::runs_sprints(dir),
         window: window.unwrap_or_default(),
+        waiting,
     };
     (proj, rows)
 }

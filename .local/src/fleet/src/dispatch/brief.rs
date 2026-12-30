@@ -1,9 +1,9 @@
-//! The prompt a queue item's session starts on (plan P233): start.sh's brief builders. A start in
+//! The prompt a queue item's session starts on (plan P233): the start's brief builders. A start in
 //! plan mode gets its task as typed and a oneshot one its kind's entry skill; a trainee, a cloud
 //! session, a resumed thread and a parked PR's fix or land try each get a brief of their own.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); both read the item on stdin:
-//! item-brief --harness H --tries N --codex-sessions DIR   the item's whole brief on harness H, N the tries a parked PR gets (start.sh item_brief)
+//! item-brief --harness H --tries N --codex-sessions DIR   the item's whole brief on harness H, N the tries a parked PR gets (startrun.rs brief)
 //! partial-waits                the PRs a parked partial's final landing waits on, space-joined; exit 1 when none (adopt.sh partial_waits_on)
 //! partial-left                 the PRs a partial has still to land, space-joined (adopt.sh, settle.sh)
 
@@ -12,7 +12,7 @@ use super::ladder::{harness_flag, harness_map};
 use super::lanepick::row_head;
 use super::locks::{partial_rest, words};
 use super::op::{item, text_out, verdict, Ops};
-use super::routing::{is_canary, last_thread};
+use super::routing::last_thread;
 use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
 use super::trainee_gate::{kind_or, Gate};
@@ -35,18 +35,9 @@ pub(super) const OPS: &Ops = &[
         &["--harness", "--tries", "--codex-sessions"],
         0,
         |c| {
-            let it = item(c)?;
-            let map = harness_map(&sys::harnesses());
-            let s = Start {
-                it: &it,
-                slug: key_text(&it, "slug"),
-                tags: format!(" {} ", key_text(&it, "tags")),
-                harness: need(c, "--harness")?,
-                map: &map,
-                tries: need(c, "--tries")?,
-                threads: Path::new(need(c, "--codex-sessions")?),
-            };
-            Ok(text_out(&s.brief()?.join("\n")))
+            let (h, tries) = (need(c, "--harness")?, need(c, "--tries")?);
+            let threads = Path::new(need(c, "--codex-sessions")?);
+            Ok(text_out(&item_brief(&item(c)?, h, tries, threads)?))
         },
     ),
     ("partial-waits", &[], 0, |c| {
@@ -501,6 +492,26 @@ struct Shape {
     human: &'static str,
 }
 
+/// A start's whole brief for the item on `harness`, its lines joined.
+pub(super) fn item_brief(
+    it: &Value,
+    harness: &str,
+    tries: &str,
+    threads: &Path,
+) -> Result<String, String> {
+    let map = harness_map(&sys::harnesses());
+    let s = Start {
+        it,
+        slug: key_text(it, "slug"),
+        tags: format!(" {} ", key_text(it, "tags")),
+        harness,
+        map: &map,
+        tries,
+        threads,
+    };
+    Ok(s.brief()?.join("\n"))
+}
+
 /// One start of an item: the item, the harness it runs on, and the settings the brief names.
 struct Start<'a> {
     it: &'a Value,
@@ -546,7 +557,7 @@ impl Start<'_> {
 
     fn brief(&self) -> Result<Vec<String>, String> {
         let it = self.it;
-        if is_canary(it) || self.tagged("trainee-review") || self.tagged("validate") {
+        if self.tagged("trainee-review") || self.tagged("validate") {
             let mut out = vec![self.task()];
             if self.tagged("trainee-batch") && self.headless() {
                 out.extend(batch_headless(&self.slug));

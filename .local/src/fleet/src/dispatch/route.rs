@@ -20,7 +20,7 @@ use super::lease::{Lease, Ties};
 use super::op::{int, line, lines, Ops};
 use super::pace::{has_tag, num};
 use super::place::{Table, UNREACHABLE};
-use super::routing::{agent, is_canary, Pass, Router};
+use super::routing::{agent, Pass, Router};
 use super::stack::stack_dir;
 use super::startrows::item_units;
 use super::{key_text, sys, worker};
@@ -53,6 +53,30 @@ pub(super) struct Placer {
     scope: Box<dyn Fn() -> bool>,
     /// Whether this machine holds a checkout an open PR's worktree can be cut from.
     holds_pr: HoldsPr,
+}
+
+/// Why a machine (empty: this one) cannot push the item's change: it is tagged needs:workflow-scope
+/// and the machine's gh token lacks that scope (`scope` for this one), `ghwf` in a worker's kit.
+pub(super) fn workflow_scope_why(
+    t: &Table,
+    it: &Value,
+    host: &str,
+    scope: &dyn Fn() -> bool,
+) -> Option<String> {
+    if !has_tag(it, "needs:workflow-scope") {
+        return None;
+    }
+    let holds = if host.is_empty() {
+        scope()
+    } else {
+        t.kit_now(host).is_some_and(|k| has_word(&k, "ghwf"))
+    };
+    let at = if host.is_empty() {
+        "this machine"
+    } else {
+        host
+    };
+    (!holds).then(|| format!("its work may change .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and {at} has none"))
 }
 
 /// route_place's answer.
@@ -166,30 +190,15 @@ impl Placer {
     }
 
     /// Why this machine cannot cut the item's worktree: no checkout at the repo its project maps, or
-    /// none of the open PR's repo it is stacked on. A project that maps none is start_fresh's to
+    /// none of the open PR's repo it is stacked on. A project that maps none is startfresh.rs's to
     /// refuse. The disk, not the roster: razer-laptop held the lease with no unity-core clone and
     /// each pass started one there, 60 failed runs in two days (ar-7614).
     pub(super) fn own_checkout_why(&self) -> Option<String> {
         checkout_why(&self.it, &self.dir, &*self.holds_pr)
     }
 
-    /// Why a machine (empty: this one) cannot push the item's change: it is tagged
-    /// needs:workflow-scope and the machine's gh token lacks that scope, `ghwf` in a worker's kit.
     pub(super) fn workflow_scope_why(&self, host: &str) -> Option<String> {
-        if !has_tag(&self.it, "needs:workflow-scope") {
-            return None;
-        }
-        let holds = if host.is_empty() {
-            (self.scope)()
-        } else {
-            self.t.kit_now(host).is_some_and(|k| has_word(&k, "ghwf"))
-        };
-        let at = if host.is_empty() {
-            "this machine"
-        } else {
-            host
-        };
-        (!holds).then(|| format!("its work may change .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and {at} has none"))
+        workflow_scope_why(&self.t, &self.it, host, &*self.scope)
     }
 
     /// Whether the worker's probed kit says its gh token holds the workflow scope.
@@ -213,7 +222,7 @@ impl Placer {
     /// The machines provisioned for the item, in the inventory's order, this one last when the
     /// roster does not list it, for a start on `agent` (host_agent). An item tied to a lease has one
     /// taker at most, its holder. With `first`, only the machines whose `first` names a class of the
-    /// item: its own canary, or a trainee floor start.
+    /// item: a trainee floor start.
     fn takers(&self, agent: Option<&str>, first: bool) -> Vec<String> {
         self.takers_with(agent, first, false)
     }
@@ -259,11 +268,10 @@ impl Placer {
 
     /// The classes a roster row's `first` may name that the item is of.
     fn first_classes(&self) -> Vec<&'static str> {
-        let of = [
-            ("canary", is_canary(&self.it)),
-            ("trainee", self.pass.floor.is_some()),
-        ];
-        of.iter().filter(|(_, is)| *is).map(|(c, _)| *c).collect()
+        match self.pass.floor {
+            Some(_) => vec!["trainee"],
+            None => vec![],
+        }
     }
 
     /// Whether this machine may take the item: it has a checkout here, a harness it runs (it alone
@@ -700,13 +708,11 @@ pub(super) mod tests {
 
     #[test]
     fn only_a_first_machine_of_the_item_s_class_is_offered_ahead() {
-        let mut p = placer(r#"{"from":"canary"}"#);
-        p.t.roster[2].put("first", v(r#"["canary"]"#));
-        assert_eq!(p.takers(Some("claude"), true), ["w2"]);
-        p.it = v("{}");
+        let mut p = placer("{}");
+        p.t.roster[2].put("first", v(r#"["trainee"]"#));
         assert!(p.takers(Some("claude"), true).is_empty());
         p.pass.floor = Some(String::new());
-        assert!(p.takers(Some("claude"), true).is_empty());
+        assert_eq!(p.takers(Some("claude"), true), ["w2"]);
     }
 
     #[test]

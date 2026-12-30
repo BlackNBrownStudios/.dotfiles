@@ -20,7 +20,7 @@ const RUNS_PRE = "b";
 const RUNS_HINT = "search, or repo:binks state:red owner:agent-3 workflow:Tests release:v1";
 // Which folds are open on Infra's CI tables (a run's steps and coverage), so a repaint keeps them.
 const CI_OPEN = {};
-const BLD_COLS = { started: ["started", "n"], state: ["state"], repo: ["repo"], workflow: ["workflow"], class: ["class"], branch: ["branch"], took: ["took", "n"], usual: ["usual", "n"], eta: ["eta", "n"], owner: ["owner"], release: ["release"] };
+const BLD_COLS = { started: ["started", "n"], state: ["state"], repo: ["repo"], workflow: ["workflow"], class: ["class"], branch: ["branch"], took: ["took", "n"], usual: ["usual", "n"], eta: ["eta", "n"], owner: ["owner"], release: ["release"], title: ["change"] };
 // A workflow's usual time as "median/p90", "-" below the runs a median needs.
 const usualText = (u) => (u ? `${secs(u.median)}/${secs(u.p90)}` : "-");
 // A running run's expected end, or once passed how far past it (a past clock reads as on time).
@@ -59,11 +59,12 @@ function runsTable(o) {
     const open = bldKey(r) === t.sel, L = tblLinks(t.data.table, n);
     const wait = r.state === "queued" ? `wait ${secs(r.took)}` : secs(r.took);
     const tr = `<tr class="br${open ? " sel" : ""}" data-bkey="${esc(bldKey(r))}">` +
-      `<td class="n">${when(r.started)}</td><td>${statePill(r.state, r.level)}</td><td>${tblLink(L.repo, r.repo)}</td>` +
+      `<td class="n">${when(r.started)}</td><td>${statePill(r.state, r.level)}</td><td>${tblLink(L.repo, r.project || r.repo)}</td>` +
       `<td class="wrap">${tblLink(L.workflow, r.name || r.workflow)}</td><td class="muted">${esc(r.class || "-")}</td><td class="wrap muted">${esc(r.branch)}</td><td class="n">${wait}</td>` +
       `<td class="n muted">${usualText(r.usual)}</td><td class="n">${runEta(r.eta)}</td>` +
-      `<td class="muted">${esc(r.owner || "-")}</td><td class="muted">${r.release ? `<a href="${esc(r.release.href)}" title="this release as a pipeline">${esc(r.release.tag)}</a>` : "-"}</td></tr>`;
-    return open ? tr + `<tr class="wdet"><td colspan="11">${runDetail(r, t, folds)}</td></tr>` : tr;
+      `<td class="muted">${esc(r.owner || "-")}</td><td class="muted">${r.release ? `<a href="${esc(r.release.href)}" title="this release as a pipeline">${esc(r.release.tag)}</a>` : "-"}</td>` +
+      `<td class="wrap muted" title="${esc(shownFull(r.title))}">${esc(r.title?.text || "-")}</td></tr>`;
+    return open ? tr + `<tr class="wdet"><td colspan="12">${runDetail(r, t, folds)}</td></tr>` : tr;
   }
 
   function body(d) {
@@ -531,7 +532,7 @@ const cas = tblTab({
 });
 const shutSuite = () => Object.assign(cas, { run: null, tier: "", suite: "", key: null, data: null, err: null });
 
-const TST_COLS = { state: ["state"], tier: ["tier"], suite: ["suite"], tests: ["tests", "n"], failed: ["failed", "n"], quarantined: ["quarantined", "n"], skipped: ["skipped", "n"], time: ["time", "n"] };
+const TST_COLS = { state: ["state"], tier: ["tier"], suite: ["suite"], tests: ["tests", "n"], failed: ["failed", "n", true], quarantined: ["quarantined", "n"], skipped: ["skipped", "n"], time: ["time", "n"] };
 // A suite is opened by its run, tier and file: two lanes can run a file of the same name.
 const tstKey = (run, r) => `${run.id}|${r.tier}|${r.suite}`;
 // A dotted name (Playground.PlayTests.Suite.Case) has no space to wrap at, so one long name pushed

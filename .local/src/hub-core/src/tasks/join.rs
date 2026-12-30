@@ -19,7 +19,7 @@ use super::{Feed, Row};
 use crate::display::Shown;
 use crate::intake_review::Line;
 use crate::queue::{Candidate, Item, State};
-use agent_core::board_count::row_key;
+use agent_core::board_count::{row_key, STARTED};
 
 /// The label vocabulary of a task, one name each, as a query key (`stage:running`): the columns
 /// `tasks::Row` answers that name a label. Any other tag stays `tag:<x>`.
@@ -148,9 +148,33 @@ fn put_candidate(r: &mut Row, cands: &HashMap<(String, String), &Candidate>) {
     let (Some(p), Some(id)) = (r.project.as_deref(), r.id.as_deref()) else {
         return;
     };
-    let Some(c) = cands.get(&row_key(p, id)) else {
-        return;
+    if let Some(c) = cands.get(&row_key(p, id)) {
+        ranked(r, c);
+    }
+}
+
+/// A candidate as the board row it ranks, for a reader that has the snapshot and no feed (the hub
+/// TUI's backlog fold).
+pub fn candidate_row(c: &Candidate) -> Row {
+    let mut r = Row {
+        profile: c.profile.clone(),
+        project: Some(c.project.clone()).filter(|p| !p.is_empty()),
+        owner: Some(c.owner.clone()).filter(|o| !o.is_empty()),
+        id: Some(c.key.clone()).filter(|k| !k.is_empty()),
+        title: Shown::title(&c.title()),
+        priority: c.priority.clone(),
+        raw_line: c.raw_line.clone(),
+        stage: "backlog".into(),
+        state: "open".into(),
+        ..Row::default()
     };
+    ranked(&mut r, c);
+    r
+}
+
+/// What a candidate adds to its row: why it ranks there, the verdict, its blocks, its rank and how
+/// it would start.
+fn ranked(r: &mut Row, c: &Candidate) {
     r.why = (!c.why.is_empty()).then(|| c.why.clone());
     r.verdict = Some(c.verdict.clone()).filter(|s| !s.is_empty());
     r.blocked = c.blocked.clone();
@@ -302,9 +326,9 @@ pub const SOURCED: [&str; 3] = ["inbox", "backlog", "done"];
 /// feed's local day. None for an id that is no stage.
 pub fn preset(stage: &str, today: &str) -> Option<String> {
     Some(match stage {
-        // The agent rows nothing has picked up (`Totals::board`'s `not_started`), one that cannot
-        // start yet included; never one a `run:` marker says is doing with no live item behind it.
-        "backlog" => "stage:backlog owner:agent -state:doing".to_string(),
+        // The agent rows with no queue item, one that cannot start yet included; never one its
+        // sheet marks as worked with no live item behind it.
+        "backlog" => format!("stage:backlog owner:agent -state:{STARTED}"),
         "done" => format!("stage:done closed:{today}"),
         "active" => ACTIVE.map(|s| format!("stage:{s}")).join(" "),
         s if PRESET_STAGES.contains(&s) => format!("stage:{s}"),
@@ -333,20 +357,36 @@ pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<Str
 /// and running, what it waits on, its own session's CI word, and the stuck word when it is stuck.
 /// The words are `QueueRow`'s cells, so the two never say it differently.
 pub fn with_queue(rows: &mut [Row], queue: &[crate::queue::QueueRow]) {
-    use crate::table::Row as _;
     let by: HashMap<&str, &crate::queue::QueueRow> =
         queue.iter().map(|q| (q.item.slug.as_str(), q)).collect();
     for r in rows {
-        let Some(q) = r.queue_item.as_deref().and_then(|s| by.get(s)) else {
-            continue;
-        };
-        r.order = q.start.map(|n| n as u64);
-        r.r#in = q.timing.in_state;
-        r.run = q.timing.run;
-        r.hold = q.val("hold").shown().map(|h| Shown::note(&h));
-        r.ci = q.val("ci").shown();
-        r.stuck = q.stuck().then(|| q.state_word().to_string());
+        if let Some(q) = r.queue_item.as_deref().and_then(|s| by.get(s)) {
+            put_queue(r, q);
+        }
     }
+}
+
+/// A queue row as its task row, for a reader that has the queue and no board feed (the hub TUI's
+/// items table, `flow::items`).
+pub fn queue_row(q: &crate::queue::QueueRow) -> Row {
+    let mut r = item_row(q.item, &HashMap::new());
+    put_queue(&mut r, q);
+    r
+}
+
+fn put_queue(r: &mut Row, q: &crate::queue::QueueRow) {
+    use crate::table::Row as _;
+    r.order = q.start.map(|n| n as u64);
+    r.r#in = q.timing.in_state;
+    r.run = q.timing.run;
+    r.hold = q.val("hold").shown().map(|h| Shown::note(&h));
+    r.ci = q.val("ci").shown();
+    r.stuck = q.stuck().then(|| q.state_word().to_string());
+    r.stuck_why = q
+        .stuck()
+        .then(|| q.state_why())
+        .flatten()
+        .map(|w| Shown::note(&w));
 }
 
 #[cfg(test)]
@@ -742,10 +782,10 @@ mod tests {
         let f = feed(vec![board("ar-1", "open"), board("ar-2", "open")], vec![]);
         let items = [item("a", State::Running, Some("ar-2"))];
         let rows = run(&f, &items, &[line("- x")], &[]);
-        let v = View::new::<Row>("stage:running", "all", "", "");
+        let v = View::new::<Row>("stage:running", "", "", "");
         let keys: Vec<String> = v.apply(&rows).iter().map(|r| r.key()).collect();
         assert_eq!(keys, ["ar-2"]);
-        let v = View::new::<Row>("stage:inbox", "all", "", "");
+        let v = View::new::<Row>("stage:inbox", "", "", "");
         assert_eq!(v.apply(&rows).len(), 1);
     }
 

@@ -565,22 +565,22 @@ EOF
   # vq <slug> <after> -> a queued validate item
   vq() { started_item "$1" '' '' '' auto:validate queued; sed -i "s/^---\$/tags: validate\n${2:+after: $2\n}---/" "$(qitem queued "$1")"; }
   vq validate-none ''
-  run cmd_start --item validate-none
+  run start_session --item validate-none
   assert_failure 2
   assert_output --partial 'validate-none is a validate item whose after: names no author item but itself'
   vq validate-self validate-self
-  run cmd_start --item validate-self
+  run start_session --item validate-self
   assert_failure 2
   assert_output --partial 'validate-self is a validate item whose after: names no author item but itself'
   vq validate-fix-crash-01234567 fix-crash
-  run cmd_start --server default --session s9 --cwd "$SANDBOX/repos/game" --resume abc-123 --item validate-fix-crash-01234567
+  run start_session --server default --session s9 --cwd "$SANDBOX/repos/game" --resume abc-123 --item validate-fix-crash-01234567
   assert_failure 2
   assert_output --partial 'validates fix-crash, which conversation abc-123 worked: a second agent validates it, never its author'
-  run cmd_start --server lab --session game-agent-9 --cwd "$SANDBOX/repos/game" --resume other-1 --item validate-fix-crash-01234567
+  run start_session --server lab --session game-agent-9 --cwd "$SANDBOX/repos/game" --resume other-1 --item validate-fix-crash-01234567
   assert_failure 2
   assert_output --partial 'validates fix-crash, whose session is lab:game-agent-9'
   # A fresh start is a new conversation: the check passes it on (here to the after: hold).
-  run cmd_start --item validate-fix-crash-01234567
+  run start_session --item validate-fix-crash-01234567
   refute_output --partial 'never its author'
   assert_not_called 'claude --resume abc-123'
 }
@@ -796,4 +796,20 @@ CALLERS
     --cwd "$SANDBOX/repos/game" --resume conv-b --item both
   assert_success
   assert_called 'AGENT_QUEUE_ITEM=both '
+}
+
+# ar-12195: origin hand makes an interactive session the human's (agent-core caller.rs), so a resume of a fleet item must
+# not record it, and a resume of the human's own item must keep it.
+@test "start --resume records origin resume on a dispatched item and keeps hand on the human's" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$NOTES_FIXTURE/tmux.sessions.default"
+  local want
+  for want in run:resume hand:hand; do
+    agent-queue add --project game --running --slug "rs-${want%%:*}" "rs" >/dev/null
+    agent-queue set "rs-${want%%:*}" "origin=${want%%:*}" >/dev/null
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --server default --session "s-${want%%:*}" \
+      --cwd "$SANDBOX/repos/game" --resume "conv-${want%%:*}" --item "rs-${want%%:*}"
+    assert_success
+    assert_equal "${want%%:*} $(qfield "$(qitem running "rs-${want%%:*}")" origin)" "${want%%:*} ${want##*:}"
+  done
 }

@@ -208,14 +208,13 @@ pub(super) fn focus_rows(
 /// What a [`print_json`] read thread that panicked leaves: the feed is not printed half-read.
 const JOIN_PANICKED: &str = "a notes board --json read panicked";
 
-/// One project's share of [`print_json`]'s feed: its entry, its rows open, closed, later and
-/// waiting, and the `#of/` parents its closed and open rows count toward.
+/// One project's share of [`print_json`]'s feed: its entry (which holds its waiting
+/// rows), its rows open, closed and later, and the `#of/` parents its closed and open rows count toward.
 struct Part {
     fp: FeedProject,
     rows: Vec<FeedRow>,
     done: Vec<FeedRow>,
     later: Vec<FeedRow>,
-    waiting: Vec<FeedRow>,
     closed_of: Vec<String>,
     open_of: Vec<String>,
 }
@@ -226,7 +225,7 @@ struct Part {
 fn project_part(
     (name, proj, dir, today): (&str, &str, &std::path::Path, chrono::NaiveDate),
     done_days: Option<i64>,
-    off: (bool, bool),
+    with_later: bool,
 ) -> Part {
     let window = done_days.map_or(Closed::Sheet, Closed::Last);
     std::thread::scope(|s| {
@@ -238,7 +237,7 @@ fn project_part(
             Some(_) => done_for_dir(name, proj, dir, today, Closed::Sheet),
         });
         let rolled = s.spawn(|| done_for_dir(name, proj, dir, today, Closed::Rolled));
-        let off = s.spawn(|| off_board((name, proj, dir, today), off));
+        let later = with_later.then(|| s.spawn(|| later_rows(name, proj, dir, today)));
         let open_of = s.spawn(|| open_parents(dir));
         let (fp, rows) = feed_for_dir(name, proj, dir, today);
         let done = done.join().expect(JOIN_PANICKED);
@@ -252,13 +251,11 @@ fn project_part(
             .flat_map(|r| r.tags.iter().filter_map(|t| t.strip_prefix("of/")))
             .map(str::to_lowercase)
             .collect();
-        let (later, waiting) = off.join().expect(JOIN_PANICKED);
         Part {
             fp,
             rows,
             done,
-            later,
-            waiting,
+            later: later.map_or_else(Vec::new, |h| h.join().expect(JOIN_PANICKED)),
             closed_of,
             open_of: open_of.join().expect(JOIN_PANICKED),
         }
@@ -290,40 +287,29 @@ pub fn print_json(done_days: Option<i64>, with_later: bool, with_waiting: bool) 
             .filter_map(|(proj, summary)| Some((proj, summary.parent()?.to_path_buf())))
             .collect();
         let parts: Vec<Part> = std::thread::scope(|s| {
-            let off = (with_later, with_waiting);
             let handles: Vec<_> = (dirs.iter())
                 .map(|(proj, dir)| {
                     let at = (name.as_str(), proj.as_str(), dir.as_path(), today);
-                    s.spawn(move || project_part(at, done_days, off))
+                    s.spawn(move || project_part(at, done_days, with_later))
                 })
                 .collect();
             (handles.into_iter())
                 .map(|h| h.join().expect(JOIN_PANICKED))
                 .collect()
         });
-        for mut part in parts {
-            for e in part.closed_of {
-                *feed.closed_of.entry(e).or_default() += 1;
-            }
-            for e in part.open_of {
-                *feed.open_of.entry(e).or_default() += 1;
-            }
-            part.fp.automation = automation;
-            let off = part.later.iter_mut().chain(&mut part.waiting);
-            for r in part.rows.iter_mut().chain(&mut part.done).chain(off) {
-                r.automation = automation;
-            }
-            feed.projects.push(part.fp);
-            feed.rows.extend(part.rows);
-            feed.done.extend(part.done);
-            feed.later.extend(part.later);
-            feed.waiting.extend(part.waiting);
+        for part in parts {
+            add_part(&mut feed, part, automation);
         }
     }
     // Newest close first across every project; equal days keep feed order.
     feed.done
         .sort_by_key(|r| std::cmp::Reverse(r.closed.clone()));
-    feed.totals = agent_board::totals(&mut feed.rows, &feed.projects);
+    feed.totals = agent_board::totals(&mut feed.rows, &mut feed.projects);
+    if with_waiting {
+        feed.waiting = (feed.projects.iter_mut())
+            .flat_map(|p| std::mem::take(&mut p.waiting))
+            .collect();
+    }
     feed.tiers = totals_tiers(&feed.totals);
     feed.inbox = waiting_of(&feed.projects);
     let now = Local::now().naive_local();
@@ -333,6 +319,25 @@ pub fn print_json(done_days: Option<i64>, with_later: bool, with_waiting: bool) 
         .collect();
     println!("{}", serde_json::to_string(&feed)?);
     Ok(0)
+}
+
+/// Fold one project's `part` into `feed`, every row marked with its profile's `automation`.
+fn add_part(feed: &mut Feed, mut part: Part, automation: bool) {
+    for e in part.closed_of {
+        *feed.closed_of.entry(e).or_default() += 1;
+    }
+    for e in part.open_of {
+        *feed.open_of.entry(e).or_default() += 1;
+    }
+    part.fp.automation = automation;
+    let off = part.later.iter_mut().chain(&mut part.fp.waiting);
+    for r in part.rows.iter_mut().chain(&mut part.done).chain(off) {
+        r.automation = automation;
+    }
+    feed.projects.push(part.fp);
+    feed.rows.extend(part.rows);
+    feed.done.extend(part.done);
+    feed.later.extend(part.later);
 }
 
 /// What waits on the human across `projects`: the outbox (one file every profile resolves, so each

@@ -58,7 +58,7 @@ real_epic_board() {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug d "research(game): which engine"
   stub wt 'echo "game-d"'
-  cmd_start --item d >/dev/null
+  start_session --item d >/dev/null
   agent-queue set d report="$SANDBOX/doc.md" ask=abc123
   run cmd_reap
   assert_success
@@ -71,7 +71,7 @@ real_epic_board() {
   agent-queue add --project game --slug d "research(game): which engine"
   agent-queue add --project game --slug validate-d-abc12345 "review d" >/dev/null
   stub wt 'echo "game-d"'
-  cmd_start --item d >/dev/null
+  start_session --item d >/dev/null
   agent-queue set d report="$SANDBOX/doc.md" open_pr=o/game#12 validate=validate-d-abc12345 >/dev/null
   run cmd_reap
   assert_success
@@ -84,7 +84,7 @@ real_epic_board() {
   for s in 1 2; do
     stub wt "echo game-r$s"
     agent-queue add --project game --slug "r$s" --tags "red cause:c0ffee0$s" "fix(runner): gc is FAILED" >/dev/null
-    cmd_start --item "r$s" >/dev/null
+    start_session --item "r$s" >/dev/null
     agent-queue set "r$s" report="$SANDBOX/doc.md" >/dev/null
   done
   printf 'red cause:c0ffee01\tgc\nred cause:c0ffee02\tci\n' > "$NOTES_FIXTURE/causes"

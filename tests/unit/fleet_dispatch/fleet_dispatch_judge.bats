@@ -315,7 +315,7 @@ judge_n() {
 
 @test "end-reasons.sh: the ends that say nothing about the model, one list for every reader" {
   . "$REPO_ROOT/.local/lib/end-reasons.sh"
-  assert_equal "$(unrated_json)" '["refused","limit","provider","cut","handoff","landed_by_other"]'
+  assert_equal "$UNRATED_ENDS" 'refused limit provider cut handoff landed_by_other'
 }
 
 @test "judged_keys: a failure expires the row's verdicts; DISPATCH_FIX_TRIES since its last cleared hold it" {
@@ -586,7 +586,7 @@ judge_n() {
   printf '# pp\n\nepic: gm-1\n\n## Phases\n\n- [x] P1 done (#1)\n- [ ] P2 two\n' > "$SANDBOX/pp.md"
   row game agent 'plan pp' '- [ ] plan pp: run its open phases #low <!-- id:gm-7 -->'
   board_row game agent gm-7 '[]' "$(jq -cn --arg d "$(plan_row_task "$SANDBOX/pp.md")" '[$d]')"
-  # Called, not run: PROMOTED is what a caller (cmd_start, pull-after) reads after it.
+  # Called, not run: PROMOTED is what a caller (start_session, pull-after) reads after it.
   promote "$(jq -cn '{profile: "bnb", project: "game", owner: "agent", key: "gm-7"}')" "" "plan pp: run its open phases" > "$SANDBOX/out" ||
     fail "promote failed: $(cat "$SANDBOX/out")"
   grep -qF 'queued game: gm-7' "$SANDBOX/out" || fail "no queued line: $(cat "$SANDBOX/out")"

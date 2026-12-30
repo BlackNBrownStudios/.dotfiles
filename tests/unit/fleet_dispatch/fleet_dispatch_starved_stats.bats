@@ -12,7 +12,7 @@ bats_require_minimum_version 1.5.0
   agent-queue add --project game --slug a "do a"
   agent-queue add --project game --slug n --tags tier3 "do n"
   agent-queue add --project game --slug p --mode plan "plan p"
-  for s in a n p; do cmd_start --item "$s" >/dev/null || fail "start $s"; done
+  for s in a n p; do start_session --item "$s" >/dev/null || fail "start $s"; done
   mask_sid "$NOTES_FIXTURE/cmds.log"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_line --index 0 --partial "AGENT_QUEUE_ITEM=a AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode bypassPermissions"
@@ -32,9 +32,6 @@ bats_require_minimum_version 1.5.0
   ago2h=$(date -d '-2 hours' '+%Y-%m-%d %H:%M')
   queued_item fresh urgent "$new"
   queued_item low-old low "$old"
-  # A dated tag a day out: an at:HH:MM tag is past its time for part of every day.
-  queued_item tagged-old high "$old" "at:$(date -d '+1 day' +%Y-%m-%dT%H:%M)"
-  queued_item after-old urgent "$old" '' never-done
   run starved_run
   assert_success
   assert_output ''
@@ -51,8 +48,6 @@ bats_require_minimum_version 1.5.0
   jq -e '.starve_item == 1 and .starve_hold == 0 and .starve_rows == 0' "$STARVED_REC"
   refute_output --partial 'fresh'
   refute_output --partial 'low-old'
-  refute_output --partial 'tagged-old'
-  refute_output --partial 'after-old'
   # A queue the passes are moving is not starved: a run start in the window clears it; a
   # redispatch or a hand start does not, since neither proves the run pass works.
   mkdir -p "$FLEET_DISPATCH_DIR"

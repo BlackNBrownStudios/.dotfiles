@@ -486,6 +486,7 @@ impl CostsView {
             fold: layout::FOLD_ROWS,
             cursor: (b.day.table.is_none() && self.sess_at > 0)
                 .then(|| ("costs-grp", self.sess_at - 1)),
+            keyed: None,
             at: Default::default(),
         };
         let mut out = vec![innertabs::strip(tab, self.inner, &b.amber, p, w)];

@@ -6,7 +6,7 @@
 load 'common'
 
 # agy_ready -- an allowlisted agy harness in lane sandbox "pub" (which masks ~/), its stubbed agy on
-# PATH, and fix-menu a canary of it.
+# PATH, and fix-menu a trainee row of it.
 agy_ready() {
   harness_ready
   harness_sandboxed paid
@@ -17,7 +17,7 @@ agy_ready() {
   cp "$REPO_ROOT/.local/bin/agent-agy" "$SANDBOX/bin/agent-agy"   # copied, never linked (helpers/sandbox.bash)
   mkdir -p "$SANDBOX/src/agent-run/harnesses" && ln -sf "$REPO_ROOT/.local/src/agent-run/harnesses/agy.sh" "$SANDBOX/src/agent-run/harnesses/agy.sh"   # agent-agy sources it for agy_tmp_prune
   mkdir -p "$HOME/.local/lib" && cp "$REPO_ROOT/.local/lib/agy-result.jq" "$HOME/.local/lib/agy-result.jq"   # item-end reads it at its default path
-  canary_item fix-menu c-7
+  trainee_item fix-menu agy flash
   git init -q "$SANDBOX/repos/game"
 }
 
@@ -94,7 +94,7 @@ trainee_start_ready() {
   harness_ready
   harness_set --arg d "$SANDBOX/oc-public" '.harnesses.paid.projects = ["game"] | .harnesses.paid.config_dir = $d'
   harness_sandboxed paid
-  canary_item fix-menu c-1
+  trainee_item fix-menu paid glm
   local repo="$SANDBOX/repos/game" other="$SANDBOX/other-repo"
   git init -q "$repo" && git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   git init -q "$other" && git -C "$other" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
@@ -146,7 +146,7 @@ trainee_start_ready() {
   assert_not_called 'opencode run'
   # Positive control: in its own repo, sandboxed, it starts, and no Claude Code or above-worktree rules load.
   harness_sandboxed paid
-  canary_item fix-menu c-1
+  trainee_item fix-menu paid glm
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
   assert_success
   assert_called "OPENCODE_CONFIG_DIR=$(printf '%q' "$SANDBOX/oc-public") OPENCODE_DISABLE_CLAUDE_CODE=1 OPENCODE_DISABLE_PROJECT_CONFIG=1"
@@ -159,7 +159,7 @@ trainee_start_ready() {
   harness_sandboxed paid
   ln -s "$SANDBOX/eval-paid.json" "$SANDBOX/paid-link.json"
   harness_set --arg c "$SANDBOX/paid-link.json" '.harnesses.paid.config = $c'
-  canary_item fix-menu c-7
+  trainee_item fix-menu paid glm
   git init -q "$SANDBOX/repos/game"
   export LITELLM_MASTER_KEY=sk-master
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
@@ -211,7 +211,7 @@ trainee_start_ready() {
   FLEET_TOOL_STUBS="$pane" PATH="$pane:$PATH" bash -c "${line#* :: }" >/dev/null
   run cat "$pane/log"
   assert_line --index 0 'srt key=none'
-  assert_line --index 1 'fleet-dispatch trainee-review fix-menu'
+  assert_line --index 1 'fleet-dispatch direct-land fix-menu --rc 0'
   assert_line --index 2 'srt key=none'
   # It trusts the pane's own directory for that session alone, or it sits on agy's trust prompt (ar-12005).
   assert_line --index 3 "agy tui --settings {\"trustedWorkspaces\":[\"$PWD\"]} --conversation 8138a473-5239-47fc-afb9-b84f14384328"
@@ -238,19 +238,14 @@ trainee_start_ready() {
   assert_not_called 'wt new'
 }
 
-@test "a sandboxed harness refuses an item that is not a canary, a non-opencode harness holds no sandbox, and a missing srt starts nothing" {
+@test "a sandboxed harness refuses an item that is neither promoted nor a trainee row, a non-opencode harness holds no sandbox, and a missing srt starts nothing" {
   harness_ready
   harness_set --arg d "$SANDBOX/oc-public" '.harnesses.paid.projects = ["game"] | .harnesses.paid.config_dir = $d'
   harness_sandboxed paid
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
   assert_failure 2
-  assert_output --partial 'paid runs in a sandbox that sees its worktree alone, so it takes only a canary item with its task id (canary:), a class promoted for it or a trainee row, and lanes.yaml has no trainee: lane (model-lane trainee) (fix-menu)'
-  # A canary tag without its task id is refused too: the score step would have nothing to score.
-  agent-queue set fix-menu from=canary tags=canary >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
-  assert_failure 2
-  assert_output --partial 'takes only a canary item with its task id'
-  canary_item fix-menu c-1
+  assert_output --partial 'paid runs in a sandbox that sees its worktree alone, so it takes only a class promoted for it or a trainee row, and lanes.yaml has no trainee: lane (model-lane trainee) (fix-menu)'
+  trainee_item fix-menu paid glm
   harness_set '.harnesses.codex.sandbox = "pub"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness codex --model sol
   assert_failure 2
@@ -264,7 +259,7 @@ trainee_start_ready() {
   [ -n "$(qitem queued fix-menu)" ] || fail "the refused item left the queue"
 }
 
-@test "a trainee run is the sandboxed opencode run, then its review hand-off outside the sandbox however the run ends" {
+@test "a trainee run is the sandboxed opencode run, then its landing outside the sandbox, given how the run ended (ar-12274)" {
   trainee_start_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item t-one --harness paid --model glm
   assert_success
@@ -272,16 +267,16 @@ trainee_start_ready() {
   qr=$(printf %q "$SANDBOX/oc-public/run")
   line=$(grep -m1 'opencode run' "$NOTES_FIXTURE/calls.log")
   [[ "$line" == *"{ trap - INT QUIT; { AGENT_QUEUE_ITEM=t-one claude-acct scope timeout 180m env -i "*" srt --settings $qr/srt-ses_eval"*".json -- opencode run --standalone"* ]] || fail "the run is not inside srt: $line"
-  [[ "$line" == *" </dev/null; rc=\$?; { [ \$rc != 0 ] && fleet-dispatch run-oomed t-one @"*"; } || { fleet-dispatch trainee-review t-one; }; tmux set-option -t \"\$TMUX_PANE\" @headless t-one 2>/dev/null; "* ]] || fail "no review hand-off after the run: $line"
+  [[ "$line" == *" </dev/null; rc=\$?; { [ \$rc != 0 ] && fleet-dispatch run-oomed t-one @"*"; } || { fleet-dispatch direct-land t-one --rc \$rc; }; tmux set-option -t \"\$TMUX_PANE\" @headless t-one 2>/dev/null; "* ]] || fail "no landing after the run: $line"
   # The brief: the task, and that the run leaves its edits uncommitted.
   [[ "$line" == *"Fix the menu title"* && "$line" == *"Do not commit, push or open a pull request"* ]] || fail "no trainee brief: $line"
-  # The pane line as a shell runs it: the hand-off runs after a run that timed out too.
+  # The pane line as a shell runs it: the landing runs after a run that timed out too, given its exit.
   pane="$SANDBOX/pane" && mkdir -p "$pane"
   printf '#!/usr/bin/env bash\necho "timeout $1" >> %q; exit 124\n' "$pane/log" > "$pane/timeout"
   printf '#!/usr/bin/env bash\n[ "$1" != run-oomed ] || exit 1\necho "fleet-dispatch $*" >> %q\n' "$pane/log" > "$pane/fleet-dispatch"
   chmod +x "$pane"/*
   PATH="$pane:$PATH" bash -c "${line#* :: }"
-  assert_equal "$(cat "$pane/log")" "$(printf '%s\n' 'timeout 180m' 'fleet-dispatch trainee-review t-one' 'fleet-dispatch run-result t-one')"
+  assert_equal "$(cat "$pane/log")" "$(printf '%s\n' 'timeout 180m' 'fleet-dispatch direct-land t-one --rc 124' 'fleet-dispatch run-result t-one')"
 }
 
 # trainee_killed [rc] -- start t-one and run its pane line as a shell does, in a linked worktree (w) that holds the half
@@ -316,15 +311,16 @@ trainee_killed() {
   kernel_oom opencode 't\x2done'
   trainee_killed 0
   refute_output --partial 'run-oomed: an OOM kill'
-  assert_output --partial 'trainee-review: t-one'
+  assert_output --partial 'direct-land: t-one'
 }
 
 @test "negative control: a killed trainee run with no OOM kill on record is judged by its tail" {
   kernel_oom opencode 't\x2dother'
   trainee_killed
   refute_output --partial 'run-oomed: an OOM kill'
-  assert_output --partial 'trainee-review: t-one'
-  [ -e "$HOME/.local/state/agentctl/dispatch/trainee/t-one.patch" ] || fail "the tail did not save the diff: $output"
+  # An unproven run's diff is read however it ended: its half diff goes the PR way, and the worktree is put back after.
+  assert_output --partial 'direct-land: t-one'
+  [ ! -e "$w/menu.md" ] || fail "the half diff was not put back: $output"
 }
 
 @test "a headless run's pane opens its transcript after its tail: the opencode TUI on its session, in the run's own jail and srt settings, no --auto; reap gets its record, and the settings go with the pane" {
@@ -356,7 +352,7 @@ trainee_killed() {
   chmod +x "$pane"/*
   [ -e "$run/srt-$sid.json" ] || fail "no srt settings before the pane runs"
   TMUX_PANE=%7 PANE_SECRET=x PATH="$pane:$PATH" bash -c "${line#* :: }"
-  assert_equal "$(cat "$pane/log")" "$(printf '%s\n' 'timeout 180m' 'fleet-dispatch trainee-review t-one' 'tmux set-option -t %7 @headless t-one' \
+  assert_equal "$(cat "$pane/log")" "$(printf '%s\n' 'timeout 180m' 'fleet-dispatch direct-land t-one --rc 0' 'tmux set-option -t %7 @headless t-one' \
     'fleet-dispatch run-result t-one' "srt $sid pair=paid:glm result=patch written, 1 file, +2 -1 key=none leak=none")"
   [ ! -e "$run/srt-$sid.json" ] || fail "the srt settings outlived the pane"
   # A pane closed under the replay still removes the settings: tmux-close (reap's or a hand close) hangs up
@@ -642,13 +638,13 @@ trainee_killed() {
   [ ! -e "$d/t-here.patch" ] || fail "a row run here fetched a patch"
 }
 
-@test "a direct run is the sandboxed run stamped direct:, then its landing outside the sandbox; a verdict with no promotion is a trainee run" {
+@test "a direct run is the sandboxed run stamped direct:, then its landing outside the sandbox; a verdict with no promotion is a trainee run, landed the same way" {
   trainee_start_ready
   # Negative control: the verdict lists no direct pair, so the same start is a trainee run.
   START_VERDICT='{"lane":"sonnet","class":"fix/s","direct":[]}' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item t-one --harness paid --model glm
   assert_success
   assert_equal "$(qfield "$(qitem running t-one)" trainee)" paid:glm
-  assert_called 'fleet-dispatch trainee-review t-one'
+  assert_called 'fleet-dispatch direct-land t-one'
   agent-queue add --project game --slug d-one --priority high --tags tier1 "Fix the menu border #size/m" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   START_VERDICT='{"lane":"sonnet","class":"fix/s","direct":["paid:glm"]}' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item d-one --harness paid --model glm
@@ -662,10 +658,10 @@ trainee_killed() {
   assert_called 'model-lane log --item d-one --task Fix the menu border #size/m --lane trainee --by rule --picked glm --ran glm --harness paid --class fix/s'
 }
 
-@test "direct-land: the diff is committed, pushed, opened as a PR and landed by agent-land; a failed run, no diff, a hook or CI path, or a failed landing sends the row back on claude, and a merged one stays" {
+@test "direct-land: the diff is committed, pushed, opened as a PR and landed by agent-land; a failed run, no diff, a hook or CI path, a leak, or a failed landing sends the row back on claude, and a merged one stays; no hook of the run's tree runs" {
   trainee_start_ready
   local n=9  # one row an item: two at work on one row are refused (ar-11242); d-one's is ar-9
-  for s in d-one d-empty d-rc d-hook d-held d-fail d-merged d-crit; do
+  for s in d-one d-empty d-rc d-hook d-held d-fail d-merged d-crit d-leak; do
     agent-queue add --project game --slug "$s" --priority high --tags tier1 "Fix the menu for $s #size/m" >/dev/null
     agent-queue set "$s" agent=paid model=glm direct=paid:glm "row=game:ar-$n" >/dev/null; agent-queue move "$s" running >/dev/null; n=$((n + 1))
   done
@@ -699,10 +695,26 @@ trainee_killed() {
   assert_success; assert_output --partial 'd-held is back in the queue, on claude: its diff changes a protected file (.claude/hooks/release-guard.py)'
   assert_equal "$(git -C "$w" status --porcelain)" ''
   assert_not_called 'gh pr create'
+  # The deployed pre-commit scans the staged diff: a relative hooks path (the workers' clones) is the main checkout's,
+  # never the run's tree, and a planted token is refused.
+  mkdir -p "$m/hooks"
+  printf '#!/usr/bin/env bash\n! git diff --cached -U0 | grep -q "^+.*PLANTEDTOKEN"\n' > "$m/hooks/pre-commit"
+  printf '#!/usr/bin/env bash\nbash tests/lint.sh\n' > "$m/hooks/pre-push"
+  chmod +x "$m/hooks/pre-commit" "$m/hooks/pre-push"
+  git -C "$m" config core.hooksPath hooks
+  printf 'PLANTEDTOKEN\n' > "$w/menu.txt"
+  land d-leak
+  assert_success; assert_output --partial "d-leak is back in the queue, on claude: the repo's pre-commit ("
+  assert_output --partial "/main/hooks/pre-commit) refused its diff"
+  assert_equal "$(git -C "$w" status --porcelain)" ''
+  assert_not_called 'gh pr create'
   # A diff: committed on the worktree's branch, pushed, a PR with the item's lines, landed by agent-land.
+  # It edits the tests/lint.sh the pre-push runs, which never runs: git runs no hook for the commit or the push.
   printf 'b\n' > "$w/menu.txt"; printf 'new\n' > "$w/title.txt"
+  mkdir -p "$w/tests" && printf 'touch %q\n' "$SANDBOX/lint-ran" > "$w/tests/lint.sh"
   land d-one
   assert_success; assert_output --partial 'direct-land: d-one landed as #77, by paid:glm with no review'
+  [ ! -e "$SANDBOX/lint-ran" ] || fail "the push ran the run's own tests/lint.sh"
   assert_equal "$(git -C "$SANDBOX/origin.git" log -1 --format=%s game-d)" 'Fix the menu for d-one'
   assert_equal "$(git -C "$SANDBOX/origin.git" show game-d:title.txt)" new
   assert_called 'gh pr create --head game-d --title Fix the menu for d-one --body'
@@ -729,9 +741,9 @@ trainee_killed() {
   assert_success; assert_output --partial 'direct-land: #77 waits on a second agent'"'"'s review; d-crit is in review'
   assert_not_called 'gh pr close'
   assert_equal "$(jq -r .state <<<"$(agent-queue show d-crit --json)")" review
-  # A row no direct run took, and one not running, are no run's tail.
+  # A row no sandboxed run took, and one not running, are no run's tail.
   land t-one
-  assert_failure 2; assert_output --partial 'direct-land: no direct run took t-one'
+  assert_failure 2; assert_output --partial 'direct-land: no sandboxed run took t-one'
   land d-fail
   assert_failure 2; assert_output --partial 'direct-land: d-fail is queued, not running'
 }

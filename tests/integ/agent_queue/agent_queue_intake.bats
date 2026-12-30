@@ -383,10 +383,11 @@ STUB
   run fb pipeline --check held
   assert_failure 1
   assert_output --partial "held-d (after up)"
-  # With no row, no reap step moves it, so the check passes it as the reap does (ar-10535).
+  # With no row, no reap step moves it, and the check names it all the same (ar-12146).
   "$AQ" set held-d row= >/dev/null
   run fb pipeline --check held
-  assert_success
+  assert_failure 1
+  assert_output --partial "held-d (after up)"
   # The writer: a return of an item with no row files its row, gated on what it waits on, and the
   # returned item names that row, so the row's promote reopens it with its work (ar-12003).
   : > "$NOTES_FIXTURE/calls.log"

@@ -30,7 +30,7 @@ source_untraced() {
 }
 
 FLEET="$REPO_ROOT/.local/src/tmux/fleet.sh"
-STATUS_SH="$REPO_ROOT/.local/src/tmux/claude-status.sh"
+STATUS_BIN="$REPO_ROOT/.local/bin/claude-status"
 EDITOR_SH="$REPO_ROOT/.local/src/tmux/editor.sh"
 AGENT_ASK="$REPO_ROOT/.local/bin/agent-ask"
 ASK_RESUME="$REPO_ROOT/.local/bin/ask-resume"
@@ -64,7 +64,7 @@ FLEET_HOSTS_LIB="$REPO_ROOT/.local/lib/fleet-hosts.sh"
 AGENT_STORE_LIB="$REPO_ROOT/.local/lib/agent-store.sh"
 FLEET_INVENTORY=/nonexistent/fleet-inventory.yml
 unset FLEET_HOSTS_JSON
-export FLEET NOTES_ROLL STATUS_SH EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_RENDER_LIB MERGE_PROOF_LIB GIT_RELEASE_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB FLEET_HOSTS_LIB AGENT_STORE_LIB FLEET_INVENTORY
+export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_RENDER_LIB MERGE_PROOF_LIB GIT_RELEASE_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB FLEET_HOSTS_LIB AGENT_STORE_LIB FLEET_INVENTORY
 
 # store-sync --bg forks with setsid, out of the test's process tree, so a fork outlives its bats run
 # (ar-4050): every sync runs in the foreground, and store_sync.bats tests the fork with =0. A suite
@@ -379,9 +379,9 @@ sandbox_stubs() {
   ln -sfn "$REPO_ROOT/.local/src/tmux" "$SANDBOX/src/tmux"
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
 
-  # The world resolver finds panel-lib beside itself, so it runs from the repo, not a copy.
-  printf '#!/bin/sh\nexec "%s/.local/src/tmux/worlds.sh" "$@"\n' "$REPO_ROOT" > "$SANDBOX/bin/tmux-world"
-  chmod +x "$SANDBOX/bin/tmux-world"
+  # The world resolver and the session closer are fleet fronts, found on PATH like agent-ask.
+  sandbox_split_tool tmux-world shared
+  sandbox_split_tool tmux-close shared
 }
 
 # stub_bin <name> <body> -> $SANDBOX/bin/<name>, a bash script that runs <body>. What stood there goes first: it may be a

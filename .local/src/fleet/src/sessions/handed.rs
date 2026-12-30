@@ -13,7 +13,6 @@ use crate::json::{self, Value};
 use crate::links_rules::joined;
 use agent_core::forge::remote;
 use std::collections::BTreeSet;
-use std::process::{Command, Stdio};
 
 /// `row:<id>` when board row `row` (project:id) is open, waits on a gate (`gated_re`,
 /// planlinks::BOARD_GATED_RE) and names PR `n` of `repo` (owner/repo, lowercased) in its text or details, as
@@ -160,26 +159,6 @@ pub fn superseded_here(q: &str, slug: &str, dir: &str, paths: &str, head_at: &st
             .all(|l| changed.contains(l))
 }
 
-/// fleet-worker-panel.sh's `ahead_paths <dir> <base>`: the files `dir`'s branch holds ahead of the
-/// base. A bridge until that lib is ported: one home for the rule the panel and the row share.
-fn ahead_paths(lib_dir: &str, dir: &str, base: &str) -> String {
-    crate::output(
-        Command::new("bash")
-            .args([
-                "-c",
-                r#". "$1/fleet-worker-panel.sh" && ahead_paths "$2" "$3""#,
-                "_",
-                lib_dir,
-                dir,
-                base,
-            ])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
-    )
-    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-    .unwrap_or_default()
-}
-
 /// A clean, PR-less branch whose item moved on holds nothing to land: on this machine (`host` -)
 /// its HEAD is the item's salvage, or here or on a worker it only drafts what the item's merged
 /// commits landed (a worker's row carries `.git.ahead_paths` and `.git.head_at`, read against this
@@ -191,7 +170,7 @@ pub fn handed_on(p: &Pass, q: &str, w: [&str; 5]) -> bool {
             return true;
         }
         let base = git::default_base(cwd, &p.base());
-        let paths = ahead_paths(p.lib_dir, cwd, &base);
+        let paths = crate::checkout_work::ahead_paths(cwd, &base).join("\n");
         let head_at = remote::git(cwd, &["log", "-1", "--format=%ct", "HEAD"]).unwrap_or_default();
         return superseded_here(q, slug, cwd, &paths, head_at.trim());
     }

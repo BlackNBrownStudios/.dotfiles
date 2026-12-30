@@ -52,7 +52,7 @@ guard() {
   assert_output ""
 }
 
-@test "a bare Tests dispatch is denied; probe.sh and reading the workflow are allowed (ar-8871)" {
+@test "a bare Tests dispatch is denied; probe.sh, the unity-core harness and reading the workflow are allowed (ar-8871)" {
   # Negative control: delete the gh workflow run row from the skill and every deny here reads "".
   for c in 'gh workflow run test.yml --ref feat/x -f classes=affected -f only=A.B' \
            'git push && gh workflow run Tests --ref feat/x' 'timeout 60 gh workflow run "test.yml" --ref feat/x' \
@@ -63,7 +63,9 @@ guard() {
   done
   for c in 'scripts/test/probe.sh --ref feat/x -f classes=affected -f only=A.B' \
            'gh run list --workflow test.yml --branch feat/x --limit 1' "rg -n 'gh workflow run test.yml' docs" \
-           'gh workflow run cancel.yml --ref x' 'gh workflow run Tests-nightly' 'gh workflow run test.yml.bak'; do
+           'gh workflow run cancel.yml --ref x' 'gh workflow run Tests-nightly' 'gh workflow run test.yml.bak' \
+           'gh workflow run test.yml -R o/unity-core-harness -f core_ref=feat/x' \
+           'gh workflow run test.yml --repo=o/unity-core-harness -f core_ref=feat/x'; do
     run guard "$c"
     assert_output ""
   done

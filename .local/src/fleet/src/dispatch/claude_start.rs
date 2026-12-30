@@ -4,10 +4,10 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), under the settings
 //! trainee.sh exports (route_store):
-//! claude-start --cwd D --model M [--host H] [--account A] [--mode M] [--resume SID] [--brief T]   the launch (Launch::print) of a claude session for the item on stdin; exit 1 or 2 refuses, said (start.sh)
+//! claude-start --cwd D --model M [--host H] [--account A] [--mode M] [--resume SID] [--brief T]   the launch (Launch::print) of a claude session for the item on stdin; exit 1 or 2 refuses, said (startfresh.rs)
 //! resume-mode SID [MODE]                 the permission mode a resume of SID reopens in, MODE the item's (restore.sh)
-//! start-ready [--host H] SERVER SESSION PANE TEXT   answer the trust prompt and wait for TEXT in the pane (start.sh)
-//! replay-record [--host H] HARNESS ITEM SERVER SESSION   record the session a sandboxed run's replay stays open in, for reap (start.sh)
+//! start-ready [--host H] SERVER SESSION PANE TEXT   answer the trust prompt and wait for TEXT in the pane (startfresh.rs)
+//! replay-record [--host H] HARNESS ITEM SERVER SESSION   record the session a sandboxed run's replay stays open in, for reap (startfresh.rs)
 
 use super::op::{item, Ops};
 use super::source_gate::Sources;
@@ -34,7 +34,7 @@ pub(super) struct Launch {
 }
 
 impl Launch {
-    /// One field a line, in the order start.sh's start_launch reads them. shell_quote leaves no raw
+    /// One field a line, in the order a bash caller reads them. shell_quote leaves no raw
     /// newline in a launch line.
     pub(super) fn print(&self) -> i32 {
         for f in [&self.cmd, &self.sid, &self.acct, &self.ready, &self.srt] {
@@ -278,7 +278,7 @@ fn claude_start(c: &Call) -> Result<i32, String> {
     })
 }
 
-fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Launch, i32> {
+pub(super) fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Launch, i32> {
     let of = |k: &str| c.flag(k).unwrap_or_default();
     let (host, resume, brief) = (of("--host"), of("--resume"), of("--brief"));
     let slug = key_text(it, "slug");
@@ -343,7 +343,7 @@ fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Launch, i32> {
 /// "No, exit". claude-acct trust answers it once and waits for claude's mode footer, on the machine
 /// whose tmux holds the pane. Run here for a worker's pane, it waited on a session this machine does
 /// not have, and every razer-laptop start sat on the prompt (2026-11-18).
-fn start_ready(c: &Call) -> Result<i32, String> {
+pub(super) fn start_ready(c: &Call) -> Result<i32, String> {
     let host = c.flag("--host").unwrap_or_default();
     let [server, session, pane, text] = c.words.as_slice() else {
         return Err("start-ready needs SERVER SESSION PANE TEXT".into());
@@ -374,7 +374,7 @@ fn start_ready(c: &Call) -> Result<i32, String> {
 
 /// For a sandboxed harness, the session its run's pane stays open in on its replay (gateway.rs), as
 /// replay/<item>@<session> in the dispatch dir, which reap reads to close it.
-fn replay_record(c: &Call) -> Result<i32, String> {
+pub(super) fn replay_record(c: &Call) -> Result<i32, String> {
     let [h, slug, server, session] = c.words.as_slice() else {
         return Err("replay-record needs HARNESS ITEM SERVER SESSION".into());
     };

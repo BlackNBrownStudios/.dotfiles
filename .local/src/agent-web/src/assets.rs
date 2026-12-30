@@ -101,6 +101,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("releases.js", JS, include_bytes!("../static/releases.js")),
     ("page.js", JS, include_bytes!("../static/page.js")),
     ("costs.js", JS, include_bytes!("../static/costs.js")),
+    ("scorecard.js", JS, include_bytes!("../static/scorecard.js")),
     ("lanes.js", JS, include_bytes!("../static/lanes.js")),
     ("sessions.js", JS, include_bytes!("../static/sessions.js")),
     ("queue.js", JS, include_bytes!("../static/queue.js")),
@@ -440,16 +441,8 @@ mod tests {
             hub_core::jobs::Job::COLUMNS
         );
         assert_eq!(
-            col_keys(include_str!("../static/work.js"), "const WORK_COLS = {"),
-            hub_core::tasks::WORK.columns
-        );
-        assert_eq!(
             col_keys(include_str!("../static/intake.js"), "const INTAKE_COLS = {"),
             hub_core::intake_trace::Line::COLUMNS
-        );
-        assert_eq!(
-            col_keys(include_str!("../static/infra.js"), "const POOL_COLS = {"),
-            hub_core::machines::Pool::COLUMNS
         );
     }
 
@@ -508,37 +501,10 @@ mod tests {
     }
 
     #[test]
-    fn the_backlog_headers_are_task_list_columns() {
-        // The backlog panel draws the task rows of /api/tasks/backlog in the server's column order,
-        // so each key its map names is a `tasks::Row` column.
-        use hub_core::table::Row;
-        for key in col_keys(include_str!("../static/queue.js"), "const CAND_COLS = {") {
-            assert!(hub_core::tasks::Row::COLUMNS.contains(&key), "{key}");
-        }
-    }
-
-    #[test]
-    fn the_releases_headers_are_hub_cores_columns() {
-        // Rule 8, less `channel` and `id`: they only filter, an opened app lists its channels.
-        use hub_core::table::Row;
-        let js = include_str!("../static/releases.js");
-        let at = js.find("const REL_COLS = {").expect("no REL_COLS");
-        let body = &js[at..at + js[at..].find('}').unwrap()];
-        let keys: Vec<&str> = body
-            .split(['{', ','])
-            .filter_map(|p| p.split_once(':').map(|(k, _)| k.trim()))
-            .filter(|k| !k.contains('"') && !k.is_empty())
-            .collect();
-        let all = hub_core::releases::App::COLUMNS;
-        assert_eq!(keys, all[..all.len() - 2]);
-        assert_eq!(all[all.len() - 2..], ["channel", "id"]);
-    }
-
-    #[test]
     fn the_builds_headers_are_hub_cores_columns() {
         // Rule 8: the CI run tables draw the first columns hub_core::builds sorts and filters;
-        // `forge` and `event` are dropdowns, `title` the open row's heading, and `id`, `pr` and
-        // `cost` only a query's (a run's record `id:=`, a PR's runs `pr:=`).
+        // `forge` and `event` are dropdowns, and `id`, `pr` and `cost` only a query's (a run's
+        // record `id:=`, a PR's runs `pr:=`).
         use hub_core::table::Row;
         let js = include_str!("../static/ci.js");
         let at = js.find("const BLD_COLS = {").expect("no BLD_COLS");
@@ -549,11 +515,8 @@ mod tests {
             .filter(|k| !k.contains('"') && !k.is_empty())
             .collect();
         let all = hub_core::builds::Run::COLUMNS;
-        assert_eq!(keys, all[..all.len() - 6]);
-        assert_eq!(
-            all[all.len() - 6..],
-            ["forge", "event", "title", "id", "pr", "cost"]
-        );
+        assert_eq!(keys, all[..all.len() - 5]);
+        assert_eq!(all[all.len() - 5..], ["forge", "event", "id", "pr", "cost"]);
     }
 
     #[test]
@@ -754,32 +717,6 @@ mod tests {
         assert!(
             !js.contains("Q_PRE") && !js.contains("/api/queue/stats") && !js.contains("counts=1")
         );
-        // Each picked state's columns are real task list columns (`#` is quoted in the map): the
-        // rows are `tasks::Row`s (`/api/tasks/<stage>`).
-        use hub_core::table::Row;
-        for (sec, key) in [
-            ("ready", "ready"),
-            ("held", "held"),
-            ("running", "running"),
-            ("on a PR", "\"on a PR\""),
-            ("done", "done"),
-        ] {
-            let head = format!("  {key}: {{");
-            let line = js
-                .lines()
-                .find(|l| l.starts_with(&head))
-                .unwrap_or_else(|| panic!("no Q_COLS row for {sec}"));
-            let keys: Vec<&str> = line[head.len()..]
-                .split(": [")
-                .filter_map(|p| p.rsplit([' ', '{']).next())
-                .map(|k| k.trim_matches('"'))
-                .filter(|k| !k.is_empty() && !k.contains(']') && !k.contains('}'))
-                .collect();
-            assert!(keys.contains(&"title"), "{sec}: {keys:?}");
-            for key in keys {
-                assert!(hub_core::tasks::Row::COLUMNS.contains(&key), "{sec}: {key}");
-            }
-        }
     }
 
     #[test]
@@ -863,7 +800,7 @@ mod tests {
                 let pre = if m.2 == hub_core::flow::STATE_TABLE {
                     ""
                 } else {
-                    crate::infra::TABLES
+                    hub_core::infra::page::TABLES
                         .iter()
                         .find(|t| t.0 == m.2)
                         .unwrap_or_else(|| panic!("no table {}", m.2))
@@ -990,7 +927,11 @@ mod tests {
             format!("{{ {} }}", pairs.collect::<Vec<_>>().join(", "))
         };
         [
-            ("infra.js", "INFRA_TABLES", prefixes(&crate::infra::TABLES)),
+            (
+                "infra.js",
+                "INFRA_TABLES",
+                prefixes(&hub_core::infra::page::TABLES),
+            ),
             (
                 "infra.js",
                 "MACHINE_TABLES",
@@ -999,7 +940,7 @@ mod tests {
             (
                 "infra.js",
                 "POOL_TABLES",
-                prefixes(&crate::infra::POOL_TABLES),
+                prefixes(&hub_core::infra::page::POOL_TABLES),
             ),
             (
                 "fleet.js",

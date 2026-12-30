@@ -4,7 +4,7 @@
 
 use super::candidates::{self, Input};
 use super::rowstate_contract::{Contract, Facts, Judged, Skip};
-use super::stalled::{id_of, plan_wait, reads, walk, Id};
+use super::stalled::{id_of, linked, plan_wait, reads, walk, Id};
 use super::{covered, picks, sys, verbs};
 use crate::ask::list;
 use crate::call::say;
@@ -29,7 +29,9 @@ pub(super) fn report(input: &str) -> Result<Report, String> {
         return Err("notes board --json has no open_of, so no parent row is known".into());
     }
     let list = |name| var(name).split_whitespace().map(String::from).collect();
+    let begun = linked(r.items.iter().filter(|it| field(it, "state") != "queued"));
     let mut facts = Facts {
+        queued: r.linked.difference(&begun).cloned().collect(),
         gated: gated_rows(&r.board, crate::planlinks::BOARD_GATED_RE),
         story: story(&r.items),
         linked: r.linked,

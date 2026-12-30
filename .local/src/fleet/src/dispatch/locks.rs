@@ -66,12 +66,10 @@ fn tagged(it: &Value, tag: &str) -> bool {
 
 /// Whether the item's work changes no repo file, whatever paths its task names: a validate item reads a
 /// PR, and else waits behind the author's files while the author waits on its verdict (ar-10415,
-/// ar-9852); a shaping one rewrites its board row; a canary replays an old PR and pushes nothing
-/// (hc-2276 and two canaries sat queued behind files they never touch, ar-12064).
+/// ar-9852); a shaping one rewrites its board row (hc-2276 sat queued behind files it never
+/// touches, ar-12064).
 fn changes_none(it: &Value) -> bool {
-    ["validate", "shaping", "canary"]
-        .iter()
-        .any(|t| tagged(it, t))
+    ["validate", "shaping"].iter().any(|t| tagged(it, t))
 }
 
 /// The number that leads `s`, when a `-` ends it.
@@ -692,7 +690,7 @@ impl Locks {
 /// back to it (heldrows.rs). Held on gate `merge-queue`, a red
 /// too: a lander for which `queued_pr` names its PR in its merge queue (queued::held), since the queue
 /// merges it with no session. A job is no session: it takes
-/// no run unit, start_jobs starts it, and neither list has it.
+/// no run unit, start-jobs starts it, and neither list has it.
 pub(super) fn split(
     queued: &[Value],
     holders: &[(String, String)],
@@ -1053,7 +1051,6 @@ mod tests {
             {"slug":"red","task":"edit x/y.rs","tags":"red"},
             {"slug":"own-pr","task":"edit x/y.rs","open_pr":"o/r#1"},
             {"slug":"shape","task":"edit x/y.rs","tags":"shaping"},
-            {"slug":"canary","task":"edit x/y.rs","tags":"canary"},
             {"slug":"idle","task":"edit x/y.rs","sessions":"s1"},
             {"slug":"asked","task":"edit x/y.rs","hold":"ask:k=a (pending)"}
         ]"#;

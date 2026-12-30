@@ -1062,6 +1062,23 @@ mod tests {
     }
 
     #[test]
+    fn a_prose_wait_reaches_the_filed_rows_header() {
+        let r = first_row(&[(
+            "open",
+            "P7c judge the snapshots: waits on 2027-01-06 09:00",
+            7.0,
+        )]);
+        assert_eq!(r.at, "at:2027-01-06T09:00");
+        let calls = filed_calls(&r, "judge the snapshots (P7c)");
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.contains("-- judge the snapshots (P7c) #normal #at/2027-01-06/0900")),
+            "{calls:?}"
+        );
+    }
+
+    #[test]
     fn held_line_gives_the_row_id() {
         assert_eq!(
             held_id("held p-p1 -> agent-runtime:ar-12 (waits)", "p-p1", "held"),

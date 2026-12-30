@@ -2,10 +2,7 @@
 
 use ratatui::style::{Color, Modifier, Style};
 
-/// A ratio as a whole percent, or - when the series is absent.
-pub fn pct(v: Option<f64>) -> String {
-    v.map_or("-".into(), |v| format!("{:.0}%", v * 100.0))
-}
+pub use agent_core::fmt::pct;
 
 /// A bar's two runs, `width` cells in all: `#` for `percent` (rounded up, so any use shows), then
 /// `.`. `mark` puts a `|` in the cell that percent falls in. The caller adds brackets and styles.

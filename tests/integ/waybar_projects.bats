@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
-# projects.sh: the waybar projects chip. The bar is the icon, the agent rows not started as R: ready, B: blocked and S: scheduled
-# (hub's `board`), and H: the human sheets' rows; the hover is a Sprint block when one runs, one row per project in flight (or with a
+# projects.sh: the waybar projects chip. The bar is the icon, every open agent row, how many are worked on and how many wait
+# on the human (hub's `board`); the hover is a Sprint block when one runs, one row per project in flight (or with a
 # window) with its running work by category under it, one line naming the rest, and the Board block:
-# each group with its reasons, agent and human rows per org, the 7d flow and each project's rows. What these pin:
+# the six groups that add up to the total, why rows wait, agent and human rows per org, the 7d flow and each project's rows. What these pin:
 # the chip prints hub's numbers and computes none; it reads the retained agents/+/summary/projects (the
 # lease holder's `hub projects --json`) and the newest as_of wins; no document, a stale one or no
 # broker reads ? in amber, never blank; a name is escaped; hub's errors show amber on the hover.
@@ -57,8 +57,9 @@ feed() {
   local errors="$1"
   shift
   printf '%s\n' "$@" | jq -s --argjson e "$errors" '{cards: ., unlinked: [], errors: $e,
-      board: {started: 0, not_started: ([.[].agent_tiers.board // 0] | add // 0), why: null, sorted: {as_of: 100000,
-        ready: ([.[].agent_tiers.board // 0] | add // 0), blocked: 0, scheduled: 0, unsorted: 0, reasons: [], next: []}},
+      board: {open: ([.[].agent_tiers.board // 0] | add // 0), why: null, sorted: {as_of: 100000, started: 0,
+        ready: ([.[].agent_tiers.board // 0] | add // 0), blocked: 0, scheduled: 0, ends_on_you: 0,
+        reasons: [], dates: []}},
       board_human: 0, board_profiles: [], board_epics: 0}
     | .figures = (if $e == [] then {projects_in_flight: ([.cards[] | select(.in_flight)] | length),
         projects_headline: (.cards | length), projects_sprints: ([.cards[] | select(.sprint_says != null)] | length)}
@@ -66,12 +67,12 @@ feed() {
 }
 
 text() { jq -r .text <<< "$output"; }
-# The bar's counts: R:<ready> B:<blocked> S:<scheduled> H:<human> in the label colour ($L, grey unless a test sets a palette).
+# The bar's counts: <n> ready <n> blocked <n> scheduled, the words in the label colour ($L, grey unless a test sets a palette).
 L="#7f7f7f"
 counts() {
   local out="" l
-  for l in R B S H; do
-    out+="${out:+ }<span color='$L'>$l:</span>$1"
+  for l in ready blocked scheduled; do
+    out+="${out:+ }$1 <span color='$L'>$l</span>"
     shift
   done
   printf %s "$out"
@@ -89,15 +90,15 @@ class() { jq -r .class <<< "$output"; }
     "$(card ship beta - 2 0 0 late bad)"
   run "$MODULE"
   assert_success
-  assert_equal "$(text)" "$ICON $(counts 0 0 0 0)"
+  assert_equal "$(text)" "$ICON $(counts 0 0 0)"
   assert_equal "$(class)" ok
   local want
-  want="<b>Board</b>  0 open agent rows, 0 not started; 0 human
+  want="<b>Board</b>  0 open agent rows
 <tt>  ready$(sp 14)0
   blocked$(sp 12)0
-  scheduled$(sp 10)0
-  started$(sp 12)0
-  epics$(sp 14)0</tt>
+  scheduled$(sp 10)0</tt>
+Worked on now: 0
+Your own rows: 0, epics: 0
 
 <b>Projects</b>  2 in flight, 7 total
 
@@ -147,7 +148,7 @@ Not running: done, base</tt>"
   run "$MODULE"
   assert_equal "$(class)" warn
   L="#123456"
-  assert_equal "$(text)" "$ICON $(counts 0 0 0 0)"
+  assert_equal "$(text)" "$ICON $(counts 0 0 0)"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   assert_line "<b>Projects</b>  - in flight, - total"
   assert_line "  shop  v1 4/15  <span color=\"$D\">-</span>"
@@ -174,7 +175,7 @@ Not running: done, base</tt>"
   # NEGATIVE CONTROL: 15 minutes old is still read.
   jq '.as_of = 99160' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts 0 0 0 0)"
+  assert_equal "$(text)" "$ICON $(counts 0 0 0)"
 }
 
 @test "the newest as_of wins over another host's document, and a broken payload hides neither" {
@@ -183,12 +184,12 @@ Not running: done, base</tt>"
   printf '{"topic":"agents/razer/summary/projects","doc":%s}\n' "$(cat "$FX/old")" > "$FX/more"
   echo '{"topic":"agents/hp/summary/projects","doc":not json}' >> "$FX/more"
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts 0 0 0 0)"
+  assert_equal "$(text)" "$ICON $(counts 0 0 0)"
   # NEGATIVE CONTROL: the other host's newer document wins.
   jq -c '.as_of = 100050' "$FX/old" > "$FX/f"
   printf '{"topic":"agents/razer/summary/projects","doc":%s}\n' "$(cat "$FX/f")" > "$FX/more"
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts 7 0 0 0)"
+  assert_equal "$(text)" "$ICON $(counts 7 0 0)"
 }
 
 @test "no broker set reads ? and names the env file" {
@@ -212,7 +213,7 @@ Not running: done, base</tt>"
   sprint() { jq -c --arg v "$1" '.sprint_says = "\($v) 4/15 due 11-22, locked 18:05" | .window = {version: $v, delivered: 4, committed: 15}'; }
   feed '[]' "$(card game beta 4/15 9 1 0 | sprint v0.5.4)" "$(card shop prod 13/25 4 0 0)"
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts 0 0 0 0)"
+  assert_equal "$(text)" "$ICON $(counts 0 0 0)"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   assert_line "<b>Sprint</b>"
   assert_line "  game  v0.5.4 4/15 due 11-22, locked 18:05  <span color=\"$G\">on track</span>"
@@ -222,36 +223,38 @@ Not running: done, base</tt>"
   refute_output --partial "Sprint"
 }
 
-# The board figures are hub's: R: B: S: are `board.sorted` (dispatch's groups, the count every surface prints), H: `board_human`,
+# The board figures are hub's: `board` (the total and dispatch's groups, the count every surface prints), `board_human`,
 # the org table `board_profiles`, and each project row a card's `agent_tiers.board` with its `net7d_cell`, amber when hub says it
 # grew; the flow is hub's `board_7d` in points. Negative control for a chip that recounts: a total
 # that differs from the rows and orgs prints as sent.
-@test "the board: R: B: S: and H: are hub's counts, the hover has each reason, the next dates, each org, the 7d flow and one row per project, the most first" {
+@test "the board: the bar's ready, blocked and scheduled are hub's counts, they add up to the hover's open total, which leaves out the rows worked on now; it has each reason, the next dates, each org, the 7d flow and one row per project, the most first" {
   rows() { jq -c --argjson b "$1" --arg n "$2" --argjson g "$3" '.agent_tiers = {board: $b} | .net7d_cell = $n | .growing = $g'; }
   set_doc() { jq "$1" "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"; }
   feed '[]' "$(card web alpha - 5 1 0 | rows 12 -30 false)" "$(card a\&b dev - 2 0 0 | rows 140 +7 true)" \
     "$(card idle dev - 0 0 0 | rows 0 - false)"
-  set_doc '.board = {started: 83, not_started: 99, why: null, sorted: {as_of: 100000, ready: 0, blocked: 79, scheduled: 18, unsorted: 2,
-      reasons: [{reason: "ask", says: "waiting on your answer", n: 53}, {reason: "row", says: "waiting on another row", n: 26}],
-      next: [{project: "web", id: "w-1", title: "a <b> title that runs on well past the width the hover gives it", at: "12-31 09:00"}]}}
+  set_doc '.board = {open: 99, why: null, sorted: {as_of: 100000, started: 83, ready: 2, blocked: 79, scheduled: 18, ends_on_you: 62,
+      reasons: [{reason: "ask", says: "waiting on your answer", n: 53}, {reason: "row", says: "waiting on another row", n: 20}, {reason: "gate", says: "on a gate that never clears", n: 6}],
+      dates: [{project: "web", id: "w-1", title: "a <b> title that runs on well past the width the hover gives it", at: "12-31 09:00"}]}}
     | .board_human = 90 | .board_epics = 12
     | .board_profiles = [{profile: "bnb", agent: 100, human: 40}, {profile: "personal", agent: 60, human: 50}]
     | .board_7d = {in: 40, done: 50, dropped: 10, net: -20}'
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts 0 79 18 90)"
+  assert_equal "$(text)" "$ICON $(counts 2 79 18)"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   # The dropdown opens on the counts the bar shows, above the fold; the open rows close it.
-  assert_line --index 0 "<b>Board</b>  182 open agent rows, 99 not started; 90 human"
+  assert_line --index 0 "<b>Board</b>  99 open agent rows"
   assert_equal "$(grep -o '^<b>[A-Za-z ]*' <<< "$output" | tr '\n' ' ')" "<b>Board <b>Projects <b>Open rows "
-  assert_line "<tt>  ready$(sp 14)0"
+  assert_line "<tt>  ready$(sp 14)2"
   assert_line "  blocked$(sp 11)79"
-  assert_line "      53  waiting on your answer"
-  assert_line "      26  waiting on another row"
+  assert_line "      62  of these wait on you, themselves or behind another row"
   assert_line "  scheduled$(sp 9)18"
-  assert_line "    12-31 09:00  w-1  a &lt;b&gt; title that runs on well past the wi..."
-  assert_line "  not sorted yet$(sp 5)2"
-  assert_line "  started$(sp 11)83"
-  assert_line "  epics$(sp 13)12</tt>"
+  assert_line "    12-31 09:00  w-1  a &lt;b&gt; title that runs on well past the wi...</tt>"
+  assert_line "Worked on now: 83"
+  assert_equal "$(grep -E '^(<tt>)?  (ready|blocked|scheduled) ' <<< "$output" | awk '{gsub(/[^0-9]/, ""); n += $0} END {print n}')" 99
+  assert_line "<tt>      53  waiting on your answer"
+  assert_line "      20  waiting on another row"
+  assert_line "       6  on a gate that never clears</tt>"
+  assert_line "Your own rows: 90, epics: 12"
   assert_line "<tt>  ORG        OPEN  HUMAN"
   assert_line "  bnb         100     40"
   assert_line "  personal     60     50</tt>"
@@ -269,29 +272,30 @@ Not running: done, base</tt>"
   assert_line "  7d: net <span color=\"$Y\">+5</span> pts (40 in, 50 done, 10 dropped)"
 }
 
-# Groups dispatch could not sort read ?, never 0, and the hover says why; the human rows stay.
+# Groups dispatch could not sort read ?, never 0, and the hover says why; the total stays.
 @test "the board: unsorted groups, an older hub's document and an unread feed each read ? in amber" {
   local q="<span color='$Y'>?</span>"
   set_doc() { jq "$1" "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"; }
   feed '[]' "$(card web alpha - 5 1 0)"
-  set_doc '.board_human = 90 | .board = {started: 83, not_started: 99, sorted: null, why: "dispatch last sorted the rows 3h ago"}'
+  set_doc '.board_human = 90 | .board = {open: 182, sorted: null, why: "dispatch last sorted the rows 3h ago"}'
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts "$q" "$q" "$q" 90)"
+  assert_equal "$(text)" "$ICON $(counts "$q" "$q" "$q")"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
-  assert_line "<b>Board</b>  182 open agent rows, 99 not started; 90 human"
+  assert_line "<b>Board</b>  182 open agent rows"
   assert_line "<tt>  ready$(sp 14)?"
   assert_line "  <span color=\"$Y\">dispatch last sorted the rows 3h ago</span>"
   # A hub that predates the count sends no `board`.
   set_doc 'del(.board) | .board_backlog = 82'
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts "$q" "$q" "$q" 90)"
+  assert_equal "$(text)" "$ICON $(counts "$q" "$q" "$q")"
   refute_output --partial 82
   # An unread board feed: every count is ?, with no org table and no flow.
   set_doc 'del(.board_human, .board_profiles, .board_epics, .board_7d)'
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts "$q" "$q" "$q" "$q")"
+  assert_equal "$(text)" "$ICON $(counts "$q" "$q" "$q")"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
-  assert_line "<b>Board</b>  ? open agent rows, ? not started; ? human"
+  assert_line "<b>Board</b>  ? open agent rows"
+  assert_line "Your own rows: ?, epics: ?"
   refute_output --partial "ORG"
   refute_output --partial "Open rows"
   refute_output --partial "7d:"

@@ -162,7 +162,7 @@ while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l";
   stub store-sync-age 'exit 0'
   # headless_land's transient unit (dispatch_land): land-unit.rc, when present, is its start's exit; with none the
   # start fails, so a green PR goes to its lander unless a test is about the headless land, and no test starts a real
-  # unit or agent-land. Any other systemd-run (no_inherit's scope) runs its command.
+  # unit or agent-land. Any other systemd-run (sys.rs no_inherit's scope) runs its command.
   stub systemd-run "$LAND_UNIT_STUB"'
 while [ "${1#-}" != "$1" ]; do [ "$1" != -- ] || { shift; break; }; shift; done
 exec "$@"'
@@ -226,6 +226,8 @@ latest_verdicts() { "$REPO_ROOT/.local/bin/fleet-dispatch" verdicts; }
 policy_sig() { dispatch_store policy-sig; }
 judge() { (walk_env; dispatch_store judge ${JUDGE_NOWAIT:+--nowait 1} <<<"$1"); }
 lock_holders() { dispatch_store runnable --want holders --active <(active_items) </dev/null; }
+# item_brief <item json> [harness] -> the start's whole brief for the item, by the store's item-brief op (brief.rs, the builder startrun.rs St::brief calls).
+item_brief() { route_store item-brief --harness "${2:-claude}" --tries "$DISPATCH_FIX_TRIES" --codex-sessions "$CODEX_SESSIONS" <<<"$1"; }
 
 # class_floors <requested min_live> <cleanup min_live> [game min_live] -> a classes.json mix with those
 # minimums: the queue's mix ranks by them, and project_gaps (floor_shortfall) reads the third, a `game`
@@ -1254,8 +1256,13 @@ harness_sandboxed() {
   touch "$(jq -r --arg h "$1" '.harnesses[$h].config' "$DISPATCH_HARNESSES")"
 }
 
-# canary_item <slug> <canary id> -- the queued item is a fleet-bench canary that names its task.
-canary_item() { agent-queue set "$1" from=canary tags=canary canary="$2" >/dev/null; }
+# trainee_item <slug> <harness> <model> -- the queued item is a small tier-1 row and the trainee lane names the pair, so a sandboxed harness takes it through the real gate (trainee_gate.rs); the harness needs its projects allowlist.
+trainee_item() {
+  trainee_repo "$SANDBOX/repos/game"
+  sonnet_lane
+  export TRAINEE_LANE="{\"candidates\":[{\"harness\":\"$2\",\"model\":\"$3\"}],\"sizes\":[\"s\"],\"reviewer\":\"opus\",\"reviewer_model\":\"opus\"}"
+  agent-queue set "$1" tags=tier1 size=s >/dev/null
+}
 
 # --- claude-cloud: a #cloud-ok item runs as a Claude cloud session ---------------------------
 
@@ -1347,7 +1354,7 @@ EOF
 # ansible_host sits in another group and that lists the workstation, state, with the game repo cloned. ssh answers its probe with those
 # four words (a fifth, 1, says its store is in a merge conflict; a sixth, 0, that it has no ~/.notes clone) and runs any other command here, so the tmux stub stands in for the worker's server.
 # ssh.rc, when present, is ssh's own exit (255: the worker did not answer); ssh.wedge, a dest the run marks wedged after the probe answers.
-# first is its fleet_first, a YAML list such as "[canary]"; harnesses its fleet_harnesses, such as "[ocfree]";
+# first is its fleet_first, a YAML list such as "[trainee]"; harnesses its fleet_harnesses, such as "[ocfree]";
 # kit its `fleet-dispatch kit` line, default every launcher and srt ("" is an older worker with no kit verb).
 # WORKER_MEM is its `fleet-dispatch mem` section, default 64 GiB with 60 available and no session (about 47 sessions of
 # the 1 GiB guess); mem_slots <n> writes one with room for n; "" is an older worker with no mem verb.

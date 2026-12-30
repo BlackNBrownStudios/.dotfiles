@@ -264,8 +264,13 @@ fn items_of(listing: &str) -> Option<Vec<Item>> {
     Some(values.iter().map(Item::from_json).collect())
 }
 
-/// plans_orphaned: each unheld plan with an open phase that no active queue item names: an approved
-/// plan its session left with work nothing carries. None when the queue cannot be read.
+/// plans_orphaned: each unheld plan with an open phase that no active queue item carries: an approved
+/// plan its session left with work nothing carries. An item carries it when it names the plan, or when
+/// its `sessions:` lists the session that approved it while the item is `running`: that session opened
+/// an item to build the phase itself, and a second item for it makes two PRs for one phase (dotfiles#7385
+/// and #7389, ar-12117). An item parked in review or waiting is not building, so it hides nothing. An
+/// unrelated running item of the approving session does hide the plan until it ends: the session holds it.
+/// None when the queue cannot be read.
 pub fn orphaned(unheld: Vec<Value>, f: &dyn Feeds) -> Option<Vec<Value>> {
     if unheld.is_empty() {
         return Some(unheld);
@@ -276,7 +281,11 @@ pub fn orphaned(unheld: Vec<Value>, f: &dyn Feeds) -> Option<Vec<Value>> {
             .into_iter()
             .filter(|l| {
                 let plan = text_at(l, "plan");
-                !items.iter().any(|i| i.names_plan(&plan)) && has_open_phase(&plan)
+                let sid = text_at(l, "session");
+                !items
+                    .iter()
+                    .any(|i| i.names_plan(&plan) || (i.state == "running" && i.builds_for(&sid)))
+                    && has_open_phase(&plan)
             })
             .collect(),
     )
@@ -982,5 +991,28 @@ mod tests {
             loose_rows(&plan, "b", "", &f).unwrap(),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn a_plan_whose_approving_session_has_an_item_is_not_an_orphan() {
+        let s = Scratch::new("planlinks-builder");
+        let plan = s.0.join("open.md");
+        write(&plan, "# P\n\n## Phases\n\n- [ ] P1 one\n");
+        let plan = plan.to_string_lossy().into_owned();
+        let line = |sid: &str| json::parse(&entry(1, &plan, sid)).unwrap();
+        // the planning session builds P1 under its own item, which names no plan (ar-12117)
+        let f = Fake {
+            queue: r#"{"slug":"mine","state":"running","task":"build it","sessions":"old s1"}"#,
+            ..fake("")
+        };
+        assert!(orphaned(vec![line("s1")], &f).unwrap().is_empty());
+        assert_eq!(orphaned(vec![line("s2")], &f).unwrap().len(), 1);
+        assert_eq!(orphaned(vec![line("")], &f).unwrap().len(), 1);
+        // an item parked in review is not building: it hides nothing
+        let parked = Fake {
+            queue: r#"{"slug":"mine","state":"review","task":"build it","sessions":"s1"}"#,
+            ..fake("")
+        };
+        assert_eq!(orphaned(vec![line("s1")], &parked).unwrap().len(), 1);
     }
 }

@@ -77,6 +77,19 @@ SS
   done
 }
 
+# A checkout's git facts are agent-core's (src/checkout_work.rs); the tests ask them by these names.
+# A submodule's superproject base is the panel's wp_base, as wp_git passes it.
+super_base() {
+  local sup
+  sup=$(git -C "$1" rev-parse --show-superproject-working-tree 2>/dev/null)
+  [ -z "$sup" ] || wp_base "$sup"
+}
+ahead_paths() { agent-core checkout ahead-paths "$@"; }
+ahead_files() { ahead_paths "$@" | grep -c . || true; }
+dirty_paths() { agent-core checkout dirty "$1" "${2:-}" "${3:-}" "${4:-}"; }
+unlanded_files() { agent-core checkout unlanded "$1" "$2" "$(super_base "$1")"; }
+submodule_pin() { agent-core checkout pin "$1" "$(super_base "$1")"; }
+
 # The reads and ledger verbs a test asks one at a time, each the binary's own `store <op>`
 # (src/sessions/cli.rs), and the two views under the names the tests call them by.
 fs() { "$REPO_ROOT/.local/bin/fleet-sessions" "$@"; }

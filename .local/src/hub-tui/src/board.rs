@@ -3,7 +3,6 @@
 //! machines, pools and CI rows `hub_core` builds once for both surfaces (`infratables` draws
 //! them), so it cannot disagree with Grafana or agent-web's Infra tab.
 
-use hub_core::display::Shown;
 use hub_core::infra::Infra;
 use ratatui::text::{Line, Span};
 
@@ -19,64 +18,6 @@ pub struct Board<'a> {
 impl<'a> Board<'a> {
     pub fn new(infra: &'a Infra, p: Palette) -> Board<'a> {
         Board { infra, p }
-    }
-
-    fn dim(&self, s: String) -> Line<'static> {
-        Line::styled(s, self.p.dim())
-    }
-
-    /// `ci 6 running, waiting 5, 12/12 up`: the jobs running (the figure the bar and the Runners
-    /// head read, GitHub's own runners' jobs already in it), the queue and the runners up of the
-    /// roster.
-    fn ci_line(&self) -> String {
-        let g = &self.infra.ci.glance;
-        format!(
-            "ci {} running, waiting {}, {} up",
-            g.busy,
-            g.queued,
-            g.up_line()
-        )
-    }
-
-    /// The Space head (`hub_core::workload::Space`): the cluster's cores, memory and disk, the
-    /// machines read and other's share of the busy cores, amber at `workload::OTHER_HIGH`. Its
-    /// table, one row per machine by owner class, is `infratables`' `space`; `space_notes` closes it.
-    pub fn space(&self, w: usize) -> Vec<Line<'static>> {
-        let sp = &self.infra.space;
-        let mut head = vec![
-            Span::styled("SPACE", self.p.head()),
-            Span::raw(format!("  {}", sp.head.full())),
-        ];
-        if sp.other_line.is_empty() {
-            return vec![clip_line(Line::from(head), w)];
-        }
-        let other = match sp.other_warn {
-            true => Span::styled(sp.other_line.full().to_string(), self.p.warn()),
-            false => Span::raw(sp.other_line.full().to_string()),
-        };
-        // Other's share rides the head where it fits, else its own line, never clipped away.
-        let used: usize = head.iter().map(|s| crate::fit::len(&s.content)).sum();
-        if used + 2 + other.content.len() <= w {
-            head.insert(2, Span::raw(", "));
-            head.insert(3, other);
-            return vec![Line::from(head)];
-        }
-        vec![
-            clip_line(Line::from(head), w),
-            Line::from(vec![Span::raw("  "), other]),
-        ]
-    }
-
-    /// Under the Space table: what its columns add (run units, the apps' namespaces, the classes
-    /// other holds past the cap), the machines with no split and those with no owner reading, dim.
-    pub fn space_notes(&self) -> Vec<Line<'static>> {
-        let sp = &self.infra.space;
-        [&sp.notes, &sp.no_split_note, &sp.no_owner_note]
-            .map(Shown::full)
-            .into_iter()
-            .filter(|t| !t.is_empty())
-            .map(|t| self.dim(format!("  {t}")))
-            .collect()
     }
 
     /// The CI pool in units (`hub_core::jobpods::Units`): its total, a bar of the share taken
@@ -101,31 +42,6 @@ impl<'a> Board<'a> {
             });
         }
         out.into_iter().map(|l| clip_line(l, w)).collect()
-    }
-
-    /// The machinery's headline numbers. The status tag, what needs you and the domain strip
-    /// went to the Home sections above (`hub_core::home`).
-    pub fn numbers(&self, w: usize) -> Vec<Line<'static>> {
-        // The tiles agent-web draws (`Infra::kpis`): the same series and counts; the CI one keeps
-        // the hub's own line, which leads with the queue.
-        let tile = |name: &str| {
-            self.infra
-                .kpis
-                .iter()
-                .find(|k| k.name == name)
-                .map(|k| format!("{} {}", k.name.to_lowercase(), k.value))
-        };
-        let mut items: Vec<String> = ["NODES", "HEARTBEATS"]
-            .into_iter()
-            .filter_map(tile)
-            .collect();
-        items.push(self.ci_line());
-        items.extend(tile("AGENT RUNNERS"));
-        items.push(hub_core::costs::spend_badge());
-        wrap(&items, "  ", w)
-            .into_iter()
-            .map(|l| clip_line(self.dim(l), w))
-            .collect()
     }
 
     /// The Runners head: slots, busy and the queue (`hub_core::ci`), the CI runs that went red
@@ -166,8 +82,8 @@ impl<'a> Board<'a> {
 /// A section of the Infra page: its `hub_core::layout` name and its lines.
 pub type Section = (&'static str, Vec<Line<'static>>);
 
-/// The Infra page as named sections in `hub_core::layout` order, less runs, pipelines, tests
-/// and jobs, which the app draws from its own reads; the app shows them by inner tab, and
+/// The Infra page as named sections, less runs, pipelines, tests and jobs, which the app draws
+/// from its own reads; the app shows them by inner tab in `hub_core::layout` order, and
 /// `inner` is the one shown, whose table has the keys (`infratables`). What is red is the
 /// Alerts tab's (`hub_core::alerts`); here the headline numbers lead the machines, then what
 /// runs, waits and failed locally. `failed` is the Runners head's (`Board::ci_head`). A failed
@@ -209,28 +125,79 @@ pub fn infra(
     }
     let b = Board::new(infra, p);
     let blank = || Line::raw("");
-    let table = |name| tables.draw(infra, name, inner, p, now, w);
-    let mut machines = b.numbers(w);
-    machines.push(blank());
-    machines.extend([b.space(w), table("space"), b.space_notes()].concat());
-    machines.push(blank());
-    machines.extend(table("machines"));
+    let table = |name| tables.draw(infra, name, inner, p, w);
     let mut ci = b.ci_head(failed, w);
     ci.push(blank());
     ci.extend(pool(&b, w));
     ci.extend(crate::infratables::ci_machines(infra, p, w));
     ci.push(blank());
     ci.extend(table("runners"));
-    let sections = vec![
-        ("machines", machines),
-        ("pools", table("pools")),
-        ("ci", ci),
-        ("waiting", table("queued")),
-        ("local", local_line(infra, p)),
-    ];
+    let mut sections = machines(tables, inner, infra, now, p, w);
+    sections.extend([("ci", ci), ("local", local_line(infra, p))]);
     sections
         .into_iter()
         .map(|(n, ls)| (n, ls.into_iter().map(|l| clip_line(l, w)).collect()))
+        .collect()
+}
+
+/// The sections `hub_core::infra::page` describes (Machines, Job kinds and Waiting), each table under its
+/// own view, the one with the table keys marked with its query and its picked row.
+fn machines(
+    tables: &InfraTables,
+    inner: &str,
+    infra: &Infra,
+    now: i64,
+    p: Palette,
+    w: usize,
+) -> Vec<Section> {
+    use hub_core::infra::page::{self, Opts};
+    use hub_core::table::View;
+    let view = |name| {
+        InfraTables::index(name).map_or_else(View::default, |i| tables.views[i].view.clone())
+    };
+    let o = Opts {
+        space: view("space"),
+        machines: view("machines"),
+        pools: view("pools"),
+        queued: view("queued"),
+    };
+    let keyed = tables.focus(inner).and_then(|i| {
+        let id = InfraTables::id(i)?;
+        let more = InfraTables::on(inner).len() > 1;
+        Some((id, i, more))
+    });
+    let keys = match keyed {
+        Some((_, _, true)) => "[/ f s S x, c next table]",
+        _ => "[/ f s S x]",
+    };
+    let open = |_: &str| true;
+    let draw = crate::pagedraw::Draw {
+        p,
+        w,
+        open: &open,
+        typing: None,
+        fold: hub_core::layout::FOLD_ROWS,
+        cursor: keyed
+            .filter(|_| InfraTables::picks(inner))
+            .map(|(id, i, _)| (id, tables.views[i].sel)),
+        keyed: keyed.map(|(id, i, _)| crate::pagedraw::Keyed {
+            id,
+            typing: tables.views[i].typing.as_deref(),
+            keys,
+        }),
+        at: Default::default(),
+    };
+    page::page_of(infra, &o, now, &page::SECTIONS)
+        .iter()
+        .map(|s| {
+            let mut out = vec![];
+            draw.section(s, &mut out);
+            // The page puts its own blank line between sections.
+            if out.last().is_some_and(|l| l.width() == 0) {
+                out.pop();
+            }
+            (s.id, out)
+        })
         .collect()
 }
 
@@ -371,10 +338,17 @@ pub fn ci_runners(infra: &Infra, p: Palette, w: usize, pods: bool) -> Vec<Line<'
     out.extend(pool(&b, w));
     out.extend(crate::infratables::ci_machines(infra, p, w));
     out.push(Line::raw(""));
-    out.extend(t.draw(infra, "queued", "", p, 0, w));
+    let waiting = hub_core::infra::page::queued_table(
+        &infra.ci.queue,
+        &hub_core::table::View::default(),
+        "Waiting for a runner",
+    );
+    out.extend(
+        crate::pagedraw::Draw::plain(p, w).parts_lines(&[hub_core::view::Part::table(waiting)]),
+    );
     if pods {
         out.push(Line::raw(""));
-        out.extend(t.draw(infra, "runners", "", p, 0, w));
+        out.extend(t.draw(infra, "runners", "", p, w));
     }
     out
 }
@@ -816,12 +790,12 @@ pub(crate) mod tests {
         // The queue, its own section, names each job's wait, what it needs and who can take it.
         assert_line(
             &tab(&i, "waiting", 160),
-            "JOB POOL REF N WAIT NEEDS CAN RUN ON STARTS",
+            "job pool ref n wait needs can run on starts",
         );
     }
 
     #[test]
-    fn infra_sections_come_in_layout_order_and_ci_runners_leads_with_its_counts() {
+    fn infra_draws_each_layout_section_and_ci_runners_leads_with_its_counts() {
         let i = fixture();
         let names: Vec<_> = infra(
             &i,
@@ -836,7 +810,9 @@ pub(crate) mod tests {
         .map(|s| s.0)
         .collect();
         // Jobs, Runs, Tests and Providers are the app's, drawn from their own reads.
-        let want: Vec<_> = hub_core::layout::resolve("infra")
+        let mut names = names;
+        names.sort_unstable();
+        let mut want: Vec<_> = hub_core::layout::resolve("infra")
             .unwrap()
             .sections
             .iter()
@@ -853,6 +829,7 @@ pub(crate) mod tests {
                 .contains(s)
             })
             .collect();
+        want.sort_unstable();
         assert_eq!(names, want);
         let ci = tab(&i, "ci", 160);
         assert!(
@@ -861,7 +838,7 @@ pub(crate) mod tests {
         );
         assert!(has(&ci, "failed 24h 2"), "{ci}");
         // The queue is its own section after the slots; Local Unity is a count line, never a table.
-        assert!(tab(&i, "waiting", 160).starts_with("WAITING  all "));
+        assert!(tab(&i, "waiting", 160).starts_with("WAITING FOR A RUNNER ("));
         assert!(tab(&i, "local", 160).starts_with("Local Unity: not read"));
     }
 
@@ -935,8 +912,20 @@ pub(crate) mod tests {
         );
         // An empty table is its title and why, on one line, with no header or chips.
         assert_line(&ci, "RUNNERS no runner is running a job");
-        assert_line(&section(Some(0), "waiting"), "WAITING nothing waiting");
+        let waiting = section(Some(0), "waiting");
+        assert!(waiting.starts_with("WAITING FOR A RUNNER"), "{waiting}");
+        assert_line(&waiting, "Nothing waiting.");
         assert!(!ci.contains("HOST") && !ci.contains("all 0"), "{ci}");
+    }
+
+    /// A row of `m`, its words squashed, found by its first word.
+    /// The Machines table's row of `first` (Space, above it, has a row per machine too).
+    fn row(m: &str, first: &str) -> String {
+        let m = m.find("\nMACHINES (").map_or(m, |i| &m[i..]);
+        m.lines()
+            .map(squash)
+            .find(|l| l.split(' ').next() == Some(first))
+            .unwrap_or_else(|| panic!("no {first} row in:\n{m}"))
     }
 
     #[test]
@@ -944,42 +933,38 @@ pub(crate) mod tests {
         let mut i = fixture();
         with_cloud(&mut i, "0");
         let m = tab(&i, "machines", 200);
-        assert!(has(&m, "MACHINES all 3 busy 2 no data 1 cloud 1"), "{m}");
+        assert!(has(&m, "all 3 busy 2 no data 1 cloud 1"), "{m}");
         assert!(!m.contains("governed"), "{m}");
-        assert!(
-            has(
-                &m,
-                "aws-burst-1 no data - - - - - - - [unity] unity-core-playground - -"
-            ),
-            "{m}"
-        );
+        let aws = row(&m, "aws-burst-1");
+        assert!(aws.starts_with("aws-burst-1 no data -"), "{aws}");
+        assert!(aws.contains("[unity] unity-core-playground"), "{aws}");
         // No Cloud or Governor section is drawn.
         assert_eq!(tab(&i, "cloud", 160), "");
     }
 
     /// ar-11803: GitHub's own runners' jobs are in the running figure already (they count in
-    /// their kind), so the header shows each job once and never adds them again.
+    /// their kind), so the head shows each job once and never adds them again.
     #[test]
     fn the_header_counts_every_job_once_github_hosted_ones_too() {
         let mut i = fixture();
         with_cloud(&mut i, "3");
         assert_eq!(built(&i).ci.glance.busy, 7);
-        let out = text(&i, 160);
-        assert!(has(&out, "ci 7 running, waiting 4, 6/7 up"), "{out}");
-        assert!(!out.contains("+3"), "{out}");
+        let ci = tab(&i, "ci", 260);
+        assert!(has(&ci, "7 running,") && has(&ci, "6/7 runners up"), "{ci}");
+        assert!(!ci.contains("+3"), "{ci}");
         // Negative control: none on GitHub's runners, the figure is our 4 alone.
         let mut i = fixture();
         with_cloud(&mut i, "0");
-        let out = text(&i, 160);
-        assert!(has(&out, "ci 4 running, waiting 4, 6/7 up"), "{out}");
+        let ci = tab(&i, "ci", 260);
+        assert!(has(&ci, "4 running,") && has(&ci, "6/7 runners up"), "{ci}");
     }
 
     #[test]
     fn no_slot_read_at_all_reads_unknown() {
         let mut i = fixture();
         i.instant.remove("runners");
-        let out = text(&i, 160);
-        assert!(has(&out, "ci 0 running, waiting 4, -/- up"), "{out}");
+        let ci = tab(&i, "ci", 260);
+        assert!(has(&ci, "0 running,") && has(&ci, "-/- runners up"), "{ci}");
     }
 
     /// ar-6359: the CI tab counts the pool in units: its total, the share taken beside real
@@ -1023,34 +1008,41 @@ pub(crate) mod tests {
         let mut i = fixture();
         with_pods(&mut i);
         with_cloud(&mut i, "0");
-        let out = tab(&i, "machines", 200);
-        assert_line(
-            &out,
-            "MACHINE STATE BOOKED CPU 6H LOAD MEM TEMP DISK RUNNING NEXT UP",
-        );
-        // RUNNING keeps its cap however wide the terminal; the pods' kind leads it.
+        let out = tab(&i, "machines", 260);
+        assert!(has(&out, "MACHINES (3)"), "{out}");
         assert!(
             has(
                 &out,
-                "razer-laptop up [###.] 2.5/4 1.0G/16G 91% 31% 9.8/16 60% 84C - [starting] x2, [unity] unity-core-playground x2, [unity~ - -"
+                "machine state booked cpu now 6h load mem temp disk free running next up since"
             ),
             "{out}"
         );
+        // What runs leads with the pods' kind; a machine on no CI node reads - for booked.
+        let razer = row(&out, "razer-laptop");
+        for want in [
+            "up [",
+            "2.5/4",
+            "1.0G/16G",
+            "84C",
+            "[starting] x2, [unity] unity-core-playground x2",
+        ] {
+            assert!(razer.contains(want), "{want}: {razer}");
+        }
         assert!(
-            has(
-                &out,
-                "aws-burst-1 no data - - - - - - - [unity] unity-core-playground - -"
-            ),
-            "a machine on no CI node reads - for BOOKED, never a runner count: {out}"
+            row(&out, "aws-burst-1").starts_with("aws-burst-1 no data - "),
+            "{out}"
         );
         // A host with one reading is up; its other columns read -, never 0.
-        assert_line(&out, "mac-mini up - +1 off 3% - - - - - - - -");
+        assert!(
+            row(&out, "mac-mini").starts_with("mac-mini up - +1 off"),
+            "{out}"
+        );
     }
 
     #[test]
     fn queues_show_waiting_oldest_done_usual_pass_longest_queue_first() {
         let out = tab(&fixture(), "pools", 160);
-        assert!(out.starts_with("JOB KINDS  all 3  waiting 2\n"), "{out}");
+        assert!(out.starts_with("JOB KINDS (3)\nall 3  waiting 2"), "{out}");
         // Each kind's jobs running, waiting, how long one usually runs and the machines running
         // it; no job of it running reads as a dash.
         assert_line(&out, "unity 3 3 2h28m 2 9 72 21m 24% razer-laptop 3");
@@ -1063,13 +1055,13 @@ pub(crate) mod tests {
             ),
             "{out}"
         );
-        assert!(!has(&out, "WEIGHT") && !has(&out, "weight:"), "{out}");
+        assert!(!has(&out, "weight"), "{out}");
         // The rows under the header, however many lines the legend wraps to.
         let order: Vec<&str> = out
             .lines()
-            .skip_while(|l| !l.starts_with("KIND"))
+            .skip_while(|l| !l.starts_with("kind"))
             .skip(1)
-            .map(|l| l.split_whitespace().next().unwrap())
+            .filter_map(|l| l.split_whitespace().next())
             .collect();
         assert_eq!(order, ["unity", "light", "windows"]);
     }
@@ -1134,20 +1126,12 @@ pub(crate) mod tests {
             lines
                 .iter()
                 .flat_map(|l| &l.spans)
-                .find(|s| s.content == t)
+                .find(|s| s.content.trim() == t)
                 .unwrap()
                 .style
         };
         assert_eq!(style("24%"), p.bad());
         assert_eq!(style("80%"), p.warn());
-    }
-
-    #[test]
-    fn the_numbers_come_from_the_cc_series() {
-        // The domain strip and red now are Home's (hub_core::home, app.rs tests).
-        let out = text(&fixture(), 160);
-        assert!(has(&out, "ci 3 running, waiting 4, 4/5 up"), "{out}");
-        assert!(!has(&out, "OVERALL"));
     }
 
     fn with_split(i: &mut Infra) {
@@ -1172,17 +1156,19 @@ pub(crate) mod tests {
     fn the_space_section_leads_machines_with_a_row_per_machine_by_class() {
         let mut i = fixture();
         with_split(&mut i);
-        let out = text(&i, 160);
+        let out = tab(&i, "machines", 160);
         assert!(
-            has(
-                &out,
-                "SPACE  cores 14.6 of 16 busy, mem no data, disk no data, 1 of 1 machines read, other 0% of busy"
-            ),
+            has(&out, "SPACE (1)")
+                && has(
+                    &out,
+                    "cores 14.6 of 16 busy, mem no data, disk no data, 1 of 1 machines read"
+                ),
             "{out}"
         );
+        assert!(has(&out, "other 0% of busy"), "{out}");
         // The class columns are the classes the series name, nothing fixed: agents only here.
         assert!(
-            has(&out, "MACHINE CORES FREE RUNAWAY AGENTS MEM FREE DISK FREE"),
+            has(&out, "machine cores free runaway agents mem free disk free"),
             "{out}"
         );
         assert!(
@@ -1194,8 +1180,8 @@ pub(crate) mod tests {
             out.find("SPACE").unwrap() < out.find("MACHINES").unwrap(),
             "Space is above the machines table: {out}"
         );
-        // Nine classes, so one folds into other. At 80 columns the machine, what is free, a runaway,
-        // memory, other and the busiest class stay, and other's share takes its own line.
+        // Nine classes, so one folds into other. At 80 columns the machine, what is free, a
+        // runaway, memory, other and the busiest class stay.
         let class = |c: &str, v: &str| {
             (
                 json!({"__name__": "cc:host_class_cores", "host": "razer-laptop", "class": c}),
@@ -1209,20 +1195,20 @@ pub(crate) mod tests {
         i.instant.get_mut("cc").unwrap().extend(series(
             more.iter().map(|(j, v)| (j.clone(), v.as_str())).collect(),
         ));
-        let narrow = text(&i, 80);
-        let head = narrow.lines().find(|l| l.starts_with("MACHINE ")).unwrap();
-        for c in ["FREE", "RUNAWAY", "MEM FREE", "OTHER", "AGENTS"] {
+        let narrow = tab(&i, "machines", 80);
+        let head = narrow
+            .lines()
+            .find(|l| l.starts_with("machine ") && l.contains("runaway"))
+            .unwrap();
+        for c in ["free", "runaway", "mem free", "other", "agents"] {
             assert!(head.contains(c), "{c}: {head}");
         }
         let words: Vec<&str> = head.split_whitespace().collect();
-        let shown = names
-            .iter()
-            .filter(|c| words.contains(&c.to_uppercase().as_str()));
+        let shown = names.iter().filter(|c| words.contains(c));
         assert!(
             shown.count() < names.len(),
             "a class drops before other: {head}"
         );
-        assert!(has(&narrow, "other 0% of busy"), "{narrow}");
         let space = &narrow[narrow.find("SPACE").unwrap()..narrow.find("MACHINES").unwrap()];
         assert!(space.lines().all(|l| crate::fit::len(l) <= 80), "{space}");
     }
@@ -1256,35 +1242,14 @@ pub(crate) mod tests {
     /// The negative control: no class series reads no data, never a table of zeros.
     #[test]
     fn a_cluster_with_no_split_says_no_data_and_names_each_machine_without_one() {
-        let out = text(&fixture(), 160);
+        let out = tab(&fixture(), "machines", 160);
         assert!(has(&out, "SPACE"), "{out}");
         assert!(has(&out, "0 of 1 machines read"), "{out}");
         assert!(
             has(&out, "no split: razer-laptop (no node inventory there)"),
             "{out}"
         );
-        assert!(!has(&out, "CORES USED"), "{out}");
-    }
-
-    #[test]
-    fn narrow_numbers_wrap_instead_of_cutting() {
-        let i = fixture();
-        let j = built(&i);
-        let b = Board::new(&j, Palette { no_color: true });
-        let wide: Vec<String> = b.numbers(200).iter().map(plain).collect();
-        let narrow: Vec<String> = b.numbers(40).iter().map(plain).collect();
-        assert!(narrow.len() > wide.len(), "{narrow:?}");
-        let joined = narrow.join("\n");
-        let spend = hub_core::costs::spend_badge();
-        for item in [
-            "nodes ",
-            "heartbeats ",
-            "ci 3 running, waiting 4",
-            spend.as_str(),
-        ] {
-            assert!(joined.contains(item), "{item} lost: {narrow:?}");
-        }
-        assert!(narrow.iter().all(|l| !l.ends_with('~')), "{narrow:?}");
+        assert!(!has(&out, "cores used"), "{out}");
     }
 
     #[test]
@@ -1307,21 +1272,18 @@ pub(crate) mod tests {
     fn narrowing_the_machines_keeps_booked_cpu_running_and_state_longest() {
         let mut i = fixture();
         with_pods(&mut i);
-        let row = |w| tab(&i, "machines", w);
-        assert!(has(
-            &row(200),
-            "razer-laptop up [###.] 2.5/4 1.0G/16G 91% 31% 9.8/16 60% 84C - [starting] x2, [unity] unity-core-playground x2, [unity~"
-        ));
-        // Narrower, what it runs takes the room left; below that it drops the booking for it.
-        assert_line(
-            &row(60),
-            "razer-laptop [###.] 2.5/4 1.0G/16G [starting] x2, [unity]~",
+        let razer = |w| row(&tab(&i, "machines", w), "razer-laptop");
+        // Narrower, the columns drop in their order: the machine, booked, what runs, cpu and
+        // state stay longest, and no line passes the pane.
+        let narrow = razer(60);
+        assert!(
+            narrow.contains("2.5/4") && narrow.contains("[starting] x2"),
+            "{narrow}"
         );
-        assert_line(
-            &row(50),
-            "razer-laptop [starting] x2, [unity] unity-core-p~",
-        );
-        assert_line(&row(40), "razer-laptop [starting] x2, [unity] un~");
+        assert!(!narrow.contains("84C"), "{narrow}");
+        let out = tab(&i, "machines", 50);
+        assert!(out.lines().all(|l| crate::fit::len(l) <= 50), "{out}");
+        assert!(razer(40).contains("[starting]"), "{}", razer(40));
     }
 
     #[test]
@@ -1436,7 +1398,7 @@ pub(crate) mod tests {
         assert!(
             has(
                 &out,
-                "workstation no data - - - - - - - [gates] unity-core-playground, [gates] unity-core-playg~"
+                "workstation no data - - - - - - - [gates] unity-core-playground, [gates] unity-core-playground-agent-9"
             ),
             "{out}"
         );
@@ -1453,7 +1415,7 @@ pub(crate) mod tests {
         assert!(
             has(
                 &out,
-                "workstation no data - - - - - - - [gates] unity-core-playground, [gates] unity-core-playg~"
+                "workstation no data - - - - - - - [gates] unity-core-playground, [gates] unity-core-playground-agent-9"
             ),
             "{out}"
         );
@@ -1461,16 +1423,13 @@ pub(crate) mod tests {
         assert_line(&out, "gates 2 - - - - 14 - 50% workstation 2");
     }
 
-    /// Alerts owns the watches and the Sessions tab the sessions: the numbers line counts neither.
+    /// Alerts owns the watches and the Sessions tab the sessions: the tiles count neither.
     #[test]
-    fn the_numbers_line_counts_no_watches_and_no_sessions() {
-        let j = built(&fixture());
-        let b = Board::new(&j, Palette { no_color: true });
-        let out: Vec<String> = b.numbers(200).iter().map(plain).collect();
-        let out = out.join("\n");
-        assert!(out.contains("agent runners "), "{out}");
+    fn the_tiles_count_no_watches_and_no_sessions() {
+        let out = tab(&fixture(), "machines", 200);
+        let tiles = out.lines().next().unwrap_or_default().to_lowercase();
         assert!(
-            !out.contains("watches") && !out.contains("sessions"),
+            !tiles.contains("watches") && !tiles.contains("sessions"),
             "{out}"
         );
     }

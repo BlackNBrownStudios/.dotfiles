@@ -43,11 +43,14 @@ function viewCell(c, col) {
 }
 
 const VIEW_ROW = { total: "allrow", sel: "sel" };
-// A row: its cells in the order its columns are drawn; a row a click acts on carries what it sets.
+// A row: its cells in the order its columns are drawn; a row a click acts on carries what it sets,
+// a row that stands for a record its key (the tab's click acts on it), and a row that moves in the
+// table's drag order the shared drag (table.js tblDrag).
 function viewRow(r, cols, order) {
   const go = r.go ? ` data-vk="${esc(r.go.key)}" data-vv="${esc(r.go.pick)}" data-vhow="${r.go.how}"` : "";
+  const key = r.key ? ` data-key="${esc(r.key)}"${r.drag ? tblDragRow(r.key) : ""}` : "";
   // A row a click acts on reads as one (app.css tr.click).
-  const cls = [VIEW_ROW[r.kind], r.go && "click"].filter(Boolean).join(" ");
+  const cls = [VIEW_ROW[r.kind], (r.go || r.key) && "click"].filter(Boolean).join(" ");
   const cells = order.map((i) => {
     let td = viewCell(r.cells[i], cols[i]);
     if (i === order[0] && (r.depth || r.opens != null)) {
@@ -56,30 +59,51 @@ function viewRow(r, cols, order) {
     }
     return td;
   }).join("");
-  return `<tr${go}${cls ? ` class="${cls}"` : ""}>${cells}</tr>`;
+  return `<tr${go}${cls ? ` class="${cls}"` : ""}${key}>${cells}</tr>`;
 }
 
 // A table's labels for tblHead. Its columns are drawn in the description's order (a cut puts its
 // key column first), each one the view's summary carries.
 const viewLabels = (t) => Object.fromEntries(t.cols.map((c) => [c.key, [c.name, c.num ? "n" : ""]]));
 
-// A table's rows under its head, or its empty words, then what it leaves out.
-function viewRows(t) {
+// A table's rows under its head, or its empty words, then what it leaves out. `under(r, n)` is
+// what the tab draws below a row across its n columns (an opened row's detail).
+function viewRows(t, under = () => "") {
   const more = t.more ? `<div class="muted more">${esc(shownFull(t.more))}</div>` : "";
   if (!t.rows.length && t.empty) return t.view ? tblEmpty(t.view, shownFull(t.empty), "panel muted") : `<div class="panel muted">${esc(shownFull(t.empty))}</div>`;
   const has = t.view ? new Map(t.view.columns.map((c) => [c.key, c])) : null;
   const order = t.cols.map((c, i) => (!has || has.has(c.key) ? i : -1)).filter((i) => i >= 0);
   const v = has ? { ...t.view, columns: order.map((i) => has.get(t.cols[i].key)) } : { columns: t.cols };
-  return tblPanel(tblHead(v, viewLabels(t), !has), t.rows.map((r) => viewRow(r, t.cols, order)), "", { tail: more, id: has ? "" : t.id });
+  return tblPanel(tblHead(v, viewLabels(t), !has), t.rows.map((r) => viewRow(r, t.cols, order) + under(r, order.length)), "", { tail: more, id: has ? "" : t.id });
 }
 
-// A table: with a view and a search, its own bar and pager (its prefix routes their events); with
-// a view and no search, a sortable head alone; with no view, a fixed list. The tab's own table
-// (prefix "") is the tab's tblTab, drawn by viewPart's `own`.
+// A head's tone as secHead's level (warn and bad colour it), and its says line under it.
+const viewLevel = (h) => (h.tone === "warn" || h.tone === "bad" ? h.tone : null);
+const viewSays = (h) => (h.says ? `<div class="cline ${h.tone === "ok" || viewLevel(h) ? viewCls(h.tone) : "muted"}">${esc(shownFull(h.says))}</div>` : "");
+
+// The tblTab a tab made for one of its page's tables, by the table's id (infra.js): it draws the
+// table's bar with its state chips, its legend and its repaint. A table with none is drawn here.
+const VIEW_TABS = new Map();
+
+// A table's view as its sort menu reads it (tblSort): only the columns it draws, each worded by
+// its header, so the menu never offers a column no one can see or names one by its key.
+function viewSummary(t) {
+  if (!t.view) return t.view;
+  const name = new Map(t.cols.map((c) => [c.key, c.name]));
+  const columns = (t.view.columns || []).filter((c) => name.has(c.key)).map((c) => ({ ...c, label: name.get(c.key) }));
+  return { ...t.view, columns };
+}
+// A table under its own head when it has one: a tab's tblTab for it draws the rest; else, with a
+// view and a search, its own bar and pager (its prefix routes their events); with a view and no
+// search, a sortable head alone; with no view, a fixed list. The tab's own table (prefix "") is
+// the tab's tblTab, drawn by viewPart's `own`.
 function viewTable(t) {
-  if (!t.view) return viewRows(t);
-  if (t.hint) return tblBlock(t.pre, t.id, t.view, t.hint, () => viewRows(t));
-  return `<div data-tbl="${esc(t.pre)}"><div id="${esc(t.id)}-body">${tblBodyFirst(t.view, () => viewRows(t))}</div></div>`;
+  const head = t.head ? secHead("", shownFull(t.head.name), t.head.count, viewLevel(t.head), "h3") + viewSays(t.head) : "";
+  const own = VIEW_TABS.get(t.id);
+  if (own) return head + own.html();
+  if (!t.view) return head + viewRows(t);
+  if (t.hint) return head + tblBlock(t.pre, t.id, viewSummary(t), t.hint, () => viewRows(t));
+  return head + `<div data-tbl="${esc(t.pre)}"><div id="${esc(t.id)}-body">${tblBodyFirst(viewSummary(t), () => viewRows(t))}</div></div>`;
 }
 
 // A chart: a column per bar, labelled every `every`, the picked one marked; a click on a bar sets
@@ -119,8 +143,7 @@ const viewParts = (parts, open, own = "") => parts.map((p) => viewPart(p, open, 
 function viewSection(s, open, own = "") {
   const h = s.head, parts = viewParts(s.parts, open, own);
   if (!h) return `<div id="sec-${esc(s.id)}">${parts}</div>`;
-  const level = h.tone === "warn" || h.tone === "bad" ? h.tone : null;
-  const says = h.says ? `<div class="cline ${h.tone === "ok" || level ? viewCls(h.tone) : "muted"}">${esc(shownFull(h.says))}</div>` : "";
+  const level = viewLevel(h), says = viewSays(h);
   if (!h.fold) return secHead(s.id, shownFull(h.name), h.count, level) + says + parts;
   const phone = h.fold.phone_shut && isPhone(), k = phone ? `${h.fold.key}-phone` : h.fold.key;
   return fold("csec", secHead("", shownFull(h.name), h.count, level), says + parts,

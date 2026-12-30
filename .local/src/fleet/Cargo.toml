@@ -43,6 +43,11 @@ path = "src/bin/fleet-dispatch.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "termux-lease"
+path = "src/bin/termux-lease.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "ask-local"
 path = "src/bin/ask-local.rs"
 required-features = ["front"]
@@ -63,6 +68,21 @@ path = "src/bin/judge-eval.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "coord-watch"
+path = "src/bin/coord-watch.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-close-diff"
+path = "src/bin/fleet-close-diff.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "sessions"
+path = "src/bin/sessions.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-sessions"
 path = "src/bin/fleet-sessions.rs"
 required-features = ["front"]
@@ -75,6 +95,16 @@ required-features = ["front"]
 [[bin]]
 name = "agent-usage"
 path = "src/bin/agent-usage.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "claude-status"
+path = "src/bin/claude-status.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "questions"
+path = "src/bin/questions.rs"
 required-features = ["front"]
 
 [[bin]]
@@ -103,8 +133,33 @@ path = "src/bin/notes-roll.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "hub-figure"
+path = "src/bin/hub-figure.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-web-seat-check"
+path = "src/bin/agent-web-seat-check.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-web-deploy-check"
+path = "src/bin/agent-web-deploy-check.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "notes-version-summary"
 path = "src/bin/notes-version-summary.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-sms"
+path = "src/bin/agent-sms.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-voice"
+path = "src/bin/agent-voice.rs"
 required-features = ["front"]
 
 [[bin]]
@@ -123,6 +178,31 @@ path = "src/bin/agent-core.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "lessons"
+path = "src/bin/lessons.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "quarantine-expiry"
+path = "src/bin/quarantine-expiry.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "project-map"
 path = "src/bin/project-map.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "tmx"
+path = "src/bin/tmx.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "tmux-world"
+path = "src/bin/tmux-world.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "tmux-close"
+path = "src/bin/tmux-close.rs"
 required-features = ["front"]
