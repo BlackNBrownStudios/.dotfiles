@@ -4,9 +4,10 @@
 
 use chrono::{Local, TimeZone};
 use hub_core::actions::{page, Gathered};
-use hub_core::boards::Transition;
+use hub_core::boards::Watch;
 use hub_core::layout::FOLD_ROWS;
 use hub_core::tasks::Row;
+use hub_core::vocab::Vocab;
 use hub_core::worklog::{self, Window};
 use ratatui::text::{Line, Span};
 
@@ -54,17 +55,13 @@ pub fn work(
 /// How far back the Actions section reads, as agent-web's default window.
 pub const ACTIONS_HOURS: i64 = 24;
 
-/// Log's Changes section: `hub_core::changes` keeps the last day and describes it.
-pub fn changes(
-    all: &[Transition],
-    noisy: bool,
-    p: Palette,
-    now: i64,
-    w: usize,
-) -> Vec<Line<'static>> {
+/// Log's Changes section: `hub_core::changes` keeps the last day and describes it, toned by the
+/// state document's vocab.
+pub fn changes(watch: &Watch, noisy: bool, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     let at = Local.timestamp_opt(now, 0).single().unwrap_or_default();
-    let kept = hub_core::changes::kept(all, noisy, at.naive_local());
-    let sec = hub_core::changes::feed(&kept, noisy, &at.format("%Y-%m-%d").to_string());
+    let kept = hub_core::changes::kept(&watch.transitions, noisy, at.naive_local());
+    let today = at.format("%Y-%m-%d").to_string();
+    let sec = hub_core::changes::feed(&kept, noisy, &today, &Vocab::from_state(&watch.state));
     let d = Draw::plain(p, w);
     let mut out = vec![];
     let own = d.around(&sec, &mut out);
@@ -111,7 +108,7 @@ mod tests {
     #[test]
     fn changes_keep_session_and_what_at_80_columns_and_s_shows_the_sync_lines() {
         let p = Palette { no_color: true };
-        let all: Vec<Transition> = [
+        let transitions: Vec<hub_core::boards::Transition> = [
             "2026-11-03 11:50  hub/dotfiles:1  new: NEEDS (1 pending ask(s))",
             "2026-11-03 12:00  hub/dotfiles:1  sync 0 -> 1",
             "2026-11-03 12:06  lab/unity-core-playground-agent-10-with-a-long-name:1  stage NEEDS -> WORKING (busy, a long reason that runs past the pane)",
@@ -124,7 +121,12 @@ mod tests {
             .and_local_timezone(Local)
             .unwrap()
             .timestamp();
-        let quiet = text(&changes(&all, false, p, now, 80));
+        let watch = Watch {
+            state: serde_json::Value::Null,
+            transitions,
+            lanes: Default::default(),
+        };
+        let quiet = text(&changes(&watch, false, p, now, 80));
         assert!(
             quiet.contains("session") && quiet.contains("what"),
             "{quiet}"
@@ -135,7 +137,7 @@ mod tests {
         );
         let a = quiet.find("NEEDS -> WORKING").unwrap();
         assert!(a < quiet.find("new NEEDS").unwrap(), "{quiet}");
-        assert!(text(&changes(&all, true, p, now, 80)).contains("sync 0 -> 1"));
+        assert!(text(&changes(&watch, true, p, now, 80)).contains("sync 0 -> 1"));
     }
 
     fn act(at: i64, verb: &str) -> Action {

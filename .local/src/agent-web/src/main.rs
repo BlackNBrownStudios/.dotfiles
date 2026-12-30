@@ -906,7 +906,9 @@ async fn log_changes(Query(q): Query<ChangesQuery>) -> ApiResult<Json<serde_json
         let now = chrono::Local::now().naive_local();
         let kept = hub_core::changes::kept(&all, noisy, now);
         let today = now.date().to_string();
-        serde_json::json!({ "page": [hub_core::changes::feed(&kept, noisy, &today)] })
+        let vocab = hub_core::vocab::Vocab::read();
+        let sec = hub_core::changes::feed(&kept, noisy, &today, &vocab);
+        serde_json::json!({ "page": [sec] })
     })
     .await
     .map(Json)

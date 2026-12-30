@@ -598,7 +598,7 @@ const CHG_TO = ["WORKING", "NEEDS", "STALLED", "DONE"];
 const logChanges = {
   page: [{ id: "changes", parts: [{ ...vswitch("show", "noisy", ["", "1"], ""), hotkey: "s", opts: [{ pick: "", name: shown("note", "stage changes"), on: true }, { pick: "1", name: shown("note", "sync and tree too"), on: false }] },
     { kind: "table", pre: "", id: "changes", hint: "", empty: shown("note", "No changes in the last day."), cols: [{ key: "when", name: "when", drop: 1 }, { key: "session", name: "session", drop: 2 }, { key: "what", name: "what", flex: 20 }],
-      rows: Array.from({ length: 12 }, (_, i) => { const to = pick(CHG_TO, i); return vrow([{ v: `1${i % 10}:0${i % 6}`, tone: "dim" }, { v: `dotfiles-agent-${i}:1`, tip: shown("note", `hub/dotfiles-agent-${i}:1`) }, { v: `${pick(CHG_TO, i + 1)} -> ${to} (busy)`, tone: to === "NEEDS" ? "bad" : to === "STALLED" ? "warn" : to === "DONE" ? "ok" : "plain" }]); }) }] }],
+      rows: Array.from({ length: 12 }, (_, i) => { const to = pick(CHG_TO, i); return vrow([{ v: `1${i % 10}:0${i % 6}`, tone: "dim" }, { v: `dotfiles-agent-${i}:1`, tip: shown("note", `hub/dotfiles-agent-${i}:1`) }, { v: `${pick(CHG_TO, i + 1)} -> ${to} (busy)`, tone: to === "DONE" ? "ok" : "plain" }]); }) }] }],
 };
 const COST_CUT = ["model", "harness", "sessions", "tokens", "cost", "share", "landed", "redo", "reverts", "per_pr", "src"];
 const COST_TABLE = table(6, COST_CUT, ["all"], { model: ["opus-5-5", "gpt-5-codex"], runner: ["queue"] });

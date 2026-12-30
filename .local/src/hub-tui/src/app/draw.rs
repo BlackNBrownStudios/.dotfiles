@@ -1012,7 +1012,7 @@ impl App {
                 None => reading("the actions"),
                 Some(g) => logtab::actions(g, &self.actions_table, self.p, now, w),
             },
-            "changes" => logtab::changes(&b.watch.transitions, self.log.noisy, self.p, now, w),
+            "changes" => logtab::changes(&b.watch, self.log.noisy, self.p, now, w),
             _ => vec![],
         });
         l

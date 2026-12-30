@@ -5,6 +5,7 @@ use crate::boards::Transition;
 use crate::display::Shown;
 use crate::layout::FOLD_ROWS;
 use crate::view::{Cell, Col, Opt, Part, Row, Section, Switch, Table, Tone};
+use crate::vocab::Vocab;
 use chrono::NaiveDateTime;
 
 /// How far back the feed reaches.
@@ -31,7 +32,8 @@ pub fn kept(all: &[Transition], noisy: bool, now: NaiveDateTime) -> Vec<&Transit
 
 /// The section: the switch for the noisy lines, then the first `FOLD_ROWS` of `kept` and how many
 /// older ones it leaves out. `today` is `YYYY-MM-DD`: a line from today shows its time alone.
-pub fn feed(kept: &[&Transition], noisy: bool, today: &str) -> Section {
+/// `vocab` is the state document's: a line into a finished bucket reads ok.
+pub fn feed(kept: &[&Transition], noisy: bool, today: &str, vocab: &Vocab) -> Section {
     let opt = |pick: &str, name: &str, on: bool| Opt {
         pick: pick.into(),
         name: Shown::note(name),
@@ -59,7 +61,11 @@ pub fn feed(kept: &[&Transition], noisy: bool, today: &str) -> Section {
                     Col::new("session", "session", false, 2).capped(28),
                     Col::new("what", "what", false, 0).flex(20),
                 ],
-                rows: kept.iter().take(FOLD_ROWS).map(|t| row(t, today)).collect(),
+                rows: kept
+                    .iter()
+                    .take(FOLD_ROWS)
+                    .map(|t| row(t, today, vocab))
+                    .collect(),
                 more: (left > 0).then(|| Shown::note_kept(&format!("+{left} older"))),
                 ..Table::default()
             }),
@@ -67,7 +73,7 @@ pub fn feed(kept: &[&Transition], noisy: bool, today: &str) -> Section {
     }
 }
 
-fn row(t: &Transition, today: &str) -> Row {
+fn row(t: &Transition, today: &str, vocab: &Vocab) -> Row {
     let when = match t.ts.split_once(' ') {
         Some((d, hm)) if d == today => hm,
         _ => t.ts.get(5..).unwrap_or(&t.ts),
@@ -79,7 +85,7 @@ fn row(t: &Transition, today: &str) -> Row {
             tip: Some(Shown::note_kept(&t.target)),
             ..Cell::new(session)
         },
-        Cell::tone(&what(t), t.to.as_deref().map_or(Tone::Dim, stage)),
+        Cell::tone(&what(t), stage(t.to.as_deref(), vocab)),
     ])
 }
 
@@ -104,13 +110,13 @@ fn what(t: &Transition) -> String {
     format!("{lead} {}", rest.trim()).trim_end().to_string()
 }
 
-/// A bucket's tone: waiting on the human is bad, stalled is warn, finished is ok.
-fn stage(bucket: &str) -> Tone {
-    match bucket {
-        "NEEDS" => Tone::Bad,
-        "STALLED" => Tone::Warn,
-        "DONE" | "LANDED" => Tone::Ok,
-        _ => Tone::Plain,
+/// Where a line went: into a finished bucket is ok (the vocab says which), a line with no stage
+/// is dim.
+fn stage(to: Option<&str>, vocab: &Vocab) -> Tone {
+    match to {
+        Some(b) if vocab.finished(b) => Tone::Ok,
+        Some(_) => Tone::Plain,
+        None => Tone::Dim,
     }
 }
 
@@ -118,6 +124,10 @@ fn stage(bucket: &str) -> Tone {
 mod tests {
     use super::*;
     use crate::boards::parse_transition;
+
+    fn vocab() -> Vocab {
+        Vocab::from_state(&serde_json::json!({"vocab": {"finished": ["DONE"]}}))
+    }
 
     fn log(lines: &[&str]) -> Vec<Transition> {
         lines.iter().filter_map(|l| parse_transition(l)).collect()
@@ -154,10 +164,10 @@ mod tests {
     }
 
     #[test]
-    fn a_stage_change_reads_from_to_toned_by_where_it_went() {
+    fn a_stage_change_reads_from_to_and_a_finished_one_reads_ok() {
         let all = log(&LOG);
         let k = kept(&all, false, at("2026-11-03 12:30"));
-        let s = feed(&k, false, "2026-11-03");
+        let s = feed(&k, false, "2026-11-03", &vocab());
         let t = table(&s);
         let first = &t.rows[0].cells;
         assert_eq!(first[0].value, "12:06");
@@ -167,7 +177,15 @@ mod tests {
             log(&["2026-11-03 12:10  hub/a:1  ci pass -> fail, stage WORKING -> STALLED (idle)"]);
         assert_eq!(what(&ci[0]), "WORKING -> STALLED ci pass -> fail (idle)");
         assert_eq!(t.rows[1].cells[2].value, "new NEEDS (1 pending ask(s))");
-        assert_eq!(t.rows[1].cells[2].tone, Tone::Bad);
+        assert_eq!(t.rows[1].cells[2].tone, Tone::Plain);
+        let done = log(&["2026-11-03 12:20  hub/a:1  stage WORKING -> DONE (landed)"]);
+        let d = feed(
+            &done.iter().collect::<Vec<_>>(),
+            false,
+            "2026-11-03",
+            &vocab(),
+        );
+        assert_eq!(table(&d).rows[0].cells[2].tone, Tone::Ok);
         assert!(t.more.is_none());
         let Part::Switch(sw) = &s.parts[0] else {
             panic!("switch first")
@@ -182,7 +200,7 @@ mod tests {
             .collect();
         let all: Vec<Transition> = lines.iter().filter_map(|l| parse_transition(l)).collect();
         let k = kept(&all, false, at("2026-11-03 12:00"));
-        let t = feed(&k, false, "2026-11-04");
+        let t = feed(&k, false, "2026-11-04", &vocab());
         let t = table(&t);
         assert_eq!(t.rows.len(), FOLD_ROWS);
         assert_eq!(t.rows[0].cells[0].value, "11-03 10:52");
