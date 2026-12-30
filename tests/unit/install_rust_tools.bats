@@ -14,6 +14,8 @@ setup() {
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   source "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh"
   HOME="$BATS_TEST_TMPDIR/home"
+  # Its own tickets: the suite shares one XDG_CACHE_HOME, and a build another test runs beside this one takes its room.
+  export DOTFILES_AUTOPULL_BUILD_DIR="$BATS_TEST_TMPDIR/build"
   BIN="$BATS_TEST_TMPDIR/bin"
   XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run"
   # The agent_cpus drop-ins build_cpus reads: a fixture dir, never the runner's /etc/systemd/user.
