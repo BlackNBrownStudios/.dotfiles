@@ -264,8 +264,20 @@ fn items_of(listing: &str) -> Option<Vec<Item>> {
     Some(values.iter().map(Item::from_json).collect())
 }
 
-/// plans_orphaned: each unheld plan with an open phase that no active queue item names: an approved
-/// plan its session left with work nothing carries. None when the queue cannot be read.
+/// Whether an active item is run by the session that approved the plan (the ledger line's `session`): a
+/// planning session that files its own item for a phase (`kblab item add --running`) is building that phase,
+/// whatever its transcript and live state say, and an add --plan would queue it a second time (ar-12117).
+fn builds_in_session(items: &[Item], approval: &Value) -> bool {
+    let session = text_at(approval, "session");
+    !session.is_empty()
+        && items
+            .iter()
+            .any(|i| i.session == session || i.sessions.split_whitespace().any(|s| s == session))
+}
+
+/// plans_orphaned: each unheld plan with an open phase that no active queue item names and whose
+/// approving session runs no active item: an approved plan its session left with work nothing carries.
+/// None when the queue cannot be read.
 pub fn orphaned(unheld: Vec<Value>, f: &dyn Feeds) -> Option<Vec<Value>> {
     if unheld.is_empty() {
         return Some(unheld);
@@ -276,7 +288,9 @@ pub fn orphaned(unheld: Vec<Value>, f: &dyn Feeds) -> Option<Vec<Value>> {
             .into_iter()
             .filter(|l| {
                 let plan = text_at(l, "plan");
-                !items.iter().any(|i| i.names_plan(&plan)) && has_open_phase(&plan)
+                !items.iter().any(|i| i.names_plan(&plan))
+                    && !builds_in_session(&items, l)
+                    && has_open_phase(&plan)
             })
             .collect(),
     )
@@ -872,6 +886,26 @@ mod tests {
             ..fake("")
         };
         assert_eq!(unheld(&l, &blind, &recent), None);
+    }
+
+    #[test]
+    fn a_plan_whose_approving_session_runs_an_item_is_not_an_orphan() {
+        let s = Scratch::new("planlinks-builds");
+        let plan = s.0.join("p.md");
+        write(&plan, PLAN);
+        let plan = plan.to_string_lossy().into_owned();
+        let line = |session: &str| json::parse(&entry(9_000_000, &plan, session)).unwrap();
+        let queue = |q: &'static str| Fake {
+            queue: q,
+            ..fake("")
+        };
+        // the planning session's own item for a phase: no plan on it, its session id on `sessions`
+        let own = r#"{"slug":"mine","state":"running","sessions":"other s1"}"#;
+        let got = orphaned(vec![line("s1")], &queue(own)).unwrap();
+        assert!(got.is_empty(), "its session builds a phase of it");
+        // NEGATIVE CONTROL: an item of some other session leaves the plan an orphan
+        let other = r#"{"slug":"x","state":"running","sessions":"s2"}"#;
+        assert_eq!(orphaned(vec![line("s1")], &queue(other)).unwrap().len(), 1);
     }
 
     #[test]
