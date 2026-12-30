@@ -159,7 +159,7 @@ trainee_start_ready() {
   harness_sandboxed paid
   ln -s "$SANDBOX/eval-paid.json" "$SANDBOX/paid-link.json"
   harness_set --arg c "$SANDBOX/paid-link.json" '.harnesses.paid.config = $c'
-  trainee_item fix-menu agy flash
+  trainee_item fix-menu paid glm
   git init -q "$SANDBOX/repos/game"
   export LITELLM_MASTER_KEY=sk-master
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
