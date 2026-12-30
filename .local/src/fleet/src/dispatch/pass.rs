@@ -101,6 +101,11 @@ fn settle_as(pass: &mut Pass, outcome: &str, why: &str, keep: bool) -> Result<i3
     Ok(0)
 }
 
+/// A pass that did no work and did not fail: NOOP, or a verdict of agent-proof.sh's wait class.
+fn idle(outcome: &str) -> bool {
+    outcome == "NOOP" || agent_core::verdicts::is_wait(outcome)
+}
+
 /// The outcome and words `settle` publishes: a failed triage and a failed judge are named in them, and
 /// each turns a NOOP or BLOCKED pass FAILED, but for the judge's budget stop (EX_TEMPFAIL, agent-run's
 /// EX_BUDGET), which blocks. A kick's line says it is one and names the wake it read (kick_wake) and the
@@ -108,7 +113,7 @@ fn settle_as(pass: &mut Pass, outcome: &str, why: &str, keep: bool) -> Result<i3
 fn settled_words(r: &Run, outcome: &str, why: &str) -> (String, String) {
     let (mut o, mut w) = (outcome.to_string(), why.to_string());
     if !r.triage_failed.is_empty() {
-        if o == "NOOP" || o == "BLOCKED" {
+        if idle(&o) {
             o = "FAILED".into();
         }
         w = format!("triage failed ({}); {w}", r.triage_failed);
@@ -116,20 +121,19 @@ fn settled_words(r: &Run, outcome: &str, why: &str) -> (String, String) {
     let rc = r.judge_rc.unwrap_or(0);
     if rc != 0 && !format!("{rc}:{o}:{w}").contains(":could not judge") {
         let jf = super::fill::judge_failed(&r.judge_why);
-        w = match (rc == crate::EX_TEMPFAIL, o.as_str()) {
-            (true, "NOOP") => {
-                o = "BLOCKED".into();
-                format!("budget: {jf}; {w}")
-            }
-            // a gate held the pass, so the gate is its reason and the judge's stop a note before it:
-            // as a "budget:" lead it named the judge's daily cap as the stop on every surface (ar-1675)
-            (true, "BLOCKED") => format!("{jf}; {w}"),
-            (false, "NOOP" | "BLOCKED") => {
+        let budget = rc == crate::EX_TEMPFAIL;
+        if budget && o == "NOOP" {
+            o = "BLOCKED".into();
+            w = format!("budget: {jf}; {w}");
+        } else {
+            // a gate held the pass (BLOCKED on a budget stop), so the gate is its reason and the judge's
+            // stop a note before it: as a "budget:" lead it named the judge's daily cap as the stop on
+            // every surface (ar-1675)
+            if !budget && idle(&o) {
                 o = "FAILED".into();
-                format!("{jf}; {w}")
             }
-            _ => format!("{jf}; {w}"),
-        };
+            w = format!("{jf}; {w}");
+        }
     }
     if r.kick {
         if !w.starts_with("kick:") {
@@ -244,10 +248,11 @@ fn reads_said(reads: &str) -> String {
         .collect();
     match secs.len() {
         0 => String::new(),
-        n => {
-            let s = if n > 1 { "s" } else { "" };
-            format!(", {n} room input read{s} {:.2}s", secs.iter().sum::<f64>())
-        }
+        n => format!(
+            ", {} {:.2}s",
+            agent_core::fmt::plural(n, "room input read", "room input reads"),
+            secs.iter().sum::<f64>()
+        ),
     }
 }
 
