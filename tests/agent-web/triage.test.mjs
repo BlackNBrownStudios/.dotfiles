@@ -68,8 +68,8 @@ const fixtureTable = () => ({ kind: "table", pre: "i", id: "qi", hint: "search, 
     { v: l.source }, { v: l.since == null ? "-" : i === 0 ? "3h00m" : "10m" },
     { v: l.held?.text || "", tone: "warn" },
     { v: l.off ? `${l.held.text}: no sweep reads it` : l.says?.text || "no kept answer yet: Propose keeps one", tone: "dim", ctl: { ctl: "inbox-actions", target: String(i), intake: [
-      ...[["file", "File as..."], ["dup", "Dup of..."], ["skip", "Skip: why"], ["sheet", "To sheet"]].map(([key, label]) => ({ key, label, off: l.off || !l.hash ? "unkept" : null })),
-      ...(l.owner == null ? [{ key: "move", label: "Move to...", off: l.off ? "off" : null }] : []),
+      ...[["file", "File as..."], ["dup", "Dup of..."], ["skip", "Skip: why"], ["sheet", "To sheet"]].map(([key, label]) => ({ key, label, off: l.off || !l.hash ? { role: "note", text: "unkept" } : null })),
+      ...(l.owner == null ? [{ key: "move", label: "Move to...", off: l.off ? { role: "note", text: "off" } : null }] : []),
       { key: "edit", label: "Edit" }, { key: "drop", label: "Drop" },
     ] } },
   ] })) });

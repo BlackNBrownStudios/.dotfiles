@@ -227,7 +227,7 @@ fn missing_answers_disable_changes_and_off_disables_move_but_not_edit_or_drop() 
     let bare_verbs = controls(&bare);
     for v in &bare_verbs[..4] {
         assert_eq!(
-            v.off.as_deref(),
+            v.off.as_ref().map(Shown::full),
             Some("no kept answer yet: Propose keeps one")
         );
     }
@@ -237,7 +237,10 @@ fn missing_answers_disable_changes_and_off_disables_move_but_not_edit_or_drop() 
     off.held = Some(Shown::note("inbox off"));
     let off_verbs = controls(&off);
     for v in &off_verbs[..5] {
-        assert_eq!(v.off.as_deref(), Some("inbox off: no sweep reads it"));
+        assert_eq!(
+            v.off.as_ref().map(Shown::full),
+            Some("inbox off: no sweep reads it")
+        );
     }
     assert!(off_verbs[5..].iter().all(|v| v.off.is_none()));
     let mut agent = waiting("lab", Some("agent"));
@@ -245,7 +248,10 @@ fn missing_answers_disable_changes_and_off_disables_move_but_not_edit_or_drop() 
     agent.held = Some(Shown::note("agent sheet"));
     let agent_verbs = controls(&agent);
     for v in &agent_verbs[..4] {
-        assert_eq!(v.off.as_deref(), Some("agent sheet: no sweep reads it"));
+        assert_eq!(
+            v.off.as_ref().map(Shown::full),
+            Some("agent sheet: no sweep reads it")
+        );
     }
     assert!(agent_verbs[4..].iter().all(|v| v.off.is_none()));
 }
