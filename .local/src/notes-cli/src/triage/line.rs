@@ -335,22 +335,18 @@ impl Pass {
         true
     }
 
-    /// The `improvement` verdict: only a session's follow-up on a project of the board is kept.
-    pub(super) fn keep_improvement(
+    /// The `improvement` verdict's project: only a session's follow-up on a project of the board
+    /// is kept (an inbox line's own project when the verdict names none); None when it is left.
+    pub(super) fn improvement_dest(
         &mut self,
         from: &str,
-        raw: &str,
         text: &str,
         dest: &str,
-        why: &str,
-    ) -> bool {
+    ) -> Option<String> {
         if !is_session(text) {
-            self.left(
-                from,
-                text,
-                "improvement verdict on a line that is not a session's",
-            );
-            return false;
+            let why = "improvement verdict on a line that is not a session's";
+            self.left(from, text, why);
+            return None;
         }
         let dest = if from != "outbox" && dest.is_empty() {
             from
@@ -358,15 +354,14 @@ impl Pass {
             dest
         };
         if !self.on_board(dest) {
-            let none = if dest.is_empty() { "none" } else { dest };
-            self.left(
-                from,
-                text,
-                &format!("improvement of no project on the board: {none}"),
+            let why = format!(
+                "improvement of no project on the board: {}",
+                or(dest, "none")
             );
-            return false;
+            self.left(from, text, &why);
+            return None;
         }
-        self.improve_line(from, raw, text, dest, why)
+        Some(dest.to_string())
     }
 
     /// The `idea` verdict: the person's own outbox line about a project on the board moves word

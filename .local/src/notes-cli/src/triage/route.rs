@@ -370,7 +370,8 @@ impl Pass {
                 let kept = if action == "idea" {
                     self.keep_idea(from, &line.raw, text, &dest)
                 } else {
-                    self.keep_improvement(from, &line.raw, text, &dest, &how)
+                    self.improvement_dest(from, text, &dest)
+                        .is_some_and(|d| self.improve_line(from, &line.raw, text, &d, &how))
                 };
                 if kept {
                     r.line_dest.insert(n, or(&dest, from).into());
@@ -997,7 +998,8 @@ impl Pass {
                     let ok = if act == "skip" {
                         self.drop_session(from, &line.raw, text, &how)
                     } else {
-                        self.keep_improvement(from, &line.raw, text, dest, &how)
+                        self.improvement_dest(from, text, dest)
+                            .is_some_and(|d| self.improve_line(from, &line.raw, text, &d, &how))
                     };
                     return ok.then(|| or(dest, from).into());
                 }
