@@ -52,7 +52,7 @@ setup() {
     [[ "$first" =~ ^#!.*[/\ ](bash|sh)(\ |$) ]] || continue
     assert_line "$path"
     seen=$((seen + 1))
-  done < <(git -C "$REPO_ROOT" ls-files -s -- .local/bin)
+  done < <(git -C "$REPO_ROOT" ls-files -s -- "$REPO_ROOT/.local/bin/")
 
   # Nothing found is this test's own fault, not a clean tree.
   [ "$seen" -gt 0 ] || fail "no sh-family bin found under .local/bin"
