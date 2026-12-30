@@ -282,6 +282,16 @@ EOS
   assert_success
   [[ "$stderr" == *"ledger left to the private ledger.yml on merge: the push changes the launch scan, and its build did not run (another build held the build slot"* ]] || fail "$stderr"
   [ ! -s "$CALLS" ]
+
+  # a host with no cargo leaves it to merge too, and does not refuse the push
+  local sys="$BATS_TEST_TMPDIR/sys"
+  mkdir -p "$sys"
+  cp -sn /usr/bin/* /bin/* "$sys/" 2>/dev/null || true # -n reports the names /bin repeats
+  rm -f "$BATS_TEST_TMPDIR/bin/cargo" "$sys/cargo"
+  PATH="$BATS_TEST_TMPDIR/bin:$sys" PREPUSH_CHANGED=$scan run --separate-stderr hook
+  assert_success
+  [[ "$stderr" == *"this host has no cargo to build it"* ]] || fail "$stderr"
+  [ ! -s "$CALLS" ]
 }
 
 @test "ledger: a work machine skips it" {

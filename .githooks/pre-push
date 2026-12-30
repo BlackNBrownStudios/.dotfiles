@@ -203,7 +203,7 @@ fi
 # the deployed fleet-bench's (PATH), never this worktree's build, which may be stale or missing (ar-10760),
 # unless the push changes the scan itself: then the deployed one is the old scan, which refused #7396's
 # exemption of the launcher until it was deployed, so this worktree's fleet-bench is built and run (ar-12283).
-# A build that never ran (slot, room, cap or load hold) leaves the step to the private ledger.yml on merge,
+# A build that never ran (no cargo, slot, room, cap or load hold) leaves the step to the private ledger.yml on merge,
 # as a work machine does.
 # shellcheck source=../.local/lib/machine-role.sh
 . .local/lib/machine-role.sh
@@ -214,7 +214,9 @@ if ! is_work_machine && [ -r "$priv/.config/agentctl/PIPELINES.md" ] \
   if grep -qxE '\.local/src/fleet/src/bench/native/(launches|ledger_run)\.rs' <<<"$changed"; then
     scan=
     t=$SECONDS
-    if [ -n "$load_holds" ]; then
+    if ! command -v cargo >/dev/null 2>&1; then
+      echo "pre-push: ledger left to the private ledger.yml on merge: the push changes the launch scan, and this host has no cargo to build it" >&2
+    elif [ -n "$load_holds" ]; then
       echo "pre-push: ledger left to the private ledger.yml on merge: the push changes the launch scan, and a load hold ($load_holds) holds its build" >&2
     elif in_slot "ledger build" cargo build --release --quiet --manifest-path "$ROOT/.local/src/Cargo.toml" \
       --target-dir "$ROOT/.local/src/target" -p fleet --bin fleet-bench; then
