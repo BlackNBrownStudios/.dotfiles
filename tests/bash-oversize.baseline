@@ -121,9 +121,8 @@
 .local/src/fleet-bench/lib/scorecard.sh 219
 .local/src/fleet-dispatch/epics.sh 63
 .local/src/fleet-dispatch/fleet-dispatch 220
-.local/src/fleet-dispatch/lib/adopt.sh 345
-.local/src/fleet-dispatch/lib/asks.sh 86
-.local/src/fleet-dispatch/lib/core.sh 297
+.local/src/fleet-dispatch/lib/adopt.sh 128
+.local/src/fleet-dispatch/lib/core.sh 296
 .local/src/fleet-dispatch/lib/fill.sh 81
 .local/src/fleet-dispatch/lib/hosts.sh 153
 .local/src/fleet-dispatch/lib/pace.sh 160
@@ -135,7 +134,6 @@
 .local/src/fleet-dispatch/lib/settle.sh 583
 .local/src/fleet-dispatch/lib/start.sh 304
 .local/src/fleet-dispatch/lib/trainee.sh 311
-.local/src/fleet-dispatch/lib/verdicts.sh 352
 .local/src/fleet-pulse/enroll.sh 271
 .local/src/fleet-triage/lib/improve.sh 241
 .local/src/fleet-triage/lib/spent-asks.sh 81

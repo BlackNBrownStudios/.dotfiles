@@ -21,9 +21,9 @@ function flowHref(to) {
 // One with a place of its own (`to`: a chipless part's own table; `href`: on a PR's oldest PR) is a
 // link in the panel's control row instead.
 
-// A rail entry's tone: a stopped state or a held link is bad (a deliberate hold, `calm`, plain), a hot one or a link a gate paused
-// amber. The rail draws it as its class, the picked panel's head as its level.
-const railTone = (e) => (e.stopped || (e.state === "held" && !e.calm) ? "bad" : e.hot || e.state === "paused" ? "warn" : null);
+// A rail entry's tone and state word are hub-core's (`Pick::tone`, `Pick::word`, sent on each
+// entry): the rail draws the tone as its class, the picked panel's head as its level.
+const railTone = (e) => (e.tone === "bad" || e.tone === "warn" ? e.tone : null);
 const railCls = (e) => ({ bad: " stopped", warn: " hot" })[railTone(e)] || "";
 
 // A state on the rail: one number and one word, its tone the class. Its sublines are its figures'
@@ -116,13 +116,8 @@ const railNote = () => (rsw.msg ? errPanel(rsw.msg) + `<button class="btn sm" da
   ? `<div class="toast" role="status"><span>${esc(rsw.toast.text)}</span> <button class="btn sm primary" data-rail-undo>${esc(rsw.toast.again || "Undo")}</button> <button class="btn sm" data-rail-x>Dismiss</button></div>`
   : "");
 
-// The picked entry's state as its head's pill: a link's own word (on, held, paused), a state's
-// stopped, past bound or held on purpose, else ok; in the rail's tone, a deliberate hold's grey.
-function railPill(e, isLink) {
-  const tone = railTone(e);
-  const word = isLink ? (e.state === "on" && e.hot ? "past bound" : e.state) : e.stopped ? "stopped" : e.hot ? "past bound" : e.calm ? "held" : "ok";
-  return statePill(word, tone || (e.calm ? "neutral" : "ok"));
-}
+// The picked entry's state word as its head's pill, in the rail's tone, a deliberate hold's grey.
+const railPill = (e) => statePill(e.word, railTone(e) || (e.calm ? "neutral" : "ok"));
 
 // The picked entry's panel on Work, a card: its head (title and count, state pill, the stage's
 // question from the pipeline, then one row of its controls: a link's Hold until released, the views
@@ -135,7 +130,7 @@ function railPanel(e, isLink, acts = "") {
     ? `<button class="btn sm" data-switch="${esc(e.key)}" data-until="${RAIL_UNTIL}"${railPend(e.key, ":until")}>Hold until released</button>` : "";
   const subs = isLink ? [] : e.subs.filter((s) => s.to || s.href).map((s) => `<a class="glink" href="${esc(s.href || flowHref(s.to))}">${esc(shownFull(s.text))}</a>`);
   const bar = [until, acts, ...subs, off ? `<a class="glink" href="${esc(flowHref(e.table))}">open</a>` : ""].filter(Boolean);
-  return `<div id="sec-state" class="spanel kb-card"><div class="fhead rhead">${railTitle(e, railPill(e, isLink))}` +
+  return `<div id="sec-state" class="spanel kb-card"><div class="fhead rhead">${railTitle(e, railPill(e))}` +
     (e.question ? `<div class="muted fq">${esc(shownFull(e.question))}</div>` : "") +
     (bar.length ? `<div class="ract">${bar.join("")}</div>` : "") + `</div></div>`;
 }

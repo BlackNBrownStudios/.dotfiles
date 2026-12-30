@@ -114,6 +114,7 @@ impl table::Row for Row {
     const PIN: &'static str = "id";
     const LEAD: &'static str = "report";
     const GLANCE: &'static [&'static str] = &["state", "when"];
+    const STATUS: &'static str = "state";
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("needs you", "unread, and its filer says it needs you"),
         (

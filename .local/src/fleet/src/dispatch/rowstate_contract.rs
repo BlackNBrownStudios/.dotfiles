@@ -7,6 +7,7 @@
 //! writer's: no move (ar-6265).
 
 use super::candidates::Gates;
+use super::locks::file_changer;
 use super::picks::unsigned_rule;
 use super::rowstate_group::{self as group, Group};
 use super::stalled::Id;
@@ -600,6 +601,11 @@ impl<'a> Row<'a> {
     }
 
     fn ready(&self) -> State {
+        // promote refuses the row while another item changes its file (past_files)
+        let wait = self.listed.map_or("", |r| json::field(r, "gate_wait"));
+        if let Some(by) = file_changer(wait) {
+            return st("waits", "the item that changes its file", true, wait).with("file", by);
+        }
         match self.on.facts.ahead.get(&self.id) {
             Some((ahead, area)) => {
                 let project = self.id.0.to_ascii_lowercase();
@@ -780,6 +786,7 @@ impl<'a> Row<'a> {
             open: self.open.iter().map(|g| (g.tag, g.dead)).collect(),
             coming: s.said("gate"),
             ahead: s.said("ahead"),
+            file: s.said("file"),
             besides: self.besides(s),
         })
     }
@@ -1084,6 +1091,25 @@ mod tests {
                 "of-1 blocked project ",
             ]
         );
+    }
+
+    /// promote refuses it, so counted ready it sat there pass after pass (ar-12138).
+    #[test]
+    fn a_row_whose_file_another_item_changes_is_blocked_on_that_item_and_not_ready() {
+        let mut f = facts(&["gm-1", "gm-2"], &[]);
+        let wait = "waits on file a/b.rs, which gm-9 changes";
+        let listed = Value::obj(vec![("gate_wait", Value::Str(wait.into()))]);
+        f.candidates.insert(("game".into(), "gm-1".into()), listed);
+        let rows = [row("gm-1", ""), row("gm-2", "")].join(",");
+        let board = json::parse(&format!(r#"{{"rows":[{rows}]}}"#)).unwrap();
+        let report = Contract::new(&f, &board).report();
+        let said =
+            |r: &Value| ["key", "state", "group", "reason", "on"].map(|k| field(r, k).to_string());
+        let mut read: Vec<String> = (report.at("rows").items().iter())
+            .map(|r| said(r).join(" "))
+            .collect();
+        read.sort();
+        assert_eq!(read, ["gm-1 waits blocked file gm-9", "gm-2 ready ready  "]);
     }
 
     #[test]
