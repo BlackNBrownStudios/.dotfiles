@@ -8,37 +8,21 @@ use crate::ancestry::adds_only_merges;
 use crate::ere::re_quote;
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::plans;
 use std::io::{BufRead, BufReader};
 
-/// The lines of each `## Phases` section, its closing `## ` heading included (sed's
-/// `/^## Phases/,/^## /p`).
-fn phases_lines(text: &str) -> Vec<&str> {
-    let (mut out, mut inside) = (Vec::new(), false);
-    for line in text.lines() {
-        if inside {
-            out.push(line);
-            inside = !line.starts_with("## ");
-        } else if line.starts_with("## Phases") {
-            out.push(line);
-            inside = true;
-        }
-    }
-    out
-}
-
-/// The `## Phases` lines of the plan file, none for `-` or a file it cannot read.
+/// The `## Phases` lines of the plan file (`plans::section_lines`), none for `-` or a file it
+/// cannot read.
 fn plan_phases(plan: &str) -> Vec<String> {
-    if plan == "-" {
-        return Vec::new();
-    }
-    let Ok(b) = std::fs::read(plan) else {
-        return Vec::new();
-    };
-    let text = String::from_utf8_lossy(&b);
-    phases_lines(&text)
-        .into_iter()
-        .map(str::to_string)
-        .collect()
+    (plan != "-")
+        .then(|| plans::read(plan))
+        .flatten()
+        .map_or_else(Vec::new, |t| {
+            plans::section_lines(&t)
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        })
 }
 
 /// The regex of `#n` named bare (not `<repo>#n`).
@@ -375,7 +359,7 @@ mod tests {
     }
     use crate::test_util::{write, Scratch};
 
-    const PLAN: &str = "# p\n## Goal\n#7 here is not phases\n## Phases\n- [x] P1 #12 landed\n- [ ] other/repo#30\n## Results\n#40 heading line\n#41 after\n";
+    const PLAN: &str = "# p\n## Goal\n#7 here is not phases\n## Phases\n- [x] P1 #12 landed\n- [ ] other/repo#30\n## Results (#40)\n#41 after\n";
 
     #[test]
     fn a_plan_names_a_pr_bare_in_its_phases_only() {
@@ -387,6 +371,7 @@ mod tests {
         assert!(!phases_name(&p, "1"), "a prefix of a number");
         assert!(!phases_name(&p, "7"), "outside the section");
         assert!(!phases_name(&p, "30"), "repo#30 is another repo's");
+        assert!(!phases_name(&p, "40"), "the heading that ends the section");
         assert!(!phases_name(&p, "41"));
         assert!(!phases_name("-", "12") && !phases_name("/nonexistent", "12"));
         assert_eq!(landed_named("#7,#12", std::slice::from_ref(&p)), "#12");

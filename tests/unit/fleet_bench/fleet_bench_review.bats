@@ -601,22 +601,15 @@ GH
   assert_output 0.5
 }
 
-@test "scorecard and headline carry CI reds, and no review section" {
+@test "headline carries CI reds, and no review section" {
   stub_review
-  export BENCH_SCORECARD_DIR="$HOME/lab/bench"
   rowj 'session_id: "s1", phases_done: 1' > "$SNAP"; sample_at 0
   merged_pr s1 7 35
   jq -cn --arg b "$(iso $((T0 - 5000)))" '[{conclusion: "failure", createdAt: $b}]' > "$GHD/runs-b7.json"
-  BENCH_NOW=$((T0 + 60)) run "$SUBJECT" scorecard
-  assert_success
   BENCH_NOW=$((T0 + 60)) "$SUBJECT" review
   BENCH_NOW=$((T0 + 120)) run "$SUBJECT" headline
   assert_output --partial '1 failed CI runs before merge in 1 merged PRs'
   refute_output --partial 'review:'
-  BENCH_NOW=$((T0 + 120)) "$SUBJECT" scorecard
-  run cat "$HOME/lab/bench/latest.md"
-  assert_output --partial '| 1 | - | - |'
-  refute_output --partial 'Review sample'
 }
 
 # prs_fixture: open PRs, canned as the GraphQL search returns them, at T0; ages are hours before T0

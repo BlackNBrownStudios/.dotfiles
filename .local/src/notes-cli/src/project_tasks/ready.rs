@@ -149,20 +149,29 @@ fn capabilities_doc() -> std::path::PathBuf {
 /// The door of the human sheet for `owner <id> human` (capabilities.md: an action only the human
 /// can do is a row there, a choice is an ask). A person moves any row; a session, queue item or
 /// runner moves only one whose brief or new `details` carry a `capability: <key>` line naming a
-/// key of the human-only table, so nothing lands there without the reason (plan pelsae P2).
-pub(super) fn human_door(writer: &Writer, row: &str, brief: &[String]) -> Result<()> {
+/// key of the human-only table, so nothing lands there without the reason (plan pelsae P2). Some
+/// refusal, to print before exiting `agent_core::capabilities::NO_KEY_EXIT`, when the row names no such key; an error
+/// when the keys cannot be read, which is no fault of the row.
+pub(super) fn human_door(writer: &Writer, row: &str, brief: &[String]) -> Result<Option<String>> {
     if !writer.automated {
-        return Ok(());
+        return Ok(None);
     }
     let doc = capabilities_doc();
-    let Some(why) = unkeyed(brief, &agent_core::capabilities::keys(&doc)) else {
-        return Ok(());
+    let keys = agent_core::capabilities::keys(&doc);
+    if keys.is_empty() {
+        bail!(
+            "no capability key could be read from {}, so the row was not moved to the human sheet",
+            doc.display()
+        );
+    }
+    let Some(why) = unkeyed(brief, &keys) else {
+        return Ok(None);
     };
-    bail!(
+    Ok(Some(format!(
         "{}: {why}, so it was not moved to the human sheet. A session moves a row there only for an act of the human-only table of {}, named on a detail line (`--detail \"capability: <key>\"`); a choice is an ask (`kblab ask add`), and anything else stays the agent's",
         md::row_id(row).unwrap_or_else(|| row.trim().to_string()),
         doc.display(),
-    )
+    )))
 }
 
 /// Why `brief` gives no reason a row is the human's, or None when one of its `capability: <key>`
