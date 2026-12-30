@@ -40,6 +40,8 @@ fn on_human(reason: &str) -> bool {
     matches!(reason, "ask" | "secret" | "yours")
 }
 
+/// The reason of a blocked row whose gate can never clear, so it starts only when a person says so.
+pub const DEAD_GATE: &str = "gate";
 /// The reason of a row the queue holds and no session has started.
 pub const QUEUED: &str = "queued";
 /// The reason of a row filed since the last pass, which the record does not hold yet.
@@ -87,7 +89,7 @@ pub fn says(reason: &str) -> &str {
         "yours" => "for you to start",
         "failed" => "stopped after failed runs",
         "judge" => "skipped by the judge",
-        "gate" => "on a gate that never clears",
+        DEAD_GATE => "on a gate that never clears",
         QUEUED => "queued to start",
         UNSORTED => "filed since dispatch last looked",
         "unlisted" => "not listed by dispatch",

@@ -3,7 +3,7 @@
 //! rowstate_contract.rs decides the state; this names what is left. The words a surface shows for a
 //! key are the surface's.
 
-use agent_core::board_count::{BLOCKED, QUEUED, READY, SCHEDULED, STARTED};
+use agent_core::board_count::{BLOCKED, DEAD_GATE, QUEUED, READY, SCHEDULED, STARTED};
 
 /// What stands between a row and its start.
 #[derive(Default)]
@@ -86,7 +86,7 @@ pub(super) fn of(f: &Facts) -> Group {
         _ => {}
     }
     if let Some((tag, _)) = f.open.iter().find(|(_, dead)| *dead) {
-        return waits("gate", *tag);
+        return waits(DEAD_GATE, *tag);
     }
     let tags = f.open.iter().map(|(t, _)| *t);
     // the last of its dates is when it starts

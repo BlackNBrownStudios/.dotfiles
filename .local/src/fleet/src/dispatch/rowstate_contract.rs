@@ -15,7 +15,7 @@ use super::suggest::Keys;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::links_rules::{started_owner, Started};
-use agent_core::board_count::STUCK;
+use agent_core::board_count::DEAD_GATE;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// A row's latest in-force verdict, when it holds the row.
@@ -261,7 +261,7 @@ impl<'a> Contract<'a> {
             ];
             let group = group::held(gates);
             out.extend(grouped(&group));
-            if group.group == STUCK {
+            if group.reason == DEAD_GATE {
                 out.extend(stuck_move(r, &open));
             }
             Value::obj(out)
