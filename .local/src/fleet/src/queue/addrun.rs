@@ -450,9 +450,7 @@ impl Add<'_> {
             ""
         };
         let finished = (!on(self.c, "--repeat"))
-            .then(|| {
-                addcheck::finished(self.dir, &self.r.slug, text, &self.from, addops::reopened)
-            })
+            .then(|| addcheck::finished(self.dir, &self.r.slug, text, &self.from, addops::reopened))
             .flatten();
         let to_board = self.held_board || !self.rows.is_empty();
         let returned = (finished.is_none() && !to_board)
