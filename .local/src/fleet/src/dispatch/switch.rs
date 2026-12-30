@@ -108,27 +108,66 @@ pub struct Pass {
     /// The round of picks and the machine table place_store hands the ops (P237b, kickround.rs).
     pub round: super::kickcycle::Round,
     pub place: super::kickcycle::Place,
+    /// LAND_STARTED: each headless land unit this reap started, `fleet-land-<slug>.service`, at its epoch (land_started).
+    pub land_started: HashMap<String, i64>,
+    /// HOST_PROBE: the workers probed this pass, empty until probe_hosts read them (land_gate).
+    pub host_probe: Vec<String>,
+    /// PR_SNAP: the reap's prefetched PR line for each ref (reap_prs), dropped once read (pr_snap_line).
+    pub pr_snap: HashMap<String, String>,
+    /// REAP_SNAP: `agent-queue list --json --state active` as the reap read it, None until read (live_validate, session_reused).
+    pub reap_snap: Option<String>,
+    /// REAP_PAUSED: the reap is settling under a pause, so no hand start relaunches a requeued item (restart_human_item).
+    pub reap_paused: bool,
+    /// REAP_WATCH_BUSY: seconds a close waits for the Sentinel lock once one found it busy; None is REAP_WATCH_WAIT_S.
+    pub reap_watch_busy: Option<i64>,
 }
-
-stub! {
-/// lib/core.sh:110 `dispatch_event`; implemented by P290; called by P290, P238.
-"P290" dispatch_event(_pass: &mut Pass, _rest: &[&str]) -> Result<i32, String> }
-
-stub! {
-/// lib/core.sh:303 `item_state`; implemented by P290; called by P290, P231, P237.
-"P290" item_state(_pass: &mut Pass, _arg1: &str, _arg2: &str) -> Result<String, String> }
-
-stub! {
-/// lib/core.sh:312 `reap_item`; implemented by P290; called by P290, P231.
-"P290" reap_item(_pass: &mut Pass, _arg1: &str) -> Result<String, String> }
-
-stub! {
-/// lib/core.sh:45 `with_roster`; implemented by P290; called by P290, P231, P237.
-"P290" with_roster(_pass: &mut Pass, _rest: &[&str]) -> Result<String, String> }
 
 stub! {
 /// lib/row-facts.sh:22 `load_gates`; implemented by P231; called by P231, P235, P237, P238.
 "P231" load_gates(_pass: &mut Pass) -> Result<i32, String> }
+
+/// lib/core.sh:110 `dispatch_event`: this runner's start, reap, requeue or rerun on the chain log. `rest` is
+/// the action, the project, the text and then `--flag value` pairs; the event names itself as its writer.
+pub fn dispatch_event(_pass: &mut Pass, rest: &[&str]) -> Result<i32, String> {
+    let [action, project, text, flags @ ..] = rest else {
+        return Err("dispatch_event: an action, a project and a text".into());
+    };
+    let mut pairs: Vec<(&str, &str)> = flags
+        .chunks(2)
+        .filter_map(|p| Some((p[0], *p.get(1)?)))
+        .collect();
+    pairs.push(("--by", super::sys::TOOL));
+    crate::queue::itemevent::chain_event("dispatch", action, project, text, &pairs);
+    Ok(0)
+}
+
+/// lib/core.sh:303 `item_state`: the item's queue state, from the json when the caller already read it
+/// (ar-9667), else from the queue; empty when there is none.
+pub fn item_state(_pass: &mut Pass, slug: &str, item: Option<&Value>) -> Result<String, String> {
+    Ok(match item {
+        Some(it) => super::key_text(it, "state"),
+        None => super::sys::item_state(slug),
+    })
+}
+
+/// lib/core.sh:312 `reap_item`: the item as the reap's active snapshot read it, else as the queue has it now.
+pub fn reap_item(pass: &mut Pass, slug: &str) -> Result<Value, String> {
+    if let Some(it) = pass.reap_item.get(slug).filter(|it| !it.is_null()) {
+        return Ok(it.clone());
+    }
+    Ok(super::sys::show(slug).unwrap_or(Value::Null))
+}
+
+/// lib/core.sh:45 `with_roster`: the command run with the roster this process holds in its environment
+/// (FLEET_HOSTS_JSON, which a child inherits), its stdout the answer.
+#[allow(dead_code, reason = "P231 reap_once calls it")]
+pub(super) fn with_roster(_pass: &mut Pass, rest: &[&str]) -> Result<String, String> {
+    Ok(super::sys::read(rest, None).out)
+}
+
+stub! {
+/// lib/pace.sh:221 `machine_why`; implemented by P237; called by P290 (land_hold).
+"P237" machine_why(_pass: &mut Pass) -> Result<String, String> }
 
 stub! {
 /// lib/core.sh:254 `rows`; implemented by P231; called by P231, P235, P237, P238.

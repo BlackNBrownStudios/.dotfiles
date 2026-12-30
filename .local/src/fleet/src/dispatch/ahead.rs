@@ -43,11 +43,17 @@ agent-queue show "$1" --json 2>/dev/null"#;
 fn peer_ahead_op(c: &Call) -> Result<i32, String> {
     let (host, state) = (need(c, "--host")?, need(c, "--state")?);
     let (secs, slug) = (need(c, "--secs")?, c.word(0, "a slug")?);
+    Ok(line(ask_peer(host, state, secs, slug)))
+}
+
+/// What the worker's own store holds of the item, asked over ssh for `secs`: why the item is left for a
+/// later pass, None when the worker is not ahead.
+pub(super) fn ask_peer(host: &str, state: &str, secs: &str, slug: &str) -> Option<String> {
     let host_run = hosts::host_run();
     let argv = [
         &host_run, host, "timeout", secs, "bash", "-c", ASK, "_", slug,
     ];
-    Ok(line(ahead(host, state, &run(&argv, &Opt::quiet()).out)))
+    ahead(host, state, &run(&argv, &Opt::quiet()).out)
 }
 
 /// Why an item that reads `here` in this store is left for a later pass, from what its worker
@@ -83,7 +89,7 @@ fn ahead(host: &str, here: &str, answer: &str) -> Option<String> {
 /// `:` for one with none) or its `started:`. A move to queued/ drops `started:` and one to running
 /// sets it again, so a new start never matches the old one. An item that could not be read is no
 /// restart (item_is), and settle_item handles it.
-fn restarted(it: &Value, session: &str, started: &str) -> bool {
+pub(super) fn restarted(it: &Value, session: &str, started: &str) -> bool {
     let now = key_text(it, "session");
     let now = if now.contains(':') { now.as_str() } else { ":" };
     now != session || key_text(it, "started") != started
@@ -92,7 +98,11 @@ fn restarted(it: &Value, session: &str, started: &str) -> bool {
 /// The item of `after` that finished last, when every one is done ok and that one finished later than
 /// `since` (UTC ISO stamps compare as text). None for a word that is no item, a board row's id too:
 /// a row's close carries a date and no time to compare.
-fn after_cleared(after: &str, since: &str, show: impl Fn(&str) -> Option<Value>) -> Option<String> {
+pub(super) fn after_cleared(
+    after: &str,
+    since: &str,
+    show: impl Fn(&str) -> Option<Value>,
+) -> Option<String> {
     let mut last = (String::new(), String::new());
     for slug in after.split_whitespace() {
         let it = show(slug)?;

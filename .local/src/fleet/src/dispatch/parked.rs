@@ -71,7 +71,7 @@ fn own_parked_pr_op(c: &Call) -> Result<i32, String> {
 pub(super) struct Read<'a> {
     pub(super) session: &'a str,
     pub(super) fields: &'a str,
-    snap: RefCell<String>,
+    pub(super) snap: RefCell<String>,
     pub(super) validating: &'a str,
     pub(super) held: Held<'a>,
 }

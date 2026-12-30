@@ -3,7 +3,7 @@
 //! Each `pub fn` is the bash function of the same name, its arguments the bash's positional ones, its
 //! answer the bash's stdout (`Result<String, _>`) or its exit code (`Result<i32, _>`), and what the
 //! bash kept in globals read from the reap's [`Pass`]. The session witnesses reap_once judges a run by
-//! are ported; a `stub!` is a function still to port. A thin store-op wrapper another part calls is not
+//! are ported, and so is the settle tree (settle_item and what it calls, in settle_tree.rs); a `stub!` is a function still to port. A thin store-op wrapper another part calls is not
 //! here: its Rust twin is the op's own function (the call map in the plan lists them).
 //!
 //! Until P231 ports reap_once, the bash reap asks each witness through its op here, the reap's
@@ -26,7 +26,7 @@ use super::ladder::harness_launcher;
 use super::live::park_ledger as ledger_of;
 use super::lost::lost_held;
 use super::op::{text_out, verdict, Ops};
-use super::switch::{stub, Pass};
+use super::switch::Pass;
 use super::sys;
 use crate::call::Call;
 use crate::clock;
@@ -37,74 +37,6 @@ use crate::json::{self, Value};
 use crate::runtypes::RunTypes;
 use agent_core::live;
 use std::path::PathBuf;
-
-stub! {
-/// lib/settle.sh:79 `ask_show`; called by P231 (repose_ask, settle_answered_gates).
-"P290" ask_show(_pass: &mut Pass, _arg1: &str) -> Result<String, String> }
-
-stub! {
-/// lib/settle.sh:614 `fleet_paused`; called by P239 (land_gate).
-"P290" fleet_paused(_pass: &mut Pass) -> Result<String, String> }
-
-stub! {
-/// lib/settle.sh:76 `open_asks`; called by P239 (epic_gaps_live).
-"P290" open_asks(_pass: &mut Pass) -> Result<String, String> }
-
-stub! {
-/// lib/settle.sh:192 `reap_move`; called by P239 (partial_validate_held).
-"P290" reap_move(_pass: &mut Pass, _rest: &[&str]) -> Result<i32, String> }
-
-stub! {
-/// lib/settle.sh:26 `reap_settle`; called by P231 (reap_once).
-"P290" reap_settle(_pass: &mut Pass, _arg1: &str, _arg2: &str, _arg3: &str, _arg4: &str, _arg5: &str, _why: &str, _at: &str) -> Result<i32, String> }
-
-stub! {
-/// lib/settle.sh:186 `reap_unstuck`; called by P239 (peer_ahead).
-"P290" reap_unstuck(_pass: &mut Pass, _arg1: &str) -> Result<i32, String> }
-
-stub! {
-/// lib/settle.sh:302 `settle_row`; called by P231 (reap_done_rows).
-"P290" settle_row(_pass: &mut Pass, _arg1: &str, _it: &str) -> Result<i32, String> }
-
-stub! {
-/// lib/settle.sh:635 `settle_sessionless`; called by P231 (reap_once).
-"P290" settle_sessionless(_pass: &mut Pass, _arg1: &str, _arg2: &str) -> Result<i32, String> }
-
-stub! {
-/// lib/adopt.sh:40 `headless_land`; taken over from P239's adopt.sh, which only P290 calls (merged_handoff).
-"P290" headless_land(_pass: &mut Pass, _arg1: &str, _arg2: &str, _arg3: &str, _arg4: &str) -> Result<i32, String> }
-
-stub! {
-/// lib/core.sh:53 `item_end`; taken over from P239's core.sh, which only P290 calls (settle_item).
-"P290" item_end(_pass: &mut Pass, _arg1: &str) -> Result<String, String> }
-
-stub! {
-/// lib/core.sh:339 `note_add`; taken over from P239's core.sh, which only P290 calls (settle_item, settle_partial).
-"P290" note_add(_pass: &mut Pass, _arg1: &str, _arg2: &str, _arg3: &str) -> Result<i32, String> }
-
-stub! {
-/// lib/core.sh:348 `note_head`; taken over from P239's core.sh, which only P290 calls (settle_partial).
-"P290" note_head(_pass: &mut Pass, _arg1: &str) -> Result<String, String> }
-
-stub! {
-/// lib/adopt.sh:26 `own_parked_pr`; taken over from P239's adopt.sh, which only P290 calls (own_first_open).
-"P290" own_parked_pr(_pass: &mut Pass, _arg1: &str, _arg2: &str, _arg3: &str, _arg4: &str, _arg5: &str, _arg6: &str, _arg7: &str, _arg8: &str) -> Result<i32, String> }
-
-stub! {
-/// lib/adopt.sh:169 `partial_validate_held`; taken over from P239's adopt.sh, which only P290 calls (settle_partial).
-"P290" partial_validate_held(_pass: &mut Pass, _arg1: &str, _arg2: &str, _arg3: &str, _arg4: &str, _arg5: &str) -> Result<i32, String> }
-
-stub! {
-/// lib/adopt.sh:219 `partial_void`; taken over from P239's adopt.sh, which only P290 calls (settle_item).
-"P290" partial_void(_pass: &mut Pass, _arg1: &str, _arg2: &str) -> Result<i32, String> }
-
-stub! {
-/// lib/hosts.sh:227 `peer_ahead`; taken over from P239's hosts.sh, which only P290 calls (reap_settle, settle_closed).
-"P290" peer_ahead(_pass: &mut Pass, _arg1: &str, _arg2: &str, _arg3: &str, _arg4: &str) -> Result<i32, String> }
-
-stub! {
-/// lib/adopt.sh:16 `pr_snap_line`; taken over from P239's adopt.sh, which only P290 calls (own_first_open, settle_item).
-"P290" pr_snap_line(_pass: &mut Pass, _arg1: &str) -> Result<String, String> }
 
 /// The reap settings every witness op takes, which [`pass_of`] reads into a [`Pass`].
 const WITNESS: &[&str] = &[
@@ -256,7 +188,7 @@ fn on_panel(rows: &[Value], server: &str, sess: &str, sids: &str) -> bool {
 /// past_reap_grace: an item started at least DISPATCH_REAP_GRACE seconds ago, or that records no start
 /// (a requeued item: a start read as today's midnight left it unreaped for the grace after midnight,
 /// fleet_dispatch_reap_partial.bats red at 00:02 UTC). A start that is no time is not past it.
-fn past_reap_grace(pass: &Pass, started: &str) -> bool {
+pub(super) fn past_reap_grace(pass: &Pass, started: &str) -> bool {
     if started.is_empty() {
         return true;
     }
@@ -500,7 +432,7 @@ pub fn restoring(pass: &mut Pass, server: &str, sess: &str, sid: &str) -> Result
 
 /// host_lost: a fleet worker that has not answered for DISPATCH_HOST_DEAD, a peer confirming
 /// (hostlive.rs host_lost), asked once a reap (REAP_HOST). This machine is no worker to lose.
-fn host_lost(pass: &mut Pass, host: &str) -> bool {
+pub(super) fn host_lost(pass: &mut Pass, host: &str) -> bool {
     if host == pass.fleet_host {
         return false;
     }
@@ -511,7 +443,7 @@ fn host_lost(pass: &mut Pass, host: &str) -> bool {
 }
 
 /// The host_lost answer a reap holds for the worker, empty for none asked.
-fn answer<'a>(pass: &'a Pass, host: &str) -> &'a str {
+pub(super) fn answer<'a>(pass: &'a Pass, host: &str) -> &'a str {
     pass.reap_host.get(host).map_or("", String::as_str)
 }
 

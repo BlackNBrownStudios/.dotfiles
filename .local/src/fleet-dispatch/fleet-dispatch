@@ -154,9 +154,6 @@ esac
 # The start's settings (DISPATCH_CLUSTER_PROJECTS and its words, DISPATCH_FORGE_BOT, the grant read, the start and
 # sync bounds, LANE_FALLBACK_TTL) default in fleet src/dispatch_constants.rs, which dispatch_constants_load reads.
 : "${DISPATCH_HUMAN_RULES:=needs-person money prod-write compliance personal design}"   # policy rules whose skip puts an agent row on the decision sheet when the judge names a capabilities.md key, else reads shaping (skip_move)
-: "${DISPATCH_CLOSE_DECISION:=superseded by #[0-9]+|on its base at [0-9a-f]{7,40\}}"   # ERE, case-blind (the \} keeps the brace in the default; bare, it closed the expansion and the sha alternative never matched): the land brief's close reasons that cite a decision; an adopt item's close comment that matches one closes the item cancelled as done and drops its row (settle-closed, fleet src/dispatch/reapclose.rs)
-: "${DISPATCH_CLOSE_ANSWERS:=close|drop|cancel}"   # ERE, case-blind: the answers of a cited ask that decide a close (settle-closed)
-DISPATCH_CLOSE_COMMENT_S=300   # mechanism: how long before closedAt a PR comment may be made to be the close's own (gh pr close -c posts it a second before) (settle-closed)
 # .local/bin: where the sibling tools and ../lib are (SPLIT_BIN, set by the tool libs block).
 HERE=$SPLIT_BIN
 # shellcheck source=../lib/human-ask.sh
@@ -394,9 +391,6 @@ RESTORE_OWED_FILE="$PANES/.restore-owed"   # a walk left wakes owed: the minute 
 
 # --- queue items: agent-queue owns the record, this runner only starts and settles them ----
 
-# PR_STATE_JSON -- what one read of an item's PR asks for; `pr_ci line` (pr-ci.sh) prints its PR_STATE line of it:
-# "<state> <merge oid> <head oid> <ci> <mergeable> <red runs> <red jobs>" (fleet src/pr_ci.rs state_line).
-PR_STATE_JSON=state,mergeCommit,headRefOid,statusCheckRollup,mergeable
 
 # Where Sentinel keeps the state of ADOPT_WATCHES (agent-queue store adopt-watches): the pass runs adopt-prs once for each probe
 # of one while it reads TRIP (adopt_due).
