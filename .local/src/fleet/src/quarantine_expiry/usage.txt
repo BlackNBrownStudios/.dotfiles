@@ -1,0 +1,24 @@
+quarantine-expiry - which owner rows have test-quarantine entries about to end, and does each row say so?
+
+An ended quarantine entry counts as red in every gate and nightly again, and is never renewed
+(playground docs/operations/ci.md rule 2). For each owner row `hub quarantine soon` lists
+(entries ending within hub_core::quarantine::SOON_DAYS), this adds one `quarantine ends <date>:`
+detail line to the row that owns them, once per row and end date. The row is looked up through
+the notes feed wherever it sits (`notes board --json --id`: any version, open or closed); a row
+closed as a dup (`dup:<id>`) hands its entries to the row it was folded into, followed up to
+DUP_HOPS deep. A row dropped as moved to named rows (`dropped: moved: agent rows ucp-4061`) hands
+them to the first open row its `moved:` reason names (ar-4494). A row fleet-dispatch's retired skip exits dropped to
+the human sheet hands them to the open human row whose text says "(agent row <id>)", the link
+follow_moved_gates follows (ar-5590). A closed or missing owner cannot take a note, so it is
+listed: its entries have no open owner. It never touches the quarantine. The Sentinel
+`quarantine-expiry` watch runs it (ar-4025).
+
+Usage: quarantine-expiry [--dry-run]     --dry-run: print, note nothing
+Prints one line per ending owner row, then the totals as the last line.
+Exit: 0 no entry ends soon, or every one that does has an open owner row holding its note; 1 an
+entry with no open owner row, a row not noted yet (--dry-run) or that could not be noted, or an
+end that is not a date; 2 the quarantine or board could not be read (an `unreadable:` line), or
+nothing trips but a quarantine.json lane's last read failed: its rows are an older read's, so it
+is listed as unreadable and the other lanes are still noted (ar-9349).
+A noted row is the warning delivered: with entries ending on most days of a 14-day window, a red
+for every owned entry never cleared (ar-4494, 2026-11-24).

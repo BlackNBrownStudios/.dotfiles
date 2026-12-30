@@ -15,6 +15,7 @@ use super::suggest::Keys;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::links_rules::{started_owner, Started};
+use agent_core::board_count::STUCK;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// A row's latest in-force verdict, when it holds the row.
@@ -258,7 +259,11 @@ impl<'a> Contract<'a> {
                 ("project", r.at("project").clone()),
                 ("key", r.at("id").clone()),
             ];
-            out.extend(grouped(&group::held(gates)));
+            let group = group::held(gates);
+            out.extend(grouped(&group));
+            if group.group == STUCK {
+                out.extend(stuck_move(r, &open));
+            }
             Value::obj(out)
         });
         Value::Arr(held.collect())
@@ -917,6 +922,26 @@ fn counts(rows: &[(&Value, State)]) -> Value {
     Value::Arr(by.into_iter().map(count).collect())
 }
 
+/// The move of a row in `## Waiting` whose gate can never clear: onto its project's decision sheet,
+/// recommended `sheet` since the question that gate guarded may still matter, with its dead gates
+/// to come off in the same write. route (routerows.rs) takes it; nothing else moves a Waiting row.
+fn stuck_move(row: &Value, open: &[Open<'_>]) -> [(&'static str, Value); 6] {
+    let str = |t: &str| Value::Str(t.to_string());
+    let dead: Vec<&str> = open.iter().filter(|g| g.dead).map(|g| g.tag).collect();
+    let why = format!(
+        "its gate {} can never clear, and holds the row in Waiting",
+        hashed(dead.iter().copied())
+    );
+    [
+        ("move", str("sheet")),
+        ("rec", str("sheet")),
+        ("gate", str(&dead.join(" "))),
+        ("why", str(&why)),
+        ("profile", row.at("profile").clone()),
+        ("raw", row.at("raw").clone()),
+    ]
+}
+
 /// A group as the record holds it.
 fn grouped(g: &Group) -> [(&'static str, Value); 3] {
     let said = [("group", g.group), ("reason", g.reason), ("on", &g.on)];
@@ -1139,6 +1164,37 @@ mod tests {
         );
         assert_eq!(report.at("rows").items().len(), 1);
         assert_eq!(report.at("board_unowned_rows").f(), 0.0);
+    }
+
+    /// A stuck row stayed in Waiting unseen: only the human can say what its dead question guarded.
+    #[test]
+    fn a_stuck_waiting_row_moves_to_the_sheet_with_its_dead_gates_and_no_other_row_moves() {
+        let f = facts(
+            &["gm-1"],
+            &[
+                ["ask/k1", "dead", "that ask was cancelled"],
+                ["ask/k2", "pending", "waits"],
+                ["after/gm-8", "dead", "after gm-8: no board row has that id"],
+            ],
+        );
+        let held = |id: &str, tags: &str| row(id, &format!(r#","tags":[{tags}]"#));
+        let waiting = [
+            held("gm-2", r#""ask/k2","ask/k1","after/gm-8""#),
+            held("gm-3", r#""ask/k2""#),
+        ];
+        let board = json::parse(&format!(
+            r#"{{"rows":[{}],"waiting":[{}]}}"#,
+            row("gm-1", ""),
+            waiting.join(",")
+        ));
+        let report = Contract::new(&f, &board.unwrap()).report();
+        let read = |r: &Value| {
+            ["key", "move", "rec", "gate"]
+                .map(|k| field(r, k))
+                .join(" ")
+        };
+        let read: Vec<String> = report.at("waiting").items().iter().map(read).collect();
+        assert_eq!(read, ["gm-2 sheet sheet ask/k1 after/gm-8", "gm-3   "]);
     }
 
     #[test]
