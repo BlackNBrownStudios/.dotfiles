@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use agent_core::fmt::dur_secs;
+use fleet_tools::text::dash;
 
 use super::{head, link};
 use crate::alerts::Alert;
@@ -139,14 +140,6 @@ fn cores(c: Option<f64>) -> String {
 
 fn mem(m: Option<f64>) -> String {
     m.map_or("-".into(), bytes)
-}
-
-fn dash(s: &str) -> &str {
-    if s.is_empty() {
-        "-"
-    } else {
-        s
-    }
 }
 
 /// The machine's lists, in the page's order; `now` tells each clock.
