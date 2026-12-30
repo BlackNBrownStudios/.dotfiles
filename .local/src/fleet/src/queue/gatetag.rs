@@ -51,7 +51,6 @@ impl Gate {
             Gate::Nightly(r) => format!("nightly/{r}"),
         }
     }
-
 }
 
 /// The ask spec of `tag` when it is an ask gate (`id[=opt+opt]`).
@@ -146,7 +145,11 @@ mod tests {
     fn each_form_reads_as_its_gate_and_writes_back_as_itself() {
         for (t, kind) in FORMS {
             let g = Gate::parse(t).unwrap_or_else(|| panic!("{t} unread"));
-            assert_eq!(std::mem::discriminant(&g), std::mem::discriminant(&kind), "{t}");
+            assert_eq!(
+                std::mem::discriminant(&g),
+                std::mem::discriminant(&kind),
+                "{t}"
+            );
             assert_eq!(g.board(), t);
         }
     }

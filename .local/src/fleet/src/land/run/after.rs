@@ -430,7 +430,10 @@ impl Land {
                 eprintln!("deploy: warning: {step}: {warn}");
                 body += &format!("\n{warn}");
             }
-            let tags = format!("needs:cluster{}", at_gate(&at).map(|g| format!(" {g}")).unwrap_or_default());
+            let tags = format!(
+                "needs:cluster{}",
+                at_gate(&at).map(|g| format!(" {g}")).unwrap_or_default()
+            );
             let slug = deploy_slug(pr, &key, self.c.nwo().unwrap_or(""));
             let queued = self.add_step(
                 &project,

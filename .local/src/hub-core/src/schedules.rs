@@ -1023,7 +1023,8 @@ fn join(
             .push(Shown::note_kept(&format!("triage {}", r.word())));
         for t in r.tags.split_whitespace() {
             let Some(fleet_tools::queue::gatetag::Gate::Nightly(repo)) =
-                fleet_tools::queue::gatetag::Gate::parse(t) else {
+                fleet_tools::queue::gatetag::Gate::parse(t)
+            else {
                 continue;
             };
             let n = held.count(&repo, night);

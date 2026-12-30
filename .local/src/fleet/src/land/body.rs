@@ -460,7 +460,11 @@ fn at_hold(step: &str) -> Option<(String, &str)> {
     let rest = rest.trim_start();
     let at = [tag.to_string(), format!("{tag}T00:00")]
         .into_iter()
-        .find(|t| t.strip_prefix("at:").and_then(crate::queue::tags::time_gate).is_some())?;
+        .find(|t| {
+            t.strip_prefix("at:")
+                .and_then(crate::queue::tags::time_gate)
+                .is_some()
+        })?;
     (!rest.is_empty()).then_some((at, rest))
 }
 

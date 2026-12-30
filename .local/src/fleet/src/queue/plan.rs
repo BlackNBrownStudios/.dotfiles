@@ -205,8 +205,8 @@ fn indep_at(b: &[u8], i: usize) -> Option<usize> {
     bare_at(b, i, "(independent")
 }
 
-/// `\(at YYYY-MM-DD HH:MM([;,][^)]*)?\)` at `i`: its end and the `at/YYYY-MM-DD/HHMM` gate, None for
-/// a time that is no real one.
+/// `\(at YYYY-MM-DD HH:MM([;,][^)]*)?\)` at `i`: its end and the `at/YYYY-MM-DD/HHMM` gate, spelled
+/// from the shape alone so a time that is no real one still reaches `check_tags`, which refuses it.
 fn at_at(b: &[u8], i: usize) -> Option<(usize, String)> {
     if !lit(b, i, "(at ") {
         return None;
@@ -220,7 +220,7 @@ fn at_at(b: &[u8], i: usize) -> Option<(usize, String)> {
     fits.then_some(())?;
     let end = tail_close(b, i + 4 + shape.len())?;
     let s = String::from_utf8_lossy(s);
-    Some((end, super::tags::time_gate(&format!("{}T{}", &s[..10], &s[11..]))?))
+    Some((end, format!("at/{}/{}{}", &s[..10], &s[11..13], &s[14..16])))
 }
 
 /// `\(urgent([;,][^)]*)?\)` at `i`, outside a code span (a line may name the marker): its end.
@@ -1265,6 +1265,11 @@ mod tests {
             (cells[6], cells[8]),
             ("at/2026-12-23/0300", "needs:cluster needs:gpu")
         );
+        // A marker whose time is no real one still carries its gate, so add --plan refuses it
+        // (tags::check, "a time tag is ...") instead of filing the phase with no hold.
+        let bad = groups(&list(&[("open", "P1 one (at 2026-12-31 24:30)")])).unwrap();
+        assert_eq!(bad[0].at, "at/2026-12-31/2430");
+        assert!(crate::queue::tags::time_gate("2026-12-31T24:30").is_none());
         let two = list(&[("open", "P1 one (at 2026-12-23 03:00) #at/2026-12-24/0300")]);
         assert_eq!(
             tag_refusal(&two[0], false).as_deref(),

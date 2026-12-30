@@ -438,7 +438,8 @@ fn past_gates(r: &Row, line: &str, ask: &Ask) -> Option<Cleared> {
     }
     for g in &c.gates {
         let words = gates.queue(g).split_whitespace();
-        c.tags.extend(words.filter(|q| carried(q)).map(String::from));
+        c.tags
+            .extend(words.filter(|q| carried(q)).map(String::from));
     }
     c.off.extend(c.gates.iter().cloned());
     Some(c)

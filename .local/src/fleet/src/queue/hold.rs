@@ -376,11 +376,9 @@ pub fn rbw_pending(spec: &str, listing: &str) -> String {
 /// A gate prefix whose tag [`Gate::parse`] did not read (`after/`, a dated `nightly/`, a misshapen
 /// `at/`): it never releases, so it holds as dead.
 fn board_form(tag: &str) -> bool {
-    [
-        "at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "after/",
-    ]
-    .iter()
-    .any(|p| tag.starts_with(p))
+    ["at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "after/"]
+        .iter()
+        .any(|p| tag.starts_with(p))
 }
 
 /// A hold/<resource> gate's answer: held (why, empty when the resource is free), or passed on a grant.
@@ -912,6 +910,11 @@ impl<'a> Eval<'a> {
         desk_scan: bool,
     ) -> Option<(String, bool)> {
         let held = |why: String| Some((why, false));
+        // An item stored before ar-12177 (or synced from a host that wrote one) may still carry a
+        // gate in the retired colon spelling: it holds as dead, never passes as a plain word.
+        if let Some(why) = crate::queue::tags::retired_colon(tag) {
+            return Some((why, true));
+        }
         let Some(gate) = Gate::parse(tag) else {
             return board_form(tag).then(|| (format!("{tag} (in no gate form an item's hold reads, never releases: at/HHMM, at/YYYY-MM-DD/HHMM, ask/<id>[/<option>], pr/<owner>/<repo>/<N>, rbw/<folder>/<name>, hold/<resource>, nightly/<repo>; see agent-queue gate)"), true));
         };
@@ -1231,8 +1234,8 @@ pub(super) mod tests {
         let s = Scratch::new("hold-at");
         let w = world(&s);
         let mut e = Eval::new(&w);
-        // The retired colon spelling is no gate (ar-12177).
-        assert_eq!(e.hold("", "at:12:01", "", "", false).why, "");
+        // The retired colon spelling holds as dead, never passes (ar-12177).
+        assert!(e.hold("", "at:12:01", "", "", false).dead);
         assert_eq!(e.hold("", "at/1159", "", "", false).why, "");
         assert_eq!(e.hold("", "at/1201", "", "", false).why, "at/1201");
         assert_eq!(
@@ -1249,8 +1252,8 @@ pub(super) mod tests {
         write(&w.pr_cache.join("o_r_7"), "MERGED\n");
         write(&w.pr_cache.join("o_r_8"), "CLOSED\n");
         let mut e = Eval::new(&w);
-        // The retired colon spelling is no gate (ar-12177).
-        assert_eq!(e.hold("", "pr:o/r#8", "", "", false), Hold::default());
+        // The retired colon spelling holds as dead, never passes (ar-12177).
+        assert!(e.hold("", "pr:o/r#8", "", "", false).dead);
         assert_eq!(e.hold("", "pr/o/r/7", "", "", false), Hold::default());
         assert!(e.hold("", "pr/o/r/8", "", "", false).dead);
         // A miss asks the glue (OPEN here) and caches its answer.
@@ -1269,8 +1272,14 @@ pub(super) mod tests {
         let s = Scratch::new("hold-rbw");
         let w = world(&s);
         let mut e = Eval::new(&w);
-        // The retired colon spelling is no gate (ar-12177).
-        assert_eq!(e.hold("", "rbw:f/x", "", "", false).why, "");
+        // The retired colon spelling holds as dead, never passes (ar-12177).
+        let colon = e.hold("", "rbw:f/x", "", "", false);
+        assert!(
+            colon.dead
+                && colon
+                    .why
+                    .starts_with("rbw:f/x is the retired colon spelling")
+        );
         assert_eq!(e.hold("", "rbw/f/k", "", "", false).why, "");
         assert_eq!(
             e.hold("", "rbw/f/x", "", "", false).why,

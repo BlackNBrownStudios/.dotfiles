@@ -49,8 +49,8 @@ fn an_at_tag_holds_to_its_moment_and_any_other_tag_is_a_label() {
     let why = |w: &World, tags: &str| Eval::new(w).hold("", tags, "", "", false).why;
     w.now = Some("2026-12-08T12:00".into());
     assert_eq!(why(&w, "at/1800 ui"), "at/1800");
-    // The retired colon spelling is no gate (ar-12177).
-    assert_eq!(why(&w, "at:18:00 ui"), "");
+    // The retired colon spelling holds as dead, never passes (ar-12177).
+    assert!(why(&w, "at:18:00 ui").starts_with("at:18:00 is the retired colon spelling"));
     // A dated tag holds across days, past the hour of the day before.
     assert_eq!(why(&w, "at/2026-12-09/0900"), "at/2026-12-09/0900");
     assert_eq!(why(&w, "at/0900"), "");

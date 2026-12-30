@@ -142,12 +142,14 @@ pub(crate) fn time_gate(when: &str) -> Option<String> {
     if !valid_when(when) {
         return None;
     }
-    Some(if when.len() == 5 {
-        Gate::Clock(when.to_string())
-    } else {
-        Gate::Moment(when.to_string())
-    }
-    .board())
+    Some(
+        if when.len() == 5 {
+            Gate::Clock(when.to_string())
+        } else {
+            Gate::Moment(when.to_string())
+        }
+        .board(),
+    )
 }
 
 fn name_char(b: u8, extra: &[u8]) -> bool {
@@ -488,9 +490,15 @@ mod tests {
         // a bare gate on an ask offering go|stop is unchanged; one offering approve|hold waits on approve
         assert_eq!(q("ask/A1").as_deref(), Some("ask/A1/go/stop"));
         let opts = |_: &str| vec!["approve".to_string(), "hold".to_string()];
-        assert_eq!(item_gates("ask/Y3", &opts).as_deref(), Some("ask/Y3/approve"));
+        assert_eq!(
+            item_gates("ask/Y3", &opts).as_deref(),
+            Some("ask/Y3/approve")
+        );
         // write: an item's every-option gate goes to its row as the releasing options
-        assert_eq!(row_gate("ask/A1/hold/now", None).as_deref(), Some("ask/A1/now"));
+        assert_eq!(
+            row_gate("ask/A1/hold/now", None).as_deref(),
+            Some("ask/A1/now")
+        );
         assert_eq!(
             row_gate("ask/A1/go/stop", None).as_deref(),
             Some("ask/A1/go/stop")
