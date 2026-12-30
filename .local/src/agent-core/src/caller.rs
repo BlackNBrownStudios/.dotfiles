@@ -14,7 +14,7 @@
 //!   environ) it is a `session`, unless the item's origin is `hand` (a session the human
 //!   opened) and claude is interactive, which is `human`; `resume` (a fleet item resumed) stays a
 //!   session. With no item it is `human` when interactive and `machine` when headless (`CLAUDE_CODE_ENTRYPOINT` `sdk-*`: `claude -p`).
-//! - another agent CLI ([`HARNESSES`]: Codex, opencode, agy) decides the same way, and always as
+//! - another agent CLI ([`HARNESSES`]: Codex, opencode, agy, Gemini) decides the same way, and always as
 //!   headless: it keeps no record that a human sits at it, so it is never `human`.
 //! - an agent whose environ cannot be read (from inside a user namespace) is `unknown`: its item is.
 //! - no agent found, and the walk did not see every ancestor: `unknown`. A sandbox with a PID
@@ -148,12 +148,24 @@ pub fn base(arg: &str) -> &str {
     arg.rsplit('/').next().unwrap_or(arg)
 }
 
-/// The agent CLI a process is, by its name or its argv[0]: `claude`, or one of [`HARNESSES`].
+/// The script runtimes an agent CLI may run under, so its name is the script's (`node /usr/bin/gemini`).
+const RUNTIMES: &[&str] = &["node", "bun"];
+
+/// The agent CLI a process is, by its name or its program: `claude`, or one of [`HARNESSES`]. The
+/// program is argv[0], or under a [`RUNTIMES`] argv[0] the first argument past the runtime's flags,
+/// so a node-run Gemini is one too, and so is the child it relaunches itself as
+/// (`node --max-old-space-size=N /usr/bin/gemini`).
 fn agent_of(comm: &str, argv: &[String]) -> Option<&'static str> {
-    let arg0 = argv.first().map_or("", |a| base(a));
+    let mut args = argv.iter();
+    let arg0 = args.next().map_or("", |a| base(a));
+    let prog = if RUNTIMES.contains(&arg0) {
+        args.find(|a| !a.starts_with('-')).map_or("", |a| base(a))
+    } else {
+        arg0
+    };
     std::iter::once("claude")
         .chain(HARNESSES)
-        .find(|n| *n == comm || *n == arg0)
+        .find(|n| *n == comm || *n == prog)
 }
 
 /// The PID namespace of `pid` (`pid:[<inode>]`), `None` when its link cannot be read.
@@ -804,11 +816,52 @@ mod tests {
             }
         }
         // NEGATIVE CONTROL: a process that only names one in its arguments is no agent.
-        let f = Fx::new("cli-named");
-        f.add(5, "vim", 1, &["vim", "codex"], SCOPE, &[]);
-        f.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
-        let c = f.run(7);
-        assert_eq!((c.kind, c.claude), (Kind::Human, false));
+        for (tag, argv) in [
+            ("vim", &["vim", "codex"][..]),
+            ("node-arg", &["node", "/tmp/build.js", "gemini"][..]),
+        ] {
+            let f = Fx::new(&format!("cli-named-{tag}"));
+            f.add(5, argv[0], 1, argv, SCOPE, &[]);
+            f.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
+            let c = f.run(7);
+            assert_eq!((c.kind, c.claude), (Kind::Human, false), "{tag}");
+        }
+    }
+
+    #[test]
+    fn a_node_run_gemini_is_the_gemini_agent() {
+        // Gemini is a node script: its comm is `node`, its argv `node /usr/bin/gemini`.
+        // It relaunches itself as a child with node flags ahead of the script.
+        for (i, cmd) in [
+            &["node", "/usr/bin/gemini", "-y"][..],
+            &[
+                "/usr/bin/node",
+                "--max-old-space-size=8192",
+                "--require=/opt/hook.js",
+                "/usr/bin/gemini",
+            ][..],
+            &["bun", "/usr/bin/gemini"][..],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let rt = cmd[0];
+            let owned: Vec<String> = cmd.iter().map(|a| a.to_string()).collect();
+            assert_eq!(agent_of(base(rt), &owned), Some("gemini"), "{rt}");
+            let f = Fx::new(&format!("gemini-{i}"));
+            f.add(4, "zsh", 1, &["zsh"], SCOPE, &[]);
+            f.add(5, base(rt), 4, cmd, SCOPE, &[]);
+            f.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
+            let c = f.run(7);
+            assert_eq!(
+                (c.kind, c.claude, c.headless),
+                (Kind::Machine, true, true),
+                "{cmd:?}"
+            );
+        }
+        // Under any other argv[0], argv[1] names nothing.
+        let py = ["python3", "/usr/bin/gemini"].map(String::from);
+        assert_eq!(agent_of("python3", &py), None);
     }
 
     const SANDBOX_NS: &str = "pid:[4026533669]";
