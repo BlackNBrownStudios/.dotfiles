@@ -42,9 +42,8 @@ elif [ "$ALL" = 1 ]; then
   FILES=$(git ls-files)
 else
   if [ -z "$BASE" ]; then
-    # merge_proof_ref: the repo's default branch, one reader for the fleet.
-    . "$(dirname "$(readlink -f "$0")")/../../../../../.local/lib/agent-merge-proof.sh" || exit 1
-    BASE=$(merge_proof_ref .)
+    # `agent-core merge-proof ref`: the repo's default branch, one reader for the fleet.
+    BASE=$("$(dirname "$(readlink -f "$0")")/../../../../../.local/bin/agent-core" merge-proof ref .) || exit 1
   fi
   [ -z "$BASE" ] && { echo "could not resolve a base branch; pass --base or explicit paths" >&2; exit 1; }
   MB=$(git merge-base HEAD "$BASE") || exit 1
