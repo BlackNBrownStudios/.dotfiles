@@ -31,7 +31,7 @@ wt_done_arm() {
   cwd="$(tmux display-message -p -t "$TMUX_PANE" '#{pane_current_path}' 2>/dev/null)"
   [ "$sess" = "$2" ] && [ -n "$cwd" ] || return 1
   top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" && [ "$top" = "$1" ] || return 1
-  "${SELF%/*}/wind-down.sh" arm --session >/dev/null
+  "${SELF%/*}/../../bin/wind-down" arm --session >/dev/null
 }
 
 # wt_done_close_cmd <name> -- the command that closes session <name>, naming its server when it is

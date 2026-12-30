@@ -6,7 +6,7 @@
 #   2. CI gate: if the content-check phase FAILED, DEFER (leave sentinel, exit 0)
 #      so we never nuke the window over broken/unfinished work. It spins down on
 #      the next clean Stop. PASS / SKIPPED -> proceed.
-#   3. Remove the sentinel (re-trigger required) and hand off to wind-down.sh fire,
+#   3. Remove the sentinel (re-trigger required) and hand off to wind-down fire,
 #      which captures scrollback and schedules the detached kill.
 # No loop guard of its own: pre-stop-checks.sh runs it on a loop-guarded Stop only for an armed
 # session, after checks that gave a fresh verdict (its ARMED_RETRY), and it never blocks.
@@ -57,7 +57,7 @@ fi
 # --- fire ---
 # Copy the sentinel to a temp and remove the original first, so a stale sentinel
 # can never trigger a second teardown. fire reads the target from the temp copy.
-WIND_DOWN="$HOME/.dotfiles/.local/src/tmux/wind-down.sh"
+WIND_DOWN="$HOME/.dotfiles/.local/bin/wind-down"
 TMP_SENT=$(mktemp 2>/dev/null) || exit 0
 cp "$SENTINEL" "$TMP_SENT" 2>/dev/null || { rm -f "$TMP_SENT"; exit 0; }
 # Kept as .fired: fleet-dispatch restore skips a conversation that closed on purpose even when
@@ -65,7 +65,7 @@ cp "$SENTINEL" "$TMP_SENT" 2>/dev/null || { rm -f "$TMP_SENT"; exit 0; }
 mv -f "$SENTINEL" "${SENTINEL%.request}.fired"
 
 if [ -x "$WIND_DOWN" ]; then
-  bash "$WIND_DOWN" fire "$TMP_SENT" || true
+  "$WIND_DOWN" fire "$TMP_SENT" || true
 fi
 rm -f "$TMP_SENT" 2>/dev/null || true
 exit 0

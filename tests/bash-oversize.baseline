@@ -50,7 +50,6 @@
 .local/bin/fleet-lease 485
 .local/bin/fleet-lease-page-drill 74
 .local/bin/fleet-node 647
-.local/bin/fleet-presence 84
 .local/bin/forge-failover 60
 .local/bin/gh 396
 .local/bin/gh-app 94
@@ -72,7 +71,6 @@
 .local/bin/research-pick 157
 .local/bin/runner-host-dark 50
 .local/bin/sessions 725
-.local/bin/session-snapshot 141
 .local/bin/settings 528
 .local/bin/skill-deploy 121
 .local/bin/skill-drift 462
@@ -158,5 +156,4 @@
 .local/src/tmux/panel-lib.sh 139
 .local/src/tmux/projects.sh 197
 .local/src/tmux/pr-viewer.sh 130
-.local/src/tmux/wind-down.sh 288
 .local/src/tmux/worktree.sh 107

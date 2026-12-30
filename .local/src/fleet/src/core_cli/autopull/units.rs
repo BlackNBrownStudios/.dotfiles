@@ -88,27 +88,13 @@ pub(super) fn manager(c: &Ctx, report: &str) {
     }
 }
 
-/// The user's runtime dir, as the bash libs name it: `$XDG_RUNTIME_DIR`, else `/run/user/<uid>` (cron and
-/// ssh set none), so a writer and its reader always meet, never in a shared /tmp.
-fn runtime_dir() -> Option<PathBuf> {
-    use std::os::unix::fs::MetadataExt;
-    crate::env_set("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .or_else(|| {
-            let uid = std::fs::metadata("/proc/self").ok()?.uid();
-            Some(PathBuf::from(format!("/run/user/{uid}")))
-        })
-}
-
 /// One line per unit `.local/lib/gone-units.sh` stopped (an empty note file named after it in
 /// `<runtime dir>/gone-units`) whose file is back, started now or failed to. A unit that moves between
 /// the checkouts loses its file for a while, and systemd may still hold its old start time once it is
 /// back, so nothing else would start it (ar-11101). The note goes either way, and for one already
 /// running, so a later stop by hand holds.
 pub(super) fn back_units(c: &Ctx) {
-    let Some(dir) = runtime_dir().map(|d| d.join("gone-units")) else {
-        return;
-    };
+    let dir = crate::runtime_dir().join("gone-units");
     for note in super::entries(&dir, false) {
         let unit = base(&note);
         if !c.home.join(".config/systemd/user").join(&unit).exists() {
@@ -134,7 +120,7 @@ pub(super) fn back_units(c: &Ctx) {
 fn note_stop_reason(unit: &str, reason: &str) {
     let dir = crate::env_set("UNIT_STOP_REASON_DIR")
         .map(PathBuf::from)
-        .or_else(|| runtime_dir().map(|d| d.join("unit-stop-reason")));
+        .or_else(|| Some(crate::runtime_dir().join("unit-stop-reason")));
     if let Some(dir) = dir {
         if std::fs::create_dir_all(&dir).is_ok() {
             let _ = std::fs::write(dir.join(unit), format!("{reason}\n"));

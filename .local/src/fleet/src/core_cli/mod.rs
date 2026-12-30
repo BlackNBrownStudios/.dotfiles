@@ -15,7 +15,7 @@ mod hosts;
 mod judge;
 mod machine_mode;
 mod pr_ci;
-mod project;
+pub(crate) mod project;
 mod prom;
 mod prompt;
 mod proof;
