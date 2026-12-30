@@ -94,7 +94,7 @@ fn after_kill(worktree: &str, sid: &str, logf: &Path) -> String {
     }
     if is_session_id(sid) {
         let root = crate::env_set("CLAUDE_SCRATCH_ROOT")
-            .unwrap_or_else(|| format!("/tmp/claude-{}", crate::uid()));
+            .unwrap_or_else(|| format!("/tmp/claude-{}", agent_core::procmap::euid()));
         out += &format!("; rm -rf -- '{root}'/*/'{sid}'");
     }
     out

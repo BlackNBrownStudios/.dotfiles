@@ -161,7 +161,13 @@ fn down(m: &Path, args: &[String]) -> i32 {
         &crate::clock::local_is(crate::clock::now()),
         &set,
     ) {
-        say(&format!("down: cannot write {}: {e}", m.display()));
+        for w in &set {
+            let _ = undo(w);
+        }
+        say(&format!(
+            "down: cannot write {}: {e}; nothing left set",
+            m.display()
+        ));
         return 1;
     }
     let what = if set.is_empty() {
@@ -341,7 +347,12 @@ fn page(
 /// a different file. The fd is close-on-exec, so nothing down or up starts keeps holding it.
 fn locked(verb: fn(&Path, &[String]) -> i32, m: &Path, args: &[String]) -> i32 {
     let lock = crate::env_set("SESSION_SNAPSHOT_LOCK").map_or_else(
-        || PathBuf::from(format!("/run/user/{}/session-snapshot.lock", crate::uid())),
+        || {
+            PathBuf::from(format!(
+                "/run/user/{}/session-snapshot.lock",
+                agent_core::procmap::euid()
+            ))
+        },
         PathBuf::from,
     );
     let wait = crate::var_or("SESSION_SNAPSHOT_LOCK_WAIT", LOCK_WAIT);

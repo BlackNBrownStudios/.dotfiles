@@ -421,6 +421,15 @@ SID_A="11111111-2222-3333-4444-555555555555"
   [ -e "$SPIN_DIR/$SID_A.fired" ] || fail "another session's FAIL held it: $(ls "$SPIN_DIR")"
 }
 
+@test "with no wind-down build the Stop hook says so in fire.log, not silently" {
+  CLAUDE_CODE_SESSION_ID="$SID_A" CLAUDE_PROJECT_DIR="$REPO_ROOT" wd arm
+  run env CLAUDE_PROJECT_DIR="$REPO_ROOT" \
+    bash "$REPO_ROOT/.claude/hooks/stop-post.d/95-wind-down.sh" <<<"{\"session_id\":\"$SID_A\"}"
+  assert_success
+  assert_output --partial 'is not built'
+  grep -q 'not fired: .* is not built' "$SPIN_DIR/fire.log" || fail "no fire.log line: $(cat "$SPIN_DIR/fire.log" 2>/dev/null)"
+}
+
 @test "arm records the Claude session id, and an empty one outside Claude" {
   CLAUDE_CODE_SESSION_ID="$SID_A" wd arm
   assert_success

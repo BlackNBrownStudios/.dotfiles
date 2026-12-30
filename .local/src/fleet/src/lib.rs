@@ -266,13 +266,9 @@ pub(crate) fn word(s: &str) -> bool {
 pub(crate) fn runtime_dir() -> std::path::PathBuf {
     env_set("XDG_RUNTIME_DIR")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(format!("/run/user/{}", uid())))
-}
-
-/// This process's uid (`id -u`), read off `/proc/self`.
-pub(crate) fn uid() -> u32 {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata("/proc/self").map_or(0, |m| m.uid())
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(format!("/run/user/{}", agent_core::procmap::euid()))
+        })
 }
 
 /// The stdout a verb prints, written whole: a closed pipe is no error.

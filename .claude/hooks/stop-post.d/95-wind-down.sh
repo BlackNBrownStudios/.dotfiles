@@ -66,6 +66,10 @@ mv -f "$SENTINEL" "${SENTINEL%.request}.fired"
 
 if [ -x "$WIND_DOWN" ]; then
   "$WIND_DOWN" fire "$TMP_SENT" || true
+else
+  # A build link with no build behind it: say so where a close that never came is looked for.
+  echo "[$(date '+%F %T')] not fired: $WIND_DOWN is not built" >>"$SPIN_DIR/fire.log"
+  echo "95-wind-down: $WIND_DOWN is not built, so this window was not closed" >&2
 fi
 rm -f "$TMP_SENT" 2>/dev/null || true
 exit 0
