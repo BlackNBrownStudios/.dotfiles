@@ -114,8 +114,9 @@ function qParams() {
 // table is the shared table under its own view keys (cq, cs, csort, cdir, cpg), searched over
 // every row and sent one page at a time, with the pager under it.
 const qCandTbl = (d) => viewTables(d?.page || []).find((x) => x.pre === "c");
-// The picked state's table in a stage's answer (hub_core::flow::items).
-const qItemsTbl = (d) => viewTables(d?.page || []).find((x) => x.id === "qt");
+// The picked state's table in a stage's answer (hub_core::flow::items): the tab's own table,
+// prefix "", so it has no bar of its own and viewSplit finds it.
+const qItemsTbl = (d) => viewSplit(d, "state").table;
 const qcd = tblTab({
   tab: "flow", id: "qc", el: "qc-fold", on: "flow", pre: "c", api: Q_CANDS,
   hint: "search, or project:dotfiles", state: { msg: "", dropping: null, why: "" },
