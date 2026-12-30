@@ -1076,7 +1076,12 @@ mod tests {
             for g in t.glance {
                 assert!(t.columns.contains(g) && *g != t.lead, "glance {g}");
             }
-            assert!(t.status.is_empty() || t.glance.contains(&t.status), "{} state {} is not a glance", t.lead, t.status);
+            assert!(
+                t.status.is_empty() || t.glance.contains(&t.status),
+                "{} state {} is not a glance",
+                t.lead,
+                t.status
+            );
         }
     }
 
