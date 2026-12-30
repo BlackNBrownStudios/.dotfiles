@@ -35,7 +35,7 @@ const DESK_START_MIN: &str = "10"; // mechanism: the hold world's --desk-start-m
 /// A --running add with this caller: whose kind, item, session and tool decide its pulls.
 impl Caller {
     /// The human, in an interactive Claude session (not a terminal).
-    fn human_session(&self) -> bool {
+    pub fn human_session(&self) -> bool {
         self.human() && self.claude && !self.headless
     }
 

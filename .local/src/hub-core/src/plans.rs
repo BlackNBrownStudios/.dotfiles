@@ -1,6 +1,6 @@
 //! What a plan is called where a row names it: its `# ` heading's first clause, since a plan's
 //! file name is the planner's random words (`can-we-backfill-entier-snuggly-bachman`). The
-//! phases checklist itself is read by `.local/lib/plan-phases.sh` alone.
+//! phases checklist itself is read by the fleet crate's `plans.rs` alone.
 
 use std::collections::HashMap;
 use std::path::Path;

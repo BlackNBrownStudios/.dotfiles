@@ -137,17 +137,7 @@ bin_build_dir() {
   if m=$(bin_crate "$1" "$3"); then printf '%s\n' "$1/$m"; else printf '%s\n' "$2"; fi
 }
 
-# bin_path <checkout> <source dir, relative> <bin> -> the binary a build of <bin> in <source dir> leaves: in
-# the workspace's one target for a member, in the crate's own for one outside it (timebox)
-bin_path() {
-  if ws_member "$1" "${2##*/}"; then
-    printf '%s\n' "$1/.local/src/target/release/$3"
-  else
-    printf '%s\n' "$1/$2/target/release/$3"
-  fi
-}
-
-# ws_member <checkout> <dir name> -> succeeds when .local/src/<dir name> is a member the workspace's
-# Cargo.toml lists; a crate checked out beside them (a submodule, a hand-built one) builds on its own
-ws_member() { grep -qE "^[[:space:]]*\"$2\",?\$" "$1/.local/src/Cargo.toml" 2>/dev/null; }
+# bin_path <checkout> <source dir, relative> <bin> -> the binary a build of <bin> in <source dir> leaves: every
+# crate is a workspace member (timebox joined, ar-12375), so the workspace's one target
+bin_path() { printf '%s\n' "$1/.local/src/target/release/$3"; }
 # Rust or bash: Bash: bootstrap, the installer sources it before the stow, and autopull and dotfiles-deploy use it to build and link the crate fronts that do not exist yet | carried by: stays | system: dispatch
