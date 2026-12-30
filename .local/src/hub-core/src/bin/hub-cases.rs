@@ -234,7 +234,8 @@ fn score_stands(path: &Path, key: &str) -> bool {
 fn write_score_key(path: &Path, key: Option<&str>) {
     let at = flake::key_path(path);
     let done = match key {
-        Some(k) => agent_core::files::replace(&at, format!("{k}\n")),
+        Some(k) => agent_core::files::replace(&at, format!("{k}\n"))
+            .map_err(|e| format!("{}: {e}", at.display())),
         None => std::fs::remove_file(&at)
             .or_else(|e| {
                 (e.kind() == std::io::ErrorKind::NotFound)
