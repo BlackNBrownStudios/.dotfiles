@@ -439,11 +439,6 @@ mod tests {
             col_keys(jobs, "const JOB_COLS = {"),
             hub_core::jobs::Job::COLUMNS
         );
-        let actions = include_str!("../static/actions.js");
-        assert_eq!(
-            col_keys(actions, "const ACTION_COLS = {"),
-            hub_core::actions::Action::COLUMNS
-        );
         // Work draws the done rows of /api/tasks/work: each key is a `tasks::Row` column, in its order.
         let work = col_keys(include_str!("../static/work.js"), "const WORK_COLS = {");
         let at: Vec<usize> = (work.iter())

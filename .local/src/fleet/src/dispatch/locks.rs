@@ -544,6 +544,13 @@ fn file_hold(by: &str, path: &str) -> String {
     format!("file {path}, which {by} changes")
 }
 
+/// Who changes the file that a candidate's gate_wait (`waits on ` and a `file_hold`) names; None for
+/// any other wait.
+pub(super) fn file_changer(gate_wait: &str) -> Option<&str> {
+    let (_, by) = (gate_wait.strip_prefix("waits on file ")?).split_once(", which ")?;
+    by.strip_suffix(" changes")
+}
+
 /// The active items with each queued one that waits on a file given that wait as its `hold`, which the
 /// queue does not store: a lock is read from its holder's PR and worktree, and goes with them.
 pub fn hold_files(mut active: Vec<Value>) -> Vec<Value> {
@@ -778,10 +785,7 @@ fn runnable_op(c: &Call) -> Result<i32, String> {
 /// The rows of `want` (kept or held) over this machine's reads: rc 1 and a stderr line when they do not read.
 /// `scratch` is the pass's dir, where the merge-queue gate keeps its one read.
 fn pick(want: &str, queued: &[Value], active: &[Value], scratch: &str) -> Result<i32, String> {
-    let in_queue = super::queued::held(scratch, queued);
-    let r = match read(queued, active, |it| {
-        in_queue.get(&it.at("slug").text()).cloned()
-    }) {
+    let r = match split_here(queued, active, scratch) {
         Ok(r) => r,
         Err(why) => {
             say(sys::TOOL, &why);
@@ -796,18 +800,37 @@ fn pick(want: &str, queued: &[Value], active: &[Value], scratch: &str) -> Result
     lines(rows.iter().map(Value::to_json).collect())
 }
 
+/// `read` with the pass's merge-queue gate, kept in `scratch`.
+fn split_here(queued: &[Value], active: &[Value], scratch: &str) -> Result<Runnable, String> {
+    let in_queue = super::queued::held(scratch, queued);
+    read(queued, active, |it| {
+        in_queue.get(&it.at("slug").text()).cloned()
+    })
+}
+
+/// The queued and held items (`agent-queue list`, `--points` joining each row's points), None when
+/// the list fails.
+fn queued_list(points: bool) -> Option<Vec<Value>> {
+    let mut list = vec!["list", "--json"];
+    list.extend(points.then_some("--points"));
+    list.extend(["--state", "queued,held"]);
+    let r = sys::queue_read(&list);
+    json::slurp(&r.out, "agent-queue list")
+        .ok()
+        .filter(|_| r.ok())
+}
+
+/// The runnable queue items over `active` (pass-queue --want kept, no points), or why it does not read.
+pub(super) fn runnable_kept(active: &[Value], scratch: &str) -> Result<Vec<Value>, String> {
+    let queued = queued_list(false).ok_or("runnable: agent-queue list failed")?;
+    Ok(split_here(&queued, active, scratch)?.kept)
+}
+
 /// `pass-queue`: `runnable` with its own reads, the queued list (`--points` joins each row's points) and the
 /// active items (`--active F` when the caller holds a snapshot of them, else the scratch dir's one read).
 fn pass_queue_op(c: &Call) -> Result<i32, String> {
     let want = need(c, "--want")?;
-    let mut list = vec!["list", "--json"];
-    list.extend(c.flag("--points").map(|_| "--points"));
-    list.extend(["--state", "queued,held"]);
-    let r = sys::queue_read(&list);
-    let queued = match json::slurp(&r.out, "agent-queue list")
-        .ok()
-        .filter(|_| r.ok())
-    {
+    let queued = match queued_list(c.flag("--points").is_some()) {
         Some(q) => q,
         None => {
             say(sys::TOOL, "runnable: agent-queue list failed");
@@ -852,6 +875,13 @@ mod tests {
     fn named(task: &str) -> Vec<String> {
         let it = Value::obj(vec![("task", Value::Str(task.into()))]);
         named_paths(&it).into_iter().collect()
+    }
+
+    #[test]
+    fn the_changer_of_a_file_is_read_back_from_the_wait_that_names_it() {
+        let wait = format!("waits on {}", file_hold("hc-1", "x/y.rs"));
+        assert_eq!(file_changer(&wait), Some("hc-1"));
+        assert_eq!(file_changer("after/gm-2: gm-2 is open"), None);
     }
 
     #[test]

@@ -115,8 +115,8 @@ fn units_why(p: &Placer, need: i64, free: i64) -> Option<String> {
     (need > mem).then(|| format!("this machine's memory has room for {} more session(s), and no fleet worker takes it (fleet-dispatch headroom says why)", mem.max(0)))
 }
 
-/// What holds an item with a place, read in turn until one holds: the tools or fleet lease placed
-/// where it is not, the workflow scope, the cluster for cluster work, then, for a start here, what
+/// What holds an item with a place, read in turn until one holds: the tools lease placed where
+/// it is not, the workflow scope, the cluster for cluster work, then, for a start here, what
 /// this machine lacks: a checkout of its repo, its harness, a free worktree slot of its repo.
 /// `chit` counts the items the cluster held.
 fn holds(p: &Placer, host: &str, r: &Reads, chit: &mut i64) -> Option<Hold> {

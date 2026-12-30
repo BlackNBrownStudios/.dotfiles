@@ -667,6 +667,20 @@ pub fn but(rows: &[Value], me: &str) -> Vec<String> {
     names.filter(|n| n != me).collect()
 }
 
+/// `text` written to `path` under `host`'s state root over the one ssh path (fleet-hosts.sh
+/// fleet_put), `stale` the files it removes there, `roster` its FLEET_HOSTS_JSON; whether it wrote.
+pub fn put(host: &str, path: &str, stale: &[&str], text: &str, roster: &str) -> bool {
+    use crate::ask::sys::{shared, Opt};
+    let mut args = vec!["put", host, path];
+    args.extend_from_slice(stale);
+    let o = Opt {
+        stdin: Some(text),
+        env: &[("FLEET_HOSTS_JSON", roster)],
+        ..Opt::silent()
+    };
+    shared("lib/fleet-hosts.sh", &args, &o).code == 0
+}
+
 /// The names on the roster but this machine's (fleet-hosts.sh fleet_peers). A machine with no
 /// home-config has no peers; a roster that does not read is an error, so it is not taken for that.
 pub fn peers(cfg: &Cfg) -> Result<Vec<String>, String> {
