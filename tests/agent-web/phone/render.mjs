@@ -102,7 +102,7 @@ const TABS = [
   { tab: "sessions", row: `#ov-sessions tr.click, #ov-sessions .srow` },
   { tab: "sessions", inner: "runners", name: "sessions-runners", row: `#ov-runners tr.wr` },
   { tab: "alerts", row: `#al-body ${DATA_ROW}` },
-  { tab: "infra", inner: "jobs", row: `#jobs tr.jr` },
+  { tab: "infra", inner: "jobs", row: `#jobs tr[data-key]` },
   { tab: "infra", inner: "runs", name: "infra-runs", row: `#ci-runs tr[data-key]` },
   { tab: "infra", inner: "pipelines", name: "infra-pipelines", row: `#ci-pipelines tr[data-key]` },
   { tab: "infra", inner: "tests", name: "infra-tests", row: `#ci-tests [data-tbl="t"] tr[data-key]` },

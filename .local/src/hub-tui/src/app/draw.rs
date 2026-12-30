@@ -404,15 +404,16 @@ impl App {
 
     /// Infra's Jobs section: the jobs line and the first rows; Enter opens the whole table.
     pub(super) fn jobs_section(&self, w: usize) -> Vec<Line<'static>> {
-        let mut out = vec![Line::styled("JOBS", self.p.head())];
         let Some(js) = &self.jobs else {
-            out.push(Line::styled("Reading jobs...", self.p.dim()));
-            return out;
+            return vec![
+                Line::styled("JOBS", self.p.head()),
+                Line::styled("Reading jobs...", self.p.dim()),
+            ];
         };
-        out.extend(self.jv.status(js, self.p));
-        let table = self.jv.table(js, self.p, w, false);
-        let rows = table.len().saturating_sub(1);
-        out.extend(table.into_iter().take(1 + JOBS_SHOWN));
+        let page = self.jv.drawn(js, self.p, w, false);
+        let rows = page.list.len().saturating_sub(1);
+        let mut out = page.top;
+        out.extend(page.list.into_iter().take(1 + JOBS_SHOWN));
         out.push(crate::fit::clip_line(
             Line::styled(
                 format!(
@@ -1261,13 +1262,13 @@ impl App {
         } else {
             (area, None)
         };
-        let status = self.jv.status(js, self.p);
-        let table = self.jv.table(js, self.p, list.width as usize, true);
-        let head = status.len() + 1;
-        let h = (list.height as usize).saturating_sub(head).max(1);
+        let page = self.jv.drawn(js, self.p, list.width as usize, true);
+        let h = (list.height as usize)
+            .saturating_sub(page.top.len() + 1)
+            .max(1);
         self.page = h;
-        let mut lines = status;
-        lines.extend(self.jv.table.window(table, h));
+        let mut lines = page.top;
+        lines.extend(self.jv.table.window(page.list, h));
         f.render_widget(Paragraph::new(lines), list);
         if let (Some(area), Some(l)) = (log, &mut self.jv.log) {
             let lines = log_lines(l, area.width as usize, area.height as usize, self.p);

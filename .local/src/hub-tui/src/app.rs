@@ -34,7 +34,7 @@ use crate::datatable::{DataTable, Took};
 use crate::flowline;
 use crate::fmt::{clock, Palette};
 use crate::infrapage::InfraPage;
-use crate::jobs::{log_lines, row_id, JobsView, LogPane};
+use crate::jobs::{log_lines, JobsView, LogPane};
 use crate::projtab::{self, ProjView};
 use crate::proptab::ProposalsView;
 use crate::queuetab::{self, QueueView};
