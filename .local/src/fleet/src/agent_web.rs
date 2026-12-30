@@ -8,7 +8,7 @@ use std::process::{Command, Output, Stdio};
 use crate::{env_set, hosts};
 
 /// agent-web's own port (agent-web src/main.rs DEFAULT_ADDR).
-pub const PORT: u16 = 8790;
+pub const PORT: u16 = 8790; // mechanism: agent-web's own default address, a contract with its server
 /// mechanism: seconds one widget read may take before it counts as failed
 const WEB_TIMEOUT_S: &str = "20";
 

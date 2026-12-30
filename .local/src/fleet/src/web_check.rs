@@ -292,11 +292,10 @@ pub mod deploy {
 pub mod seat {
     use super::*;
 
-    /// The window the done-when of the plan names: 0 failed web commands for 24 h.
-    const SEAT_HOURS: i64 = 24;
-    /// mechanism: a guard on a browser run that never ends (Sentinel's probes have no limit of their
-    /// own), not an operator setting.
-    const SHOT_SECS: u64 = 600;
+    /// The window of 0 failed web commands the plan's done-when names.
+    const SEAT_HOURS: i64 = 24; // mechanism: the window the plan's done-when names
+    /// Sentinel's probes have no limit of their own.
+    const SHOT_SECS: u64 = 600; // mechanism: a guard on a browser run that never ends
 
     /// The web commands that failed or were refused at or after `since`: one
     /// `<MM-DD HH:MM> <action> <target> <outcome>` line each; Err for a log that is not one JSON
