@@ -8,7 +8,8 @@ set -uo pipefail
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/build-scope.sh"
 [ "${1:-}" = --jobs ] && { build_jobs; exit; }
 [ "$#" -ge 3 ] || { echo "usage: build-scope <wait secs|''> <secs|''> <cmd...>" >&2; exit 2; }
-build_run "$1" "$2" '' "${@:3}"
+# Its one caller's dev build of agent-core peaks as a release build does (BUILD_NEED_MB, ar-12445).
+build_run "$1" "$2" "$BUILD_NEED_MB" "${@:3}"
 rc=$?
 case $rc in 75 | 76) echo "$(build_slot_why "$rc") past ${1:-$BUILD_ROOM_SECS}s" ;; esac
 exit "$rc"

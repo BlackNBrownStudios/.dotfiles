@@ -15,7 +15,6 @@
 #   repo-remote <checkout> <owner/repo>    so_repo_remote: the remote of <checkout> that is that repo, exit 1 for none
 #   creds <command> [args...]              host_creds: one git command over this host's credentials
 #   ci-steps <owner/repo>                  pr_ci_steps: the PR JSON on stdin, each failed Actions job given its steps
-#   ci-regate <owner/repo> <red job ids>   pr_ci_regate: true when every red is a re-gate red, 2 no verdict
 # PROJECT_NAME_LIB names another project-name.sh (a test's).
 set -uo pipefail
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
@@ -26,7 +25,7 @@ HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/pr-ci.sh
 . "$HERE/../lib/pr-ci.sh"
 
-usage() { echo "usage: forge-pr dir <ref> [<project>] | view <ref> <checkout> <fields> <jq> | ref-forge <ref> <checkout> | files [--lines] <owner/repo> <N> [checkout] [remote] | gh-files <owner/repo> <N> <checkout> <remote> | branch-prs <checkout> <branch> [sha] [since] | fetch <dir> <secs> [args...] | repo-remote <checkout> <owner/repo> | creds <command> [args...] | ci-steps <owner/repo> | ci-regate <owner/repo> <red job ids>" >&2; exit 2; }
+usage() { echo "usage: forge-pr dir <ref> [<project>] | view <ref> <checkout> <fields> <jq> | ref-forge <ref> <checkout> | files [--lines] <owner/repo> <N> [checkout] [remote] | gh-files <owner/repo> <N> <checkout> <remote> | branch-prs <checkout> <branch> [sha] [since] | fetch <dir> <secs> [args...] | repo-remote <checkout> <owner/repo> | creds <command> [args...] | ci-steps <owner/repo>" >&2; exit 2; }
 verb=${1:-}
 shift || usage
 case $verb:$# in
@@ -44,7 +43,6 @@ case $verb:$# in
   creds:0) usage ;;
   creds:*) host_creds "$@" ;;
   ci-steps:1) pr_ci_steps "$1" ;;
-  ci-regate:2) pr_ci_regate "$@" ;;
   *) usage ;;
 esac
 # Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

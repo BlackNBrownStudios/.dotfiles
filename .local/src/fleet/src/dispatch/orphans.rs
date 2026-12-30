@@ -5,7 +5,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); a stuck row prints as
 //! closers::tell prints it (stuck.rs reap_stuck):
-//! unstart-orphans --grace S --orphan-hours H --row-hours H --gated-re RE   what it settled, a line each (reconcile.sh unstart_orphans)
+//! unstart-orphans --grace S --orphan-hours H --row-hours H   what it settled, a line each (reconcile.sh unstart_orphans)
 //! land-row PROJECT ID            an open agent row whose work merged while it stayed open, the done items that name a row and a PR on stdin; exit 0 closed or its PR open, 1 no PR holds it, 2 its forge did not answer (reconcile.sh land_row)
 
 use super::closers::{self, lane_of, started, tell, BoardRow};
@@ -13,7 +13,7 @@ use super::op::{int, Ops};
 use super::sys::{self, TOOL};
 use super::{key_text, verbs};
 use crate::ask::sys::Opt;
-use crate::call::{emit, need, say};
+use crate::call::{emit, say};
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};
@@ -24,7 +24,7 @@ use std::collections::HashMap;
 pub(crate) const OPS: &Ops = &[
     (
         "unstart-orphans",
-        &["--grace", "--orphan-hours", "--row-hours", "--gated-re"],
+        &["--grace", "--orphan-hours", "--row-hours"],
         0,
         |c| {
             let limits = Limits {
@@ -32,7 +32,7 @@ pub(crate) const OPS: &Ops = &[
                 orphan_hours: int(c, "--orphan-hours")?,
                 row_hours: int(c, "--row-hours")?,
             };
-            unstart_orphans(&limits, need(c, "--gated-re")?);
+            unstart_orphans(&limits);
             Ok(0)
         },
     ),
@@ -290,7 +290,7 @@ fn first_seen(seen: &str, row: &BoardRow) -> Option<i64> {
 /// un-started with a failed verdict, so the row is judged again. A row that stops being an orphan drops
 /// out of orphans.tsv. A queue or board that does not read changes nothing. The board feed covers
 /// every profile, as the KPI does.
-fn unstart_orphans(limits: &Limits, gated_re: &str) {
+fn unstart_orphans(limits: &Limits) {
     if verbs::held("land") {
         return;
     }
@@ -305,7 +305,7 @@ fn unstart_orphans(limits: &Limits, gated_re: &str) {
     else {
         return;
     };
-    owners.extend(gated_rows(&board, gated_re));
+    owners.extend(gated_rows(&board, crate::planlinks::BOARD_GATED_RE));
     let done = by_finished(done);
     let landed = landed(&done);
     let file = sys::dir().join("orphans.tsv");

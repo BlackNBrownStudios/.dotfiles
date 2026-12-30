@@ -20,7 +20,7 @@ impl FeedRow {
     pub(super) fn on_agent_board(&self) -> bool {
         self.owner == Some("agent")
             && self.state != "done"
-            && self.r#type.as_deref() != Some("epic")
+            && !agent_core::rows::is_epic(self.r#type.as_deref())
     }
 
     /// An agent-board row nobody has started, what the tiers line's Open and the hub's OPEN tile count.
@@ -35,7 +35,7 @@ impl FeedRow {
         match self.owner {
             Some("human") => {
                 self.state != "done"
-                    && self.r#type.as_deref() != Some("epic")
+                    && !agent_core::rows::is_epic(self.r#type.as_deref())
                     && self.section != Some("waiting")
                     && !self.held()
             }

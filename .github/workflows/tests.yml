@@ -719,7 +719,7 @@ jobs:
       actions: read
     # Each draw step has its own 1-minute guard, so a hung API call fails that step, which
     # continue-on-error absorbs, and the check still runs inside the job's guard: four of them and the
-    # naming step's 10 s leave it 50 s. The draw steps
+    # naming and listing steps' 10 s each leave it 40 s. The draw steps
     # run only when a tier ran.
     env:
       DRAW: ${{ needs.fast.result != 'skipped' || needs.ui.result != 'skipped' }}
@@ -763,6 +763,14 @@ jobs:
             tier=$(cut -d- -f2 <<<"${f#junit/}")
             sed -i "s#<testsuite name=\"#&$tier/#" "$f"
           done
+      # Every file whose median case passes its tier's bar (.config/test-tiers/cost.conf), on the
+      # Summary page; it fails nothing (tests/tier-cost.py header).
+      - name: List the files over their tier's cost bar
+        if: ${{ env.DRAW == 'true' && steps.junit.outcome == 'success' }}
+        # measured: under 1 s, a parse of local XML (the 12-30 full run's 10,849 cases)
+        shell: timeout 10 bash -e {0}
+        continue-on-error: true
+        run: tests/tier-cost.py junit >>"$GITHUB_STEP_SUMMARY"
       - uses: dorny/test-reporter@a43b3a5f7366b97d083190328d2c652e1a8b6aa2 # v3.0.0
         id: draw
         if: ${{ env.DRAW == 'true' }}

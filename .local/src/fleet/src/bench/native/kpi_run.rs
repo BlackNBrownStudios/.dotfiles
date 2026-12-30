@@ -3,9 +3,8 @@
 //! rest read now. What each KPI counts is `bench::kpi` (store `kpi-json`, `kpi-trend`) and
 //! `bench::live` (store `kpi-live`); this gathers what they read.
 //!
-//! - `store kpi-now --now T [--read-cache DIR] [--counts-to FILE]`: the KPI object as of T, its ledger
-//!   counts and live KPIs taken at once; `--counts-to` keeps the counts for the scorecard's ledger lines.
-//! - `store scorecard-part --now T [--read-cache DIR] queue|sources|sizes`: that scorecard section (the Trainee section is lib/trainee.sh until P254).
+//! - `store kpi-now --now T [--read-cache DIR]`: the KPI object as of T, its ledger counts and live
+//!   KPIs taken at once.
 
 use super::io::{self, Cache, Temp};
 use super::{chain_verbs, conf, kept_run, ledger_run, models_run, reads};
@@ -13,7 +12,6 @@ use crate::bench::{kpi, prom, sources_read};
 use crate::call::{strs, Call};
 use crate::ere::Ere;
 use crate::json::{self, Value};
-use std::path::Path;
 
 const USAGE: &str =
     "usage: fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]]";
@@ -454,80 +452,16 @@ pub(super) fn verb(args: &[String]) -> i32 {
     kept_run::kept("kpi", args)
 }
 
-/// `## Queue`: the queue line, what is active now, and the outcomes by project and by source.
-fn queue_part(t: i64) {
-    let d = models_run::days();
-    io::out("## Queue\n\n");
-    let Some(s) = reads::queue_stats(t) else {
-        io::out(&format!(
-            "- queue {d}d: ? (`agent-queue stats` unreadable)\n"
-        ));
-        return;
-    };
-    io::out(&format!("Items agent-queue finished in the last {d} days, from its own timestamps (`agent-queue stats`). Wait is queued to started; to PR is queued to finished, for items that recorded a PR.\n\n"));
-    match io::store(
-        &strs(&["queue-section", "--days", &d.to_string()]),
-        line(&s).as_bytes(),
-    ) {
-        (0, out) => io::out(&out),
-        _ => io::out(&format!(
-            "- queue {d}d: ? (`agent-queue stats` has a table that does not read)\n"
-        )),
-    }
-}
-
-/// `## Sources`: every model source over the queue window, by points, dollars and landed PRs.
-fn sources_part(t: i64, cache: &Cache) {
-    let d = models_run::days();
-    io::out(&format!("## Sources\n\nEvery model source `claude-acct` lists, over the last {d} days. Points are percent points of the source's own window used (the sum of its rises), so a plan and a budget compare in one unit; a key spends inside its parent pool, so the pool's points hold its keys'. Dollars: list is the API list price, no money paid on a plan (Claude Code's own counter for a Claude account, the harnesses.json price table for Codex and agy, which has none yet, so agy reads -), gateway is metered spend. Landed is queue items done ok with a PR, by the source they ran on. Dollars and PRs per point say what a point of each source buys: the number a purchase is decided on.\n\n"));
-    let brief = reads::source_attr(t, cache)
-        .ok()
-        .and_then(|a| reads::sources_brief(&a));
-    match brief {
-        Some(j) => {
-            io::out(&io::store(&strs(&["sources-table"]), (j.to_json() + "\n").as_bytes()).1)
-        }
-        None => io::out("- sources: ? (claude-acct status unreadable)\n"),
-    }
-}
-
-/// `## Sizes and kinds`: the size calibration and the per-kind cycle time.
-fn sizes_part(t: i64, cache: &Cache) {
-    let (days, min) = (conf::get("BENCH_SIZES_DAYS"), conf::get("BENCH_SIZES_MIN"));
-    io::out(&format!("## Sizes and kinds\n\nQueue items finished in the last {days} days, joined through their `row:` to the row's size and kind on its roadmap. Work is the items' work_min (minutes a session was working). A size is calibrated at {min} or more items; its measured weight is its median work over the base size's, to set beside the weight the rollups use. Cycle is started to finished, lead is queued to finished.\n\n"));
-    match reads::sizes_run(t, &[], cache) {
-        0 => {}
-        70 => io::out("- sizes: ? (the done queue items are unreadable)\n"),
-        rc => io::out(&format!(
-            "- sizes: ? (fleet-bench store sizes failed, exit {rc})\n"
-        )),
-    }
-}
-
-const OPS: [&str; 2] = ["kpi-now", "scorecard-part"];
-
 pub(super) fn op(c: &Call) -> Option<i32> {
-    if !OPS.contains(&c.op.as_str()) {
+    if c.op != "kpi-now" {
         return None;
     }
     let result = (|| -> Result<i32, String> {
         let t = crate::call::whole(c, "--now")?;
         let cache = super::ops::cache(c)?;
-        if c.op == "scorecard-part" {
-            match c.words.first().map(String::as_str) {
-                Some("queue") => queue_part(t),
-                Some("sources") => sources_part(t, &cache),
-                Some("sizes") => sizes_part(t, &cache),
-                _ => return Err("scorecard-part takes queue, sources or sizes".into()),
-            }
-            return Ok(0);
-        }
-        let Some((kpis, counts)) = now_of(t, &cache, None) else {
+        let Some((kpis, _)) = now_of(t, &cache, None) else {
             return Ok(1);
         };
-        if let Some(f) = c.flag("--counts-to") {
-            std::fs::write(Path::new(f), &counts).map_err(|e| format!("{f}: {e}"))?;
-        }
         io::out(&(kpis.to_pretty() + "\n"));
         Ok(0)
     })();

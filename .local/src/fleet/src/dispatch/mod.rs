@@ -61,6 +61,7 @@ mod pick;
 pub mod picks;
 pub(crate) mod place;
 pub mod probe;
+pub mod profiles;
 pub mod promote;
 mod promote_tags;
 mod provscan;

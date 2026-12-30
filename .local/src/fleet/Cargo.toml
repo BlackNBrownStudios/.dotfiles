@@ -173,6 +173,11 @@ path = "src/bin/agentctl-docs-cleanup.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "agentctl"
+path = "src/bin/agentctl.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agentctl-steps"
 path = "src/bin/agentctl-steps.rs"
 required-features = ["front"]

@@ -321,7 +321,7 @@ fn last_outcome(last: &Path) -> (String, Option<i64>) {
 /// key, text and priority for each scheduled runner whose last-outcome is FAILED (#high) or
 /// STALLED (#low), with the reason from its newest matching activity.log line. One bad pass is a
 /// row, with no bad_streak debounce (ar-7123), and the row's key dedups the next pass's filing. The
-/// reason is cut at 200 bytes, room for a train stop's cause (ar-9301: at 100 it lost the PR).
+/// reason is cut at 200 bytes, room for a cause that names its PR (ar-9301: at 100 it lost the PR).
 fn runner_rows() -> String {
     let sd = state_dir();
     let (stamp, why) = (

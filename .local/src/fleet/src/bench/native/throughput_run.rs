@@ -1,11 +1,10 @@
-//! `fleet-bench throughput`, with its reads; the report's text is throughput_view.rs. The three reads the sampler and
-//! `scorecard.sh` share with the report are store ops:
+//! `fleet-bench throughput`, with its reads; the report's text is throughput_view.rs. The two reads the sampler shares
+//! with the report are store ops:
 //!
 //! - `prom-snapshot --now T [--back N] [--match]`: the cc:* series at T less N sample gaps as
 //!   `{metric: {label: value}}`, pretty; `--match` adds hub ci's pool match rows. Exit 1 when unreadable.
 //! - `merge-rows --until T [--since S]`: `<project> <merge epoch>` (tab-separated) for each project
 //!   sampled since S, default a day before T; `!<project>` for one whose merges cannot be read.
-//! - `runs-between --from A --to B`: the run ledger's rows that ended after A and by B.
 
 use super::io;
 use super::{conf, review};
@@ -276,18 +275,11 @@ fn op_merges(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-fn op_runs(c: &Call) -> Result<i32, String> {
-    let runs = runs_between(whole(c, "--from")?, whole(c, "--to")?);
-    io::out(&runs.unwrap_or_default());
-    Ok(0)
-}
-
 /// The op's exit code, or None for an op that is not one of these.
 pub fn op(c: &Call) -> Option<i32> {
     let run: fn(&Call) -> Result<i32, String> = match c.op.as_str() {
         "prom-snapshot" => op_snapshot,
         "merge-rows" => op_merges,
-        "runs-between" => op_runs,
         _ => return None,
     };
     Some(run(c).unwrap_or_else(|e| {

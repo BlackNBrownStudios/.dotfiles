@@ -962,7 +962,7 @@ fn promote(r: &Row, ask: &Ask, rules: &Rules) -> Option<Took> {
     let Some(kind) = row_kinds(&[&line]).and_then(|k| k.into_iter().next()) else {
         return skip(project, &format!("{key}: its kind could not be read"));
     };
-    if kind == "epic" {
+    if agent_core::rows::is_epic(Some(kind.as_str())) {
         let said = take_epic::take_epic(r, rules, ask.repeat)?;
         cleared.untag(r, key, &format!("take {key}: taken"));
         return Some(Took {
