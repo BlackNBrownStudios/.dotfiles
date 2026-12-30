@@ -279,8 +279,8 @@ fn held_asks(v: &Value) -> Vec<String> {
         .as_str()
         .unwrap_or("")
         .split_whitespace()
-        .filter_map(|t| t.strip_prefix("ask:"))
-        .map(|id| format!("{}\t{sessions}", id.split('=').next().unwrap_or("")))
+        .filter_map(crate::queue::gatetag::ask_id)
+        .map(|id| format!("{id}\t{sessions}"))
         .collect()
 }
 

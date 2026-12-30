@@ -48,12 +48,13 @@ pub(super) fn is_run(s: &str) -> bool {
     s.split_whitespace().next().is_some() && s.split_whitespace().all(crate::projects::safe_name)
 }
 
-/// Tags are free words plus `at:HH:MM`; agent-queue checks the time, this only keeps them words.
+/// Tags are free words plus gates (`at/HHMM`, `ask/<id>`, the older `at:HH:MM`); agent-queue checks
+/// each gate, this only keeps them words.
 pub(super) fn is_tags(s: &str) -> bool {
     s.split([' ', ',']).filter(|t| !t.is_empty()).all(|t| {
         !t.starts_with('-')
             && t.chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'))
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.' | '/'))
     })
 }
 
@@ -91,7 +92,7 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
         return Err("priority is urgent, high, normal or low");
     }
     if !is_tags(&a.tags) {
-        return Err("tags are words, or at:HH:MM");
+        return Err("tags are words, or gates like at/HHMM");
     }
     let links = links(priority, &a.deps)?;
     let task = a.item_text.trim();
