@@ -56,7 +56,6 @@
 .local/bin/gh-app 94
 .local/bin/gh-run-wait 103
 .local/bin/git-store-fsck 71
-.local/bin/hub-figure 75
 .local/bin/knowledge-retired 61
 .local/bin/notes-roll 165
 .local/bin/notes-version-summary 208
@@ -105,8 +104,6 @@
 .local/src/agent-run/lib/calls.sh 45
 .local/src/agent-run/lib/role.sh 116
 .local/src/agent-run/lib/route.sh 214
-.local/src/agent-web/deploy-check 42
-.local/src/agent-web/seat-check 56
 .local/src/fleet-bench/fleet-bench 227
 .local/src/fleet-bench/lib/core.sh 116
 .local/src/fleet-bench/lib/scorecard.sh 219
@@ -123,7 +120,6 @@
 .local/src/fleet-dispatch/lib/restore.sh 152
 .local/src/fleet-dispatch/lib/row-facts.sh 70
 .local/src/fleet-dispatch/lib/settle.sh 583
-.local/src/fleet-dispatch/lib/start.sh 304
 .local/src/fleet-dispatch/lib/trainee.sh 311
 .local/src/fleet-triage/lib/improve.sh 241
 .local/src/fleet-triage/lib/spent-asks.sh 81

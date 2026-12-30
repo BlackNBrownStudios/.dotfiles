@@ -872,15 +872,16 @@ logged() {
   assert_equal "$(cat "$PRIV/f")" v2
 }
 
-# deploy_check <crate> <exit> <last line> -> an executable deploy-check in the crate that logs its run
-# and prints the line, then exits <exit>.
+# deploy_check <bin> <exit> <last line> -> an executable .local/bin/<bin>-deploy-check that logs its
+# run and prints the line, then exits <exit>.
 deploy_check() {
+  mkdir -p "$PUB/.local/bin"
   printf '#!/bin/sh\necho "deploy-check ran" >>"%s/calls.log"\necho "early line"\necho "%s"\nexit %s\n' \
-    "$NOTES_FIXTURE" "$3" "$2" >"$PUB/.local/src/$1/deploy-check"
-  chmod +x "$PUB/.local/src/$1/deploy-check"
+    "$NOTES_FIXTURE" "$3" "$2" >"$PUB/.local/bin/$1-deploy-check"
+  chmod +x "$PUB/.local/bin/$1-deploy-check"
 }
 
-@test "a restarted unit's crate deploy-check runs right after its restart: its last line is said, and a failure is logged" {
+@test "a restarted unit's deploy-check runs right after its restart: its last line is said, and a failure is logged" {
   rust_tool agent-web agent-web 2000
   unit agent-web active 1000
   deploy_check agent-web 0 'agent-web deploy check: cold under 1000 ms'

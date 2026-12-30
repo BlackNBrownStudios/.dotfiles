@@ -19,7 +19,7 @@ use super::{Feed, Row};
 use crate::display::Shown;
 use crate::intake_review::Line;
 use crate::queue::{Candidate, Item, State};
-use agent_core::board_count::{row_key, WORKING};
+use agent_core::board_count::{row_key, STARTED};
 
 /// The label vocabulary of a task, one name each, as a query key (`stage:running`): the columns
 /// `tasks::Row` answers that name a label. Any other tag stays `tag:<x>`.
@@ -328,7 +328,7 @@ pub fn preset(stage: &str, today: &str) -> Option<String> {
     Some(match stage {
         // The agent rows with no queue item, one that cannot start yet included; never one its
         // sheet marks as worked with no live item behind it.
-        "backlog" => format!("stage:backlog owner:agent -state:{WORKING}"),
+        "backlog" => format!("stage:backlog owner:agent -state:{STARTED}"),
         "done" => format!("stage:done closed:{today}"),
         "active" => ACTIVE.map(|s| format!("stage:{s}")).join(" "),
         s if PRESET_STAGES.contains(&s) => format!("stage:{s}"),

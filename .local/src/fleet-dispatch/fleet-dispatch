@@ -50,7 +50,7 @@
 #   fleet-dispatch start --project P [--profile X] [--agent] [--model M] [--harness H]
 #       (--item SLUG | --brief FILE --row KEY [--mode plan] [--queue-only] [--now] [--cwd REPO]
 #        | --resume ID --session NAME --cwd DIR [--server S] [--window NAME] [--item SLUG] [--prompt TEXT])
-#       [--host W]                   start ONE session the way every agent must: see cmd_start
+#       [--host W]                   start ONE session the way every agent must: see src/dispatch/startrun.rs
 #   fleet-dispatch hosts [--json] [--live]  each fleet worker, then this machine while it holds the fleet lease, from the newest probe's snapshot (HOSTS_SNAP, a pass's or a kick's) while it is under DISPATCH_KEPT_MIN old: placed or not, run units, load, and why it takes no session; --live reads now, with who holds the fleet lease, stuck starts, and (text only) each project with queued items no worker can take, and why; off the fleet lease holder it runs on the holder
 #   fleet-dispatch harness-ready H...  each headless harness this machine runs as a fleet worker, else "H: why" (probe_hosts asks it on each worker)
 #   fleet-dispatch mem                 this machine's memory as a start reads it: MemTotal, MemAvailable, its k3s pods', its user slice's limit and use, the lease singletons' reserve, the slice's tmpfs, then each dispatched session's memory and age (probe_hosts asks it on each worker, and on the holder; holder_room here)
@@ -106,8 +106,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/trainee.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/adopt.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/start.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/restore.sh"
 # shellcheck source=/dev/null
@@ -365,8 +363,8 @@ declare -gA REAP_HOST=()
 
 # --- judgment ------------------------------------------------------------------------
 
-# worker_store_pull <host> <item>... -- push the start of each <item> (store_push) and have <host>'s store pull them,
-# then check that store reads each running (worker_pull): a hand start's. A pass's round runs the two halves itself
+# A hand start (startfresh.rs worker_pull) pushes the start of each item (store_push) and has <host>'s store pull them,
+# then checks that store reads each running. A pass's round runs the two halves itself
 # (START_PULL, start_round_run): one push for all its worker starts (round_push), then one pull a worker. One sync
 # a start, each waiting on the sync lock behind the others, held a round about 30 s a start (2026-12-07, ar-8066;
 # 2026-12-08, ar-8363). A worker's session closes its item in the worker's own store
@@ -413,7 +411,7 @@ FLOOR_SHUT=10
 
 # --- mode: job items: an agentctl runner run with no model session (QUEUE.md "Job items") ---
 # A job item's `run:` is "<runner> [args]". It keeps every hold a queued item has (at:, night, after:, hold:),
-# because runnable's `.hold` is what start_jobs reads; a start takes no run unit and no pace, since no
+# because runnable's `.hold` is what start-jobs (jobs.rs) reads; a start takes no run unit and no pace, since no
 # session runs. The start is `agentctl start <runner> --no-block -- <args>`; the runner's own ledger line
 # (agentctl's runs.jsonl, written when the run stops) closes the item, in reap_jobs: WORKED and NOOP close it
 # ok, any other word failed. No process watches the run, so a dispatch restart orphans nothing.

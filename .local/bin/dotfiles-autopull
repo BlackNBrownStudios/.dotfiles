@@ -41,7 +41,7 @@
 # deploys once more when a build changed a binary, which links a crate link the pull added (the deploy
 # keeps a home link into one that dangles until its crate is built, so a failed build loses no
 # command). A build restarts a running unit named after one whose binary is newer than the unit
-# (agent-web), then runs the crate's deploy-check when it ships one (agent-web times
+# (agent-web), then runs its .local/bin/<unit>-deploy-check when there is one (agent-web times
 # every tab), and respawns a tmux pane whose own process runs a binary a build replaced (hub:board,
 # `agent-core autopull restart`); notes, a published copy, goes over that copy (notes_live). A persistent agentctl runner is one long-lived process that
 # keeps the code it parsed at start, so every pass also restarts a running one whose script is newer than its unit (inbox-triage). A
@@ -601,7 +601,7 @@ attach_rust() {
 }
 
 # restart_built -> one line per unit it restarted and per tmux pane it respawned, for the binary paths on
-# stdin (`agent-core autopull restart`: a unit older than its binary is restarted and its crate's deploy-check
+# stdin (`agent-core autopull restart`: a unit older than its binary is restarted and its .local/bin/<unit>-deploy-check
 # run, then each pane running a replaced binary is respawned). notes runs its published copy, so its line
 # names that copy too (notes_live).
 restart_built() {

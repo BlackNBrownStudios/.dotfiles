@@ -5,6 +5,7 @@
 #![warn(unused_crate_dependencies)]
 
 pub mod acct;
+pub mod agent_web;
 pub mod ancestry;
 pub mod ask;
 pub mod ask_local;
@@ -29,6 +30,7 @@ pub mod dispatch_conf;
 pub mod dispatch_constants;
 pub mod docs_cleanup;
 pub mod ere;
+pub mod figure;
 pub mod forge;
 pub mod gh_app;
 pub mod gh_run_wait;
@@ -93,6 +95,7 @@ pub mod triage_files;
 pub mod usage;
 pub mod version_notes;
 pub mod voice;
+pub mod web_check;
 
 /// The usage error (sysexits EX_USAGE), every front's: at the crate root, so naming it pulls in no
 /// other module.
