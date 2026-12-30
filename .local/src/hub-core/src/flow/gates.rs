@@ -24,7 +24,7 @@ pub const REGISTRY: &str = "settings-group";
 pub const INTAKE_SWITCH: &str = "gate-intake";
 pub const INBOX_SWITCH: &str = "gate-inbox";
 
-const COUNTED: &str = "Each line counts once per column, in the hour it first did that; every line's trace is on agent-web, Flow, intake.";
+const COUNTED: &str = "Each line counts once per column, in the hour it first did that.";
 
 fn figure(n: usize, warn: bool) -> Cell {
     Cell::tone(
@@ -114,7 +114,13 @@ fn board(r: &ProjectRow) -> Row {
 
 /// Each board's own intake and inbox switch: paused takes no new agent row, only your own words;
 /// inbox off leaves its inbox lines waiting for inbox-triage.
-pub fn boards(rows: &[&ProjectRow], view: Option<Summary>) -> Table {
+pub fn boards(rows: &[&ProjectRow], total: usize, view: Option<Summary>) -> Table {
+    // A hub that passes fewer rows than there are (the terminal's paused or off cut, no view) says so.
+    let empty = if view.is_none() && total > rows.len() {
+        format!("None of the {total} boards is paused or off.")
+    } else {
+        "No board is set up.".to_string()
+    };
     Table {
         pre: BOARDS_PRE,
         id: BOARDS_ID,
@@ -126,7 +132,7 @@ pub fn boards(rows: &[&ProjectRow], view: Option<Summary>) -> Table {
             Col::new("inbox", "inbox", false, 2),
         ],
         rows: rows.iter().map(|r| board(r)).collect(),
-        empty: Some(Shown::note_kept("No board is set up.")),
+        empty: Some(Shown::note_kept(&empty)),
         ..Table::default()
     }
 }
@@ -142,7 +148,7 @@ pub fn gates(
     let mut parts = vec![Part::Ctl(Ctl::new(REGISTRY, "intake"))];
     parts.push(match error {
         Some(why) => Part::line(&format!("Projects: {}", why.full()), Tone::Bad),
-        None => Part::table(boards(rows, view)),
+        None => Part::table(boards(rows, total, view)),
     });
     Section {
         id: GATES_ID,

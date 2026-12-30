@@ -117,7 +117,7 @@ fn intake(g: &Gates, p: Palette, w: usize) -> Vec<Line<'static>> {
         }
         out.push(Line::raw(""));
     }
-    out.extend(hint("Only paused or off boards are listed here. Set a board's intake and inbox in agent-web's Flow, intake, or with `settings` and `notes projects`.", p, w));
+    out.extend(hint("Only paused or off boards are listed here, and every line's trace is on agent-web, Flow, intake. Set a board's intake and inbox in agent-web's Flow, intake, or with `settings` and `notes projects`.", p, w));
     out
 }
 
@@ -290,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_shows_the_hours_then_the_window_and_every_board() {
+    fn the_panel_shows_the_hours_then_the_window_and_each_paused_or_off_board() {
         let s = text(&lines(
             "intake",
             Some(&gates(page())),
@@ -300,7 +300,7 @@ mod tests {
         assert!(s.lines().all(|l| l.chars().count() <= 120), "{s}");
         assert!(s.contains("LAST 2 HOURS (5 in, 2 done)"), "{s}");
         assert!(
-            s.contains("CAME IN") && s.contains("REFUSED") && s.contains("DONE"),
+            s.contains("came in") && s.contains("refused") && s.contains("done"),
             "{s}"
         );
         assert!(

@@ -86,7 +86,7 @@ fn each_board_carries_its_two_switches_to_the_other_state() {
         board("dotfiles", "paused", "on"),
         board("lab", "open", "off"),
     );
-    let t = boards(&[&a, &b], None);
+    let t = boards(&[&a, &b], 2, None);
     assert_eq!((t.pre, t.id, t.hint), (BOARDS_PRE, BOARDS_ID, BOARDS_HINT));
     let ctl = |r: usize, c: usize| t.rows[r].cells[c].ctl.as_ref().unwrap();
     assert_eq!(
@@ -114,4 +114,15 @@ fn the_gates_lead_with_the_registry_and_a_failed_read_draws_no_table() {
     assert_eq!(s.head.as_ref().unwrap().count, None);
     let none = gates(&[], 0, None, None);
     assert!(table_of(&none).empty.is_some(), "no board says so");
+}
+
+#[test]
+fn a_cut_with_no_row_says_none_is_paused_or_off_and_an_empty_fleet_says_none_is_set_up() {
+    let words = |t: Table| t.empty.unwrap().full().to_string();
+    assert_eq!(
+        words(boards(&[], 4, None)),
+        "None of the 4 boards is paused or off."
+    );
+    // the control: no board at all is the setup sentence
+    assert_eq!(words(boards(&[], 0, None)), "No board is set up.");
 }

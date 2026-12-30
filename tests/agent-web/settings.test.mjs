@@ -809,6 +809,16 @@ test("Flow's intake panel says per hour what came in, what the gate did, and wha
   assert.match(h, /<td class="n muted">0<\/td>/, "a zero is dim");
 });
 
+test("the registry rows stay when the projects read has failed", () => {
+  showGates(intakePage());
+  run("sset.projects = null; sset.projectsErr = 'projects: boom'");
+  run("st.tab = 'flow'; intakePaint(); st.tab = 'settings'");
+  assert.match(gates.innerHTML, /data-key="queue\.HANDOFF_KEEP_D"/);
+  assert.match(gates.innerHTML, /projects: boom/);
+  assert.doesNotMatch(gates.innerHTML, /data-pp=/, "no board switch without the boards");
+  run("sset.projectsErr = null");
+});
+
 test("a failed hours read says so and still draws the gates", () => {
   const h = showGates(intakePage(), null);
   assert.match(h, /Reading the intake record/);
