@@ -115,7 +115,7 @@ fn settled_words(r: &Run, outcome: &str, why: &str) -> (String, String) {
     }
     let rc = r.judge_rc.unwrap_or(0);
     if rc != 0 && !format!("{rc}:{o}:{w}").contains(":could not judge") {
-        let jf = judge_failed(r);
+        let jf = super::fill::judge_failed(&r.judge_why);
         w = match (rc == crate::EX_TEMPFAIL, o.as_str()) {
             (true, "NOOP") => {
                 o = "BLOCKED".into();
@@ -178,16 +178,6 @@ fn pass_clear(r: &mut Run) {
     r.pass_started = 0;
     r.pass_floor = false;
     r.pass_paced = false;
-}
-
-/// judge_failed: the words a pass whose judge failed carries, with the judge's own reason; with none,
-/// a read around it failed, which the log names.
-fn judge_failed(r: &Run) -> String {
-    let why = match r.judge_why.as_str() {
-        "" => "the open rows could not all be read: agentctl logs fleet-dispatch",
-        w => w,
-    };
-    format!("could not judge the new rows ({why})")
 }
 
 /// The start of a pass or a kick (`PASS_TIMES='' PASS_MARK=$SECONDS`, with $SECONDS from the process's

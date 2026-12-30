@@ -674,7 +674,7 @@ fn row_tags(r: &Value) -> String {
 }
 
 /// The words a pass whose judge failed carries, with the judge's own reason.
-fn judge_failed(why: &str) -> String {
+pub(super) fn judge_failed(why: &str) -> String {
     let why = if why.is_empty() {
         "the open rows could not all be read: agentctl logs fleet-dispatch"
     } else {
