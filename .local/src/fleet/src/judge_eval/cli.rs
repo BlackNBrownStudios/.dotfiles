@@ -9,7 +9,7 @@
 //! are still the bash entry's.
 
 use super::collect::{collect, registry};
-use super::score::{Build, Params};
+use super::score::{tern, Build, Params, Sources};
 use super::{calls_json, kpi, text, Confs, TOOL};
 use crate::call::{answer, front, say, Call};
 use crate::front::ENTRY;
@@ -34,14 +34,12 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "eval" => {
             let any = c.word(0, "any-prompt 0|1")? == "1";
-            let days: u64 = c
-                .word(1, "a day count")?
-                .parse()
-                .map_err(|_| "the day count is a number".to_string())?;
-            let verdicts: usize = c
-                .word(2, "a verdict count")?
-                .parse()
-                .map_err(|_| "the verdict count is a number".to_string())?;
+            let num = |i, what| {
+                let w = c.word(i, &format!("a {what} count"))?;
+                w.parse::<u64>()
+                    .map_err(|_| format!("the {what} count is a number"))
+            };
+            let (days, verdicts) = (num(1, "day")?, num(2, "verdict")? as usize);
             let want = c.words.get(3..).unwrap_or_default().to_vec();
             let confs = Confs::from_env();
             let src = registry(&confs);
@@ -102,11 +100,70 @@ fn params(src: Vec<(String, String)>, nverdicts: usize) -> Result<Params, String
     })
 }
 
-/// Prints `e` and the run's refusal: exit 1.
-fn unread(e: &str) -> i32 {
-    say(TOOL, e);
-    say(TOOL, "could not read the sources");
-    1
+/// The settings and sources of a scoring of `want`, `src` the registry; Err the exit of a refusal,
+/// said.
+fn read(
+    confs: &Confs,
+    src: Vec<(String, String)>,
+    want: &[String],
+    nverdicts: usize,
+) -> Result<(Params, Sources), i32> {
+    let p = params(src, nverdicts).map_err(|e| {
+        say(TOOL, &e);
+        2
+    })?;
+    match collect(confs, want, &p.src) {
+        Ok(s) => Ok((p, s)),
+        Err(e) => {
+            say(TOOL, &e);
+            say(TOOL, "could not read the sources");
+            Err(1)
+        }
+    }
+}
+
+/// Prints `out`: exit 0, else 1.
+fn print(out: &str) -> i32 {
+    match answer(out.trim_end_matches('\n')) {
+        Ok(()) => 0,
+        Err(e) => {
+            say(TOOL, &e);
+            1
+        }
+    }
+}
+
+/// The scoring's flags, `agents` the scored lanes: the lanes, any-prompt, days and json. None when
+/// one is wrong, said.
+fn flags(args: &[String], agents: &[String]) -> Option<(Vec<String>, bool, Option<u64>, bool)> {
+    let no = |m: String| {
+        say(TOOL, &m);
+        None
+    };
+    let (mut want, mut any, mut days, mut json) = (Vec::new(), false, None, false);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--all" => want = agents.to_vec(),
+            "--any-prompt" => any = true,
+            "--json" => json = true,
+            "--days" => {
+                let d = it.next().filter(|d| !d.starts_with('0'));
+                match d.and_then(|d| d.parse::<u64>().ok()) {
+                    Some(d) if d > 0 => days = Some(d),
+                    _ => return no("--days takes a day count".into()),
+                }
+            }
+            o if o.starts_with('-') => return no(format!("unknown option {o}")),
+            lane if agents.iter().any(|x| x == lane) => want.push(lane.to_string()),
+            lane => {
+                let all = agents.join(" ");
+                return no(format!("no scored lane '{lane}' (lanes: {all})"));
+            }
+        }
+    }
+    let want = tern(want.is_empty(), agents.to_vec(), want);
+    Some((want, any, days, json))
 }
 
 /// The scoring: `[lane...] [--all] [--any-prompt] [--days N] [--json]`, every scored lane by default.
@@ -118,66 +175,18 @@ pub fn score(args: &[String]) -> i32 {
     let confs = Confs::from_env();
     let src = registry(&confs);
     let agents: Vec<String> = src.iter().map(|(l, _)| l.clone()).collect();
-    let (mut want, mut any, mut days, mut json): (Vec<String>, bool, Option<u64>, bool) =
-        (Vec::new(), false, None, false);
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--all" => want = agents.clone(),
-            "--any-prompt" => any = true,
-            "--json" => json = true,
-            "--days" => match it
-                .next()
-                .filter(|d| !d.starts_with('0'))
-                .and_then(|d| d.parse::<u64>().ok())
-            {
-                Some(d) if d > 0 => days = Some(d),
-                _ => {
-                    say(TOOL, "--days takes a day count");
-                    return 2;
-                }
-            },
-            o if o.starts_with('-') => {
-                say(TOOL, &format!("unknown option {o}"));
-                return 2;
-            }
-            lane if agents.iter().any(|x| x == lane) => want.push(lane.to_string()),
-            lane => {
-                say(
-                    TOOL,
-                    &format!("no scored lane '{lane}' (lanes: {})", agents.join(" ")),
-                );
-                return 2;
-            }
-        }
-    }
-    if want.is_empty() {
-        want = agents;
-    }
-    let p = match params(src, VERDICTS) {
-        Ok(p) => p,
-        Err(e) => {
-            say(TOOL, &e);
-            return 2;
-        }
+    let Some((want, any, days, json)) = flags(args, &agents) else {
+        return 2;
     };
-    let sources = match collect(&confs, &want, &p.src) {
-        Ok(s) => s,
-        Err(e) => return unread(&e),
+    let (p, sources) = match read(&confs, src, &want, VERDICTS) {
+        Ok(x) => x,
+        Err(rc) => return rc,
     };
     let r = Build::new(sources, &p).report(&want, any, days);
-    let out = if json {
-        format!("{}\n", r.to_pretty())
-    } else {
-        text::report(&r)
-    };
-    match answer(out.trim_end_matches('\n')) {
-        Ok(()) => 0,
-        Err(e) => {
-            say(TOOL, &e);
-            1
-        }
-    }
+    print(&match json {
+        true => format!("{}\n", r.to_pretty()),
+        false => text::report(&r),
+    })
 }
 
 /// `kpi [--json]`: every scored lane under any prompt over 7 and 28 days, as one line of JSON for
@@ -194,28 +203,14 @@ pub fn kpi(args: &[String]) -> i32 {
     let confs = Confs::from_env();
     let src = registry(&confs);
     let agents: Vec<String> = src.iter().map(|(l, _)| l.clone()).collect();
-    let p = match params(src, 0) {
-        Ok(p) => p,
-        Err(e) => {
-            say(TOOL, &e);
-            return 2;
-        }
-    };
-    let sources = match collect(&confs, &agents, &p.src) {
-        Ok(s) => s,
-        Err(e) => return unread(&e),
+    let (p, sources) = match read(&confs, src, &agents, 0) {
+        Ok(x) => x,
+        Err(rc) => return rc,
     };
     let (unread_src, peers) = (sources.unread.clone(), sources.peers.clone());
     let b = Build::new(sources, &p);
     let k = kpi::kpis(&b, &agents, &unread_src, &peers, p.bar);
-    let out = if json { k.to_json() } else { kpi::text(&k) };
-    match answer(out.trim_end_matches('\n')) {
-        Ok(()) => 0,
-        Err(e) => {
-            say(TOOL, &e);
-            1
-        }
-    }
+    print(&tern(json, k.to_json(), kpi::text(&k)))
 }
 
 /// The `prompts` verb.

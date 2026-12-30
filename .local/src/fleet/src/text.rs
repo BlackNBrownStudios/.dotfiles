@@ -94,6 +94,11 @@ fn code_of(line: &[u8]) -> Option<&[u8]> {
     Some(line)
 }
 
+/// `blank` on a char: awk's `[[:space:]]`, jq's `\s`.
+pub fn is_space(c: char) -> bool {
+    c.is_ascii() && blank(c as u8)
+}
+
 /// POSIX `[[:space:]]` in the C locale: space, tab, newline, vertical tab, form feed, carriage return.
 pub fn blank(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')

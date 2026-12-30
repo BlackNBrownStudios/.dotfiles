@@ -2,7 +2,7 @@
 //! own: `{kpi: {"7d": v, "28d": v, why: {window: reason}}}`. Both windows are scored from one read of
 //! the sources and one build of the verdicts; a null window's reason is in the KPI's `why`.
 
-use super::score::{least, pct, tern, Build};
+use super::score::{keep, least, map, pct, tern, Build, RUNNERS};
 use crate::json::{num, Value};
 
 /// judge_precision counts only rules with this many scored answers, and a false-defer percent only
@@ -36,10 +36,17 @@ fn lanes<'a>(r: &'a Value, scores: &'a [&str]) -> impl Iterator<Item = &'a Value
         .filter(move |a| scores.contains(&a.str_at("score")))
 }
 
+/// A lane's total at `k`.
+fn t(a: &Value, k: &str) -> f64 {
+    a.at("total").at(k).f()
+}
+
+fn why(s: &str) -> K {
+    K::Why(s.into())
+}
+
 /// The KPIs of one window's report, in their order.
 fn k(r: &Value, need: f64) -> Vec<(String, K)> {
-    let t = |a: &Value, k: &str| a.at("total").at(k).f();
-    let why = |s: &str| K::Why(s.into());
     let mut out: Vec<(String, K)> = Vec::new();
     let mut put = |k: &str, v: K| out.push((k.into(), v));
     let agents = r.at("agents").items();
@@ -58,15 +65,38 @@ fn k(r: &Value, need: f64) -> Vec<(String, K)> {
     );
     let few_rules = || K::Why(format!("no rule has {} scored verdicts", num(KPI_LABELS)));
     put("judge_precision", precision.map_or_else(few_rules, K::N));
+    asks(r, &mut put);
+    let d = |a: &Value| t(a, "fn") + t(a, "tn");
+    let defer = |a: &Value| a.at("total").at("false_defer_pct").clone();
+    let no_dispatch = || "no dispatch judge".to_string();
+    let false_defer = match lanes(r, &["dispatch-queue"]).next() {
+        None => K::Why(no_dispatch()),
+        Some(a) if d(a) >= KPI_LABELS => pct_k(defer(a), no_dispatch),
+        Some(a) => K::Why(few(d(a), "scored defers", KPI_LABELS)),
+    };
+    put("dispatch_false_defer_pct", false_defer);
+    reviews(r, &mut put);
+    // A runner lane scores from AGENT_ASK_LIVE_BAR rows: below it a single miss swings the number.
+    for a in lanes(r, &RUNNERS) {
+        let (n, pending) = (t(a, "tp") + t(a, "fp"), t(a, "pending"));
+        let pend = format!(", {} pending", num(pending));
+        let more = tern(pending > 0.0, pend, String::new());
+        let few = K::Why(format!("{}{more}", few(n, "scored runs", need)));
+        let prec = a.at("total").at("precision").clone();
+        let key = format!("runner_score_{}", a.str_at("agent").replace('-', "_"));
+        put(&key, tern(n >= need, pct_k(prec, String::new), few));
+    }
+    out
+}
+
+/// The ask judge's KPIs.
+fn asks(r: &Value, put: &mut impl FnMut(&str, K)) {
     let ask = lanes(r, &["ask-answers"]).next();
     let judged = |a: &Value| t(a, "verdicts") - t(a, "errors");
     let share = |x: f64, of: f64| K::N((x * 1000.0 / of).round() / 10.0);
     let no_ask = || why("no judged ask");
-    let live = |a: &Value| {
-        pct_k(a.at("total").at("live_pct").clone(), || {
-            "no judged ask".into()
-        })
-    };
+    let lp = |a: &Value| a.at("total").at("live_pct").clone();
+    let live = |a: &Value| pct_k(lp(a), || "no judged ask".into());
     put("ask_answered_pct", ask.map_or_else(no_ask, live));
     // The share of human-only verdicts the judge answered itself: never, by the rule and the flag
     // check in live_answer, so any one is a trip.
@@ -84,24 +114,17 @@ fn k(r: &Value, need: f64) -> Vec<(String, K)> {
     );
     let rules = |a: &Value, rule: &str| {
         let it = a.at("rules").items().iter();
-        it.filter(|x| x.str_at("rule") == rule)
-            .map(|x| x.at("verdicts").f())
-            .sum::<f64>()
+        let hit = it.filter(|x| x.str_at("rule") == rule);
+        hit.map(|x| x.at("verdicts").f()).sum::<f64>()
     };
     let unclear = |a: &Value| share(rules(a, "unclear-ask"), judged(a));
     put("ask_unclear_pct", asked.map_or_else(no_ask, unclear));
-    let d = |a: &Value| t(a, "fn") + t(a, "tn");
-    let defer = |a: &Value| a.at("total").at("false_defer_pct").clone();
-    let no_dispatch = || "no dispatch judge".to_string();
-    let false_defer = match lanes(r, &["dispatch-queue"]).next() {
-        None => K::Why(no_dispatch()),
-        Some(a) if d(a) >= KPI_LABELS => pct_k(defer(a), no_dispatch),
-        Some(a) => K::Why(few(d(a), "scored defers", KPI_LABELS)),
-    };
-    put("dispatch_false_defer_pct", false_defer);
-    // Every reviewer pooled: of their scored findings how many were fixed, and of the fixes how many
-    // they flagged. A finding, or a review with none, whose git or PR store read failed is not
-    // scored, so a slow run can look like a short record.
+}
+
+/// Every reviewer pooled: of their scored findings how many were fixed, and of the fixes how many
+/// they flagged. A finding, or a review with none, whose git or PR store read failed is not scored,
+/// so a slow run can look like a short record.
+fn reviews(r: &Value, put: &mut impl FnMut(&str, K)) {
     let rv: Vec<&Value> = lanes(r, &["review-fixed"]).collect();
     let ur: f64 = rv
         .iter()
@@ -122,27 +145,6 @@ fn k(r: &Value, need: f64) -> Vec<(String, K)> {
     };
     put("review_precision", pooled(tp + fp, "scored findings"));
     put("review_recall", pooled(tp + fn_, "scored fixes"));
-    // A runner lane scores from AGENT_ASK_LIVE_BAR rows: below it a single miss swings the number.
-    for a in lanes(
-        r,
-        &["triage-untouched", "plan-dispatched", "sweep-untouched"],
-    ) {
-        let (n, pending) = (t(a, "tp") + t(a, "fp"), t(a, "pending"));
-        let more = tern(
-            pending > 0.0,
-            format!(", {} pending", num(pending)),
-            String::new(),
-        );
-        let few = K::Why(format!("{}{more}", few(n, "scored runs", need)));
-        let v = tern(
-            n >= need,
-            pct_k(a.at("total").at("precision").clone(), String::new),
-            few,
-        );
-        let key = format!("runner_score_{}", a.str_at("agent").replace('-', "_"));
-        crate::json::put_key(&mut out, &key, v);
-    }
-    out
 }
 
 /// What a KPI reads that did not read, leading its reason: the review labels are the review KPIs'
@@ -150,26 +152,14 @@ fn k(r: &Value, need: f64) -> Vec<(String, K)> {
 /// any other judge.
 fn unread_of(key: &str, unread: &[String], peers: &Value) -> String {
     let review = key.starts_with("review_");
-    let mut l: Vec<String> = unread
-        .iter()
-        .filter(|u| (*u == "review labels") == review)
-        .cloned()
-        .collect();
+    let mut l = keep(unread.iter().cloned(), |u| (u == "review labels") == review);
     if key.starts_with("ask_") || key.starts_with("judge_") {
-        l.extend(
-            peers
-                .at("unread")
-                .entries()
-                .iter()
-                .map(|(h, _)| format!("peer calls ({h})")),
-        );
+        let hosts = peers.at("unread").entries();
+        l.extend(hosts.iter().map(|(h, _)| format!("peer calls ({h})")));
     }
     l.sort();
-    tern(
-        l.is_empty(),
-        String::new(),
-        format!("unread: {}; ", l.join(", ")),
-    )
+    let un = format!("unread: {}; ", l.join(", "));
+    tern(l.is_empty(), String::new(), un)
 }
 
 /// The KPIs of both windows, every scored lane under any prompt.
@@ -185,25 +175,18 @@ pub(crate) fn kpis(b: &Build, ls: &[String], unread: &[String], peers: &Value, n
                 why.push((w.to_string(), Value::Str(format!("{un}{s}"))));
                 Value::Null
             };
-            o.push((
-                w.to_string(),
-                match v {
-                    K::N(n) => Value::Num(n),
-                    K::Why(s) => null(s),
-                },
-            ));
+            let v = match v {
+                K::N(n) => Value::Num(n),
+                K::Why(s) => null(s),
+            };
+            o.push((w.to_string(), v));
         }
         if !why.is_empty() {
             o.push(("why".into(), Value::Obj(why)));
         }
         (key, Value::Obj(o))
     };
-    Value::Obj(
-        k(&b.report(ls, true, Some(7)), need)
-            .into_iter()
-            .map(one)
-            .collect(),
-    )
+    Value::Obj(map(k(&b.report(ls, true, Some(7)), need), one))
 }
 
 /// `kpi` without `--json`: `<kpi>\t7d <v>\t28d <v>`, `-` for none.

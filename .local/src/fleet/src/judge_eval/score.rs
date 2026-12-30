@@ -3,7 +3,8 @@
 //! `round`) and its key order, so `--json` reads as it did. The standard, each lane's truth and the
 //! formulas: ~/.local/src/docs/judges.md.
 
-use crate::json::{field as s, group_by, num_or_null as opt, sort_by, text as st, Value};
+use crate::json::{field as s, group_by, n, num_or_null as opt, sort_by, text as st, Value};
+use crate::text::is_space;
 use std::cmp::Ordering::Equal;
 use std::collections::{BTreeMap, HashMap};
 
@@ -58,7 +59,7 @@ pub(crate) struct Params {
 }
 
 /// The runner lanes, scored by the chain event log rather than a call of their own.
-const RUNNERS: [&str; 3] = ["triage-untouched", "plan-dispatched", "sweep-untouched"];
+pub(super) const RUNNERS: [&str; 3] = ["triage-untouched", "plan-dispatched", "sweep-untouched"];
 
 /// `.key // ""` as a value: a string field, "" when it is null.
 fn or_empty(v: &Value, k: &str) -> Value {
@@ -66,10 +67,6 @@ fn or_empty(v: &Value, k: &str) -> Value {
         Value::Null | Value::Bool(false) => st(""),
         x => x.clone(),
     }
-}
-
-fn n(x: f64) -> Value {
-    Value::Num(x)
 }
 
 /// jq's `if c then a else b end`, for the short choices a row is made of.
@@ -96,11 +93,13 @@ fn nums<'a>(it: impl IntoIterator<Item = &'a Value>, key: &str) -> Vec<f64> {
     it.into_iter().filter_map(|v| v.at(key).as_f64()).collect()
 }
 
-/// Copy fields of `v` into `o`: each word of `pairs` is `key=field`, or `key` for both.
+/// Copy fields of `v` into `o`: each word of `pairs` is `key=field`, or `key` for both; a trailing
+/// `?` copies `.field // ""`.
 fn copy(o: &mut Value, v: &Value, pairs: &str) {
     for w in pairs.split(' ') {
+        let (w, empty) = w.strip_suffix('?').map_or((w, false), |w| (w, true));
         let (k, f) = w.split_once('=').unwrap_or((w, w));
-        o.put(k, v.at(f).clone());
+        o.put(k, tern(empty, or_empty(v, f), v.at(f).clone()));
     }
 }
 
@@ -160,11 +159,6 @@ fn bykey<T>(
         out.entry(f(&v)).or_default().push(v);
     }
     out
-}
-
-/// jq's `\s`.
-fn is_space(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c')
 }
 
 /// Each place `word` starts after the start of `text` or a space, with the text after it.
@@ -265,6 +259,75 @@ fn starts(src: &Sources) -> (Rows<'_>, Rows<'_>) {
     let started = || src.queue.iter().filter(|v| !v.at("started").is_null());
     let id = |v: &&Value| row(v).rsplit(':').next().unwrap_or("").to_string();
     (bykey(started(), row), bykey(started(), id))
+}
+
+/// The epoch an event was stamped with by `with_e`.
+fn ef(v: &Value) -> f64 {
+    v.at("e").f()
+}
+
+/// Whether a write to row `id` at `e` is the planner's: it writes in the minute up to its
+/// `planned` record on the row, and those writes touch nothing.
+fn planner(plans: &Rows, id: &str, e: f64) -> bool {
+    let near = |pv: &&Value| ef(pv) - 60.0 <= e && e <= ef(pv);
+    plans.get(id).is_some_and(|l| l.iter().any(near))
+}
+
+/// What became of the ask `a`'s verdict: a live answer by its review, else the human answer `h`
+/// against the judge's `want`, or for a deferral against the recommendation.
+fn outcome(a: &Value, kind: &str, live: bool, unscored: bool, h: &str, want: &str) -> &'static str {
+    let same = |x: &str| h.eq_ignore_ascii_case(x);
+    let reviewed = match s(a, "judge_override") {
+        "" => "pending",
+        "kept" => "tp",
+        "none" => "unscorable",
+        _ => "fp",
+    };
+    match () {
+        _ if kind == "error" => "",
+        _ if live => reviewed,
+        _ if s(a, "status") == "pending" => "pending",
+        _ if unscored => "unscorable",
+        _ if kind == "answer" => tern(same(want), "tp", "fp"),
+        _ => tern(same(s(a, "recommend")), "fn", "tn"),
+    }
+}
+
+/// Whether `e` falls in the window that starts at `since`.
+fn within(since: Option<f64>, e: Option<f64>) -> bool {
+    since.is_none_or(|x| e.is_some_and(|e| e >= x))
+}
+
+/// The word a score cell puts after its percent (a lane with no counted outcome has none), and the
+/// truth the lane `sc` is scored against; `hours` the settle time.
+fn truth(sc: &str, hours: String) -> (Option<&'static str>, String) {
+    match sc {
+        "ask-answers" => (Some("agree"), "the human answer to the ask, and the review of a live answer (kept or another option; none is not scored)".to_string()),
+        "dispatch-queue" => (Some("merged"), "the queue item a dispatched row became: done ok landed, failed or cancelled did not; a skip is a false defer when the row is then started by hand".to_string()),
+        "triage-untouched" => (Some("untouched"), format!("the chain event log: a filed row is right when nothing edits, drops, moves or re-tags it for {hours}h")),
+        "plan-dispatched" => (Some("dispatched"), "the chain event log and the queue: a planned row is right when it starts before anyone re-splits it".to_string()),
+        "sweep-untouched" => (Some("untouched"), format!("the chain event log: a row the sweep model filed is right when nothing edits, drops, moves or re-tags it for {hours}h")),
+        "review-fixed" => (Some("fixed"), "the findings record against git: a finding is right when its lines change before the PR merges or a fix or revert commit changes them within the window after; a fix or revert of a line the PR added that no finding flagged is a miss".to_string()),
+        "unrecorded" => (None, "not recorded: the lane leaves no counted outcome, so only its calls show".to_string()),
+        _ => (None, format!("unknown SCORE {}: judges.md lists the truth sources", st(sc).to_json())),
+    }
+}
+
+/// The call stats of a lane's calls `cl`.
+fn calls(cl: &[&Value]) -> Value {
+    let durs = nums(cl.iter().copied(), "duration_ms");
+    let cost: f64 = nums(cl.iter().copied(), "cost_usd").iter().sum();
+    let failed = |c: &&&Value| {
+        (c.at("exit").truthy() && c.at("exit").as_f64() != Some(0.0))
+            || c.at("is_error") == &Value::Bool(true)
+    };
+    Value::obj(vec![
+        ("n", n(cl.len() as f64)),
+        ("errors", n(cl.iter().filter(failed).count() as f64)),
+        ("p50_ms", quantile(durs.clone(), 0.5)),
+        ("p95_ms", quantile(durs, 0.95)),
+        ("cost_usd", n((cost * 10000.0).round() / 10000.0)),
+    ])
 }
 
 /// The verdict rows of every lane, and what each report reads of them, built once per run.
@@ -371,116 +434,111 @@ impl<'p> Build<'p> {
         let gate = |a: &Value| s(a, "judge_rule") == "gate" && s(a, "judge_call").is_empty();
         let ordered = |a: &Value| !s(a, "standing_order").is_empty() || s(a, "kind") == "approval";
         map(keep(&src.asks, |a| !(ordered(a) || gate(a))), |a| {
-            let [judge, options, rec, over] =
-                ["judge", "options", "recommend", "judge_override"].map(|k| s(a, k));
-            let kind = tern(
-                judge == "human",
-                "defer",
-                tern(judge == "error", "error", "answer"),
-            );
-            let bare = judge.strip_prefix("answer:").unwrap_or(judge);
-            let want = tern(judge == "take-recommend", rec, bare);
-            let answer = a.at("answer");
-            let human: Option<String> = match src.picks.get(&a.at("id").text()) {
-                Some(p) => Some(p.clone()),
-                None if !options.is_empty() || s(a, "answer").starts_with("in session:") => None,
-                None => answer.as_str().map(str::to_string),
-            };
-            let (status, by) = (a.at("status"), a.at("answered_by"));
-            let hard = |k| !s(a, k).is_empty() && self.p.hard.iter().any(|h| h == s(a, k));
-            let closed = tern(status.truthy(), status.text(), "closed".into());
-            let free = tern(
-                options.is_empty(),
-                "free text in session",
-                "answer naming no option",
-            );
-            // Why a row cannot be scored, "" when it can.
-            let why: String = match () {
-                _ if status.as_str() != Some("answered") => format!("{closed} unanswered"),
-                _ if by.truthy() && by.as_str() != Some("human") => {
-                    format!("answered by the {}", by.text())
-                }
-                _ if human.is_none() => free.into(),
-                _ if kind == "answer" => String::new(),
-                _ if s(a, "judge_rule") == "unclear-ask" => "unclear ask".into(),
-                _ if hard("judge_type") || hard("judge_rule") => "hard stop".into(),
-                _ if s(a, "judge_type").is_empty() => "untyped deferral".into(),
-                _ if rec.is_empty() => "no recommendation".into(),
-                _ => String::new(),
-            };
-            let live = by.as_str() == Some("judge") && kind == "answer";
-            let h = human.as_deref().unwrap_or("").to_ascii_lowercase();
-            let reviewed = match over {
-                "" => "pending",
-                "kept" => "tp",
-                "none" => "unscorable",
-                _ => "fp",
-            };
-            let outcome = st(match () {
-                _ if kind == "error" => "",
-                _ if live => reviewed,
-                _ if status.as_str() == Some("pending") => "pending",
-                _ if !why.is_empty() => "unscorable",
-                _ if kind == "answer" => tern(h == want.to_ascii_lowercase(), "tp", "fp"),
-                _ => tern(h == rec.to_ascii_lowercase(), "fn", "tn"),
-            });
-            let outcome = tern(kind == "error", Value::Null, outcome);
-            let human_v = match &human {
-                _ if by.as_str() == Some("judge") => st(over),
-                Some(h) => st(h),
-                None => tern(answer.truthy(), answer.clone(), st("")),
-            };
-            let unscorable = match () {
-                _ if outcome.as_str() != Some("unscorable") => Value::Null,
-                _ if live => st("live answer not reviewed"),
-                _ => tern(why.is_empty(), Value::Null, Value::Str(why)),
-            };
-            let flag = |k| Value::Bool(a.at(k).as_str() == Some("true"));
-            let assumed = Value::Bool(live && !s(a, "assume_at").is_empty());
-            let mut o = a.fields(&["id", "project", "question"]);
-            for (k, v) in [
-                ("agent", agent.clone()),
-                ("rule", or_empty(a, "judge_rule")),
-                ("type", or_empty(a, "judge_type")),
-                ("level", or_empty(a, "judge_level")),
-                ("level_raised", flag("judge_level_raised")),
-                ("human_only", flag("judge_human_only")),
-                ("kind", st(kind)),
-                ("live", Value::Bool(live)),
-                ("assumed", assumed),
-                ("want", st(want)),
-                ("human", human_v),
-                ("reason", or_empty(a, "judge_reason")),
-                ("evidence", or_empty(a, "judge_evidence")),
-                ("at", a.at("judged_at").clone()),
-                ("answered_at", a.at("answered_at").clone()),
-                ("judge_call", or_empty(a, "judge_call")),
-                ("outcome", outcome),
-                ("unscorable", unscorable),
-            ] {
-                o.put(k, v);
-            }
-            o
+            self.ask_row(a, src, &agent)
         })
+    }
+
+    /// One ask's verdict row; `agent` the ask lane.
+    fn ask_row(&self, a: &Value, src: &Sources, agent: &Value) -> Value {
+        let [judge, options, rec, over] =
+            ["judge", "options", "recommend", "judge_override"].map(|k| s(a, k));
+        let kind = tern(
+            judge == "human",
+            "defer",
+            tern(judge == "error", "error", "answer"),
+        );
+        let bare = judge.strip_prefix("answer:").unwrap_or(judge);
+        let want = tern(judge == "take-recommend", rec, bare);
+        let answer = a.at("answer");
+        let human: Option<String> = match src.picks.get(&a.at("id").text()) {
+            Some(p) => Some(p.clone()),
+            None if !options.is_empty() || s(a, "answer").starts_with("in session:") => None,
+            None => answer.as_str().map(str::to_string),
+        };
+        let by = a.at("answered_by");
+        let why = self.why(a, kind, &human);
+        let live = by.as_str() == Some("judge") && kind == "answer";
+        let h = human.as_deref().unwrap_or("");
+        let outcome = st(outcome(a, kind, live, !why.is_empty(), h, want));
+        let outcome = tern(kind == "error", Value::Null, outcome);
+        let human_v = match &human {
+            _ if by.as_str() == Some("judge") => st(over),
+            Some(h) => st(h),
+            None => tern(answer.truthy(), answer.clone(), st("")),
+        };
+        let unscorable = match () {
+            _ if outcome.as_str() != Some("unscorable") => Value::Null,
+            _ if live => st("live answer not reviewed"),
+            _ => tern(why.is_empty(), Value::Null, Value::Str(why)),
+        };
+        let flag = |k| Value::Bool(a.at(k).as_str() == Some("true"));
+        let assumed = Value::Bool(live && !s(a, "assume_at").is_empty());
+        let mut o = a.fields(&["id", "project", "question"]);
+        let pairs = "rule=judge_rule? type=judge_type? level=judge_level? reason=judge_reason?";
+        copy(&mut o, a, pairs);
+        copy(
+            &mut o,
+            a,
+            "evidence=judge_evidence? at=judged_at answered_at judge_call?",
+        );
+        for (k, v) in [
+            ("agent", agent.clone()),
+            ("level_raised", flag("judge_level_raised")),
+            ("human_only", flag("judge_human_only")),
+            ("kind", st(kind)),
+            ("live", Value::Bool(live)),
+            ("assumed", assumed),
+            ("want", st(want)),
+            ("human", human_v),
+            ("outcome", outcome),
+            ("unscorable", unscorable),
+        ] {
+            o.put(k, v);
+        }
+        o
+    }
+
+    /// Why the ask `a` cannot be scored, "" when it can; `human` its human answer.
+    fn why(&self, a: &Value, kind: &str, human: &Option<String>) -> String {
+        let (status, by, rec) = (a.at("status"), a.at("answered_by"), s(a, "recommend"));
+        let hard = |k| !s(a, k).is_empty() && self.p.hard.iter().any(|h| h == s(a, k));
+        let closed = tern(status.truthy(), status.text(), "closed".into());
+        let free = tern(
+            s(a, "options").is_empty(),
+            "free text in session",
+            "answer naming no option",
+        );
+        match () {
+            _ if status.as_str() != Some("answered") => format!("{closed} unanswered"),
+            _ if by.truthy() && by.as_str() != Some("human") => {
+                format!("answered by the {}", by.text())
+            }
+            _ if human.is_none() => free.into(),
+            _ if kind == "answer" => String::new(),
+            _ if s(a, "judge_rule") == "unclear-ask" => "unclear ask".into(),
+            _ if hard("judge_type") || hard("judge_rule") => "hard stop".into(),
+            _ if s(a, "judge_type").is_empty() => "untyped deferral".into(),
+            _ if rec.is_empty() => "no recommendation".into(),
+            _ => String::new(),
+        }
     }
 
     /// A dispatch row's verdict: its lane, row and judge's fields, then what it says and became.
     fn dispatch_row(&self, v: &Value, kind: &str, human: &str, outcome: Value) -> Value {
-        Value::obj(vec![
+        let mut o = Value::obj(vec![
             ("agent", self.by("dispatch-queue")),
-            ("id", v.at("key").clone()),
-            ("project", v.at("project").clone()),
-            ("question", v.at("key").clone()),
-            ("rule", or_empty(v, "rule")),
             ("kind", st(kind)),
             ("want", st(tern(kind == "error", "", "start"))),
             ("human", st(human)),
-            ("reason", or_empty(v, "reason")),
-            ("at", v.at("at").clone()),
             ("answered_at", Value::Null),
-            ("judge_call", or_empty(v, "judge_call")),
             ("outcome", outcome),
-        ])
+        ]);
+        copy(
+            &mut o,
+            v,
+            "id=key project question=key rule? reason? at judge_call?",
+        );
+        o
     }
 
     /// Dispatch: an error line is one verdict each (the row is judged again); otherwise the newest
@@ -493,26 +551,9 @@ impl<'p> Build<'p> {
         let fails = keep(&src.verdicts, verdict("failed"));
         let failed: HashMap<_, _> =
             HashMap::from_iter(map(fails, |v| (row_of(v), epoch(v.at("at")))));
-        // A row can have a shaping item and the work item queued after it: the verdict is labelled
-        // by the first non-shaping item queued at or after it, else the newest non-shaping one.
+        // A row can have a shaping item and the work item queued after it (item_for).
         let boards = keep(&src.queue, |v| s(v, "from").starts_with("board:"));
         let items = bykey(boards, |v| s(v, "from")[6..].to_string());
-        let item_for = |row: &str, at: f64| -> String {
-            let l = items.get(row).map(Vec::as_slice).unwrap_or(&[]);
-            let shaping = |i: &&&Value| s(i, "tags").split(' ').any(|t| t == "shaping");
-            let work = || l.iter().filter(|i| !shaping(i));
-            let q = |i: &&&Value| epoch(&or_empty(i, "queued"));
-            let first = work()
-                .filter(|i| q(i).is_some_and(|q| q >= at))
-                .min_by(|a, b| q(a).partial_cmp(&q(b)).unwrap_or(Equal));
-            first.or_else(|| work().next_back()).map_or(String::new(), |v| {
-                let unrated = v.at("status").as_str() != Some("ok")
-                    && self.p.unrated.iter().any(|u| u == s(v, "end_reason"));
-                let state = tern(v.at("state").is_null(), String::new(), v.at("state").text());
-                let status = tern(unrated, "unrated".into(), or_empty(v, "status").text());
-                format!("{state}/{status}")
-            })
-        };
         let (by_row, _) = starts(src);
         let errs = keep(&src.verdicts, verdict("error"));
         let mut out = map(errs, |v| self.dispatch_row(v, "error", "", Value::Null));
@@ -525,7 +566,7 @@ impl<'p> Build<'p> {
             let r = sort_by(r, |v| n(at0(v)));
             let v = *r.last().expect("a group has a row");
             let (row, vat) = (row_of(v), at0(v));
-            let st_ = item_for(&row, vat);
+            let st_ = self.item_for(&items, &row, vat);
             let fail = failed.get(&row).copied().flatten().unwrap_or(-1.0) >= vat;
             let ran = r.iter().rposition(|x| s(x, "verdict") != "skip");
             let skip0 = r.get(ran.map_or(0, |i| i + 1)).map_or(0.0, |x| at0(x));
@@ -551,6 +592,27 @@ impl<'p> Build<'p> {
         out
     }
 
+    /// The `state/status` of the queue item a dispatch verdict at `at` on `row` is labelled by: the
+    /// first non-shaping item queued at or after it, else the newest non-shaping one.
+    fn item_for(&self, items: &Rows, row: &str, at: f64) -> String {
+        let l = items.get(row).map(Vec::as_slice).unwrap_or(&[]);
+        let shaping = |i: &&&Value| s(i, "tags").split(' ').any(|t| t == "shaping");
+        let work = || l.iter().filter(|i| !shaping(i));
+        let q = |i: &&&Value| epoch(&or_empty(i, "queued"));
+        let first = work()
+            .filter(|i| q(i).is_some_and(|q| q >= at))
+            .min_by(|a, b| q(a).partial_cmp(&q(b)).unwrap_or(Equal));
+        first
+            .or_else(|| work().next_back())
+            .map_or(String::new(), |v| {
+                let unrated = v.at("status").as_str() != Some("ok")
+                    && self.p.unrated.iter().any(|u| u == s(v, "end_reason"));
+                let state = tern(v.at("state").is_null(), String::new(), v.at("state").text());
+                let status = tern(unrated, "unrated".into(), or_empty(v, "status").text());
+                format!("{state}/{status}")
+            })
+    }
+
     /// A runner's verdict row: what it wrote, what it wants of it, and what became of it.
     fn runner_row(&self, f: &Value, source: &str, human: Value, extra: [Value; 4]) -> Value {
         let [project, reason, answered_at, outcome] = extra;
@@ -574,36 +636,56 @@ impl<'p> Build<'p> {
 
     /// The triager's, the planner's and the sweep's rows, from the chain event log.
     fn runner_rows(&self, src: &Sources) -> Vec<Value> {
-        let p = self.p;
         let dated = keep(&src.ingest, |v| epoch(v.at("ts")).is_some());
         let ev = map(dated, |v| with_e(v.clone(), "ts"));
-        let ef = |v: &Value| v.at("e").f();
-        let act = |v: &Value| s(v, "action").to_string();
-        let plans = bykey(keep(&ev, |v| act(v) == "planned"), |v| v.at("id").text());
-        // The planner writes in the minute up to its `planned` record on the row, and those writes touch nothing.
-        let planner = |id: &str, e: f64| {
-            let near = |pv: &&Value| ef(pv) - 60.0 <= e && e <= ef(pv);
-            plans.get(id).is_some_and(|l| l.iter().any(near))
-        };
-        // Split rows, by the row they were split from: #of/<id> in the text of an added row, or
-        // +#of/<id> in a re-tag; a -#of/<id> moves the row away, so it splits nothing.
-        fn parent(v: &Value) -> Option<&str> {
-            tag_after(tern(s(v, "action") == "added", s(v, "text"), ""), "#of/")
-                .or_else(|| tag_after(s(v, "why"), "+#of/"))
-        }
-        let split = keep(&ev, |v| matches!(s(v, "action"), "added" | "tagged"));
-        let kids = split.into_iter().filter_map(|v| Some((parent(v)?, v)));
-        let kids = bykey(kids, |x| x.0.to_string());
+        let plans = bykey(keep(&ev, |v| s(v, "action") == "planned"), |v| {
+            v.at("id").text()
+        });
+        let mut out = self.untouched_rows(src, &ev, &plans);
+        out.extend(self.plan_rows(src, &ev, &plans));
+        out
+    }
+
+    /// The rows triage and the sweep model filed, each scored by `untouched`.
+    fn untouched_rows(&self, src: &Sources, ev: &[Value], plans: &Rows) -> Vec<Value> {
         // A dup is a later line joined to the row: it repeats the row, so it corrects nothing.
         let touched = |v: &&Value| {
             matches!(s(v, "action"), "edited" | "dropped" | "rehomed" | "tagged") && !pass_only(v)
         };
-        let touch = bykey(keep(&ev, touched), |v| v.at("id").text());
+        let touch = bykey(keep(ev, touched), |v| v.at("id").text());
         let queued = keep(&src.queue, |v| {
             !v.at("slug").is_null() && s(v, "from").starts_with("board:")
         });
         let tail = |v: &&Value| s(v, "from").rsplit(':').next().unwrap_or("").to_string();
         let slugs = bykey(queued, tail);
+        let ctx = [&touch, &slugs, plans];
+        // A row the sweep model filed carries its quote; a row it sends to the outbox comes back as
+        // a filed event by inbox-triage, and the quote marks it a sweep row.
+        let sweep_row = |f: &Value| sweep_quote(s(f, "text")) && !s(f, "text").contains("#of/");
+        let by_ok = |f: &Value| {
+            matches!(
+                or_empty(f, "by").as_str(),
+                Some("" | "human" | "inbox-triage")
+            )
+        };
+        let filed = keep(ev, |f| {
+            s(f, "action") == "filed" && by_ok(f) && !sweep_row(f)
+        });
+        let mut out = map(filed, |f| self.untouched(f, "triage-untouched", ctx));
+        let swept = keep(ev, |f| {
+            matches!(s(f, "action"), "added" | "filed") && sweep_row(f)
+        });
+        out.extend(
+            swept
+                .into_iter()
+                .map(|f| self.untouched(f, "sweep-untouched", ctx)),
+        );
+        out
+    }
+
+    /// A row a runner wrote is right when nothing edits, drops, moves or re-tags it for the settle
+    /// window, writes by the planner aside; each stays pending until its window ends.
+    fn untouched(&self, f: &Value, source: &str, [touch, slugs, plans]: [&Rows; 3]) -> Value {
         // A session line is filed on the lane its writer tagged, so a dispatch drop of one is the
         // dispatch lane's call on the work, not on the filing; the triage row's own session shaping
         // or closing it is the work going on, though its rehome still corrects the filing.
@@ -617,39 +699,35 @@ impl<'p> Build<'p> {
                 && !b.is_empty()
                 && (b == fid || slugs.get(fid).is_some_and(slug))
         };
-        // A row a runner wrote is right when nothing edits, drops, moves or re-tags it for the
-        // settle window, writes by the planner aside; each stays pending until its window ends.
-        let untouched = |f: &Value, source: &str| -> Value {
-            let tr = source == "triage-untouched";
-            let (sl, fid, fe) = (tr && session_line(f), f.at("id").text(), ef(f));
-            let within = |e: f64| e > fe && e <= fe + p.settle && !planner(&fid, e);
-            let hit =
-                |t: &&Value| within(ef(t)) && !(sl && dispatch_drop(t)) && !(tr && own(t, &fid));
-            let t = touch.get(&fid).and_then(|l| l.iter().copied().find(hit));
-            let said =
-                |t: &Value| keep([s(t, "action"), s(t, "by")], |w| !w.is_empty()).join(" by ");
-            let human = st(&t.map_or(String::new(), said));
-            let project = tern(s(f, "to").is_empty(), f.at("from"), f.at("to")).clone();
-            let later = tern(t.is_some(), "fp", "tp");
-            let outcome = st(tern(p.now - fe < p.settle, "pending", later));
-            let answered = t.map_or(Value::Null, |t| t.at("ts").clone());
-            self.runner_row(f, source, human, [project, st(""), answered, outcome])
-        };
-        // A row the sweep model filed carries its quote; a row it sends to the outbox comes back as
-        // a filed event by inbox-triage, and the quote marks it a sweep row.
-        let sweep_row = |f: &Value| sweep_quote(s(f, "text")) && !s(f, "text").contains("#of/");
-        let by_ok = |f: &Value| {
-            matches!(
-                or_empty(f, "by").as_str(),
-                Some("" | "human" | "inbox-triage")
-            )
-        };
-        let filed = keep(&ev, |f| act(f) == "filed" && by_ok(f) && !sweep_row(f));
-        let mut out = map(filed, |f| untouched(f, "triage-untouched"));
-        // Plan: right when the planned row (or a row split from it in the same run) starts before
-        // any re-split: a later plan, or a row split from it by someone else after it.
+        let (p, tr) = (self.p, source == "triage-untouched");
+        let (sl, fid, fe) = (tr && session_line(f), f.at("id").text(), ef(f));
+        let within = |e: f64| e > fe && e <= fe + p.settle && !planner(plans, &fid, e);
+        let hit = |t: &&Value| within(ef(t)) && !(sl && dispatch_drop(t)) && !(tr && own(t, &fid));
+        let t = touch.get(&fid).and_then(|l| l.iter().copied().find(hit));
+        let said = |t: &Value| keep([s(t, "action"), s(t, "by")], |w| !w.is_empty()).join(" by ");
+        let human = st(&t.map_or(String::new(), said));
+        let project = tern(s(f, "to").is_empty(), f.at("from"), f.at("to")).clone();
+        let later = tern(t.is_some(), "fp", "tp");
+        let outcome = st(tern(p.now - fe < p.settle, "pending", later));
+        let answered = t.map_or(Value::Null, |t| t.at("ts").clone());
+        self.runner_row(f, source, human, [project, st(""), answered, outcome])
+    }
+
+    /// Plan: right when the planned row (or a row split from it in the same run) starts before any
+    /// re-split: a later plan, or a row split from it by someone else after it.
+    fn plan_rows(&self, src: &Sources, ev: &[Value], plans: &Rows) -> Vec<Value> {
+        // Split rows, by the row they were split from: #of/<id> in the text of an added row, or
+        // +#of/<id> in a re-tag; a -#of/<id> moves the row away, so it splits nothing.
+        fn parent(v: &Value) -> Option<&str> {
+            tag_after(tern(s(v, "action") == "added", s(v, "text"), ""), "#of/")
+                .or_else(|| tag_after(s(v, "why"), "+#of/"))
+        }
+        let split = keep(ev, |v| matches!(s(v, "action"), "added" | "tagged"));
+        let kids = split.into_iter().filter_map(|v| Some((parent(v)?, v)));
+        let kids = bykey(kids, |x| x.0.to_string());
         let (_, by_id) = starts(src);
-        for (pid, l) in &plans {
+        let planner = |id: &str, e: f64| planner(plans, id, e);
+        map(plans, |(pid, l)| {
             let pv = l.iter().min_by(|a, b| ef(a).total_cmp(&ef(b)));
             let (pv, mine) = (*pv.expect("a plan group has a row"), kids.get(pid));
             let (pe, mine) = (ef(pv), mine.map(Vec::as_slice).unwrap_or(&[]));
@@ -667,18 +745,9 @@ impl<'p> Build<'p> {
             let human = st(tern(wrong, "re-split", tern(go.is_some(), "started", "")));
             let outcome = st(tern(wrong, "fp", tern(go.is_some(), "tp", "pending")));
             let (from, why) = (or_empty(pv, "from"), or_empty(pv, "why"));
-            out.push(self.runner_row(
-                pv,
-                "plan-dispatched",
-                human,
-                [from, why, Value::Null, outcome],
-            ));
-        }
-        let swept = keep(&ev, |f| {
-            matches!(s(f, "action"), "added" | "filed") && sweep_row(f)
-        });
-        out.extend(swept.into_iter().map(|f| untouched(f, "sweep-untouched")));
-        out
+            let extra = [from, why, Value::Null, outcome];
+            self.runner_row(pv, "plan-dispatched", human, extra)
+        })
     }
 
     /// The counts and rates of a set of rows.
@@ -698,21 +767,7 @@ impl<'p> Build<'p> {
         let count_of = |g: Vec<Value>| (g[0].text(), n(g.len() as f64));
         let by = map(group_by(unread, |x| x.clone()), count_of);
         let (lo, hi) = wilson(tp, tp + fp);
-        // Each verdict carries its share of its call: one dispatch call judges many rows.
-        let j: Vec<(&Value, &str)> = r
-            .iter()
-            .filter_map(|v| {
-                v.at("judge_call")
-                    .as_str()
-                    .and_then(|jc| Some((self.call_of(jc)?, jc)))
-            })
-            .collect();
-        let d = nums(j.iter().map(|x| x.0), "duration_ms");
-        let share = |(c, jc): &(&Value, &str)| {
-            c.at("cost_usd").as_f64().unwrap_or(0.0) / self.share.get(*jc).copied().unwrap_or(0.0)
-        };
-        let cost = j.iter().map(share).reduce(|a, x| a + x);
-        let cost = cost.map(|sum| n((sum / j.len() as f64 * 10000.0).round() / 10000.0));
+        let (d, cost) = self.call_cost(r);
         let unscored = verdicts - errors - missed;
         let hol = count(&|v| yes(v, "human_only") && yes(v, "live"));
         let overridden = count(&|v| yes(v, "assumed") && is(v, "outcome", "fp"));
@@ -748,6 +803,28 @@ impl<'p> Build<'p> {
             ("p95_ms", quantile(d, 0.95)),
             ("cost_per_verdict", cost.unwrap_or(Value::Null)),
         ])
+    }
+
+    /// The durations of the judge calls of rows `r`, and the mean cost per verdict. Each verdict
+    /// carries its share of its call: one dispatch call judges many rows.
+    fn call_cost(&self, r: &[&Value]) -> (Vec<f64>, Option<Value>) {
+        let j: Vec<(&Value, &str)> = r
+            .iter()
+            .filter_map(|v| {
+                v.at("judge_call")
+                    .as_str()
+                    .and_then(|jc| Some((self.call_of(jc)?, jc)))
+            })
+            .collect();
+        let d = nums(j.iter().map(|x| x.0), "duration_ms");
+        let share = |(c, jc): &(&Value, &str)| {
+            c.at("cost_usd").as_f64().unwrap_or(0.0) / self.share.get(*jc).copied().unwrap_or(0.0)
+        };
+        let cost = j.iter().map(share).reduce(|a, x| a + x);
+        (
+            d,
+            cost.map(|sum| n((sum / j.len() as f64 * 10000.0).round() / 10000.0)),
+        )
     }
 
     /// One row of the verdict list: what the judge said, and what became of it in plain words.
@@ -787,140 +864,6 @@ impl<'p> Build<'p> {
             .into_iter()
             .flatten()
             .reduce(f64::max);
-        let in_window = |e: Option<f64>| since.is_none_or(|x| e.is_some_and(|e| e >= x));
-        let inscope = |ag: &str, v: &Value| {
-            let (e, jc, sc) = (v.at("e").as_f64(), s(v, "judge_call"), self.src(ag));
-            in_window(e)
-                && (any
-                    || self.current(ag, self.call_of(jc).map_or("", |c| s(c, "prompt_sha")))
-                    || (jc.is_empty() && RUNNERS.contains(&sc) && self.since_sha.get(ag).is_some_and(|x| e.is_some_and(|e| e >= *x)))
-                    // A reviewer has no prompt of ours to cut at: every finding counts.
-                    || sc == "review-fixed")
-        };
-        let mut agents = Vec::new();
-        for ag in want {
-            let every = self.lane.get(ag).map_or(&[][..], Vec::as_slice);
-            let mine = keep(every.iter(), |v| inscope(ag, v));
-            let mine_call = |c: &&Value| {
-                c.at("agent").as_str() == Some(ag)
-                    && in_window(c.at("e").as_f64())
-                    && (any || self.current(ag, s(c, "prompt_sha")))
-            };
-            let cl = keep(&self.calls, mine_call);
-            let sc = self.src(ag);
-            let lv: Vec<String> = match sc {
-                "ask-answers" => p.live.clone(),
-                "dispatch-queue" => vec!["*".into()],
-                _ => Vec::new(),
-            };
-            let hours = crate::json::num(p.settle / 3600.0);
-            // The word a score cell puts after its percent (a lane with no counted outcome has
-            // none), and the truth the lane is scored against.
-            let (lb, truth) = match sc {
-                "ask-answers" => (Some("agree"), "the human answer to the ask, and the review of a live answer (kept or another option; none is not scored)".to_string()),
-                "dispatch-queue" => (Some("merged"), "the queue item a dispatched row became: done ok landed, failed or cancelled did not; a skip is a false defer when the row is then started by hand".to_string()),
-                "triage-untouched" => (Some("untouched"), format!("the chain event log: a filed row is right when nothing edits, drops, moves or re-tags it for {hours}h")),
-                "plan-dispatched" => (Some("dispatched"), "the chain event log and the queue: a planned row is right when it starts before anyone re-splits it".to_string()),
-                "sweep-untouched" => (Some("untouched"), format!("the chain event log: a row the sweep model filed is right when nothing edits, drops, moves or re-tags it for {hours}h")),
-                "review-fixed" => (Some("fixed"), "the findings record against git: a finding is right when its lines change before the PR merges or a fix or revert commit changes them within the window after; a fix or revert of a line the PR added that no finding flagged is a miss".to_string()),
-                "unrecorded" => (None, "not recorded: the lane leaves no counted outcome, so only its calls show".to_string()),
-                _ => (None, format!("unknown SCORE {}: judges.md lists the truth sources", st(sc).to_json())),
-            };
-            let mut total = self.stats(&mine);
-            total.put(tern(sc == "review-fixed", "kappa", "recall"), Value::Null);
-            let rule = |g: Vec<&Value>| {
-                let rl = g[0].at("rule").clone();
-                // jq's `$rl + "@"`: null + "@" is "@".
-                let pre = format!("{}@", tern(rl.is_null(), String::new(), rl.text()));
-                let live = Value::Bool(lv.iter().any(|x| x == "*" || x.starts_with(&pre)));
-                let mut o = self.stats(&g);
-                o.put("rule", rl);
-                o.put("live", live);
-                o.put("recall", Value::Null);
-                o
-            };
-            let rules = map(group_by(mine.clone(), |v| v.at("rule").clone()), rule);
-            let rules = sort_by(rules, |r| n(-r.at("verdicts").f()));
-            let at = |v: &Value| v.at("answered_at").clone();
-            let when = |v: &Value| epoch(&tern(at(v).truthy(), at(v), v.at("at").clone()));
-            let missed = keep(mine.iter().copied(), |v| s(v, "outcome") == "fp");
-            let missed = sort_by(missed, |v| n(-when(v).unwrap_or(0.0)));
-            let miss = |v: &Value| {
-                let mut o = v.fields(&["id", "project", "question"]);
-                copy(&mut o, v, "judge=want reason answer=human rule");
-                o.put("answered_at", opt(when(v)));
-                o
-            };
-            let misses = map(missed.into_iter().take(p.nmiss), miss);
-            let durs = nums(cl.iter().copied(), "duration_ms");
-            let cost: f64 = nums(cl.iter().copied(), "cost_usd").iter().sum();
-            let failed = |c: &&&Value| {
-                (c.at("exit").truthy() && c.at("exit").as_f64() != Some(0.0))
-                    || c.at("is_error") == &Value::Bool(true)
-            };
-            let calls = Value::obj(vec![
-                ("n", n(cl.len() as f64)),
-                ("errors", n(cl.iter().filter(failed).count() as f64)),
-                ("p50_ms", quantile(durs.clone(), 0.5)),
-                ("p95_ms", quantile(durs, 0.95)),
-                ("cost_usd", n((cost * 10000.0).round() / 10000.0)),
-            ]);
-            // What the human reads rather than a score, so every prompt counts: a policy change must
-            // not empty the list or reset the week. score_7d is the week as the Workers score cell
-            // and the day-log rollup show it, a percent only from AGENT_ASK_LIVE_BAR rows.
-            let week = keep(every.iter(), |v| {
-                v.at("e").as_f64().unwrap_or(0.0) >= p.now - 7.0 * 86400.0
-            });
-            let wk = self.stats(&week);
-            let [tp, fp, pend] = ["tp", "fp", "pending"].map(|k| wk.at(k).f());
-            let (nn, num) = (tp + fp, crate::json::num);
-            let (bar, few, prec) = (num(p.bar), tp + fp < p.bar, wk.at("precision").clone());
-            let short = tern(few, format!("; a percent at {bar} rows"), String::new());
-            let pc = prec.as_f64().map_or("null".into(), |x| num(x.round()));
-            let title = format!(
-                "7d, {} of {} right, {} pending, {sc}{short}",
-                num(tp),
-                num(nn),
-                num(pend)
-            );
-            let (text, title) = match lb {
-                None => ("-".to_string(), format!("{sc}: no counted outcome")),
-                Some(l) => (tern(few, format!("n<{bar}"), format!("{pc}% {l}")), title),
-            };
-            let value = tern(lb.is_some() && !few, prec, Value::Null);
-            let score_7d = Value::obj(vec![
-                ("window", st("7d")),
-                ("right", n(tp)),
-                ("n", n(nn)),
-                ("pending", n(pend)),
-                ("value", value),
-                ("text", Value::Str(text)),
-                ("title", Value::Str(title)),
-            ]);
-            let sha = crate::json::texts(self.shas.at(ag)).join(" ");
-            let mut o = Value::obj(vec![
-                ("agent", st(ag)),
-                ("prompt_sha", st(&sha)),
-                ("score", st(sc)),
-                ("truth", Value::Str(truth)),
-                ("live", Value::Arr(lv.iter().map(|x| st(x)).collect())),
-                ("calls", calls),
-                ("total", total),
-                ("rules", Value::Arr(rules)),
-                ("misses", Value::Arr(misses)),
-                ("week", wk),
-                ("score_7d", score_7d),
-            ]);
-            if sc == "ask-answers" {
-                let e0 = |v: &&Value| v.at("e").as_f64().unwrap_or(0.0);
-                let listed = keep(every.iter(), |v| since.is_none_or(|x| e0(v) >= x));
-                let listed = sort_by(listed, |v| n(-e0(v)));
-                let listed = map(listed.into_iter().take(p.nverdicts), Self::listed);
-                o.put("verdicts", Value::Arr(listed));
-                o.put("cells", Value::Arr(self.cells(&mine, &lv)));
-            }
-            agents.push(o);
-        }
         let scope = Value::obj(vec![
             ("prompt", st(tern(any, "any", "current"))),
             ("days", days.map_or(Value::Null, |d| n(d as f64))),
@@ -930,7 +873,130 @@ impl<'p> Build<'p> {
             ("scope", scope),
             // The fleet peers whose calls of the every-node lanes were read, and each one that was not, with why.
             ("peers", self.peers.clone()),
-            ("agents", Value::Arr(agents)),
+            (
+                "agents",
+                Value::Arr(map(want, |ag| self.agent(ag, any, since))),
+            ),
+        ])
+    }
+
+    /// Whether the verdict `v` of lane `ag` is scored: in the window, and under the current prompt
+    /// unless `any`.
+    fn in_scope(&self, ag: &str, v: &Value, any: bool, since: Option<f64>) -> bool {
+        let (e, jc, sc) = (v.at("e").as_f64(), s(v, "judge_call"), self.src(ag));
+        within(since, e)
+            && (any
+                || self.current(ag, self.call_of(jc).map_or("", |c| s(c, "prompt_sha")))
+                || (jc.is_empty() && RUNNERS.contains(&sc) && self.since_sha.get(ag).is_some_and(|x| e.is_some_and(|e| e >= *x)))
+                // A reviewer has no prompt of ours to cut at: every finding counts.
+                || sc == "review-fixed")
+    }
+
+    /// The report of one lane.
+    fn agent(&self, ag: &String, any: bool, since: Option<f64>) -> Value {
+        let p = self.p;
+        let every = self.lane.get(ag).map_or(&[][..], Vec::as_slice);
+        let mine = keep(every.iter(), |v| self.in_scope(ag, v, any, since));
+        let mine_call = |c: &&Value| {
+            c.at("agent").as_str() == Some(ag)
+                && within(since, c.at("e").as_f64())
+                && (any || self.current(ag, s(c, "prompt_sha")))
+        };
+        let sc = self.src(ag);
+        let lv: Vec<String> = match sc {
+            "ask-answers" => p.live.clone(),
+            "dispatch-queue" => vec!["*".into()],
+            _ => Vec::new(),
+        };
+        let (lb, truth) = truth(sc, crate::json::num(p.settle / 3600.0));
+        let mut total = self.stats(&mine);
+        total.put(tern(sc == "review-fixed", "kappa", "recall"), Value::Null);
+        // What the human reads rather than a score, so every prompt counts: a policy change must
+        // not empty the list or reset the week.
+        let week = keep(every.iter(), |v| {
+            v.at("e").as_f64().unwrap_or(0.0) >= p.now - 7.0 * 86400.0
+        });
+        let wk = self.stats(&week);
+        let sha = crate::json::texts(self.shas.at(ag)).join(" ");
+        let mut o = Value::obj(vec![
+            ("agent", st(ag)),
+            ("prompt_sha", st(&sha)),
+            ("score", st(sc)),
+            ("truth", Value::Str(truth)),
+            ("live", Value::Arr(lv.iter().map(|x| st(x)).collect())),
+            ("calls", calls(&keep(&self.calls, mine_call))),
+            ("total", total),
+            ("rules", Value::Arr(self.rules(&mine, &lv))),
+            ("misses", Value::Arr(self.misses(&mine))),
+            ("week", wk.clone()),
+            ("score_7d", self.score_7d(&wk, sc, lb)),
+        ]);
+        if sc == "ask-answers" {
+            let e0 = |v: &&Value| v.at("e").as_f64().unwrap_or(0.0);
+            let listed = keep(every.iter(), |v| since.is_none_or(|x| e0(v) >= x));
+            let listed = sort_by(listed, |v| n(-e0(v)));
+            let listed = map(listed.into_iter().take(p.nverdicts), Self::listed);
+            o.put("verdicts", Value::Arr(listed));
+            o.put("cells", Value::Arr(self.cells(&mine, &lv)));
+        }
+        o
+    }
+
+    /// The stats of each rule, most verdicts first.
+    fn rules(&self, mine: &[&Value], lv: &[String]) -> Vec<Value> {
+        let rule = |g: Vec<&Value>| {
+            let rl = g[0].at("rule").clone();
+            // jq's `$rl + "@"`: null + "@" is "@".
+            let pre = format!("{}@", tern(rl.is_null(), String::new(), rl.text()));
+            let live = Value::Bool(lv.iter().any(|x| x == "*" || x.starts_with(&pre)));
+            let mut o = self.stats(&g);
+            o.put("rule", rl);
+            o.put("live", live);
+            o.put("recall", Value::Null);
+            o
+        };
+        let rules = map(group_by(mine.to_vec(), |v| v.at("rule").clone()), rule);
+        sort_by(rules, |r| n(-r.at("verdicts").f()))
+    }
+
+    /// The newest wrong verdicts, `nmiss` of them.
+    fn misses(&self, mine: &[&Value]) -> Vec<Value> {
+        let at = |v: &Value| v.at("answered_at").clone();
+        let when = |v: &Value| epoch(&tern(at(v).truthy(), at(v), v.at("at").clone()));
+        let missed = keep(mine.iter().copied(), |v| s(v, "outcome") == "fp");
+        let missed = sort_by(missed, |v| n(-when(v).unwrap_or(0.0)));
+        let miss = |v: &Value| {
+            let mut o = v.fields(&["id", "project", "question"]);
+            copy(&mut o, v, "judge=want reason answer=human rule");
+            o.put("answered_at", opt(when(v)));
+            o
+        };
+        map(missed.into_iter().take(self.p.nmiss), miss)
+    }
+
+    /// The week as the Workers score cell and the day-log rollup show it, a percent only from
+    /// AGENT_ASK_LIVE_BAR rows; `lb` the word after the percent.
+    fn score_7d(&self, wk: &Value, sc: &str, lb: Option<&str>) -> Value {
+        let [tp, fp, pend] = ["tp", "fp", "pending"].map(|k| wk.at(k).f());
+        let (nn, num) = (tp + fp, crate::json::num);
+        let (bar, few, prec) = (num(self.p.bar), nn < self.p.bar, wk.at("precision").clone());
+        let short = tern(few, format!("; a percent at {bar} rows"), String::new());
+        let pc = prec.as_f64().map_or("null".into(), |x| num(x.round()));
+        let [tp_, nn_, pend_] = [tp, nn, pend].map(num);
+        let title = format!("7d, {tp_} of {nn_} right, {pend_} pending, {sc}{short}");
+        let (text, title) = match lb {
+            None => ("-".to_string(), format!("{sc}: no counted outcome")),
+            Some(l) => (tern(few, format!("n<{bar}"), format!("{pc}% {l}")), title),
+        };
+        let value = tern(lb.is_some() && !few, prec, Value::Null);
+        Value::obj(vec![
+            ("window", st("7d")),
+            ("right", n(tp)),
+            ("n", n(nn)),
+            ("pending", n(pend)),
+            ("value", value),
+            ("text", Value::Str(text)),
+            ("title", Value::Str(title)),
         ])
     }
 

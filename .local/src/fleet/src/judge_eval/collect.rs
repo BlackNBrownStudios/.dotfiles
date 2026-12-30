@@ -264,13 +264,93 @@ fn ingest(text: &str) -> Result<Vec<Value>, String> {
         .collect())
 }
 
-/// Every source the scoring of `want` reads, `src` the registry. Err names the read the run cannot
-/// stand without.
-pub(crate) fn collect(
-    confs: &Confs,
-    want: &[String],
-    src: &[(String, String)],
-) -> Result<Sources, String> {
+/// `var`'s command (else `default`) run: whether it exited 0, and its stdout.
+fn ok_run(var: &str, default: &str) -> (bool, String) {
+    let r = run(&cmd_words(var, default), &[]);
+    (r.rc == Some(0), r.out)
+}
+
+/// This machine's calls of the lanes `here`.
+fn my_calls(here: &[String]) -> Result<Vec<Value>, String> {
+    let log = crate::calls::path();
+    let (text, bad_read) = crate::calls::text(&log);
+    if let Some(why) = bad_read {
+        return Err(format!("the call log does not read whole: {why}"));
+    }
+    let (v, bad) = calls_of(&text, here);
+    if bad > 0 {
+        let log = log.display();
+        say(
+            TOOL,
+            &format!("{bad} lines of {log}* are not JSON objects, so they were skipped"),
+        );
+    }
+    Ok(v.items().to_vec())
+}
+
+fn read_verdicts() -> Result<Vec<Value>, String> {
+    let p = agent_core::store::dispatch_dir().join("verdicts.jsonl");
+    let text = match p.exists() {
+        true => std::fs::read_to_string(&p).map_err(|e| e.to_string())?,
+        false => String::new(),
+    };
+    objects(&text, "verdicts")
+}
+
+/// The queue items that came off a board row.
+fn read_queue() -> (bool, Result<Vec<Value>, String>) {
+    let (ok, out) = ok_run(
+        "JUDGE_EVAL_QUEUE_CMD",
+        "agent-queue list --json --state all",
+    );
+    let rows = objects(&out, "the queue").map(|v| {
+        v.into_iter()
+            .filter(|q| q.str_at("from").starts_with("board:") || !q.at("row").is_null())
+            .collect()
+    });
+    (ok, rows)
+}
+
+/// The review lanes' verdict rows, labelled already: label keeps to its own budget, the timeout is
+/// the backstop if it hangs anyway. A killed run leaves no rows.
+fn review_labels() -> Option<Vec<Value>> {
+    let words = [
+        "timeout",
+        "-k",
+        "5",
+        REVIEW_LABEL_KILL_S,
+        &review_cmd(),
+        "label",
+    ];
+    let r = run(&words.map(str::to_string), &[]);
+    match (r.rc, crate::json::parse(r.out.trim())) {
+        (Some(0), Some(Value::Arr(a))) => Some(a),
+        _ => None,
+    }
+}
+
+type Rows = Result<Vec<Value>, String>;
+
+/// Every read `collect` makes, each on its own thread, as they came back.
+struct Reads {
+    here: Vec<String>,
+    asks: Vec<Value>,
+    holds: Vec<(String, String, Vec<String>, Rows)>,
+    mine: Rows,
+    peers: (Value, Vec<Value>),
+    verdicts: Rows,
+    queue: (bool, Rows),
+    chain: (bool, Rows),
+    reviews: Option<Option<Vec<Value>>>,
+    shas: Result<Value, String>,
+}
+
+/// `h` joined; a read that panicked is an Err naming it.
+fn joined<T>(h: std::thread::ScopedJoinHandle<'_, T>, what: &str) -> Result<T, String> {
+    h.join().map_err(|_| format!("the {what} read panicked"))
+}
+
+fn reads(confs: &Confs, want: &[String], src: &[(String, String)]) -> Result<Reads, String> {
     let lanes = want.join(" ");
     let unreadable =
         |e: String| format!("could not read which machines make the calls of {lanes}: {e}");
@@ -285,11 +365,7 @@ pub(crate) fn collect(
     let reviewed = want
         .iter()
         .any(|w| src.iter().any(|(l, s)| l == w && s == "review-fixed"));
-    let ok_run = |var: &str, default: &str| {
-        let r = run(&cmd_words(var, default), &[]);
-        (r.rc == Some(0), r.out)
-    };
-    let got = std::thread::scope(|s| {
+    std::thread::scope(|s| {
         let judged = |a: &Value| a.at("judge").truthy() && a.at("judge").as_str() != Some("");
         let asks = s.spawn(move || {
             crate::judge::ask_docs(&agent_core::asks::root())
@@ -302,144 +378,88 @@ pub(crate) fn collect(
                 (h.clone(), l.clone(), ls.clone(), hop_calls(h, ls))
             })
         });
-        let mine = s.spawn(|| {
-            let log = crate::calls::path();
-            let (text, bad_read) = crate::calls::text(&log);
-            if let Some(why) = bad_read {
-                return Err(format!("the call log does not read whole: {why}"));
-            }
-            let (v, bad) = calls_of(&text, &here);
-            if bad > 0 {
-                say(
-                    TOOL,
-                    &format!(
-                        "{bad} lines of {}* are not JSON objects, so they were skipped",
-                        log.display()
-                    ),
-                );
-            }
-            Ok(v.items().to_vec())
-        });
+        let mine = s.spawn(|| my_calls(&here));
         let peers = s.spawn(|| peer_calls(&every));
-        let verdicts = s.spawn(|| {
-            let p = agent_core::store::dispatch_dir().join("verdicts.jsonl");
-            let text = if p.exists() {
-                std::fs::read_to_string(&p).map_err(|e| e.to_string())?
-            } else {
-                String::new()
-            };
-            objects(&text, "verdicts")
-        });
-        let queue = s.spawn(|| {
-            let (ok, out) = ok_run(
-                "JUDGE_EVAL_QUEUE_CMD",
-                "agent-queue list --json --state all",
-            );
-            let rows = objects(&out, "the queue");
-            let rows = rows.map(|v| {
-                v.into_iter()
-                    .filter(|q| q.str_at("from").starts_with("board:") || !q.at("row").is_null())
-                    .collect()
-            });
-            (ok, rows)
-        });
+        let verdicts = s.spawn(read_verdicts);
+        let queue = s.spawn(read_queue);
         // The notes ingest record: what became of each row a runner wrote (its 7 days are all it
         // keeps, KEEP_DAYS in notes-cli ingest.rs).
         let chain = s.spawn(|| {
             let (ok, out) = ok_run("JUDGE_EVAL_INGEST_CMD", "notes log --json --days 7");
             (ok, ingest(&out))
         });
-        // The review lanes' verdict rows, labelled already: label keeps to its own budget, the
-        // timeout is the backstop if it hangs anyway. A killed run leaves no rows.
-        let reviews = reviewed.then(|| {
-            s.spawn(|| {
-                let r = run(
-                    &[
-                        "timeout",
-                        "-k",
-                        "5",
-                        REVIEW_LABEL_KILL_S,
-                        &review_cmd(),
-                        "label",
-                    ]
-                    .map(str::to_string),
-                    &[],
-                );
-                match (r.rc, crate::json::parse(r.out.trim())) {
-                    (Some(0), Some(Value::Arr(a))) => Some(a),
-                    _ => None,
-                }
-            })
-        });
+        let reviews = reviewed.then(|| s.spawn(review_labels));
         // {lane: [each sha its PROMPT files have now]}, of the lanes this run scores: another lane's
         // conf that cannot be read costs it nothing.
         let shas = s.spawn(|| lane_shas(confs, want));
-        let join = |what: &'static str| move |_| format!("the {what} read panicked");
-        let reviews = reviews.map(|t| t.join().map_err(join("review")));
-        let reads = (
-            asks.join().map_err(join("ask")),
-            holds.join().map_err(join("holder")),
-            mine.join().map_err(join("call")),
-        );
-        let more = (
-            peers.join().map_err(join("peer")),
-            verdicts.join().map_err(join("verdicts")),
-            queue.join().map_err(join("queue")),
-        );
-        (
-            reads,
-            more,
-            chain.join().map_err(join("chain")),
-            reviews,
-            shas.join().map_err(join("prompt")),
-        )
-    });
-    let ((asks, holds, mine), (peers, verdicts, queue), chain, reviews, shas) = got;
-    let here_list: String = here.iter().map(|l| format!(" {l}")).collect();
-    let mut calls =
-        mine?.map_err(|e| format!("could not read this machine's calls of{here_list} ({e})"))?;
-    let shas = shas?.map_err(|e| format!("could not read the lane prompts ({e})"))?;
+        Ok(Reads {
+            reviews: reviews.map(|t| joined(t, "review")).transpose()?,
+            asks: joined(asks, "ask")?,
+            holds: joined(holds, "holder")?,
+            mine: joined(mine, "call")?,
+            peers: joined(peers, "peer")?,
+            verdicts: joined(verdicts, "verdicts")?,
+            queue: joined(queue, "queue")?,
+            chain: joined(chain, "chain")?,
+            shas: joined(shas, "prompt")?,
+            here: here.clone(),
+        })
+    })
+}
+
+/// Every source the scoring of `want` reads, `src` the registry. Err names the read the run cannot
+/// stand without.
+pub(crate) fn collect(
+    confs: &Confs,
+    want: &[String],
+    src: &[(String, String)],
+) -> Result<Sources, String> {
+    let r = reads(confs, want, src)?;
+    let here_list: String = r.here.iter().map(|l| format!(" {l}")).collect();
+    let mut calls = r
+        .mine
+        .map_err(|e| format!("could not read this machine's calls of{here_list} ({e})"))?;
+    let shas = r
+        .shas
+        .map_err(|e| format!("could not read the lane prompts ({e})"))?;
     // A holder whose calls did not come back is a refusal naming it, never 0 calls: the lanes'
     // verdicts would read as out of scope (dispatch-judge off the holder, ar-10405).
-    for (h, l, ls, r) in holds? {
+    for (h, l, ls, c) in r.holds {
         let ls = ls.join(" ");
-        let c = r.map_err(|why| format!("the calls of {ls} are on {h}, which holds the {l} lease, and could not be read there ({why}): run judge-eval on {h}"))?;
+        let c = c.map_err(|why| format!("the calls of {ls} are on {h}, which holds the {l} lease, and could not be read there ({why}): run judge-eval on {h}"))?;
         say(
             TOOL,
             &format!("the calls of {ls} are read on {h}, which holds the {l} lease"),
         );
         calls.extend(c);
     }
-    let (peers, peer) = peers?;
+    let ((peers, peer), (qok, queue), (cok, events)) = (r.peers, r.queue, r.chain);
     dedupe_into(&mut calls, peer);
-    let mut unread = Vec::new();
-    let mut read = |ok: bool, what: &str| {
-        if !ok {
-            unread.push(what.to_string())
-        }
-    };
-    let verdicts = verdicts?;
-    read(verdicts.is_ok(), "verdicts");
-    let ((qok, queue), (cok, events)) = (queue?, chain?);
-    read(qok && queue.is_ok(), "queue");
-    read(cok && events.is_ok(), "chain events");
-    let reviews = reviews.transpose()?;
-    read(
-        reviews.as_ref().is_none_or(Option::is_some),
-        "review labels",
-    );
-    let asks = asks?;
+    let reviews = r.reviews;
+    let unread = [
+        (r.verdicts.is_ok(), "verdicts"),
+        (qok && queue.is_ok(), "queue"),
+        (cok && events.is_ok(), "chain events"),
+        (
+            reviews.as_ref().is_none_or(Option::is_some),
+            "review labels",
+        ),
+    ];
     Ok(Sources {
-        picks: picks(&asks),
-        asks,
+        picks: picks(&r.asks),
+        asks: r.asks,
         calls,
-        verdicts: verdicts.unwrap_or_default(),
+        verdicts: r.verdicts.unwrap_or_default(),
         queue: queue.unwrap_or_default(),
         ingest: events.unwrap_or_default(),
         reviews: reviews.flatten().unwrap_or_default(),
         shas,
         peers,
-        unread,
+        unread: unread
+            .iter()
+            .filter(|u| !u.0)
+            .map(|u| u.1.to_string())
+            .collect(),
     })
 }
 
