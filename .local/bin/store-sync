@@ -12,7 +12,7 @@
 #   store-sync merge-plan <base> <ours> <theirs> <path>      git's `plan` merge driver for a plan's ticks and Results (below)
 #   store-sync merge-lease <base> <ours> <theirs> <path>     git's `lease` merge driver for singleton state (below)
 #   store-sync merge-mode <base> <ours> <theirs> <path>      git's `mode` merge driver for the machine mode (below)
-#   store-sync merge-ask|merge-hold <base> <ours> <theirs> <path>  git's `ask` driver for an ask, `hold` for a hold (each in src/store-sync/)
+#   store-sync merge-ask|merge-hold <base> <ours> <theirs> <path>  git's `ask` driver for an ask, `hold` for a hold (agent-core store-sync)
 #   store-sync merge-overrides <base> <ours> <theirs> <path> git's `overrides` driver for the settings overrides (below)
 #   store-sync --store notes merge-board <base> <ours> <theirs> <path>   git's `board` driver for a sheet or the outbox (below)
 #   store-sync merge-ids <base> <ours> <theirs> <path>     git's `ids` driver for a project's `.ids` (below)
@@ -101,7 +101,7 @@ BRANCH=master
 # shellcheck source=../lib/scratch.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/scratch.sh"   # scratch_mktemp: every temp under one dir the EXIT trap removes
 # shellcheck source=../lib/chain-event.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace twins turn renumber merge-item; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace turn renumber merge-item; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
 TRIES=3
 # A push refused because origin moved during the round lost a race to another peer, not a fault, so it
 # costs none of TRIES; this bounds those rounds. measured: a round is about 5 s (hp-victus 2026-12-28:
@@ -186,6 +186,13 @@ usage() { awk 'NR==1 && /^#!/ {next} /^#/ {sub(/^# ?/,""); print; next} {exit}' 
 # every later sync and notes writer for its run, minutes on a big store (ar-10933). net closes the same ones.
 # NO_DETACHED_EXPIRE (store-remote.sh): that maintenance expires no reflog outside the sync lock.
 g() { git -C "$STORE" "${NO_DETACHED_EXPIRE[@]}" "$@" 8>&- 9>&- 20>&- 21>&- 22>&- 23>&- 24>&- 25>&- 26>&- 27>&-; }
+# rs <verb> ARGS...: this engine's rules in Rust (`agent-core store-sync`, the fleet crate's store_sync): the ask and hold
+# drivers, keep-ours, and the queue twins and requeues of a merge. The build beside this file, so a worktree runs its
+# own; it gets this run's store and log, and none of the lock fds, as g.
+rs() {
+  STORE="$STORE" SYNC_DIR="$SYNC_DIR" HOST_TAG="$HOST_TAG" STORE_SYNC_BIN="$(realpath "$0")" \
+    "$(dirname "$(realpath "$0")")/agent-core" store-sync "$@" 8>&- 9>&- 20>&- 21>&- 22>&- 23>&- 24>&- 25>&- 26>&- 27>&-
+}
 
 # Point origin and backup at the conf's URLs; a URL the conf leaves empty keeps the clone's own.
 apply_remotes() {
@@ -675,7 +682,7 @@ remotes() { local r; for r in origin backup; do [ "$r$SYNC_NO_BACKUP" = backup1 
 #   running while razer-laptop ran it to done, and the rename/delete stopped the store (2026-11-30, ar-7188); and the
 #   review copy of ar-9215 won whole over dispatch's running one, so it sat in review with no session (ar-9075).
 # - a queued twin one side kept as slug_twins' oldest name, whose dropped copy the other side then started or closed
-#   (conflict_twins): the twin goes and the moved copy stays whole (ar-11323).
+#   (rs conflict-twins): the twin goes and the moved copy stays whole (ar-11323).
 # Prints the merge commit; rc 1, and nothing written but objects and merge-item's lost/ copy (named by
 # content, so a retry finds it), when any conflict is another kind.
 settle_closes() {
@@ -694,7 +701,7 @@ settle_closes() {
       done_at[${p##*/}]="$side $p"
     done
   done
-  while read -r p side at; do twin_of[${p##*/}]=1 twins+=("${p##*/}") done_at[${at##*/}]=${done_at[${at##*/}]:-"$side $at"}; done < <(conflict_twins "$ref" "$tree" "${paths[@]}")
+  while read -r p side at; do twin_of[${p##*/}]=1 twins+=("${p##*/}") done_at[${at##*/}]=${done_at[${at##*/}]:-"$side $at"}; done < <(rs conflict-twins "$ref" "$tree" "${paths[@]}")
   for p in "${paths[@]}"; do
     base=${p##*/}
     [ -z "${done_at[$base]:-}" ] && [ -z "${move_from[$base]:-}" ] && [ -z "${twin_of[$base]:-}" ] || continue
@@ -1022,6 +1029,39 @@ paths_to_commit() {
     <(printf '%s\n' "${files[@]}") <(comm -23 <(printf '%s\n' "$dirty") <(g ls-tree -r -z --name-only HEAD | tr '\0' '\n' | sort -u))
 }
 
+# merge_settle <ref> <merge-tree exit> <merge-tree output> <message>: the merge commit of HEAD and <ref> that
+# merge_ref fast-forwards to, in MERGED, and the open copies it dropped, one a line, in DROPPED (record_kept_closes):
+# a conflict settle_lease and settle_closes settle between them (the lease paths first, the rest by settle_closes),
+# or a clean merge. In the agent store, `rs settle-twins` then keeps a later requeue over the run it ended and drops
+# the merge's queue twins (store_sync::twins says why); MERGED is empty for a conflict nothing settles, a requeue it
+# could not keep, or a settle-twins that did not run.
+merge_settle() {
+  local ref="$1" trc="$2" tree="$3" msg="$4" base='' lt out
+  MERGED='' DROPPED=''
+  # Every conflict on a lease path: the settled tree merges clean. A conflict left: settle_closes takes it.
+  if [ "$trc" = 1 ] && lt=$(settle_lease "$ref" "$tree"); then
+    tree=$lt
+    [ "$(wc -l <<<"$lt")" != 1 ] || trc=lease
+  fi
+  if [ "$trc" = 1 ] && MERGED=$(settle_closes "$ref" "$tree" "$msg"); then
+    DROPPED=$(tail -n +2 <<<"$tree") base=$(g rev-parse "$MERGED^{tree}") msg=$(g show -s --format=%s "$MERGED")
+  elif [ "$trc" = lease ] && MERGED=$(g commit-tree "$tree" -p HEAD -p "$ref" -m "$msg, settled by the lease rule"); then
+    base=$tree msg=$(g show -s --format=%s "$MERGED")
+  elif [ "$trc" = 0 ] && MERGED=$(g commit-tree "$(head -n 1 <<<"$tree")" -p HEAD -p "$ref" -m "$msg"); then
+    base=$(head -n 1 <<<"$tree")
+  else
+    MERGED=''
+  fi
+  # The queue is the agent store's alone, and the phone's notes engine has no Rust build.
+  [ -n "$base" ] && [ "$STORE_NAME" = agent ] || return 0
+  if ! out=$(rs settle-twins "$ref" "$base" "$MERGED" "$msg"); then
+    MERGED=''; log "ERROR: agent-core store-sync settle-twins failed, so the merge's twins and requeues went unread; not merged"
+    return 0
+  fi
+  MERGED=$(head -n 1 <<<"$out")
+  DROPPED=$(printf '%s\n%s\n' "$DROPPED" "$(tail -n +2 <<<"$out")" | sed '/^$/d')
+}
+
 # merge_ref <ref> <message>: merge <ref> into HEAD, the way sync_one and join's carry_old do. The merge runs in
 # memory (merge-tree runs the same merge drivers), and HEAD fast-forwards to its commit, so no `git merge` merges in
 # the working tree. A conflicted one had to be aborted, and a queue write on a file it brought in made the abort fail
@@ -1262,7 +1302,8 @@ cmd_sync() {
 case "${1:-}" in -h | --help) usage; exit 0 ;; esac   # help needs no scratch dir
 scratch_open store-sync || { echo "store-sync: no scratch dir in ${TMPDIR:-/tmp}, so nothing was synced" >&2; exit 1; }
 case "${1:-}" in
-  join | fresh | merge-hold | merge-ask) v="cmd_${1//-/_}"; . "$(dirname "$(realpath "$0")")/../src/store-sync/$1.sh"; shift; "$v" "$@" ;;   # verbs kept in their own file
+  merge-ask | merge-hold) rs "$@" ;;
+  join | fresh) v="cmd_${1//-/_}"; . "$(dirname "$(realpath "$0")")/../src/store-sync/$1.sh"; shift; "$v" "$@" ;;   # verbs kept in their own file
   merge-derived) shift; cmd_merge_derived "$@" ;;
   merge-item) shift; cmd_merge_item "$@" ;;
   merge-note) shift; cmd_merge_note "$@" ;;
