@@ -104,11 +104,12 @@ pub(super) fn stage_verdict(
     name: &str,
     stage: &str,
 ) -> bool {
-    let run = Command::new(stage_check)
-        .args([name, "--stage", stage])
-        .env("LAB_STAGES", c.ladder.join(" "))
-        .stdin(Stdio::null())
-        .output();
+    let run = crate::output(
+        Command::new(stage_check)
+            .args([name, "--stage", stage])
+            .env("LAB_STAGES", c.ladder.join(" "))
+            .stdin(Stdio::null()),
+    );
     let Ok(run) = run else {
         r.skip(format!(
             "project-stage-check could not run for \"{name}\": it did not start"
