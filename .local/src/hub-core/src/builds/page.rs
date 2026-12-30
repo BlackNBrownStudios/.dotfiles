@@ -156,6 +156,23 @@ fn classes(totals: &[ClassTotal]) -> Option<Part> {
     })
 }
 
+/// The ledger's lateness and what it could not read, as warning lines.
+fn warnings(errors: &[Shown], stale: bool) -> Vec<Part> {
+    let late = stale.then(|| {
+        Part::line(
+            &format!("ledger older than {}", dur_secs(STALE_SECS as f64)),
+            Tone::Warn,
+        )
+    });
+    late.into_iter()
+        .chain(
+            errors
+                .iter()
+                .map(|e| Part::line(&format!("unread: {}", e.full()), Tone::Warn)),
+        )
+        .collect()
+}
+
 /// The Runs list under `title`: the ledger's verdict, how late it is, what it could not read, the
 /// class totals and the table of `rows` (what `table`'s view keeps of the scope's runs). `more` is
 /// how many older runs the terminal's cap left out; the web pages instead.
@@ -180,18 +197,7 @@ pub fn runs_page(
     } else {
         format!("{} of {}", table.shown, table.total)
     };
-    let mut parts = vec![];
-    if stale {
-        parts.push(Part::line(
-            &format!("ledger older than {}", dur_secs(STALE_SECS as f64)),
-            Tone::Warn,
-        ));
-    }
-    parts.extend(
-        s.errors
-            .iter()
-            .map(|e| Part::line(&format!("unread: {}", e.full()), Tone::Warn)),
-    );
+    let mut parts = warnings(s.errors, stale);
     if scope == Scope::All {
         parts.extend(classes(&b.class_totals));
     }

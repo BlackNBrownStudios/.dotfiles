@@ -768,20 +768,11 @@ pub mod tests {
             at("CHAIN"),
         ];
         assert!(heads.windows(2).all(|w| w[0] < w[1]), "{heads:?} {out:#?}");
-        assert!(out
-            .iter()
-            .any(|l| l.contains("d4e5f6a") && l.contains("#7")));
-        assert!(out.iter().any(|l| l.contains("and 2 more commits")));
-        assert!(out
-            .iter()
-            .any(|l| l.contains("release-binks-mac 88M store until 2026-12-01")));
-        assert!(out
-            .iter()
-            .any(|l| l.contains("release-binks-old 10B github expired")));
-        assert!(out.iter().any(|l| l.contains("new playmode S T")));
-        assert!(out
-            .iter()
-            .any(|l| l.contains("Stage 1") && l.contains("at PlayMode")));
+        let has = |ws: &[&str]| out.iter().any(|l| ws.iter().all(|w| l.contains(w)));
+        assert!(has(&["d4e5f6a", "#7"]) && has(&["and 2 more commits"]));
+        assert!(has(&["release-binks-mac 88M store until 2026-12-01"]));
+        assert!(has(&["release-binks-old 10B github expired"]));
+        assert!(has(&["new playmode S T"]) && has(&["Stage 1", "at PlayMode"]));
     }
 
     #[test]
