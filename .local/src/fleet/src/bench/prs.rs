@@ -198,6 +198,10 @@ fn owners(
         if let Value::Str(_) = i.at("asked") {
             who.put("asked", i.at("asked").clone());
         }
+        // the agent-hold in force a hold: tag of a review item names (native/prs.rs held)
+        if let Value::Str(_) = i.at("held") {
+            who.put("held", i.at("held").clone());
+        }
         for r in refs {
             if own.get(&r).is_none_or(|(k, _)| rank < *k) {
                 own.insert(r, (rank, who.clone()));
@@ -233,11 +237,12 @@ fn ran_h(p: &Value, t: i64) -> Value {
 /// asks.sh), waits on the human, not an agent (ar-11823: #6855, auth-pr, read stranded 9 days while ask
 /// lJByYs sat parked with them); with no ask recorded nobody was asked, so it stays stranded. So does a
 /// review item a pending approval ask was filed for (`asked`, as agent-land's protected-file gate files one: ar-11823,
-/// home-config#2736 waiting on ask HXlnO2).
+/// home-config#2736 waiting on ask HXlnO2). So does a review item a hold: tag holds (`held`): dispatch
+/// leaves its PR parked until the hold frees (ar-12197).
 fn orphan(p: &Value) -> bool {
     let o = p.at("owner");
     let merges = *o.at("human_merges") == Value::Bool(true) && *o.at("merge_ask") != Value::Null;
-    let asked = merges || *o.at("asked") != Value::Null;
+    let asked = merges || *o.at("asked") != Value::Null || *o.at("held") != Value::Null;
     *o == Value::Null || o.at("state").as_str() == Some("review") && !asked
 }
 
@@ -605,6 +610,13 @@ mod tests {
         // a review item a pending approval ask was filed for (agent-land's protected-file gate) waits on its answer
         assert_eq!(
             class(r#"{"slug":"i","state":"review","pr":"o/a#1","asked":"HXlnO2"}"#),
+            Value::Str("none".into())
+        );
+        // a review item a hold tag holds waits on that hold, which dispatch's parked-PR owner honours (ar-12197)
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"review","pr":"o/a#1","held":"hold:rewrites (since x by human: paused)"}"#
+            ),
             Value::Str("none".into())
         );
     }
