@@ -411,13 +411,11 @@ echo game-agent-1'
   for k in 7 8 10; do
     it=$(agent-queue list --json --state queued,held | jq -c --arg s "gm-$k" 'select(.slug == $s)')
     [ -n "$it" ] || fail "gm-$k was not queued"
-    assert_equal "$(lease_causes "$it")" 'cluster login'
     run lease_why "$it" hp-victus
     assert_output 'it needs the cluster login (needs:cluster), which only this machine, the tools lease holder, has'
   done
   # Negative control: a plain row's item may start on the worker.
   it=$(agent-queue list --json --state queued,held | jq -c 'select(.slug == "gm-9")')
-  ! lease_causes "$it" || fail "a plain row is tied to a lease holder: $it"
   run lease_why "$it" hp-victus
   assert_output ''
 }

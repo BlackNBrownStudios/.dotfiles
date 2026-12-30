@@ -384,6 +384,31 @@ fn returned_items(cache: &io::Cache, t: i64, lim: &Value) -> Result<Vec<Value>, 
     Ok(back)
 }
 
+/// Marks each review item with the pending approval ask filed for it (`agent-ask post --kind approval
+/// --task`, parked or not) as `asked: <id>`: its PR's merge waits on the human's yes, not an agent
+/// (`prs::orphan`). agent-land's protected-file gate posts such an ask and records nothing on the item,
+/// so home-config#2736 and #2740 read stranded a day while asks HXlnO2 and cgAtGg waited on the human
+/// (ar-11823). Only an approval ask counts: a question filed for the item says nothing about who
+/// merges its PR. An asks root that cannot be read marks none, so its PRs read stranded.
+fn asked(items: &mut [Value]) {
+    use agent_core::asks::{self, Ask, Scope};
+    let by_task: std::collections::HashMap<String, String> = asks::files(&asks::root(), Scope::All)
+        .iter()
+        .filter_map(|f| Ask::read(f).map(|a| (f, a)))
+        .filter(|(_, a)| a.get("status") == "pending" && a.get("kind") == "approval")
+        .filter(|(_, a)| !a.get("task").is_empty())
+        .map(|(f, a)| (a.get("task").to_string(), a.id_or(f).to_string()))
+        .collect();
+    for i in items.iter_mut() {
+        if i.at("state").as_str() != Some("review") {
+            continue;
+        }
+        if let Some(id) = by_task.get(i.str_at("slug")) {
+            i.put("asked", Value::Str(id.clone()));
+        }
+    }
+}
+
 /// {as_of, bounds, prs, branches}, classed by `bench::prs::prs` (its doc says how). Each PR the
 /// search read UNKNOWN that would be blocked on a conflict is read on its own, starting none past
 /// BENCH_MERGEABLE_BUDGET_S (30s; measured: one read's p99 0.7s, 15 reads 2026-12-18), then all are
@@ -405,6 +430,7 @@ fn prs_json(t: i64) -> Result<Value, String> {
     let lim = json::parse(&reads::kpi_limits()).unwrap_or(Value::Null);
     let mut items = board::values_in(&items, "the queue items")?;
     items.extend(returned_items(&cache, t, &lim)?);
+    asked(&mut items);
     let mut input = prs::PrsIn {
         prs: all,
         items,

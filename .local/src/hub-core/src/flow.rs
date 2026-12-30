@@ -1,5 +1,5 @@
 //! The flow rail: where work sits between a captured thought and a landed PR, as the six main states
-//! (`inbox`, `agent backlog`, `up next`, `running`, `on a PR`, `done today`) with a link per stage
+//! (`inbox`, `agent board`, `up next`, `running`, `on a PR`, `done today`) with a link per stage
 //! between them (`intake`, `promote`, `dispatch`, `land`). Both come from the stage registry
 //! (`stage_switch::Stages`): a state with a `chip` in the pipeline is a main state, in registry order,
 //! and a state with none is a part of the state the first loop into it leaves (else the main state
@@ -8,13 +8,13 @@
 //! surfaces word or count a state differently (plan we-ned-to-sclen-lexical-rossum P1).
 //!
 //! Where each number comes from: up next, running and on a PR are the live queue; done is
-//! the items shipped since local midnight (`Queue::done_today`); inbox and the agent backlog are
+//! the items shipped since local midnight (`Queue::done_today`); inbox and the agent board are
 //! the board feed's `inbox.total` and `totals.board` ([`Board`], notes-cli's one count each),
 //! read by the caller at draw time, never fleet-bench's 10-minute snapshot of them, so the bar
 //! and the inbox page cannot disagree; a link's count is the snapshot's 24h moves of its stage.
 //! A number its source did not give reads `-`, never 0. agent-web's Flow tab hands its own
 //! counts instead (`Rail::build_counted`): a queue state's is its table's total, the stage's
-//! preset over the task list (`tasks::stage_counts`); done, the inbox and the agent backlog stay
+//! preset over the task list (`tasks::stage_counts`); done, the inbox and the agent board stay
 //! the one figure every surface reads (the shipped count, the feed's two), their tables listing
 //! every close, every live line and every open agent row.
 //!
@@ -39,7 +39,7 @@ use crate::vocab::Level;
 use agent_core::board_count::BoardCount;
 use agent_core::stages::{MoveDef, StateDef};
 
-/// The tab a click opens, as a tab or `tab/inner` (`tasks`, the agent backlog on Tasks),
+/// The tab a click opens, as a tab or `tab/inner` (`tasks`, the agent board on Tasks),
 /// and the state chip it filters to (`""` for none: the Queue's on the hub TUI, Tasks' `agents`
 /// on both) and the section agent-web opens it at (`state`, the Flow tab's one table under
 /// that chip; `candidates`; `""` for none).
@@ -282,7 +282,7 @@ pub struct Link {
     pub from: String,
     /// The main state it feeds.
     pub to: String,
-    /// `agent backlog -> up next`.
+    /// `agent board -> up next`.
     pub path: String,
     /// Who moves work along it: what its hold stops.
     pub owner: String,
