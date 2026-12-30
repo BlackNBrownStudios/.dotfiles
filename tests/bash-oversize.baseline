@@ -69,7 +69,7 @@
 .local/bin/settings 528
 .local/bin/skill-deploy 121
 .local/bin/skill-drift 462
-.local/bin/store-sync 858
+.local/bin/store-sync 857
 .local/bin/store-sync-age 96
 .local/bin/token-expiry 55
 .local/lib/agent-merge-proof.sh 99
