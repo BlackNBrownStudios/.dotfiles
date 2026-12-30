@@ -288,11 +288,19 @@ pub fn reserve(slug: &str, def: &Factory, target: &str) -> Result<(), String> {
         if key_text(&root, "state") == "queued" {
             return Ok(());
         }
+        let key = super::stage_route::runs_key(target);
+        if root.get(&key).is_none() {
+            record(slug, &[&format!("{key}=1")])?;
+        }
+        let root = show(slug).ok_or_else(|| format!("no queue item {slug}"))?;
         let n = super::stage_limit::next(slug, &root, def, target)?;
-        record(
-            slug,
-            &[&format!("{}={n}", super::stage_route::runs_key(target))],
-        )
+        record(slug, &[&format!("{key}={n}")])?;
+        let moved = call_ran(queue(&["move", slug, "queued"]));
+        if moved.ok() {
+            Ok(())
+        } else {
+            Err(last_line(&moved))
+        }
     })
 }
 
