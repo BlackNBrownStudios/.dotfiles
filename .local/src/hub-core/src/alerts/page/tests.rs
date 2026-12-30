@@ -234,7 +234,7 @@ fn fixes_are_a_paged_table_and_a_failed_read_is_the_sections_error() {
         let p = page(
             &many,
             &Opts {
-                fixes_page: pg,
+                fixes_page: Some(pg),
                 ..opts(NOW)
             },
         );
@@ -307,7 +307,20 @@ fn opts_of_reads_each_tables_own_view_keys() {
     let o = Opts::of(&q, Ok(&[]), NOW);
     assert_eq!(o.firing.q, "nightly");
     assert_eq!(o.fixes.q, "x");
-    assert_eq!(o.fixes_page, 2);
+    assert_eq!(o.fixes_page, Some(2));
     assert_eq!(o.sel.as_deref(), Some("k"));
     assert!(o.watches.q.is_empty(), "w has no q of its own here");
+}
+
+#[test]
+fn a_fix_prs_ref_is_found_past_a_suffix_query_or_fragment() {
+    for url in [
+        "https://github.com/o/r/pull/9",
+        "https://github.com/o/r/pull/9/files",
+        "https://github.com/o/r/pull/9#event-1",
+        "https://forge.example/o/r/pulls/9?tab=x",
+    ] {
+        assert_eq!(pr_ref(url), "o/r#9", "{url}");
+    }
+    assert_eq!(pr_ref("https://github.com/o/r/issues/9"), "");
 }

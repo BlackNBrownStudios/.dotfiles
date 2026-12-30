@@ -77,7 +77,7 @@ Layout tab `alerts` (`layout.rs:507`): sections health, firing, fixes, watches, 
 | Standing holds | `hub-core/src/alerts.rs:767` | `alerts/firing` | `page.rs` `firing_cells` | `page.rs` `firing_cells` | both |
 | Hold Release button | `hub-core/src/alerts.rs:767` | `alerts/firing` | - | `page.rs` `opened` (`hold-release`), `web/alerts.js` `holdRelease` | web only |
 | Watches table | `hub-core/src/alerts.rs:222` | `alerts/watches` | `page.rs` `watches`, `watch_cells` | `page.rs` `watches`, `watch_cells` | both |
-| Watch counts: watches, tripped, error, ok, new | `hub-core/src/alerts.rs:289` | `alerts/watches` | `page.rs` `watches` (state tiles) | `page.rs` `watches` (state tiles) | both |
+| Watch counts: watches, needing a look, paused, quarantined (the ok and new counts are no longer shown) | `hub-core/src/alerts.rs:289` | `alerts/watches` | `page.rs` `watches` (head count and says line) | `page.rs` `watches` (head count and says line) | both |
 | Fixes list: outcome, red, project, ticket, queued age | `hub-core/src/reds.rs:51`, `:177` | `alerts/fixes` | `page.rs` `fix_cells` | `page.rs` `fix_cells` | both |
 | Fix item, session and CI links | `hub-core/src/reds.rs:51` | `alerts/fixes` | `page.rs` `fix_cells` (text) | `page.rs` `fix_cells` | both |
 | History: Sentinel pages of the last 7 days | `hub-core/src/alerts.rs:931` | `alerts/history` | `page.rs` `history` | `page.rs` `history` | both |

@@ -2,7 +2,6 @@
 //! charts and folds) as terminal lines: the drawer agent-web's `static/page.js` is on the web.
 //! A page's words and figures come from its description; this file only lays them out.
 
-use hub_core::layout::FOLD_ROWS;
 use hub_core::view::{Chart, Head, Kind, Part, Run, Section, Table, Tone};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -16,14 +15,16 @@ use crate::machinetab::BLOCKS;
 const METER_CELLS: usize = 10;
 
 /// How a page draws here: the palette and width, which keyed folds are open, the query being
-/// typed into the tab's own table (pre ""), and the row a cursor sits on (a table id and the
-/// index among its rows that click). The cursor's table draws every row, since the cursor reaches
-/// each, and `at` says which output line the cursor's row is on once drawn.
+/// typed into the tab's own table (pre ""), the rows a table draws before its `+N older` line
+/// (`fold`), and the row a cursor sits on (a table id and the index among its rows that click).
+/// The cursor's table draws every row, since the cursor reaches each, and `at` says which output
+/// line the cursor's row is on once drawn.
 pub struct Draw<'a> {
     pub p: Palette,
     pub w: usize,
     pub open: &'a dyn Fn(&str) -> bool,
     pub typing: Option<&'a str>,
+    pub fold: usize,
     pub cursor: Option<(&'a str, usize)>,
     pub at: std::cell::Cell<Option<usize>>,
 }
@@ -236,7 +237,7 @@ impl Draw<'_> {
         let shown = if cursor.is_some() {
             t.rows.len()
         } else {
-            t.rows.len().min(FOLD_ROWS)
+            t.rows.len().min(self.fold)
         };
         let (rows, hit) = self.rows(&t.rows[..shown], cursor);
         // The header is the first line the table draws, then one line a row.

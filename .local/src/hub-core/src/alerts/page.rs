@@ -25,13 +25,13 @@ pub const PENDING: &str = "p";
 /// The view key that names the opened firing row (`key`).
 pub const OPEN: &str = "sel";
 
-/// How the page is viewed: each table's view and page, the firing row opened (its `key`), the
+/// How the page is viewed: each table's view and page (no Fixes page: every fix, the terminal), the firing row opened (its `key`), the
 /// spool `agent-notify pending` listed (None where it is not read: the terminal), and now.
 #[derive(Debug, Default, Clone)]
 pub struct Opts<'a> {
     pub firing: View,
     pub fixes: View,
-    pub fixes_page: usize,
+    pub fixes_page: Option<usize>,
     pub watches: View,
     pub history: View,
     pub pending_view: View,
@@ -52,7 +52,7 @@ impl<'a> Opts<'a> {
         Opts {
             firing: Keys::of(q, "").view::<Alert>(),
             fixes: f.view::<&Red>(),
-            fixes_page: f.page(),
+            fixes_page: Some(f.page()),
             watches: Keys::of(q, WATCHES).view::<Watch>(),
             history: Keys::of(q, HISTORY).view::<Action>(),
             pending_view: p.view::<Pending>(),
@@ -64,10 +64,18 @@ impl<'a> Opts<'a> {
     }
 }
 
-/// A firing row's key: its source, what and place, `|` apart. One Alertmanager rule fires once per
-/// place, under one summary, so all three name it.
+/// The ASCII unit separator: no rule name, watch or place holds it, so no row's parts name another's.
+const KEY_SEP: char = '\u{1f}';
+
+/// A firing row's key: its source, what and place, `KEY_SEP` apart. One Alertmanager rule fires
+/// once per place, under one summary, so all three name it.
 pub fn key(a: &Alert) -> String {
-    format!("{}|{}|{}", a.source, a.what.full(), a.location)
+    format!(
+        "{}{KEY_SEP}{}{KEY_SEP}{}",
+        a.source,
+        a.what.full(),
+        a.location
+    )
 }
 
 /// The named sections of Alerts in the given order, so a hub showing one inner tab builds only its
@@ -269,13 +277,19 @@ fn said(label: &str, text: &str) -> Option<Part> {
 /// `OWNER/REPO#N` from a fix PR's page (GitHub's /pull/N, Forgejo's /pulls/N), which Resolve is
 /// filled with.
 fn pr_ref(url: &str) -> String {
-    let parts: Vec<&str> = url.trim_end_matches('/').rsplit('/').take(4).collect();
-    match parts.as_slice() {
-        [n, "pull" | "pulls", repo, owner] if n.chars().all(|c| c.is_ascii_digit()) => {
-            format!("{owner}/{repo}#{n}")
-        }
-        _ => String::new(),
-    }
+    let path = url.split(['?', '#']).next().unwrap_or("");
+    let parts: Vec<&str> = path.split('/').collect();
+    parts
+        .windows(4)
+        .find_map(|w| match w {
+            [owner, repo, "pull" | "pulls", n]
+                if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) =>
+            {
+                Some(format!("{owner}/{repo}#{n}"))
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 /// The opened firing row: what it checks, where, what to do, its fix and its controls, then its
@@ -381,12 +395,14 @@ fn fixes(a: &Alerts, o: &Opts) -> Built {
     }
     let all: Vec<&Red> = a.fixes.rows().collect();
     let (mut rows, mut summary) = o.fixes.summary(&all);
-    table::page(
-        &mut rows,
-        &mut summary,
-        o.fixes_page,
-        crate::layout::page_rows("fixes"),
-    );
+    if let Some(pg) = o.fixes_page {
+        table::page(
+            &mut rows,
+            &mut summary,
+            pg,
+            crate::layout::page_rows("fixes"),
+        );
+    }
     let empty = if summary.total == 0 {
         "No red was queued as a fix this week."
     } else if !summary.q.is_empty() || !summary.state.is_empty() {

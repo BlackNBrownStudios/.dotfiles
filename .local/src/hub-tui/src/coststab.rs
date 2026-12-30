@@ -483,6 +483,7 @@ impl CostsView {
             w,
             open: &open,
             typing: self.typing.as_deref(),
+            fold: layout::FOLD_ROWS,
             cursor: (b.day.table.is_none() && self.sess_at > 0)
                 .then(|| ("costs-grp", self.sess_at - 1)),
             at: Default::default(),

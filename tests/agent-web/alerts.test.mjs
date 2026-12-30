@@ -56,7 +56,7 @@ const ctl = (c, target = "", arg = "") => ({ ctl: c, target, ...(arg ? { arg } :
 // A firing row: its cells as hub_core::alerts::page `firing_cells` writes them, keyed by `page::key`.
 const FIRE = ["sev", "what", "project", "system", "source", "since", "owner", "state"];
 const frow = (what, o = {}) => {
-  const source = o.source || "sentinel", key = `${source}|${what}|${o.place || ""}`;
+  const source = o.source || "sentinel", key = [source, what, o.place || ""].join("\x1f");
   return {
     key, cells: [cell(o.sev || "high", { tone: "bad" }), cell(what), cell(o.project || "-", { tone: "dim" }), cell("-", { tone: "dim" }), cell(source, { tone: "dim" }),
       cell("1h00m"), cell(o.owner || "-", o.href ? { href: o.href } : {}), cell(o.state || "no owner", { tone: "bad" })],
@@ -135,7 +135,7 @@ test("the sections come in the layout's order, each in its inner tab, under the 
   const firing = h.slice(order[1], order[2]);
   assert.match(firing, /<input id="al-q" data-tsearch/);
   assert.match(firing, /data-ts="trip"/);
-  assert.match(firing, /<tr data-vk="sel" data-vv="sentinel\|playground-nightly\|" data-vhow="flip">/);
+  assert.match(firing, /<tr data-vk="sel" data-vv="sentinel\x1fplayground-nightly\x1f" data-vhow="flip">/);
   assert.match(firing, /<a href="#queue\/ar-9">ar-9 fixing<\/a>/, "the owner opens hub-core's queue link");
   assert.equal(h.split('id="al-q"').length, 2, "drawn once, not again by page.js");
   // A cell's runs and a linked line are drawn as sent.
@@ -159,21 +159,21 @@ test("an old #alerts/<section> link opens the inner tab holding it", () => {
 
 test("a firing row's click opens it by `sel` in the URL, which the server answers with its words under the table", async () => {
   const asked = [];
-  const opened = { key: "sentinel|playground-nightly|", parts: [line({ text: sh("playground-nightly"), tone: "head" }), line(runOf("What it checks", "dim"), runOf("the nightly on main")), line(runOf("PlayMode 2 failed", "dim"))] };
+  const opened = { key: "sentinel\x1fplayground-nightly\x1f", parts: [line({ text: sh("playground-nightly"), tone: "head" }), line(runOf("What it checks", "dim"), runOf("the nightly on main")), line(runOf("PlayMode 2 failed", "dim"))] };
   ctx.fetch = async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data({ open: opened }) }; };
   run("st.views.alerts = ''");
   show(data());
   assert.ok(!box.innerHTML.includes("PlayMode 2 failed"), "every row starts closed");
-  clickRow("sel", "sentinel|playground-nightly|");
+  clickRow("sel", "sentinel\x1fplayground-nightly\x1f");
   await settle();
-  assert.deepEqual(asked, ["/api/alerts?sel=sentinel%7Cplayground-nightly%7C"]);
-  assert.equal(run("st.views.alerts"), "sel=sentinel%7Cplayground-nightly%7C", "an opened row is a link");
+  assert.deepEqual(asked, ["/api/alerts?sel=sentinel%1Fplayground-nightly%1F"]);
+  assert.equal(run("st.views.alerts"), "sel=sentinel%1Fplayground-nightly%1F", "an opened row is a link");
   const h = show(data({ open: opened }));
-  assert.match(h, /<tr data-vk="sel" data-vv="sentinel\|playground-nightly\|" data-vhow="flip" class="sel">/);
+  assert.match(h, /<tr data-vk="sel" data-vv="sentinel\x1fplayground-nightly\x1f" data-vhow="flip" class="sel">/);
   assert.ok(h.indexOf("</table>") < h.indexOf("the nightly on main"), "its words come under the table");
   assert.match(h, /PlayMode 2 failed/);
   // The same row again shuts it.
-  clickRow("sel", "sentinel|playground-nightly|");
+  clickRow("sel", "sentinel\x1fplayground-nightly\x1f");
   await settle();
   assert.equal(asked.at(-1), "/api/alerts");
   assert.equal(run("st.views.alerts"), "");
@@ -287,7 +287,7 @@ const press = (attrs) => {
 test("Sentinel's and the pager's controls draw where the page marks them, each posted with its confirm after the asks it words", async () => {
   ctx.actionRowsSet = ACTION_ROWS;
   run("AB.rows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
-  const nightly = "sentinel|playground-nightly|";
+  const nightly = "sentinel\x1fplayground-nightly\x1f";
   const opened = { key: nightly, parts: [{ kind: "ctl", ...ctl("watch", "playground-nightly", "Kblack0610-lab/.dotfiles#1170") }] };
   const page = data({ pending: 1 });
   const posted = [];

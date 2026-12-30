@@ -100,6 +100,7 @@ impl AlertsView {
             w,
             open: &|_| true,
             typing: self.table.typing.as_deref(),
+            fold: usize::MAX,
             cursor: Some(("al", self.table.sel)),
             at: Default::default(),
         };

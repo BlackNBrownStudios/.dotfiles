@@ -104,11 +104,11 @@ function holdGo(btn) {
 }
 // The answer with the hold on `r` taken off Firing (a copy, mutate's patch): its row, the opened
 // row's words under the table and one off Firing's count; undefined to leave it. A hold's row key
-// is "hold|hold <resource>|" (hub_core::alerts `hold_rows`, page::key).
+// is "hold", "hold <resource>" and "" joined by \x1f (hub_core::alerts `hold_rows`, page::key).
 function alDrop(d, r) {
   const f = (d?.page || []).find((s) => s.id === "firing"), t = f?.parts.find((p) => p.kind === "table" && !p.pre);
   if (!t) return undefined;
-  const rows = t.rows.filter((x) => !x.go?.pick.startsWith(`hold|hold ${r}|`));
+  const rows = t.rows.filter((x) => !x.go?.pick.startsWith(`hold\x1fhold ${r}\x1f`));
   if (rows.length === t.rows.length) return undefined;
   const head = f.head && { ...f.head, count: String(Math.max(0, Number(f.head.count || 1) - 1)) };
   const parts = [{ ...t, rows }, ...f.parts.filter((p) => p.kind === "keys")];
@@ -121,8 +121,6 @@ function alDrop(d, r) {
 // mutating("al:<key>")), each action's last answer by that key, and the watch whose Resolve form is open with its PR draft.
 const alAct = { ask: "", asks: 0, msg: {}, open: "", pr: "" };
 const alActKey = (name, target) => `${name}:${target || ""}`;
-// `OWNER/REPO#N` from a fix PR's page (GitHub's /pull/N, Forgejo's /pulls/N), to fill Resolve.
-const prRef = (url) => { const m = /\/([^/]+\/[^/]+)\/pulls?\/(\d+)/.exec(url || ""); return m ? `${m[1]}#${m[2]}` : ""; };
 
 // A row's button, or while it is being asked, the ask with a way out. Nothing until the table is read.
 function alActButton(name, target, label = "") {
