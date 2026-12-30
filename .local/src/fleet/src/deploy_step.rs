@@ -47,9 +47,10 @@ const FF: &str = r#"{ { GIT_TERMINAL_PROMPT=0 git fetch -q && git merge -q --ff-
 /// foreground pass waits on the pass lock behind it, then resumes the build, so each round waits on a pass ending,
 /// never on a timer. An upstream without the merge gives a pass nothing to move, so it stops there.
 /// One pass ran and failed the live check on #7619's step while a cut build held the checkout (ar-12450).
-const AUTOPULL: &str = r#"n=$(dotfiles-autopull --passes 2>/dev/null); [[ "$n" =~ ^[0-9]+$ ]] || { echo "dotfiles-autopull --passes printed no count: '$n'"; exit 1; }
-i=0
+const AUTOPULL: &str = r#"i=0 n=''
 until git merge-base --is-ancestor "$2" HEAD 2>/dev/null; do
+  [ -n "$n" ] || n=$(dotfiles-autopull --passes 2>/dev/null)
+  [[ "$n" =~ ^[0-9]+$ ]] || { echo "dotfiles-autopull --passes printed no count: '$n'"; exit 1; }
   [ "$i" -lt "$n" ] || break
   if [ "$i" -gt 0 ]; then
     git merge-base --is-ancestor "$2" '@{u}' 2>/dev/null || break
