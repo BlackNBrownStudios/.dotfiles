@@ -692,21 +692,57 @@ fn stale_wait(ask: &Ask, given: &str, met: &str, reason: &str) -> Option<(String
 
 /// Words that say a person must act, matched as whole words: an option that needs one is the
 /// human's. It errs toward the human, as a false hit costs one answer and a miss records
-/// "answered" with nobody acting.
-const PERSON_ACT: [&str; 5] = ["you", "yourself", "the human", "manually", "by hand"];
+/// "answered" with nobody acting. "i ran" is an option written in the human's voice ("I ran both
+/// commands", ar-12408: YpKBkG, hW9gIb).
+const PERSON_ACT: [&str; 6] = [
+    "you",
+    "yourself",
+    "the human",
+    "manually",
+    "by hand",
+    "i ran",
+];
+
+/// Words that open a clause saying when, not what: a person word after one is a later act the
+/// option waits for, not one it asks ("the 51 stay marked running until you resume the fleet",
+/// ar-12408: rwtAzu was held for the human on that "you").
+const WHEN_WORDS: [&str; 8] = [
+    "until", "once", "when", "whenever", "after", "before", "unless", "while",
+];
 
 /// `word` stands in `hay` as a whole word, case folded (`grep -iw`).
 fn has_word(hay: &str, word: &str) -> bool {
-    let (hay, word) = (hay.to_lowercase(), word.to_lowercase());
+    !word.is_empty() && first_word_at(&hay.to_lowercase(), &word.to_lowercase()).is_some()
+}
+
+/// `text` up to its first `WHEN_WORDS` word: the part that says what the option does.
+fn main_clause(text: &str) -> &str {
+    // ASCII lowercasing keeps byte offsets; any other text is read whole, erring toward the human
+    if !text.is_ascii() {
+        return text;
+    }
+    let lc = text.to_ascii_lowercase();
+    let cut = WHEN_WORDS
+        .iter()
+        .filter_map(|w| first_word_at(&lc, w))
+        .min()
+        .unwrap_or(text.len());
+    &text[..cut]
+}
+
+/// The byte offset of the first whole-word `word` in `hay`, both already case folded.
+fn first_word_at(hay: &str, word: &str) -> Option<usize> {
     let edge = |c: Option<char>| c.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
-    !word.is_empty()
-        && hay.match_indices(&word).any(|(i, m)| {
-            edge(hay[..i].chars().next_back()) && edge(hay[i + m.len()..].chars().next())
+    hay.match_indices(word)
+        .find(|(i, m)| {
+            edge(hay[..*i].chars().next_back()) && edge(hay[i + m.len()..].chars().next())
         })
+        .map(|(i, _)| i)
 }
 
 fn person_act(text: &str) -> bool {
-    PERSON_ACT.iter().any(|w| has_word(text, w))
+    let main = main_clause(text);
+    PERSON_ACT.iter().any(|w| has_word(main, w))
 }
 
 /// The meaning of what `choice` picks, when it says a person must act. `choice` is an option
@@ -854,6 +890,20 @@ mod tests {
         assert!(person_act("the human merges PR 21"));
         assert!(!person_act("agent-land merges it through the handler"));
         assert!(!person_act("your branch, youth"));
+        assert!(person_act("I ran both commands"));
+        assert!(!person_act("Irani ran it"));
+    }
+
+    #[test]
+    fn a_person_word_in_a_when_clause_is_no_act_the_option_asks() {
+        // rwtAzu (ar-12408): leaving needs nobody; the resume is a later act it waits for
+        assert!(!person_act(
+            "the 51 stay marked running and the board keeps showing 52 until you resume the fleet"
+        ));
+        assert!(!person_act("merge it once you approve"));
+        assert!(person_act("you merge it once checks pass"));
+        assert!(person_act("wait a day, then you decide"));
+        assert!(!person_act("Untilled field, ok"));
     }
 
     #[test]
