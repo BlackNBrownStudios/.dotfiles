@@ -189,60 +189,66 @@ pub fn steps(dir: &str, repo: &str, pr: &Value, set: &Settings) -> Option<Value>
     }
     let slack: i64 = set.hook_cut_slack.parse().ok()?;
     let url = Ere::new(JOB_URL);
-    let job_of = |c: &Value| {
-        let id = url.group(c.str_at("detailsUrl"), 1);
-        (c.str_at("conclusion") == "FAILURE" && !id.is_empty()).then_some(id)
-    };
     let mut read: Vec<(String, usize, Pull)> = Vec::new();
-    for id in rollup.items().iter().filter_map(job_of) {
-        if read.iter().any(|(j, ..)| *j == id) {
-            continue;
+    for id in rollup.items().iter().filter_map(|c| job_id(&url, c)) {
+        if !read.iter().any(|(j, ..)| *j == id) {
+            let (n, p) = read_job(dir, repo, &id, set, slack)?;
+            read.push((id, n, p));
         }
-        let job = gh_api(dir, &format!("repos/{repo}/actions/jobs/{id}"), &[])?;
-        let (n, d) = step_facts(&job)?;
-        let mut p = Pull::No;
-        if n > 0 && !set.pull_cut.is_empty() {
-            p = match failures(dir, repo, &id) {
-                Some(msgs) => pull_of(&msgs, set).unwrap_or(Pull::Unread),
-                None => Pull::Unread,
-            };
-        }
-        if p == Pull::Hook && d >= 60 && d % 60 <= slack {
-            p = Pull::Cut;
-        }
-        read.push((id, n, p));
     }
-    // The PR with each read job's facts, an unread job's pull as `unread` says (true or none).
-    let with = |unread: bool| {
-        let one = |c: &Value| {
-            let mut c = c.clone();
-            let Some((_, n, p)) = job_of(&c).and_then(|id| read.iter().find(|(j, ..)| *j == id))
-            else {
-                return c;
-            };
-            c.put("stepCount", Value::Num(*n as f64));
-            match (*p, unread) {
-                (Pull::Cut, _) | (Pull::Unread, true) => c.put("pullCut", Value::Bool(true)),
-                (Pull::Hook, _) => c.put("pullCut", Value::Str("hook".into())),
-                _ => {}
-            }
-            c
-        };
-        let mut out = pr.clone();
-        out.put(
-            "statusCheckRollup",
-            Value::Arr(rollup.items().iter().map(one).collect()),
-        );
-        out
-    };
-    let out = with(false);
+    let out = marked(pr, &url, &read, false);
     if read.iter().any(|(.., p)| *p == Pull::Unread) {
         let infra = |v: &Value| Checks::read(v, set).and_then(|c| c.infra()) == Ok(true);
-        if !infra(&out) && infra(&with(true)) {
+        if !infra(&out) && infra(&marked(pr, &url, &read, true)) {
             return None;
         }
     }
     Some(out)
+}
+
+/// The Actions job id of a FAILURE check, None for any other check.
+fn job_id(url: &Ere, c: &Value) -> Option<String> {
+    let id = url.group(c.str_at("detailsUrl"), 1);
+    (c.str_at("conclusion") == "FAILURE" && !id.is_empty()).then_some(id)
+}
+
+/// One failed job's step count and pull verdict; None when gh cannot read the job.
+fn read_job(dir: &str, repo: &str, id: &str, set: &Settings, slack: i64) -> Option<(usize, Pull)> {
+    let job = gh_api(dir, &format!("repos/{repo}/actions/jobs/{id}"), &[])?;
+    let (n, d) = step_facts(&job)?;
+    let mut p = Pull::No;
+    if n > 0 && !set.pull_cut.is_empty() {
+        p = match failures(dir, repo, id) {
+            Some(msgs) => pull_of(&msgs, set).unwrap_or(Pull::Unread),
+            None => Pull::Unread,
+        };
+    }
+    if p == Pull::Hook && d >= 60 && d % 60 <= slack {
+        p = Pull::Cut;
+    }
+    Some((n, p))
+}
+
+/// `pr` with each read job's facts, an unread job's pull as `unread` says (true or none).
+fn marked(pr: &Value, url: &Ere, read: &[(String, usize, Pull)], unread: bool) -> Value {
+    let one = |c: &Value| {
+        let mut c = c.clone();
+        let Some((_, n, p)) = job_id(url, &c).and_then(|id| read.iter().find(|(j, ..)| *j == id))
+        else {
+            return c;
+        };
+        c.put("stepCount", Value::Num(*n as f64));
+        match (*p, unread) {
+            (Pull::Cut, _) | (Pull::Unread, true) => c.put("pullCut", Value::Bool(true)),
+            (Pull::Hook, _) => c.put("pullCut", Value::Str("hook".into())),
+            _ => {}
+        }
+        c
+    };
+    let mut out = pr.clone();
+    let rollup = pr.at("statusCheckRollup").items().iter().map(one).collect();
+    out.put("statusCheckRollup", Value::Arr(rollup));
+    out
 }
 
 #[cfg(test)]
