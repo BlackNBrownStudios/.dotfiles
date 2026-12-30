@@ -110,6 +110,15 @@ pub(super) fn has_word(text: &str, w: &str) -> bool {
     text.split_whitespace().any(|t| t.eq_ignore_ascii_case(w))
 }
 
+/// `text` without its leading tags, which the filing reads off the line itself, when that leads with
+/// one of `types` (space-separated) and loses nothing to the row length cut.
+fn typed_row(text: &str, types: &str) -> Option<String> {
+    let bare = Ere::new("^(#[^[:space:]]+[[:space:]]+)+").replace(text, "", false);
+    let alt = types.split_whitespace().collect::<Vec<_>>().join("|");
+    let typed = Ere::new(&format!("^({alt})(\\([^()]*\\))?!?:[[:space:]]")).is_match(&bare);
+    (typed && clean(&bare, ROW_CHARS) == clean(&bare, usize::MAX)).then_some(bare)
+}
+
 /// The item a session's line came from (its ` #from/<item>`), lower-cased, or empty. A systemd unit
 /// (`agent-ask-deliver.service`) is no item, as notes-cli `origin_item` reads it.
 pub(super) fn from_item(text: &str) -> String {
@@ -811,17 +820,11 @@ impl Pass {
         true
     }
 
-    /// A line's own words as its row when they can be one: they lead with a row type and lose
-    /// nothing to the row length cut. Any other line gets a `#plan` ahead, so route leaves it for the planner.
+    /// A line's own words as its row ([`typed_row`]). Any other line gets a `#plan` ahead, so route
+    /// leaves it for the planner.
     fn own_row(&mut self, text: &str) -> String {
         let types = self.row_types().unwrap_or_else(|| "none".into());
-        let alt = types.split_whitespace().collect::<Vec<_>>().join("|");
-        let typed = Ere::new(&format!("^({alt})(\\([^()]*\\))?!?:[[:space:]]")).is_match(text);
-        if typed && clean(text, ROW_CHARS) == clean(text, usize::MAX) {
-            text.into()
-        } else {
-            format!("#plan {text}")
-        }
+        typed_row(text, &types).unwrap_or_else(|| format!("#plan {text}"))
     }
 
     /// Whether session item `from` works row `id`: by its own name, or by the record's `item-added`
@@ -987,12 +990,10 @@ impl Pass {
         {
             return None;
         }
-        // Its leading tags would hide its row type from own_row, and the filing reads them off the line.
-        let bare = Ere::new("^(#[^[:space:]]+[[:space:]]+)+").replace(&l.text, "", false);
         Some((
             dest.into(),
             "agent".into(),
-            vec![self.own_row(&bare)],
+            vec![self.own_row(&l.text)],
             format!("board work, not an improvement; {how}"),
         ))
     }
@@ -1349,6 +1350,16 @@ mod tests {
         assert_eq!(a.rows, vec!["a", "b c"]);
         let b = Answer::parse(r#"{"n": 1, "line": "1", "by": "me", "plan": "yes"}"#).unwrap();
         assert_eq!((b.of, b.plan, b.by.as_str()), (None, false, "model"));
+    }
+
+    #[test]
+    fn a_lines_leading_tags_do_not_hide_its_row_type() {
+        let row = |t: &str| typed_row(t, "fix feat");
+        let tagged = "#agent #p:p #from/sc-3 fix(x): y #size/s";
+        assert_eq!(row(tagged).as_deref(), Some("fix(x): y #size/s"));
+        assert_eq!(row("fix(x): y").as_deref(), Some("fix(x): y"));
+        assert_eq!(row("#agent look at x"), None, "no type: the planner's");
+        assert_eq!(row(&format!("fix(x): {}", "y".repeat(ROW_CHARS))), None);
     }
 
     /// hc-2366 and ar-12174 each closed with a follow-up of their own session folded in.
