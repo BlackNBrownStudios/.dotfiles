@@ -34,12 +34,8 @@ use crate::json::Value;
 use crate::queue::itemevent::chain_event;
 use std::cell::RefCell;
 
-pub(crate) const OPS: &Ops = &[(
-    "own-parked-pr",
-    &["--fields", "--snap", "--validating", "--held", "--remote"],
-    7,
-    own_parked_pr_op,
-)];
+const FLAGS: &[&str] = &["--fields", "--snap", "--validating", "--held", "--remote"];
+pub(crate) const OPS: &Ops = &[("own-parked-pr", FLAGS, 7, own_parked_pr_op)];
 
 /// The op's words and flags read into the PR and the pass's reading (empty runs or jobs read `-`).
 fn own_parked_pr_op(c: &Call) -> Result<i32, String> {
@@ -162,21 +158,10 @@ fn owner_of(mergeable: &str, ci: &str, it: &Value) -> Option<Owner> {
 /// own_parked_pr: what it did to the item, None when it left it parked (module doc).
 pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
     let (slug, head, unrecorded) = (p.slug, p.head, r.session == "unrecorded");
-    let mut ci = p.ci;
-    // INFRA (a pr-ci line, or a FAIL of jobs that ran no step or stopped at the image pull): the runners'
-    // red, where fix-ci finds nothing to fix (#3516, #3538 and #3576 spent two tries each). Its failed jobs
-    // are rerun once per head; a head already rerun reads FAIL, so a job the code hangs still reaches fix-ci.
-    if ci == "INFRA" || (ci == "FAIL" && !unrecorded && unstarted_cut(slug, it, head, p.jobs)) {
-        if !unrecorded {
-            if !r.snap_live(slug, it) {
-                return None;
-            }
-            if let Some(l) = infra_rerun(slug, it, head, p.runs) {
-                return Some(l);
-            }
-        }
-        ci = "FAIL";
-    }
+    let ci = match runner_cut(p, it, r) {
+        Ok(ci) => ci,
+        Err(out) => return out,
+    };
     let o = owner_of(p.mergeable, ci, it)?;
     // A green PR the human merges gets a merge ask (ar-10621); a red one still gets fix-ci.
     if human_merges_pr(it, o.owner, o.color, || approved_at(it, head)) {
@@ -184,10 +169,7 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
     }
     // A green critical PR waiting on its validate item has a lander: that item's session.
     let green = o.color == "green";
-    if green && !r.validating.is_empty() {
-        return None;
-    }
-    if head.is_empty() || unrecorded {
+    if (green && !r.validating.is_empty()) || head.is_empty() || unrecorded {
         return None;
     }
     if o.cause == "fix-ci" && (stack_held(slug, it) || regate_wait(slug, it, head, p.jobs)) {
@@ -223,6 +205,29 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
         human: &human,
     };
     ask_human(p, it, &o, r, &asked)
+}
+
+/// INFRA (a pr-ci line, or a FAIL of jobs that ran no step or stopped at the image pull): the runners'
+/// red, where fix-ci finds nothing to fix (#3516, #3538 and #3576 spent two tries each). Its failed jobs
+/// are rerun once per head (Err, what it did; Err(None) when the prefetch is stale); a head already rerun
+/// reads FAIL, so a job the code hangs still reaches fix-ci. Ok is the ci the owner is chosen by.
+fn runner_cut<'a>(p: &Pr<'a>, it: &Value, r: &Read) -> Result<&'a str, Option<String>> {
+    let unrecorded = r.session == "unrecorded";
+    let ci = p.ci;
+    if !(ci == "INFRA"
+        || (ci == "FAIL" && !unrecorded && unstarted_cut(p.slug, it, p.head, p.jobs)))
+    {
+        return Ok(ci);
+    }
+    if !unrecorded {
+        if !r.snap_live(p.slug, it) {
+            return Err(None);
+        }
+        if let Some(l) = infra_rerun(p.slug, it, p.head, p.runs) {
+            return Err(Some(l));
+        }
+    }
+    Ok("FAIL")
 }
 
 /// The leading number of the item's `<owner>_tries` stamp, 0 for none.
