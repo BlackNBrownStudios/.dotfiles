@@ -239,6 +239,15 @@ row_line() { rows "$1" "$2" "$3" all | K="$4" awk -F'\t' '$1 == ENVIRON["K"] && 
 # harness_launcher <harness> -> the wrapper that runs it: its `launcher` in the map, else its own name.
 harness_launcher() { jq -er --arg h "$1" '.harnesses[$h].launcher // $h' "$HARNESSES" 2>/dev/null || echo "$1"; }
 
+# run_types_ok -> rc 0 while DISPATCH_RUN_TYPES passes its check (fleet src/runtypes/check.rs), said once per change of the file
+run_types_ok() {
+  local sig="$DISPATCH_RUN_TYPES $(stat -c '%y %s' "$DISPATCH_RUN_TYPES" 2>/dev/null)"   # stat cannot fail the local
+  [ "${_RUN_TYPES_OK:-}" = "$sig" ] && return 0
+  [ "${_RUN_TYPES_BAD:-}" != "$sig" ] || return 1
+  dispatch_store run-types-check --run-types "$DISPATCH_RUN_TYPES" || { _RUN_TYPES_BAD=$sig; return 1; }
+  _RUN_TYPES_OK=$sig
+}
+
 # harness_source <harness> -> the source its runs spend, its `source` in the map (a row of claude-acct's
 # sources file; claude-acct is the one reader of how much that source has left).
 harness_source() { jq -r --arg h "$1" '.harnesses[$h].source // empty' "$HARNESSES" 2>/dev/null; }

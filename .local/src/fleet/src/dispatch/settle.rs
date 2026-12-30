@@ -320,29 +320,14 @@ pub fn park_ledger(pass: &mut Pass, sess: &str, sids: &str) -> Result<String, St
         .unwrap_or_default())
 }
 
-/// lib/core.sh `harness_profiled`; called by run_label. The harness name a run-type profile lists for
-/// `h`: itself, else its launcher (a map entry like lazer-reserve is profiled by claude-lazer's).
-pub fn harness_profiled(pass: &mut Pass, h: &str) -> Result<String, String> {
-    let rt = pass
-        .profiles
-        .as_ref()
-        .ok_or("harness_profiled: the run-type profiles failed their check")?;
-    let launcher = launcher(pass, h);
-    let found = [h, launcher.as_str()]
-        .into_iter()
-        .find(|c| rt.harness_type(c).is_some())
-        .map(str::to_string);
-    found.ok_or_else(|| format!("harness_profiled: no run type takes {h}"))
-}
-
 /// lib/settle.sh `run_label`; called by P231 (reap_once). The agent's run type, capitalised, for a
 /// line of the log ("Codex"); empty when no profile takes it.
 pub fn run_label(pass: &mut Pass, agent: &str) -> Result<String, String> {
-    let h = harness_profiled(pass, agent).unwrap_or_else(|_| agent.to_string());
+    let launcher = launcher(pass, agent);
     let Some(name) = pass
         .profiles
         .as_ref()
-        .and_then(|rt| rt.harness_type_name(&h))
+        .and_then(|rt| rt.watch_type_name(agent, &launcher))
     else {
         return Ok(String::new());
     };

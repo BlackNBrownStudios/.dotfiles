@@ -460,12 +460,14 @@ pub fn waits_turn(slug: &str, priority: &str) -> Option<String> {
     })
 }
 
-/// The dispatch hold (asked as no session) keeps agent-queue from starting these items itself, at add
-/// or when a start it asked for is taken (events.rs); a failing agent-hold holds. The one place both check it.
+/// The dispatch hold a pass reads (fleet-dispatch's dispatch_hold: the dispatch stage's hold, or a
+/// restore walk reopening sessions) keeps agent-queue from starting these items itself, at add or when
+/// a start it asked for is taken (events.rs); a failing agent-hold holds. The one place both check it.
 pub fn dispatch_held(w: &World, slugs: &str) -> Option<String> {
-    let why = Eval::new(w).hold_pending("dispatch", "");
-    (!why.is_empty())
-        .then(|| format!("agent-queue: dispatch is held ({why}), so {slugs} stays queued for the next dispatch pass"))
+    let why = crate::stage_hold::dispatch_hold(&w.hold_bin, &["--no-caller"]);
+    (!why.is_empty()).then(|| {
+        format!("agent-queue: no start while dispatch is held or a restore runs ({why}), so {slugs} stays queued for the next dispatch pass")
+    })
 }
 
 /// Ask dispatch to start a just-queued item now (an event served on its write, fleet-dispatch-events.path and events.rs): a plan

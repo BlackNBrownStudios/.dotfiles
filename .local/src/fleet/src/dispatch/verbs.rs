@@ -12,8 +12,8 @@ use crate::call::say;
 use crate::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
 use crate::dispatch_constants::{DISPATCH_SKIP_TTL_HOURS, DISPATCH_STARVED_MIN};
 use crate::front::Verb;
+use crate::stage_hold::{hold_bin, stage_held, stage_line, stages};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 
 pub const VERBS: &[(&str, Verb)] = &[
     ("verdicts", |_| lines(verdicts())),
@@ -233,31 +233,9 @@ fn stopped(args: &[String]) -> i32 {
     rc
 }
 
-/// The factory definition's directory ([`agent_core::factory::dir`]), or a held script's `AGENT_FACTORY_DIR`.
-pub(crate) fn definition_dir() -> std::path::PathBuf {
-    #[cfg(test)]
-    if let Some(held) = crate::test_util::calls::var("AGENT_FACTORY_DIR") {
-        return held.into();
-    }
-    agent_core::factory::dir()
-}
-
-/// stage-hold.sh: the pipeline's arrows with an agent-hold resource, as (stage, resource); None while the
-/// factory definition does not load.
-fn arrows() -> Option<Vec<(String, String)>> {
-    let reg = agent_core::stages::read_at(&definition_dir()).ok()?;
-    Some(
-        reg.arrows
-            .into_iter()
-            .filter(|a| !a.hold.is_empty())
-            .map(|a| (a.id, a.hold))
-            .collect(),
-    )
-}
-
 /// `<stage> TAB <held line>` for each held stage of the registry (`registry` alone when it names none).
 fn stage_rows() -> Vec<String> {
-    let all = arrows().unwrap_or_default();
+    let all = stages().unwrap_or_default();
     let ids: Vec<&str> = if all.is_empty() {
         vec!["registry"]
     } else {
@@ -269,20 +247,6 @@ fn stage_rows() -> Vec<String> {
             stage_held(&hold_bin(), s, res, &[]).map(|out| format!("{s}\t{out}"))
         })
         .collect()
-}
-
-pub(crate) fn hold_bin() -> String {
-    std::env::var("STAGE_HOLD_BIN")
-        .ok()
-        .filter(|b| !b.is_empty())
-        .unwrap_or_else(|| "agent-hold".into())
-}
-
-/// STAGE's hold line while it is held, read by BIN with FLAGS (`--for <name>...`, the names a grant knows the caller by).
-pub(crate) fn stage_line(bin: &str, stage: &str, flags: &[&str]) -> Option<String> {
-    let all = arrows().unwrap_or_default();
-    let res = all.iter().find(|(id, _)| id == stage);
-    stage_held(bin, stage, res.map(|(_, r)| r.as_str()), flags)
 }
 
 /// STAGE's hold line while it is held, read by the dispatcher's own hold tool; None while free.
@@ -298,92 +262,4 @@ pub(super) fn held(stage: &str) -> bool {
 /// Whether hold RES is free for every caller; an agent-hold that cannot answer reads as held.
 pub(super) fn hold_free(res: &str) -> bool {
     stage_held(&hold_bin(), res, Some(res), &["--no-caller"]).is_none()
-}
-
-/// stage-hold.sh `stage_held`: the stage's hold line while it is held (a registry that names no hold for
-/// it, or an agent-hold that cannot answer, reads as held), None while it is free.
-fn stage_held(bin: &str, stage: &str, res: Option<&str>, flags: &[&str]) -> Option<String> {
-    let Some(res) = res else {
-        return Some(format!(
-            "held: {stage} since - by stage-registry: the pipeline of {}/factory.json names no hold for it, so its switch cannot be read",
-            definition_dir().display()
-        ));
-    };
-    let out = crate::output(
-        Command::new(bin)
-            .args(["check", res])
-            .args(flags)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
-    );
-    match out {
-        Ok(o) if o.status.success() => None,
-        out => {
-            let text = out.map(|o| {
-                String::from_utf8_lossy(&o.stdout)
-                    .trim_end_matches('\n')
-                    .to_string()
-            });
-            Some(match text {
-                Ok(t) if !t.is_empty() => t,
-                _ => format!("held: {res} since - by agent-hold: agent-hold check {res} failed, so the switch cannot be read"),
-            })
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_stage_with_no_hold_in_the_registry_reads_as_held_with_why() {
-        let l = stage_held(&hold_bin(), "registry", None, &[]).unwrap();
-        assert!(
-            l.starts_with("held: registry since - by stage-registry: "),
-            "{l}"
-        );
-        assert!(l.ends_with("names no hold for it, so its switch cannot be read"));
-    }
-
-    #[test]
-    fn a_hold_check_that_fails_reads_as_held_and_one_that_says_nothing_is_named() {
-        let dir = std::env::temp_dir().join(format!("dverbs-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let bin = dir.join("hold");
-        std::fs::write(
-            &bin,
-            "#!/bin/sh\n[ \"$2\" = loud ] && echo 'held: loud since 1 by me: why'\nexit 1\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
-        std::env::set_var("STAGE_HOLD_BIN", &bin);
-        assert_eq!(
-            stage_held(&hold_bin(), "s", Some("loud"), &[]).as_deref(),
-            Some("held: loud since 1 by me: why")
-        );
-        assert_eq!(
-            stage_held(&hold_bin(), "s", Some("quiet"), &[]).as_deref(),
-            Some("held: quiet since - by agent-hold: agent-hold check quiet failed, so the switch cannot be read")
-        );
-        std::env::remove_var("STAGE_HOLD_BIN");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn the_registry_names_each_stage_with_a_hold() {
-        let fixture = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../tests/fixtures/factory/factory"
-        );
-        std::env::set_var("AGENT_FACTORY_DIR", fixture);
-        assert_eq!(
-            arrows().unwrap(),
-            ["promote", "dispatch", "land"].map(|s| (s.to_string(), s.to_string()))
-        );
-        std::env::set_var("AGENT_FACTORY_DIR", std::env::temp_dir().join("dflow-none"));
-        assert_eq!(arrows(), None);
-        std::env::remove_var("AGENT_FACTORY_DIR");
-    }
 }

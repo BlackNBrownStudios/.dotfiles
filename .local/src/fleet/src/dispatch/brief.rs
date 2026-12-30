@@ -126,7 +126,7 @@ pub(super) fn merge_approved(it: &Value, head: &str) -> Option<String> {
 
 /// Whether the human's answer is approve: the word alone, bar case, closing punctuation and the
 /// prefix of an answer typed in a session.
-pub(super) fn approve_said(said: &str) -> bool {
+pub(crate) fn approve_said(said: &str) -> bool {
     let said = said.strip_prefix("in session: ").unwrap_or(said);
     Ere::new(r"^[[:space:]]*approved?[[:space:][:punct:]]*$").is_match(&said.to_lowercase())
 }
