@@ -19,7 +19,7 @@ const TASK_TRANSCRIPT_EVENTS = 60;
 
 // A state word's hue (hub_core tasks Row::state_word, else task_page's item words).
 const TASK_STATE_HUE = { doing: "--b-working", running: "--b-working", "on a PR": "--b-working", done: "--b-done", held: "--b-parked", parked: "--b-parked", dropped: "--muted" };
-const taskChip = (w) => `<span class="chip" style="--c:var(${TASK_STATE_HUE[w] || "--b-chat"})">${esc(w || "unknown")}</span>`;
+const taskChip = (w) => `<span class="chip" style="--c:var(${TASK_STATE_HUE[w] || "--b-chat"})">${esc(w || NO_DATA)}</span>`;
 
 // The parts of section `title` with label `label`.
 const taskParts = (d, title, label) => ((d.sections || []).find((s) => s.title === title)?.parts || []).filter((p) => p.label === label);
