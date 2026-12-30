@@ -10,7 +10,7 @@
 
 CI_BINS_WHY=''  # why the last ci_build failed
 CI_BINS_DIR=''  # where the last ci_build left it
-CI_BINS_MISS='' # the key this pass found no build of, so its other crates do not ask again
+CI_BINS_MISS='' # the key this pass found no build of, so its other staged crates do not ask again
 
 # ci_build <rev> -> 0 with CI_BINS_DIR the kept copy of CI's deploy build of <rev>, fetched when there is none; else 1, and
 # CI_BINS_WHY. Kept in $BUILD_DIR/ci/<key>, for the after round and each later <rev> with the same Rust; the touch marks it
@@ -98,6 +98,9 @@ ci_bins() {
 # shellcheck disable=SC2154 # build_at's locals
 ci_or_kept() {
   local b new=''
+  # An after crate builds minutes after the one before it, so a miss that one found is stale: razer-laptop's round of
+  # 4c746910 missed at 15:29, CI's build landed at 15:34, and the round still compiled hub at 15:35 (2026-12-30, ar-12463).
+  [ "$1" != after ] || CI_BINS_MISS=''
   # shellcheck disable=SC2086 # bins is a list of names
   if ci_bins "$rev" "$BUILD_TREE/target/$rel/release" $bins; then
     for b in $bins; do new+="$crate/target/release/$b"$'\n' CI_TOOK+=" $b "; done
