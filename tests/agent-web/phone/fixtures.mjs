@@ -860,7 +860,7 @@ const testLane = (workflow, runs, suites, { says, tone = "bad", note = null } = 
   table: {
     pre: "t", id: "tst", head: { name: shown("title", workflow.replace(/\.ya?ml$/, "")), count: String(suites.length), tone, ...(says ? { says: shown("note", says) } : {}) },
     view: table(suites.length, TEST_COLS, ["all", "failed", "quarantined", "skipped", "passed"], {}),
-    cols: [{ key: "suite", name: "suite", flex: 16 }, ...vcols(["state", "tier"]), ...vcols(["tests", "failed", "quarantined", "skipped", "time"], ["tests", "failed", "quarantined", "skipped", "time"]).map((c) => (c.key === "failed" ? { ...c, named: true } : c))],
+    cols: [{ key: "suite", name: "suite", flex: 16 }, { key: "state", name: "state", pill: true }, ...vcols(["tier"]), ...vcols(["tests", "failed", "quarantined", "skipped", "time"], ["tests", "failed", "quarantined", "skipped", "time"]).map((c) => (c.key === "failed" ? { ...c, named: true } : c))],
     rows: suites.map(laneSuiteRow(runs[0]?.id)),
     ...(suites.length ? {} : { empty: shown("note", `${workflow}: no finished run in the ledger`) }),
   },

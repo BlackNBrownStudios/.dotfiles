@@ -95,7 +95,7 @@ pub fn lane_table(
         head,
         cols: vec![
             Col::new("suite", "suite", false, 0).flex(16),
-            Col::new("state", "state", false, 1),
+            Col::new("state", "state", false, 1).pill(),
             Col::new("tier", "tier", false, 4),
             Col::new("tests", "tests", true, 3),
             Col::new("failed", "failed", true, 2).named(),

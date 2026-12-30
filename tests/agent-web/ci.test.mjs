@@ -487,7 +487,7 @@ const ttable = (o = {}) => ({ q: "", state: "", sort: "", dir: "", total: 2, sho
 const SAYS = "5 tests in 2 suites: 1 failed, 1 skipped, 3 passed";
 const TOTALS = { suites: 2, tests: 5, passed: 3, failed: 1, skipped: 1, failed_suites: 1, time: 2 };
 // A suite as hub-core's lane table describes it (infra::page::suites): keyed by run, tier and file.
-const SCOLS = [{ key: "suite", name: "suite", flex: 16 }, { key: "state", name: "state" }, { key: "tier", name: "tier" },
+const SCOLS = [{ key: "suite", name: "suite", flex: 16 }, { key: "state", name: "state", pill: true }, { key: "tier", name: "tier" },
   ...["tests", "failed", "quarantined", "skipped", "time"].map((key) => ({ key, name: key, num: true, ...(key === "failed" ? { named: true } : {}) }))];
 const tone = (v, t) => (t && t !== "plain" ? { v, tone: t } : { v });
 const srowOf = (o = {}, time = "1.25s", run = 9) => {
@@ -538,7 +538,7 @@ test("the Tests section draws the run's totals, its picker and each suite", () =
   assert.match(run("testsTiles")(tdata()), /<span class="tl">tests<\/span><span class="tv">5<\/span><span class="ts1">1 failed, 1 skipped<\/span>/);
   assert.equal(run("testsTiles")(tdata({ lanes: [] })), "", "no lane, no tile");
   assert.match(b, /<select data-twin="run" aria-label="CI run of test"><option value="" selected>default \(latest nightly\)<\/option><option value="9">main abc1234 red, [^<]* ago<\/option><option value="8">feat\/x abc1234 green/);
-  assert.match(b, /<tr class="click" data-key="9\|unit\|a\.bats"><td class="wrap"><span class="muted">\+<\/span> a\.<wbr>bats<\/td><td class="bad">failed<\/td><td>unit<\/td><td class="n">4<\/td><td class="n bad">1<\/td><td class="n muted">0<\/td><td class="n muted">1<\/td><td class="n">1.25s<\/td><\/tr>/);
+  assert.match(b, /<tr class="click" data-key="9\|unit\|a\.bats"><td class="wrap"><span class="muted">\+<\/span> a\.<wbr>bats<\/td><td><span class="cchip state bad">Failed<\/span><\/td><td>unit<\/td><td class="n">4<\/td><td class="n bad">1<\/td><td class="n muted">0<\/td><td class="n muted">1<\/td><td class="n">1.25s<\/td><\/tr>/);
   assert.match(b, /<td class="n muted">0<\/td><td class="n">1m<\/td>/);
   assert.doesNotMatch(b, /5 tests in 2 suites/, "a lone lane's counts are the TESTS tile's, never a second line");
 });
@@ -594,13 +594,13 @@ test("the counts of every lane add up in the tests tile and match the lanes' own
 
 test("a suite whose failures are all quarantined is amber, and its tests say quarantined", async () => {
   showTests(tdata({ lanes: [lane({ rows: [srowOf({ failed: 0, quarantined: 1, state: "quarantined", level: "warn" })] })] }));
-  assert.match(tests_.innerHTML, /<td class="wrap"><span class="muted">\+<\/span> a\.<wbr>bats<\/td><td class="warn">quarantined<\/td><td>unit<\/td><td class="n">4<\/td><td class="n muted">0<\/td><td class="n warn">1<\/td>/);
+  assert.match(tests_.innerHTML, /<td class="wrap"><span class="muted">\+<\/span> a\.<wbr>bats<\/td><td><span class="cchip state warn">Quarantined<\/span><\/td><td>unit<\/td><td class="n">4<\/td><td class="n muted">0<\/td><td class="n warn">1<\/td>/);
   cases = cdata([{ name: "held one", fullname: "A.held", result: "quarantined", time: 0.2, message: "Expected 1" }], { quarantined: 1 });
   fire(tests_, "click", { type: "click", target: srow("9|unit|a.bats") });
   await settled();
   assert.match(tests_.innerHTML, /<span class="cchip state warn">Quarantined<\/span> held one/);
   assert.match(tests_.innerHTML, /<div data-tbl="c"><div id="cas-tiles"><div class="kb-tiles stiles kb-scroll">.*<button class="kb-tile" data-ts="quarantined"><span class="tl">quarantined<\/span><span class="tv">1<\/span><\/button>/);
-  assert.match(tests_.innerHTML, /<tr class="sel click" data-key="9\|unit\|a\.bats"><td class="wrap"><span class="muted">-<\/span> a\.<wbr>bats<\/td><td class="warn">/, "the opened suite is marked");
+  assert.match(tests_.innerHTML, /<tr class="sel click" data-key="9\|unit\|a\.bats"><td class="wrap"><span class="muted">-<\/span> a\.<wbr>bats<\/td><td><span class="cchip state warn">/, "the opened suite is marked");
   assert.match(tests_.innerHTML, /<td colspan="8">/, "the detail spans every column");
 });
 
