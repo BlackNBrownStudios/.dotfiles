@@ -23,6 +23,14 @@ fn ctx(name: &str) -> Ctx {
     }
 }
 
+/// The pass over `rows`, panicking with why it stopped.
+fn pass(c: &Ctx, rows: &str) -> (State, Vec<String>) {
+    match upsert_run::run(c, rows, &personal) {
+        Ok(done) => done,
+        Err(Stop::Lock(why) | Stop::Board(why)) => panic!("the pass stopped: {why}"),
+    }
+}
+
 fn personal() -> String {
     "personal".into()
 }
@@ -267,9 +275,7 @@ fn two_open_rows_on_a_key_edit_the_first_and_drop_the_twin_as_its_dup() {
     .ok(" drop ", "")
     .ok(" edit ", "");
     let rows = format!("{SPEND}\t{SPEND} 2026-11-25, z\t#high\n");
-    let Ok((state, _)) = upsert_run::run(&c, &rows, &personal) else {
-        panic!("the pass stopped")
-    };
+    let (state, _) = pass(&c, &rows);
     assert_eq!((state.edited, state.dropped, state.added), (1, 1, 0));
     assert_eq!(s.count("--owner agent drop ar-32 --dup ar-31"), 1);
     assert_eq!(
@@ -293,9 +299,7 @@ fn an_add_a_live_item_refuses_is_owned_and_no_failure() {
         .ok("propose", &format!("{key} since 2026-12-15\n"))
         .on(" add ", 3, "cause:x\tfix-item\trunning\t\n", "");
     let rows = format!("{key}\t{key} since 2026-12-15\t#high\n");
-    let Ok((state, said)) = upsert_run::run(&c, &rows, &personal) else {
-        panic!("the pass stopped")
-    };
+    let (state, said) = pass(&c, &rows);
     assert_eq!(
         (state.owned.clone(), state.failed.len()),
         (vec![key.to_string()], 0)
@@ -314,9 +318,7 @@ fn an_add_a_live_item_refuses_is_owned_and_no_failure() {
         .on("board --json", 1, "", "")
         .ok("propose", &format!("{key} since 2026-12-15\n"))
         .on(" add ", 3, "", "refused\n");
-    let Ok((state, _)) = upsert_run::run(&c, &rows, &personal) else {
-        panic!("the pass stopped")
-    };
+    let (state, _) = pass(&c, &rows);
     assert_eq!(state.failed, [key]);
     drop(s);
     rm(&c);
@@ -340,13 +342,7 @@ fn a_cause_red_again_reopens_its_closed_row_but_an_alarm_below_high_files_anew()
         .ok("propose", "fix(runner): gc is\n")
         .ok(" reopen ", "")
         .ok(" edit ", "");
-    let Ok((state, _)) = upsert_run::run(
-        &c,
-        "fix(runner): gc is\tfix(runner): gc is\t#normal\n",
-        &personal,
-    ) else {
-        panic!("the pass stopped")
-    };
+    let (state, _) = pass(&c, "fix(runner): gc is\tfix(runner): gc is\t#normal\n");
     assert_eq!((state.reopened, state.added), (1, 0));
     assert_eq!(
         s.count("reopen ar-7 --why fleet-bench: fix(runner): gc is red again --drop-hold"),
@@ -364,10 +360,7 @@ fn a_cause_red_again_reopens_its_closed_row_but_an_alarm_below_high_files_anew()
         .ok("board --json", &feed(SPEND_CAUSE))
         .ok("propose", &format!("{SPEND} 1\n"))
         .on(" add ", 6, "", "");
-    let Ok((state, _)) = upsert_run::run(&c, &format!("{SPEND}\t{SPEND} 1\t#normal\n"), &personal)
-    else {
-        panic!("the pass stopped")
-    };
+    let (state, _) = pass(&c, &format!("{SPEND}\t{SPEND} 1\t#normal\n"));
     assert_eq!((state.reopened, state.capped), (0, 1));
     assert_eq!(s.count(" reopen "), 0);
     drop(s);
