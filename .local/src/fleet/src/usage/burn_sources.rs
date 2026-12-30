@@ -184,7 +184,8 @@ pub fn origin<'a>(
 }
 /// Each registry file's newest row per session, file by file: a session in two files is in both.
 pub fn registry_files(sessions: &Path) -> Vec<BTreeMap<String, Value>> {
-    super::registry::files(sessions, "")
+    crate::session_registry::file::files(sessions, "")
+        .unwrap_or_default()
         .iter()
         .map(|f| {
             let mut last = BTreeMap::new();
