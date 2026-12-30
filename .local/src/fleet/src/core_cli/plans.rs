@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::usage;
-use agent_core::paths::base_name;
 use crate::clock::DAY;
+use agent_core::paths::base_name;
 
 /// How deep the stale-dir scan follows links and subdirs, so a link loop ends.
 const MAX_DEPTH: usize = 16; // limit(size): a link loop ends here
@@ -92,7 +92,8 @@ fn archive(args: &[String]) -> i32 {
 /// The run's verdict, recorded as an outcome when a runner (AGENTCTL_NAME) ran it; exit 1 when a
 /// move failed.
 fn report(archived: usize, failed: usize, idle: usize) -> i32 {
-    let words = format!("archived {archived}, {failed} moves failed, {idle} idle open plans listed");
+    let words =
+        format!("archived {archived}, {failed} moves failed, {idle} idle open plans listed");
     let verdict = match (failed, archived) {
         (0, 0) => "NOOP",
         (0, _) => "WORKED",
@@ -261,7 +262,8 @@ impl Janitor {
                 println!("    _archive/{name} exists, left as is");
                 continue;
             }
-            if !self.confirm(&format!("    move {name} -> _archive/{name} ?")) || !self.moved(&d, &dest)
+            if !self.confirm(&format!("    move {name} -> _archive/{name} ?"))
+                || !self.moved(&d, &dest)
             {
                 continue;
             }
@@ -404,8 +406,8 @@ impl Janitor {
             let Some(age) = self.mtime_age(&f).filter(|a| *a > live) else {
                 continue;
             };
-            let has_phases = fs::read_to_string(&f)
-                .is_ok_and(|t| t.lines().any(|l| l.starts_with("## Phases")));
+            let has_phases =
+                fs::read_to_string(&f).is_ok_and(|t| t.lines().any(|l| l.starts_with("## Phases")));
             let Some(n) = left(&f).filter(|n| has_phases && n != "-" && n != "0") else {
                 continue;
             };
@@ -483,7 +485,10 @@ mod tests {
             link_of(&r.join("_archive/old/old.md")).as_deref(),
             Some("../../_live/old.md")
         );
-        assert_eq!(fs::read_to_string(r.join("_archive/old/old.md")).unwrap(), "old");
+        assert_eq!(
+            fs::read_to_string(r.join("_archive/old/old.md")).unwrap(),
+            "old"
+        );
         assert!(r.join("fresh/fresh.md").is_file(), "its age is its plan's");
         assert!(r.join("_live/old.md").is_file() && !r.join("_archive/_live").exists());
         assert_eq!((j.archived, j.failed), (1, 0));
@@ -516,7 +521,10 @@ mod tests {
         );
         assert!(r.join("_archive/gone/done.md").is_file());
         assert!(!exists_or_link(&r.join("_live/alias.md")));
-        assert_eq!(link_of(&r.join("_archive/_live/alias.md")).as_deref(), Some("done.md"));
+        assert_eq!(
+            link_of(&r.join("_archive/_live/alias.md")).as_deref(),
+            Some("done.md")
+        );
         assert!(r.join("_archive/_live/alias.md").is_file());
     }
 
@@ -538,7 +546,10 @@ mod tests {
         let mut j = janitor(r);
         j.finished_live(14);
         assert!(r.join("_live/taken.md").is_file());
-        assert_eq!(fs::read_to_string(r.join("_archive/_live/taken.md")).unwrap(), "other");
+        assert_eq!(
+            fs::read_to_string(r.join("_archive/_live/taken.md")).unwrap(),
+            "other"
+        );
         assert!(!exists_or_link(&r.join("proj/p[1].md")) && r.join("proj/p1.md").is_file());
         assert_eq!(
             link_of(&r.join("_live/alias.md")).as_deref(),
@@ -557,7 +568,11 @@ mod tests {
         plan(&r.join("_live/open.md"), "- [ ] P1 a", 400);
         plan(&r.join("_live/done.md"), "- [x] P1 a (#1)", 400);
         plan(&r.join("_live/young.md"), "- [ ] P1 a", 3);
-        plan(&r.join("_unscoped/loose.md"), "- [x] P1 a (#1)\n- [ ] P2 b", 400);
+        plan(
+            &r.join("_unscoped/loose.md"),
+            "- [x] P1 a (#1)\n- [ ] P2 b",
+            400,
+        );
         plan(&r.join("_archive/gone/shelved.md"), "- [ ] P1 a", 400);
         plan(&r.join("_unscoped/bare.md"), "nothing yet", 400);
         fs::write(

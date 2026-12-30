@@ -3,8 +3,8 @@
 //! the pane taken or opened, and the one pass left on the pass server.
 
 use super::{ledger, routes, sys, Ctx};
-use crate::json::Value;
 use crate::core_cli::telemetry;
+use crate::json::Value;
 use crate::{acct, env_set, which};
 use agent_core::conf::shell_quote;
 use agent_core::session::home;

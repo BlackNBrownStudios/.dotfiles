@@ -28,7 +28,10 @@ pub fn run(args: &[String]) -> i32 {
     let done = match (verb, &a[a.len().min(1)..]) {
         ("precompact", []) => {
             if let Ok(m) = marker() {
-                precompact(&m, &std::io::read_to_string(std::io::stdin()).unwrap_or_default());
+                precompact(
+                    &m,
+                    &std::io::read_to_string(std::io::stdin()).unwrap_or_default(),
+                );
             }
             return 0;
         }
@@ -54,7 +57,11 @@ fn project() -> String {
     let dir = std::env::var("CLAUDE_PROJECT_DIR")
         .ok()
         .filter(|d| !d.is_empty())
-        .or_else(|| std::env::current_dir().ok().map(|d| d.display().to_string()))
+        .or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .map(|d| d.display().to_string())
+        })
         .unwrap_or_default();
     super::project::for_path(project_map::cached().as_deref(), &dir)
 }
@@ -142,7 +149,10 @@ mod tests {
         let m = s.0.join("compact/p.pending");
         precompact(&m, r#"{"reason":"manual"}"#);
         let shown = show(&m);
-        assert!(shown.contains("--- marker contents ---\nreason=manual\nts="), "{shown}");
+        assert!(
+            shown.contains("--- marker contents ---\nreason=manual\nts="),
+            "{shown}"
+        );
         assert!(clear(&m).starts_with("cleared: "));
         assert!(!m.exists());
         assert!(clear(&m).starts_with("no marker to clear: "));

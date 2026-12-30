@@ -119,7 +119,9 @@ fn prefix(tel: Option<&Sourced>, cwd: &str, slug: &str) -> String {
 /// "workflow" and "artifacts" (a CI task's words) kept them for 196 of 3690 items in a week; named
 /// exactly, 3 (ar-857).
 fn dropped_tools(it: &Value, tel: Option<&Sourced>) -> String {
-    let list = tel.and_then(|t| t.var("CLAUDE_AUTO_DROP_TOOLS")).unwrap_or_default();
+    let list = tel
+        .and_then(|t| t.var("CLAUDE_AUTO_DROP_TOOLS"))
+        .unwrap_or_default();
     drop_flag(&list, &key_text(it, "task"))
 }
 

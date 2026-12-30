@@ -106,7 +106,9 @@ fn budget(kind: &str, conf: &[String]) -> Option<u64> {
 /// Whether `dir` is the top of its git work tree.
 fn repo_root(dir: &Path) -> bool {
     let mut git = Command::new("git");
-    git.arg("-C").arg(dir).args(["rev-parse", "--show-toplevel"]);
+    git.arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--show-toplevel"]);
     git.stdin(Stdio::null()).stderr(Stdio::null());
     crate::output(&mut git)
         .ok()
@@ -162,7 +164,11 @@ fn drift_bin() -> PathBuf {
         .flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
         .map(|d| d.join("skill-drift"))
         .find(|f| agent_core::paths::executable(f))
-        .or_else(|| crate::front::local().ok().map(|l| l.join("bin/skill-drift")))
+        .or_else(|| {
+            crate::front::local()
+                .ok()
+                .map(|l| l.join("bin/skill-drift"))
+        })
         .unwrap_or_default()
 }
 
@@ -222,7 +228,9 @@ fn warning(payload: &str) -> Option<String> {
         };
         let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
         if let Some(max) = budget(key, &conf).filter(|m| bytes > *m) {
-            out += &format!("context-guard: {path} ({kind}) is over budget.\n  size {bytes} bytes > {max}\n\n");
+            out += &format!(
+                "context-guard: {path} ({kind}) is over budget.\n  size {bytes} bytes > {max}\n\n"
+            );
             out += "Make room by deleting, not by squeezing: remove what the new text supersedes, merge\n";
             out += "overlapping lines, move detail or history to the doc or memory file it belongs in.\n";
         }
@@ -230,7 +238,9 @@ fn warning(payload: &str) -> Option<String> {
     let wrote = written(input);
     let drift = drift_bin();
     let mut pairs = Vec::new();
-    if agent_core::paths::executable(&drift) && wrote.lines().any(|l| l.chars().count() >= PAIR_MIN_CHARS) {
+    if agent_core::paths::executable(&drift)
+        && wrote.lines().any(|l| l.chars().count() >= PAIR_MIN_CHARS)
+    {
         let real_s = real.to_string_lossy().into_owned();
         let mut cmd = Command::new(&drift);
         cmd.args(["--dups", "--file", &real_s, "--json"]);
@@ -242,7 +252,8 @@ fn warning(payload: &str) -> Option<String> {
         }
     }
     if !pairs.is_empty() {
-        out += &format!("context-guard: {path} restates an instruction another home already holds.\n");
+        out +=
+            &format!("context-guard: {path} restates an instruction another home already holds.\n");
         for p in pairs.iter().take(MAX_DUPS) {
             out += &format!("{p}\n");
         }
@@ -263,7 +274,10 @@ mod tests {
         assert!(glob("*dotfiles*/docs/*.md", "/h/.dotfiles/docs/ops/a.md"));
         assert!(!glob("*dotfiles*/docs/*.md", "/h/code/app/docs/a.md"));
         assert!(glob("*/SKILL.md", "/s/x/SKILL.md"));
-        assert!(glob("*/*dotfiles-private*/.claude/CLAUDE.md", "/h/.dotfiles-private/.claude/CLAUDE.md"));
+        assert!(glob(
+            "*/*dotfiles-private*/.claude/CLAUDE.md",
+            "/h/.dotfiles-private/.claude/CLAUDE.md"
+        ));
         assert!(!glob("*/memory/MEMORY.md", "/memory/MEMORY.md.bak"));
     }
 
@@ -284,7 +298,10 @@ mod tests {
         let w = |s: &str| written(&json::parse(s).unwrap());
         assert_eq!(w(r#"{"content":""}"#), "");
         assert_eq!(w(r#"{"old_string":"a","new_string":"b"}"#), "b");
-        assert_eq!(w(r#"{"edits":[{"new_string":"a"},{"new_string":"b"}]}"#), "a\nb");
+        assert_eq!(
+            w(r#"{"edits":[{"new_string":"a"},{"new_string":"b"}]}"#),
+            "a\nb"
+        );
         assert_eq!(w(r#"{}"#), "");
     }
 }
