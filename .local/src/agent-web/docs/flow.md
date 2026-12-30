@@ -78,6 +78,8 @@ Read from the lease holder's MQTT topics (`summary_dispatch`, `runner_fleet_disp
 
 ### Inbox controls
 
+Hub-core `hub-core/src/flow/inbox.rs` describes the waiting panel: runner state, project switches, partial read errors, columns and triage control markers. `GET /api/tasks/inbox` sends those parts with the filtered task rows and their `detail`. The web draws them through `page.js`; the TUI draws the same parts through `pagedraw.rs`. Each hub retains its approvals and action-table execution.
+
 The inbox panel has Inbox and Dropped views. Edit changes a waiting line's words and preserves its details. Drop moves it into its store's `## Dropped` section with a reason. Dropped shows that saved section, including drops synced from another host; Restore returns a line to its original store. The selected view and its filters stay in the URL.
 
 `GET /api/intake/dropped` reads `notes outbox dropped --json`, `notes inbox dropped --json` (the captures) and each project's `inbox dropped --json` verb with its profile. The shared table uses the `d` query prefix. The read is cached for 60 seconds and cleared by outbox/settings events and intake writes. Failed sources show errors beside the rows that could be read.
@@ -86,6 +88,7 @@ Every write uses the existing action table: `outbox-edit`, `inbox-edit`, `outbox
 
 | Symptom | Check | Action |
 |---|---|---|
+| Waiting rows and controls disagree | Check the shared inbox description and the task rows in the same response | Reload; control targets must index that filtered page |
 | Edit or Restore says no line matches | Another writer changed or restored the displayed line | Reload the view and choose the current line |
 | Dropped lists a source error | The named CLI could not read that store | Run the shown command, fix its reported error, then reload |
 
@@ -101,8 +104,8 @@ Picking a node or link opens its panel head on Work (`agent-web/static/flow.js r
 | Moves grid | Where does work leave or loop back? | `hub-core/src/flow.rs seat_moves` over the pipeline's loops and exits; described by `hub-core/src/flow/figures.rs moves`, drawn by both hubs | 10 min | Rework and drops. The `capped` exit has no writer left (intake has no daily cap), so it counts 0: a removal candidate in the pipeline |
 | Problems fold | What went wrong in 24h? | `hub-core/src/flow.rs problems`, 4 shown (`hub-core/src/flow/figures.rs problem_fold`, drawn by both hubs) | 10 min | Failures by item |
 | Stopped line | Is this runner stopped? | `hub-core/src/flow.rs stop_text`, from `fleet-dispatch stopped --json` in the snapshot | 10 min | A runner stopped by hand |
-| Dispatch now (`#flow/controls`) | What did the last pass do, under which limits? | `hub-core/src/pass_health.rs last` over the synced `pass-steps.jsonl` (host, run time, outcome and gate, starts, slowest step, stops in a row); limits from `headroom.json`; drawn by `agent-web/static/flow-dispatch.js dispatchNow` | read while the panel is open; capacity cached 60 s | A pass the unit stopped before it ended, and on which host, on every machine |
-| Intake panel | What came in and what intake did with it, per hour? | `hub-core/src/intake_trace.rs hours` via `agent-web/src/intake.rs hours`; drawn by `agent-web/static/flow-intake.js intakeHours` | 60 s cache | Intake refusing or not starting work |
+| Dispatch now (`#flow/controls`) | What did the last pass do, under which limits? | `hub-core/src/pass_health.rs last` over the synced `pass-steps.jsonl` (host, run time, outcome and gate, starts, slowest step, stops in a row); limits from `headroom.json`; described by `hub-core/src/flow/controls.rs now`, drawn by both hubs | read while the panel is open; capacity cached 60 s | A pass the unit stopped before it ended, and on which host, on every machine |
+| Intake panel | What came in and what intake did with it, per hour? | `hub-core/src/intake_trace.rs hours` via `agent-web/src/intake.rs hours`; described by `hub-core/src/flow/gates.rs hours`, drawn by `agent-web/static/intake.js intakeHours` and the hub TUI | 60 s cache | Intake refusing or not starting work |
 | Intake trace (`#flow/intake`, was Log's Intake) | Which steps did each line that came in take? | `hub-core/src/intake_trace.rs read` via `agent-web/src/intake.rs get`; drawn by `agent-web/static/intake.js intakeTrace` under the intake panel | kept per window until an `outbox` event or 60 s | A line the gate refused or left for you, and where a line stopped |
 
 ### Below the rail

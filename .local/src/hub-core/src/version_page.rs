@@ -271,7 +271,7 @@ fn row(r: &FeedRow, project: &str, items: &[Item], home: &str, prs: &[Pr]) -> Ro
     }
 }
 
-/// Each app's release of `version`, its page drawn when it has one.
+/// Each app's release of `version`: the cut it shows for it (`release_page::shown_cut`), or `no cut`.
 fn app_releases(apps: &[&App], runs: &[Run], version: &str) -> Vec<AppRelease> {
     apps.iter().map(|a| app_release(a, runs, version)).collect()
 }

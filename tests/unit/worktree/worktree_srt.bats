@@ -23,15 +23,15 @@ make_placeholder_tree() {
 @test "srt placeholders alone do not make a worktree dirty, so it is reapable" {
   make_placeholder_tree
   WT_SRT_MASKS=$MASKS
-  run wt_dirty_count "$WT"
+  run agent-core wt dirty-count "$WT"
   assert_output 0
-  run wt_reap_reason "$WT"
+  run agent-core wt reap-reason "$WT"
   assert_success
 }
 
 @test "with no mask list the same files count as work (fails closed)" {
   make_placeholder_tree
-  run wt_dirty_count "$WT"
+  run agent-core wt dirty-count "$WT"
   assert_output 7 # six files plus the untracked .claude/ directory
 }
 
@@ -42,7 +42,7 @@ make_placeholder_tree() {
   ln -s /dev/null "$WT/.mcp.json"
   : >"$WT/.claude/notes.md"
   WT_SRT_MASKS=$MASKS
-  run wt_dirty_count "$WT"
+  run agent-core wt dirty-count "$WT"
   assert_output 3
 }
 
@@ -92,16 +92,18 @@ stub_srt() {
   stub_srt 'export const DANGEROUS_FILES = [".profile", ".mcp.json"];
 export function getDangerousDirectories() { return [".idea", ".claude/commands"]; }'
   unset WT_SRT_MASKS
-  wt_srt_masks
-  [ "$WT_SRT_MASKS" = $'.profile\n.mcp.json\n.idea\n.claude/commands' ]
+  run agent-core wt srt-masks
+  assert_output $'.profile\n.mcp.json\n.idea\n.claude/commands'
 }
 
 @test "an srt package that cannot be read leaves the list empty" {
   command -v node >/dev/null 2>&1 || skip "node not installed"
   stub_srt 'this is not javascript'
   unset WT_SRT_MASKS
-  wt_srt_masks
-  [ -z "$WT_SRT_MASKS" ]
+  run --separate-stderr agent-core wt srt-masks
+  assert_success
+  assert_output ''
+  [[ "$stderr" == *'no mask list from srt'* ]]
 }
 
 @test "the list is read from the cache until srt's module is replaced" {
@@ -109,18 +111,18 @@ export function getDangerousDirectories() { return [".idea", ".claude/commands"]
   stub_srt 'export const DANGEROUS_FILES = [".profile"];
 export function getDangerousDirectories() { return []; }'
   unset WT_SRT_MASKS
-  wt_srt_masks
-  [ "$WT_SRT_MASKS" = .profile ]
+  run agent-core wt srt-masks
+  assert_output .profile
   # Same module, so the cache answers: a node that fails is never asked.
   mkdir -p "$SANDBOX/broken-node"
   printf '#!/bin/sh\nexit 1\n' >"$SANDBOX/broken-node/node"
   chmod +x "$SANDBOX/broken-node/node"
   unset WT_SRT_MASKS
-  PATH="$SANDBOX/broken-node:$PATH" wt_srt_masks
-  [ "$WT_SRT_MASKS" = .profile ]
+  PATH="$SANDBOX/broken-node:$PATH" run agent-core wt srt-masks
+  assert_output .profile
   stub_srt 'export const DANGEROUS_FILES = [".mcp.json"];
 export function getDangerousDirectories() { return []; }'
   unset WT_SRT_MASKS
-  wt_srt_masks
-  [ "$WT_SRT_MASKS" = .mcp.json ]
+  run agent-core wt srt-masks
+  assert_output .mcp.json
 }

@@ -26,6 +26,20 @@ fn agent(call: &Call) -> &str {
     }
 }
 
+/// Whether the agent's `tools` grant `key`. An absent key is opencode's own default, which is
+/// permissive: read it as granted. A present one is read by Python's truth, as the bash adapter
+/// did (`bool(tools.get(k, True))`): null, false, 0, "", [] and {} grant nothing.
+fn granted(tools: &Value, key: &str) -> bool {
+    match tools.get(key) {
+        None => true,
+        Some(Value::Null | Value::Bool(false)) => false,
+        Some(Value::Str(s)) => !s.is_empty(),
+        Some(Value::Arr(a)) => !a.is_empty(),
+        Some(Value::Obj(o)) => !o.is_empty(),
+        Some(v) => v.as_f64() != Some(0.0),
+    }
+}
+
 pub(super) fn supports(call: &Call) -> Result<(), String> {
     let (file, name) = (config(), agent(call));
     let Some(cfg) = std::fs::read_to_string(&file)
@@ -40,15 +54,7 @@ pub(super) fn supports(call: &Call) -> Result<(), String> {
         return Err(format!("opencode.json defines no agent '{name}'. Define it (with grants matching the role) before running this role on opencode."));
     };
     let tools = a.at("tools");
-    // An absent key is opencode's own default, which is permissive: read it as granted.
-    let granted = |k: &str| match tools.get(k) {
-        None => true,
-        Some(v) => {
-            !matches!(v, Value::Null | Value::Bool(false))
-                && v.as_f64() != Some(0.0)
-                && v.as_str() != Some("")
-        }
-    };
+    let granted = |k: &str| granted(tools, k);
     let shown = match tools {
         Value::Null => "{}".to_string(),
         t => t.to_json(),
@@ -102,4 +108,31 @@ pub(super) fn exec(call: &Call) -> Result<i32, Exit> {
         cmd.stdin(Stdio::from(f));
     }
     Ok(replace(cmd))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tools(t: &str) -> Value {
+        json::parse(t).unwrap()
+    }
+
+    #[test]
+    fn an_empty_array_grants_nothing() {
+        assert!(!granted(&tools(r#"{"bash":[]}"#), "bash"));
+    }
+
+    #[test]
+    fn an_empty_object_grants_nothing() {
+        assert!(!granted(&tools(r#"{"write":{}}"#), "write"));
+    }
+
+    #[test]
+    fn a_real_grant_and_an_absent_key_are_granted() {
+        let t = tools(r#"{"bash":true,"edit":false}"#);
+        assert!(granted(&t, "bash"));
+        assert!(!granted(&t, "edit"));
+        assert!(granted(&t, "write"));
+    }
 }

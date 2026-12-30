@@ -1,16 +1,17 @@
 //! Log's "Sessions with a time record": the sessions a day-log record's `bench` lists, each with
 //! the hours it worked, waited and stalled, its merges, CI reds and peak context. `fleet-bench
 //! sessions --json` writes them into the record; this reads them as a table on the shared table
-//! (docs/dashboards.md rule 7), so the day's sessions filter by phase, state and name.
+//! (docs/dashboards.md rule 7), so the day's sessions filter by phase, state and name, and
+//! describes it once (`section`): hub-tui `pagedraw.rs` and agent-web `page.js` draw it.
 
 use crate::display::Shown;
-use crate::table::{Row, Val};
+use crate::table::{Row, Summary, Val};
+use crate::view::{Cell, Col, Head, Part, Row as ViewRow, Section, Table, Tone};
 use crate::vocab::Level;
-use serde::Serialize;
 use serde_json::Value;
 
 /// One session of the record's `bench.sessions`. Every figure may be missing in an older record.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BenchSession {
     /// The tmux target, `lab/unity-core-playground-agent-4:1`.
     pub target: String,
@@ -29,27 +30,29 @@ pub struct BenchSession {
 
 impl BenchSession {
     /// The row's words: the plan's name, else the plan, else the last part of the target.
-    fn what(&self) -> String {
+    pub fn what(&self) -> String {
         if !self.name.is_empty() {
             return self.name.full().to_string();
         }
-        match self.plan.as_deref().filter(|p| !p.is_empty()) {
+        match self.plan.as_deref() {
             Some(p) => p.to_string(),
             None => self.target.rsplit('/').next().unwrap_or("").to_string(),
         }
     }
 
     /// One entry of `bench.sessions`, field by field: a figure or name of the wrong type is a
-    /// blank one, so an odd field does not drop the session. Only a non-object is no session.
+    /// blank one, so an odd field does not drop the session. The record writes a session with no
+    /// plan as plan `-`, phase `-/-`: both are blank here. Only a non-object is no session.
     fn read(v: &Value) -> Option<Self> {
         let o = v.as_object()?;
         let text = |k: &str| o.get(k).and_then(Value::as_str).map(str::to_string);
+        let known = |k: &str| text(k).filter(|s| !s.trim_matches(['-', '/']).is_empty());
         let num = |k: &str| o.get(k).and_then(Value::as_f64);
         Some(Self {
             target: text("target").unwrap_or_default(),
-            plan: text("plan"),
+            plan: known("plan"),
             name: Shown::default(),
-            phase: text("phase"),
+            phase: known("phase"),
             prs_merged: num("prs_merged"),
             working_h: num("working_h"),
             waiting_h: num("waiting_h"),
@@ -73,7 +76,7 @@ pub fn sessions(rec: &Value) -> Vec<BenchSession> {
         .map(|a| a.iter().filter_map(BenchSession::read).collect())
         .unwrap_or_default();
     for s in &mut ss {
-        if let Some(p) = s.plan.as_deref().filter(|p| !p.is_empty()) {
+        if let Some(p) = s.plan.as_deref() {
             s.name = Shown::name(&crate::plans::named(&crate::plans::path(p)));
         }
     }
@@ -88,7 +91,7 @@ pub fn sessions(rec: &Value) -> Vec<BenchSession> {
 /// The chips are the sessions worth a look: one that stalled, one with a CI red, one that merged.
 impl Row for BenchSession {
     const COLUMNS: &'static [&'static str] = &[
-        "name", "phase", "prs", "working", "waiting", "stalled", "reds", "ctx", "session", "cost",
+        "name", "phase", "prs", "working", "waiting", "stalled", "reds", "ctx", "session",
     ];
     const STATES: &'static [&'static str] = &["all", "merged", "stalled", "red"];
     const FACETS: &'static [&'static str] = &["phase"];
@@ -113,7 +116,6 @@ impl Row for BenchSession {
             "reds" => self.ci_reds.into(),
             "ctx" => self.peak_k.into(),
             "session" => Val::word(&self.target),
-            "cost" => self.cost_usd.into(),
             _ => Val::None,
         }
     }
@@ -138,6 +140,66 @@ impl Row for BenchSession {
         .join("\n")
         .to_lowercase()
     }
+}
+
+/// The columns, each with when it gives way on a narrow terminal; the name takes the room left.
+fn cols() -> Vec<Col> {
+    vec![
+        Col::new("name", "what", false, 0).flex(16),
+        Col::new("phase", "phase", true, 1),
+        Col::new("prs", "PRs", true, 1),
+        Col::new("working", "working", true, 2),
+        Col::new("waiting", "waiting", true, 3),
+        Col::new("stalled", "stalled", true, 4),
+        Col::new("reds", "CI reds", true, 3),
+        Col::new("ctx", "peak ctx", true, 5),
+        Col::new("session", "session", false, 4).capped(30),
+    ]
+}
+
+/// The day's sessions as a section: every row, or the page of them the shared table's `view` keeps.
+pub fn section(rows: &[&BenchSession], view: Option<Summary>) -> Section {
+    let count = view.as_ref().map_or(rows.len(), |v| v.total);
+    Section {
+        id: "sessions",
+        head: Some(Head {
+            count: Some(count.to_string()),
+            ..Head::new("Sessions with a time record", Tone::Plain, None)
+        }),
+        parts: vec![Part::table(Table {
+            pre: "b",
+            id: "lb",
+            hint: "search, or phase:2/4 state:stalled",
+            empty: Some(Shown::note_kept("No sessions.")),
+            cols: cols(),
+            rows: rows.iter().map(|s| row(s)).collect(),
+            view,
+            ..Table::default()
+        })],
+    }
+}
+
+fn row(s: &BenchSession) -> ViewRow {
+    let fig = |n: Option<f64>, unit: &str| n.map_or("-".into(), |n| format!("{n}{unit}"));
+    let tip = |t: &str| (!t.is_empty()).then(|| Shown::note_kept(t));
+    let short = s.target.rsplit('/').next().unwrap_or("");
+    ViewRow::of(vec![
+        Cell {
+            tip: tip(s.plan.as_deref().unwrap_or("")),
+            ..Cell::new(&s.what())
+        },
+        Cell::new(s.phase.as_deref().unwrap_or("-")),
+        Cell::new(&fig(s.prs_merged, "")),
+        Cell::new(&fig(s.working_h, "h")),
+        Cell::new(&fig(s.waiting_h, "h")),
+        Cell::new(&fig(s.stalled_h, "h")),
+        Cell::new(&fig(s.ci_reds, "")),
+        Cell::new(&fig(s.peak_k, "k")),
+        Cell {
+            tip: tip(&s.target),
+            ..Cell::tone(short.strip_suffix(":1").unwrap_or(short), Tone::Dim)
+        },
+    ])
 }
 
 #[cfg(test)]
@@ -181,6 +243,13 @@ mod tests {
             sessions(&json!({})).is_empty(),
             "a record with no bench has no sessions"
         );
+        let dashed = sessions(&json!({"bench": {"sessions": [
+            {"target": "a/b:1", "plan": "-", "phase": "-/-"}]}}));
+        assert_eq!(
+            (dashed[0].what().as_str(), &dashed[0].phase),
+            ("b:1", &None),
+            "the record's dashes are no plan and no phase"
+        );
         let odd = sessions(&json!({"bench": {"sessions": [
             {"target": "a/b:1", "phase": null, "working_h": "n/a", "plan": 4, "cost_usd": 2.0}, 7]}}));
         assert_eq!(
@@ -217,5 +286,36 @@ mod tests {
             "a bare word finds the plan's name"
         );
         assert_eq!(ask("notes-agent", "").1, 1, "and the target");
+    }
+
+    #[test]
+    fn the_section_has_a_cell_for_every_column_and_a_dash_for_a_figure_the_record_lacks() {
+        let keys: Vec<&str> = cols().iter().map(|c| c.key).collect();
+        assert_eq!(
+            keys,
+            BenchSession::COLUMNS,
+            "no sort key without its column"
+        );
+        let ss = sessions(&rec());
+        let (rows, view) = View::new::<BenchSession>("notes-agent", "", "", "").summary(&ss);
+        let s = section(&rows, Some(view));
+        assert_eq!(s.head.as_ref().unwrap().count.as_deref(), Some("3"));
+        let [Part::Table(t)] = &s.parts[..] else {
+            panic!("{s:?}")
+        };
+        let cells: Vec<&str> = t.rows[0].cells.iter().map(|c| c.value.as_str()).collect();
+        let want = [
+            "notes-agent-3:1",
+            "-",
+            "-",
+            "0.2h",
+            "-",
+            "-",
+            "-",
+            "-",
+            "notes-agent-3",
+        ];
+        assert_eq!(cells, want);
+        assert_eq!(cells.len(), keys.len());
     }
 }

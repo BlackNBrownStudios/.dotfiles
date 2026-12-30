@@ -93,46 +93,54 @@ fn run(log: &str, cmd: &[String]) -> std::io::Result<i32> {
         .stdout(Stdio::piped())
         .stderr(std::fs::File::create(&err)?);
     let mut out = OpenOptions::new().append(true).open(log)?;
-    let rc = wait_logged(&mut c, log, &mut out);
+    let (rc, cut) = wait_logged(&mut c, log, &mut out);
     let text = String::from_utf8_lossy(&std::fs::read(&err).unwrap_or_default()).into_owned();
-    for l in text
-        .strip_suffix('\n')
-        .unwrap_or(&text)
-        .split('\n')
-        .filter(|_| !text.is_empty())
-    {
-        writeln!(
-            out,
-            "{}",
-            event("stderr", &format!(",\"text\":{}", json::quote(l)))
-        )?;
-    }
     let _ = std::fs::remove_file(&err);
-    writeln!(
-        out,
-        "{}",
-        event("exit", &format!(",\"rc\":{rc},\"at\":{}", now()))
-    )?;
+    // A log that cannot take even the exit line still exits CMD's status: the caller reads it.
+    if let Err(e) = finish(&mut out, &text, rc, cut) {
+        eprintln!("agent-agy: {log}: no exit line: {e}");
+    }
     Ok(rc)
 }
 
-/// Run `c`, its stdout pumped into `out` and the pane, and give its exit. A log write error still
-/// waits for CMD, so the caller writes what it can: the exit line is the record.
-fn wait_logged(c: &mut Command, log: &str, out: &mut std::fs::File) -> i32 {
+/// CMD's stderr lines, then the exit line. `cut`: the stdout pump's last write failed, maybe mid-line.
+/// A stderr line that fails to write ends the stderr lines but never the exit line: the exit line is
+/// the record agy-result.jq reads. After a failed write the next line starts on a fresh line, so the
+/// cut one is skipped and the exit line still parses.
+fn finish(out: &mut impl Write, stderr: &str, rc: i32, mut cut: bool) -> std::io::Result<()> {
+    let fresh = |cut: bool| if cut { "\n" } else { "" };
+    for l in stderr.lines() {
+        let line = event("stderr", &format!(",\"text\":{}", json::quote(l)));
+        if let Err(e) = out.write_all(format!("{}{line}\n", fresh(cut)).as_bytes()) {
+            eprintln!("agent-agy: a stderr line: {e}");
+            cut = true;
+            break;
+        }
+        cut = false;
+    }
+    let exit = event("exit", &format!(",\"rc\":{rc},\"at\":{}", now()));
+    out.write_all(format!("{}{exit}\n", fresh(cut)).as_bytes())
+}
+
+/// Run `c`, its stdout pumped into `out` and the pane, and give its exit and whether a log write
+/// failed (its line maybe cut). A log write error still waits for CMD, so the caller writes what it
+/// can: the exit line is the record.
+fn wait_logged(c: &mut Command, log: &str, out: &mut std::fs::File) -> (i32, bool) {
     match crate::spawn(c) {
         Ok(mut child) => {
-            if let Err(e) = pump(
+            let pumped = pump(
                 child.stdout.take().expect("piped"),
                 out,
                 &mut std::io::stdout(),
-            ) {
+            );
+            if let Err(e) = &pumped {
                 eprintln!("agent-agy: {log}: {e}");
             }
-            child.wait().map_or(1, rc_of)
+            (child.wait().map_or(1, rc_of), pumped.is_err())
         }
         Err(e) => {
             eprintln!("agent-agy: {}: {e}", c.get_program().to_string_lossy());
-            crate::exec_rc(&e)
+            (crate::exec_rc(&e), false)
         }
     }
 }
@@ -146,6 +154,10 @@ fn pump(
     let mut reader = BufReader::new(stdout);
     let mut buf = Vec::new();
     while reader.read_until(b'\n', &mut buf).is_ok_and(|n| n > 0) {
+        // A last line cut short by a kill is ended here, so the lines appended after it stay whole.
+        if !buf.ends_with(b"\n") {
+            buf.push(b'\n');
+        }
         out.write_all(&buf)?;
         let text = String::from_utf8_lossy(&buf);
         // A closed pane (EPIPE; Rust ignores SIGPIPE) is dropped, so the log keeps its exit line.
@@ -272,6 +284,87 @@ mod tests {
         let mut log = Vec::new();
         pump(src.as_bytes(), &mut log, &mut Closed).unwrap();
         assert_eq!(String::from_utf8(log).unwrap(), src);
+    }
+
+    /// A log that refuses its first `fail` writes, as a full disk does, then keeps what comes.
+    struct Flaky {
+        fail: usize,
+        kept: Vec<u8>,
+    }
+    impl Write for Flaky {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            if self.fail > 0 {
+                self.fail -= 1;
+                // half the line lands, then the write fails, as ENOSPC mid-line does
+                self.kept.extend_from_slice(&b[..b.len() / 2]);
+                return Err(std::io::ErrorKind::StorageFull.into());
+            }
+            self.kept.extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_failed_stderr_write_still_writes_the_exit_line() {
+        let mut log = Flaky {
+            fail: 1,
+            kept: Vec::new(),
+        };
+        finish(&mut log, "first\nsecond\n", 7, false).unwrap();
+        let text = String::from_utf8(log.kept).unwrap();
+        let last = text.lines().last().unwrap();
+        assert!(
+            last.starts_with(r#"{"event":"exit","rc":7,"at":"#),
+            "{text}"
+        );
+        assert!(
+            json::parse(last).is_some(),
+            "the exit line is glued to a cut line: {text}"
+        );
+        // negative control: a log that takes every write keeps each stderr line, then the exit
+        let mut ok = Flaky {
+            fail: 0,
+            kept: Vec::new(),
+        };
+        finish(&mut ok, "first\nsecond\n", 7, false).unwrap();
+        let text = String::from_utf8(ok.kept).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], r#"{"event":"stderr","text":"first"}"#);
+        assert_eq!(lines[1], r#"{"event":"stderr","text":"second"}"#);
+        assert!(lines[2].starts_with(r#"{"event":"exit","rc":7,"at":"#) && lines.len() == 3);
+    }
+
+    #[test]
+    fn after_a_cut_stdout_write_the_exit_line_starts_fresh() {
+        let mut log = Flaky {
+            fail: 0,
+            kept: b"{\"event\":\"res".to_vec(),
+        };
+        finish(&mut log, "", 1, true).unwrap();
+        let text = String::from_utf8(log.kept).unwrap();
+        let last = text.lines().last().unwrap();
+        assert!(
+            json::parse(last).is_some_and(|v| v.str_at("event") == "exit"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_cut_last_stdout_line_is_ended_so_the_exit_line_stays_whole() {
+        let mut log = Vec::new();
+        pump(
+            "{\"event\":\"init\"}\n{\"event\":\"resu".as_bytes(),
+            &mut log,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(log).unwrap(),
+            "{\"event\":\"init\"}\n{\"event\":\"resu\n"
+        );
     }
 
     /// A dir under the temp dir with an entry last touched two days ago, `old`, and a fresh one.

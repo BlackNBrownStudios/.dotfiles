@@ -144,6 +144,8 @@ load 'common'
   agent-queue set p ask="$id" row=game:gm-4 >/dev/null
   for f in f1 f2; do agent-queue add --project game --slug "$f" --after p "follows p" >/dev/null; agent-queue set "$f" row=game:gm-1${f#f} >/dev/null; done
   agent-queue add --project game --slug g1 --after f1 "follows f1" >/dev/null
+  # a machine filer's item with no row, which no return files one for (a hand add gets one, ar-12084)
+  agent-queue set g1 from=auto:plans >/dev/null
   agent-queue add --project game --slug other "unrelated" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
