@@ -555,7 +555,6 @@ fn tag_kind_tells_row_state_from_topics() {
         "tier/2",
         "tier3",
         "of/tr-37",
-        "worker/fleet",
         "why/upkeep",
         "owner/agent",
         "requested",

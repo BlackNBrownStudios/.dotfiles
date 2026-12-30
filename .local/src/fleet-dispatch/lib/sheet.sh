@@ -16,9 +16,9 @@ sheet_join() {
   sheet_of[$1/$2]=$aid
 }
 
-# sheet_row <profile> <project> <row id> <row body> [detail line]... -- hand the agent row to the human in place
+# sheet_row <profile> <project> <row id> [detail line]... -- hand the agent row to the human in place
 # (sheet.rs to_human). rc 1 when notes would not retag it.
-sheet_row() { dispatch_store sheet-row --profile "$1" --project "$2" --id "$3" --body "$4" -- "${@:5}"; }
+sheet_row() { dispatch_store sheet-row --profile "$1" --project "$2" --id "$3" -- "${@:4}"; }
 
 # sheet_dead <profile> <project> <row id> <dead gate> <why> <board json> -- a row on a dead #ask/ gate no answer will
 # settle joins its board's decision sheet, recommended sheet, the dead gate off in the same write, so the human decides

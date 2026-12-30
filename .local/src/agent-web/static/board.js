@@ -129,7 +129,7 @@ function bSay(msg, bad = false) { bst.msg = msg; bst.bad = bad; renderBoard(); }
 const bPend = (verb, r) => `board:${verb}:${bSel(r)}`;
 // The opened row, under its line in the table: its whole text and tags, then its actions.
 function bRow(r, i) {
-  const tags = [r.version, r.tier && "tier " + r.tier, r.worker && "worker " + r.worker,
+  const tags = [r.version, r.tier && "tier " + r.tier,
     r.size && "size " + r.size, r.ask && "#ask", ...(r.tags || []).map((t) => "#" + t)]
     .filter(Boolean).map((t) => `<span class="qtag">${esc(t)}</span>`).join("");
   const meta = [
