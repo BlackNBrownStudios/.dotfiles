@@ -107,10 +107,15 @@ fn why(c: &Ctx, def: &Factory) -> Gate<(Option<String>, Facts)> {
         paths: files.lines().map(str::to_string).collect(),
         reviewed: Some(false),
         verdict: Some(LAND_READY.into()),
+        unproven: Some(!c.of("trainee").is_empty()),
         ..c.gate_facts()
     };
     let mut seen = Seen::default();
     let rule = route(c, def, &mut facts, &mut seen)?;
+    if lands_unproven(rule, &facts) {
+        // gate: al-validate-gate
+        return fail("validate", format!("#{pr} is the run of a free model model-lane has not promoted for its class ({}), and no land rule in the factory definition sends it to review", c.of("trainee")));
+    }
     if rule.stage == DONE {
         println!("validate: {level} work, no second agent needed");
         return Ok((None, facts));
@@ -134,6 +139,12 @@ fn why(c: &Ctx, def: &Factory) -> Gate<(Option<String>, Facts)> {
         why = format!("{why}, one in {n}");
     }
     Ok((Some(why), facts))
+}
+
+/// A rule that lands an unproven run with no review: refused, so a definition that names no rule for `unproven`
+/// fails closed rather than landing a free model's work unread.
+fn lands_unproven(rule: &Route, facts: &Facts) -> bool {
+    rule.stage == DONE && facts.unproven == Some(true) && facts.reviewed != Some(true)
 }
 
 /// What a rule read that the landing reads only when a rule names it: the label gate-guard names, when the PR has it.
@@ -404,4 +415,32 @@ fn ruled(c: &Ctx, (vslug, vit): (&str, &Value), sha: String, desc: String) -> Ga
         desc,
         fix,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn to(stage: &str) -> Route {
+        Route {
+            stage: stage.into(),
+            when: Default::default(),
+            why: None,
+        }
+    }
+
+    #[test]
+    fn an_unproven_run_never_lands_unreviewed() {
+        let on = |unproven, reviewed| Facts {
+            unproven,
+            reviewed,
+            ..Facts::default()
+        };
+        assert!(lands_unproven(&to(DONE), &on(Some(true), Some(false))));
+        // NEGATIVE CONTROL: to review, after a pass, a promoted run, or an unread fact, it is no hit
+        assert!(!lands_unproven(&to(REVIEW), &on(Some(true), Some(false))));
+        assert!(!lands_unproven(&to(DONE), &on(Some(true), Some(true))));
+        assert!(!lands_unproven(&to(DONE), &on(Some(false), Some(false))));
+        assert!(!lands_unproven(&to(DONE), &on(None, Some(false))));
+    }
 }

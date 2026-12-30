@@ -1,8 +1,9 @@
-//! `fleet-dispatch direct-land <slug> [--rc <n>]`: the tail of a direct run (gateway.rs),
+//! `fleet-dispatch direct-land <slug> [--rc <n>]`: the tail of every sandboxed run (gateway.rs),
 //! outside its sandbox, in its worktree, given the run's exit status. The diff a run that ended
 //! clean left is committed on the worktree's branch, pushed, opened as a PR and landed by agent-land
-//! once checks that ran are green (--ran-checks), with no review; agent-land records the PR on the
-//! item and closes its row. A run that exited non-zero, no diff, a diff on GUARDED paths or a protected file, or a
+//! once checks that ran are green (--ran-checks): with no review for a pair model-lane promoted for
+//! the class (the item's `direct:`), after a second agent's review for one it has not (its
+//! `trainee:`, the land rules' `unproven`); agent-land records the PR on the item and closes its row. A run that exited non-zero, no diff, a diff on GUARDED paths or a protected file, or a
 //! commit, push, PR or landing that fails closes the PR and sends the row back (`back`); a PR that
 //! merged before agent-land failed stays.
 
@@ -11,6 +12,7 @@ use crate::ask::sys::{run, Opt};
 use crate::call::say;
 use crate::ere::Ere;
 use crate::json::Value;
+use std::path::Path;
 
 /// Paths a direct run's diff may not touch, as an ERE on the repo-relative path. Its commit runs
 /// the repo's hooks outside the sandbox and lands on its CI, so a diff that edits either would run
@@ -49,6 +51,17 @@ pub(super) fn linked_base() -> Option<String> {
     let mut l = dirs.lines();
     let (gitdir, common) = (l.next().unwrap_or(""), l.next().unwrap_or(""));
     (!gitdir.is_empty() && !common.is_empty() && gitdir != common).then_some(head)
+}
+
+/// The kind of no-diff the run declared in `file`'s first line, the file then removed so it never
+/// counts as the run's diff; empty with no file.
+pub(super) fn take_no_diff(file: &Path) -> &'static str {
+    if !file.is_file() {
+        return "";
+    }
+    let text = std::fs::read(file).unwrap_or_default();
+    let _ = std::fs::remove_file(file);
+    super::trainee::no_diff_kind(text.split(|b| *b == b'\n').next().unwrap_or_default())
 }
 
 /// Put the worktree back at its base, saying so, as `verb`, when it cannot.
@@ -129,14 +142,17 @@ fn guarded(names: &str, hooks: Option<&str>) -> Vec<String> {
 
 struct Run<'a> {
     slug: &'a str,
+    /// The run's `harness:model`.
     drc: String,
+    /// model-lane has not promoted the pair for the item's class, so its PR waits on a review.
+    unproven: bool,
     base: String,
 }
 
 impl Run<'_> {
     /// direct_back: the row back on claude, the note saying why (agent-queue move reads the running
     /// -> queued step as a redo on the run, which model-lane counts), and the worktree back at its
-    /// base so wt reaps it; its `direct:` stays, so no ladder run takes it again (row_why).
+    /// base so wt reaps it; its `direct:` or `trainee:` stays, so no ladder run takes it again (row_why).
     fn back(&self, why: &str) -> i32 {
         let note = format!("note=direct run {} did not land: {why}", self.drc);
         let sent = sys::queue_quiet(sys::queue(&[
@@ -186,9 +202,12 @@ pub fn direct_land_verb(args: &[String]) -> i32 {
         say(TOOL, &format!("direct-land: no queue item {slug}"));
         return 1;
     };
-    let drc = super::key_text(&it, "direct");
+    let (drc, unproven) = match super::key_text(&it, "direct") {
+        d if !d.is_empty() => (d, false),
+        _ => (super::key_text(&it, "trainee"), true),
+    };
     if drc.is_empty() {
-        say(TOOL, &format!("direct-land: no direct run took {slug}"));
+        say(TOOL, &format!("direct-land: no sandboxed run took {slug}"));
         return 2;
     }
     let state = super::shell_text(it.at("state"));
@@ -207,21 +226,42 @@ pub fn direct_land_verb(args: &[String]) -> i32 {
         say(TOOL, &format!("direct-land: {here} is no linked worktree"));
         return 1;
     };
-    let r = Run { slug, drc, base };
+    let r = Run {
+        slug,
+        drc,
+        unproven,
+        base,
+    };
+    // Read and removed before anything is staged, so it never counts as the run's diff.
+    let nodiff = take_no_diff(Path::new(".no-diff"));
     if rc != "0" {
+        if unproven {
+            return r.reject_empty(&it, nodiff);
+        }
         return r.back(&format!(
             "the run exited {rc} (a timeout, crash or provider error)"
         ));
     }
-    match r.open_pr(&it) {
+    match r.open_pr(&it, nodiff) {
         Ok(pr) => r.land(&pr, &here),
         Err(code) => code,
     }
 }
 
 impl Run<'_> {
+    /// An unproven run that left no diff or did not end clean: the trainee reject, which files the
+    /// run's outcome by what its .no-diff declared or what ended its session (a provider end holds
+    /// the source), and sends the row back on claude; then the worktree back at its base.
+    fn reject_empty(&self, it: &Value, nodiff: &str) -> i32 {
+        let rc = super::trainee_verbs::reject_empty(self.slug, it, nodiff);
+        if rc == 0 {
+            restore("direct-land", &self.base);
+        }
+        rc
+    }
+
     /// The run's diff committed, pushed and opened as a PR: its number, or the exit of sending it back.
-    fn open_pr(&self, it: &Value) -> Result<String, i32> {
+    fn open_pr(&self, it: &Value, nodiff: &str) -> Result<String, i32> {
         let Some(branch) = git_out(&["symbolic-ref", "--short", "-q", "HEAD"]) else {
             return Err(self.back("its worktree is on no branch"));
         };
@@ -229,7 +269,15 @@ impl Run<'_> {
             return Err(self.back("its diff could not be staged"));
         }
         if git(&["diff", "--cached", "--quiet"]) == 0 {
-            return Err(self.back("it left no diff"));
+            if self.unproven {
+                return Err(self.reject_empty(it, nodiff));
+            }
+            let said = if nodiff.is_empty() {
+                String::new()
+            } else {
+                format!(" (its .no-diff says {nodiff})")
+            };
+            return Err(self.back(&format!("it left no diff{said}")));
         }
         let names = git_out(&[&crate::ask::consent::NAMES[..], &["--cached"]].concat());
         let hooks = git_out(&["config", "--local", "core.hooksPath"]);
@@ -247,7 +295,7 @@ impl Run<'_> {
         if git(&["push", "-q", "-u", "origin", &branch]) != 0 {
             return Err(self.back(&format!("the push of {branch} failed")));
         }
-        let body = super::ladder::direct_pr_body(it, &self.drc, &row_key(it));
+        let body = super::ladder::direct_pr_body(it, &self.drc, &row_key(it), self.unproven);
         let words = [
             "gh", "pr", "create", "--head", &branch, "--title", &title, "--body", &body,
         ];
@@ -271,14 +319,14 @@ impl Run<'_> {
         let slug = self.slug;
         let lrc = crate::land::landing::land(pr, slug);
         if lrc == 0 {
-            let drc = &self.drc;
+            let (drc, how) = (&self.drc, if self.unproven { "" } else { " with no review" });
             say(
                 TOOL,
-                &format!("direct-land: {slug} landed as #{pr}, by {drc} with no review"),
+                &format!("direct-land: {slug} landed as #{pr}, by {drc}{how}"),
             );
             return 0;
         }
-        // The PR waits on its validate item (critical, gate-change or a sampled tier-3 item), whose session lands it.
+        // The PR waits on its validate item (an unproven pair, critical, gate-change or a sampled tier-3 item), whose session lands it.
         if lrc == LAND_WAITS {
             if sys::queue_quiet(sys::queue(&["move", slug, "review"])) != 0 {
                 say(
