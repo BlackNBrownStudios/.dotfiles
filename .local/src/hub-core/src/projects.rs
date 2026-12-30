@@ -697,7 +697,7 @@ pub struct Projects {
     #[serde(deserialize_with = "crate::display::read::notes")]
     pub errors: Vec<Shown>,
     /// The agent board's one count (the feed's `Totals::board`): its open rows, those in Waiting
-    /// included, and the six groups they are in. Every surface draws this one, the
+    /// included, and the groups they are in. Every surface draws this one, the
     /// chain's Board node and the bar's Projects chip among them. None when the feed failed.
     #[serde(default)]
     pub board: Option<BoardCount>,

@@ -15,7 +15,7 @@
 //! the sheet at the row. This file writes nothing: it hands the app a `tasks::Write`, and a row
 //! edited since the read fails in `notes` and the page re-reads.
 
-use agent_core::board_count::WORKING;
+use agent_core::board_count::STARTED;
 use hub_core::table::View;
 use hub_core::tasks::{self, Feed, Row, Verb, Write};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -441,7 +441,7 @@ fn prio_style(priority: &str, p: Palette) -> ratatui::style::Style {
 fn row(r: &Row, section: String, view: &View, p: Palette) -> Vec<Cell> {
     let tree = view.chip_order::<Row>().is_some();
     let prio = prio_style(&r.priority, p);
-    let tone = if r.state == "doing" || r.in_group() == Some(WORKING) {
+    let tone = if r.state == "doing" || r.in_group() == Some(STARTED) {
         p.good()
     } else {
         Default::default()

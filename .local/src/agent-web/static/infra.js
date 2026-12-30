@@ -39,7 +39,7 @@ const gLink = (uid, text) => grafanaBase() ? `<a class="glink" href="${esc(grafa
 
 // The tab's tables, each with its view keys' prefix in the URL, written from hub_core::infra::page
 // TABLES. The rows, their order, chips, facets and links are hub_core's (machines.rs, ci.rs), which
-// the TUI draws too; this file only draws the Runners cells, and page.js the Machines tab's tables.
+// the TUI draws too; this file only draws the Runners cells, and page.js the tab's described tables (Machines, Waiting).
 const INFRA_TABLES = { space: "sp", machines: "m", pools: "p", runners: "r", queued: "w" };
 // The Providers table's prefix (infra.rs PROVIDERS_PRE), and the lists of a machine's and a pool's
 // page with theirs (infra.rs MACHINE_TABLES, POOL_TABLES), each beside the tab's in the one URL.
@@ -48,37 +48,11 @@ const PROV_PRE = "v";
 const MACHINE_TABLES = { devices: "hd", slots: "hs", running: "hr", pods: "hp", containers: "hc", processes: "hx", sessions: "ha", down: "hw", recent: "hj", alerts: "hl" };
 const POOL_TABLES = { machines: "om", waiting: "ow" };
 
-// One bar per core, in core order, from cc:host_core_busy_ratio; amber past 90% as the cpu meter.
-function coreStrip(cores) {
-  const busyColor = (v) => (v > 0.9 ? "var(--b-stalled)" : "var(--c1)");
-  return `<span class="cores">${cores.map((v, i) => `<i title="cpu ${i}: ${pct(v)}"><b style="height:${(Math.max(0, Math.min(1, v || 0)) * 100).toFixed(0)}%;background:${busyColor(v)}"></b></i>`).join("")}</span>`;
-}
-
-// The cells' hues are `m.level`, hub_core::machines::Machine::levels (the hub draws the same).
 const GIB = 1024 ** 3;
-// A reading as the slots table says it, as hub_core::machine_page::short does: 0, 2.8, 140.
-const short = (v) => (v === 0 ? "0" : v < 100 ? cores1(v) : Math.round(v).toString());
-// `39 of 64G`, or no data unless both are read.
-const gbOf = (used, total) => (used == null || total == null ? NO_DATA : `${Math.round(used / GIB)} of ${Math.round(total / GIB)}G`);
-
-function diskCell(m) {
-  const free = m.disk;
-  if (free == null) return `<td class="n${lvl(m.level.disk)}" title="no disk metrics for this name: nothing alerts on its disk">${NO_DATA}</td>`;
-  return `<td class="n${lvl(m.level.disk)}" title="${esc(`${gbOf(m.disk_avail, m.disk_size)} free`)}">${pct(free)}</td>`;
-}
-
-// hub_core::jobpods::Booked: what the pods on a CI node request, its fuller share and `4.4/32 2.5G/92G`.
 // hub_core::jobpods::cores: one place, halves up as Rust rounds them (toFixed rounds 0.15 down).
 const cores1 = (c) => (Math.round(c * 10) / 10).toFixed(1);
-const bookedShare = (b) => Math.max(b.cpu_alloc > 0 ? b.cpu / b.cpu_alloc : 0, b.mem_alloc > 0 ? b.mem / b.mem_alloc : 0);
-// hub_core::machines::Machine::booked_cell, or - on no CI node.
-// hub_core::jobpods::Booked::cell: `4.4/32 2.5G/92G` taken of its units, bare `1.7 1.2G` on a node with no allocatable read.
-const bookedCell = (m) => {
-  const b = m.booked;
-  if (!b) return "-";
-  if (!(b.cpu_alloc > 0)) return `${cores1(b.cpu)} ${bytes(b.mem)}`;
-  return `${cores1(b.cpu)}/${Math.round(b.cpu_alloc)} ${bytes(b.mem)}/${bytes(b.mem_alloc)}`;
-};
+// A reading as the slots table says it, as hub_core::machine_page::short does: 0, 2.8, 140.
+const short = (v) => (v === 0 ? "0" : v < 100 ? cores1(v) : Math.round(v).toString());
 // The CI POOL block (hub_core::jobpods::Units): its head, a bar of the share taken beside its line,
 // and the TAKEN BY table, every word and cell Rust's so the hub and the waybar hover print the same.
 function poolSection(u) {
@@ -92,8 +66,6 @@ function poolSection(u) {
   return `<div class="cline"><b>${esc(shownFull(u.head))}</b></div><div class="cline">${meter(share, share >= 1 ? "var(--b-stalled)" : "var(--c1)")} ${esc(shownFull(u.line))}</div>` +
     tblPanel(`<tr>${th}</tr>`, rows);
 }
-// hub_core::ci::Next::line: the oldest waiting job that fits the machine, its repo and how long it has waited.
-const nextLine = (x) => `${x.job}${x.repo ? ` (${x.repo})` : ""} ${secs(x.wait)}`;
 const ciRef = (x) => (x.pr ? `${x.repo}#${x.pr}` : x.branch || x.repo || "");
 // A judged cell's class, hub_core's level word: bad and warn colour it, the rest do not.
 const lvl = (l) => (l === "bad" || l === "warn" ? ` ${l}` : l === "neutral" ? " muted" : "");
@@ -103,29 +75,6 @@ const td = (cls, html) => `<td${cls ? ` class="${cls}"` : ""}>${html}</td>`;
 // `l` is the row's links (tblLinks). A label's second field is its header's class.
 // hub_core::host_now::HOT_C, kept equal by its test: a sensor this hot or hotter shows amber.
 const HOT_C = 85;
-// A bar and its percent on one line: the bar takes what the cell leaves, so the number never runs
-// into the next column ("48%67C" when a 100%-wide meter pushed it out).
-const barPct = (bar, v) => `<span class="mp">${bar}<span>${pct(v)}</span></span>`;
-const MACH_COLS = { machine: ["machine"], state: ["state"], booked: ["booked", "n"], cpu: ["cpu now"], "6h": ["6h", "n"], load: ["load", "n"],
-  mem: ["mem"], temp: ["temp", "n"], disk: ["disk free", "n"], running: ["running"], next: ["next"], up: ["up since", "n"] };
-// A machine's state as its pill's level: up is ok, a recent boot or any other state amber, no reading grey.
-const machLevel = (m) => (m.rebooted ? "warn" : m.state === "up" ? "ok" : m.state === NO_DATA ? "neutral" : "warn");
-const MACH_CELLS = {
-  machine: (m, l) => td("", tblLink(l.machine, m.host)),
-  // hub_core::machines::Machine::rebooted: a CI machine's recent boot, amber beside its state.
-  state: (m) => td("", statePill(m.rebooted ? `${m.state}, ${shownFull(m.rebooted)}` : m.state, machLevel(m))),
-  booked: (m) => `<td class="n${lvl(m.level.booked)}"${m.split.length ? ` title="${esc(m.split.map(shownFull).join("\n"))}"` : ""}>${m.booked ? `${meter(bookedShare(m.booked), "var(--c1)")} ` : ""}${bookedCell(m)}${m.off ? ` +${m.off} off` : ""}</td>`,
-  cpu: (m) => td("m", barPct(m.core_busy.length ? coreStrip(m.core_busy) : meter(m.cpu, m.level.cpu === "warn" ? "var(--b-stalled)" : "var(--c1)"), m.cpu)),
-  "6h": (m) => td("n", pct(m.cpu6h)),
-  load: (m) => td(`n${lvl(m.level.load)}`, m.load == null ? "-" : `${m.load.toFixed(1)}/${m.cores ?? "?"}`),
-  mem: (m) => `<td class="m" title="${esc(`mem ${gbOf(m.mem_used, m.mem_total)}`)}">${barPct(meter(m.mem, m.level.mem === "warn" ? "var(--b-stalled)" : "var(--c3)"), m.mem)}</td>`,
-  temp: (m) => td(`n${lvl(m.level.temp)}`, degC(m.temp)),
-  disk: diskCell,
-  running: (m) => td("wrap", esc(m.running.map(shownFull).join(", ")) || "-"),
-  next: (m) => td("wrap", m.next ? esc(nextLine(m.next)) : "-"),
-  up: (m) => td("n muted", m.boot ? when(m.boot) : "-"),
-};
-
 // The CI slots, from hub_core::ci (the one join the TUI and fleet-bench share): each runner
 // with a job and the job it runs and how long against its usual; a late job (past an hour or its
 // usual p90) shows amber.
@@ -139,19 +88,6 @@ const SLOT_CELLS = {
   usual: (r) => td("n muted", secs(r.usual)),
   job: (r) => td("wrap", esc(r.job || "-")),
   ref: (r) => td("muted", esc(ciRef(r))),
-};
-
-const QUEUED_COLS = { job: ["job"], pool: ["pool"], ref: ["ref"], n: ["n", "n"], wait: ["wait", "n"], needs: ["needs"], can: ["can run on"], starts: ["starts"] };
-const QUEUED_CELLS = {
-  job: (q) => td(q.stuck ? "bad" : "", esc(q.job || "-")),
-  pool: (q, l) => td("muted", tblLink(l.pool, q.pool)),
-  ref: (q) => td("muted", esc(ciRef(q))),
-  n: (q) => td("n", q.n),
-  wait: (q) => td("n", secs(q.wait)),
-  needs: (q) => td("muted", esc(q.needs.join(", "))),
-  can: (q) => td("wrap", q.can.length ? q.can.map((f) => `${esc(f.host)} <span class="muted">${esc(f.state)}</span>`).join(", ") : q.needs.length ? (q.hosted ? "GitHub" : "nobody") : "-"),
-  // hub_core::ci::Queued::starts: now, in about its fitting slot's usual time left, or - (no usual).
-  starts: (q) => td("muted", q.starts == null ? "-" : `${q.starts === 0 ? "now" : `in ${secs(q.starts)}`} ${esc(q.at)}`),
 };
 
 // A table of the tab or of an open page: `read()` is its rows and summary, under the view keys
@@ -169,7 +105,6 @@ const infraTable = (name, labels, cells, hint, empty, chips) =>
 const infraN = (name) => { const t = ist.data?.tables?.[name]?.table; return t && tblCount(t); };
 const INFRA_T = {
   runners: infraTable("runners", SLOT_COLS, SLOT_CELLS, "search, or host:razer-laptop pool:unity", "No runner reports."),
-  queued: infraTable("queued", QUEUED_COLS, QUEUED_CELLS, "search, or pool:unity can:razer-laptop", "Nothing waiting."),
 };
 
 // CI runs finished today: hub_core::ci::Day counts the passed, failed and cancelled runs since local
@@ -206,16 +141,6 @@ function runnersSection(ci) {
   if (ci.red.length) html += `<div class="panel">${ci.red.map((r) => `<div class="pr"><span class="chip sm" style="--c:var(--b-needs)">${TONE_WORD.bad}</span><span class="pt">${esc(shownFull(r))}</span></div>`).join("")}</div>`;
   return html + INFRA_T.runners.html();
 }
-// A queue row is a group of jobs (one workflow of a repo and kind, hub_core::ci::Queued), its `n` the
-// jobs in it, so the head says both: "1 workflow, 7 jobs", the jobs only when no filter hides a group.
-function waitingCount(t) {
-  const rows = t?.rows || [], groups = t?.table ? tblCount(t.table) : rows.length;
-  // The jobs are summed over the rows sent, so only a whole unpaged list says them.
-  const jobs = rows.reduce((a, q) => a + (q.n || 0), 0), all = !t?.table || (t.table.shown === t.table.total && !t.table.pager);
-  const g = `${groups} workflow${(t?.table ? t.table.total : rows.length) === 1 ? "" : "s"}`;
-  return all && rows.length ? `${g}, ${jobs} job${jobs === 1 ? "" : "s"}` : g;
-}
-const waitingSection = () => secHead("waiting", "Waiting for a runner", waitingCount(ist.data?.tables?.queued), "", "h3") + INFRA_T.queued.html();
 // Local Unity: the jobs ledger holds its failures, so the head is their count and, while any
 // failed, hub_core's line links them on Jobs (`hub_core::jobs::UNITY_FAILED`); a ledger that could
 // not be read says so, never 0.
@@ -391,8 +316,8 @@ const SCOPE_CELLS = {
 
 // The machine page's lists on the machine's Running panel: the runners' columns but its host.
 const RUN_COLS = Object.fromEntries(Object.entries(SLOT_COLS).filter(([k]) => k !== "host"));
-// Each page list on the shared table under its own view keys (MACHINE_TABLES, POOL_TABLES; infra.rs
-// page_json and pool_json): its columns, cells, search hint and what it says with no row at all.
+// Each machine page list on the shared table under its own view keys (MACHINE_TABLES; infra.rs
+// page_json): its columns, cells, search hint and what it says with no row at all.
 const PAGE_LISTS = {
   machines: {
     devices: [DEVICE_COLS, DEVICE_CELLS, "Its node exporter publishes no hwmon reading."],
@@ -406,14 +331,11 @@ const PAGE_LISTS = {
     recent: [RECENT_COLS, RECENT_CELLS, "No CI job in the archive ran there."],
     alerts: [PAGE_ALERT_COLS, PAGE_ALERT_CELLS, "Nothing firing names it."],
   },
-  pools: {
-    machines: [MACH_COLS, MACH_CELLS, "No machine runs its jobs now."],
-    waiting: [QUEUED_COLS, QUEUED_CELLS, "Nothing waits for it."],
-  },
 };
-const PAGE_T = Object.fromEntries(INFRA_PAGES.map(({ word, tables }) => [word, Object.fromEntries(
-  Object.entries(PAGE_LISTS[word]).map(([name, [cols, cells, empty]]) => [name,
-    infraTab(tables[name], () => pgst.data?.tables?.[name], () => refreshInfra(), cols, cells, "search", empty)]))]));
+// The pool page's two tables are described once in hub-core (`page`, pool_page_of), drawn by page.js.
+const PAGE_T = Object.fromEntries(Object.entries(PAGE_LISTS).map(([word, lists]) => [word, Object.fromEntries(
+  Object.entries(lists).map(([name, [cols, cells, empty]]) => [name,
+    infraTab(INFRA_PAGES.find((p) => p.word === word).tables[name], () => pgst.data?.tables?.[name], () => refreshInfra(), cols, cells, "search", empty)]))]));
 // A page list: its table, or only its empty text when it holds no row at all (no bar over nothing).
 function pageList(d, word, name) {
   const v = d.tables[name];
@@ -483,8 +405,9 @@ function poolChart(h) {
 
 function poolBody(d) {
   let h = `<div class="panel">${d.parts.map(pagePart).join("")}${pageRow("Read", clock(d.at * 1e3))}</div>`;
-  h += secHead("", "Machines", pageN(d, "machines"), "", "h3") + pageList(d, "pools", "machines");
-  h += secHead("", "Waiting", waitingCount(d.tables.waiting), "", "h3") + pageList(d, "pools", "waiting");
+  // Its machines and waiting jobs are hub-core's page (pool_page_of), each under its own keys.
+  viewTables(d.page).forEach((x) => infraPageTable(x, () => pgst.data?.page));
+  h += viewParts(d.page.flatMap((s) => s.parts), ist.open);
   const hist = d.history;
   if (hist) h += secHead("", "7 days", `${hist.readings} reading${hist.readings === 1 ? "" : "s"}`, "", "h3") + poolChart(hist);
   return h;
@@ -516,9 +439,10 @@ function drawInfra() {
   if (!d.ok) { paint(el, strip + head() + stalePanel(ist.err) + errPanel(shownFull(d.error) || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
   const cc = ccIndex(d.instant.cc), t1 = d.at * 1e3;
   let html = strip + head() + stalePanel(ist.err) + `<div class="cline">${overallPill(cc)} <span class="muted">read ${clock(t1)}</span></div>`;
-  viewTables(d.page).forEach(infraPageTable);
-  html += viewPage("infra", d.page, ist.open);
-  html += innerWrap("infra", "ci", runnersSection(d.ci)) + innerWrap("infra", "waiting", waitingSection()) +
+  viewTables(d.page).forEach((x) => infraPageTable(x));
+  // Waiting follows the runners it waits for, in the Runners tab.
+  html += viewPage("infra", d.page.filter((s) => s.id !== "waiting"), ist.open);
+  html += innerWrap("infra", "ci", runnersSection(d.ci)) + viewPage("infra", d.page.filter((s) => s.id === "waiting"), ist.open) +
     innerWrap("infra", "local", localSection(d.ci)) + innerWrap("infra", "providers", providersSection(d.providers));
   paint(el, html, ist.open);
   seekSection();
@@ -540,8 +464,9 @@ function overallPill(cc) {
 // The Machines inner tab's tables (hub_core::infra::page, drawn by page.js), each its tblTab under
 // its prefix, made the first time a read holds it: the tab's bar with its state chips (the tab leads
 // with its tiles), its legend and its repaint.
-const infraFind = (id) => viewTables(ist.data?.page || []).find((x) => x.id === id);
-const infraPageTable = (x) => pageTable(x, "infra", "infra-main", infraFind, () => refreshInfra(), () => renderInfra());
+// `page` reads the sections it is drawn from: the tab's, or an open page's.
+const infraPageTable = (x, page = () => ist.data?.page) => pageTable(x, "infra", "infra-main",
+  (id) => viewTables(page() || []).find((t) => t.id === id), () => refreshInfra(), () => renderInfra());
 const infraPageTabs = () => viewTables(ist.data?.page || []).map((x) => VIEW_TABS.get(x.id)).filter(Boolean);
 
 // A table's search or dropdown in use keeps focus: only that table's rows and chips repaint, and
@@ -549,7 +474,7 @@ const infraPageTabs = () => viewTables(ist.data?.page || []).map((x) => VIEW_TAB
 // An open page's lists stand in for the tab's tables and Providers.
 function infraTabs() {
   const o = infraPage();
-  if (o) return pgst.data ? Object.values(PAGE_T[o.p.word]) : [];
+  if (o) return pgst.data ? [...Object.values(PAGE_T[o.p.word] || {}), ...viewTables(pgst.data.page || []).map((x) => VIEW_TABS.get(x.id)).filter(Boolean)] : [];
   return ist.data ? [...Object.values(INFRA_T), ...infraPageTabs(), PROV_T] : [];
 }
 function renderInfra() {

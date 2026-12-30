@@ -4,7 +4,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), under the settings
 //! trainee.sh exports (trainee_store):
-//! cloud-routed SLUG                      exit 0 when the item is claude's, names no model but cloud, and is tagged cloud-ok (start.sh, queue.sh)
+//! cloud-routed SLUG                      exit 0 when the item is claude's, names no model but cloud, and is tagged cloud-ok (startrun.rs, queue.sh)
 
 use super::op::{verdict, Ops};
 use super::source_gate::{names, Sources};
@@ -515,7 +515,7 @@ impl Router {
 }
 
 /// agent=claude-cloud is what a start recorded, so a re-queued item routes again.
-fn cloud_routed(it: &Value) -> bool {
+pub(super) fn cloud_routed(it: &Value) -> bool {
     let own = matches!(agent(it).as_str(), "claude" | "claude-cloud");
     own && matches!(key_text(it, "model").as_str(), "" | "cloud") && tagged(it, "cloud-ok")
 }

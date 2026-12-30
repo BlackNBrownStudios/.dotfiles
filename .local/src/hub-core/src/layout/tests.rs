@@ -55,6 +55,7 @@ fn each_group_is_one_run_inside_its_site() {
             ("Live", "sessions"),
             ("Record", "log"),
             ("Record", "costs"),
+            ("Record", "scorecard"),
             ("Setup", "settings"),
         ]
     );
@@ -301,7 +302,7 @@ fn the_sites_are_overview_work_agents_ops_one_subject_each() {
         [
             "kblab: kblab",
             "work: home daily reports projects tasks",
-            "agents: flow sessions log costs settings",
+            "agents: flow sessions log costs scorecard settings",
             "ops: alerts infra releases schedules",
         ]
     );
@@ -347,6 +348,11 @@ fn the_sites_are_overview_work_agents_ops_one_subject_each() {
 fn a_bar_label_is_the_digit_and_title_or_the_title_alone() {
     assert_eq!(bar_label("sessions"), "6 Sessions");
     assert_eq!(bar_label("costs"), "8 Costs");
+    assert_eq!(
+        bar_label("scorecard"),
+        "Scorecard",
+        "off the bar: Tab reaches it"
+    );
     assert_eq!(bar_label("settings"), "9 Settings");
     assert_eq!(bar_label("alerts"), "0 Alerts", "the tenth is 0");
     assert_eq!(bar_label("infra"), "Infra", "past the tenth");

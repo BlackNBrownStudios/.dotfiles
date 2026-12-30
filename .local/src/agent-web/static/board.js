@@ -134,7 +134,7 @@ function bRow(r, i) {
     .filter(Boolean).map((t) => `<span class="qtag">${esc(t)}</span>`).join("");
   const meta = [
     `<span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span>`,
-    "owner " + esc(r.owner), r.state === "doing" ? "<b>working</b>" : "",
+    "owner " + esc(r.owner), r.state === "doing" ? "<b>started</b>" : "",
     r.since ? "since " + esc(r.since) : "", r.id ? `<code>${esc(r.id)}</code>` : "",
     r.epic || r.parent ? "epic " + bEpic(r, i) : "",
   ].filter(Boolean).join(", ");

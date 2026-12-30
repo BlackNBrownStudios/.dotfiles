@@ -56,7 +56,6 @@
 .local/bin/gh-app 94
 .local/bin/gh-run-wait 103
 .local/bin/git-store-fsck 71
-.local/bin/hub-figure 75
 .local/bin/knowledge-retired 61
 .local/bin/machine-mode 142
 .local/bin/notes-roll 165
@@ -108,8 +107,6 @@
 .local/src/agent-run/lib/calls.sh 45
 .local/src/agent-run/lib/role.sh 116
 .local/src/agent-run/lib/route.sh 214
-.local/src/agent-web/deploy-check 42
-.local/src/agent-web/seat-check 56
 .local/src/fleet-bench/fleet-bench 227
 .local/src/fleet-bench/lib/core.sh 116
 .local/src/fleet-bench/lib/scorecard.sh 219
@@ -126,7 +123,6 @@
 .local/src/fleet-dispatch/lib/restore.sh 152
 .local/src/fleet-dispatch/lib/row-facts.sh 70
 .local/src/fleet-dispatch/lib/settle.sh 583
-.local/src/fleet-dispatch/lib/start.sh 304
 .local/src/fleet-dispatch/lib/trainee.sh 311
 .local/src/fleet-triage/lib/improve.sh 241
 .local/src/fleet-triage/lib/spent-asks.sh 81
@@ -146,7 +142,6 @@
 .local/src/store-sync/merge-hold.sh 63
 .local/src/store-sync/renumber.sh 104
 .local/src/store-sync/twins.sh 194
-.local/src/tmux/close.sh 43
 .local/src/tmux/fleet.sh 303
 .local/src/tmux/lib/worktree-archive.sh 190
 .local/src/tmux/lib/worktree-done.sh 192
@@ -159,8 +154,5 @@
 .local/src/tmux/panel-lib.sh 139
 .local/src/tmux/projects.sh 197
 .local/src/tmux/pr-viewer.sh 130
-.local/src/tmux/scratch.sh 80
-.local/src/tmux/servers.sh 793
 .local/src/tmux/wind-down.sh 288
 .local/src/tmux/worktree.sh 107
-.local/src/tmux/worlds.sh 116

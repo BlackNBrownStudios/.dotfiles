@@ -33,15 +33,15 @@ What the cockpit is made of and how a key press reaches code. Panel authoring ru
 ## Layers
 
 ```
-server   one per socket   hub, lab, ...      .config/tmux-servers/<world>.conf, servers.sh (tmx)
+server   one per socket   hub, lab, ...      .config/tmux-servers/<world>.conf, tmx (fleet/src/tmx)
   session                                     sessionizer.sh, worktree.sh (wt), editor.sh
     window                                    tags.sh (tmux-tags), window-name.sh
       pane / popup                            panels bound in .tmux.conf
 ```
 
 - `.tmux.conf` is the one binding table. Every `bind` runs a script under `.local/src/tmux/`, `.local/bin/` or a `tmx` verb. `tests/unit/tmux_keys_doc.bats` keeps it equal to the Keys table in `.local/src/tmux/README.md`.
-- `servers.sh` (`tmx`) owns the server layer: `ensure` creates the sessions a manifest declares and are missing, `hop`, `toggle`, `root`, `goto` and `land` move the client, `reload` re-sources `.tmux.conf` on every live world. In a session reached by `goto <host>@<server>` a world key runs on the home machine: the worker records the verb and detaches the client with rc 75, and `land` reads it back and runs it once attached home again.
-- `worlds.sh` (`tmux-world`) is the only reader of the manifests. It never asks tmux, so the answer to "where does this directory belong" is the same whether the world is up or not. First match wins: a manifest-named directory, then any linked worktree (the `@agents` world), then the deepest `@repos`, then the caller's own world. Format and rules: `.config/tmux-servers/README.md`.
+- `tmx` (`.local/src/fleet/src/tmx/`) owns the server layer: `ensure` creates the sessions a manifest declares and are missing, `hop`, `toggle`, `root`, `goto` and `land` move the client, `reload` re-sources `.tmux.conf` on every live world. In a session reached by `goto <host>@<server>` a world key runs on the home machine: the worker records the verb and detaches the client with rc 75, and `land` reads it back and runs it once attached home again.
+- `tmux-world` (`fleet/src/tmx/worlds.rs`) is the only reader of the manifests. It never asks tmux, so the answer to "where does this directory belong" is the same whether the world is up or not. First match wins: a manifest-named directory, then any linked worktree (the `@agents` world), then the deepest `@repos`, then the caller's own world. Format and rules: `.config/tmux-servers/README.md`.
 - `panel-lib.sh` is the floor every panel sources: palette, fzf dialect, geometry classes, `panel_fail` vs `panel_die`, `$TMUX` handling. `_skeleton.sh` is a runnable template.
 - `tests/panels.manifest` has one row per `display-popup` bind (key, kind, geometry, path). Closure with `.tmux.conf` is checked both ways, so a panel without a row fails the fast tier.
 - Rust parts are separate crates under `.local/src/`: `agent-core` (the session layer, a library with no UI), `agent-panel` (the chooser), `hub-core` (view readers), `hub-tui` (the `hub` binary), `agent-web`, `web-kit`, `project-map`. Every view reads sessions through `agent-core`. The binaries are built into `~/.local/bin` by the installer.
@@ -50,7 +50,7 @@ server   one per socket   hub, lab, ...      .config/tmux-servers/<world>.conf, 
 
 ## Data flow for a key
 
-1. `Prefix+f` matches `bind f` in `.tmux.conf`, which opens `display-popup -E` running `tmx sessionize`, which runs `sessionizer.sh`.
+1. `Prefix+f` matches `bind f` in `.tmux.conf`, which opens `display-popup -E` running `sessionizer.sh`; on a client hopped in from another machine it hands the key back with `tmx redirect`.
 2. The script sources `panel-lib.sh`, builds its rows, and renders them in fzf.
 3. On Enter it asks `tmux-world route <dir>` for the world and session, then calls `tmx goto <world> <session>`, which ensures the world and hops the client.
 
@@ -99,6 +99,8 @@ The fleet tools are `agent-queue`, `agent-land`, `agent-ask`, `claude-acct`, `fl
 `agent-sms` (`src/sms/`) and `agent-voice` (`src/voice/`, its one-pane guard `src/pane_guard.rs`) are fleet fronts with no bash: agent-sms reads the allowlisted phones' SMS inbox over adb, here or over ssh to the mac-mini, and agent-voice types a gungan take into a pane through `agent-panel send`.
 
 `notes-roll` and `notes-version-summary` are fleet fronts with no bash (`src/version_notes/`): the roll's tag guard reads the registry and git through `release_state`, and the summary runs the `version-summary` agent through `agentctl-run`.
+
+`hub-figure`, `agent-web-seat-check` and `agent-web-deploy-check` are fleet fronts with no bash: `src/figure.rs` serves a hub figure from a cache it refreshes in the background, and `src/web_check.rs` times every agent-web tab against `.local/src/agent-web/deploy-check.conf` (the seat watch's probe and autopull's check after a restart), reaching agent-web through `src/agent_web.rs`.
 
 ### Rust or bash
 

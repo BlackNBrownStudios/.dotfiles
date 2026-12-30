@@ -1,13 +1,15 @@
 //! A page described once: sections of lines, tiles, switches, tables, charts and folds. Each hub
-//! draws a description with its one drawer (hub-tui `pagedraw.rs`, agent-web `page.js`), so a
-//! figure, a word or a column is written here and nowhere else. Costs is the first page built on it
-//! (`costs::page`).
+//! draws a description with its one drawer (hub-tui `pagedraw.rs`, agent-web `page.js`, and
+//! `markdown` for a file such as the briefing's), so a figure, a word or a column is written here
+//! and nowhere else. Costs is the first page built on it (`costs::page`).
 
 use chrono::{Local, TimeZone};
 use serde::Serialize;
 
 use crate::display::Shown;
 use crate::table::Summary;
+
+pub mod markdown;
 
 /// One section of a page: its layout id (`layout.rs`), its head, and what is under it.
 #[derive(Serialize, Debug, Default)]

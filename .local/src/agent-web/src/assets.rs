@@ -101,6 +101,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("releases.js", JS, include_bytes!("../static/releases.js")),
     ("page.js", JS, include_bytes!("../static/page.js")),
     ("costs.js", JS, include_bytes!("../static/costs.js")),
+    ("scorecard.js", JS, include_bytes!("../static/scorecard.js")),
     ("lanes.js", JS, include_bytes!("../static/lanes.js")),
     ("sessions.js", JS, include_bytes!("../static/sessions.js")),
     ("queue.js", JS, include_bytes!("../static/queue.js")),
@@ -941,7 +942,7 @@ mod tests {
             (
                 "infra.js",
                 "POOL_TABLES",
-                prefixes(&crate::infra::POOL_TABLES),
+                prefixes(&hub_core::infra::page::POOL_TABLES),
             ),
             (
                 "fleet.js",
