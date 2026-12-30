@@ -3,6 +3,9 @@
 //! and mark_row. The native verb (add.rs) parses the call and knows the caller, then runs these steps
 //! once; it starts the item at add and settles an overlap with the record they hand back.
 //!
+//! The hold reads the done items before its lock and again under it only when done/ changed (store::done_stamp):
+//! held over that read, the lock kept every queue reader out past its 1 s wait (ar-12129).
+//!
 //! The lock is let go while notes writes the story row, which can be slow: held, a slow notes stalled
 //! every queue reader (ar-5606). Back under the lock, the slug and its owners are checked again, since
 //! another add may have come in meanwhile; a row this add filed stays for dispatch to promote.
@@ -116,6 +119,12 @@ pub(super) struct Promoted {
     pub row: String,
     pub tags: String,
     pub priority: String,
+}
+
+/// The hold's read of the done items (Add::past), made before its lock.
+struct Past {
+    finished: Option<String>,
+    returned: Option<Promoted>,
 }
 
 impl From<String> for End {
@@ -362,7 +371,15 @@ impl Add<'_> {
     /// its board row instead (add_board_hold).
     /// The time it was added.
     fn hold(&self, land_pull: &dyn Fn() -> bool) -> Step<String> {
+        // The done history is read before the lock: a board row's read opens every done item
+        // (row_last_done, 1.7 s for 22k at load 10, twice) and held the write lock past a reader's
+        // 1 s wait (ar-12129). Under the lock it stands while done/ is unchanged, else is read again.
+        let seen = store::done_stamp(self.dir);
+        let mut past = self.past();
         let lock = self.lock()?;
+        if store::done_stamp(self.dir) != seen {
+            past = self.past();
+        }
         let copies = store::active_copies(self.dir, &self.r.slug);
         if copies.len() > 1 {
             return die(&super::cli::twins(&self.r.slug, &copies));
@@ -371,19 +388,9 @@ impl Add<'_> {
             return die(&format!("already in the queue: {}", self.r.slug));
         }
         owners_held(self.dir, &self.checks())?;
-        // Checked before slug is reused below: an explicit --slug is the same work by name.
-        if !on(self.c, "--repeat") {
-            let text = if self.r.slug_from_text {
-                self.text.as_str()
-            } else {
-                ""
-            };
-            if let Some(why) =
-                addcheck::finished(self.dir, &self.r.slug, text, &self.from, addops::reopened)
-            {
-                eprintln!("agent-queue: {why}");
-                return exit(EX_FINISHED);
-            }
+        if let Some(why) = past.finished {
+            eprintln!("agent-queue: {why}");
+            return exit(EX_FINISHED);
         }
         if self.held_board
             || !self.rows.is_empty()
@@ -392,7 +399,7 @@ impl Add<'_> {
             let rc = self.board_hold(lock)?;
             return exit(rc);
         }
-        if let Some(p) = self.returned_work() {
+        if let Some(p) = past.returned {
             return Err(End::Reopen(p));
         }
         let takes = format!("{} {}", self.f("--takes"), self.phase_takes());
@@ -412,6 +419,23 @@ impl Add<'_> {
         }
         drop(lock);
         Ok(clock::utc_z(clock::now()))
+    }
+
+    /// What the done items say of this add: why it is already finished ok (checked before slug is
+    /// reused: an explicit --slug is the same work by name), else the returned item it reopens.
+    fn past(&self) -> Past {
+        let text = if self.r.slug_from_text {
+            self.text.as_str()
+        } else {
+            ""
+        };
+        let finished = (!on(self.c, "--repeat"))
+            .then(|| {
+                addcheck::finished(self.dir, &self.r.slug, text, &self.from, addops::reopened)
+            })
+            .flatten();
+        let returned = finished.is_none().then(|| self.returned_work()).flatten();
+        Past { finished, returned }
     }
 
     /// A promote's row whose newest item went back to it holding work a new item would lose (a PR, a pushed
