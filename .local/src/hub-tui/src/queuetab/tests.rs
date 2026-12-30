@@ -78,7 +78,7 @@ fn text_with(q: &Queue, v: &QueueView, c: Option<&Result<Candidates, String>>, w
         q,
         v,
         c,
-        (&rail_of(q), false, None, &[]),
+        (&rail_of(q), false, None),
         Palette { no_color: true },
         now(),
         w,
@@ -241,7 +241,7 @@ fn the_flow_verdict_lines_wear_their_level_under_the_step_they_name() {
             q,
             &all(),
             None,
-            (&rail_of(q), false, None, &[]),
+            (&rail_of(q), false, None),
             p,
             now(),
             160,
@@ -658,7 +658,7 @@ fn every_row_the_view_keeps_is_drawn_and_a_frame_formats_one_screen() {
             &q,
             v,
             None,
-            (&rail_of(&q), false, None, &[]),
+            (&rail_of(&q), false, None),
             Palette { no_color: true },
             now(),
             120,
@@ -1077,9 +1077,8 @@ fn gates_and_controls_open_intakes_and_dispatchs_panels_and_a_new_one_drops_the_
 }
 
 #[test]
-fn stats_tables_sit_under_the_folds_as_hub_core_describes_them() {
+fn stats_tables_draw_as_hub_core_describes_them_and_nothing_before_the_snapshot() {
     use hub_core::flow::{lanes, stats, StageRow};
-    let q = fixture();
     let none = std::collections::HashMap::new();
     let row = StageRow {
         label: hub_core::display::Shown::name("running"),
@@ -1087,21 +1086,11 @@ fn stats_tables_sit_under_the_folds_as_hub_core_describes_them() {
         ..StageRow::default()
     };
     let draw = |sections: &[hub_core::view::Section]| {
-        page(
-            &q,
-            &all(),
-            None,
-            (&rail_of(&q), false, None, sections),
-            Palette { no_color: true },
-            now(),
-            100,
-            None,
-        )
-        .0
-        .iter()
-        .map(plain)
-        .collect::<Vec<_>>()
-        .join("\n")
+        super::stats(sections, Palette { no_color: true }, 100)
+            .iter()
+            .map(plain)
+            .collect::<Vec<_>>()
+            .join("\n")
     };
     let read = [
         stats::stages(
@@ -1125,5 +1114,5 @@ fn stats_tables_sit_under_the_folds_as_hub_core_describes_them() {
         "{t}"
     );
     // NEGATIVE CONTROL: before the snapshot answers there is no Stats heading and no table.
-    assert!(!draw(&[]).contains("STATS"));
+    assert_eq!(draw(&[]), "");
 }

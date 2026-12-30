@@ -677,8 +677,7 @@ impl App {
             None => self.reading("agent-queue"),
             Some(q) => {
                 let rail = self.rail(q, now);
-                let stats = self.flow_stats(q, now);
-                let (l, at) = queuetab::page(
+                let (mut l, at) = queuetab::page(
                     q,
                     &self.qv,
                     self.candidates.as_ref(),
@@ -686,13 +685,13 @@ impl App {
                         &rail,
                         self.infra.as_ref().is_some_and(|i| i.grafana.is_some()),
                         self.boards.as_ref().and_then(|b| b.today.as_ref()),
-                        &stats,
                     ),
                     self.p,
                     now,
                     w,
                     win,
                 );
+                l.extend(queuetab::stats(&self.flow_stats(q, now), self.p, w));
                 (l, at.map(|a| ("", a)).into_iter().collect())
             }
         }
