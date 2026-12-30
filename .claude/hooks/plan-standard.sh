@@ -115,17 +115,16 @@ case "$event" in
   *) exit 0 ;;
 esac
 [ -r "$DOC" ] || exit 0
-# shellcheck source=/dev/null
-. "$HOME/.config/shared-hooks/project-name.sh" 2>/dev/null || exit 0
+command -v agent-core >/dev/null 2>&1 || exit 0
 
 cwd=$(jq -r '.cwd // empty' <<<"$INPUT")
 [ -n "$cwd" ] || cwd=$PWD
-project=$(resolve_project_name "$cwd")
+project=$(agent-core project for-path "$cwd")
 label=$project
 
 # epic_checked: the Epic: rule applies only to a project with a board (client work is tracked
 # elsewhere) on a machine with lab sheets to check the id against (not a fleet worker).
-epic_checked() { [ -n "$(project_board "$project")" ] && [ -d "$HOME/.notes/lab" ]; }
+epic_checked() { [ -n "$(agent-core project board "$project")" ] && [ -d "$HOME/.notes/lab" ]; }
 
 if [ "$event" = UserPromptSubmit ]; then
   # Once per session: every later plan-mode prompt would re-send the same text, and the
@@ -141,7 +140,7 @@ if [ "$event" = UserPromptSubmit ]; then
   # (ar-8073). Fails open: no notes or an empty shortlist adds nothing.
   NEAR_TIMEOUT=5 # seconds: a stuck notes must not hold the prompt
   if epic_checked && command -v notes >/dev/null 2>&1; then
-    board=$(project_board "$project")
+    board=$(agent-core project board "$project")
     q=$(jq -r '.prompt // empty' <<<"$INPUT" | tr -s '[:space:]' ' ' | cut -c1-300)
     near=''
     [ -z "${q// /}" ] || near=$(timeout "$NEAR_TIMEOUT" notes ptask "$board" similar --epic --json -- "$q" 2>/dev/null |
@@ -213,12 +212,12 @@ fi
 # board, so an open phase that names another board's project first ("P1 (independent) binks: ...")
 # would land there as this board's row (2026-11-30: the binks and trader cleanup became ar rows).
 # Only a project name ending in a colon counts, and only one whose board differs from this one.
-own_board=$(project_board "$project")
+own_board=$(agent-core project board "$project")
 if [ -n "$own_board" ] && [ -n "$parsed" ]; then
   while IFS= read -r ph; do
     w=$(sed -nE 's/^(P[0-9]+[a-z]?[[:space:]]+)?(\([^)]*\)[[:space:]]+)?([[:alnum:]._-]+):.*/\3/p' <<<"$ph" | tr "[:upper:]" "[:lower:]")
-    { [ -n "$w" ] && project_known "$w"; } || continue
-    b=$(project_board "$w")
+    { [ -n "$w" ] && agent-core project known "$w"; } || continue
+    b=$(agent-core project board "$w")
     [ -z "$b" ] || [ "$b" = "$own_board" ] ||
       gaps+=("phase \"${ph:0:80}\" changes $w: split it into its own plan on the $b board, under an epic there; a plan files every phase on one board ($own_board)")
   done <<<"$open_phases"
@@ -372,7 +371,7 @@ fi
 # plans most like it, every id of which the plan names on Overlap:, its review of them.
 epic_new_gaps() {
   local t="$1" board sys ids sim short missing rows
-  board=$(project_board "$project")
+  board=$(agent-core project board "$project")
   if ! [[ "$t" =~ ^epic\(([a-z0-9-]+)\):[[:space:]]*[^[:space:]] ]]; then
     echo "epic: new $t is no epic(<system>): <outcome>"; return
   fi
@@ -404,7 +403,7 @@ epic_new_gaps() {
 if epic_checked; then
   epic=$(_epic_line epic <<<"$plan")
   row='' proposal=''
-  [ -z "$epic" ] || row=$(lab_row "$epic" | grep -m1 'epic(')
+  [ -z "$epic" ] || row=$(grep -rhE --include='*.md' "[[:space:]]id:$epic([[:space:]]|-->)" "$HOME/.notes/lab" 2>/dev/null | grep -m1 'epic(')
   [ -n "$epic" ] || proposal=$(plan_epic_new <<<"$plan")
   if [ -n "$proposal" ]; then
     mapfile -t -O "${#gaps[@]}" gaps < <(epic_new_gaps "$proposal")

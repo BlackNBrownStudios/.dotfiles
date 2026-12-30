@@ -21,8 +21,9 @@ close_and_cut() {
   git -C "$SANDBOX/cut-repo" remote add origin git@github.com:acme/game.git
   mkdir -p "$SANDBOX/cut-repo/.github/actions/artifact"
   printf 'import sys\n' >"$SANDBOX/cut-repo/.github/actions/artifact/artifact.py"
-  printf 'project_repo_path() { [ "$1" = game ] && echo "%s"; }\n' "$SANDBOX/cut-repo" >"$SANDBOX/hooks.sh"
-  echo 'project_field() { [ "$1/$2" = game/artifactStore ] && echo .github/actions/artifact/artifact.py; return 0; }' >>"$SANDBOX/hooks.sh"
+  # The cut reads its own copy of the registry: game checked out at cut-repo, with its artifactStore.
+  jq --arg r "$SANDBOX/cut-repo" '.paths[$r] = "game" | .trackers.game = ((.trackers.game // {}) + {repo: "game", artifactStore: ".github/actions/artifact/artifact.py"})' \
+    "$AGENT_QUEUE_PROJECT_MAP" >"$SANDBOX/cut-map.json"
   echo '{"game": {"cut_workflow": "cut.yml", "cut_hour": "22:00", "tests": {"workflow": "test.yml", "title": "Tests (all)"}}}' >"$SANDBOX/cut.json"
   gh_script <<'GH'
 q=.; a=("$@")
@@ -35,7 +36,7 @@ case "$*" in
 esac
 jq -r "$q" <<<"$j"
 GH
-  RELEASE_CUT_CONF="$SANDBOX/cut.json" RELEASE_CUT_HOOKS="$SANDBOX/hooks.sh" AGENTCTL_INBOX="$SANDBOX/cut-state" \
+  RELEASE_CUT_CONF="$SANDBOX/cut.json" AGENT_QUEUE_PROJECT_MAP="$SANDBOX/cut-map.json" AGENTCTL_INBOX="$SANDBOX/cut-state" \
     AGENT_PROOF_LIB=/nonexistent run "$REPO_ROOT/.local/bin/agentctl-release-cut" --dry-run game
   assert_success
   assert_output --partial "patch: #urgent fix(es) $1 on a green full run"

@@ -98,17 +98,15 @@ read_run() {
 sync() {
   local here checkout runs id attempt end branch wts wrote=0
   here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
-  # shellcheck source=/dev/null
-  . "$here/../../.config/shared-hooks/project-name.sh" || die "cannot load project-name.sh"
   # shellcheck source=../lib/scratch.sh
   . "$here/../lib/scratch.sh" || die "cannot load scratch.sh"
   scratch_open pool-test-failures || die "cannot make a scratch dir"
-  checkout="$(project_repo_path "$POOL_FAILURES_PROJECT")"
+  checkout="$(agent-core project repo-path "$POOL_FAILURES_PROJECT")"
   [ -d "$checkout" ] || die "no checkout of $POOL_FAILURES_PROJECT in project-map.json"
   # artifactStore: the lister's path in the clone, the one place the summaries live.
-  STORE_CMD="$(project_field "$POOL_FAILURES_PROJECT" artifactStore)"
+  STORE_CMD="$(agent-core project field "$POOL_FAILURES_PROJECT" artifactStore)"
   [ -n "$STORE_CMD" ] || die "$POOL_FAILURES_PROJECT declares no artifactStore in project-map.json"
-  STORE_REPO="$(project_field "$POOL_FAILURES_PROJECT" github)"
+  STORE_REPO="$(agent-core project field "$POOL_FAILURES_PROJECT" github)"
   [ -n "$STORE_REPO" ] || die "$POOL_FAILURES_PROJECT has an artifactStore but no github slug in project-map.json"
   STORE_CMD="$checkout/$STORE_CMD"
   [ -f "$STORE_CMD" ] || die "artifact lister $STORE_CMD is missing"

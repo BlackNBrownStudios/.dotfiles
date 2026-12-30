@@ -246,7 +246,7 @@ enum Cmd {
         /// are not the same namespace as the agent-side project name: a session in
         /// ~/.dotfiles resolves to `dotfiles`, whose lab projects are `notes-cockpit` and
         /// `agent-runtime`. Callers join the two through project-map.json
-        /// `trackers.<n>.repo` (see `project_lab_names` in project-name.sh) and pass the
+        /// `trackers.<n>.repo` (see `agent-core project lab-names`) and pass the
         /// results here. Ignored without --version.
         #[arg(long = "project")]
         projects: Vec<String>,

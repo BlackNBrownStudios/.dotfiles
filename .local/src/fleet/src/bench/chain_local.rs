@@ -180,7 +180,7 @@ pub fn bash_left_lines(text: Option<&str>) -> String {
 }
 
 /// The FAIL lines of the last notes doctor run that doctor_fail counts, as written. A stage-gate
-/// FAIL (project-map-doctor 6c, ending `; see: project-stage-check <name>`) is a project short of
+/// FAIL (project-map doctor 6c, ending `; see: project-stage-check <name>`) is a project short of
 /// its declared stage, and the gap rows the nightly project-index files own it; counted, it would
 /// hide a new doctor break (ar-6518).
 pub fn doctor_fails(doctor: &str) -> Vec<&str> {

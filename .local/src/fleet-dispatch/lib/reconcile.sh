@@ -529,7 +529,7 @@ plan_cause() {
 plan_fix_retire() {
   local project board keep open cleared c
   while IFS= read -r project; do
-    board=$(project_board "$project")
+    board=$(agent-core project board "$project")
     [ -n "$board" ] || continue
     mapfile -t keep < <(jq -r --arg p "$project" 'select(.project == $p) | .plan' <<<"$2" | while IFS= read -r plan; do plan_cause "$plan"; done)
     open=$(notes ptask "$board" --owner agent retire --origin fleet-dispatch --within plan: --keep "${keep[@]}" --dry-run 2>/dev/null </dev/null) ||
@@ -553,7 +553,7 @@ plan_fix_row() {
   why="${3##*$'\n'}"; why="${why#agent-queue: }"; why="${why#--plan *: }"
   [[ "$why" == "could not read its Phases checklist: "* ]] || return 1
   why=$(tr -cd ' -~' <<<"${why#could not read its Phases checklist: }" | tr -d '#' | cut -c1-160)
-  board=$(project_board "$2")
+  board=$(agent-core project board "$2")
   [ -n "$board" ] || return 1
   notes ptask "$board" --owner agent add --why fault "fix(plan): $(basename "$1" .md): agent-queue refuses its Phases checklist ($why); fix it, then agent-queue add --plan $1 #size/s" \
     --origin fleet-dispatch --cause "$(plan_cause "$1")" >/dev/null 2>&1 || rc=$?

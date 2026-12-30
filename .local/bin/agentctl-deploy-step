@@ -6,7 +6,7 @@
 #                                        the slug is the start's argument (proof_start_args)
 #
 # Two task shapes, both run on the tools host (fleet_tools_host: rbw, the cluster login and the checkouts are there,
-# ar-7584) in the repo's checkout (project_repo_path):
+# ar-7584) in the repo's checkout (`agent-core project repo-path`):
 # - After deploy: the line "<owner/repo>#<N> (merge <sha>) left this step for once its change is live: <step>"
 #   (agent-land deploy_steps; only a step the store's step-is-cmd reads as one command line is filed so). The step runs
 #   once the checkout holds the merge, pulled once when it does not: dotfiles-autopull --now for the two stowed
@@ -40,8 +40,6 @@ case "${1:-}" in -h | --help) sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "$0"
 . "$HOME/.local/lib/agent-proof.sh" || { echo "agentctl-deploy-step: agent-proof.sh not found; cannot publish an outcome" >&2; exit 1; }
 # shellcheck disable=SC1090,SC1091 # the stowed libs
 . "${FLEET_HOSTS_LIB:-$HOME/.local/lib/fleet-hosts.sh}" || { echo "agentctl-deploy-step: fleet-hosts.sh not found" >&2; exit 1; }
-# shellcheck disable=SC1090,SC1091 # the stowed libs
-. "${PROJECT_NAME_LIB:-$HOME/.config/shared-hooks/project-name.sh}" || { echo "agentctl-deploy-step: project-name.sh not found" >&2; exit 1; }
 
 args=("$@")
 if [ "${#args[@]}" -eq 0 ] && [ "${AGENTCTL_NAME:-}" = "$NAME" ]; then mapfile -t args < <(proof_start_args "$NAME"); fi
@@ -88,7 +86,7 @@ fi
 
 host=$(fleet_tools_host) || step_fail "no tools lease holder is known, so there is no host with rbw and the cluster login to run on"
 host=${host:-$FLEET_HOST}
-dir=$(project_repo_path "$(project_canonical "${repo##*/}")")
+dir=$(agent-core project repo-path "$(agent-core project canonical "${repo##*/}")")
 [ -n "$dir" ] || step_fail "${repo##*/} has no checkout in project-map.json"
 mkdir -p "$INBOX" || step_fail "cannot create $INBOX"
 log="$INBOX/$slug.log"

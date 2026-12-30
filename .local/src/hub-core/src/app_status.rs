@@ -590,7 +590,7 @@ pub fn read(runner: &(dyn Runner + Sync), app: &str, now: i64) -> Result<AppStat
 /// Each app's banner as a badge for its Releases row and its Projects card, from two queries
 /// over every app's groups at once, so a tab of 20 apps costs two calls and not 180: the last
 /// `BADGE_SECS` of results at `STEP` and each group's newest result. `apps` is each app with its [`groups`]. An app with no result in
-/// `NEWEST_RANGE` is absent: it has no check, which project-map-doctor names.
+/// `NEWEST_RANGE` is absent: it has no check, which project-map doctor names.
 pub fn badges(
     runner: &(dyn Runner + Sync),
     apps: &[(String, Vec<String>)],

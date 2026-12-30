@@ -19,9 +19,6 @@ set -euo pipefail
 REQUESTS_ROOT="$(store_dir requests --write)" || exit 2
 # The most source lines quoted under one note; a long selection is cut, not pasted whole.
 QUOTE_MAX=8
-# The registry's own resolver, beside this script in the repo, as fleet-dispatch reads it.
-# shellcheck source=../../.config/shared-hooks/project-name.sh
-. "${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
 # The one-pane guard every scripted send shares (agent-voice too).
 # shellcheck source=../lib/fmt.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/fmt.sh"   # oneline
@@ -35,7 +32,7 @@ usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
 # repo_init <dir>: set ROOT, PROJECT and DRAFT for the repo containing <dir>.
 repo_init() {
   ROOT="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || die "not in a git repo: $1"
-  PROJECT="$(resolve_project_name "$ROOT")"
+  PROJECT="$(agent-core project for-path "$ROOT")"
   DRAFT="$REQUESTS_ROOT/$PROJECT/${ROOT##*/}.md"
 }
 

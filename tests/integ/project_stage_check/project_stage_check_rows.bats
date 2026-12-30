@@ -418,32 +418,32 @@ EOF2
 
 # -- the doctor's 6c, which runs the checker for every lab project --
 @test "doctor: a project that meets its stage passes" {
-  run "$DOCTOR" "$PROJECT_MAP_FILE"
+  run "${DOCTOR[@]}" "$PROJECT_MAP_FILE"
   assert_output --partial 'PASS  all 1 lab projects declare a stage and meet it'
 }
 
 @test "doctor: a failing row warns in the report-only window and names the stage it is at" {
   declare_stage beta
-  run "$DOCTOR" "$PROJECT_MAP_FILE"
+  run "${DOCTOR[@]}" "$PROJECT_MAP_FILE"
   assert_output --partial 'WARN  lab project "shooter" fails 1 row(s) of #beta (at beta); see: project-stage-check shooter'
 }
 
 @test "doctor: a failing row fails once the gate is enforced" {
   declare_stage beta
-  STAGE_GATE_TODAY=2026-11-19 run "$DOCTOR" "$PROJECT_MAP_FILE"
+  STAGE_GATE_TODAY=2026-11-19 run "${DOCTOR[@]}" "$PROJECT_MAP_FILE"
   assert_failure
   assert_output --partial 'FAIL  lab project "shooter" fails 1 row(s) of #beta (at beta)'
 }
 
 @test "doctor: a project with no stage warns and names the command that sets one" {
   printf '# shooter\n' > "$LAB/README.md"
-  run "$DOCTOR" "$PROJECT_MAP_FILE"
+  run "${DOCTOR[@]}" "$PROJECT_MAP_FILE"
   assert_output --partial 'lab project "shooter" declares no stage'
 }
 
 @test "doctor: a project the checker cannot judge is SKIP, and the section does not PASS" {
   mv "$REPO" "$HOME/moved"
-  run "$DOCTOR" "$PROJECT_MAP_FILE"
+  run "${DOCTOR[@]}" "$PROJECT_MAP_FILE"
   assert_output --partial 'SKIP  project-stage-check could not run for "shooter"'
   refute_output --partial 'declare a stage and meet it'
 }

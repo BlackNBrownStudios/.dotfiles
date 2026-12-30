@@ -154,8 +154,8 @@ fn check_name(o: &Opts, m: &Value, reg: &Registry) -> Result<bool, String> {
 }
 
 /// The closed set of types a map entry may declare, space-joined: `.config/project-map/types` of
-/// this checkout, one per line, which project-map-doctor checks the map against too.
-fn project_types() -> Result<String, String> {
+/// this checkout, one per line, which `project-map doctor` checks the map against too.
+pub(super) fn project_types() -> Result<String, String> {
     let file = checkout_file(".config/project-map/types")?;
     let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let types: Vec<&str> = text
@@ -309,8 +309,10 @@ fn write(o: &Opts, map: &Path, c: &Checked, cut: &mut Cut) -> i32 {
         "registry changed in {}; land it with dotfiles-land",
         real.display()
     );
-    if crate::sandbox::on_path("project-map-doctor") {
-        let mut d = Command::new("project-map-doctor");
+    // The doctor runs as its own process, like the anchor regen above, so a test stubs it by PATH.
+    if crate::sandbox::on_path("project-map") {
+        let mut d = Command::new("project-map");
+        d.arg("doctor").arg(map);
         if !crate::status(&mut d).is_ok_and(|s| s.success()) {
             eprintln!("project-map: the doctor failed (the entry stays); fix what it names");
             return 1;

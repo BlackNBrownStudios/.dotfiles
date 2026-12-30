@@ -68,7 +68,7 @@ TRAINEE_LANDED_WORDS=5   # mechanism: the real twins (ar-8238, ar-8240) run 10 w
 trainee_landed() {
   local slug dir base repo title subj
   slug=$(jq -r .slug <<<"$1")
-  dir=$(project_repo_path "$(jq -r '.project // ""' <<<"$1")"); [ -n "$dir" ] && [ -d "$dir" ] || return 1
+  dir=$(agent-core project repo-path "$(jq -r '.project // ""' <<<"$1")"); [ -n "$dir" ] && [ -d "$dir" ] || return 1
   base=$(head -n 1 "$TRAINEE_DIR/$slug.base" 2>/dev/null); [ -n "$base" ] || return 1
   title=$(trainee_title "$(item_headline "$1")"); [ "$(wc -w <<<"$title")" -ge "$TRAINEE_LANDED_WORDS" ] || return 1
   repo=$(url_repo "$(git -C "$dir" remote get-url origin 2>/dev/null)"); [[ "$repo" == */* ]] || return 1
@@ -91,7 +91,7 @@ trainee_drop_landed() {
     [ -n "$dir" ] && [ "$DRY" != 1 ] || continue
     GIT_TERMINAL_PROMPT=0 timeout "$FLEET_FETCH_SECS" git -C "$dir" fetch -q origin main </dev/null 2>/dev/null ||
       logline "trainee floor: could not fetch origin main in $dir; its rows are read against origin/main as last fetched"
-  done < <(jq -r '.project // empty' <<<"$1" | sort -u | while IFS= read -r p; do project_repo_path "$p"; echo; done)
+  done < <(jq -r '.project // empty' <<<"$1" | sort -u | while IFS= read -r p; do agent-core project repo-path "$p"; echo; done)
   # The rows on fd 3, so a command in the loop that reads stdin cannot eat the next one.
   while IFS= read -r -u 3 it; do
     [ -n "$it" ] || continue
@@ -134,7 +134,7 @@ trainee_fetch() {
 trainee_review_task() {
   local slug repo t3=''
   slug=$(jq -r .slug <<<"$1")
-  repo=$(project_repo_path "$(jq -r '.project // ""' <<<"$1")")
+  repo=$(agent-core project repo-path "$(jq -r '.project // ""' <<<"$1")")
   # A tier-3 row lands behind agent-land's review gate, so its review says so up front.
   [ "$(item_tier "$1")" != 3 ] || t3=" This row is tier 3: before landing, run /code-review high on the PR, fix or answer each finding, and add the PR body line \"Review: /code-review high, <what it found and what you did>\", which agent-land requires."
   cat <<EOF

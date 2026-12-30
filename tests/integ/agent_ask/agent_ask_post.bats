@@ -266,7 +266,7 @@ load 'common'
   refute grep -q 'ptask demo add' "$NOTES_FIXTURE/calls.log"
 }
 
-@test "post: an action on a repo with no sheet of its own routes to its project_board sheet" {
+@test "post: an action on a repo with no sheet of its own routes to its project's board sheet" {
   sandbox_runner_on ask-judge
   registry
   printf '%s\n' '{"trackers":{"dotfiles":{"owner":"agent-runtime"},"agent-runtime":{"repo":"dotfiles","lab":"x"}}}' > "$PROJECT_MAP_FILE"

@@ -21,7 +21,6 @@ setup() {
   SUBJECT="$REPO_ROOT/.config/shared-hooks/compact-prep.sh"
 
   mkdir -p "$HOME/.config/shared-hooks"
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
 
   PROJECT_DIR="$SANDBOX/alpha"
   mkdir -p "$PROJECT_DIR"
@@ -87,7 +86,6 @@ precompact() {
   DEPLOY="$SANDBOX/shared-hooks"
   mkdir -p "$DEPLOY"
   cp "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" "$DEPLOY/"
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$DEPLOY/"
 
   run bash -c 'printf "{\"source\":\"compact\"}\n" | bash "$1" | jq -r ".hookSpecificOutput.additionalContext // empty"' \
     _ "$DEPLOY/session-preflight.sh"

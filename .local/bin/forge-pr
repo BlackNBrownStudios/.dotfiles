@@ -16,11 +16,8 @@
 #   creds <command> [args...]              host_creds: one git command over this host's credentials
 #   ci-steps <owner/repo>                  pr_ci_steps: the PR JSON on stdin, each failed Actions job given its steps
 #   ci-regate <owner/repo> <red job ids>   pr_ci_regate: true when every red is a re-gate red, 2 no verdict
-# PROJECT_NAME_LIB names another project-name.sh (a test's).
 set -uo pipefail
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
-# shellcheck source=../../.config/shared-hooks/project-name.sh
-. "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../lib/forge-pr.sh
 . "$HERE/../lib/forge-pr.sh"
 # shellcheck source=../lib/pr-ci.sh

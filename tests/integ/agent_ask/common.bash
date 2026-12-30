@@ -72,7 +72,6 @@ aged() { sed -i "s/^created: .*/created: $(date -d "$2" +%Y-%m-%dT%H:%M:%S%z)/" 
 
 registry() {
   mkdir -p "$HOME/.config/shared-hooks"
-  ln -sf "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/project-name.sh"
   export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
   printf '%s\n' '{"paths":{"/r/big":"big-platform"},
     "trackers":{"_comment":"x","notes-cockpit":{"repo":"dotfiles"},"big-platform":{"names":["monorepo"]},

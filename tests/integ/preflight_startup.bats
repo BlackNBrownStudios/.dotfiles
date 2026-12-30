@@ -18,11 +18,11 @@ setup() {
   DEPLOY="$SANDBOX/shared-hooks"
   mkdir -p "$DEPLOY"
   cp "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" "$REPO_ROOT/.config/shared-hooks/stop-session-changes.py" "$DEPLOY/"
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$DEPLOY/"
-  # The copied deploy has no ../../.local/bin/agent-core: a stub that names no state document.
-  printf '#!/usr/bin/env bash\n[ "$*" = "state file" ] && echo "%s/no-state.json"\n' "$SANDBOX" > "$SANDBOX/bin/agent-core"
-  chmod +x "$SANDBOX/bin/agent-core"
-  export PREFLIGHT_AGENT_CORE="$SANDBOX/bin/agent-core"
+  # The copied deploy has no ../../.local/bin/agent-core: a stub that names no state document. It is off PATH, so the
+  # project verbs (`agent-core project for-path`) still answer from the real build the sandbox put there.
+  printf '#!/usr/bin/env bash\n[ "$*" = "state file" ] && echo "%s/no-state.json"\n' "$SANDBOX" > "$SANDBOX/state-core"
+  chmod +x "$SANDBOX/state-core"
+  export PREFLIGHT_AGENT_CORE="$SANDBOX/state-core"
   unset CLAUDE_CODE_ENTRYPOINT
 }
 

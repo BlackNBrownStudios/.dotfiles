@@ -208,7 +208,7 @@ impl Drop for Scratch {
 /// `notes path projects` of each notes profile this machine owns that is a directory here. A box
 /// pinned by `[hostname_map]` owns its one profile, any other every profile. None when `notes`
 /// cannot be run. A second copy of lab-roots.sh until notes owns one roots op (the outbox row from this item).
-fn lab_roots() -> Option<Vec<String>> {
+pub(crate) fn lab_roots() -> Option<Vec<String>> {
     if let Some(c) = crate::env_set("LAB_CURRENT") {
         return Some(vec![c]);
     }
@@ -488,7 +488,7 @@ fn md_files(dir: &str) -> Vec<PathBuf> {
 }
 
 /// The stage ladder: LAB_STAGES, else `notes projects --stages` (lab-feed.sh `lab_stages`).
-fn ladder_text() -> String {
+pub(crate) fn ladder_text() -> String {
     crate::env_set("LAB_STAGES").unwrap_or_else(notes_stages)
 }
 
@@ -510,7 +510,7 @@ fn at_least(ladder: &[&str], stage: &str, floor: &str) -> bool {
 }
 
 /// lab-feed.sh `lab_front_page`: the lab's front page as notes names it; said and exit 2 when none.
-fn front_page(lab: &str) -> R<String> {
+pub(crate) fn front_page(lab: &str) -> R<String> {
     let dir = lab.strip_suffix('/').unwrap_or(lab);
     let (rc, out) = crate::code_and_out(
         Command::new("notes")

@@ -1,7 +1,7 @@
 //! The project registry (`project-map.json`), read-only, and its one name index for Rust.
 //!
 //! Any spelling of a project (a checkout basename, a forge slug, a retired name in its
-//! tracker's `names`) maps to its key. `project_lookup` in `project-name.sh` is the shell
+//! tracker's `names`) maps to its key. `agent-core project lookup` is the shell's
 //! lookup over the same index, and `tests/fixtures/project-names.tsv` is read by a test of each,
 //! so the two cannot diverge. The index order and lookup rule: `docs/operations/release-state.md`,
 //! "Project identity".
@@ -15,18 +15,22 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 mod fields;
+mod index;
 
 pub struct Registry {
     raw: Value,
     index: HashMap<String, String>,
-    /// The `trackers` keys in the file's order, which serde_json's sorted Map loses: the shell's
-    /// first-match reads (`project_board`, `project_of_code`) go by jq's `to_entries`, file order.
+    /// The `trackers` keys in the file's order, which serde_json's sorted Map loses: first-match
+    /// reads (`board`, `of-code`) go by file order.
     order: Vec<String>,
+    /// Every `(spelling, key, source)` the index was built from, in its order, the shadowed ones
+    /// too: source is `key`, `names`, `slug` or `path` (the shell's `project_spellings`).
+    claims: Vec<(String, String, &'static str)>,
 }
 
 /// The registry's path: `$AGENT_QUEUE_PROJECT_MAP` (agent-queue checks `--project` against the same
 /// file), else `$PROJECT_MAP_FILE`, else the stowed `~/.config/shared-hooks/project-map.json`.
-/// The shell side is `project_map_file` in `project-name.sh` and `AQ_MAP` in agent-queue. Read it
+/// The shell side is `agent-core project map-file` and `AQ_MAP` in agent-queue. Read it
 /// through `agent_core::paths::map_path`, the one accessor the views use.
 pub fn map_path() -> PathBuf {
     map_path_by(|k| std::env::var(k).unwrap_or_default())
@@ -102,7 +106,7 @@ pub fn canonical(name: &str) -> String {
 
 /// The project a directory belongs to, through the cached registry; see
 /// `Registry::project_for_path`. With no registry it is the directory's basename, leading dot
-/// stripped, as `resolve_project_name` answers then.
+/// stripped, as `agent-core project for-path` answers then.
 pub fn project_for_path(path: &str) -> String {
     cached().map_or_else(|| bare_name(path), |r| r.project_for_path(path))
 }
@@ -172,8 +176,8 @@ impl Checkout {
 }
 
 /// What a name no registry entry knows reads as: its last path segment, one leading dot stripped,
-/// case kept (`BlackNBrownStudios/.dotfiles` -> `dotfiles`). project-name.sh's `_pn_core`
-/// runs the same rule on a host with no registry; tests/unit/project_relations.bats holds the two
+/// case kept (`BlackNBrownStudios/.dotfiles` -> `dotfiles`). `agent-core project` answers
+/// by this rule on a host with no registry; tests/unit/project_relations.bats holds the two
 /// to one answer.
 pub fn bare_name(name: &str) -> String {
     let last = name.rsplit('/').find(|s| !s.is_empty()).unwrap_or("");
@@ -286,70 +290,20 @@ impl Registry {
     }
 
     fn new(raw: Value, order: Vec<String>) -> Registry {
+        let claims = index::claims_of(&raw);
         let mut index = HashMap::new();
-        let mut add = |spelling: String, key: &str| {
-            if !spelling.is_empty() {
-                index.entry(spelling).or_insert_with(|| key.to_string());
-            }
-        };
-        let empty = Map::new();
-        let paths = raw
-            .get("paths")
-            .and_then(Value::as_object)
-            .unwrap_or(&empty);
-        let trackers = raw
-            .get("trackers")
-            .and_then(Value::as_object)
-            .unwrap_or(&empty);
-        let mut trackers: Vec<(&String, &Map<String, Value>)> = trackers
-            .iter()
-            .filter(|(k, _)| k.as_str() != "default")
-            .filter_map(|(k, v)| v.as_object().map(|o| (k, o)))
-            .collect();
-        trackers.sort_by(|a, b| a.0.cmp(b.0));
-        // Sorted by path here and in the jq index, never map order: serde_json's `preserve_order`
-        // feature, which any crate in the build can switch on, would make it insertion order.
-        let mut by_path: Vec<(&String, &str)> = paths
-            .iter()
-            .filter_map(|(p, v)| v.as_str().map(|v| (p, v)))
-            .collect();
-        by_path.sort();
-        for key in by_path
-            .iter()
-            .map(|(_, k)| *k)
-            .chain(trackers.iter().map(|(k, _)| k.as_str()))
-        {
-            add(key.to_lowercase(), key);
+        for (s, k, _) in &claims {
+            index.entry(s.clone()).or_insert_with(|| k.clone());
         }
-        for (key, t) in &trackers {
-            for n in t
-                .get("names")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                add(n.to_lowercase(), key);
-            }
-            for slug in ["github", "forgejo"]
-                .iter()
-                .filter_map(|f| t.get(*f).and_then(Value::as_str))
-            {
-                for s in suffixes(slug) {
-                    add(s, key);
-                }
-            }
+        Registry {
+            raw,
+            index,
+            order,
+            claims,
         }
-        for (path, key) in by_path {
-            let base = path.rsplit('/').next().unwrap_or("").to_lowercase();
-            let bare = base.strip_prefix('.').unwrap_or(&base).to_string();
-            add(base, key);
-            add(bare, key);
-        }
-        Registry { raw, index, order }
     }
 
-    /// Every `(spelling, key)` of the name index, in no order (the shell's `project_index_json`).
+    /// Every `(spelling, key)` of the name index, in no order (`agent-core project index-json`).
     pub fn spellings(&self) -> impl Iterator<Item = (&str, &str)> {
         self.index.iter().map(|(s, k)| (s.as_str(), k.as_str()))
     }
@@ -370,7 +324,7 @@ impl Registry {
     }
 
     /// True when `name` is itself a project key (a `paths` value or an object tracker other
-    /// than `default`), not another spelling of one. The same test as `project_known`.
+    /// than `default`), not another spelling of one. The same test as `agent-core project known`.
     pub fn known(&self, name: &str) -> bool {
         self.index.get(&name.to_lowercase()).map(String::as_str) == Some(name)
     }
@@ -433,8 +387,8 @@ impl Registry {
 
     /// The checkout path the registry gives project `name`'s repo (`trackers.<name>.repo`, else
     /// `name`), cloned here or not, None when no path names it. A repo with two paths gives the
-    /// first in key order, which may not be `project_repo_path`'s (file order): compare two
-    /// answers of this, never one with the shell's.
+    /// first in key order, which may not be `agent-core project repo-path`'s (file order):
+    /// compare two answers of this, never one with that verb's.
     pub fn repo_path(&self, name: &str) -> Option<&str> {
         self.paths_of(self.repo_name(name)).next()
     }
@@ -641,7 +595,7 @@ impl Registry {
 
     /// The lab projects of repo `repo`: `repo` itself, then every tracker whose `repo` is it, in the
     /// file's order (`dotfiles` -> `dotfiles`, `notes-cockpit`, `agent-runtime`). The names notes
-    /// files rows under (`notes board --project`); the shell's `project_lab_names` is the same join.
+    /// files rows under (`notes board --project`); `agent-core project lab-names` prints it.
     pub fn lab_names(&self, repo: &str) -> Vec<String> {
         let mut out = vec![repo.to_string()];
         for (k, t) in self.trackers() {
@@ -653,7 +607,7 @@ impl Registry {
     }
 
     /// `trackers.<name>.code`: the 2-4 lowercase letters that prefix the project's row ids
-    /// (`ar` in `ar-142`), when it is set and well formed. `project-map-doctor` checks it is
+    /// (`ar` in `ar-142`), when it is set and well formed. `project-map doctor` checks it is
     /// unique.
     pub fn code(&self, name: &str) -> Option<String> {
         let c = self.tracker(name)?.get("code")?.as_str()?;
@@ -670,7 +624,7 @@ impl Registry {
     }
 
     /// The project whose row ids carry `code` (`ar` -> agent-runtime): the first tracker in the
-    /// file whose `code` is it. `project_of_code` in project-name.sh.
+    /// file whose `code` is it. `agent-core project of-code`.
     pub fn of_code(&self, code: &str) -> Option<&str> {
         self.trackers_in_file_order()
             .find(|(_, t)| t.get("code").and_then(Value::as_str) == Some(code))
@@ -678,8 +632,8 @@ impl Registry {
     }
 
     /// Every row-id code the trackers name that reads `^[a-z][a-z0-9]*$`, sorted and unique:
-    /// `project_codes` in project-name.sh, which joins them with `|`. Empty when a tracker's code
-    /// is neither a string nor null or false, as the shell's jq fails on it then.
+    /// `agent-core project codes` joins them with `|`. Empty when a tracker's code
+    /// is neither a string nor null or false.
     pub fn codes(&self) -> Vec<String> {
         let mut out = Vec::new();
         for (_, t) in self.trackers() {
@@ -704,7 +658,7 @@ impl Registry {
     /// The notes board the rows of repo or project `name` go on: its `owner` (dotfiles ->
     /// agent-runtime), else its `board` (dotfiles-private -> agent-runtime), else itself when it
     /// has a `lab`, else the first tracker in the file filed under it (`repo`) that has a `lab`;
-    /// None when none does. `project_board` in project-name.sh; a field counts when it is a
+    /// None when none does. `agent-core project board`; a field counts when it is a
     /// string other than "".
     pub fn board(&self, name: &str) -> Option<String> {
         let set = |t: &Map<String, Value>, k: &str| {
@@ -730,8 +684,8 @@ impl Registry {
 
     /// A short name for a row with no room: `trackers.<name>.slug` when the registry sets one,
     /// else `name` itself up to 8 characters, else the initials of its `-` parts
-    /// (unity-core-playground -> ucp), else its first 8 characters. `project_slug` in
-    /// project-name.sh; a scalar slug counts as the shell's `project_field` prints it.
+    /// (unity-core-playground -> ucp), else its first 8 characters. `agent-core project
+    /// slug`; a scalar slug counts as `agent-core project field` prints it.
     pub fn slug(&self, name: &str) -> String {
         let own = match self.tracker(name).and_then(|t| t.get("slug")) {
             Some(Value::String(s)) => s.clone(),
@@ -758,7 +712,7 @@ impl Registry {
     /// Whether notes profile `profile` is listed on a machine whose own profile is `machine`:
     /// a work profile (one a `clients` entry names) only there, any other everywhere. The work
     /// Mac lists its job and the personal fleet does not; the rule is the `clients` comment in
-    /// project-map.json, and `project_visible` in project-name.sh is its shell side.
+    /// project-map.json, and `agent-core project visible` is its shell side.
     pub fn profile_visible(&self, profile: &str, machine: &str) -> bool {
         profile == machine || !self.work_profiles().any(|p| p == profile)
     }
@@ -804,8 +758,8 @@ impl Registry {
         })
     }
 
-    /// The project a directory belongs to; `resolve_project_name` in `project-name.sh` wraps it
-    /// through `agent-core project for-path`, and the cases are
+    /// The project a directory belongs to; `agent-core project for-path` answers it for a
+    /// shell, and the cases are
     /// `project_for_path_answers_each_case`. First match wins:
     ///
     /// 1. An app inside a repo: a tracker whose `repo` is the checkout's key and whose
@@ -910,7 +864,7 @@ impl Registry {
     }
 }
 
-/// The app segment a branch names, matching `resolve_project_name`'s case: the second segment of
+/// The app segment a branch names, matching `agent-core project for-path`'s case: the second segment of
 /// `<type>/<app>/<rest>`, or `<app>` of a `release/<app>-v<digit>...` bump branch (the shortest
 /// `-v<digit>...` suffix stripped).
 fn branch_app(branch: &str) -> Option<&str> {
@@ -1135,7 +1089,7 @@ mod tests {
     }
 
     /// The shared conformance fixture: tests/unit/project_names.bats reads the same rows
-    /// through project-name.sh.
+    /// through `agent-core project`.
     #[test]
     fn every_fixture_spelling_resolves_as_the_shell_lookup_does() {
         let r = fixture();
@@ -1153,7 +1107,7 @@ mod tests {
     }
 
     /// The shared visibility fixture: tests/unit/project_visible.bats reads the same rows
-    /// through project-name.sh.
+    /// through `agent-core project`.
     #[test]
     fn every_visibility_row_matches_the_shell_rule() {
         let r = Registry::from_path(Path::new(concat!(
@@ -1187,7 +1141,7 @@ mod tests {
     }
 
     /// The shared relations fixture: tests/unit/project_relations.bats reads the same rows
-    /// through `agent-core project` and project-name.sh's wrappers of it (`-` is the empty
+    /// through `agent-core project` (`-` is the empty
     /// argument or answer).
     #[test]
     fn every_relation_row_answers_as_the_shell_does() {
@@ -1432,8 +1386,8 @@ mod tests {
         Registry::from_path(&map).unwrap()
     }
 
-    /// Every case `tests/unit/project_name.bats` pins for `resolve_project_name` (a wrapper of
-    /// `agent-core project for-path` since P177), built as real git trees and answered by
+    /// Every case `tests/unit/project_name.bats` pins for `agent-core project
+    /// for-path`, built as real git trees and answered by
     /// `project_for_path`. The worktree root goes in as an argument, so no test mutates the
     /// process environment.
     #[test]

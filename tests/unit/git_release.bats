@@ -41,133 +41,6 @@ commit() {
 
 tag() { git -C "$REPO" tag "$1"; }
 
-# ── git_latest_tag ───────────────────────────────────────────────────────────
-
-@test "git_latest_tag: highest version wins (control - both sort orders agree)" {
-  commit one; tag v1.9.0
-  commit two; tag v1.10.0
-  run git_latest_tag "$REPO" proj
-  assert_success
-  assert_output 'v1.10.0'
-}
-
-@test "git_latest_tag: a release BEATS its own release candidate" {
-  # NEGATIVE CONTROL for `sort -V`, which ranks v1.10.0-rc1 ABOVE v1.10.0 and so
-  # returns the rc. git's --sort=-v:refname applies semver precedence. The copy in
-  # the release runbook had this bug, on the surface that actually ships releases.
-  commit one; tag v1.10.0-rc1
-  commit two; tag v1.10.0
-  run git_latest_tag "$REPO" proj
-  assert_success
-  assert_output 'v1.10.0'
-}
-
-@test "git_latest_tag: a per-build suffix tag is a prerelease of its version" {
-  # 2026-11-07: the playground tags each game build v0.5.0-<game><n>, and the old filter knew
-  # only rc/beta/alpha/pre/dev/snapshot, so v0.5.0-dodginballs3 read as the shipped release.
-  commit one; tag v0.5.0
-  commit two; tag v0.5.0-barrage4
-  commit three; tag v0.5.0-dodginballs3
-  run git_latest_tag "$REPO" proj 'v*'
-  assert_success
-  assert_output 'v0.5.0'
-}
-
-@test "git_product_tag: a number in the product's prefix is not a prerelease" {
-  commit one; tag app2.0-v1.0.0
-  commit two; tag app2.0-v1.1.0
-  commit three; tag app2.0-v1.2.0-rc1
-  run git_product_tag "$REPO" app2.0
-  assert_success
-  assert_output 'app2.0-v1.1.0'
-}
-
-@test "git_latest_tag: when EVERY tag is a prerelease, the highest one is still returned" {
-  # The demotion must not turn "only rcs so far" into "no tags at all" — an empty
-  # string here renders identically to an unreleased project.
-  commit one; tag v2.0.0-rc1
-  commit two; tag v2.0.0-rc2
-  run git_latest_tag "$REPO" proj
-  assert_success
-  assert_output 'v2.0.0-rc2'
-}
-
-@test "git_latest_tag: product-prefixed tags win over a bare v* in a monorepo" {
-  commit one; tag v0.1.0
-  commit two; tag 'alpha-v2.0.0'
-  run git_latest_tag "$REPO" alpha
-  assert_success
-  assert_output 'alpha-v2.0.0'
-}
-
-@test "git_latest_tag: falls back to a bare v* when no product prefix exists" {
-  commit one; tag v3.2.1
-  run git_latest_tag "$REPO" alpha
-  assert_success
-  assert_output 'v3.2.1'
-}
-
-@test "git_latest_tag: an explicit glob is authoritative and never falls through" {
-  # NEGATIVE CONTROL. A copy that treats the glob as merely the FIRST candidate
-  # returns `other-v9.9.9` here — some unrelated product's tag — which is worse
-  # than the empty string the caller asked for.
-  commit one; tag 'other-v9.9.9'
-  run git_latest_tag "$REPO" alpha 'nothing-v*'
-  assert_success
-  assert_output ''
-}
-
-@test "git_latest_tag: an explicit glob that DOES match is honoured" {
-  commit one; tag 'other-v9.9.9'
-  commit two; tag 'mine-v1.2.3'
-  run git_latest_tag "$REPO" alpha 'mine-v*'
-  assert_success
-  assert_output 'mine-v1.2.3'
-}
-
-@test "git_product_tag: a glob reaches a product whose tag prefix is not its name" {
-  # The portfolio case: the project is `kenneth-black-portfolio`, the tags are
-  # `portfolio-v*`. All three product globs miss, so without the glob this
-  # answers "never shipped" about a product that has shipped seven times.
-  commit one; tag 'portfolio-v1.6.4'
-  run git_product_tag "$REPO" kenneth-black-portfolio 'portfolio-v*'
-  assert_success
-  assert_output 'portfolio-v1.6.4'
-}
-
-@test "git_product_tag: a glob is authoritative and never falls through to a sibling" {
-  # NEGATIVE CONTROL, and the reason the glob is checked BEFORE the product
-  # globs rather than after: `mine-v*` matches nothing here, and a copy that fell
-  # through would hand back this product's own stale `mine-v0.0.1`-shaped sibling.
-  commit one; tag 'mine-v9.9.9'
-  run git_product_tag "$REPO" mine 'absent-v*'
-  assert_success
-  assert_output ''
-}
-
-@test "git_product_tag: with no glob, the product globs are unchanged" {
-  # Guards the monorepo behaviour the glob argument was threaded through:
-  # adding the parameter must not alter a caller that does not pass one.
-  commit one; tag 'other-v9.9.9'
-  commit two; tag 'mine-v1.2.3'
-  run git_product_tag "$REPO" mine
-  assert_success
-  assert_output 'mine-v1.2.3'
-}
-
-@test "git_latest_tag: no tags at all is empty and successful" {
-  commit one
-  run git_latest_tag "$REPO" proj
-  assert_success
-  assert_output ''
-}
-
-@test "git_latest_tag: a path that is not a repo is empty and successful" {
-  run git_latest_tag "$BATS_TEST_TMPDIR/nope" proj
-  assert_success
-  assert_output ''
-}
-
 # ── git_shipping_next ────────────────────────────────────────────────────────
 
 @test "git_shipping_next: lists PR-numbered subjects since the tag, newest first" {
@@ -273,37 +146,6 @@ tag() { git -C "$REPO" tag "$1"; }
 
 # git_tags
 
-@test "git_tags: the line's tags newest first; a scoped product never lists a sibling's" {
-  commit a; tag app-v1.9.0
-  commit b; tag app-v1.10.0
-  commit c; tag other-v5.0.0
-  commit d; tag v7.0.0
-  run git_tags "$REPO" app 1
-  assert_output "$(printf 'app-v1.10.0\napp-v1.9.0')"
-  # Unscoped, the project's own prefix still wins before a bare v*.
-  run git_tags "$REPO" app 0
-  assert_output "$(printf 'app-v1.10.0\napp-v1.9.0')"
-  # An explicit glob is authoritative.
-  run git_tags "$REPO" app 1 'other-v*'
-  assert_output 'other-v5.0.0'
-}
-
-@test "git_tags and git_latest_tag: a ! entry subtracts its matches, so one tag has one owner" {
-  commit a; tag v1.0.0
-  commit b; tag v0.5.0-game3
-  commit c; tag v1.1.0
-  # Negative control: v* alone lists the game's build tag.
-  run git_tags "$REPO" repo 0 'v*'
-  assert_output "$(printf 'v1.1.0\nv1.0.0\nv0.5.0-game3')"
-  run git_tags "$REPO" repo 0 'v* !v*-game*'
-  assert_output "$(printf 'v1.1.0\nv1.0.0')"
-  run git_latest_tag "$REPO" repo 'v* !v1.1*'
-  assert_output 'v1.0.0'
-  # Only a subtraction lists nothing, never every other tag.
-  run git_tags "$REPO" repo 0 '!v*-game*'
-  assert_output ''
-}
-
 @test "git_version_ge: compares numerically across tag and bare shapes" {
   run git_version_ge v1.10.0 v1.9.3
   assert_success
@@ -335,19 +177,6 @@ tag() { git -C "$REPO" tag "$1"; }
   run git_tag_date "$REPO" v9.9.9
   assert_success
   assert_output ''
-}
-
-@test "git_tags_since: the family's tags created on or after the day, lowest version first" {
-  at() { GIT_COMMITTER_DATE="$1T12:00:00 +0000" git -C "$REPO" tag -a -m "$2" "$2"; }
-  commit a; at 2026-11-10 v1.9.0
-  commit b; at 2026-11-12 v1.10.0
-  at 2026-11-11 v1.9.1
-  at 2026-11-12 v1.10.0-shapecity1
-  run git_tags_since "$REPO" app 0 'v* !v*-shapecity*' 2026-11-11
-  assert_output $'v1.9.1\nv1.10.0'
-  # NEGATIVE CONTROL: an earlier day takes in the older tag too
-  run git_tags_since "$REPO" app 0 'v* !v*-shapecity*' 2026-11-01
-  assert_output $'v1.9.0\nv1.9.1\nv1.10.0'
 }
 
 @test "git_version_next_ok: above the tag and at most its next release" {

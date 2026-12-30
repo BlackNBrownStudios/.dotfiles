@@ -48,7 +48,7 @@ pub fn client_refuse(reg: Option<&Registry>, key: &str, m: &mut Machine) -> Resu
     Err(format!("{key} is a client's work project, hidden on this machine ({machine}): no agent here queues or runs work in it. Work it on that client's machine, or by hand"))
 }
 
-/// The key a project name spells, else the name itself (project_lookup's fallback in the guards).
+/// The key a project name spells, else the name itself (`agent-core project lookup`'s fallback in the guards).
 pub fn key_of(reg: Option<&Registry>, name: &str) -> String {
     reg.and_then(|r| r.lookup(name)).unwrap_or(name).to_string()
 }

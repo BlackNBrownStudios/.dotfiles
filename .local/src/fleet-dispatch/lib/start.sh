@@ -350,7 +350,7 @@ start_worker_checks() {
 # start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason, 8 when wt new found no free slot of the repo where it starts
 start_fresh() {
   local stk
-  [ -n "$cwd" ] || cwd=$(project_repo_path "$project")
+  [ -n "$cwd" ] || cwd=$(agent-core project repo-path "$project")
   # A placed start's checkout is the worker's (store start-host-checks), so the lease holder needs none: razer-laptop
   # held the lease with no unity-core clone, and its items failed here for 10h (ar-4554, 2026-12-03).
   [ -n "$cwd" ] && { [ -n "$host" ] || [ -d "$cwd" ]; } || { say "start: no repo to cut a worktree from for $project (--cwd)"; return 2; }

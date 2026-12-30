@@ -19,7 +19,6 @@ preflight_fixture() {
   DEPLOY="$SANDBOX/shared-hooks"
   mkdir -p "$DEPLOY"
   for f in session-preflight.sh "$@"; do cp "$REPO_ROOT/.config/shared-hooks/$f" "$DEPLOY/"; done
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$DEPLOY/"
 }
 
 # context: the injected additionalContext, empty if the hook printed none. $HOOK_INPUT is its stdin, empty unless a test sets it.

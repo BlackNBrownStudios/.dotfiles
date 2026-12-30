@@ -27,7 +27,6 @@ for a in "$@"; do
 done
 
 CONF="${RELEASE_CUT_CONF:-$HOME/.config/release-cut/projects.json}"
-HOOKS="${RELEASE_CUT_HOOKS:-$HOME/.config/shared-hooks/project-name.sh}"
 # Its state: $RELEASE_CUT_STATE, else the runner's INBOX, else release-window's, the dir release-state
 # provenance reads the cuts marks from (scope.rs cut_state), so a hand run shares the lane's marks.
 STATE="${RELEASE_CUT_STATE:-${AGENTCTL_INBOX:-$HOME/.local/state/agentctl/release-window}}"
@@ -57,8 +56,6 @@ STORE_SECS=60
 # The local minute, in the `cut=` stamp's own format, so the two compare as strings.
 NOW="${RELEASE_CUT_NOW:-$(date +%Y-%m-%dT%H:%M)}"
 
-# shellcheck source=/dev/null
-. "$HOOKS" || { echo "release-cut: cannot source $HOOKS" >&2; exit 1; }
 # shellcheck source=../lib/forge-pr.sh
 . "$(dirname "$(readlink -f "$0")")/../lib/forge-pr.sh"   # origin-repo.sh, so_forgejo_*
 # shellcheck source=../lib/dispatch-conf.sh
@@ -117,7 +114,7 @@ jq_of() { local json="$1"; shift; printf '%s' "$json" | jq "$@"; }
 # lands on Forgejo, but no remote is on a host in SO_FORGEJO_HOSTS.
 repo_of() {
   local dir rc=0
-  dir="$(project_repo_path "$1" 2>/dev/null)" || return 1
+  dir="$(agent-core project repo-path "$1" 2>/dev/null)" || return 1
   so_forgejo_repo "$dir" || rc=$?
   [ "$rc" = 1 ] || return "$rc"
   origin_on_github "$dir" && origin_repo "$dir"
@@ -158,9 +155,9 @@ green_sha() {
     'first(.[] | select(($t == "" or .displayTitle == $t) and (.headSha | IN($skip | splits("\n")) | not))) | "\(.databaseId) \(.headSha)"' <<<"$runs") || return 1
   [ -n "${id:-}" ] || return 1
   [ "$tested" != head ] || { printf '%s' "$head"; return 0; }
-  store="$(project_field "$1" artifactStore)"
+  store="$(agent-core project field "$1" artifactStore)"
   [ -n "$store" ] || { echo "release-cut: $1: declares no artifactStore in project-map.json, so its tested sha cannot be read" >&2; return 1; }
-  store="$(project_repo_path "$1")/$store"
+  store="$(agent-core project repo-path "$1")/$store"
   tested="$(GITHUB_REPOSITORY="$2" timeout "$STORE_SECS" python3 -I "$store" ls tested-sha- --run "$id")" ||
     { echo "release-cut: $1: artifact store ls tested-sha- --run $id failed" >&2; return 1; }
   tested="$(awk 'NR == 1 { sub(/^tested-sha-/, "", $1); print $1 }' <<<"$tested")"
@@ -670,7 +667,7 @@ while IFS= read -r name; do
   cfg="$(jq -c --arg n "$name" '.[$n]' "$CONF")"
   # The branch the project releases from (project-map `branch`, else main) and its tag prefix: the
   # tag of version v1.2.0 is <tag_prefix>v1.2.0 (binks: binks-v1.2.0). Globals the functions read.
-  BRANCH="$(project_field "$name" branch)"; BRANCH="${BRANCH:-main}"
+  BRANCH="$(agent-core project field "$name" branch)"; BRANCH="${BRANCH:-main}"
   PREFIX="$(jq -r '.tag_prefix // empty' <<<"$cfg")"
   # Who pushes the tag: the cut workflow (no key), or the owner (`owner`: the workflow is a dry run, and a
   # passing one files the `ship_command` row, ship_row).

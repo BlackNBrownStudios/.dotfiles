@@ -14,10 +14,6 @@
 # Readers, output and troubleshooting: docs/operations/event-catalogue.md.
 set -uo pipefail
 
-LIB="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh"
-PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-$LIB}"
-# shellcheck source=../../.config/shared-hooks/project-name.sh
-. "$PROJECT_NAME_LIB"
 # shellcheck source=../lib/agent-proof.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-proof.sh"
 # shellcheck source=../lib/agent-merge-proof.sh
@@ -97,7 +93,7 @@ squash() { tr '[:upper:]' '[:lower:]' <<<"$1" | tr -cd 'a-z0-9'; }
 # MERGE_PROOF_REMOTE and _BRANCH are cleared: another tool sets them for one repo, and this reads several.
 source_ref() {
   local dir ref
-  dir="$(project_repo_path "$1")"
+  dir="$(agent-core project repo-path "$1")"
   [ -n "$dir" ] || { echo "event-catalogue: $1: no checkout in the project map" >&2; return 1; }
   ref="$(MERGE_PROOF_REMOTE='' MERGE_PROOF_BRANCH='' merge_proof_ref "$dir")" \
     || { echo "event-catalogue: $1: no default branch ref in $dir" >&2; return 1; }

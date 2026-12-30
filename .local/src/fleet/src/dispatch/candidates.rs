@@ -393,7 +393,7 @@ pub(super) fn keyed_rows(list: &str) -> String {
     out.join("\n")
 }
 
-/// project_repo_path, only when it is a checkout here.
+/// `agent-core project repo-path`, only when it is a checkout here.
 fn repo_of(map: Option<&project_map::Registry>, project: &str) -> Option<String> {
     let p = map?.repo_path(project)?;
     Path::new(p).is_dir().then(|| p.to_string())

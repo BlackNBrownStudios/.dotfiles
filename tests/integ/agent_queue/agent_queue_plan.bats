@@ -899,7 +899,6 @@ EOF
 @test "plan-approved.sh on a locked queue gives up after two tries, tells the session and logs timed out; freed, it logs filed" {
   printf '# hk\n\n## Phases\n\n- [ ] 1. one\n- [ ] 2. two (independent)\n' > "$SANDBOX/hk.md"
   mkdir -p "$AGENT_QUEUE_DIR" "$HOME/.config/shared-hooks" "$SANDBOX/aq"
-  ln -sf "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/project-name.sh"
   printf '#!/bin/sh\nexec "%s" "$@"\n' "$AQ" > "$SANDBOX/aq/agent-queue"
   chmod +x "$SANDBOX/aq/agent-queue"
   hook() {

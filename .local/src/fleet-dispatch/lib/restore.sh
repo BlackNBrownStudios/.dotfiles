@@ -90,7 +90,7 @@ restore_world() {
     fi
     # Its tree first, once its wake batch is due, so an owed pane's tree is not cut early.
     restore_tree "$srv:$sess:$win" "$cwd" "$id" "$gone" || continue
-    project=$(resolve_project_name "$cwd")
+    project=$(agent-core project for-path "$cwd")
     if cmd_start --project "$project" --server "$srv" --session "$sess" --window "$win" \
         --cwd "$cwd" --resume "$id" ${item:+--item "$item"} ${prompt:+--prompt "$prompt"} </dev/null >/dev/null; then
       echo "$srv:$sess:$win: reopened in $mode${item:+ for queue item $item}$said"; opened=$((opened + 1))

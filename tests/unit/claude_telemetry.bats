@@ -115,12 +115,11 @@ telemetry_env() {
   assert_output '0'
 }
 
-# Source the snippet on-LAN in a pristine env whose HOME holds the repo's project-name.sh,
+# Source the snippet on-LAN in a pristine env with its own HOME,
 # from directory $1, with OTEL_RESOURCE_ATTRIBUTES preset to $2, then run $3.
 attrs_in() {
   local home="$BATS_TEST_TMPDIR/home"
   mkdir -p "$home/.config/shared-hooks"
-  ln -sf "$BATS_TEST_DIRNAME/../../.config/shared-hooks/project-name.sh" "$home/.config/shared-hooks/project-name.sh"
   printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/getent"; chmod +x "$FAKEBIN/getent"
   (cd "$1" && env -i HOME="$home" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" OTEL_RESOURCE_ATTRIBUTES="$2" \
     bash -c ". '$SNIP' >/dev/null 2>&1; $3")
@@ -170,7 +169,6 @@ attrs_in() {
   local home="$BATS_TEST_TMPDIR/home" dir="$BATS_TEST_TMPDIR/.my-app"
   mkdir -p "$home/.config/shared-hooks" "$dir"
   ln -s "$SNIP" "$home/.config/shared-hooks/claude-telemetry.sh"
-  ln -s "$(dirname "$SNIP")/project-name.sh" "$home/.config/shared-hooks/project-name.sh"
   printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/getent"
   printf '#!/bin/sh\necho "$OTEL_RESOURCE_ATTRIBUTES"\n' > "$FAKEBIN/claude"
   chmod +x "$FAKEBIN/getent" "$FAKEBIN/claude"

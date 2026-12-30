@@ -18,6 +18,10 @@ mod view;
 
 pub use verbs::VERBS;
 
+/// The first day of the release notes when RELEASE_NOTES_SINCE is unset: the day each new release tag
+/// started getting its own lab version note (agentctl-wave-roll); an older tag with none is history.
+pub const RELEASE_NOTES_SINCE: &str = "2026-11-11";
+
 /// `release-state <verb> [args...]`; `-h`, `--help` and `help` print the usage, anything else
 /// unknown prints it and exits 2.
 pub fn cli(args: &[String]) -> i32 {

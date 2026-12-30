@@ -345,31 +345,6 @@ EOF2
   [ -z "$stderr" ] || fail "stderr: $stderr"
 }
 
-@test "doctor 4c names a malformed target and a duplicate id" {
-  cat > "$PROJECT_MAP_FILE" <<EOF
-{
-  "channels": { "prod": "prod", "beta": "beta" },
-  "paths": { "$CLONE": "infra", "$CODE": "code" },
-  "trackers": {
-    "infra": { "system": "none" },
-    "web": { "repo": "infra", "type": "app", "targets": [
-      {"id": "Bad Id", "channel": "prod", "pinned": {"repo": "infra"}},
-      {"id": "dup", "channel": "staging", "pinned": {"tag": true}, "live": {"k8s": {"context": "c"}}, "deps": ["ghost"]},
-      {"id": "dup", "channel": "prod", "pinned": {"tag": true}}
-    ]}
-  }
-}
-EOF
-  AGENT_DIR="$HOME/agent" run "$REPO_ROOT/.local/bin/project-map-doctor" "$PROJECT_MAP_FILE"
-  assert_failure
-  assert_output --partial 'target "Bad Id": id must be lowercase'
-  assert_output --partial 'target "Bad Id": pinned needs {tag: true}, {deployed: true}, {deployed: "manual", reason} or repo and path'
-  assert_output --partial 'target "dup": channel "staging" is not one of beta|prod'
-  assert_output --partial 'target "dup": live needs k8s'
-  assert_output --partial 'dep "ghost" is not a registered project'
-  assert_output --partial 'deploy target id "dup" is used 2 times'
-}
-
 # changelog: what a tag shipped
 
 @test "changelog: a tag's CHANGELOG.md section, and only that section" {
@@ -623,6 +598,6 @@ EOF
   [ "$(jq -c '.releases.web | [.line, .glob, (.tags | map(.tag)), .tags[0].prev]' "$RELEASE_STATE_DIR/state.json")" = '["build","v*-web*",["v0.5.0-web2","v0.5.0-web1"],"v0.5.0-web1"]' ]
   [ "$(cl web | jq -c '[.tag, .range, .text]')" = '["v0.5.0-web2","v0.5.0-web1..v0.5.0-web2","- build two (#2)"]' ]
   # buildTags never own the version: a game keeps waiting for its own release family.
-  run bash -c ". '$PROJECT_NAME_LIB'; project_release_tag web"
+  run agent-core project release-tag web
   assert_output ''
 }

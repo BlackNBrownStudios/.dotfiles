@@ -21,7 +21,8 @@
 //! a hand session that triages the outbox files other sessions' lines (ar-10530). The writer is
 //! the record's `by`, the name the line's `#from/` tag carries (notes-cli ingest.rs `writer`).
 
-use super::churn::{session_id, set};
+use super::churn::session_id;
+use crate::json::set;
 use crate::json::{self, Value};
 use agent_core::lines::fold_line;
 use std::collections::{HashMap, HashSet};

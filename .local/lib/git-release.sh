@@ -21,8 +21,8 @@
 # and git's own `--sort=-v:refname` BOTH rank `v1.10.0-rc1` above `v1.10.0`
 # (verified on git 2.55; git applies semver precedence only when
 # `versionsort.suffix` is configured, which none of these callers did). So every
-# copy would have named a release candidate as the shipped release. See _gr_highest
-# for the rule.
+# copy would have named a release candidate as the shipped release. The tag readers
+# that settle it live in Rust (fleet's release_state::tags, `agent-core project release-tag`).
 #
 # None of these fail loudly. A wrong tag renders as a plausible tag; an empty
 # shipping-next list renders exactly like a genuinely empty one. That is the same
@@ -31,22 +31,15 @@
 # answer.
 #
 # The reference implementation was regen-lab-feed.sh's, which had already been
-# corrected on every point above. This file is that logic lifted verbatim; the lab-sync
-# scripts reach it through project_release_tag in project-name.sh.
+# corrected on every point above.
 #
 # Public API:
-#   git_latest_tag    <repo> <name> [glob]                          -> one tag, or ""
-#   git_product_tag   <repo> <product> [glob]                       -> one tag, or ""
 #   git_shipping_next <repo> <tag> <branch> [pathfilter] [limit]     -> N subject lines
-#   git_tags          <repo> <name> <scoped> [glob]                  -> every tag, newest first
-#   git_tags_since    <repo> <name> <scoped> <glob> <YYYY-MM-DD>     -> tags created that day or later, oldest version first
 #   git_tag_date      <repo> <tag>                                   -> YYYY-MM-DD
 #   git_version_ge    <a> <b>                                        -> 0 when a >= b
 #   git_version_max   < versions                                     -> the highest line
 #   git_version_next_ok <shipped> <v>                                -> 0 when v is a plausible next open version
 #   git_open_prs      <repo> [title-regex] [limit]                   -> N "#num title" lines
-#
-# A glob is space-separated patterns; one that starts with `!` subtracts (_gr_pats).
 #
 # EVERY function is best-effort and degrades to EMPTY + SUCCESS. A missing repo,
 # a missing `git`, a PR store that cannot answer, no tags: all of
@@ -58,23 +51,6 @@
 . "$(dirname "${BASH_SOURCE[0]}")/origin-repo.sh"
 # shellcheck source=main-state.sh
 . "$(dirname "${BASH_SOURCE[0]}")/main-state.sh"
-
-# _gr_highest <repo> <glob> — the highest NON-PRERELEASE tag matching <glob>.
-#
-# Version-sorts descending, then demotes prereleases rather than merely sorting
-# them: this function answers "what SHIPPED", and a release candidate has by
-# definition not shipped. Sorting alone cannot express that — see the header for
-# why both available sorts rank `-rc1` above its own release.
-#
-# The fallback is deliberate: if EVERY match is a prerelease, return the highest
-# prerelease rather than nothing. A repo that has only ever cut rcs has a real
-# answer to "what is the newest tag", and an empty string would read as "no tags"
-# — the same plausible-nothing this file exists to stop.
-#
-# Any suffix after a dotted version is a prerelease, as semver has it: an rc, or a per-build
-# tag such as the playground's `v0.5.0-dodginballs3`, which are builds of 0.5.0. Anchored on
-# the `v` of the version, so a dotted number in a product prefix is not one.
-_GR_PRERELEASE='(^|-)v[0-9]+(\.[0-9]+)+-|-(rc|beta|alpha|pre|dev|snapshot)'
 
 # git_tag_version <tag> -> the bare version: `shipper-v1.11.0` -> `1.11.0`, `v2.3.4` -> `2.3.4`.
 # Product prefixes come off one `-v` at a time until a digit (or `v` and a digit) leads, so a
@@ -118,83 +94,6 @@ git_version_max() {
   done | sort -V -k1,1 | tail -1 | cut -f2
 }
 
-# _gr_pats <glob> -> _GR_PATS and _GR_NOT, the glob split on spaces: a registry glob may name
-# several tag families (`buildTags`), each its own pattern to `git tag --list`. An entry that
-# starts with `!` subtracts: `v* !v*-shapecity*` is every v* tag but one game's build tags, so a
-# tag has one owner (project_tag_scope writes those). `read -a` never expands a pattern against
-# the working directory, where an unquoted word would.
-_gr_pats() {
-  local -a ws
-  local w
-  _GR_PATS=() _GR_NOT=()
-  read -ra ws <<<"$1"
-  for w in "${ws[@]}"; do
-    if [ "${w#!}" != "$w" ]; then _GR_NOT+=("${w#!}"); else _GR_PATS+=("$w"); fi
-  done
-}
-
-# _gr_tags <repo> [git tag --list options] - the tags _GR_PATS lists, minus any _GR_NOT
-# matches, in git's order. A line may carry a --format tail; the tag name is its first word.
-# The one listing every reader here uses, so a subtraction can never apply to one and not
-# another. Nothing when the glob only subtracts (`git tag --list` with no pattern lists every
-# tag). 1 when git fails.
-_gr_tags() {
-  local repo="$1" out line p
-  shift
-  [ "${#_GR_PATS[@]}" -gt 0 ] || return 0
-  out=$(git -C "$repo" -c versionsort.suffix=- tag --list "${_GR_PATS[@]}" "$@" 2>/dev/null) || return 1
-  [ -n "$out" ] || return 0
-  while IFS= read -r line; do
-    for p in "${_GR_NOT[@]}"; do
-      # shellcheck disable=SC2053  # $p is a glob on purpose
-      [[ ${line%% *} == $p ]] && continue 2
-    done
-    printf '%s\n' "$line"
-  done <<<"$out"
-}
-
-_gr_highest() {
-  local repo="$1" glob="$2" all="" stable=""
-  _gr_pats "$glob"
-  all=$(_gr_tags "$repo" --sort=-v:refname) || return 0
-  [ -n "$all" ] || return 0
-  stable=$(printf '%s\n' "$all" | grep -vE -- "$_GR_PRERELEASE" || true)
-  if [ -n "$stable" ]; then
-    printf '%s' "${stable%%$'\n'*}"
-  else
-    printf '%s' "${all%%$'\n'*}"
-  fi
-}
-
-# _gr_glob <repo> <name> <scoped> [glob] - the glob that selects this project's tags.
-#
-# The one ladder behind git_latest_tag, git_product_tag and git_tags, so the newest tag and
-# the list it heads can never name different lines. An explicit <glob> (the registry's
-# `tagGlob`) is returned as is, matched or not: it is authoritative; it may hold several
-# space-separated patterns, which every reader here splits with _gr_pats. Otherwise the first rung
-# with a tag wins, and "" says none has one. <scoped> 0 is a project that IS its repo
-# (`<name>-v*`, then a bare `v*`); 1 is a product in a monorepo (`<product>-v*`,
-# `<product>-web-v*`, `<product>-*-v*`) with NO bare fallback, which would hand back a sibling
-# product's tag.
-_gr_glob() {
-  local repo="$1" name="$2" scoped="$3" glob="${4:-}" g
-  if [ -n "$glob" ]; then
-    printf '%s' "$glob"
-    return 0
-  fi
-  if [ "$scoped" = 1 ]; then
-    set -- "${name}-v*" "${name}-web-v*" "${name}-*-v*"
-  else
-    set -- "${name}-v*" "v*"
-  fi
-  for g in "$@"; do
-    if [ -n "$(git -C "$repo" tag --list "$g" 2>/dev/null)" ]; then
-      printf '%s' "$g"
-      return 0
-    fi
-  done
-}
-
 # git_checkout <dir> - whether <dir> is a checkout of its own, which every read here needs: its
 # .git is a directory, or a submodule's file naming its git dir under the parent's .git/modules/.
 # A worktree's .git file names .git/worktrees/ and is none. fleet's release_state::tags::has_git
@@ -209,71 +108,6 @@ git_checkout() {
     "gitdir: "*.git/modules/*) return 0 ;;
   esac
   return 1
-}
-
-# git_latest_tag <repo> <name> [glob] - the CURRENT RELEASE tag, highest
-# version wins.
-#
-# NOT `git describe`. describe walks HEAD's ancestry, so it misses a newer tag cut
-# on a commit HEAD cannot reach — which is the normal case for a release tag cut on
-# a release branch while you sit on develop. Resolution order:
-#
-#   1. <glob>, when the caller passes one (the registry's `tagGlob`)
-#   2. highest `<name>-v*`   (monorepo, product-prefixed tags)
-#   3. highest `v*`          (single-product repo)
-#   4. `git describe --tags --abbrev=0`  (last resort)
-#
-# Every step goes through _gr_highest, so a prerelease never wins over its own
-# release at any step.
-#
-# An explicit glob is AUTHORITATIVE and never falls through to a later step.
-# Falling through would hand a monorepo caller some other product's tag, which is
-# worse than the empty string it asked for.
-git_latest_tag() {
-  local repo="$1" name="$2" glob="${3:-}" g=""
-  [ -n "$repo" ] && git_checkout "$repo" && command -v git >/dev/null 2>&1 || return 0
-
-  g=$(_gr_glob "$repo" "$name" 0 "$glob")
-  if [ -n "$g" ]; then
-    _gr_highest "$repo" "$g"
-    return 0
-  fi
-  printf '%s' "$(git -C "$repo" describe --tags --abbrev=0 2>/dev/null || true)"
-}
-
-# git_product_tag <repo> <product> [glob] - one PRODUCT's release tag inside a monorepo.
-#
-# git_latest_tag's step 3 falls back to a bare `v*`, which is right for a repo that
-# ships one thing and actively wrong for a repo that ships several: that glob matches
-# every product's tags at once.
-#
-# Measured, which is why this exists: asking this monorepo for `time-tangle` returned a
-# SIBLING PRODUCT's tag. `time-tangle-v*` matches nothing (its tags are
-# `time-tangle-web-v*`), so it fell to bare `v*` and handed back a DIFFERENT PRODUCT's
-# version - with no error, and looking entirely plausible.
-#
-# So: product-scoped globs only, and NO bare fallback. Empty means "this product has
-# never shipped", which is a true and useful answer.
-#
-# Glob order is the one the tag corpus actually uses, most specific first:
-#   <product>-v*        <product>-v1.11.0          (web+api, the primary line)
-#   <product>-web-v*    time-tangle-web-v1.0.1     (apps that name the web line)
-#   <product>-*-v*      anything else product-scoped (mobile-only, etc.)
-# The primary/web line wins over a platform line deliberately: web ships more often
-# than mobile here, so it is the line that tracks "what version is this product on".
-#
-# An explicit <glob> (the registry's `tagGlob`) wins over all three, because a product
-# whose tag prefix is not its project name cannot be reached by any of them: the
-# portfolio ships `portfolio-v*` while the project is `kenneth-black-portfolio`. A
-# declared glob is product-scoped by construction; it is the bare `v*` FALLBACK that is
-# dangerous.
-git_product_tag() {
-  local repo="$1" product="$2" glob="${3:-}" g=""
-  [ -n "$repo" ] && [ -n "$product" ] && git_checkout "$repo" \
-    && command -v git >/dev/null 2>&1 || return 0
-  g=$(_gr_glob "$repo" "$product" 1 "$glob")
-  [ -n "$g" ] && _gr_highest "$repo" "$g"
-  return 0
 }
 
 # git_shipping_next <repo> <tag> <branch> [pathfilter] [limit] — merged since the
@@ -306,36 +140,6 @@ _gr_subjects() {
   # shellcheck disable=SC2086  # $pf is a deliberate multi-path filter, not one word
   git -C "$repo" log ${since:+--since="$since"} "$range" --pretty='%s' -- ${pf:-.} 2>/dev/null \
     | awk -v n="$limit" '/\(#[0-9]+\)/ && !/^Merge |release\/|deploy\// { if (c++ < n) print }' || true
-}
-
-# git_tags <repo> <name> <scoped> [glob] - every tag of the project's line, newest first.
-#
-# Version-sorted, prereleases included: this is the list a human picks a version from, so an
-# rc or a per-build tag is a choice there, where git_latest_tag only answers "what shipped".
-# `versionsort.suffix=-` puts `v1.2.0-rc1` below `v1.2.0` where git alone ranks it above.
-# <scoped> is _gr_glob's: 0 for a project that is its repo, 1 for a product in a monorepo.
-git_tags() {
-  local repo="$1" name="$2" scoped="$3" glob="${4:-}" g
-  [ -n "$repo" ] && git_checkout "$repo" && command -v git >/dev/null 2>&1 || return 0
-  g=$(_gr_glob "$repo" "$name" "$scoped" "$glob")
-  [ -n "$g" ] || return 0
-  _gr_pats "$g"
-  _gr_tags "$repo" --sort=-v:refname || true
-}
-
-# git_tags_since <repo> <name> <scoped> <glob> <YYYY-MM-DD> - every tag in the family whose
-# creatordate (the one tag date, as git_tag_date) is on or after the day, lowest version first:
-# the tags a release note must exist for (agentctl-wave-roll, project-map-doctor 7b). One
-# for-each-ref, not one git_tag_date per tag, since a family can hold a hundred tags.
-git_tags_since() {
-  local repo="$1" name="$2" scoped="$3" glob="${4:-}" since="$5" g t d
-  [ -n "$repo" ] && git_checkout "$repo" && [ -n "$since" ] && command -v git >/dev/null 2>&1 || return 0
-  g=$(_gr_glob "$repo" "$name" "$scoped" "$glob")
-  [ -n "$g" ] || return 0
-  _gr_pats "$g"
-  _gr_tags "$repo" --sort=v:refname --format='%(refname:short) %(creatordate:short)' \
-    | while read -r t d; do [[ $d < $since ]] || printf '%s\n' "$t"; done
-  return 0
 }
 
 # git_tag_date <repo> <tag> -> the day of the tag's creatordate (an annotated tag's tagger date, a

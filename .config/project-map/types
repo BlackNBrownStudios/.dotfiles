@@ -1,4 +1,4 @@
-# The closed set of types a project-map.json tracker may declare, one per line; project-map add and project-map-doctor check the map against it.
+# The closed set of types a project-map.json tracker may declare, one per line; project-map add and project-map doctor check the map against it.
 game
 app
 infra

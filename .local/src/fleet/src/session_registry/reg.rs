@@ -3,6 +3,7 @@
 
 use super::Env;
 use crate::json::{self, Value};
+use crate::jsonl;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -96,7 +97,7 @@ pub(crate) fn registry(env: &Env, project: &str) -> Vec<Value> {
     if project == "--all" {
         return all(env).to_vec();
     }
-    lines(&env.root.join(project).join("sessions.jsonl"))
+    jsonl::values(&env.root.join(project).join("sessions.jsonl"))
 }
 
 fn all(env: &Env) -> &'static [Value] {
@@ -110,16 +111,8 @@ fn all(env: &Env) -> &'static [Value] {
             .filter(|f| f.is_file())
             .collect();
         files.sort();
-        files.iter().flat_map(|f| lines(f)).collect()
+        files.iter().flat_map(|f| jsonl::values(f)).collect()
     })
-}
-
-fn lines(file: &Path) -> Vec<Value> {
-    std::fs::read_to_string(file)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(json::parse)
-        .collect()
 }
 
 /// Field `f` of the first registry line, of any project, for session `id`; empty when none has it.

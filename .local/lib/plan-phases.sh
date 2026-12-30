@@ -139,8 +139,8 @@ plan_owners_line() {
 }
 
 # plan_project [<plan file>] -> the project whose rows the plan names: the id on its `epic: <id>` line,
-# else, for an `epic: new` proposal, the ids on its Overlap: line, each read by its code (project_of_code,
-# so the caller has sourced project-name.sh). Overlap counts only there, because elsewhere it lists other
+# else, for an `epic: new` proposal, the ids on its Overlap: line, each read by its code (`agent-core
+# project of-code`). Overlap counts only there, because elsewhere it lists other
 # work. Nothing when it names no known id, or ids of more than one project: the caller then takes the
 # session's cwd. Why: a dotfiles session planning dodginballs work was checked on the agent-runtime
 # board (ar-5288). Reads stdin with no file.
@@ -151,7 +151,7 @@ plan_project() {
   ids=$(_epic_line epic <<<"$text")
   [ -n "$ids" ] || [ -z "$(plan_epic_new <<<"$text")" ] || ids=$(plan_overlap_ids <<<"$text")
   [ -n "$ids" ] || return 0
-  p=$(while read -r id; do project_of_code "${id%-*}"; done <<<"$ids" | grep -v '^$' | sort -u)
+  p=$(while read -r id; do agent-core project of-code "${id%-*}"; done <<<"$ids" | grep -v '^$' | sort -u)
   [ -n "$p" ] && [ "$(wc -l <<<"$p")" -eq 1 ] && printf '%s\n' "$p"
   return 0
 }
@@ -199,8 +199,8 @@ plan_row_follow() {
 # one sentence on what happened: filed (the plan's line now reads `epic: <id>`), or sent to the outbox
 # (agent-queue add --plan holds the phases until inbox-triage's verdict), both status 0; or why it was not
 # filed, status 1, so a caller never queues a plan whose epic is not there. The caller
-# sourced project-name.sh (project_board) and holds the session id notes' intake reads.
-plan_epic_propose() { _pp_store plan-epic-propose --board "$(project_board "$2")" --title "$3" -- "$1"; }
+# has agent-core on PATH (`agent-core project board`) and holds the session id notes' intake reads.
+plan_epic_propose() { _pp_store plan-epic-propose --board "$(agent-core project board "$2")" --title "$3" -- "$1"; }
 
 # The plan stores an epic's plans are read from, in order. The first file of a name wins, so a plan
 # in ~/.claude/plans (the _live store) is read once; ~/.agent/plans adds the plans only a project holds.

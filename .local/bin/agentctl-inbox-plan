@@ -58,8 +58,6 @@ HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 PLAN_PROMPT="$HERE/../../.config/inbox-plan/prompt.md"
 # shellcheck source=/dev/null
 . "$HERE/../src/agent-run/lib/budget.sh"
-# shellcheck source=../../.config/shared-hooks/project-name.sh
-. "$HERE/../../.config/shared-hooks/project-name.sh"
 
 DRY=0; ONLY=""; KICK=0; BACKFILL=0; MAX=""; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; IMPROVED=0; GATED=0; DECLINED=0; RECORD=""; FEED=""; ROWS=""
 SAY_PREFIX='inbox-plan'
@@ -322,7 +320,7 @@ plan_row() {
   open="$(jq -r --arg p "$p" --arg l "$lane" --arg id "$id" '.rows[]
     | select(.project == $p and .owner == $l and .state != "done" and .id != $id) | "\(.id)\t\(.text)"' <<<"$board" | cut -c1-160)"
   epics="$(epics_open "$board")"
-  repo="$(project_repo_path "$p")"; sub="$(project_field "$p" path)"
+  repo="$(agent-core project repo-path "$p")"; sub="$(agent-core project field "$p" path)"
   [ -n "$repo" ] && [ -d "$repo" ] || repo=""
   local -a add=()
   local code="$repo${sub:+/$sub}" types="$TYPES" project_epics backfill=""

@@ -1,7 +1,7 @@
 # spelling<TAB>what it resolves to, against tests/fixtures/project-names.json.
-# Read by tests/unit/project_names.bats (project_canonical in project-name.sh) and by the
-# project-map crate's cargo test (project_map::Registry::canonical), so the shell and Rust
-# lookups cannot diverge. A spelling no registry entry names keeps its last path segment,
+# Read by the project-map crate's cargo test (project_map::Registry::canonical) and by the fleet
+# crate's core_cli::project test (`agent-core project canonical`), so the registry and the verb
+# cannot diverge. A spelling no registry entry names keeps its last path segment,
 # leading dot stripped and case kept.
 dotfiles	dotfiles
 DOTFILES	dotfiles

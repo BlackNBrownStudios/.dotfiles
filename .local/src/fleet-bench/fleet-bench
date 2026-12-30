@@ -260,8 +260,6 @@ BENCH_BIN=$SPLIT_BIN
 
 # shellcheck source=../lib/stage-hold.sh
 . "$BENCH_BIN/../lib/stage-hold.sh"   # stage_free: TRIAGE_HOLD_CMD, the promote stage's switch; stage_file: the flow registry pipeline-read hands its stages
-# shellcheck source=../../.config/shared-hooks/project-name.sh
-. "${PROJECT_NAME_LIB:-$BENCH_BIN/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=/dev/null
 . "$BENCH_BIN/../lib/main-state.sh"
 # shellcheck source=../lib/origin-repo.sh

@@ -223,17 +223,11 @@ load 'release_state/common'
   assert_output --partial 'DRIFT web web-prod: pinned v0.8.0 live v0.9.0'
 }
 
-@test "project_tag_scope: a repo's own tagGlob loses a sibling's buildTags, so a build sits in one history" {
+@test "a repo's own tagGlob loses a sibling's buildTags, so the build sits in the sibling's history" {
+  # The scope itself (the glob and tag list per project): core_cli::project's tests, tag_scope_drops_a_siblings_build_tags.
   ship "release (#1)" v1.0.0
   ship "game build (#2)" v0.5.0-web1
-  jq '.trackers.infra.tagGlob = "v*"' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
-  tags() { bash -c ". '$PROJECT_NAME_LIB'; project_tag_scope infra && printf '%s|' \"\$_PTS_GLOB\" && git_tags \"\$_PTS_REPO\" infra \"\$_PTS_SCOPED\" \"\$_PTS_GLOB\" | paste -sd,"; }
-  # Negative control: with no sibling claiming it, the repo's v* lists the build.
-  run tags
-  assert_output 'v*|v1.0.0,v0.5.0-web1'
-  jq '.trackers.web.buildTags = ["v*-web*"]' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
-  run tags
-  assert_output 'v* !v*-web*|v1.0.0'
+  jq '.trackers.infra.tagGlob = "v*" | .trackers.web.buildTags = ["v*-web*"]' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
   run "$RS" refresh
   assert_success
   [ "$(jq -c '.releases.web.tags | map(.tag)' "$RELEASE_STATE_DIR/state.json")" = '["v0.5.0-web1"]' ]
@@ -411,65 +405,6 @@ load 'release_state/common'
   # Negative control: a project that is its whole repo has no elsewhere.
   jq 'del(.trackers.web.path)' "$PROJECT_MAP_FILE" > "$SANDBOX/map" && mv "$SANDBOX/map" "$PROJECT_MAP_FILE"
   [ "$(cl web web-v1.2.0 | jq -r .text)" = "$(printf -- '- engine again (#5)\n- web feature (#4)')" ]
-}
-
-@test "doctor 4c accepts the store kinds and names one missing a field" {
-  cat > "$PROJECT_MAP_FILE" <<EOF
-{
-  "paths": { "$CODE": "code" },
-  "trackers": {
-    "game": { "repo": "code", "targets": [
-      {"id": "a-steam-beta", "channel": "beta", "pinned": {"deployed": true}, "live": {"steam": {"app": "1", "branch": "beta"}}},
-      {"id": "a-play-internal", "channel": "internal", "pinned": {"deployed": true}, "live": {"play": {"package": "p", "track": "internal"}}},
-      {"id": "a-testflight", "channel": "beta", "pinned": {"deployed": true}, "live": {"testflight": {"app": "2"}}},
-      {"id": "b-steam-beta", "channel": "beta", "pinned": {"deployed": true}, "live": {"steam": {"app": "1"}}},
-      {"id": "c-two-kinds", "channel": "beta", "pinned": {"deployed": true}, "live": {"steam": {"app": "1", "branch": "beta"}, "testflight": {"app": "2"}}}
-    ]}
-  }
-}
-EOF
-  AGENT_DIR="$HOME/agent" run "$REPO_ROOT/.local/bin/project-map-doctor" "$PROJECT_MAP_FILE"
-  assert_output --partial 'target "b-steam-beta": live needs'
-  assert_output --partial 'target "c-two-kinds": live names more than one kind'
-  refute_output --partial 'target "a-'
-}
-
-@test "doctor 4c: channel words come from the registry channels map, each a stage at or above alpha" {
-  notes_stub '[]'
-  AGENT_DIR="$HOME/agent" run "$REPO_ROOT/.local/bin/project-map-doctor" "$PROJECT_MAP_FILE"
-  refute_output --partial 'channels'
-  # A rung below alpha, or one not on the ladder, is named.
-  jq '.channels.preview = "dev" | .channels.edge = "staging"' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
-  AGENT_DIR="$HOME/agent" run "$REPO_ROOT/.local/bin/project-map-doctor" "$PROJECT_MAP_FILE"
-  assert_failure
-  assert_output --partial 'channels.preview: "dev" is not a stage at or above alpha (draft|dev|alpha|beta|prod)'
-  assert_output --partial 'channels.edge: "staging" is not a stage at or above alpha'
-  # With no map, a registry with targets fails once, not once per target.
-  jq 'del(.channels)' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
-  AGENT_DIR="$HOME/agent" run "$REPO_ROOT/.local/bin/project-map-doctor" "$PROJECT_MAP_FILE"
-  assert_failure
-  assert_output --partial 'registry has no channels map'
-  refute_output --partial 'is not one of'
-}
-
-@test "doctor 4c names a buildTags that is not a list of single globs" {
-  jq '.trackers.web.buildTags = ["v*-web*"] | .trackers.shop.buildTags = ["v*-a v*-b", ""] | .trackers.lonely.buildTags = "v*"' \
-    "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
-  AGENT_DIR="$HOME/agent" run "$REPO_ROOT/.local/bin/project-map-doctor" "$PROJECT_MAP_FILE"
-  assert_output --partial 'trackers.shop.buildTags has "v*-a v*-b": each entry is one glob'
-  assert_output --partial 'trackers.shop.buildTags has "":'
-  assert_output --partial 'trackers.lonely.buildTags is not a list of globs'
-  refute_output --partial 'trackers.web.buildTags'
-}
-
-@test "doctor names a releaseFrom that is not a bare vX.Y.Z" {
-  jq '.trackers.shop.releaseFrom = "1.0.0" | .trackers.lonely.releaseFrom = 5' \
-    "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
-  AGENT_DIR="$HOME/agent" run "$REPO_ROOT/.local/bin/project-map-doctor" "$PROJECT_MAP_FILE"
-  assert_output --partial 'trackers.shop.releaseFrom is "1.0.0": give the version the line starts at'
-  assert_output --partial 'trackers.lonely.releaseFrom is 5:'
-  # Negative control: web's v1.0.0 is a line start.
-  refute_output --partial 'trackers.web.releaseFrom'
 }
 
 @test "deploys: the target id names the environment in the project's github repo" {

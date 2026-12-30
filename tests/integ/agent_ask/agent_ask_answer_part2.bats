@@ -313,7 +313,7 @@ load 'common'
   assert_line 'claude_session: sid-1'
 }
 
-@test "answer: a dead-end answer on a repo with no sheet of its own files its row on the project_board board" {
+@test "answer: a dead-end answer on a repo with no sheet of its own files its row on its project's board" {
   sandbox_runner_on ask-resume
   registry
   printf '%s\n' '{"trackers":{"dotfiles":{"owner":"agent-runtime"},"agent-runtime":{"repo":"dotfiles","lab":"x"}}}' > "$PROJECT_MAP_FILE"

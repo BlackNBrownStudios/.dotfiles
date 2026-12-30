@@ -13,7 +13,6 @@ setup() {
   mkdir -p "$HOME/.local/src/docs" "$HOME/.config/shared-hooks" "$HOME/.config/agentctl" "$HOME/docs"
   ln -s "$(cd "$ROOT" && pwd)/.local/src/docs/planning.md" "$HOME/.local/src/docs/planning.md"
   ln -s "$(cd "$ROOT" && pwd)/.local/src/docs/fleet-states.md" "$HOME/.local/src/docs/fleet-states.md"
-  ln -s "$(cd "$ROOT" && pwd)/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/project-name.sh"
   : > "$HOME/docs/standards.md"
   cat > "$HOME/.config/shared-hooks/project-map.json" <<'JSON'
 {"paths": {}, "trackers": {
@@ -21,7 +20,12 @@ setup() {
   "untyped": {}, "gig": {"client": "acme"}}}
 JSON
   for p in agame anapp aninfra untyped gig; do mkdir -p "$HOME/work/$p"; done
-  unset PROJECT_MAP_FILE
+  unset PROJECT_MAP_FILE AGENT_QUEUE_PROJECT_MAP
+  # The hook asks `agent-core project` for the project: the repo's build, on PATH as a deploy has it.
+  mkdir -p "$BATS_TEST_TMPDIR/core"
+  printf '#!/bin/sh\nexec "%s/.local/bin/agent-core" "$@"\n' "$(cd "$ROOT" && pwd)" > "$BATS_TEST_TMPDIR/core/agent-core"
+  chmod +x "$BATS_TEST_TMPDIR/core/agent-core"
+  export PATH="$BATS_TEST_TMPDIR/core:$PATH"
   export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
 }
 

@@ -10,9 +10,13 @@ HOOK="$ROOT/.claude/hooks/plan-approved.sh"
 setup() {
   export HOME="$BATS_TEST_TMPDIR/home"
   mkdir -p "$HOME/.config/shared-hooks" "$HOME/work/agame" "$HOME/plans"
-  ln -s "$(cd "$ROOT" && pwd)/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/project-name.sh"
   echo '{"paths": {}, "trackers": {"agame": {"type": "game"}}}' > "$HOME/.config/shared-hooks/project-map.json"
-  unset PROJECT_MAP_FILE PLAN_LEDGER
+  unset PROJECT_MAP_FILE AGENT_QUEUE_PROJECT_MAP PLAN_LEDGER
+  # The hook asks `agent-core project` for the project: the repo's build, on PATH as a deploy has it.
+  mkdir -p "$BATS_TEST_TMPDIR/core"
+  printf '#!/bin/sh\nexec "%s/.local/bin/agent-core" "$@"\n' "$(cd "$ROOT" && pwd)" > "$BATS_TEST_TMPDIR/core/agent-core"
+  chmod +x "$BATS_TEST_TMPDIR/core/agent-core"
+  export PATH="$BATS_TEST_TMPDIR/core:$PATH"
   LEDGER="$HOME/.agent/plans/approved.jsonl"
   : > "$HOME/plans/p.md"
 }

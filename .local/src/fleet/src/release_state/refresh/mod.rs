@@ -182,7 +182,7 @@ fn refresh(only: &[String]) -> Result<String, String> {
     // From the merged rows, so a subset refresh still judges every project on all its channels;
     // the branches this run fetched go with them, so none is fetched again.
     let since = crate::env_set("RELEASE_NOTES_SINCE")
-        .unwrap_or_else(|| env!("FLEET_RELEASE_NOTES_SINCE").to_string());
+        .unwrap_or_else(|| super::RELEASE_NOTES_SINCE.to_string());
     let snap = facts::merged(snap, &since, run.fetched.take())
         .map_err(|e| format!("cannot write the facts: {e}"))?;
     let summary = summary(snap.at("rows").items());

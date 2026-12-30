@@ -361,7 +361,7 @@ pub fn stats(runner: &dyn Runner) -> Result<Vec<Stats>, String> {
 /// This machine's own notes profile (`notes config --machine-profile`), which decides whether a
 /// work project is listed here; `personal` when notes cannot say, so a box without notes hides
 /// work rather than listing it, and says so on stderr (the same fallback as
-/// `project_machine_profile` in project-name.sh).
+/// `agent-core project machine-profile`).
 pub fn machine_profile(runner: &dyn Runner) -> String {
     let out = runner.run(&["notes".into(), "config".into(), "--machine-profile".into()]);
     out.ok()

@@ -12,8 +12,7 @@
 INPUT=$(cat)
 plan=$(jq -r 'if .tool_response.isAgent == true then empty else .tool_response.filePath // empty end' <<<"$INPUT" 2>/dev/null)
 [ -f "$plan" ] || exit 0
-# shellcheck source=/dev/null
-. "$HOME/.config/shared-hooks/project-name.sh" 2>/dev/null || exit 0
+command -v agent-core >/dev/null 2>&1 || exit 0
 
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../.."
 # shellcheck source=/dev/null
@@ -27,7 +26,7 @@ cwd=$(jq -r '.cwd // empty' <<<"$INPUT")
 . "$here/.local/lib/plan-phases.sh" 2>/dev/null
 # The rows the plan names pick its project, as plan-standard.sh checked it; the cwd only when it names none.
 project=$(declare -F plan_project >/dev/null && plan_project "$plan")
-[ -n "$project" ] || project=$(resolve_project_name "${cwd:-$PWD}")
+[ -n "$project" ] || project=$(agent-core project for-path "${cwd:-$PWD}")
 session=$(jq -r '.session_id // empty' <<<"$INPUT")
 mkdir -p "$(dirname "$ledger")"
 # bounded: an epoch second or a count

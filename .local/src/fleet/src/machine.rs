@@ -1,5 +1,5 @@
-//! This machine's own notes profile and which projects it lists: project_machine_profile and
-//! project_visible in project-name.sh.
+//! This machine's own notes profile and which projects it lists: `agent-core project
+//! machine-profile` and `visible`.
 
 use project_map::Registry;
 
@@ -9,7 +9,7 @@ pub type Runner<'a> = &'a dyn Fn(&str, &[&str]) -> (i32, String);
 /// This machine's own notes profile (`notes config --machine-profile`), read once and kept.
 /// `PROJECT_MACHINE_PROFILE` stands in for it when set. When notes cannot say, the warning goes on
 /// stderr and the answer is `personal`, so the box hides work rather than listing it
-/// (project_machine_profile in project-name.sh).
+/// (`agent-core project machine-profile`).
 pub struct Machine<'a> {
     env: Option<String>,
     run: Runner<'a>,

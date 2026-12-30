@@ -182,7 +182,6 @@ passes() {
 # origin_running makes its `fresh item-1` the pull of origin's running copy naming this session.
 real_queue() {
   sandbox_split_tool agent-queue
-  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_START=0 AGENT_QUEUE_BIN="$SANDBOX/bin/agent-queue" PATH="$SANDBOX/bin:$PATH"
   unset AGENT_STORE_DIR AGENT_STORE_HOOK AGENT_QUEUE_SID
   mkdir -p "$AGENT_QUEUE_DIR"/{queued,running,review,done/2026-12-11}
@@ -288,7 +287,6 @@ closed_and_passes() {
   for s in "$REPO_ROOT"/.claude/hooks/stop-post.d/*-item-open.sh; do [ ! -e "$s" ] || ln -s "$s" "$hd/stop-post.d/"; done
   # The hook sources these by their stowed $HOME paths.
   cp "$REPO_ROOT/.config/shared-hooks/stop-session-changes.py" "$HOME/.config/shared-hooks/"
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
   ln -s "$REPO_ROOT/.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"
   cd "$SANDBOX"
   run --separate-stderr bash "$hd/pre-stop-checks.sh" <<<"$(stop_payload)"

@@ -99,7 +99,7 @@ fn renumber_ok(target: &str, to: &str, shipped: &str) -> bool {
     ok
 }
 
-/// The family notes freezes rows under: the scope's releases only, as project_release_tags_since
+/// The family notes freezes rows under: the scope's releases only, as `agent-core project release-tags-since`
 /// reads them, one `vX.Y.Z TAB tag` line each. None when it has none.
 fn family(s: scope::Scope, name: &str) -> Option<Family> {
     let lines: String = tags::tags(&s.repo, name, s.scoped, &s.glob)

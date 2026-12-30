@@ -18,15 +18,7 @@
 
 set -uo pipefail
 
-# Resolve project-name.sh next to this script first (robust regardless of how the
-# script is invoked — repo path or the ~/.config stow symlink), then fall back to
-# the stowed home path.
-PN="$(dirname "$0")/project-name.sh"
-[ -f "$PN" ] || PN="$HOME/.config/shared-hooks/project-name.sh"
-# shellcheck source=project-name.sh
-. "$PN" || { echo "compact-prep: cannot read $PN" >&2; exit 1; }
-
-PROJECT="$(resolve_project "${CLAUDE_PROJECT_DIR:-$PWD}")"
+PROJECT="$(agent-core project for-path "${CLAUDE_PROJECT_DIR:-$PWD}")" || { echo "compact-prep: agent-core project for-path failed" >&2; exit 1; }
 # The stores resolve through agent-store.sh. One that cannot be resolved ends the run, said on
 # stderr by store_dir; precompact still exits 0.
 quit() { [ "${VERB:-}" = precompact ] && exit 0; exit 1; }

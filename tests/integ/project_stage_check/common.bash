@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # project-stage-check runs the Requirements rows of stages.md for a project, and
-# project-map-doctor 6c turns its exit into WARN or FAIL. A tiny stages doc stands in for
+# `project-map doctor` 6c turns its exit into WARN or FAIL. A tiny stages doc stands in for
 # the real one, so each test pins one row kind against a real repo and lab dir.
 # One file of the setup and fixtures every tests/integ/project_stage_check/*.bats file loads; the old tests/integ/project_stage_check.bats is split by concern so CI shards can spread it.
 
@@ -12,8 +12,7 @@ setup() {
   sandbox_init basic
 
   CHECK="$REPO_ROOT/.local/bin/project-stage-check"
-  DOCTOR="$REPO_ROOT/.local/bin/project-map-doctor"
-  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
+  DOCTOR=("$REPO_ROOT/.local/bin/project-map" doctor)
   export LAB_FEED_LIB="$REPO_ROOT/.local/lib/lab-feed.sh"
   export AGENT_DIR="$HOME/agent"
   mkdir -p "$AGENT_DIR/plans" "$AGENT_DIR/lessons" "$AGENT_DIR/sessions"
@@ -66,12 +65,9 @@ EOF
     }}' > "$PROJECT_MAP_FILE"
 
   ROOTS="$HOME/vault/personal/projects/current"
-  # project-stage-check asks notes for the roots (profiles, then each profile's projects path);
-  # project-map-doctor still sources a lab-roots.sh, so it gets a stub naming the same root.
+  # project-stage-check and the doctor ask notes for the roots (profiles, then each profile's projects path).
   printf 'personal\n' > "$NOTES_FIXTURE/profiles"
   printf '%s\n' "$ROOTS" > "$NOTES_FIXTURE/path.personal.projects"
-  printf 'lab_roots() { printf "%%s\\n" "%s"; }\n' "$ROOTS" > "$HOME/lab-roots.sh"
-  export LAB_ROOTS_LIB="$HOME/lab-roots.sh"
   LAB="$ROOTS/shooter"
   mkdir -p "$LAB"
   printf '# shooter\n' > "$LAB/summary.md"

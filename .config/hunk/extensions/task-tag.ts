@@ -5,7 +5,7 @@
 //
 //   #task:<project>   -> notes ptask <project> add "<text>", untagged unless the note names a priority
 //   #task             -> the repo's project board when exactly one maps to it
-//                        (project_lab_names in ~/.config/shared-hooks/project-name.sh),
+//                        (`agent-core project lab-names`),
 //                        else notes inbox add "<text>"
 //
 // Listens on `note_created`, which in Hunk 0.22.0 fires only when YOU save a new note in
@@ -85,8 +85,7 @@ function run(cmd: string, args: string[], cwd: string): Promise<string> {
 
 /** Lab project names for the repo at `cwd`, the same join the session preflight uses. */
 async function labNames(cwd: string): Promise<string[]> {
-  const script =
-    '. "$HOME/.config/shared-hooks/project-name.sh" && project_lab_names "$(resolve_project_name "$1")"';
+  const script = 'agent-core project lab-names "$(agent-core project for-path "$1")"';
   const out = await run("bash", ["-c", script, "task-tag", cwd], cwd);
   return out.split("\n").map((s) => s.trim()).filter(Boolean);
 }

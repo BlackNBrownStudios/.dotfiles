@@ -272,7 +272,7 @@ fn branches(cache: &io::Cache) -> Result<Vec<Value>, String> {
 }
 
 /// The repos of the PRs whose project the human turned off (#dispatch/off, ar-7109), or a client's
-/// this machine hides (project_visible): the human's own work PRs share the fleet's gh login, and
+/// this machine hides (`agent-core project visible`): the human's own work PRs share the fleet's gh login, and
 /// client work is never the personal fleet's to land (ar-9893).
 fn off_repos(prs: &[Value]) -> Result<Vec<String>, String> {
     let names: Vec<String> = prs::pr_repos(prs)?

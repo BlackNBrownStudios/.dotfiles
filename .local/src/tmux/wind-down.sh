@@ -55,9 +55,6 @@ set -uo pipefail
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
 HISTORY_DIR="${WIND_DOWN_HISTORY_DIR:-$HOME/.local/share/tmux-history}"
 
-# Canonical project name (matches the Stop-hook's resolution).
-# shellcheck source=../../../.config/shared-hooks/project-name.sh
-. "${PROJECT_NAME_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../../lib/ask-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/ask-store.sh"   # reopen_asks
 # shellcheck source=../../lib/agent-store.sh
@@ -114,7 +111,7 @@ cmd_arm() {
   if [ -n "$sid" ]; then
     sentinel="$SPIN_DIR/${sid}.request"
   else
-    sentinel="$SPIN_DIR/$(resolve_project "${CLAUDE_PROJECT_DIR:-$PWD}").request"
+    sentinel="$SPIN_DIR/$(agent-core project for-path "${CLAUDE_PROJECT_DIR:-$PWD}").request"
   fi
   write_sentinel "$sentinel" "$scope" "$pane" "$sid" tmux || return 1
 
@@ -172,7 +169,7 @@ worktree_of() {
   local top root
   [ -n "${1:-}" ] && top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || return 0
   # An empty root would make the pattern /*, which every checkout matches.
-  root=$(wt_root) && [ -n "$root" ] || return 0
+  root=$(agent-core project wt-root) && [ -n "$root" ] || return 0
   case "$top" in
     "$root"/*) echo "$top" ;;
   esac
@@ -433,7 +430,7 @@ cmd_note() {
   local draft="${1:-}" dir note
   [ -s "$draft" ] || { echo "wind-down.sh note: name the drafted wrap-up file; it is appended to today's note" >&2; return 2; }
   dir="$(store_dir sessions --write)" || return 2
-  dir="$dir/$(resolve_project "${CLAUDE_PROJECT_DIR:-$PWD}")"
+  dir="$dir/$(agent-core project for-path "${CLAUDE_PROJECT_DIR:-$PWD}")"
   mkdir -p "$dir"
   note="$dir/$(date +%Y-%m-%d)-wind-down.md"
   # Two sessions winding down at once each add a whole block, never interleaved lines.

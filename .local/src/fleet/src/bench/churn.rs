@@ -15,7 +15,7 @@ use super::kpi::{ratio, round_to, Obj};
 use super::kpi_why::{read, values, Reads};
 use super::live::windows;
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::{self, set, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,11 +46,6 @@ pub(super) fn day(ev: &Value) -> Result<Option<String>, ()> {
 /// `test("^[0-9a-f]{8}$")`: a session's id.
 pub(super) fn session_id(s: &str) -> bool {
     s.len() == 8 && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-/// `. != ""` on `(.k // "")`: set to anything but null, false or "".
-pub(super) fn set(v: &Value) -> bool {
-    v.truthy() && v.as_str() != Some("")
 }
 
 /// Each added or filed row's first event (`group_by(.id) | map(min_by(.ts))`), in id order.

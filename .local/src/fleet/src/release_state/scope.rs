@@ -1,5 +1,5 @@
-//! A project's registry facts as project-name.sh reads them for release-state, beyond what
-//! `project_map::Registry` answers itself (`field`, `repo_name`): its checkout (`project_repo_path`),
+//! A project's registry facts as release-state reads them, beyond what
+//! `project_map::Registry` answers itself (`field`, `repo_name`): its checkout (`agent-core project repo-path`),
 //! and the tags it owns (`project_tag_scope`); and the release-cut lane's registry.
 
 use crate::json::Value;
@@ -36,7 +36,7 @@ pub fn cut_rows() -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// `project_repo_path <p>`: the checkout path the registry gives the project's repo, empty when
+/// `agent-core project repo-path <p>`: the checkout path the registry gives the project's repo, empty when
 /// none names it.
 pub fn repo_path(reg: &Registry, proj: &str) -> String {
     reg.repo_path(proj).unwrap_or_default().to_string()

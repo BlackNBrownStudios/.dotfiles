@@ -16,7 +16,6 @@
 .config/shared-hooks/archive-stale-plans.sh 125
 .config/shared-hooks/claude-telemetry.sh 65
 .config/shared-hooks/compact-prep.sh 55
-.config/shared-hooks/project-name.sh 271
 .config/shared-hooks/session-preflight.sh 384
 .local/bin/agent-codex 95
 .local/bin/agentctl 1040
@@ -65,7 +64,6 @@
 .local/bin/pool-test-failures 111
 .local/bin/pr-land 65
 .local/bin/project-map 220
-.local/bin/project-map-doctor 547
 .local/bin/project-stage-check 801
 .local/bin/project-timeline 140
 .local/bin/provider-status 154

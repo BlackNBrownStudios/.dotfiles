@@ -3,7 +3,7 @@
 #
 # forge-pr.sh - read one PR from the forge its repo lives on: so_pr_view (gh for a GitHub repo, Forgejo's
 # API in gh's shape for a Forgejo one), so_branch_prs, so_pr_dir and the so_forgejo_* calls under them.
-# Needs origin-repo.sh (so_forge_remote, so_forgejo_hosts) and, for so_map_forgejo, project-name.sh.
+# Needs origin-repo.sh (so_forge_remote, so_forgejo_hosts) and, for so_map_forgejo and so_pr_dir, agent-core on PATH.
 
 _FORGE_PR_LIB="${SO_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}"
 # shellcheck source=origin-repo.sh
@@ -98,13 +98,13 @@ so_ref_forgejo() {
   so_forgejo_repo "$2"
 }
 
-# so_map_forgejo <owner/repo> -> HOST/OWNER/REPO when a tracker of the project map (project_map_file, from
-# project-name.sh, which so_pr_dir's callers source) has that `forgejo` slug exactly, on its forges.forgejo
+# so_map_forgejo <owner/repo> -> HOST/OWNER/REPO when a tracker of the project map (`agent-core project
+# map-file`) has that `forgejo` slug exactly, on its forges.forgejo
 # host and that host is on so_forgejo_hosts; rc 1 otherwise (gh). Exact, and listed hosts only, as
 # so_ref_forgejo matches remotes: case is the forge's mark.
 so_map_forgejo() {
   local map out hosts
-  declare -F project_map_file >/dev/null && map=$(project_map_file) && [ -f "$map" ] || return 1
+  map=$(agent-core project map-file 2>/dev/null) && [ -f "$map" ] || return 1
   out=$(jq -er --arg r "$1" '(.forges.forgejo // "") as $h | select($h != "")
     | first((.trackers // {})[] | objects | select(.forgejo == $r)) | "\($h)/\($r)"' "$map" 2>/dev/null) || return 1
   hosts=$(so_forgejo_hosts) || return 3
@@ -267,12 +267,12 @@ so_gh_pr_files() {
 # A mapped checkout none of whose remotes has the ref's repo name prints nothing, so the ref is read
 # with gh -R: the map gives a project one checkout, and a sibling repo's ref read there got a
 # same-numbered PR from that checkout's forge (ar-6805). The name alone, since a GitHub mirror's owner
-# may differ from Forgejo's (so_pr_view). Needs project-name.sh, which each caller sources.
+# may differ from Forgejo's (so_pr_view). Needs agent-core on PATH.
 so_pr_dir() {
   local dir repo
-  [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] || { [ -z "$2" ] || project_repo_path "$2"; return; }
+  [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] || { [ -z "$2" ] || agent-core project repo-path "$2"; return; }
   repo=${BASH_REMATCH[1],,}
-  dir=$(project_repo_path "$(project_of_repos_json "${BASH_REMATCH[1]}" | jq -r '.[]')")
+  dir=$(agent-core project repo-path "$(agent-core project of-repos-json "${BASH_REMATCH[1]}" | jq -r '.[]')")
   [ -n "$dir" ] || return 0
   ! so_dir_repo "$dir" "$repo" || printf '%s\n' "$dir"
 }

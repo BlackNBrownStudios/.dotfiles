@@ -17,7 +17,6 @@ release_state_setup() {
   [ -n "${SANDBOX-}" ] || { echo "release_state_setup: run sandbox_init first" >&2; return 1; }
   # shellcheck disable=SC2034 # read by the tests that load this
   RS="$REPO_ROOT/.local/bin/release-state"
-  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
   export RELEASE_STATE_DIR="$HOME/agent/releases"
   export WATCH_DIR="$HOME/agent/watches" WATCH_STATE_DIR="$HOME/state/watch-companion"
   mkdir -p "$WATCH_DIR" "$WATCH_STATE_DIR"

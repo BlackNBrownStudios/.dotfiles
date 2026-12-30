@@ -6,7 +6,6 @@
 set -euo pipefail
 
 PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$PWD}"
-. "$(dirname "$0")/project-name.sh"
 # The ~/.agent stores resolve through agent-store.sh, guarded as the libs below are: without it,
 # said on stderr, no plan, lesson, anchor or hold is read.
 AGENT_STORE_LIB="${AGENT_STORE_LIB:-$(dirname "$(realpath "$0")")/../../.local/lib/agent-store.sh}"
@@ -113,7 +112,7 @@ first_prompt_lessons() {
   { mkdir -p "$SHOWN_DIR" && : > "$SHOWN_DIR/$sid.done"; } 2>/dev/null || return 0
   # shellcheck disable=SC2064 # sid is a plain token (valid_sid), fixed now on purpose
   trap "rm -f '$SHOWN_DIR/$sid'" EXIT
-  project=$(resolve_project_name "$PROJECT_DIR")
+  project=$(agent-core project for-path "$PROJECT_DIR")
   file="$(store lessons)/$project.md"
   # A dispatched session's lessons match its item's title, as SessionStart's do: its first prompt is
   # the brief, and the ranker reads only its first words, the boilerplate and the plan path, so every
@@ -179,7 +178,7 @@ if [ -r "$ANCHOR_LIB" ]; then
   # shellcheck source=/dev/null
   . "$ANCHOR_LIB"
 fi
-PROJECT_NAME=$(resolve_project_name "$PROJECT_DIR")
+PROJECT_NAME=$(agent-core project for-path "$PROJECT_DIR")
 LESSONS_STORE="$(store lessons)"
 PLAN_DIR="$(store plans)/$PROJECT_NAME"
 LESSONS_FILE="$LESSONS_STORE/${PROJECT_NAME}.md"
@@ -191,7 +190,7 @@ COMPACT_MARKER="$(store compact)/${PROJECT_NAME}.pending"
 # An APP inside a repo (a tracker entry with `repo` + `path`) is part of that repo. Two
 # things follow: the repo's lessons/plans still apply to it, and its git rows must be
 # scoped to the app's own subtree or they show all 12 apps. The parent is the `repo`.
-PROJECT_MAP="$(project_map_file)"
+PROJECT_MAP="$(agent-core project map-file)"
 PARENT_NAME=""; PROJECT_PATHFILTER=""
 if [ -f "$PROJECT_MAP" ] && command -v jq >/dev/null 2>&1; then
   PARENT_NAME=$(jq -r --arg n "$PROJECT_NAME" '.trackers[$n] | objects | select(.path) | .repo // empty' "$PROJECT_MAP" 2>/dev/null || true)
@@ -275,16 +274,11 @@ HEADER=$(
   if compgen -G "$HOLD_DIR/*" >/dev/null 2>&1; then
     HOLD_NAMES=("$PROJECT_NAME")
     [ -z "$PARENT_NAME" ] || HOLD_NAMES+=("$PARENT_NAME")
-    if declare -F project_lab_names >/dev/null 2>&1; then
-      while IFS= read -r lab_name; do [ -n "$lab_name" ] && HOLD_NAMES+=("$lab_name"); done \
-        < <(project_lab_names "$PROJECT_NAME" 2>/dev/null || true)
-    fi
+    while IFS= read -r lab_name; do [ -n "$lab_name" ] && HOLD_NAMES+=("$lab_name"); done \
+      < <(agent-core project lab-names "$PROJECT_NAME" 2>/dev/null || true)
     HOLD_ALL=()
-    if declare -F project_map_file >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
-      while IFS= read -r known; do [ -n "$known" ] && HOLD_ALL+=("$known"); done \
-        < <(jq -r '(.trackers // {} | to_entries[] | select(.value | type == "object") | .key), (.paths // {} | .[] | strings)' \
-          "$(project_map_file)" 2>/dev/null || true)
-    fi
+    while IFS= read -r known; do [ -n "$known" ] && HOLD_ALL+=("$known"); done \
+      < <(agent-core project all-keys 2>/dev/null || true)
     HOLD_SHOWN=() HOLD_OTHER=0
     for hold in "$HOLD_DIR"/*; do
       [ -f "$hold" ] || continue
@@ -421,7 +415,7 @@ fi
 # file that `fleet-sessions --write` keeps (one writer; this only reads it). A new session
 # should know it is not alone (2026-11-19: the Pi power session was open and mid-answer), but a
 # list of up to 8 topics was paid on every start; `fleet-sessions` has the list. The project is
-# the one a row carries (resolve_project_name of its cwd, the same call as PROJECT_NAME), so a
+# the one a row carries (`agent-core project for-path` of its cwd, the same call as PROJECT_NAME), so a
 # sibling worktree (`dotfiles-agent-7`) counts, not only this checkout (ar-3879); a session in
 # this checkout or below it counts too, for an app whose name differs from its repo's. Only this
 # host's sessions; the document's own `vocab` says which buckets are finished, and PARKED is left
@@ -518,7 +512,7 @@ fi
 # day, unordered). A dispatched session has its brief, a resume or compaction has its context, and a
 # `claude -p` run (CLAUDE_CODE_ENTRYPOINT sdk-*) is no hand session, so it must not use the day's turn.
 # "Newest earlier" skips a record with no next rows at all (a day no session was live), up to a week
-# back. A row is this project's by its `project`, the session row's (resolve_project_name of its cwd,
+# back. A row is this project's by its `project`, the session row's (`agent-core project for-path` of its cwd,
 # as here); a record written before day-log carried it has none, so it shows nothing. Once a day per
 # project: a marker beside lessons-shown (tmpfs, so a reboot re-arms it), written once the check ran,
 # unless the budget cut the block. No record, an unreadable one or no row: no block.

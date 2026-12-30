@@ -15,9 +15,9 @@ setup() {
   git init -q "$CHECKOUT"
   git -C "$CHECKOUT" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
   MERGE=$(git -C "$CHECKOUT" rev-parse HEAD)
-  # project-name: every repo is the one checkout.
-  export PROJECT_NAME_LIB="$SANDBOX/project-name.sh"
-  printf 'project_canonical() { echo "$1"; }\nproject_repo_path() { echo "%s"; }\n' "$CHECKOUT" > "$PROJECT_NAME_LIB"
+  # The registry `agent-core project repo-path` reads: every repo (.dotfiles, r) is the one checkout.
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
+  jq -n --arg c "$CHECKOUT" '{paths: {($c): "dotfiles"}, trackers: {r: {repo: "dotfiles"}}}' > "$PROJECT_MAP_FILE"
   # agent-queue show <slug> --json -> the item whose task $SANDBOX/task holds; no file, no item.
   cat > "$SANDBOX/bin/agent-queue" <<'EOF'
 #!/usr/bin/env bash

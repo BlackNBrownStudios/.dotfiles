@@ -52,7 +52,6 @@ qstats_fixture() {
 
 @test "queue reads the real agent-queue's store: an item done with a PR counts as one" {
   sandbox_split_tool agent-queue
-  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_PROJECT_MAP="$SANDBOX/map.json"
   echo '{"paths": {"/x/game": "game"}}' > "$AGENT_QUEUE_PROJECT_MAP"
   export BENCH_QUEUE_STATS_CMD="agent-queue stats --json"

@@ -4,7 +4,7 @@
 # rows show on the right. Enter opens the project's sheet in the hub notes editor and puts the
 # hub's Projects tab on that project (where tasks are added, moved, edited, rewaved and closed)
 # without going there; b goes to that tab instead.
-# a, g and c reach the repo the project lives in (project-map.json, via project_repo_path):
+# a, g and c reach the repo the project lives in (project-map.json, via `agent-core project repo-path`):
 # its agents in the agent panel, its session, or a new Claude in a fresh worktree of it.
 #
 # Usage: projects.sh [verb]
@@ -41,8 +41,6 @@
 
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/panel-lib.sh" || exit 1
-# shellcheck source=../../../.config/shared-hooks/project-name.sh
-. "${PROJECT_NAME_LIB:-${SELF%/*}/../../../.config/shared-hooks/project-name.sh}" || exit 1
 
 # The ladder, least to most real, from its one definition in notes-cli.
 PROJECTS_STAGES="${PROJECTS_STAGES:-$(notes projects --stages 2>/dev/null)}"
@@ -247,7 +245,7 @@ cmd_open() {
 # lookup fleet-dispatch uses. Several projects can share one repo (every BNB app is platform).
 cmd_repo() {
   local dir
-  dir="$(project_repo_path "$1")"
+  dir="$(agent-core project repo-path "$1")"
   [ -n "$dir" ] && [ -d "$dir" ] || return 1
   printf '%s\n' "$dir"
 }

@@ -13,7 +13,6 @@ setup() {
   load '../../helpers/sandbox'
   sandbox_init basic
   sandbox_split_tool agent-queue
-  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_START=0
   unset AGENT_STORE_DIR AGENT_STORE_HOOK
   mkdir -p "$AGENT_QUEUE_DIR"/{queued,running,review,done}

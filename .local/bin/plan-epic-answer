@@ -7,8 +7,6 @@ set -u
 LIB="$(realpath "$(dirname "$0")/../lib")"
 plan="${1:-}" project="${2:-}" ask="${3:-}"
 [ -f "$plan" ] && [ -n "$project" ] && [ -n "$ask" ] || { echo "usage: plan-epic-answer <plan> <project> <ask id>" >&2; exit 2; }
-# shellcheck source=/dev/null
-. "$HOME/.config/shared-hooks/project-name.sh" || exit 1
 # shellcheck source=../lib/plan-phases.sh
 . "${PLAN_PHASES_LIB:-$LIB/plan-phases.sh}"
 # shellcheck source=../lib/agent-store.sh

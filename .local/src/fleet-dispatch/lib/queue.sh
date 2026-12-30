@@ -341,7 +341,7 @@ launch_trusted() {
 round_slot_hold() {
   local i a; local -a keep=()
   for i in "${todo[@]}"; do
-    if slot_full "${r_host[i]}" "$(project_repo_path "$(jq -r .project <<<"${r_it[i]}")")"; then
+    if slot_full "${r_host[i]}" "$(agent-core project repo-path "$(jq -r .project <<<"${r_it[i]}")")"; then
       start_units "${r_it[i]}" "${r_host[i]}" 1; item_skip "${r_it[i]}" slot
       taken=$((taken + 1)) slot_held=$((slot_held + 1))
       say "queue item ${r_slug[i]} waits for a free worktree slot${r_host[i]:+ on ${r_host[i]}}; it stays queued, as a launch this round found none"
@@ -573,11 +573,11 @@ start_item_prep() {
   local ACCT_ROWS='' ACCT_DIR='' ACCT_WHY ACCT_PAST_PACE ACCT_RC=0 SHORT_PASS=${SHORT_PASS:-0}
   slug=$(jq -r .slug <<<"$it")
   r_slug[i]=$slug r_host[i]=${PLACE_HOST:-} r_harness[i]='' r_floor[i]='' r_verdict[i]='' r_acct[i]='' r_model[i]='' r_paced[i]=0
-  # A client's work project is hidden here (project_visible); agent-queue add refuses one, and this
+  # A client's work project is hidden here (`agent-core project visible`); agent-queue add refuses one, and this
   # catches an item queued before that guard or written by hand (ar-6083).
   local project; project=$(jq -r '.project // ""' <<<"$it")
-  [ -z "$project" ] || project=$(project_lookup "$project") || project=$(jq -r '.project' <<<"$it")
-  if [ -n "$project" ] && ! project_visible "$project"; then
+  [ -z "$project" ] || project=$(agent-core project lookup "$project") || project=$(jq -r '.project' <<<"$it")
+  if [ -n "$project" ] && ! agent-core project visible "$project"; then
     say "queue item $slug is in $project, a client's work project hidden on this machine: never started here"; item_skip "$it" hidden "$slug"; return 5   # the slug, not the headline: a client's words stay off this chain log
   fi
   if [ "$DRY" = 1 ]; then say "would start queue item $slug: $(jq -r '"\(.project) \(.mode) \(.priority)"' <<<"$it")"; return 0; fi
@@ -694,7 +694,7 @@ start_item_done() {
     # cmd_start found every worktree slot of its repo taken where it starts (start_fresh, wt new's EX_TEMPFAIL): a wait for a
     # slot to free, not a failed launch. Counted as failures, 331 such starts 2026-12-11..13 ended rounds at fail_run (ar-9531).
     # The rest of the pass starts no more of that repo there (slot_full: pick_item, round_slot_hold).
-    slot_full_mark "$PLACE_HOST" "$(project_repo_path "$(jq -r .project <<<"$PICKED")")"
+    slot_full_mark "$PLACE_HOST" "$(agent-core project repo-path "$(jq -r .project <<<"$PICKED")")"
     slot_held=$((slot_held + 1)); say "queue item $slug waits for a free worktree slot${PLACE_HOST:+ on $PLACE_HOST}; it stays queued, and this pass starts no more of its repo there"; return 4
   else
     PASS_GATE="a start failed"

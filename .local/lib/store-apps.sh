@@ -7,17 +7,14 @@
 # Each product's store targets (`trackers.<p>.targets[].live`: steam.app, play.package,
 # testflight.app), the list release-state probes. store-reviews and store-sales read their
 # stores for exactly these apps. A product not visible on this machine's profile is left out.
-# shellcheck source=../../.config/shared-hooks/project-name.sh
-. "${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
 
 store_apps() {
   local map
-  map="$(project_map_file)"
+  map="$(agent-core project map-file)"
   [ -f "$map" ] || { echo "no registry at $map" >&2; return 1; }
-  project_machine_profile >/dev/null
-  jq -c --arg m "$PROJECT_MACHINE_PROFILE" --slurpfile reg "$map" "$PROJECT_VISIBLE_JQ"'
+  jq -c --slurpfile keys <(agent-core project keys | jq -R .) '
     [(.trackers // {}) | to_entries[]
-     | select(.value | type == "object") | .key as $p | select($p | visible($m))
+     | select(.value | type == "object") | .key as $p | select($keys | index($p))
      | (.value.targets // [])[] | objects | .live // {}
      | ({project: $p, store: "steam", app: .steam.app},
         {project: $p, store: "play", app: .play.package},

@@ -71,8 +71,8 @@ hook_project_name
 # `epic: <code>-<N>` line carries, or nothing (no line, no map, an unknown code).
 plan_epic_dir() {
   local proj
-  declare -F plan_epic_project >/dev/null 2>&1 || return 0   # the resolver source above was skipped
-  proj=$(plan_epic_project "$1")
+  command -v agent-core >/dev/null 2>&1 || return 0
+  proj=$(agent-core project epic-of "$1")
   [ -n "$proj" ] && printf '%s\n' "$PLANS_ROOT/$proj"
   return 0
 }

@@ -106,10 +106,8 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/../../lib/crate-links.sh" || exit 1         # crate_borrow, for wt_prepare
 # shellcheck source=../../lib/agent-store.sh
 . "${SELF%/*}/../../lib/agent-store.sh" || exit 1         # store_dir: WT_LOG, WT_QUEUE_DIR, the archive and spin-down stores
-# shellcheck source=../../../.config/shared-hooks/project-name.sh
-. "${PROJECT_NAME_LIB:-${SELF%/*}/../../../.config/shared-hooks/project-name.sh}" || exit 1
 
-WT_ROOT="$(wt_root)" && [ -n "$WT_ROOT" ] || { echo "wt: no worktree root (project-name.sh has no wt_root)" >&2; exit 1; }
+WT_ROOT="$(agent-core project wt-root)" && [ -n "$WT_ROOT" ] || { echo "wt: no worktree root (agent-core project wt-root)" >&2; exit 1; }
 
 # The command a new session's first window runs. Empty = a plain shell, which is the honest
 # default: `new` is a worktree primitive, and what you run in it is your business.
@@ -128,7 +126,7 @@ tmux() {
 }
 # Repo discovery for --list, so the picker sees worktrees of repos that have none under
 # $WT_ROOT yet (platform's siblings, for one). Same file the hooks resolve projects through.
-WT_PROJECT_MAP="${WT_PROJECT_MAP:-$(project_map_file)}"
+WT_PROJECT_MAP="${WT_PROJECT_MAP:-$(agent-core project map-file)}"
 # Where the DEFERRED reap reports to. `done` kills the terminal that asked for it, so the
 # outcome has nowhere to be printed; a refusal that nobody can read is the same as a silent
 # one. Mirrors wind-down's fire.log, for the same reason.

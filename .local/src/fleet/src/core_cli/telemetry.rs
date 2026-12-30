@@ -80,7 +80,7 @@ fn launch(attrs: &str, item: &str, project: &str) -> String {
     edit(attrs, &edits)
 }
 
-/// The project `dir` belongs to, as resolve_project_name gives it.
+/// The project `dir` belongs to, as `agent-core project for-path` gives it.
 fn project_of(dir: &str) -> String {
     let reg = project_map::cached();
     super::project::for_path(reg.as_deref(), dir)

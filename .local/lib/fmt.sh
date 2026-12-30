@@ -11,7 +11,7 @@
 #   field <file> <key>         the first value of a flat `key: value` file (the text after "key: ")
 #   uri_enc <text>             the text percent-encoded for one URL query value or path segment (jq @uri)
 #
-# A project is resolve_project in project-name.sh; a path to the registry is project_map_file.
+# A project is `agent-core project for-path`; a path to the registry is `agent-core project map-file`.
 
 now_iso() { date -d "${1:-now}" +%Y-%m-%dT%H:%M:%S%z; }
 now_utc() {

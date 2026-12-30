@@ -173,9 +173,9 @@ pub trait Reads {
     fn pr_item(&self, gd: &str, pr: &str) -> String;
     /// The pass's one queue read, `$CACHE/qall`.
     fn queue(&self) -> String;
-    /// resolve_project_name: the project a path belongs to.
+    /// `agent-core project for-path`: the project a path belongs to.
     fn project_of(&self, path: &str) -> String;
-    /// project_lookup: the key a name spells, None when none does.
+    /// `agent-core project lookup`: the key a name spells, None when none does.
     fn project_named(&self, name: &str) -> Option<String>;
     /// quiet_before over the pass's restored panes.
     fn quiet_before(&self, host: &str, pane: &str, since: &str) -> String;

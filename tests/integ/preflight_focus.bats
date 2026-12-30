@@ -83,7 +83,7 @@ EOF
   # hook's `set -e` that costs the ENTIRE turn-1 context with no error anyone sees.
   cp "$REPO_ROOT/.config/shared-hooks/anchor-lib.sh" "$DEPLOY/"
   seed_tracker_map
-  # The hold scoping joins through project_lab_names, the other reader of the registry.
+  # The hold scoping joins through `agent-core project lab-names`, the other reader of the registry.
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
   "$REPO_ROOT/.local/bin/agent-hold" set pause --kind resource --by human --until "+12 hours" "pause the agent-runtime lanes"
 

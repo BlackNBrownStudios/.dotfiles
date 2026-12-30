@@ -263,8 +263,8 @@ fn tmux_server(tmux: &str) -> Option<String> {
     tmux.split(',').nth(1).map(str::to_string)
 }
 
-/// The project the working dir belongs to: project-map's `project_for_path`, the Rust twin of the
-/// shared hooks' `resolve_project_name`.
+/// The project the working dir belongs to: project-map's `project_for_path`, which
+/// `agent-core project for-path` answers for a shell.
 fn project_name() -> String {
     project_map::project_for_path(&logical_cwd().to_string_lossy())
 }

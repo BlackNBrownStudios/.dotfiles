@@ -13,7 +13,6 @@ setup() {
   mkdir -p "$HOME/.config/shared-hooks" "$HOME/.agent/lessons" "$SANDBOX/run"
   DEPLOY="$SANDBOX/deploy"; mkdir -p "$DEPLOY"
   cp "$REPO_ROOT/.config/shared-hooks/"{session-preflight.sh,stop-session-changes.py} "$DEPLOY/"
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$DEPLOY/"
   HOOK="$DEPLOY/session-preflight.sh"
   export XDG_RUNTIME_DIR="$SANDBOX/run"
   REPO="$SANDBOX/repo"; mkdir -p "$REPO"

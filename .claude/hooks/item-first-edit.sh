@@ -48,12 +48,8 @@ err=$(timeout 3 agent-queue mine --sid "$sid" 2>&1 >/dev/null); rc=$?
 case "$rc" in 0 | 2) take_mark; exit 0 ;; 1) [ -z "$err" ] || exit 0 ;; *) exit 0 ;; esac
 
 project='<project>'
-if [ -r "$HOME/.config/shared-hooks/project-name.sh" ]; then
-  # shellcheck source=/dev/null
-  . "$HOME/.config/shared-hooks/project-name.sh" 2>/dev/null
-  if declare -F resolve_project_name >/dev/null 2>&1; then
-    p=$(resolve_project_name "${cwd:-$PWD}" 2>/dev/null) && [ -n "$p" ] && project="$p"
-  fi
+if command -v agent-core >/dev/null 2>&1; then
+  p=$(agent-core project for-path "${cwd:-$PWD}" 2>/dev/null) && [ -n "$p" ] && project="$p"
 fi
 
 msg="item-first-edit: this session has no queue item. Record the work before this edit, so intake matches it against live work and dispatch does not start a second session on it: agent-queue add --running --project $project \"<task>\" (with --row <id> when it is a board row). Told once; nothing is denied."

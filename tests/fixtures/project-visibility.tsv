@@ -1,5 +1,5 @@
-# What a machine lists, read by project-map's Rust test and tests/unit/project_visible.bats
-# against project-visibility.json, so the shell and Rust rules cannot diverge.
+# What a machine lists, read by project-map's Rust test and the fleet crate's core_cli::project test
+# (`agent-core project visible` and `keys`) against project-visibility.json, so the rule and the verbs cannot diverge.
 # machine profile<TAB>profile|project<TAB>name<TAB>yes|no
 personal	project	dotfiles	yes
 personal	project	finance	yes

@@ -21,12 +21,10 @@ setup() {
   REGEN="$REPO_ROOT/.claude/skills/memory/project-index/regen-anchor.sh"
   HOOK="$REPO_ROOT/.claude/hooks/stop-post.d/87-regen-anchor.sh"
 
-  # The script reads its libs from the STOWED path, which sandbox_init has rewritten.
-  # md-splice.sh is already linked in there by sandbox_init; only project-name.sh needs
-  # placing.
+  # The script reads its libs from the STOWED path, which sandbox_init has rewritten;
+  # md-splice.sh is already linked in there by sandbox_init.
   mkdir -p "$HOME/.config/shared-hooks" "$HOME/.agent/anchors" \
            "$HOME/.agent/plans/proj" "$HOME/.agent/outcomes/proj" "$HOME/.agent/lessons"
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
 
   MAP="$HOME/project-map.json"
   export PROJECT_MAP_FILE="$MAP"
