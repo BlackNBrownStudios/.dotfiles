@@ -170,7 +170,7 @@ J
   project game beta "$SANDBOX/repos/game"
   row game agent 'judged' "- [ ] judged $T"
   verdict game agent 'judged' skip
-  echo '{"fleet": {"max_tier": 1, "lane": "agent"}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 1, "lane": "agent"}}' > "$DISPATCH_WORKERS"
   run cmd_candidates
   assert_output ''
   echo 'policy v3' >> "$DISPATCH_POLICY"

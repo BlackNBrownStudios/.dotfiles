@@ -252,7 +252,7 @@ pub struct Admit<'a> {
     /// The gates holding a row the phase takes in Waiting: the add waits on them too, filed as that row.
     pub held: &'a str,
     /// The caller's own machinery may queue an item still held: dispatch's adds (a validate item waits
-    /// on its author) and a plan's phases (fleet-dispatch reap_held_rows returns them once rows exist).
+    /// on its author).
     pub queue_holds: bool,
 }
 
@@ -624,7 +624,7 @@ mod tests {
         let e = admit(&w, &a, || unreachable!()).unwrap_err();
         assert!(e.starts_with("cannot hold new on the board"), "{e}");
         // NEGATIVE CONTROL: a job keeps its hold in queued/ (no row carries --run), dispatch's own add
-        // and a plan's phase are the reap's, and an add that can start now is queued.
+        // is the reap's, and an add that can start now is queued.
         (a.after, a.mode) = ("dep", "job");
         assert!(!admit(&w, &a, || unreachable!()).unwrap().held_board);
         (a.mode, a.queue_holds) = ("oneshot", true);

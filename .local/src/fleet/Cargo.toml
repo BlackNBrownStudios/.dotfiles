@@ -88,6 +88,11 @@ path = "src/bin/agent-land.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "project-stage-check"
+path = "src/bin/project-stage-check.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agentctl-docs-cleanup"
 path = "src/bin/agentctl-docs-cleanup.rs"
 required-features = ["front"]

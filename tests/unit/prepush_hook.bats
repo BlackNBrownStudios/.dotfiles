@@ -82,7 +82,7 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   grep -q 'tests/rust.sh' "$HOOK"
   grep -q 'tests/rust-changed.sh' "$HOOK"
   grep -q '\.local/bin/shape-grow --body ' "$WF"
-  grep -q '\.local/bin/shape-grow --body - ' "$HOOK"
+  grep -q '\.local/bin/shape-grow --body "$body" ' "$HOOK"
 }
 
 @test "a shell-only change lints the changed shell files and runs no rust step" {
@@ -269,17 +269,17 @@ EOS
   sha=$(git -C "$W" rev-parse HEAD) zero=0000000000000000000000000000000000000000
   push() { run --separate-stderr bash -c "cd '$W' && printf 'refs/heads/b $sha refs/heads/b $zero\n' | .githooks/pre-push"; }
   printf 'formatted\n' >"$W/a.sh"
-  push
+  prepush
   assert_failure 1
   [[ "$stderr" == *"tracked files differ from HEAD"* && "$stderr" == *"a.sh"* ]]
   [ ! -s "$CALLS" ]
   git -C "$W" add a.sh
-  push
+  prepush
   assert_failure 1
   [ ! -s "$CALLS" ]
   git -C "$W" reset -q --hard
   printf 'scratch\n' >"$W/untracked.txt"
-  push
+  prepush
   assert_success
   run cat "$CALLS"
   assert_line "lint --only a.sh"
@@ -639,28 +639,82 @@ PY
   [[ "$stderr" == *"lint-files.sh failed"* && "$stderr" == *"PREPUSH_CHANGED is set"* ]]
 }
 
-@test "shape-grow runs over what the branch adds with its commit messages as the body; a red one refuses; the seam skips it" {
+# ghpr <output> [rc]: a stand-in for gh on PATH that logs its call and prints <output>, the open PR as the
+# hook's --jq prints it ("pr" then the body), or nothing when none is open.
+ghpr() {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '%s' "$1" >"$BATS_TEST_TMPDIR/gh.out"
+  printf '#!/usr/bin/env bash\necho "gh $*" >>"%s"\ncat "%s"\nexit %s\n' "$CALLS" "$BATS_TEST_TMPDIR/gh.out" "${2:-0}" >"$BATS_TEST_TMPDIR/bin/gh"
+  chmod +x "$BATS_TEST_TMPDIR/bin/gh"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+}
+
+# shapebranch <message...>: origin/main at a commit with a shape-grow stand-in that logs its call and body and
+# fails on a Bash: line in the body, as the real one does on a stale one; then branch feat with one commit.
+shapebranch() {
   mkrepo; stubs
-  stub .local/bin/shape-grow 'echo "shape $*" >>"$CALLS"; sed "s/^/body: /" >>"$CALLS"; exit "${STUB_SHAPE_RC:-0}"'
+  stub .local/bin/shape-grow 'echo "shape $*" >>"$CALLS"; sed "s/^/body: /" "$2" >>"$CALLS"; ! grep -q "^Bash:" "$2" && exit "${STUB_SHAPE_RC:-0}"'
   git -C "$W" add .local/bin/shape-grow && git -C "$W" commit -qm tool
   git -C "$W" update-ref refs/remotes/origin/main HEAD
   base=$(git -C "$W" rev-parse HEAD)
   git -C "$W" checkout -q -b feat
-  printf 'y\n' >"$W/a.sh" && git -C "$W" add a.sh && git -C "$W" commit -qm 'a' -m 'Dup: ar-9 a.sh'
+  printf 'y\n' >"$W/a.sh" && git -C "$W" add a.sh && git -C "$W" commit -qm 'a' "$@"
   sha=$(git -C "$W" rev-parse HEAD) zero=0000000000000000000000000000000000000000
-  run --separate-stderr bash -c "cd '$W' && printf 'refs/heads/feat $sha refs/heads/feat $zero\n' | .githooks/pre-push"
+}
+
+prepush() { run --separate-stderr "$@" bash -c "cd '$W' && printf 'refs/heads/feat $sha refs/heads/feat $zero\n' | .githooks/pre-push"; }
+
+@test "shape-grow with no open PR reads the branch's commit messages as the body; a red one refuses; the seam skips it" {
+  shapebranch -m 'Dup: ar-9 a.sh'
+  ghpr ''
+  prepush
   assert_success
   [[ "$stderr" == *"copy+shape (shape-grow) ok"* ]]
   run cat "$CALLS"
-  assert_line "shape --body - $base $sha"
+  assert_line --partial "gh pr list --head feat --state open"
+  assert_line --regexp "^shape --body .* $base $sha\$"
   assert_line "body: Dup: ar-9 a.sh"
   : >"$CALLS"
-  run --separate-stderr env STUB_SHAPE_RC=1 bash -c "cd '$W' && printf 'refs/heads/feat $sha refs/heads/feat $zero\n' | .githooks/pre-push"
+  prepush env STUB_SHAPE_RC=1
   assert_failure
   [[ "$stderr" == *"copy+shape (shape-grow) FAILED"* ]]
   : >"$CALLS"
   run --separate-stderr env PREPUSH_CHANGED=a.sh bash -c "cd '$W' && .githooks/pre-push </dev/null"
   assert_success
+  run grep -c '^shape ' "$CALLS"
+  assert_output 0
+}
+
+@test "a stale Bash: line in pushed history does not refuse the push when the open PR's body, CI's body, is clean (ar-12207)" {
+  shapebranch -m 'Bash: ar-1 fleet-x'
+  ghpr $'pr\nSummary.\nDup: ar-9 a.sh'
+  prepush
+  assert_success
+  [[ "$stderr" == *"copy+shape (shape-grow) ok"* ]]
+  run cat "$CALLS"
+  assert_line "body: Dup: ar-9 a.sh"
+  refute_line --partial "Bash: ar-1"
+  # The same history with no PR open reads the messages, and the stand-in refuses it as CI would that body.
+  : >"$CALLS"
+  ghpr ''
+  prepush
+  assert_failure
+  [[ "$stderr" == *"copy+shape (shape-grow) FAILED"* ]]
+  # An open PR with an empty body is an empty body, not the messages.
+  : >"$CALLS"
+  ghpr 'pr'
+  prepush
+  assert_success
+  run grep -c 'Bash:' "$CALLS"
+  assert_output 0
+}
+
+@test "a PR lookup that fails leaves shape-grow to CI and says so" {
+  shapebranch -m 'Bash: ar-1 fleet-x'
+  ghpr '' 1
+  prepush
+  assert_success
+  [[ "$stderr" == *"copy+shape (shape-grow) left to CI: the pull request of feat could not be read"* ]]
   run grep -c '^shape ' "$CALLS"
   assert_output 0
 }

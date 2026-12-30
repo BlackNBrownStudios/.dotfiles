@@ -572,8 +572,6 @@ pub(crate) struct LeafRow {
     /// The `#size/` word, empty when unsized.
     pub size: String,
     pub weight: u32,
-    /// The `#pts/<n>` effort estimate, null when unscored (a bare `#size/` is not points).
-    pub pts: Option<u32>,
     /// `open`, `started` or `done`.
     pub state: &'static str,
     /// The PRs its marker names.
@@ -591,7 +589,6 @@ impl LeafRow {
             parent: crate::epics::parent_of(line).unwrap_or_default(),
             size: size_name(line).unwrap_or_default(),
             weight: size_weight(line),
-            pts: points_of(line),
             state: match line.trim_start() {
                 l if l.starts_with("- [/]") => "started",
                 _ if md::is_checked(line) => "done",
@@ -624,37 +621,23 @@ pub(super) fn row_kind(line: &str) -> String {
     row_type_area(line).map_or_else(|| UNTYPED.to_string(), |(ty, _)| ty)
 }
 
-/// A row's weight: its `#pts/<n>` when it has points on the scale ([`crate::epics::POINTS`]),
-/// else its `#size/<s>` tag ([`crate::epics::WEIGHTS`]); `None` when it has neither, which
-/// every rollup weighs at 1 and counts as unsized.
+/// A row's weight: its `#size/<s>` tag ([`crate::epics::WEIGHTS`]); `None` when it has none,
+/// which every rollup weighs at 1 and counts as unsized.
 pub(crate) fn size_of(line: &str) -> Option<u32> {
-    points_of(line).or_else(|| {
-        project_tasks::size_tag(line)
-            .and_then(|t| t.strip_prefix("#size/"))
-            .and_then(|s| crate::epics::WEIGHTS.iter().find(|(k, _)| *k == s))
+    size_name(line).and_then(|s| {
+        crate::epics::WEIGHTS
+            .iter()
+            .find(|(k, _)| *k == s)
             .map(|&(_, w)| w)
     })
 }
 
-/// A row's size name: the band of its points, else its `#size/` tag; `None` for neither.
-/// The one reader the feed and the leaf rows share, so the two never disagree.
+/// A row's size name: its `#size/` tag; `None` when it has none. The one reader the feed and
+/// the leaf rows share, so the two never disagree.
 pub(crate) fn size_name(line: &str) -> Option<String> {
-    points_of(line)
-        .and_then(crate::epics::band)
+    project_tasks::size_tag(line)
+        .and_then(|t| t.strip_prefix("#size/"))
         .map(str::to_string)
-        .or_else(|| {
-            project_tasks::size_tag(line)
-                .and_then(|t| t.strip_prefix("#size/"))
-                .map(str::to_string)
-        })
-}
-
-/// A row's `#pts/<n>` effort estimate, `None` when it has none or one off the scale.
-pub(crate) fn points_of(line: &str) -> Option<u32> {
-    project_tasks::points_tag(line)
-        .and_then(|t| t.strip_prefix("#pts/"))
-        .and_then(|n| n.parse().ok())
-        .filter(|&n| crate::epics::band(n).is_some())
 }
 
 /// A row's weight, 1 when [`size_of`] knows none.

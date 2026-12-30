@@ -224,19 +224,18 @@ bats_require_minimum_version 1.5.0
   assert_success
   assert_line 'prio_default 4'
   # the gauge names the filer, so the front page can say whose default it is
-  source "$SUBJECT_SRC"
-  run bench_prom "$T0" '{"steps": []}'
+  run bench_gauges
   assert_line 'agent_bench_kpi_subject{kpi="prio_default",subject="agent-queue"} 1'
   # a row with no event is no filer, so a board that only has those names no subject
   : > "$BENCH_INGEST"
-  run bench_prom "$T0" '{"steps": []}'
+  run bench_gauges
   refute_line --partial 'kpi="prio_default",subject='
   # negative control: every row carries a priority and a reason, so the KPI reads 0, passes and names no filer
   cp "$BJSON.reasoned" "$BJSON"
   run "$SUBJECT" chain --check
   assert_success
   assert_output ''
-  run bench_prom "$T0" '{"steps": []}'
+  run bench_gauges
   refute_line --partial 'kpi="prio_default",subject='
 }
 
@@ -269,7 +268,7 @@ bats_require_minimum_version 1.5.0
     jq -cn '{ts: "2026-11-29T20:36:29.434861200-08:00", action: "tagged", id: "g-1", by: "inbox-triage", why: "+#why/fault +#normal"}'
     jq -cn '{ts: "2026-11-29T20:30:00.123456789-08:00", action: "tagged", id: "g-4", by: "inbox-priority", why: "+#why/fault +#normal"}'
     jq -cn '{ts: "2026-11-29T04:30:00Z", action: "tagged", id: "g-2", by: "inbox-triage", why: "+#why/fault +#normal"}'
-    jq -cn '{ts: "2026-11-30T11:00:00Z", action: "tagged", id: "g-3", by: "inbox-size", why: "+#pts/3"}'
+    jq -cn '{ts: "2026-11-30T11:00:00Z", action: "tagged", id: "g-3", by: "inbox-size", why: "+#size/m"}'
     # control: a later inbox-triage tag that sets no priority is no pass, so the pass start stays the one above
     jq -cn '{ts: "2026-11-30T12:00:00Z", action: "tagged", id: "g-5", by: "inbox-triage", why: "+#why/fault"}'
   } > "$BENCH_INGEST"

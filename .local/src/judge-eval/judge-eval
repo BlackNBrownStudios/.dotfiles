@@ -405,7 +405,7 @@ JQ_EVAL="$JQ_EPOCH"'
    | def prios: (.why // "") | split(" ") | map(select(test("^[+-]#(urgent|high|normal|low)$")));
    def prio_only: .action == "tagged" and (((.why // "") | split(" ") | map(select(length > 0))) as $w
        | ($w | length) > 0 and ($w | length) == (prios | length));
-   # Likewise a re-tag by a pass or session of only size, why, plan, hold, ask, after, at, nightly or pr words (#pts/N from inbox-size,
+   # Likewise a re-tag by a pass or session of only size, why, plan, hold, ask, after, at, nightly or pr words (#size/<x> from a sizing pass,
    # #why/<x> filled in with the priority by the priority pass, #plan #go from dispatch, a hold, an ordering, the PR a row waits on, or dispatch
    # lifting an #at/ or #nightly/ wait once it is due) is gating,
    # sizing or labelling the row, not a correction of what the triager filed. Only adding a why label is ignored:
@@ -413,7 +413,7 @@ JQ_EVAL="$JQ_EPOCH"'
    # A human re-tag (by human) stays a touch: the triager files a size, and a person changing it corrects it.
    def pass_only: prio_only or (.action == "tagged" and ((.by // "") | IN("", "human") | not)
        and (((.why // "") | split(" ") | map(select(length > 0))) as $w
-       | ($w | length) > 0 and ($w | all(test("^[+-]#(urgent|high|normal|low|pts/[0-9]+|size/[^ ]+|plan|go|hold/[^ ]+|after/[^ ]+|at/[^ ]+|nightly/[^ ]+|ask/[^ ]+|desk/[^ ]+|pr/[^ ]+)$|^\\+#why/[^ ]+$")))));
+       | ($w | length) > 0 and ($w | all(test("^[+-]#(urgent|high|normal|low|size/[^ ]+|plan|go|hold/[^ ]+|after/[^ ]+|at/[^ ]+|nightly/[^ ]+|ask/[^ ]+|desk/[^ ]+|pr/[^ ]+)$|^\\+#why/[^ ]+$")))));
    # A dup is a later line joined to the row: it repeats the row, so it corrects nothing.
    ($ev | map(select((.action | IN("edited", "dropped", "rehomed", "tagged")) and (pass_only | not))) | bykey(.id)) as $touch
    # A row a runner wrote is right when nothing edits, drops, moves or re-tags it for the settle

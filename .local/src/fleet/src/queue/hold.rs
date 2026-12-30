@@ -18,7 +18,10 @@ use std::process::{Command, Stdio};
 
 mod prcache;
 pub(super) mod redgreen;
+mod resource;
 mod review;
+
+pub use resource::resource_held;
 
 /// after_status of a board row that was dropped or is gone; no item closes with this status.
 pub(super) const ROW_DROPPED: &str = "dropped"; // mechanism: a word of the after_status contract
@@ -595,20 +598,7 @@ impl<'a> Eval<'a> {
     /// hold_pending: who holds that agent-hold resource and why, or nothing once it is free or
     /// grants one of `names`. Asked as no session: the session the item will start does not exist yet.
     pub fn hold_pending(&self, res: &str, names: &str) -> String {
-        let mut args = vec!["check", res, "--no-caller"];
-        if !names.is_empty() {
-            args.push("--for");
-            args.extend(names.split_whitespace());
-        }
-        let (rc, out) = run(&self.w.hold_bin, &args, &[]);
-        match rc {
-            0 => String::new(),
-            1 if !out.is_empty() => out
-                .strip_prefix(&format!("held: {res} "))
-                .unwrap_or(&out)
-                .to_string(),
-            _ => format!("agent-hold check failed, exit {rc}"),
-        }
+        resource::pending(&self.w.hold_bin, res, names)
     }
 
     /// hold_tag: a hold:<resource> tag's answer. A hold that grants no name passes none, so its

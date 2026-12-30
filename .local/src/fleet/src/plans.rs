@@ -237,6 +237,8 @@ pub fn phase_list_text(text: &str) -> Vec<Value> {
 pub enum Pick<'a> {
     /// Its phase number, as `numbered` counts.
     Number(u64),
+    /// A sub-phase's label (`1b`), the string `numbered` gives its `n`.
+    Sub(&'a str),
     /// Its words: the lines with the same `P<n>` label when they open with one, whatever the rest
     /// now says, else the lines they start, a row mark in neither.
     Named(&'a str),
@@ -248,6 +250,11 @@ pub fn picked<'a>(text: &'a str, pick: &Pick) -> Vec<(usize, u8, &'a str)> {
         Pick::Number(n) => checklist(text)
             .zip(numbered(&phases_text(text, false)))
             .filter(|(_, p)| p.at("n").as_f64() == Some(*n as f64))
+            .map(|(line, _)| line)
+            .collect(),
+        Pick::Sub(s) => checklist(text)
+            .zip(numbered(&phases_text(text, false)))
+            .filter(|(_, p)| p.at("n").as_str() == Some(*s))
             .map(|(line, _)| line)
             .collect(),
         Pick::Named(words) => checklist(text)
@@ -273,10 +280,10 @@ pub fn boxed(text: &[u8], row: usize, mark: u8, note: &str) -> Vec<u8> {
     lines.join(&b'\n')
 }
 
-/// The line of the open phase numbered `n`; none when no line, or two, carry that number, the one
-/// that does is not open, or the plan is superseded.
-pub fn open_row(text: &str, n: u64) -> Option<usize> {
-    match picked(text, &Pick::Number(n))[..] {
+/// The line of the open phase `pick` names (a number or a sub-phase's label); none when no line, or
+/// two, carry it, the one that does is not open, or the plan is superseded.
+pub fn open_row(text: &str, pick: &Pick) -> Option<usize> {
+    match picked(text, pick)[..] {
         [(row, b' ', _)] if !superseded_text(text) => Some(row),
         _ => None,
     }
@@ -1318,14 +1325,18 @@ mod tests {
     fn open_row_finds_the_one_open_line_with_that_number() {
         let plan =
             "# t\n\n## Phases\n- [x] P1 a (#3)\n- [ ] P2 b\n* [ ] c\n\n## Notes\n- [ ] P2 b\n";
-        assert_eq!(open_row(plan, 2), Some(4));
-        assert_eq!(open_row(plan, 3), Some(5));
-        assert_eq!(open_row(plan, 1), None, "a ticked box");
-        assert_eq!(open_row(plan, 9), None, "no such phase");
+        assert_eq!(open_row(plan, &Pick::Number(2)), Some(4));
+        assert_eq!(open_row(plan, &Pick::Number(3)), Some(5));
+        assert_eq!(open_row(plan, &Pick::Number(1)), None, "a ticked box");
+        assert_eq!(open_row(plan, &Pick::Number(9)), None, "no such phase");
         let twice = "## Phases\n- [ ] P1 a\n- [ ] P1 b\n";
-        assert_eq!(open_row(twice, 1), None, "two lines carry P1");
+        assert_eq!(
+            open_row(twice, &Pick::Number(1)),
+            None,
+            "two lines carry P1"
+        );
         let old = "# t\n\nSuperseded by x\n\n## Phases\n- [ ] a\n";
-        assert_eq!(open_row(old, 1), None, "a superseded plan");
+        assert_eq!(open_row(old, &Pick::Number(1)), None, "a superseded plan");
     }
 
     #[test]

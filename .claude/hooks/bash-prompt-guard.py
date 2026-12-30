@@ -43,4 +43,4 @@ def refuse_prompt(message):
 
 
 if __name__ == "__main__":
-    hooklib.run(decide, emit=refuse_prompt)
+    hooklib.run(decide, emit=refuse_prompt, refuses=True)

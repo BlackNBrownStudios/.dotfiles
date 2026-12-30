@@ -11,7 +11,7 @@ load 'common'
   stub fleet-presence 'echo "here 0 tmux"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run
   assert_success
-  assert_line --index 0 'ready     game (beta) human, fleet, fix crash on load, high: fix crash on load [fleet, #high, beta]'
+  assert_line --index 0 'ready     game (beta) human, board, fix crash on load, high: fix crash on load [board, #high, beta]'
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ] || fail "fill --dry-run queued an item"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   assert_success
@@ -255,7 +255,7 @@ load 'common'
   assert_output ''
   # an open sheet on the board: the gate goes on before the line, so a refused tag leaves no line on it
   row game agent gm-7 "- [ ] fix(game): on the sheet $T #ask/sheet9/line <!-- id:gm-7 -->"
-  printf 'id: sheet9\nstatus: pending\nquestion: Decision sheet: x\ncontext: c - gm-7 (leave): y\n' > "$HOME/.agent/asks/game/sheet9.md"
+  printf 'id: sheet9\nstatus: pending\nquestion: Decision sheet: x\ncontext: c - gm-7 (sheet): y\n' > "$HOME/.agent/asks/game/sheet9.md"
   : > "$NOTES_FIXTURE/calls.log"
   run ask_failed_rows
   assert_success
@@ -295,7 +295,7 @@ load 'common'
   verdict game human gm-5 dispatch S 1 load
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run
   assert_success
-  assert_line --index 0 'ready     game (beta) human, fleet, load, low: gm-5 [fleet, #low, beta]'
+  assert_line --index 0 'ready     game (beta) human, board, load, low: gm-5 [board, #low, beta]'
 }
 
 

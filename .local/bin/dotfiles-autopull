@@ -55,7 +55,7 @@
 # holds no local work, so when every file in the way is one, they are restored and the merge retried
 # (restore_no_work). One pass at a time owns the pull and the staged builds (run_locked), and one round
 # at a time owns the other builds and their restarts (after_build), so agent-web is restarted once per
-# landing.
+# landing, as soon as its own build ends, never at the end of the round.
 # Fail-soft: every path but --build exits 0, so no network or repo state can break a shell start or a landing.
 
 set -uo pipefail
@@ -134,6 +134,8 @@ BUILD_TREE=$BUILD_DIR
 # shellcheck source=../lib/build-scope.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/build-scope.sh"   # building's scope, jobs and nice; the deploy's nice
 AUTOPULL_SELF=$(readlink -f "${BASH_SOURCE[0]}")
+# shellcheck source=../src/dotfiles-autopull/lib/after-round.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/after-round.sh"   # after_round, after_head, after_installed
 # shellcheck source=../src/dotfiles-autopull/lib/build-named.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/build-named.sh"   # --build: installer_tools, staged_round, build_named
 LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long for the one before it
@@ -649,6 +651,7 @@ build_at() {
   local synced=''
   while IFS=$'\t' read -r crate bins member; do
     [ -n "$crate" ] || continue
+    [ "$2" != after ] || after_head "$1"
     rel=${crate#"${REPOS[0]}"/}
     grep -qxF "$rev $rel $bins" "$BUILD_TREE/failed" 2>/dev/null && continue
     [ -z "$STAGING" ] || ! give_way || return 0
@@ -672,9 +675,7 @@ build_at() {
     if [ "$rc" -eq 0 ]; then
       new=''
       for b in $bins; do new+="$crate/target/release/$b"$'\n'; done
-      # An after build goes in place as it ends, so a later crate's slow, failed or killed build holds none of it
-      # back: hp-victus's fleet fronts built at 12:14 waited for a hub build oomd killed at 12:23 (ar-11420).
-      [ "$2" != after ] || BUILT=$new install_built
+      [ "$2" != after ] || after_installed "$new"
       BUILT+=$new
     elif [ "$2" = staged ] && [[ "$rc" =~ ^(75|76|124)$ ]]; then
       how='ran out mid-build'
@@ -865,27 +866,6 @@ restart_built() {
   restart_panes ${targets[@]+"${targets[@]}"}
 }
 
-# after_round -> what build_at (which installs each build as it ends), link_unlinked, relink_moved, restart_built and
-# attach_timers say for the after tools (rust_targets) at the
-# public checkout's HEAD, in a build tree of their own ($BUILD_DIR/after): after_build runs it once a
-# pass let the pass lock go. Each build gets AFTER_SECS, a guard on a hung one, so a slow host finishes
-# the build a fleet change needs instead of cutting it at the pass's budget and starting it over. A build
-# the pass's own staged round failed at this head ($BUILD_DIR/failed) is not tried or said again. A round that put
-# a binary in place runs the agentctl reload a pass skips while a front has none (attach_timers). 77: a build gave way (after_named).
-after_round() {
-  local rev BUILT='' REBUILT='' YIELDED='' BUILD_TREE="$BUILD_DIR/after"
-  rev=$(git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 0
-  rm -f "$BUILD_TREE/failed"
-  [ ! -f "$BUILD_DIR/failed" ] || { mkdir -p "$BUILD_TREE" && cp "$BUILD_DIR/failed" "$BUILD_TREE/failed"; }
-  build_at "$rev" after
-  keep_failed
-  [ -n "$BUILD_NAMES" ] || link_unlinked # the installer links what it asked for
-  relink_moved
-  restart_built < <(rust_targets "$rev" after)
-  [ -z "$REBUILT" ] || attach_timers
-  [ -z "$YIELDED" ] || return 77
-}
-
 # after_build -> what after_round says, run as a child under after.lock once the pass let the pass lock
 # go, so no pass waits on a build it does not need. A round that is running takes the request instead:
 # the request's stamp ($CACHE_DIR/after-asked) is newer than the start of the last full round that ended
@@ -926,8 +906,8 @@ after_pass() {
 # functions, so a merged fix to the runner is not live until its restart: the route prompt of #1815
 # filed with the old one for hours (ar-1633). Like a Rust unit, one that is not running stays down.
 # Only the script itself is compared: a change to a library it sources reaches a runner that checks
-# its own files (.local/src/inbox-triage/lib/self-reload.sh, agentctl-inbox-triage watch_fresh) at its next pass, and
-# any other at its next start (`agentctl restart <name>`). The conf is read as text, not sourced: the last KIND and COMMAND win,
+# its own files at its next pass (`notes inbox-triage --watch` re-execs when its binary changes,
+# triage/watch.rs), and any other at its next start (`agentctl restart <name>`). The conf is read as text, not sourced: the last KIND and COMMAND win,
 # as `source` would have them.
 attach_runners() {
   local conf cmd script

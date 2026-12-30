@@ -5,7 +5,7 @@
 #   fleet-dispatch kick              the fast path an event runs: start the queued items the gates and room allow, launched at once (another round while .wake moved, KICK_ROUNDS; a wake it never read restarts it, dispatch_rewake); no reap, triage, judge or board fill; it stands down only while a running pass is in its start phase, which serves its wake
 #   fleet-dispatch candidates        open rows eligible to judge, one JSON object per line
 #   fleet-dispatch suggest [--json|--write]  the Candidates: open rows of every dev+ project, ranked, with why, auto, verdict, held; --write stores them for the hub fold
-#   fleet-dispatch covered           the projects an untagged worker takes: stage dev or later (a draft only dispatches its stage rollup row and the rows under it), a repo, not on DISPATCH_OFF_PROJECTS
+#   fleet-dispatch covered           the projects a worker takes: stage dev or later (a draft only dispatches its stage rollup row and the rows under it), a repo, not on DISPATCH_OFF_PROJECTS
 #   fleet-dispatch report            latest verdict per row: picked or skipped, and why
 #   fleet-dispatch verdicts          the same as JSON lines, each with plan: true for a skip by a DISPATCH_PLAN_RULES rule
 #   fleet-dispatch route [--dry-run] move each unowned row by its row_state: a shaping item, the human sheet, a gate tag or a story link; it posts no ask (fleet src/dispatch/routerows.rs; each run pass does)
@@ -68,11 +68,10 @@
 #   fleet-dispatch restore [--server S] [--dry-run] [--here] [--defer]  reopen a lost server's conversations as windows, here and (on the lease holder) on each fleet worker; one a queue item prompts wakes in a batch of the wake budget (agent-core wake), the rest under the `restore` hold; --defer hands the walk to fleet-restore.service and returns at once
 #
 # A pass walks the workers in workers.json in file order, and a row goes to the first that may
-# take it: `#worker/<name>` plus a `#tier/N` within its max_tier (tier meanings: policy.md), and
-# inside its `lane` and `only_tag` when it names them. Which projects dispatch is their stage
-# (covered.rs dispatchable) less DISPATCH_OFF_PROJECTS (off_project), never a list per worker. A worker marked `untagged`
-# takes rows with no `#worker` tag instead, and with no `#tier` tag the judge's reading decides.
-# The human assigns `fleet` rows; agents may assign `requested` rows, which must carry `#requested`.
+# take it: its `#tier/N` within the worker's max_tier (tier meanings: policy.md), and inside the
+# worker's `lane` when it names one. With no `#tier` tag the judge's reading decides. Which projects
+# dispatch is their stage (covered.rs dispatchable) less DISPATCH_OFF_PROJECTS (off_project), never a
+# list per worker.
 # The queue comes first, then the board: each pass promotes every row the board offers, however deep the queue is.
 # A board item starts under the same gates as any queue item, the human here or away.
 # Facts are code; the judgment (is this row clear, agent-only, in one area and really that tier?)
@@ -366,12 +365,6 @@ CANARY_JQ='def canary_item: (.from // "") == "canary";'
 # shellcheck source=../lib/run-types.sh
 . "$HERE/../lib/run-types.sh"   # run_type_get, run_type_of_harness
 
-# ASK_JQ: HUMAN_ASK_JQ (fresh_ask, human_ask: lib/human-ask.sh) plus `runs_now`, what reserves
-# run units: urgent, or a fresh ask.
-# shellcheck disable=SC2016
-ASK_JQ="$HUMAN_ASK_JQ"'
-def runs_now($now; $h): .priority == "urgent" or fresh_ask($now; $h);'
-
 # lane_cached <slug> -> the verdict a pass recorded today for an item no source could take;
 # the store op lane-cache records it, so later passes do not ask model-lane again for every
 # Opus item while only other sources have room. Only a skip reads it: a start classifies afresh.
@@ -472,9 +465,9 @@ declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=
 # stored as its slug: gbLMPs' "b" was "skip the live check for now"), drops the row when the human gave it,
 # the answer and that meaning as its why. Only the human drops a row (P15, ar-7844), so a skip from the
 # judge, a hold or an agent joins the decision sheet as any other answer does. Any other answer only says
-# not this way or not yet, so the row joins its board's decision sheet, recommended leave, the answer as its
+# not this way or not yet, so the row joins its board's decision sheet, recommended sheet, the answer as its
 # why (plan naur P4: the human decides it with the rest, never an unfile). An answered decision sheet is settled line by
-# line (settle_sheet_line), and a #ask/<id>/left gate is the human's leave, never settled. A missing ask
+# line (settle_sheet_line). A missing ask
 # stays for starved (stuck_rows) and a person. A gate on an open ask that names an option the ask does not offer
 # (#ask/<id>/done on run|skip) never clears, so its row joins the sheet as the answered ones do (ar-11937). A cancelled ask (nobody decided: agent-ask drop has no
 # actor, ar-3863, 2026-11-19) cancelled because it joined an older ask, or as a duplicate of an answered
@@ -485,7 +478,7 @@ declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=
 # premise gone: then the gate comes off and the row goes on (cancelled_moot, ar-10072); a cancelled decision sheet's
 # rows join the board's next sheet instead (sheet_rejoin). A cancel no settle path clears, the human's words that do not
 # close the row, a re-post cancelled again or a routed ask cancelled after routing, puts the row on the decision sheet,
-# recommended leave (sheet_leave), so no row sits hidden on a gate that never clears (ar-8874). An ask routed to the human's sheet as an action
+# recommended sheet (sheet_dead), so no row sits hidden on a gate that never clears (ar-8874). An ask routed to the human's sheet as an action
 # (`routed_row:`) is never posed again: its row keeps its #ask gate until the sheet row closes (settle_routed_gate, ar-8410, ar-8574).
 SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b'
 
@@ -494,7 +487,7 @@ SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|n
 # human decides (lesson 2026-09-16: a cancel is nobody deciding). Once per cancelled ask: REPOSED/<ask id>
 # names the new one, so every row gated on it, this pass or a later one (a retag that failed), moves
 # to that same ask and the human gets one question. Returns 1, posing nothing, for an ask this posed, cancelled
-# again, or one with no question, and the caller puts the row on the decision sheet (sheet_leave, ar-8874). A post
+# again, or one with no question, and the caller puts the row on the decision sheet (sheet_dead, ar-8874). A post
 # that fails leaves the gate for the next pass. A re-post that post
 # routes as an action (a human-sheet row, no ask) gates the row #ask/<id> of the ask that stands for the act
 # instead, and REPOSED names it, so it is routed once. An ask filed under _unscoped is posed in the row's project.
@@ -537,7 +530,7 @@ REAP_WAIT_S=${REAP_WAIT_S:-300}
 DISPATCH_LOCK_STALE_S=${DISPATCH_LOCK_STALE_S:-3000}
 # The most rounds one kick runs: a wake that lands during a round gets one more round (cmd_kick).
 KICK_ROUNDS=${KICK_ROUNDS:-3}
-# The board-save flag `fill --wake` reads (agentctl-inbox-triage --watch writes it, and a pass with more rows to judge than one call, judge_once), and the most rounds one runs: a
+# The board-save flag `fill --wake` reads (notes inbox-triage --watch writes it, and a pass with more rows to judge than one call, judge_once), and the most rounds one runs: a
 # save that lands during a round gets one more round (fill.rs wake).
 DISPATCH_PROMOTE_WAKE=${DISPATCH_PROMOTE_WAKE:-${XDG_STATE_HOME:-$HOME/.local/state}/notes/board.changed}
 DISPATCH_PROMOTE_ROUNDS=${DISPATCH_PROMOTE_ROUNDS:-3}   # mechanism: a bound on rounds for saves systemd merged, as KICK_ROUNDS; the 15-min pass reads a save past it

@@ -402,7 +402,10 @@ kick_start() {
   # The dispatch stage's hold (stage_held, stage-hold.sh) starts nothing, as cmd_run reads it.
   ! stage_held dispatch >/dev/null || { settle NOOP "kick: held (agent-hold dispatch), starting nothing"; return 0; }
   # A PR event wakes a kick (schedules-sync): a merged, closed or red PR's parked session resumes here, a green one starts its reap (greenreap.rs).
-  unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"; dispatch_store green-reap --bin "$SPLIT_BIN/fleet-dispatch"; pass_mark "${KICK_ROUND:-}green reap"
+  unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"; dispatch_store green-reap --bin "$SPLIT_BIN/fleet-dispatch"; pass_mark "${KICK_ROUND:-}green reap"; start_jobs; pass_mark "${KICK_ROUND:-}jobs"
+  # A job item takes no run unit, so it starts above, before the room is read: a wake from a job's runner stopping
+  # (agentctl's stop report) or a job queued starts the next one with every unit full. Three home-config deploys
+  # sat behind one another for a pass each, 22 in 3 days waiting 12 min at p50 (2026-12-29, ar-12166).
   # The gates (agent-queue gate --all, a board read) once a kick, in its first round (cmd_kick): a later round
   # starts queue items, which no gate read holds, and a read a round cost 1 to 8 s of each (ar-7539). A failed
   # read (GATES_FAILED) stays failed for the kick; only board-row paths read it, and a kick starts none.
@@ -418,7 +421,7 @@ kick_start() {
   fi
   # The wake file as this queue read finds it: round_wait serves only a wake after it (ar-8458).
   local queue_seen; queue_seen=$(dispatch_wake_mtime "$DIR")
-  local items; items=$(next_items --points) || { settle FAILED "kick: the queue's runnable items could not be read"; return 1; }; pass_mark queue
+  local items; items=$(next_items --sizes) || { settle FAILED "kick: the queue's runnable items could not be read"; return 1; }; pass_mark queue
   [ -n "$items" ] || { settle NOOP "kick: nothing queued to start"; return 0; }
   SETTLED=''; run_queue "$items" "$room"; local rc=$?
   pass_mark "starts (${STARTED:-0}$(room_reads_said))"; room_reads=''   # cleared here: the label reads it in a subshell
@@ -486,7 +489,7 @@ kick_serve() {
   for i in "${todo[@]}"; do [ "${rcs[i]-x}" = 0 ] || start_units "${r_it[i]}" "${r_host[i]}" -1; done
   pass_mark "${KICK_ROUND}room$(room_said)"
   [ "$room" -gt 0 ] || { say "kick: no room beside the $LAUNCHING_N launching ($TOTAL_LIVE live)"; return 0; }
-  items=$(next_items --points) || { say "kick: the queue's runnable items could not be read beside the round's launches, the next round reads them"; return 0; }
+  items=$(next_items --sizes) || { say "kick: the queue's runnable items could not be read beside the round's launches, the next round reads them"; return 0; }
   items=$(jq -c --arg s "$slugs" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
   [ -n "$items" ] || { say "kick: nothing more queued to start beside the round's launches"; return 0; }
   why=$(gate)
@@ -573,7 +576,7 @@ cmd_run() {
   # write gates onto the rows they un-start (agent-queue return, writers.rs pending_gates).
   GATES_LOADED=''; load_gates; pass_mark gates
   [ "$DRY" = 1 ] || { serve_events; pull_closed_after; [ -n "$GATES_FAILED" ] || agent-queue release-waiting </dev/null || say "agent-queue release-waiting exited $?, so a Waiting row whose gates cleared waits a pass"; take_approved_rows; pass_mark pulled; }   # release-waiting: a Waiting row whose gates all clear goes to the top of Tasks, so this pass ranks it
-  start_jobs; pass_mark jobs
+  start_jobs; pass_mark jobs   # a kick starts jobs on their events (kick_start); this is the resync for an at: hold that clears with no event
   pass_reset
   [ "$DRY" = 1 ] || { : 2>/dev/null > "$PASS_HELD"; triage_pass; pass_mark triage; }   # this pass counts its own holds (pass_held); kick shares pass_reset, so not there
   beside_shut || { PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside this pass"; return 0; }

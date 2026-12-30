@@ -30,7 +30,6 @@
 #   lab_front_page <dir>     the file a project declares its stage on, from notes
 #   lab_head_tag <page> <vocab...>   the first head hashtag in a vocabulary
 #   lab_stages                the maturity ladder, from notes projects --stages
-#   lab_stage_at_least <s> <floor>  is stage s at floor or above
 #
 # <path> is either a project's `summary.md` or its working sheet (`README.md`);
 # both resolve to the same project. Both functions print nothing and succeed for a
@@ -242,18 +241,5 @@ lab_head_tag() {
 # reader below then answers "no stage", which callers must treat as unknown, not draft.
 lab_stages() {
   if [ -n "${LAB_STAGES:-}" ]; then printf '%s\n' "$LAB_STAGES"; else notes projects --stages 2>/dev/null; fi
-}
-
-# lab_stage_at_least <stage> <floor>: succeed when <stage> is on the ladder at <floor> or
-# above. An empty or unknown stage is never at least anything.
-lab_stage_at_least() {
-  local ladder below
-  ladder=" $(lab_stages) "
-  [ -n "${1:-}" ] && [ -n "${2:-}" ] || return 1
-  case "$ladder" in *" $1 "*) ;; *) return 1 ;; esac
-  case "$ladder" in *" $2 "*) ;; *) return 1 ;; esac
-  below="${ladder%% "$2" *} "
-  case "$below" in *" $1 "*) return 1 ;; esac
-  return 0
 }
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: notes

@@ -16,18 +16,18 @@ sheet_join() {
   sheet_of[$1/$2]=$aid
 }
 
-# sheet_row <profile> <project> <row id> <row body> [detail line]... -- hand the agent row to the human in place
+# sheet_row <profile> <project> <row id> [detail line]... -- hand the agent row to the human in place
 # (sheet.rs to_human). rc 1 when notes would not retag it.
-sheet_row() { dispatch_store sheet-row --profile "$1" --project "$2" --id "$3" --body "$4" -- "${@:5}"; }
+sheet_row() { dispatch_store sheet-row --profile "$1" --project "$2" --id "$3" -- "${@:4}"; }
 
-# sheet_leave <profile> <project> <row id> <dead gate> <why> <board json> -- a row on a dead #ask/ gate no answer will
-# settle joins its board's decision sheet, recommended leave, the dead gate off in the same write, so the human decides
+# sheet_dead <profile> <project> <row id> <dead gate> <why> <board json> -- a row on a dead #ask/ gate no answer will
+# settle joins its board's decision sheet, recommended sheet, the dead gate off in the same write, so the human decides
 # it with the rest: never a start, never a drop (only the human drops a row, P15), and never a row hidden for good on a
 # gate that cannot clear, which starved tripped on each pass (ar-1815, ar-7481, hc-1712, nc-175; ar-8874). A sheet that
 # will not take it leaves the gate for the next pass.
-sheet_leave() {
+sheet_dead() {
   local prof=$1 p=$2 id=$3 g=$4 why=$5 board=$6
-  if sheet_join "$prof" "$p" "$id" leave "$why" "$board" "$g"; then
+  if sheet_join "$prof" "$p" "$id" sheet "$why" "$board" "$g"; then
     logline "put $p row $id on decision sheet ${sheet_of[$prof/$p]}: $why"
   else
     say "settle_answered_gates: $p row $id did not join its board's decision sheet ($why)"

@@ -102,6 +102,7 @@
 .local/src/fleet       .local/src/Cargo.toml
 .local/src/fleet       .local/src/Cargo.lock
 .local/src/fleet       tests/fixtures/factory/
+.local/src/fleet       .claude/hooks/hooklib.py
 .local/src/hub-core    .local/src/Cargo.toml
 .local/src/hub-core    .local/src/Cargo.lock
 .local/src/hub-tui     .local/src/Cargo.toml

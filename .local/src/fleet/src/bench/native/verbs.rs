@@ -34,11 +34,16 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("prio-defaults", super::chain_verbs::prio_defaults),
     ("kpi", super::kpi_run::verb),
     ("kept-step", super::kept_run::step_verb),
+    ("sample", super::sample_run::sample_verb),
+    ("eta", super::sample_run::eta_verb),
+    ("report", super::sample_run::report_verb),
+    ("accuracy", super::sample_run::accuracy_verb),
     ("ledger", super::ledger_run::verb),
     ("rules", super::rules_run::verb),
     ("asks", super::asks::verb),
     ("room", super::room::verb),
     ("gates", super::gate_rows::gates),
+    ("guards", super::guards::verb),
     ("board", super::board_run::verb),
     ("models", super::models_run::models_verb),
     ("effect", super::models_run::effect_verb),
@@ -164,10 +169,13 @@ fn requests_print(since: i64, json: bool, items: &str) -> i32 {
             return 1;
         }
     };
-    let (_, etas) = io::store(
-        &["eta".into(), "--cells".into()],
-        reads::live_now().as_bytes(),
-    );
+    let etas = match crate::bench::sample::eta_cells(&reads::live_now()) {
+        Ok(v) => v.to_json() + "\n",
+        Err(e) => {
+            io::say(&e);
+            String::new()
+        }
+    };
     let (Ok(all), Ok(etas)) = (Temp::new(items.as_bytes()), Temp::new(etas.as_bytes())) else {
         return 1;
     };
@@ -228,14 +236,11 @@ fn sources_verb(args: &[String]) -> i32 {
     }
 }
 
-/// `fleet-bench sizes [--json|--check]`: the size calibration and per-kind cycle time. `--check` prints
-/// the band row and exits 1 when it is inverted, 2 when the closes are unreadable; a thin window (a band
-/// under BENCH_SIZES_MIN items) exits 0: a quiet week leaves the rubric
-/// unmeasured, not wrong.
+/// `fleet-bench sizes [--json]`: the size calibration and per-kind cycle time.
 fn sizes(args: &[String]) -> i32 {
     let first = args.first().map_or("", String::as_str);
-    if !matches!(first, "" | "--json" | "--check") {
-        io::say("usage: fleet-bench sizes [--json|--check]");
+    if !matches!(first, "" | "--json") {
+        io::say("usage: fleet-bench sizes [--json]");
         return 2;
     }
     let cache = match cache() {
@@ -246,11 +251,7 @@ fn sizes(args: &[String]) -> i32 {
     match reads::sizes_run(io::now(), &flags, &cache) {
         70 => {
             io::say("sizes: the done queue items are unreadable");
-            if first == "--check" {
-                2
-            } else {
-                1
-            }
+            1
         }
         rc => rc,
     }

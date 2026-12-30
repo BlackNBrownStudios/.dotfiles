@@ -128,7 +128,7 @@ while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l";
     DISPATCH_CLEANUP_NOT=\(.cleanup_not | @sh)"' "$REPO_ROOT/.config/fleet-dispatch/classes.json") || return
   eval "$t3"
   export DISPATCH_T3_SKIP DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
-  echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_LOADAVG="$SANDBOX/loadavg"
   # This machine's memory as `fleet-dispatch mem` reads it: 64 GiB, 60 available, no cgroups (no k3s pods, no slice cap, no sessions).
   export DISPATCH_MEMINFO="$SANDBOX/meminfo" DISPATCH_CGROUP="$SANDBOX/cgroup"
@@ -417,12 +417,6 @@ case "${args[0]}" in
         Q="${args[3]}" W="${args[5]:-}" awk -F'\t' -v OFS='\t' '
           !hit && $2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[[ \/]\]/, "- [x]", $2); sub(/ -->/, " dropped: " ENVIRON["W"] " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
-      unfile)   # unfile --why <why> <id>: the open row to $F/inbox.<project> as `(was <id>)`, then dropped `moved: inbox (<why>)`, as notes does; $F/unfile.fail refuses
-        [ ! -f "$F/unfile.fail" ] || { echo "unfile refused" >&2; exit 1; }
-        Q="${args[5]}" W="moved: inbox (${args[4]}); reopen ${args[5]} to take it back" awk -F'\t' -v OFS='\t' -v inbox="$F/inbox.$p" '
-          !hit && $2 ~ /^- \[ \]/ && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; l = $2; sub(/ *<!--.*/, "", l); print l " (was " ENVIRON["Q"] ")" >> inbox
-            sub(/^- \[ \]/, "- [x]", $2); sub(/ -->/, " dropped: " ENVIRON["W"] " -->", $2) }
-          { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
       reopen)   # reopen --why <why> <id>: the closed row back to open, its drop stamp off; the real CLI refuses it with no --why
         [ "${args[3]:-}" = --why ] || { echo "error: the following required arguments were not provided: --why <WHY>" >&2; exit 2; }
         Q="${args[5]}" awk -F'\t' -v OFS='\t' '
@@ -439,8 +433,7 @@ case "${args[0]}" in
         # as notes does (rehome_items), an active queue item on the row follows it to the new owner
         agent-queue rehome "$Q" --from "$p" --board "$p" --owner "$to" >/dev/null 2>&1 || true ;;
       retire) exec "${0%/*}/notes-retire" "$f" "${args[@]:3}" ;;   # stub_notes_retire
-      tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker; $F/tag.fail.<id> refuses that row
-        [ ! -f "$F/tag.fail.${args[-1]}" ] || { echo "tag refused" >&2; exit 1; }
+      tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker
         for ((k = 3; k + 1 < ${#args[@]}; k += 2)); do
           Q="${args[-1]}" OP="${args[k]}" T="${args[k + 1]}" awk -F'\t' -v OFS='\t' '
             !done && index($2, "id:" ENVIRON["Q"] " ") { done = 1
@@ -592,8 +585,8 @@ fk() {
 # ranked <project> <lane> <id> <rank> -- the feed row of a fixture row, with that rank
 ranked() { board_row "$1" "$2" "$3" '[]' '[]' "$4"; }
 
-# A tagged row the fleet worker may take.
-T='#worker/fleet #tier/1'
+# The tier the fixture worker takes at most.
+T='#tier/1'
 
 # line_of <project> <lane> <key> -> the line signature of that fixture row, as candidates computes it
 # (nothing when there is no such row, as for the synthetic candidates the picks tests build).
@@ -654,9 +647,7 @@ plan_fixture() {
 }
 
 board_workers() {
-  echo '{"requested": {"max_tier": 2, "only_tag": "requested"},
-         "fleet": {"max_tier": 1},
-         "board": {"max_tier": 2, "untagged": true}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 2}}' > "$DISPATCH_WORKERS"
 }
 
 # c_area <key> <feed rank>: a candidate on project game
@@ -1446,7 +1437,7 @@ trainee_ready() {
   harness_sandboxed gotrain
   trainee_repo "$SANDBOX/repos/game"
   srcs go:ok:0.1 codex:ok:5
-  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"},{"harness":"gotrain","model":"kimi"}],"points":1,"reviewer":"opus","reviewer_model":"opus"}'
+  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"},{"harness":"gotrain","model":"kimi"}],"sizes":["s"],"reviewer":"opus","reviewer_model":"opus"}'
 }
 
 # provider_hold_why <source> -- why the source takes no start (the provider-holds verb, under the map HARNESSES names); fails for none.

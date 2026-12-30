@@ -54,17 +54,22 @@ setup() {
   assert_output 'feat(ui): show the cells'
 }
 
-@test "row_checked keeps the line's #after/ on every row and its #pts/ on a one-row filing (ar-5551)" {
-  local line='feat(ui): the stage cells #of/gm-3 #pts/5 #after/gm-9 #agent'
-  run row_checked 'feat(ui): show the cells #size/m #pts/3' game "$EPICS" "$line" "$BOARD"
-  assert_output 'feat(ui): show the cells #size/m #of/gm-3 #pts/5 #after/gm-9'
-  run row_checked 'feat(ui): show the cells #size/m' game "$EPICS" "$line" "$BOARD" 1
-  assert_output 'feat(ui): show the cells #size/m #of/gm-3 #pts/5 #after/gm-9'
-  # a line split into two rows: each waits, each keeps its own size
-  run row_checked 'feat(ui): show the legend #pts/2' game "$EPICS" "$line" "$BOARD" 2
-  assert_output 'feat(ui): show the legend #pts/2 #of/gm-3 #after/gm-9'
+@test "row_checked drops a retired #pts/ the model wrote and files the row" {
+  run row_checked 'feat(ui): show the cells #pts/3 #size/m' game "$EPICS" 'feat(ui): the cells #pts/5' "$BOARD"
+  assert_output 'feat(ui): show the cells #size/m'
+  # negative control: a row with no #pts/ is untouched
+  run row_checked 'feat(ui): show the cells #size/m' game "$EPICS" 'feat(ui): the cells' "$BOARD"
+  assert_output 'feat(ui): show the cells #size/m'
+}
+
+@test "row_checked keeps the line's #after/ on every row, and each row its own #size/ (ar-5551)" {
+  local line='feat(ui): the stage cells #of/gm-3 #size/l #after/gm-9 #agent'
+  run row_checked 'feat(ui): show the cells #size/m' game "$EPICS" "$line" "$BOARD"
+  assert_output 'feat(ui): show the cells #size/m #of/gm-3 #after/gm-9'
+  run row_checked 'feat(ui): show the legend #size/s' game "$EPICS" "$line" "$BOARD"
+  assert_output 'feat(ui): show the legend #size/s #of/gm-3 #after/gm-9'
   # negative controls: a gate the row already has is not doubled, and an empty row stays empty
-  run row_checked 'feat(ui): show the cells #after/gm-9' game "$EPICS" "$line" "$BOARD" 2
+  run row_checked 'feat(ui): show the cells #after/gm-9' game "$EPICS" "$line" "$BOARD"
   assert_output 'feat(ui): show the cells #after/gm-9 #of/gm-3'
   run row_checked '' game "$EPICS" "$line" "$BOARD"
   assert_output ''
@@ -72,7 +77,7 @@ setup() {
 
 @test "row_checked keeps the line's #at/, #pr/ and #hold/ gates, which the model's row leaves out (ar-11238)" {
   local line='fix(ci): own the entry to its end #at/2026-12-26/0900 #pr/org/repo/12 #hold/forge #agent'
-  run row_checked 'fix(ci): prove the budget green #size/s' game "$EPICS" "$line" "$BOARD" 2
+  run row_checked 'fix(ci): prove the budget green #size/s' game "$EPICS" "$line" "$BOARD"
   assert_output 'fix(ci): prove the budget green #size/s #at/2026-12-26/0900 #pr/org/repo/12 #hold/forge'
   # negative controls: a gate the row has is not doubled, and words that only name the tag are no gate
   run row_checked 'fix(ci): b #at/2026-12-26/0900' game "$EPICS" 'fix(ci): b #at/2026-12-26/0900' "$BOARD"

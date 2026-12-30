@@ -94,7 +94,7 @@ STUB
   refute_output --partial 't/h'
   assert_equal "$(jq -c 'select(.session_id == "h") | [.held, .hold]' "$FLEET_BENCH_DIR/progress.jsonl" | sort -u)" '[true,"forgejo"]'
   assert_equal "$(jq -c 'select(.session_id != "h") | [.held, .hold]' "$FLEET_BENCH_DIR/progress.jsonl" | sort -u)" '[false,null]'
-  run bash -c 'source "$1"; BENCH_NOW=$2 window_stats $2 | jq -r "select(.target == \"t/h\") | [.minutes.HELD, .stalled_min, .stalled_now_min] | @tsv"' _ "$SUBJECT_SRC" $((T0 + 3600))
+  run jq -r 'select(.target == "t/h") | [.minutes.HELD, .stalled_min, .stalled_now_min] | @tsv' <<<"$(window_stats $((T0 + 3600)))"
   assert_output "$(printf '60\t0\t0')"
   # the check asked with the item's grant names, as a caller of no session
   grep -qxF 'forgejo --no-caller --for ar-1 row-ar-1' "$SANDBOX/hold.args"
@@ -381,7 +381,7 @@ esac"
   rowj 'nudged: true' > "$SNAP"; sample_at 1200
   rowj 'nudged: false' > "$SNAP"; sample_at 1800
   rowj 'nudged: true' > "$SNAP"; sample_at 2400
-  run bash -c 'source "$1"; window_stats $2 | jq .nudges' _ "$SUBJECT_SRC" $((T0 + 2400))
+  run jq .nudges <<<"$(window_stats $((T0 + 2400)))"
   assert_output 2
 }
 
@@ -735,13 +735,13 @@ scorecard_with_data() {
     echo "{\"id\":\"r3\",\"ts\":\"$now_iso\",\"lane\":\"trainee\",\"ran\":\"beam\",\"harness\":\"ocfree\",\"outcome\":\"failed\"}"
     echo "{\"id\":\"r4\",\"ts\":\"$now_iso\",\"lane\":\"opus\",\"ran\":\"opus\",\"outcome\":\"ok\"}"
   } > "$BENCH_LANE_LOG"
-  printf '#!/usr/bin/env bash\necho %s\n' "'{\"rows\":9,\"eligible\":0,\"floor\":{\"state\":\"shut\",\"why\":\"k3s nodes red, and the gateway is not ready\"},\"refused\":[{\"count\":4,\"why\":\"it carries no #pts/N\"}]}'" > "$SANDBOX/bin/pool-stub"
+  printf '#!/usr/bin/env bash\necho %s\n' "'{\"rows\":9,\"eligible\":0,\"floor\":{\"state\":\"shut\",\"why\":\"k3s nodes red, and the gateway is not ready\"},\"refused\":[{\"count\":4,\"why\":\"it carries no #size/ a trainee takes (s)\"}]}'" > "$SANDBOX/bin/pool-stub"
   chmod +x "$SANDBOX/bin/pool-stub"
   export BENCH_TRAINEE_CMD=pool-stub BENCH_PROMOTE_CMD=true   # model-lane score --dry gives no trainee line
   rowj 'phases_done: 1' > "$SNAP"; sample_at 0
   BENCH_NOW=$T0 "$SUBJECT" scorecard
   run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
-  assert_output --partial '- Pool: 0 of 9 open agent-board rows, most turned away: it carries no #pts/N (4)'
+  assert_output --partial '- Pool: 0 of 9 open agent-board rows, most turned away: it carries no #size/ a trainee takes (s) (4)'
   assert_output --partial '- Floor now: shut, k3s nodes red, and the gateway is not ready'
   assert_output --partial '| opencode:glm | 2 | 1 | 1 | 1 | 0 | 1 |'
   assert_output --partial '| ocfree:beam | 1 | 0 | 0 | 0 | 0 | 0 |'

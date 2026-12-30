@@ -210,7 +210,7 @@ impl Sources {
     /// Why the pair cannot run the item directly. A trainee pair that model-lane score promoted for a
     /// class (the ladder's third rung) is in the verdict's `direct` for that class, apart from a
     /// lane's `promoted`, which is no licence to land unreviewed. It runs a row the ladder's row gate
-    /// lets through, of any #pts, still in its sandbox, at tier 1 and inside the harness's ladder
+    /// lets through, of any size, still in its sandbox, at tier 1 and inside the harness's ladder
     /// slots, and its diff lands on CI with no review (dispatch/direct.rs).
     pub(super) fn direct_why(
         &self,

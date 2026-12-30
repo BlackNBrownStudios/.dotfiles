@@ -505,8 +505,7 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   assert_line --index 1 '## KPIs'
   run grep -c '^| you | buzzes_per_day ' "$BENCH_SCORECARD_DIR/latest.md"
   assert_output 1
-  source "$SUBJECT_SRC"
-  BENCH_VITALS='q1=revert_rate q2=sessions,nope' run bench_prom "$T0" '{"steps": []}'
+  BENCH_VITALS='q1=revert_rate q2=sessions,nope' run bench_gauges
   assert_line 'agent_bench_vital{question="q1",kpi="revert_rate"} 0'
   assert_line 'agent_bench_vital{question="q2",kpi="sessions"} 1'
   assert_line 'agent_bench_vital{question="q2",kpi="nope"} 2'
@@ -608,56 +607,30 @@ STUB
   assert_line --partial 'a done item that is not an object'
 }
 
-@test "sizes --check: median work by #pts band over BENCH_BANDS_DAYS of closes, exit 1 when l is not slower than m or m not slower than s" {
+@test "sizes: one read of the done items covers BENCH_SIZES_DAYS, and the table carries no band row; --check is no mode" {
   export ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROADMAP_CMD=roadmap-stub
   printf '#!/usr/bin/env bash\n[ "$1" = --keys ] && shift 2; [ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
   printf '#!/usr/bin/env bash\necho %s\n' \
-    "'[{\"rows\":[{\"id\":\"ar-1\",\"size\":\"s\",\"weight\":1,\"pts\":1},{\"id\":\"ar-2\",\"size\":\"m\",\"weight\":5,\"pts\":5},{\"id\":\"ar-3\",\"size\":\"l\",\"weight\":8,\"pts\":8},{\"id\":\"ar-4\",\"size\":\"s\",\"weight\":1,\"pts\":null}]}]'" \
+    "'[{\"rows\":[{\"id\":\"ar-1\",\"size\":\"s\",\"weight\":1},{\"id\":\"ar-2\",\"size\":\"m\",\"weight\":5}]}]'" \
     > "$SANDBOX/bin/roadmap-stub"
   chmod +x "$SANDBOX/bin/done-stub" "$SANDBOX/bin/roadmap-stub"
-  items() {  # <row>:<work>:<finished hours ago>[:<status>] ..., each five times, so two are the ten a band needs
-    local a
-    for a in "$@" "$@" "$@" "$@" "$@"; do
-      IFS=: read -r r w h st <<<"$a"
-      jq -cn --arg r "ar:$r" --arg w "$w" --arg st "${st:-ok}" --arg f "$(date -u -d "@$((T0 - h * 3600))" +%FT%TZ)" \
-        '{slug: "x", status: $st, row: $r, work_min: $w, started: $f, finished: $f}'
-    done > "$ITEMS"
-  }
-  # climbs: s 10, m 30, l 90; ar-4 has a #size/s and no #pts, so its slow closes are not in s; the l item 8 days back is outside the 7-day window, and failed
-  # closes are not among the ok closes the size rubric's minutes came from
-  items ar-1:10:1 ar-1:10:2 ar-2:30:1 ar-2:30:2 ar-3:90:1 ar-3:90:2 ar-3:5:192 ar-3:1:1:failed ar-3:1:2:failed ar-4:500:1 ar-4:500:2 ar-4:500:3
-  run env BENCH_NOW=$T0 "$SUBJECT" sizes --check
-  assert_success
-  assert_output '- work p50 by #pts band, last 7d of closes: s 10 min (10), m 30 min (10), l 90 min (10): climbs'
-  # one read covers both windows, the size table's 28 days and the bands' 7
-  [ "$(cat "$ITEMS.since")" = "$(date -d "@$((T0 - 28 * 86400))" +%F)" ]
-  # m no slower than s, l faster than m
-  items ar-1:30:1 ar-1:30:2 ar-2:30:1 ar-2:30:2 ar-3:20:1 ar-3:20:2
-  run env BENCH_NOW=$T0 "$SUBJECT" sizes --check
-  assert_failure 1
-  assert_output --partial 'inverted, m not slower than s, l not slower than m'
-  run env BENCH_NOW=$T0 "$SUBJECT" sizes --json
-  assert_equal "$(jq -c '.bands | [.status, .s.p50, .m.p50, .l.p50, .days]' <<<"$output")" '["inverted",30,30,20,7]'
+  local f
+  f=$(date -u -d "@$((T0 - 3600))" +%FT%TZ)
+  for r in ar-1 ar-1 ar-2; do
+    jq -cn --arg r "ar:$r" --arg f "$f" '{slug: "x", status: "ok", row: $r, work_min: "10", started: $f, finished: $f}'
+  done > "$ITEMS"
   run env BENCH_NOW=$T0 "$SUBJECT" sizes
-  assert_line '- work p50 by #pts band, last 7d of closes: s 30 min (10), m 30 min (10), l 20 min (10): inverted, m not slower than s, l not slower than m'
-  # a band under BENCH_SIZES_MIN items orders nothing, so it does not trip
-  items ar-1:10:1 ar-1:10:2 ar-2:30:1 ar-2:30:2 ar-3:20:1
-  run env BENCH_NOW=$T0 "$SUBJECT" sizes --check
   assert_success
-  assert_output --partial 's 10 min (10), m 30 min (10), l 20 min (5): too few to order l (under 10)'
-  # but it does not hide an inversion between the two bands that have the items
-  items ar-1:30:1 ar-1:30:2 ar-2:10:1 ar-2:10:2 ar-3:20:1
-  run env BENCH_NOW=$T0 "$SUBJECT" sizes --check
-  assert_failure 1
-  assert_output --partial 'l 20 min (5): inverted, m not slower than s; too few to order l (under 10)'
-  # a roadmap with no pts key on any row (a notes binary from before it) is unreadable, never a quiet week
-  printf '#!/usr/bin/env bash\necho %s\n' "'[{\"rows\":[{\"id\":\"ar-1\",\"size\":\"s\",\"weight\":1}]}]'" > "$SANDBOX/bin/roadmap-stub"
+  [ "$(cat "$ITEMS.since")" = "$(date -d "@$((T0 - 28 * 86400))" +%F)" ]
+  assert_line --partial '| s | 1 | 2 |'
+  refute_output --partial 'band'
+  run env BENCH_NOW=$T0 "$SUBJECT" sizes --json
+  assert_success
+  assert_equal "$(jq -c 'has("bands")' <<<"$output")" false
   run env BENCH_NOW=$T0 "$SUBJECT" sizes --check
   assert_failure 2
-  assert_output --partial 'unreadable, no roadmap row carries pts'
-  run env BENCH_DONE_ITEMS_CMD=false BENCH_NOW=$T0 "$SUBJECT" sizes --check
-  assert_failure 2
+  assert_output --partial 'usage: fleet-bench sizes [--json]'
 }
 
 @test "kpi: sandboxed_lane_pct is the share of claude and codex lanes whose newest call in the window ran sandboxed" {

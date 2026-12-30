@@ -28,8 +28,8 @@ trainee_start_ready() {
   harness_sandboxed paid
   trainee_repo "$SANDBOX/repos/game"
   sonnet_lane
-  export TRAINEE_LANE='{"candidates":[{"harness":"paid","model":"glm"}],"points":1,"reviewer":"opus","reviewer_model":"opus"}'
-  agent-queue add --project game --slug t-one --priority high --tags tier1 "Fix the menu title #pts/1" >/dev/null
+  export TRAINEE_LANE='{"candidates":[{"harness":"paid","model":"glm"}],"sizes":["s"],"reviewer":"opus","reviewer_model":"opus"}'
+  agent-queue add --project game --slug t-one --priority high --tags tier1 "Fix the menu title #size/s" >/dev/null
 }
 
 @test "--harness opencode launches a standalone run on the overlay, claims its session and logs under eval" {
@@ -243,7 +243,7 @@ trainee_start_ready() {
   harness_sandboxed paid
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
   assert_failure 2
-  assert_output --partial 'paid runs in a sandbox that sees its worktree alone, so it takes only a canary item with its task id (canary:), a class promoted for it or a trainee row, and it carries no #pts/N (fix-menu)'
+  assert_output --partial 'paid runs in a sandbox that sees its worktree alone, so it takes only a canary item with its task id (canary:), a class promoted for it or a trainee row, and lanes.yaml has no trainee: lane (model-lane trainee) (fix-menu)'
   # A canary tag without its task id is refused too: the score step would have nothing to score.
   agent-queue set fix-menu from=canary tags=canary >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
@@ -416,7 +416,7 @@ trainee_killed() {
 
 @test "trainee-review: the diff is a patch beside its base that waits for a batch review, the worktree is put back; no diff, and trainee-reject, send the row back on claude" {
   trainee_start_ready
-  agent-queue add --project game --slug t-empty --priority high --tags tier1 "Fix the save title #pts/1" >/dev/null
+  agent-queue add --project game --slug t-empty --priority high --tags tier1 "Fix the save title #size/s" >/dev/null
   for s in t-one t-empty; do agent-queue set "$s" agent=paid model=glm trainee=paid:glm >/dev/null; agent-queue move "$s" running >/dev/null; done
   # The run's worktree is a linked one: in the main checkout the review refuses, since its reset would discard work there.
   m="$SANDBOX/main" && git init -q "$m" && printf 'a\n' > "$m/menu.md"
@@ -441,7 +441,7 @@ trainee_killed() {
   assert_failure; assert_output 'a ladder run took it once already (paid:glm)'
   # A diff touching a file the sandbox could not build is a reject too, named by the file, and the
   # worktree goes back to its base (ar-4739: the row's words no longer have to name its files).
-  agent-queue add --project game --slug t-py --priority high --tags tier1 "Fix the save tool #pts/1" >/dev/null
+  agent-queue add --project game --slug t-py --priority high --tags tier1 "Fix the save tool #size/s" >/dev/null
   agent-queue set t-py agent=paid model=glm trainee=paid:glm >/dev/null; agent-queue move t-py running >/dev/null
   printf 'print(1)\n' > "$w/tool.py"
   run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review t-py"
@@ -528,7 +528,7 @@ trainee_killed() {
   grep -qx 'model-lane outcome run-lost redo --cause reject' "$NOTES_FIXTURE/calls.log" || fail "the requeue filed no redo"
   assert_equal "$(jq -r .state <<<"$(agent-queue show t-one --json)")" queued
   # An error that is not "no run" is no lost row: nothing is logged again.
-  agent-queue add --project game --slug t-two --priority high --tags tier1 "Fix the menu footer #pts/1" >/dev/null
+  agent-queue add --project game --slug t-two --priority high --tags tier1 "Fix the menu footer #size/s" >/dev/null
   agent-queue set t-two agent=paid model=glm trainee=paid:glm lane_run=run-busy >/dev/null
   agent-queue move t-two running >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
@@ -550,7 +550,7 @@ trainee_killed() {
               't-stop|stop|-|60|paid:glm stopped with no diff and no .no-diff marker (session end: stopped)' \
               't-int|error|provider.internal|60|paid:glm'"'"'s session ended on a provider refusal or error (end provider'; do
     IFS='|' read -r slug finish etype secs want <<<"$spec"
-    agent-queue add --project game --slug "$slug" --priority high --tags tier1 "Fix the $slug title #pts/1" >/dev/null
+    agent-queue add --project game --slug "$slug" --priority high --tags tier1 "Fix the $slug title #size/s" >/dev/null
     agent-queue set "$slug" agent=paid model=glm trainee=paid:glm host=elsewhere "lane_run=run-$slug" >/dev/null; agent-queue move "$slug" running >/dev/null
     agent-queue claim "$slug" --sid "ses_eval${slug#t-}" >/dev/null
     oc_session "ses_eval${slug#t-}" "$finish|$etype" "$secs"
@@ -594,7 +594,7 @@ trainee_killed() {
               "t-word|gave up|paid:glm stopped with no diff and a .no-diff the review cannot read: its first word is neither already-fixed nor blocked (session end: not found)" \
               "t-none|-|paid:glm stopped with no diff and no .no-diff marker (session end: not found)"; do
     IFS='|' read -r slug marker want <<<"$spec"
-    agent-queue add --project game --slug "$slug" --priority high --tags tier1 "Fix the $slug title #pts/1" >/dev/null
+    agent-queue add --project game --slug "$slug" --priority high --tags tier1 "Fix the $slug title #size/s" >/dev/null
     agent-queue set "$slug" agent=paid model=glm trainee=paid:glm "lane_run=run-$slug" >/dev/null; agent-queue move "$slug" running >/dev/null
     rm -f "$w/.no-diff"; [ "$marker" = - ] || printf '%s\nmore\n' "$marker" > "$w/.no-diff"
     run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review $slug"
@@ -609,7 +609,7 @@ trainee_killed() {
   grep -qx 'model-lane outcome run-t-word redo --why paid:glm stopped with no diff and a .no-diff the review cannot read: its first word is neither already-fixed nor blocked (session end: not found) --cause reject' "$NOTES_FIXTURE/calls.log" || fail "a no-diff run with an unknown word is no reject"
   grep -qx 'model-lane outcome run-t-none redo --why paid:glm stopped with no diff and no .no-diff marker (session end: not found) --cause reject' "$NOTES_FIXTURE/calls.log" || fail "a no-diff run with no file is no reject"
   # A real diff beside the marker is reviewed as a diff: the marker is not in the patch.
-  agent-queue add --project game --slug t-diff --priority high --tags tier1 "Fix the t-diff title #pts/1" >/dev/null
+  agent-queue add --project game --slug t-diff --priority high --tags tier1 "Fix the t-diff title #size/s" >/dev/null
   agent-queue set t-diff agent=paid model=glm trainee=paid:glm >/dev/null; agent-queue move t-diff running >/dev/null
   printf 'b\n' > "$w/menu.md"; printf 'blocked\n' > "$w/.no-diff"
   run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review t-diff"
@@ -623,7 +623,7 @@ trainee_killed() {
   # The worker's fleet-dispatch, over ssh, reads its own state dir, which is not this one's.
   stub fleet-dispatch "FLEET_DISPATCH_STATE=$(printf %q "$SANDBOX/remote") exec $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") \"\$@\""
   for s in t-one t-here; do
-    [ "$s" = t-one ] || agent-queue add --project game --slug "$s" --priority high --tags tier1 "Fix the save title #pts/1" >/dev/null
+    [ "$s" = t-one ] || agent-queue add --project game --slug "$s" --priority high --tags tier1 "Fix the save title #size/s" >/dev/null
     agent-queue set "$s" agent=paid model=glm trainee=paid:glm >/dev/null; agent-queue move "$s" running >/dev/null; agent-queue move "$s" review >/dev/null
   done
   agent-queue set t-one host=razer-laptop >/dev/null
@@ -648,7 +648,7 @@ trainee_killed() {
   assert_success
   assert_equal "$(qfield "$(qitem running t-one)" trainee)" paid:glm
   assert_called 'fleet-dispatch trainee-review t-one'
-  agent-queue add --project game --slug d-one --priority high --tags tier1 "Fix the menu border #pts/3" >/dev/null
+  agent-queue add --project game --slug d-one --priority high --tags tier1 "Fix the menu border #size/m" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   START_VERDICT='{"lane":"sonnet","class":"fix/s","direct":["paid:glm"]}' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item d-one --harness paid --model glm
   assert_success
@@ -658,14 +658,14 @@ trainee_killed() {
   line=$(grep -m1 'opencode run' "$NOTES_FIXTURE/calls.log")
   [[ "$line" == *" srt --settings "*" </dev/null; rc=\$?; { [ \$rc != 0 ] && fleet-dispatch run-oomed d-one @"*"; } || { fleet-dispatch direct-land d-one --rc \$rc; }; tmux set-option -t \"\$TMUX_PANE\" @headless d-one 2>/dev/null; "* ]] || fail "no direct landing after the sandboxed run: $line"
   [[ "$line" != *"trainee-review"* ]] || fail "a direct run hands off to review: $line"
-  assert_called 'model-lane log --item d-one --task Fix the menu border #pts/3 --lane trainee --by rule --picked glm --ran glm --harness paid --class fix/s'
+  assert_called 'model-lane log --item d-one --task Fix the menu border #size/m --lane trainee --by rule --picked glm --ran glm --harness paid --class fix/s'
 }
 
 @test "direct-land: the diff is committed, pushed, opened as a PR and landed by agent-land; a failed run, no diff, a hook or CI path, or a failed landing sends the row back on claude, and a merged one stays" {
   trainee_start_ready
   local n=9  # one row an item: two at work on one row are refused (ar-11242); d-one's is ar-9
   for s in d-one d-empty d-rc d-hook d-held d-fail d-merged d-crit; do
-    agent-queue add --project game --slug "$s" --priority high --tags tier1 "Fix the menu for $s #pts/3" >/dev/null
+    agent-queue add --project game --slug "$s" --priority high --tags tier1 "Fix the menu for $s #size/m" >/dev/null
     agent-queue set "$s" agent=paid model=glm direct=paid:glm "row=game:ar-$n" >/dev/null; agent-queue move "$s" running >/dev/null; n=$((n + 1))
   done
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t

@@ -41,6 +41,16 @@ pub fn find_open_row<T>(notes: &Path, find: &dyn Fn(&str, &str) -> Option<T>) ->
         })
     };
     let read = |p: &Path| std::fs::read_to_string(p).ok().and_then(|t| open_row(&t));
+    walk_sheets(notes, &|name| name == "README.md", &read)
+}
+
+/// The first `Some` `read` gives for the outbox, then each file under `<notes>/lab` and
+/// `<notes>/employment` whose name `keep` takes.
+fn walk_sheets<T>(
+    notes: &Path,
+    keep: &dyn Fn(&str) -> bool,
+    read: &dyn Fn(&Path) -> Option<T>,
+) -> Option<T> {
     if let Some(hit) = read(&notes.join("outbox.md")) {
         return Some(hit);
     }
@@ -53,7 +63,7 @@ pub fn find_open_row<T>(notes: &Path, find: &dyn Fn(&str, &str) -> Option<T>) ->
             let p = e.path();
             if p.is_dir() {
                 stack.push(p);
-            } else if e.file_name() == "README.md" {
+            } else if keep(&e.file_name().to_string_lossy()) {
                 if let Some(hit) = read(&p) {
                     return Some(hit);
                 }
@@ -85,6 +95,36 @@ pub fn ask_row_open(notes: &Path, id: &str) -> bool {
     open_row_has(notes, &|t| t.contains(&needle))
 }
 
+/// True while the board row `id` (its `id:<code>-<n>` marker) is open on a sheet: what post reads
+/// before an ask may wait on that row (`waits_row:`).
+pub fn board_row_open(notes: &Path, id: &str) -> bool {
+    find_open_row(notes, &|head, t| {
+        (head == t && row_id(head).as_deref() == Some(id)).then_some(())
+    })
+    .is_some()
+}
+
+/// True when the board row `id` is found ticked done: `[x]` with a `done:` marker and no `dropped:`
+/// or `dup:` one, on any sheet or its version files (`<notes>/lab/**/*.md`, `employment/**`, the
+/// outbox). A row dropped, deduplicated, edited or gone is no proof its step was done, so an ask
+/// waiting on it is left to the human (ar-12069).
+pub fn board_row_done(notes: &Path, id: &str) -> bool {
+    let done = |l: &str| {
+        let t = l.trim_start();
+        (t.starts_with("- [x]") || t.starts_with("- [X]"))
+            && row_id(t).as_deref() == Some(id)
+            && marker_token(t, "done:").is_some()
+            && marker_token(t, "dropped:").is_none()
+            && marker_token(t, "dup:").is_none()
+    };
+    let read = |p: &Path| {
+        std::fs::read_to_string(p)
+            .is_ok_and(|t| t.lines().any(done))
+            .then_some(())
+    };
+    walk_sheets(notes, &|name| name.ends_with(".md"), &read).is_some()
+}
+
 /// The lead of the agent board row agent-ask's delivery files for an answer nobody is left to act on.
 pub const ANSWER_ROW_LEAD: &str = "chore(ask): ";
 
@@ -98,6 +138,39 @@ pub fn answer_row_tag(id: &str) -> String {
 pub fn answer_row_open(notes: &Path, id: &str) -> bool {
     let tag = answer_row_tag(id);
     open_row_has(notes, &|t| t.contains(ANSWER_ROW_LEAD) && t.contains(&tag))
+}
+
+/// True while an open row carries a gate on ask `id` that this answer clears: bare `#ask/<id>`, or
+/// `#ask/<id>/<opt>[/<opt>...]` with `pick` (the answer's first word, lowercased) among the options.
+/// Ids and options compare case-insensitively. Such a row starts from the answer, so it needs no row
+/// of its own; a gate naming other options never starts, so its answer is still filed. Like every
+/// sheet read here it covers the outbox and the work profiles' sheets.
+pub fn ask_gate_open(notes: &Path, id: &str, pick: &str) -> bool {
+    let gate = format!("#ask/{}", id.to_lowercase());
+    let id_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    find_open_row(notes, &|head, _| {
+        let low = head.to_lowercase();
+        low.match_indices(&gate)
+            .any(|(i, _)| {
+                let before = low[..i].chars().next_back();
+                let rest = &low[i + gate.len()..];
+                if before.is_some_and(|c| id_char(c) || c == '/') {
+                    return false;
+                }
+                match rest.chars().next() {
+                    None => true,
+                    Some('/') => rest[1..]
+                        .split(|c: char| !(id_char(c) || c == '/'))
+                        .next()
+                        .unwrap_or("")
+                        .split('/')
+                        .any(|o| o == pick),
+                    Some(c) => !id_char(c),
+                }
+            })
+            .then_some(())
+    })
+    .is_some()
 }
 
 /// The board id of the open row `ask_row_open` finds for the ask `id`: what an item held on that
@@ -163,6 +236,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&n);
         std::fs::create_dir_all(n.join("lab/projects/current/demo")).unwrap();
         n
+    }
+
+    #[test]
+    fn a_board_row_is_open_by_its_own_id_and_done_only_when_ticked_done() {
+        let n = tree("board-row");
+        let sheet = n.join("lab/projects/current/demo/README.md");
+        let row = |mark: &str, tail: &str| {
+            format!("- [{mark}] run(deploy): add the key #owner/human <!-- id:ar-8847 filed:2026-12-10{tail} -->\n  was: see ar-9 <!-- id:ar-9 -->\n")
+        };
+        std::fs::write(&sheet, row(" ", "")).unwrap();
+        assert!(board_row_open(&n, "ar-8847"));
+        assert!(!board_row_done(&n, "ar-8847"));
+        // Negative controls: a prefix is not the id, a was: line's marker is no row of its own.
+        assert!(!board_row_open(&n, "ar-884"));
+        assert!(!board_row_open(&n, "ar-9"));
+        // Done, moved to a version file as the close leaves it.
+        std::fs::write(&sheet, "").unwrap();
+        let ver = n.join("lab/projects/current/demo/versions/v0.6.0.md");
+        std::fs::create_dir_all(ver.parent().unwrap()).unwrap();
+        std::fs::write(&ver, row("x", " done:2026-12-22 the human ran it")).unwrap();
+        assert!(!board_row_open(&n, "ar-8847"));
+        assert!(board_row_done(&n, "ar-8847"));
+        assert!(!board_row_done(&n, "ar-884"));
+        // A drop, a dup, a tick with no done: and a row gone are no proof.
+        for tail in [" dropped: not needed", " dup:ar-1 done:2026-12-22", ""] {
+            std::fs::write(&ver, row("x", tail)).unwrap();
+            assert!(!board_row_done(&n, "ar-8847"), "{tail}");
+        }
+        std::fs::remove_file(&ver).unwrap();
+        assert!(!board_row_done(&n, "ar-8847"));
     }
 
     #[test]
@@ -235,6 +338,31 @@ mod tests {
         assert!(!answer_row_open(&n, "Ab12"));
         std::fs::write(&sheet, "- [ ] fix(ask): it was asked twice (ask Ab12)\n").unwrap();
         assert!(!answer_row_open(&n, "Ab12"));
+        std::fs::remove_dir_all(&n).unwrap();
+    }
+
+    #[test]
+    fn a_row_gated_on_an_ask_is_open_by_a_gate_this_answer_clears() {
+        let n = tree("gate");
+        let sheet = n.join("lab/projects/current/demo/README.md");
+        let row = |mark: &str, tag: &str| {
+            format!("- [{mark}] fix(x): retry landing {tag} #size/s <!-- id:dm-1 -->\n")
+        };
+        let open = |mark: &str, tag: &str, pick: &str| {
+            std::fs::write(&sheet, row(mark, tag)).unwrap();
+            ask_gate_open(&n, "Ab12", pick)
+        };
+        assert!(open(" ", "#ask/Ab12", "no"));
+        assert!(open(" ", "#ask/ab12", "no"));
+        assert!(open(" ", "(#ask/Ab12),", "no"));
+        assert!(open(" ", "#ask/Ab12/yes/fix", "fix"));
+        // Negative controls: another option, a ticked row, a longer id, a quote, a mid-token tag.
+        assert!(!open(" ", "#ask/Ab12/yes", "no"));
+        assert!(!open(" ", "#ask/Ab12/left", "no"));
+        assert!(!open("x", "#ask/Ab12", "no"));
+        assert!(!open(" ", "#ask/Ab123", "no"));
+        assert!(!open(" ", "(ask Ab12)", "no"));
+        assert!(!open(" ", "x#ask/Ab12", "no"));
         std::fs::remove_dir_all(&n).unwrap();
     }
 

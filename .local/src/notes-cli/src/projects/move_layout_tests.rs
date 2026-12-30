@@ -321,7 +321,7 @@ fn untriaged_counts_open_untagged_rows_and_the_old_ones() {
             \x20 - [ ] a child row is not a row\n";
     assert_eq!(
             untriaged_finding(sheet, today).unwrap(),
-            "3 untriaged open row(s) with no #urgent, #high, #normal or #low, 2 older than a day (first: line 3; `agentctl-inbox-triage --backlog --priority` ranks them)"
+            "3 untriaged open row(s) with no #urgent, #high, #normal or #low, 2 older than a day (first: line 3; `notes inbox-triage --priority` ranks them)"
         );
     assert_eq!(untriaged_finding("- [ ] fine #high\n", today), None);
 }
@@ -404,6 +404,35 @@ fn an_epic_carries_no_priority_tag() {
     let row = "- [ ] fix(ui): a fault #high <!-- id:xy-5 -->";
     assert_eq!(unrank_epic("- [ ] fix(ui): a fault #high", row.into()), row);
     assert!(refuse_epic_priority(row).is_ok());
+}
+
+#[test]
+fn a_retired_tag_family_is_refused_on_a_new_row_and_flagged_by_doctor() {
+    let err = refuse_retired_tag("", "- [ ] fix(ui): a #pts/3")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("#pts/3 is retired"), "{err}");
+    assert!(
+        refuse_retired_tag("", "- [ ] fix(ui): a #PTS/5").is_err(),
+        "any case"
+    );
+    // NEGATIVE CONTROL: a size tag, a word that only starts like one, and a row that already
+    // had the tag (so it can be stripped or closed) all pass.
+    assert!(refuse_retired_tag("", "- [ ] fix(ui): a #size/s #ptsx").is_ok());
+    // the older retired words stay doctor-only, never a write refusal
+    assert!(refuse_retired_tag("", "- [ ] fix(ui): a #ci #ai #oneshot #ci/x").is_ok());
+    let old = "- [ ] fix(ui): a #pts/3 <!-- id:xy-1 -->";
+    assert!(refuse_retired_tag(old, "- [x] fix(ui): a #pts/3 <!-- id:xy-1 -->").is_ok());
+    assert!(
+        refuse_retired_tag("", "- [ ] fix(ui): a <!-- #pts/3 -->").is_ok(),
+        "marker text"
+    );
+    let got = row_findings("- [ ] fix(ui): a #pts/8 <!-- id:xy-2 -->\n", false);
+    assert!(
+        got.iter()
+            .any(|f| f == "line 1: #pts/8 is retired (nothing reads it)"),
+        "{got:?}"
+    );
 }
 
 #[test]

@@ -511,10 +511,11 @@ pub(super) fn summary_findings(content: &str) -> Vec<String> {
 /// word looks meaningful and is not.
 pub(super) const RETIRED_PRIORITIES: &[&str] = &["medium", "p0", "p1", "p2", "p3"];
 
-/// Why an edit from `old` to `new` is refused: `new` carries a [`RETIRED_PRIORITIES`] word,
+/// Why an edit from `old` to `new` is refused: `new` carries a [`RETIRED_PRIORITIES`] word or a
+/// retired tag ([`refuse_retired_tag`]),
 /// before its marker, that `old` did not. A row that already had one still takes an edit, so
 /// it can be fixed or closed.
-pub(crate) fn refuse_retired_priority(old: &str, new: &str) -> anyhow::Result<()> {
+pub(crate) fn refuse_retired(old: &str, new: &str) -> anyhow::Result<()> {
     let retired = |line: &str| -> Vec<String> {
         let head = line.find("<!--").map_or(line, |i| &line[..i]);
         md::find_hashtags(head)
@@ -527,7 +528,7 @@ pub(crate) fn refuse_retired_priority(old: &str, new: &str) -> anyhow::Result<()
         Some(t) => anyhow::bail!(
             "#{t} is not a priority (urgent, high, normal or low; quote it in backticks to mean the word), so nothing was written"
         ),
-        None => Ok(()),
+        None => refuse_retired_tag(old, new),
     }
 }
 
@@ -535,6 +536,48 @@ pub(crate) fn refuse_retired_priority(old: &str, new: &str) -> anyhow::Result<()
 /// `#ci` work is the `ci(<area>):` type; `#oneshot`, `#ai` and `#high-priority` have no reader;
 /// `#o` is the stub a mid-tag length cut left of `#of/<id>` (inbox-triage `clean`, ar-12175).
 pub(super) const RETIRED_TAGS: &[&str] = &["oneshot", "ci", "ai", "high-priority", "o"];
+
+/// Retired tag families, refused on a write as well as flagged by doctor, each with what a row
+/// says instead: `#pts/<n>` (ar-12174) and `#worker/<name>` (ar-12173).
+pub(super) const RETIRED_FAMILIES: &[(&str, &str)] = &[
+    ("pts", "a row's size is its #size/ tag"),
+    ("worker", "dispatch takes a row by its tier and lane"),
+];
+
+/// What a row says instead of `t` (a bare, lower-cased tag) when `t` is a value of a
+/// [`RETIRED_FAMILIES`] family (`pts/3`).
+fn retired_family(t: &str) -> Option<&'static str> {
+    let (family, _) = t.split_once('/')?;
+    RETIRED_FAMILIES
+        .iter()
+        .find_map(|(f, instead)| (*f == family).then_some(*instead))
+}
+
+/// Is `t` retired: a [`RETIRED_TAGS`] word or a [`RETIRED_FAMILIES`] value?
+pub(crate) fn is_retired_tag(t: &str) -> bool {
+    RETIRED_TAGS.contains(&t) || retired_family(t).is_some()
+}
+
+/// Why an edit from `old` to `new`, or a filing (`old` empty), is refused: `new` carries a
+/// [`RETIRED_FAMILIES`] tag, before its marker, that `old` did not. A row that already had one
+/// still takes an edit, so it can be fixed, stripped or closed.
+pub(crate) fn refuse_retired_tag(old: &str, new: &str) -> anyhow::Result<()> {
+    let retired = |line: &str| -> Vec<String> {
+        let head = line.find("<!--").map_or(line, |i| &line[..i]);
+        md::find_hashtags(head)
+            .into_iter()
+            .filter(|t| retired_family(t).is_some())
+            .collect()
+    };
+    let had = retired(old);
+    match retired(new).into_iter().find(|t| !had.contains(t)) {
+        Some(t) => anyhow::bail!(
+            "#{t} is retired (nothing reads it; {}), so nothing was written",
+            retired_family(&t).unwrap_or_default()
+        ),
+        None => Ok(()),
+    }
+}
 
 /// The work and human-only types a row title starts with (README "The task row"), and
 /// THE list of row kinds: `--stats --json` counts by it and `fleet-dispatch`'s kinds.json is
@@ -700,7 +743,7 @@ fn tag_findings(n: usize, tags: &[String], line: &str) -> Vec<String> {
             out.push(format!(
                 "line {n}: #{t} is not a priority (urgent, high, normal or low)"
             ));
-        } else if RETIRED_TAGS.contains(&t.as_str()) {
+        } else if is_retired_tag(t) {
             out.push(format!("line {n}: #{t} is retired (nothing reads it)"));
         } else if md::looks_like_tier(t) && md::tier_tag(t).is_none() {
             out.push(format!("line {n}: #{t} is not a tier (#tier/1, 2 or 3)"));
@@ -878,7 +921,7 @@ pub(crate) fn untriaged_finding(content: &str, today: chrono::NaiveDate) -> Opti
     }
     let first = rows.first()?;
     Some(format!(
-        "{} untriaged open row(s) with no #urgent, #high, #normal or #low, {old} older than a day (first: line {first}; `agentctl-inbox-triage --backlog --priority` ranks them)",
+        "{} untriaged open row(s) with no #urgent, #high, #normal or #low, {old} older than a day (first: line {first}; `notes inbox-triage --priority` ranks them)",
         rows.len()
     ))
 }
