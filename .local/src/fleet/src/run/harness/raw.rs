@@ -190,14 +190,19 @@ fn chat(input: &str) -> (i32, String) {
     reply(&code, resp.trim_end_matches('\n'), &key)
 }
 
+/// The refusal for a route that set no base URL; `Route::apply` leaves the route's name in ROUTE_NAME.
+pub(crate) fn refusal_no_base_url() -> String {
+    format!(
+        "agentctl-run: raw: route '{}' set no LLM_BASE_URL",
+        crate::var("ROUTE_NAME")
+    )
+}
+
 /// The route's base URL, its key and the request body, or the exit a refusal takes.
 fn request(input: &str) -> Result<(String, String, String), i32> {
     let base = crate::var("LLM_BASE_URL");
     if base.is_empty() {
-        eprintln!(
-            "agentctl-run: raw: route '{}' set no LLM_BASE_URL",
-            crate::var("ROUTE_NAME")
-        );
+        eprintln!("{}", refusal_no_base_url());
         return Err(69);
     }
     let key = crate::var("LLM_API_KEY");
