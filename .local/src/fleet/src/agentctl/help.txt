@@ -1,0 +1,45 @@
+agentctl - manage named long-running Claude agents via systemd
+
+Usage:
+  agentctl list                  Runners grouped by lane: state, last verdict and age, next run, purpose
+  agentctl list --md             The runner catalog: trigger, role, model, effect, purpose (from the confs)
+  agentctl list --rows           One "<name> TAB <state> TAB <last> TAB <next>" line per runner, this machine's own (what a peer's list reads of the lanes this machine's lease runs)
+  agentctl list --json           Each runner's priority, harness, model, route and source as JSON (the Costs tab's Consumers)
+  agentctl status <name>         Detailed status for one agent
+  agentctl skill <name>          The skill its conf names (SKILL=); --dangling lists those that name nothing
+  agentctl budget                Spend against each runner's caps today (budget.rs)
+  agentctl budget <n> raise <usd> [calls]  Lift <n>'s day cap (and hour cap) for the rest of today
+  agentctl report [k=v ...]      Publish this runner's status (runner-side; see below)
+  agentctl start <name> [--no-block] [-- args...]  Start agent (oneshot: run now; persistent: spawn; call: refused, its caller starts it); args are this run's, read by the runner (proof_start_args)
+  agentctl busy <name>           Exit 0 while a run of <name> is in flight, its stop report not yet run (what a start with arguments waits on)
+  agentctl stop <name>           Stop a running agent
+  agentctl restart <name>        Restart agent
+  agentctl enable <name>         Set its runner.<name>.ENABLED setting to yes and reload (arms its timer)
+  agentctl disable <name>        Set it to no and reload (survives reload; the conf stays untouched)
+  agentctl enabled <name>        Exit 0 when it is on, else 1 naming the switch (the unit's start check)
+  agentctl stage-free <name>     Exit 0 unless the flow stage its conf names (STAGE=) is held (the unit's start check)
+  agentctl catch-up              Start each runner whose last start a runners hold skipped, once none stands (runners-catch-up.path)
+  agentctl liveness [--peek]     Exit 1 naming each runner not running at its times (the fleet-liveness probe); --peek shows each fault at once and counts no pass
+  agentctl logs <name> [-f]      Tail merged stdout+stderr+inbox (use -f to follow)
+  agentctl reload [--if-stale]   Rescan agents/, regenerate timers, daemon-reload; --if-stale only when a timer lags its conf
+
+The front door is kblab: `kblab help` lists its nouns, these verbs and the action table's rows.
+
+Configs live at ~/.config/agentctl/agents/<name>.conf.
+See ~/.config/agentctl/README.md for the schema.
+
+Headless LLM runs go through agentctl-run, the one launcher: it applies the role and
+route contract and refuses (exit 78) rather than degrade. A runner's COMMAND, or a script
+it calls, invokes it; the caller scores the run with proof_verdict (agent-proof.sh).
+A model call made inside a script (a judge) is a KIND=call conf, started by its caller as
+`agentctl-run --agent <name>`; each call is one line in ~/.local/state/agentctl/calls.jsonl.
+
+The status contract (what a headless runner publishes, and readers consume):
+  agentctl report state=working project=bnb-platform item='queue: fix-login'
+  keys: state(working|idle|ok|blocked|error) project item detail
+  Writes MERGE into ~/.local/state/agentctl/<name>/status; the name comes from
+  --name or $AGENTCTL_NAME (exported into every unit). start/finish/failure are
+  already reported for you by agentctl@.service; a runner only adds the
+  semantics systemd cannot know. A run whose stop hook died with it (an OOM
+  kill takes the whole cgroup) is finished by agentctl-missed@.service
+  (OnFailure=), which runs `report --lifecycle missed`; an OOM kill reads FAILED.
