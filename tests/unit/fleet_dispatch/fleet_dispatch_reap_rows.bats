@@ -624,9 +624,10 @@ STUB
   printf '%s\n' gm-1 gm-2 > "$NOTES_FIXTURE/waiting"
   run settle_answered_gates
   assert_success
-  local agent human; agent=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent") human=$(cut -f2 "$NOTES_FIXTURE/rows.game.human")
+  local agent human; agent=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
   # NEGATIVE CONTROL: with `.rows` alone gm-1 kept #ask/sheet9/line, dead, and route put it on a new sheet each pass
   grep -q '^- \[ \] fix(game): row 1 .*#ask/sheet9 <!-- id:gm-1 -->' <<<"$agent" || fail "$agent"
+  human=$(cut -f2 "$NOTES_FIXTURE/rows.game.human")
   grep -q 'fix(game): row 2 ' <<<"$human" || fail "$agent"
 }
 
