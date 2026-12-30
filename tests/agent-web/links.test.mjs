@@ -41,7 +41,6 @@ const JOIN = /["'`]#["'`]\s*\+/g;
 const JOIN_ALLOW = {
   "app.js": { n: 2, by: "keeps: urlFrag writes the open page's own URL from st, the router's half of hrefTo" },
   "board.js": { n: 1, by: "keeps: a tag chip's words, not a link" },
-  "ci.js": { n: 1, by: "keeps: a PR number with no URL, as text" },
 };
 
 test("static/*.js joins no `#` to a tab name at run time: hrefTo builds the address", () => {

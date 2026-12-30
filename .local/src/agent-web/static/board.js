@@ -134,7 +134,7 @@ function bRow(r, i) {
     .filter(Boolean).map((t) => `<span class="qtag">${esc(t)}</span>`).join("");
   const meta = [
     `<span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span>`,
-    "owner " + esc(r.owner), r.state === "doing" ? "<b>in progress</b>" : "",
+    "owner " + esc(r.owner), r.state === "doing" ? "<b>started</b>" : "",
     r.since ? "since " + esc(r.since) : "", r.id ? `<code>${esc(r.id)}</code>` : "",
     r.epic || r.parent ? "epic " + bEpic(r, i) : "",
   ].filter(Boolean).join(", ");
@@ -217,7 +217,7 @@ function bEpicLine(r, i) {
 
 function bBody() {
   const t = bst.feed.table, rows = bst.feed.rows;
-  // Lines still in an inbox are rows the triager has not filed: the Filed today chip is the ones it has.
+  // Lines still in an inbox are rows the triager has not filed: the tiers line's Filed today counts the ones it has.
   const waiting = bst.feed.inbox || 0;
   // One line, one separator: the tiers (hub-core Tiers::words, `|` already), the inboxes.
   const parts = [esc(bst.feed.tiers || ""), waiting ? `${waiting} waiting in inboxes` : ""].filter(Boolean);

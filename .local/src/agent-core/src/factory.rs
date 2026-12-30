@@ -81,6 +81,7 @@ pub const LAND_FACTS: &[&str] = &[
     "reviewed",
     "verdict",
     "sample",
+    "unproven",
 ];
 
 /// The work no definition may let reach done before a second agent passed it: a ready landing with these facts
@@ -194,6 +195,9 @@ pub struct When {
     /// One item in this many: holds when the item's draw is a multiple of it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sample: Option<NonZeroU32>,
+    /// Whether a free model model-lane has not promoted for the item's class ran it (the item's `trainee:`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unproven: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -258,6 +262,8 @@ pub struct Facts {
     pub verdict: Option<String>,
     /// The item's draw for `sample`.
     pub draw: Option<u32>,
+    /// Whether the item's own run is its trainee's, a pair model-lane has not promoted for its class.
+    pub unproven: Option<bool>,
 }
 
 impl When {
@@ -291,6 +297,7 @@ impl When {
             && self.paths.as_ref().is_none_or(|p| p.iter().any(under))
             && is(self.gate_label, f.gate_label)
             && is(self.reviewed, f.reviewed)
+            && is(self.unproven, f.unproven)
             && has(&self.verdict, f.verdict.as_ref())
             && self
                 .sample

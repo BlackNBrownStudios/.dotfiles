@@ -1,6 +1,6 @@
 #!/bin/bash
 # Resolve a canonical project name from an absolute path.
-# Sourced by session-preflight.sh, stop hooks, etc. Single source of truth.
+# Sourced by stop hooks, etc. Single source of truth.
 #
 #   . project-name.sh
 #   resolve_project_name /home/kblack0610/.dotfiles   # -> dotfiles
@@ -33,7 +33,7 @@ project_map_file() {
   printf '%s' "${PROJECT_MAP_FILE:-$HOME/.config/shared-hooks/project-map.json}"
 }
 
-# wt_root: where `wt` (worktree.sh) puts worktrees, which sessionizer.sh lists, wind-down.sh reaps and
+# wt_root: where `wt` (worktree.sh) puts worktrees, which sessionizer.sh lists, wind-down reaps and
 # step 5 below reads a name from. One env key, so pointing it at a fixture points every reader.
 wt_root() { printf '%s\n' "${WT_ROOT:-$HOME/.worktrees}"; }
 
@@ -217,18 +217,6 @@ project_of_repos_json() {
 # when the registry sets one, else the name itself up to 8 characters, else the initials of
 # its hyphenated parts (unity-core-playground -> ucp), else its first 8 characters.
 project_slug() { _pn_core slug "$1"; }
-
-# session_project <session name or panel target> -> the project a worktree session is named for:
-# the tmux session name with a panel target's "<world>/" prefix and ":<window>" suffix and the
-# "-agent-<N>" worktree suffix taken off (lab/demo-agent-4:1 -> demo). The one place that suffix
-# is stripped: a row whose asker gave no project is named through it, then project_slug.
-session_project() {
-  local s="$1"
-  s="${s#*/}"
-  [[ "$s" =~ ^(.+):[0-9]+$ ]] && s="${BASH_REMATCH[1]}"
-  [[ "$s" =~ ^(.+)-agent-[0-9]+$ ]] && s="${BASH_REMATCH[1]}"
-  printf '%s\n' "$s"
-}
 
 # --- the registry's THIRD relation: project -> the version it has SHIPPED ---
 #
@@ -549,4 +537,4 @@ project_known() {
 
 # resolve_project_name <dir> -> the project <dir> belongs to (Registry::project_for_path).
 resolve_project_name() { _pn_core for-path "$1"; }
-# Rust or bash: Rust: lessons scoring and the project registry lookups and checks over the sheets and the board | carried by: outbox: lessons, quarantine-expiry and the project registry checks in Rust | system: dispatch
+# Rust or bash: Rust: the project registry lookups and checks over the sheets and the board | carried by: outbox: the project registry checks in Rust | system: dispatch

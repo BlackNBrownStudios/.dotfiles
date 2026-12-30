@@ -642,7 +642,7 @@ EOF
   assert_line --index 4 --regexp '^would queue timed-p3	phases 3	after -$'
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/timed.md" --project level --priority urgent
   assert_success
-  assert_equal "$("$AQ" show timed-p2 --json | jq -r '"\(.state)|\(.tags)|\(.priority)"')" "queued|at:2099-01-01T21:00|high"
+  assert_equal "$("$AQ" show timed-p2 --json | jq -r '"\(.state)|\(.tags)|\(.priority)"')" "queued|at/2099-01-01/2100|high"
   [ -n "$("$AQ" show timed-p2 --json | jq -r '.hold // empty')" ]
   assert_not_called '#at/'
   [ "$(field "$(item queued timed-p1)" priority)" = urgent ]
@@ -667,7 +667,7 @@ EOF
   assert_line --regexp '^would queue tagged-p2	phases 2	after -	at:2099-01-01T21:00 [a-z]+	needs:cluster$'
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/tagged.md" --project level
   assert_success
-  assert_equal "$("$AQ" show tagged-p2 --json | jq -r '.tags')" "needs:cluster size/s at:2099-01-01T21:00"
+  assert_equal "$("$AQ" show tagged-p2 --json | jq -r '.tags')" "needs:cluster size/s at/2099-01-01/2100"
   [ -n "$("$AQ" show tagged-p2 --json | jq -r '.hold // empty')" ]
   # NEGATIVE CONTROL: the untagged phase carries neither.
   [ "$(field "$(item queued tagged-p1)" tags)" = "" ]
@@ -752,7 +752,10 @@ EOF
 
 @test "add --plan: a canary replaying a phase's task holds no phase of the plan, and an item by hand still does" {
   plan_fixture
-  "$AQ" add --project game --slug canary-replay --from canary "Plan my-plan P2 ($SANDBOX/my-plan.md): Phase 2 of $SANDBOX/my-plan.md" >/dev/null
+  # add refuses --from canary now (ar-12170), so the history item is written as the deleted canary command wrote it
+  mkdir -p "$AGENT_QUEUE_DIR/queued"
+  printf '%s\n' 'slug: canary-replay' 'project: game' 'mode: oneshot' 'priority: low' 'from: canary' 'queued: 2026-11-10T00:00:00Z' --- \
+    "Plan my-plan P2 ($SANDBOX/my-plan.md): Phase 2 of $SANDBOX/my-plan.md" > "$AGENT_QUEUE_DIR/queued/20261110-000000-canary-replay.md"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game --dry-run
   assert_success
   assert_line --partial "would queue my-plan-p2	phases 2	after -"

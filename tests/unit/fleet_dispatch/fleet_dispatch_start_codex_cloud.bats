@@ -123,7 +123,7 @@ load 'common'
 # A plan-billed harness: claude-acct room --source codex says whether the ChatGPT plan has use left.
 @test "--harness codex runs agent-codex on the plan login, gated by room and not the gateway, with a headless brief" {
   harness_ready
-  # An item's effort (a canary lane's) reaches codex as a config override; agent-queue takes only a word.
+  # An item's effort (a lane's) reaches codex as a config override; agent-queue takes only a word.
   run agent-queue set fix-menu 'effort=high;x'
   assert_failure
   assert_output --partial 'effort is a word'
@@ -260,7 +260,7 @@ load 'common'
   [ -z "$(qfield "$f" end_reason)" ] || fail "a new run kept the last run's end_reason"
 }
 
-@test "an answered ask resumes the codex thread with the decision; a PR, a canary or a lost rollout starts cold" {
+@test "an answered ask resumes the codex thread with the decision; a PR or a lost rollout starts cold" {
   harness_ready
   codex_ran fix-menu th-2
   sed -i '1a tags: ask:abc' "$(qitem queued fix-menu)"   # requeued behind ask abc, now answered
@@ -272,14 +272,13 @@ load 'common'
   assert_called 'The human already decided this in ask abc, so follow it: Ship it? Answer: a (ship it)'
   assert_called 'stopped before the item closed, and this run takes it up'
   assert_called 'Your last run left no work the trunk lacks: start from the current directory'
-  # Negative controls: an item with a PR goes to fix-ci, a canary is scored fresh, a lost rollout has nothing to resume.
-  for k in pr canary lost; do
+  # Negative controls: an item with a PR goes to fix-ci, a lost rollout has nothing to resume.
+  for k in pr lost; do
     : > "$NOTES_FIXTURE/calls.log"
     agent-queue add --project game --slug "c-$k" --priority high "Fix the $k" >/dev/null
     codex_ran "c-$k" "th-$k"
     case $k in
       pr) agent-queue set c-pr pr=acme/game#7 >/dev/null ;;
-      canary) agent-queue set c-canary from=canary tags=canary >/dev/null ;;
       lost) rm "$HOME"/.codex/sessions/2026/11/09/*-th-lost.jsonl ;;
     esac
     run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item "c-$k" --harness codex --model sol
@@ -333,25 +332,25 @@ load 'common'
 @test "start --host refuses what a worker cannot run" {
   project game beta "$SANDBOX/repos/game"
   worker '2.0 16 1 50' true '[]' '[codex]'
-  run cmd_start --host razer-laptop --project game --brief "$SANDBOX/b.md"
+  run start_session --host razer-laptop --project game --brief "$SANDBOX/b.md"
   assert_failure 2
   assert_output --partial 'starts a queued --item'
   agent-queue add --project game --slug x "x" >/dev/null
-  run cmd_start --host nope --item x
+  run start_session --host nope --item x
   assert_failure 2
   assert_output --partial 'nope is not in the fleet roster'
   assert_not_called 'wt new'
   # A harness the worker does not list in fleet_harnesses; claude needs no listing.
   harness_ready; HARNESSES=$DISPATCH_HARNESSES
   agent-queue set x agent=paid model=glm >/dev/null
-  run cmd_start --host razer-laptop --item x --harness paid --model glm
+  run start_session --host razer-laptop --item x --harness paid --model glm
   assert_failure 2
   assert_output --partial 'x would run on paid, which razer-laptop does not list in fleet_harnesses'
   assert_not_called 'wt new'
   # A codex item that resumes a thread this machine's ~/.codex holds, though the worker lists codex.
   agent-queue add --project game --slug cx "cx" >/dev/null
   codex_ran cx 019a-thread
-  run cmd_start --host razer-laptop --item cx
+  run start_session --host razer-laptop --item cx
   assert_failure 2
   assert_output --partial 'cx resumes its last codex thread, which is on this machine; start it here, without --host'
   assert_not_called 'wt new'

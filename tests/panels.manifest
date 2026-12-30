@@ -17,7 +17,7 @@
 #   key       the bound key, as .tmux.conf spells it
 #   kind      script      a tracked, executable file in this repo
 #             bin-symlink a .local/bin symlink into .local/src (dispatch alias)
-#             rust-bin    a cargo-installed binary; only its crate is in the repo
+#             rust-bin    a Rust binary (cargo-installed, or a workspace front .local/bin links); only its crate is in the repo
 #   geometry  the TARGET class: FULL | WIDE | SMALL (panel_geometry_class)
 #             Several panels do not sit at their target yet; the geometry ratchet counts
 #             them down. .tmux.conf is normalised to %hidden constants in one late pass,
@@ -28,12 +28,12 @@
 #
 # table key   kind         geometry path                                  argv
 root    f     script       WIDE     .local/src/tmux/sessionizer.sh        -
-root    P     bin-symlink  WIDE     .local/src/tmux/servers.sh            pick
-root    A     script       FULL     .local/src/tmux/scratch.sh            open #{q:pane_current_path}
+root    P     rust-bin     WIDE     .local/src/fleet                      pick
+root    A     rust-bin     FULL     .local/src/fleet                      scratch open #{q:pane_current_path}
 root    g     rust-bin     FULL     .local/src/agent-panel                -
-root    C-g   script       FULL     .local/src/tmux/fleet.sh              -
-root    p     script       FULL     .local/src/tmux/projects.sh           -
-root    y     script       FULL     .local/src/tmux/questions.sh          -
+root    C-g   rust-bin     FULL     .local/src/fleet                      -
+root    p     rust-bin     FULL     .local/src/fleet                      -
+root    y     rust-bin     FULL     .local/src/fleet                      -
 tags    l     bin-symlink  SMALL    .local/src/tmux/tags.sh               ls
 root    K     script       FULL     .local/bin/keys                       -
 root    k     script       FULL     .local/src/tmux/notes-find.sh         -

@@ -2,24 +2,22 @@
 //! machine's own dispatch record, which only the lease holder writes; anywhere else the groups are
 //! the ones the holder publishes with its `hub projects --json`.
 
-use agent_core::board_count::{count, place, BoardCount, Counted, Entry, Record, UNSORTED};
+use agent_core::board_count::{count, place, BoardCount, Counted, Entry, Record};
+use agent_core::board_feed::tiers;
 
-use super::Feed;
+use super::{Feed, Row};
 use crate::holder;
 use crate::session_actions::Runner;
 
-/// The groups dispatch gave the open rows, for the holder to publish: a row it started and the
-/// sheet does not mark yet too, or a reader would take it for one no pass has seen.
+/// The group of each open agent row, for the holder to publish.
 pub fn entries(f: &Feed) -> Vec<Entry> {
     f.rows
         .iter()
-        .filter(|r| !r.doing())
         .filter_map(|r| {
-            let group = r.group.clone().filter(|g| g.group != UNSORTED)?;
             Some(Entry {
                 project: r.project.clone()?,
                 key: r.id.clone()?,
-                group,
+                group: r.group.clone()?,
             })
         })
         .collect()
@@ -88,13 +86,36 @@ pub(super) fn fill(
         }),
         Ok(record.as_of),
     ));
+    recount(f);
+}
+
+/// Open again, in the total, each org and each project, as notes counts it once its rows have groups.
+fn recount(f: &mut Feed) {
+    let open = |profile: &str, project: Option<&str>| {
+        let own = |r: &&Row| {
+            r.profile == profile && (project.is_none() || r.project.as_deref() == project)
+        };
+        f.rows.iter().filter(own).filter(|r| r.unstarted()).count()
+    };
+    for p in &mut f.projects {
+        p.agent_open = open(&p.profile, Some(&p.project));
+        let epics = (p.epic_open, p.epic_backlog);
+        p.tiers = Some(tiers(p.sprint.unwrap_or_default(), p.agent_open, epics));
+    }
+    if let Some(t) = &mut f.totals {
+        for o in &mut t.profiles {
+            o.agent = open(&o.profile, None);
+        }
+        t.agent = t.board.as_ref().map_or(t.agent, |b| b.open);
+        f.tiers = Some(tiers(t.sprint, t.agent, (t.epic_open, t.epic_backlog)));
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::projects::Projects;
-    use agent_core::board_count::{BLOCKED, STARTED};
+    use agent_core::board_count::{BLOCKED, READY, STARTED};
     use serde_json::json;
     use std::cell::RefCell;
 
@@ -120,16 +141,18 @@ mod tests {
         }
     }
 
-    /// Four open agent rows, one doing, and a human row, with `why` in place of their groups.
+    /// Four open agent rows, one doing and one in Waiting, and a human row, with `why` in place of
+    /// their groups.
     fn unsorted() -> Feed {
         serde_json::from_value(json!({
-            "totals": {"board": {"started": 1, "not_started": 3, "why": "no record here"}},
+            "totals": {"board": {"open": 4, "why": "no record here"}},
+            "projects": [{"project": "ar"}],
             "rows": [
                 {"project": "ar", "id": "ar-1", "owner": "agent", "state": "open", "text": "one #size/s"},
                 {"project": "ar", "id": "ar-2", "owner": "agent", "state": "open", "text": "two"},
                 {"project": "ar", "id": "ar-3", "owner": "agent", "state": "doing", "text": "three"},
                 {"project": "ar", "id": "ar-4", "owner": "human", "state": "open", "text": "four"},
-                {"project": "ar", "id": "ar-5", "owner": "agent", "state": "open", "text": "five"}],
+                {"project": "ar", "id": "ar-5", "owner": "agent", "state": "open", "section": "waiting", "text": "five"}],
         }))
         .unwrap()
     }
@@ -140,8 +163,8 @@ mod tests {
         for r in &mut f.rows {
             r.group = match r.id.as_deref() {
                 Some("ar-1") => Some(group(BLOCKED, "ask")),
-                Some("ar-2") => Some(group(UNSORTED, "")),
-                Some("ar-3" | "ar-5") => Some(group(STARTED, "")),
+                Some("ar-3") => Some(group(STARTED, "")),
+                Some("ar-5") => Some(group(BLOCKED, "gate")),
                 _ => None,
             };
         }
@@ -154,8 +177,8 @@ mod tests {
         p.set_board(Some(&f));
         assert_eq!(
             (p.board_rows.iter().map(|e| e.key.as_str())).collect::<Vec<_>>(),
-            ["ar-1", "ar-5"],
-            "what the reader places without it is not sent"
+            ["ar-1", "ar-3", "ar-5"],
+            "every row with a group, those in Waiting too"
         );
         let mut doc = serde_json::to_value(&p).unwrap();
         doc["as_of"] = json!(as_of);
@@ -183,12 +206,18 @@ mod tests {
     #[test]
     fn a_machine_with_no_record_reads_the_holders_groups() {
         let (f, _) = filled(unsorted(), 1, holder(NOW - 60));
+        let project = &f.projects[0];
+        assert_eq!(
+            (project.agent_open, project.tiers.as_deref()),
+            (3, Some("Open 3 | Release epics 0 | Epic backlog 0")),
+            "a project's Open is counted by the same groups"
+        );
         let board = f.totals.unwrap().board.unwrap();
         assert_eq!(
             board.words().as_deref(),
-            Some("0 ready, 1 blocked, 0 scheduled, 1 not sorted yet")
+            Some("1 ready, 2 blocked, 0 scheduled, 1 started")
         );
-        assert_eq!((board.started, board.open(), board.why), (2, 4, None));
+        assert_eq!((board.open, board.why), (3, None), "ar-3 is started");
         let groups: Vec<_> = (f.rows.iter())
             .map(|r| r.group.as_ref().map(|g| g.group.as_str()))
             .collect();
@@ -196,10 +225,10 @@ mod tests {
             groups,
             [
                 Some(BLOCKED),
-                Some(UNSORTED),
+                Some(READY),
                 Some(STARTED),
                 None,
-                Some(STARTED)
+                Some(BLOCKED)
             ]
         );
     }
@@ -216,7 +245,7 @@ mod tests {
         ] {
             let (f, _) = filled(unsorted(), 1, sent);
             let board = f.totals.unwrap().board.unwrap();
-            assert_eq!((board.not_started, &board.sorted), (3, &None));
+            assert_eq!((board.open, &board.sorted), (4, &None));
             let said = board.why.unwrap();
             assert!(said.contains(why), "{said}");
         }

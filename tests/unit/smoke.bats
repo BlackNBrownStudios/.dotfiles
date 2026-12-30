@@ -46,7 +46,7 @@ setup() {
   # getting bitten by. `.local/bin/wt` shipped pointing at `../../.dotfiles/.local/src/...`
   # -- the form the DEPLOYED link in ~/.local/bin uses, where `../../` reaches $HOME. From
   # inside the repo the same string resolves to ~/.dotfiles/.dotfiles/... and nothing is
-  # there. In-repo links are relative to .local/bin itself: `../src/tmux/servers.sh`.
+  # there. In-repo links are relative to .local/bin itself: `../src/tmux/worktree.sh`.
   #
   # Nothing caught it. panel_conformance only validates aliases a POPUP binding invokes, and
   # `wt` is reached from a run-shell bind and from wind-down's `[ -x ... ]` gate -- so the
@@ -85,7 +85,7 @@ setup() {
   if [ "${#dangling[@]}" -gt 0 ]; then
     printf 'dangling in-repo symlink under .local/bin:\n' >&2
     printf '  %s\n' "${dangling[@]}" >&2
-    printf 'in-repo links are relative to .local/bin, e.g. ../src/tmux/servers.sh\n' >&2
+    printf 'in-repo links are relative to .local/bin, e.g. ../src/tmux/worktree.sh\n' >&2
     return 1
   fi
 }

@@ -86,7 +86,8 @@ impl Ran {
     }
 }
 
-/// Run `words` (a program and its arguments); stdout captured, stderr passed through unless quiet.
+/// Run `words` (a program and its arguments); stdout captured, stderr passed through unless quiet. A test's held
+/// script answers it as it answers `crate::output` (test_util::calls).
 pub fn run(words: &[&str], o: &Opt) -> Ran {
     let Some((prog, args)) = words.split_first() else {
         return Ran::none(EX_NO_RUN);
@@ -116,6 +117,10 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
         } else {
             Stdio::inherit()
         });
+    #[cfg(test)]
+    if let Some(o) = crate::test_util::calls::ran(&mut cmd) {
+        return ran_of(o);
+    }
     let Ok(mut child) = crate::spawn(&mut cmd) else {
         return Ran::none(EX_NO_RUN);
     };
@@ -130,20 +135,20 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
     if let Some(t) = feeder {
         let _ = t.join();
     }
-    match done {
-        Ok(o) => {
-            use std::os::unix::process::ExitStatusExt;
-            Ran {
-                code: o
-                    .status
-                    .code()
-                    .or_else(|| o.status.signal().map(|s| 128 + s))
-                    .unwrap_or(1),
-                out: String::from_utf8_lossy(&o.stdout).into_owned(),
-                err: String::from_utf8_lossy(&o.stderr).into_owned(),
-            }
-        }
-        Err(_) => Ran::none(EX_NO_RUN),
+    done.map_or(Ran::none(EX_NO_RUN), ran_of)
+}
+
+/// A finished child's exit (128 plus the signal that killed it), stdout and stderr.
+fn ran_of(o: std::process::Output) -> Ran {
+    use std::os::unix::process::ExitStatusExt;
+    Ran {
+        code: o
+            .status
+            .code()
+            .or_else(|| o.status.signal().map(|s| 128 + s))
+            .unwrap_or(1),
+        out: String::from_utf8_lossy(&o.stdout).into_owned(),
+        err: String::from_utf8_lossy(&o.stderr).into_owned(),
     }
 }
 
@@ -524,6 +529,19 @@ impl Env {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finished_child_reads_its_exit_or_128_plus_its_signal() {
+        use std::os::unix::process::ExitStatusExt;
+        let out = |raw| std::process::Output {
+            status: std::process::ExitStatus::from_raw(raw),
+            stdout: b"o".to_vec(),
+            stderr: b"e".to_vec(),
+        };
+        let r = ran_of(out(3 << 8));
+        assert_eq!((r.code, r.out.as_str(), r.err.as_str()), (3, "o", "e"));
+        assert_eq!(ran_of(out(9)).code, 137, "killed by signal 9");
+    }
 
     #[test]
     fn defaults_fill_paths_and_earlier_keys_and_keep_quoted_edge_spaces() {

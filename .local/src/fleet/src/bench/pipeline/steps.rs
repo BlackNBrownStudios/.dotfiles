@@ -1,5 +1,6 @@
 //! Each step's WIP now, the ages of what sits in it and why (`$now` in the old jq).
 
+use super::inbox::inbox_step;
 use super::ingest::Ingest;
 use super::{digits_n, epoch, min_since, num, st, tally};
 use crate::json::{self, Value};
@@ -34,7 +35,7 @@ pub(super) struct Step {
 }
 
 /// The intake and land-failed events with their epochs; None when the record could not be read.
-type Events<'a> = Option<Vec<(i64, &'a Value)>>;
+pub(super) type Events<'a> = Option<Vec<(i64, &'a Value)>>;
 
 /// The entry's `rowkey | strings`: the row a queue item works.
 fn live_key(item: &Value) -> Option<String> {
@@ -68,14 +69,15 @@ fn pass_why(p: &Value) -> Value {
     }
 }
 
-/// The kind of a queued item's hold: `capture("^(hold:)?(?<k>[^ :(]+)").k // "held"`.
+/// The kind of a queued item's hold: `capture("^(hold[:/])?(?<k>[^ :/(]+)").k // "held"`, so a gate
+/// quoted in either spelling (`pr:o/r#7`, `pr/o/r/7`) is its kind.
 fn hold_kind(s: &str) -> &str {
     let run = |s: &str| -> usize {
         s.char_indices()
-            .find(|(_, c)| matches!(c, ' ' | ':' | '('))
+            .find(|(_, c)| matches!(c, ' ' | ':' | '/' | '('))
             .map_or(s.len(), |(i, _)| i)
     };
-    if let Some(r) = s.strip_prefix("hold:") {
+    if let Some(r) = s.strip_prefix("hold:").or_else(|| s.strip_prefix("hold/")) {
         let n = run(r);
         if n > 0 {
             return &r[..n];
@@ -87,7 +89,7 @@ fn hold_kind(s: &str) -> &str {
     }
 }
 
-fn events(r: &Reads) -> Events<'_> {
+pub(super) fn events(r: &Reads) -> Events<'_> {
     let s = r.ingest.as_ref()?.steps.as_ref()?;
     Some(
         s.iter()
@@ -108,44 +110,6 @@ fn held(r: &Reads, state: &str, f: &str) -> Option<Step> {
             .filter_map(|x| epoch(x.at(f)).map(|e| min_since(r.t, e as f64)))
             .collect(),
         why: Value::Null,
-    })
-}
-
-/// The inbox's lines, aged from the first event that names their text; why is how lines left it
-/// over 24h.
-fn inbox_step(r: &Reads, g: &Events) -> Option<Step> {
-    let (i, t) = (r.inbox.as_ref()?, r.t);
-    let mut first: HashMap<&str, i64> = HashMap::new();
-    for (e, ev) in g.iter().flatten() {
-        if let (Some("added" | "filed" | "moved"), Some(text)) =
-            (ev.at("action").as_str(), ev.at("text").as_str())
-        {
-            let slot = first.entry(text).or_insert(*e);
-            *slot = (*slot).min(*e);
-        }
-    }
-    let left = |(e, ev): &&(i64, &Value)| {
-        *e > t - 86_400
-            && matches!(
-                ev.at("action").as_str(),
-                Some("dup" | "dropped" | "refused" | "left" | "sweep-stopped")
-            )
-    };
-    let why = g.as_ref().map_or(Value::Null, |g| {
-        tally(
-            (g.iter().filter(left))
-                .map(|(_, ev)| ev.at("action").clone())
-                .collect(),
-        )
-    });
-    let ages = i
-        .iter()
-        .filter_map(|x| first.get(x.as_str()?).map(|&e| min_since(t, e as f64)))
-        .collect();
-    Some(Step {
-        n: num(i.len() as f64),
-        ages,
-        why,
     })
 }
 
@@ -329,5 +293,9 @@ mod tests {
         assert_eq!(hold_kind("judge (2026)"), "judge");
         assert_eq!(hold_kind("hold: x"), "hold");
         assert_eq!(hold_kind("(x)"), "held");
+        // A gate quoted in the board spelling is its kind, as the colon one is.
+        assert_eq!(hold_kind("pr/o/r/7 not merged"), "pr");
+        assert_eq!(hold_kind("pr:o/r#7 not merged"), "pr");
+        assert_eq!(hold_kind("hold/gpu (since 2026)"), "gpu");
     }
 }

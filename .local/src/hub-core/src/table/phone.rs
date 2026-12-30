@@ -102,6 +102,7 @@ fn fleet_tables() -> [PhoneTable; 9] {
 fn row_tables() -> Vec<PhoneTable> {
     let mut all = vec![
         phone_table::<crate::home::Need>(),
+        phone_table::<crate::briefing::NightRow>(),
         phone_table::<crate::proposals::Proposal>(),
         phone_table::<crate::proposals::StreamRow>(),
         phone_table::<crate::boards::Ask>(),
@@ -140,7 +141,6 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::flake_read::Entry>(),
         phone_table::<crate::sections::Section>(),
         phone_table::<crate::spend_history::SessRow>(),
-        phone_table::<crate::worklog::Work>(),
         phone_table::<crate::log_bench::BenchSession>(),
         phone_table::<crate::reports::Row>(),
         phone_table::<crate::intake_trace::Line>(),

@@ -93,7 +93,7 @@ function board(u) {
   const mine = rows.filter((r) => !scope || r.profile + "/" + r.project === scope);
   const kept = mine.filter((r) => (q.startsWith("id:") ? (r.id || "").startsWith(q.slice(3)) : r.text.includes(q)));
   // totals is the whole board's, whatever the view: agent 3, never the table's 2; tiers is the scope's agent board and epics.
-  return { today: "2026-11-05", projects, rows: kept, focus, totals: { open: 7, doing: 0, human: 4, agent: 3, epic_open: 2, epic_backlog: 5 }, tiers: scope ? "Today 1 | Release epics 1 | Epic backlog 0" : "Sprint 2/5 | Today 3 | Release epics 2 | Epic backlog 5", table: tableOf(q, mine.length, kept) };
+  return { today: "2026-11-05", projects, rows: kept, focus, totals: { open: 7, doing: 0, human: 4, agent: 3, epic_open: 2, epic_backlog: 5 }, tiers: scope ? "Open 1 | Release epics 1 | Epic backlog 0" : "Sprint 2/5 | Open 3 | Release epics 2 | Epic backlog 5", table: tableOf(q, mine.length, kept) };
 }
 const read = () => ({ cards: box("p-cards").innerHTML, head: box("p-head").innerHTML, pane: box("p-pane").innerHTML + box("p-pane2").innerHTML, rows: box("b-tbl").innerHTML });
 function draw(data, open = null) {
@@ -325,7 +325,7 @@ test("an inner tab is in the URL, a deep link opens on it, and a system opens De
   const o = { dataset: { open: "bnb/demo", epic: "de-9", sys: "ui" } };
   const row = { id: "", dataset: {}, closest: (sel) => (sel === "[data-open]" ? o : null) };
   for (const f of box("projects").on.click) f({ type: "click", target: row });
-  assert.equal(vm.runInContext(`st.views.projects + "|" + st.arg`, ctx), "dq=sys%3Aui&q=tag%3A%3Dof%2Fde-9&s=all|bnb/demo/rows");
+  assert.equal(vm.runInContext(`st.views.projects + "|" + st.arg`, ctx), "dq=sys%3Aui&q=tag%3A%3Dof%2Fde-9&s=tree|bnb/demo/rows");
 });
 
 test("a page that cannot be read says why, and a card with no goal says so", async () => {
@@ -342,7 +342,7 @@ test("opening a card asks for its rows alone and draws them as the shared table"
   const { head, rows: shown } = await drawn(list(), "bnb/demo");
   assert.ok(ctx.sent.some((s) => s.u === "/api/board?scope=bnb%2Fdemo"), "the server scopes the rows");
   assert.match(head, /^<nav class="crumb"[^>]*><a href="#projects" id="p-back">Projects<\/a> <span class="muted">&gt;<\/span> <b>demo<\/b><\/nav>.*v0\.1\.0 window 1\/4/s, "the breadcrumb, then the card");
-  assert.match(shown, /<div class="muted qstats">Today 1 \| Release epics 1 \| Epic backlog 0/, "the project's agent board and epics, the hub's words; the row count is the lit tile's");
+  assert.match(shown, /<div class="muted qstats">Open 1 \| Release epics 1 \| Epic backlog 0/, "the project's agent board and epics, the hub's words; the row count is the lit tile's");
   assert.match(shown, /data-tsort="section".*data-tsort="type".*data-tsort="area".*data-tsort="title".*data-tsort="epic".*data-tsort="priority".*data-tsort="when".*data-tsort="id"/s);
   assert.doesNotMatch(shown, /data-tsort="pts"/, "the board has no points column");
   assert.doesNotMatch(shown, /data-tsort="(profile|tag|text|version|since)"/, "a query key or a field the opened row holds is not a column");
@@ -476,8 +476,8 @@ test("a row action after the server filtered names the row on screen, not its pl
   await onBoard("q=menu");
   assert.equal(read().rows.match(/<tr class="jr/g).length, 1, "the search left one row");
   vm.runInContext(`bst.feed = { ...bst.feed, tiers: null }; bst.render();`, ctx);
-  assert.doesNotMatch(read().rows, /\| (Sprint|Today)/, "an older notes sends no tiers: no line, never a 0");
-  vm.runInContext(`bst.feed = { ...bst.feed, tiers: "Today 3 | Release epics 2" }; bst.render();`, ctx);
+  assert.doesNotMatch(read().rows, /\| (Sprint|Open)/, "an older notes sends no tiers: no line, never a 0");
+  vm.runInContext(`bst.feed = { ...bst.feed, tiers: "Open 3 | Release epics 2" }; bst.render();`, ctx);
   ctx.sent = [];
   click("b-root", { start: "0" });
   await settle(); await settle();

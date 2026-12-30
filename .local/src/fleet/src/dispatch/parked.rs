@@ -180,7 +180,7 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
     if o.cause == "fix-ci" && (stack_held(slug, it) || regate_wait(slug, it, head, p.jobs)) {
         return None;
     }
-    let fix = fix_tries()?;
+    let fix = fix_tries("own-parked-pr")?;
     let mut tries = tried(it, o.owner);
     let human = key_text(it, "fix_human");
     let (howners, kind, mut clear) = escalation(slug, it, &o, head, &human, (&mut tries, fix))?;
@@ -212,12 +212,15 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
     ask_human(p, it, &o, r, &asked)
 }
 
-/// The hold:<resource> tag holding the item now (queue::hold::resource_held), None for none. Judged
+/// The hold/<resource> tag holding the item now (queue::hold::resource_held), None for none. Judged
 /// before any rerun, lander, headless land or ask: a land try on a paused item spent its tries and moved
 /// it to queued/, and a green PR landed past the pause (ar-12197: #7178, hold ar-8003-rewrites).
 fn tag_held(it: &Value) -> Option<String> {
     let tags = key_text(it, "tags");
-    if !tags.contains("hold:") {
+    if !tags
+        .split_whitespace()
+        .any(|t| crate::queue::gatetag::hold_res(t).is_some())
+    {
         return None;
     }
     crate::queue::hold::resource_held(&super::verbs::hold_bin(), &tags, &key_text(it, "file"))
@@ -397,15 +400,12 @@ fn ask_human(p: &Pr, it: &Value, o: &Owner, r: &Read, a: &Asked) -> Option<Strin
     ))
 }
 
-/// DISPATCH_FIX_TRIES from dispatch.conf; a conf that does not read leaves the item parked.
-fn fix_tries() -> Option<i64> {
+/// DISPATCH_FIX_TRIES from dispatch.conf, None (said under `who`) when the conf does not read: the
+/// caller then leaves the item as it was.
+pub(super) fn fix_tries(who: &str) -> Option<i64> {
     crate::dispatch_conf::Conf::load()
         .and_then(|c| c.whole("DISPATCH_FIX_TRIES"))
-        .map_err(|why| {
-            logline(&format!(
-                "own-parked-pr: DISPATCH_FIX_TRIES did not read ({why})"
-            ))
-        })
+        .map_err(|why| logline(&format!("{who}: DISPATCH_FIX_TRIES did not read ({why})")))
         .ok()
 }
 

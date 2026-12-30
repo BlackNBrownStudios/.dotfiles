@@ -224,7 +224,8 @@ impl Row for Schedule {
     ];
     const FACETS: &'static [&'static str] = &["kind", "state", "repo", "result"];
     const LEAD: &'static str = "name";
-    const GLANCE: &'static [&'static str] = &["state", "last", "streak"];
+    // How often it runs and when it last did: a streak repeats across most rows that pass.
+    const GLANCE: &'static [&'static str] = &["state", "schedule", "last"];
     const STATUS: &'static str = "state";
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         (JobState::Failing.word(), JobState::Failing.means()),
@@ -953,7 +954,9 @@ impl Held {
     fn read(queued: &[queue::Item], board: Option<&tasks::Feed>) -> Held {
         let mut held = Held::default();
         for t in queued.iter().flat_map(|i| i.tag_list()) {
-            if let Some(repo) = t.strip_prefix("nightly:") {
+            if let Some(fleet_tools::queue::gatetag::Gate::Nightly(repo)) =
+                fleet_tools::queue::gatetag::Gate::parse(t)
+            {
                 *held.queued.entry(repo.to_lowercase()).or_default() += 1;
             }
         }

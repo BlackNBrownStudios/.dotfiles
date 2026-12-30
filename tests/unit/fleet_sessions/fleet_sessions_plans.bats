@@ -27,7 +27,6 @@ MD
   for aq in /nonexistent "$SANDBOX/stale-aq"; do
     printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/stale-aq"; chmod +x "$SANDBOX/stale-aq"
     [ "$(_PP_AQ=$aq plan_phases "$SANDBOX/plan.md" 2>/dev/null)" = "$(printf -- '-\t-\t-')" ]
-    [ "$(_PP_AQ=$aq plan_left "$SANDBOX/plan.md" 2>/dev/null)" = - ]
     [ "$(_PP_AQ=$aq plan_phase_list "$SANDBOX/plan.md" 2>/dev/null)" = '[]' ]
   done
   # a yes/no op that cannot run says so on stderr and exits above 1: no answer, not a plain "no"
@@ -75,20 +74,18 @@ MD
   assert_output "$(printf -- '-	-	-')"
 }
 
-@test "a superseded plan reports every phase closed through plan_phases, plan_phase_list and plan_left (ar-3466)" {
+@test "a superseded plan reports every phase closed through plan_phases and plan_phase_list (ar-3466)" {
   printf '# A plan\n\nSuperseded by #9\n\n## Phases\n\n- [x] one (#1)\n- [ ] two\n- [ ] three\n' > "$SANDBOX/plan.md"
   run plan_phases "$SANDBOX/plan.md"
   assert_output "$(printf '3	3	-')"
-  run plan_left "$SANDBOX/plan.md"
-  assert_output 0
   run plan_phase_list "$SANDBOX/plan.md"
   assert_output '[{"state":"done","name":"one (#1)","n":1},{"state":"deferred","name":"two","n":2},{"state":"deferred","name":"three","n":3}]'
   # Negative control: the same checklist without the line is open work.
   sed -i '/^Superseded/d' "$SANDBOX/plan.md"
-  run plan_left "$SANDBOX/plan.md"
-  assert_output 2
-  run plan_left "$SANDBOX/missing.md"
-  [ "$output" = - ]
+  run plan_phases "$SANDBOX/plan.md"
+  [[ "$output" == "$(printf '1\t3\t')"* ]]
+  run plan_phases "$SANDBOX/missing.md"
+  assert_output "$(printf -- '-\t-\t-')"
 }
 
 @test "plan_phase_list names every phase in order with its state, from the same parse" {
@@ -149,15 +146,6 @@ MD
   PANEL_STATUS=waiting PANEL_PLAN_MODE=true PANEL_DOING='Bash: ls' panel "$SANDBOX/wt" "$SANDBOX/plan.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = 'waiting on a prompt or permission' ]
-}
-
-@test "names_plan reads an item's plan field or a task that cites the plan, and a canary's replay names none (ar-8853)" {
-  . "$REPO_ROOT/.local/lib/plan-phases.sh"
-  local items='[{plan:"/a/p.md"},{task:"Phase 2 of /a/p.md"},{task:"Phases 2 and 3 of the plan ~/x/p.md: go"},{from:"canary",task:"Phase 1 of /a/p.md"},
-    {task:"Execute /a/p.md"},{task:"phase 2: see /a/p.md"},{plan:""},{task:"Phase 2 of /a/q.md"}]'
-  # which of these hold a plan's phases (holds_plan, holds_any_plan) is owners.rs's, tested there
-  # names_plan; the epics join reads it in Rust (Item::names_base, ar-8853)
-  assert_equal "$(jq -nc "$PLAN_ITEMS_JQ $items"' | map(names_plan("/b/p.md"))')" '[true,true,true,false,true,true,false,false]'
 }
 
 @test "end to end: a session plan symlinked to the plan its phases were queued under reads them as queued" {
@@ -247,7 +235,7 @@ MD
   [ "$(jq -r .phase_queued <<<"$output")" = false ]   # no item holds it: the session's own phase
 }
 
-@test "plan_open and plan_headings read through the store ops with the old exit codes and lines" {
+@test "plan_open reads through the store op with the old exit codes" {
   . "$REPO_ROOT/.local/lib/plan-phases.sh"
   local d="$SANDBOX/rd"; mkdir -p "$d"
   printf '# done\nrows: ab-2, AB-1\n## Phases\n- [x] one\n' > "$d/done.md"
@@ -263,9 +251,6 @@ MD
   run plan_open "$d/open.md"; assert_success
   run plan_open "$d/missing.md"; assert_failure 1
   run plan_open "$d/sup.md"; assert_failure 1
-  printf '%s\0%s\0%s\0' "$d/open.md" "$d/missing.md" "$d/stub.md" > "$d/paths"
-  run bash -c ". '$REPO_ROOT/.local/lib/plan-phases.sh'; plan_headings < '$d/paths'"
-  assert_output "$d/open.md	open"
 }
 
 @test "end to end: a running item the session owns by sessions: alone does not hold the plan's phase; another session's does (ar-475)" {

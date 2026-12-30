@@ -467,7 +467,7 @@ function tblReads(tables, o = {}) {
 // A phone row card (web-kit .kb-rowcard): title, state, facts (a blank one left out), buttons, the rest on a tap. tblHead wrote each column's role on its header; each
 // draw is plain innerHTML, so every table the page gains is stamped from its own headers. A row with
 // another cell count (a detail, a colspan) is left as it is, and a table with no lead keeps its columns.
-const TBL_OPENS = "tr.jr, tr.wr, tr.qr, tr.prop, tr.click, tr[data-open], tr[data-row], tr[data-ch]";
+const TBL_OPENS = "tr.jr, tr.wr, tr.prop, tr.click, tr[data-open], tr[data-row], tr[data-ch]";
 const tblExpanded = new Set();
 
 function tblStamp(table) {
@@ -497,7 +497,8 @@ function tblStamp(table) {
     });
     if (last) last.dataset.last = "";
     tr.style.setProperty("--facts", Math.max(facts, 1));
-    if (tblExpanded.has(tr.textContent)) tr.classList.add("tx");
+    // A card with its detail open under it is open too: the detail need not repeat the card's fields.
+    if (tblExpanded.has(tr.textContent) || tr.nextElementSibling?.classList.contains("wdet")) tr.classList.add("tx");
   }
 }
 

@@ -156,7 +156,7 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show tk --json | jq -r '.pr // ""')" ""
   mkdir -p "$SANDBOX/repos/game/.forgejo/workflows"; : > "$SANDBOX/repos/game/.forgejo/workflows/mirror-to-github.yaml"
   : > "$NOTES_FIXTURE/calls.log"
-  run branch_pr "$(agent-queue show tk --json)"
+  run dispatch_store branch-pr <<<"$(agent-queue show tk --json)"
   assert_failure
   assert_not_called 'gh pr list'
 }
@@ -165,7 +165,7 @@ load 'fleet_dispatch_reap_pr'
 @test "reap: a Forgejo checkout's branch PR is read from the forge's API through so_branch_prs, not gh (ar-6862)" {
   fj_branch_item
   fj_list "$(fj_pr_json 3 false closed work "$WORK")" "$(fj_pr_json 7 true closed work "$WORK")" "$(fj_pr_json 8 false open other "$WORK")"
-  run branch_pr "$(agent-queue show tk --json)"
+  run dispatch_store branch-pr <<<"$(agent-queue show tk --json)"
   assert_success
   assert_output "o/game#7"
   assert_not_called 'gh pr list'
@@ -173,19 +173,19 @@ load 'fleet_dispatch_reap_pr'
 }
 
 
-@test "reap: branch_pr finds no PR (none, closed only, an older head) and says so by failing, never a PR called null#null (ar-6862)" {
+@test "reap: branch-pr finds no PR (none, closed only, an older head) and says so by failing, never a PR called null#null (ar-6862)" {
   fj_branch_item
   fj_list "$(fj_pr_json 3 false closed work "$WORK")" "$(fj_pr_json 4 false open work 0123456789abcdef0123456789abcdef01234567)"
-  run branch_pr "$(agent-queue show tk --json)"
+  run dispatch_store branch-pr <<<"$(agent-queue show tk --json)"
   assert_failure
   assert_output ""
   fj_list
-  run branch_pr "$(agent-queue show tk --json)"
+  run dispatch_store branch-pr <<<"$(agent-queue show tk --json)"
   assert_failure
   assert_output ""
   stub gh 'echo "[]"'
   rm -rf "$SANDBOX/repos/game/.forgejo"
-  run branch_pr "$(agent-queue show tk --json)"
+  run dispatch_store branch-pr <<<"$(agent-queue show tk --json)"
   assert_failure
   assert_output ""
 }
@@ -194,7 +194,7 @@ load 'fleet_dispatch_reap_pr'
 @test "reap: a Forgejo PR whose branch was deleted after the merge reads head.ref as refs/pull/N/head and still matches by its head sha (ar-6862)" {
   fj_branch_item
   fj_list "$(fj_pr_json 7 true closed refs/pull/7/head "$WORK")"
-  run branch_pr "$(agent-queue show tk --json)"
+  run dispatch_store branch-pr <<<"$(agent-queue show tk --json)"
   assert_success
   assert_output "o/game#7"
 }
@@ -352,18 +352,18 @@ base_red() {
 
 @test "reap: a Forgejo PR list longer than a page is read across its pages, and an unreadable page fails the read, never reads as no PR (ar-9642)" {
   fj_branch_item
-  SO_FORGEJO_PAGE=2
+  export SO_FORGEJO_PAGE=2   # read by forge-pr, a child of the branch-pr op
   stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; cat >/dev/null
 p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/fj.page$p"; [ "$p" -gt 3 ] || exit 22; echo "[]"'
   printf '[%s,%s]' "$(fj_pr_json 9 false open a "$WORK")" "$(fj_pr_json 8 false open b "$WORK")" > "$NOTES_FIXTURE/fj.page1"
   printf '[%s,%s]' "$(fj_pr_json 7 true closed work "$WORK")" "$(fj_pr_json 6 false open c "$WORK")" > "$NOTES_FIXTURE/fj.page2"
   printf '[]' > "$NOTES_FIXTURE/fj.page3"   # past it, Forgejo answers [] (the stub, from page 4)
-  run branch_pr "$(agent-queue show tk --json)"
+  run dispatch_store branch-pr <<<"$(agent-queue show tk --json)"
   assert_success
   assert_output "o/game#7"
   # NEGATIVE CONTROL: a page that cannot be read fails the read, so the reap never takes a PR it missed as none.
   rm "$NOTES_FIXTURE/fj.page3"
-  run branch_pr "$(agent-queue show tk --json)"
+  run dispatch_store branch-pr <<<"$(agent-queue show tk --json)"
   assert_failure
   assert_output ""
 }

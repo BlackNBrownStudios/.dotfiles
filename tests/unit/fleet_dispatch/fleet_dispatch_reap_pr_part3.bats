@@ -259,7 +259,7 @@ taken_over() {
   assert_not_called "tmux-close -L lab session game-agent-1"
 }
 
-# start_record writes session: and then moves the item to running, so a run mid-start reads queued with no started.
+# The start (startfresh.rs record) writes session: and then moves the item to running, so a run mid-start reads queued with no started.
 @test "reap: a handed-off review item whose session name a start still recording holds leaves that session open (ar-11265)" {
   taken_over '/^started: /d'
   reap_prs() {
@@ -285,7 +285,7 @@ taken_over() {
   assert_output --partial 'left game-agent-1 open: whether another item holds it did not read (rc 64, queue item fix-crash)'
 }
 
-# A start whose move to running failed leaves its item queued with session: set (start_record). NEGATIVE CONTROL: with
+# A start whose move to running failed leaves its item queued with session: set (startfresh.rs record). NEGATIVE CONTROL: with
 # that record read as a holder at the start of the pass, the live run was settled and a second agent put on its red PR.
 @test "reap: a live review item is not ended by a queued item's leftover record of its session name (ar-11265)" {
   pr_item OPEN
@@ -301,7 +301,7 @@ taken_over() {
 
 @test "reap: a Forgejo branch PR is looked for only among the PRs updated since its head was committed, a PR opened seconds ago or left by a restarted run is still found (ar-9665)" {
   fj_branch_item
-  SO_FORGEJO_PAGE=2
+  export SO_FORGEJO_PAGE=2   # read by forge-pr, a child of the branch-pr op
   stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; cat >/dev/null
 p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/fj.page$p"; echo "[]"'
   local now it head
@@ -315,7 +315,7 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
   # Opened seconds ago: page 1, and page 1 already reaches PRs last touched before the commit (less the skew), so it is the only page read.
   printf '[%s,%s]' "$(fjpr 9 work "$(ago 5)")" "$(fjpr 8 other "$(ago 172800 Etc/GMT-1)")" > "$NOTES_FIXTURE/fj.page1"
   printf '[%s]' "$(fjpr 5 other "$(ago 200000)")" > "$NOTES_FIXTURE/fj.page2"
-  run branch_pr "$it"
+  run dispatch_store branch-pr <<<"$it"
   assert_success
   assert_output "o/game#9"
   grep -q 'sort=recentupdate' "$NOTES_FIXTURE/fj.urls" || fail 'the list was not read most recently updated first'
@@ -325,7 +325,7 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
   printf '[%s,%s]' "$(fjpr 7 work "$(ago 72000)")" "$(fjpr 6 other "$(ago 172800)")" > "$NOTES_FIXTURE/fj.page2"
   printf '[%s]' "$(fjpr 5 other "$(ago 200000)")" > "$NOTES_FIXTURE/fj.page3"
   : > "$NOTES_FIXTURE/fj.urls"
-  run branch_pr "$it"
+  run dispatch_store branch-pr <<<"$it"
   assert_success
   assert_output "o/game#7"
   grep -q 'page=2' "$NOTES_FIXTURE/fj.urls" || fail 'page 2 was not read'
@@ -335,7 +335,7 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
   printf '[%s,%s]' "$(fjpr 7 other "$(ago 72000)")" "$(fjpr 6 other "$(ago 172800)")" > "$NOTES_FIXTURE/fj.page2"
   printf '[%s]' "$(fjpr 5 work "$(ago 200000)" "$gone")" > "$NOTES_FIXTURE/fj.page3"
   : > "$NOTES_FIXTURE/fj.urls"
-  run branch_pr "$(jq -c --arg b "work@$gone" '.branch = $b' <<<"$it")"
+  run dispatch_store branch-pr <<<"$(jq -c --arg b "work@$gone" '.branch = $b' <<<"$it")"
   assert_success
   assert_output "o/game#5"
   grep -q 'page=3' "$NOTES_FIXTURE/fj.urls" || fail 'page 3 was not read'

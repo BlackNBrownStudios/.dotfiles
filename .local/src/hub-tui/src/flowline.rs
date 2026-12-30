@@ -4,7 +4,7 @@
 //! and `held` or `paused` when it does not run), and the open entry's detail. `[` and `]` walk the
 //! states and links in flow order and the head's entry starts open; `{` and `}` walk the open
 //! entry's problems and Enter opens the queue item the marked one names. Done's detail carries
-//! today's merges per project per hour, the Log tab's grid (`day::hour_grid`). An arrow is red into a
+//! today's merges by hour, the chart Log's Day draws (`hub_core::day::by_hour`). An arrow is red into a
 //! state its link's hold stops and amber when a gate paused it; a state is amber past its bound
 //! and red when nothing can leave it. The head, the one worst thing, leads under the title.
 
@@ -213,16 +213,7 @@ fn detail(
     out: &mut Vec<Line<'static>>,
 ) {
     let parts = figures(*e, v.problem);
-    let open = |_: &str| true;
-    let draw = Draw {
-        p,
-        w,
-        open: &open,
-        typing: None,
-        fold: hub_core::layout::FOLD_ROWS,
-        cursor: None,
-        at: Default::default(),
-    };
+    let draw = Draw::plain(p, w);
     out.extend(draw.parts_lines(&parts));
     let Pick::Node(n) = e else { return };
     if n.table
@@ -230,17 +221,12 @@ fn detail(
     {
         out.push(Line::styled(INBOX_POINTER, p.dim()));
     }
-    // What landed today, per project per hour: the grid the Log tab draws from the day record.
-    if let Some(g) = grid.filter(|_| n.key == "done") {
-        out.extend(
-            crate::day::hour_grid(g, p, w.saturating_sub(2))
-                .into_iter()
-                .map(|l| {
-                    let mut spans = vec![Span::raw("  ")];
-                    spans.extend(l.spans);
-                    Line::from(spans).style(l.style)
-                }),
-        );
+    // What landed today, by hour: the chart Log's Day draws from the day record.
+    if let Some(c) = grid
+        .filter(|_| n.key == "done")
+        .and_then(hub_core::day::by_hour)
+    {
+        out.extend(draw.parts_lines(&[hub_core::view::Part::Chart(c)]));
     }
 }
 
@@ -379,24 +365,6 @@ fn narrow(
     }
 }
 
-/// What the flow verdict says, each line under the entry it names: that entry's label first, a
-/// line about the verdict itself (it could not be read) with none.
-fn said(r: &Rail, p: Palette, out: &mut Vec<Line<'static>>) {
-    let named = r.walk().into_iter().flat_map(|e| {
-        let (label, said) = match e {
-            Pick::Node(n) => (n.label.full(), &n.said),
-            Pick::Link(l) => (l.label.full(), &l.said),
-        };
-        said.iter().map(move |s| (Some(label), s))
-    });
-    for (who, s) in r.unplaced.iter().map(|s| (None, s)).chain(named) {
-        let text = who.map_or(s.line.full().to_string(), |w| {
-            format!("{w}: {}", s.line.full())
-        });
-        out.push(Line::styled(text, p.hue(s.tone)));
-    }
-}
-
 /// `grid` is today's merges by hour, drawn in done's detail when done is open.
 pub fn lines(
     r: &Rail,
@@ -434,10 +402,9 @@ pub fn lines(
             narrow(r, at, v, grid, p, w, &mut out);
         }
     }
-    said(r, p, &mut out);
-    if let Some(n) = &r.moves_note {
-        out.push(Line::styled(n.full().to_string(), p.dim()));
-    }
+    // The verdict lines and the moves note, described once (hub-core flow/stats.rs `verdict`); their
+    // Run now control is the web's, and pagedraw draws no control.
+    out.extend(crate::pagedraw::Draw::plain(p, w).parts_lines(&hub_core::flow::stats::verdict(r)));
     out.into_iter().map(|l| clip_line(l, w)).collect()
 }
 
@@ -646,26 +613,24 @@ mod tests {
             .collect();
         let head = t
             .iter()
-            .position(|l| l.starts_with("  hour"))
-            .expect("grid head");
-        assert_eq!(
-            t[head..head + 4],
-            [
-                "  hour     16 17  all",
-                "  dotfiles  1  .    1",
-                "  trader    .  1    1",
-                "  merged    1  1    2",
-            ],
+            .position(|l| l.trim() == "Merged by hour")
+            .expect("chart head");
+        assert!(
+            t[head..].iter().any(|l| l.trim() == "dotfiles | trader"),
             "{t:?}"
         );
+        assert!(t.iter().all(|l| l.chars().count() <= 80), "{t:?}");
         // NEGATIVE CONTROL: another state open, or done with no grid, draws none.
         r.open_key = "running".into();
         let t = lines(&r, &LineView::default(), true, Some(&g), P, 80);
-        assert!(t.iter().all(|l| !plain(l).contains("merged ")), "{t:?}");
+        assert!(
+            t.iter().all(|l| !plain(l).contains("Merged by hour")),
+            "{t:?}"
+        );
         r.open_key = "done".into();
         assert!(text(&r, &LineView::default(), 80)
             .iter()
-            .all(|l| !l.contains("merged ")));
+            .all(|l| !l.contains("Merged by hour")));
     }
 
     #[test]

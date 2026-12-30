@@ -2,10 +2,7 @@
 
 use ratatui::style::{Color, Modifier, Style};
 
-/// A ratio as a whole percent, or - when the series is absent.
-pub fn pct(v: Option<f64>) -> String {
-    v.map_or("-".into(), |v| format!("{:.0}%", v * 100.0))
-}
+pub use agent_core::fmt::pct;
 
 /// A bar's two runs, `width` cells in all: `#` for `percent` (rounded up, so any use shows), then
 /// `.`. `mark` puts a `|` in the cell that percent falls in. The caller adds brackets and styles.
@@ -91,19 +88,6 @@ impl Palette {
 pub fn older(total: usize, shown: usize, p: Palette) -> Option<ratatui::text::Line<'static>> {
     (total > shown)
         .then(|| ratatui::text::Line::styled(format!("  +{} older", total - shown), p.dim()))
-}
-
-/// A reader's `unread:` warn line, None when it read everything.
-pub fn unread(
-    errors: &[hub_core::display::Shown],
-    p: Palette,
-) -> Option<ratatui::text::Line<'static>> {
-    (!errors.is_empty()).then(|| {
-        ratatui::text::Line::styled(
-            format!("unread: {}", hub_core::display::Shown::joined(errors, "; ")),
-            p.warn(),
-        )
-    })
 }
 
 /// The string at `v[k]`, "" when it is missing or not a string.

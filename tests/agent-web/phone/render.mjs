@@ -36,7 +36,7 @@
 // its panel, which stays under one screen, and its head stays at the panel's top once scrolled, and a repaint keeps its place; --control takes the
 // cap off and fails unless the check reports it.
 // The strip check (stripCheck): at 1400x900 and 1280px Tasks opens with its eleven state tiles on one row, none cut,
-// then the filter line, with no caption over them; at 900px and on a phone, where they scroll, the blocked tile leads and a
+// then the filter line, with no caption over them; at 900px and on a phone, where they scroll, the `blocked` tile leads and a
 // repaint brings the lit tile into view; --control wraps them on the old 104px grid and fails unless that is reported.
 // The rail check (railCheck): at 420px and 360px each Flow rail entry keeps its count and name on one line; under
 // --control the items shrink in one row again and it fails unless that is reported.
@@ -45,10 +45,12 @@
 // tab with one reports it.
 // The row card check (rowCards; ui.md rule 9, web-kit .kb-rowcard): at phone width each tab's records are cards of their own,
 // one border each with a gap between, no box round them, the title at most two lines, the state pill at one place in
-// every card of a table, the facts on one line; a tapped card (openedCard) shows every filled column inside it, each under the last; --control takes the class off and fails unless every tab reports it.
+// every card of a table, the facts on one line, no two cards reading the same and no bare number among the facts, and each list a tab names in `cards` (Home's Since last night) is cards; a tapped card (openedCard) shows every filled column inside it, each under the last; --control takes the class off and fails unless every tab reports it.
 // The caption check (captions): on every page of the height pass, at 1400px and at phone width, a line of muted text
 // outside a table is one row; what needs more is reference text and lives in the README. --control narrows every such
 // line and fails unless it is reported at both widths.
+// The look check (looks): on the same pages and widths, a fold's arrow sits on its heading's line and a warn or bad word
+// has a colour of its own. --control undoes both and fails unless each is reported.
 // The filter check (filters.mjs): at phone width the first record of Log, Home and Sessions is in the first screen, the
 // bar is one line and the sort, facets and window are only in the Filters sheet, which sorts, ticks and picks a window
 // on Log staying open; --control draws them in the bar again and fails unless that is reported.
@@ -89,9 +91,9 @@ const UNFOLD_CSS = "[data-pin][hidden], [data-in][hidden] { display: block !impo
 // table on a tab is its own entry (`name`), scrolled to so its screenshot shows it.
 const DATA_ROW = "tr:has(> td):not(.tfilters)";
 const TABS = [
-  { tab: "home", row: `#home tr.jr` },
+  { tab: "home", row: `#home tr.jr`, cards: ["#home-night"] },
   { tab: "reports", row: `#reports tr.wr` },
-  { tab: "flow", row: `#flow tr.qr` },
+  { tab: "flow", row: `#flow tr[data-key]` },
   { tab: "tasks", row: `#tasks tr.jr` },
   { tab: "projects", row: `#p-cards tr.jr` },
   { tab: "projects", name: "projects-coverage", inner: "coverage", row: `#p-cov tr.jr` },
@@ -100,15 +102,15 @@ const TABS = [
   { tab: "sessions", row: `#ov-sessions tr.click, #ov-sessions .srow` },
   { tab: "sessions", inner: "runners", name: "sessions-runners", row: `#ov-runners tr.wr` },
   { tab: "alerts", row: `#al-body ${DATA_ROW}` },
-  { tab: "infra", inner: "jobs", row: `#jobs tr.jr` },
-  { tab: "infra", inner: "runs", name: "infra-runs", row: `#ci-runs tr.br` },
-  { tab: "infra", inner: "pipelines", name: "infra-pipelines", row: `#ci-pipelines tr.pipr` },
-  { tab: "infra", inner: "tests", name: "infra-tests", row: `#ci-tests tr.sr` },
+  { tab: "infra", inner: "jobs", row: `#jobs tr[data-key]` },
+  { tab: "infra", inner: "runs", name: "infra-runs", row: `#ci-runs tr[data-key]` },
+  { tab: "infra", inner: "pipelines", name: "infra-pipelines", row: `#ci-pipelines tr[data-key]` },
+  { tab: "infra", inner: "tests", name: "infra-tests", row: `#ci-tests [data-tbl="t"] tr[data-key]` },
   { tab: "infra", inner: "tests", name: "infra-flake", row: `#ci-tests [data-tbl="f"] ${DATA_ROW}` },
   { tab: "log", row: `#log-work ${DATA_ROW}` },
   { tab: "schedules", row: `#sched-body ${DATA_ROW}` },
   { tab: "costs", inner: "spend", row: `#costs-body ${DATA_ROW}` },
-  { tab: "releases", row: `#releases tr.jr` },
+  { tab: "releases", row: `#releases ${DATA_ROW}` },
   { tab: "settings", inner: "fleet", name: "settings-fleet", row: `#settings [data-in="fleet"] ${DATA_ROW}` },
   { tab: "settings", inner: "switches", name: "settings-switches", row: `#settings [data-in="switches"] ${DATA_ROW}` },
 ];
@@ -309,7 +311,7 @@ async function renderTab(browser, spec, page0) {
     if (spec.name) await page.locator(spec.row).first().scrollIntoViewIfNeeded();
     const { badText, uncued, ...numbers } = await page.evaluate(measure, { width: (wide ? WIDE : VIEWPORT).width, row: spec.row, tapPx: TAP_PX });
     Object.assign(result, numbers);
-    if (!wide) result.cards = await page.evaluate(rowCards, { row: spec.row, strip: control });
+    if (!wide) result.cards = await page.evaluate(rowCards, { row: spec.row, cards: spec.cards || [], strip: control });
     if (badText) seen.errors.push(`a fixture field is missing: the page shows "${badText}"`);
     for (const u of uncued) seen.errors.push(`${u} scrolls sideways with no cue (web-kit .kb-scroll)`);
   } catch (e) {
@@ -332,7 +334,7 @@ async function renderTab(browser, spec, page0) {
 // Runs in the page: taps the first card that opens in place (not a row that opens
 // a page or reads a detail as well: Infra's runs, pipelines and suites) and says what is wrong with it opened; null when the tab has none.
 function openedCard() {
-  const tr = [...document.querySelectorAll("#main table.tphone > * > tr.kb-rowcard")].find((e) => e.offsetHeight && !e.matches(`${TBL_OPENS}, tr.br, tr.pipr, tr.sr`) && e.querySelector(":scope > [data-role=rest]:not([data-empty])"));
+  const tr = [...document.querySelectorAll("#main table.tphone > * > tr.kb-rowcard")].find((e) => e.offsetHeight && !e.matches(`${TBL_OPENS}, #ci-runs tr[data-key]`) && e.querySelector(":scope > [data-role=rest]:not([data-empty])"));
   if (!tr) return null;
   tr.querySelector(":scope > [data-role=lead]").click();
   if (!tr.classList.contains("tx")) return { faults: ["a tap does not open the card"] };
@@ -353,7 +355,7 @@ function openedCard() {
 
 // Runs in the page: what is wrong with the record cards of the shown tables (the header comment's row card check), one
 // line per fault and table. `strip` is the --control breakage: the class taken off before the look is read.
-function rowCards({ row: selector, strip }) {
+function rowCards({ row: selector, cards, strip }) {
   const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !e.closest("details:not([open])"); };
   if (strip) for (const e of document.querySelectorAll(".kb-rowcard")) e.classList.remove("kb-rowcard");
   const near = (a, b) => Math.abs(a - b) <= 1;
@@ -363,7 +365,7 @@ function rowCards({ row: selector, strip }) {
   for (const list of new Set([...document.querySelectorAll("#main button.kb-rowcard")].map((b) => b.parentElement))) lists.push([list, [...list.querySelectorAll(":scope > button.kb-rowcard")]]);
   for (const [table, all] of lists.filter(([t]) => shown(t))) {
     const rows = all.filter(shown);
-    const faults = new Set(), at = [];
+    const faults = new Set(), at = [], seen = new Set();
     const panel = table.closest(".panel");
     if (rows.length && panel && parseFloat(getComputedStyle(panel).borderTopWidth)) faults.add("a box is drawn round the cards");
     rows.forEach((tr, i) => {
@@ -374,6 +376,12 @@ function rowCards({ row: selector, strip }) {
       const cell = (role) => [...tr.querySelectorAll(`:scope > [data-role=${role}]`)].filter(shown);
       const [lead] = cell("lead"), [status] = cell("status"), facts = cell("glance");
       const lines = (e) => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight);
+      // A card names its record: its title and facts read apart from every other card's, and a number
+      // among the facts says what it counts.
+      const says = [lead, ...facts].filter((e) => e && !("empty" in e.dataset)).map((e) => e.textContent.trim().replace(/\s+/g, " ")).join(" | ");
+      if (says && seen.has(says)) faults.add(`two records read the same: "${says.slice(0, 60)}"`);
+      seen.add(says);
+      for (const e of facts) if (!("named" in e.dataset) && /^[\d.,]+$/.test(e.textContent.trim())) faults.add(`the fact ${e.dataset.label} is a bare number`);
       if (!lead) faults.add("a record has no title");
       else {
         if (!near(lead.getBoundingClientRect().left - box.left, 13)) faults.add("a title is not at the card's left edge");
@@ -393,6 +401,11 @@ function rowCards({ row: selector, strip }) {
         if (look.backgroundColor === "rgba(0, 0, 0, 0)" || !parseFloat(look.borderTopLeftRadius)) faults.add(`the state "${status.textContent.trim()}" is not a pill`);
         at.push([box.right - b.right, b.top - box.top]);
       }
+      // A state word (a PR's PASS, FAIL, PENDING) marked data-whole is never cut: not ellipsized, not past its fact's edge.
+      for (const w of tr.querySelectorAll("[data-whole]")) {
+        const fact = w.closest("[data-role=glance]") || w, wb = w.getBoundingClientRect(), fb = fact.getBoundingClientRect();
+        if (wb.width && (w.scrollWidth > w.clientWidth + 1 || wb.right > fb.right + 0.5)) faults.add(`a state word is cut: "${w.textContent.trim().slice(0, 40)}" (${Math.round(w.scrollWidth)}/${Math.round(w.clientWidth)} wide, right ${Math.round(wb.right)} of ${Math.round(fb.right)})`);
+      }
       if (!tr.classList.contains("tx") && facts.length) {
         const mids = facts.map((e) => { const b = e.getBoundingClientRect(); return (b.top + b.bottom) / 2; });
         if (mids.some((m) => !near(m, mids[0])) || facts.some((e) => e.getBoundingClientRect().height > 30)) faults.add("the facts take more than one line");
@@ -404,7 +417,28 @@ function rowCards({ row: selector, strip }) {
   }
   const first = [...document.querySelectorAll(selector)].find(shown);
   if (first && !first.matches(".kb-rowcard")) out.push("the first record is not a row card");
+  // A list the tab must draw as cards (`cards`: Home's Since last night) is a stamped table, so a return
+  // to hairline rows is caught and not just left out of the lists above.
+  for (const sel of cards) if (!document.querySelector(`${sel}.tphone tr[data-phone=row]`)) out.push(`${sel} is not drawn as row cards`);
   return out;
+}
+
+// Runs in the page: each fold whose heading takes the line its arrow is on, and each warn or bad word its
+// class does not colour (it looks the same with the class off: ink, or a link's own colour).
+function looks() {
+  const main = document.querySelector("#main"), shown = (e) => e.getClientRects().length > 0;
+  const says = (e) => e.textContent.trim().replace(/\s+/g, " ").slice(0, 60);
+  const arrows = [...main.querySelectorAll("summary > h2")].filter((h) => shown(h) && !getComputedStyle(h).display.startsWith("inline")
+    && getComputedStyle(h.parentElement).display === "list-item" && getComputedStyle(h.parentElement).listStyleType !== "none");
+  const plain = [...main.querySelectorAll(":is(span, a):is(.warn, .bad)")].filter((e) => {
+    if (!shown(e) || e.parentElement.closest(".warn, .bad")) return false;
+    const cls = e.className, tone = getComputedStyle(e).color;
+    e.classList.remove("warn", "bad");
+    const bare = getComputedStyle(e).color;
+    e.className = cls;
+    return tone === bare;
+  });
+  return [...arrows.map((h) => `lone arrow over "${says(h)}"`), ...plain.map((e) => `no colour on ${e.className} "${says(e)}"`)];
 }
 
 // Runs in the page: each caption that takes more than one row. A caption is a block #main shows whose own text is drawn
@@ -439,6 +473,7 @@ function captions(skip) {
 // Not a caption: a table's cells, a KPI tile (its label and split wrap by design: ui.md rule 8), a closed fold, a log or
 // code block, a rendered document, a dialog.
 const CAPTION_SKIP = "table, .kb-tile, details:not([open]) > :not(summary), pre, .md, dialog";
+const LOOK_CONTROL_CSS = "summary > h2 { display: flex !important; } #main :is(.warn, .bad) { color: var(--ink) !important; }";
 const CAPTION_CONTROL_CSS = "#main :is(.muted, .cline) { max-width: 4ch !important; white-space: normal !important; }";
 
 // One page's height at a desktop size: the document's, or its tab element's when that scrolls
@@ -448,7 +483,7 @@ const CAPTION_CONTROL_CSS = "#main :is(.muted, .cline) { max-width: 4ch !importa
 // in a coalesced refresh that only warns, and then draws or not by which read lands first.
 async function heightOf(browser, spec, page0) {
   const { context, page, seen } = await openPage(browser, page0, DESK, false);
-  const result = { page: spec.name, big: !!spec.big, height: null, captions: [], errors: seen.errors };
+  const result = { page: spec.name, big: !!spec.big, height: null, captions: [], looks: [], errors: seen.errors };
   try {
     await page.goto(`${ORIGIN}/#${spec.hash}`, { waitUntil: "load" });
     await page.waitForLoadState("networkidle");
@@ -465,12 +500,13 @@ async function heightOf(browser, spec, page0) {
   await page.screenshot({ path: join(out, `tall-${spec.name.replace("/", "-")}.png`) }).catch((e) => seen.errors.push(`screenshot: ${e.message}`));
   // Last, since it resizes the page; a page that failed above has nothing to read.
   try {
-    if (control) await page.addStyleTag({ content: CAPTION_CONTROL_CSS });
+    if (control) await page.addStyleTag({ content: CAPTION_CONTROL_CSS + LOOK_CONTROL_CSS });
     for (const { width, height } of seen.errors.length ? [] : [DESK, VIEWPORT]) {
       await page.setViewportSize({ width, height });
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       const long = await page.evaluate(captions, CAPTION_SKIP);
       result.captions.push(...long.map((c) => `${width}px: ${c}`));
+      result.looks.push(...(await page.evaluate(looks)).map((l) => `${width}px: ${l}`));
       if (long.length && !control) await page.screenshot({ path: join(out, `caption-${spec.name.replace("/", "-")}-${width}.png`), fullPage: true });
     }
   } catch (e) {
@@ -488,7 +524,7 @@ async function heightOf(browser, spec, page0) {
 // padding and hairline, plus ROW_ROOM_PX. `css` is the --control breakage: the clamp of a long cell taken off,
 // which must be reported.
 const ROW_ROOM_PX = 1;
-const ROWS_CHECKED = [["home", "#home tr.jr"], ["sessions", "#ov-sessions tr.click"], ["releases", "#releases tr.jr"]];
+const ROWS_CHECKED = [["home", "#home tr.jr"], ["sessions", "#ov-sessions tr.click"], ["releases", `#releases ${DATA_ROW}`]];
 const ROWS_CONTROL_CSS = ".c2, .c12 { display: block !important; -webkit-line-clamp: unset !important; white-space: normal !important; max-width: 14ch !important; }";
 const PANEL_CONTROL_CSS = ".tbl-body > .panel.kb-scroll { max-height: none !important; overflow-y: visible !important; }";
 async function panelCheck(browser, page0, css) {
@@ -736,7 +772,7 @@ async function dialogCheck(browser, page0, css) {
 // and the page never scrolls sideways. At phone width the inner tab strip, wider than the screen, does the same.
 // measure() holds the cue test, so every tab's wide boxes are held to it too. Under --control the shades are
 // taken off (CUE_CONTROL_CSS), and it fails unless that is reported.
-const CUE = { tab: "infra/runs", ready: "#ci-runs tr.br" };
+const CUE = { tab: "infra/runs", ready: "#ci-runs tr[data-key]" };
 const WIDE_TABLE_CSS = "#ci-runs table.tbl { min-width: 2400px; }";
 const CUE_CONTROL_CSS = ".kb-scroll { background-image: none !important; }";
 async function cueCheck(browser, page0, css) {
@@ -1087,6 +1123,12 @@ async function main() {
   if (control && capMissed.length) fail.push(`control caption not reported at ${capMissed.map((v) => `${v.width}px`).join(" and ")}`);
   if (!control && capErrors.length) fail.push(`caption check, ${capErrors.length} caption(s) longer than one row`);
   else if (!control) console.log(`captions ok: every muted line outside a table on ${heights.length} pages is one row at ${DESK.width}px and ${VIEWPORT.width}px`);
+  const lookErrors = heights.flatMap((h) => h.looks.map((l) => `${h.page} ${l}`));
+  if (!control) for (const e of lookErrors) console.log(`LOOK ${e}`);
+  const lookMissed = ["lone arrow", "no colour"].filter((k) => !lookErrors.some((e) => e.includes(`: ${k} `)));
+  if (control && lookMissed.length) fail.push(`control look fault not reported: ${lookMissed.join(" and ")}`);
+  if (!control && lookErrors.length) fail.push(`look check, ${lookErrors.length} fault(s)`);
+  else if (!control) console.log(`looks ok: every fold's arrow is on its heading's line and every warn or bad word is coloured on ${heights.length} pages`);
   const unmeasured = heights.filter((h) => h.errors.length || h.height == null);
   if (unmeasured.length) fail.push(`height not measured on ${unmeasured.map((h) => h.page).join(", ")}`);
   const tall = heights.filter((h) => h.height > budget);

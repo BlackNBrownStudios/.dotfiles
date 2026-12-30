@@ -16,6 +16,7 @@ use super::add::{self, Setting};
 use super::addops::die;
 use super::close::{cancel_refusal, cancel_why, lane_note, row_refusal};
 use super::events::{self, Ask};
+use super::gatetag;
 use super::itemevent::{self, Event};
 use super::ownstamps::stamp_own_run;
 use super::setverbs::{env, exclusive, find, transition, who};
@@ -410,19 +411,19 @@ fn review_pr(pr: &str, review_pr: &str, open_pr: &str) -> Option<String> {
     (pr.is_empty() && review_pr.is_empty() && refs).then(|| open_pr.to_string())
 }
 
-/// A hold: tag gates one start: once running, the item's own session may claim that resource, and a tag
+/// A hold gate (`hold/<res>`, or `hold:` before P4) gates one start: once running, the item's own session may claim that resource, and a tag
 /// left on would hold the item behind its own claim if it is ever requeued. Its desk_start (the first hold's
 /// resource) keeps the next waiter off the resource until this session claims it; its desk: class stays, so
 /// a later requeue keeps its rank. None when the tags hold nothing; else the desk_start and the tags left.
 fn start_holds(tags: &str) -> Option<(String, String)> {
     let words: Vec<&str> = tags.split_whitespace().collect();
-    let first = words.iter().find_map(|w| w.strip_prefix("hold:"))?;
+    let first = words.iter().find_map(|w| gatetag::hold_res(w))?;
     let rest: Vec<&str> = words
         .iter()
         .copied()
-        .filter(|w| !w.starts_with("hold:"))
+        .filter(|w| gatetag::hold_res(w).is_none())
         .collect();
-    Some((first.to_string(), rest.join(" ")))
+    Some((first, rest.join(" ")))
 }
 
 /// What a move under the lock did: where the item was and is now, the model-lane run it carried, and the
@@ -732,9 +733,8 @@ pub(super) fn stamp_outcome(s: &Setting, f: &str, ends: &Ends) -> Result<(), i32
 /// reported. A run whose end says nothing about the model (UNRATED_ENDS, its own cause), a cancel and an
 /// UNRATED_CAUSES requeue file the run unrated: counted, never scored. A failed run carries its why: `(end
 /// <reason>)` as trainee_empty_why writes it, else the item's note, so `fleet-dispatch rollup` files no "end
-/// with no reason recorded" row for a reaped run (ar-4263: the reap's done failed --end stopped). A canary
-/// closed failed with no end is filed unrated, so a task every model fails never counts against the
-/// lane. A redo gets no why here:
+/// with no reason recorded" row for a reaped run (ar-4263: the reap's done failed --end stopped). A redo
+/// gets no why here:
 /// trainee-reject filed the reviewer's, which a why would replace. None: nothing to file. Ok is the outcome,
 /// its cause and its why.
 #[allow(clippy::too_many_arguments)]
@@ -747,7 +747,6 @@ fn lane_outcome(
     end: &str,
     cause: &str,
     note: &str,
-    item_from: &str,
 ) -> Option<(String, String, String)> {
     if run.is_empty() {
         return None;
@@ -766,9 +765,6 @@ fn lane_outcome(
         o = "unrated";
         c = end.to_string();
     } else if ends.unrated_cause(&c) {
-        o = "unrated";
-    }
-    if o == "failed" && end.is_empty() && item_from == "canary" {
         o = "unrated";
     }
     let why = match o {
@@ -800,8 +796,7 @@ fn trainee_outcome(
     if trainee_run == run || !matches!(review_fix, "none" | "small") {
         return None;
     }
-    lane_outcome(ends, trainee_run, "review", to, status, end, "", "", "")
-        .filter(|(o, _, _)| o == "ok")
+    lane_outcome(ends, trainee_run, "review", to, status, end, "", "").filter(|(o, _, _)| o == "ok")
 }
 
 /// The cause a move files: the one its mover passed, else `deferred` for an item put back in the queue behind an
@@ -863,7 +858,6 @@ pub(super) fn report(s: &Setting, m: &Move, mv: &Moved, ends: &Ends) -> PathBuf 
         &mv.end,
         cause,
         &lane_note(&dest),
-        &store::field(&dest, "from"),
     );
     if let Some((o, c, why)) = filed {
         file_lane(&mv.run, &o, &c, &why);
@@ -1282,24 +1276,21 @@ mod tests {
     #[test]
     fn lane_outcomes_file_as_the_bash_filed_them() {
         let e = ends();
-        let of = |from: &str, to: &str, st: &str, end: &str, cause: &str, item: &str| {
-            lane_outcome(&e, "r1", from, to, st, end, cause, "the gate was red", item)
+        let of = |from: &str, to: &str, st: &str, end: &str, cause: &str| {
+            lane_outcome(&e, "r1", from, to, st, end, cause, "the gate was red")
         };
         let t = |o: &str, c: &str, w: &str| Some((o.to_string(), c.to_string(), w.to_string()));
         assert_eq!(
-            lane_outcome(&e, "", "running", "done", "ok", "", "", "", ""),
+            lane_outcome(&e, "", "running", "done", "ok", "", "", ""),
             None
         );
+        assert_eq!(of("running", "done", "ok", "", ""), t("ok", "close", ""));
         assert_eq!(
-            of("running", "done", "ok", "", "", ""),
-            t("ok", "close", "")
-        );
-        assert_eq!(
-            of("running", "done", "failed", "", "", ""),
+            of("running", "done", "failed", "", ""),
             t("failed", "close", "the gate was red")
         );
         assert_eq!(
-            of("running", "done", "failed", "stopped", "", ""),
+            of("running", "done", "failed", "stopped", ""),
             t(
                 "failed",
                 "close",
@@ -1307,32 +1298,28 @@ mod tests {
             )
         );
         assert_eq!(
-            of("running", "done", "failed", "", "", "canary"),
-            t("unrated", "close", "")
-        );
-        assert_eq!(
-            of("running", "done", "cancelled", "", "", ""),
+            of("running", "done", "cancelled", "", ""),
             t("unrated", "cancel", "")
         );
         assert_eq!(
-            of("running", "queued", "", "", "", ""),
+            of("running", "queued", "", "", ""),
             t("redo", "requeue", "")
         );
         assert_eq!(
-            of("review", "queued", "", "", "fix-ci", ""),
+            of("review", "queued", "", "", "fix-ci"),
             t("redo", "fix-ci", "")
         );
         assert_eq!(
-            of("running", "queued", "", "", "land", ""),
+            of("running", "queued", "", "", "land"),
             t("unrated", "land", "")
         );
         assert_eq!(
-            of("running", "queued", "", "handoff", "", ""),
+            of("running", "queued", "", "handoff", ""),
             t("unrated", "handoff", "")
         );
-        assert_eq!(of("queued", "running", "", "", "", ""), None);
-        assert_eq!(of("running", "review", "", "handoff", "", ""), None);
-        assert_eq!(of("queued", "queued", "", "", "", ""), None);
+        assert_eq!(of("queued", "running", "", "", ""), None);
+        assert_eq!(of("running", "review", "", "handoff", ""), None);
+        assert_eq!(of("queued", "queued", "", "", ""), None);
     }
 
     // ar-12188: a run's own move to queued behind an at: hold is a by-design deferral, not a redo.
@@ -1346,7 +1333,7 @@ mod tests {
         let cause = dc("queued", "", "urgent at:2099-12-31T09:00");
         assert_eq!(cause, "deferred");
         assert_eq!(
-            lane_outcome(&e, "r1", "running", "queued", "", "", cause, "", ""),
+            lane_outcome(&e, "r1", "running", "queued", "", "", cause, ""),
             Some(("unrated".into(), "deferred".into(), String::new()))
         );
         // no hold, a stale or unreadable hold (a run that died after its time), a named cause, another destination
@@ -1356,7 +1343,7 @@ mod tests {
         assert_eq!(dc("queued", "fix-ci", "at:2099-12-31T09:00"), "fix-ci");
         assert_eq!(dc("review", "", "at:2099-12-31T09:00"), "");
         assert_eq!(
-            lane_outcome(&e, "r1", "running", "queued", "", "", "", "", ""),
+            lane_outcome(&e, "r1", "running", "queued", "", "", "", ""),
             Some(("redo".into(), "requeue".into(), String::new()))
         );
     }
@@ -1389,7 +1376,7 @@ mod tests {
     fn a_requeue_is_rated_by_its_end_then_by_its_cause() {
         let e = ends();
         let back = |end: &str, cause: &str| {
-            lane_outcome(&e, "r1", "running", "queued", "", end, cause, "", "")
+            lane_outcome(&e, "r1", "running", "queued", "", end, cause, "")
         };
         let t = |o: &str, c: &str, w: &str| Some((o.to_string(), c.to_string(), w.to_string()));
         // ar-4725, ar-7426: an unrated end outranks the mover's cause; a cause that is no model's miss

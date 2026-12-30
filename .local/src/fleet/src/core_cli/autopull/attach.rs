@@ -1,0 +1,243 @@
+//! The attach steps every pass runs once, moved or not: each says one line when it changed something
+//! or failed, and nothing otherwise; a failure's whole report goes to the log.
+
+use std::path::PathBuf;
+
+use agent_core::paths::executable;
+use std::process::Command;
+
+use super::{capped, merged, quiet, units, Ctx};
+
+/// The step names `attach` takes, in the order a pass runs them.
+pub(super) const STEPS: &[&str] = &["missing", "wanted", "skills", "runners", "timers"];
+
+/// A guard on a hung deploy, never a budget.
+const DEPLOY_SECS: u64 = 120; // mechanism: a guard on a hung deploy
+
+pub(super) fn step(c: &Ctx, name: &str) {
+    match name {
+        "missing" => missing(c),
+        "wanted" => {
+            units::wanted(c, "timers.target", ".timer");
+            // Path units only from default.target.wants: a wanted service there (llama-server) is
+            // heavy and may be down on purpose.
+            units::wanted(c, "default.target", ".path");
+        }
+        "skills" => skills(c),
+        "runners" => units::runners(c),
+        "timers" => timers(c),
+        _ => {}
+    }
+}
+
+/// `$<var>`, else the public checkout's own copy of `rel`, so a pull that changed it runs the new one.
+fn tool(c: &Ctx, var: &str, rel: &str) -> PathBuf {
+    crate::env_set(var)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| c.public.join(rel))
+}
+
+/// Lines of `out` starting with any of `heads`.
+fn count(out: &str, heads: &[&str]) -> usize {
+    out.lines()
+        .filter(|l| heads.iter().any(|h| l.starts_with(h)))
+        .count()
+}
+
+/// What `dotfiles-deploy --apply --missing` linked or pruned, as the line says it.
+fn missing_what(n: usize, m: usize) -> String {
+    let linked = (n > 0).then(|| format!("linked {n} missing file(s) into $HOME"));
+    let pruned = (m > 0).then(|| format!("pruned {m} dangling link(s)"));
+    [linked, pruned]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A move can add a tracked file and stow never runs on pull, so link every deploy path (both
+/// checkouts) that resolves to nothing; then the user manager reload and the units whose file is back.
+/// The bash runs this step at a build's priority (idle_argv), so the deploy yields to sessions.
+fn missing(c: &Ctx) {
+    let deploy = tool(c, "DOTFILES_DEPLOY", ".local/bin/dotfiles-deploy");
+    // The manager check needs no deploy, so a host without one still reloads a stale unit.
+    if !executable(&deploy) {
+        units::manager(c, "");
+        return;
+    }
+    let (rc, out) = merged(&mut capped(
+        DEPLOY_SECS,
+        &deploy.to_string_lossy(),
+        &["--apply", "--missing"],
+    ));
+    let n = count(&out, &["  linked ", "  relinked "]);
+    let m = count(&out, &["  pruned "]);
+    if rc != 0 {
+        c.report("dotfiles-deploy --apply --missing", rc, &out);
+        c.announce(&format!(
+            "~: linked {n} missing file(s), then dotfiles-deploy --apply --missing failed (exit {rc}); {}",
+            c.report_in()
+        ));
+    } else if n > 0 || m > 0 {
+        c.announce(&format!(
+            "~: {} (dotfiles-deploy --apply --missing)",
+            missing_what(n, m)
+        ));
+    }
+    units::manager(c, &out);
+    // After the reload: a unit a pull stopped, its file back since (it moved between the checkouts).
+    units::back_units(c);
+}
+
+/// Stow ignores .claude/skills, so skill-deploy runs beside the deploy. Idempotent and quiet, so a
+/// skill a hand pull left unlinked heals too. A failure names its skills, a CONFLICT skill-deploy
+/// will not resolve for us.
+fn skills(c: &Ctx) {
+    let sd = tool(c, "DOTFILES_SKILL_DEPLOY", ".local/bin/skill-deploy");
+    if !executable(&sd) {
+        return;
+    }
+    let (rc, out) = merged(&mut capped(
+        DEPLOY_SECS,
+        &sd.to_string_lossy(),
+        &["--quiet"],
+    ));
+    let n = count(&out, &["LINKED ", "RELINKED ", "REMOVED "]);
+    if rc != 0 {
+        c.report("skill-deploy --quiet", rc, &out);
+        let names: Vec<&str> = out
+            .lines()
+            .filter_map(|l| {
+                let mut f = l.split_whitespace();
+                matches!(f.next(), Some("CONFLICT" | "FAILED"))
+                    .then(|| f.next())
+                    .flatten()
+            })
+            .collect();
+        let on = if names.is_empty() {
+            String::new()
+        } else {
+            format!(" on: {}", names.join(" "))
+        };
+        c.announce(&format!(
+            "~: updated {n} skill link(s), then skill-deploy failed (exit {rc}){on}; {}",
+            c.report_in()
+        ));
+    } else if n > 0 {
+        c.announce(&format!(
+            "~: updated {n} skill link(s) in ~/.claude/skills (skill-deploy)"
+        ));
+    }
+}
+
+/// A conf that lands is not armed until `agentctl reload` writes its timer, and nothing else in a
+/// landing runs one: mkt-drafts and store-sales merged and never fired (2026-11-17). `reload
+/// --if-stale` owns which timer lags and is silent when none does. It waits while a tracked front has
+/// no binary still to be built: agentctl runs on the fleet fronts, so the after round that builds it
+/// reloads. A host with no systemctl (macOS) has no timer to arm, and the reload there died at its
+/// daemon-reload, exit 127, every pass (mac-mini, ar-11534).
+fn timers(c: &Ctx) {
+    if !units::has_systemctl() || crate::which("agentctl").is_none() {
+        return;
+    }
+    if let Some(front) = dangling_front(c) {
+        c.log(&format!(
+            "agentctl reload --if-stale waits: the front {front} has no binary yet, the after round that builds it reloads"
+        ));
+        return;
+    }
+    let (rc, out) = merged(&mut capped(
+        DEPLOY_SECS,
+        "agentctl",
+        &["reload", "--if-stale"],
+    ));
+    if rc == 0 && out.is_empty() {
+        return;
+    }
+    c.report("agentctl reload --if-stale", rc, &out);
+    if rc == 0 {
+        let first = out
+            .lines()
+            .next()
+            .and_then(|l| l.strip_prefix("agentctl: "))
+            .unwrap_or("");
+        c.announce(&format!("~: {first}, reloaded"));
+    } else {
+        c.announce(&format!(
+            "~: agentctl reload --if-stale failed (exit {rc}), a timer may lag its conf; {}",
+            c.report_in()
+        ));
+    }
+}
+
+/// Whether a failed file's row says `bin` failed at `rev`: "<rev> <when> <bin>...".
+fn failed_at(rows: &str, rev: &str, bin: &str) -> bool {
+    rows.lines().any(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        f.first() == Some(&rev) && f.iter().skip(2).any(|b| *b == bin)
+    })
+}
+
+/// The first tracked `.local/bin` front, at the public checkout's HEAD, whose binary is missing and
+/// still to be built. A front whose build failed at HEAD (a staged or after round's failed file) or a
+/// host with no cargo builds nothing to wait for, so it never holds the reload.
+fn dangling_front(c: &Ctx) -> Option<String> {
+    let mut git = Command::new("git");
+    git.arg("-C")
+        .arg(&c.public)
+        .args(["rev-parse", "-q", "--verify", "HEAD^{commit}"]);
+    let (ok, rev) = quiet(&mut git);
+    let rev = rev.trim();
+    if !ok || rev.is_empty() {
+        return None;
+    }
+    if crate::which("cargo").is_none() && !executable(&c.home.join(".cargo/bin/cargo")) {
+        return None;
+    }
+    let rows: String = [c.build_dir.join("failed"), c.build_dir.join("after/failed")]
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(f).ok())
+        .collect::<Vec<_>>()
+        .join("\n");
+    super::crates::crate_links_at(&c.public, rev)
+        .into_iter()
+        .find(|(_, t)| !t.exists() && { !failed_at(&rows, rev, &super::base(t)) })
+        .map(|(name, _)| name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_missing_line_names_what_it_linked_and_pruned() {
+        assert_eq!(missing_what(2, 0), "linked 2 missing file(s) into $HOME");
+        assert_eq!(
+            missing_what(1, 3),
+            "linked 1 missing file(s) into $HOME, pruned 3 dangling link(s)"
+        );
+        assert_eq!(missing_what(0, 1), "pruned 1 dangling link(s)");
+    }
+
+    #[test]
+    fn counts_read_line_heads_only() {
+        let out = "  linked ~/a\n  linked ~/b\nnot   linked\n  pruned ~/c";
+        assert_eq!(count(out, &["  linked "]), 2);
+        assert_eq!(
+            count(
+                "LINKED a\nRELINKED b\nREMOVED c\nOK d",
+                &["LINKED ", "RELINKED ", "REMOVED "]
+            ),
+            3
+        );
+    }
+
+    #[test]
+    fn a_front_failed_at_this_rev_holds_nothing() {
+        let rows = "abc 1700000000 agent-queue hub\ndef 1700000001 agentctl";
+        assert!(failed_at(rows, "abc", "hub"));
+        assert!(!failed_at(rows, "abc", "agentctl"));
+        assert!(!failed_at(rows, "abc", "1700000000"));
+        assert!(failed_at(rows, "def", "agentctl"));
+    }
+}

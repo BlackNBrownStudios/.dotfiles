@@ -252,7 +252,7 @@ panel_assert_no_truecolor() {
 # <max>, or fewer (a migrated panel must lower the number, or the ratchet stops ratcheting).
 #
 # Scans every kind EXCEPT rust-bin. Scoping this to kind=script would silently exempt
-# servers.sh and tags.sh -- two of the largest panels -- purely because they are reached
+# tmx and tags.sh -- two of the largest panels -- purely because they are reached
 # through a .local/bin alias, which has nothing to do with whether their source conforms.
 panel_ratchet() {
   local max="$1" label="$2" fn="$3"
@@ -262,7 +262,7 @@ panel_ratchet() {
     "$fn" "$path" || offenders+=("$path")
   done < <(panel_rows)
 
-  # Uniq: a script bound to two keys (servers.sh is S and H) must count once.
+  # Uniq: a script bound to two keys (tmx is S and H) must count once.
   n="$(printf '%s\n' "${offenders[@]+"${offenders[@]}"}" | sort -u | grep -c . || true)"
 
   if [ "$n" -gt "$max" ]; then

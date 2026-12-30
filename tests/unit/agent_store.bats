@@ -175,14 +175,14 @@ reg() {
 }
 
 @test "settings.json, whose permission globs cannot call a helper, is left out of the paths count but not of --names" {
-  mkdir -p "$R/.claude"
-  printf '{"deny": ["Edit(~/.agent/holds/**)", "Edit(~/.agent/nostore/**)"]}\n' >"$R/.claude/settings.json"
+  mkdir -p "$R/.claude/fleet"
+  printf '{"deny": ["Edit(~/.agent/holds/**)", "Edit(~/.agent/nostore/**)"]}\n' >"$R/.claude/fleet/settings.json"
   stage
   run "$CHECK" files --root "$R"
-  refute_output --partial ".claude/settings.json"
+  refute_output --partial ".claude/fleet/settings.json"
   run "$CHECK" check --names --root "$R"
   assert_failure
-  assert_output --partial "nostore: spelled in .claude/settings.json"
+  assert_output --partial "nostore: spelled in .claude/fleet/settings.json"
 }
 
 @test "a store name the code spells but the registry lacks fails --names, in any spelling" {

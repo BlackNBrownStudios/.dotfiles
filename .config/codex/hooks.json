@@ -4,7 +4,7 @@
       {
         "matcher": "startup|resume|compact",
         "hooks": [
-          { "type": "command", "command": "bash $HOME/.config/shared-hooks/session-preflight.sh", "timeout": 30 }
+          { "type": "command", "command": "$HOME/.local/bin/sessions preflight", "timeout": 30 }
         ]
       }
     ],

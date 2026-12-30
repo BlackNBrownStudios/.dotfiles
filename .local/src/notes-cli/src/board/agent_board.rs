@@ -1,7 +1,9 @@
-//! [`FeedRow::on_agent_board`]: the rows the tiers line's Today counts, the hub's AGENTS chip.
+//! [`FeedRow::on_agent_board`]: the agent rows dispatch groups. [`FeedRow::unstarted`]: those the tiers line's
+//! Open counts, the hub's OPEN tile.
 
 use super::{totals_of, FeedProject, FeedRow, Totals};
-use agent_core::board_count::{count, place, record_file, BoardCount, Counted, Record};
+use agent_core::board_count::{count, place, record_file, unstarted, BoardCount, Counted, Record};
+use agent_core::board_feed::tiers;
 
 impl FeedRow {
     /// Open, and its `#at/` gate is still ahead ([`crate::at_gate::feed_label`]): dispatch cannot
@@ -10,22 +12,32 @@ impl FeedRow {
         self.state == "open" && self.held_until.is_some()
     }
 
-    /// On the agent board the tiers line's Today counts: an agent-lane row, open or doing, never
-    /// an epic (a row the sweep lays out in `epics`). A row that cannot start yet, held to a date or
-    /// parked, is on it, and [`sort`] says why it waits. The hub's AGENTS chip lists the same rows
-    /// (hub-core `tasks::Row::in_state("agents")`); hub-core cannot link this crate, so
-    /// `tests/fixtures/agent-board.tsv` pins both rules to one table.
+    /// On the agent board: an agent-lane row, open or doing, never
+    /// an epic. A row that cannot start yet, held to a date, parked or in its sheet's `## Waiting`
+    /// ([`FeedProject`]'s `waiting`), is on it, and [`sort`] says why it waits. The hub
+    /// has the same rule (hub-core `tasks::Row::on_agent_board`); hub-core cannot link this
+    /// crate, so `tests/fixtures/agent-board.tsv` pins both rules to one table.
     pub(super) fn on_agent_board(&self) -> bool {
-        self.owner == Some("agent") && self.state != "done" && self.section != Some("epics")
+        self.owner == Some("agent")
+            && self.state != "done"
+            && self.r#type.as_deref() != Some("epic")
+    }
+
+    /// An agent-board row nobody has started, what the tiers line's Open and the hub's OPEN tile count.
+    pub(super) fn unstarted(&self) -> bool {
+        self.on_agent_board() && unstarted(self.state, self.group.as_ref())
     }
 
     /// Counted in the feed's `totals.open`: a human-lane row that is open or doing, never an
-    /// epic nor held, or an agent-lane row [`Self::on_agent_board`] passes, so `open` is
-    /// `agent + human` by these two rules and no row is in one count and not the other.
+    /// epic, held to a date nor in `## Waiting`, or an agent-lane row [`Self::on_agent_board`] passes,
+    /// started or not.
     pub(super) fn on_board(&self) -> bool {
         match self.owner {
             Some("human") => {
-                self.state != "done" && self.r#type.as_deref() != Some("epic") && !self.held()
+                self.state != "done"
+                    && self.r#type.as_deref() != Some("epic")
+                    && self.section != Some("waiting")
+                    && !self.held()
             }
             Some("agent") => self.on_agent_board(),
             _ => false,
@@ -34,19 +46,46 @@ impl FeedRow {
 }
 
 /// The feed's totals, its agent board sorted by the record dispatch last wrote on this machine.
-pub(super) fn totals(rows: &mut [FeedRow], projects: &[FeedProject]) -> Totals {
+pub(super) fn totals(rows: &mut [FeedRow], projects: &mut [FeedProject]) -> Totals {
     let record = Record::read(&record_file(), chrono::Local::now().timestamp());
+    let board = sort(rows, projects, record.as_ref());
+    recount(rows, projects);
     Totals {
-        board: Some(sort(rows, record.as_ref())),
+        board: Some(board),
         ..totals_of(rows, projects)
     }
 }
 
-/// Give each row of the agent board its group from dispatch's record and count them, the feed's
-/// `totals.board`.
-pub(super) fn sort(rows: &mut [FeedRow], record: Result<&Record, &String>) -> BoardCount {
+/// Each project's Open again, now that its rows have their groups, so the projects add up to the total.
+fn recount(rows: &[FeedRow], projects: &mut [FeedProject]) {
+    for p in projects {
+        let w = &p.wire;
+        let own = |r: &&FeedRow| {
+            r.profile == w.profile && r.project.as_deref() == Some(w.project.as_str())
+        };
+        let open = (rows.iter().filter(own).chain(&p.waiting))
+            .filter(|r| r.unstarted())
+            .count();
+        let epics = (w.epic_open, w.epic_backlog);
+        let words = tiers(w.sprint.unwrap_or_default(), open, epics);
+        p.wire.agent_open = open;
+        p.wire.tiers = Some(words);
+    }
+}
+
+/// Give each row of the agent board, `projects`' waiting rows included, its group from dispatch's
+/// record and count them, the feed's `totals.board`.
+pub(super) fn sort(
+    rows: &mut [FeedRow],
+    projects: &mut [FeedProject],
+    record: Result<&Record, &String>,
+) -> BoardCount {
     let by = record.ok().map(Record::by_row);
-    for r in rows.iter_mut().filter(|r| r.on_agent_board()) {
+    let waiting = projects.iter_mut().flat_map(|p| &mut p.waiting);
+    let mut board: Vec<&mut FeedRow> = (rows.iter_mut().chain(waiting))
+        .filter(|r| r.on_agent_board())
+        .collect();
+    for r in &mut board {
         let (project, id) = (r.project.as_deref(), r.id.as_deref());
         r.group = place(
             r.state == "doing",
@@ -55,9 +94,8 @@ pub(super) fn sort(rows: &mut [FeedRow], record: Result<&Record, &String>) -> Bo
             by.as_ref(),
         );
     }
-    let board = rows.iter().filter(|r| r.on_agent_board());
     count(
-        board.map(|r| Counted {
+        board.iter().map(|r| Counted {
             project: r.project.as_deref().unwrap_or_default(),
             id: r.id.as_deref().unwrap_or_default(),
             text: &r.text,
@@ -71,10 +109,10 @@ pub(super) fn sort(rows: &mut [FeedRow], record: Result<&Record, &String>) -> Bo
 mod tests {
     use super::super::tests::{sheet, write_agent_sheet};
     use super::super::*;
-    use super::sort;
+    use super::{recount, sort};
     use agent_core::board_count::Record;
 
-    // Today is the AGENTS chip's count: hub-core cannot link this crate, so both suites read one
+    // Open is the OPEN tile's count: hub-core cannot link this crate, so both suites read one
     // table (`tests/fixtures/agent-board.tsv`) and pin their rule to it.
     #[test]
     fn on_agent_board_matches_the_shared_agent_board_fixture() {
@@ -115,8 +153,8 @@ mod tests {
             let t = totals_of(std::slice::from_ref(&row), &[]);
             assert_eq!(
                 t.agent,
-                usize::from(want == "1"),
-                "Today counts the same: {l}"
+                usize::from(want == "1" && mark != "/"),
+                "Open counts the same, less a row started: {l}"
             );
             n += 1;
         }
@@ -154,8 +192,8 @@ mod tests {
         let t = totals_of(&rows, std::slice::from_ref(&proj));
         assert_eq!(
             (t.open, t.human, t.agent, t.doing),
-            (4, 1, 3, 1),
-            "dm-2 to dm-5: the held human row alone is out"
+            (4, 1, 2, 1),
+            "dm-2 to dm-5: the held human row alone is out, and dm-4 is started, so no open agent row"
         );
         // Negative control: the date reached, the row counts again (the gate is read, never stored).
         let later = chrono::NaiveDate::from_ymd_opt(2026, 11, 21).unwrap();
@@ -170,9 +208,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // The count the bar, the hub and agent-web draw is made here, over the rows the AGENTS chip lists.
-    #[test]
-    fn the_board_is_sorted_by_dispatchs_record_and_adds_up_to_its_open_rows() {
+    /// A project whose agent sheet has a row for each group, and a `## Waiting` with one row per owner.
+    fn sorted_sheet() -> std::path::PathBuf {
         let dir = sheet(
             "feed-sorted",
             "# demo\nVersion: v0.3.0\n\n## Tasks\n- [ ] fix(ui): a human row <!-- id:dm-1 -->\n",
@@ -185,34 +222,66 @@ mod tests {
              - [ ] fix(ui): filed since the pass <!-- id:dm-5 -->\n\
              - [ ] fix(ui): can start <!-- id:dm-6 -->\n",
         );
+        let path = dir.join("README.md");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let waiting = "## Waiting\n\
+             - [ ] fix(ui): behind a cancelled question #ask/k1 #owner/agent <!-- id:dm-7 -->\n\
+             - [ ] fix(ui): the human's, waiting #ask/k2 <!-- id:dm-8 -->\n\n## Tasks\n";
+        std::fs::write(&path, text.replacen("## Tasks\n", waiting, 1)).unwrap();
+        dir
+    }
+
+    // The count the bar, the hub and agent-web draw is made here, over the rows the OPEN tile lists.
+    #[test]
+    fn the_board_is_sorted_by_dispatchs_record_and_adds_up_to_its_open_rows() {
+        let dir = sorted_sheet();
         let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
-        let (_, mut rows) = feed_for_dir("bnb", "demo", &dir, today);
+        let (proj, mut rows) = feed_for_dir("bnb", "demo", &dir, today);
+        let mut projects = [proj];
         let record: Record = serde_json::from_str(
             r#"{"as_of":100,"rows":[
                 {"project":"demo","key":"dm-2","group":"blocked","reason":"row","on":"dm-6"},
                 {"project":"demo","key":"dm-3","group":"scheduled","reason":"date","on":"2026-11-20/0900"},
                 {"project":"demo","key":"dm-4","group":"ready","reason":"","on":""},
-                {"project":"demo","key":"dm-6","group":"ready","reason":"","on":""}]}"#,
+                {"project":"demo","key":"dm-6","group":"ready","reason":"","on":""},
+                {"project":"demo","key":"dm-7","group":"blocked","reason":"ask","on":"k1"}]}"#,
         )
         .unwrap();
-        let b = sort(&mut rows, Ok(&record));
-        assert_eq!((b.started, b.not_started), (1, 4));
+        let b = sort(&mut rows, &mut projects, Ok(&record));
+        recount(&rows, &mut projects);
+        assert_eq!(
+            projects[0].wire.agent_open, 5,
+            "a project counts as the total does"
+        );
+        assert_eq!(b.open, 5, "dm-4 is started");
         assert_eq!(
             b.words().unwrap(),
-            "1 ready, 1 blocked, 1 scheduled, 1 not sorted yet",
-            "a date and an unmet row is blocked, not scheduled"
+            "2 ready, 2 blocked, 1 scheduled, 1 started",
+            "a row filed since the pass is ready, one behind a cancelled question is blocked"
         );
+        let t = totals_of(&rows, &projects);
         assert_eq!(
-            b.started + b.not_started,
-            totals_of(&rows, &[]).agent,
-            "the groups are the board's open rows"
+            (t.agent, t.human),
+            (5, 1),
+            "a waiting human row is in no count"
         );
-        assert_eq!(b.sorted.unwrap().next[0].title, "fix(ui): dated");
+        let sorted = b.sorted.unwrap();
+        assert_eq!(
+            sorted.ready + sorted.blocked + sorted.scheduled,
+            t.agent,
+            "the three groups add up to the open rows, the waiting one among them"
+        );
+        assert_eq!(sorted.dates[0].title, "fix(ui): dated");
+        let stuck = projects[0]
+            .waiting
+            .iter()
+            .find(|r| r.id.as_deref() == Some("dm-7"));
+        assert_eq!(stuck.unwrap().group.as_ref().unwrap().group, "blocked");
         let human = rows.iter().find(|r| r.owner == Some("human")).unwrap();
         assert_eq!(human.group, None, "a human row is in no group");
         // Negative control: no record to read is no count, never 0.
-        let gone = sort(&mut rows, Err(&"not read".to_string()));
-        assert_eq!((gone.not_started, gone.sorted), (4, None));
+        let gone = sort(&mut rows, &mut projects, Err(&"not read".to_string()));
+        assert_eq!((gone.open, gone.sorted), (5, None));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

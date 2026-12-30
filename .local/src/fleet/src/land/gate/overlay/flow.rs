@@ -217,6 +217,29 @@ impl Fx {
         g(&self.public, &["commit", "-qm", file]);
     }
 
+    /// Public main and the PR head take `.local/bin/NAME`, then the head deletes it, as #7484 deleted
+    /// agentctl-inbox-triage.
+    fn head_deletes_bin(&self, name: &str) {
+        let (p, bin) = (&self.public, format!(".local/bin/{name}"));
+        g(p, &["checkout", "-q", "main"]);
+        exe(&format!("{p}/{bin}"), "#!/bin/sh\n");
+        g(p, &["add", "-A"]);
+        g(p, &["commit", "-qm", "the tool"]);
+        g(p, &["push", "-q", "origin", "HEAD:main"]);
+        g(p, &["checkout", "-q", "pr-42"]);
+        g(p, &["merge", "-q", "--no-edit", "main"]);
+        g(p, &["rm", "-q", &bin]);
+        g(p, &["commit", "-qm", "deletes the tool"]);
+    }
+
+    /// Private main takes FILE holding BODY.
+    fn private_main_has(&self, file: &str, body: &str) {
+        put(&format!("{}/{file}", self.private), body);
+        g(&self.private, &["add", "-A"]);
+        g(&self.private, &["commit", "-qm", file]);
+        g(&self.private, &["push", "-q", "origin", "HEAD:main"]);
+    }
+
     /// The overlay gate alone on the PR's head, and what it said.
     fn land(&mut self) -> (Gate, Vec<String>) {
         self.c.head = g(&self.public, &["rev-parse", "HEAD"]);
@@ -394,6 +417,87 @@ fn once_the_private_row_is_on_private_main_the_head_lands_and_the_clones_are_gon
         "{said}"
     );
     assert!(f.clones_gone());
+}
+
+/// A runner conf that runs `tool` from its COMMAND, the private half #7484 needed on main first.
+const CONF: &str = ".config/agentctl/agents/tool.conf";
+
+#[test]
+fn a_head_that_deletes_a_command_a_private_conf_and_script_still_run_is_refused_naming_both() {
+    // ar-12262
+    let mut f = Fx::new("ov-calls");
+    f.private_main("a\nb\n");
+    f.private_main_has(
+        CONF,
+        "# tool runs the sweep\nCOMMAND=\"$HOME/.local/bin/tool --watch\"\n",
+    );
+    f.private_main_has(
+        ".local/bin/caller",
+        "#!/bin/sh\n\"$HOME/.local/bin/tool\" --backlog || true\n",
+    );
+    f.head_deletes_bin("tool");
+    let why = f.refused();
+    for caller in [CONF, ".local/bin/caller"] {
+        assert!(
+            why.contains(&format!("calls: private {caller} runs .local/bin/tool")),
+            "{why}"
+        );
+    }
+    assert!(
+        why.contains("no open Forgejo .dotfiles-private PR names hc-x"),
+        "{why}"
+    );
+}
+
+#[test]
+fn the_same_deletion_lands_once_the_private_half_is_on_main() {
+    let mut f = Fx::new("ov-calls-landed");
+    f.private_main("a\nb\n");
+    // The private half: the conf runs the new verb, and only a comment still names the old command.
+    f.private_main_has(
+        CONF,
+        "# was .local/bin/tool\nCOMMAND=\"$HOME/.local/bin/notes sweep --watch\"\n",
+    );
+    f.head_deletes_bin("tool");
+    assert!(f.passed().contains("the queue doc suites pass with #42"));
+}
+
+#[test]
+fn a_deletion_whose_private_pr_calls_the_replacement_the_head_adds_lands_public_first() {
+    // Review of ar-12262: the private half calls the new command, so it cannot go first onto a public main without it.
+    let mut f = Fx::new("ov-calls-both");
+    f.private_main("a\nb\n");
+    f.private_main_has(CONF, "COMMAND=\"$HOME/.local/bin/tool --watch\"\n");
+    f.head_deletes_bin("tool");
+    f.head_has(".local/bin/tool2", "#!/bin/sh\n");
+    g(&f.private, &["checkout", "-qb", "to-tool2"]);
+    put(
+        &format!("{}/{CONF}", f.private),
+        "COMMAND=\"$HOME/.local/bin/tool2 --watch\"\n",
+    );
+    g(&f.private, &["commit", "-qam", "runs tool2"]);
+    g(
+        &f.private,
+        &["push", "-q", "origin", "HEAD:refs/pull/11/head"],
+    );
+    g(&f.private, &["checkout", "-q", "main"]);
+    f.private_pr(11);
+    let said = f.passed();
+    assert!(said.contains("each need the other"), "{said}");
+    assert!(
+        said.contains("agent-land 11 --repo kblack0610/.dotfiles-private"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_deleted_command_the_private_bin_still_has_holds_nothing() {
+    let mut f = Fx::new("ov-calls-private-bin");
+    f.private_main("a\nb\n");
+    f.private_main_has(CONF, "COMMAND=\"$HOME/.local/bin/tool --watch\"\n");
+    f.private_main_has(".local/bin/tool", "#!/bin/sh\n");
+    f.head_deletes_bin("tool");
+    assert!(f.passed().contains("the queue doc suites pass with #42"));
 }
 
 #[test]

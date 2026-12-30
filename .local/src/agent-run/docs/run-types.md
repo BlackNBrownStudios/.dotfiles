@@ -1,10 +1,10 @@
 # Run-type profiles
 
-A run type is a kind of run the fleet starts, ends and scores: a claude session, codex, opencode, nim, ocfree, agy, a claude-cloud run, a canary, a trainee run, a raw call. Each is one entry in `.config/fleet-dispatch/run-types.json`. The end, requeue and outcome-scoring paths (ar-3981), the reap witness and a worker's ready check (ar-3937) read it, and fleet-bench keys its models table by it (ar-3982). The branches still in code are the rows of `.local/src/fleet-dispatch/docs/run-type-inventory.md` not marked `done`. `contract.md` in this folder says what a role means; this file says what a run type is.
+A run type is a kind of run the fleet starts, ends and scores: a claude session, codex, opencode, nim, ocfree, agy, a claude-cloud run, a canary (gone since ar-12044; its done items stay in the models window, so its mode stays until they age out), a trainee run, a raw call. Each is one entry in `.config/fleet-dispatch/run-types.json`. The end, requeue and outcome-scoring paths (ar-3981), the reap witness and a worker's ready check (ar-3937) read it, and fleet-bench keys its models table by it (ar-3982). The branches still in code are the rows of `.local/src/fleet-dispatch/docs/run-type-inventory.md` not marked `done`. `contract.md` in this folder says what a role means; this file says what a run type is.
 
 ## Run type and harness
 
-A harness is one launchable instance in `harnesses.json` (`claude-lazer`, `opencode-go`, `ocfree`, `codex`). A run type groups the harnesses that behave alike, so opencode holds `opencode` and `opencode-go`, and agy holds `agy` and `agy-claude`. A mode (`canary`, `trainee`) is not a harness: it is an item that wraps a harness run and is judged another way. `raw` is the agent-run harness `harnesses/raw.sh`, a plain chat call that dispatch never starts.
+A harness is one launchable instance in `harnesses.json` (`claude-lazer`, `opencode-go`, `ocfree`, `codex`). A run type groups the harnesses that behave alike, so opencode holds `opencode` and `opencode-go`, and agy holds `agy` and `agy-claude`. A mode (`canary`, `trainee`) is not a harness: it is an item that wraps a harness run and is judged another way. `raw` is the agentctl-run harness `.local/src/fleet/src/run/harness/raw.rs`, a plain chat call that dispatch never starts.
 
 ## Fields
 
