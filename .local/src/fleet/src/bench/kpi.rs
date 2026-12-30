@@ -8,7 +8,8 @@
 //! $t; older outcome lines have no runner field, and `_runner` is where headless runs are filed. The
 //! token KPIs are sums over the nightly token-usage snapshots of the whole days in the window, all
 //! sessions (start_context_median is the median of those days' first-turn medians, a
-//! hand_*_to_compact one median over every session they list), so a token lever gets the same kpi,
+//! hand_*_to_compact one median over every session they list, hand_compacted_share the compacted
+//! over all their hand sessions), so a token lever gets the same kpi,
 //! improve and effect verdicts as a process one. A canary session is an eval, not work: it leaves
 //! the human KPIs.
 //! The rework KPIs are shares of merged PRs (session_outcomes `run::rework`) that a fix rewrote within
@@ -34,7 +35,7 @@ const REWORK: [(&str, i64, &str); 2] = [
 ];
 
 /// Which way is better: -1 lower, 1 higher, 0 neither (sessions is volume, not quality).
-const BETTER: [(&str, i8); 22] = [
+const BETTER: [(&str, i8); 23] = [
     ("sessions", 0),
     ("merged_prs", 0),
     ("revert_rate", -1),
@@ -55,6 +56,7 @@ const BETTER: [(&str, i8); 22] = [
     ("compactions_per_session", -1),
     ("hand_prompts_to_compact", 1),
     ("hand_responses_to_compact", 0),
+    ("hand_compacted_share", -1),
     ("rework_candidate_7d", -1),
     ("rework_verified_30d", -1),
 ];

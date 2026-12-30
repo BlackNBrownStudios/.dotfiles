@@ -120,7 +120,8 @@ pub(super) fn ratios(tw: &[&Value]) -> Reads {
     rows.map(|(k, v, none)| (k.into(), read(v, none))).into()
 }
 
-/// The token KPIs over the sessions the snapshots list.
+/// The token KPIs over the sessions the snapshots list; the compacted share only over the snapshots
+/// that count both its hand sessions and those that compacted.
 pub(super) fn sessions(tw: &[&Value]) -> Reads {
     let hand = |k: &str| {
         let each = tw
@@ -132,14 +133,26 @@ pub(super) fn sessions(tw: &[&Value]) -> Reads {
         .filter(|v| v.as_f64().is_some())
         .collect();
     let compactions = per(tw, &["compactions"], &["sessions"]);
+    let (h_did, h_all) = (
+        ["hand_to_compact", "compacted"],
+        ["hand_to_compact", "sessions"],
+    );
+    let counted = |r: &&Value| r.dig(&h_did).as_f64().is_some() && r.dig(&h_all).as_f64().is_some();
+    let th: Vec<&Value> = tw.iter().copied().filter(counted).collect();
     let no_start = "no token-usage snapshot has a first-turn median";
     let no_session = "the token-usage snapshots count no session";
     let no_hand = "the token-usage snapshots list no hand-driven session that compacted";
+    let no_hand_session = "the token-usage snapshots count no hand-driven session";
     let rows = [
         ("start_context_median", json::median(start_med), no_start),
         ("compactions_per_session", compactions, no_session),
         ("hand_prompts_to_compact", hand("prompts"), no_hand),
         ("hand_responses_to_compact", hand("responses"), no_hand),
+        (
+            "hand_compacted_share",
+            per(&th, &h_did, &h_all),
+            no_hand_session,
+        ),
     ];
     rows.map(|(k, v, none)| (k.into(), read(v, none))).into()
 }
