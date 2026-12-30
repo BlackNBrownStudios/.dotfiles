@@ -141,6 +141,16 @@ const VIEW_PART = {
   field: (p) => kvLine(esc(p.label), viewRuns(p.runs)),
   fold: (p, open) => cfold(p.fold.key, esc(shownFull(p.name)), viewParts(p.parts, open), open),
   ctl: (p) => viewCtl(p),
+  // What each mark's hue stands for, the key to a lanes part.
+  legend: (p) => `<div class="cline">${legend(p.marks.map((m) => [m.name, viewHue(m.hue)]))}</div>`,
+  // Runs over a window as swimlanes, each segment in its mark's hue and opening its link.
+  lanes: (p) => {
+    const hue = Object.fromEntries(p.marks.map((m) => [m.key, viewHue(m.hue)]));
+    const lanes = p.lanes.map((l) => ({ ...l, label: shownFull(l.label), sub: shownFull(l.sub), segs: l.segs.map((s) => ({ ...s, title: shownFull(s.title), a: s.a * 1e3, b: s.b * 1e3 })) }));
+    return secHead("", shownFull(p.name), lanes.length || null, "", "h3") + (lanes.length
+      ? `<div class="panel">${swimlanes(lanes, p.t0 * 1e3, p.t1 * 1e3, (k) => hue[k] || viewHue())}</div>`
+      : `<div class="panel muted">${esc(shownFull(p.empty))}</div>`);
+  },
 };
 // `own` is drawn where the tab's own table sits (its tblTab's bar and rows).
 const viewPart = (p, open, own = "") => (p.kind === "table" && !p.pre && p.hint ? own
@@ -160,6 +170,12 @@ function viewSection(s, open, own = "") {
     { k, id: `sec-${s.id}`, open: phone ? !!(open && open[k]) : secOpen(open, k) });
 }
 
+// A page's leading section, its head the page's own (web-kit pageHead, ui.md rule 7).
+function viewLead(s, open) {
+  const h = s.head;
+  return h ? pageHead(s.id, shownFull(h.name), h.count, "", viewLevel(h)) + viewSays(h) + viewParts(s.parts, open) : viewSection(s, open);
+}
+
 // The sections of a page, each in its inner tab's group.
 const viewPage = (tab, sections, open) => sections.map((s) => innerWrap(tab, s.id, viewSection(s, open))).join("");
 
@@ -176,13 +192,14 @@ function viewSplit(d, id = "table") {
 
 // A page's table `x` as its tab's tblTab, made the first time a read holds it: its bar with its
 // state chips, its legend and its repaint; `find(id)` finds it in the newest read.
-function pageTable(x, tab, el, find, refresh, render) {
+// `under(row, n)` draws a row of its own under a row (a refused action's words), as viewRows does.
+function pageTable(x, tab, el, find, refresh, render, under) {
   if (VIEW_TABS.has(x.id)) return;
   VIEW_TABS.set(x.id, tblTab({
     chips: true, tab, id: x.id, el, pre: x.pre, hint: x.hint, state: { id: x.id }, refresh, render,
     table: () => { const f = find(x.id); return f && viewSummary(f); },
     wrap: (h) => `<div data-tbl="${x.pre}">${h}</div>`,
-    body: () => { const f = find(x.id); return f ? viewRows(f) : ""; },
+    body: () => { const f = find(x.id); return f ? viewRows(f, under) : ""; },
   }));
 }
 

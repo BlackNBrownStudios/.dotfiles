@@ -4,7 +4,8 @@
 //! version's page (`version`): the pipeline of a cut, the cuts, the rows and the apps of a version.
 //! An opened app's page (`app`): its stage, channels, history and builds, and its status (`status`):
 //! its Gatus checks with their uptime, days and latency, and its incidents. hub-tui draws them with
-//! `pagedraw.rs`, agent-web with `page.js`; Flow and Flags are still drawn by each hub.
+//! `pagedraw.rs`, agent-web with `page.js`. Timeline (`flow`) and Flags (`flags`) are described in
+//! their own files.
 
 use std::collections::HashMap;
 
@@ -1058,6 +1059,12 @@ fn apps_table(apps: &[AppRelease], q: &HashMap<String, String>) -> Section {
     );
     list(apps, q, it, cols, row)
 }
+
+mod flags;
+mod flow;
+
+pub use flags::{flags, flags_elsewhere};
+pub use flow::{flow, flow_read, FlowRead};
 
 #[cfg(test)]
 mod tests;
