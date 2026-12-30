@@ -198,6 +198,38 @@ fn a_row_shows_the_state_of_the_active_item_that_names_it() {
     assert_eq!(got, [Some("running"), None, None, None]);
 }
 
+#[test]
+fn a_row_worked_by_an_open_item_says_when_it_lands_over_its_forecast() {
+    let mut f = rows();
+    f.rows[0].id = Some("de-1".into());
+    f.rows[0].forecast = Some("2027-01-04".into());
+    f.rows[1].id = Some("de-2".into());
+    f.rows[1].forecast = Some("2027-01-04".into());
+    let item = |row: &str, lands: &str| crate::queue::Item {
+        row_id: Some(row.into()),
+        state: crate::queue::State::Queued,
+        lands: Some(lands.into()),
+        ..Default::default()
+    };
+    f.queue_states(&[
+        item("demo:de-1", "2000-01-01T00:00:00Z"),
+        item("demo:de-2", "no estimate"),
+    ]);
+    assert_eq!(f.rows[0].lands.as_deref(), Some("late"));
+    assert_eq!(f.rows[0].when(), "queued  late");
+    // No estimate leaves the forecast day standing, and shows only on a row with none.
+    assert!(
+        f.rows[1].when().starts_with("queued  ~"),
+        "{}",
+        f.rows[1].when()
+    );
+    f.rows[1].forecast = None;
+    assert_eq!(f.rows[1].when(), "queued  no estimate");
+    // A row with no item keeps the day its rank gives it.
+    f.rows[2].forecast = Some("2027-01-04".into());
+    assert!(f.rows[2].when().starts_with('~'), "{}", f.rows[2].when());
+}
+
 fn sprint(cut: Option<&str>, remaining: u32, rate: f64) -> SprintLine {
     SprintLine {
         profile: "bnb".into(),
