@@ -377,14 +377,15 @@ fn liveness_reach() -> Option<Vec<(String, String)>> {
     let mut reach = Vec::new();
     for n in names {
         for (c, text) in &confs {
-            let mut kv = live::conf_kv(text, &["NAME", "COMMAND"]);
+            // HOME read as `~`, so a home with a blank in it stays inside one word until each word
+            // is rooted below
+            let mut kv = agent_core::conf::kv(text, &["NAME", "COMMAND"], "~");
             let named = kv.remove("NAME").unwrap_or_default();
             if named != n && c.file_stem().is_none_or(|s| s.to_string_lossy() != n) {
                 continue;
             }
             reach.extend(repo_path(c));
             let cmd = kv.remove("COMMAND").unwrap_or_default();
-            io::say(&format!("p4-debug: n={n} named={named:?} cmd={cmd:?} home={home:?} reach={:?}", repo_path(c)));
             for w in cmd.split_whitespace() {
                 let w = w.replace("${HOME}", &home).replace("$HOME", &home);
                 let w = w
