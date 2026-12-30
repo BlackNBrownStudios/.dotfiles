@@ -1,95 +1,28 @@
 //! fleet-bench epics' document (native/epics_run.rs feeds it its reads):
-//! per project its flow counts, unlinked rows and plans, ETA accuracy and epics; per epic its brief,
-//! plans and phases, leaf rows, items, PRs, the derived step, an ETA for open work, the newest
-//! frozen baseline, on track or behind, and its score once landed.
-//!
-//! An open leaf whose item is on the forecast takes that item's end; the rest (the open leaves with
-//! no scheduled item, or the plan phases no active item carries, whichever is more) run one after
-//! another, after the agent queue drains, at the repo's phase pace. The baselines and the epic scores
-//! are read here (`read_baselines`, `read_scores`), and the ETA accuracy per basis is sample.rs's
-//! `accuracy` over every score. Bash keeps the reads that still run bash: the roadmaps, the plans, the
-//! queue items and the forecast (plan P197; the rest of epics_json is the plan's later phases).
+//! per project its flow counts, unlinked rows and plans, and epics; per epic its brief, plans and
+//! phases, leaf rows, items, PRs and the derived step. It gives no date: an epic estimate comes
+//! back only once a method passes a nightly score.
 
-use super::{kpi, sample};
+use super::kpi;
 use crate::clock;
 use crate::json::{self, Value};
 use crate::queue::owners::Item;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 /// What epics_json read: each project with its roadmap (`epic_projects`), every plan that names an
-/// epic (`epic_plans`), every queue item, the forecast's `.items` (null when there is none), the
-/// project map, the frozen baselines and epic scores of the project asked for (all with none), and
-/// the ETA accuracy per basis over every score.
+/// epic (`epic_plans`), every queue item and the project map.
 pub struct Input<'a> {
     pub t: i64,
     pub projects: &'a [Value],
     pub plans: &'a [Value],
     pub items: &'a [Value],
-    pub fc: &'a Value,
     pub map: &'a Value,
-    pub base: &'a [Value],
-    pub scores: &'a [Value],
-    pub acc: &'a [Value],
-}
-
-/// `of_project`: the lines of `text` that name `project` (all of them with none). A text filter
-/// ahead of the parse, as the jq read had: a row that holds the text elsewhere passes and is keyed
-/// out by the join.
-pub fn of_project(text: &str, project: Option<&str>) -> String {
-    match project {
-        None => text.to_string(),
-        Some(p) => {
-            let k = format!("\"project\":\"{p}\"");
-            text.lines()
-                .filter(|l| l.contains(&k))
-                .map(|l| format!("{l}\n"))
-                .collect()
-        }
-    }
-}
-
-/// The frozen baselines file's text; nothing when it cannot be read, as the redirect gave.
-pub fn read_baselines(f: &Path) -> String {
-    std::fs::read(f)
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default()
-}
-
-/// Every epic score, as `epic_scores` printed them: each project's `<dir>/<p>/epics/scores.jsonl`
-/// that is not empty, in name order.
-pub fn read_scores(dir: &Path) -> Result<String, String> {
-    let mut files: Vec<_> = match std::fs::read_dir(dir) {
-        Err(_) => return Ok(String::new()),
-        Ok(d) => d
-            .filter_map(Result::ok)
-            .map(|e| e.path().join("epics/scores.jsonl"))
-            .filter(|f| f.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
-            .collect(),
-    };
-    files.sort();
-    let mut out = String::new();
-    for f in files {
-        let b = std::fs::read(&f).map_err(|e| format!("{}: {e}", f.display()))?;
-        out.push_str(&String::from_utf8_lossy(&b));
-    }
-    Ok(out)
 }
 
 /// `split("/") | last`: none for the empty string, whose split is `[]`.
 fn last_seg(s: &str) -> Option<&str> {
     (!s.is_empty()).then(|| s.rsplit('/').next().unwrap_or(s))
-}
-
-/// A key as jq's `.key // ""` reads it, as text.
-fn or_empty(v: &Value, k: &str) -> String {
-    let x = v.at(k);
-    if x.truthy() {
-        x.text()
-    } else {
-        String::new()
-    }
 }
 
 /// `match("/([^/]*?\\.md)"; "g") | .captures[0].string`: each `/<name>.md` in `t`, to the first
@@ -154,52 +87,13 @@ fn unique_by_id<'v>(rows: impl IntoIterator<Item = &'v Value>) -> Vec<&'v Value>
     g.into_iter().filter_map(|g| g.first().copied()).collect()
 }
 
-/// jq's `max` over these values, null over none.
-fn max_of(v: impl IntoIterator<Item = Value>) -> Value {
-    v.into_iter()
-        .reduce(|a, b| if json::cmp(&b, &a).is_ge() { b } else { a })
-        .unwrap_or(Value::Null)
-}
-
 fn num(n: f64) -> Value {
     Value::Num(n)
-}
-
-fn sv(s: &str) -> Value {
-    Value::Str(s.into())
-}
-
-/// A baseline's or a score's `<project>/<epic>`.
-fn epic_key(v: &Value) -> String {
-    format!("{}/{}", v.at("project").text(), v.at("epic").text())
-}
-
-/// The newest frozen baseline of each `<project>/<epic>` with how many there are, `n`:
-/// `group_by([.project, .epic]) | map(sort_by(.made_epoch) | last + {n: length})`.
-fn newest_baselines(base: &[Value]) -> HashMap<String, Value> {
-    let mut newest: HashMap<String, (&Value, usize)> = HashMap::new();
-    for b in base {
-        let e = newest.entry(epic_key(b)).or_insert((b, 0));
-        e.1 += 1;
-        if json::cmp(b.at("made_epoch"), e.0.at("made_epoch")).is_ge() {
-            e.0 = b;
-        }
-    }
-    newest
-        .into_iter()
-        .map(|(k, (b, n))| {
-            let mut b = b.clone();
-            b.put("n", num(n as f64));
-            (k, b)
-        })
-        .collect()
 }
 
 /// The joins every project reads, made once (the old jq's keyed lookups: a scan per epic of every
 /// row and plan was most of the jq's 1.3 s over 335 epics, ar-7871).
 struct Shared<'a> {
-    t: i64,
-    fc: &'a Value,
     trackers: &'a Value,
     plans: &'a [Value],
     /// The items of each `<project>:<row>` they came from.
@@ -212,25 +106,18 @@ struct Shared<'a> {
     pe: HashMap<String, Vec<&'a Value>>,
     /// The file name of every plan read (`$PB`).
     pb: HashSet<String>,
-    /// The newest frozen baseline of each `<project>/<epic>`, with how many there are (`$B`).
-    base: HashMap<String, Value>,
-    /// The score of each `<project>/<epic>` (`$S`).
-    score: HashMap<String, &'a Value>,
-    /// The accuracy row of each basis kind (`$acc`).
-    acc: HashMap<String, &'a Value>,
-    scores: &'a [Value],
 }
 
 impl<'a> Shared<'a> {
     fn new(i: &Input<'a>) -> Shared<'a> {
         let byrow = keyed_by(i.items, |it| {
-            let r = or_empty(it, "row");
+            let r = json::text_at(it, "row");
             r.contains(':').then_some(r)
         });
         let act: Vec<(&Value, Item)> = i
             .items
             .iter()
-            .filter(|it| *it.at("state") != sv("done"))
+            .filter(|it| *it.at("state") != super::vals::s("done"))
             .map(|it| (it, Item::from_json(it)))
             .collect();
         let pc = plan_counts(act.iter().map(|(_, n)| n).filter(|n| keyed(n)));
@@ -243,11 +130,7 @@ impl<'a> Shared<'a> {
             .iter()
             .filter_map(|p| last_seg(&p.at("file").text()).map(str::to_string))
             .collect();
-        let base = newest_baselines(i.base);
-        let score = i.scores.iter().map(|s| (epic_key(s), s)).collect();
         Shared {
-            t: i.t,
-            fc: i.fc,
             trackers: i.map.or("trackers", &Value::Null),
             plans: i.plans,
             byrow,
@@ -255,10 +138,6 @@ impl<'a> Shared<'a> {
             pc,
             pe,
             pb,
-            base,
-            score,
-            acc: i.acc.iter().map(|a| (a.at("basis").text(), a)).collect(),
-            scores: i.scores,
         }
     }
 
@@ -289,7 +168,7 @@ impl<'a> Shared<'a> {
             .iter()
             .filter(|(it, _)| it.at("project") == project)
             .filter(|(it, n)| {
-                let p = or_empty(it, "plan");
+                let p = json::text_at(it, "plan");
                 !p.is_empty()
                     && !last_seg(&p).is_some_and(|b| self.pb.contains(b))
                     && self
@@ -299,20 +178,6 @@ impl<'a> Shared<'a> {
             })
             .map(|(it, _)| it.at("plan").clone());
         Value::Arr(json::unique(v.collect()))
-    }
-
-    /// The forecast's pace for a repo: its own, else the fleet's; null with no forecast.
-    fn pace(&self, repo: &Value) -> Value {
-        let p = self.fc.at("pace");
-        let own = match repo {
-            Value::Str(r) => p.at("repos").at(r),
-            _ => &Value::Null,
-        };
-        if own.truthy() {
-            own.clone()
-        } else {
-            p.at("fleet").clone()
-        }
     }
 }
 
@@ -330,84 +195,6 @@ fn task_of(n: &Item) -> &str {
     }
 }
 
-/// Each open leaf's end on the forecast, from its first open item the forecast ends; none for a
-/// leaf with no such item.
-fn leaf_ends<'v>(s: &Shared<'v>, pname: &str, er: &[&Value]) -> Vec<Option<&'v Value>> {
-    let ends = s.fc.at("ends");
-    er.iter()
-        .filter(|r| *r.at("state") != sv("done"))
-        .map(|r| {
-            s.row_items(pname, r)
-                .iter()
-                .filter(|it| *it.at("state") != sv("done"))
-                .filter_map(|it| match it.at("slug") {
-                    Value::Str(k) => Some(ends.at(k)).filter(|e| e.truthy()),
-                    _ => None,
-                })
-                .next()
-        })
-        .collect()
-}
-
-/// `{eta, why}` of an open epic: its open leaves' scheduled ends, then the tail of unscheduled
-/// leaves or open plan phases at the repo's pace after the queue drains.
-fn eta(s: &Shared, pname: &str, er: &[&Value], ep: &[Value], pace: &Value) -> (Value, Value) {
-    let t = s.t as f64;
-    let ends = leaf_ends(s, pname, er);
-    let sch: Vec<&Value> = ends.iter().flatten().copied().collect();
-    let phases: f64 = ep
-        .iter()
-        .map(|p| (p.at("open").len() - p.at("queued").f()).max(0.0))
-        .sum();
-    let tail = (ends.iter().filter(|e| e.is_none()).count() as f64).max(phases);
-    if sch.is_empty() && tail == 0.0 {
-        return (Value::Null, sv("no rows or plan phases filed"));
-    }
-    if tail > 0.0 && *pace == Value::Null {
-        return (Value::Null, sv("no phase pace measured yet"));
-    }
-    let basis = if tail == 0.0 {
-        "queue".to_string()
-    } else if sch.is_empty() {
-        format!("pace({})", pace.at("basis").text())
-    } else {
-        format!("queue+pace({})", pace.at("basis").text())
-    };
-    // [$sch[].<at>] + the tail's end after the queue's finish, max, floored
-    let end = |at: &str, finish: &str, per: &str| -> f64 {
-        let mut v: Vec<Value> = sch.iter().map(|e| e.at(at).clone()).collect();
-        if tail > 0.0 {
-            let from = max_of([num(t), s.fc.or(finish, &num(t)).clone()]).f();
-            v.push(num(from + tail * pace.at(per).f()));
-        }
-        max_of(v).f().floor()
-    };
-    let (p50, slow) = (
-        end("p50", "finish_p50", "P"),
-        end("slow", "finish_slow", "S"),
-    );
-    let kind = sample::kind(&Value::Str(basis.clone())).unwrap_or_default();
-    let f = s
-        .acc
-        .get(&kind)
-        .map_or(Value::Null, |a| a.at("factor").clone());
-    let cal = if f == Value::Null {
-        Value::Null
-    } else {
-        num((t + (p50 - t) * f.f()).floor())
-    };
-    let eta = Value::obj(vec![
-        ("p50", num(p50)),
-        ("slow", num(slow.max(p50))),
-        ("basis", Value::Str(basis)),
-        ("scheduled", num(sch.len() as f64)),
-        ("unscheduled", num(tail)),
-        ("factor", f),
-        ("cal_p50", cal),
-    ]);
-    (eta, Value::Null)
-}
-
 /// Each row with the epic it climbs to by its `#of/` links, three levels at most (story, subtask).
 fn leaf_epics<'v>(
     rows: &[&'v Value],
@@ -419,7 +206,7 @@ fn leaf_epics<'v>(
         for _ in 0..3 {
             let par = by_id
                 .get(&id)
-                .map(|r| or_empty(r, "parent"))
+                .map(|r| json::text_at(r, "parent"))
                 .unwrap_or_default();
             if par.is_empty() {
                 return None;
@@ -440,7 +227,9 @@ fn flow(p: &Value, rows: &[&Value], lv: &[(&Value, Option<String>)], eps: &[Valu
     let count = |f: &dyn Fn(&Value) -> bool| num(eps.iter().filter(|e| f(e)).count() as f64);
     let open_decide = rows
         .iter()
-        .filter(|r| *r.at("kind") == sv("decide") && *r.at("state") != sv("done"))
+        .filter(|r| {
+            *r.at("kind") == super::vals::s("decide") && *r.at("state") != super::vals::s("done")
+        })
         .count();
     let linked = lv.iter().filter(|(_, e)| e.is_some()).count();
     Value::obj(vec![
@@ -449,31 +238,18 @@ fn flow(p: &Value, rows: &[&Value], lv: &[(&Value, Option<String>)], eps: &[Valu
         ("plans", num(eps.iter().map(|e| e.at("plans").len()).sum())),
         ("epics", num(eps.len() as f64)),
         ("rows", num(linked as f64)),
-        ("landed", count(&|e| *e.at("step") == sv("landed"))),
-        ("verified", count(&|e| *e.at("step") == sv("verified"))),
-    ])
-}
-
-/// A project's ETA accuracy over its epic scores that have a ratio.
-fn accuracy(s: &Shared, name: &Value) -> Value {
-    let ps: Vec<&Value> = s
-        .scores
-        .iter()
-        .filter(|x| x.at("project") == name && *x.at("ratio") != Value::Null)
-        .collect();
-    let n_of = |f: &dyn Fn(&Value) -> bool| num(ps.iter().filter(|x| f(x)).count() as f64);
-    Value::obj(vec![
-        ("scored", num(ps.len() as f64)),
         (
-            "median_ratio",
-            json::median(ps.iter().map(|x| x.at("ratio")).collect()),
+            "landed",
+            count(&|e| *e.at("step") == super::vals::s("landed")),
         ),
-        ("on_time", n_of(&|x| *x.at("verdict") == sv("ahead"))),
-        ("within_slow", n_of(&|x| x.at("within_slow").truthy())),
+        (
+            "verified",
+            count(&|e| *e.at("step") == super::vals::s("verified")),
+        ),
     ])
 }
 
-/// One project's epics and its flow, unlinked and accuracy figures.
+/// One project's epics and its flow and unlinked figures.
 fn project(s: &Shared, p: &Value) -> Value {
     let pname = p.at("name").text();
     let rm = p.at("rm").items();
@@ -496,10 +272,6 @@ fn project(s: &Shared, p: &Value) -> Value {
         r if r.truthy() => r.clone(),
         _ => name.clone(),
     };
-    let pace = match s.fc {
-        Value::Null => Value::Null,
-        _ => s.pace(&repo),
-    };
     let tagged = open
         .iter()
         .map(|e| (*e, "open"))
@@ -509,12 +281,12 @@ fn project(s: &Shared, p: &Value) -> Value {
             let er = by_epic
                 .get(e.at("id").text().as_str())
                 .map_or(&[][..], Vec::as_slice);
-            epic(s, p, &pname, e, state, er, &pace)
+            epic(s, p, &pname, e, state, er)
         })
         .collect();
     let loose = lv
         .iter()
-        .filter(|(r, e)| e.is_none() && *r.at("state") != sv("done"))
+        .filter(|(r, e)| e.is_none() && *r.at("state") != super::vals::s("done"))
         .map(|(r, _)| r.at("id").clone());
     let unlinked = Value::obj(vec![
         ("rows", Value::Arr(loose.collect())),
@@ -524,10 +296,8 @@ fn project(s: &Shared, p: &Value) -> Value {
         ("project", name.clone()),
         ("profile", p.at("profile").clone()),
         ("repo", repo),
-        ("pace", pace),
         ("flow", flow(p, &rows, &lv, &eps)),
         ("unlinked", unlinked),
-        ("accuracy", accuracy(s, name)),
         ("epics", Value::Arr(eps)),
     ])
 }
@@ -557,7 +327,7 @@ fn epic_plans(s: &Shared, e: &Value) -> Vec<Value> {
             let ph = pl.at("phases").items();
             let open: Vec<Value> = ph
                 .iter()
-                .filter(|x| *x.at("state") == sv("open"))
+                .filter(|x| *x.at("state") == super::vals::s("open"))
                 .map(|x| x.at("name").clone())
                 .collect();
             Value::obj(vec![
@@ -581,7 +351,7 @@ fn leaves_landed(e: &Value) -> bool {
 
 /// The step an epic stands at, from verified down to a bare epic.
 fn step(e: &Value, state: &str, er: &[&Value], ep: &[Value], brief: &Value) -> Value {
-    sv(if state == "closed" && e.at("verified").truthy() {
+    super::vals::s(if state == "closed" && e.at("verified").truthy() {
         "verified"
     } else if state == "closed" || leaves_landed(e) {
         "landed"
@@ -595,31 +365,6 @@ fn step(e: &Value, state: &str, er: &[&Value], ep: &[Value], brief: &Value) -> V
         "epic"
     })
 }
-
-/// On track or behind its newest baseline: behind once now is past the baseline's p50 or the
-/// ETA's p50 is past its slow end; null with no baseline or no ETA.
-fn track(t: i64, b: Option<&Value>, eta: &Value) -> Value {
-    match b {
-        Some(b) if *eta != Value::Null => {
-            let late = json::cmp(&num(t as f64), b.at("p50")).is_gt()
-                || json::cmp(eta.at("p50"), b.at("slow")).is_gt();
-            sv(if late { "behind" } else { "on track" })
-        }
-        _ => Value::Null,
-    }
-}
-
-/// The fields of a baseline an epic shows.
-const BASELINE_KEYS: [&str; 8] = [
-    "made_epoch",
-    "reason",
-    "total",
-    "total_weight",
-    "p50",
-    "slow",
-    "basis",
-    "n",
-];
 
 /// An epic's PRs: its leaves' `prs` and each item's space-separated `pr`, sorted and unique.
 fn epic_prs(er: &[&Value], ei: &[Value]) -> Value {
@@ -637,7 +382,7 @@ fn epic_prs(er: &[&Value], ei: &[Value]) -> Value {
             v => v.text(),
         };
         if !t.is_empty() {
-            prs.extend(t.split(' ').map(sv));
+            prs.extend(t.split(' ').map(super::vals::s));
         }
     }
     Value::Arr(json::unique(prs))
@@ -652,32 +397,13 @@ fn brief_of(p: &Value, e: &Value) -> Value {
         .map_or(Value::Null, |b| b.or("file", &Value::Null).clone())
 }
 
-/// One epic's object: its step, plans, rows, items, PRs, ETA, baseline, track and score.
-fn epic(
-    s: &Shared,
-    p: &Value,
-    pname: &str,
-    e: &Value,
-    state: &str,
-    er: &[&Value],
-    pace: &Value,
-) -> Value {
-    let k = format!("{pname}/{}", e.at("id").text());
+/// One epic's object: its step, plans, rows, items and PRs.
+fn epic(s: &Shared, p: &Value, pname: &str, e: &Value, state: &str, er: &[&Value]) -> Value {
     let ei = epic_items(s, pname, er);
     let prs = epic_prs(er, &ei);
     let ep = epic_plans(s, e);
     let brief = brief_of(p, e);
-    let over = state == "closed" || leaves_landed(e);
     let step = step(e, state, er, &ep, &brief);
-    let (eta, why) = if over {
-        (Value::Null, Value::Null)
-    } else {
-        eta(s, pname, er, &ep, pace)
-    };
-    let b = s.base.get(&k);
-    let track = track(s.t, b, &eta);
-    let baseline = b.map_or(Value::Null, |b| b.fields(&BASELINE_KEYS));
-    let score = s.score.get(&k).map_or(Value::Null, |x| (*x).clone());
     let (ow, dw) = (e.at("open_weight").f(), e.at("done_weight").f());
     let rows = er
         .iter()
@@ -685,9 +411,9 @@ fn epic(
     Value::obj(vec![
         ("id", e.at("id").clone()),
         ("title", e.at("title").clone()),
-        ("system", e.or("system", &sv("")).clone()),
+        ("system", e.or("system", &super::vals::s("")).clone()),
         ("version", e.at("version").clone()),
-        ("state", sv(state)),
+        ("state", super::vals::s(state)),
         ("verified", e.at("verified").clone()),
         ("proof", e.at("proof").clone()),
         ("open", e.at("open").clone()),
@@ -701,11 +427,6 @@ fn epic(
         ("rows", Value::Arr(rows.collect())),
         ("items", Value::Arr(ei)),
         ("prs", prs),
-        ("eta", eta),
-        ("no_eta", why),
-        ("baseline", baseline),
-        ("track", track),
-        ("score", score),
     ])
 }
 
@@ -723,7 +444,6 @@ pub fn epics(i: &Input) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
 
     fn v(s: &str) -> Value {
         json::parse(s).unwrap()
@@ -779,30 +499,9 @@ mod tests {
         assert_eq!(pc.len(), 2);
     }
 
-    #[test]
-    fn of_project_keeps_the_lines_that_name_it() {
-        let t = "{\"project\":\"a\",\"x\":1}\n{\"project\":\"ab\"}\n{\"project\":\"b\"}\n";
-        assert_eq!(of_project(t, Some("a")), "{\"project\":\"a\",\"x\":1}\n");
-        assert_eq!(of_project(t, None), t);
-    }
-
-    #[test]
-    fn read_scores_joins_each_project_file_in_name_order() {
-        let s = Scratch::new("epics-scores");
-        write(&s.0.join("b/epics/scores.jsonl"), "{\"project\":\"b\"}\n");
-        write(&s.0.join("a/epics/scores.jsonl"), "{\"project\":\"a\"}\n");
-        write(&s.0.join("c/epics/scores.jsonl"), "");
-        assert_eq!(
-            read_scores(&s.0).unwrap(),
-            "{\"project\":\"a\"}\n{\"project\":\"b\"}\n"
-        );
-        assert_eq!(read_scores(&s.0.join("none")).unwrap(), "");
-        assert_eq!(read_baselines(&s.0.join("none")), "");
-    }
-
-    /// One project: an open epic with a row whose item is on the forecast and carries its plan's
-    /// one open phase, a verified closed epic, a loose row and an item on a plan no epic has.
-    fn doc(base: &str) -> Value {
+    /// One project: an open epic with a row whose item carries its plan's one open phase, a
+    /// verified closed epic, a loose row and an item on a plan no epic has.
+    fn doc() -> Value {
         let projects = vs(
             r##"[{"name":"p","profile":"lab","ideas":1,"briefs":[],"rm":[{
             "epics":[{"id":"E1","title":"one","version":"v1","open":1,"done":0,"open_weight":2,"done_weight":0}],
@@ -818,30 +517,19 @@ mod tests {
             {"slug":"s2","project":"p","state":"queued","plan":"/y/other.md","task":"t"},
             {"slug":"s3","project":"p","state":"done","plan":"/z/old.md","task":"t"}]"#,
         );
-        let fc = v(
-            r#"{"ends":{"s1":{"p50":2000,"slow":3000}},"finish_p50":1500,"finish_slow":1600,"pace":{"fleet":{"P":100,"S":200,"basis":"fleet"}}}"#,
-        );
-        let base = vs(base);
         let i = Input {
             t: 1000,
             projects: &projects,
             plans: &plans,
             items: &items,
-            fc: &fc,
             map: &Value::Null,
-            base: &base,
-            scores: &[],
-            acc: &[],
         };
         epics(&i)
     }
 
     #[test]
-    fn epics_joins_rows_items_plans_eta_and_baseline() {
-        let d = doc(
-            r#"[{"project":"p","epic":"E1","made_epoch":5,"p50":900,"slow":900},
-            {"project":"p","epic":"E1","made_epoch":10,"p50":1500,"slow":2500}]"#,
-        );
+    fn epics_joins_rows_items_and_plans() {
+        let d = doc();
         let p = &d.at("projects").items()[0];
         assert_eq!(p.at("repo").to_json(), "\"p\"");
         assert_eq!(
@@ -853,22 +541,8 @@ mod tests {
         assert_eq!(e1.at("step").to_json(), "\"rows\"");
         assert_eq!(e1.at("prs").to_json(), r##"["#5","o/r#7"]"##);
         assert_eq!(e1.at("plans").items()[0].at("queued").to_json(), "1");
-        assert_eq!(
-            e1.at("eta").to_json(),
-            r#"{"p50":2000,"slow":3000,"basis":"queue","scheduled":1,"unscheduled":0,"factor":null,"cal_p50":null}"#
-        );
-        assert_eq!(e1.at("baseline").at("made_epoch").to_json(), "10");
-        assert_eq!(e1.at("baseline").at("n").to_json(), "2");
-        assert_eq!(e1.at("track").to_json(), "\"on track\"");
+        assert_eq!(e1.at("eta"), &Value::Null, "an epic carries no date");
         assert_eq!(e2.at("step").to_json(), "\"verified\"");
-        assert_eq!(e2.at("eta").to_json(), "null");
         assert_eq!(p.at("flow").at("verified").to_json(), "1");
-    }
-
-    #[test]
-    fn an_eta_past_the_baseline_slow_is_behind() {
-        let d = doc(r#"[{"project":"p","epic":"E1","made_epoch":10,"p50":1500,"slow":1800}]"#);
-        let e1 = &d.at("projects").items()[0].at("epics").items()[0];
-        assert_eq!(e1.at("track").to_json(), "\"behind\"");
     }
 }

@@ -190,8 +190,9 @@ struct Land {
     /// The item's row, and one an item returned unfinished left started.
     row: Option<record::Row>,
     part_row: Option<record::PartRow>,
-    /// The gates of the factory definition this landing runs on, read once its project is known.
-    gates: Option<agent_core::factory::Gates>,
+    /// The factory definition this landing runs on, read once its project is known: its gates, and the land rules
+    /// the second review reads.
+    def: Option<agent_core::factory::Factory>,
 }
 
 /// SECS as a refusal says it: seconds under two minutes, else whole minutes.
@@ -468,5 +469,12 @@ mod tests {
         let s = crate::test_util::calls::Script::new();
         s.ok("git rev-parse HEAD", CHECKOUT);
         s
+    }
+
+    /// A watch that ends green on a head with no check listed and no open run.
+    pub fn green(s: &crate::test_util::calls::Script) {
+        s.ok(checks::flow::WATCH, "")
+            .ok(checks::flow::LISTED, "[]")
+            .ok(checks::flow::HEAD_RUNS, "[]");
     }
 }

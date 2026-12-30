@@ -25,3 +25,8 @@ pub fn unit_part(s: &str) -> String {
     }
     stdout_of(Command::new("systemd-escape").args(["--", s])).unwrap_or_default()
 }
+
+/// A command as a runner takes it: the words, owned.
+pub fn argv(words: &[&str]) -> Vec<String> {
+    words.iter().map(|w| w.to_string()).collect()
+}

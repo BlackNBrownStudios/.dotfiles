@@ -1,30 +1,27 @@
-//! fleet-bench's native verbs, registered in the front (`src/bin/fleet-bench.rs`): `canary` (P248),
-//! run by bench/canary_cmd, and the findings verbs (P243) `findings`, `health`, `loop` and `respond`,
-//! run over bench_store, findings.rs, findings_text.rs, records.rs and watch.rs. The bash entry never sees them.
+//! fleet-bench's native verbs, registered in the front (`src/bin/fleet-bench.rs`): the findings verbs (P243) `findings`, `health`, `loop` and `respond`,
+//! run over bench_store, findings.rs, findings_text.rs and watch.rs. The bash entry never sees them.
 //! The findings verbs read the settings the bash entry's globals held: `FLEET_BENCH_DIR` (else the
 //! bench store), `KPI_THRESHOLDS`, `TRIAGE_WATCHES`, `TRIAGE_WATCH_STATE`, `SENTINEL_QUARANTINE`,
 //! `HEALTH_MANIFEST_CMD` and `BENCH_NOW`.
 
-use super::forecast_verbs::{flow_verb, vs_verb, waits_verb};
+use super::flow_verbs::{flow_verb, waits_verb};
 use super::{findings, findings_text, flow, routes, watch};
 use crate::bench_store::{
     bench_dir, findings::limits, is_response, now, respond, RESPONSE_ACTIONS,
 };
 pub(crate) use crate::bench_store::{findings::kpi_limits_at, stored};
+use crate::env_set;
 use crate::front::Verb;
 use crate::json::Value;
-use crate::queue::add::env;
 use std::path::Path;
 
 /// The verbs the front runs natively.
-pub const VERBS: [(&str, Verb); 8] = [
-    ("canary", super::canary_cmd::verb),
+pub const VERBS: [(&str, Verb); 6] = [
     ("findings", findings_verb),
     ("flow", flow_verb),
     ("health", health_verb),
     ("loop", loop_verb),
     ("respond", respond_verb),
-    ("vs", vs_verb),
     ("waits", waits_verb),
 ];
 
@@ -158,8 +155,8 @@ fn first_line(path: &str) -> Option<String> {
 /// probe and asks no model. A reading older than the watch's poll window is STALE; a TRIP a live
 /// quarantine covers is TRIP/Q.
 fn health_rows(t: i64) -> Result<String, String> {
-    let cmd = env("HEALTH_MANIFEST_CMD").unwrap_or_else(|| "sentinel-manifest".into());
-    let watches = env("TRIAGE_WATCHES")
+    let cmd = env_set("HEALTH_MANIFEST_CMD").unwrap_or_else(|| "sentinel-manifest".into());
+    let watches = env_set("TRIAGE_WATCHES")
         .unwrap_or_else(|| agent_core::store::path("watches").display().to_string());
     let state = routes::setting("TRIAGE_WATCH_STATE", &routes::process_env)?;
     let ask = |what: &str, extra: &[&str]| -> Result<String, String> {
@@ -183,7 +180,7 @@ fn health_rows(t: i64) -> Result<String, String> {
         return Err("health: the parts list is empty".into());
     }
     let tags = ask("watch tags", &["tags", &watches])?;
-    let quarantine = env("SENTINEL_QUARANTINE")
+    let quarantine = env_set("SENTINEL_QUARANTINE")
         .unwrap_or_else(|| agent_core::store::path("quarantine").display().to_string());
     let mut read = String::new();
     for line in tags.lines().filter(|l| !l.is_empty()) {

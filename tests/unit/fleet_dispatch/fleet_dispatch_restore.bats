@@ -2,7 +2,6 @@
 # fleet-dispatch, record and restore of the panes of a lost server, and the batches a restore wakes.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 67 (estimated from the 215 s its source file measured over 87 tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -281,7 +280,7 @@ paced_restore() {
   assert_success
   assert_output --partial 'hub:dotfiles:working: reopened in bypassPermissions for queue item hub-work, prompted to carry on'
   # A running item's conversation gets the restore prompt as its first message, naming the item.
-  assert_called "-n working -c $G AGENT_QUEUE_ITEM=hub-work AGENT_QUEUE_SID=conv-item ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --disallowedTools Workflow,ScheduleWakeup,Artifact --permission-mode bypassPermissions --resume conv-item fleet-dispatch\\ restore\\ reopened\\ this\\ session"
+  assert_called "-n working -c $G AGENT_QUEUE_ITEM=hub-work AGENT_QUEUE_SID=conv-item ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --disallowedTools Workflow,ScheduleWakeup,Artifact --permission-mode bypassPermissions --resume conv-item --settings $REPO_ROOT/.config/claude/hand-settings.json fleet-dispatch\\ restore\\ reopened\\ this\\ session"
   assert_called 'Carry\ on\ with\ queue\ item\ hub-work\ from'
   f=$(qitem running hub-work)
   # The human's own item (no origin) keeps none: origin=resume marks only a fleet item resumed (ar-11643).

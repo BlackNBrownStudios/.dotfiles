@@ -146,6 +146,7 @@ impl Row for Project {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["stage", "met", "failing"];
+    const STATUS: &'static str = "stage";
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         (
             FAILING,

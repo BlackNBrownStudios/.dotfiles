@@ -37,7 +37,7 @@ pub fn table(c: &crate::call::Call) -> Result<Out, String> {
             let env = env()?;
             let Some(cap) = judge::precedents_cap() else {
                 eprintln!(
-                    "agent-ask: the precedents could not be read (runner.ask-judge.PRECEDENTS)"
+                    "agent-ask: the precedents could not be read (PRECEDENTS in ask-judge.conf)"
                 );
                 return Ok((String::new(), 1));
             };
@@ -106,7 +106,9 @@ fn steps(c: &crate::call::Call) -> Result<Out, String> {
     match c.op.as_str() {
         "live-rules" => {
             let env = env()?;
+            // judge-eval scores the delay cells: a grace answer is a deferral, never a live verdict.
             let out: Vec<String> = delay::live(&env)
+                .delay
                 .iter()
                 .map(|cell| format!("{}@{}", cell.rule, cell.level))
                 .collect();

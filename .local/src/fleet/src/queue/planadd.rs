@@ -60,7 +60,7 @@ fn picked(raw: &str) -> Result<Vec<String>, i32> {
 
 /// The calling session's running item file, when it has one.
 fn running_item(s: &add::Setting) -> Option<std::path::PathBuf> {
-    let item = add::env("AGENT_QUEUE_ITEM")?;
+    let item = crate::env_set("AGENT_QUEUE_ITEM")?;
     let f = gate::find_item(&s.dir, &item).ok()??;
     f.to_string_lossy().contains("/running/").then_some(f)
 }
@@ -115,7 +115,7 @@ fn pointed_phase(phases: Vec<Value>, queued_phases: &[String]) -> Option<Value> 
 /// kept as `<file>.queued`. The stub names the first open phase this add queued: with `--phase` that is the
 /// first of `queued_phases`, not the plan's first open phase (ar-10606: P117 was queued and the stub read Phase 89).
 fn own_plan_pointer(s: &add::Setting, plan: &str, queued_phases: &[String]) {
-    let Some(item) = add::env("AGENT_QUEUE_ITEM") else {
+    let Some(item) = crate::env_set("AGENT_QUEUE_ITEM") else {
         return;
     };
     let home = std::env::var("HOME").unwrap_or_default();
@@ -191,7 +191,7 @@ fn run_retries(
     from: &str,
     picked: &[String],
 ) -> Result<(), i32> {
-    let tries: u32 = add::env("AGENT_QUEUE_PLAN_LOCK_TRIES")
+    let tries: u32 = crate::env_set("AGENT_QUEUE_PLAN_LOCK_TRIES")
         .and_then(|v| v.parse().ok())
         .filter(|n| *n > 0)
         .unwrap_or(6);

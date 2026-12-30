@@ -22,6 +22,7 @@ use std::time::Duration;
 
 /// The agent row a `Snapshot` carries, so a caller needs no agent-panel dependency of its own.
 pub use agent_core::agent::Agent;
+pub use agent_core::cmd::argv;
 use agent_core::{account, agent, dialog, tmux};
 use serde::Serialize;
 
@@ -216,14 +217,6 @@ fn step(argv: &[&str]) -> Step {
 /// How long stop waits for claude to exit after `/exit` before it closes the window anyway.
 pub const STOP_WAIT_SECS: u32 = 10;
 
-/// A name that can sit in an argv without being read as an option or a path.
-pub(crate) fn is_word(s: &str) -> bool {
-    !s.is_empty()
-        && !s.starts_with('-')
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-}
-
 /// `%N` or `@N`.
 fn is_id(s: &str, sigil: char) -> bool {
     s.strip_prefix(sigil)
@@ -251,7 +244,7 @@ pub fn plan(
             _ => format!("{target} is not parked"),
         });
     }
-    if !is_word(&s.tmux_session) || !is_word(&s.server) {
+    if !crate::projects::safe_name(&s.tmux_session) || !crate::projects::safe_name(&s.server) {
         return Err(format!(
             "{target} has a session or server name this will not pass on"
         ));
@@ -332,17 +325,12 @@ pub fn plan(
         }
         Action::Cancel => {
             let slug = s.item_ids.last().map_or("", String::as_str);
-            if !is_word(slug) {
+            if !crate::projects::safe_name(slug) {
                 return Err(format!("{target} has a queue slug this will not pass on"));
             }
             vec![step(&["agent-queue", "drop", slug])]
         }
     })
-}
-
-/// A command as `Runner::run` takes it.
-pub fn argv(args: &[&str]) -> Vec<String> {
-    args.iter().map(|a| a.to_string()).collect()
 }
 
 /// How long agent-web waits on one command before it answers (`answer_within`), so a hung CLI (a
@@ -841,7 +829,7 @@ pub fn gather_unjoined(runner: &dyn Runner) -> Snapshot {
         // Only a session in plan mode can show the dialog, so only those panes are captured.
         if a.mode == agent_core::transcript::Mode::Plan
             && !s.parked
-            && is_word(&s.server)
+            && crate::projects::safe_name(&s.server)
             && is_id(&s.pane, '%')
         {
             let argv = ["tmux", "-L", &s.server, "capture-pane", "-p", "-t", &s.pane];
@@ -921,6 +909,55 @@ mod tests {
         let raise = argv(&["sh", "-c", "ulimit -S -d unlimited 2>&1 || echo refused"]);
         let out = exec_capped(&raise, None, None, Some(3 << 30), None).unwrap();
         assert!(!String::from_utf8_lossy(&out.stdout).contains("refused"));
+    }
+
+    /// What `a_row_a_session_runs_still_reads_as_that_session` runs in two processes of this binary.
+    #[test]
+    #[ignore = "a process of the test below"]
+    #[cfg(target_os = "linux")]
+    fn caller_probe() {
+        const ME: &str = "session_actions::tests::caller_probe";
+        let id = |k: &str| std::env::var(k).unwrap_or_default();
+        if id("CALLER_PROBE") == "claude" {
+            // The claude: its row, run as `kblab item cancel` runs one.
+            let me = std::env::current_exe().unwrap();
+            let me = me.to_str().unwrap();
+            let row = argv(&[
+                "env",
+                "CALLER_PROBE=row",
+                me,
+                "--exact",
+                ME,
+                "--ignored",
+                "--nocapture",
+            ]);
+            print!("{}", System.run(&row).unwrap());
+        } else {
+            // The row's command, agent-queue's place.
+            let ids = id("CLAUDE_CODE_SESSION_ID") + &id("AGENT_QUEUE_ITEM");
+            let c = agent_core::caller::current();
+            println!("\nprobe ids=[{ids}] {} {} {}", c.claude, c.session, c.item);
+        }
+    }
+
+    // ar-11243: a hub's runner clears the ids, so what holds a session's cancel is that its claude is
+    // still found above the command (fleet store/caller.rs, agent_queue_settle.bats).
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_row_a_session_runs_still_reads_as_that_session() {
+        use std::os::unix::process::CommandExt;
+        let out = Command::new(std::env::current_exe().unwrap())
+            .arg0("claude")
+            .args(["--exact", "session_actions::tests::caller_probe"])
+            .args(["--ignored", "--nocapture"])
+            .env("CALLER_PROBE", "claude")
+            .env("CLAUDE_CODE_SESSION_ID", "sess-9")
+            .env("AGENT_QUEUE_ITEM", "x-p1")
+            .env_remove("AGENT_CALLER_FAKE")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("probe ids=[] true sess-9 x-p1"), "{said}");
     }
 
     #[test]

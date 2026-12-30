@@ -37,9 +37,9 @@ inputs() {
   # tests/rust-inputs.txt lists for them (unit/ci_front_inputs.bats).
   # One path a line, sorted, so two PRs that each add one rarely edit the same line.
   cat <<'PATHS'
+.config/agent-ask
 .config/agent-panel
 .config/agent-stores/stores.json
-.config/fleet-bench/canary-harvest.json
 .config/machine-mode/levels
 .config/machine-mode/modes
 .config/priority/priorities.json
@@ -47,6 +47,7 @@ inputs() {
 .local/lib/agent-proof.sh
 .local/lib/board-keys.sh
 .local/lib/chain-kpis.conf
+.local/lib/cpu-temp.sh
 .local/lib/dotfiles-repos.sh
 .local/lib/end-reasons.conf
 .local/lib/fleet-hosts.sh
@@ -57,7 +58,6 @@ inputs() {
 .local/lib/plan-phases.sh
 .local/lib/pr-ci.sh
 .local/lib/scratch.sh
-.local/lib/test-pick.sh
 .local/lib/triage-routes.sh
 .local/src/Cargo.lock
 .local/src/Cargo.toml
@@ -75,6 +75,8 @@ inputs() {
 tests/Dockerfile
 tests/cargo-ci.env
 tests/fixtures/factory
+tests/fixtures/fix-human-stamp.tsv
+tests/fixtures/human-merges-pr.tsv
 tests/fixtures/time-use-commands.tsv
 tests/fixtures/typed-prompts.tsv
 tests/rust-toolchain

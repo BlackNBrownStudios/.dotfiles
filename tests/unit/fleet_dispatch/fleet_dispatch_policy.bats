@@ -26,17 +26,12 @@ load 'main'
   assert_failure
 }
 
-@test "store reads fail closed: a stale binary without the op makes the tier 3, the judge refuse, and the Stopped read warn" {
+@test "store reads fail closed: a stale binary without the op makes the tier 3" {
   dispatch_store() { echo "fleet-dispatch store: unknown op $1" >&2; return 2; }
   assert_equal "$(item_tier '{"project": "game", "title": "fix: x"}')" 3
-  run policy_sig
-  assert_failure
-  run stopped_line
-  assert_equal "$status" 2
-  assert_output --partial 'a standing hold is unknown'
 }
 
-@test "report: a policy path only the conf sets is the one its sig hashes, as the judge's bash stamps it" {
+@test "report: a policy path only the conf sets is the one its sig hashes, as the judge stamps it" {
   local other="$SANDBOX/other-policy.md"
   printf '%s\n' 'policy' '- (fits) another file' > "$other"
   unset DISPATCH_POLICY
@@ -388,7 +383,7 @@ J
     run cmd_promote --agent --project game --profile bnb --restart --raw "- [/] docs(docs): privacy pages <!-- id:${k% *} -->"
     assert_success
   done
-  assert_equal "$(agent-queue list --state queued --json | jq -r '"\(.slug) \(.tags // "")"' | sort | paste -sd,)" 'gm-22 legal-pr,gm-23 '
+  assert_equal "$(agent-queue list --state queued,held --json | jq -r '"\(.slug) \(.tags // "")"' | sort | paste -sd,)" 'gm-22 legal-pr,gm-23 '
 }
 
 @test "legal-pr: the brief runs --pr-only with compliance-counsel and parks the PR with pr_owner human" {
@@ -434,7 +429,7 @@ J
   assert_success
   grep -qF '"key":"auth unjudged"' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
   assert_equal "$(pr_lane_keys)" 'auth judged'
-  run agent-queue list --json --state queued
+  run agent-queue list --json --state queued,held
   assert_output --partial 'auth-pr'
 }
 

@@ -58,16 +58,13 @@ pub fn phone_tables() -> Vec<crate::table::PhoneTable> {
 impl Row for System {
     const FACETS: &'static [&'static str] = &[];
     const COLUMNS: &'static [&'static str] = &[
-        "system", "done", "features", "standard", "open", "behind", "criteria", "wave",
+        "system", "done", "features", "standard", "open", "criteria", "wave",
     ];
-    const STATES: &'static [&'static str] = &["all", "behind", "open"];
+    const STATES: &'static [&'static str] = &["all", "open"];
     const LEAD: &'static str = "system";
-    const GLANCE: &'static [&'static str] = &["done", "behind", "wave"];
-    const LEGEND: &'static [(&'static str, &'static str)] = &[
-        ("behind", "an epic of it runs behind its frozen baseline"),
-        ("open", "rows are open under its epics"),
-    ];
-    const TONES: &'static [(&'static str, Level)] = &[("behind", Level::Warn)];
+    const GLANCE: &'static [&'static str] = &["done", "open", "wave"];
+    const LEGEND: &'static [(&'static str, &'static str)] =
+        &[("open", "rows are open under its epics")];
 
     fn val(&self, col: &str) -> Val {
         let n = |v: usize| {
@@ -87,7 +84,6 @@ impl Row for System {
             "features" => n(self.features),
             "standard" => n(self.standing),
             "open" => n(self.open_rows as usize),
-            "behind" => n(self.behind),
             "criteria" => self.criteria_met.map(f64::from).into(),
             "wave" => self
                 .wave
@@ -99,7 +95,6 @@ impl Row for System {
 
     fn in_state(&self, s: &str) -> bool {
         match s {
-            "behind" => self.behind > 0,
             "open" => self.open_rows > 0,
             _ => false,
         }
@@ -114,6 +109,7 @@ impl Row for Version {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "version";
     const GLANCE: &'static [&'static str] = &["status"];
+    const STATUS: &'static str = "status";
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -145,6 +141,7 @@ impl Row for AppLine {
     const FACETS: &'static [&'static str] = &["status"];
     const LEAD: &'static str = "app";
     const GLANCE: &'static [&'static str] = &["status"];
+    const STATUS: &'static str = "status";
     const LEGEND: &'static [(&'static str, &'static str)] =
         &[("attention", "its status word is amber or red")];
 
@@ -242,6 +239,7 @@ impl Row for Item {
     const PIN: &'static str = "id";
     const LEAD: &'static str = "item";
     const GLANCE: &'static [&'static str] = &["state", "when"];
+    const STATUS: &'static str = "state";
     const TONES: &'static [(&'static str, Level)] = &[("review", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
@@ -278,6 +276,7 @@ impl Row for Check {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "item";
     const GLANCE: &'static [&'static str] = &["state"];
+    const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -307,6 +306,7 @@ impl Row for Pipe {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "source";
     const GLANCE: &'static [&'static str] = &["last", "verdict"];
+    const STATUS: &'static str = "verdict";
     const TONES: &'static [(&'static str, Level)] = &[("missing", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
@@ -339,10 +339,9 @@ mod tests {
         View::new::<R>(q, s, "", "").apply(rows).len()
     }
 
-    fn sys(id: &str, behind: usize, open: u32) -> System {
+    fn sys(id: &str, open: u32) -> System {
         System {
             id: id.into(),
-            behind,
             open_rows: open,
             ..Default::default()
         }
@@ -360,9 +359,8 @@ mod tests {
 
     #[test]
     fn systems_filter_by_state_and_search() {
-        let rows = vec![sys("ui", 1, 3), sys("ci", 0, 2), sys("", 0, 0)];
+        let rows = vec![sys("ui", 3), sys("ci", 2), sys("", 0)];
         assert_eq!(n(&rows, "", ""), 3);
-        assert_eq!(n(&rows, "", "behind"), 1);
         assert_eq!(n(&rows, "", "open"), 2);
         assert_eq!(n(&rows, "ui", ""), 1, "a bare word finds a system");
         assert_eq!(n(&rows, "system:\"no system\"", ""), 1);

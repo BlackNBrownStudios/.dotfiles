@@ -77,6 +77,15 @@ pub(super) fn env() -> Result<Env, i32> {
     })
 }
 
+/// The aging clock a listing orders by, None when the env was refused.
+pub(crate) fn aging_clock() -> Option<super::order::Age> {
+    let env = env().ok()?;
+    Some(super::order::Age {
+        step: env.age_step.parse().ok()?,
+        now: env.age_now.unwrap_or_else(clock::now),
+    })
+}
+
 /// `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$`.
 fn is_minute(s: &str) -> bool {
     s.len() == 16
@@ -342,6 +351,53 @@ struct ListArgs {
     keys: String,
     state: String,
     sel: Sel,
+    queued: Queued,
+}
+
+/// Which items of the queued directory a listing prints: those that can start, those something holds, or both.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Queued {
+    Startable,
+    Held,
+    Both,
+}
+
+impl Queued {
+    fn keeps(self, item: &Value) -> bool {
+        match self {
+            _ if item.at("state").as_str() != Some("queued") => true,
+            Queued::Startable => super::stats::starts(item),
+            Queued::Held => !super::stats::starts(item),
+            Queued::Both => true,
+        }
+    }
+}
+
+/// The states `--state` names, comma-separated, and which queued items it means: `queued` is what can
+/// start, `held` what cannot yet; `active` and `all` print both (ar-12078). None for a word that is no state.
+fn states_of(state: &str) -> Option<(Vec<String>, Queued)> {
+    let words: Vec<&str> = state.split(',').collect();
+    let named = |w: &str| words.contains(&w);
+    let known = [
+        "queued", "held", "running", "review", "done", "active", "all",
+    ];
+    if !words.iter().all(|w| known.contains(w)) {
+        return None;
+    }
+    let live = named("active") || named("all");
+    let queued = match (live || named("queued"), live || named("held")) {
+        (true, false) => Queued::Startable,
+        (false, true) => Queued::Held,
+        _ => Queued::Both,
+    };
+    let reads = [
+        ("review", live || named("review")),
+        ("running", live || named("running")),
+        ("queued", live || named("queued") || named("held")),
+        ("done", named("all") || named("done")),
+    ];
+    let states = reads.iter().filter(|r| r.1).map(|r| r.0.to_string());
+    Some((states.collect(), queued))
 }
 
 /// `list`'s options, and the states `--state` names.
@@ -370,21 +426,19 @@ fn list_args(args: &[String]) -> Result<ListArgs, i32> {
             other => return Err(die(format!("unknown option: {other}"))),
         }
     }
-    let states: &[&str] = match state.as_str() {
-        "active" => &["review", "running", "queued"],
-        "all" => &["review", "running", "queued", "done"],
-        "queued" => &["queued"],
-        "running" => &["running"],
-        "review" => &["review"],
-        "done" => &["done"],
-        _ => {
-            return Err(die(
-                "--state is queued, running, review, done, active or all",
-            ))
-        }
+    let Some((states, queued)) = states_of(&state) else {
+        return Err(die(
+            "--state is queued, held, running, review, done, active or all, or several with commas",
+        ));
     };
+    // A --keys record is the item's header alone, so nothing has worked out whether it can start.
+    if !keys.is_empty() && queued != Queued::Both {
+        return Err(die(
+            "--keys cannot tell queued from held: ask --state queued,held",
+        ));
+    }
     let sel = Sel {
-        states: states.iter().map(|s| s.to_string()).collect(),
+        states,
         date,
         since,
     };
@@ -401,6 +455,7 @@ fn list_args(args: &[String]) -> Result<ListArgs, i32> {
         keys,
         state,
         sel,
+        queued,
     })
 }
 
@@ -445,6 +500,37 @@ fn feed_text(mut f: File) -> String {
     text
 }
 
+/// Each open item's `lands` field (`landing::field`) from the newest night fleet-bench scored in
+/// `bench` (the bench store, as `bench::progress::dir` reads it); none while no night has.
+fn put_lands(items: &mut [Value], bench: &Path) {
+    use super::landing;
+    if !items.iter().any(|i| i.str_at("state") != "done") {
+        return;
+    }
+    let scores = landing::newest(bench);
+    for i in items.iter_mut().filter(|i| i.str_at("state") != "done") {
+        let Some(queued) = clock::iso_epoch(i.str_at("queued")) else {
+            continue;
+        };
+        if let Some(f) = landing::field(&scores, i.str_at("project"), queued) {
+            i.put("lands", Value::Str(f));
+        }
+    }
+}
+
+/// The listing as `--json` prints it, one item a line, `lands` put on the open ones unless `--keys`
+/// picked the fields.
+fn print_json(mut items: Vec<Value>, lands: bool) -> i32 {
+    if lands {
+        put_lands(
+            &mut items,
+            &agent_core::store::env_dir("FLEET_BENCH_DIR", "bench"),
+        );
+    }
+    super::reads::print(&items.iter().map(Value::to_json).collect::<Vec<_>>());
+    0
+}
+
 /// `agent-queue list [--json] [--points] [--cached] [--brief] [--keys K,K] [--state S] [--date D] [--since V]`.
 pub fn list(args: &[String]) -> i32 {
     let env = match env() {
@@ -477,18 +563,20 @@ pub fn list(args: &[String]) -> i32 {
     } else {
         snap(&s, &env, &a.sel, &How::Heads(&a.keys))
     };
-    let items = match items {
+    let mut items = match items {
         Ok(i) => i,
         Err(rc) => return rc,
     };
+    items.retain(|i| a.queued.keeps(i));
     if a.json_out {
-        super::reads::print(&items.iter().map(Value::to_json).collect::<Vec<_>>());
-        return 0;
+        return print_json(items, a.keys.is_empty());
     }
     if items.is_empty() {
         super::reads::print(&[format!(
             "queue: nothing {}",
-            a.state.replacen("active", "queued, running or review", 1)
+            a.state
+                .replacen("active", "queued, running or review", 1)
+                .replace(',', " or ")
         )]);
         return 0;
     }
@@ -889,8 +977,48 @@ fn dropped_line(i: &Value) -> Result<String, String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn queued_is_what_can_start_and_held_is_the_rest() {
+        let q = |s: &str| states_of(s).map(|(d, q)| (d.join(" "), q));
+        assert_eq!(q("queued"), Some(("queued".into(), Queued::Startable)));
+        assert_eq!(q("held"), Some(("queued".into(), Queued::Held)));
+        assert_eq!(q("queued,held"), Some(("queued".into(), Queued::Both)));
+        assert_eq!(q("running"), Some(("running".into(), Queued::Both)));
+        assert_eq!(
+            q("active"),
+            Some(("review running queued".into(), Queued::Both))
+        );
+        assert_eq!(q("parked"), None);
+        assert_eq!(q("queued,"), None);
+        let items = vals(concat!(
+            r#"{"state":"queued","hold":null}"#,
+            r#"{"state":"queued","hold":"not before 2099-01-01"}"#,
+            r#"{"state":"queued","hold":null,"outside_hold":"file x"}"#,
+            r#"{"state":"running","hold":null}"#
+        ));
+        let kept = |q: Queued| items.iter().map(|i| q.keeps(i)).collect::<Vec<_>>();
+        assert_eq!(kept(Queued::Startable), [true, false, false, true]);
+        assert_eq!(kept(Queued::Held), [false, true, true, true]);
+        assert_eq!(kept(Queued::Both), [true; 4]);
+    }
+
     fn vals(text: &str) -> Vec<Value> {
         json::values(text)
+    }
+
+    #[test]
+    fn the_cuts_are_for_json_alone_and_a_header_listing_cannot_tell_held_from_queued() {
+        let ok = |words: &str| {
+            let args: Vec<String> = words.split_whitespace().map(String::from).collect();
+            list_args(&args).is_ok()
+        };
+        assert!(ok("--json --keys slug") && ok("--json --brief"));
+        assert!(!ok("--keys slug") && !ok("--brief"));
+        assert!(!ok("--json --points --brief"));
+        assert!(!ok("--json --state queued --keys slug"));
+        assert!(!ok("--json --state held --keys slug"));
+        assert!(ok("--json --state queued,held --keys slug"));
+        assert!(!ok("--state parked"));
     }
 
     #[test]
@@ -948,5 +1076,40 @@ mod tests {
         let ok = table(vals(r#"{"state":"queued","slug":"a\tb"}"#)).unwrap();
         assert!(ok[0].contains("a\\tb"));
         assert!(table(vals(r#"{"state":"queued","slug":"a","tags":["x"]}"#)).is_err());
+    }
+
+    #[test]
+    fn an_open_item_gets_its_lands_field_from_the_newest_night_and_a_done_one_none() {
+        use crate::queue::landing::{self, Est, Score};
+        let dir = std::env::temp_dir().join(format!("lands-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut items = vals(concat!(
+            r#"{"state":"queued","project":"p","queued":"2026-12-29T10:00:00Z"}"#,
+            r#"{"state":"done","project":"p","queued":"2026-12-29T10:00:00Z"}"#,
+            r#"{"state":"running","project":"q","queued":"2026-12-29T10:00:00Z"}"#
+        ));
+        put_lands(&mut items, &dir);
+        assert!(
+            items.iter().all(|i| i.get("lands").is_none()),
+            "no night scored yet"
+        );
+        let shown = Score {
+            t: 1,
+            project: "p".into(),
+            n: 40,
+            by_p85: 34,
+            n_usual: 40,
+            by_usual: 20,
+            now: Some(Est {
+                usual_s: 600,
+                p85_s: 3600,
+                n: 40,
+            }),
+        };
+        std::fs::write(dir.join(landing::FILE), shown.to_json() + "\n").unwrap();
+        put_lands(&mut items, &dir);
+        let lands: Vec<&str> = items.iter().map(|i| i.str_at("lands")).collect();
+        assert_eq!(lands, ["2026-12-29T11:00:00Z", "", landing::NO_ESTIMATE]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

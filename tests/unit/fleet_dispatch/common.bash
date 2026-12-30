@@ -208,15 +208,23 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   # What a start of the fleet carries: the same, then the fixture conf's model pin.
   PINNED_ENV="${LAUNCH_ENV}ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 "
   source_untraced "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"
+  # capabilities.md's reader (capability_keys), which the entry no longer sources
+  source_untraced "$REPO_ROOT/.local/lib/capabilities.sh"
   # A sandboxed launch line runs claude under the built agent-core, named by its real path.
   AGENT_CORE=$(readlink -f "$REPO_ROOT/.local/bin/agent-core")
 }
 
-# The verbs and reads that are native (fleet src/dispatch: stats.rs, covered.rs, locks.rs), by the name a case calls: each
+# The verbs and reads that are native (fleet src/dispatch: stats.rs, covered.rs, locks.rs, routerows.rs, judging.rs), by the name a case calls: each
 # runs the binary, so a stub it should meet is one on PATH and a setting it should read is exported.
 dispatch_stats() { "$REPO_ROOT/.local/bin/fleet-dispatch" stats "$@"; }
 cmd_promote() { "$REPO_ROOT/.local/bin/fleet-dispatch" promote "$@"; }
 cmd_covered() { "$REPO_ROOT/.local/bin/fleet-dispatch" covered; }
+cmd_route() { "$REPO_ROOT/.local/bin/fleet-dispatch" route "$@"; }
+# latest_verdicts -> the verdict in force on each row, a JSON line each (records.rs, the `verdicts` read).
+latest_verdicts() { "$REPO_ROOT/.local/bin/fleet-dispatch" verdicts; }
+# policy_sig -> the sig a verdict made now carries; judge <rows> -- the judge's calls for those rows (judging.rs).
+policy_sig() { dispatch_store policy-sig; }
+judge() { (walk_env; dispatch_store judge ${JUDGE_NOWAIT:+--nowait 1} <<<"$1"); }
 lock_holders() { dispatch_store runnable --want holders --active <(active_items) </dev/null; }
 
 # class_floors <requested min_live> <cleanup min_live> [game min_live] -> a classes.json mix with those
@@ -246,11 +254,13 @@ LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >>
 '
 # fleet-dispatch runs agent-queue's and claude-acct's verbs in its own process, past PATH: FLEET_TOOL_STUBS (kept.rs) sends those calls to
 # the stub too. Its dir holds only the tools a test stubs, never $SANDBOX/bin's link to the real queue, so an unstubbed one is the in-process call.
+# Its asks post through $AGENT_ASK (ask/forqueue.rs), so a stubbed agent-ask is that program too.
 stub() {
   stub_bin "$1" "$2"
   case "$1" in agent-queue | claude-acct)
     export FLEET_TOOL_STUBS="$SANDBOX/tool-stubs"; mkdir -p "$FLEET_TOOL_STUBS"
     printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$SANDBOX/bin/$1" > "$FLEET_TOOL_STUBS/$1"; stub_mode "$FLEET_TOOL_STUBS/$1" ;;
+  agent-ask) export AGENT_ASK="$SANDBOX/bin/agent-ask" ;;
   esac
 }
 # stub_pr_files '<body>' -- forge-pr's `files [--lines] <owner/repo> <N>` runs <body> ($1 the repo, $2 the number); every other verb is
@@ -418,9 +428,10 @@ case "${args[0]}" in
         Q="${args[5]}" awk -F'\t' -v OFS='\t' '
           !hit && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[x\]/, "- [ ]", $2); sub(/ dropped: [^>]*-->/, " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
-      owner)   # owner <id> <agent|human> [--detail LINE]...: the open row goes to that owner's rows, id kept, an #owner/ tag it
+      owner)   # owner <id> <agent|human> [--detail LINE]... ($F/owner.fail.<id> refuses it, as notes' human_door does): the open row goes to that owner's rows, id kept, an #owner/ tag it
         # carries retagged (calls.log has the details); the stub keeps each owner's rows in its own file, as the feed's lane
         Q="${args[3]}"; to="${args[4]}"; src="$F/rows.$p.$([ "$to" = agent ] && echo human || echo agent)"
+        [ ! -f "$F/owner.fail.$Q" ] || { echo "$Q: it has no capability line, so it was not moved to the human sheet" >&2; exit 1; }
         hit=$(Q="$Q" awk -F'\t' '$2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ")' "$src" 2>/dev/null | head -n 1)
         [ -n "$hit" ] || { echo "no open task $Q" >&2; exit 1; }
         printf '%s\n' "$hit" | sed -E "s,#owner/(human|agent),#owner/$to," >> "$F/rows.$p.$to"
@@ -527,9 +538,8 @@ trainee_repo() {
 }
 
 # sheet_asks -- agent-ask as the decision sheet and repose_ask use it, over $HOME/.agent/asks/game (plan naur P4): show
-# prints an ask; line appends " - <text>" to a pending ask's context, rc 1 when it is not pending; post writes a pending
-# ask from its flags, a "Decision sheet:" question as sheet<N> and any other as rep<N>, and prints its id; cancel
-# closes it; answer-names prints the answer's first word, lower-cased; decision prints "<question> Answer: <answer>" for
+# prints an ask; post writes a pending ask from its flags, a "Decision sheet:" question as sheet<N> and any other as
+# rep<N>, and prints its id (line and drop run agent-ask's code in process, sheet.rs, over the same files); answer-names prints the answer's first word, lower-cased; decision prints "<question> Answer: <answer>" for
 # the human's answer alone. Every call but show, answer-names and decision is logged.
 sheet_asks() {
   mkdir -p "$HOME/.agent/asks/game"
@@ -543,11 +553,6 @@ decision) for f in "$HOME"/.agent/asks/*/"$2".md; do
     grep -qx 'status: answered' "$f" 2>/dev/null && grep -qx 'answered_by: human' "$f" &&
       echo "$(sed -n 's/^question: //p' "$f") Answer: $(sed -n 's/^answer: //p' "$f")"
   done; exit 0 ;;
-drop) echo "agent-ask $*" >> "$L"; [ ! -f "$d/$2.md" ] || sed -i 's/^status: .*/status: cancelled/' "$d/$2.md" ;;
-line) echo "agent-ask $*" >> "$L"; o=''; [ "$2" != --options ] || { o=$3; shift 2; }; f="$d/$2.md"; shift 2
-  grep -qx 'status: pending' "$f" 2>/dev/null || exit 1
-  o=$(tr '|' '\n' <<<"$o" | sed 's/=.*//' | paste -sd'|')
-  T="$*" O="$o" awk '/^context: / { $0 = $0 " - " ENVIRON["T"] } /^options: / && ENVIRON["O"] != "" { $0 = $0 "|" ENVIRON["O"] } { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
 post) printf "agent-ask" >> "$L"; printf " %q" "$@" >> "$L"; echo >> "$L"
   shift; q='' ctx='' kind=question opts=''
   while [ $# -gt 0 ]; do
@@ -792,7 +797,7 @@ five_of_six_units() {
   printf 'game-agent-h1\ngame-agent-h2\ngame-agent-l1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
 }
 
-# --- preempt: an urgent item takes a runner session's unit (plan urgent-runs-now P2) -----------
+# --- parks: the stub a full-fleet test asserts no park against ---------------------------------
 
 # park_stub -- claude-acct park and unpark log to calls.log; park writes the ledger claude-acct would
 # (session, server, why, for), unpark removes it, and park.refuse makes park refuse as a busy session.
@@ -860,6 +865,9 @@ picks() {
   (walk_env; export TRIAGE_ROUTES; dispatch_store picks --room "$2" <<<"$1")
 }
 
+# all_open -> candidates without the judged filter: every open, eligible row.
+all_open() { VERDICTS=/dev/null cmd_candidates; }
+
 # unjudged_rows -> the rows the judge has yet to read, a JSON line each, as a dry fill lists them.
 unjudged_rows() { cmd_fill --dry-run --json | jq -c 'select(.state == "unjudged")'; }
 
@@ -892,7 +900,7 @@ state_of() { awk -F'\t' -v k="$1" '$1 == k { print substr($2, 1, 5) }' "$NOTES_F
 # pr_lane_keys -> the fixture names of the rows behind the queued tier-3 PR items (not the cleanup ones), sorted.
 pr_lane_keys() {
   local id
-  agent-queue list --json --state queued | jq -r 'select(((" " + (.tags // "") + " ") as $t | ($t | contains(" tier3 ")) and (($t | contains(" cleanup ")) | not))) | .from | ltrimstr("board:agent-runtime:")' |
+  agent-queue list --json --state queued,held | jq -r 'select(((" " + (.tags // "") + " ") as $t | ($t | contains(" tier3 ")) and (($t | contains(" cleanup ")) | not))) | .from | ltrimstr("board:agent-runtime:")' |
     while read -r id; do awk -F'\t' -v q="id:$id " 'index($2, q) { print $1 }' "$NOTES_FIXTURE/rows.agent-runtime.agent"; done | sort | paste -sd, -
 }
 

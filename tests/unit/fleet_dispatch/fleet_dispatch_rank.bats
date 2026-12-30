@@ -2,7 +2,6 @@
 # fleet-dispatch, how picks rank, size, and the briefs an item starts with.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 58 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -842,23 +841,6 @@ not json'
   assert_output ''
 }
 
-# ar-10975: a failed walk-facts call recorded the verdict under an empty signature, which no row matches.
-@test "size_back: a signature that cannot be read records no verdict, so the row is judged again" {
-  project game beta "$SANDBOX/repos/game"
-  row game agent gm-1 "- [ ] unsized $T <!-- id:gm-1 -->"
-  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$VERDICTS"
-  local cands v='{"project":"game","owner":"agent","key":"gm-1","size":"S","verdict":"dispatch","rule":"fits"}'
-  cands=$(cmd_candidates)
-  run store_fails walk-facts size_back "$cands" "$v"
-  assert_output --partial 'the store could not read the facts of this row: - [ ] unsized'
-  [ ! -s "$VERDICTS" ] || fail "a verdict was recorded: $(cat "$VERDICTS")"
-  # Control: the same call with the store answering records it under the row's signature.
-  run size_back "$cands" "$v"
-  assert_success
-  run jq -r '.key + " " + .line' "$VERDICTS"
-  assert_output --regexp '^gm-1 [0-9a-f]{12}$'
-}
-
 @test "item_brief: an item held on an ask is told the human's answer, in the cloud brief too" {
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
   printf 'id: d1\nquestion: which label?\nstatus: answered\nanswer: a\nanswered_by: human\noptions: a|b\noption_notes: accept it|write by hand\n' > "$AGENT_ASK_ROOT/game/d1.md"
@@ -887,7 +869,7 @@ resumable() {
   it() { jq -cn --arg x "$1" '{slug: "s", mode: "oneshot", title: "plain task", task: "plain task", tags: "ask:j1=a+b+c"} + ($x | fromjson)'; }
   local line='The judge, not the human, answered this in ask j1, so follow it: which room? Answer: a (two hosts)'
   # The gate: held while the ask is pending, clear on the judge's answer, so the item starts and its brief must name it.
-  held() { agent-queue list --json --state queued | jq -r 'select(.slug == "held") | .hold // ""'; }
+  held() { agent-queue list --json --state queued,held | jq -r 'select(.slug == "held") | .hold // ""'; }
   agent-queue add --project game --slug held --tags 'ask:j1=a+b+c' "plain task" >/dev/null
   assert_equal "$(held)" ''
   sed -i 's/^status: answered/status: pending/' "$f"

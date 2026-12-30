@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run_harness.bats (see its header), split so CI shards can spread them (ar-5740).
 # The setup and fixtures all use are in fleet_dispatch_run_harness.bash beside it.
-# shard-seconds: 185 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_run_harness'
 load 'fleet_dispatch_run_harness_part2'
@@ -169,7 +168,7 @@ load 'fleet_dispatch_run_harness_part2'
   worker '2.0 16 1 50' false
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_not_called 'wt new'
-  # No probe and no start: the one call an unplaced peer gets is the pass's headroom push (headroom_push, ar-8965).
+  # No probe and no start: the one call an unplaced peer gets is the pass's headroom push (headroom.rs write_op, ar-8965).
   local push="'fleet-put' 'agentctl/dispatch/headroom.json'"
   assert_called "$push"
   assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" "$(grep -cF -- "$push" "$NOTES_FIXTURE/calls.log")"
@@ -224,8 +223,8 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
-# ar-8162: about 29 hand starts OOM-rebooted razer-laptop 2026-12-05; only a pass asked host_why.
-@test "a hand start --host on a worker whose memory has no room, or one with young sessions filling it, is refused with host_why's reason (ar-8162)" {
+# ar-8162: about 29 hand starts OOM-rebooted razer-laptop 2026-12-05; only a pass asked the host verdict.
+@test "a hand start --host on a worker whose memory has no room, or one with young sessions filling it, is refused with the host's reason (ar-8162)" {
   game_ready
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   export DISPATCH_HOST_MEM_MIN_PCT=20

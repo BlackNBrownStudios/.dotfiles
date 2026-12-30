@@ -8,7 +8,9 @@
 //! idle-repos CLASSES                          `repo TAB pool` per repo whose CI runs on an idle pool (row-facts.sh)
 //! suggest                                     suggest.rs
 
+use super::locks::{Locks, Work};
 use super::op::{lines, Ops};
+use super::promote_tags::{row_item_tags, row_task, with_brief};
 use super::rank::{open_row, rank_fields, t3_row, Board, Regs, Today};
 use super::rollup::or_text;
 use super::rowfacts::{self, cleanup_of, scope_off, t3_skips, Holds};
@@ -128,7 +130,7 @@ fn line_set(lines: impl Iterator<Item = String>) -> HashSet<String> {
 }
 
 /// What a pass read of one gate: its state, why it is not clear, the queue words its item takes once it
-/// clears, and gate_wait's clause.
+/// clears, and its wait clause (gate.rs wait_clause).
 #[derive(Default)]
 struct Gate {
     state: String,
@@ -249,6 +251,8 @@ struct Extra {
     planned: bool,
     /// The details as one JSON string, cut to DISPATCH_DETAIL_CHARS code points.
     details: String,
+    /// The details whole, which name the files the row's work changes.
+    brief: String,
     plan: bool,
     fault: bool,
     rank: Option<String>,
@@ -280,6 +284,42 @@ struct Feed {
     none: Extra,
 }
 
+impl Extra {
+    /// What feed row `r` says, its details cut to `detail_chars`.
+    fn of(r: &Value, detail_chars: usize, gates: &Gates) -> Extra {
+        let details: Vec<String> = r.at("details").items().iter().map(Value::text).collect();
+        let brief = details.join("\n");
+        let cut: String = brief.chars().take(detail_chars).collect();
+        let tags = match r.at("tags_cased") {
+            t if t.truthy() => t,
+            _ => r.at("tags"),
+        };
+        let held: Vec<String> = tags
+            .items()
+            .iter()
+            .map(Value::text)
+            .filter(|t| gates.by_tag.contains_key(t))
+            .collect();
+        let opt = |k: &str| r.at(k).truthy().then(|| r.at(k).text());
+        Extra {
+            planned: details
+                .iter()
+                .any(|d| d.get(..5).is_some_and(|h| h.eq_ignore_ascii_case("goal:"))),
+            details: Value::Str(cut).to_json(),
+            brief,
+            plan: r
+                .at("tags")
+                .items()
+                .iter()
+                .any(|t| t.as_str() == Some("plan")),
+            fault: matches!(r.at("fault"), Value::Bool(true)),
+            rank: opt("rank"),
+            release_due: opt("release_due").unwrap_or_default(),
+            gates: held.join(" "),
+        }
+    }
+}
+
 impl Feed {
     fn parse(text: &str, detail_chars: usize, gates: &Gates) -> Option<Feed> {
         let v = json::parse(text.trim())?;
@@ -299,38 +339,10 @@ impl Feed {
             if matches!(r.at("id"), Value::Null) {
                 continue;
             }
-            let details: Vec<String> = r.at("details").items().iter().map(Value::text).collect();
-            let cut: String = details.join("\n").chars().take(detail_chars).collect();
-            let tags = match r.at("tags_cased") {
-                t if t.truthy() => t,
-                _ => r.at("tags"),
-            };
-            let held: Vec<String> = tags
-                .items()
-                .iter()
-                .map(Value::text)
-                .filter(|t| gates.by_tag.contains_key(t))
-                .collect();
-            let opt = |k: &str| r.at(k).truthy().then(|| r.at(k).text());
-            let extra = Extra {
-                planned: details
-                    .iter()
-                    .any(|d| d.get(..5).is_some_and(|h| h.eq_ignore_ascii_case("goal:"))),
-                details: Value::Str(cut).to_json(),
-                plan: r
-                    .at("tags")
-                    .items()
-                    .iter()
-                    .any(|t| t.as_str() == Some("plan")),
-                fault: matches!(r.at("fault"), Value::Bool(true)),
-                rank: opt("rank"),
-                release_due: opt("release_due").unwrap_or_default(),
-                gates: held.join(" "),
-            };
             let key = |k: &str| r.at(k).text();
             rows.insert(
                 format!("{}\t{}\t{}", key("project"), key("owner"), key("id")),
-                extra,
+                Extra::of(r, detail_chars, gates),
             );
         }
         Some(Feed {
@@ -423,6 +435,7 @@ struct Pass<'a> {
     requested: Ere,
     observer: Ere,
     observer_any: bool,
+    locks: Locks,
 }
 
 /// What one walk loads once.
@@ -549,6 +562,7 @@ impl<'a> Pass<'a> {
             requested: Ere::new("(^| )#requested( |$)"),
             observer: ere,
             observer_any: observer.is_empty(),
+            locks: Locks::default(),
         })
     }
 
@@ -804,12 +818,20 @@ impl<'a> Pass<'a> {
             return None;
         }
         let off = self.off(l, row);
-        let gate_wait = self.gates.wait(&x.gates, row.key);
-        if !(off.is_empty() && gate_wait.is_empty()) && !self.suggest {
+        let mut gate_wait = self.gates.wait(&x.gates, row.key);
+        let mut free = off.is_empty() && gate_wait.is_empty();
+        if !free && !self.suggest {
             return None;
         }
         let f = self.facts(l, lane, row, x.details());
         if self.is_held(p.b.project, lane, row.key, &f) {
+            return None;
+        }
+        if free {
+            gate_wait = self.file_wait(p.b.project, row, x, &f.priority);
+            free = gate_wait.is_empty();
+        }
+        if !free && !self.suggest {
             return None;
         }
         let taker = self.taker(p, &f)?;
@@ -821,6 +843,26 @@ impl<'a> Pass<'a> {
             taker,
         };
         Some(self.open_object(l, p, row, open))
+    }
+
+    /// The file lock the row's start would meet (promote's past_files), empty for none, as for a plan row.
+    /// A queue that did not read adds none here: the promote reads it again and refuses.
+    fn file_wait(&self, project: &str, row: &Row, x: &Extra, priority: &str) -> String {
+        if x.plan || crate::links_rules::row_plan(&x.brief).is_some() {
+            return String::new();
+        }
+        let task = with_brief(&row_task(row.text), &x.brief);
+        let tags = row_item_tags("", row.text, &task);
+        let wait = self.locks.wait(&Work {
+            project,
+            id: row.key,
+            task: &task,
+            tags: &tags,
+            priority,
+        });
+        wait.ok()
+            .flatten()
+            .map_or_else(String::new, |why| format!("waits on {why}"))
     }
 
     /// The candidate object of an open row the walk lists.
@@ -1076,10 +1118,10 @@ fn covered(held: &HashSet<String>, row: [&str; 3], line: &str, dsig: &str) -> bo
         .any(|(l, d)| held.contains(&format!("{k}\t{l}\t{d}")))
 }
 
-/// latest_verdicts over the caller's VERDICTS file (all_open reads /dev/null), else the
+/// latest_verdicts over the caller's VERDICTS file (the bats all_open reads /dev/null), else the
 /// store's.
 pub(super) fn latest() -> Result<Vec<Value>, i32> {
-    let file = sys::var("VERDICTS").map(PathBuf::from);
+    let file = crate::env_set("VERDICTS").map(PathBuf::from);
     Ok(verbs::latest(file)?
         .iter()
         .filter_map(|l| json::parse(l))
@@ -1103,7 +1145,7 @@ pub(super) fn judged_keys() -> Result<Vec<String>, i32> {
         return Ok(Vec::new());
     }
     let sig = verbs::sig()?;
-    let rules = crate::judge::rules(Path::new(&var("DISPATCH_POLICY")));
+    let rules = crate::judge::rules(&verbs::judge_files()?.0);
     Ok(judged_lines(&verdicts, &sig, &rules))
 }
 

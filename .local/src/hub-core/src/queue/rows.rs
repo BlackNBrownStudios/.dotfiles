@@ -21,6 +21,8 @@ pub struct QueueRow<'a> {
     /// A review row's PR as the PR store has it now (`pr_live`); None for any other row, or when
     /// the store was not read or holds none of its refs.
     pub pr: Option<&'a pr_live::Live>,
+    /// The `now` the view was read at (epoch seconds), what its `lands` cell is worded at.
+    pub now: i64,
 }
 
 /// A running or review row that needs a look: the state cell's amber words.
@@ -105,7 +107,7 @@ pub enum Seen<'a> {
 
 impl Queue {
     /// Every item as a table row, timed at `now`, in the table's own order: what needs the human,
-    /// then running by the longest run, then the queued (agent-queue's order), then done, the
+    /// then running by the longest run, then the queued (agent-queue's order; the held ones last), then done, the
     /// newest finish first.
     pub fn rows(&self, now: chrono::DateTime<chrono::Utc>) -> Vec<QueueRow<'_>> {
         let midnight = crate::text::local_day_start(now.timestamp());
@@ -128,6 +130,7 @@ impl Queue {
                         .finished_at()
                         .is_some_and(|f| f.timestamp() >= midnight),
                     pr: self.prs.as_ref().and_then(|p| p.of(item)),
+                    now: now.timestamp(),
                 }
             })
             .collect();
@@ -164,12 +167,13 @@ impl QueueRow<'_> {
         match self.item.state {
             State::Running => "running",
             State::Review => "on a PR",
+            State::Queued if self.item.held_by().is_some() => "held",
             State::Queued => "ready",
             State::Done => "done",
         }
     }
 
-    /// A queued item held on an ask (`ask:<id>` tag): the human's answer, not a slot, starts it.
+    /// A queued item held on an unanswered ask: the human's answer, not a slot, starts it.
     pub fn needs(&self) -> bool {
         self.item.waits_on() == Some(Wait::Ask)
     }
@@ -205,8 +209,9 @@ impl QueueRow<'_> {
         match self.item.state {
             State::Running => 1,
             State::Review => 2,
-            State::Queued => 3,
-            State::Done => 4,
+            State::Queued if self.item.held_by().is_none() => 3,
+            State::Queued => 4,
+            State::Done => 5,
         }
     }
 
@@ -242,7 +247,7 @@ impl crate::table::Row for QueueRow<'_> {
     /// The title leads; `#` is the start order, so a sort on it reads what starts next.
     const COLUMNS: &'static [&'static str] = &[
         "#", "title", "project", "priority", "state", "hold", "from", "in", "wait", "run", "pr",
-        "row", "kind", "size", "pts", "acct", "mode", "plan", "session", "ci",
+        "row", "kind", "size", "pts", "acct", "mode", "plan", "session", "ci", "lands",
     ];
     /// `active` first, the view the table opens on: every item not done. Then the states in the
     /// table's own order, `stuck` (the running and on a PR rows the state cell names stuck: a
@@ -253,6 +258,7 @@ impl crate::table::Row for QueueRow<'_> {
         "running",
         "on a PR",
         "ready",
+        "held",
         "stuck",
         "done",
         "cancelled",
@@ -263,6 +269,7 @@ impl crate::table::Row for QueueRow<'_> {
     const FACETS: &'static [&'static str] = &["project", "priority"];
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["project", "state", "hold"];
+    const STATUS: &'static str = "state";
     const LEGEND: &'static [(&'static str, &'static str)] = crate::vocab::QUEUE;
 
     fn val(&self, col: &str) -> crate::table::Val {
@@ -287,6 +294,7 @@ impl crate::table::Row for QueueRow<'_> {
             "acct" => text(said(&i.account)),
             "mode" => text(Some(i.mode.trim()).filter(|m| !m.is_empty())),
             "pr" => text(said(&i.pr)),
+            "lands" => text(i.lands_word(self.now).as_deref()),
             // A review row's PR when it is merged, closed or a draft; else its own session's CI
             // word, fresher than the store's (a 10-minute sync), which is the fallback.
             "ci" => text(
@@ -365,7 +373,8 @@ impl crate::table::Row for QueueRow<'_> {
             "needs you" => self.needs(),
             "running" => i.state == State::Running,
             "on a PR" => i.state == State::Review,
-            "ready" => i.state == State::Queued && !self.needs(),
+            "ready" => i.state == State::Queued && i.held_by().is_none(),
+            "held" => i.held_by().is_some(),
             "stuck" => matches!(i.state, State::Running | State::Review) && self.stuck(),
             "done" => i.state == State::Done && self.today,
             "cancelled" => i.cancelled(),

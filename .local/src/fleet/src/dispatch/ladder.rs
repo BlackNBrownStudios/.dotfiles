@@ -12,23 +12,8 @@ use super::sys::{self, TOOL};
 use crate::call::{emit, need, say};
 use crate::clock;
 use crate::json::{self, Value};
-use agent_core::pick::graph::find;
+use crate::text::find;
 use std::path::{Path, PathBuf};
-
-/// canary_superseded: the queued item is a canary of an earlier ISO week than `week` by its title
-/// (`check(canary): <task> <YYYYwWW>`), outside an ablation context, whose cell holds across weeks.
-/// fleet-bench's canary retire cancels these (five week-52 items held the week's pair runs out,
-/// ar-11649). The title is the item's `title`, else its `task` (an item
-/// whose file carries no title line lists only `task`).
-pub fn canary_superseded(v: &Value, week: &str) -> bool {
-    let title = crate::ere::Ere::new("^check\\(canary\\): [^ ]+ ([0-9]{4}w[0-9]{2})( |$)");
-    let none = Value::Str(String::new());
-    let t = v.or("title", v.at("task")).as_str().unwrap_or("");
-    v.at("from").as_str() == Some("canary")
-        && matches!(v.or("context", &none), Value::Str(c) if c.is_empty())
-        && title.captures(t).is_some()
-        && title.group(t, 1).as_str() < week
-}
 
 /// The run-result line of a review hand-off's patch: its files and its added and removed lines,
 /// counting no header line of a file's diff (`---`/`+++`) until its first hunk.
@@ -344,7 +329,7 @@ pub fn run_log_verb(args: &[String]) -> i32 {
         say(TOOL, "run-log: no harness");
         return 2;
     }
-    if let Some(id) = ids.iter().find(|id| !sys::id_word(id)) {
+    if let Some(id) = ids.iter().find(|id| !crate::queue::asks::is_id(id)) {
         say(TOOL, &format!("run-log: {id} is not a session id"));
         return 2;
     }
@@ -388,7 +373,7 @@ pub fn provider_holds() -> String {
     holds(&ledger, &sources.join("\n"), clock::now())
 }
 
-/// harness_project_why's verdict on `p` for an entry with a `projects` key: whether it may run the
+/// The verdict on `p` for an entry with a `projects` key: whether it may run the
 /// project; why not, when its list is not a list of names.
 pub(crate) fn project_ok(entry: &Value, p: &str, file: &str) -> Result<bool, String> {
     let Value::Arr(ps) = entry.at("projects") else {
@@ -511,38 +496,6 @@ mod tests {
         assert_eq!(harness_run_dir(&map, "go"), Some("/x/go/run".into()));
         // NEGATIVE CONTROL: no config_dir, no run dir
         assert_eq!(harness_run_dir(&map, "nodir"), None);
-    }
-
-    #[test]
-    fn canary_superseded_is_an_earlier_week_canary_outside_an_ablation() {
-        let it = |t: &str| json::parse(t).unwrap();
-        assert!(canary_superseded(
-            &it(r#"{"from":"canary","title":"check(canary): a 2026w52"}"#),
-            "2026w53"
-        ));
-        assert!(canary_superseded(
-            &it(r#"{"from":"canary","task":"check(canary): b 2026w52 codex/sol@high"}"#),
-            "2026w53"
-        ));
-        // NEGATIVE CONTROL: its own week, an ablation cell, a weekless title and an item not from canary
-        assert!(!canary_superseded(
-            &it(r#"{"from":"canary","title":"check(canary): c 2026w53"}"#),
-            "2026w53"
-        ));
-        assert!(!canary_superseded(
-            &it(
-                r#"{"from":"canary","title":"check(canary): d 2026w52 claude#domain","context":"domain"}"#
-            ),
-            "2026w53"
-        ));
-        assert!(!canary_superseded(
-            &it(r#"{"from":"canary","title":"check(canary): e"}"#),
-            "2026w53"
-        ));
-        assert!(!canary_superseded(
-            &it(r#"{"from":"human","title":"check(canary): f 2026w52"}"#),
-            "2026w53"
-        ));
     }
 
     #[test]

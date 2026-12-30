@@ -83,7 +83,7 @@ impl Paths {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| jobs.agentctl.join("calls.jsonl")),
             jobs,
-            dispatch: crate::boards::dispatch_dir(),
+            dispatch: agent_core::store::dispatch_dir(),
             judge_eval: std::env::var("JUDGE_EVAL").unwrap_or_else(|_| "judge-eval".into()),
             notes_state: agent_core::paths::home_state("notes"),
             state: crate::boards::fleet_state(),
@@ -306,6 +306,7 @@ impl Row for Verdict {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "row";
     const GLANCE: &'static [&'static str] = &["when", "verdict", "reason"];
+    const STATUS: &'static str = "verdict";
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("dispatch", "the row was started"),
         ("skip", "the row was left for a later pass"),
@@ -496,6 +497,7 @@ impl Row for AskVerdict {
     const FACETS: &'static [&'static str] = &[];
     const LEAD: &'static str = "question";
     const GLANCE: &'static [&'static str] = &["said", "why", "you"];
+    const STATUS: &'static str = "said";
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("answered", "the judge answered the ask"),
         ("would answer", "it would have answered, had it been live"),

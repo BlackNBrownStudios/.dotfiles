@@ -2,7 +2,6 @@
 # fleet-dispatch, what a pass starts, what holds a waiting item (starved, stopped) and the stats verb.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 41 (estimated from the 162 s its source file measured over 102 tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 bats_require_minimum_version 1.5.0
@@ -484,7 +483,7 @@ SH
   body=$(head -c 2000 /dev/zero | tr '\0' x)
   for i in $(seq 1 80); do queued_item "big-$i" low "$new"; printf '%s\n' "$body" >> "$AGENT_QUEUE_DIR/queued/20261103-100000-big-$i.md"; done
   mkdir -p "$FLEET_DISPATCH_DIR"
-  [ "$(agent-queue list --json --state queued | wc -c)" -gt 131072 ] || skip "agent-queue list --json no longer carries the body"
+  [ "$(agent-queue list --json --state queued,held | wc -c)" -gt 131072 ] || skip "agent-queue list --json no longer carries the body"
   run dispatch_stats
   assert_success
   assert_equal "$(jq -r .runnable <<<"$output")" 80
@@ -663,7 +662,7 @@ SH
   run starved_run
   assert_failure
   assert_output --partial 'failed to write on 3 passes in a row'
-  # A count older than DISPATCH_STARVED_MIN is no page (a dispatch that stopped is stopped_line's), and the next failure starts over.
+  # A count older than DISPATCH_STARVED_MIN is no page (a dispatch that stopped is the Stopped read's), and the next failure starts over.
   touch -d "-$(( DISPATCH_STARVED_MIN + 1 )) min" "$rec"
   run starved_run
   refute_output --partial 'failed to write'

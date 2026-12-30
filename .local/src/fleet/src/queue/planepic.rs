@@ -108,6 +108,8 @@ fn plan_epic_ask(g: &Gate, plan: &str, state: &str) -> String {
         why: "its open phases are work nobody queued",
         context: &context,
         resume: &resume,
+        task: "",
+        blocker: "",
         question: &question,
     })
     .unwrap_or_else(|why| {

@@ -1,12 +1,12 @@
 #!/usr/bin/env bats
-# profile-switch (.local/src): list, show and switch the startup profiles under
+# profile-switch (.local/bin): list, show and switch the startup profiles under
 # $XDG_CONFIG_HOME/profile; sudo and systemctl are stubs that log their calls, so nothing here
 # touches the host's getty, display manager or sshd (ar-8996).
 
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
-  PS="$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)/.local/src/profile-switch"
+  PS="$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)/.local/bin/profile-switch"
   export HOME="$BATS_TEST_TMPDIR/home"
   export XDG_CONFIG_HOME="$HOME/.config"
   PD="$XDG_CONFIG_HOME/profile/profiles"

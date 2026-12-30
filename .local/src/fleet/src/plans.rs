@@ -7,6 +7,7 @@
 
 use crate::ere::{self, Ere};
 use crate::json::{self, Value};
+use crate::text::records;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -53,12 +54,6 @@ pub(crate) fn read(file: &str) -> Option<String> {
     std::fs::read(p)
         .ok()
         .map(|b| String::from_utf8_lossy(&b).into_owned())
-}
-
-/// The file's lines as awk reads its records: split on `\n` alone, so a `\r` stays in the line.
-pub(crate) fn records(text: &str) -> impl Iterator<Item = &str> {
-    let t = text.strip_suffix('\n').unwrap_or(text);
-    t.split('\n').filter(move |_| !text.is_empty())
 }
 
 /// POSIX `[[:space:]]`.

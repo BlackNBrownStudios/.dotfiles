@@ -11,7 +11,7 @@
 
 use super::load::{cpu_set, CPU_SPAN_MAX};
 use super::op::Ops;
-use super::sys::{logline, var, TOOL};
+use super::sys::{logline, TOOL};
 use crate::ask::sys::{run, Opt, Ran};
 use crate::call::{say, Call};
 use crate::clock;
@@ -76,7 +76,7 @@ pub fn verb(args: &[String]) -> i32 {
     // ran past it on the first read is skipped on the second.
     let call = number("WORKER_CALL_SECS", WORKER_CALL_SECS);
     let deadline = number("FLEET_SSH_DEADLINE", call).min(call).to_string();
-    let given = var("FLEET_SSH_WEDGED_DIR");
+    let given = crate::env_set("FLEET_SSH_WEDGED_DIR");
     let own = if given.is_none() { wedged_dir() } else { None };
     let fleet = Fleet::read("record");
     let mut env = vec![
@@ -104,7 +104,9 @@ fn wedged_dir() -> Option<String> {
 }
 
 fn number(name: &str, default: i64) -> i64 {
-    var(name).and_then(|v| v.parse().ok()).unwrap_or(default)
+    crate::env_set(name)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
 
 fn path_or_home(name: &str, rel: &str) -> PathBuf {
@@ -151,7 +153,7 @@ impl Fleet {
 /// agent-panel lists every harness, and the record's `claude` field is a Claude conversation restore
 /// reopens, so only harness claude rows are joined.
 fn record_here() -> bool {
-    let panes = crate::dispatch_conf::dir().join("panes");
+    let panes = agent_core::store::dispatch_dir().join("panes");
     let lock = fs::create_dir_all(&panes).and_then(|()| File::create(panes.join(".lock")));
     let Ok(lock) = lock.and_then(|f| f.lock().map(|()| f)) else {
         say(TOOL, "record: cannot lock the pane records");
@@ -301,7 +303,7 @@ fn planned_reboot() -> bool {
     else {
         return false;
     };
-    let boot = var("FLEET_BOOT_TIME")
+    let boot = crate::env_set("FLEET_BOOT_TIME")
         .and_then(|v| v.parse().ok())
         .or_else(|| {
             text(Path::new("/proc/stat"))
@@ -340,8 +342,8 @@ fn restore_tick() {
 
 /// This minute's /proc/stat sample, kept for CPU_SPAN_MAX seconds in a file of this machine's.
 fn cpu_sample() {
-    let allow = cpu_set(&var("DISPATCH_CPUS_ALLOWED").unwrap_or_default());
-    let stat = var("DISPATCH_PROC_STAT").unwrap_or_else(|| "/proc/stat".to_string());
+    let allow = cpu_set(&crate::env_set("DISPATCH_CPUS_ALLOWED").unwrap_or_default());
+    let stat = crate::env_set("DISPATCH_PROC_STAT").unwrap_or_else(|| "/proc/stat".to_string());
     let Some(jiffies) = super::pace::cpu_jiffies(&text(Path::new(&stat)), &allow) else {
         return;
     };
@@ -791,12 +793,12 @@ fn pull_one(pair: &Pair, here: bool, env: &Env) -> i32 {
 /// again (ar-6516). It keeps no TMPDIR inside the unit's RuntimeDirectory, which goes with the unit
 /// (ar-8416), and none of the ssh bound.
 fn pull_here(dir: &str) -> i32 {
-    let autopull = var("DOTFILES_AUTOPULL").unwrap_or_else(|| {
+    let autopull = crate::env_set("DOTFILES_AUTOPULL").unwrap_or_else(|| {
         crate::front::local()
             .map(|l| l.join("bin/dotfiles-autopull").display().to_string())
             .unwrap_or_else(|_| "dotfiles-autopull".to_string())
     });
-    let mut cmd = match var("INVOCATION_ID") {
+    let mut cmd = match crate::env_set("INVOCATION_ID") {
         Some(_) => {
             let mut c = Command::new("systemd-run");
             c.args([
@@ -817,8 +819,8 @@ fn pull_here(dir: &str) -> i32 {
         .stderr(Stdio::null())
         .env_remove("FLEET_SSH_DEADLINE")
         .env_remove("FLEET_SSH_WEDGED_DIR");
-    if let Some(runtime) = var("RUNTIME_DIRECTORY") {
-        let tmp = var("TMPDIR").unwrap_or_default();
+    if let Some(runtime) = crate::env_set("RUNTIME_DIRECTORY") {
+        let tmp = crate::env_set("TMPDIR").unwrap_or_default();
         let inside = |d: &str| !d.is_empty() && Path::new(&tmp).starts_with(d);
         if runtime.split(':').any(inside) {
             cmd.env_remove("TMPDIR");

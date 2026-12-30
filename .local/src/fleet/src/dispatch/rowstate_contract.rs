@@ -7,10 +7,11 @@
 //! writer's: no move (ar-6265).
 
 use super::candidates::Gates;
+use super::locks::file_changer;
 use super::picks::unsigned_rule;
 use super::rowstate_group::{self as group, Group};
 use super::stalled::Id;
-use super::suggest::{word, Keys};
+use super::suggest::Keys;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::links_rules::{started_owner, Started};
@@ -230,7 +231,14 @@ impl<'a> Contract<'a> {
         chain(&mut rows);
         let unowned = rows.iter().filter(|(_, s)| !s.live).count();
         let counts = counts(&rows);
-        rows.sort_by_key(|(r, s)| (s.live, s.state, word(r, "project"), word(r, "id")));
+        rows.sort_by_key(|(r, s)| {
+            (
+                s.live,
+                s.state,
+                json::field(r, "project"),
+                json::field(r, "id"),
+            )
+        });
         Value::obj(vec![
             ("board_unowned_rows", json::count(unowned)),
             ("counts", counts),
@@ -242,14 +250,14 @@ impl<'a> Contract<'a> {
     }
 
     fn reads(&self, row: &Value) -> bool {
-        word(row, "owner") == "agent"
-            && matches!(word(row, "state"), "open" | "doing")
+        json::field(row, "owner") == "agent"
+            && matches!(json::field(row, "state"), "open" | "doing")
             && row.at("id") != &Value::Null
             && self
                 .facts
                 .profiles
                 .iter()
-                .any(|p| p == word(row, "profile"))
+                .any(|p| p == json::field(row, "profile"))
     }
 
     /// The gate a waits skip names: `pr/<owner>/<repo>/<N>` for the first `<owner>/<repo>#<N>`, else
@@ -312,9 +320,12 @@ pub(super) fn bare_asks(row: &Value) -> impl Iterator<Item = &str> {
 impl<'a> Row<'a> {
     fn new(on: &'a Contract<'a>, row: &'a Value) -> Row<'a> {
         let f = on.facts;
-        let id: Id = (word(row, "project").into(), word(row, "id").into());
+        let id: Id = (
+            json::field(row, "project").into(),
+            json::field(row, "id").into(),
+        );
         let listed = f.candidates.get(&id);
-        let field = |k: &str| listed.map_or("", |r| word(r, k));
+        let field = |k: &str| listed.map_or("", |r| json::field(r, k));
         let tags = tags_of(row);
         let gate = |t: &str| f.gates.of(t, &id.1);
         let open = tags.iter().filter_map(|&tag| {
@@ -325,12 +336,12 @@ impl<'a> Row<'a> {
         let asked = tags.iter().any(|t| {
             ask_gate(t).is_some_and(|(_, left)| left || gate(t).is_some_and(|g| g.0 == "clear"))
         });
-        let area = format!("{}({})", word(row, "type"), row.at("area").text());
+        let area = format!("{}({})", json::field(row, "type"), row.at("area").text());
         let raw = row.or("raw", row.at("text")).as_str().unwrap_or("");
         let keyed = on.keys.keyed(raw);
         let mut out = Row {
             open: open.collect(),
-            movable: word(row, "type") != "epic" && !keyed && area != "check(epics)",
+            movable: json::field(row, "type") != "epic" && !keyed && area != "check(epics)",
             shape: shape_needs(row, listed, &tags),
             off: field("off"),
             nobody: field("nobody"),
@@ -358,7 +369,7 @@ impl<'a> Row<'a> {
         let Some(j) = self.on.facts.judged.get(&self.id) else {
             return;
         };
-        let covers = |said: &str, k: &str| said == "*" || said == word(r, k);
+        let covers = |said: &str, k: &str| said == "*" || said == json::field(r, k);
         let in_force = covers(&j.line, "line") && covers(&j.dsig, "dsig");
         self.failed = in_force && j.skip.is_none();
         self.skip = j.skip.as_ref().filter(|s| {
@@ -438,7 +449,7 @@ impl<'a> Row<'a> {
             let why = format!("{} open child row(s)", children.text());
             return Some(st("parent", "its child rows", true, why));
         }
-        if word(self.row, "state") != "doing" {
+        if json::field(self.row, "state") != "doing" {
             return None;
         }
         Some(match started_owner(self.row, &f.items, &f.gated) {
@@ -590,6 +601,11 @@ impl<'a> Row<'a> {
     }
 
     fn ready(&self) -> State {
+        // promote refuses the row while another item changes its file (past_files)
+        let wait = self.listed.map_or("", |r| json::field(r, "gate_wait"));
+        if let Some(by) = file_changer(wait) {
+            return st("waits", "the item that changes its file", true, wait).with("file", by);
+        }
         match self.on.facts.ahead.get(&self.id) {
             Some((ahead, area)) => {
                 let project = self.id.0.to_ascii_lowercase();
@@ -746,9 +762,11 @@ impl<'a> Row<'a> {
         let details = self.row.at("details").items().iter().rev();
         let mut named = details.filter_map(|d| d.as_str()?.strip_prefix("item: "));
         let item = named.next().filter(|i| f.story.contains(*i));
-        let (Some(item), "open", false) =
-            (item, word(self.row, "state"), f.linked.contains(&self.id))
-        else {
+        let (Some(item), "open", false) = (
+            item,
+            json::field(self.row, "state"),
+            f.linked.contains(&self.id),
+        ) else {
             return s;
         };
         let s = match s.moves() {
@@ -768,6 +786,7 @@ impl<'a> Row<'a> {
             open: self.open.iter().map(|g| (g.tag, g.dead)).collect(),
             coming: s.said("gate"),
             ahead: s.said("ahead"),
+            file: s.said("file"),
             besides: self.besides(s),
         })
     }
@@ -822,10 +841,10 @@ fn shape_needs(row: &Value, listed: Option<&Value>, tags: &[&str]) -> Vec<String
     if planned || tags.contains(&"plan") {
         out.push("#plan".to_string());
     }
-    if word(row, "type") == "epic" {
+    if json::field(row, "type") == "epic" {
         return out;
     }
-    let size = word(row, "size").to_ascii_uppercase();
+    let size = json::field(row, "size").to_ascii_uppercase();
     if matches!(size.as_str(), "L" | "XL") {
         out.push(format!("size {size}"));
     }
@@ -861,7 +880,7 @@ fn chain(rows: &mut [(&Value, State)]) {
     let by: HashMap<&str, usize> = rows
         .iter()
         .enumerate()
-        .map(|(n, (r, _))| (word(r, "id"), n))
+        .map(|(n, (r, _))| (json::field(r, "id"), n))
         .collect();
     let mut ok: HashSet<&str> = HashSet::new();
     let here = |ids: &[String]| -> Vec<String> {
@@ -889,7 +908,7 @@ fn chain(rows: &mut [(&Value, State)]) {
         ok.extend(grown);
     }
     for (row, s) in rows.iter_mut() {
-        if !s.live || ok.contains(word(row, "id")) {
+        if !s.live || ok.contains(json::field(row, "id")) {
             continue;
         }
         let any = s.after_any.as_deref().unwrap_or_default();
@@ -928,7 +947,7 @@ fn shown(row: &Value, s: &State) -> Value {
     let mut out = vec![
         ("project", row.at("project").clone()),
         ("key", row.at("id").clone()),
-        ("profile", str(word(row, "profile"))),
+        ("profile", str(json::field(row, "profile"))),
         ("text", str(text)),
         ("state", str(s.state)),
         ("owner", str(s.owner)),
@@ -946,6 +965,7 @@ fn shown(row: &Value, s: &State) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json::field;
 
     /// `key state live move` of each row, in the report's order.
     fn read(facts: &Facts, rows: &str) -> Vec<String> {
@@ -953,7 +973,7 @@ mod tests {
         let report = Contract::new(facts, &board).report();
         let rows = report.at("rows").items().iter();
         rows.map(|r| {
-            let of = |k| word(r, k);
+            let of = |k| json::field(r, k);
             let (key, state, live) = (of("key"), of("state"), r.at("live").truthy());
             format!("{key} {state} {live} {}", of("move"))
         })
@@ -1050,7 +1070,7 @@ mod tests {
         ];
         let board = json::parse(&format!(r#"{{"rows":[{}]}}"#, rows.join(","))).unwrap();
         let report = Contract::new(&f, &board).report();
-        let said = |r: &Value| ["key", "group", "reason", "on"].map(|k| word(r, k).to_string());
+        let said = |r: &Value| ["key", "group", "reason", "on"].map(|k| field(r, k).to_string());
         let mut read: Vec<String> = report
             .at("rows")
             .items()
@@ -1071,6 +1091,25 @@ mod tests {
                 "of-1 blocked project ",
             ]
         );
+    }
+
+    /// promote refuses it, so counted ready it sat there pass after pass (ar-12138).
+    #[test]
+    fn a_row_whose_file_another_item_changes_is_blocked_on_that_item_and_not_ready() {
+        let mut f = facts(&["gm-1", "gm-2"], &[]);
+        let wait = "waits on file a/b.rs, which gm-9 changes";
+        let listed = Value::obj(vec![("gate_wait", Value::Str(wait.into()))]);
+        f.candidates.insert(("game".into(), "gm-1".into()), listed);
+        let rows = [row("gm-1", ""), row("gm-2", "")].join(",");
+        let board = json::parse(&format!(r#"{{"rows":[{rows}]}}"#)).unwrap();
+        let report = Contract::new(&f, &board).report();
+        let said =
+            |r: &Value| ["key", "state", "group", "reason", "on"].map(|k| field(r, k).to_string());
+        let mut read: Vec<String> = (report.at("rows").items().iter())
+            .map(|r| said(r).join(" "))
+            .collect();
+        read.sort();
+        assert_eq!(read, ["gm-1 waits blocked file gm-9", "gm-2 ready ready  "]);
     }
 
     #[test]

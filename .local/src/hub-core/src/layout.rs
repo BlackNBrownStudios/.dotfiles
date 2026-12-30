@@ -223,7 +223,7 @@ pub const TABS: [Tab; 15] = [
         question: "Where is work, and what moves it?",
         // The rail, then the picked state's panel: its one table (`state`, under that state's
         // chip), for the inbox every waiting line with its triage actions (`inbox`), for the
-        // agent backlog the candidates, for the intake link its gates (`gates`: the daily
+        // agent board the candidates, for the intake link its gates (`gates`: the daily
         // cap, the admission window, each board's intake and inbox, and the hours) and every
         // line's trace through them (`intake`), or, for the
         // dispatch link, its controls (`controls`: the dispatch and class mix settings,
@@ -246,7 +246,7 @@ pub const TABS: [Tab; 15] = [
     },
     // Every agent at work: the sessions (one row each, an opened one's page), the runners that
     // work on their own (agentctl's lanes and budgets, each with its page), the shepherd's pass,
-    // and each harness and model's canary grade beside its real work (`agent_lanes`; an inner tab
+    // and each harness and model's real work (`agent_lanes`; an inner tab
     // here, never a tab of its own: the human, 2026-12-20). Runners keeps the `fleet` section id
     // (Fleet was its own tab until 2026-11-12), so `#fleet` and `hub --tab fleet` land on it, as
     // `ci` does on Infra's CI runners.
@@ -596,9 +596,8 @@ pub const RETIRED: &[(&str, &str)] = &[
     ("today", "log"),
     ("history", "log"),
     ("actions", "log"),
-    // The TUI's Forecast: its timeline is the Sessions ETA column and detail pane. Its burn-up
-    // and baseline were Log's Forecast section until P5 of after-teh-kblab-refafotdc-cached-teacup.md
-    // removed it with Ranked (`fleet-bench forecast` stays).
+    // The TUI's old Forecast tab, whose last reader (the Sessions ETA and detail timeline) went
+    // with epic ar-12039: an old link opens Sessions.
     ("forecast", "sessions"),
     // The Outbox tab (the landing page until 2026-11-05) is a section of Daily, opened from its
     // nav; Focus is Daily, the daily note's own name.

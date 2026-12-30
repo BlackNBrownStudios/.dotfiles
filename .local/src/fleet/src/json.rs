@@ -51,7 +51,21 @@ impl PartialEq for Value {
     }
 }
 
+/// `Value::put` on any ordered key list: an existing key keeps its place and takes the value, a
+/// new one goes last.
+pub fn put_key<V>(kv: &mut Vec<(String, V)>, key: &str, v: V) {
+    match kv.iter_mut().find(|(k, _)| k == key) {
+        Some(slot) => slot.1 = v,
+        None => kv.push((key.to_string(), v)),
+    }
+}
+
 impl Value {
+    /// Whether the value is JSON null (jq's `== null`).
+    pub fn is_null(&self) -> bool {
+        *self == Value::Null
+    }
+
     /// A number's value, whatever its written form; `None` for any other value (jq's `numbers`).
     pub fn as_f64(&self) -> Option<f64> {
         match self {
@@ -220,10 +234,7 @@ impl Value {
     /// a new one goes last. A non-object is left as it is.
     pub fn put(&mut self, key: &str, v: Value) {
         if let Value::Obj(kv) = self {
-            match kv.iter_mut().find(|(k, _)| k == key) {
-                Some(slot) => slot.1 = v,
-                None => kv.push((key.to_string(), v)),
-            }
+            put_key(kv, key, v);
         }
     }
 
@@ -403,6 +414,29 @@ pub fn tsv_escape(s: &str) -> String {
         .replace('\r', "\\r")
 }
 
+/// The value's text, "" for null or false.
+pub fn truthy_text(v: &Value) -> String {
+    if v.truthy() {
+        v.text()
+    } else {
+        String::new()
+    }
+}
+
+/// jq's `x // null`: the value, null for false.
+pub fn truthy_or_null(v: &Value) -> Value {
+    if v.truthy() {
+        v.clone()
+    } else {
+        Value::Null
+    }
+}
+
+/// Each item's text.
+pub fn texts(v: &Value) -> Vec<String> {
+    v.items().iter().map(Value::text).collect()
+}
+
 /// `s` as a JSON string, null when empty (jq's `if . == "" then null end`).
 pub fn str_or_null(s: &str) -> Value {
     if s.is_empty() {
@@ -410,6 +444,16 @@ pub fn str_or_null(s: &str) -> Value {
     } else {
         Value::Str(s.into())
     }
+}
+
+/// The number, null with none.
+pub fn num_or_null(n: Option<f64>) -> Value {
+    n.map_or(Value::Null, Value::Num)
+}
+
+/// The text at `key` as jq's `// ""` reads it: empty for null, false and none.
+pub fn text_at(v: &Value, key: &str) -> String {
+    truthy_text(v.at(key))
 }
 
 /// A count as a JSON number.
@@ -611,45 +655,73 @@ pub fn set_top_key(text: &str, key: &str, raw: &str) -> Option<String> {
     if !matches!(parse(text)?, Value::Obj(_)) {
         return None;
     }
-    let mut p = Parser {
-        b: text.as_bytes(),
-        i: 0,
-        depth: 0,
-    };
-    p.ws();
-    p.eat("{");
-    let (mut spans, mut last_end) = (Vec::new(), None);
-    let close = loop {
-        p.ws();
-        if p.eat("}") {
-            break p.i - 1;
-        }
-        let k = p.string()?;
-        p.ws();
-        p.eat(":");
-        p.ws();
-        let start = p.i;
-        p.value()?;
-        if k == key {
-            spans.push((start, p.i));
-        }
-        last_end = Some(p.i);
-        p.ws();
-        p.eat(",");
-    };
+    let open = text.bytes().position(|c| !c.is_ascii_whitespace())?;
+    let (mems, close) = members(text, open)?;
     let mut out = text.to_string();
+    let spans: Vec<_> = mems.iter().filter(|m| m.key == key).collect();
     if spans.is_empty() {
         let member = format!("{}: {raw}", quote(key));
-        match last_end {
-            Some(end) => out.insert_str(end, &format!(", {member}")),
+        match mems.last() {
+            Some(m) => out.insert_str(m.value.end, &format!(", {member}")),
             None => out.insert_str(close, &member),
         }
     } else {
-        for (start, end) in spans.into_iter().rev() {
-            out.replace_range(start..end, raw);
+        for m in spans.into_iter().rev() {
+            out.replace_range(m.value.clone(), raw);
         }
     }
     Some(out)
+}
+
+/// One member of a JSON object as its text lays it out: the key, the byte offset of the key's
+/// opening quote, and the byte range of the value.
+pub struct Member {
+    pub key: String,
+    pub at: usize,
+    pub value: std::ops::Range<usize>,
+}
+
+/// The members of the object whose `{` is byte `open` of `text`, and the offset of its `}`: the
+/// spans an edit that keeps every other byte works from. `None` when no object starts there or it
+/// does not parse.
+pub fn members(text: &str, open: usize) -> Option<(Vec<Member>, usize)> {
+    if text.as_bytes().get(open) != Some(&b'{') {
+        return None;
+    }
+    let mut p = Parser {
+        b: text.as_bytes(),
+        i: open + 1,
+        depth: 1,
+    };
+    let mut out = Vec::new();
+    p.ws();
+    if p.eat("}") {
+        return Some((out, p.i - 1));
+    }
+    loop {
+        p.ws();
+        let at = p.i;
+        let key = p.string()?;
+        p.ws();
+        if !p.eat(":") {
+            return None;
+        }
+        p.ws();
+        let start = p.i;
+        p.value()?;
+        out.push(Member {
+            key,
+            at,
+            value: start..p.i,
+        });
+        p.ws();
+        if p.eat("}") {
+            return Some((out, p.i - 1));
+        }
+        if !p.eat(",") {
+            return None;
+        }
+    }
 }
 
 /// Every JSON value in `s`, one after another as jq's `inputs` reads them (any whitespace or none

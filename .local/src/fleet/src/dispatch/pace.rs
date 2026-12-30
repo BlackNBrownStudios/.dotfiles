@@ -2,10 +2,9 @@
 //! start (cluster, lease, workflow scope, short), the pace's arithmetic, and whether another source has room.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! cluster-item --projects LIST           exit 0 when the item's project is one of the words of LIST (pace.sh)
 //! short-item                             exit 0 when the item is marked `short` (pace.sh)
 //! gate-id WHY                            the gates.tsv id of a gate's hold text: hold, restore, room, usage or machine (pace.sh)
-//! last-run-start < record                the epoch of the newest dispatch start whose why opens `origin=run `, nothing with none (headroom.sh)
+//! last-run-start < record                the epoch of the newest dispatch start whose why opens `origin=run `, nothing with none (row-facts.sh starved_run)
 //! units-on --host H < live_runs          the run units the `<item> <weight> [host]` lines hold on H, empty for this machine (pace.sh)
 //! acct-rows                               `claude-acct room --json`'s answer, empty when it gave none (pace.sh acct_rows)
 //! acct-pick [--floor NAME] < rows        the account a start spends from `claude-acct room --json`: `<past pace 0|1> <dir>`, else rc 1 and `<unread>\x1f<why>`, rc 2 when the rows have no accounts (pace.sh)
@@ -271,10 +270,6 @@ pub fn acct_pick(rows: &Value, floor: &str) -> Pick {
 }
 
 pub(crate) const OPS: &Ops = &[
-    ("cluster-item", &["--projects"], 0, |c| {
-        let list = need(c, "--projects")?;
-        Ok(verdict(item_is(c, |it| cluster_item(it, list))?))
-    }),
     ("short-item", &[], 0, |c| {
         Ok(verdict(item_is(c, short_item)?))
     }),
@@ -342,18 +337,24 @@ mod tests {
 
     #[test]
     fn a_tag_is_a_whole_word_of_the_items_tags() {
-        let it = v(r#"{"tags":"sprint needs:lease #size/m"}"#);
-        assert!(has_tag(&it, "needs:lease"));
+        let it = v(r#"{"tags":"sprint needs:cluster #size/m"}"#);
+        assert!(has_tag(&it, "needs:cluster"));
         assert!(has_tag(&it, "sprint"));
         assert!(has_tag(&it, "#size/m"));
         // NEGATIVE CONTROL: a longer tag, a prefix, no tags and a tags that is no string name none
-        assert!(!has_tag(&it, "needs:lea"));
+        assert!(!has_tag(&it, "needs:clus"));
         assert!(!has_tag(&it, "needs:workflow-scope"));
         assert!(!has_tag(&it, ""));
-        assert!(!has_tag(&v(r#"{"tags":"needs:lease-2"}"#), "needs:lease"));
-        assert!(!has_tag(&v(r#"{"tags":null}"#), "needs:lease"));
-        assert!(!has_tag(&v(r#"{"tags":["needs:lease"]}"#), "needs:lease"));
-        assert!(!has_tag(&Value::Null, "needs:lease"));
+        assert!(!has_tag(
+            &v(r#"{"tags":"needs:cluster-2"}"#),
+            "needs:cluster"
+        ));
+        assert!(!has_tag(&v(r#"{"tags":null}"#), "needs:cluster"));
+        assert!(!has_tag(
+            &v(r#"{"tags":["needs:cluster"]}"#),
+            "needs:cluster"
+        ));
+        assert!(!has_tag(&Value::Null, "needs:cluster"));
     }
 
     #[test]

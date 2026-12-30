@@ -11,12 +11,16 @@ setup() {
   BIN="$HOME/.local/bin"
   export PATH="$BIN:$PATH" # the runner unit declares ~/.local/bin on PATH; the script no longer does
   mkdir -p "$BIN" "$HOME/.local/lib" "$HOME/.agent/lessons"
-  cp "$BATS_TEST_DIRNAME/../../.local/bin/agentctl-docs-cleanup" "$BATS_TEST_DIRNAME/../../.local/bin/lessons" "$BATS_TEST_DIRNAME/../../.local/bin/docs-renamed-paths" "$BIN/"
-  # The copies resolve their stores through the repo's helper (agent-store.sh), linked where they look.
+  # The runner is the fleet crate's front, which finds the tools beside it from its checkout: the copy
+  # sits where a build puts it and its .local/bin link where the checkout has it, beside the stubs.
+  mkdir -p "$HOME/.local/src/target/release"
+  cp "$BATS_TEST_DIRNAME/../../.local/bin/agentctl-docs-cleanup" "$HOME/.local/src/target/release/"
+  ln -s ../src/target/release/agentctl-docs-cleanup "$BIN/agentctl-docs-cleanup"
+  cp "$BATS_TEST_DIRNAME/../../.local/bin/lessons" "$BATS_TEST_DIRNAME/../../.local/bin/docs-renamed-paths" "$BIN/"
+  # The lessons copy resolves its store through the repo's helper (agent-store.sh), linked where it looks.
   ln -s "$BATS_TEST_DIRNAME/../../.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"
   # shape-grow --stock is a stub: STOCK_OUT is its answer, STOCK_RC its exit; it records its arguments.
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" > "$HOME/stock.args"\n[ -z "${STOCK_OUT-}" ] || printf "%%s\\n" "$STOCK_OUT"\nexit "${STOCK_RC:-0}"\n' > "$BIN/shape-grow"
-  printf 'proof_outcome() { :; }\n' > "$HOME/.local/lib/agent-proof.sh"
   printf '#!/usr/bin/env bash\necho docs-cleanup\n' > "$BIN/agentctl"
   printf '#!/usr/bin/env bash\necho "{}"\n' > "$BIN/agent-queue"
   # knowledge lint and the retired list are stubs: KNOWLEDGE_JSON is the lint answer, RETIRED_RC the list's exit.
@@ -40,6 +44,8 @@ case "$1" in
 esac
 STUB
   chmod +x "$BIN"/*
+  # The outcome goes where agentctl reads it, and agent-queue, a tool of the same crate, is called through its stub.
+  export AGENTCTL_STATE_DIR="$BATS_TEST_TMPDIR/state" FLEET_TOOL_STUBS="$BIN"
   export AGENTCTL_INBOX="$BATS_TEST_TMPDIR/inbox" DOCS_CLEANUP_LESSONS="$HOME/.agent/lessons" LINT_ARGS="$BATS_TEST_TMPDIR/lint.args"
 }
 
@@ -275,7 +281,7 @@ stock_remote() {
 }
 
 @test "a Forgejo fetch the configured helpers cannot answer answers from forgejo-token alone; one they answer, or a github.com fetch, carries no helper" {
-  printf '#!/usr/bin/env bash\necho forge.example\n' > "$BIN/fleet-forge"
+  export SO_FORGEJO_HOSTS=forge.example # the Forgejo hosts the scan reads, as fleet-forge hosts does
   # git is a stub over the real one: it records each call, CRED_RC is the configured helpers' answer to
   # `credential fill`, and an https fetch succeeds with no network.
   real_git="$(command -v git)"

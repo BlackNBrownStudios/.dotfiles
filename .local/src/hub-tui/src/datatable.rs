@@ -19,6 +19,15 @@ use crate::fmt::Palette;
 /// keep it in view: the app takes it out of the sections `n`/`N` step through.
 pub const ROW: &str = "row";
 
+/// The suffix a sorted column's header carries: its direction.
+pub fn dir_mark(d: Dir) -> &'static str {
+    if d == Dir::Asc {
+        " ^"
+    } else {
+        " v"
+    }
+}
+
 /// What a key did to the table.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Took {
@@ -197,14 +206,7 @@ impl DataTable {
     /// The sort column's index in `R::COLUMNS` and its mark, for `fit::Table::mark`.
     pub fn mark<R: Row>(&self) -> Option<(usize, &'static str)> {
         let i = R::COLUMNS.iter().position(|c| *c == self.view.sort)?;
-        Some((
-            i,
-            if self.view.dir == Dir::Asc {
-                " ^"
-            } else {
-                " v"
-            },
-        ))
+        Some((i, dir_mark(self.view.dir)))
     }
 
     /// The state chips with their counts (the one in force in the head style), the query and

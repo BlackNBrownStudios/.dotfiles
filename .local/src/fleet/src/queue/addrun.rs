@@ -323,7 +323,7 @@ impl Add<'_> {
         if !why.is_empty() || !self.f("--plan").is_empty() {
             return why;
         }
-        let me = super::add::env("AGENT_QUEUE_ITEM").unwrap_or_default();
+        let me = crate::env_set("AGENT_QUEUE_ITEM").unwrap_or_default();
         if me.is_empty() || me == self.r.slug {
             return why;
         }
@@ -751,9 +751,11 @@ impl Add<'_> {
             Ok(p) => p.display().to_string(),
             Err(why) => return die(&why),
         };
+        // The record spawns notes and the wake, and notes waits on its own lock with no bound: past the
+        // lock, so a writer never waits behind them (ar-12129, as a move's does, moveverbs.rs).
+        drop(lock);
         self.recorded(&path)?;
         // The rest writes the board (notes) or starts the item, which takes the lock itself.
-        drop(lock);
         self.written(&path);
         Ok(path)
     }
@@ -821,8 +823,7 @@ impl Add<'_> {
         }
         // A --running --row record is the board's one other door to the queue besides promote
         // (row_door): the promote stage's step on the chain log, with why door=self, so the ledger
-        // counts every row that reached the queue (ar-7277). Under the lock, like item_event: every chain
-        // event line is written by the lock's holder (agent_queue_lock.bats, ar-5532).
+        // counts every row that reached the queue (ar-7277). Past the lock, like item_event (ar-12129).
         if self.running() && !self.f("--row").is_empty() {
             itemevent::chain_event(
                 "promote",

@@ -5,7 +5,7 @@
 # land_row <project> <row id> -- closes an open agent row whose work merged while it stayed open (fleet
 # src/dispatch/orphans.rs); 0 closed or its PR is open, 1 no PR holds it, 2 its forge did not answer, 3 the done
 # items were not read.
-land_row() { row_done_items || return 3; settled land-row -- "$1" "$2" <<<"$ROW_DONE"; }
+land_row() { row_done_items || return 3; dispatch_store land-row -- "$1" "$2" <<<"$ROW_DONE"; }
 
 # row_done_items -- ROW_DONE: every done queue item that names a row and a PR, a JSON object a line, read once a
 # process (1.1 s and 44 MB on 2026-12-22) and only by a pass that needs it.
@@ -18,7 +18,7 @@ row_done_items() {
 
 # unstart_orphans -- settles each started row no queue item owns (fleet src/dispatch/orphans.rs), what it did a line each.
 unstart_orphans() {
-  settled unstart-orphans --grace "$DISPATCH_REAP_GRACE" --orphan-hours "$DISPATCH_ORPHAN_HOURS" \
+  dispatch_store unstart-orphans --grace "$DISPATCH_REAP_GRACE" --orphan-hours "$DISPATCH_ORPHAN_HOURS" \
     --row-hours "$DISPATCH_ORPHAN_ROW_HOURS" --gated-re "$BOARD_GATED_RE" </dev/null
 }
 
@@ -36,7 +36,7 @@ reap_reconcile() {
   return 0
 }
 
-# cancel_shaped_away -- a queued shaping item (route_rows `shape`) whose row reads closed by id (done, or dropped: a
+# cancel_shaped_away -- a queued shaping item (route's `shape`, routerows.rs) whose row reads closed by id (done, or dropped: a
 # split by hand, the human's drop) is cancelled as moot, its why the row's marker: its brief is to rewrite or split
 # a row no board shows open any more, so a start would only find that out, and left queued it reads as live work.
 # Only a queued one: a started item's session is the one shaping, and closes its own item. A row the id read does not
@@ -46,7 +46,7 @@ cancel_shaped_away() {
   local items closed slug id why out
   local -a ids=()
   ! stage_held land >/dev/null || return 0
-  items=$(agent-queue list --json --state queued 2>/dev/null | jq -c 'select(((" " + (.tags // "") + " ") | contains(" shaping "))
+  items=$(agent-queue list --json --state active 2>/dev/null | jq -c 'select(.state == "queued") | select(((" " + (.tags // "") + " ") | contains(" shaping "))
     and ((.row // "") | test(":[a-z]{2,4}-[0-9]+$"))) | {slug, id: (.row | split(":")[-1])}') || return 0
   [ -n "$items" ] || return 0
   while IFS= read -r id; do ids+=(--id "$id"); done < <(jq -r .id <<<"$items" | sort -u)
@@ -110,7 +110,7 @@ ask_failed_rows() {
 # line: start, sheet, leave, drop or inbox, else nothing (the answer does not decide it). The row's own word first
 # ("gm-4 sheet", "gm-4: leave", "gm-4:leave"; drop only so, by the human's word); on a project line ([project] given),
 # then the project's word ("gungan inbox", PROJECT_WORD: no drop); else the one bulk option the rest of the answer
-# names, every "<id> <word>" pair cut: recs is the line's own recommendation (a project line's "(project, leave)" or "(project, inbox)", project_join), start-all,
+# names, every "<id> <word>" pair cut: recs is the line's own recommendation (a project line's "(project, leave)" or "(project, inbox)", routerows.rs project_lines), start-all,
 # sheet-all and leave-all their word. inbox is a project line's word alone: a row's own inbox elsewhere decides nothing.
 SHEET_WORD='([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|leave|drop|inbox)([^a-z0-9_-]|$)'
 PROJECT_WORD='([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|leave|inbox)([^a-z0-9_-]|$)'
@@ -142,7 +142,7 @@ sheet_pick() {
 # settle_sheet_line <profile> <project> <row id> <gate> <sheet id> <ask file> <row tags> <board json> -- do what the
 # answered sheet says to one of its rows (sheet_pick), never SETTLE_SKIP_RE over the whole answer, so a "gm-4 drop"
 # there drops gm-4 alone: start retags it #ask/<sheet>, a gate the answer clears, so the row is gated work picks start
-# with no verdict; sheet moves it to the human lane (sheet_row, the capability its line names); leave retags it
+# with no verdict; sheet moves it to the human lane (sheet_row, the capability its line names; one notes refuses goes on the next sheet); leave retags it
 # #ask/<sheet>/left, which no sheet asks about again and no state reads as stuck; drop drops it on the human's words;
 # inbox, on a project line (#ask/<sheet>/project) alone, unfiles it to its project's Inbox, "reopen <id>" in its
 # drop; an answer that does not decide it puts it on the board's next sheet, its recommendation kept. A bare
@@ -161,7 +161,7 @@ settle_sheet_line() {
         { say "settle_answered_gates: could not retag $p row $id from #$g to #$g2"; return 0; } ;;
     sheet)
       re="(^| )- $id \\(sheet, capability: ([^)]+)\\)"; [[ $ctx =~ $re ]] && cap="capability: ${BASH_REMATCH[2]}"
-      sheet_row "$prof" "$p" "$id" " #${t// / #}" ${cap:+"$cap"} || { say "settle_answered_gates: notes would not move $p $id to the human lane"; return 0; }
+      sheet_row "$prof" "$p" "$id" " #${t// / #}" ${cap:+"$cap"} || { sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "$why, but notes would not move it to your sheet (a capability key, capabilities.md)" "$8"; return 0; }
       np "$prof" ptask "$p" tag --remove "$g" "$id" </dev/null >/dev/null 2>&1 ||
         say "settle_answered_gates: $p row $id moved to the human lane, but #$g stayed on it" ;;
     drop)
@@ -242,20 +242,6 @@ settle_other_answer() {
   # Any other answer, or a skip not the human's, is no start and no drop: the row joins its board's decision sheet
   # (plan naur P4: no unfile on an answer).
   sheet_leave "$prof" "$p" "$id" "$g" "$why" "$board"
-}
-
-# sheet_leave <profile> <project> <row id> <dead gate> <why> <board json> -- a row on a dead #ask/ gate no answer will
-# settle joins its board's decision sheet, recommended leave, the dead gate off in the same write, so the human decides
-# it with the rest: never a start, never a drop (only the human drops a row, P15), and never a row hidden for good on a
-# gate that cannot clear, which starved tripped on each pass (ar-1815, ar-7481, hc-1712, nc-175; ar-8874). A sheet that
-# will not take it leaves the gate for the next pass.
-sheet_leave() {
-  local prof=$1 p=$2 id=$3 g=$4 why=$5 board=$6
-  if sheet_join "$prof" "$p" "$id" leave "$why" "$board" "$g"; then
-    logline "put $p row $id on decision sheet ${sheet_of[$prof/$p]}: $why"
-  else
-    say "settle_answered_gates: $p row $id did not join its board's decision sheet ($why)"
-  fi
 }
 
 settle_answered_gates() {
@@ -602,9 +588,6 @@ plan_fix_row() {
   # 3: an open twin, or the item that owns its cause holds it; 4: the outbox took it, where inbox-triage joins a later twin.
   case "$rc" in 0|3|4) logline "filed a fix row for $(basename "$1"): agent-queue refuses its Phases checklist" ;; *) return 1 ;; esac
 }
-
-# inbox_plan_items -- queues a shaping item for each size L or #plan Inbox line (fleet src/dispatch/inboxplan.rs).
-inbox_plan_items() { dispatch_store inbox-plan-items --shape "$SHAPE_TAG_ERE" --off "$DISPATCH_OFF_PROJECTS" </dev/null || :; }
 
 # epic_verify_task <profile> <project> <epic id> <title> <evidence dir> -> the task of a verify item
 # (reconcile_epics): what the epic promised, proof of it seen live, and the epic closed on that proof.

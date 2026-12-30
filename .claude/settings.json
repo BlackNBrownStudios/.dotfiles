@@ -173,6 +173,18 @@
     "ui-audit": "name-only"
   },
   "hooks": {
+    "PermissionRequest": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/bash-prompt-guard.py || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "PostToolUseFailure": [
       {
         "matcher": "Bash",
@@ -201,16 +213,6 @@
           {
             "type": "command",
             "command": "bash ~/.claude/hooks/stop-post.d/85-sync-plans.sh"
-          }
-        ]
-      },
-      {
-        "matcher": "Read|Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 ~/.claude/hooks/locate-read-nudge.py || true",
-            "timeout": 5
           }
         ]
       },

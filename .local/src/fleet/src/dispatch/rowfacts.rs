@@ -1,25 +1,21 @@
 //! row-facts.sh's depth-0 bodies (P184 of the port plan): the row and verdict sigs, the games a
 //! repo holds, the sprint rows, the gate states, the idle-pool join and the focus projects. Each
 //! that reads rows takes a whole pass's on stdin, so the bash caller makes one store call per pass,
-//! never one per row. P215 adds the tier-3 skips, cleanup verdict and scope hold: `row-holds` answers
-//! the first two to the shell (cleanup_row), and the walk (candidates.rs, P265) reads all three in
-//! process, as it does the pure row facts (walk.rs).
+//! never one per row. P215 adds the tier-3 skips, cleanup verdict and scope hold, which the walk
+//! (candidates.rs, P265) reads in process, as it does the pure row facts (walk.rs).
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! sig                                    the 12-hex sha256 of all of stdin (row-facts.sh)
 //! game-areas < candidates                `{project: [game...]}` for each candidate repo with an Assets/Games (trainee.sh)
-//! focus                                  `notes projects --prios` read, then the same (row-facts.sh load_focus)
-//! asker-map --ingest F                  {row id: "human" | "agent"}, whose words a #requested row is (row-facts.sh)
 //! row-holds --skip S --cleanup-not N [--kinds F] < rows
 //!                                        `kind US tag US cleanup` per `kind US text` row, RS-ended; a kind "?" is
-//!                                        unread, parsed (walkload row_kinds) when --kinds or a kind/ skip reads it (row-facts.sh, P215, P257)
+//!                                        unread, parsed (walkload row_kinds) when --kinds or a kind/ skip reads it (the bats helper walk_of, P215, P257)
 
 use super::op::{text_out, Ops};
-use super::suggest::word;
 use super::walkload::{row_kinds, Kinds};
-use crate::call::{emit, need, Call};
+use crate::call::emit;
 use crate::ere::Ere;
-use crate::json::{self, Value};
+use crate::json::{self, field, Value};
 use crate::row_tags::said;
 use crate::sha256;
 use std::collections::BTreeMap;
@@ -135,7 +131,7 @@ pub fn sprint_rows(board: &str) -> Vec<String> {
 
 /// load_gates' lines (walkload gates): from `agent-queue gate --json` lines, `key US state US why US queue US clause` for
 /// each tag that is a gate (state not none), keyed `<tag>@<row>` when the line names a row; the
-/// clause is what gate_wait says of it (gate.rs `wait_clause`, empty for a clear one). A unit
+/// clause is what the walk says of it (gate.rs `wait_clause`, empty for a clear one). A unit
 /// separator, not a tab: a tab is IFS whitespace, and read folds an empty why into the next field.
 pub fn gate_lines(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -398,15 +394,15 @@ pub(super) fn askers(record: &str) -> BTreeMap<String, &'static str> {
         .any(|w| l.contains(w))
     };
     for e in record.lines().filter(said_who).filter_map(json::parse) {
-        let id = word(&e, "id");
+        let id = field(&e, "id");
         if id.is_empty() {
             continue;
         }
-        let (want, by, action) = (word(&e, "want"), word(&e, "by"), word(&e, "action"));
-        let hand = word(&e, "session_id").is_empty() && matches!(by, "" | "human");
+        let (want, by, action) = (field(&e, "want"), field(&e, "by"), field(&e, "action"));
+        let hand = field(&e, "session_id").is_empty() && matches!(by, "" | "human");
         let said = ["text", "row", "why"]
             .iter()
-            .map(|k| word(&e, k))
+            .map(|k| field(&e, k))
             .find(|s| !s.is_empty())
             .unwrap_or("");
         let human = matches!(want, "focus" | "voice" | "request" | "meeting")
@@ -427,27 +423,11 @@ pub(super) fn asker_record(ingest: &str) -> BTreeMap<String, &'static str> {
     ))
 }
 
-fn asker_map(c: &Call) -> Result<i32, String> {
-    let map = asker_record(need(c, "--ingest")?)
-        .into_iter()
-        .map(|(id, who)| (id, Value::Str(who.into())))
-        .collect();
-    emit(Value::Obj(map).to_json());
-    Ok(0)
-}
-
 pub(crate) const OPS: &Ops = &[
-    ("asker-map", &["--ingest"], 0, asker_map),
     ("game-areas", &[], 0, |c| {
         let cands: Vec<Value> = keyed_values(&c.stdin_text()?).collect();
         emit(game_areas(&cands).to_json());
         Ok(0)
-    }),
-    // A failed `notes projects` reads as no focus, as load_focus's pipeline did.
-    ("focus", &[], 0, |_| {
-        Ok(text_out(&focus_projects(
-            &super::sys::read(&["notes", "projects", "--prios"], None).out,
-        )))
     }),
     (
         "row-holds",

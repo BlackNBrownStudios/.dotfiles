@@ -1,12 +1,21 @@
-//! fleet-bench waits' report (forecast_verbs.rs's waits verb, plan P145 and P245): how long
+//! fleet-bench waits' report (flow_verbs.rs's waits verb, plan P145 and P245): how long
 //! a burst's jobs waited for a runner, per run and runner kind. The verb reads the job archive and
 //! the run ledger; this is the report that joins them.
 
-use super::forecast::max_of;
 use super::pipeline::epoch;
-use super::vals::{add, cnt, entry_key, opt, s};
+use super::vals::{add, cnt, entry_key, s};
 use crate::json::{self, or_dash, Value};
 use std::collections::{BTreeSet, HashMap};
+
+/// jq's `max` over values: the last largest in jq order, null of none.
+fn max_of<'a>(vs: impl Iterator<Item = &'a Value>) -> Value {
+    vs.fold(None, |m: Option<&Value>, v| match m {
+        Some(m) if json::cmp(v, m).is_lt() => Some(m),
+        _ => Some(v),
+    })
+    .cloned()
+    .unwrap_or(Value::Null)
+}
 
 /// One kind's jobs of a run: taken by a runner, still queued, cancelled before any runner, and
 /// the longest wait (none when no wait is counted).
@@ -28,7 +37,7 @@ fn kind(js: &[&Value], to: i64) -> Value {
         ("n", cnt(js.iter().filter(ran).count())),
         ("queued", cnt(js.iter().filter(queued).count())),
         ("unrun", cnt(js.iter().filter(unrun).count())),
-        ("max", opt(max.map(|m| m as f64))),
+        ("max", crate::json::num_or_null(max.map(|m| m as f64))),
     ])
 }
 

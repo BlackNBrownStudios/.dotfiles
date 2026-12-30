@@ -96,7 +96,6 @@ case "$(uname -s)" in
                      "/opt/homebrew/opt/findutils/libexec/gnubin" \
                      "/opt/homebrew/opt/gnu-sed/libexec/gnubin" \
                      "/opt/homebrew/opt/grep/libexec/gnubin"
-        path_prepend "$HOME/.codeium/windsurf/bin"
         ;;
 esac
 
@@ -176,7 +175,7 @@ alias nvr="nvr . -s"
 #
 # `tmx root hub` ensures the hub world, then attaches to its landing session, whose
 # startup command is `ensure_daily_note && nvim "$(notes path)"` — always today.
-alias t="tmx root hub"
+command -v tmx >/dev/null 2>&1 && alias t="tmx root hub"
 # alias z="zellij --layout hub"
 alias n="nvim ."
 alias g="git"
@@ -184,7 +183,6 @@ alias vi="nvim --listen /tmp/nvim-server.pipe"
 alias refreshfontcache="fc-cache -fv"
 alias e="exit"
 alias lg="lazygit"
-alias sysz="$HOME/.bin/sysz"
 alias python="/usr/bin/python3"
 alias o="nvim $HOME/.notes"
 
@@ -232,7 +230,7 @@ refnote() {
 # Aliases for specific tools and scripts
 alias f=". $HOME/.local/src/fzf/dev.sh"
 alias h=". $HOME/.local/src/fzf/history.sh"
-alias db="dbconnect"
+command -v dbconnect >/dev/null 2>&1 && alias db="dbconnect"
 alias killUnity="kill -9 $(pgrep Unity)"
 
 # Aliases for system commands

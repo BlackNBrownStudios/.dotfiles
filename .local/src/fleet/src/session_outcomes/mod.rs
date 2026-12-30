@@ -43,6 +43,7 @@ pub mod index;
 pub mod inputs;
 pub mod join;
 mod lessons;
+pub use lessons::effect::lessons_cached_json;
 mod push;
 pub mod reads;
 mod run;
@@ -103,17 +104,17 @@ fn print(rows: &[Value]) {
 
 /// The harness map; `SO_HARNESSES` names another file.
 fn harness_map() -> Value {
-    ladder::harness_map(&sys::var("SO_HARNESSES").unwrap_or_else(sys::harnesses))
+    ladder::harness_map(&crate::env_set("SO_HARNESSES").unwrap_or_else(sys::harnesses))
 }
 
 /// The queue's CLI; `SO_QUEUE` names another.
 fn queue() -> String {
-    sys::var("SO_QUEUE").unwrap_or_else(|| "agent-queue".into())
+    crate::env_set("SO_QUEUE").unwrap_or_else(|| "agent-queue".into())
 }
 
 /// `SO_CURL` names another.
 fn curl() -> String {
-    sys::var("SO_CURL").unwrap_or_else(|| "curl".into())
+    crate::env_set("SO_CURL").unwrap_or_else(|| "curl".into())
 }
 
 /// Whether `[--all]` was given; none, said on stderr, for any other word.

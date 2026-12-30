@@ -236,7 +236,7 @@ impl App {
                 "<-/-> view  j/k pick  Enter open  / query  f state  s/S sort  x clear  PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"
             ),
             "lanes" if self.polls.lanes_table.typing.is_some() => {
-                "type a query (harness:codex vs_claude:below -model:x), Enter applies, Esc drops it"
+                "type a query (harness:codex -model:x), Enter applies, Esc drops it"
                     .into()
             }
             "lanes" => format!(
@@ -536,7 +536,7 @@ impl App {
                 l.insert(0, self.sessions_strip(w));
                 (l, at)
             }
-            // Lanes: each harness and model's canary grade beside its real work, under the strip.
+            // Lanes: each harness and model's real work, under the strip.
             "lanes" => {
                 let mut l = crate::lanestab::page(
                     self.polls.lanes.data.as_ref(),
@@ -705,7 +705,7 @@ impl App {
             // Every dollar, cut nine ways (coststab.rs, the same board agent-web draws).
             (Tab::Costs, ..) => match &self.costs {
                 None => self.reading("the costs"),
-                Some(c) => self.cv.lines(c, self.p, now, w),
+                Some(c) => self.cv.lines(c, self.p, w),
             },
             // Daily's outbox view: the outbox and today's intake steps (outboxtab.rs); Enter
             // edits the file.
@@ -919,7 +919,7 @@ impl App {
         now: i64,
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
-        let table = self.controls.lines(self.p, now, w);
+        let table = self.controls.lines(self.p, w);
         let mut l = vec![self.sessions_strip(w)];
         match b {
             None => {
@@ -1054,21 +1054,18 @@ impl App {
         } else {
             (area, None)
         };
-        let status = self.sv.status(s, self.p);
-        let table = self.sv.table(s, self.p, list.width as usize, true);
+        let drawn = self.sv.drawn(s, self.p, list.width as usize, true);
         let h = (list.height as usize)
-            .saturating_sub(status.len() + 1)
+            .saturating_sub(drawn.top.len() + 1)
             .max(1);
         self.page = h;
-        let mut lines = status;
-        lines.extend(self.sv.table.window(table, h));
+        let mut lines = drawn.top;
+        lines.extend(self.sv.table.window(drawn.list, h));
         f.render_widget(Paragraph::new(lines), list);
-        let row = self.sv.shown(s).get(self.sv.table.sel).copied();
-        if let (Some(area), Some(r)) = (pane, row) {
-            let lines = schedules::detail(r, self.p, s.at, area.width as usize);
-            let max = lines.len().saturating_sub(area.height as usize);
+        if let Some(area) = pane.filter(|_| !drawn.detail.is_empty()) {
+            let max = drawn.detail.len().saturating_sub(area.height as usize);
             self.sv.down = self.sv.down.min(max);
-            let shown: Vec<Line> = lines.into_iter().skip(self.sv.down).collect();
+            let shown: Vec<Line> = drawn.detail.into_iter().skip(self.sv.down).collect();
             f.render_widget(Paragraph::new(shown), area);
         }
     }

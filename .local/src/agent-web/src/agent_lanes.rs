@@ -1,4 +1,4 @@
-//! Sessions > Lanes: `GET /api/lanes`, each harness and model's canary grade beside its real work
+//! Sessions > Lanes: `GET /api/lanes`, each harness and model's real work
 //! (`hub_core::agent_lanes`, the reader the hub TUI draws too), on the shared table under the `l`
 //! view keys. Every cell is `Lane::cell` as served, so the page words no number itself, and a
 //! lane's link to its sessions is `Lane::link` in the summary's `links`.
@@ -30,7 +30,7 @@ pub const LANES_PRE: &str = "l";
 /// shown and read again on the next request.
 pub(crate) static LANES: ReadCache<Lanes, 60> = ReadCache::new("lanes");
 
-/// The lanes, awaited in full when nothing is kept: two fleet-bench reads of seconds, which
+/// The lanes, awaited in full when nothing is kept: one fleet-bench read of seconds, which
 /// `warm::rest` makes after a start.
 pub(crate) async fn current() -> Result<Arc<Lanes>, String> {
     LANES
@@ -45,8 +45,8 @@ async fn get_lanes(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<V
     Ok(Json(shown(&l, &q)))
 }
 
-/// Every lane the view keeps, each cell worded by hub-core, and what could not be read: a source
-/// that failed is named in `errors`, so its columns of `-` never read as no canaries or no work.
+/// Every lane the view keeps, each cell worded by hub-core, and what could not be read: a read
+/// that failed is named in `errors`, so no rows never read as no work.
 fn shown(l: &Lanes, q: &HashMap<String, String>) -> Value {
     let (rows, table) = Keys::of(q, LANES_PRE).view::<Lane>().summary(&l.rows);
     let rows: Vec<Value> = rows
@@ -54,7 +54,7 @@ fn shown(l: &Lanes, q: &HashMap<String, String>) -> Value {
         .map(|r| {
             let cells: BTreeMap<&str, String> =
                 Lane::COLUMNS.iter().map(|c| (*c, r.cell(c))).collect();
-            json!({ "below": r.in_state("below"), "cells": cells })
+            json!({ "cells": cells })
         })
         .collect();
     json!({ "rows": rows, "table": table, "errors": l.errors, "work_days": l.work_days })
@@ -72,18 +72,11 @@ mod tests {
                 Lane {
                     harness: "codex".into(),
                     model: "sol".into(),
-                    effort: "high".into(),
-                    runs: Some(162),
-                    pass: Some(0.691),
-                    vs_claude: "overlap".into(),
                     ..Lane::default()
                 },
                 Lane {
                     harness: "opencode".into(),
                     model: "glm".into(),
-                    runs: Some(12),
-                    pass: Some(0.1),
-                    vs_claude: "below".into(),
                     items: Some(3),
                     ..Lane::default()
                 },
@@ -120,18 +113,15 @@ mod tests {
 
     #[test]
     fn the_view_reads_its_own_keys_and_each_kept_row_keeps_its_own_link() {
-        let v = view(&[("ls", "below")]);
+        let v = view(&[("ls", "work")]);
         assert_eq!(v["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(
-            (&v["rows"][0]["cells"]["model"], &v["rows"][0]["below"]),
-            (&json!("glm"), &json!(true))
-        );
+        assert_eq!(v["rows"][0]["cells"]["model"], json!("glm"));
         assert_eq!(
             v["table"]["links"][0]["model"],
             lanes().rows[1].link("model").unwrap().href()
         );
         // NEGATIVE CONTROL: `s` and `q` are the Sessions table's keys, beside these in one URL.
-        let v = view(&[("s", "below"), ("q", "harness:opencode")]);
+        let v = view(&[("s", "work"), ("q", "harness:opencode")]);
         assert_eq!(v["rows"].as_array().unwrap().len(), 2);
     }
 

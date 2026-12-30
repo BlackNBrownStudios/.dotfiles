@@ -3,7 +3,6 @@
 //! session's live row is session.rs's. It runs fleet-host-run for a session on a fleet worker,
 //! dispatch-wake.sh's `wake`, and the `agent-panel`, `notes`, `ask-resume` and queue commands.
 
-use super::answer::first;
 use super::named;
 use super::route::board_of;
 pub(crate) use super::session::{live_row, Live};
@@ -36,6 +35,10 @@ pub(crate) fn answer_said(ask: &Ask, answer: &str, by: &str) -> String {
         v.strip_suffix('.').unwrap_or(v).to_string()
     };
     match by {
+        "judge" if ask.get("judge") == "human" => format!(
+            "{answer} (your own recommendation, taken by the judge's grace: the human gave no reply in its wait on this {} ask; the human can override in this session)",
+            ask.get("judge_rule")
+        ),
         "judge" => format!(
             "{answer} (the judge, {}: {}; the human can override in this session)",
             ask.get("judge_rule"),
@@ -58,7 +61,10 @@ pub(crate) fn answer_row(ask: &Ask, answer: &str, by: &str, note: &str) -> Resul
     let (how, want) = match by {
         "judge" => (format!(" (the judge; {over}"), ""),
         "hold" => (
-            format!(" ({}; {over}", first(ask.get("answer_note"), 80)),
+            format!(
+                " ({}; {over}",
+                crate::store::text::cut(ask.get("answer_note"), 80)
+            ),
             "",
         ),
         "agent" => (
@@ -738,6 +744,14 @@ mod tests {
         assert!(answer_said(&a, "go", "agent").starts_with("go (answered by another agent session"));
         assert_eq!(answer_said(&a, "go", "human"), "go");
         assert_eq!(answer_said(&a, "go", ""), "go");
+        // A grace answer (GRACE_RULES, ar-8710): the judge deferred, so the answer is the asker's own.
+        let g = ask(
+            "id: A2\njudge: human\njudge_rule: knowledge\njudge_reason: only the human knows\n",
+        );
+        assert_eq!(
+            answer_said(&g, "fix", "judge"),
+            "fix (your own recommendation, taken by the judge's grace: the human gave no reply in its wait on this knowledge ask; the human can override in this session)"
+        );
     }
 
     #[test]

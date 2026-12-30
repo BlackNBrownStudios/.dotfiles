@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/pass.sh: The pass loop itself: the run and kick verbs, their lock, wake, timing marks and settle record (run, kick), and two of its steps, the provider-hold scan and the canary top-up.
+# fleet-dispatch lib/pass.sh: The pass loop itself: the run and kick verbs, their lock, wake, timing marks and settle record (run, kick), and two of its steps, the provider-hold scan and the route step (exits_pass, route_settle).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # settle <outcome> <why>: say what this pass did and publish it for fleet-liveness. agentctl turns
@@ -10,12 +10,13 @@ settle() {
     x:NOOP | x:BLOCKED) set -- FAILED "triage failed ($TRIAGE_FAILED); $2" ;;
     x:*) set -- "$1" "triage failed ($TRIAGE_FAILED); $2" ;;
   esac
+  # The judge's budget stop is agent-run's EX_TEMPFAIL (its EX_BUDGET).
   case "${JUDGE_RC:-}:$1:$2" in
     :* | 0:* | *:"could not judge"*) ;;
-    "$EX_BUDGET":NOOP:*) set -- BLOCKED "budget: $(judge_failed); $2" ;;
+    "$EX_TEMPFAIL":NOOP:*) set -- BLOCKED "budget: $(judge_failed); $2" ;;
     # A gate held the pass, so the gate is its reason and the judge's stop a note before it: as a
     # "budget:" lead it named the judge's daily cap as the stop on every surface (ar-1675).
-    "$EX_BUDGET":BLOCKED:*) set -- BLOCKED "$(judge_failed); $2" ;;
+    "$EX_TEMPFAIL":BLOCKED:*) set -- BLOCKED "$(judge_failed); $2" ;;
     *:NOOP:* | *:BLOCKED:*) set -- FAILED "$(judge_failed); $2" ;;
     *) set -- "$1" "$(judge_failed); $2" ;;
   esac
@@ -158,7 +159,7 @@ pass_stopped() {
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
 pass_reset() {
   HUMAN_PASS=0 PLANS_STARTED=''
-  QUEUE_HELD='' CHECKOUT_HELD='' PREEMPTED=0 STARTED=0 RUN_GATED=0 GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= TRIAGE_FAILED= NO_ROOM=
+  QUEUE_HELD='' CHECKOUT_HELD='' STARTED=0 RUN_GATED=0 GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= TRIAGE_FAILED= NO_ROOM=
   NO_ROUTE=(); unset NEXT_QUEUED   # the pass's one read of the queue (pass_queue), even to nothing
 }
 
@@ -177,7 +178,6 @@ pass_room() {
   runs=$(live_runs); room_part live_runs
   live=$(units_on '' <<<"$runs")
   probe_hosts; room_part probe_hosts
-  # With no unit free, only an urgent item or fresh ask that parks a runner session for itself starts (preempt_pick).
   own_room "${HOST_ROOM[$FLEET_HOST]:-}"; room_part own_room
   # Room is this machine's units plus every placed worker's that takes a session now (workers_free).
   remote=$(workers_free); room_part workers_free
@@ -345,7 +345,7 @@ beside_reopen() {
 }
 
 # early_promote -- the one promote: every row the board offers is judged and queued, requested rows first (RANK_JQ), so the
-# preempt and the queue pass see an ask or a sprint row this pass whatever the room or a gate holds (ar-3471, ar-3816).
+# the queue pass sees an ask or a sprint row this pass whatever the room or a gate holds (ar-3471, ar-3816).
 # A failing judge keeps its JUDGE_RC and JUDGE_WHY for the settle after the queue pass: the starts go on. A fill that could not read the picks or promote's rules sets JUDGE_RC too, so that settle reads FAILED whatever gate ends the pass. EARLY_FILLED is fill_day's count.
 early_promote() {
   [ "$DRY" = 1 ] || sync_sprint_tags
@@ -582,19 +582,9 @@ cmd_run() {
   live_total; pass_mark live
   [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $("$HERE/agent-core" state stale-secs) s, or $DISPATCH_RUN_TYPES fails its check, so the live runs cannot be counted"; head_skip state; return 0; }
   say "live: $TOTAL_LIVE sessions, not counting $NEEDS_LIVE waiting on the human"
-  unpark_preempted; unpark_pr_waits
+  unpark_pr_waits
   pass_room; pass_mark "room$(room_said)"; [ "$DRY" = 1 ] || { hosts_probe_write; pass_mark hosts; candidates_write || true; pass_mark candidates; }
-  early_promote; pass_mark promote   # the one promote, before the preempt and the queue pass read the queue
-  # A full fleet is working, not blocked: NOOP, unless an urgent item or fresh ask may preempt a runner session
-  # (preempt_pick); then the pass, past the gate, picks among those (preempt_items) and starts at most one.
-  local urgent=''; [ "$room" -gt 0 ] || { pass_queue && urgent=$(preempt_items); } || { settle FAILED "the queue's runnable items could not be read, so no urgent item may preempt"; return 1; }
-  # An urgent item or fresh ask that waits on run units alone, with no runner session to park for it, goes on
-  # through the pass: returning there held every red for a day behind three heavy urgent items (11-13).
-  # A start, a park, a hold or an error ends the pass here as before.
-  if [ -n "$urgent" ] && [ -z "$(gate)" ]; then
-    local before=${STARTED:-0} sf=${START_FAILED:-} urc; PREEMPT_PARKED=0; start_items "$urgent" 1; urc=$?
-    [ "$urc" = 0 ] && [ "${STARTED:-0}" -eq "$before" ] && { [ "${PICK_FULL:-0}" = 1 ] && [ "$PREEMPT_PARKED" = 0 ] || launch_failed_only "$before" "$sf"; } || return "$urc"
-  fi; pass_mark preempt
+  early_promote; pass_mark promote   # the one promote, before the queue pass reads the queue
   # The trainee floor starts past a full fleet before the queue order buries what it holds: each trainee's row
   # and a due batch review (trainee_floor_start, queued or promoted from the board in the same step). With room,
   # each start takes one of it, so the pass starts no more than before; a park, a hold or an error ends the pass
@@ -639,62 +629,50 @@ cmd_run() {
   wake_loop=1; start_items "$(pass_order "$items")" "$room"
 }
 
-# live_canaries -> the session name of each canary run that is live.
-live_canaries() {
-  local server sess host
-  active_items | dispatch_store canary-sessions | while read -r server sess host; do session_live "$sess" "$server" "$host" && echo "$sess"; done
-  return 0
+# provider_hold_scan -- once a pass: the runs of the last hold window that ended on a sourced opencode or agy harness, classified
+# into PROVIDER_ENDS so a provider refusal holds its source (fleet src/dispatch/provscan.rs, its doc says the rule).
+provider_hold_scan() { end_store provider-hold-scan "$PROVIDER_ENDS" || :; }   # a failed scan stops no pass
+
+# judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.
+# With none, a read around it failed, which the log names.
+judge_failed() { printf 'could not judge the new rows (%s)' "${JUDGE_WHY:-the open rows could not all be read: agentctl logs fleet-dispatch}"; }
+
+# exits_pass -- the run pass's moves: the pass records each row's owner (row_state_write), which starved reads, and
+# route's moves (routerows.rs, the route-rows op) take each row's from that record unless promote is held, then each size L
+# or #plan Inbox line gets its shaping item (inboxplan.rs; route-rows' rc is the pass's). main runs it after the starts, under the pass's lock: no start reads what it moves, and run before them, 38 asks held every start of the 13:31 pass for 17
+# minutes (2026-12-06). stage_held is rc 0 while held: `|| return` read it inverted, so route ran only under a promote
+# hold and board_unowned_rows climbed from 0 to 171 in a day (2026-12-07, ar-8441).
+# The pass's KPI record is read after route-rows (routed_record), so a row the pass moved counts as moved (ar-8999).
+exits_pass() {
+  pass_mark exits
+  if stage_held promote >/dev/null; then row_state_write; return 0; fi
+  row_state_write --no-record || return 0
+  local rc=0
+  (walk_env; dispatch_store route-rows --file "$ROW_STATE") || rc=$?
+  dispatch_store inbox-plan-items --shape "$SHAPE_TAG_ERE" --off "$DISPATCH_OFF_PROJECTS" </dev/null || :
+  routed_record
+  return "$rc"
 }
 
-# provider_hold_scan -- once a pass: the runs of the last hold window that ended (done, in review, or requeued on a
-# provider end, whose end is its requeued: stamp, ar-3463) on
-# an opencode harness with a source, each classified once by item_end into PROVIDER_ENDS. A run that
-# ended `provider` holds its source until its end plus the harness's provider_hold_min
-# (DISPATCH_PROVIDER_HOLD_MIN when it names none). One ledger row a run, dropped once the run is older
-# than the window; an item whose trainee run was sent back on a provider end (`trainee-reject --end provider`, agent claude)
-# carries ladder_provider_end:, read in any state as that run on its `trainee:` harness, its hold counted from the stamp: the
-# end_reason: a start clears is gone once a kick restarts the row on claude before a pass reads it (ar-10063, ar-11966); a run item_end cannot read (a worker that does not answer) is asked again next pass.
-# The scan is the dispatcher's, so a hold covers runs on every fleet worker, which a worker's own tail could not.
-provider_hold_scan() {
-  local win now it slug src agent end ended hold file run reason key
-  local -A seen=() keep=()
-  # bounded: a numeric setting
-  win=$(jq -r --argjson d "$DISPATCH_PROVIDER_HOLD_MIN" '[.harnesses[] | select(.source != null) | .provider_hold_min // $d] | max // empty' "$HARNESSES" 2>/dev/null) || return 0
-  [[ "$win" =~ ^[0-9]+$ ]] || return 0
-  now=$(date +%s)
-  # A hold still standing is kept whatever the queue read says, so an unreadable queue never lifts one.
-  [ ! -r "$PROVIDER_ENDS" ] || while IFS=$'\t' read -r key src hold; do
-    seen[$key]="$src	$hold"; [ "${hold:-0}" -le "$now" ] || keep[$key]="$src	$hold"
-  done <"$PROVIDER_ENDS"
-  while IFS= read -r it; do
-    [ -n "$it" ] || continue
-    IFS=$'\t' read -r slug agent file ended run reason < <(jq -r '[.slug, .agent, .file // "-", (.scan_end // (if .state == "queued" then .requeued else .finished end)) // "-", .scan_run // (.sessions // "" | tostring | split(" ") | map(select(. != "")) | last) // "-", .end_reason // "-"] | @tsv' <<<"$it")
-    if [ "$ended" != - ]; then ended=$(date -d "$ended" +%s 2>/dev/null) || continue
-    else ended=$(stat -c %Y "$file" 2>/dev/null) || continue; fi
-    [ "$ended" -gt $(( now - win * 60 )) ] || continue
-    key="$slug@$run"   # a requeued slug runs under a new session id, and a ladder end is its stamp, so each run is read once
-    keep[$key]="${seen[$key]:-}"
-    [ -z "${seen[$key]:-}" ] || continue
-    src=$(harness_source "$agent")
-    if [ "$reason" != - ]; then end=$reason; else end=$(item_end "$it"); fi
-    [ -n "$end" ] || continue   # unread: asked again next pass
-    hold=0
-    # bounded: a numeric setting
-    [ "$end" != provider ] || hold=$(( ended + $(jq -r --arg h "$agent" --argjson d "$DISPATCH_PROVIDER_HOLD_MIN" '.harnesses[$h].provider_hold_min // $d' "$HARNESSES") * 60 ))
-    keep[$key]="$src	$hold"
-    [ "$hold" = 0 ] || logline "provider hold: $slug ended on a provider refusal, so $src takes no start until $(date -d "@$hold" "+%F %H:%M")"
-  done < <({ agent-queue list --json --state done --since "$(date -d "-$win minutes" +%F)" 2>/dev/null; agent-queue list --json --state review 2>/dev/null
-    agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.end_reason == "provider" or (.ladder_provider_end // "") != "")'
-    agent-queue list --json --state running 2>/dev/null | jq -c 'select((.ladder_provider_end // "") != "")'; } |
-    jq -c --slurpfile H "$HARNESSES" '
-      # A trainee run sent back on a provider end is on claude, its harness the `trainee:` stamp and its end the
-      # ladder_provider_end: stamp, so that run is what is read, whatever claude ran or ended since. A claude run'"'"'s own end
-      # is no refusal of the ladder'"'"'s source (ar-4264: 9 ocfree trainee runs ended on a refusal with no hold, since the scan read the claude item).
-      (if (.ladder_provider_end // "") != "" and (.trainee // "") != ""
-         then .agent = (.trainee | split(":")[0]) | .end_reason = "provider" | .scan_end = .ladder_provider_end | .scan_run = .ladder_provider_end else . end)
-      | select(.agent != null and ($H[0].harnesses[.agent].source // null) != null and (($H[0].harnesses[.agent].launcher // "") | IN("opencode", "agy")))' 2>/dev/null)
-  mkdir -p "${PROVIDER_ENDS%/*}" && for key in "${!keep[@]}"; do [ -z "${keep[$key]}" ] || printf '%s\t%s\n' "$key" "${keep[$key]}"; done >"$PROVIDER_ENDS.tmp" &&
-    mv "$PROVIDER_ENDS.tmp" "$PROVIDER_ENDS"
+# route_settle " <project>:<id> ..." -- route's settle move (routerows.rs runs it as the entry's `route-settle <project>:<id>...`): the started rows no live item names (rowstate_contract.rs) go by
+# reap's own rules once now, not at the next pass's reap: reap_done_rows un-starts or drops the row of an item that
+# ended failed or cancelled, and unstart_orphans closes one whose item landed (land_orphan) or, past
+# DISPATCH_REAP_GRACE, closed ok with no PR (orphan_settle), leaving the rest to the orphan timer. Such an item ended
+# between the pass's reap and its row-state read, 8 to 25 minutes apart: hc-2033, cancelled 12:35Z, read unowned with
+# no move at the 12:45Z pass (2026-12-11, ar-8999). Under the .reap lock, never waiting on it: a reap that holds it
+# settles them itself. In a subshell after reap_reset, so nothing the pass's reap cached is read, or kept after; it says
+# and logs only the rows a sweep settled.
+route_settle() {
+  local fd out
+  { mkdir -p "$DIR" && exec {fd}>"$DIR/.reap"; } || { say "route: cannot open $DIR/.reap, so the next reap settles the started rows$1"; return 0; }
+  if ! flock -n "$fd"; then
+    exec {fd}>&-; say "route: a reap holds $DIR/.reap and settles the started rows$1"; return 0
+  fi
+  out=$(reap_reset; reap_done_rows; unstart_orphans)
+  exec {fd}>&-
+  [ -n "$out" ] || return 0
+  logline "route: settle of the started agent rows no live item names: $(paste -sd ';' <<<"$out")"
+  say "route: settled $(grep -c . <<<"$out") started row(s) no live item names"
 }
 
 # Rust or bash: Rust, `src/dispatch/` | carried by: ar-8103 (P29) | system: dispatch

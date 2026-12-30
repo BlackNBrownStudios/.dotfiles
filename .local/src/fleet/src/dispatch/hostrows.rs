@@ -5,11 +5,9 @@
 //! Its `fleet-dispatch store` ops, each with the machine table on stdin (place_store in hosts.sh
 //! writes it, with `var queue`, `var own` and `var fails` for host-rows):
 //! host-rows    a JSON row a machine: each worker, then this one while it holds the fleet lease
-//! host-sizes   `{"<worker>": <size>}` for each worker the last probe read
 
 use super::op::Ops;
 use super::place::Table;
-use super::sys;
 use crate::ask::sys::{run, Opt};
 use crate::call::emit;
 use crate::clock;
@@ -107,10 +105,10 @@ fn transcripts(host: &str, names: &[String]) -> Option<String> {
 /// one `<alert> <label>` line for each while the watch reads TRIP. Nothing while it reads OK, whose
 /// file may still hold the last trip's lines, or when it is unread.
 pub(crate) fn alerts(name: &str) -> Vec<String> {
-    let Ok(dir) = triage_files::setting("TRIAGE_WATCH_STATE", &sys::var) else {
+    let Ok(dir) = triage_files::setting("TRIAGE_WATCH_STATE", &crate::env_set) else {
         return vec![];
     };
-    let watch = sys::var("ALERTS_WATCH").unwrap_or_default();
+    let watch = crate::env_set("ALERTS_WATCH").unwrap_or_default();
     let read = |ext: &str| std::fs::read_to_string(format!("{dir}/{watch}.{ext}"));
     match read("state") {
         Ok(s) if s.trim_end() == "TRIP" => firing(&read("out").unwrap_or_default(), name),
@@ -140,7 +138,7 @@ fn size(t: &Table, name: &str) -> Option<i64> {
     Some(held + t.room_word(name, 0).parse().unwrap_or(0))
 }
 
-fn sizes(t: &Table) -> Value {
+pub(super) fn sizes(t: &Table) -> Value {
     let one = |h: &str| Some((h.to_string(), Value::Num(size(t, h)? as f64)));
     Value::Obj(t.workers().filter_map(one).collect())
 }
@@ -215,28 +213,22 @@ fn rows(
     out
 }
 
-pub(crate) const OPS: &Ops = &[
-    ("host-rows", &[], 0, |c| {
-        let t = Table::load(c)?;
-        let (items, now) = (queue(&t), clock::now());
-        let count = |name: &str| {
-            if t.var("queue").trim().is_empty() {
-                return Value::Null;
-            }
-            let past = past_start(&items, name, now, DISPATCH_REAP_GRACE);
-            stuck(&past, |names| transcripts(name, names)).map_or(Value::Null, json::count)
-        };
-        let holds = lease_held();
-        for r in rows(&t, holds, count, alerts) {
-            emit(r.to_json());
+pub(crate) const OPS: &Ops = &[("host-rows", &[], 0, |c| {
+    let t = Table::load(c)?;
+    let (items, now) = (queue(&t), clock::now());
+    let count = |name: &str| {
+        if t.var("queue").trim().is_empty() {
+            return Value::Null;
         }
-        Ok(0)
-    }),
-    ("host-sizes", &[], 0, |c| {
-        emit(sizes(&Table::load(c)?).to_json());
-        Ok(0)
-    }),
-];
+        let past = past_start(&items, name, now, DISPATCH_REAP_GRACE);
+        stuck(&past, |names| transcripts(name, names)).map_or(Value::Null, json::count)
+    };
+    let holds = lease_held();
+    for r in rows(&t, holds, count, alerts) {
+        emit(r.to_json());
+    }
+    Ok(0)
+})];
 
 #[cfg(test)]
 mod tests {

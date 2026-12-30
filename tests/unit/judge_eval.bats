@@ -339,14 +339,12 @@ EOF
   assert_equal "$(jq -c '[.judge_human_only_live_pct["7d"], .ask_human_only_pct["7d"]]' <<<"$output")" '[0,100]'
   # a judge answer planted on a human-only ask is the trip, at any level
   ask h_live judge=take-recommend judge_type=fast judge_level=self judge_human_only=true answered_by=judge judge_override=kept answer=yes
-  # an ask judged before the flag carried it as level critical: human-only, with no level
-  ask c_legacy judge=take-recommend judge_type=fast judge_level=critical answered_by=judge answer=yes
   # negative control: a live answer with no flag is no human-only one
   ask r_live judge=take-recommend judge_type=fast judge_level=repo answered_by=judge answer=yes
   run "$JUDGE_EVAL" kpi --json
-  assert_equal "$(jq -c '[.judge_human_only_live_pct["7d"], .ask_human_only_pct["7d"]]' <<<"$output")" '[66.7,75]'
+  assert_equal "$(jq -c '[.judge_human_only_live_pct["7d"], .ask_human_only_pct["7d"]]' <<<"$output")" '[50,66.7]'
   run "$JUDGE_EVAL" log --human-only --json
-  assert_equal "$(jq -c 'map([.id, .level, .human_only]) | sort' <<<"$output")" '[["c_legacy","",true],["h_human","repo",true],["h_live","self",true]]'
+  assert_equal "$(jq -c 'map([.id, .level, .human_only]) | sort' <<<"$output")" '[["h_human","repo",true],["h_live","self",true]]'
 }
 
 @test "cells: one per type and impact level, a live cell scored only on reviewed answers, and the floor's share" {
@@ -399,18 +397,21 @@ cell() {
   assert_success
   assert_line --regexp '^wide +repo +25/25 +100% \[86.7-100\] +85% +candidate: low bound 86.7% past the 85% bar over 25 scored$'
   assert_line --regexp '^nar +repo .* held: the row would also open self \(low bound 23.7%\), under its bar$'
-  # a bar is the setting runner.ask-judge.PROMOTE_BAR_<LEVEL>: an override moves it over the conf line
-  mkdir -p "$HOME/.agent/settings"
-  sed -i "/^runner.ask-judge.PROMOTE_BAR_REPO|/d" "$SETTINGS_OVERRIDES"; echo "runner.ask-judge.PROMOTE_BAR_REPO|90|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
+  # a bar is the conf's PROMOTE_BAR_<LEVEL> line, with no settings row: the line moves it
+  agent_conf_set ask-judge PROMOTE_BAR_REPO 90
   run "$JUDGE_EVAL" promote --json
   assert_success
   assert_equal "$(jq -c '[.[] | select(.type == "wide" and .level == "repo") | .bar, .status]' <<<"$output")" '[90,"below"]'
-  sed -i "/^runner\.ask-judge\.PROMOTE_BAR_REPO|/d" "$SETTINGS_OVERRIDES"
-  # negative control: a bar the conf no longer sets stops the read, naming the key, instead of promoting nothing
+  # negative control: a bar that is not a whole percent stops the read, naming the line, instead of promoting nothing
+  agent_conf_set ask-judge PROMOTE_BAR_SELF lots
+  run --separate-stderr "$JUDGE_EVAL" promote --json
+  assert_failure 1
+  [[ "$stderr" == *"PROMOTE_BAR_SELF in ask-judge.conf is 'lots'"* ]] || fail "stderr: $stderr"
+  # a level whose line is gone stops the read, naming the file: only fleet has no bar
   sed -i '/^PROMOTE_BAR_/d' "$AGENTCTL_CONF_DIR/ask-judge.conf"
   run --separate-stderr "$JUDGE_EVAL" promote --json
   assert_failure 1
-  [[ "$stderr" == *runner.ask-judge.PROMOTE_BAR_SELF* ]] || fail "stderr: $stderr"
+  [[ "$stderr" == *"ask-judge.conf sets no PROMOTE_BAR_SELF"* ]] || fail "stderr: $stderr"
   run "$JUDGE_EVAL" promote --sideways
   assert_failure 2
   run "$JUDGE_EVAL" promote --ask --any-prompt
@@ -888,9 +889,8 @@ EOF
   printf 'Priority pass.\n{{> rules/prio.md}}\n' > "$HOME/tpl/priority.md"
   printf 'Area pass.\n' > "$HOME/tpl/area.md"
   printf 'PROMPT="%s:%s"\nSCORE=triage-untouched\n' "$HOME/tpl/priority.md" "$HOME/tpl/area.md" > "$AGENTCTL_CONF_DIR/inbox-triage.conf"
-  . "$REPO_ROOT/.local/lib/prompt-render.sh"
   local p a
-  p="$(prompt_sha "$HOME/tpl/priority.md")"; a="$(prompt_sha "$HOME/tpl/area.md")"
+  p="$(agent-core prompt sha "$HOME/tpl/priority.md")"; a="$(agent-core prompt sha "$HOME/tpl/area.md")"
   { call p1 inbox-triage "$p" 100 0.01; call a1 inbox-triage "$a" 100 0.01; call o1 inbox-triage older 100 0.01; } > "$AGENTCTL_CALLS"
   run "$JUDGE_EVAL" inbox-triage --json
   assert_success
@@ -961,19 +961,16 @@ prompts_fixture() {
   assert_output --partial 'lanes: the-judge the-runner'
 }
 
-@test "prompts: a gate with a settings row prints the value in force, and an unreadable one fails the lane naming it" {
+@test "prompts: a gate prints its conf line, the one home: a settings override row does not move it" {
   prompts_fixture
   printf 'SCORE=ask-answers\nPROMPT="%s"\nPRECEDENTS=7\n' "$HOME/tpl/policy.md" > "$AGENTCTL_CONF_DIR/ask-judge.conf"; bars
   mkdir -p "$HOME/.agent/settings"
-  sed -i "/^runner.ask-judge.PRECEDENTS|/d" "$SETTINGS_OVERRIDES"; echo "runner.ask-judge.PRECEDENTS|9|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
+  # negative control: an override left from when the gate had a row is not read
+  echo "runner.ask-judge.PRECEDENTS|9|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
   run "$JUDGE_EVAL" prompts ask-judge
   assert_success
-  assert_line 'PRECEDENTS="9"'
-  sed -i "/^runner.ask-judge.PRECEDENTS|/d" "$SETTINGS_OVERRIDES"; echo "runner.ask-judge.PRECEDENTS|lots|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
-  run --separate-stderr "$JUDGE_EVAL" prompts ask-judge
-  assert_failure
-  [[ "$stderr" == *runner.ask-judge.PRECEDENTS* ]] || fail "stderr: $stderr"
-  refute_line --partial 'PRECEDENTS='
+  assert_line 'PRECEDENTS="7"'
+  refute_line 'PRECEDENTS="9"'
 }
 
 @test "prompts: a missing PROMPT file is an error and the other lanes still print (negative control)" {

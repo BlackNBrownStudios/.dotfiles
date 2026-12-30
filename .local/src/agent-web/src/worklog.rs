@@ -56,6 +56,7 @@ fn shown(items: &[Item], errors: Vec<String>, q: &Q, today: NaiveDate) -> Value 
     table.q = q.wq.clone();
     table.states.clear();
     table.legend = None;
+    table.drawn_as(&tasks::WORK);
     table::page(
         &mut kept,
         &mut table,

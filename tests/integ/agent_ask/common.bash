@@ -11,7 +11,7 @@ setup() {
   sandbox_init basic
   # the board agent-ask batch reads for #ask/<id> gates: empty unless a test writes rows (a missing one reads unreadable)
   printf '{"rows":[]}\n' > "$NOTES_FIXTURE/board.json"
-  # the judge's precedents cap is the setting runner.ask-judge.PRECEDENTS; its default is this line
+  # the judge's precedents cap is the PRECEDENTS line of its conf, its one home
   agent_conf_set ask-judge PRECEDENTS 30
 }
 
@@ -130,3 +130,16 @@ sheet_row() {
 # close_row <project>: the human ticks every row of the project's sheet.
 close_row() { sed -i 's/^- \[ \]/- [x]/' "$HOME/.notes/lab/projects/current/$1/README.md"; }
 
+
+# sheet_terms: SHEET_OPTS, SHEET_CTX and SHEET_Q as fleet-dispatch's sheet.rs posts a decision sheet, read from that source so
+# a test posts the words dispatch does, and sheet_line_opts <kind> <project>, a line's own options (sheet.rs line_opts).
+sheet_terms() {
+  local rs="$REPO_ROOT/.local/src/fleet/src/dispatch/sheet.rs"
+  rs_const() { sed -n "s/^.*const $1: &str = \"\(.*\)\";\$/\1/p" "$rs" | sed 's/\\"/"/g'; }
+  SHEET_OPTS=$(rs_const SHEET_OPTS); SHEET_CTX=$(rs_const SHEET_CTX)
+  SHEET_Q=$(sed -n 's/^pub(crate) const SHEET_Q: &str = "\(.*\)";$/\1/p' "$REPO_ROOT/.local/src/fleet/src/ask/due.rs")
+  [ -n "$SHEET_OPTS" ] && [ -n "$SHEET_CTX" ] && [ -n "$SHEET_Q" ] || fail "sheet.rs or due.rs no longer holds the sheet terms"
+  SHEET_LINE_FMT=$(sed -n 's/^    format!("\({p} start=.*\)")$/\1/p' "$rs")
+  [ -n "$SHEET_LINE_FMT" ] || fail "sheet.rs line_opts no longer holds the project line's options"
+}
+sheet_line_opts() { [ "$1" = project ] || return 0; printf '%s' "${SHEET_LINE_FMT//\{p\}/$2}"; }
