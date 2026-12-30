@@ -129,7 +129,7 @@ fn cells(l: &Line, i: usize, approved: &BTreeSet<String>, now: i64) -> Vec<Cell>
     ctl.intake = controls(l);
     answer.ctl = Some(ctl);
     let age = l.since.map_or("-".into(), |s| {
-        agent_core::fmt::dur_min(Some((now - s).max(0) / 60))
+        agent_core::fmt::age_min((now - s).max(0) as f64 / 60.0)
     });
     vec![
         title,
