@@ -695,10 +695,12 @@ start_item_done() {
     # the start refused it: a run of its own went live after the pick (startload.rs live_why; runnable leaves out one live
     # before it). Another session holds it, as another start would: no launch failed.
     live_held=$((live_held + 1)); item_skip "$PICKED" live "$slug"; return 4
-  elif [ "$rc" -eq 7 ]; then
+  elif [ "$rc" -eq 7 ] || [ "$rc" -eq 4 ]; then
+    # rc 4: the start found the item's PR merged (startload.rs MERGED), its close waiting on a land the start does not run: no session
+    # starts on it and no launch failed. FAILED here ended every kick of 2026-12-30 (ar-12558).
     # the start refused it: its hold:<resource> went pending after the pick (runnable leaves out one held before it).
     # A planned wait, not a failed launch: FAILED here paged fleet-liveness on hold:ar-8003-landings (ar-8741).
-    late_held=$((late_held + 1)); say "queue item $slug waits on its hold, set after the pick; it stays queued until that clears"; return 4
+    local w="a merged PR whose close lands elsewhere"; [ "$rc" -ne 7 ] || w="its hold, set after the pick"; late_held=$((late_held + 1)); say "queue item $slug waits on $w; it stays queued until that clears"; return 4
   elif [ "$rc" -eq 8 ]; then
     # the start found every worktree slot of its repo taken where it starts (startfresh.rs wt_failed, wt new's EX_TEMPFAIL): a wait for a
     # slot to free, not a failed launch. Counted as failures, 331 such starts 2026-12-11..13 ended rounds at fail_run (ar-9531).
