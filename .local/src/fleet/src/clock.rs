@@ -99,6 +99,11 @@ pub fn local_day(t: i64) -> String {
     iso(t, true)[..10].to_string()
 }
 
+/// `date +%F` now, in the local zone.
+pub fn today() -> String {
+    local_day(now())
+}
+
 /// `printf '%(%Y-%m-%dT%H:%M)T'` for `t`, in the local zone: the minute the hold tags compare against.
 pub fn local_minute(t: i64) -> String {
     iso(t, true)[..16].to_string()
