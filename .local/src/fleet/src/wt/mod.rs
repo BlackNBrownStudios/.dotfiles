@@ -21,10 +21,17 @@ pub(crate) fn git_ok(dir: &str, args: &[&str]) -> bool {
 
 /// One git call in `dir` with `input` on stdin and `env` set: its stdout (newlines kept), None
 /// when it fails or does not start.
-pub(crate) fn git_fed(dir: &str, args: &[&str], input: &str, env: &[(&str, &str)]) -> Option<String> {
+pub(crate) fn git_fed(
+    dir: &str,
+    args: &[&str],
+    input: &str,
+    env: &[(&str, &str)],
+) -> Option<String> {
     let mut c = Command::new("git");
     c.arg("-C").arg(dir).args(args).envs(env.iter().copied());
-    c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    c.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
     let mut child = crate::spawn(&mut c).ok()?;
     let mut stdin = child.stdin.take()?;
     let text = input.to_string();
@@ -34,7 +41,9 @@ pub(crate) fn git_fed(dir: &str, args: &[&str], input: &str, env: &[(&str, &str)
     });
     let out = child.wait_with_output().ok()?;
     let _ = feed.join();
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 #[cfg(test)]
@@ -49,10 +58,15 @@ pub(crate) mod fixture {
         let mut c = Command::new("git");
         c.arg("-C").arg(dir).args(args);
         for k in ["GIT_AUTHOR", "GIT_COMMITTER"] {
-            c.env(format!("{k}_NAME"), "t").env(format!("{k}_EMAIL"), "t@example.com");
+            c.env(format!("{k}_NAME"), "t")
+                .env(format!("{k}_EMAIL"), "t@example.com");
         }
         let out = crate::output(&mut c).unwrap();
-        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         String::from_utf8_lossy(&out.stdout).trim_end().to_string()
     }
 
@@ -60,9 +74,25 @@ pub(crate) mod fixture {
     pub fn repo(tmp: &Path) -> PathBuf {
         let origin = tmp.join("origin.git");
         let main = tmp.join("main");
-        run(tmp, &["init", "--quiet", "--bare", "-b", "main", origin.to_str().unwrap()]);
-        run(tmp, &["init", "--quiet", "-b", "main", main.to_str().unwrap()]);
-        run(&main, &["remote", "add", "origin", origin.to_str().unwrap()]);
+        run(
+            tmp,
+            &[
+                "init",
+                "--quiet",
+                "--bare",
+                "-b",
+                "main",
+                origin.to_str().unwrap(),
+            ],
+        );
+        run(
+            tmp,
+            &["init", "--quiet", "-b", "main", main.to_str().unwrap()],
+        );
+        run(
+            &main,
+            &["remote", "add", "origin", origin.to_str().unwrap()],
+        );
         run(&main, &["commit", "--quiet", "--allow-empty", "-m", "seed"]);
         run(&main, &["push", "--quiet", "-u", "origin", "main"]);
         main

@@ -38,7 +38,17 @@ pub fn default_branch(repo: &str) -> Option<String> {
     merge_proof::merge_proof_branch(repo, &remote, &merge_proof::env_branch()).or_else(|| {
         merge_proof::NAMES
             .iter()
-            .find(|b| git_ok(repo, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{b}")]))
+            .find(|b| {
+                git_ok(
+                    repo,
+                    &[
+                        "show-ref",
+                        "--verify",
+                        "--quiet",
+                        &format!("refs/heads/{b}"),
+                    ],
+                )
+            })
             .map(|b| b.to_string())
     })
 }
@@ -59,7 +69,15 @@ pub fn base_ref(repo: &str, branch: &str) -> Option<String> {
 /// The UTC stamp a cut's branch carries: `date -u +%y%m%d-%H%M%S`.
 pub fn stamp_now() -> String {
     let z = crate::clock::utc_z(agent_core::now()); // 2026-12-30T08:16:45Z
-    format!("{}{}{}-{}{}{}", &z[2..4], &z[5..7], &z[8..10], &z[11..13], &z[14..16], &z[17..19])
+    format!(
+        "{}{}{}-{}{}{}",
+        &z[2..4],
+        &z[5..7],
+        &z[8..10],
+        &z[11..13],
+        &z[14..16],
+        &z[17..19]
+    )
 }
 
 /// The branch a cut of slot `n` starts on: `agent-<n>-<stamp>`, a name no earlier cut used, local or
@@ -71,7 +89,11 @@ pub fn branch_name(repo: &str, n: &str, stamp: &str) -> String {
     let remote = trunk_remote(repo);
     let stem = format!("agent-{n}-{stamp}");
     let taken = |b: &str| {
-        let refs = [format!("refs/heads/{b}"), format!("refs/remotes/origin/{b}"), format!("refs/remotes/{remote}/{b}")];
+        let refs = [
+            format!("refs/heads/{b}"),
+            format!("refs/remotes/origin/{b}"),
+            format!("refs/remotes/{remote}/{b}"),
+        ];
         git_ok(repo, &["show-ref", "--quiet", &refs[0], &refs[1], &refs[2]])
     };
     let mut b = stem.clone();
@@ -85,7 +107,14 @@ pub fn branch_name(repo: &str, n: &str, stamp: &str) -> String {
 
 /// Whole cache dirs and a few named files that a Unity editor, Claude Code or pnpm rewrites into a
 /// project it still has open after the worktree was removed.
-const HUSK_CACHES: [&str; 6] = ["Library", "Logs", "Temp", "obj", "UserSettings", "node_modules"];
+const HUSK_CACHES: [&str; 6] = [
+    "Library",
+    "Logs",
+    "Temp",
+    "obj",
+    "UserSettings",
+    "node_modules",
+];
 const HUSK_FILES: [&str; 4] = [
     ".claude/settings.local.json",
     "Packages/manifest.json",
@@ -102,7 +131,9 @@ pub fn is_husk(path: &str) -> bool {
     if !root.is_dir() || root.join(".git").exists() {
         return false;
     }
-    let Ok(entries) = fs::read_dir(root) else { return false };
+    let Ok(entries) = fs::read_dir(root) else {
+        return false;
+    };
     entries.flatten().all(|e| {
         let name = e.file_name().to_string_lossy().into_owned();
         if name.starts_with("..") || HUSK_CACHES.contains(&name.as_str()) {
@@ -110,13 +141,19 @@ pub fn is_husk(path: &str) -> bool {
         }
         // Only a named file or its parent dir is walked; any other entry, even an empty dir, is kept.
         let dir_prefix = format!("{name}/");
-        if !HUSK_FILES.iter().any(|f| *f == name || f.starts_with(&dir_prefix)) {
+        if !HUSK_FILES
+            .iter()
+            .any(|f| *f == name || f.starts_with(&dir_prefix))
+        {
             return false;
         }
         let mut files = Vec::new();
         non_dirs(&e.path(), &mut files);
         files.iter().all(|f| {
-            let rel = f.strip_prefix(root).map(|r| r.to_string_lossy().into_owned()).unwrap_or_default();
+            let rel = f
+                .strip_prefix(root)
+                .map(|r| r.to_string_lossy().into_owned())
+                .unwrap_or_default();
             HUSK_FILES.contains(&rel.as_str())
         })
     })
@@ -160,10 +197,16 @@ fn read_fields(line: &str, n: usize) -> Vec<&str> {
 /// .git a canary run had overwritten read clean and land, and dispatch picked it on every pass (ar-6220).
 pub fn dirty_count(path: &str, masks: &Masks) -> Result<usize, String> {
     let mut c = Command::new("git");
-    c.arg("-C").arg(path).args(["status", "--porcelain=v2"]).stdin(Stdio::null());
+    c.arg("-C")
+        .arg(path)
+        .args(["status", "--porcelain=v2"])
+        .stdin(Stdio::null());
     let out = crate::output(&mut c).map_err(|e| format!("git: {e}"))?;
     if !out.status.success() {
-        let (err, so) = (String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout));
+        let (err, so) = (
+            String::from_utf8_lossy(&out.stderr),
+            String::from_utf8_lossy(&out.stdout),
+        );
         let msg = if err.is_empty() { so } else { err };
         return Err(msg.lines().next().unwrap_or_default().to_string());
     }
@@ -184,7 +227,12 @@ pub fn dirty_count(path: &str, masks: &Masks) -> Result<usize, String> {
             continue;
         }
         let unfilled_shape = sub.len() == 4 && sub.starts_with('S') && &sub[2..] == "M.";
-        if kind == "1" && xy == ".M" && unfilled_shape && submodule_unfilled(&sub_dir) && submodule_pushed(&sub_dir, "HEAD") {
+        if kind == "1"
+            && xy == ".M"
+            && unfilled_shape
+            && submodule_unfilled(&sub_dir)
+            && submodule_pushed(&sub_dir, "HEAD")
+        {
             continue;
         }
         n += 1;
@@ -208,7 +256,11 @@ impl Masks {
     /// mtime, so the inode is what an upgrade changes); node runs once per install.
     pub fn get(&self) -> &[String] {
         self.0.get_or_init(|| match std::env::var("WT_SRT_MASKS") {
-            Ok(v) => v.lines().filter(|l| !l.is_empty()).map(str::to_string).collect(),
+            Ok(v) => v
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect(),
             Err(_) => srt_masks_read(),
         })
     }
@@ -219,11 +271,20 @@ fn srt_masks_read() -> Vec<String> {
         return Vec::new();
     };
     let pkg = pkg.to_string_lossy().into_owned();
-    let src = format!("{}/dist/sandbox/sandbox-utils.js", pkg.split_once("/dist/").map_or(pkg.as_str(), |(a, _)| a));
-    let stat = fs::metadata(&src).map(|m| format!("{} {} {}", m.ino(), m.len(), m.mtime())).unwrap_or_default();
+    let src = format!(
+        "{}/dist/sandbox/sandbox-utils.js",
+        pkg.split_once("/dist/").map_or(pkg.as_str(), |(a, _)| a)
+    );
+    let stat = fs::metadata(&src)
+        .map(|m| format!("{} {} {}", m.ino(), m.len(), m.mtime()))
+        .unwrap_or_default();
     let key = format!("{src} {stat}");
     let cache = agent_core::paths::env_path("XDG_CACHE_HOME")
-        .unwrap_or_else(|| agent_core::paths::env_path("HOME").unwrap_or_default().join(".cache"))
+        .unwrap_or_else(|| {
+            agent_core::paths::env_path("HOME")
+                .unwrap_or_default()
+                .join(".cache")
+        })
         .join("wt/srt-masks");
     if let Ok(text) = fs::read_to_string(&cache) {
         let mut lines = text.lines();
@@ -236,11 +297,19 @@ fn srt_masks_read() -> Vec<String> {
     }
     const IMPORT: &str = r#"const { pathToFileURL } = await import("node:url"); const m = await import(pathToFileURL(process.argv[1])); console.log([...m.DANGEROUS_FILES, ...m.getDangerousDirectories()].join("\n"))"#;
     let mut c = Command::new("node");
-    c.args(["--input-type=module", "-e", IMPORT, &src]).stdin(Stdio::null()).stderr(Stdio::null());
+    c.args(["--input-type=module", "-e", IMPORT, &src])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
     let masks: Vec<String> = crate::output(&mut c)
         .ok()
         .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default();
     if masks.is_empty() {
         eprintln!("wt: no mask list from srt at {src}; its placeholders count as work");
@@ -249,7 +318,9 @@ fn srt_masks_read() -> Vec<String> {
     if let Some(dir) = cache.parent() {
         let tmp = cache.with_extension(format!("{}", std::process::id()));
         let body = format!("{key}\n{}\n", masks.join("\n"));
-        let _ = fs::create_dir_all(dir).and_then(|()| fs::write(&tmp, body)).and_then(|()| fs::rename(&tmp, &cache));
+        let _ = fs::create_dir_all(dir)
+            .and_then(|()| fs::write(&tmp, body))
+            .and_then(|()| fs::rename(&tmp, &cache));
     }
     masks
 }
@@ -260,7 +331,9 @@ fn srt_masks_read() -> Vec<String> {
 fn srt_placeholder(tree: &str, rel: &str, masks: &Masks) -> bool {
     let rel = rel.strip_suffix('/').unwrap_or(rel);
     let p = Path::new(tree).join(rel);
-    let Ok(m) = fs::symlink_metadata(&p) else { return false };
+    let Ok(m) = fs::symlink_metadata(&p) else {
+        return false;
+    };
     if m.file_type().is_symlink() {
         false
     } else if m.is_file() {
@@ -274,7 +347,11 @@ fn srt_placeholder(tree: &str, rel: &str, masks: &Masks) -> bool {
             return false;
         }
         fs::read_dir(&p).into_iter().flatten().flatten().all(|e| {
-            srt_placeholder(tree, &format!("{rel}/{}", e.file_name().to_string_lossy()), masks)
+            srt_placeholder(
+                tree,
+                &format!("{rel}/{}", e.file_name().to_string_lossy()),
+                masks,
+            )
         })
     } else {
         false
@@ -283,17 +360,31 @@ fn srt_placeholder(tree: &str, rel: &str, masks: &Masks) -> bool {
 
 /// Everything under the dir `p` is an empty regular file or a directory.
 fn only_empty_files(p: &Path) -> bool {
-    fs::read_dir(p).into_iter().flatten().flatten().all(|e| match fs::symlink_metadata(e.path()) {
-        Ok(m) if m.is_dir() => only_empty_files(&e.path()),
-        Ok(m) => m.is_file() && m.len() == 0,
-        Err(_) => false,
-    })
+    fs::read_dir(p)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .all(|e| match fs::symlink_metadata(e.path()) {
+            Ok(m) if m.is_dir() => only_empty_files(&e.path()),
+            Ok(m) => m.is_file() && m.len() == 0,
+            Err(_) => false,
+        })
 }
 
 /// Delete the untracked srt placeholders in `tree`, so `git worktree remove` and `git switch` meet no
 /// untracked file. Only empty files and empty directories are ever deleted, srt's own cleanup rule.
 pub fn srt_unmask(tree: &str, masks: &Masks) {
-    let Some(list) = git(tree, &["ls-files", "-z", "--others", "--exclude-standard", "--directory", "--no-empty-directory"]) else {
+    let Some(list) = git(
+        tree,
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--exclude-standard",
+            "--directory",
+            "--no-empty-directory",
+        ],
+    ) else {
         return;
     };
     for rel in list.split('\0').filter(|r| !r.is_empty()) {
@@ -306,7 +397,9 @@ pub fn srt_unmask(tree: &str, masks: &Masks) {
 
 /// `find p -depth -empty -delete`: empty files, then each directory left empty, bottom up.
 fn delete_empty(p: &Path) {
-    let Ok(m) = fs::symlink_metadata(p) else { return };
+    let Ok(m) = fs::symlink_metadata(p) else {
+        return;
+    };
     if m.is_dir() {
         for e in fs::read_dir(p).into_iter().flatten().flatten() {
             delete_empty(&e.path());
@@ -319,19 +412,42 @@ fn delete_empty(p: &Path) {
 
 /// `rev` (the submodule's checked-out commit for HEAD) is on a remote ref of `dir`.
 pub fn submodule_pushed(dir: &str, rev: &str) -> bool {
-    git(dir, &["for-each-ref", "--count=1", "--contains", rev, "refs/remotes"]).is_some_and(|o| !o.is_empty())
+    git(
+        dir,
+        &[
+            "for-each-ref",
+            "--count=1",
+            "--contains",
+            rev,
+            "refs/remotes",
+        ],
+    )
+    .is_some_and(|o| !o.is_empty())
 }
 
 /// `(name, path)` of each submodule in `path`'s .gitmodules.
 pub fn submodule_list(path: &str) -> Vec<(String, String)> {
-    let Some(out) = git(path, &["config", "-z", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$"]) else {
+    let Some(out) = git(
+        path,
+        &[
+            "config",
+            "-z",
+            "-f",
+            ".gitmodules",
+            "--get-regexp",
+            r"^submodule\..*\.path$",
+        ],
+    ) else {
         return Vec::new();
     };
     out.split('\0')
         .filter_map(|rec| {
             let (key, sub) = rec.split_once('\n')?;
             let name = key.strip_prefix("submodule.").unwrap_or(key);
-            Some((name.strip_suffix(".path").unwrap_or(name).to_string(), sub.to_string()))
+            Some((
+                name.strip_suffix(".path").unwrap_or(name).to_string(),
+                sub.to_string(),
+            ))
         })
         .collect()
 }
@@ -342,14 +458,20 @@ pub fn submodule_list(path: &str) -> Vec<(String, String)> {
 /// (2026-11-08, unity-core-playground). Any other URL, a deliberate local mirror included, is left alone.
 pub fn heal_submodule_urls(path: &str) {
     for (name, sub) in submodule_list(path) {
-        let Some(url) = git(path, &["config", "--get", &format!("submodule.{name}.url")]) else { continue };
-        let store = url.find("/.git/").is_some_and(|i| url[i + 6..].contains("modules/"));
+        let Some(url) = git(path, &["config", "--get", &format!("submodule.{name}.url")]) else {
+            continue;
+        };
+        let store = url
+            .find("/.git/")
+            .is_some_and(|i| url[i + 6..].contains("modules/"));
         if !store {
             continue;
         }
         crate::panel::warn("wt", &format!("{sub} had the URL {url} in the shared git config; restoring the one in .gitmodules"));
         let mut c = Command::new("git");
-        c.arg("-C").arg(path).args(["submodule", "sync", "--quiet", "--", &sub]);
+        c.arg("-C")
+            .arg(path)
+            .args(["submodule", "sync", "--quiet", "--", &sub]);
         // its output is a message to the reader, never this verb's answer
         c.stdin(Stdio::null()).stdout(std::io::stderr());
         if !crate::status(&mut c).is_ok_and(|s| s.success()) {
@@ -363,7 +485,9 @@ pub fn heal_submodule_urls(path: &str) {
 pub fn empty_submodules(path: &str) -> Vec<String> {
     submodule_list(path)
         .into_iter()
-        .filter(|(name, _)| git(path, &["config", "--get", &format!("submodule.{name}.url")]).is_some())
+        .filter(|(name, _)| {
+            git(path, &["config", "--get", &format!("submodule.{name}.url")]).is_some()
+        })
         .filter(|(_, sub)| {
             let d = format!("{path}/{sub}");
             !(Path::new(&d).join(".git").exists() && !submodule_unfilled(&d))
@@ -377,8 +501,11 @@ pub fn empty_submodules(path: &str) -> Vec<String> {
 /// the enclosing worktree.
 pub fn submodule_unfilled(dir: &str) -> bool {
     Path::new(dir).join(".git").exists()
-        && !git(dir, &["rev-parse", "--path-format=absolute", "--git-path", "index"])
-            .is_some_and(|i| !i.is_empty() && Path::new(&i).exists())
+        && !git(
+            dir,
+            &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+        )
+        .is_some_and(|i| !i.is_empty() && Path::new(&i).exists())
 }
 
 /// The first linked worktree of any initialised submodule of `path`, None when there are none. A
@@ -417,7 +544,9 @@ pub fn submodule_worktrees(path: &str) -> Option<String> {
                 continue;
             }
             let short: String = head.chars().take(12).collect();
-            return Some(format!("{wt} (its dir is gone and {short} is on no remote)"));
+            return Some(format!(
+                "{wt} (its dir is gone and {short} is on no remote)"
+            ));
         }
     }
     None
@@ -461,20 +590,27 @@ pub fn editor_open(path: &str) -> bool {
     let root = proc_root();
     let unity = |comm: &str| comm.starts_with("Unity") || comm.starts_with("unityhub-unity");
     if pids_inside(path, "cwd").iter().any(|pid| {
-        fs::read_to_string(Path::new(&root).join(pid).join("comm")).is_ok_and(|c| unity(c.trim_end_matches('\n')))
+        fs::read_to_string(Path::new(&root).join(pid).join("comm"))
+            .is_ok_and(|c| unity(c.trim_end_matches('\n')))
     }) {
         return true;
     }
     let mut c = Command::new("ps");
-    c.args(["-eo", "comm=,args="]).stdin(Stdio::null()).stderr(Stdio::null());
-    let Ok(out) = crate::output(&mut c) else { return false };
+    c.args(["-eo", "comm=,args="])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    let Ok(out) = crate::output(&mut c) else {
+        return false;
+    };
     let with_space = format!("{path} ");
     String::from_utf8_lossy(&out.stdout).lines().any(|line| {
         if !unity(line.split_whitespace().next().unwrap_or_default()) {
             return false;
         }
         // By text, not by field: a project path may hold spaces.
-        let Some(at) = line.to_ascii_lowercase().find(" -projectpath ") else { return false };
+        let Some(at) = line.to_ascii_lowercase().find(" -projectpath ") else {
+            return false;
+        };
         let rest = &line[at + 14..];
         rest == path || rest.starts_with(&with_space)
     })
@@ -497,19 +633,38 @@ mod tests {
         let t = Scratch::new("wt-branch");
         let main = repo(&t.0);
         let m = main.to_str().unwrap();
-        assert_eq!(branch_name(m, "1", "261110-120000"), "agent-1-261110-120000");
+        assert_eq!(
+            branch_name(m, "1", "261110-120000"),
+            "agent-1-261110-120000"
+        );
         run(&main, &["branch", "agent-1-261110-120000"]);
-        assert_eq!(branch_name(m, "1", "261110-120000"), "agent-1-261110-120000-2");
-        run(&main, &["push", "--quiet", "origin", "main:agent-1-261110-120000-2"]);
+        assert_eq!(
+            branch_name(m, "1", "261110-120000"),
+            "agent-1-261110-120000-2"
+        );
+        run(
+            &main,
+            &["push", "--quiet", "origin", "main:agent-1-261110-120000-2"],
+        );
         run(&main, &["fetch", "--quiet", "origin"]);
-        assert_eq!(branch_name(m, "1", "261110-120000"), "agent-1-261110-120000-3");
+        assert_eq!(
+            branch_name(m, "1", "261110-120000"),
+            "agent-1-261110-120000-3"
+        );
     }
 
     #[test]
     fn the_stamp_is_yymmdd_hhmmss() {
         let s = stamp_now();
         assert_eq!(s.len(), 13);
-        assert!(s.bytes().enumerate().all(|(i, b)| if i == 6 { b == b'-' } else { b.is_ascii_digit() }), "{s}");
+        assert!(
+            s.bytes().enumerate().all(|(i, b)| if i == 6 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }),
+            "{s}"
+        );
     }
 
     #[test]
@@ -535,14 +690,23 @@ mod tests {
     fn pids_inside_matches_the_path_and_below_only() {
         let t = Scratch::new("wt-proc");
         let proc_dir = t.0.join("proc");
-        for (pid, target) in [("10", "/w/a"), ("11", "/w/a/sub"), ("12", "/w/ab"), ("13", "/w/a[1]")] {
+        for (pid, target) in [
+            ("10", "/w/a"),
+            ("11", "/w/a/sub"),
+            ("12", "/w/ab"),
+            ("13", "/w/a[1]"),
+        ] {
             fs::create_dir_all(proc_dir.join(pid)).unwrap();
             std::os::unix::fs::symlink(target, proc_dir.join(pid).join("cwd")).unwrap();
         }
         fs::create_dir_all(proc_dir.join("self")).unwrap();
         let root = proc_dir.to_str().unwrap();
         assert_eq!(pids_inside_of(root, "/w/a", "cwd"), ["10", "11"]);
-        assert_eq!(pids_inside_of(root, "/w/a[1]", "cwd"), ["13"], "the path is literal, never a glob");
+        assert_eq!(
+            pids_inside_of(root, "/w/a[1]", "cwd"),
+            ["13"],
+            "the path is literal, never a glob"
+        );
         assert!(pids_inside_of(root, "/w/a", "exe").is_empty());
     }
 
@@ -551,21 +715,33 @@ mod tests {
         let t = Scratch::new("wt-srt");
         let d = t.0.to_str().unwrap();
         let masks = Masks::default();
-        masks.0.set(vec![".profile".into(), ".claude/commands".into()]).unwrap();
+        masks
+            .0
+            .set(vec![".profile".into(), ".claude/commands".into()])
+            .unwrap();
         fs::write(t.0.join(".profile"), "").unwrap();
         assert!(srt_placeholder(d, ".profile", &masks));
         fs::write(t.0.join(".profile"), "export X=1").unwrap();
-        assert!(!srt_placeholder(d, ".profile", &masks), "a file with text is work");
+        assert!(
+            !srt_placeholder(d, ".profile", &masks),
+            "a file with text is work"
+        );
         // srt mounts an empty file at a directory mask too, in the dirs it makes above it
         fs::create_dir_all(t.0.join(".claude")).unwrap();
         fs::write(t.0.join(".claude/commands"), "").unwrap();
         assert!(srt_placeholder(d, ".claude/", &masks));
         fs::write(t.0.join(".claude/other"), "").unwrap();
-        assert!(!srt_placeholder(d, ".claude", &masks), "an empty file at no mask name is work");
+        assert!(
+            !srt_placeholder(d, ".claude", &masks),
+            "an empty file at no mask name is work"
+        );
         fs::remove_file(t.0.join(".claude/other")).unwrap();
         super::super::fixture::run(&t.0, &["init", "-q"]);
         srt_unmask(d, &masks);
-        assert!(!t.0.join(".claude").exists(), "unmask deletes the placeholders git lists as untracked");
+        assert!(
+            !t.0.join(".claude").exists(),
+            "unmask deletes the placeholders git lists as untracked"
+        );
         assert!(t.0.join(".profile").exists(), "a file with text stays");
     }
 }

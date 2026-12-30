@@ -1217,7 +1217,11 @@ mod tests {
         // wt's own naming, so a new format there fails here
         let t = crate::wt::fixture::Scratch::new("locks-wt-branch");
         let main = crate::wt::fixture::repo(&t.0);
-        let named = crate::wt::repo::branch_name(main.to_str().unwrap(), "7", &crate::wt::repo::stamp_now());
+        let named = crate::wt::repo::branch_name(
+            main.to_str().unwrap(),
+            "7",
+            &crate::wt::repo::stamp_now(),
+        );
         let cuts = cut_branches("repo-agent-7");
         assert!(cuts.is_match(named.trim()), "{named:?}");
         assert!(cuts.is_match("agent-7-261201-094841-2"));
