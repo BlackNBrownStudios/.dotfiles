@@ -37,7 +37,7 @@ pub(crate) const OPS: &Ops = &[
 
 /// This machine's pane records.
 fn panes_dir() -> PathBuf {
-    crate::dispatch_conf::dir().join("panes")
+    agent_core::store::dispatch_dir().join("panes")
 }
 
 /// The marker of a walk that left work owed: the minute record (record.rs restore_tick) walks again.

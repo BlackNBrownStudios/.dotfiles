@@ -3,10 +3,10 @@
 #
 # human-ask.sh - the one home of "did the human ask for this", read by agent-queue and fleet-dispatch.
 #
-# It answers the item question only: whose work this is. HUMAN_ASK_JQ's defs for jq (dispatch's pass order,
-# floors and caps) and human_work for shell (agent-queue's drop guard). requested_tag and the jq `requested`
-# def are one test written twice; tests/unit/human_ask.bats pins the two to one truth table. Who is calling is
-# lib/caller.sh's question (agent-panel caller), never this file's.
+# It answers the item question only: whose work this is, as HUMAN_ASK_JQ's defs for jq (dispatch's pass order,
+# floors and caps). Rust holds its twins: fleet src/queue/tags.rs requested and src/queue/hold.rs human_work
+# (agent-queue's drop guard); tests/fixtures/requested-tags.tsv is the one truth table the jq `requested` def (tests/unit/human_ask.bats) and tags.rs are held to. Who is
+# calling is lib/caller.sh's question (agent-panel caller), never this file's.
 # The item questions, in jq (every def reads one queue item):
 #   human_ask       the item came from a #requested row whose words are the human's: dispatch copies the tag
 #                   onto it and stamps `asker:` at promote from notes' chain event log (asker_map). An
@@ -14,7 +14,7 @@
 #                   the outbox, an ask sweep. notes puts #requested on every `--want`, so on 2026-11-23 the 75%
 #                   fleet share passed its 30% cap on a session's leftovers (plan fleet-product-work-first P3).
 #                   No asker (a row the record does not reach, or an item from before it) keeps the tag's word.
-#   human_work      (shell only) the work the human asked for, as agent-queue's drop guard protects it: from
+#   human_work      (Rust only, hold.rs) the work the human asked for, as agent-queue's drop guard protects it: from
 #                   human, or any #requested row, the asker not read. Wider than human_ask on purpose: a guard
 #                   errs toward keeping the work, a priority rule toward not promoting an agent's follow-up. It
 #                   reads an item with no `from` as not the human's, where queue/order.rs human_from reads it as the human's.
@@ -30,11 +30,4 @@ HUMAN_ASK_JQ='def requested: ((" " + (.tags // "") + " ") | test(" #?requested "
 def human_ask: requested and (.asker // "") != "agent";
 def fresh_ask($now; $h): ((.asked // "") | try ("\(.)T00:00:00Z" | fromdateiso8601) catch null) as $t
   | $h > 0 and $t != null and ($t + 86400) > ($now - $h * 3600) and human_ask;'
-
-# requested_tag <tags> -> whether the item came from a row the human asked for (#requested; dispatch
-# copies it onto the item as `requested`).
-requested_tag() { [[ " $1 " == *" requested "* || " $1 " == *" #requested "* ]]; }
-
-# human_work <from> <tags> -> whether the human asked for this work: added --from human, or a #requested row.
-human_work() { [ "$1" = human ] || requested_tag "$2"; }
 # Rust or bash: Rust: a Rust twin already holds the rule, so the lib goes with its last bash reader | carried by: outbox: delete each shared rule lib with a Rust twin | system: dispatch

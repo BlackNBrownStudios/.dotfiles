@@ -190,3 +190,5 @@ fn an_open_runs_answer_that_is_not_a_count_is_a_failed_read_never_0_open_ar_2235
         "reading the runs on the head: not a count: A new release of gh is available"
     );
 }
+
+mod outage;

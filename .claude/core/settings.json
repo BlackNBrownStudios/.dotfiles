@@ -1,6 +1,6 @@
 {
   "cleanupPeriodDays": 365,
-  "bashOutputMaxChars": 12000,
+  "bashOutputMaxChars": 6000,
   "env": {
     "DISABLE_TELEMETRY": "1",
     "DISABLE_ERROR_REPORTING": "1",
@@ -145,28 +145,6 @@
             "type": "command",
             "command": "python3 ~/.claude/hooks/failed-output-note.py || true",
             "timeout": 5
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash ~/.dotfiles/.local/src/tmux/wind-down.sh disarm"
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash ~/.claude/hooks/stop-post.d/95-wind-down.sh"
           }
         ]
       }

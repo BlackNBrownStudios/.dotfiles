@@ -15,6 +15,7 @@ use hub_core::display::Shown;
 use hub_core::layout::{self, Inner};
 use hub_core::page::{NeedGroup, Page, System};
 use hub_core::projects::{self, Card, Projects, Stats};
+use hub_core::releases::Changelog;
 use hub_core::session_actions::Runner;
 use hub_core::sprint_page::{self, SprintRow};
 use hub_core::stages::Ladder;
@@ -26,8 +27,11 @@ use crate::datatable::{DataTable, Took};
 use crate::fit::{cell, clip_line, wrap, Cell, Table};
 use crate::fmt::{dash, rows_beyond, Palette};
 use crate::innertabs;
+use crate::releases::PaneRead;
 use crate::tasktab::TaskView;
 
+mod changelog;
+pub(crate) use changelog::CHANGELOG;
 mod sprint;
 use sprint::*;
 
@@ -102,6 +106,10 @@ pub struct ProjView {
     pub sprint: Option<SprintOpen>,
     /// The opened project's By area across sprints table, read once per opening in a worker.
     pub across: Option<AcrossRead>,
+    /// The opened project's Changelog tab: the version asked for (None is the newest), and its
+    /// read. Its own, not the Releases tab's, whose open pane keeps following its selected app.
+    pub cl_tag: Option<String>,
+    pub cl: PaneRead<Changelog>,
     /// The project page's rows Tasks left (`every`), for Projects to come back to (`back`).
     pub left: Option<TaskView>,
 }
@@ -151,6 +159,8 @@ impl Default for ProjView {
             ssel: 0,
             sprint: None,
             across: None,
+            cl_tag: None,
+            cl: PaneRead::default(),
             left: None,
         }
     }
@@ -192,6 +202,7 @@ impl ProjView {
         self.ssel = 0;
         self.sprint = None;
         self.across = None;
+        self.show_changelog(None);
     }
 
     /// The opened project's inner tabs: the work, then Departments when it has a chip.
@@ -271,10 +282,10 @@ impl ProjView {
         self.close(tv);
     }
 
-    /// `hub tab tasks <word>`: every project's rows, on the chip `word` names (`agents`, a flow
+    /// `hub tab tasks <word>`: every project's rows, on the chip `word` names (`open`, a flow
     /// target), else searched to it. A row's link opens on the default chip, which lists the row
-    /// an `id:=` term names (hub-core `Row::PIN`); any other search spans every owner, as
-    /// `Kind::Children`'s `&s=all` does on the web. `table` or no word leaves the rows as they are.
+    /// an `id:=` term names (hub-core `Row::PIN`); any other search spans every owner's
+    /// open rows, the tree chip. `table` or no word leaves the rows as they are.
     pub fn open_rows(&mut self, tv: &mut TaskView, word: &str) {
         let q = word.trim();
         if q.is_empty() || q == "table" {
@@ -291,7 +302,7 @@ impl ProjView {
         tv.table.view.state = if q.contains("id:=") {
             String::new()
         } else {
-            "all".into()
+            hub_core::tasks::TREE.into()
         };
         tv.table.view.q = q.to_string();
     }
@@ -350,8 +361,7 @@ impl ProjView {
                 return true;
             }
         }
-        if let (layout::DEPT_TAB, KeyCode::Char(c @ ('[' | ']'))) = (self.inner, k.code) {
-            self.step_dept(c == '[');
+        if self.bracket(k.code) {
             return true;
         }
         let Some(pg) = pg else { return false };
@@ -779,19 +789,18 @@ pub(crate) fn sec_head(title: &str, says: &str, keys: &str, p: Palette, w: usize
 }
 
 /// The systems table's columns, agent-web's `P_SYS_HEAD`.
-const SYS_HEADER: [&str; 8] = [
+const SYS_HEADER: [&str; 7] = [
     "SYSTEM",
     "DONE",
     "FEATURES",
     "STANDARD",
     "OPEN ROWS",
-    "BEHIND",
     "CRITERIA",
     "CURRENT WAVE",
 ];
 
 /// One system's cells, the same words as agent-web's systems row.
-fn sys_row(s: &System, p: Palette) -> Vec<Cell> {
+fn sys_row(s: &System) -> Vec<Cell> {
     let n = |v: usize| {
         if v == 0 {
             "-".to_string()
@@ -827,7 +836,6 @@ fn sys_row(s: &System, p: Palette) -> Vec<Cell> {
         .into(),
         n(s.standing).into(),
         n(s.open_rows as usize).into(),
-        cell(n(s.behind), warn_if(s.behind > 0, p)),
         match (s.criteria_met, s.criteria_total) {
             (Some(m), Some(t)) => format!("{m} of {t}"),
             _ => "-".to_string(),
@@ -997,8 +1005,8 @@ pub fn open_lines(
     if pv.inner == ROWS {
         return (out, None);
     }
-    if let Some(id) = pv.dept() {
-        out.extend(crate::coveragetab::dept(cov, &key, id, p, w));
+    if let Some(lines) = changelog::own_read(pv, cov, &key, p, w) {
+        out.extend(lines);
         return (out, None);
     }
     let Some(pg) = page else {
@@ -1087,8 +1095,8 @@ fn row(c: &Card, p: Palette) -> Vec<Cell> {
 /// How many deliverables show at once; the rest scroll under the selection once `d` has the keys.
 const DELIVERABLE_ROWS: usize = 12;
 
-const DHEADER: [&str; 10] = [
-    "PROJECT", "EPIC", "SYS", "STEP", "BRIEF", "PLAN", "DONE", "PRS", "ETA", "TRACK",
+const DHEADER: [&str; 9] = [
+    "PROJECT", "EPIC", "SYS", "STEP", "BRIEF", "PLAN", "DONE", "PRS", "LEFT",
 ];
 
 /// The coverage line: the count, the projects with no feature epic when some lack one, the legend.
@@ -1148,8 +1156,8 @@ fn deliverables(
                     shown.iter().skip(top).take(DELIVERABLE_ROWS).collect();
                 let mut t = Table {
                     header: DHEADER.to_vec(),
-                    rows: seen.iter().map(|r| drow(r, p)).collect(),
-                    keep: vec![1, 0, 9, 6, 8, 2, 3, 5, 4, 7],
+                    rows: seen.iter().map(|r| drow(r)).collect(),
+                    keep: vec![1, 0, 8, 6, 2, 3, 5, 4, 7],
                     right: vec![5, 6, 7, 8],
                     cap: vec![(0, 16), (1, 44)],
                     mark: dv.mark::<Deliverable>(),
@@ -1174,7 +1182,7 @@ fn deliverables(
 }
 
 /// One deliverable's cells, the same words as agent-web's row.
-fn drow(r: &Deliverable, p: Palette) -> Vec<Cell> {
+fn drow(r: &Deliverable) -> Vec<Cell> {
     let dash = |s: &str| {
         if s.is_empty() {
             "-".to_string()
@@ -1191,8 +1199,7 @@ fn drow(r: &Deliverable, p: Palette) -> Vec<Cell> {
         dash(r.plan_says.text()).into(),
         r.done_says.text().into(),
         r.prs.to_string().into(),
-        dash(&r.eta_day).into(),
-        cell(dash(&r.track), warn_if(r.track == "behind", p)),
+        r.left.to_string().into(),
     ]
 }
 

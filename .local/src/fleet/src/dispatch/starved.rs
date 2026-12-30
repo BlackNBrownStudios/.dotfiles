@@ -334,7 +334,7 @@ fn side(f: &Facts, r: &mut Run, e: &Side, unread: i32) -> i32 {
 fn held_lines(f: &Facts, r: &mut Run, held: &str) {
     if !held.is_empty() {
         r.mark(&["held"]);
-        r.say(format!("queue items held over {} min on what their board row could carry (reap returns them, save one with unmerged work, which its line hands to a person; agentctl logs fleet-dispatch, grep \"held item\", says why one stayed):", f.min));
+        r.say(format!("queue items held over {} min on what their board row could carry (reap returns them, a PR or branch kept on the item its row's promote reopens; agentctl logs fleet-dispatch, grep \"held item\", says why one stayed):", f.min));
         r.indent(held);
     }
     if !f.checkout.is_empty() {
@@ -673,7 +673,7 @@ fn checkout_held(
 fn checkout_here(queue: &str, cut: i64) -> Vec<String> {
     let map = super::sys::project_map();
     let queued = slurp(queue).unwrap_or_default();
-    checkout_held(&read(&var("ITEM_SKIPS")), &queued, cut, &|it| {
+    checkout_held(&read(&super::sys::item_skips()), &queued, cut, &|it| {
         here_checkout_why(it, &map)
     })
 }
@@ -1164,5 +1164,125 @@ mod tests {
             r,
             "reason: queue items held over 60 min for a missing checkout"
         );
+    }
+
+    /// The `starve_<branch>` value a run's marks leave in STARVED_REC.
+    fn recorded(marks: &[String], branch: &str) -> String {
+        starve_record(&marks.join("\n"), NOW)
+            .at(&format!("starve_{branch}"))
+            .to_json()
+    }
+
+    #[test]
+    fn a_board_item_counts_from_when_it_was_queued() {
+        let mut f = facts(&none, &none);
+        f.started = None;
+        f.queue = r#"{"slug":"gm-1","priority":"high","from":"board:game:gm-1","queued":"q-gm-1","t":1799992800}"#.into();
+        let (rc, out, marks) = run(&f);
+        assert_eq!(rc, 1);
+        assert!(out.contains("  gm-1 (high, queued q-gm-1)"), "{out}");
+        assert_eq!(marks, ["item"]);
+        // NEGATIVE CONTROL: the same board item queued inside the window
+        f.queue = f.queue.replace("1799992800", "1799999700");
+        assert_eq!(run(&f).0, 0);
+    }
+
+    #[test]
+    fn run_passes_failing_more_starts_than_they_made_trip_it_run_starts_or_not() {
+        let q = std::env::temp_dir().join(format!("fleet-starved-fail-{}", std::process::id()));
+        let at = clock::utc_iso;
+        let failed = |ts: &str| {
+            format!(
+                r#"{{"ts":"{ts}","outcome":"FAILED","gate":"a start failed","started":0,"floor":false}}"#
+            )
+        };
+        let worked = |ts: &str| {
+            format!(r#"{{"ts":"{ts}","outcome":"WORKED","gate":"","started":1,"floor":false}}"#)
+        };
+        let now = at(NOW);
+        let mut f = facts(&none, &none);
+        f.started = None;
+        // The 2026-12-12 shape: three starts failed and one went in the window, and a torn line is skipped.
+        f.passes = format!(
+            "{}\n{}\n{}\n{}\n{{\"ts\":\"{now}\",\"outcome\":\"FAI\n",
+            worked(&now),
+            failed(&now),
+            failed(&now),
+            failed(&now)
+        );
+        let (rc, out, marks) = starved_run(&f, &q, None);
+        assert_eq!(rc, 1);
+        assert!(
+            out.starts_with("reason: run passes failed more starts than they made over 30 min"),
+            "{out}"
+        );
+        assert!(out.contains("run passes failed 3 start(s) and made 1 in the last 30 min (the failures: agentctl logs fleet-dispatch, grep \"could not start\")"), "{out}");
+        assert_eq!(recorded(&marks.unwrap(), "failing"), "1");
+        // A run start in the window does not clear it.
+        f.started = Some(NOW - 60);
+        assert_eq!(starved_run(&f, &q, None).0, 1);
+        // NEGATIVE CONTROLS: one failure alone, and old failures (one written under another offset,
+        // which reads as later text than the cut but is still old) beside as many made.
+        f.passes = failed(&now);
+        assert!(!starved_run(&f, &q, None).1.contains("run passes failed"));
+        let old = NOW - 30 * 60 - 60;
+        let kiritimati = at(old + 14 * 3600).replace("+00:00", "+14:00");
+        f.passes = [
+            failed(&at(old)),
+            failed(&at(old)),
+            failed(&kiritimati),
+            worked(&now),
+            failed(&now),
+        ]
+        .join("\n");
+        assert!(!starved_run(&f, &q, None).1.contains("run passes failed"));
+    }
+
+    #[test]
+    fn no_unit_free_with_most_dispatch_sessions_stalled_trips_it() {
+        // stalled_at <live> <stalled> <by>: the live sessions all started by <by>, the first <stalled> STALLED.
+        let stalled_at = |live: usize, stalled: usize, by: &str| {
+            let sessions: Vec<String> = (0..live)
+                .map(|i| {
+                    let bucket = if i < stalled { "STALLED" } else { "WORKING" };
+                    format!(r#"{{"target":"hub/s:{i}","bucket":"{bucket}","by":"{by}"}}"#)
+                })
+                .collect();
+            let doc = format!(
+                r#"{{"generated_epoch":1000,"vocab":{{"finished":["DONE"],"idle_min":30}},"sessions":[{}]}}"#,
+                sessions.join(",")
+            );
+            crate::live_sessions::counts(&json::parse(&doc).unwrap())
+                .unwrap()
+                .to_json()
+        };
+        let q = std::env::temp_dir().join(format!("fleet-starved-stall-{}", std::process::id()));
+        let mut f = facts(&none, &none);
+        f.started = None;
+        f.room = 1;
+        f.free = Some(0);
+        f.live_counts = stalled_at(39, 20, "dispatch");
+        let (rc, out, marks) = starved_run(&f, &q, None);
+        assert_eq!(rc, 1);
+        assert!(
+            out.starts_with("reason: no run unit free with most live dispatch sessions STALLED"),
+            "{out}"
+        );
+        assert!(out.contains("no run unit is free and 20 of 39 live dispatch sessions are STALLED, holding room others wait for"), "{out}");
+        assert_eq!(recorded(&marks.unwrap(), "stalled"), "1");
+        // NEGATIVE CONTROLS: 2 of 39 STALLED, the same 20 started by hand, and 20 of 39 with a unit
+        // free here or on a worker, or with no headroom read.
+        f.live_counts = stalled_at(39, 2, "dispatch");
+        let (rc, out, marks) = starved_run(&f, &q, None);
+        assert_eq!((rc, out.contains("STALLED")), (0, false), "{out}");
+        assert_eq!(recorded(&marks.unwrap(), "stalled"), "0");
+        f.live_counts = stalled_at(39, 20, "hand");
+        assert_eq!(starved_run(&f, &q, None).0, 0);
+        f.live_counts = stalled_at(39, 20, "dispatch");
+        for free in [Some(1), None] {
+            f.free = free;
+            let (rc, out, _) = starved_run(&f, &q, None);
+            assert_eq!((rc, out.contains("STALLED")), (0, false), "{free:?}: {out}");
+        }
     }
 }

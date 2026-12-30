@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-shepherd close (src/shepherd/close.rs, say.rs, takeover.rs): close_sample, say and takeover: typing /wind-down, closing a window, and the rows a pass leaves alone.
 # fleet-shepherd is the scheduled shepherd's gate; every collaborator is a stub. The setup and stubs every fleet_shepherd_*.bats loads are in fleet_shepherd/common.bash.
-# shard-seconds: 38 (share of fleet_shepherd.bats, 227.5 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -722,26 +721,8 @@ hrow() { trow "ses_eval$1" "$(jq -c -n --arg n "$1" --argjson x "${2:-{\}}" \
   run grep -c '^page.1.STALLED f-1' "$FLEET_SHEPHERD_DIR/.takeover"; assert_output 0
 }
 
-@test "takeover closes a canary eval's window with no branch of its own and dirty, and pages nobody (ar-5878)" {
-  # A canary runs on a detached HEAD with a throwaway diff by design: "it holds no branch of its own" paged 6 of 7
-  # times for one, and hp-victus agent-1 sat STALLED 7h on that page (2026-12-07).
-  mkdir -p "$HOME/wt"; nudge_ago 120 1
-  doc "[$(trow 1 '{"branch":"HEAD","dirty":2,"item":{"slug":"ar-2","is":"own","canary":"canary-x-2026w50-haiku-ma"}}')]"
-  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
-  run closes
-  assert_output 'close --server lab --pane %1 --sid 1'
-  grep -q 'takeover: lab/1:1: closed its window, quiet 400m past its nudge; canary canary-x-2026w50-haiku-ma has no work to save, reap settles it' "$FLEET_SHEPHERD_DIR/log.md"
-  run grep -q 'not taken over' "$HOME/pages"; assert_failure
-  # Negative control: the same row with no running canary (none, or a sandboxed lane's) pages, as before.
-  : > "$HOME/wind-down.calls"; nudge_ago 120 2
-  doc "[$(trow 2 '{"branch":"HEAD","dirty":2,"item":{"slug":"canary-x-2026w50-haiku-ma","is":"own"}}')]"
-  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
-  [ -z "$(closes)" ]
-  grep -q 'lab/2:1 has sat STALLED 400m past its nudge and no fresh agent can take it over: it holds no branch of its own' "$HOME/pages"
-}
-
 @test "a pane left at Claude Code's 'Autocompact is thrashing' placeholder takes its nudge, marked, and takeover closes it once that nudge is old (ar-10309)" {
-  # hp-victus lab %181, canary-tags-vocab-tests-2026w51-haiku-ma, 2026-12-18: say read the placeholder as a draft
+  # hp-victus lab %181, 2026-12-18: say read the placeholder as a draft
   # and exited 75 busy on every pass, so the nudge was never marked and takeover_sample never closed the pane.
   # capture-pane -e drew the box text dim with the cursor on its first letter: Claude Code's, not typed.
   THRASH=$'\xe2\x88\xb7 Autocompact is thrashing: the context refilled to the limit within 3\n  turns of the previous compact, 3 times in a row.\n\n─────────────────\n\xe2\x9d\xaf\xc2\xa0Once fixed, send a message\n─────────────────\n  bypass permissions on (shift+tab to cycle)              auto-compact next'
@@ -753,12 +734,12 @@ hrow() { trow "ses_eval$1" "$(jq -c -n --arg n "$1" --argjson x "${2:-{\}}" \
   assert_output 'said: razer-laptop@lab/dotfiles-agent-12:1'
   assert_equal "$(claims)" 'nudge 12 STALLED f-12'
   # Pass 2: the row reads nudged, its nudge 120m old and still on the placeholder: takeover closes its window.
-  mkdir -p "$HOME/wt"; nudge_ago 120 1
-  doc "[$(trow 1 '{"branch":"HEAD","dirty":2,"item":{"slug":"ar-2","is":"own","canary":"canary-x-2026w51-haiku-ma"}}')]"
+  takeover_checkout "$HOME/wt"; nudge_ago 120 1
+  doc "[$(trow 1)]"
   STUB_PANE="$THRASH" "$SH" check >/dev/null || true
   run closes
   assert_output 'close --server lab --pane %1 --sid 1'
-  grep -q 'takeover: lab/1:1: closed its window, quiet 400m past its nudge; canary canary-x-2026w51-haiku-ma has no work to save' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'takeover: lab/1:1: closed its window, quiet 400m past its nudge; item it-1 takes branch agent-9-x over (try 1 of 2)' "$FLEET_SHEPHERD_DIR/log.md"
   # Negative control: a draft that holds the placeholder's words among others is still a draft, so say sends nothing.
   unmark 12; : > "$HOME/panel.calls"
   doc "[$(wrow 12 STALLED)]"

@@ -90,7 +90,6 @@ fn rule() -> Rule {
         stale_min: 30,
         hung: "hung".into(),
         ended: "ended".into(),
-        canary: String::new(),
     }
 }
 
@@ -441,6 +440,30 @@ fn a_held_reason_in_the_bucket_is_reworded_there_and_in_the_blockers() {
 }
 
 #[test]
+fn an_ask_beside_a_conflict_keys_its_fact_on_the_merge_base() {
+    let w = words(&[
+        ("pr", "9"),
+        ("state", "OPEN"),
+        ("branch", "b"),
+        ("oid", "0123456789abcdef"),
+        ("fork", "fedcba9876543210"),
+    ]);
+    let v = Verdict {
+        bucket: "NEEDS 1 pending ask(s), PR #9 conflicts with the default branch".into(),
+        fin: false,
+        blk: String::new(),
+        stopat: String::new(),
+        wake: "-".into(),
+        cron: "-".into(),
+    };
+    let c = Cells::parse(&w).unwrap();
+    assert_eq!(
+        fact_step(&c, &v, &Fake::default()).fact,
+        "NEEDS 1 pending ask(s), PR #9 conflicts with the default branch @b base fedcba987654"
+    );
+}
+
+#[test]
 fn the_fact_carries_the_branch_the_head_or_the_merge_base_and_names_a_sibling_repo() {
     let r = rule();
     let f = Fake::default();
@@ -614,15 +637,15 @@ fn the_record_has_every_field_in_its_place() {
     let line = row_tail(&Cells::parse(&w).unwrap(), "", &tail(&r), &f);
     let cols: Vec<&str> = line.split('\t').collect();
     // 76 cells and the literal - of field 14; the critical path fills two.
-    assert_eq!(cols.len(), 78, "{line}");
+    assert_eq!(cols.len(), 77, "{line}");
     assert_eq!(cols[0], "DONE");
     assert_eq!((cols[1], cols[2], cols[13]), ("main/dot:1", "sid-1", "-"));
     assert_eq!(cols[18], "1", "fin");
     assert_eq!(cols[50], "dotfiles", "project");
     assert_eq!((cols[62], cols[63]), ("ar-1", "2"), "critical");
     // pit, wait_project, cpri: the critical row's bump is the session's own item's, its priority read from the queue
-    assert_eq!((cols[73], cols[74], cols[75]), ("-", "-", "urgent"));
-    assert_eq!((cols[76], cols[77]), ("-", "t"));
+    assert_eq!((cols[72], cols[73], cols[74]), ("-", "-", "urgent"));
+    assert_eq!((cols[75], cols[76]), ("-", "t"));
     // negative control: no critical path, no priority read
     let f = Fake {
         queue: "{\"slug\":\"own-1\",\"priority\":\"urgent\"}".into(),

@@ -67,6 +67,7 @@ fn an_optional_gate_can_be_dropped_and_two_can_swap() {
         "pin",
         "shape",
         "checks",
+        "second-review",
         "redmain",
         "protected",
         "quarantine",
@@ -119,6 +120,106 @@ fn an_unknown_name_is_refused() {
         "spare works no stage",
     );
     refused(json!({"stages": {"ghost": null}}), "the base does not have");
+}
+
+#[test]
+fn split_leads_the_order_or_is_left_out() {
+    assert!(with(order_without("split")).is_ok());
+    let v: Value = serde_json::from_str(FIXTURE).unwrap();
+    let mut order: Vec<Value> = v["gates"]["order"].as_array().unwrap().clone();
+    order.swap(0, 1);
+    refused(
+        json!({"gates": {"order": order}}),
+        "split runs when the item is owned",
+    );
+}
+
+#[test]
+fn a_gates_when_reads_only_what_agent_land_knows_before_its_first_gate() {
+    for when in [
+        json!({"paths": [".github/"]}),
+        json!({"verdict": ["pass"]}),
+        json!({"sample": 4}),
+    ] {
+        refused(
+            json!({"gates": {"when": {"dups": when}}}),
+            "reads only project, tier, forge",
+        );
+    }
+    refused(json!({"gates": {"when": {"dups": {}}}}), "names no fact");
+    assert!(with(
+        json!({"gates": {"when": {"dups": {"project": ["dotfiles"], "forge": ["github"]}}}})
+    )
+    .is_ok());
+}
+
+#[test]
+fn a_rule_holds_when_each_fact_it_names_has_a_listed_value() {
+    let tier3 = When {
+        tier: Some(vec![3]),
+        ..When::default()
+    };
+    let on = |tier| Facts {
+        tier,
+        ..Facts::default()
+    };
+    assert!(tier3.holds(&on(Some(3))));
+    assert!(!tier3.holds(&on(Some(2))));
+    assert!(!tier3.holds(&on(None)), "an unread fact holds for no list");
+    assert!(When::default().holds(&on(None)));
+    let both = When {
+        project: Some(vec!["dotfiles".into()]),
+        forge: Some(vec![Forge::Github]),
+        ..When::default()
+    };
+    let f = Facts {
+        project: Some("dotfiles".into()),
+        forge: Some(Forge::Forgejo),
+        ..Facts::default()
+    };
+    assert!(!both.holds(&f));
+    assert!(both.holds(&Facts {
+        forge: Some(Forge::Github),
+        ..f
+    }));
+    assert_eq!(both.reads(), ["forge", "project"]);
+}
+
+#[test]
+fn an_unproven_rule_holds_only_on_a_run_the_item_marks_unproven() {
+    let unproven = When {
+        unproven: Some(true),
+        ..When::default()
+    };
+    let on = |unproven| Facts {
+        unproven,
+        ..Facts::default()
+    };
+    assert!(unproven.holds(&on(Some(true))));
+    // NEGATIVE CONTROL: a promoted or Claude run, and an unread fact, are no hit
+    assert!(!unproven.holds(&on(Some(false))));
+    assert!(!unproven.holds(&on(None)));
+    assert_eq!(unproven.reads(), ["unproven"]);
+}
+
+#[test]
+fn the_definition_sends_an_unproven_run_to_review_until_it_passes() {
+    let def = with(json!({})).unwrap();
+    let ready = |unproven, reviewed| Facts {
+        verdict: Some(LAND_READY.into()),
+        reviewed: Some(reviewed),
+        work_level: Some(WorkLevel::Repo),
+        paths: vec!["README.md".into()],
+        forge: Some(Forge::Github),
+        gate_label: Some(false),
+        unproven: Some(unproven),
+        ..Facts::default()
+    };
+    let stage = |f: &Facts| def.next(LAND, f).map(|r| r.stage.clone());
+    assert_eq!(stage(&ready(true, false)).as_deref(), Some(REVIEW));
+    assert_eq!(stage(&ready(true, true)).as_deref(), Some(DONE));
+    // NEGATIVE CONTROL: a promoted run of the same work lands with no review
+    assert_eq!(stage(&ready(false, false)).as_deref(), Some(DONE));
 }
 
 #[test]
@@ -230,6 +331,130 @@ fn a_reviewed_head_is_not_reviewed_again() {
     let passed = at(&|r| r.stage == DONE && r.when.reviewed == Some(true));
     assert!(at(&|r| r.stage == "build") < passed);
     assert!(passed < at(&|r| r.stage == "review"));
+}
+
+/// A ready landing: tier-2 repo work on GitHub, unlabelled, unreviewed, not drawn; `edit` changes it.
+fn ready(edit: impl FnOnce(&mut Facts)) -> Facts {
+    let mut f = Facts {
+        tier: Some(2),
+        forge: Some(Forge::Github),
+        work_level: Some(WorkLevel::Repo),
+        gate_label: Some(false),
+        reviewed: Some(false),
+        verdict: Some(LAND_READY.into()),
+        draw: Some(7),
+        ..Facts::default()
+    };
+    edit(&mut f);
+    f
+}
+
+/// The base's land rules route as agent-land's hardcoded triggers did: critical work, a GitHub workflow change, the
+/// human's label and one tier-3 item in ten wait on a review; a pass, other work and a Forgejo workflow change land.
+#[test]
+fn the_land_rules_say_which_landing_waits_on_a_review() {
+    let f = with(json!({})).unwrap();
+    let wf = || vec!["README.md".to_string(), ".github/workflows/ci.yml".into()];
+    let cases = [
+        ("plain", ready(|_| ()), DONE),
+        (
+            "critical",
+            ready(|f| f.work_level = Some(WorkLevel::Critical)),
+            REVIEW,
+        ),
+        (
+            "critical, passed",
+            ready(|f| (f.work_level, f.reviewed) = (Some(WorkLevel::Critical), Some(true))),
+            DONE,
+        ),
+        ("workflow", ready(|f| f.paths = wf()), REVIEW),
+        (
+            "forgejo workflow",
+            ready(|f| (f.paths, f.forge) = (wf(), Some(Forge::Forgejo))),
+            DONE,
+        ),
+        (
+            "actions",
+            ready(|f| f.paths = vec![".github/actions/x.yml".into()]),
+            DONE,
+        ),
+        ("label", ready(|f| f.gate_label = Some(true)), REVIEW),
+        (
+            "drawn",
+            ready(|f| (f.tier, f.draw) = (Some(3), Some(20))),
+            REVIEW,
+        ),
+        (
+            "not drawn",
+            ready(|f| (f.tier, f.draw) = (Some(3), Some(21))),
+            DONE,
+        ),
+        ("red", ready(|f| f.verdict = Some("red".into())), "build"),
+    ];
+    for (what, facts, want) in cases {
+        let to = f.next(LAND, &facts).map(|r| r.stage.as_str());
+        assert_eq!(to, Some(want), "{what}");
+    }
+}
+
+/// Critical work and a GitHub workflow change cannot reach done unreviewed, and a head the review passed lands;
+/// other review rules can go.
+#[test]
+fn a_definition_that_lands_critical_or_workflow_work_unreviewed_is_refused() {
+    let land = |rules: Value| json!({"stages": {"land": {"to": rules}}});
+    let red = json!({"stage": "build", "when": {"verdict": ["red"]}});
+    let passed = json!({"stage": "done", "when": {"reviewed": true}});
+    let crit = json!({"stage": "review", "when": {"work_level": ["critical"]}});
+    let wf =
+        json!({"stage": "review", "when": {"forge": ["github"], "paths": [".github/workflows/"]}});
+    let done = json!({"stage": "done"});
+    assert!(
+        with(land(json!([red, passed, crit, wf, done]))).is_ok(),
+        "the label and the sample may go"
+    );
+    refused(
+        land(json!([red, passed, wf, done])),
+        "critical work reaches done with no review",
+    );
+    refused(
+        land(json!([red, passed, crit, done])),
+        "a GitHub .github/workflows change reaches done with no review",
+    );
+    let small = json!({"stage": "done", "when": {"tier": [1]}});
+    refused(
+        land(json!([red, passed, small, crit, wf, done])),
+        "critical work reaches done",
+    );
+    let narrow = json!({"stage": "review", "when": {"forge": ["github"], "paths": [".github/workflows/ci.yml"]}});
+    refused(
+        land(json!([red, passed, crit, narrow, done])),
+        "workflows change reaches done",
+    );
+    let wide = json!({"stage": "review", "when": {"paths": [".github/"]}});
+    assert!(with(land(json!([red, passed, crit, wide, done]))).is_ok());
+    refused(
+        land(json!([red, crit, passed, wf, done])),
+        "critical work the review passed goes back to review",
+    );
+    refused(
+        land(json!([red, crit, wf, done])),
+        "critical work the review passed goes back to review",
+    );
+    let unproven = json!({"stage": "review", "when": {"unproven": true}});
+    assert!(with(land(json!([red, passed, crit, wf, unproven, done]))).is_ok());
+    let sampled = json!({"stage": "review", "when": {"tier": [3], "sample": 10}});
+    refused(
+        land(json!([red, sampled, passed, crit, wf, done])),
+        "the review passed goes back to review, by a rule to review",
+    );
+    refused(
+        land(json!([red, passed, {"stage": "done", "when": {"kind": ["fix"]}}, crit, wf, done])),
+        "reads kind, which agent-land does not know",
+    );
+    refused(
+        json!({"stages": {"land": {"outputs": ["ok", "red"], "to": [red, passed, crit, wf, {"stage": "done"}]}}}),
+        "no output \"ready\"",
+    );
 }
 
 /// A factory directory with the fixture as its base and `own` as project p's file.

@@ -1,14 +1,11 @@
 //! The gates that tie a PR to its item before anything is touched: an item taken from the session takes only its own
 //! PR (own_item), and a MERGED PR is the item's only by a tie (own_merged).
 
-use super::super::tests::scripted;
+use super::super::tests::{checkout, refused, scripted, BODY};
 use super::super::Land;
 use crate::json;
 use crate::land::gate::Stop;
 use crate::test_util::calls::Script;
-
-/// The read of the PR's body (read_body).
-const BODY: &str = "pr-view";
 
 /// A landing of o/r#42 on ITEM, the item taken from FROM, whose record is IT (JSON).
 fn taken(s: &Script, item: &str, from: &str, it: &str) -> Land {
@@ -20,18 +17,11 @@ fn taken(s: &Script, item: &str, from: &str, it: &str) -> Land {
     l
 }
 
-fn refused(end: Result<(), Stop>) -> String {
-    match end {
-        Err(Stop::Die(why)) => why,
-        other => panic!("not a refusal: {other:?}"),
-    }
-}
-
 /// ar-3047, home-config #1195: two subagents of one coordinator share its session id, and `agent-queue mine` can return
 /// a sibling's item.
 #[test]
 fn a_sibling_item_that_agent_queue_mine_returns_refuses_a_pr_whose_body_does_not_name_it() {
-    let s = Script::new();
+    let s = checkout();
     s.ok(BODY, "The change.\n\nRemoved: none, a test body\n");
     let mut l = taken(&s, "qualify", "agent-queue mine", r#"{"open_pr":"o/r#41"}"#);
     let why = refused(l.own_item());
@@ -46,7 +36,7 @@ fn a_sibling_item_that_agent_queue_mine_returns_refuses_a_pr_whose_body_does_not
 #[test]
 fn a_pr_whose_body_names_another_item_is_that_items_work_and_one_naming_this_item_is_taken_ar_3047()
 {
-    let s = Script::new();
+    let s = checkout();
     s.ok(BODY, "The change.\n\nItem: other-item\n")
         .ok("agent-queue show other-item", "{}");
     let mut l = taken(&s, "fix-crash", "$AGENT_QUEUE_ITEM", "{}");
@@ -54,7 +44,7 @@ fn a_pr_whose_body_names_another_item_is_that_items_work_and_one_naming_this_ite
     assert!(why.contains("its body names its item, other-item. Pass --item other-item for the item #42 is the work of"), "{why}");
     drop(s);
     // NEGATIVE CONTROL: a body that names this item is taken, though open_pr names an earlier PR.
-    let s = Script::new();
+    let s = checkout();
     s.ok(BODY, "The change.\n\nItem: fix-crash\n");
     let mut l = taken(
         &s,
@@ -74,7 +64,7 @@ fn a_side_fix_whose_body_names_no_item_or_a_placeholder_does_not_take_the_sessio
         ("The iOS export fix.\n", "agent-queue mine"),
         ("The iOS export fix.\n\nItem: <slug>\n", "$AGENT_QUEUE_ITEM"),
     ] {
-        let s = Script::new();
+        let s = checkout();
         // a placeholder names a slug no item has
         s.ok(BODY, body).on("agent-queue show", 1, "", "");
         let mut l = taken(&s, "watch-beta", from, "{}");
@@ -98,7 +88,7 @@ fn a_side_fix_whose_body_names_no_item_or_a_placeholder_does_not_take_the_sessio
 
 #[test]
 fn a_queue_locked_while_the_named_item_is_read_refuses_with_a_re_run() {
-    let s = Script::new();
+    let s = checkout();
     s.ok(BODY, "Item: other-item\n")
         .on("agent-queue show other-item", crate::EX_TEMPFAIL, "", "");
     let mut l = taken(&s, "fix-crash", "agent-queue mine", "{}");
@@ -114,7 +104,7 @@ fn a_queue_locked_while_the_named_item_is_read_refuses_with_a_re_run() {
 #[test]
 fn a_merged_pr_that_is_not_the_items_is_refused_and_one_whose_body_names_the_item_is_taken_crlf_or_not(
 ) {
-    let s = Script::new();
+    let s = checkout();
     s.ok(BODY, "Item: some-other-item\r\n")
         .on("merge-base --is-ancestor", 1, "", "");
     let mut l = taken(&s, "p3", "", "{}");
@@ -132,13 +122,13 @@ fn a_merged_pr_that_is_not_the_items_is_refused_and_one_whose_body_names_the_ite
     }
     drop(s);
     // NEGATIVE CONTROL
-    let s = Script::new();
+    let s = checkout();
     s.ok(BODY, "The change.\r\n\r\nItem: p3\r\n");
     let mut l = taken(&s, "p3", "", "{}");
     assert_eq!(l.own_merged(), Ok(()));
     drop(s);
     // the item records the PR: no read at all
-    let s = Script::new();
+    let s = checkout();
     let mut l = taken(&s, "p3", "", r#"{"pr":"o/r#42"}"#);
     assert_eq!(l.own_merged(), Ok(()));
     assert!(s.log().is_empty());

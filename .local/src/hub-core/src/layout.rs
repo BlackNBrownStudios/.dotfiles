@@ -93,7 +93,7 @@ const FLOW_SECTIONS: &[&str] = &[
 const FLOW_WORK: usize = 7; // mechanism: where Work's sections end in FLOW_SECTIONS, layout and no operator choice
 const FLOW_STATS: usize = 8; // mechanism: where Stats' sections end in FLOW_SECTIONS, layout and no operator choice
 
-pub const TABS: [Tab; 15] = [
+pub const TABS: [Tab; 16] = [
     // The Overview, the front page: is everything OK? Work's, the agents' and ops' headline cards
     // (`cards::overview`), each opening its tab on its own site's host, each section under a
     // heading that opens its site, the vitals (fleet-bench's KPIs against their targets) leading
@@ -225,7 +225,7 @@ pub const TABS: [Tab; 15] = [
         question: "Where is work, and what moves it?",
         // The rail, then the picked state's panel: its one table (`state`, under that state's
         // chip), for the inbox every waiting line with its triage actions (`inbox`), for the
-        // agent backlog the candidates, for the intake link its gates (`gates`: the daily
+        // agent board the candidates, for the intake link its gates (`gates`: the daily
         // cap, the admission window, each board's intake and inbox, and the hours) and every
         // line's trace through them (`intake`), or, for the
         // dispatch link, its controls (`controls`: the dispatch and class mix settings,
@@ -255,7 +255,7 @@ pub const TABS: [Tab; 15] = [
     },
     // Every agent at work: the sessions (one row each, an opened one's page), the runners that
     // work on their own (agentctl's lanes and budgets, each with its page), the shepherd's pass,
-    // and each harness and model's canary grade beside its real work (`agent_lanes`; an inner tab
+    // and each harness and model's real work (`agent_lanes`; an inner tab
     // here, never a tab of its own: the human, 2026-12-20). Runners keeps the `fleet` section id
     // (Fleet was its own tab until 2026-11-12), so `#fleet` and `hub --tab fleet` land on it, as
     // `ci` does on Infra's CI runners.
@@ -370,6 +370,19 @@ pub const TABS: [Tab; 15] = [
                 sections: &["budget"],
             },
         ],
+    },
+    // The scorecard described once (`scorecard::page`): the vitals, every other KPI past its
+    // limit, bottlenecks, the queue and the model lanes. `hub scorecard --md` prints the same page
+    // for the briefing. The bash scorecard's other sections (ETA accuracy, rule numbers, release
+    // windows, where the time went, agent depth, session time) are still `fleet-bench scorecard`.
+    Tab {
+        id: "scorecard",
+        site: "agents",
+        group: "Record",
+        title: "Scorecard",
+        question: "Is the fleet meeting its bars, and where is it held up?",
+        sections: &["front", "past", "bottlenecks", "queue", "models"],
+        inner: &[],
     },
     // Every operator-tunable value the fleet reads at run time, each with the value in force, its
     // default, where it came from and until when, set live with no PR (`hub_core::settings_page`,
@@ -605,9 +618,8 @@ pub const RETIRED: &[(&str, &str)] = &[
     ("today", "log"),
     ("history", "log"),
     ("actions", "log"),
-    // The TUI's Forecast: its timeline is the Sessions ETA column and detail pane. Its burn-up
-    // and baseline were Log's Forecast section until P5 of after-teh-kblab-refafotdc-cached-teacup.md
-    // removed it with Ranked (`fleet-bench forecast` stays).
+    // The TUI's old Forecast tab, whose last reader (the Sessions ETA and detail timeline) went
+    // with epic ar-12039: an old link opens Sessions.
     ("forecast", "sessions"),
     // The Outbox tab (the landing page until 2026-11-05) is a section of Daily, opened from its
     // nav; Focus is Daily, the daily note's own name.
@@ -827,7 +839,7 @@ pub fn moved_chip(tab: &str, sec: &str) -> Option<(&'static str, &'static str)> 
 /// its sprints, its rows, its epics, the next stage's checklist and what happened, then one
 /// Departments tab holding the project's departments as chips ([`PROJECT_DEPTS`]). Overview is
 /// the default; a section id opens the inner tab holding it.
-pub const PROJECT_PAGE: [Inner; 9] = [
+pub const PROJECT_PAGE: [Inner; 10] = [
     Inner {
         id: "overview",
         title: "Overview",
@@ -858,6 +870,12 @@ pub const PROJECT_PAGE: [Inner; 9] = [
         title: "Releases",
         sections: &["p-versions", "p-apps", "p-legacy"],
     },
+    // What each version shipped, newest first (`hub_core::releases::changelog`).
+    Inner {
+        id: "changelog",
+        title: "Changelog",
+        sections: &["p-changelog"],
+    },
     Inner {
         id: "stage",
         title: "Stage",
@@ -878,7 +896,6 @@ pub const PROJECT_PAGE: [Inner; 9] = [
             "p-space-docs",
             "p-space-repo",
             "p-space-adrs",
-            "p-space-changelog",
             "p-space-plans",
             "p-space-lessons",
             "p-space-sessions",
@@ -976,6 +993,8 @@ pub const PROJECT_RETIRED: &[(&str, &str)] = &[
     ("build", "deliverables"),
     ("sprints", "sprint"),
     ("past", "sprint"),
+    // Knowledge's CHANGELOG section (2026-12-29): every version has its own tab.
+    ("p-space-changelog", "changelog"),
     ("product", "departments/product"),
     ("engineering", "departments/engineering"),
     ("ops", "departments/ops"),
@@ -1046,9 +1065,10 @@ pub fn project_target(word: &str) -> Option<(&'static Inner, Option<&'static str
         })
 }
 
-/// The layout's tabs the TUI's number row leaves off: Daily, which only agent-web lists, and
-/// Tasks, every project's rows, which Tab steps onto.
-pub const OFF_BAR: [&str; 2] = ["daily", "tasks"];
+/// The layout's tabs the TUI's number row leaves off: Daily, which only agent-web lists, Tasks,
+/// every project's rows, and Scorecard, a daily read whose digit would push Alerts off 0; Tab
+/// steps onto the last two.
+pub const OFF_BAR: [&str; 3] = ["daily", "tasks", "scorecard"];
 
 /// A tab's key on the TUI's number row: 1 for the first, 0 for the tenth; a tab past the tenth
 /// has none. Tab and Shift-Tab step through every tab, so one off the bar is still reached.
@@ -1080,6 +1100,11 @@ pub fn moved(tab: &str, sec: &str) -> Option<(&'static Tab, &'static str)> {
         .iter()
         .find(|m| m.1 == s && resolve(m.0).is_some_and(|t| t.id == id))
         .and_then(|m| Some((resolve(m.2)?, m.3)))
+}
+
+/// The sections of the tab `resolve` finds, in its order; none for a name it does not know.
+pub fn sections(name: &str) -> &'static [&'static str] {
+    resolve(name).map_or(&[], |t| t.sections)
 }
 
 /// A tab id, a title, or a retired name (any case) as the tab it means.

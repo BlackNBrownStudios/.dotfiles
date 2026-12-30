@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-bench, reds (the native reds verb, src/fleet/src/bench/native/reds): each red fix's outcome against what is red now, its project, board row, area and name.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 8 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -109,7 +108,7 @@ load 'common'
 
 # ar-11103 (2026-12-23): three reds, each 11 to 25 minutes old and so not yet triage's to file, read
 # unowned in three hourly probes, so chain-reds_unfixed tripped and queued a fix with nothing to fix.
-@test "reds: a fix that came back is triage's until a pass reads its red, then counts unless triage keeps it in improvements.md" {
+@test "reds: a fix that came back is triage's until a pass reads its red, then counts unless the gate leaves it to its watch" {
   log_triage_setup
   local reds="$HOME/.local/state/agentctl/triage-reds"
   : > "$AGENTCTL_STATE_DIR/runs.jsonl"
@@ -139,11 +138,11 @@ load 'common'
   : > "$BOARD"; : > "$BOARD.agent-runtime"
   assert_equal "$(owner)" 'came back null'
   probe; assert_failure 1; assert_output 'reds_unfixed 1 (max 0)'
-  # below high triage files no row and keeps it in improvements.md (ar-10988)
+  # below high the gate refuses its row, so triage sends nothing and its watch is its record (ar-10988, ar-12242)
   watch stuck TRIP -3000 normal
-  pass
-  : > "$BOARD"; : > "$BOARD.agent-runtime"   # the stub's add has no intake gate, so it filed a row notes refuses
-  assert_equal "$(owner)" 'came back improvements'
+  export GATE_REFUSES='--why fault'; pass; unset GATE_REFUSES
+  assert_equal "$(grep -c . "$BOARD")" 0
+  assert_equal "$(owner)" 'came back watch'
   probe; assert_success
   # NEGATIVE CONTROL: triage stopped, so its last pass is no evidence
   touch -d "@$((T0 - 7200))" "$reds"

@@ -128,11 +128,11 @@ fn an_add_agent_queue_held_is_its_answer() {
 
 #[test]
 fn a_slug_is_one_word() {
-    assert!(is_slug("20261103-fix-the-menu"));
-    assert!(!is_slug("-rf"));
-    assert!(!is_slug("a b"));
-    assert!(!is_slug("../x"));
-    assert!(!is_slug(""));
+    assert!(crate::projects::safe_name("20261103-fix-the-menu"));
+    assert!(!crate::projects::safe_name("-rf"));
+    assert!(!crate::projects::safe_name("a b"));
+    assert!(!crate::projects::safe_name("../x"));
+    assert!(!crate::projects::safe_name(""));
 }
 
 #[test]
@@ -238,6 +238,7 @@ fn a_queue_rows_project_cell_links_and_its_pr_cell_is_drawn_from_the_item() {
         stuck: None,
         today: false,
         pr: None,
+        now: 0,
     };
     use crate::table::Row;
     assert_eq!(
@@ -277,6 +278,7 @@ fn a_review_rows_ci_cell_is_its_settled_pr_else_its_sessions_ci_else_the_stores(
             stuck: None,
             today: false,
             pr,
+            now: 0,
         };
         match row.val("ci") {
             Val::Text(t) => t,
@@ -402,7 +404,7 @@ fn list_since_passes_a_date_and_refuses_anything_else() {
         "agent-queue list --json --cached --state all --since 2026-10-30"
     );
     assert!(list_since(&fake, "all", "--state").is_err());
-    // Points are joined only in a process that draws them (join_points, ar-7707).
+    // Sizes are joined only in a process that draws them (join_sizes, ar-7707).
     assert_eq!(
         list_argv(true, &["--state", "all"]),
         [
@@ -410,7 +412,7 @@ fn list_since_passes_a_date_and_refuses_anything_else() {
             "list",
             "--json",
             "--cached",
-            "--points",
+            "--sizes",
             "--state",
             "all"
         ]
@@ -622,11 +624,6 @@ fn candidates_count_each_blocked_reason_over_every_row() {
         ["ar"],
         "a gap with no commit in a day is not a gap in cover"
     );
-    assert_eq!(
-        c.rows[CANDIDATES_SHOWN + 1].why_line(),
-        "alpha; blocked: judge: skip, a dupe; size/l: too big for a pick"
-    );
-    assert_eq!(c.rows[0].why_line(), "alpha");
 }
 
 /// agent-web keeps the parse across a restart, so its ranks and its file time read back.
@@ -660,7 +657,6 @@ fn the_backlog_leads_and_is_what_the_heading_the_fold_and_the_table_count() {
     lines.extend((0..CANDIDATES_SHOWN + 2).map(|i| row(&format!("a-{i}"), "agent")));
     lines.push(row("h-2", "human"));
     let c = parse_candidates(&lines.join("\n"));
-    assert_eq!(c.backlog(), CANDIDATES_SHOWN + 2);
     assert_eq!(
         (c.rows[0].key.as_str(), c.rows[0].rank),
         ("a-0", 2),
@@ -669,7 +665,7 @@ fn the_backlog_leads_and_is_what_the_heading_the_fold_and_the_table_count() {
     assert!(c.shown().iter().all(Candidate::in_backlog));
     assert_eq!(
         c.shown().len() + c.more(),
-        c.backlog(),
+        CANDIDATES_SHOWN + 2,
         "the fold never counts h-1 or h-2"
     );
 }
@@ -916,4 +912,32 @@ fn a_candidates_why_keeps_its_hash_words() {
     let c = parse_candidates(line);
     assert_eq!(c.rows[0].why.full(), "due today, #high, beta");
     assert_eq!(c.rows[0].blocked[0].full(), "needs #urgent cover");
+}
+
+#[test]
+fn an_open_items_lands_cell_words_its_field_and_a_done_one_has_none() {
+    use crate::table::{Row, Val};
+    let open = Item {
+        lands: Some("2000-01-01T00:00:00Z".into()),
+        ..Item::default()
+    };
+    let done = Item {
+        state: State::Done,
+        ..open.clone()
+    };
+    let cell = |i: &Item| {
+        QueueRow {
+            item: i,
+            timing: Timing::default(),
+            start: None,
+            session: Seen::NotRead,
+            stuck: None,
+            today: false,
+            pr: None,
+            now: 1_800_000_000,
+        }
+        .val("lands")
+    };
+    assert_eq!(cell(&open), Val::Text("late".into()));
+    assert_eq!(cell(&done), Val::None);
 }

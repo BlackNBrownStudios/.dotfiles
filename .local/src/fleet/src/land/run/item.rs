@@ -8,7 +8,6 @@ use crate::land::body;
 use crate::land::gate::ctx::{cut, git_ok, last, run, word};
 use crate::land::gate::{die, fail};
 use crate::land::plumb::lastline;
-use crate::release_state::scope::repo_name;
 
 /// The keys of an item that hold PR refs.
 const REF_KEYS: [&str; 3] = ["pr", "open_pr", "closing_pr"];
@@ -146,7 +145,14 @@ impl Land {
             println!("repo: not checked, this checkout has no origin");
             return Ok(());
         }
-        let Some(want) = c.nwo().filter(|w| !w.eq_ignore_ascii_case(&here)) else {
+        self.repo_is(&here)
+    }
+
+    /// own_repo's refusal of a PR outside HERE, the checkout's repo.
+    // gate: none
+    pub(super) fn repo_is(&self, here: &str) -> Gate {
+        let c = &self.c;
+        let Some(want) = c.nwo().filter(|w| !w.eq_ignore_ascii_case(here)) else {
             return Ok(());
         };
         let pr = &c.pr;
@@ -182,13 +188,13 @@ impl Land {
             self.implied.clone(),
         );
         let project = self.c.of("project");
-        let reg = super::place::registry();
+        let reg = crate::registry();
         if let (Some((_, name)), Some(reg), false) = (
             self.c.nwo().and_then(|r| r.split_once('/')),
             reg,
             project.is_empty(),
         ) {
-            let (want, got) = (repo_name(&reg, &project), reg.canonical(name));
+            let (want, got) = (reg.repo_name(&project).to_string(), reg.canonical(name));
             if !got.eq_ignore_ascii_case(&want) {
                 // gate: al-own-item
                 return die(format!("#{pr} is in {} ({got}), and {item}, taken from {from}, is a {project} item in {want}: a PR outside the item's repo names its item. Pass --item {item} if this PR is that item's work (with --partial while its own PR is still to land), or give it its own item (agent-queue add --running --project {got} \"<type(area): title>\") and pass --item <that slug>", self.c.nwo().unwrap_or("")));
@@ -748,3 +754,9 @@ mod tests {
 
 #[cfg(test)]
 mod gates;
+#[cfg(test)]
+mod named;
+#[cfg(test)]
+mod place;
+#[cfg(test)]
+mod record;

@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
 # Waybar module: the projects chip (custom/projects), every lab project's progress and the board.
-# The bar is the icon, A: the Board count (the agent rows no item has picked up, the figure the
-# work chain's Board node, Home, tmux and the phone draw) and H: the human sheets' rows, every org
-# summed (A: amber when the board grew over 7 days). The hover leads with one line per running
-# sprint, then the projects in flight, each with its running work by category, one line naming the
-# rest, then the Board: the same count, open agent and human rows per org, the open rows' split and
-# 7-day flow, and each project's open agent rows with its 7-day net.
+# The bar is the icon, then every open agent row, how many are worked on now and how many wait on the
+# human, every org summed: `289 open 82 working 24 on you`. The hover leads with the Board, all six
+# groups adding up to that total with why rows wait and which start next by date, then the human's own
+# rows, because the dropdown shows about 25 lines before it scrolls. Then one line per running sprint, the projects in flight, each with
+# its running work by category, one line naming the rest, and last the open rows: agent and human per
+# org, the 7-day flow, and each project's with its 7-day net.
 #
 # It computes nothing: `hub projects --json` is hub-core's join (projects::gather), the same cards
 # the hub Projects tab, agent-web and the phone read. The fleet lease holder's agent-mqtt-publish sends
 # it retained as agents/<host>/summary/projects (every few minutes; a call here every minute cost
 # about 9 CPU-s on each bar, ar-7707), and the newest `as_of` wins. Its `figures` are the Projects card's
 # (in flight, the project count), which hub drops on a partial read, so those then read -. The
-# Board count is `board_backlog`, the feed's `totals.backlog` (hub's `flow::Board`), the chain's Board node. The other
-# board figures are the notes feed's `totals` as hub passes them: `board_open` (every open agent row,
-# running and queued ones too; the hover's detail), `board_human`, `board_profiles` (both per org), `board_running`, `board_queued`,
-# `board_waiting`, `board_epics` and `board_7d`; a project's rows are its `agent_tiers.board`.
-# An unread figure reads ? in amber on its own side (A: from an unread snapshot, H: from an unread feed); no document, or one older than RETAINED_STALE_SECS (retained.sh), reads ? in amber.
+# board counts are `board` (agent_core::board_count::BoardCount, the notes feed's `totals.board`): dispatch
+# sorts the rows, and every surface prints this one count. The other board figures are the feed's
+# `totals` as hub passes them: `board_human`, `board_profiles` (both per org), `board_epics` and
+# `board_7d`; a project's rows are its `agent_tiers.board`.
+# An unread figure reads ? in amber: the groups when dispatch's record is unread or old (`board.why`
+# says which) beside a total that still shows, and the total too from an unread feed. No document, or one older than
+# RETAINED_STALE_SECS (retained.sh), reads ? in amber.
 
 set -u
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
@@ -85,33 +87,49 @@ body="$(jq -r --arg g "$C_GRN" --arg y "$C_YEL" --arg r "$C_RED" --arg d "$C_DIM
 ' <<< "$raw")"
 
 # Running sprints (a sprint lock holds the open window, hub's `sprint_says`): one line each, above
-# the project rows. The bar shows one itself after S:, `S:v0.5.4 10/15` from its card's window
-# (sprint_says implies the window), an at-risk or late one first and then amber, and +N past one
-# (only #prio/focus projects run sprints, so one is the normal case).
+# the project rows. The bar shows none.
 sprints="$(jq -r --arg g "$C_GRN" --arg y "$C_YEL" --arg r "$C_RED" --arg d "$C_DIM" "$JQ_PANGO"'
   def st: if (.state // "") == "" then "-" else .state end;
   .cards[] | select(.sprint_says != null)
   | ({"ok": $g, "warn": $y, "bad": $r}[.state_level // ""] // $d) as $h
   | "\(.name | esc)  \(.sprint_says | esc)  <span color=\"\($h)\">\(st | esc)</span>"' <<< "$raw")"
-read -r flying total errors agent human grew < <(jq -r '[(.figures.projects_in_flight // "-"), (.figures.projects_headline // "-"),
-  (.errors | length), (.board_backlog // "-"), (.board_human // "-"), ((.board_7d.net // 0) > 0)] | @tsv' <<< "$raw")
+read -r flying total errors open working on_you < <(jq -r '[(.figures.projects_in_flight // "-"), (.figures.projects_headline // "-"),
+  (.errors | length), (.board.open // "-"), (.board.sorted | .working // "-", .on_you // "-")] | @tsv' <<< "$raw")
 
-# The Board block: the Board count and the human rows, then each org's open agent and human rows; the
-# open rows' split and the board's 7-day flow in points (left out when no day-log record carries
-# points); then one row per project with open agent rows, the most first, with its 7-day net
-# (`net7d_cell`), amber when it grew.
+# The Board block: the open agent rows (what the OPEN columns add up to), then the six groups that add
+# up to them, in hub's order, with the dated rows that start soonest, then why rows wait. The human's own rows and the epics are outside that total, so they come after it.
 boardblock="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
   def n: if . == null then "?" else tostring end;
-  "<b>Board</b>  \(.board_backlog | n) agent backlog, \(.board_human | n) human",
+  def cut($n): if length > $n then .[:$n - 3] + "..." else . end;
+  def line($name; $v): "  " + ($name | pad(16)) + ($v | n | lpad(4));
+  "<b>Board</b>  \(.board.open | n) open agent rows",
+  (.board.sorted as $s | "<tt>" + ([
+      line("working"; $s.working),
+      line("next"; $s.next),
+      line("on you"; $s.on_you),
+      line("on other work"; $s.on_work),
+      (if ($s.ends_on_you // 0) > 0 then "    " + ($s.ends_on_you | tostring | lpad(4)) + "  of these end at a question for you" else empty end),
+      line("on a date"; $s.on_date),
+      ($s.dates // [] | .[] | "    " + (.at | esc) + "  " + (.id | esc) + "  " + (.title | cut(44) | esc)),
+      line("stuck"; $s.stuck)] | join("\n")) + "</tt>"),
+  (.board.sorted.reasons // [] | select(length > 0)
+    | "Why they wait\n<tt>" + (map("    " + (.n | tostring | lpad(4)) + "  " + (.says | esc)) | join("\n")) + "</tt>"),
+  "Your own rows: \(.board_human | n), epics: \(.board_epics | n)",
+  (.board | select(. != null and .sorted == null) | "  " + (.why // "dispatch has not sorted the rows" | esc | paint($y)))
+' <<< "$raw")"
+
+# The open rows: each org's agent and human rows; the board's 7-day flow in points, amber when it grew
+# (left out when no day-log record carries points); then one row per project with open agent rows, the
+# most first, with its 7-day net (`net7d_cell`), amber when it grew.
+openrows="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
   (.board_profiles // []) as $o
   | ([$o[].profile | length] + [3] | max) as $w
   | if ($o | length) > 0 then "<tt>" + ([("  " + ("ORG" | pad($w)) + "  " + ("OPEN" | lpad(5)) + "  HUMAN")]
       + [$o[] | "  " + (.profile | pad($w) | esc) + "  " + (.agent | tostring | lpad(5)) + "  " + (.human | tostring | lpad(5))]
       | join("\n")) + "</tt>"
     else empty end,
-  "  open \(.board_open | n): running \(.board_running | n), queued \(.board_queued | n), waiting \(.board_waiting | n); epics \(.board_epics | n)",
   (.board_7d | select(. != null)
-    | "  7d: net \(.net | if . > 0 then "+\(.)" else tostring end) pts (\(.in) in, \(.done) done, \(.dropped) dropped)"),
+    | "  7d: net \(.net | if . > 0 then "+\(.)" | paint($y) else tostring end) pts (\(.in) in, \(.done) done, \(.dropped) dropped)"),
   ([.cards[] | select((.agent_tiers.board // 0) > 0)] | sort_by(-.agent_tiers.board, .name)) as $b
   | ([$b[].name | length] + [7] | max) as $w
   | ([$b[].agent_tiers.board | tostring | length] + [5] | max) as $nw
@@ -123,14 +141,14 @@ boardblock="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
     else empty end
 ' <<< "$raw")"
 head="$title  $flying in flight, $total total"
-# The Board count (amber when it grew) and the human sheets' rows; unread reads ? in amber.
-# Each side reads ? on its own: a Board count from an unread snapshot does not hide the human rows.
-a="$agent"
-h="$human"
-[ "$a" != - ] || a="$(paint "$C_YEL" '?')"
-[ "$h" != - ] || h="$(paint "$C_YEL" '?')"
-[ "$agent" = - ] || [ "$grew" != true ] || a="$(paint "$C_YEL" "$a")"
-counts="$(paint "$(label_colour)" A:)$a $(paint "$(label_colour)" H:)$h"
+# The total, then its parts that say what the fleet and the human are at. Each reads ? in amber on its
+# own: groups dispatch has not sorted do not hide the total.
+counts=""
+for pair in "$open open" "$working working" "$on_you on you"; do
+  n="${pair%% *}"
+  [ "$n" != - ] || n="$(paint "$C_YEL" '?')"
+  counts+="${counts:+ }$n $(paint "$(label_colour)" "${pair#* }")"
+done
 text="$ICON $counts"
 if [ -n "$sprints" ]; then
   head+=$'\n\n'"<b>Sprint</b>"
@@ -138,4 +156,4 @@ if [ -n "$sprints" ]; then
 fi
 class=ok
 ((errors == 0)) || class=warn
-emit "$text" "$head"$'\n\n'"<tt>$body</tt>"$'\n\n'"$boardblock" "$class"
+emit "$text" "$boardblock"$'\n\n'"$head"$'\n\n'"<tt>$body</tt>${openrows:+$'\n\n<b>Open rows</b>\n'"$openrows"}" "$class"

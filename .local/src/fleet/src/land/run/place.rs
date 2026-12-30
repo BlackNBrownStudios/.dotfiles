@@ -15,19 +15,18 @@ use crate::land::gate::{die, fail, Stop};
 use crate::land::plumb::{head_worktree, lastline};
 
 const CLONE_KEEP: Duration = Duration::from_secs(8 * 86400); // mechanism: `find -mtime +7`, a cache's sweep
-/// What the gates read of a repo: tests/pick.sh, the workflows, its CI docs.
+/// What the gates read of a repo: tests/pr-files.sh, the workflows, its CI docs.
 const CONE: &str = ".github .agent-land config docs scripts tests";
 
 /// Work from DIR. `$PWD` moves with it, which a child reads before it asks the kernel.
 pub(super) fn enter(dir: &str) -> std::io::Result<()> {
+    #[cfg(test)]
+    if Path::new(dir).is_dir() && crate::test_util::calls::entered(dir) {
+        return Ok(());
+    }
     std::env::set_current_dir(dir)?;
     std::env::set_var("PWD", std::env::current_dir()?);
     Ok(())
-}
-
-/// The project registry, None when it cannot be read.
-pub(super) fn registry() -> Option<project_map::Registry> {
-    project_map::Registry::from_path(&project_map::map_path())
 }
 
 /// `HOST/O/R` when a tracker of MAP has REPO as its `forgejo` slug and that forge is a listed host. Exact: case is the
@@ -203,6 +202,16 @@ fn make_clone(c: &Ctx, repo: &str, dir: &str) -> Result<(), String> {
         .map_err(|e| format!("sparse-checkout in the clone failed: {e}"))
 }
 
+/// `home`'s answer when the project map names no clone of REPO: false, for the caller to go on without one, unless MAP
+/// puts REPO on a Forgejo host of HOSTS, which no GitHub read or clone may stand in for. LEAD says where this runs.
+pub(super) fn unmapped(lead: &str, repo: &str, map: &Value, hosts: &Hosts) -> Gate<bool> {
+    if on_forgejo(map, repo, hosts).is_some() {
+        // gate: none
+        return die(format!("{lead}; and {repo} lands on Forgejo, and the project map names no clone of it here, so nothing was read: run it from a checkout of {repo}"));
+    }
+    Ok(false)
+}
+
 impl Land {
     /// Enter the clone the project map names when this is no checkout of the PR's repo; WHY says there is no checkout
     /// at all. False when the map names none and the repo is on GitHub: `clone`'s case outside a checkout, the own-repo
@@ -223,15 +232,11 @@ impl Land {
             .forge_pr(&["dir", &format!("{repo}#{pr}")])
             .unwrap_or_default();
         if dir.is_empty() {
-            let map = std::fs::read_to_string(project_map::map_path())
+            let map = std::fs::read_to_string(crate::map_path())
                 .ok()
                 .and_then(|t| json::parse(&t))
                 .unwrap_or(Value::Null);
-            if on_forgejo(&map, &repo, &Hosts::from_env()).is_some() {
-                // gate: none
-                return die(format!("{lead}; and {repo} lands on Forgejo, and the project map names no clone of it here, so nothing was read: run it from a checkout of {repo}"));
-            }
-            return Ok(false);
+            return unmapped(&lead, &repo, &map, &Hosts::from_env());
         }
         if enter(&dir).is_err() {
             // gate: none

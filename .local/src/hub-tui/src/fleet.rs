@@ -283,8 +283,8 @@ pub mod tests {
     /// The page as the Sessions tab draws it: the fixture's sessions in the session table.
     fn page(watch: &Watch, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
         let mut c = crate::controls::Controls::default();
-        c.read(Some(&watch.state), None);
-        super::page(watch, c.lines(p, now, w), p, now)
+        c.read(&watch.state);
+        super::page(watch, c.lines(p, w), p, now)
     }
 
     #[test]

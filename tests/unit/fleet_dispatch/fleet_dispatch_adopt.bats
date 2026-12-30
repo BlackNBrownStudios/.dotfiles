@@ -520,22 +520,18 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
   grep -q 'queue item fix-crash left: could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged"
   # ar-7876 review: the pass's read of the closed PR cleared this wait each time, so it never asked.
-  # Held DISPATCH_ORPHAN_HOURS, it asks once, logged once, then nothing more (ar-9811: no row). sheet_asks lists no
-  # ask item_ask can read, so the park on it is not tested here (fleet_dispatch_reap_ended_part3.bats does).
+  # Held DISPATCH_ORPHAN_HOURS, it asks once, logged once (ar-9811: no row), and parks on that ask: the item goes
+  # back to its board row behind it, so no later pass reads the PR for it again.
   sed -i "1s/^[0-9]*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
   run cmd_reap
   local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
-  assert_output --partial "queue item fix-crash (ask $id)"
+  assert_output --partial "queue item fix-crash (ask $id, returned to its board row behind ask $id)"
   grep -q 'reap has not read the close comment of PR o/game#12' "$HOME"/.agent/asks/*/"$id".md || fail "ask $id lacks the cause"
+  [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "the wait outlived the park"
   run cmd_reap
   refute_output --partial 'fix-crash'
   assert_equal "$(grep -c 'could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_not_called 'ptask game --owner agent add'
-  # read again, it settles and its wait ends
-  gh_script 'case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.close.json" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
-  run cmd_reap
-  assert_output --partial 'cancelled queue item fix-crash as done'
-  [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "the wait outlived the close"
 }
 
 @test "reap: an adopt item's close on its base at <sha>, the land brief's own reason, drops its row" {
@@ -554,11 +550,42 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   refute_output --partial 'dropped'
 }
 
-@test "reap: an adopt PR read with no closedAt and no comments (so_forgejo_pr's shape) fails as before, never held as unread" {
+@test "reap: an adopt PR read with no closedAt and no comments fails as before, never held as unread" {
   adopt_closed adopt "Superseded by #3608."
   printf '{"state": "CLOSED"}\n' > "$NOTES_FIXTURE/pr.close.json"
   run cmd_reap
   assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
+  refute_output --partial 'could not read the close comment'
+}
+
+# fj_adopt_closed <comment> -- adopt_closed's item and comments, its PR o/game#12 on Forgejo (fj_checkout): the API
+# answers it closed at adopt_closed's closedAt, its comments in the API's own shape (created_at), all in one reply as Forgejo sends them.
+fj_adopt_closed() {
+  adopt_closed adopt "$1"
+  fj_checkout
+  fj_pr closed
+  jq -c '.closed_at = "2026-11-28T14:25:05Z"' "$NOTES_FIXTURE/fj.pr" > "$SANDBOX/p.json" && mv "$SANDBOX/p.json" "$NOTES_FIXTURE/fj.pr"
+  echo '[]' > "$NOTES_FIXTURE/fj.status"
+  jq -c '[.comments[] | {id: 1, body, created_at: .createdAt, user: {login: "kb"}}]' "$NOTES_FIXTURE/pr.close.json" > "$NOTES_FIXTURE/fj.comments"
+}
+
+# ar-10706: so_pr_view read a Forgejo PR with no closedAt and no comments, so a Forgejo close by decision failed its item.
+@test "reap: an adopt item whose Forgejo PR closed citing a superseding PR is cancelled as done and its row dropped, read from the API (ar-10706)" {
+  fj_adopt_closed "Superseded by #3608, which runs fast shards as job pods."
+  run cmd_reap
+  assert_success
+  assert_output --partial 'cancelled queue item fix-crash as done (PR o/game#12 closed unmerged by decision)'
+  assert_output --partial 'dropped game: gm-7 (queue item fix-crash cancelled: PR o/game#12 closed unmerged by decision: Superseded by #3608'
+  grep -qx 'https://git.example.test/api/v1/repos/o/game/issues/12/comments' "$NOTES_FIXTURE/fj.urls" || fail "comments not read from the API: $(cat "$NOTES_FIXTURE/fj.urls")"
+  assert_not_called 'closedAt,comments'
+}
+
+@test "reap: an adopt item whose Forgejo PR closed citing no decision still fails and un-starts its row (ar-10706)" {
+  # NEGATIVE CONTROL: the same Forgejo read, a close comment with no decision; the older and later comments cite one.
+  fj_adopt_closed "closing, this went stale"
+  run cmd_reap
+  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
+  refute_output --partial 'dropped'
   refute_output --partial 'could not read the close comment'
 }
 

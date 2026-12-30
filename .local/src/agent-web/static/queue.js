@@ -3,11 +3,11 @@
 // picked entry's panel head and one table; Stats is the head line, the verdict lines, the picked
 // entry's snapshot figures and the lanes. Every table on it is the one task list
 // (hub_core::tasks::all) under a stage's preset, read from /api/tasks/<stage>: the rail's counts
-// are those lists' totals. The state table lists up next,
-// running, on a PR or done today (`/api/tasks/queued`, `running`, `review`, `done`), on the shared
+// are those lists' totals. The state table lists up next
+// (what can start now), held, running, on a PR or done today (`/api/tasks/<stage>`), on the shared
 // table (table.js) with only the columns that state needs; hub-core filters, sorts and pages, and
 // the durations are its `timing` minutes. Running and on a PR carry `[all N] [stuck M]`, the stuck
-// rows amber; an up-next item an ask holds (`ask:<id>` tag) leads the up-next list as "needs you". A
+// rows amber; a held item an unanswered ask holds leads the held list as "needs you". A
 // row that is an item carries the item's view (`detail`); it opens in place with everything the
 // table cuts, with the row actions the pipeline names for its state (actbar.js) and re-rank for an
 // active one; one an ask holds draws the answer card of the Needs you row that stands for it
@@ -15,7 +15,7 @@
 // The done chip lists what finished today, and Log what came before. The page never writes the
 // store itself; every change goes through agent-queue, and the SSE `queue` event re-reads it.
 // Design: ~/.config/agentctl/QUEUE.md.
-// The agent backlog's panel is its own table (/api/tasks/backlog: the agent board's open rows with
+// The agent board's panel is its own table (/api/tasks/backlog: the agent board's open rows with
 // fleet-dispatch's ranking, `as of` its snapshot's time) under its own view keys (cq, cs, csort,
 // cdir, cpg), each row with the board verbs the pipeline's backlog names (Start, Sooner, Later,
 // Priority, Drop). Its rows are read only while that panel is picked (dashboards rule 10). The
@@ -73,12 +73,17 @@ const qOnWork = () => !qOnStats() && !qOnFactory();
 const qItemArg = () => (INNER_TABS.flow.tabs.some((t) => t[0] === st.arg) ? "" : st.arg);
 // The states the one table lists, by their chip, each with the stage its read is under
 // (`/api/tasks/<stage>`), and back. The keys are one per
-// stage, since query.js keys a read by its path. Active is every in-progress stage together
-// (hub-core `tasks::ACTIVE`), no pipeline state, so no rail node: its chip sits under the rail.
-const Q_STAGE = { ready: "queued", running: "running", "on a PR": "review", done: "done", active: "active" };
-const Q_ACTIVE = "active";
-// The active chip as a rail entry, so a pick, the URL and the panel treat it as a state's.
-const qActive = () => ({ key: Q_ACTIVE, label: "active", table: { tab: "flow", section: "state", state: Q_ACTIVE } });
+// stage, since query.js keys a read by its path.
+const Q_STAGE = { ready: "queued", held: "held", running: "running", "on a PR": "review", done: "done", active: "active" };
+// The lists with no rail node, each a chip under the rail with what it lists: the queued items that
+// cannot start yet, and every in-progress stage together (hub-core `tasks::ACTIVE`).
+const Q_CHIPS = {
+  active: "Every task in progress: up next, held, running and on a PR.",
+  held: "Queued work that cannot start yet. Its waiting on cell says what comes first.",
+};
+const qIsChip = (key) => Object.hasOwn(Q_CHIPS, key);
+// Such a chip as a rail entry, so a pick, the URL and the panel treat it as a state's.
+const qChipEntry = (key) => ({ key, label: key, table: { tab: "flow", section: "state", state: key } });
 const Q_PICKS = Object.keys(Q_STAGE);
 const Q_CHIP = Object.fromEntries(Object.entries(Q_STAGE).map(([c, s]) => [s, c]));
 // An old `s=stuck` is running with its filter on.
@@ -108,16 +113,18 @@ function qParams() {
 // The backlog is the agent board's open rows with fleet-dispatch's ranking joined on
 // (/api/tasks/backlog, tasks rows), read while the backlog's panel is picked (on its pick, on the
 // snapshot's own event and after a board verb, which can move its row) and dropped when another
-// is. The rows are the shared table under their own view keys (cq, cs, csort, cdir, cpg): the
-// server searches every row and sends one page, with the pager under it.
-const CAND_COLS = { order: ["#", "n"], project: ["project"], id: ["key"], title: ["task"], start: ["start"], why: ["why"], blocked: ["blocked"] };
+// is. The server describes the panel once (hub_core::flow::backlog, the `page` it sends): its
+// table is the shared table under its own view keys (cq, cs, csort, cdir, cpg), searched over
+// every row and sent one page at a time, with the pager under it.
+const qCandTbl = (d) => viewTables(d?.page || []).find((x) => x.pre === "c");
 const qcd = tblTab({
   tab: "flow", id: "qc", el: "qc-fold", on: "flow", pre: "c", api: Q_CANDS,
   hint: "search, or project:dotfiles", state: { msg: "", dropping: null, why: "" },
   // Picked away while the read ran: no rows are kept, so a pick again reads afresh.
   got: (t) => { if (!qCandShown()) t.data = null; },
   wrap: (h) => `<div data-tbl="c">${h}</div>`,
-  head: (t) => qCandHead(t), body: (t) => qCandBody(t), render: () => qCandPaint(),
+  table: (t) => qCandTbl(t.data)?.view, head: (t) => qCandHead(t),
+  body: (t) => { const x = qCandTbl(t.data); return x ? viewRows(x) : ""; }, render: () => qCandPaint(),
 });
 
 // The stages table on Stats (/api/flow/stats, hub-core flow/strip.rs `stats`): one row per main
@@ -231,13 +238,13 @@ function qPicked() {
   const r = qfl.data?.line;
   if (qfl.node !== null || !r) return qfl.node ?? "";
   const chip = qUrlState() || (qst.sel && qst.state);
-  if (chip === Q_ACTIVE) return Q_ACTIVE;
+  if (qIsChip(chip)) return chip;
   const byChip = chip && r.nodes.find((n) => qChipOf(n) === chip);
   return byChip ? byChip.key : r.open || "";
 }
 const qPick = () => {
   const r = qfl.data?.line, key = qPicked();
-  return !r ? null : key === Q_ACTIVE ? [qActive(), false] : railEntry(r, key);
+  return !r ? null : qIsChip(key) ? [qChipEntry(key), false] : railEntry(r, key);
 };
 
 // The rail's own pick (its `open`) names a state of the table that the read did not serve: the URL
@@ -369,11 +376,12 @@ function qMin(m) {
 // items (`QueueRow::start`), so sorting on it reads what starts next; `in` is the time in the
 // state: waited, or age; `status` is how a done one closed.
 const Q_COLS = {
-  ready: { order: ["#", "n"], title: ["title"], project: ["project"], priority: ["priority"], hold: ["waiting on"], in: ["waited", "n"] },
-  running: { title: ["title"], project: ["project"], run: ["run", "n"], pr: ["pr"], ci: ["ci"] },
-  "on a PR": { title: ["title"], project: ["project"], hold: ["waiting on"], in: ["age", "n"], pr: ["pr"], ci: ["ci"] },
+  ready: { order: ["#", "n"], title: ["title"], project: ["project"], priority: ["priority"], in: ["waited", "n"], lands: ["lands"] },
+  held: { title: ["title"], project: ["project"], priority: ["priority"], hold: ["waiting on"], in: ["waited", "n"], lands: ["lands"] },
+  running: { title: ["title"], project: ["project"], run: ["run", "n"], pr: ["pr"], ci: ["ci"], lands: ["lands"] },
+  "on a PR": { title: ["title"], project: ["project"], hold: ["waiting on"], in: ["age", "n"], pr: ["pr"], ci: ["ci"], lands: ["lands"] },
   done: { title: ["title"], project: ["project"], status: ["closed"], pr: ["pr"], run: ["run", "n"] },
-  active: { title: ["title"], project: ["project"], stage: ["stage"], run: ["run", "n"], hold: ["waiting on"], in: ["in state", "n"], pr: ["pr"], ci: ["ci"] },
+  active: { title: ["title"], project: ["project"], stage: ["stage"], run: ["run", "n"], hold: ["waiting on"], in: ["in state", "n"], pr: ["pr"], ci: ["ci"], lands: ["lands"] },
 };
 // The stage cell's words: the rail node's label (the pipeline's), a stage with no node by its id.
 const qStageWord = (s) => shownFull(qfl.data?.line?.nodes.find((n) => n.key === s)?.label) || s;
@@ -414,6 +422,9 @@ function qTitleCell(i) {
 // A done item's status (agent-queue: ok, failed, or how it ended) as its pill's level.
 const qDoneLevel = (s) => (s === "failed" ? "bad" : !s || s === "ok" ? "ok" : "neutral");
 
+// When it should land, hub-core's word (fleet-bench landing): amber once late, muted with no estimate.
+const qLandsCell = (l) => `<td class="${l === "late" ? "warn" : !l || l === "no estimate" ? "muted" : ""}">${esc(l || "-")}</td>`;
+
 // One cell of a row, by the column's key.
 function qCell(key, i, links) {
   const t = i.timing || {};
@@ -429,6 +440,7 @@ function qCell(key, i, links) {
     case "run": return `<td class="n">${qMin(t.run)}</td>`;
     case "pr": return qPrCell(i);
     case "ci": return qCiCell(i);
+    case "lands": return qLandsCell(i._row.lands);
     default: return `<td></td>`;
   }
 }
@@ -497,7 +509,7 @@ function qDetail(i) {
     (active ? qNeeds(i) : "") + (active && p && shownFull(p.next) ? `<div class="qnext">${clamp1(`Next: ${esc(p.next.text)}`, `Next: ${shownFull(p.next)}`)}</div>` : "") +
     cfold(`task:${i.slug}`, "Full task and details", facts([
       ["state", i.state === "done" ? `done, ${i.status || "ok"}` : i.state], ["in state", qMin(t.in_state)], ["wait", qMin(t.wait)], ["run", qMin(t.run)],
-      ["project", i.project], ["row", i.row_id], ["hold", i.waits_for], ["kind", i.type], ["size", i.size], ["points", i.points], ["acct", i.account], ["pr", i.pr_label || i.pr],
+      ["project", i.project], ["row", i.row_id], ["hold", i.waits_for], ["kind", i.type], ["size", i.size], ["acct", i.account], ["pr", i.pr_label || i.pr],
       ["cancelled by", i.cancelled_by], ["cancel reason", shownFull(i.cancel_why)], ["slug", i.slug], ["mode", [i.mode, i.weight].filter(Boolean).join(", ")], ["tags", i.tags], ["from", i.from],
       ["session", i.session], ["plan", i.plan], ["phases", i.phases],
     ]) + `<div class="q">${esc(i.task || "")}</div>`, qst.open) + qHist(i) + acts + `</div>`;
@@ -628,16 +640,16 @@ function qFlow() {
   const rail = r ? railHtml(r, qPicked()) : `<div class="flow muted">${qfl.err ? esc(qfl.err) : "reading"}</div>`;
   if (qOnStats()) return rail + innerWrap("flow", "stats", qStats(r));
   if (qOnFactory()) return rail + innerWrap("flow", "factory", factoryHtml());
-  return rail + innerWrap("flow", "state", qActiveChip() + qPanelHead());
+  return rail + innerWrap("flow", "state", qChips() + qPanelHead());
 }
 
 // Stats under the rail: the one worst thing in its tone (hub-core `Rail::head`), every verdict
 // line with its Run now, the moves note and what was not read (flow.js `railStats`), the stages
-// table, then the picked entry's figures (`railFigures`, the snapshot's age on top) and the lanes fold.
+// table, then the picked entry's figures (`railFigures`) and the lanes fold.
 function qStats(r) {
   if (!r) return "";
   const p = qPick(), e = p?.[0];
-  const figs = e && e.key !== Q_ACTIVE ? railFigures(e, p[1], qst.open, railSnap(r)) : `<div class="muted fnote">Pick a stage on the rail for its figures.</div>`;
+  const figs = e && !qIsChip(e.key) ? railFigures(qfl.data, e, qst.open) : `<div class="muted fnote">Pick a stage on the rail for its figures.</div>`;
   return `<div id="sec-stats">${railStats(r)}<div id="flow-stats">${statsHtml()}</div>${figs}<div id="flow-lanes">${lanesFold(qst.open)}</div></div>`;
 }
 
@@ -646,20 +658,23 @@ function qPanelHead() {
   if (!p) return "";
   const [e, isLink] = p, chip = qChipOf(e);
   const acts = e.key === "dispatch" ? actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue) : "";
-  const head = e.key === Q_ACTIVE ? qActiveHead() : railPanel(e, isLink, acts);
-  return head + (chip && chip !== "ready" ? qOnlyChips() : "");
+  const head = qIsChip(e.key) ? qChipHead(e.key) : railPanel(e, isLink, acts);
+  return head + (chip && chip !== "ready" && chip !== "held" ? qOnlyChips() : "");
 }
 
-// The active chip under the rail: picked like a rail node (qRailPick), the same again shuts it.
-function qActiveChip() {
-  const on = qPicked() === Q_ACTIVE;
-  return `<div class="flow seg"><button${on ? ' class="on"' : ""} data-qactive aria-pressed="${on}">active</button></div>`;
+// The chips under the rail: each picked like a rail node (qRailPick), the same again shuts it.
+function qChips() {
+  const chip = (key) => {
+    const on = qPicked() === key;
+    return `<button${on ? ' class="on"' : ""} data-qchip="${key}" aria-pressed="${on}">${key}</button>`;
+  };
+  return `<div class="flow seg">${Object.keys(Q_CHIPS).map(chip).join("")}</div>`;
 }
 // Its panel head: the label and the table's total, what it lists, no rail facts (it is no state).
-function qActiveHead() {
-  const n = qst.state === Q_ACTIVE ? qst.all ?? "-" : "-";
-  return `<div id="sec-state" class="spanel kb-card"><div class="fhead rhead"><div class="ftitle">${secHead("", "active", n, "", "h3")}</div>` +
-    `<div class="muted fq">Every task in progress: up next, running and on a PR.</div></div></div>`;
+function qChipHead(key) {
+  const n = qst.state === key ? qst.all ?? "-" : "-";
+  return `<div id="sec-state" class="spanel kb-card"><div class="fhead rhead"><div class="ftitle">${secHead("", key, n, "", "h3")}</div>` +
+    `<div class="muted fq">${Q_CHIPS[key]}</div></div></div>`;
 }
 
 // Running and on a PR filter to their stuck rows: `[all N] [stuck M]`, the pick (`only`) in the URL.
@@ -712,38 +727,19 @@ function qCandActs(c) {
     : CAND_ACTS[v] ? `<button class="btn sm" data-cact="${v}" data-k="${k}"${pendingAttrs(qCandPend(v, c))}>${CAND_ACTS[v]}</button>` : "").join(" ");
 }
 
-// One cell of a ranked row, by its column's key: rank, project, id, title, how it would start
-// (hub-core's label) with its board verbs, why, and each reason nothing would start it (bad on an
-// urgent row).
-function qCandCell(key, c, L) {
-  switch (key) {
-    case "order": return `<td class="n">${c.order ?? ""}</td>`;
-    case "project": return `<td>${tblLink(L.project, c.project)}</td>`;
-    case "id": return `<td>${esc(c.id || "")}</td>`;
-    case "title": return `<td class="wrap">${esc(shownFull(c.title))}</td>`;
-    case "start": return `<td class="${c.held ? "warn" : ""}">${esc(c.start || "")} ${qCandActs(c)}</td>`;
-    case "why": return `<td class="wrap muted">${esc(shownFull(c.why))}</td>`;
-    case "blocked": return `<td>${(c.blocked || []).map((b) => `<span class="cchip ${c.priority === "urgent" ? "bad" : "warn"}">${esc(shownFull(b))}</span>`).join(" ") || "-"}</td>`;
-    default: return `<td></td>`;
-  }
-}
-// A row's cells in the server's column order, as tblHead draws the headers.
-const qCandRow = (c, L, cols = Object.keys(CAND_COLS)) => `<tr>${cols.map((k) => qCandCell(k, c, L)).join("")}</tr>`;
+// A start cell's board verbs (hub_core::view::Ctl `cand`), on the row's board address.
+Object.assign(VIEW_CTL, { cand: (c) => ` ${qCandActs(c.board)}` });
 
-function qCandBody(t) {
-  const d = t.data, v = d.table, rows = d.rows || [], cols = v.columns.map((c) => c.key).filter((k) => CAND_COLS[k]);
-  if (!rows.length) return tblEmpty(v, "No open board row to start.");
-  return tblPanel(tblHead(v, CAND_COLS), rows.map((c, i) => qCandRow(c, tblLinks(v, i), cols)));
-}
-
-// Over the bar (a failed re-read is tblTab's stalePanel, above it): urgent rows blocked, a board verb's answer, the projects worked on today
-// that no worker covers, and the auto count with the read time.
+// Over the bar (a failed re-read is tblTab's stalePanel, above it): a board verb's answer, then
+// the section's own lines (urgent rows blocked, why rows are blocked, the projects worked on today
+// that no worker covers) and its head's auto count with the read time.
 function qCandHead(t) {
-  const d = t.data, gap = d.uncovered || [];
-  return (d.urgent_blocked ? `<div class="cline warn">${d.urgent_blocked} urgent blocked</div>` : "") +
-    (t.msg ? errPanel(t.msg) : "") +
-    (gap.length ? `<div class="cline warn">Worked on today, and no worker covers a row: ${gap.map(esc).join(", ")}</div>` : "") +
-    `<div class="cline muted"><b>auto</b> ${d.auto}${d.as_of ? `, <b>as of</b> ${esc(d.as_of)}` : ""}</div>`;
+  const s = t.data.page?.[0];
+  if (!s) return t.msg ? errPanel(t.msg) : "";
+  const lead = s.parts.slice(0, s.parts.findIndex((p) => p.kind === "table"));
+  const says = s.head?.says ? `, ${esc(shownFull(s.head.says))}` : "";
+  return (t.msg ? errPanel(t.msg) : "") + viewParts(lead) +
+    (s.head?.count ? `<div class="cline muted">${esc(s.head.count)}${says}</div>` : "");
 }
 
 // The backlog's panel: its rows once read, else the read's error or the wait.
@@ -761,15 +757,27 @@ function qCandPaint() {
   if (!qcd.repaint()) paint($("qc-fold"), qCandFold(), qst.open);
 }
 
+// Each shown row's board address, from its start cell's control.
+const qCandBoards = (d) => (qCandTbl(d)?.rows || []).map((r) => r.cells.find((c) => c.ctl?.board)?.ctl.board).filter(Boolean);
+
+// The task column's text of the row at address `k`, which a done line names.
+function qCandTitle(d, k) {
+  const t = qCandTbl(d);
+  const i = (t?.cols || []).findIndex((c) => c.key === "title");
+  const r = (t?.rows || []).find((x) => x.cells.some((c) => c.ctl?.board && qCandId(c.ctl.board) === k));
+  return r?.cells[i]?.v;
+}
+
 // A row is found by its address (`qCandId`) in the panel's rows, as the board finds it. `body` is
 // the verb and its own fields; the row's address is added here, as board.js sends it. A priority
 // shows at once and holds over the re-read the board's cache answers from before the write; its
 // raw carries the priority, so the row's raw becomes the one the server answers (`row`), the
 // address a second pick sends before that re-read lands.
 async function qBoard(k, body, pending) {
-  const c = (qcd.data?.rows || []).find((r) => qCandId(r) === k);
+  const c = qCandBoards(qcd.data).find((b) => qCandId(b) === k);
   if (!c) return;
-  const at = (d, f) => { const x = d?.rows?.find((r) => qCandId(r) === k); return x ? (f(x), d) : undefined; };
+  const title = qCandTitle(qcd.data, k) || c.id;
+  const at = (d, f) => { const x = qCandBoards(d).find((b) => qCandId(b) === k); return x ? (f(x), d) : undefined; };
   const prio = body.verb === "priority";
   const run = mutate({
     action: "board-write", params: { ...body, profile: c.profile, project: c.project, owner: c.owner, raw: c.raw }, pending,
@@ -780,7 +788,7 @@ async function qBoard(k, body, pending) {
   qcd.msg = ""; qcd.dropping = null; qcd.why = "";
   qcd.render();
   const r = await run;
-  if (r) qcd.msg = r.output || `${body.verb} ${c.id || shownFull(c.title)}: done.`;
+  if (r) qcd.msg = r.output || `${body.verb} ${title}: done.`;
   qcd.render();
 }
 
@@ -861,7 +869,7 @@ tblDrag($("flow"), qPlace);
 // A rail entry picked: one whose view is a state of the table sets that chip in the URL (the
 // stuck filter and page drop) and reads it; any other opens its panel; the open one again shuts.
 function qRailPick(key) {
-  const r = qfl.data?.line, e = r && (key === Q_ACTIVE ? qActive() : railEntry(r, key)?.[0]);
+  const r = qfl.data?.line, e = r && (qIsChip(key) ? qChipEntry(key) : railEntry(r, key)?.[0]);
   if (!e) return;
   if (qPicked() === key) { qfl.node = ""; qcd.data = null; qst.render(); return; }
   const chip = qChipOf(e);
@@ -876,7 +884,8 @@ function qRailPick(key) {
 $("flow").addEventListener("click", (e) => {
   const t = e.target;
   if (railClick(t, qfl.data?.line, () => qst.render())) return;
-  if (t.closest("[data-qactive]")) { qRailPick(Q_ACTIVE); return; }
+  const chip = t.closest("[data-qchip]");
+  if (chip) { qRailPick(chip.dataset.qchip); return; }
   const point = t.closest("[data-rail]");
   if (point) { qRailPick(point.dataset.rail); return; }
   const only = t.closest("[data-qonly]");

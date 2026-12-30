@@ -4,20 +4,21 @@
 //! under a fold (`F`), then its changelog. The page is the layout's inner tabs (Apps and Release
 //! runs, `hub_core::layout`), switched with Left/Right.
 
-use agent_core::fmt::{age, counted, dur_secs};
+use agent_core::fmt::{counted, dur_secs};
 use hub_core::app_status::AppStatus;
 use hub_core::builds::Builds;
 use hub_core::lanes::Flow;
 use hub_core::layout;
 use hub_core::links::{Kind, Link};
-use hub_core::releases::{App, Changelog, Deploy, Level, Release, Releases, STALE_SECS};
+use hub_core::releases::{page, App, Changelog, Deploy, Level, Release, Releases};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
-use crate::fit::{cell, clip_line, Cell, Table};
+use crate::fit::clip_line;
 use crate::fmt::{clock, Palette};
 use crate::innertabs;
+use crate::pagedraw::Draw;
 use crate::projtab::wrapped;
 
 /// A line's colour where only trouble is coloured: a green line would shout.
@@ -29,36 +30,8 @@ pub(crate) fn alert(l: Level, p: Palette) -> Style {
     }
 }
 
-/// `App::COLUMNS` in capitals, in its order, the sort mark placed by that index; `project` is
-/// drawn as APP and `live` as DEPLOYED (a deploy is not the app being live). `channel` and `id`
-/// filter without a column: the pane says them.
-const HEADER: [&str; 8] = [
-    "APP",
-    "STAGE",
-    "DEPLOYED",
-    "STATUS",
-    "CHECKS",
-    "CHANNELS",
-    "RELEASED",
-    "LAST DEPLOY",
-];
 /// The width of the pane's labels, as the longest one.
 const LABEL: usize = 9;
-/// APP and DEPLOYED at 80 columns and at their widest: each takes half of whatever a wider
-/// terminal adds.
-const APP_FIT: (usize, usize) = (16, 26);
-const LIVE_FIT: (usize, usize) = (16, 28);
-/// `draft`, `alpha`: the ladder's longest word.
-const STAGE_CAP: usize = 5;
-const STATUS_CAP: usize = 10;
-/// `Partial outage: chat`; more names clip, the app page lists them.
-const CHECKS_CAP: usize = 22;
-/// `2 not read, 4 ok, 1 released`.
-const CHANNELS_CAP: usize = 28;
-/// `v1.19.0 10-27 15:02`; a longer build tag clips.
-const RELEASED_CAP: usize = 24;
-/// `10-26 15:02 fail`.
-const LAST_DEPLOY_CAP: usize = 16;
 /// How many releases the pane lists before it says how many more there are.
 const HISTORY_LINES: usize = 8;
 
@@ -68,6 +41,7 @@ const BUILD_LINES: usize = 6;
 /// A read for the opened app's pane (its changelog, its status): whose it is, whether a worker
 /// is still on it (one at a time, so holding a key over many apps asks for the last one only),
 /// what came back, None while it is being read, and when it came back.
+#[derive(Debug)]
 pub struct PaneRead<T> {
     pub project: String,
     pub busy: bool,
@@ -100,6 +74,14 @@ impl<T> PaneRead<T> {
             self.read = Some(r);
             self.at = Some(std::time::Instant::now());
         }
+    }
+}
+
+impl PaneRead<Changelog> {
+    /// The tag `by` places away from the one on show: positive is older.
+    pub fn neighbour(&self, by: isize) -> Option<String> {
+        let c = self.read.as_ref()?.as_ref().ok()?;
+        c.neighbour(by).map(String::from)
     }
 }
 
@@ -140,23 +122,6 @@ pub fn flagged(s: &Releases) -> Vec<&'static str> {
         out.push("table");
     }
     out
-}
-
-/// The Apps page's last line: Release runs as a linked count to Infra's Runs under `release:*`
-/// (`hub_core::builds::Builds::release_line`). Before the first ledger read lands it says it is
-/// reading; a read that failed is the line's own `not read`, never zero.
-pub fn footer(b: Option<&Builds>, p: Palette) -> Line<'static> {
-    let Some(b) = b else {
-        return Line::styled("Release runs: reading...", p.dim());
-    };
-    let line = b.release_line();
-    let to = line.link.tab_args().map_or(String::new(), |(t, a)| {
-        format!("  (hub --tab {t} --q '{a}')")
-    });
-    Line::from(vec![
-        Span::styled(line.says().to_string(), level(line.level, p)),
-        Span::styled(to, p.dim()),
-    ])
 }
 
 /// The row a selection stands for, so a new snapshot keeps the same app selected.
@@ -265,10 +230,7 @@ impl ReleasesView {
 
     /// The tag `by` places along the picker from the one on show (positive is older), if any.
     pub fn pick(&self, by: isize) -> Option<String> {
-        let Some(Ok(c)) = &self.cl.read else {
-            return None;
-        };
-        c.neighbour(by).map(String::from)
+        self.cl.neighbour(by)
     }
 
     /// The apps drawn, in the view's sort or the reader's exceptions-first order.
@@ -316,6 +278,55 @@ impl ReleasesView {
         self.ver.project = id.to_string();
     }
 
+    /// The Apps page (`hub_core::releases::page`) drawn by `pagedraw`: the lines over the table
+    /// with the view's chips, the table's grid (header first, the selected row marked when `sel`),
+    /// and the lines under it. `b` is the builds read, None until it lands.
+    pub fn apps(
+        &self,
+        s: &Releases,
+        b: Option<&Builds>,
+        p: Palette,
+        (w, now, sel): (usize, i64, bool),
+    ) -> [Vec<Line<'static>>; 3] {
+        let runs = b.map(Builds::release_line);
+        let o = page::Opts {
+            apps: self.table.view.clone(),
+            runs: runs.as_ref(),
+            now,
+        };
+        let d = Draw::plain(p, w);
+        let (mut top, mut grid, mut under) = (vec![], vec![], vec![]);
+        for sec in page::page(s, &o) {
+            if let Some(t) = d.around(&sec, &mut top) {
+                grid = d.own_grid(t);
+                if t.rows.is_empty() && !s.apps.is_empty() {
+                    // A view that hides every row says which keys bring them back.
+                    if let Some(l) = grid.first_mut() {
+                        l.spans
+                            .push(Span::styled("  (/ query, f state, x clears)", p.dim()));
+                    }
+                } else if sel {
+                    self.table.style(&mut grid, p);
+                }
+            }
+            under.extend(d.under(&sec));
+        }
+        // pagedraw draws a run's text, not its link: the runs count says the hub command it opens.
+        if let (Some(c), Some(l)) = (&runs, under.last_mut()) {
+            if let Some((t, a)) = c.link.tab_args() {
+                l.spans.push(Span::styled(
+                    format!("  (hub --tab {t} --q '{a}')"),
+                    p.dim(),
+                ));
+            }
+        }
+        if !s.apps.is_empty() {
+            let chips = clip_line(Line::from(self.table.status(&s.apps, p)), w);
+            top.push(chips);
+        }
+        [top, grid, under]
+    }
+
     /// Move the selection to the row with this id (or the app a page link named) after a read,
     /// or keep the index in range.
     pub fn reselect(&mut self, s: &Releases, id: Option<RowId>) {
@@ -323,120 +334,7 @@ impl ReleasesView {
         let rows = self.shown(s);
         self.table.reselect(&rows, id, |a, id| a.project == *id);
     }
-
-    /// The tab's question, the summary with the snapshot's age, the channels it could not read,
-    /// the view, and what stopped a read.
-    pub fn status(&self, s: &Releases, p: Palette, now: i64) -> Vec<Line<'static>> {
-        let mut head = vec![Span::styled(s.summary.text().to_string(), p.head())];
-        if s.at > 0 {
-            let age = age(now - s.at);
-            head.push(Span::styled(
-                format!("  refreshed {} ({age} ago)", clock(s.at, now)),
-                if s.stale(now) { p.warn() } else { p.dim() },
-            ));
-        }
-        if s.stale(now) {
-            head.push(Span::styled(
-                format!("  older than {}", age(STALE_SECS)),
-                p.warn(),
-            ));
-        }
-        let mut spans = self.table.status(&s.apps, p);
-        spans.push(Span::styled(
-            format!("    {} of {}", self.shown(s).len(), s.apps.len()),
-            p.dim(),
-        ));
-        let mut out = vec![
-            Line::styled(s.question.full().to_string(), p.head()),
-            Line::from(head),
-        ];
-        if !s.gaps.is_empty() {
-            out.push(Line::styled(s.gaps.full().to_string(), p.warn()));
-        }
-        out.push(Line::from(spans));
-        if !s.coverage.is_empty() {
-            out.push(Line::styled(
-                format!("coverage: {}", s.coverage.full()),
-                p.dim(),
-            ));
-        }
-        out.extend(crate::fmt::unread(&s.errors, p));
-        out
-    }
-
-    /// The table: a header line, then one line per shown app. `sel` marks the selected row.
-    pub fn table(&self, s: &Releases, p: Palette, w: usize, sel: bool) -> Vec<Line<'static>> {
-        let rows = self.shown(s);
-        if rows.is_empty() {
-            let says = if s.apps.is_empty() {
-                "no apps"
-            } else {
-                "no app matches (/ query, f state, x clears)"
-            };
-            return vec![Line::styled(says, p.dim())];
-        }
-        let spare = w.saturating_sub(80) / 2;
-        let fit = |(least, most): (usize, usize)| (least + spare).min(most);
-        // The mark of a column with no header (`channel`, `id`) has nothing to sit on.
-        let mark = self.table.mark::<App>().filter(|(i, _)| *i < HEADER.len());
-        let mut out = Table {
-            header: HEADER.to_vec(),
-            rows: rows.iter().map(|a| row(a, p)).collect(),
-            // Columns drop from the end of `keep` when narrow: LAST DEPLOY (blank until a recorder writes), then RELEASED.
-            keep: vec![0, 3, 4, 2, 1, 5, 6, 7],
-            right: vec![],
-            cap: vec![
-                (0, fit(APP_FIT)),
-                (1, STAGE_CAP),
-                (2, fit(LIVE_FIT)),
-                (3, STATUS_CAP),
-                (4, CHECKS_CAP),
-                (5, CHANNELS_CAP),
-                (6, RELEASED_CAP),
-                (7, LAST_DEPLOY_CAP),
-            ],
-            mark,
-            ..Default::default()
-        }
-        .fit(w, p.head());
-        if sel {
-            self.table.style(&mut out, p);
-        }
-        out
-    }
 }
-
-fn row(a: &App, p: Palette) -> Vec<Cell> {
-    let tinted = |text: &str, l: Level| match l {
-        Level::Ok => text.to_string().into(),
-        l => cell(text.to_string(), level(l, p)),
-    };
-    let channels = if a.unread > 0 {
-        cell(a.channels_text.full().to_string(), p.warn())
-    } else {
-        a.channels_text.full().to_string().into()
-    };
-    vec![
-        a.project.clone().into(),
-        if a.stage.is_empty() {
-            cell("-".to_string(), p.dim())
-        } else {
-            tinted(&a.stage, a.stage_level)
-        },
-        a.live_text.full().to_string().into(),
-        cell(a.status_text.full().to_string(), level(a.level, p)),
-        // `no check` is the blank; `not read` is a failed read and keeps its amber.
-        if a.checks.says == "no check" {
-            cell(a.checks.says.text(), p.dim())
-        } else {
-            tinted(a.checks.says.text(), a.checks.level)
-        },
-        channels,
-        cell(a.released_text.full().to_string(), p.dim()),
-        tinted(a.last_deploy_text.full(), a.deploy_level),
-    ]
-}
-
 /// One side's pane line: the value, where it was read from, then its image or what failed.
 fn side(s: &hub_core::releases::Side, text: &str) -> String {
     let mut out = format!("{text} from {}", s.source);
@@ -696,6 +594,20 @@ pub fn detail(
         }
     }
     out.extend(build_lines(a, p, w));
+    out.extend(changelog_lines(cl, p, w));
+    out.extend(app_flags_line(a, p, w));
+    out
+}
+
+/// One tag's changelog and where it sits in the picker, as an app's pane and a project's Changelog
+/// tab both draw it: None while it is being read.
+pub(crate) fn changelog_lines(
+    cl: Option<&Result<Changelog, String>>,
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
+    let plain = Style::default();
+    let mut out = vec![];
     let mut part = |label: &str, text: &str, style: Style| {
         out.extend(wrapped(&format!("  {label:<LABEL$} "), text, style, p, w));
     };
@@ -732,7 +644,6 @@ pub fn detail(
             }
         }
     }
-    out.extend(app_flags_line(a, p, w));
     out
 }
 
@@ -818,26 +729,38 @@ fn status(
         out.push(clip_line(Line::styled(format!("    {e}"), p.warn()), w));
     }
     for c in &s.checks {
-        let ups: Vec<String> = c.uptime.iter().map(|(k, v)| format!("{k} {v}")).collect();
-        out.push(clip_line(
-            Line::from(vec![
-                Span::styled(format!("    {}  ", c.check_name), Style::default()),
-                Span::styled(c.state.clone(), level(c.level, p)),
-                Span::styled(format!("  {}  {}", ups.join("  "), c.latency_text), p.dim()),
-            ]),
-            w,
-        ));
-        let room = w.saturating_sub(6).min(c.days.len());
-        let marks: Vec<Span> = c.days[c.days.len() - room..]
-            .iter()
-            .map(|d| match (d.ok, d.fail) {
-                (_, f) if f > 0 => Span::styled("x", p.warn()),
-                (0, _) => Span::styled(".", p.dim()),
-                _ => Span::styled("|", level(Level::Ok, p)),
-            })
-            .collect();
-        out.push(Line::from([vec![Span::raw("    ")], marks].concat()));
+        out.extend(check_lines(c, p, w));
     }
+    out.extend(incident_lines(s, p, w));
+    out
+}
+
+/// One check: its name, state, uptimes and latency, then a mark a day.
+fn check_lines(c: &hub_core::app_status::Check, p: Palette, w: usize) -> [Line<'static>; 2] {
+    let ups: Vec<String> = c.uptime.iter().map(|(k, v)| format!("{k} {v}")).collect();
+    let row = clip_line(
+        Line::from(vec![
+            Span::styled(format!("    {}  ", c.check_name), Style::default()),
+            Span::styled(c.state.clone(), level(c.level, p)),
+            Span::styled(format!("  {}  {}", ups.join("  "), c.latency_text), p.dim()),
+        ]),
+        w,
+    );
+    let room = w.saturating_sub(6).min(c.days.len());
+    let marks: Vec<Span> = c.days[c.days.len() - room..]
+        .iter()
+        .map(|d| match (d.ok, d.fail) {
+            (_, f) if f > 0 => Span::styled("x", p.warn()),
+            (0, _) => Span::styled(".", p.dim()),
+            _ => Span::styled("|", level(Level::Ok, p)),
+        })
+        .collect();
+    [row, Line::from([vec![Span::raw("    ")], marks].concat())]
+}
+
+/// The apps with no Gatus check yet, then the recent incidents (an open one amber).
+fn incident_lines(s: &AppStatus, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![];
     if !s.unchecked.is_empty() {
         out.push(clip_line(
             Line::styled(

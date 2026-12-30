@@ -117,6 +117,32 @@ allowed() { assert_success; assert_output ""; }
   denied
   run run_guard "echo '# infra: runner lost'; gh run rerun 1"
   denied
+  # a retitle marker clears only a whole-run rerun, and only with both titles (ar-10908)
+  run run_guard 'gh run rerun 1 --failed  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1 --job 2  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1 -j 2  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1 --failed; gh run rerun 2  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1 --failed && gh run rerun 2  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1  # retitle:'
+  denied
+  run run_guard 'gh run rerun 1  # retitle: chore'
+  denied
+  run run_guard "echo '# retitle: chore -> fix'; gh run rerun 1"
+  denied
+  run run_guard 'gh api -X POST repos/o/r/actions/runs/1/rerun  # retitle: chore -> fix'
+  denied
+}
+
+@test "a whole-run rerun that names its retitle is allowed" {
+  run run_guard 'gh run rerun 1  # retitle: chore -> fix'
+  allowed
+  run run_guard 'gh run rerun 1 -R o/r  # retitle: chore(x): a -> fix(x): a'
+  allowed
 }
 
 @test "a rerun that names its infra fault, and gh run view or a quoted mention, are allowed" {
@@ -482,6 +508,50 @@ print(h.row_problems({"writes": "*.md", "use": "y"}), h.row_problems({"writes": 
   allowed
   run run_guard "tmux send-keys -t x 'ls' Enter"
   allowed
+}
+
+@test "a row with inline: true reads a shell payload together with the command that runs it" {
+  cat >"$CLAUDE_SKILLS/fixture/SKILL.md" <<'EOS'
+---
+name: fixture
+description: test fixture
+metadata:
+  replaces:
+    - match: 'box-run\s[^;&|\n]*?(?:sh -c\s+\x02(?:[^\x03]*[;&|(\x02])?\s*)?crunch\b'
+      inline: true
+      use: x
+    - match: 'plain-run\s[^;&|\n]*sh -c [^;&|\n]*crunch'
+      use: x
+    - match: 'old-run'
+      inline: yes please
+      use: x
+---
+body
+EOS
+  run run_guard 'box-run crunch'
+  denied
+  run run_guard "box-run sh -c 'cd /x && crunch y'"
+  denied
+  run run_guard "bash -c \"box-run sh -c 'crunch y'\""
+  denied
+  run run_guard "box-run /bin/sh -c 'crunch y'"
+  denied
+  run run_guard "bash -euo pipefail -c 'box-run crunch'"
+  denied
+  # the payload ends at its quote: the same word after it, in another command, is not in the box
+  run run_guard "box-run sh -c 'ls' | crunch"
+  allowed
+  run run_guard "box-run sh -c 'ls'; sh -c 'crunch'"
+  allowed
+  run run_guard "box-run sh -c 'echo crunched'"
+  allowed
+  # a row without the key still reads each payload only on its own
+  run run_guard "plain-run sh -c 'crunch y'"
+  allowed
+  run run_guard 'old-run now'
+  allowed
+  run python3 "$GUARD" --check "$CLAUDE_SKILLS/fixture/SKILL.md"
+  assert_output --partial 'replaces inline must be true, or left out'
 }
 
 @test "panes takes a boolean" {

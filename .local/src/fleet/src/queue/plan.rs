@@ -3,7 +3,8 @@
 //! each: add --plan (planadd.rs, planrun.rs) reads them from the checklist plans.rs gives it.
 //!
 //! The markers a line carries: `(with N)` joins phase N's item, `(independent)` waits on --after alone
-//! as an unmarked line does, `(after N[, M]; needs <result>)` waits on the items of those phases, wherever their lines sit, `(at <date> <HH:MM>)`
+//! as an unmarked line does, `(after N[, M]; needs <result>)` waits on the items of those phases, wherever their lines sit (N a
+//! [`Label`]: a number or a sub-phase's `1b`, each open line an item), `(at <date> <HH:MM>)`
 //! holds it to a time, `(urgent)` asks for its item to file at urgent (additem::may_mark_urgent), and its `#needs/` and `#at/` tags reach its item (plantags). A phase's key is its words without those markers and the PR ticks a landing
 //! appends, so it is found again when lines move or are reworded around it (ar-3190, ar-7789).
 
@@ -61,12 +62,78 @@ pub fn n_text(n: &Value) -> String {
     n.text()
 }
 
-/// A whole phase number, none for a sub-phase label.
-fn n_num(n: &Value) -> Option<u64> {
+/// A phase's label as markers name it: its number, and a sub-phase's letter (`1b`, ar-11893). The
+/// derived order is checklist order by label: 1 < 1b < 1c < 2.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Label {
+    pub n: u64,
+    pub sub: Option<u8>,
+}
+
+impl std::fmt::Display for Label {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.n)?;
+        match self.sub {
+            Some(c) => write!(f, "{}", c as char),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Label {
+    /// A whole-number label.
+    pub fn num(n: u64) -> Label {
+        Label { n, sub: None }
+    }
+
+    /// All of `s` as a label, `2` or `1b`: a phase word as `--phase` and a header's `phases:` write it.
+    pub fn parse(s: &str) -> Option<Label> {
+        label_at(s.as_bytes(), 0)
+            .filter(|(e, _)| *e == s.len())
+            .map(|(_, l)| l)
+            .filter(|l| l.n != u64::MAX)
+    }
+
+    /// The label as plan_phase_list writes its `n`: a number, or a sub-phase's string.
+    fn to_value(self) -> Value {
+        match self.sub {
+            None => Value::Num(self.n as f64),
+            Some(_) => Value::Str(self.to_string()),
+        }
+    }
+}
+
+/// A phase's label from plan_phase_list's `n`: a whole number, or a sub-phase's `<digits><letter>`.
+fn n_label(n: &Value) -> Option<Label> {
     match n {
-        Value::Num(f) | Value::Lit(f, _) if f.fract() == 0.0 && *f >= 0.0 => Some(*f as u64),
+        Value::Num(f) | Value::Lit(f, _) if f.fract() == 0.0 && *f >= 0.0 => Some(Label {
+            n: *f as u64,
+            sub: None,
+        }),
+        Value::Str(s) => match label_at(s.as_bytes(), 0) {
+            Some((e, l)) if e == s.len() && l.sub.is_some() => Some(l),
+            _ => None,
+        },
         _ => None,
     }
+}
+
+/// Whether all of `s` is a phase label, `2` or `1b`: the phase a `<prefix>-p<label>` slug names.
+pub fn is_label(s: &str) -> bool {
+    label_at(s.as_bytes(), 0).is_some_and(|(e, _)| e == s.len())
+}
+
+/// `[0-9]+([a-z](?![A-Za-z0-9]))?` at `i`: a phase label in a marker, its end and the label. A
+/// letter is a sub-phase's only when it ends the word, as plans.rs sub_label reads `P3b`.
+fn label_at(b: &[u8], i: usize) -> Option<(usize, Label)> {
+    let d = digits_end(b, i);
+    (d > i).then_some(())?;
+    let n = digits_num(&b[i..d]);
+    let sub = b
+        .get(d)
+        .copied()
+        .filter(|c| c.is_ascii_lowercase() && !b.get(d + 1).is_some_and(u8::is_ascii_alphanumeric));
+    Some((d + usize::from(sub.is_some()), Label { n, sub }))
 }
 
 fn digits_end(b: &[u8], i: usize) -> usize {
@@ -101,14 +168,13 @@ fn tail_close(b: &[u8], i: usize) -> Option<usize> {
     }
 }
 
-/// `\(with [0-9]+([;,][^)]*)?\)` at `i`: its end and the phase it names.
-fn with_at(b: &[u8], i: usize) -> Option<(usize, u64)> {
+/// `\(with <label>([;,][^)]*)?\)` at `i` (label_at): its end and the phase it names.
+fn with_at(b: &[u8], i: usize) -> Option<(usize, Label)> {
     if !lit(b, i, "(with ") {
         return None;
     }
-    let d = digits_end(b, i + 6);
-    (d > i + 6).then_some(())?;
-    Some((tail_close(b, d)?, digits_num(&b[i + 6..d])))
+    let (d, l) = label_at(b, i + 6)?;
+    Some((tail_close(b, d)?, l))
 }
 
 /// `\(after [Pp]?[0-9][^)]*\)` at `i`: its end.
@@ -219,12 +285,11 @@ pub fn close_out_row(line: &str) -> Option<&str> {
     .then_some(row)
 }
 
-/// `[Pp]?[0-9]+(, *[Pp]?[0-9]+)*` at the start of `b`: where it ends and its numbers.
-fn phase_list_at(b: &[u8]) -> Option<(usize, Vec<u64>)> {
-    let num = |i: usize| -> Option<(usize, u64)> {
+/// `[Pp]?<label>(, *[Pp]?<label>)*` at the start of `b` (label_at): where it ends and its labels.
+fn phase_list_at(b: &[u8]) -> Option<(usize, Vec<Label>)> {
+    let num = |i: usize| -> Option<(usize, Label)> {
         let j = i + usize::from(matches!(b.get(i), Some(b'P' | b'p')));
-        let d = digits_end(b, j);
-        (d > j).then(|| (d, digits_num(&b[j..d])))
+        label_at(b, j)
     };
     let (mut end, n) = num(0)?;
     let mut ns = vec![n];
@@ -310,10 +375,10 @@ pub(super) fn before_semicolon(s: &str) -> &str {
     }
 }
 
-/// after_marker: the phase numbers a line's `(after N[, M]; needs <result>)` names, none without
+/// after_marker: the phase labels a line's `(after N[, M]; needs <result>)` names (`1b` too), none without
 /// one. A marker that gives no consumed result, names a shared file, or does not parse is an error:
 /// the wait must be a result the phase uses, never a file two phases edit (a merge to resolve).
-fn after_marker(p: &Phase) -> Result<Vec<u64>, String> {
+fn after_marker(p: &Phase) -> Result<Vec<Label>, String> {
     let b = p.name.as_bytes();
     let mut found = Vec::new();
     let mut i = 0;
@@ -364,9 +429,9 @@ fn after_marker(p: &Phase) -> Result<Vec<u64>, String> {
 struct Line<'a> {
     idx: usize,
     p: &'a Phase,
-    with: Option<u64>,
+    with: Option<Label>,
     indep: bool,
-    after: Vec<u64>,
+    after: Vec<Label>,
     at: Option<String>,
     /// The `needs:<x>` tags of its `#needs/` tags (plantags).
     needs: Vec<String>,
@@ -384,7 +449,7 @@ pub struct Group {
     /// Its first line carries `(independent)` or `(after ...)`: phases-resolve rewrites the after: of a
     /// marked line only, so an item filed while an unmarked line waited on the one before keeps it.
     pub marked: bool,
-    pub phases: Vec<u64>,
+    pub phases: Vec<Label>,
     /// Its first phase's `at:` tag, empty with none.
     pub at: String,
     /// A line of it carries `(urgent)`.
@@ -396,15 +461,16 @@ pub struct Group {
     pub names: Vec<String>,
 }
 
-/// A phase's name in a brief: no wait markers, no leading `3.`, `3)` or `P3:` label.
+/// A phase's name in a brief: no wait markers, no leading `3.`, `3)` or `P3:` label, nor a
+/// sub-phase's `3b.` or `P3b` (label_at).
 fn bare_name(s: &str) -> String {
     let u = unmarked(s);
     let b = u.as_bytes();
-    let d = digits_end(b, 0);
+    let d = label_at(b, 0).map_or(0, |(e, _)| e);
     let past_label = if d > 0 && matches!(b.get(d), Some(b'.' | b')')) {
         Some(d + 1)
     } else if matches!(b.first(), Some(b'P' | b'p')) {
-        let d = digits_end(b, 1);
+        let d = label_at(b, 1).map_or(1, |(e, _)| e);
         if d == 1 {
             None
         } else if matches!(b.get(d), Some(b'.' | b':' | b')')) && b.get(d + 1) == Some(&b' ') {
@@ -458,7 +524,7 @@ impl Group {
             ("marked", Value::Bool(self.marked)),
             (
                 "phases",
-                Value::Arr(self.phases.iter().map(|&n| Value::Num(n as f64)).collect()),
+                Value::Arr(self.phases.iter().map(|l| l.to_value()).collect()),
             ),
             ("at", Value::Str(self.at.clone())),
             ("urgent", Value::Bool(self.urgent)),
@@ -482,37 +548,38 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
     if dup {
         return Err("two phases carry the same number; label each phase once".into());
     }
-    let byn = |k: u64| lines.iter().find(|l| n_num(&l.p.n) == Some(k));
-    // of: a phase number -> the index of the item that carries it; items: each item's lines and dep.
-    let mut of: Vec<(u64, usize)> = Vec::new();
+    let byn = |k: Label| lines.iter().find(|l| n_label(&l.p.n) == Some(k));
+    // of: a phase label -> the index of the item that carries it; items: each item's lines and dep.
+    let mut of: Vec<(Label, usize)> = Vec::new();
     let mut items: Vec<(String, Vec<&Line>)> = Vec::new();
-    let item_of = |of: &[(u64, usize)], k: u64| of.iter().find(|(n, _)| *n == k).map(|(_, g)| *g);
+    let item_of =
+        |of: &[(Label, usize)], k: Label| of.iter().find(|(n, _)| *n == k).map(|(_, g)| *g);
     for l in &lines {
-        if let Some(n) = n_num(&l.p.n).filter(|_| l.p.state == "open") {
+        if let Some(n) = n_label(&l.p.n).filter(|_| l.p.state == "open") {
             line_check(l, n, &byn)?;
         }
     }
     for i in walk_order(&lines, &byn)? {
         let l = &lines[i];
-        let n = n_num(&l.p.n).unwrap_or_default();
+        let n = n_label(&l.p.n).unwrap_or_default();
         let w = l.with.and_then(byn);
         if let Some(w) = w.filter(|w| w.idx < l.idx && w.p.state == "open") {
             let wn = l.with.unwrap_or_default();
             if l.indep || !l.after.is_empty() || l.at.is_some() {
                 return Err(format!("phase {n}: a (with {wn}) line takes the wait of phase {wn}'s item; mark that line"));
             }
-            let g = item_of(&of, n_num(&w.p.n).unwrap_or(wn))
+            let g = item_of(&of, n_label(&w.p.n).unwrap_or(wn))
                 .ok_or(format!("phase {n}: (with {wn}) names a phase with no item"))?;
             of.push((n, g));
             items[g].1.push(l);
             continue;
         }
-        let deps: Vec<u64> = l
+        let deps: Vec<Label> = l
             .after
             .iter()
             .filter(|&&k| byn(k).is_some_and(|t| t.p.state != "done"))
             .filter_map(|&k| item_of(&of, k))
-            .filter_map(|g| items[g].1.first().and_then(|f| n_num(&f.p.n)))
+            .filter_map(|g| items[g].1.first().and_then(|f| n_label(&f.p.n)))
             .collect();
         of.push((n, items.len()));
         items.push((dep_of(deps), vec![l]));
@@ -522,7 +589,7 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
         .map(|(dep, ls)| Group {
             dep,
             marked: ls[0].indep || !ls[0].after.is_empty(),
-            phases: ls.iter().filter_map(|l| n_num(&l.p.n)).collect(),
+            phases: ls.iter().filter_map(|l| n_label(&l.p.n)).collect(),
             at: ls[0].at.clone().unwrap_or_default(),
             urgent: ls.iter().any(|l| l.urgent),
             needs: needs_of(&ls),
@@ -535,9 +602,9 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
 /// Why add --plan refuses an open numbered phase line's tags (plantags::refusal); `has_row` when
 /// the line is kept on a board row. None for any other line.
 pub fn tag_refusal(p: &Phase, has_row: bool) -> Option<String> {
-    let n = n_num(&p.n).filter(|_| p.state == "open")?;
+    let n = n_label(&p.n).filter(|_| p.state == "open")?;
     let marker = first(&p.name, at_at).map(|(_, t)| t);
-    plantags::refusal(n, &p.name, marker.as_deref(), has_row)
+    plantags::refusal(&n.to_string(), &p.name, marker.as_deref(), has_row)
 }
 
 /// The `needs:` tags of an item's lines, in line order, each once.
@@ -555,7 +622,7 @@ fn needs_of(ls: &[&Line]) -> Vec<String> {
 fn lines_of(list: &[Phase]) -> Result<Vec<Line<'_>>, String> {
     let mut lines = Vec::with_capacity(list.len());
     for (idx, p) in list.iter().enumerate() {
-        let open_num = p.state == "open" && n_num(&p.n).is_some();
+        let open_num = p.state == "open" && n_label(&p.n).is_some();
         let at = first(&p.name, at_at).map(|(_, t)| t);
         let tags = line_tags(&p.name);
         lines.push(Line {
@@ -581,13 +648,13 @@ fn lines_of(list: &[Phase]) -> Result<Vec<Line<'_>>, String> {
 /// an after on a deferred one.
 fn line_check<'a>(
     l: &Line,
-    n: u64,
-    byn: &dyn Fn(u64) -> Option<&'a Line<'a>>,
+    n: Label,
+    byn: &dyn Fn(Label) -> Option<&'a Line<'a>>,
 ) -> Result<(), String> {
     let al = l
         .after
         .iter()
-        .map(u64::to_string)
+        .map(Label::to_string)
         .collect::<Vec<_>>()
         .join(", ");
     if l.indep && !l.after.is_empty() {
@@ -620,9 +687,9 @@ fn line_check<'a>(
 /// lines need not be in number order (ar-10699). A circle of waits is the error, naming it.
 fn walk_order<'a>(
     lines: &[Line<'a>],
-    byn: &dyn Fn(u64) -> Option<&'a Line<'a>>,
+    byn: &dyn Fn(Label) -> Option<&'a Line<'a>>,
 ) -> Result<Vec<usize>, String> {
-    let open = |l: &Line| l.p.state == "open" && n_num(&l.p.n).is_some();
+    let open = |l: &Line| l.p.state == "open" && n_label(&l.p.n).is_some();
     let waits = |l: &Line| -> Vec<usize> {
         let after = l.after.iter().filter_map(|&k| byn(k));
         let with = l.with.and_then(byn).filter(|t| t.idx < l.idx);
@@ -678,14 +745,14 @@ fn circle(
 
 /// A line's dep: base when it names no open phase (no marker, independent, or every after done),
 /// else the first phases of the items it waits on, sorted and joined by commas.
-fn dep_of(mut deps: Vec<u64>) -> String {
+fn dep_of(mut deps: Vec<Label>) -> String {
     deps.sort_unstable();
     deps.dedup();
     if deps.is_empty() {
         "base".to_string()
     } else {
         deps.iter()
-            .map(u64::to_string)
+            .map(Label::to_string)
             .collect::<Vec<_>>()
             .join(",")
     }
@@ -805,10 +872,14 @@ pub fn at_row(list: &[Phase], id: &str) -> Option<String> {
     (!ns.is_empty()).then(|| ns.join(" "))
 }
 
-/// The numbers of the lines whose P<N> label is their number, space-joined (phase_after).
+/// The numbers of the lines whose P<N> label is their number, space-joined (phase_after); a
+/// sub-phase's label (`1b`) is its line's own, never its place, so it is always one.
 pub fn labelled(list: &[Phase]) -> String {
     list.iter()
-        .filter(|p| phase_label(&p.name) == Some(n_text(&p.n).as_str()))
+        .filter(|p| {
+            phase_label(&p.name) == Some(n_text(&p.n).as_str())
+                || n_label(&p.n).is_some_and(|l| l.sub.is_some())
+        })
         .map(|p| n_text(&p.n))
         .collect::<Vec<_>>()
         .join(" ")
@@ -834,28 +905,40 @@ pub fn open_of(list: &[Phase], words: &str, row: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// A checklist as plan_phase_list numbers it: a P<N> label is its number, else its place.
+    /// A checklist as plan_phase_list numbers it: a P<N> label is its number, a `P<N><letter>`
+    /// sub-phase label its string, else its place (a sub-phase takes none).
     fn list(lines: &[(&str, &str)]) -> Vec<Phase> {
         let mut pos = 0;
         lines
             .iter()
             .map(|(state, name)| {
-                pos += 1;
-                let n = phase_label(name).map_or(pos as f64, |l| l.parse().unwrap());
-                Phase::new(state.to_string(), name.to_string(), Value::Num(n))
+                let sub = name
+                    .split_whitespace()
+                    .next()
+                    .and_then(|w| w.strip_prefix('P'))
+                    .filter(|w| n_label(&Value::Str(w.to_string())).is_some());
+                let n = match sub {
+                    Some(l) => Value::Str(l.to_string()),
+                    None => {
+                        pos += 1;
+                        Value::Num(phase_label(name).map_or(pos as f64, |l| l.parse().unwrap()))
+                    }
+                };
+                Phase::new(state.to_string(), name.to_string(), n)
             })
             .collect()
     }
 
-    fn deps(lines: &[(&str, &str)]) -> Result<Vec<(String, Vec<u64>)>, String> {
+    /// Each item's dep and its phases' labels as text.
+    fn deps(lines: &[(&str, &str)]) -> Result<Vec<(String, Vec<String>)>, String> {
         Ok(groups(&list(lines))?
             .into_iter()
-            .map(|g| (g.dep, g.phases))
+            .map(|g| (g.dep, g.phases.iter().map(Label::to_string).collect()))
             .collect())
     }
 
-    fn g(dep: &str, phases: &[u64]) -> (String, Vec<u64>) {
-        (dep.to_string(), phases.to_vec())
+    fn g<T: ToString>(dep: &str, phases: &[T]) -> (String, Vec<String>) {
+        (dep.to_string(), phases.iter().map(T::to_string).collect())
     }
 
     #[test]
@@ -1023,19 +1106,81 @@ mod tests {
     }
 
     #[test]
-    fn a_landed_wait_is_no_wait_and_a_sub_phase_is_no_item() {
-        // 1b is a sub-phase: plan_phase_list gives it a string number, so it is no item.
-        let mut l = list(&[
-            ("done", "P1 a"),
-            ("open", "1b a sub-phase"),
-            ("open", "P2 b (after 1; needs a)"),
-        ]);
-        l[1].n = Value::Str("1b".into());
-        let gs = groups(&l).unwrap();
-        assert_eq!(gs.len(), 1);
+    fn a_landed_wait_is_no_wait() {
+        let got = deps(&[("done", "P1 a"), ("open", "P2 b (after 1; needs a)")]).unwrap();
+        assert_eq!(got, vec![g("base", &[2])]);
+    }
+
+    #[test]
+    fn a_sub_phase_is_an_item_and_gates_the_phase_after_it() {
+        // hc-2407: P2 of pi5-master-cut-ci-api-load started before P1b ran, as 1b had no item (ar-11893).
+        let lines = [
+            ("open", "P1 a"),
+            ("open", "P1b the probe (after 1; needs the cut)"),
+            ("open", "P2 b (after 1b; needs the probe result)"),
+        ];
         assert_eq!(
-            (gs[0].dep.as_str(), gs[0].phases.clone()),
-            ("base", vec![2])
+            deps(&lines).unwrap(),
+            vec![g("base", &["1"]), g("1", &["1b"]), g("1b", &["2"])]
+        );
+        // Its row waits on the P1b item until that line is ticked, and on nothing once it is.
+        let landed = [("done", "P1 a"), ("done", lines[1].1), ("open", lines[2].1)];
+        assert_eq!(deps(&landed).unwrap(), vec![g("base", &[2])]);
+        // A sub-phase sorts between its phase and the next: 1 < 1b < 2.
+        let got = deps(&[
+            ("open", "P1 a"),
+            ("open", "P1b sub"),
+            ("open", "P2 b"),
+            ("open", "P3 c (after 2, P1b, 1; needs all three)"),
+            ("open", "P1c joins (with 1b)"),
+        ])
+        .unwrap();
+        assert_eq!(
+            got,
+            vec![
+                g("base", &["1"]),
+                g("base", &["1b", "1c"]),
+                g("base", &["2"]),
+                g("1,1b,2", &["3"]),
+            ]
+        );
+        // The group prints a sub-phase as plan_phase_list numbers it: a string beside numbers.
+        let gs = groups(&list(&lines)).unwrap();
+        assert_eq!(gs[1].to_value().at("phases").to_json(), r#"["1b"]"#);
+        assert_eq!(gs[2].to_value().at("phases").to_json(), "[2]");
+        let v = Value::Arr(gs.iter().map(Group::to_value).collect());
+        let rows = item_rows("pi5", "/p/plan.md", &v).unwrap();
+        let cells: Vec<Vec<&str>> = rows
+            .iter()
+            .map(|r| r.split('\t').take(3).collect())
+            .collect();
+        assert_eq!(
+            cells,
+            vec![
+                vec!["pi5-p1", "base", "1"],
+                vec!["pi5-p1b", "1", "1b"],
+                vec!["pi5-p2", "1b", "2"],
+            ]
+        );
+    }
+
+    #[test]
+    fn a_sub_phase_marker_is_checked_as_a_phase_one_is() {
+        let e = deps(&[("open", "P1 a"), ("open", "P2 b (after 1c; needs x)")]).unwrap_err();
+        assert_eq!(e, "phase 2: (after 1c) names no phase of the checklist");
+        let e = deps(&[("open", "P1b a (after 1b; needs x)")]).unwrap_err();
+        assert_eq!(e, "phase 1b: (after 1b) names the phase itself");
+        // A letter that does not end the word is no sub-phase label.
+        let e = deps(&[("open", "P1 a"), ("open", "P2 b (after 1st; needs x)")]).unwrap_err();
+        assert!(e.contains("does not parse"), "{e}");
+        let e = deps(&[("open", "P1b a"), ("open", "P1b again")]).unwrap_err();
+        assert_eq!(e, "two phases carry the same number; label each phase once");
+        // A row tag refusal names the sub-phase by its label.
+        let l = list(&[("open", "P1b a #after/ar-7")]);
+        assert!(
+            tag_refusal(&l[0], false).is_some_and(|r| r.starts_with("phase 1b: #after/ar-7")),
+            "{:?}",
+            tag_refusal(&l[0], false)
         );
     }
 
@@ -1066,6 +1211,10 @@ mod tests {
         assert_eq!(bare_name("P3 step"), "step");
         assert_eq!(bare_name("P3:step"), "P3:step");
         assert_eq!(bare_name("P2P sync"), "P2P sync");
+        assert_eq!(bare_name("1b. Follow-up"), "Follow-up");
+        assert_eq!(bare_name("P1b the probe (after 1; needs x)"), "the probe");
+        assert_eq!(bare_name("P3b: three b"), "three b");
+        assert_eq!(bare_name("3D models"), "3D models");
     }
 
     #[test]
@@ -1187,6 +1336,10 @@ mod tests {
         assert_eq!(at_row(&l, "ab-1").as_deref(), Some("1"));
         assert_eq!(at_row(&l, "ab-9"), None);
         assert_eq!(labelled(&l), "1 2 3 4");
+        let sub = list(&[("open", "P1 a"), ("open", "P1b b"), ("open", "plain")]);
+        assert_eq!(labelled(&sub), "1 1b");
+        assert!(is_label("12") && is_label("1b"));
+        assert!(!is_label("1st") && !is_label("b") && !is_label("") && !is_label("1B"));
         assert_eq!(open_of(&l, "4", "p:ab-2").as_deref(), Some("2 3"));
         assert_eq!(open_of(&l, "1", "p:ab-1").as_deref(), Some(""));
         // A row no line carries judges nothing; an item with no row is judged by its numbers.

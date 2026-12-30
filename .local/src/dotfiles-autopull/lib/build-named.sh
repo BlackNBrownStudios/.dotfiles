@@ -3,7 +3,7 @@
 #
 # build-named.sh - dotfiles-autopull --build: the installer's named builds at the public checkout's HEAD,
 # in the trees and under the locks a pass builds in (hc-2333). It uses dotfiles-autopull's globals and
-# functions (REPOS, BUILD_NAMES, attach_rust, after_build), so only that script sources it, after setting
+# functions (REPOS, BUILD_NAMES, attach_rust, after_round, request_pass), so only that script sources it, after setting
 # AUTOPULL_SELF to its own path for the --staged-round child.
 
 # installer_tools -> "<name><TAB><its built binary path in the public checkout>" per tool the installer builds
@@ -40,11 +40,12 @@ keep_failed() {
 # crates under the pass lock, the others under the after lock, in the trees a pass builds in. It waits for
 # each lock with no limit, since every holder's builds are bounded and an install that gave up would be
 # stamped done with nothing built. A staged build the budget cuts lets the lock go before it resumes, so a
-# landing waits no longer than behind a pass (--flight-secs); past HOLD_PASSES more rounds it returns 1.
+# landing waits no longer than behind a pass (--flight-secs); past HOLD_PASSES more rounds it returns 1, and so
+# does an after build that gave way to a staged build in each of its rounds (after_named).
 # The installer compiled every tool in the checkout, a second build tree, so a fleet-node install repeated
 # for 85 min what a pass had built an hour before (ctl-hel1 2026-12-22, hc-2333).
 build_named() {
-  local n rc failed
+  local n rc arc=0 failed
   BUILD_NAMES="$*"
   mkdir -p "$CACHE_DIR" 2>/dev/null
   export DOTFILES_AUTOPULL_FAILED_OUT="$CACHE_DIR/build-failed.$$"
@@ -58,17 +59,47 @@ build_named() {
     fi
     [ "$rc" -eq 76 ] || break
   done
-  after_build
+  after_named || arc=$?
   failed=$(named_failed "$@")
   rm -f "$DOTFILES_AUTOPULL_FAILED_OUT"
   if [ "$rc" -ne 0 ]; then
     announce "~: the staged builds of $* did not end (exit $rc); rerun: dotfiles-autopull --build $*"
     return 1
   fi
+  if [ "$arc" -ne 0 ]; then
+    announce "~: the after builds of $* gave way to a staged build $((HOLD_PASSES + 1)) rounds in a row; rerun: dotfiles-autopull --build $*"
+    return 1
+  fi
   # A build that failed at HEAD leaves an older binary in place, which the installer must not take as built.
   [ -n "$failed" ] || return 0
   announce "~: ${failed% at *} failed to build at ${failed##* at }; the binary on disk is older"
   return 1
+}
+
+# after_named -> after_round for BUILD_NAMES under after.lock, waiting for it with no limit as build_named waits for the
+# pass lock, once more each time a build gave way to a staged build (77), up to HOLD_PASSES more rounds; returns 1 when
+# the last gave way too. It serves no pass's request: a pass that found the lock held (75) left its full round to the
+# holder, so one asked since the last full round began goes to a detached pass request (request_pass). Why: serving
+# them, --build went round for as long as main moved, each round giving way to the next landing's staged build, and
+# the install of ctl-hel1's fleet-worker play sat 11h23m in it (2026-12-28, ar-12040).
+after_named() {
+  local n rc asked served
+  command -v flock >/dev/null 2>&1 || { after_round; return; }
+  for ((n = 0; n <= HOLD_PASSES; n++)); do
+    rc=0
+    DOTFILES_AUTOPULL_BUILD_NAMES="$BUILD_NAMES" flock -o "$CACHE_DIR/after.lock" bash "${AUTOPULL_SELF:?set by dotfiles-autopull}" --after-round || rc=$?
+    case $rc in
+      0) break ;;
+      77) ;;
+      *) after_round; rc=$?; break ;; # a failing flock: the round runs here, as after_build's does
+    esac
+  done
+  asked=$(cat "$CACHE_DIR/after-asked" 2>/dev/null)
+  served=$(cat "$CACHE_DIR/after-served" 2>/dev/null) || served=0
+  if [[ "$asked" =~ ^[0-9]+$ && "$served" =~ ^[0-9]+$ ]] && [ "$asked" -gt "$served" ]; then
+    request_pass || log "~: a pass asked for an after round that --build $BUILD_NAMES held off, and its request did not start; the next landing or shell pass builds it"
+  fi
+  [ "$rc" -eq 0 ]
 }
 
 # named_failed <name>... -> "<name> ... at <short rev>" of the named tools whose build failed at HEAD in this
@@ -80,4 +111,4 @@ named_failed() {
     $1 == rev { for (i = 3; i <= NF; i++) if (index(names, " " $i " ") && !seen[$i]++) printf "%s ", $i }' "$DOTFILES_AUTOPULL_FAILED_OUT" 2>/dev/null)
   [ -z "$out" ] || printf "%s at %s" "${out% }" "${rev:0:8}"
 }
-# Rust or bash: Bash: glue, the installer's `--build` over autopull's own build rounds and locks, with no store | carried by: stays | system: dispatch
+# Rust or bash: Bash: bootstrap, the installer's first build of the Rust tools runs through it, and autopull's pull and build that repairs a broken binary | carried by: stays | system: dispatch

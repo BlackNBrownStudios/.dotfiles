@@ -223,8 +223,7 @@ impl Link {
             Kind::Queue => format!("#flow/{seg}"),
             // `id:ar-1` alone would match `ar-10`.
             Kind::Row => format!("#tasks?q=id:={seg}"),
-            // Every lane's rows: Tasks opens on `mine`, and an epic's rows are mostly the agents'.
-            Kind::Children => format!("#tasks?q=tag:=of/{seg}&s=all"),
+            Kind::Children => format!("#tasks?q=tag:=of/{seg}"),
             Kind::Alert => format!("#alerts/{seg}"),
             // ci.js's runs table keys its view with `b` (`bq`); `pr:=` is exact, so #1 is not #10.
             Kind::PrRuns => format!("#infra/runs?bq=pr:={seg}"),
@@ -587,7 +586,7 @@ mod tests {
         assert_eq!(
             both(Kind::Children, "ar-1282"),
             (
-                "#tasks?q=tag:=of/ar-1282&s=all".into(),
+                "#tasks?q=tag:=of/ar-1282".into(),
                 a("tasks", "tag:=of/ar-1282")
             )
         );

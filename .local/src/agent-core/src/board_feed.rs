@@ -3,6 +3,7 @@
 //! field by field. Each side keeps its own behaviour on them (notes-cli counts, hub-core draws);
 //! a side with fields of its own wraps a type here with `#[serde(flatten)]`.
 
+use crate::board_count::BoardCount;
 use serde::{Deserialize, Serialize};
 
 /// A release window's rows still open of the rows it holds (its snapshot plus the interrupts that
@@ -36,8 +37,8 @@ pub struct Project {
     /// `draft` out, whose rows dispatch never starts (stages.md).
     pub stage: Option<String>,
     pub open: usize,
-    /// The agent rows on the board (notes-cli `board::FeedRow::on_agent_board`): the AGENTS
-    /// chip's count, the tiers line's Today.
+    /// The agent rows on the board (notes-cli `board::FeedRow::on_agent_board`): the OPEN
+    /// tile's count, the tiers line's Open.
     pub agent_open: usize,
     /// Open feature epics on the human sheet aimed at a release (`#vX.Y.Z`), and the untagged
     /// ones aimed at none (notes-cli `epics::strip_counts`); standing `<system> to standard`
@@ -50,16 +51,17 @@ pub struct Project {
     /// so no surface formats them. `None` from a notes that predates it: then no line.
     pub tiers: Option<String>,
     /// The open version's release window counted (notes-cli `window::sprint_of`), `None` with
-    /// no window recorded: then its agent board is the rolling Today tier alone.
+    /// no window recorded: then its agent board is the tiers line's Open alone.
     pub sprint: Option<Sprint>,
 }
 
 /// The board's one count, the feed's `totals`: every open row, open or doing, on the human and
-/// agent sheets of every profile, never a Focus, closed or held row (an open row whose `#at/`
-/// date is ahead counts from that date), an epic, nor a parked agent row: `open == agent + human`.
-/// The Overview's Tasks card and the waybar hover's `all lanes` line show `open`; the tiers line's Today,
-/// waybar's `T` and the hub and agent-web Projects strip show `agent`, the agent board dispatch
-/// pulls from (the AGENTS chip's count, never a held row), so no reader counts for itself.
+/// agent sheets of every profile, never a Focus or closed row, an epic, nor a human row held to a
+/// later date or in Waiting: `open == agent + human`. An agent row that cannot start yet is counted,
+/// one held in its sheet's `## Waiting` too, and `board` says why it cannot.
+/// The Overview's Tasks card and the waybar hover's `all lanes` line show `open`; the tiers line's Open,
+/// the bar and the hub and agent-web Projects strip show `agent`, the agent board dispatch
+/// pulls from (the OPEN tile's count), so no reader counts for itself.
 /// `sprint` is the windows of the projects that run sprints summed (the tiers line's Sprint and
 /// waybar's `S`), and `epic_open` and `epic_backlog` every project's feature epics.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -72,15 +74,12 @@ pub struct Totals {
     /// Absent from a notes that predates the split, so 0.
     pub running: usize,
     pub queued: usize,
-    /// The same split over the agent board (`agent`), whose rest is open rows still waiting.
-    pub agent_running: usize,
-    pub agent_queued: usize,
-    /// The agent board's open rows no item has picked up: `agent - agent_running - agent_queued`.
-    /// The Flow rail's backlog node and the Candidates table's total equal this count: hub-core's
-    /// `tasks::preset("backlog")` keeps the same rows, pinned by the shared agent-board fixture.
-    pub backlog: usize,
     pub human: usize,
     pub agent: usize,
+    /// `agent` split into the six groups of [`crate::board_count::count`]: `board.open == agent`.
+    /// The Flow rail's Board node and the bar draw it.
+    /// None from a notes that predates it, which a reader draws as unread, never 0.
+    pub board: Option<BoardCount>,
     pub epic_open: usize,
     pub epic_backlog: usize,
     pub sprint: Sprint,

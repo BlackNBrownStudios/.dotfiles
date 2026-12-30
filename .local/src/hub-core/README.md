@@ -28,7 +28,7 @@ Each module's first `//!` line says what it reads and for which part; this map o
 | Part | Modules |
 |---|---|
 | Overview | `vitals`, `money`, `sites` |
-| Home | `home`, `cards`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `chain`, `briefing`, `parked_asks` |
+| Home | `home`, `cards`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `holder`, `chain`, `briefing`, `parked_asks` |
 | Daily and Reports | `focus`, `outbox`, `intake`, `intake_review`, `intake_dropped`, `reports`, `proposals` |
 | Log | `actions`, `worklog`, `log_bench`, `intake_trace`, `outcomes`, `audit` |
 | Queue | `queue`, `factory`, `item_history`, `queue_verdict`, `jobs`, `holds`, `fleet_switch`, `flow`, `pipeline`, `dispatch_now`, `pass_health` |
@@ -36,9 +36,10 @@ Each module's first `//!` line says what it reads and for which part; this map o
 | Projects | `projects`, `page`, `epics`, `timeline`, `deliverables`, `departments`, `stages`, `project_releases`, `project_lists`, `project_sprints`, `sprint_page`, `version_page`, `space`, `tasks`, `sheet_view`, `board_flow`, `boards` |
 | Releases | `releases`, `release_page`, `release_graph`, `release_lists`, `app_status`, `lanes`, `artifact_store` |
 | Alerts | `alerts`, `alertmanager`, `reds`, `fix_owner` |
-| Infra: machines and pools | `infra`, `machines`, `machine_page`, `host_now`, `host_history`, `unit_exits`, `pool_page`, `workload`, `jobpods`, `kube_proxy`, `prom` |
+| Infra: machines and pools | `infra` (its page module describes the Machines inner tab once, drawn by both hubs), `machines`, `machine_page`, `host_now`, `host_history`, `unit_exits`, `pool_page`, `workload`, `jobpods`, `kube_proxy`, `prom` |
 | Infra: providers | `providers` |
 | Infra: CI | `ci`, `builds`, `run_detail`, `run_page`, `pipelines`, `junit`, `cases`, `main_green`, `class_history`, `flake`, `flake_read`, `flake_watch`, `quarantine`, `red_main` |
 | Costs | `costs`, `burn`, `budget`, `fleet_cost`, `gateway`, `sections`, `service_cpu`, `spend_history`, `spend_work`, `tokens`, `money`, `outbound` |
+| Scorecard | `scorecard` (its page module describes the tab once, its front page the `vitals` rows; the markdown drawer in `view` prints it for the briefing) |
 | Schedules, Settings | `schedules`, `settings`, `settings_page`, `settings_live`, `settings_rows`, `stage_switch`, `app_flags` |
-| Shared by every part | `layout`, `display`, `links`, `reading`, `table`, `count_line`, `text`, `vocab`, `plans`, `areas`, `jsonl`, `kept` |
+| Shared by every part | `layout`, `view`, `display`, `links`, `reading`, `table`, `count_line`, `text`, `vocab`, `plans`, `areas`, `jsonl`, `kept` |

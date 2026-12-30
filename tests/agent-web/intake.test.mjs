@@ -34,7 +34,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url) => { asked.push(url); const b = url.startsWith("/api/flow") ? RAIL : body; return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => b, text: async () => "" }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "triage.js", "settings-live.js", "settings.js", "flow-intake.js", "flow-dispatch.js", "flow-factory.js", "queue.js", "intake.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "triage.js", "settings-live.js", "settings.js", "flow-intake.js", "flow-dispatch.js", "flow-factory.js", "page.js", "queue.js", "intake.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const intakeTab = run("intakeTab");
 

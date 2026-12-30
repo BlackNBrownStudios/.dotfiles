@@ -118,16 +118,16 @@ fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
     let t = top(&mut a);
     assert!(t[0].starts_with("FLOW  reading"), "{t:?}");
     assert!(
-        t[1].starts_with("INBOX -> agent backlog -> up next -> running"),
+        t[1].starts_with("INBOX -> agent board -> up next -> running"),
         "{t:?}"
     );
     assert!(!has(&t, "Bottleneck"), "{t:?}");
-    // `]` walks entry by entry: intake, agent backlog (with dispatch's line), promote, up next.
+    // `]` walks entry by entry: intake, agent board (with dispatch's line), promote, up next.
     for _ in 0..2 {
         press(&mut a, KeyCode::Char(']'));
     }
     let t = top(&mut a);
-    assert!(has(&t, "-> AGENT BACKLOG ->"), "{t:?}");
+    assert!(has(&t, "-> AGENT BOARD ->"), "{t:?}");
     assert!(has(&t, "dispatch: Dispatch paused 2h00m"), "{t:?}");
     for _ in 0..3 {
         press(&mut a, KeyCode::Char(']'));
@@ -508,10 +508,9 @@ fn the_sessions_tab_is_one_row_per_session_with_a_confirm() {
 }
 
 #[test]
-fn enter_opens_the_selected_sessions_detail_and_its_timeline() {
+fn enter_opens_the_selected_sessions_detail() {
     let mut a = app(Tab::Sessions);
     a.handle(Msg::Boards(Box::new(boards())));
-    a.handle(Msg::Forecast(Box::new(forecast::tests::fixture())));
     a.handle(key('j'));
     assert!(!screen(&mut a, 200, 60).contains("DETAIL"));
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
@@ -524,7 +523,7 @@ fn enter_opens_the_selected_sessions_detail_and_its_timeline() {
         assert!(s.contains(want), "{want} missing from\n{s}");
     }
     assert!(!s.contains("3 behind"), "the page's Worktree says it: {s}");
-    assert!(s.contains("TIMELINE"), "{s}");
+    assert!(!s.contains("TIMELINE"), "no forecast draws a timeline: {s}");
     assert!(s.contains("PAGE       reading"), "{s}");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
     assert!(!screen(&mut a, 200, 60).contains("DETAIL"));
@@ -643,14 +642,13 @@ fn the_detail_draws_the_page_for_its_row_and_drops_one_for_a_row_left_since() {
 }
 
 #[test]
-fn the_forecasts_etas_are_the_sessions_rows() {
+fn a_sessions_eta_is_fleet_sessions_own() {
     let mut a = app(Tab::Sessions);
     let mut b = boards();
-    b.watch.state["sessions"][0]["target"] = "hub/dotfiles:8".into();
+    b.watch.state["sessions"][0]["eta"] = "in 3h17m".into();
     a.handle(Msg::Boards(Box::new(b)));
-    a.handle(Msg::Forecast(Box::new(forecast::tests::fixture())));
-    let s = screen(&mut a, 200, 60);
-    assert!(s.contains("late 5h35m"), "the forecast's ETA wins: {s}");
+    let s = screen(&mut a, 240, 60);
+    assert!(s.contains("in 3h17m"), "fleet-sessions' ETA: {s}");
 }
 
 #[test]
@@ -810,25 +808,20 @@ fn logs_work_table_leads_takes_its_keys_and_steps_its_window() {
     a.runner = Arc::new(Fake::default());
     assert!(screen(&mut a, 160, 60).contains("Reading the work..."));
     let today = chrono::Local::now().format("%Y-%m-%dT09:30").to_string();
-    let row = |state: &'static str, what: &str, when: String| hub_core::worklog::Work {
-        state: state.into(),
-        when: Some(when),
-        project: "notes".into(),
-        what: hub_core::display::Shown::name(what),
-        plan: None,
-        kind: None,
-        ci: None,
-        pr: None,
-        url: None,
-        cost: None,
-        slug: None,
-        unproven: false,
+    let row = |status: &str, what: &str, when: String| hub_core::tasks::Row {
+        stage: "done".into(),
+        state: "done".into(),
+        status: Some(status.into()),
+        finished: Some(when),
+        project: Some("notes".into()),
+        title: hub_core::display::Shown::name(what),
+        ..Default::default()
     };
     a.handle(Msg::Work(Box::new(hub_core::worklog::Gathered {
         rows: vec![
             row("failed", "row broke", today.clone()),
-            row("done", "row shipped", today),
-            row("done", "row ancient", "2020-01-02T09:30".into()),
+            row("ok", "row shipped", today),
+            row("ok", "row ancient", "2020-01-02T09:30".into()),
         ],
         ..Default::default()
     })));
@@ -840,9 +833,14 @@ fn logs_work_table_leads_takes_its_keys_and_steps_its_window() {
         "Work leads the tab, under the strip, on a page of its own: {s}"
     );
     a.handle(key('W'));
+    for c in "/status:ok".chars() {
+        a.handle(key(c));
+    }
+    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
+    assert_eq!(a.log_inner, "work", "/ is the table's query");
+    assert_eq!(a.work_table.view.q, "status:ok");
     a.handle(key('f'));
-    assert_eq!(a.log_inner, "work", "f is the table's chip");
-    assert_eq!(a.work_table.view.state, "done");
+    assert_eq!(a.work_table.view.state, "", "Work has no state chips");
     a.handle(key('d'));
     a.handle(key('d'));
     a.handle(key('d'));
@@ -874,7 +872,7 @@ fn hub_tab_actions_opens_logs_actions_inner_tab() {
     a.handle(Msg::Actions(Box::default()));
     let s = screen(&mut a, 160, 60);
     assert!(s.contains("ACTIONS (0)  Enter filters"), "{s}");
-    assert!(s.contains("nothing in the last 24h"), "{s}");
+    assert!(s.contains("Nothing recorded in the last 24h."), "{s}");
     // A retired day-list name opens the list itself, on Day.
     let (t, q) = crate::tabreq::parse("history").unwrap();
     a.handle(Msg::Tab(t, q));
@@ -999,8 +997,8 @@ fn four_opens_the_queue_tab_and_the_overview_counts_the_queue() {
     assert!(
         s.contains("QUEUE  1 running")
             && !s.contains("On a PR")
-            && !s.contains("Ready")
-            && !s.contains("Held")
+            && s.contains("On deck")
+            && s.contains("Held")
             && s.contains("SESSIONS  - reading"),
         "{s}"
     );
@@ -1016,7 +1014,7 @@ fn four_opens_the_queue_tab_and_the_overview_counts_the_queue() {
     // The done chip is done today, and the fixture's item finished weeks before the clock here.
     assert!(
         s.contains(
-            "active 4  needs you 1  running 1  on a PR 0  ready 2  stuck 0  done 0  cancelled 0  all 5"
+            "active 4  needs you 1  running 1  on a PR 0  ready 1  held 2  stuck 0  done 0  cancelled 0  all 5"
         ),
         "{s}"
     );
@@ -1155,7 +1153,7 @@ fn the_queue_tab_reads_candidates_and_p_promotes_through_fleet_dispatch() {
         !ran.iter().any(|c| c.contains("suggest")),
         "the snapshot is read, never a live suggest: {ran:?}"
     );
-    assert!(screen(&mut a, 160, 40).contains("- CANDIDATES (0, 0 auto)"));
+    assert!(screen(&mut a, 160, 40).contains("- CANDIDATES (0 auto)"));
     a.handle(Msg::Candidates(Ok(queuetab::tests::cands())));
     for _ in 0..4 {
         a.handle(key('j'));

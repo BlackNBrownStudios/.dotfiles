@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# agentctl-inbox-triage, answers and session lines: --answer, inbox and session lines, improvement verdicts, the priority rubric and epic proposals.
+# notes inbox-triage, answers and session lines: --answer, inbox and session lines, improvement verdicts, the priority rubric and epic proposals.
 # One of the tests/integ/inbox_triage/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 54 (estimated by test share of the old inbox_triage.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -547,7 +546,7 @@ blocker_and_nice() {
 }
 
 # A systemd unit writes a line on every run, so its second line about one red is no sibling of its first (ar-11563).
-# Line 2 is a dup of line 1, the half route.sh judges; the row's half is notes-cli's (inbox_tests/closest.rs).
+# Line 2 is a dup of line 1, the half the triage model judges (triage/route.rs); the row's half is notes-cli's (inbox_tests/closest.rs).
 @test "session lines: a systemd unit's second line on one red joins the row its first filed, a unit being no session" {
   sheet '- [ ] fix(asks): the watch store-sync-fresh is red again #agent #from/ask-deliver@home.service\n- [ ] fix(asks): store-sync-fresh tripped once more and waits on a call #agent #from/ask-deliver@home.service\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(asks): the watch store-sync-fresh is red again #high #why/runtime-fault #size/s"], "lane": "agent", "goal": "store-sync-fresh reads OK", "check": "the watch reads OK on two probes"}' \
@@ -621,7 +620,7 @@ blocker_and_nice() {
 @test "--priority writes the reason with the priority; an unknown reason, or one of another level, writes nothing" {
   sheet '' '- [ ] the save is slow <!-- id:sc-4 -->\n- [ ] the menu flickers <!-- id:sc-5 -->\n- [ ] the jump is floaty <!-- id:sc-6 -->\n- [ ] the logo is off <!-- id:sc-7 -->\n'
   answer '{"n": 1, "priority": "normal", "why": "fault"}' '{"n": 2, "priority": "high", "why": "upkeep"}' '{"n": 3, "priority": "low", "why": "nope"}' '{"n": 4, "priority": "low"}'
-  run "$TRIAGE" --backlog --priority --project scratch
+  run "$TRIAGE" --priority --project scratch
   assert_success
   assert_output --partial 'priority: tagged 1, left 0, refused 0'
   run tasks
@@ -636,7 +635,7 @@ blocker_and_nice() {
   sheet '' '- [ ] the save is slow #high <!-- id:sc-4 -->\n- [ ] the menu flickers #low #why/upkeep <!-- id:sc-5 -->\n- [/] the plan phase in flight #high <!-- id:sc-6 -->\n- [/] the jump is floaty #normal <!-- id:sc-7 -->\n- [/] the logo is off <!-- id:sc-8 -->\n'
   answer '{"n": 1, "priority": "high", "why": "runtime-fault"}' '{"n": 2, "priority": "low", "why": "upkeep"}' '{"n": 3, "priority": "normal", "why": "fault"}' '{"n": 4, "priority": "low", "why": "upkeep"}'
   answer_call 2 '{"n": 1, "priority": "low", "why": "upkeep"}'
-  run "$TRIAGE" --backlog --priority --reasons --project scratch
+  run "$TRIAGE" --priority --reasons --project scratch
   assert_success
   # the reasoned open row is not asked; the started rows are
   refute grep -q 'menu flickers' "$NOTES_FIXTURE/prompt.1.txt"
@@ -662,7 +661,7 @@ blocker_and_nice() {
 @test "--priority --reasons asks a row answered at another level once more, then writes its own level's closest reason and leaves it unasked" {
   sheet '' '- [ ] the menu flickers #high <!-- id:sc-5 -->\n'
   answer '{"n": 1, "priority": "normal", "why": "fault"}'
-  run "$TRIAGE" --backlog --priority --reasons --project scratch
+  run "$TRIAGE" --priority --reasons --project scratch
   assert_success
   [ "$(wc -l < "$NOTES_FIXTURE/model.log")" -eq 2 ] || fail "asked $(wc -l < "$NOTES_FIXTURE/model.log") times, want 2"
   assert_output --partial 'sc-5 would go #high -> #normal (#why/fault): --reasons keeps a row'"'"'s own priority, written #high #why/runtime-fault'
@@ -670,9 +669,9 @@ blocker_and_nice() {
   assert_output --regexp 'the menu flickers .*#high.*#why/runtime-fault.*id:sc-5|the menu flickers .*#why/runtime-fault.*#high.*id:sc-5'
   refute_output --regexp 'the menu flickers [^<]*#normal'
   # Subsequent nightly passes leave the row unasked.
-  run "$TRIAGE" --backlog --priority --reasons --project scratch
+  run "$TRIAGE" --priority --reasons --project scratch
   assert_success
-  run "$TRIAGE" --backlog --priority --reasons --project scratch
+  run "$TRIAGE" --priority --reasons --project scratch
   assert_success
   [ "$(wc -l < "$NOTES_FIXTURE/model.log")" -eq 2 ] || fail "re-asked on subsequent pass: $(wc -l < "$NOTES_FIXTURE/model.log") calls"
 }
@@ -683,7 +682,7 @@ blocker_and_nice() {
   # sc-4's says normal, so it is asked again and answers a high reason.
   answer '{"n": 1, "priority": "high", "why": "fault"}' '{"n": 2, "priority": "normal", "why": "feature"}'
   answer_call 2 '{"n": 1, "priority": "high", "why": "requested"}'
-  run "$TRIAGE" --backlog --priority --reasons --project scratch
+  run "$TRIAGE" --priority --reasons --project scratch
   assert_success
   assert_output --partial 'priority: tagged 2,'
   grep -qE '^1\. \[sc-4\] \(keeps #high: ' "$NOTES_FIXTURE/prompt.2.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.2.txt")"
@@ -703,7 +702,7 @@ blocker_and_nice() {
   # would fail every night.
   sheet '' '- [ ] the fog is thick #normal #why/feature <!-- id:sc-4 -->\n        - [ ] the dust is thin\n- [ ] the wind is loud\n- [ ] the rain is wet\n- [ ] the rain is wet\n'
   answer '{"n": 1, "priority": "normal", "why": "feature"}' '{"n": 2, "priority": "low", "why": "nope"}'
-  run "$TRIAGE" --backlog --priority --project scratch
+  run "$TRIAGE" --priority --project scratch
   assert_success
   grep -qF '[-] the dust is thin' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
   ! grep -qF 'the rain is wet' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
@@ -718,7 +717,7 @@ blocker_and_nice() {
   sheet '' '- [ ] the menu flickers #high <!-- id:sc-5 -->\n- [ ] the save is slow #normal <!-- id:sc-4 -->\n'
   answer '{"n": 1, "priority": "normal", "why": "fault"}' '{"n": 2, "priority": "high", "why": "runtime-fault"}'
   answer_call 2 '{"n": 1, "priority": "high", "why": "runtime-fault"}'
-  run "$TRIAGE" --backlog --priority --reasons --retag high --project scratch
+  run "$TRIAGE" --priority --reasons --retag high --project scratch
   assert_success
   # the retagged priority is judged again, so only the other row is listed as keeping its own
   grep -qF '[sc-5] the menu flickers' "$NOTES_FIXTURE/prompt.1.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.1.txt")"
@@ -731,7 +730,7 @@ blocker_and_nice() {
 }
 
 @test "--reasons without --priority is refused and asks no model" {
-  run "$TRIAGE" --backlog --reasons
+  run "$TRIAGE" --reasons
   assert_failure 2
   assert_output --partial '--reasons goes with --priority'
   [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "the model was asked"

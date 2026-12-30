@@ -3,6 +3,9 @@
 //! and mark_row. The native verb (add.rs) parses the call and knows the caller, then runs these steps
 //! once; it starts the item at add and settles an overlap with the record they hand back.
 //!
+//! The hold reads the done items before its lock and again under it only when done/ changed (store::done_stamp):
+//! held over that read, the lock kept every queue reader out past its 1 s wait (ar-12129).
+//!
 //! The lock is let go while notes writes the story row, which can be slow: held, a slow notes stalled
 //! every queue reader (ar-5606). Back under the lock, the slug and its owners are checked again, since
 //! another add may have come in meanwhile; a row this add filed stays for dispatch to promote.
@@ -101,10 +104,33 @@ pub(super) const FLAGS: [&str; 41] = [
     "--wake-lib",
 ];
 
-/// How a step ends the add: with an exit it has said, or a failure the caller reports.
+/// How a step ends the add: with an exit it has said, a failure the caller reports, or the row's returned
+/// item (its slug and row) to reopen in place of a new one (returned_work).
 pub(super) enum End {
     Exit(i32),
     Fail(String),
+    Reopen(Promoted),
+}
+
+/// A promote's add that reopens its row's returned item (returned_work): the item, its row, and the tags and
+/// priority the add carried, which the item takes (an `ask:<id>=<options>` tag is the human's answer).
+pub(super) struct Promoted {
+    pub slug: String,
+    pub row: String,
+    pub tags: String,
+    pub priority: String,
+}
+
+/// How many times the hold reads the done items before its lock (Add::past) when done/ changed
+/// meanwhile, before it reads them under the lock: one read takes seconds, and done/ takes a few
+/// hundred items a day, so a second try almost never sees a change (ar-12129).
+const PAST_TRIES: u32 = 3; // mechanism: a bound on retries, no operator choice
+
+/// The hold's read of the done items (Add::past), made before its lock.
+#[derive(Default)]
+struct Past {
+    finished: Option<String>,
+    returned: Option<Promoted>,
 }
 
 impl From<String> for End {
@@ -312,7 +338,7 @@ impl Add<'_> {
         if !why.is_empty() || !self.f("--plan").is_empty() {
             return why;
         }
-        let me = super::add::env("AGENT_QUEUE_ITEM").unwrap_or_default();
+        let me = crate::env_set("AGENT_QUEUE_ITEM").unwrap_or_default();
         if me.is_empty() || me == self.r.slug {
             return why;
         }
@@ -351,7 +377,24 @@ impl Add<'_> {
     /// its board row instead (add_board_hold).
     /// The time it was added.
     fn hold(&self, land_pull: &dyn Fn() -> bool) -> Step<String> {
-        let lock = self.lock()?;
+        // The done history is read before the lock: a board row's read opens every done item
+        // (row_last_done, 1.7 s for 22k at load 10, twice) and held the write lock past a reader's
+        // 1 s wait (ar-12129). It stands while done/ is unchanged under the lock; a change lets the
+        // lock go and reads again, and only past PAST_TRIES is it read under the lock.
+        let mut tries = 0;
+        let (lock, past) = loop {
+            tries += 1;
+            let seen = store::done_stamp(self.dir);
+            let past = self.past();
+            let lock = self.lock()?;
+            if store::done_stamp(self.dir) == seen {
+                break (lock, past);
+            }
+            if tries == PAST_TRIES {
+                break (lock, self.past());
+            }
+            drop(lock);
+        };
         let copies = store::active_copies(self.dir, &self.r.slug);
         if copies.len() > 1 {
             return die(&super::cli::twins(&self.r.slug, &copies));
@@ -360,19 +403,9 @@ impl Add<'_> {
             return die(&format!("already in the queue: {}", self.r.slug));
         }
         owners_held(self.dir, &self.checks())?;
-        // Checked before slug is reused below: an explicit --slug is the same work by name.
-        if !on(self.c, "--repeat") {
-            let text = if self.r.slug_from_text {
-                self.text.as_str()
-            } else {
-                ""
-            };
-            if let Some(why) =
-                addcheck::finished(self.dir, &self.r.slug, text, &self.from, addops::reopened)
-            {
-                eprintln!("agent-queue: {why}");
-                return exit(EX_FINISHED);
-            }
+        if let Some(why) = past.finished {
+            eprintln!("agent-queue: {why}");
+            return exit(EX_FINISHED);
         }
         if self.held_board
             || !self.rows.is_empty()
@@ -380,6 +413,9 @@ impl Add<'_> {
         {
             let rc = self.board_hold(lock)?;
             return exit(rc);
+        }
+        if let Some(p) = past.returned {
+            return Err(End::Reopen(p));
         }
         let takes = format!("{} {}", self.f("--takes"), self.phase_takes());
         let own = waitpath::added(&self.r.slug, self.f("--row"), &self.from, &takes);
@@ -398,6 +434,50 @@ impl Add<'_> {
         }
         drop(lock);
         Ok(clock::utc_z(clock::now()))
+    }
+
+    /// What the done items say of this add: why it is already finished ok (checked before slug is
+    /// reused: an explicit --slug is the same work by name), else the returned item it reopens. None
+    /// read for a slug still active, which the hold refuses (one that left for done/ changed the
+    /// stamp), and no returned item for an add the hold sends to the board, which never reads it.
+    fn past(&self) -> Past {
+        if !store::active_copies(self.dir, &self.r.slug).is_empty() {
+            return Past::default();
+        }
+        let text = if self.r.slug_from_text {
+            self.text.as_str()
+        } else {
+            ""
+        };
+        let finished = (!on(self.c, "--repeat"))
+            .then(|| addcheck::finished(self.dir, &self.r.slug, text, &self.from, addops::reopened))
+            .flatten();
+        let to_board = self.held_board || !self.rows.is_empty();
+        let returned = (finished.is_none() && !to_board)
+            .then(|| self.returned_work())
+            .flatten();
+        Past { finished, returned }
+    }
+
+    /// A promote's row whose newest item went back to it holding what a new item would lose
+    /// (owners::carries_work): that item, which the add reopens instead (reopen_promoted, ar-11992).
+    /// `--repeat` asks for new work, so it files a new one.
+    fn returned_work(&self) -> Option<Promoted> {
+        let row = self.from.strip_prefix("board:")?;
+        if on(self.c, "--repeat") {
+            return None;
+        }
+        let f = owners::row_last_done(self.dir, row)?;
+        let field = |k: &str| store::field(&f, k);
+        // review_pr: a validate item's work is the PR it reviews, kept with its verdict (ar-12008).
+        let work = owners::carries_work(&field);
+        let returned = field("status") == "cancelled" && field("end_reason") == "returned";
+        (returned && work).then(|| Promoted {
+            slug: field("slug"),
+            row: row.to_string(),
+            tags: self.f("--tags").to_string(),
+            priority: self.f("--priority").to_string(),
+        })
     }
 
     /// add_board_hold: an add that is not the queue's to pull, or that waits on a board row, is logged
@@ -714,9 +794,11 @@ impl Add<'_> {
             Ok(p) => p.display().to_string(),
             Err(why) => return die(&why),
         };
+        // The record spawns notes and the wake, and notes waits on its own lock with no bound: past the
+        // lock, so a writer never waits behind them (ar-12129, as a move's does, moveverbs.rs).
+        drop(lock);
         self.recorded(&path)?;
         // The rest writes the board (notes) or starts the item, which takes the lock itself.
-        drop(lock);
         self.written(&path);
         Ok(path)
     }
@@ -796,8 +878,7 @@ impl Add<'_> {
         }
         // A --running --row record is the board's one other door to the queue besides promote
         // (row_door): the promote stage's step on the chain log, with why door=self, so the ledger
-        // counts every row that reached the queue (ar-7277). Under the lock, like item_event: every chain
-        // event line is written by the lock's holder (agent_queue_lock.bats, ar-5532).
+        // counts every row that reached the queue (ar-7277). Past the lock, like item_event (ar-12129).
         if self.running() && !self.f("--row").is_empty() {
             itemevent::chain_event(
                 "promote",

@@ -50,7 +50,7 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => (text ? "text/plain" : "application/json") }, json: async () => json, text: async () => (url.startsWith("/api/builds/joblog") ? "job 5 log: boom" : "FAIL: step 3 exited 1") };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "actions.js", "jobs.js", "ci.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "page.js", "actions.js", "jobs.js", "ci.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const settled = () => new Promise((r) => setImmediate(r));
 const NOW = () => Math.round(Date.now() / 1e3);
@@ -62,7 +62,7 @@ const red = {
 };
 const bdata = (o = {}) => ({
   at: NOW() - 60, stale_after: 1800, rows: [red], errors: [],
-  table: { q: "", state: "", sort: "", dir: "", total: 2, shown: 1, states: [{ name: "all", n: 2 }, { name: "red", n: 1 }], columns: ["started", "state", "repo", "workflow", "branch", "took", "owner", "release", "forge", "event", "title"].map(bcol), facets: [] },
+  table: { q: "", state: "", sort: "", dir: "", total: 2, shown: 1, states: [{ name: "all", n: 2 }, { name: "red", n: 1 }], columns: ["started", "state", "repo", "workflow", "branch", "took", "owner", "release", "title", "forge", "event"].map(bcol), facets: [] },
   ...o,
 });
 const prow = (o = {}) => ({
@@ -87,14 +87,15 @@ const showBuilds = (d = bdata()) => { run("st.tab = 'infra'; st.arg = 'runs'"); 
 const brow = (key) => ({ dataset: { bkey: key }, closest: (sel) => (sel === "tr.br" ? { dataset: { bkey: key } } : null) });
 const BKEY = "github.com|binks|77|2";
 
-test("the CI runs section lists each run's state, owner and the release it ran on", () => {
+test("the CI runs section lists each run's state, owner, the release it ran on and the change it ran", () => {
   showBuilds(bdata({ rows: [red, { ...red, id: 78, release: { project: "binks", tag: "v1.2.0", href: "#releases/apps/binks%2Fv1.2.0" } }] }));
   const b = runs.innerHTML;
   assert.match(b, /<div data-tbl="b"><div id="bld-head"><h2 class="sec" id="sec-runs">Runs <span class="n">1 of 2<\/span><\/h2>/, "the head is its title and the view's count");
   assert.doesNotMatch(b, /ledger older/, "a fresh ledger draws no warn line");
   assert.match(b, /<td><span class="cchip state bad">Red<\/span><\/td><td>binks<\/td><td class="wrap">Tests<\/td>/);
-  assert.match(b, /<td class="muted">agent-3<\/td><td class="muted">-<\/td><\/tr>/, "no release draws a dash");
-  assert.match(b, /<td class="muted"><a href="#releases\/apps\/binks%2Fv1.2.0" title="this release as a pipeline">v1.2.0<\/a><\/td><\/tr>/, "the release links its page");
+  assert.match(b, /<td class="muted">agent-3<\/td><td class="muted">-<\/td><td class="wrap muted"/, "no release draws a dash");
+  assert.match(b, /<td class="muted"><a href="#releases\/apps\/binks%2Fv1.2.0" title="this release as a pipeline">v1.2.0<\/a><\/td><td class="wrap muted"/, "the release links its page");
+  assert.match(b, /<td class="wrap muted" title="fix the gate">fix the gate<\/td><\/tr>/, "the change it ran tells two runs of one workflow apart");
 });
 
 test("WORKFLOW is the name a run pools under, and the run's own arguments stay on its record", async () => {
@@ -150,7 +151,7 @@ test("opening a run reads its log then, and only then; clicking again closes it"
   assert.match(b, /<b>Run<\/b> github.com binks #77 attempt 2/);
   assert.match(b, /<b>PRs<\/b> #12/);
   assert.match(b, /<b>Release<\/b> <a href="#releases\/apps\/binks%2Fv1.2.0">binks v1.2.0<\/a>/);
-  assert.match(b, /<td colspan="11">/, "the detail spans every column, class and release included");
+  assert.match(b, /<td colspan="12">/, "the detail spans every column, class, release and change included");
   fire(runs, "click", { type: "click", target: brow(BKEY) });
   assert.doesNotMatch(runs.innerHTML, /joblog/);
 });

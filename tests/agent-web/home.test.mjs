@@ -47,7 +47,7 @@ Object.defineProperty(ctx, "fetch", { get: () => fetchNow, set: (f) => {
 } });
 // In the page's own order: a script that calls another at load needs it loaded first.
 const page = readFileSync(new URL("../src/index.html", dir), "utf8");
-const scripts = new Set(["kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "actions.js", "table.js", "flow.js", "waiting.js", "home.js", "triage.js", "queue.js"]);
+const scripts = new Set(["kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "actions.js", "table.js", "flow.js", "waiting.js", "home.js", "triage.js", "page.js", "queue.js"]);
 for (const f of [...page.matchAll(/static\/([a-z-]+\.js)/g)].map((m) => m[1]).filter((f) => scripts.has(f))) vm.runInContext(readFileSync(new URL(f === "kb-ui.js" ? "../../web-kit/kb-ui.js" : f, dir), "utf8"), ctx, { filename: f });
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -132,7 +132,7 @@ test("Needs you is the shared table: the columns, the server's chips, the rank a
   assert.match(html, /id="home-need-q" data-tsearch placeholder="search, or kind:ask project:dotfiles -kind:red"/);
   // The kinds are one chip row, not tiles: the kind column already says each row's, so a tile row would say the number twice.
   // The heading states the count, so the `all` chip draws none: the total shows once (ar-11804).
-  assert.match(html, /<div class="seg fseg"><button class="on" data-ts="">all<\/button><button class="" data-ts="Question">Question <span class="n">1<\/span><\/button>/);
+  assert.match(html, /<div class="seg fseg kb-scroll"><button class="on" data-ts="">all<\/button><button class="" data-ts="Question">Question <span class="n">1<\/span><\/button>/);
   assert.equal(html.slice(0, html.indexOf('id="home-need-body"')).match(/<span class="n">2<\/span>/g).length, 1, "the Needs-you count shows once above the table");
   assert.doesNotMatch(html, /id="home-need-tiles"><div class="kb-tiles/);
   assert.match(html, /<th class="n"[^>]*><button class="thsort" data-tsort="rank"[^>]*>rank \^<\/button><\/th>/);

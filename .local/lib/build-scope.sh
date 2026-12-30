@@ -11,15 +11,24 @@
 # Sourcing it has no side effects; bash only (BUILD_ARGV and IDLE_ARGV are arrays). `.local/bin/build-scope`
 # is build_run as a program, for a caller that is not bash.
 
-# What one parallel job of a build holds at its peak, which caps the jobs by the build's memory budget
-# (build_mem_mb). measured: one rustc held at most 3111 MiB in a one-job `cargo test --release -p fleet --no-run` on
-# razer-laptop (rustc 1.99.1; a cold release build of each workspace crate peaked at 2548, fleet), 2026-12-28 (hc-2392).
-# Builds held to 3072 MiB on hp-victus died at 3036 MiB anon that day, seven times.
-BUILD_JOB_MB=3111 # mechanism: a measured peak of one rustc, not an operator choice
+# What one parallel job of a release build holds at its peak, which caps the jobs by the build's memory budget
+# (build_mem_mb). measured: one rustc held at most 3211 MiB in a one-job cold `cargo build --release -p fleet`
+# (rustc 1.100.1, hp-victus's toolchain, on the workstation), 2026-12-29 (hc-2417). It was 3111 on razer's 1.99.1 a day earlier.
+BUILD_JOB_MB=3211 # mechanism: a measured peak of one rustc, not an operator choice
 
-# The room a build that compiles waits for, and so the least its scope is capped at (build_room, build_mem_mb):
-# one job's peak and a tenth for file cache.
+# The room a release build waits for, and so the least its scope is capped at (build_room, build_mem_mb):
+# one job's peak and a tenth for file cache. dotfiles-autopull and the installer build release binaries only.
 BUILD_NEED_MB=$((BUILD_JOB_MB + BUILD_JOB_MB / 10))
+
+# What one rustc of a test build holds at its peak: a test build compiles the lib a second time with its tests and
+# debuginfo, so the fleet crate peaks well above its release build. measured: 4548 MiB in a one-job cold
+# `cargo test --lib --no-run -p fleet` (rustc 1.100.1, workstation), 2026-12-29 (hc-2417); 4105 with --release, 3675
+# with line-tables-only debuginfo. Scopes of 3422 MiB on hp-victus killed it at 3384 MiB anon three times that day.
+BUILD_TEST_JOB_MB=4548 # mechanism: a measured peak of one rustc, not an operator choice
+
+# The room build-run waits for: it runs whatever a session or an ssh caller hands it, `cargo test` among them, so it
+# needs the test peak and a tenth for file cache.
+BUILD_TEST_NEED_MB=$((BUILD_TEST_JOB_MB + BUILD_TEST_JOB_MB / 10))
 
 # What a step that compiles nothing needs: a cargo run with nothing to do, or autopull's cache warm-ups.
 # measured: a cold `fleet-bench kept-step` held 498 MiB RSS on hp-victus, one run, so twice that; `claude-recall stats
@@ -130,10 +139,27 @@ BUILD_SLOT="${DOTFILES_AUTOPULL_BUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/dotfi
 # deploy builds next and keeps the slot between its crates. flock wakes its waiters in no order, so without it each
 # landing's overlay builds (agent-land, two cold agent-core builds each) took the slot ahead of the deploy: razer-laptop,
 # 2026-12-23 21:53 and 22:08, two passes spent their 900s budget waiting behind four landings and left main undeployed
-# (ar-11632). The after round holds no claim: no fast-forward waits on it, and its hour-long builds would hold every
-# landing off. fd 6 for the claim and 5 for a look at it: dotfiles-autopull holds 7 to 9 for its own locks.
+# (ar-11632). The after round never holds this claim: its hour-long builds would hold every landing off (BUILD_NEXT). fd 6 for the claim and 5 for a look at it: dotfiles-autopull holds 7 to 9 for its own locks.
 BUILD_FIRST="${BUILD_SLOT%/*}/build.first"
 BUILD_FIRST_HELD='' # set by build_first in the shell that holds the claim on fd 6; build_slot there takes the slot as its own
+
+# The after round's claim, second to the deploy's: a build_slot told `next` holds it while it waits for the slot, and a build
+# with neither claim that gets the slot lets it go to that one. It is let go once the slot is taken, so an after build that
+# compiles holds nobody off but by the slot, and while it waits for memory, so a build that fits still runs.
+# Why: razer-laptop's hub waited over 35 minutes behind a dozen builds, and every bar read ? (2026-12-29 23:24, ar-12119).
+BUILD_NEXT="${BUILD_SLOT%/*}/build.next"
+BUILD_NEXT_HELD='' # set by build_next in the shell that holds this claim on fd 4
+
+# build_next: take the after round's claim on fd 4 unless this shell holds it, as build_first takes the deploy's; build_next_end lets it go.
+build_next() {
+  [ -z "$BUILD_NEXT_HELD" ] && command -v flock >/dev/null 2>&1 || return 0
+  mkdir -p "${BUILD_NEXT%/*}" && exec 4>>"$BUILD_NEXT" || return 0
+  # mechanism: a guard on a stuck holder, against exclusive holds of an instant
+  flock -w 10 -s 4 && BUILD_NEXT_HELD=1 || { exec 4>&- && return 1; }
+}
+build_next_end() {
+  [ -z "$BUILD_NEXT_HELD" ] || { BUILD_NEXT_HELD='' && exec 4>&-; }
+}
 
 # build_first: take the deploy's claim on fd 6 unless this shell holds it, kept until build_first_end or the shell exits.
 # Run each build under it with 6>&- (bash keeps the claim on a close-on-exec copy meanwhile), so no child left behind
@@ -151,16 +177,24 @@ build_first_end() {
   [ -z "$BUILD_FIRST_HELD" ] || { BUILD_FIRST_HELD='' && exec 6>&-; }
 }
 
-# build_first_wait <secs|''>: in a build_slot that holds the slot, 0 when the deploy holds no claim (or the claim cannot
-# be read); else the slot goes and this waits on the claim, at most <secs>: 74 to take the slot again, 75 past <secs>.
-build_first_wait() {
-  [ -z "$BUILD_FIRST_HELD" ] && [ -r "$BUILD_FIRST" ] || return 0
+# build_claims_wait <secs|''>: in a build_slot that holds the slot, wait on each claim that goes ahead of this build
+# (build_claim_wait): the deploy's, then the after round's. A holder of a claim passes it and every one after it.
+build_claims_wait() {
+  [ -z "$BUILD_FIRST_HELD" ] || return 0
+  build_claim_wait "$1" "$BUILD_FIRST" "the deploy's build" || return
+  [ -n "$BUILD_NEXT_HELD" ] || build_claim_wait "$1" "$BUILD_NEXT" "the hub's build"
+}
+
+# build_claim_wait <secs|''> <claim file> <whose>: 0 when nobody holds the claim (or it cannot be read); else the slot
+# goes and this waits on the claim, at most <secs>: 74 to take the slot again, 75 past <secs>.
+build_claim_wait() {
+  [ -r "$2" ] || return 0
   local rc=0
   {
     flock -n -E 75 5 || rc=$?
     if [ "$rc" -eq 75 ]; then
       flock -u 7
-      echo "waiting for the deploy's build (${BUILD_FIRST/#"$HOME"/\~}), it goes next" >&2
+      echo "waiting for $3 (${2/#"$HOME"/\~}), it goes next" >&2
       rc=0
       if [ -z "$1" ]; then flock -E 75 5 || rc=$?; else flock -w "$(($1 > 0 ? $1 : 0))" -E 75 5 || rc=$?; fi
       # Waited out (or flock failed once the slot was let go): take the slot again.
@@ -168,32 +202,35 @@ build_first_wait() {
     else
       rc=0
     fi
-  } 5<"$BUILD_FIRST"
+  } 5<"$2"
   return "$rc"
 }
 
-# build_slot [secs] [MiB]: hold the host's one build slot on fd 7, with room for <MiB> (build_room), until the calling
+# build_slot [secs] [MiB] [next]: hold the host's one build slot on fd 7, with room for <MiB> (build_room), until the calling
 # (sub)shell exits. The room is read while holding the slot, so no two builds count the same room, and the slot is let
 # go while there is none, so a build that waits for memory never blocks one that fits. Call it in the subshell that runs
 # the build, and run the build itself with 7>&- so a child it leaves behind (an sccache server) cannot hold the slot
 # after it. Says on stderr when it waits, then waits at most <secs> for both (with none: as long as the slot is held,
 # and BUILD_ROOM_SECS for both from the first reading with no room); rc 75 when the slot stayed held, 76 when no room came
-# (build_slot_why). While the deploy holds its claim (build_first), the slot goes to it first. No flock (macOS): no wait
+# (build_slot_why). While the deploy holds its claim (build_first), the slot goes to it first; with next, this build's own
+# claim (build_next) puts it ahead of every other. No flock (macOS): no wait
 # for the slot.
 build_slot() {
   local secs=${1:-} start=$SECONDS left rc said_slot='' said_room=''
   mkdir -p "${BUILD_SLOT%/*}" && exec 7>>"$BUILD_SLOT" || return 1
   while :; do
+    [ "${3:-}" != next ] || build_next
     if command -v flock >/dev/null 2>&1 && ! flock -n 7; then
       [ -n "$said_slot" ] || echo "waiting for the host's build slot (${BUILD_SLOT/#"$HOME"/\~}), another build holds it" >&2
       said_slot=1
       left=$((${secs:-0} - SECONDS + start))
-      if [ -z "$secs" ]; then flock 7 || return 1; else flock -w "$((left > 0 ? left : 0))" 7 || return 75; fi
+      if [ -z "$secs" ]; then flock 7 || return 1; else flock -w "$((left > 0 ? left : 0))" 7 || { build_next_end; return 75; }; fi
     fi
     if command -v flock >/dev/null 2>&1; then
       left=${secs:+$((secs - SECONDS + start))}
-      build_first_wait "$left" || { rc=$? && [ "$rc" -eq 74 ] && continue; return "$rc"; }
+      build_claims_wait "$left" || { rc=$? && [ "$rc" -eq 74 ] && continue; build_next_end; return "$rc"; }
     fi
+    build_next_end
     build_room "${2:-}" && { BUILD_SLOT_HELD=1; return 0; }
     ! command -v flock >/dev/null 2>&1 || flock -u 7
     if [ -z "$said_room" ]; then
@@ -285,13 +322,14 @@ build_argv() {
   BUILD_ARGV=(env CARGO_BUILD_JOBS="$jobs" "${IDLE_ARGV[@]}")
 }
 
-# build_run <wait secs|''> <secs|''> <cmd...>: a build from start to end, in a subshell: build_slot, then <cmd> as build_argv
-# wraps it, under a cap of <secs> when given. rc 75 or 76 when it never started (build_slot_why), else the command's.
+# build_run <wait secs|''> <secs|''> <MiB|''> <cmd...>: a build from start to end, in a subshell: build_slot with room
+# for <MiB> (BUILD_NEED_MB with none), then <cmd> as build_argv wraps it, under a cap of <secs> when given. rc 75 or 76
+# when it never started (build_slot_why), else the command's.
 build_run() (
-  local wait=$1 cap=()
+  local wait=$1 need=$3 cap=()
   [ -z "$2" ] || cap=(timeout "$2")
-  shift 2
-  build_slot "$wait" || exit
+  shift 3
+  build_slot "$wait" "$need" || exit
   build_argv '' "$@" && "${cap[@]}" "${BUILD_ARGV[@]}" 7>&-
 )
 
@@ -304,4 +342,4 @@ idle_argv() {
   if command -v ionice >/dev/null 2>&1; then set -- ionice -c3 -t "$@"; fi
   IDLE_ARGV=(nice -n 19 "$@")
 }
-# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Bash: bootstrap, every cargo build of our Rust tools runs in its scope (autopull's repair build, the installer, pre-push, build-scope), and a build cannot need the binaries it makes | carried by: stays | system: dispatch

@@ -187,7 +187,7 @@ start_lock_item() {
 # start_load_item: reads the queue item into cmd_start's it, and its rh, project and area (store start-load, fleet src/dispatch/startload.rs); returns 1, 2, 4 (the item's PR had merged), 6 (a run of its own is still live) or 7 (a hold of its own is pending) with the reason said
 start_load_item() {
   local out rc=0
-  out=$(settled start-load --watch-wait "${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S}" --harnesses "$HARNESSES" --run-types "$DISPATCH_RUN_TYPES" \
+  out=$(dispatch_store start-load --watch-wait "${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S}" --harnesses "$HARNESSES" --run-types "$DISPATCH_RUN_TYPES" \
     --codex-sessions "$CODEX_SESSIONS" --proc "$DISPATCH_PROC" --host-secs "$_FH_PANEL_SECS" ${resume:+--resume "$resume"} ${session:+--session "$session"} ${key:+--row "$key"} -- "$item") || rc=$?
   [ "$rc" = 0 ] || { [ -z "$out" ] || printf '%s\n' "$out"; exec 7>&-; return "$rc"; }
   it=$out
@@ -195,10 +195,6 @@ start_load_item() {
   project=$(jq -r .project <<<"$it")
   [ -n "$area" ] || area=$(jq -r '.area // empty' <<<"$it")
 }
-
-# resume_thread <item json> <harness> -> "<thread> <rollout>" the item's next run on the harness takes up, or nothing
-# (`store resume-thread`, fleet src/dispatch/routing.rs).
-resume_thread() { route_store resume-thread "$2" <<<"$1"; }
 
 # cloud_routed <item> -- the item is one a Claude cloud session takes (`store cloud-routed`, routing.rs).
 cloud_routed() { dispatch_store cloud-routed "$1"; }
@@ -230,10 +226,10 @@ start_resumed() {
   # A resume is an agent's work only when its item came from a start (it has an origin). With no
   # such item it is the human's own conversation: a scratch send (Prefix+F), a reboot restore of a
   # session they opened, so it gets no @dispatch label. Its item keeps the origin it had (none, or a
-  # scratch send's) unless the caller names one (START_ORIGIN), so origin=resume always means a fleet
-  # item resumed, which keeps its model pin on the next resume or account move (fleet_started,
-  # ar-11643); `by` resume holds no run slot (live_runs).
-  kept=$(jq -r '.origin // empty' <<<"${it:-null}"); [ -n "$kept" ] || agent_work=''; case "${START_ORIGIN:-}:$kept" in : | :scratch) ;; *) kept=$origin ;; esac
+  # scratch send's or the human's own hand) unless the caller names one (START_ORIGIN). A fleet item
+  # resumed records resume, which caller.rs reads as a session (it trusts only hand as the human).
+  # fleet_started (ar-11643) keeps the model pin for run, hand, ask and resume alike; `by` resume holds no run slot (live_runs).
+  kept=$(jq -r '.origin // empty' <<<"${it:-null}"); [ -n "$kept" ] || agent_work=''; case "${START_ORIGIN:-}:$kept" in : | :scratch | :hand) ;; *) kept=$origin ;; esac
   if [ -n "$rh" ]; then
     [ -z "$prompt" ] || { say "start: --prompt resumes a claude conversation, not a $rh thread"; return 2; }
     [ -z "$DISPATCH_SANDBOX_PROFILE" ] || { say "start: $item runs on $rh, which cannot enforce lane sandbox '$DISPATCH_SANDBOX_PROFILE'; nothing started"; return 2; }
@@ -257,7 +253,7 @@ start_resumed() {
   [ -z "$item" ] || { agent-queue set "$item" "${rec[@]}" >/dev/null && agent-queue claim "$item" --sid "$resume" >/dev/null; } ||
     say "restored $session, but could not record it on queue item $item"
   # A resume loads the machine like a fresh start, so it is a `started` event too, its why opening origin=resume
-  # (pending_load counts it; last_run_start reads only origin=run).
+  # (load.rs pending_load counts it; pace.rs last_run_start reads only origin=run).
   local text="resume $resume"; [ -z "$item" ] || text=$(item_headline "$it")
   dispatch_event started "$project" "$text" ${item:+--item "$item"} --to "$server:$session" --why "origin=$origin${model:+ $model}"
   return 0
@@ -289,7 +285,7 @@ start_other_cmd() {
   # A cloud session's model is its environment's, so the map's one entry stands for it.
   [ "$(harness_launcher "$harness")" != claude-cloud ] || model=${model:-cloud}
   # A sandboxed pair model-lane promoted for the item's class runs it directly (direct_why); its tail lands it.
-  [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || ! direct_why "$it" "$harness" "$model" "$verdict" >/dev/null || drc="$harness:$model"
+  [ -z "$(harness_sandbox "$harness")" ] || ! direct_why "$it" "$harness" "$model" "$verdict" >/dev/null || drc="$harness:$model"
   start_brief "$harness" || return
   start_launch gateway-launch --harness "$harness" --model "$model" --direct "$drc" --brief "$brief" || return
   # What the run bills: the source the map names for the harness; a cloud session bills the claude
@@ -347,7 +343,8 @@ start_worker_checks() {
   ! host_lacks_clone "$host" "$cwd" || lacks=1
   dispatch_store start-host-checks --host "$host" --harness "$harness" --cwd "$cwd" --hjson "$hjson" --harnesses "$HARNESSES" \
     --codex-sessions "$CODEX_SESSIONS" ${lacks:+--lacks 1} -- "$item" <<<"$it" || return 2
-  [ "$origin" != hand ] || start_hand_host_check || return 2
+  # A round judged this host as it placed the item (START_VERDICT, set even when empty); any other start is checked here.
+  [ -n "${START_VERDICT+x}" ] || start_hand_host_check || return 2
 }
 
 # start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason, 8 when wt new found no free slot of the repo where it starts
@@ -357,10 +354,10 @@ start_fresh() {
   # A placed start's checkout is the worker's (store start-host-checks), so the lease holder needs none: razer-laptop
   # held the lease with no unity-core clone, and its items failed here for 10h (ar-4554, 2026-12-03).
   [ -n "$cwd" ] && { [ -n "$host" ] || [ -d "$cwd" ]; } || { say "start: no repo to cut a worktree from for $project (--cwd)"; return 2; }
-  origin=${START_ORIGIN:-hand}
-  [ -n "$harness" ] || harness=$(dispatch_store start-harness <<<"$it")
+  origin=$(dispatch_store start-opens --harness "$harness" --origin "${START_ORIGIN:-}" <<<"$it") || return 2
+  harness=${origin%%$'\x1f'*} origin=${origin#*$'\x1f'}
   [ -z "$host" ] || start_worker_checks || return 2
-  # Here or on a worker, a needs:cluster or needs:fleet-ssh item, or one in a repo the forge bot only reads, starts only where the tools lease is, a needs:lease one only on the fleet lease holder (lease_why).
+  # Here or on a worker, a needs:cluster or needs:fleet-ssh item, or one in a repo the forge bot only reads, starts only where the tools lease is (lease_why).
   hwhy=$(lease_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   hwhy=$(workflow_scope_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   # A validate item stacked on an open PR is cut from that PR's head, in that PR's repo (fleet src/dispatch/stack.rs).
@@ -387,10 +384,10 @@ start_fresh() {
   [ -n "$session" ] && { [ "$wrc" -eq 0 ] || session_live "$session" "$server" "$host"; } || { exec 7>&- 8>&-; start_srt_drop "$wrc"; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
   start_mark wt
   size=$(item_size "$it")
-  # A sandboxed run of anything but a canary or a direct one is a trainee's (routing.rs sandbox_why): `trainee:`
+  # A sandboxed run that is not a direct one is a trainee's (routing.rs sandbox_why): `trainee:`
   # marks the row as trained once, counts toward its harness's cap, and its review hand-off reads it;
   # `direct:` marks a direct run the same way, for its landing.
-  trn=''; [ -n "$drc" ] || [ "$harness" = claude ] || [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || trn="$harness:$model"
+  trn=''; [ -n "$drc" ] || [ "$harness" = claude ] || [ -z "$(harness_sandbox "$harness")" ] || trn="$harness:$model"
   local run_on; fleet_hosts >/dev/null; run_on=$(run_host "$host")   # the roster read here, so the subshell inherits it
   start_record "$item" "$server" "$session" "$host" "session=$server:$session" "account=$acct" "origin=$origin" "model=$model" "pin=$pin" "agent=$harness" "routed=$(dispatch_store start-routed "$harness" <<<"$it")" ${size:+"size=$size"} ${run_on:+"host=$run_on"} ${trn:+"trainee=$trn"} ${drc:+"direct=$drc"} ||
     { exec 7>&- 8>&-; return 1; }
@@ -502,6 +499,6 @@ resume_item() {
   [ -n "$item" ] || item=$(agent-queue mine --sid "$resume" --newest 2>/dev/null) || item=''
 }
 
-# lane_pick <slug> <harness> -> model-lane's verdict for a queued Claude item started with no --model, or nothing (fleet src/dispatch/lanepick.rs).
-lane_pick() { dispatch_store lane-pick --floor "$DISPATCH_LANE_FLOOR" ${2:+--harness "$2"} -- "$1"; }
+# lane_pick <slug> <harness> [ahead] -> model-lane's verdict for a queued Claude item started with no --model, or nothing (fleet src/dispatch/lanepick.rs); in a round of picks, the verdicts of the first [ahead] items on stdin are asked beside it and kept for their picks (PICK_SHARE).
+lane_pick() { PICK_SHARE=${PICK_SHARE:-} dispatch_store lane-pick --floor "$DISPATCH_LANE_FLOOR" ${2:+--harness "$2"} ${3:+--ahead "$3"} -- "$1"; }
 # Rust or bash: Rust, `src/dispatch/`; the launch line (harness, account, sandbox) already is (`routing.rs`, `gateway.rs`, `claude_start.rs`), and the tmux and ssh calls stay outside programs the Rust runs by name | carried by: ar-8102 (P28) | system: dispatch

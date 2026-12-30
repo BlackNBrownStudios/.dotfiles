@@ -18,11 +18,12 @@ declare -F fan_out >/dev/null || . "$_FORGE_PR_LIB/fan-out.sh" || return 1   # f
 # so_forgejo_pages and so_branch_prs, which page in bash over so_forgejo_get (in parallel on fan_out, and
 # bounded by since) until P16 moves paging. SO_FORGEJO_ERR says why so_forgejo_auth failed:
 # rc 1 = no token or the read failed (worth a retry), rc 2 = the host is not listed (never called).
-# Seams: SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES.
-# The page size of those bash pages, Forgejo's MAX_RESPONSE_ITEMS (fleet-forge's PAGE is the same 50).
-SO_FORGEJO_PAGE=50
+# Seams: SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES SO_FORGEJO_PAGE.
+# The page size of those bash pages, Forgejo's MAX_RESPONSE_ITEMS (fleet-forge's PAGE is the same 50); a test's
+# smaller one reaches forge-pr through the environment.
+: "${SO_FORGEJO_PAGE:=50}"   # mechanism: Forgejo's MAX_RESPONSE_ITEMS, the page it serves
 # so_forgejo_pr HOST/OWNER/REPO NUMBER - one PR in the `gh pr view --json
-# state,headRefName,headRefOid,body,createdAt,mergedAt,additions,deletions,changedFiles,mergeCommit` shape (headRefName
+# state,headRefName,headRefOid,body,createdAt,mergedAt,closedAt,additions,deletions,changedFiles,mergeCommit` shape (headRefName
 # is `#N`). Why it failed goes to stderr. Fails 3 when the forge says the PR does not exist (a JSON 404
 # while the repo's pull list still reads). The rules and their history: agent-core forge/api.rs Client::pr.
 so_forgejo_pr() { fleet_forge pr "$1" "$2"; }
@@ -33,6 +34,10 @@ so_forgejo_pr() { fleet_forge pr "$1" "$2"; }
 # fails the read, which callers retry as a lost one.
 so_forgejo_checks() { fleet_forge checks "$1" "$2"; }
 
+# so_forgejo_comments HOST/OWNER/REPO NUMBER - the PR's comments, oldest first, in one read (the list takes no page), as gh's
+# comments field reads [{body, createdAt}] (agent-core forge/api.rs Client::comments). A failed page fails the read.
+so_forgejo_comments() { fleet_forge comments "$1" "$2"; }
+
 # so_pr_view <owner/repo#N or N> <checkout> <fields> <jq> -> <jq> over the PR's <fields>, as `gh pr view -q`
 # prints it; fails when its forge cannot be read, 3 when gh says the PR does not exist (so_gh_pr_view).
 # The one forge rule for reading a recorded PR
@@ -41,20 +46,22 @@ so_forgejo_checks() { fleet_forge checks "$1" "$2"; }
 # so_forgejo_checks): gh sees only its GitHub mirror, which has no PRs, so fix-traefik's reap logged
 # "could not read" on every pass for two days (270 lines, 2026-11-08 to 11-10), and agent-queue's pr:
 # holds spent 5,241 failed REST calls on 2026-11-14. There <fields> is fixed: <jq> sees only what
-# so_forgejo_pr gives, plus statusCheckRollup when <fields> names it (else the status read is skipped).
+# so_forgejo_pr gives, plus statusCheckRollup and comments when <fields> names them (else that read is skipped).
 # The forge is so_ref_forgejo's: the one the ref names, else the one the checkout lands on. On Forgejo the
 # PR is the number on that Forgejo remote; else gh reads the repo the ref names, or a bare number from the checkout.
 so_pr_view() {
-  local n=${1##*#} repo pr ci rc=0
+  local n=${1##*#} repo pr ci=null cm=null rc=0
   repo=$(so_ref_forgejo "$1" "$2") || rc=$?
   if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then return 1
   elif [ "$rc" -eq 0 ]; then
     # Authed in this shell, so the token is read once and both reads below carry it (each $(...) is a subshell).
     so_forgejo_auth "$repo" && pr=$(so_forgejo_pr "$repo" "$n" 2>/dev/null) || return 1
-    [[ ",$3," == *,statusCheckRollup,* ]] || { jq -r "$4" <<<"$pr"; return; }
-    ci=$(so_forgejo_checks "$repo" "$(jq -r .headRefOid <<<"$pr")" 2>/dev/null) || return 1
-    # bounded: one PR check summary
-    jq -r --argjson ci "$ci" ".statusCheckRollup = \$ci | $4" <<<"$pr"
+    if [[ ",$3," == *,statusCheckRollup,* ]]; then
+      ci=$(so_forgejo_checks "$repo" "$(jq -r .headRefOid <<<"$pr")" 2>/dev/null) || return 1
+    fi
+    [[ ",$3," != *,comments,* ]] || cm=$(so_forgejo_comments "$repo" "$n" 2>/dev/null) || return 1
+    # On stdin, never --argjson: a PR's comments have no size cap (one argv entry caps at 128 KB).
+    printf '%s\n' "$pr" "$ci" "$cm" | jq -rs ".[0] + ({statusCheckRollup: .[1], comments: .[2]} | with_entries(select(.value != null))) | $4"
   elif [[ "$1" == */*#* ]]; then so_gh_pr_view "$(so_repo_here "$2" "${1%#*}" && echo 1)" "$n" "$3" "$4" -R "${1%#*}"
   else [ -n "$2" ] && (cd "$2" && so_gh_pr_view 1 "$n" "$3" "$4")
   fi
@@ -133,7 +140,7 @@ _so_forgejo_page() { so_forgejo_get "$1" "$2" && echo; }
 # whose head is <sha> was opened or pushed after that commit existed, so it is on a page read, and one opened
 # seconds ago is on page 1. The run's start is no bound: a restarted run that pushes nothing new leaves its PR older.
 # Read to the end, home-config's ten pages were read on every reap that looked for a review item's PR (ar-9665).
-# fleet-dispatch branch_pr reads its item's PR through it.
+# fleet-dispatch store branch-pr (dispatch/takeover.rs) reads its item's PR through it.
 SO_BRANCH_PR_PAGES=10
 SO_BRANCH_PR_SKEW=3600   # covers clock skew between the committing host and the forge
 so_branch_prs() {

@@ -4,7 +4,7 @@ use std::io::Write;
 
 use crate::app::{self, App, Msg, Tab};
 use crate::fit::plain;
-use crate::{forecast, print_releases, read_projects_once, read_runs, reportstab, settingstab};
+use crate::{print_releases, read_projects_once, read_runs, reportstab, settingstab};
 
 /// What `hub --once` was asked for: the tab, its section and the columns to print at.
 #[derive(Clone, Copy)]
@@ -59,9 +59,7 @@ fn once_sessions(a: &mut App, t: Tab, section: Option<&str>) {
     }
     if t == Tab::Sessions && a.sessions_inner == "sessions" {
         let b = a.boards.as_ref().expect("just read");
-        let f = forecast::Forecast::read();
-        a.controls
-            .read(Some(&b.watch.state), Some(forecast::schedule(&f)));
+        a.controls.read(&b.watch.state);
         a.read_sessions_now();
     }
     a.tab = t;
@@ -147,6 +145,7 @@ pub(crate) fn print_own_tab(a: &mut App, o: Once, out: &mut impl Write) -> Optio
         (Some(Tab::Releases), _) => print_releases(a, owned, w, out),
         (Some(Tab::Settings), _) => settingstab::print(section, a.p, w, out),
         (Some(Tab::Schedules), _) => once_schedules(a, w, out),
+        (Some(Tab::Scorecard), _) => once_scorecard(a, w, out),
         _ => return None,
     };
     Some(code)
@@ -195,6 +194,16 @@ fn once_costs(a: &mut App, section: Option<String>) {
     a.open_query(section);
 }
 
+/// Prints the scorecard page as the tab draws it; 1 when a source could not be read.
+fn once_scorecard(a: &App, w: usize, out: &mut impl Write) -> i32 {
+    let c = hub_core::scorecard::read();
+    let (lines, _) = crate::pagedraw::Draw::plain(a.p, w).page(&hub_core::scorecard::page(&c));
+    for l in &lines {
+        let _ = writeln!(out, "{}", plain(l));
+    }
+    i32::from(!c.errors().is_empty())
+}
+
 /// Prints the CI runs status and table; 1 when a source could not be read.
 fn once_runs(a: &App, w: usize, out: &mut impl Write) -> i32 {
     let now = hub_core::jobs::now();
@@ -229,11 +238,8 @@ fn once_jobs(a: &App, w: usize, out: &mut impl Write) -> i32 {
 fn once_schedules(a: &App, w: usize, out: &mut impl Write) -> i32 {
     let paths = hub_core::fleet::Paths::from_env();
     let s = hub_core::schedules::read(&paths, &hub_core::session_actions::System);
-    for l in
-        a.sv.status(&s, a.p)
-            .iter()
-            .chain(&a.sv.table(&s, a.p, w, false))
-    {
+    let d = a.sv.drawn(&s, a.p, w, false);
+    for l in d.top.iter().chain(&d.list) {
         let _ = writeln!(out, "{}", plain(l));
     }
     i32::from(!s.errors.is_empty())

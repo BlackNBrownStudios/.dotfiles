@@ -83,7 +83,6 @@ __pycache__
 # never runs. `termux-style` copies it in on the phone; stowing it into a desktop
 # $HOME would only create a directory nothing reads.
 ^/\.termux$
-^/\.fonts$
 # .config/hypr, waybar, wofi and kitty are deliberately NOT listed: stow and
 # dotfiles-deploy --missing are their one deploy path. A directory listed here gets no
 # link for a new file under it, so it ends up linked by hand. On macOS the Wayland ones
@@ -95,7 +94,6 @@ __pycache__
 ^/\.config/brewfile$
 ^/\.config/firefox$
 ^/\.config/Code$
-^/\.config/Windsurf$
 ^/\.config/cups$
 ^/\.config/unity3d$
 ^/\.config/zoomus\.conf$

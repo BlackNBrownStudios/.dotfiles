@@ -126,7 +126,7 @@ impl App {
             let feed = self.tasks.as_ref().and_then(|t| t.as_ref().ok());
             if self.pv.page_key(&mut self.tv, k, pg, feed, self.page) {
                 self.scroll = 0;
-                self.read_sprint_due();
+                self.read_inner_due();
                 return true;
             }
         }
@@ -476,8 +476,12 @@ impl App {
     }
 
     /// The Work table's keys, and `d` to step its window. A past day in the stepper is the
-    /// window while it is picked, so the first `d` goes back to the window it replaced.
+    /// window while it is picked, so the first `d` goes back to the window it replaced. Work has
+    /// no state chips, as on the web (`status:failed` is a query), so `f` picks none.
     pub(super) fn work_key(&mut self, k: KeyEvent) -> bool {
+        if self.work_table.typing.is_none() && k.code == KeyCode::Char('f') {
+            return true;
+        }
         if self.work_table.typing.is_none() && k.code == KeyCode::Char('d') {
             if self.day.is_some() {
                 self.open_day(None);
@@ -486,7 +490,7 @@ impl App {
             }
             return true;
         }
-        log_table_key::<hub_core::worklog::Work>(&mut self.work_table, &mut self.log_work, k)
+        log_table_key::<hub_core::tasks::Row>(&mut self.work_table, &mut self.log_work, k)
     }
 
     /// The day's keys on Log: `[` and `]` step a day, n and N jump between sections.
@@ -760,7 +764,7 @@ impl App {
     /// side by side, so the printed page waits for the slowest read, not their sum.
     pub fn read_cards_now(&mut self) {
         if let Some(b) = &self.boards {
-            self.controls.read(Some(&b.watch.state), None);
+            self.controls.read(&b.watch.state);
         }
         let runner = self.runner.as_ref();
         let (items, gather) = (self.queue_items(), self.seams.gather);
@@ -1021,10 +1025,9 @@ impl App {
 
     /// The Schedules table's keys. Enter opens the row's pane, or an agentctl row's runner page,
     /// which already says all the pane would.
-    /// The Alerts tab's keys: Left/Right switch the inner tab, `w` shows or folds the ok watches
-    /// (on Watches). On
-    /// Firing, the table's (/ f s S x; a new view shuts the opened row), j/k and the page keys
-    /// move its selection, Enter opens the row under it, `o` its fix PR, `i` its queue item; Esc
+    /// The Alerts tab's keys: Left/Right switch the inner tab, `w` opens Watches. On Firing, the
+    /// table's (/ f s S x; a new view shuts the opened row), j/k and the page keys move its
+    /// selection, Enter opens the row under the table, `o` its fix PR, `i` its queue item; Esc
     /// shuts the row, then clears the view, then is the global Esc. The other inner tabs scroll.
     pub(super) fn alerts_key(&mut self, k: KeyEvent) -> bool {
         if k.modifiers
@@ -1041,9 +1044,8 @@ impl App {
                 self.av.follow = true;
                 return true;
             }
-            // `w` shows or folds the ok watches, on Watches, which opens at its top.
+            // `w` opens Watches at its top.
             KeyCode::Char('w') if !typing => {
-                self.av.ok_watches = !self.av.ok_watches || self.av.on() != "watches";
                 self.av.inner = "watches";
                 self.scroll = 0;
                 self.av.follow = true;

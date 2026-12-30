@@ -2,7 +2,6 @@
 # fleet-sessions queue items (src/sessions/items.rs, facts.rs): the item a session runs, the asks an item holds and
 # the rows an item hands off, joined to a session by id.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
-# shard-seconds: 39 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -111,19 +110,6 @@ load 'common'
     > "$HOME/.agent/queue/running/20261103-100500-side-fix.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -c '[.item.slug, .item.also]' <<<"$output")" = '["hand-fix",["side-fix"]]' ]
-  [ "$(jq -r .item.canary <<<"$output")" = null ]
-  # a running canary eval names itself in item.canary, behind a side item too: the shepherd's takeover closes its
-  # row with no branch check (ar-5878)
-  local c=canary-telemetry-r-1975-2026w50-haiku-ma
-  printf 'slug: %s\nproject: agent-runtime\nmode: oneshot\npriority: low\nfrom: canary\nagent: claude\nqueued: 2026-11-03T10:06:00Z\nsessions: sid-9\n---\nCanary eval\n' "$c" \
-    > "$HOME/.agent/queue/running/20261103-100600-$c.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -c '[.item.slug, .item.canary]' <<<"$output")" = "[\"hand-fix\",\"$c\"]" ]
-  # negative control: a sandboxed lane's item (its canary: id set) is dispatch's to score and close, so no canary here
-  printf 'canary: telemetry-r\n' | cat - "$HOME/.agent/queue/running/20261103-100600-$c.md" > "$HOME/c.md"
-  mv "$HOME/c.md" "$HOME/.agent/queue/running/20261103-100600-$c.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -c '[.item.slug, .item.canary, .item.also]' <<<"$output")" = "[\"hand-fix\",null,[\"side-fix\",\"$c\"]]" ]
 }
 
 @test "end to end: a failed agent-queue read is unreadable and keeps the rows' last cells, never 'no items' (ar-2839)" {

@@ -3,6 +3,7 @@
 //! fact, a settings or flow row) turns private main red from its merge until that row lands. Why: 13716a44 went red
 //! between public #4298, which named aq-pull-plan, and private #92, its row (2026-12-01).
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -38,18 +39,66 @@ const WATCH_SECS: u64 = 30; // mechanism: one fetch and a local merge-tree, abou
 /// The wait for a build's processes to exit after TERM, before KILL.
 const END_SECS: u64 = 10; // mechanism: a guard on a build that ignores TERM
 
-/// The public repo whose landings are checked.
-pub fn repo() -> String {
-    crate::var_or("AGENT_LAND_OVERLAY_REPO", "BlackNBrownStudios/.dotfiles")
+/// The public repo whose landings are checked, unless `AGENT_LAND_OVERLAY_REPO` names another.
+pub const REPO: &str = "BlackNBrownStudios/.dotfiles";
+
+/// The search for the open private PR whose first Item: line names the landing's item, under the owner given.
+pub type Search = Box<dyn Fn(&Ctx, &str) -> Result<Option<String>, String>>;
+
+/// What one gate reads from where it runs: its checkout, the environment and the forge. Read once a landing
+/// (`Conf::from_env`), so a test gives each gate its own and runs them side by side.
+pub struct Conf {
+    /// The public repo whose landings are checked.
+    pub repo: String,
+    /// The private checkout they are checked against.
+    pub private: String,
+    /// The PR's checkout, where agent-land runs.
+    pub dir: String,
+    /// The directory the gate's `overlay.<pid>` goes in.
+    pub root: PathBuf,
+    /// A bats vendor directory tried before the checkout's own.
+    pub vendor: String,
+    pub fetch_timeout: String,
+    pub suite_timeout: String,
+    pub build_timeout: String,
+    /// build-scope's wait for room in the user slice, "" for its own.
+    pub room: String,
+    /// How often the PR is read for a conflict while a build runs.
+    pub watch: Duration,
+    pub search: Search,
+    /// Every line the gate printed, in order.
+    said: RefCell<Vec<String>>,
 }
 
-/// The private checkout they are checked against.
-pub fn private(c: &Ctx) -> String {
-    crate::var_or("AGENT_LAND_OVERLAY_PRIVATE", &c.priv_dir)
-}
+impl Conf {
+    pub fn from_env(c: &Ctx) -> Conf {
+        let cache = crate::var_or("XDG_CACHE_HOME", &format!("{}/.cache", crate::var("HOME")));
+        Conf {
+            repo: crate::var_or("AGENT_LAND_OVERLAY_REPO", REPO),
+            private: crate::var_or("AGENT_LAND_OVERLAY_PRIVATE", &c.priv_dir),
+            dir: ".".into(),
+            root: PathBuf::from(cache).join("agent-land"),
+            vendor: crate::var("AGENT_LAND_OVERLAY_VENDOR"),
+            fetch_timeout: FETCH_TIMEOUT.into(),
+            suite_timeout: SUITE_TIMEOUT.into(),
+            build_timeout: BUILD_TIMEOUT.into(),
+            room: String::new(),
+            watch: watch_tick(),
+            search: Box::new(split::item_pr),
+            said: RefCell::default(),
+        }
+    }
 
-pub fn fetch_timeout() -> String {
-    crate::var_or("AGENT_LAND_OVERLAY_FETCH_TIMEOUT", FETCH_TIMEOUT)
+    /// Prints LINE, kept for `said`.
+    fn say(&self, line: String) {
+        println!("{line}");
+        self.said.borrow_mut().push(line);
+    }
+
+    #[cfg(test)]
+    fn said(&self) -> Vec<String> {
+        self.said.borrow().clone()
+    }
 }
 
 /// The suites the workflow TEXT runs from the public checkout.
@@ -149,10 +198,12 @@ fn new_reds(base: &BTreeSet<String>, head: &BTreeSet<String>) -> Vec<String> {
 /// load. The clones go when this drops, at every end of the gate.
 struct Trees<'a> {
     c: &'a Ctx,
-    private: String,
+    conf: &'a Conf,
     dir: PathBuf,
     vendor: PathBuf,
     suites: BTreeSet<String>,
+    /// The `.local/bin` names the landing adds or deletes (`calls::changed`), read for private callers at every pair.
+    changed: Vec<String>,
     seen: HashMap<(String, String), BTreeSet<String>>,
 }
 
@@ -190,14 +241,14 @@ fn has_bats(v: &Path) -> bool {
 
 impl<'a> Trees<'a> {
     // gate: none
-    fn new(c: &'a Ctx, private: String, suites: BTreeSet<String>) -> Gate<Trees<'a>> {
-        let root = PathBuf::from(crate::var_or(
-            "XDG_CACHE_HOME",
-            &format!("{}/.cache", crate::var("HOME")),
-        ))
-        .join("agent-land");
-        let dir = root.join(format!("overlay.{}", std::process::id()));
-        sweep(&root);
+    fn new(
+        c: &'a Ctx,
+        conf: &'a Conf,
+        suites: BTreeSet<String>,
+        changed: Vec<String>,
+    ) -> Gate<Trees<'a>> {
+        let dir = conf.root.join(format!("overlay.{}", std::process::id()));
+        sweep(&conf.root);
         if dir.exists() && std::fs::remove_dir_all(&dir).is_err()
             || std::fs::create_dir_all(&dir).is_err()
         {
@@ -206,10 +257,11 @@ impl<'a> Trees<'a> {
         }
         let mut t = Trees {
             c,
-            private,
+            conf,
             dir,
             vendor: PathBuf::new(),
             suites,
+            changed,
             seen: HashMap::new(),
         };
         let clone = |from: &str, to: &str| {
@@ -222,11 +274,18 @@ impl<'a> Trees<'a> {
                 &t.path(to),
             ])
         };
-        git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
-            .and_then(|own| clone(&own, "pub"))
-            .and_then(|_| clone(&t.private, "priv"))
-            // gate: none
-            .or_else(|e| fail("overlay", format!("cloning the two trees: {e}")))?;
+        let at = &conf.dir;
+        git(&[
+            "-C",
+            at,
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ])
+        .and_then(|own| clone(&own, "pub"))
+        .and_then(|_| clone(&conf.private, "priv"))
+        // gate: none
+        .or_else(|e| fail("overlay", format!("cloning the two trees: {e}")))?;
         t.vendor = t.bats()?;
         Ok(t)
     }
@@ -238,10 +297,9 @@ impl<'a> Trees<'a> {
     /// The vendored bats of this checkout or the stowed one, else the ones the head's own setup steps vendor.
     // gate: none
     fn bats(&self) -> Gate<PathBuf> {
-        let top = git(&["rev-parse", "--show-toplevel"]).unwrap_or_default();
-        let named = crate::var("AGENT_LAND_OVERLAY_VENDOR");
+        let top = git(&["-C", &self.conf.dir, "rev-parse", "--show-toplevel"]).unwrap_or_default();
         let known = [
-            named,
+            self.conf.vendor.clone(),
             format!("{top}/tests/vendor"),
             format!("{}/tests/vendor", self.c.pub_dir),
         ];
@@ -272,17 +330,18 @@ impl<'a> Trees<'a> {
     fn fetch(&self, r: &str) -> Result<String, String> {
         let own = format!("refs/agent-land/overlay/{}", std::process::id());
         let spec = format!("+{r}:{own}");
+        let private = &self.conf.private;
         self.c
-            .forge_pr(&["fetch", &self.private, &fetch_timeout(), "origin", &spec])?;
+            .forge_pr(&["fetch", private, &self.conf.fetch_timeout, "origin", &spec])?;
         let sha = git(&[
             "-C",
-            &self.private,
+            private,
             "rev-parse",
             "--verify",
             &format!("{own}^{{commit}}"),
         ]);
         // The commit stays in the objects the clones share; the ref is only the read.
-        let _ = git(&["-C", &self.private, "update-ref", "-d", &own]);
+        let _ = git(&["-C", private, "update-ref", "-d", &own]);
         sha
     }
 
@@ -295,7 +354,7 @@ impl<'a> Trees<'a> {
             Ok(sha) => return Ok(sha),
             Err(why) => why,
         };
-        let own = &self.private;
+        let own = &self.conf.private;
         let Ok(sha) = git(&[
             "-C",
             own,
@@ -310,7 +369,7 @@ impl<'a> Trees<'a> {
         };
         let date = git(&["-C", own, "log", "-1", "--format=%cI", &sha])
             .unwrap_or_else(|_| "unknown".into());
-        println!("overlay: fetching private main failed ({why}), so the gate reads the cached origin/main {}, committed {date}", cut(&sha));
+        self.conf.say(format!("overlay: fetching private main failed ({why}), so the gate reads the cached origin/main {}, committed {date}", cut(&sha)));
         Ok(sha)
     }
 
@@ -342,11 +401,16 @@ impl<'a> Trees<'a> {
             // With no link no suite runs, which reads as red.
             let _ = std::os::unix::fs::symlink(&self.vendor, &link);
         }
-        let reds: BTreeSet<String> = self
+        let mut reds: BTreeSet<String> = self
             .suites
             .iter()
             .flat_map(|s| self.suite(s, &rows))
             .collect();
+        reds.extend(calls::missing(
+            &self.dir.join("pub"),
+            &self.dir.join("priv"),
+            &self.changed,
+        )?);
         self.seen.insert(key, reds.clone());
         Ok(reds)
     }
@@ -357,10 +421,7 @@ impl<'a> Trees<'a> {
             return vec![format!("{suite}: missing")];
         }
         let mut cmd = Command::new("timeout");
-        cmd.arg(crate::var_or(
-            "AGENT_LAND_OVERLAY_SUITE_TIMEOUT",
-            SUITE_TIMEOUT,
-        ));
+        cmd.arg(&self.conf.suite_timeout);
         cmd.args(["nice", "tests/vendor/bats-core/bin/bats", "--tap", suite])
             .current_dir(public);
         for key in [
@@ -411,7 +472,10 @@ impl<'a> Trees<'a> {
                         })?;
                 }
                 Err(why) => {
-                    println!("overlay: agent-core at {} builds here: {why}", cut(rev));
+                    self.conf.say(format!(
+                        "overlay: agent-core at {} builds here: {why}",
+                        cut(rev)
+                    ));
                     self.build(rev, &manifest)?;
                     std::fs::rename(self.dir.join("target/debug/agent-core"), &kept)
                         // gate: none
@@ -444,7 +508,7 @@ impl<'a> Trees<'a> {
     fn ci_core(&self, rev: &str) -> Result<PathBuf, String> {
         let mut shas = vec![rev, self.c.head.as_str()];
         shas.dedup();
-        let Some(id) = shas.into_iter().find_map(ci_run) else {
+        let Some(id) = shas.into_iter().find_map(|sha| ci_run(self.conf, sha)) else {
             return Err(format!(
                 "no tests.yml run on {} or the PR's head kept a fleet-bin artifact",
                 cut(rev)
@@ -458,7 +522,7 @@ impl<'a> Trees<'a> {
                 "download",
                 &id,
                 "-R",
-                &repo(),
+                &self.conf.repo,
                 "-n",
                 "fleet-bin",
                 "-D",
@@ -474,22 +538,21 @@ impl<'a> Trees<'a> {
             .map_err(|e| format!("run {id}'s agent-core: {e}"))?;
         super::ctx::out_or_why(Command::new(&core).arg("--version"))
             .map_err(|e| format!("run {id}'s agent-core --version failed: {e}"))?;
-        println!(
+        self.conf.say(format!(
             "overlay: agent-core at {} is tests.yml run {id}'s build of the same inputs, so it builds nothing here",
             cut(rev)
-        );
+        ));
         Ok(core)
     }
 
     /// The build, in the host's one build slot and scope (`build-scope`), whose waiting line shows as it waits; cargo's
     /// own output is kept for the failure.
     fn build(&self, rev: &str, manifest: &str) -> Gate {
-        let limit = crate::var_or("AGENT_LAND_OVERLAY_BUILD_TIMEOUT", BUILD_TIMEOUT);
+        let limit = &self.conf.build_timeout;
         let mut cmd = Command::new(format!("{}/build-scope", self.c.land_bin));
-        let room = crate::var("AGENT_LAND_OVERLAY_ROOM_SECS"); // "" is build-scope's own wait
         cmd.args([
-            &room,
-            &limit,
+            &self.conf.room,
+            limit,
             "sh",
             "-c",
             "exec \"$@\" 2>&1",
@@ -505,7 +568,7 @@ impl<'a> Trees<'a> {
         cmd.env("CARGO_TARGET_DIR", self.dir.join("target"))
             .stdin(Stdio::null())
             .stderr(Stdio::inherit());
-        let (rc, out) = match watched(self.c, ".", watch_tick(), &mut cmd)? {
+        let (rc, out) = match watched(self.c, &self.conf.dir, self.conf.watch, &mut cmd)? {
             Ok(o) => (
                 crate::rc_of(o.status),
                 String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -642,7 +705,16 @@ fn conflict(c: &Ctx, dir: &str) -> Option<String> {
 
 /// `gh ARGS` under the guard, its stdout or why it failed.
 fn gh(args: &[&str]) -> Result<String, String> {
-    super::ctx::out_or_why(Command::new("timeout").arg(CI_TIMEOUT).arg("gh").args(args))
+    #[cfg(test)]
+    if let Some(r) = crate::test_util::calls::answer("gh", &crate::call::strs(args)) {
+        return if r.rc == 0 {
+            Ok(r.out)
+        } else {
+            Err(lastline(&format!("{}{}", r.out, r.err)).to_string())
+        };
+    }
+    let mut cmd = Command::new("timeout");
+    super::ctx::out_or_why(cmd.arg(CI_TIMEOUT).arg("gh").args(args))
 }
 
 /// Whether IDS (`fleet-bin.sh ids`: the machine, then "<input> <git id>" a line, the first the script that lists the
@@ -693,8 +765,8 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
 }
 
 /// The newest tests.yml run on SHA that kept an unexpired `fleet-bin` artifact.
-fn ci_run(sha: &str) -> Option<String> {
-    let repo = repo();
+fn ci_run(conf: &Conf, sha: &str) -> Option<String> {
+    let repo = &conf.repo;
     let runs = gh(&[
         "api",
         &format!("repos/{repo}/actions/workflows/tests.yml/runs?head_sha={sha}&per_page=10"),
@@ -717,38 +789,50 @@ fn ci_run(sha: &str) -> Option<String> {
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
-/// main, and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
+/// main, with each private caller of a `.local/bin` command the tree adds or deletes that the pair lacks (`calls`) as one more red, and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
 /// both ways (the private PR is red against the base too, and the head is green against it) cannot land private first, so
 /// the two land back to back and the line says so. A gate that cannot run (no private checkout, no cached main, a clone or
 /// a fetch of the private PR that failed) refuses with nothing recorded and never passes unchecked.
 pub fn gate(c: &Ctx) -> Gate {
+    checked(c, &Conf::from_env(c))
+}
+
+/// [`gate`] with what it reads from where it runs in CONF.
+fn checked(c: &Ctx, conf: &Conf) -> Gate {
     if !c
         .pr_ref
         .rsplit_once('#')
-        .is_some_and(|(me, _)| me.eq_ignore_ascii_case(&repo()))
+        .is_some_and(|(me, _)| me.eq_ignore_ascii_case(&conf.repo))
     {
         return Ok(());
     }
-    let (pr, private) = (&c.pr, private(c));
-    let suites = suites(&git(&["show", &format!("{}:{WORKFLOW}", c.head)]).unwrap_or_default());
+    let (pr, private, at) = (&c.pr, &conf.private, conf.dir.as_str());
+    let workflow = git(&["-C", at, "show", &format!("{}:{WORKFLOW}", c.head)]);
+    let suites = suites(&workflow.unwrap_or_default());
     if suites.is_empty() {
         // gate: al-overlay-gate
         return die(format!("overlay: {WORKFLOW} at {} names no public/tests/*.bats suite to run against private main", cut(&c.head)));
     }
-    let real = std::fs::canonicalize(&private)
+    let real = std::fs::canonicalize(private)
         .map(|p| p.display().to_string())
         .unwrap_or_default();
-    if real.is_empty() || git(&["-C", &private, "rev-parse", "--show-toplevel"]).ok() != Some(real)
-    {
+    if real.is_empty() || git(&["-C", private, "rev-parse", "--show-toplevel"]).ok() != Some(real) {
         // gate: al-overlay-gate
         return die(format!("overlay: no private checkout at {private}, so #{pr} cannot be checked against private main; land it from a machine that has one"));
     }
     let onto = c.onto();
     // gate: none
-    let base = git(&["rev-parse", "--verify", &format!("{onto}^{{commit}}")])
-        .or_else(|e| fail("overlay", format!("reading {onto}: {e}")))?;
+    let base = git(&[
+        "-C",
+        at,
+        "rev-parse",
+        "--verify",
+        &format!("{onto}^{{commit}}"),
+    ])
+    .or_else(|e| fail("overlay", format!("reading {onto}: {e}")))?;
     let landed = merged(
-        ".",
+        conf,
+        at,
         (
             &format!("#{}", c.pr),
             &onto,
@@ -757,17 +841,17 @@ pub fn gate(c: &Ctx) -> Gate {
         &c.head,
         &base,
     )?;
-    let mut t = Trees::new(c, private, suites)?;
+    let mut t = Trees::new(c, conf, suites, calls::changed(at, &base, &landed)?)?;
     // Both builds, and any wait for the build slot, come before private main is read, so a row that lands meanwhile counts.
     t.core(&base)?;
     t.core(&landed)?;
     let main = t.private_main()?;
     let new = t.new_in((&base, &main), (&landed, &main))?;
     if new.is_empty() {
-        println!(
+        conf.say(format!(
             "overlay: the queue doc suites pass with #{pr} against private main {}",
             cut(&main)
-        );
+        ));
         return Ok(());
     }
     private_first(&mut t, (&base, &landed), &main, &new)
@@ -779,6 +863,7 @@ pub fn gate(c: &Ctx) -> Gate {
 /// said to land it first (#6823 and dotfiles-private#670, ar-11510); the paired private PR is read the same way, merged
 /// with private main, so one behind main no longer reads red on rows main already fixed (ar-11931).
 fn merged(
+    conf: &Conf,
     dir: &str,
     (what, onto, fix): (&str, &str, &str),
     head: &str,
@@ -825,11 +910,11 @@ fn merged(
             format!("committing {what}'s merge with {}: {e}", cut(base)),
         )
     })?;
-    println!(
+    conf.say(format!(
         "overlay: {what} is behind {onto}, so the gate checks it merged with {} ({})",
         cut(base),
         cut(&sha)
-    );
+    ));
     Ok(sha)
 }
 
@@ -838,9 +923,10 @@ fn merged(
 fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[String]) -> Gate {
     let c = t.c;
     let (pr, item, at, reds) = (&c.pr, &c.item, cut(main).to_string(), new.join("; "));
-    let found = origin_owner(&t.private, Forge::Any)
-        .ok_or_else(|| format!("the origin of {} names no owner", t.private))
-        .and_then(|owner| split::item_pr(c, &owner));
+    let conf = t.conf;
+    let found = origin_owner(&conf.private, Forge::Any)
+        .ok_or_else(|| format!("the origin of {} names no owner", conf.private))
+        .and_then(|owner| (conf.search)(c, &owner));
     let found = found.or_else(|why| {
         hold::pair_held(c, &format!("the search for private PRs naming {item}"), "")?;
         // gate: al-overlay-gate
@@ -851,7 +937,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
     })?;
     let Some(ppr) = found else {
         // gate: al-overlay-gate
-        return die(format!("overlay: #{pr} is red against private main {at}, where a private row is missing or one it drops is still listed: {reds}; no open Forgejo .dotfiles-private PR names {item} on its first Item: line, so open one that adds or drops that row, land it (agent-land <N> --repo <owner>/.dotfiles-private --item {item} --partial), then re-run this landing"));
+        return die(format!("overlay: #{pr} is red against private main {at}, where a private row is missing, one it drops is still listed, or a private file still calls a command it deletes: {reds}; no open Forgejo .dotfiles-private PR names {item} on its first Item: line, so open one that adds or drops that row or call, land it (agent-land <N> --repo <owner>/.dotfiles-private --item {item} --partial), then re-run this landing"));
     };
     let (of, n) = ppr.rsplit_once('#').unwrap_or((&ppr, ""));
     let theirs = t.fetch(&format!("refs/pull/{n}/head")).or_else(|why| {
@@ -864,6 +950,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
     // In the gate's own clone, so the shared private checkout gains no objects.
     let fix = format!("merge private main into {ppr}, push, then re-run this landing");
     let theirs = merged(
+        conf,
         &t.path("priv"),
         (ppr.as_str(), "private main", &fix),
         &theirs,
@@ -875,12 +962,17 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
         return die(format!("overlay: #{pr} is red against private main {at} and still red with {ppr} applied: {}; fix {ppr} or this head so the two pass together, then re-run", still.join("; ")));
     }
     if !t.new_in((base, main), (base, &theirs))?.is_empty() {
-        println!("overlay: #{pr} and {ppr} each need the other (a fact checked both ways), so private main is red from this merge until {ppr} lands: land it next (agent-land {n} --repo {of} --item {item}), once its queue doc check has run again against the new public main (dotfiles-land: sync the mirror, push a new head)");
+        conf.say(format!("overlay: #{pr} and {ppr} each need the other (a fact checked both ways), so private main is red from this merge until {ppr} lands: land it next (agent-land {n} --repo {of} --item {item}), once its queue doc check has run again against the new public main (dotfiles-land: sync the mirror, push a new head)"));
         return Ok(());
     }
     // gate: al-overlay-gate
     die(format!("overlay: #{pr} is red against private main {at} until {ppr} lands: {reds}; land it first (agent-land {n} --repo {of} --item {item} --partial), then re-run this landing"))
 }
+
+mod calls;
+
+#[cfg(test)]
+mod flow;
 
 #[cfg(test)]
 mod tests {
@@ -1037,13 +1129,21 @@ mod tests {
         sh(&other, &["push", "-q", "origin", "HEAD:main"]);
         sh(&work, &["fetch", "-q", "origin"]);
         let main = sh(&work, &["rev-parse", "origin/main"]);
-        let got = merged(&work, ("p#1", "private main", "fix it"), &c.head, &main).unwrap();
+        let conf = super::flow::conf(&work, "", s.0.join("cache"));
+        let got = merged(
+            &conf,
+            &work,
+            ("p#1", "private main", "fix it"),
+            &c.head,
+            &main,
+        )
+        .unwrap();
         assert_ne!(got, c.head);
         assert_eq!(sh(&work, &["show", &format!("{got}:g")]), "fixed");
         assert_eq!(sh(&work, &["show", &format!("{got}:f")]), "b");
         // A head that already holds main is read as it is.
         assert_eq!(
-            merged(&work, ("p#1", "private main", "fix it"), &got, &main).unwrap(),
+            merged(&conf, &work, ("p#1", "private main", "fix it"), &got, &main).unwrap(),
             got
         );
     }
@@ -1054,6 +1154,14 @@ mod tests {
         main_moves(&s);
         sh(&work, &["fetch", "-q", "origin"]);
         let main = sh(&work, &["rev-parse", "origin/main"]);
-        assert!(merged(&work, ("p#1", "private main", "fix it"), &c.head, &main).is_err());
+        let conf = super::flow::conf(&work, "", s.0.join("cache"));
+        assert!(merged(
+            &conf,
+            &work,
+            ("p#1", "private main", "fix it"),
+            &c.head,
+            &main
+        )
+        .is_err());
     }
 }

@@ -7,21 +7,27 @@
 pub mod acct;
 pub mod ancestry;
 pub mod ask;
+pub mod ask_local;
 pub mod bench;
 pub mod bench_store;
 pub mod board_keys;
 pub mod budget;
 pub mod call;
 pub mod calls;
+pub mod checkout_work;
 pub mod claude_end;
+pub mod claude_status;
 pub mod clock;
+pub mod close_diff;
 pub mod columns;
+pub mod coord_watch;
 pub mod core_cli;
 pub mod day_log;
 pub mod defaults;
 pub mod dispatch;
 pub mod dispatch_conf;
 pub mod dispatch_constants;
+pub mod docs_cleanup;
 pub mod ere;
 pub mod forge;
 pub mod hash;
@@ -35,18 +41,25 @@ pub mod kept;
 pub mod kinds;
 pub mod land;
 pub mod lane_runs;
+pub mod lessons;
 pub mod links_rules;
 pub mod live_sessions;
 pub mod machine;
 pub mod moved;
 pub mod outcome_rows;
 pub mod outcomes;
+pub mod pane_guard;
+pub mod panel;
 pub mod planlinks;
 pub mod plans;
+pub mod pmap;
 pub mod pr_ci;
 pub mod procs;
+pub mod prompt;
 pub mod promtext;
 pub mod proof;
+pub mod quarantine_expiry;
+pub mod questions;
 pub mod queue;
 pub mod release_state;
 pub mod row_tags;
@@ -54,21 +67,27 @@ pub mod runtypes;
 pub mod sandbox;
 pub mod schedules;
 pub mod session_outcomes;
+pub mod session_registry;
 pub mod sessions;
 pub mod sha1;
 pub mod shepherd;
 pub mod signals;
+pub mod sms;
+pub mod stage_check;
 pub mod stopped_line;
 pub mod store;
 pub mod streaks;
 pub mod switches;
-pub mod test_pick;
+pub mod termux_lease;
 pub mod text;
+pub mod timeline;
 pub mod triage_files;
 pub mod usage;
+pub mod version_notes;
+pub mod voice;
 
-/// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,
-/// so naming it pulls no module into a front's build closure (tests/pick.sh crate_bins).
+/// The usage error (sysexits EX_USAGE), every front's: at the crate root, so naming it pulls in no
+/// other module.
 pub const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
 pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, a lock or a turn that stayed busy
 
@@ -114,6 +133,22 @@ pub(crate) fn output(cmd: &mut std::process::Command) -> std::io::Result<std::pr
     busy_retry(BUSY_BUDGET, || cmd.output())
 }
 
+/// The bash `die` of a front: TOOL's message on stderr, exit 2 (a usage or config error).
+pub(crate) fn die(tool: &str, msg: &str) -> i32 {
+    eprintln!("{tool}: {msg}");
+    2
+}
+
+/// The project registry, None when it cannot be read.
+pub(crate) fn registry() -> Option<project_map::Registry> {
+    project_map::Registry::from_path(&map_path())
+}
+
+/// The project map's path, its variables read through [`var`], so a test's scripted variables reach it.
+pub(crate) fn map_path() -> std::path::PathBuf {
+    project_map::map_path_by(var)
+}
+
 /// A command's exit code and stdout: 1 for one a signal ended, 127 and no output for one that
 /// could not start.
 pub(crate) fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
@@ -124,6 +159,11 @@ pub(crate) fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
         ),
         Err(_) => (127, String::new()),
     }
+}
+
+/// When `p` last changed, None when it cannot be read.
+pub fn mtime(p: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
 /// All of stdin as text for a verb that takes no [`Call`]: an unreadable stdin reads as empty, as `$(cat)`
@@ -167,6 +207,11 @@ pub(crate) fn var_or(k: &str, default: &str) -> String {
     env_set(k).unwrap_or_else(|| default.into())
 }
 
+/// The default a `(NAME, default)` settings table gives `name`, None for a name it does not list.
+pub(crate) fn table_default(table: &[(&str, &'static str)], name: &str) -> Option<&'static str> {
+    table.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
+}
+
 /// A variable as bash's `${NAME:-}` reads it: empty is unset.
 pub(crate) fn env_set(name: &str) -> Option<String> {
     Some(var(name)).filter(|v| !v.is_empty())
@@ -183,6 +228,14 @@ pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
 /// A shell word in single quotes, one word to bash and zsh.
 pub(crate) fn quoted(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// The stdout a verb prints, written whole: a closed pipe is no error.
+pub(crate) fn out(text: &str) {
+    use std::io::Write;
+    let mut o = std::io::stdout().lock();
+    let _ = o.write_all(text.as_bytes());
+    let _ = o.flush();
 }
 
 /// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
@@ -206,11 +259,9 @@ pub mod front {
     #[cfg(feature = "front")]
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
-            "agent-usage" => Some(env!("FLEET_BASH_HASH_AGENT_USAGE")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
             "judge-eval" => Some(env!("FLEET_BASH_HASH_JUDGE_EVAL")),
-            "release-state" => Some(env!("FLEET_BASH_HASH_RELEASE_STATE")),
             _ => None,
         }
     }
@@ -357,12 +408,29 @@ pub mod front {
         main_with(tool, store, &[])
     }
 
+    /// The verb of `verbs` a call `args` runs and the words it gets: the one its first word names
+    /// (`""` for a bare call), else `*`, a tool's default verb, with every word.
+    #[cfg(feature = "front")]
+    fn pick<'a>(
+        verbs: &'a [(&str, Verb)],
+        args: &'a [std::ffi::OsString],
+    ) -> Option<(&'a Verb, &'a [std::ffi::OsString])> {
+        let word = args
+            .first()
+            .map_or(std::ffi::OsStr::new(""), std::ffi::OsString::as_os_str);
+        let named = verbs.iter().find(|(name, _)| word == *name);
+        let named = named.map(|(_, verb)| (verb, args.get(1..).unwrap_or_default()));
+        let any = verbs.iter().find(|(name, _)| *name == "*");
+        named.or_else(|| any.map(|(_, verb)| (verb, args)))
+    }
+
     /// A tool's `main`: `store ...` goes to `store` (what the bash wrappers call, so it never checks
     /// skew: a stale build fails its `--version`, which fleet-node ready and CI read, not every
     /// call); `--version` prints the version line and exits 3 on skew; a verb in `verbs` runs
     /// natively, after the skew check (its port matches the bash it was built beside and no other,
     /// so a stale binary refuses with exit 3 and the rebuild command, never answers from old logic),
-    /// the one named `""` for a bare call; every other call execs the bash entry with the same arguments, so the bash tool runs exactly
+    /// the one named `""` for a bare call, the one named `*` for any call no other verb names (`pick`;
+    /// it may return `ENTRY`); every other call execs the bash entry with the same arguments, so the bash tool runs exactly
     /// as it did when the link pointed at it.
     #[cfg(feature = "front")]
     pub fn main_with(tool: &str, store: fn(&[String]) -> i32, verbs: &[(&str, Verb)]) -> ! {
@@ -401,10 +469,9 @@ pub mod front {
             }
         }
 
-        let word = args.first().cloned().unwrap_or_default();
-        if let Some((_, verb)) = verbs.iter().find(|(name, _)| word == *name) {
+        if let Some((verb, rest)) = pick(verbs, &args) {
             match skew(&dir) {
-                Ok(None) => match verb(&text(args.get(1..).unwrap_or_default())) {
+                Ok(None) => match verb(&text(rest)) {
                     ENTRY => {}
                     rc => std::process::exit(rc),
                 },
@@ -675,7 +742,7 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["fleet-dispatch", "judge-eval", "release-state"] {
+        for other in ["fleet-dispatch", "judge-eval"] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
         assert_eq!(front::bash_hash("fleet-forge"), None);
@@ -692,6 +759,7 @@ mod tests {
         assert!(front::version_line("claude-acct").ends_with(" bash none"));
         assert!(front::version_line("agent-land").ends_with(" bash none"));
         assert!(front::version_line("fleet-sessions").ends_with(" bash none"));
+        assert!(front::version_line("release-state").ends_with(" bash none"));
     }
 
     /// ar-10684: fleet's release profile stays incremental, or a fleet edit rebuilds the whole lib past
@@ -713,6 +781,33 @@ mod tests {
                 body.lines().any(|l| l.trim() == line),
                 "[{table}] must set {line}"
             );
+        }
+    }
+
+    /// Every bin whose source calls `fleet::front` sets `required-features = ["front"]`, or a build
+    /// with no default features (hub-core's) fails on the missing `main`s (#7160's review).
+    #[test]
+    fn every_front_bin_requires_the_front_feature() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let manifest = include_str!("../Cargo.toml");
+        for bin in manifest.split("\n[[bin]]\n").skip(1) {
+            let bin = bin.split("\n[").next().unwrap_or_default();
+            let field = |k: &str| {
+                bin.lines()
+                    .find_map(|l| l.strip_prefix(k)?.trim().strip_prefix('=').map(str::trim))
+                    .map(|v| v.trim_matches('"').to_string())
+            };
+            let (Some(name), Some(path)) = (field("name"), field("path")) else {
+                continue;
+            };
+            let src = std::fs::read_to_string(dir.join(&path)).unwrap();
+            if src.contains("fleet::front::") {
+                assert_eq!(
+                    field("required-features").as_deref(),
+                    Some("[\"front\"]"),
+                    "[[bin]] {name} calls fleet::front, so it needs required-features = [\"front\"]"
+                );
+            }
         }
     }
 }

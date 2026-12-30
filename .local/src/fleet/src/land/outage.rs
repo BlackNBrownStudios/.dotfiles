@@ -33,6 +33,7 @@ use agent_core::forge::remote;
 
 use super::checks::TIMED_OUT;
 use super::cli::NO_ANSWER;
+use super::gate::ctx::{git, run};
 use super::plumb::{lastline, push_why};
 use super::pr::{body_of, gh, gh_text, pr_args, Pr, PR_FLAGS};
 use crate::call::{emit, need, strs, Call};
@@ -125,36 +126,22 @@ fn incidents(status: &str) -> Option<String> {
 
 fn read_incidents() -> Option<String> {
     let bin = crate::var_or("PROVIDER_STATUS_BIN", "provider-status");
-    let out = crate::output(
-        Command::new(bin)
-            .args(["--json", "GitHub"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
-    )
-    .ok()?;
-    incidents(&String::from_utf8_lossy(&out.stdout))
-}
-
-/// git in the cwd: its stdout without the trailing newlines, else the line naming the cause.
-fn git(args: &[&str]) -> Result<String, String> {
-    run_text(Command::new("git").args(args))
+    let (_, out, _) = run(Command::new(bin)
+        .args(["--json", "GitHub"])
+        .stdin(Stdio::null()));
+    incidents(&out)
 }
 
 fn run_text(cmd: &mut Command) -> Result<String, String> {
-    match crate::output(cmd.stdin(Stdio::null())) {
-        Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout)
-            .trim_end_matches('\n')
-            .to_string()),
-        Ok(o) => {
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&o.stdout),
-                String::from_utf8_lossy(&o.stderr)
-            );
-            Err(push_why(text.trim_end_matches('\n')))
-        }
-        Err(e) => Err(e.to_string()),
+    match run(cmd.stdin(Stdio::null())) {
+        (0, out, _) => Ok(out),
+        (_, out, err) => Err(push_why(&both(&out, &err))),
     }
+}
+
+/// A call's stdout then its stderr, one text.
+fn both(out: &str, err: &str) -> String {
+    format!("{out}\n{err}").trim_matches('\n').to_string()
 }
 
 /// Every ruleset that requires checks on `base` lets this caller bypass it (gh's
@@ -356,17 +343,15 @@ fn pick(pr: &Pr, remote: &str, base: &str) -> Result<String, String> {
     }
     let mb = git(&["merge-base", "HEAD", &upstream])
         .map_err(|e| format!("git merge-base HEAD {upstream}: {e}"))?;
+    picked(&pr.n, &pick, &mb)
+}
+
+/// The files PICK names for each tier against the merge-base MB, as [`judge_pick`] lets them stand.
+fn picked(n: &str, pick: &str, mb: &str) -> Result<String, String> {
     let mut files = Vec::new();
     for tier in TIERS {
-        let o = crate::output(Command::new(&pick).args([tier, &mb]).stdin(Stdio::null()))
-            .map_err(|e| format!("the test pick, {tier} tier: {e}"))?;
-        files.extend(judge_pick(
-            &pr.n,
-            tier,
-            o.status.success(),
-            &String::from_utf8_lossy(&o.stdout),
-            &String::from_utf8_lossy(&o.stderr),
-        )?);
+        let (rc, out, err) = run(Command::new(pick).args([tier, mb]).stdin(Stdio::null()));
+        files.extend(judge_pick(n, tier, rc == 0, &out, &err)?);
     }
     Ok(files.join(" "))
 }
@@ -434,17 +419,22 @@ fn first_worker(ssh: &str, slug: &str) -> Result<(String, Vec<String>), String> 
         &crate::var("AGENT_LAND_OUTAGE_WORKERS"),
         &crate::hosts::this_host(),
     );
+    first_of(&found, ssh, slug)
+}
+
+/// The first of FOUND that outage-probe answers yes on, over SSH.
+fn first_of(
+    found: &[(String, Vec<String>)],
+    ssh: &str,
+    slug: &str,
+) -> Result<(String, Vec<String>), String> {
     let probe = |(w, repos): &(String, Vec<String>)| {
-        crate::status(
-            Command::new(ssh)
-                .args([w, "agent-land", "store", "outage-probe"])
-                .args(["--slug", slug, "--"])
-                .args(repos)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null()),
-        )
-        .is_ok_and(|s| s.success())
+        run(Command::new(ssh)
+            .args([w, "agent-land", "store", "outage-probe"])
+            .args(["--slug", slug, "--"])
+            .args(repos)
+            .stdin(Stdio::null()))
+        .0 == 0
     };
     if let Some(w) = found.iter().find(|w| probe(w)) {
         return Ok(w.clone());
@@ -489,22 +479,14 @@ fn run_on_worker(c: &Call, pr: &Pr) -> Result<(String, String), String> {
         if files.is_empty() { "none" } else { files }
     );
     let secs = limit.to_string();
-    let out = crate::output(
-        Command::new(&ssh)
-            .args([&w, "timeout", &secs, "agent-land", "store", "outage-worker"])
-            .args(["--slug", slug, "--pr", n, "--head", head])
-            .args(["--base-sha", bsha, "--files", files, "--"])
-            .args(&repos)
-            .stdin(Stdio::null()),
-    )
-    .map_err(|e| format!("{ssh}: {e}"))?;
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    if !out.status.success() {
-        let rc = out.status.code().unwrap_or(NO_ANSWER);
+    let (rc, out, err) = run(Command::new(&ssh)
+        .args([&w, "timeout", &secs, "agent-land", "store", "outage-worker"])
+        .args(["--slug", slug, "--pr", n, "--head", head])
+        .args(["--base-sha", bsha, "--files", files, "--"])
+        .args(&repos)
+        .stdin(Stdio::null()));
+    let text = both(&out, &err);
+    if rc != 0 {
         return Err(failed_run(n, &w, rc, limit, &text));
     }
     Ok((counted(&text).unwrap_or("").to_string(), w))
@@ -554,7 +536,7 @@ fn recall(pr: &Pr) {
     let n = &pr.n;
     match body_of(pr) {
         Ok(body) => {
-            if let Some(l) = body.lines().find(|l| l.starts_with(MARK)) {
+            if let Some(l) = recalled(&body) {
                 emit(l);
             }
         }
@@ -563,6 +545,11 @@ fn recall(pr: &Pr) {
             api(pr)
         ),
     }
+}
+
+/// The Outage-land line of BODY.
+fn recalled(body: &str) -> Option<&str> {
+    body.lines().find(|l| l.starts_with(MARK))
 }
 
 /// A merge with an Outage-land line had no CI judge it, so one item, held `RECHECK_S`, runs tests.yml on

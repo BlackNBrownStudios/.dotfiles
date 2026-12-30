@@ -140,7 +140,7 @@ baserepo() {
   R="$D/repo"
   mkdir -p "$R/tests/fixtures/settings" "$R/.local/bin" "$R/.config/fleet-dispatch"
   cp "$GATES" "$R/.config/fleet-dispatch/"
-  cp "$LINT" "$R/tests/"
+  cp "$LINT" "$BATS_TEST_DIRNAME/../ratchet_git.py" "$R/tests/"
   cp "$REG" "$R/tests/fixtures/settings/settings.json"
   echo 'a="${OLD_TRIES:-1}"' >"$R/.local/bin/f1"
   # a file with no default, so deleting f1 leaves a listing (an empty one is a broken gate, exit 2)

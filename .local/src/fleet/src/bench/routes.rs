@@ -24,18 +24,19 @@ use std::process::{Command, Stdio};
 /// The `date` triage_shape's watch row carries as a stand-in: 2026-01-01.
 const SHAPE_SINCE: i64 = 1_767_268_800; // mechanism: the same day the alert shape names
 
-/// awk's `[[:space:]]`.
-pub(crate) fn is_space(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r')
-}
+pub(crate) use crate::text::is_space;
 
 /// bash's default IFS, which an unquoted expansion splits on.
 pub(crate) fn is_ifs(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n')
 }
 
-/// `say`: one line to stderr under fleet-bench's prefix, nothing under SAY_QUIET=1.
+/// `say`: one line to stderr under fleet-bench's prefix, nothing under SAY_QUIET=1; under a test script, a line `Script::said` reads.
 pub(super) fn say(msg: &str) {
+    #[cfg(test)]
+    if crate::test_util::calls::said(msg) {
+        return;
+    }
     crate::call::say("fleet-bench", msg);
 }
 

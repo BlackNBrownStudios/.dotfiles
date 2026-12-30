@@ -12,8 +12,6 @@ use crate::land::plumb::lastline;
 use crate::land::verdict::body_mark;
 use crate::queue::store::ACTIVE;
 
-const WORKFLOW: &str = "it changes .github/workflows; check it for a leaked secret, a widened permissions grant or a pull_request_target checkout of the PR head";
-
 /// GitHub's limit on a status description, in characters.
 const DESC_MAX: usize = 140; // limit(fact): GitHub's commit status API
 
@@ -22,41 +20,9 @@ pub fn live(it: &Value) -> bool {
     ACTIVE.contains(&text(it, "state").as_str())
 }
 
-/// Why a GitHub PR that changes .github/workflows waits on a second agent, who checks it for a leaked secret or a
-/// widened grant; None when it changes none. Forgejo runs no .github/workflows. Why: the human, 2026-12-07: CI plumbing
-/// is not core work, so no workflow PR waits on them (the human merge of ar-6896 and ar-7206 is gone); a hold on every
-/// workflow PR had parked three green PRs in a day (ar-7206).
-// gate: al-workflow-gate
-fn workflow_why(c: &Ctx, files: &str) -> Option<&'static str> {
-    let on = c.fj.is_empty() && files.lines().any(|f| f.starts_with(".github/workflows/"));
-    on.then_some(WORKFLOW)
-}
-
-/// Says a workflow change waits on a second agent, before the checks; validate reads the reason. Files that cannot be
-/// read refuse.
-pub fn workflow(c: &Ctx) -> Gate {
-    if !c.fj.is_empty() {
-        return Ok(());
-    }
-    let files = c.files().or_else(|why| {
-        // gate: al-workflow-gate
-        fail(
-            "workflow",
-            format!("could not read #{}'s changed files ({why}); re-run", c.pr),
-        )
-    })?;
-    if workflow_why(c, &files).is_some() {
-        println!("workflow: it changes .github/workflows, so a second agent reviews it");
-    }
-    Ok(())
-}
-
-/// A tier-3 item's PR body carries a real `Review:` line (`body::review`).
+/// The PR body carries a real `Review:` line (`body::review`); the factory definition's `when` says which tiers it holds.
 // gate: al-review-gate
 pub fn gate(c: &Ctx) -> Gate {
-    if c.tier != "3" {
-        return Ok(());
-    }
     if let Err(why) = crate::land::body::review(&c.body) {
         return fail("review", format!("tier-3 item {}: {why}", c.item));
     }
@@ -64,13 +30,9 @@ pub fn gate(c: &Ctx) -> Gate {
     Ok(())
 }
 
-/// Why a PR that is not critical still waits on a second agent, None when it does not: a routine workflow change,
-/// gate-guard's human-only label on it (LABEL in gate-guard, its one home), or a tier-3 item whose slug's salted cksum
-/// is a multiple of REVIEW_SHARE. Unreadable labels: Err and why.
-pub fn why(c: &Ctx, files: &str) -> Result<Option<String>, String> {
-    if let Some(w) = workflow_why(c, files) {
-        return Ok(Some(w.into()));
-    }
+/// The human-only label gate-guard names (LABEL in gate-guard, its one home), when the PR carries it: the land rules'
+/// `gate_label`. Labels that cannot be read: Err and why.
+pub fn gate_label(c: &Ctx) -> Result<Option<String>, String> {
     let labels = c
         .op(
             "pr-view",
@@ -78,35 +40,21 @@ pub fn why(c: &Ctx, files: &str) -> Result<Option<String>, String> {
             &["labels", r#"[.labels[].name] | join(" ")"#],
         )
         .map_err(|e| format!("could not read #{}'s labels ({e})", c.pr))?;
-    if !labels.is_empty() {
-        let mut cmd = Command::new(format!("{}/gate-guard", c.land_bin));
-        let (rc, out, err) = run(cmd.arg("label").stdin(Stdio::null()));
-        if rc != 0 || out.is_empty() {
-            let said = if err.is_empty() { &out } else { &err };
-            return Err(format!("gate-guard label: {}", lastline(said)));
-        }
-        if has_word(&labels.to_lowercase(), &out.to_lowercase()) {
-            return Ok(Some(format!(
-                "the human applied {out}, so it loosens a gate"
-            )));
-        }
-    }
-    if c.tier != "3" {
+    if labels.is_empty() {
         return Ok(None);
     }
-    let share: std::num::NonZeroU32 = c.review_share.parse().map_err(|_| {
-        format!(
-            "REVIEW_SHARE {:?} is no whole number above 0",
-            c.review_share
-        )
-    })?;
-    let sampled = sample(&c.item)? % share == 0;
-    Ok(sampled.then(|| format!("tier 3, one item in {share} sampled for a fresh review")))
+    let mut cmd = Command::new(format!("{}/gate-guard", c.land_bin));
+    let (rc, out, err) = run(cmd.arg("label").stdin(Stdio::null()));
+    if rc != 0 || out.is_empty() {
+        let said = if err.is_empty() { &out } else { &err };
+        return Err(format!("gate-guard label: {}", lastline(said)));
+    }
+    Ok(has_word(&labels.to_lowercase(), &out.to_lowercase()).then_some(out))
 }
 
-/// The item's draw, `cksum <<<"review:<item>"`: salted, apart from dispatch's own samples of the slug (the trainee
-/// gate's tier-3 share, route's model pick).
-fn sample(item: &str) -> Result<u32, String> {
+/// The item's draw for the land rules' `sample`, `cksum <<<"review:<item>"`: salted, apart from dispatch's own samples
+/// of the slug (the trainee gate's tier-3 share, route's model pick).
+pub fn sample(item: &str) -> Result<u32, String> {
     let (_, out, err) = piped(&mut Command::new("cksum"), &format!("review:{item}\n"));
     word(&out, 0)
         .parse()
@@ -179,9 +127,9 @@ fn filed_for(all: &[Value], prefix: &str, ours: &str) -> String {
         .map_or_else(String::new, |it| text(it, "slug"))
 }
 
-/// The head that would merge is SHA, or adds to it nothing but git's own merges of the base (catch_up's clean merges),
-/// so a verdict on SHA still reads its diff. A merge the author resolved by hand is not covered: a pass or a fail on
-/// SHA does not carry to it, and a new validate item reviews it (ar-11515).
+/// The head that would merge is SHA, or adds to it nothing but merges of the base that leave SHA's diff as it was
+/// (`ancestry::adds_only_merges`: git's own, or a hand resolution that changes no file the review read). Any other
+/// merge is not covered: a pass or a fail on SHA does not carry to it, and a new validate item reviews it (ar-11515).
 pub fn covers(c: &Ctx, head: &str, sha: &str) -> bool {
     !sha.is_empty() && (head.starts_with(sha) || adds_only_merges(".", "HEAD", sha, || c.onto()))
 }
@@ -511,18 +459,6 @@ mod tests {
 
     fn v(s: &str) -> Value {
         json::parse(s).unwrap()
-    }
-
-    #[test]
-    fn only_a_github_workflow_change_waits_on_a_second_agent() {
-        let mut c = Ctx::default();
-        assert_eq!(
-            workflow_why(&c, "a\n.github/workflows/ci.yml"),
-            Some(WORKFLOW)
-        );
-        assert_eq!(workflow_why(&c, "docs/.github/workflows/ci.yml"), None);
-        c.fj = "h/o/r".into();
-        assert_eq!(workflow_why(&c, ".github/workflows/ci.yml"), None);
     }
 
     #[test]

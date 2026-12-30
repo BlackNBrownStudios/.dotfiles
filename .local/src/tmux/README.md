@@ -22,7 +22,7 @@ and `tests/unit/panel_lib.bats` enforce it, so a panel that skips the convention
 | `projects.sh` | `Prefix+p` | Full screen, like `Prefix+g`. Every profile's projects, main ones first (drafts behind `d`), each with its stage, open count and urgent count. The selected project's card and open rows show on the right (`hub --once --tab 'projects <profile>/<name>'`); `ctrl-/` moves the preview below, hides it, brings it back. `1`-`9`, Enter or `o` opens that project's rows under its card on the hub Projects tab (`hub tab projects <profile>/<name>`), where its tasks are added, moved, edited, rewaved and closed. `e` opens the sheet in the hub notes nvim (`tmx open hub <sheet>`). `a`, `g` and `c` reach the repo the project lives in (`project_repo_path`, project-map.json): its agents (`agent-panel --query`), its session (`sessionizer.sh <repo>`), or a new Claude in a fresh worktree (`wt new --claude`); a notes-only project says it has no repo. `n` new, `s` stage, `x` archive. `/` searches. Also nvim `<leader>np`. |
 | `fleet.sh` | `Prefix+C-g` | The headless layer `agent-panel` structurally cannot see: agentctl runners, sentinel watches, pending asks, and agents living in OTHER sessions (agent-panel only finds agents owning a pane in the current session). It is the place to act (start, stop or restart a runner, answer an ask, open a journal); the hub board shows the same runners, watches and asks read-only, so it stays. |
 | `hub` | `Prefix+i` (Home tab), window `hub:board` | Every hub board as one Rust app (`.local/src/hub-tui`), a tab per board in `hub_core::layout` order (`hub tabs` lists them; the TUI digits skip Daily, which `hub tab daily` opens, see the hub-tui README Keys table). `Prefix+i` lands on the Home tab: it runs `tmx board` (`hub tab home`, then `tmx goto hub hub:board`), which rebuilds the window if it was killed. Digits inside reach the other tabs. `q` in hub closes the window and shows the one before it. The board's data is written by systemd timers (`fleet-state.timer` runs `fleet-sessions tick` every minute, `day-log.timer` runs `day-log snapshot` every 5), so nothing depends on the window being open. Usage, keys and troubleshooting: `.local/src/hub-tui/README.md` |
-| `claude-status.sh` | Status bar | Shows Claude agent status in tmux status line |
+| `claude-status` | Status bar | Agent status in the tmux status line: a fleet crate front, `.local/src/fleet/src/claude_status.rs` |
 
 ## Keys
 
@@ -389,7 +389,7 @@ breaking all three at once.
 
 An idle prompt is not a claim. `wt new --detach` opens a session at a prompt, and an agent that works in the tree from its own window never closes it. `gc` closes a worktree's session through `tmux-close` when every pane is dead or a shell with no child, no client is attached, nothing was typed, printed or attached for `WT_IDLE_DAYS` (1), and neither a running queue item nor a park names it. Then it judges the tree again: landed work is reaped, unlanded work is `held`. `wt gc -n` lists these as `would close`.
 
-Two shapes are not work, so they never make a tree `held`: a submodule left on an older commit its remote has, and srt placeholders, the empty files (`.profile`, `.mcp.json`, `.idea` ...) that srt (sandbox-runtime) makes as bwrap mount points and leaves behind when it dies uncleanly. The placeholder names are read from srt's own package; `reap` and a recycle delete placeholders before git removes or switches the tree.
+Three shapes are not work, so they never make a tree `held`: a submodule left on an older commit its remote has, a submodule cloned but never checked out whose commit its remote has (a recycle checks it out), and srt placeholders, the empty files (`.profile`, `.mcp.json`, `.idea` ...) that srt (sandbox-runtime) makes as bwrap mount points and leaves behind when it dies uncleanly. The placeholder names are read from srt's own package; `reap` and a recycle delete placeholders before git removes or switches the tree.
 
 A plain file in `~/.worktrees` is not listed at all. `wt new` creates a tree (or recycles an idle agent-N in place) and its session claims it at once, so `created` and `recycled` are moments, not states gc can see. The picker and `wt --list` still show their own work column (`dirty`, `unlanded`, `reapable`), not these words.
 
@@ -513,7 +513,7 @@ Under zsh, write `${c}` rather than `$c` before a colon in a refspec: `$c:r` is 
 
 ## Status Line Integration
 
-`claude-status.sh` runs every 3 seconds to display agent status:
+`claude-status` runs every 3 seconds to display agent status:
 - `!n` = n waiting on you: Home's Needs you figure (`hub-figure needs_headline`: questions, your turn, blocked, to do), the one count the hub, phone and this bar share; `!?` when Home cannot be read. The Prefix y panel lists only the asks and dialogs it can answer, so its header count is smaller
 - `~n` = working (n agents)
 - `✓n` = idle between turns (n agents). This is the live `activity`, not the delivery `bucket`: a session that is idle here can still be NEEDS or STALLED in `fleet-sessions` (vocabulary: `.local/src/docs/fleet-states.md`)

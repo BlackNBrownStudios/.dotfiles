@@ -43,17 +43,6 @@ impl App {
         }
     }
 
-    /// fleet-bench writes no file to watch, so the Sessions tab reads it on the tick, and only
-    /// while it is shown: each read is a `fleet-bench forecast --json` over the progress history.
-    pub fn read_forecast(&mut self) {
-        if self.forecast_read.want() {
-            let tx = self.tx.clone();
-            std::thread::spawn(move || {
-                let _ = tx.send(Msg::Forecast(Box::new(Forecast::read())));
-            });
-        }
-    }
-
     /// The Costs tab reads on entering, on `r`, on a new token snapshot (`Msg::TokenFiles`) and
     /// on the tick while it is shown, at most every `COSTS_REFRESH`: its other sources have no
     /// file to watch.
@@ -76,6 +65,9 @@ impl App {
             Tab::Settings if !tick || self.polls.settings.due(SETTINGS_REFRESH) => {
                 self.read_settings()
             }
+            Tab::Scorecard if !tick || self.polls.scorecard.due(SCORECARD_REFRESH) => {
+                self.read_scorecard()
+            }
             _ => {}
         }
     }
@@ -89,6 +81,23 @@ impl App {
                 let _ = tx.send(Msg::Settings(Box::new(crate::settingstab::read(
                     runner.as_ref(),
                 ))));
+            });
+        }
+    }
+
+    /// The Scorecard tab reads on entering, on `r`, and on the tick while it is shown once
+    /// `SCORECARD_REFRESH` has passed: fleet-bench writes no file to watch.
+    pub fn read_scorecard(&mut self) {
+        if self.polls.scorecard.read.want() {
+            let (tx, runner) = (self.tx.clone(), self.runner.clone());
+            std::thread::spawn(move || {
+                let s = hub_core::scorecard::of(
+                    runner.as_ref(),
+                    hub_core::vitals::bench(),
+                    hub_core::kept::read::<hub_core::agent_lanes::Lanes>(),
+                    jobs::now(),
+                );
+                let _ = tx.send(Msg::Scorecard(Box::new(s)));
             });
         }
     }
@@ -798,17 +807,14 @@ impl App {
         }
     }
 
-    /// The shown Sessions inner tab's read, and only its: the sessions and their forecast, the
+    /// The shown Sessions inner tab's read, and only its: the sessions, the
     /// runners (or the open runner's page), or the shepherd's ledger.
     pub fn read_sessions_shown(&mut self) {
         match self.sessions_inner {
             "runners" => self.read_fleet_shown(),
             "shepherd" => self.read_shepherd(),
             "lanes" => self.read_lanes(),
-            _ => {
-                self.read_forecast();
-                self.read_sessions();
-            }
+            _ => self.read_sessions(),
         }
     }
 
@@ -1116,7 +1122,7 @@ impl App {
         }
         self.open_wanted();
         self.want_proj_page();
-        self.read_sprint_due();
+        self.read_inner_due();
     }
 
     /// The rows and the cards are read through `notes board --json` (hub_core::tasks) and
@@ -1365,7 +1371,7 @@ impl App {
             self.read_deliverables_due();
             self.read_ladder_due();
             self.read_coverage_due();
-            self.read_sprint_due();
+            self.read_inner_due();
         }
     }
 
@@ -1443,7 +1449,7 @@ impl App {
             });
         }
     }
-    /// Sessions' Lanes: fleet-bench's canary grades joined with its real work. The answer is
+    /// Sessions' Lanes: fleet-bench's real work by harness and model. The answer is
     /// kept for `Lanes`' `Kept::KEEP_SECS`, so most of these reads are a file read.
     pub fn read_lanes(&mut self) {
         if self.polls.lanes.read.want() {

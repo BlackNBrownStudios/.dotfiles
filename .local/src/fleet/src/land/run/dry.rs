@@ -60,7 +60,7 @@ impl Land {
     /// no PR URL; with none of them it cannot tell the PR's repo and skips it. An item with no PR yet has nothing to
     /// gate. It runs on this landing as the real one has it after its first read, and leaves the landing as it found it:
     /// a ref under a moved repo's old name is this repo (ar-8457), and a superseded PR is no second one (ar-8808).
-    fn dry_repo(&mut self) -> Gate<String> {
+    pub(super) fn dry_repo(&mut self) -> Gate<String> {
         if self.c.of("pr").is_empty() && self.c.of("state") != "done" {
             return Ok(String::new());
         }
@@ -92,6 +92,7 @@ impl Land {
 
     fn dry_values(&self) -> HashMap<&'static str, String> {
         let (c, k) = (&self.c, &self.k);
+        let ov = overlay::Conf::from_env(c);
         let sup = match self.sup.as_str() {
             "" => String::new(),
             sup => format!(", or replace closed #{sup} (--supersedes: #{sup} is the item's and opened before #{} merged; the record drops it from the item's pr:)", c.pr),
@@ -114,11 +115,10 @@ impl Land {
             ("queued", k.queued_poll.to_string()),
             ("outagewait", k.outage_wait.to_string()),
             ("trailer", base::TRAILER.into()),
-            ("ovrepo", overlay::repo()),
+            ("ovrepo", ov.repo),
             ("ovflow", overlay::WORKFLOW.into()),
-            ("ovpriv", overlay::private(c)),
-            ("ovfetch", overlay::fetch_timeout()),
-            ("share", c.review_share.clone()),
+            ("ovpriv", ov.private),
+            ("ovfetch", ov.fetch_timeout),
             ("queuepoll", k.queue_poll.to_string()),
             ("redwait", k.red_main_wait.to_string()),
             ("tempfail", crate::EX_TEMPFAIL.to_string()),
@@ -157,7 +157,6 @@ impl Land {
                 ("verdict", !c.verdict.is_empty()),
                 ("review", true),
                 ("loose", whole && !c.of("plan").is_empty()),
-                ("workflow", on_gh),
                 ("pin", true),
                 ("quarantine", whole),
                 ("shape", true),
@@ -269,7 +268,6 @@ mod tests {
                 "item-line",
                 "head",
                 "review",
-                "workflow",
                 "pin",
                 "quarantine",
                 "shape",
@@ -292,10 +290,10 @@ mod tests {
                 "plan"
             ]
         );
-        assert!(out[14].starts_with("merge: gh pr merge 42 "), "{}", out[14]);
-        assert_eq!(out[21], "item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok");
+        assert!(out[13].starts_with("merge: gh pr merge 42 "), "{}", out[13]);
+        assert_eq!(out[20], "item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok");
         assert_eq!(
-            out[22],
+            out[21],
             "board: notes ptask dotfiles --owner agent done ship it --proof pr:42"
         );
         // the one call is the watch read, which writes nothing

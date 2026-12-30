@@ -13,7 +13,7 @@ use agent_core::parked::{self, Parked};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-fn base_name(file: &Path) -> String {
+pub(crate) fn base_name(file: &Path) -> String {
     file.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
@@ -422,7 +422,7 @@ fn say_left(env: &Env, left: usize) {
 }
 
 /// `unpark --all`: every ledger this verb owns (why=park), taken from the shared wake budget; a
-/// preempt, a pr park or another owner's is left to it.
+/// pr park or another owner's is left to it.
 fn unpark_all(c: &Ctx, env: &Env) -> i32 {
     let (mut rc, mut n, mut left, mut refused) = (0, 0usize, 0, false);
     let mut owned = Vec::new();
@@ -432,7 +432,6 @@ fn unpark_all(c: &Ctx, env: &Env) -> i32 {
         let (k, text) = (base_name(&f), fs::read_to_string(&f).unwrap_or_default());
         let owner = match parked::get(&text, "why") {
             "" | "park" => None,
-            "preempt" => Some(format!("{k} (preempt: fleet-dispatch resumes it)")),
             "pr" => Some(format!(
                 "{k} (pr {}: fleet-dispatch resumes it on its merge or red)",
                 parked::get(&text, "pr")

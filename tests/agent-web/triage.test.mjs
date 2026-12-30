@@ -92,7 +92,7 @@ const row = (h, text) => h.split("<tr").find((r) => r.includes(text));
 
 test("the inbox is the shared table: its bar, sortable headers, state tiles, and each line's project, source, age, why held and kept answer", async () => {
   const h = await shown();
-  assert.doesNotMatch(h, /<h2/, "the rail's panel head names it; the panel draws no head of its own");
+  assert.doesNotMatch(h.replace(/<dialog[^]*?<\/dialog>/g, ""), /<h2/, "the rail's panel head names it; the panel draws no head of its own (the Filters sheet's title is the kit's)");
   assert.match(h, /<div data-tbl="i">/, "its view keys are the i-prefixed ones");
   assert.match(h, /id="qi-q" data-tsearch placeholder="search, or project:dotfiles/, "a search box that takes key:value filters");
   assert.match(h, /data-ts="held"[^>]*><span class="tl">held<\/span><span class="tv">1<\/span>/, "a state tile per chip");
@@ -233,8 +233,8 @@ test("Propose runs the dry run, and a part the review could not read says so abo
   await shown();
   await click("propose");
   assert.deepEqual(posts, [["/api/action/intake-propose", { confirm: true }]]);
-  run(`tri.data = Object.assign({}, tri.data, { errors: [{ role: "note", text: "agentctl-inbox-triage --report --json: no such command" }] }); tri.render();`);
-  assert.match(panel.innerHTML, /<div class="kb-card err">not read: agentctl-inbox-triage --report --json: no such command<\/div>/);
+  run(`tri.data = Object.assign({}, tri.data, { errors: [{ role: "note", text: "notes inbox-triage --report --json: no such command" }] }); tri.render();`);
+  assert.match(panel.innerHTML, /<div class="kb-card err">not read: notes inbox-triage --report --json: no such command<\/div>/);
 });
 
 

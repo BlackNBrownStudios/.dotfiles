@@ -30,7 +30,7 @@ source_untraced() {
 }
 
 FLEET="$REPO_ROOT/.local/src/tmux/fleet.sh"
-STATUS_SH="$REPO_ROOT/.local/src/tmux/claude-status.sh"
+STATUS_BIN="$REPO_ROOT/.local/bin/claude-status"
 EDITOR_SH="$REPO_ROOT/.local/src/tmux/editor.sh"
 AGENT_ASK="$REPO_ROOT/.local/bin/agent-ask"
 ASK_RESUME="$REPO_ROOT/.local/bin/ask-resume"
@@ -66,7 +66,7 @@ FLEET_HOSTS_LIB="$REPO_ROOT/.local/lib/fleet-hosts.sh"
 AGENT_STORE_LIB="$REPO_ROOT/.local/lib/agent-store.sh"
 FLEET_INVENTORY=/nonexistent/fleet-inventory.yml
 unset FLEET_HOSTS_JSON
-export FLEET NOTES_ROLL STATUS_SH EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_RENDER_LIB MERGE_PROOF_LIB GIT_RELEASE_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB PLAN_PHASES_LIB FLEET_HOSTS_LIB AGENT_STORE_LIB FLEET_INVENTORY
+export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_RENDER_LIB MERGE_PROOF_LIB GIT_RELEASE_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB PLAN_PHASES_LIB FLEET_HOSTS_LIB AGENT_STORE_LIB FLEET_INVENTORY
 
 # store-sync --bg forks with setsid, out of the test's process tree, so a fork outlives its bats run
 # (ar-4050): every sync runs in the foreground, and store_sync.bats tests the fork with =0. A suite
@@ -80,8 +80,8 @@ unset AGENT_STORE_HOOK
 # so a suite that calls sandbox_home writes them inside $SANDBOX.
 export SETTINGS_REGISTRY="$TESTS_DIR/fixtures/settings/settings.json"
 # The factory definition (~/.config/agentctl/factory, private): `notes ingest record` refuses every chain write
-# without its pipeline, so every suite reads the public fixture, which flow_registry.bats and
-# factory_definition.bats keep equal to the private file.
+# without its pipeline and agent-land stops without its gates, so every suite reads the public fixture, which
+# flow_registry.bats and factory_definition.bats keep equal to the private file.
 export AGENT_FACTORY_DIR="$TESTS_DIR/fixtures/factory/factory"
 unset SETTINGS_OVERRIDES SETTINGS_HISTORY SETTINGS_NOW
 
@@ -139,7 +139,7 @@ sandbox_tool_files() {
   # publish there as a side effect, and on the workstation it exists. A test that wants the
   # files makes this directory itself.
   export PROM_TEXTFILE_DIR="$SANDBOX/textfile"
-  # fleet-bench answers kpi, rules and ledger from its last run (kept.sh), while a test changes the fixtures between two
+  # fleet-bench answers kpi, rules and ledger from its last run (src/bench/native/kept_run.rs), while a test changes the fixtures between two
   # reads: every read runs now, and a test of a kept read turns it on for its own case.
   export BENCH_KEPT_MAX_S=0
   # fleet-dispatch reads its tuning from DISPATCH_CONF and exits 78 on a missing key, holding no
@@ -435,8 +435,8 @@ sandbox_deployed() {
   mkdir -p "$AGENTCTL_CONF_DIR" "$AGENTCTL_STATE_DIR" "$WATCH_DIR" "$WATCH_STATE_DIR"
 }
 
-# agent_conf_seed -> the conf lines (added only where a conf lacks the key) the real runner confs ship for the switches a script reads through
-# agent-core settings get (settings.md). Opt in from a suite that runs one of those scripts: a conf in the sandbox's
+# agent_conf_seed -> the conf lines (added only where a conf lacks the key) the real runner confs ship for the tunables a script reads
+# from its conf with `agent-core conf get` (settings.md, Runners). Opt in from a suite that runs one of those scripts: a conf in the sandbox's
 # conf dir is a runner to agentctl, so sandbox_init writes none.
 agent_conf_seed() {
   local a k v

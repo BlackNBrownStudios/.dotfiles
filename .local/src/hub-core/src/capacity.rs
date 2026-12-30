@@ -248,7 +248,7 @@ pub fn read_fleet(shepherd: Result<Value, String>) -> Capacity {
     read(
         shepherd,
         &read_state(&crate::boards::fleet_state()).0,
-        &crate::boards::dispatch_dir().join("headroom.json"),
+        &agent_core::store::dispatch_dir().join("headroom.json"),
     )
 }
 

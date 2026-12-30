@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # store-sync, the clone: joins, merges, conflicts, remotes, locks and the notes store; the backup is store_sync_backup.bats.
 # One of the tests/unit/store_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 83 (estimated by test share of the old store_sync.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

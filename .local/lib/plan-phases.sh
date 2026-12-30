@@ -56,18 +56,6 @@ plan_left() {
 # pointer stub is judged as the plan it names (crate::plans pointer).
 plan_open() { _pp_test plan-open "$1"; }
 
-# A jq def: does this queue item (agent-queue list --json) carry phases of plan $p? By file name,
-# since a plan is read from ~/.claude*/plans/ and its cache in ~/.agent/plans/<project>/: its
-# `plan:` field (agent-queue add --plan), or a task that names the plan's file (queued by hand). A canary
-# replays a landed phase's task word for word and owns no phase, so its task never names the plan
-# (a canary is filed with no `plan:` field, so that branch needs no guard).
-# names_plan has a Rust copy in .local/src/fleet/src/queue/owners.rs (Item::names_plan, which fleet-bench's epics
-# join and fleet-sessions read) until fill.sh moves to a store op: change both
-# together. Whether an item holds a plan's phases (fleet-sessions' read) lives only there (Item::holds_plan, holds_any_plan).
-# shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
-PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
-  def names_plan($p): ($p | split("/") | last) as $b | ((.plan // "") | split("/") | last) == $b
-    or (if replay then "" else (.task // "") end | contains("/" + $b));'
 # BOARD_GATED_RE is the ERE of the tag of a board row that waits on a gate (after/, at/, ask/, pr/, hold/, rbw/, nightly/ or outbox/);
 # fleet-sessions' Rust has the same value (src/sessions/defaults.conf), pinned to this line by a test.
 # shellcheck disable=SC2034  # read by the scripts that source this file
@@ -109,11 +97,6 @@ task_plan_phases() {
   done <<<"$1"
   return 0   # a brief line with no .md path is no phase, never a failed parse (set -e callers)
 }
-
-# plan_epic <plan file> -> the `<code>-<N>` of the plan's lowercase `epic:` line, or nothing. An
-# `epic: new` proposal reads as the epic inbox-triage filed or joined it to (plan_epic_verdict), and
-# as nothing while it waits or once it was dropped. epic-plans (queue/epicplans.rs) applies the same rule to many plans at once.
-plan_epic() { _pp_store plan-epic -- "$1"; }
 
 # plan_epic_new [<plan file>] -> the epic a plan proposes on its `epic: new epic(<system>): <outcome>`
 # line (planning.md, Epic:), outside code fences, or nothing. Reads stdin with no file:
@@ -307,11 +290,6 @@ plan_row_task() {
   printf "Run the open phases of the approved plan %s in order, one PR each, marking each done in the plan's ## Phases." "$1"
 }
 
-# plan_headings < NUL-separated plan paths -> "path \t heading" per plan that has a heading (crate::plans heading, the
-# store op plan-headings): the first `# ` line outside a leading `---` front matter block and code fences, `#`, `<`, `>`
-# and non-ASCII dropped, spaces squeezed. One call reads thousands of plans (sessions).
-plan_headings() { _pp_store plan-headings; }
-
 # _epic_line <key> [<file>]: the one parse of an epic id after `<key>:`, outside code fences, so an
 # example in a fence is no epic. Reads stdin with no file: plan-standard.sh holds the plan as text.
 # With multi=1 it reads every file given and prints "file \t id" for each that has one (the epics project read, epics_run.rs).
@@ -365,7 +343,7 @@ plans_unheld() {
 
 # plans_orphaned [<plans_unheld lines file>] -> each plans_unheld line (read from the file when given, so a pass reads
 # the sessions once) whose plan still has an open phase (a superseded plan has none, plan_phases) while no active queue
-# item names it: an approved plan its session left with work nothing carries. Its loose rows are not its business:
+# item carries it (names it, or is running under the session that approved it, crate::planlinks::orphaned): an approved plan its session left with work nothing carries. Its loose rows are not its business:
 # reconcile_loose takes those for an open plan and a finished one alike. Fails when the sessions or the queue cannot
 # be read: a blind pass acts on nothing.
 plans_orphaned() {

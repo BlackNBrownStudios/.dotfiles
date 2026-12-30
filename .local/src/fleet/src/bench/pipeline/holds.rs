@@ -1,12 +1,11 @@
 //! Two checks of `fleet-bench pipeline --check` over the active queue items (native/chain_verbs.rs
 //! `probe`), each the one line the check prints, or None when it passes: `ask-hold`, a
 //! queued item a pending ask names as its task with no `ask:<id>` tag holding it, and `held`, a queued
-//! item a reap step returns to its board row (dispatch/heldrows.rs, the reap's own selection, ar-10535)
-//! or one its own row's dead gate strands with unmerged work, which waits on a person (ar-11570).
+//! item with a hold (dispatch/heldrows.rs), whatever its kind (ar-12146).
 
 use crate::ask::list::COLUMNS;
 use crate::bench::R;
-use crate::dispatch::{heldrows, key_text};
+use crate::dispatch::{heldrows, key_text, locks::hold_files};
 use crate::json::Value;
 
 /// "<n> <what>: <the first five, comma-joined>", or None for none.
@@ -25,13 +24,14 @@ fn text<'a>(it: &'a Value, key: &str) -> R<&'a str> {
     }
 }
 
-/// `held`: each item of `heldrows::Queue::held`, with its hold.
-pub fn held(items: &[Value], now: i64) -> Option<String> {
-    let held = heldrows::Queue::of(items, now).held();
+/// `held`: each item of `heldrows::Queue::held`, with its hold, a file another item changes included.
+pub fn held(items: Vec<Value>) -> Option<String> {
+    let items = hold_files(items);
+    let held = heldrows::Queue::of(&items).held();
     let hits = held
         .iter()
         .map(|it| format!("{} ({})", key_text(it, "slug"), heldrows::why(it)));
-    line(hits.collect(), "queued on the gate of its board row")
+    line(hits.collect(), "queued with a hold")
 }
 
 /// `ask-hold`: each queued item a pending ask (a row of `agent-ask list --all`, by

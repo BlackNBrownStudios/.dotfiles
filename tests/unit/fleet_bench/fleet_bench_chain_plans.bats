@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-bench, the chain's intake and plan links (src/bench/native/chain_run.rs, plan_links.rs): requested_unstarted_h, plans_unqueued, plan_rows_loose.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 14 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -16,12 +15,11 @@ bats_require_minimum_version 1.5.0
   assert_success
   assert_line --regexp '^requested_unstarted_h: oldest is game:g-5, open since 2026-10-20 \([0-9]+h\)$'
   # the same row is the gauge's subject, so Home's Outcome line can name it
-  source "$SUBJECT_SRC"
-  run bench_prom "$T0" '{"steps": []}'
+  run bench_gauges
   assert_line 'agent_bench_kpi_subject{kpi="requested_unstarted_h",subject="game:g-5"} 1'
   # the control: no #requested row open, no subject series
   jq -cn '{rows: []}' > "$BJSON"
-  run bench_prom "$T0" '{"steps": []}'
+  run bench_gauges
   refute_line --partial 'agent_bench_kpi_subject{'
 }
 

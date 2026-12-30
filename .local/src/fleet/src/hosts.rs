@@ -123,7 +123,7 @@ const ROSTER_RETRY_SECS: u64 = 60; // mechanism: one retry a minute
 
 /// The default of the setting named `name`.
 pub fn default_of(name: &str) -> Option<&'static str> {
-    DEFAULTS.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
+    crate::table_default(&DEFAULTS, name)
 }
 
 /// What the roster verbs read from the environment.

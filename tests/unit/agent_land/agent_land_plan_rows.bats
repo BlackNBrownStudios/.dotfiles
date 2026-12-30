@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-land's board side: the joins of a landing with the real notes and agent-queue, end to end, and the hand plan close (ar-11443). Each other case is a Rust test (land::run::finish::{plan,rows}_tests, land::gate::{item,pin}, land::run::submodules).
 # gh and git are stubbed; every call lands in calls.log in order. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 7 (the old 44, pro rata to the 7 of 48 cases left)
 
 load 'common'
 
@@ -148,7 +147,7 @@ load 'common'
 
 # ar-10649: a session or hand-queued item with no row landed unity-core-playground #3792, #3795 and #3804, and no
 # closed row named them, so the version roll and `hub releases check` could not.
-@test "end to end: an item with no row gets a done row from its title, recorded on it and closed with the PR; a canary or job item gets none" {
+@test "end to end: an item with no row gets a done row from its title, recorded on it and closed with the PR; a trainee or job item gets none" {
   real_notes_board; export AGENT_CALLER_FAKE='{"kind":"human"}' # a person's own rows are filed, a runner's go to the outbox
   rowless() { # rowless <slug> <from> <mode>: a running game item with a title and no row
     mkdir -p "$AGENT_QUEUE_DIR/running"
@@ -166,7 +165,7 @@ load 'common'
   grep -qxF '  item: saved' "$dir/README.md" || fail "the row does not name its item: $(cat "$dir/README.md")"
   assert_equal "$(agent-queue show saved --json | jq -r '[.row, .owner, .profile, .state] | join(" ")')" 'game:gm-2 agent personal done'
   # NEGATIVE CONTROLS: work with a record of its own gets no row, as agent-queue's add files it none.
-  for c in 'canaried canary oneshot' 'jobbed session job'; do
+  for c in 'trained trainee oneshot' 'jobbed session job'; do
     read -r slug from mode <<<"$c"
     rowless "$slug" "$from" "$mode"
     printf 'OPEN\n' >"$NOTES_FIXTURE/state" # each control lands its own open PR, not the one saved merged

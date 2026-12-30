@@ -142,7 +142,7 @@ test("a tab that sets its view keys itself opens page 1 too, and leaves another 
 
 const heads = (roles) => roles.map((role, i) => ({ dataset: { role, label: "col" + i } }));
 const cells = (n) => Array.from({ length: n }, (_, i) => ({ dataset: {}, textContent: "text" + i, querySelector: () => null }));
-const trOf = (c) => ({ cells: c, dataset: {}, textContent: c.map((x) => x.textContent).join(""), classList: { add(k) { this[k] = true; } } });
+const trOf = (c) => ({ cells: c, dataset: {}, textContent: c.map((x) => x.textContent).join(""), classList: { add(k) { this[k] = true; } }, style: { setProperty(k, v) { this[k] = v; } } });
 const tableOf = (roles, rows) => ({ rows: [trOf(heads(roles)), ...rows], classList: { add(k) { this[k] = true; } } });
 
 test("a table is stamped from its own headers, and a row of another shape is left alone", () => {
@@ -152,6 +152,7 @@ test("a table is stamped from its own headers, and a row of another shape is lef
   assert.equal(t.classList.tphone, true);
   assert.equal(t.rows[0].dataset.phone, "head");
   assert.equal(row.dataset.phone, "row");
+  assert.equal(row.classList["kb-rowcard"], true, "a phone row is web-kit's card");
   assert.deepEqual(row.cells.map((c) => c.dataset.role), ["lead", "glance", "rest"]);
   assert.deepEqual(row.cells.map((c) => c.dataset.label), ["col0", "col1", "col2"]);
   assert.equal(detail.dataset.phone, undefined);
@@ -163,7 +164,25 @@ test("a cell holding a control is never hidden, whatever its column", () => {
   row.cells[2].querySelector = () => ({});
   ctx.subject = t;
   run("tblStamp(subject)");
-  assert.deepEqual(row.cells.map((c) => c.dataset.role), ["lead", "rest", "glance"]);
+  assert.deepEqual(row.cells.map((c) => c.dataset.role), ["lead", "rest", "act"], "its buttons are the card's foot");
+  const held = trOf(cells(3));
+  held.cells.forEach((c) => { c.querySelector = () => ({}); });
+  ctx.subject = tableOf(["lead", "status", "glance"], [held]);
+  run("tblStamp(subject)");
+  assert.deepEqual(held.cells.map((c) => c.dataset.role), ["lead", "status", "act"], "a title or a state drawn as a button keeps its place");
+});
+
+test("a card's state is not one of its facts, and the last fact shown takes the rest of the line", () => {
+  const row = trOf(cells(5)), t = tableOf(["lead", "status", "glance", "glance", "glance"], [row]);
+  row.cells[4].textContent = "-";
+  ctx.subject = t;
+  run("tblStamp(subject)");
+  assert.equal(row.style["--facts"], 2);
+  assert.deepEqual(row.cells.map((c) => "last" in c.dataset), [false, false, false, true, false]);
+  row.cells[4].textContent = "now";
+  run("tblStamp(subject)");
+  assert.equal(row.style["--facts"], 3, "a redraw counts them again");
+  assert.deepEqual(row.cells.map((c) => "last" in c.dataset), [false, false, false, false, true]);
 });
 
 test("a glance with nothing in it is marked empty, so a phone row does not read the same \"-\" as every other", () => {
@@ -224,7 +243,7 @@ test("every literal hand-written table header names a lead, a glance once it has
       read++;
       if (KEEPS_COLUMNS(h)) continue;
       assert.match(h, /data-role="lead"/, `${f}: ${h}`);
-      const glances = (h.match(/data-role="glance"/g) || []).length;
+      const glances = (h.match(/data-role="(?:glance|status)"/g) || []).length;
       assert.ok(glances <= 3, `${f}: more than 3 glance columns: ${h}`);
       // A phone row of the lead alone cannot tell two rows apart (Sprints' Last score was PROJECT only).
       assert.ok(glances || (h.match(/<th\b/g) || []).length < 3, `${f}: 3 or more columns and no glance: ${h}`);
@@ -381,7 +400,7 @@ const facetTable = () => ({ columns: [{ key: "a", sort: null, next_sort: "a", ne
     { key: "repo", on: [], clear: "", values: [{ value: "r", n: 1, pct: 50, on: false, q: "repo:r" }] },
   ] });
 
-test("the filter row draws each facet under its column, and the bar draws only the rest", () => {
+test("the filter row draws each facet under its column, and the bar draws it again for the phone's sheet only", () => {
   ctx.t = facetTable();
   assert.match(run("tblFacets(t)"), /data-fkey="a".*data-fkey="repo"/, "before any header is drawn the bar has every facet");
   const head = run(`tblHead(t, { a: ["a"], b: ["b"] })`);
@@ -391,8 +410,8 @@ test("the filter row draws each facet under its column, and the bar draws only t
   assert.match(head, /data-fv="&lt;z&gt;" value="a:x a:y a:&lt;z&gt;"> <span>&lt;z&gt;<\/span> <span class="n">4 \(50%\)<\/span>/, "an unticked value adds itself, escaped");
   assert.doesNotMatch(head, /data-fkey="repo"/);
   const bar = run("tblFacets(t)");
-  assert.match(bar, /data-fkey="repo"/, "a facet whose column is not drawn stays in the bar");
-  assert.doesNotMatch(bar, /data-fkey="a"/, "and a drawn one is not drawn twice");
+  assert.match(bar, /<details class="tfacet" data-fkey="repo"/, "a facet whose column is not drawn shows in the bar");
+  assert.match(bar, /<details class="tfacet on thd" data-fkey="a"/, "a drawn one is marked thd: a desk hides it, the phone's sheet shows it");
   ctx.t = { ...facetTable(), facets: [facetTable().facets[1]] };
   assert.doesNotMatch(run(`tblHead(t, { a: ["a"], b: ["b"] })`), /tfilters/, "no drawn column has a facet, no filter row");
 });
@@ -462,7 +481,9 @@ test("a click outside a menu or Escape inside it shuts it, and nothing reopens o
   assert.equal(run("tblMenu"), null);
   run(`tblMenu = { tbl: "n", key: "a", fv: null }`);
   d.open = true;
-  fireDoc("keydown", { key: "Escape", target: { closest: (sel) => (sel === "details.tfacet[open]" ? d : null) } });
+  let kept = false;
+  fireDoc("keydown", { key: "Escape", preventDefault: () => { kept = true; }, target: { closest: (sel) => (sel === "details.tfacet[open]" ? d : null) } });
+  assert.equal(kept, true, "Escape is the menu's, so an open filter sheet stays open");
   doc.querySelectorAll = () => [];
   assert.equal(d.open, false);
   assert.equal(d.summary.focused, true, "Escape hands focus back to the pill");
@@ -503,9 +524,9 @@ test("the filter row is never stamped as a phone row", () => {
 test("a body drawn again with no header leaves every facet to the bar", () => {
   ctx.t = facetTable();
   run(`tblHead(t, { a: ["a"], b: ["b"] })`);
-  assert.doesNotMatch(run("tblFacets(t)"), /data-fkey="a"/);
+  assert.match(run("tblFacets(t)"), /class="tfacet on thd" data-fkey="a"/);
   run(`tblBodyFirst(t, () => "No rows.")`);
-  assert.match(run("tblFacets(t)"), /data-fkey="a"/, "the filter that emptied the table can still be taken off");
+  assert.match(run("tblFacets(t)"), /class="tfacet on" data-fkey="a"/, "the filter that emptied the table can still be taken off");
 });
 
 test("a menu kept open on one tab never opens the same column on another, and keeps its scroll", () => {
@@ -535,13 +556,52 @@ test("the head is the state tiles, hued and explained by the server, over one se
   assert.match(run(`tblBar("tt", t, "search")`), /^<div id="tt-tiles"><\/div><div class="tqbar">/, "a table whose only state is all has no tiles");
 });
 
+test("the bar is the search and a Filters button whose sheet holds the sort, every facet and the window", () => {
+  ctx.t = { ...facetTable(), states: [], sort: "b", q: "a:x a:y" };
+  ctx.days = { key: "day", on: "7d", windows: [["", "1d"], ["7d", "7d"]] };
+  const h = run(`tblBar("tt", t, "search", "", days)`);
+  assert.match(h, /<div class="tqbar"><input id="tt-q" data-tsearch[^>]*><span class="tqfb" id="tt-fbtn"><button type="button" class="btn tqfbtn on" data-dlgopen="tt-sheet" aria-haspopup="dialog">Filters <span class="n">4<\/span><\/button><\/span><dialog class="kb-dlg tqsheet" id="tt-sheet"/, "two ticks, a sort and a window: 4 in force");
+  const sheet = h.slice(h.indexOf("<dialog"));
+  assert.match(sheet, /<span class="tqf" id="tt-facets"><select class="tsort".*data-fkey="a".*data-fkey="repo".*data-twin="day".*<\/span><\/div><div class="kb-dlg-foot">/, "sort, facets and window, in that order, in the sheet");
+  assert.match(sheet, /class="kb-dlg-x" data-dlgclose aria-label="Close" autofocus>/, "the close button takes focus on open, not the sort select a focused paint would hold");
+  ctx.t = { ...facetTable(), states: [], facets: [{ ...facetTable().facets[1] }] };
+  assert.match(run(`tblBar("tt", t, "search")`), /class="btn tqfbtn" data-dlgopen="tt-sheet" aria-haspopup="dialog">Filters<\/button>/, "nothing in force, no count");
+  ctx.t = { ...summary, columns: [], facets: [] };
+  assert.match(run(`tblBar("tt", t, "search")`), /data-tsearch[^>]*><span class="tqf" id="tt-facets"><\/span><\/div>$/, "nothing to filter by: no button and no sheet");
+});
+
+test("a redraw that replaces an open filter sheet opens the new one, on its own tab only", () => {
+  const sheetOf = (id) => ({ id, open: false, matches: (sel) => sel === "dialog.tqsheet", showModal() { this.open = true; } });
+  run(`st.tab = "tt"; tblSheet = "tt|tt-sheet"`);
+  const mine = sheetOf("tt-sheet"), other = sheetOf("zz-sheet");
+  ctx.root = { querySelectorAll: () => [other, mine] };
+  run("tblSheetKeep(root)");
+  assert.equal(mine.open, true);
+  assert.equal(other.open, false, "another table's sheet stays shut");
+  const again = sheetOf("tt-sheet");
+  ctx.root = { querySelectorAll: () => [again] };
+  run(`st.tab = "queue"; tblSheetKeep(root); st.tab = "tt"; tblSheet = null`);
+  assert.equal(again.open, false, "the same id on another tab is not reopened");
+});
+
+test("a draw that leaves no open filter sheet ends it, so a tab change and back does not reopen it", () => {
+  const open = { id: "tt-sheet", open: true };
+  run(`st.tab = "tt"; tblSheet = "tt|tt-sheet"`);
+  doc.querySelectorAll = (sel) => (sel === "dialog.tqsheet[open]" ? [open] : []);
+  run("tblSheetLost()");
+  assert.equal(run("tblSheet"), "tt|tt-sheet", "the redraw reopened it: it stays");
+  doc.querySelectorAll = () => [];
+  run("tblSheetLost()");
+  assert.equal(run("tblSheet"), null, "the tab change took it");
+});
+
 test("a first state that filters is a tile, lit when no state is set, so the view in force is never unseen", () => {
-  const states = [{ name: "mine", n: 2 }, { name: "agents", n: 5 }, { name: "all", n: 9 }];
+  const states = [{ name: "mine", n: 2 }, { name: "open", n: 5 }, { name: "done", n: 9 }];
   ctx.t = { ...summary, state: "", states };
   // NEGATIVE CONTROL: the strip used to skip the first state, so Board opened on mine with no MINE tile.
-  assert.match(run(`tblTiles(t)`), /^<div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-ts=""><span class="tl">mine<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-ts="agents">/);
-  ctx.t = { ...summary, state: "agents", states };
-  assert.match(run(`tblTiles(t)`), /<button class="kb-tile" data-ts=""><span class="tl">mine<\/span>.*<button class="kb-tile on" data-ts=""><span class="tl">agents/, "a tap on mine goes back to it");
+  assert.match(run(`tblTiles(t)`), /^<div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-ts=""><span class="tl">mine<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-ts="open">/);
+  ctx.t = { ...summary, state: "open", states };
+  assert.match(run(`tblTiles(t)`), /<button class="kb-tile" data-ts=""><span class="tl">mine<\/span>.*<button class="kb-tile on" data-ts=""><span class="tl">open/, "a tap on mine goes back to it");
 });
 
 test("an empty view names the chip and search that hide its rows, and its button clears both", () => {
@@ -572,7 +632,6 @@ const KINDS = new Set(["detail", "legend", "breakdown"]);
 const entryKinds = (a) => a.kind.split("+").filter((k) => k !== "list");
 const LISTS_PENDING = 0;
 const OFF_TABLE_ALLOW = {
-  "alerts.js": { n: 1, kind: "detail", why: "the places one opened Firing rule fires, detail of that row" },
   "ci.js": { n: 1, kind: "breakdown", why: "Cost by class is a fixed breakdown of run classes hub-core words, not a list of records" },
   "flow-intake.js": { n: 1, kind: "breakdown", why: "the hourly table is a fixed per-hour breakdown of counts, not a list of records" },
   "fleet.js": { n: 4, kind: "breakdown+detail", why: "a runner page's per-day runs grid and its 24h/7d call totals are fixed breakdowns, its status file and conf are key/value detail of the one opened runner" },

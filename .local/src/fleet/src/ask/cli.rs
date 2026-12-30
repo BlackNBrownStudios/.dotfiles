@@ -99,6 +99,12 @@ pub fn list_all() -> Result<String, String> {
     list_rows(&asks::root(), &["--all".into()], here, clock::now())
 }
 
+/// What `list --all --open` prints: every open ask of every project.
+pub fn list_open() -> Result<String, String> {
+    let all = ["--all".into(), "--open".into()];
+    list_rows(&asks::root(), &all, here, clock::now())
+}
+
 fn list_verb(args: &[String]) -> i32 {
     match list_rows(&asks::root(), args, here, clock::now()) {
         Ok(out) => {
@@ -426,7 +432,7 @@ pub(super) fn said(r: state::Said) -> i32 {
 
 /// `id TAB option` for each row of `id TAB options TAB answer` whose answer names exactly one of
 /// the options (an answer typed in a session has its `in session: ` stamp dropped first).
-pub(super) fn picks(rows: &str) -> String {
+pub(crate) fn picks(rows: &str) -> String {
     let mut out = String::new();
     for row in rows.lines() {
         let mut cells = row.splitn(3, '\t');
@@ -527,6 +533,7 @@ const STORE_VERBS: &[&str] = &[
     "answer",
     "return",
     "said",
+    "paused",
     "drop",
     "restore",
     "edit",

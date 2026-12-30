@@ -2,7 +2,7 @@
 //! session actions. agent-queue is the store's only reader and writer (design:
 //! `~/.config/agentctl/QUEUE.md`): this module runs `agent-queue list --json` and
 //! `agent-queue stats --json` through a `Runner` and types what they print. The real runner runs
-//! them in this process through fleet's queue module (`in_process`), a fake runner serves canned
+//! them in this process through fleet's queue module (`session_actions::native`'s reader table), a fake runner serves canned
 //! output; either way hub-core opens no item file itself.
 //! It stats the store's file names, sizes and mtimes, the key of `Memo`, which keeps today's
 //! list (every active item and today's finished ones), the window's earlier finished days and the
@@ -217,13 +217,10 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// `s`, `m` or `l`: the task's `#size/` tag, which `fleet-dispatch start` writes as `size:`, or
-    /// its board row's band now in a process that joins points ([`join_points`]). None for an item
+    /// its board row's band now in a process that joins sizes ([`join_sizes`]). None for an item
     /// added by hand or started before it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<String>,
-    /// The effort points of the board row the item works (`#pts/<n>`), which `agent-queue list` joins in only in a process that called [`join_points`]; None there when the row is unscored or the item has no row, and always None elsewhere.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub points: Option<u32>,
     /// `heavy` or `light`: the run units it holds; agent-queue derives one when the item has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weight: Option<String>,
@@ -240,6 +237,11 @@ pub struct Item {
     /// that still holds it (agent-queue's one rule, the one `stats` medians its wait by).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ready: Option<String>,
+    /// When it should land, as `agent-queue list` gives an open item: its project's 85% time as a
+    /// UTC stamp, or `no estimate` (fleet-bench `landing`). None for a done item or before any
+    /// night has scored; [`Item::lands_word`] words it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lands: Option<String>,
     /// Dollars the nightly outcomes pass summed over its sessions; a header is text, so this
     /// reads text or a number and drops junk rather than the item.
     #[serde(
@@ -306,14 +308,12 @@ fn stamp(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
         .ok()
 }
 
-/// The queued state counted once (`Queue::queued_counts`): every queued item, and of them how many
-/// are ready to start and how many a gate holds. `ready` and `held` are None from an agent-queue
-/// older than the stats field, so a caller says `-`, never zero.
+/// The queued state counted once (`Queue::queued_counts`): the items that can start now, and the
+/// ones something holds (`Item::held_by`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Queued {
-    pub all: usize,
-    pub ready: Option<u64>,
-    pub held: Option<u64>,
+    pub ready: usize,
+    pub held: usize,
 }
 
 /// How long an item took at each stage, in whole minutes, from its stamps and an injected `now`
@@ -452,6 +452,13 @@ impl Item {
     /// Whether its outcome is landed: done ok with a PR, by agent-queue's one rule.
     pub fn landed(&self) -> bool {
         said(&self.result) == Some("landed")
+    }
+
+    /// What its `lands` field reads at `now` (epoch seconds): `lands ~14:20`, `late`, `no
+    /// estimate` (`landing::word`); None for a done item or one with no field.
+    pub fn lands_word(&self, now: i64) -> Option<String> {
+        let f = said(&self.lands).filter(|_| self.state != State::Done)?;
+        Some(fleet_tools::queue::landing::word(f, now))
     }
 
     /// Minutes it has been ready at `now`: from `ready` (its hold's release), else `queued`,
@@ -672,23 +679,44 @@ impl Item {
         )
     }
 
-    /// Why an item in review or held in queued sits there: review is a PR to merge; a queued
-    /// item with an `ask:` tag waits on the human's answer. None in any other case.
+    /// What keeps a queued item from starting, in agent-queue's words: its `hold`, else the
+    /// `outside_hold` dispatch wrote. None for one that starts as soon as there is room, and for an
+    /// item in any other state. The one rule for ready against held: a tag (an answered `ask:`)
+    /// holds nothing by itself.
+    pub fn held_by(&self) -> Option<&str> {
+        (self.state == State::Queued)
+            .then(|| self.extra_str("hold").or(self.extra_str("outside_hold")))
+            .flatten()
+    }
+
+    /// The ask its hold names, the one the human still has to answer. An answered ask keeps its
+    /// tag, so a tag alone names none.
+    fn held_ask(&self) -> Option<&str> {
+        let held = self.held_by()?;
+        self.ask_holds()
+            .find(|id| held.contains(&format!("ask:{id}")))
+    }
+
+    /// Why an item in review or held in queued sits there: review is a PR to merge; an item its
+    /// hold keeps on an ask waits on the human's answer, any other on what its hold names. None
+    /// in any other case.
     pub fn waits_on(&self) -> Option<Wait> {
         Some(match self.state {
             State::Review if self.partial_flag.as_deref() == Some("yes") => Wait::Landing,
             State::Review => Wait::Merge,
-            State::Queued if self.ask_holds().next().is_some() => Wait::Ask,
+            State::Queued if self.held_ask().is_some() => Wait::Ask,
+            State::Queued => self.held_by().map(|_| Wait::Hold)?,
             _ => return None,
         })
     }
 
     /// The HOLD cell: what a held or review item waits on, its `Wait`, an ask with its id
-    /// (`ask PGpGsi`).
+    /// (`ask PGpGsi`), any other hold in agent-queue's words.
     pub fn waits_for(&self) -> Option<String> {
         let w = self.waits_on()?;
-        Some(match (w, self.ask_holds().next()) {
+        Some(match (w, self.held_ask()) {
             (Wait::Ask, Some(id)) => format!("ask {id}"),
+            (Wait::Hold, _) => self.held_by()?.to_string(),
             _ => w.word().to_string(),
         })
     }
@@ -719,6 +747,8 @@ pub enum Wait {
     Merge,
     /// The human's answer to the ask its `ask:` tag holds it on.
     Ask,
+    /// Anything else that holds it: a date, another item, a hold on its area, a red.
+    Hold,
 }
 
 impl Wait {
@@ -728,6 +758,7 @@ impl Wait {
             Wait::Landing => "landing",
             Wait::Merge => "merge",
             Wait::Ask => "ask",
+            Wait::Hold => "hold",
         }
     }
 
@@ -737,6 +768,7 @@ impl Wait {
             Wait::Landing => "on a final landing",
             Wait::Merge => "on its merge",
             Wait::Ask => "on an ask",
+            Wait::Hold => "on a hold",
         }
     }
 }
@@ -761,14 +793,10 @@ pub struct Waiter {
     pub minutes: i64,
 }
 
-/// `stats.sitting`: what is queued right now and how long it has sat.
+/// `stats.sitting`: how long what can start has sat. How many there are is `Queue::queued_counts`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Sitting {
-    pub queued: u64,
-    /// Queued items nothing holds (agent-queue's `hold` rule): on deck.
-    pub runnable: u64,
-    pub runnable_age_minutes_median: Option<i64>,
     /// The three runnable items that have sat longest, oldest first.
     pub oldest_runnable: Vec<Waiter>,
 }
@@ -928,7 +956,7 @@ pub fn done_days(items: &[Item]) -> BTreeMap<String, DayTotal> {
 }
 
 /// The CLI this module reads and writes through.
-const CLI: &str = "agent-queue";
+pub(crate) const CLI: &str = "agent-queue";
 
 /// One record an item names and where it opens (`Item::links`); the web gets the link as its href.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1001,7 +1029,7 @@ pub fn pr_link_of(pr: &str) -> Option<(String, Option<String>)> {
     }
 }
 
-/// `agent-queue list --json` prints one object per line (with `--points`, the board row's `points` and `size` joined in); a line that does not parse is skipped.
+/// `agent-queue list --json` prints one object per line (with `--sizes`, the board row's `size` joined in); a line that does not parse is skipped.
 /// Each item's `title` becomes the one every view shows: a plan item's phase words, with its
 /// plan and phase in `plan_label` ([`crate::plans::split_title`]; an item with no `title:`
 /// header is worded by its task, as `title()` words it), else `title()`.
@@ -1096,51 +1124,35 @@ pub fn list_since(runner: &dyn Runner, state: &str, since: &str) -> Result<Vec<I
     run_list(runner, &["--state", state, "--since", since])
 }
 
-/// An `agent-queue` read verb (`list`, `stats`, `show <slug> --json`) run in this process through
-/// fleet's queue module (`fleet::queue::hub`), its stdout or its refusal as the spawned verb gave
-/// it; None for any other argv, which the runner spawns. The one place hub-core reads the queue
-/// store: `System` calls it first, so a real read spawns no `agent-queue`.
-pub fn in_process(argv: &[String]) -> Option<Result<String, String>> {
-    match argv.split_first() {
-        Some((tool, args)) if tool == CLI => fleet_tools::queue::hub::run(args),
-        _ => None,
-    }
-}
-
-/// Whether [`in_process`] answers `argv`: an `agent-queue` read verb with `--json`.
-pub fn runs_in_process(argv: &[String]) -> bool {
-    matches!(argv.split_first(), Some((tool, args)) if tool == CLI && fleet_tools::queue::hub::runs(args))
-}
-
-/// Whether this process's lists join each item's board row ([`join_points`]).
-static POINTS: AtomicBool = AtomicBool::new(false);
+/// Whether this process's lists join each item's board row ([`join_sizes`]).
+static SIZES: AtomicBool = AtomicBool::new(false);
 
 /// From now on every list this process runs joins each item's board row (`agent-queue list
-/// --points`: its `points` and current `size`). Only a process that draws them calls it, first
-/// thing: the hub TUI and agent-web, whose queue table has a `pts` column. The join is a board
+/// --sizes`: its current `size`). Only a process that draws them calls it, first
+/// thing: the hub TUI and agent-web, whose queue table has a `size` column. The join is a board
 /// read on every list, 1.7 CPU-s on the week's (5.5 against 3.8, 2026-12-05), and `hub bar`, `phone`, `cards` and
 /// `projects` ran it on every call for nothing (ar-7707). The memo keeps what its reads joined, so
 /// a call after the first read takes effect only once that read lapses.
-pub fn join_points() {
-    POINTS.store(true, Ordering::Relaxed);
+pub fn join_sizes() {
+    SIZES.store(true, Ordering::Relaxed);
 }
 
-/// The argv of `agent-queue list --json --cached` with `args`, `--points` when `points`. `--cached`: a
+/// The argv of `agent-queue list --json --cached` with `args`, `--sizes` when `sizes`. `--cached`: a
 /// view never waits on gh for a stale open-PR list, it reads the one it has and the refresh runs
 /// behind it (ar-9980).
-fn list_argv<'a>(points: bool, args: &[&'a str]) -> Vec<&'a str> {
+fn list_argv<'a>(sizes: bool, args: &[&'a str]) -> Vec<&'a str> {
     let mut a = vec![CLI, "list", "--json", "--cached"];
-    if points {
-        a.push("--points");
+    if sizes {
+        a.push("--sizes");
     }
     a.extend_from_slice(args);
     a
 }
 
-/// `agent-queue list --json --cached` with `args`, typed, joining points when the process asked
-/// ([`join_points`]). The only run of it.
+/// `agent-queue list --json --cached` with `args`, typed, joining sizes when the process asked
+/// ([`join_sizes`]). The only run of it.
 fn run_list(runner: &dyn Runner, args: &[&str]) -> Result<Vec<Item>, String> {
-    let a = list_argv(POINTS.load(Ordering::Relaxed), args);
+    let a = list_argv(SIZES.load(Ordering::Relaxed), args);
     runner.run(&argv(&a)).map(|out| parse(&out))
 }
 
@@ -1321,17 +1333,19 @@ impl Queue {
         self.in_state(s).count()
     }
 
-    /// The queued state's one count (the table in the flow plan, section 4): every queued item, and
-    /// of them the ready ones (agent-queue's own `stats.sitting.runnable`) and the held ones. The
-    /// rail's queued box, the Queue card (its On deck and Held parts and so waybar's Q:) and the
-    /// phone line all read this, so no surface counts the queue its own way.
-    pub fn queued_counts(&self) -> Queued {
-        let sitting = self.stats.as_ref().and_then(|s| s.sitting.as_ref());
-        Queued {
-            all: self.count(State::Queued),
-            ready: sitting.map(|s| s.runnable),
-            held: sitting.map(|s| s.queued.saturating_sub(s.runnable)),
-        }
+    /// The queued state's one count, over the items the table lists: the ones that can start now
+    /// and the held ones. The rail's queued box, the Queue card (its On deck and Held parts and so
+    /// waybar's Q:) and the dispatch block all read this, so no surface counts the queue its own
+    /// way. None for a list that was not read, which is not none queued.
+    pub fn queued_counts(&self) -> Option<Queued> {
+        let all = self.count(State::Queued);
+        let held = (self.items.iter())
+            .filter(|i| i.held_by().is_some())
+            .count();
+        self.list_read().then(|| Queued {
+            ready: all - held,
+            held,
+        })
     }
 
     /// The running items a stuck state word marks (`rows`), the sub-count of the running state:

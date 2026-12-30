@@ -5,7 +5,7 @@
 
 use super::lane;
 use super::review::{epoch, number, split};
-use super::vals::{n, str_or_empty};
+use super::vals::n;
 use crate::json::{self, Value};
 use crate::queue::admit::land_step_refs;
 use crate::queue::store::headline;
@@ -32,7 +32,7 @@ pub fn pr_repos(prs: &[Value]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// What prs_json reads: the open PRs, the live queue items, the pushed branches no PR owns, the
+/// What prs_json reads: the open PRs, the live queue items and the returned ones, the pushed branches no PR owns, the
 /// KPI limits (`pr_idle_h_max`, `pr_blocked_h_max`, `pr_window_d`, `pr_queued_h_max`), the repos of projects off or
 /// hidden on this machine (a client's), the Forgejo repos as `host/owner/repo`, and `ref verdict`
 /// lines: each unread PR's own REST read of `mergeable` (true, false or null), which the search never
@@ -92,13 +92,23 @@ fn live(i: &Value) -> bool {
     matches!(i.at("state").as_str(), Some("running" | "queued"))
 }
 
+/// A done item dispatch handed back to its board row (cancelled, `end_reason: returned`): the row waits
+/// on its gate (an ask, a hold) and its promote reopens this item with its PR (addrun returned_work), so
+/// it still owns that PR while the row is open (native/prs.rs returned_items reads the row). Read as no owner, #7086 (ar-11496, waiting on the human's ask XIurjr) went
+/// stranded and adopt-prs would have started a second lander on it (ar-12038).
+pub(crate) fn returned(i: &Value) -> bool {
+    i.at("state").as_str() == Some("done")
+        && i.at("status").as_str() == Some("cancelled")
+        && i.at("end_reason").as_str() == Some("returned")
+}
+
 /// The refs of the open PRs whose body names the live item `i` on an `Item:` line. An item records its
 /// PR only once agent-land starts on it, so between the PR's opening and its landing the body is the only
 /// tie: ar-11238 ran, waiting on a CI rerun of .dotfiles#6858, while its `pr:` held only the PR it had
 /// landed, and adopt-prs gave #6858 a second session whose push cancelled the rerun (ar-11358). An item
 /// in any other state has no session to work it, so it owns only the PRs it records.
 fn body_refs<'a>(i: &Value, prs: &'a [Value]) -> impl Iterator<Item = &'a str> {
-    let slug = Some(str_or_empty(i, "slug").to_owned()).filter(|s| live(i) && !s.is_empty());
+    let slug = Some(crate::json::field(i, "slug").to_owned()).filter(|s| live(i) && !s.is_empty());
     prs.iter()
         .filter(move |p| {
             slug.as_deref()
@@ -119,12 +129,12 @@ fn item_refs(i: &Value) -> Vec<String> {
     };
     let mut refs: Vec<String> = fields
         .iter()
-        .flat_map(|f| str_or_empty(i, f).split([' ', ',']))
+        .flat_map(|f| crate::json::field(i, f).split([' ', ',']))
         .filter(|r| !r.is_empty())
         .map(str::to_owned)
         .collect();
     let head = headline(i);
-    let waits = str_or_empty(i, "awaits").to_ascii_lowercase();
+    let waits = crate::json::field(i, "awaits").to_ascii_lowercase();
     refs.extend(
         land_step_refs(&head, &head, "")
             .into_iter()
@@ -142,7 +152,10 @@ fn owners(
     forgejo: &[String],
 ) -> Result<HashMap<String, (u8, Value)>, String> {
     let mut own: HashMap<String, (u8, Value)> = HashMap::new();
-    for i in items {
+    for i in items
+        .iter()
+        .filter(|i| i.at("state").as_str() != Some("done") || returned(i))
+    {
         let refs: Vec<String> = item_refs(i)
             .iter()
             .map(|r| canon_ref(r, forgejo))
@@ -167,17 +180,17 @@ fn owners(
         if let Value::Str(_) = i.at("started") {
             who.put("started", i.at("started").clone());
         }
+        if returned(i) {
+            who.put("returned", i.at("row").clone());
+        }
         // the human merges it: stamped pr_owner human, or a legal-pr or auth-pr item whatever its pr_owner, as
         // fleet-dispatch's human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it
-        if str_or_empty(i, "pr_owner") == "human"
-            || crate::row_tags::human_approves(str_or_empty(i, "tags"))
+        if crate::json::field(i, "pr_owner") == "human"
+            || crate::row_tags::human_approves(crate::json::field(i, "tags"))
         {
             who.put("human_merges", Value::Bool(true));
         }
-        // the approval ask dispatch files for it (merge_ask in fleet-dispatch's asks.sh, `<id> <head>`)
-        if !str_or_empty(i, "merge_ask").is_empty() {
-            who.put("merge_ask", i.at("merge_ask").clone());
-        }
+        waits_on(i, &mut who);
         for r in refs {
             if own.get(&r).is_none_or(|(k, _)| rank < *k) {
                 own.insert(r, (rank, who.clone()));
@@ -185,6 +198,20 @@ fn owners(
         }
     }
     Ok(own)
+}
+
+/// What a parked item waits on besides an agent, onto its owner: the approval ask dispatch files for it
+/// (merge_ask in fleet-dispatch's asks.sh, `<id> <head>`), the pending approval ask filed for a review
+/// item (native/prs.rs asked), and the agent-hold in force a hold: tag of one names (native/prs.rs held).
+fn waits_on(i: &Value, who: &mut Value) {
+    if !crate::json::field(i, "merge_ask").is_empty() {
+        who.put("merge_ask", i.at("merge_ask").clone());
+    }
+    for k in ["asked", "held"] {
+        if let Value::Str(_) = i.at(k) {
+            who.put(k, i.at(k).clone());
+        }
+    }
 }
 
 fn idle_h(t: i64, at: &Value) -> Result<Value, String> {
@@ -211,10 +238,14 @@ fn ran_h(p: &Value, t: i64) -> Value {
 /// Whether a PR's owner leaves it with nobody to land it: no item names it, or a review item does. A review
 /// item the human merges, with the merge ask dispatch filed for it (`merge_ask: <id> <head>`, fleet-dispatch
 /// asks.sh), waits on the human, not an agent (ar-11823: #6855, auth-pr, read stranded 9 days while ask
-/// lJByYs sat parked with them); with no ask recorded nobody was asked, so it stays stranded.
+/// lJByYs sat parked with them); with no ask recorded nobody was asked, so it stays stranded. So does a
+/// review item a pending approval ask was filed for (`asked`, as agent-land's protected-file gate files one: ar-11823,
+/// home-config#2736 waiting on ask HXlnO2). So does a review item a hold: tag holds (`held`): dispatch
+/// leaves its PR parked until the hold frees (ar-12197).
 fn orphan(p: &Value) -> bool {
     let o = p.at("owner");
-    let asked = *o.at("human_merges") == Value::Bool(true) && *o.at("merge_ask") != Value::Null;
+    let merges = *o.at("human_merges") == Value::Bool(true) && *o.at("merge_ask") != Value::Null;
+    let asked = merges || *o.at("asked") != Value::Null || *o.at("held") != Value::Null;
     *o == Value::Null || o.at("state").as_str() == Some("review") && !asked
 }
 
@@ -281,6 +312,16 @@ fn class_pr(
     Ok(p)
 }
 
+/// The class bounds from the KPI limits, each with its default: idle_h, blocked_h, window_d, queued_h.
+pub fn bounds(lim: &Value) -> Value {
+    Value::obj(vec![
+        ("idle_h", lim.or("pr_idle_h_max", &n(24.0)).clone()),
+        ("blocked_h", lim.or("pr_blocked_h_max", &n(4.0)).clone()),
+        ("window_d", lim.or("pr_window_d", &n(30.0)).clone()),
+        ("queued_h", lim.or("pr_queued_h_max", &n(4.0)).clone()),
+    ])
+}
+
 /// The PR with `queued_h`, the hours since GitHub's merge queue took it, and classed queued at
 /// queued_h or more. A PR in the queue is worked, so class_pr classes it mirror, off or none: none
 /// is the one this can stall, as #6074 sat behind a lint-red merge group for hours with no watch
@@ -328,12 +369,7 @@ fn unread_conflict(p: &Value, b: &Value) -> bool {
 /// last 100 dotfiles PRs the merge queue landed took p50 11 min, p90 2.0h, p99 3.0h and at most
 /// 3.07h from enqueue to merge (measured: 2026-12-21).
 pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
-    let b = Value::obj(vec![
-        ("idle_h", r.lim.or("pr_idle_h_max", &n(24.0)).clone()),
-        ("blocked_h", r.lim.or("pr_blocked_h_max", &n(4.0)).clone()),
-        ("window_d", r.lim.or("pr_window_d", &n(30.0)).clone()),
-        ("queued_h", r.lim.or("pr_queued_h_max", &n(4.0)).clone()),
-    ]);
+    let b = bounds(&r.lim);
     let own = owners(&r.items, &r.prs, &r.forgejo)?;
     let prs = r
         .prs
@@ -488,6 +524,51 @@ mod tests {
     }
 
     #[test]
+    fn a_returned_item_owns_its_pr_while_its_row_waits() {
+        // idle 48h at as_of, green: past idle_h
+        let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
+        let first = |items: &str| {
+            let r = PrsIn {
+                prs: vals(pr),
+                items: vals(items),
+                branches: Vec::new(),
+                lim: one("{}"),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+                mergeable: Vec::new(),
+            };
+            prs(1_796_688_000, &r).unwrap().at("prs").items()[0].clone()
+        };
+        // ar-12038: #7086's item went back to its row behind ask XIurjr, and the PR read stranded
+        let p = first(
+            r#"{"slug":"i","state":"done","status":"cancelled","end_reason":"returned","pr":"o/a#1","row":"agent-runtime:ar-1"}"#,
+        );
+        assert_eq!(p.at("class"), &Value::Str("none".into()));
+        assert_eq!(
+            p.at("owner").at("returned"),
+            &Value::Str("agent-runtime:ar-1".into())
+        );
+        // NEGATIVE CONTROLS: a done item that landed, failed or was dropped owns nothing
+        for end in [
+            r#""status":"ok""#,
+            r#""status":"failed""#,
+            r#""status":"cancelled","end_reason":"dropped""#,
+        ] {
+            let p = first(&format!(
+                r#"{{"slug":"i","state":"done",{end},"pr":"o/a#1"}}"#
+            ));
+            assert_eq!(p.at("class"), &Value::Str("stranded".into()), "{end}");
+            assert_eq!(p.at("owner"), &Value::Null, "{end}");
+        }
+        // a live item still outranks the returned one
+        let p = first(
+            r#"{"slug":"r","state":"done","status":"cancelled","end_reason":"returned","pr":"o/a#1","row":"x:1"}
+{"slug":"q","state":"queued","pr":"o/a#1"}"#,
+        );
+        assert_eq!(p.at("owner").at("slug"), &Value::Str("q".into()));
+    }
+
+    #[test]
     fn a_review_item_strands_its_pr_unless_the_human_merges_it() {
         // idle 48h at as_of, green: past idle_h
         let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
@@ -526,6 +607,18 @@ mod tests {
         assert_eq!(
             class(
                 r#"{"slug":"i","state":"review","pr":"o/a#1","pr_owner":"human","merge_ask":"x h"}"#
+            ),
+            Value::Str("none".into())
+        );
+        // a review item a pending approval ask was filed for (agent-land's protected-file gate) waits on its answer
+        assert_eq!(
+            class(r#"{"slug":"i","state":"review","pr":"o/a#1","asked":"HXlnO2"}"#),
+            Value::Str("none".into())
+        );
+        // a review item a hold tag holds waits on that hold, which dispatch's parked-PR owner honours (ar-12197)
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"review","pr":"o/a#1","held":"hold:rewrites (since x by human: paused)"}"#
             ),
             Value::Str("none".into())
         );

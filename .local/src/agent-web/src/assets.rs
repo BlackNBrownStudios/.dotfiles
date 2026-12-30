@@ -72,6 +72,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("outbox.js", JS, include_bytes!("../static/outbox.js")),
     ("triage.js", JS, include_bytes!("../static/triage.js")),
     ("watch.js", JS, include_bytes!("../static/watch.js")),
+    ("changelog.js", JS, include_bytes!("../static/changelog.js")),
     ("log.js", JS, include_bytes!("../static/log.js")),
     ("infra.js", JS, include_bytes!("../static/infra.js")),
     ("table.js", JS, include_bytes!("../static/table.js")),
@@ -103,7 +104,9 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ),
     ("alerts.js", JS, include_bytes!("../static/alerts.js")),
     ("releases.js", JS, include_bytes!("../static/releases.js")),
+    ("page.js", JS, include_bytes!("../static/page.js")),
     ("costs.js", JS, include_bytes!("../static/costs.js")),
+    ("scorecard.js", JS, include_bytes!("../static/scorecard.js")),
     ("lanes.js", JS, include_bytes!("../static/lanes.js")),
     ("sessions.js", JS, include_bytes!("../static/sessions.js")),
     ("queue.js", JS, include_bytes!("../static/queue.js")),
@@ -442,48 +445,10 @@ mod tests {
             col_keys(jobs, "const JOB_COLS = {"),
             hub_core::jobs::Job::COLUMNS
         );
-        let actions = include_str!("../static/actions.js");
-        assert_eq!(
-            col_keys(actions, "const ACTION_COLS = {"),
-            hub_core::actions::Action::COLUMNS
-        );
-        // Work draws the done rows of /api/tasks/work: each key is a `tasks::Row` column, in its order.
-        let work = col_keys(include_str!("../static/work.js"), "const WORK_COLS = {");
-        let at: Vec<usize> = (work.iter())
-            .map(|k| {
-                hub_core::tasks::Row::COLUMNS
-                    .iter()
-                    .position(|c| c == k)
-                    .unwrap()
-            })
-            .collect();
-        assert!(at.windows(2).all(|w| w[0] < w[1]), "{work:?}");
         assert_eq!(
             col_keys(include_str!("../static/intake.js"), "const INTAKE_COLS = {"),
             hub_core::intake_trace::Line::COLUMNS
         );
-        assert_eq!(
-            col_keys(include_str!("../static/infra.js"), "const POOL_COLS = {"),
-            hub_core::machines::Pool::COLUMNS
-        );
-    }
-
-    #[test]
-    fn the_schedules_headers_are_hub_cores_columns() {
-        // Rule 8, less `result` and `repo`: the state and the name say them, and they still sort
-        // and filter.
-        use hub_core::table::Row;
-        let js = include_str!("../static/schedules.js");
-        let at = js.find("const SCHED_COLS = {").expect("no SCHED_COLS");
-        let body = &js[at..at + js[at..].find('}').unwrap()];
-        let keys: Vec<&str> = body
-            .split(['{', ','])
-            .filter_map(|p| p.split_once(':').map(|(k, _)| k.trim()))
-            .filter(|k| !k.contains('"') && !k.is_empty())
-            .collect();
-        let all = hub_core::schedules::Schedule::COLUMNS;
-        assert_eq!(keys, all[..all.len() - 2]);
-        assert_eq!(all[all.len() - 2..], ["result", "repo"]);
     }
 
     #[test]
@@ -541,37 +506,10 @@ mod tests {
     }
 
     #[test]
-    fn the_backlog_headers_are_task_list_columns() {
-        // The backlog panel draws the task rows of /api/tasks/backlog in the server's column order,
-        // so each key its map names is a `tasks::Row` column.
-        use hub_core::table::Row;
-        for key in col_keys(include_str!("../static/queue.js"), "const CAND_COLS = {") {
-            assert!(hub_core::tasks::Row::COLUMNS.contains(&key), "{key}");
-        }
-    }
-
-    #[test]
-    fn the_releases_headers_are_hub_cores_columns() {
-        // Rule 8, less `channel` and `id`: they only filter, an opened app lists its channels.
-        use hub_core::table::Row;
-        let js = include_str!("../static/releases.js");
-        let at = js.find("const REL_COLS = {").expect("no REL_COLS");
-        let body = &js[at..at + js[at..].find('}').unwrap()];
-        let keys: Vec<&str> = body
-            .split(['{', ','])
-            .filter_map(|p| p.split_once(':').map(|(k, _)| k.trim()))
-            .filter(|k| !k.contains('"') && !k.is_empty())
-            .collect();
-        let all = hub_core::releases::App::COLUMNS;
-        assert_eq!(keys, all[..all.len() - 2]);
-        assert_eq!(all[all.len() - 2..], ["channel", "id"]);
-    }
-
-    #[test]
     fn the_builds_headers_are_hub_cores_columns() {
         // Rule 8: the CI run tables draw the first columns hub_core::builds sorts and filters;
-        // `forge` and `event` are dropdowns, `title` the open row's heading, and `id`, `pr` and
-        // `cost` only a query's (a run's record `id:=`, a PR's runs `pr:=`).
+        // `forge` and `event` are dropdowns, and `id`, `pr` and `cost` only a query's (a run's
+        // record `id:=`, a PR's runs `pr:=`).
         use hub_core::table::Row;
         let js = include_str!("../static/ci.js");
         let at = js.find("const BLD_COLS = {").expect("no BLD_COLS");
@@ -582,11 +520,8 @@ mod tests {
             .filter(|k| !k.contains('"') && !k.is_empty())
             .collect();
         let all = hub_core::builds::Run::COLUMNS;
-        assert_eq!(keys, all[..all.len() - 6]);
-        assert_eq!(
-            all[all.len() - 6..],
-            ["forge", "event", "title", "id", "pr", "cost"]
-        );
+        assert_eq!(keys, all[..all.len() - 5]);
+        assert_eq!(all[all.len() - 5..], ["forge", "event", "id", "pr", "cost"]);
     }
 
     #[test]
@@ -698,7 +633,7 @@ mod tests {
             "the picked entry's panel is under the rail on Work"
         );
         assert!(
-            queue.contains("railFigures(e, p[1], qst.open, railSnap(r))"),
+            queue.contains("railFigures(qfl.data, e, qst.open)"),
             "the picked entry's figures are under the rail on Stats"
         );
         assert!(
@@ -732,7 +667,7 @@ mod tests {
         // The rail is a header, never a fold, drawn in hub-core's order with each state's loops
         // and exits in its own figures on Stats (flow.js `railFigures`).
         let flow = include_str!("../static/flow.js");
-        assert!(flow.contains("r.order.map") && flow.contains("railMoves(e.moves)"));
+        assert!(flow.contains("r.order.map") && flow.contains("viewParts(parts, {"));
         assert!(!flow.contains("pfold"));
     }
 
@@ -748,7 +683,7 @@ mod tests {
             .skip(1)
             .filter_map(|v| v.split('"').nth(1))
             .collect();
-        assert_eq!(stages.len(), 5, "five chips: {line}");
+        assert_eq!(stages.len(), 6, "six chips: {line}");
         for s in stages {
             assert!(
                 hub_core::tasks::PRESET_STAGES.contains(&s),
@@ -808,6 +743,7 @@ mod tests {
         use hub_core::table::Row;
         for (sec, key) in [
             ("ready", "ready"),
+            ("held", "held"),
             ("running", "running"),
             ("on a PR", "\"on a PR\""),
             ("done", "done"),
@@ -911,7 +847,7 @@ mod tests {
                 let pre = if m.2 == hub_core::flow::STATE_TABLE {
                     ""
                 } else {
-                    crate::infra::TABLES
+                    hub_core::infra::page::TABLES
                         .iter()
                         .find(|t| t.0 == m.2)
                         .unwrap_or_else(|| panic!("no table {}", m.2))
@@ -1001,6 +937,9 @@ mod tests {
             .join(", ");
         let tone_word = tone_words(hub_core::home::Level::word);
         let alert_word = tone_words(hub_core::alerts::head_word);
+        let review_kinds = crate::outbox::REVIEW_KINDS
+            .map(|k| format!("\"{k}\""))
+            .join(", ");
         [
             ("app.js", "TAB_NAMES", format!("[{tab_names}]")),
             ("app.js", "TAB_SITE", format!("{{ {tab_site} }}")),
@@ -1010,6 +949,7 @@ mod tests {
             ("ui.js", "TONE_WORD", format!("{{ {tone_word} }}")),
             ("ui.js", "TILE_WORD", format!("{{ {} }}", tile_words())),
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
+            ("triage.js", "TRI_EVENT_KINDS", format!("[{review_kinds}]")),
             (
                 "infra.js",
                 "PROV_PRE",
@@ -1034,7 +974,11 @@ mod tests {
             format!("{{ {} }}", pairs.collect::<Vec<_>>().join(", "))
         };
         [
-            ("infra.js", "INFRA_TABLES", prefixes(&crate::infra::TABLES)),
+            (
+                "infra.js",
+                "INFRA_TABLES",
+                prefixes(&hub_core::infra::page::TABLES),
+            ),
             (
                 "infra.js",
                 "MACHINE_TABLES",
@@ -1238,6 +1182,30 @@ mod tests {
         );
     }
 
+    /// Each section of a tab with inner tabs is put in its inner tab's group by the tab's page.
+    fn assert_page_wraps_its_sections(t: &hub_core::layout::Tab) {
+        // A tab's page is its own `<id>.js`.
+        let (_, _, bytes) = FILES
+            .iter()
+            .find(|f| f.0 == format!("{}.js", t.id))
+            .unwrap_or_else(|| panic!("{} has inner tabs but no page here", t.id));
+        let js = std::str::from_utf8(bytes).expect("a page is UTF-8");
+        // A page drawn from a hub-core description (`viewPage`) wraps each section by the id
+        // the description gives it; hub-core checks every layout id has a builder
+        // (`every_costs_section_the_layout_names_has_a_builder`).
+        if js.contains(&format!("viewPage(\"{}\"", t.id)) {
+            return;
+        }
+        for s in t.inner.iter().flat_map(|i| i.sections) {
+            let at = format!("(\"{}\", \"{s}\"", t.id);
+            assert!(
+                js.contains(&format!("innerWrap{at}")) || js.contains(&format!("innerHide{at}")),
+                "{}'s page never puts {s} in its inner tab",
+                t.id
+            );
+        }
+    }
+
     #[test]
     fn inner_tabs_are_the_layout() {
         // Rule 8 for inner tabs: app.js's INNER_TABS is hub_core::layout's groups, as JSON.
@@ -1267,21 +1235,7 @@ mod tests {
         for t in hub_core::layout::TABS.iter().filter(|t| {
             !t.inner.is_empty() && !["releases", "log", "sessions", "flow"].contains(&t.id)
         }) {
-            // A tab's page is its own `<id>.js`.
-            let (_, _, bytes) = FILES
-                .iter()
-                .find(|f| f.0 == format!("{}.js", t.id))
-                .unwrap_or_else(|| panic!("{} has inner tabs but no page here", t.id));
-            let js = std::str::from_utf8(bytes).expect("a page is UTF-8");
-            for s in t.inner.iter().flat_map(|i| i.sections) {
-                let at = format!("(\"{}\", \"{s}\"", t.id);
-                assert!(
-                    js.contains(&format!("innerWrap{at}"))
-                        || js.contains(&format!("innerHide{at}")),
-                    "{}'s page never puts {s} in its inner tab",
-                    t.id
-                );
-            }
+            assert_page_wraps_its_sections(t);
         }
         // Log's sections are index.html's `sec-` anchors, which log.js puts in their inner tab's
         // group by id; one log.js draws (the day's history) it wraps where it draws it.
@@ -1395,6 +1349,27 @@ mod tests {
         };
         assert!(at("settings.js") < at("flow-intake.js"));
         assert!(at("settings.js") < at("flow-dispatch.js"));
+    }
+
+    #[test]
+    fn each_script_loads_once_and_page_js_before_the_tabs_that_register_its_controls() {
+        // A script listed twice redeclares its top-level consts and throws on every page; alerts.js
+        // adds to page.js's VIEW_CTL at load, so page.js comes first.
+        let srcs: Vec<&str> = INDEX
+            .split("<script src=\"")
+            .skip(1)
+            .filter_map(|s| s.split('?').next())
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        for s in &srcs {
+            assert!(seen.insert(*s), "{s} is loaded twice");
+        }
+        let at = |s: &str| {
+            srcs.iter()
+                .position(|x| x.ends_with(s))
+                .unwrap_or_else(|| panic!("{s} not loaded"))
+        };
+        assert!(at("/page.js") < at("/alerts.js"));
     }
 
     #[test]

@@ -117,11 +117,6 @@ impl Net for Curl {
     }
 }
 
-fn trim_newlines(b: &[u8]) -> &[u8] {
-    let end = b.iter().rposition(|&c| c != b'\n').map_or(0, |i| i + 1);
-    &b[..end]
-}
-
 /// May the token go to `repo`'s host, and which token: `have` (a token the caller already read)
 /// when it is not empty, else what `bin` (forgejo-token) prints, asked with
 /// `rbw` and `entry` as its rbw seams. rc 2: the host is not listed, nothing is read. rc 1: no
@@ -160,7 +155,7 @@ pub fn auth(
         Ok(o) => {
             let mut all = o.stdout;
             all.extend_from_slice(&o.stderr);
-            let said = String::from_utf8_lossy(trim_newlines(&all)).into_owned();
+            let said = String::from_utf8_lossy(crate::trim_newlines(&all)).into_owned();
             (o.status.success(), said)
         }
         Err(e) => (false, format!("{}: {e}", bin.display())),
@@ -175,7 +170,7 @@ pub fn auth(
 /// The proxy's refusal: curl's HTTP-error exit with the bare body `Forbidden`. Forgejo's own errors
 /// are JSON, so this one never reached it.
 fn refused(r: &Reply) -> bool {
-    r.rc == 22 && trim_newlines(&r.body) == b"Forbidden"
+    r.rc == 22 && crate::trim_newlines(&r.body) == b"Forbidden"
 }
 
 /// An API client for one token.
@@ -266,20 +261,7 @@ impl<N: Net> Client<N> {
         let mut all = Vec::new();
         let mut page = 1;
         while max.is_none_or(|m| page <= m) {
-            let r = self.get(repo, &format!("{path}{sep}limit={PAGE}&page={page}"), &[]);
-            let err = String::from_utf8_lossy(&r.err).into_owned();
-            if r.rc != 0 {
-                return Err(Fail::new(1, err));
-            }
-            let Ok(Value::Array(got)) = serde_json::from_slice::<Value>(&r.body) else {
-                return Err(Fail::new(
-                    1,
-                    format!(
-                        "{err}{}: page {page} of {path} is not a JSON array\n",
-                        repo_host(repo)
-                    ),
-                ));
-            };
+            let got = self.list(repo, &format!("{path}{sep}limit={PAGE}&page={page}"))?;
             let full = got.len() >= PAGE;
             all.extend(got);
             if !full {
@@ -288,6 +270,22 @@ impl<N: Net> Client<N> {
             page += 1;
         }
         Ok(all)
+    }
+
+    /// One read of `path` that answers a JSON array; a failed read, or one that is not an array, fails.
+    pub fn list(&mut self, repo: &str, path: &str) -> Result<Vec<Value>, Fail> {
+        let r = self.get(repo, path, &[]);
+        let err = String::from_utf8_lossy(&r.err).into_owned();
+        if r.rc != 0 {
+            return Err(Fail::new(1, err));
+        }
+        match serde_json::from_slice::<Value>(&r.body) {
+            Ok(Value::Array(got)) => Ok(got),
+            _ => Err(Fail::new(
+                1,
+                format!("{err}{}: {path} is not a JSON array\n", repo_host(repo)),
+            )),
+        }
     }
 
     /// One PR in gh's `pr view --json` shape ([`Pr`]). rc 3 when the forge says it does not
@@ -359,6 +357,14 @@ impl<N: Net> Client<N> {
         Ok(out)
     }
 
+    /// Every comment on PR `n`, oldest first ([`Comment`]), in one read: Forgejo's issue comment list
+    /// takes no page or limit (only since and before, 15.0.11) and answers every comment, so a paged
+    /// read of a PR with 50 or more would see a full page each time and never end.
+    pub fn comments(&mut self, repo: &str, n: &str) -> Result<Vec<Comment>, Fail> {
+        let all = self.list(repo, &format!("issues/{n}/comments"))?;
+        Ok(all.iter().map(Comment::from_api).collect())
+    }
+
     /// Every commit status on `sha`, all pages.
     pub fn statuses(&mut self, repo: &str, sha: &str) -> Result<Vec<Value>, Fail> {
         self.pages(repo, &format!("commits/{sha}/statuses"), None)
@@ -375,7 +381,7 @@ fn field(v: &Value, k: &str) -> Value {
 }
 
 /// A Forgejo PR in the JSON shape gh's PR view prints for state, headRefName, headRefOid, body,
-/// createdAt, mergedAt, additions, deletions, changedFiles, mergeCommit, baseRefName, url,
+/// createdAt, mergedAt, closedAt, additions, deletions, changedFiles, mergeCommit, baseRefName, url,
 /// isCrossRepository, mergeable and labels: so_pr_view's Forgejo side (fleet-forge pr) and
 /// agent-land's pr-view (fleet land/pr.rs), the one copy of that shape. headRefName is `#N`, the
 /// branch the run ledger files a Forgejo PR's runs under (schedules-sync forgejo_rows): the API's
@@ -391,6 +397,7 @@ pub struct Pr {
     pub body: Value,
     pub created_at: Value,
     pub merged_at: Value,
+    pub closed_at: Value,
     pub additions: Value,
     pub deletions: Value,
     pub changed_files: Value,
@@ -447,6 +454,7 @@ impl Pr {
             },
             created_at: field(v, "created_at"),
             merged_at: field(v, "merged_at"),
+            closed_at: field(v, "closed_at"),
             additions: field(v, "additions"),
             deletions: field(v, "deletions"),
             changed_files: field(v, "changed_files"),
@@ -481,6 +489,27 @@ impl Pr {
     pub fn with_branch(mut self) -> Pr {
         self.head_ref_name = std::mem::take(&mut self.head_branch);
         self
+    }
+}
+
+/// One PR comment in the shape gh's `pr view --json comments` gives the fields fleet-dispatch's
+/// adopt_close_decision reads: body ("" for a null one, as gh prints it) and createdAt.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Comment {
+    pub body: Value,
+    pub created_at: Value,
+}
+
+impl Comment {
+    pub fn from_api(v: &Value) -> Comment {
+        Comment {
+            body: match field(v, "body") {
+                Value::Null => Value::String(String::new()),
+                b => b,
+            },
+            created_at: field(v, "created_at"),
+        }
     }
 }
 
@@ -791,7 +820,7 @@ mod tests {
         let mut c = client(vec![reply(0, r#"{"message":"x"}"#, "")]);
         let f = c.pages(REPO, "pulls", None).unwrap_err();
         assert!(
-            f.err.contains("page 1 of pulls is not a JSON array"),
+            f.err.contains("pulls?limit=50&page=1 is not a JSON array"),
             "{}",
             f.err
         );
@@ -800,12 +829,12 @@ mod tests {
     #[test]
     fn a_pr_reads_in_ghs_shape() {
         let api = json!({"number": 12, "merged": true, "state": "closed", "head": {"sha": "abc", "ref": "refs/pull/12/head"},
-            "body": "b", "created_at": "c", "merged_at": "m", "additions": 3, "deletions": 4, "changed_files": 2, "merge_commit_sha": "def"});
+            "body": "b", "created_at": "c", "merged_at": "m", "closed_at": "z", "additions": 3, "deletions": 4, "changed_files": 2, "merge_commit_sha": "def"});
         let mut c = client(vec![reply(0, &api.to_string(), "")]);
         let (pr, _) = c.pr(REPO, "12").unwrap();
         assert_eq!(
             serde_json::to_string(&pr).unwrap(),
-            r##"{"state":"MERGED","headRefName":"#12","headRefOid":"abc","body":"b","createdAt":"c","mergedAt":"m","additions":3,"deletions":4,"changedFiles":2,"mergeCommit":{"oid":"def"},"baseRefName":null,"url":null,"isCrossRepository":false,"mergeable":"UNKNOWN","labels":[]}"##
+            r##"{"state":"MERGED","headRefName":"#12","headRefOid":"abc","body":"b","createdAt":"c","mergedAt":"m","closedAt":"z","additions":3,"deletions":4,"changedFiles":2,"mergeCommit":{"oid":"def"},"baseRefName":null,"url":null,"isCrossRepository":false,"mergeable":"UNKNOWN","labels":[]}"##
         );
         let open = Pr::from_api(
             &json!({"number": 1, "merged": false, "state": "open", "merge_commit_sha": null}),
@@ -827,7 +856,7 @@ mod tests {
         assert_eq!(pr.head_ref_name, "#7", "fleet-forge keeps the ledger's #N");
         assert_eq!(
             serde_json::to_string(&pr.with_branch()).unwrap(),
-            r#"{"state":"OPEN","headRefName":"fix-x","headRefOid":"abc","body":"","createdAt":"t","mergedAt":null,"additions":null,"deletions":null,"changedFiles":null,"mergeCommit":null,"baseRefName":"main","url":"u","isCrossRepository":true,"mergeable":"UNKNOWN","labels":[{"name":"x"}]}"#
+            r#"{"state":"OPEN","headRefName":"fix-x","headRefOid":"abc","body":"","createdAt":"t","mergedAt":null,"closedAt":null,"additions":null,"deletions":null,"changedFiles":null,"mergeCommit":null,"baseRefName":"main","url":"u","isCrossRepository":true,"mergeable":"UNKNOWN","labels":[{"name":"x"}]}"#
         );
         let same = Pr::from_api(
             &json!({"merged": true, "mergeable": true, "merge_commit_sha": "m",
@@ -843,6 +872,46 @@ mod tests {
             (bare.head_ref_name.as_str(), bare.is_cross_repository),
             ("", false)
         );
+    }
+
+    #[test]
+    fn comments_read_the_whole_list_in_one_call_in_ghs_shape() {
+        // ar-10706: adopt_close_decision finds the close comment by body and createdAt. Forgejo answers
+        // every comment at once, so a list longer than PAGE is still one call with no page in its URL.
+        let mut api: Vec<Value> = (0..PAGE + 10)
+            .map(|i| json!({"id": i, "body": "x", "created_at": "t", "user": {"login": "u"}}))
+            .collect();
+        api.push(
+            json!({"id": 99, "body": "Superseded by #3608.", "created_at": "2026-11-28T14:25:04Z"}),
+        );
+        api.push(json!({"id": 100, "body": null, "created_at": "2026-11-28T14:25:09Z"}));
+        let body = Value::Array(api).to_string();
+        let mut c = client(vec![reply(0, &body, ""), reply(0, &body, "")]);
+        let got = c.comments(REPO, "12").unwrap();
+        assert_eq!(got.len(), PAGE + 12);
+        assert_eq!(
+            serde_json::to_string(&got[PAGE + 10..]).unwrap(),
+            r#"[{"body":"Superseded by #3608.","createdAt":"2026-11-28T14:25:04Z"},{"body":"","createdAt":"2026-11-28T14:25:09Z"}]"#
+        );
+        assert_eq!(
+            c.net.calls.len(),
+            1,
+            "a full list is no reason to read a page 2"
+        );
+        assert!(c.net.calls[0]
+            .0
+            .last()
+            .unwrap()
+            .ends_with("/issues/12/comments"));
+        // NEGATIVE CONTROL: a failed read, or one that is no array, fails, never a short list
+        let mut bad = client(vec![reply(22, "", "curl: (22) 500\n")]);
+        assert_eq!(bad.comments(REPO, "12").unwrap_err().rc, 1);
+        let mut odd = client(vec![reply(0, r#"{"message":"x"}"#, "")]);
+        assert!(odd
+            .comments(REPO, "12")
+            .unwrap_err()
+            .err
+            .contains("is not a JSON array"));
     }
 
     #[test]

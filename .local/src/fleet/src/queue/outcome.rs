@@ -3,7 +3,8 @@
 //! agent-land's partial path. Each close stamps it from the item's own header ([`outcome`]):
 //!
 //! - `cancelled` for a cancelled item;
-//! - `unrated` for a canary's run (scored by its oracle, not by landing) and an end in UNRATED_ENDS
+//! - `unrated` for a canary's run (a done item of the run type ar-12044 deleted: a backfill or a set re-stamps
+//!   one from its header, so this keeps the queue's history unrated) and an end in UNRATED_ENDS
 //!   (lib/end-reasons.sh, passed as `--unrated`: a cause outside the model, landed_by_other's PR included);
 //! - `landed` for a close ok with a `pr:` (agent-land's merge); `failed` for a failed close;
 //! - for any other close ok, `unrated` for a `verify` item (a proof whatever its kind, as fleet-dispatch
@@ -330,6 +331,33 @@ mod tests {
             Some("no-pr"),
             "an unreadable kinds.json: every kind ends in a PR"
         );
+    }
+
+    /// ar-8942: agent-land --outage files its recheck under a check title, whose kinds.json exit is a report, so a green
+    /// run closed with no PR is no miss; the ci kind it had ends in a PR, and that same close read no-pr.
+    #[test]
+    fn the_outage_recheck_kind_closed_clean_is_unrated_and_the_old_ci_kind_no_pr() {
+        let real = Rule {
+            kinds: json::parse(
+                &std::fs::read_to_string(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../../.config/fleet-dispatch/kinds.json"),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+            unrated: vec![],
+        };
+        let close = |kind: &str| {
+            let h = [
+                ("status".to_string(), "ok".to_string()),
+                ("type".into(), kind.into()),
+            ]
+            .into();
+            outcome(&h, &real)
+        };
+        assert_eq!(close("check"), Some("unrated"));
+        assert_eq!(close("ci"), Some("no-pr"));
     }
 
     #[test]

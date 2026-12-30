@@ -31,10 +31,7 @@ pub(crate) fn ep(v: &Value) -> Result<Option<i64>, String> {
     }
 }
 
-/// A number value.
-pub(crate) fn n(x: f64) -> Value {
-    Value::Num(x)
-}
+pub(crate) use crate::json::n;
 
 /// A count as a number value (`n` takes a float).
 pub(crate) fn cnt(x: usize) -> Value {
@@ -52,16 +49,6 @@ pub(crate) fn entry_key(v: &Value) -> String {
         Value::Str(k) => k.clone(),
         v => v.to_json(),
     }
-}
-
-/// A string field of a row or item, else "" (`.k // ""` on null or absent).
-pub(crate) fn str_or_empty<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.at(k).as_str().unwrap_or("")
-}
-
-/// A number, or null for none.
-pub(crate) fn opt(x: Option<f64>) -> Value {
-    x.map_or(Value::Null, Value::Num)
 }
 
 /// One decimal, a half away from zero as jq's `round`.

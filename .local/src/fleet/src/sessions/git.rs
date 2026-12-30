@@ -5,6 +5,7 @@
 //! `base_`, `fetched_` and the `.lock` of a fill), so a pass cache a bash step started is read here.
 
 pub(super) use crate::ancestry::{git_ok_env, NO_LAZY_FETCH};
+use agent_core::files;
 use agent_core::forge::remote::{self, forge_remote, state_dir, Hosts};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -18,23 +19,6 @@ pub(super) fn git_ok(dir: &str, args: &[&str]) -> bool {
 /// A pass cache file of `dir`: `<cache>/<prefix><dir with / as %>`; None with no cache dir.
 fn keyed(cache: &str, prefix: &str, dir: &str) -> Option<PathBuf> {
     (!cache.is_empty()).then(|| Path::new(cache).join(format!("{prefix}{}", dir.replace('/', "%"))))
-}
-
-/// `body` lands at `file` whole or not at all: written beside it, then renamed. A failed write
-/// leaves no file, so the next call asks again. The temp name is the call's own (pid and a
-/// count): the row shards are threads of one process, and two that miss one file at once must
-/// not write into one temp file.
-pub(super) fn land(file: &Path, body: &str) {
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = file.with_file_name(format!(
-        ".{}.{}.{n}",
-        file.file_name().unwrap_or_default().to_string_lossy(),
-        std::process::id()
-    ));
-    if std::fs::write(&tmp, body).is_ok() && std::fs::rename(&tmp, file).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
 }
 
 /// `file`'s content, filled by `fill` unless it exists: under a lock (`.<file>.lock` beside it,
@@ -61,7 +45,7 @@ pub fn pass_fill(file: &Path, fill: impl FnOnce() -> String) -> String {
         return s;
     }
     let body = fill();
-    land(file, &body);
+    let _ = files::replace(file, &body);
     body
 }
 
@@ -88,7 +72,7 @@ pub fn repo_slug(dir: &str, cache: &str) -> Option<String> {
         })
         .collect();
     if let Some(f) = f {
-        land(&f, &format!("{slug}\n"));
+        let _ = files::replace(&f, format!("{slug}\n"));
     }
     Some(slug)
 }
@@ -107,7 +91,7 @@ pub fn forge_of(dir: &str, cache: &str) -> String {
         Err(_) => "origin".to_string(),
     };
     if let Some(f) = f {
-        land(&f, &format!("{r}\n"));
+        let _ = files::replace(&f, format!("{r}\n"));
     }
     r
 }
@@ -198,10 +182,11 @@ fn default_base_fill(dir: &str, rem: &str, key: &Path) -> String {
                 &format!("refs/remotes/{rem}/{gh}"),
             ],
         );
-    let branch = if confirmed {
-        gh
+    let base = if confirmed {
+        format!("{rem}/{gh}")
     } else {
-        merge_proof_branch(rem, dir)
+        agent_core::merge_proof::merge_proof_ref(dir, rem, &agent_core::merge_proof::env_branch())
+            .unwrap_or_else(|| format!("{rem}/main"))
     };
     // Only GitHub's answer outlives the pass: the symref may be the stale one, and a refused call
     // must not pin it.
@@ -209,10 +194,9 @@ fn default_base_fill(dir: &str, rem: &str, key: &Path) -> String {
         if let Some(parent) = key.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        land(key, &format!("{rem}/{branch}\n"));
+        let _ = files::replace(key, format!("{base}\n"));
     }
-    let branch = if branch.is_empty() { "main" } else { &branch };
-    format!("{rem}/{branch}\n")
+    format!("{base}\n")
 }
 
 /// The default branch of `dir` on remote `rem` by its remote refs alone (agent_core::merge_proof,
@@ -312,6 +296,108 @@ pub(crate) mod tests {
             pass.to_string_lossy().into_owned(),
             main.to_string_lossy().into_owned(),
         )
+    }
+
+    /// ar-12202: shaping returns its item without a plan or PR. The mirror's HEAD names the
+    /// canonical ref; rebuilding it with the mirror's remote leaves a false unlanded-file blocker.
+    #[test]
+    fn a_finished_shaping_session_closes_at_the_full_remote_head_ref() {
+        let s = Scratch::new("base-shaping-close");
+        let (wt, _) = forgejo_clone(&s);
+        let d = wt.to_str().unwrap();
+        sh(&wt, &["checkout", "-qb", "shape"]);
+        std::fs::write(wt.join("f"), "landed\n").unwrap();
+        sh(&wt, &["add", "f"]);
+        sh(&wt, &["commit", "-qm", "landed"]);
+        sh(&wt, &["push", "-q", "forgejo", "HEAD:master"]);
+        sh(
+            &wt,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/forgejo/master",
+            ],
+        );
+        let (pass, main) = dirs(&s);
+        seed_forge(&pass, d, "origin");
+        let base = default_base(
+            d,
+            &Base {
+                cache: &pass,
+                main_cache: &main,
+                ttl: 3600,
+            },
+        );
+        for (unlanded, want) in [(false, "now"), (true, "keep")] {
+            if unlanded {
+                std::fs::write(wt.join("f"), "unlanded\n").unwrap();
+                sh(&wt, &["commit", "-qam", "unlanded"]);
+            }
+            let row = close_checkout(d, &base);
+            assert_eq!(
+                row.at("close").at("verdict").text(),
+                want,
+                "{}",
+                row.to_json()
+            );
+            assert_eq!(row.at("finished").truthy(), !unlanded);
+        }
+        assert_eq!(base, "forgejo/master");
+    }
+
+    fn close_checkout(d: &str, base: &str) -> crate::json::Value {
+        use crate::json::{self, Value};
+        use crate::sessions::{bucket, close, gitfacts, items};
+
+        let item = items::item_of(
+            "done\tlab:s1\tsid-9\tshape\t1000\t-\tcancelled\t-\n",
+            "sid-9",
+            "lab:s1",
+            "1",
+            "0",
+            "",
+        );
+        let rule = bucket::tests::rule();
+        let (dirty, ahead) = gitfacts::unlanded_here(d, base, |_| String::new());
+        let words = format!("idle 0 0 0 90 1 {dirty} {ahead} - - - 1 - - - - - - -");
+        let mut words: Vec<String> = words.split_whitespace().map(str::to_string).collect();
+        words.push(item);
+        let facts = bucket::Facts::new(&words);
+        let blocked = bucket::work_blockers("", &facts, &rule);
+        let mut row = json::parse(r#"{"session_id":"sid-9","target":"lab/s1:1","idle_min":90,"age_min":300,"own_asks":0,"labels":[]}"#).unwrap();
+        row.put(
+            "bucket",
+            Value::Str(
+                bucket::session_bucket(&facts, &rule)
+                    .split_whitespace()
+                    .next()
+                    .unwrap()
+                    .into(),
+            ),
+        );
+        row.put(
+            "finished",
+            Value::Bool(bucket::session_finished(&facts, &rule)),
+        );
+        row.put(
+            "blockers",
+            Value::Arr(
+                blocked
+                    .split("; ")
+                    .filter(|b| !b.is_empty())
+                    .map(|b| Value::Str(b.into()))
+                    .collect(),
+            ),
+        );
+        close::add(
+            &mut row,
+            &close::Cfg {
+                idle_close: Value::Num(60.0),
+                chat_close_h: Value::Num(24.0),
+                asker: String::new(),
+            },
+        );
+        row
     }
 
     fn drop_bases(dir: &str) {

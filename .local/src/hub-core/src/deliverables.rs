@@ -1,7 +1,7 @@
 //! The Deliverables section at the top of the Projects tab, both surfaces: one row per open
-//! feature epic across every project, how far it is by size, its ETA and whether it is on track,
-//! then a coverage line (how many open rows hang under an epic, and which projects have no
-//! feature epic). `fleet-bench epics --json` owns the join, the ETA and the track; this module
+//! feature epic across every project, how far it is by size and how many rows it has left, then
+//! a coverage line (how many open rows hang under an epic, and which projects have no feature
+//! epic). It gives no finish date: none is scored yet. `fleet-bench epics --json` owns the join; this module
 //! only picks the rows, orders them and words the lines, so the TUI and the web print the same
 //! and compute nothing (dashboards rules 6 and 8). A standing epic (`<system> to standard`) is
 //! upkeep, not a deliverable, so it is left out; `page::is_standing` is the one test for it.
@@ -20,7 +20,7 @@ pub const NAMED: usize = 6;
 pub const LEGEND: &str =
     "percent is the epic's rows by size (#size/s 1, m 3, l 8), then rows done/all";
 
-/// The track word of an epic whose every task has landed and waits on proof of its outcome.
+/// The state chip of an epic whose every task has landed and waits on proof of its outcome.
 pub const VERIFY: &str = "verify";
 
 /// The chain steps in order, which is how the STEP column sorts (progress, not the alphabet).
@@ -39,9 +39,8 @@ pub struct Deliverable {
     pub total: u32,
     /// Done over all by size (`#size/s` 1, `m` 3, `l` 8), whole percent; None for an epic with no rows.
     pub percent: Option<u32>,
-    /// The finish estimate, epoch seconds, and the day it falls on (`MM-DD`) in the reader's zone.
-    pub eta: Option<i64>,
-    pub eta_day: String,
+    /// Rows not done yet.
+    pub left: u32,
     /// The done cell as both surfaces print it: `60% 8/19`, `-` for the percent of an epic with no rows.
     pub done_says: Shown,
     /// The chain step the epic has reached (`epic`, `brief`, `plan`, `rows`, `landed`,
@@ -56,9 +55,6 @@ pub struct Deliverable {
     pub plan_share: Option<f64>,
     /// PRs on the epic's rows.
     pub prs: u32,
-    /// `behind` or `on track` against the frozen baseline, `verify` when every task has landed,
-    /// blank when the epic has neither.
-    pub track: String,
 }
 
 impl Deliverable {
@@ -67,27 +63,22 @@ impl Deliverable {
         format!("{}/{}", self.profile, self.project)
     }
 
-    /// Worst first: behind, then the ones waiting on proof, then on track, then none.
-    fn track_rank(&self) -> u8 {
-        match self.track.as_str() {
-            "behind" => 0,
-            VERIFY => 1,
-            "on track" => 2,
-            _ => 3,
-        }
+    /// Every task has landed and it waits on proof of its outcome.
+    pub fn to_verify(&self) -> bool {
+        self.chain_step == "landed"
     }
 }
 
-/// The table's own order is worst first (`track_rank`), then the soonest ETA, so no column is
+/// The table's own order is the ones to verify first, then the fewest rows left, so no column is
 /// sorted until asked.
 impl Row for Deliverable {
     const COLUMNS: &'static [&'static str] = &[
-        "project", "epic", "sys", "step", "brief", "plan", "done", "prs", "eta", "track",
+        "project", "epic", "sys", "step", "brief", "plan", "done", "prs", "left",
     ];
-    const STATES: &'static [&'static str] = &["all", "behind", "on track", VERIFY];
+    const STATES: &'static [&'static str] = &["all", VERIFY];
     const FACETS: &'static [&'static str] = &["project", "sys"];
     const LEAD: &'static str = "epic";
-    const GLANCE: &'static [&'static str] = &["project", "done", "track"];
+    const GLANCE: &'static [&'static str] = &["project", "done", "left"];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -99,31 +90,28 @@ impl Row for Deliverable {
             "plan" => self.plan_share.map_or(Val::None, Val::Num),
             "prs" => Val::Num(f64::from(self.prs)),
             "done" => self.percent.map_or(Val::None, |p| Val::Num(f64::from(p))),
-            "eta" => self.eta.map_or(Val::None, |e| Val::Num(e as f64)),
-            "track" => Val::word(&self.track),
+            "left" => Val::Num(f64::from(self.left)),
             _ => Val::None,
         }
     }
 
     fn in_state(&self, s: &str) -> bool {
-        self.track == s
+        s == VERIFY && self.to_verify()
     }
 
     fn text(&self) -> String {
         format!(
-            "{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}",
             self.project,
             self.id,
             self.title.full(),
             self.system,
-            self.track
         )
         .to_lowercase()
     }
 
     fn rank(&self, col: &str) -> Val {
         match col {
-            "track" => Val::Num(f64::from(self.track_rank())),
             "step" => Val::Num(
                 STEPS
                     .iter()
@@ -149,10 +137,8 @@ pub struct Coverage {
 pub struct Deliverables {
     pub rows: Vec<Deliverable>,
     pub verify: usize,
-    pub on_track: usize,
-    pub behind: usize,
     pub coverage: Coverage,
-    /// The section's head, `Deliverables (25 open, 7 ready to verify, 1 on track)`, and its
+    /// The section's head, `Deliverables (25 open, 7 ready to verify)`, and its
     /// coverage line: every surface prints them word for word.
     pub says: crate::display::Shown,
     pub coverage_says: Shown,
@@ -164,31 +150,13 @@ pub struct Deliverables {
 /// `fleet-bench epics --json` over every project, read for the section. A failed read is an
 /// error that says so, never an empty table.
 pub fn read(runner: &dyn Runner) -> Result<Deliverables, String> {
-    let zone = *chrono::Local::now().offset();
-    Ok(build(&epics::all(runner)?, zone))
+    Ok(build(&epics::all(runner)?))
 }
 
-/// `epoch` as `MM-DD` in `zone`.
-pub fn day(epoch: i64, zone: chrono::FixedOffset) -> String {
-    chrono::DateTime::from_timestamp(epoch, 0)
-        .map(|t| t.with_timezone(&zone).format("%m-%d").to_string())
-        .unwrap_or_default()
-}
-
-fn deliverable(c: &Chain, e: &Epic, zone: chrono::FixedOffset) -> Deliverable {
-    let eta = e
-        .eta
-        .as_ref()
-        .map(|t| t.cal_p50.unwrap_or(t.p50))
-        .filter(|t| *t > 0);
+fn deliverable(c: &Chain, e: &Epic) -> Deliverable {
     let total_weight = e.done_weight + e.open_weight;
     let percent = (total_weight > 0)
         .then(|| (f64::from(e.done_weight) * 100.0 / f64::from(total_weight)).round() as u32);
-    let track = if e.chain_step == "landed" {
-        VERIFY.to_string()
-    } else {
-        e.track.clone().unwrap_or_default()
-    };
     let (plan_done, plan_total) = e
         .plans
         .iter()
@@ -217,9 +185,7 @@ fn deliverable(c: &Chain, e: &Epic, zone: chrono::FixedOffset) -> Deliverable {
             e.done,
             e.done + e.open
         )),
-        eta,
-        eta_day: eta.map(|t| day(t, zone)).unwrap_or_default(),
-        track,
+        left: e.open,
     }
 }
 
@@ -237,7 +203,7 @@ pub(crate) fn grouped(n: impl Into<u64>) -> String {
 }
 
 /// The rows and lines from every project's chain.
-pub fn build(chains: &[Chain], zone: chrono::FixedOffset) -> Deliverables {
+pub fn build(chains: &[Chain]) -> Deliverables {
     let mut rows = vec![];
     let mut cov = Coverage::default();
     let mut bare: Vec<(u32, String)> = vec![];
@@ -251,27 +217,25 @@ pub fn build(chains: &[Chain], zone: chrono::FixedOffset) -> Deliverables {
             c.epics
                 .iter()
                 .filter(|e| e.state == "open" && !crate::page::is_standing(e))
-                .map(|e| deliverable(c, e, zone)),
+                .map(|e| deliverable(c, e)),
         );
         if rows.len() == before && open > 0 {
             bare.push((open, c.project.clone()));
         }
     }
     rows.sort_by(|a, b| {
-        let eta = |d: &Deliverable| d.eta.unwrap_or(i64::MAX);
-        (a.track_rank(), eta(a), &a.project, &a.id).cmp(&(
-            b.track_rank(),
-            eta(b),
+        (!a.to_verify(), a.left, &a.project, &a.id).cmp(&(
+            !b.to_verify(),
+            b.left,
             &b.project,
             &b.id,
         ))
     });
     bare.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     cov.none = bare.into_iter().map(|(_, p)| p).collect();
-    let count = |t: &str| rows.iter().filter(|d| d.track == t).count();
-    let (verify, on_track, behind) = (count(VERIFY), count("on track"), count("behind"));
+    let verify = rows.iter().filter(|d| d.to_verify()).count();
     let says = format!(
-        "Deliverables ({} open, {verify} ready to verify, {on_track} on track, {behind} behind)",
+        "Deliverables ({} open, {verify} ready to verify)",
         rows.len()
     );
     let coverage_says = Shown::note(&coverage_line(&cov));
@@ -279,8 +243,6 @@ pub fn build(chains: &[Chain], zone: chrono::FixedOffset) -> Deliverables {
     Deliverables {
         rows,
         verify,
-        on_track,
-        behind,
         coverage: cov,
         says: Shown::note(&says),
         coverage_says,
@@ -329,8 +291,9 @@ mod tests {
         }
     }
 
-    // Trimmed from a live `fleet-bench epics --json`: two projects with feature epics (one behind,
-    // one landed and waiting on proof), a standing epic, a closed epic, and two with none.
+    // Trimmed from a live `fleet-bench epics --json`: two projects with feature epics (one landed
+    // and waiting on proof), a standing epic, a closed epic, and two with none. The eta and track
+    // fields fleet-bench still prints are left in to prove nothing reads them.
     const OUT: &str = r#"{"made_epoch":1,"projects":[
       {"project":"dodginballs","profile":"personal","unlinked":{"rows":["a","b"],"plans":[]},"epics":[
         {"id":"db-230","title":"school days","system":"gameplay","state":"open","open":11,"done":8,"open_weight":23,"done_weight":34,
@@ -349,50 +312,39 @@ mod tests {
         {"id":"h-1","title":"k8s to standard","system":"k8s","state":"open","open":7,"done":0,"open_weight":7,"done_weight":0,"step":"rows"}]},
       {"project":"empty","profile":"personal","unlinked":{"rows":[],"plans":[]},"epics":[]}]}"#;
 
-    fn utc() -> chrono::FixedOffset {
-        chrono::FixedOffset::east_opt(0).unwrap()
-    }
-
     fn got() -> Deliverables {
-        build(&epics::all(&Fixed(OUT)).unwrap(), utc())
+        build(&epics::all(&Fixed(OUT)).unwrap())
     }
 
     #[test]
     fn one_row_per_open_feature_epic_with_the_standing_and_closed_ones_left_out() {
         let d = got();
         let ids: Vec<_> = d.rows.iter().map(|r| r.id.as_str()).collect();
-        // worst first: behind, verify, on track; NEGATIVE CONTROL: db-276 (standing), db-1
+        // to verify first, then the fewest rows left; NEGATIVE CONTROL: db-276 (standing), db-1
         // (closed) and h-1 (standing) never appear.
-        assert_eq!(ids, ["db-230", "u-1", "u-2"]);
-        assert_eq!((d.behind, d.verify, d.on_track), (1, 1, 1));
-        assert_eq!(
-            d.says,
-            "Deliverables (3 open, 1 ready to verify, 1 on track, 1 behind)"
-        );
+        assert_eq!(ids, ["u-1", "u-2", "db-230"]);
+        assert_eq!(d.verify, 1);
+        assert_eq!(d.says, "Deliverables (3 open, 1 ready to verify)");
     }
 
     #[test]
-    fn a_row_has_its_percent_by_size_its_counts_and_its_eta_day() {
+    fn a_row_has_its_percent_by_size_its_counts_and_its_rows_left() {
         let d = got();
-        let r = &d.rows[0];
-        assert_eq!((r.percent, r.done, r.total), (Some(60), 8, 19));
-        assert_eq!(r.eta_day, "11-13");
+        let r = &d.rows[2];
+        assert_eq!((r.percent, r.done, r.total, r.left), (Some(60), 8, 19, 11));
         assert_eq!(r.done_says, "60% 8/19");
         assert_eq!(r.key(), "personal/dodginballs");
-        // the calibrated ETA wins when its basis has scored epics; no ETA is a blank, not today
-        assert_eq!(d.rows[2].eta, Some(1794500000));
-        assert_eq!(d.rows[1].eta, None);
-        assert_eq!(d.rows[1].eta_day, "");
-        assert_eq!(
-            d.rows[1].track, VERIFY,
+        assert!(
+            d.rows[0].to_verify(),
             "every task landed reads as waiting on proof"
         );
+        assert!(!r.to_verify());
     }
 
     #[test]
     fn a_row_says_its_step_brief_plan_and_prs_and_says_no_where_there_is_none() {
         let d = got();
-        let r = &d.rows[0];
+        let r = &d.rows[2];
         // two plans sum: 2 of 5 and 0 of 2 phases ticked
         assert_eq!(
             (
@@ -404,7 +356,7 @@ mod tests {
             ("rows", "yes", "2/7", 3)
         );
         // NEGATIVE CONTROL: an epic with no brief, plan or PR says no brief and leaves the rest blank
-        let bare = &d.rows[1];
+        let bare = &d.rows[0];
         assert_eq!(
             (
                 bare.brief_says.text(),
@@ -424,7 +376,7 @@ mod tests {
         let ids: Vec<_> = v.apply(&d.rows).iter().map(|r| r.id.clone()).collect();
         assert_eq!(
             ids,
-            ["db-230", "u-2", "u-1"],
+            ["u-2", "db-230", "u-1"],
             "rows before landed, not alphabetical"
         );
         let v = View::new::<Deliverable>("", "", "prs", "desc");
@@ -471,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn the_table_filters_by_chip_and_query_and_sorts_by_track_rank() {
+    fn the_table_filters_by_chip_and_query_and_sorts_by_rows_left() {
         let d = got();
         let v = View::new::<Deliverable>("", "verify", "", "");
         assert_eq!(v.apply(&d.rows).len(), 1);
@@ -479,13 +431,9 @@ mod tests {
         assert_eq!(v.apply(&d.rows)[0].id, "u-2");
         let v = View::new::<Deliverable>("db-230", "", "", "");
         assert_eq!(v.apply(&d.rows).len(), 1, "a bare word finds the epic's id");
-        let v = View::new::<Deliverable>("", "", "track", "asc");
+        let v = View::new::<Deliverable>("", "", "left", "desc");
         let ids: Vec<_> = v.apply(&d.rows).iter().map(|r| r.id.clone()).collect();
-        assert_eq!(
-            ids,
-            ["db-230", "u-1", "u-2"],
-            "behind sorts before verify before on track"
-        );
+        assert_eq!(ids, ["db-230", "u-2", "u-1"], "rows left sort as numbers");
     }
 
     #[test]

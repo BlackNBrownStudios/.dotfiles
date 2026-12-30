@@ -2,7 +2,6 @@
 //! the holder of a phase, and the narrowing of a board row the plan split (add_plan_narrow). Runs on the
 //! state planrun.rs's `Run` keeps.
 
-use super::add;
 use super::addops;
 use super::cli;
 use super::gate;
@@ -389,7 +388,7 @@ impl Run<'_> {
         self.taken = self.live_owner(
             "plan",
             &planf,
-            &add::env("AGENT_QUEUE_ITEM").unwrap_or_default(),
+            &crate::env_set("AGENT_QUEUE_ITEM").unwrap_or_default(),
         )?;
         let pepic = planfile::epic(self.n, &planf).unwrap_or_default();
         self.scan_board(&pepic)?;

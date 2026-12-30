@@ -1,12 +1,12 @@
 //! The two views of a pass's rows that the tick reads: the board's cells (`board_cells`, one line
 //! a session, the columns `tick::transitions` compares) and the `--json` row (`json_rows`, one
 //! compact object a row, before the close verdict (close.rs) adds). The rows are `collect`'s
-//! tab-separated records (tail/mod.rs, 78 columns), read by position: a cell is `$n` here and
+//! tab-separated records (tail/mod.rs, 77 columns), read by position: a cell is `$n` here and
 //! `.[n-1]` in the JSON, as the awk and jq programs they replace read them.
 
-use super::gitfacts::dash;
 use super::tick::cell;
 use crate::json::{self, Value};
+use crate::text::dash;
 use agent_core::{fmt, whole};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -575,7 +575,7 @@ fn time_fields(c: &Cells) -> Result<Fields, String> {
     ])
 }
 
-/// The queue item the session works, as `{slug, is, row, also?, canary?, at?}`, or null.
+/// The queue item the session works, as `{slug, is, row, also?, at?}`, or null.
 fn item_value(c: &Cells) -> Result<Value, String> {
     if c.is(46, "-", "-") {
         return Ok(Value::Null);
@@ -589,11 +589,8 @@ fn item_value(c: &Cells) -> Result<Value, String> {
     if s.len() > 1 {
         o.put("also", Value::Arr(s[1..].to_vec()));
     }
-    if !c.is(72, "-", "-") {
-        o.put("canary", c.raw(72));
-    }
-    if !c.is(77, "-", "-") {
-        o.put("at", c.raw(77));
+    if !c.is(76, "-", "-") {
+        o.put("at", c.raw(76));
     }
     Ok(o)
 }
@@ -636,7 +633,7 @@ fn who_fields(c: &Cells) -> Result<Fields, String> {
         kv("open_job", c.text(56)),
         kv("wait_min", c.number(57)?),
         kv("landing_queue", c.number(58)?),
-        kv("landing_slot", c.list(76, ",")?),
+        kv("landing_slot", c.list(75, ",")?),
         kv("phase_runner", c.text(59)),
         kv("phase_queued", Value::Bool(c.is(60, "-", "1"))),
         kv("wake", c.text(61)),
@@ -652,11 +649,11 @@ fn critical_value(c: &Cells) -> Result<Value, String> {
         kv("rows", Value::Arr(c.split(62, ",")?)),
         kv("place", c.raw(63)),
     ]);
-    if !c.is(73, "-", "-") {
-        o.put("item", c.raw(73));
+    if !c.is(72, "-", "-") {
+        o.put("item", c.raw(72));
     }
-    if !c.is(75, "-", "-") {
-        o.put("item_priority", c.raw(75));
+    if !c.is(74, "-", "-") {
+        o.put("item_priority", c.raw(74));
     }
     Ok(o)
 }
@@ -681,7 +678,7 @@ fn tail_fields(c: &Cells) -> Result<Fields, String> {
         // The repo and PR the queue gate of the session lands, where its lander runs in another worktree.
         kv("wait_repo", c.text(67)),
         kv("wait_pr", c.text(68)),
-        kv("wait_project", c.text(74)),
+        kv("wait_project", c.text(73)),
         // The model id running (agent-panel, from the last turn of the transcript), null before the first turn.
         kv("model", c.text(69)),
         // The harness agent-panel found running (claude, codex, opencode, agy).
@@ -709,7 +706,7 @@ mod tests {
     use super::*;
     use crate::test_util::Scratch;
 
-    /// A 78-cell row of quiet defaults; `set` puts cells by their 1-based `$n`.
+    /// A 77-cell row of quiet defaults; `set` puts cells by their 1-based `$n`.
     fn row(set: &[(usize, &str)]) -> String {
         let mut c: Vec<String> = [
             "WORKING", "srv/p:1", "s1", "/cwd", "main", "-", "5", "1000", "plan.md", "0", "busy",
@@ -717,12 +714,11 @@ mod tests {
             "0", "fact", "-", "[]", "x", "3", "4", "5", "6", "1", "-", "-", "-", "2", "1", "-",
             "[]", "-", "-", "-", "-", "-", "proj", "-", "-", "0", "0", "0", "-", "-", "-", "-",
             "-", "-", "-", "-", "0", "0", "-", "-", "-", "-", "-", "0", "-", "-", "-", "-", "-",
-            "-",
         ]
         .iter()
         .map(|s| s.to_string())
         .collect();
-        assert_eq!(c.len(), 78);
+        assert_eq!(c.len(), 77);
         for (n, v) in set {
             c[n - 1] = v.to_string();
         }
@@ -980,20 +976,14 @@ mod tests {
     }
 
     #[test]
-    fn the_item_collects_its_extra_slugs_canary_and_start() {
+    fn the_item_collects_its_extra_slugs_and_start() {
         let v = one(
-            &row(&[
-                (47, "a,b,c"),
-                (48, "queued"),
-                (49, "-"),
-                (73, "can"),
-                (78, "at1"),
-            ]),
+            &row(&[(47, "a,b,c"), (48, "queued"), (49, "-"), (77, "at1")]),
             &joins(),
         );
         assert_eq!(
             v.at("item").to_json(),
-            r#"{"slug":"a","is":"queued","row":null,"also":["b","c"],"canary":"can","at":"at1"}"#
+            r#"{"slug":"a","is":"queued","row":null,"also":["b","c"],"at":"at1"}"#
         );
         assert_eq!(one(&row(&[]), &joins()).at("item"), &Value::Null);
     }

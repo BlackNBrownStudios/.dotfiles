@@ -33,7 +33,7 @@ const ctx = vm.createContext({
   // The tab-open counter's hit (tabs-app.test.mjs counts those) is no read of Actions'.
   fetch: async (url) => { if (!url.startsWith("/api/tab-hit?")) asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "actions.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "page.js", "actions.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const ast = run("ast");
 
@@ -45,8 +45,14 @@ const table = {
   columns: ["when", "actor", "verb", "prio", "source", "text"].map((k) => col(k)),
   facets: [{ key: "actor", on: ["shepherd"], clear: "", values: [{ value: "shepherd", n: 2, pct: 50, on: true, q: "" }, { value: "notify", n: 1, pct: 50, on: false, q: "actor:shepherd actor:notify" }] }],
 };
-const act = (i, o = {}) => ({ at: 1793942659 - i, actor: "shepherd", verb: "nudge", text: { role: "note", text: `agent-${i} <stalled>` }, priority: null, reference: null, source: "shepherd", ...o });
-const data = { actions: [act(1), act(2, { verb: "failed", priority: "high" })], counts: { shepherd: { nudge: 1, failed: 1 }, notify: { page: 1 } }, errors: [], table };
+// A display::Shown, a cell, a line and the section as hub_core::actions::page sends them.
+const sh = (text) => ({ role: "note", text });
+const COLS = ["when", "actor", "verb", "prio", "source", "text"].map((key) => ({ key, name: key, num: key === "when", ...(key === "text" ? { flex: 20 } : {}) }));
+const act = (i, o = {}) => ({ cells: [{ v: "08:0" + (i % 10), tone: "dim" }, { v: o.actor || "shepherd" }, { v: o.verb || "nudge", tone: "head" }, { v: o.prio || "" }, { v: "shepherd", tone: "dim" }, { v: o.text || `agent-${i} <stalled>`, ...(o.href ? { href: o.href } : {}) }] });
+const sec = (rows, o = {}) => [{ id: "actions", parts: [...(o.errors || []).map((e) => ({ kind: "line", runs: [{ text: sh(`unread: ${e}`), tone: "warn" }] })),
+  { kind: "table", pre: "", id: "actions", hint: "search, or actor:shepherd verb:nudge -actor:dispatch", view: o.table || table, cols: COLS, rows, empty: sh(o.empty || "No action matches.") }] }];
+const answer = (rows, o = {}) => ({ page: sec(rows, o), counts: {}, table: o.table || table });
+const data = answer([act(1), act(2, { verb: "failed", prio: "high" })]);
 
 const target = (attrs) => ({ dataset: attrs, closest: (sel) => { const k = /^\[data-(.*)\]$/.exec(sel)?.[1].replace(/-(.)/g, (m, c) => c.toUpperCase()); return k in attrs ? { dataset: attrs } : null; } });
 const click = (attrs) => on.click.forEach((f) => f({ target: target(attrs), type: "click" }));
@@ -57,7 +63,7 @@ test("the table draws the server's rows, chips and dropdowns with no day heading
   fresh();
   run("ast.render()");
   const h = box.innerHTML;
-  assert.equal((h.match(/<h2/g) || []).length, 1, "one head, no day headings");
+  assert.equal((h.replace(/<dialog[^]*?<\/dialog>/g, "").match(/<h2/g) || []).length, 1, "one head, no day headings (the Filters sheet's title is the kit's)");
   assert.match(h, /^<div id="actions-head"><div class="kb-phead"><h2 class="sec">Actions <span class="n">2 of 3<\/span><\/h2><\/div>/, "the page head counts the rows shown of the total");
   assert.doesNotMatch(h, /class="bhead"/);
   assert.match(h, /class="on" data-twin="hours" data-tval="">24h<\/button>/, "the window is the lit button");
@@ -65,8 +71,7 @@ test("the table draws the server's rows, chips and dropdowns with no day heading
   assert.match(h, /value="actor:shepherd"/, "the query sits in the search box");
   assert.match(h, /data-fv="notify" value="actor:shepherd actor:notify"> <span>notify<\/span> <span class="n">1 \(50%\)<\/span>/, "the actors are a checklist, a tick adding to the pick");
   assert.match(h, /data-ts="failed"><span class="tl">failed<\/span><span class="tv">1</, "the state tiles carry the server's counts");
-  assert.match(h, /<b>failed<\/b><\/td><td>high<\/td>/);
-  assert.match(h, /title="2026-[^"]*Z"/, "the exact time is on the cell");
+  assert.match(h, />failed<\/td><td>high<\/td>/);
   assert.match(h, /agent-1 &lt;stalled&gt;/, "a row's text is escaped");
   assert.doesNotMatch(h, /frow|flist/);
 });
@@ -127,7 +132,8 @@ test("only the Actions table's own keys reach its read, since Work shares Log's 
 test("the server's page is drawn whole under its pager, and a page pick asks for that page", async () => {
   fresh();
   const many = Array.from({ length: run("LOG_ROWS") + 3 }, (_, i) => act(i));
-  ast.data = { ...data, actions: many, table: { ...table, shown: many.length + 7, pager: { page: 1, pages: 2, per: many.length } } };
+  const paged = { ...table, shown: many.length + 7, pager: { page: 1, pages: 2, per: many.length } };
+  ast.data = answer(many, { table: paged });
   run("ast.render()");
   assert.match(box.innerHTML, new RegExp(`agent-${many.length - 1} `), "every row the server sent");
   assert.match(box.innerHTML, /class="tpager"/);
@@ -152,17 +158,17 @@ test("a refresh keeps the search box the human is typing in", () => {
 
 test("an empty answer says which kind of empty it is", () => {
   fresh();
-  ast.data = { ...data, actions: [], table: { ...table, shown: 0 } };
+  ast.data = answer([], { table: { ...table, shown: 0 } });
   run("ast.render()");
-  assert.match(box.innerHTML, /No action matches/);
-  ast.data = { ...data, actions: [], table: { ...table, shown: 0, total: 0 } };
+  assert.match(box.innerHTML, /No row on all matches/, "a view that hides every row offers them back");
+  ast.data = answer([], { table: { ...table, shown: 0, total: 0 }, empty: "Nothing recorded in the last 24h." });
   run("ast.render()");
-  assert.match(box.innerHTML, /Nothing recorded in the window/);
+  assert.match(box.innerHTML, /Nothing recorded in the last 24h/);
 });
 
 test("a ledger that could not be read is named above the table", () => {
   fresh();
-  ast.data = { ...data, errors: [{ role: "note", text: "dispatch.log: denied" }] };
+  ast.data = answer([act(1)], { errors: ["dispatch.log: denied"] });
   run("ast.render()");
   assert.match(box.innerHTML, /unread: dispatch\.log: denied/);
 });
@@ -176,19 +182,13 @@ test("a failed read says so over the rows it could not replace", () => {
   assert.match(box.innerHTML, /agent-1/);
 });
 
-test("a triaged trip reads trigger -> triage -> fix, linking its item and PR", () => {
+test("a triaged trip's cell reads trigger -> triage and opens its fix", () => {
   fresh();
-  const triage = { key: "watch nightly", item: "#flow/ar-1", pr_url: "https://github.com/o/r/pull/7",
-    word: { role: "note", text: "route agent nightly-fix, row agent-runtime ar-1, item ar-1 fixing, PR o/r#7" } };
-  const trip = act(3, { actor: "sentinel", verb: "tripped", source: "notify", text: { role: "note", text: "nightly is red" }, triage });
-  const bare = act(4, { actor: "sentinel", verb: "tripped", source: "notify", text: { role: "note", text: "gate is red" }, triage: { key: "watch gate", word: { role: "note", text: "" } } });
-  ast.data = { ...data, actions: [trip, bare] };
+  const trip = act(3, { actor: "sentinel", verb: "tripped", text: "nightly is red -> triage: route agent nightly-fix, PR o/r#7", href: "https://github.com/o/r/pull/7" });
+  ast.data = answer([trip]);
   run("ast.render()");
-  const h = box.innerHTML;
-  assert.match(h, /nightly is red<div class="muted">triage: route agent nightly-fix, row agent-runtime ar-1, item ar-1 fixing, PR o\/r#7 /);
-  assert.match(h, /<a class="tl" href="#flow\/ar-1">item<\/a>/, "the item opens its queue record");
-  assert.match(h, /<a class="tl" href="https:\/\/github.com\/o\/r\/pull\/7" target="_blank" rel="noopener">PR<\/a>/);
-  assert.match(h, /gate is red<\/td>/, "a trip the server did not join shows no triage line");
+  assert.match(box.innerHTML, /<td class="wrap"><a href=/, "the text column wraps, as the column taking the room left");
+  assert.match(box.innerHTML, /<a href="https:\/\/github.com\/o\/r\/pull\/7" target="_blank" rel="noopener">nightly is red -&gt; triage: route agent nightly-fix, PR o\/r#7<\/a>/);
 });
 
 // actbar.js AB.bars holds one entry per bar ever drawn (a due line, an opened item), so a page left

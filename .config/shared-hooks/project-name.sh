@@ -68,8 +68,9 @@ _pn_core() {
   AGENT_QUEUE_PROJECT_MAP="$(project_map_file)" WT_ROOT="$(wt_root)" "$core" project "$@"
 }
 
-# PROJECT_TYPES: the closed set of types a map entry may declare; project-map add checks it, project-map-doctor checks the map against it.
-PROJECT_TYPES="game app infra"
+# project_types -> the closed set of types a map entry may declare, space-joined, from its one home
+# .config/project-map/types (project-map add reads it too); project-map-doctor checks the map against it.
+project_types() { local f; f="$(readlink -f "${BASH_SOURCE[0]}")"; grep -v '^#' "${f%/*/*}/project-map/types" | paste -sd' '; }
 
 # --- the name index: any spelling of a project -> its key ---
 #
@@ -217,18 +218,6 @@ project_of_repos_json() {
 # its hyphenated parts (unity-core-playground -> ucp), else its first 8 characters.
 project_slug() { _pn_core slug "$1"; }
 
-# session_project <session name or panel target> -> the project a worktree session is named for:
-# the tmux session name with a panel target's "<world>/" prefix and ":<window>" suffix and the
-# "-agent-<N>" worktree suffix taken off (lab/demo-agent-4:1 -> demo). The one place that suffix
-# is stripped: a row whose asker gave no project is named through it, then project_slug.
-session_project() {
-  local s="$1"
-  s="${s#*/}"
-  [[ "$s" =~ ^(.+):[0-9]+$ ]] && s="${BASH_REMATCH[1]}"
-  [[ "$s" =~ ^(.+)-agent-[0-9]+$ ]] && s="${BASH_REMATCH[1]}"
-  printf '%s\n' "$s"
-}
-
 # --- the registry's THIRD relation: project -> the version it has SHIPPED ---
 #
 # project_field <project> <key> -> one scalar from `trackers.<project>`, or "".
@@ -283,8 +272,7 @@ project_release_lib() {
 project_tag_scope() {
   local repo not
   _PTS_REPO="$(project_repo_path "$1")"
-  [ -n "$_PTS_REPO" ] && [ -d "$_PTS_REPO/.git" ] || return 1
-  project_release_lib || return 1
+  project_release_lib && git_checkout "$_PTS_REPO" || return 1
   repo="$(project_repo_name "$1")"
   _PTS_GLOB="$(project_field "$1" tagGlob)"
   { IFS= read -r _PTS_BUILDS; IFS= read -r not; } < <(jq -r --arg n "$1" --arg r "$repo" '
@@ -549,4 +537,4 @@ project_known() {
 
 # resolve_project_name <dir> -> the project <dir> belongs to (Registry::project_for_path).
 resolve_project_name() { _pn_core for-path "$1"; }
-# Rust or bash: Rust: lessons scoring and the project registry lookups and checks over the sheets and the board | carried by: outbox: lessons, quarantine-expiry and the project registry checks in Rust | system: dispatch
+# Rust or bash: Rust: the project registry lookups and checks over the sheets and the board | carried by: outbox: the project registry checks in Rust | system: dispatch

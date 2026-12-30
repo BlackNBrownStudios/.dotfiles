@@ -1,12 +1,8 @@
 //! Numbers as the boards write them, and the palette.
 
-use chrono::{Local, TimeZone};
 use ratatui::style::{Color, Modifier, Style};
 
-/// A ratio as a whole percent, or - when the series is absent.
-pub fn pct(v: Option<f64>) -> String {
-    v.map_or("-".into(), |v| format!("{:.0}%", v * 100.0))
-}
+pub use agent_core::fmt::pct;
 
 /// A bar's two runs, `width` cells in all: `#` for `percent` (rounded up, so any use shows), then
 /// `.`. `mark` puts a `|` in the cell that percent falls in. The caller adds brackets and styles.
@@ -20,20 +16,7 @@ pub fn bar(percent: Option<u32>, mark: Option<u32>, width: usize) -> (String, St
     )
 }
 
-/// A unix time as the local clock: HH:MM today, else MM-DD HH:MM.
-pub fn clock(ts: i64, now: i64) -> String {
-    let (Some(t), Some(n)) = (
-        Local.timestamp_opt(ts, 0).single(),
-        Local.timestamp_opt(now, 0).single(),
-    ) else {
-        return "-".into();
-    };
-    if t.date_naive() == n.date_naive() {
-        t.format("%H:%M").to_string()
-    } else {
-        t.format("%m-%d %H:%M").to_string()
-    }
-}
+pub use hub_core::view::clock;
 
 /// Styles from the 16-colour ANSI palette only, so the terminal's theme decides the shades.
 /// `NO_COLOR` keeps bold and reverse, which are not colour.
