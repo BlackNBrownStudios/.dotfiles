@@ -283,7 +283,10 @@ mod tests {
                 format!(r#"{{"name":"s","conclusion":"{e}","started_at":"2026-12-22T10:00:00Z","completed_at":"2026-12-22T10:{:02}:{:02}Z"}}"#, secs / 60, secs % 60)
             })
             .collect();
-        format!(r#"{{"conclusion":"failure","steps":[{}]}}"#, steps.join(","))
+        format!(
+            r#"{{"conclusion":"failure","steps":[{}]}}"#,
+            steps.join(",")
+        )
     }
 
     /// A check run of the rollup with its own job id, run from `from` to `to`, seconds past 10:00.
@@ -297,7 +300,11 @@ mod tests {
     }
 
     fn pr(checks: &[String]) -> Value {
-        json::parse(&format!(r#"{{"statusCheckRollup":[{}]}}"#, checks.join(","))).unwrap()
+        json::parse(&format!(
+            r#"{{"statusCheckRollup":[{}]}}"#,
+            checks.join(",")
+        ))
+        .unwrap()
     }
 
     /// `<infra> <each check's stepCount, - for none>` once steps read the PR; `none` for no verdict.
@@ -310,7 +317,11 @@ mod tests {
             .at("statusCheckRollup")
             .items()
             .iter()
-            .map(|c| c.at("stepCount").as_f64().map_or("-".into(), |n| n.to_string()))
+            .map(|c| {
+                c.at("stepCount")
+                    .as_f64()
+                    .map_or("-".into(), |n| n.to_string())
+            })
             .collect();
         format!("{infra} {}", n.join(","))
     }
@@ -332,13 +343,16 @@ mod tests {
         let line = "re-gate: main changed Assets/A.cs since run 9 tested abc123";
         s.ok("check-runs/51/", &ann(&[line]));
         // a page of notices first, the gate line on the next
-        let notices = format!("[{}]", vec![r#"{"annotation_level":"notice","message":"n"}"#; 100].join(","));
+        let notices = format!(
+            "[{}]",
+            vec![r#"{"annotation_level":"notice","message":"n"}"#; 100].join(",")
+        );
         s.ok("check-runs/52/", &format!("{notices}\n{}", ann(&[line])));
         assert_eq!(regate("", "o/r", "51", &set), Some(true));
         assert_eq!(regate("", "o/r", "51,52", &set), Some(true));
-        assert!(s
-            .log()
-            .contains(&"gh api repos/o/r/check-runs/51/annotations?per_page=100 --paginate".to_string()));
+        assert!(s.log().contains(
+            &"gh api repos/o/r/check-runs/51/annotations?per_page=100 --paginate".to_string()
+        ));
     }
 
     #[test]
@@ -347,16 +361,26 @@ mod tests {
         let s = Script::new();
         let line = "re-gate: main changed Assets/A.cs since run 9 tested abc123";
         // NEGATIVE CONTROL: a test job red too, and the gate's aggregate line naming it
-        s.ok("check-runs/50/", &ann(&[line, "a Checks job ended failure"]));
+        s.ok(
+            "check-runs/50/",
+            &ann(&[line, "a Checks job ended failure"]),
+        );
         s.ok("check-runs/51/", &ann(&[line]));
         s.ok("check-runs/52/", &ann(&["Expected 3 but was 4"]));
         s.ok("check-runs/53/", &ann(&[]));
         // a real failure on the second page, behind a page of re-gate lines
         let gates = format!(
             "[{}]",
-            vec![r#"{"annotation_level":"failure","message":"re-gate: main changed Assets/A.cs"}"#; 100].join(",")
+            vec![
+                r#"{"annotation_level":"failure","message":"re-gate: main changed Assets/A.cs"}"#;
+                100
+            ]
+            .join(",")
         );
-        s.ok("check-runs/54/", &format!("{gates}{}", ann(&["Expected 3 but was 4"])));
+        s.ok(
+            "check-runs/54/",
+            &format!("{gates}{}", ann(&["Expected 3 but was 4"])),
+        );
         s.on("check-runs/99/", 1, "", "");
         for (ids, want) in [
             ("50", Some(false)),
@@ -408,7 +432,11 @@ mod tests {
         s.on("check-runs/13/", 1, "", "");
         assert_eq!(stepped(&p, &set), "true 0,-,2,-");
         let out = steps("", "o/r", &p, &set).unwrap();
-        assert!(out.at("statusCheckRollup").items().iter().all(|c| c.at("pullCut") == &Value::Null));
+        assert!(out
+            .at("statusCheckRollup")
+            .items()
+            .iter()
+            .all(|c| c.at("pullCut") == &Value::Null));
         drop(s);
         // NEGATIVE CONTROL: the shard ran and failed a step, so the red is the code's
         let s = Script::new();
@@ -433,7 +461,13 @@ mod tests {
         let reg = "registry did not serve registry.invalid:5000/kblab-ci/dotfiles/test-image:tmux3.8-fzf0.74.1-20c6d33d33d2-2026-W50 in 306 s (cap 300 s); this job loads from the registry only (no cache restore, no build)";
         let p = pr(&[
             check("ui tier", "FAILURE", 48233639630, 148065306566, [0, 352]),
-            check("fix tests fail on the base", "CANCELLED", 48233639630, 148065306541, [0, 617]),
+            check(
+                "fix tests fail on the base",
+                "CANCELLED",
+                48233639630,
+                148065306541,
+                [0, 617],
+            ),
         ]);
         let shard = "The action 'Fast tier shard' has timed out after 10 minutes.";
         let pane = "not ok 3 a pane keeps its title";
@@ -450,14 +484,20 @@ mod tests {
         ];
         for (lines, want) in cases {
             let s = Script::new();
-            s.ok("actions/jobs/", &job(&["success", "success", "failure"], 30));
+            s.ok(
+                "actions/jobs/",
+                &job(&["success", "success", "failure"], 30),
+            );
             s.ok("check-runs/", &ann(lines));
             assert_eq!(stepped(&p, &settings()), want, "{lines:?}");
             drop(s);
         }
         // switched off, no annotation is read and the job is the code's
         let s = Script::new();
-        s.ok("actions/jobs/", &job(&["success", "success", "failure"], 30));
+        s.ok(
+            "actions/jobs/",
+            &job(&["success", "success", "failure"], 30),
+        );
         let off = Settings {
             pull_cut: String::new(),
             ..settings()
@@ -467,7 +507,10 @@ mod tests {
         drop(s);
         // annotations gh cannot read, on the job that decides the verdict, are no verdict
         let s = Script::new();
-        s.ok("actions/jobs/", &job(&["success", "success", "failure"], 30));
+        s.ok(
+            "actions/jobs/",
+            &job(&["success", "success", "failure"], 30),
+        );
         s.on("check-runs/", 1, "", "");
         assert_eq!(stepped(&p, &settings()), "none");
         drop(s);
@@ -478,15 +521,30 @@ mod tests {
     #[test]
     fn a_shard_whose_only_annotation_is_the_container_hooks_failed_exec_is_a_rerunnable_cut() {
         let p = pr(&[
-            check("fast tier (unit 16/64)", "FAILURE", 50461303789, 16, [0, 603]),
-            check("fast tier (unit 20/64)", "FAILURE", 50461303789, 20, [0, 605]),
+            check(
+                "fast tier (unit 16/64)",
+                "FAILURE",
+                50461303789,
+                16,
+                [0, 603],
+            ),
+            check(
+                "fast tier (unit 20/64)",
+                "FAILURE",
+                50461303789,
+                20,
+                [0, 605],
+            ),
             check("lint", "SUCCESS", 50461303789, 12, [0, 60]),
         ]);
         let quick = pr(&[check("fast tier (unit 16/64)", "FAILURE", 7, 16, [0, 300])]);
         let pane = "not ok 3 a pane keeps its title";
         let run = |p: &Value, a16: &[&str], a20: &[&str], set: &Settings| {
             let s = Script::new();
-            s.ok("actions/jobs/", &job(&["success", "success", "failure"], 30));
+            s.ok(
+                "actions/jobs/",
+                &job(&["success", "success", "failure"], 30),
+            );
             s.ok("check-runs/16/", &ann(a16));
             s.ok("check-runs/20/", &ann(a20));
             stepped(p, set)
@@ -503,7 +561,8 @@ mod tests {
         };
         assert_eq!(run(&p, &[HOOK], &[HOOK], &off), "false 3,3,-");
         // a look-alike line (a prefix, other trailing text) is no hook line
-        assert!(!Ere::new(&settings().hook_cut).is_match("Error: Executing the custom container implementation failed."));
+        assert!(!Ere::new(&settings().hook_cut)
+            .is_match("Error: Executing the custom container implementation failed."));
         // a test failure beside the hook's line, or on the other shard, is the code's
         assert_eq!(run(&p, &[HOOK, pane], &[HOOK], &settings()), "false 3,3,-");
         assert_eq!(run(&p, &[HOOK], &[pane], &settings()), "false 3,3,-");
@@ -516,7 +575,11 @@ mod tests {
         let log = include_str!("../../../../../tests/fixtures/ci-failures-kubelet-exec/log.txt");
         let exec = log
             .lines()
-            .find_map(|l| l.split_once("##[error]").map(|(_, m)| m).filter(|m| m.starts_with("Error: failed to run script step: ")))
+            .find_map(|l| {
+                l.split_once("##[error]")
+                    .map(|(_, m)| m)
+                    .filter(|m| m.starts_with("Error: failed to run script step: "))
+            })
             .expect("an exec line in the fixture");
         assert!(exec.ends_with(": EOF"), "{exec}");
         let p = pr(&[check("fast tier (integ 6/8)", "FAILURE", 7, 16, [0, 44])]);
@@ -524,14 +587,23 @@ mod tests {
         let ran = "Error: failed to run script step: command terminated with non-zero exit code: command terminated with exit code 1";
         let run = |lines: &[&str], set: &Settings| {
             let s = Script::new();
-            s.ok("actions/jobs/", &job(&["success", "failure", "skipped"], 30));
+            s.ok(
+                "actions/jobs/",
+                &job(&["success", "failure", "skipped"], 30),
+            );
             s.ok("check-runs/", &ann(lines));
             stepped(&p, set)
         };
         assert_eq!(run(&[HOOK, exec], &settings()), "true 3");
         // NEGATIVE CONTROL: with either reading off, one of its lines names no cut
-        let no_hook = Settings { hook_cut: String::new(), ..settings() };
-        let no_exec = Settings { exec_cut: String::new(), ..settings() };
+        let no_hook = Settings {
+            hook_cut: String::new(),
+            ..settings()
+        };
+        let no_exec = Settings {
+            exec_cut: String::new(),
+            ..settings()
+        };
         assert_eq!(run(&[HOOK, exec], &no_hook), "false 3");
         assert_eq!(run(&[HOOK, exec], &no_exec), "false 3");
         // NEGATIVE CONTROL: a script that ran and failed, alone or beside the cut, is the code's
@@ -555,8 +627,14 @@ mod tests {
         // NEGATIVE CONTROL: a step that failed on its own mid-minute, under a minute, or beside a test failure
         assert_eq!(run(95, &[HOOK], &settings()), "false 2");
         assert_eq!(run(40, &[HOOK], &settings()), "false 2");
-        assert_eq!(run(123, &[HOOK, "not ok 3 a pane keeps its title"], &settings()), "false 2");
-        let off = Settings { hook_cut: String::new(), ..settings() };
+        assert_eq!(
+            run(123, &[HOOK, "not ok 3 a pane keeps its title"], &settings()),
+            "false 2"
+        );
+        let off = Settings {
+            hook_cut: String::new(),
+            ..settings()
+        };
         assert_eq!(run(123, &[HOOK], &off), "false 2");
     }
 
@@ -565,8 +643,16 @@ mod tests {
         let s = Script::new();
         let fj = json::parse(r#"{"statusCheckRollup":[{"name":"test","context":"test","state":"FAILURE","conclusion":"FAILURE","detailsUrl":"https://git.example.test/o/r/actions/runs/7/jobs/0"}]}"#).unwrap();
         assert_eq!(steps("", "o/r", &fj, &settings()), Some(fj.clone()));
-        for bad in ["\"OPEN - abc FAIL\"", "[]", r#"{"statusCheckRollup":{"a":1}}"#] {
-            assert_eq!(steps("", "o/r", &json::parse(bad).unwrap(), &settings()), None, "{bad}");
+        for bad in [
+            "\"OPEN - abc FAIL\"",
+            "[]",
+            r#"{"statusCheckRollup":{"a":1}}"#,
+        ] {
+            assert_eq!(
+                steps("", "o/r", &json::parse(bad).unwrap(), &settings()),
+                None,
+                "{bad}"
+            );
         }
         assert!(s.log().is_empty(), "{:?}", s.log());
     }
