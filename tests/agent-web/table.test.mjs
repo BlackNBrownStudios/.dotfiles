@@ -381,7 +381,7 @@ const facetTable = () => ({ columns: [{ key: "a", sort: null, next_sort: "a", ne
     { key: "repo", on: [], clear: "", values: [{ value: "r", n: 1, pct: 50, on: false, q: "repo:r" }] },
   ] });
 
-test("the filter row draws each facet under its column, and the bar draws only the rest", () => {
+test("the filter row draws each facet under its column, and the bar draws it again for the phone's sheet only", () => {
   ctx.t = facetTable();
   assert.match(run("tblFacets(t)"), /data-fkey="a".*data-fkey="repo"/, "before any header is drawn the bar has every facet");
   const head = run(`tblHead(t, { a: ["a"], b: ["b"] })`);
@@ -391,8 +391,8 @@ test("the filter row draws each facet under its column, and the bar draws only t
   assert.match(head, /data-fv="&lt;z&gt;" value="a:x a:y a:&lt;z&gt;"> <span>&lt;z&gt;<\/span> <span class="n">4 \(50%\)<\/span>/, "an unticked value adds itself, escaped");
   assert.doesNotMatch(head, /data-fkey="repo"/);
   const bar = run("tblFacets(t)");
-  assert.match(bar, /data-fkey="repo"/, "a facet whose column is not drawn stays in the bar");
-  assert.doesNotMatch(bar, /data-fkey="a"/, "and a drawn one is not drawn twice");
+  assert.match(bar, /<details class="tfacet" data-fkey="repo"/, "a facet whose column is not drawn shows in the bar");
+  assert.match(bar, /<details class="tfacet on thd" data-fkey="a"/, "a drawn one is marked thd: a desk hides it, the phone's sheet shows it");
   ctx.t = { ...facetTable(), facets: [facetTable().facets[1]] };
   assert.doesNotMatch(run(`tblHead(t, { a: ["a"], b: ["b"] })`), /tfilters/, "no drawn column has a facet, no filter row");
 });
@@ -503,9 +503,9 @@ test("the filter row is never stamped as a phone row", () => {
 test("a body drawn again with no header leaves every facet to the bar", () => {
   ctx.t = facetTable();
   run(`tblHead(t, { a: ["a"], b: ["b"] })`);
-  assert.doesNotMatch(run("tblFacets(t)"), /data-fkey="a"/);
+  assert.match(run("tblFacets(t)"), /class="tfacet on thd" data-fkey="a"/);
   run(`tblBodyFirst(t, () => "No rows.")`);
-  assert.match(run("tblFacets(t)"), /data-fkey="a"/, "the filter that emptied the table can still be taken off");
+  assert.match(run("tblFacets(t)"), /class="tfacet on" data-fkey="a"/, "the filter that emptied the table can still be taken off");
 });
 
 test("a menu kept open on one tab never opens the same column on another, and keeps its scroll", () => {
@@ -533,6 +533,34 @@ test("the head is the state tiles, hued and explained by the server, over one se
   assert.match(h, /data-tsearch[^>]*title="key:value matches a column[^"]*the text">/, "the search box's hover is the query syntax; the legend is tblTab's fold");
   ctx.t = { ...summary };
   assert.match(run(`tblBar("tt", t, "search")`), /^<div id="tt-tiles"><\/div><div class="tqbar">/, "a table whose only state is all has no tiles");
+});
+
+test("the bar is the search and a Filters button whose sheet holds the sort, every facet and the window", () => {
+  ctx.t = { ...facetTable(), sort: "b", q: "a:x a:y" };
+  ctx.days = { key: "day", on: "7d", windows: [["", "1d"], ["7d", "7d"]] };
+  const h = run(`tblBar("tt", t, "search", "", days)`);
+  assert.match(h, /<div class="tqbar"><input id="tt-q" data-tsearch[^>]*><span class="tqfb" id="tt-fbtn"><button type="button" class="btn tqfbtn on" data-dlgopen="tt-sheet" aria-haspopup="dialog">Filters <span class="n">4<\/span><\/button><\/span><dialog class="kb-dlg tqsheet" id="tt-sheet"/, "two ticks, a sort and a window: 4 in force");
+  const sheet = h.slice(h.indexOf("<dialog"));
+  assert.match(sheet, /<span class="tqf" id="tt-facets"><select class="tsort".*data-fkey="a".*data-fkey="repo".*data-twin="day".*<\/span><\/div><div class="kb-dlg-foot">/, "sort, facets and window, in that order, in the sheet");
+  assert.match(sheet, /class="kb-dlg-x" data-dlgclose aria-label="Close" autofocus>/, "the close button takes focus on open, not the sort select a focused paint would hold");
+  ctx.t = { ...facetTable(), facets: [{ ...facetTable().facets[1] }] };
+  assert.match(run(`tblBar("tt", t, "search")`), /class="btn tqfbtn" data-dlgopen="tt-sheet" aria-haspopup="dialog">Filters<\/button>/, "nothing in force, no count");
+  ctx.t = { ...summary, columns: [], facets: [] };
+  assert.match(run(`tblBar("tt", t, "search")`), /data-tsearch[^>]*><span class="tqf" id="tt-facets"><\/span><\/div>$/, "nothing to filter by: no button and no sheet");
+});
+
+test("a redraw that replaces an open filter sheet opens the new one, on its own tab only", () => {
+  const sheetOf = (id) => ({ id, open: false, matches: (sel) => sel === "dialog.tqsheet", showModal() { this.open = true; } });
+  run(`st.tab = "tt"; tblSheet = "tt|tt-sheet"`);
+  const mine = sheetOf("tt-sheet"), other = sheetOf("zz-sheet");
+  ctx.root = { querySelectorAll: () => [other, mine] };
+  run("tblSheetKeep(root)");
+  assert.equal(mine.open, true);
+  assert.equal(other.open, false, "another table's sheet stays shut");
+  const again = sheetOf("tt-sheet");
+  ctx.root = { querySelectorAll: () => [again] };
+  run(`st.tab = "queue"; tblSheetKeep(root); st.tab = "tt"; tblSheet = null`);
+  assert.equal(again.open, false, "the same id on another tab is not reopened");
 });
 
 test("a first state that filters is a tile, lit when no state is set, so the view in force is never unseen", () => {

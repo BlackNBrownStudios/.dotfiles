@@ -34,8 +34,8 @@ function tblSet(query, patch, pre = "") {
 // holding its bar and rows, "" outside one, so one delegated listener sends each patch to its own view.
 const tblOf = (e) => e.target?.closest?.("[data-tbl]")?.dataset.tbl || "";
 
-// The headers are hidden on a phone, so this dropdown sorts there instead (app.css shows it only
-// at phone width). Each option is `key|dir`, worded by the column's served label where it has one
+// The headers are hidden on a phone, so this dropdown sorts there instead, in the filter sheet
+// (app.css shows it only at phone width). Each option is `key|dir`, worded by the column's served label where it has one
 // (Space's class slots); the sorted column also offers its opposite.
 function tblSort(t) {
   if (!t.columns?.length) return "";
@@ -49,27 +49,36 @@ function tblSort(t) {
 // One facet's dropdown: a pill naming the column and what is ticked, opening a checklist of its
 // values with their counts and shares (hub-core's `pct`). Each box's value is the whole query a tick gives (hub-core decides it:
 // ticks on one column OR, columns AND), so a tick is a plain change on [data-tq]. data-fq is the
-// view `q` the boxes were built on (tblMenuKeep).
-function tblFacet(f, q) {
+// view `q` the boxes were built on (tblMenuKeep). `cls` adds the pill's own class (tblFacets' thd).
+function tblFacet(f, q, cls = "") {
   const on = f.on || [];
   const label = on.length ? `${f.key}: ${on[0]}${on.length > 1 ? ` +${on.length - 1}` : ""}` : f.key;
   const clear = on.length ? `<button type="button" class="tfclear" data-tqc="${esc(f.clear)}">clear ${esc(f.key)}</button>` : "";
-  return fold(`tfacet${on.length ? " on" : ""}`, esc(label), `<div class="tfmenu">${clear}` +
+  return fold(`tfacet${on.length ? " on" : ""}${cls ? " " + cls : ""}`, esc(label), `<div class="tfmenu">${clear}` +
     f.values.map((v) => `<label><input type="checkbox" data-tq data-fv="${esc(v.value)}" value="${esc(v.q)}"${v.on ? " checked" : ""}> <span>${esc(v.value)}</span> <span class="n">${v.n} (${v.pct}%)</span></label>`).join("") + `</div>`,
     { attrs: ` data-fkey="${esc(f.key)}" data-fq="${esc(q || "")}"`, sum: ` title="filter ${esc(f.key)}: tick one or more"` });
 }
 
 // The facets each table's header drew under its columns, keyed by the summary's facets array (a
 // tab that redraws its header from a copy of the summary still shares that array). The bar draws
-// the rest: a column the tab does not show, or every facet when no header was drawn (no rows), so
-// a filter that empties the table can still be taken off. A caller draws the body before the bar.
+// every facet: on a desk only the rest show (a column the tab does not show, or every facet when no
+// header was drawn, so a filter that empties the table can still be taken off), and the ones the
+// header drew carry `thd`, shown only in the phone's filter sheet, where the header is hidden.
+// A caller draws the body before the bar.
 const tblDrawn = new WeakMap();
 // Draw a table's body before its bar, forgetting what an earlier draw put in the header, so a body
 // that now draws no header (no rows) leaves every facet to the bar.
 const tblBodyFirst = (t, draw) => { if (t?.facets) tblDrawn.delete(t.facets); return draw(); };
 // The same for a block a tab draws itself: its body, then the pager under it (tblTab draws its own).
 const tblPaged = (t, draw) => tblBodyFirst(t, () => draw() + tblPager(t));
-const tblFacets = (t) => { const d = tblDrawn.get(t.facets); return tblSort(t) + t.facets.filter((f) => !d?.has(f.key)).map((f) => tblFacet(f, t.q)).join(""); };
+const tblFacets = (t) => { const d = tblDrawn.get(t.facets); return tblSort(t) + t.facets.map((f) => tblFacet(f, t.q, d?.has(f.key) ? "thd" : "")).join(""); };
+// What the filter sheet's button says: how many filters are in force, each ticked facet value, a
+// sort other than the default and a window other than the plain one (`days`, tblDays' input).
+const tblApplied = (t, days) => (t.facets || []).reduce((n, f) => n + (f.on || []).length, 0) + (t.sort ? 1 : 0) + (days?.on ? 1 : 0);
+const tblFilterBtn = (id, t, days) => {
+  const n = tblApplied(t, days);
+  return `<button type="button" class="btn tqfbtn${n ? " on" : ""}" data-dlgopen="${id}-sheet" aria-haspopup="dialog">Filters${n ? ` <span class="n">${n}</span>` : ""}</button>`;
+};
 // The state chips with their counts, the first the view the table opens on (hub-core
 // `Row::in_default`), what each means on hover. A table whose states its own column already says
 // (Home's kind, Sessions' bucket), or whose page already leads with its one tile row (Infra
@@ -82,7 +91,7 @@ const tblChips = (t, headed = false) => t.states.map((c, i) => {
   const n = i || !headed ? ` <span class="n">${c.n}</span>` : "";
   return `<button class="${on ? "on" : ""}" data-ts="${i && !on ? esc(c.name) : ""}"${c.means ? ` title="${esc(shownFull(c.means))}"` : ""}>${esc(c.name)}${n}</button>`;
 }).join("");
-const tblChipRow = (t, headed = false) => (t.states.length > 1 ? `<div class="seg fseg">${tblChips(t, headed)}</div>` : "");
+const tblChipRow = (t, headed = false) => (t.states.length > 1 ? `<div class="seg fseg kb-scroll">${tblChips(t, headed)}</div>` : "");
 
 // The table's overview: each state as a tile with its count, in its hue (hub-core's Chip.tone,
 // rule 5) and with what it means on hover. A tap filters the table to it, a tap on the one in force
@@ -124,15 +133,25 @@ function tblDays({ key, on, windows, date }) {
 }
 
 // The table's head: its tiles (tblTiles), then one bar fused to the top of the table under it:
-// the search box (its hover says the query syntax), the facets no header drew, the phone sort and
-// the window buttons. `id` names the parts a repaint while the search box has focus replaces around
-// it: `<id>-facets` and `<id>-tiles`. `tiles` is a tab's own tiles after the states; `chips` draws
-// the states as one chip row (tblChipRow) in place of tiles, "headed" when the heading states the count.
+// the search box (its hover says the query syntax), then the sort, the facets and the window
+// buttons (tblDays, from its input `days`) in `<id>-sheet`, a web-kit dialog. On a desk the sheet is
+// never opened and app.css draws its contents in the bar; on a phone the bar is one line, the search
+// and a Filters button (`<id>-fbtn`, tblFilterBtn) that opens the sheet as web-kit's bottom sheet
+// (tblSheetKeep keeps it open across a redraw). `id` names the parts a repaint while the search box
+// has focus replaces around it: `<id>-facets`, `<id>-fbtn` and `<id>-tiles`. `tiles` is a tab's own
+// tiles after the states; `chips` draws the states as one chip row (tblChipRow) in place of tiles,
+// "headed" when the heading states the count.
 const TBL_SYNTAX = "key:value matches a column, a repeated key is any of them, -key:value excludes, a word searches the text";
-function tblBar(id, t, hint, tiles = "", days = "", chips = false) {
+const tblFilters = (t, days) => tblFacets(t) + (days ? tblDays(days) : "");
+function tblBar(id, t, hint, tiles = "", days = null, chips = false) {
+  const filters = tblFilters(t, days);
+  const sheet = filters ? `<span class="tqfb" id="${id}-fbtn">${tblFilterBtn(id, t, days)}</span>` +
+    `<dialog class="kb-dlg tqsheet" id="${id}-sheet" aria-labelledby="${id}-sheet-t"><div class="kb-dlg-h"><h2 id="${id}-sheet-t">Filters</h2>` +
+    `<button type="button" class="kb-dlg-x" data-dlgclose aria-label="Close" autofocus>&times;</button></div>` +
+    `<div class="kb-dlg-b"><span class="tqf" id="${id}-facets">${filters}</span></div>` +
+    `<div class="kb-dlg-foot"><button type="button" class="btn primary" data-dlgclose>Done</button></div></dialog>` : `<span class="tqf" id="${id}-facets"></span>`;
   return `<div id="${id}-tiles">${chips ? tblChipRow(t, chips === "headed") : tblTiles(t, tiles)}</div>` +
-    `<div class="tqbar"><input id="${id}-q" data-tsearch placeholder="${esc(hint)}" value="${esc(t.q)}" title="${esc(TBL_SYNTAX)}">` +
-    `<span class="tqf" id="${id}-facets">${tblFacets(t)}${days}</span></div>`;
+    `<div class="tqbar"><input id="${id}-q" data-tsearch placeholder="${esc(hint)}" value="${esc(t.q)}" title="${esc(TBL_SYNTAX)}">${sheet}</div>`;
 }
 
 // The columns `labels` draws, in the summary's order: the ones tblHead draws, so a row's cells
@@ -160,7 +179,7 @@ function tblHead(t, labels, fixed = false) {
   const mine = cols.filter((c) => facet.has(c.key));
   if (t.facets) tblDrawn.set(t.facets, new Set(mine.map((c) => c.key)));
   // The filter row under the headers: a column with a facet carries its dropdown (fleet-platform's
-  // filter row, multi-pick here). tblStamp skips it; a phone shows it as a strip of pills.
+  // filter row, multi-pick here). tblStamp skips it; a phone hides it, its facets being in the bar's sheet.
   const filters = mine.length ? `<tr class="tfilters" data-phone="filters">` +
     cols.map((c) => (facet.has(c.key) ? `<th>${tblFacet(facet.get(c.key), t.q)}</th>` : `<td></td>`)).join("") + "</tr>" : "";
   return "<tr>" + cols.map((c) => {
@@ -284,10 +303,15 @@ function tblTab(o) {
   // The body is .tbl-body: on a desk its panel scrolls its rows under a pinned head (app.css).
   const part = (k, f) => (f ? `<div id="${id}-${k}"${k === "body" ? ' class="tbl-body"' : ""}>${f(t)}</div>` : "");
   const open = () => o.open && o.open();
-  const days = () => (o.days ? tblDays(o.days(t)) : "");
+  const days = () => (o.days ? o.days(t) : null);
   const extra = () => (o.tiles ? o.tiles(t) : "");
   const tiles = (v) => (o.chips ? tblChipRow(v, o.chips === "headed") : tblTiles(v, extra()));
-  const facets = (v) => tblFacets(v) + days();
+  const facets = (v) => tblFilters(v, days());
+  // The facets and the Filters button's count, wherever a repaint replaces one.
+  const filters = (v) => {
+    paint($(id + "-facets"), facets(v));
+    if ($(id + "-fbtn")) paint($(id + "-fbtn"), tblFilterBtn(id, v, days()));
+  };
   const body = o.body && (() => o.body(t) + tblPager(table()));
   // A re-read that failed over a table already drawn: the table stays, and this says so above it.
   const stale = () => `<div id="${id}-stale">${stalePanel(t.err)}</div>`;
@@ -335,7 +359,7 @@ function tblTab(o) {
     if (!v || !$(id + "-body")) return false;
     if (f?.id !== id + "-q" && (!tblDropdown(f) || !f.closest?.(`#${id}-facets`))) return false;
     paint($(id + "-body"), tblBodyFirst(v, body));
-    if (f.id === id + "-q") paint($(id + "-facets"), facets(v));
+    if (f.id === id + "-q") filters(v);
     if ($(id + "-tiles")) paint($(id + "-tiles"), tiles(v));
     around();
     return true;
@@ -344,7 +368,7 @@ function tblTab(o) {
   t.redraw = () => {
     const v = table();
     paint($(id + "-body"), tblBodyFirst(v, body));
-    if ($(id + "-facets")) paint($(id + "-facets"), facets(v));
+    if ($(id + "-facets")) filters(v);
     if ($(id + "-tiles")) paint($(id + "-tiles"), tiles(v));
     around();
   };
@@ -502,6 +526,18 @@ function tblMenuKeep(root) {
   (box || d.querySelector("summary"))?.focus({ preventScroll: true });
 }
 
+// The filter sheet open (tblBar), by its tab and id: a tick or a pick in it re-reads the table, and a
+// whole redraw replaces the sheet with the bar around it, so the new draw opens it again, as
+// tblMenuKeep reopens a facet's menu, before that menu is placed (it needs the sheet laid out).
+let tblSheet = null;
+const tblSheetKey = (d) => `${typeof st === "undefined" ? "" : st.tab}|${d.id}`;
+function tblSheetKeep(root) {
+  if (!tblSheet || !root.querySelectorAll) return;
+  const ds = [...(root.matches?.("dialog.tqsheet") ? [root] : []), ...root.querySelectorAll("dialog.tqsheet")];
+  const d = ds.find((x) => tblSheetKey(x) === tblSheet);
+  if (d && !d.open) d.showModal();
+}
+
 function tblMenuShut(except) {
   document.querySelectorAll("details.tfacet[open]").forEach((d) => { if (d !== except) d.open = false; });
 }
@@ -524,13 +560,21 @@ if (typeof document !== "undefined" && document.addEventListener) {
     tblBusy(d, true);
     d.querySelector("summary")?.focus({ preventScroll: true });
   }, true);
+  // web-kit opens the sheet (data-dlgopen); a close while it is in the page is the human's.
+  document.addEventListener("close", (e) => {
+    if (e.target.matches?.("dialog.tqsheet") && e.target.isConnected && tblSheet === tblSheetKey(e.target)) tblSheet = null;
+  }, true);
   document.addEventListener("click", (e) => {
+    const sheet = e.target.closest?.("[data-dlgopen]") && document.getElementById(e.target.closest("[data-dlgopen]").dataset.dlgopen);
+    if (sheet?.matches?.("dialog.tqsheet")) tblSheet = tblSheetKey(sheet);
     const d = e.target.closest?.("details.tfacet"), clear = d && e.target.closest("[data-tqc]");
     if (!d) { tblMenu = null; tblMenuShut(); } else if (clear) { tblMenu = { ...tblMenu, tbl: tblWhere(d), key: d.dataset.fkey, want: clear.dataset.tqc }; tblBusy(d, true); }
   });
   document.addEventListener("keydown", (e) => {
     const d = e.key === "Escape" && e.target.closest?.("details.tfacet[open]");
     if (!d) return;
+    // Escape shuts the menu, not the filter sheet it may sit in.
+    e.preventDefault();
     tblMenu = null;
     d.open = false;
     d.querySelector("summary")?.focus();
@@ -547,6 +591,7 @@ function tblStampAdded(records) {
   const tables = new Set();
   for (const r of records) for (const n of r.addedNodes) {
     if (n.nodeType !== 1) continue;
+    tblSheetKeep(n);
     tblMenuKeep(n);
     const own = n.closest("table.tbl");
     if (own) tables.add(own);

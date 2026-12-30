@@ -392,6 +392,14 @@ h3.sub { font-size: var(--fs-md); margin: var(--sp-3) 0 var(--sp-2); }
 .tqbar input[data-tsearch]:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 .tqf { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .tqf:empty { display: none; }
+/* The filter sheet (table.js tblBar): on a desk it is never opened, so its frame goes and its sort, facets and
+   window sit in the bar, less the facets the header row already drew (.thd). On a phone the bar is the search and
+   the Filters button, and the sheet is web-kit's bottom sheet. */
+.tqfb { display: none; }
+@media (min-width: 761px) {
+  dialog.tqsheet:not([open]), dialog.tqsheet:not([open]) > .kb-dlg-b { display: contents; }
+  dialog.tqsheet:not([open]) > :is(.kb-dlg-h, .kb-dlg-foot), .tqf > .thd { display: none; }
+}
 .kb-tiles.roomy { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 .kb-tiles.stats { margin-bottom: var(--sp-2); }
 .kb-tiles.stats .tv { font-size: var(--fs-xl); overflow-wrap: anywhere; }
@@ -618,11 +626,16 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
      tap (table.js stamps the roles). Direct children only, so a table nested in a detail is left alone. */
   .tsort { display: inline-block; }
   .tbl.tphone, .tbl.tphone > tbody { display: block; font-size: var(--fs-md); }
-  .tbl.tphone > * > tr[data-phone=head] { display: none; }
-  /* The filter row folds to a strip of pills over the rows, empty cells gone, the menu full width. */
-  .tbl.tphone > * > tr[data-phone=filters] { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); }
-  .tbl.tphone > * > tr[data-phone=filters] > td { display: none; }
-  .tbl.tphone > * > tr[data-phone=filters] > th { border: 0; padding: 0; }
+  /* The header's filter row goes with the header: its facets are in the bar's filter sheet. */
+  .tbl.tphone > * > tr:is([data-phone=head], [data-phone=filters]) { display: none; }
+  /* The bar is one line, the search and the Filters button; the state chips are one line that scrolls. */
+  .tqbar { flex-wrap: nowrap; }
+  .tqfb { display: contents; }
+  .tqfbtn { flex: none; }
+  .tqfbtn .n { font: var(--fs-xs) var(--mono); }
+  .tqsheet .tqf { flex-direction: column; align-items: stretch; }
+  .fseg.kb-scroll:not(.istrip) { flex-wrap: nowrap; scrollbar-width: none; }
+  .fseg.kb-scroll:not(.istrip) > * { flex: none; white-space: nowrap; }
   .tfacet > summary { min-height: 44px; box-sizing: border-box; display: flex; align-items: center; font-size: var(--fs-md); }
   .tfmenu { left: 4px !important; right: 4px; max-width: none; }
   .tfmenu label, .tfclear { min-height: 44px; box-sizing: border-box; font-size: var(--fs-md); }

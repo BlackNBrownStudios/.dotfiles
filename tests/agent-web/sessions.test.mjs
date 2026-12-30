@@ -244,7 +244,7 @@ test("the table is the server's rows in its order, with the state chips and the 
   assert.deepEqual([...order].sort((a, b) => a - b), order);
   assert.match(html, /<button class="" data-ts="ended today" title="ended today">ended today <span class="n">1<\/span><\/button>/);
   assert.doesNotMatch(html, /kb-tile/, "the bucket column already says each row's state, so the states are chips, not tiles");
-  assert.match(html, /<div class="seg fseg"><button class="on" data-ts="">live <span class="n">2<\/span>/, "live, the opening view, is the lit first chip");
+  assert.match(html, /<div class="seg fseg kb-scroll"><button class="on" data-ts="">live <span class="n">2<\/span>/, "live, the opening view, is the lit first chip");
   assert.match(html, /<button class="" data-ts="all">all <span class="n">3<\/span>/, "the ended rows are one chip away, under all");
   assert.ok(html.indexOf("seg fseg") < html.indexOf("tqbar"), "the chip row sits on the search bar");
   assert.match(html, /<input type="checkbox" data-tq data-fv="dotfiles" value="project:dotfiles"> <span>dotfiles<\/span> <span class="n">3 \(50%\)<\/span>/);
