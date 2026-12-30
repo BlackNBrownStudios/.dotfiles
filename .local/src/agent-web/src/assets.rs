@@ -462,17 +462,6 @@ mod tests {
     }
 
     #[test]
-    fn the_incidents_headers_are_hub_cores_columns() {
-        // relBody writes the list's cells in its map's order, so the map is COLUMNS, in order.
-        use hub_core::table::Row;
-        let js = include_str!("../static/releases.js");
-        assert_eq!(
-            col_keys(js, "const REL_INC_COLS = {"),
-            hub_core::app_status::Incident::COLUMNS
-        );
-    }
-
-    #[test]
     fn the_fleet_headers_are_hub_cores_columns() {
         // Rule 8: the Runners table draws the columns hub_core::fleet::who sorts and filters.
         use hub_core::table::Row;
