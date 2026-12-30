@@ -514,6 +514,21 @@ fn resolve(
         .ok_or_else(|| why("agentctl-run resolve printed no JSON".into()))
 }
 
+/// [`resolve`] as `list --json` carries it: the run object, `{}` when resolve failed, and its
+/// resolve_error, null when it ran.
+fn resolved(
+    harness: &str,
+    role: &str,
+    model: &str,
+    route: &str,
+) -> (crate::json::Value, crate::json::Value) {
+    use crate::json::Value;
+    match resolve(harness, role, model, route) {
+        Ok(v) => (v, Value::Null),
+        Err(e) => (Value::Obj(vec![]), Value::Str(e)),
+    }
+}
+
 /// One runner's `list --json` object; `{name, invalid: true}` for a conf that does not load.
 fn json_row(
     env: &Env,
@@ -546,16 +561,11 @@ fn json_row(
     if src.is_empty() && harness == "codex" {
         src = "codex".into();
     }
-    let (run, resolve_error) = match resolve(&harness, &get("ROLE"), &get("MODEL"), &get("ROUTE")) {
-        Ok(v) => (v, String::new()),
-        Err(e) => (crate::json::Value::Obj(vec![]), e),
-    };
+    let (run, resolve_error) = resolved(&harness, &get("ROLE"), &get("MODEL"), &get("ROUTE"));
     let n_ = |s: String| {
-        if s.is_empty() {
-            Value::Null
-        } else {
-            Value::Str(s)
-        }
+        (!s.is_empty())
+            .then_some(Value::Str(s))
+            .unwrap_or(Value::Null)
     };
     let r = |k: &str| run.at(k).clone();
     Value::obj(vec![
@@ -574,7 +584,7 @@ fn json_row(
         ("route_key", r("route_key")),
         ("route_payer", r("route_payer")),
         ("role_error", r("role_error")),
-        ("resolve_error", n_(resolve_error)),
+        ("resolve_error", resolve_error),
     ])
 }
 
