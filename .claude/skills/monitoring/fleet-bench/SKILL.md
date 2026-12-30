@@ -29,7 +29,7 @@ Benchmark the agent fleet from counted facts: where every live session is in its
 - `fleet-bench requests [--json] [--since T]`: the human's urgent requests from the queue, a plan chain as one row, then what finished since T (default: the last rundown). The one home of that grouping: a view reads `--json`, never its own copy. Fields and order: `src/queue/requests.rs` in the fleet crate.
 - `fleet-bench epics`: each project's features from idea to verified, per epic its step, done/total, how long it has sat still and what holds it. It gives no date: an epic estimate comes back only once a method passes a nightly score.
 - The scorecard's "Release windows" section: per project the open window (committed, delivered, open, dropped, interrupted against its `sprints/<v>.md` `## Committed` snapshot) and the last cut's line (`stages.md`, "Release windows"), read from `notes projects --stats --json`.
-- Prefix + Ctrl-g (`fleet.sh`) has a `bench` section under the asks: the headline, then one ETA row per live session. Its runners section lists `fleet-bench` and `briefing` with every other agentctl unit, red when the last outcome is STALLED or the run failed.
+- Prefix + Ctrl-g (`fleet-view`) has a `bench` section under the asks: the headline, then one ETA row per live session. Its runners section lists `fleet-bench` and `briefing` with every other agentctl unit, red when the last outcome is STALLED or the run failed.
 - `kblab runner status fleet-bench` and `kblab runner logs fleet-bench -f` for one run's detail.
 
 ## Verbs

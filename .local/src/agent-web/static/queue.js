@@ -21,7 +21,7 @@
 // Priority, Drop). Its rows are read only while that panel is picked (dashboards rule 10). The
 // inbox's panel is the waiting lines with their triage (triage.js, /api/tasks/inbox), the intake
 // link's is its gates and hours (intake.js), and the dispatch link's its controls
-// (flow-dispatch.js), each read the same way.
+// (dispatch.js), each read the same way.
 
 const Q_PRIORITIES = ["urgent", "high", "normal", "low"];
 // The line's snapshot is written every 10 minutes; a minute is plenty.

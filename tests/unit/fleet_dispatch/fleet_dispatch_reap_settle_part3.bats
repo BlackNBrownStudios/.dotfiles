@@ -202,6 +202,8 @@ load 'common'
   q of-p1 gm-9 -
   q of-p2 gm-10 of-p1 6
   q of-x - of-p2
+  # a machine filer's item with no row, which no return files one for (a hand add gets one, ar-12084)
+  agent-queue set of-x from=auto:plans >/dev/null
   q sh-p1 gm-11 -
   q sh-p2 gm-12 sh-p1 7
   agent-queue set sh-p2 tags=shaping >/dev/null

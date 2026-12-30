@@ -240,11 +240,11 @@ mod tests {
         let mut projects = [proj];
         let record: Record = serde_json::from_str(
             r#"{"as_of":100,"rows":[
-                {"project":"demo","key":"dm-2","group":"blocked","reason":"row","on":"dm-6"},
+                {"project":"demo","key":"dm-2","group":"planned","reason":"row","on":"dm-6"},
                 {"project":"demo","key":"dm-3","group":"scheduled","reason":"date","on":"2026-11-20/0900"},
-                {"project":"demo","key":"dm-4","group":"ready","reason":"","on":""},
-                {"project":"demo","key":"dm-6","group":"ready","reason":"","on":""},
-                {"project":"demo","key":"dm-7","group":"blocked","reason":"ask","on":"k1"}]}"#,
+                {"project":"demo","key":"dm-4","group":"next","reason":"","on":""},
+                {"project":"demo","key":"dm-6","group":"next","reason":"","on":""},
+                {"project":"demo","key":"dm-7","group":"human","reason":"ask","on":"k1"}]}"#,
         )
         .unwrap();
         let b = sort(&mut rows, &mut projects, Ok(&record));
@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(b.open, 5, "dm-4 is started");
         assert_eq!(
             b.words().unwrap(),
-            "2 ready, 2 blocked, 1 scheduled, 1 started",
+            "2 next, 1 planned, 1 scheduled, 1 human, 1 started",
             "a row filed since the pass is ready, one behind a cancelled question is blocked"
         );
         let t = totals_of(&rows, &projects);
@@ -267,16 +267,16 @@ mod tests {
         );
         let sorted = b.sorted.unwrap();
         assert_eq!(
-            sorted.ready + sorted.blocked + sorted.scheduled,
+            sorted.next + sorted.planned + sorted.scheduled + sorted.human + sorted.stuck,
             t.agent,
-            "the three groups add up to the open rows, the waiting one among them"
+            "the open groups add up to the open rows, the waiting one among them"
         );
         assert_eq!(sorted.dates[0].title, "fix(ui): dated");
-        let stuck = projects[0]
+        let asked = projects[0]
             .waiting
             .iter()
             .find(|r| r.id.as_deref() == Some("dm-7"));
-        assert_eq!(stuck.unwrap().group.as_ref().unwrap().group, "blocked");
+        assert_eq!(asked.unwrap().group.as_ref().unwrap().group, "human");
         let human = rows.iter().find(|r| r.owner == Some("human")).unwrap();
         assert_eq!(human.group, None, "a human row is in no group");
         // Negative control: no record to read is no count, never 0.

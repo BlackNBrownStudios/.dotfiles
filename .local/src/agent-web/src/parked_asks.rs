@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use hub_core::boards::{self, Ask};
 use hub_core::session_actions::System;
-use hub_core::table::{self, Keys};
+use hub_core::table::Keys;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -22,14 +22,7 @@ const PRE: &str = "p";
 /// the controls that drew it.
 fn shown(mut asks: Vec<Ask>, q: &HashMap<String, String>) -> Value {
     asks.sort_by(|a, b| a.parked_until.cmp(&b.parked_until));
-    let k = Keys::of(q, PRE);
-    let (mut rows, mut t) = k.view::<Ask>().summary(&asks);
-    table::page(
-        &mut rows,
-        &mut t,
-        k.page(),
-        hub_core::layout::page_rows("home/parked"),
-    );
+    let (rows, t) = Keys::of(q, PRE).shown_page(&asks, hub_core::layout::page_rows("home/parked"));
     json!({ "rows": rows, "table": t })
 }
 
