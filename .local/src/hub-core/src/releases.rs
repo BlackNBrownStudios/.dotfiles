@@ -64,6 +64,7 @@ const ENVS: [&str; 6] = ["prod", "release", "beta", "alpha", "internal", "previe
 pub use crate::vocab::Level;
 
 pub mod build;
+mod channels;
 pub mod page;
 
 /// One side of a channel: the version pinned there or the version running there.
@@ -1034,93 +1035,6 @@ fn no_deploy_word(channels: &[Release]) -> &'static str {
     }
 }
 
-/// The first channel that was read and has a version: only it speaks for what is live.
-fn headline(channels: &[Release]) -> Option<&Release> {
-    // Only a channel that was read speaks for what is live: an unread one's pin is not.
-    let value = Release::version;
-    channels.iter().find(|r| !r.unread() && value(r).is_some())
-}
-
-/// What is live: every distinct version read in the headline env, so a web and an api that
-/// differ both show.
-fn live_text(channels: &[Release], head: Option<&Release>) -> String {
-    let value = Release::version;
-    head.map_or_else(
-        || {
-            (if channels.iter().all(Release::unread) {
-                NOT_READ
-            } else {
-                "not recorded"
-            })
-            .into()
-        },
-        |h| {
-            // Every distinct version read in the headline env, so a web and an api that differ
-            // both show.
-            let mut vs: Vec<String> = vec![];
-            for v in channels
-                .iter()
-                .filter(|r| r.channel == h.channel && !r.unread())
-                .filter_map(value)
-            {
-                if !vs.contains(&v) {
-                    vs.push(v);
-                }
-            }
-            let vs = said(&vs);
-            if h.implicit {
-                vs
-            } else {
-                format!("{vs} {}", h.channel)
-            }
-        },
-    )
-}
-
-/// The app's status (its worst read channel's) and level, from its read channels.
-fn status_of(read: &[&Release], channels: &[Release]) -> (String, Level) {
-    let status = read
-        .iter()
-        .map(|r| r.status.as_str())
-        .min_by_key(|s| rank(s))
-        .unwrap_or(UNREAD)
-        .to_string();
-    // A tripped watch or failed deploy on an unread channel still says; nothing read is at
-    // least amber.
-    let says = channels
-        .iter()
-        .map(Release::says_for_app)
-        .min()
-        .unwrap_or_default();
-    let level = if read.is_empty() {
-        says.min(Level::Warn)
-    } else {
-        says
-    };
-    (status, level)
-}
-
-/// ` (3 none declared)` for the channels that never deployed, else empty.
-fn undeployed_text(channels: &[Release]) -> String {
-    let undeployed = counts(
-        channels
-            .iter()
-            .filter(|r| !r.implicit && r.deploys.last.is_none())
-            .map(|r| {
-                if r.deploys.error.is_some() {
-                    NOT_READ
-                } else {
-                    r.no_deploy()
-                }
-            }),
-    );
-    if undeployed.is_empty() {
-        String::new()
-    } else {
-        format!(" ({undeployed})")
-    }
-}
-
 /// One project's settled channels as its app, with its tag history joined to them.
 fn app(
     project: &str,
@@ -1134,8 +1048,8 @@ fn app(
         let key = |r: &Release| (r.unread(), r.level, rank(&r.status));
         (env_rank(&a.channel), key(a), &a.id).cmp(&(env_rank(&b.channel), key(b), &b.id))
     });
-    let head = headline(&channels);
-    let live_text = live_text(&channels, head);
+    let head = channels::headline(&channels);
+    let live_text = channels::live_text(&channels, head);
     let lead_env = head
         .or(channels.first())
         .map(|r| r.channel.clone())
@@ -1144,7 +1058,7 @@ fn app(
     channels.sort_by_key(|r| r.channel != lead_env);
     let lead = channels.iter().filter(|r| r.channel == lead_env).count();
     let read: Vec<&Release> = channels.iter().filter(|r| !r.unread()).collect();
-    let (status, level) = status_of(&read, &channels);
+    let (status, level) = channels::status_of(&read, &channels);
     let unread = channels.len() - read.len();
     let last = channels
         .iter()
@@ -1163,7 +1077,7 @@ fn app(
         .collect();
     let (stage, stage_text, stage_level) = staged(stage);
     let coverage = Coverage::of(&channels, &history, since);
-    let undeployed = undeployed_text(&channels);
+    let undeployed = channels::undeployed_text(&channels);
     let no_deploy = no_deploy_word(&channels);
     let no_release = no_release(line);
     let waiting_text = line.map(Line::waiting_text).unwrap_or_default();

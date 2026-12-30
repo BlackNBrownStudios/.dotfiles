@@ -701,12 +701,7 @@ fn product(
     let rank = LADDER.iter().position(|s| *s == stage);
     let repo = tracker_field(reg, key, "repo");
     let mut checks: Vec<Check> = pending.into_iter().map(|p| p.finish(codes)).collect();
-    let grafana = inputs.grafana.as_deref().map(|g| {
-        format!(
-            "{g}/d/{DASHBOARD}?var-project={}",
-            crate::kube_proxy::encode(key)
-        )
-    });
+    let grafana = grafana_link(inputs.grafana.as_deref(), key);
     let depts = departments
         .iter()
         .filter(|d| applies(kind, &d.id))
@@ -744,6 +739,16 @@ fn product(
         stage_rank: rank,
         depts,
     }
+}
+
+/// The product's Grafana dashboard link under the Grafana base `g`.
+fn grafana_link(g: Option<&str>, key: &str) -> Option<String> {
+    g.map(|g| {
+        format!(
+            "{g}/d/{DASHBOARD}?var-project={}",
+            crate::kube_proxy::encode(key)
+        )
+    })
 }
 
 /// The red, amber and off cells across every product.
