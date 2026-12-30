@@ -633,7 +633,10 @@ mod tests {
         assert_eq!(wait_of(&running, GATES, TIME_USE_CONF), Some("test"));
         // negative controls: the flock and sleep alone, and a read of the script, are no wait
         assert_eq!(wait_of(&waiting[1..], GATES, TIME_USE_CONF), None);
-        assert_eq!(wait_of(&["less /home/u/.local/bin/build-run"], GATES, TIME_USE_CONF), None);
+        assert_eq!(
+            wait_of(&["less /home/u/.local/bin/build-run"], GATES, TIME_USE_CONF),
+            None
+        );
     }
 
     #[test]
