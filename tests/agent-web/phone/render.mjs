@@ -334,7 +334,7 @@ async function renderTab(browser, spec, page0) {
 // Runs in the page: taps the first card that opens in place (not a row that opens
 // a page or reads a detail as well: Infra's runs, pipelines and suites) and says what is wrong with it opened; null when the tab has none.
 function openedCard() {
-  const tr = [...document.querySelectorAll("#main table.tphone > * > tr.kb-rowcard")].find((e) => e.offsetHeight && !e.matches(`${TBL_OPENS}, tr.br, #ci-pipelines tr[data-key], tr.sr`) && e.querySelector(":scope > [data-role=rest]:not([data-empty])"));
+  const tr = [...document.querySelectorAll("#main table.tphone > * > tr.kb-rowcard")].find((e) => e.offsetHeight && !e.matches(`${TBL_OPENS}, tr.br, tr.sr`) && e.querySelector(":scope > [data-role=rest]:not([data-empty])"));
   if (!tr) return null;
   tr.querySelector(":scope > [data-role=lead]").click();
   if (!tr.classList.contains("tx")) return { faults: ["a tap does not open the card"] };
