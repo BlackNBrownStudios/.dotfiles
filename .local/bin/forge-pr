@@ -10,7 +10,7 @@
 #   files [--lines] <owner/repo> <N> [checkout] [remote]  so_pr_files: every path PR <N> changes, one a line, with
 #                                          --lines its count of lines added and deleted first, a tab between
 #   gh-files <owner/repo> <N> <checkout> <remote>  so_gh_pr_files: the same of a PR the caller knows is GitHub's
-#   branch-prs <checkout> <branch>         so_branch_prs: the PRs whose head is <branch>, a JSON array
+#   branch-prs <checkout> <branch> [sha] [since]  so_branch_prs: the PRs whose head is <branch>, a JSON array; a Forgejo read stops at PRs untouched since <since>
 #   fetch <dir> <secs> [args...]           repo_fetch: one git fetch in its turn, on a failure its cause on stdout
 #   repo-remote <checkout> <owner/repo>    so_repo_remote: the remote of <checkout> that is that repo, exit 1 for none
 #   creds <command> [args...]              host_creds: one git command over this host's credentials
@@ -26,7 +26,7 @@ HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/pr-ci.sh
 . "$HERE/../lib/pr-ci.sh"
 
-usage() { echo "usage: forge-pr dir <ref> [<project>] | view <ref> <checkout> <fields> <jq> | ref-forge <ref> <checkout> | files [--lines] <owner/repo> <N> [checkout] [remote] | gh-files <owner/repo> <N> <checkout> <remote> | branch-prs <checkout> <branch> | fetch <dir> <secs> [args...] | repo-remote <checkout> <owner/repo> | creds <command> [args...] | ci-steps <owner/repo> | ci-regate <owner/repo> <red job ids>" >&2; exit 2; }
+usage() { echo "usage: forge-pr dir <ref> [<project>] | view <ref> <checkout> <fields> <jq> | ref-forge <ref> <checkout> | files [--lines] <owner/repo> <N> [checkout] [remote] | gh-files <owner/repo> <N> <checkout> <remote> | branch-prs <checkout> <branch> [sha] [since] | fetch <dir> <secs> [args...] | repo-remote <checkout> <owner/repo> | creds <command> [args...] | ci-steps <owner/repo> | ci-regate <owner/repo> <red job ids>" >&2; exit 2; }
 verb=${1:-}
 shift || usage
 case $verb:$# in
@@ -37,7 +37,7 @@ case $verb:$# in
   files:2 | files:3 | files:4) so_pr_files "$@" ;;
   files:5) [ "$1" = --lines ] || usage; so_pr_files "$@" ;;
   gh-files:4) so_gh_pr_files "$@" ;;
-  branch-prs:2) so_branch_prs "$@" ;;
+  branch-prs:2 | branch-prs:3 | branch-prs:4) so_branch_prs "$@" ;;
   fetch:0 | fetch:1) usage ;;
   fetch:*) repo_fetch "$@" ;;
   repo-remote:2) so_repo_remote "$@" ;;

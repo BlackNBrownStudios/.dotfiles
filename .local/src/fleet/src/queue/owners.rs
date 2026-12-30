@@ -123,18 +123,19 @@ impl Item {
         names_row(&self.row, id) || words(&self.takes).iter().any(|t| names_row(t, id))
     }
 
-    /// A canary replays a landed phase's task word for word and owns no phase.
+    /// A canary (a done item of the run type ar-12044 deleted, kept in the queue's history, which the
+    /// epics join reads) replayed a landed phase's task word for word and owns no phase.
     pub fn replay(&self) -> bool {
         self.from == "canary"
     }
 
-    /// PLAN_ITEMS_JQ `names_plan`: its `plan:` is a file of that name, or (a canary aside) its task
+    /// Its `plan:` is a file of that name, or (a canary aside) its task
     /// names the file.
     pub fn names_plan(&self, plan: &str) -> bool {
         self.names_base(base(plan))
     }
 
-    /// PLAN_ITEMS_JQ `names_base`: names_plan for a plan file's name, which a caller that tests many
+    /// names_plan for a plan file's name, which a caller that tests many
     /// plans against many items has cut once (bench/epics.rs, ar-8853).
     pub fn names_base(&self, b: &str) -> bool {
         base(&self.plan) == b || (!self.replay() && self.task.contains(&format!("/{b}")))
@@ -256,7 +257,7 @@ impl Item {
         !(self.session == me && !me.is_empty()) && (self.session.is_empty() || self.session == bare)
     }
 
-    /// PLAN_ITEMS_JQ `holds_plan`: it holds phases of `plan` for a session reading its own plan's
+    /// It holds phases of `plan` for a session reading its own plan's
     /// open phases: its `plan:` is a file of that name, or (a canary aside) its task says
     /// `Phase N of <path>` with the file's name in that path, before any `: `, `; ` or `.md ` (a
     /// later path is cited, not held). A task that only cites the path holds none (ar-288).
@@ -272,7 +273,7 @@ impl Item {
                 }))
     }
 
-    /// PLAN_ITEMS_JQ `holds_any_plan`: true of every item `holds_plan` is true of for some plan, so
+    /// True of every item `holds_plan` is true of for some plan, so
     /// fleet-sessions keeps only those once a pass and tests each row's plan on them alone (ar-8333).
     pub fn holds_any_plan(&self) -> bool {
         !self.plan.is_empty() || (!self.replay() && !phase_refs(&self.task).is_empty())
@@ -336,7 +337,7 @@ fn phase_ref(s: &str) -> Option<usize> {
     r.starts_with(['~', '/']).then(|| s.len() - r.len())
 }
 
-/// Every PLAN_ITEMS_JQ phase reference in `task`, as its global match finds them (each at a word
+/// Every phase reference in `task`, as its global match finds them (each at a word
 /// boundary, the next search from the end of the last): the text from the path's `~` or `/` to the
 /// end of its line.
 fn phase_refs(task: &str) -> Vec<&str> {
@@ -772,10 +773,10 @@ pub fn row_last_done(dir: &Path, row: &str) -> Option<PathBuf> {
 
 /// Whether a returned item holds what a new item filed from its row would lose, so the row's promote
 /// reopens it (addrun returned_work): a PR, a pushed branch, a salvage, a reviewed PR (a validate item's
-/// work, with its verdict), or the origin of an item another item filed (`from: item:`, with its `takes`
-/// and `run`, which a row cannot carry).
+/// work, with its verdict), a command (`run`: a job's, admitted once, which a row cannot carry), or the
+/// origin of an item another item filed (`from: item:`, with its `takes`).
 pub fn carries_work(field: &dyn Fn(&str) -> String) -> bool {
-    ["pr", "branch", "salvage", "review_pr"]
+    ["pr", "branch", "salvage", "review_pr", "run"]
         .iter()
         .any(|k| !field(k).is_empty())
         || field("from").starts_with("item:")
@@ -1339,6 +1340,7 @@ mod tests {
         done("2/a", &format!("{back}\nrow: ar:AR-1\nbranch: b"));
         done("2/b", &format!("{back}\nfrom: board:ar:ar-2\npr: o/r#1"));
         done("2/f", &format!("{back}\nrow: ar:ar-5\nfrom: item:other"));
+        done("2/g", &format!("{back}\nrow: ar:ar-6\nrun: deploy-step x"));
         // none of these: no work on it, and a later run that ended
         done("2/c", &format!("{back}\nrow: ar:ar-3"));
         done("2/d", &format!("{back}\nrow: ar:ar-4\nbranch: b"));
@@ -1346,7 +1348,7 @@ mod tests {
             "3/e",
             "finished: 2026-12-03T10:00:00Z\nrow: ar:ar-4\npr: o/r#2",
         );
-        let want = ["ar:ar-1", "ar:ar-2", "ar:ar-5"].map(String::from);
+        let want = ["ar:ar-1", "ar:ar-2", "ar:ar-5", "ar:ar-6"].map(String::from);
         assert_eq!(rows_with_returned_work(&s.0), HashSet::from(want));
     }
 

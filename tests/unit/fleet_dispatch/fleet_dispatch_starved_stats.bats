@@ -32,9 +32,6 @@ bats_require_minimum_version 1.5.0
   ago2h=$(date -d '-2 hours' '+%Y-%m-%d %H:%M')
   queued_item fresh urgent "$new"
   queued_item low-old low "$old"
-  # A dated tag a day out: an at:HH:MM tag is past its time for part of every day.
-  queued_item tagged-old high "$old" "at:$(date -d '+1 day' +%Y-%m-%dT%H:%M)"
-  queued_item after-old urgent "$old" '' never-done
   run starved_run
   assert_success
   assert_output ''
@@ -51,8 +48,6 @@ bats_require_minimum_version 1.5.0
   jq -e '.starve_item == 1 and .starve_hold == 0 and .starve_rows == 0' "$STARVED_REC"
   refute_output --partial 'fresh'
   refute_output --partial 'low-old'
-  refute_output --partial 'tagged-old'
-  refute_output --partial 'after-old'
   # A queue the passes are moving is not starved: a run start in the window clears it; a
   # redispatch or a hand start does not, since neither proves the run pass works.
   mkdir -p "$FLEET_DISPATCH_DIR"

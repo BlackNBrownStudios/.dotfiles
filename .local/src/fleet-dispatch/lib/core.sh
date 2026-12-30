@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/core.sh: The shared vocabulary every other concern uses: the conf load, say and logline, repo and item lookups, the harness and canary predicates, runnable and next_items, the lease guard and the main verb dispatch (item-tier).
+# fleet-dispatch lib/core.sh: The shared vocabulary every other concern uses: the conf load, say and logline, repo and item lookups, the harness predicates, runnable and next_items, the lease guard and the main verb dispatch (item-tier).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # dispatch_constants_load -- the compiled constants and the start's settings (each the environment's value, else
@@ -295,9 +295,6 @@ resumes() { harness_flag "$1" resume; }
 
 # harness_flag <harness> <key> -- that key is true in the harness's map entry.
 harness_flag() { jq -e --arg h "$1" --arg k "$2" '.harnesses[$h][$k] == true' "$HARNESSES" >/dev/null 2>&1; }
-
-# is_canary <item json> -- the item is a canary (CANARY_JQ): a replay of a merged PR, which the deleted canary command queued.
-is_canary() { jq -e "$CANARY_JQ"' canary_item' <<<"$1" >/dev/null 2>&1; }
 
 # harness_sandbox <harness> -> the lane sandbox profile its runs are held to (its `sandbox` in the map), or nothing.
 harness_sandbox() { jq -r --arg h "$1" '.harnesses[$h].sandbox // empty' "$HARNESSES" 2>/dev/null; }

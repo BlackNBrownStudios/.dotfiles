@@ -82,7 +82,7 @@ pub(crate) const OPS: &Ops = &[
 ];
 
 /// model-lane's verdict for a queued Claude item started with no --model, at the floor; None when it is
-/// not queued, runs another harness, names a pinned model (the human's or a canary's pick, as --model
+/// not queued, runs another harness, names a pinned model (the human's pick, as --model
 /// is), or model-lane fails. It classifies the item's headline, its size (`size_of`) and its kind,
 /// which make the task class a candidate is promoted for (model-lane score), never the whole task: the
 /// body carries the same dispatch boilerplate on every item, and its words would pick the lane. Not the

@@ -346,7 +346,6 @@ impl St {
         // A sandboxed pair model-lane promoted for the item's class runs it directly (direct_why); its
         // tail lands it.
         let direct = sandboxed
-            && !super::routing::is_canary(&self.it)
             && super::trainee_gate::Gate::load().is_ok_and(|g| {
                 src.direct_why(&g, &self.it, &h, &self.a.model, &self.verdict)
                     .is_none()
@@ -372,15 +371,14 @@ impl St {
         Ok(())
     }
 
-    /// A trainee's run: a sandboxed one of anything but claude, a canary or a direct run (routing.rs
+    /// A trainee's run: a sandboxed one of anything but claude or a direct run (routing.rs
     /// sandbox_why). `trainee:` marks the row as trained once and counts toward its harness's cap.
     fn trainee(&self) -> String {
         let h = self.a.harness.as_str();
         let sandboxed = !super::source_gate::Sources::load()
             .text(h, "sandbox")
             .is_empty();
-        if self.drc.is_empty() && h != "claude" && sandboxed && !super::routing::is_canary(&self.it)
-        {
+        if self.drc.is_empty() && h != "claude" && sandboxed {
             format!("{h}:{}", self.a.model)
         } else {
             String::new()

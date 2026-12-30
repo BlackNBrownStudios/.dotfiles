@@ -91,47 +91,67 @@ pub(crate) fn board_text(s: &str) -> String {
         .collect()
 }
 
-/// An answer nobody is left to act on, as one typed, sized agent board row in the ask's project.
-/// notes exit 3 (an open twin) and 4 (the outbox took it for inbox-triage) carry it too. Any other
+/// An answer nobody is left to act on, as one typed, sized, briefed agent board row in the ask's
+/// project. notes exit 3 (an open twin) and 4 (the outbox took it for inbox-triage) carry it too. Any other
 /// exit, or no project to file on, is why it failed, so the delivery records failed and a board shows
 /// it "not sent"; swallowed, the answer reached nobody and nothing said so (reflective-penguin P2,
-/// 2026-11-20). `want` is the want channel (`ask` for the human's answer): the daily intake cap never
-/// refuses a want, and without one it refused the human's answers once alert rows had used the day's
-/// 10 (2026-11-27, ask gbLMPs). `ask` is a machine channel (notes MACHINE_WANTS), so dispatch still
-/// counts the row as an ask's, not the human's typed want.
+/// 2026-11-20).
 fn file_board_row(ask: &Ask, text: &str, want: &str) -> Result<(), String> {
     if ask.get("project").is_empty() {
         return Err("it names no project, so no board row carries it".into());
     }
     let board = board_of(ask);
-    let row = format!(
-        "{ANSWER_ROW_LEAD}{} {} #size/s",
-        board_text(text),
-        answer_row_tag(ask.get("id"))
-    );
-    let mut w = vec!["notes", "ptask"];
-    let profile = ask.get("profile");
-    if !profile.is_empty() {
-        w.extend(["--profile", profile]);
-    }
-    w.extend([
-        board.as_str(),
-        "--owner",
-        "agent",
-        "add",
-        &row,
-        "--origin",
-        "agent-ask",
-    ]);
-    if !want.is_empty() {
-        w.extend(["--want", want]);
-    }
+    let w = answer_row_words(ask, &board, text, want);
+    let w: Vec<&str> = w.iter().map(String::as_str).collect();
     match sys::run(&w, &Opt::silent()).code {
         0 | 3 | 4 => Ok(()),
         rc => Err(format!(
             "the {board} board refused its row (notes exit {rc})"
         )),
     }
+}
+
+/// The `notes ptask` words that file an answer's row on `board`. The row carries its brief, a
+/// `goal:` and a `check:` line (README "The brief"): the agent board's door refuses a row without
+/// one, so without it the row sat in the Inbox for good (once-our-board-is-melodic-spring P4,
+/// ar-12244). `want` is the want channel (`ask` for the human's answer): the daily intake cap never
+/// refuses a want, and without one it refused the human's answers once alert rows had used the day's
+/// 10 (2026-11-27, ask gbLMPs). `ask` is a machine channel (notes MACHINE_WANTS), so dispatch still
+/// counts the row as an ask's, not the human's typed want.
+fn answer_row_words(ask: &Ask, board: &str, text: &str, want: &str) -> Vec<String> {
+    let id = ask.get("id");
+    let row = format!(
+        "{ANSWER_ROW_LEAD}{} {} #size/s",
+        board_text(text),
+        answer_row_tag(id)
+    );
+    let mut w = vec!["notes".to_string(), "ptask".to_string()];
+    let profile = ask.get("profile");
+    if !profile.is_empty() {
+        w.extend(["--profile".to_string(), profile.to_string()]);
+    }
+    w.extend([board, "--owner", "agent", "add"].map(String::from));
+    w.push(row);
+    w.extend(["--origin", "agent-ask"].map(String::from));
+    if !want.is_empty() {
+        w.extend(["--want".to_string(), want.to_string()]);
+    }
+    for d in answer_brief(ask) {
+        w.extend(["--detail".to_string(), d]);
+    }
+    w
+}
+
+/// The brief of an answer's row: carry out the answer its asker can no longer act on, proven by
+/// the PR or row that did it.
+fn answer_brief(ask: &Ask) -> [String; 2] {
+    let id = ask.get("id");
+    [
+        format!("goal: the answer to ask {id} is carried out, since the session that asked it is gone"),
+        format!(
+            "check: the work the answer decides is merged or filed as its own row, and that PR or row closes this one (agent-ask show {id} has the question and its context)"
+        ),
+    ]
 }
 
 /// Answering IS starting (usage.txt, "ANSWERING IS STARTING"). Only the model resume obeys runner.ask-resume.ENABLED:
@@ -741,6 +761,51 @@ mod tests {
 
     fn ask(body: &str) -> Ask {
         Ask::parse(body)
+    }
+
+    /// An answer whose session ended files a row the agent board's door takes: typed, sized, and
+    /// with a goal: and a check: line. Without them it sat in the Inbox for good (ar-12244).
+    #[test]
+    fn an_answer_row_carries_its_brief() {
+        let a = ask("id: A1\nproject: demo\nquestion: Keep it?\n");
+        let w = answer_row_words(&a, "demo", "Keep it? -> answered: keep", "ask");
+        let at = |k: &str| {
+            w.iter()
+                .position(|x| x == k)
+                .unwrap_or_else(|| panic!("{k}: {w:?}"))
+        };
+        assert_eq!(
+            w[..6],
+            ["notes", "ptask", "demo", "--owner", "agent", "add"]
+        );
+        assert_eq!(
+            w[6],
+            "chore(ask): Keep it? -> answered: keep (ask A1) #size/s"
+        );
+        let details: Vec<&str> = w
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i > 0 && w[i - 1] == "--detail")
+            .map(|(_, d)| d.as_str())
+            .collect();
+        assert_eq!(details.len(), 2, "{w:?}");
+        assert!(
+            details[0].starts_with("goal: ") && details[0].contains("ask A1"),
+            "{details:?}"
+        );
+        assert!(
+            details[1].starts_with("check: ") && details[1].contains("agent-ask show A1"),
+            "{details:?}"
+        );
+        assert_eq!(w[at("--origin") + 1], "agent-ask");
+        assert_eq!(w[at("--want") + 1], "ask");
+        // NEGATIVE CONTROL: a judge's answer files on no want channel, and its brief is the same.
+        let j = answer_row_words(&a, "demo", "t", "");
+        assert!(!j.iter().any(|x| x == "--want"), "{j:?}");
+        assert_eq!(j.iter().filter(|x| *x == "--detail").count(), 2);
+        // A work profile's ask files on that profile.
+        let p = answer_row_words(&ask("id: A2\nprofile: work\n"), "demo", "t", "");
+        assert_eq!(p[2..4], ["--profile", "work"]);
     }
 
     #[test]
