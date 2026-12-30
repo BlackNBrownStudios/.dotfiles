@@ -869,7 +869,7 @@ impl Gh {
         } else {
             "[.resources[] | select(.remaining == 0) | .reset] | min // 0"
         };
-        let Some(reset) = self.probe("", q).as_deref().and_then(numeric) else {
+        let Some(reset) = self.probe("", q).as_deref().and_then(crate::count) else {
             self.rate_why = "its budget is spent and rate_limit gave no reset to wait for".into();
             return false;
         };
@@ -973,7 +973,7 @@ impl Gh {
                 .unwrap_or_default();
             let mut w = line.split_whitespace();
             if w.next() == Some("0") {
-                reset = w.next().and_then(numeric);
+                reset = w.next().and_then(crate::count);
             }
         }
         let mut pause = None;
@@ -990,7 +990,7 @@ impl Gh {
                     .unwrap_or("")
                     .split_whitespace()
                     .nth(1)
-                    .and_then(numeric);
+                    .and_then(crate::count);
                 let p = old
                     .map(|p| p * 2)
                     .unwrap_or(self.k.rate_pause_s)
