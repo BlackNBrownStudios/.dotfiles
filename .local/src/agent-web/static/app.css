@@ -829,8 +829,3 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
 }
 .appchk { margin-bottom: var(--sp-3); }
 
-/* Tests: a class's recent results, oldest first, one small block each. */
-.hstrip { display: inline-flex; gap: var(--sp-half); vertical-align: middle; }
-.hstrip i { display: block; width: 5px; height: 12px; background: var(--b-parked); }
-.hstrip i.passed { background: var(--b-done); } .hstrip i.failed { background: var(--b-needs); }
-.hstrip i.quarantined { background: var(--b-stalled); }

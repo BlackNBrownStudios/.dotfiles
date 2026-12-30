@@ -909,6 +909,16 @@ mod tests {
                 format!("\"{}\"", crate::infra::PROVIDERS_PRE),
             ),
             (
+                "ci.js",
+                "TESTS_PRE",
+                format!("\"{}\"", hub_core::infra::page::suites::PRE),
+            ),
+            (
+                "ci.js",
+                "QTN_PRE",
+                format!("\"{}\"", hub_core::infra::page::quarantine::PRE),
+            ),
+            (
                 "lanes.js",
                 "LANES_PRE",
                 format!("\"{}\"", crate::agent_lanes::LANES_PRE),

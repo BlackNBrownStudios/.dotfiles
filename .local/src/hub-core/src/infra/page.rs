@@ -587,5 +587,8 @@ pub fn pool_page_of(
     ]
 }
 
+pub mod quarantine;
+pub mod suites;
+
 #[cfg(test)]
 mod tests;
