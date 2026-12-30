@@ -7,6 +7,7 @@
 pub mod acct;
 pub mod ancestry;
 pub mod ask;
+pub mod ask_local;
 pub mod bench;
 pub mod bench_store;
 pub mod board_keys;
@@ -22,6 +23,7 @@ pub mod defaults;
 pub mod dispatch;
 pub mod dispatch_conf;
 pub mod dispatch_constants;
+pub mod docs_cleanup;
 pub mod ere;
 pub mod forge;
 pub mod hash;
