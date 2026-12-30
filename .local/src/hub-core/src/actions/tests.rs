@@ -703,3 +703,77 @@ fn the_window_keeps_every_action_and_gather_caps_them() {
     assert_eq!(gather(&p, 0, &[]).actions.len(), MAX_ACTIONS);
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+mod the_page {
+    use super::super::page::{cols, page};
+    use super::super::*;
+    use crate::table::{Row, View};
+    use crate::view::Part;
+
+    fn act(at: i64, verb: &str) -> Action {
+        Action::new(at, "shepherd", verb, "agent-3\tstalled", "shepherd")
+    }
+
+    fn table(g: &Gathered) -> crate::view::Table {
+        let (rows, sum) = View::default().summary(&g.actions);
+        let s = page(g, &rows, sum, 24, 1000);
+        s.parts
+            .into_iter()
+            .find_map(|p| match p {
+                Part::Table(t) => Some(*t),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn the_columns_are_the_rows_columns() {
+        let keys: Vec<&str> = cols().iter().map(|c| c.key).collect();
+        assert_eq!(keys, Action::COLUMNS);
+    }
+
+    #[test]
+    fn a_triaged_trip_reads_trigger_then_triage_and_opens_its_fix() {
+        let mut a = act(1, "tripped");
+        a.triage = Some(Triage {
+            key: "watch w".into(),
+            ..Default::default()
+        });
+        let g = Gathered {
+            actions: vec![a.clone()],
+            ..Gathered::default()
+        };
+        let text = |g: &Gathered| table(g).rows.remove(0).cells.remove(5);
+        assert_eq!(text(&g).value, "agent-3 stalled", "an unjoined trip shows none");
+        a.triage.as_mut().unwrap().word = Shown::note("route agent, item ar-1 fixing");
+        a.triage.as_mut().unwrap().pr_url = Some("https://x/pr/9".into());
+        let g = Gathered {
+            actions: vec![a],
+            ..Gathered::default()
+        };
+        let c = text(&g);
+        assert_eq!(c.value, "agent-3 stalled -> triage: route agent, item ar-1 fixing");
+        assert_eq!(c.href.as_deref(), Some("https://x/pr/9"));
+    }
+
+    #[test]
+    fn what_was_unread_leads_and_an_empty_window_says_its_hours() {
+        let g = Gathered {
+            errors: vec![Shown::note("dispatch.log: denied")],
+            ..Gathered::default()
+        };
+        let (rows, sum) = View::default().summary(&g.actions);
+        let s = page(&g, &rows, sum, 24, 1000);
+        assert!(matches!(&s.parts[0], Part::Line { runs } if runs[0].text.full() == "unread: dispatch.log: denied"));
+        let t = table(&g);
+        assert_eq!(t.empty.unwrap().full(), "Nothing recorded in the last 24h.");
+        let g = Gathered {
+            actions: vec![act(1, "nudge")],
+            ..Gathered::default()
+        };
+        let (rows, sum) = View::new::<Action>("actor:nobody", "", "", "").summary(&g.actions);
+        let s = page(&g, &rows, sum, 24, 1000);
+        let Part::Table(t) = &s.parts[0] else { panic!() };
+        assert_eq!(t.empty.as_ref().unwrap().full(), "No action matches.");
+    }
+}

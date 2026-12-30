@@ -46,14 +46,16 @@ fn window(hours: Option<i64>) -> i64 {
     hours.unwrap_or(HOURS_DEFAULT).clamp(1, HOURS_MAX) * 3600
 }
 
-/// The page of rows `q`'s view keeps (Actions' `layout::page_rows` a page) and the table's
-/// summary; `counts` still covers the whole window.
-fn shown(g: &Gathered, q: &Q) -> Value {
+/// The section `actions::page` describes over the page of rows `q`'s view keeps (Actions'
+/// `layout::page_rows` a page), and the table's summary; `counts` still covers the whole window.
+fn shown(g: &Gathered, q: &Q, now: i64) -> Value {
     let view = View::new::<Action>(&q.q, &q.s, &q.sort, &q.dir);
     let (mut rows, mut table) = view.summary(&g.actions);
     let page = q.pg.parse().unwrap_or(1);
     table::page(&mut rows, &mut table, page, layout::page_rows("actions"));
-    json!({ "actions": rows, "counts": g.counts, "errors": g.errors, "table": table })
+    let hours = window(q.hours) / 3600;
+    let page = [actions::page::page(g, &rows, table.clone(), hours, now)];
+    json!({ "page": page, "counts": g.counts, "table": table })
 }
 
 /// `actions::window` over the kept queue list (`queue::Cache::items`), so only the ledgers are
@@ -110,7 +112,7 @@ pub async fn kept(s: &Shared, hours: Option<i64>) -> Arc<Gathered> {
 
 pub async fn get(State(s): State<Shared>, Query(q): Query<Q>) -> Json<Value> {
     let g = kept(&s, q.hours).await;
-    Json(shown(&g, &q))
+    Json(shown(&g, &q, chrono::Utc::now().timestamp()))
 }
 
 #[cfg(test)]
@@ -175,8 +177,8 @@ mod tests {
             q: "actor:shepherd".into(),
             ..Q::default()
         };
-        let v = shown(&g, &q);
-        assert_eq!(v["actions"].as_array().unwrap().len(), 1);
+        let v = shown(&g, &q, 1000);
+        assert_eq!(v["page"][0]["parts"][0]["rows"].as_array().unwrap().len(), 1);
         assert_eq!(v["table"]["shown"], 1);
         assert_eq!(v["table"]["total"], 2);
         assert_eq!(v["counts"]["dispatch"]["nudge"], 1);
@@ -193,16 +195,16 @@ mod tests {
             actions,
             ..Gathered::default()
         };
-        let v = shown(&g, &Q::default());
-        assert_eq!(v["actions"].as_array().unwrap().len(), per);
+        let v = shown(&g, &Q::default(), 1000);
+        assert_eq!(v["page"][0]["parts"][0]["rows"].as_array().unwrap().len(), per);
         assert_eq!(v["table"]["pager"]["pages"], 2);
         assert_eq!(v["table"]["shown"], per + 3);
         let q = Q {
             pg: "2".into(),
             ..Q::default()
         };
-        let v = shown(&g, &q);
-        assert_eq!(v["actions"].as_array().unwrap().len(), 3);
+        let v = shown(&g, &q, 1000);
+        assert_eq!(v["page"][0]["parts"][0]["rows"].as_array().unwrap().len(), 3);
         assert_eq!(v["table"]["pager"]["page"], 2);
     }
 }
