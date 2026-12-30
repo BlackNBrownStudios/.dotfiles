@@ -503,11 +503,8 @@ struct FeedRow {
     /// The `type(area):` prefix split out; `None` on a row without a well-formed one.
     r#type: Option<String>,
     area: Option<String>,
-    /// `#size/s|m|l`: s a small single PR, m one PR, l needs a plan. The band of `points`
-    /// when the row has them ([`crate::epics::POINTS`]), else its own `#size/` tag.
+    /// `#size/s|m|l`: s a small single PR, m one PR, l needs a plan.
     size: Option<String>,
-    /// `#pts/<n>`: the row's effort estimate on the points scale, `None` when unscored.
-    points: Option<u32>,
     text: String,
     tags: Vec<String>,
     /// `tags` as written: `tags` is lower-cased for grouping, and a gate tag's value is data
@@ -918,21 +915,16 @@ fn row_state(line: &str) -> &'static str {
 }
 
 /// A tag another feed field already carries (release, created, done, backlog, tier,
-/// size, points, priority reason, owner, requested), so `tags` leaves it out.
+/// size, priority reason, owner, requested), so `tags` leaves it out.
 fn is_field_tag(t: &str) -> bool {
     md::is_version_tag(t)
         || md::is_created_tag(t)
         || md::is_done_tag(t)
         || md::is_backlog_tag(t)
         || md::looks_like_tier(t)
-        || [
-            "size/",
-            "pts/",
-            crate::reasons::TAG,
-            crate::agent_sheet::OWNER,
-        ]
-        .iter()
-        .any(|p| t.starts_with(p))
+        || ["size/", crate::reasons::TAG, crate::agent_sheet::OWNER]
+            .iter()
+            .any(|p| t.starts_with(p))
         || t == "requested"
 }
 
@@ -1006,7 +998,6 @@ fn feed_row(
         r#type: ty,
         area,
         size: crate::projects::size_name(line),
-        points: crate::projects::points_of(line),
         text: md::task_text(line),
         tags,
         tags_cased,

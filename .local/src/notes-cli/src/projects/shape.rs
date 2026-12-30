@@ -512,37 +512,71 @@ pub(super) fn summary_findings(content: &str) -> Vec<String> {
 pub(super) const RETIRED_PRIORITIES: &[&str] = &["medium", "p0", "p1", "p2", "p3"];
 
 /// Why an edit from `old` to `new` is refused: `new` carries a [`RETIRED_PRIORITIES`] word or a
-/// [`RETIRED_TAGS`] tag, before its marker, that `old` did not (`old` is empty for a new
-/// row). A row that already had one still takes an edit, so it can be fixed or closed.
+/// retired tag ([`refuse_retired_tag`]),
+/// before its marker, that `old` did not. A row that already had one still takes an edit, so
+/// it can be fixed or closed.
 pub(crate) fn refuse_retired(old: &str, new: &str) -> anyhow::Result<()> {
     let retired = |line: &str| -> Vec<String> {
         let head = line.find("<!--").map_or(line, |i| &line[..i]);
         md::find_hashtags(head)
             .into_iter()
-            .filter(|t| RETIRED_PRIORITIES.contains(&t.as_str()) || is_retired_tag(t))
+            .filter(|t| RETIRED_PRIORITIES.contains(&t.as_str()))
             .collect()
     };
     let had = retired(old);
     match retired(new).into_iter().find(|t| !had.contains(t)) {
-        Some(t) if is_retired_tag(&t) => anyhow::bail!(
-            "#{t} is retired (nothing reads it; quote it in backticks to mean the word), so nothing was written"
-        ),
         Some(t) => anyhow::bail!(
             "#{t} is not a priority (urgent, high, normal or low; quote it in backticks to mean the word), so nothing was written"
         ),
-        None => Ok(()),
+        None => refuse_retired_tag(old, new),
     }
 }
 
 /// Tags nothing reads any more. Each looks meaningful on a row and changes nothing.
 /// `#ci` work is the `ci(<area>):` type; `#oneshot`, `#ai` and `#high-priority` have no reader;
 /// `#o` is the stub a mid-tag length cut left of `#of/<id>` (inbox-triage `clean`, ar-12175).
-pub(super) const RETIRED_TAGS: &[&str] = &["oneshot", "ci", "ai", "high-priority", "o", "worker/"];
+pub(super) const RETIRED_TAGS: &[&str] = &["oneshot", "ci", "ai", "high-priority", "o"];
 
-fn is_retired_tag(tag: &str) -> bool {
-    RETIRED_TAGS
+/// Retired tag families, refused on a write as well as flagged by doctor, each with what a row
+/// says instead: `#pts/<n>` (ar-12174) and `#worker/<name>` (ar-12173).
+pub(super) const RETIRED_FAMILIES: &[(&str, &str)] = &[
+    ("pts", "a row's size is its #size/ tag"),
+    ("worker", "dispatch takes a row by its tier and lane"),
+];
+
+/// What a row says instead of `t` (a bare, lower-cased tag) when `t` is a value of a
+/// [`RETIRED_FAMILIES`] family (`pts/3`).
+fn retired_family(t: &str) -> Option<&'static str> {
+    let (family, _) = t.split_once('/')?;
+    RETIRED_FAMILIES
         .iter()
-        .any(|r| tag == *r || (r.ends_with('/') && tag.starts_with(r)))
+        .find_map(|(f, instead)| (*f == family).then_some(*instead))
+}
+
+/// Is `t` retired: a [`RETIRED_TAGS`] word or a [`RETIRED_FAMILIES`] value?
+pub(crate) fn is_retired_tag(t: &str) -> bool {
+    RETIRED_TAGS.contains(&t) || retired_family(t).is_some()
+}
+
+/// Why an edit from `old` to `new`, or a filing (`old` empty), is refused: `new` carries a
+/// [`RETIRED_FAMILIES`] tag, before its marker, that `old` did not. A row that already had one
+/// still takes an edit, so it can be fixed, stripped or closed.
+pub(crate) fn refuse_retired_tag(old: &str, new: &str) -> anyhow::Result<()> {
+    let retired = |line: &str| -> Vec<String> {
+        let head = line.find("<!--").map_or(line, |i| &line[..i]);
+        md::find_hashtags(head)
+            .into_iter()
+            .filter(|t| retired_family(t).is_some())
+            .collect()
+    };
+    let had = retired(old);
+    match retired(new).into_iter().find(|t| !had.contains(t)) {
+        Some(t) => anyhow::bail!(
+            "#{t} is retired (nothing reads it; {}), so nothing was written",
+            retired_family(&t).unwrap_or_default()
+        ),
+        None => Ok(()),
+    }
 }
 
 /// The work and human-only types a row title starts with (README "The task row"), and

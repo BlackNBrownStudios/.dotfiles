@@ -10,7 +10,7 @@
 //!
 //! The `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! runnable --want kept|held|holders --active F < queued   kept: the queued items a pass may start; held: those a gate holds back, each with `held: {gate, by}` (live and merge-queue add `say`, the clause held_mark logs); holders: `<slug> TAB <key>` of each lock held
-//! pass-queue --want kept|held [--points 1] [--snap 1] [--scratch D] [< active]   runnable over its own reads, the active items on stdin with --snap, rc 1 and a stderr line when either does not read (core.sh runnable_read)
+//! pass-queue --want kept|held [--sizes 1] [--snap 1] [--scratch D] [< active]   runnable over its own reads, the active items on stdin with --snap, rc 1 and a stderr line when either does not read (core.sh runnable_read)
 
 use super::holding::{closed_prs, pending_asks, Marks};
 use super::op::{lines, Ops};
@@ -808,11 +808,11 @@ fn split_here(queued: &[Value], active: &[Value], scratch: &str) -> Result<Runna
     })
 }
 
-/// The queued and held items (`agent-queue list`, `--points` joining each row's points), None when
+/// The queued and held items (`agent-queue list`, `--sizes` joining each row's size), None when
 /// the list fails.
-fn queued_list(points: bool) -> Option<Vec<Value>> {
+fn queued_list(sized: bool) -> Option<Vec<Value>> {
     let mut list = vec!["list", "--json"];
-    list.extend(points.then_some("--points"));
+    list.extend(sized.then_some("--sizes"));
     list.extend(["--state", "queued,held"]);
     let r = sys::queue_read(&list);
     json::slurp(&r.out, "agent-queue list")
@@ -820,17 +820,17 @@ fn queued_list(points: bool) -> Option<Vec<Value>> {
         .filter(|_| r.ok())
 }
 
-/// The runnable queue items over `active` (pass-queue --want kept, no points), or why it does not read.
+/// The runnable queue items over `active` (pass-queue --want kept, no sizes), or why it does not read.
 pub(super) fn runnable_kept(active: &[Value], scratch: &str) -> Result<Vec<Value>, String> {
     let queued = queued_list(false).ok_or("runnable: agent-queue list failed")?;
     Ok(split_here(&queued, active, scratch)?.kept)
 }
 
-/// `pass-queue`: `runnable` with its own reads, the queued list (`--points` joins each row's points) and the
+/// `pass-queue`: `runnable` with its own reads, the queued list (`--sizes` joins each row's size) and the
 /// active items (`--active F` when the caller holds a snapshot of them, else the scratch dir's one read).
 fn pass_queue_op(c: &Call) -> Result<i32, String> {
     let want = need(c, "--want")?;
-    let queued = match queued_list(c.flag("--points").is_some()) {
+    let queued = match queued_list(c.flag("--sizes").is_some()) {
         Some(q) => q,
         None => {
             say(sys::TOOL, "runnable: agent-queue list failed");
@@ -858,7 +858,7 @@ pub(crate) const OPS: &Ops = &[
     ("runnable", &["--want", "--active"], 0, runnable_op),
     (
         "pass-queue",
-        &["--want", "--points", "--snap", "--scratch"],
+        &["--want", "--sizes", "--snap", "--scratch"],
         0,
         pass_queue_op,
     ),

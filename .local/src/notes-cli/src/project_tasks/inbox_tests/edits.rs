@@ -431,7 +431,7 @@ fn a_new_row_and_an_edit_refuse_a_retired_tag() {
             &w,
         )
     };
-    for tag in ["worker/fleet", "worker/requested", "oneshot"] {
+    for tag in ["worker/fleet", "worker/requested"] {
         let e = file(&format!("fix(b): new row #{tag}")).expect_err("refused");
         let e = e.to_string();
         assert!(e.contains(&format!("#{tag} is retired")), "{e}");

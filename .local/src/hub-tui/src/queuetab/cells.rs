@@ -30,9 +30,9 @@ fn state(r: &QueueRow, p: Palette) -> Cell {
 
 /// hub-core `QueueRow::COLUMNS` in capitals, the web table's columns: the sort mark is an index
 /// into that list. The title leads; `#` is the start order of the ready items.
-pub(super) const HEADER: [&str; 21] = [
+pub(super) const HEADER: [&str; 20] = [
     "#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD", "FROM", "IN", "WAIT", "RUN", "PR", "ROW",
-    "KIND", "SIZE", "PTS", "ACCT", "MODE", "PLAN", "SESSION", "CI", "LANDS",
+    "KIND", "SIZE", "ACCT", "MODE", "PLAN", "SESSION", "CI", "LANDS",
 ];
 
 pub(super) fn row(r: &QueueRow, p: Palette) -> Vec<Cell> {
@@ -72,7 +72,6 @@ pub(super) fn row(r: &QueueRow, p: Palette) -> Vec<Cell> {
         or_dash(r.val("row").shown().as_deref()).into(),
         or_dash(i.kind.as_deref()).into(),
         or_dash(i.size.as_deref()).into(),
-        i.points.map_or("-".into(), |n| n.to_string()).into(),
         or_dash(i.account.as_deref()).into(),
         or_dash(Some(&i.mode)).into(),
         or_dash(i.plan_label.as_ref().map(|l| l.text())).into(),
