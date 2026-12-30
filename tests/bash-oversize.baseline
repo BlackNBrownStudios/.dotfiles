@@ -82,7 +82,6 @@
 .local/bin/skill-drift 462
 .local/bin/store-sync 858
 .local/bin/store-sync-age 96
-.local/bin/termux-lease 91
 .local/bin/token-expiry 55
 .local/lib/agent-merge-proof.sh 99
 .local/lib/agent-proof.sh 54

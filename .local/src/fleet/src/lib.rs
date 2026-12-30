@@ -71,6 +71,7 @@ pub mod stopped_line;
 pub mod store;
 pub mod streaks;
 pub mod switches;
+pub mod termux_lease;
 pub mod text;
 pub mod timeline;
 pub mod triage_files;
