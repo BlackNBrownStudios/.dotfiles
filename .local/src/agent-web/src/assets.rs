@@ -470,10 +470,6 @@ mod tests {
             col_keys(js, "const REL_FLAG_COLS = {"),
             hub_core::release_lists::Flag::COLUMNS
         );
-        assert_eq!(
-            col_keys(js, "const REL_INC_COLS = {"),
-            hub_core::app_status::Incident::COLUMNS
-        );
     }
 
     #[test]

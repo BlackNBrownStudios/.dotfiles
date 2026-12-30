@@ -2,14 +2,17 @@
 //! summary and age, the channels it could not read, the apps table, how full each history column
 //! is and the Release runs count, in the `table` section. A release's page (`release`) and a
 //! version's page (`version`): the pipeline of a cut, the cuts, the rows and the apps of a version.
-//! An opened app's page (`app`): its stage, channels, history and builds. hub-tui draws them with
-//! `pagedraw.rs`, agent-web with `page.js`; an app's status, Flow and Flags are still drawn by each hub.
+//! An opened app's page (`app`): its stage, channels, history and builds, and its status (`status`):
+//! its Gatus checks with their uptime, days and latency, and its incidents. hub-tui draws them with
+//! `pagedraw.rs`, agent-web with `page.js`; Flow and Flags are still drawn by each hub.
 
 use std::collections::HashMap;
 
 use agent_core::fmt::age;
+use chrono::{Local, TimeZone};
 
 use super::{blank, App, AppBuild, Level, Release, Releases, Side, STALE_SECS};
+use crate::app_status::{AppStatus, Check, Day, Incident};
 use crate::count_line::CountLine;
 use crate::display::Shown;
 use crate::layout::page_rows;
@@ -18,7 +21,8 @@ use crate::release_page::{self, Action, Cut};
 use crate::table::{self, Keys, Summary, View};
 use crate::version_page::{self, AppRelease};
 use crate::view::{
-    clock, Cell, Col, Fold, Go, Head, How, Kind, Part, Row, Run, Section, Table, Tone,
+    clock, Bar, Cell, Chart, Col, Fold, Go, Head, How, Kind, Part, Row, Run, Section, Seg, Table,
+    Tone, Unit,
 };
 
 /// The tab's tables past the Apps one, each with the prefix its view keys carry in the page's URL
@@ -338,8 +342,8 @@ fn list<R: table::Row>(
 
 /// An opened app's page, `#releases/apps/<app>`: its word, stage and coverage, then its channels
 /// (each one's sides, deploys, watches and deps under the `F` fold), its releases and its build
-/// runs, each table under the view `q`'s keys ask for. Its checks, changelog and flags are reads
-/// of their own, drawn around these.
+/// runs, each table under the view `q`'s keys ask for. Its status (`status`), changelog and flags
+/// are reads of their own, drawn around these.
 pub fn app(a: &App, q: &HashMap<String, String>, now: i64) -> Vec<Section> {
     let says = [a.live_text.full(), a.status_text.full()];
     let says: Vec<&str> = says.into_iter().filter(|t| !blank(t)).collect();
@@ -539,6 +543,195 @@ fn channel(r: &Release, now: i64) -> Vec<Part> {
         out.extend(field("Deps", r.deps_text.full(), Tone::Plain));
     }
     out
+}
+
+/// An opened app's status (`app_status`), under its page's head: the banner its checks read as,
+/// when they last reported and what is watched there, each check with its uptimes, latency, a bar
+/// a day and its hourly response time, then the incidents under the view `q`'s `ri` keys ask for.
+pub fn status(s: &AppStatus, q: &HashMap<String, String>, now: i64) -> Vec<Section> {
+    let checked = s.newest.map_or("no result yet".into(), |t| {
+        format!("checked {} ({} ago)", clock(t, now), age(now - t))
+    });
+    let mut said = vec![Run::new(&checked, Tone::Dim)];
+    said.extend(s.monitor.as_ref().map(|m| Run::link("Gatus", m.href())));
+    let mut parts = vec![Part::Line { runs: said }];
+    parts.extend(s.context.iter().map(|c| Part::Field {
+        label: c.label,
+        runs: vec![Run {
+            text: c.text.clone(),
+            tone: Tone::warn_if(c.warn, Tone::Plain),
+            href: c.link.as_ref().map(|l| l.href()),
+        }],
+    }));
+    parts.extend(field("Read", &clock(s.at, now), Tone::Dim));
+    parts.extend(Part::lines(s.errors.iter().map(Shown::full), Tone::Warn));
+    let top = head(
+        Shown::title("Status"),
+        None,
+        verdict(s.level),
+        s.banner.full(),
+    );
+    let status = Section {
+        id: "app-status",
+        head: top,
+        parts,
+    };
+    let mut parts = vec![];
+    if s.checks.is_empty() {
+        let groups = s.groups.join(" or ");
+        let none = format!("No check reports for {groups} yet.");
+        parts.push(Part::line(&none, Tone::Dim));
+    } else if !s.unchecked.is_empty() {
+        let none = format!("No Gatus check yet: {}", s.unchecked.join(", "));
+        parts.push(Part::line(&none, Tone::Dim));
+    }
+    for c in &s.checks {
+        parts.extend(check(c, s.at));
+    }
+    let n = (!s.checks.is_empty()).then(|| s.checks.len().to_string());
+    let checks = Section {
+        id: "app-checks",
+        head: head(Shown::title("Checks"), n, Tone::Plain, ""),
+        parts,
+    };
+    vec![status, checks, incidents(&s.incidents, q, now)]
+}
+
+/// The hours a check's response time chart covers, the last ending with the one before this.
+const LATENCY_HOURS: i64 = 24;
+
+/// One Gatus check: its name, group and state, its uptimes and latency, a bar a day coloured by
+/// what the day saw, and its hourly average response time (`at` is when it was read).
+fn check(c: &Check, at: i64) -> Vec<Part> {
+    let runs = vec![
+        Run::new(&c.check_name, Tone::Head),
+        Run::new(&c.gatus_group, Tone::Dim),
+        Run::new(&c.state, verdict(c.level)),
+    ];
+    let ups = c
+        .uptime
+        .iter()
+        .map(|(w, v)| Run::new(&format!("{w} {v}"), Tone::Plain));
+    let mut out = vec![
+        Part::Line { runs },
+        Part::Field {
+            label: "Uptime",
+            runs: ups.collect(),
+        },
+        Part::Field {
+            label: "Latency",
+            runs: vec![Run::new(c.latency_text.full(), Tone::Plain)],
+        },
+        Part::Chart(Chart {
+            id: format!("rel-days-{}", c.check_name),
+            go: "",
+            seek: None,
+            name: Shown::note_kept(&format!("Last {} days", c.days.len())),
+            height: 34,
+            sel: String::new(),
+            every: 30,
+            bars: c.days.iter().map(day_bar).collect(),
+            legend: vec![],
+            unit: Unit::None,
+        }),
+    ];
+    if c.latency.is_empty() {
+        out.push(Part::line("No response times in 24 hours.", Tone::Dim));
+        return out;
+    }
+    let mut hours = HashMap::new();
+    for &(t, ms) in &c.latency {
+        hours.insert(t.div_euclid(3600) * 3600, ms);
+    }
+    let last = at.div_euclid(3600) * 3600 - 3600;
+    let bars = (0..LATENCY_HOURS).map(|i| {
+        let h = last - (LATENCY_HOURS - 1 - i) * 3600;
+        let ms = hours.get(&h).copied();
+        let tip = ms.map_or("no result".into(), |v| format!("average {v:.0} ms"));
+        Bar {
+            key: format!("h{h}"),
+            bar_label: clock(h, at),
+            tip: Shown::note_kept(&format!("{}: {tip}", clock(h, at))),
+            none: ms.is_none(),
+            segs: vec![Seg {
+                v: ms.unwrap_or(0.0),
+                hue: "c1",
+            }],
+            tone: Tone::Plain,
+        }
+    });
+    out.push(Part::Chart(Chart {
+        id: format!("rel-latency-{}", c.check_name),
+        go: "",
+        seek: None,
+        name: Shown::note_kept("Response time, hourly average, 24 hours"),
+        height: 70,
+        sel: String::new(),
+        every: 6,
+        bars: bars.collect(),
+        legend: vec![],
+        unit: Unit::Ms,
+    }));
+    out
+}
+
+/// A day's bar, every one the same height: no result grey, no failure green, under 1% failed
+/// amber, more red; its tip the day, its uptime and what failed.
+fn day_bar(d: &Day) -> Bar {
+    let all = d.ok + d.fail;
+    let (tone, hue) = match (all, d.fail) {
+        (0, _) => (Tone::Dim, "c-other"),
+        (_, 0) => (Tone::Ok, "idle"),
+        (all, fail) if (fail as f64) < 0.01 * all as f64 => (Tone::Warn, "busy"),
+        _ => (Tone::Bad, "wait"),
+    };
+    let label = Local
+        .timestamp_opt(d.at, 0)
+        .single()
+        .map_or(String::new(), |t| t.format("%b %-d").to_string());
+    let failed = match d.fail {
+        0 => String::new(),
+        f => format!(", {f} failed of {all}"),
+    };
+    Bar {
+        key: format!("d{}", d.at),
+        tip: Shown::note_kept(&format!("{label}: {}{failed}", d.text.full())),
+        bar_label: label,
+        none: false,
+        segs: vec![Seg { v: 1.0, hue }],
+        tone,
+    }
+}
+
+/// An app's incidents of the last 7 days: the check, when it began and ended (ongoing in red) and
+/// how many results failed.
+fn incidents(rows: &[Incident], q: &HashMap<String, String>, now: i64) -> Section {
+    let cols = vec![
+        Col::new("check", "check", false, 0).flex(12),
+        Col::new("from", "from", false, 1).capped(11),
+        Col::new("to", "to", false, 2).capped(11),
+        Col::new("fails", "failed", true, 3).capped(6),
+    ];
+    let row = |i: &Incident| {
+        let to = match i.to {
+            Some(t) => Cell::new(&clock(t, now)),
+            None => Cell::tone("ongoing", Tone::Bad),
+        };
+        Row::of(vec![
+            Cell::new(&i.check_name),
+            Cell::new(&clock(i.from, now)),
+            to,
+            Cell::new(&i.fails.to_string()),
+        ])
+    };
+    let it = (
+        "incidents",
+        "rel-ri",
+        "",
+        "search, or check:home",
+        "No incidents in 7 days.",
+    );
+    list(rows, q, it, cols, row)
 }
 
 /// A release's page, `#releases/apps/<app>/<version>` (`release_page::Page`): the cut on show as

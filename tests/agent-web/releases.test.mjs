@@ -25,8 +25,8 @@ let body = {};
 let cl = {};
 let builds = {};
 let detail = {};
-// What /api/releases/app answers for the app's page (hub_core::releases::status): all well.
-const STATUS = { level: "ok", banner: { role: "note", text: "Operational" }, newest: null, monitor: "", context: [], at: 0, errors: [], checks: [], unchecked: [], groups: ["binks"], incidents: [] };
+// What /api/releases/app answers for the app's page (hub_core::releases::page::status): no section.
+const STATUS = { page: [] };
 let status = STATUS;
 let lanes = {};
 let relpage = {};
@@ -454,17 +454,17 @@ test("a count shows beside an inner tab needing a look: a bad app", () => {
   run("st.arg = ''");
 });
 
-test("an app's page leads with its status from /api/releases/app: banner, watches, checks, day bars, incidents, then its channels", async () => {
-  const at = NOW();
-  const day = (i, ok, fail, text) => ({ at: at - (89 - i) * 86400, ok, fail, text: { role: "chip", text } });
-  const days = Array.from({ length: 90 }, (_, i) => (i < 80 ? day(i, 0, 0, "No data") : i === 85 ? day(i, 287, 1, "99.65%") : day(i, 288, 0, "100%")));
-  status = {
-    app: "binks", groups: ["binks", "binks-chat", "binks-beta"], unchecked: ["binks", "binks-beta"], banner: { role: "note", text: "Partial outage: chat" }, level: "bad", newest: at - 60,
-    context: [{ label: "Firing", text: { role: "note", text: "binks-chat-spend" }, link: "#alerts/binks-chat-spend", warn: true }],
-    checks: [{ name: "chat", group: "binks-chat", state: "Down", level: "bad", uptime: [["24h", "50%"], ["7d", "99.9%"]], days, latency: [[at - 7200, 120.5], [at - 3600, 80]], latency_text: { role: "note", text: "p50 80ms, p95 120ms" } }],
-    monitor: "https://status.example", errors: [], at,
-    tables: { incidents: served([{ check: "chat", from: at - 600, to: null, fails: 3, text: { role: "note", text: "3 failed" } }], ["check", "from", "to", "fails"], "check", ["from", "to"]) },
-  };
+// An app's status as /api/releases/app serves it, hub_core::releases::page::status (tested in Rust for
+// what each line, bar and cell says; this pins how releases.js wires it).
+test("an app's page leads with its status from /api/releases/app, as hub-core describes it: banner, watches, checks, day bars, incidents, then its channels", async () => {
+  const bars = Array.from({ length: 90 }, (_, i) => ({ key: "d" + i, bar_label: "", tip: note(`day ${i}`), segs: [{ v: 1, hue: i < 80 ? "c-other" : "idle" }] }));
+  status = { page: [
+    { id: "app-status", head: { name: { role: "title", text: "Status" }, tone: "bad", says: note("Partial outage: chat") },
+      parts: [{ kind: "field", label: "Firing", runs: [{ text: note("binks-chat-spend"), tone: "warn", href: "#alerts/binks-chat-spend" }] }] },
+    { id: "app-checks", head: { name: { role: "title", text: "Checks" }, count: "1", tone: "plain" },
+      parts: [{ kind: "chart", id: "rel-days-chat", go: "", name: note("Last 90 days"), height: 34, sel: "", every: 30, bars, legend: [], unit: "none" }] },
+    { id: "incidents", parts: [vtable("ri", ["check", "from", "to", "fails"], "check", [[{ v: "chat" }, { v: "10:00" }, { v: "ongoing", tone: "bad" }, { v: "3" }]], "Incidents", "", "No incidents in 7 days.")] },
+  ] };
   run("st.views.releases = ''");
   await page();
   run("TABS.releases").show();
@@ -472,13 +472,12 @@ test("an app's page leads with its status from /api/releases/app: banner, watche
   assert.ok(asked.includes("/api/releases/app?app=binks"), asked.join(" "));
   const h = box.innerHTML;
   assert.match(h, /Partial outage: chat/);
-  assert.match(h, /<a href="#alerts\/binks-chat-spend">binks-chat-spend<\/a>/, "a firing watch links to Alerts");
-  assert.match(h, /<h2 class="sec">Checks <span class="n">\d+<\/span><\/h2>/, "the head is its title and count; the groups with no check are the line under it");
-  assert.match(h, /No Gatus check yet: binks, binks-beta/);
-  assert.equal(h.match(/class="cc"/g).length, 90 + 24, "90 day bars and 24 hourly latency columns");
-  assert.equal(h.match(/background:var\(--c-other\)/g).length, 80, "a day with no results is grey, never green");
-  assert.match(h, /data-tip="[^"]*: 99\.65%, 1 failed of 288"/);
-  assert.match(h, /<td class="bad">ongoing<\/td>/);
+  assert.match(h, /href="#alerts\/binks-chat-spend">binks-chat-spend<\/a>/, "a firing watch links to Alerts");
+  assert.match(h, /<h2 class="sec" id="sec-app-checks">Checks <span class="n">1<\/span><\/h2>/);
+  assert.equal(h.match(/class="cc"/g).length, 90, "a bar a day");
+  assert.equal(h.match(/background:var\(--c-other\)/g).length, 80, "a bar takes its hue");
+  assert.match(h, /data-tip="day 85"/);
+  assert.match(h, /class="bad"[^>]*>ongoing</, "the incidents table draws through its own view");
   assert.ok(h.indexOf("Partial outage") < h.indexOf('id="sec-channels"'), "the status leads, the channels follow");
   Object.assign(run("apst"), { page: "apps/other", data: null, err: null });
   run("relst.render()");
@@ -768,7 +767,7 @@ test("a refused flip shows the server's words on its row", async () => {
 
 test("an app's page lists its own flags from /api/settings/apps?app=, and a flip there commits and reads that app's again", async () => {
   appFlagsNow = flagData([flag()], { links: [] });
-  status = { level: "ok", banner: { role: "note", text: "Operational" }, newest: null, monitor: "", context: [], at: 0, errors: [], checks: [], unchecked: [], groups: ["binks"], tables: { incidents: served([], ["check", "from", "to", "fails"], "check") } };
+  status = STATUS;
   run("st.views.releases = ''");
   await page();
   run("TABS.releases").show();

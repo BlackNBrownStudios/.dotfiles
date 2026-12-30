@@ -5,10 +5,10 @@
 // the view in the URL. A row opens the app's page, `#releases/apps/<name>`
 // (links::Kind::App), in place of the table. Its channels, history and builds, a release's page
 // and a version's are described by hub-core too (releases::page::app, release and version) and
-// drawn by page.js, each of their tables through its own tblTab (relPageTable); the app's status
-// (Gatus checks, uptime, incidents), changelog and flags are drawn here, the incidents and flags
-// lists through relTable (hub_core::release_lists). Each list's view keys carry its own prefix
-// (REL_TABLES).
+// drawn by page.js, each of their tables through its own tblTab (relPageTable), and so is the
+// app's status (Gatus checks, uptime, incidents; releases::page::status); its changelog and flags
+// are drawn here, the flags list through relTable (hub_core::release_lists). Each list's view keys
+// carry its own prefix (REL_TABLES).
 // A new snapshot pushes the `releases` event.
 // The page is the layout's inner tabs (hub_core::layout, app.js INNER_TABS): Apps (the table or an
 // app's page), Flow (swimlanes, hub_core::lanes) and Flags, the strip above them; each draws its own
@@ -118,9 +118,8 @@ function relListRepaint() {
   return true;
 }
 
-// The flags' and incidents' headers by column, in hub_core::release_lists' Row::COLUMNS order (assets.rs checks it).
+// The flags' headers by column, in hub_core::release_lists' Row::COLUMNS order (assets.rs checks it).
 const REL_FLAG_COLS = { app: ["app"], name: ["flag"], value: ["value", "", true], gates: ["gates"] };
-const REL_INC_COLS = { check: ["check"], from: ["from"], to: ["to"], fails: ["failed"] };
 // A page about one app leaves its app column out.
 const relOneApp = (cols) => Object.fromEntries(Object.entries(cols).filter(([k]) => k !== "app"));
 
@@ -390,12 +389,9 @@ function appFlags() {
   if (!d.apps.length && !d.links.length) return secHead("", "Flags", 0) + `<div class="panel muted">No flag file sits beside this app's channels in ${esc(d.repo)}. ${all} lists every app's.</div>`;
   return secHead("", "Flags", relN("flags")) + stalePanel(afst.err) + flagsBody(d);
 }
-// An app page's status (hub_core::app_status), above its channels: a banner, the checks Gatus runs
-// on it with their uptime, 90 days and latency, and its incidents. Gatus results reach the board
+// An app page's status (hub_core::app_status), above its channels. Gatus results reach the board
 // through Prometheus, which has no push, so the open page re-reads on this cadence.
 const APP_PAGE_REFRESH_MS = 60e3;
-// A day bar's colours by what the day saw (dayColor). A phone shows the newest 30 (app.css).
-const APP_DAY_COLOR = { none: "var(--c-other)", up: "var(--idle)", dip: "var(--busy)", down: "var(--wait)" };
 // The open page, by its hash (`apps/<app>`), and its last status read.
 const apst = { page: "", data: null, err: null };
 
@@ -405,9 +401,10 @@ const apst = { page: "", data: null, err: null };
 const rlst = { page: "", data: null, err: null };
 const vrst = { page: "", data: null, err: null };
 // The open app's, release's or version's sections.
-const relSections = () => (relVersion() ? vrst.data?.page : relVer() ? rlst.data?.page : relPage() ? relst.data?.app : null) || [];
+const relSections = () => (relVersion() ? vrst.data?.page : relVer() ? rlst.data?.page : relPage() ? [...(relst.data?.app || []), ...(apst.data?.page || [])] : null) || [];
 const relFind = (id) => viewTables(relSections()).find((x) => x.id === id);
-// A table of an app's, release's or version's page (channels, history, builds, cuts, rows, apps).
+// A table of an app's, release's or version's page (channels, history, builds, incidents, cuts,
+// rows, apps).
 const relPageTable = (x) => pageTable(x, "releases", "releases", relFind, () => relTab.read(), () => relst.render());
 // The page `s` read for `want`: the server echoes what it was asked, so an answer for another page
 // is never drawn, nor kept as this page's last read.
@@ -419,66 +416,17 @@ function relDescribed(s, want, title) {
 }
 const releasePage = () => relDescribed(rlst, relVer(), `${relApp()} / ${relVer()}`);
 const versionPage = () => relDescribed(vrst, relVersion(), relVersion());
-// A day's bar colour: no results grey, no failure green, under 1% failed amber, more red.
-function dayColor(d) {
-  if (!d.ok && !d.fail) return APP_DAY_COLOR.none;
-  if (!d.fail) return APP_DAY_COLOR.up;
-  return d.fail / (d.ok + d.fail) < 0.01 ? APP_DAY_COLOR.dip : APP_DAY_COLOR.down;
-}
-const dayLabel = (t) => new Date(t * 1e3).toLocaleDateString([], { month: "short", day: "numeric" });
-// Every bar the same height, its colour the day's word; the tip says the day and its uptime.
-const dayBars = (days) => `<div class="appdays">${columns(days.map((d) => ({
-  key: "d" + d.at, label: "", segs: [{ v: 1, color: dayColor(d) }],
-  tip: `${dayLabel(d.at)}: ${shownFull(d.text)}${d.fail ? `, ${d.fail} failed of ${d.ok + d.fail}` : ""}`,
-})), { height: 34, yfmt: () => "" })}<div class="appdx muted"><span class="appd90">${days.length} days ago</span><span class="appd30">30 days ago</span><span>today</span></div></div>`;
-// The last 24 whole hours' response time, one column an hour ending with the one before this, each
-// that hour's average result, keyed by its start (hub_core::app_status); an hour with none is empty.
-const LATENCY_HOURS = 24;
-function latencyBars(pts, now) {
-  if (!pts.length) return `<div class="muted">No response times in 24 hours.</div>`;
-  const last = Math.floor(now / 3600) * 3600 - 3600, hours = new Map();
-  for (const [t, ms] of pts) hours.set(Math.floor(t / 3600) * 3600, ms);
-  const cols = Array.from({ length: LATENCY_HOURS }, (_, i) => {
-    const h = last - (LATENCY_HOURS - 1 - i) * 3600, ms = hours.get(h);
-    return { key: "h" + h, label: i % 6 === 0 ? clock(h * 1e3) : "", segs: [{ v: ms || 0, color: "var(--c1)" }],
-      tip: `${clock(h * 1e3)}: ${ms === undefined ? "no result" : `average ${Math.round(ms)} ms`}` };
-  });
-  return columns(cols, { height: 70, yfmt: (v) => `${Math.round(v)} ms` });
-}
-function appCheck(c, now) {
-  const up = c.uptime.map(([w, v]) => `<span class="appup"><span class="muted">${esc(w)}</span> ${esc(v)}</span>`).join("");
-  return `<div class="panel appchk"><div class="bhead"><span><b>${esc(c.name)}</b> <span class="muted">${esc(c.group)}</span></span>` +
-    `<span class="chip sm" style="--c:${LEVEL_COLOR[c.level] || APP_DAY_COLOR.none}">${esc(pillWord(c.state))}</span></div>` +
-    `<div class="cline appups">${up}<span class="appup"><span class="muted">latency</span> ${esc(shownFull(c.latency_text))}</span></div>` +
-    dayBars(c.days) + `<div class="cline muted">Response time, hourly average, 24 hours</div>` + latencyBars(c.latency, now) + `</div>`;
-}
-const LEVEL_COLOR = { ok: "var(--idle)", warn: "var(--busy)", bad: "var(--wait)" };
-// An incident of the app's checks: when it began and ended, or ongoing in red.
-const REL_INC_CELLS = {
-  check: (i) => td("", esc(i.check)),
-  from: (i) => td("", stamp(i.from)),
-  to: (i) => td(i.to ? "" : "bad", i.to ? stamp(i.to) : "ongoing"),
-  fails: (i) => td("", esc(i.fails)),
-};
-// The open app's status section: what its Gatus checks say, each check's card, then its incidents.
+// The open app's status (releases::page::status): its banner, checks and incidents, or why it is
+// not read yet.
 function appStatus() {
   const d = apst.data;
   if (!d) return secHead("", "Status") + readPanel(apst.err, "reading...");
-  const checked = d.newest ? `checked ${clock(d.newest * 1e3)} (${ago(d.newest)} ago)` : "no result yet";
-  let h = secHead("", "Status") +
-    `<div class="panel"><div class="appbanner"><span class="chip" style="--c:${LEVEL_COLOR[d.level]}">${esc(shownFull(d.banner))}</span> <span class="muted">${esc(checked)}</span>` +
-    (d.monitor ? ` <a href="${esc(d.monitor)}" target="_blank" rel="noopener">Gatus</a>` : "") + `</div>` +
-    d.context.map(pagePart).join("") + pageRow("Read", clock(d.at * 1e3)) + `</div>`;
-  h += stalePanel(apst.err) + errPanels(d.errors);
-  h += secHead("", "Checks", d.checks.length || null);
-  if (d.checks.length && d.unchecked.length) h += `<div class="cline muted">No Gatus check yet: ${esc(d.unchecked.join(", "))}</div>`;
-  h += d.checks.length ? d.checks.map((c) => appCheck(c, d.at)).join("") : `<div class="panel muted">No check reports for ${esc(d.groups.join(" or "))} yet.</div>`;
-  return h + secHead("", "Incidents", relN("incidents")) + relList("incidents", "No incidents in 7 days.");
+  viewTables(d.page).forEach(relPageTable);
+  return stalePanel(apst.err) + d.page.map((x) => viewSection(x, REL_OPEN)).join("");
 }
 
 // Every list on the tab's pages, with the read that carries it.
 const REL_T = {
-  incidents: relTable("incidents", () => apst.data, () => relTab.read(), REL_INC_COLS, REL_INC_CELLS, "search, or check:home"),
   flags: relTable("flags", flagsData, () => relTab.read(), () => (relPage() ? relOneApp(REL_FLAG_COLS) : REL_FLAG_COLS), REL_FLAG_CELLS, "search, or app:site", "", flagRow),
 };
 

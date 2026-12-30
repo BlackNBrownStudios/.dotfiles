@@ -808,26 +808,6 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
 #sec-spend tr[data-sid] { cursor: pointer; }
 #sec-tokens tr[data-tokpart] { cursor: pointer; }
 #sec-spend tr[data-sid].sel, #sec-tokens tr.tokpart.sel { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-/* Releases > an app's status page (releases.js appPageHtml): one check per panel, its uptime
-   windows on a line, 90 day bars of one height (30 on a phone, the newest), then 24h latency. */
-.appbanner { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; margin-bottom: var(--sp-2); }
-.appbanner .chip { font-size: var(--fs-md); padding: var(--sp-1) var(--sp-3); }
-.appups { display: flex; flex-wrap: wrap; gap: var(--sp-half) var(--sp-4); }
-.appup { white-space: nowrap; }
-.appdays .cols { padding: 0; }
-.appdays .cg { display: none; }
-.appdays .cplot { border-bottom: 0; }
-.appdays .cbars { gap: var(--sp-half); }
-.appdays .cs i { border-radius: 1px; }
-.appdx { display: flex; justify-content: space-between; font-size: var(--fs-xs); }
-.appd30 { display: none; }
-@media (max-width: 640px) {
-  .appdays .cc:nth-child(-n+60) { display: none; }
-  .appd90 { display: none; }
-  .appd30 { display: inline; }
-}
-.appchk { margin-bottom: var(--sp-3); }
-
 /* Tests: a class's recent results, oldest first, one small block each. */
 .hstrip { display: inline-flex; gap: var(--sp-half); vertical-align: middle; }
 .hstrip i { display: block; width: 5px; height: 12px; background: var(--b-parked); }

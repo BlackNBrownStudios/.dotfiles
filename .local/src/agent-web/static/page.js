@@ -106,6 +106,8 @@ function viewTable(t) {
   return head + `<div data-tbl="${esc(t.pre)}"><div id="${esc(t.id)}-body">${tblBodyFirst(viewSummary(t), () => viewRows(t))}</div></div>`;
 }
 
+// A chart's axis figure by its unit (hub_core::view::Unit; absent is usd).
+const VIEW_UNIT = { usd: (v) => usd(v), ms: (v) => `${Math.round(v)} ms`, none: () => "" };
 // A chart: a column per bar, labelled every `every`, the picked one marked; a click on a bar sets
 // its key (data-vk on the chart).
 function viewChart(c) {
@@ -115,7 +117,7 @@ function viewChart(c) {
   }));
   const key = c.legend.length ? " " + legend(c.legend.map((s) => [shownFull(s.name), viewHue(s.hue)])) : "";
   const go = c.go ? ` data-vchart="${esc(c.go)}"${c.seek ? ` data-vseek="${esc(c.seek)}"` : ""}` : "";
-  return `<div class="panel"><h3>${esc(shownFull(c.name))}${key}</h3><div id="${esc(c.id)}"${go}>${columns(cols, { height: c.height, sel: c.sel, yfmt: usd })}</div></div>`;
+  return `<div class="panel"><h3>${esc(shownFull(c.name))}${key}</h3><div id="${esc(c.id)}"${go}>${columns(cols, { height: c.height, sel: c.sel, yfmt: VIEW_UNIT[c.unit || "usd"] })}</div></div>`;
 }
 
 // A part's drawer, by its kind. Keys are the TUI's alone; a control is the tab's (VIEW_CTL).

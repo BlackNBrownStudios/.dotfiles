@@ -268,7 +268,7 @@ fn pane(a: &App, others: bool, cl: Option<&Result<Changelog, String>>, w: usize)
 }
 
 #[test]
-fn the_pane_says_the_apps_checks_as_its_web_page_does() {
+fn the_pane_draws_the_apps_status_as_hub_core_describes_it() {
     use hub_core::app_status::{AppStatus, Check, Day, Incident};
     let day = |ok, fail| Day {
         at: AT,
@@ -299,7 +299,6 @@ fn the_pane_says_the_apps_checks_as_its_web_page_does() {
             from: AT - 600,
             to: None,
             fails: 3,
-            text: hub_core::display::Shown::note("down, ongoing"),
         }],
         monitor: None,
         errors: vec![],
@@ -319,21 +318,19 @@ fn the_pane_says_the_apps_checks_as_its_web_page_does() {
     .map(text)
     .collect();
     let all = lines.join("\n");
-    assert!(
-        all.contains("Checks    Partial outage: api, checked"),
-        "{all}"
-    );
-    assert!(
-        all.contains("api  Down  24h 50%  p50 80ms, p95 120ms"),
-        "{all}"
-    );
-    assert!(
-        all.contains("    .|x"),
-        "one mark a day, oldest first: {all}"
-    );
-    assert!(all.contains("no Gatus check yet: alpha-beta"), "{all}");
-    assert!(all.contains("    Firing  alpha-spend"), "{all}");
-    assert!(all.contains("api  down, ongoing"), "{all}");
+    for said in [
+        "STATUS  Partial outage: api",
+        "  Firing         alpha-spend",
+        "CHECKS (1)\nNo Gatus check yet: alpha-beta\napi alpha Down",
+        "  Uptime         24h 50%",
+        "  Latency        p50 80ms, p95 120ms",
+        "  Last 3 days",
+        "No response times in 24 hours.",
+        "  ongoing       3",
+    ] {
+        assert!(all.contains(said), "{said}: {all}");
+    }
+    assert!(all.find("INCIDENTS") < all.find("CHANNELS"), "{all}");
     let unread: Vec<String> = detail(
         app(&s, "binks"),
         false,
@@ -360,7 +357,7 @@ fn the_pane_draws_the_app_page_then_its_changelog_and_flags_and_folds_each_chann
     assert!(!shut.iter().any(|l| l.contains("Pinned")), "{shut:?}");
     let open = pane(binks, true, None, 80);
     let at = |k: &str| open.iter().position(|l| l.contains(k)).unwrap();
-    assert!(at("Checks") < at("CHANNELS") && at("CHANNELS") < at("Pinned"));
+    assert!(at("Status reading") < at("CHANNELS") && at("CHANNELS") < at("Pinned"));
     assert!(at("steam GetAppBetas failed") < at("HISTORY"), "{open:?}");
     assert!(at("HISTORY") < at("BUILDS") && at("BUILDS") < at("Changelog"));
     assert!(

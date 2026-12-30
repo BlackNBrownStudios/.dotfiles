@@ -2,7 +2,7 @@
 //! charts and folds) as terminal lines: the drawer agent-web's `static/page.js` is on the web.
 //! A page's words and figures come from its description; this file only lays them out.
 
-use hub_core::view::{Chart, Head, Kind, Part, Run, Section, Table, Tone};
+use hub_core::view::{Bar, Chart, Head, Kind, Part, Run, Section, Table, Tone, Unit};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -512,28 +512,30 @@ impl Draw<'_> {
             .collect()
     }
 
-    /// Columns of blocks, tallest at full height: the first part of a bar in the normal colour,
-    /// the rest dim, a day with no figure as a gap mark, and the picked bar highlighted with its
-    /// words under the axis.
+    /// Columns of blocks, tallest at full height: the first part of a bar in the normal colour
+    /// (a toned bar in its tone), the rest dim, a day with no figure as a gap mark, and the picked
+    /// bar highlighted with its words under the axis. Too narrow for every bar, it keeps the newest.
     fn chart(&self, c: &Chart, out: &mut Vec<Line<'static>>) {
-        if c.bars.iter().all(|b| b.none) {
+        let room = self.w.saturating_sub(9).max(1);
+        let bars = &c.bars[c.bars.len().saturating_sub(room)..];
+        if bars.iter().all(|b| b.none) {
             return;
         }
-        let max = c.bars.iter().map(bar_total).fold(0.0, f64::max).max(0.01);
+        let max = bars.iter().map(bar_total).fold(0.0, f64::max).max(0.01);
         // 160 web pixels are six terminal rows.
         let height = (c.height as usize * 6 / 160).max(1);
-        let step = if self.w >= 2 * c.bars.len() + 9 { 2 } else { 1 };
+        let step = if self.w >= 2 * bars.len() + 9 { 2 } else { 1 };
         out.push(self.line(vec![Span::styled(
             format!("  {}", c.name.full()),
             self.p.head(),
         )]));
         for row in (0..height).rev() {
-            out.push(self.chart_row(c, row, height, max, step));
+            out.push(self.chart_row(c, bars, row, height, max, step));
         }
-        let first = c.bars.first().map_or("", |b| b.bar_label.as_str());
-        let last = c.bars.last().map_or("", |b| b.bar_label.as_str());
-        let labels = if c.bars.len() > 1 {
-            let gap = (step * c.bars.len()).saturating_sub(first.len() + last.len() + 1);
+        let first = bars.first().map_or("", |b| b.bar_label.as_str());
+        let last = bars.last().map_or("", |b| b.bar_label.as_str());
+        let labels = if bars.len() > 1 {
+            let gap = (step * bars.len()).saturating_sub(first.len() + last.len() + 1);
             format!("{first}{}{last}", " ".repeat(gap))
         } else {
             first.to_string()
@@ -549,7 +551,7 @@ impl Draw<'_> {
                 self.p.dim(),
             )]));
         }
-        if let Some(b) = c.bars.iter().find(|b| !c.sel.is_empty() && b.key == c.sel) {
+        if let Some(b) = bars.iter().find(|b| !c.sel.is_empty() && b.key == c.sel) {
             out.push(self.line(vec![Span::raw(format!("  {}", b.tip.full()))]));
         }
     }
@@ -558,18 +560,24 @@ impl Draw<'_> {
     fn chart_row(
         &self,
         c: &Chart,
+        bars: &[Bar],
         row: usize,
         height: usize,
         max: f64,
         step: usize,
     ) -> Line<'static> {
+        let figure = match c.unit {
+            Unit::Usd => agent_core::fmt::usd_est(max),
+            Unit::Ms => format!("{max:.0} ms"),
+            Unit::None => String::new(),
+        };
         let axis = if row == height - 1 {
-            format!("{:>7} ", agent_core::fmt::usd_est(max))
+            format!("{figure:>7} ")
         } else {
             " ".repeat(8)
         };
         let mut spans = vec![Span::styled(axis, self.p.dim())];
-        for b in &c.bars {
+        for b in bars {
             let units = |v: f64| v / max * height as f64;
             let all = bar_total(b);
             let mut fill = ((units(all) - row as f64).clamp(0.0, 1.0) * 8.0).round() as usize;
@@ -585,6 +593,8 @@ impl Draw<'_> {
             let first = b.segs.first().map_or(0.0, |s| s.v);
             let style = if b.key == c.sel {
                 self.p.sel()
+            } else if b.tone != Tone::Plain {
+                self.style(b.tone)
             } else if units(first) >= row as f64 + 0.5 {
                 Style::new()
             } else {
@@ -616,7 +626,7 @@ fn short(text: &str, w: usize) -> String {
     }
 }
 
-/// A bar's height in dollars, its parts summed.
+/// A bar's height in its unit, its parts summed.
 fn bar_total(b: &hub_core::view::Bar) -> f64 {
     b.segs.iter().map(|s| s.v).sum()
 }
