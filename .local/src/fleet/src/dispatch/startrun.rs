@@ -289,29 +289,8 @@ impl St {
     /// item (startrows.rs row_restart). The item to start, or None when there is none to start now.
     fn brief_row(&mut self) -> Result<Option<String>, i32> {
         let a = &self.a;
-        if !a.resume.is_empty() || !a.item.is_empty() {
-            return Err(refuse(2, "give exactly one of --brief, --item or --resume"));
-        }
-        if a.project.is_empty() {
-            return Err(refuse(2, "--project is required"));
-        }
-        if a.key.is_empty() {
-            return Err(refuse(2, "--brief needs the --row it works"));
-        }
-        if !a.session.is_empty() {
-            return Err(refuse(
-                2,
-                "--brief cuts its own worktree session; --session is for --resume",
-            ));
-        }
-        let brief = fs::read_to_string(&a.brief_file).unwrap_or_default();
-        let brief = brief.trim_end_matches('\n');
-        if brief.is_empty() {
-            return Err(refuse(
-                2,
-                &format!("empty or unreadable brief: {}", a.brief_file),
-            ));
-        }
+        let brief = brief_text(a)?;
+        let brief = brief.as_str();
         let lane = row_lane(&a.prof, &a.project, &a.lane, &a.key)?;
         let s = |t: &str| Value::Str(t.into());
         let row = Value::obj(vec![
@@ -523,8 +502,11 @@ impl St {
         }
     }
 
-    /// --resume reopens the conversation of a started item in a new session, or a window of one.
-    fn resumed(&mut self) -> Result<(), i32> {
+    /// --resume's own checks: no --row, a session and a directory, and no live session of that name
+    /// unless --window makes it one window among others. One agent per session: the item and the label
+    /// belong to the whole session, so a restore never lands in a session someone already has (a main
+    /// checkout's). Whether the resume joins a live session.
+    fn resume_checks(&self) -> Result<bool, i32> {
         let a = &self.a;
         if !a.key.is_empty() {
             return Err(refuse(
@@ -538,9 +520,6 @@ impl St {
         if !Path::new(&a.cwd).is_dir() {
             return Err(refuse(2, &format!("not a directory: {}", a.cwd)));
         }
-        // One agent per session: the item and the label belong to the whole session, so a restore never
-        // lands in a session someone already has (a main checkout's), unless --window says it is one
-        // window among others.
         let here = Tmux {
             server: &a.server,
             session: &a.session,
@@ -548,31 +527,40 @@ impl St {
         };
         let joined = here.live();
         if joined && a.window.is_empty() {
-            let why = format!(
-                "session {} already exists on {}; pass another --session",
-                a.session, a.server
-            );
+            let (sess, srv) = (&a.session, &a.server);
+            let why = format!("session {sess} already exists on {srv}; pass another --session");
             return Err(refuse(1, &why));
         }
+        Ok(joined)
+    }
+
+    /// The origin a resume records on its item. A resume is an agent's work only when its item came
+    /// from a start (it has an origin). With none it is the human's own conversation (a scratch send, a
+    /// reboot restore of a session they opened), so it gets no @dispatch label, and its item keeps the
+    /// origin it had unless the caller names one: origin=resume always means a fleet item resumed,
+    /// which keeps its model pin (ar-11643).
+    fn resume_origin(&mut self) -> String {
         let told = env("START_ORIGIN");
         self.origin = if told.is_empty() {
             "resume".into()
         } else {
             told.clone()
         };
-        // A resume is an agent's work only when its item came from a start (it has an origin). With none
-        // it is the human's own conversation (a scratch send, a reboot restore of a session they opened),
-        // so it gets no @dispatch label, and its item keeps the origin it had unless the caller names one:
-        // origin=resume always means a fleet item resumed, which keeps its model pin (ar-11643).
-        let mut kept = key_text(&self.it, "origin");
+        let kept = key_text(&self.it, "origin");
         if kept.is_empty() {
             self.agent_work = false;
         }
-        if !(told.is_empty() && matches!(kept.as_str(), "" | "scratch")) {
-            kept = self.origin.clone();
+        if told.is_empty() && matches!(kept.as_str(), "" | "scratch") {
+            kept
+        } else {
+            self.origin.clone()
         }
-        let cwd = self.a.cwd.clone();
-        self.launch = if self.rh.is_empty() {
+    }
+
+    /// The resumed conversation's launch: claude's own resume, or a gateway harness's thread with its
+    /// brief, which no lane sandbox can hold.
+    fn resume_launch(&mut self, cwd: &str) -> Result<Launch, i32> {
+        if self.rh.is_empty() {
             if self.a.model.is_empty() {
                 self.a.model = key_text(&self.it, "model"); // a resume keeps the model its start ran
             }
@@ -582,78 +570,89 @@ impl St {
                 ("--mode", &mode),
                 ("--brief", &self.a.prompt),
             ];
-            self.claude(&flags, &cwd, &self.a.model)?
-        } else {
-            let (rh, item) = (&self.rh, &self.a.item);
-            if !self.a.prompt.is_empty() {
-                return Err(refuse(
-                    2,
-                    &format!("--prompt resumes a claude conversation, not a {rh} thread"),
-                ));
-            }
-            let sandbox = env("DISPATCH_SANDBOX_PROFILE");
-            if !sandbox.is_empty() {
-                let why = format!("{item} runs on {rh}, which cannot enforce lane sandbox '{sandbox}'; nothing started");
-                return Err(refuse(2, &why));
-            }
-            let brief = self.brief(rh)?;
-            let model = key_text(&self.it, "model");
-            self.gateway(
-                &[("--harness", rh), ("--model", &model), ("--brief", &brief)],
-                &cwd,
-            )?
-        };
+            return self.claude(&flags, cwd, &self.a.model);
+        }
+        let (rh, item) = (&self.rh, &self.a.item);
+        if !self.a.prompt.is_empty() {
+            let why = format!("--prompt resumes a claude conversation, not a {rh} thread");
+            return Err(refuse(2, &why));
+        }
+        let sandbox = env("DISPATCH_SANDBOX_PROFILE");
+        if !sandbox.is_empty() {
+            let why = format!("{item} runs on {rh}, which cannot enforce lane sandbox '{sandbox}'; nothing started");
+            return Err(refuse(2, &why));
+        }
+        let brief = self.brief(rh)?;
+        let model = key_text(&self.it, "model");
+        self.gateway(
+            &[("--harness", rh), ("--model", &model), ("--brief", &brief)],
+            cwd,
+        )
+    }
+
+    /// The pane a resume opens: a window joined into the live session, else a new session detached
+    /// from this process. None when tmux could not open it.
+    fn resume_pane(&self, joined: bool, cwd: &str) -> Option<String> {
         let a = &self.a;
         let (srv, sess, cmd) = (
             a.server.as_str(),
             a.session.as_str(),
             self.launch.cmd.as_str(),
         );
-        let pane = if joined {
+        let mut words = vec!["tmux", "-L", srv];
+        let printed = ["-d", "-P", "-F", "#{pane_id}"];
+        if joined {
             let t = format!("={sess}:");
-            let words = [
-                "tmux",
-                "-L",
-                srv,
-                "new-window",
-                "-d",
-                "-P",
-                "-F",
-                "#{pane_id}",
-                "-t",
-                &t,
-                "-n",
-                &a.window,
-                "-c",
-                &cwd,
-                cmd,
-            ];
+            words.push("new-window");
+            words.extend(printed);
+            words.extend(["-t", &t, "-n", &a.window, "-c", cwd, cmd]);
             let r = run(&words, &Opt::default());
-            r.ok().then(|| r.out.trim().to_string())
-        } else {
-            let mut words = vec![
-                "tmux",
-                "-L",
-                srv,
-                "new-session",
-                "-d",
-                "-P",
-                "-F",
-                "#{pane_id}",
-                "-s",
-                sess,
-            ];
-            if !a.window.is_empty() {
-                words.extend(["-n", a.window.as_str()]);
-            }
-            words.extend(["-c", &cwd, cmd]);
-            let (rc, out) = detached(&words, None, &[]);
-            (rc == 0).then(|| out.trim().to_string())
-        };
-        let Some(pane) = pane else {
+            return r.ok().then(|| r.out.trim().to_string());
+        }
+        words.push("new-session");
+        words.extend(printed);
+        words.extend(["-s", sess]);
+        if !a.window.is_empty() {
+            words.extend(["-n", a.window.as_str()]);
+        }
+        words.extend(["-c", cwd, cmd]);
+        let (rc, out) = detached(&words, None, &[]);
+        (rc == 0).then(|| out.trim().to_string())
+    }
+
+    /// The resumed session on its item. A window joined into a live session is one Claude among others
+    /// there, so the item does not take that session: reap goes by its `sessions:` ids instead
+    /// (claude_gone). The claim is the conversation's own id, which --resume keeps.
+    fn resume_record(&self, joined: bool, kept: &str) {
+        let a = &self.a;
+        let (srv, sess, item) = (&a.server, &a.session, a.item.as_str());
+        let mut rec = vec![format!("origin={kept}")];
+        if !joined {
+            rec.push(format!("session={srv}:{sess}"));
+        }
+        let mut set = vec!["set", item];
+        set.extend(rec.iter().map(String::as_str));
+        let recorded = sys::queue_quiet(sys::queue(&set)) == 0
+            && sys::queue_quiet(sys::queue(&["claim", item, "--sid", &a.resume])) == 0;
+        if !recorded {
+            say(
+                TOOL,
+                &format!("restored {sess}, but could not record it on queue item {item}"),
+            );
+        }
+    }
+
+    /// --resume reopens the conversation of a started item in a new session, or a window of one.
+    fn resumed(&mut self) -> Result<(), i32> {
+        let joined = self.resume_checks()?;
+        let kept = self.resume_origin();
+        let cwd = self.a.cwd.clone();
+        self.launch = self.resume_launch(&cwd)?;
+        let Some(pane) = self.resume_pane(joined, &cwd) else {
             self.srt_drop(0);
+            let (srv, sess) = (&self.a.server, &self.a.session);
             let why = if joined {
-                format!("could not open window {} in {sess} on {srv}", a.window)
+                format!("could not open window {} in {sess} on {srv}", self.a.window)
             } else {
                 format!("could not create session {sess} on {srv}")
             };
@@ -666,29 +665,13 @@ impl St {
         if let Some(file) = crate::env_set("START_PANE_FILE") {
             let _ = fs::write(file, format!("{pane}\n"));
         }
-        let item = a.item.as_str();
-        if !item.is_empty() {
-            // A window joined into a live session is one Claude among others there, so the item does not
-            // take that session: reap goes by its `sessions:` ids instead (claude_gone). The claim is the
-            // conversation's own id, which --resume keeps.
-            let mut rec = vec![format!("origin={kept}")];
-            if !joined {
-                rec.push(format!("session={srv}:{sess}"));
-            }
-            let mut set = vec!["set", item];
-            set.extend(rec.iter().map(String::as_str));
-            let recorded = sys::queue_quiet(sys::queue(&set)) == 0
-                && sys::queue_quiet(sys::queue(&["claim", item, "--sid", &a.resume])) == 0;
-            if !recorded {
-                say(
-                    TOOL,
-                    &format!("restored {sess}, but could not record it on queue item {item}"),
-                );
-            }
+        let a = &self.a;
+        if !a.item.is_empty() {
+            self.resume_record(joined, &kept);
         }
         // A resume loads the machine like a fresh start, so it is a `started` event too, its why opening
         // origin=resume (pending_load counts it; last_run_start reads only origin=run).
-        let text = if item.is_empty() {
+        let text = if a.item.is_empty() {
             format!("resume {}", a.resume)
         } else {
             crate::queue::store::headline(&self.it)
@@ -722,50 +705,78 @@ impl St {
         chain_event("dispatch", "started", &a.project, text, &flags);
     }
 
-    /// Past the launch: the pane's ready wait, the steps line, the tag, the journal line and the answer.
-    fn after(&mut self) {
+    /// The pane's ready wait (claude_start.rs start_ready): the trust prompt answered and the launch's
+    /// ready text seen.
+    fn ready_wait(&mut self) {
         let a = &self.a;
-        if !self.launch.ready.is_empty() {
-            let pane = if self.target.is_empty() {
-                format!("={}:", a.session)
-            } else {
-                self.target.clone()
-            };
-            let words = [
+        if self.launch.ready.is_empty() {
+            return;
+        }
+        let pane = if self.target.is_empty() {
+            format!("={}:", a.session)
+        } else {
+            self.target.clone()
+        };
+        let c = Call {
+            op: "start-ready".into(),
+            words: vec![
                 a.server.clone(),
                 a.session.clone(),
                 pane,
                 self.launch.ready.clone(),
-            ];
-            let c = Call {
-                op: "start-ready".into(),
-                words: words.to_vec(),
-                flags: vec![("--host".into(), a.host.clone())],
-            };
-            if let Err(e) = claude_start::start_ready(&c) {
-                say(TOOL, &e);
-            }
-            self.marks.mark("ready");
+            ],
+            flags: vec![("--host".into(), a.host.clone())],
+        };
+        if let Err(e) = claude_start::start_ready(&c) {
+            say(TOOL, &e);
         }
+        self.marks.mark("ready");
+    }
+
+    /// The journal line of the start: who, where, why and what it works.
+    fn log_started(&self) {
         let a = &self.a;
-        let on = if a.host.is_empty() {
+        let at = if a.host.is_empty() {
             String::new()
         } else {
-            format!(" on {}", a.host)
+            format!(" at {}", a.host)
         };
+        let mut what = String::new();
+        if !a.item.is_empty() {
+            what = format!("queue item {}", a.item);
+        }
+        if !a.resume.is_empty() {
+            let sep = if a.item.is_empty() { "" } else { ", " };
+            what += &format!("{sep}resume {}", a.resume);
+        }
+        let (srv, sess, origin, project) = (&a.server, &a.session, &self.origin, &a.project);
+        sys::logline(&format!(
+            "started {sess} on {srv}{at} ({origin}) for {project}: {what}"
+        ));
+    }
+
+    /// Past the launch: the pane's ready wait, the steps line, the tag, the journal line and the answer.
+    fn after(&mut self) {
+        self.ready_wait();
+        let a = &self.a;
         if !self.marks.times.is_empty() {
+            let on = if a.host.is_empty() {
+                String::new()
+            } else {
+                format!(" on {}", a.host)
+            };
             let what = if a.item.is_empty() {
                 &a.resume
             } else {
                 &a.item
             };
-            let all = self.marks.t0.elapsed().as_secs();
+            let (all, steps) = (
+                self.marks.t0.elapsed().as_secs(),
+                self.marks.times.join(", "),
+            );
             say(
                 TOOL,
-                &format!(
-                    "start steps for {what}{on}: {}; {all}s in all",
-                    self.marks.times.join(", ")
-                ),
+                &format!("start steps for {what}{on}: {steps}; {all}s in all"),
             );
         }
         let name = if a.item.is_empty() {
@@ -781,25 +792,8 @@ impl St {
         if self.agent_work {
             self.tag(&label);
         }
-        let at = if a.host.is_empty() {
-            String::new()
-        } else {
-            format!(" at {}", a.host)
-        };
-        let mut what = String::new();
-        if !a.item.is_empty() {
-            what = format!("queue item {}", a.item);
-        }
-        if !a.resume.is_empty() {
-            let sep = if a.item.is_empty() { "" } else { ", " };
-            what += &format!("{sep}resume {}", a.resume);
-        }
-        let (srv, sess) = (&a.server, &a.session);
-        sys::logline(&format!(
-            "started {sess} on {srv}{at} ({}) for {}: {what}",
-            self.origin, a.project
-        ));
-        put(&format!("started {sess}: {label}\n"));
+        self.log_started();
+        put(&format!("started {}: {label}\n", a.session));
     }
 
     /// Tag what an agent started with @dispatch. set-option takes a pane target, where a bare "=name" is
@@ -835,6 +829,33 @@ impl St {
     }
 }
 
+/// The --brief start's checks, and its brief: the file's text, its trailing newlines cut.
+fn brief_text(a: &Args) -> Result<String, i32> {
+    if !a.resume.is_empty() || !a.item.is_empty() {
+        return Err(refuse(2, "give exactly one of --brief, --item or --resume"));
+    }
+    if a.project.is_empty() {
+        return Err(refuse(2, "--project is required"));
+    }
+    if a.key.is_empty() {
+        return Err(refuse(2, "--brief needs the --row it works"));
+    }
+    if !a.session.is_empty() {
+        return Err(refuse(
+            2,
+            "--brief cuts its own worktree session; --session is for --resume",
+        ));
+    }
+    let brief = fs::read_to_string(&a.brief_file).unwrap_or_default();
+    let brief = brief.trim_end_matches('\n');
+    if brief.is_empty() {
+        return Err(refuse(
+            2,
+            &format!("empty or unreadable brief: {}", a.brief_file),
+        ));
+    }
+    Ok(brief.to_string())
+}
 /// The lane the row is on: the one given, else the other board's, said; exit 1 when it is on
 /// neither. A hand start typed without --agent found nothing and was told its open agent row was "no
 /// longer open" (2026-11-19).

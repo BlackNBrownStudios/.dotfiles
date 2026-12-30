@@ -61,11 +61,10 @@ tree_note() {
 restore_world() {
   local f=$1 dry=$2 srv sess win cwd id mode project item it prompt said gone failed=0 opened=0 owed=0 walked alive spin rc unread='' pane pane_file
   spin=$(store_dir spin-down) || return 2   # wound_down's, once a pass
-  walked=$(sha256sum < "$f")
-  srv=$(jq -r .server "$f")
+  walked=$(sha256sum < "$f") srv=$(jq -r .server "$f")
   alive=$(date -d "$(jq -r '.at // empty' "$f")" +%s 2>/dev/null) || alive=
   [ "$dry" = 1 ] || tmx ensure "$srv" >/dev/null || say "restore: tmx ensure $srv failed"
-  pane_file=$(scratch_mktemp) || return 2
+  pane_file=$(scratch_mktemp) || return 2   # the pane a start opened (START_PANE_FILE, startrun.rs resumed)
   while IFS=$'\037' read -r sess win cwd id; do
     if [ -z "$id" ]; then echo "$srv:$sess:$win: no conversation, not reopened ($cwd)"; continue; fi
     if wound_down "$id" "$spin"; then echo "$srv:$sess:$win: wound down on purpose, skipped"; continue; fi
@@ -92,12 +91,9 @@ restore_world() {
     # Its tree first, once its wake batch is due, so an owed pane's tree is not cut early.
     restore_tree "$srv:$sess:$win" "$cwd" "$id" "$gone" || continue
     project=$(resolve_project_name "$cwd")
-    # The start leaves the pane it opened in the file START_PANE_FILE names (startrun.rs resumed).
-    : >"$pane_file"
     if START_PANE_FILE=$pane_file start_session --project "$project" --server "$srv" --session "$sess" --window "$win" \
         --cwd "$cwd" --resume "$id" ${item:+--item "$item"} ${prompt:+--prompt "$prompt"} </dev/null >/dev/null; then
-      pane=$(<"$pane_file")
-      echo "$srv:$sess:$win: reopened in $mode${item:+ for queue item $item}$said"; opened=$((opened + 1))
+      pane=$(<"$pane_file"); echo "$srv:$sess:$win: reopened in $mode${item:+ for queue item $item}$said"; opened=$((opened + 1))
       # Its claude is new but its conversation is not: fleet-sessions adds the quiet it had when the
       # server was last seen to its age, so a window closed-now before the reboot closes now again, not
       # an hour after its reopen, and the outage itself is not quiet (ar-4141). The option dies with the pane.
@@ -110,7 +106,6 @@ restore_world() {
       failed=$((failed + 1))
     fi
   done < <(jq -r '.panes[] | [.session, .window, .cwd, .claude] | join("\u001f")' "$f")
-  rm -f "$pane_file"
   if [ -n "$unread" ]; then echo "$srv: reopened $opened, failed $failed, stopped early"; return 2; fi
   RESTORE_WALKED+=("$f")
   [ "$dry" = 1 ] && return 0

@@ -150,44 +150,11 @@ mod tests {
 
     #[test]
     fn each_flag_lands_in_its_field_and_a_row_id_is_lower_cased() {
-        let a = args(&[
-            "--agent",
-            "--now",
-            "--queue-only",
-            "--project",
-            "p",
-            "--profile",
-            "f",
-            "--row",
-            "AR-12",
-            "--server",
-            "s",
-            "--model",
-            "m",
-            "--brief",
-            "b",
-            "--resume",
-            "r",
-            "--cwd",
-            "c",
-            "--session",
-            "n",
-            "--window",
-            "w",
-            "--area",
-            "a",
-            "--item",
-            "i",
-            "--harness",
-            "h",
-            "--host",
-            "o",
-            "--mode",
-            "plan",
-            "--prompt",
-            "hi",
-        ])
-        .unwrap();
+        let line = "--agent --now --queue-only --project p --profile f --row AR-12 --server s --model m \
+                    --brief b --resume r --cwd c --session n --window w --area a --item i --harness h \
+                    --host o --mode plan --prompt hi";
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let a = args(&words).unwrap();
         let want = Args {
             lane: "agent".into(),
             now: true,

@@ -81,9 +81,9 @@ pub(super) fn plan_rel(plan: &str, plans: &Path, home: &Path) -> Option<String> 
 }
 
 impl St {
-    /// A new worktree session for the queued item, recorded running on it. Err is the exit, said:
-    /// 1 or 2 with the reason, 8 when wt new found no free slot of the repo where it starts.
-    pub(super) fn fresh(&mut self) -> Result<(), i32> {
+    /// The start's place: its checkout, harness and origin, the worker's checks, the leases and a
+    /// workflow scope it needs, and the PR head a stacked item is cut from (empty for none).
+    fn placed(&mut self) -> Result<String, i32> {
         let project = self.a.project.clone();
         if self.a.cwd.is_empty() {
             self.a.cwd = super::trainee_gate::repo_path(&sys::project_map(), &project);
@@ -91,10 +91,8 @@ impl St {
         // A placed start's checkout is the worker's (host_why), so the lease holder needs none: razer-laptop
         // held the lease with no unity-core clone, and its items failed here for 10h (ar-4554, 2026-12-03).
         if self.a.cwd.is_empty() || (self.a.host.is_empty() && !Path::new(&self.a.cwd).is_dir()) {
-            return Err(refuse(
-                2,
-                &format!("no repo to cut a worktree from for {project} (--cwd)"),
-            ));
+            let why = format!("no repo to cut a worktree from for {project} (--cwd)");
+            return Err(refuse(2, &why));
         }
         if self.a.harness.is_empty() {
             self.a.harness = super::startrows::start_harness(&self.it);
@@ -113,30 +111,30 @@ impl St {
         // reads, starts only where the tools lease is, a needs:lease one only on the fleet lease holder.
         let l = super::lease::Lease::load();
         let held = l.why(&l.ties(&self.it), &host);
-        let scoped = || {
-            super::route::workflow_scope_why(
-                &self.t,
-                &self.it,
-                &host,
-                &super::worker::workflow_scope_held,
-            )
-        };
+        let held_scope = &super::worker::workflow_scope_held;
+        let scoped = || super::route::workflow_scope_why(&self.t, &self.it, &host, held_scope);
         if let Some(why) = held.or_else(scoped) {
             return Err(refuse(2, &format!("{item} stays queued: {why}")));
         }
         // A validate item stacked on an open PR is cut from that PR's head, in that PR's repo (stack.rs).
-        let mut base = String::new();
         match stack::stack_base(&item, &project, &self.it, &self.a.cwd, &host) {
-            Ok(None) => {}
+            Ok(None) => Ok(String::new()),
             Ok(Some(b)) => {
                 stack::said(&b.why);
-                (base, self.a.cwd) = (b.sha, b.cwd);
+                self.a.cwd = b.cwd;
+                Ok(b.sha)
             }
             Err((rc, why)) => {
                 stack::said(&why);
-                return Err(rc);
+                Err(rc)
             }
         }
+    }
+
+    /// A new worktree session for the queued item, recorded running on it. Err is the exit, said:
+    /// 1 or 2 with the reason, 8 when wt new found no free slot of the repo where it starts.
+    pub(super) fn fresh(&mut self) -> Result<(), i32> {
+        let base = self.placed()?;
         self.marks.mark("checks");
         if self.a.harness == "claude" {
             self.claude_cmd()?;
@@ -145,17 +143,18 @@ impl St {
         }
         self.marks.mark("brief");
         self.before_pane()?;
+        let (item, host) = (self.a.item.clone(), self.a.host.clone());
         let (server, cwd) = (self.a.server.clone(), self.a.cwd.clone());
         let (wrc, session) = self.wt_new(&base);
-        let up = !session.is_empty()
-            && (wrc == 0
-                || Tmux {
-                    server: &server,
-                    session: &session,
-                    host: &host,
-                }
-                .live());
-        if !up {
+        let live = || {
+            Tmux {
+                server: &server,
+                session: &session,
+                host: &host,
+            }
+            .live()
+        };
+        if session.is_empty() || (wrc != 0 && !live()) {
             (self.item_lock, self.host_lock) = (None, None);
             self.srt_drop(wrc);
             let this = crate::env_set("FLEET_HOST").unwrap_or_else(|| "this machine".into());
@@ -168,10 +167,19 @@ impl St {
         self.marks.mark("wt");
         self.record(Instant::now())?;
         self.marks.mark("record");
-        let (h, model, sess) = (
-            self.a.harness.clone(),
-            self.a.model.clone(),
-            self.a.session.clone(),
+        self.launched();
+        Ok(())
+    }
+
+    /// What follows a recorded start: the claim, the replay record, the lane log, the started event,
+    /// the item's skip stamp, and a hand start's worker pull.
+    fn launched(&mut self) {
+        let a = &self.a;
+        let (item, host, h, model) = (
+            a.item.clone(),
+            a.host.clone(),
+            a.harness.clone(),
+            a.model.clone(),
         );
         // The id was chosen above, so the claim is made here and not in the session's own start, where
         // it waited on the queue lock (up to 2.9 s, 2026-11-06). Both outcome joins go through `sessions:`.
@@ -181,16 +189,17 @@ impl St {
         }
         let replay = crate::call::Call {
             op: "replay-record".into(),
-            words: vec![h.clone(), item.clone(), server.clone(), sess],
+            words: vec![h.clone(), item.clone(), a.server.clone(), a.session.clone()],
             flags: vec![("--host".into(), host.clone())],
         };
         if let Err(e) = super::claude_start::replay_record(&replay) {
             say(TOOL, &e);
         }
+        let paired = !self.trainee().is_empty() || !self.drc.is_empty();
         let run = super::lanepick::Run {
             harness: &h,
             model: &model,
-            paired: !self.trainee().is_empty() || !self.drc.is_empty(),
+            paired,
         };
         super::lanepick::log(&item, &self.it, &run, &self.verdict);
         let headline = crate::queue::store::headline(&self.it);
@@ -208,7 +217,6 @@ impl St {
             worker_pull(&host, &[item.as_str()]);
             self.marks.mark("pull");
         }
-        Ok(())
     }
 
     /// Whether the worker can run the item, refused with the reason. It runs the harness its kit has, and
@@ -457,13 +465,10 @@ impl St {
         (rc, out.lines().last().unwrap_or("").trim().to_string())
     }
 
-    /// Mark the launched item running on its session, or close that session and refuse. The move to
-    /// running keeps the next pass off the item, so a launch it cannot record does not stay up: on 11-17
-    /// a queue lock miss left ar-2743 queued under a live session, started again 15 min later (ar-2753).
-    /// The two writes share one wait of DISPATCH_START_WAIT from `since`.
-    fn record(&mut self, since: Instant) -> Result<(), i32> {
+    /// The fields a start records on its item.
+    fn run_fields(&self) -> Vec<String> {
         let a = &self.a;
-        let (item, srv, sess, host, h) = (&a.item, &a.server, &a.session, &a.host, &a.harness);
+        let (srv, sess, host, h) = (&a.server, &a.session, &a.host, &a.harness);
         let trn = self.trainee();
         let size = super::lanepick::size_of(&self.it);
         // The machine the run is on, for `host:`: the worker it was placed on, else this machine when the
@@ -500,6 +505,17 @@ impl St {
                 fields.push(format!("{k}={v}"));
             }
         }
+        fields
+    }
+
+    /// Mark the launched item running on its session, or close that session and refuse. The move to
+    /// running keeps the next pass off the item, so a launch it cannot record does not stay up: on 11-17
+    /// a queue lock miss left ar-2743 queued under a live session, started again 15 min later (ar-2753).
+    /// The two writes share one wait of DISPATCH_START_WAIT from `since`.
+    fn record(&mut self, since: Instant) -> Result<(), i32> {
+        let fields = self.run_fields();
+        let a = &self.a;
+        let (item, srv, sess, host) = (&a.item, &a.server, &a.session, &a.host);
         let mut set = vec!["set", item.as_str()];
         set.extend(fields.iter().map(String::as_str));
         let first = lock_wait(DISPATCH_START_WAIT).to_string();
