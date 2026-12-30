@@ -500,7 +500,10 @@ impl Router {
                 (no, "")
             } else {
                 let own = self.lasting_why(it, v, (&h, &m), pinned, &mut excluded);
-                lasting &= own.is_some();
+                // A sandbox refusal the gate does not make is the ladder's room (`trainee_why`), which a later pass changes.
+                let ladder = own.as_deref().is_some_and(|w| w.starts_with("runs in a sandbox"))
+                    && self.gate.why(it, Some(&h)).is_none();
+                lasting &= own.is_some() && !ladder;
                 let no = own.or_else(|| self.pass_why(it, v, (&h, &m), pinned, pass));
                 (no, m.as_str())
             };
@@ -510,7 +513,13 @@ impl Router {
             }
         }
         Routed {
-            lasting: lasting && ok.is_empty() && !why.is_empty(),
+            // An unreadable map, stack list or exclusion list is a bad read, which the next pass may not repeat.
+            lasting: lasting
+                && ok.is_empty()
+                && !why.is_empty()
+                && self.sources.map != Value::Null
+                && self.matrix.is_some()
+                && excluded != Some(Excluded::Unread),
             ok,
             why: why.join("; "),
             claude_only: pass.floor.is_none() && launch::claude_only(&cands),
@@ -693,6 +702,9 @@ mod tests {
         };
         assert!(!lasting(&pin("claude", ""), &full));
         assert!(!lasting(ITEM, &full));
+        // NEGATIVE CONTROL: an unreadable map is a bad read, not a refusal of the item
+        let blind = Router::of("null", ROWS);
+        assert!(!blind.route(&v(&pin("codex", "")), &Value::Null, &pass()).lasting);
         assert_eq!(r.route(&v(ITEM), &Value::Null, &full).rc(), 2);
         let unpinned = r.route(&v(ITEM), &v(r#"{"candidates":[{"harness":"bad","model":"m","fit":0}]}"#), &pass());
         assert!(unpinned.ok.is_empty() && !unpinned.lasting);

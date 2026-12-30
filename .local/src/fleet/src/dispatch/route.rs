@@ -530,10 +530,9 @@ pub(crate) const OPS: &Ops = &[
         let p = Placer::load(c)?;
         let verdict = c.flag("--verdict").and_then(json::parse);
         let verdict = verdict.unwrap_or(Value::Null);
-        let got = p.route_place(&verdict, c.flag("--host").unwrap_or(""));
-        if got.rc == 3 {
-            // An item no pass starts goes back to its row behind one ask; this op is the pass's one route, and a dry run never reaches it.
-            super::stuck::refused_ask(&p.slug, &got.why);
+        let mut got = p.route_place(&verdict, c.flag("--host").unwrap_or(""));
+        if got.rc == 3 && super::stuck::refused_ask(&p.slug, &got.why).is_none() {
+            got.rc = 1; // not parked, so it reads as the plain skip it was
         }
         let Placed {
             rc,
