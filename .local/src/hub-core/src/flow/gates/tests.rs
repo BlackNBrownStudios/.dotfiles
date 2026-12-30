@@ -93,10 +93,10 @@ fn each_board_carries_its_two_switches_to_the_other_state() {
         (ctl(0, 1).ctl, ctl(0, 1).target.as_str()),
         (INTAKE_SWITCH, "home/dotfiles")
     );
-    assert_eq!(ctl(0, 1).flip.unwrap().to, true, "paused opens");
-    assert_eq!(ctl(0, 2).flip.unwrap().to, false, "on turns off");
-    assert_eq!(ctl(1, 1).flip.unwrap().to, false, "open pauses");
-    assert_eq!(ctl(1, 2).flip.unwrap().to, true, "off turns on");
+    assert!(ctl(0, 1).flip.unwrap().to, "paused opens");
+    assert!(!ctl(0, 2).flip.unwrap().to, "on turns off");
+    assert!(!ctl(1, 1).flip.unwrap().to, "open pauses");
+    assert!(ctl(1, 2).flip.unwrap().to, "off turns on");
     assert_eq!(t.rows[0].cells[1].tone, Tone::Warn);
     assert_eq!(t.rows[0].cells[2].tone, Tone::Plain);
     assert_eq!(t.rows[1].cells[2].tone, Tone::Warn);
