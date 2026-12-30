@@ -257,19 +257,6 @@ fn run_tone(state: &str) -> Tone {
     }
 }
 
-/// A head: its name, count, tone and what it says when it says anything.
-fn head(name: Shown, count: Option<String>, tone: Tone, says: &str) -> Option<Head> {
-    let says = (!says.is_empty()).then(|| Shown::note_kept(says));
-    let fold = None;
-    Some(Head {
-        name,
-        count,
-        tone,
-        says,
-        fold,
-    })
-}
-
 /// `yes` when `on`, else `no`.
 fn pick(on: bool, yes: Tone, no: Tone) -> Tone {
     if on {
@@ -327,7 +314,10 @@ fn list<R: table::Row>(
         pre: pre(name),
         id,
         hint,
-        head: head(Shown::title(&title), Some(t.count()), Tone::Plain, says),
+        head: Some(Head {
+            count: Some(t.count()),
+            ..Head::new(&title, Tone::Plain, Some(says))
+        }),
         view: Some(t),
         cols,
         rows: kept.into_iter().map(row).collect(),
@@ -359,7 +349,10 @@ pub fn app(a: &App, q: &HashMap<String, String>, now: i64) -> Vec<Section> {
     parts.extend(field("Coverage", a.coverage_text.full(), Tone::Dim));
     let app = Section {
         id: "app",
-        head: head(name, None, verdict(a.level), &says.join(", ")),
+        head: Some(Head {
+            name,
+            ..Head::new("", verdict(a.level), Some(&says.join(", ")))
+        }),
         parts,
     };
     vec![app, channels(a, q, now), history(a, q), builds(a, q)]
@@ -566,12 +559,7 @@ pub fn status(s: &AppStatus, q: &HashMap<String, String>, now: i64) -> Vec<Secti
     }));
     parts.extend(field("Read", &clock(s.at, now), Tone::Dim));
     parts.extend(Part::lines(s.errors.iter().map(Shown::full), Tone::Warn));
-    let top = head(
-        Shown::title("Status"),
-        None,
-        verdict(s.level),
-        s.banner.full(),
-    );
+    let top = Some(Head::new("Status", verdict(s.level), Some(s.banner.full())));
     let status = Section {
         id: "app-status",
         head: top,
@@ -592,7 +580,10 @@ pub fn status(s: &AppStatus, q: &HashMap<String, String>, now: i64) -> Vec<Secti
     let n = (!s.checks.is_empty()).then(|| s.checks.len().to_string());
     let checks = Section {
         id: "app-checks",
-        head: head(Shown::title("Checks"), n, Tone::Plain, ""),
+        head: Some(Head {
+            count: n,
+            ..Head::new("Checks", Tone::Plain, None)
+        }),
         parts,
     };
     vec![status, checks, incidents(&s.incidents, q, now)]
@@ -761,12 +752,14 @@ pub fn release(p: &release_page::Page, q: &HashMap<String, String>) -> Vec<Secti
     let state = on.map_or(String::new(), |c| format!("{}, ", c.state));
     let says = format!("{state}{} tagged {}", p.tag, p.at_text.full());
     let name = Shown::name(&format!("Release {} {}", p.project, p.version));
-    let head = head(
+    let head = Some(Head {
         name,
-        None,
-        on.map_or(Tone::Plain, |c| verdict(c.level)),
-        &says,
-    );
+        ..Head::new(
+            "",
+            on.map_or(Tone::Plain, |c| verdict(c.level)),
+            Some(&says),
+        )
+    });
     let mut links = vec![Run::link(&p.project, p.app_href.clone())];
     if !p.version_href.is_empty() {
         let up = format!("every app's cut of {}, and its rows", p.version);
@@ -792,7 +785,10 @@ pub fn release(p: &release_page::Page, q: &HashMap<String, String>) -> Vec<Secti
 pub fn version(p: &version_page::Page, q: &HashMap<String, String>) -> Vec<Section> {
     let says = format!("{}, {}", p.status, p.cut_text.full());
     let name = Shown::name(&format!("Version {} {}", p.project, p.version));
-    let head = head(name, None, verdict(p.level), says.trim_matches([',', ' ']));
+    let head = Some(Head {
+        name,
+        ..Head::new("", verdict(p.level), Some(says.trim_matches([',', ' '])))
+    });
     let mut parts = vec![];
     if !p.project_href.is_empty() {
         let runs = vec![Run::link(&p.project, p.project_href.clone())];

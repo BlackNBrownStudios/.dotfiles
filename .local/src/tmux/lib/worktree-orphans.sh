@@ -108,7 +108,7 @@ cmd_orphans() {
   done
   while IFS= read -r root; do
     [ -d "$root/ProjectSettings" ] || continue
-    wt_editor_open "$root" && continue
+    agent-core wt editor-open "$root" && continue
     pids=$(wt_orphans_inside "$root" | paste -sd, -)
     [ -n "$pids" ] || continue
     n=$((n + 1))
