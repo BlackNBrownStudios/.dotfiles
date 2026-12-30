@@ -95,6 +95,11 @@ fn code_of(line: &[u8]) -> Option<&[u8]> {
     Some(line)
 }
 
+/// `blank` on a char: awk's `[[:space:]]`, jq's `\s`.
+pub fn is_space(c: char) -> bool {
+    c.is_ascii() && blank(c as u8)
+}
+
 /// `text` on stdout as the verb goes, so a later exit keeps what was said; a reader that closed early
 /// (`| head -1`) ends the write quietly, as SIGPIPE ended the bash.
 pub fn say(text: impl AsRef<[u8]>) {

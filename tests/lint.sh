@@ -40,8 +40,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
 # `lint.sh --only [file...]` checks just those shell files (.githooks/pre-push passes the ones a push
 # changes); `lint.sh --changed` checks the listed shell files the branch changes against its merge base
-# with origin/main, committed, staged or not (a file git does not track is not listed). Either way the house rules that read the tree
-# still run whole. No argument is the whole tree, CI's run: 630 files took 249 CPU-s on one core
+# with origin/main, committed, staged or not (a file git does not track is not listed). Under --changed the rules
+# that judge each file on its own text (pipe-readers' bats files, bare-sleep, redirect-order) read only the changed
+# files too, as an unchanged file reads as main had it, which the whole-tree run held clean; every rule that reads
+# across files still runs whole (ar-12203). No argument is the whole tree, CI's run: 630 files took 249 CPU-s on one core
 # (2026-12-05), and a session iterating on a change needs only its own files (ar-7708). Any other
 # argument is refused: a bare file list once linted the whole tree with nothing said. `lint.sh --base` prints
 # the base the counting rules (5 on) hold a change to, and exits.
@@ -59,6 +61,7 @@ lint_base() {
     git merge-base HEAD origin/main 2>/dev/null || true
   fi
 }
+SCOPED=0 CHANGED=()
 case "${1-}" in
   --base)
     [ "$#" -eq 1 ] || usage
@@ -75,7 +78,10 @@ case "${1-}" in
     listed=$(tests/lint-files.sh) || exit 1
     # A diff against a commit reads the working tree, so it holds committed, staged and unstaged changes.
     # quotePath off: lint-files.sh prints raw paths, and a quoted one would never match.
-    mapfile -t FILES < <(comm -12 <(git -c core.quotePath=false diff --name-only "$base" | sort -u) <(sort -u <<<"$listed"))
+    # SCOPED, not CHANGED's being set: bash reads an empty array as unset, which would scan the whole tree.
+    SCOPED=1
+    mapfile -t CHANGED < <(git -c core.quotePath=false diff --name-only "$base" | sort -u)
+    mapfile -t FILES < <(comm -12 <(printf '%s\n' "${CHANGED[@]}") <(sort -u <<<"$listed"))
     echo "lint: --changed names ${#FILES[@]} shell file(s) against $(git rev-parse --short "$base")"
     mapfile -t untracked < <(git -c core.quotePath=false ls-files --others --exclude-standard)
     [ "${#untracked[@]}" -eq 0 ] || { echo "lint: not checked, git does not track them (git add to include):"; printf '  %s\n' "${untracked[@]}"; }
@@ -92,6 +98,18 @@ case "${1-}" in
     ;;
   *) usage ;;
 esac
+
+# scope_bats: the bats files a per-file rule reads, NUL-separated: the changed ones under --changed (SCOPED=1), else all.
+scope_bats() {
+  if [ "$SCOPED" = 1 ]; then
+    local f
+    for f in "${CHANGED[@]}"; do
+      case $f in tests/vendor/*) ;; tests/*.bats) [ ! -f "$f" ] || printf '%s\0' "$f" ;; esac
+    done
+  else
+    find tests -name '*.bats' -not -path 'tests/vendor/*' -print0 | sort -z
+  fi
+}
 
 # ── the pool ─────────────────────────────────────────────────────────────────
 # Every rule and every shellcheck batch is one job, as many at once as this run has CPUs (tests/cpus.sh). A job's
@@ -236,7 +254,7 @@ rule_pipe_readers() {
     esac
     pipe_files+=("$f")
   done
-  mapfile -t -O "${#pipe_files[@]}" pipe_files < <(find tests -name '*.bats' -not -path 'tests/vendor/*' | sort)
+  mapfile -t -d '' -O "${#pipe_files[@]}" pipe_files < <(scope_bats)
   # One awk takes 5 s over the bats files (2026-12-23), so four share them. The scan's own status, which
   # pipefail carries past the sort, is read first, as in RULE 4.
   pipe_hits=$(printf '%s\0' "${pipe_files[@]}" | xargs -0 -r -P 4 -n 50 awk -f tests/lint-head.awk | sort -t: -k1,1 -k2,2n)
@@ -266,8 +284,7 @@ rule_bare_sleep() {
   # The scan's own status is read before its output: a matcher that failed to run prints nothing,
   # and nothing must not read as a clean tree. tests/vendor is pinned bats-core and its libraries,
   # third-party code this repo does not edit.
-  sleep_hits=$(find tests -name '*.bats' -not -path 'tests/vendor/*' -print0 \
-    | xargs -0 awk -f tests/lint-bare-sleep.awk)
+  sleep_hits=$(scope_bats | xargs -0 -r awk -f tests/lint-bare-sleep.awk)
   sleep_rc=$?
   if ! grep -q . <<<"$(awk -f tests/lint-bare-sleep.awk <<<"$planted")"; then
     echo "house-rules: FAILED - the bare-sleep matcher missed its planted sleep (tests/lint-bare-sleep.awk is broken)" >&2
@@ -453,7 +470,9 @@ rule_redirect_order() {
   elif grep -E "$rd_re" <<<$'  read -r a 2>/dev/null <"$f"\n  x </dev/null 2>/dev/null\n  cat <<<"$x" 2>/dev/null\n  jq \'. < $n\' "$f" 2>/dev/null'; then
     echo "house-rules: FAILED - the redirect-order match took a planted good line (tests/lint.sh rule 12 is broken)" >&2
     rc=1
-  elif rd_hits=$(git grep -nE "$rd_re" -- . ':!tests/vendor' ':!*.md' ':!tests/lint.sh'); then
+  elif [ "$SCOPED" = 1 ] && [ "${#CHANGED[@]}" -eq 0 ]; then
+    echo "house-rules: redirect-order: --changed names no file"
+  elif rd_hits=$(git grep -nE "$rd_re" -- "${CHANGED[@]:-.}" ':!tests/vendor' ':!*.md' ':!tests/lint.sh'); then
     echo "house-rules: FAILED - stderr is silenced after an input file opens, so a missing file still logs:" >&2
     printf '%s\n' "$rd_hits" | sed 's/^/  /' >&2
     echo "  Put 2>/dev/null before the file: read -r x 2>/dev/null <\"\$f\". See tests/lint.sh rule 12." >&2
