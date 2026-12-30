@@ -66,7 +66,7 @@ Current post-checks, in order:
 
 ## Session evaluation (not Stop-time)
 
-There is no Stop-time judge. The session eval is `agentctl-session-outcomes` (nightly, from transcript structure, git and gh) plus the `fleet-bench` scorecard in the daily briefing.
+There is no Stop-time judge. The session eval is `agentctl-session-outcomes` (nightly, from transcript structure, git and gh) plus the hub Scorecard page in the daily briefing (`hub scorecard --md`).
 
 ## SessionStart hooks (user-global)
 
@@ -140,7 +140,7 @@ Every denial is also recorded in one place, `${XDG_STATE_HOME:-~/.local/state}/g
 - `carried_share` is carried tool output (about 4 chars a token) over all context read; `carried_x` is how many times its own size a tool result is re-read before a compaction drops it.
 - `by_tool[].allocated_cost_usd` is an allocation, never a metered figure: each registry session's cost of the day is split over its tools by their share of its carried output (`claude-recall tool-output --by session,tool`, a subagent's output counted for its parent). A session that carried no tool output allocates nothing, and its cost is `by_tool_unallocated_usd`, so the two sum to `totals.cost_usd`.
 - `long_runs` lists the stretches between compactions that ran 150 or more responses (`claude-recall tool-output --long-turns N` to change it), top 10 by carried cost.
-- `agent-usage tokens line` prints the one-line row that `day-log` and the `fleet-bench` scorecard show; `tokens json --date D` is the day's snapshot, which `day-log` copies into `.agents`.
+- `agent-usage tokens line` prints the one-line row that `day-log` and the morning briefing show; `tokens json --date D` is the day's snapshot, which `day-log` copies into `.agents`.
 - `agent-usage tokens check` runs the three checks below and exits with the highest code; one or more of `--drift`, `--langfuse`, `--gateway-errors` runs only those. The Sentinel watch `gateway-errors` runs the no-flag form every 6 hours, so any one of the three trips it, and its message carries each check's line.
 - `agent-usage tokens check --drift` compares context per response, carried share and each origin's start-context median (`start_context_by_origin`, origins with `TOKENS_ORIGIN_MIN`, 20, sessions that day) with the median of the 7 days before. The fleet-wide start-context median is not compared: it sits between runner calls (~17k) and full sessions (~38k), so it jumps with their mix. It exits 1 on a rise past 25% (worse) or a drop past 50% (measurement suspect; a drop inside that is an improvement and stays quiet), and 2 when the newest snapshot is more than 2 days old. It only alerts; nothing caps or slows a session.
 - The `langfuse` section is the gateway's figures alone (LiteLLM calls, not Claude sessions): session cost stays `agent-usage burn`, so the two are never summed. The Costs tab shows it as "What Langfuse sees" (hub `l`), from the newest snapshot.
