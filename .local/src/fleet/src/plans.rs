@@ -499,7 +499,10 @@ pub fn board_epics(feed: &str, tags: &[String]) -> HashMap<String, String> {
         let Ok((v, _)) = v else { break };
         for r in v.at("done").items().iter().chain(v.at("rows").items()) {
             let id = r.at("id");
-            if r.at("type").as_str() != Some("epic") || !id.truthy() || id.as_str() == Some("") {
+            if !agent_core::rows::is_epic(r.at("type").as_str())
+                || !id.truthy()
+                || id.as_str() == Some("")
+            {
                 continue;
             }
             let was = r

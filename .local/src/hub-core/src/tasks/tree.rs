@@ -84,7 +84,7 @@ impl Feed {
             format!("{section:02}{rank:020}")
         };
         // A closed epic leaves the epics section but keeps its type, and its open rows its tree.
-        let epic = |r: &Row| r.is_epic() || r.r#type.as_deref() == Some("epic");
+        let epic = |r: &Row| r.is_epic() || agent_core::rows::is_epic(r.r#type.as_deref());
         let at = |r: &Row| -> Option<Key> {
             Some((
                 r.profile.clone(),

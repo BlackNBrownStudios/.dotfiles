@@ -7,7 +7,7 @@
 use super::ladder::harness_map;
 use super::op::{text_out, Ops};
 use super::pace::other_room;
-use super::verbs::held_line;
+use super::verbs::{hold_bin, stage_line};
 use crate::ask::sys::{run, Opt};
 use crate::call::{need, Call};
 use crate::json;
@@ -30,13 +30,16 @@ pub(super) fn unit_property(unit: &str, name: &str) -> String {
     r.out.trim_end_matches('\n').to_string()
 }
 
-/// The dispatch stage's hold names who set it and why, which the Stopped line shows. A restore walk
+/// Why no start may happen now, or nothing: the one dispatch hold a pass and an add both read
+/// (agent-queue's dispatch_held), so an add never starts what a pass would refuse (ar-12399). The
+/// dispatch stage's hold, asked of the agent-hold at `bin` as no session (the session an add would
+/// start does not exist yet), names who set it and why, which the Stopped line shows. A restore walk
 /// (fleet-restore.service, a oneshot: activating until it exits, or a start of it queued) is reopening
 /// sessions: like a hold, nothing else matters until it ends. It is read from systemd, so a walk that
 /// dies holds nothing. session-snapshot up releases its dispatch hold once it hands the walk over, so
 /// the two keep this order.
-pub(super) fn hold_why() -> String {
-    if let Some(held) = held_line("dispatch") {
+pub fn dispatch_hold(bin: &str) -> String {
+    if let Some(held) = stage_line(bin, "dispatch", &["--no-caller"]) {
         let who = hold_who(&held);
         let sp = if who.is_empty() { "" } else { " " };
         return format!("held (agent-hold dispatch){sp}{who}");
@@ -46,6 +49,11 @@ pub(super) fn hold_why() -> String {
         return "a restore walk is reopening sessions (fleet-restore.service; systemctl --user stop fleet-restore.service ends it)".to_string();
     }
     String::new()
+}
+
+/// [`dispatch_hold`] read by the dispatcher's own hold tool.
+pub(super) fn hold_why() -> String {
+    dispatch_hold(&hold_bin())
 }
 
 /// Every closed gate, each named: naming the first only hid a load hold behind an account hold for a

@@ -185,7 +185,7 @@ fn orphans(r: &Reads, rows: &[&Value], byid: &HashMap<&str, Vec<&Value>>) -> Opt
         for o in byid.get(s.as_str()).into_iter().flatten() {
             let key = format!("{}:{s}", o.at("project").text());
             if *o.at("automation") != Value::Bool(false)
-                && o.at("type").as_str() != Some("epic")
+                && !agent_core::rows::is_epic(o.at("type").as_str())
                 && own.as_deref() != Some(key.as_str())
                 && !worked.contains(&key)
             {
