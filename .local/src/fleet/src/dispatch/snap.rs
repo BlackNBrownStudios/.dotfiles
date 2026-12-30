@@ -188,9 +188,18 @@ fn ask_worker(roster: &[Value], host: &str, list: &[&str]) -> Vec<String> {
 /// A kick keeps the sessions its reads found live in `--keep` (empty outside one): its later rounds
 /// and serves ask only the ones that started since (ar-10364).
 fn room_sessions(c: &Call) -> Result<i32, String> {
-    let items = json::values(&c.stdin_text()?);
-    let sessions = worker_sessions(&items, need(c, "--me")?);
-    let keep = need(c, "--keep")?;
+    lines(room_lines(
+        &c.stdin_text()?,
+        need(c, "--me")?,
+        need(c, "--keep")?,
+    ))
+}
+
+/// room-sessions over `items` (the active items, a JSON object a line), this machine `me` and the
+/// kick's keep file `keep` (empty outside one).
+pub(super) fn room_lines(items: &str, me: &str, keep: &str) -> Vec<String> {
+    let items = json::values(items);
+    let sessions = worker_sessions(&items, me);
     let kept: Vec<String> = std::fs::read_to_string(keep)
         .unwrap_or_default()
         .lines()
@@ -209,7 +218,7 @@ fn room_sessions(c: &Call) -> Result<i32, String> {
         // A session not kept is only asked again.
         let _ = file.and_then(|mut f| writeln!(f, "{}", new.join("\n")));
     }
-    lines(out)
+    out
 }
 
 pub(super) const OPS: &Ops = &[

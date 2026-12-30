@@ -265,7 +265,7 @@ pub(super) fn pending_load(
 
 /// Why the load holds a start, or nothing. Every start reads it: no floor goes past it (plan
 /// floors-obey-load P1, the human 2026-12-08: only load and the weekly pace cap a start).
-fn load_why(c: &Call, record: Option<&str>) -> Result<Option<String>, String> {
+pub(super) fn load_why(c: &Call, record: Option<&str>) -> Result<Option<String>, String> {
     let r = reading(c)?;
     let (cores, max) = (need(c, "--cores")?, need(c, "--max")?);
     let settle = need(c, "--settle-min")?;

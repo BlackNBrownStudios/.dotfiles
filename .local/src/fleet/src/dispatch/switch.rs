@@ -64,6 +64,12 @@ pub struct Pass {
     pub reap_lost: Option<Vec<String>>,
     /// SESSION_SNAP: session_live's answer for each worker session a pass asked, `<host>|<server>|<session>`.
     pub session_snap: HashMap<String, i32>,
+    /// HOST_ROOM and HOST_TAKEN: each placed machine's room, "<slots> <young> <share %> <sessions> <why>", and
+    /// the run units this pass's starts there took since (lib/hosts.sh; host_free).
+    pub host_room: HashMap<String, String>,
+    pub host_taken: HashMap<String, i64>,
+    /// The pace settings and the pass state lib/pace.sh kept in globals (P237, kickcycle.rs).
+    pub pace: super::kickcycle::Pace,
 }
 
 stub! {
@@ -98,9 +104,17 @@ stub! {
 /// lib/row-facts.sh:47 `walk_env`; implemented by P235; called by P235, P238.
 "P235" walk_env(_pass: &mut Pass) -> Result<String, String> }
 
-stub! {
-/// lib/hosts.sh:70 `host_free`; implemented by P237; called by P237, P238.
-"P237" host_free(_pass: &mut Pass, _arg1: &str) -> Result<String, String> }
+/// lib/hosts.sh:70 `host_free`; implemented by P237; called by P237, P238: the run units free on a placed
+/// machine, its room's slots less what this pass's starts there took since. A machine with no room read has 0.
+pub fn host_free(pass: &Pass, host: &str) -> i64 {
+    let slots = pass
+        .host_room
+        .get(host)
+        .and_then(|r| r.split(' ').next())
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0);
+    slots - pass.host_taken.get(host).copied().unwrap_or(0)
+}
 
 stub! {
 /// lib/hosts.sh:40 `probed_workers`; implemented by P237; called by P237, P238.

@@ -68,7 +68,7 @@ pub(super) fn gate_why(room: &str, acct: &str, other: impl Fn() -> bool, machine
 
 /// Whether a source a harness of the map at `map` spends has room in `rows`; a map that cannot be
 /// read, or an empty answer, is no room.
-fn another_has_room(map: &str, rows: &str) -> bool {
+pub(super) fn another_has_room(map: &str, rows: &str) -> bool {
     let map = harness_map(map);
     json::parse(rows.trim()).is_some_and(|rows| other_room(&rows, &map))
 }
