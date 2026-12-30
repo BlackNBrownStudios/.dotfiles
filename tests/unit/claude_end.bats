@@ -22,6 +22,22 @@ msg() { printf '{"type":"%s","timestamp":"2026-11-24T09:05:00.000Z","message":{"
   assert_output $'provider\t529\t2026-11-24T09:01'
 }
 
+@test "claude_end: an API Error line with no leading code (a network error) is a provider end, its code the parenthesised errno or status" {
+  err "API Error: Can't reach the API server - check your internet or DNS (EAI_AGAIN)" > "$T"
+  run claude_end "$T"
+  assert_output $'provider\tEAI_AGAIN\t2026-11-24T09:01'
+  err 'API Error: Request rejected (429) - Budget has been exceeded!' > "$T"
+  run claude_end "$T"
+  assert_output $'provider\t429\t2026-11-24T09:01'
+  err 'API Error: Connection lost mid-response.' > "$T"
+  run claude_end "$T"
+  assert_output $'provider\t-\t2026-11-24T09:01'
+  # an output limit is a code-less API Error that is no provider fault
+  err "API Error: Claude's response exceeded the 32000 output token maximum." > "$T"
+  run claude_end "$T"
+  assert_output ''
+}
+
 @test "claude_end: a code-less error line that names a limit is the plan's usage limit" {
   err "You've hit your limit - resets 5pm" > "$T"
   run claude_end "$T"

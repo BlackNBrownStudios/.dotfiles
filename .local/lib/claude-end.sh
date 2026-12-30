@@ -4,7 +4,9 @@
 # `end`, which fleet-sessions' api_error_stop reads back), so no one reads `isApiErrorMessage` on its own. Its Rust
 # twin is the fleet crate's src/claude_end.rs, which fleet-sessions' api_error_stop and fleet-dispatch item-end (the item's end_reason) read: change both together.
 # Claude Code writes its own error line as an assistant entry with isApiErrorMessage: `API Error: <code> ...`
-# is a provider fault (the CLI retried first, so the turn is over); a line with no code that says the weekly or usage limit
+# is a provider fault (the CLI retried first, so the turn is over), and so is an `API Error:` line with no leading
+# code that carries a parenthesised status or errno or the CLI's network wording (`Can't reach the API server ...
+# (EAI_AGAIN)`, `Connection lost`), an output limit or a safeguard being neither; a line with no code that says the weekly or usage limit
 # (fleet-shepherd's LIMIT_RE wording) is the plan's usage limit, and a context or output limit is neither. Structure and the CLI's own wording only, never a model's prose.
 
 # CLAUDE_END_JQ: jq defs. is_api_error: that record is the CLI's error line (the fleet crate's outcomes/reads/metrics.rs counts the same records).
@@ -19,7 +21,9 @@ def api_error_end:
     | (($t | capture("API Error: (?<c>[0-9]+)")? // {c: ""}).c) as $c
     | if $c != "" then {reason: "provider", code: $c}
       elif ($t | test("weekly limit|usage limit|hit your .*limit"; "i")) then {reason: "limit", code: ""}
-      else null end
+      else (($t | capture("API Error: [^(]*\\((?<c>[0-9]{3}|E[A-Z_]+)\\)")? // {c: ""}).c) as $n
+        | if $n != "" or ($t | test("API Error: (Can.t reach|Connection |The response stopped arriving)"))
+          then {reason: "provider", code: $n} else null end end
   else null end;
 def transcript_end:
   [.[] | select(type == "object" and (.type == "assistant" or .type == "user"))] | last // null
