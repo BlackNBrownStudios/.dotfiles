@@ -49,17 +49,8 @@ pub fn run(args: &[String]) -> i32 {
     let cfg = Cfg::from_env();
     let rc = (|| -> Result<i32, i32> {
         Ok(match (verb.as_str(), a.as_slice()) {
-            ("repo", []) => line(hosts::inventory_repo()),
-            ("ref", [hc]) => line(hosts::roster_ref(hc)),
             ("stamp", [hc]) => line(hosts::stamp(hc).map(|p| p.to_string_lossy().into_owned())),
             ("inventory", []) => line(hosts::inventory(&cfg)),
-            ("fresh", [hc]) => {
-                let t = need(&cfg.timing)?;
-                if let Some(rf) = hosts::roster_ref(hc) {
-                    hosts::fresh(hc, &rf, &t);
-                }
-                0
-            }
             ("fetch", []) => i32::from(!hosts::fetch(&cfg, need(&cfg.timing)?.fetch_secs)),
             ("list", []) => print_lines(hosts::list(&cfg, &cfg.group).iter().map(|h| h.to_json())),
             ("cap", []) => print_lines(hosts::cap(&cfg).iter().map(|h| h.to_json())),

@@ -126,3 +126,23 @@ required-features = ["front"]
 name = "project-map"
 path = "src/bin/project-map.rs"
 required-features = ["front"]
+
+[[bin]]
+name = "repo-layout-check"
+path = "src/bin/repo-layout-check.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "ci-lost-runner"
+path = "src/bin/ci-lost-runner.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "git-store-fsck"
+path = "src/bin/git-store-fsck.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "knowledge-retired"
+path = "src/bin/knowledge-retired.rs"
+required-features = ["front"]
