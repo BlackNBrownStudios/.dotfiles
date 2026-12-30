@@ -180,10 +180,12 @@ build_unit_mb() {
 # RAM each, and the first build never waits. Jobs: the build CPUs
 # (build_ncpus) are the most all builds run; the deploy's build gets half of them, any other build
 # half of what is left, at most half, light or not: an after build asks for BUILD_LIGHT_MB and may still compile. Left for others: the deploy's need and a job while it holds its claim
-# and runs no build, a job for a waiting next build (an after build: the hub's, agent-web's) unless this one is an older
-# one, never its need, so it holds no build off while it waits for memory, and the oldest build waiting past
-# BUILD_TURN_SECS's need and a job; the deploy itself leaves none. Why next: razer-laptop's hub waited over 35 minutes
-# behind a dozen builds, and every bar read ? (2026-12-29 23:24, ar-12119). A build of
+# and runs no build; a waiting next build's (an after build: the hub's, agent-web's) need and a job, unless this one is an
+# older next build; and the oldest build waiting past BUILD_TURN_SECS's need and a job, which a next build does not leave:
+# it goes after the deploy alone. The deploy itself leaves none. Why next: razer-laptop's hub waited over 35 minutes
+# behind a dozen builds, and every bar read ? (2026-12-29 23:24, ar-12119). Why its need too: kept only a job, the after
+# build there waited from 09:23 to past 09:42 among 18 session builds on a slice with 5.7 GB of room, each older one
+# kept its need, and hub ran the 08:59 build until a hand copy at 09:30 (2026-12-30, ar-12390). A build of
 # BUILD_NEED_MB or more may be promised its need for each job, any other BUILD_NEED_MB for each. rc 76 when the room
 # is short, 75 when the jobs are, either with why in BUILD_ROOM_SHORT. No limit on the slice: room is never short.
 build_admit() {
@@ -201,8 +203,8 @@ build_admit() {
       [ "$first" != 1 ] || deploy=1
     elif [ "$st" = wait ]; then
       # A wait ticket's fourth field is its next mark.
-      [ "$pr" != 1 ] || { [ "$nx" = 1 ] && [ "$t0" -ge "$since" ]; } || hub=1
-      if [ "$t0" -lt "$since" ] && [ $((now - t0)) -ge "$BUILD_TURN_SECS" ] && { [ -z "$old" ] || [ "$t0" -lt "${old% *}" ]; }; then
+      [ "$pr" != 1 ] || { [ "$nx" = 1 ] && [ "$t0" -ge "$since" ]; } || [ "${hub:-0}" -ge "$nd" ] || hub=$nd
+      if [ "$nx" != 1 ] && [ "$t0" -lt "$since" ] && [ $((now - t0)) -ge "$BUILD_TURN_SECS" ] && { [ -z "$old" ] || [ "$t0" -lt "${old% *}" ]; }; then
         old="$t0 $nd"
       fi
     fi
@@ -212,7 +214,7 @@ build_admit() {
     if [ -z "$deploy" ] && build_first_held; then
       kept=$BUILD_NEED_MB kjobs=1 why=", the deploy's build goes first"
     fi
-    [ -z "$hub" ] || { kjobs=$((kjobs + 1)) && why="$why, the hub's build goes first"; }
+    [ -z "$hub" ] || { kept=$((kept + hub)) kjobs=$((kjobs + 1)) && why="$why, the hub's build goes first"; }
     if [ -n "$old" ]; then
       kept=$((kept + ${old#* })) kjobs=$((kjobs + 1)) why="$why, a build waiting $((now - ${old% *}))s goes first"
     fi

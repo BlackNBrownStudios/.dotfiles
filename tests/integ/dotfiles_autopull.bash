@@ -20,6 +20,8 @@ setup() {
   # The attach, relink and restart steps (`agent-core autopull`): the sandbox's built front, never the checkout's link,
   # which a sandbox checkout has no build for.
   export DOTFILES_AGENT_CORE="$SANDBOX/bin/agent-core"
+  # The processes runs_now sees: the names in $SANDBOX/running, never the runner's own (a hub pane on a dev box).
+  stub_bin pgrep "[ -f '$SANDBOX/running' ] && grep -qxF -- \"\${*: -1}\" '$SANDBOX/running'"
   pair pub "$PUB"
   pair priv "$PRIV"
 }

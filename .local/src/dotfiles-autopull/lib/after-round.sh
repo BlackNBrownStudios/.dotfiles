@@ -11,9 +11,11 @@
 # say for the after tools (rust_targets) at the
 # public checkout's HEAD, in a build tree of their own ($BUILD_DIR/after): after_build runs it once a
 # pass let the pass lock go. Each build gets AFTER_SECS, a guard on a hung one, so a slow host finishes
-# the build a fleet change needs instead of cutting it at the pass's budget and starting it over. A build
+# the build a fleet change needs instead of cutting it at the pass's budget and starting it over. The tools that run now
+# (hub, agent-web) build first, and a move of main after one built ends the round, so the next goes round from them (build_at,
+# live_first); a pass that moved main stops a tail crate's build (after_preempt). A build
 # the pass's own staged round failed at this head ($BUILD_DIR/failed) is not tried or said again. A round that put
-# a binary in place runs the agentctl reload a pass skips while a front has none (the timers step). 77: a build gave way (after_named).
+# a binary in place runs the agentctl reload a pass skips while a front has none (the timers step). 77: a build gave way or main moved (after_named, after_build).
 after_round() {
   local BUILT='' REBUILT='' YIELDED='' BUILD_TREE="$BUILD_DIR/after"
   git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' >/dev/null 2>&1 || return 0
@@ -30,12 +32,14 @@ after_round() {
 # after_head <ref> -> build_at's rev, synced and key (its locals) set anew when <ref> now names another commit: an after
 # build takes the checkout's head as it starts, so a merge a pass pulled while the round built an earlier crate is in it.
 # razer-laptop's 19:54 agent-web build missed #7475, merged 19:34, as its round kept the rev it started with (ar-12217).
+# Succeeds when the move changed the build key, so build_at starts the round over when it already built a tool that runs now.
 # shellcheck disable=SC2034 # build_at reads synced and key
 after_head() {
-  local now
-  now=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) && [ "$now" != "$rev" ] || return 0
+  local now was=$key
+  now=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) && [ "$now" != "$rev" ] || return 1
   rev=$now synced=''
   key=$(build_key "$rev")
+  [ "$key" != "$was" ]
 }
 
 # after_installed <targets> -> an after build's binaries (one path a line) put in place and their units restarted as the

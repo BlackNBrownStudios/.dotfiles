@@ -97,6 +97,9 @@ BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # the staged builds of one pas
 # A guard on one hung crate build after the pass, never a budget: a build's finished units are kept, so a cut one resumes.
 # On ctl-hel1 (4 cores, 1 job) hub-core's lib alone took 7.5 min after a fleet change, 2026-12-18 (ar-10369).
 AFTER_SECS="${DOTFILES_AUTOPULL_AFTER_SECS:-3600}" # mechanism: a guard on a hung build, 8x the slowest crate seen
+# mechanism: after rounds in a row that main's move may end (build_at, after_preempt) before one builds its tail, so a
+# busy main never starves kblab and agent-core behind hub and agent-web (ar-12390).
+AFTER_MOVES=2
 AFTER_STOPS=2 # measured: razer-laptop 2026-12-29, 9 of 13 agent-web streaks ended at 1 or 2 stops, the rest ran to 6 (after_give_way)
 # Parallel jobs of an autopull build (cargo's CARGO_BUILD_JOBS); default build_argv's (.local/lib/build-scope.sh).
 BUILD_JOBS="${DOTFILES_AUTOPULL_BUILD_JOBS:-}"
@@ -391,10 +394,11 @@ sync_tree() {
 # member (member_pkgs), so each resolves one feature set and shares their crates: built alone, notes compiled the fleet lib again,
 # 5 of a 12.5 min pass on ctl-hel1 (ar-11204). --bin keeps each to its own binaries, so one broken member holds back no other.
 build_at() {
-  local rev crate bins member b rel out rc left deadline how key new crates pkgs=''
+  local rev crate bins member rel out rc left deadline how key crates pkgs='' live='' served=''
   BUILT=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
   crates=$(rust_crates "$rev" "$2")
+  [ "$2" != after ] || [ -n "$BUILD_NAMES" ] || crates=$(live_first <<<"$crates")
   [ "$2" != staged ] || pkgs=$(member_pkgs "${REPOS[0]}" "$rev" <<<"$crates")
   deadline=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
   # A runner's or a unit's PATH often lacks rustup's bin dir.
@@ -403,7 +407,8 @@ build_at() {
   local synced=''
   while IFS=$'\t' read -r crate bins member; do
     [ -n "$crate" ] || continue
-    [ "$2" != after ] || after_head "$1"
+    ! after_restart "$1" "$2" "$bins" || return 0
+    crate_live "$2" "$bins"
     rel=${crate#"${REPOS[0]}"/}
     grep -qxF "$rev $rel $bins" "$BUILD_TREE/failed" 2>/dev/null && continue
     [ -z "$STAGING" ] || ! give_way || return 0
@@ -425,10 +430,7 @@ build_at() {
     out=$(build_crate "$BUILD_TREE/src/${member:-$rel}" "$BUILD_TREE/target/$rel" "$2" "$deadline" "$key" "$bins" "${member:+$pkgs}")
     rc=$?
     if [ "$rc" -eq 0 ]; then
-      new=''
-      for b in $bins; do new+="$crate/target/release/$b"$'\n'; done
-      [ "$2" != after ] || after_installed "$new"
-      BUILT+=$new
+      crate_built "$2" "$crate" "$bins"
     elif [ "$2" = staged ] && [[ "$rc" =~ ^(75|76|124)$ ]]; then
       how='ran out mid-build'
       [ "$rc" -eq 124 ] || how="spent, $(build_slot_why "$rc")"
@@ -438,9 +440,9 @@ build_at() {
       log_report "cargo build --release ($bins at ${rev:0:8})" "$rc" "$out"
       announce "~: the build of $bins was killed for memory (exit $rc), not rebuilt; report in ${LOG/#"$HOME"/\~}"
       CUT=1
-    elif [ "$rc" -ge 75 ] && [ "$rc" -le 77 ]; then
+    elif [ "$rc" -ge 75 ] && [ "$rc" -le 78 ]; then
       announce "~: $(round_end_why "$rc" "$bins")"
-      [ "$rc" -ne 77 ] || YIELDED=1
+      [ "$rc" -lt 77 ] || YIELDED=1
       return 0
     else
       printf '%s %s %s\n' "$rev" "$rel" "$bins" >>"$BUILD_TREE/failed"
@@ -448,6 +450,36 @@ build_at() {
       announce "~: cargo build of $bins failed (exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
     fi
   done <<<"$crates"
+  [ "$2" != after ] || rm -f "$CACHE_DIR/after-moves"
+}
+
+# after_restart <ref> <mode> <bins> -> ends build_at's after round (YIELDED, a new after-asked stamp) when main moved its
+# build key after the round built a tool that runs now ($served), so the next goes round from those; at most AFTER_MOVES in a row.
+after_restart() {
+  [ "$2" = after ] && after_head "$1" && [ -n "$served" ] && after_moves count || return 1
+  announce "~: main moved to ${rev:0:8} after this round built $served, so the round starts over with them and $3 waits"
+  write_stamp "$CACHE_DIR/after-asked" "$(date +%s%N)"
+  YIELDED=1
+}
+
+# crate_live <mode> <bins> -> build_at's live for this crate: 1 for an after build of a tool that runs now, else 0, and
+# named for a --build round's, which no pass stops for its move (after_preempt).
+crate_live() {
+  live=named
+  [ -z "$BUILD_NAMES" ] || return 0
+  live=0
+  # shellcheck disable=SC2086 # bins is a space-separated list
+  [ "$1" != after ] || ! runs_now $2 || live=1
+}
+
+# crate_built <mode> <crate> <bins> -> adds a crate's built binaries to BUILT (an after build's put in place at once,
+# after_installed), and a tool that runs now to build_at's served.
+crate_built() {
+  local b new=''
+  for b in $3; do new+="$2/target/release/$b"$'\n'; done
+  [ "$1" != after ] || after_installed "$new"
+  BUILT+=$new
+  [ "$live" != 1 ] || served+="${served:+ }$3"
 }
 
 # build_key <rev> -> what decides whether a crate has anything to compile at <rev>: the toolchain and every tracked
@@ -471,7 +503,8 @@ build_key() {
 # only for BUILD_LIGHT_MB. Why: a docs merge waited out the 900s budget on the slot an after build held (ctl-hel1,
 # 2026-12-23, ar-11118). A staged build that has something to compile makes a running after build give way (after_give_way),
 # its wait comes out of its budget and is logged when it waited, and it returns 75 when the wait leaves it none. An after build
-# that gave way returns 77.
+# that gave way returns 77, and 78 when a pass that moved main stopped it (after_preempt). Its pid file names whether it builds
+# a tool that runs now and the rev it builds, build_at's live and rev.
 build_crate() {
   local left=$AFTER_SECS need=$BUILD_LIGHT_MB built="$2/built-key.${1##*/}" bin pkg rc args=() t0=$SECONDS
   cd "$1" || return 1
@@ -499,12 +532,18 @@ build_crate() {
     # In the background, so its timeout's pid is the one after_give_way stops, and that stop reaches every rustc.
     build_argv "$BUILD_JOBS" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" || return
     timeout "$left" "${BUILD_ARGV[@]}" 2>&1 7>&- &
-    write_stamp "$AFTER_PID" "$! $(($(wc -l 2>/dev/null <"$built.stops") + 0)) $BUILD_TICKET"
+    write_stamp "$AFTER_PID" "$! $(($(wc -l 2>/dev/null <"$built.stops") + 0)) ${live:-0} ${rev:-} $BUILD_TICKET"
     # A staged build that began its wait before that pid was written stopped nothing, so this build stops its own child.
     ! staged_waits || stop_after "$!"
     wait "$!"
     rc=$?
-    [ "$rc" -eq 0 ] || [ ! -e "$AFTER_YIELD" ] || { rm -f "$AFTER_PID" "$AFTER_YIELD"; mkdir -p "$2" && echo stopped >>"$built.stops"; return 77; }
+    if [ "$rc" -ne 0 ] && [ -e "$AFTER_YIELD" ]; then
+      # A stop for main's move is no staged build's: it counts toward no AFTER_STOPS, so no staged build waits on this one.
+      [ "$(cat "$AFTER_YIELD" 2>/dev/null)" != moved ] || { rm -f "$AFTER_PID" "$AFTER_YIELD"; return 78; }
+      rm -f "$AFTER_PID" "$AFTER_YIELD"
+      mkdir -p "$2" && echo stopped >>"$built.stops"
+      return 77
+    fi
     rm -f "$AFTER_PID" "$AFTER_YIELD" "$built.stops"
   else
     building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&-
@@ -515,11 +554,13 @@ build_crate() {
 }
 
 # round_end_why <rc> <bins> -> why an after round ends at this crate: it gave way to a staged build (77; the pass that
-# stopped it runs the next round once it lets the pass lock go, after_pass), or it waited past AFTER_SECS for a build job or
-# room (75, 76), which each crate left would wait again.
+# stopped it runs the next round once it lets the pass lock go, after_pass), a pass that moved main stopped it (78, after_preempt;
+# that pass asked for the next round), or it waited past AFTER_SECS for a build job or room (75, 76), which each crate left would wait again.
 round_end_why() {
   if [ "$1" -eq 77 ]; then
     echo "the build of $2 gave way to a staged build, and the next round finishes it"
+  elif [ "$1" -eq 78 ]; then
+    echo "the build of $2 gave way to main's move, and the next round builds the tools that run now first"
   else
     echo "$(build_slot_why "$1") past ${AFTER_SECS}s, $2 not rebuilt and the round ends"
   fi
@@ -538,16 +579,69 @@ staged_waits() {
 # (2026-12-29, ar-12119).
 after_give_way() {
   local pid stops ticket
-  read -r pid stops ticket 2>/dev/null <"$AFTER_PID" && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+  read -r pid stops _ _ ticket 2>/dev/null <"$AFTER_PID" && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
   [ "${stops:-0}" -lt "$AFTER_STOPS" ] || [ -z "$ticket" ] || ! flock -w "$((BUILD_SECS / 2))" "$ticket" true || return 0
   grep -qF "CARGO_TARGET_DIR=$BUILD_DIR/after/" <<<"$(ps -o args= -p "$pid" 2>/dev/null)" || return 0
   stop_after "$pid"
 }
 
-# stop_after <pid> -> marks the after build's stop as giving way and sends TERM to <pid>, its timeout.
+# after_preempt -> stops the after build compiling now when it builds no tool that runs now and main's build key moved past
+# the rev it builds (build_key), so the round that ends there goes round again with hub and agent-web first (build_at). A pass
+# runs it when it finds a round running (after_build), so a tail crate's build of minutes never holds a merged hub change
+# back: razer-laptop's round built kblab and the crate after it while #7623 waited, 2026-12-30 (ar-12390).
+after_preempt() {
+  local pid live rev
+  read -r pid _ live rev _ 2>/dev/null <"$AFTER_PID" && [[ "$pid" =~ ^[0-9]+$ ]] && [ "$live" = 0 ] && [ -n "$rev" ] || return 0
+  command -v rustc >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH" # build_key reads rustc's version, as build_at's does
+  [ "$(build_key "$rev")" != "$(build_key HEAD)" ] && after_moves || return 0
+  grep -qF "CARGO_TARGET_DIR=$BUILD_DIR/after/" <<<"$(ps -o args= -p "$pid" 2>/dev/null)" || return 0
+  after_moves count
+  stop_after "$pid" moved
+}
+
+# after_moves [count] -> succeeds while fewer than AFTER_MOVES after rounds in a row ended for main's move; with count it
+# records one more. A round that reaches its last crate clears the count (build_at).
+after_moves() {
+  local n
+  n=$(cat "$CACHE_DIR/after-moves" 2>/dev/null)
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  [ "$n" -lt "$AFTER_MOVES" ] || return 1
+  [ -z "${1:-}" ] || write_stamp "$CACHE_DIR/after-moves" "$((n + 1))"
+}
+
+# stop_after <pid> [staged|moved] -> marks the after build's stop as giving way, to a staged build or to main's move, and sends
+# TERM to <pid>, its timeout.
 stop_after() {
-  : >"$AFTER_YIELD"
-  if kill -TERM "$1" 2>/dev/null; then log "~: the after build gave way to a staged build"; else rm -f "$AFTER_YIELD"; fi
+  local why=${2:-staged}
+  printf '%s\n' "$why" >"$AFTER_YIELD"
+  if ! kill -TERM "$1" 2>/dev/null; then
+    rm -f "$AFTER_YIELD"
+  elif [ "$why" = moved ]; then
+    log "~: the after build gave way to main's move"
+  else
+    log "~: the after build gave way to a staged build"
+  fi
+}
+
+# runs_now <bin>... -> succeeds when a process of this user runs one of them now (a unit's agent-web, a pane's hub), whose
+# build the after round puts first (live_first). pgrep matches the name the kernel keeps, its first 15 bytes.
+runs_now() {
+  local b
+  command -v pgrep >/dev/null 2>&1 || return 1
+  for b in "$@"; do pgrep -x -u "$(id -u)" -- "${b:0:15}" >/dev/null 2>&1 && return 0; done
+  return 1
+}
+
+# live_first -> rust_crates lines on stdin, those with a binary that runs now (runs_now) first, each part in its order.
+live_first() {
+  local line bins rest=''
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    IFS=$'\t' read -r _ bins _ <<<"$line"
+    # shellcheck disable=SC2086 # bins is a space-separated list
+    if runs_now $bins; then printf '%s\n' "$line"; else rest+=$line$'\n'; fi
+  done
+  printf '%s' "$rest"
 }
 
 # install_built [new [gone]] -> one line per tool whose binary it put in place, setting REBUILT; with new,
@@ -635,7 +729,7 @@ after_build() {
     rc=$?
     case $rc in
       0 | 77) ;; # a round that gave way: the pass that stopped it asks for the next one
-      75) return 0 ;;
+      75) after_preempt; return 0 ;;
       *) after_round; return 0 ;;
     esac
     asked=$(cat "$f" 2>/dev/null)
