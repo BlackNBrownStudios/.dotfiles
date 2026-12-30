@@ -195,8 +195,7 @@ pub fn held(c: &Ctx, res: &str, names: &[String]) -> Option<String> {
 /// RES's hold line while it stands for NAMES (`agent-hold check --no-caller`); None when it is free or the read fails.
 fn check(c: &Ctx, res: &str, names: &[String]) -> Option<String> {
     let mut cmd = Command::new(&c.hold_bin);
-    cmd.args(["check", res, "--no-caller"])
-        .args(granted(&names));
+    cmd.args(["check", res, "--no-caller"]).args(granted(names));
     let (rc, out, err) = run(cmd.stdin(Stdio::null()));
     let line = lastline(if err.is_empty() { &out } else { &err }).to_string();
     (rc == 1).then_some(line)
