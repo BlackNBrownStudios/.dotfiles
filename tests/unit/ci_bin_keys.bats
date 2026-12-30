@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# CI's binary caches, the notes-bin action's (the notes-bin job builds the notes binary through it) and
-# tests.yml's queue-bin-save job's: each key hashes every file outside its crates that the build reads, so a
-# change to one cannot restore a stale binary (ar-8588); and the guards of the jobs that build them on the pool. The notes crate list: unit/ci_notes.bats.
+# CI's binary cache, tests.yml's queue-bin-save job's: its key hashes every file outside its crates that the
+# build reads, so a change to one cannot restore a stale binary (ar-8588); and the guard of the job that
+# builds on the pool. queue-bin builds notes cold every run, so notes has no key.
 
 bats_require_minimum_version 1.5.0
 
@@ -67,24 +67,12 @@ for e in sorted(embeds):
 PY
 }
 
-@test "the notes and front binary keys hash every file their crates read at build time" {
-  local act=$BATS_TEST_DIRNAME/../../.github/actions/notes-bin/action.yml
-  run embed_misses "$act" - .local/src/notes-cli
-  assert_success
-  assert_output ''
+@test "the front binary key hashes every file its crates read at build time" {
   run embed_misses "$WF" queue-bin-save .local/src/fleet
   assert_success
   assert_output ''
-  # Negative controls: an embedded conf dropped from the notes key, the target of a multi-line
-  # include dropped from it, the agent-panel folder dropped from fleet-bin.sh inputs (the front
-  # key), and the file fleet's build.rs reads dropped from it.
-  sed "s#, '.config/priority/priorities.json'##" "$act" >"$BATS_TEST_TMPDIR/conf.yml"
-  run embed_misses "$BATS_TEST_TMPDIR/conf.yml" - .local/src/notes-cli
-  assert_success
-  assert_output '.config/priority/priorities.json'
-  sed "s#, '.config/inbox-triage/rules/priority-reasons.tsv'##" "$act" >"$BATS_TEST_TMPDIR/multi.yml"
-  run embed_misses "$BATS_TEST_TMPDIR/multi.yml" - .local/src/notes-cli
-  assert_output '.config/inbox-triage/rules/priority-reasons.tsv'
+  # Negative controls: the agent-panel folder dropped from fleet-bin.sh inputs (the front key), and
+  # the file fleet's build.rs reads dropped from it.
   local fb=$BATS_TEST_DIRNAME/../../.github/actions/fleet-bin/fleet-bin.sh
   sed '\#^\.config/agent-panel$#d' "$fb" >"$BATS_TEST_TMPDIR/panel.sh"
   sed '\#^\.local/lib/board-keys\.sh$#d' "$fb" >"$BATS_TEST_TMPDIR/build.sh"
@@ -95,17 +83,17 @@ PY
   assert_output '.local/lib/board-keys.sh'
 }
 
-# bin_guard_faults <wf>: what lets a pool pod's start and stop cut a binary job whose steps are all green
+# bin_guard_faults <wf>: what lets a pool pod's start and stop cut the binary job whose steps are all green
 # (ar-11447): a build step with no 10-minute guard of its own, no such step found, or a job guard
 # that is not that 10 plus the 13 minutes measured for the rest of the job (tests.yml, queue-bin-base).
 # queue-bin runs hosted, with no pod to start or stop; unit/ci_tier_uploads.bats holds it there, and holds
-# the two jobs' saves to their 2 minutes.
+# its save to its 2 minutes.
 bin_guard_faults() {
   python3 -I - "$1" <<'PY'
 import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-for n in ("queue-bin-base", "notes-bin"):
-    found = [s for s in jobs[n]["steps"] if any(m in s.get("run", "") + s.get("uses", "") for m in ("cargo build", "actions/notes-bin"))]
+for n in ("queue-bin-base",):
+    found = [s for s in jobs[n]["steps"] if "cargo build" in s.get("run", "")]
     if len(found) != 1:
         print(f"{n}: {len(found)} build steps, not 1")
     for s in found:
@@ -120,14 +108,11 @@ PY
   run bin_guard_faults "$WF"
   assert_success
   assert_output ''
-  # Negative controls: the old job guard, and a build with no guard in either job.
-  sed '/^  queue-bin-base:$/,/^  notes-bin:$/ s/^    timeout-minutes: 23$/    timeout-minutes: 10/' "$WF" >"$BATS_TEST_TMPDIR/job.yml"
+  # Negative controls: the old job guard, and a build with no guard.
+  sed '/^  queue-bin-base:$/,/^  skills:$/ s/^    timeout-minutes: 23$/    timeout-minutes: 10/' "$WF" >"$BATS_TEST_TMPDIR/job.yml"
   run bin_guard_faults "$BATS_TEST_TMPDIR/job.yml"
   assert_output "queue-bin-base: the job's timeout-minutes is 10, not 23"
   sed "/^      - name: Build the merge base's fronts\$/,/^        run:/ {/timeout-minutes/d}" "$WF" >"$BATS_TEST_TMPDIR/build.yml"
   run bin_guard_faults "$BATS_TEST_TMPDIR/build.yml"
   assert_output "queue-bin-base: the build step's timeout-minutes is None, not 10"
-  sed '/^      - name: Restore or build the notes binary$/,/^        with:/ {/timeout-minutes/d}' "$WF" >"$BATS_TEST_TMPDIR/notes.yml"
-  run bin_guard_faults "$BATS_TEST_TMPDIR/notes.yml"
-  assert_output "notes-bin: the build step's timeout-minutes is None, not 10"
 }

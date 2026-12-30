@@ -5,8 +5,12 @@ description: >-
   bash entry through the front, as a node does. Every job that runs bats uses this after the
   checkout, and its job needs queue-bin. fail-before takes them into a directory of its own, which
   tests/fail-before.sh copies into the base's worktree, when the base's fronts are this checkout's. The download retries once through .github/actions/artifact-download (ar-9753, ar-10352).
-  An artifact drops the mode bits, so the step sets them back.
+  An artifact drops the mode bits, so the step sets them back. With name test-bin and path .local/src/target/debug it
+  downloads the same job's other artifact: notes, which the bats tiers run as NOTES_BIN, and agent-panel, which the ui tier runs.
 inputs:
+  name:
+    description: the artifact, fleet-bin (the fronts) or test-bin (notes and agent-panel)
+    default: fleet-bin
   path:
     description: where the binaries go, relative to the checkout
     default: .local/src/target/release
@@ -21,7 +25,7 @@ runs:
   steps:
     - uses: ./.github/actions/artifact-download
       with:
-        name: fleet-bin
+        name: ${{ inputs.name }}
         path: ${{ inputs.path }}
         run-id: ${{ inputs.run-id }}
         github-token: ${{ inputs.github-token }}

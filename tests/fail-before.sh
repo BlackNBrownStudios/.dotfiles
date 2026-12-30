@@ -27,7 +27,7 @@
 # those cases run on the base against it. tests.yml's fail-before job builds one and sets it for a
 # fix whose changed file reads NOTES_BIN (ar-7956). That notes is built from HEAD, not the base: a bug
 # fixed in notes-cli's own source reads as passed on the base, so the proof of such a fix is a Rust
-# test (cargo test, the notes job) with no changed bats case, which passes this check (ar-8463). With
+# test (cargo test, the rust job) with no changed bats case, which passes this check (ar-8463). With
 # NOTES_BIN set, a run that finds no failing case says so. The base's links into the fleet crate's
 # build get the base's own build instead (FAIL_BEFORE_BASE_BUILD, below).
 # Exit 0 when one counts or no case changed, 1 when none counts, 2 on a usage or git error.

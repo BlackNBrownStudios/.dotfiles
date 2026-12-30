@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # store-verbs-check's probe on the real CLIs: each store in .config/notes/stores.json lists, in its
-# help, every verb the registry maps. It needs the built notes (NOTES_BIN, the notes job) and the
+# help, every verb the registry maps. It needs the built notes (NOTES_BIN, queue-bin's test-bin, in every fast shard) and the
 # fleet fronts (agent-ask, agent-queue, restored by the queue-bin action). Its negative controls are
 # unit/store_verbs.bats.
 

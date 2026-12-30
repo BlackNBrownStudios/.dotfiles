@@ -88,9 +88,10 @@ for path in sorted([*root.glob("workflows/*.yml"), *root.glob("actions/*/action.
         for s in ss:
             if str(s.get("uses", "")).startswith("actions/download-artifact@") and s.get("continue-on-error") is not True:
                 print("%s %s: %s downloads with no retry" % (path.relative_to(root), job, s.get("name") or s["with"]["name"]))
-ss = yaml.safe_load((root / "actions/queue-bin/action.yml").read_text())["runs"]["steps"]
-if not any(s.get("uses") == shared and s.get("with", {}).get("name") == "fleet-bin" for s in ss):
-    print("queue-bin: does not download fleet-bin through %s" % shared)
+qb = yaml.safe_load((root / "actions/queue-bin/action.yml").read_text())
+ss = qb["runs"]["steps"]
+if qb["inputs"]["name"].get("default") != "fleet-bin" or not any(s.get("uses") == shared and s.get("with", {}).get("name") == "${{ inputs.name }}" for s in ss):
+    print("queue-bin: does not download fleet-bin (or test-bin) through %s" % shared)
 EOF
 }
 
@@ -145,5 +146,5 @@ EOF
   sed -i 's|uses: ./.github/actions/artifact-download|uses: actions/download-artifact@v4|' "$BATS_TEST_TMPDIR/gh/actions/queue-bin/action.yml"
   run bare "$BATS_TEST_TMPDIR/gh"
   assert_line --partial 'actions/queue-bin/action.yml'
-  assert_line 'queue-bin: does not download fleet-bin through ./.github/actions/artifact-download'
+  assert_line 'queue-bin: does not download fleet-bin (or test-bin) through ./.github/actions/artifact-download'
 }

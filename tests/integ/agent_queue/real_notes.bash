@@ -1,6 +1,6 @@
 # The real-notes sandbox the end-to-end cases of agent_queue_story_row.bats and agent_queue_pull_after.bats run on.
 
-# real_notes_game -- the real notes (NOTES_BIN, built by CI's notes-bin job for the notes bats job) on a sandbox vault with an empty
+# real_notes_game -- the real notes (NOTES_BIN, built by CI's queue-bin job for the fast shards) on a sandbox vault with an empty
 # game board (code gm, profile personal); skips when there is no built notes.
 real_notes_game() {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"

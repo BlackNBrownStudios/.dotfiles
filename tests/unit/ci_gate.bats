@@ -114,7 +114,7 @@ print(yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["steps"][-1]["run"])' "$
   # A fix whose check did not run is red, and so is any other job that skipped, failed or was cancelled.
   run gate_verdict pull_request "$(jq "$fix" <<<"$pr")"
   assert_failure
-  for bad in '.fast.result = "skipped"' '.fast.result = "failure"' '.fast.result = "cancelled"' '.image.result = "skipped"' '.rust.result = "skipped"' '.notes.result = "skipped"'; do
+  for bad in '.fast.result = "skipped"' '.fast.result = "failure"' '.fast.result = "cancelled"' '.image.result = "skipped"' '.rust.result = "skipped"' '.lint.result = "skipped"'; do
     run gate_verdict pull_request "$(jq "$bad" <<<"$pr")"
     [ "$status" -ne 0 ] || fail "$bad passed the gate"
   done
@@ -147,7 +147,7 @@ EOF
 @test "a pull request runs one fixed job list: no matrix is computed, and the fast tier is three jobs" {
   run matrices "$WF" pull_request
   assert_success
-  assert_output "$(printf '%s\n' 'fast 3' 'rust 2' 'notes 2')"
+  assert_output "$(printf '%s\n' 'fast 3' 'rust 2')"
   run matrices "$WF" merge_group
   assert_line 'fast 30'
   # Negative control: a matrix read from another job's output is named.
@@ -304,9 +304,9 @@ EOF
   assert_output 'gate'
   # Negative control: a job pasting the job-pod expression is named.
   jp=$(sed -nE 's/^    runs-on: &job-pod (.*)$/\1/p' "$WF")
-  awk -v jp="$jp" '/^  notes:$/ { l = 1 } l && /^    runs-on: \*job-pod$/ { print "    runs-on: " jp; l = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/pasted.yml"
+  awk -v jp="$jp" '/^  queue-bin-base:$/ { l = 1 } l && /^    runs-on: \*job-pod$/ { print "    runs-on: " jp; l = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/pasted.yml"
   run off_pool "$BATS_TEST_TMPDIR/pasted.yml"
-  assert_output 'notes'
+  assert_output 'queue-bin-base'
 }
 
 @test "the &job-pod anchor is the pool the image job names with its image, else the &pool choice" {
@@ -424,29 +424,29 @@ image_faults() {
 @test "no job loads the test image inside its own pod, and a job on the job pod runs in the image job's image (ar-11381)" {
   run runs_on "$WF"
   run awk '$2 ~ /^[&*]job-pod$/ { print $1 }' <<<"$output"
-  assert_output "$(printf '%s\n' ui queue-bin-base notes-bin notes fail-before)"
+  assert_output "$(printf '%s\n' ui queue-bin-base fail-before)"
   run image_faults "$WF"
   assert_success
   assert_output ''
-  # Negative controls: notes without its container, and with a test-image step that always runs.
-  sed '/^  notes:$/,/^  [a-z]/{/^      image: /d}' "$WF" >"$BATS_TEST_TMPDIR/nocontainer.yml"
+  # Negative controls: queue-bin-base without its container, and with a test-image step that always runs.
+  sed '/^  queue-bin-base:$/,/^  [a-z]/{/^      image: /d}' "$WF" >"$BATS_TEST_TMPDIR/nocontainer.yml"
   run image_faults "$BATS_TEST_TMPDIR/nocontainer.yml"
-  assert_output 'notes: no job container from the image job'
-  sed "/^  notes:\$/,/^  [a-z]/ s/^      - if: needs.image.outputs.rust-image == ''\$/      - if: always()/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
+  assert_output 'queue-bin-base: no job container from the image job'
+  sed "/^  queue-bin-base:\$/,/^  [a-z]/ s/^      - if: needs.image.outputs.rust-image == ''\$/      - if: always()/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
   run image_faults "$BATS_TEST_TMPDIR/unguarded.yml"
-  assert_output 'notes: loads the test image inside it'
+  assert_output 'queue-bin-base: loads the test image inside it'
   # One that does not wait for the image job would run before the registry holds the image.
-  sed '/^  notes:$/,/^  [a-z]/ s/^    needs: \[image, /    needs: [/' "$WF" >"$BATS_TEST_TMPDIR/nowait.yml"
+  sed '/^  queue-bin-base:$/,/^  [a-z]/ s/^    needs: image$/    needs: queue-bin/' "$WF" >"$BATS_TEST_TMPDIR/nowait.yml"
   run image_faults "$BATS_TEST_TMPDIR/nowait.yml"
-  assert_output 'notes: does not need the image job'
-  # notes runs in the rust stage: its load guarded on the editors image is still a load inside it, and
+  assert_output 'queue-bin-base: does not need the image job'
+  # queue-bin-base runs in the rust stage: its load guarded on the editors image is still a load inside it, and
   # a container image that is no output of the image job is no job container.
-  sed "/^  notes:\$/,/^  [a-z]/ s/needs.image.outputs.rust-image == ''/needs.image.outputs.editors-image == ''/" "$WF" >"$BATS_TEST_TMPDIR/wrongguard.yml"
+  sed "/^  queue-bin-base:\$/,/^  [a-z]/ s/needs.image.outputs.rust-image == ''/needs.image.outputs.editors-image == ''/" "$WF" >"$BATS_TEST_TMPDIR/wrongguard.yml"
   run image_faults "$BATS_TEST_TMPDIR/wrongguard.yml"
-  assert_output 'notes: loads the test image inside it'
-  sed "/^  notes:\$/,/^  [a-z]/ s/^      image: .*/      image: debian:trixie-slim/" "$WF" >"$BATS_TEST_TMPDIR/foreign.yml"
+  assert_output 'queue-bin-base: loads the test image inside it'
+  sed "/^  queue-bin-base:\$/,/^  [a-z]/ s/^      image: .*/      image: debian:trixie-slim/" "$WF" >"$BATS_TEST_TMPDIR/foreign.yml"
   run image_faults "$BATS_TEST_TMPDIR/foreign.yml"
-  assert_output 'notes: no job container from the image job'
+  assert_output 'queue-bin-base: no job container from the image job'
   # A job on a set of its own is held to it too: rust loading the image on its dind pod again.
   sed '/^  rust:$/,/^  [a-z]/{/^      image: /d}' "$WF" >"$BATS_TEST_TMPDIR/dind.yml"
   run image_faults "$BATS_TEST_TMPDIR/dind.yml"
@@ -556,11 +556,11 @@ kinds() {
   # The cheapest stage with the tools each job runs (tests/Dockerfile): the pool's link is shared,
   # so a job that loads more than it uses can run out its timeout in the restore (ar-5632).
   # The fast job runs in editors: some of its files run bun or nvim. lint loads it too, the stage the hosted cache holds.
-  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image editors,rust,full,full,full,full,full,chosen' 'lint editors' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'rust full' 'ui full')"
-  # The fail-before kind is picked once, in the image job's fix step: editors, or rust when a changed file reads NOTES_BIN or needs the toolchain. The fail-before job and the base's seed take it from there.
+  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image editors,rust,full,full,full,full,full,chosen' 'lint editors' 'queue-bin rust' 'queue-bin-base rust' 'rust full' 'ui full')"
+  # The fail-before kind is picked once, in the image job's fix step: editors, or rust when a changed file needs the toolchain (one that reads NOTES_BIN downloads queue-bin's notes instead). The fail-before job and the base's seed take it from there.
   run grep -cF 'fixkind=editors' "$WF"
   assert_output 1
-  run grep -cF '[ -z "$fixnotes$fixtool" ] || fixkind=rust' "$WF"
+  run grep -cF '[ -z "$fixtool" ] || fixkind=rust' "$WF"
   assert_output 1
   run grep -cE "TEST_IMAGE_KIND: \\$\\{\\{ (needs\\.image\\.outputs\\.fail-before-kind|steps\\.fix\\.outputs\\.kind) \\}\\}" "$WF"
   assert_output 2
@@ -614,8 +614,8 @@ print(steps["tag"].get("working-directory"), steps["build"].get("working-directo
 }
 
 @test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
-  uses=$(grep -cE "uses: \./(base/)?\.github/actions/(test-image|cargo-cache|notes-bin|fleet-bin)\$" "$WF")
-  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 9 ] || fail "want the rust restore and save, queue-bin-save's fleet-bin restore and save, the pick jobs' (one step, anchored), and the two pool handoffs' save and restore (notes-bin, fleet-bin-base)"
+  uses=$(grep -cE "uses: \./(base/)?\.github/actions/(test-image|cargo-cache|fleet-bin)\$" "$WF")
+  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 7 ] || fail "want the rust restore and save, queue-bin-save's fleet-bin restore and save, the pick jobs' (one step, anchored), and the pool handoff's save and restore (fleet-bin-base)"
   [ "$uses" -ge 12 ] || fail "want every job loading the image or the cargo cache counted, got $uses"
   run grep -c '^          registry: \${{ vars\.CI_REGISTRY }}$' "$WF"
   assert_output "$uses"
@@ -637,29 +637,57 @@ print(steps["tag"].get("working-directory"), steps["build"].get("working-directo
   assert_output "1"
 }
 
-# notes_bin_unlisted <wf> <tests dir>: a bats file with a case that skips without NOTES_BIN (the real
-# notes binary) that no NOTES_BIN step of <wf> names in its FILES. The fast tier skips those cases, so
-# an unlisted one runs nowhere: agent_queue_story_row.bats's end to end
-# case never ran in CI (ar-3030). It checks files, not cases: a new NOTES_BIN case its step's --filter
-# drops still runs nowhere, so name it to match that filter. tests/needs.sh reads the guard, as the picks
-# job does, in the file and the helpers it loads: a guard in a helper function counts only for its callers.
-notes_bin_unlisted() {
-  comm -23 <(cd "$2" && shopt -s nullglob && ./needs.sh notes */*.bats */*/*.bats) \
-    <(grep -oE 'NOTES_BIN=[^ ]+ FILES="[^"]+"' "$1" | sed -E 's/.*FILES="//; s/"$//' | tr ' ' '\n' | sort -u)
+# notes_bin_faults <wf> <tests dir>: why a bats case that skips without NOTES_BIN (the real notes binary)
+# would run nowhere, one a line: agent_queue_story_row.bats's end to end case once never ran in CI
+# (ar-3030). queue-bin builds notes and uploads it as test-bin; every fast shard downloads that before
+# its step and passes it as NOTES_BIN, so each such file runs once, in its shard. A file that needs it
+# outside the tiers the shards run is named. tests/needs.sh reads the guard, in the file and the helpers
+# it loads: a guard in a helper function counts only for its callers.
+notes_bin_faults() {
+  python3 -I - "$1" <<'PY'
+import sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+qb = jobs["queue-bin"]["steps"]
+if not any("cargo build --locked --manifest-path .local/src/notes-cli/Cargo.toml --features fixtures" in s.get("run", "") for s in qb):
+    print("queue-bin: builds no notes with its fixtures")
+if not any(s.get("uses", "").startswith("actions/upload-artifact@") and s["with"].get("name") == "test-bin"
+           and ".local/src/target/debug/notes" in s["with"].get("path", "") for s in qb):
+    print("queue-bin: uploads no notes as test-bin")
+got = False
+for s in jobs["fast"]["steps"]:
+    w = s.get("with") or {}
+    if s.get("uses") == "./.github/actions/queue-bin" and w.get("name") == "test-bin" and w.get("path") == ".local/src/target/debug":
+        got = True
+    if s.get("name") == "Fast tier shard":
+        if "tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES=" not in s.get("run", ""):
+            print("fast: the shard step passes no NOTES_BIN")
+        if not got:
+            print("fast: no test-bin download before the shard step")
+PY
+  (cd "$2" && shopt -s nullglob && ./needs.sh notes */*.bats */*/*.bats) | grep -vE '^(unit|integ)/' | sed 's/$/: outside the tiers the shards run/' || true
 }
 
-@test "every bats file with a case that needs the real notes is run by a NOTES_BIN step" {
-  run notes_bin_unlisted "$WF" "$BATS_TEST_DIRNAME/.."
+@test "every bats file with a case that needs the real notes runs in a fast shard, which has it" {
+  run notes_bin_faults "$WF" "$BATS_TEST_DIRNAME/.."
   assert_success
   assert_output ''
-  # Negative control: a NOTES_BIN file dropped from its step is named.
-  sed 's# integ/agent_queue/agent_queue_story_row.bats##' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
-  run notes_bin_unlisted "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/.."
-  assert_output 'integ/agent_queue/agent_queue_story_row.bats'
-  # Negative control: so is one whose guard is in a helper it loads (ar-11167).
-  sed 's# integ/inbox_triage/inbox_triage_vague.bats##' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
-  run notes_bin_unlisted "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/.."
-  assert_output 'integ/inbox_triage/inbox_triage_vague.bats'
+  # Negative controls: a shard step with no NOTES_BIN, a fast job that downloads no test-bin, and a
+  # queue-bin whose upload leaves notes out.
+  sed 's#tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES=#tests/docker.sh test-files FILES=#' "$WF" >"$BATS_TEST_TMPDIR/nobin.yml"
+  run notes_bin_faults "$BATS_TEST_TMPDIR/nobin.yml" "$BATS_TEST_DIRNAME/.."
+  assert_output 'fast: the shard step passes no NOTES_BIN'
+  sed '/^  fast:$/,/^  ui:$/ {/^      - &test-bin$/,/^          path: /d}' "$WF" | sed 's/^      - \*test-bin$/      - uses: .\/.github\/actions\/queue-bin\n        with:\n          name: test-bin\n          path: .local\/src\/target\/debug/' >"$BATS_TEST_TMPDIR/nodl.yml"
+  run notes_bin_faults "$BATS_TEST_TMPDIR/nodl.yml" "$BATS_TEST_DIRNAME/.."
+  assert_output 'fast: no test-bin download before the shard step'
+  sed '\#^            .local/src/target/debug/notes$#d' "$WF" >"$BATS_TEST_TMPDIR/noup.yml"
+  run notes_bin_faults "$BATS_TEST_TMPDIR/noup.yml" "$BATS_TEST_DIRNAME/.."
+  assert_output 'queue-bin: uploads no notes as test-bin'
+  # A file in a tier no shard runs is named (the ui tier runs on its own, with no NOTES_BIN).
+  mkdir -p "$BATS_TEST_TMPDIR/t/ui"
+  cp "$BATS_TEST_DIRNAME/../needs.sh" "$BATS_TEST_TMPDIR/t/"
+  printf '@test "a" {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >"$BATS_TEST_TMPDIR/t/ui/x.bats"
+  run notes_bin_faults "$WF" "$BATS_TEST_TMPDIR/t"
+  assert_output 'ui/x.bats: outside the tiers the shards run'
 }
 
 @test "needs.sh reads a helper's guard at any depth, with one .bash suffix (ar-11390)" {
@@ -1213,7 +1241,7 @@ print(*sorted(k for k in kinds if "${{" not in k), "")' "$WF")
   assert_output 0
   run grep -cE '^ +credentials: &registry-login$' "$WF"
   assert_output 1
-  [ "$(grep -cE '^ +credentials: \*registry-login$' "$WF")" -ge 2 ] || fail "want the other job containers (queue-bin-base, notes, ui, rust, fail-before) on the anchor"
+  [ "$(grep -cE '^ +credentials: \*registry-login$' "$WF")" -ge 2 ] || fail "want the other job containers (queue-bin-base, ui, rust, fail-before) on the anchor"
   # An empty password is "Unexpected value" at template time; the fallback keeps it non-empty.
   run grep -cE '^ +password: ' "$WF"
   assert_output 1
@@ -1243,8 +1271,8 @@ print(s["run"] if ok else "echo \"%s: the first step is %s, not the merge group 
   run python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 print(" ".join(n for n, j in jobs.items() if any(s.get("name") == "The merge group is still in the queue" for s in j.get("steps", []))))' "$WF"
-  assert_output 'fast ui rust queue-bin-save notes-bin notes lint'
-  for job in fast ui rust queue-bin-save notes-bin notes lint; do
+  assert_output 'fast ui rust queue-bin-save lint'
+  for job in fast ui rust queue-bin-save lint; do
     run run_group_alive "$job" 2
     assert_failure 1
     assert_output --partial 'refs/heads/gh-readonly-queue/main/pr-42-abc123 is gone'

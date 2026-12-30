@@ -42,7 +42,7 @@ DOCKER_NETWORK="${DOCKER_NETWORK:-none}"
 
 # The image comes in four sizes, the Dockerfile's stages: lean (no CI job loads it alone),
 # editors (lean plus bun and nvim: the fast shards and lint), rust
-# (editors plus the toolchain: the notes job) and full (plus chromium, tmux and fzf: the ui and
+# (editors plus the toolchain: queue-bin's builds) and full (plus chromium, tmux and fzf: the ui and
 # rust jobs, and every local run). A CI job takes the smallest stage that has what it runs, as its
 # job container or by TEST_IMAGE_KIND, because a node pulls and unpacks each stage its jobs take
 # (ar-5632). Each kind has its own tag, so its own cache entry and its own present check.
