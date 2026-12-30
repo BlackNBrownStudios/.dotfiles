@@ -282,10 +282,10 @@ impl ProjView {
         self.close(tv);
     }
 
-    /// `hub tab tasks <word>`: every project's rows, on the chip `word` names (`agents`, a flow
+    /// `hub tab tasks <word>`: every project's rows, on the chip `word` names (`open`, a flow
     /// target), else searched to it. A row's link opens on the default chip, which lists the row
-    /// an `id:=` term names (hub-core `Row::PIN`); any other search spans every owner, as
-    /// `Kind::Children`'s `&s=all` does on the web. `table` or no word leaves the rows as they are.
+    /// an `id:=` term names (hub-core `Row::PIN`); any other search spans every owner's
+    /// open rows, the tree chip. `table` or no word leaves the rows as they are.
     pub fn open_rows(&mut self, tv: &mut TaskView, word: &str) {
         let q = word.trim();
         if q.is_empty() || q == "table" {
@@ -302,7 +302,7 @@ impl ProjView {
         tv.table.view.state = if q.contains("id:=") {
             String::new()
         } else {
-            "all".into()
+            hub_core::tasks::TREE.into()
         };
         tv.table.view.q = q.to_string();
     }

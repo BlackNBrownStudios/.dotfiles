@@ -36,7 +36,7 @@
 // its panel, which stays under one screen, and its head stays at the panel's top once scrolled, and a repaint keeps its place; --control takes the
 // cap off and fails unless the check reports it.
 // The strip check (stripCheck): at 1400x900 and 1280px Tasks opens with its eleven state tiles on one row, none cut,
-// then the filter line, with no caption over them; at 900px and on a phone, where they scroll, the blocked tile leads and a
+// then the filter line, with no caption over them; at 900px and on a phone, where they scroll, the `on you` tile leads and a
 // repaint brings the lit tile into view; --control wraps them on the old 104px grid and fails unless that is reported.
 // The rail check (railCheck): at 420px and 360px each Flow rail entry keeps its count and name on one line; under
 // --control the items shrink in one row again and it fails unless that is reported.
@@ -45,10 +45,12 @@
 // tab with one reports it.
 // The row card check (rowCards; ui.md rule 9, web-kit .kb-rowcard): at phone width each tab's records are cards of their own,
 // one border each with a gap between, no box round them, the title at most two lines, the state pill at one place in
-// every card of a table, the facts on one line; a tapped card (openedCard) shows every filled column inside it, each under the last; --control takes the class off and fails unless every tab reports it.
+// every card of a table, the facts on one line, no two cards reading the same and no bare number among the facts; a tapped card (openedCard) shows every filled column inside it, each under the last; --control takes the class off and fails unless every tab reports it.
 // The caption check (captions): on every page of the height pass, at 1400px and at phone width, a line of muted text
 // outside a table is one row; what needs more is reference text and lives in the README. --control narrows every such
 // line and fails unless it is reported at both widths.
+// The look check (looks): on the same pages and widths, a fold's arrow sits on its heading's line and a warn or bad word
+// has a colour of its own. --control undoes both and fails unless each is reported.
 // The filter check (filters.mjs): at phone width the first record of Log, Home and Sessions is in the first screen, the
 // bar is one line and the sort, facets and window are only in the Filters sheet, which sorts, ticks and picks a window
 // on Log staying open; --control draws them in the bar again and fails unless that is reported.
@@ -108,7 +110,7 @@ const TABS = [
   { tab: "log", row: `#log-work ${DATA_ROW}` },
   { tab: "schedules", row: `#sched-body ${DATA_ROW}` },
   { tab: "costs", inner: "spend", row: `#costs-body ${DATA_ROW}` },
-  { tab: "releases", row: `#releases tr.jr` },
+  { tab: "releases", row: `#releases ${DATA_ROW}` },
   { tab: "settings", inner: "fleet", name: "settings-fleet", row: `#settings [data-in="fleet"] ${DATA_ROW}` },
   { tab: "settings", inner: "switches", name: "settings-switches", row: `#settings [data-in="switches"] ${DATA_ROW}` },
 ];
@@ -363,7 +365,7 @@ function rowCards({ row: selector, strip }) {
   for (const list of new Set([...document.querySelectorAll("#main button.kb-rowcard")].map((b) => b.parentElement))) lists.push([list, [...list.querySelectorAll(":scope > button.kb-rowcard")]]);
   for (const [table, all] of lists.filter(([t]) => shown(t))) {
     const rows = all.filter(shown);
-    const faults = new Set(), at = [];
+    const faults = new Set(), at = [], seen = new Set();
     const panel = table.closest(".panel");
     if (rows.length && panel && parseFloat(getComputedStyle(panel).borderTopWidth)) faults.add("a box is drawn round the cards");
     rows.forEach((tr, i) => {
@@ -374,6 +376,12 @@ function rowCards({ row: selector, strip }) {
       const cell = (role) => [...tr.querySelectorAll(`:scope > [data-role=${role}]`)].filter(shown);
       const [lead] = cell("lead"), [status] = cell("status"), facts = cell("glance");
       const lines = (e) => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight);
+      // A card names its record: its title and facts read apart from every other card's, and a number
+      // among the facts says what it counts.
+      const says = [lead, ...facts].filter((e) => e && !("empty" in e.dataset)).map((e) => e.textContent.trim().replace(/\s+/g, " ")).join(" | ");
+      if (says && seen.has(says)) faults.add(`two records read the same: "${says.slice(0, 60)}"`);
+      seen.add(says);
+      for (const e of facts) if (!("named" in e.dataset) && /^[\d.,]+$/.test(e.textContent.trim())) faults.add(`the fact ${e.dataset.label} is a bare number`);
       if (!lead) faults.add("a record has no title");
       else {
         if (!near(lead.getBoundingClientRect().left - box.left, 13)) faults.add("a title is not at the card's left edge");
@@ -405,6 +413,24 @@ function rowCards({ row: selector, strip }) {
   const first = [...document.querySelectorAll(selector)].find(shown);
   if (first && !first.matches(".kb-rowcard")) out.push("the first record is not a row card");
   return out;
+}
+
+// Runs in the page: each fold whose heading takes the line its arrow is on, and each warn or bad word its
+// class does not colour (it looks the same with the class off: ink, or a link's own colour).
+function looks() {
+  const main = document.querySelector("#main"), shown = (e) => e.getClientRects().length > 0;
+  const says = (e) => e.textContent.trim().replace(/\s+/g, " ").slice(0, 60);
+  const arrows = [...main.querySelectorAll("summary > h2")].filter((h) => shown(h) && !getComputedStyle(h).display.startsWith("inline")
+    && getComputedStyle(h.parentElement).display === "list-item" && getComputedStyle(h.parentElement).listStyleType !== "none");
+  const plain = [...main.querySelectorAll(":is(span, a):is(.warn, .bad)")].filter((e) => {
+    if (!shown(e) || e.parentElement.closest(".warn, .bad")) return false;
+    const cls = e.className, tone = getComputedStyle(e).color;
+    e.classList.remove("warn", "bad");
+    const bare = getComputedStyle(e).color;
+    e.className = cls;
+    return tone === bare;
+  });
+  return [...arrows.map((h) => `lone arrow over "${says(h)}"`), ...plain.map((e) => `no colour on ${e.className} "${says(e)}"`)];
 }
 
 // Runs in the page: each caption that takes more than one row. A caption is a block #main shows whose own text is drawn
@@ -439,6 +465,7 @@ function captions(skip) {
 // Not a caption: a table's cells, a KPI tile (its label and split wrap by design: ui.md rule 8), a closed fold, a log or
 // code block, a rendered document, a dialog.
 const CAPTION_SKIP = "table, .kb-tile, details:not([open]) > :not(summary), pre, .md, dialog";
+const LOOK_CONTROL_CSS = "summary > h2 { display: flex !important; } #main :is(.warn, .bad) { color: var(--ink) !important; }";
 const CAPTION_CONTROL_CSS = "#main :is(.muted, .cline) { max-width: 4ch !important; white-space: normal !important; }";
 
 // One page's height at a desktop size: the document's, or its tab element's when that scrolls
@@ -448,7 +475,7 @@ const CAPTION_CONTROL_CSS = "#main :is(.muted, .cline) { max-width: 4ch !importa
 // in a coalesced refresh that only warns, and then draws or not by which read lands first.
 async function heightOf(browser, spec, page0) {
   const { context, page, seen } = await openPage(browser, page0, DESK, false);
-  const result = { page: spec.name, big: !!spec.big, height: null, captions: [], errors: seen.errors };
+  const result = { page: spec.name, big: !!spec.big, height: null, captions: [], looks: [], errors: seen.errors };
   try {
     await page.goto(`${ORIGIN}/#${spec.hash}`, { waitUntil: "load" });
     await page.waitForLoadState("networkidle");
@@ -465,12 +492,13 @@ async function heightOf(browser, spec, page0) {
   await page.screenshot({ path: join(out, `tall-${spec.name.replace("/", "-")}.png`) }).catch((e) => seen.errors.push(`screenshot: ${e.message}`));
   // Last, since it resizes the page; a page that failed above has nothing to read.
   try {
-    if (control) await page.addStyleTag({ content: CAPTION_CONTROL_CSS });
+    if (control) await page.addStyleTag({ content: CAPTION_CONTROL_CSS + LOOK_CONTROL_CSS });
     for (const { width, height } of seen.errors.length ? [] : [DESK, VIEWPORT]) {
       await page.setViewportSize({ width, height });
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       const long = await page.evaluate(captions, CAPTION_SKIP);
       result.captions.push(...long.map((c) => `${width}px: ${c}`));
+      result.looks.push(...(await page.evaluate(looks)).map((l) => `${width}px: ${l}`));
       if (long.length && !control) await page.screenshot({ path: join(out, `caption-${spec.name.replace("/", "-")}-${width}.png`), fullPage: true });
     }
   } catch (e) {
@@ -488,7 +516,7 @@ async function heightOf(browser, spec, page0) {
 // padding and hairline, plus ROW_ROOM_PX. `css` is the --control breakage: the clamp of a long cell taken off,
 // which must be reported.
 const ROW_ROOM_PX = 1;
-const ROWS_CHECKED = [["home", "#home tr.jr"], ["sessions", "#ov-sessions tr.click"], ["releases", "#releases tr.jr"]];
+const ROWS_CHECKED = [["home", "#home tr.jr"], ["sessions", "#ov-sessions tr.click"], ["releases", `#releases ${DATA_ROW}`]];
 const ROWS_CONTROL_CSS = ".c2, .c12 { display: block !important; -webkit-line-clamp: unset !important; white-space: normal !important; max-width: 14ch !important; }";
 const PANEL_CONTROL_CSS = ".tbl-body > .panel.kb-scroll { max-height: none !important; overflow-y: visible !important; }";
 async function panelCheck(browser, page0, css) {
@@ -583,7 +611,7 @@ async function stripCheck(browser, page0, css) {
         return { over, lead, seen: lit.left >= box.left - 1 && lit.right <= box.right + 1 };
       });
       if (v.over <= 0) errors.push(`${tag}: Tasks' state tiles fit, so the narrow probe proves nothing`);
-      if (v.lead !== "warn") errors.push(`${tag}: the blocked tile does not lead Tasks' state tiles`);
+      if (v.lead !== "warn") errors.push(`${tag}: the on you tile does not lead Tasks' state tiles`);
       if (!v.seen) errors.push(`${tag}: a repaint leaves the lit state tile out of view`);
     } catch (e) {
       errors.push(`${tag}: ${e.message.split("\n")[0]}`);
@@ -1068,7 +1096,7 @@ async function main() {
   if (!control && panelErrors.length) fail.push(`table panel check, ${panelErrors.length} error(s)`);
   else if (!control && !wide) console.log(`panel ok: Flow's table pages ${pageRows("flow/state")} items and scrolls them inside its panel under one screen at ${DESK.width}x${DESK.height}, its head pinned, a repaint keeping its place`);
   if (!control && stripErrors.length) fail.push(`state tile strip check, ${stripErrors.length} error(s)`);
-  else if (!control && !wide) console.log(`strip ok: Tasks' state tiles sit on one row, none cut, at ${DESK.width}px and ${WIDE.width}px, with no caption over them; where they scroll, the blocked tile leads and the lit one is in view`);
+  else if (!control && !wide) console.log(`strip ok: Tasks' state tiles sit on one row, none cut, at ${DESK.width}px and ${WIDE.width}px, with no caption over them; where they scroll, the on you tile leads and the lit one is in view`);
   if (!control && railErrors.length) fail.push(`rail check, ${railErrors.length} error(s)`);
   else if (!control && !wide) console.log(`rail ok: Flow's rail shows each stage's count and name on one line, its sublines under them, at ${RAIL_WIDTHS.join("px and ")}px`);
   if (!control && rowErrors.length) fail.push(`row height check, ${rowErrors.length} error(s)`);
@@ -1087,6 +1115,12 @@ async function main() {
   if (control && capMissed.length) fail.push(`control caption not reported at ${capMissed.map((v) => `${v.width}px`).join(" and ")}`);
   if (!control && capErrors.length) fail.push(`caption check, ${capErrors.length} caption(s) longer than one row`);
   else if (!control) console.log(`captions ok: every muted line outside a table on ${heights.length} pages is one row at ${DESK.width}px and ${VIEWPORT.width}px`);
+  const lookErrors = heights.flatMap((h) => h.looks.map((l) => `${h.page} ${l}`));
+  if (!control) for (const e of lookErrors) console.log(`LOOK ${e}`);
+  const lookMissed = ["lone arrow", "no colour"].filter((k) => !lookErrors.some((e) => e.includes(`: ${k} `)));
+  if (control && lookMissed.length) fail.push(`control look fault not reported: ${lookMissed.join(" and ")}`);
+  if (!control && lookErrors.length) fail.push(`look check, ${lookErrors.length} fault(s)`);
+  else if (!control) console.log(`looks ok: every fold's arrow is on its heading's line and every warn or bad word is coloured on ${heights.length} pages`);
   const unmeasured = heights.filter((h) => h.errors.length || h.height == null);
   if (unmeasured.length) fail.push(`height not measured on ${unmeasured.map((h) => h.page).join(", ")}`);
   const tall = heights.filter((h) => h.height > budget);

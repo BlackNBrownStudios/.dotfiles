@@ -23,6 +23,11 @@ impl Outcomes {
     pub fn get(&self, sid: &str) -> Option<Value> {
         self.0.get(sid).and_then(|t| json::parse(t))
     }
+
+    /// Each session's id and newest row, in session id order.
+    pub fn rows(&self) -> impl Iterator<Item = (&String, &String)> {
+        self.0.iter()
+    }
 }
 
 /// An item's session ids: `(.sessions // "") | split(" ") | map(select(. != ""))`.

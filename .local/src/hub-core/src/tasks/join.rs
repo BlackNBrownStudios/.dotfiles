@@ -19,7 +19,7 @@ use super::{Feed, Row};
 use crate::display::Shown;
 use crate::intake_review::Line;
 use crate::queue::{Candidate, Item, State};
-use agent_core::board_count::row_key;
+use agent_core::board_count::{row_key, WORKING};
 
 /// The label vocabulary of a task, one name each, as a query key (`stage:running`): the columns
 /// `tasks::Row` answers that name a label. Any other tag stays `tag:<x>`.
@@ -148,9 +148,33 @@ fn put_candidate(r: &mut Row, cands: &HashMap<(String, String), &Candidate>) {
     let (Some(p), Some(id)) = (r.project.as_deref(), r.id.as_deref()) else {
         return;
     };
-    let Some(c) = cands.get(&row_key(p, id)) else {
-        return;
+    if let Some(c) = cands.get(&row_key(p, id)) {
+        ranked(r, c);
+    }
+}
+
+/// A candidate as the board row it ranks, for a reader that has the snapshot and no feed (the hub
+/// TUI's backlog fold).
+pub fn candidate_row(c: &Candidate) -> Row {
+    let mut r = Row {
+        profile: c.profile.clone(),
+        project: Some(c.project.clone()).filter(|p| !p.is_empty()),
+        owner: Some(c.owner.clone()).filter(|o| !o.is_empty()),
+        id: Some(c.key.clone()).filter(|k| !k.is_empty()),
+        title: Shown::title(&c.title()),
+        priority: c.priority.clone(),
+        raw_line: c.raw_line.clone(),
+        stage: "backlog".into(),
+        state: "open".into(),
+        ..Row::default()
     };
+    ranked(&mut r, c);
+    r
+}
+
+/// What a candidate adds to its row: why it ranks there, the verdict, its blocks, its rank and how
+/// it would start.
+fn ranked(r: &mut Row, c: &Candidate) {
     r.why = (!c.why.is_empty()).then(|| c.why.clone());
     r.verdict = Some(c.verdict.clone()).filter(|s| !s.is_empty());
     r.blocked = c.blocked.clone();
@@ -302,9 +326,9 @@ pub const SOURCED: [&str; 3] = ["inbox", "backlog", "done"];
 /// feed's local day. None for an id that is no stage.
 pub fn preset(stage: &str, today: &str) -> Option<String> {
     Some(match stage {
-        // The agent rows nothing has picked up (`Totals::board`'s `not_started`), one that cannot
-        // start yet included; never one a `run:` marker says is doing with no live item behind it.
-        "backlog" => "stage:backlog owner:agent -state:doing".to_string(),
+        // The agent rows with no queue item, one that cannot start yet included; never one its
+        // sheet marks as worked with no live item behind it.
+        "backlog" => format!("stage:backlog owner:agent -state:{WORKING}"),
         "done" => format!("stage:done closed:{today}"),
         "active" => ACTIVE.map(|s| format!("stage:{s}")).join(" "),
         s if PRESET_STAGES.contains(&s) => format!("stage:{s}"),
@@ -742,10 +766,10 @@ mod tests {
         let f = feed(vec![board("ar-1", "open"), board("ar-2", "open")], vec![]);
         let items = [item("a", State::Running, Some("ar-2"))];
         let rows = run(&f, &items, &[line("- x")], &[]);
-        let v = View::new::<Row>("stage:running", "all", "", "");
+        let v = View::new::<Row>("stage:running", "", "", "");
         let keys: Vec<String> = v.apply(&rows).iter().map(|r| r.key()).collect();
         assert_eq!(keys, ["ar-2"]);
-        let v = View::new::<Row>("stage:inbox", "all", "", "");
+        let v = View::new::<Row>("stage:inbox", "", "", "");
         assert_eq!(v.apply(&rows).len(), 1);
     }
 

@@ -271,10 +271,4 @@ pub fn s(x: impl ToString) -> String {
     x.to_string()
 }
 
-/// The stdout a verb prints, written whole: a closed pipe is no error.
-pub fn out(text: &str) {
-    use std::io::Write;
-    let mut o = std::io::stdout().lock();
-    let _ = o.write_all(text.as_bytes());
-    let _ = o.flush();
-}
+pub(crate) use crate::out;

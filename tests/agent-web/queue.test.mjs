@@ -63,7 +63,7 @@ const HELD = "held by human since Dec 01 10:00 until Dec 01 14:00: verify (kblab
 const state = (chip) => ({ tab: "flow", state: chip, section: "state" });
 const nodes = (over = {}) => [
   node("inbox", "inbox", { count: "1", table: { tab: "flow", state: "", section: "inbox" } }),
-  node("backlog", "agent board", { count: "312", to: { tab: "tasks", state: "agents", section: "" }, table: { tab: "flow", state: "", section: "candidates" } }),
+  node("backlog", "agent board", { count: "312", to: { tab: "tasks", state: "open", section: "" }, table: { tab: "flow", state: "", section: "candidates" } }),
   node("queued", "up next", { count: "272", hot: true, tone: "warn", word: "past bound", subs: [{ text: sh("note", "past bound"), to: null, hot: true }, { text: sh("note", "23 ready"), to: null, hot: false }], facts: [{ label: sh("chip", "Age"), value: sh("note", "p90 23m, oldest 23m, limit 7h") }, { label: sh("chip", "Wait median"), value: sh("note", "12m") }], table: state("ready") }),
   node("running", "running", { count: "9", subs: [{ text: sh("note", "7 parked"), to: { tab: "flow", state: "running", section: "state" }, hot: false }], problems_n: 11, problems: [{ time: "01:16", subject: sh("name", "ucp-412"), kind: "failed", n: 1, why: sh("note", "died"), text: sh("note", "01:16 ucp-412 failed died"), item: "ucp-412" }, { time: "00:01", subject: sh("name", "a line"), kind: "refused", n: 1, why: sh("note", "no"), text: sh("note", "00:01 a line refused no"), item: null }],
     moves: [{ id: "requeue", kind: "loop", label: sh("name", "requeue"), count: 64, path: "running -> up next", to: "queued", switch: "dispatch", held: true },
@@ -369,7 +369,7 @@ test("Stats reads the stages and the lanes and none of Work's panels; Work reads
 });
 
 // hub_core::tasks::Row's COLUMNS, in its order. The server sends them all; the page draws the
-// ones its state labels (queue.js Q_COLS, CAND_COLS; triage.js TRI_COLS), in this order.
+// ones its state labels (queue.js Q_COLS; triage.js TRI_COLS), in this order.
 const QCOLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "owner", "id", "version", "size", "tier", "since", "text", "profile", "tag", "rows", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished"];
 const col = (key, sort = null, next = [key, "desc"]) => ({ key, sort, next_sort: next[0], next_dir: next[1] });
 // The shape hub_core::table::Summary serializes to for the one table: no chips (the rail picks the
@@ -775,22 +775,45 @@ test("a link to a finished item opens it alone over the table, and keeps the URL
   } finally { reply = {}; }
 });
 
-// The shape agent-web's /api/tasks/backlog sends: hub_core::table's Summary over the agent
-// board's open rows and the first page of them, tasks rows with dispatch's ranking joined on
-// (`order`, `start`, `why`, `blocked`), with its pager.
+// The shape agent-web's /api/tasks/backlog sends: the page hub_core::flow::backlog::section
+// describes over the agent board's open rows, tasks rows with dispatch's ranking joined on
+// (`order`, `start`, `why`, `blocked`), its table hub_core::table's Summary with its pager.
 // The backlog's row 1 by its address (queue.js qCandId), as its verbs name it; and as a pattern.
 const K2 = "home:agent:trader:- [ ] cand 2 #id/ar-2", K2RE = K2.replace(/[[\]]/g, "\\$&");
-const cand = (n, o = {}) => ({ key: `ar-${n}`, stage: "backlog", order: n, id: `ar-${n}`, title: { role: "title", text: `cand ${n}` }, project: "p", profile: "home", owner: "agent", raw: `- [ ] cand ${n} #id/ar-${n}`, why: sh("note", "focus"), start: "auto", held: false, priority: "normal", blocked: [], ...o });
-const cands = (o = {}) => ({
-  stage: "backlog",
-  rows: [cand(1), cand(2, { project: "trader", priority: "urgent", blocked: [sh("note", "no worker covers trader"), sh("note", "judge: skip, too big")] })],
-  table: { q: "", state: "", sort: "", dir: "", total: 41, shown: 41, pager: { page: 1, pages: 2, per: 30 }, legend: sh("note", "clear: a worker takes it"),
-    states: [{ name: "all", n: 41 }, { name: "clear", n: 30 }, { name: "blocked", n: 11, tone: "warn" }],
-    columns: QCOLS.map((k) => col(k)),
-    facets: [{ key: "blocked", on: [], clear: "", values: [{ value: "judge: skip", n: 9, pct: 50, on: false, q: 'blocked:"judge: skip"' }] }],
-    links: [{ project: "#projects/p" }, { project: "#projects/trader" }] },
-  auto: 2, urgent_blocked: 1, uncovered: ["trader"], as_of: "10:20", ...o,
-});
+const cand = (n, o = {}) => ({ order: n, id: `ar-${n}`, title: `cand ${n}`, project: "p", profile: "home", owner: "agent", raw: `- [ ] cand ${n} #id/ar-${n}`, why: "focus", start: "auto", held: false, priority: "normal", blocked: [], ...o });
+const candRows = () => [cand(1), cand(2, { project: "trader", priority: "urgent", blocked: ["no worker covers trader", "judge: skip, too big"] })];
+const CAND_COLS = [["order", "#", true], ["project", "project"], ["id", "key"], ["title", "task", false, 30], ["start", "start"], ["why", "why"], ["blocked", "blocked"]]
+  .map(([key, name, num, flex]) => ({ key, name, ...(num && { num }), ...(flex && { flex }) }));
+// A row's cells as backlog.rs `cells` builds them: its start cell carries the board's address.
+const candCells = (c) => [
+  { v: String(c.order) }, { v: c.project, href: `#projects/${c.project}` }, { v: c.id }, { v: c.title },
+  { v: c.start, ...(c.held ? { tone: "warn" } : { tone: "ok" }), ctl: { ctl: "cand", target: "", board: { profile: c.profile, project: c.project, owner: c.owner, raw: c.raw, id: c.id, priority: c.priority, held: c.held } } },
+  { v: c.why, tone: "dim" },
+  { v: c.blocked.length ? "" : "-", more: c.blocked.map((b) => ({ text: sh("note", b), tone: c.priority === "urgent" ? "bad" : "warn" })) },
+];
+const candLine = (text, tone) => ({ kind: "line", runs: [{ text: sh("note", text), tone }] });
+const cands = (o = {}) => {
+  const c = {
+    rows: candRows(), auto: 2, urgent_blocked: 1, uncovered: ["trader"], as_of: "10:20",
+    table: { q: "", state: "", sort: "", dir: "", total: 41, shown: 41, pager: { page: 1, pages: 2, per: 30 }, legend: sh("note", "clear: a worker takes it"),
+      states: [{ name: "all", n: 41 }, { name: "clear", n: 30 }, { name: "blocked", n: 11, tone: "warn" }],
+      columns: QCOLS.map((k) => col(k)),
+      facets: [{ key: "blocked", on: [], clear: "", values: [{ value: "judge: skip", n: 9, pct: 50, on: false, q: 'blocked:"judge: skip"' }] }],
+      links: [] },
+    ...o,
+  };
+  const parts = [
+    ...(c.urgent_blocked ? [candLine(`${c.urgent_blocked} urgent blocked`, "warn")] : []),
+    ...(c.uncovered.length ? [candLine(`Worked on today, and no worker covers a row: ${c.uncovered.join(", ")}`, "warn")] : []),
+    { kind: "keys", keys: "p promotes the selected row" },
+    { kind: "table", pre: "c", id: "qc", hint: "search, or project:dotfiles", view: c.table, cols: CAND_COLS, rows: c.rows.map((r) => ({ cells: candCells(r) })), empty: sh("note", "No open board row to start.") },
+  ];
+  const head = { name: sh("note", "Candidates"), count: `${c.auto} auto`, tone: c.urgent_blocked ? "warn" : "plain", says: sh("note", `as of ${c.as_of}`), fold: { key: "candidates", hotkey: "C" } };
+  return { stage: "backlog", errors: [], page: [{ id: "candidates", head, parts }] };
+};
+// The drawn start cell (its board verbs) of shown row `i`, and of a row `c` alone.
+const startCell = (i) => run(`viewCell(qCandTbl(qcd.data).rows[${i}].cells[4], {})`);
+const cellOf = (c, i) => run(`viewCell(${JSON.stringify(candCells(c)[i])}, {})`);
 
 test("the inbox's panel is the waiting lines with their triage, and no queue table", () => {
   load(data, {}, "");
@@ -815,22 +838,22 @@ test("the agent board's panel is the Candidates table: urgent blocked a warn lin
     const h = draw();
     assert.match(h, /<h3 class="sec">agent board <span class="n">312<\/span><\/h3>/);
     assert.doesNotMatch(h, /id="qt-q"/, "the queue's table is not drawn under the backlog");
-    assert.match(h, /<div id="qc-fold">.*<div class="cline warn">1 urgent blocked<\/div>/s);
-    assert.match(h, /<div class="cline warn">Worked on today, and no worker covers a row: trader<\/div>/);
-    assert.match(h, /<b>auto<\/b> 2, <b>as of<\/b> 10:20/);
+    assert.match(h, /<div id="qc-fold">.*<span class="warn">1 urgent blocked<\/span>/s);
+    assert.match(h, /<span class="warn">Worked on today, and no worker covers a row: trader<\/span>/);
+    assert.match(h, /<div class="cline muted">2 auto, as of 10:20<\/div>/);
     assert.match(h, /<div data-tbl="c">.*id="qc-q"/s, "its bar sits in its own block, so its keys are c-prefixed");
     assert.match(h, /<button class="kb-tile" data-tone="warn" data-ts="blocked"><span class="tl">blocked<\/span><span class="tv">11<\/span><\/button>/);
     for (const c of ["order", "project", "id", "title", "start", "why", "blocked"]) assert.match(h, new RegExp(`data-tsort="${c}"`), `${c} sorts`);
-    assert.match(h, /<a class="tl" href="#projects\/trader">trader<\/a>/);
-    assert.match(h, /<span class="cchip bad">judge: skip, too big<\/span>/);
+    assert.match(h, /<a href="#projects\/trader">trader<\/a>/);
+    assert.match(h, /<span class="bad">judge: skip, too big<\/span>/);
     assert.match(h, new RegExp(`<button class="btn sm" data-cact="start" data-k="${K2RE}" data-pending="cand:start:home:agent:trader:[^"]*">Start</button> <button class="btn sm" data-cact="promote" data-k="${K2RE}" data-pending="[^"]*">Sooner</button> <button class="btn sm" data-cact="demote" data-k="${K2RE}" data-pending="[^"]*">Later</button> <select data-cprio="${K2RE}" title="priority" data-pending="[^"]*">`), "the backlog's verbs, in its registry order, name the row by its address");
-    assert.match(h, /<span class="cchip bad">no worker covers trader<\/span>/, "an urgent row's blocks are bad");
-    assert.doesNotMatch(run(`qCandRow(${JSON.stringify(cand(4, { blocked: [sh("note", "x")] }))}, {})`), /cchip bad/, "the control: a normal row's are warn");
+    assert.match(h, /<span class="bad">no worker covers trader<\/span>/, "an urgent row's blocks are bad");
+    assert.match(cellOf(cand(4, { blocked: ["x"] }), 6), /<span class="warn">x<\/span>/, "the control: a normal row's are warn");
     assert.match(h, /<span class="muted" aria-live="polite">rows 1-30 of 41<\/span><\/nav>/, "the pager sits under the rows");
     assert.doesNotMatch(run(`qcd.data = ${JSON.stringify(cands({ urgent_blocked: 0 }))}; qCandFold()`), /urgent blocked/, "the control: no blocked urgent row, no line");
     assert.match(run("qcd.data = null; qcd.err = 'boom'; qCandFold()"), /^<div class="kb-card err">Candidates not read: boom<\/div>$/);
     assert.match(run("qcd.err = null; qCandFold()"), /Reading candidates\.\.\./);
-    const held = run(`qCandRow(${JSON.stringify(cand(3, { held: true }))}, {})`);
+    const held = cellOf(cand(3, { held: true }), 4);
     assert.doesNotMatch(held, /data-cact="start"/, "a held row does not start, as the board's own row says");
     assert.match(held, /data-cact="promote"/);
   } finally { run("qcd.data = null; qcd.err = null; qfl.node = null"); }
@@ -895,9 +918,9 @@ test("a board verb posts for the row its board address names, when another row s
   try {
     // Negative control: two rows can share a rank and an id (one board's row on two sheets), so
     // neither names a row; its board address does.
-    const d = cands();
-    Object.assign(d.rows[0], { order: d.rows[1].order, id: d.rows[1].id, key: d.rows[1].key });
-    run(`qcd.data = ${JSON.stringify(d)}`);
+    const r = candRows();
+    Object.assign(r[0], { order: r[1].order, id: r[1].id });
+    run(`qcd.data = ${JSON.stringify(cands({ rows: r }))}`);
     fire("click", { type: "click", target: { id: "", dataset: { cact: "start", k: K2 }, closest: () => null } });
     await settle();
     assert.match(posted[0], /^\/api\/action\/board-write /);
@@ -923,8 +946,8 @@ test("a priority picked on a candidate shows at once, holds over re-reads from b
   // The board as notes has it: a write rewrites the row's priority and with it its raw.
   let board = "high";
   const served = (p) => cands({ rows: [cand(1), cand(2, { project: "trader", priority: p, raw: raw(p) })] });
-  const shown = () => run("qcd.data.rows[1]");
-  const selected = () => run("qCandRow(qcd.data.rows[1], {})").match(/<option selected>(\w+)/)[1];
+  const shown = () => run("qCandBoards(qcd.data)[1]");
+  const selected = () => startCell(1).match(/<option selected>(\w+)/)[1];
   posted = [];
   reply = (url) => {
     if (!url.startsWith("/api/action/board-write")) return url.startsWith("/api/tasks/backlog") ? served(beforeWrite(url) ? "high" : board) : data;
@@ -948,7 +971,7 @@ test("a priority picked on a candidate shows at once, holds over re-reads from b
       assert.equal(shown().raw, raw(to), "the row's address is the one the server answered");
     }
     // Negative control: the re-read from before the writes is the old row, so only the held write shows the new one.
-    assert.equal(served("high").rows[1].priority, "high");
+    assert.equal(served("high").page[0].parts.at(-1).rows[1].cells[4].ctl.board.priority, "high");
     beforeWrite = () => false;
     await run("qcd.refresh()");
     assert.equal(shown().priority, "high", "a read from after the writes shows the server's row");
@@ -966,16 +989,16 @@ test("Drop asks why before it posts, and posts nothing without one", async () =>
     fire("click", { type: "click", target: { id: "", dataset: { cact: "drop", k: K2 }, closest: () => null } });
     await settle();
     assert.deepEqual(posted, [], "the first press only asks");
-    assert.match(run("qCandRow(qcd.data.rows[1], {})"), new RegExp(`<input data-cdropwhy="${K2RE}" value="" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="${K2RE}" data-pending="cand:drop:[^"]*">Drop</button>`));
+    assert.match(startCell(1), new RegExp(`<input data-cdropwhy="${K2RE}" value="" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="${K2RE}" data-pending="cand:drop:[^"]*">Drop</button>`));
     const go = () => fire("click", { type: "click", target: { id: "", dataset: { cdropgo: K2 }, closest: () => null } });
     go();
     await settle();
     assert.deepEqual(posted, [], "NEGATIVE CONTROL: no why, no post");
     assert.equal(run("qcd.msg"), "Say why it is dropped.");
     fire("input", { type: "input", target: { dataset: { cdropwhy: K2 }, value: " stale " } });
-    assert.match(run("qCandRow(qcd.data.rows[1], {})"), new RegExp(`data-cdropwhy="${K2RE}" value=" stale "`), "a redraw keeps what was typed");
-    run("qcd.data.rows.reverse()");
-    assert.doesNotMatch(run("qCandRow(qcd.data.rows[1], {})"), /data-cdropwhy/, "a re-read that re-ranks the rows leaves the drop box on its own row");
+    assert.match(startCell(1), new RegExp(`data-cdropwhy="${K2RE}" value=" stale "`), "a redraw keeps what was typed");
+    run("qCandTbl(qcd.data).rows.reverse()");
+    assert.doesNotMatch(startCell(1), /data-cdropwhy/, "a re-read that re-ranks the rows leaves the drop box on its own row");
     go();
     await settle();
     assert.deepEqual(JSON.parse(posted[0].slice(posted[0].indexOf(" ") + 1)), { verb: "drop", why: "stale", profile: "home", project: "trader", owner: "agent", raw: "- [ ] cand 2 #id/ar-2" });

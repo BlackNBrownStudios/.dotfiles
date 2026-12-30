@@ -9,12 +9,12 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 /// `text` added to the end of `path`, which is created when it is not there.
-pub fn append(path: &Path, text: &str) -> std::io::Result<()> {
+pub fn append(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
     fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)?
-        .write_all(text.as_bytes())
+        .write_all(text.as_ref())
 }
 
 /// `touch`: the file exists after it, created empty when missing, and its mtime is now.

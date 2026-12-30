@@ -13,11 +13,11 @@ fn a_snapshot_reads_as_a_state_not_a_bare_flag() {
 use crate::table::View;
 
 /// The tab with no queue items: the joins these tests pin need none.
-fn read(runner: &dyn Runner) -> Releases {
+pub(super) fn read(runner: &dyn Runner) -> Releases {
     super::read(runner, &[])
 }
 
-struct Fake(Result<String, String>);
+pub(super) struct Fake(pub(super) Result<String, String>);
 impl Runner for Fake {
     fn run(&self, argv: &[String]) -> Result<String, String> {
         assert_eq!(argv[..3], ["release-state", "show", "--json"]);
@@ -85,7 +85,7 @@ fn a_host_with_no_snapshot_has_no_badge_and_a_broken_read_still_says_so() {
     assert!(channels(&broken, "game").unwrap_err().contains("jq"));
 }
 
-fn row(project: &str, id: &str, status: &str) -> serde_json::Value {
+pub(super) fn row(project: &str, id: &str, status: &str) -> serde_json::Value {
     serde_json::json!({
         "project": project, "id": id, "channel": "prod", "where": null, "implicit": false,
         "tag": null, "pinned": {"value": "v2", "source": "m"},
@@ -94,7 +94,7 @@ fn row(project: &str, id: &str, status: &str) -> serde_json::Value {
     })
 }
 
-fn snapshot(rows: Vec<serde_json::Value>) -> Fake {
+pub(super) fn snapshot(rows: Vec<serde_json::Value>) -> Fake {
     Fake(Ok(
         serde_json::json!({ "generated_epoch": 100, "rows": rows }).to_string(),
     ))

@@ -1,7 +1,7 @@
 agent-queue - the one intake for agent work, and the only writer of its store.
 
   add [--project p] [--mode oneshot|plan|job [--run "<runner> [args]"]] [--priority urgent|high|normal|low] [--tags "t1 t2"]
-      [--weight heavy|light] [--after slug|row-id|outbox/<slug>[,...]] [--from human|session|shepherd|canary|trainee|research:<facet>|auto:<filer>|item:<slug>|ask:<id>|board:<project>:<key>] [--agent claude] [--slug s] [--title t]
+      [--weight heavy|light] [--after slug|row-id|outbox/<slug>[,...]] [--from human|session|shepherd|trainee|research:<facet>|auto:<filer>|item:<slug>|ask:<id>|board:<project>:<key>] [--agent claude] [--slug s] [--title t]
       [--row <code>-<N>] [--takes <id>[,...]] [--pr <owner>/<repo>#<N>] [--epic <code>-<N>] [--want <channel>] [--why <reason>] [--running [--session s]] [--repeat] [task...]    the task from args, or stdin when there are none
       --running with no --from or --want is from item:<$AGENT_QUEUE_ITEM> in a queue item's session, from session in any
       other Claude session, and from human only at a terminal; a hand session records the human's own want with --want human.
@@ -145,14 +145,14 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       move <slug> review of a queued item no session worked (no session: or sessions:, not a job) is refused: claim it first, so its PR has an owner (ar-11963)
       --end records why a run ended (end_reason:), one of END_REASONS (lib/end-reasons.sh). An
       UNRATED_ENDS one is not the model's doing, so the run's model-lane outcome is filed unrated, that end its cause.
-      A failed close with no --end and no end_reason on the item records `failed` (a canary's: none, its oracle is its cause), so every failed run says how it ended (ar-8501, ar-9764); `stopped` is reap's, a run that ended without closing its item (ar-11268).
+      A failed close with no --end and no end_reason on the item records `failed`, so every failed run says how it ended (ar-8501, ar-9764); `stopped` is reap's, a run that ended without closing its item (ar-11268).
       --cause (a requeue) tells the run's outcome why it went back, one of MOVE_CAUSES (lib/end-reasons.sh); an
       UNRATED_CAUSES one (a green PR handed to a lander, a lost host) files it unrated. Every outcome carries a cause.
       A close stamps the item's landing verdict, outcome: landed, no-pr, unrated, failed or cancelled (fleet src/queue/outcome.rs),
       the one field every reader counts; a set on a done item stamps it again.
   backfill-outcome [--days N] [--dry-run]    stamp outcome: on the done items of the last N days (30) that lack it or disagree
   backfill-briefs [--dry-run | --check]    each open agent row with no brief gets the brief of the item that worked it, and an open
-      item with no row (not a job, a board row's, canary, trainee, auto:epics or ask:, nor one whose row intake decides, intake:) gets a story row with its brief: the row is the one record of a brief
+      item with no row (not a job, a board row's, trainee, auto:epics or ask:, nor one whose row intake decides, intake:) gets a story row with its brief: the row is the one record of a brief
   link <slug> <board>:<id> [profile=<p>] [owner=<o>] [--free]   give an item with no row its filed or named row and mark the row by the item's state (triage's link_item, agent-land's Task: link); refused when it has a row, and with --free (route) when another active item works the row
   edit <slug> [task...]    replace a queued item's task (the brief its session gets) and its board row's brief, from args or stdin
   comment <slug> [--by <author>] [text...]    add a dated line to an active item's `## Comments` block, from args or stdin: its next run

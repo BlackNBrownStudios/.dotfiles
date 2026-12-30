@@ -41,7 +41,7 @@ A node is a pipeline state with a `chip`: inbox, backlog, up next (`queued`), ru
 | Element | Question (pipeline) | Field and writer | Refresh | Pain it shows |
 |---|---|---|---|---|
 | Inbox count | Where does a new line wait until intake routes it? | the board feed's `inbox.total` through `hub-core/src/flow.rs Board`, one of `hub-core/src/tasks/join.rs SOURCED` | 30 s (the kept feed) | A pile intake does not route |
-| Backlog count | Which filed rows wait on the agent board for promote to move them to up next? | the board feed's `totals.board` through `hub-core/src/flow.rs Board` | 30 s (the kept feed) | The Blocked fact names why; `?` when dispatch's record is old |
+| Backlog count | How many rows are open on the agent board, and how many start next? | the board feed's `totals.board` through `hub-core/src/flow.rs Board` | 30 s (the kept feed) | The Waits fact names why; `?` when dispatch's record is old |
 | Up next count | Which items can dispatch start as soon as there is room? | the table total, `hub-core/src/tasks/join.rs stage_counts` over the agent-queue items nothing holds | 60 s | Which ones a cause holds: the node's sublines are the last pass's `held` by cause, top `CAUSE_SUBS` (ar-10156; before it, the 9 gate holds and 3 memory holds of 2026-12-17 did not show here) |
 | Running count | Which sessions are working now, and how old is the oldest? | `stage_counts` | 60 s | Volume only. ar-10121, 9 h with no PR, showed nowhere: no per-size run budget exists yet to call one past it (P4 left it to a follow-up) |
 | On a PR count | Which items wait for their PR to merge, and why do they fail to land? | `stage_counts`; the sublines in its panel name the land failures by cause and link the oldest PR | 60 s | 20 waiting PRs with 19 fast-tier land failures now read as "failed checks: fast tier 19" |
@@ -111,7 +111,7 @@ Picking a node or link opens its panel head on Work (`agent-web/static/flow.js r
 |---|---|---|---|---|
 | Stage table | Which items sit in this stage? | `/api/tasks/<stage>`, the same list the count comes from | 60 s | Each item, sortable by age |
 | Lanes fold | How long has each item sat? | On Stats, under the figures: `hub-core/src/flow/lanes.rs lanes` via `agent-web/src/flow_lanes.rs get_lanes`, read only while Stats shows | 60 s | The oldest items per stage |
-| Backlog candidates | What would promote pick next? | `fleet-dispatch suggest --write` | 1 h cache | none for stalls; a planning view |
+| Backlog candidates | What would promote pick next? | `fleet-dispatch suggest --write`, described once by `hub-core/src/flow/backlog.rs section` and drawn by both hubs: agent-web over the board-joined rows (`agent-web/src/tasks.rs staged`), the hub TUI over the snapshot's own (`hub-core/src/tasks/join.rs candidate_row`) | 1 h cache | none for stalls; a planning view |
 
 ## Reading a stall: 2026-12-17
 

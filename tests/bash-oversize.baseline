@@ -30,8 +30,6 @@
 .local/bin/agent-mqtt-publish 392
 .local/bin/agent-propose 196
 .local/bin/agent-request 161
-.local/bin/agent-sms 145
-.local/bin/agent-voice 107
 .local/bin/agent-web-exit 91
 .local/bin/ask-resume 134
 .local/bin/ask-sweep 206
@@ -60,7 +58,6 @@
 .local/bin/git-store-fsck 71
 .local/bin/hub-figure 75
 .local/bin/knowledge-retired 61
-.local/bin/lessons 596
 .local/bin/machine-mode 142
 .local/bin/notes-roll 165
 .local/bin/notes-version-summary 208
@@ -71,7 +68,6 @@
 .local/bin/project-stage-check 801
 .local/bin/project-timeline 140
 .local/bin/provider-status 154
-.local/bin/quarantine-expiry 200
 .local/bin/repo-layout-check 77
 .local/bin/research-pick 157
 .local/bin/runner-host-dark 50
@@ -82,16 +78,11 @@
 .local/bin/skill-drift 462
 .local/bin/store-sync 858
 .local/bin/store-sync-age 96
-.local/bin/termux-fleet-onboard 129
-.local/bin/termux-lease 91
 .local/bin/token-expiry 55
-.local/bin/work-deploy 132
 .local/lib/agent-merge-proof.sh 99
 .local/lib/agent-proof.sh 54
 .local/lib/agent-store.sh 56
 .local/lib/board-keys.sh 56
-.local/lib/build-scope.sh 174
-.local/lib/crate-links.sh 92
 .local/lib/dispatch-wake.sh 107
 .local/lib/fleet-hosts.sh 113
 .local/lib/fleet-worker-panel.sh 328
@@ -117,7 +108,6 @@
 .local/src/agent-run/lib/route.sh 214
 .local/src/agent-web/deploy-check 42
 .local/src/agent-web/seat-check 56
-.local/src/dotfiles-autopull/lib/build-named.sh 74
 .local/src/fleet-bench/fleet-bench 227
 .local/src/fleet-bench/lib/core.sh 116
 .local/src/fleet-bench/lib/scorecard.sh 219
@@ -136,11 +126,10 @@
 .local/src/fleet-dispatch/lib/settle.sh 583
 .local/src/fleet-dispatch/lib/start.sh 304
 .local/src/fleet-dispatch/lib/trainee.sh 311
-.local/src/fleet-pulse/enroll.sh 271
 .local/src/fleet-triage/lib/improve.sh 241
 .local/src/fleet-triage/lib/spent-asks.sh 81
 .local/src/fleet-triage/lib/triage.sh 637
-.local/src/judge-eval/judge-eval 602
+.local/src/judge-eval/judge-eval 151
 .local/src/project-map/lib/scaffold.sh 94
 .local/src/release-state/release-state 581
 .local/src/skill-drift/lib/refs.sh 275
@@ -155,8 +144,6 @@
 .local/src/store-sync/merge-hold.sh 63
 .local/src/store-sync/renumber.sh 104
 .local/src/store-sync/twins.sh 194
-.local/src/tmux/claude-status.sh 120
-.local/src/tmux/close.sh 43
 .local/src/tmux/fleet.sh 303
 .local/src/tmux/lib/worktree-archive.sh 190
 .local/src/tmux/lib/worktree-done.sh 192
@@ -169,9 +156,5 @@
 .local/src/tmux/panel-lib.sh 139
 .local/src/tmux/projects.sh 197
 .local/src/tmux/pr-viewer.sh 130
-.local/src/tmux/questions.sh 467
-.local/src/tmux/scratch.sh 80
-.local/src/tmux/servers.sh 793
 .local/src/tmux/wind-down.sh 288
 .local/src/tmux/worktree.sh 107
-.local/src/tmux/worlds.sh 116
