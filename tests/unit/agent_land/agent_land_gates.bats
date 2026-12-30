@@ -1065,8 +1065,6 @@ EOF
   assert_output --partial 'validate-crit-aaaaaaaa failed #42 on 01234567 (keep one slug rule): a fix is a new head'
   # the merge resolved a conflict: its tree is not git's own, so the fail does not hold and the head is reviewed again
   printf 'feedface\n' >"$NOTES_FIXTURE/merge.tree"
-  # the resolution edited a file the review read
-  printf '.local/lib/judge.sh\n' | tee "$NOTES_FIXTURE/own.aaaaaaaa" >"$NOTES_FIXTURE/head.files"
   run "$LAND" 42 --item crit
   assert_failure 5
   assert_output --partial 'merged main with changes of its own since aaaaaaaa, so a new validate item reviews it'
@@ -1088,8 +1086,6 @@ EOF
   assert_output --partial 'so it waits on validate-crit-aaaaaaaa'
   # the merge resolved a conflict: code the waiting review never saw, so a new validate item reviews the head
   printf 'feedface\n' >"$NOTES_FIXTURE/merge.tree"
-  # the resolution edited a file the review read
-  printf '.local/lib/judge.sh\n' | tee "$NOTES_FIXTURE/own.aaaaaaaa" >"$NOTES_FIXTURE/head.files"
   run "$LAND" 42 --item crit
   assert_failure 5
   assert_output --partial 'merged main with changes of its own since aaaaaaaa, so a new validate item reviews it'
@@ -1110,8 +1106,6 @@ EOF
   # HEAD 01234567 is aaaaaaaa plus one merge of main whose tree is not git's own: the author resolved it by hand
   printf 'm1 aaaaaaaa b1\n' >"$NOTES_FIXTURE/merges.parents"
   printf 'feedface\n' >"$NOTES_FIXTURE/merge.tree"
-  # the resolution edited a file the review read
-  printf '.local/lib/judge.sh\n' | tee "$NOTES_FIXTURE/own.aaaaaaaa" >"$NOTES_FIXTURE/head.files"
   # the reviewer's own --verdict on the old head is refused: HEAD is more than a merge of main into it
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-aaaaaaaa run "$LAND" 42 --item crit --verdict pass --note ok
   assert_failure 2
@@ -1125,29 +1119,6 @@ EOF
   assert_equal "$(merges)" 0
   run agent-queue show crit --json
   assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
-}
-
-@test "validate: a pass on an older head carries across a hand-resolved merge of main that changes no file the review read (ar-12200)" {
-  item crit
-  fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
-  vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
-  review_json success 'validate-crit-aaaaaaaa: read the diff'
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
-  # HEAD 01234567 is aaaaaaaa plus one merge of main that is not git's own, and the PR read only judge.sh
-  printf 'm1 aaaaaaaa b1\n' >"$NOTES_FIXTURE/merges.parents"
-  printf 'feedface\n' >"$NOTES_FIXTURE/merge.tree"
-  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/own.aaaaaaaa"
-  # the merge moved only a file main changed, which HEAD and main agree on: the pass still counts
-  printf '.local/lib/other.sh\n' >"$NOTES_FIXTURE/head.files"
-  run "$LAND" 42 --item crit
-  refute_output --partial 'a new validate item reviews'
-  assert_output --partial 'validate: pass from validate-crit-aaaaaaaa'
-  # negative control (the changed-file case is the ar-11515 test above): a file moved that main does not have is the author's edit, so it is reviewed again
-  printf '.local/lib/other.sh\n' >"$NOTES_FIXTURE/head.files"
-  printf '.local/lib/other.sh\n' >"$NOTES_FIXTURE/base.diff"
-  run "$LAND" 42 --item crit
-  assert_failure 5
-  assert_output --partial 'a new validate item reviews'
 }
 
 @test "validate: a --body-only fail clears on a body edit and a merge of main, with no hand-filed validate (ar-10980)" {

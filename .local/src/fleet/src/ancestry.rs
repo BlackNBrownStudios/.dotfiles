@@ -108,3 +108,106 @@ pub fn merges_clean(clone: &str, head: &str, sha: &str, base: &str) -> bool {
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn git(d: &std::path::Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .args([
+                "-C",
+                d.to_str().unwrap(),
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "user.name=t",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// A merge of main that stops on its conflict (git exits 1 there, which is the point).
+    fn merge_conflicting(d: &std::path::Path) {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(d)
+            .args(["merge", "-q", "--no-commit", "main"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+    }
+
+    fn commit(d: &std::path::Path, file: &str, body: &str) {
+        fs::write(d.join(file), body).unwrap();
+        git(d, &["add", file]);
+        git(d, &["commit", "-qm", file]);
+    }
+
+    /// main: a.txt; the PR branch changes pr.txt (and a.txt when `conflict`); main then changes a.txt.
+    /// Returns the clone and the reviewed commit, with the PR branch checked out.
+    fn repo(name: &str, conflict: bool) -> (std::path::PathBuf, String) {
+        let d = std::env::temp_dir().join(format!("ancestry-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        git(&d, &["init", "-q", "-b", "main"]);
+        commit(&d, "a.txt", "1\n");
+        git(&d, &["checkout", "-qb", "pr"]);
+        commit(&d, "pr.txt", "pr\n");
+        if conflict {
+            commit(&d, "a.txt", "pr side\n");
+        }
+        let sha = git(&d, &["rev-parse", "HEAD"]);
+        git(&d, &["checkout", "-q", "main"]);
+        commit(&d, "a.txt", "main side\n");
+        git(&d, &["checkout", "-q", "pr"]);
+        (d, sha)
+    }
+
+    fn covered(d: &std::path::Path, sha: &str) -> bool {
+        adds_only_merges(d.to_str().unwrap(), "HEAD", sha, || "main".into())
+    }
+
+    #[test]
+    fn a_hand_resolved_merge_that_keeps_every_reviewed_file_keeps_the_review() {
+        let (d, sha) = repo("keeps", true);
+        // the conflict on a.txt is resolved to the PR's side, which the review read
+        merge_conflicting(&d);
+        git(&d, &["checkout", "--ours", "a.txt"]);
+        git(&d, &["add", "a.txt"]);
+        git(&d, &["commit", "-qm", "merge main"]);
+        assert!(covered(&d, &sha));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_hand_resolved_merge_that_changes_a_reviewed_file_is_reviewed_again() {
+        let (d, sha) = repo("changes", true);
+        merge_conflicting(&d);
+        fs::write(d.join("a.txt"), "a third thing\n").unwrap();
+        git(&d, &["add", "a.txt"]);
+        git(&d, &["commit", "-qm", "merge main"]);
+        assert!(!covered(&d, &sha));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_merge_that_carries_an_edit_the_author_added_outside_the_reviewed_files_is_reviewed_again()
+    {
+        let (d, sha) = repo("edit", false);
+        git(&d, &["merge", "-q", "--no-commit", "main"]);
+        fs::write(d.join("extra.txt"), "mine\n").unwrap();
+        git(&d, &["add", "extra.txt"]);
+        git(&d, &["commit", "-qm", "merge main with an edit"]);
+        assert!(!covered(&d, &sha));
+        let _ = fs::remove_dir_all(&d);
+    }
+}
