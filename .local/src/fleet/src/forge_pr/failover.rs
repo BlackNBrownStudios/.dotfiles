@@ -38,33 +38,36 @@ struct Repo {
     state: std::path::PathBuf,
 }
 
+/// AT itself when it is a directory, else the checkout the project map's `paths` names for project AT.
+fn checkout_of(sys: &Sys, at: &str) -> Result<String, String> {
+    if Path::new(at).is_dir() {
+        return Ok(at.to_string());
+    }
+    let map = sys.project_map();
+    let paths = map.at("paths").entries();
+    let key = paths
+        .iter()
+        .find(|(_, v)| v.as_str() == Some(at))
+        .map(|(k, _)| k);
+    let home = crate::var("HOME");
+    let dir = key
+        .map(|k| {
+            k.strip_prefix('~')
+                .map_or(k.clone(), |rest| format!("{home}{rest}"))
+        })
+        .unwrap_or_default();
+    if dir.is_empty() || !Path::new(&dir).is_dir() {
+        let map = sys.map.display();
+        return Err(format!(
+            "{at} is neither a directory nor a project in {map}"
+        ));
+    }
+    Ok(dir)
+}
+
 impl Repo {
     fn find(sys: &Sys, at: &str) -> Result<Repo, String> {
-        let dir = if Path::new(at).is_dir() {
-            at.to_string()
-        } else {
-            let map = sys.project_map();
-            let key = map
-                .at("paths")
-                .entries()
-                .iter()
-                .find(|(_, v)| v.as_str() == Some(at))
-                .map(|(k, _)| k.clone());
-            let home = crate::var("HOME");
-            let dir = key
-                .map(|k| {
-                    k.strip_prefix('~')
-                        .map_or(k.clone(), |rest| format!("{home}{rest}"))
-                })
-                .unwrap_or_default();
-            if dir.is_empty() || !Path::new(&dir).is_dir() {
-                return Err(format!(
-                    "{at} is neither a directory nor a project in {}",
-                    sys.map.display()
-                ));
-            }
-            dir
-        };
+        let dir = checkout_of(sys, at)?;
         let top = sys
             .git_out(&dir, &["rev-parse", "--show-toplevel"])
             .ok_or_else(|| format!("{dir} is not a git checkout"))?;

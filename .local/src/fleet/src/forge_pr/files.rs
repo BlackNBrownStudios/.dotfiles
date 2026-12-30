@@ -127,39 +127,39 @@ pub(super) fn gh_files(sys: &Sys, req: Req) -> Ran {
     }
 }
 
+/// The base and head commits of PR N, as gh reads them, or the end of the sentence that says why not.
+fn base_head(sys: &Sys, req: Req) -> Result<(String, String), String> {
+    let q = ".baseRefOid + \" \" + .headRefOid";
+    let fields = "baseRefOid,headRefOid";
+    let oids = sys.run(&[
+        "gh", "pr", "view", req.n, "-R", req.repo, "--json", fields, "-q", q,
+    ]);
+    let mut two = oids.out.split_whitespace();
+    match (oids.ok(), two.next(), two.next()) {
+        (true, Some(base), Some(head)) => Ok((base.to_string(), head.to_string())),
+        _ => {
+            let err = crate::sms::read::last_line(&oids.err);
+            let checkout = req.checkout;
+            Err(format!(
+                ", and gh pr view gave no base and head to read it from {checkout}: {err}"
+            ))
+        }
+    }
+}
+
 /// The paths of PR N from CHECKOUT's git, or the end of the sentence that says why not.
 fn from_git(sys: &Sys, req: Req) -> Result<Vec<String>, String> {
     let Req {
         with,
-        repo,
-        n,
         checkout,
         remote,
+        ..
     } = req;
     if checkout.is_empty() {
         return Err(" and no checkout was given to read it from".into());
     }
-    let q = ".baseRefOid + \" \" + .headRefOid";
-    let oids = sys.run(&[
-        "gh",
-        "pr",
-        "view",
-        n,
-        "-R",
-        repo,
-        "--json",
-        "baseRefOid,headRefOid",
-        "-q",
-        q,
-    ]);
-    let mut two = oids.out.split_whitespace();
-    let pair = oids.ok().then(|| (two.next(), two.next()));
-    let Some((Some(base), Some(head))) = pair else {
-        let err = crate::sms::read::last_line(&oids.err);
-        return Err(format!(
-            ", and gh pr view gave no base and head to read it from {checkout}: {err}"
-        ));
-    };
+    let (base, head) = base_head(sys, req)?;
+    let (base, head) = (base.as_str(), head.as_str());
     let got = fetch::fetch(sys, checkout, 0, &[remote, base, head]);
     if !got.ok() {
         let cause = got.out.trim_end_matches('\n');

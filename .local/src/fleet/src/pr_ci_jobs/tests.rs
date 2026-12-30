@@ -193,11 +193,9 @@ fn a_pr_whose_only_failure_is_a_zero_step_job_reads_infra_one_with_a_failed_step
     assert_eq!(gh.stepped(&p), None);
 }
 
-/// ar-8724: PR 5268 run 48233639630, the ui tier job failed in its test-image step.
-#[test]
-fn a_job_red_only_on_the_test_image_pull_is_the_runners_beside_another_line_the_codes() {
-    let reg = "registry did not serve registry.invalid:5000/kblab-ci/dotfiles/test-image:tmux3.8-fzf0.74.1-20c6d33d33d2-2026-W50 in 306 s (cap 300 s); this job loads from the registry only (no cache restore, no build)";
-    let p = pr(&[
+/// ar-8724's PR: the ui tier job red on its test-image pull, beside a cancelled job.
+fn ui_tier_pr() -> Value {
+    pr(&[
         job(
             "ui tier (tmux 3.8, container)",
             "FAILURE",
@@ -214,12 +212,21 @@ fn a_job_red_only_on_the_test_image_pull_is_the_runners_beside_another_line_the_
             "2026-12-09T05:15:45Z",
             "2026-12-09T05:26:02Z",
         ),
-    ]);
+    ])
+}
+
+/// gh's answer for the ui tier job: three steps, the last failed.
+fn ui_tier_steps() -> Option<String> {
+    Some(steps_of(&["success", "success", "failure"]))
+}
+
+/// ar-8724: PR 5268 run 48233639630, the ui tier job failed in its test-image step.
+#[test]
+fn a_job_red_only_on_the_test_image_pull_is_the_runners_beside_another_line_the_codes() {
+    let reg = "registry did not serve registry.invalid:5000/kblab-ci/dotfiles/test-image:tmux3.8-fzf0.74.1-20c6d33d33d2-2026-W50 in 306 s (cap 300 s); this job loads from the registry only (no cache restore, no build)";
+    let p = ui_tier_pr();
     let with = |msgs: &[&str]| Gh {
-        jobs: vec![(
-            "148065306566",
-            Some(steps_of(&["success", "success", "failure"])),
-        )],
+        jobs: vec![("148065306566", ui_tier_steps())],
         anns: vec![("148065306566", Some(ann(msgs)))],
         ..Gh::default()
     };
@@ -251,32 +258,31 @@ fn a_job_red_only_on_the_test_image_pull_is_the_runners_beside_another_line_the_
             .as_deref(),
         Some("FAIL false 3,-")
     );
+}
+
+/// ar-8724: the pull cut switched off, or annotations gh cannot read, is no cut.
+#[test]
+fn a_pull_cut_switched_off_or_unread_is_no_cut() {
+    let p = ui_tier_pr();
     // Switched off, no annotation is read (none is scripted) and the job is the code's.
     let off = Gh {
-        jobs: vec![(
-            "148065306566",
-            Some(steps_of(&["success", "success", "failure"])),
-        )],
+        jobs: vec![("148065306566", ui_tier_steps())],
         env: vec![("PR_CI_PULL_CUT", "")],
         ..Gh::default()
     };
     assert_eq!(off.stepped(&p).as_deref(), Some("FAIL false 3,-"));
     // Annotations gh cannot read, on the job that decides the verdict: no verdict.
     let unread = Gh {
-        jobs: vec![(
-            "148065306566",
-            Some(steps_of(&["success", "success", "failure"])),
-        )],
+        jobs: vec![("148065306566", ui_tier_steps())],
         anns: vec![("148065306566", None)],
         ..Gh::default()
     };
     assert_eq!(unread.stepped(&p), None);
 }
 
-/// ar-10623: #6377 run 50461303789, shards that ran 600 s and ended on the container hook's line alone.
-#[test]
-fn a_shard_whose_only_annotation_is_the_hooks_failed_exec_is_a_rerunnable_cut() {
-    let p = pr(&[
+/// ar-10623's PR: two shards that ran 600 s and failed, beside a green lint.
+fn hook_shards() -> Value {
+    pr(&[
         job(
             "fast tier (unit 16/64)",
             "FAILURE",
@@ -301,13 +307,24 @@ fn a_shard_whose_only_annotation_is_the_hooks_failed_exec_is_a_rerunnable_cut() 
             "2026-12-18T10:00:00Z",
             "2026-12-18T10:01:00Z",
         ),
-    ]);
+    ])
+}
+
+/// gh's answer for hook_shards: each shard three steps, the last failed, with these annotations.
+fn hook_gh<'a>(a16: &[&str], a20: &[&str]) -> Gh<'a> {
     let three = || Some(steps_of(&["success", "success", "failure"]));
-    let with = |a16: &[&str], a20: &[&str]| Gh {
+    Gh {
         jobs: vec![("16", three()), ("20", three())],
         anns: vec![("16", Some(ann(a16))), ("20", Some(ann(a20)))],
         ..Gh::default()
-    };
+    }
+}
+
+/// ar-10623: #6377 run 50461303789, shards that ran 600 s and ended on the container hook's line alone.
+#[test]
+fn a_shard_whose_only_annotation_is_the_hooks_failed_exec_is_a_rerunnable_cut() {
+    let p = hook_shards();
+    let with = hook_gh;
     assert_eq!(
         with(&[HOOK], &[HOOK]).stepped(&p).as_deref(),
         Some("FAIL true 3,3,-")
@@ -318,7 +335,13 @@ fn a_shard_whose_only_annotation_is_the_hooks_failed_exec_is_a_rerunnable_cut() 
         with(&[short], &[HOOK]).stepped(&p).as_deref(),
         Some("FAIL true 3,3,-")
     );
-    // NEGATIVE CONTROL: the line alone on a job that ran under the guard is the code's, and so is it switched off.
+}
+
+/// ar-10623 NEGATIVE CONTROL: the hook's line on a short job, switched off, a look-alike, or beside a test failure is no cut.
+#[test]
+fn the_hooks_line_under_the_guard_switched_off_or_beside_a_failure_is_the_codes() {
+    let (p, with) = (hook_shards(), hook_gh);
+    // The line alone on a job that ran under the guard is the code's, and so is it switched off.
     let quick = pr(&[job(
         "fast tier (unit 16/64)",
         "FAILURE",
