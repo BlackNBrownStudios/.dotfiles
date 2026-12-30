@@ -1045,6 +1045,13 @@ preempted_round() {
   rust_tool hub hub 500
   rust_tool kblab kblab 500
   if [ -n "${1:-}" ]; then runs hub; else proc_runs hub >/dev/null; fi
+  if [ -n "${2:-}" ]; then # --build names only tools the installer lists
+    local up="$SANDBOX/pub-up" n
+    mkdir -p "$up/.local/src/installation_scripts"
+    for n in $2; do printf '%s:.local/src/%s\n' "$n" "$n"; done >"$up/.local/src/installation_scripts/local-rust-tools.list"
+    git -C "$up" add .local && git -C "$up" commit -qm 'tools' && git -C "$up" push -q origin HEAD:main
+    git -C "$PUB" pull -q --ff-only
+  fi
   touch "$SANDBOX/cargo.builds"
   mkfifo "$SANDBOX/after.started" "$SANDBOX/after.go"
   sed -i "2i case \" \$* \" in *' --bin kblab '*) [ ! -p \"$SANDBOX/after.started\" ] || { echo >\"$SANDBOX/after.started\"; read -r _ <\"$SANDBOX/after.go\"; } ;; esac" "$SANDBOX/bin/cargo"
