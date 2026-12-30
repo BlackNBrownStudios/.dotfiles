@@ -44,39 +44,30 @@ fn review_cmd() -> String {
     })
 }
 
-/// A finished command: its stdout, its stderr, and its exit code (None when it did not start or
-/// ended on a signal).
+/// A finished command: its exit code (None when it did not start or ended on a signal), its stdout
+/// and its stderr.
 struct Ran {
+    rc: Option<i32>,
     out: String,
     err: String,
-    rc: Option<i32>,
 }
 
 fn run(words: &[String], env: &[(&str, &str)]) -> Ran {
-    let Some((cmd, args)) = words.split_first() else {
-        return Ran {
-            out: String::new(),
-            err: "no command".into(),
-            rc: None,
-        };
+    let lossy = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    let mut c = Command::new(words.first().map_or("", String::as_str));
+    c.args(words.iter().skip(1))
+        .envs(env.iter().copied())
+        .stdin(Stdio::null());
+    let (rc, out, err) = match crate::output(&mut c) {
+        Ok(o) => (o.status.code(), lossy(&o.stdout), lossy(&o.stderr)),
+        Err(e) => (None, String::new(), format!("{}: {e}", words.join(" "))),
     };
-    let mut c = Command::new(cmd);
-    c.args(args).stdin(Stdio::null());
-    for (k, v) in env {
-        c.env(k, v);
-    }
-    match crate::output(&mut c) {
-        Ok(o) => Ran {
-            out: String::from_utf8_lossy(&o.stdout).into_owned(),
-            err: String::from_utf8_lossy(&o.stderr).into_owned(),
-            rc: o.status.code(),
-        },
-        Err(e) => Ran {
-            out: String::new(),
-            err: format!("{cmd}: {e}"),
-            rc: None,
-        },
-    }
+    Ran { rc, out, err }
+}
+
+/// The first line of a text, what a reason quotes of a failure.
+fn first(text: &str) -> String {
+    text.lines().next().unwrap_or("").to_string()
 }
 
 /// Every value of a JSON text, the objects kept: jq's `-s '[.[] | objects]'`. Err when the text does
@@ -116,17 +107,16 @@ pub(crate) fn registry(confs: &Confs) -> Vec<(String, String)> {
 /// Why a read on `host` came back empty: ssh's own failure (exit 255) named by its one reader, any
 /// other the host's own first line.
 fn hop_why(host: &str, r: &Ran) -> String {
-    let why = if r.rc == Some(crate::hosts::SSH_LOST) {
-        let cfg = crate::hosts::Cfg::from_env();
-        crate::hosts::ssh_why(host, &r.err, &cfg.group, crate::hosts::agent_state).0
+    use crate::hosts::{agent_state, ssh_why, Cfg, SSH_LOST};
+    let lost = r.rc == Some(SSH_LOST);
+    let why = if lost {
+        ssh_why(host, &r.err, &Cfg::from_env().group, agent_state).0
     } else {
-        r.err.lines().next().unwrap_or("").to_string()
+        first(&r.err)
     };
+    let rc = r.rc.map_or("none".to_string(), |c| c.to_string());
     if why.is_empty() {
-        format!(
-            "no answer (exit {})",
-            r.rc.map_or("none".to_string(), |c| c.to_string())
-        )
+        format!("no answer (exit {rc})")
     } else {
         why
     }
@@ -134,11 +124,12 @@ fn hop_why(host: &str, r: &Ran) -> String {
 
 /// A host's `judge-eval calls <lanes>` over one hop, its calls when it answered with an array.
 fn hop_calls(host: &str, lanes: &[String]) -> Result<Vec<Value>, String> {
-    let mut words = hop_cmd();
-    words.push(host.to_string());
-    words.push("judge-eval".into());
-    words.push("calls".into());
-    words.extend(lanes.iter().cloned());
+    let words = [
+        hop_cmd(),
+        vec![host.into(), "judge-eval".into(), "calls".into()],
+        lanes.to_vec(),
+    ]
+    .concat();
     let r = run(&words, &[("FLEET_SSH_DEADLINE", HOST_READ_S)]);
     match crate::json::parse(r.out.trim()) {
         Some(Value::Arr(a)) => Ok(a),
@@ -148,99 +139,87 @@ fn hop_calls(host: &str, lanes: &[String]) -> Result<Vec<Value>, String> {
 
 /// A roster host name, the only kind of word a peer is read by.
 fn host_name(h: &str) -> bool {
-    !h.is_empty()
-        && h.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
+    !h.is_empty() && h.chars().all(ok)
 }
 
 /// The fleet peers' calls of the every-node lanes: a verdict judged on a peer names a call only the
 /// peer has. `{read: [host], unread: {host: why}}` and the calls, each unread peer said.
 fn peer_calls(every: &[String]) -> (Value, Vec<Value>) {
-    let mut read = Vec::new();
-    let mut unread: Vec<(String, Value)> = Vec::new();
-    let mut calls = Vec::new();
-    if every.is_empty() {
-        return (peers_value(read, unread), calls);
-    }
+    let (mut read, mut unread, mut calls) = (Vec::new(), Vec::new(), Vec::new());
     let lanes = every.join(" ");
     // The roster: JUDGE_EVAL_PEERS (a command with its words, a test's stub), else fleet_peers.
-    let hosts: Result<Vec<String>, String> = match crate::env_set("JUDGE_EVAL_PEERS") {
+    let hosts = match crate::env_set("JUDGE_EVAL_PEERS") {
+        _ if every.is_empty() => Ok(Vec::new()),
         Some(v) => {
-            let words: Vec<String> = v.split_whitespace().map(str::to_string).collect();
-            let r = run(&words, &[]);
-            match r.rc {
-                Some(0) => Ok(r.out.split_whitespace().map(str::to_string).collect()),
-                _ => Err(r.err.lines().next().unwrap_or("").to_string()),
+            let r = run(&cmd_words("JUDGE_EVAL_PEERS", &v), &[]);
+            let hosts = r.out.split_whitespace().map(str::to_string).collect();
+            if r.rc == Some(0) {
+                Ok(hosts)
+            } else {
+                Err(first(&r.err))
             }
         }
-        None => crate::hosts::peers(&crate::hosts::Cfg::from_env())
-            .map_err(|e| e.lines().next().unwrap_or("").to_string()),
+        None => crate::hosts::peers(&crate::hosts::Cfg::from_env()).map_err(|e| first(&e)),
     };
-    let hosts = match hosts {
-        Ok(h) => h,
-        Err(e) => {
-            let why = format!("the fleet roster did not read ({e})");
-            say(
-                TOOL,
-                &format!("{why}, so the calls of {lanes} are this machine's own"),
-            );
-            unread.push(("roster".into(), Value::Str(why)));
-            Vec::new()
-        }
-    };
-    let answers: Vec<(String, Result<Vec<Value>, String>)> = std::thread::scope(|s| {
-        let hops: Vec<_> = hosts
-            .iter()
-            .map(|h| {
-                s.spawn(move || {
-                    let r = if host_name(h) {
-                        hop_calls(h, every)
-                    } else {
-                        Err("not a roster host name".to_string())
-                    };
-                    (h.clone(), r)
-                })
-            })
-            .collect();
-        hops.into_iter()
-            .map(|t| t.join().expect("a peer read does not panic"))
-            .collect()
+    let hosts = hosts.unwrap_or_else(|e| {
+        let why = format!("the fleet roster did not read ({e})");
+        say(
+            TOOL,
+            &format!("{why}, so the calls of {lanes} are this machine's own"),
+        );
+        unread.push(("roster".to_string(), Value::Str(why)));
+        Vec::new()
     });
-    for (h, r) in answers {
+    let hop = |h: &String| {
+        (
+            h.clone(),
+            if host_name(h) {
+                hop_calls(h, every)
+            } else {
+                Err("not a roster host name".into())
+            },
+        )
+    };
+    for (h, r) in in_parallel(&hosts, hop) {
         match r {
             Ok(c) => {
                 read.push(Value::Str(h));
                 calls.extend(c);
             }
             Err(why) => {
-                say(
-                    TOOL,
-                    &format!("the calls of {lanes} on {h} could not be read ({why}), so the verdicts judged there read as under no prompt"),
-                );
+                say(TOOL, &format!("the calls of {lanes} on {h} could not be read ({why}), so the verdicts judged there read as under no prompt"));
                 crate::json::put_key(&mut unread, &h, Value::Str(why));
             }
         }
     }
-    (peers_value(read, unread), calls)
+    (
+        Value::obj(vec![
+            ("read", Value::Arr(read)),
+            ("unread", Value::Obj(unread)),
+        ]),
+        calls,
+    )
 }
 
-fn peers_value(read: Vec<Value>, unread: Vec<(String, Value)>) -> Value {
-    Value::obj(vec![
-        ("read", Value::Arr(read)),
-        ("unread", Value::Obj(unread)),
-    ])
+/// `f` of each item, each on its own thread, in the items' order.
+fn in_parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    std::thread::scope(|s| {
+        let f = &f;
+        let hops: Vec<_> = items.iter().map(|x| s.spawn(move || f(x))).collect();
+        hops.into_iter()
+            .map(|t| t.join().expect("a read does not panic"))
+            .collect()
+    })
 }
 
 /// `calls` with each of `more` whose id was not read already: a call is one line on one machine,
 /// and the lease holder's read may carry it too. This machine's are taken as they are.
 fn dedupe_into(calls: &mut Vec<Value>, more: Vec<Value>) {
-    let mut seen: HashSet<String> = calls
-        .iter()
-        .filter(|c| !c.at("id").is_null())
-        .map(|c| c.at("id").text())
-        .collect();
+    let id = |c: &Value| (!c.at("id").is_null()).then(|| c.at("id").text());
+    let mut seen: HashSet<String> = calls.iter().filter_map(id).collect();
     for c in more {
-        if c.at("id").is_null() || seen.insert(c.at("id").text()) {
+        if id(&c).is_none_or(|i| seen.insert(i)) {
             calls.push(c);
         }
     }
@@ -249,23 +228,23 @@ fn dedupe_into(calls: &mut Vec<Value>, more: Vec<Value>) {
 /// `{ask id: the one option its answer names}`, for each answered ask with options: the option
 /// itself, one with a note, or free text typed in a session. The rest carry no label.
 fn picks(asks: &[Value]) -> HashMap<String, String> {
-    let rows: String = asks
+    let mut rows = String::new();
+    for a in asks
         .iter()
         .filter(|a| !a.str_at("answer").is_empty() && !a.str_at("options").is_empty())
-        .map(|a| {
-            let answer = a.str_at("answer").replace(['\t', '\n'], " ");
-            format!(
-                "{}\t{}\t{}\n",
-                tsv_escape(&a.at("id").text()),
-                tsv_escape(a.str_at("options")),
-                tsv_escape(&answer)
-            )
-        })
-        .collect();
+    {
+        let answer = a.str_at("answer").replace(['\t', '\n'], " ");
+        let cells =
+            [a.at("id").text(), a.str_at("options").to_string(), answer].map(|c| tsv_escape(&c));
+        rows += &format!("{}\n", cells.join("\t"));
+    }
+    let pick = |l: &str| {
+        l.split_once('\t')
+            .map(|(id, o)| (id.to_string(), o.to_string()))
+    };
     crate::ask::cli::picks(&rows)
         .lines()
-        .filter_map(|l| l.split_once('\t'))
-        .map(|(id, o)| (id.to_string(), o.to_string()))
+        .filter_map(pick)
         .collect()
 }
 
@@ -297,32 +276,32 @@ pub(crate) fn collect(
         |e: String| format!("could not read which machines make the calls of {lanes}: {e}");
     let held = calls_where_here(confs, want).map_err(unreadable)?;
     let every = every_node(confs, want).map_err(unreadable)?;
-    let held_lanes: HashSet<&str> = held
-        .iter()
-        .flat_map(|(_, _, l)| l.iter().map(String::as_str))
-        .collect();
+    let held_lanes: HashSet<&String> = held.iter().flat_map(|(_, _, l)| l).collect();
     let here: Vec<String> = src
         .iter()
         .map(|(l, _)| l.clone())
-        .filter(|l| !held_lanes.contains(l.as_str()))
+        .filter(|l| !held_lanes.contains(l))
         .collect();
     let reviewed = want
         .iter()
         .any(|w| src.iter().any(|(l, s)| l == w && s == "review-fixed"));
-    let dispatch = agent_core::store::dispatch_dir();
-
-    let mut unread = Vec::new();
+    let ok_run = |var: &str, default: &str| {
+        let r = run(&cmd_words(var, default), &[]);
+        (r.rc == Some(0), r.out)
+    };
     let got = std::thread::scope(|s| {
-        let asks = s.spawn(|| {
+        let judged = |a: &Value| a.at("judge").truthy() && a.at("judge").as_str() != Some("");
+        let asks = s.spawn(move || {
             crate::judge::ask_docs(&agent_core::asks::root())
                 .into_iter()
-                .filter(|a| a.at("judge").truthy() && a.at("judge").as_str() != Some(""))
-                .collect::<Vec<Value>>()
+                .filter(judged)
+                .collect::<Vec<_>>()
         });
-        let holds: Vec<_> = held
-            .iter()
-            .map(|(h, l, ls)| s.spawn(move || (h, l, ls, hop_calls(h, ls))))
-            .collect();
+        let holds = s.spawn(|| {
+            in_parallel(&held, |(h, l, ls)| {
+                (h.clone(), l.clone(), ls.clone(), hop_calls(h, ls))
+            })
+        });
         let mine = s.spawn(|| {
             let log = crate::calls::path();
             let (text, bad_read) = crate::calls::text(&log);
@@ -343,52 +322,49 @@ pub(crate) fn collect(
         });
         let peers = s.spawn(|| peer_calls(&every));
         let verdicts = s.spawn(|| {
-            let p = dispatch.join("verdicts.jsonl");
-            if !p.exists() {
-                return Ok(Vec::new());
-            }
-            std::fs::read_to_string(&p)
-                .map_err(|e| e.to_string())
-                .and_then(|t| objects(&t, "verdicts"))
+            let p = agent_core::store::dispatch_dir().join("verdicts.jsonl");
+            let text = if p.exists() {
+                std::fs::read_to_string(&p).map_err(|e| e.to_string())?
+            } else {
+                String::new()
+            };
+            objects(&text, "verdicts")
         });
         let queue = s.spawn(|| {
-            let r = run(
-                &cmd_words(
-                    "JUDGE_EVAL_QUEUE_CMD",
-                    "agent-queue list --json --state all",
-                ),
-                &[],
+            let (ok, out) = ok_run(
+                "JUDGE_EVAL_QUEUE_CMD",
+                "agent-queue list --json --state all",
             );
-            let rows = objects(&r.out, "the queue").map(|v| {
+            let rows = objects(&out, "the queue");
+            let rows = rows.map(|v| {
                 v.into_iter()
                     .filter(|q| q.str_at("from").starts_with("board:") || !q.at("row").is_null())
-                    .collect::<Vec<Value>>()
+                    .collect()
             });
-            (r.rc == Some(0), rows)
+            (ok, rows)
         });
         // The notes ingest record: what became of each row a runner wrote (its 7 days are all it
         // keeps, KEEP_DAYS in notes-cli ingest.rs).
         let chain = s.spawn(|| {
-            let r = run(
-                &cmd_words("JUDGE_EVAL_INGEST_CMD", "notes log --json --days 7"),
-                &[],
-            );
-            (r.rc == Some(0), ingest(&r.out))
+            let (ok, out) = ok_run("JUDGE_EVAL_INGEST_CMD", "notes log --json --days 7");
+            (ok, ingest(&out))
         });
         // The review lanes' verdict rows, labelled already: label keeps to its own budget, the
         // timeout is the backstop if it hangs anyway. A killed run leaves no rows.
         let reviews = reviewed.then(|| {
             s.spawn(|| {
-                let words = [
-                    "timeout",
-                    "-k",
-                    "5",
-                    REVIEW_LABEL_KILL_S,
-                    &review_cmd(),
-                    "label",
-                ]
-                .map(str::to_string);
-                let r = run(&words, &[]);
+                let r = run(
+                    &[
+                        "timeout",
+                        "-k",
+                        "5",
+                        REVIEW_LABEL_KILL_S,
+                        &review_cmd(),
+                        "label",
+                    ]
+                    .map(str::to_string),
+                    &[],
+                );
                 match (r.rc, crate::json::parse(r.out.trim())) {
                     (Some(0), Some(Value::Arr(a))) => Some(a),
                     _ => None,
@@ -398,75 +374,69 @@ pub(crate) fn collect(
         // {lane: [each sha its PROMPT files have now]}, of the lanes this run scores: another lane's
         // conf that cannot be read costs it nothing.
         let shas = s.spawn(|| lane_shas(confs, want));
-        let join = |what: &str| format!("the {what} read panicked");
+        let join = |what: &'static str| move |_| format!("the {what} read panicked");
+        let reviews = reviews.map(|t| t.join().map_err(join("review")));
+        let reads = (
+            asks.join().map_err(join("ask")),
+            holds.join().map_err(join("holder")),
+            mine.join().map_err(join("call")),
+        );
+        let more = (
+            peers.join().map_err(join("peer")),
+            verdicts.join().map_err(join("verdicts")),
+            queue.join().map_err(join("queue")),
+        );
         (
-            asks.join().map_err(|_| join("ask")),
-            holds
-                .into_iter()
-                .map(|t| t.join().map_err(|_| join("holder")))
-                .collect::<Vec<_>>(),
-            mine.join().map_err(|_| join("call")),
-            peers.join().map_err(|_| join("peer")),
-            verdicts.join().map_err(|_| join("verdicts")),
-            queue.join().map_err(|_| join("queue")),
-            chain.join().map_err(|_| join("chain")),
-            reviews.map(|t| t.join().map_err(|_| join("review"))),
-            shas.join().map_err(|_| join("prompt")),
+            reads,
+            more,
+            chain.join().map_err(join("chain")),
+            reviews,
+            shas.join().map_err(join("prompt")),
         )
     });
-    let (asks, holds, mine, peers, verdicts, queue, chain, reviews, shas) = got;
+    let ((asks, holds, mine), (peers, verdicts, queue), chain, reviews, shas) = got;
     let here_list: String = here.iter().map(|l| format!(" {l}")).collect();
     let mut calls =
         mine?.map_err(|e| format!("could not read this machine's calls of{here_list} ({e})"))?;
     let shas = shas?.map_err(|e| format!("could not read the lane prompts ({e})"))?;
     // A holder whose calls did not come back is a refusal naming it, never 0 calls: the lanes'
     // verdicts would read as out of scope (dispatch-judge off the holder, ar-10405).
-    for t in holds {
-        let (h, l, ls, r) = t?;
+    for (h, l, ls, r) in holds? {
         let ls = ls.join(" ");
-        match r {
-            Ok(c) => {
-                say(TOOL, &format!("the calls of {ls} are read on {h}, which holds the {l} lease"));
-                calls.extend(c);
-            }
-            Err(why) => {
-                return Err(format!(
-                    "the calls of {ls} are on {h}, which holds the {l} lease, and could not be read there ({why}): run judge-eval on {h}"
-                ))
-            }
-        }
+        let c = r.map_err(|why| format!("the calls of {ls} are on {h}, which holds the {l} lease, and could not be read there ({why}): run judge-eval on {h}"))?;
+        say(
+            TOOL,
+            &format!("the calls of {ls} are read on {h}, which holds the {l} lease"),
+        );
+        calls.extend(c);
     }
     let (peers, peer) = peers?;
     dedupe_into(&mut calls, peer);
-    let verdicts = verdicts?.unwrap_or_else(|_| {
-        unread.push("verdicts".to_string());
-        Vec::new()
-    });
-    let (ok, rows) = queue?;
-    if !ok || rows.is_err() {
-        unread.push("queue".to_string());
-    }
-    let queue = rows.unwrap_or_default();
-    let (ok, events) = chain?;
-    if !ok || events.is_err() {
-        unread.push("chain events".to_string());
-    }
-    let reviews = match reviews {
-        None => Vec::new(),
-        Some(r) => r?.unwrap_or_else(|| {
-            unread.push("review labels".to_string());
-            Vec::new()
-        }),
+    let mut unread = Vec::new();
+    let mut read = |ok: bool, what: &str| {
+        if !ok {
+            unread.push(what.to_string())
+        }
     };
+    let verdicts = verdicts?;
+    read(verdicts.is_ok(), "verdicts");
+    let ((qok, queue), (cok, events)) = (queue?, chain?);
+    read(qok && queue.is_ok(), "queue");
+    read(cok && events.is_ok(), "chain events");
+    let reviews = reviews.transpose()?;
+    read(
+        reviews.as_ref().is_none_or(Option::is_some),
+        "review labels",
+    );
     let asks = asks?;
     Ok(Sources {
         picks: picks(&asks),
         asks,
         calls,
-        verdicts,
-        queue,
+        verdicts: verdicts.unwrap_or_default(),
+        queue: queue.unwrap_or_default(),
         ingest: events.unwrap_or_default(),
-        reviews,
+        reviews: reviews.flatten().unwrap_or_default(),
         shas,
         peers,
         unread,
