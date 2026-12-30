@@ -1,5 +1,5 @@
 //! A red cause's queue items: which are its, which of them are tries, and how long a closed fix stands for it. The one
-//! home of those rules, read by fleet-triage's pass (src/triage/promote.rs) over the queue items it read:
+//! home of those rules, read by fleet-triage's pass (src/triage/promote_run.rs) over the queue items it read:
 //!
 //! - Cause::tries: -1 while an item stands for the cause, else how many tries it had.
 //! - Cause::proving: a closed fix waits on its proves_at, so its row stays closed: a reopened row reads as work, and

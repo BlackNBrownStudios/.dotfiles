@@ -1,5 +1,4 @@
-//! A triage pass's causes, rows and red fixes, once lib/triage.sh's triage_reset_gone to triage_ask_held: which
-//! rows the agent board takes (filed), the human sheet's rows (human), each row's one lane (twins), the red fix
+//! A triage pass's causes, rows and red fixes: which rows the agent board takes (filed), the human sheet's rows (human), each row's one lane (twins), the red fix
 //! items (promote), the failed units reset (reset_gone) and a cause item's earlier closes (backs). The rules of
 //! a cause's items are causes.rs's, a family's family.rs's, a spent red's ask asks.rs's.
 //!
@@ -446,11 +445,11 @@ fn twins(p: &Pass, rows: &str, filed: &str) {
 /// triage_human: a human route's row on that sheet, filed with its key's cause under the upsert lock (two
 /// passes never both file a key), paged once the day it lands, keyed by the row so a watch that trips, clears
 /// and trips does not page again. A row that waits in the outbox (notes exit 4) still pages: the red needs them now.
-fn human(p: &Pass, rows: &str) -> u32 {
+fn human(p: &Pass, rows: &str) -> Result<u32, String> {
     if !rows.contains("\thuman:") {
-        return 0;
+        return Ok(0);
     }
-    let wait = u64::try_from(conf::whole("BENCH_UPSERT_LOCK_WAIT").unwrap_or(0)).unwrap_or(0);
+    let wait = u64::try_from(conf::whole("BENCH_UPSERT_LOCK_WAIT")?).unwrap_or(0);
     let _lock = match upsert_run::lock(Path::new(&conf::upsert_lock()), wait) {
         Ok(f) => f,
         Err(why) => {
@@ -458,11 +457,11 @@ fn human(p: &Pass, rows: &str) -> u32 {
                 WRITER,
                 &format!("triage: {why}: the human sheet rows wait for the next pass"),
             );
-            return 0;
+            return Ok(0);
         }
     };
     let n = rows.lines().filter(|l| human_row(p, l)).count();
-    u32::try_from(n).unwrap_or(u32::MAX)
+    Ok(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
 /// One human route's row filed on its sheet and paged: true when it was.
@@ -1021,11 +1020,53 @@ pub fn op(c: &Call) -> Result<i32, String> {
             let rows = strip_nl(&rows);
             match op {
                 "triage-filed" => put(&filed(&p, rows)),
-                "triage-human" => put(&format!("{}\n", human(&p, rows))),
+                "triage-human" => put(&format!("{}\n", human(&p, rows)?)),
                 "triage-twins" => twins(&p, rows, c.flag("--filed").unwrap_or("")),
                 _ => put(&format!("{}\n", promote(&p, rows))),
             }
         }
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn back(slug: &str) -> Back {
+        Back {
+            slug: slug.into(),
+            fix: "-".into(),
+            finished: String::new(),
+        }
+    }
+
+    #[test]
+    fn retry_tags_escalate_at_the_tries_and_a_final_or_loop_wins() {
+        let none: &[Back] = &[];
+        assert_eq!(retry_tags(0, 2, "", none, false), (String::new(), false));
+        assert_eq!(
+            retry_tags(1, 2, "ar-1", none, false),
+            (" retry:ar-1".into(), false)
+        );
+        assert_eq!(
+            retry_tags(2, 2, "ar-1,ar-2", none, false),
+            (" escalate retry:ar-1,ar-2".into(), true)
+        );
+        assert_eq!(
+            retry_tags(3, 2, "ar-1,ar-2,ar-3", none, true),
+            (" final retry:ar-1,ar-2,ar-3".into(), true)
+        );
+        let backs = [back("ar-4"), back("ar-5"), back("ar-4")];
+        assert_eq!(
+            retry_tags(0, 2, "", &backs, false),
+            (" cause retry:ar-4,ar-5".into(), true)
+        );
+    }
+
+    #[test]
+    fn spaced_puts_a_space_before_tags_only() {
+        assert_eq!(spaced(""), "");
+        assert_eq!(spaced("#p1"), " #p1");
+    }
 }
