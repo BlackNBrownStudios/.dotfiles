@@ -3,7 +3,6 @@
 # only once a start or a promote changed it, and a read that fails is said by every reader, never taken for an empty queue.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 18 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 bats_require_minimum_version 1.5.0

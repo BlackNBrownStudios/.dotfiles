@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, queue and requests (lib/kpi.sh): agent-queue stats for the week and the human's requests with their chains.
+# fleet-bench, queue and requests (src/bench/native/kpi_run.rs): agent-queue stats for the week and the human's requests with their chains.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 11 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
@@ -34,8 +34,7 @@ qstats_fixture() {
 
 @test "the scorecard's queue section tables outcomes by project and source, and says ? when agent-queue is unreadable" {
   qstats_fixture
-  source "$SUBJECT_SRC"
-  run queue_section "$T0"
+  run "$SUBJECT" store scorecard-part --now "$T0" queue
   assert_success
   assert_line --index 0 '## Queue'
   assert_line '- active now: queued 4, running 1'
@@ -45,7 +44,7 @@ qstats_fixture() {
   assert_line '| app | 2 | 1 | 0 | 1 | 0 | 30m | - |'
   assert_line '| shepherd | 1 | 0 | 0 | 1 | 0 | - | - |'
   rm "$QSTATS"
-  run queue_section "$T0"
+  run "$SUBJECT" store scorecard-part --now "$T0" queue
   assert_success
   assert_output --partial '- queue 7d: ? (`agent-queue stats` unreadable)'
   run "$SUBJECT" queue

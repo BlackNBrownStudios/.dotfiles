@@ -46,6 +46,7 @@ const TABLES: &[&Ops] = &[
     super::hosts::OPS,
     super::place::OPS,
     super::route::OPS,
+    super::pick::OPS,
     super::hostrows::OPS,
     super::grants::OPS,
     super::greenreap::OPS,
@@ -61,6 +62,7 @@ const TABLES: &[&Ops] = &[
     super::movedgates::OPS,
     super::inboxplan::OPS,
     super::askhome::OPS,
+    super::stuck::OPS,
     super::verdicts::OPS,
     super::rowfacts::OPS,
     super::walk::OPS,
@@ -90,7 +92,6 @@ const TABLES: &[&Ops] = &[
     super::stalled::OPS,
     super::rowstate::OPS,
     super::pass_lines::OPS,
-    super::status::OPS,
     super::reads::OPS,
     super::record::OPS,
     crate::dispatch::validate::OPS,
@@ -158,7 +159,7 @@ mod tests {
 
     #[test]
     fn the_item_ops_refuse_a_call_missing_what_they_name_before_reading_stdin() {
-        assert_eq!(run(&args(&["cluster-item"])), 64);
+        assert_eq!(run(&args(&["lease-why"])), 64);
         assert_eq!(run(&args(&["short-item", "extra"])), 64);
     }
 

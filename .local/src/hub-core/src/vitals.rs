@@ -137,7 +137,7 @@ fn subject<'a>(infra: &'a Infra, key: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-fn title(question: &str) -> String {
+pub(crate) fn title(question: &str) -> String {
     let mut c = question.chars();
     c.next()
         .map_or(String::new(), |f| f.to_uppercase().chain(c).collect())

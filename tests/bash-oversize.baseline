@@ -20,7 +20,7 @@
 .config/shared-hooks/session-preflight.sh 384
 .local/bin/agent-codex 95
 .local/bin/agentctl 1040
-.local/bin/agentctl-deploy-step 108
+.local/bin/agentctl-deploy-step 106
 .local/bin/agentctl-docs-cleanup 217
 .local/bin/agentctl-inbox-plan 453
 .local/bin/agentctl-inbox-triage 424
@@ -34,7 +34,6 @@
 .local/bin/agent-sms 145
 .local/bin/agent-voice 107
 .local/bin/agent-web-exit 91
-.local/bin/ask-local 141
 .local/bin/ask-resume 134
 .local/bin/ask-sweep 206
 .local/bin/boot-cause 217
@@ -124,9 +123,7 @@
 .local/src/agent-web/seat-check 56
 .local/src/dotfiles-autopull/lib/build-named.sh 74
 .local/src/fleet-bench/fleet-bench 227
-.local/src/fleet-bench/kept.sh 118
 .local/src/fleet-bench/lib/core.sh 116
-.local/src/fleet-bench/lib/kpi.sh 164
 .local/src/fleet-bench/lib/sample.sh 240
 .local/src/fleet-bench/lib/scorecard.sh 219
 .local/src/fleet-dispatch/epics.sh 63

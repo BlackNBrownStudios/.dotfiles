@@ -249,7 +249,7 @@ pace_cores() { env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc 2>/dev/null || e
 
 # machine_here_why -> machine_why while no fleet worker takes a session (remote_open), else nothing:
 # this machine's own pace holds only a start here, so while a worker takes one the pass goes on and
-# pick_item places each item on whichever is open (place_host). gate reads it, and so does the
+# pick_item places each item on whichever is open (pick.rs). gate reads it, and so does the
 # trainee floor for its claude starts (trainee_floor_start), whose own gate skips it.
 machine_here_why() {
   local mach
@@ -273,9 +273,6 @@ cluster_words() { fleet-shepherd infra 2>/dev/null; }
 # The lease each item's start needs (fleet src/dispatch/lease.rs): the fleet lease holder for a needs:lease item, the
 # tools lease holder for one that needs the cluster login, ssh-es to a fleet-client-only host (no fleet worker is one:
 # hc-2068 got Permission denied on hp-victus, ar-10773) or lands on a repo the forge bot cannot push to (grants.rs).
-# lease_causes <item json> -> the causes that tie it, a line each; rc 1 with none.
-lease_causes() { route_store lease-causes <<<"$1"; }
-lease_item() { lease_causes "$1" >/dev/null; }   # <item json>
 # lease_why <item json> <host, empty for here> -> why that machine cannot start the item, or nothing when it can.
 lease_why() { held_on route_store lease-why --host "${2:-}" <<<"$1"; }
 
@@ -283,14 +280,15 @@ lease_why() { held_on route_store lease-why --host "${2:-}" <<<"$1"; }
 # nothing (route.rs workflow_scope_why). Most items name no such tag, so one is not asked about.
 workflow_scope_why() { [[ $1 != *needs:workflow-scope* ]] || PLACE_ITEM=$1 held_on place_store workflow-scope-why --host "${2:-}"; }
 
-# load_gateway_down -- GATEWAY_DOWN, read once a pass (cmd_run clears GATEWAY_READ): why the gateway cannot serve a
+# load_gateway_down -- GATEWAY_DOWN and CLUSTER_WORDS (cluster_words, which pick_item holds cluster work on), read once
+# a pass (cmd_run clears GATEWAY_READ). GATEWAY_DOWN: why the gateway cannot serve a
 # run while the cluster is red or unreadable, else nothing (fleet src/dispatch/marks.rs). A start that spends the
 # gateway waits on it (floor_gate, route).
 load_gateway_down() {
   local infra
   [ "${GATEWAY_READ:-0}" = 1 ] && return 0
   GATEWAY_READ=1 GATEWAY_DOWN=''
-  infra=$(cluster_words); [ -n "$infra" ] || return 0
+  infra=$(cluster_words); CLUSTER_WORDS=$infra; [ -n "$infra" ] || return 0
   GATEWAY_DOWN=$(held_on dispatch_store gateway-why --harnesses "$HARNESSES"); [ -z "$GATEWAY_DOWN" ] || GATEWAY_DOWN="$infra, and $GATEWAY_DOWN"
 }
 

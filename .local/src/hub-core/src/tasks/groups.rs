@@ -6,7 +6,6 @@ use agent_core::board_count::{count, place, BoardCount, Counted, Entry, Record, 
 
 use super::Feed;
 use crate::holder;
-use crate::projects::Projects;
 use crate::session_actions::Runner;
 
 /// The groups dispatch gave the open rows, for the holder to publish: a row it started and the
@@ -26,10 +25,20 @@ pub fn entries(f: &Feed) -> Vec<Entry> {
         .collect()
 }
 
+/// The two parts of the holder's `Projects` read here. Only these: the two hubs are rebuilt at
+/// different times, so a field another table gained must not blank the groups.
+#[derive(serde::Deserialize)]
+struct Sent {
+    #[serde(default)]
+    board: Option<BoardCount>,
+    #[serde(default)]
+    board_rows: Vec<Entry>,
+}
+
 /// The groups a `summary/projects` document carries, while they are the board's as of now.
 fn sent(run: &dyn Runner, broker: Result<String, String>, now: i64) -> Result<Record, String> {
     let doc = holder::sent(run, &broker?, holder::PROJECTS)?;
-    let p: Projects = serde_json::from_value(doc).map_err(|e| e.to_string())?;
+    let p: Sent = serde_json::from_value(doc).map_err(|e| e.to_string())?;
     let board = p.board.ok_or("it counts no groups: its hub is older")?;
     let sorted = board.sorted.ok_or(board.why.unwrap_or_default())?;
     Record {
@@ -84,6 +93,7 @@ pub(super) fn fill(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::projects::Projects;
     use agent_core::board_count::{BLOCKED, STARTED};
     use serde_json::json;
     use std::cell::RefCell;
@@ -200,7 +210,7 @@ mod tests {
             (holder(NOW - 7200), "2h"),
             (String::new(), "no summary/projects on broker.test:1883"),
             (
-                "agents/w/summary/projects {\"as_of\": 1, \"errors\": [], \"cards\": [], \"unlinked\": [], \"board_profiles\": []}".into(),
+                "agents/w/summary/projects {\"as_of\": 1, \"errors\": [], \"cards\": [{\"slug\": \"a card with no counts\"}]}".into(),
                 "its hub is older",
             ),
         ] {
@@ -210,6 +220,16 @@ mod tests {
             let said = board.why.unwrap();
             assert!(said.contains(why), "{said}");
         }
+    }
+
+    #[test]
+    fn a_card_of_another_version_does_not_blank_the_groups() {
+        let doc =
+            holder(NOW - 60).replacen("\"cards\":[]", "\"cards\":[{\"slug\":\"no counts\"}]", 1);
+        assert!(doc.contains("no counts"));
+        let (f, _) = filled(unsorted(), 1, doc);
+        let board = f.totals.unwrap().board.unwrap();
+        assert_eq!((board.sorted.is_some(), board.why), (true, None));
     }
 
     #[test]

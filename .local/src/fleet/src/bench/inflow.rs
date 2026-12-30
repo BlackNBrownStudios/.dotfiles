@@ -1,4 +1,4 @@
-//! fleet-bench inflow (lib/kpi.sh): every open agent-owned row of a project attributed to the
+//! fleet-bench inflow (native/verbs.rs): every open agent-owned row of a project attributed to the
 //! source that filed it, and each source's arrivals per day, how its arrivals ended and the age
 //! of its open rows, over the events `events::read` returns and the board feed's rows. Prints
 //! what the jq it replaced printed, byte for byte, except the total row of a project with no rows

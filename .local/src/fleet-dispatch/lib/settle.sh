@@ -179,35 +179,9 @@ reap_confirm() {
 
 reap_seen() { [ ! -e "$DIR/reap-miss/$1" ] || rm -f "$DIR/reap-miss/$1"; }
 
-# reap_stuck <slug> <item json> <hours> <reason> <title> [stay] -- reap cannot settle the item
-# this pass, and nothing will change that on its own: a partial landing nobody finishes, a PR its forge
-# cannot read, a row with no merge proof. The reason is logged when the title changes, never on every
-# pass (2026-11-16 to 11-18: 526 identical lines from 6 sessions and 2 items; the title, not the reason,
-# so a new session name in the reason is no change), and once it has stood <hours> (0: at once) one ask
-# (ask_stuck, keyed by the item's cause) puts the title to the human, then nothing more while it stands.
-# Dispatch files no board row about its own items (ar-9811): once asked, an item still open (running with
-# its session gone, review or queued) is held on that ask at once (park_on_ask); the answer then releases it with the decision,
-# and a merge read meanwhile still closes it. With stay the item keeps its state: a red item whose merged fix
-# reap_close_ok holds for its watch (watch_wait) stays in review, which that close needs. A post that fails is tried again on the
-# next pass. $DIR/stuck/<slug> holds "<first epoch> <asked 0|1>" and the title; each pass rewrites it, so
-# a marker no pass has seen in a day is pruned by cmd_reap. reap_unstuck clears it once the item settles.
-# Its asked bit holds only while the item records `ask:` (ask_stuck's): ucp-4319's pre-ar-9811 marker said asked, and no ask ever posted (ar-10202).
-reap_stuck() {
-  local f="$DIR/stuck/$1" first='' filed=0 was='' now where park=''
-  now=$(date +%s)
-  { read -r first filed && IFS= read -r was; } 2>/dev/null < "$f"
-  [ "$filed" != 1 ] || [ -n "$(jq -r '.ask // ""' <<<"$2" 2>/dev/null)" ] || filed=0
-  if [ "$was" != "$5" ] || [ -z "$first" ]; then first=$now filed=0; logline "$4"; fi
-  if [ "$filed" != 1 ] && [ $(( now - first )) -ge $(( $3 * 3600 )) ]; then
-    if where=$(ask_stuck "$1" "$2" "$(dispatch_store item-cause --fallback "$1" <<<"$2")" "Dispatch cannot settle queue item $1 on its own; retry it with your direction, or close it?" "$5"); then
-      filed=1; logline "queue item $1: $where: $5"
-      if [ "${6:-}" != stay ] && park=$(park_on_ask "$1" "$5"); then where+=", $park"; else park=''; fi
-    fi
-    echo "queue item $1 ($where)"
-  fi
-  # A parked item waits on its ask, and no pass reads it here again: its marker goes, so a later stall asks anew.
-  if [ -n "$park" ]; then reap_unstuck "$1"; else mkdir -p "${f%/*}" && printf '%s %s\n%s\n' "$first" "$filed" "$5" > "$f"; fi
-}
+# reap_stuck <slug> <item json> <reason> <title> [stay] -- reap cannot settle the item this pass, and nothing
+# will change that on its own: timed, asked about once and held on the ask (fleet src/dispatch/stuck.rs).
+reap_stuck() { dispatch_store reap-stuck --reason "$3" --title "$4" -- "$1" ${5:+"$5"} <<<"$2"; }
 
 reap_unstuck() { [ ! -e "$DIR/stuck/$1" ] || rm -f "$DIR/stuck/$1"; }
 
@@ -256,7 +230,7 @@ reap_close_ok() {
     reap_move "$1" review --if "$4" >/dev/null || return 1
     note_add "$1" "$2" "session $3 ended; $5 and $still, so it stays in review until that clears"
   fi
-  reap_stuck "$1" "$2" "$DISPATCH_ORPHAN_HOURS" "reaped $3: queue item $1 in review: $5, $still" \
+  reap_stuck "$1" "$2" "reaped $3: queue item $1 in review: $5, $still" \
     "fix(red): $5 but red item $1 is still red after ${DISPATCH_ORPHAN_HOURS}h ($still); fix what is still red or close the item failed" stay
   return 1
 }
@@ -353,27 +327,12 @@ restoring() {
 # asks cannot be read, so the caller moves nothing on a guess; one that has read open_asks passes that read as [open asks].
 item_ask() { local asks=${3-}; [ $# -ge 3 ] || asks=$(open_asks) || return 1; dispatch_store item-ask "$1" --item "$2" <<<"$asks"; }
 
-# settled <store op and words> -- a native settler (fleet src/dispatch/closers.rs `tell`), its stdin the op's and what it
-# did shown. A row it could not settle prints as \x1f<slug>\x1f<reason>\x1f<title>\x1f<item json>: reap_stuck's.
-settled() {
-  local out rc=0 l slug why title it
-  out=$(dispatch_store "$@") || rc=$?
-  while IFS= read -r l; do
-    case "$l" in
-    $'\x1f'*) IFS=$'\x1f' read -r _ slug why title it <<<"$l"
-      reap_stuck "$slug" "$it" "$DISPATCH_ORPHAN_HOURS" "$why" "$title" </dev/null ;;
-    ?*) echo "$l" ;;
-    esac
-  done <<<"$out"
-  return "$rc"
-}
-
 # close_row <slug> [open] [item json] -- closes the started (or, with `open`, not started: land_row) row of an item
 # done ok, only on the merge proof of its PR.
 close_row() {
   local it=${3:-}
   [ -n "$it" ] || it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
-  settled close-row -- "$1" ${2:+"$2"} <<<"$it"
+  dispatch_store close-row -- "$1" ${2:+"$2"} <<<"$it"
   return 0   # a refused call is said by the op, and the next pass reads the row again
 }
 
@@ -382,7 +341,7 @@ close_row() {
 settle_row() {
   local it=${2-}
   [ $# -ge 2 ] || it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
-  settled settle-row -- "$1" <<<"$it"
+  dispatch_store settle-row -- "$1" <<<"$it"
   return 0
 }
 
@@ -427,7 +386,7 @@ settle_partial() {
   # to its row, settle_item's way (ask_home), would close it and drop the partial. A cancelled ask is a dead hold
   # (agent-queue settle-after).
   a=$(item_ask "$1" "$it") || {
-    reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: agent-ask could not be read" \
+    reap_stuck "$1" "$it" "reaped $2: queue item $1 left: agent-ask could not be read" \
       "chore(review): reap has not read agent-ask for ${DISPATCH_ORPHAN_HOURS}h, so it cannot settle the item"
     return 0
   }
@@ -457,7 +416,7 @@ settle_partial() {
   ! own_first_open "$1" "$2" "$it" || return 0
   [[ "$head" == *"$PARTIAL_PARKED"* ]] ||
     note_add "$1" "$it" "session $2 $PARTIAL_PARKED; parked in review until its after: item or the rest of its PRs land"
-  reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
+  reap_stuck "$1" "$it" "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
     "$PARTIAL_LAND_TITLE$(partial_said "$it") and two runs ended without the final landing; land $(partial_left "$it" | grep . || echo the rest) or close it"
 }
 
@@ -478,7 +437,7 @@ awaits_checks() { jq -e '.end_reason == "handoff" and (.awaiting // "") != ""' <
 # read): it closes as before.
 merged_handoff() { local apr fj; apr=$(jq -r 'if (.awaiting // "") != "" then .awaiting else .pr end' <<<"$3")
   { awaits_checks "$3" || jq -e '(.headless_land // "" | split(" ")[0] // "") as $h | $h != "" and $h != (.land_tries // "" | split(" ")[1] // "")' <<<"$3" >/dev/null; } && [[ "$apr" == */*#* ]] && fj=$(pr_fj "$3" "$apr") && [ -z "$fj" ] || return 1
-  headless_land "$1" "$3" "$apr" "$5" || reap_stuck "$1" "$3" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 held, not closed: PR $4 merged and $MERGE_UNRECORDED" "chore(land): PR $4 merged and $MERGE_UNRECORDED, so its After deploy: and .agent-land/after-merge steps are not filed; run agent-land ${4##*#} --repo ${4%#*} --item $1 to record them, or close the item" stay; }
+  headless_land "$1" "$3" "$apr" "$5" || reap_stuck "$1" "$3" "reaped $2: queue item $1 held, not closed: PR $4 merged and $MERGE_UNRECORDED" "chore(land): PR $4 merged and $MERGE_UNRECORDED, so its After deploy: and .agent-land/after-merge steps are not filed; run agent-land ${4##*#} --repo ${4%#*} --item $1 to record them, or close the item" stay; }
 MERGE_UNRECORDED='agent-land never recorded its merge'
 
 # handoff_ended <slug> <state> <server> <session> <host> <live> <started> <claude sessions> -- exit 0 for an item in
@@ -519,7 +478,7 @@ settle_provider() {
 ask_home() { dispatch_store ask-home --tag "$3" --state "$4" --why "$5" -- "$1" <<<"$2"; }
 
 # reap_ask_held -- a queued item a pending ask holds goes back to its board row once that can carry the wait (askhome.rs).
-reap_ask_held() { settled reap-ask-held --hours "$DISPATCH_ORPHAN_HOURS" </dev/null; }
+reap_ask_held() { dispatch_store reap-ask-held --hours "$DISPATCH_ORPHAN_HOURS" </dev/null; }
 
 # lost_ladder <item json> -> the fields that send a lost trainee or direct run's row back on claude, as its own tail does
 # (trainee_verbs.rs requeue), else nothing: the ladder takes a row once, so one left on its harness never starts (ar-11292).
@@ -571,13 +530,13 @@ settle_item() {
   # report, no PR, or one open or unread (parked on reap_stuck's ask, ar-9811). A report or a merge is the work done.
   if [ -z "$report" ] && { [ -z "$pr" ] || [ "${state:-OPEN}" = OPEN ]; }; then
     ask=$(item_ask "$1" "$it") || {
-      reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: agent-ask could not be read" \
+      reap_stuck "$1" "$it" "reaped $2: queue item $1 left: agent-ask could not be read" \
         "chore(review): reap has not read agent-ask for ${DISPATCH_ORPHAN_HOURS}h, so it cannot settle the item"
       return 0
     }
     if [ -n "$ask" ]; then
       if ! info=$(ask_home "$1" "$it" "$ask" "$st" "session $2 ended on ask ${ask%%=*}"); then
-        reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: neither its row nor the queue took its wait on ask ${ask%%=*}" \
+        reap_stuck "$1" "$it" "reaped $2: queue item $1 left: neither its row nor the queue took its wait on ask ${ask%%=*}" \
           "chore(review): queue item $1 has waited on ask ${ask%%=*} for ${DISPATCH_ORPHAN_HOURS}h with neither its row nor the queue taking it; return it or close it"
         return 0
       fi
@@ -590,7 +549,7 @@ settle_item() {
     # that answers. `salvage:` takes the branch the run's Stop hook last pushed (`branch:`), unless a PR
     # holds the work (brief.rs pr_line), and `lost:` names the host and the run's Claude sessions: the new brief
     # says where the run was (start.rs lost_line), and a session it names that wakes with its host is told to stop
-    # (10-git-workflow.sh). An OOM kill adds the host to `oom:`, the hosts place_host never sends the item back to (ar-9741). A review item is parked, not running: own_parked_pr owns its PR; one unread goes on below.
+    # (10-git-workflow.sh). An OOM kill adds the host to `oom:`, the hosts a pick never sends the item back to (pick.rs, ar-9741). A review item is parked, not running: own_parked_pr owns its PR; one unread goes on below.
     if [ -n "${3:-}" ] && [ "$st" = running ] && [[ -n $state || -z $pr ]]; then
       local br sids cause said was oom=''; IFS=$'\t' read -r cause said was <<<"${4:-}"; [[ "$cause" != oom-killed* ]] || oom=$(jq -r --arg h "$3" '[(.oom // "") | splits(" +") | select(. != "")] + [$h] | unique | join(" ")' <<<"$it")
       reap_move "$1" queued --cause lost --if "$st" >/dev/null || return 0
@@ -625,7 +584,7 @@ settle_item() {
   # A PR its forge cannot read (a repo gh does not know: kblack0610/asset-library-hd#4 logged on every
   # pass, 2026-11-16 to 11-18) is no change: logged once, the human asked once it has stood a while.
   case "$pr:$state" in :* | *:MERGED | *:OPEN | *:CLOSED) ;; *)
-    reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: could not read PR $pr" \
+    reap_stuck "$1" "$it" "reaped $2: queue item $1 left: could not read PR $pr" \
       "chore(review): reap has not read PR $pr for ${DISPATCH_ORPHAN_HOURS}h; correct the item's pr: or close the item"
     return 0 ;;
   esac
@@ -635,7 +594,7 @@ settle_item() {
     case "$state" in
     MERGED)
       [ -n "$oid" ] || {
-        reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: PR $pr merged with no merge commit its forge could read" \
+        reap_stuck "$1" "$it" "reaped $2: queue item $1 left: PR $pr merged with no merge commit its forge could read" \
           "chore(review): PR $pr merged with no merge commit its forge reads; record it (agent-queue set merged=<sha>) or close the item"
         return 0
       }
@@ -702,7 +661,7 @@ settle_closed() {
   local rc=0
   decision=$(adopt_close_decision "$3" "$4") || rc=$?
   if [ "$rc" = 2 ]; then
-    reap_stuck "$1" "$3" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: could not read the close comment of PR $4" \
+    reap_stuck "$1" "$3" "reaped $2: queue item $1 left: could not read the close comment of PR $4" \
       "chore(review): reap has not read the close comment of PR $4 for ${DISPATCH_ORPHAN_HOURS}h; close adopt item $1 by hand"
     return 0
   fi
@@ -936,9 +895,9 @@ reap_steps() {
   reap_held_rows; pass_mark "reap held-rows"
   reap_ask_held; pass_mark "reap ask-held"
   local act rc=0
-  if act=$(active_items); then settled settle-landed --fields "$PR_STATE_JSON" <<<"$act" || :; fi
+  if act=$(active_items); then dispatch_store settle-landed --fields "$PR_STATE_JSON" <<<"$act" || :; fi
   pass_mark "reap landed"
-  settled queued-merged --jobs "$REAP_PR_JOBS" --watch-wait "${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S}" --fields "$PR_STATE_JSON" || rc=$?
+  dispatch_store queued-merged --jobs "$REAP_PR_JOBS" --watch-wait "${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S}" --fields "$PR_STATE_JSON" || rc=$?
   [ "$rc" != 3 ] || REAP_WATCH_BUSY=0   # a close found a lock busy: the reap's next close waits for none
   pass_mark "reap queued-merged"
 }
