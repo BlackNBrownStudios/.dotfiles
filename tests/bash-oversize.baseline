@@ -150,12 +150,9 @@
 .local/src/fleet-triage/lib/spent-asks.sh 81
 .local/src/fleet-triage/lib/triage.sh 637
 .local/src/inbox-triage/lib/ask.sh 373
-.local/src/inbox-triage/lib/backlog.sh 68
 .local/src/inbox-triage/lib/intake.sh 169
-.local/src/inbox-triage/lib/priority.sh 108
 .local/src/inbox-triage/lib/route.sh 326
 .local/src/inbox-triage/lib/rowref.sh 131
-.local/src/inbox-triage/lib/sizelink.sh 114
 .local/src/inbox-triage/lib/vague.sh 185
 .local/src/judge-eval/judge-eval 602
 .local/src/project-map/lib/scaffold.sh 94
