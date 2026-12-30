@@ -636,7 +636,7 @@ fn sourced(
         // chip.
         "backlog" => (
             board.agents.as_ref().map(|b| b.open.to_string()),
-            target("tasks", crate::tasks::OPEN, ""),
+            target("tasks", crate::tasks::OPEN_ROWS, ""),
             target(QUEUE, "", "candidates"),
         ),
         // The items that can start now, the rows its click lists; a held one is the subline's.

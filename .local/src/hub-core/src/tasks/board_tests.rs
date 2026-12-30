@@ -32,7 +32,7 @@ fn the_open_chip_matches_the_shared_agent_board_fixture() {
             group: agent_core::board_count::place(state == "doing", "ar", "ar-1", None),
             ..Row::default()
         };
-        let on = View::new::<Row>("", OPEN, "", "").apply(std::slice::from_ref(&row));
+        let on = View::new::<Row>("", OPEN_ROWS, "", "").apply(std::slice::from_ref(&row));
         assert_eq!(on.len(), usize::from(want == "1"), "{l}");
         // The Board stage lists the open rows no session is on: an open row is there exactly
         // when the chip lists it. A row being worked is running's.
@@ -113,12 +113,12 @@ fn each_group_s_chip_lists_the_rows_its_count_shows_and_each_row_says_why() {
         },
     ];
     let chips = View::new::<Row>("", "", "", "").states(&rows);
-    for (chip, n) in GROUPS.map(|g| (g, 1)).into_iter().chain([(OPEN, 6)]) {
+    for (chip, n) in GROUPS.map(|g| (g, 1)).into_iter().chain([(OPEN_ROWS, 6)]) {
         let counted = chips.iter().find(|c| c.state == chip).map(|c| c.n);
         let listed = View::new::<Row>("", chip, "", "").apply(&rows);
         assert_eq!((counted, listed.len()), (Some(n), n), "{chip}");
         let says = |r: &&Row| r.val("state") == Val::Text(chip.into());
-        assert!(chip == OPEN || listed.iter().all(says), "{chip}");
+        assert!(chip == OPEN_ROWS || listed.iter().all(says), "{chip}");
     }
     let when: Vec<String> = rows[..6].iter().map(Row::when).collect();
     assert_eq!(
@@ -188,6 +188,6 @@ fn a_row_in_waiting_is_in_open_when_an_agent_does_it_and_is_the_human_s_later_wh
         sheet_row("human"),
     ];
     let n = |chip: &str| View::new::<Row>("", chip, "", "").apply(&rows).len();
-    assert_eq!((n(OPEN), n("mine")), (2, 1));
+    assert_eq!((n(OPEN_ROWS), n("mine")), (2, 1));
     assert!(rows[1].held() && !rows[0].held());
 }

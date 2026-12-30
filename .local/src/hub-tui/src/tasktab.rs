@@ -807,7 +807,7 @@ pub(crate) mod tests {
     fn f_steps_past_the_groups_no_record_counts() {
         let f = fixture();
         let mut v = every_owner();
-        v.table.view.state = tasks::OPEN.into();
+        v.table.view.state = tasks::OPEN_ROWS.into();
         v.key(key('f'), Some(&f), 10);
         assert_eq!(v.table.view.state, "epics", "their chips are not drawn");
     }

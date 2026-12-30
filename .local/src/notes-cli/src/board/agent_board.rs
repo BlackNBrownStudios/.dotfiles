@@ -182,9 +182,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // The count the bar, the hub and agent-web draw is made here, over the rows the OPEN tile lists.
-    #[test]
-    fn the_board_is_sorted_by_dispatchs_record_and_adds_up_to_its_open_rows() {
+    /// A project whose agent sheet has a row for each group, and a `## Waiting` with one row per owner.
+    fn sorted_sheet() -> std::path::PathBuf {
         let dir = sheet(
             "feed-sorted",
             "# demo\nVersion: v0.3.0\n\n## Tasks\n- [ ] fix(ui): a human row <!-- id:dm-1 -->\n",
@@ -203,6 +202,13 @@ mod tests {
              - [ ] fix(ui): behind a cancelled question #ask/k1 #owner/agent <!-- id:dm-7 -->\n\
              - [ ] fix(ui): the human's, waiting #ask/k2 <!-- id:dm-8 -->\n\n## Tasks\n";
         std::fs::write(&path, text.replacen("## Tasks\n", waiting, 1)).unwrap();
+        dir
+    }
+
+    // The count the bar, the hub and agent-web draw is made here, over the rows the OPEN tile lists.
+    #[test]
+    fn the_board_is_sorted_by_dispatchs_record_and_adds_up_to_its_open_rows() {
+        let dir = sorted_sheet();
         let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
         let (proj, mut rows) = feed_for_dir("bnb", "demo", &dir, today);
         let mut projects = [proj];

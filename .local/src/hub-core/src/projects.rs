@@ -1034,6 +1034,12 @@ fn unlinked(project: &str, title: &str) -> Shown {
     Shown::note_led(project, title)
 }
 
+/// Whether `r` is a row DOING and HOT count: one OPEN counts, the open version's in the human and
+/// agent lanes (nothing aimed at a later release), not yet done, none in Waiting.
+fn in_open(r: &crate::tasks::Row, c: &Card) -> bool {
+    r.state != "done" && !r.in_waiting() && (r.version.is_none() || r.version == c.version)
+}
+
 /// The cards, in flight first (running, then waiting), then by closes in 7 days, then name.
 /// `now` dates the queue's waits and its done-today count.
 pub fn build(
@@ -1069,12 +1075,7 @@ pub fn build(
                 continue;
             };
             c.requested += usize::from(r.requested);
-            // DOING and HOT count the rows OPEN counts: the open version's, in the human and
-            // agent lanes (nothing aimed at a later release), not yet done, none in Waiting.
-            let counted = r.state != "done"
-                && !r.in_waiting()
-                && (r.version.is_none() || r.version == c.version);
-            if counted {
+            if in_open(r, c) {
                 c.doing += usize::from(r.doing());
                 c.hot += usize::from(r.hot());
             }

@@ -295,7 +295,7 @@ mod tests {
         // Every view is cut from the kept join per request, so a narrower query is still right.
         let q = BoardQuery {
             q: "priority:urgent".into(),
-            s: tasks::OPEN.into(),
+            s: tasks::OPEN_ROWS.into(),
             ..Default::default()
         };
         assert_eq!(texts(&shown(&again, &q)), ["ship"]);
@@ -335,11 +335,11 @@ mod tests {
     }
 
     #[test]
-    fn the_scope_narrows_before_the_view_and_the_rows_keep_the_tables_order() {
+    fn the_rows_keep_the_tables_order_under_the_clis_tiers_line() {
         let f = fixture();
         // Every owner's rows: Board opens on mine, the human's, and these are the agent's.
         let every = BoardQuery {
-            s: tasks::OPEN.into(),
+            s: tasks::OPEN_ROWS.into(),
             ..Default::default()
         };
         let all = shown(&f, &every);
@@ -381,11 +381,15 @@ mod tests {
             "the CLI's words, as the feed carries them, and the day's filing"
         );
         assert!(all.get("sprints").is_none(), "Board shows rows only");
+    }
 
+    #[test]
+    fn the_scope_narrows_before_the_view_and_a_query_narrows_the_chips() {
+        let f = fixture();
         let q = BoardQuery {
             scope: "bnb/demo".into(),
             q: "priority:low".into(),
-            s: tasks::OPEN.into(),
+            s: tasks::OPEN_ROWS.into(),
             ..Default::default()
         };
         let one = shown(&f, &q);
@@ -429,7 +433,7 @@ mod tests {
             })
             .collect();
         let every = BoardQuery {
-            s: tasks::OPEN.into(),
+            s: tasks::OPEN_ROWS.into(),
             ..Default::default()
         };
         let one = shown(&f, &every);
@@ -439,7 +443,7 @@ mod tests {
 
         let q = BoardQuery {
             pg: "2".into(),
-            s: tasks::OPEN.into(),
+            s: tasks::OPEN_ROWS.into(),
             ..Default::default()
         };
         let two = shown(&f, &q);

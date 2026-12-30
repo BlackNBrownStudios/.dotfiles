@@ -306,17 +306,19 @@ pub fn count<'a>(
     as_of: Result<i64, String>,
 ) -> BoardCount {
     let rows: Vec<Counted> = rows.into_iter().collect();
-    let open = rows.len();
-    let as_of = match as_of {
-        Ok(as_of) => as_of,
-        Err(why) => {
-            return BoardCount {
-                open,
-                sorted: None,
-                why: Some(why),
-            }
-        }
+    let (sorted, why) = match as_of {
+        Ok(as_of) => (Some(sort(&rows, as_of)), None),
+        Err(why) => (None, Some(why)),
     };
+    BoardCount {
+        open: rows.len(),
+        sorted,
+        why,
+    }
+}
+
+/// `rows` in their groups, with why the waiting ones wait and the next dates.
+fn sort<'a>(rows: &[Counted<'a>], as_of: i64) -> Sorted {
     let placed = |r: &Counted<'a>| Some((r.id.to_lowercase(), r.group?));
     let by_id: HashMap<String, &RowGroup> = rows.iter().filter_map(placed).collect();
     let mut s = Sorted {
@@ -325,7 +327,7 @@ pub fn count<'a>(
     };
     let mut why: BTreeMap<&str, usize> = BTreeMap::new();
     let mut dates: Vec<(&str, Dated)> = Vec::new();
-    for r in &rows {
+    for r in rows {
         let unplaced = RowGroup::default();
         let g = r.group.unwrap_or(&unplaced);
         match g.group.as_str() {
@@ -365,11 +367,7 @@ pub fn count<'a>(
         })
         .collect();
     s.reasons.sort_by_key(|r| std::cmp::Reverse(r.n));
-    BoardCount {
-        open,
-        sorted: Some(s),
-        why: None,
-    }
+    s
 }
 
 #[cfg(test)]

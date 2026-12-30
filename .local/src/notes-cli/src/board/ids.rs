@@ -297,22 +297,8 @@ pub fn print_json(done_days: Option<i64>, with_later: bool, with_waiting: bool) 
                 .map(|h| h.join().expect(JOIN_PANICKED))
                 .collect()
         });
-        for mut part in parts {
-            for e in part.closed_of {
-                *feed.closed_of.entry(e).or_default() += 1;
-            }
-            for e in part.open_of {
-                *feed.open_of.entry(e).or_default() += 1;
-            }
-            part.fp.automation = automation;
-            let off = part.later.iter_mut().chain(&mut part.fp.waiting);
-            for r in part.rows.iter_mut().chain(&mut part.done).chain(off) {
-                r.automation = automation;
-            }
-            feed.projects.push(part.fp);
-            feed.rows.extend(part.rows);
-            feed.done.extend(part.done);
-            feed.later.extend(part.later);
+        for part in parts {
+            add_part(&mut feed, part, automation);
         }
     }
     // Newest close first across every project; equal days keep feed order.
@@ -333,6 +319,25 @@ pub fn print_json(done_days: Option<i64>, with_later: bool, with_waiting: bool) 
         .collect();
     println!("{}", serde_json::to_string(&feed)?);
     Ok(0)
+}
+
+/// Fold one project's `part` into `feed`, every row marked with its profile's `automation`.
+fn add_part(feed: &mut Feed, mut part: Part, automation: bool) {
+    for e in part.closed_of {
+        *feed.closed_of.entry(e).or_default() += 1;
+    }
+    for e in part.open_of {
+        *feed.open_of.entry(e).or_default() += 1;
+    }
+    part.fp.automation = automation;
+    let off = part.later.iter_mut().chain(&mut part.fp.waiting);
+    for r in part.rows.iter_mut().chain(&mut part.done).chain(off) {
+        r.automation = automation;
+    }
+    feed.projects.push(part.fp);
+    feed.rows.extend(part.rows);
+    feed.done.extend(part.done);
+    feed.later.extend(part.later);
 }
 
 /// What waits on the human across `projects`: the outbox (one file every profile resolves, so each

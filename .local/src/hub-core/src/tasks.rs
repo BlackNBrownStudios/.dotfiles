@@ -22,7 +22,7 @@ pub const OWNERS: [&str; 2] = ["human", "agent"];
 pub const TREE: &str = "tree";
 
 /// The chip that lists every open agent row, what `Totals::board` counts and the bar shows.
-pub const OPEN: &str = "open";
+pub const OPEN_ROWS: &str = "open";
 
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
 use agent_core::board_count::{GROUPS, NEXT, ON_DATE, ON_WORK, ON_YOU, STUCK, WORKING};
@@ -467,11 +467,14 @@ impl crate::table::Row for Row {
     // The human's open tasks (the view Board opens on); every open agent task, then the six groups
     // that add up to it; the epics and each project's tree; what closed.
     const STATES: &'static [&'static str] = &[
-        "mine", OPEN, WORKING, NEXT, ON_YOU, ON_WORK, ON_DATE, STUCK, "epics", TREE, "done",
+        "mine", OPEN_ROWS, WORKING, NEXT, ON_YOU, ON_WORK, ON_DATE, STUCK, "epics", TREE, "done",
     ];
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("mine", "your open tasks"),
-        (OPEN, "every open agent task: the next six add up to it"),
+        (
+            OPEN_ROWS,
+            "every open agent task: the next six add up to it",
+        ),
         (WORKING, "a session is on it, or its PR is open"),
         (
             NEXT,
@@ -573,7 +576,7 @@ impl crate::table::Row for Row {
 
     fn in_state(&self, s: &str) -> bool {
         match s {
-            OPEN => self.on_agent_board(),
+            OPEN_ROWS => self.on_agent_board(),
             "epics" => self.is_epic(),
             // Every open row, epics and held ones too, in `tree` order: epic, story, subtask.
             TREE => self.state != "done",

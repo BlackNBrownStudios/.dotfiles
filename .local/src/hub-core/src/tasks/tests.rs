@@ -66,7 +66,7 @@ fn a_row_its_at_gate_holds_is_held_not_open_and_cannot_be_started() {
     let rows = vec![held.clone(), open];
     let shown = |s: &str| View::new::<Row>("", s, "", "").apply(&rows).len();
     assert_eq!(
-        shown(OPEN),
+        shown(OPEN_ROWS),
         2,
         "the agent board lists every open row, one that cannot start yet too"
     );
@@ -442,7 +442,7 @@ fn the_rows_table_filters_on_any_tag_and_each_chip() {
         .collect();
     let closed: Vec<&Row> = closed.iter().collect();
     let on = |s: &str| View::new::<Row>("", s, "", "").apply(&closed).len();
-    assert_eq!((on("mine"), on(OPEN), on("tree")), (0, 0, 0));
+    assert_eq!((on("mine"), on(OPEN_ROWS), on("tree")), (0, 0, 0));
     // The Done chip is the reverse: closed rows only.
     assert_eq!((shown("", "done"), on("done")), (0, 4));
 }
@@ -766,6 +766,37 @@ fn epic_board() -> Fake {
 }
 
 #[test]
+fn an_epics_rows_link_lists_what_its_count_says() {
+    use crate::table::{Row as _, View};
+    let f = feed(&epic_board()).unwrap();
+    let kids = |i: usize| f.rows[i].children;
+    let rows = f.board_rows(None);
+    // The count and the link select the same rows: the link is the tag filter on the Tasks table,
+    // whose rows each have a stage and whose default chip is every task.
+    let listed: Vec<Row> = (rows.iter())
+        .map(|r| Row {
+            stage: if r.state == "done" { "done" } else { "backlog" }.into(),
+            ..(*r).clone()
+        })
+        .collect();
+    let linked = |i: usize| -> Children {
+        let href = f.rows[i].link("rows").unwrap().href();
+        let q = href.split_once("?q=").unwrap().1;
+        let hit = View::new::<Row>(q, "", "", "").apply(&listed);
+        Children {
+            open: hit.iter().filter(|r| r.state != "done").count(),
+            done: hit.iter().filter(|r| r.state == "done").count(),
+        }
+    };
+    assert_eq!(
+        Some(linked(0)),
+        kids(0),
+        "ucp-1's link lists what its count says"
+    );
+    assert_eq!(Some(linked(6)), kids(6), "and so does the sub-epic's");
+}
+
+#[test]
 fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
     use crate::table::{Row as _, View};
     let fake = epic_board();
@@ -794,29 +825,6 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
     );
     assert!(f.rows[2].link("rows").is_none());
     let rows = f.board_rows(None);
-    // The count and the link select the same rows: the link is the tag filter on the Tasks table,
-    // whose rows each have a stage and whose default chip is every task.
-    let listed: Vec<Row> = (rows.iter())
-        .map(|r| Row {
-            stage: if r.state == "done" { "done" } else { "backlog" }.into(),
-            ..(*r).clone()
-        })
-        .collect();
-    let linked = |i: usize| -> Children {
-        let href = f.rows[i].link("rows").unwrap().href();
-        let q = href.split_once("?q=").unwrap().1;
-        let hit = View::new::<Row>(q, "", "", "").apply(&listed);
-        Children {
-            open: hit.iter().filter(|r| r.state != "done").count(),
-            done: hit.iter().filter(|r| r.state == "done").count(),
-        }
-    };
-    assert_eq!(
-        Some(linked(0)),
-        kids(0),
-        "ucp-1's link lists what its count says"
-    );
-    assert_eq!(Some(linked(6)), kids(6), "and so does the sub-epic's");
     let on = |s: &str| -> Vec<String> {
         View::new::<Row>("", s, "", "")
             .apply(&rows)
@@ -1346,7 +1354,7 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
         "the chip by name is the default"
     );
     assert_eq!(
-        on("", OPEN),
+        on("", OPEN_ROWS),
         ["ar-4", "ar-5"],
         "the agent board's open rows"
     );
@@ -1392,7 +1400,7 @@ fn the_owner_decides_mine_and_open() {
         ids
     };
     assert_eq!(on("", "mine"), ["ar-2", "ar-3"]);
-    assert_eq!(on("", OPEN), ["ar-1", "ar-4"]);
+    assert_eq!(on("", OPEN_ROWS), ["ar-1", "ar-4"]);
     assert_eq!(on("owner:agent", "tree"), ["ar-1", "ar-4"], "the query key");
     assert_eq!(on("-owner:agent", "tree"), ["ar-2", "ar-3"]);
     assert_eq!(f.rows[0].val("owner"), Val::Text("agent".into()));
@@ -1473,7 +1481,7 @@ fn the_tree_chip_lists_each_projects_open_rows_epic_story_subtask() {
         .collect();
     assert_eq!(by_id[0], "ab-1");
     assert_eq!(by_id[1], "ar-1");
-    assert!(!View::new::<Row>("", OPEN, "", "").sorted::<Row>());
+    assert!(!View::new::<Row>("", OPEN_ROWS, "", "").sorted::<Row>());
     // The owner query narrows the tree like any chip.
     let human: Vec<String> = View::new::<Row>("owner:human", "tree", "", "")
         .apply(&rows)
