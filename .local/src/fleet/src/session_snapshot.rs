@@ -30,15 +30,6 @@ fn marker() -> Result<PathBuf, String> {
     }
 }
 
-/// The `key: value` line of the marker, empty when it has none.
-fn field(text: &str, key: &str) -> String {
-    let pre = format!("{key}: ");
-    text.lines()
-        .find_map(|l| l.strip_prefix(&pre))
-        .unwrap_or("")
-        .to_string()
-}
-
 fn write_marker(m: &Path, reason: &str, since: &str, set: &[String]) -> std::io::Result<()> {
     if let Some(d) = m.parent() {
         std::fs::create_dir_all(d)?;
@@ -103,8 +94,12 @@ fn status(m: &Path) -> i32 {
     match &down {
         None => println!("up: no planned reboot in progress"),
         Some(t) => {
-            println!("down since {}: {}", field(t, "since"), field(t, "reason"));
-            println!("set by down: {}", field(t, "set"));
+            println!(
+                "down since {}: {}",
+                agent_core::line_value(t, "since"),
+                agent_core::line_value(t, "reason")
+            );
+            println!("set by down: {}", agent_core::line_value(t, "set"));
             println!("undo with: session-snapshot up");
         }
     }
@@ -138,37 +133,9 @@ fn down(m: &Path, args: &[String]) -> i32 {
         return 0;
     }
     let why = format!("maintenance: {reason}");
-    let listed = crate::output(Command::new("agent-hold").arg("list").stderr(Stdio::null()))
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-    let mut set: Vec<String> = Vec::new();
-    for r in levers() {
-        if listed.lines().any(|l| crate::field(l, 0) == r) {
-            say(&format!("{r} already held, left as it is"));
-        } else if dry {
-            say(&format!("would hold {r}: {why}"));
-        } else if quiet(Command::new("agent-hold").args([
-            "set",
-            &r,
-            "--by",
-            "session-snapshot",
-            "--kind",
-            "resource",
-            "--until",
-            "+23 hours",
-            &why,
-        ])) {
-            set.push(format!("{r}-hold"));
-        } else {
-            for w in &set {
-                let _ = undo(w);
-            }
-            say(&format!(
-                "down: agent-hold set {r} failed; nothing left set"
-            ));
-            return 1;
-        }
-    }
+    let Some(set) = hold_levers(dry, &why) else {
+        return 1;
+    };
     if dry {
         say(&format!(
             "would reopen {} conversation(s) at the next boot",
@@ -206,6 +173,43 @@ fn down(m: &Path, args: &[String]) -> i32 {
     0
 }
 
+/// Hold each lever not held already, as `<lever>-hold` words for the marker; None, with every hold
+/// this set undone, when one could not be set.
+fn hold_levers(dry: bool, why: &str) -> Option<Vec<String>> {
+    let listed = crate::output(Command::new("agent-hold").arg("list").stderr(Stdio::null()))
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let mut set: Vec<String> = Vec::new();
+    for r in levers() {
+        if listed.lines().any(|l| crate::field(l, 0) == r) {
+            say(&format!("{r} already held, left as it is"));
+        } else if dry {
+            say(&format!("would hold {r}: {why}"));
+        } else if quiet(Command::new("agent-hold").args([
+            "set",
+            &r,
+            "--by",
+            "session-snapshot",
+            "--kind",
+            "resource",
+            "--until",
+            "+23 hours",
+            why,
+        ])) {
+            set.push(format!("{r}-hold"));
+        } else {
+            for w in &set {
+                let _ = undo(w);
+            }
+            say(&format!(
+                "down: agent-hold set {r} failed; nothing left set"
+            ));
+            return None;
+        }
+    }
+    Some(set)
+}
+
 /// The page's first part: the restore lines that say where the reopens went.
 fn summary(restore: &str) -> String {
     let re = crate::ere::Ere::new(
@@ -230,8 +234,11 @@ fn up(m: &Path, args: &[String]) -> i32 {
         println!("up: no planned reboot in progress, nothing to do");
         return 0;
     };
-    let (reason, since) = (field(&text, "reason"), field(&text, "since"));
-    let set: Vec<String> = field(&text, "set")
+    let (reason, since) = (
+        agent_core::line_value(&text, "reason"),
+        agent_core::line_value(&text, "since"),
+    );
+    let set: Vec<String> = agent_core::line_value(&text, "set")
         .split_whitespace()
         .map(String::from)
         .collect();
@@ -246,18 +253,7 @@ fn up(m: &Path, args: &[String]) -> i32 {
     // none itself and returns in seconds. The order the hold kept, no pass starting new work into a
     // session still coming back, is kept by dispatch itself: its gate reads closed while the walk
     // runs (fleet-dispatch store hold-why), and a walk cut short is walked again by the minute record.
-    let (reopened, restore) =
-        match crate::output(Command::new("fleet-dispatch").args(["restore", "--defer"])) {
-            Ok(o) => (
-                o.status.success(),
-                format!(
-                    "{}{}",
-                    String::from_utf8_lossy(&o.stdout),
-                    String::from_utf8_lossy(&o.stderr)
-                ),
-            ),
-            Err(e) => (false, format!("fleet-dispatch: {e}\n")),
-        };
+    let (reopened, restore) = restore_defer();
     let restore = restore.trim_end_matches('\n');
     println!("{restore}");
     // In reverse of down, so dispatch, set first, is released last, once the runners are back.
@@ -267,9 +263,51 @@ fn up(m: &Path, args: &[String]) -> i32 {
     if left.is_empty() {
         let _ = std::fs::remove_file(m);
     } else {
-        let _ = write_marker(m, &reason, &since, &left);
+        let _ = write_marker(m, reason, since, &left);
         (rc, prio) = (1, "high");
     }
+    page(reason, restore, &undone, &left, reopened, prio);
+    let still = if left.is_empty() {
+        String::new()
+    } else {
+        format!(", still set {}", left.join(" "))
+    };
+    say(&format!(
+        "up: undone {}{still}",
+        or(&undone.join(" "), "nothing")
+    ));
+    rc
+}
+
+/// `alt` for an empty `s`.
+fn or(s: &str, alt: &str) -> String {
+    if s.is_empty() { alt } else { s }.to_string()
+}
+
+/// `fleet-dispatch restore --defer`: whether it worked, and its stdout then stderr.
+fn restore_defer() -> (bool, String) {
+    match crate::output(Command::new("fleet-dispatch").args(["restore", "--defer"])) {
+        Ok(o) => (
+            o.status.success(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            ),
+        ),
+        Err(e) => (false, format!("fleet-dispatch: {e}\n")),
+    }
+}
+
+/// The back-up page: where the reopens went, what was undone, and what is left to do.
+fn page(
+    reason: &str,
+    restore: &str,
+    undone: &[String],
+    left: &[String],
+    reopened: bool,
+    prio: &str,
+) {
     let mut tail = String::new();
     if !left.is_empty() {
         tail += &format!(". Still set: {}, rerun session-snapshot up", left.join(" "));
@@ -279,28 +317,17 @@ fn up(m: &Path, args: &[String]) -> i32 {
     }
     // Reopened now is always 0: every conversation is left to the walk, which wakes the prompted ones in batches.
     tail += ". Reopened now: 0; what is still to reopen: session-snapshot status";
-    let or = |s: String, alt: &str| if s.is_empty() { alt.to_string() } else { s };
     let title = format!("back up after: {}", or(reason, "planned reboot"));
     let body = format!(
         "{}; undone: {}{tail}",
-        or(summary(restore), "restore printed nothing"),
-        or(undone.join(" "), "nothing")
+        or(&summary(restore), "restore printed nothing"),
+        or(&undone.join(" "), "nothing")
     );
     if !crate::status(Command::new("agent-notify").args(["-p", prio, "-t", &title, &body]))
         .is_ok_and(|s| s.success())
     {
         say("could not page");
     }
-    let still = if left.is_empty() {
-        String::new()
-    } else {
-        format!(", still set {}", left.join(" "))
-    };
-    say(&format!(
-        "up: undone {}{still}",
-        or(undone.join(" "), "nothing")
-    ));
-    rc
 }
 
 /// One down or up at a time on this machine. down reads the levers and writes the marker last, so
@@ -380,13 +407,5 @@ mod tests {
             "restore: handed 2 conversation(s) on 1 lost record(s);lab: no lost server"
         );
         assert_eq!(summary("nothing here"), "");
-    }
-
-    #[test]
-    fn a_marker_field_is_its_first_line_and_empty_when_missing() {
-        let t = "since: 2026-12-30T09:00:00-08:00\nreason: kernel upgrade\nset: \n";
-        assert_eq!(field(t, "reason"), "kernel upgrade");
-        assert_eq!(field(t, "set"), "");
-        assert_eq!(field(t, "gone"), "");
     }
 }

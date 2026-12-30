@@ -163,46 +163,76 @@ pub(super) fn fire(spin: &Path, sentinel: &str, scheduled: &mut bool) -> i32 {
         &format!("fire: scope={scope} target={target} pane={pane} socket={socket} TM=\"{tms}\""),
     );
 
-    if tmux(&tm, &["has-session", "-t", &session]).is_none() {
-        eprintln!("wind-down fire: session '{session}' gone - nothing to do.");
-        log(
-            &logf,
-            &format!("fire: session {session} NOT found on {tms} - abort"),
-        );
+    if left_alone(&tm, &logf, &scope, &session, &target) {
         return 0;
     }
-    // A window id that is gone means do nothing: never fall back to a guessed index.
-    if scope != "session" {
-        let ids = tmux(&tm, &["list-windows", "-a", "-F", "#{window_id}"]).unwrap_or_default();
-        if !ids.lines().any(|l| l == target) {
-            eprintln!("wind-down fire: window '{target}' already gone - nothing to do.");
-            return 0;
-        }
-        // A tagged window (Prefix+t, tags.sh) keeps its note but is never auto-closed; a --session
-        // teardown is a deliberate, wider ask.
-        let tags = PathBuf::from(crate::var("HOME")).join(".local/bin/tmux-tags");
-        if agent_core::paths::executable(&tags) {
-            let o = crate::output(Command::new(&tags).args(["protected", "-t", &target]));
-            if let Some(o) = o.ok().filter(|o| o.status.success()) {
-                let reason = String::from_utf8_lossy(&o.stdout)
-                    .trim_end_matches('\n')
-                    .to_string();
-                log(
-                    &logf,
-                    &format!("fire: skipped, window {target} is {reason}"),
-                );
-                println!(
-                    "wind-down: '{target}' is tagged {reason} - note written, window left open."
-                );
-                return 0;
-            }
-        }
-    }
     reopen_asks(&sid, &logf);
+    // Pane ids are stable; indices drift under renumber-windows.
+    let killtarget = if pane.is_empty() { &target } else { &pane };
+    save_screen(&tm, &target, killtarget, &sid);
+    let kill_cmd = match close_cmd(&tm, &scope, &session, &target, &socket) {
+        Ok(c) => c,
+        Err(e) => return crate::die(super::TOOL, &e),
+    };
+    let logs = logf.display();
+    let chain = format!(
+        "sleep 1; {kill_cmd}; echo \"[$(date +%H:%M:%S)] ran: {kill_cmd}\" >> '{logs}'{}",
+        after_kill(&worktree, &sid, &logf)
+    );
+    // `-c /`: the job would start in the hook's cwd, the worktree, and hold it against the reap.
+    let rc = crate::status(
+        Command::new(&tm[0])
+            .args(&tm[1..])
+            .args(["run-shell", "-b", "-c", "/", &chain])
+            .stderr(Stdio::null()),
+    )
+    .map_or(127, crate::rc_of);
+    scheduled_note(&logf, rc, &kill_cmd, scheduled)
+}
 
-    // The window's CURRENT session:index, only to name the saved history.
+/// Whether the window is left alone: its session or window is gone, or a tag protects it. A window
+/// id that is gone means do nothing, never a fall back to a guessed index.
+fn left_alone(tm: &[String], logf: &Path, scope: &str, session: &str, target: &str) -> bool {
+    if tmux(tm, &["has-session", "-t", session]).is_none() {
+        eprintln!("wind-down fire: session '{session}' gone - nothing to do.");
+        let tms = tm.join(" ");
+        log(
+            logf,
+            &format!("fire: session {session} NOT found on {tms} - abort"),
+        );
+        return true;
+    }
+    if scope == "session" {
+        return false;
+    }
+    let ids = tmux(tm, &["list-windows", "-a", "-F", "#{window_id}"]).unwrap_or_default();
+    if !ids.lines().any(|l| l == target) {
+        eprintln!("wind-down fire: window '{target}' already gone - nothing to do.");
+        return true;
+    }
+    // A tagged window (Prefix+t, tags.sh) keeps its note but is never auto-closed; a --session
+    // teardown is a deliberate, wider ask.
+    let tags = PathBuf::from(crate::var("HOME")).join(".local/bin/tmux-tags");
+    if !agent_core::paths::executable(&tags) {
+        return false;
+    }
+    let o = crate::output(Command::new(&tags).args(["protected", "-t", target]));
+    let Some(o) = o.ok().filter(|o| o.status.success()) else {
+        return false;
+    };
+    let reason = String::from_utf8_lossy(&o.stdout)
+        .trim_end_matches('\n')
+        .to_string();
+    log(logf, &format!("fire: skipped, window {target} is {reason}"));
+    println!("wind-down: '{target}' is tagged {reason} - note written, window left open.");
+    true
+}
+
+/// The pane's whole history, on the same server as the close: a closed window keeps its screen and
+/// any draft in its prompt. Named by the window's CURRENT session:index; best effort, never empty.
+fn save_screen(tm: &[String], target: &str, killtarget: &str, sid: &str) {
     let rows = tmux(
-        &tm,
+        tm,
         &[
             "list-windows",
             "-a",
@@ -219,15 +249,11 @@ pub(super) fn fire(spin: &Path, sentinel: &str, scheduled: &mut bool) -> i32 {
                 .map(|(_, rest)| rest.split(' ').next().unwrap_or_default())
         })
         .unwrap_or_default();
-    // Pane ids are stable; indices drift under renumber-windows.
-    let killtarget = if pane.is_empty() { &target } else { &pane };
-    // The whole history first, on the same server: a closed window keeps its screen and any draft in
-    // its prompt. Best effort, and never an empty file.
     let hdir = history_dir();
     if fs::create_dir_all(&hdir).is_ok() {
-        let hist = history_file(&hdir, label, &sid);
+        let hist = history_file(&hdir, label, sid);
         let screen = tmux(
-            &tm,
+            tm,
             &["capture-pane", "-p", "-J", "-S", "-", "-t", killtarget],
         )
         .unwrap_or_default();
@@ -236,36 +262,29 @@ pub(super) fn fire(spin: &Path, sentinel: &str, scheduled: &mut bool) -> i32 {
         }
         prune(&hdir);
     }
-    // tmux-close decides what a teardown may close: a --session teardown of a world session closes
-    // this window only.
-    let close = match crate::front::local() {
-        Ok(l) => q(&l.join("bin/tmux-close").to_string_lossy()),
-        Err(e) => return crate::die(super::TOOL, &e),
-    };
+}
+
+/// The close tmux-close runs: a --session teardown of a world session closes this window only.
+fn close_cmd(
+    tm: &[String],
+    scope: &str,
+    session: &str,
+    target: &str,
+    socket: &str,
+) -> Result<String, String> {
+    let close = q(&crate::front::local()?
+        .join("bin/tmux-close")
+        .to_string_lossy());
     let sock = if tm.len() > 1 {
-        format!("-S {} ", q(&socket))
+        format!("-S {} ", q(socket))
     } else {
         String::new()
     };
-    let kill_cmd = if scope == "session" {
+    Ok(if scope == "session" {
         format!("{close} {sock}session '{session}' --window '{target}'")
     } else {
         format!("{close} {sock}window '{target}'")
-    };
-    let logs = logf.display();
-    let chain = format!(
-        "sleep 1; {kill_cmd}; echo \"[$(date +%H:%M:%S)] ran: {kill_cmd}\" >> '{logs}'{}",
-        after_kill(&worktree, &sid, &logf)
-    );
-    // `-c /`: the job would start in the hook's cwd, the worktree, and hold it against the reap.
-    let rc = crate::status(
-        Command::new(&tm[0])
-            .args(&tm[1..])
-            .args(["run-shell", "-b", "-c", "/", &chain])
-            .stderr(Stdio::null()),
-    )
-    .map_or(127, crate::rc_of);
-    scheduled_note(&logf, rc, &kill_cmd, scheduled)
+    })
 }
 
 fn scheduled_note(logf: &Path, rc: i32, kill_cmd: &str, scheduled: &mut bool) -> i32 {

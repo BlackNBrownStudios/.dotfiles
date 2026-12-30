@@ -262,7 +262,7 @@ fn arm_bg(spin: &Path, scope: &str, job: &str) -> i32 {
 }
 
 /// The teardown for a session told to close that did not. The sentinel goes straight to .fired, so
-/// fleet-dispatch restore skips it. The id is Claude's or a headless opencode run's (ses_..., ar-9347).
+/// fleet-dispatch restore skips it. The id is Claude's or a headless opencode session's (ses_..., ar-9347).
 fn close(args: &[String]) -> i32 {
     let (mut server, mut pane, mut sid) = (String::new(), String::new(), String::new());
     let mut it = args.iter();

@@ -133,14 +133,6 @@ fn item_asks(item: &str) -> Vec<String> {
     ids
 }
 
-/// An ask file's `<key>: ` line's value, the first such line.
-fn field(text: &str, key: &str) -> Option<String> {
-    let lead = format!("{key}: ");
-    text.lines()
-        .find_map(|l| l.strip_prefix(lead.as_str()))
-        .map(str::to_string)
-}
-
 /// A queue item's work, its PR's changed `paths`, rated on the ask levels: `(level, evidence)`.
 /// critical is what no judge ever decides: a path a "Judge authority" name matches, or an item
 /// carrying out an ask the judge flagged human-only. fleet is a "Fleet floor" match, else repo.
@@ -173,7 +165,7 @@ pub fn work_level(policy: &str, asks: &Path, item: &str, paths: &str) -> Option<
             if !text.lines().any(|l| l == "judge_human_only: true") {
                 continue;
             }
-            let why = field(&text, "judge_human_only_evidence").unwrap_or_default();
+            let why = agent_core::line_value(&text, "judge_human_only_evidence").to_string();
             let ev = format!("it carries out ask {id}, which the judge flagged human-only: {why}");
             return pick("critical", ev);
         }
