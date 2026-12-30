@@ -172,8 +172,8 @@ fn cell(key: &str, r: &Row) -> Cell {
     }
 }
 
-/// The title, or the item's slug when it has none; a stuck row's is amber with its stuck word
-/// after it, and a running one carries its item for the web's phase count (its panes' join).
+/// The title, or the item's slug when it has none; a stuck row's is amber with its stuck word and
+/// why after it, and a running one carries its item for the web's phase count (its panes' join).
 fn title(r: &Row) -> Cell {
     let slug = r.queue_item.as_deref().unwrap_or("");
     let text = match r.title.full() {
@@ -187,8 +187,11 @@ fn title(r: &Row) -> Cell {
             ..Cell::new(text)
         };
     };
+    let why = r.stuck_why.as_deref().map(|w| Run::new(w, Tone::Dim));
     Cell {
-        more: vec![Run::new(stuck, Tone::Warn)],
+        more: std::iter::once(Run::new(stuck, Tone::Warn))
+            .chain(why)
+            .collect(),
         ..Cell::tone(text, Tone::Warn)
     }
 }
@@ -274,15 +277,24 @@ mod tests {
         assert!(!table(&[&a], "queued", Some(searched), "").rows[0].drag);
     }
 
-    /// A stuck row's title is amber with its word; urgent is amber; a missing fact is a dash.
+    /// A stuck row's title is amber with its word and why; urgent is amber; a missing fact is a dash.
     #[test]
     fn cells_carry_their_tones() {
         let mut r = row("a", "running");
         r.stuck = Some("stuck".into());
+        r.stuck_why = Some("STALLED 42m idle: PR #7 CI red".into());
         let t = table(&[&r], "running", None, "");
         let title = &t.rows[0].cells[0];
         assert_eq!(title.tone, Tone::Warn);
-        assert_eq!(title.more[0].text.full(), "stuck");
+        let more: Vec<_> = title.more.iter().map(|m| (m.text.full(), m.tone)).collect();
+        assert_eq!(
+            more,
+            [
+                ("stuck", Tone::Warn),
+                ("STALLED 42m idle: PR #7 CI red", Tone::Dim)
+            ],
+            "the word, then why"
+        );
         let pr = t.cols.iter().position(|c| c.key == "pr").unwrap();
         assert_eq!(t.rows[0].cells[pr].value, "-");
         let held = table(&[&r], "held", None, "");

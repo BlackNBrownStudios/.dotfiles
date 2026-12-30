@@ -383,8 +383,8 @@ const items = [
 const running = [
   item("r1", { state: "running", ci: "fail", ci_tone: "bad", pr: "o/r#7", pr_label: "r#7", pr_url: "https://github.com/o/r/pull/7", timing: { in_state: 42, wait: 3, run: 42 },
     cells: { run: { v: "42m" }, pr: { v: "r#7", href: "https://github.com/o/r/pull/7" }, ci: { v: "fail", tone: "bad" } } }),
-  item("s1", { state: "running", stuck: true, state_word: "stalled", state_why: "STALLED 42m idle: PR #7 CI red", timing: { run: 130 },
-    cells: { title: { v: "title s1", tone: "warn", more: [{ text: sh("note", "stalled"), tone: "warn" }] }, run: { v: "2h10" } } }),
+  item("s1", { state: "running", stuck: true, state_word: "stalled", timing: { run: 130 },
+    cells: { title: { v: "title s1", tone: "warn", more: [{ text: sh("note", "stalled"), tone: "warn" }, { text: sh("note", "STALLED 42m idle: PR #7 CI red"), tone: "dim" }] }, run: { v: "2h10" } } }),
 ];
 // Each chip's stage (queue.js Q_STAGE), and the chip a served stage shows (Q_CHIP).
 const STAGE = { ready: "queued", held: "held", held: "held", running: "running", "on a PR": "review", done: "done", active: "active" };
@@ -559,7 +559,7 @@ test("running and on a PR filter to their stuck rows, amber with the server's wh
   load(answer(running, "running"));
   let h = draw();
   assert.match(h, /<div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-qonly="" aria-pressed="true"><span class="tl">all<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-tone="warn" data-qonly="stuck" aria-pressed="false"><span class="tl">stuck<\/span><span class="tv">1<\/span><\/button><\/div>/);
-  assert.match(h, /<tr class="click" data-key="s1"><td class="wrap warn">title s1 <span class="warn">stalled<\/span><\/td>/, "a stuck row's title is amber, its word after it");
+  assert.match(h, /<tr class="click" data-key="s1"><td class="wrap warn">title s1 <span class="warn">stalled<\/span> <span class="muted">STALLED 42m idle: PR #7 CI red<\/span><\/td>/, "a stuck row's title is amber, its word and why after it");
   assert.match(h, /<tr class="click" data-key="r1"><td class="wrap">title r1<\/td>/, "the control: a fine row's is not");
   asked = [];
   reply = answer([running[1]], "running", { rest: { all: 2, stuck: 1, only: "stuck" } });
