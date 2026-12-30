@@ -131,10 +131,13 @@ fn chains(project: &str, id: &str, board: &Value) -> Chains {
         .chain(&gated_rows(board, BOARD_GATED_RE))
         .map(Item::from_json)
         .collect();
+    let Some(building) = planlinks::building() else {
+        return no(": the plan ledger, sessions or queue cannot be read, so its plans' chains cannot be");
+    };
     let (mut flight, mut queue, mut wait) = (Vec::new(), Vec::new(), Vec::new());
     for f in &plans {
         let name = base(f).to_string();
-        if items.iter().any(|i| i.names_plan(f)) {
+        if items.iter().any(|i| i.names_plan(f)) || building.contains(&name) {
             flight.push(name);
         } else if orphans.iter().any(|o| base(field(o, "plan")) == name) {
             queue.push(f);

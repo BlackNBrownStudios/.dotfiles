@@ -267,12 +267,16 @@ fn items_of(listing: &str) -> Option<Vec<Item>> {
 /// Whether an active item is run by the session that approved the plan (the ledger line's `session`): a
 /// planning session that files its own item for a phase (`kblab item add --running`) is building that phase,
 /// whatever its transcript and live state say, and an add --plan would queue it a second time (ar-12117).
-fn builds_in_session(items: &[Item], approval: &Value) -> bool {
+/// The plan is held whole while such an item is active: its session decides which phases it builds. An item of
+/// another project does not count.
+pub(crate) fn builds_in_session(items: &[Item], approval: &Value) -> bool {
     let session = text_at(approval, "session");
+    let project = text_at(approval, "project");
     !session.is_empty()
-        && items
-            .iter()
-            .any(|i| i.session == session || i.sessions.split_whitespace().any(|s| s == session))
+        && items.iter().any(|i| {
+            (project.is_empty() || i.project.is_empty() || i.project == project)
+                && (i.session == session || i.sessions.split_whitespace().any(|s| s == session))
+        })
 }
 
 /// plans_orphaned: each unheld plan with an open phase that no active queue item names and whose
@@ -292,6 +296,21 @@ pub fn orphaned(unheld: Vec<Value>, f: &dyn Feeds) -> Option<Vec<Value>> {
                     && !builds_in_session(&items, l)
                     && has_open_phase(&plan)
             })
+            .collect(),
+    )
+}
+
+/// The file names of the unheld plans whose approving session runs an active item (see [`builds_in_session`]),
+/// which [`orphaned`] leaves out: an epic's chain counts them in flight.
+pub fn building() -> Option<HashSet<String>> {
+    let home = agent_core::session::home().display().to_string();
+    let recent = recent_transcripts(&home, QUIET_MIN);
+    let items = items_of(&Commands.queue("active")?)?;
+    Some(
+        unheld(&approvals(LEDGER_DAYS), &Commands, &recent)?
+            .iter()
+            .filter(|l| builds_in_session(&items, l))
+            .map(|l| basename(&text_at(l, "plan")).to_string())
             .collect(),
     )
 }
@@ -906,6 +925,12 @@ mod tests {
         // NEGATIVE CONTROL: an item of some other session leaves the plan an orphan
         let other = r#"{"slug":"x","state":"running","sessions":"s2"}"#;
         assert_eq!(orphaned(vec![line("s1")], &queue(other)).unwrap().len(), 1);
+        // an id that only starts with the approving session's is another session
+        let longer = r#"{"slug":"x","state":"running","sessions":"s10"}"#;
+        assert_eq!(orphaned(vec![line("s1")], &queue(longer)).unwrap().len(), 1);
+        // the `session` field counts too
+        let by_field = r#"{"slug":"x","state":"running","session":"s1"}"#;
+        assert!(orphaned(vec![line("s1")], &queue(by_field)).unwrap().is_empty());
     }
 
     #[test]
