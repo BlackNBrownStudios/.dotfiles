@@ -130,7 +130,7 @@ load 'common'
   assert_success
   assert_output --partial "queue item q queued on ask $id (game-agent-2 ended)"
   assert_output --partial "queue item b returned to its board row behind ask $id (game-agent-3 ended)"
-  assert_equal "$(agent-queue show q --json | jq -r '[.state, .tags] | join(" ")')" "queued ask:$id=yes+no"
+  assert_equal "$(agent-queue show q --json | jq -r '[.state, .tags] | join(" ")')" "queued ask/$id/yes/no"
   assert_equal "$(agent-queue show b --json | jq -r '[.state, .end_reason, .branch] | join(" ")')" "done returned agent-3-fix"
   assert_called "tag --add ask/$id/yes/no gm-8"
 }
@@ -144,12 +144,14 @@ load 'common'
   agent-queue set p ask="$id" row=game:gm-4 >/dev/null
   for f in f1 f2; do agent-queue add --project game --slug "$f" --after p "follows p" >/dev/null; agent-queue set "$f" row=game:gm-1${f#f} >/dev/null; done
   agent-queue add --project game --slug g1 --after f1 "follows f1" >/dev/null
+  # a machine filer's item with no row, which no return files one for (a hand add gets one, ar-12084)
+  agent-queue set g1 from=auto:plans >/dev/null
   agent-queue add --project game --slug other "unrelated" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
   assert_output --partial "queue item p queued on ask $id (game-agent-1 ended)"
-  assert_equal "$(agent-queue show p --json | jq -r '[.state, .tags] | join(" ")')" "queued ask:$id=yes+no"
+  assert_equal "$(agent-queue show p --json | jq -r '[.state, .tags] | join(" ")')" "queued ask/$id/yes/no"
   # The ask path moved only the asking item. f2, held only on p (a row and no PR), goes back to its own row gated
   # #after/ on p's row by the held-rows step (reap_held_rows, ar-10197); f1 stays, since g1, with no row, follows it.
   for s in f1 g1 other; do [ -n "$(qitem queued "$s")" ] || fail "$s left queued/"; done

@@ -47,7 +47,7 @@ Object.defineProperty(ctx, "fetch", { get: () => fetchNow, set: (f) => {
 } });
 // In the page's own order: a script that calls another at load needs it loaded first.
 const page = readFileSync(new URL("../src/index.html", dir), "utf8");
-const scripts = new Set(["kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "actions.js", "table.js", "flow.js", "waiting.js", "home.js", "triage.js", "queue.js"]);
+const scripts = new Set(["kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "actions.js", "table.js", "flow.js", "waiting.js", "home.js", "triage.js", "page.js", "queue.js"]);
 for (const f of [...page.matchAll(/static\/([a-z-]+\.js)/g)].map((m) => m[1]).filter((f) => scripts.has(f))) vm.runInContext(readFileSync(new URL(f === "kb-ui.js" ? "../../web-kit/kb-ui.js" : f, dir), "utf8"), ctx, { filename: f });
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -490,7 +490,10 @@ test("a failed proposals read does not say nothing is proposed", () => {
   assert.doesNotMatch(html, /Nothing proposed/);
 });
 
-const night = (o) => ({ at: now(), since: now() - 3600, since_label: { epoch: now() - 3600, text: "Thu 18:00" }, rows: [], ok_line: { role: "note", text: "all 6 areas ok" }, errors: [], ...o });
+// The areas' table head as hub_core::briefing::NightPage sends it: NightRow's columns and phone roles.
+const NIGHT_ROLES = { area: "lead", state: "status", what: "glance", fix: "glance", details: "" };
+const nightTable = { q: "", state: "", sort: "", dir: "desc", total: 0, shown: 0, states: [], facets: [], columns: Object.entries(NIGHT_ROLES).map(([key, role]) => ({ key, sort: null, next_sort: key, next_dir: "desc", role })) };
+const night = (o) => ({ at: now(), since: now() - 3600, since_label: { epoch: now() - 3600, text: "Thu 18:00" }, rows: [], ok_line: { role: "note", text: "all 6 areas ok" }, errors: [], table: nightTable, ...o });
 // An area's line and details are display::Shown notes, as hub_core::briefing sends them.
 const note = (text, full) => ({ role: "note", text, ...(full ? { full } : {}) });
 const area = (name, level, o) => ({ name, level, line: note(`${name} line`), details: [], link: "#fleet?s=failed", fix: null, ...o });
@@ -511,8 +514,11 @@ test("Since last night shows only what is not ok, links each row and folds the o
     errors: ["watches: no such dir"],
   }));
   assert.match(html, /<h2 class="sec bad" id="sec-night">Since last night<\/h2><div class="cline warn">watches: no such dir<\/div>/, "a bad area hues the title");
-  assert.match(html, /<a href="#fleet\?s=failed">Workers overnight<\/a> <span class="cchip bad">bad<\/span> <span class="pt" title="Workers overnight line">Workers overnight line<\/span> <button class="btn sm" data-fix="Workers overnight" data-pending="fix:Workers overnight">Queue a fix<\/button><\/div><div class="pr"><span class="pt" title="wave-roll failed 02:10">wave-roll failed 02:10<\/span><\/div>/);
-  assert.match(html, /<a href="#sessions">Sessions<\/a> <span class="cchip warn">warn<\/span> <span class="pt" title="Sessions line">Sessions line<\/span> <\/div>/, "a warn row has no fix");
+  // Each area is a table row, so a phone draws it as a row card (table.js tblStamp), never a hairline feed row.
+  assert.match(html, /<table class="tbl" id="home-night"><tr><th data-role="lead" data-label="area">area<\/th><th data-role="status" data-label="state">state<\/th><th data-role="glance" data-label="what">what<\/th><th data-role="glance" data-label="fix">fix<\/th><th data-role="" data-label="details">details<\/th><\/tr>/, "a fix's outcome stays on the card's facts line");
+  assert.match(html, /<tr><td><a href="#fleet\?s=failed">Workers overnight<\/a><\/td><td><span class="cchip bad">bad<\/span><\/td><td><div class="c12" title="Workers overnight line">Workers overnight line<\/div><\/td><td><button class="btn sm" data-fix="Workers overnight" data-pending="fix:Workers overnight">Queue a fix<\/button><\/td><td><div class="c12" title="wave-roll failed 02:10">wave-roll failed 02:10<\/div><\/td><\/tr>/);
+  assert.match(html, /<tr><td><a href="#sessions">Sessions<\/a><\/td><td><span class="cchip warn">warn<\/span><\/td><td><div class="c12" title="Sessions line">Sessions line<\/div><\/td><td><\/td><td><\/td><\/tr>/, "a warn row has no fix");
+  assert.doesNotMatch(html, /class="pr"/, "no hairline feed rows");
   assert.equal(html.match(/data-fix=/g).length, 1);
   assert.match(html, /Infra, Nightly, Delivery, Costs ok/);
   // A red one leads the sections after Needs you, ahead of Parked; the Needs you head stays
@@ -528,16 +534,16 @@ test("Since last night shows only what is not ok, links each row and folds the o
   vm.runInContext("pkd.data = null", ctx);
 });
 
-test("an area's cut line and each detail draw as feed rows, the whole on hover", () => {
+test("an area's cut line and each detail draw cut, one line per detail, the whole on hover", () => {
   const whole = "ar-1 (orbit) failed: " + "long words ".repeat(300);
   const html = drawNight(night({
     rows: [area("Delivery", "warn", { line: note("5 merged; 9 failed", "5 merged; 9 failed in full"), details: [note(whole.slice(0, 197) + "...", whole), note("and 6 more")] })],
   }));
-  assert.ok(html.includes(`<span class="pt" title="${whole}">`), "the whole is the hover");
-  assert.match(html, /<span class="pt" title="5 merged; 9 failed in full">5 merged; 9 failed<\/span>/);
-  assert.match(html, /<div class="pr"><span class="pt" title="and 6 more">and 6 more<\/span><\/div>/);
+  assert.ok(html.includes(`<div class="c12" title="${whole}">`), "the whole is the hover");
+  assert.match(html, /<div class="c12" title="5 merged; 9 failed in full">5 merged; 9 failed<\/div>/);
+  assert.match(html, /<div class="c12" title="and 6 more">and 6 more<\/div><\/td>/);
   assert.ok(!html.includes(whole.slice(0, 198) + " "), "no run-on is drawn as text");
-  assert.equal(html.match(/<div class="pr"><span class="pt"/g).length, 2, "one row per detail, not one joined line");
+  assert.equal(html.match(/<div class="c12" title=/g).length, 3, "the area line and one line per detail, not one joined line");
 });
 
 test("a failed briefing read says why instead of an all-clear", () => {

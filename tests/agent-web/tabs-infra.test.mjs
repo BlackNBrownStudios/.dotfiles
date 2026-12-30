@@ -9,7 +9,7 @@ import { keptAndOnce, page } from "./tabkit.mjs";
 const kept = { "/api/infra": { ok: false, error: { role: "note", text: "KEPT-INFRA" } } };
 // An empty table, as each of the inner tabs' own reads answers it.
 const none = { at: 0, rows: [], errors: [], table: { q: "", state: "", sort: "", dir: "", total: 0, shown: 0, states: [{ name: "all", n: 0 }], facets: [], columns: [] } };
-const fresh = { "/api/infra": { ok: false, error: { role: "note", text: "fresh" } }, "/api/builds": none, "/api/pipelines": none, "/api/tests": none, "/api/jobs": none };
+const fresh = { "/api/infra": { ok: false, error: { role: "note", text: "fresh" } }, "/api/builds": none, "/api/pipelines": { ...none, page: [{ id: "pipelines", parts: [{ kind: "table", pre: "l", id: "pip", cols: [], rows: [], view: none.table }] }] }, "/api/tests": none, "/api/jobs": none };
 
 for (const [arg, reads] of [
   ["machines", ["/api/infra"]],

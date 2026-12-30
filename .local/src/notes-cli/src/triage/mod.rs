@@ -30,7 +30,7 @@ use std::process::{Command, Stdio};
 
 /// The runner's name: its conf, budget, chain events and last outcome.
 const NAME: &str = "inbox-triage";
-/// `agentctl-run`'s exit when a call stopped at its per-call cap (`calls.sh` CALLS_RC_CAPPED).
+/// `agentctl-run`'s exit when a call stopped at its per-call cap (`calls.rs`, exit-codes.sh EX_CAPPED).
 const CALLS_RC_CAPPED: i32 = 76; // mechanism: the exit agentctl-run documents
 /// A batch function's return when a read of its own did not parse; only the asked-again retry keeps it.
 /// The notes CLI the sweep writes through (a test puts its own first on PATH).

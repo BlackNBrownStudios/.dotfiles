@@ -84,13 +84,16 @@ pub fn item_line(it: &Value) -> String {
     }
 }
 
-/// A direct run's PR body: the task it ran and the Task: line the board reads (agent-land stamps
-/// the Item: line).
-pub fn direct_pr_body(it: &Value, pair: &str, key: &str) -> String {
-    let mut out = format!(
-        "{}\n\nDirect run: {pair}, which model-lane score promoted for this class. It ran in its lane sandbox, and this PR lands on its checks with no review.",
-        it.at("task").text()
-    );
+/// A sandboxed run's PR body: the task it ran, how it lands, and the Task: line the board reads
+/// (agent-land stamps the Item: line). A pair model-lane has not promoted (`unproven`, the item's
+/// `trainee:`) lands only on a second agent's review, which agent-land's land rules ask for.
+pub fn direct_pr_body(it: &Value, pair: &str, key: &str, unproven: bool) -> String {
+    let how = if unproven {
+        "which model-lane score has not promoted for this class. It ran in its lane sandbox, and this PR lands on its checks and a second agent's review."
+    } else {
+        "which model-lane score promoted for this class. It ran in its lane sandbox, and this PR lands on its checks with no review."
+    };
+    let mut out = format!("{}\n\nDirect run: {pair}, {how}", it.at("task").text());
     if !key.is_empty() {
         out.push_str(&format!("\n\nTask: {key}"));
     }
@@ -454,11 +457,17 @@ mod tests {
     #[test]
     fn direct_pr_body_names_the_task_line_only_with_a_key() {
         let it = json::parse(r#"{"task":"fix: x"}"#).unwrap();
-        let body = direct_pr_body(&it, "go:glm", "ar-1");
+        let body = direct_pr_body(&it, "go:glm", "ar-1", false);
         assert!(body.starts_with("fix: x\n\nDirect run: go:glm, "));
+        assert!(body.contains("with no review."));
         assert!(body.ends_with("\n\nTask: ar-1"));
         // NEGATIVE CONTROL: no key, no Task: line
-        assert!(!direct_pr_body(&it, "go:glm", "").contains("Task:"));
+        assert!(!direct_pr_body(&it, "go:glm", "", false).contains("Task:"));
+        // an unproven pair's PR says it waits on a review, never that it lands without one
+        let unproven = direct_pr_body(&it, "go:glm", "ar-1", true);
+        assert!(unproven.contains("has not promoted"));
+        assert!(unproven.contains("a second agent's review."));
+        assert!(!unproven.contains("no review"));
     }
 
     #[test]

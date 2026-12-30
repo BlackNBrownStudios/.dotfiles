@@ -52,8 +52,9 @@ pub fn setting_rows(groups: &[Group], inner: &str) -> Vec<SettingRow> {
 /// `human` sets, the `locked` ones a PR changes); a word searches the key, label, description and
 /// detail, so any description finds its row.
 impl Row for SettingRow {
-    const COLUMNS: &'static [&'static str] =
-        &["setting", "section", "value", "source", "by", "since"];
+    const COLUMNS: &'static [&'static str] = &[
+        "setting", "section", "value", "source", "by", "since", "key",
+    ];
     const STATES: &'static [&'static str] =
         &["all", "changed", "window", "stale", "human", "locked"];
     const FACETS: &'static [&'static str] = &["section", "source", "by"];
@@ -73,6 +74,7 @@ impl Row for SettingRow {
             "source" => cell(&it.source),
             "by" => cell(&it.by),
             "since" => cell(&it.since),
+            "key" => cell(&it.key),
             _ => Val::None,
         }
     }

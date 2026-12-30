@@ -67,9 +67,8 @@ Media/Music
 # Path-scoped rules for sessions in this repo (AGENTS.md "Path-scoped rules"): text moved out of the
 # public CLAUDE.md, so as public as it.
 !.claude/rules/
-# The work machine's core Claude rules and settings (docs/operations/work-machine.md): generic, no
-# fleet and nothing private, so public.
-!.claude/core/
+# The fleet's Claude settings, a personal machine's ~/.claude/settings.json (.stow-local-links).
+!.claude/fleet/
 # .mcp.json (personal MCP endpoints) lives in the private overlay.
 # Skills: an ALLOWLIST. Everything under .claude/skills is ignored, then the generic
 # skills are named back in one at a time; anything client- or infra-specific lives in
@@ -367,13 +366,13 @@ __pycache__/
 # stow symlink into this repo, so the private overlay's tmux-servers/work.conf
 # deploys to a path that lands physically inside this checkout.
 #
-# It MUST deploy -- servers.sh discovers worlds by globbing $MANIFEST_DIR/*.conf,
+# It MUST deploy -- tmx discovers worlds by globbing $MANIFEST_DIR/*.conf,
 # so an undeployed manifest is a world that does not exist. And it must NOT be
 # committed here: client names and repo layouts are exactly what the private
 # overlay is for.
 .config/tmux-servers/work.conf
 
-# Per-machine world opt-out read by servers.sh/sessionizer.sh (world_hidden). Machine-local
+# Per-machine world opt-out read by tmx/sessionizer.sh (tmux-world). Machine-local
 # by definition, and the folded ~/.config link above would otherwise land it in this repo.
 .config/tmux-servers/hidden
 

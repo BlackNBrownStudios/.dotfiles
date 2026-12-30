@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # .local/lib/gone-units.sh stops a user timer or path unit whose file a pull deleted, and nothing else.
-# The pull itself, hook and prune, is in tests/integ/dotfiles_autopull_units.bats.
+# The pull itself, hook and prune, and the start once a file is back (agent-core autopull), are in
+# tests/integ/dotfiles_autopull_units.bats.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -48,31 +49,6 @@ loaded() {
   assert_success
   assert_not_called 'systemctl --user stop'
   assert [ ! -e "$GONE_UNITS_DIR" ]
-}
-
-@test "a stopped unit is started once its file is back, and only once" {
-  loaded a.timer && loaded b.timer
-  stop_gone_unit "$U/a.timer"
-  run start_back_units
-  assert_output ''
-  mkdir -p "$HOME/$U"
-  : >"$HOME/$U/a.timer" && : >"$HOME/$U/b.timer"
-  run start_back_units
-  assert_output 'started a.timer, its unit file is back'
-  assert_called 'systemctl --user start a.timer'
-  run start_back_units
-  assert_output ''
-}
-
-@test "a unit back and already running is not started, and one that will not start is said" {
-  loaded a.timer && loaded b.timer
-  stop_gone_unit "$U/a.timer" && stop_gone_unit "$U/b.timer"
-  mkdir -p "$HOME/$U"
-  : >"$HOME/$U/a.timer" && : >"$HOME/$U/b.timer"
-  : >"$NOTES_FIXTURE/systemctl.active.a.timer"
-  : >"$NOTES_FIXTURE/systemctl.fail.start"
-  run start_back_units
-  assert_output 'b.timer has its unit file back and could not be started: systemctl --user start b.timer'
 }
 
 @test "a unit the manager never loaded, or loaded from another home, is left alone" {

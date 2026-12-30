@@ -62,7 +62,7 @@ pub fn lease_elsewhere() -> bool {
     held.is_ok_and(|s| s.code() == Some(HELD_ELSEWHERE))
 }
 
-/// The machine that holds `lease` (fleet or tools), as fleet-hosts.sh's fleet_lease_host reads it: empty
+/// The machine that holds `lease` (fleet or tools): empty
 /// for this one, the other machine's name, none when no holder is known (a holder named for this machine
 /// is its own lapsed record). Both reads are local, no network.
 pub fn lease_holder(lease: &str) -> Option<String> {
@@ -117,6 +117,8 @@ pub const DEFAULTS: [(&str, &str); 3] = [
 ];
 
 /// A roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence.
+/// The prefix of what the roster reads say (`crate::said`).
+const TOOL: &str = "fleet-hosts";
 const ROSTER_FRESH_SECS: u64 = 900; // mechanism: a roster younger than one pass cadence is read as it is
 /// Seconds after a failed fetch before a read tries again.
 const ROSTER_RETRY_SECS: u64 = 60; // mechanism: one retry a minute
@@ -264,7 +266,10 @@ pub fn fetch_into(hc: &str, rf: &str, secs: u64) -> bool {
         }
         return true;
     }
-    eprintln!("fleet-hosts: fetching {rf} in {hc} failed, so the roster is as last fetched");
+    crate::said::say(
+        TOOL,
+        &format!("fetching {rf} in {hc} failed, so the roster is as last fetched"),
+    );
     if let Some(st) = &st {
         touch(&with_suffix(st, ".failed"));
     }
@@ -327,13 +332,16 @@ pub fn text(cfg: &Cfg) -> Option<String> {
     }
     let hc = inventory_repo()?;
     let Some(rf) = roster_ref(&hc) else {
-        eprintln!("fleet-hosts: {hc} has no default branch on a remote, so the fleet roster reads as empty");
+        crate::said::say(
+            TOOL,
+            &format!("{hc} has no default branch on a remote, so the fleet roster reads as empty"),
+        );
         return None;
     };
     match &cfg.timing {
         Ok(t) => fresh(&hc, &rf, t),
         Err(e) => {
-            eprintln!("fleet-hosts: {e}");
+            crate::said::say(TOOL, e);
             return None;
         }
     }
@@ -348,7 +356,12 @@ pub fn text(cfg: &Cfg) -> Option<String> {
     match out {
         Some(o) => Some(String::from_utf8_lossy(&o.stdout).into_owned()),
         None => {
-            eprintln!("fleet-hosts: {rf} in {hc} has no ansible/inventory.yml, so the fleet roster reads as empty");
+            crate::said::say(
+                TOOL,
+                &format!(
+                    "{rf} in {hc} has no ansible/inventory.yml, so the fleet roster reads as empty"
+                ),
+            );
             None
         }
     }
@@ -611,8 +624,9 @@ pub fn parse(text: &str, group: &str) -> Result<Vec<Value>, String> {
 /// [`parse`] of the roster text, the reason on stderr and no hosts when it does not parse.
 fn hosts_of(text: &str, group: &str) -> Vec<Value> {
     parse(text, group).unwrap_or_else(|e| {
-        eprintln!(
-            "fleet-hosts: the inventory does not read ({e}), so the fleet roster reads as empty"
+        crate::said::say(
+            TOOL,
+            &format!("the inventory does not read ({e}), so the fleet roster reads as empty"),
         );
         Vec::new()
     })
@@ -854,6 +868,17 @@ pub fn panel_snapshot() -> Vec<String> {
 mod tests {
     use super::*;
     use crate::test_util::Scratch;
+
+    #[test]
+    fn a_roster_that_does_not_read_says_so_to_an_in_process_caller_not_to_stderr() {
+        let (hosts, said) = crate::said::kept(|| hosts_of("all: [", "fleet_workers"));
+        assert!(hosts.is_empty());
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].starts_with("fleet-hosts: the inventory does not read"),
+            "{said:?}"
+        );
+    }
 
     #[test]
     fn host_name_is_what_uname_prints() {

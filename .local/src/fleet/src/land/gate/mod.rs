@@ -8,6 +8,7 @@
 //! - `redmain`: one read of the base's red tests. `ledger`: the run ledger's row for a merged PR's repo.
 
 pub(super) mod ctx;
+pub(crate) use ctx::piped;
 pub(super) mod handoff;
 pub(super) mod hold;
 pub(super) mod item;

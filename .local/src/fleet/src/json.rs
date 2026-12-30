@@ -495,6 +495,11 @@ pub fn or_dash(v: &Value) -> String {
 /// jq's largest double, which it prints for infinity.
 const BIGGEST: &str = "1.7976931348623157e+308";
 
+/// A number value.
+pub fn n(x: f64) -> Value {
+    Value::Num(x)
+}
+
 /// A number as jq prints it: whole numbers without a fraction; nan as `null`, infinity as the
 /// largest double.
 pub fn num(n: f64) -> String {

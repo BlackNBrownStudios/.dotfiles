@@ -1,9 +1,9 @@
-//! The prompt a queue item's session starts on (plan P233): start.sh's brief builders. A start in
+//! The prompt a queue item's session starts on (plan P233): the start's brief builders. A start in
 //! plan mode gets its task as typed and a oneshot one its kind's entry skill; a trainee, a cloud
 //! session, a resumed thread and a parked PR's fix or land try each get a brief of their own.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); both read the item on stdin:
-//! item-brief --harness H --tries N --codex-sessions DIR   the item's whole brief on harness H, N the tries a parked PR gets (start.sh item_brief)
+//! item-brief --harness H --tries N --codex-sessions DIR   the item's whole brief on harness H, N the tries a parked PR gets (startrun.rs brief)
 //! partial-waits                the PRs a parked partial's final landing waits on, space-joined; exit 1 when none (adopt.sh partial_waits_on)
 //! partial-left                 the PRs a partial has still to land, space-joined (adopt.sh, settle.sh)
 
@@ -35,18 +35,9 @@ pub(super) const OPS: &Ops = &[
         &["--harness", "--tries", "--codex-sessions"],
         0,
         |c| {
-            let it = item(c)?;
-            let map = harness_map(&sys::harnesses());
-            let s = Start {
-                it: &it,
-                slug: key_text(&it, "slug"),
-                tags: format!(" {} ", key_text(&it, "tags")),
-                harness: need(c, "--harness")?,
-                map: &map,
-                tries: need(c, "--tries")?,
-                threads: Path::new(need(c, "--codex-sessions")?),
-            };
-            Ok(text_out(&s.brief()?.join("\n")))
+            let (h, tries) = (need(c, "--harness")?, need(c, "--tries")?);
+            let threads = Path::new(need(c, "--codex-sessions")?);
+            Ok(text_out(&item_brief(&item(c)?, h, tries, threads)?))
         },
     ),
     ("partial-waits", &[], 0, |c| {
@@ -93,12 +84,10 @@ fn first_line(it: &Value) -> String {
     t.split('\n').next().unwrap_or("").to_string()
 }
 
-/// The id of each ask: tag.
-fn tag_asks(tags: &str) -> impl Iterator<Item = &str> {
+/// The id of each ask gate, in either spelling.
+fn tag_asks(tags: &str) -> impl Iterator<Item = String> + '_ {
     tags.split_whitespace()
-        .filter_map(|t| t.strip_prefix("ask:"))
-        .map(|t| t.split('=').next().unwrap_or(""))
-        .filter(|id| !id.is_empty())
+        .filter_map(crate::queue::gatetag::ask_id)
 }
 
 /// One line per ask: tag naming what was decided and by whom (`agent-ask decision --brief`). The ask
@@ -107,7 +96,7 @@ fn tag_asks(tags: &str) -> impl Iterator<Item = &str> {
 fn ask_decisions(tags: &str) -> Vec<String> {
     let root = agent_core::asks::root();
     tag_asks(tags)
-        .map(|id| cli::brief_decision(&root, id))
+        .map(|id| cli::brief_decision(&root, &id))
         .map(|line| line.trim_end_matches('\n').to_string())
         .filter(|line| !line.is_empty())
         .collect()
@@ -116,7 +105,7 @@ fn ask_decisions(tags: &str) -> Vec<String> {
 /// Whether the human answered any ask: tag: a plan builds only on their approval, never a judge's.
 fn human_decided(tags: &str) -> bool {
     let root = agent_core::asks::root();
-    tag_asks(tags).any(|id| !cli::human_decision(&root, id).is_empty())
+    tag_asks(tags).any(|id| !cli::human_decision(&root, &id).is_empty())
 }
 
 /// The merge ask the item records for `head` (`merge_ask: <id> <head>`), when the human answered it
@@ -499,6 +488,26 @@ struct Shape {
     pr_only: &'static str,
     /// legal or auth, when the PR is the human's to approve.
     human: &'static str,
+}
+
+/// A start's whole brief for the item on `harness`, its lines joined.
+pub(super) fn item_brief(
+    it: &Value,
+    harness: &str,
+    tries: &str,
+    threads: &Path,
+) -> Result<String, String> {
+    let map = harness_map(&sys::harnesses());
+    let s = Start {
+        it,
+        slug: key_text(it, "slug"),
+        tags: format!(" {} ", key_text(it, "tags")),
+        harness,
+        map: &map,
+        tries,
+        threads,
+    };
+    Ok(s.brief()?.join("\n"))
 }
 
 /// One start of an item: the item, the harness it runs on, and the settings the brief names.

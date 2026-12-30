@@ -26,7 +26,7 @@ setup() {
   MDIR="$(mktemp -d /tmp/serverloss.XXXXXX)"
   mkdir -p "$TMUX_SERVERS_DIR" "$REG" "$HOME/.claude/projects/p" "$HOME/.agent/spin-down" "$MDIR/plan" "$MDIR/work"
   echo "desk $MDIR" > "$TMUX_SERVERS_DIR/$SRV.conf"
-  ln -sf "$REPO_ROOT/.local/src/tmux/servers.sh" "$SANDBOX/bin/tmx"
+  ln -sf "$REPO_ROOT/.local/bin/tmx" "$SANDBOX/bin/tmx"
   printf '#!/usr/bin/env bash\necho "agent-notify $*" >> "$HOME/pages"\n' > "$SANDBOX/bin/agent-notify"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/claude-acct"
   printf '#!/usr/bin/env bash\ncat "$HOME"/panel.* 2>/dev/null\nexit 0\n' > "$SANDBOX/bin/agent-panel"

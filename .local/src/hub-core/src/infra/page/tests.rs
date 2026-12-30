@@ -1,4 +1,5 @@
 use super::*;
+use crate::ci::Slot;
 use crate::jobpods::Booked;
 use crate::links::{Kind, Link};
 use crate::machines::Seat;
@@ -56,19 +57,15 @@ fn table<'a>(s: &'a [Section], id: &str, t: &str) -> &'a Table {
         .unwrap_or_else(|| panic!("no table {t} in {id}"))
 }
 
-/// Every section this module says it describes is in the Machines inner tab's layout, so a hub
-/// that passes that tab's sections gets each one, and no other.
+/// Every section this module says it describes is one Infra's layout names, in its order, so a
+/// hub that passes the layout's sections gets each one, and no other.
 #[test]
 fn each_section_described_is_one_the_layout_names() {
-    let tab = crate::layout::inner_tab(
-        crate::layout::resolve("infra").expect("infra"),
-        Some("machines"),
-    )
-    .expect("the machines inner tab");
-    let s = page_of(&infra(), &Opts::default(), 0, tab.sections);
+    let layout = crate::layout::resolve("infra").expect("infra");
+    let s = page_of(&infra(), &Opts::default(), 0, layout.sections);
     let ids: Vec<&str> = s.iter().map(|x| x.id).collect();
-    assert_eq!(ids, SECTIONS, "{:?}", tab.sections);
-    assert!(page_of(&infra(), &Opts::default(), 0, &["ci", "runs"]).is_empty());
+    assert_eq!(ids, SECTIONS, "{:?}", layout.sections);
+    assert!(page_of(&infra(), &Opts::default(), 0, &["local", "runs"]).is_empty());
 }
 
 /// A machine row: its name links to its page, what is booked has its meter and its pods off, a
@@ -90,7 +87,10 @@ fn a_machine_row_links_its_page_and_marks_what_is_hot() {
         "{}",
         razer[at("booked")].value
     );
-    assert_eq!(razer[at("booked")].meter.map(|m| m.frac), Some(0.5));
+    assert_eq!(
+        razer[at("booked")].meter.as_ref().map(|m| m.frac),
+        Some(0.5)
+    );
     assert_eq!(
         (razer[at("cpu")].value.as_str(), razer[at("cpu")].tone),
         ("95%", Tone::Warn)
@@ -117,4 +117,289 @@ fn a_job_kind_waiting_is_amber_and_names_its_machines() {
     );
     assert_eq!(r[at("machines")].value, "razer 2");
     assert!(r[at("pool")].href.is_some());
+}
+
+fn queued(job: &str, n: u32) -> Queued {
+    Queued {
+        job: job.into(),
+        pool: "unity".into(),
+        repo: "kb/game".into(),
+        pr: "7".into(),
+        n,
+        wait: 90,
+        labels: vec!["unity".into()],
+        at: "razer".into(),
+        ..Queued::default()
+    }
+}
+
+/// A waiting job nobody can take is red, one a runner can take says when it starts, and the head
+/// counts the workflows and the jobs in them.
+#[test]
+fn a_waiting_job_nobody_can_take_is_red_and_the_head_counts_jobs() {
+    let mut i = infra();
+    i.ci.queue = vec![
+        Queued {
+            stuck: true,
+            ..queued("Tests", 2)
+        },
+        Queued {
+            starts: Some(30),
+            can: vec![],
+            hosted: true,
+            ..queued("Build", 5)
+        },
+    ];
+    let s = page_of(&i, &Opts::default(), 0, &SECTIONS);
+    let t = table(&s, "waiting", "infra-w");
+    let h = t.head.as_ref().expect("head");
+    assert_eq!(h.name.full(), "Waiting for a runner");
+    assert_eq!(h.count.as_deref(), Some("2 workflows, 7 jobs"));
+    let at = |k: &str| t.cols.iter().position(|c| c.key == k).expect(k);
+    let stuck = &t
+        .rows
+        .iter()
+        .find(|r| r.cells[at("job")].value == "Tests")
+        .unwrap()
+        .cells;
+    assert_eq!(
+        (stuck[at("can")].value.as_str(), stuck[at("can")].tone),
+        ("nobody", Tone::Bad)
+    );
+    assert_eq!(stuck[at("ref")].value, "kb/game#7");
+    assert_eq!(
+        stuck[at("pool")].href.as_deref(),
+        Some(Link::to(Kind::Pool, "unity").href().as_str())
+    );
+    let free = &t
+        .rows
+        .iter()
+        .find(|r| r.cells[at("job")].value == "Build")
+        .unwrap()
+        .cells;
+    assert_eq!(free[at("starts")].value, "in 30s razer");
+    assert_eq!(free[at("can")].value, "GitHub");
+}
+
+/// A view that hides workflows says how many of how many, and no job count.
+#[test]
+fn a_filtered_waiting_table_counts_workflows_of_all() {
+    let mut i = infra();
+    i.ci.queue = vec![queued("Tests", 2), queued("Build", 5)];
+    let o = Opts {
+        queued: View {
+            q: "build".into(),
+            ..View::default()
+        },
+        ..Opts::default()
+    };
+    let s = page_of(&i, &o, 0, &SECTIONS);
+    let t = table(&s, "waiting", "infra-w");
+    assert_eq!(
+        t.head.as_ref().and_then(|h| h.count.as_deref()),
+        Some("1 of 2 workflows")
+    );
+}
+
+/// A pool page's two tables are the tab's, under the page's own keys and ids.
+#[test]
+fn a_pool_page_draws_the_tabs_tables_under_its_own_keys() {
+    let i = infra();
+    let q = [queued("Tests", 1)];
+    let s = pool_page_of(&i.machines, &q, &PoolOpts::default(), 0);
+    let m = table(&s, "machines", "infra-om");
+    let w = table(&s, "waiting", "infra-ow");
+    assert_eq!((m.pre, w.pre), ("om", "ow"));
+    assert_eq!(m.head.as_ref().map(|h| h.name.full()), Some("Machines"));
+    assert_eq!(w.head.as_ref().map(|h| h.name.full()), Some("Waiting"));
+    assert_eq!(m.rows.len(), i.machines.len());
+    assert_eq!(w.rows.len(), 1);
+}
+
+fn ci_section(i: &Infra, o: &Opts) -> Section {
+    page_of(i, o, 0, &["ci"]).pop().expect("ci")
+}
+
+fn line_text(p: &Part) -> Option<(String, Tone, Option<String>)> {
+    match p {
+        Part::Line { runs } => Some((
+            runs.iter()
+                .map(|r| r.text.full())
+                .collect::<Vec<_>>()
+                .join(" "),
+            runs[0].tone,
+            runs[0].href.clone(),
+        )),
+        _ => None,
+    }
+}
+
+fn slot(host: &str, late: bool) -> Slot {
+    Slot {
+        host: host.into(),
+        slot: "1".into(),
+        pool: "unity".into(),
+        state: "busy".into(),
+        job: "PlayMode".into(),
+        repo: "game".into(),
+        pr: "7".into(),
+        ran: Some(5_600),
+        usual: Some(1_800),
+        late,
+        ..Slot::default()
+    }
+}
+
+/// The CI head says the glance, amber after a red run in a day, red over a job no runner can
+/// take; the failed runs are a line that opens Runs on its red chip.
+#[test]
+fn the_ci_head_says_the_glance_and_the_red_runs_link_to_runs() {
+    let mut i = infra();
+    i.ci.glance.head = Shown::note_kept("3 running, 1 queued");
+    let o = Opts {
+        failed: Some(2),
+        ..Opts::default()
+    };
+    let s = ci_section(&i, &o);
+    let h = s.head.as_ref().expect("head");
+    assert_eq!(h.name.full(), "CI runners");
+    assert_eq!(
+        h.says.as_ref().map(Shown::full),
+        Some("3 running, 1 queued")
+    );
+    assert_eq!(h.tone, Tone::Warn);
+    assert_eq!(
+        line_text(&s.parts[0]),
+        Some((
+            "2 failed in 24h".into(),
+            Tone::Warn,
+            Some("#infra/runs?bs=red".into())
+        ))
+    );
+    i.ci.red = vec![Shown::note_kept("no runner takes macos")];
+    let s = ci_section(&i, &o);
+    assert_eq!(s.head.as_ref().map(|h| h.tone), Some(Tone::Bad));
+    assert_eq!(
+        line_text(&s.parts[1]).map(|l| (l.0, l.1)),
+        Some(("no runner takes macos".into(), Tone::Bad))
+    );
+}
+
+/// A quiet CI with the runs read in is one green line; before that read lands it says neither.
+#[test]
+fn a_quiet_ci_is_one_green_line_once_the_runs_read_lands() {
+    let mut i = infra();
+    i.ci.local = Some(crate::count_line::CountLine::new(
+        "Local Unity 0 failed",
+        0,
+        Level::Ok,
+        Link::to(Kind::Tab, "infra"),
+    ));
+    let green = |failed| {
+        let o = Opts {
+            failed,
+            ..Opts::default()
+        };
+        line_text(&ci_section(&i, &o).parts[0]).map(|l| (l.0, l.1))
+    };
+    assert_eq!(
+        green(Some(0)),
+        Some(("green: nothing waiting or failed in 24h".into(), Tone::Ok))
+    );
+    assert_eq!(green(None), None);
+}
+
+/// The pool: its head and line, then TAKEN BY with each kind's share metered, the free row muted.
+#[test]
+fn the_pool_block_meters_each_kinds_share_and_mutes_free() {
+    let mut i = infra();
+    i.ci.glance.units = Some(crate::jobpods::Units {
+        total: 16.0,
+        taken: 8.0,
+        by: vec![crate::jobpods::Taken {
+            kind: "ci-build-slot".into(),
+            pods: Some(2),
+            each: Some(4.0),
+            units: 8.0,
+        }],
+        head: Shown::note_kept("CI POOL 16 units (1 unit = 1 CI core)"),
+        line: Shown::note_kept("taken 8.0 of 16 (50%), free 8.0"),
+        rows: vec![
+            ["ci-build-slot", "2", "4.00", "8.0", "50%"]
+                .map(String::from)
+                .to_vec(),
+            ["free", "", "", "8.0", "50%"].map(String::from).to_vec(),
+        ],
+        ..Default::default()
+    });
+    let s = ci_section(&i, &Opts::default());
+    assert_eq!(
+        line_text(&s.parts[0]).map(|l| (l.0, l.1)),
+        Some(("CI POOL 16 units (1 unit = 1 CI core)".into(), Tone::Head))
+    );
+    let Part::Table(t) = &s.parts[2] else {
+        panic!("no TAKEN BY table")
+    };
+    let keys: Vec<&str> = t.cols.iter().map(|c| c.name).collect();
+    assert_eq!(keys, crate::jobpods::TAKEN_BY);
+    assert_eq!(t.rows[0].cells[4].meter.as_ref().map(|m| m.frac), Some(0.5));
+    assert_eq!(t.rows[1].cells[0].tone, Tone::Dim);
+    assert!(t.rows[1].cells[4].meter.is_none());
+}
+
+/// One row per CI machine, the fullest first, linked to its page; a machine with no CI is left out.
+#[test]
+fn the_ci_machines_table_rows_each_ci_machine_fullest_first() {
+    let mut i = infra();
+    i.machines[0].running = vec![Shown::note_kept("unity 2")];
+    i.machines[0].busy = 2;
+    let s = ci_section(&i, &Opts::default());
+    let t = s
+        .parts
+        .iter()
+        .find_map(|p| match p {
+            Part::Table(t)
+                if t.head
+                    .as_ref()
+                    .is_some_and(|h| h.name.full() == "CI machines") =>
+            {
+                Some(t)
+            }
+            _ => None,
+        })
+        .expect("CI machines");
+    assert_eq!(t.rows.len(), 1, "mac-mini carries no CI");
+    let c: Vec<&str> = t.rows[0].cells.iter().map(|c| c.value.as_str()).collect();
+    assert_eq!(c[0], "razer");
+    assert_eq!(c[2], "16");
+    assert_eq!(c[6..], ["2", "unity 2"]);
+    assert_eq!(
+        t.rows[0].cells[0].href,
+        Some(Link::to(Kind::Machine, "razer").href())
+    );
+}
+
+/// The runners are folded under their count until `e`; a late job is amber; none is one line.
+#[test]
+fn the_runners_fold_under_their_count_until_e() {
+    let mut i = infra();
+    let s = ci_section(&i, &Opts::default());
+    assert_eq!(
+        s.parts.last().and_then(line_text).map(|l| l.0),
+        Some("No runner is running a job.".into())
+    );
+    i.ci.rows = vec![slot("razer", true), slot("razer", false)];
+    let s = ci_section(&i, &Opts::default());
+    let Some(Part::Fold { fold, name, parts }) = s.parts.last() else {
+        panic!("no fold")
+    };
+    assert_eq!((fold.key, fold.hotkey), (PODS, Some('e')));
+    assert_eq!(name.full(), "2 jobs running, one per pod");
+    let Part::Table(t) = &parts[0] else {
+        panic!("no table")
+    };
+    assert_eq!(t.id, "infra-r");
+    assert_eq!(t.rows[0].cells[4].value, "1h33m!");
+    assert_eq!(t.rows[0].cells[4].tone, Tone::Warn);
+    assert_eq!(t.rows[0].cells[7].value, "game#7");
 }

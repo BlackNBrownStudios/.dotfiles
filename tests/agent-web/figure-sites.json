@@ -3,7 +3,6 @@
   ".local/src/tmux/tags.sh": "window tags: counts the windows it moves, skips or kills for its own log line",
   ".local/src/tmux/lib/worktree-done.sh": "worktree slots, dirty files and gc tallies of this checkout set; no fleet figure",
   ".local/src/tmux/lib/worktree-orphans.sh": "worktree slots, dirty files and gc tallies of this checkout set; no fleet figure",
-  ".local/src/tmux/lib/worktree-repo.sh": "worktree slots, dirty files and gc tallies of this checkout set; no fleet figure",
   ".local/src/tmux/lib/worktree-rows.sh": "worktree slots, dirty files and gc tallies of this checkout set; no fleet figure",
   ".config/waybar/load.sh": "this machine's CPU load",
   ".config/waybar/machines.sh": "the ssh host menu",
@@ -11,11 +10,6 @@
   ".config/waybar/webcam.sh": "the webcam device"
  },
  "sites": [
-  {"file":".local/src/tmux/pr-viewer.sh","by":"keeps: numbers the repos it lists, no figure","fns":{"cmd_list":1}},
-  {"file":".local/src/tmux/servers.sh","by":"keeps: tmux sessions on one server, not agent sessions","fns":{"session_count":1}},
-  {"file":".local/src/tmux/servers.sh","by":"keeps: made, kept, skipped and on-demand sessions and windows for its own log line","fns":{"cmd_ensure":8}},
-  {"file":".local/src/tmux/servers.sh","by":"keeps: tmux sessions on one remote host, not agent sessions","fns":{"_remote_rows":1}},
-  {"file":".local/src/tmux/servers.sh","by":"keeps: windows per server on the list it draws, not a fleet figure","fns":{"_all_rows":2}},
   {"file":".local/src/tmux/window-name.sh","by":"keeps: finds the first free number for a new window name, no figure","fns":{"_tmux_new_window_after":1}},
   {"file":".local/src/fleet-triage/lib/triage.sh","by":"keeps: the bench's own analytics (per-session and per-plan timings, CI reds per PR, forecasts, triage and rule bookkeeping), no hub-core card figure","fns":{"board_upsert":6,"upsert_report":1,"triage_human":1,"triage_promote":1,"cause_loop":2,"triage_retire":2,"triage_act":1}},
   {"file":".local/bin/agent-mqtt-publish","by":"keeps: the messages it sent, for its own log line","fns":{"main":1,"send_lines":1}}

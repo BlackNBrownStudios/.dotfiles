@@ -5,9 +5,7 @@ pub mod effect;
 #[cfg(test)]
 mod tests;
 
-use crate::ask::sys::{run, with, Opt};
 use crate::clock::day_shape;
-use crate::env_set;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use std::collections::BTreeMap;
@@ -140,14 +138,10 @@ fn claim(line: &str) -> String {
 /// `<!-- seen:N YYYY-MM-DD -->` and never edits its first line, the lesson key; the highest N in a lesson
 /// is read, the later one on a tie. The title drops inline markers, so a marker edit never changes it.
 fn seen(dir: &Path) -> Result<Vec<Value>, String> {
-    let (mut rows, mut command) = (Vec::new(), None);
+    let mut rows = Vec::new();
     for (file, text) in files(dir).0 {
         if text.contains(SEEN) {
-            let command = match &command {
-                Some(c) => c,
-                None => command.insert(parser()?),
-            };
-            rows.extend(seen_in(&file, &text, &starts(command, &dir.join(&file))?));
+            rows.extend(seen_in(&file, &text, &starts(&dir.join(&file))?));
         }
     }
     let key = |r: &Value| Value::Arr(vec![r.at("file").clone(), r.at("title").clone()]);
@@ -159,40 +153,15 @@ fn seen(dir: &Path) -> Result<Vec<Value>, String> {
         .collect())
 }
 
-/// The `lessons` CLI, the one parser of where a lesson starts: `SO_LESSONS_CMD`, else the copy in this
-/// binary's checkout ([`beside`]), never one on PATH, which a runner may not have (ar-11631).
-fn parser() -> Result<String, String> {
-    if let Some(command) = env_set("SO_LESSONS_CMD") {
-        return Ok(command);
-    }
-    let exe = crate::front::own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?;
-    beside(&exe)
-}
-
-/// `<checkout>/.local/bin/lessons` for the binary at `exe` (canonical, so a front linked into
-/// ~/.local/bin resolves to its checkout), as the bash ran the copy beside its lib.
-fn beside(exe: &Path) -> Result<String, String> {
-    let bin = crate::front::local_of(exe)?.join("bin/lessons");
-    Ok(bin.to_string_lossy().into_owned())
-}
-
-/// The line each lesson of a file starts on and its title, as `command fat --max 0` lists them.
-fn starts(command: &str, file: &Path) -> Result<Vec<(usize, String)>, String> {
-    let path = file.to_string_lossy();
-    let got = run(
-        &with(command, &["fat", "--max", "0", &path]),
-        &Opt::default(),
-    );
-    if !got.ok() {
-        return Err(format!("{command} fat {path} exited {}", got.code));
-    }
+/// The line each lesson of a file starts on and its title, as the one lessons parser reads them
+/// ([`crate::lessons::starts`]).
+fn starts(file: &Path) -> Result<Vec<(usize, String)>, String> {
+    let src = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let inline = Ere::new(" *<!--[^>]*-->");
-    let start = |row: &str| {
-        let mut cells = row.split('\t');
-        let at = cells.next()?.rsplit(':').next()?.parse().ok()?;
-        Some((at, inline.replace(cells.nth(1)?, "", true)))
-    };
-    Ok(got.out.lines().filter_map(start).collect())
+    Ok(crate::lessons::starts(&src)
+        .into_iter()
+        .map(|(at, t)| (at, inline.replace(&t, "", true)))
+        .collect())
 }
 
 /// One row per marked lesson of a file, a mark belonging to the last lesson that starts at or above it.
