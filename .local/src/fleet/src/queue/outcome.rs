@@ -10,7 +10,8 @@
 //! - for any other close ok, `unrated` for a `verify` item (a proof whatever its kind, as fleet-dispatch
 //!   starts it) and an item from an ask (`ask:<id>`), the retired merge train runner (`auto:train`,
 //!   kept so a re-stamp keeps its done items unrated) or a session (`session`): each ends in an
-//!   answer carried out, a merge or a proof, not a PR of its own, while its title carries the kind of the work, so it is read by its `from:` as a canary is (ar-9063);
+//!   answer carried out, a merge or a proof, not a PR of its own, while its title carries the kind
+//!   of the work, so it is read by its `from:` as a canary is (ar-9063);
 //! - else `no-pr` when its kind ends in a PR (kinds.json `exit`, `--kinds`, by the item's `type`; a kind it
 //!   does not name ends in one), `unrated` when it ends in a report, a doc or a proof, so a clean check is
 //!   no miss;
