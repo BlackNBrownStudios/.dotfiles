@@ -64,6 +64,8 @@ const TABLES: &[&Ops] = &[
     super::inboxplan::OPS,
     super::askhome::OPS,
     super::stuck::OPS,
+    super::reapclose::OPS,
+    super::takeover::OPS,
     super::mergeask::OPS,
     super::parked::OPS,
     super::headless::OPS,

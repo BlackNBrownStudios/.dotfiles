@@ -1,0 +1,598 @@
+//! The closes reap makes once an item's session is gone (plan P289 slice 1): an item whose PR merged or
+//! whose report stands closes done ok (reap_close_ok), a red one only once its watch reads OK; one whose
+//! PR closed unmerged fails, or is cancelled as done when it is an adopt item whose close cites a
+//! decision (settle_closed, adopt_close_decision). settle_item in lib/settle.sh calls them.
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), the item on stdin:
+//! reap-close-ok --watch-wait S -- SLUG SESSION STATE WHAT   close the item done ok; exit 0 closed, 1 not, 3 its close found a lock busy (settle.sh reap_close_ok)
+//! settle-closed --decision ERE --answers ERE --comment-s N [--end WHY] -- SLUG SESSION PR STATE   settle an item whose PR closed unmerged; prints what it did (settle.sh settle_closed)
+//! watch-wait SLUG   exit 0 while reap holds the item for its watch, its stuck marker titled fix(red) (settle.sh watch_wait)
+
+use super::closers::unstuck;
+use super::key_text;
+use super::mergeask::merge_ask_drop;
+use super::op::{item, int, text_out, verdict, Ops};
+use super::startload::BUSY;
+use super::stats::REAP_BY;
+use super::stuck::reap_stuck;
+use super::sys::{self, forge_pr, logline, pr_dir};
+use crate::call::need;
+use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
+use crate::ere::{Ere, Grep};
+use crate::json::{self, Value};
+use crate::kept::Call;
+use crate::queue::redclose::{self, json_watch, sentinel_state, watch_close_held};
+
+pub(crate) const OPS: &Ops = &[
+    ("reap-close-ok", &["--watch-wait"], 4, |c| {
+        let w = |i, what| c.word(i, what);
+        let (slug, sess, st, what) = (
+            w(0, "the item's slug")?,
+            w(1, "the session")?,
+            w(2, "the item's state")?,
+            w(3, "what settled it")?,
+        );
+        let (shut, said) =
+            reap_close_ok(slug, &item(c)?, sess, st, what, need(c, "--watch-wait")?);
+        text_out(&said.unwrap_or_default());
+        Ok(match shut {
+            Shut::Closed => 0,
+            Shut::Not => 1,
+            Shut::Busy => BUSY,
+        })
+    }),
+    (
+        "settle-closed",
+        &["--decision", "--answers", "--comment-s", "--end"],
+        4,
+        |c| {
+            let w = |i, what| c.word(i, what);
+            let (slug, sess, pr, st) = (
+                w(0, "the item's slug")?,
+                w(1, "the session")?,
+                w(2, "the PR")?,
+                w(3, "the item's state")?,
+            );
+            let rules = CloseRules {
+                decision: need(c, "--decision")?,
+                answers: need(c, "--answers")?,
+                window: int(c, "--comment-s")?,
+            };
+            let end = c.flag("--end").unwrap_or("");
+            Ok(text_out(
+                &settle_closed(slug, sess, &item(c)?, pr, st, end, &rules).unwrap_or_default(),
+            ))
+        },
+    ),
+    ("watch-wait", &[], 1, |c| {
+        Ok(verdict(watch_wait(c.word(0, "the item's slug")?)))
+    }),
+];
+
+/// reap_move: an agent-queue move written in the chain record as reap's.
+pub(super) fn reap_move(words: &[&str]) -> Call {
+    let mut w = vec!["move"];
+    w.extend_from_slice(words);
+    sys::queue(&w).env("AGENT_QUEUE_BY", REAP_BY)
+}
+
+/// note_add: the item's note becomes `note`, the oldest `was:` of the one before kept after it, so the
+/// note the session left is never written over.
+pub(super) fn note_add(slug: &str, it: &Value, note: &str) {
+    let set = format!("note={}", noted(&key_text(it, "note"), note));
+    sys::queue_quiet(sys::queue(&["set", slug, &set]));
+}
+
+/// The note note_add writes over `was`: the text after its first `; was: `, else all of it, follows.
+fn noted(was: &str, note: &str) -> String {
+    let was = was.split_once("; was: ").map_or(was, |(_, w)| w);
+    if was.is_empty() {
+        note.to_string()
+    } else {
+        format!("{note}; was: {was}")
+    }
+}
+
+/// watch_wait: reap holds the item for its watch (reap_stuck wrote its marker under a fix(red) title, the
+/// marker's second line), a wait a merged PR does not end.
+pub(super) fn watch_wait(slug: &str) -> bool {
+    let mark = std::fs::read_to_string(sys::dir().join("stuck").join(slug)).unwrap_or_default();
+    mark.lines().nth(1).is_some_and(|t| t.starts_with("fix(red): "))
+}
+
+/// What reap_close_ok came to: the item closed, or not (it stays, said why), or its close found a lock busy.
+pub(super) enum Shut {
+    Closed,
+    Not,
+    Busy,
+}
+
+/// mechanism: AQ_EX_WATCH_OPEN, the exit of a red close its watch refused (queue/redclose.rs).
+const EX_WATCH_OPEN: i32 = 6;
+/// mechanism: EX_VALIDATE_OPEN, the exit of a close whose open PR waits on its validate item (queue/close.rs).
+const EX_VALIDATE_OPEN: i32 = 7;
+
+/// reap_close_ok: the item closes done ok. A red watch item closes ok only once its watch reads OK
+/// (agent-queue red-close-check): until then it waits in review, each pass trying the close again, and
+/// after DISPATCH_ORPHAN_HOURS one ask says `what` did not clear it (reap_stuck, which keeps it in review),
+/// so a fix that did not hold is not left there. Exit 7 (its open PR waits on its validate item's verdict,
+/// ar-8576) parks it in review for that verdict's agent-land to close; any other refusal leaves it as it was.
+/// An item reap already holds for its watch (watch_wait) is not probed again while the loop's own reading
+/// since that hold began still trips (watch_close_held): each pass's recheck of one cost 85 s of a 165 s reap
+/// (2026-12-12, ar-9334). The hold's start (reap_stuck's first epoch) is a live close refused after the merge,
+/// so a red reading taken before the fix merged never skips the recheck. The close waits `wait` seconds for
+/// the Sentinel loop's lock; the line it prints is reap_stuck's, once asked.
+pub(super) fn reap_close_ok(
+    slug: &str,
+    it: &Value,
+    sess: &str,
+    st: &str,
+    what: &str,
+    wait: &str,
+) -> (Shut, Option<String>) {
+    let (rc, out) = if st == "review" && watch_wait(slug) && held_for_watch(slug, it) {
+        (EX_WATCH_OPEN, String::new())
+    } else {
+        let why = format!("reaped: {}", what.replace('\n', " "));
+        let close = reap_move(&[slug, "done", "--status", "ok", "--if", st, "--why", &why])
+            .env("RED_CAUSES_FILE", &red_causes(it))
+            .env("SENTINEL_LOCK_WAIT", wait);
+        let r = close.run();
+        (r.rc, r.err)
+    };
+    match rc {
+        0 => {
+            // A close that goes through still logs its warnings, such as a proves_at it could not set (ar-10954).
+            let out = out.trim_end_matches('\n');
+            if !out.is_empty() {
+                logline(&format!(
+                    "reap: queue item {slug} closed: {}",
+                    out.replace('\n', "; ")
+                ));
+            }
+            unstuck(slug);
+            merge_ask_drop(it, &format!("queue item {slug} closed: {what}"));
+            return (Shut::Closed, None);
+        }
+        crate::EX_TEMPFAIL => {
+            // A wait of 0 is the reap's closes after one already found the lock busy, which said so.
+            if wait != "0" {
+                logline(&format!("reap: queue item {slug} left in {st} for the next pass: its close found a lock busy (exit 75: the queue's, or the Sentinel loop's, which it waits {wait}s for)"));
+            }
+            return (Shut::Busy, None);
+        }
+        EX_VALIDATE_OPEN if st != "review" => {
+            if sys::queue_quiet(reap_move(&[slug, "review", "--if", st])) == 0 {
+                note_add(slug, it, &format!("session {sess} ended; {what} and its open PR waits on its validate item's verdict, whose agent-land closes it"));
+            }
+        }
+        _ => {}
+    }
+    if rc != EX_WATCH_OPEN {
+        return (Shut::Not, None);
+    }
+    // A watch that still trips, or for a red item with no watch its cause triage still lists (red-close-check).
+    let still = match json_watch(it).filter(|w| !w.is_empty()) {
+        Some(_) => "its watch still trips",
+        None => "its cause is still red",
+    };
+    if st != "review" {
+        if sys::queue_quiet(reap_move(&[slug, "review", "--if", st])) != 0 {
+            return (Shut::Not, None);
+        }
+        note_add(slug, it, &format!("session {sess} ended; {what} and {still}, so it stays in review until that clears"));
+    }
+    let said = reap_stuck(
+        slug,
+        it,
+        &format!("reaped {sess}: queue item {slug} in review: {what}, {still}"),
+        &format!("fix(red): {what} but red item {slug} is still red after {DISPATCH_ORPHAN_HOURS}h ({still}); fix what is still red or close the item failed"),
+        true,
+    );
+    (Shut::Not, said)
+}
+
+/// The loop's own reading since reap's hold on the item began (its stuck marker's first epoch) still trips its watch.
+fn held_for_watch(slug: &str, it: &Value) -> bool {
+    let mark = std::fs::read_to_string(sys::dir().join("stuck").join(slug)).unwrap_or_default();
+    let Some(epoch) = mark.lines().next().map(|l| l.split(' ').next().unwrap_or("")) else {
+        return false;
+    };
+    json_watch(it).is_some_and(|w| watch_close_held(&redclose::Real, &sentinel_state(), &w, epoch))
+}
+
+/// reap_red_causes: this pass's red causes list (`$DIR/red-causes`) when the item's close reads one, for its
+/// RED_CAUSES_FILE; empty for any other item. The first such close of a pass reads the list there, which
+/// cmd_reap removes a pass, so N parked red items cost one read of about 8 s, not N. A list that cannot be read
+/// is said and left empty: the pass's closes find no cause listed, as one close that cannot read it goes through.
+fn red_causes(it: &Value) -> String {
+    let f = sys::dir().join("red-causes");
+    match redclose::causes_file(it, &f) {
+        Ok(None) => String::new(),
+        Ok(Some(true)) => f.display().to_string(),
+        read => {
+            logline("reap: fleet-triage triage --causes could not be read, so this pass's red closes find no cause listed");
+            match read {
+                Ok(_) => f.display().to_string(),
+                Err(_) => String::new(),
+            }
+        }
+    }
+}
+
+/// The dispatch settings that read an adopt PR's close (the entry's DISPATCH_CLOSE_*): the decision a comment
+/// cites (ERE, case-blind), the answers of a cited ask that decide a close, and how long before closedAt a
+/// comment may be made to be the close's own.
+pub(super) struct CloseRules<'a> {
+    pub(super) decision: &'a str,
+    pub(super) answers: &'a str,
+    pub(super) window: i64,
+}
+
+/// settle_closed: the item whose PR closed unmerged fails. An adopt item's work is to land or close its PR,
+/// so a close that cites a decision (adopt_close_decision) is that work done: cancelled as done, and
+/// settle_row drops its row with the comment. Failed, the row goes back and dispatch starts it again
+/// (ar-7876: ar-6458 re-ran on #3595, closed on ask ywriLY). A close comment that cannot be read leaves
+/// the item for the next pass, timed by reap_stuck, which unstuck here would start over each pass. The
+/// caller asks peer_ahead first. `end` is the run's end reason, none for none.
+pub(super) fn settle_closed(
+    slug: &str,
+    sess: &str,
+    it: &Value,
+    pr: &str,
+    st: &str,
+    end: &str,
+    rules: &CloseRules,
+) -> Option<String> {
+    merge_ask_drop(it, &format!("PR {pr} closed"));
+    let decision = match adopt_close_decision(it, pr, rules) {
+        Err(Unread) => {
+            return reap_stuck(
+                slug,
+                it,
+                &format!("reaped {sess}: queue item {slug} left: could not read the close comment of PR {pr}"),
+                &format!("chore(review): reap has not read the close comment of PR {pr} for {DISPATCH_ORPHAN_HOURS}h; close adopt item {slug} by hand"),
+                false,
+            )
+        }
+        Ok(d) => d,
+    };
+    unstuck(slug);
+    if let Some(decision) = decision {
+        let why = format!("PR {pr} closed unmerged by decision: {decision}");
+        let mut w = vec![slug, "done", "--status", "cancelled", "--as", "done", "--why", &why];
+        if !end.is_empty() {
+            w.extend(["--end", end]);
+        }
+        w.extend(["--if", st]);
+        if sys::queue_quiet(reap_move(&w)) != 0 {
+            return None;
+        }
+        let ended = if end.is_empty() {
+            String::new()
+        } else {
+            format!(" (end_reason: {end})")
+        };
+        note_add(slug, it, &format!("PR {pr} closed unmerged by decision; session {sess} ended{ended}"));
+        logline(&format!("reaped {sess}: session gone, queue item {slug} cancelled as done: PR {pr} closed unmerged by decision"));
+        return Some(format!(
+            "cancelled queue item {slug} as done (PR {pr} closed unmerged by decision)"
+        ));
+    }
+    let why = if end.is_empty() { "stopped" } else { end };
+    let w = [slug, "done", "--status", "failed", "--end", why, "--if", st];
+    if sys::queue_quiet(reap_move(&w)) != 0 {
+        return None;
+    }
+    note_add(slug, it, &format!("PR {pr} closed unmerged; session {sess} ended (end_reason: {why})"));
+    logline(&format!(
+        "reaped {sess}: session gone, queue item {slug} failed: PR {pr} closed unmerged"
+    ));
+    Some(format!("failed queue item {slug} (PR {pr} closed unmerged)"))
+}
+
+/// The PR's close could not be read: reap waits for the next pass instead of failing the item.
+pub(super) struct Unread;
+
+/// How much of a close comment the decision keeps: it goes on the row's id comment.
+const DECISION_CHARS: usize = 300; // mechanism: the cut of one line on a board row, no operator choice
+
+/// adopt_close_decision: the comment made with an adopt item's PR close, on one line and cut to 300
+/// characters, when it cites a decision: an ask by id that `agent-ask show` reads answered with one of
+/// `answers` and that names the PR's number or the item, or what `decision` matches (superseded by #<n>, on
+/// its base at <sha>). The comment with the close is the newest one made at most `window` seconds before
+/// closedAt (gh pr close -c posts it a second before), so an older note or any reply after the close is no
+/// reason. None for any other item, a close with no such comment or one that cites none. A Forgejo PR reads
+/// the same: so_pr_view adds its closedAt and comments (ar-10706).
+pub(super) fn adopt_close_decision(
+    it: &Value,
+    pr: &str,
+    rules: &CloseRules,
+) -> Result<Option<String>, Unread> {
+    // from: is adopt-prs' own stamp, kept when a session rewrites tags: whole (agent-queue set tags=...).
+    let tags = key_text(it, "tags");
+    if it.str_at("from") != "auto:adopt" && !tags.split([' ', ',']).any(|t| t == "adopt") {
+        return Ok(None);
+    }
+    let pick = "{closedAt, comments: [.comments[]? | {body, createdAt}]} | tojson";
+    let dir = pr_dir(pr, &key_text(it, "project"));
+    let view = forge_pr(&["view", pr, &dir, "closedAt,comments", pick], false);
+    if !view.ok() {
+        return Err(Unread);
+    }
+    let read = json::parse(view.out.trim()).ok_or(Unread)?;
+    let text = close_comment(&read, rules.window)?;
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    let cut = || Some(text.chars().take(DECISION_CHARS).collect());
+    if Ere::icase(rules.decision).is_match(&text) {
+        return Ok(cut());
+    }
+    let slug = key_text(it, "slug");
+    let about = Grep::new(about_ere(pr, &slug).as_bytes());
+    let answers = Ere::icase(&format!("^({})$", rules.answers));
+    for id in cited_asks(&text) {
+        let shown = crate::ask::TOOL.call(&["show", &id]).run();
+        if shown.rc != 0 || !shown.out.lines().any(|l| l == "status: answered") {
+            continue;
+        }
+        if about.any(shown.out.as_bytes()) && answers.is_match(&answer_word(&shown.out)) {
+            return Ok(cut());
+        }
+    }
+    Ok(None)
+}
+
+/// The text of the comment made with the close: the one made at most `window` seconds before closedAt, the
+/// nearest to it, "<!--", "-->" and anything outside printable ASCII blanked and the blanks run together.
+/// Empty for a PR with no closedAt or no such comment; Unread for a time that does not parse.
+fn close_comment(read: &Value, window: i64) -> Result<String, Unread> {
+    let closed = match read.get("closedAt").filter(|v| v.truthy()) {
+        None => return Ok(String::new()),
+        Some(v) => crate::clock::from_utc_iso(&v.text()).map_err(|_| Unread)?,
+    };
+    let mut best: Option<(i64, String)> = None;
+    for c in read.at("comments").items() {
+        let Some(made) = c.get("createdAt").filter(|v| v.truthy()) else {
+            continue;
+        };
+        let d = closed - crate::clock::from_utc_iso(&made.text()).map_err(|_| Unread)?;
+        if (0..=window).contains(&d) && best.as_ref().is_none_or(|(b, _)| d < *b) {
+            best = Some((d, key_text(c, "body")));
+        }
+    }
+    let body = best.map(|(_, b)| b).unwrap_or_default();
+    let body = Ere::new("<!--|-->").replace(&body, " ", true);
+    let mut out = String::with_capacity(body.len());
+    for ch in body.chars() {
+        let ch = if (' '..='~').contains(&ch) && !ch.is_whitespace() { ch } else { ' ' };
+        if !(ch == ' ' && out.ends_with(' ')) {
+            out.push(ch);
+        }
+    }
+    Ok(out)
+}
+
+/// The ask ids a comment cites (`ask <id>`, the word case-blind, after no letter or digit). An ask id starts
+/// with a letter or digit, so a word like "-x" never reaches agent-ask as a flag.
+fn cited_asks(text: &str) -> Vec<String> {
+    let lead = Ere::new(".*[Aa][Ss][Kk] ");
+    Ere::icase("(^|[^[:alnum:]])ask [A-Za-z0-9_-]+")
+        .each(text)
+        .iter()
+        .map(|m| lead.replace(m, "", false))
+        .filter(|id| id.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()))
+        .collect()
+}
+
+/// The ERE a line of an ask must match to be about this PR: its number, or the item's slug as a word. An ask
+/// about other work is none about this PR.
+fn about_ere(pr: &str, slug: &str) -> String {
+    let n = pr.rsplit('#').next().unwrap_or(pr);
+    let mut ere = format!("#{n}([^0-9]|$)");
+    if !slug.is_empty() {
+        ere.push_str(&format!("|(^|[^A-Za-z0-9_.-]){slug}([^A-Za-z0-9_-]|$)"));
+    }
+    ere
+}
+
+/// The first word of an ask's `answer:` line, up to a space or colon, one trailing `.,;!` cut.
+fn answer_word(shown: &str) -> String {
+    let Some(line) = shown.lines().find(|l| l.starts_with("answer:")) else {
+        return String::new();
+    };
+    let ans = line["answer:".len()..].trim_start_matches(' ');
+    let ans = ans.split([' ', ':']).next().unwrap_or("");
+    ans.strip_suffix(['.', ',', ';', '!']).unwrap_or(ans).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::calls::Script;
+
+    fn v(s: &str) -> Value {
+        json::parse(s).unwrap()
+    }
+
+    const RULES: CloseRules = CloseRules {
+        decision: "superseded by #[0-9]+|on its base at [0-9a-f]{7,40}",
+        answers: "close|drop|cancel",
+        window: 300,
+    };
+
+    #[test]
+    fn note_add_keeps_the_oldest_was_alone() {
+        assert_eq!(noted("", "new"), "new");
+        assert_eq!(noted("left", "new"), "new; was: left");
+        assert_eq!(noted("b; was: a", "new"), "new; was: a");
+        // NEGATIVE CONTROL: a note with two was: keeps everything after the first, never only the last
+        assert_eq!(noted("c; was: b; was: a", "new"), "new; was: b; was: a");
+    }
+
+    #[test]
+    fn the_close_comment_is_the_nearest_made_before_closedat_within_the_window() {
+        let read = v(r#"{"closedAt":"2026-11-28T14:25:05Z","comments":[
+            {"body":"old note","createdAt":"2026-11-28T13:00:00Z"},
+            {"body":"far","createdAt":"2026-11-28T14:21:00Z"},
+            {"body":"Superseded <!-- x --> by\n #12  \u00e9","createdAt":"2026-11-28T14:25:04Z"},
+            {"body":"a reply after","createdAt":"2026-11-28T14:26:00Z"}]}"#);
+        assert_eq!(close_comment(&read, 300).ok().unwrap(), "Superseded x by #12 ");
+        // NEGATIVE CONTROL: with a window shorter than the gap, the comment a second before still reads; with none, nothing
+        assert_eq!(close_comment(&read, 0).ok().unwrap(), "");
+        assert_eq!(close_comment(&v(r#"{"closedAt":null,"comments":[]}"#), 300).ok().unwrap(), "");
+        assert!(close_comment(&v(r#"{"closedAt":"yesterday","comments":[]}"#), 300).is_err());
+    }
+
+    #[test]
+    fn cited_asks_take_ids_after_a_non_alnum_and_starting_alnum() {
+        assert_eq!(cited_asks("per ask ywriLY, and Ask ab_1."), ["ywriLY", "ab_1"]);
+        assert!(cited_asks("task abc").is_empty());
+        assert!(cited_asks("ask -x").is_empty());
+    }
+
+    #[test]
+    fn about_matches_the_number_or_the_slug_as_a_word() {
+        let g = Grep::new(about_ere("o/game#12", "ar-6458").as_bytes());
+        assert!(g.any(b"question: close #12?"));
+        assert!(g.any(b"task: ar-6458"));
+        assert!(!g.any(b"question: close #123?"));
+        assert!(!g.any(b"task: ar-64589"));
+    }
+
+    #[test]
+    fn the_answer_word_is_cut_at_a_space_or_colon_and_one_trailing_mark() {
+        assert_eq!(answer_word("status: answered\nanswer: close: it moved"), "close");
+        assert_eq!(answer_word("answer:   Drop!"), "Drop");
+        assert_eq!(answer_word("status: pending"), "");
+    }
+
+    fn adopt(slug: &str) -> Value {
+        v(&format!(
+            r#"{{"slug":"{slug}","from":"auto:adopt","project":"game","pr":"o/game#12"}}"#
+        ))
+    }
+
+    fn closed_with(body: &str) -> String {
+        format!(
+            r#"{{"closedAt":"2026-11-28T14:25:05Z","comments":[{{"body":"{body}","createdAt":"2026-11-28T14:25:04Z"}}]}}"#
+        )
+    }
+
+    /// The calls every path here may make and no test reads the answer of: the log line, the queue's writes,
+    /// agent-ask's reads. Added after a test's own rules, which win as the first that match.
+    fn quiet(s: &Script) {
+        s.ok("logger", "").ok("agent-queue", "").ok("agent-ask", "").ok("forge-pr dir", "/tmp");
+    }
+
+    #[test]
+    fn an_adopt_close_cites_a_decision_or_an_answered_ask_about_it() {
+        let s = Script::new();
+        s.ok("forge-pr view", &closed_with("superseded by #13"));
+        quiet(&s);
+        assert_eq!(
+            adopt_close_decision(&adopt("t-rc-1"), "o/game#12", &RULES).ok().unwrap(),
+            Some("superseded by #13".into())
+        );
+        drop(s);
+        let s = Script::new();
+        s.ok("forge-pr view", &closed_with("closing per ask Q1"));
+        s.ok("agent-ask show Q1", "status: answered\nquestion: close #12?\nanswer: close.");
+        quiet(&s);
+        assert_eq!(
+            adopt_close_decision(&adopt("t-rc-1"), "o/game#12", &RULES).ok().unwrap(),
+            Some("closing per ask Q1".into())
+        );
+        drop(s);
+        // NEGATIVE CONTROL: the same ask about another PR, or answered keep, or still pending, decides nothing
+        for shown in [
+            "status: answered\nquestion: close #99?\nanswer: close",
+            "status: answered\nquestion: close #12?\nanswer: keep",
+            "status: pending\nquestion: close #12?\nanswer: close",
+        ] {
+            let s = Script::new();
+            s.ok("forge-pr view", &closed_with("closing per ask Q1"));
+            s.ok("agent-ask show Q1", shown);
+            quiet(&s);
+            assert_eq!(adopt_close_decision(&adopt("t-rc-1"), "o/game#12", &RULES).ok().unwrap(), None, "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_work_item_is_no_adopt_close_and_an_unread_pr_is_unread() {
+        let s = Script::new();
+        s.ok("forge-pr view", &closed_with("superseded by #13"));
+        quiet(&s);
+        let work = v(r#"{"slug":"t-rc-1","project":"game","tags":"fix"}"#);
+        assert_eq!(adopt_close_decision(&work, "o/game#12", &RULES).ok().unwrap(), None);
+        assert_eq!(s.count("forge-pr view"), 0, "a work item's close comment was read");
+        drop(s);
+        let s = Script::new();
+        s.on("forge-pr view", 1, "", "no such PR");
+        quiet(&s);
+        let tagged = v(r#"{"slug":"t-rc-1","project":"game","tags":"x,adopt"}"#);
+        assert!(adopt_close_decision(&tagged, "o/game#12", &RULES).is_err());
+    }
+
+    #[test]
+    fn settle_closed_cancels_a_decided_close_as_done_and_fails_any_other() {
+        let s = Script::new();
+        s.ok("forge-pr view", &closed_with("superseded by #13"));
+        quiet(&s);
+        let said = settle_closed("t-rc-1", "lab:s1", &adopt("t-rc-1"), "o/game#12", "running", "", &RULES);
+        assert_eq!(said.as_deref(), Some("cancelled queue item t-rc-1 as done (PR o/game#12 closed unmerged by decision)"));
+        assert_eq!(s.count("agent-queue move t-rc-1 done --status cancelled --as done --why PR o/game#12 closed unmerged by decision: superseded by #13 --if running"), 1, "{:?}", s.log());
+        drop(s);
+        let s = Script::new();
+        quiet(&s);
+        let work = v(r#"{"slug":"t-rc-1","project":"game","note":"left"}"#);
+        let said = settle_closed("t-rc-1", "lab:s1", &work, "o/game#12", "review", "limit", &RULES);
+        assert_eq!(said.as_deref(), Some("failed queue item t-rc-1 (PR o/game#12 closed unmerged)"));
+        assert_eq!(s.count("agent-queue move t-rc-1 done --status failed --end limit --if review"), 1, "{:?}", s.log());
+        assert_eq!(s.count("note=PR o/game#12 closed unmerged; session lab:s1 ended (end_reason: limit); was: left"), 1);
+        drop(s);
+        // NEGATIVE CONTROL: a move the queue refuses (another session moved it) says nothing and notes nothing
+        let s = Script::new();
+        s.on("agent-queue move", 1, "", "not running");
+        quiet(&s);
+        assert_eq!(settle_closed("t-rc-1", "lab:s1", &work, "o/game#12", "running", "", &RULES), None);
+        assert_eq!(s.count("note="), 0);
+    }
+
+    #[test]
+    fn reap_close_ok_closes_parks_on_a_validate_and_says_a_busy_lock() {
+        let s = Script::new();
+        quiet(&s);
+        let it = v(r#"{"slug":"t-rc-1","project":"game"}"#);
+        let (shut, _) = reap_close_ok("t-rc-1", &it, "lab:s1", "running", "PR o/game#12\nmerged", "30");
+        assert!(matches!(shut, Shut::Closed));
+        assert_eq!(s.count("agent-queue move t-rc-1 done --status ok --if running --why reaped: PR o/game#12 merged"), 1, "{:?}", s.log());
+        drop(s);
+        let s = Script::new();
+        s.on("agent-queue move t-rc-1 done", EX_VALIDATE_OPEN, "", "waits on its validate item");
+        quiet(&s);
+        let (shut, _) = reap_close_ok("t-rc-1", &it, "lab:s1", "running", "PR o/game#12 merged", "30");
+        assert!(matches!(shut, Shut::Not));
+        assert_eq!(s.count("agent-queue move t-rc-1 review --if running"), 1);
+        assert_eq!(s.count("its open PR waits on its validate item's verdict"), 1);
+        drop(s);
+        let s = Script::new();
+        s.on("agent-queue move", crate::EX_TEMPFAIL, "", "");
+        quiet(&s);
+        let (shut, _) = reap_close_ok("t-rc-1", &it, "lab:s1", "running", "PR o/game#12 merged", "30");
+        assert!(matches!(shut, Shut::Busy));
+        assert_eq!(s.count("logger"), 1, "the first busy close of a pass says so");
+        let (shut, _) = reap_close_ok("t-rc-1", &it, "lab:s1", "running", "PR o/game#12 merged", "0");
+        assert!(matches!(shut, Shut::Busy));
+        assert_eq!(s.count("logger"), 1, "a later busy close of the pass said it again");
+        drop(s);
+        // NEGATIVE CONTROL: any other refusal moves nothing more
+        let s = Script::new();
+        s.on("agent-queue move", 1, "", "refused");
+        quiet(&s);
+        let (shut, said) = reap_close_ok("t-rc-1", &it, "lab:s1", "running", "report r", "30");
+        assert!(matches!(shut, Shut::Not) && said.is_none());
+        assert_eq!(s.count("agent-queue move"), 1);
+    }
+}

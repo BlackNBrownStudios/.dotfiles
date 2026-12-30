@@ -86,7 +86,8 @@ impl Ran {
     }
 }
 
-/// Run `words` (a program and its arguments); stdout captured, stderr passed through unless quiet.
+/// Run `words` (a program and its arguments); stdout captured, stderr passed through unless quiet. A test's held
+/// script answers it as it answers `crate::output` (test_util::calls).
 pub fn run(words: &[&str], o: &Opt) -> Ran {
     let Some((prog, args)) = words.split_first() else {
         return Ran::none(EX_NO_RUN);
@@ -116,6 +117,14 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
         } else {
             Stdio::inherit()
         });
+    #[cfg(test)]
+    if let Some(o) = crate::test_util::calls::ran(&mut cmd) {
+        return Ran {
+            code: crate::rc_of(o.status),
+            out: String::from_utf8_lossy(&o.stdout).into_owned(),
+            err: String::from_utf8_lossy(&o.stderr).into_owned(),
+        };
+    }
     let Ok(mut child) = crate::spawn(&mut cmd) else {
         return Ran::none(EX_NO_RUN);
     };

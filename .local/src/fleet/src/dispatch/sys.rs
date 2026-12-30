@@ -278,11 +278,7 @@ pub fn last_line(r: &Ran) -> String {
 /// The project map dispatch reads (the entry's DISPATCH_PROJECT_MAP): `$DISPATCH_PROJECT_MAP`,
 /// else project_map_file's `$PROJECT_MAP_FILE`, else the stowed one.
 pub fn map_path() -> PathBuf {
-    let set = |k: &str| {
-        std::env::var_os(k)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
+    let set = |k: &str| crate::env_set(k).map(PathBuf::from);
     set("DISPATCH_PROJECT_MAP")
         .or_else(|| set("PROJECT_MAP_FILE"))
         .unwrap_or_else(|| {
