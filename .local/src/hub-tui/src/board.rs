@@ -716,7 +716,11 @@ pub(crate) mod tests {
             .map(plain)
             .collect();
         assert_eq!(l[0], "PROVIDERS (1)");
-        assert_eq!(l[1], "GitHub: Actions down (critical)");
+        // A tile per provider not ok, then one naming the ok ones.
+        assert_eq!(
+            l[1],
+            "GitHub incident Actions down (critical)   ok 1 Claude"
+        );
         let at = |name: &str| l.iter().position(|x| x.starts_with(name)).unwrap();
         assert!(at("GitHub") < at("Claude"), "{l:?}");
         assert!(l[at("Claude")].ends_with(" -"), "{l:?}");

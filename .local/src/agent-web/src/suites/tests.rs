@@ -503,13 +503,13 @@ fn a_failure_the_runs_repo_holds_in_quarantine_is_amber_not_red() {
 }
 
 #[test]
-fn the_quarantine_table_lists_each_held_test_with_its_lane_line() {
+fn the_quarantine_table_lists_each_held_test_with_its_lane_tile() {
     let v = held_body(&Loaded::default(), Query::default());
     let q = &v["quarantine"];
-    let line = &q["parts"][0]["runs"];
-    assert_eq!(line[1]["href"], "https://github.com/org/APP/actions/runs/9");
-    assert_eq!(line[0]["tone"], "bad");
-    assert!(line[0]["text"]["text"]
+    let tile = &q["parts"][0]["tiles"][0];
+    assert_eq!(tile["href"], "https://github.com/org/APP/actions/runs/9");
+    assert_eq!(tile["tone"], "bad");
+    assert!(tile["sub"][0]["text"]["text"]
         .as_str()
         .unwrap()
         .contains("2 known red"));

@@ -26,9 +26,9 @@ pub struct CountLine {
     /// What it counts (`Release runs`) and the words after the count (`in 30d, 1 failed`): the
     /// halves `says` joins round the count, which a tile draws apart.
     #[serde(skip)]
-    pub what: String,
+    pub what: Shown,
     #[serde(skip)]
-    pub tail: String,
+    pub tail: Shown,
 }
 
 impl CountLine {
@@ -48,8 +48,8 @@ impl CountLine {
             level,
             href: link.href(),
             link,
-            what: what.to_string(),
-            tail,
+            what: Shown::note(what),
+            tail: Shown::note(&tail),
         }
     }
 
@@ -61,8 +61,8 @@ impl CountLine {
             level: Level::Warn,
             href: link.href(),
             link,
-            what: what.to_string(),
-            tail: NOT_READ.to_string(),
+            what: Shown::note(what),
+            tail: Shown::note(NOT_READ),
         }
     }
 
@@ -77,12 +77,12 @@ impl CountLine {
         let value = self.n.map_or("-".to_string(), |n| n.to_string());
         let tail = Tone::warn_if(self.n.is_none(), Tone::Dim);
         Tile {
-            sub: (!self.tail.is_empty())
-                .then(|| Run::new(&self.tail, tail))
+            sub: (!self.tail.full().is_empty())
+                .then(|| Run::new(self.tail.full(), tail))
                 .into_iter()
                 .collect(),
             href: Some(self.href.clone()),
-            ..Tile::figure(&self.what, &value, Tone::verdict(self.level))
+            ..Tile::figure(self.what.full(), &value, Tone::verdict(self.level))
         }
     }
 }
