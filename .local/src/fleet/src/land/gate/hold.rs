@@ -258,11 +258,12 @@ pub fn builds_held(c: &Ctx, what: &str, why: &str) -> Gate {
 }
 
 /// LINE says hold RES stands, so WHAT (WHY in parentheses) cannot pass on a re-run: the item's own session goes behind
-/// it (exit 6), any other landing is refused with the re-run and requeue lines.
+/// it (exit 6), any other landing, or one whose requeue failed, is refused with the re-run and requeue lines: Ok would
+/// read as no hold, and `builds_held`'s caller would then start the build the hold forbids.
 fn stands(c: &Ctx, res: &str, line: &str, what: &str, why: &str) -> Gate {
     let why = crate::text::paren(why);
     if c.own_run() {
-        return requeue(c, res, line, &format!("{what}{why}"));
+        requeue(c, res, line, &format!("{what}{why}"))?;
     }
     let item = if c.item.is_empty() {
         "<item>"
