@@ -136,7 +136,7 @@ kpi_setup() {
   export LEDGER_CONF_DIR="$SANDBOX/confs" LEDGER_SRC="$SANDBOX/src"
   export BENCH_NOW=$T0
   export BENCH_SO_LIB="$REPO_ROOT/.local/lib/forge-pr.sh" SO_LESSONS_DIR="$SANDBOX/lessons"
-  export BENCH_LESSONS_CMD="$REPO_ROOT/.local/bin/agentctl-session-outcomes lessons --cached --json" SO_LESSONS_CMD="$REPO_ROOT/.local/bin/lessons"
+  export BENCH_LESSONS_CMD="$REPO_ROOT/.local/bin/agentctl-session-outcomes lessons --cached --json"
   mkdir -p "$BENCH_OUTCOMES_DIR/game" "$BENCH_OUTCOMES_DIR/_runner" "$LEDGER_CONF_DIR" "$LEDGER_SRC"
   printf '%s\n' revert_rate_max=0.1 interrupts_per_day_max=0.2 ci_red_per_pr_max=5 > "$KPI_THRESHOLDS"
   BOARD="$SANDBOX/board.tsv"; NLOG="$SANDBOX/notes.log"
@@ -174,6 +174,9 @@ case "$4" in
   propose) [ "$5" = -- ] || exit 8; printf '%s\n' "$6" ;;
   # ADD_OUT: what a refused add prints on stdout (the owning item's line of an owner refusal, ar-9810)
   add) [ -z "$ADD_RC" ] || { [ -z "$ADD_OUT" ] || printf '%s\n' "$ADD_OUT"; exit "$ADD_RC"; }
+       # a --board-only add whose words match the ERE in $GATE_REFUSES is one the intake gate keeps off the
+       # board: exit 6, nothing written (the gate's own judgment is notes-cli's, tested there)
+       [ -z "$GATE_REFUSES" ] || [[ " $* " != *" --board-only "* ]] || [[ ! "$*" =~ $GATE_REFUSES ]] || exit 6
        k=$(sed -E 's/ #(low|high|urgent)$//' <<<"$5" | tr '[:upper:]' '[:lower:]')
        n=ar-9$(( $(wc -l < "$B") + 1 )) m=; a=("$@")
        # a --cause rides in the marker with its --origin, as notes writes it

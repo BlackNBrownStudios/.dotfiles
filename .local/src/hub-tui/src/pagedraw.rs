@@ -25,7 +25,7 @@ const METER_CELLS: usize = 10;
 /// How a page draws here: the palette and width, which keyed folds are open, the query being
 /// typed into the tab's own table (pre ""), the rows a table draws before its `+N older` line
 /// (`fold`), the row a cursor sits on (a table id and the index among its rows that click, or
-/// among all its rows when the keyed table has none that clicks), and the table that holds the
+/// among all its rows when its table has none that clicks), and the table that holds the
 /// table keys on a page of several. The cursor's table draws every row, since the cursor reaches
 /// each, and `at` says which output line the cursor's row is on once drawn.
 pub struct Draw<'a> {
@@ -460,11 +460,10 @@ impl Draw<'_> {
             .collect()
     }
 
-    /// Which rows a cursor steps through: those that click, or every row of the keyed table when
-    /// none of its rows clicks (Enter opens the row's record there).
+    /// Which rows a cursor steps through: those that click, or every row of a table none of whose
+    /// rows clicks (Enter opens the row's record there, or the tab's own key acts on it).
     fn pickable(&self, t: &Table) -> impl Fn(&hub_core::view::Row) -> bool {
-        let every =
-            self.keyed.is_some_and(|k| k.id == t.id) && t.rows.iter().all(|r| r.go.is_none());
+        let every = t.rows.iter().all(|r| r.go.is_none());
         move |r| every || r.go.is_some()
     }
 

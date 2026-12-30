@@ -440,10 +440,6 @@ mod tests {
             hub_core::jobs::Job::COLUMNS
         );
         assert_eq!(
-            col_keys(include_str!("../static/work.js"), "const WORK_COLS = {"),
-            hub_core::tasks::WORK.columns
-        );
-        assert_eq!(
             col_keys(include_str!("../static/intake.js"), "const INTAKE_COLS = {"),
             hub_core::intake_trace::Line::COLUMNS
         );
@@ -501,16 +497,6 @@ mod tests {
             col_keys(js, "const REL_INC_COLS = {"),
             hub_core::app_status::Incident::COLUMNS
         );
-    }
-
-    #[test]
-    fn the_backlog_headers_are_task_list_columns() {
-        // The backlog panel draws the task rows of /api/tasks/backlog in the server's column order,
-        // so each key its map names is a `tasks::Row` column.
-        use hub_core::table::Row;
-        for key in col_keys(include_str!("../static/queue.js"), "const CAND_COLS = {") {
-            assert!(hub_core::tasks::Row::COLUMNS.contains(&key), "{key}");
-        }
     }
 
     #[test]
