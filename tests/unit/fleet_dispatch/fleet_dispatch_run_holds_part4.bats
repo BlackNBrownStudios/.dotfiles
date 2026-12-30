@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run_holds.bats (see its header), split so CI shards can spread them (ar-5740, ar-8405).
 # The setup and fixtures all of them use are in fleet_dispatch_run_holds.bash beside it.
-# shard-seconds: 374 (the sum of its tests' times in main run 48312435948, split off a file the table weighed higher; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_run_holds'
 
