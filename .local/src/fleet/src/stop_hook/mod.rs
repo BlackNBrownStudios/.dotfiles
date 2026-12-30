@@ -177,13 +177,25 @@ pub fn main(args: &[String]) -> i32 {
             "pre-stop-checks: loop guard - blocked once this turn, wind-down armed: verdict only",
         );
     }
-    let failed = !armed && changed(&mut stop, &cwd) && !git_check::run(&mut stop);
+    finish(&mut stop, &cwd, armed, checks_only, &log_path, post)
+}
+
+/// The git check, the post steps (`post`, unless checks only) and the exit: 2 blocks. The armed
+/// retry runs the check too, so wind-down fires on a fresh verdict, and never blocks again.
+fn finish(
+    stop: &mut Stop,
+    cwd: &Path,
+    armed: bool,
+    checks_only: bool,
+    log_path: &Path,
+    post: fn(&mut Stop, bool, bool),
+) -> i32 {
+    let failed = changed(stop, cwd) && !git_check::run(stop);
     if !checks_only {
-        post(&mut stop, armed, failed);
+        post(stop, armed, failed);
     }
-    if failed {
-        let tail = format!("the whole run: {}", log_path.display());
-        stop.emit(&tail);
+    if failed && !armed {
+        stop.emit(&format!("the whole run: {}", log_path.display()));
         return 2;
     }
     0

@@ -74,3 +74,47 @@ fn prune_deletes_only_the_old_files_it_is_told_to() {
     assert!(s.0.join("b.request").exists(), "a fresh one stays");
     assert!(s.0.join("c.keep").exists(), "one keep does not pass stays");
 }
+
+/// The session eval is session-outcomes, never a Stop-time judge: no Stop step starts a model.
+#[test]
+fn no_stop_step_calls_a_model() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/stop_hook");
+    let mut read = 0;
+    for e in fs::read_dir(&dir).unwrap().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.ends_with("_tests.rs") {
+            continue;
+        }
+        let text = fs::read_to_string(e.path()).unwrap();
+        for bad in ["\"claude\"", "agentctl-run", "agent_run"] {
+            assert!(!text.contains(bad), "{name} names {bad}");
+        }
+        read += 1;
+    }
+    assert!(read >= 5);
+}
+
+thread_local!(static POSTED: std::cell::Cell<Option<(bool, bool)>> = const { std::cell::Cell::new(None) });
+
+fn posted(_: &mut Stop, armed: bool, failed: bool) {
+    POSTED.with(|p| p.set(Some((armed, failed))));
+}
+
+/// The armed wind-down retry runs the git check again, so unpushed work holds the teardown, and
+/// it exits clean where the first Stop blocked.
+#[test]
+fn an_armed_retry_runs_the_git_check_and_hands_wind_down_its_verdict_without_blocking() {
+    let s = Scratch::new("stop-armed");
+    let sc = crate::test_util::calls::Script::new();
+    sc.env("AGENT_QUEUE_ITEM", "")
+        .ok("python3", "a.rs\n")
+        .ok("git branch --show-current", "feat\n")
+        .ok("git rev-list", "2\n")
+        .on("git rev-parse --abbrev-ref", 128, "", "no upstream");
+    let log = s.0.join("last.log");
+    for (armed, rc) in [(false, 2), (true, 0)] {
+        let mut stop = stop_at(&s.0, "");
+        assert_eq!(finish(&mut stop, &s.0, armed, false, &log, posted), rc);
+        assert_eq!(POSTED.with(|p| p.take()), Some((armed, true)));
+    }
+}
