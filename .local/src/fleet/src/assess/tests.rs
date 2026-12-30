@@ -1091,6 +1091,7 @@ fn cap_probe_reads_units_and_dropins() {
         String::from_utf8_lossy(&o.stdout).into_owned()
     };
     let s = Script::new();
+    s.real("bash -c"); // the probe runs for real against the fake systemctl on PATH
     s.env("FLEET_CAP_DROPIN_DIR", u.to_str().unwrap());
     let out = probe();
     assert_eq!(
