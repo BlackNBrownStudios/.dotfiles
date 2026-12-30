@@ -314,11 +314,11 @@ impl Pass {
         }
     }
 
-    /// A typed line the board's intake refused: a red waits in its inbox with the gate's words, since
-    /// its watch or alert is its record and never an improvement; any other goes where a routed
-    /// line does ([`Pass::gate_refused`]).
+    /// A typed line the board's intake refused: a red with no evidence waits in its inbox with the
+    /// gate's words, since its watch or alert is its record and never an improvement; any other, a red
+    /// on a paused board too, goes where a routed line does ([`Pass::gate_refused`]).
     fn typed_refused(&mut self, l: &Line) {
-        if !Cause::of(&l.raw).is_some_and(|c| c.is_red()) {
+        if !(self.no_evidence() && Cause::of(&l.raw).is_some_and(|c| c.is_red())) {
             self.gate_refused(&l.from, &l.raw, &l.text, &l.from);
             return;
         }

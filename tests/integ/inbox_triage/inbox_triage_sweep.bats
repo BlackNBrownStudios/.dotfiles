@@ -186,6 +186,19 @@ load 'common'
   assert_line --partial 'scratch | the intake gate refused it: '
 }
 
+@test "intake paused: a typed red its paused board refuses waits on the pause, and files once the board reopens" {
+  sheet '- [ ] check(watch): disk-full tripped since 2026-12-20 #size/s #high #why/firing-alert #from/fleet-bench #owner/agent <!-- cause:check.watch:disk-full origin:fleet-bench -->\n  goal: the disk has room\n  check: the alert reads clear\n' ''
+  notes projects --intake scratch --set paused >/dev/null
+  sweep() { env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"; }
+  run sweep
+  assert_success
+  assert_output --partial 'scratch: left in its inbox, paused: scratch: '
+  notes projects --intake scratch --set open >/dev/null
+  run sweep
+  assert_success
+  assert_output --partial 'filed 1, left 0'
+}
+
 @test "an unfiled row's typed (was <id>) line goes to the model, not the typed path, which files on the human lane" {
   sheet '- [ ] feat(ui): a team board #normal (was sc-7)\n- [ ] feat(ui): a score board #normal (was sc-6, shape it)\n- [ ] chore(build): drop the old cache #low\n' ''
   answer '{"n": 1, "action": "file", "rows": ["feat(ui): a team board #high #size/s"], "lane": "agent", "plan": true}'
