@@ -442,8 +442,9 @@ impl<'a> Trees<'a> {
         }
         let kept = self.dir.join(format!("core.{rev}"));
         if !kept.is_file() {
-            // gate: none
-            let ci = self.ci_core(rev).or_else(|why| fail("overlay", format!("agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here: re-run agent-land once tests.yml on the head has built it; a head behind {} merges it and pushes first, so CI builds the tree that lands", cut(rev), self.c.onto())))?;
+            // A refusal, not a fail: the remedy is CI's run or a merge of the base, then a re-run.
+            // gate: al-overlay-gate
+            let ci = self.ci_core(rev).or_else(|why| die(format!("overlay: agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here, nothing touched: re-run agent-land once tests.yml on the head has built it; a head behind {} merges it and pushes first, so CI builds the tree that lands", cut(rev), self.c.onto())))?;
             std::fs::copy(&ci, &kept)
                 // gate: none
                 .or_else(|e| {
@@ -474,23 +475,28 @@ impl<'a> Trees<'a> {
     /// ar-12467). Err says why none fits. CI's is a release build: the suites read only what its verbs print, which the
     /// profile does not change.
     fn ci_core(&self, rev: &str) -> Result<PathBuf, String> {
-        let (mut shas, mut ids) = (Vec::new(), Vec::new());
+        let (mut shas, mut ids, mut whys) = (Vec::new(), Vec::new(), Vec::new());
         for sha in [rev, self.base.as_str(), self.c.head.as_str()] {
             if shas.contains(&sha) {
                 continue;
             }
             shas.push(sha);
-            if let Some(id) = ci_run(self.conf, sha).filter(|id| !ids.contains(id)) {
-                ids.push(id);
+            match ci_run(self.conf, sha) {
+                Ok(Some(id)) if !ids.contains(&id) => ids.push(id),
+                Ok(_) => {}
+                // A failed read is said as such, never as a run CI did not make.
+                Err(e) => whys.push(format!("reading the tests.yml runs on {}: {e}", cut(sha))),
             }
         }
         if ids.is_empty() {
-            return Err(format!(
-                "no tests.yml run on {}, the base tip or the PR's head kept a fleet-bin artifact",
-                cut(rev)
-            ));
+            whys.insert(
+                0,
+                format!(
+                    "no tests.yml run on {}, the base tip or the PR's head kept a fleet-bin artifact",
+                    cut(rev)
+                ),
+            );
         }
-        let mut whys = Vec::new();
         for id in &ids {
             match self.fits(rev, id) {
                 Ok(core) => {
@@ -597,17 +603,18 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The newest tests.yml run on SHA that kept an unexpired `fleet-bin` artifact.
-fn ci_run(conf: &Conf, sha: &str) -> Option<String> {
+/// The newest tests.yml run on SHA that kept an unexpired `fleet-bin` artifact, None when none did; Err when the runs
+/// could not be read.
+fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
     let repo = &conf.repo;
     let runs = gh(&[
         "api",
         &format!("repos/{repo}/actions/workflows/tests.yml/runs?head_sha={sha}&per_page=10"),
         "--jq",
         ".workflow_runs[].id",
-    ])
-    .ok()?;
-    runs.lines()
+    ])?;
+    Ok(runs
+        .lines()
         .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
         .find(|id| {
             gh(&[
@@ -618,7 +625,7 @@ fn ci_run(conf: &Conf, sha: &str) -> Option<String> {
             ])
             .is_ok_and(|a| !a.trim().is_empty())
         })
-        .map(str::to_string)
+        .map(str::to_string))
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private

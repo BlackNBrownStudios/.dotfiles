@@ -787,18 +787,18 @@ if [ ! -L "$core" ] && [ "$("$top/.local/bin/agent-core" settings get x)" = "cor
     g(public, &["commit", "-qm", "the suite runs agent-core"]);
 }
 
-/// No tests.yml run on the head kept a fleet-bin artifact.
+/// No tests.yml run on any sha: GitHub's empty list.
 fn no_ci(s: &Script) {
-    s.on("actions/workflows/tests.yml", 1, "", "HTTP 404");
+    s.ok("actions/workflows/tests.yml", "");
 }
 
-/// The gate's fail for REV, whose agent-core no CI build fits for WHY: it names the remedy and built nothing.
+/// The gate's refusal for REV, whose agent-core no CI build fits for WHY: it names the remedy and built nothing.
 fn no_build(rev: &str, why: &str) -> String {
-    format!("agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here: re-run agent-land once tests.yml on the head has built it; a head behind origin/main merges it and pushes first, so CI builds the tree that lands", short(rev))
+    format!("overlay: agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here, nothing touched: re-run agent-land once tests.yml on the head has built it; a head behind origin/main merges it and pushes first, so CI builds the tree that lands", short(rev))
 }
 
 #[test]
-fn a_head_whose_suite_runs_agent_core_with_no_ci_build_of_it_fails_naming_the_remedy_and_builds_nothing(
+fn a_head_whose_suite_runs_agent_core_with_no_ci_build_of_it_is_refused_naming_the_remedy_and_builds_nothing(
 ) {
     // ar-12458: the gate ran cargo on the landing host when CI had no build that fit.
     let mut f = Fx::new("ov-core");
@@ -811,9 +811,28 @@ fn a_head_whose_suite_runs_agent_core_with_no_ci_build_of_it_fails_naming_the_re
         "no tests.yml run on {}, the base tip or the PR's head kept a fleet-bin artifact",
         short(&head)
     );
-    assert_eq!(got, Err(Stop::Fail("overlay", no_build(&head, &why))));
+    assert_eq!(got, Err(Stop::Die(no_build(&head, &why))));
     assert!(!said.join("\n").contains("suites pass"));
     assert!(!said.join("\n").contains("builds here"));
+}
+
+#[test]
+fn a_github_read_that_fails_is_said_as_the_failed_read_never_as_a_run_ci_did_not_make() {
+    // ar-12458 review: a 502 read as "no tests.yml run" blamed CI for an outage.
+    let mut f = Fx::new("ov-ci-502");
+    core_head(&f);
+    let s = script();
+    s.on("actions/workflows/tests.yml", 1, "", "HTTP 502");
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let why = f.refused();
+    assert!(
+        why.contains(&format!(
+            "reading the tests.yml runs on {}: HTTP 502",
+            short(&head)
+        )),
+        "{why}"
+    );
+    assert!(why.contains("nothing touched: re-run agent-land"), "{why}");
 }
 
 /// gh finds tests.yml run 11 on the head, whose fleet-bin artifact holds an agent-core and the git ids of the inputs it
@@ -825,7 +844,7 @@ fn ci_build(f: &Fx, s: &Script, fleet: Option<&str>) {
         str::to_string,
     );
     ci_run_on(s, &head, "11", fleet);
-    s.on("actions/workflows/tests.yml", 1, "", "HTTP 404");
+    s.ok("actions/workflows/tests.yml", "");
 }
 
 /// tests.yml run ID on SHA kept a fleet-bin artifact built from FLEET, the git id of `.local/src/fleet`.
@@ -868,7 +887,7 @@ fn a_head_whose_ci_run_built_agent_core_from_its_inputs_takes_that_build_builds_
 }
 
 #[test]
-fn a_ci_build_of_other_inputs_is_never_taken_the_gate_fails_saying_why() {
+fn a_ci_build_of_other_inputs_is_never_taken_the_gate_refuses_saying_why() {
     // ar-11875, ar-12458
     let mut f = Fx::new("ov-ci-other");
     core_head(&f);
@@ -879,7 +898,7 @@ fn a_ci_build_of_other_inputs_is_never_taken_the_gate_fails_saying_why() {
     let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
     let (got, _) = f.land();
     let why = format!("run 11: .local/src/fleet is {fleet} here, CI built {zeros}");
-    assert_eq!(got, Err(Stop::Fail("overlay", no_build(&head, &why))));
+    assert_eq!(got, Err(Stop::Die(no_build(&head, &why))));
 }
 
 #[test]
@@ -909,7 +928,7 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
     let s = script();
     ci_run_on(&s, &base, "12", fleet);
     ci_run_on(&s, &head, "11", "0".repeat(40));
-    s.on("actions/workflows/tests.yml", 1, "", "HTTP 404");
+    s.ok("actions/workflows/tests.yml", "");
     let said = f.passed();
     assert!(said.contains("is behind origin/main"), "{said}");
     assert_eq!(
@@ -945,7 +964,7 @@ fn a_private_row_that_lands_while_the_gate_fetches_agent_core_counts_private_mai
         artifact(args.last().unwrap(), &fleet);
         g(&private, &["push", "-q", "origin", &push]);
     });
-    s.on("actions/workflows/tests.yml", 1, "", "HTTP 404");
+    s.ok("actions/workflows/tests.yml", "");
     let said = f.passed();
     let pass = format!(
         "the queue doc suites pass with #42 against private main {}",
