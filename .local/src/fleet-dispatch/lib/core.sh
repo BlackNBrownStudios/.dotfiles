@@ -102,9 +102,6 @@ pr_fj() {
   case $rc in 0) printf '%s\n' "$fj" ;; 1 | 2) ;; *) return "$rc" ;; esac
 }
 
-# plan_land_args <item json> -> ` --plan <file> --phase '<line>'` for an item holding one open phase of a plan (agent-land
-# ticks that box when it lands), else nothing: the land brief and reap's landing name it (fleet src/dispatch/validate.rs).
-plan_land_args() { dispatch_store plan-land-args <<<"${1:-null}"; }
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
 # rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
 # steps go under their own stage of the registry (the pipeline), promote's from promote.rs. An event naming a
