@@ -7,6 +7,7 @@ use hub_core::briefing::Night;
 use hub_core::cards::Card;
 use hub_core::home::{Home, Level, Need, SHOWN};
 use hub_core::home_view::{self, Fixes};
+use hub_core::view::{Cell, Col, Part, Section};
 use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
@@ -44,11 +45,9 @@ pub fn page(
     let streams = hub_core::proposals::by_stream(&h.proposals);
     let page: Vec<_> = [
         Some(home_view::errors(&h.errors)),
-        Some(home_view::needs(
+        Some(with_ids(
+            home_view::needs(&rows[..rows.len() - left], summary, left, now),
             &rows[..rows.len() - left],
-            summary,
-            left,
-            now,
         )),
         home_view::decide(&h.decisions, now),
         Some(home_view::night(night, fixes)),
@@ -64,6 +63,20 @@ pub fn page(
         keys: "/ query  f state  s/S sort  x clear",
     });
     draw.block(&page)
+}
+
+/// Needs you with the id each row acts on as a last column, which the terminal shows because it
+/// has no opened record to show it in (the web's opened card names it). A red or nightly row is
+/// its own id, so its cell is blank. It drops first as the terminal narrows.
+fn with_ids(mut s: Section, rows: &[&Need]) -> Section {
+    if let Some(Part::Table(t)) = s.parts.first_mut() {
+        t.cols.push(Col::new("id", "id", false, 5).capped(34));
+        for (r, n) in t.rows.iter_mut().zip(rows) {
+            let id = if n.id == n.text.full() { "" } else { &n.id };
+            r.cells.push(Cell::new(id));
+        }
+    }
+    s
 }
 
 /// One card's width at `w` columns: 4 across from 160, 2 from 60, else 1, each with a 2-column gap.
@@ -286,6 +299,15 @@ mod tests {
         assert!(out.find("Which lobby?") < out.find("Go on?"), "{out}");
         assert!(out.find("Go on?") < out.find("red: Tests"), "{out}");
         assert!(out.contains("1h05m"), "the wait is exact: {out}");
+    }
+
+    #[test]
+    fn a_row_shows_the_id_it_acts_on() {
+        let out = text(&three());
+        assert!(out.contains("ID"), "{out}");
+        let line = |t: &str| out.lines().find(|l| l.contains(t)).unwrap().to_string();
+        assert!(line("Which lobby?").contains("a1"), "{out}");
+        assert!(line("Go on?").contains("hub/x:1"), "{out}");
     }
 
     #[test]

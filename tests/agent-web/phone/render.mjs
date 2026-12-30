@@ -976,17 +976,17 @@ const gridCheck = (browser, page0, css = null) => overviewCards(browser, page0, 
 
 // Home at phone width: no status card (they are the Overview's), and the Needs you head inside the
 // first screen (dashboards.md, Needs-you pattern). `css` is the --control breakage, which must be reported.
-const HOME_CONTROL_CSS = "#home-need-head { padding-top: 900px !important; }";
+const HOME_CONTROL_CSS = "#sec-needs h3 { padding-top: 900px !important; }";
 async function homeCheck(browser, page0, css = null) {
   const errors = [];
   const { context, page, seen } = await openPage(browser, page0, VIEWPORT, true);
   try {
     await page.goto(`${ORIGIN}/#home`, { waitUntil: "load" });
     await page.waitForLoadState("networkidle");
-    await page.waitForSelector("#home-need-head", { state: "attached", timeout: WAIT_MS });
+    await page.waitForSelector("#sec-needs h3", { state: "attached", timeout: WAIT_MS });
     if (css) await page.addStyleTag({ content: css });
     const h = await page.evaluate(() => ({ cards: document.querySelectorAll("#home .kcard").length,
-      need: Math.round(document.getElementById("home-need-head").getBoundingClientRect().bottom + window.scrollY) }));
+      need: Math.round(document.querySelector("#sec-needs h3").getBoundingClientRect().bottom + window.scrollY) }));
     if (h.cards) errors.push(`${h.cards} status card(s) on Home`);
     if (h.need > VIEWPORT.height) errors.push(`the Needs you head ends at ${h.need}px, not inside the first screen`);
   } catch (e) {
