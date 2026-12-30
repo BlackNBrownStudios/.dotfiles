@@ -377,6 +377,12 @@ function rowCards({ row: selector, strip }) {
         if (!tr.classList.contains("tx") && lines(lead) > 2.2) faults.add(`a title takes ${lines(lead).toFixed(1)} lines: "${lead.textContent.trim().slice(0, 40)}"`);
         if (status && status.getBoundingClientRect().left < lead.getBoundingClientRect().right - 1) faults.add("the state lies over the title");
       }
+      // A desktop column rule that reaches a card shows only on a long value, so the computed style is read.
+      for (const e of [lead, ...facts].filter(Boolean)) {
+        const look = getComputedStyle(e), name = e.dataset.label || e.dataset.role;
+        if (parseFloat(look.minWidth) || (!tr.classList.contains("tx") && parseFloat(look.paddingLeft))) faults.add(`${name} keeps its desktop column's width or inset`);
+        if (e !== lead && !tr.classList.contains("tx") && look.whiteSpace !== "nowrap") faults.add(`the fact ${name} can wrap`);
+      }
       if (status) {
         // The pill's own edge: a pill at the left of a wide cell is not in the corner.
         const pill = status.querySelector(".chip, .cchip") || status, b = pill.getBoundingClientRect(), look = getComputedStyle(pill);
