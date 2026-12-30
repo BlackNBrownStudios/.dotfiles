@@ -32,15 +32,7 @@ pub fn gate(c: &mut Ctx, def: &Factory) -> Gate {
         .stage
         .clone();
     if target != REVIEW {
-        if super::stage::continue_workers(c, def)? {
-            return Ok(());
-        }
-        let slug = worker_slug(&target, &c.item, &c.head);
-        file(c, &slug, &why, &target, &facts).or_else(|e| fail("stage", e))?;
-        return wait(
-            c,
-            &format!("#{} waits on factory stage {target}: {slug}", c.pr),
-        );
+        return other_worker(c, def, &target, &why, &facts);
     }
     claim(c)?;
     let pr = c.pr.clone();
@@ -86,6 +78,18 @@ pub fn gate(c: &mut Ctx, def: &Factory) -> Gate {
         return fail("validate", format!("#{pr} needs a second agent's review ({why}), and its validate item could not be filed: {e}"));
     }
     wait(c, &format!("#{pr} needs a second agent's review ({why}), so it merges only on a pass: queued {vslug}, whose session reviews it and lands it on a pass"))
+}
+
+fn other_worker(c: &Ctx, def: &Factory, target: &str, why: &str, facts: &Facts) -> Gate {
+    if super::stage::continue_workers(c, def)? {
+        return Ok(());
+    }
+    let slug = worker_slug(target, &c.item, &c.head);
+    file(c, &slug, why, target, facts).or_else(|e| fail("stage", e))?;
+    wait(
+        c,
+        &format!("#{} waits on factory stage {target}: {slug}", c.pr),
+    )
 }
 
 /// Why this PR waits on a second agent, by the land rule a ready head the review has not passed takes; None, said,

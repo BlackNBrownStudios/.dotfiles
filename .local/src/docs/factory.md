@@ -13,7 +13,7 @@ The pipeline, gates and stage handoffs run from it. Views and counts read `pipel
 | `kblab factory show [project] [--json]` | Every value the project runs on and the file that set it; the base with no project |
 | `kblab factory diff <project> [--json]` | What the project changes from the base |
 | `kblab factory check [--json]` | Whether the base and every project file are valid; exit 1 and a line per fault |
-| `fleet-dispatch stage-finish ROOT STAGE OUTPUT [--pr owner/repo#N --head SHA --why TEXT --facts JSON]` | Routes a worker output, files its next worker, resumes the author, or prints the command for inline land. It records and closes the completed child. A review verdict goes through `agent-land --verdict` |
+| `fleet-dispatch stage-finish ROOT STAGE OUTPUT [--pr owner/repo#N --head SHA --why TEXT --facts JSON]` | Routes a worker output, files its next worker, resumes the author, or prints the command for inline land. It records and closes the completed child. A review verdict goes through `kblab land merge --verdict` |
 
 To check an edit before it lands: `AGENT_FACTORY_DIR=<worktree>/.config/agentctl/factory kblab factory check`.
 

@@ -29,7 +29,7 @@ pub fn advance(a: &Ask, source: &str, facts: &Facts, def: &Factory) -> Result<Ne
         return Ok(Next::Inline(target.clone()));
     }
     let initial = initial_stage(def, &root)?;
-    if target == &initial {
+    if target.as_str() == initial {
         return Ok(Next::Resume(target.clone()));
     }
     stage::enqueue(a, &root, def, target)?;
@@ -93,32 +93,24 @@ fn finish(args: &[String]) -> Result<String, String> {
     }
     let next = advance(&a, source, &facts, &def)?;
     finish_worker(&worker, verdict)?;
+    apply_next(&a, source, verdict, &it, &def, next)
+}
+
+fn apply_next(
+    a: &Ask,
+    source: &str,
+    verdict: &str,
+    it: &Value,
+    def: &Factory,
+    next: Next,
+) -> Result<String, String> {
+    let root = &a.slug;
     match next {
-        Next::Inline(target) if target == LAND => {
-            let (repo, number) = sys::split_ref(&a.pr);
-            if !agent_core::forge::pr_ref(&a.pr) {
-                return Err("inline land needs --pr owner/repo#N".into());
-            }
-            let forge = if a.fj.is_empty() {
-                format!(" --repo {}", crate::quoted(repo))
-            } else {
-                format!(" --forgejo {}", crate::quoted(&a.fj))
-            };
-            let phase = if a.partial {
-                " --partial".into()
-            } else {
-                stage::plan_land_args(&it)
-            };
-            Ok(format!(
-                "agent-land {}{forge} --item {}{phase}",
-                crate::quoted(number),
-                crate::quoted(root)
-            ))
-        }
+        Next::Inline(target) if target == LAND => land_command(a, it),
         Next::Inline(target) => Err(format!("inline stage {target} has no executor")),
         Next::Filed(slug) => Ok(format!("stage-finish: queued {slug}")),
         Next::Resume(target) => {
-            resume(root, &def, &target)?;
+            resume(root, def, &target)?;
             stage::record(
                 root,
                 &[&format!(
@@ -143,6 +135,29 @@ fn finish(args: &[String]) -> Result<String, String> {
             Ok(format!("stage-finish: {root} done"))
         }
     }
+}
+
+fn land_command(a: &Ask, it: &Value) -> Result<String, String> {
+    let root = &a.slug;
+    let (repo, number) = sys::split_ref(&a.pr);
+    if !agent_core::forge::pr_ref(&a.pr) {
+        return Err("inline land needs --pr owner/repo#N".into());
+    }
+    let forge = if a.fj.is_empty() {
+        format!(" --repo {}", crate::quoted(repo))
+    } else {
+        format!(" --forgejo {}", crate::quoted(&a.fj))
+    };
+    let phase = if a.partial {
+        " --partial".into()
+    } else {
+        stage::plan_land_args(it)
+    };
+    Ok(format!(
+        "agent-land {}{forge} --item {}{phase}",
+        crate::quoted(number),
+        crate::quoted(root)
+    ))
 }
 
 fn move_root(root: &str, tail: &[&str]) -> Result<(), String> {

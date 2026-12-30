@@ -340,7 +340,17 @@ pub fn verdict(c: &mut Ctx, poll: u64, def: &agent_core::factory::Factory) -> Ga
         eprintln!("validate: could not record the verdict on {vslug}");
     }
     println!("validate: posted {review} {verdict} on {at} for {vslug}");
-    if verdict != "fail" {
+    verdict_route(c, def, &vslug, at, poll)
+}
+
+fn verdict_route(
+    c: &Ctx,
+    def: &agent_core::factory::Factory,
+    vslug: &str,
+    at: &str,
+    poll: u64,
+) -> Gate {
+    if c.verdict != "fail" {
         return super::stage::after_review(c, def);
     }
     let next = super::stage::advance(c, def, agent_core::factory::REVIEW, "fail")?;
@@ -348,7 +358,7 @@ pub fn verdict(c: &mut Ctx, poll: u64, def: &agent_core::factory::Factory) -> Ga
         crate::dispatch::stage_finish::Next::Resume(stage) => Some(stage),
         _ => None,
     };
-    failed(c, &vslug, at, poll, def, resume.as_deref())
+    failed(c, vslug, at, poll, def, resume.as_deref())
 }
 
 /// The live item that owns the PR over the author item, by agent-queue's one owner rule (owner-check --twin,
