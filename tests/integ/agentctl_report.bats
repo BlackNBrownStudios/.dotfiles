@@ -2,7 +2,7 @@
 # agentctl's runner status contract, exercised as a real subprocess.
 #
 # The contract is a FILE, not a command: every headless runner publishes key=value at
-# ~/.local/state/agentctl/<name>/status, and readers (fleet.sh, the cockpit) parse that file
+# ~/.local/state/agentctl/<name>/status, and readers (fleet-view, the cockpit) parse that file
 # directly. So these tests assert on the file the writer leaves behind, never on its stdout
 # -- if `report` starts writing a different shape, the readers break silently and only this
 # tier notices. The keys are state/project/item/detail/next/updated.

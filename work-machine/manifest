@@ -19,7 +19,7 @@
 # Terminal, editor, desktop
 work-machine/tmux.conf -> .tmux.conf
 # The fleet's tmux scripts stay off: world, worktree, tag, scratch and fleet panel code
-.local/src/tmux/ :!.local/src/tmux/worktree.sh :!.local/src/tmux/lib/ :!.local/src/tmux/tags.sh :!.local/src/tmux/sessionizer.sh :!.local/src/tmux/fleet.sh :!.local/src/tmux/projects.sh :!.local/src/tmux/pr-viewer.sh
+.local/src/tmux/ :!.local/src/tmux/worktree.sh :!.local/src/tmux/lib/ :!.local/src/tmux/tags.sh :!.local/src/tmux/sessionizer.sh
 .local/bin/rgs
 .local/bin/keys
 .config/kitty/

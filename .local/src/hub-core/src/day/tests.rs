@@ -5,7 +5,7 @@ use serde_json::json;
 fn record() -> Value {
     json!({
         "date": "2026-11-03", "live": true,
-        "gathered_at": "2026-11-03T12:26:03-08:00", "unreadable": [],
+        "gathered_at": "2026-11-03T12:26:03-0800", "unreadable": [],
         "merged": [
             {"repo": ".dotfiles", "project": "dotfiles", "merged_at": "2026-11-03T18:07:38Z", "area": "Agent runtime"},
             {"repo": "unity-core-playground", "project": "game", "merged_at": "2026-11-03T17:04:06Z", "area": "Games"}
@@ -13,7 +13,7 @@ fn record() -> Value {
         "open": [{"repo": "x", "number": 1}],
         "waiting": {"main": [{"repo": "r"}], "needs": [{"who": "d"}], "asks": [{"id": "a"}]},
         "fleet": {"sessions": {"working": 27, "need_you": 8, "stalled": 0, "ready_to_close": "?", "chat": 2},
-                  "holds": [{"resource": "gpu", "since": "2026-11-03T12:00:00-08:00", "by": "a"}], "unity_runs": 3},
+                  "holds": [{"resource": "gpu", "since": "2026-11-03T12:00:00-0800", "by": "a"}], "unity_runs": 3},
         "bench": {"headline": "bench 24h: 108 sessions",
                   "sessions": [{"target": "hub/dotfiles:1", "phase": "6/6", "working_h": 18.3,
                                 "waiting_h": 0.6, "prs_merged": 7, "ci_reds": 0}]},
@@ -62,6 +62,10 @@ fn a_day_is_its_head_figures_sessions_hours_and_timeline_in_that_order() {
         "{text}"
     );
     assert!(text.contains("HOLD gpu since"), "{text}");
+    assert!(
+        !text.contains("since ?") && !text.contains("gathered ?"),
+        "the record's own stamps, whose offset has no colon, are read: {text}"
+    );
     assert!(text.contains("bench 24h: 108 sessions"), "{text}");
     // The sessions table: the main column never hides, the target loses its window.
     let t = &p[1]["parts"][0];
@@ -71,7 +75,7 @@ fn a_day_is_its_head_figures_sessions_hours_and_timeline_in_that_order() {
         panic!("sessions is a table")
     };
     assert_eq!((lb.cols[0].drop, lb.cols[0].flex), (0, 16));
-    assert_eq!(t["rows"][0]["cells"][6]["v"], "dotfiles", "{t}");
+    assert_eq!(t["rows"][0]["cells"][8]["v"], "dotfiles", "{t}");
     // Newest timeline line first, the date dropped.
     let tl = p[3]["parts"].to_string();
     assert!(
@@ -115,7 +119,7 @@ fn history_is_a_bar_per_day_by_area_and_ci_hours_with_a_gap_for_an_unmeasured_da
         day_row("2026-11-02", &old),
         day_row("2026-11-03", &record()),
     ];
-    let s = history(&rows, "2026-11-03");
+    let s = history(&rows, "2026-11-03").unwrap();
     let [Part::Chart(merged), Part::Chart(ci)] = &s.parts[..] else {
         panic!("{s:?}")
     };
@@ -126,7 +130,5 @@ fn history_is_a_bar_per_day_by_area_and_ci_hours_with_a_gap_for_an_unmeasured_da
         .contains("Tue 2026-11-03: 2 merged in 2 repo(s)"));
     assert!(ci.bars[0].tip.full().contains("186.6 h on the pool"));
     assert!(ci.bars[1].none);
-    assert!(serde_json::to_string(&history(&[], ""))
-        .unwrap()
-        .contains("day-log.timer"));
+    assert!(history(&[], "").is_none(), "the day's section says it once");
 }

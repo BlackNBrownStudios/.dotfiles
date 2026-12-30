@@ -16,33 +16,24 @@ function syncDay() { const d = urlDay(); if (d !== lst.day) { lst.day = d; logQ.
 function goDay(d) { setQuery(tblSet(st.views.log, { day: d && d !== lst.data?.latest ? d : "today" }, "w")); syncDay(); }
 function stepDay(n) { const d = lst.data && (n < 0 ? lst.data.prev : lst.data.next); if (d) goDay(d); }
 
-// Sessions with a time record are a table on the shared table (table.js `tblTab`, docs/dashboards.md
-// rule 7): hub_core::log_bench `Row for BenchSession`, served under the view keys `b` for the day
-// shown, so the day's sessions filter by phase or state (merged, stalled, red) and a filtered list
-// is a link.
-const BENCH_COLS = {
-  name: ["what", "wrap"], phase: ["phase", "n"], prs: ["PRs", "n"], working: ["working", "n"], waiting: ["waiting", "n"],
-  stalled: ["stalled", "n"], reds: ["CI reds", "n"], ctx: ["peak ctx", "n"], session: ["session"],
-};
-const hrs = (h) => (h == null ? "-" : `${h}h`);
+// Sessions with a time record: /api/log/bench answers the day's sessions as the section hub-core
+// describes (hub_core::log_bench, the one the hub TUI draws too), narrowed by the view keys `b`, so
+// a filtered list is a link.
+const benchTable = () => logBench.data?.page?.[0].parts[0];
 const logBench = tblTab({
   tab: "log", id: "lb", el: "log-day", pre: "b", api: "/api/log/bench",
   shown: () => logShows("day"),
-  hint: "search, or phase:2/4 state:stalled",
+  get hint() { return benchTable()?.hint || ""; },
   params: (p) => { if (lst.day) p.set("date", lst.day); },
   wrap: (h) => `<div data-tbl="b">${h}</div>`,
-  body: (t) => benchBody(t.data),
+  table: () => { const t = benchTable(); return t && viewSummary(t); },
+  body: () => viewRows(benchTable()),
   // A day read in flight draws once, with its record.
   render: () => renderLog(),
 });
 
-function benchBody(d) {
-  const row = (s) => `<tr><td class="wrap" title="${esc(s.plan || "")}">${esc(shownFull(s.name) || s.plan || shortTarget(s.target))}</td><td class="n">${esc(s.phase || "-")}</td><td class="n">${s.prs_merged ?? "-"}</td><td class="n">${hrs(s.working_h)}</td><td class="n">${hrs(s.waiting_h)}</td><td class="n">${hrs(s.stalled_h)}</td><td class="n">${s.ci_reds ?? "-"}</td><td class="n">${s.peak_k ?? "-"}k</td><td class="muted" title="${esc(s.target)}">${esc(clip(shortTarget(s.target), 30))}</td></tr>`;
-  return d.rows.length ? tblPanel(tblHead(d.table, BENCH_COLS), d.rows.map(row), "", { table: "bench" }) : tblEmpty(d.table, "No sessions.", "empty");
-}
-
 // The rows read for another day are not drawn under this one's head; a failed read says so.
-const benchPart = () => (logBench.data?.table ? (logBench.moved() ? "" : logBench.html()) : logBench.err ? errPanel(logBench.err, { card: true }) : "");
+const benchPart = () => (benchTable() ? (logBench.moved() ? "" : logBench.html()) : logBench.err ? errPanel(logBench.err, { card: true }) : "");
 // The page's sessions section draws its head over the shared table in place of its `lb` rows.
 const daySection = (s) => (s.id === "sessions" ? viewSection({ ...s, parts: [] }, lst.open) + benchPart()
   : s.id === "history" ? innerWrap("log", "history", viewSection(s, lst.open)) : viewSection(s, lst.open));

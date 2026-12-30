@@ -1,6 +1,6 @@
 //! The Settings tab: every operator-tunable value the fleet reads at run time
-//! (`hub_core::settings_page`, the one read agent-web draws too) and the live switches
-//! (`hub_core::settings_live`), under the same inner tabs as agent-web's Settings
+//! (`hub_core::settings_page`) and the live switches (`hub_core::settings_live`), described once in
+//! `hub_core::settings_view` and drawn by `pagedraw` as agent-web draws them, under the same inner tabs as agent-web's Settings
 //! (`hub_core::layout`), one shown at a time and stepped with Left and Right. Fleet: the tally and
 //! every registry key on one shared table (`hub_core::settings_rows::SettingRow`, its section a
 //! column; `datatable`: `/` query, `f` chip, `s`/`S` sort, `x` clear), but intake's and dispatch's,
@@ -9,17 +9,17 @@
 //! Read-only here: a value is set, ended and its history read in agent-web's Settings or with the
 //! `settings` CLI (the one writer); a switch is changed in agent-web or by its own CLI.
 
-use hub_core::layout;
-use hub_core::settings_live::Live;
-use hub_core::settings_page::{Group, Item, Page};
+use hub_core::settings_live::{HoldRow, Live};
+use hub_core::settings_page::Page;
 use hub_core::settings_rows::{setting_rows, SettingRow};
+use hub_core::{layout, settings_view};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 
 use crate::datatable::{DataTable, Took};
-use crate::fit::{cell, clip_line, wrap, Cell, Table};
 use crate::fmt::Palette;
 use crate::innertabs;
+use crate::pagedraw::{Draw, Keyed};
 
 /// One read of the tab: the registry and the live switches, and Fleet's rows built from the
 /// registry once per read, not once per frame.
@@ -134,47 +134,8 @@ pub fn shown(word: &str) -> &'static str {
     layout::inner_tab(innertabs::of("settings"), Some(word)).map_or("", |i| i.id)
 }
 
-/// The tally line above the tables: what is set off its default, and what needs the operator.
-fn tally(page: &Page, p: Palette, w: usize) -> Line<'static> {
-    let t = &page.tally;
-    let mut spans = vec![Span::raw(format!(
-        "{} settings, {} off default, {} windows",
-        t.total, t.overridden, t.windows
-    ))];
-    if !t.next_end_text.is_empty() {
-        spans.push(Span::raw(format!(", next ends {}", t.next_end_text)));
-    }
-    if t.stale > 0 {
-        spans.push(Span::styled(format!(", {} stale", t.stale), p.warn()));
-    }
-    if t.unreadable > 0 {
-        spans.push(Span::styled(
-            format!(", {} unreadable", t.unreadable),
-            p.bad(),
-        ));
-    }
-    clip_line(Line::from(spans), w)
-}
-
-/// One key of a Flow panel's group table: key, value, source, default and range.
-fn row(i: &Item, p: Palette) -> Vec<Cell> {
-    let level = hue(&i.level, p);
-    let source = if i.overridden {
-        ratatui::style::Style::new()
-    } else {
-        p.dim()
-    };
-    vec![
-        cell(i.key.clone(), p.head()),
-        cell(i.value_str.clone(), level),
-        cell(i.source_text.full(), source),
-        i.default_str.clone().into(),
-        cell(i.range.full(), p.dim()),
-    ]
-}
-
-/// The body: the strip, then only the open inner tab (`on`; an unknown one is Fleet), Fleet
-/// through the view `tables` holds for it.
+/// The body: the strip, then only the open inner tab (`on`; an unknown one is Fleet), as
+/// `hub_core::settings_view` describes it for both hubs, Fleet through the view `tables` holds.
 pub fn lines(
     read: Option<&Read>,
     on: &str,
@@ -188,269 +149,29 @@ pub fn lines(
         out.push(Line::styled("Reading the settings...", p.dim()));
         return out;
     };
-    out.extend(match on {
-        "switches" => switches(&read.live, p, w),
-        _ => registry(read, &tables.fleet, p, w),
-    });
-    out
-}
-
-/// Fleet: the tally, then every key Fleet draws on its table.
-fn registry(read: &Read, t: &DataTable, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let page = &read.page;
-    if let Some(why) = &page.error {
-        return vec![failed(why.full(), p, w)];
-    }
-    let mut out = vec![tally(page, p, w), Line::raw("")];
-    out.extend(table(&read.fleet, t, p, w));
-    out.extend(hint(
-        "Set or end a value in agent-web's Settings, or with `settings set KEY` and `settings end KEY`.",
-        p,
-        w,
-    ));
-    out
-}
-
-/// `SettingRow::COLUMNS` in capitals, in its order, so the sort mark lands by index; then the key,
-/// which the `settings` CLI takes and a search finds too.
-const HEAD: [&str; 7] = [
-    "SETTING", "SECTION", "VALUE", "SOURCE", "BY", "SINCE", "KEY",
-];
-
-/// One registry table under its view: the chips with their counts, the query, the sort and how
-/// many rows it keeps, then the rows it keeps, then the notes of those that carry one.
-fn table(rows: &[SettingRow], t: &DataTable, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let shown = t.view.apply(rows);
-    let mut status = t.status(rows, p);
-    status.push(Span::styled(
-        format!("    {} of {}", shown.len(), rows.len()),
-        p.dim(),
-    ));
-    let mut out = vec![clip_line(Line::from(status), w)];
-    out.extend(DataTable::legend::<SettingRow>(p, w));
-    if shown.is_empty() {
-        let why = if rows.is_empty() {
-            "no setting here"
-        } else {
-            "nothing matches (/ query, f state, x clears)"
-        };
-        out.push(Line::styled(why, p.dim()));
-        out.push(Line::raw(""));
+    // The page scrolls, so every row is drawn.
+    let mut draw = Draw {
+        fold: usize::MAX,
+        ..Draw::plain(p, w)
+    };
+    if on == "switches" {
+        let rows: Vec<&HoldRow> = read.live.holds.rows.iter().collect();
+        for s in settings_view::switches(&read.live, &rows, None) {
+            draw.section(&s, &mut out);
+        }
         return out;
     }
-    out.extend(
-        Table {
-            header: HEAD.to_vec(),
-            rows: shown.iter().map(|r| setting_cells(r, p)).collect(),
-            // the setting, its value and where it came from stay; who and when drop first, then
-            // the key, then the section
-            keep: vec![0, 2, 3, 1, 6, 5, 4],
-            cap: vec![(0, 32), (1, 22), (3, 28), (6, 44)],
-            right: vec![2],
-            mark: t.mark::<SettingRow>(),
-            ..Default::default()
-        }
-        .fit(w, p.head()),
+    let t = &tables.fleet;
+    let (kept, summary) = t.view.summary(&read.fleet);
+    draw.keyed = Some(Keyed {
+        id: settings_view::FLEET_ID,
+        typing: t.typing.as_deref(),
+        keys: "/ query  f state  s/S sort  x clear",
+    });
+    draw.section(
+        &settings_view::fleet(&read.page, &kept, Some(summary)),
+        &mut out,
     );
-    out.extend(notes(shown.iter().map(|r| &r.item), p, w));
-    out.push(Line::raw(""));
-    out
-}
-
-/// One row's cells in `HEAD`'s order: the value in its level's hue, a locked row's value the word,
-/// a source off its default plain and the default dim.
-fn setting_cells(r: &SettingRow, p: Palette) -> Vec<Cell> {
-    let i = &r.item;
-    let value = if i.kind == "locked" {
-        cell("locked", p.dim())
-    } else {
-        cell(i.value_str.clone(), hue(&i.level, p))
-    };
-    vec![
-        cell(i.label.full(), p.head()),
-        cell(r.section.full(), p.dim()),
-        value,
-        cell(
-            i.source_text.full(),
-            if i.overridden {
-                ratatui::style::Style::new()
-            } else {
-                p.dim()
-            },
-        ),
-        cell(i.by.clone(), p.dim()),
-        cell(i.since.clone(), p.dim()),
-        cell(i.key.clone(), p.dim()),
-    ]
-}
-
-/// The registry groups the `inner` panel draws (Flow's `intake` or `dispatch`), by `Group::inner`
-/// (`settings_page::inner_of`), as agent-web splits them: each one's heading, table and the notes
-/// of the settings that carry one (a stale override, an unreadable value).
-pub(crate) fn groups(page: &Page, inner: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![];
-    for g in page.groups.iter().filter(|g| g.inner == inner) {
-        out.extend(group(g, p, w));
-    }
-    out
-}
-
-fn group(g: &Group, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![heading(
-        format!(
-            "{}  {} settings",
-            g.title.text().to_uppercase(),
-            g.items.len()
-        ),
-        p,
-        w,
-    )];
-    out.extend(
-        Table {
-            header: vec!["KEY", "VALUE", "SOURCE", "DEFAULT", "RANGE"],
-            rows: g.items.iter().map(|i| row(i, p)).collect(),
-            keep: vec![0, 1, 2, 3, 4],
-            right: vec![1, 3],
-            ..Default::default()
-        }
-        .fit(w, p.head()),
-    );
-    out.extend(notes(&g.items, p, w));
-    out.push(Line::raw(""));
-    out
-}
-
-/// The note under each setting that carries one (a stale override, an unreadable value).
-fn notes<'a>(
-    items: impl IntoIterator<Item = &'a Item>,
-    p: Palette,
-    w: usize,
-) -> Vec<Line<'static>> {
-    let mut out = vec![];
-    for i in items.into_iter().filter(|i| !i.note.is_empty()) {
-        let style = if i.level == "bad" { p.bad() } else { p.warn() };
-        for l in wrap(&[format!("{}: {}", i.key, i.note.full())], " ", w) {
-            out.push(clip_line(Line::styled(l, style), w));
-        }
-    }
-    out
-}
-
-/// Where a part is changed or drawn instead: dim, wrapped to `w` so a narrow terminal keeps it all.
-pub(crate) fn hint(text: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    wrap(&words, " ", w.max(20))
-        .into_iter()
-        .map(|l| clip_line(Line::styled(l, p.dim()), w))
-        .collect()
-}
-
-pub(crate) fn heading(text: String, p: Palette, w: usize) -> Line<'static> {
-    clip_line(Line::styled(text, p.dim()), w)
-}
-
-fn hue(level: &str, p: Palette) -> ratatui::style::Style {
-    match level {
-        "bad" => p.bad(),
-        "warn" => p.warn(),
-        _ => ratatui::style::Style::new(),
-    }
-}
-
-pub(crate) fn failed(why: &str, p: Palette, w: usize) -> Line<'static> {
-    clip_line(Line::styled(why.to_string(), p.bad()), w)
-}
-
-/// The machine mode, and what the clock wants when it was set by hand.
-fn mode_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
-    if let Some(e) = &l.mode.error {
-        out.push(failed(e.full(), p, w));
-    } else {
-        let m = &l.mode;
-        let by = if m.by == "hand" {
-            "set by hand"
-        } else {
-            "by the clock"
-        };
-        out.push(clip_line(
-            Line::styled(
-                format!("{} ({}), {by}", m.mode, m.level),
-                if m.off_clock {
-                    p.warn()
-                } else {
-                    ratatui::style::Style::new()
-                },
-            ),
-            w,
-        ));
-        if m.off_clock {
-            out.push(clip_line(
-                Line::styled(
-                    format!(
-                        "the clock wants {} in the {} ({}); auto gives it back",
-                        m.clock_mode, m.part, m.window
-                    ),
-                    p.dim(),
-                ),
-                w,
-            ));
-        }
-    }
-}
-
-/// The holds: one row each, or none held.
-fn holds_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
-    if let Some(e) = &l.holds.error {
-        out.push(failed(e.full(), p, w));
-    } else if l.holds.rows.is_empty() {
-        out.push(clip_line(Line::raw("none held"), w));
-    } else {
-        out.extend(
-            Table {
-                header: vec!["RESOURCE", "KIND", "BY", "SINCE", "UNTIL", "REASON"],
-                rows: l
-                    .holds
-                    .rows
-                    .iter()
-                    .map(|h| {
-                        vec![
-                            cell(h.resource.clone(), p.head()),
-                            h.kind.clone().into(),
-                            h.by.clone().into(),
-                            h.since.clone().into(),
-                            h.until.clone().into(),
-                            cell(h.reason.text().to_string(), hue(h.level, p)),
-                        ]
-                    })
-                    .collect(),
-                keep: vec![0, 1, 2, 3, 4, 5],
-                ..Default::default()
-            }
-            .fit(w, p.head()),
-        );
-    }
-}
-
-/// Switches: the machine mode and the holds, and a line to the Flow tab, where each stage's switch is
-/// (the stage holds in force named on it). Read-only here.
-fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let held = match l.holds.on_flow.as_slice() {
-        [] => String::new(),
-        on => format!(" (held now: {})", on.join(", ")),
-    };
-    let mut out = hint(
-        &format!("Each stage's switch is on its connector on the Flow tab{held}."),
-        p,
-        w,
-    );
-    out.push(Line::raw(""));
-    out.push(heading("MACHINE MODE".into(), p, w));
-    mode_lines(l, p, w, &mut out);
-    out.push(Line::raw(""));
-    out.push(heading(format!("HOLDS  {}", l.holds.rows.len()), p, w));
-    holds_lines(l, p, w, &mut out);
-    out.push(Line::raw(""));
-    out.extend(hint("Change these in agent-web's Settings, or with agent-hold (runners stops every runner) and machine-mode.", p, w));
     out
 }
 
@@ -458,7 +179,7 @@ fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
 mod tests {
     use super::*;
     use hub_core::display::Shown;
-    use hub_core::settings_page::{ProjectRow, ProjectsGroup, Tally};
+    use hub_core::settings_page::{Group, Item, ProjectRow, ProjectsGroup, Tally};
 
     fn item(key: &str, value: &str, overridden: bool, note: &str, level: &'static str) -> Item {
         let source = if overridden { "override" } else { "default" };
@@ -569,16 +290,17 @@ mod tests {
             "no word opens Fleet: {s}"
         );
         assert!(
-            s.contains("2 settings, 1 off default, 0 windows, 1 stale"),
+            s.contains("2 settings, 1 off default, 0 windows. 1 stale"),
             "{s}"
         );
         // one table, its section a column: no heading per section
-        assert!(s.contains("SETTING") && s.contains("SECTION"), "{s}");
+        let head = s
+            .lines()
+            .find(|l| l.to_lowercase().contains("setting "))
+            .unwrap();
+        assert!(head.to_lowercase().contains("section"), "{s}");
         assert!(!s.contains("PACE  2 settings"), "{s}");
-        assert!(
-            s.contains("all 2  changed 1") && s.contains("2 of 2"),
-            "{s}"
-        );
+        assert!(s.contains("KEYS (2 of 2)") && s.contains("changed"), "{s}");
         let row = s.lines().find(|l| l.contains("pace.RESERVE_PCT")).unwrap();
         assert!(row.contains("reserve_pct") && row.contains("Pace"), "{s}");
         assert!(s.contains("settings promote pace.EXAMPLE_PCT"), "{s}");
@@ -588,7 +310,7 @@ mod tests {
         assert!(!s.contains("QUEUE") && !s.contains("bnb/shape-city"), "{s}");
         // Flow's dispatch panel draws the dispatch group, not Fleet
         assert!(!s.contains("dispatch.FILL_MAX"), "{s}");
-        assert!(!s.contains("MACHINE MODE") && !s.contains("WATCHES"), "{s}");
+        assert!(!s.contains("SWITCHES") && !s.contains("WATCHES"), "{s}");
     }
 
     fn key(c: char) -> KeyEvent {
@@ -617,7 +339,7 @@ mod tests {
             "{s}"
         );
         assert!(
-            !s.contains("pace.EXAMPLE_PCT ") && s.contains("/reserve"),
+            !s.lines().any(|l| l.starts_with("example_pct")) && s.contains("reserve"),
             "{s}"
         );
         // the chip: changed keeps only the override
@@ -638,7 +360,7 @@ mod tests {
         t.fleet.clear();
         typed(&mut t, "fleet", "section:hooks");
         let s = draw(&t, "fleet");
-        assert!(s.contains("nothing matches") && s.contains("0 of 2"), "{s}");
+        assert!(s.contains("no row matches") && s.contains("0 of 2"), "{s}");
         // Switches has no table
         assert_eq!(t.key("switches", key('/'), Some(&r)), Took::No);
         assert!(t.of("switches").is_none());
@@ -672,10 +394,10 @@ mod tests {
         }
         let s = text(&lines(Some(&r), "", &t, Palette::default(), 120));
         let at = |k: &str| s.find(k).unwrap();
-        let head = s.lines().find(|l| l.contains("SETTING")).unwrap();
-        assert!(head.contains("VALUE ^") || head.contains("VALUE v"), "{s}");
+        let head = s.lines().find(|l| l.contains("setting ")).unwrap();
+        assert!(head.contains("value ^") || head.contains("value v"), "{s}");
         // the rows follow the column's direction, and `S` turns them round
-        let up = head.contains("VALUE ^");
+        let up = head.contains("value ^");
         assert_eq!(at("pace.RESERVE_PCT") < at("pace.EXAMPLE_PCT"), up, "{s}");
         t.key("fleet", key('S'), Some(&r));
         let s = text(&lines(Some(&r), "", &t, Palette::default(), 120));
@@ -745,12 +467,18 @@ mod tests {
             Palette::default(),
             120,
         ));
-        assert!(s.contains("quiet (low), set by hand"), "{s}");
+        assert!(
+            s.contains("quiet") && s.contains("low load, set by hand"),
+            "{s}"
+        );
         assert!(s.contains("the clock wants full"), "{s}");
-        assert!(s.contains("HOLDS  1") && s.contains("deploy window"), "{s}");
+        assert!(
+            s.contains("HOLDS (1)") && s.contains("deploy window"),
+            "{s}"
+        );
         // A stage's switch is on Flow: one line there, naming the held one, and no stage table.
         assert!(
-            s.contains("on the Flow tab (held now: promote)") && !s.contains("STAGES"),
+            s.contains("on the Flow tab. Held now: promote.") && !s.contains("STAGE "),
             "{s}"
         );
         assert!(!s.contains("PACE"), "{s}");
@@ -764,9 +492,20 @@ mod tests {
             120,
         ));
         assert!(
-            s.contains("none held") && !s.contains("deploy window"),
+            s.contains("Nothing is held.") && !s.contains("deploy window"),
             "{s}"
         );
+        // At 80 columns every line fits and the hold's name stays whole.
+        let r = Read::of(page(), live());
+        let s = text(&lines(
+            Some(&r),
+            "switches",
+            &Tables::default(),
+            Palette::default(),
+            80,
+        ));
+        assert!(s.lines().all(|l| l.chars().count() <= 80), "{s}");
+        assert!(s.contains("dispatch") && s.contains("deploy window"), "{s}");
     }
 
     #[test]
@@ -785,8 +524,24 @@ mod tests {
             Palette::default(),
             120,
         ));
-        assert!(s.contains("MACHINE MODE") && !s.contains("boom"), "{s}");
+        assert!(s.contains("SWITCHES") && !s.contains("boom"), "{s}");
         assert!(failed_read(&r, "fleet") && !failed_read(&r, "switches"));
+    }
+
+    #[test]
+    fn at_80_columns_fleet_keeps_each_settings_name_and_key() {
+        let s = text(&lines(
+            Some(&read_of(page())),
+            "",
+            &Tables::default(),
+            Palette::default(),
+            80,
+        ));
+        assert!(s.lines().all(|l| l.chars().count() <= 80), "{s}");
+        let row = s.lines().find(|l| l.contains("reserve_pct")).unwrap();
+        assert!(row.contains("10"), "the value stays beside its name: {s}");
+        // the control: the key column drops before the name and value do
+        assert!(s.contains("example_pct"), "{s}");
     }
 
     #[test]
