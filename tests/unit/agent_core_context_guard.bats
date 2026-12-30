@@ -1,10 +1,10 @@
 #!/usr/bin/env bats
-# context-budget-guard.sh: warns when a write leaves an always-loaded file over its budget.
+# agent-core context-guard (the fleet crate's core_cli/context_guard.rs, the PostToolUse hook): warns when a write leaves an always-loaded file over its budget.
 
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
-  HOOK="$BATS_TEST_DIRNAME/../../.claude/hooks/context-budget-guard.sh"
+  CORE="$BATS_TEST_DIRNAME/../../.local/bin/agent-core"
   DIR="$BATS_TEST_TMPDIR/proj/memory"
   mkdir -p "$DIR"
   IDX="$DIR/MEMORY.md"
@@ -21,28 +21,28 @@ payload() { printf '{"tool_name":"Edit","tool_input":{"file_path":"%s","new_stri
 
 @test "a MEMORY.md outside a memory dir and other files have no size budget" {
   fill "$BATS_TEST_TMPDIR/MEMORY.md" 30000
-  run bash "$HOOK" <<< "$(payload "$BATS_TEST_TMPDIR/MEMORY.md")"
+  run "$CORE" context-guard <<< "$(payload "$BATS_TEST_TMPDIR/MEMORY.md")"
   assert_success
   fill "$BATS_TEST_TMPDIR/other.md" 30000
-  run bash "$HOOK" <<< "$(payload "$BATS_TEST_TMPDIR/other.md")"
+  run "$CORE" context-guard <<< "$(payload "$BATS_TEST_TMPDIR/other.md")"
   assert_success
 }
 
 @test "a memory index over 8 KB warns; at 8 KB it passes" {
   fill "$IDX" 8193
-  run bash "$HOOK" <<< "$(payload "$IDX")"
+  run "$CORE" context-guard <<< "$(payload "$IDX")"
   assert_failure 2
   assert_output --partial "memory index MEMORY.md"
   assert_output --partial "> 8192"
   fill "$IDX" 8192
-  run bash "$HOOK" <<< "$(payload "$IDX")"
+  run "$CORE" context-guard <<< "$(payload "$IDX")"
   assert_success
   assert_output ""
 }
 
 @test "the global CLAUDE.md over its budget warns" {
   fill "$CONTEXT_BUDGET_GLOBAL_FILE" "$((GLOBAL_MAX + 1))"
-  run bash "$HOOK" <<< "$(payload "$CONTEXT_BUDGET_GLOBAL_FILE")"
+  run "$CORE" context-guard <<< "$(payload "$CONTEXT_BUDGET_GLOBAL_FILE")"
   assert_failure 2
   assert_output --partial "global CLAUDE.md"
   assert_output --partial "> $GLOBAL_MAX"
@@ -50,7 +50,7 @@ payload() { printf '{"tool_name":"Edit","tool_input":{"file_path":"%s","new_stri
 
 @test "the global CLAUDE.md at its budget passes, line length is not checked there" {
   fill "$CONTEXT_BUDGET_GLOBAL_FILE" "$GLOBAL_MAX"
-  run bash "$HOOK" <<< "$(payload "$CONTEXT_BUDGET_GLOBAL_FILE")"
+  run "$CORE" context-guard <<< "$(payload "$CONTEXT_BUDGET_GLOBAL_FILE")"
   assert_success
   assert_output ""
 }
@@ -59,11 +59,11 @@ payload() { printf '{"tool_name":"Edit","tool_input":{"file_path":"%s","new_stri
   repo="$BATS_TEST_TMPDIR/repo"
   git init -q "$repo"
   fill "$repo/CLAUDE.md" 12289
-  run bash "$HOOK" <<< "$(payload "$repo/CLAUDE.md")"
+  run "$CORE" context-guard <<< "$(payload "$repo/CLAUDE.md")"
   assert_failure 2
   assert_output --partial "repo root CLAUDE.md"
   fill "$repo/AGENTS.md" 12289
-  run bash "$HOOK" <<< "$(payload "$repo/AGENTS.md")"
+  run "$CORE" context-guard <<< "$(payload "$repo/AGENTS.md")"
   assert_failure 2
 }
 
@@ -72,7 +72,7 @@ payload() { printf '{"tool_name":"Edit","tool_input":{"file_path":"%s","new_stri
   git init -q "$repo"
   mkdir -p "$repo/sub"
   fill "$repo/sub/CLAUDE.md" 30000
-  run bash "$HOOK" <<< "$(payload "$repo/sub/CLAUDE.md")"
+  run "$CORE" context-guard <<< "$(payload "$repo/sub/CLAUDE.md")"
   assert_success
 }
 
@@ -99,7 +99,7 @@ write_payload() { jq -nc --arg p "$1" --arg c "$2" '{tool_name: "Write", tool_in
 @test "a lesson that restates the global rule warns with both homes and the winner" {
   dups_fixture
   printf '# lessons\n%s\n' "$RULE" > "$LESSON"
-  run bash "$HOOK" <<< "$(write_payload "$LESSON" "$RULE")"
+  run "$CORE" context-guard <<< "$(write_payload "$LESSON" "$RULE")"
   assert_failure 2
   assert_output --partial 'restates an instruction another home already holds'
   assert_output --partial 'lessons line 2 restates global'
@@ -109,12 +109,12 @@ write_payload() { jq -nc --arg p "$1" --arg c "$2" '{tool_name: "Write", tool_in
 @test "negative control: with the copy gone, or when the edit did not write the line, it passes silently" {
   dups_fixture
   printf '# lessons\n%s\n' 'A different lesson about dashboards: render every tile from the cached snapshot, since the live query times out on a cold cluster.' > "$LESSON"
-  run bash "$HOOK" <<< "$(write_payload "$LESSON" "$(cat "$LESSON")")"
+  run "$CORE" context-guard <<< "$(write_payload "$LESSON" "$(cat "$LESSON")")"
   assert_success
   assert_output ""
   # the pair exists in the file, but this edit wrote another line: the guard stays out of it
   printf '# lessons\n%s\nSecond line.\n' "$RULE" > "$LESSON"
-  run bash "$HOOK" <<< "$(jq -nc --arg p "$LESSON" '{tool_name: "Edit", tool_input: {file_path: $p, old_string: "Second line.", new_string: "Third line."}}')"
+  run "$CORE" context-guard <<< "$(jq -nc --arg p "$LESSON" '{tool_name: "Edit", tool_input: {file_path: $p, old_string: "Second line.", new_string: "Third line."}}')"
   assert_success
   assert_output ""
 }
@@ -122,7 +122,7 @@ write_payload() { jq -nc --arg p "$1" --arg c "$2" '{tool_name: "Write", tool_in
 @test "a memory file and an Edit's new_string are checked too; a size warning and a dup warning ride one message" {
   dups_fixture
   printf '# m\n%s\n' "$RULE" > "$MEM"
-  run bash "$HOOK" <<< "$(jq -nc --arg p "$MEM" --arg n "$RULE" '{tool_name: "Edit", tool_input: {file_path: $p, old_string: "x", new_string: $n}}')"
+  run "$CORE" context-guard <<< "$(jq -nc --arg p "$MEM" --arg n "$RULE" '{tool_name: "Edit", tool_input: {file_path: $p, old_string: "x", new_string: $n}}')"
   assert_failure 2
   assert_output --partial 'memory line 2 restates global'
   mkdir -p "$HOME/.claude"
@@ -132,7 +132,7 @@ write_payload() { jq -nc --arg p "$1" --arg c "$2" '{tool_name: "Write", tool_in
 $LESSON
 $MEM"
   head -c "$((GLOBAL_MAX + 1))" /dev/zero | tr '\0' x >> "$CLAUDE_MD"
-  run bash "$HOOK" <<< "$(write_payload "$CLAUDE_MD" "$RULE")"
+  run "$CORE" context-guard <<< "$(write_payload "$CLAUDE_MD" "$RULE")"
   assert_failure 2
   assert_output --partial 'is over budget'
   assert_output --partial 'restates an instruction'
@@ -146,7 +146,7 @@ $MEM"
     printf '# a\n%s\n' "$RULE" > "$f"
     export DRIFT_DOCS="$CLAUDE_MD
 $f"
-    run bash "$HOOK" <<< "$(write_payload "$f" "$RULE")"
+    run "$CORE" context-guard <<< "$(write_payload "$f" "$RULE")"
     assert_failure 2
     assert_output --partial 'restates global'
   done
@@ -159,7 +159,7 @@ $f"
   printf '# a\n%s\n' "$RULE" > "$DOC"
   export DRIFT_DOCS="$CLAUDE_MD
 $DOC"
-  run bash "$HOOK" <<< "$(write_payload "$DOC" "$RULE")"
+  run "$CORE" context-guard <<< "$(write_payload "$DOC" "$RULE")"
   assert_success
   assert_output ""
 }
@@ -167,9 +167,9 @@ $DOC"
 @test "no scorer, or a scorer that cannot run, never blocks a write" {
   dups_fixture
   printf '# lessons\n%s\n' "$RULE" > "$LESSON"
-  SKILL_DRIFT_BIN="$BATS_TEST_TMPDIR/missing" run bash "$HOOK" <<< "$(write_payload "$LESSON" "$RULE")"
+  SKILL_DRIFT_BIN="$BATS_TEST_TMPDIR/missing" run "$CORE" context-guard <<< "$(write_payload "$LESSON" "$RULE")"
   assert_success
   rm "$AGENTCTL_CONF/instruction-homes.json"
-  run bash "$HOOK" <<< "$(write_payload "$LESSON" "$RULE")"
+  run "$CORE" context-guard <<< "$(write_payload "$LESSON" "$RULE")"
   assert_success
 }
