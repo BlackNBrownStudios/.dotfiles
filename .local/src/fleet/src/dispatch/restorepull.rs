@@ -646,7 +646,7 @@ fn restore_tree(pane: &str, cwd: &str, id: &str, gone: bool) -> bool {
 
 /// agent-core wake take: true when one wake is taken from the shared budget, else false with `pass.wake_refused`
 /// set to its words; one refusal refuses every take after it in this process (lib/core.sh wake_take).
-fn wake_take(pass: &mut Pass, who: &str, what: &str) -> bool {
+pub(super) fn wake_take(pass: &mut Pass, who: &str, what: &str) -> bool {
     if !pass.wake_refused.is_empty() {
         return false;
     }

@@ -137,9 +137,12 @@ pub mod source_gate;
 // and the base they share. Signatures only until a part fills its module; P239 lands the one PR.
 pub mod entry;
 pub mod kickcycle;
+pub mod kickhosts;
 pub mod kicklaunch;
 pub mod kickpace;
+pub mod kickprep;
 pub mod kickround;
+pub mod kickunpark;
 pub mod kickwake;
 pub mod pass;
 pub mod reap;

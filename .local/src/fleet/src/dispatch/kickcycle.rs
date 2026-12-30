@@ -1,21 +1,28 @@
 //! The P237 part of the fleet-dispatch switch-over (P295, branch `port/dispatch-switch`): lib/queue.sh, lib/pace.sh and the kick group of lib/pass.sh.
 //!
 //! lib/pace.sh is ported (P237a, kickpace.rs), the round of picks (P237b, kickround.rs), its launch
-//! (P237c, kicklaunch.rs) and the kick group of lib/pass.sh (P237d, kickwake.rs), each re-exported here; their
-//! bash goes with P237e and P238b. core.sh's runnable pair and queue.sh's pass_order are here. The rest is signatures only. Each `pub fn` is the bash function of the same name, its arguments the bash's positional ones, its answer the bash's stdout (`Result<String, _>`) or its exit code (`Result<i32, _>`).
+//! (P237c, kicklaunch.rs), the kick group of lib/pass.sh (P237d, kickwake.rs) and the rest of lib/queue.sh with
+//! the core.sh, hosts.sh and adopt.sh helpers only P237 calls (P237e: kickprep.rs, kickhosts.rs, kickunpark.rs),
+//! each re-exported here; lib/queue.sh and lib/pace.sh are gone, and the kick group's bash goes with P238b.
+//! core.sh's runnable pair and queue.sh's pass_order are here. trainee_load is still a signature (P238). Each `pub fn` is the bash function of the same name, its arguments the bash's positional ones, its answer the bash's stdout (`Result<String, _>`) or its exit code (`Result<i32, _>`).
 //! Only the functions another part calls are here; the part adds its own as it ports them. The doc line
 //! of each names the bash it replaces and the parts that call it, so the part deletes that bash in the
 //! same commit and a caller on the branch calls this, never the bash. A thin store-op wrapper another
 //! part calls is not here: its Rust twin is the op's own function (the call map in the plan lists them).
 
+pub use super::kickhosts::{hosts_write, remote_open};
 pub use super::kicklaunch::{
     item_pinned, slot_full, slot_full_mark, start_failed_end, start_items,
 };
 pub use super::kickpace::*;
+pub use super::kickprep::{
+    harness_sandbox, item_skip, route_place, run_queue, start_item_prep, Routed,
+};
 pub use super::kickround::{
     held_settle, pick_item, pick_stop, place_store, probed_workers, round_picks, start_units,
     Place, Round, RoundPick,
 };
+pub use super::kickunpark::unpark_pr_waits;
 pub use super::kickwake::{
     beside_mark, kick_serve, kick_serves, kick_yield_end, kick_yields, pass_wait, pass_waiting,
     pass_wake_room, Kick, Unfinished,
@@ -68,36 +75,6 @@ pub fn pass_order(pass: &Pass, items: &[Value]) -> String {
         }
     }
 }
-
-stub! {
-/// lib/core.sh:300 `harness_sandbox`; taken over from P239's core.sh, which only P237 calls (prep_floor).
-"P237" harness_sandbox(_pass: &mut Pass, _arg1: &str) -> Result<String, String> }
-
-stub! {
-/// lib/hosts.sh:167 `hosts_write`; taken over from P239's hosts.sh, which only P237 calls (cmd_kick).
-"P237" hosts_write(_pass: &mut Pass, _arg1: &str) -> Result<i32, String> }
-
-stub! {
-/// lib/core.sh:124 `item_skip`; taken over from P239's core.sh, which only P237 calls (claude_only_of, held_mark, lane_cached, pick_item, round_slot_hold, start_item_done, start).
-"P237" item_skip(_pass: &mut Pass, _arg1: &str, _arg2: &str, _arg3: &str, _arg4: &str) -> Result<i32, String> }
-
-stub! {
-/// lib/hosts.sh:81 `remote_open`; taken over from P239's hosts.sh, which only P237 calls (load_why).
-"P237" remote_open(_pass: &mut Pass) -> Result<i32, String> }
-
-stub! {
-/// lib/hosts.sh:109 `route_place`; taken over from P239's hosts.sh, which only P237 calls (start_item_prep).
-"P237" route_place(_pass: &mut Pass, _arg1: &str, _arg2: &str) -> Result<i32, String> }
-
-stub! {
-/// lib/queue.sh:28 `run_queue` <item json lines> <room>; P237e ports it, kick_start calls it (P237d).
-"P237" run_queue(_pass: &mut Pass, _items: &str, _room: i64) -> Result<i32, String> }
-
-stub! {
-/// lib/queue.sh:580 `start_item_prep` <item json> <i>; P237e ports it, round_picks calls it (P237b): it fills
-/// `pass.round.picks[i]` (host, slug, harness, floor, verdict, acct, model, paced) and answers the bash's rc
-/// (0 ready, 3 usage unreadable, 5 held).
-"P237" start_item_prep(_pass: &mut Pass, _item: &str, _i: usize) -> Result<i32, String> }
 
 stub! {
 /// lib/trainee.sh:7 `trainee_load`; P238's (the ladder reads of trainee.sh), taken here as only pick_item calls it on this branch.

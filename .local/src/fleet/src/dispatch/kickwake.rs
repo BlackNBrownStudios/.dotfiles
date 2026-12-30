@@ -9,13 +9,13 @@
 
 use super::kickcycle::{
     gate, hosts_write, kick_cache, live_total, pass_order, run_queue, runnable, start_failed_end,
-    start_items, start_units, sync_sprint_tags,
+    start_items, start_units, sync_sprint_tags, unpark_pr_waits,
 };
 use super::pass::{
     pass_begin, pass_mark, pass_reset, pass_room, room_reads_said, room_said, settle,
 };
 use super::restorepull::fill_day;
-use super::switch::{host_free, load_gates, unpark_pr_waits, Pass};
+use super::switch::{host_free, load_gates, Pass};
 use super::{roundnext, runnow, sys, verbs};
 use crate::ask::sys::{run, Opt};
 use crate::call::say;

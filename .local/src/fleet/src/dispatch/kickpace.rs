@@ -6,8 +6,8 @@
 //! in a `$(...)` subshell so its side effects were dropped (every `$(gate)`), the Rust puts that state back
 //! (`gate` the account pick, `gate_with` the floor flag). A one-line wrapper of a store op with no pass state (units_on, record_read,
 //! outside reads of `active-items`) has no twin here: its caller calls the op's function.
-//! The hosts.sh helpers it calls (place_store, remote_open) and the start of items (start_items) are still
-//! stubs of later P237 phases; item_skip and runnable_held too.
+//! The hosts.sh helpers it calls (place_store, remote_open), the start of items (start_items) and item_skip
+//! are the other P237 modules', through kickcycle.rs.
 
 use super::kickcycle::{item_skip, place_store, remote_open, runnable_held, start_items};
 use super::lease::Lease;
@@ -446,10 +446,6 @@ fn gate_with(pass: &mut Pass, set: fn(&mut Pass)) -> Result<String, String> {
 /// them past <why>, the gates that held the pass, once nothing but the weekly pace holds it; the hold
 /// stands. Load, memory and fleet-assess hold them as any start. FLOOR_SHUT when none is queued or another
 /// gate holds.
-#[expect(
-    dead_code,
-    reason = "lib/pass.sh calls its bash twin until P239 ports the entry"
-)]
 pub(crate) fn human_floor_start(
     pass: &mut Pass,
     items: &str,
@@ -473,10 +469,6 @@ pub(crate) fn human_floor_start(
 /// short_floor_start <item json lines> <room> <why> -- start the short items among them (`store
 /// short-item`) past <why> once nothing but the weekly pace holds them; the hold stands. FLOOR_SHUT when
 /// there is no room, none is short or another gate holds.
-#[expect(
-    dead_code,
-    reason = "lib/pass.sh calls its bash twin until P239 ports the entry"
-)]
 pub(crate) fn short_floor_start(
     pass: &mut Pass,
     items: &str,
@@ -776,6 +768,18 @@ fn gate_verdict(pass: &mut Pass) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A gate read that failed holds the start instead of reading as open (ar-11231; was
+    /// tests/unit/dispatch_gate_unread.bats over lib/pace.sh).
+    #[test]
+    fn a_failed_gate_read_holds_and_a_good_one_is_its_answer() {
+        assert_eq!(
+            held_on("load-why", Err("store load-why exited 64".into())),
+            "held: store load-why failed, so this gate cannot be read"
+        );
+        assert_eq!(held_on("lease-why", Ok(String::new())), "");
+        assert_eq!(held_on("machine-why", Ok("load 9".into())), "load 9");
+    }
 
     #[test]
     fn a_headline_is_the_title_else_the_first_task_line() {

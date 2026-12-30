@@ -8,6 +8,7 @@ use super::closers::{item_pr_state, settle_row as settled_row, tell};
 use super::headless::{headless_land as headless, Held, Land};
 use super::key_text;
 use super::kickcycle::remote_open;
+use super::kickpace::machine_why;
 use super::locks::partial_rest;
 use super::mergeask::ask_drop;
 use super::op::verdict;
@@ -18,7 +19,7 @@ use super::reap::{ask_read, reap_archive};
 use super::reapclose::{note_add as note_added, reap_move as moved};
 use super::startload::MERGE_UNRECORDED;
 use super::stuck::reap_stuck;
-use super::switch::{item_state, machine_why, Pass};
+use super::switch::{item_state, Pass};
 use super::sys;
 use super::takeover::item_with_branch_pr;
 use super::verbs::{held_line, hold_bin};
@@ -125,7 +126,7 @@ pub(super) fn land_gate(pass: &mut Pass, it: &Value) -> (String, bool) {
     if let Some(held) = fleet_paused() {
         return (held, false);
     }
-    let why = machine_why(pass).unwrap_or_default();
+    let why = machine_why(pass);
     if why.is_empty() {
         return (why, false);
     }

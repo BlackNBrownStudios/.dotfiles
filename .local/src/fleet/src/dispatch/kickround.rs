@@ -140,10 +140,10 @@ fn slug_of(item: &str) -> String {
 
 /// The account read a step keeps (ACCT_ROWS, ACCT_DIR, ACCT_WHY, ACCT_PAST_PACE and ACCT_RC), set aside
 /// while a function runs with its own: the bash's `local` of the same names.
-struct Acct(String, String, String, bool, i32);
+pub(super) struct Acct(String, String, String, bool, i32);
 
 impl Acct {
-    fn clear(pass: &mut Pass) -> Acct {
+    pub(super) fn clear(pass: &mut Pass) -> Acct {
         let p = &mut pass.pace;
         Acct(
             std::mem::take(&mut p.acct_rows),
@@ -154,7 +154,7 @@ impl Acct {
         )
     }
 
-    fn restore(self, pass: &mut Pass) {
+    pub(super) fn restore(self, pass: &mut Pass) {
         let p = &mut pass.pace;
         (p.acct_rows, p.acct_dir, p.acct_why, p.acct_past_pace) = (self.0, self.1, self.2, self.3);
         pass.round.acct_rc = self.4;
@@ -197,6 +197,17 @@ fn route_env(pass: &Pass) -> Vec<(&'static str, String)> {
 /// pass's starts since, and the caller's own locals (place.rs). Err when the op failed (any exit but its
 /// answers 0 and 1, so a caller's hold gate fails closed); the op's own exit 1 is an answer, in the text.
 pub fn place_store(pass: &mut Pass, args: &[&str]) -> Result<String, String> {
+    let ran = place_ran(pass, args)?;
+    Ok(ran.out.trim_end_matches('\n').to_owned())
+}
+
+/// place_store's exit, for an op whose answer is its rc 0 or 1 (remote-open).
+pub(super) fn place_rc(pass: &Pass, args: &[&str]) -> Result<i32, String> {
+    Ok(place_ran(pass, args)?.rc)
+}
+
+/// place_store's run: the op's own answers 0 and 1, with what it said on stderr passed on; any other exit is Err.
+fn place_ran(pass: &Pass, args: &[&str]) -> Result<crate::kept::Ran, String> {
     let ran = place_call(pass, args).run();
     if !matches!(ran.rc, 0 | 1) {
         return Err(format!(
@@ -207,7 +218,7 @@ pub fn place_store(pass: &mut Pass, args: &[&str]) -> Result<String, String> {
         ));
     }
     print_err(&ran.err);
-    Ok(ran.out.trim_end_matches('\n').to_owned())
+    Ok(ran)
 }
 
 /// What an op said on stderr goes to ours, as a child's did.
@@ -573,6 +584,8 @@ fn picks_loop(pass: &mut Pass) -> Result<i32, String> {
             .into_iter()
             .cloned()
             .collect();
+        // the pool behind this pick, which its model-lane ask reads ahead (lane_pick)
+        pass.round.pool.clone_from(&pool);
         if let Some(rc) = start_picked(pass, &picked)? {
             return Ok(rc);
         }

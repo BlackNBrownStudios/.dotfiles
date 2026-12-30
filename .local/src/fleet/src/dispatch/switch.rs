@@ -203,10 +203,6 @@ pub(super) fn with_roster(_pass: &mut Pass, rest: &[&str]) -> Result<String, Str
 }
 
 stub! {
-/// lib/pace.sh:221 `machine_why`; implemented by P237; called by P290 (land_hold).
-"P237" machine_why(_pass: &mut Pass) -> Result<String, String> }
-
-stub! {
 /// lib/core.sh:254 `rows`; implemented by P231; called by P231, P235, P237, P238.
 "P231" rows(_pass: &mut Pass, _arg1: &str, _arg2: &str, _arg3: &str, _arg4: &str) -> Result<i32, String> }
 
@@ -229,7 +225,3 @@ pub fn host_free(pass: &Pass, host: &str) -> i64 {
         .unwrap_or(0);
     slots - pass.host_taken.get(host).copied().unwrap_or(0)
 }
-
-stub! {
-/// lib/adopt.sh:109 `unpark_pr_waits`; implemented by P237; called by P237, P238.
-"P237" unpark_pr_waits(_pass: &mut Pass) -> Result<i32, String> }
