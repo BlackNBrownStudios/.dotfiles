@@ -567,6 +567,41 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_protected_file_ask_is_the_wait_once_its_chain_is_clear() {
+        let base = Base {
+            cache: "",
+            main_cache: "",
+            ttl: 0,
+        };
+        let p = OpenPr {
+            g: "1",
+            state: "OPEN",
+            xr: "-",
+            gd: "-",
+            ci: "PASS",
+            pr: "9",
+            oid: "abc",
+            chain: "ar-1",
+            islugs: "-",
+            health: "-",
+            consent: "-",
+        };
+        // never ahead of its chain (ar-12226)
+        let asked = OpenPr {
+            consent: "XIurjr",
+            ..p
+        };
+        assert_eq!(
+            pr_wait("", &asked, "", "", &base),
+            [String::new(), "after: ar-1".into()]
+        );
+        assert_eq!(
+            pr_wait("", &OpenPr { chain: "", ..asked }, "", "", &base),
+            [String::new(), "ask XIurjr".into()]
+        );
+    }
+
+    #[test]
     fn an_open_pr_waits_on_its_chain_and_a_finished_one_needs_a_transcript() {
         let base = Base {
             cache: "",
@@ -589,19 +624,6 @@ mod tests {
         assert_eq!(
             pr_wait("", &p, "", "", &base),
             [String::new(), "after: ar-1".into()]
-        );
-        // a pending protected-file ask is the wait once its chain is clear, never ahead of it (ar-12226)
-        let asked = OpenPr {
-            consent: "XIurjr",
-            ..p
-        };
-        assert_eq!(
-            pr_wait("", &asked, "", "", &base),
-            [String::new(), "after: ar-1".into()]
-        );
-        assert_eq!(
-            pr_wait("", &OpenPr { chain: "", ..asked }, "", "", &base),
-            [String::new(), "ask XIurjr".into()]
         );
         let closed = OpenPr {
             state: "MERGED",
