@@ -490,7 +490,10 @@ test("a failed proposals read does not say nothing is proposed", () => {
   assert.doesNotMatch(html, /Nothing proposed/);
 });
 
-const night = (o) => ({ at: now(), since: now() - 3600, since_label: { epoch: now() - 3600, text: "Thu 18:00" }, rows: [], ok_line: { role: "note", text: "all 6 areas ok" }, errors: [], ...o });
+// The areas' table head as hub_core::briefing::NightPage sends it: NightRow's columns and phone roles.
+const NIGHT_ROLES = { area: "lead", state: "status", what: "glance", fix: "glance", details: "" };
+const nightTable = { q: "", state: "", sort: "", dir: "desc", total: 0, shown: 0, states: [], facets: [], columns: Object.entries(NIGHT_ROLES).map(([key, role]) => ({ key, sort: null, next_sort: key, next_dir: "desc", role })) };
+const night = (o) => ({ at: now(), since: now() - 3600, since_label: { epoch: now() - 3600, text: "Thu 18:00" }, rows: [], ok_line: { role: "note", text: "all 6 areas ok" }, errors: [], table: nightTable, ...o });
 // An area's line and details are display::Shown notes, as hub_core::briefing sends them.
 const note = (text, full) => ({ role: "note", text, ...(full ? { full } : {}) });
 const area = (name, level, o) => ({ name, level, line: note(`${name} line`), details: [], link: "#fleet?s=failed", fix: null, ...o });
@@ -512,7 +515,7 @@ test("Since last night shows only what is not ok, links each row and folds the o
   }));
   assert.match(html, /<h2 class="sec bad" id="sec-night">Since last night<\/h2><div class="cline warn">watches: no such dir<\/div>/, "a bad area hues the title");
   // Each area is a table row, so a phone draws it as a row card (table.js tblStamp), never a hairline feed row.
-  assert.match(html, /<table class="tbl" id="home-night"><tr><th data-role="lead">area<\/th><th data-role="status">state<\/th><th data-role="glance">what<\/th><th data-role="glance">fix<\/th><th>details<\/th><\/tr>/, "a fix's outcome stays on the card's facts line");
+  assert.match(html, /<table class="tbl" id="home-night"><tr><th data-role="lead" data-label="area">area<\/th><th data-role="status" data-label="state">state<\/th><th data-role="glance" data-label="what">what<\/th><th data-role="glance" data-label="fix">fix<\/th><th data-role="" data-label="details">details<\/th><\/tr>/, "a fix's outcome stays on the card's facts line");
   assert.match(html, /<tr><td><a href="#fleet\?s=failed">Workers overnight<\/a><\/td><td><span class="cchip bad">bad<\/span><\/td><td><span title="Workers overnight line">Workers overnight line<\/span><\/td><td><button class="btn sm" data-fix="Workers overnight" data-pending="fix:Workers overnight">Queue a fix<\/button><\/td><td><div title="wave-roll failed 02:10">wave-roll failed 02:10<\/div><\/td><\/tr>/);
   assert.match(html, /<tr><td><a href="#sessions">Sessions<\/a><\/td><td><span class="cchip warn">warn<\/span><\/td><td><span title="Sessions line">Sessions line<\/span><\/td><td><\/td><td><\/td><\/tr>/, "a warn row has no fix");
   assert.doesNotMatch(html, /class="pr"/, "no hairline feed rows");

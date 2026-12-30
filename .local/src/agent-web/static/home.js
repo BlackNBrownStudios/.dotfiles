@@ -334,10 +334,11 @@ const needsHead = (t) => secHead("needs", "Needs you", tblCount(t)) +
 
 // Since last night: the briefing's areas that are not ok, each linking to the tab that owns
 // its fact, a bad one with Queue a fix; the ok ones are one line (dashboards rule 4). The areas are a
-// table, so a phone draws each as a row card (tblStamp): the area its title, the level its pill, the
-// line and a fix's outcome its facts line (the button its foot), the details on a tap. An area's line
-// and details are display::Shown notes, each cut at the cap, whole on hover.
-const NIGHT_HEAD = `<tr><th data-role="lead">area</th><th data-role="status">state</th><th data-role="glance">what</th><th data-role="glance">fix</th><th>details</th></tr>`;
+// table whose roles hub_core::briefing::NightRow names, so a phone draws each as a row card (tblStamp):
+// the area its title, the level its pill, the line and a fix's outcome its facts line (the button its
+// foot), the details on a tap. An area's line and details are display::Shown notes, each cut at the
+// cap, whole on hover.
+const NIGHT_COLS = { area: ["area"], state: ["state"], what: ["what"], fix: ["fix"], details: ["details"] };
 function nightRow(r) {
   const f = hst.fix[r.name], said = (s, tag = "span") => `<${tag} title="${esc(shownFull(s))}">${esc(s.text)}</${tag}>`;
   const act = !r.fix ? "" : !f && r.fix.queued ? `<span class="muted">queued ${esc(r.fix.queued)}</span>`
@@ -356,7 +357,8 @@ function nightSection() {
   const okLine = shownFull(n.ok_line);
   const ok = okLine ? `<div class="cline muted">${esc(okLine)}</div>` : "";
   const level = n.rows.some((r) => r.level === "bad") ? "bad" : errs || n.rows.length ? "warn" : null;
-  const rows = n.rows.length ? tblPanel(NIGHT_HEAD, n.rows.map(nightRow), "", { id: "home-night" }) : "";
+  // An answer kept across the restart that shipped the table head (warm::kept) has none until its refresh lands.
+  const rows = n.rows.length ? tblPanel(n.table ? tblHead(n.table, NIGHT_COLS, true) : "", n.rows.map(nightRow), "", { id: "home-night" }) : "";
   return head(level) + errs + rows + ok +`<div class="cline muted"><b>Since</b> ${esc(n.since_label.text)}</div>`;
 }
 
