@@ -386,21 +386,8 @@ fn leases_here(st: &mut Streak, names: &[String]) -> BTreeMap<&'static str, bool
 /// One runner's checks, in the order the bash ran them; the first fault ends them.
 fn runner(st: &mut Streak, p: &mut Pass, n: &str) {
     let env = st.env;
-    st.load(n);
-    // Read raw first: a switched-off conf is out of scope even when it would not load.
-    if env.enabled(n) == "no" {
+    let Some(a) = enabled_conf(st, n) else {
         return;
-    }
-    let a = match conf::load(env, n) {
-        Ok(a) => a,
-        Err(e) => {
-            st.fault(
-                n,
-                "invalid-conf",
-                format!("{n}: invalid conf ({})", e.replace('\n', "; ")),
-            );
-            return;
-        }
     };
     let (sched, auto) = (a.get("SCHEDULE"), a.get("AUTOSTART"));
     let f = env.outcome_file(n);
@@ -452,19 +439,41 @@ fn runner(st: &mut Streak, p: &mut Pass, n: &str) {
     if aged_skip(st, p, n) || verdict(st, n, &a, outcome.trim_end_matches('\n'), up) {
         return;
     }
-    // Every start rewrites last-outcome (PENDING in ExecStartPost, the verdict at the end), so an
-    // outcome older than the last fire means that fire never became a run.
     if let (Some(fired), false, false) = (fire.fired, up, skipped) {
-        let ran = mtime(&f).unwrap_or(0);
-        if fired - ran > FIRE_SLACK_S {
-            let line = format!(
-                "{n}: timer fired {} but no run since (last run {} ago, result={})",
-                crate::clock::local_hm(fired),
-                fmt_dur(st.now - ran),
-                result(n)
+        unrun(st, n, &f, fired);
+    }
+}
+
+/// Runner N's conf when it is switched on; an invalid one is a fault.
+fn enabled_conf(st: &mut Streak, n: &str) -> Option<Agent> {
+    st.load(n);
+    // Read raw first: a switched-off conf is out of scope even when it would not load.
+    if st.env.enabled(n) == "no" {
+        return None;
+    }
+    conf::load(st.env, n)
+        .map_err(|e| {
+            st.fault(
+                n,
+                "invalid-conf",
+                format!("{n}: invalid conf ({})", e.replace('\n', "; ")),
             );
-            st.fault(n, "no-run", line);
-        }
+        })
+        .ok()
+}
+
+/// A timer fire with no run after it. Every start rewrites last-outcome (PENDING in ExecStartPost, the
+/// verdict at the end), so an outcome `f` older than the last fire means that fire never became a run.
+fn unrun(st: &mut Streak, n: &str, f: &Path, fired: i64) {
+    let ran = mtime(f).unwrap_or(0);
+    if fired - ran > FIRE_SLACK_S {
+        let line = format!(
+            "{n}: timer fired {} but no run since (last run {} ago, result={})",
+            crate::clock::local_hm(fired),
+            fmt_dur(st.now - ran),
+            result(n)
+        );
+        st.fault(n, "no-run", line);
     }
 }
 
@@ -586,11 +595,7 @@ pub(crate) fn skip_kvs(env: &Env, name: &str) -> Vec<String> {
     let dir = env.state_dir.join(name);
     let _ = std::fs::remove_file(env.state(name, "lease_skip"));
     let on = env.enabled(name);
-    if on != "yes" {
-        let _ = std::fs::remove_file(&ss);
-    } else if !ss.exists() && std::fs::create_dir_all(&dir).is_ok() {
-        let _ = std::fs::write(&ss, format!("{}\n", agent_core::now()));
-    }
+    stamp_since(&ss, &dir, &on);
     if let Hold::Held { name: hold, .. } = unit::runners_held(false) {
         let _ = std::fs::remove_file(&sf);
         return vec!["state=idle".into(), format!("detail=held: {hold}")];
@@ -599,12 +604,7 @@ pub(crate) fn skip_kvs(env: &Env, name: &str) -> Vec<String> {
         let _ = std::fs::remove_file(&sf);
         return vec!["state=idle".into(), format!("detail={h}")];
     }
-    let lease = conf::load(env, name)
-        .ok()
-        .map(|a| a.get("LEASE").to_string())
-        .filter(|l| !l.is_empty())
-        .unwrap_or_else(|| "fleet".into());
-    let (lrc, out) = unit::lease_held(&lease);
+    let (lrc, out) = unit::lease_held(&lease_of(env, name));
     let first = out.lines().next().unwrap_or_default();
     let msg = first.strip_prefix("fleet-lease: ").unwrap_or(first);
     let mut kvs = Vec::new();
@@ -639,6 +639,24 @@ pub(crate) fn skip_kvs(env: &Env, name: &str) -> Vec<String> {
         "state=idle".into(),
         format!("detail=skipped on the lease holder ({n} in a row)"),
     ]
+}
+
+/// skip_since, stamped at the first skip of a runner that is on; a runner switched off has none.
+fn stamp_since(ss: &Path, dir: &Path, on: &str) {
+    if on != "yes" {
+        let _ = std::fs::remove_file(ss);
+    } else if !ss.exists() && std::fs::create_dir_all(dir).is_ok() {
+        let _ = std::fs::write(ss, format!("{}\n", agent_core::now()));
+    }
+}
+
+/// The lease runner NAME's conf names, fleet when it names none or does not load.
+fn lease_of(env: &Env, name: &str) -> String {
+    conf::load(env, name)
+        .ok()
+        .map(|a| a.get("LEASE").to_string())
+        .filter(|l| !l.is_empty())
+        .unwrap_or_else(|| "fleet".into())
 }
 
 /// `agentctl catch-up`: start once each runner whose newest start a runners hold skipped, now that none

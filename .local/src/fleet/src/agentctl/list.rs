@@ -378,6 +378,57 @@ fn trailers(confs: &[(String, Result<Agent, String>)], w: usize) -> Vec<String> 
     out
 }
 
+/// One runner's row of the `list --md` table.
+fn md_row(n: &str, a: &Agent) -> String {
+    let dash = |s: &str| {
+        if s.is_empty() {
+            "-".to_string()
+        } else {
+            s.to_string()
+        }
+    };
+    let (lane, kind, sched, effect, role) = (
+        a.get("LANE"),
+        a.get("KIND"),
+        a.get("SCHEDULE"),
+        a.get("EFFECT"),
+        a.get("ROLE"),
+    );
+    let mut skill = a.get("SKILL").to_string();
+    if a.get("SKILL_FOUND") == "no" {
+        skill.push_str(" (not found)");
+    }
+    let mut trigger = match kind {
+        "call" => "called by its caller".to_string(),
+        "persistent" => "always on".to_string(),
+        _ if !sched.is_empty() => format!("`{sched}`"),
+        _ => "started by another runner".to_string(),
+    };
+    if a.get("ENABLED") == "no" {
+        trigger.push_str(" (disabled)");
+    }
+    // A model shows only where one runs: EFFECT=none runs none, and a conf with no ROLE launches
+    // none, even one that acts.
+    let mut model = a.get("MODEL").to_string();
+    let mut route = a.get("ROUTE");
+    if effect == "none" || role.is_empty() {
+        model = "-".into();
+        route = "";
+    } else if model.is_empty() {
+        model = "not in conf".into();
+    }
+    if !route.is_empty() {
+        model = format!("{model} via {route}");
+    }
+    format!(
+        "| {n} | {lane} | {trigger} | {} | {} | {} | {model} | {effect} | {} |",
+        dash(role),
+        dash(a.get("PRIORITY")),
+        dash(&skill),
+        a.get("DESCRIPTION").replace('|', "\\|")
+    )
+}
+
 /// `list --md`: the runner catalog as one markdown table, from the confs alone (no systemd), so it
 /// prints the same on any machine. PIPELINES.md points here instead of copying it.
 pub(crate) fn md(env: &Env) -> Vec<String> {
@@ -387,58 +438,12 @@ pub(crate) fn md(env: &Env) -> Vec<String> {
             .to_string(),
         "|---|---|---|---|---|---|---|---|---|".to_string(),
     ];
-    let dash = |s: &str| {
-        if s.is_empty() {
-            "-".to_string()
-        } else {
-            s.to_string()
-        }
-    };
     for lane in &env.lanes {
         for (n, a) in &confs {
-            let Ok(a) = a else { continue };
-            if a.get("LANE") != lane {
-                continue;
+            match a {
+                Ok(a) if a.get("LANE") == lane => out.push(md_row(n, a)),
+                _ => {}
             }
-            let (kind, sched, effect, role) = (
-                a.get("KIND"),
-                a.get("SCHEDULE"),
-                a.get("EFFECT"),
-                a.get("ROLE"),
-            );
-            let mut skill = a.get("SKILL").to_string();
-            if a.get("SKILL_FOUND") == "no" {
-                skill.push_str(" (not found)");
-            }
-            let mut trigger = match kind {
-                "call" => "called by its caller".to_string(),
-                "persistent" => "always on".to_string(),
-                _ if !sched.is_empty() => format!("`{sched}`"),
-                _ => "started by another runner".to_string(),
-            };
-            if a.get("ENABLED") == "no" {
-                trigger.push_str(" (disabled)");
-            }
-            // A model shows only where one runs: EFFECT=none runs none, and a conf with no ROLE launches
-            // none, even one that acts.
-            let mut model = a.get("MODEL").to_string();
-            let mut route = a.get("ROUTE");
-            if effect == "none" || role.is_empty() {
-                model = "-".into();
-                route = "";
-            } else if model.is_empty() {
-                model = "not in conf".into();
-            }
-            if !route.is_empty() {
-                model = format!("{model} via {route}");
-            }
-            out.push(format!(
-                "| {n} | {lane} | {trigger} | {} | {} | {} | {model} | {effect} | {} |",
-                dash(role),
-                dash(a.get("PRIORITY")),
-                dash(&skill),
-                a.get("DESCRIPTION").replace('|', "\\|")
-            ));
         }
     }
     let invalid: Vec<&str> = confs
