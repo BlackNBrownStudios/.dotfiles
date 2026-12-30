@@ -10,7 +10,7 @@
 
 use super::restore::{newest_owner, panes_dir, restore_defer_op, restore_page_op};
 use super::switch::{load_gates, Pass};
-use super::sys::{last_line, logline, show, TOOL};
+use super::sys::{last_line, logline, queue_read, show, TOOL};
 use super::{claude_start::resume_mode, record, verbs};
 use crate::ask::sys::{run, Opt};
 use crate::call::{emit, say, Call};
@@ -60,9 +60,7 @@ fn store(args: &[&str], stdin: &str, env: &[(&str, &str)]) -> crate::ask::sys::R
 /// lib/row-facts.sh:47 `walk_env`: the day a walk and judged_keys read, `DISPATCH_TODAY` (the other names the bash
 /// exported are the process's own environment here, so a child gets them as it is). Answers the day, for a child's env.
 pub fn walk_env(_pass: &mut Pass) -> Result<String, String> {
-    Ok(env_or("DISPATCH_TODAY", || {
-        run(&["date", "+%F"], &Opt::quiet()).out.trim().to_string()
-    }))
+    Ok(env_or("DISPATCH_TODAY", crate::clock::today))
 }
 
 /// POOL_IDLE: `repo TAB pool` per repo whose CI runs on an idle pool (`store idle-repos`), once a pass.
@@ -625,10 +623,7 @@ fn wake_take(pass: &mut Pass, who: &str, what: &str) -> bool {
 
 /// The record's `at` as epoch seconds, when its server was last seen alive; None when it does not read.
 fn alive_at(at: &str) -> Option<String> {
-    let r = run(&["date", "-d", at, "+%s"], &Opt::quiet());
-    r.ok()
-        .then(|| r.out.trim().to_string())
-        .filter(|s| !s.is_empty())
+    crate::clock::epoch_of(at).map(|t| t.to_string())
 }
 
 /// lib/restore.sh:61 `restore_world`: reopen each conversation of one lost record as a window of the session it was in,
@@ -694,10 +689,7 @@ fn restore_world(pass: &mut Pass, f: &Path, dry: bool) -> i32 {
             }
         }
         let gone = is_gone(cwd);
-        let queued = run(
-            &["agent-queue", "mine", "--sid", id, "--newest"],
-            &Opt::quiet(),
-        );
+        let queued = queue_read(&["mine", "--sid", id, "--newest"]);
         let mut item = if queued.ok() {
             queued.out.trim().to_string()
         } else {
