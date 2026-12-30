@@ -363,15 +363,22 @@ infra.tables = {
   pools: { rows: [], table: table(0, ["pool", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual", "pass", "machines"]) },
   runners: { rows: [], table: table(0, ["host", "slot", "state", "pool", "ran", "usual", "job", "ref"]) },
 };
-// Log: the day, and the actions table from hub_core::actions.
+// Log: Day as /api/log answers it (the page hub_core::day describes), and the actions table from hub_core::actions.
+const dayHead = (name, o = {}) => ({ name: shown("name", name), count: null, tone: "plain", says: null, fold: null, ...o });
+const dayTile = (label, value, hue, sub) => ({ label: shown("name", label), value: shown("chip", value), hue, sub: sub ? [{ text: shown("note", sub), tone: "dim" }] : [] });
+const dayChart = (id, go, name, unit, bars) => ({ kind: "chart", id, go, seek: null, name: shown("name", name), height: go ? 140 : 110, sel: go ? "2026-11-05" : null, every: go ? 5 : 3, unit, bars, legend: [{ name: shown("name", "agent-web"), hue: "c1" }, { name: shown("name", "hub"), hue: "c2" }] });
+const dayBar = (key, label, a, b) => ({ key, bar_label: label, tip: shown("note", `${key}: ${a + b}`), none: false, segs: [{ v: a, hue: "c1" }, { v: b, hue: "c2" }] });
 const log = {
-  date: "2026-11-05", live: true, gathered_at: iso(NOW),
-  merged: rows(6, (i) => ({ repo: pick(REPOS, i), project: pick(PROJECTS, i), number: 1580 + i, url: "https://github.com/Kblack0610-lab/.dotfiles/pull/1", title: TEXT[i], merged_at: iso(ago(30 + i * 40)), area: pick(["agent-web", "hub", "ci"], i), group: pick(["agent-web", "hub", "ci"], i), scope: pick(["agent-web", "hub"], i), by: "agent" })),
-  open: rows(3, (i) => ({ repo: pick(REPOS, i), project: pick(PROJECTS, i), number: 1600 + i, url: "https://github.com/Kblack0610-lab/.dotfiles/pull/2", title: TEXT[i + 2], created_at: iso(ago(90)), draft: false, ci: "green", by: "agent" })),
-  projects: [], hours: { hours: [], rows: [] }, usage: [{ project: "TOTAL", sessions: 42 }], waiting: { main: [], needs: [], asks: [] },
-  counts: { merged: 6, repos: 4, open: 3, nightly: 0, asks: 0 },
-  bench: { headline: "212 merged this week, 52% first try" },
-  timeline: [], unreadable: [],
+  date: "2026-11-05", prev: "2026-11-04", next: null, latest: "2026-11-05",
+  page: [
+    { id: "day", head: dayHead("Day", { says: shown("note", "Thu 2026-11-05  live, gathered 12:00") }), parts: [
+      { kind: "tiles", tiles: [dayTile("MERGED", "6", "c1", "4 repo(s)"), dayTile("OPEN", "3", "b-working"), dayTile("WAITING", "0", "b-done", "0 nightly, 0 asks"), dayTile("SESSIONS", "42", "c3", "with token use that day")] },
+      { kind: "line", runs: [{ text: shown("note", "212 merged this week, 52% first try"), tone: "dim" }] },
+    ] },
+    { id: "sessions", head: dayHead("Sessions with a time record", { count: "3" }), parts: [{ kind: "table", pre: "b", id: "lb", hint: "", cols: [], rows: [] }] },
+    { id: "hours", head: null, parts: [dayChart("log-hours", "", "Merged by hour", "count", Array.from({ length: 24 }, (_, h) => dayBar(`h${h}`, String(h).padStart(2, "0"), h % 5, h % 3)))] },
+    { id: "history", head: dayHead("History"), parts: [dayChart("log-merged", "wday", "Merged per day", "count", rows(5, (i) => dayBar(`2026-11-0${i + 1}`, `0${i + 1}`, 9, 7)))] },
+  ],
 };
 // Log's sessions with a time record: hub_core::log_bench, the rows the day's record lists, served apart from it.
 const logBench = {
@@ -379,7 +386,6 @@ const logBench = {
   rows: rows(3, (i) => ({ target: `lab/unity-core-playground-agent-${i}:1`, plan: SLUGS[i], name: shown("name", TEXT[i].slice(0, 48)), phase: "2/4", working_h: 1.5, waiting_h: 0.2, stalled_h: 0, prs_merged: 2, ci_reds: 1, peak_k: 310, cost_usd: 12.5 })),
 };
 for (const c of logBench.table.columns) c.role = c.key === "name" ? "lead" : ["phase", "prs", "working"].includes(c.key) ? "glance" : "";
-const logHistory = rows(5, (i) => ({ date: `2026-11-0${5 - i}`, merged: 40 - i * 3, repos: 4, areas: { "agent-web": 9, hub: 7 } }));
 
 // Flow's intake trace: hub_core::intake_trace, one row a line with its steps as chips under the
 // words: the longest trail a line takes (inbox to merge) down to a refusal's two steps.
@@ -954,7 +960,7 @@ export const FIXTURES = {
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/tasks": tasks, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage, ...Object.fromEntries(Object.entries(projectLists).map(([k, v]) => [`/api/projects/${BIG_PROJECT.name}/lists/${k}`, v])),
   "/api/lanes": agentLanes, "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: shown("note", "up: nothing spun down") }, "/api/watch": watch, "/api/shepherd": shepherd,
   "/api/alerts": alerts, "/api/action": [...runnerRows, ...sentinelRows], "/api/infra": infra, "/api/jobs": jobs,
-  "/api/log": log, "/api/tasks/work": logWork, "/api/log/bench": logBench, "/api/log/intake": logIntake, "/api/log/history": logHistory, "/api/actions": actions, "/api/log/changes": logChanges,
+  "/api/log": log, "/api/tasks/work": logWork, "/api/log/bench": logBench, "/api/log/intake": logIntake, "/api/actions": actions, "/api/log/changes": logChanges,
   "/api/fleet": { ...fleet, dispatch: { ...fleet.dispatch, recent: [] }, judge: { ...fleet.judge, verdicts: [] } }, "/api/schedules": schedules, "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/settings/apps/counts": flagCounts, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
   "/api/pipelines": pipelines, "/api/tests": tests, "/api/reports": reports, "/api/reports/today": reportsToday, "/api/reports/archive": reportsArchiveList,
   ...Object.fromEntries(Object.entries(RUNNER_PAGES).map(([name, r]) => [`/api/fleet/runner?name=${name}`, r])),

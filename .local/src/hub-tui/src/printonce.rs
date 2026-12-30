@@ -57,6 +57,9 @@ fn once_sessions(a: &mut App, t: Tab, section: Option<&str>) {
     if t == Tab::Sessions {
         a.sessions_once(section);
     }
+    if t == Tab::Log && a.log_inner == "work" {
+        a.read_work_now();
+    }
     if t == Tab::Sessions && a.sessions_inner == "sessions" {
         let b = a.boards.as_ref().expect("just read");
         a.controls.read(&b.watch.state);

@@ -2,7 +2,7 @@
 //! charts and folds) as terminal lines: the drawer agent-web's `static/page.js` is on the web.
 //! A page's words and figures come from its description; this file only lays them out.
 
-use hub_core::view::{Chart, Head, Kind, Part, Run, Section, Table, Tone};
+use hub_core::view::{Chart, Head, Kind, Part, Run, Section, Table, Tone, Unit};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -564,7 +564,12 @@ impl Draw<'_> {
         step: usize,
     ) -> Line<'static> {
         let axis = if row == height - 1 {
-            format!("{:>7} ", agent_core::fmt::usd_est(max))
+            let top = match c.unit {
+                Unit::Usd => agent_core::fmt::usd_est(max),
+                Unit::Count => format!("{max:.0}"),
+                Unit::Hours => format!("{max:.0} h"),
+            };
+            format!("{top:>7} ")
         } else {
             " ".repeat(8)
         };
@@ -616,7 +621,7 @@ fn short(text: &str, w: usize) -> String {
     }
 }
 
-/// A bar's height in dollars, its parts summed.
+/// A bar's height, its parts summed.
 fn bar_total(b: &hub_core::view::Bar) -> f64 {
     b.segs.iter().map(|s| s.v).sum()
 }

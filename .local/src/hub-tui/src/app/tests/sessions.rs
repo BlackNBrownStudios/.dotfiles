@@ -658,8 +658,8 @@ fn log_is_a_strip_of_inner_tabs_each_drawing_only_its_own_sections() {
     a.runner = Arc::new(Fake::default());
     // Each inner tab in strip order, the headings it draws, and one it must not.
     let pages: [(&str, &[&str], &str); 4] = [
-        ("[Work]", &["WORK ("], "HISTORY ("),
-        ("[Day]", &["HISTORY (0)  h lists the days"], "WORK ("),
+        ("[Work]", &["WORK ("], "HISTORY"),
+        ("[Day]", &["HISTORY", "No day record yet"], "WORK ("),
         ("[Actions]", &["ACTIONS  Enter filters"], "CHANGES"),
         (
             "[Changes]",
@@ -687,11 +687,6 @@ fn log_is_a_strip_of_inner_tabs_each_drawing_only_its_own_sections() {
     assert_eq!(a.log_inner, "work", "Right wraps from Changes to Work");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Left))));
     assert_eq!(a.log_inner, "changes", "Left wraps back");
-    // h opens the day list on Day, Esc brings the day back.
-    a.handle(key('h'));
-    assert!(a.log_days && a.log_inner == "day");
-    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
-    assert!(!a.log_days);
     // c opens Changes at the section.
     a.handle(key('c'));
     assert_eq!(a.log_inner, "changes");
@@ -833,7 +828,7 @@ fn logs_work_table_leads_takes_its_keys_and_steps_its_window() {
     assert!(s.contains("WORK (7d)  W filters it"), "{s}");
     assert!(s.contains("row broke") && !s.contains("row ancient"), "{s}");
     assert!(
-        s.find("[Work]").unwrap() < s.find("WORK (7d)").unwrap() && !s.contains("HISTORY ("),
+        s.find("[Work]").unwrap() < s.find("WORK (7d)").unwrap() && !s.contains("HISTORY"),
         "Work leads the tab, under the strip, on a page of its own: {s}"
     );
     a.handle(key('W'));
@@ -877,10 +872,10 @@ fn hub_tab_actions_opens_logs_actions_inner_tab() {
     let s = screen(&mut a, 160, 60);
     assert!(s.contains("ACTIONS (0)  Enter filters"), "{s}");
     assert!(s.contains("Nothing recorded in the last 24h."), "{s}");
-    // A retired day-list name opens the list itself, on Day.
+    // The history's name opens Day, where its charts are.
     let (t, q) = crate::tabreq::parse("history").unwrap();
     a.handle(Msg::Tab(t, q));
-    assert!(a.log_days && a.log_inner == "day");
+    assert_eq!(a.log_inner, "day");
     // What left Log opens its new home: Rundowns on Reports, Intake on Flow, the judges'
     // verdicts on their runner pages, Ranked on the Day.
     for (req, tab) in [
@@ -1303,4 +1298,27 @@ fn the_shepherd_stats_run_at_most_once_per_refresh_while_its_ledger_reads_each_t
     };
     a.handle(Msg::Shepherd(d));
     assert_eq!(stats(), 3);
+}
+
+/// `hub --once --tab log` prints the Work it read in line, never "Reading the work...".
+#[test]
+fn work_read_in_line_draws_its_rows() {
+    struct Done;
+    impl Runner for Done {
+        fn run(&self, _: &[String]) -> Result<String, String> {
+            let at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ");
+            Ok(format!(
+                r#"{{"slug":"d","project":"notes","state":"done","status":"ok","finished":"{at}","task":"row shipped"}}"#
+            ))
+        }
+    }
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = log_app(tx);
+    a.runner = Arc::new(Done);
+    a.read_work_now();
+    let s = screen(&mut a, 160, 60);
+    assert!(
+        s.contains("row shipped") && !s.contains("Reading the work"),
+        "{s}"
+    );
 }

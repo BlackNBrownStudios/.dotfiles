@@ -1066,8 +1066,7 @@ impl App {
                 self.log_go(id);
             }
         }
-        self.log_days = self.tab == Tab::Log && sec == "history";
-        if self.infra_open.is_none() && !self.log_days {
+        if self.infra_open.is_none() {
             self.seek = Some(sec);
         }
     }
