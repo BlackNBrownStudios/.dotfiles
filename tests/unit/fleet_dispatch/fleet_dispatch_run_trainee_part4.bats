@@ -6,19 +6,6 @@
 
 load 'fleet_dispatch_run_trainee'
 
-@test "trainee floor: logging only says and journals its cause, with no store commands; a dry run only says it" {
-  run bash -c '
-    source "$1"
-    say() { printf "say: %s\n" "$1"; }
-    logline() { printf "journal: %s\n" "$1"; }
-    PATH=/nonexistent
-    DRY=0 trainee_floor_log "no eligible row"
-    DRY=1 trainee_floor_log "shut"
-  ' _ "$REPO_ROOT/.local/src/fleet-dispatch/lib/trainee.sh"
-  assert_success
-  assert_output $'say: trainee floor: no eligible row\njournal: trainee floor: no eligible row\nsay: trainee floor: shut'
-}
-
 @test "trainee floor: with no fleet worker a trainee start reads this machine's pace itself, and the batch review waits on it; under the pace both start" {
   trainee_ready
   acct main:ok
@@ -122,6 +109,17 @@ load 'fleet_dispatch_run_trainee'
 # 2026-12-02 had 0 trainee runs and the dispatch log no trainee line: the floor's why was said on the pass's
 # stdout alone. Each reason a pass starts no trainee run goes to the journal too (ar-8512).
 @test "trainee floor: each pass with no trainee run journals its dry pool or shut floor cause; a pass that starts one writes none (ar-8512)" {
+  run bash -c '
+    source "$1"
+    say() { printf "say: %s\n" "$1"; }
+    logline() { printf "journal: %s\n" "$1"; }
+    PATH=/nonexistent
+    DRY=0 trainee_floor_log "no eligible row"
+    DRY=1 trainee_floor_log "shut"
+  ' _ "$REPO_ROOT/.local/src/fleet-dispatch/lib/trainee.sh"
+  assert_success
+  assert_output $'say: trainee floor: no eligible row\njournal: trainee floor: no eligible row\nsay: trainee floor: shut'
+
   trainee_ready
   run_room 1
   r="$SANDBOX/repos/game"
