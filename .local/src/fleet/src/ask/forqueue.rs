@@ -13,9 +13,12 @@ use std::process::{Command, Stdio};
 
 pub const TOOL: AskTool = AskTool { said, post, close };
 
-/// What names the asker in a session's environment.
-const ASKER: [&str; 5] = [
+/// What names the asker in a session's environment. The asker is the queue, never the session that
+/// ran the verb, so its attended flag goes too: an attended asker would print the card for that
+/// session to end its turn on, and post would never route a scope question to a worker (post.rs).
+const ASKER: [&str; 6] = [
     "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ATTENDED",
     "AGENT_QUEUE_ITEM",
     "TMUX",
     "TMUX_PANE",
@@ -59,6 +62,7 @@ fn post(p: &Post) -> Result<String, String> {
         ("--resume", p.resume),
         ("--task", p.task),
         ("--blocker", p.blocker),
+        ("--agent", p.agent),
     ] {
         if !val.is_empty() {
             cmd.args([flag, val]);

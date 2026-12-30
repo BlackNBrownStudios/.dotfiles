@@ -3,16 +3,18 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! start-load --watch-wait S --harnesses F --run-types F --codex-sessions DIR --proc DIR --host-secs S [--resume SID] [--session S] [--row K] SLUG   the item to start; exit 1 it may not, 2 a bad call, 4 its PR had merged (closed, or its close waits), 6 a run of its own is live, 7 a hold is pending (startrun.rs load_item)
-//! start-merged --watch-wait S SLUG [PR-LINE] < item   close a queued item whose PR merged; exit 0 closed, 1 the start goes on, 3 its close found a lock busy (landed.rs queued_merged)
+//! start-merged --watch-wait S [--held WHY] SLUG [PR-LINE] < item   close a queued item whose PR merged; exit 0 closed, 1 the start goes on, 3 its close found a lock busy, 4 a headless agent-land records it or it is held unrecorded (landed.rs queued_merged)
 //! pr-owner-drop SLUG [FIELD=]... < item   drop own_parked_pr's stamps and the fields named; exit is agent-queue set's (adopt.sh pr_owner_drop)
 //!
 //! The first two print what the closer did with the row as `closers::tell` does, and a stuck row goes to
 //! stuck.rs reap_stuck.
 
 use super::closers::{self, close_row, tell, Did};
+use super::headless::{self, Held, Land};
 use super::op::{item, text_out, Ops};
 use super::routing::{agent, last_thread, tagged};
-use super::sys::{self, TOOL};
+use super::stuck::reap_stuck;
+use super::sys::{self, split_ref, TOOL};
 use super::{key_text, ladder, locks, shell_text};
 use crate::runtypes::RunTypes;
 use fleet_base::call::{need, say, Call};
@@ -41,15 +43,25 @@ pub(crate) const OPS: &Ops = &[
         1,
         start_load,
     ),
-    ("start-merged", &["--watch-wait"], 2, |c| {
+    ("start-merged", &["--watch-wait", "--held"], 2, |c| {
         let slug = c.word(0, "the item's slug")?;
         let it = item(c)?;
         let line = c.words.get(1).map(String::as_str);
-        let merged = start_merged(slug, &it, line, need(c, "--watch-wait")?);
+        let held = Held {
+            why: c.flag("--held").unwrap_or(""),
+            remote: false,
+        };
+        let merged = start_merged(slug, &it, line, need(c, "--watch-wait")?, &held);
         Ok(match merged {
             Merged::GoOn => 1,
             Merged::Busy => BUSY,
             Merged::Closed(done, did) => tell(slug, &done, did),
+            Merged::Landing(said) => {
+                if let Some(s) = said {
+                    text_out(&s);
+                }
+                MERGED
+            }
         })
     }),
     ("pr-owner-drop", &[], 3, |c| {
@@ -144,9 +156,9 @@ fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<Valu
         true => String::new(),
         false => closers::head_state(slug, &waited(&it)).unwrap_or_default(),
     };
-    match start_merged(slug, &it, Some(&line), wait) {
+    match start_merged(slug, &it, Some(&line), wait, &UNGATED) {
         Merged::GoOn => {}
-        Merged::Busy => return Err(MERGED),
+        Merged::Busy | Merged::Landing(_) => return Err(MERGED),
         Merged::Closed(done, did) => {
             tell(slug, &done, did);
             return Err(MERGED);
@@ -358,7 +370,20 @@ pub(super) enum Merged {
     Closed(Value, Did),
     /// Its close found a lock busy: it stays queued for the next pass.
     Busy,
+    /// Its PR goes to a headless agent-land, which records the merge and closes it (what it started, if it did), or a
+    /// try at this merge that ended without that holds it on an ask: it stays queued, and no session starts.
+    Landing(Option<String>),
 }
+
+/// A start's gate for the headless landing it hands off: the start itself passed the load and hold gates.
+const UNGATED: Held<'static> = Held {
+    why: "",
+    remote: false,
+};
+
+/// reap_stuck's title for a merged PR agent-land never recorded; lib/settle.sh MERGE_UNRECORDED holds the same words,
+/// which its unstuck case matches (a test reads both).
+pub(super) const MERGE_UNRECORDED: &str = "agent-land never recorded its merge";
 
 /// A partial that holds a fix or land try, own_parked_pr's stamp on a PR while it was open.
 fn stale_try(it: &Value) -> bool {
@@ -395,7 +420,18 @@ fn waited(it: &Value) -> Value {
 /// The close of a red watch item rechecks its watch under the Sentinel pass lock, so it waits `wait`
 /// seconds for that lock, not the loop's 600: a kick held the dispatch lock 10 min per close while a
 /// 22 min Sentinel pass ran, and every dispatch pass beside it was a NOOP (2026-11-29).
-pub(super) fn start_merged(slug: &str, it: &Value, line: Option<&str>, wait: &str) -> Merged {
+///
+/// A PR a headless agent-land can take (one GitHub ref, headless::takes) is not closed here: agent-land's finish files
+/// the merge's After deploy: and after-merge steps, and a close here skipped it. The merge queue merged
+/// .dotfiles#6834 while ar-11187 sat requeued, this closed it, and its After deploy: step was filed by hand a week on
+/// (ar-12298). So it goes to agent-land headless at its merge commit, gated by `held` (landed_merged).
+pub(super) fn start_merged(
+    slug: &str,
+    it: &Value,
+    line: Option<&str>,
+    wait: &str,
+    held: &Held,
+) -> Merged {
     let pr = key_text(it, "pr");
     if pr.is_empty() || tagged(it, "validate") {
         return Merged::GoOn;
@@ -417,6 +453,16 @@ pub(super) fn start_merged(slug: &str, it: &Value, line: Option<&str>, wait: &st
         }
         return Merged::GoOn;
     }
+    // A held item stays as it was (the close below refuses it): a human or an ask holds it, not agent-land.
+    if key_text(it, "state") != "held" && headless::takes(&pr, it) {
+        return landed_merged(slug, it, &pr, &oid, held);
+    }
+    close_merged(slug, it, &pr, &oid, wait)
+}
+
+/// start_merged's close of an item whose PR agent-land cannot take, or one held: `merged:` recorded, then done ok
+/// unless it moved since (`--if queued`), merged: put back on a refusal.
+fn close_merged(slug: &str, it: &Value, pr: &str, oid: &str, wait: &str) -> Merged {
     // Proven: the forge read each of these PRs merged just now.
     let set = ["set", slug, &format!("pr={pr}"), &format!("merged={oid}")];
     if sys::queue_quiet(sys::queue(&set).env("AQ_PR_PROVEN", "1")) != 0 {
@@ -445,6 +491,32 @@ pub(super) fn start_merged(slug: &str, it: &Value, line: Option<&str>, wait: &st
     let done = sys::show(slug).unwrap_or(Value::Null);
     let did = close_row(slug, &done, true);
     Merged::Closed(done, did)
+}
+
+/// start_merged's PR at merge commit OID, handed to a headless agent-land that records it and closes the item: Landing
+/// while that run is live or waits on its gate. A run at OID that ended without closing it (its stamp was on OID before
+/// this call) holds the item on an ask (reap_stuck, kept queued), as merged_handoff in lib/settle.sh holds a handed-off
+/// one, so a step agent-land would file is never dropped by a close that skips it. A start that failed (no stamp on OID
+/// before) is tried again next pass; one whose systemd-run failed after its stamp reads as ended then, and reap_stuck
+/// asks only once it has stood DISPATCH_ORPHAN_HOURS.
+fn landed_merged(slug: &str, it: &Value, pr: &str, oid: &str, held: &Held) -> Merged {
+    let oid = oid.split_whitespace().last().unwrap_or(oid);
+    let tried = key_text(it, "headless_land").split_whitespace().next() == Some(oid);
+    if let Land::Taken(said) = headless::headless_land(slug, it, pr, oid, held) {
+        return Merged::Landing(said);
+    }
+    if !tried {
+        return Merged::Landing(None);
+    }
+    let (repo, n) = split_ref(pr);
+    let said = reap_stuck(
+        slug,
+        it,
+        &format!("queue item {slug} held, not closed: PR {pr} merged and {MERGE_UNRECORDED}"),
+        &format!("chore(land): PR {pr} merged and {MERGE_UNRECORDED}, so its After deploy: and .agent-land/after-merge steps are not filed; run agent-land {n} --repo {repo} --item {slug} to record them, or close the item"),
+        true,
+    );
+    Merged::Landing(said)
 }
 
 /// Drop what own_parked_pr stamped on an item whose PR merged, and the `also` fields: the brief reads
@@ -557,7 +629,7 @@ mod tests {
         let merged = Some("MERGED abc");
         for it in ["{}", r#"{"pr":"o/a#1","tags":"validate"}"#] {
             assert!(matches!(
-                start_merged("x", &v(it), merged, "0"),
+                start_merged("x", &v(it), merged, "0", &UNGATED),
                 Merged::GoOn
             ));
         }
@@ -565,10 +637,124 @@ mod tests {
         for line in ["OPEN", "MERGED", ""] {
             let it = v(r#"{"slug":"x","pr":"o/a#1"}"#);
             assert!(matches!(
-                start_merged("x", &it, Some(line), "0"),
+                start_merged("x", &it, Some(line), "0", &UNGATED),
                 Merged::GoOn
             ));
         }
+    }
+
+    /// A queued item x whose one PR o/r#7 the queue merged at abc, read under a script that answers its queue record and
+    /// forge: REF_FORGE is ref-forge's exit (1 GitHub, 0 Forgejo), RUN systemd-run's.
+    fn merged_world(ref_forge: i32, run: i32) -> (fleet_base::test_util::calls::Script, Value) {
+        let s = fleet_base::test_util::calls::Script::new();
+        s.ok("agent-queue show x --json", r#"{"file":"f"}"#)
+            .ok("forge-pr dir o/r#7", "/r/p")
+            .on("forge-pr ref-forge o/r#7", ref_forge, "", "")
+            .on("systemctl --user is-active --quiet fleet-land-x", 3, "", "")
+            .ok("logger", "")
+            .ok("agent-queue set x", "")
+            .on("systemd-run", run, "", "");
+        let it = v(r#"{"slug":"x","file":"f","pr":"o/r#7","project":"p"}"#);
+        (s, it)
+    }
+
+    /// ar-12298: the merge queue merged .dotfiles#6834 while its item sat requeued, the reap closed the item here, and
+    /// agent-land's finish never filed its After deploy: step. A merged GitHub PR now goes to agent-land headless at
+    /// its merge commit, whose finish records it, files its steps and closes the item; nothing here closes it.
+    #[test]
+    fn a_queued_item_whose_github_pr_merged_goes_to_agent_land_not_a_bare_close() {
+        let (s, it) = merged_world(1, 0);
+        let got = start_merged("x", &it, Some("MERGED abc"), "0", &UNGATED);
+        assert!(
+            matches!(&got, Merged::Landing(Some(said)) if said.starts_with("landing queue item x headless (")),
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(
+            s.count("agent-queue set x headless_land=abc "),
+            1,
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(
+            s.count("agent-land 7 --repo o/r --item x"),
+            1,
+            "{:?}",
+            s.log()
+        );
+        // NEGATIVE CONTROL: no close and no merged: of its own, which agent-land records with the steps it files.
+        assert_eq!(s.count("agent-queue move"), 0, "{:?}", s.log());
+        assert_eq!(s.count("merged=abc"), 0, "{:?}", s.log());
+    }
+
+    #[test]
+    fn a_held_gate_leaves_the_merged_item_queued_for_its_headless_landing() {
+        let (s, it) = merged_world(1, 0);
+        let held = Held {
+            why: "held: load 40",
+            remote: false,
+        };
+        let got = start_merged("x", &it, Some("MERGED abc"), "0", &held);
+        assert!(matches!(got, Merged::Landing(None)), "{:?}", s.log());
+        assert_eq!(s.count("systemd-run"), 0, "{:?}", s.log());
+        assert_eq!(s.count("agent-queue set"), 0, "{:?}", s.log());
+        assert_eq!(s.count("agent-queue move"), 0, "{:?}", s.log());
+    }
+
+    #[test]
+    fn a_forgejo_pr_agent_land_cannot_take_still_closes_here() {
+        let (s, it) = merged_world(0, 0);
+        // a refused close puts merged: back and lets the start go on, which keeps close_row out of the script
+        s.on("agent-queue move x done", 1, "", "refused");
+        let got = start_merged("x", &it, Some("MERGED abc"), "0", &UNGATED);
+        assert!(matches!(got, Merged::GoOn), "{:?}", s.log());
+        assert_eq!(
+            s.count("agent-queue set x pr=o/r#7 merged=abc"),
+            1,
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(
+            s.count("agent-queue move x done --status ok --if queued"),
+            1,
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(s.count("systemd-run"), 0, "{:?}", s.log());
+    }
+
+    #[test]
+    fn a_held_item_is_never_handed_to_agent_land() {
+        let (s, _) = merged_world(1, 0);
+        let it = v(r#"{"slug":"x","file":"f","pr":"o/r#7","project":"p","state":"held"}"#);
+        s.on("agent-queue move x done", 1, "", "held");
+        assert!(matches!(
+            start_merged("x", &it, Some("MERGED abc"), "0", &UNGATED),
+            Merged::GoOn
+        ));
+        assert_eq!(s.count("systemd-run"), 0, "{:?}", s.log());
+        assert_eq!(s.count("forge-pr ref-forge"), 0, "{:?}", s.log());
+    }
+
+    #[test]
+    fn a_start_that_failed_is_tried_again_and_only_a_run_that_ended_is_held_unrecorded() {
+        let (s, it) = merged_world(1, 1);
+        let got = start_merged("x", &it, Some("MERGED abc"), "0", &UNGATED);
+        assert!(matches!(got, Merged::Landing(None)), "{:?}", s.log());
+        assert_eq!(s.count("agent-queue move"), 0, "{:?}", s.log());
+        // NEGATIVE CONTROL: no stuck marker or ask for a start that never ran.
+        assert_eq!(s.count("agent-ask"), 0, "{:?}", s.log());
+    }
+
+    #[test]
+    fn merge_unrecorded_is_the_title_settle_sh_matches() {
+        // Read at run time, not embedded: an include would put settle.sh in the binary's cache key (ci_bin_keys.bats).
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../fleet-dispatch/lib/settle.sh"
+        );
+        let settle = std::fs::read_to_string(path).unwrap();
+        assert!(settle.contains(&format!("MERGE_UNRECORDED='{MERGE_UNRECORDED}'")));
     }
 
     #[test]

@@ -536,6 +536,7 @@ impl Settle<'_> {
             resume: &format!("run: agent-queue settle-after {slug}"),
             task: "",
             blocker: "",
+            agent: "",
             question: q,
         })
     }

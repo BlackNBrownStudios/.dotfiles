@@ -209,11 +209,8 @@ fn once_runs(a: &App, w: usize, out: &mut impl Write) -> i32 {
     let b = read_runs(a, &items, now);
     let mut errors = b.errors.clone();
     errors.extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
-    for l in
-        a.ci.status("Runs", &b, a.p, now)
-            .iter()
-            .chain(&a.ci.table(&b, a.p, w, false, now))
-    {
+    let page = a.ci.drawn("Runs", &b, a.p, w, false, now);
+    for l in page.top.iter().chain(&page.list) {
         let _ = writeln!(out, "{}", plain(l));
     }
     i32::from(!errors.is_empty())

@@ -1,21 +1,18 @@
-//! judge-eval's native verbs and its `store` op, what the bash entry's `log`, `cells` and `promote`
-//! call (its `je_store`) until they move:
-//! - `eval <any-prompt 0|1> <days, 0 for all> <verdicts N> LANE...`: the report of the lanes as one
-//!   compact JSON object, what `--json` prints.
-//!
-//! The verbs: the scoring itself (a bare call, lanes, `--all`, `--any-prompt`, `--days N`, `--json`),
-//! `kpi [--json]`, `prompts [lane|--all]` (prompts.rs) and `calls <lane>...`, what a run off a lease
-//! holder or a peer reads of this machine's calls over ssh. `log`, `cells`, `promote` and `--help`
-//! are still the bash entry's.
+//! judge-eval, all of it: the scoring itself (a bare call, lanes, `--all`, `--any-prompt`,
+//! `--days N`, `--json`), `kpi [--json]`, `prompts [lane|--all]` (prompts.rs), `calls <lane>...`,
+//! what a run off a lease holder or a peer reads of this machine's calls over ssh, and the answer
+//! judge's `log`, `cells` and `promote` (ask.rs). `--help` prints `help.txt`. [`report_json`] and
+//! [`prompts_page`] are what hub-core reads in process.
 
 use super::collect::{collect, registry};
 use super::score::{tern, Build, Params, Sources};
-use super::{calls_json, kpi, text, Confs, TOOL};
-use crate::front::ENTRY;
-use fleet_base::call::{answer, front, say, Call};
+use super::{ask, calls_json, kpi, text, Confs, TOOL};
+use crate::said::say;
+use fleet_base::call::answer;
+use fleet_base::json::Value;
 
-/// The bash entry's verbs, exec'd as they were.
-const BASH_VERBS: [&str; 5] = ["log", "cells", "promote", "-h", "--help"];
+/// What `--help` prints.
+const HELP: &str = include_str!("help.txt");
 /// The wrong answers a lane lists.
 const MISSES: usize = 10; // mechanism: a display length, the list the report prints
 /// Verdicts one read carries to the dashboards: about a week of asks, so a filter still has rows.
@@ -24,33 +21,19 @@ const VERDICTS: usize = 200; // mechanism: a payload size, the rows the dashboar
 /// not started by hand.
 const SETTLE_H: f64 = 48.0; // mechanism: the truth's definition, judges.md's 48h pass
 
-/// `judge-eval store <op> ...`.
-pub fn run(args: &[String]) -> i32 {
-    front(TOOL, args, &[], dispatch)
-}
-
-fn dispatch(c: &Call) -> Result<i32, String> {
-    c.refuse_unless(|_| false)?;
-    match c.op.as_str() {
-        "eval" => {
-            let any = c.word(0, "any-prompt 0|1")? == "1";
-            let num = |i, what| {
-                let w = c.word(i, &format!("a {what} count"))?;
-                w.parse::<u64>()
-                    .map_err(|_| format!("the {what} count is a number"))
-            };
-            let (days, verdicts) = (num(1, "day")?, num(2, "verdict")? as usize);
-            let want = c.words.get(3..).unwrap_or_default().to_vec();
-            let confs = Confs::from_env();
-            let src = registry(&confs);
-            let p = params(src, verdicts)?;
-            let sources = collect(&confs, &want, &p.src)?;
-            let b = Build::new(sources, &p);
-            answer(b.report(&want, any, (days > 0).then_some(days)).to_json())?;
-        }
-        op => return Err(format!("no op {op}")),
+/// judge-eval: the verb its first word names, else the scoring with every word.
+pub fn main(args: &[String]) -> i32 {
+    let rest = args.get(1..).unwrap_or_default();
+    match args.first().map(String::as_str) {
+        Some("-h" | "--help") => print(HELP),
+        Some("prompts") => super::prompts::run(rest),
+        Some("calls") => calls(rest),
+        Some("kpi") => kpi(rest),
+        Some("log") => ask::log(rest),
+        Some("cells") => ask::cells(rest),
+        Some("promote") => ask::promote(rest),
+        _ => score(args),
     }
-    Ok(0)
 }
 
 /// The settings a scoring reads besides its sources, `src` the registry. Err when one does not read.
@@ -64,7 +47,8 @@ fn params(src: Vec<(String, String)>, nverdicts: usize) -> Result<Params, String
         .parse()
         .map_err(|_| "could not read agent-ask's settings".to_string())?;
     let env = crate::ask::sys::Env::load(crate::ask::sys::CONF)?;
-    let live = crate::ask::delay::live(&env)
+    let say_rule = &mut |e: String| crate::said::say("agent-ask", &e);
+    let live = crate::ask::delay::live_with(&env, &crate::ask::delay::demoted(&env), say_rule)
         .delay
         .iter()
         .map(|c| format!("{}@{}", c.rule, c.level))
@@ -100,30 +84,66 @@ fn params(src: Vec<(String, String)>, nverdicts: usize) -> Result<Params, String
     })
 }
 
-/// The settings and sources of a scoring of `want`, `src` the registry; Err the exit of a refusal,
-/// said.
+/// The settings and sources of a scoring of `want`, `src` the registry; Err the exit of a refusal
+/// and what to say.
+fn load(
+    confs: &Confs,
+    src: Vec<(String, String)>,
+    want: &[String],
+    nverdicts: usize,
+) -> Result<(Params, Sources), (i32, String)> {
+    let p = params(src, nverdicts).map_err(|e| (2, e))?;
+    match collect(confs, want, &p.src) {
+        Ok(s) => Ok((p, s)),
+        Err(e) => Err((1, format!("{e}\ncould not read the sources"))),
+    }
+}
+
+/// `load`, its refusal said: Err the exit.
 fn read(
     confs: &Confs,
     src: Vec<(String, String)>,
     want: &[String],
     nverdicts: usize,
 ) -> Result<(Params, Sources), i32> {
-    let p = params(src, nverdicts).map_err(|e| {
-        say(TOOL, &e);
-        2
-    })?;
-    match collect(confs, want, &p.src) {
-        Ok(s) => Ok((p, s)),
-        Err(e) => {
-            say(TOOL, &e);
-            say(TOOL, "could not read the sources");
-            Err(1)
-        }
-    }
+    load(confs, src, want, nverdicts).map_err(|(rc, e)| {
+        e.lines().for_each(|l| say(TOOL, l));
+        rc
+    })
 }
 
-/// Prints `out`: exit 0, else 1.
-fn print(out: &str) -> i32 {
+/// `judge-eval --all --json` over the runner confs in `dir`, what hub-core and agent-web read in
+/// process: Err what the scoring refused.
+pub fn report_json(dir: &std::path::Path) -> Result<String, String> {
+    let confs = Confs::at(dir);
+    let src = registry(&confs);
+    let agents: Vec<String> = src.iter().map(|(l, _)| l.clone()).collect();
+    let (read, said) = crate::said::kept(|| load(&confs, src, &agents, VERDICTS));
+    let (p, sources) = read.map_err(|(_, e)| {
+        // On a report that reads, what judge-eval said stays unshown, as the child's stderr was.
+        std::iter::once(e.replace('\n', ": "))
+            .chain(said)
+            .collect::<Vec<_>>()
+            .join(": ")
+    })?;
+    Ok(Build::new(sources, &p)
+        .report(&agents, false, None)
+        .to_json())
+}
+
+/// `judge-eval prompts <lane>` over the runner confs in `dir`: the page and each problem, what
+/// hub-core's lane page shows in process.
+pub fn prompts_page(dir: &std::path::Path, lane: &str) -> (String, Vec<String>) {
+    let ((page, mut errors), said) =
+        crate::said::kept(|| super::prompts::page(&Confs::at(dir), lane));
+    if !errors.is_empty() {
+        errors.extend(said); // a page with a problem shows what else judge-eval said, as its stderr did
+    }
+    (page, errors)
+}
+
+/// Prints `out` (a closed pipe is no error): exit 0, else 1.
+pub(super) fn print(out: &str) -> i32 {
     match answer(out.trim_end_matches('\n')) {
         Ok(()) => 0,
         Err(e) => {
@@ -167,11 +187,7 @@ fn flags(args: &[String], agents: &[String]) -> Option<(Vec<String>, bool, Optio
 }
 
 /// The scoring: `[lane...] [--all] [--any-prompt] [--days N] [--json]`, every scored lane by default.
-/// Any other first word the bash entry still holds returns ENTRY.
-pub fn score(args: &[String]) -> i32 {
-    if args.iter().any(|a| BASH_VERBS.contains(&a.as_str())) {
-        return ENTRY;
-    }
+fn score(args: &[String]) -> i32 {
     let confs = Confs::from_env();
     let src = registry(&confs);
     let agents: Vec<String> = src.iter().map(|(l, _)| l.clone()).collect();
@@ -189,9 +205,18 @@ pub fn score(args: &[String]) -> i32 {
     })
 }
 
+/// The report of the answer judge alone under the runner confs, `nverdicts` of its verdicts: what
+/// `log`, `cells` and `promote` read. Err the exit of a refusal, said.
+pub(super) fn ask_report(any: bool, days: Option<u64>, nverdicts: usize) -> Result<Value, i32> {
+    let confs = Confs::from_env();
+    let want = vec!["ask-judge".to_string()];
+    let (p, sources) = read(&confs, registry(&confs), &want, nverdicts)?;
+    Ok(Build::new(sources, &p).report(&want, any, days))
+}
+
 /// `kpi [--json]`: every scored lane under any prompt over 7 and 28 days, as one line of JSON for
 /// fleet-bench, or a line per KPI.
-pub fn kpi(args: &[String]) -> i32 {
+fn kpi(args: &[String]) -> i32 {
     let json = match args {
         [] => false,
         [j] if j == "--json" => true,
@@ -213,13 +238,8 @@ pub fn kpi(args: &[String]) -> i32 {
     print(&tern(json, k.to_json(), kpi::text(&k)))
 }
 
-/// The `prompts` verb.
-pub fn prompts(args: &[String]) -> i32 {
-    super::prompts::run(args)
-}
-
 /// The `calls` verb: at least one lane.
-pub fn calls(args: &[String]) -> i32 {
+fn calls(args: &[String]) -> i32 {
     if args.is_empty() {
         eprintln!("{TOOL}: usage: judge-eval calls <lane>...");
         return 2; // the bash verb's usage exit, which peers' callers already read
