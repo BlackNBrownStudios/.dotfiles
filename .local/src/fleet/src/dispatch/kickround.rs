@@ -359,20 +359,7 @@ pub(crate) fn claude_only_skip(pass: &mut Pass) -> Result<(), String> {
         .into_iter()
         .cloned()
         .collect();
-    // Only the items not stamped "room" yet: item_skip's own read is a process an item.
-    let stamped: Vec<String> = std::fs::read_to_string(sys::item_skips())
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| l.split_once('\t'))
-        .filter(|(_, kind)| kind.split('\t').next() == Some("room"))
-        .map(|(slug, _)| slug.to_owned())
-        .collect();
-    for it in drop
-        .iter()
-        .filter(|i| !stamped.contains(&i.at("slug").text()))
-    {
-        item_skip(pass, &it.to_json(), "room", "", "")?;
-    }
+    stamp_room_skips(pass, &drop)?;
     let k = drop.len();
     let pl = if k == 1 { "" } else { "s" };
     say(
@@ -388,6 +375,24 @@ pub(crate) fn claude_only_skip(pass: &mut Pass) -> Result<(), String> {
         .push(format!("{k} item{pl}{CLAUDE_ONLY_NO_ROUTE}"));
     run.no_room = why;
     pass.round.unrouted = true;
+    Ok(())
+}
+
+/// Only the items not stamped "room" yet get an item_skip: its own read is a process an item.
+fn stamp_room_skips(pass: &mut Pass, drop: &[Value]) -> Result<(), String> {
+    let stamped: Vec<String> = std::fs::read_to_string(sys::item_skips())
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(_, kind)| kind.split('\t').next() == Some("room"))
+        .map(|(slug, _)| slug.to_owned())
+        .collect();
+    for it in drop
+        .iter()
+        .filter(|i| !stamped.contains(&i.at("slug").text()))
+    {
+        item_skip(pass, &it.to_json(), "room", "", "")?;
+    }
     Ok(())
 }
 
