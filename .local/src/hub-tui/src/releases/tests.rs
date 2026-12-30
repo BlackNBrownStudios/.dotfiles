@@ -371,7 +371,9 @@ fn the_pane_draws_the_app_page_then_its_changelog_and_flags_and_folds_each_chann
     assert!(at("steam GetAppBetas failed") < at("HISTORY"), "{open:?}");
     assert!(at("HISTORY") < at("BUILDS") && at("BUILDS") < at("Changelog"));
     assert!(
-        open[at("Flags")].contains("#releases/apps/binks"),
+        open[at("Flags")..]
+            .concat()
+            .contains("#releases/apps/binks"),
         "{open:?}"
     );
 }

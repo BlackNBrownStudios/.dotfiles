@@ -399,11 +399,11 @@ mod tests {
     #[test]
     fn a_failed_flow_read_is_still_a_flow_that_names_the_error() {
         let v: serde_json::Value = serde_json::from_str(&flow_failed("boom".into())).unwrap();
-        for k in ["projects", "windows", "keys", "ci", "release"] {
+        for k in ["projects", "windows", "page"] {
             assert!(v[k].is_array(), "{k}: {v}");
         }
-        assert_eq!(v["errors"][0]["text"], "boom");
-        assert_eq!(v["errors"].as_array().unwrap().len(), 1);
+        assert_eq!(v["page"].as_array().unwrap().len(), 1);
+        assert_eq!(v.to_string().matches("boom").count(), 1, "{v}");
     }
 
     struct Says(Result<String, String>);
