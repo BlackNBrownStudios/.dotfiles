@@ -188,7 +188,7 @@ fn home_shows_proposals_and_enter_opens_the_table_and_the_record() {
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Char('j')))));
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
     let s = screen(&mut a, 120, 40);
-    assert!(s.contains("stream") && s.contains("a accept"), "{s}");
+    assert!(s.contains("STREAM") && s.contains("a accept"), "{s}");
     assert!(s.contains("accept runs") && s.contains("Do bb"), "{s}");
     // Esc steps out one level at a time.
     for _ in 0..2 {
