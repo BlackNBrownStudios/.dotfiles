@@ -12,7 +12,7 @@ use super::ladder::{harness_flag, harness_map};
 use super::lanepick::row_head;
 use super::locks::{partial_rest, words};
 use super::op::{item, text_out, verdict, Ops};
-use super::routing::{is_canary, last_thread};
+use super::routing::last_thread;
 use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
 use super::trainee_gate::{kind_or, Gate};
@@ -546,7 +546,7 @@ impl Start<'_> {
 
     fn brief(&self) -> Result<Vec<String>, String> {
         let it = self.it;
-        if is_canary(it) || self.tagged("trainee-review") || self.tagged("validate") {
+        if self.tagged("trainee-review") || self.tagged("validate") {
             let mut out = vec![self.task()];
             if self.tagged("trainee-batch") && self.headless() {
                 out.extend(batch_headless(&self.slug));

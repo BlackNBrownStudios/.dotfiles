@@ -306,7 +306,6 @@ mod tests {
             stale_min: 120,
             hung: "hung".into(),
             ended: "ended".into(),
-            canary: "^canary-".into(),
         }
     }
 
