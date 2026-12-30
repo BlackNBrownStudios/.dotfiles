@@ -94,9 +94,7 @@ pub struct Inputs {
     pub moves: Option<Moves>,
 }
 
-const GATES: [&str; 7] = [
-    "hold/", "ask/", "after/", "at/", "pr/", "rbw/", "outbox/",
-];
+const GATES: [&str; 7] = ["hold/", "ask/", "after/", "at/", "pr/", "rbw/", "outbox/"];
 
 /// The ask ids of a row's `ask/<id>/...` gate tags.
 fn tag_asks<'g>(g: &'g [&str]) -> impl Iterator<Item = String> + 'g {

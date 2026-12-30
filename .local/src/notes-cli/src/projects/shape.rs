@@ -540,7 +540,10 @@ pub(super) const RETIRED_TAGS: &[&str] = &["oneshot", "ci", "ai", "high-priority
 /// Retired tag families, refused on a write as well as flagged by doctor, each with what a row
 /// says instead: `#nightly/<repo>` (ar-12336), `#pts/<n>` (ar-12174) and `#worker/<name>` (ar-12173).
 pub(super) const RETIRED_FAMILIES: &[(&str, &str)] = &[
-    ("nightly", "a row that waits for a night waits on its #at/ time"),
+    (
+        "nightly",
+        "a row that waits for a night waits on its #at/ time",
+    ),
     ("pts", "a row's size is its #size/ tag"),
     ("worker", "dispatch takes a row by its tier and lane"),
 ];

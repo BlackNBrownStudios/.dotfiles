@@ -460,11 +460,9 @@ fn details_text(r: &Value) -> String {
 /// Whether a tag holds the row back: after, at, ask, pr, hold, rbw or outbox.
 fn is_gated(tags: &[String]) -> bool {
     tags.iter().any(|t| {
-        [
-            "after", "at", "ask", "pr", "hold", "rbw", "outbox",
-        ]
-        .iter()
-        .any(|g| t.strip_prefix(g).is_some_and(|x| x.starts_with('/')))
+        ["after", "at", "ask", "pr", "hold", "rbw", "outbox"]
+            .iter()
+            .any(|g| t.strip_prefix(g).is_some_and(|x| x.starts_with('/')))
     })
 }
 

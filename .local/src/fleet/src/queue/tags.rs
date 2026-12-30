@@ -474,10 +474,7 @@ mod tests {
             Some("ask/Y3/approve")
         );
         // write: an item's every-option gate goes to its row as the releasing options
-        assert_eq!(
-            row_gate("ask/A1/hold/now").as_deref(),
-            Some("ask/A1/now")
-        );
+        assert_eq!(row_gate("ask/A1/hold/now").as_deref(), Some("ask/A1/now"));
         assert_eq!(
             row_gate("ask/A1/go/stop").as_deref(),
             Some("ask/A1/go/stop")
