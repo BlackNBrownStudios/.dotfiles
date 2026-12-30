@@ -269,7 +269,15 @@ fn ahead_at(dir: &str, head: &str, base: &str) -> (Vec<String>, bool) {
     if changed.is_empty() {
         return (Vec::new(), true);
     }
-    not_landed(dir, head, base, &mbs, changed.into_iter().collect())
+    let ps: Vec<String> = changed.into_iter().collect();
+    let Some(top) = out(dir, &["rev-parse", "--show-toplevel"]) else {
+        return (ps, false);
+    };
+    // A pin is read in the submodule's checkout, which a later pass may find otherwise.
+    let pins = tree_entries(&top, head, &ps)
+        .values()
+        .any(|e| e.starts_with("160000 "));
+    (not_landed(&top, head, base, &mbs, ps), !pins)
 }
 
 /// `(mode, sha)` of each of `ps` in the tree of `rev`, by path.
@@ -307,17 +315,8 @@ fn sha(entry: Option<&String>) -> &str {
 /// Only the paths that differ from the base tip and every merge base get here, so the walk is
 /// bounded by them. A path git quotes (core.quotePath) matches no pathspec and still counts, as diff
 /// --name-only named it.
-fn not_landed(
-    dir: &str,
-    head: &str,
-    base: &str,
-    mbs: &[&str],
-    ps: Vec<String>,
-) -> (Vec<String>, bool) {
-    let Some(top) = out(dir, &["rev-parse", "--show-toplevel"]) else {
-        return (ps, false);
-    };
-    let mut log = lgit(&top);
+fn not_landed(top: &str, head: &str, base: &str, mbs: &[&str], ps: Vec<String>) -> Vec<String> {
+    let mut log = lgit(top);
     log.args([
         "log",
         "--no-renames",
@@ -340,11 +339,11 @@ fn not_landed(
             Some(format!("{path}\t{} {}", f.get(1)?, f.get(3)?))
         })
         .collect();
-    let at_head = tree_entries(&top, head, &ps);
-    let tip = tree_entries(&top, base, &ps);
+    let at_head = tree_entries(top, head, &ps);
+    let tip = tree_entries(top, base, &ps);
     let mut reverted: HashSet<&str> = HashSet::new();
     for mb in mbs {
-        let at = tree_entries(&top, mb, &ps);
+        let at = tree_entries(top, mb, &ps);
         for p in &ps {
             if sha(tip.get(p)) == sha(at.get(p)) {
                 reverted.insert(p);
@@ -352,8 +351,6 @@ fn not_landed(
         }
     }
     let mut left = Vec::new();
-    // A pin is read in the submodule's checkout, which a later pass may find otherwise.
-    let mut keep = true;
     for p in &ps {
         let h = at_head.get(p);
         let back = reverted.contains(p.as_str());
@@ -361,16 +358,15 @@ fn not_landed(
             continue;
         }
         let pin = h.is_some_and(|e| e.starts_with("160000 "));
-        keep &= !pin;
-        if !back && pin && pin_moved_past(&top, base, mbs, p, sha(h)) {
+        if !back && pin && pin_moved_past(top, base, mbs, p, sha(h)) {
             continue;
         }
-        if !back && !pin && patch_landed(&top, head, base, mbs, p) {
+        if !back && !pin && patch_landed(top, head, base, mbs, p) {
             continue;
         }
         left.push(p.clone());
     }
-    (left, keep)
+    left
 }
 
 /// HEAD's pin `pin` of the submodule `p` is one the base's pin descends from, moved forward from every
