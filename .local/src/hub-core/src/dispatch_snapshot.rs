@@ -156,7 +156,7 @@ mod tests {
     #[test]
     fn a_machine_another_holds_the_lease_for_reads_the_holders_file_never_its_own() {
         for name in ["candidates.jsonl", "hosts.json"] {
-            let (dir, f) = stale(name);
+            let (dir, f) = stale("non-holder", name);
             let run = fleet(1, "1798656966\n{\"key\":\"ar-12454\"}\n");
             let b = read(&run, &f).unwrap();
             assert_eq!(
@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn the_holder_or_a_machine_that_knows_no_holder_reads_its_own_file() {
         for held in [0, 2] {
-            let (dir, f) = stale("candidates.jsonl");
+            let (dir, f) = stale(&format!("held-{held}"), "candidates.jsonl");
             let run = fleet(held, "never");
             let b = read(&run, &f).unwrap();
             assert_eq!(b.raw, "leftover from Dec 12\n", "held {held}");
@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn a_holder_with_no_snapshot_or_a_failed_hop_is_an_error_not_the_local_copy() {
-        let (dir, f) = stale("hosts.json");
+        let (dir, f) = stale("errors", "hosts.json");
         let mut run = fleet(1, "");
         run.hop = (2, String::new());
         let e = read(&run, &f).unwrap_err();
