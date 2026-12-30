@@ -96,7 +96,10 @@ fn run(log: &str, cmd: &[String]) -> std::io::Result<i32> {
     let (rc, cut) = wait_logged(&mut c, log, &mut out);
     let text = String::from_utf8_lossy(&std::fs::read(&err).unwrap_or_default()).into_owned();
     let _ = std::fs::remove_file(&err);
-    finish(&mut out, &text, rc, cut)?;
+    // A log that cannot take even the exit line still exits CMD's status: the caller reads it.
+    if let Err(e) = finish(&mut out, &text, rc, cut) {
+        eprintln!("agent-agy: {log}: no exit line: {e}");
+    }
     Ok(rc)
 }
 
