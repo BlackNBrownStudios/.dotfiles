@@ -95,7 +95,9 @@ pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: 
     let (at, on) = stamp.split_once(' ').unwrap_or((&stamp, &stamp));
     if at == head {
         ended(slug, pr, h, &unit, on);
-        stopped(slug, if on == host { "ended" } else { "elsewhere" }, h);
+        // A stamp with no host word names no other host, so it reads as this one's.
+        let here = on == host || !stamp.contains(' ');
+        stopped(slug, it, if here { "ended" } else { "elsewhere" }, h);
         return Land::Not;
     }
     if !held.why.is_empty() {
@@ -109,12 +111,12 @@ pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: 
         ],
     ) {
         logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} not started: its headless_land stamp did not write, so a lander session takes it"));
-        stopped(slug, "stamp", h);
+        stopped(slug, it, "stamp", h);
         return Land::Not;
     }
     if !dispatch_land(&unit, pr, slug, it) {
         logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} did not start (systemd-run --user --unit {unit}), so a lander session takes it"));
-        stopped(slug, "start", h);
+        stopped(slug, it, "start", h);
         return Land::Not;
     }
     logline(&format!("queue item {slug}: PR {pr} green at {h}, landing headless by agent-land in unit {unit}, no lander session"));
@@ -147,9 +149,13 @@ fn ended(slug: &str, pr: &str, h: &str, unit: &str, on: &str) {
 
 /// Why the session-free landing stopped, on the item as `land_stop: <stop> <head>` (LAND_STOPS,
 /// lib/end-reasons.conf), so the lander start it hands to reads by its cause (ar-12393). A write that fails is
-/// said in the log; the lander still takes it.
-fn stopped(slug: &str, stop: &str, h: &str) {
-    if !set(slug, &[&format!("land_stop={stop} {h}")]) {
+/// said in the log; the lander still takes it. One already recorded is not written again on the next reap pass.
+fn stopped(slug: &str, it: &Value, stop: &str, h: &str) {
+    let v = format!("{stop} {h}");
+    if it.at("land_stop").as_str() == Some(v.as_str()) {
+        return;
+    }
+    if !set(slug, &[&format!("land_stop={v}")]) {
         logline(&format!(
             "queue item {slug}: its land_stop ({stop} {h}) did not write"
         ));

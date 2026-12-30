@@ -101,6 +101,11 @@ fn return_args(args: &[String]) -> Result<ReturnArgs, i32> {
     if a.drop && !a.gates.is_empty() {
         return Err(die("--drop closes the rows, so --gate has nothing to gate"));
     }
+    if a.drop && !a.class.is_empty() {
+        return Err(die(
+            "--drop is its own class (dropped), so --class has nothing to name",
+        ));
+    }
     Ok(a)
 }
 

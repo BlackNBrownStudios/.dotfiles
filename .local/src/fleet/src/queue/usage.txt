@@ -87,7 +87,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       Before a row is un-started, the holds its item still waits on are written onto it as gate tags (writers.rs pending_gates),
       except a pr: on the item's own PR (pr:/open_pr:), which waits on the item's own merge and is dropped (`set tags=` refuses it too);
       an after: slug with no board row refuses the return.
-      Each item records why it went back as return_class:, one of RETURN_CLASSES (lib/end-reasons.conf): --class, else dropped (--drop),
+      Each item records why it went back as return_class:, one of RETURN_CLASSES (lib/end-reasons.conf): dropped (--drop, which takes no --class), else --class, which wins over what the gates say, else
       shaped (a shaping run's rewritten row: says "shaped", counted shaped in stats), ask (--ask or an ask/ gate), wait (any other gate),
       hand (the human's plain return); the items after it are chain (upstream under settle-after). A return that says none is refused.
       A started item's return appends return/<class>@<UTC> to its backs:, which fleet-bench counts as repeat_starts_<class>
@@ -152,7 +152,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       A failed close with no --end and no end_reason on the item records `failed`, so every failed run says how it ended (ar-8501, ar-9764); `stopped` is reap's, a run that ended without closing its item (ar-11268).
       --cause (a requeue) tells the run's outcome why it went back, one of MOVE_CAUSES (lib/end-reasons.sh); an
       UNRATED_CAUSES one (a green PR handed to a lander, a lost host) files it unrated. Every outcome carries a cause.
-      A started item's requeue records requeue_cause: (--cause, else deferred, else --end, else hand from the human, else unclassed,
+      A started item's requeue records requeue_cause: (--cause, else deferred behind an at: hold still ahead, else --end, else hand from the human, else unclassed,
       the counted defect) and appends requeue/<class>@<UTC> to its backs: (fleet-bench repeat_start_share, ar-12393).
       A close stamps the item's landing verdict, outcome: landed, no-pr, unrated, failed or cancelled (fleet src/queue/outcome.rs),
       the one field every reader counts; a set on a done item stamps it again.

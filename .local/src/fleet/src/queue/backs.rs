@@ -44,9 +44,9 @@ pub(super) fn requeue_pairs(
 /// (deferred_cause), else its --end, else `hand` for the human's own, else `unclassed`: no class, the counted
 /// defect (fleet-bench repeat_starts_unclassed).
 fn requeue_class(m: &Move, f: &Path, now: &str, human: bool) -> String {
+    // The move stamps queued: now, so an at: hold reads from now, as the lane outcome after the move reads it.
     let tags = store::field(f, "tags");
-    let queued = store::field(f, "queued");
-    let cause = deferred_cause(&m.to, &m.cause, &tags, &queued, now);
+    let cause = deferred_cause(&m.to, &m.cause, &tags, now, now);
     let class = if !cause.is_empty() {
         cause
     } else if !m.end.is_empty() {
