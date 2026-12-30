@@ -524,37 +524,6 @@ pub fn sections(args: &[String]) -> i32 {
     0
 }
 
-/// The scorecard's Sections section (scorecard.sh, by the `sections-section` op).
-pub fn section_text(t: i64) -> String {
-    let days = conf::get("BENCH_SECTIONS_DAYS");
-    let mut out = format!("## Sections\n\nMerged PRs in the last {days} days by section of the repo, from the paths each changed, the most gate hours first. First try is a PR whose gate never went red.\n\n");
-    let j = conf::whole("BENCH_SECTIONS_DAYS").and_then(|d| sections_json(t, d));
-    let top = conf::whole("BENCH_SECTIONS_TOP");
-    match (j, top) {
-        (Ok(j), _) if j.at("all").at("prs").as_f64().unwrap_or(0.0) <= 0.0 => {
-            out.push_str("_No PR merged in a repo with sections in this window._\n")
-        }
-        (Ok(j), Ok(top)) => out.push_str(&review::sections_table(&j, top)),
-        _ => out.push_str("- sections: ? (outcomes or pr-ci.jsonl unreadable)\n"),
-    }
-    out
-}
-
-/// The op the bash that remains reads: `sections-section --now T` (scorecard.sh). None for another op.
-pub fn op(c: &fleet_base::call::Call) -> Option<i32> {
-    match c.op.as_str() {
-        "sections-section" => match fleet_base::call::whole(c, "--now") {
-            Ok(t) => io::out(&section_text(t)),
-            Err(e) => {
-                io::say(&format!("store: {e}"));
-                return Some(2);
-            }
-        },
-        _ => return None,
-    }
-    Some(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

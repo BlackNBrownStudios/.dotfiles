@@ -15,7 +15,7 @@ use super::{key_text, verbs};
 use crate::ask::sys::Opt;
 use crate::links_rules::{gated_rows, row_key, row_owned};
 use agent_core::{files, paths};
-use fleet_base::call::{emit, need, say};
+use fleet_base::call::{emit, say};
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};

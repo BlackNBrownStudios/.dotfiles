@@ -8,9 +8,8 @@
 use super::{flags_only, need, print, stdin_value, stdin_values, values_of, whole, Call, Fail};
 use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::waits;
-use crate::bench::{kpi, prio, prom};
-use fleet_base::json::Value;
 use crate::bench::{kpi, prio};
+use fleet_base::json::Value;
 
 /// The ops; false for an op that is not one.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {

@@ -11,7 +11,8 @@ use std::process::{Command, Stdio};
 /// What panel_warn did: say it on stderr and on the tmux status line.
 pub fn warn(msg: &str) {
     eprintln!("{PANEL}: {msg}");
-    let _ = fleet_base::status(state::tmux(None).args(["display-message", &format!("{PANEL}: {msg}")]));
+    let _ =
+        fleet_base::status(state::tmux(None).args(["display-message", &format!("{PANEL}: {msg}")]));
 }
 
 /// A git call in `dir` with `env`, its stdout sent to stderr (the verb's stdout is its answer).

@@ -7,10 +7,10 @@
 //! The rules themselves are crate::planrules. Fails open: a tool or file it cannot read allows.
 
 use super::planrun;
-use fleet_base::json::{self, Value};
 use crate::planrules as rules;
 use crate::plans;
 use crate::store::text::cut;
+use fleet_base::json::{self, Value};
 use project_map::Registry;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -400,7 +400,8 @@ fn new_epic_gaps(plan: &str, w: &World, board: &str, t: &str, mine: bool) -> Vec
 fn edit(input: &Value, tool: &str, w: &World) -> Option<Said> {
     let ti = input.at("tool_input");
     let p = ti.at("file_path").as_str().unwrap_or("");
-    if !(fleet_base::ere::glob("*/.agent/plans/*.md", p) || fleet_base::ere::glob("*/.claude*/plans/*.md", p))
+    if !(fleet_base::ere::glob("*/.agent/plans/*.md", p)
+        || fleet_base::ere::glob("*/.claude*/plans/*.md", p))
     {
         return None;
     }

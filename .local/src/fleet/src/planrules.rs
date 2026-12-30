@@ -3,10 +3,10 @@
 //! (fleet_base::ere, the libc engine grep runs). The hook that reads the files and tools around them is
 //! queue/planstandard.rs; the phases come from crate::plans, the one checklist parser.
 
-use fleet_base::ere::Ere;
-use fleet_base::json::Value;
 use crate::store::text::cut;
 use crate::text::records;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::collections::BTreeSet;
 
 /// `grep -oE` (`-oiE` with an icase `re`): each line's matches, left to right.

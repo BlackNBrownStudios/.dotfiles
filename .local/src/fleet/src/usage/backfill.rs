@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use agent_core::files::{flock_within, replace_private, with_suffix, Mode};
 
 use super::session::Usage;
-use fleet_base::json::{self, Value};
 use crate::session_registry::file;
+use fleet_base::json::{self, Value};
 
 /// How far back a row's cost is still looked for: Prometheus's week and a day of slack.
 const REPAIRABLE_S: i64 = 8 * 86_400; // mechanism: the metric store's retention plus a day

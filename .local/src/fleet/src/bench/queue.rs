@@ -6,7 +6,6 @@
 
 use super::vals::each;
 use fleet_base::json::{self, Value};
-use std::cmp::Ordering;
 
 /// Whether the stats are the answer `agent-queue stats` gives: `.done and .by_project`.
 pub fn is_stats(v: &Value) -> bool {

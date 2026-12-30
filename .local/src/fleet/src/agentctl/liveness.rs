@@ -704,9 +704,13 @@ pub(crate) fn catch_up(env: &Env) -> i32 {
             continue;
         }
         let unit = unit::service(&n);
-        let ok =
-            fleet_base::status(Command::new("systemctl").args(["--user", "start", "--no-block", &unit]))
-                .is_ok_and(|s| s.success());
+        let ok = fleet_base::status(Command::new("systemctl").args([
+            "--user",
+            "start",
+            "--no-block",
+            &unit,
+        ]))
+        .is_ok_and(|s| s.success());
         if ok {
             println!("catch-up: started {n}, its last start skipped by {d}");
             started += 1;

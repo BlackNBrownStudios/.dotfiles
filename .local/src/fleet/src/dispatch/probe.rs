@@ -254,7 +254,7 @@ mod tests {
     use super::*;
     use crate::dispatch::place::maps;
     use crate::dispatch::place::tests::table;
-    use fleet_base::json;
+
     #[test]
     fn every_verb_the_probe_runs_is_one_the_front_answers() {
         // A verb not in VERBS goes to the bash entry, which has none: cpu-read once did, and the
@@ -272,6 +272,7 @@ mod tests {
             );
         }
     }
+    use fleet_base::json;
     use std::collections::BTreeMap;
 
     fn ask(row: &str, kept: &[&str]) -> Ask {

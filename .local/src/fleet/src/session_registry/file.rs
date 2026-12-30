@@ -2,9 +2,9 @@
 //! of many sessions write them, so a line that is no row is skipped and never ends a file's read, and
 //! a session can have a row under two projects, so the newest one answers for it.
 
+use crate::outcomes::Seen;
 use fleet_base::json::{self, Value};
 use fleet_base::jsonl;
-use crate::outcomes::Seen;
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::ops::ControlFlow;

@@ -7,7 +7,6 @@
 //! unparseable one too), and renames a rewrite made beside the registry over it under its lock, so
 //! a failed write leaves the registry as it was (ar-2779). It always exits 0: a Stop is never held.
 
-use super::Env;
 use super::{file, Env};
 use crate::store::text::cut;
 use agent_core::files::{self, Mode};

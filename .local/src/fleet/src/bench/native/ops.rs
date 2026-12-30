@@ -6,10 +6,8 @@
 //! - `kpi-now`: kpi_run.rs.
 //! - `improve-live`, `improve-closes`, `improve-claim` and `improve-add`: fleet-triage's retro (src/triage/mod.rs).
 
-use super::io::{self, Cache};
-use super::reads;
-use fleet_base::call::Call;
 use super::io::Cache;
+use fleet_base::call::Call;
 
 /// The op's exit code, or None for an op that is not one of these.
 pub fn answer(c: &Call) -> Option<i32> {
@@ -26,27 +24,4 @@ pub(super) fn cache(c: &Call) -> Result<Cache, String> {
         Some(d) => Ok(Cache::at(d, c.flag("--share").unwrap_or(""))),
         None => Cache::open(),
     }
-}
-
-fn now(c: &Call) -> Result<i64, String> {
-    fleet_base::call::whole(c, "--now")
-}
-
-fn run(c: &Call) -> i32 {
-    let result = (|| -> Result<i32, String> {
-        match c.op.as_str() {
-            "source-read" => {
-                io::out(&(reads::source_attr(now(c)?, &cache(c)?)? + "\n"));
-                Ok(0)
-            }
-            _ => {
-                io::out(&super::room::lines(&cache(c)?));
-                Ok(0)
-            }
-        }
-    })();
-    result.unwrap_or_else(|e| {
-        eprintln!("fleet-bench: store: {e}");
-        1
-    })
 }

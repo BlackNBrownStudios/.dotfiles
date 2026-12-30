@@ -8,8 +8,8 @@
 
 use super::ladder::harness_launcher;
 use super::op::{text_out, Ops};
-use fleet_base::call::need;
 use crate::runtypes::{check, RunTypes};
+use fleet_base::call::need;
 
 pub(crate) const OPS: &Ops = &[
     ("run-types-check", &["--run-types"], 0, |c| {

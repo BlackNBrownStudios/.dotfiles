@@ -5,9 +5,9 @@
 use std::cmp::Ordering;
 use std::path::Path;
 
+use crate::session_registry::file;
 use fleet_base::ere::collate;
 use fleet_base::json::{self, Value};
-use crate::session_registry::file;
 
 /// The columns of a row, in print order.
 pub const ID: usize = 0; // mechanism: column index

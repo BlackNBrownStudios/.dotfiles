@@ -11,8 +11,8 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use super::requests::First;
-use fleet_base::json::{self, Value};
 use crate::session_registry::file;
+use fleet_base::json::{self, Value};
 
 /// Token counts by kind, in the order a session's JSON lists them.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]

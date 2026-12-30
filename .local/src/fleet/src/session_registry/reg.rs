@@ -1,10 +1,9 @@
 //! What every verb reads: the registry lines, the running sessions, a session's transcript and
 //! the few facts read off one (its AI title, last branch, working directory).
 
-use super::Env;
-use fleet_base::json::{self, Value};
 use super::{file, Env};
 use crate::outcomes::Seen;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;

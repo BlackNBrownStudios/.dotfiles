@@ -5,12 +5,12 @@
 //! waited behind it (2026-12-29, ar-12342). The protected-file op and its consent store are called, not copied.
 
 use super::{die, fail, git, Gate, Trees};
-use fleet_base::json::{self, Value};
 use crate::land::gate::ctx::last;
 use crate::land::gate::validate::{protected_list, HUMANS_TURN};
 use crate::land::plumb::{lastline, origin_url};
 use crate::pr_ci::{Checks, Settings};
 use agent_core::forge::remote::url_host;
+use fleet_base::json::{self, Value};
 
 /// The private workflow that runs the public queue doc job. Its checks on the private PR read public main, which lacks
 /// the head until it lands, so they are red by design; the gate's own run of those suites with the pair stands for them.

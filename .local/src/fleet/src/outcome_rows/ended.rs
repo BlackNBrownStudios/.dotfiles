@@ -6,10 +6,10 @@
 //! transcript whose first entrypoint is sdk-cli before one is written.
 
 use super::{account_dir, newest, unknown, whole, Refused, Stores};
+use crate::session_registry::file;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use fleet_base::jsonl;
-use crate::session_registry::file;
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::path::Path;

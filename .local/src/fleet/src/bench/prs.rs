@@ -184,11 +184,6 @@ fn owners(
         if returned(i) {
             who.put("returned", i.at("row").clone());
         }
-        // the human merges it: stamped pr_owner human, or a legal-pr or auth-pr item whatever its pr_owner, as
-        // fleet-dispatch's human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it
-        if fleet_base::json::field(i, "pr_owner") == "human"
-            || crate::row_tags::human_approves(fleet_base::json::field(i, "tags"))
-        {
         if human_merges(i) {
             who.put("human_merges", Value::Bool(true));
         }

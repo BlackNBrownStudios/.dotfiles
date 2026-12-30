@@ -10,7 +10,7 @@ use super::io::{self, Cache, Temp};
 use super::{conf, models_text, reads, review};
 use crate::ask::sys::{run, Opt};
 use crate::bench::models;
-use fleet_base::call::{strs, Call};
+use fleet_base::call::strs;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::fs;
@@ -627,28 +627,6 @@ pub(super) fn kpi_rows() -> Option<KpiRows> {
         args,
         _files: (outcomes, ci),
     })
-}
-
-pub(super) fn op(c: &Call) -> Option<i32> {
-    ["models-read", "models-section"]
-        .contains(&c.op.as_str())
-        .then(|| {
-            let r = (|| -> Result<i32, String> {
-                let now = fleet_base::call::whole(c, "--now")?;
-                let cache = super::ops::cache(c)?;
-                let by = c.flag("--by").unwrap_or("");
-                if c.op == "models-read" {
-                    io::out(&models_json(now, days(), by, Some(&cache), &cache)?);
-                } else {
-                    io::out(&section(now, by, &cache).0);
-                }
-                Ok(0)
-            })();
-            r.unwrap_or_else(|e| {
-                eprintln!("fleet-bench: store: {e}");
-                1
-            })
-        })
 }
 
 #[cfg(test)]

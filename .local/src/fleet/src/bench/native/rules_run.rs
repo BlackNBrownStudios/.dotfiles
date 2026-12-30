@@ -38,7 +38,6 @@
 
 use super::{conf, gate_rows, io, rules_changed, rules_gates};
 use crate::bench::{board, rules, rules_source};
-use fleet_base::call::Call;
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;

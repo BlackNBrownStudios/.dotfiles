@@ -287,22 +287,6 @@ pub(crate) fn upstream(path: &str) -> Option<String> {
     .filter(|u| !u.is_empty())
 }
 
-/// A `wt new` other than this one is preparing slot `name`: its claim link (in `WT_LOCK_DIR`) names
-/// a live pid that is not the wt run asking (`WT_SELF_PID`, worktree.sh's `$$`).
-fn slot_claimed(name: &str) -> bool {
-    let dir = crate::env_set("WT_LOCK_DIR").unwrap_or_else(|| {
-        crate::env_set("XDG_STATE_HOME")
-            .unwrap_or_else(|| format!("{}/.local/state", fleet_base::var("HOME")))
-            + "/wt"
-    });
-    let Ok(pid) = fs::read_link(Path::new(&dir).join(format!("slot-{name}.claim"))) else {
-        return false;
-    };
-    let pid = pid.to_string_lossy();
-    crate::env_set("WT_SELF_PID").as_deref() != Some(&*pid)
-        && agent_core::live::pid_alive(Path::new("/proc"), &pid, None)
-}
-
 /// What is running in `path`, None when nobody is in it. Split from [`reap_reason`] so `gc` can
 /// tell a tree held for work someone is still doing from one whose owner is gone.
 pub fn occupied_reason(path: &str) -> Option<String> {

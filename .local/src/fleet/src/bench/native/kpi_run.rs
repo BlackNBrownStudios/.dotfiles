@@ -12,7 +12,6 @@ use crate::bench::{kpi, prom, sources_read};
 use fleet_base::call::{strs, Call};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
-use std::path::Path;
 
 const USAGE: &str =
     "usage: fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]]";

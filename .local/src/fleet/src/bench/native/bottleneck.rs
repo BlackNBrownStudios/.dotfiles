@@ -20,7 +20,6 @@ use super::{conf, throughput_run};
 use crate::bench::scorecard::{self, Bottleneck, STALLED, WAITING};
 use crate::bench::{board, progress, sample, vals, watch};
 use agent_core::prom::{self, HOSTED, W};
-use fleet_base::call::{whole, Call};
 use fleet_base::json::{self, Value};
 use std::path::Path;
 use std::process::{Command, Stdio};

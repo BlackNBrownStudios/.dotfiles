@@ -5,9 +5,8 @@
 //! `live`); the workers' rows stay in fleet-hosts.sh, read by `fleet-host-panel --row`.
 
 use super::sys::{self, Opt};
-use fleet_base::json::{self, Value};
-use std::collections::BTreeMap;
 use crate::session_registry::file;
+use fleet_base::json::{self, Value};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 

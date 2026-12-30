@@ -94,9 +94,9 @@ pub fn url_owner(url: &str, forge: Forge) -> Option<&str> {
 
 /// The owner of DIR's origin on `forge`, None with no origin or one on another forge.
 pub fn origin_owner(dir: &str, forge: Forge) -> Option<String> {
-    let out = fleet_base::output(
     url_owner(&origin_url(dir)?, forge).map(str::to_string)
 }
+
 /// DIR's origin URL, None with no origin.
 pub fn origin_url(dir: &str) -> Option<String> {
     let out = fleet_base::output(

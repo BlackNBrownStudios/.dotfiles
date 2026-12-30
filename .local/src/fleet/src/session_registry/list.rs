@@ -1,9 +1,8 @@
 //! `list`, `live`, `rows` and `show`: the registry and the running sessions as tables.
 
 use super::reg::{self, chars, marker, Live};
-use super::Env;
-use fleet_base::json::{self, Value};
 use super::{file, Env};
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
 
