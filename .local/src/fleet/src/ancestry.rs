@@ -140,10 +140,16 @@ mod tests {
         let out = Command::new("git")
             .arg("-C")
             .arg(d)
+            .args(["-c", "user.email=t@t", "-c", "user.name=t"])
             .args(["merge", "-q", "--no-commit", "main"])
             .output()
             .unwrap();
-        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     fn commit(d: &std::path::Path, file: &str, body: &str) {
