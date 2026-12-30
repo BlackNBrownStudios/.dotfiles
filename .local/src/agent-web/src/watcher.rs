@@ -16,6 +16,7 @@ pub(super) const WATCH_RETRY_MAX: Duration = Duration::from_secs(300);
 
 pub(super) type WatchOff = Arc<std::sync::Mutex<Vec<String>>>;
 pub(super) type Target = (PathBuf, RecursiveMode);
+type Rx<T> = tokio::sync::mpsc::UnboundedReceiver<T>;
 
 /// Watch each target; return the ones that failed, each logged. A failed watch is not fatal:
 /// the server still answers, the page says live updates are off, and the watch is retried.
@@ -124,11 +125,34 @@ pub(super) fn publish_off(off: &WatchOff, tx: &broadcast::Sender<String>, failed
 pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> {
     let claude = session::home().join(".claude");
     let projects = claude.join("projects");
-    let (new_dirs, mut new_dirs_rx) = tokio::sync::mpsc::unbounded_channel::<PathBuf>();
-    let (raw, mut raw_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-    let watched = projects.clone();
-    // Cloned for each watcher made, since the first may fail and a retry makes another.
-    let handler = move |res: notify::Result<notify::Event>| {
+    let (new_dirs, new_dirs_rx) = tokio::sync::mpsc::unbounded_channel::<PathBuf>();
+    let (raw, raw_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let handler = event_handler(projects.clone(), new_dirs, raw);
+    let targets = watch_targets(&claude, &projects)?;
+    let make = move || notify::recommended_watcher(handler.clone());
+    let mut w = None;
+    let failed = connect(&mut w, &make, targets);
+    publish_off(&off, &tx, &failed);
+    tokio::spawn(watch_loop(
+        w,
+        make,
+        failed,
+        projects,
+        (tx, off),
+        (new_dirs_rx, raw_rx),
+    ));
+    Ok(())
+}
+
+/// The inotify handler: a new project dir asks for a watch, and every event is turned into its
+/// SSE messages. It is cloned for each watcher made, since the first may fail and a retry makes
+/// another.
+fn event_handler(
+    watched: PathBuf,
+    new_dirs: tokio::sync::mpsc::UnboundedSender<PathBuf>,
+    raw: tokio::sync::mpsc::UnboundedSender<String>,
+) -> impl Fn(notify::Result<notify::Event>) + Clone + Send + 'static {
+    move |res| {
         let Ok(ev) = res else { return };
         if matches!(ev.kind, EventKind::Access(_)) {
             return;
@@ -142,10 +166,17 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
                 let _ = raw.send(msg);
             }
         }
-    };
+    }
+}
+
+/// Every directory the page's live updates come from, made where the first write must still push.
+fn watch_targets(claude: &Path, projects: &Path) -> Result<Vec<Target>> {
     let flat = RecursiveMode::NonRecursive;
-    let mut targets: Vec<Target> = vec![(claude.join("sessions"), flat), (projects.clone(), flat)];
-    targets.extend(project_dirs(&projects));
+    let mut targets: Vec<Target> = vec![
+        (claude.join("sessions"), flat),
+        (projects.to_path_buf(), flat),
+    ];
+    targets.extend(project_dirs(projects));
     let asks = boards::asks_dir();
     if asks.is_dir() {
         targets.push((asks, RecursiveMode::Recursive));
@@ -238,39 +269,45 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
     if sentinel.is_dir() {
         targets.push((sentinel, flat));
     }
-    let make = move || notify::recommended_watcher(handler.clone());
-    let mut w = None;
-    let mut failed = connect(&mut w, &make, targets);
-    publish_off(&off, &tx, &failed);
-    // The task owns the watcher, so it lives as long as the server. The watch calls happen here
-    // because notify must not be called from inside its own event handler.
-    tokio::spawn(async move {
-        let mut retry = Retry::default();
-        let mut burst = Burst::default();
-        loop {
-            let retry_at = retry.due(!failed.is_empty());
-            tokio::select! {
-                dir = new_dirs_rx.recv() => {
-                    let Some(dir) = dir else { break };
-                    failed.extend(connect(&mut w, &make, vec![(dir, flat)]));
-                }
-                Some(msg) = raw_rx.recv() => burst.push(msg, tokio::time::Instant::now()),
-                () = tokio::time::sleep_until(burst.due.unwrap_or_else(tokio::time::Instant::now)), if burst.due.is_some() => send_burst(&tx, burst.take()),
-                () = tokio::time::sleep_until(retry_at.unwrap_or_else(tokio::time::Instant::now)), if retry_at.is_some() => {
-                    let down = w.is_none();
-                    let now = project_dirs(&projects).collect();
-                    let targets = retry_targets(std::mem::take(&mut failed), &projects, now, down);
-                    failed = connect(&mut w, &make, targets);
-                    if down && w.is_some() {
-                        resync(&tx);
-                    }
-                    retry.fired(failed.is_empty());
-                }
+    Ok(targets)
+}
+
+/// The task owns the watcher, so it lives as long as the server. The watch calls happen here
+/// because notify must not be called from inside its own event handler.
+async fn watch_loop(
+    mut w: Option<notify::RecommendedWatcher>,
+    make: impl Fn() -> notify::Result<notify::RecommendedWatcher> + Send + 'static,
+    mut failed: Vec<Target>,
+    projects: PathBuf,
+    out: (broadcast::Sender<String>, WatchOff),
+    (mut new_dirs_rx, mut raw_rx): (Rx<PathBuf>, Rx<String>),
+) {
+    let (tx, off) = out;
+    let flat = RecursiveMode::NonRecursive;
+    let mut retry = Retry::default();
+    let mut burst = Burst::default();
+    loop {
+        let retry_at = retry.due(!failed.is_empty());
+        tokio::select! {
+            dir = new_dirs_rx.recv() => {
+                let Some(dir) = dir else { break };
+                failed.extend(connect(&mut w, &make, vec![(dir, flat)]));
             }
-            publish_off(&off, &tx, &failed);
+            Some(msg) = raw_rx.recv() => burst.push(msg, tokio::time::Instant::now()),
+            () = tokio::time::sleep_until(burst.due.unwrap_or_else(tokio::time::Instant::now)), if burst.due.is_some() => send_burst(&tx, burst.take()),
+            () = tokio::time::sleep_until(retry_at.unwrap_or_else(tokio::time::Instant::now)), if retry_at.is_some() => {
+                let down = w.is_none();
+                let now = project_dirs(&projects).collect();
+                let targets = retry_targets(std::mem::take(&mut failed), &projects, now, down);
+                failed = connect(&mut w, &make, targets);
+                if down && w.is_some() {
+                    resync(&tx);
+                }
+                retry.fired(failed.is_empty());
+            }
         }
-    });
-    Ok(())
+        publish_off(&off, &tx, &failed);
+    }
 }
 
 /// When the failed watches are tried again. The deadline is set once and kept, so the file events
