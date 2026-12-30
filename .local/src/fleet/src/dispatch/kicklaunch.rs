@@ -14,7 +14,7 @@
 //! the rest of `Round` is the pass's.
 
 use super::kickcycle::{
-    item_skip, kick_serve, kick_serves, kick_yield_end, kick_yields, pass_wake_room,
+    item_skip, kick_serve, kick_serves, kick_yield_end, kick_yields, pass_wake_room, Unfinished,
 };
 use super::kickpace::gate;
 use super::kickround::{
@@ -374,7 +374,7 @@ fn waves(pass: &mut Pass, w: &mut Wave) -> Result<i32, String> {
         let wave = wave_size(todo.len(), untrusted, pass.round.fails, fail_run);
         let now: Vec<usize> = todo.drain(..wave).collect();
         let mut running = launch_wave(pass, &w.dir, &now)?;
-        round_wait(pass, w, &mut running)?;
+        round_wait(pass, w, &mut running, &todo)?;
         w.done.extend(running.into_iter().map(|l| (l.i, l)));
         w.mark("launches");
         finish_wave(pass, w, &now, fail_run, &mut post)?;
@@ -575,9 +575,14 @@ fn start_cause(err: &str) -> String {
 /// on each in turn, a close during the launches waited for the slowest and then the next round's reads, p50 91 s
 /// (ar-8458). Each wake is served once (`served`, kept across waves). A watch that cannot arm ends the watching
 /// for the round, said once. A launch that ends during a serve counts its seconds to its reap.
-fn round_wait(pass: &mut Pass, w: &mut Wave, running: &mut [Launch]) -> Result<(), String> {
+fn round_wait(
+    pass: &mut Pass,
+    w: &mut Wave,
+    running: &mut [Launch],
+    later: &[usize],
+) -> Result<(), String> {
     let kept = std::mem::take(&mut pass.round.serve_started);
-    let rc = serve_wait(pass, w, running);
+    let rc = serve_wait(pass, w, running, later);
     pass.round.serve_started = kept;
     for l in running.iter_mut() {
         l.reap();
@@ -591,7 +596,21 @@ fn round_wait(pass: &mut Pass, w: &mut Wave, running: &mut [Launch]) -> Result<(
     rc
 }
 
-fn serve_wait(pass: &mut Pass, w: &mut Wave, running: &mut [Launch]) -> Result<(), String> {
+/// The round's picks not finished yet (start_round_run's todo): the wave's, its exit once reaped, and the later
+/// waves', which wait for theirs.
+fn unfinished(running: &[Launch], later: &[usize]) -> Vec<Unfinished> {
+    let wave = running
+        .iter()
+        .map(|l| (l.i, l.child.is_none().then_some(l.rc)));
+    wave.chain(later.iter().map(|&i| (i, None))).collect()
+}
+
+fn serve_wait(
+    pass: &mut Pass,
+    w: &mut Wave,
+    running: &mut [Launch],
+    later: &[usize],
+) -> Result<(), String> {
     if w.serve && kick_serves(pass)? != 0 {
         w.serve = false;
     }
@@ -628,7 +647,7 @@ fn serve_wait(pass: &mut Pass, w: &mut Wave, running: &mut [Launch]) -> Result<(
         served = roundnext::mtime(&wake);
         // start_items' room (this round's caller) was read before the serve's starts, so they come off it.
         let started = pass.run.started;
-        let rc = kick_serve(pass)?;
+        let rc = kick_serve(pass, &unfinished(running, later))?;
         if rc != 0 {
             w.serve = false;
         }

@@ -1,7 +1,8 @@
 //! The P237 part of the fleet-dispatch switch-over (P295, branch `port/dispatch-switch`): lib/queue.sh, lib/pace.sh and the kick group of lib/pass.sh.
 //!
-//! lib/pace.sh is ported (P237a, kickpace.rs), the round of picks (P237b, kickround.rs) and its launch
-//! (P237c, kicklaunch.rs), each re-exported here; their bash goes with P237e. The rest is signatures only. Each `pub fn` is the bash function of the same name, its arguments the bash's positional ones, its answer the bash's stdout (`Result<String, _>`) or its exit code (`Result<i32, _>`).
+//! lib/pace.sh is ported (P237a, kickpace.rs), the round of picks (P237b, kickround.rs), its launch
+//! (P237c, kicklaunch.rs) and the kick group of lib/pass.sh (P237d, kickwake.rs), each re-exported here; their
+//! bash goes with P237e and P238b. core.sh's runnable pair and queue.sh's pass_order are here. The rest is signatures only. Each `pub fn` is the bash function of the same name, its arguments the bash's positional ones, its answer the bash's stdout (`Result<String, _>`) or its exit code (`Result<i32, _>`).
 //! Only the functions another part calls are here; the part adds its own as it ports them. The doc line
 //! of each names the bash it replaces and the parts that call it, so the part deletes that bash in the
 //! same commit and a caller on the branch calls this, never the bash. A thin store-op wrapper another
@@ -15,35 +16,58 @@ pub use super::kickround::{
     held_settle, pick_item, pick_stop, place_store, probed_workers, round_picks, start_units,
     Place, Round, RoundPick,
 };
+pub use super::kickwake::{
+    beside_mark, kick_serve, kick_serves, kick_yield_end, kick_yields, pass_wait, pass_waiting,
+    pass_wake_room, Kick, Unfinished,
+};
+use super::locks::{pass_queue, Runnable};
 use super::switch::{stub, Pass};
+use crate::call::say;
+use crate::json::Value;
 
-stub! {
-/// lib/pass.sh:336 `beside_mark`; called by P238 (cmd_run).
-"P237" beside_mark(_pass: &mut Pass) -> Result<i32, String> }
+/// lib/core.sh:421 `runnable_read`: the pass's split of the queue over its reads (locks.rs pass_queue), its
+/// active snapshot when it holds one; a split that does not read says why on stderr.
+fn runnable_read(pass: &Pass, sized: bool) -> Result<Runnable, String> {
+    let snap = pass.pace.active_snap.as_deref();
+    pass_queue(sized, snap, &pass.pace.scratch).inspect_err(|why| say(super::sys::TOOL, why))
+}
 
-stub! {
-/// lib/pass.sh:341 `beside_reopen`; called by P239 (main).
-"P237" beside_reopen(_pass: &mut Pass) -> Result<i32, String> }
+/// lib/core.sh:414 `runnable` [--sizes], and `next_items`, its other name; called by P237 (kick_serve,
+/// kick_start), P238 (pass_queue): the queued items the pass may start, `sized` joining each row's size.
+pub fn runnable(pass: &mut Pass, sized: bool) -> Result<Vec<Value>, String> {
+    Ok(runnable_read(pass, sized)?.kept)
+}
 
-stub! {
-/// lib/pass.sh:366 `beside_shut`; called by P238 (cmd_run).
-"P237" beside_shut(_pass: &mut Pass) -> Result<i32, String> }
+/// lib/core.sh:419 `runnable_held`; called by P237 (held_mark): the queued items runnable leaves out, one JSON
+/// object a line, each with its `held` gate.
+pub fn runnable_held(pass: &mut Pass) -> Result<String, String> {
+    let held = runnable_read(pass, false)?.held;
+    Ok(held
+        .iter()
+        .map(Value::to_json)
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
 
-stub! {
-/// lib/pass.sh:205 `cmd_kick`; called by P239 (main).
-"P237" cmd_kick(_pass: &mut Pass) -> Result<i32, String> }
-
-stub! {
-/// lib/pass.sh:350 `early_promote`; called by P238 (cmd_run).
-"P237" early_promote(_pass: &mut Pass) -> Result<i32, String> }
-
-stub! {
-/// lib/pass.sh:278 `pass_wait`; called by P238 (cmd_run).
-"P237" pass_wait(_pass: &mut Pass, _arg1: &str) -> Result<i32, String> }
-
-stub! {
-/// lib/pass.sh:197 `serve_events`; called by P238 (cmd_run).
-"P237" serve_events(_pass: &mut Pass) -> Result<i32, String> }
+/// lib/queue.sh:20 `pass_order` <items>; called by P237 (kick_serve), P238 (cmd_run): the items in the order a
+/// pass starts them (runnow.rs), one JSON object a line; in queue order, said, when they do not read.
+pub fn pass_order(pass: &Pass, items: &[Value]) -> String {
+    let fresh_h = pass.pace.ask_fresh_h.trim().parse::<f64>().unwrap_or(0.0);
+    match super::runnow::pass_order(items, crate::clock::now(), fresh_h) {
+        Ok(lines) => lines.join("\n"),
+        Err(_) => {
+            say(
+                super::sys::TOOL,
+                "pass_order: the queue items could not be read, so they start in queue order",
+            );
+            items
+                .iter()
+                .map(Value::to_json)
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+    }
+}
 
 stub! {
 /// lib/core.sh:300 `harness_sandbox`; taken over from P239's core.sh, which only P237 calls (prep_floor).
@@ -58,10 +82,6 @@ stub! {
 "P237" item_skip(_pass: &mut Pass, _arg1: &str, _arg2: &str, _arg3: &str, _arg4: &str) -> Result<i32, String> }
 
 stub! {
-/// lib/core.sh:367 `next_items`; taken over from P239's core.sh, which only P237 calls (kick_serve, kick_start).
-"P237" next_items(_pass: &mut Pass, _rest: &[&str]) -> Result<String, String> }
-
-stub! {
 /// lib/hosts.sh:81 `remote_open`; taken over from P239's hosts.sh, which only P237 calls (load_why).
 "P237" remote_open(_pass: &mut Pass) -> Result<i32, String> }
 
@@ -70,12 +90,8 @@ stub! {
 "P237" route_place(_pass: &mut Pass, _arg1: &str, _arg2: &str) -> Result<i32, String> }
 
 stub! {
-/// lib/core.sh:465 `runnable_held`; taken over from P239's core.sh, which only P237 calls (held_mark).
-"P237" runnable_held(_pass: &mut Pass) -> Result<String, String> }
-
-stub! {
-/// lib/pass.sh:312 `kick_yields`; rc 0 when a kick stops for a waiting pass; P237d ports it, round_picks calls it (P237b).
-"P237" kick_yields(_pass: &mut Pass) -> Result<i32, String> }
+/// lib/queue.sh:28 `run_queue` <item json lines> <room>; P237e ports it, kick_start calls it (P237d).
+"P237" run_queue(_pass: &mut Pass, _items: &str, _room: i64) -> Result<i32, String> }
 
 stub! {
 /// lib/queue.sh:580 `start_item_prep` <item json> <i>; P237e ports it, round_picks calls it (P237b): it fills
@@ -86,24 +102,3 @@ stub! {
 stub! {
 /// lib/trainee.sh:7 `trainee_load`; P238's (the ladder reads of trainee.sh), taken here as only pick_item calls it on this branch.
 "P238" trainee_load(_pass: &mut Pass) -> Result<i32, String> }
-
-stub! {
-/// lib/pass.sh:446 `kick_serves`; rc 0 when this round's launches are a kick's to serve a wake beside (P237d),
-/// round_wait calls it (P237c).
-"P237" kick_serves(_pass: &mut Pass) -> Result<i32, String> }
-
-stub! {
-/// lib/pass.sh:467 `kick_serve`; one round of starts beside a round's launches (P237d), round_wait calls it
-/// (P237c): rc 1 when the round serves no more, 2 when the serve's launches failed a run. It adds its starts to
-/// `Round::serve_started` (start_round_one does) and sets `Round::kick_serving` while it runs.
-"P237" kick_serve(_pass: &mut Pass) -> Result<i32, String> }
-
-stub! {
-/// lib/pass.sh:318 `kick_yield_end`; the end of a kick that stopped for a waiting pass (P237d), start_items
-/// calls it (P237c).
-"P237" kick_yield_end(_pass: &mut Pass) -> Result<i32, String> }
-
-stub! {
-/// lib/pass.sh:393 `pass_wake_room` <started>; a pass's start loop reads its room again after a wake (P237d),
-/// start_items calls it (P237c): sets `Round::room` to <started> plus what fits now, rc 0 when that is more.
-"P237" pass_wake_room(_pass: &mut Pass, _started: i64) -> Result<i32, String> }

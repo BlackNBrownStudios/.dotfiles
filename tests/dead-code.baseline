@@ -18,13 +18,7 @@ bin rbw-put  # private: the vendor-accounts and store-console skills
 bin tailnet-key-expiry  # private: .config/agentctl/triage-routes
 bin mercury-auth-probe  # run by hand: why an app's api pod cannot authenticate to Mercury
 bin sysz  # run by hand: the fzf picker for systemd units (it left `.bin/`, whose alias and abbr named it)
-rs-pub pass_begin  # ar-8003 P238a: on port/dispatch-switch, its callers are P237's slices and P239's entry; the first that calls it deletes this line
-rs-pub pass_mark  # ar-8003 P238a: on port/dispatch-switch, its callers are P237's slices and P239's entry; the first that calls it deletes this line
-rs-pub pass_reset  # ar-8003 P238a: on port/dispatch-switch, its callers are P237's slices and P239's entry; the first that calls it deletes this line
 rs-pub pass_steps_end  # ar-8003 P238a: on port/dispatch-switch, its callers are P237's slices and P239's entry; the first that calls it deletes this line
-rs-pub room_reads_said  # ar-8003 P238a: on port/dispatch-switch, its callers are P237's slices and P239's entry; the first that calls it deletes this line
-rs-pub room_said  # ar-8003 P238a: on port/dispatch-switch, its callers are P237's slices and P239's entry; the first that calls it deletes this line
 rs-pub settle_kept  # ar-8003 P238a: on port/dispatch-switch, its callers are P237's slices and P239's entry; the first that calls it deletes this line
 rs-pub cmd_fill  # ar-10845 P235: the pass and the entry (P239) call it; the bash callers went with lib/fill.sh and lib/restore.sh
-rs-pub fill_day  # ar-10845 P235: the pass and the entry (P239) call it; the bash callers went with lib/fill.sh and lib/restore.sh
 rs-pub promote_ready  # ar-10845 P235: the pass and the entry (P239) call it; the bash callers went with lib/fill.sh and lib/restore.sh

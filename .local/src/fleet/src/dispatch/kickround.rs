@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 /// `fleet-dispatch store <op>`, run in this process.
-const STORE: Tool = Tool::new("fleet-dispatch", super::cli::run);
+pub(super) const STORE: Tool = Tool::new("fleet-dispatch", super::cli::run);
 
 /// The one NO_ROUTE entry claude_only_skip keeps for every item claude alone may run.
 const CLAUDE_ONLY_NO_ROUTE: &str = " claude alone may run (claude: no account has room)";
@@ -124,7 +124,7 @@ pub struct Round {
 }
 
 /// One `.join("\n")` of an item list, the form the ops read their items in.
-fn lines(items: &[Value]) -> String {
+pub(super) fn lines(items: &[Value]) -> String {
     items
         .iter()
         .map(Value::to_json)

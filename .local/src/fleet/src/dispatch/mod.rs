@@ -140,6 +140,7 @@ pub mod kickcycle;
 pub mod kicklaunch;
 pub mod kickpace;
 pub mod kickround;
+pub mod kickwake;
 pub mod pass;
 pub mod reap;
 mod reconcile;

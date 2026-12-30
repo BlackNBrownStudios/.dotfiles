@@ -54,8 +54,6 @@ pub struct Pace {
     pub cluster_projects: String,
     /// SCRATCH: the command's scratch dir, empty for none.
     pub scratch: String,
-    /// KICK=1: this is a kick, whose reads kick_cache keeps for its later rounds.
-    pub kick: bool,
     /// ACTIVE_SNAP: a step's one read of the active items, None when it keeps none.
     pub active_snap: Option<String>,
     /// ACCT_ROWS and PICK_ACCT_ROWS: the `claude-acct room --json` answer a step, and the one the round's
@@ -291,10 +289,6 @@ fn count_text(v: &Value) -> String {
 /// WORKING_LIVE, from the fleet state document. TOTAL_LIVE is empty when that is unreadable, or when the
 /// profile file fails its check, which reads every run as unwatched: the live runs cannot be counted then,
 /// so nothing starts (cmd_run).
-#[expect(
-    dead_code,
-    reason = "lib/pass.sh calls its bash twin until P239 ports the entry"
-)]
 pub(crate) fn live_total(pass: &mut Pass) -> Result<i32, String> {
     // A profile file that fails its check (run_types_ok) reads every run as unwatched.
     let counts = if pass.profiles.is_some() {
@@ -386,7 +380,7 @@ pub fn outside_mark(pass: &Pass) {
 /// kick_cache <name> -> the path of a file a kick keeps its reads in (cmd_kick clears them), empty outside
 /// a kick or with no scratch: its later rounds serve by it (ar-10364).
 pub fn kick_cache(pass: &Pass, name: &str) -> String {
-    if !pass.pace.kick || pass.pace.scratch.is_empty() {
+    if !pass.run.kick || pass.pace.scratch.is_empty() {
         return String::new();
     }
     format!("{}/kick-{name}", pass.pace.scratch)
@@ -425,10 +419,6 @@ pub fn human_urgent(pass: &Pass, items: &str) -> Result<String, String> {
 
 /// sync_sprint_tags -- keep each queued board item's `sprint` tag in step with the board's open sprints
 /// (marks.rs). A board that does not read changes nothing; a dry run writes nothing.
-#[expect(
-    dead_code,
-    reason = "lib/pass.sh calls its bash twin until P239 ports the entry"
-)]
 pub(crate) fn sync_sprint_tags(pass: &mut Pass) {
     if pass.dry {
         return;

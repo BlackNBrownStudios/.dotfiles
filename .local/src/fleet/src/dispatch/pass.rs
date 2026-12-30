@@ -75,7 +75,7 @@ pub struct Run {
 
 impl Run {
     /// $SECONDS: whole seconds since the pass began (`pass_begin`).
-    fn secs(&self) -> u64 {
+    pub(super) fn secs(&self) -> u64 {
         self.begun.map_or(0, |t| t.elapsed().as_secs())
     }
 }
@@ -334,8 +334,9 @@ stub! {
 "P238" cmd_run(_pass: &mut Pass, _rest: &[&str]) -> Result<i32, String> }
 
 stub! {
-/// lib/pass.sh:171 `pass_room`; called by P237 (kick_serve, kick_start, pass_wake_room).
-"P238" pass_room(_pass: &mut Pass) -> Result<i32, String> }
+/// lib/pass.sh:178 `pass_room`; called by P237 (kick_serve, kick_start, pass_wake_room): `(room, live)`, the
+/// starts that fit now (less the launching picks, `Pace::launching_n`) and this machine's run units held.
+"P238" pass_room(_pass: &mut Pass) -> Result<(i64, i64), String> }
 
 stub! {
 /// lib/pass.sh:78 `room_pick_back`; called by P237 (round_slot_hold, start_round_one): a pick a hold kept from

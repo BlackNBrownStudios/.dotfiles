@@ -120,6 +120,8 @@ pub struct Pass {
     pub reap_paused: bool,
     /// REAP_WATCH_BUSY: seconds a close waits for the Sentinel lock once one found it busy; None is REAP_WATCH_WAIT_S.
     pub reap_watch_busy: Option<i64>,
+    /// The kick group's state (P237d, kickwake.rs): the kick's round and wake, a yield, the pass's wake loop.
+    pub kick: super::kickwake::Kick,
 }
 
 /// lib/row-facts.sh:22 `load_gates`: the gate states once a pass (walkload::gates), each gate tag's state and why in
@@ -227,10 +229,6 @@ pub fn host_free(pass: &Pass, host: &str) -> i64 {
         .unwrap_or(0);
     slots - pass.host_taken.get(host).copied().unwrap_or(0)
 }
-
-stub! {
-/// lib/core.sh:460 `runnable`; implemented by P237; called by P237, P238.
-"P237" runnable(_pass: &mut Pass, _rest: &[&str]) -> Result<String, String> }
 
 stub! {
 /// lib/adopt.sh:109 `unpark_pr_waits`; implemented by P237; called by P237, P238.

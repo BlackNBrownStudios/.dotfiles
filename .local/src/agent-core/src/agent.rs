@@ -345,7 +345,7 @@ fn last_write(file: Option<&Path>, activity: u64) -> u64 {
 /// Epoch seconds process `pid` started: its start in clock ticks after boot (`/proc/<pid>/stat`
 /// field 22) plus the boot time (`btime` in `/proc/stat`). None when either cannot be read (no
 /// `/proc`, as on macOS). Linux reports these ticks at USER_HZ, which is 100.
-fn proc_started(proc_root: &Path, pid: u32) -> Option<u64> {
+pub fn proc_started(proc_root: &Path, pid: u32) -> Option<u64> {
     const USER_HZ: u64 = 100;
     let stat = fs::read_to_string(proc_root.join(pid.to_string()).join("stat")).ok()?;
     // Fields after the parenthesised comm, which may hold spaces: state is field 3, starttime 22.
@@ -386,7 +386,7 @@ fn context_window(proc_root: &Path, pid: u32, model: &str) -> Option<u64> {
 }
 
 /// Process `pid`'s NUL-separated argv; None when it cannot be read.
-fn cmdline(proc_root: &Path, pid: u32) -> Option<Vec<u8>> {
+pub fn cmdline(proc_root: &Path, pid: u32) -> Option<Vec<u8>> {
     fs::read(proc_root.join(pid.to_string()).join("cmdline")).ok()
 }
 

@@ -783,7 +783,12 @@ fn runnable_op(c: &Call) -> Result<i32, String> {
 /// The rows of `want` (kept or held) over this machine's reads: rc 1 and a stderr line when they do not read.
 /// `scratch` is the pass's dir, where the merge-queue gate keeps its one read.
 fn pick(want: &str, queued: &[Value], active: &[Value], scratch: &str) -> Result<i32, String> {
-    let r = match split_here(queued, active, scratch) {
+    wanted(want, split_here(queued, active, scratch))
+}
+
+/// The rows of `want` from a split, or rc 1 and its why on stderr when it did not read.
+fn wanted(want: &str, split: Result<Runnable, String>) -> Result<i32, String> {
+    let r = match split {
         Ok(r) => r,
         Err(why) => {
             say(sys::TOOL, &why);
@@ -824,32 +829,38 @@ pub(super) fn runnable_kept(active: &[Value], scratch: &str) -> Result<Vec<Value
     Ok(split_here(&queued, active, scratch)?.kept)
 }
 
-/// `pass-queue`: `runnable` with its own reads, the queued list (`--sizes` joins each row's size) and the
-/// active items (`--active F` when the caller holds a snapshot of them, else the scratch dir's one read).
-fn pass_queue_op(c: &Call) -> Result<i32, String> {
-    let want = need(c, "--want")?;
-    let queued = match queued_list(c.flag("--sizes").is_some()) {
-        Some(q) => q,
+/// The pass's split of the queue over its own reads (lib/core.sh runnable_read): the queued list (`sized` joins
+/// each row's size) and the active items (`snap` when the pass holds a read of them, else the scratch dir's one
+/// read), or why they do not read.
+pub(super) fn pass_queue(
+    sized: bool,
+    snap: Option<&str>,
+    scratch: &str,
+) -> Result<Runnable, String> {
+    let queued = queued_list(sized).ok_or("runnable: agent-queue list failed")?;
+    let active = match snap {
+        Some(text) => json::slurp(text, "stdin").ok(),
         None => {
-            say(sys::TOOL, "runnable: agent-queue list failed");
-            return Ok(1);
-        }
-    };
-    let active = match c.flag("--snap").filter(|v| !v.is_empty()) {
-        Some(_) => json::slurp(&c.stdin_text()?, "stdin").ok(),
-        None => {
-            let (rc, text) = super::snap::active(c.flag("--scratch").unwrap_or(""));
+            let (rc, text) = super::snap::active(scratch);
             json::slurp(&text, "active items").ok().filter(|_| rc == 0)
         }
     };
-    let Some(active) = active else {
-        say(
-            sys::TOOL,
-            "runnable: lock_holders could not read the active items",
-        );
-        return Ok(1);
+    let active = active.ok_or("runnable: lock_holders could not read the active items")?;
+    split_here(&queued, &active, scratch)
+}
+
+/// `pass-queue`: `runnable` with its own reads (pass_queue), the active items on stdin with `--snap`.
+fn pass_queue_op(c: &Call) -> Result<i32, String> {
+    let want = need(c, "--want")?;
+    let snap = match c.flag("--snap").filter(|v| !v.is_empty()) {
+        Some(_) => Some(c.stdin_text()?),
+        None => None,
     };
-    pick(want, &queued, &active, c.flag("--scratch").unwrap_or(""))
+    let scratch = c.flag("--scratch").unwrap_or("");
+    wanted(
+        want,
+        pass_queue(c.flag("--sizes").is_some(), snap.as_deref(), scratch),
+    )
 }
 
 pub(crate) const OPS: &Ops = &[
