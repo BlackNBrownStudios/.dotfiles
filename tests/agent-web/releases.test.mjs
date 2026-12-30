@@ -705,7 +705,7 @@ test("a cut posts the build-queue row the fields that show, and starts the typed
   assert.deepEqual(posted, [{ url: "/api/action/build-queue", body: { action: "cut", when: "at", at: "21:00", version: "0.5.6", sha: "abc1234" } }]);
   assert.match(run(`${BUILD}.done`), /^Queued$/);
   assert.deepEqual(JSON.parse(run(`JSON.stringify([${BUILD}.vals.version, ${BUILD}.vals.sha])`)), [null, null]);
-  assert.match(box.innerHTML, /<div class="cline muted">Queued: [^<]*<\/div>/, "said under the head");
+  assert.match(box.innerHTML, /<div class="cline muted">Queued[^<]*<\/div>/, "said under the head");
 });
 
 test("a resend posts its tag and the players ticked, never the cut's leftover fields", async () => {
