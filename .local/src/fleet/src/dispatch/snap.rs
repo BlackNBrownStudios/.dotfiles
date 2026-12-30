@@ -4,7 +4,6 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! active-items --scratch D                  `agent-queue list --json --state active`, one read until an item write; rc the read's (pace.sh active_items)
 //! chain-record --scratch D --ingest F       `notes log --days 2 --json`, one read until the record file changes; rc the read's (pace.sh record_read)
-//! canary-sessions < items                   `<server> <session> [<host>]` of each dispatched canary run (pass.sh live_canaries)
 //! room-sessions --me H --keep F < items     `<host>|<server>|<session> <rc>` of each worker session the items name, rc session_live's answer (pace.sh room_sessions)
 
 use super::op::{lines, Ops};
@@ -219,24 +218,9 @@ fn room_sessions(c: &Call) -> Result<i32, String> {
     lines(out)
 }
 
-fn canary_lines(items: &[Value]) -> Vec<String> {
-    items
-        .iter()
-        .filter_map(|it| {
-            let f = |k| it.at(k).as_str().unwrap_or("");
-            let (server, sess) = f("session").split_once(':')?;
-            (f("state") != "queued" && f("by") == "dispatch" && f("from") == "canary")
-                .then(|| format!("{server} {sess} {}", f("host")))
-        })
-        .collect()
-}
-
 pub(super) const OPS: &Ops = &[
     ("active-items", &["--scratch"], 0, active_items),
     ("chain-record", &["--scratch", "--ingest"], 0, chain_record),
-    ("canary-sessions", &[], 0, |c| {
-        lines(canary_lines(&json::values(&c.stdin_text()?)))
-    }),
     ("room-sessions", &["--me", "--keep"], 0, room_sessions),
 ];
 
@@ -303,17 +287,6 @@ mod tests {
         assert_eq!(out, ["w1|srv|s1 0", "w1|srv|s2 1"]);
         assert!(keep2.is_empty());
         assert_eq!(asked.get(), 3);
-    }
-
-    #[test]
-    fn only_a_dispatched_canary_that_is_not_queued_is_listed() {
-        let items = json::values(concat!(
-            r#"{"state":"running","by":"dispatch","from":"canary","session":"srv:c1","host":"w1"}"#,
-            r#"{"state":"queued","by":"dispatch","from":"canary","session":"srv:c2"}"#,
-            r#"{"state":"running","by":"human","from":"canary","session":"srv:c3"}"#,
-            r#"{"state":"running","by":"dispatch","session":"srv:c4"}"#,
-        ));
-        assert_eq!(canary_lines(&items), ["srv c1 w1"]);
     }
 
     #[test]

@@ -541,21 +541,6 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   assert_line '| revert_rate | 0.25 | 0.2 | - | - |'
 }
 
-@test "kpi: canary sessions leave the human KPIs, and no KPI scores the canaries" {
-  kpi_setup; kpi_fixture
-  out_row game '{session_id: "c1", project: "game", updated_epoch: ($t - 86400), prs_merged: 0, cost_usd: 3, duration_s: 600, activity: {api_messages: 40}}'
-  out_row game '{session_id: "c2", project: "game", updated_epoch: ($t - 864000), prs_merged: 0, cost_usd: 5, duration_s: 1200, activity: {api_messages: 60}}'
-  jq -cn --argjson t "$T0" '{epoch: ($t - 86000), run: "a", id: "greet", session_id: "c1", pass: true}, {epoch: ($t - 863000), run: "b", id: "greet", session_id: "c2", pass: false}' \
-    > "$FLEET_BENCH_DIR/canary.jsonl"
-  run "$SUBJECT" kpi --json
-  assert_success
-  local kpi="$output"
-  run jq -c '[.sessions, .merged_prs] | map([.["7d"], .["28d"]])' <<<"$kpi"
-  assert_output '[[1,2],[2,3]]'
-  run jq -c '[keys[] | select(startswith("canary"))]' <<<"$kpi"
-  assert_output '[]'
-}
-
 @test "sizes: work minutes per row size from the item's row on its roadmap, calibrated at BENCH_SIZES_MIN, and cycle time per kind" {
   export ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROADMAP_CMD=roadmap-stub
