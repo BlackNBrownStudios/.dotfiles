@@ -25,6 +25,7 @@
 //! A worker runs this by name over ssh (`fleet-host-run <worker> store-sync-age ...`), so its flags,
 //! lines and exit codes are an interface every machine's copy shares.
 
+use crate::deploy::classify::strip_last;
 use crate::hosts;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -166,11 +167,6 @@ fn dirname(p: &str) -> String {
             d => d.into(),
         },
     }
-}
-
-/// bash's `${p%/*}`: the path up to its last slash, the whole of it when it has none.
-fn strip_last(p: &str) -> &str {
-    p.rfind('/').map_or(p, |i| &p[..i])
 }
 
 /// A COMPLETE line as `grep -E '^\[[0-9-]+ [0-9:]+\] \[[^]]*\] COMPLETE:'` matches it.
@@ -465,8 +461,6 @@ mod tests {
         assert_eq!(dirname("sync.log"), ".");
         assert_eq!(dirname("/sync.log"), "/");
         assert_eq!(dirname("a//b/"), "a");
-        assert_eq!(strip_last("/a/b/sync.log"), "/a/b");
-        assert_eq!(strip_last("sync.log"), "sync.log");
     }
 
     #[test]
