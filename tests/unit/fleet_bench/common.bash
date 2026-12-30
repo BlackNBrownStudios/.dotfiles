@@ -85,7 +85,7 @@ setup() {
 }
 
 # project_of_target <target> -> the project fleet-sessions would write on that row: the tmux session
-# without its server, window and -agent-N. A fixture standing in for resolve_project_name, which
+# without its server, window and -agent-N. A fixture standing in for `agent-core project name`, which
 # the sessions' own tests cover; fleet-bench only reads the field.
 project_of_target() { local p="${1#*/}"; p="${p%%:*}"; printf '%s' "${p%-agent-*}"; }
 

@@ -23,7 +23,7 @@ setup() {
   # Mirror the stow layout: the hook sources this by absolute $HOME path.
   mkdir -p "$HOME/.config/shared-hooks"
 
-  # resolve_project_name falls back to the basename, so the project is "alpha".
+  # `agent-core project name` falls back to the basename, so the project is "alpha".
   PROJECT="$SANDBOX/alpha"
   mkdir -p "$PROJECT"
   export CLAUDE_PROJECT_DIR="$PROJECT"

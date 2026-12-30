@@ -33,7 +33,7 @@ setup() {
   ln -s "$REPO_ROOT/.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"   # the hook reads the spin-down store through it
   export SETTINGS_OVERRIDES="$SANDBOX/overrides"
 
-  # resolve_project_name falls back to the basename, so the project is "alpha".
+  # `agent-core project name` falls back to the basename, so the project is "alpha".
   REPO="$SANDBOX/alpha"
   mkdir -p "$REPO"
   git -C "$REPO" init -q .
