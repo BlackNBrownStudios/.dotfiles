@@ -442,32 +442,31 @@ pub fn exited(
     false
 }
 
-/// Step the folder trust prompt: true when one is showing, after its next key (Enter on the
-/// selected Yes, else Down to it). The Yes line ends in the place's kind: "folder", or
-/// "repository" for a worktree whose main checkout was never trusted, which matched no prompt and
-/// left two worker starts on it for 15 hours (ar-12281).
-pub fn trust_step(env: &Env, server: &str, pane: &str) -> bool {
-    let screen = capture(server, pane);
+/// The key a trust prompt on `screen` takes next: Enter on a selected Yes, else Down to it; None
+/// when no trust prompt shows. The Yes line ends in the place's kind: "folder", or "repository"
+/// for a worktree whose main checkout was never trusted, which matched no prompt and left two
+/// worker starts on it for 15 hours (ar-12281).
+fn trust_key(screen: &str) -> Option<&'static str> {
     const YES: &str = "Yes, I trust this ";
     if !screen.contains(YES) {
-        return false;
-    }
-    if !leave_mode(&env.libs(), server, pane) {
-        return true;
+        return None;
     }
     let selected = screen.match_indices(YES).any(|(i, _)| {
         let before = screen[..i].trim_end_matches(' ');
         before.ends_with(TRUST_CURSOR)
     });
-    tmux_do(
-        server,
-        &[
-            "send-keys",
-            "-t",
-            pane,
-            if selected { "Enter" } else { "Down" },
-        ],
-    )
+    Some(if selected { "Enter" } else { "Down" })
+}
+
+/// Step the folder trust prompt: true when one is showing, after its next key (trust_key).
+pub fn trust_step(env: &Env, server: &str, pane: &str) -> bool {
+    let Some(key) = trust_key(&capture(server, pane)) else {
+        return false;
+    };
+    if !leave_mode(&env.libs(), server, pane) {
+        return true;
+    }
+    tmux_do(server, &["send-keys", "-t", pane, key])
 }
 
 /// Resumed, stepping through the folder trust prompt on the way: the same conversation already ran
@@ -629,6 +628,21 @@ pub fn shell_lines(shells: &[Shell], indent: &str) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
+
+    #[test]
+    fn trust_key_steps_the_folder_and_the_repository_wording_and_nothing_else() {
+        let folder = " Quick safety check: Is this a project you created or one you trust?\n \u{276f} No, exit\n   Yes, I trust this folder\n";
+        assert_eq!(trust_key(folder), Some("Down"));
+        let picked = " Quick safety check?\n   No, exit\n \u{276f} Yes, I trust this folder\n";
+        assert_eq!(trust_key(picked), Some("Enter"));
+        // the worktree wording (ar-12281): the main checkout was never trusted
+        let repo = " Trust this repository?\n /home/u/dev/freelance\n Opened from /home/u/.worktrees/freelance-agent-1\n \u{276f} No, exit\n   Yes, I trust this repository\n";
+        assert_eq!(trust_key(repo), Some("Down"));
+        let repo_picked = " Trust this repository?\n   No, exit\n \u{276f} Yes, I trust this repository\n";
+        assert_eq!(trust_key(repo_picked), Some("Enter"));
+        // NEGATIVE CONTROL: a ready claude shows no prompt and takes no key
+        assert_eq!(trust_key("  \u{23f5}\u{23f5} bypass permissions on (shift+tab to cycle)\n"), None);
+    }
 
     fn stat(root: &Path, pid: &str, comm: &str, ppid: &str) {
         write(

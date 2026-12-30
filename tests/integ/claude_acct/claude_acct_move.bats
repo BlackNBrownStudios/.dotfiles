@@ -134,11 +134,8 @@ case "$verb" in
         fi ;;
       # Down on the trust prompt moves its cursor from "No, exit" to "Yes"
       Down) touch "$FIX/down"
-        if grep -qF 'Yes, I trust this ' "$FIX/screen" 2>/dev/null; then
-          c=$(printf '\xe2\x9d\xaf')
-          sed -e "s/^ $c No, exit/   No, exit/" -e "s/^   Yes, I trust this / $c Yes, I trust this /" "$FIX/screen" > "$FIX/screen.down"
-          mv "$FIX/screen.down" "$FIX/screen"
-        fi ;;
+        grep -qF 'Yes, I trust this folder' "$FIX/screen" 2>/dev/null &&
+          printf ' Quick safety check: Is this a project you created or one you trust?\n   No, exit\n \xe2\x9d\xaf Yes, I trust this folder\n' > "$FIX/screen" ;;
       [0-9]) if [ "$last" = "$(cat "$FIX/bg-option" 2>/dev/null)" ]; then
                if [ -f "$FIX/exit-lag" ]; then cp "$FIX/exit-lag" "$FIX/exiting"; else end_claude; fi
              fi ;;
@@ -701,17 +698,6 @@ trust_prompt() {
   [ "$(grep -c 'send-keys -t =new-1: Enter' "$FIX/calls.log")" -eq 1 ]
   # Enter only after the redraw put the cursor on Yes
   [ "$(grep -n 'send-keys' "$FIX/calls.log" | awk 'NR<=1' | grep -c Down)" -eq 1 ]
-  grep -qF 'plan the thing' "$FIX/started"
-}
-
-@test "trust: a worktree's repository trust prompt gets Down, then Enter, and is ready (ar-12281)" {
-  printf ' Trust this repository?\n /home/u/dev/freelance\n Opened from /home/u/.worktrees/freelance-agent-1\n \xe2\x9d\xaf No, exit\n   Yes, I trust this repository\n' > "$FIX/screen"
-  printf 'plan the thing' > "$FIX/pending"
-  printf '  \xe2\x8f\xb5\xe2\x8f\xb5 bypass permissions on (shift+tab to cycle)\n' > "$FIX/ready"
-  run "$ACCT" trust lab =new-4: "bypass permissions on"
-  assert_success
-  [ "$(grep -c 'send-keys -t =new-4: Down' "$FIX/calls.log")" -eq 1 ]
-  [ "$(grep -c 'send-keys -t =new-4: Enter' "$FIX/calls.log")" -eq 1 ]
   grep -qF 'plan the thing' "$FIX/started"
 }
 
