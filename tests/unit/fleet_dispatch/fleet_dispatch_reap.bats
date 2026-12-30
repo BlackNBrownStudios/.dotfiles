@@ -597,12 +597,15 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_equal "$(agent-queue list --json --state queued,held | jq -r .slug)" ''
 }
 
+# The registry is compiled into the op (agent-core store.rs), so the store fails to resolve here the way it can
+# live: its directory cannot be made, a file where it goes.
 @test "reap queues no verify item when the evidence store does not resolve, never one with an empty brief (ar-9787)" {
   project game beta "$SANDBOX/repos/game"
   jq '.trackers.game += {code: "gm", lab: "bnb"}' "$DISPATCH_PROJECT_MAP" >"$SANDBOX/map.new" && mv "$SANDBOX/map.new" "$DISPATCH_PROJECT_MAP"
   epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3}]}]'
-  jq 'del(.stores.evidence)' "$REPO_ROOT/.config/agent-stores/stores.json" >"$SANDBOX/stores.json"
-  AGENT_STORES_REGISTRY="$SANDBOX/stores.json" run reconcile_epics
+  ev="${AGENT_STORE_DIR:-$HOME/.agent}/evidence"
+  mkdir -p "${ev%/*}" && rm -rf "$ev" && : >"$ev"
+  run reconcile_epics
   assert_failure
   assert_output --partial 'the evidence store did not resolve'
   assert_equal "$(agent-queue list --json --state queued,held | jq -r .slug)" ''
