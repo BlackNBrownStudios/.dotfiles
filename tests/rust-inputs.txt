@@ -64,6 +64,8 @@
 .local/src/fleet       .local/src/judge-eval/
 .local/src/fleet       .config/shared-hooks/project-name.sh
 .local/src/fleet       .local/lib/end-reasons.conf
+.local/src/fleet       tests/fixtures/fix-human-stamp.tsv
+.local/src/fleet       tests/fixtures/human-merges-pr.tsv
 .local/src/fleet       .local/lib/chain-kpis.conf
 .local/src/fleet       .local/lib/board-keys.sh
 .local/src/fleet       .local/lib/triage-routes.sh
