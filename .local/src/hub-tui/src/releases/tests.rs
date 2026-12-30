@@ -479,7 +479,16 @@ fn version_page(w: usize) -> String {
             app: "an-app-with-a-rather-long-name".into(),
             tag: "v0.5.4-an-app-with-a-rather-long-name3".into(),
             state: "green".into(),
-            cuts: 1,
+            page: Some(hub_core::release_page::Page {
+                project: "an-app-with-a-rather-long-name".into(),
+                tag: "v0.5.4-an-app-with-a-rather-long-name3".into(),
+                cuts: vec![hub_core::release_page::Cut {
+                    app: "an-app-with-a-rather-long-name".into(),
+                    tag: "v0.5.4-an-app-with-a-rather-long-name3".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
             ..Default::default()
         }],
         ..Default::default()
@@ -499,6 +508,7 @@ fn a_long_title_never_hides_the_names_on_a_version_page() {
             "a-title-that-runs",
             "an-app-with-a-rather",
             "v0.5.4-an-app",
+            "PIPELINES",
         ] {
             assert!(s.contains(n), "at {w} the page hides {n}: {s}");
         }

@@ -236,6 +236,7 @@ fn sample_channels() -> Vec<release_page::Channel> {
 /// A release's page with a cut stage, a tag stage, two channels and two cuts of 0.5.4.
 fn release_sample() -> release_page::Page {
     let cut = |tag: &str, state: &str, level: Level, wall_vs: &str| Cut {
+        app: "game".into(),
         tag: tag.into(),
         state: state.into(),
         level,
@@ -348,6 +349,24 @@ fn the_cuts_table_takes_its_own_view_keys() {
     assert_eq!(t.head.as_ref().unwrap().count.as_deref(), Some("1 of 2"));
 }
 
+/// tool's release of the same version: one cut, whose one workflow is its own.
+fn tool_release() -> release_page::Page {
+    release_page::Page {
+        project: "tool".into(),
+        tag: "v0.5.4-tool1".into(),
+        workflows: vec!["Publish".into()],
+        cuts: vec![Cut {
+            app: "tool".into(),
+            tag: "v0.5.4-tool1".into(),
+            state: "green".into(),
+            states: vec!["green".into()],
+            times: vec![Default::default()],
+            ..Cut::default()
+        }],
+        ..Default::default()
+    }
+}
+
 /// Version 0.5.4 of game: one done row with a merged PR, game red with two cuts, tool with one.
 fn version_sample() -> version_page::Page {
     version_page::Page {
@@ -379,12 +398,13 @@ fn version_sample() -> version_page::Page {
                 tag: "v0.5.4-game2".into(),
                 state: "red".into(),
                 level: Level::Bad,
-                cuts: 2,
+                page: Some(release_sample()),
                 ..Default::default()
             },
             AppRelease {
                 app: "tool".into(),
-                cuts: 1,
+                tag: "v0.5.4-tool1".into(),
+                page: Some(tool_release()),
                 ..Default::default()
             },
         ],
@@ -394,11 +414,11 @@ fn version_sample() -> version_page::Page {
 }
 
 #[test]
-fn a_version_page_says_its_rows_and_apps() {
+fn a_version_page_says_its_rows_apps_cuts_and_pipelines() {
     let v = version_sample();
     let p = version(&v, &HashMap::new());
     let ids: Vec<&str> = p.iter().map(|s| s.id).collect();
-    assert_eq!(ids, ["version", "rows", "apps"]);
+    assert_eq!(ids, ["version", "rows", "apps", "cuts", "pipelines"]);
     let h = p[0].head.as_ref().unwrap();
     assert_eq!(h.name.full(), "Version game 0.5.4");
     assert_eq!(h.says.as_ref().unwrap().full(), "cut, v0.5.4-game2 t10");
@@ -418,6 +438,37 @@ fn a_version_page_says_its_rows_and_apps() {
     );
     assert_eq!(cells(table(&p[2]), 0)[..3], ["game", "v0.5.4-game2", "red"]);
     assert_eq!(cells(table(&p[2]), 1)[5], "1", "each app counts its cuts");
+    let cuts = table(&p[3]);
+    let named: Vec<Vec<String>> = (0..3).map(|i| cells(cuts, i)[..2].to_vec()).collect();
+    assert_eq!(
+        named,
+        [
+            ["game", "v0.5.4-game2"],
+            ["game", "v0.5.4-game1"],
+            ["tool", "v0.5.4-tool1"]
+        ],
+        "every cut of every app"
+    );
+    assert_eq!(
+        cells(cuts, 2)[4],
+        "Publish green",
+        "a cut names its own app's workflows"
+    );
+    let heads: Vec<&str> = p[4]
+        .parts
+        .iter()
+        .filter_map(|x| match x {
+            Part::Table(t) => t.head.as_ref().map(|h| h.name.full()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(heads, ["game v0.5.4-game2", "tool v0.5.4-tool1"]);
+    let none = version(&version_page::Page::default(), &HashMap::new());
+    assert_eq!(
+        none.len(),
+        3,
+        "no app has a cut of it: no cuts, no pipeline"
+    );
 }
 
 #[test]
