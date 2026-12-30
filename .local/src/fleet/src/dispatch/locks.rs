@@ -544,6 +544,13 @@ fn file_hold(by: &str, path: &str) -> String {
     format!("file {path}, which {by} changes")
 }
 
+/// Who changes the file that a candidate's gate_wait (`waits on ` and a `file_hold`) names; None for
+/// any other wait.
+pub(super) fn file_changer(gate_wait: &str) -> Option<&str> {
+    let (_, by) = (gate_wait.strip_prefix("waits on file ")?).split_once(", which ")?;
+    by.strip_suffix(" changes")
+}
+
 /// The active items with each queued one that waits on a file given that wait as its `hold`, which the
 /// queue does not store: a lock is read from its holder's PR and worktree, and goes with them.
 pub fn hold_files(mut active: Vec<Value>) -> Vec<Value> {
@@ -852,6 +859,13 @@ mod tests {
     fn named(task: &str) -> Vec<String> {
         let it = Value::obj(vec![("task", Value::Str(task.into()))]);
         named_paths(&it).into_iter().collect()
+    }
+
+    #[test]
+    fn the_changer_of_a_file_is_read_back_from_the_wait_that_names_it() {
+        let wait = format!("waits on {}", file_hold("hc-1", "x/y.rs"));
+        assert_eq!(file_changer(&wait), Some("hc-1"));
+        assert_eq!(file_changer("after/gm-2: gm-2 is open"), None);
     }
 
     #[test]
