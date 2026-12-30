@@ -417,6 +417,8 @@ esac; exit 0'
   unset AGENT_CALLER_FAKE
   stub agent-ask 'echo other-session'
   approved_plan orphan gone-session '- [ ] P1 one, takes gm-5\n- [ ] P2 two (takes gm-6)\n- [ ] P3 three (takes gm-7)\n- [ ] P4 four (takes gm-5) (takes gm-8)\n- [ ] P5 five'
+  # its open phases' add queues no item here, so a filed plan is still an orphan the next pass ticks
+  stub agent-queue 'case "$1" in add) echo "held orphan-p1 -> game:gm-1"; exit 5 ;; esac; exit 0'
   row() { jq -cn --arg i "$1" --arg s "$2" --arg c "$3" --arg m "$4" --argjson p "$5" \
     '{project: "game", owner: "agent", id: $i, state: $s, closed: (if $c == "" then null else $c end), dup: null, marker: $m, prs: $p, text: "fix: x", tags: []}'; }
   { row gm-5 done 2026-12-20 'id:gm-5 done:2026-12-20 pr:o/r#12' '["o/r#12"]'
