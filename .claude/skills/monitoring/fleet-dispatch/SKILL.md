@@ -7,7 +7,7 @@ metadata:
   tags: [agents, fleet, dispatch, queue, board]
   system: [dispatch]
   reviewed: 2026-11-18
-  # An agent reopens a conversation only through start_resumed, which pins the model, target and park ledger.
+  # An agent reopens a conversation only through the start's resumed path (startrun.rs `resumed`), which pins the model, target and park ledger.
   # A headless claude -p --resume is a question, not a relaunch. The two rows share one wrapper list; change both.
   replaces:
     - match: |-
