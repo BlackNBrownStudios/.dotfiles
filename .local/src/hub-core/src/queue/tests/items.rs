@@ -518,10 +518,10 @@ fn candidates_type_the_snapshot_lines_in_rank_order() {
     let dir = std::env::temp_dir().join(format!("hub-cands-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let f = dir.join("candidates.jsonl");
-    let e = candidates(&f).unwrap_err();
+    let e = candidates_here(&f).unwrap_err();
     assert!(e.contains("next dispatch pass"), "no file yet: {e}");
     std::fs::write(&f, SUGGEST).unwrap();
-    let c = candidates(&f).unwrap();
+    let c = candidates_here(&f).unwrap();
     let now = chrono::Local::now();
     assert_eq!(
         c.as_of(now).len(),
@@ -546,7 +546,7 @@ fn candidates_type_the_snapshot_lines_in_rank_order() {
     assert_eq!(c[0].start_label(), "auto dispatch");
     assert_eq!(c[1].start_label(), "man held", "unjudged is not shown");
     std::fs::write(&f, "").unwrap();
-    let c = candidates(&f).unwrap();
+    let c = candidates_here(&f).unwrap();
     assert!(c.rows.is_empty(), "an empty snapshot is no rows");
     std::fs::remove_dir_all(&dir).unwrap();
 }

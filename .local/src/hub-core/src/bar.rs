@@ -307,17 +307,15 @@ impl Workers {
     }
 }
 
-/// Read the workers' snapshot at `path`.
-pub fn workers(path: &std::path::Path) -> Result<Workers, String> {
-    let body = std::fs::read_to_string(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => format!(
-            "no snapshot yet at {}, the next dispatch pass writes one",
-            path.display()
-        ),
-        _ => format!("{}: {e}", path.display()),
-    })?;
-    let mut w = Workers::parse(&body).map_err(|e| format!("{}: {e}", path.display()))?;
-    w.written = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+/// The workers' snapshot, `local` being this machine's path to it (`boards::dispatch_hosts_file`),
+/// read where it is current (`dispatch_snapshot::read`).
+pub fn workers(
+    run: &dyn crate::session_actions::Runner,
+    local: &std::path::Path,
+) -> Result<Workers, String> {
+    let b = crate::dispatch_snapshot::read(run, local)?;
+    let mut w = Workers::parse(&b.text).map_err(|e| format!("{}: {e}", b.source))?;
+    w.written = b.written;
     Ok(w)
 }
 
@@ -672,8 +670,8 @@ pub fn gather() -> Bar {
         &state,
         items,
         stats,
-        queue::candidates(&crate::boards::candidates_file()),
-        workers(&crate::boards::dispatch_hosts_file()),
+        queue::candidates(&System, &crate::boards::candidates_file()),
+        workers(&System, &crate::boards::dispatch_hosts_file()),
         &ChainReads {
             pipeline: crate::pipeline::read(),
             board: flow::Board::of(feed.as_ref()),
