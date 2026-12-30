@@ -664,7 +664,7 @@ mod tests {
         let sessions: Vec<crate::session_table::SessionRow> = vec![];
         let board = crate::tasks::Feed {
             totals: Some(Default::default()),
-            ..Default::default()
+            ..Default::default()..Reads::default()
         };
         let infra = crate::infra::Infra {
             ok: true,
