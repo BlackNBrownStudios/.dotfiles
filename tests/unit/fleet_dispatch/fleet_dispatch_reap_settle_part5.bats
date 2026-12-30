@@ -43,6 +43,26 @@ load 'common'
 }
 
 
+# ar-12084: db-1034 sat queued after ar-12305, a board row no item had: the return carries that as the row's own
+# #after/ gate (writers.rs after_gates), but the reap only knew live items with a row. NEGATIVE CONTROL: after an
+# id no board row has stays queued.
+@test "reap: a queued item held after an open board row no item has goes back to its row gated #after/ on it (ar-12084)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-9 '- [ ] the ninth part <!-- id:gm-9 -->'
+  row game agent gm-3 '- [/] the third part <!-- id:gm-3 -->'
+  agent-queue add --project game --slug onrow "work onrow" >/dev/null
+  agent-queue set onrow row=game:gm-3 after=gm-9 >/dev/null
+  agent-queue add --project game --slug lone "work lone" >/dev/null
+  agent-queue add --project game --slug onlone "work onlone" >/dev/null
+  agent-queue set onlone after=lone >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_reap
+  assert_success
+  assert_called 'tag --add after/gm-9 gm-3'
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-onrow.md)" end_reason)" returned
+  [ -n "$(qitem queued onlone)" ] || fail "onlone left the queue"
+}
+
 # ar-10197: the queue holds only work that can start now, so starved trips on a held item a row could carry.
 @test "starved: a queued item with a row held over the window trips the held branch, and so does one with no row, since no step moves it (ar-10197, ar-12146)" {
   project game beta "$SANDBOX/repos/game"
