@@ -654,6 +654,8 @@ impl Draw<'_> {
         let figure = match c.unit {
             Unit::Usd => agent_core::fmt::usd_est(max),
             Unit::Ms => format!("{max:.0} ms"),
+            Unit::Count => format!("{max:.0}"),
+            Unit::Hours => format!("{max:.0} h"),
             Unit::None => String::new(),
         };
         let axis = if row == height - 1 {

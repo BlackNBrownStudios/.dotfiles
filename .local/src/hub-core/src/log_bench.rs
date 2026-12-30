@@ -29,7 +29,7 @@ pub struct BenchSession {
 
 impl BenchSession {
     /// The row's words: the plan's name, else the plan, else the last part of the target.
-    fn what(&self) -> String {
+    pub fn what(&self) -> String {
         if !self.name.is_empty() {
             return self.name.full().to_string();
         }
