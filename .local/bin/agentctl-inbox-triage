@@ -640,7 +640,7 @@ triage_rust() {
   [ "$REASONS" = 0 ] || args+=(--reasons)
   args+=(${RETAG:+--retag "$RETAG"} ${ONLY:+--project "$ONLY"})
   notes inbox-triage "${args[@]}" --prompts "$PROMPTS/inbox-triage" --result "$res" || rc=$?
-  if [ ! -s "$res" ]; then rm -f -- "$res"; return "$rc"; fi
+  if [ ! -s "$res" ]; then rm -f -- "$res"; proof_why "notes inbox-triage exited $rc before its result"; pass_done 1 0 "the pass died (exit $rc)"; return 1; fi
   count="$(jq -r '.count' "$res")" && summary="$(jq -r '.summary' "$res")" || { rm -f -- "$res"; say "the pass's result did not read"; return 1; }
   while IFS= read -r why; do proof_why "$why"; done < <(jq -r '.whys[]' "$res")
   rm -f -- "$res"

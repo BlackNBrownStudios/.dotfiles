@@ -137,7 +137,7 @@ impl Pass {
             let (f, stop) = self.walk(&by_line(v), |s, b| s.priority_batch(p, lane, b, false));
             failed |= f;
             if stop {
-                return fleet::EX_TEMPFAIL;
+                return self.verdict(failed);
             }
         }
         self.verdict(failed)

@@ -90,7 +90,9 @@ impl Pass {
     /// A pass with `max` lines a call.
     fn with_max(a: &Args, max: i64) -> Result<Pass> {
         let cmd = std::env::var("INBOX_TRIAGE_CMD")
-            .unwrap_or_else(|_| format!("agentctl-run --agent {NAME}"));
+            .ok()
+            .filter(|c| !c.trim().is_empty())
+            .unwrap_or_else(|| format!("agentctl-run --agent {NAME}"));
         let prompts = match a.prompts.strip_prefix("~/") {
             Some(rest) => agent_core::session::home().join(rest),
             None => PathBuf::from(&a.prompts),

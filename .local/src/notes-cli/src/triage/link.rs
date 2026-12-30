@@ -314,7 +314,7 @@ impl Pass {
             self.report_item(&p);
             match self.link_project(&p, &rows, &epics, &systems) {
                 Ok(f) => failed |= f,
-                Err(true) => return fleet::EX_TEMPFAIL,
+                Err(true) => return self.verdict(failed),
                 Err(false) => failed = true,
             }
         }
