@@ -159,6 +159,18 @@ pub struct Ctl {
     /// The board row a backlog row's verbs write (Start, Sooner, Later, Priority, Drop).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub board: Option<BoardAt>,
+    /// The inbox line's triage verbs, worded and enabled by its shared description.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub intake: Vec<IntakeVerb>,
+}
+
+/// A triage control; the hubs supply its form and action-table execution.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct IntakeVerb {
+    pub key: &'static str,
+    pub label: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub off: Option<String>,
 }
 
 /// A board row as a board write finds it (profile, project, owner and its line), with the id a
@@ -191,6 +203,7 @@ impl Ctl {
             count: None,
             hold: None,
             board: None,
+            intake: vec![],
         }
     }
 }

@@ -1444,6 +1444,7 @@ pub mod items;
 pub mod lanes;
 mod mark;
 pub mod stats;
+pub mod inbox;
 mod strip;
 pub use strip::{stats, StageRow};
 #[cfg(test)]

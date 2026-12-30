@@ -1277,8 +1277,7 @@ mod tests {
 
     #[test]
     fn each_script_loads_once_and_page_js_before_the_tabs_that_register_its_controls() {
-        // A script listed twice redeclares its top-level consts and throws on every page; alerts.js
-        // adds to page.js's VIEW_CTL at load, so page.js comes first.
+        // A script listed twice redeclares its top-level consts; control registrations need VIEW_CTL.
         let srcs: Vec<&str> = INDEX
             .split("<script src=\"")
             .skip(1)
@@ -1293,7 +1292,9 @@ mod tests {
                 .position(|x| x.ends_with(s))
                 .unwrap_or_else(|| panic!("{s} not loaded"))
         };
-        assert!(at("/page.js") < at("/alerts.js"));
+        for script in ["/alerts.js", "/triage.js"] {
+            assert!(at("/page.js") < at(script), "page.js must precede {script}");
+        }
     }
 
     #[test]

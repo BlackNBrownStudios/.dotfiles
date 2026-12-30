@@ -78,6 +78,8 @@ Read from the lease holder's MQTT topics (`summary_dispatch`, `runner_fleet_disp
 
 ### Inbox controls
 
+Hub-core `flow/inbox.rs` describes the waiting panel: runner state, project switches, partial read errors, columns and triage control markers. `GET /api/tasks/inbox` sends those parts with the filtered task rows and their `detail`. The web draws them through `page.js`; the TUI draws the same parts through `pagedraw.rs`. Each hub retains its approvals and action-table execution.
+
 The inbox panel has Inbox and Dropped views. Edit changes a waiting line's words and preserves its details. Drop moves it into its store's `## Dropped` section with a reason. Dropped shows that saved section, including drops synced from another host; Restore returns a line to its original store. The selected view and its filters stay in the URL.
 
 `GET /api/intake/dropped` reads `notes outbox dropped --json`, `notes inbox dropped --json` (the captures) and each project's `inbox dropped --json` verb with its profile. The shared table uses the `d` query prefix. The read is cached for 60 seconds and cleared by outbox/settings events and intake writes. Failed sources show errors beside the rows that could be read.
@@ -86,6 +88,7 @@ Every write uses the existing action table: `outbox-edit`, `inbox-edit`, `outbox
 
 | Symptom | Check | Action |
 |---|---|---|
+| Waiting rows and controls disagree | Check the shared inbox description and the task rows in the same response | Reload; control targets must index that filtered page |
 | Edit or Restore says no line matches | Another writer changed or restored the displayed line | Reload the view and choose the current line |
 | Dropped lists a source error | The named CLI could not read that store | Run the shown command, fix its reported error, then reload |
 

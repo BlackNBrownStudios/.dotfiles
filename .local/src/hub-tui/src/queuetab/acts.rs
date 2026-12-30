@@ -194,18 +194,7 @@ fn outbox(l: &Line) -> bool {
     l.owner.is_none()
 }
 
-/// Why a kept answer cannot be changed on `l`: no sweep reads it, or no dry run kept one yet.
-pub fn unkept(l: &Line) -> Option<String> {
-    if l.off {
-        return Some(format!(
-            "{}: no sweep reads it",
-            l.held.as_ref().map_or("inbox off", |h| h.full())
-        ));
-    }
-    l.hash
-        .is_none()
-        .then(|| "no kept answer yet: Propose keeps one".into())
-}
+pub use hub_core::flow::inbox::unkept;
 
 /// An inbox line's triage, then the inbox's own Propose, Apply and switches. The line's File
 /// as, Dup of, Skip and To sheet change its kept answer (`intake-change`), Move routes an outbox
@@ -252,63 +241,69 @@ pub fn inbox(r: &Review, l: Option<&Line>, approved: &BTreeSet<String>) -> Menu 
 }
 
 fn line(r: &Review, l: &Line) -> Vec<Entry> {
-    let hash = l.hash.as_deref().unwrap_or_default();
-    let change = |label: &str, kv: &[(&str, &str)], fields: Vec<Field>| {
-        let mut a = vec![("target", hash)];
-        a.extend_from_slice(kv);
-        row("intake-change", &a).map(|mut e| {
-            e.label = label.into();
-            e.fields = fields;
-            match unkept(l) {
-                Some(why) => e.off(why),
-                None => e,
-            }
+    hub_core::flow::inbox::controls(l)
+        .into_iter()
+        .filter_map(|v| {
+            let mut e = line_entry(r, l, v.key)?;
+            e.label = v.label.into();
+            e.off = v.off;
+            Some(e)
         })
-    };
-    let rows = Field {
-        value: l.written().to_string(),
-        ..Field::new("rows", "rows to file", true)
-    };
-    let mut out: Vec<Entry> = [
-        change("File as", &[("action", "file")], vec![rows]),
-        change(
-            "Dup of",
-            &[("action", "dup")],
-            vec![Field::new("id", "the row it duplicates", true)],
+        .collect()
+}
+
+fn line_entry(r: &Review, l: &Line, verb: &str) -> Option<Entry> {
+    let hash = l.hash.as_deref().unwrap_or_default();
+    let (action, fields) = match verb {
+        "file" => (
+            "file",
+            vec![Field {
+                value: l.written().into(),
+                ..Field::new("rows", "rows to file", true)
+            }],
         ),
-        change(
-            "Skip",
-            &[("action", "skip")],
-            vec![Field::new("why", "why", true)],
-        ),
-        change("To sheet", &[("action", "file"), ("lane", "human")], vec![]),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    if outbox(l) {
-        out.extend(row("outbox-move", &[("target", &l.raw_line)]).map(|mut e| {
+        "dup" => ("dup", vec![Field::new("id", "the row it duplicates", true)]),
+        "skip" => ("skip", vec![Field::new("why", "why", true)]),
+        "sheet" => ("file", vec![]),
+        "move" => {
+            let mut e = row("outbox-move", &[("target", &l.raw_line)])?;
             e.fields = vec![Field::new(
                 "project",
                 format!("project ({})", r.projects.join(" ")),
                 true,
             )];
-            if l.off {
-                e = e.off(l.held.as_ref().map_or("inbox off", |h| h.full()));
-            }
-            e
-        }));
-        out.extend(row("outbox-drop", &[("target", &l.raw_line)]));
-    } else {
-        let owner = l.owner.as_deref().unwrap_or_default();
-        let at = [
-            ("target", l.raw_line.as_str()),
-            ("project", &l.from),
-            ("owner", owner),
-        ];
-        out.extend(row("inbox-drop", &at));
+            return Some(e);
+        }
+        "edit" | "drop" => return line_write(l, verb),
+        _ => return None,
+    };
+    let mut kv = vec![("target", hash), ("action", action)];
+    if verb == "sheet" {
+        kv.push(("lane", "human"));
     }
-    out
+    let mut e = row("intake-change", &kv)?;
+    e.fields = fields;
+    Some(e)
+}
+
+fn line_write(l: &Line, verb: &str) -> Option<Entry> {
+    let store = if outbox(l) { "outbox" } else { "inbox" };
+    let mut kv = vec![("target", l.raw_line.as_str())];
+    if !outbox(l) {
+        kv.extend([
+            ("project", l.from.as_str()),
+            ("owner", l.owner.as_deref().unwrap_or_default()),
+            ("profile", l.profile.as_str()),
+        ]);
+    }
+    let mut e = row(&format!("{store}-{verb}"), &kv)?;
+    if verb == "edit" {
+        e.fields = vec![Field {
+            value: l.written().into(),
+            ..Field::new("to", "line", true)
+        }];
+    }
+    Some(e)
 }
 
 /// A rail stage's switch, as agent-web's rail flips it: a running or gate-paused one holds for
@@ -521,11 +516,12 @@ mod tests {
         assert_eq!(
             names(&m),
             [
-                "File as",
-                "Dup of",
-                "Skip",
+                "File as...",
+                "Dup of...",
+                "Skip: why",
                 "To sheet",
-                "Move",
+                "Move to...",
+                "Edit",
                 "Drop",
                 "Propose",
                 "Apply 0 approved",
@@ -537,7 +533,7 @@ mod tests {
             "File as starts from the line"
         );
         assert!(
-            m.entries[7].off.is_some(),
+            m.entries[8].off.is_some(),
             "nothing approved, nothing to apply"
         );
         let unread = waiting("lab", Some("human"), None, false);
