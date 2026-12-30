@@ -126,7 +126,6 @@ struct LaneShown<'a> {
     pinned: bool,
     /// The lane's finished runs, newest first, for its picker.
     runs: &'a [&'a PickRun],
-    totals: Totals,
     fold: Option<String>,
     /// Why a run left nothing to list when that is not a fault (no artifacts).
     note: Option<String>,
@@ -233,6 +232,7 @@ fn render(r: &Read, q: &Query) -> String {
     let page = q.tpg.parse().unwrap_or(1);
     let mut union: Vec<Suite> = vec![];
     let mut lanes = vec![];
+    let among = r.lanes.len() > 1;
     for l in &r.lanes {
         let applied = match (l.run, &l.loaded) {
             (Some(run), Some(ld)) => Some(applied(r.builds, &run.repo, ld)),
@@ -249,7 +249,6 @@ fn render(r: &Read, q: &Query) -> String {
         table.facets.clear();
         let errors = lane_errors(l);
         let note = l.loaded.as_ref().and_then(|a| a.note_words());
-        let among = r.lanes.len() > 1;
         let table = lane_table(
             l.workflow,
             l.run.map(|p| p.id),
@@ -263,7 +262,6 @@ fn render(r: &Read, q: &Query) -> String {
             run: l.run,
             pinned: l.pinned,
             runs: l.runs,
-            totals,
             fold,
             note,
             errors,

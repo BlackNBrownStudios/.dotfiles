@@ -122,7 +122,7 @@ fn the_plain_view_lists_every_suite_and_says_what_the_run_found() {
     let v = body(Some(&red()), Query::default());
     assert_eq!(lane(&v)["table"]["rows"].as_array().unwrap().len(), 3);
     assert_eq!(lane(&v)["fold"], serde_json::Value::Null);
-    assert_eq!(lane(&v)["totals"]["failed_suites"], 1);
+    assert_eq!(lane(&v)["table"]["head"]["tone"], "bad");
     assert_eq!(v["totals"]["failed_suites"], 1);
     assert_eq!(lane(&v)["runs"].as_array().unwrap().len(), 2);
     assert_eq!(v["stale_after"], STALE_SECS);

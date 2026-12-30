@@ -16,7 +16,7 @@ pub const PRE: &str = "t";
 
 /// A lane's workflow as its head names it: the file without `.github/workflows/` or `.yml`.
 pub fn lane_name(workflow: &str) -> &str {
-    let file = workflow.rsplit('/').next().unwrap_or(workflow);
+    let file = agent_core::caller::base(workflow);
     file.strip_suffix(".yml")
         .or_else(|| file.strip_suffix(".yaml"))
         .unwrap_or(file)
