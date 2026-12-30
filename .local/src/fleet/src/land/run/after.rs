@@ -96,6 +96,22 @@ impl Mode {
     }
 }
 
+/// The `agent-queue add` words every step's add starts with.
+fn add_args<'a>(project: &'a str, from: &'a str, slug: &'a str, tags: &'a str) -> Vec<&'a str> {
+    let p = [
+        "add",
+        "--project",
+        project,
+        "--priority",
+        "high",
+        "--from",
+        from,
+    ];
+    let mut a = p.to_vec();
+    a.extend(["--slug", slug, "--tags", tags]);
+    a
+}
+
 /// The board gate of an item hold (body::at_hold): `#at/<date>/<HHMM>` for `at:<date>T<HH:MM>`, `#at/<HHMM>` for a
 /// time of day `at:<HH:MM>`, None for no hold.
 fn at_gate(at: &str) -> Option<String> {
@@ -648,19 +664,7 @@ impl Land {
             after,
         };
         let r = loop {
-            let mut args = vec![
-                "add",
-                "--project",
-                project,
-                "--priority",
-                "high",
-                "--from",
-                &from,
-                "--slug",
-                &slug,
-                "--tags",
-                &tags,
-            ];
+            let mut args = add_args(project, &from, &slug, &tags);
             args.extend(mode.flags());
             args.push(&text);
             let r = self.c.aq(&args);
@@ -679,15 +683,27 @@ impl Land {
                 println!("{label}: {slug} already queued: {step}");
                 return true;
             }
-            // ar-10744: a host whose stowed confs lag a runner conf that just merged; the step is kept as a row
-            _ if label == "deploy" && last(&r).starts_with("agent-queue: --run ") => {
-                eprintln!("{label}: warning: {slug} refused for its runner: {}", last(&r));
-                let at = tags.split_whitespace().find(|w| w.starts_with("at:"));
-                self.deploy_row(project, at.unwrap_or(""), &step, "a job the queue refused for its runner");
-            }
+            _ if label == "deploy" && self.runner_row(project, &tags, &step, &slug, &last(&r)) => {}
             _ => eprintln!("{label}: not added ({}): agent-queue add --project {project} --priority high --from {from} --slug {slug} --tags '{tags}'{} '{title}'", last(&r), mode.shown()),
         }
         r.rc == 0
+    }
+
+    /// A deploy step's job the queue refused for its runner, L its last line, kept as an outbox row: ar-10744, a host
+    /// whose stowed confs lag a runner conf that just merged. False for any other refusal.
+    fn runner_row(&self, project: &str, tags: &str, step: &str, slug: &str, l: &str) -> bool {
+        if !l.starts_with("agent-queue: --run ") {
+            return false;
+        }
+        eprintln!("deploy: warning: {slug} refused for its runner: {l}");
+        let at = tags.split_whitespace().find(|w| w.starts_with("at:"));
+        self.deploy_row(
+            project,
+            at.unwrap_or(""),
+            step,
+            "a job the queue refused for its runner",
+        );
+        true
     }
 
     /// The command each changed role is applied with, from the repo's own ROLE_TARGETS_FILE at the merge, run over an
