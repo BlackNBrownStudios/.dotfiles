@@ -52,7 +52,7 @@ jobs:
     name: skill lint
     runs-on: ${{ fromJSON((startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '"')) && inputs.runs-on || toJSON(inputs.runs-on)) }}
     # build adds a cold dev build of skill-drift. measured: 73 s at 4 jobs plus a 4 s crate fetch on hp-victus
-    # (2026-12-30, at 167651ff); a hosted 4-vCPU runner is slower and installs the pinned toolchain first, so 10.
+    # (2026-12-30, at 167651ff); a hosted 4-vCPU runner is slower and pulls the rust image first, so 10.
     timeout-minutes: ${{ inputs.fronts == 'build' && 10 || 5 }}
     steps:
       # Before the sparse checkout: on a Unity slot it sets the warm tree's untracked state aside and the
@@ -135,16 +135,17 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # fleet's build reads files across the tree (build.rs, include_str!), so the sparse checkout is lifted
       # whole rather than listing them. The dev profile: a release build of the fleet lib is several times longer.
-      - name: skill-drift (built on the runner)
+      # The toolchain is the official rust image at tests/rust-toolchain, run in docker, so the runner itself
+      # installs nothing (ci_gate.bats). Its gcc covers the cc crate, the build's one native dependency.
+      - name: skill-drift (built in the rust image)
         if: inputs.fronts == 'build'
         working-directory: .skill-lint
-        env:
-          CARGO_INCREMENTAL: "0"
         run: |
           git sparse-checkout disable
           toolchain=$(cat tests/rust-toolchain)
-          rustup toolchain install "$toolchain" --profile minimal
-          cargo "+$toolchain" build --locked --manifest-path .local/src/fleet/Cargo.toml --bin skill-drift
+          docker run --rm --user "$(id -u):$(id -g)" -e CARGO_HOME=/tmp/cargo -e CARGO_INCREMENTAL=0 \
+            -v "$PWD:/src" -w /src "rust:$toolchain" \
+            cargo build --locked --manifest-path .local/src/fleet/Cargo.toml --bin skill-drift
           mkdir -p .local/src/target/release
           cp .local/src/target/debug/skill-drift .local/src/target/release/skill-drift
       - name: Say an unknown fronts value
