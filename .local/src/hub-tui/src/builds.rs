@@ -1,32 +1,20 @@
 //! The CI runs table: Infra's CI runs (every run of the last 30 days from
-//! `hub_core::builds::read`), on the shared data table (`datatable`), with the selected run's detail
-//! (header, jobs and their cost, from `hub_core::builds::detail`) and failed-job log under it,
-//! both read when the row is opened. Each workflow's usual time is Infra's Pipelines
-//! (`pipetab`); money is Costs', not this table's. The
-//! quarantine rides the same read and is drawn in Infra's Tests section (`quarantine`).
+//! `hub_core::builds::read`), as `hub_core::builds::runs_page` describes them (the page agent-web
+//! draws too) on the shared data table (`datatable`), with the selected run's page
+//! (`hub_core::builds::run_sections`) and failed-job log under it, both read when the row is
+//! opened. Each workflow's usual time is Infra's Pipelines (`pipetab`); money is Costs', not this
+//! table's. The quarantine rides the same read and is drawn in Infra's Tests section
+//! (`quarantine`).
 
-use hub_core::builds::{self, Builds, Run, RunKey, Scope, KEEP_DAYS};
-use hub_core::display::Shown;
+use hub_core::builds::{self, Builds, Run, RunKey, Scope};
 use hub_core::quarantine;
-use hub_core::releases::Level;
-use hub_core::run_detail::{JobRow, RunDetail};
-use hub_core::run_page::Page;
-use ratatui::style::Style;
+use hub_core::run_detail::RunDetail;
 use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
-use crate::fit::{cell, Cell, Table};
-use crate::fmt::{clock, Palette};
+use crate::fmt::Palette;
 use crate::jobs::LogPane;
-use agent_core::fmt::dur_secs;
-
-/// `Run::COLUMNS` in capitals, in its order, the sort mark placed by that index. `forge`, `event`,
-/// `title`, `id`, `pr` and `cost` filter without a column: the log pane's heading says what they
-/// would, and the opened run draws its cost.
-const HEADER: [&str; 11] = [
-    "STARTED", "STATE", "REPO", "WORKFLOW", "CLASS", "BRANCH", "TOOK", "USUAL", "ETA", "OWNER",
-    "RELEASE",
-];
+use crate::pagedraw::Draw;
 
 #[derive(Default)]
 pub struct BuildsView {
@@ -38,7 +26,13 @@ pub struct BuildsView {
     pub detail: Option<DetailPane>,
 }
 
-use crate::releases::level;
+/// The runs page drawn for the terminal: the lines over the list (the head, what it could not read,
+/// the class totals, the view's chips and what the cap left out) and the list (its header, then a
+/// line per row).
+pub struct Drawn {
+    pub top: Vec<Line<'static>>,
+    pub list: Vec<Line<'static>>,
+}
 
 impl BuildsView {
     /// The scope's rows the query and chip keep, in its sort or the ledger's newest-first order.
@@ -62,72 +56,45 @@ impl BuildsView {
         self.table.reselect(&rows, id, |r, id| r.key() == *id);
     }
 
-    /// The section's heading (`title`) with how the runs divide, the view and what stopped a
-    /// read.
-    pub fn status(&self, title: &str, b: &Builds, p: Palette, now: i64) -> Vec<Line<'static>> {
-        let s = b.scoped(Scope::All);
-        let mut head = vec![
-            Span::styled(format!("{title}  "), p.head()),
-            Span::styled(s.summary(), level(s.counts.level(), p)),
-        ];
-        if b.stale(now) {
-            head.push(Span::styled(
-                format!(
-                    "  ledger older than {}",
-                    dur_secs(builds::STALE_SECS as f64)
-                ),
-                p.warn(),
-            ));
-        }
-        let (shown, more) = builds::cap(
-            self.table
-                .view
-                .apply(&s.rows)
-                .into_iter()
-                .copied()
-                .collect(),
-        );
-        let mut spans = self.table.status(&s.rows, p);
-        spans.push(Span::styled(
-            format!("    {} of {}", shown.len(), s.rows.len()),
-            p.dim(),
-        ));
-        if more > 0 {
-            spans.push(Span::styled(
-                format!(" ({more} older: narrow with /)"),
-                p.dim(),
-            ));
-        }
-        let mut out = vec![Line::from(head), Line::from(spans)];
-        if let Some(l) = class_totals_line(&b.class_totals) {
-            out.push(Line::styled(l, p.dim()));
-        }
-        if !s.errors.is_empty() {
-            out.push(Line::styled(
-                format!(
-                    "unread: {}",
-                    s.errors
-                        .iter()
-                        .map(hub_core::display::Shown::text)
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                ),
-                p.warn(),
-            ));
-        }
-        out
-    }
-
-    /// The table: a header line, then one line per shown run. `sel` marks the selected row.
-    pub fn table(
+    /// The page in `w` columns under `title`; `sel` marks the selected row.
+    pub fn drawn(
         &self,
+        title: &str,
         b: &Builds,
         p: Palette,
         w: usize,
         sel: bool,
         now: i64,
-    ) -> Vec<Line<'static>> {
-        self.lines(b, self.shown(b), p, w, sel, now)
+    ) -> Drawn {
+        let (kept, summary) = self.table.view.summary(&b.rows);
+        let (rows, more) = builds::cap(kept.into_iter().collect());
+        let shown = rows.len();
+        let d = Draw::plain(p, w);
+        let mut out = Drawn {
+            top: vec![],
+            list: vec![],
+        };
+        let mut older: Option<String> = None;
+        for sec in builds::runs_page(b, Scope::All, &rows, summary, more, title, now) {
+            if let Some(t) = d.around(&sec, &mut out.top) {
+                older = t.more.as_ref().map(|m| m.text().to_string());
+                out.list = d.own_grid(t);
+            }
+        }
+        let mut chips = self.table.status(&b.rows, p);
+        if let Some(m) = &older {
+            chips.push(Span::styled(format!("    {m}"), p.dim()));
+        }
+        out.top.push(Line::from(chips));
+        // A view that hides every row says which keys bring them back.
+        if let (0, false, Some(l)) = (shown, b.rows.is_empty(), out.list.first_mut()) {
+            l.spans
+                .push(Span::styled("  (/ query, f state, x clears)", p.dim()));
+        }
+        if sel && shown > 0 {
+            self.table.style(&mut out.list, p);
+        }
+        out
     }
 
     /// The first `n` shown runs as the table draws them, fitted to those rows only, and how
@@ -140,59 +107,21 @@ impl BuildsView {
         w: usize,
         now: i64,
     ) -> (Vec<Line<'static>>, usize) {
-        let mut rows = self.kept(b);
-        let all = rows.len();
-        rows.truncate(n);
-        (self.lines(b, rows, p, w, false, now), all)
+        let (kept, summary) = self.table.view.summary(&b.rows);
+        let all = kept.len();
+        let rows: Vec<&Run> = kept.into_iter().take(n).collect();
+        let sections = builds::runs_page(b, Scope::All, &rows, summary, 0, "", now);
+        let d = Draw::plain(p, w);
+        let list = sections
+            .iter()
+            .flat_map(|s| s.parts.iter())
+            .find_map(|part| match part {
+                hub_core::view::Part::Table(t) if t.pre.is_empty() => Some(d.own_grid(t)),
+                _ => None,
+            })
+            .unwrap_or_default();
+        (list, all)
     }
-
-    fn lines(
-        &self,
-        b: &Builds,
-        rows: Vec<&Run>,
-        p: Palette,
-        w: usize,
-        sel: bool,
-        now: i64,
-    ) -> Vec<Line<'static>> {
-        if rows.is_empty() {
-            return vec![Line::styled(
-                if b.rows.is_empty() {
-                    "no runs in the ledger"
-                } else {
-                    "no run matches (/ query, f state, x clears)"
-                },
-                p.dim(),
-            )];
-        }
-        let mut out = Table {
-            header: HEADER.to_vec(),
-            rows: rows.iter().map(|r| run_row(r, p, now)).collect(),
-            keep: vec![1, 2, 3, 0, 6, 8, 7, 10, 9, 4, 5],
-            flex: Some(5),
-            flexmin: 10,
-            right: vec![6, 7, 8],
-            cap: vec![(2, 24), (3, 28), (4, 12), (9, 16), (10, 16)],
-            mark: self.table.mark::<Run>().filter(|(i, _)| *i < HEADER.len()),
-            ..Default::default()
-        }
-        .fit(w, p.head());
-        if sel {
-            self.table.style(&mut out, p);
-        }
-        out
-    }
-}
-
-/// `30 days by class: gate: 12 runs, 4.2h, $3.10; full: 3 runs, 9.0h, 540m no rate`: where the runner time
-/// and money go (`hub_core::builds::class_totals`); none until a run's jobs have minutes.
-fn class_totals_line(t: &[builds::ClassTotal]) -> Option<String> {
-    let parts: Vec<String> = t
-        .iter()
-        .filter(|c| c.month.fetched > 0)
-        .map(|c| format!("{}: {}", c.class, c.month.says.text()))
-        .collect();
-    (!parts.is_empty()).then(|| format!("{KEEP_DAYS} days by class: {}", parts.join("; ")))
 }
 
 /// What the log pane is headed with: the run, its branch and the session working on it.
@@ -211,307 +140,37 @@ pub struct DetailPane {
     pub top: usize,
 }
 
-const JOB_HEADER: [&str; 6] = ["JOB", "CLASS", "WAIT", "TOOK", "COST", "RUNNER"];
-
-/// The opened run as the pane draws it: its title, header, then one line per job, every job
-/// (none capped), with its steps under a job that failed or took longest.
-/// Why the run's jobs may be missing, drawn in warning colour; none once they are complete.
-fn coverage_line(d: &RunDetail, p: Palette) -> Option<Line<'static>> {
-    (d.coverage_state != "complete")
-        .then(|| Line::styled(format!("  {}", d.coverage_text.full()), p.warn()))
-}
-
-pub fn detail_lines(d: &RunDetail, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![Line::styled(d.title.text().to_string(), p.head())];
-    // The header breaks between its parts rather than run past the pane.
-    let mut line = String::new();
-    for part in d.header.full().split(" | ") {
-        if !line.is_empty() && 2 + line.len() + 3 + part.len() > w {
-            out.push(Line::styled(format!("  {line}"), p.dim()));
-            line.clear();
-        }
-        if !line.is_empty() {
-            line.push_str(" | ");
-        }
-        line.push_str(part);
-    }
-    out.push(Line::styled(format!("  {line}"), p.dim()));
-    out.extend(coverage_line(d, p));
-    if let Some(page) = &d.page {
-        page_head(&mut out, page, p, w);
-    }
-    if let Some(page) = &d.page {
-        out.push(Line::styled("Jobs", p.head()));
-        page_stages(&mut out, page, p, w);
-    }
-    if d.jobs.is_empty() {
-        if let Some(page) = &d.page {
-            page_artifacts(&mut out, page, p, w);
-            page_chain(&mut out, page, p, w);
-        }
-        return out;
-    }
-    let longest = d.jobs.iter().filter_map(|j| j.took).max();
-    let table = job_table(&d.jobs, p, w);
-    let mut it = table.into_iter();
-    if let Some(h) = it.next() {
-        out.push(indent(h));
-    }
-    for (j, line) in d.jobs.iter().zip(it) {
-        out.push(indent(line));
-        let failed = !matches!(j.result.as_str(), "" | "success" | "skipped");
-        if !j.steps_text.is_empty() && (failed || (j.took.is_some() && j.took == longest)) {
-            out.push(Line::styled(
-                format!("    > steps: {}", j.steps_text.full()),
-                p.dim(),
-            ));
-        }
-    }
-    if d.attempts.len() > 1 {
-        let a: Vec<String> = d.attempts.iter().map(u32::to_string).collect();
-        out.push(Line::styled(
-            format!("  attempts {}", a.join(", ")),
-            p.dim(),
-        ));
-    }
-    if let Some(page) = &d.page {
-        page_artifacts(&mut out, page, p, w);
-        page_chain(&mut out, page, p, w);
+/// The opened run as the pane draws it: the sections hub-core describes for it
+/// (`hub_core::builds::run_sections`), every job and every stage (none capped).
+pub fn detail_lines(r: &Run, d: &RunDetail, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let jobs: Vec<&hub_core::run_detail::JobRow> = d.jobs.iter().collect();
+    let draw = Draw {
+        fold: usize::MAX,
+        ..Draw::plain(p, w)
+    };
+    let mut out = vec![];
+    for sec in builds::run_sections(r, d, &jobs, None) {
+        draw.section(&sec, &mut out);
     }
     out
 }
 
-/// The jobs as a fitted table: header first, then one line per job.
-fn job_table(jobs: &[JobRow], p: Palette, w: usize) -> Vec<Line<'static>> {
-    let rows: Vec<Vec<Cell>> = jobs
-        .iter()
-        .map(|j| {
-            let name = match j.result.as_str() {
-                "" | "success" | "skipped" => j.job.clone().into(),
-                _ => cell(j.job.clone(), p.bad()),
-            };
-            vec![
-                name,
-                j.class.clone().into(),
-                j.wait_text.full().to_string().into(),
-                j.took_text.full().to_string().into(),
-                j.cost_text.full().to_string().into(),
-                j.runner.clone().into(),
-            ]
-        })
-        .collect();
-    // The runner, last, takes what the others leave.
-    let w = w.saturating_sub(2);
-    let widest = |j: usize, cap: usize| {
-        rows.iter()
-            .map(|r: &Vec<Cell>| crate::fit::len(&r[j].text))
-            .chain([JOB_HEADER[j].len()])
-            .max()
-            .unwrap_or(0)
-            .min(cap)
-    };
-    let others: usize = [(0, 18), (1, 16), (2, 6), (3, 6), (4, 20)]
-        .iter()
-        .map(|&(j, cap)| widest(j, cap) + 2)
-        .sum();
-    Table {
-        header: JOB_HEADER.to_vec(),
-        rows,
-        keep: vec![0, 3, 2, 4, 1, 5],
-        right: vec![2, 3, 4],
-        cap: vec![
-            (0, 18),
-            (1, 16),
-            (2, 6),
-            (3, 6),
-            (4, 20),
-            (5, w.saturating_sub(others).clamp(8, 40)),
-        ],
-        ..Default::default()
-    }
-    .fit(w, p.head())
-}
-
-/// One line of a section, clipped to the pane so a long subject or message never wraps.
-fn row(out: &mut Vec<Line<'static>>, text: String, style: Style, w: usize) {
-    out.push(crate::fit::clip_line(
-        Line::styled(format!("  {text}"), style),
-        w,
-    ));
-}
-
-/// The page's Changes and Tests sections: the run page standard's second and third (dashboards.md).
-fn page_head(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
-    let c = &page.changes;
-    out.push(Line::styled(
-        if c.since.is_empty() {
-            "Changes".to_string()
-        } else {
-            format!("Changes since {}", c.since)
-        },
-        p.head(),
-    ));
-    if !c.note.is_empty() {
-        row(out, c.note.full().to_string(), p.dim(), w);
-    }
-    for k in &c.commits {
-        let pr = k.pr.map(|n| format!(" (#{n})")).unwrap_or_default();
-        row(
-            out,
-            format!("{}{pr} {}", k.sha, k.subject.full()),
-            Style::default(),
-            w,
-        );
-    }
-    if c.more > 0 {
-        row(out, format!("and {} more commits", c.more), p.dim(), w);
-    }
-    for pr in c.prs.iter().filter(|pr| !pr.title.is_empty()) {
-        row(
-            out,
-            format!("PR #{} {}", pr.number, pr.title.full()),
-            p.dim(),
-            w,
-        );
-    }
-    let t = &page.tests;
-    out.push(Line::styled("Tests", p.head()));
-    if !t.note.is_empty() {
-        row(out, t.note.full().to_string(), p.dim(), w);
-    }
-    if !t.says.is_empty() {
-        let broken = t.totals.as_ref().is_some_and(|x| x.failed > 0);
-        let style = if broken { p.bad() } else { Style::default() };
-        row(out, t.says.full().to_string(), style, w);
-    }
-    for f in &t.failed {
-        let tag = match (f.quarantined, f.new) {
-            (true, _) => "quarantined ",
-            (_, true) => "NEW ",
-            _ => "",
-        };
-        row(
-            out,
-            format!("{tag}{} {} {}", f.tier, f.suite, f.test),
-            p.bad(),
-            w,
-        );
-        if !f.message.is_empty() {
-            row(out, format!("  {}", f.message.full()), p.dim(), w);
-        }
-    }
-    if t.more > 0 {
-        row(out, format!("and {} more failed", t.more), p.dim(), w);
-    }
-    if !t.compared.is_empty() {
-        row(out, t.compared.full().to_string(), p.dim(), w);
-    }
-    for e in &t.errors {
-        row(out, e.full().to_string(), p.warn(), w);
-    }
-}
-
-/// The staged graph: a line per stage, its jobs left to right with their state and time.
-fn page_stages(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
-    let s = &page.stages;
-    if !s.note.is_empty() {
-        row(out, s.note.full().to_string(), p.warn(), w);
-    }
-    for col in &s.columns {
-        let jobs: Vec<String> = col
-            .jobs
-            .iter()
-            .map(|j| {
-                let step = if j.step.is_empty() {
-                    String::new()
-                } else {
-                    format!(" at {}", j.step)
-                };
-                format!("{} {} {}{step}", j.job, j.state, j.took_text.full())
-            })
-            .collect();
-        let bad = col.jobs.iter().any(|j| j.state == "red");
-        row(
-            out,
-            format!("{}: {}", col.label.full(), jobs.join(", ")),
-            if bad { p.bad() } else { Style::default() },
-            w,
-        );
-    }
-}
-
-/// The Artifacts section: what a build run built, live ones first, an expired one dim.
-fn page_artifacts(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
-    let a = &page.artifacts;
-    out.push(Line::styled("Artifacts", p.head()));
-    if !a.note.is_empty() {
-        row(out, a.note.full().to_string(), p.dim(), w);
-    }
-    if !a.says.is_empty() {
-        row(out, a.says.full().to_string(), Style::default(), w);
-    }
-    for x in &a.items {
-        let when = if x.expired {
-            " expired".to_string()
-        } else {
-            x.expires
-                .get(..10)
-                .map(|d| format!(" until {d}"))
-                .unwrap_or_default()
-        };
-        row(
-            out,
-            format!("{} {} {}{when}", x.artifact, x.size_text.full(), x.source),
-            if x.expired { p.dim() } else { Style::default() },
-            w,
-        );
-    }
-    for e in &a.errors {
-        row(out, e.full().to_string(), p.warn(), w);
-    }
-}
-
-/// The Chain section: what started the run, the release it fed and where that reached.
-fn page_chain(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
-    let c = &page.chain;
-    out.push(Line::styled("Chain", p.head()));
-    row(out, format!("started by {}", c.event), Style::default(), w);
-    if let Some(u) = &c.upstream {
-        row(out, format!("after {}", u.text.full()), Style::default(), w);
-    }
-    if let Some(r) = &c.release {
-        row(
-            out,
-            format!("release {}", r.text.full()),
-            Style::default(),
-            w,
-        );
-        if !c.reached.is_empty() {
-            row(
-                out,
-                format!("reached {}", Shown::joined(&c.reached, ", ")),
-                Style::default(),
-                w,
-            );
-        }
-    }
-    for n in &c.notes {
-        row(out, n.full().to_string(), p.dim(), w);
-    }
-    row(out, c.flow.text.full().to_string(), p.dim(), w);
-}
-
-fn indent(mut l: Line<'static>) -> Line<'static> {
-    l.spans.insert(0, Span::raw("  "));
-    l
-}
-
-/// The detail pane's lines from `top`, at most `h`: reading, the read's error, or the detail.
-pub fn detail_pane(d: &mut DetailPane, p: Palette, w: usize, h: usize) -> Vec<Line<'static>> {
+/// The detail pane's lines from `top`, at most `h`: reading, the read's error, or the detail of
+/// the run the read was of (`b`'s row of it).
+pub fn detail_pane(
+    d: &mut DetailPane,
+    b: &Builds,
+    p: Palette,
+    w: usize,
+    h: usize,
+) -> Vec<Line<'static>> {
     let all = match &d.read {
         None => vec![Line::styled("reading jobs...", p.dim())],
         Some(Err(e)) => vec![Line::styled(e.clone(), p.warn())],
-        Some(Ok(r)) => detail_lines(r, p, w),
+        Some(Ok(r)) => match b.rows.iter().find(|x| x.key() == r.key) {
+            Some(run) => detail_lines(run, r, p, w),
+            None => vec![Line::styled("that run left the ledger", p.warn())],
+        },
     };
     d.top = d.top.min(all.len().saturating_sub(h));
     all.into_iter().skip(d.top).take(h).collect()
@@ -530,132 +189,40 @@ pub fn tests_note(p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-const QUARANTINE_HEADER: [&str; 6] = ["TEST", "REPO", "ROW", "ENDS", "LEFT", "NIGHTLY"];
-
-/// The Quarantine part of Infra's CI Tests section: each repo's line and its nightly, how the
-/// held tests divide by their end, then the first `rows` of them, soonest end first, as agent-web's
-/// Quarantine table lists them.
+/// The Quarantine part of Infra's CI Tests section: hub-core's section (each repo's line and its
+/// nightly, then its tests soonest end first) drawn by `pagedraw`, its table folded to `rows`.
 pub fn quarantine(b: &Builds, p: Palette, w: usize, rows: usize) -> Vec<Line<'static>> {
+    let entries = quarantine::entries(&b.quarantine);
+    let (kept, t) = hub_core::table::View::default().summary(&entries);
+    let Some(s) = hub_core::infra::page::quarantine::section(
+        &b.quarantine,
+        b.quarantine_error.as_ref(),
+        &kept,
+        t,
+    ) else {
+        return vec![];
+    };
     let mut out = vec![];
-    if let Some(e) = &b.quarantine_error {
-        out.push(crate::fit::clip_line(
-            Line::styled(format!("unread: {e}"), p.warn()),
-            w,
-        ));
+    crate::pagedraw::Draw {
+        fold: rows,
+        ..crate::pagedraw::Draw::plain(p, w)
     }
-    if b.quarantine.is_empty() {
-        return out;
-    }
-    out.insert(0, Line::styled("QUARANTINE", p.head()));
-    for l in &b.quarantine {
-        let mut line = vec![Span::styled(l.says(), level(l.level(), p))];
-        if let Some(u) = l.url() {
-            line.push(Span::styled(format!("  {u}"), p.dim()));
-        }
-        out.push(crate::fit::clip_line(Line::from(line), w));
-    }
-    let all = quarantine::entries(&b.quarantine);
-    if all.is_empty() {
-        return out;
-    }
-    let count = |c: &str| all.iter().filter(|e| e.chip() == c).count();
-    out.push(Line::styled(
-        format!(
-            "{} tests: {} ended, {} ending, {} held",
-            all.len(),
-            count("ended"),
-            count("ending"),
-            count("held")
-        ),
-        p.dim(),
-    ));
-    let cells = all
-        .iter()
-        .take(rows)
-        .map(|e| {
-            let nightly = match e.nightly.as_str() {
-                "now passing" => cell(&e.nightly, p.good()),
-                n => cell(n, p.dim()),
-            };
-            vec![
-                e.test.clone().into(),
-                e.repo.clone().into(),
-                e.row_id.clone().into(),
-                e.ends.clone().into(),
-                cell(e.left.text(), level(e.level, p)),
-                nightly,
-            ]
-        })
-        .collect();
-    out.extend(
-        Table {
-            header: QUARANTINE_HEADER.to_vec(),
-            rows: cells,
-            keep: vec![0, 4, 2, 5, 1, 3],
-            right: vec![4],
-            cap: vec![(0, 60)],
-            ..Default::default()
-        }
-        .fit(w, p.head()),
-    );
-    if all.len() > rows {
-        out.push(Line::styled(
-            format!("  {} more on agent-web, Infra, Tests", all.len() - rows),
-            p.dim(),
-        ));
+    .section(&s, &mut out);
+    // The Tests section ends where this does: no blank line after it.
+    if out.last().is_some_and(|l| l.width() == 0) {
+        out.pop();
     }
     out
-}
-
-/// A running run's expected end as a clock, or once that has passed, how far past it is
-/// (`+12m`): a clock in the past would read as on time.
-pub fn eta(eta: Option<i64>, now: i64) -> String {
-    match eta {
-        Some(t) if t < now => format!("+{}", dur_secs((now - t) as f64)),
-        Some(t) => clock(t, now),
-        None => "-".into(),
-    }
-}
-fn run_row(r: &Run, p: Palette, now: i64) -> Vec<Cell> {
-    let state = match r.level {
-        Level::Ok => r.state.clone().into(),
-        l => cell(r.state.clone(), level(l, p)),
-    };
-    let took = match (r.state.as_str(), r.took) {
-        ("queued", Some(s)) => format!("wait {}", dur_secs(s as f64)),
-        (_, Some(s)) => dur_secs(s as f64),
-        _ => "-".into(),
-    };
-    vec![
-        clock(r.started, now).into(),
-        state,
-        r.repo.clone().into(),
-        r.timed_as.clone().into(),
-        r.class_label().to_string().into(),
-        r.branch.clone().into(),
-        took.into(),
-        r.usual
-            .map_or("-".into(), |u| {
-                format!("{}/{}", dur_secs(u.median as f64), dur_secs(u.p90 as f64))
-            })
-            .into(),
-        eta(r.eta, now).into(),
-        if r.owner.is_empty() {
-            "-".into()
-        } else {
-            r.owner.clone().into()
-        },
-        r.release
-            .as_ref()
-            .map_or("-".into(), |x| x.tag.clone())
-            .into(),
-    ]
 }
 
 #[cfg(test)]
 pub mod tests {
     use super::*;
     use crate::fit::plain;
+    use hub_core::display::Shown;
+    use hub_core::releases::Level;
+    use hub_core::run_page::Page;
+    use hub_core::view::clock;
 
     pub fn run(id: u64, repo: &str, state: &str, owner: &str) -> Run {
         Run {
@@ -701,8 +268,18 @@ pub mod tests {
         }
     }
 
+    fn lines_of(b: &Builds, p: Palette) -> Vec<String> {
+        BuildsView::default()
+            .drawn("Runs", b, p, 140, false, 1300)
+            .list
+            .iter()
+            .map(plain)
+            .collect()
+    }
+
     fn lines(v: &BuildsView, b: &Builds) -> Vec<String> {
-        v.table(b, Palette { no_color: true }, 100, false, 1300)
+        v.drawn("Runs", b, Palette { no_color: true }, 100, false, 1300)
+            .list
             .iter()
             .map(plain)
             .collect()
@@ -713,19 +290,20 @@ pub mod tests {
         let mut b = fixture();
         b.rows[0].class = "gate".into();
         let out = lines(&BuildsView::default(), &b);
-        assert!(out[0].contains("CLASS"), "{out:?}");
+        assert!(out[0].contains("class"), "{out:?}");
         let red = out.iter().find(|r| r.contains("red")).unwrap();
         assert!(red.contains("gate"), "{red}");
         let p = Palette { no_color: true };
         let head = |b: &Builds| -> Vec<String> {
             BuildsView::default()
-                .status("Runs", b, p, 1300)
+                .drawn("Runs", b, p, 100, false, 1300)
+                .top
                 .iter()
                 .map(plain)
                 .collect()
         };
         assert!(
-            !head(&b).iter().any(|l| l.contains("by class")),
+            !head(&b).iter().any(|l| l.contains("gate")),
             "no minutes, no line"
         );
         let w = |runs, min, usd| {
@@ -744,30 +322,37 @@ pub mod tests {
             month: w(12, 252.0, Some(3.1)),
             ..Default::default()
         }];
-        let line = head(&b)
-            .into_iter()
-            .find(|l| l.contains("by class"))
-            .unwrap();
-        assert_eq!(line, "30 days by class: gate: 12 runs, 4.2h, $3.10");
+        let out = head(&b);
+        assert!(out.iter().any(|l| l.contains("Cost by class")), "{out:?}");
+        let line = out.iter().find(|l| l.contains("gate")).unwrap();
+        assert!(
+            line.contains("12 runs") && line.contains("$3.10"),
+            "{out:?}"
+        );
     }
 
     #[test]
     fn a_job_shows_its_cost() {
         let mut j = job(1, "cachyos-x8664-main-pool-1", 2590);
         j.cost_text = Shown::note("33m no rate");
-        let out: Vec<String> = detail_lines(&opened(vec![j]), Palette { no_color: true }, 100)
-            .iter()
-            .map(plain)
-            .collect();
+        let out: Vec<String> = detail_lines(
+            &run(1, "binks", "red", ""),
+            &opened(vec![j]),
+            Palette { no_color: true },
+            100,
+        )
+        .iter()
+        .map(plain)
+        .collect();
         let row = out.iter().find(|l| l.contains("shard 1")).unwrap();
         assert!(row.contains("33m no rate"), "{out:#?}");
-        assert!(out.iter().any(|l| l.contains("COST")), "{out:#?}");
+        assert!(out.iter().any(|l| l.contains("cost")), "{out:#?}");
     }
 
     #[test]
     fn a_row_shows_state_repo_workflow_took_and_the_owning_session() {
         let out = lines(&BuildsView::default(), &fixture());
-        assert!(out[0].starts_with("STARTED"), "{out:?}");
+        assert!(out[0].starts_with("started"), "{out:?}");
         let red = out.iter().find(|r| r.contains("red")).unwrap();
         assert!(
             red.contains("binks") && red.contains("Tests") && red.contains("2m"),
@@ -799,18 +384,25 @@ pub mod tests {
         let b = fixture();
         let v = BuildsView::default();
         let p = Palette { no_color: true };
-        let s: Vec<String> = v.status("Runs", &b, p, 1400).iter().map(plain).collect();
+        let top = |now| -> Vec<String> {
+            v.drawn("Runs", &b, p, 120, false, now)
+                .top
+                .iter()
+                .map(plain)
+                .collect()
+        };
+        let s = top(1400);
         assert!(
-            s[0].contains("3 runs in 30 days: 0 running, 1 queued, 1 red"),
+            s.iter()
+                .any(|l| l.contains("3 runs in 30 days: 0 running, 1 queued, 1 red")),
             "{s:?}"
         );
-        assert!(!s[0].contains("older than"));
-        let late: Vec<String> = v
-            .status("Runs", &b, p, 1300 + builds::STALE_SECS + 1)
-            .iter()
-            .map(plain)
-            .collect();
-        assert!(late[0].contains("ledger older than 30m"), "{late:?}");
+        assert!(!s.iter().any(|l| l.contains("older than")));
+        let late = top(1300 + builds::STALE_SECS + 1);
+        assert!(
+            late.iter().any(|l| l.contains("ledger older than 30m")),
+            "{late:?}"
+        );
     }
 
     fn quarantined() -> Builds {
@@ -864,20 +456,19 @@ pub mod tests {
             .iter()
             .map(plain)
             .collect();
-        assert_eq!(all[0], "QUARANTINE", "{all:?}");
+        assert_eq!(all[0], "QUARANTINE (3)", "{all:?}");
         assert!(
             all[1].starts_with("play: 3 quarantined over 2 owner rows")
-                && all[1].ends_with("https://github.com/Org/play/actions/runs/7"),
+                && all[1].ends_with("nightly"),
             "{all:?}"
         );
-        assert_eq!(all[2], "3 tests: 1 ended, 0 ending, 2 held", "{all:?}");
-        assert!(all[3].starts_with("TEST"), "{all:?}");
+        assert!(all[2].starts_with("test"), "{all:?}");
         assert!(
-            all[4].contains("A.gone") && all[4].contains("ended") && all[4].contains("failing"),
+            all[3].contains("A.gone") && all[3].contains("ended") && all[3].contains("failing"),
             "the ended test is first: {all:?}"
         );
-        assert!(all[5].contains("B.t1") && all[5].contains("19d"), "{all:?}");
-        assert_eq!(all[6], "  1 more on agent-web, Infra, Tests", "{all:?}");
+        assert!(all[4].contains("B.t1") && all[4].contains("19d"), "{all:?}");
+        assert_eq!(all[5], "  +1 more", "{all:?}");
         assert!(quarantine(&fixture(), p, 140, 2).is_empty());
         let bad = Builds {
             quarantine_error: Some(hub_core::display::Shown::note(
@@ -886,7 +477,7 @@ pub mod tests {
             ..fixture()
         };
         let out: Vec<String> = quarantine(&bad, p, 140, 2).iter().map(plain).collect();
-        assert_eq!(out, ["unread: quarantine.json: expected value"]);
+        assert_eq!(out[1], "quarantine.json: expected value", "{out:?}");
     }
 
     #[test]
@@ -894,7 +485,8 @@ pub mod tests {
         let b = quarantined();
         let p = Palette { no_color: true };
         let s: Vec<String> = BuildsView::default()
-            .status("Runs", &b, p, 1400)
+            .drawn("Runs", &b, p, 120, false, 1400)
+            .top
             .iter()
             .map(plain)
             .collect();
@@ -908,8 +500,9 @@ pub mod tests {
         v.table.view.q = "owner:agent-3".into();
         assert_eq!(v.shown(&b).len(), 1);
         v.table.view.q = "repo:nothing".into();
-        let out = lines(&v, &b);
-        assert!(out[0].contains("no run matches"), "{out:?}");
+        let d = v.drawn("Runs", &b, Palette { no_color: true }, 100, false, 1300);
+        let all: Vec<String> = d.top.iter().chain(&d.list).map(plain).collect();
+        assert!(all.iter().any(|l| l.contains("No run matches")), "{all:?}");
     }
 
     #[test]
@@ -923,14 +516,12 @@ pub mod tests {
         b.rows[0].eta = Some(1300 + 3600);
         let out = lines(&BuildsView::default(), &b);
         assert!(
-            out[0].contains("USUAL") && out[0].contains("ETA"),
+            out[0].contains("usual") && out[0].contains("eta"),
             "{out:?}"
         );
         let row = out.iter().find(|r| r.contains("running")).unwrap();
         assert!(row.contains("44m/1h19m"), "{row}");
         assert!(row.contains(&clock(4900, 1300)), "{row}");
-        assert_eq!(eta(Some(1000), 1720), "+12m", "a passed ETA says how late");
-        assert_eq!(eta(None, 1720), "-");
     }
 
     fn job(i: usize, runner: &str, took: i64) -> hub_core::run_detail::JobRow {
@@ -966,12 +557,15 @@ pub mod tests {
             job(2, "arc-org-heavy-runner-x7k2p", 1965),
         ]);
         let p = Palette { no_color: true };
-        let out: Vec<String> = detail_lines(&d, p, 80).iter().map(plain).collect();
+        let out: Vec<String> = detail_lines(&run(1, "binks", "red", ""), &d, p, 80)
+            .iter()
+            .map(plain)
+            .collect();
         assert!(out.iter().all(|l| l.chars().count() <= 80), "{out:#?}");
-        assert!(out[1].contains("before first job 2m"), "{out:?}");
+        assert!(out[2].contains("before first job 2m"), "{out:?}");
         let head = out
             .iter()
-            .position(|l| l.trim_start().starts_with("JOB"))
+            .position(|l| l.trim_start().starts_with("job "))
             .unwrap();
         assert!(!out[head].contains('$'), "no price column: {out:?}");
         let arc = out.iter().find(|l| l.contains("shard 2")).unwrap();
@@ -980,14 +574,11 @@ pub mod tests {
             "{arc}"
         );
         assert_eq!(
-            out[head + 2].trim(),
-            "> steps: checkout 2s, PlayMode 43m10",
-            "{out:?}"
-        );
-        assert_eq!(
-            out.iter().filter(|l| l.contains("> steps")).count(),
-            1,
-            "{out:?}"
+            out.iter()
+                .filter(|l| l.contains("checkout 2s, PlayMode 43m10"))
+                .count(),
+            2,
+            "every job's steps: {out:?}"
         );
     }
 
@@ -997,7 +588,10 @@ pub mod tests {
         d.coverage_state = "partial".into();
         d.coverage_text = Shown::note("partial: 130 jobs so far");
         let p = Palette { no_color: true };
-        let out: Vec<String> = detail_lines(&d, p, 80).iter().map(plain).collect();
+        let out: Vec<String> = detail_lines(&run(1, "binks", "red", ""), &d, p, 80)
+            .iter()
+            .map(plain)
+            .collect();
         assert_eq!(
             out.iter()
                 .filter(|l| l.contains("hp-victus-light-1"))
@@ -1013,9 +607,13 @@ pub mod tests {
             read: Some(Ok(d)),
             top: 999,
         };
-        let shown = detail_pane(&mut pane, p, 80, 10);
+        let b = Builds {
+            rows: vec![run(1, "binks", "red", "")],
+            ..Default::default()
+        };
+        pane.read.as_mut().unwrap().as_mut().unwrap().key = b.rows[0].key();
+        let shown = detail_pane(&mut pane, &b, p, 80, 10);
         assert_eq!(shown.len(), 10);
-        assert!(plain(&shown[9]).contains("shard 129") || plain(&shown[9]).contains("> steps"));
     }
 
     #[test]
@@ -1096,7 +694,10 @@ pub mod tests {
             },
         });
         let p = Palette { no_color: true };
-        let out: Vec<String> = detail_lines(&d, p, 80).iter().map(plain).collect();
+        let out: Vec<String> = detail_lines(&run(1, "binks", "red", ""), &d, p, 80)
+            .iter()
+            .map(plain)
+            .collect();
         assert!(out.iter().all(|l| l.chars().count() <= 80), "{out:#?}");
         let at = |s: &str| {
             out.iter()
@@ -1104,27 +705,18 @@ pub mod tests {
                 .unwrap_or(usize::MAX)
         };
         let heads = [
-            at("Changes since #41"),
-            at("Tests"),
-            at("Jobs"),
-            at("Artifacts"),
-            at("Chain"),
+            at("CHANGES"),
+            at("TESTS"),
+            at("JOBS"),
+            at("ARTIFACTS"),
+            at("CHAIN"),
         ];
         assert!(heads.windows(2).all(|w| w[0] < w[1]), "{heads:?} {out:#?}");
-        assert!(out
-            .iter()
-            .any(|l| l.contains("d4e5f6a") && l.contains("(#7)")));
-        assert!(out.iter().any(|l| l.contains("and 2 more commits")));
-        assert!(out
-            .iter()
-            .any(|l| l.contains("release-binks-mac 88M store until 2026-12-01")));
-        assert!(out
-            .iter()
-            .any(|l| l.contains("release-binks-old 10B github expired")));
-        assert!(out.iter().any(|l| l.contains("NEW playmode S T")));
-        assert!(out
-            .iter()
-            .any(|l| l.contains("Stage 1: shard 1 red 1m at PlayMode")));
+        let has = |ws: &[&str]| out.iter().any(|l| ws.iter().all(|w| l.contains(w)));
+        assert!(has(&["d4e5f6a", "#7"]) && has(&["and 2 more commits"]));
+        assert!(has(&["release-binks-mac 88M store until 2026-12-01"]));
+        assert!(has(&["release-binks-old 10B github expired"]));
+        assert!(has(&["new playmode S T"]) && has(&["Stage 1", "at PlayMode"]));
     }
 
     #[test]
@@ -1146,16 +738,24 @@ pub mod tests {
             },
             ..Default::default()
         });
-        let out: Vec<String> = detail_lines(&d, Palette { no_color: true }, 80)
+        let out: Vec<String> = detail_lines(
+            &run(1, "binks", "red", ""),
+            &d,
+            Palette { no_color: true },
+            80,
+        )
+        .iter()
+        .map(plain)
+        .collect();
+        let jobs = out
             .iter()
-            .map(plain)
-            .collect();
-        let jobs = out.iter().position(|l| l == "Jobs").expect("Jobs heading");
+            .position(|l| l.starts_with("JOBS"))
+            .expect("JOBS heading");
         assert!(
             out[jobs + 1].contains("jobs not read: gh: not logged in"),
             "{out:#?}"
         );
-        assert!(out.iter().any(|l| l.starts_with("Chain")));
+        assert!(out.iter().any(|l| l.starts_with("CHAIN")));
     }
 
     #[test]
@@ -1166,9 +766,12 @@ pub mod tests {
             tag: "v1.2.0".into(),
         });
         let p = Palette { no_color: true };
-        let row: Vec<String> = run_row(&r, p, 0).iter().map(|c| c.text.clone()).collect();
-        assert_eq!(row[10], "v1.2.0");
-        assert_eq!(run_row(&run(4, "binks", "green", ""), p, 0)[10].text, "-");
+        let b = Builds {
+            rows: vec![r, run(4, "binks", "green", "")],
+            ..Default::default()
+        };
+        let out = lines_of(&b, p);
+        assert!(out.iter().any(|l| l.contains("v1.2.0")), "{out:?}");
     }
 
     #[test]

@@ -1440,9 +1440,11 @@ mod action_tests;
 mod age_tests;
 pub mod backlog;
 pub mod figures;
+pub mod inbox;
 pub mod items;
 pub mod lanes;
 mod mark;
+pub mod stats;
 mod strip;
 pub use strip::{stats, StageRow};
 #[cfg(test)]

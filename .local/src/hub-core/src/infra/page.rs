@@ -1,7 +1,8 @@
 //! Infra's Machines inner tab described once (`view`): the headline tiles, the Space table, the
 //! machines table and the job kinds table, and Runners' waiting jobs, in `layout.rs`'s order. A
 //! word, a figure or a column of these sections is written here; hub-tui's `pagedraw.rs` and
-//! agent-web's `page.js` only draw it. A pool page's two tables are the same two (`pool_page_of`).
+//! agent-web's `page.js` only draw it. A pool page's two tables are the same two (`pool_page_of`),
+//! Providers is its own read's (`providers_section`) and a machine page's lists are `machine`'s.
 
 use crate::machine_page::GIB;
 use agent_core::fmt::{counted, dur_secs, pct};
@@ -19,12 +20,13 @@ use crate::workload::{HostSpace, Space};
 /// The tab's tables and the prefix of each one's view keys in the URL (`mq`, `ms`, `msort`, `mdir`
 /// for Machines). agent-web reads its keys under these and infra.js `INFRA_TABLES` is written from
 /// them (assets.rs `generated`).
-pub const TABLES: [(&str, &str); 5] = [
+pub const TABLES: [(&str, &str); 6] = [
     ("space", "sp"),
     ("machines", "m"),
     ("pools", "p"),
     ("runners", "r"),
     ("queued", "w"),
+    ("providers", "v"),
 ];
 
 /// The view each table is drawn under: the terminal's own per table, the web's from the URL.
@@ -66,11 +68,12 @@ pub fn page_of(i: &Infra, o: &Opts, now: i64, ids: &[&'static str]) -> Vec<Secti
 
 /// The element id of each table this module describes, by `TABLES` name: the web's bar routes its
 /// events by it, and the terminal marks the table with the keys by it.
-const IDS: [(&str, &str); 4] = [
+const IDS: [(&str, &str); 5] = [
     ("space", "infra-sp"),
     ("machines", "infra-m"),
     ("pools", "infra-p"),
     ("queued", "infra-w"),
+    ("providers", "infra-v"),
 ];
 
 /// Table `name`'s element id (`IDS`); none for a table this module does not describe yet.
@@ -94,15 +97,8 @@ fn link(t: &Summary, i: usize, key: &str) -> Option<String> {
 /// A table's head: its name, how many rows it shows of how many, and its tone and line.
 fn head(name: &str, t: &Summary, tone: Tone, says: Option<&str>) -> Option<Head> {
     Some(Head {
-        name: Shown::title(name),
-        count: Some(if t.shown == t.total {
-            t.total.to_string()
-        } else {
-            format!("{} of {}", t.shown, t.total)
-        }),
-        tone,
-        says: says.filter(|s| !s.is_empty()).map(Shown::note_kept),
-        fold: None,
+        count: Some(t.count()),
+        ..Head::new(name, tone, says)
     })
 }
 
@@ -586,6 +582,13 @@ pub fn pool_page_of(
         ),
     ]
 }
+
+mod machine;
+mod providers;
+pub use machine::{machine_page_of, MachineOpts, MACHINE_TABLES};
+pub use providers::providers_section;
+pub mod quarantine;
+pub mod suites;
 
 #[cfg(test)]
 mod tests;

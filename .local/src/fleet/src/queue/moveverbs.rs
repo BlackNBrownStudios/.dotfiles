@@ -16,6 +16,7 @@ use super::add::{self, Setting};
 use super::addops::die;
 use super::close::{cancel_refusal, cancel_why, lane_note, row_refusal};
 use super::events::{self, Ask};
+use super::gatetag;
 use super::itemevent::{self, Event};
 use super::ownstamps::stamp_own_run;
 use super::setverbs::{env, exclusive, find, transition, who};
@@ -394,19 +395,19 @@ fn review_pr(pr: &str, review_pr: &str, open_pr: &str) -> Option<String> {
     (pr.is_empty() && review_pr.is_empty() && refs).then(|| open_pr.to_string())
 }
 
-/// A hold: tag gates one start: once running, the item's own session may claim that resource, and a tag
+/// A hold gate (`hold/<res>`, or `hold:` before P4) gates one start: once running, the item's own session may claim that resource, and a tag
 /// left on would hold the item behind its own claim if it is ever requeued. Its desk_start (the first hold's
 /// resource) keeps the next waiter off the resource until this session claims it; its desk: class stays, so
 /// a later requeue keeps its rank. None when the tags hold nothing; else the desk_start and the tags left.
 fn start_holds(tags: &str) -> Option<(String, String)> {
     let words: Vec<&str> = tags.split_whitespace().collect();
-    let first = words.iter().find_map(|w| w.strip_prefix("hold:"))?;
+    let first = words.iter().find_map(|w| gatetag::hold_res(w))?;
     let rest: Vec<&str> = words
         .iter()
         .copied()
-        .filter(|w| !w.starts_with("hold:"))
+        .filter(|w| gatetag::hold_res(w).is_none())
         .collect();
-    Some((first.to_string(), rest.join(" ")))
+    Some((first, rest.join(" ")))
 }
 
 /// What a move under the lock did: where the item was and is now, the model-lane run it carried, and the

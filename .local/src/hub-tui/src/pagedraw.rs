@@ -2,12 +2,12 @@
 //! charts and folds) as terminal lines: the drawer agent-web's `static/page.js` is on the web.
 //! A page's words and figures come from its description; this file only lays them out.
 
-use hub_core::view::{Chart, Head, Kind, Part, Run, Section, Table, Tone};
+use hub_core::view::{Chart, Head, Kind, Lanes, Mark, Part, Run, Section, Table, Tone};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::fit::{self, cell, clip_line, Cell};
-use crate::fmt::{bar, older, Palette};
+use crate::fmt::{bar, Palette};
 use crate::machinetab::BLOCKS;
 
 /// The width of a field's label column, as the longest label.
@@ -18,12 +18,16 @@ const LABEL: usize = 14;
 // mechanism: the narrowest terminal the hub is laid out for.
 const BASE_W: usize = 80;
 
+/// A swimlane label column's least and most width.
+// mechanism: a display width, a third of the line kept readable, not an operator choice.
+const LANE_LABEL: (usize, usize) = (16, 40);
+
 /// Cells of a meter, brackets apart.
 // mechanism: a display width, the meter column of a page table, not an operator choice.
 const METER_CELLS: usize = 10;
 
 /// How a page draws here: the palette and width, which keyed folds are open, the query being
-/// typed into the tab's own table (pre ""), the rows a table draws before its `+N older` line
+/// typed into the tab's own table (pre ""), the rows a table draws before its `+N more` line
 /// (`fold`), the row a cursor sits on (a table id and the index among its rows that click, or
 /// among all its rows when its table has none that clicks), and the table that holds the
 /// table keys on a page of several. The cursor's table draws every row, since the cursor reaches
@@ -196,6 +200,8 @@ impl Draw<'_> {
             Part::Field { label, runs } => out.extend(self.field(label, runs)),
             // A control the web wires; the terminal reaches it by the keys its Keys part names.
             Part::Ctl(_) => {}
+            Part::Legend { marks } => out.push(self.legend(marks)),
+            Part::Lanes(l) => self.lanes(l, out),
             Part::Tiles { tiles } => {
                 // Tiles fill a line, and one that would pass the pane starts the next.
                 let mut s: Vec<Span<'static>> = vec![];
@@ -256,10 +262,11 @@ impl Draw<'_> {
         (!s.is_empty()).then(|| self.line(s))
     }
 
-    /// A view's state chips (when it has more than one) then its typed or standing query.
+    /// A view's state chips (when it has more than one and any row to split) then its typed or
+    /// standing query.
     fn chips(&self, v: &hub_core::table::Summary, typing: Option<&str>) -> Vec<Span<'static>> {
         let mut s: Vec<Span<'static>> = vec![];
-        if v.states.len() > 1 {
+        if v.states.len() > 1 && v.total > 0 {
             for (i, c) in v.states.iter().enumerate() {
                 let hue = c
                     .tone
@@ -346,7 +353,13 @@ impl Draw<'_> {
             self.at.set(Some(out.len() + 1 + i));
         }
         out.extend(grid);
-        out.extend(older(t.rows.len(), shown, self.p));
+        // A described table keeps its own sort, so the rows past the fold are more, not older.
+        if t.rows.len() > shown {
+            out.push(self.line(vec![Span::styled(
+                format!("  +{} more", t.rows.len() - shown),
+                self.p.dim(),
+            )]));
+        }
         if let Some(m) = &t.more {
             out.push(self.line(vec![Span::styled(m.full().to_string(), self.p.dim())]));
         }
@@ -552,6 +565,56 @@ impl Draw<'_> {
         if let Some(b) = c.bars.iter().find(|b| !c.sel.is_empty() && b.key == c.sel) {
             out.push(self.line(vec![Span::raw(format!("  {}", b.tip.full()))]));
         }
+    }
+
+    /// Each mark's character in its tone, then what it stands for.
+    fn legend(&self, marks: &[Mark]) -> Line<'static> {
+        let mut spans = vec![];
+        for m in marks {
+            spans.push(Span::styled(m.ch.to_string(), self.style(m.tone)));
+            spans.push(Span::styled(format!(" {}  ", m.name), self.p.dim()));
+        }
+        self.line(spans)
+    }
+
+    /// Swimlanes under their name and count: a label column a third of the line (16 to 40), each
+    /// lane a bar of `lanes::cells` (one character a cell, the first mark among the segments in
+    /// it), then the axis's ends; with no lane, why.
+    fn lanes(&self, l: &Lanes, out: &mut Vec<Line<'static>>) {
+        out.push(Line::default());
+        out.push(self.line(vec![Span::styled(
+            format!("{} ({})", l.name.full(), l.lanes.len()),
+            self.p.head(),
+        )]));
+        if l.lanes.is_empty() {
+            out.push(self.line(vec![Span::styled(
+                format!("  {}", l.empty.full()),
+                self.p.dim(),
+            )]));
+            return;
+        }
+        let lw = (self.w / 3).clamp(LANE_LABEL.0, LANE_LABEL.1);
+        let bar = self.w.saturating_sub(lw + 1).max(10);
+        let mark = |k: &str| l.marks.iter().find(|m| m.key == k);
+        for lane in &l.lanes {
+            let label = format!("{} {}", lane.label.full(), lane.sub.full());
+            let mut spans = vec![Span::raw(format!("{:lw$} ", fit::clip(&label, lw)))];
+            // One span a run of cells of one key.
+            let cells = hub_core::lanes::cells(lane, l.t0, l.t1, bar);
+            for g in cells.chunk_by(|a, b| a == b) {
+                let (ch, st) = match g[0].and_then(mark) {
+                    Some(Mark { ch, tone, .. }) => (*ch, self.style(*tone)),
+                    None => (' ', self.p.dim()),
+                };
+                spans.push(Span::styled(ch.to_string().repeat(g.len()), st));
+            }
+            out.push(self.line(spans));
+        }
+        let gap = bar.saturating_sub(l.from.len() + l.to.len());
+        out.push(self.line(vec![Span::styled(
+            format!("{:lw$} {}{:gap$}{}", "", l.from, "", l.to),
+            self.p.dim(),
+        )]));
     }
 
     /// One row of a chart's blocks, the axis figure on the top row.

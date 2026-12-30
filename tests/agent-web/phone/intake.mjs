@@ -8,6 +8,25 @@ const summary = (columns, n) => ({ q: "", state: "", sort: "", dir: "", total: n
 const INBOX_COLS = ["title", "project", "owner", "since", "source", "hold", "answer"];
 const DROPPED_COLS = ["text", "from", "profile", "owner", "day", "why", "by"];
 
+function inboxPage(rows) {
+  const cols = [["title", "line"], ["project", "project"], ["source", "source"], ["since", "age"], ["hold", "why held"], ["answer", "kept answer"]]
+    .map(([key, name]) => ({ key, name, num: key === "since", ...(key === "title" ? { flex: 24 } : {}) }));
+  const why = note("no kept answer yet: Propose keeps one");
+  const intake = [["file", "File as..."], ["dup", "Dup of..."], ["skip", "Skip: why"], ["sheet", "To sheet"]]
+    .map(([key, label]) => ({ key, label, off: why }));
+  intake.push({ key: "move", label: "Move to..." }, { key: "edit", label: "Edit" }, { key: "drop", label: "Drop" });
+  return [{ id: "inbox", parts: [
+    { kind: "ctl", ctl: "inbox-review", target: "" },
+    { kind: "table", pre: "i", id: "qi", hint: "search a waiting line", view: summary(INBOX_COLS, rows.length), cols,
+      rows: rows.map(({ detail }, i) => ({ cells: [
+        { v: detail.text.text, ctl: { ctl: "inbox-approve", target: String(i) } },
+        { v: "outbox", tone: "dim" }, { v: detail.source }, { v: "-" }, { v: "", tone: "warn" },
+        { v: why.text, tone: "dim", ctl: { ctl: "inbox-actions", target: String(i), intake } },
+      ] })), empty: note("Nothing waits in the outbox or a project's inbox."),
+    },
+  ] }];
+}
+
 async function intakeRoutes(page, shapeDropped) {
   let text = "Intake browser round trip", dropped = false;
   const posts = [];
@@ -16,7 +35,7 @@ async function intakeRoutes(page, shapeDropped) {
   await page.route("**/api/tasks/inbox*", (route) => {
     const detail = { from: "outbox", owner: null, profile: "", raw: raw(), text: note(text), written: text, source: "human", since: null, held: null, hash: null, says: null, off: false };
     const rows = dropped ? [] : [{ key: "browser-line", stage: "inbox", title: note(text), detail }];
-    return route.fulfill({ json: { rows, table: summary(INBOX_COLS, rows.length), projects: [], inboxes: [], errors: [], live: [], runner_on: true } });
+    return route.fulfill({ json: { rows, page: inboxPage(rows), projects: [], inboxes: [], errors: [], live: [], runner_on: true } });
   });
   await page.route("**/api/intake/dropped*", (route) => {
     const rows = dropped ? [{ from: "outbox", owner: null, profile: "", raw: stamped(), text: note(text), why: note("stale"), day: "2026-12-20", by: "human" }] : [];

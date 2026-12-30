@@ -27,6 +27,13 @@ extern "C" {
 /// Whole seconds since the epoch, now: agent-core's one clock.
 pub use agent_core::now;
 
+/// The epoch in nanoseconds: a run id or a scratch name that two calls in one second must not share.
+pub fn nanos() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+}
+
 /// jq's `now`: seconds since the epoch with their fraction, for a port of a jq that compares against it.
 pub fn now_f64() -> f64 {
     #[cfg(test)]

@@ -95,12 +95,10 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 # origin-repo.sh (main_checkout, is_linked_checkout), and the one Forgejo client (so_forge_remote, so_forgejo_*).
 # shellcheck source=../../lib/forge-pr.sh
 . "${SELF%/*}/../../lib/forge-pr.sh" || exit 1
-# shellcheck source=../../lib/agent-merge-proof.sh
-. "${SELF%/*}/../../lib/agent-merge-proof.sh" || exit 1   # merge_proof_branch, for wt_default_branch
 # shellcheck source=../../lib/agent-units.sh
 . "${SELF%/*}/../../lib/agent-units.sh" || exit 1         # AGENT_PANE_SCOPES, for wt_closed_pane_scopes
 # shellcheck source=../../lib/main-state.sh
-. "${SELF%/*}/../../lib/main-state.sh" || exit 1          # pr_store, for wt_merged_pr_heads
+. "${SELF%/*}/../../lib/main-state.sh" || exit 1          # pr_store, for wt_occupied_reason
 # shellcheck source=../../lib/crate-links.sh
 . "${SELF%/*}/../../lib/crate-links.sh" || exit 1         # crate_borrow, for wt_prepare
 # shellcheck source=../../lib/agent-store.sh
@@ -145,8 +143,8 @@ WT_HOLD_REASON='held by wt: wt done or wt reap frees it and refuses a live sessi
 
 # The functions live in parts by concern in .local/src/tmux/lib/worktree-*.sh; this file keeps the usage text, the globals, the picker and the verb dispatch.
 WT_LIB="${SELF%/*}/lib"
-# shellcheck source=lib/worktree-repo.sh
-. "$WT_LIB/worktree-repo.sh" || exit 1      # wt_main_repo .. wt_submodule_worktrees, wt_editor_open: repo plumbing
+# shellcheck source=lib/worktree-fetch.sh
+. "$WT_LIB/worktree-fetch.sh" || exit 1     # wt_fetch_pruned, wt_work_reason_fetched; the repo plumbing is `agent-core wt`
 # shellcheck source=lib/worktree-state.sh
 . "$WT_LIB/worktree-state.sh" || exit 1     # wt_current_server .. wt_orphans_inside, wt_work_reason .. wt_state: tmux state and eligibility
 # shellcheck source=lib/worktree-rows.sh
@@ -161,6 +159,10 @@ WT_LIB="${SELF%/*}/lib"
 . "$WT_LIB/worktree-done.sh" || exit 1      # cmd_done, wt_prune_branches, cmd_gc
 # shellcheck source=lib/worktree-orphans.sh
 . "$WT_LIB/worktree-orphans.sh" || exit 1   # wt_live_panes .. cmd_orphans
+# The repo plumbing is agent-core's: one built before its wt group answers every yes-or-no verb with
+# a usage error, which the editor, process and submodule checks would read as nothing there, so wt
+# refuses to run on it rather than reap a tree in use.
+agent-core wt ready 2>/dev/null || panel_die "agent-core on PATH is older than wt and has no wt group; the deploy's build replaces it"
 
 # ── Picker ───────────────────────────────────────────────────────────────────
 

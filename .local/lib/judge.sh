@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # Sourced, never executed (SC2148).
 #
-# judge.sh - what every judge lane's bash shares: the criteria and level lists, and judge_ask_docs for
-# judge-eval. The logic is `agent-core judge` (.local/src/fleet/src/judge.rs; `agent-core judge rules
+# judge.sh - the judge's criteria and level lists, which agent-core reads as data
+# (agent-core shlib.rs). The logic is `agent-core judge` (.local/src/fleet/src/judge.rs; `agent-core judge rules
 # <policy>` lists a policy's rule ids); the lists below are its data, read there too.
 #
 # A policy defines its rules as bullets that open with the id in parentheses, `- (gate) ...`;
@@ -11,11 +11,6 @@
 # an ask verdict's rule is derived from its score (agent-ask, judge.rs `derive`). A verdict stays in its subject's store (an ask file's judge_* fields, fleet-dispatch's
 # verdicts.jsonl) and carries judge_call, the id of its line in calls.jsonl; the caller passes it
 # to agentctl-run as AGENTCTL_CALL_ID.
-
-# shellcheck source=../src/agent-run/lib/calls.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/agent-run/lib/calls.sh"
-# shellcheck source=fmt.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/fmt.sh"   # JQ_EPOCH, for judge-eval
 
 # The policy's criteria by what they do to an ask: a human one that holds sends it to the human,
 # and so does a needed one that fails. Named here so the derive and the hard stops read one list.
@@ -32,20 +27,7 @@ JUDGE_HARD_STOPS="$JUDGE_HUMAN_CRITERIA $JUDGE_NEEDED_CRITERIA gate grounded oth
 
 # The impact levels, narrowest first: the judge picks one per decision. A human-stop rule is not
 # a level: the derive flags it apart as `human_only` (docs/priority.md, "Ask impact").
-# shellcheck disable=SC2034 # read by judge-eval
+# shellcheck disable=SC2034 # read by agent-core and agent-ask
 JUDGE_LEVELS='self repo fleet'
 
-# _judge_core VERB ARGS... - one `agent-core judge` call, the conf dir passed by name. A checkout
-# with no release build has a dangling .local/bin/agent-core: say so and return 127.
-_judge_core() {
-  command -v agent-core >/dev/null || {
-    echo "judge: agent-core is not on PATH; build it: cargo build --release --features front --manifest-path ~/.dotfiles/.local/src/fleet/Cargo.toml" >&2
-    return 127
-  }
-  AGENTCTL_CONF_DIR="${AGENTCTL_CONF_DIR-}" agent-core judge "$@"
-}
-
-# judge_ask_docs <asks root>: every ask file under <root>/<project>/ as one JSON object a line of
-# its `key: value` fields, the first line of a key winning (agent-ask's `field`).
-judge_ask_docs() { _judge_core ask-docs "$1"; }
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: sessions

@@ -120,9 +120,9 @@ fn red() -> Loaded {
 #[test]
 fn the_plain_view_lists_every_suite_and_says_what_the_run_found() {
     let v = body(Some(&red()), Query::default());
-    assert_eq!(lane(&v)["rows"].as_array().unwrap().len(), 3);
+    assert_eq!(lane(&v)["table"]["rows"].as_array().unwrap().len(), 3);
     assert_eq!(lane(&v)["fold"], serde_json::Value::Null);
-    assert_eq!(lane(&v)["totals"]["failed_suites"], 1);
+    assert_eq!(lane(&v)["table"]["head"]["tone"], "bad");
     assert_eq!(v["totals"]["failed_suites"], 1);
     assert_eq!(lane(&v)["runs"].as_array().unwrap().len(), 2);
     assert_eq!(v["stale_after"], STALE_SECS);
@@ -137,9 +137,9 @@ fn a_chip_and_the_tier_filter_keep_the_totals_of_the_whole_run() {
             ..Default::default()
         },
     );
-    assert_eq!(lane(&v)["rows"].as_array().unwrap().len(), 1);
-    assert_eq!(lane(&v)["rows"][0]["suite"], "a.bats");
-    assert_eq!(lane(&v)["table"]["total"], 3);
+    assert_eq!(lane(&v)["table"]["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(lane(&v)["table"]["rows"][0]["cells"][0]["v"], "a.bats");
+    assert_eq!(lane(&v)["table"]["view"]["total"], 3);
     let v = body(
         Some(&red()),
         Query {
@@ -147,10 +147,13 @@ fn a_chip_and_the_tier_filter_keep_the_totals_of_the_whole_run() {
             ..Default::default()
         },
     );
-    assert_eq!(lane(&v)["rows"][0]["suite"], "c.bats");
+    assert_eq!(lane(&v)["table"]["rows"][0]["cells"][0]["v"], "c.bats");
     assert_eq!(v["table"]["facets"][0]["key"], "tier");
     assert!(
-        lane(&v)["table"]["facets"].as_array().unwrap().is_empty(),
+        lane(&v)["table"]["view"]["facets"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
         "the bar draws the facets once"
     );
     assert_eq!(
@@ -166,7 +169,7 @@ fn a_green_run_folds_to_one_line_until_a_chip_asks_for_the_rows() {
         ..Default::default()
     };
     let v = body(Some(&green), Query::default());
-    assert!(lane(&v)["rows"].as_array().unwrap().is_empty());
+    assert!(lane(&v)["table"]["rows"].as_array().unwrap().is_empty());
     assert_eq!(
         lane(&v)["fold"],
         "All green: 1 test in 1 suite: 0 failed, 0 skipped, 1 passed"
@@ -178,7 +181,7 @@ fn a_green_run_folds_to_one_line_until_a_chip_asks_for_the_rows() {
             ..Default::default()
         },
     );
-    assert_eq!(lane(&v)["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(lane(&v)["table"]["rows"].as_array().unwrap().len(), 1);
     assert_eq!(lane(&v)["fold"], serde_json::Value::Null);
 }
 
@@ -192,10 +195,10 @@ fn a_long_run_pages_at_the_tests_size_and_tpg_picks_the_page() {
         ..Default::default()
     };
     let v = body(Some(&l), Query::default());
-    assert_eq!(lane(&v)["rows"].as_array().unwrap().len(), per);
-    assert_eq!(lane(&v)["table"]["pager"]["pages"], 2);
+    assert_eq!(lane(&v)["table"]["rows"].as_array().unwrap().len(), per);
+    assert_eq!(lane(&v)["table"]["view"]["pager"]["pages"], 2);
     assert_eq!(
-        lane(&v)["table"]["shown"],
+        lane(&v)["table"]["view"]["shown"],
         per + 5,
         "the summary counts every page"
     );
@@ -206,8 +209,8 @@ fn a_long_run_pages_at_the_tests_size_and_tpg_picks_the_page() {
             ..Default::default()
         },
     );
-    assert_eq!(lane(&v)["rows"].as_array().unwrap().len(), 5);
-    assert_eq!(lane(&v)["table"]["pager"]["page"], 2);
+    assert_eq!(lane(&v)["table"]["rows"].as_array().unwrap().len(), 5);
+    assert_eq!(lane(&v)["table"]["view"]["pager"]["page"], 2);
     assert!(v.get("more").is_none());
     // negative control: a run that fits on one page sends no pager.
     let v = body(Some(&red()), Query::default());
@@ -285,7 +288,7 @@ fn a_project_with_two_lanes_draws_two_lanes_each_on_its_latest_nightly() {
         3,
         "each lane lists its own runs"
     );
-    assert_eq!(lanes[1]["rows"][0]["suite"], "run5.bats");
+    assert_eq!(lanes[1]["table"]["rows"][0]["cells"][0]["v"], "run5.bats");
     assert_eq!(v["totals"]["suites"], 2, "the totals add the lanes up");
     assert_eq!(v["totals"]["failed"], 2);
     assert_eq!(v["table"]["total"], 2, "the bar counts every lane's suites");
@@ -357,16 +360,17 @@ fn a_declared_lane_with_no_finished_run_keeps_its_name_and_a_note_not_an_error()
     assert_eq!(lanes.len(), 2);
     assert_eq!(lanes[1]["workflow"], "play.yml");
     assert_eq!(lanes[1]["run"], serde_json::Value::Null);
-    assert!(lanes[1]["note"]
+    assert!(lanes[1]["table"]["empty"]["text"]
         .as_str()
         .unwrap()
         .contains("play.yml: no finished run"));
+    assert!(lanes[1]["table"]["rows"].as_array().unwrap().is_empty());
     assert!(lanes[1]["errors"].as_array().unwrap().is_empty());
     assert!(v["errors"].as_array().unwrap().is_empty());
     assert_eq!(
         lanes[0]["note"],
         serde_json::Value::Null,
-        "the lane with a run has no note"
+        "a lane's run left its artifacts"
     );
 }
 
@@ -465,19 +469,19 @@ fn a_failure_the_runs_repo_holds_in_quarantine_is_amber_not_red() {
     };
     let v = held_body(&l, Query::default());
     let row = |name: &str| {
-        lane(&v)["rows"]
+        lane(&v)["table"]["rows"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|r| r["suite"] == name)
+            .find(|r| r["cells"][0]["v"] == name)
             .cloned()
             .unwrap()
     };
-    assert_eq!(row("A")["state"], "quarantined");
-    assert_eq!(row("A")["level"], "warn");
-    assert_eq!(row("A")["quarantined"], 1);
+    assert_eq!(row("A")["cells"][1]["v"], "quarantined");
+    assert_eq!(row("A")["cells"][1]["tone"], "warn");
+    assert_eq!(row("A")["cells"][5]["v"], "1");
     assert_eq!(
-        row("G")["state"],
+        row("G")["cells"][1]["v"],
         "failed",
         "a test past its end is red again"
     );
@@ -502,55 +506,62 @@ fn a_failure_the_runs_repo_holds_in_quarantine_is_amber_not_red() {
 fn the_quarantine_table_lists_each_held_test_with_its_lane_line() {
     let v = held_body(&Loaded::default(), Query::default());
     let q = &v["quarantine"];
-    assert_eq!(
-        q["lanes"][0]["url"],
-        "https://github.com/org/APP/actions/runs/9"
-    );
-    assert_eq!(q["lanes"][0]["level"], "bad");
-    assert!(q["lanes"][0]["says"]
+    let line = &q["parts"][0]["runs"];
+    assert_eq!(line[1]["href"], "https://github.com/org/APP/actions/runs/9");
+    assert_eq!(line[0]["tone"], "bad");
+    assert!(line[0]["text"]["text"]
         .as_str()
         .unwrap()
         .contains("2 known red"));
-    let tests: Vec<&str> = q["rows"]
+    let t = qtable(&v);
+    let tests: Vec<&str> = t["rows"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|r| r["test"].as_str().unwrap())
+        .map(|r| r["cells"][0]["v"].as_str().unwrap())
         .collect();
     assert_eq!(tests, ["A.gone", "B.t0", "A.t1"], "the soonest end first");
-    assert_eq!(q["rows"][1]["nightly"], "now passing");
-    assert_eq!(q["rows"][0]["left"]["text"], "ended");
-    assert_eq!(q["table"]["total"], 3);
-    assert_eq!(q["table"]["links"][0]["row"], "#tasks?q=id:=ucp-2");
-    let v = held_body(
-        &Loaded::default(),
-        Query {
+    assert_eq!(t["rows"][1]["cells"][5]["v"], "now passing");
+    assert_eq!(t["rows"][0]["cells"][4]["v"], "ended");
+    assert_eq!(t["view"]["total"], 3);
+    assert_eq!(t["rows"][0]["cells"][2]["href"], "#tasks?q=id:=ucp-2");
+    let shown = |q: Query| {
+        let v = held_body(&Loaded::default(), q);
+        qtable(&v)["rows"].as_array().unwrap().len()
+    };
+    assert_eq!(
+        shown(Query {
             qs: "ended".into(),
             ..Default::default()
-        },
+        }),
+        1
     );
-    assert_eq!(v["quarantine"]["rows"].as_array().unwrap().len(), 1);
-    let v = held_body(
-        &Loaded::default(),
-        Query {
+    assert_eq!(
+        shown(Query {
             qq: "nightly:failing".into(),
             ..Default::default()
-        },
+        }),
+        2
     );
-    assert_eq!(v["quarantine"]["rows"].as_array().unwrap().len(), 2);
     // the suites' view keys leave the Quarantine table alone
-    let v = held_body(
-        &Loaded::default(),
-        Query {
+    assert_eq!(
+        shown(Query {
             ts: "failed".into(),
             ..Default::default()
-        },
+        }),
+        3
     );
-    assert_eq!(v["quarantine"]["rows"].as_array().unwrap().len(), 3);
-    // no file: no lanes, no rows, no error
+    // no file: no section
     let v = body(None, Query::default());
-    assert!(v["quarantine"]["lanes"].as_array().unwrap().is_empty());
-    assert_eq!(v["quarantine"]["error"], serde_json::Value::Null);
+    assert_eq!(v["quarantine"], serde_json::Value::Null);
+}
+
+/// The Quarantine section's table: its last part.
+fn qtable(v: &serde_json::Value) -> &serde_json::Value {
+    let parts = v["quarantine"]["parts"].as_array().unwrap();
+    let t = parts.last().unwrap();
+    assert_eq!(t["kind"], "table");
+    t
 }
 
 /// A `flake.json` of the picked repo (`pick`s `Org/app`): three flagged cases and a stable one,

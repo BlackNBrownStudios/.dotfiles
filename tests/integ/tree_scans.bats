@@ -61,7 +61,7 @@ setup() {
   run "$LINT_FILES"
   assert_success
 
-  local selected="$output" bins=0 missing=()
+  local selected="$output" bins=0 seen="" missing=()
   local f first t
   while IFS= read -r f; do
     [ -f "$REPO_ROOT/$f" ] || continue
@@ -74,10 +74,11 @@ setup() {
       git -C "$REPO_ROOT" ls-files --error-unmatch -- "${t#"$(cd "$REPO_ROOT" && pwd -P)"/}" >/dev/null 2>&1 || continue
     fi
     bins=$((bins + 1))
+    seen+="$f"$'\n'
     grep -qxF -- "$f" <<< "$selected" || missing+=("$f")
   done < <(git -C "$REPO_ROOT" ls-files .local/bin)
 
-  [ "$bins" -ge 40 ] || { echo "only $bins shell bins found - the enumeration broke" >&2; return 1; }
+  grep -qxF .local/bin/build-run <<<"$seen" || { echo "build-run is not among the $bins shell bins found - the enumeration broke" >&2; return 1; }
   [ "${#missing[@]}" -eq 0 ] || { printf 'unlinted: %s\n' "${missing[@]}" >&2; return 1; }
 }
 
@@ -149,8 +150,14 @@ rust_or_bash_gaps() {
 @test "Rust or bash: every agent-system bash file carries one well-formed verdict line" {
   run rust_or_bash_gaps "$REPO_ROOT"
   assert_success
-  # An empty scan is a broken read, not a clean tree. No count floor: each bash-to-Rust port lowers it.
-  [ "$(grep -c '^file:' <<<"$output")" -gt 0 ] || fail "git ls-files found $(grep -c '^file:' <<<"$output") bash files in the scanned dirs"
+  # A scan that misses a dir is a broken read, not a clean tree: it reaches every tracked file that carries
+  # the line, wherever that is. No count, which the Rust port shrinks with every PR; build-run stays bash,
+  # so a listing without it read nothing.
+  local carriers missed
+  carriers=$(git -C "$REPO_ROOT" grep -lE '^# Rust or bash: (Rust|Bash)[,:]' | sed 's/^/file:/')
+  grep -qxF file:.local/bin/build-run <<<"$carriers" || fail "git grep found no verdict line in .local/bin/build-run"
+  missed=$(grep -vxF -f <(printf '%s\n' "$output") <<<"$carriers" || true)
+  [ -z "$missed" ] || fail "the scan did not reach: $missed"
   local gaps
   gaps=$(grep -v '^file:' <<<"$output" || true)
   [ -z "$gaps" ] || fail "give each file one last line '# Rust or bash: <verdict> | carried by: <owner> | system: <system>', and write code over $GLUE_MAX lines in Rust unless it is bootstrap (docs/architecture.md \"Rust or bash\"):"$'\n'"$gaps"

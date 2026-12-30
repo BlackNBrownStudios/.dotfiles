@@ -29,6 +29,7 @@ pub mod state;
 mod store_sync;
 pub mod telemetry;
 mod wake;
+mod wt;
 
 use std::io::Write;
 
@@ -36,7 +37,7 @@ use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, hosts, judge, machine-mode, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, store-sync, telemetry, wake)"
+        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, hosts, judge, machine-mode, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, store-sync, telemetry, wake, wt)"
     );
     EX_USAGE
 }
@@ -86,6 +87,7 @@ pub fn run(args: &[String]) -> i32 {
         "store-sync" => store_sync::run(rest),
         "telemetry" => telemetry::run(rest),
         "wake" => wake::run(rest),
+        "wt" => wt::run(rest),
         g => usage(&format!("unknown group '{g}'")),
     };
     let _ = std::io::stdout().flush();
@@ -123,6 +125,8 @@ mod tests {
         assert_eq!(code(&["project"]), EX_USAGE);
         assert_eq!(code(&["project", "slug"]), EX_USAGE);
         assert_eq!(code(&["live"]), EX_USAGE);
+        assert_eq!(code(&["wt"]), EX_USAGE);
+        assert_eq!(code(&["wt", "landed"]), EX_USAGE);
         assert_eq!(code(&["live", "ids", "extra"]), EX_USAGE);
         assert_eq!(code(&["state", "rows", "f"]), EX_USAGE);
         assert_eq!(code(&["state", "rows", "f", "x"]), EX_USAGE);
