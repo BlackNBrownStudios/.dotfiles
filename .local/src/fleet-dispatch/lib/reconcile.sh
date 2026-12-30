@@ -19,7 +19,7 @@ row_done_items() {
 # unstart_orphans -- settles each started row no queue item owns (fleet src/dispatch/orphans.rs), what it did a line each.
 unstart_orphans() {
   dispatch_store unstart-orphans --grace "$DISPATCH_REAP_GRACE" --orphan-hours "$DISPATCH_ORPHAN_HOURS" \
-    --row-hours "$DISPATCH_ORPHAN_ROW_HOURS" --gated-re "$BOARD_GATED_RE" </dev/null
+    --row-hours "$DISPATCH_ORPHAN_ROW_HOURS" </dev/null
 }
 
 # reap_reconcile -- the reap's closing steps over what the session loop left: replays, orphaned starts,
@@ -424,9 +424,9 @@ repose_ask() {
   return 0
 }
 
-# reconcile_plans ticks the phases each orphan's taken rows already closed (plan_tick_taken, every orphan, old or new),
+# reconcile_plans ticks the phases each orphan's taken rows already closed (plan-tick-taken, every orphan, old or new),
 # then files, every pass and with no daily cap, the loose rows (reconcile_loose) and then each orphan of
-# every plan approved since PLAN_CUTOVER_EPOCH that no session holds (plans_unheld), the newest first. plan-approved.sh
+# every plan approved since PLAN_CUTOVER_EPOCH that no session holds (plan-unheld), the newest first. agent-queue plan-approved
 # files a chain at approval, so the orphans that reach this are a plan whose epic: new proposal held that add, and a
 # plan approved in a session the hook could not file from. A plan approved before the cutover files only by hand
 # (agent-queue add --plan), and fleet-bench's plans_unqueued counts it until then. Why: the switch and the day cap
@@ -434,24 +434,24 @@ repose_ask() {
 # 2026-11-30 filed 53 phases from 24 plans (ar-7060); filing at approval leaves no backlog to ration (merry-wondering-gizmo P9).
 reconcile_plans() {
   local unheld orphans c plan project out rc board rows open loose_filed=""
-  unheld=$(plans_unheld) || return 0
-  # Every orphan, old or new, first has the phases its rows already closed ticked (plan_tick_taken); then only the
+  unheld=$(agent-queue store plan-unheld --ledger "$PLAN_LEDGER" --days "$PLAN_LEDGER_DAYS" --quiet-min "$PLAN_QUIET_MIN") || return 0
+  # Every orphan, old or new, first has the phases its rows already closed ticked (plan-tick-taken); then only the
   # plans approved since the cutover go on.
-  plans_orphaned <(printf '%s\n' "$unheld") | plan_tick_taken | while IFS= read -r c; do logline "$c"; echo "$c"; done
+  agent-queue store plan-orphaned <<<"$unheld" | agent-queue store plan-tick-taken | while IFS= read -r c; do logline "$c"; echo "$c"; done
   unheld=$(jq -c --argjson t "$PLAN_CUTOVER_EPOCH" 'select((.epoch // 0) >= $t)' <<<"$unheld") && [ -n "$unheld" ] || return 0   # bounded: one epoch integer
   # The orphans are read before the loose rows are filed, and a plan reconcile_loose handed on (loose_filed) is
   # skipped below: its add ran this pass, and one that failed is filed by the next pass, not twice in this one.
-  if orphans=$(plans_orphaned <(printf '%s\n' "$unheld")); then plan_fix_retire "$unheld" "$orphans"; else orphans=""; fi
+  if orphans=$(agent-queue store plan-orphaned <<<"$unheld"); then plan_fix_retire "$unheld" "$orphans"; else orphans=""; fi
   reconcile_loose "$unheld"
   [ -n "$orphans" ] || return 0
   # Blind when the board cannot be read: every orphan would look uncarried and be filed twice.
   board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || return 0
-  rows=$(plan_board_rows "$board") || return 0
+  rows=$(agent-queue store plan-board-rows <<<"$board") || return 0
   while IFS= read -r c; do
     plan=$(jq -r .plan <<<"$c"); project=$(jq -r .project <<<"$c")
     grep -qxF -- "$plan" <<<"$loose_filed" && continue
-    plan_carried "$plan" "$rows" || [ $? -ne 1 ] && continue   # carried, or no answer: never filed on a guess
-    open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
+    agent-queue store plan-carried --filed "$PLANS_FILED" -- "$plan" <<<"$rows" || [ $? -ne 1 ] && continue   # carried, or no answer: never filed on a guess
+    open=$(agent-queue store plan-phase-list -- "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
     out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
     if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
       plan_filed_mark "$plan" "$open"
@@ -471,15 +471,16 @@ reconcile_plans() {
   done < <(jq -sc 'sort_by(-(.epoch // 0))[]' <<<"$orphans")
 }
 
-# reconcile_loose <plans_unheld lines> -- hand each of those plans its loose rows (plans_loose, read once) to
+# reconcile_loose <plan-unheld lines> -- hand each of those plans its loose rows (plans-loose, read once) to
 # plan_file_loose, an open plan or a finished one, its chain in flight or not, the newest plan first: a row a plan's
 # epic or items found is that plan's work until a phase takes it (2026-12-11: 12 loose rows, all under plans with an
-# open phase, which only a finished plan's rows ever reached, ar-9122). plans_loose names only plans
+# open phase, which only a finished plan's rows ever reached, ar-9122). plans-loose names only plans
 # with a `## Phases` section to add to, so this can file every row the KPI (plan_rows_loose) counts. Loose rows that
 # cannot be read file nothing. Each plan handed on is added to the caller's loose_filed, one path a line.
 reconcile_loose() {
   local loose plan project rows
-  loose=$(plans_loose 2>/dev/null) && [ -n "$loose" ] || return 0
+  loose=$(agent-queue store plans-loose --ledger "$PLAN_LEDGER" --days "$PLAN_LEDGER_DAYS" --cut "$PLAN_CUTOVER_EPOCH" 2>/dev/null) &&
+    [ -n "$loose" ] || return 0
   # three lines for each plan with loose rows: its path, its project, its rows as one JSON array (@tsv would escape
   # the backslashes in a title), so a plan with none costs no fork
   while IFS= read -r plan && IFS= read -r project && IFS= read -r rows; do
@@ -493,26 +494,22 @@ reconcile_loose() {
 }
 
 # plan_filed_mark <plan> <open phases> -- add reconcile_plans' filing record (PLANS_FILED): "<plan><TAB><n,n>", the
-# phases open then (plan_carried). A record from before P9 carries two more fields, the count filed and its day, which
+# phases open then (plan-carried). A record from before P9 carries two more fields, the count filed and its day, which
 # nothing reads now.
 plan_filed_mark() {
   mkdir -p "$DIR" && printf '%s\t%s\n' "$1" "$2" >> "$PLANS_FILED"
 }
 
 # plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> -- append one unchecked
-# `P<n> close out <row>: <title> (takes <row>) (independent)` phase (plan_loose_phase_text) to the plan's checklist for each loose row, then file them:
+# `P<n> close out <row>: <title> (takes <row>) (independent)` phase (plan-take-loose) to the plan's checklist for each loose row, then file them:
 # agent-queue add --plan files a new phase on a chain in flight, and the whole chain of a plan whose phases all
 # landed, each at the higher priority of the plan and the row it takes (plan_takes_rank). The lines are written
-# before the add, so a failed add leaves an open phase the next pass files (reconcile_plans, plan_carried).
+# before the add, so a failed add leaves an open phase the next pass files (reconcile_plans, plan-carried).
 plan_file_loose() {
-  local plan="$1" project="$2" row n text rows=() out rc open
-  while IFS= read -r row; do
-    n=$(plan_next_label "$plan") && [ -n "$n" ] || { say "could not number a phase of $plan for loose row $(jq -r .row <<<"$row")"; return 0; }
-    text=$(plan_loose_phase_text "$row" "$n")
-    plan_phase_append "$plan" "$text" || { say "could not add the phase for loose row $(jq -r .row <<<"$row") to $plan"; return 0; }
-    rows+=("$(jq -r .row <<<"$row")")
-  done <<<"$3"
-  open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
+  local plan="$1" project="$2" taken rows=() out rc open
+  taken=$(agent-queue store plan-take-loose -- "$plan" <<<"$3" 2>&1) || { say "could not add the phases for its loose rows to $plan: $taken"; return 0; }
+  mapfile -t rows < <(cut -f2 <<<"$taken")
+  open=$(agent-queue store plan-phase-list -- "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
   out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
   if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
     plan_filed_mark "$plan" "$open"
@@ -529,7 +526,7 @@ plan_cause() {
   printf 'plan:%s\n' "$(printf '%s' "${b%.md}" | tr -c 'A-Za-z0-9._' '-' | tr -s '-' | cut -c1-120)"
 }
 
-# plan_fix_retire <plans_unheld lines> <plans_orphaned lines> -- on each board of a project with an unheld plan,
+# plan_fix_retire <plan-unheld lines> <plan-orphaned lines> -- on each board of a project with an unheld plan,
 # closes the fix(plan) rows whose plan this pass judged and found no orphan: fixed and filed (an item names it) or
 # finished. A row whose plan the pass did not judge (a live session holds it, or it left the ledger window) stays:
 # a dry run lists the open causes, and only an unheld plan's leaves the keep list. Called only on a complete

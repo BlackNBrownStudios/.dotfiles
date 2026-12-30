@@ -207,115 +207,139 @@ const VERBS: [(&str, Verb); 15] = [
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut once = false;
-    let mut popup = false;
-    let mut tab = None;
-    let mut it = args.iter().peekable();
-    if it.peek().map(|a| a.as_str()) == Some("tab") {
-        it.next();
-        let words: Vec<&str> = it.map(String::as_str).collect();
-        let (t, q) = tabreq::parse(&words.join(" ")).unwrap_or_else(|| die(USAGE));
-        // Every tab but these takes a word: what a link's `tab_args` names (hub_core::links).
-        if q.is_some() && matches!(t, Tab::Home | Tab::Schedules) && words.len() > 1 {
-            die(USAGE)
+    let (first, rest) = match args.split_first() {
+        Some((f, r)) => (f.as_str(), r),
+        None => ("", &[][..]),
+    };
+    if first == "tab" {
+        return tab_cmd(rest);
+    }
+    if let Some((_, run)) = VERBS.iter().find(|(v, _)| *v == first) {
+        std::process::exit(run(rest.to_vec()));
+    }
+    match first {
+        "tabs" => return tabs_cmd(),
+        "projects" => return projects_cmd(rest),
+        "board" => {
+            return json_cmd(rest, &["--json"], || {
+                hub_core::sheet_view::gather().to_string()
+            })
         }
-        if let Err(e) = tabreq::request(&tabreq::dir(), t, q.as_deref()) {
-            die(&format!("hub tab: {e}"));
+        "alerts" => return json_cmd(rest, &["--reasons", "--json"], alert_reasons),
+        "bar" => return json_cmd(rest, &["--json"], bar_json),
+        _ => {}
+    }
+    let Some(launch) = launch_flags(&args) else {
+        return;
+    };
+    if launch.once {
+        std::process::exit(print_once(launch.tab));
+    }
+    // A request left while no hub ran (the binding that started this window) wins over --tab.
+    let start = tabreq::take(&tabreq::dir())
+        .or(launch.tab)
+        .unwrap_or((Tab::Home, None));
+    if let Err(e) = tui(start, launch.popup) {
+        die(&format!("hub: {e}"));
+    }
+}
+
+/// `hub tab <name> [word]`: leave a request for the running hub.
+fn tab_cmd(words: &[String]) {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let (t, q) = tabreq::parse(&words.join(" ")).unwrap_or_else(|| die(USAGE));
+    // Every tab but these takes a word: what a link's `tab_args` names (hub_core::links).
+    if q.is_some() && matches!(t, Tab::Home | Tab::Schedules) && words.len() > 1 {
+        die(USAGE)
+    }
+    if let Err(e) = tabreq::request(&tabreq::dir(), t, q.as_deref()) {
+        die(&format!("hub tab: {e}"));
+    }
+}
+
+fn tabs_cmd() {
+    for t in &hub_core::layout::TABS {
+        println!("{}\t{}\t{}", t.id, t.title, t.question);
+    }
+}
+
+/// `hub projects --json`, or `--page <name>` / `--status <name>`.
+fn projects_cmd(rest: &[String]) {
+    if let [flag, name] = rest {
+        let sys = hub_core::session_actions::System;
+        let now = hub_core::jobs::now();
+        let out = match flag.as_str() {
+            "--page" => hub_core::page::named(&sys, name, now)
+                .map(|p| hub_core::page::to_json(&p).to_string()),
+            "--status" => hub_core::page::status(&sys, name, now),
+            _ => die(USAGE),
+        };
+        match out {
+            Ok(s) => println!("{s}"),
+            Err(e) => die(&format!("hub projects {flag}: {e}")),
         }
         return;
     }
-    if let Some((_, run)) = it.peek().and_then(|a| VERBS.iter().find(|(v, _)| v == a)) {
-        it.next();
-        std::process::exit(run(it.cloned().collect()));
+    json_cmd(rest, &["--json"], || {
+        hub_core::projects::to_json(&hub_core::projects::gather()).to_string()
+    });
+}
+
+/// A verb whose only form is a fixed flag list: any other arguments are a usage error.
+fn json_cmd(rest: &[String], flags: &[&str], out: impl FnOnce() -> String) {
+    if rest != flags {
+        die(USAGE);
     }
-    if it.peek().map(|a| a.as_str()) == Some("tabs") {
-        for t in &hub_core::layout::TABS {
-            println!("{}\t{}\t{}", t.id, t.title, t.question);
-        }
-        return;
+    println!("{}", out());
+}
+
+/// No watch directory (the laptop) is an answer with no watches and its cause, not a failure:
+/// a failed run is a hub that could not answer at all.
+fn alert_reasons() -> String {
+    match hub_core::alerts::watch_reasons() {
+        Ok(r) => serde_json::json!({ "reasons": r }).to_string(),
+        Err(e) => serde_json::json!({ "reasons": {}, "error": e }).to_string(),
     }
-    if it.peek().map(|a| a.as_str()) == Some("projects") {
-        it.next();
-        let rest: Vec<String> = it.cloned().collect();
-        if let [flag, name] = rest.as_slice() {
-            let sys = hub_core::session_actions::System;
-            let now = hub_core::jobs::now();
-            let out = match flag.as_str() {
-                "--page" => hub_core::page::named(&sys, name, now)
-                    .map(|p| hub_core::page::to_json(&p).to_string()),
-                "--status" => hub_core::page::status(&sys, name, now),
-                _ => die(USAGE),
-            };
-            match out {
-                Ok(s) => println!("{s}"),
-                Err(e) => die(&format!("hub projects {flag}: {e}")),
-            }
-            return;
-        }
-        if rest != ["--json"] {
-            die(USAGE);
-        }
-        let p = hub_core::projects::gather();
-        println!("{}", hub_core::projects::to_json(&p));
-        return;
-    }
-    if it.peek().map(|a| a.as_str()) == Some("board") {
-        it.next();
-        if it.cloned().collect::<Vec<String>>() != ["--json"] {
-            die(USAGE);
-        }
-        println!("{}", hub_core::sheet_view::gather());
-        return;
-    }
-    if it.peek().map(|a| a.as_str()) == Some("alerts") {
-        it.next();
-        if it.cloned().collect::<Vec<String>>() != ["--reasons", "--json"] {
-            die(USAGE);
-        }
-        // No watch directory (the laptop) is an answer with no watches and its cause, not a failure:
-        // a failed run is a hub that could not answer at all.
-        match hub_core::alerts::watch_reasons() {
-            Ok(r) => println!("{}", serde_json::json!({ "reasons": r })),
-            Err(e) => println!("{}", serde_json::json!({ "reasons": {}, "error": e })),
-        }
-        return;
-    }
-    if it.peek().map(|a| a.as_str()) == Some("bar") {
-        it.next();
-        if it.cloned().collect::<Vec<String>>() != ["--json"] {
-            die(USAGE);
-        }
-        println!(
-            "{}",
-            serde_json::to_string(&hub_core::bar::document()).unwrap_or_default()
-        );
-        return;
-    }
+}
+
+fn bar_json() -> String {
+    serde_json::to_string(&hub_core::bar::document()).unwrap_or_default()
+}
+
+/// What the flags of a plain `hub` start ask for.
+struct Launch {
+    once: bool,
+    popup: bool,
+    tab: Option<tabreq::Req>,
+}
+
+/// None when `--help` was printed.
+fn launch_flags(args: &[String]) -> Option<Launch> {
+    let mut launch = Launch {
+        once: false,
+        popup: false,
+        tab: None,
+    };
+    let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--once" => once = true,
-            "--popup" => popup = true,
+            "--once" => launch.once = true,
+            "--popup" => launch.popup = true,
             "--tab" => {
-                tab = Some(
+                launch.tab = Some(
                     it.next()
                         .and_then(|t| tabreq::parse(t))
                         .unwrap_or_else(|| die(USAGE)),
                 )
             }
-            "-h" | "--help" => return println!("{USAGE}"),
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return None;
+            }
             _ => die(USAGE),
         }
     }
-    if once {
-        std::process::exit(print_once(tab));
-    }
-    // A request left while no hub ran (the binding that started this window) wins over --tab.
-    let start = tabreq::take(&tabreq::dir())
-        .or(tab)
-        .unwrap_or((Tab::Home, None));
-    if let Err(e) = tui(start, popup) {
-        die(&format!("hub: {e}"));
-    }
+    Some(launch)
 }
 
 /// `hub actions`: hub-core's actions reader, so the briefing's digest is Log's Actions section's.
@@ -1108,98 +1132,9 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
     // The same reader as `hub tab`: an Infra section on Infra, else a project.
     app.open_query(query);
 
-    let input = tx.clone();
-    std::thread::spawn(move || {
-        while let Ok(e) = ratatui::crossterm::event::read() {
-            if input.send(Msg::Input(e)).is_err() {
-                break;
-            }
-        }
-    });
-    // Prometheus has no push, so its pages are read on a cadence (PROM_REFRESH explains why).
-    let tick = tx.clone();
-    std::thread::spawn(move || loop {
-        std::thread::sleep(PROM_REFRESH);
-        if tick.send(Msg::Tick).is_err() {
-            break;
-        }
-    });
-    // `hub tab` asks over a socket. Only the first hub listens; a second one keeps its keys.
-    let listener = match tabreq::listen(&tabreq::dir()) {
-        Ok(l) => l,
-        Err(e) => {
-            app.tab_failed = Some(e.to_string());
-            None
-        }
-    };
-    if let Some(l) = listener.as_ref().and_then(|l| l.try_clone().ok()) {
-        let tabs = tx.clone();
-        std::thread::spawn(move || tabreq::serve(l, tabs));
-    }
-    // A job starting or ending writes one of the job files, the nightly run a token snapshot,
-    // fleet-sessions and day-log the board files, and agent-queue its item files: each re-reads
-    // only its own part.
-    let files = tx;
-    // agent-propose makes its store on the first write, and a watch needs it to exist now.
-    std::fs::create_dir_all(hub_core::boards::proposals_dir()).ok();
-    std::fs::create_dir_all(&app.files.tokens).ok();
-    std::fs::create_dir_all(&app.files.releases).ok();
-    std::fs::create_dir_all(&app.files.watches).ok();
-    let paths = app.watched();
-    let probe = app.paths.clone();
-    let boards = app.files.clone();
-    let queue = app.queue_dir.clone();
-    let stages = hub_core::stages::Paths::from_env().stages;
-    let watcher = notify::recommended_watcher(move |r: notify::Result<notify::Event>| {
-        let Ok(e) = r else { return };
-        if !app::is_write(&e.kind) {
-            return;
-        }
-        if let Some(m) = app::job_msg(&probe, &e) {
-            let _ = files.send(m);
-        }
-        if e.paths.iter().any(|p| boards.is_token_file(p)) {
-            let _ = files.send(Msg::TokenFiles);
-        }
-        if e.paths.iter().any(|p| boards.is_release_file(p)) {
-            let _ = files.send(Msg::ReleaseFile);
-        }
-        if e.paths.iter().any(|p| boards.is_build_file(p)) {
-            let _ = files.send(Msg::BuildFile);
-        }
-        if e.paths.iter().any(|p| boards.is_board_file(p)) {
-            let _ = files.send(Msg::BoardFiles);
-        }
-        if e.paths.iter().any(|p| boards.is_due_file(p)) {
-            let _ = files.send(Msg::ShepherdFiles);
-        }
-        if e.paths.iter().any(|p| app::is_queue_file(&queue, p)) {
-            let _ = files.send(Msg::QueueFiles);
-        }
-        if e.paths.iter().any(|p| boards.is_proposal_file(p)) {
-            let _ = files.send(Msg::ProposalFiles);
-        }
-        if e.paths.iter().any(|p| boards.is_session_file(p)) {
-            let _ = files.send(Msg::SessionFiles);
-        }
-        if e.paths.iter().any(|p| boards.is_watch_file(p)) {
-            let _ = files.send(Msg::WatchFiles);
-        }
-        if e.paths.contains(&stages) {
-            let _ = files.send(Msg::StagesFile);
-        }
-    });
-    // Kept alive until hub exits; dropping it ends the watch.
-    let mut watcher = match watcher {
-        Ok(mut w) => {
-            watch_all(&mut w, paths, &mut app);
-            Some(w)
-        }
-        Err(e) => {
-            app.watch_failed = Some(watch_reason(&e));
-            None
-        }
-    };
+    spawn_feeders(&tx);
+    let listener = listen_for_tabs(&mut app, &tx);
+    let mut watcher = watch_files(&mut app, tx);
 
     app.read_infra();
     app.read_jobs();
@@ -1227,6 +1162,120 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
         let _ = std::fs::remove_file(tabreq::dir().join("tab.sock"));
     }
     res
+}
+
+/// The two threads that wake the loop on their own: terminal input and the Prometheus cadence.
+fn spawn_feeders(tx: &mpsc::Sender<Msg>) {
+    let input = tx.clone();
+    std::thread::spawn(move || {
+        while let Ok(e) = ratatui::crossterm::event::read() {
+            if input.send(Msg::Input(e)).is_err() {
+                break;
+            }
+        }
+    });
+    // Prometheus has no push, so its pages are read on a cadence (PROM_REFRESH explains why).
+    let tick = tx.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(PROM_REFRESH);
+        if tick.send(Msg::Tick).is_err() {
+            break;
+        }
+    });
+}
+
+/// `hub tab` asks over a socket. Only the first hub listens; a second one keeps its keys.
+fn listen_for_tabs(
+    app: &mut App,
+    tx: &mpsc::Sender<Msg>,
+) -> Option<std::os::unix::net::UnixListener> {
+    let listener = match tabreq::listen(&tabreq::dir()) {
+        Ok(l) => l,
+        Err(e) => {
+            app.tab_failed = Some(e.to_string());
+            None
+        }
+    };
+    if let Some(l) = listener.as_ref().and_then(|l| l.try_clone().ok()) {
+        let tabs = tx.clone();
+        std::thread::spawn(move || tabreq::serve(l, tabs));
+    }
+    listener
+}
+
+/// The paths a file event is told apart by.
+struct Routes {
+    probe: hub_core::jobs::Paths,
+    boards: app::BoardFiles,
+    queue: std::path::PathBuf,
+    stages: std::path::PathBuf,
+}
+
+impl Routes {
+    /// One message per part the event touched, so each re-reads only its own.
+    fn send(&self, e: &notify::Event, files: &mpsc::Sender<Msg>) {
+        let touches = |is: &dyn Fn(&std::path::Path) -> bool| e.paths.iter().any(|p| is(p));
+        if let Some(m) = app::job_msg(&self.probe, e) {
+            let _ = files.send(m);
+        }
+        let b = &self.boards;
+        let parts: [(bool, Msg); 9] = [
+            (touches(&|p| b.is_token_file(p)), Msg::TokenFiles),
+            (touches(&|p| b.is_release_file(p)), Msg::ReleaseFile),
+            (touches(&|p| b.is_build_file(p)), Msg::BuildFile),
+            (touches(&|p| b.is_board_file(p)), Msg::BoardFiles),
+            (touches(&|p| b.is_due_file(p)), Msg::ShepherdFiles),
+            (
+                touches(&|p| app::is_queue_file(&self.queue, p)),
+                Msg::QueueFiles,
+            ),
+            (touches(&|p| b.is_proposal_file(p)), Msg::ProposalFiles),
+            (touches(&|p| b.is_session_file(p)), Msg::SessionFiles),
+            (touches(&|p| b.is_watch_file(p)), Msg::WatchFiles),
+        ];
+        for (hit, m) in parts {
+            if hit {
+                let _ = files.send(m);
+            }
+        }
+        if e.paths.contains(&self.stages) {
+            let _ = files.send(Msg::StagesFile);
+        }
+    }
+}
+
+/// A job starting or ending writes one of the job files, the nightly run a token snapshot,
+/// fleet-sessions and day-log the board files, and agent-queue its item files: each re-reads
+/// only its own part. Kept alive until hub exits; dropping it ends the watch.
+fn watch_files(app: &mut App, files: mpsc::Sender<Msg>) -> Option<impl Watcher> {
+    // agent-propose makes its store on the first write, and a watch needs it to exist now.
+    std::fs::create_dir_all(hub_core::boards::proposals_dir()).ok();
+    std::fs::create_dir_all(&app.files.tokens).ok();
+    std::fs::create_dir_all(&app.files.releases).ok();
+    std::fs::create_dir_all(&app.files.watches).ok();
+    let paths = app.watched();
+    let routes = Routes {
+        probe: app.paths.clone(),
+        boards: app.files.clone(),
+        queue: app.queue_dir.clone(),
+        stages: hub_core::stages::Paths::from_env().stages,
+    };
+    let watcher = notify::recommended_watcher(move |r: notify::Result<notify::Event>| {
+        let Ok(e) = r else { return };
+        if app::is_write(&e.kind) {
+            routes.send(&e, &files);
+        }
+    });
+    match watcher {
+        Ok(mut w) => {
+            watch_all(&mut w, paths, app);
+            Some(w)
+        }
+        Err(e) => {
+            app.watch_failed = Some(watch_reason(&e));
+            None
+        }
+    }
 }
 
 /// Handle one message, first watching a job dir agentctl just made: the watcher lives here, not

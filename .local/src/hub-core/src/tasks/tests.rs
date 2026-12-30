@@ -700,13 +700,13 @@ fn a_row_under_an_epic_carries_its_title_and_links_it() {
     );
     assert_eq!(
         f.rows[1].link("epic").map(|l| l.href()),
-        Some("#tasks?q=id:=ucp-1".to_string()),
+        Some("#projects/rows/ucp-1".to_string()),
         "an open epic's link is a row link: the default chip pins the id it names"
     );
     assert!(f.rows[0].link("epic").is_none());
     assert_eq!(
         f.rows[4].link("epic").map(|l| l.href()),
-        Some("#tasks?q=id:=ucp-7".to_string()),
+        Some("#projects/rows/ucp-7".to_string()),
         "a closed epic's link is the same row link"
     );
 }

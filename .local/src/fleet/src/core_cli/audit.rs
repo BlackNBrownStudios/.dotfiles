@@ -65,8 +65,8 @@ mod tests {
         let e = entry(&["ken", "hold.placed", &long, "failed: no store", &long]).unwrap();
         assert_eq!(e.result, "failed: no store");
         assert_eq!(e.via, "cli");
-        assert_eq!(e.target.len(), audit::TEXT_MAX + 3);
-        assert_eq!(e.to.as_str().unwrap().len(), audit::TEXT_MAX + 3);
+        assert_eq!(e.target.len(), audit::TEXT_MAX);
+        assert_eq!(e.to.as_str().unwrap().len(), audit::TEXT_MAX);
         let e = entry(&["ken", "hold.released", "dispatch", "ok", ""]).unwrap();
         assert!(e.to.is_null(), "an empty TO is no `to`");
         let e = entry(&["a", "b", "c", "ok", "d"]).unwrap();

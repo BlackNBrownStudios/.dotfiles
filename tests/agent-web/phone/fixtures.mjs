@@ -570,6 +570,8 @@ const logBench = {
 // Alerts: the page hub_core::alerts::page describes, as agent-web's alerts.rs answers it; alerts.test.mjs
 // pins how alerts.js wires it. Firing's rows are a view of Alert, an Alertmanager rule in three places
 // one row with its count; each watch's name and quarantine cells carry its controls (`ctl`).
+// A state tile (hub_core::view::Tile::state): a system, its state word, why under it, its page.
+const vstate = (name, word, tone, why, href) => ({ label: shown("title", name), value: shown("title", word), hue: "c-other", tone, sub: why ? [run(why, "dim")] : [], ...(href ? { href } : {}) });
 const vctl = (ctl, target = "", more = {}) => ({ ctl, target, ...more });
 const vhead = (name, count, tone = "plain", says) => ({ name: shown("title", name), count: String(count), tone, ...(says ? { says: shown("note", says) } : {}), fold: { key: name.toLowerCase() } });
 const ALERT_COLS = ["sev", "what", "project", "system", "source", "since", "owner", "state"];
@@ -593,10 +595,14 @@ const alerts = {
   strip: { firing: 7, fixes: 1, watches: 3 },
   page: [
     { id: "health", head: vhead("Health", 2, "bad"), parts: [
-      { kind: "line", runs: [run("ntfy warn", "warn"), run("2 pages waiting", "dim")] },
-      { kind: "line", runs: [run("agents ok", "ok"), run("6 live", "dim")] },
-      { kind: "line", runs: [run("k3s red", "bad"), run("ci ok", "ok")] },
-      { kind: "line", runs: [run("read", "dim"), run("10:58")] },
+      { kind: "tiles", tiles: [
+        vstate("ntfy", "warn", "warn", "2 pages waiting, oldest 3m"),
+        vstate("agents", "warn", "warn", "86 open, 11 stalled", "#sessions"),
+        vstate("ci", "red", "bad", "stuck runs: .dotfiles, 22d, no jobs (2 runs); playground, 3h", "#ci"),
+        vstate("machines", "warn", "warn", "", "#infra"), vstate("prod", "warn", "warn", ""),
+        vstate("others ok", "7", "ok", "k3s, projects, llm, spend, queue, home, other"),
+      ] },
+      { kind: "line", runs: [run("Read 10:58", "dim")] },
     ] },
     { id: "firing", head: vhead("Firing", 7, "bad", "4 trip, 2 error, 2 no owner, 1 alertmanager (3 alerts)"), parts: [
       { kind: "table", pre: "", id: "al", hint: "search, or project:dotfiles system:fleet source:sentinel state:no owner",
