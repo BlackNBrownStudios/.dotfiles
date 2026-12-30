@@ -50,14 +50,23 @@ pub fn pre(name: &str) -> &'static str {
 }
 
 /// Table `name`'s rows under the view its prefixed keys in `q` ask for, at its page of
-/// `page_rows("releases/<name>")` (the terminal's `q` is empty: the first page, unfiltered).
+/// `page_rows("releases/<name>")`, or every row where `q` holds [`EVERY`]. The terminal's app page
+/// passes an empty `q`: the first page, unfiltered.
 pub fn cut<'r, R: table::Row>(
     rows: &'r [R],
     q: &HashMap<String, String>,
     name: &str,
 ) -> (Vec<&'r R>, Summary) {
-    Keys::of(q, pre(name)).shown_page(rows, page_rows(&format!("releases/{name}")))
+    let per = if q.contains_key(EVERY) {
+        usize::MAX
+    } else {
+        page_rows(&format!("releases/{name}"))
+    };
+    Keys::of(q, pre(name)).shown_page(rows, per)
 }
+
+/// The key that asks for a table whole: the terminal's version and release pages have no pager.
+pub const EVERY: &str = "every";
 
 /// The search box's hint.
 pub const HINT: &str = "search, or stage:alpha channel:prod status:drift";
@@ -780,7 +789,7 @@ pub fn release(p: &release_page::Page, q: &HashMap<String, String>) -> Vec<Secti
         links.push(Run::link(&up, p.version_href.clone()));
     }
     let mut parts = vec![Part::Line { runs: links }];
-    parts.extend(pipeline(p));
+    parts.extend(pipeline(p, None));
     let first = match p.before_version.as_str() {
         "" => String::new(),
         v => format!("the first timed against {v}"),
@@ -790,12 +799,13 @@ pub fn release(p: &release_page::Page, q: &HashMap<String, String>) -> Vec<Secti
         head,
         parts,
     };
-    vec![release, cuts_table(p, q, &first)]
+    vec![release, cuts_table(&[p], q, &first)]
 }
 
 /// A version's page, `#releases/versions/<project>/<version>` (`version_page::Page`): its cut,
-/// window days and rows by state, the rows aimed at it and each app's cut to its release page (its
-/// pipeline and cuts), under the view `q`'s `rv` and `ra` keys ask for.
+/// window days and rows by state, the rows aimed at it, each app's cut, every app's cuts in one
+/// table, then each app's cut on show as its pipeline, under the view `q`'s `rv`, `ra` and `rk`
+/// keys ask for.
 pub fn version(p: &version_page::Page, q: &HashMap<String, String>) -> Vec<Section> {
     let says = format!("{}, {}", p.status, p.cut_text.full());
     let name = Shown::name(&format!("Version {} {}", p.project, p.version));
@@ -823,8 +833,31 @@ pub fn version(p: &version_page::Page, q: &HashMap<String, String>) -> Vec<Secti
         head,
         parts,
     };
-    let (rows, apps) = (rows_table(p, q), apps_table(&p.apps, q));
-    vec![version, rows, apps]
+    let drawn: Vec<&release_page::Page> = p.apps.iter().filter_map(|a| a.page.as_ref()).collect();
+    let mut out = vec![version, rows_table(p, q), apps_table(&p.apps, q)];
+    if !drawn.is_empty() {
+        out.push(cuts_table(&drawn, q, ""));
+        out.push(pipelines(&p.apps));
+    }
+    out
+}
+
+/// Each app's cut on show as its pipeline, under the app's name and the cut's tag.
+fn pipelines(apps: &[AppRelease]) -> Section {
+    let mut parts = vec![];
+    for a in apps {
+        let Some(p) = &a.page else { continue };
+        let head = Head {
+            name: Shown::name(&format!("{} {}", a.app, a.tag)),
+            ..Head::new("", verdict(a.level), None)
+        };
+        parts.extend(pipeline(p, Some(head)));
+    }
+    Section {
+        id: "pipelines",
+        head: Some(Head::new("Pipelines", Tone::Plain, None)),
+        parts,
+    }
 }
 
 /// A pipeline row: its stage (named on its first row), what ran, how it went, when, how long, and
@@ -871,8 +904,8 @@ fn action_row(stage: &str, a: &Action) -> Row {
 
 /// The cut on show as a pipeline, one row a step, stage after stage: the cut run that made the
 /// tag, the tag, the runs by what started them, then each channel and whether the cut reached it;
-/// under it its PRs and rows.
-fn pipeline(p: &release_page::Page) -> Vec<Part> {
+/// under it its PRs and rows. `head` names the cut where a page draws several.
+fn pipeline(p: &release_page::Page, head: Option<Head>) -> Vec<Part> {
     let mut rows = vec![];
     let sha: String = p.sha.chars().take(9).collect();
     let tag = Cell::tone(&p.tag, Tone::Head);
@@ -911,6 +944,7 @@ fn pipeline(p: &release_page::Page) -> Vec<Part> {
         Col::new("note", "says", false, 2).flex(12),
     ];
     let mut out = vec![Part::table(Table {
+        head,
         cols,
         rows,
         ..Table::default()
@@ -926,11 +960,27 @@ fn vs(t: &Shown) -> Option<&str> {
     Some(t.full()).filter(|v| !matches!(*v, "" | "-" | "same"))
 }
 
-/// A release's Cuts: each cut's state, each workflow's result, time, tries and change against the
+/// Each workflow of a cut: its result, time, tries and change against the older cut.
+fn runs_text(c: &Cut, workflows: &[String]) -> String {
+    let mut runs = vec![];
+    for ((state, t), wf) in c.states.iter().zip(&c.times).zip(workflows) {
+        let tries = (t.attempts > 1).then(|| format!("try {}", t.attempts));
+        let mut words = vec![wf, state, t.took_text.full()];
+        words.extend(tries.as_deref().into_iter().chain(vs(&t.vs_text)));
+        words.retain(|w| !w.is_empty());
+        runs.push(words.join(" "));
+    }
+    runs.join(", ")
+}
+
+/// The Cuts of `pages`, one app's on a release's page and every app's (named in a first column) on
+/// a version's: each cut's state, each workflow's result, time, tries and change against the
 /// older cut, its wall (slower in red) and runner wait, the channels it reached and its PRs; the
 /// cut on show is picked.
-fn cuts_table(p: &release_page::Page, q: &HashMap<String, String>, says: &str) -> Section {
-    let cols = vec![
+fn cuts_table(pages: &[&release_page::Page], q: &HashMap<String, String>, says: &str) -> Section {
+    let named = pages.len() > 1;
+    let cuts: Vec<Cut> = pages.iter().flat_map(|p| p.cuts.iter().cloned()).collect();
+    let mut cols = vec![
         Col::new("tag", "cut", false, 0).grows(24, 40),
         Col::new("at", "tagged", false, 3).capped(11),
         Col::new("state", "state", false, 1).capped(8),
@@ -940,32 +990,32 @@ fn cuts_table(p: &release_page::Page, q: &HashMap<String, String>, says: &str) -
         Col::new("reached", "reached", false, 5).capped(20),
         Col::new("prs", "prs", false, 7).capped(16),
     ];
+    if named {
+        cols.insert(0, Col::new("app", "app", false, 1).capped(20));
+    }
     let row = |c: &Cut| {
-        let mut runs = vec![];
-        for ((state, t), wf) in c.states.iter().zip(&c.times).zip(&p.workflows) {
-            let tries = (t.attempts > 1).then(|| format!("try {}", t.attempts));
-            let mut words = vec![wf, state, t.took_text.full()];
-            words.extend(tries.as_deref().into_iter().chain(vs(&t.vs_text)));
-            words.retain(|w| !w.is_empty());
-            runs.push(words.join(" "));
-        }
+        let page = pages.iter().find(|p| p.project == c.app);
+        let runs = runs_text(c, page.map_or(&[][..], |p| &p.workflows));
         let more = vs(&c.wall_vs_text)
             .map(|v| Run::new(v, pick(v.starts_with('+'), Tone::Bad, Tone::Dim)));
         let wall = Cell {
             more: more.into_iter().collect(),
             ..Cell::new(c.wall_text.full())
         };
-        Row::of(vec![
+        let mut cells = vec![
             link(&c.tag, &c.href),
             Cell::new(c.at_text.full()),
             Cell::tone(&c.state, verdict(c.level)),
-            Cell::new(&runs.join(", ")),
+            Cell::new(&runs),
             wall,
             Cell::new(c.wait_text.full()),
             Cell::tone(c.reached_text.full(), Tone::Dim),
             Cell::tone(c.prs_text.full(), Tone::Dim),
-        ])
-        .kind(if c.tag == p.tag {
+        ];
+        if named {
+            cells.insert(0, Cell::new(&c.app));
+        }
+        Row::of(cells).kind(if page.is_some_and(|p| p.tag == c.tag) {
             Kind::Sel
         } else {
             Kind::Plain
@@ -978,7 +1028,7 @@ fn cuts_table(p: &release_page::Page, q: &HashMap<String, String>, says: &str) -
         "search, or state:red",
         "No cut of this version.",
     );
-    list(&p.cuts, q, it, cols, row)
+    list(&cuts, q, it, cols, row)
 }
 
 /// The rows aimed at a version: each to its record, who works it and its PRs.
@@ -1057,7 +1107,7 @@ fn apps_table(apps: &[AppRelease], q: &HashMap<String, String>) -> Section {
             Cell::tone(&a.state, verdict(a.level)),
             said(a.reached_text.full(), Tone::Dim),
             said(&a.fixers, Tone::Plain),
-            Cell::new(&a.cuts.to_string()),
+            Cell::new(&a.cuts().to_string()),
         ])
     };
     let it = (
