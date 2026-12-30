@@ -14,13 +14,11 @@ live_store_flags() {
   local key snap=''
   for key in "${!SESSION_SNAP[@]}"; do snap+="$key ${SESSION_SNAP[$key]}"$'\n'; done
   LIVE_FLAGS=(--parked "$PARKED_DIR" --profiles "$(run_types_ok && echo ok)" --run-types "$DISPATCH_RUN_TYPES" --harnesses "$HARNESSES"
-    --file "$FLEET_STATE_FILE" --since "$(state_since)" --snap "$snap")
-}
+    --file "$FLEET_STATE_FILE" --since "$(state_since)" --snap "$snap"); }
 
 # headroom_store <op> [args] -- a headroom op (fleet src/dispatch/headroom.rs, which says what each answers) over the pass's
 # machine table (place_store) and this shell's settings: the load ops', live-held's, the level and the snapshot.
-headroom_store() {
-  local LIVE_FLAGS; live_store_flags
+headroom_store() { local LIVE_FLAGS; live_store_flags
   place_store "$1" --cores "$(pace_cores)" --all-cpus "$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc --all)" --max "$MAX_LOAD" \
     --settle-min "$WAKE_SETTLE_MIN" --fresh 0 --loadavg "$DISPATCH_LOADAVG" --proc-stat "$DISPATCH_PROC_STAT" --cpus "$DISPATCH_CPUS_ALLOWED" \
     --samples "$DISPATCH_CPU_SAMPLES" "${LIVE_FLAGS[@]}" --level "$LEVEL" --scratch "${SCRATCH:-}" --ingest "$NOTES_INGEST" \

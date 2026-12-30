@@ -547,8 +547,7 @@ main() {
       pass_mark judge
       # After the pass, so it counts what the pass left: stats (stats.rs) reads this, never the gates itself.
       # The headroom snapshot (headroom.rs headroom-write), pushed to every peer by the pass that holds the lock alone, so two passes never write one peer's copy at once.
-      local held=''; [ "$DRY" = 1 ] || ! headroom_store headroom-write --held "${PASS_HELD:-}" --push "$(flock -n 9 2>/dev/null && echo "$HEADROOM_PUSH")" 2>/dev/null ||
-        held=$(jq -c '.held_by // null' "$HEADROOM" 2>/dev/null)   # the pass steps line's held
+      local held=''; [ "$DRY" = 1 ] || ! headroom_store headroom-write --held "${PASS_HELD:-}" --push "$(flock -n 9 2>/dev/null && echo "$HEADROOM_PUSH")" 2>/dev/null || held=$(jq -c '.held_by // null' "$HEADROOM" 2>/dev/null)   # the pass steps line's held
       # The candidates (when its early write did not land or the judge wrote verdicts since) and hosts snapshots too, and whether its fill held (fill_held_record), only from the pass that holds
       # the lock: a skipped pass would read every board a second time beside the one running, and filled nothing.
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_end_write || true; hosts_end_write || true; fill_held_record; fi
@@ -580,9 +579,6 @@ main() {
 # younger than <minutes>: hosts with no --live (DISPATCH_KEPT_MIN), holder_row (PASS_STALE_MIN) and starved_run; headroom's own is headroom.rs, the row-state
 # records and the failure count starved reads are read in Rust (starved.rs). Status 1
 # when it is older, missing, empty or unreadable, or <minutes> is 0: the caller reads now or has no answer.
-kept_read() {
-  [ "$2" -gt 0 ] && [ -s "$1" ] && [ -n "$(find "$1" -mmin -"$2" 2>/dev/null)" ] || return 1
-  jq -c "${3:-.}" "$1" 2>/dev/null
-}
+kept_read() { [ "$2" -gt 0 ] && [ -s "$1" ] && [ -n "$(find "$1" -mmin -"$2" 2>/dev/null)" ] || return 1; jq -c "${3:-.}" "$1" 2>/dev/null; }
 
 # Rust or bash: Rust, `fleet` crate, new `src/dispatch/` | carried by: ar-8098 (P24) | system: dispatch

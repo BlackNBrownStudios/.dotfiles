@@ -120,12 +120,7 @@ cmd_requested_stalled() { stalled_read requested-stalled --ingest "$NOTES_INGEST
 
 # row_state_read <op> [words] -- stalled_read with what the row-state ops read besides (rowstate.rs, their one home: the
 # Board contract, its records and the exits). The gates load in this shell first, so a pass reads them once.
-row_state_read() {
-  load_gates
-  (export DISPATCH_PLAN_RULES DISPATCH_HUMAN_RULES DISPATCH_GATES \
-    BOARD_GATED_RE TRIAGE_ROUTES ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG
-  stalled_read "$@")
-}
+row_state_read() { load_gates; (export DISPATCH_PLAN_RULES DISPATCH_HUMAN_RULES DISPATCH_GATES BOARD_GATED_RE TRIAGE_ROUTES ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG; stalled_read "$@"); }
 
 # row-state --dry-run [--json] -- each open agent row with its Board contract state and the owner that moves it. rc 1
 # above 0, 2 with an `unreadable:` line when a read fails.
@@ -145,12 +140,11 @@ routed_record() { row_state_read routed-record; }
 # account room, the live counts, the run units free at the last pass's end, the last run start, and the pass's gates on stdin.
 starved_run() {
   load_gates
-  local queue qrc=0 room=0 why ACCT_ROWS='' ACCT_DIR ACCT_WHY ACCT_PAST_PACE
+  local queue qrc=0 room=0 why ACCT_ROWS='' ACCT_DIR ACCT_WHY ACCT_PAST_PACE held=0 promote=0
   queue=$(runnable) || qrc=$?
   ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
   acct_room || room=$?
   why=$(gate)
-  local held=0 promote=0
   ! stage_held dispatch >/dev/null || held=1
   ! stage_held promote >/dev/null || promote=1
   (walk_env; export ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG FILL_HELD_REC TRAINEE_DRY STARVED_REC ITEM_SKIPS
