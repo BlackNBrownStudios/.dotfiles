@@ -111,7 +111,7 @@ fn page_sections(
 
 /// The infra tables list what runs and waits now, not a log, so none is cut to `FOLD_ROWS` with
 /// a `+N older` line: a late job past row 50 must still show.
-const LIVE_ROWS: usize = usize::MAX;
+const LIVE_ROWS: usize = usize::MAX; // mechanism: no cap at all, not an operator choice.
 
 /// The fold rule both infra draws share: every fold is open but the runner rows, which open on
 /// `pods`.
