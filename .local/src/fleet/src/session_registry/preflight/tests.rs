@@ -355,6 +355,21 @@ fn only_other_projects_holds_give_the_count_line_alone_and_no_holds_no_block() {
 }
 
 #[test]
+fn a_dotfile_in_the_holds_dir_is_not_a_hold() {
+    let mut fx = Fx::new("pf-dotlock");
+    fx.hold(".lock", "");
+    let none = fx.start();
+    assert!(
+        !none.contains("Active holds") && !none.contains("hold(s)") && !none.contains(".lock"),
+        "{none}"
+    );
+    fx.hold("cpu", "kind: load\nreason: busy\n");
+    let ctx = fx.start();
+    assert!(ctx.contains("cpu since"), "{ctx}");
+    assert!(!ctx.contains(".lock"), "{ctx}");
+}
+
+#[test]
 fn a_hold_past_its_until_is_over_and_grants_and_days_show() {
     let fx = Fx::new("pf-until");
     fx.hold(
