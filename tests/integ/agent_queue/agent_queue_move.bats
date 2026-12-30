@@ -271,7 +271,7 @@ load 'common'
   assert_equal "$(field "$(done_item s5)" end_reason)" ""
 }
 
-@test "requeue --hold puts a started item back in queued/ behind the resource, row or none, and is not a model redo (ar-613)" {
+@test "requeue --hold returns a paused item to its row and is not a model redo (ar-613, ar-12092)" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"
   chmod +x "$SANDBOX/bin/model-lane"
@@ -285,23 +285,21 @@ load 'common'
   run "$AQ" requeue forms --hold mac-desktop
   assert_failure; assert_output --partial "claim it"
   "$REPO_ROOT/.local/bin/agent-hold" claim mac-desktop --by other "steam forms" >/dev/null
-  # The wait is the item's own: with no board row it waits in queued/ on its hold: tag.
+  # The shared selection returns this paused item to its row with its hold.
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" requeue forms --hold mac-desktop
   assert_success
-  f="$(item queued forms)"
-  [ -n "$f" ] || fail "forms is not queued"
+  f="$(done_item forms)"
+  [ "$(field "$f" end_reason)" = returned ]
   [ "$(field "$f" tags)" = "ui hold/mac-desktop" ]
-  [ -z "$(ls "$AGENT_QUEUE_DIR"/done/*/*-forms.md 2>/dev/null)" ] || fail "forms closed instead of waiting"
-  # No board gate, and the model is not charged a redo.
-  assert_not_called "tag --add hold/"
-  # Its row goes back to Next up: the move runs in a subshell, and its mark still reaches the row.
+  assert_called "tag --add hold/mac-desktop gm-4"
+  # The row mark still reaches the row, and the model is not charged a redo.
   assert_called "ptask game --owner agent start gm-4"
   run grep '^model-lane' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 
-@test "requeue --hold of a hand-queued item with no board row files no row and waits in queued/ (ar-4237)" {
+@test "requeue --hold files a row for a hand item when the shared selection allows it (ar-4237, ar-12092)" {
   story_notes
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   # The row write is refused at add (a failed notes), so the item starts with none.
@@ -313,11 +311,11 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" requeue hand --hold mac-desktop
   assert_success
-  assert_not_called "ptask level --owner agent add"
-  f="$(item queued hand)"
-  [ -n "$f" ] || fail "hand is not queued"
+  assert_called "ptask level --owner agent add"
+  assert_called "hold/mac-desktop"
+  f="$(done_item hand)"
+  [ "$(field "$f" end_reason)" = returned ]
   [ "$(field "$f" tags)" = hold/mac-desktop ]
-  [ -z "$(field "$f" row)" ] || fail "a requeue filed a row"
 }
 
 @test "one waiter per release: the best desk class starts, the rest wait behind it, desk:auth only while the human is here" {
@@ -411,14 +409,14 @@ load 'common'
   assert_failure; assert_output --partial "usage"
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" requeue forms --hold mac-desktop --class legal >/dev/null
-  assert_not_called "tag --add hold/"
-  [ "$(field "$(item queued forms)" tags)" = "hold/mac-desktop desk:legal" ]
+  assert_called "tag --add hold/mac-desktop gm-9"
+  [ "$(field "$(done_item forms)" tags)" = "hold/mac-desktop desk:legal" ]
   # One class per item: a --class replaces the one it had.
   "$AQ" add --project game --running --slug legal --tags desk:legal "sign the terms" >/dev/null
   "$AQ" set legal row=game:gm-8 >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" requeue legal --hold mac-desktop --class auth >/dev/null
-  [ "$(field "$(item queued legal)" tags)" = "hold/mac-desktop desk:auth" ]
+  [ "$(field "$(done_item legal)" tags)" = "hold/mac-desktop desk:auth" ]
 }
 
 # ar-900: reap failed a live item on one agent-panel read, and the shepherd had to mv its file back by hand.

@@ -535,18 +535,19 @@ $(item p2 queued high plan:x '{"hold":"after p1"}')"
   run "$SUBJECT" pipeline --check held
   assert_success
   assert_output ''
-  # NEGATIVE CONTROL: a desk claim waits for its next turn in the queue.
-  "$aq" add --project game --running --slug desk "fix(menu): finish forms" >/dev/null
-  "$aq" set desk row=game:gm-5 >/dev/null
-  "$hold" claim desktop --by other "using desktop" >/dev/null
-  run "$aq" requeue desk --hold desktop
+  # NEGATIVE CONTROL: a machine-filed item with no row cannot return.
+  "$aq" add --project game --running --slug norow "fix(menu): finish forms" >/dev/null
+  "$aq" set norow row= from=auto:plans >/dev/null
+  run "$aq" requeue norow --hold tools
   assert_success
   assert_output --partial 'it waits in the queue'
-  run "$aq" show desk --json
+  run "$aq" show norow --json
   assert_success
   assert_equal "$(jq -r .state <<<"$output")" queued
   run "$SUBJECT" pipeline --check held
-  assert_success
+  assert_failure 1
+  assert_output --partial 'norow (hold/tools'
+
 }
 
 @test "pipeline --check owner: an active item no session owns trips it; owned and queued items pass; an unreadable list exits 2" {
