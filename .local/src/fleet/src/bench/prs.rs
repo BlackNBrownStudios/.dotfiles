@@ -190,18 +190,7 @@ fn owners(
         {
             who.put("human_merges", Value::Bool(true));
         }
-        // the approval ask dispatch files for it (merge_ask in fleet-dispatch's asks.sh, `<id> <head>`)
-        if !crate::json::field(i, "merge_ask").is_empty() {
-            who.put("merge_ask", i.at("merge_ask").clone());
-        }
-        // the pending approval ask filed for a review item (native/prs.rs asked)
-        if let Value::Str(_) = i.at("asked") {
-            who.put("asked", i.at("asked").clone());
-        }
-        // the agent-hold in force a hold: tag of a review item names (native/prs.rs held)
-        if let Value::Str(_) = i.at("held") {
-            who.put("held", i.at("held").clone());
-        }
+        waits_on(i, &mut who);
         for r in refs {
             if own.get(&r).is_none_or(|(k, _)| rank < *k) {
                 own.insert(r, (rank, who.clone()));
@@ -209,6 +198,20 @@ fn owners(
         }
     }
     Ok(own)
+}
+
+/// What a parked item waits on besides an agent, onto its owner: the approval ask dispatch files for it
+/// (merge_ask in fleet-dispatch's asks.sh, `<id> <head>`), the pending approval ask filed for a review
+/// item (native/prs.rs asked), and the agent-hold in force a hold: tag of one names (native/prs.rs held).
+fn waits_on(i: &Value, who: &mut Value) {
+    if !crate::json::field(i, "merge_ask").is_empty() {
+        who.put("merge_ask", i.at("merge_ask").clone());
+    }
+    for k in ["asked", "held"] {
+        if let Value::Str(_) = i.at(k) {
+            who.put(k, i.at(k).clone());
+        }
+    }
 }
 
 fn idle_h(t: i64, at: &Value) -> Result<Value, String> {
