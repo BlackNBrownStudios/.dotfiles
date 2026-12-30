@@ -364,8 +364,8 @@ pub const TABS: [Tab; 16] = [
     },
     // The scorecard described once (`scorecard::page`): the vitals, every other KPI past its
     // limit, bottlenecks, the queue and the model lanes. `hub scorecard --md` prints the same page
-    // for the briefing; a section the old 24h file had and this drops keeps its own fleet-bench
-    // command (P3 of please-list-out-all-dynamic-dragon.md).
+    // for the briefing. The bash scorecard's other sections (ETA accuracy, rule numbers, release
+    // windows, where the time went, agent depth, session time) are still `fleet-bench scorecard`.
     Tab {
         id: "scorecard",
         site: "agents",

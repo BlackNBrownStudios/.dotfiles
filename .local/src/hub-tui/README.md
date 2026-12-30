@@ -24,7 +24,7 @@ hub transcript PATH --uses       the models that answered and the skills it call
 hub cards --json                 the status cards as the Tilecast widget document agent-web serves at /widget.json, read cold; a reader of the cards' whole numbers (agent-mqtt-publish, hub-figure) takes agent-web's `/widget.json?figures=true`, which answers from kept reads (ar-6913, ar-7576)
 hub ci [--pods|--json|--pool-match S]   the CI runners section plain (one row per CI machine, the queue by workflow; --pods adds each pod), as JSON, or the rows fleet-bench's starved-pool match reads (jobs waiting S seconds or more)
 hub booked --json                what every k3s node owes its pods, CI node or not: {node: {cpu, cpu_alloc, mem, mem_alloc}}, every pod's requests against allocatable, keyed by the cluster's node name (the inventory name); fleet-dispatch's worker room reads it once a pass; exit 1 when Prometheus or kube-state-metrics did not answer
-hub scorecard --md | --json     the Scorecard tab's page (`hub_core::scorecard`) as markdown, which the briefing links, or as the page JSON; exit 1 when a fleet-bench read failed, that section saying "unread"
+hub scorecard --md | --json     the Scorecard tab's page (`hub_core::scorecard`) as markdown, which the briefing (`agentctl-briefing`, private repo) writes to today's refs and links, or as the page JSON; exit 1 when a fleet-bench read failed, that section saying "unread"
 hub --once --tab jobs            print one tab (`jobs` is Infra's jobs table); exit 1 when Prometheus did not answer
 ```
 

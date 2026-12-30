@@ -58,8 +58,13 @@ fn one(x: f64) -> String {
     }
 }
 
+/// Minutes as the queue line words them (`fleet_tools::bench::queue::minutes`): hours from 120.
 fn minutes(m: Option<f64>) -> String {
-    m.map_or_else(|| "-".into(), |m| format!("{}m", one(m)))
+    let v = m.map_or(
+        fleet_tools::json::Value::Null,
+        fleet_tools::json::Value::Num,
+    );
+    fleet_tools::bench::queue::minutes(&v).unwrap_or_else(|_| "-".into())
 }
 
 /// The front-page figures: the vitals, one line a question.

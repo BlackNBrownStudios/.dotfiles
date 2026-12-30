@@ -3,9 +3,10 @@
 // the one the hub TUI draws and `hub scorecard --md` prints for the briefing); page.js draws it, and
 // a section fleet-bench could not read says so in its own head.
 
-// fleet-bench and Prometheus push nothing to a browser, and the counts move by the hour, so the
-// open tab re-reads on the server's cache time (scorecard.rs CACHE_SECS, the TUI's SCORECARD_REFRESH).
-const SCORECARD_REFRESH_MS = 300e3;
+// fleet-bench and Prometheus push nothing to a browser. The server keeps one read for 5 minutes
+// (scorecard.rs CACHE_SECS) and refreshes it behind the request that finds it stale, so the open
+// tab asks every minute: a stale answer is replaced within a minute, not a whole TTL later.
+const SCORECARD_REFRESH_MS = 60e3;
 const SCORECARD = "/api/scorecard";
 // The last answer, the read's error, and each fold's open state across a refresh.
 const scst = { data: null, err: null, open: {} };

@@ -40,7 +40,9 @@ pub(crate) async fn current() -> Result<Arc<Scorecard>, String> {
         },
         |l| (*l).clone(),
     );
-    READ.get(
+    // A read with a source unread is answered but not kept, so the next request reads again
+    // rather than showing "unread" for the whole TTL after the source is back.
+    READ.get_if(
         (),
         off(move || {
             scorecard::of(
@@ -50,6 +52,7 @@ pub(crate) async fn current() -> Result<Arc<Scorecard>, String> {
                 chrono::Utc::now().timestamp(),
             )
         }),
+        |c: &Scorecard| c.errors().is_empty(),
     )
     .await
 }

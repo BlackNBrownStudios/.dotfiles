@@ -84,7 +84,12 @@ fn runs(runs: &[Run]) -> String {
 
 fn link(text: &str, href: Option<&str>) -> String {
     match href.filter(|h| h.starts_with("http://") || h.starts_with("https://")) {
-        Some(h) => format!("[{text}]({h})"),
+        // Brackets in the text and parentheses in the URL would end the link early.
+        Some(h) => format!(
+            "[{}]({})",
+            text.replace('[', "\\[").replace(']', "\\]"),
+            h.replace('(', "%28").replace(')', "%29")
+        ),
         None => text.to_string(),
     }
 }
