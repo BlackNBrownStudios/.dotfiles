@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-bench, the pipeline (fleet src/bench/pipeline/): WIP, age, flows and drift per step, its --check names, the dispatch why and the snapshot.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 21 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -466,10 +465,10 @@ pipeline_flow_fixture() {
 @test "pipeline --check held: counts what a reap step returns, an item with its own PR included, and passes one stacked after a PR, a chain with no rows (ar-10535)" {
   # r <slug> <hold> [extra json]: a queued item with a board row
   r() { item "$1" queued high "board:game:$1" "$(jq -cn --arg s "$1" --arg h "$2" --argjson x "${3:-{\}}" '{row: "game:\($s)", hold: $h} + $x')"; }
-  # NEGATIVE CONTROLS: one stacked after an item with a PR, a plan chain with no rows, a desk turn, a near at:, a running hold
+  # NEGATIVE CONTROLS: one stacked after an item with a PR, a plan chain with no rows, a desk turn, a running hold
   items_stub "$(r base '' '{"open_pr":"o/game#3"}')" "$(r stacked 'after base')" \
     "$(item p1 queued high plan:x)" "$(item p2 queued high plan:x '{"hold":"after p1"}')" "$(item p3 queued high plan:x '{"hold":"after p2"}')" \
-    "$(r desk 'hold:unity (behind c, unity-build)')" "$(r soon "at:$(date -d '+2 hours' +%Y-%m-%dT%H:00)")" \
+    "$(r desk 'hold:unity (behind c, unity-build)')" \
     "$(item run running high board:game:run '{"row":"game:run","hold":"after up"}')"
   export BENCH_ITEMS_CMD=items-stub
   run "$SUBJECT" pipeline --check held

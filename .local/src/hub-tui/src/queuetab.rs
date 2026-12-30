@@ -636,14 +636,14 @@ fn detail(
 }
 
 /// The table's lines (header first), one per drawn row, columns dropped by priority to fit `w`:
-/// PLAN, MODE, ACCT, PTS, SIZE, KIND go first, then WAIT, ROW, FROM, RUN, SESSION, CI, PR, IN; STATE, TITLE,
+/// PLAN, MODE, ACCT, PTS, SIZE, KIND go first, then WAIT, ROW, FROM, RUN, SESSION, CI, LANDS, PR, IN; STATE, TITLE,
 /// `#`, PROJECT, PRIORITY and HOLD stay longest.
 fn table(rows: &[QueueRow], v: &QueueView, p: Palette, w: usize) -> Vec<Line<'static>> {
     Table {
         header: HEADER.to_vec(),
         rows: rows.iter().map(|r| row(r, p)).collect(),
         keep: vec![
-            4, 0, 2, 3, 5, 7, 10, 19, 18, 9, 6, 11, 8, 12, 13, 14, 15, 16, 17,
+            4, 0, 2, 3, 5, 7, 10, 20, 19, 18, 9, 6, 11, 8, 12, 13, 14, 15, 16, 17,
         ],
         flex: Some(1),
         flexmin: 20,
@@ -651,7 +651,8 @@ fn table(rows: &[QueueRow], v: &QueueView, p: Palette, w: usize) -> Vec<Line<'st
         right: vec![0, 7, 8, 9, 14],
         cap: vec![
             (2, 18),
-            (5, 18),
+            // HOLD: room for `after ar-12074`, so an 80-column pane still has the column.
+            (5, 14),
             (6, 8),
             // PR: room for `home-config#875 +2`, an item landed in several repos.
             (10, 20),
@@ -659,6 +660,8 @@ fn table(rows: &[QueueRow], v: &QueueView, p: Palette, w: usize) -> Vec<Line<'st
             (12, 8),
             (15, 10),
             (17, 20),
+            // LANDS: `lands ~12-31 14:20`.
+            (20, 18),
         ],
         mark: v.table.mark::<QueueRow>(),
     }

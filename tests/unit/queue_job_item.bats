@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # fleet-dispatch, mode: job items (ar-3040): a queued item whose run: is an agentctl runner starts through agentctl with
 # no model session, keeps every hold, and closes on the runner's own outcome word. agentctl, systemctl and claude are stubs.
-# Not a tests/unit/fleet_dispatch/*.bats file: tests/unit/test_pick_part2.bats requires those to be left out by an agentctl change, and this one names it. It loads the fleet_dispatch fixtures.
+# It loads the fleet_dispatch fixtures.
 
 load 'fleet_dispatch/common'
 
@@ -111,7 +111,7 @@ job_running() {
   assert_success
   assert_called "agentctl start game-build"
   [ -n "$(qitem queued held)" ] || fail "a refused start did not requeue the item"
-  run agent-queue list --json --state queued
+  run agent-queue list --json --state queued,held
   assert_output --partial "hold:unity"
 }
 

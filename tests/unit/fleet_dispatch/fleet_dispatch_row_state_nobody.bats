@@ -3,7 +3,6 @@
 # state none. It joins the decision sheet by rule nobody (recommended leave), reads its gate when it has one, and once the
 # human answers its line it is the human's and live. A tier-3 row is the tier-3 gate's, so it stays dispatch's.
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 17 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 

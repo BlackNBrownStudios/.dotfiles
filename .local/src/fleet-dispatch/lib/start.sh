@@ -187,7 +187,7 @@ start_lock_item() {
 # start_load_item: reads the queue item into cmd_start's it, and its rh, project and area (store start-load, fleet src/dispatch/startload.rs); returns 1, 2, 4 (the item's PR had merged), 6 (a run of its own is still live) or 7 (a hold of its own is pending) with the reason said
 start_load_item() {
   local out rc=0
-  out=$(settled start-load --watch-wait "${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S}" --harnesses "$HARNESSES" --run-types "$DISPATCH_RUN_TYPES" \
+  out=$(dispatch_store start-load --watch-wait "${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S}" --harnesses "$HARNESSES" --run-types "$DISPATCH_RUN_TYPES" \
     --codex-sessions "$CODEX_SESSIONS" --proc "$DISPATCH_PROC" --host-secs "$_FH_PANEL_SECS" ${resume:+--resume "$resume"} ${session:+--session "$session"} ${key:+--row "$key"} -- "$item") || rc=$?
   [ "$rc" = 0 ] || { [ -z "$out" ] || printf '%s\n' "$out"; exec 7>&-; return "$rc"; }
   it=$out
@@ -253,7 +253,7 @@ start_resumed() {
   [ -z "$item" ] || { agent-queue set "$item" "${rec[@]}" >/dev/null && agent-queue claim "$item" --sid "$resume" >/dev/null; } ||
     say "restored $session, but could not record it on queue item $item"
   # A resume loads the machine like a fresh start, so it is a `started` event too, its why opening origin=resume
-  # (pending_load counts it; last_run_start reads only origin=run).
+  # (load.rs pending_load counts it; pace.rs last_run_start reads only origin=run).
   local text="resume $resume"; [ -z "$item" ] || text=$(item_headline "$it")
   dispatch_event started "$project" "$text" ${item:+--item "$item"} --to "$server:$session" --why "origin=$origin${model:+ $model}"
   return 0

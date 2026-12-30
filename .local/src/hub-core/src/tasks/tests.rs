@@ -70,12 +70,7 @@ fn a_row_its_at_gate_holds_is_held_not_open_and_cannot_be_started() {
         2,
         "the agent board lists every open row, one that cannot start yet too"
     );
-    assert_eq!(
-        shown("all"),
-        1,
-        "every owner's tasks leave a held row to its chip"
-    );
-    assert_eq!(shown("held"), 1);
+    assert_eq!(shown("all"), 2, "every owner's tasks list a held row too");
     // A started or closed row is not held, whatever its tag says.
     let doing = Row {
         state: "doing".into(),
@@ -201,6 +196,38 @@ fn a_row_shows_the_state_of_the_active_item_that_names_it() {
     let got: Vec<Option<&str>> = f.rows.iter().map(|r| r.queue.as_deref()).collect();
     // A done item says nothing, and the same id in another project is another row.
     assert_eq!(got, [Some("running"), None, None, None]);
+}
+
+#[test]
+fn a_row_worked_by_an_open_item_says_when_it_lands_over_its_forecast() {
+    let mut f = rows();
+    f.rows[0].id = Some("de-1".into());
+    f.rows[0].forecast = Some("2027-01-04".into());
+    f.rows[1].id = Some("de-2".into());
+    f.rows[1].forecast = Some("2027-01-04".into());
+    let item = |row: &str, lands: &str| crate::queue::Item {
+        row_id: Some(row.into()),
+        state: crate::queue::State::Queued,
+        lands: Some(lands.into()),
+        ..Default::default()
+    };
+    f.queue_states(&[
+        item("demo:de-1", "2000-01-01T00:00:00Z"),
+        item("demo:de-2", "no estimate"),
+    ]);
+    assert_eq!(f.rows[0].lands.as_deref(), Some("late"));
+    assert_eq!(f.rows[0].when(), "queued  late");
+    // No estimate leaves the forecast day standing, and shows only on a row with none.
+    assert!(
+        f.rows[1].when().starts_with("queued  ~"),
+        "{}",
+        f.rows[1].when()
+    );
+    f.rows[1].forecast = None;
+    assert_eq!(f.rows[1].when(), "queued  no estimate");
+    // A row with no item keeps the day its rank gives it.
+    f.rows[2].forecast = Some("2027-01-04".into());
+    assert!(f.rows[2].when().starts_with('~'), "{}", f.rows[2].when());
 }
 
 fn sprint(cut: Option<&str>, remaining: u32, rate: f64) -> SprintLine {
@@ -1297,7 +1324,8 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
         ids.sort();
         ids
     };
-    assert_eq!(Row::STATES[..5], ["mine", "agents", "epics", "tree", "all"]);
+    let chips = Row::STATES[..8].join(" ");
+    assert_eq!(chips, "mine agents ready blocked scheduled epics tree all");
     // NEGATIVE CONTROL: at HEAD the first chip was `all`, every owner's tasks open and closed.
     assert_eq!(on("", ""), ["ar-2", "ar-3"], "your open tasks, no epic");
     assert_eq!(

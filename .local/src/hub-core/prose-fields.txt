@@ -120,8 +120,6 @@ key ended_at
 key ends
 key enforced_from
 key epic
-key eta_basis
-key eta_day
 key eta_on
 key event
 key evidence_ref
@@ -194,6 +192,7 @@ key known_tests
 key labels
 key ladder
 key landed_on # the local day (YYYY-MM-DD) a landed queue item finished (spend_work.rs)
+key lands # when an open queue item should land: a UTC stamp or `no estimate` (queue.rs), worded at the read on a board row (tasks.rs); queue::landing::word
 key lane
 key langfuse
 key last_closed
@@ -254,6 +253,7 @@ key path
 key paths
 key pattern_keys
 key phase
+key pick # the view value a click or a switch choice sets (view.rs)
 key picture
 key plan
 key plans
@@ -332,6 +332,7 @@ key score
 key script
 key section_id # the section id a site host files under (sites.rs)
 key seed
+key sel # the chart bar picked, a day key (view.rs)
 key server
 key services
 key set
@@ -389,10 +390,10 @@ key tiers
 key timed_as
 key tmux_session
 key to
+key tok_open # the tool rows opened on the tokens section, each a path like Bash or Other/Edit (costs/page.rs)
 key tool
 key tools
 key total
-key track
 key tree
 key ts
 key unchecked
@@ -409,6 +410,7 @@ key upstream
 key url
 key urls
 key utm
+key value # a table cell as printed, its full words in the cell's tip when cut (view.rs)
 key value_str # a setting value as the store holds it, as text, the editor start value (settings_page.rs)
 key values
 key verb

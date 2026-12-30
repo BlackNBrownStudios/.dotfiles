@@ -22,7 +22,7 @@ pub const OWNERS: [&str; 2] = ["human", "agent"];
 pub const TREE: &str = "tree";
 
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
-use agent_core::board_count::STARTED;
+use agent_core::board_count::{BLOCKED, READY, SCHEDULED, STARTED};
 
 pub use agent_core::board_count::RowGroup;
 pub use agent_core::board_feed::{ProfileTotal, Project, Sprint, Totals};
@@ -129,6 +129,9 @@ pub struct Row {
     /// The state of the queue item whose `row:` names it (`queued`, `running`, `waiting`,
     /// `review`), set by `queue_states`.
     pub queue: Option<String>,
+    /// When its open queue item should land, worded at the read (`queue::Item::lands_word`):
+    /// `lands ~14:20`, `late`, `no estimate`. `when` draws it over `forecast` (`lands_or`).
+    pub lands: Option<String>,
     /// Where the task sits in the flow: a pipeline state id (`inbox`, `backlog`, `queued`,
     /// `running`, `waiting`, `review`, `done`). Set by [`all`], empty on a row read straight from
     /// the feed.
@@ -285,8 +288,9 @@ impl Row {
     }
 
     /// What a board draws beside the row, the same words on every surface: a closed row's day
-    /// and PRs (`11-07 pr 63`), else its queue item's state and its forecast day (`queued
-    /// ~11-12`).
+    /// and PRs (`11-07 pr 63`), else what it waits on (`waiting on another row: ar-12`), its queue
+    /// item's state and when it should land, else its forecast day (`queued  lands ~14:20`,
+    /// `queued ~11-12`).
     pub fn when(&self) -> String {
         self.when_with(self.forecast.as_deref())
     }
@@ -304,14 +308,25 @@ impl Row {
                 .chain(prs)
                 .collect()
         } else {
-            let held = self.held_words();
+            let why = self.waits_on().or_else(|| self.held_words());
             let at = forecast.map(|f| format!("~{}", short_day(f)));
-            held.into_iter()
+            why.into_iter()
                 .chain(self.queue.clone())
-                .chain(at)
+                .chain(self.lands_or(at))
                 .collect()
         };
         words.join("  ")
+    }
+
+    /// What WHEN says of when it closes: its item's landing time (or `late`) over the forecast
+    /// day, the forecast over its item's `no estimate`, which shows only with no forecast.
+    fn lands_or(&self, forecast: Option<String>) -> Option<String> {
+        let no = fleet_tools::queue::landing::NO_ESTIMATE;
+        let lands = self.lands.clone();
+        match lands.as_deref() {
+            Some(l) if l != no => lands,
+            _ => forecast.or(lands),
+        }
     }
 
     /// Its place on the sheet: the section, then the feed's rank within it.
@@ -352,6 +367,35 @@ impl Row {
     /// Open, and its `#at/` gate is still ahead: dispatch holds it until `held_until`.
     pub fn held(&self) -> bool {
         self.state == "open" && self.held_until.is_some()
+    }
+
+    /// The group of an open agent row that is not started, `ready`, `blocked` or `scheduled`; None
+    /// on any other row, and on one dispatch has not sorted.
+    pub fn waits(&self) -> Option<&str> {
+        let g = self.group.as_ref().map(|g| g.group.as_str());
+        g.filter(|g| self.on_agent_board() && matches!(*g, READY | BLOCKED | SCHEDULED))
+    }
+
+    /// Why a blocked or scheduled row has not started, None on any other.
+    fn waits_on(&self) -> Option<String> {
+        self.waits()?;
+        self.group
+            .as_ref()
+            .map(RowGroup::words)
+            .filter(|w| !w.is_empty())
+    }
+
+    /// The STATE cell: an agent row's group, `held` or `parked` for an open row in none, else the
+    /// sheet's state.
+    pub fn state_word(&self) -> &str {
+        match self.waits() {
+            Some(group) => group,
+            // Its queue item is live and the sheet does not say so yet.
+            None if self.state == "open" && self.started() => "doing",
+            None if self.held() => "held",
+            None if self.parked && self.state == "open" => "parked",
+            None => &self.state,
+        }
     }
 
     /// `held to 12-01 02:00`: what a board draws for a held row, None for any other.
@@ -413,17 +457,20 @@ impl crate::table::Row for Row {
         "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
         "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck",
         "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished",
+        "lands",
     ];
     // Three boards first: the human's open tasks (the view Board opens on), the agent's, and the
     // epics; then each project's tree; then every owner's tasks, open and closed, and the slices.
     const STATES: &'static [&'static str] = &[
         "mine",
         "agents",
+        READY,
+        BLOCKED,
+        SCHEDULED,
         "epics",
         TREE,
         "all",
         "in progress",
-        "held",
         "filed today",
         "urgent",
         "requested",
@@ -447,12 +494,7 @@ impl crate::table::Row for Row {
             "priority" => text(&self.priority),
             "project" => some(self.project.as_deref()),
             "owner" => text(self.who()),
-            // Its queue item is live and the sheet does not say so yet: the count has it started.
-            "state" if self.state == "open" && self.started() => text("doing"),
-            "state" if self.held() => text("held"),
-            // An open row the human parked is no more open work than a held one.
-            "state" if self.parked && self.state == "open" => text("parked"),
-            "state" => text(&self.state),
+            "state" => text(self.state_word()),
             "id" => some(self.id.as_deref()),
             "version" => some(self.version.as_deref()),
             "size" => some(self.size.as_deref()),
@@ -491,13 +533,14 @@ impl crate::table::Row for Row {
             "plan" => some(self.plan.as_deref()),
             "cost" => self.cost.map_or(Val::None, Val::Num),
             "finished" => some(self.finished.as_deref()),
+            "lands" => some(self.lands.as_deref()),
             _ => Val::None,
         }
     }
 
     /// `mine`, the view Board opens on: the open tasks the human owns. Every chip but `epics` and
     /// `tree` lists tasks: an epic is a deliverable, listed on its own chip with what hangs under
-    /// it. A held row is not work that can start, so it lists on `held`. An `id:=` term still finds
+    /// it. A held row is not work that can start, so it lists on `all`. An `id:=` term still finds
     /// any row, epic, held or agent's, on this chip (`PIN`).
     fn in_default(&self) -> bool {
         // A row `all` built is on the Tasks tab, whose default is every task at every stage: only
@@ -512,13 +555,13 @@ impl crate::table::Row for Row {
         match s {
             // The open tasks an agent owns, open or started.
             "agents" => self.on_agent_board(),
+            // The parts of that count which are not started (`Totals::board`).
+            READY | BLOCKED | SCHEDULED => self.waits() == Some(s),
             "epics" => self.is_epic(),
             // Every open row, epics and held ones too, in `tree` order: epic, story, subtask.
             TREE => self.state != "done",
-            "all" => !self.is_epic() && !self.held(),
+            "all" => !self.is_epic(),
             "in progress" => self.doing() && !self.is_epic(),
-            // Open rows dispatch holds until their `#at/` date: off the default chip, here.
-            "held" => self.held() && !self.is_epic(),
             "filed today" => self.filed_today && !self.is_epic(),
             // Asks of work still open: a closed row is Done's, not the chip's.
             "urgent" => self.state != "done" && self.priority == "urgent" && !self.is_epic(),
@@ -527,6 +570,17 @@ impl crate::table::Row for Row {
             "done" => self.state == "done",
             _ => false,
         }
+    }
+
+    /// The three groups are dispatch's: with its record unread no row has one, and a 0 on each
+    /// chip would say the board is clear.
+    fn counted(rows: &[&Self], chip: &str) -> bool {
+        !matches!(chip, READY | BLOCKED | SCHEDULED)
+            || rows.iter().any(|r| r.waits().is_some())
+            // A queue item with no row, or an inbox line, is on no sheet and in no group.
+            || !(rows.iter()).any(|r| {
+                !r.sheet.is_empty() && r.on_agent_board() && !r.doing() && r.group.is_none()
+            })
     }
 
     /// A bare word searches where the row lives and its whole line, so `#tag` still finds it.
@@ -743,6 +797,25 @@ impl Feed {
             .sum()
     }
 
+    /// What this board could not read, as a view says it.
+    pub fn unread(&self) -> Vec<Shown> {
+        let feed =
+            (self.errors.iter()).map(|e| Shown::note_led("no forecast or queue state", e.full()));
+        feed.chain(self.uncounted()).collect()
+    }
+
+    /// Why the three groups carry no count, so their missing chips are never read as a clear board.
+    pub fn uncounted(&self) -> Option<Shown> {
+        let board = self.totals.as_ref()?.board.as_ref()?;
+        let why = board.why.as_deref();
+        board.sorted.is_none().then(|| {
+            Shown::note_led(
+                "ready, blocked and scheduled are not counted",
+                why.unwrap_or("dispatch has not sorted the rows"),
+            )
+        })
+    }
+
     /// The tiers line in the CLI's words ([`Tiers`]): every project's from the feed's `tiers`, one
     /// project's from its `projects` entry. None when the feed carries neither (an older notes,
     /// or a project it does not list), so a view shows nothing rather than a 0: notes and the hub
@@ -783,9 +856,11 @@ impl Feed {
         rows
     }
 
-    /// Put each active queue item's state on the rows its `row:` (`<project>:<id>`) names.
+    /// Put each active queue item's state, and when it should land, on the rows its `row:`
+    /// (`<project>:<id>`) names.
     pub fn queue_states(&mut self, items: &[crate::queue::Item]) {
-        let mut by: std::collections::HashMap<(&str, &str), &'static str> =
+        let now = chrono::Utc::now().timestamp();
+        let mut by: std::collections::HashMap<(&str, &str), (&'static str, Option<String>)> =
             std::collections::HashMap::new();
         for i in items {
             let word = match i.state {
@@ -795,12 +870,14 @@ impl Feed {
                 crate::queue::State::Done => continue,
             };
             if let Some((p, id)) = i.board_row() {
-                by.insert((p, id), word);
+                by.insert((p, id), (word, i.lands_word(now)));
             }
         }
         for r in &mut self.rows {
             if let (Some(p), Some(id)) = (r.project.as_deref(), r.id.as_deref()) {
-                r.queue = by.get(&(p, id)).map(|w| (*w).to_string());
+                let got = by.get(&(p, id));
+                r.queue = got.map(|(w, _)| (*w).to_string());
+                r.lands = got.and_then(|(_, l)| l.clone());
             }
         }
     }

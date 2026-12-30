@@ -222,21 +222,18 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
 #[test]
 fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
     use crate::flow::tests::{pipe, queue as q};
-    // No stats read: the big number is the running count, with no Held or On deck part.
-    let c = queue(&q(), Some(&Ok(Some(pipe(2.25)))), 0);
+    // The list was not read: the big number is the running count, with no Held or On deck part.
+    let mut unread = q();
+    unread.errors.push(Shown::note("agent-queue list: exit 1"));
+    let c = queue(&unread, Some(&Ok(Some(pipe(2.25)))), 0);
     assert_eq!((c.big.full(), c.unit.as_str()), ("1", "running"));
     assert!(c
         .parts
         .iter()
         .all(|p| p.label != "Held" && p.label != "On deck"));
-    // The stats say how many of the two queued items nothing holds: that is on deck, the
-    // rest is Held, and a held item is no segment of the bar.
-    let mut held = q();
-    held.stats.as_mut().unwrap().sitting = Some(crate::queue::Sitting {
-        queued: 2,
-        runnable: 1,
-        ..Default::default()
-    });
+    // Of the three queued items one has no hold: that is on deck, the rest is Held, and a held
+    // item is no segment of the bar.
+    let held = q();
     let c = queue(&held, Some(&Ok(Some(pipe(2.25)))), 0);
     assert_eq!((c.big.full(), c.unit.as_str()), ("1", "running"));
     let parts: Vec<_> = c
@@ -246,7 +243,7 @@ fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
         .take(2)
         .collect();
     // Running and On a PR are the Home head's counts, so the card does not say them twice.
-    assert_eq!(parts, [("On deck", "1"), ("Held", "1")]);
+    assert_eq!(parts, [("On deck", "1"), ("Held", "2")]);
     let bar: Vec<_> = c.bar.iter().map(|s| (s.level, s.n)).collect();
     // An item an ask holds is Needs you's fact (the ask), so it is no red segment here: one reader.
     assert_eq!(bar, [(Level::Ok, 3)]);
@@ -297,7 +294,7 @@ fn queue_lists_the_running_the_parked_and_the_next_with_an_empty_state_for_each(
         [
             "Running",
             "On a PR",
-            "Up next: 2 ready, 0 urgent, 2 high",
+            "Up next: 1 ready, 0 urgent, 1 high",
             "Flow"
         ]
     );
@@ -313,7 +310,8 @@ fn queue_lists_the_running_the_parked_and_the_next_with_an_empty_state_for_each(
     assert_eq!(list(1), [("work e", "repo#7")]);
     assert_eq!(
         list(2).iter().map(|r| r.0).collect::<Vec<_>>(),
-        ["work b", "work c"]
+        ["work b"],
+        "a held item is not up next"
     );
     assert!(list(2)[0].1.starts_with("high - dotfiles - "));
     // Nothing running or parked: Running reads 0 and each list says so, never goes missing.

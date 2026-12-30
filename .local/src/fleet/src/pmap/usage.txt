@@ -1,0 +1,3 @@
+  project-map add <name> --type game|app|infra [--lab <profile>]
+                  [--repo <key> [--path <rel>] | --repo-dir <abs>] [--branch <b>] [--scaffold]
+  project-map forges

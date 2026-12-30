@@ -15,18 +15,17 @@ setup() {
   export TRIAGE_ITEMS_CMD=true TRIAGE_WATCH_STATE="$SANDBOX/no-wc" TRIAGE_PROMOTE_CMD=false TRIAGE_ASK_CMD=false   # nor the real queue, watch state, dispatcher or asks for reds
   export BENCH_BASIS_MIN_N=1   # most fixtures measure one phase; the minimum has its own tests
   export BENCH_PROM_TSV=/dev/null BENCH_MERGES_TSV=/dev/null   # no test here reaches Prometheus or a remote
-  export BENCH_QUEUE_CMD=false   # nor the real dispatch queue
   export BENCH_TRAINEE_CMD=false   # nor the real trainee pool and floor
   export BENCH_PROMOTE_CMD=false   # nor the real promotion verdicts of model-lane score
   export DISPATCH_OFF_PROJECTS=   # nor the real project pages' #dispatch/off tags: no project is off unless a test sets one
-  export BENCH_SOURCES_CMD=false BENCH_HOLDS_CMD="echo {}" BENCH_HARNESSES="$SANDBOX/no-harnesses.json" BENCH_ROOM_CMD=false BENCH_CANARY_LANES="$SANDBOX/no-canary-lanes"   # nor the real sources, harnesses or lanes
+  export BENCH_SOURCES_CMD=false BENCH_HOLDS_CMD="echo {}" BENCH_HARNESSES="$SANDBOX/no-harnesses.json" BENCH_ROOM_CMD=false   # nor the real sources, harnesses or lanes
   export BENCH_SKILL_CMD=true   # nor the real runner confs: no dangling SKILL unless a test serves one
   export BENCH_SYSTEMS_CMD=false   # nor the real skill tree: systems_no_skill reads ? unless a test serves one
   export BENCH_DUPS_CMD=false   # nor the real homes: dup_pairs reads ? unless a test serves a count
   export BENCH_BRANCHES_CMD=true   # nor the real clones' branches: none unless a test serves them
   export BENCH_FORGEJO_CMD=true   # nor the real repo list: no Forgejo repo unless a test serves one
   export BENCH_SYNC_CMD=true   # nor the real store syncs: current unless a test serves one behind
-  export BENCH_ITEMS_CMD=true BENCH_QUEUE_SLOTS=3   # nor the real agent queue: empty unless a test serves one
+  export BENCH_ITEMS_CMD=true   # nor the real agent queue: empty unless a test serves one
   export BENCH_GRANT_NAMES_CMD=false BENCH_HOLD_CHECK_CMD=true   # nor the real holds: no session is parked on one unless a test serves it
   export BENCH_NEEDS_CMD='echo {"needs":[],"errors":[]}'   # nor the real hub: no needs unless a test serves them
   export KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
@@ -586,37 +585,3 @@ use_fixture() {
 # clock <HH:MM> [next]: that moment on the recorded day, or the morning after
 clock() { echo $((A + (10#${1%:*} - 6) * 3600 + 10#${1#*:} * 60 + ${2:+86400}0 / 10)); }
 
-# canary_fixture: the canary's fixed eval set, a repo where greet.sh says "hi" at base and
-# "hello" at merge, the merge adding tests/check.sh as the oracle, and one task naming the two.
-canary_fixture() {
-  CREPO="$SANDBOX/crepo"; export BENCH_CANARY_DIR="$SANDBOX/canary" BENCH_PROJECT_MAP="$SANDBOX/cmap.json"
-  export BENCH_CANARY_CONFIG_REPOS="$CREPO" BENCH_NOW=$T0
-  mkdir -p "$CREPO" "$BENCH_CANARY_DIR"
-  git -C "$CREPO" init -q -b main
-  git -C "$CREPO" -c user.email=t@t -c user.name=t commit -q --allow-empty -m root
-  echo 'echo hi' > "$CREPO/greet.sh"
-  git -C "$CREPO" add greet.sh; git -C "$CREPO" -c user.email=t@t -c user.name=t commit -q -m base
-  CBASE=$(git -C "$CREPO" rev-parse HEAD)
-  mkdir -p "$CREPO/tests"; echo 'echo hello' > "$CREPO/greet.sh"
-  printf '[ "$(sh greet.sh)" = hello ]\n' > "$CREPO/tests/check.sh"
-  git -C "$CREPO" add -A; git -C "$CREPO" -c user.email=t@t -c user.name=t commit -q -m 'merge (#7)'
-  CMERGE=$(git -C "$CREPO" rev-parse HEAD)
-  jq -n --arg r "$CREPO" '{paths: {($r): "game"}}' > "$BENCH_PROJECT_MAP"
-  jq -n --arg b "$CBASE" --arg m "$CMERGE" '{id: "greet", project: "game", pr: "o/r#7", base: $b, merge: $m,
-    task: "fix(greet): say hello", pts: 2, accept: ["greets with hello"], oracle: {paths: ["tests/check.sh"], cmd: ["sh", "tests/check.sh"]}}' \
-    > "$BENCH_CANARY_DIR/greet.json"
-  # The queue: one JSON file per item, so show, add and set can be read back. No real queue.
-  export BENCH_CANARY_QUEUE_CMD=cq-stub CQ="$SANDBOX/cq"; mkdir -p "$CQ"; unset CODEX_THREAD_ID
-  cat > "$SANDBOX/bin/cq-stub" <<'STUB'
-#!/usr/bin/env bash
-case "$1" in
-  show) if [ -f "$CQ/$2.json" ]; then cat "$CQ/$2.json"; else jq -nc --arg s "$2" '{slug: $s, agent: "claude", model: "opus"}'; fi ;;   # an item with no file is a dispatched claude run: start records opus
-  list) for f in "$CQ"/*.json; do [ ! -e "$f" ] || jq -c . "$f"; done ;;
-  set) f="$CQ/$2.json"; shift 2; for kv in "$@"; do jq --arg k "${kv%%=*}" --arg v "${kv#*=}" '.[$k] = $v' "$f" > "$f.t" && mv "$f.t" "$f"; done ;;
-  add) printf '%s\n' "$@" >> "$CQ/add.log"; agent=claude
-       while [ $# -gt 0 ]; do case "$1" in --slug) slug=${2:0:40}; slug=${slug%-} ;; --agent) agent=$2 ;; --priority) prio=$2 ;; --title) title=$2 ;; esac; shift; done
-       jq -n --arg s "$slug" --arg a "$agent" --arg p "${prio:-}" --arg t "${title:-}" '{slug: $s, agent: $a, priority: $p, title: $t}' > "$CQ/$slug.json" ;;
-esac
-STUB
-  chmod +x "$SANDBOX/bin/cq-stub"
-}

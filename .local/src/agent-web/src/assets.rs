@@ -99,6 +99,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ),
     ("alerts.js", JS, include_bytes!("../static/alerts.js")),
     ("releases.js", JS, include_bytes!("../static/releases.js")),
+    ("page.js", JS, include_bytes!("../static/page.js")),
     ("costs.js", JS, include_bytes!("../static/costs.js")),
     ("lanes.js", JS, include_bytes!("../static/lanes.js")),
     ("sessions.js", JS, include_bytes!("../static/sessions.js")),
@@ -465,24 +466,6 @@ mod tests {
     }
 
     #[test]
-    fn the_schedules_headers_are_hub_cores_columns() {
-        // Rule 8, less `result` and `repo`: the state and the name say them, and they still sort
-        // and filter.
-        use hub_core::table::Row;
-        let js = include_str!("../static/schedules.js");
-        let at = js.find("const SCHED_COLS = {").expect("no SCHED_COLS");
-        let body = &js[at..at + js[at..].find('}').unwrap()];
-        let keys: Vec<&str> = body
-            .split(['{', ','])
-            .filter_map(|p| p.split_once(':').map(|(k, _)| k.trim()))
-            .filter(|k| !k.contains('"') && !k.is_empty())
-            .collect();
-        let all = hub_core::schedules::Schedule::COLUMNS;
-        assert_eq!(keys, all[..all.len() - 2]);
-        assert_eq!(all[all.len() - 2..], ["result", "repo"]);
-    }
-
-    #[test]
     fn the_release_lists_prefixes_are_the_servers() {
         // The page sends each list's view keys under its REL_TABLES prefix; the server reads them
         // under releases::TABLES', so the two are one map.
@@ -694,7 +677,7 @@ mod tests {
             "the picked entry's panel is under the rail on Work"
         );
         assert!(
-            queue.contains("railFigures(e, p[1], qst.open, railSnap(r))"),
+            queue.contains("railFigures(qfl.data, e, qst.open)"),
             "the picked entry's figures are under the rail on Stats"
         );
         assert!(
@@ -728,7 +711,7 @@ mod tests {
         // The rail is a header, never a fold, drawn in hub-core's order with each state's loops
         // and exits in its own figures on Stats (flow.js `railFigures`).
         let flow = include_str!("../static/flow.js");
-        assert!(flow.contains("r.order.map") && flow.contains("railMoves(e.moves)"));
+        assert!(flow.contains("r.order.map") && flow.contains("viewParts(parts, {"));
         assert!(!flow.contains("pfold"));
     }
 
@@ -744,7 +727,7 @@ mod tests {
             .skip(1)
             .filter_map(|v| v.split('"').nth(1))
             .collect();
-        assert_eq!(stages.len(), 5, "five chips: {line}");
+        assert_eq!(stages.len(), 6, "six chips: {line}");
         for s in stages {
             assert!(
                 hub_core::tasks::PRESET_STAGES.contains(&s),
@@ -788,6 +771,7 @@ mod tests {
         use hub_core::table::Row;
         for (sec, key) in [
             ("ready", "ready"),
+            ("held", "held"),
             ("running", "running"),
             ("on a PR", "\"on a PR\""),
             ("done", "done"),
@@ -1222,6 +1206,30 @@ mod tests {
         );
     }
 
+    /// Each section of a tab with inner tabs is put in its inner tab's group by the tab's page.
+    fn assert_page_wraps_its_sections(t: &hub_core::layout::Tab) {
+        // A tab's page is its own `<id>.js`.
+        let (_, _, bytes) = FILES
+            .iter()
+            .find(|f| f.0 == format!("{}.js", t.id))
+            .unwrap_or_else(|| panic!("{} has inner tabs but no page here", t.id));
+        let js = std::str::from_utf8(bytes).expect("a page is UTF-8");
+        // A page drawn from a hub-core description (`viewPage`) wraps each section by the id
+        // the description gives it; hub-core checks every layout id has a builder
+        // (`every_costs_section_the_layout_names_has_a_builder`).
+        if js.contains(&format!("viewPage(\"{}\"", t.id)) {
+            return;
+        }
+        for s in t.inner.iter().flat_map(|i| i.sections) {
+            let at = format!("(\"{}\", \"{s}\"", t.id);
+            assert!(
+                js.contains(&format!("innerWrap{at}")) || js.contains(&format!("innerHide{at}")),
+                "{}'s page never puts {s} in its inner tab",
+                t.id
+            );
+        }
+    }
+
     #[test]
     fn inner_tabs_are_the_layout() {
         // Rule 8 for inner tabs: app.js's INNER_TABS is hub_core::layout's groups, as JSON.
@@ -1251,21 +1259,7 @@ mod tests {
         for t in hub_core::layout::TABS.iter().filter(|t| {
             !t.inner.is_empty() && !["releases", "log", "sessions", "flow"].contains(&t.id)
         }) {
-            // A tab's page is its own `<id>.js`.
-            let (_, _, bytes) = FILES
-                .iter()
-                .find(|f| f.0 == format!("{}.js", t.id))
-                .unwrap_or_else(|| panic!("{} has inner tabs but no page here", t.id));
-            let js = std::str::from_utf8(bytes).expect("a page is UTF-8");
-            for s in t.inner.iter().flat_map(|i| i.sections) {
-                let at = format!("(\"{}\", \"{s}\"", t.id);
-                assert!(
-                    js.contains(&format!("innerWrap{at}"))
-                        || js.contains(&format!("innerHide{at}")),
-                    "{}'s page never puts {s} in its inner tab",
-                    t.id
-                );
-            }
+            assert_page_wraps_its_sections(t);
         }
         // Log's sections are index.html's `sec-` anchors, which log.js puts in their inner tab's
         // group by id; one log.js draws (the day's history) it wraps where it draws it.

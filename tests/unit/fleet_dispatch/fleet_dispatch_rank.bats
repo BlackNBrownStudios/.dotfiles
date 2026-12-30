@@ -2,7 +2,6 @@
 # fleet-dispatch, how picks rank, size, and the briefs an item starts with.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 58 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -887,7 +886,7 @@ resumable() {
   it() { jq -cn --arg x "$1" '{slug: "s", mode: "oneshot", title: "plain task", task: "plain task", tags: "ask:j1=a+b+c"} + ($x | fromjson)'; }
   local line='The judge, not the human, answered this in ask j1, so follow it: which room? Answer: a (two hosts)'
   # The gate: held while the ask is pending, clear on the judge's answer, so the item starts and its brief must name it.
-  held() { agent-queue list --json --state queued | jq -r 'select(.slug == "held") | .hold // ""'; }
+  held() { agent-queue list --json --state queued,held | jq -r 'select(.slug == "held") | .hold // ""'; }
   agent-queue add --project game --slug held --tags 'ask:j1=a+b+c' "plain task" >/dev/null
   assert_equal "$(held)" ''
   sed -i 's/^status: answered/status: pending/' "$f"

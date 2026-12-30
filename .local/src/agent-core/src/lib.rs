@@ -39,7 +39,6 @@ pub mod merge_proof;
 pub mod names;
 pub mod parked;
 pub mod paths;
-pub mod pick;
 pub mod prefixes;
 pub mod priority;
 pub mod procmap;
@@ -65,6 +64,12 @@ pub fn digits(s: &str) -> bool {
 /// A whole number written as digits alone, as `^[0-9]+$` reads one.
 pub fn whole(s: &str) -> Option<u64> {
     digits(s).then(|| s.parse().ok()).flatten()
+}
+
+/// `b` without its trailing newlines, as a shell `$(...)` drops them.
+pub fn trim_newlines(b: &[u8]) -> &[u8] {
+    let end = b.iter().rposition(|&c| c != b'\n').map_or(0, |i| i + 1);
+    &b[..end]
 }
 
 /// jq's truthiness: anything but null, false or missing.

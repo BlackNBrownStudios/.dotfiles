@@ -1,14 +1,13 @@
 //! The machines a pass can start on, as the last probe left them: the room each one has, why it
 //! takes no session now, and which harnesses it runs. The probe's answers are the bash entry's maps
-//! (HOST_PROBE and its siblings, probe_hosts); it hands them to each op as `Table` reads them, so no
-//! op probes a worker itself, but for a kit the pass did not read (kit_now).
+//! (HOST_PROBE and its siblings), which probe.rs fills (probe_hosts runs its probe-table op); the entry hands
+//! them to each op as `Table` reads them, so no op probes a worker itself, but for a kit the pass did not
+//! read (kit_now).
 //! Which machine an item goes to is route.rs, over this table.
 //!
 //! Its `fleet-dispatch store` ops, each with the table on stdin (place_store in hosts.sh writes it):
-//! host-rooms [--own 1]             `<name> NUL <room> NUL` for each probed worker, and this machine's own row with --own
 //! holder-room                      this machine's row's room, from its own memory now
 //! host-start-why NAME ITEM HARNESS why `start --host` cannot open the item there, exit 1; nothing, exit 0, when it can
-//! own-runs HARNESS                 exit 0 when this machine runs the harness
 //! workers-free                     the run units free on the workers that take a session now
 //! remote-open                      exit 0 when some worker takes a session now
 //! hand-host-why NAME ITEM          why a hand start of the item (its JSON) would overfill that worker, from a probe of it now (the table's maps are not read)
@@ -63,19 +62,38 @@ pub(crate) fn maps(text: &str) -> BTreeMap<String, BTreeMap<String, String>> {
     out
 }
 
+/// [`maps`]' text of the named maps, each in turn: place_map's form, which the entry reads back.
+pub(crate) fn maps_text(
+    maps: &BTreeMap<String, BTreeMap<String, String>>,
+    names: &[&str],
+) -> String {
+    let mut out = String::new();
+    for name in names {
+        for (k, v) in maps.get(*name).into_iter().flatten() {
+            out += &format!("{name}\0{k}\0{v}\0");
+        }
+    }
+    out
+}
+
 impl Table {
     pub fn load(c: &Call) -> Result<Table, String> {
         Ok(Table {
             me: var("FLEET_HOST"),
             group: var("FLEET_HOSTS_GROUP"),
             knobs: Knobs::load()?,
-            crit: var("FLEET_CRIT_TCTL"),
+            crit: crate::dispatch_constants::setting("FLEET_CRIT_TCTL"),
             sandbox: var("DISPATCH_SANDBOX_PROFILE"),
             roster: hosts::roster(),
             harnesses: harness_map(&super::sys::harnesses()),
             maps: maps(&c.stdin_text()?),
             split: OnceCell::new(),
         })
+    }
+
+    pub(crate) fn set(&mut self, map: &str, name: &str, value: &str) {
+        let m = self.maps.entry(map.into()).or_default();
+        m.insert(name.into(), value.into());
     }
 
     pub fn get(&self, map: &str, name: &str) -> Option<&str> {
@@ -414,7 +432,7 @@ fn sessions(mem: &str) -> usize {
 /// What every k3s node owes its pods (`hub booked --json`), or, unread, the line saying why. Its
 /// JSON is the one line that opens with `{`, so a warning on stderr is no read failure. Asked on the
 /// machine running the pass: a worker's ssh shell has no cluster login.
-fn read_booked() -> String {
+pub(super) fn read_booked() -> String {
     let o = Opt {
         capture_err: true,
         ..Opt::default()
@@ -434,7 +452,7 @@ fn booked_of(r: &Ran) -> String {
     }
 }
 
-fn rooms(t: &Table, own: bool) -> Vec<(String, String)> {
+pub(super) fn rooms(t: &Table, own: bool) -> Vec<(String, String)> {
     let mem = |h: &str| t.get("mem", h).unwrap_or("").to_string();
     // The fleet's figure is the workers' alone: this machine's sessions are the ones no worker may
     // run, so no worker's size.
@@ -457,9 +475,7 @@ fn rooms(t: &Table, own: bool) -> Vec<(String, String)> {
 /// This machine's own row is the table's as given.
 fn hand_why(t: &mut Table, host: &str, need: i64) -> Option<String> {
     if host != t.me {
-        for (map, rows) in super::probe::one(&t.roster, host) {
-            t.maps.entry(map).or_default().extend(rows);
-        }
+        super::probe::one(t, host);
         t.maps
             .entry("var".into())
             .or_default()
@@ -494,12 +510,6 @@ pub(crate) const OPS: &Ops = &[
             c.word(1, "a directory")?,
         )))
     }),
-    ("host-rooms", &["--own"], 0, |c| {
-        for (name, room) in rooms(&Table::load(c)?, c.flag("--own").is_some()) {
-            print!("{name}\0{room}\0");
-        }
-        Ok(0)
-    }),
     ("holder-room", &[], 0, |c| {
         emit(Table::load(c)?.own_room());
         Ok(0)
@@ -509,9 +519,6 @@ pub(crate) const OPS: &Ops = &[
         let item = c.word(1, "an item")?;
         let why = t.start_why(c.word(0, "a machine")?, item, c.word(2, "a harness")?);
         Ok(verdict(why.is_none()).max(line(why)))
-    }),
-    ("own-runs", &[], 1, |c| {
-        Ok(verdict(Table::load(c)?.own_runs(c.word(0, "a harness")?)))
     }),
     ("workers-free", &[], 0, |c| {
         emit(Table::load(c)?.workers_free().to_string());
@@ -561,13 +568,6 @@ pub(crate) mod tests {
         t.set("room", "here", "3 0 40 1 its memory");
         t.set("kit", "here", "claude srt claude-lazer");
         t
-    }
-
-    impl Table {
-        pub(crate) fn set(&mut self, map: &str, name: &str, value: &str) {
-            let m = self.maps.entry(map.into()).or_default();
-            m.insert(name.into(), value.into());
-        }
     }
 
     #[test]

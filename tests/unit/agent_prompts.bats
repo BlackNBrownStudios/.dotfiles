@@ -14,8 +14,9 @@ setup() {
   load '../helpers/private'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
-  # shellcheck source=../../.local/lib/prompt-render.sh
-  . "$REPO_ROOT/.local/lib/prompt-render.sh"
+  # The renderer is the built agent-core (`agent-core prompt`); CI builds it before the bats run.
+  prompt_expand() { "$REPO_ROOT/.local/bin/agent-core" prompt expand "$1"; }
+  prompt_sha() { "$REPO_ROOT/.local/bin/agent-core" prompt sha "$1"; }
   T="$BATS_TEST_TMPDIR"
 }
 

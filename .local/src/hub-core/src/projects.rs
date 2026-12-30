@@ -448,9 +448,12 @@ pub struct Card {
     /// Rows tagged `#urgent` or `#high` among the ones `progress.open` counts.
     pub hot: usize,
     pub running: Vec<Running>,
-    /// Queued items held on an ask (an `ask:<id>` tag), the human's answer due.
+    /// Queued items held on an ask, the human's answer due.
     pub waiting: usize,
-    /// Every other queued item; each can start, since work with a gate is a board row.
+    /// Queued items anything else holds: a date, another item, a hold (`Item::held_by`). Nobody
+    /// works or owes them now, so they put no project in flight.
+    pub held: usize,
+    /// Every other queued item; each can start.
     pub queued: usize,
     /// Queue items closed since local midnight, shipped and checks (`queue::done_today`).
     pub today: crate::queue::DoneToday,
@@ -549,6 +552,18 @@ impl Card {
                     .as_deref(),
             ),
             ..Card::default()
+        }
+    }
+
+    /// One queued item into its part: waiting on an ask, held on anything else, or up next.
+    fn count_queued(&mut self, i: &Item, now: chrono::DateTime<chrono::Utc>) {
+        match i.waits_on() {
+            Some(Wait::Ask) => self.waiting += 1,
+            Some(_) => self.held += 1,
+            None => {
+                self.queued += 1;
+                self.oldest_ready_min = self.oldest_ready_min.max(i.ready_min(now));
+            }
         }
     }
 
@@ -1085,14 +1100,7 @@ pub fn build(
         }
         for i in q.items.iter().filter(|i| i.state == State::Queued) {
             match owner(i, &labs).and_then(|o| at(&mut cards, &o)) {
-                Some(k) if i.waits_on() == Some(Wait::Ask) => cards[k].waiting += 1,
-                Some(k) => {
-                    let c = &mut cards[k];
-                    c.queued += 1;
-                    if let Some(m) = i.ready_min(now) {
-                        c.oldest_ready_min = Some(c.oldest_ready_min.map_or(m, |o| o.max(m)));
-                    }
-                }
+                Some(k) => cards[k].count_queued(i, now),
                 None => out.unlinked.push(unlinked(&i.project, &i.title())),
             }
         }
@@ -1141,13 +1149,16 @@ pub fn summary(c: &Card) -> Vec<String> {
     ]
 }
 
-/// The card's queue in one line, at the head of `counts`: `1 running, 0 waiting, 2 queued`.
+/// The card's queue in one line, at the head of `counts`: `1 running, 0 waiting, 2 queued`, and the
+/// held ones when there are some.
 fn queue(c: &Card) -> String {
+    let held = (c.held > 0).then(|| format!(", {} held", c.held));
     format!(
-        "{} running, {} waiting, {} queued",
+        "{} running, {} waiting, {} queued{}",
         c.running.len(),
         c.waiting,
-        c.queued
+        c.queued,
+        held.unwrap_or_default()
     )
 }
 

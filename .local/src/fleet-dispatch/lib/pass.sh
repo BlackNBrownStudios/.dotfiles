@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/pass.sh: The pass loop itself: the run and kick verbs, their lock, wake, timing marks and settle record (run, kick), and two of its steps, the provider-hold scan and the canary top-up.
+# fleet-dispatch lib/pass.sh: The pass loop itself: the run and kick verbs, their lock, wake, timing marks and settle record (run, kick), and one of its steps, the provider-hold scan.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # settle <outcome> <why>: say what this pass did and publish it for fleet-liveness. agentctl turns
@@ -158,7 +158,7 @@ pass_stopped() {
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
 pass_reset() {
   HUMAN_PASS=0 PLANS_STARTED=''
-  QUEUE_HELD='' CHECKOUT_HELD='' PREEMPTED=0 STARTED=0 RUN_GATED=0 GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= TRIAGE_FAILED= NO_ROOM=
+  QUEUE_HELD='' CHECKOUT_HELD='' STARTED=0 RUN_GATED=0 GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= TRIAGE_FAILED= NO_ROOM=
   NO_ROUTE=(); unset NEXT_QUEUED   # the pass's one read of the queue (pass_queue), even to nothing
 }
 
@@ -177,7 +177,6 @@ pass_room() {
   runs=$(live_runs); room_part live_runs
   live=$(units_on '' <<<"$runs")
   probe_hosts; room_part probe_hosts
-  # With no unit free, only an urgent item or fresh ask that parks a runner session for itself starts (preempt_pick).
   own_room "${HOST_ROOM[$FLEET_HOST]:-}"; room_part own_room
   # Room is this machine's units plus every placed worker's that takes a session now (workers_free).
   remote=$(workers_free); room_part workers_free
@@ -345,7 +344,7 @@ beside_reopen() {
 }
 
 # early_promote -- the one promote: every row the board offers is judged and queued, requested rows first (RANK_JQ), so the
-# preempt and the queue pass see an ask or a sprint row this pass whatever the room or a gate holds (ar-3471, ar-3816).
+# the queue pass sees an ask or a sprint row this pass whatever the room or a gate holds (ar-3471, ar-3816).
 # A failing judge keeps its JUDGE_RC and JUDGE_WHY for the settle after the queue pass: the starts go on. A fill that could not read the picks or promote's rules sets JUDGE_RC too, so that settle reads FAILED whatever gate ends the pass. EARLY_FILLED is fill_day's count.
 early_promote() {
   [ "$DRY" = 1 ] || sync_sprint_tags
@@ -582,19 +581,9 @@ cmd_run() {
   live_total; pass_mark live
   [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $("$HERE/agent-core" state stale-secs) s, or $DISPATCH_RUN_TYPES fails its check, so the live runs cannot be counted"; head_skip state; return 0; }
   say "live: $TOTAL_LIVE sessions, not counting $NEEDS_LIVE waiting on the human"
-  unpark_preempted; unpark_pr_waits
+  unpark_pr_waits
   pass_room; pass_mark "room$(room_said)"; [ "$DRY" = 1 ] || { hosts_probe_write; pass_mark hosts; candidates_write || true; pass_mark candidates; }
-  early_promote; pass_mark promote   # the one promote, before the preempt and the queue pass read the queue
-  # A full fleet is working, not blocked: NOOP, unless an urgent item or fresh ask may preempt a runner session
-  # (preempt_pick); then the pass, past the gate, picks among those (preempt_items) and starts at most one.
-  local urgent=''; [ "$room" -gt 0 ] || { pass_queue && urgent=$(preempt_items); } || { settle FAILED "the queue's runnable items could not be read, so no urgent item may preempt"; return 1; }
-  # An urgent item or fresh ask that waits on run units alone, with no runner session to park for it, goes on
-  # through the pass: returning there held every red for a day behind three heavy urgent items (11-13).
-  # A start, a park, a hold or an error ends the pass here as before.
-  if [ -n "$urgent" ] && [ -z "$(gate)" ]; then
-    local before=${STARTED:-0} sf=${START_FAILED:-} urc; PREEMPT_PARKED=0; start_items "$urgent" 1; urc=$?
-    [ "$urc" = 0 ] && [ "${STARTED:-0}" -eq "$before" ] && { [ "${PICK_FULL:-0}" = 1 ] && [ "$PREEMPT_PARKED" = 0 ] || launch_failed_only "$before" "$sf"; } || return "$urc"
-  fi; pass_mark preempt
+  early_promote; pass_mark promote   # the one promote, before the queue pass reads the queue
   # The trainee floor starts past a full fleet before the queue order buries what it holds: each trainee's row
   # and a due batch review (trainee_floor_start, queued or promoted from the board in the same step). With room,
   # each start takes one of it, so the pass starts no more than before; a park, a hold or an error ends the pass
@@ -639,13 +628,6 @@ cmd_run() {
   wake_loop=1; start_items "$(pass_order "$items")" "$room"
 }
 
-# live_canaries -> the session name of each canary run that is live.
-live_canaries() {
-  local server sess host
-  active_items | dispatch_store canary-sessions | while read -r server sess host; do session_live "$sess" "$server" "$host" && echo "$sess"; done
-  return 0
-}
-
 # provider_hold_scan -- once a pass: the runs of the last hold window that ended (done, in review, or requeued on a
 # provider end, whose end is its requeued: stamp, ar-3463) on
 # an opencode harness with a source, each classified once by item_end into PROVIDER_ENDS. A run that
@@ -684,7 +666,7 @@ provider_hold_scan() {
     keep[$key]="$src	$hold"
     [ "$hold" = 0 ] || logline "provider hold: $slug ended on a provider refusal, so $src takes no start until $(date -d "@$hold" "+%F %H:%M")"
   done < <({ agent-queue list --json --state done --since "$(date -d "-$win minutes" +%F)" 2>/dev/null; agent-queue list --json --state review 2>/dev/null
-    agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.end_reason == "provider" or (.ladder_provider_end // "") != "")'
+    agent-queue list --json --state active 2>/dev/null | jq -c 'select(.state == "queued") | select(.end_reason == "provider" or (.ladder_provider_end // "") != "")'
     agent-queue list --json --state running 2>/dev/null | jq -c 'select((.ladder_provider_end // "") != "")'; } |
     jq -c --slurpfile H "$HARNESSES" '
       # A trainee run sent back on a provider end is on claude, its harness the `trainee:` stamp and its end the

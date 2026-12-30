@@ -12,10 +12,10 @@ mod factory;
 mod hosts;
 mod judge;
 mod machine_mode;
-pub(crate) mod pick;
 mod pr_ci;
 mod project;
 mod prom;
+mod prompt;
 mod proof;
 mod sandbox;
 mod session;
@@ -30,7 +30,7 @@ use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, budget, calls, capabilities, conf, factory, hosts, judge, machine-mode, pick, pr-ci, project, prom, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
+        "agent-core: {msg} (groups: audit, budget, calls, capabilities, conf, factory, hosts, judge, machine-mode, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
     );
     EX_USAGE
 }
@@ -62,10 +62,10 @@ pub fn run(args: &[String]) -> i32 {
         "hosts" => hosts::run(rest),
         "judge" => judge::run(rest),
         "machine-mode" => machine_mode::run(rest),
-        "pick" => pick::run(rest),
         "pr-ci" => pr_ci::run(rest),
         "project" => project::run(rest),
         "prom" => prom::run(rest),
+        "prompt" => prompt::run(rest),
         "proof" => proof::run(rest),
         "sandbox" => sandbox::run(rest),
         "live" => session::live(rest),
@@ -94,7 +94,6 @@ mod tests {
         assert_eq!(code(&["bogus"]), EX_USAGE);
         assert_eq!(code(&["hosts"]), EX_USAGE);
         assert_eq!(code(&["hosts", "ref"]), EX_USAGE);
-        assert_eq!(code(&["pick"]), EX_USAGE);
         assert_eq!(code(&["pr-ci"]), EX_USAGE);
         assert_eq!(code(&["pr-ci", "verdict"]), EX_USAGE);
         assert_eq!(code(&["pr-ci", "ci", "extra"]), EX_USAGE);

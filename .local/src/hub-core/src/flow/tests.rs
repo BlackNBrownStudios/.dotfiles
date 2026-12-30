@@ -6,6 +6,7 @@ use crate::queue_verdict::{Line, Verdict};
 use crate::settings_live::Holds;
 
 mod feed_counts;
+mod figures;
 mod held;
 mod pile;
 mod promote;
@@ -54,17 +55,18 @@ pub(crate) fn queue() -> Queue {
         state,
         ..Item::default()
     };
-    // A `hold` line from an older agent-queue rides in `extra` and splits nothing.
-    let mut old_hold = item("c", State::Queued);
-    old_hold.extra.insert("hold".into(), "after b".into());
+    // Held on another item, in the words agent-queue lists it with.
+    let mut after = item("c", State::Queued);
+    after.extra.insert("hold".into(), "after b".into());
     // Held on an ask: queued, the human's answer due.
     let mut asked = item("d", State::Queued);
     asked.tags = "ask:a1".into();
+    asked.extra.insert("hold".into(), "ask:a1 (pending)".into());
     Queue {
         items: vec![
             item("a", State::Running),
             item("b", State::Queued),
-            old_hold,
+            after,
             asked,
             item("e", State::Review),
         ],
@@ -194,7 +196,7 @@ fn six_states_and_four_links_in_flow_order_each_with_its_count() {
         [
             Some("4"),
             Some("312"),
-            Some("3"),
+            Some("1"),
             Some("1"),
             Some("1"),
             Some("1")
@@ -205,7 +207,7 @@ fn six_states_and_four_links_in_flow_order_each_with_its_count() {
         labels,
         [
             "inbox",
-            "agent backlog",
+            "agent board",
             "up next",
             "running",
             "on a PR",
@@ -984,7 +986,7 @@ fn negative_control_nothing_read_is_dash_never_zero() {
     );
     assert_eq!(bad.error.as_ref().map(|s| s.full()), Some("broken"));
     assert_eq!(node_at(&bad, "inbox").count, None);
-    assert_eq!(node_at(&bad, "queued").count.as_deref(), Some("3"));
+    assert_eq!(node_at(&bad, "queued").count.as_deref(), Some("1"));
     assert!(Rail::build(None, Some(&Ok(None)), fed(), &stages(), now).absent);
 }
 
@@ -1037,17 +1039,8 @@ fn on_a_pr_says_why_its_items_wait() {
 }
 
 #[test]
-fn up_next_says_its_ready_part_and_running_its_stuck_part() {
-    use crate::queue::Sitting;
+fn up_next_says_its_held_part_and_running_its_stuck_part() {
     let mut q = queue();
-    q.stats = Some(Stats {
-        sitting: Some(Sitting {
-            queued: 2,
-            runnable: 1,
-            ..Sitting::default()
-        }),
-        ..Stats::default()
-    });
     q.items[0].started = Some("2026-11-06T10:00:00Z".into());
     let now = chrono::DateTime::parse_from_rfc3339("2026-11-06T12:00:00Z")
         .unwrap()
@@ -1062,12 +1055,14 @@ fn up_next_says_its_ready_part_and_running_its_stuck_part() {
         },
     )]));
     let r = Rail::build(Some(&q), None, fed(), &stages(), now);
-    assert_eq!(subs(node_at(&r, "queued")), ["1 ready"]);
+    assert_eq!(subs(node_at(&r, "queued")), ["2 held"]);
     let running = node_at(&r, "running");
     assert_eq!(subs(running), ["1 stuck"]);
     assert!(running.subs[0].hot);
-    // NEGATIVE CONTROL: a queue with no stats has no ready part to say.
-    let r = build(Some(&queue()), None, &stages());
+    // NEGATIVE CONTROL: a queue with nothing held says no held part.
+    let mut free = queue();
+    free.items.retain(|i| i.held_by().is_none());
+    let r = build(Some(&free), None, &stages());
     assert!(node_at(&r, "queued").subs.is_empty());
 }
 
@@ -1417,7 +1412,7 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
         let p = tasks::preset(s, today).unwrap();
         View::new::<Row>(&p, "", "", "").apply(&rows).len()
     };
-    assert_eq!(listed("backlog"), 2, "the human's row is no agent backlog");
+    assert_eq!(listed("backlog"), 2, "the human's row is no agent board");
     assert!(!rail.nodes.is_empty());
     // Each queue node reads its list; done, inbox and backlog read their one figure (ar-8423).
     for n in (rail.nodes.iter()).filter(|n| !SOURCED.contains(&n.key.as_str())) {

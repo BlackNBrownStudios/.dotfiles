@@ -483,10 +483,10 @@ pr_event() {
 
 # unpark_pr_waits -- resume each session parked on its PR (ledger why=pr, claude-acct park --why pr), oldest
 # park first, once pr_event reads its PR merged, closed or red, and at no other time; the resume prompt names
-# the event (claude-acct unpark --event). Every other why is left alone: preempt is unpark_preempted's, park,
+# the event (claude-acct unpark --event). Every other why is left alone: park,
 # budget and human never this pass's. A dispatch hold holds it, and each resume takes one from the shared wake
 # budget (agent-core wake), the rest waiting for a later pass; a failed resume is noted in PR_WAIT_FAILED and not
-# retried for the same park and event. It runs in each pass beside unpark_preempted and in
+# retried for the same park and event. It runs in each pass and in
 # each kick round (kick_start), which schedules-sync wakes on a PR's merge, close or red head (dispatch_wake).
 unpark_pr_waits() {
   local ledgers f key ev pr out tried
@@ -555,7 +555,7 @@ partial_validate_held() {
     if agent-queue drop "$v" --as moot --why "its author $1's PR $5 merged without its verdict" >/dev/null 2>&1; then
       logline "reaped $2: cancelled validate item $v: $5 merged without its verdict"; return 1
     fi
-    reap_stuck "$1" "$3" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: its validate item $v, moot since $5 merged, did not cancel" \
+    reap_stuck "$1" "$3" "reaped $2: queue item $1 left: its validate item $v, moot since $5 merged, did not cancel" \
       "chore(land): validate item $v of a partial whose rest merged ($5) will not drop, so the partial stays parked; drop it or close the partial"
     return 0
   fi

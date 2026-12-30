@@ -7,7 +7,7 @@ use hub_core::table::Row;
 
 pub fn fixture() -> Queue {
     let jsonl = concat!(
-        r#"{"slug":"pick-sides","project":"game","mode":"plan","weight":"heavy","priority":"high","queued":"2026-11-03T10:00:00Z","started":"2026-11-03T10:05:00Z","session":"lab:game-agent-2","state":"queued","tags":"ask:a1","task":"Pick a side\nmore"}"#,
+        r#"{"slug":"pick-sides","project":"game","mode":"plan","weight":"heavy","priority":"high","queued":"2026-11-03T10:00:00Z","started":"2026-11-03T10:05:00Z","session":"lab:game-agent-2","state":"queued","tags":"ask:a1","hold":"ask:a1 (pending)","task":"Pick a side\nmore"}"#,
         "\n",
         r#"{"slug":"fix-menu","project":"game","mode":"oneshot","priority":"high","queued":"2026-11-03T10:10:00Z","started":"2026-11-03T10:20:00Z","session":"lab:game-agent-3","state":"running","task":"Fix the menu"}"#,
         "\n",
@@ -138,7 +138,7 @@ fn line<'a>(s: &'a str, what: &str) -> &'a str {
 #[test]
 fn the_table_opens_exceptions_first_with_every_column() {
     let q = fixture();
-    let s = text(&q, &all(), 160);
+    let s = text(&q, &all(), 200);
     let header = line(&s, "STATE");
     assert_eq!(
         header.split_whitespace().collect::<Vec<_>>(),
@@ -163,14 +163,13 @@ fn the_table_opens_exceptions_first_with_every_column() {
         running.contains("running") && running.contains("2h40") && running.contains("10m"),
         "{running}"
     );
-    // NEGATIVE CONTROL: an older agent-queue's hold line holds nothing; the item is ready,
-    // second in agent-queue's order, and its HOLD cell is empty.
+    // Held: never "ready", no place in the start order, and its HOLD cell says why.
     let sweep = line(&s, "Sweep");
     assert!(
-        sweep.contains("ready") && !sweep.contains("held") && !sweep.contains("night"),
+        sweep.contains("held") && !sweep.contains("ready") && sweep.contains("night"),
         "{sweep}"
     );
-    assert!(sweep.trim_start().starts_with("2 "), "{sweep}");
+    assert!(!sweep.trim_start().starts_with("2 "), "{sweep}");
     let next = line(&s, "Next");
     assert!(next.contains("ready") && next.contains("urgent"), "{next}");
     assert!(
@@ -181,7 +180,7 @@ fn the_table_opens_exceptions_first_with_every_column() {
     assert!(done.contains("ok") && done.contains("#812"), "{done}");
     assert!(
             s.contains(
-                "active 4  needs you 1  running 1  on a PR 0  ready 2  stuck 0  done 1  cancelled 0  all 5    5 of 5"
+                "active 4  needs you 1  running 1  on a PR 0  ready 1  held 2  stuck 0  done 1  cancelled 0  all 5    5 of 5"
             ),
             "{s}"
         );
@@ -277,10 +276,10 @@ fn at_80_columns_the_columns_drop_by_priority_and_the_title_stays() {
             .collect()
     };
     assert_eq!(
-        heads(190),
+        heads(200),
         [
             "#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD", "FROM", "IN", "WAIT", "RUN",
-            "PR", "ROW", "KIND", "SIZE", "PTS", "ACCT", "MODE", "PLAN", "SESSION", "CI"
+            "PR", "ROW", "KIND", "SIZE", "PTS", "ACCT", "MODE", "PLAN", "SESSION", "CI", "LANDS"
         ]
     );
     let wide = text(&q, &all(), 160);
@@ -292,10 +291,10 @@ fn at_80_columns_the_columns_drop_by_priority_and_the_title_stays() {
     };
     assert_eq!(under("SIZE", 4), "m", "{wide}");
     assert_eq!(under("PTS", 3), "5", "{wide}");
-    // PLAN, MODE, ACCT, PTS, SIZE and KIND give way first (then WAIT, ROW, FROM, RUN, PR, IN; HOLD keeps its place); STATE and TITLE never do.
+    // PLAN, MODE, ACCT, PTS, SIZE and KIND give way first (then WAIT, ROW, FROM, RUN, SESSION, CI, LANDS, PR, IN; HOLD keeps its place); STATE and TITLE never do.
     assert_eq!(
         heads(80),
-        ["#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD", "IN"],
+        ["#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD"],
         "{}",
         text(&q, &all(), 80)
     );
@@ -316,11 +315,12 @@ fn f_cycles_the_state_chip_and_the_sort_keys_reorder() {
     press(&mut v, &q, &[], 'j');
     press(&mut v, &q, &[], 'j');
     assert_eq!(v.table.sel, 2);
-    let want: [(&str, &[&str]); 9] = [
+    let want: [(&str, &[&str]); 10] = [
         ("needs you", &["pick-sides"]),
         ("running", &["fix-menu"]),
         ("on a PR", &[]),
-        ("ready", &["next-up", "night-sweep"]),
+        ("ready", &["next-up"]),
+        ("held", &["pick-sides", "night-sweep"]),
         ("stuck", &[]),
         ("done", &["landed"]),
         ("cancelled", &[]),
@@ -472,7 +472,7 @@ fn an_old_section_id_opens_the_table_on_its_chip_and_other_words_search() {
     for (old, chip, n) in [
         ("waiting", "needs you", 1),
         ("running", "running", 1),
-        ("queued", "ready", 2),
+        ("queued", "ready", 1),
         ("done", "done", 1),
     ] {
         let mut v = QueueView::default();
@@ -871,7 +871,7 @@ fn open_candidates_list_ranked_rows_with_auto_or_man_and_held() {
     let (a, b) = (line(&s, "bar-17"), line(&s, "ucp-408"));
     assert!(
         !s.contains("tr-41"),
-        "the human's own row is not on the agent backlog:\n{s}"
+        "the human's own row is not on the agent board:\n{s}"
     );
     assert!(
         a.trim_start().starts_with("1 ") && b.trim_start().starts_with("2 "),
