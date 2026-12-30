@@ -499,6 +499,6 @@ resume_item() {
   [ -n "$item" ] || item=$(agent-queue mine --sid "$resume" --newest 2>/dev/null) || item=''
 }
 
-# lane_pick <slug> <harness> -> model-lane's verdict for a queued Claude item started with no --model, or nothing (fleet src/dispatch/lanepick.rs).
-lane_pick() { dispatch_store lane-pick --floor "$DISPATCH_LANE_FLOOR" ${2:+--harness "$2"} -- "$1"; }
+# lane_pick <slug> <harness> [ahead] -> model-lane's verdict for a queued Claude item started with no --model, or nothing (fleet src/dispatch/lanepick.rs); in a round of picks, the verdicts of the first [ahead] items on stdin are asked beside it and kept for their picks (PICK_SHARE).
+lane_pick() { PICK_SHARE=${PICK_SHARE:-} dispatch_store lane-pick --floor "$DISPATCH_LANE_FLOOR" ${2:+--harness "$2"} ${3:+--ahead "$3"} -- "$1"; }
 # Rust or bash: Rust, `src/dispatch/`; the launch line (harness, account, sandbox) already is (`routing.rs`, `gateway.rs`, `claude_start.rs`), and the tmux and ssh calls stay outside programs the Rust runs by name | carried by: ar-8102 (P28) | system: dispatch
