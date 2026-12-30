@@ -925,27 +925,6 @@ reap_done_rows() {
 # reap, and route's settle after it (route_settle), reads the queue, panel and hosts as of now.
 reap_reset() { unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=(); }
 
-# route_settle " <project>:<id> ..." -- route's settle move (routerows.rs runs it as the entry's `route-settle <project>:<id>...`): the started rows no live item names (rowstate_contract.rs) go by
-# reap's own rules once now, not at the next pass's reap: reap_done_rows un-starts or drops the row of an item that
-# ended failed or cancelled, and unstart_orphans closes one whose item landed (land_orphan) or, past
-# DISPATCH_REAP_GRACE, closed ok with no PR (orphan_settle), leaving the rest to the orphan timer. Such an item ended
-# between the pass's reap and its row-state read, 8 to 25 minutes apart: hc-2033, cancelled 12:35Z, read unowned with
-# no move at the 12:45Z pass (2026-12-11, ar-8999). Under the .reap lock, never waiting on it: a reap that holds it
-# settles them itself. In a subshell after reap_reset, so nothing the pass's reap cached is read, or kept after; it says
-# and logs only the rows a sweep settled.
-route_settle() {
-  local fd out
-  { mkdir -p "$DIR" && exec {fd}>"$DIR/.reap"; } || { say "route: cannot open $DIR/.reap, so the next reap settles the started rows$1"; return 0; }
-  if ! flock -n "$fd"; then
-    exec {fd}>&-; say "route: a reap holds $DIR/.reap and settles the started rows$1"; return 0
-  fi
-  out=$(reap_reset; reap_done_rows; unstart_orphans)
-  exec {fd}>&-
-  [ -n "$out" ] || return 0
-  logline "route: settle of the started agent rows no live item names: $(paste -sd ';' <<<"$out")"
-  say "route: settled $(grep -c . <<<"$out") started row(s) no live item names"
-}
-
 # reap_held_rows -- return each queued item held on what its board row can carry to that row (heldrows.rs).
 reap_held_rows() { dispatch_store reap-held-rows; }
 
