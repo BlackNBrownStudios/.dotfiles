@@ -544,14 +544,8 @@ fn red(slug: &str, what: &str, outcome: &str) -> Red {
 #[test]
 fn an_open_red_names_the_triage_and_the_route_fills_after() {
     let w = watch("nightly", "TRIP");
-    let routes = reds::parse_routes(
-        "watch nightly\tagent\tnightly-fix\t#size/m nightly/app\nother\t-\t-\t\n",
-    );
+    let routes = reds::parse_routes("watch nightly\tagent\tnightly-fix\t#size/m\nother\t-\t-\t\n");
     assert_eq!(routes.len(), 1, "a dash is no route");
-    let held = Held {
-        queued: HashMap::from([("app".to_string(), 2)]),
-        ..Default::default()
-    };
     let reds = [
         red("ar-1", "watch nightly", "no fix"),
         red("ar-2", "watch elsewhere", "still red"),
@@ -560,7 +554,7 @@ fn an_open_red_names_the_triage_and_the_route_fills_after() {
         kind: CI.into(),
         ..Default::default()
     };
-    join(&mut row, &[&w], &routes, &reds, &held, "2026-11-25");
+    join(&mut row, &[&w], &routes, &reds);
     assert_eq!(row.triage, "no fix ar-1");
     assert_eq!(row.open, ["ar-1 (no fix)"]);
     assert_eq!(
@@ -568,52 +562,12 @@ fn an_open_red_names_the_triage_and_the_route_fills_after() {
         [
             "Sentinel nightly (pages urgent, tripped)",
             "triage agent nightly-fix",
-            "nightly/app releases 2 held items",
         ]
     );
-    join(&mut row, &[&w], &routes, &[], &held, "2026-11-25");
+    join(&mut row, &[&w], &routes, &[]);
     assert_eq!(
         row.triage, "agent nightly-fix",
         "no item: the route it would take"
-    );
-}
-
-#[test]
-fn a_nightly_hold_counts_its_queued_items_and_the_board_rows_due_that_night() {
-    let row = |state: &str, tags: &[&str]| tasks::Row {
-        state: state.into(),
-        tags: tags.iter().map(|t| t.to_string()).collect(),
-        ..Default::default()
-    };
-    let f = tasks::Feed {
-        rows: vec![
-            row("open", &["nightly/app", "of/ar-1"]),
-            row("doing", &["nightly/app"]),
-            row("open", &["nightly/app/2026-11-24"]),
-            row("open", &["nightly/app/2026-11-25"]),
-            row("open", &["nightly/app/2026-11-26"]),
-            row("open", &["nightly/web"]),
-            row("open", &["size/m"]),
-        ],
-        ..Default::default()
-    };
-    let item = |tags: &str| queue::Item {
-        tags: tags.into(),
-        ..Default::default()
-    };
-    let held = Held::read(&[item("nightly:App size/s"), item("after:x")], Some(&f));
-    assert_eq!(
-        held.count("app", "2026-11-25"),
-        3,
-        "the queued item, the undated row and tonight's row; not a started row, \
-             a row whose night has passed or one for a later night"
-    );
-    assert_eq!(held.count("App", "2026-11-26"), 3, "tomorrow's row instead");
-    assert_eq!(held.count("web", "2026-11-25"), 1);
-    assert_eq!(
-        Held::read(&[], None).count("app", "2026-11-25"),
-        0,
-        "an unread board holds nothing"
     );
 }
 
@@ -626,16 +580,16 @@ fn a_runner_and_a_unit_match_their_own_reds_and_routes() {
         unit: "agentctl@dream.service".into(),
         ..Default::default()
     };
-    join(&mut row, &[], &routes, &[], &Held::default(), "");
+    join(&mut row, &[], &routes, &[]);
     assert_eq!(row.triage, "alert");
     let reds = [red("ar-3", "unit agentctl@dream.service", "fixing")];
-    join(&mut row, &[], &routes, &reds, &Held::default(), "");
+    join(&mut row, &[], &routes, &reds);
     assert_eq!(row.triage, "fixing ar-3");
     let mut none = Schedule {
         kind: K8S.into(),
         ..Default::default()
     };
-    join(&mut none, &[], &routes, &[], &Held::default(), "");
+    join(&mut none, &[], &routes, &[]);
     assert_eq!(none.triage, "-", "no watch and no route says so");
 }
 

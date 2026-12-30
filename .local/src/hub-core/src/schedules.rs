@@ -13,12 +13,10 @@ use serde::{Deserialize, Serialize};
 use crate::fleet::{self, runner, runner::Watch, Conf};
 use crate::jobs::{self, Job, State};
 use crate::prom::{self, Series};
-use crate::queue;
 use crate::reading::JobState;
 use crate::reds::{self, Red, Route};
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
-use crate::tasks;
 use crate::vocab::Level;
 
 mod ci_state;
@@ -108,7 +106,7 @@ pub struct Schedule {
     /// What starts it, as its source writes it.
     #[serde(deserialize_with = "crate::display::read::note_kept")]
     pub before: Shown,
-    /// What reads its result: Sentinel, the triage route, held queue items.
+    /// What reads its result: Sentinel, the triage route.
     #[serde(deserialize_with = "crate::display::read::notes")]
     pub after: Vec<Shown>,
     /// Each open red item, `<slug> (<outcome>)`.
@@ -938,64 +936,8 @@ fn red_keys(row: &Schedule, mine: &[&Watch]) -> Vec<String> {
     keys
 }
 
-/// What `nightly/<repo>` holds keep back. Held work is a board row carrying its gate as
-/// `#nightly/<repo>`, or `#nightly/<repo>/<day>` for the night of that day (fleet tags.rs
-/// `row_gate`); a promoted row is a queued item that keeps the gate as its `nightly/<repo>`
-/// tag, which agent-queue judges again on each new day. Repos are lower-cased, as the board's tags.
-#[derive(Debug, Default)]
-struct Held {
-    /// Queued items, by repo.
-    queued: HashMap<String, usize>,
-    /// Open, unstarted board rows: (repo, day), the day empty for an undated gate.
-    rows: Vec<(String, String)>,
-}
-
-impl Held {
-    fn read(queued: &[queue::Item], board: Option<&tasks::Feed>) -> Held {
-        let mut held = Held::default();
-        for t in queued.iter().flat_map(|i| i.tag_list()) {
-            if let Some(fleet_tools::queue::gatetag::Gate::Nightly(repo)) =
-                fleet_tools::queue::gatetag::Gate::parse(t)
-            {
-                *held.queued.entry(repo.to_lowercase()).or_default() += 1;
-            }
-        }
-        let rows = board.map_or(&[][..], |f| &f.rows[..]);
-        for gate in rows
-            .iter()
-            .filter(|r| !r.doing())
-            .flat_map(|r| &r.tags)
-            .filter_map(|t| t.strip_prefix("nightly/"))
-        {
-            let (repo, day) = gate.split_once('/').unwrap_or((gate, ""));
-            held.rows.push((repo.to_lowercase(), day.to_string()));
-        }
-        held
-    }
-
-    /// The items `nightly:<repo>`'s run on local day `night` (`YYYY-MM-DD`) releases: the queued
-    /// ones, the undated rows, and the rows dated that day. A row dated earlier is already clear,
-    /// one dated later waits for its own night.
-    fn count(&self, repo: &str, night: &str) -> usize {
-        let repo = repo.to_lowercase();
-        let rows = self
-            .rows
-            .iter()
-            .filter(|(r, d)| *r == repo && (d.is_empty() || d == night))
-            .count();
-        self.queued.get(&repo).copied().unwrap_or(0) + rows
-    }
-}
-
 /// Fill what depends on the rest of the fleet: the triage word, the open reds, and After.
-fn join(
-    row: &mut Schedule,
-    mine: &[&Watch],
-    routes: &HashMap<String, Route>,
-    reds: &[Red],
-    held: &Held,
-    night: &str,
-) {
+fn join(row: &mut Schedule, mine: &[&Watch], routes: &HashMap<String, Route>, reds: &[Red]) {
     let keys = red_keys(row, mine);
     let open: Vec<&Red> = reds.iter().filter(|r| keys.contains(&r.red_key)).collect();
     row.open = open
@@ -1021,16 +963,6 @@ fn join(
     if let Some(r) = route {
         row.after
             .push(Shown::note_kept(&format!("triage {}", r.word())));
-        for t in r.tags.split_whitespace() {
-            let Some(fleet_tools::queue::gatetag::Gate::Nightly(repo)) =
-                fleet_tools::queue::gatetag::Gate::parse(t)
-            else {
-                continue;
-            };
-            let n = held.count(&repo, night);
-            row.after
-                .push(Shown::note_kept(&format!("{t} releases {n} held items")));
-        }
     }
 }
 
@@ -1209,7 +1141,7 @@ pub struct Starts {
 }
 
 /// The runners `names`' starts, from their confs and systemd's timers alone: the part of `read`
-/// another view needs without its Prometheus, triage and queue reads. A runner that is not
+/// another view needs without its Prometheus and triage reads. A runner that is not
 /// there, or has no schedule, is named in the errors.
 pub fn runner_starts(
     paths: &fleet::Paths,
@@ -1304,12 +1236,10 @@ pub fn read_with(
     let mut errors = vec![];
     let mut rows = vec![];
 
-    let (timers, k8s, reds, queued, board, live) = std::thread::scope(|s| {
+    let (timers, k8s, reds, live) = std::thread::scope(|s| {
         let timers = s.spawn(|| read_timers(runner, at, &home));
         let k8s = s.spawn(|| read_k8s(at, off));
         let reds = s.spawn(reds);
-        let queued = s.spawn(|| queue::list(runner, "queued"));
-        let board = s.spawn(|| tasks::feed(runner));
         let live = s.spawn(|| {
             runner
                 .output(&["agentctl", "liveness", "--peek"].map(String::from))
@@ -1322,8 +1252,6 @@ pub fn read_with(
                 .unwrap_or_else(|_| (vec![], vec![], vec![gone()])),
             k8s.join().unwrap_or_else(|_| (vec![], vec![gone()])),
             reds.join().unwrap_or_else(|_| Err(gone())),
-            queued.join().unwrap_or_else(|_| Err(gone())),
-            board.join().unwrap_or_else(|_| Err(gone())),
             live.join().unwrap_or_else(|_| Err(gone())),
         )
     });
@@ -1375,21 +1303,13 @@ pub fn read_with(
         errors.push(e);
         vec![]
     });
-    let queued = noted(queued, "queue", &mut errors);
-    let board = board.map_err(|e| errors.push(format!("board: {e}"))).ok();
-    let held = Held::read(&queued, board.as_ref());
-    let today = local(at, off, "%Y-%m-%d");
 
     for (row, m) in rows.iter_mut().zip(&mine) {
         row.judge(at);
         if let Some(why) = live.get(&row.id).filter(|_| row.kind == AGENTCTL) {
             row.fault(why);
         }
-        // The night a held item waits for: the day of the row's next run, else today.
-        let night = row
-            .next
-            .map_or_else(|| today.clone(), |t| local(t, off, "%Y-%m-%d"));
-        join(row, m, &routes, &reds, &held, &night);
+        join(row, m, &routes, &reds);
         row.status = status(row, at, off);
         row.streak_word = Shown::chip(&row.streak_text());
     }
