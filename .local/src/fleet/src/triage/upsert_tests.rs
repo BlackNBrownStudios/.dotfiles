@@ -370,22 +370,23 @@ fn a_cause_red_again_reopens_its_closed_row_but_an_alarm_below_high_files_anew()
 #[test]
 fn a_held_lock_reads_and_writes_nothing() {
     let c = ctx("lock");
-    std::fs::create_dir_all(c.lock.parent().unwrap()).unwrap();
-    let other = std::fs::File::create(&c.lock).unwrap();
-    other.lock().unwrap();
     let s = Script::new();
-    match upsert_run::run(&c, &format!("{SPEND}\tx\t#high\n"), &personal) {
-        Err(Stop::Lock(why)) => assert!(why.contains("held for 0s by another filer"), "{why}"),
-        _ => panic!("the pass ran under a held lock"),
-    }
-    assert!(s.log().is_empty(), "{:?}", s.log());
-    drop(other);
-    // negative control: released, the same pass reads the board
+    // negative control first: free, the pass takes the lock and reads the board. It runs first
+    // because a timed-out wait leaves its thread blocked on the lock until the holder lets go.
     s.on("--owner agent list --all", 1, "", "");
     assert!(matches!(
         upsert_run::run(&c, "", &personal),
         Err(Stop::Board(_))
     ));
+    let other = std::fs::File::create(&c.lock).unwrap();
+    other.lock().unwrap();
+    let before = s.log().len();
+    match upsert_run::run(&c, &format!("{SPEND}\tx\t#high\n"), &personal) {
+        Err(Stop::Lock(why)) => assert!(why.contains("held for 0s by another filer"), "{why}"),
+        _ => panic!("the pass ran under a held lock"),
+    }
+    assert_eq!(s.log().len(), before, "{:?}", s.log());
+    drop(other);
     drop(s);
     rm(&c);
 }
