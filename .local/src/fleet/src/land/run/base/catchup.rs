@@ -290,7 +290,9 @@ fn a_merge_up_that_conflicts_records_the_unmerged_paths() {
     behind(&s, &["2"]);
     repo(&s);
     assert_eq!(landing(&s, LOOSE).catch_up_before(), Err(Stop::Exit(3)));
-    assert!(recorded(&s).contains("behind origin/main by 2 and merging it conflicts in f, g/h.rs --"));
+    assert!(
+        recorded(&s).contains("behind origin/main by 2 and merging it conflicts in f, g/h.rs --")
+    );
     let log = s.log();
     let at = |n: &str| log.iter().position(|l| l.contains(n)).expect(n);
     assert!(at("--diff-filter=U") < at(ABORT));

@@ -637,8 +637,14 @@ mod tests {
         let paths = |n: usize| (1..=n).map(|i| format!("p{i}")).collect::<Vec<_>>();
         assert_eq!(paths_in(&[]), "");
         assert_eq!(paths_in(&paths(2)), " in p1, p2");
-        assert_eq!(paths_in(&paths(10)), format!(" in {}", paths(10).join(", ")));
-        assert_eq!(paths_in(&paths(12)), format!(" in {} and 2 more", paths(10).join(", ")));
+        assert_eq!(
+            paths_in(&paths(10)),
+            format!(" in {}", paths(10).join(", "))
+        );
+        assert_eq!(
+            paths_in(&paths(12)),
+            format!(" in {} and 2 more", paths(10).join(", "))
+        );
     }
 
     #[test]

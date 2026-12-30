@@ -61,7 +61,8 @@ fn a_queue_conflict_verdict_exits_3_and_records_the_conflict() {
     let s = Script::new();
     let why = "#42 never entered main's merge queue: its head conflicts with main (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR; merge origin/main in, resolve, push, then re-run agent-land";
     s.on(PR_MERGE, 3, "", &format!("{why}\n")).ok(RECORD, "");
-    s.ok(FETCH, "").ok(MERGE_TREE, "4b825dc642cb6eb9a060e54bf8d69288fbee4904\n");
+    s.ok(FETCH, "")
+        .ok(MERGE_TREE, "4b825dc642cb6eb9a060e54bf8d69288fbee4904\n");
     assert_eq!(landing(&s, QUEUE).merge(), Err(Stop::Exit(3)));
     assert_eq!(s.count(&format!("--why conflict: {why}")), 1);
 }
@@ -72,11 +73,15 @@ fn a_queue_conflict_verdict_exits_3_and_records_the_conflict() {
 fn a_queue_conflict_verdict_records_the_paths_the_head_conflicts_in_with_the_base() {
     let why = "#42 left main's merge queue unmerged (merge_conflict): its head conflicts with main or an entry ahead of it in the queue";
     let s = Script::new();
-    s.on(PR_MERGE, 3, "", &format!("{why}\n")).ok(RECORD, "").ok(FETCH, "");
+    s.on(PR_MERGE, 3, "", &format!("{why}\n"))
+        .ok(RECORD, "")
+        .ok(FETCH, "");
     s.on(MERGE_TREE, 1, CONFLICTED_TREE, "");
     assert_eq!(landing(&s, QUEUE).merge(), Err(Stop::Exit(3)));
     assert_eq!(
-        s.count(&format!("--why conflict: {why}; with origin/main it conflicts in docs/a.md, src/lib.rs")),
+        s.count(&format!(
+            "--why conflict: {why}; with origin/main it conflicts in docs/a.md, src/lib.rs"
+        )),
         1
     );
     let s = Script::new();
@@ -246,7 +251,9 @@ fn a_head_that_conflicts_with_its_moved_base_leaves_the_queue_and_exits_3_even_w
 #[test]
 fn a_head_that_conflicts_with_its_moved_base_records_the_conflicting_paths() {
     let s = Script::new();
-    s.ok(FETCH, "").ok(BEHIND, "1").on(MERGE_TREE, 1, CONFLICTED_TREE, "");
+    s.ok(FETCH, "")
+        .ok(BEHIND, "1")
+        .on(MERGE_TREE, 1, CONFLICTED_TREE, "");
     s.ok(DEQUEUE, "").ok(RECORD, "");
     assert_eq!(landing(&s, QUEUE).queue_conflict(), Err(Stop::Exit(3)));
     assert_eq!(
