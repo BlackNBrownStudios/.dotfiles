@@ -1143,8 +1143,7 @@ mod tests {
             assert_page_wraps_its_sections(t);
         }
         // Log's sections are index.html's `sec-` anchors, which log.js puts in their inner tab's
-        // group by id; one log.js draws (the day's history, a view section page.js gives its
-        // `sec-` id) it wraps where it draws it.
+        // group by id; the day's history is a view section log.js wraps where it draws it.
         let log_js = include_str!("../static/log.js");
         assert!(
             log_js.contains(r#"innerHide("log", el.id.slice(4), el)"#),
