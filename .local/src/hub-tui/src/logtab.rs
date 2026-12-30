@@ -1,15 +1,16 @@
-//! Log's sections that only this tab draws: the Work table (`hub_core::worklog`, what agent-web's
-//! Log leads with) and the machinery's actions (`hub_core::actions`, the ledger agent-web's
-//! Actions section reads). Each list stops at its cap and says how many it left out.
+//! Log's Work table (`hub_core::worklog`, what agent-web's Log leads with) and the machinery's
+//! actions (`hub_core::actions::page`, the section agent-web's Actions draws too). Each list stops
+//! at its cap and says how many it left out.
 
-use hub_core::actions::{Action, Gathered};
+use hub_core::actions::{page, Gathered};
 use hub_core::layout::FOLD_ROWS;
 use hub_core::worklog::{self, Window, Work};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
 use crate::fit::{cell, clip_line, Cell, Table};
-use crate::fmt::{clock, older, Palette};
+use crate::fmt::{older, Palette};
+use crate::pagedraw::Draw;
 
 /// What `d` steps Work's window through, the values `worklog::Window::parse` takes.
 pub const WORK_WINDOWS: [&str; 4] = ["", "today", "30d", "all"];
@@ -123,70 +124,37 @@ pub fn work(
 /// How far back the Actions section reads, as agent-web's default window.
 pub const ACTIONS_HOURS: i64 = 24;
 
-/// `Action::COLUMNS` in capitals, in its order: the sort mark is placed by that index.
-const HEADER: [&str; 6] = ["WHEN", "ACTOR", "VERB", "PRIO", "SOURCE", "TEXT"];
-
-fn row(a: &Action, p: Palette, now: i64) -> Vec<Cell> {
-    vec![
-        cell(clock(a.at, now), p.dim()),
-        a.actor.as_str().into(),
-        cell(a.verb.as_str(), p.head()),
-        a.priority.as_deref().unwrap_or("").into(),
-        cell(a.source.as_str(), p.dim()),
-        action_text(a).into(),
-    ]
-}
-
-/// The action's text, and a Sentinel trip's triage after it: trigger -> triage -> fix on one line.
-fn action_text(a: &Action) -> String {
-    let text = a.text.full().replace(['\t', '\n'], " ");
-    match a.triage.as_ref().filter(|t| !t.word.is_empty()) {
-        Some(t) => format!("{text} -> triage: {}", t.word.full()),
-        None => text,
-    }
-}
-
-/// The actions on the shared table, newest first until a sort is asked for: the view's chips,
-/// then the rows it keeps, stopping at `FOLD_ROWS`.
+/// The actions on the shared table, newest first until a sort is asked for: what could not be
+/// read, the view's chips, then the rows it keeps (`actions::page`, as the web draws it), stopping
+/// at `FOLD_ROWS`.
 pub fn actions(g: &Gathered, t: &DataTable, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let mut out: Vec<Line<'static>> = g
-        .errors
-        .iter()
-        .map(|e| clip_line(Line::styled(format!("  unread: {e}"), p.warn()), w))
-        .collect();
-    if g.actions.is_empty() {
-        out.push(Line::styled(
-            format!("  nothing in the last {ACTIONS_HOURS}h"),
-            p.dim(),
-        ));
-        return out;
-    }
-    out.push(clip_line(Line::from(t.status(&g.actions, p)), w));
-    let rows = t.view.apply(&g.actions);
-    if rows.is_empty() {
-        out.push(Line::styled(
-            "  no action matches (/ query, f state, x clears)",
-            p.dim(),
-        ));
-        return out;
-    }
-    out.extend(
-        Table {
-            header: HEADER.to_vec(),
-            rows: rows
-                .iter()
-                .take(FOLD_ROWS)
-                .map(|a| row(a, p, now))
-                .collect(),
-            keep: vec![0, 2, 1, 3, 4],
-            flex: Some(5),
-            flexmin: 20,
-            flexkeep: true,
-            mark: t.mark::<Action>(),
-            ..Default::default()
-        }
-        .fit(w, p.head()),
+    let (rows, summary) = t.view.summary(&g.actions);
+    let sec = page::page(
+        g,
+        &rows[..rows.len().min(FOLD_ROWS)],
+        summary,
+        ACTIONS_HOURS,
+        now,
     );
+    let d = Draw {
+        p,
+        w,
+        open: &|_| true,
+        typing: None,
+        cursor: None,
+    };
+    let mut out = vec![];
+    let own = d.around(&sec, &mut out);
+    if !g.actions.is_empty() {
+        out.push(clip_line(Line::from(t.status(&g.actions, p)), w));
+    }
+    let mut grid = own.map_or(vec![], |o| d.own_grid(o));
+    // A view that hides every row says which keys bring them back.
+    if let (true, false, Some(l)) = (rows.is_empty(), g.actions.is_empty(), grid.first_mut()) {
+        l.spans
+            .push(Span::styled("  (/ query, f state, x clears)", p.dim()));
+    }
+    out.extend(grid);
     out.extend(older(rows.len(), FOLD_ROWS, p));
     out
 }
@@ -200,34 +168,6 @@ mod tests {
 
     fn act(at: i64, verb: &str) -> Action {
         Action::new(at, "shepherd", verb, "agent-3\tstalled", "shepherd")
-    }
-
-    #[test]
-    fn a_triaged_trip_reads_trigger_then_triage_on_its_line() {
-        let mut a = act(1, "tripped");
-        assert_eq!(action_text(&a), "agent-3 stalled");
-        a.triage = Some(hub_core::actions::Triage {
-            key: "watch w".into(),
-            ..Default::default()
-        });
-        assert_eq!(
-            action_text(&a),
-            "agent-3 stalled",
-            "an unjoined trip shows none"
-        );
-        a.triage.as_mut().unwrap().word =
-            hub_core::display::Shown::note("route agent, item ar-1 fixing");
-        assert_eq!(
-            action_text(&a),
-            "agent-3 stalled -> triage: route agent, item ar-1 fixing"
-        );
-    }
-
-    #[test]
-    fn the_header_is_hub_cores_columns() {
-        use hub_core::table::Row;
-        let lower: Vec<String> = HEADER.iter().map(|h| h.to_lowercase()).collect();
-        assert_eq!(lower, Action::COLUMNS);
     }
 
     fn work_row_of(state: &'static str, when: &str, what: &str) -> Work {
@@ -349,7 +289,10 @@ mod tests {
         };
         let t = text(&actions(&g, &DataTable::default(), p, 1000, 120));
         assert!(t.contains("unread: dispatch.log: denied"), "{t}");
-        assert!(t.contains("WHEN") && t.contains("agent-3 stalled"), "{t}");
+        assert!(
+            t.contains(" when  actor") && t.contains("agent-3 stalled"),
+            "{t}"
+        );
         assert_eq!(t.matches("nudge").count(), FOLD_ROWS);
         assert!(t.ends_with("+3 older"), "{t}");
         let none = text(&actions(
@@ -359,6 +302,6 @@ mod tests {
             1000,
             120,
         ));
-        assert!(none.contains("nothing in the last 24h"), "{none}");
+        assert!(none.contains("Nothing recorded in the last 24h."), "{none}");
     }
 }
