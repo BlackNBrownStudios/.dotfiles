@@ -392,7 +392,7 @@ check_owner_copies() { # <doc> <file>...
   run owned_files
   assert_success
   assert_output --partial "/.claude/skills/memory/project-index/regen-anchor.sh"
-  assert_output --partial "/.claude/hooks/plan-approved.sh"
+  assert_output --partial "/.claude/hooks/codex-item-stop.sh"
 }
 
 @test "the private repo's lib and skill scripts are looked in too, not only its bin" {
