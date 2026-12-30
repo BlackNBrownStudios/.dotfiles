@@ -234,7 +234,8 @@ fn add_worker(
         format!("factory-stage:{target} factory-root:{}", a.slug)
     };
     let title = format!(
-        "check({target}): {}, {}",
+        "check({}): {}, {}",
+        if review { "validate" } else { target },
         a.slug,
         a.pr.rsplit_once('/').map_or(a.pr.as_str(), |(_, r)| r)
     );

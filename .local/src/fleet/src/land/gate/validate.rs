@@ -463,6 +463,7 @@ mod tests {
             ..Facts::default()
         };
         assert!(lands_unproven(&to(DONE), &on(Some(true), Some(false))));
+        assert!(lands_unproven(&to("audit"), &on(Some(true), Some(false))));
         // NEGATIVE CONTROL: to review, after a pass, a promoted run, or an unread fact, it is no hit
         assert!(!lands_unproven(&to(REVIEW), &on(Some(true), Some(false))));
         assert!(!lands_unproven(&to(DONE), &on(Some(true), Some(true))));
