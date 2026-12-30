@@ -690,7 +690,7 @@ EOF
 
 @test "two hosts appending a lesson to one project's file both keep their bullet, and the store keeps syncing (ar-6684)" {
   peer a; peer b
-  for f in lessons/p.md lessons/_archive/p-evidence.md; do
+  for f in lessons/p.md lessons/_archive/p-evidence.md shepherd/orders.md; do
     echo '- **2026-11-29** from a' >> "$SANDBOX/a/$f"
     echo '- **2026-11-29** from b' >> "$SANDBOX/b/$f"
   done
@@ -698,7 +698,7 @@ EOF
   run on b
   assert_success
   [ ! -f "$SANDBOX/b/.sync/conflict" ] || fail "b recorded a merge conflict"
-  for f in lessons/p.md lessons/_archive/p-evidence.md; do
+  for f in lessons/p.md lessons/_archive/p-evidence.md shepherd/orders.md; do
     run show "$ORIGIN" "$f"
     assert_line '- **2026-11-01** base'
     assert_line '- **2026-11-29** from a'

@@ -331,11 +331,31 @@ fn an_order_shows_until_its_end_and_a_policy_line_never() {
         "{ctx}"
     );
     assert!(
-        ctx.contains("  (unreadable end time) human: odd end"),
+        ctx.contains("  (unreadable end time 'whenever') human: odd end"),
         "{ctx}"
     );
     assert!(
         !ctx.contains("human: over") && !ctx.contains("a policy line"),
+        "{ctx}"
+    );
+}
+
+#[test]
+fn an_end_read_against_the_clock_is_unreadable_and_a_long_order_says_it_was_cut() {
+    let fx = Fx::new("pf-orderforms");
+    let end = utc_iso(fx.c.now + 3600);
+    let whole = format!("human: {}. Do not release.", "a".repeat(230));
+    let long = "b".repeat(400);
+    write(
+        &fx.p("orders.md"),
+        &format!("- until 12 hours | x\n- until 20:00 | y\n- until {end} | {whole}\n- until {end} | {long}\n"),
+    );
+    let ctx = fx.start();
+    assert!(ctx.contains("(unreadable end time '12 hours') x"), "{ctx}");
+    assert!(ctx.contains("(unreadable end time '20:00') y"), "{ctx}");
+    assert!(ctx.contains(&whole), "{ctx}");
+    assert!(
+        ctx.contains("b... (cut: read the rest in the file)"),
         "{ctx}"
     );
 }

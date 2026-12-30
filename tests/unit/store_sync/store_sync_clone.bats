@@ -453,7 +453,7 @@ SH
   for f in dispatch/orphans.tsv dispatch/lane-cache dreams/p/checkpoint.json machine-mode.env event-catalogue/p.json; do assert_equal "$(show "$ORIGIN" "$f")" a; done
   for f in dreams/trial.tsv handoffs/x.md; do assert_equal "$(show "$ORIGIN" "$f" | sort)" $'a\nb'; done
   # A hand-edited file is a text merge, declared, so the check reads a rule.
-  for f in watches/w.yaml shepherd/orders.md; do
+  for f in watches/w.yaml; do
     assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- "$f")" "$f: merge: text"
   done
   # A catalogue file one build deleted against the holder's rewrite reaches no driver; the lease rule settles it.

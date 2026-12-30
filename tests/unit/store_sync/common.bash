@@ -24,6 +24,7 @@ setup() {
   printf 'due 0\n' > "$seed/shepherd/.due"
   printf '# P Lessons\n\n- **2026-11-01** base\n' > "$seed/lessons/p.md"
   cp "$seed/lessons/p.md" "$seed/lessons/_archive/p-evidence.md"
+  cp "$seed/lessons/p.md" "$seed/shepherd/orders.md"
   printf '{"could_start":0}\n' > "$seed/dispatch/headroom.json"
   printf '0\n' > "$seed/bench/findings.last"
   printf '{"as_of":0}\n' > "$seed/bench/prs.json"
