@@ -146,11 +146,13 @@ impl Hold {
         )
     }
 
-    /// " (held Nd)" or " (held Nh)"; nothing for a since no date reads or one ahead of the clock.
+    /// " (held 3h)", " (held 2d)" as [`agent_core::fmt::age`]; nothing for a since no date reads or one
+    /// ahead of the clock.
     fn age(&self) -> String {
         match crate::clock::epoch_of(&self.since).map(|s| self.now - s) {
-            Some(s) if s >= 86400 => format!(" (held {}d)", s / 86400),
-            Some(s) if s >= 0 && !self.since.is_empty() => format!(" (held {}h)", s / 3600),
+            Some(s) if s >= 0 && !self.since.is_empty() => {
+                format!(" (held {})", agent_core::fmt::age(s))
+            }
             _ => String::new(),
         }
     }

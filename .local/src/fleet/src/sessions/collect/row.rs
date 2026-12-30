@@ -6,7 +6,7 @@
 use super::super::gitfacts::{self, Checkout};
 use super::super::handed::{self, Handed};
 use super::super::health::{self, Activity};
-use super::super::landing::{self, OpenPr, TrainWait};
+use super::super::landing::{self, OpenPr};
 use super::super::pass::Pass;
 use super::super::plan_items;
 use super::super::proof::{self, Claim};
@@ -92,8 +92,7 @@ impl<'a> Row<'a> {
             CELLS.iter().map(|k| (*k, String::new())).collect();
         for k in [
             "islug", "islugs", "irel", "irow", "iby", "carried", "landers", "iat", "sjob", "whead",
-            "xr", "dsp", "prun", "pwq", "red", "mh", "act_dir", "qwait", "qdepth", "qslot",
-            "qrepo", "qpr", "qdir",
+            "xr", "dsp", "prun", "pwq", "red", "mh", "act_dir", "qwait", "qrepo", "qpr", "qdir",
         ] {
             m.insert(k, "-".into());
         }
@@ -347,8 +346,6 @@ impl<'a> Row<'a> {
             let c = Checkout {
                 dir: self.v("cwd"),
                 edited: self.v("edited"),
-                shell: dash(self.v("sjob")),
-                chain: self.v("chain"),
                 foreign: "",
                 own: &own,
                 tops: cfg.tops,
@@ -360,14 +357,7 @@ impl<'a> Row<'a> {
             let gd = gitfacts::worker_clone(&field("main"), &field("origin"));
             let gd = gd.filter(|d| !d.is_empty()).unwrap_or_else(|| "-".into());
             let own = if gd == "-" { String::new() } else { own(&gd) };
-            let facts = gitfacts::worker_git_facts(
-                p,
-                self.line,
-                &gd,
-                dash(self.v("sjob")),
-                self.v("chain"),
-                &own,
-            );
+            let facts = gitfacts::worker_git_facts(p, self.line, &gd, &own);
             (facts, Some((dash(&field("head")).to_string(), gd)))
         };
         if let Some((whead, gd)) = worker {
@@ -519,8 +509,8 @@ impl<'a> Row<'a> {
         // With a phase open, a merged PR is a landed phase only when the plan names it: a side
         // item's PR (2026-11-16 the chore #2118 of hub/dotfiles:1's own done item, named by no
         // phase of its plan) is not the plan's, so the row never claims it (proof.rs
-        // landed_named). A closed PR keeps its list: the PR that replaced it (a landing train's)
-        // is the one that closed it (ar-1324).
+        // landed_named). A closed PR keeps its list: the PR that replaced it is the one that
+        // closed it (ar-1324).
         if !self.is("landed", "-") && !self.is("state", "CLOSED") {
             let planf = self.s("planf");
             let canonical =
@@ -628,8 +618,8 @@ impl<'a> Row<'a> {
     }
 
     /// What an open PR waits on (landing.rs pr_wait), and for a session waiting its
-    /// landing turn how long its gate has waited and how deep its repo's landing queue is, so the
-    /// shepherd names a multi-hour wait on its own line (ar-2525).
+    /// landing turn how long its gate has waited, so the shepherd names a multi-hour wait on its
+    /// own line (ar-2525).
     fn wait(&mut self) {
         let (cfg, p) = (self.ctx.cfg, self.p);
         let (g, gd) = (self.is("g", "1"), self.s("gd"));
@@ -651,13 +641,11 @@ impl<'a> Row<'a> {
                 islugs: dash(self.v("islugs")),
                 health: dash(self.v("mh")),
             };
-            let [land, wait] = landing::pr_wait(&self.qrow, &o, &k, p.queue_label, &p.base());
-            self.set("land_wait", land);
+            let wait = landing::pr_wait(&self.qrow, &o, &k, &p.base());
             self.set("wait_on", wait);
         }
-        let queued = self.is("ojob", "queue") || !self.v("land_wait").is_empty();
         let wwait = self.v("wwait");
-        if (self.local() || !wwait.is_empty()) && queued {
+        if (self.local() || !wwait.is_empty()) && self.is("ojob", "queue") {
             let snap = p.file("procs").to_string_lossy().into_owned();
             let qall = p.file("qall").to_string_lossy().into_owned();
             let procs = probes::session_procs(&snap, self.v("cwd"), self.v("cpid"), wwait);
@@ -672,32 +660,6 @@ impl<'a> Row<'a> {
             let q = probes::queue_wait(gate, own).join("\t");
             self.set_all(&["qwait", "qrepo", "qpr", "qdir"], read_ws(&q, 4, &['\t']));
         }
-        // The depth and slot are those of the repo the gate lands in (qrepo, set only when it is
-        // not the checkout's own).
-        if !p.queue_label.is_empty() && queued && (!self.is("qrepo", "-") || (g && gd != "-")) {
-            let l = fills::landing_of(p, &gd, dash(self.v("qrepo")));
-            self.set_all(&["qdepth", "qslot"], read_ws(&l, 2, &['\t']));
-        }
-        if self.v("wait_on").starts_with("train #") {
-            self.train_lapse(&gd);
-        }
-    }
-
-    /// A wait on a landing train that nothing lands names the lapse (landing.rs train_lapse).
-    fn train_lapse(&mut self, gd: &str) {
-        let k = prs_key(self.p, gd);
-        let t = TrainWait {
-            wait: self.v("wait_on"),
-            land: self.v("land_wait"),
-            host: self.v("host"),
-            qwait: self.v("qwait"),
-            job: self.v("ojob"),
-            dir: gd,
-            key: &k,
-            drivers: self.ctx.cfg.drivers,
-        };
-        let lapse = landing::train_lapse(&t);
-        self.set("wait_on", lapse.trim_end_matches('\n'));
     }
 
     /// The row's bucket, fact and record (tail::row_tail, where each rule and its

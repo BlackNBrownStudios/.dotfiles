@@ -41,6 +41,20 @@ from .workflows import read_map
 RUN_ID_RE = re.compile(r'"run_id":\s*"?(\d+)')
 
 
+# The first created_at of a job archive line is its run's: job_record writes it before the jobs (ar-12506).
+CREATED_RE = re.compile(r'"created_at":\s*(?:"([^"]*)"|null)')
+
+
+def since_pick(since):
+    """-> read_ledger's pick for the job archive lines of runs created at or after <since>: a line whose run
+    time is missing or unreadable is kept, as `jobs` keeps it."""
+    def pick(line):
+        m = CREATED_RE.search(line)
+        t = when(m.group(1)) if m else None
+        return t is None or t >= since
+    return pick
+
+
 def run_id_pick(ids):
     """-> read_ledger's pick for the job archive lines of the runs in <ids> (str run ids)."""
     return lambda line: any(i in ids for i in RUN_ID_RE.findall(line))
@@ -482,7 +496,9 @@ def jobs(argv):
     except ValueError:
         return 2, "jobs: --run is a run id, --since is YYYY-MM-DDTHH:MM:SSZ"
     name = argv[0].rpartition(":")[2].lower()
-    last, _, _ = read_ledger(f'"repo":"{name}"', JOBS_LEDGER, job_key)
+    picks = ([run_id_pick({str(run)})] if run is not None else []) + ([since_pick(since)] if since else [])
+    # Parsing is the cost: a repo's whole archive parsed held a probe at its 4 GB cap (ar-12506)
+    last, _, _ = read_ledger(f'"repo":"{name}"', JOBS_LEDGER, job_key, pick=lambda ln: all(p(ln) for p in picks))
     if last is None:
         return 1, f"no job archive at {JOBS_LEDGER}"
     rows = [r for r in last.values() if r["repo"].lower() == name and (run is None or r["run_id"] == run)

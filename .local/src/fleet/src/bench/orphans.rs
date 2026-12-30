@@ -161,13 +161,7 @@ fn sight(s: &Sight, rows: &[String], wait: u64) -> Result<Vec<(String, f64)>, St
     for (k, f) in &all {
         text.push_str(&format!("{k}\t{}\n", json::num(*f)));
     }
-    let tmp = s.path(&format!("{}.tmp", std::process::id()));
-    fs::write(&tmp, text)
-        .and_then(|()| fs::rename(&tmp, &file))
-        .map_err(|e| {
-            let _ = fs::remove_file(&tmp);
-            bad(&file, e)
-        })?;
+    agent_core::files::replace(&file, text).map_err(|e| bad(&file, e))?;
     Ok(all)
 }
 

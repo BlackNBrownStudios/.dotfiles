@@ -444,7 +444,7 @@ fn the_cause_door_refuses_a_vouched_machine_origin_with_no_cause() {
 }
 
 /// A watch's line carries its since-date in the title, so each day's trip is a new text with the
-/// same cause: the board inbox kept one line per day (playground-train-stuck and queue-starved,
+/// same cause: the board inbox kept one line per day (runner-stuck and queue-starved,
 /// 2026-12-23 and 12-24, ar-11672). It is one line, and the newest: pr-blocked was sent 51 times at
 /// high while the Inbox kept its first, normal line, so it never reached the board (2026-12-29).
 #[test]

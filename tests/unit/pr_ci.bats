@@ -89,44 +89,17 @@ gh() {
   cat "$BATS_TEST_TMPDIR/ann.$id"
 }
 
-# 2026-11-29: 21 of the last 40 playground heads fleet-dispatch gave a fix-ci try were red only on the merge
-# gate's "re-gate: main changed" line, which the train's next gate clears and no fix can (ar-6427).
-@test "pr_ci_regate: a job red only on the merge gate's re-gate line is a re-gate" {
-  ann 51 're-gate: main changed Assets/A.cs since run 9 tested abc123'
-  run pr_ci_regate o/r 51
-  assert_success
-  # read across pages: a page of notices first, the gate line on the next
+@test "pr_ci_failures: a job's failure messages read across pages, less the runner's exit line; an unreadable job is rc 1" {
+  ann 51 'Expected 3 but was 4'
+  # read across pages: a page of notices first, the failure on the next
   { jq -cn '[range(100) | {annotation_level: "notice", message: "warm cache"}]'; cat "$BATS_TEST_TMPDIR/ann.51"; } > "$BATS_TEST_TMPDIR/ann.52"
-  run pr_ci_regate o/r 52
+  run pr_ci_failures o/r 52
   assert_success
-  run grep -c '^gh api repos/o/r/check-runs/51/annotations?per_page=100 --paginate$' "$BATS_TEST_TMPDIR/calls.log"
+  assert_output '["Expected 3 but was 4"]'
+  run grep -c '^gh api repos/o/r/check-runs/52/annotations?per_page=100 --paginate$' "$BATS_TEST_TMPDIR/calls.log"
   assert_output 1
-}
-
-@test "pr_ci_regate: a re-gate beside a real failure, a check that is no job, or an unreadable job is no re-gate" {
-  # NEGATIVE CONTROL: a test job red too, and the gate's aggregate line naming it
-  ann 51 're-gate: main changed Assets/A.cs since run 9 tested abc123' 'a Checks job ended failure'
-  run pr_ci_regate o/r 51
-  assert_failure 1
-  ann 51 're-gate: main changed Assets/A.cs since run 9 tested abc123'
-  ann 52 'Expected 3 but was 4'
-  run pr_ci_regate o/r 51,52
-  assert_failure 1
-  # a real failure on the second page, behind a page of re-gate lines
-  { jq -cn '[range(100) | {annotation_level: "failure", message: "re-gate: main changed Assets/A.cs"}]'; jq -cn '[{annotation_level: "failure", message: "Expected 3 but was 4"}]'; } > "$BATS_TEST_TMPDIR/ann.54"
-  run pr_ci_regate o/r 54
-  assert_failure 1
-  # a job with only the runner's line names no gate problem
-  ann 53
-  run pr_ci_regate o/r 53
-  assert_failure 1
-  run pr_ci_regate o/r 51,-
-  assert_failure 1
-  run pr_ci_regate o/r -
-  assert_failure 1
-  run pr_ci_regate o/r 99
-  assert_failure 2
-  PR_CI_REGATE='' run pr_ci_regate o/r 51
+  # NEGATIVE CONTROL: a job gh cannot read is no list
+  run pr_ci_failures o/r 99
   assert_failure 1
 }
 

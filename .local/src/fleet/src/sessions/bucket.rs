@@ -30,7 +30,7 @@ pub struct Rule {
 ///                <dirty names: the first dirty paths, shown beside the count, or -> \
 ///                <landed: this session's own PRs ("#N,#M") when its transcript names a merged one,
 ///                 none open and every state known (a closed one was replaced or dropped), else
-///                 the merged PR its done queue item recorded (a landing train's), or -;
+///                 the merged PR its done queue item recorded, or -;
 ///                 a session in the main checkout lands from worktrees, so its branch never has
 ///                 a PR of its own>
 ///                <item: the queue item this session worked, by its sessions: or session:, as
@@ -39,9 +39,8 @@ pub struct Rule {
 ///                 review:<slug> pr <n|-> parked here in review (<n>, the item's PR, is handed off),
 ///                 handed:<slug> pr <n> when another open item names the open PR in its pr: or open_pr: or is its land step (handed.rs handed_item), handed:row:<id> pr <n>
 ///                 when the item was returned to its gated board row and the row names the PR (handed back), or ->
-///                [<landing wait: "train #T", the open landing train the OPEN PR rides (train_of), "the landing queue" (queued_in),
-///                 "slot holder #H", the PR whose slot refused it (slot_refuser), "lapsed train #T" when nothing lands
-///                 that train (landing.rs train_lapse), the item's validate wait or "failed <validate slug>" (landing.rs pr_wait), or ->]
+///                [<landing wait: "after: <item>" (its chain), the item's validate wait or "failed <validate slug>", "GitHub's merge queue",
+///                 or "base red, owned by <item>" (landing.rs pr_wait), or ->]
 ///                [<cron: yes when a recurring cron the session scheduled is still live (wakes.rs wake_facts), or ->]
 ///                [<merged PRs: work_blockers' 23rd, - here>]
 ///                [<carried: the live items its own running items filed (carried_by) and the open PRs they record (item_open_prs, "<repo>#<n>"), comma-separated, or ->]
@@ -431,9 +430,6 @@ fn open_bucket(f: &Facts) -> String {
         };
     }
     let wait = f.wait_on();
-    if let Some(t) = wait.strip_prefix("lapsed ") {
-        return format!("STALLED PR #{pr} rides {t} with nobody landing it: run its gate again");
-    }
     if let Some(v) = wait.strip_prefix("failed ") {
         return validate_failed_bucket(pr, v, item, dirty, in_pr);
     }
@@ -617,7 +613,7 @@ fn idle_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
     if !(lt(idle, stale) || matches!(job, "queue" | "marked")) {
         return Continue(format!(", detached {what} idle over {stale}m"));
     }
-    // A wait the facts name (CI running, a train, the landing queue) says more.
+    // A wait the facts name (CI running, GitHub's merge queue) says more.
     let facts = bucket_facts(f, rule);
     if facts.starts_with("WORKING") && !facts.starts_with("WORKING idle ") {
         return Break(format!("{facts}{cn}"));
@@ -630,7 +626,7 @@ fn idle_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
     Break(format!("WORKING {what} running detached, {wakes}{cn}"))
 }
 
-/// A session in a background shell: WORKING while the shell is young or a landing-queue gate,
+/// A session in a background shell: WORKING while the shell is young or a queue gate,
 /// else the note that says why the shell is not the work.
 fn shell_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
     let (idle, job, stale) = (f.idle(), f.job(), rule.stale_min);
@@ -648,7 +644,7 @@ fn shell_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
         // Only a gate, test, build, checkout, subagent or event wait is work worth 120m.
         ", background shell is not a gate or test".into()
     } else if lt(idle, stale) || matches!(job, "queue" | "marked") {
-        // queue: a live landing-queue gate outlasts the threshold by design (ar-2346); marked: a
+        // queue: a live queue gate (agent-land) outlasts the threshold by design (ar-2346); marked: a
         // gate-test-run the session marked, which its own cap ends (ar-11860).
         return Break(format!("WORKING shell{cn}"));
     } else {
@@ -751,8 +747,6 @@ fn open_blockers(f: &Facts, rule: &Rule, w: &mut Blockers) {
         } else {
             w.b.push(format!("PR #{pr} failed validation ({v})"));
         }
-    } else if let Some(t) = wait.strip_prefix("lapsed ") {
-        w.b.push(format!("PR #{pr} open, {t} has nobody landing it"));
     } else if wait != "-" {
         w.b.push(format!("PR #{pr} open, waiting on {wait}"));
     } else if pr_left(item, pr, f.ci(), dirty, in_pr, f.job()) {
@@ -1094,10 +1088,9 @@ pub(crate) mod tests {
         let r = rule();
         let base = "idle 0 0 0 30 1 0 0 9 OPEN PASS 1";
         let w = |v: &str, item: &str| session_bucket(&at(base, &[(21, v), (20, item)]), &r);
-        assert_eq!(w("train #3", "-"), "WORKING PR #9 waiting on train #3");
         assert_eq!(
-            w("lapsed train #3", "-"),
-            "STALLED PR #9 rides train #3 with nobody landing it: run its gate again"
+            w("GitHub's merge queue", "-"),
+            "WORKING PR #9 waiting on GitHub's merge queue"
         );
         assert_eq!(
             w("failed v-1", "moved:s (requeued)"),

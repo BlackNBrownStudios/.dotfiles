@@ -14,10 +14,10 @@ use crate::test_util::calls::Script;
 const FAILED: &str = "--json name,bucket -q";
 /// Whether every check reads skipping.
 const SKIPPING: &str = "--json bucket -q";
-/// The edit that adds the gate line re-runs Checks; a watch read seconds later still saw the old red, and
-/// unity-core-playground#2492 gave its landing slot back (2026-11-21, ar-3447).
+/// A body edit re-runs Checks; a watch read seconds later still saw the old red (unity-core-playground#2492,
+/// 2026-11-21, ar-3447).
 const STALE: &str = r#"[{"name":"Checks","bucket":"fail","workflow":"Checks","event":"pull_request","completedAt":"2026-11-21T15:05:34Z"}]"#;
-/// The Item-line edit re-ran Checks while the gate-line edit's run was still cancelling: the re-run opened 28s before
+/// The Item-line edit re-ran Checks while an earlier body edit's run was still cancelling: the re-run opened 28s before
 /// the cancelled run's aggregate Checks failed, so only its run id says it is newer (unity-core-playground#3108, ar-2940).
 const STALE_LINKED: &str = r#"[{"name":"Checks","bucket":"fail","workflow":"Checks","event":"pull_request","completedAt":"2026-11-22T06:26:12Z","link":"https://github.com/o/r/actions/runs/44993658091/job/137120075783"}]"#;
 const LOST: &str = "gh: Server Error (HTTP 502)\n";

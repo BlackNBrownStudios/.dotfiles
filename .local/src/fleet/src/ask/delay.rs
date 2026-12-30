@@ -218,12 +218,28 @@ pub fn live(env: &Env) -> Live {
 }
 
 /// The demote list: the `<type>@<level>` that leads each line of AGENT_ASK_DEMOTED, none when it
-/// does not read.
+/// does not read, past any type of AGENT_ASK_NEVER_DEMOTE.
 pub fn demoted(env: &Env) -> Vec<String> {
-    std::fs::read_to_string(env.ctx.s("AGENT_ASK_DEMOTED"))
-        .unwrap_or_default()
-        .lines()
-        .map(|l| l.split('\t').next().unwrap_or("").to_string())
+    let text = std::fs::read_to_string(env.ctx.s("AGENT_ASK_DEMOTED")).unwrap_or_default();
+    listed(&text, &never_demoted(env))
+}
+
+/// AGENT_ASK_NEVER_DEMOTE: the ask types no override takes out of the live set.
+pub fn never_demoted(env: &Env) -> Vec<String> {
+    super::judge::list(env, "AGENT_ASK_NEVER_DEMOTE")
+}
+
+/// The cells of the demote file `text`, but a line for a type in `never`: one written before its
+/// type joined the list (or on another host) no longer holds it.
+fn listed(text: &str, never: &[String]) -> Vec<String> {
+    text.lines()
+        .map(|l| l.split('\t').next().unwrap_or(""))
+        .filter(|c| {
+            !never
+                .iter()
+                .any(|t| c.split('@').next() == Some(t.as_str()))
+        })
+        .map(str::to_string)
         .collect()
 }
 
@@ -438,6 +454,20 @@ mod tests {
     fn a_demoted_cell_is_left_out() {
         let (c, _) = read("t@repo=5", &["t@self"]);
         assert_eq!(c, [t("t", "repo", 5)]);
+    }
+
+    #[test]
+    fn a_demote_line_for_a_never_demoted_type_holds_nothing() {
+        let text = "proceed_or_hold@repo\t2026-12-07T22:26:32-0800\tx\nt@self\t2026-12-07T00:00:00-0800\ty\n";
+        let never = ["proceed_or_hold".to_string()];
+        assert_eq!(listed(text, &never), ["t@self"]);
+        // negative control: with the list empty the same line demotes its cell
+        assert_eq!(listed(text, &[]), ["proceed_or_hold@repo", "t@self"]);
+        // a type whose name only starts with a listed one is still demoted
+        assert_eq!(
+            listed("proceed_or_hold_x@repo\t-\tz\n", &never),
+            ["proceed_or_hold_x@repo"]
+        );
     }
 
     #[test]

@@ -365,7 +365,7 @@ plan_row() {
 # title, when that title opens with a key fleet-bench files a red row by (lib/board-keys.sh); status
 # 1 for any other line. Such a row keeps its words, uncut, and takes the plan as detail lines and a
 # size only: board_upsert finds a red's row by its key, so a model's title left the next red of the
-# same runner with no row, and it filed a twin (ar-9290, ar-9301 and ar-9306, one playground-train
+# same runner with no row, and it filed a twin (ar-9290, ar-9301 and ar-9306, one runner
 # red; inbox-triage files a keyed line as written the same way, ar-8344).
 keyed_title() {
   local t=$1 tags=''

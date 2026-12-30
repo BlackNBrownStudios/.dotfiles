@@ -24,7 +24,7 @@ metadata:
       unless: 'cd [^;&|]*asset-library'
       why: a bare -batchmode skips the run slots
     - match: 'affected-classes\.py'
-      use: scripts/test/gate-and-land.sh
+      use: scripts/test/suite.sh
       where: nowhere
     - match: '(unclosed'
       use: broken row, skipped

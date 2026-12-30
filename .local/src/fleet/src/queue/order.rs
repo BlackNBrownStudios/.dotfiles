@@ -54,7 +54,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -768,20 +767,10 @@ fn write_cache(
     if keep.is_empty() || fs::create_dir_all(cd).is_err() {
         return;
     }
-    for (n, (d, key)) in keep.iter().enumerate() {
+    for (d, key) in keep {
         let v = counts_value(fresh.get(d).unwrap_or(&Counts::new())).to_json();
-        let tmp = format!("{cd}/.{d}.{}-{n}", std::process::id());
-        let wrote = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)
-            .and_then(|mut f| f.write_all(format!("{key}\n{cfg_text}\n{v}\n").as_bytes()));
-        if wrote
-            .and_then(|()| fs::rename(&tmp, format!("{cd}/{d}")))
-            .is_err()
-        {
-            let _ = fs::remove_file(&tmp);
-        }
+        let _ =
+            agent_core::files::replace(&Path::new(cd).join(d), format!("{key}\n{cfg_text}\n{v}\n"));
     }
 }
 
