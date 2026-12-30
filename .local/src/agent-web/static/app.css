@@ -187,7 +187,6 @@ details.csec > summary { cursor: pointer; }
 .kbar { display: flex; gap: var(--sp-half); height: 6px; margin: var(--sp-half) 0; }
 .kbar i { flex: 1; border-radius: 3px; background: var(--line); }
 .kbar i.ok { background: var(--b-done); } .kbar i.warn { background: var(--b-stalled); } .kbar i.bad { background: var(--b-needs); }
-.kbar i.doing { background: var(--b-working); } .kbar i.dropped { background: var(--b-parked); }
 .kparts { display: flex; flex-wrap: wrap; gap: var(--sp-half) var(--sp-4); }
 .kp { display: flex; align-items: baseline; gap: var(--sp-1); min-width: 0; max-width: 100%; text-decoration: none; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
 .kp > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

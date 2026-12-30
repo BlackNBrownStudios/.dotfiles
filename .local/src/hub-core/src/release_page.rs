@@ -12,8 +12,6 @@
 
 use std::collections::HashMap;
 
-use serde::Serialize;
-
 use crate::builds::{Run, RunKey};
 use crate::display::Shown;
 use crate::links::{Kind, Link};
@@ -90,18 +88,6 @@ fn aged_note(cuts: &[&Shipment]) -> crate::display::Shown {
     }
 }
 
-/// The timings' heading: what each cut is timed against.
-fn timings_head(p: &Page) -> String {
-    let first = if p.before_version.is_empty() {
-        String::new()
-    } else {
-        format!(", the first against {}", p.before_version)
-    };
-    format!(
-        "  Timings against the older cut{first} (wall, runner wait, then took and change per workflow)"
-    )
-}
-
 /// An app page id that names a release (`dodginballs/0.5.3`, `dodginballs/v0.5.3-dodginballs4`):
 /// the app and what follows the slash; None for a plain app id.
 pub fn split(id: &str) -> Option<(&str, &str)> {
@@ -116,7 +102,7 @@ pub fn link(app: &str, version: &str) -> Link {
 }
 
 /// One run in a stage: its workflow, how it went and its jobs.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Action {
     pub workflow: String,
     /// `green`, `red`, `running`, `queued` or `other`: the runs table's state.
@@ -126,8 +112,6 @@ pub struct Action {
     pub took_text: Shown,
     /// The run's page in the hub.
     pub href: String,
-    /// The run on its forge.
-    pub url: String,
     pub jobs: Vec<StageJob>,
     /// Its jobs' runner waits, longest first (`wait_line`); empty when none waited or none is archived.
     pub wait_text: Shown,
@@ -136,7 +120,7 @@ pub struct Action {
 }
 
 /// A channel the app declares, as the stage after the runs: reached by this cut or not.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Channel {
     pub id: String,
     pub channel: String,
@@ -145,7 +129,7 @@ pub struct Channel {
     pub text: Shown,
 }
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Stage {
     pub label: Shown,
     pub actions: Vec<Action>,
@@ -153,7 +137,7 @@ pub struct Stage {
 
 /// One workflow's run in a cut, timed against the nearest older cut that ran the same workflow,
 /// the previous version's cuts after this version's own.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Timing {
     /// How long the newest run took, seconds; none while it runs or when the cut did not run it.
     pub took: Option<i64>,
@@ -168,10 +152,8 @@ pub struct Timing {
 }
 
 /// One cut of the version, a row of the history: its result per workflow.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Cut {
-    /// The app the cut is of, so a version's page lists every app's cuts in one table.
-    pub app: String,
     pub tag: String,
     /// When it was tagged, what the table sorts `at` by.
     pub at: Option<i64>,
@@ -180,7 +162,6 @@ pub struct Cut {
     pub state: String,
     pub level: Level,
     /// The state of its newest run of each of the page's `workflows`, `-` for one it did not run.
-    #[serde(rename = "results")]
     pub states: Vec<String>,
     /// Each of the page's `workflows` timed, in the same order as `states`.
     pub times: Vec<Timing>,
@@ -198,7 +179,7 @@ pub struct Cut {
     pub href: String,
 }
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Page {
     pub project: String,
     pub version: String,
@@ -383,7 +364,6 @@ fn action(r: &Run, rec: Option<&Record>) -> Action {
         started_text: Shown::note(&dated(r.started)),
         took_text: Shown::note(&took_text(r.took)),
         href: Link::to(Kind::CiRun, format!("{}/{}", r.project(), r.id)).href(),
-        url: r.url.clone(),
         jobs,
         wait_text: Shown::note(&rec.map(wait_line).unwrap_or_default()),
         jobs_note: Shown::note(&jobs_note),
@@ -569,7 +549,6 @@ fn cut_rows(
                 .and_then(|o| wall_of(o));
             let wait = wait_sum(rs, records);
             Cut {
-                app: project.to_string(),
                 tag: s.tag.clone(),
                 at: s.at,
                 at_text: s.at_text.clone(),
@@ -688,90 +667,6 @@ pub fn build(
         version_href: crate::version_page::link(&app.owner(), &want).href(),
         note: aged_note(&cuts),
     })
-}
-
-/// One run of a stage as text: its workflow, state and times, its jobs' runner waits, then each
-/// job not green and why none is listed.
-fn action_lines(a: &Action) -> Vec<String> {
-    let mut out = vec![format!(
-        "    {}  {}  {}  {}",
-        a.workflow,
-        a.state,
-        a.started_text.full(),
-        a.took_text.full()
-    )];
-    if !a.wait_text.is_empty() {
-        out.push(format!("      {}", a.wait_text.full()));
-    }
-    for j in a.jobs.iter().filter(|j| j.state != "green") {
-        let fail = if j.step.is_empty() {
-            String::new()
-        } else {
-            format!(" at {}", j.step)
-        };
-        out.push(format!("      {} {}{fail}", j.job, j.state));
-    }
-    if !a.jobs_note.is_empty() {
-        out.push(format!("      {}", a.jobs_note.full()));
-    }
-    out
-}
-
-/// The page as text, for the hub TUI: the pipeline of the cut on show, then the history.
-pub fn lines(p: &Page) -> Vec<String> {
-    let mut out = vec![format!(
-        "Release {} {}: {} tagged {}",
-        p.project,
-        p.version,
-        p.tag,
-        p.at_text.full()
-    )];
-    for s in p.cut.iter().chain(&p.stages) {
-        out.push(format!("  {}", s.label.full()));
-        out.extend(s.actions.iter().flat_map(action_lines));
-    }
-    out.push("  Channels".into());
-    if !p.channels_note.is_empty() {
-        out.push(format!("    {}", p.channels_note.full()));
-    }
-    for c in &p.channels {
-        out.push(format!("    {} {}", c.id, c.text.full()));
-    }
-    out.push(format!(
-        "  PRs {}  rows {}",
-        p.prs_text.full(),
-        p.rows_text.full()
-    ));
-    out.push(format!("  Cuts: {}", p.workflows.join(", ")));
-    for c in &p.cuts {
-        out.push(format!(
-            "    {}  {}  {}  {}",
-            c.tag,
-            c.at_text.full(),
-            c.state,
-            c.states.join(" ")
-        ));
-    }
-    out.push(timings_head(p));
-    for c in &p.cuts {
-        let per: Vec<String> = c
-            .times
-            .iter()
-            .map(|t| format!("{} {}", t.took_text.full(), t.vs_text.full()))
-            .collect();
-        out.push(format!(
-            "    {}  wall {} {}  wait {}  {}",
-            c.tag,
-            c.wall_text.full(),
-            c.wall_vs_text.full(),
-            c.wait_text.full(),
-            per.join("  ")
-        ));
-    }
-    if !p.note.is_empty() {
-        out.push(format!("  {}", p.note.full()));
-    }
-    out
 }
 
 #[cfg(test)]
@@ -966,8 +861,6 @@ mod tests {
         assert!(p.channels[0].text.text().starts_with("deploy "));
         assert_eq!(p.cuts[0].state, "no runs");
         assert_eq!(p.cuts[1].href, "#releases/apps/game%2Fv0.5.3-game2");
-        let text = lines(&p).join("\n");
-        assert!(text.contains("steam-beta deploy"), "{text}");
     }
 
     #[test]
@@ -1105,8 +998,6 @@ mod tests {
             a.wait_text,
             "jobs queued 5h08: Pool linux 2h04, Pool server 1h39, Mac 46m37, and 7 more"
         );
-        let text = lines(&p).join("\n");
-        assert!(text.contains("Pool linux 2h04"), "{text}");
     }
 
     /// A re-run gives every job its own `created_at`; one carried over keeps its old start, before
@@ -1202,8 +1093,6 @@ mod tests {
             old.times[1].took_text, "-",
             "a workflow the cut did not run"
         );
-        let text = lines(&p).join("\n");
-        assert!(text.contains("wall 12m10 +2m10"), "{text}");
     }
 
     /// A version's first cut is timed against the previous version's last cut that ran each
@@ -1239,9 +1128,6 @@ mod tests {
         );
         assert_eq!(c.wall, Some(700));
         assert_eq!(c.wall_vs_text, "+1m40", "against v0.5.3-game3's wall");
-        let text = lines(&p).join("\n");
-        assert!(text.contains("the first against 0.5.3"), "{text}");
-        assert!(text.contains("wall 11m40 +1m40"), "{text}");
 
         let p = build(&a, &runs, &HashMap::new(), "0.5.2").unwrap();
         assert_eq!(p.before_version, "", "nothing came before 0.5.2");
@@ -1317,7 +1203,6 @@ mod tests {
         assert_eq!(p.cuts[0].state, "green");
         // The retry began at t+60; the builds ended at t+710.
         assert_eq!(p.cuts[0].wall, Some(650), "the wall starts at the cut");
-        assert!(lines(&p).iter().any(|l| l == "  The cut"));
     }
 
     /// A cut that made no tag (it failed) is still a cut on the page, red, and its jobs are read.

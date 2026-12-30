@@ -160,6 +160,18 @@ function viewSplit(d, id = "table") {
   return { before: page.slice(0, at), lead: parts.slice(0, i), table: parts[i], rest: parts.slice(i + 1), after: page.slice(at + 1) };
 }
 
+// A page's table `x` as its tab's tblTab, made the first time a read holds it: its bar with its
+// state chips, its legend and its repaint; `find(id)` finds it in the newest read.
+function pageTable(x, tab, el, find, refresh, render) {
+  if (VIEW_TABS.has(x.id)) return;
+  VIEW_TABS.set(x.id, tblTab({
+    chips: true, tab, id: x.id, el, pre: x.pre, hint: x.hint, state: { id: x.id }, refresh, render,
+    table: () => { const f = find(x.id); return f && viewSummary(f); },
+    wrap: (h) => `<div data-tbl="${x.pre}">${h}</div>`,
+    body: () => { const f = find(x.id); return f ? viewRows(f) : ""; },
+  }));
+}
+
 // Every table of a page with its own bar (a prefix and a search), for the tab's tblTab wiring.
 function viewTables(sections) {
   const out = [];

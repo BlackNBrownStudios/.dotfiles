@@ -541,15 +541,7 @@ function overallPill(cc) {
 // its prefix, made the first time a read holds it: the tab's bar with its state chips (the tab leads
 // with its tiles), its legend and its repaint.
 const infraFind = (id) => viewTables(ist.data?.page || []).find((x) => x.id === id);
-function infraPageTable(x) {
-  if (VIEW_TABS.has(x.id)) return;
-  VIEW_TABS.set(x.id, tblTab({
-    chips: true, tab: "infra", id: x.id, el: "infra-main", pre: x.pre, hint: x.hint, state: { id: x.id },
-    refresh: () => refreshInfra(), render: () => renderInfra(), table: () => { const f = infraFind(x.id); return f && viewSummary(f); },
-    wrap: (h) => `<div data-tbl="${x.pre}">${h}</div>`,
-    body: () => { const f = infraFind(x.id); return f ? viewRows(f) : ""; },
-  }));
-}
+const infraPageTable = (x) => pageTable(x, "infra", "infra-main", infraFind, () => refreshInfra(), () => renderInfra());
 const infraPageTabs = () => viewTables(ist.data?.page || []).map((x) => VIEW_TABS.get(x.id)).filter(Boolean);
 
 // A table's search or dropdown in use keeps focus: only that table's rows and chips repaint, and

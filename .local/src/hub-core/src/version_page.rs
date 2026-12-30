@@ -15,7 +15,7 @@
 use crate::display::Shown;
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::builds::{Paths, Run, RunKey};
 use crate::links::{Kind, Link};
@@ -50,7 +50,6 @@ pub struct FeedProject {
 #[derive(Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct FeedRow {
     pub id: Option<String>,
-    #[serde(rename = "text")]
     pub row_text: String,
     /// `open`, `doing`, `done` or `dropped`.
     pub state: String,
@@ -113,10 +112,9 @@ pub fn run_keys(apps: &[&App], runs: &[Run], version: &str) -> Vec<RunKey> {
         .collect()
 }
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct PrCell {
     /// `#12` for the project's repo, else `owner/repo#12`.
-    #[serde(rename = "text")]
     pub pr_ref: String,
     /// `open`, `merged`, `closed`, or empty for a PR the store does not hold.
     pub state: String,
@@ -124,7 +122,7 @@ pub struct PrCell {
 }
 
 /// One row aimed at the version.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Row {
     pub id: String,
     pub title: crate::display::Shown,
@@ -143,7 +141,7 @@ pub struct Row {
 }
 
 /// The rows by state, as the bar draws them.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Bar {
     pub done: usize,
     pub doing: usize,
@@ -153,7 +151,7 @@ pub struct Bar {
 
 /// One app's cut of the version: how its shown cut went, who fixes it when red, and its
 /// release page (None when the app has no cut of the version).
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct AppRelease {
     pub app: String,
     /// The worst of its shown cut's runs (`release_page::worst`), or `no cut`.
@@ -163,13 +161,12 @@ pub struct AppRelease {
     pub reached_text: Shown,
     /// The owners of its red runs (agent session names), joined; empty when none is red or
     /// none is owned.
-    #[serde(rename = "fixing")]
     pub fixers: String,
     pub href: String,
     pub page: Option<release_page::Page>,
 }
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Page {
     pub project: String,
     pub version: String,
@@ -532,65 +529,6 @@ pub fn read(
     )?;
     page.errors.extend(crate::display::Shown::notes(pr_errors));
     Some(page)
-}
-
-/// The page as text, for the hub TUI: the header and bar, the rows, then each app's cut.
-pub fn lines(p: &Page) -> Vec<String> {
-    let (cut, opened, due, b) = (
-        p.cut_text.full(),
-        p.opened_text.full(),
-        p.due_text.full(),
-        &p.bar,
-    );
-    let mut out = vec![
-        format!("Version {} {}: {}, {cut}", p.project, p.version, p.status),
-        format!(
-            "  opened {opened}  due {due}  rows: {} done, {} doing, {} open, {} dropped",
-            b.done, b.doing, b.open, b.dropped
-        ),
-    ];
-    if !p.rows_note.is_empty() {
-        out.push(format!("  {}", p.rows_note.full()));
-    }
-    for r in &p.rows {
-        let who = if r.assignee.is_empty() {
-            "-".to_string()
-        } else {
-            format!("{} {}", r.assignee, r.assignee_state)
-        };
-        let prs: Vec<String> = r
-            .prs
-            .iter()
-            .map(|c| format!("{} {}", c.pr_ref, c.state).trim().to_string())
-            .collect();
-        out.push(format!(
-            "    {}  {}  {}  {}  {}",
-            r.id,
-            r.state,
-            who,
-            if prs.is_empty() {
-                "-".into()
-            } else {
-                prs.join(", ")
-            },
-            r.title.full()
-        ));
-    }
-    for a in &p.apps {
-        let fixing = if a.fixers.is_empty() {
-            String::new()
-        } else {
-            format!(", fixing: {}", a.fixers)
-        };
-        out.push(format!("  {} {} {}{fixing}", a.app, a.tag, a.state));
-        if !a.reached_text.is_empty() {
-            out.push(format!("    reached {}", a.reached_text.full()));
-        }
-    }
-    for e in &p.errors {
-        out.push(format!("  {e}"));
-    }
-    out
 }
 
 #[cfg(test)]
@@ -958,24 +896,5 @@ mod tests {
             .map(|a| a.project.as_str())
             .collect();
         assert_eq!(names, ["ucp"]);
-    }
-
-    #[test]
-    fn lines_say_the_header_rows_and_each_app() {
-        let cut = app("ucp", "o/ucp", vec![ship("v0.5.3", "0.5.3", 10, false)]);
-        let p = page(&[&cut], &[], Ok(feed()), &[], &[]).unwrap();
-        let l = lines(&p);
-        assert_eq!(l[0], "Version ucp 0.5.3: cut, v0.5.3 t10");
-        assert!(
-            l[1].contains("1 done, 1 doing, 1 open, 0 dropped"),
-            "{}",
-            l[1]
-        );
-        assert!(
-            l.iter()
-                .any(|x| x.contains("ucp-1  done  -  #12  ship menu")),
-            "{l:?}"
-        );
-        assert!(l.iter().any(|x| x == "  ucp v0.5.3 no runs"), "{l:?}");
     }
 }

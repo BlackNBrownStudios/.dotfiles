@@ -180,3 +180,358 @@ fn a_cell_is_tinted_only_where_it_says_trouble() {
     assert_eq!(c[3].tone, Tone::Bad, "drift is red");
     assert_eq!(c[5].tone, Tone::Plain);
 }
+
+fn run(workflow: &str, state: &str) -> Action {
+    Action {
+        workflow: workflow.into(),
+        state: state.into(),
+        href: format!("#runs/{workflow}"),
+        ..Action::default()
+    }
+}
+
+/// The stage the tag started: release builds (linux red, mac green) and a deploy.
+fn tag_stage() -> release_page::Stage {
+    release_page::Stage {
+        label: Shown::note("Started by the tag"),
+        actions: vec![
+            Action {
+                jobs: vec![
+                    crate::run_page::StageJob {
+                        job: "linux".into(),
+                        state: "red".into(),
+                        step: "Build".into(),
+                        ..Default::default()
+                    },
+                    crate::run_page::StageJob {
+                        job: "mac".into(),
+                        state: "green".into(),
+                        ..Default::default()
+                    },
+                ],
+                ..run("Release builds", "red")
+            },
+            run("Deploy", "green"),
+        ],
+    }
+}
+
+fn sample_channels() -> Vec<release_page::Channel> {
+    vec![
+        release_page::Channel {
+            id: "steam-beta".into(),
+            channel: "beta".into(),
+            reached: true,
+            text: Shown::note("deploy green"),
+        },
+        release_page::Channel {
+            id: "steam".into(),
+            channel: "default".into(),
+            reached: false,
+            text: Shown::default(),
+        },
+    ]
+}
+
+/// A release's page with a cut stage, a tag stage, two channels and two cuts of 0.5.4.
+fn release_sample() -> release_page::Page {
+    let cut = |tag: &str, state: &str, level: Level, wall_vs: &str| Cut {
+        tag: tag.into(),
+        state: state.into(),
+        level,
+        states: vec!["green".into(), state.into()],
+        times: vec![Default::default(), Default::default()],
+        wall_text: Shown::note("12m10"),
+        wall_vs_text: Shown::note(wall_vs),
+        href: format!("#releases/apps/game%2F{tag}"),
+        ..Cut::default()
+    };
+    release_page::Page {
+        project: "game".into(),
+        version: "0.5.4".into(),
+        tag: "v0.5.4-game2".into(),
+        sha: "0123456789abcdef".into(),
+        at_text: Shown::note("t10"),
+        cut: Some(release_page::Stage {
+            label: Shown::note("The cut"),
+            actions: vec![run("Cut", "green")],
+        }),
+        stages: vec![tag_stage()],
+        channels: sample_channels(),
+        workflows: vec!["Cut".into(), "Release builds".into()],
+        cuts: vec![
+            cut("v0.5.4-game2", "red", Level::Bad, "+2m10"),
+            cut("v0.5.4-game1", "green", Level::Ok, "-30s"),
+        ],
+        before_version: "0.5.3".into(),
+        app_href: "#releases/apps/game".into(),
+        version_href: "#releases/versions/game/0.5.4".into(),
+        ..Default::default()
+    }
+}
+
+fn cells(t: &Table, row: usize) -> Vec<String> {
+    t.rows[row].cells.iter().map(|c| c.value.clone()).collect()
+}
+
+#[test]
+fn a_release_page_draws_the_cut_as_a_pipeline_stage_by_stage() {
+    let p = release(&release_sample(), &HashMap::new());
+    let ids: Vec<&str> = p.iter().map(|s| s.id).collect();
+    assert_eq!(ids, ["release", "cuts"]);
+    let h = p[0].head.as_ref().unwrap();
+    assert_eq!(h.name.full(), "Release game 0.5.4");
+    assert_eq!(h.tone, Tone::Bad, "the cut on show is red");
+    assert_eq!(
+        h.says.as_ref().unwrap().full(),
+        "red, v0.5.4-game2 tagged t10"
+    );
+    let t = table(&p[0]);
+    let stages: Vec<String> = (0..t.rows.len()).map(|i| cells(t, i)[0].clone()).collect();
+    assert_eq!(
+        stages,
+        ["The cut", "Tag", "Started by the tag", "", "Channels", ""],
+        "the cut is drawn before the tag, a stage named on its first row"
+    );
+    assert_eq!(
+        cells(t, 1)[5],
+        "012345678",
+        "the tag row shows the short sha"
+    );
+    let builds = cells(t, 2);
+    assert_eq!(builds[1], "Release builds");
+    assert_eq!(builds[5], "linux red at Build, 1 job green");
+    assert_eq!(
+        t.rows[2].cells[1].href.as_deref(),
+        Some("#runs/Release builds")
+    );
+    assert_eq!(cells(t, 4)[2], "reached");
+    assert_eq!(cells(t, 5)[2], "not yet");
+    assert!(
+        t.rows.iter().all(|r| r.cells.len() == t.cols.len()),
+        "every row has a cell a column"
+    );
+}
+
+#[test]
+fn a_release_pages_cuts_mark_the_one_on_show_and_a_slower_wall_red() {
+    let p = release(&release_sample(), &HashMap::new());
+    let t = table(&p[1]);
+    assert_eq!((t.pre, t.id), ("rk", "rel-rk"));
+    let h = t.head.as_ref().unwrap();
+    assert_eq!(h.count.as_deref(), Some("2"));
+    assert_eq!(
+        h.says.as_ref().unwrap().full(),
+        "the first timed against 0.5.3"
+    );
+    assert!(
+        t.cols.iter().all(|c| c.key != "app"),
+        "one app's cuts need no app column"
+    );
+    assert_eq!(t.rows[0].kind, crate::view::Kind::Sel);
+    assert_eq!(t.rows[1].kind, crate::view::Kind::Plain);
+    let wall = |r: usize| {
+        let c = &t.rows[r].cells[4];
+        (c.value.clone(), c.more[0].tone)
+    };
+    assert_eq!(wall(0), ("12m10".into(), Tone::Bad));
+    assert_eq!(wall(1), ("12m10".into(), Tone::Dim));
+    assert_eq!(cells(t, 0)[3], "Cut green, Release builds red");
+}
+
+#[test]
+fn the_cuts_table_takes_its_own_view_keys() {
+    let q = HashMap::from([("rkq".to_string(), "game1".to_string())]);
+    let p = release(&release_sample(), &q);
+    let t = table(&p[1]);
+    assert_eq!(t.rows.len(), 1);
+    assert_eq!(t.head.as_ref().unwrap().count.as_deref(), Some("1 of 2"));
+}
+
+/// Version 0.5.4 of game: one done row, game's app red with its release, tool with one cut.
+fn version_sample() -> version_page::Page {
+    let rel = release_sample();
+    let other = release_page::Page {
+        project: "tool".into(),
+        cuts: vec![Cut {
+            tag: "v0.5.4".into(),
+            ..Cut::default()
+        }],
+        ..Default::default()
+    };
+    version_page::Page {
+        project: "game".into(),
+        version: "0.5.4".into(),
+        status: "cut".into(),
+        level: Level::Ok,
+        cut_text: Shown::note("v0.5.4-game2 t10"),
+        bar: version_page::Bar {
+            done: 1,
+            doing: 1,
+            open: 1,
+            dropped: 0,
+        },
+        rows: vec![version_page::Row {
+            id: "game-1".into(),
+            title: Shown::title("ship menu"),
+            state: "done".into(),
+            prs: vec![version_page::PrCell {
+                pr_ref: "#12".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+        apps: vec![
+            AppRelease {
+                app: "game".into(),
+                tag: "v0.5.4-game2".into(),
+                state: "red".into(),
+                level: Level::Bad,
+                page: Some(rel),
+                ..Default::default()
+            },
+            AppRelease {
+                app: "tool".into(),
+                page: Some(other),
+                ..Default::default()
+            },
+        ],
+        errors: vec![Shown::note("feed unreadable")],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_version_page_says_its_rows_and_apps() {
+    let v = version_sample();
+    let p = version(&v, &HashMap::new());
+    let ids: Vec<&str> = p.iter().map(|s| s.id).collect();
+    assert_eq!(ids, ["version", "rows", "apps"]);
+    let h = p[0].head.as_ref().unwrap();
+    assert_eq!(h.name.full(), "Version game 0.5.4");
+    assert_eq!(h.says.as_ref().unwrap().full(), "cut, v0.5.4-game2 t10");
+    assert_eq!(h.tone, Tone::Ok);
+    assert!(p[0]
+        .parts
+        .iter()
+        .any(|x| matches!(x, Part::Field { label: "Rows", runs } if runs[0].text.full().starts_with("1 done"))));
+    assert_eq!(texts(&p[0]), ["feed unreadable"]);
+    assert_eq!(cells(table(&p[1]), 0)[..2], ["game-1", "ship menu"]);
+    assert_eq!(cells(table(&p[1]), 0)[5], "#12");
+    assert_eq!(cells(table(&p[2]), 0)[..3], ["game", "v0.5.4-game2", "red"]);
+    assert_eq!(cells(table(&p[2]), 1)[5], "1", "each app counts its cuts");
+}
+
+#[test]
+fn every_releases_table_has_its_own_prefix() {
+    let mut pre: Vec<&str> = TABLES.iter().map(|(_, p)| *p).collect();
+    pre.push("");
+    let n = pre.len();
+    pre.sort();
+    pre.dedup();
+    assert_eq!(pre.len(), n, "{TABLES:?}");
+}
+
+/// Every Field and Line of a part list, folds opened, as `label text` lines.
+fn said_all(parts: &[Part]) -> Vec<String> {
+    let runs = |r: &[Run]| {
+        r.iter()
+            .map(|r| r.text.full())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut out = vec![];
+    for p in parts {
+        match p {
+            Part::Line { runs: r } => out.push(runs(r)),
+            Part::Field { label, runs: r } => out.push(format!("{label} {}", runs(r))),
+            Part::Fold { parts, .. } => out.extend(said_all(parts)),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// App d with a drifted channel, two deploys, a tripped watch, one shipment and a live build.
+fn app_sample() -> App {
+    use super::super::{AppBuild, Deploy, Deploys, Watch};
+    use crate::release_graph::Shipment;
+    let s = sample();
+    let mut a = s.apps.iter().find(|a| a.project == "d").unwrap().clone();
+    let r = &mut a.channels[0];
+    r.drift_since = Some(100);
+    let d = |version: &str, state: &str| Deploy {
+        version: version.into(),
+        state: state.into(),
+        at: 100,
+        url: Some("https://forge.test/run/7".into()),
+        ..Default::default()
+    };
+    r.deploys = Deploys {
+        source: "o/r".into(),
+        prev: Some("v1".into()),
+        history: vec![d("v3", "fail"), d("v2", "ok")],
+        ..Default::default()
+    };
+    r.telemetry = vec![Watch {
+        watch: "pmp-probe".into(),
+        state: "TRIP".into(),
+        level: Level::Bad,
+        ..Default::default()
+    }];
+    a.history = vec![Shipment {
+        tag: "v3".into(),
+        href: "#releases/apps/d/v3".into(),
+        reached_text: Shown::note_kept("not recorded"),
+        ..Default::default()
+    }];
+    a.builds = vec![AppBuild {
+        tag: "v3".into(),
+        workflow: "Release builds".into(),
+        live: true,
+        url: "https://forge.test/run/8".into(),
+        ..Default::default()
+    }];
+    a
+}
+
+#[test]
+fn an_app_page_says_its_channels_sides_deploys_watches_releases_and_builds() {
+    let a = app_sample();
+    let p = app(&a, &HashMap::new(), 160);
+    let ids: Vec<&str> = p.iter().map(|s| s.id).collect();
+    assert_eq!(ids, ["app", "channels", "history", "builds"]);
+    assert_eq!(p[1].parts.len(), 2, "the table, then each channel's detail");
+    let said = said_all(&p[1].parts).join("\n");
+    for fact in [
+        "drift since",
+        "Prev v1",
+        "v3 fail https://forge.test/run/7",
+        "Watch pmp-probe TRIP",
+    ] {
+        assert!(said.contains(fact), "{fact}: {said}");
+    }
+    assert_eq!(
+        table(&p[1]).rows[0].cells[2].tone,
+        Tone::Bad,
+        "a drift is red"
+    );
+    let history = table(&p[2]);
+    assert_eq!(
+        history.rows[0].cells[0].href.as_deref(),
+        Some("#releases/apps/d/v3")
+    );
+    assert_eq!(
+        history.rows[0].cells[3].tone,
+        Tone::Dim,
+        "a blank reach is muted"
+    );
+    let builds = table(&p[3]);
+    assert_eq!(
+        builds.rows[0].cells[0].href.as_deref(),
+        Some("https://forge.test/run/8")
+    );
+    assert_eq!(p[3].parts.len(), 1);
+    let head = builds.head.as_ref().unwrap();
+    assert_eq!(head.says.as_ref().map(Shown::full), Some("1 in progress"));
+}

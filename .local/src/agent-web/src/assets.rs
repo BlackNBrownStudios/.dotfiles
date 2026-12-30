@@ -448,7 +448,7 @@ mod tests {
     #[test]
     fn the_release_lists_prefixes_are_the_servers() {
         // The page sends each list's view keys under its REL_TABLES prefix; the server reads them
-        // under releases::TABLES', so the two are one map.
+        // under hub_core::releases::page::TABLES', so the two are one map.
         let js = include_str!("../static/releases.js");
         let at = js.find("const REL_TABLES = {").expect("no REL_TABLES");
         let body = &js[at + "const REL_TABLES = {".len()..at + js[at..].find('}').unwrap()];
@@ -457,7 +457,7 @@ mod tests {
             .filter_map(|p| p.split_once(':'))
             .map(|(k, v)| (k.trim(), v.trim().trim_matches('"')))
             .collect();
-        assert_eq!(pairs, crate::releases::TABLES);
+        assert_eq!(pairs, hub_core::releases::page::TABLES);
     }
 
     #[test]
@@ -466,32 +466,8 @@ mod tests {
         use hub_core::table::Row;
         let js = include_str!("../static/releases.js");
         assert_eq!(
-            col_keys(js, "const REL_CH_COLS = {"),
-            hub_core::releases::Release::COLUMNS
-        );
-        assert_eq!(
-            col_keys(js, "const REL_HIST_COLS = {"),
-            hub_core::release_graph::Shipment::COLUMNS
-        );
-        assert_eq!(
-            col_keys(js, "const REL_BUILD_COLS = {"),
-            hub_core::releases::AppBuild::COLUMNS
-        );
-        assert_eq!(
             col_keys(js, "const REL_FLAG_COLS = {"),
             hub_core::release_lists::Flag::COLUMNS
-        );
-        assert_eq!(
-            col_keys(js, "const REL_CUT_COLS = {"),
-            hub_core::release_page::Cut::COLUMNS
-        );
-        assert_eq!(
-            col_keys(js, "const REL_ROW_COLS = {"),
-            hub_core::version_page::Row::COLUMNS
-        );
-        assert_eq!(
-            col_keys(js, "const REL_APP_COLS = {"),
-            hub_core::version_page::AppRelease::COLUMNS
         );
         assert_eq!(
             col_keys(js, "const REL_INC_COLS = {"),
