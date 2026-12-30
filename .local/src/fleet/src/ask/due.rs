@@ -27,7 +27,7 @@ fn first<'a>(a: &'a Ask, key: &str) -> &'a str {
 }
 
 /// Every ask file in `scope` with its ask, in path order.
-fn all_files(env: &Env, scope: Scope) -> Vec<(PathBuf, Ask)> {
+pub(super) fn all_files(env: &Env, scope: Scope) -> Vec<(PathBuf, Ask)> {
     let mut v: Vec<(PathBuf, Ask)> = files(&env.root, scope)
         .into_iter()
         .filter_map(|f| Ask::read(&f).map(|a| (f, a)))
@@ -264,20 +264,6 @@ pub fn sweep(env: &Env, scope: &str) -> Out {
     (out, 0)
 }
 
-/// Answer each routed ask whose sheet row is closed, as the close does: `done`, delivered, so its
-/// resume runs. One cancelled after it was routed is left, as `answer::released` refuses it.
-pub fn settle_released(env: &Env) {
-    for (_, a) in all_files(env, Scope::All) {
-        if !a.routed() || !a.get("routed_cancelled").is_empty() {
-            continue;
-        }
-        let (id, row) = (a.get("id"), a.get("routed_row"));
-        if answer::released(env, id).is_ok() {
-            eprintln!("agent-ask: {id} answered done: its sheet row of ask {row} is closed");
-        }
-    }
-}
-
 /// Fire every armed ask whose wait has passed. The verdict is read again first, and anything that
 /// moved it inside the window drops the arm; a session in a dialog stays armed for the next pass.
 pub fn assume_due(env: &Env) -> Out {
@@ -322,7 +308,7 @@ pub fn assume_due(env: &Env) -> Out {
         }
         answer_as_judge(env, &id, &ans, true);
     }
-    settle_released(env);
+    super::rowclose::settle_released(env);
     out += &expire(env, false).0;
     learn::standing_pass(env);
     // Last, so a stalled call never holds expiry.

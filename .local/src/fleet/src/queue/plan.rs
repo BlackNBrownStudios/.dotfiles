@@ -81,6 +81,19 @@ impl std::fmt::Display for Label {
 }
 
 impl Label {
+    /// A whole-number label.
+    pub fn num(n: u64) -> Label {
+        Label { n, sub: None }
+    }
+
+    /// All of `s` as a label, `2` or `1b`: a phase word as `--phase` and a header's `phases:` write it.
+    pub fn parse(s: &str) -> Option<Label> {
+        label_at(s.as_bytes(), 0)
+            .filter(|(e, _)| *e == s.len())
+            .map(|(_, l)| l)
+            .filter(|l| l.n != u64::MAX)
+    }
+
     /// The label as plan_phase_list writes its `n`: a number, or a sub-phase's string.
     fn to_value(self) -> Value {
         match self.sub {

@@ -482,7 +482,7 @@ pub(super) fn parent_script(argv: &[String]) -> Option<&str> {
 }
 
 /// Is `text` a session's follow-up: an outbox line its writer tagged `#from/<writer>`
-/// ([`inbox_followup`]), as `agentctl-inbox-triage`'s `is_session` reads it.
+/// ([`inbox_followup`]), as `notes inbox-triage`'s `is_session` reads it.
 pub(super) fn session_line(text: &str) -> bool {
     md::find_hashtags(text)
         .iter()

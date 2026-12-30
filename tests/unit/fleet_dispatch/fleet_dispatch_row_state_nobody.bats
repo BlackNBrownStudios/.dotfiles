@@ -15,7 +15,7 @@ states() {
 why_of() { { cmd_row_state --dry-run --json 2>/dev/null || true; } | jq -r --arg k "$1" '.rows[] | select(.key == $k) | .why'; }
 
 nobody_board() {
-  echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 1, "lane": "human"}}' > "$DISPATCH_WORKERS"
   stub agentctl 'exit 0'
   sheet_asks
   project game beta "$SANDBOX/repos/game"
@@ -29,7 +29,7 @@ nobody_board() {
   run states gn-1 gn-2 gn-3
   assert_output $'gn-1 human true -\ngn-2 waits true -\ngn-3 ready true -'
   run why_of gn-1
-  assert_output 'no worker takes it: no untagged worker reads the agent lane'
+  assert_output 'no worker takes it: no worker reads the agent lane'
   run cmd_row_state --dry-run
   refute_line --regexp '^  none, '
 }

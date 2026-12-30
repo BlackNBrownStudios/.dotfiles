@@ -41,6 +41,16 @@ pub fn find_open_row<T>(notes: &Path, find: &dyn Fn(&str, &str) -> Option<T>) ->
         })
     };
     let read = |p: &Path| std::fs::read_to_string(p).ok().and_then(|t| open_row(&t));
+    walk_sheets(notes, &|name| name == "README.md", &read)
+}
+
+/// The first `Some` `read` gives for the outbox, then each file under `<notes>/lab` and
+/// `<notes>/employment` whose name `keep` takes.
+fn walk_sheets<T>(
+    notes: &Path,
+    keep: &dyn Fn(&str) -> bool,
+    read: &dyn Fn(&Path) -> Option<T>,
+) -> Option<T> {
     if let Some(hit) = read(&notes.join("outbox.md")) {
         return Some(hit);
     }
@@ -53,7 +63,7 @@ pub fn find_open_row<T>(notes: &Path, find: &dyn Fn(&str, &str) -> Option<T>) ->
             let p = e.path();
             if p.is_dir() {
                 stack.push(p);
-            } else if e.file_name() == "README.md" {
+            } else if keep(&e.file_name().to_string_lossy()) {
                 if let Some(hit) = read(&p) {
                     return Some(hit);
                 }
@@ -83,6 +93,36 @@ pub fn notes_dir() -> std::path::PathBuf {
 pub fn ask_row_open(notes: &Path, id: &str) -> bool {
     let needle = format!("(agent-ask {id};");
     open_row_has(notes, &|t| t.contains(&needle))
+}
+
+/// True while the board row `id` (its `id:<code>-<n>` marker) is open on a sheet: what post reads
+/// before an ask may wait on that row (`waits_row:`).
+pub fn board_row_open(notes: &Path, id: &str) -> bool {
+    find_open_row(notes, &|head, t| {
+        (head == t && row_id(head).as_deref() == Some(id)).then_some(())
+    })
+    .is_some()
+}
+
+/// True when the board row `id` is found ticked done: `[x]` with a `done:` marker and no `dropped:`
+/// or `dup:` one, on any sheet or its version files (`<notes>/lab/**/*.md`, `employment/**`, the
+/// outbox). A row dropped, deduplicated, edited or gone is no proof its step was done, so an ask
+/// waiting on it is left to the human (ar-12069).
+pub fn board_row_done(notes: &Path, id: &str) -> bool {
+    let done = |l: &str| {
+        let t = l.trim_start();
+        (t.starts_with("- [x]") || t.starts_with("- [X]"))
+            && row_id(t).as_deref() == Some(id)
+            && marker_token(t, "done:").is_some()
+            && marker_token(t, "dropped:").is_none()
+            && marker_token(t, "dup:").is_none()
+    };
+    let read = |p: &Path| {
+        std::fs::read_to_string(p)
+            .is_ok_and(|t| t.lines().any(done))
+            .then_some(())
+    };
+    walk_sheets(notes, &|name| name.ends_with(".md"), &read).is_some()
 }
 
 /// The lead of the agent board row agent-ask's delivery files for an answer nobody is left to act on.
@@ -196,6 +236,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&n);
         std::fs::create_dir_all(n.join("lab/projects/current/demo")).unwrap();
         n
+    }
+
+    #[test]
+    fn a_board_row_is_open_by_its_own_id_and_done_only_when_ticked_done() {
+        let n = tree("board-row");
+        let sheet = n.join("lab/projects/current/demo/README.md");
+        let row = |mark: &str, tail: &str| {
+            format!("- [{mark}] run(deploy): add the key #owner/human <!-- id:ar-8847 filed:2026-12-10{tail} -->\n  was: see ar-9 <!-- id:ar-9 -->\n")
+        };
+        std::fs::write(&sheet, row(" ", "")).unwrap();
+        assert!(board_row_open(&n, "ar-8847"));
+        assert!(!board_row_done(&n, "ar-8847"));
+        // Negative controls: a prefix is not the id, a was: line's marker is no row of its own.
+        assert!(!board_row_open(&n, "ar-884"));
+        assert!(!board_row_open(&n, "ar-9"));
+        // Done, moved to a version file as the close leaves it.
+        std::fs::write(&sheet, "").unwrap();
+        let ver = n.join("lab/projects/current/demo/versions/v0.6.0.md");
+        std::fs::create_dir_all(ver.parent().unwrap()).unwrap();
+        std::fs::write(&ver, row("x", " done:2026-12-22 the human ran it")).unwrap();
+        assert!(!board_row_open(&n, "ar-8847"));
+        assert!(board_row_done(&n, "ar-8847"));
+        assert!(!board_row_done(&n, "ar-884"));
+        // A drop, a dup, a tick with no done: and a row gone are no proof.
+        for tail in [" dropped: not needed", " dup:ar-1 done:2026-12-22", ""] {
+            std::fs::write(&ver, row("x", tail)).unwrap();
+            assert!(!board_row_done(&n, "ar-8847"), "{tail}");
+        }
+        std::fs::remove_file(&ver).unwrap();
+        assert!(!board_row_done(&n, "ar-8847"));
     }
 
     #[test]
