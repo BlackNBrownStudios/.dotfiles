@@ -59,10 +59,19 @@ pub fn work(
 /// How far back the Actions section reads, as agent-web's default window.
 pub const ACTIONS_HOURS: i64 = 24;
 
+fn local(now: i64) -> chrono::DateTime<Local> {
+    Local.timestamp_opt(now, 0).single().unwrap_or_default()
+}
+
+/// How many lines Changes lists, for its heading.
+pub fn changes_count(watch: &Watch, noisy: bool, now: i64) -> usize {
+    hub_core::changes::kept(&watch.transitions, noisy, local(now).naive_local()).len()
+}
+
 /// Log's Changes section: `hub_core::changes` keeps the last day and describes it, toned by the
 /// state document's vocab.
 pub fn changes(watch: &Watch, noisy: bool, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let at = Local.timestamp_opt(now, 0).single().unwrap_or_default();
+    let at = local(now);
     let kept = hub_core::changes::kept(&watch.transitions, noisy, at.naive_local());
     let today = at.format("%Y-%m-%d").to_string();
     let sec = hub_core::changes::feed(&kept, noisy, &today, &Vocab::from_state(&watch.state));
