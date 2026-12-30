@@ -23,7 +23,6 @@
 .local/bin/agentctl-deploy-step 106
 .local/bin/agentctl-docs-cleanup 217
 .local/bin/agentctl-inbox-plan 453
-.local/bin/agentctl-inbox-triage 424
 .local/bin/agentctl-release-cut 539
 .local/bin/agentctl-steps 98
 .local/bin/agentctl-wave-roll 208
@@ -149,11 +148,6 @@
 .local/src/fleet-triage/lib/improve.sh 241
 .local/src/fleet-triage/lib/spent-asks.sh 81
 .local/src/fleet-triage/lib/triage.sh 637
-.local/src/inbox-triage/lib/ask.sh 373
-.local/src/inbox-triage/lib/intake.sh 169
-.local/src/inbox-triage/lib/route.sh 326
-.local/src/inbox-triage/lib/rowref.sh 131
-.local/src/inbox-triage/lib/vague.sh 185
 .local/src/judge-eval/judge-eval 602
 .local/src/project-map/lib/scaffold.sh 94
 .local/src/release-state/release-state 581

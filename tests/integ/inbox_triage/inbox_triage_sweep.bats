@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agentctl-inbox-triage, the sweep: typed lines, the daily cap, #of/ epics and the --report review.
+# notes inbox-triage, the sweep: typed lines, the daily cap, #of/ epics and the --report review.
 # One of the tests/integ/inbox_triage/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
 # shard-seconds: 96 (estimated by test share of the old inbox_triage.bats; tests/shard.sh reads it until main's table lists this file)
 
@@ -628,7 +628,7 @@ load 'common'
   run "$TRIAGE" --report
   assert_success
   assert_output --partial '# Intake answers'
-  run "$TRIAGE" --backlog --report --priority
+  run "$TRIAGE" --report --priority
   assert_failure 2
   [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "a model was asked"
 }

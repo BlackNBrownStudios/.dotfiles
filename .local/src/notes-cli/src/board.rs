@@ -529,7 +529,7 @@ struct FeedRow {
     /// triage) skips it, and the UIs still show it.
     automation: bool,
     /// The line carries no priority tag: `priority` is the rank's default, and
-    /// `agentctl-inbox-triage --backlog --priority` gives it a real one. Never an epic, whose
+    /// `notes inbox-triage --priority` gives it a real one. Never an epic, whose
     /// priority is derived ([`epic_ranked`]).
     untriaged: bool,
     /// An open agent-board row with no brief (README "The brief"): no `goal:` plus `check:`

@@ -91,6 +91,23 @@ impl Pass {
         items: usize,
         label: &str,
     ) -> Result<Vec<String>, i32> {
+        let out = self.call_model(template, vars, items, label, None)?;
+        match answer_lines(&out) {
+            Some(l) => Ok(l.into_iter().map(String::from).collect()),
+            None => Err(self.fail(&format!("{label}: model returned no answer block"))),
+        }
+    }
+
+    /// The model call of [`Pass::ask`], its whole stdout back. With its own `cmd` (an `#ask`
+    /// answer) the call leaves the batch size alone.
+    pub(super) fn call_model(
+        &mut self,
+        template: &str,
+        vars: &[(&str, &str)],
+        items: usize,
+        label: &str,
+        cmd: Option<&[String]>,
+    ) -> Result<String, i32> {
         let file = self.prompts.join(template);
         let val = |n: &str| {
             vars.iter()
@@ -103,17 +120,20 @@ impl Pass {
                 file.display()
             ))
         })?;
-        let (rc, out, err) = self.call(&file, &prompt);
+        let sized = cmd.is_none();
+        let cmd = cmd.map_or_else(|| self.cmd.clone(), <[String]>::to_vec);
+        let (rc, out, err) = call(&cmd, &file, &prompt);
         err.lines().take(20).for_each(|l| eprintln!("{l}"));
         let n = items as i64;
         match rc {
-            0 => fleet::budget::batch_note(&self.env, NAME, false, n),
-            CALLS_RC_CAPPED => {
+            0 if sized => fleet::budget::batch_note(&self.env, NAME, false, n),
+            0 => {}
+            CALLS_RC_CAPPED if sized => {
                 fleet::budget::batch_note(&self.env, NAME, true, n);
                 let next = fleet::budget::batch(&self.env, NAME, self.max);
-                self.fail(&format!("{label}: the call stopped at its per-call cap with {items} items; the next carries {next}"));
-                return Err(rc);
+                return Err(self.cap(rc, &format!("{label}: the call stopped at its per-call cap with {items} items; the next carries {next}")));
             }
+            CALLS_RC_CAPPED => return Err(self.cap(rc, &format!("{label}: the call stopped at its per-call cap"))),
             fleet::EX_TEMPFAIL => {
                 self.budget_stop = true;
                 self.fail(&format!("{label}: stopped at its budget"));
@@ -128,42 +148,45 @@ impl Pass {
                 return Err(self.fail(&format!("{label}: model call failed: {first}")));
             }
         }
-        match answer_lines(&out) {
-            Some(l) => Ok(l.into_iter().map(String::from).collect()),
-            None => Err(self.fail(&format!("{label}: model returned no answer block"))),
-        }
+        Ok(out)
     }
 
-    /// Run the command over `prompt` (a file on its stdin) from a scratch directory: (exit, stdout, stderr).
-    fn call(&self, template: &Path, prompt: &[u8]) -> (i32, String, String) {
-        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let base = std::env::var_os("SCRATCH").map_or_else(std::env::temp_dir, PathBuf::from);
-        let wd = base.join(format!("{NAME}-call-{}-{n}", std::process::id()));
-        let stdin = std::fs::create_dir_all(&wd)
-            .and_then(|()| std::fs::write(wd.join("prompt"), [prompt, b"\n"].concat()))
-            .and_then(|()| std::fs::File::open(wd.join("prompt")));
-        let out = stdin.and_then(|f| {
-            Command::new(&self.cmd[0])
-                .args(&self.cmd[1..])
-                .args([
-                    "--rendered-prompt".as_ref(),
-                    template.as_os_str(),
-                    "-p".as_ref(),
-                ])
-                .current_dir(&wd)
-                .stdin(f)
-                .output()
-        });
-        let _ = std::fs::remove_dir_all(&wd);
-        match out {
-            Ok(o) => (
-                o.status.code().unwrap_or(1),
-                String::from_utf8_lossy(&o.stdout).into_owned(),
-                String::from_utf8_lossy(&o.stderr).into_owned(),
-            ),
-            Err(e) => (127, String::new(), format!("{}: {e}", self.cmd[0])),
-        }
+    /// A call stopped at its cap: said and recorded; its exit back.
+    fn cap(&mut self, rc: i32, msg: &str) -> i32 {
+        self.fail(msg);
+        rc
+    }
+}
+
+/// Run `cmd` over `prompt` (a file on its stdin) from a scratch directory: (exit, stdout, stderr).
+fn call(cmd: &[String], template: &Path, prompt: &[u8]) -> (i32, String, String) {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let base = std::env::var_os("SCRATCH").map_or_else(std::env::temp_dir, PathBuf::from);
+    let wd = base.join(format!("{NAME}-call-{}-{n}", std::process::id()));
+    let stdin = std::fs::create_dir_all(&wd)
+        .and_then(|()| std::fs::write(wd.join("prompt"), [prompt, b"\n"].concat()))
+        .and_then(|()| std::fs::File::open(wd.join("prompt")));
+    let out = stdin.and_then(|f| {
+        Command::new(&cmd[0])
+            .args(&cmd[1..])
+            .args([
+                "--rendered-prompt".as_ref(),
+                template.as_os_str(),
+                "-p".as_ref(),
+            ])
+            .current_dir(&wd)
+            .stdin(f)
+            .output()
+    });
+    let _ = std::fs::remove_dir_all(&wd);
+    match out {
+        Ok(o) => (
+            o.status.code().unwrap_or(1),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        ),
+        Err(e) => (127, String::new(), format!("{}: {e}", cmd[0])),
     }
 }
 

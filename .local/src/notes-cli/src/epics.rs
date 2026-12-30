@@ -26,7 +26,7 @@ pub(crate) const WEIGHTS: &[(&str, u32)] = &[("xs", 1), ("s", 1), ("m", 3), ("l"
 
 /// The `#pts/<n>` scale: a row's effort estimate, and the `#size/` band each count falls in.
 /// Points are the source; the size is derived from them (`ptask tag --add pts/<n>` rewrites
-/// it), so a row's two never disagree. What each count means: `agentctl-inbox-triage`
+/// it), so a row's two never disagree. What each count means: `notes inbox-triage`
 /// the size rubric (`~/.config/inbox-size/rubric.md`), the one rubric a filing session reads. It stops at 13:
 /// an epic's appetite is `#size/xl`, never points, so a leaf cannot reach xl.
 pub(crate) const POINTS: &[(u32, &str)] =

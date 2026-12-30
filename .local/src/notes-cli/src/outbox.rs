@@ -1,5 +1,5 @@
 //! `notes outbox`: one cross-org file (`<vault>/outbox.md`, its `## Outbox`) where the human
-//! and agents drop work for any project. The inbox sweep (`agentctl-inbox-triage`) picks each
+//! and agents drop work for any project. The inbox sweep (`notes inbox-triage`) picks each
 //! line's project and runs `notes outbox move`, which puts the line in that project's
 //! `## Inbox`. The sweep then files it from there in the same pass. Each move goes in the ingest
 //! record (`ingest.rs`), which the inbox status page shows.

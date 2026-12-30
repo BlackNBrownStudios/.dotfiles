@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # TRIAGE, PROJ and SHEET are read by the suites that load this file
-# agentctl-inbox-triage: outbox and inbox lines become typed rows, through `notes outbox move`
+# notes inbox-triage: outbox and inbox lines become typed rows, through `notes outbox move`
 # and `notes ptask file` only.
 #
 # The real notes against a sandbox vault: the triager's whole job is the CLI's refusals and
@@ -18,7 +18,7 @@ setup() {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
   ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the tools this drives ask `agent-hold` by name (stage and runners holds), on the sandbox HOME; notes reads none
-  TRIAGE="$REPO_ROOT/.local/bin/agentctl-inbox-triage"
+  TRIAGE=triage
   PROJ="$HOME/.notes/lab/projects/current"
   SHEET="$PROJ/scratch/README.md"
   mkdir -p "$PROJ/scratch" "$PROJ/other" "$HOME/.config/notes"
@@ -48,6 +48,9 @@ STUB
   chmod +x "$SANDBOX/bin/judge-eval"
   systems ''
 }
+
+# triage <args>: the triager under test, its prompt templates read from this checkout.
+triage() { notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage" "$@"; }
 
 # systems <id:aliases>...: the system list `project-stage-check scratch --list` prints (TSV, or
 # --json), the vocabulary the triager and `notes ptask` read; none given, it knows no project,

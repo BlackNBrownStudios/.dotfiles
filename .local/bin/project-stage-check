@@ -397,7 +397,7 @@ file_systems() {
       open) had=$((had + 1)); printf 'open    %-10s  %s\n' "$area" "$title"; continue ;;
     esac
     epic="$(jq -r --arg s "$target" '[.[] | select(.system == $s) | .id][0] // empty' <<<"$epics")"
-    # No priority tag: `agentctl-inbox-triage --backlog --priority` judges the row by its cost.
+    # No priority tag: `notes inbox-triage --priority` judges the row by its cost.
     row="chore($area): $title${epic:+ #of/$epic} #size/s"
     text="from project-stage-check $NAME --file, $key"
     # A cut title keeps the whole requirement on a detail line.
