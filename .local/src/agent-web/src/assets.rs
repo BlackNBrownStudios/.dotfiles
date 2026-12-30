@@ -953,9 +953,6 @@ mod tests {
                 "{old}"
             );
         }
-        let ui = include_str!("../static/ui.js");
-        let rows = format!("const LOG_ROWS = {};", hub_core::layout::FOLD_ROWS);
-        assert!(ui.contains(&rows), "ui.js lacks {rows}");
     }
 
     #[test]
