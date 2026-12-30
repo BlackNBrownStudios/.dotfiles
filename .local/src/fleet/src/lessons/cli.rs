@@ -133,7 +133,7 @@ fn cmd_pick(args: &[String]) -> i32 {
         return usage(2);
     }
     let Some(src) = readable(file) else { return 0 };
-    say(&pick(&parse(&src), &args[i + 1..].join(" "), &o));
+    say(pick(&parse(&src), &args[i + 1..].join(" "), &o));
     0
 }
 
@@ -142,7 +142,7 @@ fn cmd_dup(args: &[String]) -> i32 {
     let (Some(mem), Some(src)) = (at(0), at(1)) else {
         return usage(2);
     };
-    say(&dup(&mem, &parse(&src)));
+    say(dup(&mem, &parse(&src)));
     0
 }
 

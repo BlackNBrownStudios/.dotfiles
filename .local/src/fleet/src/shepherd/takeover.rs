@@ -314,14 +314,14 @@ fn hand_over(
     if row.canary != "-" {
         let _ = sys::append(
             file,
-            &format!("close\t{}\t{start}\t{}\n", row.canary, row.sid),
+            format!("close\t{}\t{start}\t{}\n", row.canary, row.sid),
         );
         note(ctx, &format!("takeover: {target}: closed its window, quiet {idle}m {past}; canary {} has no work to save, reap settles it", row.canary));
     } else {
         let n = closes_of(ledger, &row.branch);
         let _ = sys::append(
             file,
-            &format!("close\t{}\t{start}\t{}\n", row.branch, row.sid),
+            format!("close\t{}\t{start}\t{}\n", row.branch, row.sid),
         );
         note(ctx, &format!("takeover: {target}: closed its window, quiet {idle}m {past}; item {} takes branch {} over (try {} of {})", row.item, row.branch, n + 1, ctx.takeover_tries));
     }
@@ -350,7 +350,7 @@ fn takeover_page(ctx: &Ctx, file: &Path, row: &Row, past: &str, why: &str) {
     }
     let _ = sys::append(
         file,
-        &format!("page\t{}\t{}\t{}\n", row.sid, row.fact, now()),
+        format!("page\t{}\t{}\t{}\n", row.sid, row.fact, now()),
     );
     note(
         ctx,

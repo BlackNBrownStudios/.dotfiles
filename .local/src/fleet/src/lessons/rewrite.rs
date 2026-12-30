@@ -313,7 +313,7 @@ pub(crate) fn archive(a: &Archive) -> i32 {
         let doc = parse(&snap);
         let stale = stale_of(&doc, &cutoff, &dset, &hset);
         if a.dry {
-            say(&listing(&stem(&f), &doc, &stale));
+            say(listing(&stem(&f), &doc, &stale));
             continue;
         }
         match archive_file(a, &f, &snap, &doc, &stale) {
@@ -457,7 +457,7 @@ pub(crate) fn supersede(dir: &Path, dry: bool) -> i32 {
         let doc = parse(&snap);
         let (gone, by, drop) = retired(&doc);
         if dry {
-            say(&listing(&proj, &doc, &gone));
+            say(listing(&proj, &doc, &gone));
             continue;
         }
         let mark = |r: usize| {

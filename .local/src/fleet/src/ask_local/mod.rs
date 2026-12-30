@@ -430,7 +430,7 @@ impl Session<'_> {
             turn.push(("user", line));
             match self.call(&turn, &self.o.route, None, false) {
                 Ok(answer) => {
-                    say(&format!("{answer}\n\n"));
+                    say(format!("{answer}\n\n"));
                     turn.push(("assistant", answer));
                     msgs = turn;
                 }
@@ -504,7 +504,7 @@ fn run_with(args: &[String]) -> Result<(), Stop> {
         other => other?,
     };
     if !o.raw {
-        say(&format!("{answer}\n"));
+        say(format!("{answer}\n"));
     }
     Ok(())
 }
