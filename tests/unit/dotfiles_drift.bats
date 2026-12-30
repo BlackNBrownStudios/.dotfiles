@@ -21,7 +21,7 @@ setup() {
 }
 
 @test "linked files are clean" {
-  run bash "$DRIFT"
+  run "$DRIFT"
   assert_success
   assert_output --partial 'clean'
 }
@@ -29,7 +29,7 @@ setup() {
 @test "a plain copy of settings.json is reported" {
   rm "$HOME/.claude/settings.json"
   cp "$DOTFILES/.claude/settings.json" "$HOME/.claude/settings.json"
-  run bash "$DRIFT"
+  run "$DRIFT"
   assert_failure
   assert_output --partial '.claude/settings.json'
   assert_output --partial 'served by a copy'
@@ -38,13 +38,13 @@ setup() {
 @test "a plain copy of a bin file is reported" {
   rm "$HOME/.local/bin/tool"
   cp "$DOTFILES/.local/bin/tool" "$HOME/.local/bin/tool"
-  run bash "$DRIFT" --quiet
+  run "$DRIFT" --quiet
   assert_failure
 }
 
 @test "a missing link is still reported as not linked" {
   rm "$HOME/.local/bin/tool"
-  run bash "$DRIFT"
+  run "$DRIFT"
   assert_failure
   assert_output --partial 'not linked'
 }
@@ -52,7 +52,7 @@ setup() {
 @test "a link through a folded parent directory is clean" {
   rm -r "$HOME/.claude"
   ln -s "$DOTFILES/.claude" "$HOME/.claude"
-  run bash "$DRIFT"
+  run "$DRIFT"
   assert_success
 }
 
@@ -66,7 +66,7 @@ setup() {
   assert_failure
   [ ! -e "$HOME/.local/bin/new-tool" ]
 
-  run bash "$DRIFT"
+  run "$DRIFT"
   assert_failure
   assert_output --partial 'LINK   -> run `dotfiles-deploy --apply`'
   refute_output --partial 'stow --simulate'
@@ -81,6 +81,6 @@ setup() {
 
   run stow --dir="$DOTFILES" --target="$HOME" --no-folding .
   assert_success
-  run bash "$DRIFT"
+  run "$DRIFT"
   assert_success
 }
