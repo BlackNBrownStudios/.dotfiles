@@ -72,7 +72,7 @@ run_queue() {
 # long") and started nothing, with 21 of 26 runnable, which held the queued age p90 at 667m
 # (ar-4554); a second failed start still ended the pass (ar-6687).
 start_items() {
-  local items="$1" room="$2" n=0 taken=0 late_held=0 slot_held=0 live_held=0 why fails=0 gated usage yielded fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3} rd_t rd_pick=0 unrouted=0
+  local items="$1" room="$2" n=0 taken=0 late_held=0 slot_held=0 live_held=0 merged_held=0 why fails=0 gated usage yielded fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3} rd_t rd_pick=0 unrouted=0
   # unrouted: 1 once this call itself left an item with no source with room (claude_only_skip, start_item_prep), as
   # NO_ROUTE is the pass's and holds an earlier start_items' (the trainee floor's) too.
   local -a r_it r_host r_slug r_harness r_floor r_verdict r_acct r_model r_paced
@@ -98,13 +98,14 @@ start_items() {
   if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "$unrouted" = 1 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" = 00 ]; then
     why="${NO_ROOM:+$NO_ROOM, and }no queue item has a source with room it may run on: $(no_route_list)"; room_held=$why; settle BLOCKED "$why"
   fi
-  # Every item this pass picked was started by someone else, or held after the pick (late_held, slot_held, live_held, start_item_done):
+  # Every item this pass picked was started by someone else, or held after the pick (late_held, slot_held, live_held, merged_held, start_item_done):
   # the work moved or waits, nothing failed. room_pick_back took each off the read's picks, so room_flush caps it to 0 naming this,
   # on a trainee or batch floor too, which settles nothing here.
   if [ "$n" -eq 0 ] && [ "$taken" -gt 0 ]; then
-    local other=$(( taken - late_held - slot_held - live_held )) why=''; [ "$live_held" -eq 0 ] || why="$live_held queue item(s) this pass picked are still live in a run of their own"
+    local other=$(( taken - late_held - slot_held - live_held - merged_held )) why=''; [ "$live_held" -eq 0 ] || why="$live_held queue item(s) this pass picked are still live in a run of their own"
     [ "$late_held" -eq 0 ] || why+="${why:+, and }$late_held queue item(s) this pass picked wait on a hold set after the pick"
     [ "$slot_held" -eq 0 ] || why+="${why:+, and }$slot_held queue item(s) this pass picked wait for a free worktree slot"
+    [ "$merged_held" -eq 0 ] || why+="${why:+, and }$merged_held queue item(s) this pass picked have a merged PR whose close waits"
     if [ -z "$why" ]; then why="another start took the $taken queue item(s) this pass picked"
     elif [ "$other" -gt 0 ]; then why+=", and another start took $other"; fi
     # A full slot pool is a fault for wt gc to clear, so it is BLOCKED (amber) as pick_stop settles a pick it holds, never a green NOOP.
@@ -695,6 +696,10 @@ start_item_done() {
     # the start refused it: a run of its own went live after the pick (startload.rs live_why; runnable leaves out one live
     # before it). Another session holds it, as another start would: no launch failed.
     live_held=$((live_held + 1)); item_skip "$PICKED" live "$slug"; return 4
+  elif [ "$rc" -eq 4 ]; then
+    # the start found the item's PR merged (startload.rs MERGED): closed there, or its close waits on a land the start does not
+    # run. No session starts on a merged PR and no launch failed; FAILED here ended every kick of 2026-12-30 (ar-12558, ar-11759).
+    merged_held=$((merged_held + 1)); say "queue item $slug has a merged PR, so no session starts on it; it stays queued until its close lands"; return 4
   elif [ "$rc" -eq 7 ]; then
     # the start refused it: its hold:<resource> went pending after the pick (runnable leaves out one held before it).
     # A planned wait, not a failed launch: FAILED here paged fleet-liveness on hold:ar-8003-landings (ar-8741).

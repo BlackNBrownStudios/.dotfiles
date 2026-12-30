@@ -76,3 +76,18 @@ load 'run'
   assert_output 1
   [ -n "$(qitem queued fix-game)" ] || fail "the held item left the queue"
 }
+
+
+# 2026-12-30: ar-11759's PR had merged and its close waited, so the start exited 4 (startload.rs MERGED) and the
+# round read it as a failed launch: every kick of the day ended FAILED and agentctl@fleet-dispatch-kick.service
+# went red (ar-12558). The merged PR is a wait, not a failed launch.
+@test "a start whose item's PR merged stays queued, counts no fail, and the kick does not fail (ar-12558)" {
+  pr_item MERGED
+  stub systemd-run 'exit 0'
+  queued_item held high 2026-12-11T14:59:05Z
+  agent-queue set held pr=o/game#12 >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  refute_output --partial 'could not start'
+  [ "$(outcome)" != FAILED ] || fail "the kick ended FAILED"
+}
