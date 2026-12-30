@@ -203,16 +203,9 @@
 #   fleet-bench flow [--from T] [--to T] [--json] [--hourly]
 #                                phases in (plans started, phases added) against phases ticked,
 #                                open at each end, and whether the fleet is draining
-#   fleet-bench forecast [--json] [--queue] [--baseline <label>]
-#                                every open phase in expected order, all-done-by at the calibrated
-#                                and the recent pace, the drain, and the agent queue's items on the
-#                                dispatcher's slots; --baseline freezes it to compare
 #   fleet-bench epics [--json] [--project P]
 #                                each project's features from idea to verified: per epic its brief,
-#                                plans, rows, items, PRs and step, an ETA for the open ones, frozen
-#                                on first sight and on a scope change, and scored when it lands
-#   fleet-bench vs [<label>|latest] [--json]
-#                                a frozen forecast against what the fleet did since, per session
+#                                plans, rows, items, PRs and step; no ETA
 #   fleet-bench queue [--json]   the agent queue over BENCH_QUEUE_DAYS: done by outcome, PRs, per
 #                                day, wait and time to PR, from `agent-queue stats`
 #   fleet-bench models [--by class,role,lane] [--json] landed rate (real work only; canaries in their own column), redo rate, first-attempt approval, escaped per landed (escape days, 30), cost, CI reds, first-pass
@@ -247,8 +240,8 @@
 # State is ~/.agent/bench/*.jsonl. Every number is counted, never a model's grade.
 # Formulas, fields and outcomes: the fleet-bench skill.
 # Seams: FLEET_BENCH_DIR, BENCH_NOW, BENCH_SESSIONS_CMD, BENCH_NEEDS_CMD, BENCH_LIB_DIR, BENCH_OUTCOMES_DIR,
-# BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD, BENCH_WAITS_REPO, BENCH_WAITS_JOB (the last four read by the native waits verb, fleet/src/bench/forecast_verbs.rs), BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP, BENCH_QUEUE_CMD,
-# BENCH_ITEMS_CMD, BENCH_GRANT_NAMES_CMD, BENCH_HOLD_CHECK_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD,
+# BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD, BENCH_WAITS_REPO, BENCH_WAITS_JOB (the last four read by the native waits verb, fleet/src/bench/flow_verbs.rs), BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP,
+# BENCH_ITEMS_CMD, BENCH_GRANT_NAMES_CMD, BENCH_HOLD_CHECK_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD,
 # BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_TRAINEE_FLOOR_LOG, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_ABLATION, BENCH_CANARY_PAIRS, BENCH_CLAUDE_VERSION_CMD, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
 # FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_HUB_FIGURE_CMD, BENCH_MERGEABLE_CMD, BENCH_MERGEABLE_BUDGET_S.
 
@@ -293,9 +286,6 @@ BENCH_BIN=$SPLIT_BIN
 . "$BENCH_BIN/../lib/stage-hold.sh"   # stage_free: TRIAGE_HOLD_CMD, the promote stage's switch; stage_file: the flow registry pipeline-read hands its stages
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$BENCH_BIN/../../.config/shared-hooks/project-name.sh}"
-# The forecast names each open phase from its plan with the one checklist parser.
-# shellcheck source=/dev/null
-. "$BENCH_BIN/../lib/plan-phases.sh"
 # shellcheck source=/dev/null
 . "$BENCH_BIN/../lib/main-state.sh"
 # shellcheck source=/dev/null
@@ -395,7 +385,6 @@ BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # th
 : "${BENCH_JUDGE_CMD:=judge-eval}"                 # the judge lanes scored against their ground truth: `kpi --json`
 : "${BENCH_OWNERS_CMD:=fact-owners}"               # the Owners table's counts: `count --json` is {owner_debt, unowned}, the one place they are worked out (kpi_live)
 WAKE_CALLS_TARGET=2          # calls a passing background-task wake should take: read the verdict, nothing else
-BENCH_FORECAST_HORIZON_H=48   # a baseline still open this long is scored as a lower bound
 : "${BENCH_ITEMS_CMD:=queue_view --state active}"   # the queue's items: work already asked for
 : "${BENCH_GRANT_NAMES_CMD:=agent-queue grant-names}"   # an item's names an agent-hold grant can give (session_holds)
 : "${BENCH_HOLD_CHECK_CMD:=agent-hold check}"   # exit 1 while a hold in force holds the names given (session_holds)
@@ -446,15 +435,13 @@ CANARY="$DIR/canary.jsonl"   # canary: one score row per run; append-only, fleet
 HARVEST_LOG="$DIR/canary-harvest.jsonl"   # canary harvest: one row per PR it decided on, kept or why not; append-only, canary harvest the one writer
 EFFECT="$DIR/effect.jsonl"   # improve: claims (each with its baseline) and verdicts; append-only, fleet-bench the one writer
 RESPONSES="$DIR/responses.jsonl"   # what answered each finding: fleet-bench respond, and the shepherd's own (bench_store in the fleet crate)
-FORECASTS="$DIR/forecasts.jsonl"
-FORECAST_SCORES="$DIR/forecast-scores.jsonl"
 SHEPHERD_STORE="${FLEET_SHEPHERD_DIR:-$(store_dir shepherd)}" || exit 2
 RUNDOWNS="$SHEPHERD_STORE/rundowns"   # the newest one is the last summary
 NAME="${AGENTCTL_NAME:-fleet-bench}"   # each agentctl runner publishes under its own name
 SAY_PREFIX='fleet-bench'; . "$BENCH_BIN/../lib/say.sh"   # say
 # shellcheck source=../src/fleet-bench/progress.sh
 . "$BENCH_BIN/../src/fleet-bench/progress.sh"   # has_progress, progress_cat, progress_append
-# the calibration settings of the store ops that calibrate an ETA (estimates, accuracy, forecast)
+# the calibration settings of the store ops that calibrate an ETA (estimates, accuracy)
 CAL_FLAGS=(--cal-min-n "$BENCH_CAL_MIN_N" --cal-lo "$BENCH_CAL_MIN" --cal-hi "$BENCH_CAL_MAX")
 
 # jq helpers shared by every verb. JQ_LIB opens with fmt.sh JQ_EPOCH, the epoch of an ISO time with any offset.
@@ -512,7 +499,7 @@ def oldest_request($t): [.[] | select(.owner == "agent" and .requested and .stat
 def claimed: (.session_id // "") != "";
 def kind: sub("\\(.*"; "");
 # the ETA helpers (shown_eta, phase_s, basis_label, accuracy, pace_pick, phase_minutes) are
-# fleet/src/bench/sample.rs, the forecast schedule (schedule, fleet_finish, qplace) forecast.rs: store ops
+# fleet/src/bench/sample.rs: store ops
 '
 
 # The work chain, intake -> board row -> queue item -> session -> PR -> merge -> closed row, as

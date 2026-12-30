@@ -47,7 +47,7 @@ fill_op() {
 }
 
 # fill_day -- promote every row the day picks offer into the queue (fill.rs): the pass calls it once, early, so a requested
-# or sprint row is queued before the preempt and the queue pass read the queue. promote_ready, judge_once and
+# or sprint row is queued before the queue pass reads the queue. promote_ready, judge_once and
 # fill_held_record are its other entries, and `fill` the verb by hand.
 fill_day() { fill_op fill-day; }
 promote_ready() { fill_op promote-ready --drained "${FILL_DRAINED:-}" --started "${STARTED:-}"; }

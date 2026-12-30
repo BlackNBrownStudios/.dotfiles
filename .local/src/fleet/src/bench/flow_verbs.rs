@@ -1,14 +1,12 @@
-//! fleet-bench's native forecast verbs (forecast.sh's cmd_waits, cmd_flow and cmd_vs): each reads what
-//! it reports from, then hands it to the same pure op the `store` ops call (waits.rs, flow.rs). The
-//! settings are the bash entry's, the same env names and defaults, so a caller or a bats seam that set
-//! one still does. `new_forecast_scores` is sample.sh's scoring of the frozen forecasts that resolved.
+//! fleet-bench's native waits and flow verbs: each reads what it reports from, then hands it to the
+//! pure op (waits.rs, flow.rs). The settings are the bash entry's, the same env names and defaults,
+//! so a caller or a bats seam that set one still does.
 
 use super::native::{conf, time_arg};
 use super::{board, flow, progress, waits};
 use crate::clock;
 use crate::json::Value;
 use std::io::Write;
-use std::path::Path;
 use std::process::{Command, Stdio};
 
 const TOOL: &str = "fleet-bench";
@@ -193,105 +191,9 @@ fn flow_run(args: &[String]) -> Result<i32, i32> {
     }))
 }
 
-/// `fleet-bench vs [<label>|latest] [--json]`: a frozen forecast against what the fleet did since.
-pub fn vs_verb(args: &[String]) -> i32 {
-    run(vs_run(args))
-}
-
-fn vs_run(args: &[String]) -> Result<i32, i32> {
-    let mut json = false;
-    let mut label = "latest".to_string();
-    for a in args {
-        match a.as_str() {
-            "--json" => json = true,
-            s if s.starts_with('-') => {
-                say("usage: fleet-bench vs [<label>|latest] [--json]");
-                return Err(2);
-            }
-            s => label = s.to_string(),
-        }
-    }
-    let dir = progress::dir();
-    let no_baseline = || {
-        say(&format!(
-            "no baseline {label}: freeze one with fleet-bench forecast --baseline <label>"
-        ));
-        1
-    };
-    let frozen = rows_of(&dir.join("forecasts.jsonl")).map_err(|_| no_baseline())?;
-    let want = Value::Str(label.clone());
-    let b = frozen
-        .into_iter()
-        .rev()
-        .find(|r| label == "latest" || r.at("label") == &want)
-        .ok_or_else(no_baseline)?;
-    let made = b.at("made_epoch").as_f64().map_or(0, |m| m as i64);
-    let fail = |e: String| {
-        say(&format!("store: {e}"));
-        1
-    };
-    let rows = progress::Log::at(&dir).since(made).map_err(fail)?;
-    let v = flow::vs(&flow::Log::new(&rows), &b, now() as f64).map_err(fail)?;
-    Ok(out(&if json {
-        v.to_json() + "\n"
-    } else {
-        flow::vs_text(&v)
-    }))
-}
-
-/// Every JSON value in a file; none for one that is missing.
-fn rows_of(f: &Path) -> Result<Vec<Value>, String> {
-    match std::fs::read(f) {
-        Ok(b) => board::values_in(&String::from_utf8_lossy(&b), &f.display().to_string()),
-        Err(_) => Ok(Vec::new()),
-    }
-}
-
-/// sample.sh's new_forecast_scores: a score line for each frozen forecast that resolved and has none
-/// yet. One frozen with no scheduled session has no end to measure, so it is never scored.
-pub fn new_forecast_scores(dir: &Path, now: i64, horizon: f64) -> Result<String, String> {
-    // a log that does not parse scores nothing (the jq this replaced failed closed on both), never every forecast again
-    let Ok(frozen) = rows_of(&dir.join("forecasts.jsonl")) else {
-        return Ok(String::new());
-    };
-    let key = |r: &Value| format!("{} {}", r.at("label").text(), r.at("made_epoch").text());
-    let Ok(scored) = rows_of(&dir.join("forecast-scores.jsonl")) else {
-        return Ok(String::new());
-    };
-    let done: Vec<String> = scored.iter().map(key).collect();
-    let todo: Vec<&Value> = frozen
-        .iter()
-        .filter(|r| !r.at("schedule").items().is_empty() && !done.contains(&key(r)))
-        .collect();
-    let Some(min) = todo
-        .iter()
-        .filter_map(|r| r.at("made_epoch").as_f64())
-        .reduce(f64::min)
-    else {
-        return Ok(String::new());
-    };
-    let rows = progress::Log::at(dir).since(min as i64)?;
-    let log = flow::Log::new(&rows);
-    let mut out = String::new();
-    for b in todo {
-        if let Some(s) = flow::forecast_score(&log, b, now as f64, horizon)? {
-            out += &(s.to_json() + "\n");
-        }
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-
-    fn bench(tag: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("verbs-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d
-    }
 
     #[test]
     fn a_time_is_digits_or_what_the_clock_reads() {
@@ -306,48 +208,5 @@ mod tests {
         assert_eq!(window(Some(10), Some(20), 5), Ok((10, 20)));
         assert_eq!(window(None, Some(20), 5), Ok((15, 20)));
         assert_eq!(window(Some(20), Some(20), 5), Err(2));
-    }
-
-    #[test]
-    fn new_forecast_scores_is_empty_with_nothing_frozen_or_nothing_scheduled() {
-        let d = bench("scores");
-        assert_eq!(new_forecast_scores(&d, 100, 48.0), Ok(String::new()));
-        fs::write(
-            d.join("forecasts.jsonl"),
-            "{\"label\":\"a\",\"made_epoch\":1,\"schedule\":[]}\n",
-        )
-        .unwrap();
-        assert_eq!(new_forecast_scores(&d, 100, 48.0), Ok(String::new()));
-        let _ = fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn a_scores_log_that_does_not_parse_scores_nothing() {
-        let d = bench("corrupt");
-        fs::write(
-            d.join("forecasts.jsonl"),
-            "{\"label\":\"a\",\"made_epoch\":1,\"schedule\":[{\"session_id\":\"s\"}]}\n",
-        )
-        .unwrap();
-        fs::write(d.join("forecast-scores.jsonl"), "{\"label\":\n").unwrap();
-        assert_eq!(new_forecast_scores(&d, 100, 48.0), Ok(String::new()));
-        let _ = fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn a_forecast_already_scored_is_not_scored_again() {
-        let d = bench("done");
-        fs::write(
-            d.join("forecasts.jsonl"),
-            "{\"label\":\"a\",\"made_epoch\":1,\"schedule\":[{\"session_id\":\"s\"}]}\n",
-        )
-        .unwrap();
-        fs::write(
-            d.join("forecast-scores.jsonl"),
-            "{\"label\":\"a\",\"made_epoch\":1}\n",
-        )
-        .unwrap();
-        assert_eq!(new_forecast_scores(&d, 100, 48.0), Ok(String::new()));
-        let _ = fs::remove_dir_all(&d);
     }
 }

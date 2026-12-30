@@ -399,8 +399,8 @@ const running = [
   item("s1", { state: "running", stuck: true, state_word: "stalled", state_why: "STALLED 42m idle: PR #7 CI red", timing: { run: 130 } }),
 ];
 // Each chip's stage (queue.js Q_STAGE), and the chip a served stage shows (Q_CHIP).
-const STAGE = { ready: "queued", running: "running", "on a PR": "review", done: "done", active: "active" };
-const CHIP = { queued: "ready", running: "running", review: "on a PR", done: "done", active: "active" };
+const STAGE = { ready: "queued", held: "held", held: "held", running: "running", "on a PR": "review", done: "done", active: "active" };
+const CHIP = { queued: "ready", held: "held", running: "running", review: "on a PR", done: "done", active: "active" };
 // What /api/tasks/<stage> sends: the served stage's page of tasks rows, each item's view its
 // `detail`, and its counts.
 const answer = (list, st = "ready", o = {}) => ({ at: 1793942700, stage: STAGE[st], table: tab(list.length, o.table),
@@ -514,7 +514,7 @@ test("the page is one table, the picked state's, under its panel: no section per
   assert.equal((h.match(/id="qt-q"/g) || []).length, 1, "one search");
   const sorts = h.match(/<select class="tsort"[^]*?<\/select>/g) || [];
   assert.equal(sorts.length, 1, "one phone sort, the bar's");
-  assert.deepEqual([...sorts[0].matchAll(/>sort: ([^<]+)</g)].map((m) => m[1]), ["title", "priority", "project", "order", "in", "hold"], "by the state's own columns");
+  assert.deepEqual([...sorts[0].matchAll(/>sort: ([^<]+)</g)].map((m) => m[1]), ["title", "priority", "project", "order", "in"], "by the state's own columns");
   assert.doesNotMatch(h, /id="sec-(needs|waiting|stuck|running|pr|next|table|candidates)"|class="csec"/, "no section per state, no Candidates fold");
   assert.match(h, /<h2 class="sec" id="sec-flow">Flow<\/h2><div class="kb-pact">/, "the head has no count: the rail is the count");
   assert.doesNotMatch(h, /qdone|shipped|Done \d/, "finished work is the done state's, on Log");
@@ -526,8 +526,8 @@ test("the page is one table, the picked state's, under its panel: no section per
   assert.match(s, /<div class="spanel kb-card"><div class="fhead rhead"><div class="ftitle"><h3 class="sec warn">up next <span class="n">272<\/span><\/h3><\/div><\/div><div class="rlines">(<span class="rsub[^"]*">[^<]*<\/span>)+<\/div><div class="rfacts"><dl><dt>Age<\/dt><dd>p90 23m, oldest 23m, limit 7h<\/dd><dt>Wait median<\/dt><dd>12m<\/dd><\/dl><\/div>/, "Stats draws the picked state's figures, its median among its facts");
   assert.doesNotMatch(s, /<table|id="qt-q"|id="sec-state"/, "and no table or panel head");
   assert.doesNotMatch(h, /data-qonly|data-ts=|class="kb-tile/, "up next has no stuck filter and the table no chips");
-  assert.deepEqual(heads(h), ["title", "priority", "project", "#", "waited", "waiting on"]);
-  assert.match(h, /<tr class="qr" data-slug="q2" draggable="true" data-drag="q2">.*?<td class="n">2<\/td><td class="n">1h05<\/td><td class="muted">-<\/td><\/tr>/);
+  assert.deepEqual(heads(h), ["title", "priority", "project", "#", "waited"]);
+  assert.match(h, /<tr class="qr" data-slug="q2" draggable="true" data-drag="q2">.*?<td class="n">2<\/td><td class="n">1h05<\/td><\/tr>/);
 });
 
 test("each state draws only its columns: running its run, PR and CI, on a PR what it waits on and its age", () => {
@@ -587,14 +587,19 @@ test("#flow/stuck opens running with the stuck filter on", async () => {
   } finally { reply = {}; }
 });
 
-test("an up-next item an ask holds leads with what it waits on, and no state has a waiting filter", () => {
+test("a held item says what it waits on in the held list, and up next, which can all start, has no such column (ar-12078)", () => {
   const w1 = item("w1", { state_word: "needs", waits_for: "ask A1", timing: { in_state: 30 } });
-  load(answer([w1, ...items], "ready"));
+  const dated = item("d1", { state_word: "held", waits_for: "at:2027-01-05T09:00", timing: { in_state: 5 } });
+  load(answer([w1, dated], "held"));
   let h = draw();
-  assert.deepEqual(heads(h), ["title", "priority", "project", "#", "waited", "waiting on"], "up next shows what an item waits on");
+  assert.deepEqual(heads(h), ["title", "priority", "project", "waited", "waiting on"], "the held list shows what an item waits on");
   assert.match(h, /data-slug="w1">.*?<td class="n">30m<\/td><td title="ask A1">ask A1<\/td><\/tr>/);
-  // NEGATIVE CONTROL: an item no ask holds waits on nothing, and running filters to stuck only.
-  assert.match(h, /data-slug="q1"[^>]*>.*?<td class="muted">-<\/td><\/tr>/);
+  assert.match(h, /data-slug="d1">.*?<td title="at:2027-01-05T09:00">at:2027-01-05T09:00<\/td><\/tr>/);
+  assert.match(h, /<button class="on" data-qchip="held" aria-pressed="true">held</, "its chip is on");
+  assert.doesNotMatch(h, /data-qonly/, "held has no stuck filter");
+  // NEGATIVE CONTROL: up next draws no waiting on cell, and running filters to stuck only.
+  load(answer(items, "ready"));
+  assert.ok(!heads(draw()).includes("waiting on"));
   load(answer(running, "running"));
   h = draw();
   assert.match(h, /data-qonly="stuck"/);
@@ -1393,9 +1398,9 @@ test("an opened item links its session, project, row, PR and the PR's CI runs; t
 test("an up-next row carries its start place and priority, urgent amber; one with no start place has no number", () => {
   load(answer([item("q1", { priority: "urgent", start: 1, timing: { in_state: 10 } }), item("h", { hold: "after r" })]));
   const h = draw();
-  assert.match(h, /<tr class="qr" data-slug="q1" draggable="true" data-drag="q1"><td class="btitle"><div class="c12" title="title q1"><span class="bt">title q1<\/span><\/div><\/td><td class="warn">urgent<\/td><td>[^]*?<\/td><td class="n">1<\/td><td class="n">10m<\/td><td class="muted">-<\/td><\/tr>/);
-  assert.match(h, /<tr class="qr" data-slug="h">.*?<td class="n"><\/td><td class="n">-<\/td><td class="muted">-<\/td><\/tr>/, "negative control: no start place, no number");
-  assert.doesNotMatch(h.slice(h.indexOf('id="qt-q"')), /held|after r|Legend|<td>ready<\/td>/, "no chip, so no legend and no state cell");
+  assert.match(h, /<tr class="qr" data-slug="q1" draggable="true" data-drag="q1"><td class="btitle"><div class="c12" title="title q1"><span class="bt">title q1<\/span><\/div><\/td><td class="warn">urgent<\/td><td>[^]*?<\/td><td class="n">1<\/td><td class="n">10m<\/td><\/tr>/);
+  assert.match(h, /<tr class="qr" data-slug="h">.*?<td class="n"><\/td><td class="n">-<\/td><\/tr>/, "negative control: no start place, no number");
+  assert.doesNotMatch(h.slice(h.indexOf('id="qt-q"')), /after r|Legend|<td>ready<\/td>/, "no chip, so no legend and no state cell");
   assert.doesNotMatch(h, /qverdict/, "the verdict lines are the rail's, not the table head's");
 });
 
@@ -1576,7 +1581,7 @@ test("the ready table's rows drag only in its own order on its first page, and a
 test("the active chip lists up next, running and on a PR in the one table, read from /api/tasks/active", async () => {
   load();
   let h = draw();
-  assert.match(h, /<div class="flow seg"><button data-qactive aria-pressed="false">active<\/button>/, "the chip sits under the rail, off");
+  assert.match(h, /<div class="flow seg"><button data-qchip="active" aria-pressed="false">active<\/button><button data-qchip="held" aria-pressed="false">held<\/button>/, "the chips sit under the rail, off");
   const flow = drawStrip(rail());
   assert.deepEqual([...flow.matchAll(/data-rail="([^"]+)"/g)].map((m) => m[1]), ORDER, "no rail node for it: active is no pipeline state");
   const rows = [
@@ -1591,12 +1596,12 @@ test("the active chip lists up next, running and on a PR in the one table, read 
   asked = [];
   reply = got;
   try {
-    fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-qactive]" ? {} : null) } });
+    fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-qchip]" ? { dataset: { qchip: "active" } } : null) } });
     await settle(); await settle();
     assert.equal(run("st.views.flow"), "s=active");
     assert.ok(asked.includes("/api/tasks/active"), asked.join(" "));
     h = parts["q-list"].innerHTML;
-    assert.match(h, /<button class="on" data-qactive aria-pressed="true">active</, "the chip is on");
+    assert.match(h, /<button class="on" data-qchip="active" aria-pressed="true">active</, "the chip is on");
     assert.match(h, /<div id="sec-state" class="spanel kb-card"><div class="fhead rhead"><div class="ftitle"><h3 class="sec">active <span class="n">4<\/span><\/h3><\/div>/, "its panel heads the table with the total");
     assert.equal((h.match(/<table/g) || []).length, 1, "the shared table, one");
     assert.equal((h.match(/id="qt-q"/g) || []).length, 1, "its search");

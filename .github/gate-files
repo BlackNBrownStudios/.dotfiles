@@ -7,12 +7,16 @@
 .claude/hooks/skip-guard.py
 .claude/hooks/walker-guards.py
 .githooks/pre-commit
+# The crates a change reaches (the pre-push hook reads it).
+tests/rust-changed.sh
 # The test picker: the pre-push hook and `make test-pr` read it.
 tests/pick.sh
 .local/lib/test-pick.sh
 .local/src/fleet/src/test_pick/*
 # The copy and shape gate (P1) and its tuning.
 .local/bin/shape-grow
+.local/lib/shape_conf.py
+.local/lib/same_body.py
 .config/shape-grow/*
 # The secret scan (gitleaks over the lines a PR adds).
 tests/secret-scan.sh

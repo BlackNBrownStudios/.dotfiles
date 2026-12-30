@@ -59,3 +59,111 @@ fn the_agents_chip_matches_the_shared_agent_board_fixture() {
     }
     assert!(n >= 8, "the fixture lost its rows");
 }
+
+/// An open row no pass has placed.
+fn sheet_row(owner: &str) -> Row {
+    Row {
+        owner: Some(owner.into()),
+        sheet: "/lab/ar/tasks.md".into(),
+        state: "open".into(),
+        ..Row::default()
+    }
+}
+
+/// An open agent row dispatch put in `group`, for `reason` over `on`.
+fn grouped(group: &str, reason: &str, on: &str) -> Row {
+    Row {
+        group: Some(RowGroup {
+            group: group.into(),
+            reason: reason.into(),
+            on: on.into(),
+        }),
+        ..sheet_row("agent")
+    }
+}
+
+#[test]
+fn each_group_s_chip_lists_the_rows_its_count_shows_and_each_row_says_why() {
+    use crate::table::{Row as _, Val, View};
+    let rows = vec![
+        grouped(READY, "", ""),
+        grouped(BLOCKED, "row", "ar-12"),
+        grouped(BLOCKED, "ask", ""),
+        grouped(SCHEDULED, "date", "2026-12-31/0900"),
+        grouped(STARTED, "", ""),
+        grouped("unsorted", "", ""),
+        // A group on a human's row, a closed row or an epic counts nowhere, as in the total.
+        Row {
+            owner: Some("human".into()),
+            ..grouped(BLOCKED, "row", "ar-12")
+        },
+        Row {
+            state: "done".into(),
+            ..grouped(READY, "", "")
+        },
+        Row {
+            section_id: Some("epics".into()),
+            ..grouped(READY, "", "")
+        },
+    ];
+    let chips = View::new::<Row>("", "", "", "").states(&rows);
+    for (chip, n) in [(READY, 1), (BLOCKED, 2), (SCHEDULED, 1)] {
+        let counted = chips.iter().find(|c| c.state == chip).map(|c| c.n);
+        let listed = View::new::<Row>("", chip, "", "").apply(&rows);
+        assert_eq!((counted, listed.len()), (Some(n), n), "{chip}");
+        assert!(listed
+            .iter()
+            .all(|r| r.val("state") == Val::Text(chip.into())));
+    }
+    let when: Vec<String> = rows[..5].iter().map(Row::when).collect();
+    assert_eq!(
+        when,
+        [
+            "",
+            "waiting on another row: ar-12",
+            "waiting on your answer",
+            "starts 12-31 09:00",
+            ""
+        ]
+    );
+    assert_eq!(rows[4].state_word(), "doing", "its queue item is live");
+}
+
+#[test]
+fn a_group_dispatch_could_not_give_has_no_chip_and_says_why_but_a_true_0_shows() {
+    use crate::table::View;
+    let chips = |rows: &[Row]| {
+        let all = View::new::<Row>("", "", "", "").states(rows);
+        (all.iter().map(|c| c.state.to_string()))
+            .filter(|c| [READY, BLOCKED, SCHEDULED].contains(&c.as_str()))
+            .count()
+    };
+    assert_eq!(chips(&[sheet_row("agent")]), 0, "no record: never a 0");
+    assert_eq!(chips(&[grouped(STARTED, "", "")]), 3);
+    assert_eq!(chips(&[grouped(READY, "", ""), sheet_row("agent")]), 3);
+    assert_eq!(chips(&[sheet_row("human")]), 3);
+    let no_row = Row {
+        sheet: String::new(),
+        ..sheet_row("agent")
+    };
+    let begun = grouped(STARTED, "", "");
+    assert_eq!(chips(&[begun, no_row]), 3, "a queue item with no row");
+
+    let feed = |board: serde_json::Value| -> Feed {
+        serde_json::from_value(serde_json::json!({
+            "errors": ["the stats: no file"],
+            "totals": {"board": board},
+        }))
+        .unwrap()
+    };
+    let says = |f: Feed| -> Vec<String> { f.unread().iter().map(|e| e.full().into()).collect() };
+    let stats = "no forecast or queue state: the stats: no file";
+    let why = "ready, blocked and scheduled are not counted: the record is 70 minutes old";
+    assert_eq!(
+        says(feed(
+            serde_json::json!({"why": "the record is 70 minutes old"})
+        )),
+        [stats, why]
+    );
+    assert_eq!(says(feed(serde_json::json!({"sorted": {}}))), [stats]);
+}
