@@ -5,7 +5,7 @@
 
 use crate::ask::sys::{run, Opt};
 use crate::json::{self, Value};
-use crate::text::ident;
+use crate::text::{ident, say};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[cfg(test)]
@@ -438,12 +438,12 @@ fn read_hub() -> Result<Hub, i32> {
         errs.iter().copied().partition(|e| e.starts_with(LANE));
     let errs = errs.join(";");
     if hub.code > 1 && lanes.is_empty() {
-        println!("unreadable: {errs}");
+        say(format!("unreadable: {errs}\n"));
         return Err(2);
     }
     let soon = trim_nl(&hub.out).to_string();
     if soon.is_empty() && hub.code == 0 {
-        println!("No quarantine entry is about to end");
+        say("No quarantine entry is about to end\n");
         return Err(0);
     }
     let own = |v: Vec<&str>| v.into_iter().map(String::from).collect();
@@ -552,7 +552,7 @@ impl Tally {
             (None, Some(row)) => row,
             (why, _) => {
                 self.closed += 1;
-                println!("{what}; {}", why.unwrap_or_default());
+                say(format!("{what}; {}\n", why.unwrap_or_default()));
                 return;
             }
         };
@@ -565,7 +565,7 @@ impl Tally {
             dry,
             today,
         );
-        println!("{what}{}; {said}", owned_by(o, l.row));
+        say(format!("{what}{}; {said}\n", owned_by(o, l.row)));
     }
 
     fn count(&mut self, said: &str) {
@@ -654,7 +654,7 @@ pub fn cli(args: &[String]) -> i32 {
         None | Some("") => false,
         Some("--dry-run") => true,
         Some("-h" | "--help") => {
-            print!("{}", include_str!("usage.txt"));
+            say(include_str!("usage.txt"));
             return 0;
         }
         Some(a) => {
@@ -670,29 +670,29 @@ pub fn cli(args: &[String]) -> i32 {
     let rows = match load_rows(&lines) {
         Ok(r) => r,
         Err(e) => {
-            println!("{e}");
+            say(format!("{e}\n"));
             return 2;
         }
     };
     let (owners, sums) = sum_owners(&rows, &lines);
-    let today = crate::clock::local_day(crate::clock::now());
+    let today = crate::clock::today();
     let mut t = Tally::default();
     for (l, o) in lines.iter().zip(&owners) {
         t.entry(l, o, &sums, dry, &today);
     }
     for e in &hub.undated {
-        println!(
-            "{}; its entries cannot be counted until the end is a date",
+        say(format!(
+            "{}; its entries cannot be counted until the end is a date\n",
             e.strip_prefix(HUB).unwrap_or(e)
-        );
+        ));
     }
     for e in &hub.lanes {
-        println!(
-            "{}, so its entries are not read",
+        say(format!(
+            "{}, so its entries are not read\n",
             e.strip_prefix(HUB).unwrap_or(e)
-        );
+        ));
     }
-    println!("{}", t.summary(lines.len(), &hub));
+    say(format!("{}\n", t.summary(lines.len(), &hub)));
     // A red wins over unreadable: it names work to do now. hub's own exit 1 too: an undated end it
     // reported with no stderr line is still not a clear.
     if t.closed + t.failed + t.pending > 0 || !hub.undated.is_empty() || hub.rc == 1 {

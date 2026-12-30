@@ -170,7 +170,7 @@ fn hits(outcomes: &Path, cutoff: &str) -> HashSet<Vec<u8>> {
         .collect();
     dirs.sort();
     for f in dirs.iter().flat_map(|d| month_files(d, "jsonl")) {
-        for line in fs::read_to_string(f).unwrap_or_default().lines() {
+        for line in String::from_utf8_lossy(&fs::read(f).unwrap_or_default()).lines() {
             let Some(v) = crate::json::parse(line) else {
                 continue;
             };
