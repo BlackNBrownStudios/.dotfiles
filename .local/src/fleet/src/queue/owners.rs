@@ -241,10 +241,13 @@ impl Item {
     /// The asker's own item, which owns nothing for it: its `session:` is `me`, or `reads_sessions`
     /// and its `sessions:` lists `sid`.
     pub fn of_session(&self, me: &str, sid: &str) -> bool {
-        (!me.is_empty() && self.session == me)
-            || (self.reads_sessions(me)
-                && !sid.is_empty()
-                && self.sessions.split(' ').any(|x| x == sid))
+        (!me.is_empty() && self.session == me) || (self.reads_sessions(me) && self.builds_for(sid))
+    }
+
+    /// The session `sid` works this item: its `sessions:` lists it (bare ids, as the plan ledger writes
+    /// them). False for no id.
+    pub fn builds_for(&self, sid: &str) -> bool {
+        !sid.is_empty() && self.sessions.split(' ').any(|x| x == sid)
     }
 
     /// `of_session` reads its `sessions:`: its `session:` is not `me` but is empty or `me` past

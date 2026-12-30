@@ -110,6 +110,31 @@ pub(super) fn has_word(text: &str, w: &str) -> bool {
     text.split_whitespace().any(|t| t.eq_ignore_ascii_case(w))
 }
 
+/// `text` as a row led by its words, when one of `types` (space-separated) leads those and the row
+/// loses nothing to the length cut; a `#size/xl` line is the planner's to split. Its leading tags move to the end, less the `#agent`, `#p:` and
+/// `#from/` the filing reads off the line, and any the board refuses there (`#medium`, a second priority).
+fn typed_row(text: &str, types: &str) -> Option<String> {
+    let words = Ere::new("^(#[^[:space:]]+[[:space:]]+)+").replace(text, "", false);
+    let off_line = |t: &str| t == "#agent" || t.starts_with("#p:") || t.starts_with("#from/");
+    let refused =
+        |row: &str| !crate::projects::row_findings(&format!("- [ ] {row}"), false).is_empty();
+    let row = text[..text.len() - words.len()]
+        .split_whitespace()
+        .filter(|t| !off_line(t))
+        .fold(words, |row, tag| {
+            let tagged = crate::md::add_tag(&row, tag);
+            if refused(&tagged) {
+                row
+            } else {
+                tagged
+            }
+        });
+    let alt = types.split_whitespace().collect::<Vec<_>>().join("|");
+    let typed = Ere::new(&format!("^({alt})(\\([^()]*\\))?!?:[[:space:]]")).is_match(&row);
+    (typed && !has_word(text, "#size/xl") && clean(&row, ROW_CHARS) == clean(&row, usize::MAX))
+        .then_some(row)
+}
+
 /// The item a session's line came from (its ` #from/<item>`), lower-cased, or empty. A systemd unit
 /// (`agent-ask-deliver.service`) is no item, as notes-cli `origin_item` reads it.
 pub(super) fn from_item(text: &str) -> String {
@@ -811,21 +836,25 @@ impl Pass {
         true
     }
 
-    /// A line's own words as its row when they can be one: they lead with a row type and lose
-    /// nothing to the row length cut. Any other line gets a `#plan` ahead, so route leaves it for the planner.
+    /// A line's own words as its row ([`typed_row`]). Any other line gets a `#plan` ahead, so route
+    /// leaves it for the planner.
     fn own_row(&mut self, text: &str) -> String {
         let types = self.row_types().unwrap_or_else(|| "none".into());
-        let alt = types.split_whitespace().collect::<Vec<_>>().join("|");
-        let typed = Ere::new(&format!("^({alt})(\\([^()]*\\))?!?:[[:space:]]")).is_match(text);
-        if typed && clean(text, ROW_CHARS) == clean(text, usize::MAX) {
-            text.into()
-        } else {
-            format!("#plan {text}")
-        }
+        typed_row(text, &types).unwrap_or_else(|| format!("#plan {text}"))
+    }
+
+    /// Whether session item `from` works row `id`: by its own name, or by the record ([`crate::gate::rows_of`])
+    /// (a plan phase's item is `<plan>-p<N>`, never its row's id).
+    fn worked_by(&self, from: &str, id: &str) -> bool {
+        !from.is_empty()
+            && crate::gate::rows_of(&self.events(), from)
+                .iter()
+                .any(|r| r.eq_ignore_ascii_case(id))
     }
 
     /// (dest, lane, rows) when the model called the line a dup of an open row its own words link
-    /// to: its `#of/` parent (ar-5549), filed under it, or a row its `#after/` waits on (ar-11238),
+    /// to: its `#of/` parent (ar-5549), filed under it; a row its `#after/` waits on (ar-11238), or
+    /// the row its `#from/` session works, which would close with the follow-up inside (hc-2366),
     /// filed as its own row. A child takes its parent's lane, and so does a session's line; a
     /// person's line that waits on a row is theirs unless it says `#agent`.
     fn own_link_dup(
@@ -849,6 +878,11 @@ impl Pass {
             (
                 format!("waits on {id}: filed as its own row"),
                 !is_session(text),
+            )
+        } else if self.worked_by(&from_item(text), &id) {
+            (
+                format!("was split off {id} by its own session: filed as its own row"),
+                false,
             )
         } else {
             return None;
@@ -934,7 +968,7 @@ impl Pass {
     }
 
     /// The dest, lane, rows and how of a verdict filed as written instead: a dup of the line's own
-    /// parent or gate, or of a sibling of its item; an improvement or skip of a blocker (blocker_of),
+    /// parent, gate or origin row, or of a sibling of its item; an improvement or skip of a blocker (blocker_of),
     /// whose gated row would otherwise re-dispatch with the blocker unowned (ar-8824); an
     /// improvement verdict on board work, which `notes improve` refuses and every later sweep skips.
     fn file_instead(
@@ -972,12 +1006,10 @@ impl Pass {
         {
             return None;
         }
-        // Its leading tags would hide its row type from own_row, and the filing reads them off the line.
-        let bare = Ere::new("^(#[^[:space:]]+[[:space:]]+)+").replace(&l.text, "", false);
         Some((
             dest.into(),
             "agent".into(),
-            vec![self.own_row(&bare)],
+            vec![self.own_row(&l.text)],
             format!("board work, not an improvement; {how}"),
         ))
     }
@@ -1334,6 +1366,70 @@ mod tests {
         assert_eq!(a.rows, vec!["a", "b c"]);
         let b = Answer::parse(r#"{"n": 1, "line": "1", "by": "me", "plan": "yes"}"#).unwrap();
         assert_eq!((b.of, b.plan, b.by.as_str()), (None, false, "model"));
+    }
+
+    #[test]
+    fn a_lines_leading_tags_do_not_hide_its_row_type() {
+        let row = |t: &str| typed_row(t, "fix feat");
+        let tagged = "#agent #p:p #rbw/Key #from/sc-3 #high fix(x): y #size/s";
+        let moved = "fix(x): y #size/s #rbw/Key #high";
+        assert_eq!(row(tagged).as_deref(), Some(moved));
+        // A tag the board refuses would fail the whole filing.
+        let refused = "#medium #low fix(x): y #high";
+        assert_eq!(row(refused).as_deref(), Some("fix(x): y #high"));
+        let full = format!("fix(x): {}", "y".repeat(ROW_CHARS - 8));
+        let named = format!("#agent #from/a-long-plan-name-p1 {full}");
+        assert_eq!(row(&named), Some(full), "the line's own tags take no room");
+        assert_eq!(row("fix(x): y").as_deref(), Some("fix(x): y"));
+        assert_eq!(row("#agent #size/xl feat(x): y"), None, "to be split first");
+        let caused = "#high fix(x): y <!-- cause:runner:gc -->";
+        let kept = "fix(x): y #high <!-- cause:runner:gc -->";
+        assert_eq!(row(caused).as_deref(), Some(kept));
+        assert_eq!(row("#agent look at x"), None, "no type: the planner's");
+        assert_eq!(row(&format!("fix(x): {}", "y".repeat(ROW_CHARS))), None);
+    }
+
+    /// hc-2366 and ar-12174 each closed with a follow-up of their own session folded in.
+    #[test]
+    fn a_dup_of_the_row_its_own_session_works_files_as_its_own_row() {
+        let record =
+            std::env::temp_dir().join(format!("triage-own-row-{}.jsonl", std::process::id()));
+        let mut added = crate::ingest::Event::new("item-added", "p", "running", "x (P2)");
+        (added.id, added.item) = (Some("sc-7".into()), Some("my-plan-p2".into()));
+        std::fs::write(
+            &record,
+            format!("{}\n", serde_json::to_string(&added).unwrap()),
+        )
+        .unwrap();
+        let mut p = Pass {
+            record: record.clone(),
+            ..Default::default()
+        };
+        let board = json!({"rows": [
+            {"id": "sc-3", "state": "open", "project": "p", "owner": "agent"},
+            {"id": "sc-7", "state": "open", "project": "p", "owner": "agent"},
+        ]});
+        let mut own = |id: &str, from: &str| {
+            let a = Answer::parse(
+                &json!({"n": 1, "action": "dup", "id": id, "rows": ["fix(x): y"]}).to_string(),
+            );
+            let text = format!("#agent #from/{from} fix(x): y");
+            p.own_link_dup(1, &a.unwrap(), &text, &board, "").is_some()
+        };
+        assert!(own("sc-3", "sc-3"), "the session is named by its row");
+        assert!(
+            own("sc-7", "my-plan-p2"),
+            "by its item, which the record ties to the row"
+        );
+        assert!(
+            !own("sc-3", "sc-5"),
+            "another row's session: the dup stands"
+        );
+        assert!(
+            !own("sc-3", "my-plan-p2"),
+            "another row's item: the dup stands"
+        );
+        std::fs::remove_file(record).unwrap();
     }
 
     #[test]
