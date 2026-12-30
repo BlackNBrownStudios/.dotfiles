@@ -119,7 +119,7 @@ Every denial is also recorded in one place, `${XDG_STATE_HOME:-~/.local/state}/g
 |---------|------|-----|
 | ExitPlanMode | `~/.claude/hooks/plan-approved.sh` | Record the approved plan (a headless run, which no human approved, writes none) in `~/.agent/plans/approved.jsonl`, so `fleet-dispatch reap` can queue its open phases once its session is gone, and propose its `epic: new` line: filed in a hand session with the line rewritten to the id, or sent to the outbox |
 | ReportFindings | `~/.local/bin/review-findings record --hook` | Record each `/code-review` finding (file, line, category, severity, the hash of its neighbourhood), and one line per review even with none, in `~/.agent/reviews/findings.jsonl`, which judge-eval's `review-fixed` lane scores against what was fixed or reverted (`judges.md`). A re-report after fixes records nothing, and an error never fails the tool call (`tests/unit/review_findings.bats`) |
-| Edit\|Write\|MultiEdit\|NotebookEdit | `~/.claude/hooks/context-budget-guard.sh` | Warn when the global `CLAUDE.md`, a repo root `CLAUDE.md`/`AGENTS.md` or a `memory/MEMORY.md` passes its budget (the numbers are in `.config/context-budget/budget.conf`), and when a memory, lessons or SKILL.md edit restates another home's instruction |
+| Edit\|Write\|MultiEdit\|NotebookEdit | `agent-core context-guard` (the fleet crate's `core_cli/context_guard.rs`) | Warn when the global `CLAUDE.md`, a repo root `CLAUDE.md`/`AGENTS.md` or a `memory/MEMORY.md` passes its budget (the numbers are in `.config/context-budget/budget.conf`), and when a memory, lessons or SKILL.md edit restates another home's instruction |
 
 ## PostToolUseFailure hooks (user-global and work machine)
 

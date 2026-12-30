@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# compact-prep.sh precompact: the PreCompact marker, and the copy that used to ride with it.
+# agent-core compact precompact (the fleet crate's core_cli/compact.rs): the PreCompact marker, and the copy that used to ride with it.
 #
 # The hook used to `cp` the whole session transcript into ~/.agent/archives/{project}/ and
 # record the copy as `archived=`. It preserved nothing: compaction grows the session JSONL
@@ -18,7 +18,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  SUBJECT="$REPO_ROOT/.config/shared-hooks/compact-prep.sh"
+  CORE="$REPO_ROOT/.local/bin/agent-core"
 
   mkdir -p "$HOME/.config/shared-hooks"
   ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
@@ -38,7 +38,7 @@ setup() {
 
 precompact() {
   printf '{"transcript_path":"%s","reason":"%s"}\n' "$TRANSCRIPT" "${1:-manual}" \
-    | bash "$SUBJECT" precompact
+    | "$CORE" compact precompact
 }
 
 @test "GUARD: precompact drops the marker at all" {
@@ -74,7 +74,7 @@ precompact() {
 @test "paths no longer advertises ARCHIVE_DIR" {
   # The compact-prep skill reads these KEY=VALUE lines; a path that is never written
   # must not be advertised as one to inspect.
-  run bash "$SUBJECT" paths
+  run "$CORE" compact paths
   assert_success
   refute_output --partial 'ARCHIVE_DIR'
   assert_output --partial 'MARKER='
@@ -98,19 +98,19 @@ precompact() {
 
 @test "marker --clear removes it" {
   precompact
-  run bash "$SUBJECT" marker --clear
+  run "$CORE" compact marker --clear
   assert_success
   assert [ ! -f "$MARKER" ]
 }
 
 @test "a payload with no transcript still drops a marker and exits 0" {
   # Never block: a blocked compaction can trap a full context window.
-  run bash -c 'printf "{\"reason\":\"auto\"}\n" | bash "$1" precompact' _ "$SUBJECT"
+  run bash -c 'printf "{\"reason\":\"auto\"}\n" | "$1" compact precompact' _ "$CORE"
   assert_success
   assert [ -f "$MARKER" ]
 }
 
 @test "empty stdin exits 0" {
-  run bash -c 'bash "$1" precompact </dev/null' _ "$SUBJECT"
+  run bash -c '"$1" compact precompact </dev/null' _ "$CORE"
   assert_success
 }
