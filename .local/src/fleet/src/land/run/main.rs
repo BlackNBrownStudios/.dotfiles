@@ -414,7 +414,13 @@ impl Land {
         };
         match r.rc {
             0 => {}
-            CONFLICTED => return handoff::conflicted(&self.c, &last(&r)),
+            CONFLICTED => {
+                let why = match super::base::paths_in(&self.base_conflicts()) {
+                    paths if paths.is_empty() => last(&r),
+                    paths => format!("{}; with {} it conflicts{paths}", last(&r), self.c.onto()),
+                };
+                return handoff::conflicted(&self.c, &why);
+            }
             _ => return handoff::failed(&self.c, &last(&r)),
         }
         self.mark_partial()?;

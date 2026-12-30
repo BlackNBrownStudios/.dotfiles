@@ -7,8 +7,6 @@
 //!
 //! The plain and `--json` reads are kept answers (kept_run.rs); [`counts`] is what they and the KPI
 //! table read.
-//!
-//! - `store ledger-grown FILE`: the check of the counts in FILE, as `ledger --check` prints it.
 
 use super::io::{self, Cache};
 use super::reds::live;
@@ -20,6 +18,8 @@ use fleet_base::call::Call;
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
+use crate::hosts;
+use fleet_base::clock;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -369,17 +369,6 @@ pub(super) fn verb(args: &[String]) -> i32 {
             2
         }
     }
-}
-
-pub(super) fn op(c: &Call) -> Option<i32> {
-    if c.op != "ledger-grown" {
-        return None;
-    }
-    let Some(f) = c.words.first() else {
-        eprintln!("fleet-bench: store: ledger-grown needs FILE");
-        return Some(1);
-    };
-    Some(check(&io::text(Path::new(f)), &launches::files()))
 }
 
 #[cfg(test)]

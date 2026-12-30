@@ -3,6 +3,7 @@
 use super::reg::{self, chars, marker, Live};
 use super::Env;
 use fleet_base::json::{self, Value};
+use super::{file, Env};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -72,7 +73,7 @@ fn scope(env: &Env, key: &str) -> Vec<Value> {
             .and_then(|r| r.tracker(key)?.get("repo")?.as_str().map(str::to_string))
             .unwrap_or_default()
     };
-    let own = env.root.join(key).join("sessions.jsonl");
+    let own = file::of(&env.root, key);
     let own_empty = std::fs::metadata(&own).map_or(true, |m| m.len() == 0);
     if !repo.is_empty() && repo != key && own_empty {
         let ids = credited(key);

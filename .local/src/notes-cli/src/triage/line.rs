@@ -494,7 +494,7 @@ impl Pass {
         ];
         let out = match self.call_model("ask.md", &vars, 1, look, Some(cmd.as_slice())) {
             Ok(o) => o,
-            Err(rc) if rc == super::CALLS_RC_CAPPED => {
+            Err(rc) if rc == super::capped() => {
                 self.refuse_look("the answer call stopped at the per-call cap", text);
                 return rc;
             }

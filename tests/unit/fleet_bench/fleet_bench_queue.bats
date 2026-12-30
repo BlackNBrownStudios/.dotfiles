@@ -31,25 +31,6 @@ qstats_fixture() {
   assert_failure 2
 }
 
-@test "the scorecard's queue section tables outcomes by project and source, and says ? when agent-queue is unreadable" {
-  qstats_fixture
-  run "$SUBJECT" store scorecard-part --now "$T0" queue
-  assert_success
-  assert_line --index 0 '## Queue'
-  assert_line '- active now: queued 4, running 1'
-  assert_line '- per day: 2026-10-26 2, 2026-10-27 3'
-  assert_line '- queue 7d: 5 done (3 ok, 1 failed, 1 cancelled), 2 with a PR, 0.7/day, wait median 12m p90 2h (3 started at once), to PR median 95m; sitting: 2 can start, oldest 13h'
-  assert_line '| game | 3 | 2 | 1 | 0 | 2 | 10m | 95m |'
-  assert_line '| app | 2 | 1 | 0 | 1 | 0 | 30m | - |'
-  assert_line '| shepherd | 1 | 0 | 0 | 1 | 0 | - | - |'
-  rm "$QSTATS"
-  run "$SUBJECT" store scorecard-part --now "$T0" queue
-  assert_success
-  assert_output --partial '- queue 7d: ? (`agent-queue stats` unreadable)'
-  run "$SUBJECT" queue
-  assert_failure 1
-}
-
 @test "queue reads the real agent-queue's store: an item done with a PR counts as one" {
   sandbox_split_tool agent-queue
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"

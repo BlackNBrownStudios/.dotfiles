@@ -101,7 +101,7 @@ fn room(r: &Reading) -> (String, i32) {
     line(r, crate::bench::vals::kv_last(&lines, "board_days_max"))
 }
 
-/// `store room-read`: `<open> <days>`, then the room line.
+/// `<open> <days>`, then the room line (board_run.rs).
 pub(super) fn lines(cache: &Cache) -> String {
     let r = reading(cache);
     format!("{} {}\n{}\n", r.open, r.days, room(&r).0)

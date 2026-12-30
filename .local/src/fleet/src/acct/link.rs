@@ -280,35 +280,60 @@ pub fn first_run_done(c: &Ctx, name: &str, dir: &str) {
 /// first-run done and a link to each SHARED entry of main.
 pub fn link(c: &Ctx) {
     plans_store(c, false);
-    let day = clock::local_day(clock::now());
     for (name, dir) in c.accounts() {
         first_run_done(c, &name, &dir);
+    }
+    share_all(c);
+}
+
+/// Each account's link to each SHARED entry of main. Run again whenever main's entry moves to
+/// another file: an account links one hop to the file main resolved to then, so it stays there.
+/// The count of entries it could not share, each named on stderr.
+pub fn share_all(c: &Ctx) -> usize {
+    let day = clock::local_day(clock::now());
+    let mut failed = 0;
+    for (name, dir) in c.accounts() {
         if dir.is_empty() || !Path::new(&dir).is_dir() {
             continue;
         }
         for e in SHARED {
-            share(c, &name, Path::new(&dir), e, &day);
+            failed += usize::from(!share(c, &name, Path::new(&dir), e, &day));
         }
     }
+    failed
+}
+
+/// `path` (under `$HOME`) is a SHARED entry of main, the link every account home follows.
+pub fn shares(path: &str) -> bool {
+    path.strip_prefix(".claude/")
+        .is_some_and(|e| SHARED.contains(&e))
 }
 
 /// Link the account's `e` to main's: one hop to the real file, an entry in MERGE merged into
-/// main's first, and whatever the account already had parked.
-fn share(c: &Ctx, name: &str, dir: &Path, e: &str, day: &str) {
+/// main's first, and whatever the account already had parked. False when the account's entry
+/// is not left on main's.
+fn share(c: &Ctx, name: &str, dir: &Path, e: &str, day: &str) -> bool {
     let from = c.main_dir.join(e);
     if !from.exists() {
-        return;
+        return true;
     }
     // One hop to the real file: Claude Code follows a single symlink and renames a temp file over
     // its target, so linking to a stow link would replace that link.
-    let Some(src) = readlink_f(&from) else { return };
+    let Some(src) = readlink_f(&from) else {
+        return true;
+    };
     let dst = dir.join(e);
     if is_link(&dst) && readlink_f(&dst).as_deref() == Some(src.as_path()) {
         // Already shares main's entry; repoint a two-hop link at the real file.
         if fs::read_link(&dst).ok().as_deref() != Some(src.as_path()) {
-            let _ = link_over(&src, &dst);
+            if let Err(err) = link_over(&src, &dst) {
+                eprintln!(
+                    "claude-acct: {name}: cannot repoint {}: {err}",
+                    dst.display()
+                );
+            }
         }
-        return;
+        return true;
     }
     if MERGE.contains(&e) && dst.is_dir() && !is_link(&dst) {
         for k in fs::read_dir(&dst).into_iter().flatten().flatten() {
@@ -320,11 +345,13 @@ fn share(c: &Ctx, name: &str, dir: &Path, e: &str, day: &str) {
         let _ = fs::remove_dir(&dst); // anything left (a name clash) is parked below
     }
     if present(&dst) && !park(name, dir, e, day) {
-        return;
+        return false;
     }
     if let Err(err) = symlink(&src, &dst) {
         eprintln!("claude-acct: {name}: cannot link {}: {err}", dst.display());
+        return false;
     }
+    true
 }
 
 /// Never delete what an account already had: move its `e` to `.pre-share-<day>/` for a manual
@@ -513,6 +540,40 @@ mod tests {
             fs::read_to_string(alt.join(".claude.json")).unwrap(),
             "{\"hasCompletedOnboarding\": true}\n"
         );
+    }
+
+    #[test]
+    fn share_all_follows_main_to_its_new_file_and_shares_names_only_shared_entries() {
+        let s = Scratch::new("share-moved");
+        let c = ctx(&s.0);
+        let alt = s.0.join("h/.claude-alt");
+        write(
+            &c.accounts_file,
+            &format!("main -\nalt {}\n", alt.display()),
+        );
+        write(&s.0.join("core.json"), "core");
+        write(&s.0.join("fleet.json"), "fleet");
+        fs::create_dir_all(&c.main_dir).unwrap();
+        fs::create_dir_all(&alt).unwrap();
+        let main = c.main_dir.join("settings.json");
+        symlink(s.0.join("core.json"), &main).unwrap();
+        share_all(&c);
+        // a deploy relinks main's settings to another file
+        link_over(&s.0.join("fleet.json"), &main).unwrap();
+        share_all(&c);
+        assert_eq!(
+            fs::read_link(alt.join("settings.json")).unwrap(),
+            s.0.join("fleet.json")
+        );
+        assert!(
+            !alt.join(".claude.json").exists(),
+            "share_all marks no first run"
+        );
+        assert!(shares(".claude/settings.json"));
+        assert!(shares(".claude/hooks"));
+        assert!(!shares(".claude/hooks/x.sh"));
+        assert!(!shares(".claude/fleet/settings.json"));
+        assert!(!shares(".config/settings.json"));
     }
 
     #[test]

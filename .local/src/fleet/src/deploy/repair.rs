@@ -308,38 +308,36 @@ impl State {
         self.fail()
     }
 
-    /// The repair of every finding, in order.
-    pub fn apply_all(&mut self) {
+    /// The repair of every finding, in order. True when one moved a SHARED entry of `~/.claude`
+    /// (a link row relinking settings.json): the account homes link one hop to the file main
+    /// resolved to when they were shared, so the caller re-shares them (ar-12446).
+    pub fn apply_all(&mut self) -> bool {
+        let mut reshare = false;
         for f in self.findings.clone() {
             let dir = self.dir_of(&f.owner);
             let src = self.src_of(&dir, &f.path);
-            match f.status {
+            let moved = match f.status {
                 "FOLDED" => {
                     let repo = self.fold_repo.get(&f.path).cloned().unwrap_or_default();
-                    self.unfold(&f.path, &repo);
+                    self.unfold(&f.path, &repo)
                 }
-                "MIRROR" => {
-                    self.convert(&f.phys, &src, &f.path);
+                "MIRROR" => self.convert(&f.phys, &src, &f.path),
+                "MISSING" => self.attach(&f.phys, &src, &f.path),
+                "ABSLINK" | "MISLINKED" => self.relink(&f.phys, &src, &f.path),
+                "STALE" => self.prune(&f.phys, &f.path),
+                "RUNTIME" => self.move_runtime(&f.path, &dir),
+                "UNBUILT" => {
+                    println!(
+                        "  unbuilt   ~/{}: only a build makes it run (dotfiles-autopull --now)",
+                        f.path
+                    );
+                    false
                 }
-                "MISSING" => {
-                    self.attach(&f.phys, &src, &f.path);
-                }
-                "ABSLINK" | "MISLINKED" => {
-                    self.relink(&f.phys, &src, &f.path);
-                }
-                "STALE" => {
-                    self.prune(&f.phys, &f.path);
-                }
-                "RUNTIME" => {
-                    self.move_runtime(&f.path, &dir);
-                }
-                "UNBUILT" => println!(
-                    "  unbuilt   ~/{}: only a build makes it run (dotfiles-autopull --now)",
-                    f.path
-                ),
-                _ => {}
-            }
+                _ => false,
+            };
+            reshare |= moved && crate::acct::link::shares(&f.path);
         }
+        reshare
     }
 }
 

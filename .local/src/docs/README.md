@@ -20,7 +20,7 @@ The front door to the agentic system is `~/.config/agentctl/ARCHITECTURE.md`: th
 | [layout.md](layout.md) | Where code, tooling, config, tests and docs go in a repo; `repo-layout-check` checks it |
 | [lifecycle.md](lifecycle.md) | Which step a piece of work is at, from idea to verified, and each step's template and check |
 | [machine-mode.md](machine-mode.md) | How much of the workstation background work may use, in four modes |
-| [planning.md](planning.md) | What every plan answers, per project type; `plan-standard.sh` checks only its Epic, Phases, Chain and Owners rules |
+| [planning.md](planning.md) | What every plan answers, per project type; `agent-queue plan-standard` checks only its Epic, Phases, Chain and Owners rules |
 | [priority.md](priority.md) | The four priority words, every scale that keeps its own field, and what is critical per system |
 | [release.md](release.md) | What every release is held to across repos: gates, tags and versions, proof of live, rollback, who takes each public step, per store |
 | [roles.md](roles.md) | What a role must have before another model may take it: a rung, a checker, a rating, a score, cross-family review, safe routes |

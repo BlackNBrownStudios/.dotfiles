@@ -14,8 +14,8 @@ use fleet_base::ere::{digits, Ere};
 use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 
-/// `row:<id>` when board row `row` (project:id) is open, waits on a gate (`gated_re`, plan-phases.sh
-/// BOARD_GATED_RE) and names PR `n` of `repo` (owner/repo, lowercased) in its text or details, as
+/// `row:<id>` when board row `row` (project:id) is open, waits on a gate (`gated_re`,
+/// planlinks::BOARD_GATED_RE) and names PR `n` of `repo` (owner/repo, lowercased) in its text or details, as
 /// `<owner/repo>#<n>`, `<repo>#<n>` or its `.../<owner/repo>/pull/<n>` URL. A row gated
 /// `pr/<owner>/<repo>/<n>` waits on that PR, so it owns nothing. agent-queue return --gate un-starts
 /// the row behind its gate, and a row that names the PR owns it until a run of it lands the PR.

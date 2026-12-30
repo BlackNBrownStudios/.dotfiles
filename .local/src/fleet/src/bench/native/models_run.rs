@@ -1,9 +1,5 @@
 //! `fleet-bench models [--by class,role,lane] [--json]` and `fleet-bench effect <T | owner/repo#N>
-//! [--days N] [--compare C] [--json]`, with the gathers they and the scorecard share:
-//!
-//! - `models-read --now T [--by LIST] [--read-cache DIR]`: models_json's object, one line; exit 1
-//!   when the queue, the outcomes or the run-type profiles cannot be read (lib/trainee.sh's pairs).
-//! - `models-section --now T [--by LIST] [--read-cache DIR]`: the scorecard's "## Models" section.
+//! [--days N] [--compare C] [--json]`, with the gathers they share.
 //!
 //! The counting is `bench::models` (store `models-json`, `unrecorded-kpi`); this is
 //! what feeds it: the done items cut to what the report reads, the newest outcome rows, the CI rows,

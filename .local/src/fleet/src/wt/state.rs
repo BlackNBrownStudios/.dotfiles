@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 pub const GC_STATES: [&str; 5] = ["landed", "husk", "claimed", "held", "not-a-worktree"];
 
 /// The panel name wt's bash warns under (panel-lib.sh's PANEL_NAME for worktree.sh).
-const PANEL: &str = "worktree";
+pub(crate) const PANEL: &str = "worktree";
 
 /// The server `$TMUX` points at, by name (`default` outside tmux).
 pub fn current_server() -> String {
@@ -33,7 +33,7 @@ fn wt_server() -> Option<String> {
 }
 
 /// A tmux command on `server`, or on wt's own (`WT_SERVER`, else `$TMUX`'s) when None.
-fn tmux(server: Option<&str>) -> Command {
+pub(crate) fn tmux(server: Option<&str>) -> Command {
     let mut c = Command::new("tmux");
     if let Some(s) = server.map(str::to_string).or_else(wt_server) {
         c.args(["-L", &s]);
@@ -319,7 +319,7 @@ pub fn occupied_reason(path: &str) -> Option<String> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    if slot_claimed(&slot) {
+    if super::slots::slot_claimed(&slot) {
         return Some("a wt new is preparing it".into());
     }
     if pane_inside(path) {

@@ -8,6 +8,7 @@
 //! Plans: `$XDG_CACHE_HOME/sessions/plans.tsv`, the titles of the plans store, for `plans`.
 //! Agent axis only: nothing here touches ~/.notes/captures.
 
+pub mod file;
 mod index;
 mod list;
 mod plans;

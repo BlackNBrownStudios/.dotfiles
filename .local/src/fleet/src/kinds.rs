@@ -1,6 +1,5 @@
-//! kinds.json: which kinds a trainee is offered. One rule, read by dispatch (the trainee gate,
-//! trainee_gate.rs) and by fleet-bench's nearest-promotion line, so the scorecard never names
-//! a pair the floor cannot feed.
+//! kinds.json: which kinds a trainee is offered, read by dispatch (the trainee gate,
+//! trainee_gate.rs).
 
 use fleet_base::json::{self, Value};
 

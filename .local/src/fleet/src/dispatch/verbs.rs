@@ -30,6 +30,8 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("kit", crate::dispatch::worker::kit),
     // This machine's memory as a start reads it, which the probe asks each worker for (mem).
     ("mem", crate::dispatch::mem::verb),
+    // The CPU busy and 15-min load the same probe asks each machine for (load::cpu_read).
+    ("cpu-read", crate::dispatch::load::cpu_read_verb),
     ("harness-ready", crate::dispatch::ready::harness_ready),
     ("harness-prep", crate::dispatch::ready::harness_prep),
     ("lane-sandbox", crate::dispatch::ready::lane_sandbox),

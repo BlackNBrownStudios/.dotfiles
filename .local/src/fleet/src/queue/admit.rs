@@ -332,12 +332,18 @@ pub fn job_keep_gates(mode: &str, pulled: bool, after_rows: &str) -> Result<(), 
     Ok(())
 }
 
+/// Whether `slug` is agent-land's After deploy: step (`after-deploy-<pr>-...`), not the `-fix` session a failed run of
+/// one files (settleafter.rs job_fix).
+pub fn deploy_step(slug: &str) -> bool {
+    slug.starts_with("after-deploy-") && !slug.ends_with("-fix")
+}
+
 /// An `after-deploy-<pr>-...` slug is agent-land's After deploy: step, which goes in only as a deploy-step job: as a
 /// session it took a slot for one command, and three oneshot ones filed before the deploy-cmd gate (ar-12004) still held
 /// or took a session slot on 2026-12-29 (ar-12015). Exempt: the `-fix` session reap files with a failed job's output
 /// (settleafter.rs job_fix).
 pub fn deploy_job(slug: &str, mode: &str) -> Result<(), String> {
-    if !slug.starts_with("after-deploy-") || slug.ends_with("-fix") || mode == "job" {
+    if !deploy_step(slug) || mode == "job" {
         return Ok(());
     }
     Err(format!(

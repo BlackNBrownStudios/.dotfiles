@@ -30,7 +30,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       (the PR the item works, recorded as its pr:) or a plan phase (a first line "P4 of <plan>") another active item already has; set refuses
       a cause: tag, plan= and phases= the same way, and never a pr= (agent-land records the PR it merged). A `validate` item reviews its author's PR and owns none.
       --mode job --run "<runner> [args]" queues no session: a dispatch pass runs `agentctl start <runner> -- <args>` (no model) once no hold stands
-      (at:, night, after:, hold:), and reap closes the item on that run's own outcome word (fleet-dispatch reap_jobs, QUEUE.md "Job items"). --run is required with --mode job and refused without it. An after-deploy-<pr>-... slug (agent-land's After deploy: step) goes in only as --mode job; its failed run's -fix session is the exception (admit.rs deploy_job).
+      (at:, night, after:, hold:), and reap closes the item on that run's own outcome word (fleet-dispatch reap_jobs, QUEUE.md "Job items"). --run is required with --mode job and refused without it. An after-deploy-<pr>-... slug (agent-land's After deploy: step) goes in only as --mode job; its failed run's -fix session is the exception (admit.rs deploy_job). One that ran, whatever it ended, is not added again without --repeat (addcheck.rs finished).
       --takes names further open rows, of either owner, that the item's landing closes and no other item may work: the item's `takes:`, in a plan phase's `takes <row-id>` words
       (takes.rs takes_resolve, mark_row starts each, return un-starts them, the owners op sees them). set <slug> takes=<id>[,...] changes it.
       --row names the open agent board row this --running item works on: see src/queue/storyfile.rs link_row. Without --running it queues
@@ -107,6 +107,10 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       (its plan's other phases only; an after: set by hand stays; no line with its id keeps phases:, said). show and the move to running do the same for one item; fleet-dispatch reap runs --all
   plan-tick <plan> <proof> --phase <words> [--dry-run]   tick one `## Phases` box of a session's own plan (agent-land --plan --phase) and put (<proof>) after it: the line those words start, or
       the one with the same P<n> label. A phase a queue item runs is ticked by its close (move done --status ok), never here. Exit 0 ticked (or already with this PR), 3 ticked otherwise or deferred, 4 no one line names it, 1 not written
+  plan-standard   the Claude hook (UserPromptSubmit in plan mode, PreToolUse on ExitPlanMode and on an edit of a plan file) that holds a plan to
+      ~/.local/src/docs/planning.md: the hook JSON on stdin, a deny naming each gap on stdout (planstandard.rs)
+  plan-approved   the Claude hook on an approved ExitPlanMode: a line in the plans store's approved.jsonl, the chain of a plan with more than
+      one open phase filed (add --plan), an epic: new proposed (planapproved.rs)
   gate [--json] (--all | <tag>...)   each board gate tag clear, pending (why) or dead; exit 3 unless all clear.
       Board forms: after/<row-id> at/[<YYYY-MM-DD>/]<HHMM> rbw/<folder>/<name> ask/<id>[/<option>...] pr/<owner>/<repo>/<N>
       hold/<resource> nightly/<repo>[/<YYYY-MM-DD>]; an at/ in neither form (a date-only at/2026-12-31) is dead, so dispatch holds its row (ar-10069); any other tag is "none". --all: every gate tag on the board's open rows

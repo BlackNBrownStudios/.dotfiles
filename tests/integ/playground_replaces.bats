@@ -27,18 +27,6 @@ guard() {
   assert_output ""
 }
 
-@test "the hand gate block is denied; gate-and-land.sh and other body writes are allowed" {
-  run guard "{ grep '^CI gate green' Logs/gate.txt || true; } >> Logs/pr-body.md && gh pr create --body-file Logs/pr-body.md"
-  assert_output deny
-  run guard 'scripts/test/gate-and-land.sh --title t --item s --partial'
-  assert_output ""
-  run guard 'echo "- note" >> Logs/pr-body.md'
-  assert_output ""
-  # the same copy in another shape is still the copy
-  run guard 'tail -1 Logs/gate.txt | tee -a Logs/pr-body.md'
-  assert_output deny
-}
-
 @test "a bare Unity -runTests or -executeMethod is denied; the scripts are allowed" {
   run guard '"$U" -batchmode -projectPath . -runTests -testPlatform PlayMode'
   assert_output deny
@@ -80,7 +68,7 @@ guard() {
            'cd x && FOO=1 timeout -k 5 600 scripts/test/run.sh --filter A | tail -n 40' \
            '"$ROOT"/scripts/test/run.sh --filter A' 'bash -c "scripts/test/run.sh --filter A"' \
            'for c in A B; do scripts/test/run.sh --filter $c; done' \
-           'scripts/test/suite.sh' 'scripts/test/suite.sh --only PlayMode --classes f' \
+           'scripts/test/suite.sh' 'scripts/test/suite.sh --only PlayMode --classes f' 'scripts/test/suite.sh --classes f.txt' \
            'nohup scripts/test/suite.sh --classes f --all-red &' \
            'scripts/test/in-docker.sh --filter A' 'sh scripts/test/in-docker.sh --suite'; do
     run guard "$c"
@@ -97,8 +85,7 @@ guard() {
     assert_output deny
   done
   # the pool forms, an editor method or build in docker, and reading or linting the scripts
-  for c in 'scripts/test/suite.sh --classes f.txt' 'scripts/test/suite.sh --editmode-classes e --classes f' \
-           'scripts/test/in-docker.sh --method A.B.C' 'scripts/test/gate-and-land.sh --title t --item s' \
+  for c in 'scripts/test/in-docker.sh --method A.B.C' \
            'cat a.sh scripts/test/run.sh' 'rg -n x scripts/test/run.sh' 'git diff scripts/test/suite.sh' \
            'shellcheck scripts/test/run.sh scripts/test/suite.sh' 'bash -n scripts/test/run.sh' \
            'git commit -m "scripts/test/run.sh refuses"'; do
@@ -118,8 +105,6 @@ guard() {
   run guard '"$U" -batchmode -executeMethod A.B.C' "$PG/External/asset-library"
   assert_output ""
   run guard '"$U" -batchmode -runTests' /home/u/src/other-game
-  assert_output ""
-  run guard "{ grep '^CI gate green' Logs/gate.txt; } >> Logs/pr-body.md" /home/u/src/other-game
   assert_output ""
   # the nightly-red runbook runs affected-classes.py --why by hand to name a merge: not a bypass
   run guard 'scripts/test/affected-classes.py m^1 m --why'

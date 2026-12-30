@@ -1,4 +1,5 @@
 #!/bin/sh
-# kblab's tests/comment_author.rs: records each `comment` call and the session id it saw.
-[ "$1" = comment ] && echo "sid=$CLAUDE_CODE_SESSION_ID argv=$*" >>"$RAN"
+# kblab's tests/comment_author.rs and cancel_author.rs: records each `comment` and `drop` call with
+# the two ids agent-queue names its caller by (agent_core::caller::who).
+case "$1" in comment | drop) echo "sid=$CLAUDE_CODE_SESSION_ID item=$AGENT_QUEUE_ITEM argv=$*" >>"$RAN" ;; esac
 exit 0

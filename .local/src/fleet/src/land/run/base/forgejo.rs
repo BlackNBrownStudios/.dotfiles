@@ -137,11 +137,12 @@ fn a_merge_up_that_conflicts_exits_3_with_nothing_pushed() {
     let s = Script::new();
     s.on(AHEAD, 1, "", "").on(TRIAL, 1, "", "");
     s.on(MERGE, 1, "", "CONFLICT (content)").ok(ABORT, "");
+    s.ok("git diff --name-only --diff-filter=U", "f");
     s.ok(FAILED, "");
     let mut l = forgejo(&s, LOOSE, &[2]);
     assert_eq!(land(&mut l), Err(Stop::Exit(EX_CONFLICT)));
     assert_eq!(
-        s.count(&format!("{FAILED} --from - --item  --pr  --why conflict: ")),
+        s.count(&format!("{FAILED} --from - --item  --pr  --why conflict: behind origin/main by 2 and merging it conflicts in f --")),
         1
     );
     assert_eq!((s.count(MERGE), s.count(ABORT)), (1, 1));

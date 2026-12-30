@@ -16,6 +16,7 @@ use crate::env_set;
 use crate::outcome_rows::{DAY, NAME};
 use crate::outcomes;
 use crate::session_outcomes::env::Env;
+use crate::session_registry::file;
 use agent_core::files;
 use fleet_base::call;
 use fleet_base::clock;
@@ -141,8 +142,7 @@ fn scan(env: &Env, lessons: &[Lesson], days: i64) -> Result<usize, String> {
 /// one bad line never ends the night's scan; text that is not JSON still fails it, since the rows after
 /// it in that file would be lost unseen.
 pub(super) fn registry(sessions: &Path) -> Result<Vec<Value>, String> {
-    let mut files = outcomes::files(sessions)?;
-    files.retain(|f| f.ends_with("sessions.jsonl"));
+    let files = file::files(sessions, "").all()?;
     let rows = outcomes::newest_with(&files, None, |why| {
         eprintln!("{NAME} lessons: {why}: skipped");
         Ok(())

@@ -8,19 +8,13 @@
 //!   path, read with its rotations when `--by` has role and not class; outcomes outcomes_latest's rows, one per
 //!   session; sessions source_attr's `.sessions`; `--moved` ci_moved's map; a lane log, voids
 //!   or CI file that cannot be read has no rows.
-//! - `trainee-pool`: the pool and floor lines of `fleet-dispatch trainee-pool`, read on stdin; exits 1
-//!   with nothing printed when it has no floor.
-//! - `nearest-promotion --kinds FILE`: the scorecard's nearest-promotion line, from `model-lane score
-//!   --dry`'s output on stdin; a class whose kind FILE (kinds.json) bars to trainees is skipped.
-//! - `trainee-pairs`: the rows of trainee_section's table, from models `--by lane` on stdin; exits 1
-//!   with nothing printed when no pair ran in lane trainee.
 //! - `unrecorded-kpi --wide FILE`: unrecorded_model_share's object, from the 7d models report on
 //!   stdin (nothing on empty stdin) and the 28d one in `--wide` (an empty file reads its 28d value
 //!   null).
 //! - `mode-annotate --run-types FILE --mode M`: the models stream on stdin, each item tagged with whether the
 //!   mode takes it.
 
-use super::{flags_only, moved, need, print, stdin_value, text_of, whole, Fail};
+use super::{flags_only, moved, need, print, text_of, whole, Fail};
 use crate::bench::{board, live, models, unrecorded};
 use crate::calls;
 use crate::runtypes::RunTypes;
@@ -32,17 +26,9 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 /// The ops this file answers.
-const OPS: [&str; 6] = [
-    "models-json",
-    "trainee-pool",
-    "nearest-promotion",
-    "trainee-pairs",
-    "unrecorded-kpi",
-    "mode-annotate",
-];
+const OPS: [&str; 3] = ["models-json", "unrecorded-kpi", "mode-annotate"];
 
-/// The models op's exit code (the trainee ops exit 1 with nothing to print), or None for an op
-/// that is not one of these.
+/// The models op's exit code, or None for an op that is not one of these.
 pub(super) fn op(c: &Call) -> Option<Result<i32, Fail>> {
     OPS.contains(&c.op.as_str()).then(|| run(c))
 }
@@ -50,22 +36,6 @@ pub(super) fn op(c: &Call) -> Option<Result<i32, Fail>> {
 fn run(c: &Call) -> Result<i32, Fail> {
     match c.op.as_str() {
         "models-json" => json_op(c)?,
-        "trainee-pool" => {
-            flags_only(c, &[])?;
-            return text_exit(models::trainee_pool(&stdin_value()?));
-        }
-        "nearest-promotion" => {
-            flags_only(c, &["--kinds"])?;
-            let kinds = crate::kinds::read_kinds(need(c, "--kinds")?);
-            print(&crate::bench::promotion::nearest_promotion(
-                &text_of(None)?,
-                kinds.as_deref(),
-            ))?;
-        }
-        "trainee-pairs" => {
-            flags_only(c, &[])?;
-            return text_exit(models::trainee_pairs(&stdin_value()?).map_err(Fail::Read)?);
-        }
         "unrecorded-kpi" => unrecorded_op(c)?,
         "mode-annotate" => {
             flags_only(c, &["--run-types", "--mode"])?;
@@ -227,13 +197,5 @@ fn unrecorded_op(c: &Call) -> Result<(), Fail> {
             print(&(unrecorded::unrecorded_share(&j, &wide).to_json() + "\n"))
         }
         None => Ok(()),
-    }
-}
-
-/// A trainee op's text, or exit 1 and nothing when it has none.
-fn text_exit(t: Option<String>) -> Result<i32, Fail> {
-    match t {
-        Some(t) => print(&t).map(|()| 0),
-        None => Ok(1),
     }
 }

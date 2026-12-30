@@ -2,7 +2,6 @@
 //! merged PR into pr-ci.jsonl, sections reports what each repo section cost. The counting is
 //! `bench::review`'s; this gathers what it reads: the PR store, the run ledger, each PR's view (gh
 //! through forge-pr, a Forgejo PR through its API in this process) and its merge commit's paths.
-//! The op `sections-section` serves the scorecard bash that still reads it.
 
 use super::{conf, io};
 use crate::ask::sys::{run, Opt};

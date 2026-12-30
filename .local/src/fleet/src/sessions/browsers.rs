@@ -76,7 +76,7 @@ pub fn profile_of(cmdline: &[u8]) -> Option<String> {
     profile
 }
 
-fn mtime(p: &Path) -> Option<i64> {
+pub(crate) fn mtime(p: &Path) -> Option<i64> {
     let t = std::fs::metadata(p).ok()?.modified().ok()?;
     Some(match t.duration_since(UNIX_EPOCH) {
         Ok(d) => d.as_secs() as i64,

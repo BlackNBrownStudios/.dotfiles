@@ -110,7 +110,7 @@ fn host_share(t: &Table, name: &str) -> i64 {
         return 0;
     };
     let mut f = probe.split_whitespace();
-    let (load, cores) = (f.next().unwrap_or("0"), f.next().unwrap_or("1"));
+    let cores = f.nth(1).unwrap_or("1");
     let word = |n| t.room_word(name, n).parse::<i64>().unwrap_or(0);
     let (slots, free) = (word(0), t.free(name));
     let unseen = num(t.room_word(name, 1)) + (slots - free) as f64;
@@ -121,7 +121,7 @@ fn host_share(t: &Table, name: &str) -> i64 {
     };
     let cores = t.agent_cores(name).map_or(num(cores), |n| n as f64);
     let booked = t.booking(name).0.f();
-    room_share(share, num(load), cores, booked, unseen, t)
+    room_share(share, num(&t.judged_load(name).0), cores, booked, unseen, t)
 }
 
 impl Placer {
@@ -725,6 +725,27 @@ pub(super) mod tests {
             p.own_checkout_why().unwrap(),
             "this machine has no checkout of o/other, whose open PR #49 it is stacked on"
         );
+    }
+
+    #[test]
+    fn a_machine_is_judged_by_the_cores_busy_not_its_blocked_threads() {
+        let mut p = placer("{}");
+        // Load 20 is over the 0.7 pace, but 4.0 cores are busy and the 15-min load (3.0) is within it.
+        p.t.set("probe", "w1", "20 24 1 60 0 1 55.0 1 2 4.0 3.0");
+        assert_eq!(host_share(&p.t, "w1"), 50);
+        assert_eq!(p.t.why("w1", 1), None);
+        // NEGATIVE CONTROL: cores busy over the pace give no room, and so do blocked threads that
+        // have held for 15 minutes (no spike), and a worker that reports no busy reading.
+        for probe in [
+            "20 24 1 60 0 1 55.0 1 2 30.0 3.0",
+            "20 24 1 60 0 1 55.0 1 2 4.0 19.0",
+            "20 24 1 60 0 1 55.0 1 2 - 3.0",
+            "20 24 1 60 0 1 55.0 1 2",
+        ] {
+            p.t.set("probe", "w1", probe);
+            assert_eq!(host_share(&p.t, "w1"), 0, "{probe}");
+            assert!(p.t.why("w1", 1).is_some(), "{probe}");
+        }
     }
 
     #[test]

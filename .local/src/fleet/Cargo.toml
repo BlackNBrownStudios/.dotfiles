@@ -93,6 +93,11 @@ path = "src/bin/sessions.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "fleet-triage"
+path = "src/bin/fleet-triage.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-sessions"
 path = "src/bin/fleet-sessions.rs"
 required-features = ["front"]
@@ -170,6 +175,11 @@ required-features = ["front"]
 [[bin]]
 name = "agentctl-docs-cleanup"
 path = "src/bin/agentctl-docs-cleanup.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agentctl"
+path = "src/bin/agentctl.rs"
 required-features = ["front"]
 
 [[bin]]

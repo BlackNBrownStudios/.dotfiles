@@ -95,6 +95,11 @@ pub fn url_owner(url: &str, forge: Forge) -> Option<&str> {
 /// The owner of DIR's origin on `forge`, None with no origin or one on another forge.
 pub fn origin_owner(dir: &str, forge: Forge) -> Option<String> {
     let out = fleet_base::output(
+    url_owner(&origin_url(dir)?, forge).map(str::to_string)
+}
+/// DIR's origin URL, None with no origin.
+pub fn origin_url(dir: &str) -> Option<String> {
+    let out = fleet_base::output(
         Command::new("git")
             .args(["-C", dir, "config", "--get", "remote.origin.url"])
             .stdin(Stdio::null())
@@ -103,7 +108,7 @@ pub fn origin_owner(dir: &str, forge: Forge) -> Option<String> {
     .ok()
     .filter(|o| o.status.success())?;
     let url = String::from_utf8_lossy(&out.stdout);
-    url_owner(url.trim_end_matches('\n'), forge).map(str::to_string)
+    Some(url.trim_end_matches('\n').to_string())
 }
 
 /// The first worktree in `git worktree list --porcelain` output that has `branch` checked out.

@@ -306,8 +306,13 @@ pub fn approved(c: &Change) -> Result<String, Refused> {
             Ok(id)
         }
         Stand::No(id, said) => {
-            hold(c.item, c.of);
-            Err(Refused::Human(format!("{needs}: they answered ask {id} with \"{said}\", so it does not merge unless they change that answer (agent-ask answer {id} approve) and this landing is run again")))
+            let no = format!("{needs}: they answered ask {id} with \"{said}\", so it does not merge unless they change that answer (agent-ask answer {id} approve) and this landing is run again");
+            // Still the human's no when the hold cannot be written: the gate refuses all the same.
+            let why = match hold(c.item, c.of) {
+                Ok(()) => no,
+                Err(fault) => format!("{no}. The hold could not be recorded on {}, so dispatch may start a lander that this gate refuses again: {fault}", c.item),
+            };
+            Err(Refused::Human(why))
         }
         Stand::Waiting(id) => Err(Refused::Human(format!(
             "{needs}: ask {id} is waiting on them. {THEN}"
@@ -338,18 +343,43 @@ fn held_prs(item: &Value) -> Vec<&str> {
     prs.split_whitespace().collect()
 }
 
-/// The human said no to the PR `of`: it is theirs to merge, so dispatch starts no lander on the item
-/// (human_merges_pr).
-fn hold(item: &str, of: &str) {
-    let it = shown_item(item);
+/// What agent-queue printed, else the line saying why it failed.
+fn queue_said(r: crate::kept::Ran, verb: &str) -> Result<String, String> {
+    if r.rc == 0 {
+        Ok(r.out)
+    } else {
+        Err(format!(
+            "agent-queue {verb} failed ({}): {}",
+            r.rc,
+            lastline(&r.err)
+        ))
+    }
+}
+
+/// The `set` that holds the PR `of` on an item shown as SHOWN: an item that could not be read or
+/// parsed is an error, so a failed read never writes over the holds already on it.
+fn held(shown: Result<String, String>, of: &str) -> Result<String, String> {
+    let it = fleet_base::json::parse(&shown?)
+        .ok_or_else(|| "agent-queue show printed no item".to_string())?;
     let mut prs = held_prs(&it);
     if !prs.contains(&of) {
         prs.push(of);
     }
-    let prs = format!("held_prs={}", prs.join(" "));
-    let _ = crate::queue::TOOL
+    Ok(format!("held_prs={}", prs.join(" ")))
+}
+
+/// The human said no to the PR `of`: it is theirs to merge, so dispatch starts no lander on the item
+/// (human_merges_pr reads held_prs, which a fix-ci restamp of pr_owner leaves).
+fn hold(item: &str, of: &str) -> Result<(), String> {
+    if item.is_empty() {
+        return Ok(());
+    }
+    let show = crate::queue::TOOL.call(&["show", item, "--json"]).run();
+    let prs = held(queue_said(show, "show"), of)?;
+    let set = crate::queue::TOOL
         .call(&["set", item, "pr_owner=human", &prs])
         .run();
+    queue_said(set, "set").map(|_| ())
 }
 
 /// What `lift` sets on the item, nothing when no hold of `of` is on it. The stamp goes with the last
@@ -410,6 +440,8 @@ fn post(c: &Change) -> Result<String, String> {
     args.extend(["--context", &context, "--", c.question]);
     let r = super::TOOL.call(&args).run();
     if r.rc == 0 {
+        // The card agent-ask writes on stderr in an attended pane: a landing run by hand shows it.
+        eprint!("{}", r.err);
         return Ok(lastline(&r.out).to_string());
     }
     // agent-ask's own advice there, one ask that covers both, would leave this change with no token.
@@ -510,6 +542,36 @@ mod tests {
         assert_eq!(held("o/r#4", "agent legal-pr"), "held_prs=");
         assert_eq!(at(r#"{"pr_owner":"human"}"#), "");
         assert_eq!(at(r#"{"pr_owner":"fix","held_prs":"o/r#4"}"#), "held_prs=");
+    }
+
+    #[test]
+    fn a_hold_adds_its_pr_and_a_failed_queue_read_or_set_is_an_error() {
+        let ran = |rc: i32, out: &str, err: &str| crate::kept::Ran {
+            rc,
+            out: out.to_string(),
+            err: err.to_string(),
+        };
+        let shown = |out: &str| queue_said(ran(0, out, ""), "show");
+        assert_eq!(
+            held(shown(r#"{"held_prs":"o/r#42"}"#), "o/r#4"),
+            Ok("held_prs=o/r#42 o/r#4".to_string())
+        );
+        assert_eq!(
+            held(shown(r#"{"held_prs":"o/r#4"}"#), "o/r#4"),
+            Ok("held_prs=o/r#4".to_string())
+        );
+        assert_eq!(held(shown("{}"), "o/r#4"), Ok("held_prs=o/r#4".to_string()));
+        // A failed show writes nothing: a set from it would drop o/r#42's hold.
+        let failed = queue_said(ran(1, "", "agent-queue: store locked\n"), "show");
+        assert_eq!(
+            held(failed, "o/r#4"),
+            Err("agent-queue show failed (1): agent-queue: store locked".to_string())
+        );
+        assert!(held(shown(""), "o/r#4").is_err());
+        assert_eq!(
+            queue_said(ran(2, "", "no item x\n"), "set"),
+            Err("agent-queue set failed (2): no item x".to_string())
+        );
     }
 
     #[test]
