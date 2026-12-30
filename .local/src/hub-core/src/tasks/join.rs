@@ -19,7 +19,7 @@ use super::{Feed, Row};
 use crate::display::Shown;
 use crate::intake_review::Line;
 use crate::queue::{Candidate, Item, State};
-use agent_core::board_count::row_key;
+use agent_core::board_count::{row_key, WORKING};
 
 /// The label vocabulary of a task, one name each, as a query key (`stage:running`): the columns
 /// `tasks::Row` answers that name a label. Any other tag stays `tag:<x>`.
@@ -100,6 +100,7 @@ fn put_item(r: &mut Row, i: &Item) {
     r.plan = i.plan_label.as_ref().map(|p| p.full().to_string());
     r.cost = i.cost();
     r.unproven = i.unproven();
+    r.lands = i.lands_word(chrono::Utc::now().timestamp());
     if let Some((label, url)) = i.pr_link() {
         r.pr_ref = Some(label);
         r.pr_url = url;
@@ -179,7 +180,6 @@ fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
         state: state_of(i.state).into(),
         priority: i.priority.clone(),
         size: i.size.clone(),
-        points: i.points,
         id: i.board_row().map(|(_, id)| id.to_string()),
         row_text: i.item_text.clone(),
         stage: stage_of(i).into(),
@@ -302,9 +302,9 @@ pub const SOURCED: [&str; 3] = ["inbox", "backlog", "done"];
 /// feed's local day. None for an id that is no stage.
 pub fn preset(stage: &str, today: &str) -> Option<String> {
     Some(match stage {
-        // The agent rows nothing has picked up (`Totals::board`'s `not_started`), one that cannot
-        // start yet included; never one a `run:` marker says is doing with no live item behind it.
-        "backlog" => "stage:backlog owner:agent -state:doing".to_string(),
+        // The agent rows with no queue item, one that cannot start yet included; never one its
+        // sheet marks as worked with no live item behind it.
+        "backlog" => format!("stage:backlog owner:agent -state:{WORKING}"),
         "done" => format!("stage:done closed:{today}"),
         "active" => ACTIVE.map(|s| format!("stage:{s}")).join(" "),
         s if PRESET_STAGES.contains(&s) => format!("stage:{s}"),
@@ -742,10 +742,10 @@ mod tests {
         let f = feed(vec![board("ar-1", "open"), board("ar-2", "open")], vec![]);
         let items = [item("a", State::Running, Some("ar-2"))];
         let rows = run(&f, &items, &[line("- x")], &[]);
-        let v = View::new::<Row>("stage:running", "all", "", "");
+        let v = View::new::<Row>("stage:running", "", "", "");
         let keys: Vec<String> = v.apply(&rows).iter().map(|r| r.key()).collect();
         assert_eq!(keys, ["ar-2"]);
-        let v = View::new::<Row>("stage:inbox", "all", "", "");
+        let v = View::new::<Row>("stage:inbox", "", "", "");
         assert_eq!(v.apply(&rows).len(), 1);
     }
 

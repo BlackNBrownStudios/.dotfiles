@@ -4,7 +4,8 @@
 //! a null no source explained is `unread:` and names the reader, so a cannot never looks like a
 //! broken probe.
 
-use super::kpi::{put, Obj};
+use super::kpi::Obj;
+use crate::json::put_key as put;
 use crate::json::Value;
 
 /// A window's value, or why it has none.

@@ -114,7 +114,7 @@ fn due(
     if !rel.at("due").truthy() || !on.truthy() {
         return None;
     }
-    let app = || scope::field(reg, &row.at("name").text(), "type") == "app";
+    let app = || reg.field(&row.at("name").text(), "type") == "app";
     let by = match owner {
         Owner::Sheet => "cadence",
         Owner::Tag

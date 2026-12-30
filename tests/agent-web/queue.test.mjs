@@ -57,14 +57,14 @@ const settle = () => new Promise((r) => setImmediate(r));
 // the state it feeds. A state the one table lists opens it under its chip (`flow::STATE_TABLE`).
 // A hub_core::display::Shown as it serializes; the page reads each through shownFull.
 const sh = (role, text) => ({ role, text });
-const node = (key, label, o = {}) => ({ key, label: sh("name", label), count: "4", subs: [], hot: false, stopped: false, to: null, table: null, stop: null, facts: [], problems_n: 0, problems: [], moves: [], said: [], ...o });
-const link = (key, from, to, o = {}) => ({ key, label: sh("name", key), from, to, path: `${from} -> ${to}`, owner: "", count: 5, state: "on", hold: key, switch: "hold", stop: null, held: null, hot: false, facts: [], problems_n: 0, problems: [], said: [], ...o });
+const node = (key, label, o = {}) => ({ key, label: sh("name", label), count: "4", subs: [], hot: false, stopped: false, tone: "plain", word: "ok", to: null, table: null, stop: null, facts: [], problems_n: 0, problems: [], moves: [], said: [], ...o });
+const link = (key, from, to, o = {}) => ({ key, label: sh("name", key), from, to, path: `${from} -> ${to}`, owner: "", count: 5, state: "on", tone: "plain", word: "on", hold: key, switch: "hold", stop: null, held: null, hot: false, facts: [], problems_n: 0, problems: [], said: [], ...o });
 const HELD = "held by human since Dec 01 10:00 until Dec 01 14:00: verify (kblab hold release dispatch)";
 const state = (chip) => ({ tab: "flow", state: chip, section: "state" });
 const nodes = (over = {}) => [
   node("inbox", "inbox", { count: "1", table: { tab: "flow", state: "", section: "inbox" } }),
-  node("backlog", "agent board", { count: "312", to: { tab: "tasks", state: "agents", section: "" }, table: { tab: "flow", state: "", section: "candidates" } }),
-  node("queued", "up next", { count: "272", hot: true, subs: [{ text: sh("note", "past bound"), to: null, hot: true }, { text: sh("note", "23 ready"), to: null, hot: false }], facts: [{ label: sh("chip", "Age"), value: sh("note", "p90 23m, oldest 23m, limit 7h") }, { label: sh("chip", "Wait median"), value: sh("note", "12m") }], table: state("ready") }),
+  node("backlog", "agent board", { count: "312", to: { tab: "tasks", state: "open", section: "" }, table: { tab: "flow", state: "", section: "candidates" } }),
+  node("queued", "up next", { count: "272", hot: true, tone: "warn", word: "past bound", subs: [{ text: sh("note", "past bound"), to: null, hot: true }, { text: sh("note", "23 ready"), to: null, hot: false }], facts: [{ label: sh("chip", "Age"), value: sh("note", "p90 23m, oldest 23m, limit 7h") }, { label: sh("chip", "Wait median"), value: sh("note", "12m") }], table: state("ready") }),
   node("running", "running", { count: "9", subs: [{ text: sh("note", "7 parked"), to: { tab: "flow", state: "running", section: "state" }, hot: false }], problems_n: 11, problems: [{ time: "01:16", subject: sh("name", "ucp-412"), kind: "failed", n: 1, why: sh("note", "died"), text: sh("note", "01:16 ucp-412 failed died"), item: "ucp-412" }, { time: "00:01", subject: sh("name", "a line"), kind: "refused", n: 1, why: sh("note", "no"), text: sh("note", "00:01 a line refused no"), item: null }],
     moves: [{ id: "requeue", kind: "loop", label: sh("name", "requeue"), count: 64, path: "running -> up next", to: "queued", switch: "dispatch", held: true },
       { id: "ask", kind: "loop", label: sh("name", "ask"), count: 2, path: "running -> up next", to: "queued", switch: null, held: false }], table: state("running") }),
@@ -74,7 +74,7 @@ const nodes = (over = {}) => [
 const links = (over = {}) => [
   link("intake", "want", "backlog", { count: 520 }),
   link("promote", "backlog", "queued", { count: 98 }),
-  link("dispatch", "queued", "running", { count: 660, state: "held", switch: "release", stop: sh("note", HELD), held: { resource: "dispatch", by: "human", can_release: true }, owner: "fleet-dispatch", facts: [{ label: sh("chip", "Passes, last hour"), value: sh("note", "14 held by slots") }] }),
+  link("dispatch", "queued", "running", { count: 660, state: "held", tone: "bad", word: "held", switch: "release", stop: sh("note", HELD), held: { resource: "dispatch", by: "human", can_release: true }, owner: "fleet-dispatch", facts: [{ label: sh("chip", "Passes, last hour"), value: sh("note", "14 held by slots") }] }),
   link("land", "review", "done", { count: 303 }),
 ].map((l) => ({ ...l, ...(over[l.key] || {}) }));
 const HEADLINE = "Bottleneck: dispatch held.";
@@ -133,21 +133,22 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
 });
 
 test("a deliberate hold reads held in grey on its link and its state, never red and never ok", () => {
-  const link = { key: "promote", state: "held", calm: true, stop: sh("note", HELD) };
-  const node = { key: "queued", stopped: false, calm: true, stop: sh("note", HELD) };
+  // The tone and word are hub-core's (`Pick::tone`, `Pick::word`); the pill draws them.
+  const link = { key: "promote", state: "held", calm: true, tone: "plain", word: "held", stop: sh("note", HELD) };
+  const node = { key: "queued", stopped: false, calm: true, tone: "plain", word: "held", stop: sh("note", HELD) };
   const js = (f, ...a) => run(`${f}(${a.map((x) => JSON.stringify(x)).join(",")})`);
-  for (const [e, isLink] of [[link, true], [node, false]]) assert.equal(js("railPill", e, isLink), js("statePill", "held", "neutral"));
+  for (const e of [link, node]) assert.equal(js("railPill", e), js("statePill", "held", "neutral"));
   assert.equal(js("railTone", link), null);
-  assert.equal(js("railPill", { ...node, calm: false, stopped: true }, false), js("statePill", "stopped", "bad"));
+  assert.equal(js("railPill", { ...node, calm: false, stopped: true, tone: "bad", word: "stopped" }), js("statePill", "stopped", "bad"));
 });
 
 test("a link a gate paused is amber and says why; held is red; on says nothing", () => {
-  const html = drawStrip(rail({ links: { dispatch: { state: "paused", switch: "hold", held: null, stop: sh("note", "load 26.5 is over its cap of 19.8") } } }), null, "dispatch");
+  const html = drawStrip(rail({ links: { dispatch: { state: "paused", tone: "warn", word: "paused", switch: "hold", held: null, stop: sh("note", "load 26.5 is over its cap of 19.8") } } }), null, "dispatch");
   assert.match(html, /class="rnode arrow hot sel" data-rail="dispatch"/);
   assert.match(html, /<button class="rsw" data-switch="dispatch"[^>]*aria-label="dispatch is paused: hold it">paused<\/button>/, "a gate pause keeps the hold switch");
   assert.match(html, /<h3 class="sec warn">dispatch/);
   // NEGATIVE CONTROL: the same link running draws neither hue nor a state word.
-  const on = drawStrip(rail({ links: { dispatch: { state: "on", switch: "hold", held: null, stop: null } } }));
+  const on = drawStrip(rail({ links: { dispatch: { state: "on", tone: "plain", word: "on", switch: "hold", held: null, stop: null } } }));
   assert.match(on, /class="rnode arrow" data-rail="dispatch"/);
   assert.doesNotMatch(on, /rsub">(held|paused)</);
 });
@@ -157,7 +158,7 @@ const flip = (key) => fire("click", { target: { id: "", dataset: {}, closest: (q
 const undo = () => fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-rail-undo]" ? {} : null) } });
 
 test("a link's switch holds its stage for Flow's own span and reason, asks first, and its toast undoes it", async () => {
-  const on = rail({ links: { dispatch: { state: "on", switch: "hold", held: null, stop: null } } });
+  const on = rail({ links: { dispatch: { state: "on", tone: "plain", word: "on", switch: "hold", held: null, stop: null } } });
   drawStrip(on);
   posted = []; prompts = []; yes = false;
   flip("dispatch");
@@ -210,7 +211,7 @@ test("a running link's panel says what gets through its hold and holds it until 
 });
 
 test("a refused switch write stays above the rail until dismissed", async () => {
-  const on = rail({ links: { dispatch: { state: "on", switch: "hold", held: null, stop: null } } });
+  const on = rail({ links: { dispatch: { state: "on", tone: "plain", word: "on", switch: "hold", held: null, stop: null } } });
   drawStrip(on);
   const real = ctx.fetch;
   ctx.fetch = async (url, o) => (url.startsWith("/api/action/") ? { ok: false, status: 409, statusText: "Conflict", text: async () => "dispatch is already held" } : real(url, o));
@@ -276,7 +277,7 @@ test("the lanes fold lists each live item's time per stage on the shared table, 
 });
 
 test("amber is a state past its bound, red one nothing can leave, and a problem alone is neither", () => {
-  const html = drawStrip(rail({ nodes: { review: { stopped: true } } }));
+  const html = drawStrip(rail({ nodes: { review: { stopped: true, tone: "bad", word: "stopped" } } }));
   assert.match(html, /class="rnode hot" data-rail="queued"/);
   assert.match(html, /class="rnode stopped" data-rail="review"/);
   assert.match(html, /class="rnode" data-rail="running"/);
@@ -369,7 +370,7 @@ test("Stats reads the stages and the lanes and none of Work's panels; Work reads
 
 // hub_core::tasks::Row's COLUMNS, in its order. The server sends them all; the page draws the
 // ones its state labels (queue.js Q_COLS, CAND_COLS; triage.js TRI_COLS), in this order.
-const QCOLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished"];
+const QCOLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "owner", "id", "version", "size", "tier", "since", "text", "profile", "tag", "rows", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished"];
 const col = (key, sort = null, next = [key, "desc"]) => ({ key, sort, next_sort: next[0], next_dir: next[1] });
 // The shape hub_core::table::Summary serializes to for the one table: no chips (the rail picks the
 // state), the two facets, every column.

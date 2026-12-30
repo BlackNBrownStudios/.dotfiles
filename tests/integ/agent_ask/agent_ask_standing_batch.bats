@@ -218,8 +218,8 @@ batch_ask() {
 
 @test "fleet-dispatch and agent-ask open a decision sheet's question with the same words" {
   local q rs
-  q="$(sed -n "s/^SHEET_Q='\(.*\)'\$/\1/p" "$REPO_ROOT/.local/src/fleet-dispatch/lib/verdicts.sh")"
-  [ -n "$q" ] || fail "verdicts.sh sets no SHEET_Q"
+  q="$(sed -n "s/^SHEET_Q='\(.*\)'\$/\1/p" "$REPO_ROOT/.local/src/fleet-dispatch/lib/sheet.sh")"
+  [ -n "$q" ] || fail "sheet.sh sets no SHEET_Q"
   rs="$(sed -n 's/^pub(crate) const SHEET_Q: &str = "\(.*\)";$/\1/p' "$REPO_ROOT/.local/src/fleet/src/ask/due.rs")"
   assert_equal "$rs" "$q"
 }

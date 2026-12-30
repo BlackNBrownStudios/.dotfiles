@@ -128,7 +128,7 @@ while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l";
     DISPATCH_CLEANUP_NOT=\(.cleanup_not | @sh)"' "$REPO_ROOT/.config/fleet-dispatch/classes.json") || return
   eval "$t3"
   export DISPATCH_T3_SKIP DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
-  echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_LOADAVG="$SANDBOX/loadavg"
   # This machine's memory as `fleet-dispatch mem` reads it: 64 GiB, 60 available, no cgroups (no k3s pods, no slice cap, no sessions).
   export DISPATCH_MEMINFO="$SANDBOX/meminfo" DISPATCH_CGROUP="$SANDBOX/cgroup"
@@ -208,15 +208,23 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   # What a start of the fleet carries: the same, then the fixture conf's model pin.
   PINNED_ENV="${LAUNCH_ENV}ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 "
   source_untraced "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"
+  # capabilities.md's reader (capability_keys), which the entry no longer sources
+  source_untraced "$REPO_ROOT/.local/lib/capabilities.sh"
   # A sandboxed launch line runs claude under the built agent-core, named by its real path.
   AGENT_CORE=$(readlink -f "$REPO_ROOT/.local/bin/agent-core")
 }
 
-# The verbs and reads that are native (fleet src/dispatch: stats.rs, covered.rs, locks.rs), by the name a case calls: each
+# The verbs and reads that are native (fleet src/dispatch: stats.rs, covered.rs, locks.rs, routerows.rs, judging.rs), by the name a case calls: each
 # runs the binary, so a stub it should meet is one on PATH and a setting it should read is exported.
 dispatch_stats() { "$REPO_ROOT/.local/bin/fleet-dispatch" stats "$@"; }
 cmd_promote() { "$REPO_ROOT/.local/bin/fleet-dispatch" promote "$@"; }
 cmd_covered() { "$REPO_ROOT/.local/bin/fleet-dispatch" covered; }
+cmd_route() { "$REPO_ROOT/.local/bin/fleet-dispatch" route "$@"; }
+# latest_verdicts -> the verdict in force on each row, a JSON line each (records.rs, the `verdicts` read).
+latest_verdicts() { "$REPO_ROOT/.local/bin/fleet-dispatch" verdicts; }
+# policy_sig -> the sig a verdict made now carries; judge <rows> -- the judge's calls for those rows (judging.rs).
+policy_sig() { dispatch_store policy-sig; }
+judge() { (walk_env; dispatch_store judge ${JUDGE_NOWAIT:+--nowait 1} <<<"$1"); }
 lock_holders() { dispatch_store runnable --want holders --active <(active_items) </dev/null; }
 
 # class_floors <requested min_live> <cleanup min_live> [game min_live] -> a classes.json mix with those
@@ -409,20 +417,15 @@ case "${args[0]}" in
         Q="${args[3]}" W="${args[5]:-}" awk -F'\t' -v OFS='\t' '
           !hit && $2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[[ \/]\]/, "- [x]", $2); sub(/ -->/, " dropped: " ENVIRON["W"] " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
-      unfile)   # unfile --why <why> <id>: the open row to $F/inbox.<project> as `(was <id>)`, then dropped `moved: inbox (<why>)`, as notes does; $F/unfile.fail refuses
-        [ ! -f "$F/unfile.fail" ] || { echo "unfile refused" >&2; exit 1; }
-        Q="${args[5]}" W="moved: inbox (${args[4]}); reopen ${args[5]} to take it back" awk -F'\t' -v OFS='\t' -v inbox="$F/inbox.$p" '
-          !hit && $2 ~ /^- \[ \]/ && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; l = $2; sub(/ *<!--.*/, "", l); print l " (was " ENVIRON["Q"] ")" >> inbox
-            sub(/^- \[ \]/, "- [x]", $2); sub(/ -->/, " dropped: " ENVIRON["W"] " -->", $2) }
-          { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
       reopen)   # reopen --why <why> <id>: the closed row back to open, its drop stamp off; the real CLI refuses it with no --why
         [ "${args[3]:-}" = --why ] || { echo "error: the following required arguments were not provided: --why <WHY>" >&2; exit 2; }
         Q="${args[5]}" awk -F'\t' -v OFS='\t' '
           !hit && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[x\]/, "- [ ]", $2); sub(/ dropped: [^>]*-->/, " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
-      owner)   # owner <id> <agent|human> [--detail LINE]...: the open row goes to that owner's rows, id kept, an #owner/ tag it
+      owner)   # owner <id> <agent|human> [--detail LINE]... ($F/owner.fail.<id> refuses it, as notes' human_door does): the open row goes to that owner's rows, id kept, an #owner/ tag it
         # carries retagged (calls.log has the details); the stub keeps each owner's rows in its own file, as the feed's lane
         Q="${args[3]}"; to="${args[4]}"; src="$F/rows.$p.$([ "$to" = agent ] && echo human || echo agent)"
+        [ ! -f "$F/owner.fail.$Q" ] || { echo "$Q: it has no capability line, so it was not moved to the human sheet" >&2; exit 1; }
         hit=$(Q="$Q" awk -F'\t' '$2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ")' "$src" 2>/dev/null | head -n 1)
         [ -n "$hit" ] || { echo "no open task $Q" >&2; exit 1; }
         printf '%s\n' "$hit" | sed -E "s,#owner/(human|agent),#owner/$to," >> "$F/rows.$p.$to"
@@ -430,8 +433,7 @@ case "${args[0]}" in
         # as notes does (rehome_items), an active queue item on the row follows it to the new owner
         agent-queue rehome "$Q" --from "$p" --board "$p" --owner "$to" >/dev/null 2>&1 || true ;;
       retire) exec "${0%/*}/notes-retire" "$f" "${args[@]:3}" ;;   # stub_notes_retire
-      tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker; $F/tag.fail.<id> refuses that row
-        [ ! -f "$F/tag.fail.${args[-1]}" ] || { echo "tag refused" >&2; exit 1; }
+      tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker
         for ((k = 3; k + 1 < ${#args[@]}; k += 2)); do
           Q="${args[-1]}" OP="${args[k]}" T="${args[k + 1]}" awk -F'\t' -v OFS='\t' '
             !done && index($2, "id:" ENVIRON["Q"] " ") { done = 1
@@ -529,9 +531,8 @@ trainee_repo() {
 }
 
 # sheet_asks -- agent-ask as the decision sheet and repose_ask use it, over $HOME/.agent/asks/game (plan naur P4): show
-# prints an ask; line appends " - <text>" to a pending ask's context, rc 1 when it is not pending; post writes a pending
-# ask from its flags, a "Decision sheet:" question as sheet<N> and any other as rep<N>, and prints its id; cancel
-# closes it; answer-names prints the answer's first word, lower-cased; decision prints "<question> Answer: <answer>" for
+# prints an ask; post writes a pending ask from its flags, a "Decision sheet:" question as sheet<N> and any other as
+# rep<N>, and prints its id (line and drop run agent-ask's code in process, sheet.rs, over the same files); answer-names prints the answer's first word, lower-cased; decision prints "<question> Answer: <answer>" for
 # the human's answer alone. Every call but show, answer-names and decision is logged.
 sheet_asks() {
   mkdir -p "$HOME/.agent/asks/game"
@@ -545,11 +546,6 @@ decision) for f in "$HOME"/.agent/asks/*/"$2".md; do
     grep -qx 'status: answered' "$f" 2>/dev/null && grep -qx 'answered_by: human' "$f" &&
       echo "$(sed -n 's/^question: //p' "$f") Answer: $(sed -n 's/^answer: //p' "$f")"
   done; exit 0 ;;
-drop) echo "agent-ask $*" >> "$L"; [ ! -f "$d/$2.md" ] || sed -i 's/^status: .*/status: cancelled/' "$d/$2.md" ;;
-line) echo "agent-ask $*" >> "$L"; o=''; [ "$2" != --options ] || { o=$3; shift 2; }; f="$d/$2.md"; shift 2
-  grep -qx 'status: pending' "$f" 2>/dev/null || exit 1
-  o=$(tr '|' '\n' <<<"$o" | sed 's/=.*//' | paste -sd'|')
-  T="$*" O="$o" awk '/^context: / { $0 = $0 " - " ENVIRON["T"] } /^options: / && ENVIRON["O"] != "" { $0 = $0 "|" ENVIRON["O"] } { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
 post) printf "agent-ask" >> "$L"; printf " %q" "$@" >> "$L"; echo >> "$L"
   shift; q='' ctx='' kind=question opts=''
   while [ $# -gt 0 ]; do
@@ -589,8 +585,8 @@ fk() {
 # ranked <project> <lane> <id> <rank> -- the feed row of a fixture row, with that rank
 ranked() { board_row "$1" "$2" "$3" '[]' '[]' "$4"; }
 
-# A tagged row the fleet worker may take.
-T='#worker/fleet #tier/1'
+# The tier the fixture worker takes at most.
+T='#tier/1'
 
 # line_of <project> <lane> <key> -> the line signature of that fixture row, as candidates computes it
 # (nothing when there is no such row, as for the synthetic candidates the picks tests build).
@@ -651,9 +647,7 @@ plan_fixture() {
 }
 
 board_workers() {
-  echo '{"requested": {"max_tier": 2, "only_tag": "requested"},
-         "fleet": {"max_tier": 1},
-         "board": {"max_tier": 2, "untagged": true}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 2}}' > "$DISPATCH_WORKERS"
 }
 
 # c_area <key> <feed rank>: a candidate on project game
@@ -864,15 +858,6 @@ picks() {
 
 # all_open -> candidates without the judged filter: every open, eligible row.
 all_open() { VERDICTS=/dev/null cmd_candidates; }
-
-# latest_verdicts -> the latest verdict in force per row, a JSON line each (`store latest-verdicts`): a
-# skip older than DISPATCH_SKIP_TTL_HOURS (0: none expires) and a row past its tries read as the walk reads them.
-latest_verdicts() {
-  [ -f "$VERDICTS" ] || return 0
-  local cut=''
-  [ "$DISPATCH_SKIP_TTL_HOURS" = 0 ] || cut=$(( $(date +%s) - DISPATCH_SKIP_TTL_HOURS * 3600 ))
-  dispatch_store latest-verdicts --file "$VERDICTS" --tries "$DISPATCH_FIX_TRIES" --skip-cut "$cut" 2>/dev/null
-}
 
 # unjudged_rows -> the rows the judge has yet to read, a JSON line each, as a dry fill lists them.
 unjudged_rows() { cmd_fill --dry-run --json | jq -c 'select(.state == "unjudged")'; }
@@ -1246,8 +1231,13 @@ harness_sandboxed() {
   touch "$(jq -r --arg h "$1" '.harnesses[$h].config' "$DISPATCH_HARNESSES")"
 }
 
-# canary_item <slug> <canary id> -- the queued item is a fleet-bench canary that names its task.
-canary_item() { agent-queue set "$1" from=canary tags=canary canary="$2" >/dev/null; }
+# trainee_item <slug> <harness> <model> -- the queued item is a small tier-1 row and the trainee lane names the pair, so a sandboxed harness takes it through the real gate (trainee_gate.rs); the harness needs its projects allowlist.
+trainee_item() {
+  trainee_repo "$SANDBOX/repos/game"
+  sonnet_lane
+  export TRAINEE_LANE="{\"candidates\":[{\"harness\":\"$2\",\"model\":\"$3\"}],\"sizes\":[\"s\"],\"reviewer\":\"opus\",\"reviewer_model\":\"opus\"}"
+  agent-queue set "$1" tags=tier1 size=s >/dev/null
+}
 
 # --- claude-cloud: a #cloud-ok item runs as a Claude cloud session ---------------------------
 
@@ -1339,7 +1329,7 @@ EOF
 # ansible_host sits in another group and that lists the workstation, state, with the game repo cloned. ssh answers its probe with those
 # four words (a fifth, 1, says its store is in a merge conflict; a sixth, 0, that it has no ~/.notes clone) and runs any other command here, so the tmux stub stands in for the worker's server.
 # ssh.rc, when present, is ssh's own exit (255: the worker did not answer); ssh.wedge, a dest the run marks wedged after the probe answers.
-# first is its fleet_first, a YAML list such as "[canary]"; harnesses its fleet_harnesses, such as "[ocfree]";
+# first is its fleet_first, a YAML list such as "[trainee]"; harnesses its fleet_harnesses, such as "[ocfree]";
 # kit its `fleet-dispatch kit` line, default every launcher and srt ("" is an older worker with no kit verb).
 # WORKER_MEM is its `fleet-dispatch mem` section, default 64 GiB with 60 available and no session (about 47 sessions of
 # the 1 GiB guess); mem_slots <n> writes one with room for n; "" is an older worker with no mem verb.
@@ -1452,7 +1442,7 @@ trainee_ready() {
   harness_sandboxed gotrain
   trainee_repo "$SANDBOX/repos/game"
   srcs go:ok:0.1 codex:ok:5
-  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"},{"harness":"gotrain","model":"kimi"}],"points":1,"reviewer":"opus","reviewer_model":"opus"}'
+  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"},{"harness":"gotrain","model":"kimi"}],"sizes":["s"],"reviewer":"opus","reviewer_model":"opus"}'
 }
 
 # provider_hold_why <source> -- why the source takes no start (the provider-holds verb, under the map HARNESSES names); fails for none.

@@ -1,6 +1,7 @@
 # Files outside a crate's directory that its build or its tests read: <crate dir> <path or dir/>.
 # The pre-push hook (tests/rust-changed.sh) checks the crate when a push changes one. integ/tree_scans.bats fails when a
 # crate source names an outside path (include_str!, include_bytes!, CARGO_MANIFEST_DIR) not listed.
+# The rows of the fleet crate and the crates it takes by path are also what the fleet fronts are keyed on (.github/actions/fleet-bin/fleet-bin.sh inputs).
 .local/src/agent-core  .config/agent-panel/time-use.conf
 .local/src/agent-core  .config/agent-panel/typed-prefixes.conf
 .local/src/agent-core  .config/agent-panel/harness-prefixes.conf
@@ -38,6 +39,7 @@
 .local/src/hub-core    tests/fixtures/factory/
 .local/src/hub-core    tests/fixtures/agent-board.tsv
 .local/src/hub-core    .config/spend-work/classes
+.local/src/notes-cli   .local/src/docs/capabilities.md
 .local/src/notes-cli   .config/comms-lint/channels.toml
 .local/src/notes-cli   .config/inbox-triage/rules/priority-reasons.tsv
 .local/src/notes-cli   .local/lib/plan-phases.sh
@@ -64,6 +66,8 @@
 .local/src/fleet       .local/src/judge-eval/
 .local/src/fleet       .config/shared-hooks/project-name.sh
 .local/src/fleet       .local/lib/end-reasons.conf
+.local/src/fleet       tests/fixtures/fix-human-stamp.tsv
+.local/src/fleet       tests/fixtures/human-merges-pr.tsv
 .local/src/fleet       .local/lib/chain-kpis.conf
 .local/src/fleet       .local/lib/board-keys.sh
 .local/src/fleet       .local/lib/triage-routes.sh
@@ -79,7 +83,6 @@
 .local/src/fleet       tests/fixtures/project-relations.json
 .local/src/fleet       tests/fixtures/project-relations.tsv
 .local/src/fleet       tests/fixtures/version-next-ok.tsv
-.local/src/fleet       .config/fleet-bench/canary-harvest.json
 .local/src/project-map tests/fixtures/project-names.json
 .local/src/project-map tests/fixtures/project-names.tsv
 .local/src/project-map tests/fixtures/project-relations.json
@@ -101,6 +104,7 @@
 .local/src/fleet       .local/src/Cargo.toml
 .local/src/fleet       .local/src/Cargo.lock
 .local/src/fleet       tests/fixtures/factory/
+.local/src/fleet       .claude/hooks/hooklib.py
 .local/src/hub-core    .local/src/Cargo.toml
 .local/src/hub-core    .local/src/Cargo.lock
 .local/src/hub-tui     .local/src/Cargo.toml

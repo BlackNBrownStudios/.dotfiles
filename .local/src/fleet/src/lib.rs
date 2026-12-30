@@ -14,9 +14,13 @@ pub mod board_keys;
 pub mod budget;
 pub mod call;
 pub mod calls;
+pub mod checkout_work;
 pub mod claude_end;
+pub mod claude_status;
 pub mod clock;
+pub mod close_diff;
 pub mod columns;
+pub mod coord_watch;
 pub mod core_cli;
 pub mod day_log;
 pub mod defaults;
@@ -43,6 +47,8 @@ pub mod machine;
 pub mod moved;
 pub mod outcome_rows;
 pub mod outcomes;
+pub mod pane_guard;
+pub mod panel;
 pub mod planlinks;
 pub mod plans;
 pub mod pmap;
@@ -51,6 +57,7 @@ pub mod procs;
 pub mod prompt;
 pub mod promtext;
 pub mod proof;
+pub mod questions;
 pub mod queue;
 pub mod release_state;
 pub mod row_tags;
@@ -58,20 +65,25 @@ pub mod runtypes;
 pub mod sandbox;
 pub mod schedules;
 pub mod session_outcomes;
+pub mod session_registry;
 pub mod sessions;
 pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
 pub mod signals;
+pub mod sms;
+pub mod stage_check;
 pub mod stopped_line;
 pub mod store;
 pub mod streaks;
 pub mod switches;
+pub mod termux_lease;
 pub mod text;
 pub mod timeline;
 pub mod triage_files;
 pub mod usage;
 pub mod version_notes;
+pub mod voice;
 
 /// The usage error (sysexits EX_USAGE), every front's: at the crate root, so naming it pulls in no
 /// other module.
@@ -120,6 +132,22 @@ pub(crate) fn output(cmd: &mut std::process::Command) -> std::io::Result<std::pr
     busy_retry(BUSY_BUDGET, || cmd.output())
 }
 
+/// The bash `die` of a front: TOOL's message on stderr, exit 2 (a usage or config error).
+pub(crate) fn die(tool: &str, msg: &str) -> i32 {
+    eprintln!("{tool}: {msg}");
+    2
+}
+
+/// The project registry, None when it cannot be read.
+pub(crate) fn registry() -> Option<project_map::Registry> {
+    project_map::Registry::from_path(&map_path())
+}
+
+/// The project map's path, its variables read through [`var`], so a test's scripted variables reach it.
+pub(crate) fn map_path() -> std::path::PathBuf {
+    project_map::map_path_by(var)
+}
+
 /// A command's exit code and stdout: 1 for one a signal ended, 127 and no output for one that
 /// could not start.
 pub(crate) fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
@@ -130,6 +158,11 @@ pub(crate) fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
         ),
         Err(_) => (127, String::new()),
     }
+}
+
+/// When `p` last changed, None when it cannot be read.
+pub fn mtime(p: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
 /// All of stdin as text for a verb that takes no [`Call`]: an unreadable stdin reads as empty, as `$(cat)`
@@ -194,6 +227,14 @@ pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
 /// A shell word in single quotes, one word to bash and zsh.
 pub(crate) fn quoted(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// The stdout a verb prints, written whole: a closed pipe is no error.
+pub(crate) fn out(text: &str) {
+    use std::io::Write;
+    let mut o = std::io::stdout().lock();
+    let _ = o.write_all(text.as_bytes());
+    let _ = o.flush();
 }
 
 /// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
@@ -723,6 +764,33 @@ mod tests {
                 body.lines().any(|l| l.trim() == line),
                 "[{table}] must set {line}"
             );
+        }
+    }
+
+    /// Every bin whose source calls `fleet::front` sets `required-features = ["front"]`, or a build
+    /// with no default features (hub-core's) fails on the missing `main`s (#7160's review).
+    #[test]
+    fn every_front_bin_requires_the_front_feature() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let manifest = include_str!("../Cargo.toml");
+        for bin in manifest.split("\n[[bin]]\n").skip(1) {
+            let bin = bin.split("\n[").next().unwrap_or_default();
+            let field = |k: &str| {
+                bin.lines()
+                    .find_map(|l| l.strip_prefix(k)?.trim().strip_prefix('=').map(str::trim))
+                    .map(|v| v.trim_matches('"').to_string())
+            };
+            let (Some(name), Some(path)) = (field("name"), field("path")) else {
+                continue;
+            };
+            let src = std::fs::read_to_string(dir.join(&path)).unwrap();
+            if src.contains("fleet::front::") {
+                assert_eq!(
+                    field("required-features").as_deref(),
+                    Some("[\"front\"]"),
+                    "[[bin]] {name} calls fleet::front, so it needs required-features = [\"front\"]"
+                );
+            }
         }
     }
 }

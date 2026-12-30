@@ -10,15 +10,10 @@
 //! of a split item (another open PR names the item): the brief's agent-land lands it with
 //! --partial, and with no --plan/--phase, which agent-land refuses beside it.
 //!
-//! The store ops the bash still calls (`fleet-dispatch store <op>`):
-//! - `plan-land-args` < item: ` --plan <file> --phase '<line>'` for an item holding one open
-//!   phase of a plan (agent-land ticks that box when it lands), else nothing (reap, brief.rs land).
-//!
 //! `validate_slug` is the one name of a validate item, which a landing (`land::gate::review`) names it by too.
 
 use super::sys::{call_ran, last_line, logline, queue, show, split_ref, TOOL};
 use crate::call::say;
-use crate::dispatch::op::{item, text_out, Ops};
 use crate::dispatch::{key_text, shell_text};
 use crate::json::Value;
 
@@ -174,7 +169,7 @@ pub fn hash6(s: &str) -> String {
 /// ` --plan <file> --phase '<line>'` when the item holds one open phase of a plan, else nothing.
 pub fn plan_land_args(it: &Value) -> String {
     let (plan, ph) = (key_text(it, "plan"), key_text(it, "phases"));
-    if plan.is_empty() || ph.is_empty() || !ph.bytes().all(|b| b.is_ascii_digit()) {
+    if plan.is_empty() || ph.is_empty() || !crate::queue::plan::is_label(&ph) {
         return String::new();
     }
     let open: Vec<Value> = crate::plans::phase_list(&plan)
@@ -237,10 +232,6 @@ pub fn brief(a: &Ask, vslug: &str, land: &str) -> String {
         read_steps(a)
     )
 }
-
-pub(crate) const OPS: &Ops = &[("plan-land-args", &[], 0, |c| {
-    Ok(text_out(&plan_land_args(&item(c)?)))
-})];
 
 #[cfg(test)]
 mod tests {

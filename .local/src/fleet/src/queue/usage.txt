@@ -1,7 +1,7 @@
 agent-queue - the one intake for agent work, and the only writer of its store.
 
   add [--project p] [--mode oneshot|plan|job [--run "<runner> [args]"]] [--priority urgent|high|normal|low] [--tags "t1 t2"]
-      [--weight heavy|light] [--after slug|row-id|outbox/<slug>[,...]] [--from human|session|shepherd|canary|trainee|research:<facet>|auto:<filer>|item:<slug>|ask:<id>|board:<project>:<key>] [--agent claude] [--slug s] [--title t]
+      [--weight heavy|light] [--after slug|row-id|outbox/<slug>[,...]] [--from human|session|shepherd|trainee|research:<facet>|auto:<filer>|item:<slug>|ask:<id>|board:<project>:<key>] [--agent claude] [--slug s] [--title t]
       [--row <code>-<N>] [--takes <id>[,...]] [--pr <owner>/<repo>#<N>] [--epic <code>-<N>] [--want <channel>] [--why <reason>] [--running [--session s]] [--repeat] [task...]    the task from args, or stdin when there are none
       --running with no --from or --want is from item:<$AGENT_QUEUE_ITEM> in a queue item's session, from session in any
       other Claude session, and from human only at a terminal; a hand session records the human's own want with --want human.
@@ -30,7 +30,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       (the PR the item works, recorded as its pr:) or a plan phase (a first line "P4 of <plan>") another active item already has; set refuses
       a cause: tag, plan= and phases= the same way, and never a pr= (agent-land records the PR it merged). A `validate` item reviews its author's PR and owns none.
       --mode job --run "<runner> [args]" queues no session: a dispatch pass runs `agentctl start <runner> -- <args>` (no model) once no hold stands
-      (at:, night, after:, hold:), and reap closes the item on that run's own outcome word (fleet-dispatch reap_jobs, QUEUE.md "Job items"). --run is required with --mode job and refused without it.
+      (at:, night, after:, hold:), and reap closes the item on that run's own outcome word (fleet-dispatch reap_jobs, QUEUE.md "Job items"). --run is required with --mode job and refused without it. An after-deploy-<pr>-... slug (agent-land's After deploy: step) goes in only as --mode job; its failed run's -fix session is the exception (admit.rs deploy_job).
       --takes names further open rows, of either owner, that the item's landing closes and no other item may work: the item's `takes:`, in a plan phase's `takes <row-id>` words
       (takes.rs takes_resolve, mark_row starts each, return un-starts them, the owners op sees them). set <slug> takes=<id>[,...] changes it.
       --row names the open agent board row this --running item works on: see src/queue/storyfile.rs link_row. Without --running it queues
@@ -50,11 +50,11 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       Each open phase line then ends in its board row's id, <!-- row:<id> -->; the same add run again puts back one a rewrite lost.
       From a session ($AGENT_QUEUE_ITEM) whose task is this plan (it names the file, or the session wrote it) and whose own plan (~/.claude/plans/<item>.md) is another file with an open phase,
       that file becomes a pointer stub at the plan's first open phase, its text kept as <file>.queued (own_plan_pointer).
-  list [--json [--points | --brief | --keys K,K...]] [--cached] [--state queued|held|running|review|done|active|all, or several with commas] [--date YYYY-MM-DD | --since YYYY-MM-DD|Nd|N]
-      list joins each item's board row (`notes board --json --id`, one read of the rows the listed items work): the text list ends in a `<band>/<points>` column (`m/5`, the band alone when the row is unscored, `-` with none); --json joins only with --points, which adds `points` and the row's current `size`. Ordering items that work a row reads the board for those rows' priority (item-list --order, ar-3011), and a listing with no done state joins from that same read (ar-9524); done items and rowless ones pay no board read
+  list [--json [--sizes | --brief | --keys K,K...]] [--cached] [--state queued|held|running|review|done|active|all, or several with commas] [--date YYYY-MM-DD | --since YYYY-MM-DD|Nd|N]
+      list joins each item's board row (`notes board --json --id`, one read of the rows the listed items work): the text list ends in the row's `#size/` band (`m`, `-` with none); --json joins only with --sizes, which sets the row's current `size`. Ordering items that work a row reads the board for those rows' priority (item-list --order, ar-3011), and a listing with no done state joins from that same read (ar-9524); done items and rowless ones pay no board read
       --json --brief cuts each item's `task` to its first line, the lines in it that name a plan phase and its last `## Blocked`/`## Unblocked` heading (the order and the hold read those): every other field and the order are the full listing's, for a reader that never reads a body (fleet-bench's scorecard reads, ar-9435).
       --json --keys k,k... leaves the body out and keeps only those header keys, with `state` and `file`, in file order (done by day): derived only `by` and `row`, and only when named (no hold, ready, comments, priority or weight), for a reader of header keys alone over a month of done items (fleet-bench's models, sizes, lead and close reads, ar-9435).
-  show <slug> [--json [--points]] [--sid <id>]    one item whole (the board join list --points does; --sid: src/queue/lists.rs show, exit 3 when the run dispatch started for the item has not reached this clone) | next [--json]
+  show <slug> [--json [--sizes]] [--sid <id>]    one item whole (the board join list --sizes does; --sid: src/queue/lists.rs show, exit 3 when the run dispatch started for the item has not reached this clone) | next [--json]
   dropped [--since YYYY-MM-DD|Nd|N] [--json]    the items closed without a run (drop; a returned item's row runs again), newest first, TSV finished, slug, by, as, why, title; --since bounds the done days read (7d) | bump <slug> <priority> | place <slug> (--after <slug> | --first | --up | --down | --clear)
       bump to urgent never lifts an after: hold; it names the hold and the `set <slug> after=` that does
       bump (and set priority=) of an item with a board row retags the row, which the order reads (ar-3011)
@@ -145,14 +145,14 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       move <slug> review of a queued item no session worked (no session: or sessions:, not a job) is refused: claim it first, so its PR has an owner (ar-11963)
       --end records why a run ended (end_reason:), one of END_REASONS (lib/end-reasons.sh). An
       UNRATED_ENDS one is not the model's doing, so the run's model-lane outcome is filed unrated, that end its cause.
-      A failed close with no --end and no end_reason on the item records `failed` (a canary's: none, its oracle is its cause), so every failed run says how it ended (ar-8501, ar-9764); `stopped` is reap's, a run that ended without closing its item (ar-11268).
+      A failed close with no --end and no end_reason on the item records `failed`, so every failed run says how it ended (ar-8501, ar-9764); `stopped` is reap's, a run that ended without closing its item (ar-11268).
       --cause (a requeue) tells the run's outcome why it went back, one of MOVE_CAUSES (lib/end-reasons.sh); an
       UNRATED_CAUSES one (a green PR handed to a lander, a lost host) files it unrated. Every outcome carries a cause.
       A close stamps the item's landing verdict, outcome: landed, no-pr, unrated, failed or cancelled (fleet src/queue/outcome.rs),
       the one field every reader counts; a set on a done item stamps it again.
   backfill-outcome [--days N] [--dry-run]    stamp outcome: on the done items of the last N days (30) that lack it or disagree
   backfill-briefs [--dry-run | --check]    each open agent row with no brief gets the brief of the item that worked it, and an open
-      item with no row (not a job, a board row's, canary, trainee, auto:epics or ask:, nor one whose row intake decides, intake:) gets a story row with its brief: the row is the one record of a brief
+      item with no row (not a job, a board row's, trainee, auto:epics or ask:, nor one whose row intake decides, intake:) gets a story row with its brief: the row is the one record of a brief
   link <slug> <board>:<id> [profile=<p>] [owner=<o>] [--free]   give an item with no row its filed or named row and mark the row by the item's state (triage's link_item, agent-land's Task: link); refused when it has a row, and with --free (route) when another active item works the row
   edit <slug> [task...]    replace a queued item's task (the brief its session gets) and its board row's brief, from args or stdin
   comment <slug> [--by <author>] [text...]    add a dated line to an active item's `## Comments` block, from args or stdin: its next run

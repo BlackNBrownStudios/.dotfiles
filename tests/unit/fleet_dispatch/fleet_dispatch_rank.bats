@@ -18,7 +18,7 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r .key <<<"$output")" 'fix crash'
 }
 
-@test "candidates: an untagged worker takes untagged rows of either lane in any project, at its own tier" {
+@test "candidates: a worker with no lane takes rows of either lane in any project, at its own tier" {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   board_workers
@@ -26,7 +26,6 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   row game agent 'tier one' '- [ ] tier one #tier/1'
   row game agent 'tier three' '- [ ] tier three #tier/3'
   row game agent 'ci: a gate' '- [ ] ci: a gate'
-  row game agent 'someone else' '- [ ] someone else #worker/night'
   row game human 'human sheet' '- [ ] human sheet'
   row app agent 'other project' '- [ ] other project'
 
@@ -35,28 +34,26 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r '"\(.key)=\(.worker)/\(.tier)"' <<<"$output" | paste -sd,)" 'human sheet=board/2,plain=board/2,tier one=board/1,other project=board/2'
 }
 
-@test "candidates: the board worker takes the human sheet's untagged rows at their tier; an assigned one keeps its own worker (ar-7225)" {
+@test "candidates: the board worker takes the human sheet's rows at their tier (ar-7225)" {
   project game beta "$SANDBOX/repos/game"
   board_workers
   row game human 'plain' '- [ ] plain'
   row game human 'tier only' '- [ ] tier only #tier/1'
-  row game human 'assigned' "- [ ] assigned $T"
   run cmd_candidates
-  assert_equal "$(jq -r '"\(.key)=\(.worker)/\(.tier)"' <<<"$output" | paste -sd,)" 'plain=board/2,tier only=board/1,assigned=fleet/1'
+  assert_equal "$(jq -r '"\(.key)=\(.worker)/\(.tier)"' <<<"$output" | paste -sd,)" 'plain=board/2,tier only=board/1'
 }
 
-@test "the shipped registry: requested, then the human's assignments, then every project's board, both lanes, never tier 3" {
+@test "the shipped registry: every project's board, both lanes, never tier 3" {
   export DISPATCH_WORKERS="$REPO_ROOT/.config/fleet-dispatch/workers.json"
   project unity-core-playground beta "$SANDBOX/repos/game"
   project platform prod "$SANDBOX/repos/app"
-  row unity-core-playground agent 'an ask' '- [ ] an ask #requested #worker/requested #tier/2'
-  row unity-core-playground agent 'assigned' "- [ ] assigned $T"
+  row unity-core-playground agent 'an ask' '- [ ] an ask #requested #tier/2'
   row unity-core-playground agent 'plain' '- [ ] plain'
   row unity-core-playground agent 'tier three' '- [ ] tier three #tier/3'
   row unity-core-playground human 'human plain' '- [ ] human plain'
   row platform agent 'platform plain' '- [ ] platform plain'
   run cmd_candidates
-  assert_equal "$(jq -sr 'sort_by(.wrank) | map("\(.key)=\(.worker)") | join(",")' <<<"$output")" 'an ask=requested,assigned=fleet,human plain=board,plain=board,platform plain=board'
+  assert_equal "$(jq -sr 'sort_by(.wrank) | map("\(.key)=\(.worker)") | join(",")' <<<"$output")" 'human plain=board,an ask=board,plain=board,platform plain=board'
 }
 
 @test "the shipped registry: the AI systems and the home cluster have a day worker, under the same tier ceiling; an off project (finance, in the conf) has none" {
@@ -452,7 +449,7 @@ holders() { lock_holders | cut -f1 | sort -u | paste -sd' '; }
 }
 
 @test "suggest: every open agent row and each human row a worker takes, auto or not, with its verdict; it never judges" {
-  echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_OFF_PROJECTS=app
   project game beta "$SANDBOX/repos/game"
   project app alpha "$SANDBOX/repos/app"
@@ -469,10 +466,10 @@ holders() { lock_holders | cut -f1 | sort -u | paste -sd' '; }
   verdict game agent 'game busy' dispatch S 1 combat
   run cmd_suggest
   assert_success
-  assert_output "auto  unjudged  game game human  [fleet, #normal, beta]
-auto  dispatch  game game judged  [fleet, #high, beta]
-auto  dispatch  game game busy  [fleet, #normal, beta]
-auto  unjudged  game game new  [fleet, #normal, beta]
+  assert_output "auto  unjudged  game game human  [board, #normal, beta]
+auto  dispatch  game game judged  [board, #high, beta]
+auto  dispatch  game game busy  [board, #normal, beta]
+auto  unjudged  game game new  [board, #normal, beta]
 man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
   refute_output --partial 'app human'
   refute_output --partial 'sketch'
@@ -487,7 +484,7 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
 }
 
 @test "suggest: each row no worker takes names why: an off project, the tier-3 gate's skip word, a tier-3 row in any project, no worker on its lane, size, the judge" {
-  echo '{"board": {"max_tier": 2, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 2, "lane": "agent"}}' > "$DISPATCH_WORKERS"
   export DISPATCH_OFF_PROJECTS=app
   project game beta "$SANDBOX/repos/game"
   project app alpha "$SANDBOX/repos/app"
@@ -516,18 +513,18 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   assert_equal "$(b 'game skip')" 'judge: skip, r'
   # active: no repo here has a commit, so a row nobody takes is never marked worked on today.
   assert_equal "$(jq -r 'select(.key == "app row") | .active' <<<"$output")" false
-  # With no untagged worker on the agent lane, an untiered row is the tier-3 gate's, and a tier-1 one has no path.
-  echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
+  # With no worker on the agent lane, an untiered row is the tier-3 gate's, and a tier-1 one has no path.
+  echo '{"board": {"max_tier": 1, "lane": "human"}}' > "$DISPATCH_WORKERS"
   assert_equal "$(walk_of '- [ ] chore(box): tidy the docs')" '|tier3 only: no day worker reads the agent lane'
-  assert_equal "$(walk_of '- [ ] chore(box): tidy the docs #tier/1')" '|no untagged worker reads the agent lane'
+  assert_equal "$(walk_of '- [ ] chore(box): tidy the docs #tier/1')" '|no worker reads the agent lane'
 }
 
 # The human-merge list reads a row's kind and tags, never its words: title words held about 60 rows of agent work
 # that named auth, prod or sudo in passing (plan show-me-all-347-keen-karp P5, ar-10077), and went on ask RZ6TvB (ar-12034).
 @test "t3 skip: #needs/human-merge keeps a row from every worker at any tier; a title word never holds one; a kind the list names holds" {
-  echo '{"board": {"max_tier": 2, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 2, "lane": "agent"}}' > "$DISPATCH_WORKERS"
   assert_equal "$(walk_of '- [ ] fix(box): rotate the token #needs/human-merge')" '|tier3 skip: #needs/human-merge'
-  # NEGATIVE CONTROL: the same row without the tag goes to the untagged worker
+  # NEGATIVE CONTROL: the same row without the tag goes to the board worker
   assert_equal "$(walk_of '- [ ] fix(box): rotate the token')" 'board|'
   assert_equal "$(walk_of '- [ ] fix(box): rotate the token #NEEDS/Human-Merge <!-- id:x-1 -->')" '|tier3 skip: #NEEDS/Human-Merge'
   # read as tag_of reads a tag: one closing a sentence or in parentheses is still the tag
@@ -545,7 +542,7 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
 }
 
 @test "rank: a cleanup kind (kinds.json) of an AI system outranks the rest of its bucket; a feature, docs or an adding refactor there, or a fix elsewhere, does not" {
-  echo '{"personal": {"max_tier": 2, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
+  echo '{"personal": {"max_tier": 2, "lane": "agent"}}' > "$DISPATCH_WORKERS"
   export DISPATCH_CLEANUP_PROJECTS="app"
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
@@ -627,11 +624,11 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   run cmd_candidates
   assert_success
   run jq -sr "$RANK_JQ"'rank[] | "\(.key): \(.why)"' <<<"$output"
-  assert_output "app due: due today, fleet, #normal, alpha
-app urgent: fleet, #urgent, alpha
-game high: fleet, #high, beta, 16d old
-game high new: fleet, #high, beta, 1d old
-game low: fleet, #low, beta, 4d old"
+  assert_output "app due: due today, board, #normal, alpha
+app urgent: board, #urgent, alpha
+game high: board, #high, beta, 16d old
+game high new: board, #high, beta, 1d old
+game low: board, #low, beta, 4d old"
 }
 
 @test "rank: at one feed rank, the order is worker, then stage; the row's own tags decide nothing" {
@@ -690,10 +687,10 @@ not json'
   run cmd_suggest --json
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'game urgent feat,game fix,game hole,game unmarked fix,game feat'
-  assert_equal "$(jq -r 'select(.key == "game fix") | .why' <<<"$output")" 'fleet, #high, fault, beta, 1d old'
-  assert_equal "$(jq -r 'select(.key == "game hole") | .why' <<<"$output")" 'fleet, #high, fault, beta, 1d old'
-  assert_equal "$(jq -r 'select(.key == "game unmarked fix") | .why' <<<"$output")" 'fleet, #high, beta, 1d old'
-  assert_equal "$(jq -r 'select(.key == "game feat") | .why' <<<"$output")" 'fleet, #high, beta, 1d old'
+  assert_equal "$(jq -r 'select(.key == "game fix") | .why' <<<"$output")" 'board, #high, fault, beta, 1d old'
+  assert_equal "$(jq -r 'select(.key == "game hole") | .why' <<<"$output")" 'board, #high, fault, beta, 1d old'
+  assert_equal "$(jq -r 'select(.key == "game unmarked fix") | .why' <<<"$output")" 'board, #high, beta, 1d old'
+  assert_equal "$(jq -r 'select(.key == "game feat") | .why' <<<"$output")" 'board, #high, beta, 1d old'
 }
 
 @test "rank: a row with no priority tag, which the feed ranks as #normal, reads as #normal in why and priority" {
@@ -708,7 +705,7 @@ not json'
   run cmd_suggest --json
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'game bare,game high,game low'
-  assert_equal "$(jq -r 'select(.key == "game bare") | "\(.why) \(.priority)"' <<<"$output")" 'fleet, #normal, beta, 35d old normal'
+  assert_equal "$(jq -r 'select(.key == "game bare") | "\(.why) \(.priority)"' <<<"$output")" 'board, #normal, beta, 35d old normal'
 }
 
 @test "rank: a row the feed aims at its project's target ranks by the feed and its why says release due; its own sooner #due wins" {
@@ -723,7 +720,7 @@ not json'
   run cmd_suggest --json
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'game aimed,game plain'
-  assert_equal "$(jq -r 'select(.key == "game aimed") | .why' <<<"$output")" 'release due in 1d, fleet, #normal, beta, 34d old'
+  assert_equal "$(jq -r 'select(.key == "game aimed") | .why' <<<"$output")" 'release due in 1d, board, #normal, beta, 34d old'
   # Its own #due today is sooner than the target: the why names the row's own date.
   why() { jq -cn '{text: "- [ ] x #due1105", release_due: "2026-11-06", prio: 1, stage: "beta"}' | dispatch_store rank-fields --today 2026-11-05 | jq -r .why; }
   run why
@@ -811,7 +808,7 @@ not json'
   row game agent gm-2 "- [ ] large by tag #size/l $T <!-- id:gm-2 -->"
   stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; echo "{\"verdicts\":[]}"'
   run judge "$(cmd_candidates)"   # an empty reply fails the pass; only the prompt matters here
-  grep -qF '"key":"gm-1","text":"- [ ] small by tag #size/s #worker/fleet #tier/1 <!-- id:gm-1 -->","tier":1,"size":"S"' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
+  grep -qF '"key":"gm-1","text":"- [ ] small by tag #size/s #tier/1 <!-- id:gm-1 -->","tier":1,"size":"S"' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
   : > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   # The judge calls the small row L and the large one S: the tags win.
   verdict game agent gm-1 dispatch L 1 one
@@ -839,23 +836,6 @@ not json'
   # Not judged twice: the verdict holds for the row's new text.
   run cmd_candidates
   assert_output ''
-}
-
-# ar-10975: a failed walk-facts call recorded the verdict under an empty signature, which no row matches.
-@test "size_back: a signature that cannot be read records no verdict, so the row is judged again" {
-  project game beta "$SANDBOX/repos/game"
-  row game agent gm-1 "- [ ] unsized $T <!-- id:gm-1 -->"
-  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$VERDICTS"
-  local cands v='{"project":"game","owner":"agent","key":"gm-1","size":"S","verdict":"dispatch","rule":"fits"}'
-  cands=$(cmd_candidates)
-  run store_fails walk-facts size_back "$cands" "$v"
-  assert_output --partial 'the store could not read the facts of this row: - [ ] unsized'
-  [ ! -s "$VERDICTS" ] || fail "a verdict was recorded: $(cat "$VERDICTS")"
-  # Control: the same call with the store answering records it under the row's signature.
-  run size_back "$cands" "$v"
-  assert_success
-  run jq -r '.key + " " + .line' "$VERDICTS"
-  assert_output --regexp '^gm-1 [0-9a-f]{12}$'
 }
 
 @test "item_brief: an item held on an ask is told the human's answer, in the cloud brief too" {

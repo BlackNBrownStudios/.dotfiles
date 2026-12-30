@@ -28,7 +28,7 @@ const ctx = vm.createContext({
   fetch: async (url) => ({ ok: true, status: 200, headers: { get: () => "application/json" },
     json: async () => (url.startsWith("/api/pipelines") ? { rows: [], red: 0, errors: [], table: { q: "", state: "", sort: "", dir: "", total: 0, shown: 0, states: [], columns: [], facets: [] } } : {}) }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "infra.js", "jobs.js", "ci.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "infra.js", "jobs.js", "ci.js", "page.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const ist = run("ist");
 
@@ -40,13 +40,22 @@ const SLOT_KEYS = ["host", "slot", "state", "pool", "ran", "usual", "job", "ref"
 const QUEUED_KEYS = ["job", "pool", "ref", "n", "wait", "needs", "can"];
 // Local Unity is one served count line (hub_core::jobs::unity_failed_line) linking to Jobs, never a table.
 const LOCAL_OK = { says: { role: "note", text: "Local Unity: 0 failed in 24h" }, n: 0, level: "ok", href: "#infra/jobs?q=source%3Aunity%20result%3Afail" };
-const tables = (ci) => ({
-  machines: tbl([], ["machine", "state"]), pools: tbl([], ["pool"]),
-  runners: tbl(ci.rows, SLOT_KEYS), queued: tbl(ci.queue, QUEUED_KEYS),
+const tables = (ci) => ({ runners: tbl(ci.rows, SLOT_KEYS), queued: tbl(ci.queue, QUEUED_KEYS) });
+// A table of the page hub_core::infra::page describes, as /api/infra sends it under page: its head,
+// its view (the shared table's summary), its columns and its rows of cells.
+const pcol = (key, name = key, num = false) => ({ key, name, num, cap: 0, drop: 0 });
+const ptable = (pre, name, cols, rows, o = {}) => ({
+  kind: "table", pre, id: `infra-${pre}`, hint: "search", head: { name: sh(name), count: String(rows.length), tone: "plain" },
+  view: tbl(rows, cols.map((c) => c.key)).table, cols, rows, empty: sh(`No ${name.toLowerCase()} reports.`), ...o,
 });
+// The Machines inner tab's two sections: the tiles and the machines table, then the job kinds.
+const pageOf = (tiles = [], machines = [], pools = []) => [
+  { id: "machines", parts: [{ kind: "tiles", tiles }, ptable("m", "Machines", [pcol("machine"), pcol("state")], machines)] },
+  { id: "pools", parts: [ptable("p", "Job kinds", [pcol("pool", "kind"), pcol("waiting", "waiting", true)], pools)] },
+];
 // Runners' three sections as drawInfra stacks them.
 const section = (c) => {
-  ist.data = { ok: true, tables: tables(c) };
+  ist.data = { ok: true, tables: tables(c), page: pageOf() };
   return run(`runnersSection(${JSON.stringify(c)}) + waitingSection() + localSection(${JSON.stringify({ day: { read: false }, ...c })})`);
 };
 
@@ -69,22 +78,6 @@ test("Runners' head links the runs that failed in 24h to Runs' red chip, once th
   bld.data = { counts: { total: 9, running: 0, queued: 0, red: 0, recent_red: 0 } };
   assert.match(section(c), /^<h2 class="sec" id="sec-ci">CI runners <span class="n">0<\/span><\/h2><div id="infra-r-stale"><\/div><div data-tbl/, "none failed: a plain head and no line");
   bld.data = was;
-});
-
-test("a job kind's RUNNING and MACHINES read as hub_core's Pool cells", () => {
-  const p = { running: 0, machines: [{ host: "deskslim-2", running: 5, href: "#infra/machines/deskslim-2" }, { host: "aws-spot-1", running: 1, href: "#infra/machines/aws-spot-1" }] };
-  assert.match(run(`POOL_CELLS.running(${JSON.stringify(p)})`), />0</, "no job of its kind runs: 0, never the busy slots that carry its cap");
-  assert.equal(run(`"free" in POOL_COLS`), false, "no FREE column");
-  assert.equal(run(`Object.keys(POOL_COLS).filter((k) => k.startsWith("done")).join()`), "done_1h,done_5h,done", "1h and 5h beside the 24h column");
-  assert.match(run(`POOL_CELLS.done_1h(${JSON.stringify({ done_1h: 0 })})`), />0</, "a quiet hour is 0");
-  assert.match(run(`POOL_CELLS.done_5h(${JSON.stringify({})})`), />-</, "a window nobody reported is a dash");
-  assert.equal(run(`"weight" in POOL_COLS`), false, "no WEIGHT column");
-  const usual = (u) => run(`POOL_CELLS.usual(${JSON.stringify({ usual: u })})`);
-  assert.match(usual(1260), />21m</, "how long one usually runs, as the runners' USUAL reads");
-  assert.match(usual(null), />-</, "no median yet reads a dash");
-  const seats = run(`poolSeats(${JSON.stringify(p)})`);
-  assert.equal(seats, '<a class="tl" href="#infra/machines/deskslim-2">deskslim-2</a> 5, <a class="tl" href="#infra/machines/aws-spot-1">aws-spot-1</a> 1');
-  assert.equal(run(`poolSeats({ machines: [] })`), "-");
 });
 
 test("MEM and CPU NOW keep the bar and its percent on one line, so the percent never runs into the next column (P13)", () => {
@@ -160,7 +153,7 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   doc.getElementById = page;
   Object.assign(ist, { open: {} });
   const instant = { cc: [] };
-  ist.data = { ok: true, at: Date.now() / 1e3, instant, kpis: [], down: [], ci: { ...ci }, tables: tables(ci) };
+  ist.data = { ok: true, at: Date.now() / 1e3, instant, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), page: pageOf() };
   run(`st.tab = "infra"; st.arg = "machines"; renderInfra()`);
   const main = els["infra-main"].innerHTML;
   const at = (s) => main.indexOf(s);
@@ -172,13 +165,13 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   assert.match(main, /data-itab="machines" class="on" [^>]*>Machines<\/button>/);
   assert.match(main, /data-itab="jobs" [^>]*>Jobs<\/button>/);
   // The open inner tab shows; another one's sections are in the page, hidden.
-  assert.match(main, /<div data-in="machines"><div class="kb-tiles roomy stats">[\s\S]*<h2 class="sec" id="sec-machines">/);
+  assert.match(main, /<div data-in="machines"><div id="sec-machines"><div class="kb-tiles roomy">[\s\S]*<h3 class="sec">Machines <span class="n">0<\/span><\/h3>/);
   assert.match(main, /<div data-in="runners" hidden><h2 class="sec bad" id="sec-ci">CI runners /);
   assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-waiting">Waiting for a runner <span class="n">1 workflow, 1 job<\/span>/, "the head counts workflows and the jobs in them");
   assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-local">/);
   // The old Governor and Cloud sections are Machines now (layout::MOVED); Job kinds join Machines.
   for (const gone of ['id="sec-governor"', 'id="sec-cloud"']) assert.equal(at(gone), -1, `${gone} folded into Machines`);
-  assert.match(main, /<div data-in="machines"><h2 class="sec" id="sec-pools">Job kinds <span class="n">0<\/span><\/h2>/);
+  assert.match(main, /<div data-in="machines"><div id="sec-pools"><h3 class="sec">Job kinds <span class="n">0<\/span><\/h3>/);
   // Jobs is its own element (jobs.js paints it): it joins the Jobs group and hides here.
   assert.equal(els.jobs.dataset.in, "jobs");
   assert.equal(els.jobs.hidden, true);
@@ -233,7 +226,7 @@ const providers = (o = {}) => ({
 test("Providers names the open incident in red, flags its inner tab, and draws on the Prometheus-down path too", () => {
   doc.getElementById = page;
   Object.assign(ist, { open: {} });
-  ist.data = { ok: true, at: Date.now() / 1e3, instant: { cc: [] }, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), providers: providers() };
+  ist.data = { ok: true, at: Date.now() / 1e3, instant: { cc: [] }, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), page: pageOf(), providers: providers() };
   run(`st.tab = "infra"; st.arg = "providers"; renderInfra()`);
   const main = els["infra-main"].innerHTML;
   assert.match(main, /data-itab="providers" class="on" [^>]*>Providers <span class="pill warn">1<\/span>/, "the flag on its inner tab");
@@ -249,7 +242,7 @@ test("Providers names the open incident in red, flags its inner tab, and draws o
 test("all clear is no flag and no line; an unread answer is amber and never all clear", () => {
   doc.getElementById = page;
   const clear = providers({ level: "ok", open: 0, says: [], rows: [providers().rows[1]], table: { ...tbl([{}], PROV_KEYS).table, links: [{}] } });
-  ist.data = { ok: true, at: Date.now() / 1e3, instant: { cc: [] }, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), providers: clear };
+  ist.data = { ok: true, at: Date.now() / 1e3, instant: { cc: [] }, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), page: pageOf(), providers: clear };
   run(`st.tab = "infra"; st.arg = "providers"; renderInfra()`);
   let main = els["infra-main"].innerHTML;
   assert.match(main, /data-itab="providers" class="on" [^>]*>Providers<\/button>/);
@@ -544,25 +537,6 @@ const glance = { busy: 5, queued: 23, oldest: 1260, done: 759, pass: 0.91,
   drain_line: { role: "note", text: "drains in ~17m at 80 jobs/h (light last)" },
   pending_line: { role: "note", text: "waiting for room: arc-org-light x3 (1.69 cpu 1.2G each)" } };
 
-// hub_core::infra::Kpi as /api/infra sends it under kpis (its tone; none for a count with no verdict): the tile's value, lines and hue are
-// judged in Rust (Infra::kpis, tested there against the rollup's rows), so the page only draws.
-const kpi = (name, value, sub, tone) => ({ name, value: { role: "note", text: value }, sub: { role: "sub", text: sub }, ...(tone ? { tone } : {}) });
-const tiles = [kpi("NODES", "13/14", "k3s rollup OK", "ok"), kpi("HEARTBEATS", "22/22", "machines rollup WARN", "warn"),
-  kpi("CI RUNNING", "5", "23 queued, 12/12 runners up; ci rollup RED", "bad"), kpi("AGENT RUNNERS", "6 failed", "of 122; agents rollup NO DATA", "neutral"),
-  kpi("COUNT", "3", "", null)];
-test("the Infra tiles draw hub_core's kpis: its value, its lines and its level's hue", () => {
-  const h = run(`kpis(${JSON.stringify(tiles)})`);
-  const hue = (name) => h.match(new RegExp(`--c:var\\((--[a-z0-9-]+)\\)"><span class="tl">${name}`))?.[1];
-  assert.equal(hue("NODES"), "--b-done");
-  assert.equal(hue("HEARTBEATS"), "--b-stalled");
-  assert.equal(hue("CI RUNNING"), "--b-needs");
-  assert.equal(hue("AGENT RUNNERS"), "--c-other", "no data is its own hue, never green");
-  assert.equal(hue("COUNT"), "--b-working", "a count with no verdict is not red or green");
-  assert.match(h, /AGENT RUNNERS<\/span><span class="tv">6 failed<\/span><span class="ts1">of 122; agents rollup NO DATA/);
-  assert.match(h, /CI RUNNING[\s\S]*?>5<[\s\S]*?23 queued, 12\/12 runners up; ci rollup RED/);
-  assert.doesNotMatch(h, />spend<|on Costs/, "no tile points at another tab: spend is Costs' own");
-});
-
 // tile() escapes the href it is given, as it is drawn into an attribute; a caller passes it raw.
 test("a tile's href is escaped once, so a quote in it cannot open an attribute", () => {
   const h = run(`tile("L", "1", "var(--c1)", "", '#alerts" onmouseover="x')`);
@@ -600,88 +574,31 @@ test("the Runners head and the waiting line are hub_core's glance words, drawn a
   const bare = section({ rows: [], queue: [], red: [], local: LOCAL_OK, glance: { ...glance, units: null, line: { role: "note", text: "5 running, 23 waiting (oldest 21m), -/- runners up" } } });
   assert.match(bare, />5 running, 23 waiting \(oldest 21m\), -\/- runners up</);
   assert.doesNotMatch(bare, /CI POOL/);
-  // Pods no CI node has room for: one line under the machines, as Rust says it; none when none wait.
-  assert.equal(run(`pendingLine(${JSON.stringify(glance)})`), '<div class="cline warn">waiting for room: arc-org-light x3 (1.69 cpu 1.2G each)</div>');
-  assert.equal(run(`pendingLine(${JSON.stringify({ ...glance, pending_line: null })})`), "");
-});
-
-// hub_core::workload::Space as /api/infra sends it under space, and its table's rows (HostSpace)
-// under tables.space.
-const SPACE_KEYS = ["machine", "cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk"];
-const space = {
-  other_line: sh("other 12% of busy"), other_warn: true,
-  no_split_note: sh("no split: openwrt-router (no node inventory there)"),
-  no_owner_note: sh("no owner reading: mac-mini (other names no process there)"),
-  notes: sh("agents: run units 6 of 16"),
-  labels: { machine: "machine", cores: "cores", free: "free", c1: "ci", c2: "trader", other: "other", mem: "mem free", disk: "disk free", runaway: "runaway" },
-  columns: [{ key: "c1", class: "ci", note: "" }, { key: "c2", class: "trader", note: "" }, { key: "other", class: "other", note: "also holds docker" }],
-};
-const hostRow = (host, cells, o = {}) => ({ host, hot: [], runaways: [], ...o,
-  cells: { machine: host, cores: "32", free: "20.1", c1: "-", c2: "-", c3: "-", c4: "-", c5: "-", c6: "-", c7: "-", c8: "-", other: "-", mem: "40/64G", disk: "190G/1.8T", runaway: "-", top: "", ...cells } });
-const spaceRows = [
-  hostRow("workstation", { c2: "6.5", other: "0.4", runaway: "trader-bot 6.5c", top: "trader 6.5" }, { hot: ["runaway", "mem"], runaways: [{ class: "trader", owner: "trader-bot", cores: 6.5 }] }),
-  hostRow("razer-laptop", { c1: "11.0", top: "ci 11.0" }),
-];
-const spaceTbl = (rows) => {
-  const t = tbl(rows, SPACE_KEYS.filter((k) => space.labels[k]));
-  t.table.columns.forEach((c) => { c.label = space.labels[c.key]; c.role = c.key === "machine" ? "lead" : ["free", "mem", "runaway"].includes(c.key) ? "glance" : ""; });
-  t.table.links = rows.map((r) => ({ machine: `#machine/${r.host}` }));
-  return t;
-};
-const spaceOf = (sp, rows) => {
-  ist.data = { ok: true, space: sp, tables: { ...tables({ rows: [], queue: [] }), space: spaceTbl(rows) } };
-  return run(`spaceSection(${JSON.stringify(sp)})`);
-};
-
-test("Space is one shared table, a row per machine, its class columns the served labels", () => {
-  const h = spaceOf(space, spaceRows);
-  assert.match(h, /^<h3 class="sec warn">Space <span class="n">2<\/span><\/h3>/);
-  assert.doesNotMatch(h, /kb-tile|done/, "its figures are in the page's one tile row, and jobs done are Job kinds'");
-  assert.match(h, /<\/h3><div class="cline warn">other 12% of busy<\/div>/, "other's share is a line past its bound");
-  // The headers come from the read: the classes it names, in its order; an empty slot is not drawn.
-  const heads = [...h.matchAll(/data-label="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(heads, ["machine", "cores", "free", "runaway", "ci", "trader", "other", "mem free", "disk free"]);
-  assert.match(h, /data-tsort="c2"[^>]*>trader</, "a class column sorts by its slot key");
-  assert.match(h, /<option value="c2\|desc">sort: trader<\/option>/, "the phone's sort menu says the class");
-  // A phone row: the machine leads with its biggest class under it, then free, mem and runaway.
-  assert.match(h, /data-role="lead" data-label="machine"/);
-  assert.equal((h.match(/data-role="glance"/g) || []).length, 3);
-  assert.match(h, /data-role="glance" data-label="free" data-named/);
-  assert.match(h, /<a class="tl" href="#machine\/workstation">workstation<\/a><\/div><div class="c1 muted" title="trader 6\.5">trader 6\.5<\/div>/);
-  // The runaway and the low memory are amber, as Rust's `hot` marks them; the rest plain.
-  assert.match(h, /<td class=" warn">trader-bot 6\.5c<\/td>/);
-  assert.match(h, /<td class="n warn">40\/64G<\/td>/);
-  assert.match(h, /<td class="n">20\.1<\/td><td class="">-<\/td>/, "no runaway is a dash beside free, not amber");
-  assert.match(h, /<td class="n" title="also holds docker">0\.4<\/td>/, "other's hover names what it folds in");
-  assert.match(h, /agents: run units 6 of 16<\/div><div class="muted">no split: openwrt-router \(no node inventory there\)<\/div><div class="muted">no owner reading: mac-mini \(other names no process there\)<\/div>$/);
-});
-
-test("Space says nothing of other's share under its bound, and no data before the first read", () => {
-  const calm = spaceOf({ ...space, other_warn: false }, spaceRows);
-  assert.match(calm, /^<h3 class="sec">Space /, "the title is hued only while the line holds");
-  assert.doesNotMatch(calm, /of busy/);
-  assert.match(run("spaceSection(null)"), /Space <span class="n">no data<\/span>[\s\S]*<div class="empty">no data<\/div>/);
-  const bare = spaceOf({ ...space, labels: {}, columns: [], notes: sh(""), other_line: sh(""), other_warn: false }, []);
-  assert.match(bare, /No machine reports its cores\./);
-  assert.doesNotMatch(bare, /<table|of busy/);
 });
 
 // ar-11132: three mechanisms each drew a tile row here (the kpis, Space's head, a table's states).
-test("Machines has one tile row: the kpis, and its tables' states are chips", () => {
-  const h = run(`kpis(${JSON.stringify([...tiles.slice(0, 4), kpi("CORES", "54 of 236", "busy")])})`);
-  assert.deepEqual([...h.matchAll(/class="tl">([^<]+)/g)].map((m) => m[1]), ["NODES", "HEARTBEATS", "CI RUNNING", "AGENT RUNNERS", "CORES"]);
-  assert.equal(h.match(/kb-tiles/g).length, 1);
-  assert.match(h, /--c:var\(--b-working\)"><span class="tl">CORES<\/span><span class="tv">54 of 236<\/span><span class="ts1">busy<\/span>/);
-  const states = [{ name: "all", n: 25 }, { name: "no split", n: 4 }];
-  ist.data = { ok: true, space, tables: tables({ rows: [], queue: [] }) };
-  for (const name of ["space", "machines", "pools"]) {
-    const t = tbl([], []);
-    t.table.states = states;
-    ist.data.tables[name] = t;
-    const html = run(`INFRA_T.${name}.html()`);
-    assert.match(html, /<div class="seg fseg">.*no split <span class="n">4<\/span>/, name);
-    assert.doesNotMatch(html, /kb-tile/, name);
-  }
+// The words, figures, hues and links are hub_core::infra::page's (tested there); page.js draws them.
+test("Machines draws hub_core's page: one tile row, each table under its head, its states as chips", () => {
+  const tile = (label, value, hue) => ({ label: sh(label), value: sh(value), hue, sub: [] });
+  const host = { cells: [{ v: "razer", href: "#infra/machines/razer" }, { v: "up", tone: "plain" }] };
+  const kind = { cells: [{ v: "unity", href: "#infra/pools/unity" }, { v: "3", tone: "warn" }] };
+  const page = pageOf([tile("NODES", "13/14", "b-done"), tile("CORES", "54 of 236", "b-working")], [host], [kind]);
+  page[0].parts[1].view.states = [{ name: "all", n: 1 }, { name: "no data", n: 0 }];
+  ist.data = { ok: true, page, tables: tables({ rows: [], queue: [] }) };
+  run(`viewTables(ist.data.page).forEach(infraPageTable)`);
+  const h = run(`viewPage("infra", ist.data.page, {})`);
+  assert.equal(h.match(/kb-tiles/g).length, 1, "one tile row");
+  assert.match(h, /--c:var\(--b-done\)"><span class="tl">NODES<\/span><span class="tv">13\/14</);
+  assert.match(h, /--c:var\(--b-working\)"><span class="tl">CORES</, "a count with no verdict is blue");
+  assert.match(h, /<div data-in="machines"[^>]*><div id="sec-machines">/);
+  assert.match(h, /<h3 class="sec">Machines <span class="n">1<\/span><\/h3>/);
+  assert.match(h, /<div data-in="machines"[^>]*><div id="sec-pools"><h3 class="sec">Job kinds <span class="n">1<\/span><\/h3>/);
+  assert.match(h, /<div class="seg fseg kb-scroll">.*no data <span class="n">0<\/span>/, "the states are a chip row");
+  assert.equal(h.match(/class="kb-tile"/g).length, 2, "the headline's two are the only tiles: no table's states draw as tiles");
+  assert.match(h, /<a href="#infra\/machines\/razer">razer<\/a>/, "a linked cell is its record's link");
+  assert.match(h, /<td class="n warn">3<\/td>/, "a cell's tone is its class");
+  // The tab's repaint and bar events reach each page table's own tblTab.
+  assert.equal(run("infraPageTabs().map((t) => t.id).join()"), "infra-m,infra-p");
 });
 
 test("a machine's BOOKED cell hover is its split by class, and no split has no hover", () => {
@@ -717,9 +634,9 @@ test("a machine's BOOKED, RUNNING and NEXT read as hub_core's Machine cells, no 
   assert.equal(run(`"busy" in MACH_COLS || "doing" in MACH_COLS`), false);
 });
 
-// hub_core::machines::Levels as a Machine row sends it under level, a pool's pass_level: the page
+// hub_core::machines::Levels as a pool page's Machine row sends it under level: the page
 // holds no threshold, it only turns a level into a class.
-test("a machine's cells and a pool's PASS take their hue from the served level", () => {
+test("a pool page machine's cells take their hue from the served level", () => {
   const m = { host: "w", core_busy: [], cpu: 0.5, mem: 0.5, load: 1, cores: 8, temp: 60, disk: 0.05, where: "cloud", split: [],
     level: { cpu: "ok", mem: "warn", load: "warn", temp: "warn", disk: "bad", booked: "ok" } };
   const cell = (k, row = m) => run(`MACH_CELLS.${k}(${JSON.stringify(row)})`);
@@ -731,8 +648,12 @@ test("a machine's cells and a pool's PASS take their hue from the served level",
   const ok = { ...m, level: { cpu: "ok", mem: "ok", load: "ok", temp: "ok", disk: "ok", booked: "ok" } };
   assert.doesNotMatch(cell("load", ok) + cell("temp", ok) + cell("disk", ok), /warn|bad/);
   assert.match(cell("disk", { ...ok, disk: null, level: { ...ok.level, disk: "neutral" } }), /class="n muted"/);
-  const pool = (l) => run(`POOL_CELLS.pass(${JSON.stringify({ pass: 0.5, pass_level: l })})`);
-  assert.match(pool("bad"), /class="n bad"/);
-  assert.match(pool("warn"), /class="n warn"/);
-  assert.doesNotMatch(pool("ok"), /bad|warn/);
+});
+
+test("a page table's sort menu offers only the columns it draws, each by its header", () => {
+  const t = ptable("sp", "Space", [pcol("machine"), pcol("c2", "ci", true)], []);
+  t.view.columns = ["machine", "c1", "c2"].map(col);
+  const v = run(`viewSummary(${JSON.stringify(t)})`);
+  assert.equal(JSON.stringify(v.columns.map((c) => [c.key, c.label])), JSON.stringify([["machine", "machine"], ["c2", "ci"]]));
+  assert.match(run(`tblSort(${JSON.stringify(v)})`), /<option value="c2\|desc">sort: ci/);
 });

@@ -439,29 +439,9 @@ mod tests {
             col_keys(jobs, "const JOB_COLS = {"),
             hub_core::jobs::Job::COLUMNS
         );
-        let actions = include_str!("../static/actions.js");
-        assert_eq!(
-            col_keys(actions, "const ACTION_COLS = {"),
-            hub_core::actions::Action::COLUMNS
-        );
-        // Work draws the done rows of /api/tasks/work: each key is a `tasks::Row` column, in its order.
-        let work = col_keys(include_str!("../static/work.js"), "const WORK_COLS = {");
-        let at: Vec<usize> = (work.iter())
-            .map(|k| {
-                hub_core::tasks::Row::COLUMNS
-                    .iter()
-                    .position(|c| c == k)
-                    .unwrap()
-            })
-            .collect();
-        assert!(at.windows(2).all(|w| w[0] < w[1]), "{work:?}");
         assert_eq!(
             col_keys(include_str!("../static/intake.js"), "const INTAKE_COLS = {"),
             hub_core::intake_trace::Line::COLUMNS
-        );
-        assert_eq!(
-            col_keys(include_str!("../static/infra.js"), "const POOL_COLS = {"),
-            hub_core::machines::Pool::COLUMNS
         );
     }
 
@@ -875,7 +855,7 @@ mod tests {
                 let pre = if m.2 == hub_core::flow::STATE_TABLE {
                     ""
                 } else {
-                    crate::infra::TABLES
+                    hub_core::infra::page::TABLES
                         .iter()
                         .find(|t| t.0 == m.2)
                         .unwrap_or_else(|| panic!("no table {}", m.2))
@@ -1002,7 +982,11 @@ mod tests {
             format!("{{ {} }}", pairs.collect::<Vec<_>>().join(", "))
         };
         [
-            ("infra.js", "INFRA_TABLES", prefixes(&crate::infra::TABLES)),
+            (
+                "infra.js",
+                "INFRA_TABLES",
+                prefixes(&hub_core::infra::page::TABLES),
+            ),
             (
                 "infra.js",
                 "MACHINE_TABLES",
@@ -1373,6 +1357,27 @@ mod tests {
         };
         assert!(at("settings.js") < at("flow-intake.js"));
         assert!(at("settings.js") < at("flow-dispatch.js"));
+    }
+
+    #[test]
+    fn each_script_loads_once_and_page_js_before_the_tabs_that_register_its_controls() {
+        // A script listed twice redeclares its top-level consts and throws on every page; alerts.js
+        // adds to page.js's VIEW_CTL at load, so page.js comes first.
+        let srcs: Vec<&str> = INDEX
+            .split("<script src=\"")
+            .skip(1)
+            .filter_map(|s| s.split('?').next())
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        for s in &srcs {
+            assert!(seen.insert(*s), "{s} is loaded twice");
+        }
+        let at = |s: &str| {
+            srcs.iter()
+                .position(|x| x.ends_with(s))
+                .unwrap_or_else(|| panic!("{s} not loaded"))
+        };
+        assert!(at("/page.js") < at("/alerts.js"));
     }
 
     #[test]

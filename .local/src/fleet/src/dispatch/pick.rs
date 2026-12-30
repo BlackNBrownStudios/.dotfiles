@@ -1,7 +1,7 @@
 //! A pick of a pass's start round (queue.sh pick_item): the first queued item that has a place and
 //! nothing holds, or why every one is held. The place is a row of the machine table (route.rs
 //! place): a machine that runs the item's harness and holds its checkout, one whose `first` names its
-//! class first (a canary), then the roomiest, a `local` row last. This machine's row is a start here
+//! class first (a trainee floor start), then the roomiest, a `local` row last. This machine's row is a start here
 //! (an empty host): the item must fit its run units (`var units_free`) and its memory's room, and,
 //! with fleet workers to go to or on the trainee floor, its own pace (`var self_pace`, empty while
 //! open). An item whose run was OOM-killed here is never placed here (`oom:`, ar-9741). With no row
@@ -26,7 +26,7 @@ use super::key_text;
 use super::op::{int, Ops};
 use super::pace::cluster_item;
 use super::route::Placer;
-use super::runnow::runs_now;
+use super::runnow::{runs_now, runs_now_label};
 use super::startrows::item_units;
 use crate::call::{need, Call};
 use crate::dispatch_constants::setting;
@@ -84,15 +84,6 @@ impl Reads<'_> {
     }
 }
 
-/// `urgent` or `ask`: the word the run log names an item that runs now by.
-fn runs_now_label(it: &Value) -> &'static str {
-    if it.at("priority").as_str() == Some("urgent") {
-        "urgent"
-    } else {
-        "ask"
-    }
-}
-
 /// An earlier run of the item was OOM-killed on this machine: `oom:` lists it.
 fn oom_here(it: &Value, me: &str) -> bool {
     let oom = it.at("oom").as_str().unwrap_or("");
@@ -115,8 +106,8 @@ fn units_why(p: &Placer, need: i64, free: i64) -> Option<String> {
     (need > mem).then(|| format!("this machine's memory has room for {} more session(s), and no fleet worker takes it (fleet-dispatch headroom says why)", mem.max(0)))
 }
 
-/// What holds an item with a place, read in turn until one holds: the tools or fleet lease placed
-/// where it is not, the workflow scope, the cluster for cluster work, then, for a start here, what
+/// What holds an item with a place, read in turn until one holds: the tools lease placed where
+/// it is not, the workflow scope, the cluster for cluster work, then, for a start here, what
 /// this machine lacks: a checkout of its repo, its harness, a free worktree slot of its repo.
 /// `chit` counts the items the cluster held.
 fn holds(p: &Placer, host: &str, r: &Reads, chit: &mut i64) -> Option<Hold> {

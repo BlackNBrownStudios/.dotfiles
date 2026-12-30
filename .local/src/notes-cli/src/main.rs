@@ -110,7 +110,7 @@ struct Cli {
     reason = "parsed once per process; boxing the Projects flags buys nothing"
 )]
 enum Cmd {
-    /// The inbox-triage sweep's `--priority` and `--link` passes (run by agentctl-inbox-triage)
+    /// The inbox-triage runner: route the outbox and file each sheet's `## Inbox`, and the `--priority` and `--link` board passes
     InboxTriage(triage::Args),
     /// Create today's daily note (idempotent), then link refs + backlogs
     Today {
@@ -265,7 +265,7 @@ enum Cmd {
         /// and print one JSON object per agent task row with an id (its `#owner/`, else agent for a
         /// row of an `agent/README.md` from before the one-sheet move): project, id, state (open, done, dropped) and weight by the rule every rollup
         /// uses. READ-ONLY: day-log weighs the board at a past notes commit through this, so the
-        /// points rule has one home
+        /// weight rule has one home
         #[arg(long, conflicts_with_all = ["json", "version", "done_days"])]
         weigh: bool,
     },
@@ -806,6 +806,10 @@ enum PtaskCmd {
         /// board_upsert): a near twin is then only a row under the same key
         #[arg(long, value_name = "PREFIX")]
         key: Option<String>,
+        /// File it on the board or not at all: a row the intake gate refuses (as inbox-triage would)
+        /// is refused (exit 6) and nothing is written, never sent to the outbox. For a red whose watch or alert is its record (fleet-bench's board_upsert)
+        #[arg(long)]
+        board_only: bool,
         /// The stable key of the fault this row is about (a cause hash, a unit, a watch). It goes
         /// in the row's marker with the writer's name, out of reach of a title edit: an open row
         /// with the same cause is its twin (exit 3), and `retire` closes it once the cause clears.
@@ -975,7 +979,7 @@ enum PtaskCmd {
         query: Vec<String>,
     },
     /// Change the first matching open task's text in place: its place on the sheet,
-    /// its checkbox state and its dates, priority, parent link (#of/) and sizing (#size, #pts)
+    /// its checkbox state and its dates, priority, parent link (#of/) and sizing (#size)
     /// stay as they were, and so does its reason (#why/) unless --text types a reason or a
     /// priority, and its owner (#owner/) unless --text types one; a #c or #of/ tag typed in
     /// --text is dropped when the row has one; any other tag is what --text types

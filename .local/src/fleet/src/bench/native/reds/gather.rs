@@ -229,10 +229,6 @@ pub fn reds_json(cache: &Cache, now: i64) -> Result<(Vec<Value>, bool), ()> {
     Ok((reds::rows(&items, &f).map_err(fail)?, partial))
 }
 
-fn lines_of(vs: &[Value]) -> String {
-    vs.iter().map(|v| v.to_json() + "\n").collect()
-}
-
 /// The reds KPI lines: merged fixes whose red is back or never went (reds_unfixed), and the median
 /// minutes from queued to merged (red_fix_min_p50), `?` when the queue cannot be read; reds_unfixed
 /// alone is `?` on a partial read, since it reads what is red now and who owns it.
@@ -292,7 +288,7 @@ pub fn reds_verb(args: &[String]) -> i32 {
         }
     }
     if json {
-        io::out(&lines_of(&rows));
+        io::out(&io::json_lines(&rows));
         return 0;
     }
     if rows.is_empty() {
@@ -333,7 +329,7 @@ fn done_items(cache: &Cache, now: i64, days: i64) -> Option<String> {
 fn reds_flag(cache: &Cache, now: i64) -> Result<(Vec<String>, Option<io::Temp>), String> {
     match reds_json(cache, now) {
         Ok((rows, _)) => {
-            let t = io::Temp::new(lines_of(&rows).as_bytes())?;
+            let t = io::Temp::new(io::json_lines(&rows).as_bytes())?;
             Ok((vec!["--reds".into(), t.arg()], Some(t)))
         }
         Err(()) => Ok((vec!["--no-reds".into()], None)),

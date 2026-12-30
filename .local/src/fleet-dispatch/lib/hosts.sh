@@ -104,7 +104,8 @@ host_takers() { PLACE_ITEM=$1 place_routed host-takers ${2:+--may "$2"}; }
 # route_place <item json> <verdict json, or empty> -- the one step that puts a start on a machine (route.rs route_place):
 # the first harness the item may take that a machine runs, cheapest first, on the pick's place (PLACE_HOST, '' for here) or
 # moved off it. Sets ROUTE_HARNESS, ROUTE_MODEL (empty for claude, which runs the verdict's model) and ROUTE_HOST ('' for
-# here); rc 1 with every refusal in ROUTE_WHY, 2 when claude was the one candidate.
+# here); rc 1 with every refusal in ROUTE_WHY, 2 when claude was the one candidate, 3 when the item's own harness
+# refuses it for what the item is, so no later pass starts it (the op files its ask, stuck.rs refused_ask).
 route_place() {
   local r SELF_PACE=''
   [ -z "${PLACE_HOST:-}" ] || SELF_PACE=$(machine_why)   # a move here from a worker is a start here, so this machine's pace holds it
@@ -120,10 +121,6 @@ route_place() {
 oom_here() {
   [ -n "${FLEET_HOST:-}" ] && [[ "$1" == *'"oom":"'?* ]] && [[ " $(jq -r '.oom // empty' <<<"$1") " == *" $FLEET_HOST "* ]]
 }
-
-# host_sizes -> {"<worker>": <size>} for each worker the last probe read, the sessions it held then plus the ones its room
-# took (hostrows.rs sizes), which headroom keeps so a worker's fleet-assess publishes its own from the store's copy.
-host_sizes() { place_store host-sizes; }
 
 # host_rows [active queue JSON] [fails] -- one `hosts --json` line per machine in the table (hostrows.rs), from the probe
 # this process holds; the lease holder's row takes holder_row's figures, or is the probe's alone when they do not build,
@@ -152,7 +149,7 @@ host_fails() {
 holder_row() {
   local hr at='' mw='' open=''
   fleet-lease held >/dev/null 2>&1 || return 0
-  hr=$(headroom_last)
+  hr=$(kept_read "$HEADROOM" "$PASS_STALE_MIN") || hr=null
   [ "$hr" = null ] || at=$(stat -c %Y "$HEADROOM" 2>/dev/null)
   jq -e '.held // "" | . != ""' <<<"$hr" >/dev/null || { mw=$(machine_why); ! remote_open || open=1; }
   route_store holder-row --name "$FLEET_HOST" --machine "$mw" --open "$open" --read "$at" --boot "$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)" \
@@ -238,5 +235,36 @@ peer_ahead() {
   fi
   reap_stuck "$1" "$4" "reap: queue item $1 left for a later pass: $why" \
     "$PEER_AHEAD_TITLE, $2, has been ahead of origin or silent for ${DISPATCH_ORPHAN_HOURS}h; fix its sync (store-sync-age there) or close the item" stay
+}
+
+# suggest [--json] -- the Candidates list: every open agent-lane row (and every row a worker takes)
+# of each project from dev up with a repo, in each DISPATCH_PROFILES profile (the list `run` reads), in rank order. Each
+# carries `why`; `auto`, whether a worker in workers.json takes it (widening one is a line there);
+# `verdict`, the latest under this policy for this text, or `unjudged`; and `blocked`, every counted reason it would not start (the walk's nobody,
+# a gate not yet clear (gate_wait), triage's (the ask that holds a cause it spent: TRIAGE_SPENT_FILE, a row of any key
+# of the cause, none once the file is older than SPENT_STALE_MIN, triage_files.rs), size, the judge's skip; a row whose gates cleared
+# reads neither size nor skip, as picks does not), with `active` on a row no worker takes when its repo moved
+# in the last day. Display only: it never judges, claims or queues (`store suggest`, suggest.rs).
+cmd_suggest() {
+  load_gates; load_pool_idle
+  (walk_env; export TRIAGE_SPENT_FILE TRIAGE_ROUTES; printf '%s\x1d\x1d%s' "${GATES_OUT:-}" "${POOL_IDLE:-}" | dispatch_store suggest -- "$@")
+}
+
+# candidates_write -- `suggest --write`: the `suggest --json` lines in CANDIDATES, in place of the last
+# whole snapshot, for the hub's Candidates fold (hub-core Snapshot::Candidates). A failed read, or an
+# empty one while notes does not answer, leaves the last one
+# standing, and the fold's `as of` shows its age. An empty read with notes up is an empty list.
+candidates_write() { cmd_suggest --write "$CANDIDATES"; }
+
+# candidates_end_write -- the pass's tail write of the candidates snapshot (main). cmd_run wrote it right after its probe,
+# ahead of its asks, starts and judge: written only at the tail, a pass the unit killed at its RuntimeMaxSec or stalled in
+# a judge call wrote none, and the bar hid the candidates rows past SNAPSHOT_STALE_SECS (2026-12-10, ar-8872). The tail
+# reads the boards again (26 s on 170 rows, 2026-12-10) only when the early write did not land (no snapshot, or one older
+# than this pass: SECONDS is its age) or the judge wrote verdicts since (the verdicts file is newer). A start leaves the
+# snapshot as it is, as promote took its row out (feed.rs); what the post-pass steps change shows from the next pass.
+candidates_end_write() {
+  local now; now=$(date +%s)
+  [ ! -e "$CANDIDATES" ] || [ "$VERDICTS" -nt "$CANDIDATES" ] || (( now - $(stat -c %Y "$CANDIDATES") > SECONDS )) || return 0
+  candidates_write
 }
 # Rust or bash: Rust, `fleet` crate, new `src/dispatch/` | carried by: ar-8098 (P24) | system: dispatch

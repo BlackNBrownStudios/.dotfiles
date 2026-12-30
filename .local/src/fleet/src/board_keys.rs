@@ -9,6 +9,8 @@ pub const WATCH_ROW_RESERVED_ERE: &str = env!("FLEET_WATCH_ROW_RESERVED_ERE");
 /// Its BOARD_KEY_ERE (a row fleet-triage filed by key) and BOARD_TAGS_ERE (a row's leading #tags).
 pub const BOARD_KEY_ERE: &str = env!("FLEET_BOARD_KEY_ERE");
 pub const BOARD_TAGS_ERE: &str = env!("FLEET_BOARD_TAGS_ERE");
+/// Its SHAPE_TAG_ERE: an Inbox line too big for one row (size L or XL, or #plan), which a shaping session takes.
+pub const SHAPE_TAG_ERE: &str = env!("FLEET_SHAPE_TAG_ERE");
 
 /// What `notes ptask add` exits with when it wrote no row on the board itself: a twin of an open row
 /// (or of a live item's cause), a line sent to the outbox for triage, a row held by the board's daily cap.

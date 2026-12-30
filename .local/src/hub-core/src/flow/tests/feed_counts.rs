@@ -74,7 +74,7 @@ fn the_feed_counts_hold_with_no_snapshot_read() {
 fn board_of_reads_the_feeds_inbox_total_and_backlog() {
     let feed: crate::tasks::Feed = serde_json::from_value(serde_json::json!({
         "day": "2026-12-19", "rows": [], "done": [],
-        "totals": {"board": agents(156), "agent": 226},
+        "totals": {"board": agents(156), "agent": 156},
         "inbox": {"total": 84, "outbox": 0, "sheets": 84}
     }))
     .unwrap();
@@ -116,7 +116,7 @@ fn a_failed_board_feed_leaves_the_queue_counted_and_the_feed_states_unknown() {
 }
 
 #[test]
-fn the_backlog_says_its_groups_and_why_its_blocked_rows_are() {
+fn the_backlog_says_its_groups_and_why_its_rows_wait() {
     let of = |board: Board| {
         let rail = Rail::build(Some(&queue()), None, board, &stages(), 0);
         let n = node_at(&rail, "backlog");
@@ -130,22 +130,22 @@ fn the_backlog_says_its_groups_and_why_its_blocked_rows_are() {
     };
     let (count, subs, facts) = of(live());
     assert_eq!(count.as_deref(), Some("156"));
-    assert_eq!(subs, [("5 ready".to_string(), false)]);
+    assert_eq!(subs, [("5 next".to_string(), false)]);
     assert!(
-        facts.contains("5 ready, 151 blocked, 0 scheduled"),
+        facts.contains("70 working, 5 next, 0 on you, 81 on other work, 0 on a date, 0 stuck"),
         "{facts}"
     );
-    assert!(facts.contains("151 under a hold"), "{facts}");
-    // NEGATIVE CONTROL: unsorted rows still count, and their groups read `?`, never 0.
+    assert!(facts.contains("81 under a hold"), "{facts}");
+    // NEGATIVE CONTROL: rows with no groups still count, and their groups read `?`, never 0.
     let (count, subs, facts) = of(Board {
         agents: Some(BoardCount {
-            not_started: 156,
+            open: 156,
             why: Some("dispatch's row record is 2h old".into()),
             ..BoardCount::default()
         }),
         ..live()
     });
     assert_eq!(count.as_deref(), Some("156"));
-    assert_eq!(subs, [("? ready".to_string(), true)]);
+    assert_eq!(subs, [("? next".to_string(), true)]);
     assert!(facts.contains("dispatch's row record is 2h old"), "{facts}");
 }

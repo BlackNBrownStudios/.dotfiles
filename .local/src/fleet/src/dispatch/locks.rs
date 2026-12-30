@@ -10,7 +10,7 @@
 //!
 //! The `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! runnable --want kept|held|holders --active F < queued   kept: the queued items a pass may start; held: those a gate holds back, each with `held: {gate, by}` (live and merge-queue add `say`, the clause held_mark logs); holders: `<slug> TAB <key>` of each lock held
-//! pass-queue --want kept|held [--points 1] [--snap 1] [--scratch D] [< active]   runnable over its own reads, the active items on stdin with --snap, rc 1 and a stderr line when either does not read (core.sh runnable_read)
+//! pass-queue --want kept|held [--sizes 1] [--snap 1] [--scratch D] [< active]   runnable over its own reads, the active items on stdin with --snap, rc 1 and a stderr line when either does not read (core.sh runnable_read)
 
 use super::holding::{closed_prs, pending_asks, Marks};
 use super::op::{lines, Ops};
@@ -66,12 +66,10 @@ fn tagged(it: &Value, tag: &str) -> bool {
 
 /// Whether the item's work changes no repo file, whatever paths its task names: a validate item reads a
 /// PR, and else waits behind the author's files while the author waits on its verdict (ar-10415,
-/// ar-9852); a shaping one rewrites its board row; a canary replays an old PR and pushes nothing
-/// (hc-2276 and two canaries sat queued behind files they never touch, ar-12064).
+/// ar-9852); a shaping one rewrites its board row (hc-2276 sat queued behind files it never
+/// touches, ar-12064).
 fn changes_none(it: &Value) -> bool {
-    ["validate", "shaping", "canary"]
-        .iter()
-        .any(|t| tagged(it, t))
+    ["validate", "shaping"].iter().any(|t| tagged(it, t))
 }
 
 /// The number that leads `s`, when a `-` ends it.
@@ -544,6 +542,13 @@ fn file_hold(by: &str, path: &str) -> String {
     format!("file {path}, which {by} changes")
 }
 
+/// Who changes the file that a candidate's gate_wait (`waits on ` and a `file_hold`) names; None for
+/// any other wait.
+pub(super) fn file_changer(gate_wait: &str) -> Option<&str> {
+    let (_, by) = (gate_wait.strip_prefix("waits on file ")?).split_once(", which ")?;
+    by.strip_suffix(" changes")
+}
+
 /// The active items with each queued one that waits on a file given that wait as its `hold`, which the
 /// queue does not store: a lock is read from its holder's PR and worktree, and goes with them.
 pub fn hold_files(mut active: Vec<Value>) -> Vec<Value> {
@@ -778,10 +783,7 @@ fn runnable_op(c: &Call) -> Result<i32, String> {
 /// The rows of `want` (kept or held) over this machine's reads: rc 1 and a stderr line when they do not read.
 /// `scratch` is the pass's dir, where the merge-queue gate keeps its one read.
 fn pick(want: &str, queued: &[Value], active: &[Value], scratch: &str) -> Result<i32, String> {
-    let in_queue = super::queued::held(scratch, queued);
-    let r = match read(queued, active, |it| {
-        in_queue.get(&it.at("slug").text()).cloned()
-    }) {
+    let r = match split_here(queued, active, scratch) {
         Ok(r) => r,
         Err(why) => {
             say(sys::TOOL, &why);
@@ -796,18 +798,37 @@ fn pick(want: &str, queued: &[Value], active: &[Value], scratch: &str) -> Result
     lines(rows.iter().map(Value::to_json).collect())
 }
 
-/// `pass-queue`: `runnable` with its own reads, the queued list (`--points` joins each row's points) and the
+/// `read` with the pass's merge-queue gate, kept in `scratch`.
+fn split_here(queued: &[Value], active: &[Value], scratch: &str) -> Result<Runnable, String> {
+    let in_queue = super::queued::held(scratch, queued);
+    read(queued, active, |it| {
+        in_queue.get(&it.at("slug").text()).cloned()
+    })
+}
+
+/// The queued and held items (`agent-queue list`, `--sizes` joining each row's size), None when
+/// the list fails.
+fn queued_list(sized: bool) -> Option<Vec<Value>> {
+    let mut list = vec!["list", "--json"];
+    list.extend(sized.then_some("--sizes"));
+    list.extend(["--state", "queued,held"]);
+    let r = sys::queue_read(&list);
+    json::slurp(&r.out, "agent-queue list")
+        .ok()
+        .filter(|_| r.ok())
+}
+
+/// The runnable queue items over `active` (pass-queue --want kept, no sizes), or why it does not read.
+pub(super) fn runnable_kept(active: &[Value], scratch: &str) -> Result<Vec<Value>, String> {
+    let queued = queued_list(false).ok_or("runnable: agent-queue list failed")?;
+    Ok(split_here(&queued, active, scratch)?.kept)
+}
+
+/// `pass-queue`: `runnable` with its own reads, the queued list (`--sizes` joins each row's size) and the
 /// active items (`--active F` when the caller holds a snapshot of them, else the scratch dir's one read).
 fn pass_queue_op(c: &Call) -> Result<i32, String> {
     let want = need(c, "--want")?;
-    let mut list = vec!["list", "--json"];
-    list.extend(c.flag("--points").map(|_| "--points"));
-    list.extend(["--state", "queued,held"]);
-    let r = sys::queue_read(&list);
-    let queued = match json::slurp(&r.out, "agent-queue list")
-        .ok()
-        .filter(|_| r.ok())
-    {
+    let queued = match queued_list(c.flag("--sizes").is_some()) {
         Some(q) => q,
         None => {
             say(sys::TOOL, "runnable: agent-queue list failed");
@@ -835,7 +856,7 @@ pub(crate) const OPS: &Ops = &[
     ("runnable", &["--want", "--active"], 0, runnable_op),
     (
         "pass-queue",
-        &["--want", "--points", "--snap", "--scratch"],
+        &["--want", "--sizes", "--snap", "--scratch"],
         0,
         pass_queue_op,
     ),
@@ -852,6 +873,13 @@ mod tests {
     fn named(task: &str) -> Vec<String> {
         let it = Value::obj(vec![("task", Value::Str(task.into()))]);
         named_paths(&it).into_iter().collect()
+    }
+
+    #[test]
+    fn the_changer_of_a_file_is_read_back_from_the_wait_that_names_it() {
+        let wait = format!("waits on {}", file_hold("hc-1", "x/y.rs"));
+        assert_eq!(file_changer(&wait), Some("hc-1"));
+        assert_eq!(file_changer("after/gm-2: gm-2 is open"), None);
     }
 
     #[test]
@@ -1023,7 +1051,6 @@ mod tests {
             {"slug":"red","task":"edit x/y.rs","tags":"red"},
             {"slug":"own-pr","task":"edit x/y.rs","open_pr":"o/r#1"},
             {"slug":"shape","task":"edit x/y.rs","tags":"shaping"},
-            {"slug":"canary","task":"edit x/y.rs","tags":"canary"},
             {"slug":"idle","task":"edit x/y.rs","sessions":"s1"},
             {"slug":"asked","task":"edit x/y.rs","hold":"ask:k=a (pending)"}
         ]"#;

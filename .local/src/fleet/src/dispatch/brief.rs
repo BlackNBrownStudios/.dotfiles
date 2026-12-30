@@ -4,7 +4,6 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); both read the item on stdin:
 //! item-brief --harness H --tries N --codex-sessions DIR   the item's whole brief on harness H, N the tries a parked PR gets (start.sh item_brief)
-//! merge-approved --head SHA    exit 0 when the human answered approve on the merge ask the item records for SHA (adopt.sh human_merges_pr)
 //! partial-waits                the PRs a parked partial's final landing waits on, space-joined; exit 1 when none (adopt.sh partial_waits_on)
 //! partial-left                 the PRs a partial has still to land, space-joined (adopt.sh, settle.sh)
 
@@ -12,8 +11,8 @@ use super::closers::BoardRow;
 use super::ladder::{harness_flag, harness_map};
 use super::lanepick::row_head;
 use super::locks::{partial_rest, words};
-use super::op::{item, item_is, text_out, verdict, Ops};
-use super::routing::{is_canary, last_thread};
+use super::op::{item, text_out, verdict, Ops};
+use super::routing::last_thread;
 use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
 use super::trainee_gate::{kind_or, Gate};
@@ -50,12 +49,6 @@ pub(super) const OPS: &Ops = &[
             Ok(text_out(&s.brief()?.join("\n")))
         },
     ),
-    ("merge-approved", &["--head"], 0, |c| {
-        let head = need(c, "--head")?;
-        Ok(verdict(item_is(c, |it| {
-            merge_approved(it, head).is_some()
-        })?))
-    }),
     ("partial-waits", &[], 0, |c| {
         let rest = partial_rest(&item(c)?);
         text_out(&rest.join(" "));
@@ -130,7 +123,7 @@ fn human_decided(tags: &str) -> bool {
 /// approve (or approved) and nothing else but case and closing punctuation: the word anywhere in free
 /// text would read "do not approve, fix the contact address" as a go and merge a PR the human declined
 /// (validate-ar-10621-08f723bf).
-fn merge_approved(it: &Value, head: &str) -> Option<String> {
+pub(super) fn merge_approved(it: &Value, head: &str) -> Option<String> {
     let ask = key_text(it, "merge_ask");
     let mut w = ask.split_whitespace();
     let (id, at) = (w.next()?, w.next()?);
@@ -138,10 +131,14 @@ fn merge_approved(it: &Value, head: &str) -> Option<String> {
         return None;
     }
     let said = cli::human_answer(&agent_core::asks::root(), id)?;
-    let said = said.strip_prefix("in session: ").unwrap_or(&said);
-    Ere::new(r"^[[:space:]]*approved?[[:space:][:punct:]]*$")
-        .is_match(&said.to_lowercase())
-        .then(|| id.to_string())
+    approve_said(&said).then(|| id.to_string())
+}
+
+/// Whether the human's answer is approve: the word alone, bar case, closing punctuation and the
+/// prefix of an answer typed in a session.
+pub(super) fn approve_said(said: &str) -> bool {
+    let said = said.strip_prefix("in session: ").unwrap_or(said);
+    Ere::new(r"^[[:space:]]*approved?[[:space:][:punct:]]*$").is_match(&said.to_lowercase())
 }
 
 /// The PRs a partial has merged: each pr: with its merged: commit while the two lists are in step,
@@ -549,7 +546,7 @@ impl Start<'_> {
 
     fn brief(&self) -> Result<Vec<String>, String> {
         let it = self.it;
-        if is_canary(it) || self.tagged("trainee-review") || self.tagged("validate") {
+        if self.tagged("trainee-review") || self.tagged("validate") {
             let mut out = vec![self.task()];
             if self.tagged("trainee-batch") && self.headless() {
                 out.extend(batch_headless(&self.slug));

@@ -407,7 +407,7 @@ load 'main'
   printf 'restored\nby-hand\nlegacy\ngame-agent-9\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
   run live_runs
   assert_output ''
-  run live_hand
+  run live_held other
   assert_equal "$(wc -l <<<"$output")" 3
   run cmd_candidates
   assert_equal "$(jq -r .key <<<"$output")" 'fix crash'
@@ -483,7 +483,7 @@ load 'main'
 
 @test "tier3 gate: a tier-3 row is never a day pick, even with a dispatch verdict: the tier-3 gate queues it" {
   pr_lane_ready
-  echo '{"board": {"max_tier": 9, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 9, "lane": "agent"}}' > "$DISPATCH_WORKERS"
   row agent-runtime agent 'add the timer panel' '- [ ] feat(timer): add a timer panel #tier/3'
   verdict agent-runtime agent 'add the timer panel' dispatch S 3 timer
   pr_lane_verdict 'add the timer panel' timer

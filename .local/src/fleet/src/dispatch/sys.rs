@@ -227,13 +227,6 @@ pub fn queue_quiet(call: Call) -> i32 {
     call.run_shown().rc
 }
 
-/// `agent-queue <args>`: its exit, what it prints shown.
-pub fn queue_shown(args: &[&str]) -> i32 {
-    let r = queue(args).run_shown();
-    print!("{}", r.out);
-    r.rc
-}
-
 /// `agent-queue move <slug> done --status cancelled --why <why>`, its stdout dropped: the exit.
 pub fn cancel_item(slug: &str, why: &str) -> i32 {
     queue_quiet(queue(&[
@@ -256,10 +249,10 @@ pub fn show(slug: &str) -> Option<Value> {
     json::parse(&r.out)
 }
 
-/// `agent-queue show <slug> --json --points`: the item with the size and points of the board row it
+/// `agent-queue show <slug> --json --sizes`: the item with the size of the board row it
 /// works (a trainee row's may live on its board row alone), None as `show` is.
-pub fn show_points(slug: &str) -> Option<Value> {
-    let r = queue_read(&["show", slug, "--json", "--points"]);
+pub fn show_sized(slug: &str) -> Option<Value> {
+    let r = queue_read(&["show", slug, "--json", "--sizes"]);
     json::parse(&r.out).filter(|_| r.ok())
 }
 
@@ -285,11 +278,7 @@ pub fn last_line(r: &Ran) -> String {
 /// The project map dispatch reads (the entry's DISPATCH_PROJECT_MAP): `$DISPATCH_PROJECT_MAP`,
 /// else project_map_file's `$PROJECT_MAP_FILE`, else the stowed one.
 pub fn map_path() -> PathBuf {
-    let set = |k: &str| {
-        std::env::var_os(k)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
+    let set = |k: &str| crate::env_set(k).map(PathBuf::from);
     set("DISPATCH_PROJECT_MAP")
         .or_else(|| set("PROJECT_MAP_FILE"))
         .unwrap_or_else(|| {
@@ -301,6 +290,11 @@ pub fn map_path() -> PathBuf {
 pub(crate) fn project_map() -> crate::json::Value {
     let text = std::fs::read_to_string(map_path()).unwrap_or_default();
     crate::json::parse(&text).unwrap_or(crate::json::Value::Null)
+}
+
+/// The project's checkout (project_repo_path), None when the map names none.
+pub(super) fn checkout(project: &str) -> Option<String> {
+    Some(super::trainee_gate::repo_path(&project_map(), project)).filter(|d| !d.is_empty())
 }
 
 /// `forge-pr <words>`: one function of the shared forge-pr.sh, read over dispatch's map, as the
@@ -357,6 +351,26 @@ pub fn harness_word(w: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_path_is_the_environment_else_its_default() {
+        let s = crate::test_util::calls::Script::new();
+        s.env("LANE_CACHE", "/c/lanes")
+            .env("ITEM_SKIPS", "")
+            .env("FLEET_DISPATCH_STATE", "/st")
+            .env("DISPATCH_TRAINEE_REPOS", "")
+            .env("DOTFILES", "/pub");
+        assert_eq!(lane_cache(), "/c/lanes");
+        assert_eq!(item_skips(), "/st/item-skips.tsv");
+        assert_eq!(trainee_repos(), "/pub");
+        s.env("LANE_CACHE", "")
+            .env("ITEM_SKIPS", "/s/skips")
+            .env("DISPATCH_TRAINEE_REPOS", "/a /b");
+        // NEGATIVE CONTROL: an empty LANE_CACHE is unset, so the default under the dispatch dir.
+        assert!(lane_cache().ends_with("/lane-cache"));
+        assert_eq!(item_skips(), "/s/skips");
+        assert_eq!(trainee_repos(), "/a /b");
+    }
 
     #[test]
     fn words_are_the_harness_and_session_id_shapes() {

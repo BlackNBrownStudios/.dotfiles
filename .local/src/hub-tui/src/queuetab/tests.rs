@@ -138,7 +138,7 @@ fn line<'a>(s: &'a str, what: &str) -> &'a str {
 #[test]
 fn the_table_opens_exceptions_first_with_every_column() {
     let q = fixture();
-    let s = text(&q, &all(), 160);
+    let s = text(&q, &all(), 200);
     let header = line(&s, "STATE");
     assert_eq!(
         header.split_whitespace().collect::<Vec<_>>(),
@@ -265,7 +265,7 @@ fn the_flow_verdict_lines_wear_their_level_under_the_step_they_name() {
 fn at_80_columns_the_columns_drop_by_priority_and_the_title_stays() {
     let mut q = fixture();
     q.items.extend(hub_core::queue::parse(concat!(
-            r#"{"slug":"wide","project":"unity-core-playground","type":"feat","size":"m","points":5,"account":"claude-lazer","queued":"2026-11-03T12:00:00Z","state":"done","status":"ok","pr":"owner/repo#1234","finished":"2026-11-03T12:30:00Z","task":"Wide row"}"#,
+            r#"{"slug":"wide","project":"unity-core-playground","type":"feat","size":"m","account":"claude-lazer","queued":"2026-11-03T12:00:00Z","state":"done","status":"ok","pr":"owner/repo#1234","finished":"2026-11-03T12:30:00Z","task":"Wide row"}"#,
             "\n",
         )));
     let heads = |w: usize| -> Vec<String> {
@@ -276,10 +276,10 @@ fn at_80_columns_the_columns_drop_by_priority_and_the_title_stays() {
             .collect()
     };
     assert_eq!(
-        heads(190),
+        heads(200),
         [
             "#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD", "FROM", "IN", "WAIT", "RUN",
-            "PR", "ROW", "KIND", "SIZE", "PTS", "ACCT", "MODE", "PLAN", "SESSION", "CI"
+            "PR", "ROW", "KIND", "SIZE", "ACCT", "MODE", "PLAN", "SESSION", "CI", "LANDS"
         ]
     );
     let wide = text(&q, &all(), 160);
@@ -290,8 +290,7 @@ fn at_80_columns_the_columns_drop_by_priority_and_the_title_stays() {
         row[at..at + len].trim().to_string()
     };
     assert_eq!(under("SIZE", 4), "m", "{wide}");
-    assert_eq!(under("PTS", 3), "5", "{wide}");
-    // PLAN, MODE, ACCT, PTS, SIZE and KIND give way first (then WAIT, ROW, FROM, RUN, PR, IN; HOLD keeps its place); STATE and TITLE never do.
+    // PLAN, MODE, ACCT, SIZE and KIND give way first (then WAIT, ROW, FROM, RUN, SESSION, CI, LANDS, PR, IN; HOLD keeps its place); STATE and TITLE never do.
     assert_eq!(
         heads(80),
         ["#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD"],

@@ -58,38 +58,21 @@ load 'common'
 }
 
 
-@test "a pass killed in its headroom read leaves no temp in the synced store; one that ends writes headroom.json alone (ar-10960)" {
-  mkdir -p "$SANDBOX/store" "$SANDBOX/scratch"
-  write() { run bash -c '. "$1/.local/lib/scratch.sh"; . "$1/.local/src/fleet-dispatch/lib/headroom.sh"
-    HEADROOM=$2/store/headroom.json SCRATCH=$2/scratch; headroom_push() { :; }
-    headroom_now() { eval "$READ"; }; headroom_write' _ "$REPO_ROOT" "$SANDBOX"; }
-  READ='kill -KILL $$' write
-  assert_failure 137
-  assert_equal "$(ls -A "$SANDBOX/store")" ''
-  READ='echo "{\"units_max\":4}"' write
-  assert_success
-  assert_equal "$(ls -A "$SANDBOX/store")" headroom.json
-  assert_equal "$(cat "$SANDBOX/store/headroom.json")" '{"units_max":4}'
-}
-
-
-@test "a real pass hands its headroom to fleet_put for each peer; a dry pass hands none (ar-8965)" {
+@test "a real pass hands its headroom to each peer by the one put path; a dry pass hands none (ar-8965)" {
   game_ready
   worker '0.5 16 1 50'
-  # The real roster and ssh, with fleet_put alone stubbed: it records the peer, the path and the document it was given.
-  cat > "$SANDBOX/fleet-hosts.sh" <<EOF
-. '$REPO_ROOT/.local/lib/fleet-hosts.sh'
-fleet_put() { { echo "fleet_put \$*"; cat; } > "\$NOTES_FIXTURE/put.\$1"; }
-EOF
-  export FLEET_HOSTS_LIB="$SANDBOX/fleet-hosts.sh"
+  # The worker's ssh, keeping the document a put sends: headroom-write runs the real put (host_ssh.rs put, from headroom.rs write_op).
+  mv "$SANDBOX/bin/ssh" "$SANDBOX/bin/ssh.worker"
+  stub ssh "case \" \$* \" in *fleet-put*) cat > '$NOTES_FIXTURE/put.body'; exec '$SANDBOX/bin/ssh.worker' \"\$@\" </dev/null ;; esac; exec '$SANDBOX/bin/ssh.worker' \"\$@\""
+  local push="'fleet-put' 'agentctl/dispatch/headroom.json'"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_success
-  [ -z "$(compgen -G "$NOTES_FIXTURE/put.*")" ] || fail "a dry pass pushed: $(ls "$NOTES_FIXTURE"/put.*)"
+  assert_not_called 'fleet-put'
+  [ ! -e "$NOTES_FIXTURE/put.body" ] || fail "a dry pass pushed: $(cat "$NOTES_FIXTURE/put.body")"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_equal "$(compgen -G "$NOTES_FIXTURE/put.*")" "$NOTES_FIXTURE/put.razer-laptop"
-  assert_equal "$(head -n 1 "$NOTES_FIXTURE/put.razer-laptop")" 'fleet_put razer-laptop agentctl/dispatch/headroom.json'
-  assert_equal "$(tail -n +2 "$NOTES_FIXTURE/put.razer-laptop")" "$(cat "$FLEET_DISPATCH_DIR/headroom.json")"
+  assert_equal "$(grep -cF -- "$push" "$NOTES_FIXTURE/calls.log")" 1   # the one peer on the roster, razer-laptop
+  assert_equal "$(cat "$NOTES_FIXTURE/put.body")" "$(cat "$FLEET_DISPATCH_DIR/headroom.json")"
 }
 
 
@@ -190,24 +173,4 @@ EOF
   assert_output --partial 'over the'
   assert_not_called 'wt new'
   [ -n "$(qitem queued fix-menu)" ] || fail "fix-menu left the queue"
-}
-
-
-# Plan vast-soaring-prism P3: the canary floor that started canaries past a full fleet is gone;
-# a canary is a cleanup-class item (classes.json) and starts in queue order like any other.
-@test "canary: with every run unit held no canary starts; with room it starts in queue order, on no floor" {
-  project game beta "$SANDBOX/repos/game"
-  run_room 0
-  agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a $(date +%Gw%V)" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'run units held, none free'
-  assert_not_called 'wt new'
-  [ -n "$(qitem queued ca1)" ] || fail "ca1 left the queue with no unit free"
-  # Positive control: with room, the same canary starts as a plain queue item.
-  run_room 1
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started queue item ca1'
-  refute_output --partial 'canary floor'
 }

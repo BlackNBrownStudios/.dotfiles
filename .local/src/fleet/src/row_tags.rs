@@ -46,7 +46,7 @@ pub fn size_word(word: &str) -> &'static str {
     }
 }
 
-/// `row_owner_set`: human or agent from the row's `#owner/` tag in any case, else `lane`, the
+/// A row's owner: human or agent from the row's `#owner/` tag in any case, else `lane`, the
 /// sheet the row sits on (notes-cli's agent_sheet::owner_of reads it the same way).
 pub fn owner(text: &str, lane: &str) -> String {
     match tag_of(&text.to_lowercase(), "owner") {

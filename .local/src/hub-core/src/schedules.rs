@@ -225,6 +225,7 @@ impl Row for Schedule {
     const FACETS: &'static [&'static str] = &["kind", "state", "repo", "result"];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["state", "last", "streak"];
+    const STATUS: &'static str = "state";
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         (JobState::Failing.word(), JobState::Failing.means()),
         (JobState::Stale.word(), JobState::Stale.means()),

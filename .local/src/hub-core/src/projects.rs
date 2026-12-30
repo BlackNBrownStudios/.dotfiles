@@ -593,6 +593,7 @@ impl crate::table::Row for Card {
     const FACETS: &'static [&'static str] = &["profile", "stage", "state"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["state", "stage", "open"];
+    const STATUS: &'static str = "state";
     const TONES: &'static [(&'static str, Level)] = STATE_TONES;
 
     fn val(&self, col: &str) -> Val {
@@ -695,12 +696,12 @@ pub struct Projects {
     pub unlinked: Vec<Shown>,
     #[serde(deserialize_with = "crate::display::read::notes")]
     pub errors: Vec<Shown>,
-    /// The agent board's one count (the feed's `Totals::board`): its open rows, started or not,
-    /// and those not started by ready, blocked and scheduled. Every surface draws this one, the
+    /// The agent board's one count (the feed's `Totals::board`): its open rows, those in Waiting
+    /// included, and the six groups they are in. Every surface draws this one, the
     /// chain's Board node and the bar's Projects chip among them. None when the feed failed.
     #[serde(default)]
     pub board: Option<BoardCount>,
-    /// Each row not started with its group, which the machines dispatch does not run on read back
+    /// Each open agent row with its group, which the machines dispatch does not run on read back
     /// (`tasks::groups`).
     #[serde(default)]
     pub board_rows: Vec<Entry>,
@@ -1034,6 +1035,12 @@ fn unlinked(project: &str, title: &str) -> Shown {
     Shown::note_led(project, title)
 }
 
+/// Whether `r` is a row DOING and HOT count: one OPEN counts, the open version's in the human and
+/// agent lanes (nothing aimed at a later release), not yet done, none in Waiting.
+fn in_open(r: &crate::tasks::Row, c: &Card) -> bool {
+    r.state != "done" && !r.in_waiting() && (r.version.is_none() || r.version == c.version)
+}
+
 /// The cards, in flight first (running, then waiting), then by closes in 7 days, then name.
 /// `now` dates the queue's waits and its done-today count.
 pub fn build(
@@ -1069,10 +1076,7 @@ pub fn build(
                 continue;
             };
             c.requested += usize::from(r.requested);
-            // DOING and HOT count the rows OPEN counts: the open version's, in the human and
-            // agent lanes (nothing aimed at a later release), not yet done.
-            let counted = r.state != "done" && (r.version.is_none() || r.version == c.version);
-            if counted {
+            if in_open(r, c) {
                 c.doing += usize::from(r.doing());
                 c.hot += usize::from(r.hot());
             }

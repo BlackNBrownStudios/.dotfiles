@@ -2,11 +2,12 @@
 //! each open agent row's state, the owner that moves it, whether that owner is live, and why, over
 //! the board and the facts rowstate_facts.rs reads. The first fit wins, in the order of `state`.
 //!
-//! A row route moves carries `move` (shape, sheet, project, gate, ungate, link or settle) and reads
+//! A row route moves carries `move` (shape, sheet, gate, ungate, link or settle) and reads
 //! not live until it has moved. A row a triage pass filed by key, and check(epics), is its own
 //! writer's: no move (ar-6265).
 
 use super::candidates::Gates;
+use super::locks::file_changer;
 use super::picks::unsigned_rule;
 use super::rowstate_group::{self as group, Group};
 use super::stalled::Id;
@@ -49,6 +50,8 @@ impl Skip {
 pub(super) struct Facts {
     /// The rows a live queue item names in `row:` or `takes:`.
     pub(super) linked: HashSet<Id>,
+    /// Those of them no item has started, or put on a PR, yet.
+    pub(super) queued: HashSet<Id>,
     /// The queue's items, and the gated phase rows of plans as items.
     pub(super) items: Vec<Value>,
     pub(super) gated: Vec<Value>,
@@ -57,8 +60,6 @@ pub(super) struct Facts {
     /// Why dispatch is off a project, or does not list it.
     pub(super) off: HashMap<String, String>,
     pub(super) unlisted: HashMap<String, String>,
-    /// The decision sheets the human answered among the gates of those projects' rows.
-    pub(super) sheets: HashSet<String>,
     /// Every row suggest lists, verdicts aside.
     pub(super) candidates: HashMap<Id, Value>,
     /// The row that ranks ahead of this one in its free area, and that area.
@@ -131,17 +132,19 @@ impl State {
     }
 }
 
+/// Who ends the hold of a project that is off or not started.
+const STARTS_PROJECT: &str = "the human, by starting its project";
+
 fn human(live: bool, why: impl Into<String>) -> State {
     st("human", "the human, by one ask", live, why)
 }
 
-/// The recommendation on a sheet line is the human sheet only for an act the human must do: a
-/// capabilities.md key, or a secret only the human adds. Any other row recommends leave (ar-7830).
+/// A line on the decision sheet recommends the human sheet, naming the capabilities.md key when the
+/// act has one (ar-7830).
 fn sheet(why: impl Into<String>, rule: &str, capability: &str) -> State {
-    let rec = match (capability, rule) {
-        ("", "rbw") => "sheet".to_string(),
-        ("", _) => "leave".to_string(),
-        (c, _) => format!("sheet, capability: {c}"),
+    let rec = match capability {
+        "" => "sheet".to_string(),
+        c => format!("sheet, capability: {c}"),
     };
     st("human", "the decision sheet, by route", false, why)
         .with("move", "sheet")
@@ -152,13 +155,6 @@ fn sheet(why: impl Into<String>, rule: &str, capability: &str) -> State {
 
 fn shape(why: impl Into<String>) -> State {
     st("shaping", "a shaping item, by route", false, why).with("move", "shape")
-}
-
-/// `ask/<id>` or `ask/<id>/left`: the id, and whether it is the human's leave.
-fn ask_gate(tag: &str) -> Option<(&str, bool)> {
-    let rest = tag.strip_prefix("ask/")?;
-    let id = rest.strip_suffix("/left").unwrap_or(rest);
-    (!id.is_empty() && !id.contains('/')).then(|| (id, id != rest))
 }
 
 /// `#a, #b`
@@ -216,8 +212,9 @@ impl<'a> Contract<'a> {
         }
     }
 
-    /// `{board_unowned_rows, counts, rows}`: how many rows have no live owner, the count per state
-    /// and owner, and every row, those with no live owner first.
+    /// `{board_unowned_rows, counts, rows, waiting}`: how many rows have no live owner, the count per
+    /// state and owner, every row, those with no live owner first, and the group of each row its
+    /// sheet holds in `## Waiting`, which the first three leave out, since dispatch takes none.
     pub(super) fn report(&self) -> Value {
         let rows = self.board.at("rows").items().iter();
         let rows = rows.filter(|r| self.reads(r)).map(|r| {
@@ -245,7 +242,26 @@ impl<'a> Contract<'a> {
                 "rows",
                 Value::Arr(rows.iter().map(|(r, s)| shown(r, s)).collect()),
             ),
+            ("waiting", self.waiting()),
         ])
+    }
+
+    /// Its gates are all that hold a row in Waiting. With none open it is next: release-waiting puts
+    /// it back on its Tasks.
+    fn waiting(&self) -> Value {
+        let rows = self.board.at("waiting").items().iter();
+        let held = rows.filter(|r| self.reads(r)).map(|r| {
+            let id = json::field(r, "id");
+            let open = open_gates(&self.facts.gates, &tags_of(r), id);
+            let gates = open.iter().map(|g| (g.tag, g.dead)).collect();
+            let mut out = vec![
+                ("project", r.at("project").clone()),
+                ("key", r.at("id").clone()),
+            ];
+            out.extend(grouped(&group::held(gates)));
+            Value::obj(out)
+        });
+        Value::Arr(held.collect())
     }
 
     fn reads(&self, row: &Value) -> bool {
@@ -282,9 +298,8 @@ struct Row<'a> {
     listed: Option<&'a Value>,
     off: &'a str,
     nobody: &'a str,
-    tags: Vec<&'a str>,
     open: Vec<Open<'a>>,
-    /// The human answered an ask on the row, or left it there.
+    /// The human answered an ask on the row.
     asked: bool,
     /// Its secrets no open ask names.
     unasked: Vec<&'a str>,
@@ -298,22 +313,19 @@ struct Row<'a> {
     skip: Option<&'a Skip>,
 }
 
+/// Those of `tags` that are gates not clear for the row `id`.
+fn open_gates<'a>(gates: &'a Gates, tags: &[&'a str], id: &str) -> Vec<Open<'a>> {
+    let open = tags.iter().filter_map(|&tag| {
+        let (state, why) = gates.of(tag, id).filter(|(state, _)| *state != "clear")?;
+        let dead = state == "dead";
+        Some(Open { tag, dead, why })
+    });
+    open.collect()
+}
+
 fn tags_of(row: &Value) -> Vec<&str> {
     let tags = row.or("tags_cased", row.at("tags"));
     tags.items().iter().filter_map(Value::as_str).collect()
-}
-
-/// The bare `#ask/<id>` gates of a row: a decision sheet's start clears one.
-pub(super) fn bare_asks(row: &Value) -> impl Iterator<Item = &str> {
-    let named = |id: &str| {
-        !id.is_empty()
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-    };
-    let tags = tags_of(row).into_iter();
-    tags.filter_map(|t| t.strip_prefix("ask/"))
-        .filter(move |id| named(id))
 }
 
 impl<'a> Row<'a> {
@@ -327,19 +339,15 @@ impl<'a> Row<'a> {
         let field = |k: &str| listed.map_or("", |r| json::field(r, k));
         let tags = tags_of(row);
         let gate = |t: &str| f.gates.of(t, &id.1);
-        let open = tags.iter().filter_map(|&tag| {
-            let (state, why) = gate(tag).filter(|(state, _)| *state != "clear")?;
-            let dead = state == "dead";
-            Some(Open { tag, dead, why })
-        });
-        let asked = tags.iter().any(|t| {
-            ask_gate(t).is_some_and(|(_, left)| left || gate(t).is_some_and(|g| g.0 == "clear"))
-        });
+        let open = open_gates(&f.gates, &tags, &id.1);
+        let bare = |t: &&&str| t.strip_prefix("ask/").is_some_and(|id| !id.contains('/'));
+        let mut asks = tags.iter().filter(bare);
+        let asked = asks.any(|t| gate(t).is_some_and(|g| g.0 == "clear"));
         let area = format!("{}({})", json::field(row, "type"), row.at("area").text());
         let raw = row.or("raw", row.at("text")).as_str().unwrap_or("");
         let keyed = on.keys.keyed(raw);
         let mut out = Row {
-            open: open.collect(),
+            open,
             movable: json::field(row, "type") != "epic" && !keyed && area != "check(epics)",
             shape: shape_needs(row, listed, &tags),
             off: field("off"),
@@ -352,7 +360,6 @@ impl<'a> Row<'a> {
             row,
             id,
             listed,
-            tags,
             asked,
             keyed,
         };
@@ -394,9 +401,7 @@ impl<'a> Row<'a> {
         let unasked: Vec<&str> = secrets.map(|g| g.tag).collect();
         let shut = self.open.iter().filter_map(|g| {
             let t = g.tag;
-            if ask_gate(t).is_some_and(|(_, left)| left) {
-                None
-            } else if g.dead {
+            if g.dead {
                 Some(format!("#{t} never clears: {}", g.why))
             } else if t.starts_with("hold/row-") {
                 let why = "holds this one row, and no ask puts it to the human";
@@ -471,8 +476,7 @@ impl<'a> Row<'a> {
     fn not_listed(&self) -> Option<State> {
         let (f, project) = (self.on.facts, &self.id.0);
         if let Some(off) = f.off.get(project) {
-            let then = "dispatch takes it once the project is back on";
-            return Some(self.on_line("project off", off, then));
+            return Some(self.held_by("project off", STARTS_PROJECT, off));
         }
         if self.listed.is_some() {
             return None;
@@ -480,8 +484,7 @@ impl<'a> Row<'a> {
         Some(match f.unlisted.get(project) {
             Some(why) => {
                 let why = format!("dispatch does not list project {project}: {why}");
-                let then = "dispatch lists it once the project starts";
-                self.on_line("human", &why, then)
+                self.held_by("human", STARTS_PROJECT, &why)
             }
             None => {
                 let why = "dispatch does not list it, though it lists its project";
@@ -526,7 +529,11 @@ impl<'a> Row<'a> {
                 None => format!("its row is kind {}", m.trim_start_matches("kind/")),
             };
             let why = format!("{named}, on the human-merge list (DISPATCH_T3_SKIP)");
-            return Some(self.to_sheet(&why, "human-merge"));
+            return Some(self.held_by(
+                "human",
+                "the human, by clearing its human-merge requirement",
+                &why,
+            ));
         }
         let named = self
             .skip_moved()
@@ -536,7 +543,7 @@ impl<'a> Row<'a> {
         }
         self.off.starts_with("kind ").then(|| {
             let why = format!("{}, so no worker or judge reads it on the lane", self.off);
-            self.to_sheet(&why, "kind")
+            self.held_by("human", "the human, by turning its kind on", &why)
         })
     }
 
@@ -566,7 +573,7 @@ impl<'a> Row<'a> {
             Some(st("none", "none", false, self.off))
         } else if !self.nobody.is_empty() && !self.nobody.starts_with("tier3 only:") {
             let why = format!("no worker takes it: {}", self.nobody);
-            Some(self.to_sheet(&why, "nobody"))
+            Some(self.held_by("human", "the human, by giving it a worker", &why))
         } else if !self.open.is_empty() {
             Some(self.gated())
         } else if !self.off.is_empty() {
@@ -600,6 +607,11 @@ impl<'a> Row<'a> {
     }
 
     fn ready(&self) -> State {
+        // promote refuses the row while another item changes its file (past_files)
+        let wait = self.listed.map_or("", |r| json::field(r, "gate_wait"));
+        if let Some(by) = file_changer(wait) {
+            return st("waits", "the item that changes its file", true, wait).with("file", by);
+        }
         match self.on.facts.ahead.get(&self.id) {
             Some((ahead, area)) => {
                 let project = self.id.0.to_ascii_lowercase();
@@ -706,43 +718,13 @@ impl<'a> Row<'a> {
         sheet(why, "rbw", "")
     }
 
-    /// A row the one line of its project on the decision sheet decides: the line asks the human to
-    /// start the project or send its rows to its Inbox. Gated, it reads that gate; a leave, or a
-    /// start (the sheet's bare gate, cleared), is the human's answer and live. Any other cleared
-    /// #ask/ is no start.
-    fn on_line(&self, state: &'static str, why: &str, then: &str) -> State {
-        let theirs = |why: String| st(state, "the human, by one ask", true, why);
-        let mut said = self.tags.iter().filter_map(|t| ask_gate(t));
-        if said.clone().any(|(_, left)| left) {
-            theirs(format!("{why}; the human left its rows on the agent board"))
-        } else if !self.open.is_empty() {
-            self.gated()
-        } else if said.any(|(id, _)| self.on.facts.sheets.contains(id)) {
-            theirs(format!("{why}; the human answered start, so {then}"))
+    /// A row its project, its kind or the worker list holds: it waits on nothing but that, or on a gate
+    /// of its own, and no answer on a decision sheet starts it, so it joins none (ar-12140).
+    fn held_by(&self, state: &'static str, owner: &'static str, why: &str) -> State {
+        if self.open.is_empty() {
+            st(state, owner, true, why)
         } else {
-            let owner = "its project line on the decision sheet, by route";
-            let bare = self.row.at("unbriefed") == &Value::Bool(true);
-            st(state, owner, false, why)
-                .with("move", "project")
-                .with("rec", if bare { "inbox" } else { "leave" })
-        }
-    }
-
-    /// A row of a listed project no worker or judge reads goes to the human (ar-7864): its gates
-    /// first, and an answer on its sheet line is theirs, so a start that cannot start is not sheeted
-    /// again.
-    fn to_sheet(&self, why: &str, rule: &str) -> State {
-        if !self.open.is_empty() {
             self.gated()
-        } else if self.asked {
-            human(
-                true,
-                format!("{why}; the human answered its decision sheet line"),
-            )
-        } else if self.movable {
-            sheet(why, rule, "")
-        } else {
-            human(false, format!("{why}, and no ask puts it to the human"))
         }
     }
 
@@ -777,9 +759,13 @@ impl<'a> Row<'a> {
     fn group(&self, s: &State) -> Group {
         group::of(&group::Facts {
             state: s.state,
-            open: self.open.iter().map(|g| (g.tag, g.dead)).collect(),
+            queued: self.on.facts.queued.contains(&self.id),
+            open: (self.open.iter())
+                .map(|g| (g.tag, g.dead && !g.lifts()))
+                .collect(),
             coming: s.said("gate"),
             ahead: s.said("ahead"),
+            file: s.said("file"),
             besides: self.besides(s),
         })
     }
@@ -931,6 +917,12 @@ fn counts(rows: &[(&Value, State)]) -> Value {
     Value::Arr(by.into_iter().map(count).collect())
 }
 
+/// A group as the record holds it.
+fn grouped(g: &Group) -> [(&'static str, Value); 3] {
+    let said = [("group", g.group), ("reason", g.reason), ("on", &g.on)];
+    said.map(|(k, v)| (k, Value::Str(v.to_string())))
+}
+
 /// The row as the record holds it.
 fn shown(row: &Value, s: &State) -> Value {
     let text = row.or("text", row.at("raw")).as_str().unwrap_or("");
@@ -948,8 +940,7 @@ fn shown(row: &Value, s: &State) -> Value {
         ("why", str(&s.why)),
     ];
     if let Some(g) = &s.group {
-        let said = [("group", g.group), ("reason", g.reason), ("on", &g.on)];
-        out.extend(said.map(|(k, v)| (k, str(v))));
+        out.extend(grouped(g));
     }
     out.extend(s.more.iter().map(|(k, v)| (*k, str(v))));
     Value::obj(out)
@@ -1019,13 +1010,13 @@ mod tests {
                 "gm-3 none false ",
                 "gm-5 shaping false shape",
                 "gm-9 parent true ",
-                "of-1 project off false project",
+                "of-1 project off true ",
             ]
         );
     }
 
     #[test]
-    fn each_row_carries_its_group_and_a_date_is_scheduled_only_when_it_is_all_that_is_left() {
+    fn each_row_carries_its_group_and_a_date_is_it_only_when_nothing_else_is_left() {
         let at = ["at/2026-12-31/0900", "pending", "waits"];
         let mut f = facts(&["gm-1", "gm-2", "gm-3", "gm-4", "gm-5", "gm-7"], &[at]);
         f.linked.insert(("game".into(), "gm-2".into()));
@@ -1074,16 +1065,80 @@ mod tests {
         assert_eq!(
             read,
             [
-                "gm-1 ready  ",
-                "gm-2 started  ",
-                "gm-3 scheduled date 2026-12-31/0900",
-                "gm-4 blocked plan ",
-                "gm-5 blocked area gm-1",
-                "gm-6 blocked unlisted ",
-                "gm-7 blocked judge ",
-                "of-1 blocked project ",
+                "gm-1 next  ",
+                "gm-2 working  ",
+                "gm-3 on a date date 2026-12-31/0900",
+                "gm-4 on other work plan ",
+                "gm-5 on other work area gm-1",
+                "gm-6 on other work unlisted ",
+                "gm-7 on other work judge ",
+                "of-1 on other work project ",
             ]
         );
+    }
+
+    /// promote refuses it, so counted ready it sat there pass after pass (ar-12138).
+    #[test]
+    fn a_row_whose_file_another_item_changes_waits_on_that_item_and_is_not_next() {
+        let mut f = facts(&["gm-1", "gm-2"], &[]);
+        let wait = "waits on file a/b.rs, which gm-9 changes";
+        let listed = Value::obj(vec![("gate_wait", Value::Str(wait.into()))]);
+        f.candidates.insert(("game".into(), "gm-1".into()), listed);
+        let rows = [row("gm-1", ""), row("gm-2", "")].join(",");
+        let board = json::parse(&format!(r#"{{"rows":[{rows}]}}"#)).unwrap();
+        let report = Contract::new(&f, &board).report();
+        let said =
+            |r: &Value| ["key", "state", "group", "reason", "on"].map(|k| field(r, k).to_string());
+        let mut read: Vec<String> = (report.at("rows").items().iter())
+            .map(|r| said(r).join(" "))
+            .collect();
+        read.sort();
+        assert_eq!(
+            read,
+            ["gm-1 waits on other work file gm-9", "gm-2 ready next  "]
+        );
+    }
+
+    /// Uncounted, 127 rows sat in Waiting that no surface showed, 23 of them never to start.
+    #[test]
+    fn a_row_held_in_waiting_has_its_group_and_is_in_no_other_part_of_the_report() {
+        let f = facts(
+            &["gm-1"],
+            &[
+                ["ask/k1", "dead", "that ask was cancelled"],
+                ["ask/k2", "pending", "waits"],
+                ["ask/k3", "clear", ""],
+                ["after/gm-8", "dead", "after gm-8: no board row has that id"],
+            ],
+        );
+        let held = |id: &str, tag: &str| row(id, &format!(r#","tags":["{tag}"]"#));
+        let waiting = [
+            held("gm-2", "ask/k1"),
+            held("gm-3", "ask/k2"),
+            held("gm-4", "ask/k3"),
+            // on the board route takes this gate off; nothing does in Waiting
+            held("gm-5", "after/gm-8"),
+            held("gm-6", "ask/k2").replace(r#""agent""#, r#""me""#),
+        ];
+        let board = json::parse(&format!(
+            r#"{{"rows":[{}],"waiting":[{}]}}"#,
+            row("gm-1", ""),
+            waiting.join(",")
+        ));
+        let report = Contract::new(&f, &board.unwrap()).report();
+        let said = |r: &Value| ["key", "group", "on"].map(|k| field(r, k)).join(" ");
+        let read: Vec<String> = report.at("waiting").items().iter().map(said).collect();
+        assert_eq!(
+            read,
+            [
+                "gm-2 stuck ask/k1",
+                "gm-3 on you k2",
+                "gm-4 next ",
+                "gm-5 stuck after/gm-8",
+            ]
+        );
+        assert_eq!(report.at("rows").items().len(), 1);
+        assert_eq!(report.at("board_unowned_rows").f(), 0.0);
     }
 
     #[test]

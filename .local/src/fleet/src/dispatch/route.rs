@@ -9,7 +9,7 @@
 //! workflow-scope-why --host H  why machine H (empty: here) cannot push the item's workflow change, or nothing
 //! route-place [--verdict V] [--host H]
 //!     `<rc> NUL <harness> NUL <model> NUL <host> NUL <why> NUL`: the first candidate a machine runs, on
-//!     H (where the pick put it, empty for here) or moved off it; rc 1 for none, 2 when claude was the one to try
+//!     H (where the pick put it, empty for here) or moved off it; rc 1 for none, 2 when claude was the one to try, 3 when no pass could place it: the op then files its ask (stuck.rs refused_ask)
 //! unplaced                     a line for each project and reason no worker could take its queued items (`var queue`, not `var item`)
 //! room-fits --room N --before N
 //!     `<fits> <runnable>`: the queued items nothing holds (`var queue`) and the starts up to room N they make now; fits is null when
@@ -20,7 +20,7 @@ use super::lease::{Lease, Ties};
 use super::op::{int, line, lines, Ops};
 use super::pace::{has_tag, num};
 use super::place::{Table, UNREACHABLE};
-use super::routing::{agent, is_canary, Pass, Router};
+use super::routing::{agent, Pass, Router};
 use super::stack::stack_dir;
 use super::startrows::item_units;
 use super::{key_text, sys, worker};
@@ -142,7 +142,7 @@ impl Placer {
     pub(super) fn host_agent(&self) -> Option<String> {
         let it = &self.it;
         let tied = !self.lease.ties(it).causes.is_empty();
-        if tied && self.lease.host(it).unwrap_or_default().is_empty() {
+        if tied && self.lease.host().unwrap_or_default().is_empty() {
             return None;
         }
         // A red stays here, unless another machine holds the lease it needs: its session found it
@@ -213,7 +213,7 @@ impl Placer {
     /// The machines provisioned for the item, in the inventory's order, this one last when the
     /// roster does not list it, for a start on `agent` (host_agent). An item tied to a lease has one
     /// taker at most, its holder. With `first`, only the machines whose `first` names a class of the
-    /// item: its own canary, or a trainee floor start.
+    /// item: a trainee floor start.
     fn takers(&self, agent: Option<&str>, first: bool) -> Vec<String> {
         self.takers_with(agent, first, false)
     }
@@ -229,7 +229,7 @@ impl Placer {
         let ties = self.lease.ties(&self.it);
         let holder = match ties.causes.is_empty() {
             true => String::new(),
-            false => self.lease.host(&self.it).unwrap_or_default(),
+            false => self.lease.host().unwrap_or_default(),
         };
         let wants = |row: &Value| {
             let named = row.at("first").items();
@@ -259,11 +259,10 @@ impl Placer {
 
     /// The classes a roster row's `first` may name that the item is of.
     fn first_classes(&self) -> Vec<&'static str> {
-        let of = [
-            ("canary", is_canary(&self.it)),
-            ("trainee", self.pass.floor.is_some()),
-        ];
-        of.iter().filter(|(_, is)| *is).map(|(c, _)| *c).collect()
+        match self.pass.floor {
+            Some(_) => vec!["trainee"],
+            None => vec![],
+        }
     }
 
     /// Whether this machine may take the item: it has a checkout here, a harness it runs (it alone
@@ -335,7 +334,7 @@ impl Placer {
         let routed = self.router.route(&self.it, verdict, &self.pass);
         if routed.ok.is_empty() {
             return Placed {
-                rc: if routed.claude_only { 2 } else { 1 },
+                rc: routed.rc(),
                 why: routed.why,
                 ..Placed::default()
             };
@@ -531,6 +530,10 @@ pub(crate) const OPS: &Ops = &[
         let verdict = c.flag("--verdict").and_then(json::parse);
         let verdict = verdict.unwrap_or(Value::Null);
         let got = p.route_place(&verdict, c.flag("--host").unwrap_or(""));
+        if got.rc == 3 {
+            // An item no pass starts goes back to its row behind one ask; a start that cannot park it skips it as before.
+            super::stuck::refused_ask(&p.slug, &got.why);
+        }
         let Placed {
             rc,
             harness,
@@ -696,13 +699,11 @@ pub(super) mod tests {
 
     #[test]
     fn only_a_first_machine_of_the_item_s_class_is_offered_ahead() {
-        let mut p = placer(r#"{"from":"canary"}"#);
-        p.t.roster[2].put("first", v(r#"["canary"]"#));
-        assert_eq!(p.takers(Some("claude"), true), ["w2"]);
-        p.it = v("{}");
+        let mut p = placer("{}");
+        p.t.roster[2].put("first", v(r#"["trainee"]"#));
         assert!(p.takers(Some("claude"), true).is_empty());
         p.pass.floor = Some(String::new());
-        assert!(p.takers(Some("claude"), true).is_empty());
+        assert_eq!(p.takers(Some("claude"), true), ["w2"]);
     }
 
     #[test]

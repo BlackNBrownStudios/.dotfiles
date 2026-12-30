@@ -48,6 +48,7 @@ impl Row for LaneRow {
     const FACETS: &'static [&'static str] = &["project", "step"];
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["step", "here"];
+    const STATUS: &'static str = "step";
 
     fn val(&self, col: &str) -> Val {
         match col {

@@ -37,7 +37,7 @@ use crate::reasons::{self, Reason};
 use anyhow::Result;
 
 /// What `ptask add` and `ptask file` exit with when the gate or the pause refuses a row: nothing was
-/// written, and the reason is on stderr. `agentctl-inbox-triage` keeps a gate refusal as an
+/// written, and the reason is on stderr. `notes inbox-triage` keeps a gate refusal as an
 /// improvement and leaves a paused board's line in its inbox until the board reopens.
 pub const EXIT_GATED: i32 = 6;
 

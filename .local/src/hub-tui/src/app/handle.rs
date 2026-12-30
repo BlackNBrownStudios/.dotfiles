@@ -923,8 +923,7 @@ impl App {
                 self.read_jobs();
             }
             (Tab::Alerts | Tab::Infra | Tab::Log, Some(q)) => {
-                let secs =
-                    hub_core::layout::resolve(self.tab.title()).map_or(&[][..], |t| t.sections);
+                let secs = hub_core::layout::sections(self.tab.title());
                 if let Some(sec) = secs.iter().find(|s| s.eq_ignore_ascii_case(q.trim())) {
                     self.open_section(sec);
                 } else if let (Tab::Log, Some(id)) =
@@ -951,8 +950,7 @@ impl App {
             // A section's name opens its fold and scrolls to it; other words set the view.
             (Tab::Costs, Some(q)) => {
                 self.cv.open(&q);
-                let secs =
-                    hub_core::layout::resolve(self.tab.title()).map_or(&[][..], |t| t.sections);
+                let secs = hub_core::layout::sections(self.tab.title());
                 if let Some(sec) = secs.iter().find(|s| s.eq_ignore_ascii_case(q.trim())) {
                     self.seek = Some(sec);
                 }
@@ -972,7 +970,7 @@ impl App {
                     _ => self.rv.open_view(q),
                 },
             },
-            // `hub tab 'tasks id:=ar-1'`, a row's link, or `tasks agents`, a flow target's chip.
+            // `hub tab 'tasks id:=ar-1'`, a row's link, or `tasks open`, a flow target's chip.
             (Tab::Tasks, q) => self.pv.open_rows(&mut self.tv, q.as_deref().unwrap_or("")),
             (_, q) => self.open_project(q),
         }

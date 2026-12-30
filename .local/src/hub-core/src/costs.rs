@@ -38,7 +38,7 @@ use crate::table::{self, Keys, Row, Summary, Val, View};
 mod evals;
 pub use evals::{evals_of, summed, Summed};
 mod page;
-pub use page::{page, page_of, part_key, sort_mark, Opts};
+pub use page::{page, page_of, part_key, Opts};
 
 /// A day in seconds: the unit the fleet, cost and outbound pages count windows and ages in.
 pub const DAY: i64 = 24 * 3600;
@@ -1418,7 +1418,7 @@ pub fn board(
             .into_iter()
             .filter(|col| cols.contains(&&*col.key))
             .map(|col| table::Column {
-                role: table::role_of(&col.key, cols[0], CUT_GLANCE).into(),
+                role: table::role_of(&col.key, cols[0], "", CUT_GLANCE).into(),
                 ..col
             })
             .collect(),

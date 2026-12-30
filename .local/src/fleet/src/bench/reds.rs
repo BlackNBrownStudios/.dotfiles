@@ -4,11 +4,11 @@
 //! A value jq could not have read the same way (a title or tags that are not text, a time that is
 //! not a string) fails the call, as it failed the jq.
 
-use super::kpi::put;
 use super::vals::{self, s};
 use super::R;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
 use crate::ere::Ere;
+use crate::json::put_key as put;
 use crate::json::{self, head, Value};
 use std::cmp::Ordering;
 
@@ -458,8 +458,8 @@ fn owner(n: usize, reds: &[Value], titles: &[&str], f: &Facts) -> R<Value> {
 
 /// Who holds a live miss no item and no row owns: `triage` while a pass is still due to file it
 /// (ar-11103: three new reds in three hours each read unowned minutes after they tripped);
-/// `improvements` for a watch or alert below #high, which the intake gate keeps in improvements.md
-/// and off the board (ar-10988). Null, so it counts, when no pass finished lately, and when one that
+/// `watch` for a watch or alert below #high, which the intake gate keeps off the board (ar-10988), so
+/// triage sends no line for it and its watch or alert is its record (ar-12242). Null, so it counts, when no pass finished lately, and when one that
 /// finished after the fix read the red and it still has no row, or left it out: a watch already past
 /// its patience (quarantined, stale or off) or a hold, whose row triage drops once a fix landed.
 fn triage_owner(miss: &Value, red: &str, f: &Facts) -> R<Value> {
@@ -470,7 +470,7 @@ fn triage_owner(miss: &Value, red: &str, f: &Facts) -> R<Value> {
     let row = seen.keys.iter().find(|(k, _)| k == red);
     let alarm = watch.is_some() || red.starts_with("check(alert): ");
     if alarm && row.is_some_and(|(_, pri)| pri != "#high") {
-        return Ok(s("improvements"));
+        return Ok(s("watch"));
     }
     let due = match (row, watch) {
         (Some(_), _) => true,
@@ -1111,9 +1111,9 @@ not json
         // a pass after the fix read it and it has no row
         f.seen = Some(seen(&format!("{W}\t#high\n"), fin + 60.0));
         assert_eq!(read(&f), Value::Null);
-        // triage keeps an alarm below high in improvements.md, never as a row
+        // below high an alarm's watch is its record, never a row
         f.seen = Some(seen(&format!("{W}\t#normal\n"), fin + 60.0));
-        assert_eq!(read(&f), s("improvements"));
+        assert_eq!(read(&f), s("watch"));
         // triage drops the row of a ci hold whose fix landed, so a pass that left it out is no wait;
         // an alert it left out is new, and the next pass files it
         for (red, after, owner) in [

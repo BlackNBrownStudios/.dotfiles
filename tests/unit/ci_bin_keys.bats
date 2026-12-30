@@ -22,7 +22,7 @@ setup() {
 # as a folder, everything under it.
 embed_misses() {
   local fb=${4:-$BATS_TEST_DIRNAME/../../.github/actions/fleet-bin/fleet-bin.sh}
-  python3 -I - "$1" "$2" "$3" "$BATS_TEST_DIRNAME/../.." <<<"$("$fb" inputs)" 3<&0 <<'PY'
+  python3 -I - "$1" "$2" "$3" "$BATS_TEST_DIRNAME/../.." <<<"$(cd "$BATS_TEST_DIRNAME/../.." && "$fb" inputs)" 3<&0 <<'PY'
 import os, re, sys, yaml
 yml, job, crate, root = sys.argv[1:]
 doc = yaml.safe_load(open(yml))
@@ -73,9 +73,10 @@ PY
   assert_output ''
   # Negative controls: the agent-panel folder dropped from fleet-bin.sh inputs (the front key), and
   # the file fleet's build.rs reads dropped from it.
+  # fleet-bin.sh derives its list, so a dropped input is its output with those lines filtered out.
   local fb=$BATS_TEST_DIRNAME/../../.github/actions/fleet-bin/fleet-bin.sh
-  sed '\#^\.config/agent-panel$#d' "$fb" >"$BATS_TEST_TMPDIR/panel.sh"
-  sed '\#^\.local/lib/board-keys\.sh$#d' "$fb" >"$BATS_TEST_TMPDIR/build.sh"
+  printf '#!/bin/sh\n"%s" "$@" | grep -v "^\\.config/agent-panel/"\n' "$fb" >"$BATS_TEST_TMPDIR/panel.sh"
+  printf '#!/bin/sh\n"%s" "$@" | grep -vx "\\.local/lib/board-keys\\.sh"\n' "$fb" >"$BATS_TEST_TMPDIR/build.sh"
   chmod +x "$BATS_TEST_TMPDIR/panel.sh" "$BATS_TEST_TMPDIR/build.sh"
   run embed_misses "$WF" queue-bin-save .local/src/fleet "$BATS_TEST_TMPDIR/panel.sh"
   assert_output "$(printf '.config/agent-panel/%s\n' edit-tools.conf harness-prefixes.conf time-use.conf typed-prefixes.conf)"

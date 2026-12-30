@@ -187,7 +187,7 @@ fn json_of(t: i64, counts: &str, live: &str, past: bool) -> Option<Value> {
 
 /// The KPI object as of `t` and the ledger counts it graded, the counts and the live KPIs taken at
 /// once. `chain` is the chain section, counted with the rest when none.
-fn now_of(t: i64, cache: &Cache, chain: Option<String>) -> Option<(Value, String)> {
+pub(super) fn now_of(t: i64, cache: &Cache, chain: Option<String>) -> Option<(Value, String)> {
     let (counts, live) = std::thread::scope(|s| {
         let counts = s.spawn(move || ledger_run::counts(t, cache, chain));
         let live = s.spawn(move || live(t, cache));
@@ -484,7 +484,7 @@ fn sources_part(t: i64, cache: &Cache) {
     }
 }
 
-/// `## Sizes and kinds`: the size calibration, the band row and the per-kind cycle time.
+/// `## Sizes and kinds`: the size calibration and the per-kind cycle time.
 fn sizes_part(t: i64, cache: &Cache) {
     let (days, min) = (conf::get("BENCH_SIZES_DAYS"), conf::get("BENCH_SIZES_MIN"));
     io::out(&format!("## Sizes and kinds\n\nQueue items finished in the last {days} days, joined through their `row:` to the row's size and kind on its roadmap. Work is the items' work_min (minutes a session was working). A size is calibrated at {min} or more items; its measured weight is its median work over the base size's, to set beside the weight the rollups use. Cycle is started to finished, lead is queued to finished.\n\n"));

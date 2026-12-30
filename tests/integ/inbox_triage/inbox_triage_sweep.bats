@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agentctl-inbox-triage, the sweep: typed lines, the daily cap, #of/ epics and the --report review.
+# notes inbox-triage, the sweep: typed lines, the daily cap, #of/ epics and the --report review.
 # One of the tests/integ/inbox_triage/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
 
 load 'common'
@@ -320,7 +320,7 @@ load 'common'
   notes projects --intake scratch --set paused >/dev/null   # after sheet, which writes the page head
   answer '{"n": 1, "action": "file", "rows": ["fix(ui): the empty state crashes the lobby #size/s #high #why/runtime-fault"], "lane": "agent"}' \
     '{"n": 2, "action": "dup", "line": 1}'
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success
   assert_output --partial 'scratch: left in its inbox, paused: scratch: '
   assert_output --partial 'is paused for intake'
@@ -331,12 +331,12 @@ load 'common'
   run jq -r 'select(.action == "left") | .why' "$HOME/.local/state/notes/ingest.jsonl"
   [ "$(grep -c '^paused: scratch: ' <<<"$output")" = 2 ] || fail "both lines should wait on the pause: $output"
   # Still paused: neither line goes to the model again, though this script did not change.
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success
   [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "a paused line was asked while its board stayed paused"
   # The board reopens: both are asked again, the line is filed and its repeat joins it.
   notes projects --intake scratch --set open >/dev/null
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success
   [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 2 ] || fail "the paused lines were not asked again once the board reopened"
   run inbox
@@ -350,7 +350,7 @@ load 'common'
   sheet '- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
   notes projects --intake scratch --set paused >/dev/null   # after sheet, which writes the page head
   answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}'
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success
   assert_output --partial 'left 0,'
   grep -q 'a nicer empty state' "$PROJ/scratch/improvements.md" || fail "the line was not kept as an improvement"
@@ -364,7 +364,7 @@ load 'common'
   sheet '- [ ] feat(ui): a lobby filter and a nicer empty state #agent #from/ab12cd34\n' ''
   notes projects --intake scratch --set paused >/dev/null   # after sheet, which writes the page head
   answer '{"n": 1, "action": "file", "rows": ["feat(ui): a lobby filter #size/s #high #why/blocks-work", "chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}'
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success
   assert_output --partial 'left 0,'
   grep -q 'a lobby filter and a nicer empty state' "$PROJ/scratch/improvements.md" || fail "the line was not kept as an improvement"
@@ -376,7 +376,7 @@ load 'common'
   sheet '- [ ] fix(ci): the smoke job fails 3 of 23 runs on a transient 502 #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(ci): the smoke job survives a transient 5xx #size/s #normal"], "lane": "agent"}' \
     '{"n": 2, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}'
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success
   assert_output --partial 'improvements 1'
   run cat "$(agent_rows)"
@@ -393,7 +393,7 @@ load 'common'
   sheet '- [ ] fix(ci): the smoke job fails 3 of 23 runs on a transient 502, and a nicer empty state #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state and a lobby filter #agent #from/ab12cd34\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(ci): the smoke job survives a transient 5xx #size/s #normal", "chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}' \
     '{"n": 2, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal", "feat(ui): a lobby filter #size/s #normal"], "lane": "agent"}'
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success
   assert_output --partial 'filed 1'
   assert_output --partial 'improvements 1'
@@ -412,7 +412,7 @@ load 'common'
   sheet '- the gun sound is off\n- the menu is slow\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(audio): the gun sound plays late #high #size/s"], "lane": "agent", "why": "names the gun"}' \
     '{"n": 2, "action": "file", "rows": ["fix(ui): the menu is slow #high #size/s"]}'
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENT_CALLER_FAKE='{"kind":"machine"}' AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENT_CALLER_FAKE='{"kind":"machine"}' AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success
   # Each filing names its writer and how it was decided; a sweep that handled lines says so.
   run jq -r 'select(.action == "filed" or .action == "sweep") | [.action, .by, .why] | join(" | ")' "$HOME/.local/state/notes/ingest.jsonl"
@@ -490,8 +490,8 @@ load 'common'
 @test "a session's split keeps the line's own #of/ naming an open row, over the model's epic or none" {
   # ar-5404: a session splitting an L row filed its children #of/<L row>; the model, told to pick
   # only epics, dropped it, so every child landed under its standing epic and the L row stayed unsplit.
-  sheet '- [ ] feat(ui): the stage cells on /book #of/sc-3 #pts/3 #size/m #normal #agent #from/ar-5404\n- [ ] feat(ui): the Kelly cell on /book #of/sc-3 #size/s #normal #agent #from/ar-5404\n' \
-    '- [ ] epic(ui): the book page #size/xl <!-- id:sc-9 -->\n- [ ] feat(ui): odds per stage on /book #pts/8 #size/l #of/sc-9 #normal <!-- id:sc-3 -->\n'
+  sheet '- [ ] feat(ui): the stage cells on /book #of/sc-3 #size/m #normal #agent #from/ar-5404\n- [ ] feat(ui): the Kelly cell on /book #of/sc-3 #size/s #normal #agent #from/ar-5404\n' \
+    '- [ ] epic(ui): the book page #size/xl <!-- id:sc-9 -->\n- [ ] feat(ui): odds per stage on /book #size/l #of/sc-9 #normal <!-- id:sc-3 -->\n'
   answer '{"n": 1, "action": "file", "rows": ["feat(ui): show the stage cells on /book #size/m #high #why/runtime-fault"], "lane": "agent"}' \
     '{"n": 2, "action": "file", "rows": ["feat(ui): show the Kelly cell on /book #size/s #high #why/runtime-fault #of/sc-9"], "lane": "agent"}'
   run "$TRIAGE"
@@ -507,7 +507,7 @@ load 'common'
   # ar-5549: ar-5404's split children were joined to their own parent rows as dups, so they vanished.
   # A dup answer carries no brief, so the board's door leaves the line in the Inbox for the planner.
   sheet '- [ ] feat(ui): the stage cells on /book #of/sc-3 #size/m #normal #agent #from/ar-5404\n' \
-    '- [ ] feat(ui): odds per stage on /book #pts/8 #size/l #normal <!-- id:sc-3 -->\n'
+    '- [ ] feat(ui): odds per stage on /book #size/l #normal <!-- id:sc-3 -->\n'
   answer '{"n": 1, "action": "dup", "id": "sc-3", "why": "same as the odds row"}'
   run "$TRIAGE"
   assert_success
@@ -521,7 +521,7 @@ load 'common'
 
 @test "negative control: a dup of a closed #of/ parent stays the model's dup" {
   sheet '- [ ] feat(ui): the stage cells on /book #of/sc-3 #size/m #normal #agent #from/ar-5404\n' \
-    '- [x] feat(ui): odds per stage on /book #pts/8 #size/l #normal <!-- id:sc-3 done:2026-11-20 -->\n'
+    '- [x] feat(ui): odds per stage on /book #size/l #normal <!-- id:sc-3 done:2026-11-20 -->\n'
   answer '{"n": 1, "action": "dup", "id": "sc-3"}'
   run "$TRIAGE"
   refute_output --partial 'names sc-3 as its own parent'
@@ -532,7 +532,7 @@ load 'common'
 
 @test "a line the model calls a dup of the row its own #after/ waits on is not joined to it (negative control: a gate on another row joins)" {
   # ar-11238: ucp-4757's follow-up, gated on ucp-4757, was joined to it and went when it closed.
-  sheet '- [ ] chore(ci): lift the story load quarantine #after/sc-3 #size/s #normal #agent #from/sc-3\n- [ ] chore(ci): lift the boot quarantine #after/sc-4 #size/s #normal #agent #from/sc-3\n' \
+  sheet '- [ ] chore(ci): lift the story load quarantine #after/sc-3 #size/s #normal #agent #from/sc-5\n- [ ] chore(ci): lift the boot quarantine #after/sc-4 #size/s #normal #agent #from/sc-5\n' \
     '- [ ] fix(ci): pin the budgets job to one host #size/s #high <!-- id:sc-3 -->\n- [ ] fix(ci): a boot fix #size/s #high <!-- id:sc-4 -->\n'
   answer '{"n": 1, "action": "dup", "id": "sc-3", "why": "sc-3 already covers lifting it"}' \
     '{"n": 2, "action": "dup", "id": "sc-3", "why": "same"}'
@@ -577,7 +577,7 @@ load 'common'
 
 @test "a split line's own #of/ files no new epic and never turns an empty row into a bare tag" {
   sheet '- [ ] feat(ui): the stage cells on /book #of/sc-3 #size/m #normal #agent #from/ar-5404\n- [ ] feat(ui): the odds legend on /book #of/sc-3 #size/s #normal #agent #from/ar-5404\n' \
-    '- [ ] feat(ui): odds per stage on /book #pts/8 #size/l #normal <!-- id:sc-3 -->\n'
+    '- [ ] feat(ui): odds per stage on /book #size/l #normal <!-- id:sc-3 -->\n'
   answer '{"n": 1, "action": "file", "rows": ["feat(ui): show the stage cells on /book #size/m #high #why/runtime-fault"], "lane": "agent", "epic": "epic(ui): a book page people can read"}' \
     '{"n": 2, "action": "file", "rows": [""], "lane": "agent"}'
   run "$TRIAGE"
@@ -627,7 +627,7 @@ load 'common'
   run "$TRIAGE" --report
   assert_success
   assert_output --partial '# Intake answers'
-  run "$TRIAGE" --backlog --report --priority
+  run "$TRIAGE" --report --priority
   assert_failure 2
   [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "a model was asked"
 }

@@ -179,20 +179,20 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   mkdir -p tests/unit/sub tests/integ
   cp "$BATS_TEST_DIRNAME/../pr-files.sh" tests/
   # tests/pins.txt: lib/x.sh changes, so its pinned dir and integ file run; lib/y.sh does not, so unit/quiet does not.
-  mkdir -p tests/unit/pinned lib
+  mkdir -p tests/unit/pinned lib web/sub
   printf '# why\nunit/broad.bats   # reads the tree\ninteg/tree.bats\n' >tests/broad.txt
-  printf '# why\nlib/x.sh  unit/pinned/ integ/pin.bats   # pins its calls\nlib/y.sh  unit/quiet.bats\n' >tests/pins.txt
-  for s in unit/broad unit/sub/edited unit/gone unit/quiet unit/pinned/a integ/tree integ/pin; do echo 1 >"tests/$s.bats"; done
-  echo 1 >lib/x.sh && echo 1 >lib/y.sh
+  printf '# why\nlib/x.sh  unit/pinned/ integ/pin.bats   # pins its calls\nlib/y.sh  unit/quiet.bats\nweb/  unit/web.bats\n' >tests/pins.txt
+  for s in unit/broad unit/sub/edited unit/gone unit/quiet unit/pinned/a unit/web integ/tree integ/pin; do echo 1 >"tests/$s.bats"; done
+  echo 1 >lib/x.sh && echo 1 >lib/y.sh && echo 1 >web/sub/a.js
   git add -A && git commit -qm base
-  echo 2 >tests/unit/sub/edited.bats && echo 2 >lib/x.sh && git rm -q tests/unit/gone.bats && git commit -qam change
+  echo 2 >tests/unit/sub/edited.bats && echo 2 >lib/x.sh && echo 2 >web/sub/a.js && git rm -q tests/unit/gone.bats && git commit -qam change
   # Its unit files are dealt over two jobs: one ran the 55 slow files #7109 edits past its 10-minute guard, no test red.
   run shard_files pull_request 'unit 1/2'
   assert_success
   assert_output "unit/broad.bats"$'\n'"unit/sub/edited.bats"
   run shard_files pull_request 'unit 2/2'
   assert_success
-  assert_output unit/pinned/a.bats
+  assert_output unit/pinned/a.bats$'\n'unit/web.bats
   run shard_files pull_request 'integ 1/1'
   assert_output "integ/pin.bats"$'\n'"integ/tree.bats"
 }
@@ -223,6 +223,8 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   cd "$BATS_TEST_DIRNAME/../.."
   while read -r path rest; do
     [ -n "$path" ] || continue
+    # A <dir>/ key has no basename to name; its targets are listed by hand.
+    case $path in */) continue ;; esac
     re="^[^#]*(^|[^A-Za-z0-9._-])$(sed 's/[.]/[.]/g' <<<"${path##*/}")(\$|[^A-Za-z0-9._-])"
     while read -r f; do
       [ -n "$f" ] || continue
@@ -1314,4 +1316,30 @@ for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
   run after_checkout_unguarded "$BATS_TEST_TMPDIR/unguarded.yml"
   assert_success
   assert_output --partial 'secret scan (gitleaks)'
+}
+
+# bash_entry_calls <dir>: each workflow or action line under <dir> that runs the bash file behind a
+# front whose .local/bin link points into target/release. The binary answers the native verbs and
+# hands the rest to that file, so the file alone answers a native verb with its usage and exit 2.
+bash_entry_calls() {
+  local root="$BATS_TEST_DIRNAME/../.." link name re=''
+  for link in "$root"/.local/bin/*; do
+    [[ $(readlink "$link") == ../src/target/release/* ]] || continue
+    name=${link##*/}
+    re+="${re:+|}\\.local/src/[a-z-]+/$name( |\$)"
+  done
+  [ -n "$re" ] || { echo "no .local/bin link points into target/release"; return 2; }
+  grep -rnE "$re" "$1" | grep -vE '^[^:]+:[0-9]+: *#'
+  return 0
+}
+
+@test "a workflow runs a native front by its .local/bin link, never the bash entry behind it (ar-12136)" {
+  run bash_entry_calls "$BATS_TEST_DIRNAME/../../.github"
+  assert_success
+  assert_output ''
+  # Negative control: the private overlay's ledger call before the fix is named.
+  mkdir -p "$BATS_TEST_TMPDIR/wf"
+  printf '%s\n' '      - run: |' '          rc=0; public/.local/src/fleet-bench/fleet-bench ledger --check || rc=$?' >"$BATS_TEST_TMPDIR/wf/ledger.yml"
+  run bash_entry_calls "$BATS_TEST_TMPDIR/wf"
+  assert_output --partial 'fleet-bench/fleet-bench ledger --check'
 }

@@ -18,10 +18,11 @@ setup() {
   export BENCH_TRAINEE_CMD=false   # nor the real trainee pool and floor
   export BENCH_PROMOTE_CMD=false   # nor the real promotion verdicts of model-lane score
   export DISPATCH_OFF_PROJECTS=   # nor the real project pages' #dispatch/off tags: no project is off unless a test sets one
-  export BENCH_SOURCES_CMD=false BENCH_HOLDS_CMD="echo {}" BENCH_HARNESSES="$SANDBOX/no-harnesses.json" BENCH_ROOM_CMD=false BENCH_CANARY_LANES="$SANDBOX/no-canary-lanes"   # nor the real sources, harnesses or lanes
+  export BENCH_SOURCES_CMD=false BENCH_HOLDS_CMD="echo {}" BENCH_HARNESSES="$SANDBOX/no-harnesses.json" BENCH_ROOM_CMD=false   # nor the real sources, harnesses or lanes
   export BENCH_SKILL_CMD=true   # nor the real runner confs: no dangling SKILL unless a test serves one
   export BENCH_SYSTEMS_CMD=false   # nor the real skill tree: systems_no_skill reads ? unless a test serves one
   export BENCH_DUPS_CMD=false   # nor the real homes: dup_pairs reads ? unless a test serves a count
+  export BENCH_BASH_LEFT_CMD=false   # nor the real checkout: bash_left reads ? unless a test serves a count
   export BENCH_BRANCHES_CMD=true   # nor the real clones' branches: none unless a test serves them
   export BENCH_FORGEJO_CMD=true   # nor the real repo list: no Forgejo repo unless a test serves one
   export BENCH_SYNC_CMD=true   # nor the real store syncs: current unless a test serves one behind
@@ -95,8 +96,17 @@ row() {
 }
 
 # sample_at <offset-seconds>: one sample of whatever $SNAP holds
-# run_findings: one findings evaluation at BENCH_NOW, as each sample makes it (sample.sh's findings_run, sourced: no verb runs it)
-run_findings() { bash -c '. "$1"; findings_run "$(now)"' _ "$SUBJECT_SRC"; }
+# run_findings: one findings evaluation at BENCH_NOW, as each sample makes it: a sample whose session rows are unreadable writes no progress line and still runs its findings step
+run_findings() { BENCH_SESSIONS_CMD=false "$SUBJECT" sample; }
+# bench_gauges: the fleet_bench.prom one sample at T0 writes, one session in $SNAP unless the test served its own
+bench_gauges() {
+  [ -s "$SNAP" ] || rowj 'phases_done: 0' > "$SNAP"
+  mkdir -p "$PROM_TEXTFILE_DIR" && rm -f "$PROM_TEXTFILE_DIR/fleet_bench.prom"
+  BENCH_NOW=$T0 "$SUBJECT" sample >/dev/null 2>&1
+  cat "$PROM_TEXTFILE_DIR/fleet_bench.prom"
+}
+# window_stats <now>: the scorecard's per-session window at <now>, one object a line
+window_stats() { BENCH_NOW=$1 "$SUBJECT" store window-stats --now "$1"; }
 sample_at() { BENCH_NOW=$((T0 + $1)) "$SUBJECT" sample; }
 
 outcome() { cat "$AGENTCTL_STATE_DIR/fleet-bench/last-outcome"; }
@@ -164,6 +174,9 @@ case "$4" in
   propose) [ "$5" = -- ] || exit 8; printf '%s\n' "$6" ;;
   # ADD_OUT: what a refused add prints on stdout (the owning item's line of an owner refusal, ar-9810)
   add) [ -z "$ADD_RC" ] || { [ -z "$ADD_OUT" ] || printf '%s\n' "$ADD_OUT"; exit "$ADD_RC"; }
+       # a --board-only add whose words match the ERE in $GATE_REFUSES is one the intake gate keeps off the
+       # board: exit 6, nothing written (the gate's own judgment is notes-cli's, tested there)
+       [ -z "$GATE_REFUSES" ] || [[ " $* " != *" --board-only "* ]] || [[ ! "$*" =~ $GATE_REFUSES ]] || exit 6
        k=$(sed -E 's/ #(low|high|urgent)$//' <<<"$5" | tr '[:upper:]' '[:lower:]')
        n=ar-9$(( $(wc -l < "$B") + 1 )) m=; a=("$@")
        # a --cause rides in the marker with its --origin, as notes writes it
@@ -378,7 +391,7 @@ chain_fixture() {
   item fin done high board:game:g-2 '{"pr":"o/other#9","merged":"abc123","outcome":"landed"}' > "$DONE"
   printf '#!/usr/bin/env bash\necho "$*" >> "%s.calls"\ncat "%s"\n' "$DONE" "$DONE" > "$SANDBOX/bin/done-stub"
   BJSON="$SANDBOX/board.json" PJSON="$SANDBOX/projects.json"
-  jq -cn '{totals: {board: {not_started: 0}}, rows: [{project: "game", owner: "agent", state: "doing", id: "g-1", type: "fix", tags: ["of/g-0"]},
+  jq -cn '{totals: {board: {open: 1, sorted: {working: 1}}}, rows: [{project: "game", owner: "agent", state: "doing", id: "g-1", type: "fix", tags: ["of/g-0"]},
                    {project: "game", owner: "human", state: "open", id: "g-0", type: "epic", tags: []},
                    {project: "tools", owner: "human", state: "open", id: "t-0", type: "epic", tags: []},
                    {project: "tools", owner: "agent", state: "open", id: "t-1", type: "fix", tags: ["of/t-0"]}],
@@ -416,7 +429,7 @@ pipeline_fixture() {
   DONE="$SANDBOX/done.jsonl" BJSON="$SANDBOX/board.json" RJSON="$SANDBOX/steps.json"
   { item d1 done high human "{\"finished\":\"$(at 1800)\"}"; item d0 done high human "{\"finished\":\"$(at 90000)\"}"; } > "$DONE"
   jq -cn --arg d "$(date -u -d "@$((T0 - 3 * 86400))" +%F)" '{inbox: {total: 3, outbox: 3, sheets: 0, projects: [], lines: [{source: "outbox", text: "one"}, {source: "outbox", text: "two"}, {source: "outbox", text: "three"}]},
-    totals: {board: {not_started: 2}}, rows: [
+    totals: {board: {open: 3, sorted: {working: 1}}}, rows: [
     {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-1", since: $d},
     {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-2", since: $d},
     {profile: "personal", project: "game", owner: "agent", state: "doing", id: "g-3", since: $d},
@@ -585,37 +598,3 @@ use_fixture() {
 # clock <HH:MM> [next]: that moment on the recorded day, or the morning after
 clock() { echo $((A + (10#${1%:*} - 6) * 3600 + 10#${1#*:} * 60 + ${2:+86400}0 / 10)); }
 
-# canary_fixture: the canary's fixed eval set, a repo where greet.sh says "hi" at base and
-# "hello" at merge, the merge adding tests/check.sh as the oracle, and one task naming the two.
-canary_fixture() {
-  CREPO="$SANDBOX/crepo"; export BENCH_CANARY_DIR="$SANDBOX/canary" BENCH_PROJECT_MAP="$SANDBOX/cmap.json"
-  export BENCH_CANARY_CONFIG_REPOS="$CREPO" BENCH_NOW=$T0
-  mkdir -p "$CREPO" "$BENCH_CANARY_DIR"
-  git -C "$CREPO" init -q -b main
-  git -C "$CREPO" -c user.email=t@t -c user.name=t commit -q --allow-empty -m root
-  echo 'echo hi' > "$CREPO/greet.sh"
-  git -C "$CREPO" add greet.sh; git -C "$CREPO" -c user.email=t@t -c user.name=t commit -q -m base
-  CBASE=$(git -C "$CREPO" rev-parse HEAD)
-  mkdir -p "$CREPO/tests"; echo 'echo hello' > "$CREPO/greet.sh"
-  printf '[ "$(sh greet.sh)" = hello ]\n' > "$CREPO/tests/check.sh"
-  git -C "$CREPO" add -A; git -C "$CREPO" -c user.email=t@t -c user.name=t commit -q -m 'merge (#7)'
-  CMERGE=$(git -C "$CREPO" rev-parse HEAD)
-  jq -n --arg r "$CREPO" '{paths: {($r): "game"}}' > "$BENCH_PROJECT_MAP"
-  jq -n --arg b "$CBASE" --arg m "$CMERGE" '{id: "greet", project: "game", pr: "o/r#7", base: $b, merge: $m,
-    task: "fix(greet): say hello", pts: 2, accept: ["greets with hello"], oracle: {paths: ["tests/check.sh"], cmd: ["sh", "tests/check.sh"]}}' \
-    > "$BENCH_CANARY_DIR/greet.json"
-  # The queue: one JSON file per item, so show, add and set can be read back. No real queue.
-  export BENCH_CANARY_QUEUE_CMD=cq-stub CQ="$SANDBOX/cq"; mkdir -p "$CQ"; unset CODEX_THREAD_ID
-  cat > "$SANDBOX/bin/cq-stub" <<'STUB'
-#!/usr/bin/env bash
-case "$1" in
-  show) if [ -f "$CQ/$2.json" ]; then cat "$CQ/$2.json"; else jq -nc --arg s "$2" '{slug: $s, agent: "claude", model: "opus"}'; fi ;;   # an item with no file is a dispatched claude run: start records opus
-  list) for f in "$CQ"/*.json; do [ ! -e "$f" ] || jq -c . "$f"; done ;;
-  set) f="$CQ/$2.json"; shift 2; for kv in "$@"; do jq --arg k "${kv%%=*}" --arg v "${kv#*=}" '.[$k] = $v' "$f" > "$f.t" && mv "$f.t" "$f"; done ;;
-  add) printf '%s\n' "$@" >> "$CQ/add.log"; agent=claude
-       while [ $# -gt 0 ]; do case "$1" in --slug) slug=${2:0:40}; slug=${slug%-} ;; --agent) agent=$2 ;; --priority) prio=$2 ;; --title) title=$2 ;; esac; shift; done
-       jq -n --arg s "$slug" --arg a "$agent" --arg p "${prio:-}" --arg t "${title:-}" '{slug: $s, agent: $a, priority: $p, title: $t}' > "$CQ/$slug.json" ;;
-esac
-STUB
-  chmod +x "$SANDBOX/bin/cq-stub"
-}

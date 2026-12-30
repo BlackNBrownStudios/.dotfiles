@@ -1,8 +1,8 @@
 //! Why a queue item's run ended (its `end_reason`), read from its harness's own record by the
 //! classifier the harness map or its run type names: a Codex rollout (codex-rollout.jq), an opencode
 //! session (opencode-session.jq), an agy run's log (agy-result.jq) or a Claude transcript
-//! (crate::claude_end), the one classifier for each. The verbs `item-end` and `record-end`
-//! are native (src/bin/fleet-dispatch.rs); reap and the trainee settle reach it by the store op.
+//! (crate::claude_end), the one classifier for each. The verb `item-end` is native
+//! (src/bin/fleet-dispatch.rs); reap and the trainee settle reach it by the store op.
 //!
 //! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
 //! item-end --harnesses F --run-types F --claude-projects G --codex-sessions D --codex-jq F --oc-db F --oc-jq F --agy-runs D --agy-jq F [--me HOST] < item   the item's end_reason, or nothing (core.sh)
@@ -293,21 +293,21 @@ fn print(why: Option<String>) -> i32 {
 /// those ids ended, as item_end reads it here (a worker answers its own runs this way). Exit 2
 /// refuses a bad harness or id.
 pub fn item_end_verb(args: &[String]) -> i32 {
-    match end_of_words("item-end", args) {
+    match end_of_words(args) {
         Ok(why) => print(why),
         Err(code) => code,
     }
 }
 
-fn end_of_words(verb: &str, args: &[String]) -> Result<Option<String>, i32> {
+fn end_of_words(args: &[String]) -> Result<Option<String>, i32> {
     let agent = args.first().map_or("", String::as_str);
     if !sys::harness_word(agent) {
-        say(TOOL, &format!("{verb}: no harness"));
+        say(TOOL, "item-end: no harness");
         return Err(2);
     }
     let ids = &args[1..];
     if let Some(id) = ids.iter().find(|id| !crate::queue::asks::is_id(id)) {
-        say(TOOL, &format!("{verb}: {id} is not a session id"));
+        say(TOOL, &format!("item-end: {id} is not a session id"));
         return Err(2);
     }
     let it = Value::obj(vec![
@@ -317,22 +317,9 @@ fn end_of_words(verb: &str, args: &[String]) -> Result<Option<String>, i32> {
     Ok(item_end(&it, &EndPaths::from_env(), ""))
 }
 
-/// `fleet-dispatch record-end <slug> <harness> <session id>...`: item-end's answer written onto the
-/// item as its `end_reason`, the one record of why its run ended; nothing found writes nothing.
-pub fn record_end_verb(args: &[String]) -> i32 {
-    let Some(slug) = args.first().filter(|s| !s.is_empty()) else {
-        say(TOOL, "record-end: no item");
-        return 2;
-    };
-    match end_of_words("item-end", &args[1..]) {
-        Ok(Some(why)) => sys::queue_quiet(sys::queue(&["set", slug, &format!("end_reason={why}")])),
-        Ok(None) => 0,
-        Err(code) => code,
-    }
-}
-
-fn item_end_op(c: &Call) -> Result<i32, String> {
-    let p = EndPaths {
+/// The record paths item_end reads, from item-end's flags (provider-hold-scan takes the same).
+pub(crate) fn end_paths(c: &Call) -> Result<EndPaths, String> {
+    Ok(EndPaths {
         harnesses: need(c, "--harnesses")?.to_string(),
         run_types: need(c, "--run-types")?.to_string(),
         claude_projects: need(c, "--claude-projects")?.to_string(),
@@ -342,12 +329,17 @@ fn item_end_op(c: &Call) -> Result<i32, String> {
         oc_jq: need(c, "--oc-jq")?.to_string(),
         agy_runs: need(c, "--agy-runs")?.to_string(),
         agy_jq: need(c, "--agy-jq")?.to_string(),
-    };
+    })
+}
+
+fn item_end_op(c: &Call) -> Result<i32, String> {
+    let p = end_paths(c)?;
     Ok(print(item_end(&item(c)?, &p, c.flag("--me").unwrap_or(""))))
 }
 
-/// item-end's flags: the record paths item_end reads, as the bash passes them (core.sh item_end).
-const ITEM_END_FLAGS: &[&str] = &[
+/// The record paths item_end reads, as the bash passes them (core.sh end_store): item-end's and
+/// provider-hold-scan's flags.
+pub(crate) const ITEM_END_FLAGS: &[&str] = &[
     "--harnesses",
     "--run-types",
     "--claude-projects",

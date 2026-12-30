@@ -41,6 +41,7 @@ const TABLES: &[&Ops] = &[
     super::claude_start::OPS,
     super::trainee_pool::OPS,
     bash_fns::OPS,
+    super::headroom::OPS,
     super::held::OPS,
     super::heldrows::OPS,
     super::hosts::OPS,
@@ -54,6 +55,7 @@ const TABLES: &[&Ops] = &[
     super::probe::OPS,
     super::board::OPS,
     super::runend::OPS,
+    super::provscan::OPS,
     super::roundnext::OPS,
     super::closers::OPS,
     super::partial::OPS,
@@ -63,7 +65,11 @@ const TABLES: &[&Ops] = &[
     super::inboxplan::OPS,
     super::askhome::OPS,
     super::stuck::OPS,
-    super::verdicts::OPS,
+    super::reapclose::OPS,
+    super::takeover::OPS,
+    super::mergeask::OPS,
+    super::parked::OPS,
+    super::headless::OPS,
     super::rowfacts::OPS,
     super::walk::OPS,
     super::rank::OPS,
@@ -83,10 +89,12 @@ const TABLES: &[&Ops] = &[
     super::snap::OPS,
     super::ladder::OPS,
     super::runnow::OPS,
-    super::records::OPS,
     super::active::OPS,
     super::ahead::OPS,
     super::lost::OPS,
+    super::routerows::OPS,
+    super::judging::OPS,
+    super::sheet::OPS,
     super::live::OPS,
     super::locks::OPS,
     super::stalled::OPS,
@@ -94,7 +102,6 @@ const TABLES: &[&Ops] = &[
     super::pass_lines::OPS,
     super::reads::OPS,
     super::record::OPS,
-    crate::dispatch::validate::OPS,
     crate::dispatch::scope::OPS,
     super::queued::OPS,
 ];
@@ -148,10 +155,6 @@ mod tests {
             Err("item-cause needs --fallback".into())
         );
         assert_eq!(
-            call(&["could-start", "--slots", "two", "--runnable", "3"]),
-            Err("could-start: --slots two is not a whole number".into())
-        );
-        assert_eq!(
             call(&["host-fails", "--days", "7d"]),
             Err("host-fails: --days 7d is not a whole number".into())
         );
@@ -161,15 +164,5 @@ mod tests {
     fn the_item_ops_refuse_a_call_missing_what_they_name_before_reading_stdin() {
         assert_eq!(run(&args(&["lease-why"])), 64);
         assert_eq!(run(&args(&["short-item", "extra"])), 64);
-    }
-
-    #[test]
-    fn run_log_refuses_a_bad_word_before_it_looks_for_a_log() {
-        use super::super::ladder::run_log_verb;
-        // a harness or id no awk or path should read
-        assert_eq!(run_log_verb(&args(&["h", "ses;rm"])), 2);
-        assert_eq!(run_log_verb(&args(&["H", "ses_a"])), 2);
-        assert_eq!(run_log_verb(&args(&["h", "../x"])), 2);
-        assert_eq!(run_log_verb(&args(&[])), 2);
     }
 }

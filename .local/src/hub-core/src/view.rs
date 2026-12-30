@@ -135,6 +135,45 @@ pub enum Part {
     Keys {
         keys: &'static str,
     },
+    /// A control the web tab wires itself; the terminal has keys and draws none.
+    Ctl(Ctl),
+}
+
+/// Where a tab's own button or form goes: its kind (the web tab's `VIEW_CTL` entry) and what it
+/// acts on.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct Ctl {
+    pub ctl: &'static str,
+    pub target: String,
+    /// The PR a form is filled with (a watch's Resolve).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pr: Option<String>,
+    /// How many things the control acts on (Resend now's waiting pages).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
+    /// A watch's pause and quarantine, which pick its buttons.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold: Option<WatchHold>,
+}
+
+/// What a watch holds now: paused, quarantined, and whether it may be quarantined.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WatchHold {
+    pub paused: bool,
+    pub held: bool,
+    pub can: bool,
+}
+
+impl Ctl {
+    pub fn new(ctl: &'static str, target: &str) -> Ctl {
+        Ctl {
+            ctl,
+            target: target.to_string(),
+            pr: None,
+            count: None,
+            hold: None,
+        }
+    }
 }
 
 impl Part {
@@ -219,13 +258,16 @@ pub struct Opt {
 }
 
 /// A table: its view keys' prefix and element id on the web (`pre` "" is the tab's own table),
-/// the search box's hint, the view (sort, search, pager; None is a plain list), its columns and
-/// rows, and what shows with no row and under the rows.
+/// the search box's hint, its own head when a section holds more than one table (its state chips
+/// beside it), the view (sort, search, pager; None is a plain list), its columns and rows, and
+/// what shows with no row and under the rows.
 #[derive(Serialize, Debug, Default)]
 pub struct Table {
     pub pre: &'static str,
     pub id: &'static str,
     pub hint: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<Head>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<Summary>,
     pub cols: Vec<Col>,
@@ -239,7 +281,8 @@ pub struct Table {
 /// A column: its key, its header words, a figure (right-aligned), its width cap at 80 columns
 /// (0: none) and the cap it grows to by half of each column a wider terminal adds (0: fixed),
 /// the least width it keeps when it takes the room the others leave (0: it does not), and when it
-/// drops as the terminal narrows (lower stays longer; 0 never drops).
+/// drops as the terminal narrows (lower stays longer; 0 never drops). The web wraps a column that
+/// takes the room left, so it is sent; the widths are the terminal's alone.
 #[derive(Serialize, Debug, Clone, Copy, Default)]
 pub struct Col {
     pub key: &'static str,
@@ -250,7 +293,7 @@ pub struct Col {
     pub cap: usize,
     #[serde(skip)]
     pub grow: usize,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "is_default")]
     pub flex: usize,
     #[serde(skip)]
     pub drop: u8,
@@ -351,8 +394,8 @@ pub enum How {
     Join,
 }
 
-/// One cell: its printed figure, its tone, its words on hover, a meter drawn before it, and the
-/// address it links to.
+/// One cell: its printed figure, its tone, its words on hover, a meter drawn before it, the page
+/// its figure links to, the runs after it, and a control the web wires after those.
 #[derive(Serialize, Debug, Default)]
 pub struct Cell {
     #[serde(rename = "v")]
@@ -365,6 +408,10 @@ pub struct Cell {
     pub meter: Option<Meter>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub href: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<Run>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ctl: Option<Ctl>,
 }
 
 impl Cell {

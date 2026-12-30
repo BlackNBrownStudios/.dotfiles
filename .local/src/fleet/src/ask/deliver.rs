@@ -35,6 +35,10 @@ pub(crate) fn answer_said(ask: &Ask, answer: &str, by: &str) -> String {
         v.strip_suffix('.').unwrap_or(v).to_string()
     };
     match by {
+        "judge" if ask.get("judge") == "human" => format!(
+            "{answer} (your own recommendation, taken by the judge's grace: the human gave no reply in its wait on this {} ask; the human can override in this session)",
+            ask.get("judge_rule")
+        ),
         "judge" => format!(
             "{answer} (the judge, {}: {}; the human can override in this session)",
             ask.get("judge_rule"),
@@ -87,47 +91,67 @@ pub(crate) fn board_text(s: &str) -> String {
         .collect()
 }
 
-/// An answer nobody is left to act on, as one typed, sized agent board row in the ask's project.
-/// notes exit 3 (an open twin) and 4 (the outbox took it for inbox-triage) carry it too. Any other
+/// An answer nobody is left to act on, as one typed, sized, briefed agent board row in the ask's
+/// project. notes exit 3 (an open twin) and 4 (the outbox took it for inbox-triage) carry it too. Any other
 /// exit, or no project to file on, is why it failed, so the delivery records failed and a board shows
 /// it "not sent"; swallowed, the answer reached nobody and nothing said so (reflective-penguin P2,
-/// 2026-11-20). `want` is the want channel (`ask` for the human's answer): the daily intake cap never
-/// refuses a want, and without one it refused the human's answers once alert rows had used the day's
-/// 10 (2026-11-27, ask gbLMPs). `ask` is a machine channel (notes MACHINE_WANTS), so dispatch still
-/// counts the row as an ask's, not the human's typed want.
+/// 2026-11-20).
 fn file_board_row(ask: &Ask, text: &str, want: &str) -> Result<(), String> {
     if ask.get("project").is_empty() {
         return Err("it names no project, so no board row carries it".into());
     }
     let board = board_of(ask);
-    let row = format!(
-        "{ANSWER_ROW_LEAD}{} {} #size/s",
-        board_text(text),
-        answer_row_tag(ask.get("id"))
-    );
-    let mut w = vec!["notes", "ptask"];
-    let profile = ask.get("profile");
-    if !profile.is_empty() {
-        w.extend(["--profile", profile]);
-    }
-    w.extend([
-        board.as_str(),
-        "--owner",
-        "agent",
-        "add",
-        &row,
-        "--origin",
-        "agent-ask",
-    ]);
-    if !want.is_empty() {
-        w.extend(["--want", want]);
-    }
+    let w = answer_row_words(ask, &board, text, want);
+    let w: Vec<&str> = w.iter().map(String::as_str).collect();
     match sys::run(&w, &Opt::silent()).code {
         0 | 3 | 4 => Ok(()),
         rc => Err(format!(
             "the {board} board refused its row (notes exit {rc})"
         )),
     }
+}
+
+/// The `notes ptask` words that file an answer's row on `board`. The row carries its brief, a
+/// `goal:` and a `check:` line (README "The brief"): the agent board's door refuses a row without
+/// one, so without it the row sat in the Inbox for good (once-our-board-is-melodic-spring P4,
+/// ar-12244). `want` is the want channel (`ask` for the human's answer): the daily intake cap never
+/// refuses a want, and without one it refused the human's answers once alert rows had used the day's
+/// 10 (2026-11-27, ask gbLMPs). `ask` is a machine channel (notes MACHINE_WANTS), so dispatch still
+/// counts the row as an ask's, not the human's typed want.
+fn answer_row_words(ask: &Ask, board: &str, text: &str, want: &str) -> Vec<String> {
+    let id = ask.get("id");
+    let row = format!(
+        "{ANSWER_ROW_LEAD}{} {} #size/s",
+        board_text(text),
+        answer_row_tag(id)
+    );
+    let mut w = vec!["notes".to_string(), "ptask".to_string()];
+    let profile = ask.get("profile");
+    if !profile.is_empty() {
+        w.extend(["--profile".to_string(), profile.to_string()]);
+    }
+    w.extend([board, "--owner", "agent", "add"].map(String::from));
+    w.push(row);
+    w.extend(["--origin", "agent-ask"].map(String::from));
+    if !want.is_empty() {
+        w.extend(["--want".to_string(), want.to_string()]);
+    }
+    for d in answer_brief(ask) {
+        w.extend(["--detail".to_string(), d]);
+    }
+    w
+}
+
+/// The brief of an answer's row: carry out the answer its asker can no longer act on, proven by
+/// the PR or row that did it.
+fn answer_brief(ask: &Ask) -> [String; 2] {
+    let id = ask.get("id");
+    [
+        format!("goal: the answer to ask {id} is carried out, since the session that asked it is gone"),
+        format!(
+            "check: the work the answer decides is merged or filed as its own row, and that PR or row closes this one (agent-ask show {id} has the question and its context)"
+        ),
+    ]
 }
 
 /// Answering IS starting (usage.txt, "ANSWERING IS STARTING"). Only the model resume obeys runner.ask-resume.ENABLED:
@@ -162,14 +186,18 @@ pub(crate) fn start_resume(env: &Env, id: &str, who: &str) {
     );
 }
 
+/// The option an answer names: its first word, lowercased, without trailing punctuation.
+fn pick_of(answer: &str) -> String {
+    let word = answer.split(' ').next().unwrap_or("");
+    word.strip_suffix(['.', ',', ';', ':', '!'])
+        .unwrap_or(word)
+        .to_lowercase()
+}
+
 /// The queue items this answer releases: those held on the ask with no option named, or with the
 /// answer's first word among theirs (agent-queue ask_pending).
 fn released_by(env: &Env, id: &str, answer: &str) -> Vec<String> {
-    let word = answer.split(' ').next().unwrap_or("");
-    let pick = word
-        .strip_suffix(['.', ',', ';', ':', '!'])
-        .unwrap_or(word)
-        .to_lowercase();
+    let pick = pick_of(answer);
     env.queue()
         .holds
         .iter()
@@ -434,7 +462,16 @@ pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
         runs
     };
     let named = named::rows_to_reopen(env, &run.ask, &run.answer);
-    let nothing_takes = takes.is_empty() && held.is_empty() && named.rows.is_empty();
+    // A board row gated `#ask/<id>` starts from this answer (dispatch clears the gate), so it is the
+    // answer's carrier as a held item is: a second row would land its PR without the answer's terms.
+    let pick = pick_of(&run.answer);
+    let gated =
+        agent_core::sheet_rows::ask_gate_open(&agent_core::sheet_rows::notes_dir(), &id, &pick);
+    let nothing_takes = takes.is_empty() && held.is_empty() && named.rows.is_empty() && !gated;
+    if gated {
+        run.went
+            .push(format!("its board row gated #ask/{id} starts from it"));
+    }
     run.rows_or_row(&rows, unsent, nothing_takes);
     run.start(file, (&resume, runs, took), &held, &named);
     finish(file, &stamp, &run);
@@ -726,6 +763,51 @@ mod tests {
         Ask::parse(body)
     }
 
+    /// An answer whose session ended files a row the agent board's door takes: typed, sized, and
+    /// with a goal: and a check: line. Without them it sat in the Inbox for good (ar-12244).
+    #[test]
+    fn an_answer_row_carries_its_brief() {
+        let a = ask("id: A1\nproject: demo\nquestion: Keep it?\n");
+        let w = answer_row_words(&a, "demo", "Keep it? -> answered: keep", "ask");
+        let at = |k: &str| {
+            w.iter()
+                .position(|x| x == k)
+                .unwrap_or_else(|| panic!("{k}: {w:?}"))
+        };
+        assert_eq!(
+            w[..6],
+            ["notes", "ptask", "demo", "--owner", "agent", "add"]
+        );
+        assert_eq!(
+            w[6],
+            "chore(ask): Keep it? -> answered: keep (ask A1) #size/s"
+        );
+        let details: Vec<&str> = w
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i > 0 && w[i - 1] == "--detail")
+            .map(|(_, d)| d.as_str())
+            .collect();
+        assert_eq!(details.len(), 2, "{w:?}");
+        assert!(
+            details[0].starts_with("goal: ") && details[0].contains("ask A1"),
+            "{details:?}"
+        );
+        assert!(
+            details[1].starts_with("check: ") && details[1].contains("agent-ask show A1"),
+            "{details:?}"
+        );
+        assert_eq!(w[at("--origin") + 1], "agent-ask");
+        assert_eq!(w[at("--want") + 1], "ask");
+        // NEGATIVE CONTROL: a judge's answer files on no want channel, and its brief is the same.
+        let j = answer_row_words(&a, "demo", "t", "");
+        assert!(!j.iter().any(|x| x == "--want"), "{j:?}");
+        assert_eq!(j.iter().filter(|x| *x == "--detail").count(), 2);
+        // A work profile's ask files on that profile.
+        let p = answer_row_words(&ask("id: A2\nprofile: work\n"), "demo", "t", "");
+        assert_eq!(p[2..4], ["--profile", "work"]);
+    }
+
     #[test]
     fn the_said_answer_names_who_gave_it_and_that_the_human_can_override() {
         let a = ask("id: A1\njudge_rule: ship_deploy\njudge_reason: rules say fix it.\nanswer_note: held by hc-1.\n");
@@ -740,6 +822,14 @@ mod tests {
         assert!(answer_said(&a, "go", "agent").starts_with("go (answered by another agent session"));
         assert_eq!(answer_said(&a, "go", "human"), "go");
         assert_eq!(answer_said(&a, "go", ""), "go");
+        // A grace answer (GRACE_RULES, ar-8710): the judge deferred, so the answer is the asker's own.
+        let g = ask(
+            "id: A2\njudge: human\njudge_rule: knowledge\njudge_reason: only the human knows\n",
+        );
+        assert_eq!(
+            answer_said(&g, "fix", "judge"),
+            "fix (your own recommendation, taken by the judge's grace: the human gave no reply in its wait on this knowledge ask; the human can override in this session)"
+        );
     }
 
     #[test]

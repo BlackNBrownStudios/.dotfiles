@@ -280,7 +280,7 @@ pub(super) fn ask_stuck(slug: &str, it: &Value, ask: &Stuck) -> Result<String, S
 }
 
 /// The project an item's asks go to: its board's (project_board), else its own, else agent-runtime.
-fn board_of(project: &str) -> String {
+pub(super) fn board_of(project: &str) -> String {
     let board = project_map::Registry::from_path(&sys::map_path())
         .map(|reg| project_board(&reg, project).0)
         .unwrap_or_default();
@@ -293,7 +293,7 @@ fn board_of(project: &str) -> String {
 }
 
 /// A post's root and map, every other field empty: each caller fills in its own.
-fn posting() -> Post<'static> {
+pub(super) fn posting() -> Post<'static> {
     use std::sync::OnceLock;
     static PATHS: OnceLock<(std::path::PathBuf, std::path::PathBuf)> = OnceLock::new();
     let (root, map) = PATHS.get_or_init(|| (root(), sys::map_path()));
@@ -323,6 +323,28 @@ pub(super) fn ask_post(p: &Post) -> Result<String, String> {
         Some(_) => Ok(id),
         None => Err(format!("exit 0: ask {id} does not read back")),
     }
+}
+
+/// refused_ask: a queued item whose own harness refuses it for what the item is (route_place's rc 3) can
+/// never start, so one approval ask (the judge answers a gate ask unseen) names the refusal and the item
+/// goes back to its board row behind it, where the answer starts it again (ar-12201: agy-dispatch-live-check
+/// was skipped no-route on every pass for three hours). The cause names the item: a shared one would join a
+/// second item's ask to the first's question. None when the item is not queued or no ask took it.
+pub(super) fn refused_ask(slug: &str, why: &str) -> Option<String> {
+    let it = sys::show(slug).filter(|it| key_text(it, "state") == "queued")?;
+    let open = crate::ask::cli::list_open().ok()?;
+    if item_ask(slug, &it, &open).is_empty() {
+        let ask = Stuck {
+            cause: &format!("no agent takes {slug}"),
+            question: &format!("No agent may take queue item {slug}: {why}. Retry it once its agent or brief is fixed, or close it?"),
+            context: &format!("every agent it may run on refuses it for what it is: {why}. Retry starts it again after you fix its agent pin or brief; close drops it."),
+            kind: "approval",
+        };
+        ask_stuck(slug, &it, &ask).ok()?;
+    }
+    let did = park_on_ask(slug, &format!("no agent may take it: {why}"), &["queued"])?;
+    sys::logline(&format!("queue item {slug}: {did}"));
+    Some(did)
 }
 
 /// park_on_ask: what ask_home did, once the item, read live and in one of `states`, is parked on its ask
