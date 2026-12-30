@@ -824,9 +824,19 @@ impl Pass {
         }
     }
 
+    /// Whether session item `from` works row `id`: by its own name, or by the record's `item-added`
+    /// (a plan phase's item is `<plan>-p<N>`, never its row's id).
+    fn worked_by(&self, from: &str, id: &str) -> bool {
+        !from.is_empty()
+            && crate::gate::rows_of(&self.events(), from)
+                .iter()
+                .any(|r| r.eq_ignore_ascii_case(id))
+    }
+
     /// (dest, lane, rows) when the model called the line a dup of an open row its own words link
-    /// to: its `#of/` parent (ar-5549), filed under it, or a row its `#after/` waits on (ar-11238) or
-    /// its `#from/` session worked (hc-2366: the row closed with the follow-up inside), filed as its own row. A child takes its parent's lane, and so does a session's line; a
+    /// to: its `#of/` parent (ar-5549), filed under it; a row its `#after/` waits on (ar-11238), or
+    /// the row its `#from/` session works, which would close with the follow-up inside (hc-2366),
+    /// filed as its own row. A child takes its parent's lane, and so does a session's line; a
     /// person's line that waits on a row is theirs unless it says `#agent`.
     fn own_link_dup(
         &mut self,
@@ -850,7 +860,7 @@ impl Pass {
                 format!("waits on {id}: filed as its own row"),
                 !is_session(text),
             )
-        } else if id.eq_ignore_ascii_case(&from_item(text)) {
+        } else if self.worked_by(&from_item(text), &id) {
             (
                 format!("was split off {id} by its own session: filed as its own row"),
                 false,
@@ -1339,6 +1349,49 @@ mod tests {
         assert_eq!(a.rows, vec!["a", "b c"]);
         let b = Answer::parse(r#"{"n": 1, "line": "1", "by": "me", "plan": "yes"}"#).unwrap();
         assert_eq!((b.of, b.plan, b.by.as_str()), (None, false, "model"));
+    }
+
+    /// hc-2366 and ar-12174 each closed with a follow-up of their own session folded in.
+    #[test]
+    fn a_dup_of_the_row_its_own_session_works_files_as_its_own_row() {
+        let record =
+            std::env::temp_dir().join(format!("triage-own-row-{}.jsonl", std::process::id()));
+        let mut added = crate::ingest::Event::new("item-added", "p", "running", "x (P2)");
+        (added.id, added.item) = (Some("sc-7".into()), Some("my-plan-p2".into()));
+        std::fs::write(
+            &record,
+            format!("{}\n", serde_json::to_string(&added).unwrap()),
+        )
+        .unwrap();
+        let mut p = Pass {
+            record: record.clone(),
+            ..Default::default()
+        };
+        let board = json!({"rows": [
+            {"id": "sc-3", "state": "open", "project": "p", "owner": "agent"},
+            {"id": "sc-7", "state": "open", "project": "p", "owner": "agent"},
+        ]});
+        let mut own = |id: &str, from: &str| {
+            let a = Answer::parse(
+                &json!({"n": 1, "action": "dup", "id": id, "rows": ["fix(x): y"]}).to_string(),
+            );
+            let text = format!("#agent #from/{from} fix(x): y");
+            p.own_link_dup(1, &a.unwrap(), &text, &board, "").is_some()
+        };
+        assert!(own("sc-3", "sc-3"), "the session is named by its row");
+        assert!(
+            own("sc-7", "my-plan-p2"),
+            "by its item, which the record ties to the row"
+        );
+        assert!(
+            !own("sc-3", "sc-5"),
+            "another row's session: the dup stands"
+        );
+        assert!(
+            !own("sc-3", "my-plan-p2"),
+            "another row's item: the dup stands"
+        );
+        std::fs::remove_file(record).unwrap();
     }
 
     #[test]

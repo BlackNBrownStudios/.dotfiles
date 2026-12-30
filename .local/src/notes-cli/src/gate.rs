@@ -170,18 +170,23 @@ fn plan_phase(p: &Profile, from: &str) -> bool {
     )
 }
 
+/// The rows a `#from/` names: `from` itself, and each row whose `item-added` event names it as its item.
+pub(crate) fn rows_of<'a>(events: &'a [Event], from: &'a str) -> Vec<&'a str> {
+    let is = |i: Option<&str>| i.is_some_and(|i| i.eq_ignore_ascii_case(from));
+    events
+        .iter()
+        .filter(|e| e.action == "item-added" && is(e.item.as_deref()))
+        .filter_map(|e| e.id.as_deref())
+        .chain([from])
+        .collect()
+}
+
 /// Whether `events` hold the `added` or `filed` event with origin `plan` of row `from`, or of a row
 /// whose `item-added` event names `from` as its item. An `add --plan` item's slug is
 /// `<plan>-p<N>`, never its row's id, and a session's `#from/` is that slug: read as a row id alone,
 /// no phase item's follow-up was ever a plan phase's, and its timed remainder was dropped (ar-11894).
 fn phase_of(events: &[Event], from: &str) -> bool {
-    let is = |i: Option<&str>| i.is_some_and(|i| i.eq_ignore_ascii_case(from));
-    let rows: Vec<&str> = events
-        .iter()
-        .filter(|e| e.action == "item-added" && is(e.item.as_deref()))
-        .filter_map(|e| e.id.as_deref())
-        .chain([from])
-        .collect();
+    let rows = rows_of(events, from);
     events.iter().any(|e| {
         (e.action == "added" || e.action == "filed")
             && e.origin.as_deref() == Some(crate::project_tasks::ORIGIN_PLAN)
