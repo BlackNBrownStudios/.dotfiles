@@ -601,10 +601,7 @@ fn restore_tree(pane: &str, cwd: &str, id: &str, gone: bool) -> bool {
     if !gone && !agent_core::forge::remote::is_linked_checkout(cwd) {
         return true;
     }
-    let branch = run(&["sessions", "_branch", id], &Opt::quiet())
-        .out
-        .trim_end_matches('\n')
-        .to_string();
+    let branch = crate::session_registry::conversation_branch(id).unwrap_or_default();
     let r = run(
         &["wt", "revive", cwd, "--branch", &branch],
         &Opt {

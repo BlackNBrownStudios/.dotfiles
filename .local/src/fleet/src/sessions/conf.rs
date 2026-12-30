@@ -169,7 +169,7 @@ impl Conf {
             assess: which("fleet-assess").map_or_else(|| bin("fleet-assess"), text),
             main_cache: ENV.value("MAIN_CACHE"),
             worktrees: crate::checkout_work::worktrees(),
-            panel_secs: ENV.value("_FH_PANEL_SECS"),
+            panel_secs: crate::hosts::panel_secs(),
             map: ENV.value("SO_PROJECT_MAP"),
             gated_re: ENV.value("BOARD_GATED_RE"),
             edit_re: agent_core::transcript::edit_tools_re(),
@@ -397,7 +397,6 @@ mod tests {
         for (lib, key, line) in [
             (MAIN, "MAIN_CACHE", ": \"${MAIN_CACHE:={}}\""),
             (MAIN, "MAIN_STALE_HOURS", ": \"${MAIN_STALE_HOURS:={}}\""),
-            (HOSTS, "_FH_PANEL_SECS", "_FH_PANEL_SECS={}"),
             (PHASES, "BOARD_GATED_RE", "BOARD_GATED_RE='{}'"),
             (PANEL, "FLEET_GATE_LOGS", ": \"${FLEET_GATE_LOGS:={}}\""),
         ] {
@@ -406,6 +405,15 @@ mod tests {
             let want = want.replace(&*cache.to_string_lossy(), "${XDG_CACHE_HOME:-$HOME/.cache}");
             assert!(text.lines().any(|l| l == want), "{lib} has no line {want}");
         }
+        let want = format!(
+            "_FH_PANEL_SECS={}",
+            crate::hosts::default_of("_FH_PANEL_SECS").unwrap()
+        );
+        let text = std::fs::read_to_string(HOSTS).unwrap();
+        assert!(
+            text.lines().any(|l| l == want),
+            "{HOSTS} has no line {want}"
+        );
     }
 
     #[test]

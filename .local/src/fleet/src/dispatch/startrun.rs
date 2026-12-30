@@ -402,13 +402,7 @@ impl St {
         let (harnesses, run_types) = (sys::harnesses(), sys::run_types());
         let threads = PathBuf::from(sys::or_home("DISPATCH_CODEX_SESSIONS", ".codex/sessions"));
         let proc = PathBuf::from(crate::env_set("DISPATCH_PROC").unwrap_or_else(|| "/proc".into()));
-        // fleet-hosts.sh owns the bound, and start_session exports it.
-        let Some(host_secs) = crate::env_set("_FH_PANEL_SECS") else {
-            return Err(refuse(
-                sys::EX_CONFIG,
-                "_FH_PANEL_SECS is unset (fleet-hosts.sh, exported by start_session)",
-            ));
-        };
+        let host_secs = crate::hosts::panel_secs();
         let runs = Runs {
             harnesses: &harnesses,
             run_types: &run_types,

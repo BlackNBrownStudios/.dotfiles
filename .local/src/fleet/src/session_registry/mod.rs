@@ -136,10 +136,20 @@ pub fn main(args: &[String]) -> i32 {
 
 /// `_branch <id>`: the branch a conversation last ran on (fleet-dispatch restore).
 fn branch(env: &Env, id: &str) -> i32 {
-    if let Some(b) = reg::transcript_path(env, id).and_then(|t| reg::last_branch(&t, false)) {
+    if let Some(b) = last_branch(env, id) {
         println!("{b}");
     }
     0
+}
+
+fn last_branch(env: &Env, id: &str) -> Option<String> {
+    reg::transcript_path(env, id).and_then(|t| reg::last_branch(&t, false))
+}
+
+/// The branch conversation `id` last ran on, as `_branch` prints it, for a caller in the crate (restore's
+/// wt revive); None when its transcript or the registry does not read.
+pub fn conversation_branch(id: &str) -> Option<String> {
+    last_branch(&Env::new().ok()?, id)
 }
 
 /// `_window <id>`: the tmux window a live session runs in, nothing when none.
