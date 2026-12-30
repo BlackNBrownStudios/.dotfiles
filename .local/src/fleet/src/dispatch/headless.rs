@@ -48,6 +48,12 @@ pub(super) enum Land {
     Not,
 }
 
+/// One GitHub-shaped ref and no split item. A two-PR item's pr is `o/r#N o2/r2#M`, which is_repo_ref reads as one ref.
+fn one_repo_ref(pr: &str, it: &Value) -> bool {
+    let split = key_text(it, "partial") + &key_text(it, "later_prs");
+    is_repo_ref(pr) && !pr.contains(char::is_whitespace) && split.is_empty()
+}
+
 /// headless_land: while the unit is active on this host, a later reap takes it here, so no lander starts
 /// on the PR it lands, even once its head moves (agent-land merging its base up). The unit gone with the
 /// stamp on this head (it ended without landing), or stamped on another host, which this host cannot read:
@@ -59,9 +65,7 @@ pub(super) enum Land {
 /// this machine's load with a worker open, Not with no stamp. settle_item also calls it for a handed-off
 /// item whose PR merged, `head` its merge commit: agent-land then only records, and it waits out the load.
 pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: &Held) -> Land {
-    let split = key_text(it, "partial") + &key_text(it, "later_prs");
-    // A two-PR item's pr is `o/r#N o2/r2#M`, which is_repo_ref reads as one ref; agent-land --repo exits 2 on it.
-    if !is_repo_ref(pr) || pr.contains(char::is_whitespace) || !split.is_empty() {
+    if !one_repo_ref(pr, it) {
         return Land::Not;
     }
     // As pr_fj: 0 is a Forgejo PR, 1 and 2 GitHub's, past 2 a forge it cannot read (never read as GitHub).
@@ -216,13 +220,15 @@ fn plan_words(args: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{headless_land, plan_words, Held, Land};
+    use super::{one_repo_ref, plan_words};
+    use crate::json::Value;
 
     #[test]
-    fn a_multi_ref_pr_is_not_landed_headless() {
-        let held = Held { why: "", remote: false };
-        let r = headless_land("x", &crate::json::Value::obj(vec![]), "o/r#1 o2/r2#2", "abc", &held);
-        assert!(matches!(r, Land::Not));
+    fn a_multi_ref_pr_is_not_one_repo_ref() {
+        let it = Value::obj(vec![]);
+        assert!(one_repo_ref("o/r#1", &it));
+        assert!(!one_repo_ref("o/r#1 o2/r2#2", &it));
+        assert!(!one_repo_ref("12", &it));
     }
 
     #[test]
