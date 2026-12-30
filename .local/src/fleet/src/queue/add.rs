@@ -113,7 +113,7 @@ pub(super) struct Args {
 }
 
 /// What the add reads besides its call: the queue's settings, from the environment and defaults.
-pub(super) struct Setting {
+pub(crate) struct Setting {
     pub(super) dir: PathBuf,
     entry: PathBuf,
     bin: PathBuf,
