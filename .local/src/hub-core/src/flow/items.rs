@@ -83,7 +83,7 @@ pub fn cols(chip: &str) -> Vec<Col> {
 /// terminal has room, the plan the first to go.
 fn whole_col(key: &'static str, picked: &[Col]) -> Col {
     if let Some(c) = picked.iter().find(|c| c.key == key) {
-        return c.clone();
+        return *c;
     }
     match key {
         "#" => Col::new("#", "#", true, 0),
