@@ -12,7 +12,9 @@ job_fixture() {
   export AGENTCTL_CONF_DIR="$SANDBOX/agents" AGENT_QUEUE_NOW=12:00 DISPATCH_REAP_GRACE=60
   project game beta "$SANDBOX/repos/game"
   export FLEET_TOOL_STUBS="$SANDBOX/bin"   # start-jobs lists the queue in its own process, whose holds must read this file's agent-hold
-  stub agentctl 'echo "agentctl $*" >> "$NOTES_FIXTURE/calls.log"; [ ! -e "$NOTES_FIXTURE/agentctl.refuse" ] || { echo "game-build: already running" >&2; exit 1; }'
+  # busy is agentctl's own rule (tests/integ/agentctl_start_args.bats); here it reads the stub unit's state.
+  stub agentctl 'if [ "$1" = busy ]; then case "$(cat "$NOTES_FIXTURE/unit.state" 2>/dev/null)" in active | activating | reloading | deactivating) exit 0 ;; esac; exit 1; fi
+echo "agentctl $*" >> "$NOTES_FIXTURE/calls.log"; [ ! -e "$NOTES_FIXTURE/agentctl.refuse" ] || { echo "game-build: already running" >&2; exit 1; }'
   stub claude 'echo "claude $*" >> "$NOTES_FIXTURE/calls.log"'
   stub systemctl '[ "$2" != reset-failed ] || { echo "systemctl $*" >> "$NOTES_FIXTURE/calls.log"; exit 0; }; cat "$NOTES_FIXTURE/unit.state" 2>/dev/null || echo inactive'
   stub agent-hold '[ ! -e "$NOTES_FIXTURE/dispatch.held" ] || [ "$2" != dispatch ] || exit 1

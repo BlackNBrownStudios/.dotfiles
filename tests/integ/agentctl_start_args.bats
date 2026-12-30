@@ -9,7 +9,8 @@ setup() {
   sandbox_init basic
   printf 'NAME=jobby\nKIND=oneshot\nEFFECT=none\nCOMMAND=true\n' > "$AGENTCTL_CONF_DIR/jobby.conf"
   ARGS="$AGENTCTL_STATE_DIR/jobby/args"
-  printf '#!/usr/bin/env bash\necho "systemctl $*" >> "$NOTES_FIXTURE/calls.log"\n[ "$2" != show ] || cat "$NOTES_FIXTURE/unit.state" 2>/dev/null\nexit 0\n' > "$SANDBOX/bin/systemctl"
+  # show answers ActiveState from unit.state and InvocationID from unit.invocation.
+  printf '#!/usr/bin/env bash\necho "systemctl $*" >> "$NOTES_FIXTURE/calls.log"\n[ "$2" != show ] || { [ "$4" = --property=InvocationID ] && cat "$NOTES_FIXTURE/unit.invocation" 2>/dev/null || cat "$NOTES_FIXTURE/unit.state" 2>/dev/null; }\nexit 0\n' > "$SANDBOX/bin/systemctl"
   chmod +x "$SANDBOX/bin/systemctl"
 }
 
@@ -71,6 +72,33 @@ setup() {
   run "$AGENTCTL_BIN" report --name jobby --lifecycle stop
   assert_success
   grep -q 'jobby stopped: its runner is free for the next queued job' "$FLEET_DISPATCH_DIR/.wake" || fail "the job's stop woke no kick: $(cat "$FLEET_DISPATCH_DIR/.wake" 2>&1)"
+}
+
+@test "busy: a stopping unit is busy until its stop report marks this invocation, then a start with arguments goes in (ar-12166)" {
+  echo deactivating > "$NOTES_FIXTURE/unit.state"; echo inv-2 > "$NOTES_FIXTURE/unit.invocation"
+  run "$AGENTCTL_BIN" busy jobby
+  assert_success
+  run "$AGENTCTL_BIN" start jobby --no-block -- next
+  assert_failure
+  assert_output --partial "is running"
+  # NEGATIVE CONTROL: an earlier invocation's mark leaves this one busy.
+  INVOCATION_ID=inv-1 run "$AGENTCTL_BIN" report --name jobby --lifecycle stop
+  run "$AGENTCTL_BIN" busy jobby
+  assert_success
+  INVOCATION_ID=inv-2 run "$AGENTCTL_BIN" report --name jobby --lifecycle stop
+  run "$AGENTCTL_BIN" busy jobby
+  assert_failure
+  run "$AGENTCTL_BIN" start jobby --no-block -- next
+  assert_success
+  [ "$(cat "$ARGS")" = next ]
+  for st in active activating; do
+    echo "$st" > "$NOTES_FIXTURE/unit.state"
+    run "$AGENTCTL_BIN" busy jobby
+    assert_success
+  done
+  echo inactive > "$NOTES_FIXTURE/unit.state"
+  run "$AGENTCTL_BIN" busy jobby
+  assert_failure
 }
 
 @test "a start that systemctl refuses removes the arguments it wrote, so the next start does not wait behind them" {
