@@ -304,11 +304,11 @@ async function sendText() {
 $("send").onclick = sendText;
 $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendText(); } });
 
-// hub_core::layout's tabs, in its order (its `TABS`), written here by agent-web's
+// hub_core::layout's tabs, in its order (its `web_tabs()`), written here by agent-web's
 // the_mirrored_declarations test (`AGENT_WEB_REGEN=1`), which fails when this drifts. RETIRED_TABS is layout::RETIRED: an old `#name` still lands.
-const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "tasks", "flow", "sessions", "log", "costs", "scorecard", "settings", "alerts", "infra", "releases", "schedules"];
-const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "tasks": "work", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "scorecard": "agents", "settings": "agents", "alerts": "ops", "infra": "ops", "releases": "ops", "schedules": "ops" };
-const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "queue": "flow", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "board": "tasks", "stack": "flow", "agents": "kblab", "ops": "kblab" };
+const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "tasks", "agents", "flow", "sessions", "log", "costs", "scorecard", "settings", "ops", "alerts", "infra", "releases", "schedules"];
+const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "tasks": "work", "agents": "agents", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "scorecard": "agents", "settings": "agents", "ops": "ops", "alerts": "ops", "infra": "ops", "releases": "ops", "schedules": "ops" };
+const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "queue": "flow", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "board": "tasks", "stack": "flow" };
 // layout::MOVED: a section that left its tab (`#fleet/tokens`) opens on its new tab at that section,
 // and a third field is the view it opens with (`#infra/cloud` is Machines under its cloud chip).
 const MOVED = {
@@ -453,7 +453,8 @@ const SITE = (() => {
 // prefixes the open tab's.
 const SITE_NAME = (document.title || "").trim();
 // The tab a bare address opens: the first of this site's tabs.
-const HOME_TAB = (SITE && TAB_NAMES.find((n) => TAB_SITE[n] === SITE.site)) || TAB_NAMES[0];
+const SITE_HOME = { "kblab": "kblab", "work": "home", "agents": "agents", "ops": "ops" };
+const HOME_TAB = (SITE && SITE_HOME[SITE.site]) || TAB_NAMES[0];
 const tabOf = (name) => (TAB_NAMES.includes(name) ? name : RETIRED_TABS[name] || HOME_TAB);
 // Another site's tab goes to the host that has it, the address as typed (that host's own router
 // resolves a retired name or a moved section). Returns false when this host serves the tab, or the
@@ -528,7 +529,7 @@ function route(hash) {
   // A section that left its tab keeps the query as written: it is that section's view, not the
   // retired tab's table (`#fleet/tokens?q=x` is Costs' q). Its chip or search is added under any
   // key the link does not set (`#flow/pr?q=x` is on a PR, searched).
-  const moved = MOVED[name + "/" + arg.toLowerCase()];
+  const moved = !arg && TAB_NAMES.includes(name) ? null : MOVED[name + "/" + arg.toLowerCase()];
   if (moved) return innerRoute({ name, tab: moved[0], arg: "", query: movedQuery(query, moved[2]), section: moved[1] });
   const old = Object.hasOwn(RETIRED_TAB_PAGES, name) ? RETIRED_TAB_PAGES[name] : null;
   if (old && query) {

@@ -41,7 +41,13 @@ pub fn flow(rail: &crate::flow::Rail, needs: Option<usize>) -> Card {
         } else {
             level
         };
-        c = c.part(&crate::reading::upper_first(n.label.full()), value, drawn);
+        let link = Some(c.link.clone());
+        c = c.part_to(
+            &crate::reading::upper_first(n.label.full()),
+            value,
+            drawn,
+            link,
+        );
     }
     // The stage registry or the snapshot unread is said, never Flowing.
     let unread = rail.error.as_ref().or(rail.stages_error.as_ref());

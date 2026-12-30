@@ -1,4 +1,4 @@
-//! The phone's Bar view, composed from the cards already read.
+//! The opening row and phone Bar view, composed from the same source cards.
 
 use super::*;
 
@@ -8,11 +8,11 @@ pub fn with_bar(mut cards: Vec<Card>) -> Vec<Card> {
     cards
 }
 
-/// Status pills in waybar's `group/status` order, then desktop Trader. Providers has no card.
-pub fn bar(cards: &[Card]) -> Card {
-    let mut c = Card::new("bar", "Bar", "");
-    for (tab, stage) in [
+/// The nine opening figures, in the desktop bar's status order.
+pub fn strip(cards: &[Card]) -> Vec<Part> {
+    [
         ("health", None),
+        ("providers", None),
         ("needs", None),
         ("flow", Some("Inbox")),
         ("projects", None),
@@ -20,25 +20,39 @@ pub fn bar(cards: &[Card]) -> Card {
         ("flow", Some("Running")),
         ("ci", None),
         ("flow", Some("Done today")),
-        ("trader", None),
-    ] {
-        let Some(src) = cards.iter().find(|c| c.tab == tab) else {
-            continue;
-        };
-        let part = stage.and_then(|label| src.parts.iter().find(|p| p.label == label));
-        let (label, value, level, link) = match stage {
-            None => (src.title, src.big.full(), src.level, Some(src.link.clone())),
-            Some(label) => part.map_or((label, "?", Level::Warn, Some(src.link.clone())), |p| {
-                (p.label.full(), p.value.full(), p.level, p.link.clone())
-            }),
-        };
-        let (value, level) = if src.error.is_some() {
-            ("?", Level::Warn)
-        } else {
-            (value, level)
-        };
-        c = c.part_to(label, value, level, link);
-    }
+    ]
+    .into_iter()
+    .filter_map(|(tab, stage)| figure(cards, tab, stage))
+    .collect()
+}
+
+/// The opening figures plus desktop Trader, without a second figure roster.
+pub fn bar(cards: &[Card]) -> Card {
+    let mut c = Card::new("bar", "Bar", "");
+    c.parts = strip(cards);
+    c.parts.extend(figure(cards, "trader", None));
     c.level = super::flow_card::worst_of(&c.parts.iter().map(|p| p.level).collect::<Vec<_>>());
     c
+}
+
+fn figure(cards: &[Card], tab: &str, stage: Option<&str>) -> Option<Part> {
+    let src = cards.iter().find(|c| c.tab == tab)?;
+    let part = stage.and_then(|label| src.parts.iter().find(|p| p.label == label));
+    let (label, value, level, link) = match stage {
+        None => (src.title, src.big.full(), src.level, Some(src.link.clone())),
+        Some(label) => part.map_or((label, "?", Level::Warn, Some(src.link.clone())), |p| {
+            (p.label.full(), p.value.full(), p.level, p.link.clone())
+        }),
+    };
+    let (value, level) = if src.error.is_some() {
+        ("?", Level::Warn)
+    } else {
+        (value, level)
+    };
+    Some(Part {
+        label: Shown::name(label),
+        value: Shown::note(value),
+        level,
+        link,
+    })
 }

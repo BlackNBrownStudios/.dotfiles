@@ -1,37 +1,23 @@
 "use strict";
-// The Overview tab (`kblab`): is everything OK? Work's, the agents' and ops'
-// headline cards from /api/overview (hub_core::cards::overview), each section under a heading that
-// opens its site. A card links to its tab (`#flow`, `#infra`); route() hands a tab another site owns
-// to that site's host (app.js leaveFor), so a card opens its own subdomain. The vitals
-// (/api/vitals, hub_core::vitals, fleet-bench's agent KPIs) head the Agents section, its off rows
-// open. The agents and ops sites have no root tab: `#agents` and `#ops` open their section here.
-// Last, the Directory (/api/directory, hub_core::sites::List::directory): every system the site
-// list names as one shared table (table.js, the plain view keys), its section a facet, each name
-// opening it in a new tab.
-
-// Prometheus is read on a minute's cache server-side, and the cards' reads are the ones their tabs
-// keep, so a faster re-read would only repeat them.
-const OVERVIEW_REFRESH_MS = 60e3;
-// open keeps the vitals fold as the reader left it across repaints (paint records data-k folds).
-const ovst = { data: null, err: null, secs: null, secsErr: null, open: {} };
+// The three opening pages share one drawer and the cards' own figures.
+const OPENING_REFRESH_MS = 60e3;
+const openingStates = Object.fromEntries(["kblab", "agents", "ops"].map((site) => [site, { data: null, err: null, page: null, pageErr: null, open: {} }]));
 
 // Where a site opens: its host when there is a site list, else its first tab on this host.
 function siteHref(site) {
   const to = SITE && SITE.origins && SITE.origins[site];
   if (to && to !== location.origin) return to + "/";
-  return hrefTo("tab", TAB_NAMES.find((n) => TAB_SITE[n] === site) || HOME_TAB);
+  return hrefTo("tab", SITE_HOME[site] || HOME_TAB);
 }
 const siteHost = (site) => { const to = SITE && SITE.origins && SITE.origins[site]; return to ? to.replace(/^https?:\/\//, "") : ""; };
 
-// What each read fills in ovst: its answer and its error. The last good answer stays up under a
-// failed re-read, said above it. The Directory's read is its table's (dirT), under the URL's view.
-const OVERVIEW_READS = { "/api/vitals": ["data", "err"], "/api/overview": ["secs", "secsErr"] };
-function ovTake(p) {
+function openingTake(site, p) {
+  const state = openingStates[site];
   if (p.key === "/api/directory") { const want = dirT.path(); if (p.path === want || p.errPath === want) dirT.take(p); return; }
-  const [k, ek] = OVERVIEW_READS[p.key] || [];
+  const k = p.key === "/api/vitals" ? "data" : p.key === "/api/opening" && (p.path === openingPath(site) || p.errPath === openingPath(site)) ? "page" : null;
   if (!k) return;
-  if (p.data !== undefined) ovst[k] = p.data;
-  ovst[ek] = p.err;
+  if (p.data !== undefined && (k !== "page" || p.path === openingPath(site))) state[k] = p.data;
+  state[k === "data" ? "err" : "pageErr"] = p.err;
 }
 
 const DIR_COLS = { system: ["system"], section: ["section"], host: ["host"] };
@@ -57,7 +43,7 @@ function dirBody() {
 // The Directory's view and its repaint around a search or a dropdown in use.
 const dirT = tblTab({
   tab: "kblab", id: "dir", el: "kblab", api: "/api/directory",
-  head: dirHead, body: dirBody, render: () => renderOverview(),
+  head: dirHead, body: dirBody, render: () => renderOpening("kblab"),
 });
 
 function directoryHtml() {
@@ -71,9 +57,9 @@ function directoryHtml() {
 // The vitals as one line: the tally (warn while any is off or unread), the Grafana trend, and the
 // off rows folded under it, open until the reader folds them (dashboards rules 3 and 4). The trend
 // link sits beside the fold, never in its summary, so following it does not toggle the fold.
-function vitalsLine() {
-  const d = ovst.data;
-  if (!d) return ovst.err ? `<div class="cline warn" id="sec-vitals">vitals: ${esc(ovst.err)}</div>` : `<div class="cline muted" id="sec-vitals">vitals: reading...</div>`;
+function vitalsLine(state) {
+  const d = state.data;
+  if (!d) return state.err ? `<div class="cline warn" id="sec-vitals">vitals: ${esc(state.err)}</div>` : `<div class="cline muted" id="sec-vitals">vitals: reading...</div>`;
   const v = d.vitals;
   if (!v) return `<div class="cline warn" id="sec-vitals">vitals: Prometheus answered, but no vitals could be read from it.</div>`;
   const graph = d.grafana ? ` <a class="glink" href="${esc(d.grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a>` : "";
@@ -81,7 +67,7 @@ function vitalsLine() {
   const rows = v.rows.map((r) => { const c = levelClass(r.tone);
     return `<div class="cline vital${c ? ` ${c}` : ""}"><b>${esc(shownFull(r.question))}</b> ${esc(r.parts.map(shownFull).join("; "))}</div>`; }).join("");
   const sum = `<span class="warn">vitals: ${esc(shownFull(v.head))}</span>`;
-  return fold("cfold", sum, rows, { k: "vitals", id: "sec-vitals", open: secOpen(ovst.open, "vitals") }) + (graph ? `<div class="cline">${graph}</div>` : "");
+  return fold("cfold", sum, rows, { k: "vitals", id: "sec-vitals", open: secOpen(state.open, "vitals") }) + (graph ? `<div class="cline">${graph}</div>` : "");
 }
 
 // The cards of one section, or why there are none.
@@ -96,29 +82,31 @@ function worst(cs) {
 
 // A section: its heading opens its site, then its cards (red first, from the server). A card not
 // read (no tone, or an error) marks its section amber, never as healthy as a green one.
-function sectionHtml(s) {
+function sectionHtml(s, state, site) {
   const host = siteHost(s.site);
   const head = `<a class="seclink" href="${esc(siteHref(s.site))}">` +
     secHead(s.site, s.title, host ? `${host} ->` : null, worst(s.cards)) + "</a>";
-  return head + (s.site === "agents" ? vitalsLine() : "") + cardsOf(s);
+  return head + (site === "kblab" && s.site === "agents" ? vitalsLine(state) : "") + cardsOf(s);
 }
 
-function drawOverview() {
-  const err = ovst.secsErr ? errPanel(ovst.secsErr + (ovst.secs ? ", showing the last read" : "")) : "";
-  const body = ovst.secs ? ovst.secs.map(sectionHtml).join("") : ovst.secsErr ? "" : '<div class="empty">Reading...</div>';
-  // With no Agents section to sit under (sections unread), the vitals still show, under the title.
-  const vitals = ovst.secs && ovst.secs.some((s) => s.site === "agents") ? "" : vitalsLine();
-  const el = $("kblab");
-  paint(el, pageHead("", "Overview") + vitals + err + body + directoryHtml(), ovst.open);
-}
-// A search or dropdown in use in the Directory repaints only around it; else the page repaints.
-const renderOverview = () => { if (!dirT.repaint()) drawOverview(); };
+const openingPath = (site) => "/api/opening?site=" + encodeURIComponent(site);
+const openingStrip = (tiles) => `<div class="kb-tiles kb-opening">${tiles.map((t) => tile(esc(shownFull(t.label)), esc(shownFull(t.value)), viewHue(t.hue), viewRuns(t.sub), t.href, PILL_LEVEL[t.tone])).join("")}</div>`;
 
-// The Overview reads the vitals, the sections and the Directory, all at once.
-const ovQ = queryTab("kblab", {
-  reads: () => ["/api/vitals", "/api/overview", dirT.path()],
-  got: ovTake,
-  draw: drawOverview,
-  ms: OVERVIEW_REFRESH_MS,
-});
-TABS.kblab = { show: ovQ.show, onEvent: ovQ.onEvent };
+function drawOpening(site) {
+  const state = openingStates[site], d = state.page;
+  const err = state.pageErr ? errPanel(state.pageErr + (d ? ", showing the last read" : "")) : "";
+  const body = d ? d.sections.map((s) => sectionHtml(s, state, site)).join("") : state.pageErr ? "" : '<div class="empty">Reading...</div>';
+  const vitals = site === "agents" || site === "kblab" && (!d || !d.sections.some((s) => s.site === "agents")) ? vitalsLine(state) : "";
+  paint($(SITE_HOME[site]), pageHead("", "Home") + (d ? openingStrip(d.strip) : "") + vitals + err + body + (site === "kblab" ? directoryHtml() : ""), state.open);
+}
+const renderOpening = (site) => { if (site !== "kblab" || !dirT.repaint()) drawOpening(site); };
+
+for (const site of ["kblab", "agents", "ops"]) {
+  const q = queryTab(SITE_HOME[site], {
+    reads: () => [openingPath(site), site !== "ops" && "/api/vitals", site === "kblab" && dirT.path()],
+    got: (p) => openingTake(site, p),
+    draw: () => drawOpening(site),
+    ms: OPENING_REFRESH_MS,
+  });
+  TABS[SITE_HOME[site]] = { show: q.show, onEvent: q.onEvent };
+}

@@ -4,7 +4,7 @@
 //! (`read`). The Tasks card maps the board Home itself keeps (`board::KEPT`), so the grid adds no
 //! `notes board` read.
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::Json;
 use hub_core::cards::{self, Card};
 use hub_core::home::Home;
@@ -44,18 +44,17 @@ fn board(r: &Result<Arc<Result<Feed, String>>, String>) -> Result<&Feed, &str> {
     }
 }
 
-/// `/api/overview`: the Overview's sections (`hub_core::cards::overview`), work's, the agents' and ops'
-/// headline cards from the same grid the widget takes, Main red included (it is an ops
-/// card there, not Needs you's rows). Each card's source is waited on at most `COLD_WAIT`, so a
-/// cold one (the server just started) holds no other card: it says reading, and its `ready` has
-/// the page read again once it lands.
-pub async fn overview(State(s): State<Shared>) -> Json<Vec<cards::Section>> {
-    let all = every(&s, Some(COLD_WAIT))
-        .await
-        .into_iter()
-        .map(Card::drawn)
-        .collect();
-    Json(cards::overview(all))
+/// One opening page over the same bounded reads as the widget's cards.
+pub async fn opening(
+    State(s): State<Shared>,
+    Query(q): Query<std::collections::BTreeMap<String, String>>,
+) -> Result<Json<hub_core::opening::Page>, axum::http::StatusCode> {
+    let site = q.get("site").map_or("kblab", String::as_str);
+    if !matches!(site, "kblab" | "agents" | "ops") {
+        return Err(axum::http::StatusCode::BAD_REQUEST);
+    }
+    let all = every(&s, Some(COLD_WAIT)).await;
+    Ok(Json(hub_core::opening::page(site, all)))
 }
 
 /// How long the Overview waits on one card's source. A kept read answers from memory in
@@ -365,6 +364,7 @@ fn id<T>(s: &Src<Arc<T>>) -> Id<T> {
 #[derive(Default)]
 struct Sources {
     infra: Src<Arc<InfraRead>>,
+    providers: Src<Arc<hub_core::providers::Providers>>,
     queue: Src<crate::queue::Reads>,
     verdict: Src<Arc<hub_core::queue_verdict::Verdict>>,
     sessions: Src<Arc<crate::sessions::Read>>,
@@ -388,6 +388,7 @@ struct Sources {
 #[derive(PartialEq)]
 struct Key {
     infra: Id<InfraRead>,
+    providers: Id<hub_core::providers::Providers>,
     queue: Option<Result<crate::queue::ReadsKey, String>>,
     verdict: Id<hub_core::queue_verdict::Verdict>,
     sessions: Id<crate::sessions::Read>,
@@ -408,6 +409,7 @@ impl Sources {
     fn key(&self) -> Key {
         Key {
             infra: id(&self.infra),
+            providers: id(&self.providers),
             queue: self
                 .queue
                 .as_ref()
@@ -495,6 +497,7 @@ impl Sources {
             now,
             pipeline: Some(&pipeline),
             alerts: kept(&self.alerts),
+            providers: kept(&self.providers),
             infra,
             fleet: Some(&fleet),
             costs: kept(&self.costs),
@@ -534,7 +537,7 @@ async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
         (infra, queue, flat(feed), flat(parts))
     });
     let rest = Box::pin(async {
-        let (verdict, sessions, alerts, costs, schedules, projects, flow) = tokio::join!(
+        let (verdict, sessions, alerts, costs, schedules, projects, providers, flow) = tokio::join!(
             source(wait, "queue-verdict", crate::queue::kept_verdict()),
             source(wait, "session-table", async move {
                 s3.session_table.read(&s3).await
@@ -549,10 +552,12 @@ async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
                 s5.schedules.read(&s5.alerts).await
             }),
             source(wait, "projects", crate::projects::kept()),
+            source(wait, "providers", crate::infra::providers_read()),
             flow_and_trader(at(s), wait),
         );
         Sources {
             verdict,
+            providers,
             sessions: flat(sessions),
             // The alerts join goes cold at every refresh of what it joins: the last one answers meanwhile.
             alerts: flat(or_last(alerts, s.alerts.latest())),

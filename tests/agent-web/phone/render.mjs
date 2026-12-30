@@ -64,6 +64,7 @@ import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FILTER_CONTROL_CSS, filterCheck } from "./filters.mjs";
 import { intakeCheck } from "./intake.mjs";
+import { OPENING_CONTROL_CSS, openingCheck } from "./opening.mjs";
 import { BIG_PROJECT, FIXTURES, NOW, RUNNER_PAGES, pageRows } from "./fixtures.mjs";
 
 const VIEWPORT = { width: 390, height: 844 };
@@ -1034,7 +1035,8 @@ async function main() {
   const browser = await pw.chromium.launch({ headless: true, executablePath: chromium(pw) });
   const slot = limiter(PAGES_AT_ONCE);
   // --control proves the overflow detector alone; the nav check has its own control, --no-kit.
-  const [cueErrors, menuErrors, navErrors, phoneCardErrors, deskCardErrors, homeErrors, filterErrors, panelErrors, stripErrors, railErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
+  const [openingErrors, cueErrors, menuErrors, navErrors, phoneCardErrors, deskCardErrors, homeErrors, filterErrors, panelErrors, stripErrors, railErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
+    noKit ? [] : slot(() => openingCheck((viewport, phone) => openPage(browser, page, viewport, phone), ORIGIN, out, control ? OPENING_CONTROL_CSS : null, [VIEWPORT, WIDE], WAIT_MS)),
     noKit ? [] : slot(() => cueCheck(browser, page, control ? CUE_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => oneMenuCheck(browser, page)),
     control || wide ? [] : slot(() => navCheck(browser, page)),
@@ -1052,6 +1054,7 @@ async function main() {
   ]);
   await browser.close();
   const cardErrors = [...phoneCardErrors, ...deskCardErrors];
+  for (const e of openingErrors) console.log(`OPENING ${e}`);
   for (const e of cueErrors) console.log(`CUE ${e}`);
   for (const e of menuErrors) console.log(`MENU ${e}`);
   for (const e of navErrors) console.log(`NAV ${e}`);
@@ -1063,6 +1066,7 @@ async function main() {
   for (const e of railErrors) console.log(`RAIL ${e}`);
   for (const e of rowErrors) console.log(`ROWS ${e}`);
   for (const e of dialogErrors) console.log(`DIALOG ${e}`);
+  if (control && !openingErrors.some((e) => e.includes("0 opening figures shown"))) { console.log("FAIL: --control: the opening check missed the absent figures"); process.exit(1); }
   if (control && !panelErrors.some((e) => e.includes("taller than"))) { console.log("FAIL: --control: the panel check did not report the uncapped table panel"); process.exit(1); }
   if (control && !stripErrors.some((e) => e.includes("rows, not one"))) { console.log("FAIL: --control: the strip check did not report wrapped state tiles"); process.exit(1); }
   if (control && !railErrors.some((e) => e.includes("onto more than one line"))) { console.log("FAIL: --control: the rail check did not report a count or name cut onto several lines"); process.exit(1); }
@@ -1083,6 +1087,7 @@ async function main() {
     return;
   }
   const fail = [];
+  if (!control && openingErrors.length) fail.push(`opening figures check, ${openingErrors.length} error(s)`);
   const rowCardErrors = results.flatMap((r) => r.cards.map((c) => `${r.tab} ${c}`));
   const uncarded = results.filter((r) => !r.cards.includes("the first record is not a row card")).map((r) => r.tab);
   if (!control) for (const e of rowCardErrors) console.log(`ROWCARD ${e}`);

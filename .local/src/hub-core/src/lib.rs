@@ -99,6 +99,7 @@ pub mod projects;
 pub mod prom;
 pub mod proposals;
 pub mod providers;
+pub mod opening;
 pub mod quarantine;
 pub mod queue;
 pub mod queue_verdict;

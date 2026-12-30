@@ -37,7 +37,7 @@ const WOFF2: &str = "font/woff2";
 /// (`../../web-kit`, shared with every kblab site), served flat beside agent-web's own.
 /// ui.js is the shared helpers, query.js the one read layer, md.js the markdown renderer,
 /// app.js the open session and the event stream, sessions.js the Sessions table, waiting.js the answer cards, cards.js the status card the
-/// Overview draws, home.js the Home tab; each other script is one board tab.
+/// opening.js draws on Overview, Agents and Ops; home.js draws Work's Home.
 const FILES: &[(&str, &str, &[u8])] = &[
     (
         "tokens.css",
@@ -68,7 +68,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("waiting.js", JS, include_bytes!("../static/waiting.js")),
     ("cards.js", JS, include_bytes!("../static/cards.js")),
     ("home.js", JS, include_bytes!("../static/home.js")),
-    ("overview.js", JS, include_bytes!("../static/overview.js")),
+    ("opening.js", JS, include_bytes!("../static/opening.js")),
     ("outbox.js", JS, include_bytes!("../static/outbox.js")),
     ("triage.js", JS, include_bytes!("../static/triage.js")),
     ("watch.js", JS, include_bytes!("../static/watch.js")),
@@ -184,15 +184,13 @@ fn page(nav: &str, brand: &str, meta: &str, title: &str) -> String {
 /// With `only` a site id (a host of the site list), the switcher above names the site, so its tabs
 /// sit under their category headings (`Tab.group`), and the
 /// tabs of the other sites stay in the page (app.js wires every tab) but hidden, with no heading.
-/// A tab whose id is the site's (kblab, the Overview) is hidden too, to avoid repeating the site
-/// name. The switcher opens the site's first tab.
+/// Home leads each site's tabs; the switcher opens it.
 /// With no site (a bare router, no switcher) every tab shows under its site's heading.
 fn nav_html(only: Option<&str>) -> String {
     let mut html = String::new();
     let (mut site, mut group) = ("", "");
-    for t in &hub_core::layout::TABS {
-        // Keep the site name from appearing twice in its navigation.
-        let shown = only.is_none_or(|o| o == t.site && t.id != t.site);
+    for t in hub_core::layout::web_tabs() {
+        let shown = only.is_none_or(|o| o == t.site);
         let head = match only {
             None if t.site != site => site_heading(t.site),
             Some(_) if shown && (t.site != site || t.group != group) => {
@@ -654,7 +652,7 @@ mod tests {
         assert!(!page.contains(NAV_MARK), "the nav mark was not filled");
         let mut at = 0;
         let mut site = "";
-        for t in &hub_core::layout::TABS {
+        for t in hub_core::layout::web_tabs() {
             if t.site != site {
                 site = t.site;
                 if let Some(h) = site_heading(site) {
@@ -675,8 +673,7 @@ mod tests {
     fn a_site_page_lists_its_tabs_under_their_category_headings() {
         // docs/dashboards.md Sidebar: on a site's host the switcher names the site, then its tabs
         // follow under their `Tab.group` headings in layout order, with no heading repeating the
-        // site's name and no heading for another site's hidden tabs. Agents has no root tab (P4 of
-        // after-teh-kblab-refafotdc-cached-teacup.md): the switcher opens Flow.
+        // site's name and no heading for another site's hidden tabs. Home leads the site's tabs.
         let list = crate::sites::SiteList::parse(crate::sites::TEST_LIST, "https").unwrap();
         let page = index_for(&list, "agents", None);
         let nav = &page[page
@@ -690,8 +687,8 @@ mod tests {
         let mut at = 0;
         let mut group = "";
         assert!(
-            !page.contains("id=\"tab-agents\"") && !page.contains("id=\"tab-ops\""),
-            "the retired roots have no button"
+            page.contains("id=\"tab-agents\"") && page.contains("id=\"tab-ops\""),
+            "each site has a Home button"
         );
         assert_eq!(
             hub_core::layout::site_tabs("agents").next().map(|t| t.id),
@@ -794,22 +791,6 @@ mod tests {
     /// link shapes, the health words and the tile labels are written once, in hub_core, and these
     /// are what it writes. Infra's view-key prefixes are written once in infra.rs.
     fn generated() -> Vec<(&'static str, &'static str, String)> {
-        let tabs = |f: fn(&hub_core::layout::Tab) -> String| {
-            hub_core::layout::TABS
-                .iter()
-                .map(f)
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        let tab_names = tabs(|t| format!("\"{}\"", t.id));
-        let tab_site = tabs(|t| format!("\"{}\": \"{}\"", t.id, t.site));
-        // forecast was only ever a TUI tab; the web never had it.
-        let retired = hub_core::layout::RETIRED
-            .iter()
-            .filter(|(old, _)| *old != "forecast")
-            .map(|(old, new)| format!("\"{old}\": \"{new}\""))
-            .collect::<Vec<_>>()
-            .join(", ");
         let moved = moved_lines();
         let kinds = hub_core::links::web_templates()
             .iter()
@@ -822,9 +803,6 @@ mod tests {
             .map(|k| format!("\"{k}\""))
             .join(", ");
         [
-            ("app.js", "TAB_NAMES", format!("[{tab_names}]")),
-            ("app.js", "TAB_SITE", format!("{{ {tab_site} }}")),
-            ("app.js", "RETIRED_TABS", format!("{{ {retired} }}")),
             ("app.js", "MOVED", format!("{{\n{moved}}}")),
             ("ui.js", "LINK_KINDS", format!("{{ {kinds} }}")),
             ("ui.js", "TONE_WORD", format!("{{ {tone_word} }}")),
@@ -833,10 +811,43 @@ mod tests {
             ("triage.js", "TRI_EVENT_KINDS", format!("[{review_kinds}]")),
         ]
         .into_iter()
+        .chain(layout_consts())
         .chain(pre_consts())
         .chain(view_keys())
         .map(|(file, name, body)| (file, name, format!("const {name} = {body};")))
         .collect()
+    }
+
+    fn layout_consts() -> impl Iterator<Item = (&'static str, &'static str, String)> {
+        let tabs = |f: fn(&hub_core::layout::Tab) -> String| {
+            hub_core::layout::web_tabs()
+                .map(|t| f(&t))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let tab_names = tabs(|t| format!("\"{}\"", t.id));
+        let tab_site = tabs(|t| format!("\"{}\": \"{}\"", t.id, t.site));
+        // forecast was only ever a TUI tab; the web never had it.
+        let retired = hub_core::layout::RETIRED
+            .iter()
+            .filter(|(old, _)| {
+                *old != "forecast" && !hub_core::layout::web_tabs().any(|t| t.id == *old)
+            })
+            .map(|(old, new)| format!("\"{old}\": \"{new}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let homes = hub_core::layout::SITES
+            .iter()
+            .map(|s| format!("\"{}\": \"{}\"", s.id, s.opening))
+            .collect::<Vec<_>>()
+            .join(", ");
+        [
+            ("app.js", "SITE_HOME", format!("{{ {homes} }}")),
+            ("app.js", "TAB_NAMES", format!("[{tab_names}]")),
+            ("app.js", "TAB_SITE", format!("{{ {tab_site} }}")),
+            ("app.js", "RETIRED_TABS", format!("{{ {retired} }}")),
+        ]
+        .into_iter()
     }
 
     /// One table's view-key prefix a script names as a string constant.

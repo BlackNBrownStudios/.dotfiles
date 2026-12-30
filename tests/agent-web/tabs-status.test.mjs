@@ -10,7 +10,7 @@ import { keptAndOnce, page } from "./tabkit.mjs";
 const table = { q: "", state: "", sort: "", dir: "", total: 0, shown: 0, states: [{ name: "all", n: 0 }], facets: [], columns: [] };
 
 // Overview's sections (overview.rs as served): one per site, its title only the kept copy has.
-const secs = (word) => ["agents", "ops", "kblab"].map((site) => ({ site, title: `${word}-${site}`, cards: [] }));
+const secs = (word) => ({strip: [], sections: ["agents", "ops", "kblab"].map((site) => ({ site, title: `${word}-${site}`, cards: [] }))});
 const vitals = { error: null, rows: [] };
 
 // Settings (settings_page) and its live switches (settings_live): an error only the kept copy has.
@@ -39,7 +39,7 @@ const shep = (word) => ({
 });
 
 const CASES = [
-  { tab: "kblab", shows: "kblab", key: "/api/overview", kept: secs, reads: ["/api/vitals", "/api/overview", "/api/directory"], fresh: { "/api/vitals": vitals, "/api/directory": { rows: [], skipped: [], unlisted: [], table } } },
+  { tab: "kblab", shows: "kblab", key: "/api/opening", kept: (word) => ({path: "/api/opening?site=kblab", v: secs(word)}), reads: ["/api/opening", "/api/vitals", "/api/directory"], fresh: { "/api/vitals": vitals, "/api/directory": { rows: [], skipped: [], unlisted: [], table } } },
   { tab: "settings", arg: "fleet", shows: "settings", key: "/api/settings", kept: settingsPage, reads: ["/api/settings"] },
   { tab: "settings", arg: "switches", shows: "settings", key: "/api/settings/live", kept: live, reads: ["/api/settings/live"] },
   { tab: "sessions", arg: "sessions", shows: "ov-sessions", key: "/api/sessions/table", kept: sessTable,
@@ -58,7 +58,7 @@ for (const c of CASES) {
   const name = c.tab + (c.arg ? "/" + c.arg : "");
   test(`${name} draws the kept answer at once and reads ${c.reads.join(" and ")} once`, async () => {
     const want = `KEPT-${name.replace("/", "-").toUpperCase()}`;
-    await keptAndOnce({ tab: c.tab, arg: c.arg, kept: { ...c.also, [c.key]: c.kept(want) }, shows: c.shows, want, reads: c.reads, fresh: { ...c.fresh, [c.key]: c.kept("fresh") } });
+    await keptAndOnce({ tab: c.tab, arg: c.arg, kept: { ...c.also, [c.key]: c.kept(want) }, shows: c.shows, want, reads: c.reads, fresh: { ...c.fresh, [c.key]: c.key === "/api/opening" ? secs("fresh") : c.kept("fresh") } });
   });
 }
 

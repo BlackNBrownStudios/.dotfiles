@@ -122,3 +122,13 @@ test("a state word is a pill with a dot, never hand-hued text (rule 4)", () => {
       .slice(0, 1).map(([, h]) => `${f}:${n + 1}: ${h.trim()}`)));
   assert.equal(hits.length, 0, `draw it with statePill(word, level) from ui.js:\n${hits.join("\n")}`);
 });
+
+
+test("the shared opening figures use nine columns on a desk and three on a phone", () => {
+  const css = readFileSync(new URL("web-kit/components.css", root), "utf8");
+  assert.match(css, /\.kb-opening\s*\{[^}]*grid-template-columns:\s*repeat\(9, minmax\(0, 1fr\)\)/);
+  assert.match(css, /@media \(max-width: 899px\)\s*\{\s*\.kb-opening\s*\{[^}]*repeat\(3, minmax\(0, 1fr\)\)/);
+  const js = readFileSync(new URL("agent-web/static/opening.js", root), "utf8");
+  assert.match(js, /d \? openingStrip\(d.strip\)/, "the figures precede the lead and cards");
+  assert.match(js, /tile\(esc\(shownFull\(t.label\)\)/, "each figure uses the shared linked tile");
+});

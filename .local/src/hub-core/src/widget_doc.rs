@@ -691,6 +691,7 @@ mod tests {
             pipeline: None,
             alerts: Some(Ok(&alerts)),
             infra: Some(Ok(&infra)),
+            providers: None,
             fleet: None,
             costs: Some(Ok(&costs)),
             releases: Some(Ok(&releases)),

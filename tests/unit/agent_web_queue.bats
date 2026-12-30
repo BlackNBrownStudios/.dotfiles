@@ -23,7 +23,7 @@ setup() {
   assert_success
 }
 
-@test "agent-web overview.js: node unit tests pass" {
+@test "agent-web opening.js: node unit tests pass" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/overview.test.mjs"
   assert_success
 }

@@ -1223,7 +1223,7 @@ async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiR
 fn head_routes() -> Router<Shared> {
     Router::new()
         .route("/api/vitals", get(vitals_board))
-        .route("/api/overview", get(cards::overview))
+        .route("/api/opening", get(cards::opening))
         .route("/api/directory", get(directory))
 }
 
