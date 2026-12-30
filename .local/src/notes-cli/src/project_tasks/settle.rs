@@ -748,15 +748,12 @@ pub fn retext(
         (text, details)
     };
     let linked;
-    let text = match (text, systems) {
-        (Some(t), Some(bin)) if !t.is_empty() => match link_text(p, log, name, pick, t, bin)? {
-            ControlFlow::Break(rc) => return Ok(rc),
-            ControlFlow::Continue(l) => {
-                linked = l;
-                Some(linked.as_str())
-            }
-        },
-        _ => text,
+    let text = match link_text(p, log, name, pick, text, systems)? {
+        ControlFlow::Break(rc) => return Ok(rc),
+        ControlFlow::Continue(l) => {
+            linked = l;
+            linked.as_deref().or(text)
+        }
     };
     let has_details = details.iter().any(|d| !d.trim().is_empty());
     let no_words = text.or(append).is_none_or(str::is_empty);
@@ -826,16 +823,20 @@ fn was_rewrite(
 }
 
 /// `--link`: the new text with the standing-epic default link `add` gives a row, or as typed
-/// when the row already has its parent. Breaks with exit 1 when no open row matches, or when
-/// the text wants a link and names no system of the project.
+/// when the row already has its parent; None with no `--link` or no new text. Breaks with
+/// exit 1 when no open row matches, or when the text wants a link and names no system of the
+/// project.
 fn link_text(
     p: &Profile,
     log: &Logger,
     name: &str,
     pick: &Pick,
-    t: &str,
-    bin: &str,
-) -> Result<ControlFlow<i32, String>> {
+    text: Option<&str>,
+    systems: Option<&str>,
+) -> Result<ControlFlow<i32, Option<String>>> {
+    let (Some(t), Some(bin)) = (text.filter(|t| !t.is_empty()), systems) else {
+        return Ok(ControlFlow::Continue(None));
+    };
     // The row is found first: filing a standing epic for an edit that then matches
     // nothing would leave the epic behind with no row under it.
     let found = sheet_and_content(p, name)?.and_then(|(_, c)| find_open(&c, pick));
@@ -849,18 +850,18 @@ fn link_text(
     // A row that has its parent keeps it ([`md::retext_task`]), so a standing epic
     // filed for it would have no child.
     if md::split_parent(&row).1.is_some() {
-        return Ok(ControlFlow::Continue(t.to_string()));
+        return Ok(ControlFlow::Continue(Some(t.to_string())));
     }
     let proj_dir = projects::project_dir(p, name)?;
     match link_standing(p, log, name, &proj_dir, &[t.to_string()], bin)? {
-        Some(l) => Ok(ControlFlow::Continue(l[0].clone())),
+        Some(l) => Ok(ControlFlow::Continue(Some(l[0].clone()))),
         None if crate::standing::wants_link(t).is_some() => {
             eprintln!(
                 "--link: '{t}' names no system of {name} (or {name} has no systems list), so nothing was edited"
             );
             Ok(ControlFlow::Break(1))
         }
-        None => Ok(ControlFlow::Continue(t.to_string())),
+        None => Ok(ControlFlow::Continue(Some(t.to_string()))),
     }
 }
 

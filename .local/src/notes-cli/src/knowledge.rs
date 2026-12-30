@@ -632,14 +632,20 @@ fn excerpt(s: &str) -> String {
         .join("\n")
 }
 
-/// The batch file parsed, with its date.
-fn read_batch(batch_file: &Path) -> Result<(Batch, NaiveDate)> {
+/// The batch file parsed, with its date and the log it writes, or refused whole.
+fn read_batch(
+    p: &Profile,
+    batch_file: &Path,
+    gate: Option<&Gate>,
+) -> Result<(Batch, NaiveDate, PathBuf)> {
     let raw = fs::read_to_string(batch_file)
         .with_context(|| format!("reading {}", batch_file.display()))?;
     let batch: Batch = serde_json::from_str(&raw).context("parsing the ops batch")?;
     let date = NaiveDate::parse_from_str(&batch.date, "%Y-%m-%d")
         .with_context(|| format!("batch date `{}` is not YYYY-MM-DD", batch.date))?;
-    Ok((batch, date))
+    let log_file = log_path(p, date);
+    refuse_batch(&batch, gate, &log_file)?;
+    Ok((batch, date, log_file))
 }
 
 impl<'a> Rules<'a> {
@@ -696,9 +702,7 @@ pub fn apply(
     gate: Option<&Gate>,
     retired: &List,
 ) -> Result<Outcome> {
-    let (batch, date) = read_batch(batch_file)?;
-    let log_file = log_path(p, date);
-    refuse_batch(&batch, gate, &log_file)?;
+    let (batch, date, log_file) = read_batch(p, batch_file, gate)?;
 
     let mut out = Outcome {
         log: log_file.clone(),
@@ -707,11 +711,10 @@ pub fn apply(
     let mut compiled = Compiled::new(&batch);
     // Domains first, so a page in the same batch can land in a domain it registers.
     let mut reg = registry::load(p)?;
-    let domain_ops = batch.ops.iter().filter(|o| o.op == "domain");
     let mut changes = apply_domains(
         p,
         log,
-        domain_ops,
+        batch.ops.iter().filter(|o| o.op == "domain"),
         &mut reg,
         date,
         dry_run,
