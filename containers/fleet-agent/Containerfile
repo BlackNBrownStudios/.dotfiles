@@ -16,7 +16,7 @@
 # A run whose inputs did not move pulls two images and stows; it does not repeat the installs and compiles
 # that ran 10 to 30 times slower on a crowded node and hit the job's 45 minute limit (ar-10569).
 #
-# Run it with fleet-agent (.local/bin/fleet-agent), never by hand: that script names the volumes.
+# Run it with fleet-agent (.local/bin/fleet-agent, a fleet front), never by hand: that tool names the volumes.
 #
 # Nothing secret or login-shaped is in a layer. HOME is /opt/fleet/home at build time (the seed);
 # /home/kblack0610 links to it, so the installer sees its usual HOME and the seed is stored once, in

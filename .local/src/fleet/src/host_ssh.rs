@@ -267,6 +267,30 @@ fn run_in(worker: &str, cmd: Vec<String>, e: &Env, roster: Option<&[Value]>) -> 
     if worker == hosts::this_host() {
         return spawn(&here_argv(&cmd, e), e);
     }
+    match dest(worker, roster) {
+        Ok((dest, opts)) => ssh(&dest, &opts, &cmd, e),
+        Err(rc) => rc,
+    }
+}
+
+/// The argv that runs `cmd` on `worker` as [`run`] would, for a caller that reads its output itself; the
+/// exit to return when the worker cannot be reached is the error.
+pub fn argv(worker: &str, cmd: Vec<String>, e: &Env) -> Result<Vec<String>, i32> {
+    let cmd = legacy(cmd);
+    if !has_command(&cmd) {
+        eprintln!("{NO_COMMAND}");
+        return Err(2);
+    }
+    if worker == hosts::this_host() {
+        return Ok(here_argv(&cmd, e));
+    }
+    let (dest, opts) = dest(worker, None)?;
+    Ok(ssh_argv(&dest, &opts, &cmd, e))
+}
+
+/// The ssh dest and options of `worker`'s row in `roster`, read from FLEET_HOSTS_JSON or the inventory
+/// when none is given.
+fn dest(worker: &str, roster: Option<&[Value]>) -> Result<(String, Vec<String>), i32> {
     let read;
     let roster = match roster {
         Some(r) => r,
@@ -278,10 +302,12 @@ fn run_in(worker: &str, cmd: Vec<String>, e: &Env, roster: Option<&[Value]>) -> 
     let Some(row) = roster.iter().find(|r| r.str_at("name") == worker) else {
         let group = hosts::Cfg::from_env().group;
         eprintln!("fleet-hosts: {worker} is not in {group}");
-        return hosts::SSH_LOST;
+        return Err(hosts::SSH_LOST);
     };
-    let opts = ["-p".to_string(), row.at("port").text()];
-    ssh(row.str_at("dest"), &opts, &cmd, e)
+    Ok((
+        row.str_at("dest").to_string(),
+        vec!["-p".to_string(), row.at("port").text()],
+    ))
 }
 
 /// The worker side of [`put`]: stdin to `<root>/<path>.tmp`, renamed over `<root>/<path>` only when it

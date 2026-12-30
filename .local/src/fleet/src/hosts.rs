@@ -62,7 +62,7 @@ pub fn lease_elsewhere() -> bool {
     held.is_ok_and(|s| s.code() == Some(HELD_ELSEWHERE))
 }
 
-/// The machine that holds `lease` (fleet or tools), as fleet-hosts.sh's fleet_lease_host reads it: empty
+/// The machine that holds `lease` (fleet or tools): empty
 /// for this one, the other machine's name, none when no holder is known (a holder named for this machine
 /// is its own lapsed record). Both reads are local, no network.
 pub fn lease_holder(lease: &str) -> Option<String> {

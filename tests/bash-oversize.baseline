@@ -20,12 +20,10 @@
 .config/shared-hooks/session-preflight.sh 384
 .local/bin/agent-codex 95
 .local/bin/agentctl 1040
-.local/bin/agentctl-deploy-step 106
 .local/bin/agentctl-docs-cleanup 217
 .local/bin/agentctl-inbox-plan 453
 .local/bin/agentctl-inbox-triage 424
 .local/bin/agentctl-release-cut 539
-.local/bin/agentctl-steps 98
 .local/bin/agentctl-wave-roll 208
 .local/bin/agent-hold 696
 .local/bin/agent-mqtt-publish 392
@@ -38,7 +36,6 @@
 .local/bin/ask-sweep 206
 .local/bin/boot-cause 217
 .local/bin/ci-lost-runner 70
-.local/bin/claude-cloud-run 47
 .local/bin/control-menu 195
 .local/bin/coord-watch 129
 .local/bin/dirty-mains 79
@@ -46,7 +43,6 @@
 .local/bin/dotfiles-autopull 957
 .local/bin/dotfiles-deploy 843
 .local/bin/dotfiles-drift 105
-.local/bin/fleet-agent 51
 .local/bin/fleet-assess 562
 .local/bin/fleet-close-diff 55
 .local/bin/fleet-failover-drill 86
@@ -94,7 +90,7 @@
 .local/lib/build-scope.sh 174
 .local/lib/crate-links.sh 92
 .local/lib/dispatch-wake.sh 107
-.local/lib/fleet-hosts.sh 113
+.local/lib/fleet-hosts.sh 94
 .local/lib/fleet-worker-panel.sh 328
 .local/lib/forge-pr.sh 171
 .local/lib/frontmatter.sh 51
