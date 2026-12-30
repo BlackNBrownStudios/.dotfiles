@@ -1334,7 +1334,7 @@ impl App {
 
     pub(super) fn open_log(&mut self) {
         let Some(j) = self.selected() else { return };
-        let title = format!("{} {}", j.source.name(), j.job);
+        let title = hub_core::jobs::page::log_title(j, jobs::now());
         let r = j.log.clone();
         let has_url = j.url.is_some();
         self.log_gen += 1;

@@ -216,14 +216,11 @@ fn once_runs(a: &App, w: usize, out: &mut impl Write) -> i32 {
     i32::from(!errors.is_empty())
 }
 
-/// Prints the jobs status and table.
+/// Prints the jobs page: its head, chips and table.
 fn once_jobs(a: &App, w: usize, out: &mut impl Write) -> i32 {
     let js = hub_core::jobs::collect(&a.paths, &Default::default());
-    for l in
-        a.jv.status(&js, a.p)
-            .iter()
-            .chain(&a.jv.table(&js, a.p, w, false))
-    {
+    let page = a.jv.drawn(&js, a.p, w, false);
+    for l in page.top.iter().chain(&page.list) {
         let _ = writeln!(out, "{}", plain(l));
     }
     0

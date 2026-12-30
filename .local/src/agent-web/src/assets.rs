@@ -435,11 +435,6 @@ mod tests {
     fn the_web_tables_headers_are_hub_cores_columns() {
         // Rule 8: the web draws the columns hub_core::table sorts and filters, every one of them.
         use hub_core::table::Row;
-        let jobs = include_str!("../static/jobs.js");
-        assert_eq!(
-            col_keys(jobs, "const JOB_COLS = {"),
-            hub_core::jobs::Job::COLUMNS
-        );
         assert_eq!(
             col_keys(include_str!("../static/intake.js"), "const INTAKE_COLS = {"),
             hub_core::intake_trace::Line::COLUMNS

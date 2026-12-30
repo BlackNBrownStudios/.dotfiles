@@ -22,6 +22,14 @@ const BASE_W: usize = 80;
 // mechanism: a display width, the meter column of a page table, not an operator choice.
 const METER_CELLS: usize = 10;
 
+/// A page with a tab's own table, drawn for the terminal: the lines over the list (the head, what
+/// leads the table, the view's chips) and the list (its header, then a line per row), which the
+/// tab windows under its cursor.
+pub struct Drawn {
+    pub top: Vec<Line<'static>>,
+    pub list: Vec<Line<'static>>,
+}
+
 /// How a page draws here: the palette and width, which keyed folds are open, the query being
 /// typed into the tab's own table (pre ""), the rows a table draws before its `+N older` line
 /// (`fold`), the row a cursor sits on (a table id and the index among its rows that click, or
