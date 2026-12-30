@@ -474,7 +474,7 @@ fn failure(record: &str, plan: &str) -> Option<String> {
                 format!("{why} ({day})")
             })
         })
-        .last()
+        .next_back()
 }
 
 /// plans_unqueued's plans, oldest approval first: each orphan the board (its later and waiting rows
