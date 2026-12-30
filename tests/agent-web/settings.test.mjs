@@ -1,5 +1,5 @@
 // Unit tests for the Settings tab (.local/src/agent-web/static/settings.js and settings-live.js) and
-// Flow's intake and dispatch panels drawn from the same read (intake.js, flow-dispatch.js), run by `node --test`
+// Flow's intake and dispatch panels drawn from the same read (intake.js, dispatch.js), run by `node --test`
 // from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm context; only the
 // DOM is a stub. What a key's value, source and schedule are is hub_core::settings_page, tested in
 // Rust; this checks the page draws the page it is sent, edits by the key's type, and posts what the
@@ -47,10 +47,10 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, init) => { asked.push([url, init?.body]); return reply(url, init, answer); },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "page.js", "settings-live.js", "setrow.js", "settings.js", "flow-dispatch.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "page.js", "settings-live.js", "setrow.js", "settings.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 // intake.js reads queue.js's trace path; the panel under test needs only the constant.
 vm.runInContext('const INTAKE_TRACE_API = "/api/log/intake";', ctx);
-vm.runInContext(readFileSync(new URL("intake.js", dir), "utf8"), ctx, { filename: "intake.js" });
+for (const f of ["intake.js", "dispatch.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const tick = () => new Promise((r) => setImmediate(r));
 const json = (v) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => v });
@@ -111,10 +111,32 @@ const gatesSection = (rows) => ({
     rows: rows.map((r) => ({ cells: [{ v: `${r.profile}/${r.name}` }, gateCell("gate-intake", r, "intake", "open", "paused"), gateCell("gate-inbox", r, "inbox", "on", "off")] })),
   }],
 });
+// hub_core::flow::controls as agent-web sends it: the Controls section (the registry control, then
+// each project's dispatch switch and focus pick, the pick's choices in the control's opts).
+const focusOpts = (r, hours) => {
+  const on = r.prio === "focus";
+  const o = (pick, text, set = false) => ({ pick, name: lname(text), on: set });
+  return [o("normal", "normal", !on), on ? o("keep", `focus until ${r.focus_until}`, true) : o("focus", "focus"), ...hours.map((h) => o(`focus:${h}`, `focus ${h}h`))];
+};
+const controlsSection = (rows, hours = []) => ({
+  id: "dispatch-controls", head: { name: lname("Controls"), count: `${rows.length} projects`, tone: "plain" },
+  parts: [{ kind: "ctl", ctl: "settings-group", target: "dispatch" }, {
+    kind: "table", pre: "dp", id: "flow-dp", hint: "search, or dispatch:off", view: summary(rows.length, ["project", "stage", "dispatch", "focus"]),
+    cols: ["project", "stage", "dispatch", "focus"].map((key) => ({ key, name: key })),
+    rows: rows.map((r) => {
+      const target = `${r.profile}/${r.name}`;
+      return { cells: [{ v: target, tone: "head" }, { v: r.stage || "-", tone: "dim" }, gateCell("gate-dispatch", r, "dispatch", "on", "off"),
+        { v: r.prio === "focus" ? `until ${r.focus_until}` : "-", tone: r.prio === "focus" ? "warn" : "dim", ctl: { ctl: "project-focus", target, opts: focusOpts(r, hours) } }] };
+    }),
+  }],
+});
 const servedProjects = (p) => {
   if (!p?.projects?.rows) return p?.projects;
-  const { rows, ...g } = p.projects;
-  return { ...g, intake: { page: [gatesSection(rows)] }, dispatch: cut(rows, ["project", "stage", "dispatch", "focus"]) };
+  const { rows, focus_hours, ...g } = p.projects;
+  const controls = g.error
+    ? { id: "dispatch-controls", head: { name: lname("Controls"), tone: "plain" }, parts: [{ kind: "ctl", ctl: "settings-group", target: "dispatch" }, { kind: "line", runs: [{ text: shown(`Projects: ${g.error.text}`), tone: "bad" }] }] }
+    : controlsSection(rows, focus_hours || []);
+  return { ...g, intake: { page: [gatesSection(rows)] }, dispatch: { page: [controls] } };
 };
 // settings_view::switches as settings.rs sends it: the mode's table and the lease control, the line
 // to Flow, then the hold form and the holds' table; `held` keeps every hold (the head's tone reads it).
@@ -412,7 +434,7 @@ test("Recent changes at the foot is every key's history, read when asked, newest
 });
 
 test("every setting is drawn through setRow: no other file writes a setting's input, a project's switch, a settings row or a fold per key (ratchet)", () => {
-  const files = ["settings.js", "flow-dispatch.js", "settings-live.js", "intake.js"].map((f) => [f, readFileSync(new URL(f, dir), "utf8")]);
+  const files = ["settings.js", "dispatch.js", "settings-live.js", "intake.js"].map((f) => [f, readFileSync(new URL(f, dir), "utf8")]);
   for (const [f, src] of files) {
     assert.doesNotMatch(src, /<(?:input|select|button)\b[^>]*data-sk=|cfold\("set:/, `${f} draws a setting's input or fold itself: draw the row with setRow`);
     assert.doesNotMatch(src, /data-pp="\$\{esc\(/, `${f} draws a project's switch itself: use setrow.js setProj with setToggle, setSeg or setPick`);
@@ -484,66 +506,44 @@ const showControls = (p) => {
 };
 const fireFlow = (ev, e) => (onFlow[ev] || []).forEach((f) => f(e));
 
-test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each limit with the binding one marked, the counts, and the projects not taken", () => {
-  const now0 = Math.floor(Date.now() / 1000) - 600;
-  Object.assign(run("dnow"), { err: null, data: {
-    last_pass: { host: "ctl-hel1", epoch: now0, secs: 754, stopped: false, outcome: "BLOCKED", gate: shown("load 5.1 over the 4.0 cap"), started: 0, slowest: { name: shown("reap sessions"), secs: 400 }, stops_in_row: 0, red: false, stale: false },
-    pass_error: null, held: shown("load 5.1 over the 4.0 cap"),
-    limits: [
-      { key: "pace", label: lname("pace"), now: chip("3"), cap: chip("5"), room: chip("2"), binding: false, note: shown("under") },
-      { key: "load", label: lname("load"), now: chip("5.1"), cap: chip("4.0"), room: chip("-1.1"), binding: true, note: shown("") },
-      { key: "units", label: lname("run units"), now: chip("2"), cap: chip("3"), room: chip("1"), binding: false, note: shown("heavy 2, light 1") },
-    ], limits_error: null,
-    counts: { ready: 4, held: 2, asks: 1 }, counts_error: null,
-    waiting: [{ project: "personal/held", dispatch: "off", open: 7 }],
-  } });
+test("Flow's dispatch panel opens on the Dispatch now block as hub-core describes it, and a waiting project's link searches the switch table", () => {
+  const line = (...runs) => ({ kind: "line", runs });
+  const run1 = (text, tone = "plain") => ({ text: shown(text), tone });
+  Object.assign(run("dnow"), { err: null, data: { page: [{
+    id: "dispatch-now", head: { name: lname("Dispatch now"), tone: "warn" },
+    parts: [
+      line(run1("BLOCKED", "warn"), run1("ctl-hel1, 10:00, 10m ago, ran 12m", "dim")),
+      line(run1("Held: load 5.1 over the 4.0 cap", "warn")),
+      { kind: "table", id: "dispatch-limits", head: { name: lname("Limits"), count: "1", tone: "plain" }, cols: [{ key: "limit", name: "limit" }, { key: "note", name: "" }],
+        rows: [{ cells: [{ v: "load", tone: "warn" }, { v: "binding", tone: "warn", tip: shown("what held the last pass") }] }] },
+      { kind: "table", id: "dispatch-waiting", head: { name: lname("Not taken now"), count: "1", tone: "plain" }, cols: [{ key: "project", name: "project" }, { key: "open", name: "open", num: true }],
+        rows: [{ cells: [{ v: "personal/held" }, { v: "7", ctl: { ctl: "dispatch-find", target: "personal/held" } }] }] },
+    ],
+  }] } });
   const h = showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } }));
-  assert.match(h, /<span class="warn">BLOCKED<\/span> <span class="muted">ctl-hel1, \d\d:\d\d, 10m ago, ran 12m<\/span>/, "the holder, when, how long, and its hue");
-  assert.match(h, /load 5\.1 over the 4\.0 cap; slowest step reap sessions 6m/, "the gate, then the slowest step");
-  assert.match(h, /Held: load 5\.1 over the 4\.0 cap/);
-  assert.match(h, /<div id="q-dnow">/, "the block has its own box, so it repaints while the switch table holds focus");
-  assert.match(h, /4 ready, 2 held by a gate, 1 waiting on an ask/);
-  assert.match(h, /<tr class="warn"><td class="n">load<\/td><td class="n">5\.1<\/td><td class="n muted">4\.0<\/td><td class="n muted">-1\.1<\/td><td><span class="warn" title="what held the last pass">binding<\/span><\/td><\/tr>/, "only the binding limit is marked");
-  assert.equal((h.match(/>binding</g) || []).length, 1);
-  assert.match(h, /<span class="n">personal\/held<\/span> <span class="warn" title="starts none of its rows">off<\/span> <span class="muted">7 open<\/span>/);
-  // A stopped pass is amber, red with its run of stops when pass_health marks it red, and a stale stop says none ended since.
-  const stop = { stopped: true, outcome: null, gate: shown(""), secs: 1800, slowest: { name: shown("reap sessions"), secs: 720 } };
-  Object.assign(run("dnow").data.last_pass, stop, { red: true, stops_in_row: 3, stale: false });
-  assert.match(showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } })), /<span class="bad">stopped<\/span> <span class="muted">ctl-hel1, \d\d:\d\d, 10m ago, at 30m, 3 in a row<\/span>/, "a red stop: its hue and its run");
-  Object.assign(run("dnow").data.last_pass, { red: false, stale: true });
-  assert.match(showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } })), /<span class="warn">stopped<\/span> <span class="muted">ctl-hel1, \d\d:\d\d, 10m ago, at 30m, none ended since<\/span>/, "a stale stop is amber");
-  // Each source fails on its own: a failed pass read leaves the limits and the counts drawn.
-  Object.assign(run("dnow").data, { pass_error: shown("passes.jsonl: unreadable"), last_pass: null, counts: null, counts_error: shown("queue: no stats") });
-  const part = showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } }));
-  assert.match(part, /passes\.jsonl: unreadable/);
-  assert.match(part, /queue: no stats/);
-  assert.match(part, /<td class="n">load<\/td>/, "the limits still draw");
-  Object.assign(run("dnow").data, { waiting_error: shown("projects: stats failed") });
-  assert.match(showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } })), /projects: stats failed/, "an unread project list is said, not an empty list");
-  Object.assign(run("dnow").data, { waiting_error: null });
-  Object.assign(run("dnow").data, { pass_error: null, last_pass: null, counts: { ready: null, held: null, asks: 0 }, counts_error: null });
-  const none = showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } }));
-  assert.match(none, /No dispatch pass is recorded in the dispatch store\./, "no pass is said, not drawn as zero");
-  assert.match(none, /- ready, - held by a gate, 0 waiting on an ask/, "an unsent count is a dash, never a zero");
-  // A project's switch link searches the switch table for it.
+  assert.match(h, /<div id="q-dnow"><h3 class="sec[^"]*">Dispatch now/, "the block has its own box, so it repaints while the switch table holds focus");
+  assert.match(h, /<span class="warn">BLOCKED<\/span> <span class="muted">ctl-hel1, 10:00, 10m ago, ran 12m<\/span>/, "each run in its tone");
+  assert.match(h, /title="what held the last pass"/);
+  assert.match(h, /7 <a href="[^"]*" data-dnow-pick="personal\/held">switch<\/a>/, "a waiting project carries its switch link");
   const picked = [];
   ctx.__picked = picked;
   run("globalThis.__view = controlsT.view; controlsT.view = (v) => { __picked.push(v); }");
   fireFlow("click", { type: "click", preventDefault() {}, target: { closest: (sel) => (sel === "a[data-dnow-pick]" ? { dataset: { dnowPick: "personal/held" } } : null) } });
   run("controlsT.view = __view");
   assert.equal(JSON.stringify(picked), JSON.stringify([{ q: "personal/held" }]));
-  run("dnow.data = null");
+  // NEGATIVE CONTROL: before the read lands, or when it failed with none kept, the block says so.
+  Object.assign(run("dnow"), { data: null, err: "dispatch/now: HTTP 502" });
+  assert.match(showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } })), /<div id="q-dnow">[^]*HTTP 502/);
+  Object.assign(run("dnow"), { data: null, err: null });
 });
 
-test("Flow's dispatch panel draws each project's switches: dispatch is a segmented on, off whose click posts its word", async () => {
+test("Flow's dispatch panel draws each project's switch: dispatch flips to the word hub-core names, and its click posts it", async () => {
   const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", prio: "normal", focus_until: "" };
-  const h = showControls(page([item()], { projects: { error: null, dispatch_words: ["on", "off"], rows: [row, { ...row, name: "held", dispatch: "off" }], focus_hours: [2, 8, 24] } }));
-  assert.match(h, /<h3 class="sec">Projects <span class="n">2<\/span><\/h3>/);
-  assert.match(h, /<tr class="setrow" data-key="p:personal\/demo"><td><div class="c1" title="demo">demo<\/div><div class="c1 muted" title="personal">personal<\/div><\/td><td class="muted">prod<\/td>/, "a project is a setting row: its name over its profile");
-  assert.match(h, /<div class="seg" role="group" aria-label="dispatch"><button class="on" data-pp="personal\/demo" data-pf="dispatch" data-pv="on" aria-pressed="true" data-pending="p:personal\/demo:dispatch:on" data-lock="p:personal\/demo">on<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="off" aria-pressed="false" data-pending="p:personal\/demo:dispatch:off" data-lock="p:personal\/demo">off<\/button><\/div>/);
-  assert.match(h, /<button class="on" data-pp="personal\/held" data-pf="dispatch" data-pv="off" aria-pressed="true"[^>]*><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
-  assert.doesNotMatch(h, /data-pf="dispatch" data-pv="[a-z]+" title=/, "no two-state button for a pick of three");
-  assert.doesNotMatch(h, /data-pf="share"|SHARE/, "the retired share pick is gone");
+  const h = showControls(page([item()], { projects: { error: null, rows: [row, { ...row, name: "held", dispatch: "off" }], focus_hours: [2, 8, 24] } }));
+  assert.match(h, /<h3 class="sec[^"]*">Controls <span class="n">2 projects<\/span>/);
+  assert.match(h, /<div data-tbl="dp">/);
+  assert.match(h, /<td>on <button class="btn sm" data-pp="personal\/demo" data-pf="dispatch" data-pv="off" title="dispatch: click for off"[^>]*>Turn off<\/button><\/td>/);
+  assert.match(h, /<td class="warn">off <button class="btn sm" data-pp="personal\/held" data-pf="dispatch" data-pv="on"[^>]*>Turn on<\/button><\/td>/, "a project off its default is amber");
   assert.doesNotMatch(h, /data-pf="intake"|data-pf="inbox"/, "intake and inbox are on Flow's intake link");
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "the Fleet groups are not drawn here");
   // Both panels bind Flow's handlers through one guard (queue.js renderQueue): a click posts once.
@@ -555,9 +555,8 @@ test("Flow's dispatch panel draws each project's switches: dispatch is a segment
   assert.deepEqual(asked.filter(([u]) => u === "/api/action/project-switch"), [["/api/action/project-switch", JSON.stringify({ profile: "personal", target: "demo", field: "dispatch", value: "off", confirm: true })]]);
   doc.activeElement = { dataset: { pp: "personal/demo", pf: "inbox", pv: "off" }, closest: () => null };
   assert.deepEqual([...run("settingsFocus()")], ['[data-pp="personal/demo"][data-pf="inbox"]'], "a toggle keeps focus through its repaint, whichever way it now points");
-  doc.activeElement = { dataset: { pp: "personal/demo", pf: "dispatch", pv: "off" }, closest: (s) => (s === ".seg" ? {} : null) };
-  assert.deepEqual([...run("settingsFocus()")], ['[data-pp="personal/demo"][data-pf="dispatch"][data-pv="off"]'], "a seg group's button keeps focus on itself, never the group's first");
   doc.activeElement = null;
+  // NEGATIVE CONTROL: an unread project list is said, and the registry rows stay.
   const failed = showControls(page([item()], { projects: { error: shown("projects: stats failed"), rows: [] } }));
   assert.match(failed, /projects: stats failed/);
 });
@@ -570,7 +569,6 @@ test("Flow's dispatch panel draws the dispatch group as setting rows, and Settin
     ],
   });
   const h = showControls(p);
-  assert.match(h, /<h3 class="sec">Dispatch <span class="n">1<\/span><\/h3>/);
   assert.match(h, /<tr class="setrow" data-key="dispatch\.ORPHAN_HOURS">/);
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "Pace stays on Settings' Fleet");
   const fleet = show(p);
