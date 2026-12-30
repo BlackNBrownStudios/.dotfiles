@@ -810,6 +810,10 @@ const pipelines = {
   rows: rows(6, pipeline),
   table: { ...table(6, ["state", "repo", "pipeline", "file", "trigger", "nightly", "schedule", "next", "last", "pass", "runs", "usual", "p90", "running"], ["all", "red", "amber", "ok", "off"], { repo: PROJECTS.slice(0, 5), trigger: ["dispatch", "cron", "pr"], nightly: ["on", "held"] }), links: [] },
 };
+pipelines.page = [{ id: "pipelines", parts: [{ kind: "table", id: "pip", pre: "l", hint: "search pipelines", head: { name: shown("title", "Pipelines"), count: "6", tone: "bad" },
+  cols: vcols(["state", "repo", "pipeline", "trigger", "nightly", "schedule", "next", "last", "pass", "runs", "usual", "p90"], ["pass", "runs", "usual", "p90"]).map((c) => c.key === "pipeline" ? { ...c, flex: 10 } : c),
+  view: pipelines.table, rows: pipelines.rows.map((r) => vrow([{ v: r.state, tone: r.state === "red" ? "bad" : "plain", tip: r.why }, r.project, { v: r.pipeline.text, tip: shown("note", r.file) }, r.trigger, r.nightly || "-", r.schedule || "-", "02:00", "failure 2h", `${r.pass}%`, String(r.runs), "25m", "40m"], { key: `${r.repo}|${r.file}` })),
+}] }];
 // Tests: hub_core::junit's suites of the picked run of one repo's test workflow, and the quarantine.
 const testRun = (id, o = {}) => ({ repo: "studio/game-core-playground", id, attempt: 1, branch: "main", sha: "abc1234", title: TEXT[4], state: "red", level: "bad", started: ago(90), prs: [], url: "https://github.com/studio/game-core-playground/actions/runs/1", ...o });
 const suite = (i) => ({ tier: pick(["EditMode", "PlayMode"], i), suite: `Game.Core.${pick(["Lobby", "HostMigration", "Inventory", "Yard"], i)}Tests`, tests: 40 + i, passed: 38 + i - (i % 2), failed: i % 2, quarantined: 0, skipped: 1, time: 60 + i * 12.5, state: i % 2 ? "failed" : "passed", level: i % 2 ? "bad" : "ok" });
