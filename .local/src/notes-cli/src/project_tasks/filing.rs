@@ -802,8 +802,8 @@ fn relinked_row(ix: &Option<crate::epics::Parents>, row: String) -> String {
     moved.apply(&row)
 }
 
-/// The marker token on a row the triager filed today: `filed:YYYY-MM-DD`. The "filed today"
-/// views read it back with [`filed_on`].
+/// The marker token on a row the triager filed today: `filed:YYYY-MM-DD`. The tiers line's
+/// Filed today reads it back with [`filed_on`].
 pub(crate) fn filed_token(day: chrono::NaiveDate) -> String {
     format!("filed:{}", day.format("%Y-%m-%d"))
 }
