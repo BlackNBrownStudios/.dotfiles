@@ -16,7 +16,6 @@ use super::rollup::or_text;
 use super::rowfacts::{self, cleanup_of, scope_off, t3_skips, Holds};
 use super::walkload::{row_kinds, Kinds};
 use super::{board, covered, sys, verbs, walk};
-use crate::row_tags;
 use crate::switches::off_why;
 use agent_core::sheet_rows::row_id;
 use fleet_base::call::{need, say, Call};
@@ -918,7 +917,7 @@ impl<'a> Pass<'a> {
         let body = row.text.strip_prefix("- [ ] ").unwrap_or(row.text);
         (f.tier.is_empty() || f.tier == "3")
             && row.skip_tag.is_empty()
-            && row_tags::owner(body, "agent") != "human"
+            && agent_core::rows::owner(body, "agent") != "human"
             && !x.plan
             && self.off(l, row).is_empty()
             // A gated row starts with no verdict (picks.rs), so only a #tier/3 tag makes one tier 3

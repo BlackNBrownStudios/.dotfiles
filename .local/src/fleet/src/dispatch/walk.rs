@@ -12,7 +12,8 @@
 
 use super::op::{lines, verdict, Ops};
 use super::rowfacts::sig;
-use crate::row_tags::{owner, said, size, tag_of};
+use crate::row_tags::{said, size, tag_of};
+use agent_core::rows::owner;
 use fleet_base::call::{emit, need, whole};
 use fleet_base::json::{self, Value};
 use std::path::Path;
@@ -216,7 +217,7 @@ pub(super) fn facts(w: &Workers, lane: &str, ceiling: i64, rec: &str) -> String 
     let f: Vec<&str> = rec.split('\x1f').collect();
     let at = |i: usize| f.get(i).copied().unwrap_or("");
     let (text, t3tag, cleanup, details) = (at(1), at(2), at(3) == "0", at(4));
-    let (own, t) = (owner(text, lane), tier(text));
+    let (own, t) = (owner(text, lane).to_string(), tier(text));
     let t3tier = t.or((!w.reads(lane)).then_some(3));
     let (wrank, wname, wtier, nobody) = match w.take(&own, text, t3tag) {
         Some((x, wt)) => (

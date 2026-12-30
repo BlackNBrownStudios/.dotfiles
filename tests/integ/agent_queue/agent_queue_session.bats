@@ -390,6 +390,15 @@ load 'common'
   assert_output --partial 'so held stays queued for the next dispatch pass'
   refute_asked 'start held'
   [ -f "$(item queued held)" ]
+  # ar-12399: a restore walk holds an add as it holds a pass (fleet-dispatch's dispatch_hold), with no hold set.
+  AGENT_CALLER_FAKE='{"kind":"human"}' "$REPO_ROOT/.local/bin/agent-hold" release dispatch --by human >/dev/null
+  echo activating > "$NOTES_FIXTURE/systemctl.show.fleet-restore.service.ActiveState"
+  run "$AQ" add --project game --mode plan --priority urgent --slug restoring "plan, restoring"
+  assert_success
+  assert_output --partial 'a restore walk is reopening sessions'
+  assert_output --partial 'so restoring stays queued for the next dispatch pass'
+  refute_asked 'start restoring'
+  [ -f "$(item queued restoring)" ]
 }
 
 @test "an urgent oneshot from the human starts at add; high, a machine filer's urgent, a dispatched session's urgent and a held urgent do not (ar-2944)" {

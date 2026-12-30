@@ -325,7 +325,7 @@ pub fn board_rows(board: &str) -> Option<Vec<String>> {
     Some(
         feed_rows(board)?
             .iter()
-            .filter(|r| r.at("type").as_str() != Some("epic"))
+            .filter(|r| !agent_core::rows::is_epic(r.at("type").as_str()))
             .filter(|r| r.at("state").as_str() != Some("done"))
             .map(|r| {
                 let mut line = vec![text_at(r, "raw")];
@@ -567,7 +567,7 @@ fn bare_text(text: &str) -> String {
 /// six standing epics).
 fn standing_epics(rows: &[Value]) -> HashSet<String> {
     rows.iter()
-        .filter(|r| r.at("type").as_str() == Some("epic"))
+        .filter(|r| agent_core::rows::is_epic(r.at("type").as_str()))
         .filter_map(|r| {
             let id = text_at(r, "id");
             let t = bare_text(&text_at(r, "text"));
@@ -692,7 +692,7 @@ fn claimable(rows: &[Value]) -> Vec<&Value> {
     let phase = PhaseRow::new();
     let verify = Ere::new("^(- \\[.\\] )?check\\(epics\\)");
     rows.iter()
-        .filter(|r| open_agent(r) && r.at("type").as_str() != Some("epic"))
+        .filter(|r| open_agent(r) && !agent_core::rows::is_epic(r.at("type").as_str()))
         .filter(|r| !verify.is_match(&text_at(r, "text")) && !phase.is(r))
         .collect()
 }

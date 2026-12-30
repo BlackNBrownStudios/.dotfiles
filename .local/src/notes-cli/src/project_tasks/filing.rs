@@ -573,7 +573,7 @@ pub(super) fn filing_texts(
         .iter()
         .map(|t| without_origin(&md::without_agent_tag(&md::without_comments(t))))
         .map(|t| match owner {
-            Some(o) if crate::agent_sheet::owner_words(&t).is_empty() => {
+            Some(o) if agent_core::rows::owner_words(&t).is_empty() => {
                 md::add_tag(&t, &o.owner_tag())
             }
             _ => t,

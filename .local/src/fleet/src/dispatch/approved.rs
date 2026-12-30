@@ -60,7 +60,7 @@ fn asked(board: &Value) -> Vec<&Value> {
             field(r, "owner") == "human"
                 && field(r, "state") == "open"
                 && !field(r, "id").is_empty()
-                && field(r, "type") != "epic"
+                && !agent_core::rows::is_epic(Some(field(r, "type")))
                 && !parents.contains(field(r, "id"))
                 && tags(r).iter().any(|t| t.starts_with("ask/"))
         })

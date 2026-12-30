@@ -210,6 +210,17 @@ fn released_by(env: &Env, id: &str, answer: &str) -> Vec<String> {
         .collect()
 }
 
+/// The queue item that records ask `id` as its merge ask (`merge_ask: <id> <head>`, dispatch's
+/// mergeask.rs), when `answer` is an approve: dispatch reads that from the ask itself (merge_approved),
+/// so the item carries it as a held item does, and a board row would be a second copy no door takes
+/// (ar-12461). Any other answer (hold, or what to change) dispatch never reads, so a row still carries it.
+fn carried_by(env: &Env, id: &str, answer: &str) -> Option<String> {
+    if !crate::dispatch::brief::approve_said(answer) {
+        return None;
+    }
+    env.queue().carrier(id).map(str::to_string)
+}
+
 /// The answer released the queue items held on its ask, and a fleet-dispatch kick starts them now
 /// (dispatch_wake), behind every gate a pass holds a start to (room, load, run units), not at the
 /// timer's next fire. The wake file coalesces: a kick or pass already running takes the items itself.
@@ -467,10 +478,17 @@ pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
     let pick = pick_of(&run.answer);
     let gated =
         agent_core::sheet_rows::ask_gate_open(&agent_core::sheet_rows::notes_dir(), &id, &pick);
-    let nothing_takes = takes.is_empty() && held.is_empty() && named.rows.is_empty() && !gated;
+    let carrier = carried_by(env, &id, &run.answer);
+    let nothing_takes =
+        takes.is_empty() && held.is_empty() && named.rows.is_empty() && !gated && carrier.is_none();
     if gated {
         run.went
             .push(format!("its board row gated #ask/{id} starts from it"));
+    }
+    if let Some(slug) = carrier {
+        run.went.push(format!(
+            "queue item {slug} carries it: dispatch reads the approve from its merge ask"
+        ));
     }
     run.rows_or_row(&rows, unsent, nothing_takes);
     run.start(file, (&resume, runs, took), &held, &named);
@@ -830,6 +848,29 @@ mod tests {
             answer_said(&g, "fix", "judge"),
             "fix (your own recommendation, taken by the judge's grace: the human gave no reply in its wait on this knowledge ask; the human can override in this session)"
         );
+    }
+
+    /// A merge ask's answer is carried by the queue item that records it as `merge_ask: <id> <head>`
+    /// (ar-12461: 2SJFpI, ox203L and kTWhrv filed rows notes refused, logged "not delivered").
+    #[test]
+    fn a_merge_ask_is_carried_by_its_queue_item_and_an_ask_with_none_is_not() {
+        use fleet_base::test_util::{logging_stub, Scratch};
+        let s = Scratch::new("carried");
+        let queue = logging_stub(&s.0, 0, "rev\tM1\t\tmerge_ask\nheld\tH1\tgo\n");
+        let env = Env::for_test(s.0.join("asks"), &[("AGENT_ASK_QUEUE_CMD", &queue)]);
+        assert_eq!(carried_by(&env, "M1", "approve").as_deref(), Some("rev"));
+        assert_eq!(
+            carried_by(&env, "M1", "in session: Approve.").as_deref(),
+            Some("rev")
+        );
+        // the carrier is not a hold: it releases nothing and starts no dispatch kick
+        assert!(released_by(&env, "M1", "approve").is_empty());
+        // NEGATIVE CONTROL: dispatch reads approve alone, so a hold or what to change still files its row
+        assert!(carried_by(&env, "M1", "hold").is_none());
+        assert!(carried_by(&env, "M1", "no, fix the contact address").is_none());
+        // and a held ask or one nothing records is carried by no merge ask
+        assert!(carried_by(&env, "H1", "approve").is_none());
+        assert!(carried_by(&env, "Z9", "approve").is_none());
     }
 
     #[test]

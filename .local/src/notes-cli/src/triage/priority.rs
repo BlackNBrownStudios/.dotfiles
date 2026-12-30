@@ -110,7 +110,7 @@ impl Pass {
                 (!no_id(r) || twins[&key(r)] == 1) && r.get("owner").is_some_and(|v| !v.is_null())
             })
             .filter(|r| {
-                field(r, "type") != "epic"
+                !agent_core::rows::is_epic(Some(field(r, "type")))
                     && (self.only.is_empty() || field(r, "project") == self.only)
                     && want(r)
             })

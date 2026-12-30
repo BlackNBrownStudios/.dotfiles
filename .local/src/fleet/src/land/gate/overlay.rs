@@ -26,8 +26,9 @@ const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
 /// A guard on one agent-core build, counted from when build-scope starts it. The wait for a build job has no limit:
 /// it ends when a running build exits, and a limit on it failed a passed PR behind another session's 27 minute job (ar-11171).
 /// The wait for room in the user slice is build-scope.sh's, and the landing is then refused, to be re-run (ar-11029).
-/// measured: a cold dev build took 22s, a no-op one 0s (workstation at load 4, 2026-12-19).
-const BUILD_TIMEOUT: &str = "600"; // mechanism: a guard on a hung build, about 27x the cold build
+/// measured: a cold dev build, which each gate's own target makes every build, took 145s, the fleet crate alone 130s
+/// (razer-laptop at load 10, 2026-12-30, ar-12445); a no-op one 0s.
+const BUILD_TIMEOUT: &str = "600"; // mechanism: a guard on a hung build, about 4x the cold build
 /// A guard on one GitHub call for a CI build of agent-core: past it the gate builds here. measured: a download of the
 /// 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28).
 const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 6x the measured one
