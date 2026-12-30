@@ -25,7 +25,9 @@ pub const TREE: &str = "tree";
 pub const OPEN_ROWS: &str = "open";
 
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
-use agent_core::board_count::{unstarted, BLOCKED, GROUPS, READY, SCHEDULED, STARTED};
+use agent_core::board_count::{
+    unstarted, GROUPS, NEXT, ON_HUMAN, PLANNED, SCHEDULED, STARTED, STUCK,
+};
 
 pub use agent_core::board_count::RowGroup;
 pub use agent_core::board_feed::{ProfileTotal, Project, Sprint, Totals};
@@ -483,23 +485,29 @@ impl crate::table::Row for Row {
     // The human's open tasks (the view Board opens on); every open agent task, then the groups
     // that add up to it; the epics and each project's tree; what closed.
     const STATES: &'static [&'static str] = &[
-        "mine", OPEN_ROWS, READY, BLOCKED, SCHEDULED, STARTED, "epics", TREE, "done",
+        "mine", OPEN_ROWS, NEXT, PLANNED, SCHEDULED, ON_HUMAN, STUCK, STARTED, "epics", TREE,
+        "done",
     ];
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("mine", "your open tasks"),
         (
             OPEN_ROWS,
-            "every agent task nobody has started: the next three add up to it",
+            "every agent task nobody has started: the next five add up to it",
         ),
         (
-            READY,
+            NEXT,
             "nothing is in its way: it starts when a machine has room",
         ),
         (
-            BLOCKED,
-            "it waits on your answer, another task, a PR, a file or a hold",
+            PLANNED,
+            "it is behind other agent work and starts when that clears",
         ),
         (SCHEDULED, "it starts by itself on that day"),
+        (
+            ON_HUMAN,
+            "only you move it: your answer, a secret, or a project you switched off",
+        ),
+        (STUCK, "nothing will move it until an agent repairs it"),
         (STARTED, "a session is on it, or its PR is open"),
         ("epics", "the open epics, each with its open and done tasks"),
         (
@@ -508,8 +516,10 @@ impl crate::table::Row for Row {
         ),
         ("done", "closed tasks, newest first"),
     ];
-    const TONES: &'static [(&'static str, crate::vocab::Level)] =
-        &[(BLOCKED, crate::vocab::Level::Warn)];
+    const TONES: &'static [(&'static str, crate::vocab::Level)] = &[
+        (ON_HUMAN, crate::vocab::Level::Warn),
+        (STUCK, crate::vocab::Level::Warn),
+    ];
     const FACETS: &'static [&'static str] = &[
         "section", "type", "area", "epic", "project", "owner", "priority", "state", "stage",
         "source",
