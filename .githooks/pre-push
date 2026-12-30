@@ -140,7 +140,7 @@ if command -v agent-hold >/dev/null 2>&1; then
   load_holds=$(agent-hold list --kind load 2>/dev/null | cut -f1 | paste -sd, -)
 fi
 
-# The rust step and the ledger's own scan build in the host's one build slot, capped at the room the user slice has
+# The rust step and the ledger's own scan build in one of the host's build slots, capped at the room the user slice has
 # (build_slot, .local/lib/build-scope.sh), never in the pushing session's scope: on 2026-12-28 razer-laptop's
 # sessions pushed at once, their clippy runs filled the 20G slice and systemd-oomd killed 13 units,
 # 5 agent sessions among them (ar-11404). It waits for neither, and a run its scope's cap killed says
