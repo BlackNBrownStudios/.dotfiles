@@ -15,7 +15,7 @@ use crate::json::{self, Value};
 use crate::plans;
 use agent_core::files::{flock_within, Mode};
 
-pub(crate) const OPS: [(&str, &[&str]); 14] = [
+pub(crate) const OPS: [(&str, &[&str]); 13] = [
     ("plan-epic-new", &[]),
     ("plan-epic-verdicts", &["--board", "--log"]),
     ("plan-row-follow", &["--epics", "--ours", "--theirs"]),
