@@ -43,6 +43,11 @@ path = "src/bin/fleet-dispatch.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "termux-lease"
+path = "src/bin/termux-lease.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "ask-local"
 path = "src/bin/ask-local.rs"
 required-features = ["front"]
@@ -60,6 +65,21 @@ required-features = ["front"]
 [[bin]]
 name = "judge-eval"
 path = "src/bin/judge-eval.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "coord-watch"
+path = "src/bin/coord-watch.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-close-diff"
+path = "src/bin/fleet-close-diff.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "sessions"
+path = "src/bin/sessions.rs"
 required-features = ["front"]
 
 [[bin]]
@@ -118,6 +138,16 @@ path = "src/bin/notes-version-summary.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "agent-sms"
+path = "src/bin/agent-sms.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-voice"
+path = "src/bin/agent-voice.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "release-state"
 path = "src/bin/release-state.rs"
 required-features = ["front"]
@@ -130,6 +160,16 @@ required-features = ["front"]
 [[bin]]
 name = "agent-core"
 path = "src/bin/agent-core.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "lessons"
+path = "src/bin/lessons.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "quarantine-expiry"
+path = "src/bin/quarantine-expiry.rs"
 required-features = ["front"]
 
 [[bin]]

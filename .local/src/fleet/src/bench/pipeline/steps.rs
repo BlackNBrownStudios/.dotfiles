@@ -1,5 +1,6 @@
 //! Each step's WIP now, the ages of what sits in it and why (`$now` in the old jq).
 
+use super::inbox::inbox_step;
 use super::ingest::Ingest;
 use super::{digits_n, epoch, min_since, num, st, tally};
 use crate::json::{self, Value};
@@ -34,7 +35,7 @@ pub(super) struct Step {
 }
 
 /// The intake and land-failed events with their epochs; None when the record could not be read.
-type Events<'a> = Option<Vec<(i64, &'a Value)>>;
+pub(super) type Events<'a> = Option<Vec<(i64, &'a Value)>>;
 
 /// The entry's `rowkey | strings`: the row a queue item works.
 fn live_key(item: &Value) -> Option<String> {
@@ -87,7 +88,7 @@ fn hold_kind(s: &str) -> &str {
     }
 }
 
-fn events(r: &Reads) -> Events<'_> {
+pub(super) fn events(r: &Reads) -> Events<'_> {
     let s = r.ingest.as_ref()?.steps.as_ref()?;
     Some(
         s.iter()
@@ -108,44 +109,6 @@ fn held(r: &Reads, state: &str, f: &str) -> Option<Step> {
             .filter_map(|x| epoch(x.at(f)).map(|e| min_since(r.t, e as f64)))
             .collect(),
         why: Value::Null,
-    })
-}
-
-/// The inbox's lines, aged from the first event that names their text; why is how lines left it
-/// over 24h.
-fn inbox_step(r: &Reads, g: &Events) -> Option<Step> {
-    let (i, t) = (r.inbox.as_ref()?, r.t);
-    let mut first: HashMap<&str, i64> = HashMap::new();
-    for (e, ev) in g.iter().flatten() {
-        if let (Some("added" | "filed" | "moved"), Some(text)) =
-            (ev.at("action").as_str(), ev.at("text").as_str())
-        {
-            let slot = first.entry(text).or_insert(*e);
-            *slot = (*slot).min(*e);
-        }
-    }
-    let left = |(e, ev): &&(i64, &Value)| {
-        *e > t - 86_400
-            && matches!(
-                ev.at("action").as_str(),
-                Some("dup" | "dropped" | "refused" | "left" | "sweep-stopped")
-            )
-    };
-    let why = g.as_ref().map_or(Value::Null, |g| {
-        tally(
-            (g.iter().filter(left))
-                .map(|(_, ev)| ev.at("action").clone())
-                .collect(),
-        )
-    });
-    let ages = i
-        .iter()
-        .filter_map(|x| first.get(x.as_str()?).map(|&e| min_since(t, e as f64)))
-        .collect();
-    Some(Step {
-        n: num(i.len() as f64),
-        ages,
-        why,
     })
 }
 

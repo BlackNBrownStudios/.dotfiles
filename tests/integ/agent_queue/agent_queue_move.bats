@@ -243,9 +243,9 @@ load 'common'
   assert_failure 3; assert_output --partial '"state":"dead"'
 }
 
-# 2026-12-15 (ar-9764): sessions, ask-resume and the canary close failed with no --end, so hc-2137 and 10 more since
+# 2026-12-15 (ar-9764): sessions and ask-resume closed failed with no --end, so hc-2137 and 10 more since
 # 2026-12-08 said nothing about how their run ended. Every failed close with none records failed, not stopped (ar-11268).
-@test "a failed close with no --end records end_reason failed from any filer; --end, a reason already on the item, a cancel and a canary are left as given" {
+@test "a failed close with no --end records end_reason failed from any filer; --end, a reason already on the item and a cancel are left as given" {
   "$AQ" add --running --project game --from session --slug s1 "s1" >/dev/null
   CLAUDE_CODE_SESSION_ID= AGENT_QUEUE_ITEM=s1 run "$AQ" move s1 done --status failed
   assert_success
@@ -269,10 +269,6 @@ load 'common'
   run "$AQ" drop s5
   assert_success
   assert_equal "$(field "$(done_item s5)" end_reason)" ""
-  "$AQ" add --running --project game --from canary --slug s6 "s6" >/dev/null   # its oracle's verdict is its cause
-  run "$AQ" move s6 done --status failed
-  assert_success
-  assert_equal "$(field "$(done_item s6)" end_reason)" ""
 }
 
 @test "requeue --hold puts a started item back in queued/ behind the resource, row or none, and is not a model redo (ar-613)" {

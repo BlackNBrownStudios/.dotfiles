@@ -10,7 +10,7 @@
 #                                          the same for `codex exec resume`: that thread goes on,
 #                                          here, once --salvage's branch is checked out at its SHA
 #
-# A run that ends with its item still open and no PR on it (a canary excepted) saves its work, also
+# A run that ends with its item still open and no PR on it saves its work, also
 # when its timeout or a closed pane signals it: uncommitted changes are committed (the repo's hooks
 # run) and HEAD, unless a branch on origin already holds it, goes to salvage/<slug>; the item records
 # `salvage: <branch>@<sha>`, so a resume in another worktree starts from it (fleet-dispatch
@@ -87,8 +87,7 @@ salvage() {
   local item="${AGENT_QUEUE_ITEM:-}" it branch trunk sha on
   [ -n "$item" ] || return 0
   it=$(agent-queue show "$item" --json 2>/dev/null) || return 0
-  # A canary replays a merged PR and is scored on its tree, never resumed: nothing of it is kept.
-  jq -e '.state != "done" and (.pr // "") == "" and ((.from // "") != "canary")' <<<"$it" >/dev/null || return 0
+  jq -e '.state != "done" and (.pr // "") == ""' <<<"$it" >/dev/null || return 0
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
   branch="salvage/$item"
   trunk=$(merge_proof_ref . || echo origin/main)

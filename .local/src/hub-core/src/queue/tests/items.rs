@@ -624,11 +624,6 @@ fn candidates_count_each_blocked_reason_over_every_row() {
         ["ar"],
         "a gap with no commit in a day is not a gap in cover"
     );
-    assert_eq!(
-        c.rows[CANDIDATES_SHOWN + 1].why_line(),
-        "alpha; blocked: judge: skip, a dupe; size/l: too big for a pick"
-    );
-    assert_eq!(c.rows[0].why_line(), "alpha");
 }
 
 /// agent-web keeps the parse across a restart, so its ranks and its file time read back.

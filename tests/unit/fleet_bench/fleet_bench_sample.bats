@@ -183,7 +183,7 @@ agent_bench_vital{question="cost",kpi="cost_per_merged_item"} 6
 agent_chain_wip{step="queued"} 0
 agent_chain_wip{step="running"} 0
 agent_chain_wip{step="review"} 0
-# HELP agent_chain_age_ratio Each step's age p90 over its bound (step_age_bound: running and review); past 1 is a bottleneck.
+# HELP agent_chain_age_ratio Each step's age p90 over its bound (step_age_bound: inbox, running and review); past 1 is a bottleneck.
 # TYPE agent_chain_age_ratio gauge
 # HELP agent_chain_score Each step's or stage's measure over its bound (fleet-bench pipeline): a step's age p90 or the minutes dispatch has been held; 1 or more is over.
 # TYPE agent_chain_score gauge
