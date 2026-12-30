@@ -263,7 +263,7 @@ pub fn by_hour(g: &HourGrid) -> Option<Chart> {
         legend.push(other_swatch());
     }
     Some(Chart {
-        id: "log-hours",
+        id: "log-hours".into(),
         go: "",
         seek: None,
         name: Shown::note_kept("Merged by hour"),
@@ -507,7 +507,7 @@ fn chart(
     unit: Unit,
 ) -> Chart {
     Chart {
-        id,
+        id: id.into(),
         go: "wday",
         seek: None,
         name: Shown::note_kept(name),
