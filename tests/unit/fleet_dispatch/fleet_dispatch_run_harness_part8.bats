@@ -2,6 +2,7 @@
 # A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_harness'
+load 'fleet_dispatch_refused'
 
 
 # 2026-11-26: ar-5957's trainee run ended on a provider refusal; requeued with agent: and routed: its trainee,

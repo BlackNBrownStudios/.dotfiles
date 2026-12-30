@@ -6,6 +6,7 @@
 # a shard by itself (ar-5740, ar-8486). The setup and fixtures all use are in fleet_dispatch_run_harness.bash beside it.
 
 load 'fleet_dispatch_run_harness'
+load 'fleet_dispatch_refused'
 
 @test "negative control: a private-project item never picks ocfree, pinned or routed, though ocfree has room and ranks first" {
   route_ready; ocfree_ready

@@ -2,6 +2,7 @@
 # A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_harness'
+load 'fleet_dispatch_refused'
 
 
 # 2026-11-21: trader tr-109 ran on razer-laptop with only the schedules-sync kubeconfig and failed Forbidden on freqtrade jobs (ar-5944).

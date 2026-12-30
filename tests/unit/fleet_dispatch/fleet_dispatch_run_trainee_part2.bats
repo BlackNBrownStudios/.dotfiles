@@ -5,6 +5,7 @@
 # fixtures all five use are in fleet_dispatch_run_trainee.bash beside them.
 
 load 'fleet_dispatch_run_trainee'
+load 'fleet_dispatch_refused'
 
 @test "trainee floor: a batch review whose start failed stays queued and the next pass starts it on the floor, filing no second one (ar-3788)" {
   trainee_ready
