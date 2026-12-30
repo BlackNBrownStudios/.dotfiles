@@ -373,6 +373,7 @@ function rowCards({ row: selector, strip }) {
       if (!lead) faults.add("a record has no title");
       else {
         if (!near(lead.getBoundingClientRect().left - box.left, 13)) faults.add("a title is not at the card's left edge");
+        if (/nowrap|pre$/.test(getComputedStyle(lead).whiteSpace)) faults.add(`a title cannot wrap: "${lead.textContent.trim().slice(0, 40)}"`);
         if (!tr.classList.contains("tx") && lines(lead) > 2.2) faults.add(`a title takes ${lines(lead).toFixed(1)} lines: "${lead.textContent.trim().slice(0, 40)}"`);
         if (status && status.getBoundingClientRect().left < lead.getBoundingClientRect().right - 1) faults.add("the state lies over the title");
       }
