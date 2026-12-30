@@ -756,10 +756,7 @@ fn no_checkout(reg: Option<&project_map::Registry>, p: &str, why: &str) -> Optio
             "{p}: project-map names no checkout for it{why} (paths in project-map.json)"
         ));
     }
-    let repo = reg.map_or_else(
-        || p.to_string(),
-        |r| r.repo_name(p).to_string(),
-    );
+    let repo = reg.map_or_else(|| p.to_string(), |r| r.repo_name(p).to_string());
     Some(format!(
         "{p}: no git checkout at {d}{why}: clone {repo} there"
     ))
