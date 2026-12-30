@@ -40,7 +40,8 @@ test("Log's Work draws the kept rows at once and reads once", async () => {
 });
 
 test("Log's Actions draws the kept ledger at once and reads once", async () => {
-  const acts = { actions: [{ at: 1793942659, actor: "shepherd", verb: "nudge", text: { role: "note", text: "kept-action" }, priority: null, source: "shepherd" }], errors: [], table: table(["when", "actor", "verb", "prio", "source", "text"]) };
+  const keys = ["when", "actor", "verb", "prio", "source", "text"], t = table(keys);
+  const acts = { table: t, page: [{ id: "actions", parts: [{ kind: "table", pre: "", id: "actions", hint: "search", view: t, cols: keys.map((key) => ({ key, name: key })), rows: [{ cells: keys.map((k) => ({ v: k === "text" ? "kept-action" : k })) }] }] }] };
   await keptAndOnce({ tab: "log", arg: "actions", shows: "actions", want: "kept-action", kept: { "/api/actions": { path: "/api/actions?hours=24", v: acts } }, reads: ["/api/actions"], fresh: { "/api/actions": acts } });
 });
 
