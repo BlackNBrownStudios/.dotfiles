@@ -80,6 +80,8 @@ _claude_launch() {
 # (claude-lazer: Sonnet only, capped).
 # Every hand start opens in plan mode, where the human almost always begins; Shift+Tab still
 # reaches bypass, and `cl --permission-mode <mode>` overrides it (the last flag wins).
+# A hand start takes .config/claude/hand-settings.json over the shared settings: its compaction window,
+# wider than a dispatched session's. A flag, not an env var, which everything the session starts would inherit.
 # On a work machine cl is plain claude in plan mode on the one logged-in account: no account registry,
 # no Lazer; bypass is offered as everywhere else.
 unalias cl 2>/dev/null
@@ -100,7 +102,8 @@ cl() {
               claude-lazer --permission-mode plan --allow-dangerously-skip-permissions "$@" )
             return ;;
     esac
-    claude-acct run "${acct[@]}" --permission-mode plan --allow-dangerously-skip-permissions "$@"
+    claude-acct run "${acct[@]}" --settings "$HOME/.dotfiles/.config/claude/hand-settings.json" \
+        --permission-mode plan --allow-dangerously-skip-permissions "$@"
 }
 alias codex-sync="$HOME/.dotfiles/.config/codex/sync-ai-global-config.sh"
 alias cb="agent" # need to rename to agent
