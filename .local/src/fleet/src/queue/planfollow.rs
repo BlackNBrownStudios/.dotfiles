@@ -216,12 +216,16 @@ fn store_plans(old: &str, new: &str, epics: &str) -> Option<Vec<String>> {
     let root = agent_core::store::path("plans");
     let mut files = Vec::new();
     agent_core::paths::walk(&root, &|n| n.ends_with(".md"), &mut files).ok()?;
-    let slugs: Vec<String> = epics.split_whitespace().map(|s| format!("{s}.md")).collect();
+    let slugs: Vec<String> = epics
+        .split_whitespace()
+        .map(|s| format!("{s}.md"))
+        .collect();
     let marks = [format!("<!-- row:{old} -->"), format!("<!-- row:{new} -->")];
     let mut out: Vec<String> = files
         .iter()
         .filter(|f| {
-            f.file_name().is_some_and(|n| slugs.iter().any(|s| n.to_str() == Some(s)))
+            f.file_name()
+                .is_some_and(|n| slugs.iter().any(|s| n.to_str() == Some(s)))
                 || std::fs::read_to_string(f).is_ok_and(|t| marks.iter().any(|m| t.contains(m)))
         })
         .map(|f| f.display().to_string())

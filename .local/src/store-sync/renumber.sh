@@ -105,7 +105,6 @@ follow_plans() {
   local p="$1" x="$2" y="$3" m="$4" said out rc=0 f any=
   # agent-queue finds the plans itself; 2 for no plan store, 127 for no build
   out=$(agent-queue store plan-row-follow --epics "$5" --ours "$6" --theirs "$7" -- "$x" "$y" 2>&1) || rc=$?
-  [ "$rc" -ne 127 ] || rc=2
   while IFS=$'\t' read -r said f; do
     any=1
     case "$said" in
@@ -119,7 +118,7 @@ follow_plans() {
   case "$rc" in
     0) [ -n "$any" ] || [ "$5 ${6##*$'\n'}" = "- -" ] ||
          log "renumber: $p:$x is now $y, and no plan line that means this row still names $x; if one does, it needs $y" ;;
-    2) [ "$5 ${6##*$'\n'}" = "- -" ] ||
+    2|127) [ "$5 ${6##*$'\n'}" = "- -" ] ||
          log "renumber: $p:$x is now $y, and this host has no plan store or agent-queue build to rewrite its plan with; it needs $y where it names $x"
        rc=0 ;;
     *) log "renumber: $p:$x is now $y, and a plan that names it could not be rewritten; the next sync tries again"; rc=1 ;;

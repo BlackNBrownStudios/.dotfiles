@@ -28,15 +28,35 @@ impl T {
     fn text(&self) -> String {
         std::fs::read_to_string(self.plan()).unwrap()
     }
-    fn approval<'a>(&self, who: &'a Caller, notes: &'a dyn Notes, add: &'a AddFn<'a>) -> Approval<'a> {
-        Approval { plan: self.path(), project: "agame".into(), board: "agame".into(), session: "s-1".into(), ledger: self.0 .0.join("plans/approved.jsonl"), caller: who, notes, add }
+    fn approval<'a>(
+        &self,
+        who: &'a Caller,
+        notes: &'a dyn Notes,
+        add: &'a AddFn<'a>,
+    ) -> Approval<'a> {
+        Approval {
+            plan: self.path(),
+            project: "agame".into(),
+            board: "agame".into(),
+            session: "s-1".into(),
+            ledger: self.0 .0.join("plans/approved.jsonl"),
+            caller: who,
+            notes,
+            add,
+        }
     }
     /// The chain log as `outcome open rc` lines (`null` for no rc).
     fn log(&self) -> Vec<String> {
-        let s = std::fs::read_to_string(self.0 .0.join("plans/approved-chains.jsonl")).unwrap_or_default();
+        let s = std::fs::read_to_string(self.0 .0.join("plans/approved-chains.jsonl"))
+            .unwrap_or_default();
         let one = |l: &str| {
             let v = json::parse(l).unwrap();
-            format!("{} {} {}", v.at("outcome").as_str().unwrap(), v.at("open").to_json(), v.at("rc").to_json())
+            format!(
+                "{} {} {}",
+                v.at("outcome").as_str().unwrap(),
+                v.at("open").to_json(),
+                v.at("rc").to_json()
+            )
         };
         s.lines().map(one).collect()
     }
@@ -50,7 +70,10 @@ struct Add {
 
 impl Add {
     fn new(rc: i32, out: &'static str) -> Add {
-        Add { out: (rc, out, 1, false), calls: RefCell::new(Vec::new()) }
+        Add {
+            out: (rc, out, 1, false),
+            calls: RefCell::new(Vec::new()),
+        }
     }
     fn run(&self, w: &[&str]) -> (i32, String, u64, bool) {
         self.calls.borrow_mut().push(w.join(" "));
@@ -70,18 +93,35 @@ fn said(t: &T, who: &str, notes: &Fake, add: &Add) -> String {
 fn an_approved_plan_writes_its_real_path_project_and_session() {
     let t = T::new("# P\n");
     let (who, notes) = (Caller::parse(HUMAN), Fake::new(&[]));
-    t.approval(&who, &notes, &|_| (0, String::new(), 0, false)).line("plan", &[("cwd", Value::Str("/w".into()))]);
-    let v = json::parse(std::fs::read_to_string(t.0 .0.join("plans/approved.jsonl")).unwrap().trim()).unwrap();
+    t.approval(&who, &notes, &|_| (0, String::new(), 0, false))
+        .line("plan", &[("cwd", Value::Str("/w".into()))]);
+    let v = json::parse(
+        std::fs::read_to_string(t.0 .0.join("plans/approved.jsonl"))
+            .unwrap()
+            .trim(),
+    )
+    .unwrap();
     assert_eq!(v.at("plan").as_str(), Some(t.path().as_str()));
-    assert_eq!((v.at("project").as_str(), v.at("session").as_str(), v.at("cwd").as_str()), (Some("agame"), Some("s-1"), Some("/w")));
+    assert_eq!(
+        (
+            v.at("project").as_str(),
+            v.at("session").as_str(),
+            v.at("cwd").as_str()
+        ),
+        (Some("agame"), Some("s-1"), Some("/w"))
+    );
     assert!(matches!(v.at("epoch"), Value::Num(n) if *n > 0.0));
 }
 
 #[test]
 fn no_file_path_a_subagents_plan_or_a_missing_file_earns_no_plan() {
     let t = T::new("# P\n");
-    let doc = |r: &str| json::parse(&format!(r#"{{"session_id":"s-1","tool_response":{r}}}"#)).unwrap();
-    let real = format!(r#"{{"plan":"x","isAgent":false,"filePath":"{}"}}"#, t.path());
+    let doc =
+        |r: &str| json::parse(&format!(r#"{{"session_id":"s-1","tool_response":{r}}}"#)).unwrap();
+    let real = format!(
+        r#"{{"plan":"x","isAgent":false,"filePath":"{}"}}"#,
+        t.path()
+    );
     assert_eq!(plan_path(&doc(&real)), Some(t.path()));
     assert_eq!(plan_path(&doc(r#""rejected""#)), None);
     assert_eq!(plan_path(&doc(&real.replace("false", "true"))), None);
@@ -100,7 +140,10 @@ fn an_approved_epic_new_is_filed_through_the_one_intake_path_and_the_plan_line_t
 
 #[test]
 fn an_epic_new_filed_on_the_overlap_projects_board_is_ledgered_there() {
-    let reg = Registry::parse(r#"{"trackers":{"agame":{"lab":"personal"},"other":{"lab":"personal","code":"ot"}}}"#).unwrap();
+    let reg = Registry::parse(
+        r#"{"trackers":{"agame":{"lab":"personal"},"other":{"lab":"personal","code":"ot"}}}"#,
+    )
+    .unwrap();
     let text = PROPOSAL.replace("ag-1 and ag-2", "ot-1 and ot-2");
     assert_eq!(plan_project(&text, &reg).as_deref(), Some("other"));
     let t = T::new(&text);
@@ -111,13 +154,19 @@ fn an_epic_new_filed_on_the_overlap_projects_board_is_ledgered_there() {
     a.line("plan", &[]);
     assert!(approve(&a).join(" ").contains("filed as ot-9"));
     assert!(notes.saw("ptask other add -- epic(ui): a lobby #plan/p"));
-    assert!(std::fs::read_to_string(&a.ledger).unwrap().contains(r#""project":"other""#));
+    assert!(std::fs::read_to_string(&a.ledger)
+        .unwrap()
+        .contains(r#""project":"other""#));
 }
 
 #[test]
 fn an_epic_new_sent_to_the_outbox_stays_in_the_plan_pending() {
     let t = T::new(PROPOSAL);
-    let notes = Fake::new(&[("ptask", 4, "inboxed: - [ ] #p:agame epic(ui): a lobby #plan/p")]);
+    let notes = Fake::new(&[(
+        "ptask",
+        4,
+        "inboxed: - [ ] #p:agame epic(ui): a lobby #plan/p",
+    )]);
     assert!(said(&t, HUMAN, &notes, &Add::new(0, "")).contains("went to the outbox"));
     assert!(t.text().contains("epic: new epic(ui): a lobby"));
 }
@@ -125,9 +174,16 @@ fn an_epic_new_sent_to_the_outbox_stays_in_the_plan_pending() {
 #[test]
 fn a_refused_epic_new_is_reported_back_with_what_notes_said() {
     let t = T::new(PROPOSAL);
-    let notes = Fake::new(&[("ptask", 1, "epic(views) names no system of agame, so nothing was added")]);
+    let notes = Fake::new(&[(
+        "ptask",
+        1,
+        "epic(views) names no system of agame, so nothing was added",
+    )]);
     let out = said(&t, HUMAN, &notes, &Add::new(0, ""));
-    assert!(out.contains("notes exit 1") && out.contains("names no system of agame"), "{out}");
+    assert!(
+        out.contains("notes exit 1") && out.contains("names no system of agame"),
+        "{out}"
+    );
     assert!(t.text().contains("epic: new epic(ui)"));
 }
 
@@ -135,7 +191,8 @@ fn a_refused_epic_new_is_reported_back_with_what_notes_said() {
 fn an_epic_new_already_proposed_or_a_plan_with_none_calls_no_ptask() {
     let t = T::new(PROPOSAL);
     // The trace shows the proposal added: no second one.
-    let seen = r##"{"action":"added","lane":"agent","id":"ag-9","text":"epic(ui): a lobby #plan/p"}"##;
+    let seen =
+        r##"{"action":"added","lane":"agent","id":"ag-9","text":"epic(ui): a lobby #plan/p"}"##;
     let notes = Fake::new(&[("log", 0, seen), ("ptask", 0, FILED)]);
     assert_eq!(said(&t, HUMAN, &notes, &Add::new(0, "")), "");
     write(&t.plan(), "# P\n\nepic: ag-1\n");
@@ -148,7 +205,10 @@ fn an_epic_new_whose_verdict_cannot_be_read_is_not_proposed_and_the_session_is_t
     let t = T::new(PROPOSAL);
     let notes = Fake::new(&[("log", 2, "notes: index locked")]);
     let out = said(&t, HUMAN, &notes, &Add::new(0, ""));
-    assert!(out.contains("could not read whether it already was"), "{out}");
+    assert!(
+        out.contains("could not read whether it already was"),
+        "{out}"
+    );
     assert!(!notes.saw("ptask"));
 }
 
@@ -157,8 +217,17 @@ fn a_human_session_files_the_chain_and_keeps_the_first_open_phase_running() {
     let t = T::new(CHAIN);
     let add = Add::new(0, "queued 2 items");
     let out = said(&t, HUMAN, &Fake::new(&[]), &add);
-    assert!(out.contains("is in the queue, phase 1 running under this session"), "{out}");
-    assert_eq!(add.words(), [format!("--plan {} --project agame --from auto:plans --keep 1", t.path())]);
+    assert!(
+        out.contains("is in the queue, phase 1 running under this session"),
+        "{out}"
+    );
+    assert_eq!(
+        add.words(),
+        [format!(
+            "--plan {} --project agame --from auto:plans --keep 1",
+            t.path()
+        )]
+    );
     // the started line goes before the add, so a killed hook still leaves one
     assert_eq!(t.log(), ["started 2 null", "filed 2 0"]);
 }
@@ -167,8 +236,19 @@ fn a_human_session_files_the_chain_and_keeps_the_first_open_phase_running() {
 fn a_session_working_a_queue_item_keeps_no_phase() {
     let t = T::new(CHAIN);
     let add = Add::new(0, "");
-    said(&t, r#"{"kind":"session","item":"x-p1","claude":true,"headless":false}"#, &Fake::new(&[]), &add);
-    assert_eq!(add.words(), [format!("--plan {} --project agame --from auto:plans", t.path())]);
+    said(
+        &t,
+        r#"{"kind":"session","item":"x-p1","claude":true,"headless":false}"#,
+        &Fake::new(&[]),
+        &add,
+    );
+    assert_eq!(
+        add.words(),
+        [format!(
+            "--plan {} --project agame --from auto:plans",
+            t.path()
+        )]
+    );
 }
 
 #[test]
@@ -184,15 +264,32 @@ fn a_plan_with_one_open_phase_files_nothing() {
 fn a_plan_already_queued_or_held_says_nothing_and_a_failed_add_is_told() {
     let t = T::new(CHAIN);
     let cases = [
-        (1, "agent-queue: the phases of p.md are already queued or filed: x-p1 (nothing was added)"),
+        (
+            1,
+            "agent-queue: the phases of p.md are already queued or filed: x-p1 (nothing was added)",
+        ),
         (5, "held: epic waits"),
         (1, "agent-queue: unknown project: agame"),
     ];
-    let out: Vec<String> = cases.iter().map(|(rc, o)| said(&t, HUMAN, &Fake::new(&[]), &Add::new(*rc, o))).collect();
+    let out: Vec<String> = cases
+        .iter()
+        .map(|(rc, o)| said(&t, HUMAN, &Fake::new(&[]), &Add::new(*rc, o)))
+        .collect();
     assert_eq!((out[0].as_str(), out[1].as_str()), ("", ""));
-    assert!(out[2].contains("was not queued (agent-queue exit 1)"), "{}", out[2]);
-    assert!(out[2].contains(&format!("File it with agent-queue add --plan {} --from auto:plans.", t.path())));
-    let done: Vec<String> = t.log().into_iter().filter(|l| !l.starts_with("started")).collect();
+    assert!(
+        out[2].contains("was not queued (agent-queue exit 1)"),
+        "{}",
+        out[2]
+    );
+    assert!(out[2].contains(&format!(
+        "File it with agent-queue add --plan {} --from auto:plans.",
+        t.path()
+    )));
+    let done: Vec<String> = t
+        .log()
+        .into_iter()
+        .filter(|l| !l.starts_with("started"))
+        .collect();
     assert_eq!(done, ["already queued 2 1", "held 2 5", "refused 2 1"]);
 }
 
@@ -200,7 +297,11 @@ fn a_plan_already_queued_or_held_says_nothing_and_a_failed_add_is_told() {
 fn an_add_killed_past_its_bound_is_told_and_logged_timed_out() {
     let t = T::new(CHAIN);
     let out = said(&t, HUMAN, &Fake::new(&[]), &Add::new(124, ""));
-    for s in ["was not queued: agent-queue gave up", "past 60s", "fleet-dispatch reap files it"] {
+    for s in [
+        "was not queued: agent-queue gave up",
+        "past 60s",
+        "fleet-dispatch reap files it",
+    ] {
         assert!(out.contains(s), "{s}: {out}");
     }
     assert_eq!(t.log(), ["started 2 null", "timed out 2 124"]);
@@ -212,16 +313,25 @@ fn a_signal_during_the_add_logs_interrupted_or_the_adds_own_outcome_when_it_fini
     let mut add = Add::new(143, "");
     add.out.3 = true;
     let out = said(&t, HUMAN, &Fake::new(&[]), &add);
-    assert!(out.contains("the hook was stopped during the add (exit 143)"), "{out}");
+    assert!(
+        out.contains("the hook was stopped during the add (exit 143)"),
+        "{out}"
+    );
     add.out.0 = 0;
     said(&t, HUMAN, &Fake::new(&[]), &add);
-    let done: Vec<String> = t.log().into_iter().filter(|l| !l.starts_with("started")).collect();
+    let done: Vec<String> = t
+        .log()
+        .into_iter()
+        .filter(|l| !l.starts_with("started"))
+        .collect();
     assert_eq!(done, ["interrupted 2 143", "filed 2 0"]);
 }
 
 #[test]
 fn an_epic_new_plan_is_proposed_and_its_chain_waits_behind_the_proposal() {
-    let t = T::new(&format!("{PROPOSAL}\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n"));
+    let t = T::new(&format!(
+        "{PROPOSAL}\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n"
+    ));
     let add = Add::new(0, "");
     said(&t, HUMAN, &Fake::new(&[("ptask", 0, FILED)]), &add);
     assert!(add.words().is_empty());
@@ -230,17 +340,40 @@ fn an_epic_new_plan_is_proposed_and_its_chain_waits_behind_the_proposal() {
 #[test]
 fn a_chain_whose_urgent_row_only_the_human_can_raise_says_so_though_the_add_succeeded() {
     let t = T::new("# P\n\n## Phases\n\n- [ ] P1 one (urgent)\n- [ ] P2 two\n");
-    let out = said(&t, HUMAN, &Fake::new(&[]), &Add::new(0, "agent-queue: row agame:ag-3 (p-p1) is not raised to #urgent, so a patch cut skips it"));
-    assert!(out.contains("row agame:ag-3 (p-p1) is not raised to #urgent") && out.contains("is in the queue"), "{out}");
+    let out = said(
+        &t,
+        HUMAN,
+        &Fake::new(&[]),
+        &Add::new(
+            0,
+            "agent-queue: row agame:ag-3 (p-p1) is not raised to #urgent, so a patch cut skips it",
+        ),
+    );
+    assert!(
+        out.contains("row agame:ag-3 (p-p1) is not raised to #urgent")
+            && out.contains("is in the queue"),
+        "{out}"
+    );
 }
 
 #[test]
 fn an_epic_new_chain_with_an_unknown_verdict_logs_a_note_and_tells_the_session_it_was_not_queued() {
-    let t = T::new(&format!("{PROPOSAL}\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n"));
-    let (notes, add) = (Fake::new(&[("log", 2, "notes: index locked")]), Add::new(0, ""));
+    let t = T::new(&format!(
+        "{PROPOSAL}\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n"
+    ));
+    let (notes, add) = (
+        Fake::new(&[("log", 2, "notes: index locked")]),
+        Add::new(0, ""),
+    );
     let out = said(&t, HUMAN, &notes, &add);
-    assert!(out.contains("could not read whether it already was") && out.contains("was not queued"), "{out}");
-    assert!(out.contains(&format!("add --plan {} --project agame --from auto:plans", t.path())));
+    assert!(
+        out.contains("could not read whether it already was") && out.contains("was not queued"),
+        "{out}"
+    );
+    assert!(out.contains(&format!(
+        "add --plan {} --project agame --from auto:plans",
+        t.path()
+    )));
     assert!(add.words().is_empty() && !notes.saw("ptask"));
     assert_eq!(t.log(), ["epic unknown 2 null"]);
 }

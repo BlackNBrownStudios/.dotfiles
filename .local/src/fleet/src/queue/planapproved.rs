@@ -53,18 +53,46 @@ pub fn main(_args: &[String]) -> i32 {
     let cwd = s("cwd");
     let text = plans::read(plan).unwrap_or_default();
     let reg = Registry::load();
-    let project = reg.as_ref().and_then(|r| plan_project(&text, r)).unwrap_or_else(|| {
-        let at = Some(cwd.clone()).filter(|c| !c.is_empty()).or_else(|| crate::env_set("PWD"));
-        project_map::project_for_path(&at.unwrap_or_default())
-    });
-    let board = reg.as_ref().and_then(|r| r.board(&project)).unwrap_or_default();
-    let ledger = crate::env_set("PLAN_LEDGER")
-        .map_or_else(|| agent_core::store::path("plans").join("approved.jsonl"), PathBuf::from);
-    let a = Approval { plan: plan.into(), project, board, session: s("session_id"), ledger, caller: &caller, notes: &Real, add: &run_add };
+    let project = reg
+        .as_ref()
+        .and_then(|r| plan_project(&text, r))
+        .unwrap_or_else(|| {
+            let at = Some(cwd.clone())
+                .filter(|c| !c.is_empty())
+                .or_else(|| crate::env_set("PWD"));
+            project_map::project_for_path(&at.unwrap_or_default())
+        });
+    let board = reg
+        .as_ref()
+        .and_then(|r| r.board(&project))
+        .unwrap_or_default();
+    let ledger = crate::env_set("PLAN_LEDGER").map_or_else(
+        || agent_core::store::path("plans").join("approved.jsonl"),
+        PathBuf::from,
+    );
+    let a = Approval {
+        plan: plan.into(),
+        project,
+        board,
+        session: s("session_id"),
+        ledger,
+        caller: &caller,
+        notes: &Real,
+        add: &run_add,
+    };
     a.line("plan", &[("cwd", Value::Str(cwd))]);
     let said = approve(&a);
     if !said.is_empty() {
-        println!("{}", hook_out("PostToolUse", &[("additionalContext", &format!("plan-approved: {}", said.join(" ")))]));
+        println!(
+            "{}",
+            hook_out(
+                "PostToolUse",
+                &[(
+                    "additionalContext",
+                    &format!("plan-approved: {}", said.join(" "))
+                )]
+            )
+        );
     }
     0
 }
@@ -98,12 +126,27 @@ fn run_add(words: &[&str]) -> Added {
     let secs = t0.elapsed().as_secs();
     let (rc, text) = match out {
         Ok(o) => {
-            let rc = o.status.code().unwrap_or_else(|| 128 + o.status.signal().unwrap_or(0));
-            (rc, format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+            let rc = o
+                .status
+                .code()
+                .unwrap_or_else(|| 128 + o.status.signal().unwrap_or(0));
+            (
+                rc,
+                format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&o.stdout),
+                    String::from_utf8_lossy(&o.stderr)
+                ),
+            )
         }
         Err(e) => (127, e.to_string()),
     };
-    (rc, text.trim_end().to_string(), secs, signals::caught().is_some())
+    (
+        rc,
+        text.trim_end().to_string(),
+        secs,
+        signals::caught().is_some(),
+    )
 }
 
 impl Approval<'_> {
@@ -128,9 +171,15 @@ impl Approval<'_> {
 
     /// The chain log's line: outcome, open phases at approval, and the add's exit and seconds when it ran.
     fn note(&self, outcome: &str, open: usize, ran: Option<(i32, u64)>) {
-        let mut e = vec![("open", Value::Num(open as f64)), ("outcome", Value::Str(outcome.into()))];
+        let mut e = vec![
+            ("open", Value::Num(open as f64)),
+            ("outcome", Value::Str(outcome.into())),
+        ];
         if let Some((rc, secs)) = ran {
-            e.extend([("rc", Value::Num(f64::from(rc))), ("secs", Value::Num(secs as f64))]);
+            e.extend([
+                ("rc", Value::Num(f64::from(rc))),
+                ("secs", Value::Num(secs as f64)),
+            ]);
         }
         self.line("chain", &e);
     }
@@ -143,7 +192,9 @@ impl Approval<'_> {
     fn open(&self) -> (usize, String) {
         let ns: Vec<String> = plans::phase_list(&self.plan)
             .iter()
-            .filter(|p| p.at("state").as_str() == Some("open") && matches!(p.at("n"), Value::Num(_)))
+            .filter(|p| {
+                p.at("state").as_str() == Some("open") && matches!(p.at("n"), Value::Num(_))
+            })
             .map(|p| p.at("n").to_json())
             .collect();
         (ns.len(), ns.first().cloned().unwrap_or_default())
@@ -161,13 +212,32 @@ impl Approval<'_> {
         }
         let keep = (self.caller.human_session() && self.caller.item.is_empty()).then_some(first);
         self.note("started", count, None);
-        let mut words = vec!["--plan", &self.plan, "--project", &self.project, "--from", "auto:plans"];
+        let mut words = vec![
+            "--plan",
+            &self.plan,
+            "--project",
+            &self.project,
+            "--from",
+            "auto:plans",
+        ];
         if let Some(k) = &keep {
             words.extend(["--keep", k]);
         }
-        let (rc, out, secs, sig) = (self.add)(&words);
+        let added = (self.add)(&words);
         // said whatever the exit: only the human can raise that row
-        said.extend(out.lines().filter(|l| l.contains("is not raised to #urgent")).map(String::from));
+        said.extend(
+            added
+                .1
+                .lines()
+                .filter(|l| l.contains("is not raised to #urgent"))
+                .map(String::from),
+        );
+        self.added(count, keep, added, said);
+    }
+
+    /// The chain add's outcome: its line in the chain log and, unless it filed or held, what to do.
+    fn added(&self, count: usize, keep: Option<String>, added: Added, said: &mut Vec<String>) {
+        let (rc, out, secs, sig) = added;
         let (plan, project, base) = (&self.plan, &self.project, self.base());
         let again = format!("Run agent-queue add --plan {plan} --project {project} --from auto:plans now; it keeps what is queued.");
         let ran = Some((rc, secs));
@@ -178,7 +248,9 @@ impl Approval<'_> {
         match rc {
             0 => {
                 self.note("filed", count, ran);
-                let k = keep.map_or(String::new(), |k| format!(", phase {k} running under this session"));
+                let k = keep.map_or(String::new(), |k| {
+                    format!(", phase {k} running under this session")
+                });
                 said.push(format!("the chain of {base} is in the queue{k}."));
             }
             // its epic proposal waits for a verdict, the next add files it
@@ -187,12 +259,23 @@ impl Approval<'_> {
             _ if out.contains("already queued or filed") => self.note("already queued", count, ran),
             75 | 124 | 137 => {
                 self.note("timed out", count, ran);
-                let why = if rc == 75 { "the queue stayed locked" } else { "past 60s" };
+                let why = if rc == 75 {
+                    "the queue stayed locked"
+                } else {
+                    "past 60s"
+                };
                 said.push(format!("the chain of {base} was not queued: agent-queue gave up after {secs}s (exit {rc}, {why}). {again} Otherwise fleet-dispatch reap files it (reconcile_plans) once this session has ended and sat quiet an hour."));
             }
             _ => {
                 self.note("refused", count, ran);
-                let tail: Vec<&str> = out.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
+                let tail: Vec<&str> = out
+                    .lines()
+                    .rev()
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
                 let tail = crate::store::text::cut(&format!("{} ", tail.join(" ")), 400);
                 said.push(format!("the chain of {base} was not queued (agent-queue exit {rc}): {tail}. File it with agent-queue add --plan {plan} --from auto:plans."));
             }
@@ -210,7 +293,10 @@ pub fn approve(a: &Approval) -> Vec<String> {
         return said;
     };
     let line = planfile::verdicts(a.notes, None, None, std::slice::from_ref(&a.plan));
-    let verdict = line.first().and_then(|l| l.split_once('\t')).map_or("", |(_, v)| v);
+    let verdict = line
+        .first()
+        .and_then(|l| l.split_once('\t'))
+        .map_or("", |(_, v)| v);
     match verdict {
         "none" => {
             if crate::env_set("CLAUDE_CODE_SESSION_ID").is_none() {

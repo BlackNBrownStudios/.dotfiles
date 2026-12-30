@@ -9,8 +9,8 @@
 use super::planrun;
 use crate::json::{self, Value};
 use crate::planrules as rules;
-use crate::store::text::cut;
 use crate::plans;
+use crate::store::text::cut;
 use project_map::Registry;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -39,7 +39,9 @@ pub fn main(_args: &[String]) -> i32 {
     let input = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
     let run = |a: &[&str]| {
         let o = crate::output(Command::new(a[0]).args(&a[1..])).ok()?;
-        o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+        o.status
+            .success()
+            .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
     };
     let w = World {
         home: crate::env_set("HOME").unwrap_or_default(),
@@ -50,7 +52,16 @@ pub fn main(_args: &[String]) -> i32 {
     match decide(&json::parse(&input).unwrap_or(Value::Null), &w) {
         Some(Said::Deny(r)) => {
             // gate: hook-plan-standard
-            println!("{}", hook_out("PreToolUse", &[("permissionDecision", "deny"), ("permissionDecisionReason", &r)]));
+            println!(
+                "{}",
+                hook_out(
+                    "PreToolUse",
+                    &[
+                        ("permissionDecision", "deny"),
+                        ("permissionDecisionReason", &r)
+                    ]
+                )
+            );
             record(&w.home, &r, &input);
         }
         Some(Said::Context(ev, c)) => println!("{}", hook_out(ev, &[("additionalContext", &c)])),
@@ -101,12 +112,19 @@ pub fn decide(input: &Value, w: &World) -> Option<Said> {
     let doc = format!("{}/.local/src/docs/planning.md", w.home);
     let doc_text = std::fs::read_to_string(&doc).ok()?;
     let reg = w.reg.as_ref()?;
-    let cwd = Some(s("cwd")).filter(|c| !c.is_empty()).or_else(|| crate::env_set("PWD")).unwrap_or_default();
+    let cwd = Some(s("cwd"))
+        .filter(|c| !c.is_empty())
+        .or_else(|| crate::env_set("PWD"))
+        .unwrap_or_default();
     let project = reg.project_for_path(&cwd);
     if event == "UserPromptSubmit" {
         return prompt(input, w, reg, &project, &doc, &doc_text);
     }
-    let plan = input.at("tool_input").at("plan").as_str().filter(|p| !p.is_empty())?;
+    let plan = input
+        .at("tool_input")
+        .at("plan")
+        .as_str()
+        .filter(|p| !p.is_empty())?;
     let target = plan_project(plan, reg);
     let mine = target.is_none();
     let project = target.unwrap_or(project);
@@ -121,11 +139,55 @@ pub fn decide(input: &Value, w: &World) -> Option<Said> {
 /// The Epic: rule applies only to a project with a board (client work is tracked elsewhere) on a
 /// machine with lab sheets to check the id against (not a fleet worker).
 fn epic_board(w: &World, reg: &Registry, project: &str) -> Option<String> {
-    reg.board(project).filter(|b| !b.is_empty() && Path::new(&w.home).join(".notes/lab").is_dir())
+    reg.board(project)
+        .filter(|b| !b.is_empty() && Path::new(&w.home).join(".notes/lab").is_dir())
+}
+
+/// The board's rows, epics and plans nearest the prompt (notes ptask similar), the top 8, a line each.
+fn near(input: &Value, w: &World, board: &str) -> Vec<String> {
+    let words: Vec<&str> = input
+        .at("prompt")
+        .as_str()
+        .unwrap_or("")
+        .split_whitespace()
+        .collect();
+    let q = cut(&words.join(" "), 300);
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let argv = [
+        "timeout",
+        SIMILAR_TIMEOUT,
+        "notes",
+        "ptask",
+        board,
+        "similar",
+        "--epic",
+        "--json",
+        "--",
+        &q,
+    ];
+    (w.run)(&argv)
+        .and_then(|o| json::parse(&o))
+        .map_or(Vec::new(), |v| {
+            v.items()
+                .iter()
+                .filter(|h| h.at("id").as_str().is_some_and(|i| !i.is_empty()))
+                .take(8)
+                .map(|h| format!("- {}", rules::hit_line(h, false)))
+                .collect()
+        })
 }
 
 /// UserPromptSubmit in plan mode: the rules once per session, and the rows nearest the prompt.
-fn prompt(input: &Value, w: &World, reg: &Registry, project: &str, doc: &str, doc_text: &str) -> Option<Said> {
+fn prompt(
+    input: &Value,
+    w: &World,
+    reg: &Registry,
+    project: &str,
+    doc: &str,
+    doc_text: &str,
+) -> Option<Said> {
     let head = format!("Plan standard for {project}.");
     let tp = input.at("transcript_path").as_str().unwrap_or("");
     if !tp.is_empty() && std::fs::read_to_string(tp).is_ok_and(|t| t.contains(&head)) {
@@ -133,23 +195,21 @@ fn prompt(input: &Value, w: &World, reg: &Registry, project: &str, doc: &str, do
     }
     let board = epic_board(w, reg, project);
     let rule = |l: &&str| {
-        ["Chain: ", "Phases: ", "Owners: ", "Removes: ", "Rejected: "].iter().any(|p| l.starts_with(p))
+        ["Chain: ", "Phases: ", "Owners: ", "Removes: ", "Rejected: "]
+            .iter()
+            .any(|p| l.starts_with(p))
     };
     let pick = |f: &dyn Fn(&&str) -> bool| -> Vec<String> {
-        doc_text.lines().filter(f).map(|l| l.split(" Why: ").next().unwrap_or(l).to_string()).collect()
+        doc_text
+            .lines()
+            .filter(f)
+            .map(|l| l.split(" Why: ").next().unwrap_or(l).to_string())
+            .collect()
     };
     let mut lines = pick(&rule);
     if let Some(b) = &board {
         lines.extend(pick(&|l| l.starts_with("Epic: ")));
-        let q = cut(&input.at("prompt").as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" "), 300);
-        let near: Vec<String> = match q.is_empty() {
-            true => Vec::new(),
-            false => (w.run)(&["timeout", SIMILAR_TIMEOUT, "notes", "ptask", b, "similar", "--epic", "--json", "--", &q])
-                .and_then(|o| json::parse(&o))
-                .map_or(Vec::new(), |v| {
-                    v.items().iter().filter(|h| h.at("id").as_str().is_some_and(|i| !i.is_empty())).take(8).map(|h| format!("- {}", rules::hit_line(h, false))).collect()
-                }),
-        };
+        let near = near(input, w, b);
         if !near.is_empty() {
             lines.push(format!("The {b} rows, epics and plans closest to this prompt (the top 8; the check names every id of the shortlist for your epic title, on the board your plan's rows name, so for an epic: new run notes ptask <board> similar --epic -- \"<your epic title>\" first):\n{}", near.join("\n")));
         }
@@ -167,8 +227,10 @@ pub fn plan_project(text: &str, reg: &Registry) -> Option<String> {
         None if plans::epic_new(text).is_some() => rules::overlap_ids(text).into_iter().collect(),
         None => Vec::new(),
     };
-    let ps: std::collections::BTreeSet<&str> =
-        ids.iter().filter_map(|i| i.rsplit_once('-').and_then(|(c, _)| reg.of_code(c))).collect();
+    let ps: std::collections::BTreeSet<&str> = ids
+        .iter()
+        .filter_map(|i| i.rsplit_once('-').and_then(|(c, _)| reg.of_code(c)))
+        .collect();
     (ps.len() == 1).then(|| ps.into_iter().next().unwrap_or_default().to_string())
 }
 
@@ -187,46 +249,67 @@ fn gaps(plan: &str, w: &World, reg: &Registry, project: &str, mine: bool) -> Vec
         .filter(|p| p.at("state").as_str() == Some("open"))
         .filter_map(|p| p.at("name").as_str().map(String::from))
         .collect();
-    let mut gaps = Vec::new();
-    if open.len() > 1 {
-        if let Some(one) = rules::one_session(&unfenced) {
-            gaps.push(format!("{} open phases run as a chain, a fresh session per phase: file them with agent-queue add --plan and stop, never \"{}\"", open.len(), cut(&one, 200)));
-        }
-    }
-    let own = reg.board(project).unwrap_or_default();
-    for ph in open.iter().filter(|_| !own.is_empty()) {
-        let Some(p) = rules::phase_project(ph).filter(|p| reg.known(p)) else { continue };
-        if let Some(b) = reg.board(&p).filter(|b| !b.is_empty() && *b != own) {
-            gaps.push(format!("phase \"{}\" changes {p}: split it into its own plan on the {b} board, under an epic there; a plan files every phase on one board ({own})", cut(ph, 80)));
-        }
-    }
-    for ph in &open {
-        let size = crate::row_tags::size(ph);
-        if matches!(size, "L" | "XL") {
-            gaps.push(format!("phase \"{}\" is sized {size}: split it into phases sized S or M (planning.md Phases)", cut(ph, 80)));
-        }
-    }
+    let mut gaps = open_gaps(&unfenced, &open, reg, project);
     let changes = rules::section(plan, "Changes");
     gaps.extend(rules::removes_gap(&changes));
     let touched = rules::touched(&changes);
-    if let Some(code) = rules::code_named(&changes, &touched).filter(|_| !rules::rejected_named(plan)) {
+    if let Some(code) =
+        rules::code_named(&changes, &touched).filter(|_| !rules::rejected_named(plan))
+    {
         gaps.push(format!("## Changes names {code} but ## Approach has no filled Rejected: line: name the easiest fix and what it leaves broken, or, when this plan is the smaller option, the fuller design and why not"));
     }
     gaps.extend(open.iter().filter_map(|ph| rules::kept_path_gap(ph, &open)));
     if rules::phased(plan) {
         gaps.extend(marker_error(&unfenced).map(|m| format!("Phases checklist: {m}")));
     }
-    let fo = format!("{}/.local/bin/fact-owners", w.home);
-    let owners_doc = format!("{}/.local/src/docs/fleet-states.md", w.home);
-    let known: Vec<String> = (w.run)(&[&fo, "names", "--doc", &owners_doc])
-        .map_or(Vec::new(), |o| o.lines().filter(|l| !l.is_empty()).map(String::from).collect());
-    if !known.is_empty() {
-        gaps.extend(rules::owners_gap(rules::owners_line(plan), &known, touched.first().map(String::as_str)));
-    }
+    gaps.extend(owners_gaps(plan, w, touched.first().map(String::as_str)));
     if let Some(board) = epic_board(w, reg, project) {
         gaps.extend(epic_gaps(plan, w, &board, list.len() > 1, mine));
     }
     gaps
+}
+
+/// The gaps of the open phases: one session for a chain, a phase on another board, a size past M.
+fn open_gaps(unfenced: &str, open: &[String], reg: &Registry, project: &str) -> Vec<String> {
+    let mut gaps = Vec::new();
+    if open.len() > 1 {
+        if let Some(one) = rules::one_session(unfenced) {
+            gaps.push(format!("{} open phases run as a chain, a fresh session per phase: file them with agent-queue add --plan and stop, never \"{}\"", open.len(), cut(&one, 200)));
+        }
+    }
+    let own = reg.board(project).unwrap_or_default();
+    for ph in open.iter().filter(|_| !own.is_empty()) {
+        let Some(p) = rules::phase_project(ph).filter(|p| reg.known(p)) else {
+            continue;
+        };
+        if let Some(b) = reg.board(&p).filter(|b| !b.is_empty() && *b != own) {
+            gaps.push(format!("phase \"{}\" changes {p}: split it into its own plan on the {b} board, under an epic there; a plan files every phase on one board ({own})", cut(ph, 80)));
+        }
+    }
+    for ph in open {
+        let size = crate::row_tags::size(ph);
+        if matches!(size, "L" | "XL") {
+            gaps.push(format!("phase \"{}\" is sized {size}: split it into phases sized S or M (planning.md Phases)", cut(ph, 80)));
+        }
+    }
+    gaps
+}
+
+/// The Owners line of the plan against the names fleet-states.md knows, when it knows any.
+fn owners_gaps(plan: &str, w: &World, first: Option<&str>) -> Option<String> {
+    let fo = format!("{}/.local/bin/fact-owners", w.home);
+    let owners_doc = format!("{}/.local/src/docs/fleet-states.md", w.home);
+    let known: Vec<String> =
+        (w.run)(&[&fo, "names", "--doc", &owners_doc]).map_or(Vec::new(), |o| {
+            o.lines()
+                .filter(|l| !l.is_empty())
+                .map(String::from)
+                .collect()
+        });
+    if known.is_empty() {
+        return None;
+    }
+    rules::owners_gap(rules::owners_line(plan), &known, first)
 }
 
 /// The Epic: rule: the plan names an epic row on some lab sheet, never a standing "to standard" one
@@ -239,21 +322,38 @@ fn epic_gaps(plan: &str, w: &World, board: &str, multi: bool, mine: bool) -> Vec
         };
     };
     let Some(row) = lab_row(&w.home, &epic) else {
-        return vec![format!("epic: {epic} is not an epic( row on any sheet under ~/.notes/lab")];
+        return vec![format!(
+            "epic: {epic} is not an epic( row on any sheet under ~/.notes/lab"
+        )];
     };
-    let standing = crate::ere::Ere::new("epic\\([^)]*\\):[[:space:]]*[^[:space:]]+ to standard([[:space:]]|$)");
+    let standing = crate::ere::Ere::new(
+        "epic\\([^)]*\\):[[:space:]]*[^[:space:]]+ to standard([[:space:]]|$)",
+    );
     (multi && standing.is_match(&row)).then(|| format!("epic: {epic} is a standing \"to standard\" epic, and a plan with more than one phase is a feature: propose its own as epic: new epic(<system>): <outcome>")).into_iter().collect()
 }
 
 /// The first lab sheet line that carries `id:<id>` and an `epic(` title.
 fn lab_row(home: &str, id: &str) -> Option<String> {
     let mut files = Vec::new();
-    agent_core::paths::walk(&Path::new(home).join(".notes/lab"), &|n| n.ends_with(".md"), &mut files).ok()?;
-    let re = crate::ere::Ere::new(&format!("[[:space:]]id:{}([[:space:]]|-->)", crate::ere::re_quote(id)));
+    agent_core::paths::walk(
+        &Path::new(home).join(".notes/lab"),
+        &|n| n.ends_with(".md"),
+        &mut files,
+    )
+    .ok()?;
+    let re = crate::ere::Ere::new(&format!(
+        "[[:space:]]id:{}([[:space:]]|-->)",
+        crate::ere::re_quote(id)
+    ));
     files.sort();
-    files.iter().filter_map(|f| std::fs::read_to_string(f).ok()).find_map(|t| {
-        t.lines().find(|l| re.is_match(l) && l.contains("epic(")).map(String::from)
-    })
+    files
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(f).ok())
+        .find_map(|t| {
+            t.lines()
+                .find(|l| re.is_match(l) && l.contains("epic("))
+                .map(String::from)
+        })
 }
 
 /// An `epic: new` title's gaps: its form, its system among the board's, and its shortlist named.
@@ -262,16 +362,30 @@ fn new_epic_gaps(plan: &str, w: &World, board: &str, t: &str, mine: bool) -> Vec
     let Some(sys) = sys else { return gaps };
     let ids: Vec<String> = (w.run)(&["project-stage-check", board, "--list", "--json"])
         .and_then(|o| json::parse(&o))
-        .map_or(Vec::new(), |v| v.items().iter().map(|s| rules::interp(s.at("id"))).collect());
+        .map_or(Vec::new(), |v| {
+            v.items()
+                .iter()
+                .map(|s| rules::interp(s.at("id")))
+                .collect()
+        });
     if ids.is_empty() {
         gaps.push(format!("epic: new: project-stage-check {board} --list --json printed no system list, so epic({sys}) cannot be checked"));
     } else if !ids.contains(&sys) {
-        let whose = if mine { format!("; {board} is this session's board, so a plan for another project names only that project's rows on Overlap:") } else { String::new() };
-        gaps.push(format!("epic: new names epic({sys}), no system of {board}: one of {}{whose}", ids.join(",")));
+        let whose = if mine {
+            format!("; {board} is this session's board, so a plan for another project names only that project's rows on Overlap:")
+        } else {
+            String::new()
+        };
+        gaps.push(format!(
+            "epic: new names epic({sys}), no system of {board}: one of {}{whose}",
+            ids.join(",")
+        ));
     }
-    let sim = (w.run)(&["notes", "ptask", board, "similar", "--epic", "--json", "--", t])
-        .and_then(|o| json::parse(&o))
-        .filter(|v| matches!(v, Value::Arr(_)));
+    let sim = (w.run)(&[
+        "notes", "ptask", board, "similar", "--epic", "--json", "--", t,
+    ])
+    .and_then(|o| json::parse(&o))
+    .filter(|v| matches!(v, Value::Arr(_)));
     match sim {
         None => gaps.push(format!("epic: new: notes ptask {board} similar --epic --json printed no shortlist, so Overlap: cannot be checked against it")),
         Some(v) => gaps.extend(rules::overlap_gap(v.items(), plan, board)),
@@ -286,18 +400,28 @@ fn new_epic_gaps(plan: &str, w: &World, board: &str, t: &str, mine: bool) -> Vec
 fn edit(input: &Value, tool: &str, w: &World) -> Option<Said> {
     let ti = input.at("tool_input");
     let p = ti.at("file_path").as_str().unwrap_or("");
-    if !(crate::ere::glob("*/.agent/plans/*.md", p) || crate::ere::glob("*/.claude*/plans/*.md", p)) {
+    if !(crate::ere::glob("*/.agent/plans/*.md", p) || crate::ere::glob("*/.claude*/plans/*.md", p))
+    {
         return None;
     }
-    if input.at("hook_event_name").as_str().is_some_and(|e| e != "PreToolUse") {
+    if input
+        .at("hook_event_name")
+        .as_str()
+        .is_some_and(|e| e != "PreToolUse")
+    {
         return None;
     }
     let stem = p.strip_suffix(".md").unwrap_or(p);
-    let fresh = (2..).map(|n| format!("{stem}-{n}.md")).find(|f| !Path::new(f).exists()).unwrap_or_default();
+    let fresh = (2..)
+        .map(|n| format!("{stem}-{n}.md"))
+        .find(|f| !Path::new(f).exists())
+        .unwrap_or_default();
     let Ok(cur) = std::fs::read_to_string(p) else {
         // A Write at a path done items still name (an archived plan) would have dispatch read the new
         // text's phases by the numbers those items landed (planscan::plan_landed).
-        let tilde = p.strip_prefix(&format!("{}/", w.home)).map(|r| format!("~/{r}"));
+        let tilde = p
+            .strip_prefix(&format!("{}/", w.home))
+            .map(|r| format!("~/{r}"));
         let named = tool == "Write" && dir_names(&w.done, p, tilde.as_deref());
         return named.then(|| Said::Deny(format!("plan-standard: done items still name the plan path {p}, so dispatch would read a new plan written there as landing their phases (ar-10607). Write it to {fresh}.")));
     };
@@ -318,7 +442,10 @@ fn dir_names(dir: &Path, path: &str, tilde: Option<&str>) -> bool {
     if agent_core::paths::walk(dir, &|_| true, &mut files).is_err() {
         return false;
     }
-    files.iter().filter_map(|f| std::fs::read_to_string(f).ok()).any(|t| t.contains(path) || tilde.is_some_and(|x| t.contains(x)))
+    files
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(f).ok())
+        .any(|t| t.contains(path) || tilde.is_some_and(|x| t.contains(x)))
 }
 
 /// The text after the edit: Write's content, or Edit's and MultiEdit's replacements applied in order,
@@ -328,9 +455,16 @@ fn applied(cur: &str, tool: &str, ti: &Value) -> Option<String> {
         return ti.at("content").as_str().map(String::from);
     }
     let one = [ti.clone()];
-    let edits = if tool == "MultiEdit" { ti.at("edits").items() } else { &one[..] };
+    let edits = if tool == "MultiEdit" {
+        ti.at("edits").items()
+    } else {
+        &one[..]
+    };
     edits.iter().try_fold(cur.to_string(), |t, e| {
-        let (old, new) = (e.at("old_string").as_str()?, e.at("new_string").as_str().unwrap_or(""));
+        let (old, new) = (
+            e.at("old_string").as_str()?,
+            e.at("new_string").as_str().unwrap_or(""),
+        );
         if old.is_empty() || !t.contains(old) {
             return None;
         }

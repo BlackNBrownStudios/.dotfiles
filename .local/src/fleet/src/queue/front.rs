@@ -13,8 +13,8 @@ use super::addops::die;
 use super::moveverbs::{fatal, kinds, Ends};
 use super::{
     add as addverb, cancelverbs, cli, glue, handoffprune, handverbs, humanwork, lists, moveverbs,
-    planapproved, planstandard, plantick, reads, reopen, restore, returnverbs, rowverbs, setlink, settleafter, setverbs, stats,
-    tagverb, tallies,
+    planapproved, planstandard, plantick, reads, reopen, restore, returnverbs, rowverbs, setlink,
+    settleafter, setverbs, stats, tagverb, tallies,
 };
 use crate::front::Verb;
 

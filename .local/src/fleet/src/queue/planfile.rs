@@ -214,7 +214,10 @@ fn left(counts: &[String; 3]) -> String {
 
 /// The phase a loose row gets on the plan whose epic or items found it, numbered `n`.
 fn loose_phase(row: &Value, n: u64) -> String {
-    let (id, title) = (json::truthy_text(row.at("row")), json::truthy_text(row.at("title")));
+    let (id, title) = (
+        json::truthy_text(row.at("row")),
+        json::truthy_text(row.at("title")),
+    );
     format!("- [ ] P{n} close out {id}: {title} (takes {id}) (independent)")
 }
 
@@ -227,21 +230,35 @@ fn take_loose(plan: &str, rows: &str) -> i32 {
     let mut said = Vec::new();
     let wrote = rewrite(plan, false, |t| {
         let ls: Vec<&str> = t.lines().collect();
-        let head = ls.iter().position(|l| crate::ere::Ere::new("^## Phases([[:space:]]|$)").is_match(l))?;
-        let end = ls[head + 1..].iter().position(|l| l.starts_with("## ")).map_or(ls.len(), |e| head + 1 + e);
-        let at = (head + 1..end).rev().find(|i| !ls[*i].trim().is_empty()).unwrap_or(head);
+        let head = ls
+            .iter()
+            .position(|l| crate::ere::Ere::new("^## Phases([[:space:]]|$)").is_match(l))?;
+        let end = ls[head + 1..]
+            .iter()
+            .position(|l| l.starts_with("## "))
+            .map_or(ls.len(), |e| head + 1 + e);
+        let at = (head + 1..end)
+            .rev()
+            .find(|i| !ls[*i].trim().is_empty())
+            .unwrap_or(head);
         let top = plans::phase_list_text(t)
             .iter()
             .filter_map(|p| {
                 let n = json::truthy_text(p.at("n"));
-                n[..n.bytes().take_while(u8::is_ascii_digit).count()].parse::<u64>().ok()
+                n[..n.bytes().take_while(u8::is_ascii_digit).count()]
+                    .parse::<u64>()
+                    .ok()
             })
             .max()
             .unwrap_or(0);
-        let added: Vec<String> = rows.iter().zip(top + 1..).map(|(r, n)| {
-            said.push(format!("P{n}\t{}", json::truthy_text(r.at("row"))));
-            loose_phase(r, n)
-        }).collect();
+        let added: Vec<String> = rows
+            .iter()
+            .zip(top + 1..)
+            .map(|(r, n)| {
+                said.push(format!("P{n}\t{}", json::truthy_text(r.at("row"))));
+                loose_phase(r, n)
+            })
+            .collect();
         let mut out: Vec<&str> = ls[..=at].to_vec();
         out.extend(added.iter().map(String::as_str));
         out.extend(&ls[at + 1..]);

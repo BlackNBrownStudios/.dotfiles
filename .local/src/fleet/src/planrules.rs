@@ -186,9 +186,8 @@ pub fn one_session(unfenced: &str) -> Option<String> {
 /// The project a phase names first (`P1 (independent) binks: ...`), lowercased: the Epic: rule's
 /// one board per plan.
 pub fn phase_project(ph: &str) -> Option<String> {
-    let re = Ere::new(
-        "^(P[0-9]+[a-z]?[[:space:]]+)?(\\([^)]*\\)[[:space:]]+)?([[:alnum:]._-]+):.*",
-    );
+    let re =
+        Ere::new("^(P[0-9]+[a-z]?[[:space:]]+)?(\\([^)]*\\)[[:space:]]+)?([[:alnum:]._-]+):.*");
     Some(re.group(ph, 3).to_lowercase()).filter(|w| !w.is_empty())
 }
 
@@ -207,9 +206,8 @@ pub fn kept_path_gap(ph: &str, open: &[String]) -> Option<String> {
     const AFTER: &str = "[[:space:]]+((is|are|gets?|being)[[:space:]]+)?(deleted|removed|dropped|retired|gone|goes)";
     let rest = Ere::new("\"[^\"]*\"").replace(&Ere::new("`[^`]*`").replace(ph, "", true), "", true);
     let own = label(ph);
-    let named = Ere::new(
-        "\\([^()]*[^[:alpha:]]for [^,()]+,[[:space:]]*deleted in P[0-9]+[a-z]?\\)",
-    );
+    let named =
+        Ere::new("\\([^()]*[^[:alpha:]]for [^,()]+,[[:space:]]*deleted in P[0-9]+[a-z]?\\)");
     let labels: Vec<String> = open.iter().map(|p| label(p)).collect();
     let at = Ere::new("deleted in (P[0-9]+[a-z]?)\\)$");
     let bad = named
@@ -218,15 +216,22 @@ pub fn kept_path_gap(ph: &str, open: &[String]) -> Option<String> {
         .map(|m| at.group(&m, 1))
         .find(|n| *n == own || !labels.contains(n));
     if let Some(n) = bad {
-        let whose = if n == own { "this phase" } else { "no open phase of this plan" };
+        let whose = if n == own {
+            "this phase"
+        } else {
+            "no open phase of this plan"
+        };
         return Some(format!("phase \"{}\" says its old path is deleted in {n}, which is {whose}: name the open phase that deletes it (planning.md Phases)", cut(ph, 80)));
     }
-    let rest = Ere::new("deleted in P[0-9]+[a-z]?").replace(&named.replace(&rest, "", true), "", true);
+    let rest =
+        Ere::new("deleted in P[0-9]+[a-z]?").replace(&named.replace(&rest, "", true), "", true);
     let gone = Ere::icase(GONE);
-    let kept = Ere::icase(&format!("([[:alnum:]'/-]+[^[:alnum:]]+){{0,3}}{KEEP}({AFTER}|[^[:alpha:]]|$)"))
-        .each(&rest)
-        .into_iter()
-        .find(|m| !gone.is_match(m))?;
+    let kept = Ere::icase(&format!(
+        "([[:alnum:]'/-]+[^[:alnum:]]+){{0,3}}{KEEP}({AFTER}|[^[:alpha:]]|$)"
+    ))
+    .each(&rest)
+    .into_iter()
+    .find(|m| !gone.is_match(m))?;
     let kept = Ere::new("[^[:alnum:]]+$").replace(&kept, "", false);
     (!kept.is_empty()).then(|| format!("phase \"{}\" keeps an old path alive (\"{kept}\"): a phase that replaces something deletes what it replaces, cut per caller or verb (planning.md Phases); if a caller still needs it, name that caller and the open phase that deletes it as (wrapper for <caller>, deleted in P<n>)", cut(ph, 80)))
 }
@@ -328,7 +333,11 @@ pub fn owners_line(text: &str) -> Option<Owners> {
 /// The Owners: rule's gap: a `none:` names its search, a line names something, and each name is a
 /// row key or writer file of the Owners table or a store (`known`, fact-owners names). A plan with
 /// no line has one gap only when its `## Changes` names script-tree code (`touched`).
-pub fn owners_gap(owners: Option<Owners>, known: &[String], touched: Option<&str>) -> Option<String> {
+pub fn owners_gap(
+    owners: Option<Owners>,
+    known: &[String],
+    touched: Option<&str>,
+) -> Option<String> {
     match owners {
         Some(Owners::Unnamed(t)) => (!Ere::new("^none:[[:space:]]+rg[[:space:]]+[^[:space:]]").is_match(&t))
             .then(|| format!("Owners: line says \"{t}\": a none: names the search that found no owner, as \"none: rg <query>\", never free text")),
@@ -346,7 +355,10 @@ pub fn owners_gap(owners: Option<Owners>, known: &[String], touched: Option<&str
 pub fn epic_title_gaps(t: &str) -> (Option<String>, Vec<String>) {
     let sys = Ere::new("^epic\\(([a-z0-9-]+)\\):[[:space:]]*[^[:space:]]").group(t, 1);
     if sys.is_empty() {
-        return (None, vec![format!("epic: new {t} is no epic(<system>): <outcome>")]);
+        return (
+            None,
+            vec![format!("epic: new {t} is no epic(<system>): <outcome>")],
+        );
     }
     let mut gaps = Vec::new();
     if Ere::icase("^epic\\([^)]*\\):.* to standard([[:space:]]+#[^[:space:]]+)*$").is_match(t) {
@@ -366,9 +378,18 @@ pub fn interp(v: &Value) -> String {
 /// One `notes ptask <board> similar --epic --json` hit as a line: `<id> (<owner or kind>, <percent>%)`
 /// and its text, whitespace squeezed, cut at 100 characters (`...` after a cut when `dots`).
 pub fn hit_line(h: &Value, dots: bool) -> String {
-    let owner = h.get("owner").filter(|o| o.truthy()).unwrap_or(h.at("kind"));
-    let pct = h.get("percent").filter(|o| o.truthy()).map_or("0".into(), interp);
-    let raw = h.get("text").filter(|t| t.truthy()).map_or(String::new(), interp);
+    let owner = h
+        .get("owner")
+        .filter(|o| o.truthy())
+        .unwrap_or(h.at("kind"));
+    let pct = h
+        .get("percent")
+        .filter(|o| o.truthy())
+        .map_or("0".into(), interp);
+    let raw = h
+        .get("text")
+        .filter(|t| t.truthy())
+        .map_or(String::new(), interp);
     let text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let said = match text.chars().count() {
         0 => String::new(),
@@ -382,7 +403,11 @@ pub fn hit_line(h: &Value, dots: bool) -> String {
 /// `## Reviewed` does not name, each inline so writing Overlap: needs no lookup.
 pub fn overlap_gap(sim: &[Value], plan: &str, board: &str) -> Option<String> {
     let named = overlap_ids(plan);
-    let short: BTreeSet<&str> = sim.iter().filter_map(|h| h.at("id").as_str()).filter(|i| !i.is_empty()).collect();
+    let short: BTreeSet<&str> = sim
+        .iter()
+        .filter_map(|h| h.at("id").as_str())
+        .filter(|i| !i.is_empty())
+        .collect();
     let missing: Vec<&str> = short.into_iter().filter(|i| !named.contains(*i)).collect();
     if missing.is_empty() {
         return None;
@@ -390,7 +415,11 @@ pub fn overlap_gap(sim: &[Value], plan: &str, board: &str) -> Option<String> {
     let mut seen = BTreeSet::new();
     let rows: Vec<String> = sim
         .iter()
-        .filter(|h| h.at("id").as_str().is_some_and(|i| missing.contains(&i) && seen.insert(i.to_string())))
+        .filter(|h| {
+            h.at("id")
+                .as_str()
+                .is_some_and(|i| missing.contains(&i) && seen.insert(i.to_string()))
+        })
         .map(|h| hit_line(h, true))
         .collect();
     Some(format!("epic: new: Overlap: under ## Reviewed does not name these rows most like it on {board}; give each its id there with why it is other work, or put the one that is this work on the epic: line: {}", rows.join("; ")))
@@ -415,7 +444,11 @@ fn boxes(text: &str) -> Vec<(usize, String, bool)> {
         if inp && item {
             let n = out.len() + 1;
             let found = mark.each(l).into_iter().next();
-            out.push((n, found.unwrap_or_else(|| format!("n{n}")), matches!(b[3], b'x' | b'X')));
+            out.push((
+                n,
+                found.unwrap_or_else(|| format!("n{n}")),
+                matches!(b[3], b'x' | b'X'),
+            ));
         }
     }
     out
@@ -424,7 +457,11 @@ fn boxes(text: &str) -> Vec<(usize, String, bool)> {
 /// The boxes ticked in `cur` that `after` leaves open or gone, `P<place>` each: a ticked box is a
 /// landed phase, so a write over it would have dispatch read the new phase there as landed.
 pub fn reopened(cur: &str, after: &str) -> Vec<String> {
-    let done: BTreeSet<String> = boxes(after).into_iter().filter(|b| b.2).map(|b| b.1).collect();
+    let done: BTreeSet<String> = boxes(after)
+        .into_iter()
+        .filter(|b| b.2)
+        .map(|b| b.1)
+        .collect();
     boxes(cur)
         .into_iter()
         .filter(|b| b.2 && !done.contains(&b.1))

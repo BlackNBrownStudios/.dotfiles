@@ -11,6 +11,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init
   BIN="$REPO_ROOT/.local/bin/store-sync"
+  export AQ_REAL="$REPO_ROOT/.local/bin/agent-queue"   # the stubs below pass store ops to it
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
   export STORE_SYNC_SSH_KEY=/nonexistent
   ORIGIN="$SANDBOX/origin.git"
@@ -40,6 +41,12 @@ add_rows() {
   awk -v rows="$f.rows" '{ print } /^  its note$/ { while ((getline l < rows) > 0) print l }' "$f" > "$f.n" && mv "$f.n" "$f" && rm -f "$f.rows"
 }
 
+# A stub agent-queue on PATH running <body>, its store ops the real binary's (renumber's plan-row-follow).
+aq_stub() {
+  mkdir -p "$SANDBOX/bin"
+  printf '#!/usr/bin/env bash\n[ "$1" != store ] || exec "$AQ_REAL" "$@"\n%s\n' "$1" > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+}
 origin_file() { git -C "$ORIGIN" show "master:$1"; }
 
 @test "two hosts that each took ar-6819 and ar-6820 sync clean: the local rows are renumbered with their #after refs" {
@@ -335,6 +342,7 @@ consume_vs_append() {
   cat > "$SANDBOX/bin/agent-queue" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
+  store) exec "$AQ_REAL" "$@" ;;
   list) printf '%s\n' '{"slug":"a-item","row":"agent-runtime:ar-6819","task":"canary ascii install windows readme"}' \
     '{"slug":"b-item","row":"agent-runtime:ar-6819","task":"land orphaned private pull request\nmore"}' \
     '{"slug":"other","row":"agent-runtime:ar-6818","after":"zero ar-6819","task":"base row"}' ;;
@@ -373,8 +381,7 @@ STUB
 @test "a renumbered epic's plan names the new id on its epic: line, and another plan on the old id stays" {
   sync_on b >/dev/null
   mkdir -p "$SANDBOX/bin"
-  printf '#!/usr/bin/env bash\n:\n' > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
+  aq_stub ':'
   local plans="$SANDBOX/home-b/.agent/plans"
   mkdir -p "$plans/_live" "$plans/agent-runtime"
   printf '# kblab\n\nepic: ar-6819 (one front command)\n\n```\nepic: ar-6819\n```\n\n## Phases\n\n- [ ] P1 one\n' > "$plans/_live/kblab-front.md"
@@ -402,8 +409,7 @@ STUB
 @test "a renumbered phase row's plan names the new id on that phase's line, and another plan on the old id stays" {
   sync_on b >/dev/null
   mkdir -p "$SANDBOX/bin"
-  printf '#!/usr/bin/env bash\n:\n' > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
+  aq_stub ':'
   local plans="$SANDBOX/home-b/.agent/plans"
   mkdir -p "$plans/_live"
   printf '# front\n\nepic: ar-6810\n\n## Phases\n\n- [ ] P1 one <!-- row:ar-6818 -->\n- [ ] P2 two <!-- row:ar-6819 -->\n' > "$plans/_live/kblab-front.md"
@@ -426,8 +432,7 @@ STUB
 @test "a renumbered phase row's plan follows under an upper-case name, and a brief whose path names no plan file fails no follow" {
   sync_on b >/dev/null
   mkdir -p "$SANDBOX/bin"
-  printf '#!/usr/bin/env bash\n:\n' > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
+  aq_stub ':'
   local plans="$SANDBOX/home-b/.agent/plans" log="$SANDBOX/home-b/.local/state/notes-sync/sync.log"
   mkdir -p "$plans/_live"
   printf '# wp\n\n## Phases\n\n- [ ] P2 two <!-- row:ar-6819 -->\n' > "$plans/_live/WP1.md"
@@ -447,8 +452,7 @@ STUB
 @test "two hosts' phases of one plan on one id each keep their own row, a phase's taken row follows, and a line like neither row is said" {
   sync_on b >/dev/null
   mkdir -p "$SANDBOX/bin"
-  printf '#!/usr/bin/env bash\n:\n' > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
+  aq_stub ':'
   local plans="$SANDBOX/home-b/.agent/plans" log="$SANDBOX/home-b/.local/state/notes-sync/sync.log"
   mkdir -p "$plans/_live"
   printf '# front\n\n## Phases\n\n- [ ] P2 two <!-- row:ar-6819 -->\n- [ ] P3 three <!-- row:ar-6819 -->\n' > "$plans/_live/front.md"
@@ -483,8 +487,7 @@ STUB
 @test "a renumber followed again moves no line the first run left as unsure" {
   sync_on b >/dev/null
   mkdir -p "$SANDBOX/bin"
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
+  aq_stub 'exit 1'
   local plans="$SANDBOX/home-b/.agent/plans" log="$SANDBOX/home-b/.local/state/notes-sync/sync.log" n
   mkdir -p "$plans/_live"
   printf '# host\n\n## Phases\n\n- [ ] P1 fix the clock <!-- row:ar-6819 -->\n' > "$plans/_live/host.md"
