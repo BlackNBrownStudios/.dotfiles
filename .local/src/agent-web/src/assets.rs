@@ -856,16 +856,23 @@ mod tests {
             ("ui.js", "TILE_WORD", format!("{{ {} }}", tile_words())),
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
             ("triage.js", "TRI_EVENT_KINDS", format!("[{review_kinds}]")),
-            (
-                "lanes.js",
-                "LANES_PRE",
-                format!("\"{}\"", crate::agent_lanes::LANES_PRE),
-            ),
         ]
         .into_iter()
+        .chain(pre_consts())
         .chain(view_keys())
         .map(|(file, name, body)| (file, name, format!("const {name} = {body};")))
         .collect()
+    }
+
+    /// One table's view-key prefix a script names as a string constant.
+    fn pre_consts() -> impl Iterator<Item = (&'static str, &'static str, String)> {
+        [
+            ("ci.js", "TESTS_PRE", hub_core::infra::page::suites::PRE),
+            ("ci.js", "QTN_PRE", hub_core::infra::page::quarantine::PRE),
+            ("lanes.js", "LANES_PRE", crate::agent_lanes::LANES_PRE),
+        ]
+        .into_iter()
+        .map(|(file, name, pre)| (file, name, format!("\"{pre}\"")))
     }
 
     /// The pages' table-name -> view-key prefix maps, each written once beside its route.
@@ -1251,8 +1258,7 @@ mod tests {
 
     #[test]
     fn each_script_loads_once_and_page_js_before_the_tabs_that_register_its_controls() {
-        // A script listed twice redeclares its top-level consts and throws on every page; alerts.js
-        // adds to page.js's VIEW_CTL at load, so page.js comes first.
+        // A script listed twice redeclares its top-level consts; control registrations need VIEW_CTL.
         let srcs: Vec<&str> = INDEX
             .split("<script src=\"")
             .skip(1)
@@ -1267,7 +1273,9 @@ mod tests {
                 .position(|x| x.ends_with(s))
                 .unwrap_or_else(|| panic!("{s} not loaded"))
         };
-        assert!(at("/page.js") < at("/alerts.js"));
+        for script in ["/alerts.js", "/triage.js"] {
+            assert!(at("/page.js") < at(script), "page.js must precede {script}");
+        }
     }
 
     #[test]

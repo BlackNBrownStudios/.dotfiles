@@ -392,9 +392,9 @@ fn stop_gone_unit(path: &str) {
     stop.args(["--user", "stop", &unit])
         .stderr(std::process::Stdio::null());
     if crate::status(&mut stop).is_ok_and(|s| s.success()) {
-        let dir = format!("{}/gone-units", runtime_dir());
+        let dir = crate::runtime_dir().join("gone-units");
         if fs::create_dir_all(&dir).is_ok() {
-            let _ = fs::write(format!("{dir}/{unit}"), "");
+            let _ = fs::write(dir.join(&unit), "");
         }
         println!("  stopped {unit}, its unit file is gone");
     } else {
@@ -402,15 +402,6 @@ fn stop_gone_unit(path: &str) {
             "{unit} lost its unit file and could not be stopped: systemctl --user stop {unit}"
         );
     }
-}
-
-/// `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}`.
-fn runtime_dir() -> String {
-    crate::env_set("XDG_RUNTIME_DIR").unwrap_or_else(|| {
-        use std::os::unix::fs::MetadataExt;
-        let uid = fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0);
-        format!("/run/user/{uid}")
-    })
 }
 
 /// Where each untracked entry under ~/<lp> goes when the fold is undone.

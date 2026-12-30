@@ -35,6 +35,19 @@ pub struct Head {
     pub fold: Option<Fold>,
 }
 
+impl Head {
+    /// A head with its name, tone and line (an empty line is none), uncounted and with no fold.
+    pub fn new(name: &str, tone: Tone, says: Option<&str>) -> Head {
+        Head {
+            name: Shown::title(name),
+            count: None,
+            tone,
+            says: says.filter(|s| !s.is_empty()).map(Shown::note_kept),
+            fold: None,
+        }
+    }
+}
+
 /// A fold's key (the web keeps its state under it), the terminal key that opens or shuts it (a
 /// fold with none draws open there), and whether a phone starts it shut.
 #[derive(Serialize, Debug, Clone, Copy, Default)]
@@ -190,9 +203,25 @@ pub struct Ctl {
     /// The board row a backlog row's verbs write (Start, Sooner, Later, Priority, Drop).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub board: Option<BoardAt>,
+    /// Drawn before the cell's value: a row's tick box, so the boxes line up.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lead: bool,
+    /// The inbox line's triage verbs, worded and enabled by its shared description.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub intake: Vec<IntakeVerb>,
     /// A flag's switch: the value a click commits, and whether it asks first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flip: Option<Flip>,
+}
+
+/// A triage control; the hubs supply its form and action-table execution.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct IntakeVerb {
+    pub key: &'static str,
+    pub label: &'static str,
+    /// Why it cannot run now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub off: Option<Shown>,
 }
 
 /// A flag switch's value to commit (`to`), and whether the flag guards auth or compliance, so the
@@ -233,6 +262,8 @@ impl Ctl {
             count: None,
             hold: None,
             board: None,
+            lead: false,
+            intake: vec![],
             flip: None,
         }
     }
@@ -344,7 +375,9 @@ pub struct Table {
 /// (0: none) and the cap it grows to by half of each column a wider terminal adds (0: fixed),
 /// the least width it keeps when it takes the room the others leave (0: it does not), and when it
 /// drops as the terminal narrows (lower stays longer; 0 never drops). The web wraps a column that
-/// takes the room left, so it is sent; the widths are the terminal's alone.
+/// takes the room left, so it is sent; the widths are the terminal's alone. A named column is
+/// worded with its header on a phone card ("failed 2"), where a bare count would not say what it
+/// counts.
 #[derive(Serialize, Debug, Clone, Copy, Default)]
 pub struct Col {
     pub key: &'static str,
@@ -359,6 +392,8 @@ pub struct Col {
     pub flex: usize,
     #[serde(skip)]
     pub drop: u8,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub named: bool,
     /// A state word: the web draws it as ui.md rule 4's soft pill, the terminal as its toned word.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pill: bool,
@@ -382,6 +417,14 @@ impl Col {
     /// Capped at `cap` on 80 columns, growing to `grow` on a wider terminal.
     pub fn grows(self, cap: usize, grow: usize) -> Col {
         Col { cap, grow, ..self }
+    }
+
+    /// Worded with its header on a phone card.
+    pub fn named(self) -> Col {
+        Col {
+            named: true,
+            ..self
+        }
     }
 
     /// A state word, drawn as a pill on the web.
