@@ -77,7 +77,8 @@ fn a_github_view_prints_jq_and_tells_a_lost_pr_from_an_unread_one() {
         "GraphQL: Could not resolve to a Repository with the name 'o/r'.\n",
     )
     .on("gh pr view 4 ", 1, "", "HTTP 502\n");
-    let view = |n: &str| call(&["view", &format!("o/r#{n}"), "", "state", ".state"], &sys);
+    // verb, not call: under a held script call answers `agent-core forge` itself; this runs the verb, its gh scripted.
+    let view = |n: &str| verb(&["view", &format!("o/r#{n}"), "", "state", ".state"], &sys);
     let one = view("1");
     assert_eq!(
         (one.code, one.out.as_str(), one.err.as_str()),
