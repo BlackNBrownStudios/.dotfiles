@@ -170,6 +170,7 @@ pub fn section(r: &Review, approved: &BTreeSet<String>, now: i64) -> Section {
 
 /// Each line's triage verbs in display order. A disabled inbox still permits editing and dropping.
 pub fn controls(l: &Line) -> Vec<IntakeVerb> {
+    let why = unkept(l);
     let mut out: Vec<_> = [
         ("file", "File as..."),
         ("dup", "Dup of..."),
@@ -180,14 +181,14 @@ pub fn controls(l: &Line) -> Vec<IntakeVerb> {
     .map(|(key, label)| IntakeVerb {
         key,
         label,
-        off: unkept(l),
+        off: why.clone(),
     })
     .collect();
     if l.owner.is_none() {
         out.push(IntakeVerb {
             key: "move",
             label: "Move to...",
-            off: unkept(l).filter(|_| l.off),
+            off: why.filter(|_| l.off),
         });
     }
     out.extend(
