@@ -84,7 +84,7 @@ impl Feed {
     pub fn split_waits(&mut self) {
         let mut under: std::collections::HashMap<(String, String), Vec<String>> =
             std::collections::HashMap::new();
-        for r in &self.rows {
+        for r in self.rows.iter().filter(|r| r.state != "done") {
             let Some(id) = r.id.as_deref() else { continue };
             let at = r.waits_on().unwrap_or_else(|| r.state_word().to_string());
             for e in r.tags.iter().filter_map(|t| t.strip_prefix("of/")) {

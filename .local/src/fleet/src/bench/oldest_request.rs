@@ -54,8 +54,9 @@ fn aged_by<'a>(
         return Ok(None);
     }
     let mut dated = Vec::new();
+    // a child's since is the child's own: one that is not a day leaves it out, never the request
     for k in kids {
-        if let Some(day) = day_of(k)? {
+        if let Ok(Some(day)) = day_of(k) {
             dated.push((day, k));
         }
     }
@@ -191,6 +192,7 @@ mod tests {
             split(&[
                 row("k1", "2026-12-06", r#","parent":"z""#),
                 row("k2", "", r#","parent":"a""#),
+                r#"{"id":"k3","parent":"a","state":"open","since":5}"#.to_string(),
             ]),
             r#"{"project":"p","id":"a","since":"2026-11-01","h":900}"#
         );

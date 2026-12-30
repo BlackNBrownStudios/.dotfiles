@@ -234,6 +234,11 @@ fn a_split_row_names_each_open_row_under_it_and_what_that_waits_on() {
                 grouped(ON_HUMAN, "ask", "wf0AXZ"),
             ),
             row("bk-316", &["of/AR-3014"], grouped(STARTED, "", "")),
+            // a closed row under it is not where its work is
+            Row {
+                state: "done".into(),
+                ..row("bk-317", &["of/ar-3014"], grouped(NEXT, "", ""))
+            },
             // another profile's row with the same parent id is not under it
             Row {
                 profile: "home".into(),
@@ -250,8 +255,8 @@ fn a_split_row_names_each_open_row_under_it_and_what_that_waits_on() {
         f.rows[0].when(),
         "closing with child rows: bk-315 waiting on your answer: wf0AXZ; bk-316 started"
     );
-    assert_eq!(f.rows[4].when(), "waiting on another row: ar-12");
-    assert_eq!(f.rows[4].split, None);
+    assert_eq!(f.rows[5].when(), "waiting on another row: ar-12");
+    assert_eq!(f.rows[5].split, None);
     // negative control: with nothing open under it, the row says only its reason
     f.rows.truncate(1);
     f.split_waits();
