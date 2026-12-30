@@ -50,14 +50,23 @@ pub fn pre(name: &str) -> &'static str {
 }
 
 /// Table `name`'s rows under the view its prefixed keys in `q` ask for, at its page of
-/// `page_rows("releases/<name>")` (the terminal's `q` is empty: the first page, unfiltered).
+/// `page_rows("releases/<name>")`, or every row where `q` holds [`EVERY`]. The terminal's app page
+/// passes an empty `q`: the first page, unfiltered.
 pub fn cut<'r, R: table::Row>(
     rows: &'r [R],
     q: &HashMap<String, String>,
     name: &str,
 ) -> (Vec<&'r R>, Summary) {
-    Keys::of(q, pre(name)).shown_page(rows, page_rows(&format!("releases/{name}")))
+    let per = if q.contains_key(EVERY) {
+        usize::MAX
+    } else {
+        page_rows(&format!("releases/{name}"))
+    };
+    Keys::of(q, pre(name)).shown_page(rows, per)
 }
+
+/// The key that asks for a table whole: the terminal's version and release pages have no pager.
+pub const EVERY: &str = "every";
 
 /// The search box's hint.
 pub const HINT: &str = "search, or stage:alpha channel:prod status:drift";

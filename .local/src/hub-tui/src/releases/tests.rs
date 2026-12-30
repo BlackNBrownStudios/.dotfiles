@@ -482,11 +482,13 @@ fn version_page(w: usize) -> String {
             page: Some(hub_core::release_page::Page {
                 project: "an-app-with-a-rather-long-name".into(),
                 tag: "v0.5.4-an-app-with-a-rather-long-name3".into(),
-                cuts: vec![hub_core::release_page::Cut {
-                    app: "an-app-with-a-rather-long-name".into(),
-                    tag: "v0.5.4-an-app-with-a-rather-long-name3".into(),
-                    ..Default::default()
-                }],
+                cuts: (1..=60)
+                    .map(|n| hub_core::release_page::Cut {
+                        app: "an-app-with-a-rather-long-name".into(),
+                        tag: format!("v0.5.4-t{n}."),
+                        ..Default::default()
+                    })
+                    .collect(),
                 ..Default::default()
             }),
             ..Default::default()
@@ -515,6 +517,12 @@ fn a_long_title_never_hides_the_names_on_a_version_page() {
         assert!(
             s.lines().all(|l| l.chars().count() <= w),
             "a line runs past {w}: {s}"
+        );
+        let cuts = (1..=60).filter(|n| s.contains(&format!("v0.5.4-t{n}.")));
+        assert_eq!(
+            cuts.count(),
+            60,
+            "the pane has no pager, so none is left out"
         );
     }
 }

@@ -645,8 +645,15 @@ test("a version's page draws its sections, its rows and apps tables with their o
   assert.match(b, /<div data-tbl="rv">/, "the rows are a table with their own view keys");
   assert.match(b, /<a href="#flow\/ar-10">agent-28<\/a>/, "the assignee opens its queue item");
   assert.match(b, /notes: slow/, "a read error shows, the rest still draws");
+  // Each of its lists reads under the view its own keys ask for.
+  run("st.views.releases = 'rvs=open&ras=red&rks=red'");
+  asked.length = 0;
+  run("TABS.releases").show();
+  await settled();
+  const read = asked.find((u) => u.startsWith("/api/releases/version"));
+  for (const k of ["rvs=open", "ras=red", "rks=red"]) assert.ok(read?.includes(k), `${k} is not sent: ${read}`);
   verpage = {};
-  run("st.page = ''");
+  run("st.page = ''; st.views.releases = ''");
 });
 
 test("a legacy release's neutral level reads muted, apart from ok and from attention", () => {

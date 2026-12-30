@@ -1315,6 +1315,7 @@ fn work_read_in_line_draws_its_rows() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut a = log_app(tx);
     a.runner = Arc::new(Done);
+    a.files.daylog = "/nonexistent".into();
     a.read_work_now();
     let s = screen(&mut a, 160, 60);
     assert!(

@@ -407,7 +407,7 @@ const REL_READS = {
   "/api/releases/app": { path: () => (relPage() && !relVer() ? relUrl("/api/releases/app", new URLSearchParams({ app: relApp() }), "incidents") : null), into: () => apst },
   "/api/releases/release": { path: () => (relVer() ? relUrl("/api/releases/release", new URLSearchParams({ app: relApp(), version: relVer() }), "cuts") : null), into: () => rlst },
   "/api/releases/version": {
-    path: () => { const [project, version] = relVersionOf(); return version ? relUrl("/api/releases/version", new URLSearchParams({ project, version }), "rows", "apps") : null; },
+    path: () => { const [project, version] = relVersionOf(); return version ? relUrl("/api/releases/version", new URLSearchParams({ project, version }), "rows", "apps", "cuts") : null; },
     into: () => vrst,
   },
   "/api/releases/changelog": { path: relClPath, into: () => relcl },
