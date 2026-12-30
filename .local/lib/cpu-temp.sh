@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# cpu-temp.sh - the one CPU temperature reader, sourced by fleet-assess and boot-cause.
+# cpu-temp.sh - the one CPU temperature reader, sourced by fleet-assess; boot-cause (fleet checks::boot_cause) has its Rust twin, and the fleet build embeds FLEET_HOT_TCTL from here.
 #
 # read_tctl -> Tctl from the k10temp hwmon (AMD), else the hottest thermal zone, else "-", in C to one
 # decimal. An AMD desktop has no thermal zones, only hwmon: a zone-only reader saw 0 C on every

@@ -12,7 +12,7 @@
     "asks": {"writers": [".local/src/fleet/src/ask/post.rs", ".local/src/fleet/src/store/set.rs"], "holds": "agent asks, one markdown file each, per project"},
     "audit": {"writer": ".local/src/agent-core/src/audit.rs", "holds": "the operator action audit log"},
     "bench": {"writers": [".local/src/fleet-bench/fleet-bench", ".local/src/fleet/src/bench/native/sample_run.rs", ".local/src/fleet/src/bench_store/mod.rs", ".local/src/fleet/src/bench/native/chain_verbs.rs", ".local/src/fleet/src/bench/progress.rs", "private:.local/bin/agentctl-project-index", ".local/src/fleet/src/docs_cleanup/bench.rs"], "holds": "fleet-bench samples, scores and doctor record, and the docs-cleanup nightly counts and copy-stock scan (stock.last)"},
-    "boots": {"writer": ".local/bin/boot-cause", "holds": "each host's boot-cause records"},
+    "boots": {"writer": ".local/src/fleet/src/checks/boot_cause.rs", "holds": "each host's boot-cause records"},
     "budget": {"writer": ".local/src/fleet/src/usage/budget/mod.rs", "holds": "budget.json, this month's cash by bill, written by the fleet-budget runner on the tools lease holder (the aws and doctl logins) and read on every machine, made on use", "lazy": true},
     "comms": {"writer": ".local/bin/comms-lint", "holds": "comms-lint KPI snapshots"},
     "compact": {"writer": ".config/shared-hooks/compact-prep.sh", "holds": "this machine's pending-compaction markers"},
@@ -51,7 +51,7 @@
     "spin-down": {"writers": [".local/src/tmux/wind-down.sh", ".claude/hooks/stop-post.d/95-wind-down.sh"], "holds": "this machine's spin-down requests, fired markers and fire.log"},
     "telemetry": {"writers": ["private:.local/bin/agentctl-worktree-gc", "private:.local/bin/agentctl-log-rotate"], "holds": "worktree-gc logs"},
     "token-usage": {"writer": ".local/src/fleet/src/usage/tokens/snapshot.rs", "holds": "nightly token-usage snapshots, one a day"},
-    "unit-exits": {"writer": ".local/bin/agent-web-exit", "holds": "each start and stop of a watched user unit with its cause, one JSONL a unit, synced so any machine reads the lease holder's", "lazy": true},
+    "unit-exits": {"writer": ".local/src/fleet/src/checks/agent_web_exit.rs", "holds": "each start and stop of a watched user unit with its cause, one JSONL a unit, synced so any machine reads the lease holder's", "lazy": true},
     "watch-requests": {"writer": "private:.local/src/watch-companion-loop/lease.sh", "holds": "a peer's Sentinel verb request and the holder's answer, one .req and .res per id", "lazy": true},
     "watches": {"writers": ["private:.local/bin/watch-companion-loop", "private:.local/src/watch-companion-loop/pause.sh", "skill:sentinel", "skill:night-shift"], "holds": "Sentinel watch manifests"},
     "wt": {"writer": ".local/src/tmux/lib/worktree-done.sh", "holds": "the worktree done and reap log"}

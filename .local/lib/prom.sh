@@ -44,9 +44,6 @@ _prom_core() {
 # PROM_TIMEOUT: the board waits 10s; a bar module sets less, so a dead endpoint cannot stall the bar.
 prom_q() { _prom_core q "$@"; }
 
-# prom_range <promql> <start> <end> <step> -> a range query's JSON (epochs, step in seconds).
-prom_range() { _prom_core range "$@"; }
-
 # prom_dur <seconds> -> 45s, 36m, 2h28m, 3d4h; - for anything that is not a number.
 prom_dur() { _prom_core dur "$1"; }
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: telemetry

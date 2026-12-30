@@ -97,6 +97,20 @@ pub fn local_minute(t: i64) -> String {
     iso(t, true)[..16].to_string()
 }
 
+/// `date -d @t '+%F %T %Z'`: local, with the zone's abbreviation (`PST`), as boot-cause records a death.
+pub fn local_zoned(t: i64) -> String {
+    let tm = broken_down(t, true);
+    let zone = if tm.zone.is_null() {
+        String::new()
+    } else {
+        // SAFETY: localtime_r points zone at a NUL-terminated name in libc's static tzname storage.
+        unsafe { std::ffi::CStr::from_ptr(tm.zone) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    format!("{} {zone}", iso(t, true).replace('T', " "))
+}
+
 /// `date +%Y%m%d-%H%M%S` for `t`, in the local zone: the stamp an item's file name opens with.
 pub fn local_stamp(t: i64) -> String {
     iso(t, true).replace(['-', ':'], "").replace('T', "-")

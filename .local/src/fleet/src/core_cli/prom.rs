@@ -3,7 +3,6 @@
 //! else `~/.config/command-center/env`.
 //!
 //! - `q QUERY [EPOCH]`: an instant query's JSON from Prometheus
-//! - `range QUERY START END STEP`: a range query's JSON
 //! - `dur SECONDS`: 45s, 36m, 2h28m, 3d4h; `-` for anything that is not a number (no newline)
 //!
 //! A query prints its JSON with no newline and exits 0, or prints nothing and exits 1 when the
@@ -29,7 +28,6 @@ pub fn run(args: &[String]) -> i32 {
     match a.as_slice() {
         ["q", query] => answer(prom::q(query, None)),
         ["q", query, at] => answer(prom::q(query, Some(at))),
-        ["range", query, start, end, step] => answer(prom::range(query, start, end, step)),
         ["dur", secs] => out(&agent_core::fmt::dur_text(secs)),
         [verb, ..] => usage(&format!("prom: unknown verb or wrong arguments '{verb}'")),
         [] => usage("prom: no verb"),
