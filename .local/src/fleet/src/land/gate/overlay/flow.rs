@@ -892,9 +892,15 @@ if [ ! -L "$core" ] && [ "$("$top/.local/bin/agent-core" settings get x)" = "cor
     g(public, &["commit", "-qm", "the suite runs agent-core"]);
 }
 
-/// No tests.yml run on the head kept a fleet-bin artifact, so the gate builds here.
+/// No tests.yml run on the head kept a fleet-bin artifact, so the gate builds here, the rust-builds hold free.
 fn no_ci(s: &Script) {
     s.on("actions/workflows/tests.yml", 1, "", "HTTP 404");
+    builds_free(s);
+}
+
+/// The rust-builds hold is free for the item.
+fn builds_free(s: &Script) {
+    s.on("grant-names", 1, "", "").ok("check rust-builds", "");
 }
 
 impl Fx {
@@ -949,9 +955,16 @@ fn ci_build(f: &Fx, s: &Script, fleet: Option<&str>) {
         || g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]),
         str::to_string,
     );
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
-    s.effect("run download 11 ", move |args| {
+    ci_run_on(s, &head, "11", fleet);
+    s.on("actions/workflows/tests.yml", 1, "", "HTTP 404");
+    builds_free(s);
+}
+
+/// tests.yml run ID on SHA kept a fleet-bin artifact built from FLEET, the git id of `.local/src/fleet`.
+fn ci_run_on(s: &Script, sha: &str, id: &str, fleet: String) {
+    s.ok(&format!("runs?head_sha={sha}"), id);
+    s.ok(&format!("runs/{id}/artifacts"), "5");
+    s.effect(&format!("run download {id} "), move |args| {
         let d = args.last().unwrap();
         exe(&format!("{d}/agent-core"), "#!/bin/sh\necho core \"$@\"\n");
         let ids = format!(
@@ -998,6 +1011,77 @@ fn a_ci_build_of_other_inputs_is_never_taken_the_gate_builds_here_saying_why() {
     );
     assert!(said.contains(&format!(", CI built {zeros}")), "{said}");
     assert_eq!(f.builds().len(), 1);
+}
+
+#[test]
+fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merged_trees_and_builds_nothing(
+) {
+    // ar-12467: #7631, #7639 and #7644 built the merged tree here under the rust-builds hold, since it has no run of
+    // its own and the head's run built the head with an older base.
+    let mut f = Fx::new("ov-ci-merged");
+    core_head(&f);
+    let public = f.public.clone();
+    g(&public, &["checkout", "-q", "main"]);
+    put(
+        &format!("{public}/.local/src/fleet/Cargo.toml"),
+        "[package]\n",
+    );
+    put(&format!("{public}/other"), "main moves\n");
+    g(&public, &["add", "-A"]);
+    g(&public, &["commit", "-qm", "main moves"]);
+    g(&public, &["push", "-q", "origin", "main"]);
+    g(&public, &["checkout", "-q", "pr-42"]);
+    g(&public, &["fetch", "-q", "origin"]);
+    let (base, head) = (
+        g(&public, &["rev-parse", "origin/main"]),
+        g(&public, &["rev-parse", "HEAD"]),
+    );
+    let fleet = g(&public, &["rev-parse", "origin/main:.local/src/fleet"]);
+    let s = script();
+    ci_run_on(&s, &base, "12", fleet);
+    ci_run_on(&s, &head, "11", "0".repeat(40));
+    s.on("actions/workflows/tests.yml", 1, "", "HTTP 404");
+    let said = f.passed();
+    assert!(said.contains("is behind origin/main"), "{said}");
+    assert_eq!(
+        said.matches("is tests.yml run 12's build of the same inputs, so it builds nothing here")
+            .count(),
+        2,
+        "{said}"
+    );
+    assert!(!said.contains("builds here"), "{said}");
+    assert!(f.builds().is_empty());
+    assert_eq!(s.count("run download 11 "), 0);
+}
+
+#[test]
+fn with_no_ci_build_that_fits_under_the_rust_builds_hold_the_gate_is_refused_to_re_run_and_starts_no_build(
+) {
+    // ar-12467
+    let mut f = Fx::new("ov-ci-held");
+    core_head(&f);
+    let s = script();
+    s.on("actions/workflows/tests.yml", 1, "", "HTTP 404");
+    s.on("grant-names", 1, "", "").on(
+        "check rust-builds",
+        1,
+        "",
+        "held: rust-builds since 2026-12-30T09:27:07-0800 by human",
+    );
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let why = f.refused();
+    assert!(
+        why.contains(&format!(
+            "overlay: agent-core at {} was not built here while rust-builds since 2026-12-30T09:27:07-0800 by human (no CI build fits: no tests.yml run on ",
+            short(&head)
+        )),
+        "{why}"
+    );
+    assert!(
+        why.contains("nothing touched: re-run once it is released, or put hc-x behind it (agent-queue requeue hc-x --hold rust-builds)"),
+        "{why}"
+    );
+    assert!(f.builds().is_empty());
 }
 
 #[test]

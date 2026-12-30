@@ -573,7 +573,7 @@ pub(super) fn filing_texts(
         .iter()
         .map(|t| without_origin(&md::without_agent_tag(&md::without_comments(t))))
         .map(|t| match owner {
-            Some(o) if crate::agent_sheet::owner_words(&t).is_empty() => {
+            Some(o) if agent_core::rows::owner_words(&t).is_empty() => {
                 md::add_tag(&t, &o.owner_tag())
             }
             _ => t,
@@ -744,7 +744,7 @@ pub(super) fn new_rows(
         let typed = md::one_priority(&format!("- [ ] {}", text.trim()));
         let typed = crate::reasons::priced(&typed)?;
         crate::reasons::refuse_bad("", &typed)?;
-        crate::at_gate::refuse_unread("", &typed)?;
+        crate::split_phase::refuse_row_text(&typed)?;
         projects::refuse_retired_tag("", &typed)?;
         let typed = relinked_row(&ix, typed);
         let mut line = md::stamp_line(&typed, today, today);
