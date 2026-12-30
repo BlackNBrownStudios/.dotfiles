@@ -199,7 +199,7 @@ load 'main'
   grep -q 'chore(stage): meet the $TARGET stage standard' "$BATS_TEST_DIRNAME/../../../.local/bin/project-stage-check"
 }
 
-@test "candidates: a worker with no projects or only_tag is unlimited by them" {
+@test "candidates: a worker with no lane is limited by none" {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   row game agent 'one' "- [ ] one $T"

@@ -1,4 +1,4 @@
-//! `covered`: the projects whose agent rows an untagged worker takes, one a line. inbox-triage's
+//! `covered`: the projects whose agent rows a worker takes, one a line. inbox-triage's
 //! lane rule reads it, so a line for one of them is filed where the worker reads. It also says why a
 //! project's rows are not listed, which row-state reads.
 
