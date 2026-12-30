@@ -72,7 +72,7 @@ SS
   export MAIN_CACHE MAIN_STALE_HOURS FLEET_IDLE_MIN FLEET_SHELL_STALE_MIN
   # Shared libs whose functions some tests call themselves
   local lib
-  for lib in origin-repo pr-ci agent-merge-proof fleet-worker-panel plan-phases; do
+  for lib in origin-repo pr-ci agent-merge-proof fleet-worker-panel; do
     source_untraced "$REPO_ROOT/.local/lib/$lib.sh"
   done
 }

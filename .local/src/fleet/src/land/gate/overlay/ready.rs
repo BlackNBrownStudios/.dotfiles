@@ -1,0 +1,197 @@
+//! A public head and the item's private PR that each need the other (a fact checked both ways) land back to back, the
+//! public one first, so the public one lands only while the private one can follow at once: its protected files have
+//! the human's yes and its own checks are green. Why: public #7484 merged on the both-ways pass while its private half,
+//! dotfiles-private#801, waited on the human's yes to factory.json, so private main stayed red and every private push
+//! waited behind it (2026-12-29, ar-12342). The protected-file op and its consent store are called, not copied.
+
+use super::{die, fail, git, Gate, Trees};
+use crate::json::{self, Value};
+use crate::land::gate::ctx::last;
+use crate::land::gate::validate::{protected_list, HUMANS_TURN};
+use crate::land::plumb::{lastline, origin_url};
+use crate::pr_ci::{Checks, Settings};
+use agent_core::forge::remote::url_host;
+
+/// The private workflow that runs the public queue doc job. Its checks on the private PR read public main, which lacks
+/// the head until it lands, so they are red by design; the gate's own run of those suites with the pair stands for them.
+const QUEUE_DOC: &str = ".forgejo/workflows/queue-doc.yml";
+
+/// The ref private main is placed at in the gate's private clone, so the protected-file op reads `overlay/main`.
+const MAIN_REF: &str = "refs/remotes/overlay/main";
+
+/// Whether PPR (`OWNER/REPO#N`, on the private checkout's origin forge), whose own head is HEAD, can land now on private
+/// MAIN. PR is the public PR, for the refusal.
+pub(super) fn ready(t: &Trees, pr: &str, ppr: &str, (head, main): (&str, &str)) -> Gate {
+    let (of, n) = ppr.rsplit_once('#').unwrap_or((ppr, ""));
+    let host = origin_url(&t.conf.private).map_or_else(String::new, |u| url_host(&u));
+    let fj = format!("{host}/{of}");
+    let them = [n, of, fj.as_str(), ppr];
+    let why = match protected(t, them, head, main)? {
+        Some(why) => why,
+        None => match checks(t, them, head)? {
+            Some(why) => why,
+            None => return Ok(()),
+        },
+    };
+    // gate: al-overlay-gate
+    die(format!("overlay: #{pr} and {ppr} each need the other (a fact checked both ways), so #{pr} lands only when {ppr} can land right after it, and it cannot now: {why}; once it can, re-run this landing"))
+}
+
+/// Why THEM (its PR flags) cannot merge on its protected files, None when none changed or the human approved: the
+/// protected-file op at HEAD in the gate's clone, against MAIN, the change its own landing reads and asks about.
+// gate: none
+fn protected(t: &Trees, them: [&str; 4], head: &str, main: &str) -> Gate<Option<String>> {
+    let rows = t.path("priv");
+    git(&["-C", &rows, "checkout", "-qf", "--detach", head])
+        .and_then(|_| git(&["-C", &rows, "update-ref", MAIN_REF, main]))
+        // gate: none
+        .or_else(|e| {
+            fail(
+                "overlay",
+                format!("placing {}'s head in the gate's clone: {e}", them[3]),
+            )
+        })?;
+    let c = t.c;
+    let (list, project) = (protected_list(c), c.of("project"));
+    let flags = [
+        "--base",
+        "main",
+        "--remote",
+        "overlay",
+        "--item",
+        &c.item,
+        "--project",
+        &project,
+        "--list",
+        &list,
+    ];
+    let git_dir = format!("{rows}/.git");
+    let env = [
+        ("GIT_DIR", git_dir.as_str()),
+        ("GIT_WORK_TREE", rows.as_str()),
+    ];
+    let r = c.op_about(them, ("protected-gate", &flags, &[]), &env);
+    let said = lastline(r.out.trim_end_matches('\n')).to_string();
+    Ok(match r.rc {
+        0 => None,
+        HUMANS_TURN => Some(said),
+        _ => Some(format!(
+            "its protected files could not be checked: {}",
+            last(&r)
+        )),
+    })
+}
+
+/// Why THEM's checks on HEAD are not green, None when they are.
+// gate: none
+fn checks(t: &Trees, them: [&str; 4], head: &str) -> Gate<Option<String>> {
+    let r = t.c.op_about(them, ("pr-head-checks", &[], &[head]), &[]);
+    if r.rc != 0 {
+        return Ok(Some(format!("its checks could not be read: {}", last(&r))));
+    }
+    let doc = git(&[
+        "-C",
+        &t.path("priv"),
+        "show",
+        &format!("{head}:{QUEUE_DOC}"),
+    ])
+    .unwrap_or_default();
+    Ok(unready(&r.out, workflow(&doc)).err())
+}
+
+/// The `name:` a workflow's TEXT gives, its checks' prefix on Forgejo.
+fn workflow(text: &str) -> Option<&str> {
+    text.lines()
+        .find_map(|l| l.strip_prefix("name:"))
+        .map(|n| n.trim().trim_matches(['"', '\'']))
+        .filter(|n| !n.is_empty())
+}
+
+/// STATUSES (`pr-head-checks`' array) all green but those of the workflow named EXCUSED, else why not.
+fn unready(statuses: &str, excused: Option<&str>) -> Result<(), String> {
+    let all = json::parse(statuses).ok_or_else(|| "its checks do not read as JSON".to_string())?;
+    let excused = excused.map(|n| format!("{n} / "));
+    let kept: Vec<Value> = all
+        .items()
+        .iter()
+        .filter(|c| {
+            !excused
+                .as_ref()
+                .is_some_and(|p| c.str_at("name").starts_with(p.as_str()))
+        })
+        .cloned()
+        .collect();
+    let rollup = Value::obj(vec![("statusCheckRollup", Value::Arr(kept))]);
+    let set = Settings::from_env();
+    let checks = Checks::read(&rollup, &set).map_err(|e| format!("its checks do not read: {e}"))?;
+    let reds: Vec<String> = checks
+        .red_list()
+        .items()
+        .iter()
+        .map(|c| c.str_at("name").to_string())
+        .collect();
+    if !reds.is_empty() {
+        return Err(format!("its checks are red: {}", reds.join(", ")));
+    }
+    match checks.ci() {
+        "PASS" => Ok(()),
+        "PENDING" => Err("its checks are still running".into()),
+        _ => Err("no check has reported on its head".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(name: &str, state: &str, run: u32) -> String {
+        format!(
+            r#"{{"state":"{state}","name":"{name}","context":"{name}","detailsUrl":"https://f/o/r/actions/runs/{run}/jobs/0"}}"#
+        )
+    }
+
+    fn of(all: &[String]) -> String {
+        format!("[{}]", all.join(","))
+    }
+
+    #[test]
+    fn the_queue_doc_checks_red_by_design_are_excused_and_every_other_must_be_green() {
+        let all = of(&[
+            status("queue doc / queue doc (pull_request)", "FAILURE", 1),
+            status("tests / uncovered (pull_request)", "SUCCESS", 2),
+        ]);
+        assert_eq!(unready(&all, Some("queue doc")), Ok(()));
+        assert_eq!(
+            unready(&all, None),
+            Err("its checks are red: queue doc / queue doc (pull_request)".into())
+        );
+    }
+
+    #[test]
+    fn a_red_check_of_its_own_is_named_and_a_running_one_waits() {
+        let red = of(&[
+            status("tests / uncovered (pull_request)", "FAILURE", 2),
+            status("layout / layout (pull_request)", "PENDING", 3),
+        ]);
+        assert_eq!(
+            unready(&red, Some("queue doc")),
+            Err("its checks are red: tests / uncovered (pull_request)".into())
+        );
+        let running = of(&[status("layout / layout (pull_request)", "PENDING", 3)]);
+        assert_eq!(
+            unready(&running, Some("queue doc")),
+            Err("its checks are still running".into())
+        );
+        assert_eq!(
+            unready("[]", Some("queue doc")),
+            Err("no check has reported on its head".into())
+        );
+    }
+
+    #[test]
+    fn a_workflow_is_named_by_its_name_line() {
+        assert_eq!(workflow("name: queue doc\n\non:\n"), Some("queue doc"));
+        assert_eq!(workflow("name: \"queue doc\"\n"), Some("queue doc"));
+        assert_eq!(workflow("on:\n"), None);
+    }
+}

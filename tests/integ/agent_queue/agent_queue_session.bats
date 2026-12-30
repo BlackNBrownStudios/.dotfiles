@@ -40,7 +40,7 @@ load 'common'
 
 # 2026-11-20: about 800 of a week's 1715 from: human items were sessions' own --running records, so
 # `human` did not mean the human asked (ar-4154).
-@test "add --running is from session in a Claude session, item:<slug> in a queue item's, human only at a terminal or with --want; an ask: item files no story row" {
+@test "add --running is from session in a Claude session, item:<slug> in a queue item's, over fleet-host-run too, human only at a terminal or with --want; an ask: item files no story row" {
   story_notes
   CLAUDE_CODE_SESSION_ID=s1 "$AQ" add --project level --running --slug hand-own "chore(x): its own work" >/dev/null
   [ "$(field "$(item running hand-own)" from)" = session ]
@@ -64,6 +64,18 @@ load 'common'
   [ -n "$(field "$(item running hand-own)" row)" ]
   run "$AQ" add --project level --from ask: --slug bad "x"
   assert_failure; assert_output --partial "--from is human, session,"
+  # Through fleet-host-run (ar-11257): the worker finds no claude above sshd, only the forwarded ids.
+  export FLEET_HOST=workstation FLEET_HOSTS_JSON='{"name":"hp-victus","dest":"u@hp","port":22}'
+  # the worker: sshd drops the caller's env, and agent-panel there finds no claude above the call, so its kind is the human's
+  stub_bin ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
+  export AGENT_CALLER_FAKE='{"kind":"human"}'
+  CLAUDE_CODE_SESSION_ID=s1 AGENT_QUEUE_ITEM=its-item fleet-host-run hp-victus "$AQ" add --project level --running --slug remote-item "chore(x): run on a worker" >/dev/null
+  [ "$(field "$(item running remote-item)" from)" = item:its-item ]
+  CLAUDE_CODE_SESSION_ID=s1 fleet-host-run hp-victus "$AQ" add --project level --running --slug remote-session "chore(x): a session on a worker" >/dev/null
+  [ "$(field "$(item running remote-session)" from)" = session ]
+  # negative control: with no id to forward it is the human's, as a terminal on the worker is
+  fleet-host-run hp-victus "$AQ" add --project level --running --slug remote-typed "chore(x): typed on a worker" >/dev/null
+  [ "$(field "$(item running remote-typed)" from)" = human ]
 }
 
 @test "--running records <server>:<session> on any world; only a worktree session (<repo>-agent-N) records; a checkout session, declared or not, or no tmux, records none" {
@@ -390,6 +402,15 @@ load 'common'
   assert_output --partial 'so held stays queued for the next dispatch pass'
   refute_asked 'start held'
   [ -f "$(item queued held)" ]
+  # ar-12399: a restore walk holds an add as it holds a pass (fleet-dispatch's dispatch_hold), with no hold set.
+  AGENT_CALLER_FAKE='{"kind":"human"}' "$REPO_ROOT/.local/bin/agent-hold" release dispatch --by human >/dev/null
+  echo activating > "$NOTES_FIXTURE/systemctl.show.fleet-restore.service.ActiveState"
+  run "$AQ" add --project game --mode plan --priority urgent --slug restoring "plan, restoring"
+  assert_success
+  assert_output --partial 'a restore walk is reopening sessions'
+  assert_output --partial 'so restoring stays queued for the next dispatch pass'
+  refute_asked 'start restoring'
+  [ -f "$(item queued restoring)" ]
 }
 
 @test "an urgent oneshot from the human starts at add; high, a machine filer's urgent, a dispatched session's urgent and a held urgent do not (ar-2944)" {

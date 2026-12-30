@@ -6,8 +6,9 @@
 //! and its actions, which act on the row's key.
 
 use crate::links::{Kind as LinkKind, Link};
-use crate::table::Summary;
-use crate::tasks::Row;
+use crate::queue::{QueueRow, State};
+use crate::table::{Row as _, Summary};
+use crate::tasks::{self, Row};
 use crate::view::{Cell, Col, Row as ViewRow, Run, Table, Tone};
 use agent_core::fmt::dur_min;
 
@@ -75,6 +76,72 @@ pub fn cols(chip: &str) -> Vec<Col> {
             k => col(k),
         })
         .collect()
+}
+
+/// One of the terminal's columns, all of `QueueRow::COLUMNS` under every state: the picked state's
+/// own as [`cols`] has them, what the item needs beside its title, and the rest wherever a wide
+/// terminal has room, the plan the first to go.
+fn whole_col(key: &'static str, picked: &[Col]) -> Col {
+    if let Some(c) = picked.iter().find(|c| c.key == key) {
+        return *c;
+    }
+    match key {
+        "#" => Col::new("#", "#", true, 0),
+        "state" => Col::new("state", "state", false, 0),
+        "session" => Col::new("session", "session", false, 7),
+        "from" => Col::new("from", "from", false, 8).capped(8),
+        "row" => Col::new("row", "row", false, 9).capped(10),
+        "wait" => Col::new("wait", "wait", true, 10),
+        "kind" => Col::new("kind", "kind", false, 11).capped(8),
+        "size" => Col::new("size", "size", false, 12),
+        "acct" => Col::new("acct", "acct", false, 13).capped(10),
+        "mode" => Col::new("mode", "mode", false, 14),
+        "plan" => Col::new("plan", "plan", false, 15).capped(20),
+        // In another state's columns: it keeps its width and goes before that state's own.
+        _ => Col {
+            drop: 6,
+            ..col(key)
+        },
+    }
+}
+
+/// The terminal's table: `rows` with every column of the queue's own row, `view` naming the sorted
+/// one. The cells the picked state `chip` draws on agent-web are [`table`]'s.
+pub fn whole(rows: &[QueueRow], chip: &str, view: Summary) -> Table {
+    let picked = cols(chip);
+    let cells = |q: &QueueRow| {
+        let r = tasks::queue_row(q);
+        let one = |k: &&'static str| match *k {
+            "#" => cell("order", &r),
+            "state" => state(q, &r),
+            "wait" => Cell::new(&dur_min(q.timing.wait)),
+            "title" | "project" | "priority" | "hold" | "in" | "run" | "pr" | "ci" | "lands" => {
+                cell(k, &r)
+            }
+            k => or_dash(q.val(k).shown().as_deref()),
+        };
+        ViewRow::of(QueueRow::COLUMNS.iter().map(one).collect())
+    };
+    Table {
+        view: Some(view),
+        cols: QueueRow::COLUMNS
+            .iter()
+            .map(|k| whole_col(k, &picked))
+            .collect(),
+        rows: rows.iter().map(cells).collect(),
+        ..table(&[], chip, None, "")
+    }
+}
+
+/// What the item needs, or how it finished.
+fn state(q: &QueueRow, r: &Row) -> Cell {
+    match q.item.state {
+        State::Done => status(r),
+        State::Running | State::Review if q.stuck() => Cell::tone(q.state_word(), Tone::Warn),
+        State::Queued if q.needs() => Cell::tone("needs you", Tone::Warn),
+        State::Running => Cell::tone("running", Tone::Ok),
+        _ => Cell::new(q.state_word()),
+    }
 }
 
 /// Whether a drop writes the start order: what can start now, on its first page in its own order
@@ -224,7 +291,6 @@ fn pr(r: &Row) -> Cell {
 mod tests {
     use super::*;
     use crate::display::Shown;
-    use crate::table::Row as _;
 
     fn row(slug: &str, stage: &str) -> Row {
         Row {

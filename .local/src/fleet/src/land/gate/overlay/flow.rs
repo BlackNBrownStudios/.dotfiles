@@ -482,6 +482,8 @@ fn a_deletion_whose_private_pr_calls_the_replacement_the_head_adds_lands_public_
     );
     g(&f.private, &["checkout", "-q", "main"]);
     f.private_pr(11);
+    let s = script();
+    private_ready(&s);
     let said = f.passed();
     assert!(said.contains("each need the other"), "{said}");
     assert!(
@@ -517,9 +519,28 @@ fn a_case_already_red_at_the_base_that_the_head_fails_differently_holds_the_land
     assert!(why.contains(&format!("{RED} [detail ")), "{why}");
 }
 
-#[test]
-fn a_fact_checked_both_ways_lands_the_head_first_with_a_line_naming_the_private_pr_to_land_next() {
-    let mut f = Fx::new("ov-both");
+/// The private PR #N's checks, each `(context, state)`, as pr-head-checks prints them.
+fn statuses(all: &[(&str, &str)]) -> String {
+    let one = |(name, state): &(&str, &str)| {
+        format!(
+            r#"{{"state":"{state}","name":"{name}","context":"{name}","detailsUrl":"https://forge.example/o/r/actions/runs/1/jobs/0"}}"#
+        )
+    };
+    format!("[{}]", all.iter().map(one).collect::<Vec<_>>().join(","))
+}
+
+/// The private PR can land now: it changes no protected file and its checks are green.
+fn private_ready(s: &Script) {
+    s.ok("protected-gate", "protected: no protected file changed\n");
+    s.ok(
+        "pr-head-checks",
+        &statuses(&[("tests / uncovered (pull_request)", "SUCCESS")]),
+    );
+}
+
+/// The head names c and private PR #8 adds row c, with a `both` file on public main: each needs the other. The private
+/// PR's head, which carries the private queue doc workflow.
+fn both_ways(f: &Fx) -> String {
     f.private_pr(8);
     f.head_has("both", "");
     g(&f.public, &["push", "-q", "origin", "HEAD:main"]);
@@ -528,11 +549,33 @@ fn a_fact_checked_both_ways_lands_the_head_first_with_a_line_naming_the_private_
     f.private_main("a\nb\n");
     g(&f.private, &["checkout", "-qb", "row-c"]);
     put(&format!("{}/rows", f.private), "a\nb\nc\n");
-    g(&f.private, &["commit", "-qam", "row c"]);
+    put(
+        &format!("{}/.forgejo/workflows/queue-doc.yml", f.private),
+        "name: queue doc\n\non:\n  pull_request:\n",
+    );
+    g(&f.private, &["add", "-A"]);
+    g(&f.private, &["commit", "-qm", "row c"]);
     g(
         &f.private,
         &["push", "-q", "origin", "HEAD:refs/pull/8/head"],
     );
+    let head = g(&f.private, &["rev-parse", "HEAD"]);
+    g(&f.private, &["checkout", "-q", "main"]);
+    head
+}
+
+#[test]
+fn a_fact_checked_both_ways_lands_the_head_first_with_a_line_naming_the_private_pr_to_land_next() {
+    let mut f = Fx::new("ov-both");
+    let head = both_ways(&f);
+    let s = script();
+    // Its queue doc check reads public main, which lacks the head, so it is red until the head lands: not the PR's own.
+    let checks = statuses(&[
+        ("queue doc / queue doc (pull_request)", "FAILURE"),
+        ("tests / uncovered (pull_request)", "SUCCESS"),
+    ]);
+    s.ok("pr-head-checks", &checks);
+    private_ready(&s);
     let said = f.passed();
     assert!(said.contains("each need the other"), "{said}");
     assert!(
@@ -541,6 +584,58 @@ fn a_fact_checked_both_ways_lands_the_head_first_with_a_line_naming_the_private_
         ),
         "{said}"
     );
+    // ar-12342: both asked about the private PR at its own head, the protected files against private main.
+    let them = "--pr 8 --repo kblack0610/.dotfiles-private --fj forge.example/kblack0610/.dotfiles-private --pr-ref kblack0610/.dotfiles-private#8";
+    let asked = format!("protected-gate {them} --base main --remote overlay --item hc-x");
+    assert_eq!(s.count(&asked), 1, "{:?}", s.log());
+    assert_eq!(
+        s.count(&format!("pr-head-checks {them} -- {head}")),
+        1,
+        "{:?}",
+        s.log()
+    );
+}
+
+#[test]
+fn a_fact_checked_both_ways_whose_private_pr_waits_on_the_humans_yes_to_a_protected_file_is_refused_naming_the_ask(
+) {
+    // ar-12342: public #7484 merged on this pass while dotfiles-private#801 waited on the human's yes to factory.json.
+    let mut f = Fx::new("ov-both-protected");
+    both_ways(&f);
+    let s = script();
+    s.on(
+        "protected-gate",
+        3,
+        "#8 changes .config/agentctl/factory/factory.json, which only the human may approve: ask Ab12Cd is waiting on them. Nothing merged; re-run once they answer\n",
+        "",
+    );
+    let why = f.refused();
+    assert!(
+        why.contains("#42 and kblack0610/.dotfiles-private#8 each need the other"),
+        "{why}"
+    );
+    assert!(why.contains("ask Ab12Cd is waiting on them"), "{why}");
+    assert_eq!(s.count("pr-head-checks"), 0);
+    assert!(f.clones_gone());
+}
+
+#[test]
+fn a_fact_checked_both_ways_whose_private_pr_has_a_red_check_of_its_own_is_refused_naming_it() {
+    let mut f = Fx::new("ov-both-red");
+    both_ways(&f);
+    let s = script();
+    s.ok("protected-gate", "protected: no protected file changed\n");
+    let red = statuses(&[
+        ("queue doc / queue doc (pull_request)", "FAILURE"),
+        ("tests / uncovered (pull_request)", "FAILURE"),
+    ]);
+    s.ok("pr-head-checks", &red);
+    let why = f.refused();
+    assert!(
+        why.contains("it cannot now: its checks are red: tests / uncovered (pull_request);"),
+        "{why}"
+    );
+    assert!(!why.contains("queue doc / queue doc"), "{why}");
 }
 
 #[test]
@@ -575,6 +670,8 @@ fn a_head_behind_main_is_checked_merged_with_main_so_a_row_private_main_dropped_
     g(&private, &["push", "-q", "origin", "HEAD:refs/pull/8/head"]);
     g(&private, &["checkout", "-q", "main"]);
     let main = g(&public, &["rev-parse", "origin/main"]);
+    let s = script();
+    private_ready(&s);
     let said = f.passed();
     let behind = format!(
         "overlay: #42 is behind origin/main, so the gate checks it merged with {}",
@@ -709,9 +806,15 @@ if [ ! -L "$core" ] && [ "$("$top/.local/bin/agent-core" settings get x)" = "cor
     g(public, &["commit", "-qm", "the suite runs agent-core"]);
 }
 
-/// No tests.yml run on the head kept a fleet-bin artifact, so the gate builds here.
+/// No tests.yml run on the head kept a fleet-bin artifact, so the gate builds here, the rust-builds hold free.
 fn no_ci(s: &Script) {
     s.on("actions/workflows/tests.yml", 1, "", "HTTP 404");
+    builds_free(s);
+}
+
+/// The rust-builds hold is free for the item.
+fn builds_free(s: &Script) {
+    s.on("grant-names", 1, "", "").ok("check rust-builds", "");
 }
 
 impl Fx {
@@ -766,9 +869,16 @@ fn ci_build(f: &Fx, s: &Script, fleet: Option<&str>) {
         || g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]),
         str::to_string,
     );
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
-    s.effect("run download 11 ", move |args| {
+    ci_run_on(s, &head, "11", fleet);
+    s.on("actions/workflows/tests.yml", 1, "", "HTTP 404");
+    builds_free(s);
+}
+
+/// tests.yml run ID on SHA kept a fleet-bin artifact built from FLEET, the git id of `.local/src/fleet`.
+fn ci_run_on(s: &Script, sha: &str, id: &str, fleet: String) {
+    s.ok(&format!("runs?head_sha={sha}"), id);
+    s.ok(&format!("runs/{id}/artifacts"), "5");
+    s.effect(&format!("run download {id} "), move |args| {
         let d = args.last().unwrap();
         exe(&format!("{d}/agent-core"), "#!/bin/sh\necho core \"$@\"\n");
         let ids = format!(
@@ -815,6 +925,77 @@ fn a_ci_build_of_other_inputs_is_never_taken_the_gate_builds_here_saying_why() {
     );
     assert!(said.contains(&format!(", CI built {zeros}")), "{said}");
     assert_eq!(f.builds().len(), 1);
+}
+
+#[test]
+fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merged_trees_and_builds_nothing(
+) {
+    // ar-12467: #7631, #7639 and #7644 built the merged tree here under the rust-builds hold, since it has no run of
+    // its own and the head's run built the head with an older base.
+    let mut f = Fx::new("ov-ci-merged");
+    core_head(&f);
+    let public = f.public.clone();
+    g(&public, &["checkout", "-q", "main"]);
+    put(
+        &format!("{public}/.local/src/fleet/Cargo.toml"),
+        "[package]\n",
+    );
+    put(&format!("{public}/other"), "main moves\n");
+    g(&public, &["add", "-A"]);
+    g(&public, &["commit", "-qm", "main moves"]);
+    g(&public, &["push", "-q", "origin", "main"]);
+    g(&public, &["checkout", "-q", "pr-42"]);
+    g(&public, &["fetch", "-q", "origin"]);
+    let (base, head) = (
+        g(&public, &["rev-parse", "origin/main"]),
+        g(&public, &["rev-parse", "HEAD"]),
+    );
+    let fleet = g(&public, &["rev-parse", "origin/main:.local/src/fleet"]);
+    let s = script();
+    ci_run_on(&s, &base, "12", fleet);
+    ci_run_on(&s, &head, "11", "0".repeat(40));
+    s.on("actions/workflows/tests.yml", 1, "", "HTTP 404");
+    let said = f.passed();
+    assert!(said.contains("is behind origin/main"), "{said}");
+    assert_eq!(
+        said.matches("is tests.yml run 12's build of the same inputs, so it builds nothing here")
+            .count(),
+        2,
+        "{said}"
+    );
+    assert!(!said.contains("builds here"), "{said}");
+    assert!(f.builds().is_empty());
+    assert_eq!(s.count("run download 11 "), 0);
+}
+
+#[test]
+fn with_no_ci_build_that_fits_under_the_rust_builds_hold_the_gate_is_refused_to_re_run_and_starts_no_build(
+) {
+    // ar-12467
+    let mut f = Fx::new("ov-ci-held");
+    core_head(&f);
+    let s = script();
+    s.on("actions/workflows/tests.yml", 1, "", "HTTP 404");
+    s.on("grant-names", 1, "", "").on(
+        "check rust-builds",
+        1,
+        "",
+        "held: rust-builds since 2026-12-30T09:27:07-0800 by human",
+    );
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let why = f.refused();
+    assert!(
+        why.contains(&format!(
+            "overlay: agent-core at {} was not built here while rust-builds since 2026-12-30T09:27:07-0800 by human (no CI build fits: no tests.yml run on ",
+            short(&head)
+        )),
+        "{why}"
+    );
+    assert!(
+        why.contains("nothing touched: re-run once it is released, or put hc-x behind it (agent-queue requeue hc-x --hold rust-builds)"),
+        "{why}"
+    );
+    assert!(f.builds().is_empty());
 }
 
 #[test]

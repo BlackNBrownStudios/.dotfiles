@@ -145,6 +145,17 @@ pub struct Row {
     pub closed: Option<String>,
     /// The PRs its marker names.
     pub prs: Vec<String>,
+    /// The id of the row a dup close folded it into, which owns the work now (`notes board
+    /// --json --id` and the feed send it on a closed row).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dup: Option<String>,
+    /// Its detail lines as written (`was: <words>`), which only a row's page reads.
+    #[serde(
+        default,
+        skip_serializing,
+        deserialize_with = "crate::display::read::notes_kept"
+    )]
+    pub details: Vec<Shown>,
     /// `YYYY-MM-DD` the row should close at the project's net weight rate, after every row
     /// ranked ahead of it (`sheet_view::forecast`, over fleet-bench's `throughput::row_days`). Never in the sheet.
     pub forecast: Option<String>,
@@ -418,7 +429,7 @@ impl Row {
 
     /// Why an agent row has not started, None on one that is worked or waits on nothing; a split
     /// row goes on with where its open rows are.
-    fn waits_on(&self) -> Option<String> {
+    pub fn waits_on(&self) -> Option<String> {
         self.in_group()?;
         let words = (self.group.as_ref().map(RowGroup::words)).filter(|w| !w.is_empty())?;
         if self.under.is_empty() {
@@ -471,6 +482,12 @@ impl Row {
         (self.stage == "done" || self.state == "done")
             .then(|| self.finished.as_deref().or(self.closed.as_deref()))
             .flatten()
+    }
+
+    /// When a PR no task claims was opened, what Work's `when` shows for it while it is open.
+    fn pr_opened(&self) -> Option<&str> {
+        let open = self.status.as_deref() == Some("open");
+        self.since.as_deref().filter(|_| open)
     }
 
     /// Started (`[/]`).
@@ -600,7 +617,7 @@ impl crate::table::Row for Row {
             "answer" => some(self.answer.as_ref().map(Shown::full)),
             "plan" => some(self.plan.as_deref()),
             "cost" => self.cost.map_or(Val::None, Val::Num),
-            "finished" => some(self.finished.as_deref()),
+            "finished" => some(self.done_at().or_else(|| self.pr_opened())),
             "lands" => some(self.lands.as_deref()),
             _ => Val::None,
         }
@@ -1440,6 +1457,8 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
 }
 
 mod action;
+mod by_id;
+pub use by_id::{row_by_id, rows_by_id};
 pub mod count;
 mod groups;
 pub use groups::entries;

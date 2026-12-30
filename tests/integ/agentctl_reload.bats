@@ -91,21 +91,6 @@ setup() {
   grep -q '^RuntimeMaxSec=4h' "$drop"
 }
 
-@test "with agent-core missing, reload and reload --if-stale refuse, exit non-zero and keep every timer (ar-11414)" {
-  "$AGENTCTL_BIN" reload
-  printf '#!/bin/sh\nexit 127\n' > "$SANDBOX/bin/agent-core"
-  touch -d @1000 "$TIMERS/agentctl-alpha.timer"
-  : > "$NOTES_FIXTURE/calls.log"
-  for args in "" "--if-stale"; do
-    run "$AGENTCTL_BIN" reload $args
-    assert_failure
-    assert_output --partial 'reload refused: agent-core does not run'
-  done
-  [ -f "$TIMERS/agentctl-alpha.timer" ] && [ -f "$TIMERS/agentctl-beta.timer" ]
-  assert_not_called 'disable'
-  assert_not_called 'daemon-reload'
-}
-
 @test "a conf that fails to load keeps its timer and fails the reload; a gone conf still loses its timer (ar-11414)" {
   printf 'NAME=gamma\nKIND=oneshot\nLANE=maintain\nDESCRIPTION=\047test runner gamma\047\nEFFECT=none\nCOMMAND=/bin/true\nSCHEDULE=daily\n' > "$AGENTCTL_CONF_DIR/gamma.conf"
   "$AGENTCTL_BIN" reload

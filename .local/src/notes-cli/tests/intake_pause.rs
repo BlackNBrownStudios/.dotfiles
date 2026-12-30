@@ -486,6 +486,60 @@ fn a_split_moves_its_after_gate_onto_the_new_rows() {
     }
 }
 
+// ar-12444: ar-12333 was split off ar-11652 with `#after/ar-11652` in its own text, so the gate
+// move above put `#after/ar-12333` on ar-12333 itself and it and every row behind it never started.
+// A part of the split loses the gate on its parent and gains none, and the tag verb refuses a
+// self-gate.
+#[test]
+fn a_split_part_gated_on_its_parent_is_never_gated_on_itself() {
+    let h = Home::new();
+    h.big_row();
+    let gated = EXPORT.replacen("#size/s", "#size/s #after/dm-2", 1);
+    ok(&h.split(&SESSION, &[&gated, MENU]));
+    let board = h.tasks();
+    let part = board
+        .lines()
+        .find(|l| l.contains("the export stalls") && l.contains("#from/dm-2"))
+        .unwrap_or_else(|| panic!("no split part: {board}"));
+    assert!(!part.contains("#after/"), "{part}");
+
+    let o = h.run(
+        &[
+            "ptask",
+            "demo",
+            "--owner",
+            "agent",
+            "tag",
+            "dm-3",
+            "--add",
+            "after/dm-3",
+        ],
+        &SESSION,
+    );
+    assert!(
+        !o.status.success(),
+        "a self-gate was written: {}",
+        h.tasks()
+    );
+    assert!(String::from_utf8_lossy(&o.stderr).contains("cannot wait on itself"));
+    assert!(!h.tasks().contains("#after/dm-3"), "{}", h.tasks());
+    // NEGATIVE CONTROL: a gate on another row is still written.
+    ok(&h.run(
+        &[
+            "ptask",
+            "demo",
+            "--owner",
+            "agent",
+            "tag",
+            "dm-3",
+            "--add",
+            "after/dm-4",
+        ],
+        &SESSION,
+    ));
+    assert!(h.tasks().contains("#after/dm-4"), "{}", h.tasks());
+}
+
 #[test]
 fn a_split_of_a_plan_phase_row_gives_each_child_its_own_phase_line() {
     const PORT: &str = "~/.agent/plans/_live/port.md";
@@ -494,7 +548,7 @@ fn a_split_of_a_plan_phase_row_gives_each_child_its_own_phase_line() {
     let first = EXPORT.replacen("stalls", "stalls (P9)", 1);
     let second = MENU.replacen("resume", "resume (P94)", 1);
     ok(&h.split(&SESSION, &[&first, &second]));
-    // The line agent-land reads a closed row's phase by (plan-phases.sh task_plan_phases), first in the brief.
+    // The line agent-land reads a closed row's phase by (the fleet crate's owners::task_plan_phases), first in the brief.
     assert_eq!(h.brief("dm-3")[0], format!("Phase 9 of the plan {PORT}"));
     assert_eq!(h.brief("dm-4")[0], format!("Phase 94 of the plan {PORT}"));
     assert!(h
