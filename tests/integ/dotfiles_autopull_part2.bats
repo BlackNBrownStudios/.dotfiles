@@ -1008,6 +1008,34 @@ STUB
   assert_output --partial 'built from f=v2 '
 }
 
+@test "a round builds the crate a running unit serves first, and again at a merge it pulled meanwhile before the next crate (ar-12448)" {
+  command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
+  # hub sorts after agent-web, so the unit, not the order of the tools, puts it first.
+  rust_tool agent-web agent-web 500
+  rust_tool hub hub 500
+  unit hub active 1000
+  touch "$SANDBOX/cargo.builds"
+  mkfifo "$SANDBOX/after.started" "$SANDBOX/after.go"
+  sed -i "2i case \" \$* \" in *' --bin hub '*) [ ! -p \"$SANDBOX/after.started\" ] || { echo >\"$SANDBOX/after.started\"; read -r _ <\"$SANDBOX/after.go\"; } ;; esac" "$SANDBOX/bin/cargo"
+  "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 &
+  local round=$!
+  read -r _ <"$SANDBOX/after.started"
+  rm "$SANDBOX/after.started"
+  merge pub v2
+  git -C "$PUB" pull -q --ff-only
+  echo >"$SANDBOX/after.go"
+  wait "$round"
+  run cat "$PUB/.local/src/target/release/hub"
+  assert_output --partial 'built from f=v2 '
+  run cat "$PUB/.local/src/target/release/agent-web"
+  assert_output --partial 'built from f=v2 '
+  run grep -E -- '--bin (agent-web|hub) ' "$NOTES_FIXTURE/calls.log"
+  assert_equal "${#lines[@]}" 3
+  assert_line --index 0 --partial '--bin hub '
+  assert_line --index 1 --partial '--bin hub '
+  assert_line --index 2 --partial '--bin agent-web '
+}
+
 @test "an after build moves a home link off a member's old target before it restarts the unit, so the unit runs the new build (ar-12217)" {
   rust_tool hub-tui hub 500
   local old="$PUB/.local/src/hub-tui/target/release"
