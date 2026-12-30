@@ -19,6 +19,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::ere::{self, Ere};
+use crate::out_line as out;
 use crate::read_text as read;
 use agent_core::names::basename;
 
@@ -258,11 +259,6 @@ pub fn run(args: &[String]) -> i32 {
         Mode::Ratchet => c.ratchet(),
         _ => c.corpus(),
     }
-}
-
-/// One line to stdout; a closed pipe is not an error worth a panic.
-fn out(s: &str) {
-    let _ = writeln!(std::io::stdout(), "{s}");
 }
 
 /// Text as it stands to stdout.

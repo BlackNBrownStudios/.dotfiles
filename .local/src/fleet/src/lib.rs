@@ -257,6 +257,13 @@ pub(crate) fn env_i64(name: &str, default: i64) -> i64 {
         .unwrap_or(default)
 }
 
+/// One line to stdout. A closed pipe or pane (EPIPE: Rust ignores SIGPIPE, so println! would panic)
+/// drops it, so the caller still finishes its work.
+pub(crate) fn out_line(line: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
 /// `s` as a count when it is all ASCII digits, none when empty or anything else.
 pub(crate) fn count(s: &str) -> Option<i64> {
     agent_core::digits(s).then(|| s.parse().ok()).flatten()

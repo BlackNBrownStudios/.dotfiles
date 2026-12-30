@@ -2,11 +2,12 @@
 //! usage text below is what the bare command prints.
 
 use crate::json::{self, Value};
+use crate::out_line as show;
 use crate::{rc_of, signals, var};
 use agent_core::cmd::stdout_of;
 use agent_core::forge::remote::git;
 use agent_core::merge_proof::{env_branch, env_remote, merge_proof_ref};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 
 const USAGE: &str = "agent-codex - run a queue item on the Codex CLI.
@@ -69,12 +70,6 @@ fn show_line(line: &str) -> Option<String> {
         }
         _ => None,
     }
-}
-
-/// One line to the pane. A closed pane (EPIPE: Rust ignores SIGPIPE, so println! would panic) is
-/// dropped, so the run still records its thread and salvages.
-fn show(line: &str) {
-    let _ = writeln!(std::io::stdout(), "{line}");
 }
 
 /// `agent-queue ARGS` with stdout shut, whether it succeeded; its stderr shows.
