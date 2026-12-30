@@ -11,16 +11,17 @@ setup() {
   J="$BATS_TEST_TMPDIR/junit"
   CONF="$BATS_TEST_TMPDIR/cost.conf"
   printf '# bars\ntier unit 1\ntier integ 3\n' >"$CONF"
+  N=0
 }
 
 # suite JOBDIR NAME TIME... -> one bats report.xml holding one suite with a case per TIME
 suite() {
-  local dir="$J/$1/$RANDOM" name="$2" t
+  local dir="$J/$1/$((++N))" name="$2" t
   shift 2
   mkdir -p "$dir"
   {
     printf '<testsuites><testsuite name="%s">' "$name"
-    for t in "$@"; do printf '<testcase name="c%s" time="%s"/>' "$RANDOM" "$t"; done
+    for t in "$@"; do printf '<testcase name="c%s" time="%s"/>' "$((++N))" "$t"; done
     printf '</testsuite></testsuites>\n'
   } >"$dir/report.xml"
 }
