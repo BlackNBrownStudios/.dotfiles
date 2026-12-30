@@ -637,26 +637,15 @@ impl State {
                 self.missing_finding(&e, tgt, &mut seen_fold);
                 continue;
             }
-            let real_src = real(&src);
-            let real_tgt = real(&tgt);
-            let served = !real_src.is_empty() && real_tgt == real_src;
-            if !served && is_link(&tgt) && self.links.contains_key(&e.path) {
-                self.findings.push(Finding {
-                    status: "MISLINKED",
-                    owner: e.owner.clone(),
-                    path: e.path.clone(),
-                    detail: format!(
-                        "link row: serves {}, the row names {}",
-                        tilde(Path::new(&real_tgt)),
-                        tilde(Path::new(&src))
-                    ),
-                    phys: tgt,
-                });
+            if self.mislinked(&e, &src, &tgt) {
                 continue;
             }
             if self.only_missing || e.mode == "120000" {
                 continue;
             }
+            let real_src = real(&src);
+            let real_tgt = real(&tgt);
+            let served = !real_src.is_empty() && real_tgt == real_src;
             if served {
                 self.abs_finding(&e, &mut seen_abs);
                 continue;
@@ -669,6 +658,31 @@ impl State {
                 phys: real_tgt,
             });
         }
+    }
+
+    /// A link row whose target links anywhere but its source. Only a link row is resolved
+    /// before classify_all's --missing skip: autopull runs --missing every pass, and resolving
+    /// each deployed path costs it (hc-2234).
+    fn mislinked(&mut self, e: &Entry, src: &str, tgt: &str) -> bool {
+        if !self.links.contains_key(&e.path) || !is_link(tgt) {
+            return false;
+        }
+        let (real_src, real_tgt) = (real(src), real(tgt));
+        if !real_src.is_empty() && real_tgt == real_src {
+            return false;
+        }
+        self.findings.push(Finding {
+            status: "MISLINKED",
+            owner: e.owner.clone(),
+            path: e.path.clone(),
+            detail: format!(
+                "link row: serves {}, the row names {}",
+                tilde(Path::new(&real_tgt)),
+                tilde(Path::new(src))
+            ),
+            phys: tgt.to_string(),
+        });
+        true
     }
 
     /// Every finding, then only those --missing and --only keep.
