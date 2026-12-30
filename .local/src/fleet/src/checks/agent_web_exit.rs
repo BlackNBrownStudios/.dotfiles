@@ -30,8 +30,7 @@
 //! verb: a record it cannot write must never fail or block the unit.
 
 use crate::json::{self, Value};
-use std::io::Write;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 const ME: &str = "agent-web-exit";
@@ -173,56 +172,13 @@ fn trimmed(record: &str) -> String {
     out
 }
 
-/// Replace the record with `body`, renamed over it so a reader (/healthz/restarts, a store-sync
-/// commit) never sees it half written; a fold runs every RestartSec in a loop. The temp file is
-/// mktemp's `.<name>.XXXXXX` beside the record, which store-sync keeps out of the store (LOCAL_ONLY
-/// unit-exits/.*.??????); one unit's start and stop hooks run one after the other, so no append
-/// lands between the read and the rename.
+/// Replace the record with `body` through files::replace_mode, so a reader (/healthz/restarts, a
+/// store-sync commit) never sees it half written; a fold runs every RestartSec in a loop. Its temp,
+/// `.<name>.<pid>.<n>` beside the record, store-sync keeps out of the store (LOCAL_ONLY
+/// unit-exits/.*); one unit's start and stop hooks run one after the other, so no append lands
+/// between the read and the rename.
 fn rewrite(log: &Path, body: &str) -> std::io::Result<()> {
-    let name = log.file_name().unwrap_or_default().to_string_lossy();
-    let (mut f, tmp) = mktemp(log, &name)?;
-    let r = f
-        .write_all(body.as_bytes())
-        .and_then(|()| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)))
-        .and_then(|()| std::fs::rename(&tmp, log));
-    if r.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    r
-}
-
-/// `mktemp <dir>/.<name>.XXXXXX`: a new file, owner-only, six letters or digits after the dot.
-fn mktemp(log: &Path, name: &str) -> std::io::Result<(std::fs::File, std::path::PathBuf)> {
-    const ALNUM: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    let seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos() as u64)
-        ^ u64::from(std::process::id()).rotate_left(32);
-    let mut x = seed | 1;
-    // mechanism: mktemp's own retry bound is far larger; a few names suffice beside one record.
-    for _ in 0..100 {
-        let suffix: String = (0..6)
-            .map(|_| {
-                // xorshift: names need only differ, not be unpredictable (the dir is the user's).
-                x ^= x << 13;
-                x ^= x >> 7;
-                x ^= x << 17;
-                ALNUM[(x % ALNUM.len() as u64) as usize] as char
-            })
-            .collect();
-        let tmp = log.with_file_name(format!(".{name}.{suffix}"));
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-        {
-            Ok(f) => return Ok((f, tmp)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        }
-    }
-    Err(std::io::Error::other("no free temp name"))
+    agent_core::files::replace_mode(log, body.as_bytes(), 0o644)
 }
 
 /// Where the record lives: `AGENT_WEB_EXITS`, else the unit's file in the unit-exits store.

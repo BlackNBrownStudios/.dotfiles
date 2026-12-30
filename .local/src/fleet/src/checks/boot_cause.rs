@@ -394,9 +394,7 @@ fn cmd_sample(c: &Cfg) -> Result<(), String> {
     let log = c.state.join("samples.log");
     let old = fs::read_to_string(&log).unwrap_or_default();
     let body = format!("{}{line}\n", tail(&old, SAMPLE_KEEP - 1));
-    let tmp = c.state.join("samples.log.tmp");
-    fs::write(&tmp, body)
-        .and_then(|()| fs::rename(&tmp, &log))
+    agent_core::files::replace(&log, body)
         .map_err(|e| format!("cannot write {}: {e}", log.display()))
 }
 

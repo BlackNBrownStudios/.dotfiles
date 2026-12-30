@@ -337,16 +337,13 @@ fn append_line(path: &Path, line: &str) {
     }
 }
 
-/// `tail -n <n> f > f.tmp && mv f.tmp f`.
+/// `tail -n <n> f`, replaced whole.
 fn keep_tail(path: &Path, n: usize) {
     let Ok(b) = fs::read(path) else { return };
     let text = String::from_utf8_lossy(&b);
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let tail = lines[lines.len().saturating_sub(n)..].concat();
-    let tmp = with_suffix(path, ".tmp");
-    if fs::write(&tmp, tail).is_ok() {
-        let _ = fs::rename(&tmp, path);
-    }
+    let _ = agent_core::files::replace(path, tail);
 }
 
 /// The ledger lines whose epoch is at least `cut`, as `awk -F'\t' '$1 >= cut'` keeps them: a field
@@ -449,14 +446,11 @@ fn read_new_runs(
     wrote
 }
 
-/// Drop ledger rows older than KEEP_DAYS, through a tmp file renamed over it.
+/// Drop ledger rows older than KEEP_DAYS, the ledger replaced whole.
 fn trim_ledger(ledger: &Path) {
     if let Ok(b) = fs::read(ledger) {
         let cut = crate::clock::now() - KEEP_DAYS * crate::outcome_rows::DAY;
-        let tmp = with_suffix(ledger, ".tmp");
-        if fs::write(&tmp, kept(&String::from_utf8_lossy(&b), cut)).is_ok() {
-            let _ = fs::rename(&tmp, ledger);
-        }
+        let _ = agent_core::files::replace(ledger, kept(&String::from_utf8_lossy(&b), cut));
     }
 }
 

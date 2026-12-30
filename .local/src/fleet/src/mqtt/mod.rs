@@ -1228,11 +1228,7 @@ fn land_read(args: &[String]) -> i32 {
     } else {
         ""
     };
-    let tmp = format!("{read}.{}", std::process::id());
-    if fs::write(&tmp, out)
-        .and_then(|()| fs::rename(&tmp, read))
-        .is_err()
-    {
+    if agent_core::files::replace(Path::new(read), out).is_err() {
         return 1;
     }
     0
