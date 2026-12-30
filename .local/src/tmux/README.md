@@ -377,7 +377,7 @@ breaking all three at once.
 | `wt --list` | every worktree on the machine, TSV |
 | `wt` (no verb) | an fzf picker over that list. Typed, not bound to a key. |
 
-**Worktree states.** `wt gc` gives every entry under `~/.worktrees` one state word from `wt_state`, which runs the same two checks as `wt_reap_reason` each pass and stores nothing. `WT_GC_STATES` in `lib/worktree-state.sh` lists the same words, and `tests/unit/worktree/*.bats` fails when this table and that list differ.
+**Worktree states.** `wt gc` gives every entry under `~/.worktrees` one state word from `agent-core wt state`, which runs the same two checks as `agent-core wt reap-reason` each pass and stores nothing. `agent-core wt gc-states` (`GC_STATES` in `.local/src/fleet/src/wt/state.rs`) lists the same words, and `tests/unit/worktree/*.bats` fails when this table and that list differ.
 
 | state | what it is | gc does | left by |
 |---|---|---|---|
@@ -387,7 +387,7 @@ breaking all three at once.
 | `held` | nobody in it, and its work is not landed: dirty, unpushed, unmerged with no upstream, a submodule worktree lives off it, or `git status` fails there (a broken submodule `.git`) | keeps it and names it every night; a dispatched run whose session is gone is archived by `fleet-dispatch reap` once its item leaves running and waiting (a review item's tree is tried once per run); once it has gone `HOLD_DAYS` (7) unchanged the `gc` runner's `worktree-gc` step runs `wt archive` on it, up to `WORKTREE_CAP` a night (it keeps a tree whose bundle holds a foreign history, listed as `archive kept`) | `wt archive` (`wt revive <bundle>` restores it), or the human |
 | `not-a-worktree` | a symlink, a main checkout, a dir with no `.git` holding more than caches, or a `.git` git cannot resolve | skips it, and does not count it as held | the human |
 
-An idle prompt is not a claim. `wt new --detach` opens a session at a prompt, and an agent that works in the tree from its own window never closes it. `gc` closes a worktree's session through `tmux-close` when every pane is dead or a shell with no child, no client is attached, nothing was typed, printed or attached for `WT_IDLE_DAYS` (1), and neither a running queue item nor a park names it. Then it judges the tree again: landed work is reaped, unlanded work is `held`. `wt gc -n` lists these as `would close`.
+An idle prompt is not a claim. `wt new --detach` opens a session at a prompt, and an agent that works in the tree from its own window never closes it. `gc` closes a worktree's session through `tmux-close` when every pane is dead or a shell with no child, no client is attached, nothing was typed, printed or attached for a day (`IDLE_SECS` in `wt/state.rs`), and neither a running queue item nor a park names it. Then it judges the tree again: landed work is reaped, unlanded work is `held`. `wt gc -n` lists these as `would close`.
 
 Three shapes are not work, so they never make a tree `held`: a submodule left on an older commit its remote has, a submodule cloned but never checked out whose commit its remote has (a recycle checks it out), and srt placeholders, the empty files (`.profile`, `.mcp.json`, `.idea` ...) that srt (sandbox-runtime) makes as bwrap mount points and leaves behind when it dies uncleanly. The placeholder names are read from srt's own package; `reap` and a recycle delete placeholders before git removes or switches the tree.
 

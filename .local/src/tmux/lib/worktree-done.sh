@@ -11,8 +11,8 @@
 # or the wrapper; a read it could not finish is refused, not read as "no agent".
 wt_other_agent() {
   local srv rows me=''
-  srv=$(wt_session_server "$1") || return 0
-  [ -z "${TMUX_PANE:-}" ] || me="$(wt_current_server)/$TMUX_PANE"
+  srv=$(agent-core wt session-server "$1") || return 0
+  [ -z "${TMUX_PANE:-}" ] || me="$(agent-core wt current-server)/$TMUX_PANE"
   rows=$(agent-panel list --json 2>/dev/null) || return 2
   jq -r --arg s "$srv" --arg t "$1" --arg me "$me" \
     'select(.server == $s and .tmux_session == $t and .pane != $me) | "\(.target | split(":")[-1]) \(.pane | split("/")[-1]) \(.harness // "claude")"' <<<"$rows"
@@ -39,7 +39,7 @@ wt_done_arm() {
 # the window, and so the tree, for good.
 wt_done_close_cmd() {
   local srv on=''
-  srv=$(wt_session_server "$1") && [ "$srv" != "$(wt_current_server)" ] && on="-L '$srv' "
+  srv=$(agent-core wt session-server "$1") && [ "$srv" != "$(agent-core wt current-server)" ] && on="-L '$srv' "
   printf "%q %ssession '%s'" "${SELF%/*}/../../bin/tmux-close" "$on" "$1"
 }
 
@@ -72,7 +72,7 @@ cmd_done() {
   name="$(basename "$path")"
 
   # Ask about the WORK, not the session -- the session is the thing we are about to kill, so
-  # wt_reap_reason would refuse every time by design.
+  # agent-core wt reap-reason would refuse every time by design.
   reason=$(wt_work_reason_fetched "$path") || panel_die "kept $name: $reason"
 
   # The kill below is by session name, and a session can hold more than the window `done` was
@@ -83,7 +83,7 @@ cmd_done() {
   other=${other%%$'\n'*}
   [ -z "$other" ] || panel_die "kept $name: window ${other%% *} (pane $(cut -d' ' -f2 <<<"$other")) still runs ${other##* }; close only this window, then run done from the last one"
 
-  if ! panel_in_tmux && ! wt_session_exists "$name"; then
+  if ! panel_in_tmux && ! agent-core wt session-server "$name" >/dev/null; then
     # Nothing to defer around: no session to kill and no shell to lose.
     wt_reap "$path"
     return
@@ -110,7 +110,7 @@ cmd_done() {
   #
   # `-c /` is load-bearing. A run-shell job starts in the cwd of the client that asked for it,
   # which is this shell, inside the tree: the chain and the reap it starts then held the tree
-  # themselves, wt_process_inside saw them, and every `done` since #652 was kept.
+  # themselves, the running-process check saw them, and every `done` since #652 was kept.
   #
   # The whole chain writes to $logf and exits 0. A refused reap exits 1, and tmux shows any
   # run-shell output or non-zero status in the active pane, even with -b: the refusal reason
@@ -152,7 +152,7 @@ wt_gc_all_trees() {
   for d in "$WT_ROOT"/* "$WT_ROOT"/.[!.]*; do
     [ -d "$d" ] || continue
     # A dot dir is a tool's (.preview, .xdg-agent18) unless it is a linked worktree (.git
-    # FILE): judged by wt_work_reason alone, a git-less one with only caches would read as a
+    # FILE): judged by `agent-core wt work-reason` alone, a git-less one with only caches would read as a
     # reapable husk, and one holding a clone would be listed as kept every night.
     case "${d##*/}" in .*) [ -f "$d/.git" ] || continue ;; esac
     if [ -f "$d/.git" ] && [[ "$(<"$d/.git")" == 'gitdir: '*/modules/*/worktrees/* ]]; then
@@ -164,13 +164,22 @@ wt_gc_all_trees() {
   [ "${#later[@]}" -eq 0 ] || printf '%s\n' "${later[@]}"
 }
 
+# wt_close_idle <path> <server> [pid]... -- close the session `agent-core wt idle-prompt` named and
+# wait for its shells to go, so the tree is judged with nobody in it. tmux-close refuses a world session.
+wt_close_idle() {
+  local path="$1" srv="$2"
+  shift 2
+  "${SELF%/*}/../../bin/tmux-close" -L "$srv" session "$(panel_session_name "$path")" || return 1
+  [ $# -eq 0 ] || agent-core wt await-exit "$@"
+}
+
 # wt_gc_idle <path> <reason> <dry> -- for a claimed tree whose session is only an idle prompt, close
 # the session and print the tree's new `<state><TAB><action><TAB><reason>`: landed work is then
 # reaped, unlanded work is held like any other. rc 1, printing nothing, when somebody is there.
 wt_gc_idle() {
   local idle out line why
   local -a words
-  idle=$(wt_idle_prompt "$1") || return 1
+  idle=$(agent-core wt idle-prompt "$1") || return 1
   if [ "$3" -eq 1 ]; then
     printf 'claimed\twould close\tan idle prompt, then %s\n' "${2/#its tmux session is live/reaped if nothing else is in it}"
     return 0
@@ -180,7 +189,7 @@ wt_gc_idle() {
     printf 'claimed\tkept\t%s\n' "${out//$'\n'/ }"
     return 0
   fi
-  line=$(wt_state "$1") why=${line#*$'\t'}
+  line=$(agent-core wt state "$1") why=${line#*$'\t'}
   printf '%s\tkept\t%s(idle prompt closed)\n' "${line%%$'\t'*}" "${why:+$why }"
 }
 
@@ -232,7 +241,7 @@ cmd_gc() {
     [[ " ${fetched[*]-} " == *" $main "* ]] || { wt_fetch_pruned "$main"; fetched+=("$main"); }
   done
 
-  # Each tree gets one state (wt_state) and one action. HELD is the tree nobody will come back
+  # Each tree gets one state (agent-core wt state) and one action. HELD is the tree nobody will come back
   # for: kept for its work (dirty, unlanded) by an owner that is gone, so gc names it every
   # night rather than keeping it silently (2026-11-02: 30 of 70 playground trees, some for weeks).
   # A symlink, a main checkout or a dir git cannot resolve is NOT-A-WORKTREE and is skipped, so
@@ -241,7 +250,7 @@ cmd_gc() {
   local -x WT_SCAN_FILE
   wt_scan_open "${fetched[@]}" || panel_die "no scan file for the head pass"
   for path in "${candidates[@]}"; do
-    line=$(wt_state "$path")
+    line=$(agent-core wt state "$path")
     state=${line%%$'\t'*} reason=${line#*$'\t'}
     # The repos whose branches get pruned, taken before the reap (afterwards the tree is gone).
     # Never through a not-a-worktree entry: a symlink or a plain dir with its own clone is not
@@ -256,7 +265,7 @@ cmd_gc() {
     case "$state" in
     landed | husk)
       # gc runs unattended, so a daemon it ends goes in the log by pid.
-      ends=$(wt_orphans_inside "$path" | paste -sd, -)
+      ends=$(agent-core wt orphans-inside "$path" | paste -sd, -)
       if [ "$dry" -eq 1 ]; then
         action='would reap' hue=$C_SEL reaped=$((reaped + 1))
       elif out=$(wt_reap "$path" 2>&1 >/dev/null); then
@@ -293,7 +302,7 @@ cmd_gc() {
     return 0
   fi
   [ -z "$pruned" ] || printf '\nbranches:\n%s\n' "$pruned"
-  for w in $WT_GC_STATES; do
+  for w in $(agent-core wt gc-states); do
     by+="${by:+, }$w $(grep -cx -- "$w" <<<"$states")"
   done
   printf '\n%s of %s reapable, %s kept, %s skipped; %s%s\n' "$reaped" "${#candidates[@]}" \

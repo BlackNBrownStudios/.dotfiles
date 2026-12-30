@@ -14,13 +14,28 @@
 //! - `submodule-list <path>` (`<name> TAB <path>`), `empty-submodules <path>`,
 //!   `submodule-worktrees <path>` (the first; 1: none), `heal-submodule-urls <path>`
 //! - `pids-inside <path> [exe]`: pids whose cwd (or executable) is the path or below
+//! - `current-server`, `live-sessions`, `session-server <name>` (1: none), `pane-inside <path>`: tmux on
+//!   every server; wt's own calls go to `WT_SERVER`, else `$TMUX`'s
+//! - `orphans-inside <path>`, `end-orphans <path>`, `end-leftovers <path>`, `await-exit <pid>...`
+//! - `work-reason <path>` (0 safe, 1 held, 2 no worktree), `occupied-reason <path>`, `reap-reason <path>`
+//!   (1 with the reason), `foreign-lock <path>` (0 with its reason), `idle-prompt <path>` (`<server> <pid>...`)
+//! - `state <path>` (`<state> TAB <reason>`), `gc-states`: the gc state words
 
 use super::{print_lines, usage};
 use crate::wt::merged::{self, Scan};
 use crate::wt::repo::{self, Masks};
+use crate::wt::state::{self, Work};
 
 fn yes(b: bool) -> i32 {
     i32::from(!b)
+}
+
+/// A reason when there is one, exit 1 with it; exit 0 when there is none.
+fn reason(v: Option<String>) -> i32 {
+    v.map_or(0, |r| {
+        print_lines([r]);
+        1
+    })
 }
 
 fn one(v: Option<String>) -> i32 {
@@ -78,10 +93,45 @@ pub fn run(args: &[String]) -> i32 {
                 }
             }
         }
+        ["current-server"] => print_lines([state::current_server()]),
+        ["live-sessions"] => print_lines(state::live_sessions()),
+        ["session-server", name] => one(state::session_server(name)),
+        ["pane-inside", p] => yes(state::pane_inside(p)),
+        ["orphans-inside", p] => print_lines(state::orphans_inside(p)),
+        ["end-orphans", p] => yes(state::end_orphans(p)),
+        ["end-leftovers", p] => yes(state::end_leftovers(p)),
+        ["await-exit", pids @ ..] => {
+            state::await_exit(&pids.iter().map(|p| p.to_string()).collect::<Vec<_>>());
+            0
+        }
+        ["work-reason", p] => match state::work_reason(p) {
+            Work::Safe => 0,
+            Work::Held(r) => {
+                print_lines([r]);
+                1
+            }
+            Work::NotATree(r) => {
+                print_lines([r]);
+                2
+            }
+        },
+        ["occupied-reason", p] => reason(state::occupied_reason(p)),
+        ["reap-reason", p] => reason(state::reap_reason(p)),
+        ["foreign-lock", p] => one(state::foreign_lock(p)),
+        ["idle-prompt", p] => one(state::idle_prompt(p).map(|(srv, pids)| {
+            std::iter::once(srv).chain(pids).collect::<Vec<_>>().join(" ")
+        })),
+        ["state", p] => {
+            let (word, why) = state::state(p);
+            print_lines([format!("{word}\t{why}")])
+        }
+        ["gc-states"] => print_lines([state::GC_STATES.join(" ")]),
         _ => usage(
             "wt: trunk-remote, default-branch, base-ref, branch-name, is-husk, dirty-count, srt-masks, srt-unmask, \
              submodule-pushed, submodule-unfilled, submodule-list, empty-submodules, submodule-worktrees, \
-             heal-submodule-urls, editor-open, pids-inside, landed, in-merged-pr, merged-pr-heads or scan-warm, \
+             heal-submodule-urls, editor-open, pids-inside, landed, in-merged-pr, merged-pr-heads, scan-warm, \
+             current-server, live-sessions, session-server, pane-inside, orphans-inside, end-orphans, end-leftovers, \
+             await-exit, work-reason, occupied-reason, reap-reason, foreign-lock, idle-prompt, state or gc-states, \
              with their arguments",
         ),
     }

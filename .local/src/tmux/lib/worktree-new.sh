@@ -151,7 +151,7 @@ wt_new_remote() {
 
 # wt_hold <path> -- git-lock a worktree, so that only `reap` can remove it.
 #
-# wt_reap_reason binds only the callers that ask it. On 2026-11-06 a session cleaning up after
+# agent-core wt reap-reason binds only the callers that ask it. On 2026-11-06 a session cleaning up after
 # its finished run typed `git worktree remove` on dotfiles-agent-4, 57 s after dispatch had
 # re-cut that slot for another session; the tree was clean, so git let it go. A lock is the one
 # check git makes itself, so it binds every harness, the WorktreeRemove hook and any script:

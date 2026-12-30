@@ -31,6 +31,8 @@ setup() {
   export WT_ROOT="$SANDBOX/worktrees"
   export WT_PROJECT_MAP="$SANDBOX/no-such-map.json" # discovery off unless a test wants it
   export AGENT_QUEUE_DIR="$HOME/.agent/queue" # never the queue of the session running the suite
+  export CLAUDE_ACCT_PARKED_DIR="$SANDBOX/parked" # never this machine's parked ledgers
+  export FLEET_HOST=wt-host # the host a queue item names to be this machine's (agent-core wt state reads it)
   mkdir -p "$WT_ROOT"
 
   # The stub's has-session reports EXISTS by default (wind-down needs that); for a freshly
@@ -109,4 +111,32 @@ make_unity_tree() {
   git -C "$MAIN" commit --quiet -m ignore
   git -C "$MAIN" push --quiet origin main
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
+}
+
+# live_session <name> -- tmux answers that this one session is live, on has-session and list-sessions.
+live_session() { rm -f "$NOTES_FIXTURE/tmux.no-session"; printf '%s\n' "$1" > "$NOTES_FIXTURE/tmux.sessions"; }
+
+# live_server <name> -- a second tmux server named <name> is up beside this one: its socket, and a session list
+# for it (tmux.sessions.<name>, empty unless the test writes one), so agent-core finds it the way it finds a real one.
+live_server() {
+  mkdir -p "$TMUX_TMPDIR/tmux-$(id -u)"
+  [ -S "$TMUX_TMPDIR/tmux-$(id -u)/$1" ] || unix_sock "$TMUX_TMPDIR/tmux-$(id -u)/$1"
+  [ -f "$NOTES_FIXTURE/tmux.sessions.$1" ] || : > "$NOTES_FIXTURE/tmux.sessions.$1"
+}
+
+# wt_answer <verbs> <rc> [log] -- `agent-core wt <verb>`, for each verb of a `|` list, exits <rc> with no output
+# (appending the path it was asked about to <log> when given); every other call runs the real front. A bash
+# function override cannot reach a Rust verb, so a test that fixes a verdict says it here.
+wt_answer() {
+  local real="$SANDBOX/src/target/release/agent-core"
+  cat > "$SANDBOX/bin/agent-core" <<SH
+#!/bin/sh
+if [ "\$1" = wt ]; then
+  case "\$2" in
+    $1) [ -z "$3" ] || printf '%s\n' "\$3" >> "$3"; exit $2 ;;
+  esac
+fi
+exec "$real" "\$@"
+SH
+  chmod +x "$SANDBOX/bin/agent-core"
 }
