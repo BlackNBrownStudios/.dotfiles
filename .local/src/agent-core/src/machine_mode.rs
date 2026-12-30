@@ -180,8 +180,8 @@ fn scaled(v: &str, x: f64) -> String {
     if s == "-0" { "0" } else { s }.to_string()
 }
 
-/// A value read as awk reads a number: what does not parse is 0.
-fn num(s: &str) -> f64 {
+/// A value read as awk reads a number: what does not parse is 0 (fleet-assess reads its numbers with it too).
+pub fn num(s: &str) -> f64 {
     s.trim().parse().unwrap_or(0.0)
 }
 

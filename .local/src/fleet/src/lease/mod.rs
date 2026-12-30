@@ -14,7 +14,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use take::Took;
 
-const USAGE: &str = include_str!("usage.txt");
+const LEASE_USAGE: &str = include_str!("usage.txt");
 
 /// A lapsed holder's lanes move within TTL_S. Renewal writes only once half of it is gone, so the
 /// branch grows by under 600 small commits a day.
@@ -321,9 +321,22 @@ fn sibling(tool: &str) -> String {
     )
 }
 
-/// `[ -x <path> ]`.
-fn executable(p: &str) -> bool {
-    agent_core::paths::executable(Path::new(p))
+/// The args after the verb with each `--lease <name>` taken out, the lease it names put in use.
+fn pick_lease(l: &mut Lease, rest: &[String]) -> Result<Vec<String>, i32> {
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < rest.len() {
+        if rest[i] != "--lease" {
+            out.push(rest[i].clone());
+            i += 1;
+            continue;
+        }
+        match rest.get(i + 1).filter(|n| l.leases.contains(n)) {
+            Some(n) => l.use_lease(n),
+            None => return Err(die(&format!("usage: --lease <{}>", l.leases.join("|")))),
+        }
+        i += 2;
+    }
+    Ok(out)
 }
 
 /// fleet-lease's front: the verb, else a lane to gate.
@@ -331,53 +344,30 @@ pub fn cli(args: &[String]) -> i32 {
     let mut l = Lease::from_env();
     let verb = args.first().map_or("", String::as_str);
     let rest = &args[args.len().min(1)..];
-    let picked = |l: &mut Lease| -> Result<Vec<String>, i32> {
-        let (mut out, mut i) = (Vec::new(), 0);
-        while i < rest.len() {
-            if rest[i] == "--lease" {
-                match rest.get(i + 1).filter(|n| l.leases.contains(n)) {
-                    Some(n) => l.use_lease(n),
-                    None => return Err(die(&format!("usage: --lease <{}>", l.leases.join("|")))),
-                }
-                i += 2;
-            } else {
-                out.push(rest[i].clone());
-                i += 1;
-            }
-        }
-        Ok(out)
-    };
-    let bare = |l: &mut Lease, v: &str| match picked(l) {
-        Ok(a) if a.is_empty() => Ok(()),
-        Ok(_) => Err(die(&format!("usage: fleet-lease {v} [--lease L]"))),
-        Err(rc) => Err(rc),
-    };
     match verb {
         "renew" => l.cmd_renew(),
         "homes" => verbs::homes(),
         "-h" | "--help" => {
-            print!("{USAGE}");
+            print!("{LEASE_USAGE}");
             0
         }
         "" => die(&format!(
             "usage: fleet-lease <lane> | renew | held | tenure | holder | status [--json] | check | log | units | singletons | homes | pin <host> (held, tenure, holder, status, check, log, units, singletons and pin take --lease <{}>)",
             l.leases.join("|")
         )),
-        "held" | "tenure" | "status" | "pin" => match picked(&mut l) {
+        "held" | "tenure" | "status" | "pin" | "check" => match pick_lease(&mut l, rest) {
             Ok(a) => match verb {
                 "held" => l.cmd_held(&a),
                 "tenure" => l.cmd_tenure(&a),
                 "status" => l.cmd_status(a.first().is_some_and(|f| f == "--json")),
+                "check" => l.cmd_check(),
                 _ => l.cmd_pin(&a),
             },
             Err(rc) => rc,
         },
-        "check" => match picked(&mut l) {
-            Ok(_) => l.cmd_check(),
-            Err(rc) => rc,
-        },
-        "holder" | "units" | "singletons" | "log" => match bare(&mut l, verb) {
-            Ok(()) => match verb {
+        "holder" | "units" | "singletons" | "log" => match pick_lease(&mut l, rest) {
+            Ok(a) if !a.is_empty() => die(&format!("usage: fleet-lease {verb} [--lease L]")),
+            Ok(_) => match verb {
                 "holder" => l.cmd_holder(),
                 "units" => verbs::print_lines(&l.units()),
                 "singletons" => verbs::print_lines(&l.singletons()),
@@ -399,39 +389,55 @@ impl Lease {
         }
         let name = self.lease_of(lane);
         self.use_lease(&name);
+        match self.gate_ready(lane) {
+            Err(rc) => rc,
+            Ok(true) => 0,
+            Ok(false) => self.gate_take(lane),
+        }
+    }
+
+    /// Whether this machine holds the lease for `lane` with no take (true), or must take it (false);
+    /// Err(rc) when it may not hold it or cannot tell. Holds the lease lock once it gets past the margin.
+    fn gate_ready(&mut self, lane: &str) -> Result<bool, i32> {
         let (me, name) = (self.me.clone(), self.name.clone());
         if self.nolease().is_file() {
             eprintln!(
                 "fleet-lease: {me} never holds the {name} lease ({}), so it skips {lane}",
                 self.nolease().display()
             );
-            return 1;
+            return Err(1);
         }
         if self.held(MARGIN_S) {
-            return 0;
+            return Ok(true);
         }
         if !self.peer() {
             eprintln!(
                 "fleet-lease: {} is not a peer clone (store-sync join), so {me} cannot hold the {name} lease and skips {lane}",
                 self.store.display()
             );
-            return 2;
+            return Err(2);
         }
         if !self.lock() {
             let wait = crate::env_i64("FLEET_LEASE_LOCK_WAIT_S", 30);
             eprintln!(
                 "fleet-lease: the lease lock is busy past {wait}s, so {me} skips {lane} this time"
             );
-            return 2;
+            return Err(2);
         }
         // Another gate or the timer may have taken it while this one waited.
         if self.held(MARGIN_S) {
-            return 0;
+            return Ok(true);
         }
         if let Some(why) = self.lacks() {
             eprintln!("fleet-lease: {lane} needs the {name} lease and {me} lacks what it holds ({why}), so it skips {lane}");
-            return 1;
+            return Err(1);
         }
+        Ok(false)
+    }
+
+    /// Take the lease for `lane` under the lock: 0 taken, 1 another holds it, 2 no remote answered.
+    fn gate_take(&mut self, lane: &str) -> i32 {
+        let (me, name) = (self.me.clone(), self.name.clone());
         match self.take(&me) {
             Took::Held => {
                 eprintln!(

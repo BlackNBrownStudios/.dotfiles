@@ -3,11 +3,11 @@
 
 use super::take::{ok, Took};
 use super::{
-    die, executable, hm, lane_word, sibling, words, Lease, LAPSE_PAGE_S, MARGIN_S, TEXTFILES,
-    TOOLS_TEXTFILES, TTL_S, UNITS, VERBS,
+    die, hm, lane_word, sibling, words, Lease, LAPSE_PAGE_S, MARGIN_S, TEXTFILES, TOOLS_TEXTFILES,
+    TTL_S, UNITS, VERBS,
 };
 use crate::json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub(super) fn print_lines(lines: &[String]) -> i32 {
@@ -258,7 +258,7 @@ impl Lease {
             && self.read_on == decides
             && exp + LAPSE_PAGE_S <= self.now()
         {
-            if !executable(&notify) {
+            if !agent_core::paths::executable(Path::new(&notify)) {
                 eprintln!("fleet-lease: {holder} stopped renewing the pinned {name} lease, and no agent-notify at {notify} pages it");
                 return;
             }
@@ -272,11 +272,42 @@ impl Lease {
             }
             let _ = std::fs::write(&mark, "");
         } else if mark.exists() && (holder == me || exp > self.now() || !self.pinned()) {
-            if executable(&notify) {
+            if agent_core::paths::executable(Path::new(&notify)) {
                 quiet(Command::new(&notify).args(["clear", "-d", &key]));
             }
             if std::fs::remove_file(&mark).is_ok() {
                 println!("fleet-lease: cleared the holder-down page: {holder} holds the {name} lease again");
+            }
+        }
+    }
+
+    /// renew_one's take: whether this machine holds the lease after it.
+    fn renew_take(&mut self) -> bool {
+        let me = self.me.clone();
+        match self.take(&me) {
+            Took::Held => true,
+            Took::Other => {
+                self.unpublish();
+                if self.held_to <= self.now() {
+                    println!("fleet-lease: {}", self.held_by());
+                }
+                false
+            }
+            // No remote took the write: keep what the last write says until it lapses, and say so. On
+            // the holder (a live record, or a pinned lease its record names, which no other machine
+            // takes) the renewal failed, so the unit fails too: silent, the pinned lease lapsed on
+            // razer-laptop with three empty runs in the journal (2026-12-22, ar-11311). A lapsed
+            // unpinned lease is no longer this machine's to renew.
+            _ => {
+                let holds = self.held(0);
+                eprintln!(
+                    "fleet-lease: {me} could not renew or take the {} lease: {}",
+                    self.name, self.take_why
+                );
+                if holds || (self.own_record() && self.pinned()) {
+                    self.failed = true;
+                }
+                holds
             }
         }
     }
@@ -313,31 +344,7 @@ impl Lease {
         } else if !self.held(0) && self.lacks().is_some() {
             return off(self);
         } else {
-            match self.take(&me) {
-                Took::Held => holds = true,
-                Took::Other => {
-                    holds = false;
-                    self.unpublish();
-                    if self.held_to <= self.now() {
-                        println!("fleet-lease: {}", self.held_by());
-                    }
-                }
-                // No remote took the write: keep what the last write says until it lapses, and say so. On
-                // the holder (a live record, or a pinned lease its record names, which no other machine
-                // takes) the renewal failed, so the unit fails too: silent, the pinned lease lapsed on
-                // razer-laptop with three empty runs in the journal (2026-12-22, ar-11311). A lapsed
-                // unpinned lease is no longer this machine's to renew.
-                _ => {
-                    holds = self.held(0);
-                    eprintln!(
-                        "fleet-lease: {me} could not renew or take the {} lease: {}",
-                        self.name, self.take_why
-                    );
-                    if holds || (self.own_record() && self.pinned()) {
-                        self.failed = true;
-                    }
-                }
-            }
+            holds = self.renew_take();
         }
         self.follow(holds);
         if holds {
@@ -518,34 +525,38 @@ impl Lease {
         v
     }
 
+    /// status --json: this machine's view and each remote's read.
+    fn status_json(&self, reads: &[Read], t: i64) -> Value {
+        let remotes = reads
+            .iter()
+            .map(|(r, read)| {
+                let mut o = vec![("remote".to_string(), Value::Str(r.to_string()))];
+                o.push(("reached".into(), Value::Bool(read.is_some())));
+                if let Some((_, h, e)) = read {
+                    o.push(("holder".into(), h.clone().map_or(Value::Null, Value::Str)));
+                    o.push(("expires".into(), Value::Num(*e as f64)));
+                    o.push(("live".into(), Value::Bool(*e > t)));
+                }
+                Value::Obj(o)
+            })
+            .collect();
+        Value::Obj(vec![
+            ("me".into(), Value::Str(self.me.clone())),
+            ("lease".into(), Value::Str(self.name.clone())),
+            ("held".into(), Value::Bool(self.held(0))),
+            ("pinned".into(), Value::Bool(self.pinned())),
+            ("candidate".into(), Value::Bool(!self.nolease().is_file())),
+            ("remotes".into(), Value::Arr(remotes)),
+        ])
+    }
+
     /// Who holds it, until when, on which remote.
     pub(super) fn cmd_status(&mut self, json: bool) -> i32 {
         let t = self.now();
         let reads = self.read_remotes();
         let (me, name) = (self.me.clone(), self.name.clone());
         if json {
-            let remotes = reads
-                .iter()
-                .map(|(r, read)| {
-                    let mut o = vec![("remote".to_string(), Value::Str(r.to_string()))];
-                    o.push(("reached".into(), Value::Bool(read.is_some())));
-                    if let Some((_, h, e)) = read {
-                        o.push(("holder".into(), h.clone().map_or(Value::Null, Value::Str)));
-                        o.push(("expires".into(), Value::Num(*e as f64)));
-                        o.push(("live".into(), Value::Bool(*e > t)));
-                    }
-                    Value::Obj(o)
-                })
-                .collect();
-            let top = Value::Obj(vec![
-                ("me".into(), Value::Str(me)),
-                ("lease".into(), Value::Str(name)),
-                ("held".into(), Value::Bool(self.held(0))),
-                ("pinned".into(), Value::Bool(self.pinned())),
-                ("candidate".into(), Value::Bool(!self.nolease().is_file())),
-                ("remotes".into(), Value::Arr(remotes)),
-            ]);
-            println!("{}", top.to_json());
+            println!("{}", self.status_json(&reads, t).to_json());
             return 0;
         }
         if self.held(0) {
@@ -637,27 +648,8 @@ impl Lease {
             eprintln!("fleet-lease: an agent session ({h}) never moves the {name} lease: the human runs fleet-lease pin {to} (ask with capability: fleet-lease-pin)");
             return 1;
         }
-        // A pinned lease never moves on its own, so a typo or a machine that never renews would leave
-        // every singleton down: refuse a host with no fleet-node record, or one that never holds the lease.
-        let rec = match agent_core::store::dir("lease-ready") {
-            Ok(d) => d.join(&to),
-            Err(e) => return die(&format!("cannot find the lease-ready records: {e}")),
-        };
-        if !rec.is_file() {
-            return die(&format!("{to} has no lease-ready record (a typo, or fleet-node publish never ran there): fleet-node peers lists the machines"));
-        }
-        let r = crate::json::parse(&std::fs::read_to_string(&rec).unwrap_or_default())
-            .unwrap_or_default();
-        let is_false = |k: &str| matches!(r.get(k), Some(Value::Bool(false)));
-        if is_false("candidate") {
-            return die(&format!("{to} never holds the lease (its .sync/no-lease marker): fleet-node peers --names lists the ones that do"));
-        }
-        if is_false("ready") {
-            let need = match r.get("needs") {
-                Some(Value::Arr(a)) if !a.is_empty() => a[0].text(),
-                _ => "see fleet-node ready there".into(),
-            };
-            eprintln!("fleet-lease: {to} is not lease-ready ({need}); pinning anyway");
+        if let Err(rc) = pin_target(&to) {
+            return rc;
         }
         if self.url_of("origin").is_none() {
             return die("the store has no origin remote, so no pin can be written");
@@ -691,26 +683,7 @@ impl Lease {
             hosts.push(to);
         }
         for h in hosts.iter().filter(|h| !h.is_empty() && *h != "-") {
-            // This machine runs this binary itself, the one that wrote the pin, never another on PATH.
-            let mut run = if *h == me {
-                let mut c = Command::new(
-                    crate::front::own_exe()
-                        .map_or_else(|_| "fleet-lease".into(), |p| p.display().to_string()),
-                );
-                c.arg("renew");
-                c
-            } else {
-                let mut c = Command::new(crate::hosts::host_run());
-                c.args([h.as_str(), "fleet-lease", "renew"])
-                    .env("FLEET_HOST", &me);
-                c
-            };
-            let rc = crate::status(&mut run).map_or(127, crate::rc_of);
-            if rc == 0 {
-                println!("fleet-lease: renewed on {h}");
-            } else {
-                eprintln!("fleet-lease: renew on {h} failed (exit {rc}: it is down, refused ssh, or its renew said why above): its fleet-lease.timer picks the pin up within a minute of it coming back");
-            }
+            renew_on(h, &me);
         }
         0
     }
@@ -799,6 +772,55 @@ pub(super) fn moves(log: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// pin's check of `to`: a pinned lease never moves on its own, so a typo or a machine that never renews
+/// would leave every singleton down. Refuse a host with no fleet-node record, or one that never holds
+/// the lease; warn on one not lease-ready.
+fn pin_target(to: &str) -> Result<(), i32> {
+    let rec = match agent_core::store::dir("lease-ready") {
+        Ok(d) => d.join(to),
+        Err(e) => return Err(die(&format!("cannot find the lease-ready records: {e}"))),
+    };
+    if !rec.is_file() {
+        return Err(die(&format!("{to} has no lease-ready record (a typo, or fleet-node publish never ran there): fleet-node peers lists the machines")));
+    }
+    let r =
+        crate::json::parse(&std::fs::read_to_string(&rec).unwrap_or_default()).unwrap_or_default();
+    let is_false = |k: &str| matches!(r.get(k), Some(Value::Bool(false)));
+    if is_false("candidate") {
+        return Err(die(&format!("{to} never holds the lease (its .sync/no-lease marker): fleet-node peers --names lists the ones that do")));
+    }
+    if is_false("ready") {
+        let need = match r.get("needs") {
+            Some(Value::Arr(a)) if !a.is_empty() => a[0].text(),
+            _ => "see fleet-node ready there".into(),
+        };
+        eprintln!("fleet-lease: {to} is not lease-ready ({need}); pinning anyway");
+    }
+    Ok(())
+}
+
+/// After a pin, renew on host `h`, best effort. This machine (`me`) runs this binary itself, the one
+/// that wrote the pin, never another on PATH.
+fn renew_on(h: &str, me: &str) {
+    let mut run = if h == me {
+        let exe = crate::front::own_exe();
+        let mut c =
+            Command::new(exe.map_or_else(|_| "fleet-lease".into(), |p| p.display().to_string()));
+        c.arg("renew");
+        c
+    } else {
+        let mut c = Command::new(crate::hosts::host_run());
+        c.args([h, "fleet-lease", "renew"]).env("FLEET_HOST", me);
+        c
+    };
+    let rc = crate::status(&mut run).map_or(127, crate::rc_of);
+    if rc == 0 {
+        println!("fleet-lease: renewed on {h}");
+    } else {
+        eprintln!("fleet-lease: renew on {h} failed (exit {rc}: it is down, refused ssh, or its renew said why above): its fleet-lease.timer picks the pin up within a minute of it coming back");
+    }
 }
 
 /// A scratch dir removed when it goes out of scope.
