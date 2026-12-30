@@ -487,8 +487,8 @@ struct Decided {
 }
 
 /// The call and the rule the verdict gives before the floor looks at it: an approval is never
-/// answered, only scored, under the gate rule, or under takes-away, which keeps it out of the
-/// daily batch so that it pages (`list::batched`).
+/// answered, only scored, under the gate rule, or under takes-away, which keeps its
+/// `judge_human_only` and keeps `batch --take` off it.
 fn first_call(ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String) {
     let (rule, answer) = (v("rule"), v("answer"));
     if ask.get("kind") == "approval" {

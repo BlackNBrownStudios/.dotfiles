@@ -146,7 +146,7 @@ batch_ask() {
   printf '%s' "$id"
 }
 
-@test "batch lists only self, repo and fleet asks that are not audits and take nothing away: a levelled approval too" {
+@test "batch lists only self, repo and fleet asks that are not audits: a levelled approval and a cut too" {
   export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch"
   local a b c d
   a="$(batch_ask demo repo 'pick a?' yes)"
@@ -168,7 +168,7 @@ batch_ask() {
   run "$AGENT_ASK" batch
   assert_success
   assert_output --partial "$i"
-  refute_output --partial "$h"
+  assert_output --partial "$h"
   assert_output --partial "$a"
   assert_output --partial "$d"
   refute_output --partial "$b"
@@ -272,17 +272,27 @@ batch_ask() {
   assert_line --partial 'The unqueued plans could not be read'
 }
 
-@test "batch --take leaves an ask judged takes-away after the batch was cut" {
+@test "batch --take leaves a batched cut pending, judged before or after the cut, and one raised to critical leaves the batch" {
   export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch"
-  local cut other
+  local cut late raised other
   cut="$(batch_ask demo fleet 'cut the slots?' yes)"
+  printf 'judge_rule: takes-away\n' >> "$(ask_file "$cut")"
+  late="$(batch_ask demo fleet 'cap the cores?' yes)"
+  raised="$(batch_ask demo fleet 'drop the lane?' yes)"
   other="$(batch_ask demo fleet 'rerun it?' yes)"
   run "$AGENT_ASK" batch
   assert_output --partial "$cut"
-  printf 'judge_rule: takes-away\n' >> "$(ask_file "$cut")"
+  assert_output --partial "$late"
+  assert_output --partial "$raised"
+  printf 'judge_rule: takes-away\n' >> "$(ask_file "$late")"
+  sed -i 's/^judge_level: fleet$/judge_level: critical/' "$(ask_file "$raised")"
   run "$AGENT_ASK" batch --take
   assert_success
-  assert_output --partial "$cut left the batch"
+  assert_output --partial "$cut takes something away; answer it by name"
+  assert_output --partial "$late takes something away; answer it by name"
+  assert_output --partial "$raised left the batch"
+  assert_equal "$("$AGENT_ASK" show "$late" | sed -n 's/^status: //p')" pending
+  assert_equal "$("$AGENT_ASK" show "$raised" | sed -n 's/^status: //p')" pending
   assert_equal "$("$AGENT_ASK" show "$cut" | sed -n 's/^status: //p')" pending
   # negative control: the ask beside it is taken
   assert_equal "$("$AGENT_ASK" show "$other" | sed -n 's/^status: //p')" answered

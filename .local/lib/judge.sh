@@ -14,8 +14,8 @@
 
 # The policy's criteria by what they do to an ask: a human one that holds sends it to the human,
 # and so does a needed one that fails. Named here so the derive and the hard stops read one list.
-# The first one met is the ask's `judge_rule`; takes-away leads, since the daily batch reads that
-# rule to leave such an ask to the pager.
+# The first one met is the ask's `judge_rule`; takes-away leads, since `agent-ask batch --take`
+# reads that rule to leave such an ask to be answered by name.
 JUDGE_HUMAN_CRITERIA='takes-away knowledge external taste unclear-ask against-precedent fleet-scope ci-capacity'
 JUDGE_NEEDED_CRITERIA='reversible'
 # JUDGE_HARD_STOPS: what a DELAY_RULES row can never name, so no wait ever answers it: every rule

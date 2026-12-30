@@ -333,7 +333,8 @@ fn pick(n: &Need) -> Option<String> {
         .map(|r| cap(r.full(), 40))
 }
 
-/// One Decisions line: the pick first, then the question and where it is answered.
+/// One Decisions line: the pick first, then the question and where it is answered. One Take all
+/// picks skips (`Ask::bulk_takes`) says to answer it by name.
 fn decision_line(n: &Need, now: i64) -> String {
     let text = n.text.full().trim_end_matches('.');
     if n.kind == Kind::Session {
@@ -345,7 +346,9 @@ fn decision_line(n: &Need, now: i64) -> String {
     meta.extend(n.since.map(|s| age(now - s)));
     meta.push(format!("ask {}", n.id));
     let tail = format!(" ({})", meta.join(", "));
+    let by_name = n.ask.as_ref().is_some_and(|a| !a.bulk_takes());
     match pick(n) {
+        Some(r) if by_name => next_line(&format!("Answer by name ({r} picked): {text}"), &tail),
         Some(r) => next_line(&format!("Take {r} on: {text}"), &tail),
         None => next_line(&format!("No pick; choose on: {text}"), &tail),
     }

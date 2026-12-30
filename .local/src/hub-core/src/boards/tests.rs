@@ -654,13 +654,18 @@ fn a_levelled_approval_is_batchable_and_a_critical_or_unlevelled_one_is_not() {
     }
     assert!(!ask("critical", "").batchable());
     assert!(!ask("", "").batchable());
-    // One that takes something away pages at any level; another human rule still waits a day.
-    let ruled = |rule: &str| Ask {
+    // One that takes something away waits a day like another human rule (ar-12410), but Take
+    // all picks never answers it, nor an approval.
+    let ruled = |rule: &str, kind: &str| Ask {
         judge_rule: rule.into(),
+        kind: kind.into(),
         ..ask("fleet", "")
     };
-    assert!(!ruled("takes-away").batchable());
-    assert!(ruled("fleet-scope").batchable());
+    assert!(ruled("takes-away", "question").batchable());
+    assert!(ruled("fleet-scope", "question").batchable());
+    assert!(!ruled("takes-away", "question").bulk_takes());
+    assert!(!ruled("fleet-scope", "approval").bulk_takes());
+    assert!(ruled("fleet-scope", "question").bulk_takes());
 }
 
 #[test]

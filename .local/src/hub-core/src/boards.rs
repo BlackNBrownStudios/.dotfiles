@@ -283,14 +283,19 @@ pub struct Ask {
 
 impl Ask {
     /// Whether the daily Decisions batch lists it: an ask the judge levelled below critical. An
-    /// approval is batched like any other kind (the judge scores its level and never answers it).
-    /// An ask with no level and a critical one are not, since nothing shows they can wait a day,
-    /// and the needs pager pages them (`agent-ask batch`). Nor is one that takes something away
-    /// from other work, at any level: p11Rae waited 4 hours in the batch with no page.
+    /// approval is batched like any other kind (the judge scores its level and never answers it),
+    /// and so is one that takes something away (ar-12410): its `judge_human_only` keeps any wait
+    /// from answering it, and [`Ask::bulk_takes`] keeps Take all picks off it. An ask with no
+    /// level and a critical one are not, since nothing shows they can wait a day, and the needs
+    /// pager pages them (`agent-ask batch`).
     pub fn batchable(&self) -> bool {
-        self.audit_of.is_empty()
-            && self.judge_rule != "takes-away"
-            && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
+        self.audit_of.is_empty() && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
+    }
+
+    /// Whether Take all picks (`agent-ask batch --take`, fleet `ask/due.rs batch_take`) answers it
+    /// with its pick: not an approval, nor one that takes something away, each answered by name.
+    pub fn bulk_takes(&self) -> bool {
+        self.kind != "approval" && self.judge_rule != "takes-away"
     }
 
     /// The judge's verdict as one line, in the words agent-ask's judge_line puts on the CLI card:
