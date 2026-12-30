@@ -74,7 +74,7 @@ pub(super) fn rows_to_reopen(env: &Env, ask: &Ask, answer: &str) -> Named {
 
 /// The notes board `row` lives on: its code's project's board (project-map `of_code`, then
 /// `board`, else that project), else the ask's own board for a code the map lacks.
-fn board_of_row(ask: &Ask, row: &str) -> String {
+pub(super) fn board_of_row(ask: &Ask, row: &str) -> String {
     let code = row.rsplit_once('-').map_or("", |(c, _)| c);
     project_map::cached()
         .and_then(|r| {

@@ -1150,6 +1150,34 @@ mod tests {
         assert!(past_parent("p", "ar-1", None, false).is_some());
     }
 
+    // ar-12478: a fill pick (no --now) leaves a row whose #after/ row is open or whose #ask/ is
+    // unanswered; start --now passes the pending #after/ alone.
+    #[test]
+    fn a_fill_refuses_a_pending_after_or_ask_and_start_now_passes_the_after_alone() {
+        let pass = "\x1eafter/ar-2\x1fpending\x1fopen\x1f\x1fwaits on ar-2\n\
+                    ask/K1/approve\x1fpending\x1fin review\x1f\x1fwaits on ask K1\n\
+                    ask/K2/approve\x1fclear\x1f\x1fask:K2=approve\x1f";
+        let r = Row {
+            project: "p".into(),
+            key: "ar-1".into(),
+            ..Row::default()
+        };
+        let ask = |now: bool| Ask {
+            now,
+            pass_gates: pass.into(),
+            ..Ask::default()
+        };
+        let gated = |line: &str, now: bool| past_gates(&r, line, &ask(now));
+        assert!(gated("- [ ] x #after/ar-2 #high", false).is_none());
+        assert!(gated("- [ ] x #ask/K1/approve #high", false).is_none());
+        assert!(gated("- [ ] x #ask/K1/approve", true).is_none());
+        let now = gated("- [ ] x #after/ar-2", true).expect("start --now passes a pending #after/");
+        assert_eq!(now.off, ["after/ar-2"]);
+        // NEGATIVE CONTROL: an answered ask clears, and its queue words go on the item
+        let clear = gated("- [ ] x #ask/K2/approve", false).expect("a clear ask passes");
+        assert_eq!(clear.tags, ["ask:K2=approve"]);
+    }
+
     #[test]
     fn a_cleanup_row_is_high_whatever_its_low() {
         let rules = Rules {
