@@ -366,12 +366,6 @@ CANARY_JQ='def canary_item: (.from // "") == "canary";'
 # shellcheck source=../lib/run-types.sh
 . "$HERE/../lib/run-types.sh"   # run_type_get, run_type_of_harness
 
-# ASK_JQ: HUMAN_ASK_JQ (fresh_ask, human_ask: lib/human-ask.sh) plus `runs_now`, what reserves
-# run units: urgent, or a fresh ask.
-# shellcheck disable=SC2016
-ASK_JQ="$HUMAN_ASK_JQ"'
-def runs_now($now; $h): .priority == "urgent" or fresh_ask($now; $h);'
-
 # lane_cached <slug> -> the verdict a pass recorded today for an item no source could take;
 # the store op lane-cache records it, so later passes do not ask model-lane again for every
 # Opus item while only other sources have room. Only a skip reads it: a start classifies afresh.
