@@ -261,6 +261,7 @@ impl HostSpace {
         }
         cells.insert("mem", pair_or(self.mem_free(), self.mem_total));
         cells.insert("disk", pair_or(self.disk_avail, self.disk_size));
+        cells.insert("state", self.state().into());
         cells.insert("runaway", runaway_cell(&self.runaways));
         if let Some(c) = self.runaways.first().and_then(|r| r.cores) {
             vals.insert("runaway", c);
@@ -278,12 +279,25 @@ impl HostSpace {
             ("mem", self.mem_low()),
             ("disk", self.disk_low()),
             ("runaway", !self.runaways.is_empty()),
+            ("state", !self.runaways.is_empty()),
         ]
         .into_iter()
         .filter_map(|(k, on)| on.then_some(k))
         .collect();
         self.cells = cells;
         self.vals = vals;
+    }
+
+    /// Its state word, its phone card's pill and the table's chips: runaway while one fires,
+    /// no split without a node inventory, else ok.
+    fn state(&self) -> &'static str {
+        if !self.runaways.is_empty() {
+            "runaway"
+        } else if !self.split {
+            "no split"
+        } else {
+            "ok"
+        }
     }
 
     /// The busiest named class with its cores, a phone row's second line (`fill` adds `no split`
@@ -322,14 +336,15 @@ fn runaway_cell(runaways: &[Runaway]) -> String {
 /// it out of view.
 impl Row for HostSpace {
     const COLUMNS: &'static [&'static str] = &[
-        "machine", "cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8",
-        "other", "mem", "disk",
+        "machine", "state", "cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7",
+        "c8", "other", "mem", "disk",
     ];
     const STATES: &'static [&'static str] = &["all", "runaway", "no split"];
     const FACETS: &'static [&'static str] = &[];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "machine";
-    const GLANCE: &'static [&'static str] = &["free", "mem", "runaway"];
+    const GLANCE: &'static [&'static str] = &["state", "free", "mem"];
+    const STATUS: &'static str = "state";
     const TONES: &'static [(&'static str, Level)] = &[("runaway", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
@@ -771,15 +786,20 @@ fn cc_sum(infra: &Infra, name: &str) -> Option<f64> {
 
 /// Each column key's header: the fixed columns' words, and each class slot's class.
 fn labels(columns: &[Column]) -> BTreeMap<&'static str, &'static str> {
-    [("machine", "machine"), ("cores", "cores"), ("free", "free")]
-        .into_iter()
-        .chain(columns.iter().map(|c| (c.key, c.class)))
-        .chain([
-            ("mem", "mem free"),
-            ("disk", "disk free"),
-            ("runaway", "runaway"),
-        ])
-        .collect()
+    [
+        ("machine", "machine"),
+        ("state", "state"),
+        ("cores", "cores"),
+        ("free", "free"),
+    ]
+    .into_iter()
+    .chain(columns.iter().map(|c| (c.key, c.class)))
+    .chain([
+        ("mem", "mem free"),
+        ("disk", "disk free"),
+        ("runaway", "runaway"),
+    ])
+    .collect()
 }
 
 /// Other over every class but free, on the machines with a split: one measurement, so a
@@ -1116,9 +1136,12 @@ mod tests {
         );
         assert_eq!(r.cells["runaway"], "hub tmux 4.5c");
         assert!(r.hot.contains(&"runaway") && r.in_state("runaway"));
+        assert_eq!(r.cells["state"], "runaway");
+        assert!(r.hot.contains(&"state"), "the state pill is amber too");
         assert_eq!(r.tone(), Some(("runaway", Level::Warn)));
         assert_eq!(hosts(&s)[0], "razer", "a runaway sorts first");
         assert_eq!(s.host("victus").unwrap().cells["runaway"], "-");
+        assert_eq!(s.host("victus").unwrap().cells["state"], "ok");
     }
 
     #[test]

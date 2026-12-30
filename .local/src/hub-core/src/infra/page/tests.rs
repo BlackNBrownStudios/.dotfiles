@@ -117,6 +117,10 @@ fn a_job_kind_waiting_is_amber_and_names_its_machines() {
     );
     assert_eq!(r[at("machines")].value, "razer 2");
     assert!(r[at("pool")].href.is_some());
+    assert_eq!(
+        (r[at("state")].value.as_str(), r[at("state")].tone),
+        ("waiting", Tone::Warn)
+    );
 }
 
 fn queued(job: &str, n: u32) -> Queued {

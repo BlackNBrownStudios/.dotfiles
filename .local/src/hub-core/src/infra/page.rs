@@ -197,9 +197,10 @@ fn space_cols(sp: &Space) -> Vec<Col> {
         .iter()
         .filter_map(|k| {
             let name = *sp.labels.get(*k)?;
-            let num = !matches!(*k, "machine" | "runaway");
+            let num = !matches!(*k, "machine" | "state" | "runaway");
             let drop = match *k {
                 "machine" => 0,
+                "state" => 13,
                 "free" => 1,
                 "runaway" => 2,
                 "mem" => 3,
@@ -208,7 +209,9 @@ fn space_cols(sp: &Space) -> Vec<Col> {
                 "disk" => 15,
                 _ => 5,
             };
-            Some(Col::new(k, name, num, drop))
+            let col = Col::new(k, name, num, drop);
+            // Free is a bare count of cores, so a phone card words it.
+            Some(if *k == "free" { col.named() } else { col })
         })
         .collect();
     for c in cols.iter_mut() {
@@ -402,8 +405,9 @@ fn pools_table(rows: &[Pool], v: &View) -> Table {
     let (shown, t) = v.summary(rows);
     let cols = vec![
         Col::new("pool", "kind", false, 0),
+        Col::new("state", "state", false, 10),
         Col::new("running", "running", true, 2),
-        Col::new("waiting", "waiting", true, 1),
+        Col::new("waiting", "waiting", true, 1).named(),
         Col::new("oldest", "oldest", true, 3),
         Col::new("done_1h", "done 1h", true, 8),
         Col::new("done_5h", "done 5h", true, 9),
@@ -424,6 +428,7 @@ fn pools_table(rows: &[Pool], v: &View) -> Table {
                     href: link(&t, i, "pool"),
                     ..Cell::new(&p.pool)
                 },
+                pool_state_cell(p),
                 Cell::new(&p.val("running").shown().unwrap_or_else(|| "-".into())),
                 Cell::tone(
                     &num(p.waiting),
@@ -450,6 +455,17 @@ fn pools_table(rows: &[Pool], v: &View) -> Table {
         view: Some(t),
         ..Table::default()
     }
+}
+
+/// A job kind's state: amber while it waits or is off, muted when idle or unread.
+fn pool_state_cell(p: &Pool) -> Cell {
+    let word = p.state();
+    let tone = match word {
+        "waiting" | "off" => Tone::Warn,
+        "running" => Tone::Plain,
+        _ => Tone::Dim,
+    };
+    Cell::tone(word, tone)
 }
 
 /// How many workflows wait and, while no filter hides one, the jobs in them: a row is a group of

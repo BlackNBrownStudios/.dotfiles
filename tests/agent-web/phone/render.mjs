@@ -45,7 +45,7 @@
 // tab with one reports it.
 // The row card check (rowCards; ui.md rule 9, web-kit .kb-rowcard): at phone width each tab's records are cards of their own,
 // one border each with a gap between, no box round them, the title at most two lines, the state pill at one place in
-// every card of a table, the facts on one line, no two cards reading the same and no bare number among the facts, and each list a tab names in `cards` (Home's Since last night) is cards; a tapped card (openedCard) shows every filled column inside it, each under the last; --control takes the class off and fails unless every tab reports it.
+// every card of a table, the facts on one line, no two cards reading the same and no bare number among the facts, and each list a tab names in `cards` (Home's Since last night, Infra's Space, Machines and Job kinds) is cards, each with a title and a state; a tapped card (openedCard) shows every filled column inside it, each under the last; --control takes the class off and fails unless every tab reports it.
 // The caption check (captions): on every page of the height pass, at 1400px and at phone width, a line of muted text
 // outside a table is one row; what needs more is reference text and lives in the README. --control narrows every such
 // line and fails unless it is reported at both widths.
@@ -102,6 +102,7 @@ const TABS = [
   { tab: "sessions", row: `#ov-sessions tr.click, #ov-sessions .srow` },
   { tab: "sessions", inner: "runners", name: "sessions-runners", row: `#ov-runners tr.wr` },
   { tab: "alerts", row: `#al-body ${DATA_ROW}` },
+  { tab: "infra", inner: "machines", name: "infra-machines", row: `#infra-main [data-tbl="m"] ${DATA_ROW}`, cards: ["#infra-main [data-tbl=\"sp\"] table", "#infra-main [data-tbl=\"m\"] table", "#infra-main [data-tbl=\"p\"] table"] },
   { tab: "infra", inner: "jobs", row: `#jobs tr[data-key]` },
   { tab: "infra", inner: "runs", name: "infra-runs", row: `#ci-runs tr[data-key]` },
   { tab: "infra", inner: "pipelines", name: "infra-pipelines", row: `#ci-pipelines tr[data-key]` },
@@ -417,9 +418,14 @@ function rowCards({ row: selector, cards, strip }) {
   }
   const first = [...document.querySelectorAll(selector)].find(shown);
   if (first && !first.matches(".kb-rowcard")) out.push("the first record is not a row card");
-  // A list the tab must draw as cards (`cards`: Home's Since last night) is a stamped table, so a return
-  // to hairline rows is caught and not just left out of the lists above.
-  for (const sel of cards) if (!document.querySelector(`${sel}.tphone tr[data-phone=row]`)) out.push(`${sel} is not drawn as row cards`);
+  // A list the tab must draw as cards (`cards`: Home's Since last night, Infra's Space, Machines and Job kinds) is a
+  // stamped table whose every card has a title and a state, so a return to hairline or flat rows is caught and not
+  // just left out of the lists above.
+  for (const sel of cards) {
+    const recs = [...document.querySelectorAll(`${sel}.tphone > * > tr[data-phone=row]`)];
+    if (!recs.length) out.push(`${sel} is not drawn as row cards`);
+    else if (recs.some((tr) => !tr.querySelector(":scope > [data-role=lead]") || !tr.querySelector(":scope > [data-role=status]"))) out.push(`${sel} has a card with no title or no state pill`);
+  }
   return out;
 }
 

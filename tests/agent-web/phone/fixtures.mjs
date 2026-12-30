@@ -523,19 +523,26 @@ const MACH_PAGE_COLS = ["machine", "state", "booked", "cpu", "6h", "load", "mem"
 const QUEUED_PAGE_COLS = ["job", "pool", "ref", "n", "wait", "needs", "can", "starts"];
 const CI_MACH_COLS = ["machine", "state", "units", "taken", "real", "mem", "jobs", "running"];
 const RUN_PAGE_COLS = ["host", "slot", "state", "pool", "ran", "usual", "job", "ref"];
-const POOL_PAGE_COLS = ["pool", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual", "pass", "machines"];
+const POOL_PAGE_COLS = ["pool", "state", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual", "pass", "machines"];
+// Space's keys are hub_core::workload::HostSpace's COLUMNS; a class slot no class fills (c3 on) is not drawn.
+const SPACE_KEYS = ["machine", "state", "cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk"];
+const SPACE_DRAWN = ["machine", "state", "cores", "free", "runaway", "c1", "c2", "other", "mem", "disk"];
+const named = (cols, keys) => cols.map((c) => (keys.includes(c.key) ? { ...c, named: true } : c));
 const ptile = (label, value, hue) => ({ label: shown("name", label), value: shown("figure", value), hue, sub: [] });
 infra.page = [
   { id: "machines", parts: [
     { kind: "tiles", tiles: [ptile("machines up", "2 of 2", "ok"), ptile("CI jobs", "73 running", "plain")] },
+    { kind: "table", pre: "sp", id: "infra-sp", hint: "search, or state:runaway", head: { name: shown("title", "Space"), count: "2", tone: "plain" },
+      view: table(2, SPACE_KEYS, ["all", "runaway", "no split"]), cols: named(vcols(SPACE_DRAWN, ["cores", "free", "c1", "c2", "other", "mem", "disk"]), ["free"]),
+      rows: [["workstation", { v: "runaway", tone: "warn" }, "24", "6.5", { v: "hub tmux 4.5c", tone: "warn" }, "9.0", "4.2", "0.3", "40/64G", "120/500G"], ["asus-laptop", "ok", "16", "13.5", "-", "1.2", "0.8", "0.5", "8.8/16G", "200/500G"]].map((r) => vrow([{ v: r[0], href: `#infra/machines/${r[0]}` }, ...r.slice(1)])) },
     { kind: "table", pre: "m", id: "infra-m", hint: "search machines", head: { name: shown("title", "Machines"), count: "2", tone: "plain" },
       view: table(2, MACH_PAGE_COLS, ["all", "busy", "down"]), cols: vcols(MACH_PAGE_COLS, ["load", "temp"]),
       rows: ["workstation", "asus-laptop"].map((h, i) => vrow([{ v: h, href: `#infra/machines/${h}` }, { v: "up", tone: "ok" }, `${2 - i} of 4`, { v: `${70 - i * 50}%`, meter: { frac: 0.7 - i / 2 } }, "55%", "12", "50%", "71C", "40 of 500G", i ? "-" : "[unity] game-core-playground", "-", "3d"])) },
   ] },
   { id: "pools", parts: [
     { kind: "table", pre: "p", id: "infra-p", hint: "search job kinds", head: { name: shown("title", "Job kinds"), count: "2", tone: "plain" },
-      view: table(2, POOL_PAGE_COLS), cols: vcols(POOL_PAGE_COLS, ["running", "waiting", "done_1h", "done_5h", "done"]),
-      rows: [["unity", "3", "3", "2h28m", "2", "9", "72", "21m", "24%", "workstation 2"], ["default", "1", "0", "-", "4", "11", "40", "2m", "80%", "asus-laptop 1"]].map((r) => vrow([{ v: r[0], href: `#infra/pools/${r[0]}` }, ...r.slice(1)])) },
+      view: table(2, POOL_PAGE_COLS), cols: named(vcols(POOL_PAGE_COLS, ["running", "waiting", "done_1h", "done_5h", "done"]), ["waiting"]),
+      rows: [["unity", { v: "waiting", tone: "warn" }, "3", "3", "2h28m", "2", "9", "72", "21m", "24%", "workstation 2"], ["default", "running", "1", "0", "-", "4", "11", "40", "2m", "80%", "asus-laptop 1"]].map((r) => vrow([{ v: r[0], href: `#infra/pools/${r[0]}` }, ...r.slice(1)])) },
   ] },
   { id: "ci", head: { name: shown("title", "CI runners"), tone: "warn", says: infra.ci.glance.head }, parts: [
     { kind: "line", runs: [{ text: shown("note", "4 failed in 24h"), tone: "warn", href: "#infra/runs?bs=red" }] },
