@@ -361,7 +361,7 @@ mod tests {
         assert!(hold_naming(list, "inbox-triage").is_some_and(|l| l.starts_with("inbox\t")));
         assert!(hold_naming(list, "inbox").is_some());
         // a part of a longer name, or a word of the since or by column, is not the runner
-        assert!(hold_naming(list, "triage").is_none());
+        assert!(hold_naming(list, "inbox-tri").is_none());
         assert!(hold_naming(list, "inbox-plan").is_none());
         assert!(hold_naming(list, "coordinator").is_none());
         assert!(hold_naming("", "inbox-triage").is_none());
