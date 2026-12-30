@@ -137,7 +137,7 @@ test("the sections come in the layout's order, each in its inner tab, under the 
   const firing = h.slice(order[1], order[2]);
   assert.match(firing, /<input id="al-q" data-tsearch/);
   assert.match(firing, /data-ts="trip"/);
-  assert.match(firing, /<tr data-vk="sel" data-vv="sentinel\x1fplayground-nightly\x1f" data-vhow="flip">/);
+  assert.match(firing, /<tr data-vk="sel" data-vv="sentinel\x1fplayground-nightly\x1f" data-vhow="flip" class="click">/);
   assert.match(firing, /<a href="#queue\/ar-9">ar-9 fixing<\/a>/, "the owner opens hub-core's queue link");
   assert.equal(h.split('id="al-q"').length, 2, "drawn once, not again by page.js");
   // A cell's runs and a linked line are drawn as sent.
@@ -171,7 +171,7 @@ test("a firing row's click opens it by `sel` in the URL, which the server answer
   assert.deepEqual(asked, ["/api/alerts?sel=sentinel%1Fplayground-nightly%1F"]);
   assert.equal(run("st.views.alerts"), "sel=sentinel%1Fplayground-nightly%1F", "an opened row is a link");
   const h = show(data({ open: opened }));
-  assert.match(h, /<tr data-vk="sel" data-vv="sentinel\x1fplayground-nightly\x1f" data-vhow="flip" class="sel">/);
+  assert.match(h, /<tr data-vk="sel" data-vv="sentinel\x1fplayground-nightly\x1f" data-vhow="flip" class="sel click">/);
   assert.ok(h.indexOf("</table>") < h.indexOf("the nightly on main"), "its words come under the table");
   assert.match(h, /PlayMode 2 failed/);
   // The same row again shuts it.
