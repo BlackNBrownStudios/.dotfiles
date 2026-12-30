@@ -160,7 +160,7 @@ impl Drop for Scratch {
 }
 
 /// scripts/ci/ci-cost.py as the base branch has it, so a stale checkout never measures. It runs from
-/// that branch's whole scripts/ tree, because it loads files beside it (test/train.py). The cache
+/// that branch's whole scripts/ tree, because it loads files beside it (test/gh_client.py). The cache
 /// only serves a retry of the same day, so a finished read removes it.
 fn cost(clone: &str, base: &str, day: &Day) -> Result<Value, String> {
     let from = format!("origin/{base}");

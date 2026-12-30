@@ -6,7 +6,7 @@ fn a_second_row_landing_the_same_pr_is_a_twin_whatever_its_type_and_words() {
             - [ ] feat(gameplay): land PR #2539 (branch agent-1-261113-225413, plan #size/m <!-- id:ucp-2190 -->\n\
             - [ ] feat(netcode): Re-gate and land PR #2827 (branch agent-4, Net3DPlayTests ping #size/m <!-- id:ucp-2524 -->\n\
             - [ ] feat(gameplay): Land acme/game#2630 (branch agent-5 <!-- id:ucp-2337 -->\n\
-            - [ ] fix(ci): train.py has no path for a green-gated train (#2620 on 11-14: a flake) <!-- id:ucp-2333 -->\n\
+            - [ ] fix(ci): gate.py has no path for a green-gated train (#2620 on 11-14: a flake) <!-- id:ucp-2333 -->\n\
             - [ ] chore(ci): verify the nightly after the merge #pr/acme/game/2700 <!-- id:ucp-2340 -->\n\
             - [ ] fix(git): merge #812 conflict markers left in the README <!-- id:ucp-2341 -->\n\
             - [x] chore(ci): land PR #1000 <!-- id:ucp-9 -->\n";

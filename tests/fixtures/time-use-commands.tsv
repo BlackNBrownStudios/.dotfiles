@@ -1,11 +1,8 @@
 # gate|test|build|jobs<TAB>a Bash command, \n for a newline. What the gate, test and build lines of
 # .config/agent-panel/time-use.conf make of it: the first line whose text runs as a command wins, and no line
 # is jobs. Read by agent-core's cargo test (transcript::time_use).
-gate	scripts/test/ci-gate.sh --pr 12
-gate	cd ~/.worktrees/x && scripts/test/ci-gate.sh --pr 1
+gate	cd ~/.worktrees/x && scripts/test/suite.sh --classes Foo
 gate	agent-land 2591 --item foo
-gate	scripts/test/gate-and-land.sh --title t --item s --partial
-gate	cd ~/.worktrees/x && scripts/test/gate-and-land.sh --item s
 gate	timeout 1500 agent-land 2591 --item foo
 gate	git push -q && gh-run-wait 43445198879 checks && agent-land 2 --item x
 gate	gh pr checks 2446 --watch --interval 30
@@ -48,7 +45,7 @@ build	timeout 590 build-run cargo check -p hub-core
 jobs	grep -n ansible-playbook docs/ansible.md
 jobs	sed -n 1,20p .local/bin/build-run
 jobs	/tmp/run-wait-1106.sh
-jobs	sed -n 1p scripts/test/gate-and-land.sh
+jobs	sed -n 1p scripts/test/suite.sh
 jobs	grep -n preview_gate_run scripts/deploy.sh
 jobs	sed -n 1,40p tests/unit/x.bats
 jobs	ls tests/vendor/bats-core
@@ -73,7 +70,7 @@ test	timeout 5m pytest
 jobs	timeout -s KILL pytest
 test	flock -n /tmp/slot.lock pytest
 gate	setsid -f agent-land 12
-gate	ionice -c3 scripts/test/ci-gate.sh --pr 12
+gate	ionice -c3 scripts/test/suite.sh --classes Foo
 jobs	make -C web test
 gate	for i in $(seq 180); do J=$(curl -s -m 20 -H "$H" $API/commits/d81ce70b/status); case "$(jq -r .state <<<"$J")" in success|failure) break;; esac; sleep $POLL_S; done
 gate	until [ "$(curl -s "$API/commits/$sha/status" | jq -r .state)" != pending ]; do sleep 30; done

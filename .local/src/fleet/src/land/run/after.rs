@@ -122,6 +122,13 @@ fn at_gate(at: &str) -> Option<String> {
     })
 }
 
+/// What the steps below a step that already ran wait on, from the add's refusal OUT (exit 4): the -fix session of one
+/// that failed, which owns its work (settleafter.rs job_fix), else nothing, as a step that passed holds none up.
+fn ran_wait(out: &str, slug: &str) -> Option<String> {
+    out.contains(&format!("{slug} already ran (failed "))
+        .then(|| crate::queue::settleafter::job_fix(slug))
+}
+
 /// `after-deploy-<pr>-<hash of the key>-<repo>`, as a slug: the PR, the step and the repo name it, so a re-run of the
 /// landing adds none twice, even after the body was edited.
 fn deploy_slug(pr: &str, key: &str, repo: &str) -> String {
@@ -435,12 +442,11 @@ impl Land {
                 body += &format!("\n{warn}");
             }
             let tags = format!("needs:cluster{}", crate::land::gate::ctx::opt(" ", &at));
-            let slug = deploy_slug(pr, &key, self.c.nwo().unwrap_or(""));
-            let queued = self.add_step(
+            let wait = self.add_step(
                 &project,
                 Step {
                     label: "deploy",
-                    slug: slug.clone(),
+                    slug: deploy_slug(pr, &key, self.c.nwo().unwrap_or("")),
                     tags,
                     title: String::new(),
                     step,
@@ -450,8 +456,8 @@ impl Land {
                 },
             );
             // a held step is no wait: the steps below it would sit until its hold
-            if queued && at.is_empty() && !waits.contains(&slug) {
-                waits.push(slug);
+            if let Some(w) = wait.filter(|w| at.is_empty() && !waits.contains(w)) {
+                waits.push(w);
             }
         }
     }
@@ -640,7 +646,7 @@ impl Land {
                 after: String::new(),
             },
         );
-        queued.then_some(slug)
+        queued.map(|_| slug)
     }
 
     /// Add S at high priority from the landed item, and say what became of it. Its title's kind is check, whose exit is
@@ -648,9 +654,10 @@ impl Land {
     /// row to its area system's standing epic, and after-merge is no system (hc-1842). A job the queue refuses for its
     /// runner (this host's stowed confs lag a runner conf that just merged, ar-10744) never goes in again as a session,
     /// which took a slot for one command (ar-12015): a deploy step is kept as an outbox row (deploy_row), an after-merge
-    /// one said with the add to run by hand. True when the item is in the
-    /// queue, added now or before.
-    fn add_step(&self, project: &str, s: Step) -> bool {
+    /// one said with the add to run by hand. The slug the steps below it wait on: its own when the item is in the
+    /// queue, added now or before; its -fix session's when it already ran and failed (agent-queue add refuses it, exit 4),
+    /// so a re-run of the landing keeps the body's order behind the session that owns the failure.
+    fn add_step(&self, project: &str, s: Step) -> Option<String> {
         let Step {
             label,
             slug,
@@ -686,15 +693,18 @@ impl Land {
         match r.rc {
             0 => println!("{label}: added {slug}{form}: {step}"),
             5 => println!("{label}: {slug} filed on the {project} board, the queue takes it from there: {step}"),
-            4 => println!("{label}: {slug} already ran: {step}"),
+            4 => {
+                println!("{label}: {slug} already ran: {step}");
+                return ran_wait(&format!("{}{}", r.out, r.err), &slug);
+            }
             _ if format!("{}{}", r.out, r.err).contains("already in the queue") => {
                 println!("{label}: {slug} already queued: {step}");
-                return true;
+                return Some(slug);
             }
             _ if label == "deploy" && self.runner_row(project, &tags, &step, &slug, &last(&r)) => {}
             _ => eprintln!("{label}: not added ({}): agent-queue add --project {project} --priority high --from {from} --slug {slug} --tags '{tags}'{} '{title}'", last(&r), mode.shown()),
         }
-        r.rc == 0
+        (r.rc == 0).then_some(slug)
     }
 
     /// A deploy step's job the queue refused for its runner, L its last line, kept as an outbox row: ar-10744, a host
@@ -776,6 +786,25 @@ mod tests {
         // NEGATIVE CONTROL: no hold, no gate
         assert_eq!(at_gate("at:18:30").as_deref(), Some("#at/1830"));
         assert_eq!(at_gate(""), None);
+    }
+
+    #[test]
+    fn a_step_that_ran_and_failed_holds_the_steps_below_on_its_fix_session() {
+        // ar-12442: #7619's landing re-ran after its step failed and filed it again beside its -fix session.
+        let s = "after-deploy-7619-102672d-dotfiles";
+        let said = |status: &str| {
+            format!("agent-queue: {s} already ran ({status} 2026-12-30T15:57:45Z): an After deploy: step runs once a merge")
+        };
+        assert_eq!(
+            ran_wait(&said("failed"), s).as_deref(),
+            Some("after-deploy-7619-102672d-dotfiles-fix")
+        );
+        assert_eq!(
+            ran_wait(&said("ok"), s),
+            None,
+            "a step that passed holds none up"
+        );
+        assert_eq!(ran_wait("agent-queue: store locked", s), None);
     }
 
     #[test]

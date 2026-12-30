@@ -156,13 +156,22 @@ fn prompt_rows(env: &Env, id: &str) -> Result<Vec<[String; 3]>, i32> {
 
 /// `prompts <id|prefix>`: a terminal gets an fzf window over the prompts (each word a substring,
 /// ANDed), where enter jumps to one in the live pane and ctrl-r reads the session from it in
-/// less; a pipe gets the plain list.
-pub(crate) fn prompts(env: &Env, want: &str) -> i32 {
-    if want.is_empty() {
-        return 0; // ctrl-t on an empty result list
-    }
-    let Ok(id) = reg::resolve_id(env, want) else {
-        return 1;
+/// less; a pipe gets the plain list. `prompts --pane <pane>` (Alt+u) is the session running there.
+pub(crate) fn prompts(env: &Env, args: &[String]) -> i32 {
+    let arg = |i: usize| args.get(i).map_or("", String::as_str);
+    let id = match arg(0) {
+        "" => return 0, // ctrl-t on an empty result list
+        "--pane" => match super::resume::pane_session(arg(1)) {
+            Some(id) => id,
+            None => {
+                crate::panel::warn("sessions", &format!("no live session in pane {}", arg(1)));
+                return 1;
+            }
+        },
+        want => match reg::resolve_id(env, want) {
+            Ok(id) => id,
+            Err(()) => return 1,
+        },
     };
     let rows = match prompt_rows(env, &id) {
         Ok(r) => r,
@@ -188,10 +197,10 @@ pub(crate) fn prompts(env: &Env, want: &str) -> i32 {
         "--tac",
         "--exact",
         "--ignore-case",
-        &format!("--bind=enter:execute({me} _jump {id} {{1}} {{3}})"),
+        &format!("--bind=enter,left-click:execute({me} _jump {id} {{1}} {{3}})"),
         &format!("--bind=ctrl-r:execute({me} _read {id} {{1}})"),
         "--prompt=prompt> ",
-        "--header=enter jump to it in the pane | ctrl-r read from here | esc back | to carry on: resume, then Esc Esc",
+        "--header=enter or click: jump to it in the pane | ctrl-r read from here | esc back | to carry on: resume, then Esc Esc",
     ])
     .stdin(Stdio::piped())
     .stdout(Stdio::null());
@@ -230,8 +239,8 @@ pub(crate) fn jump(env: &Env, args: &[String]) -> i32 {
     let (id, utc, needle) = (arg(0), arg(1), arg(2));
     let at = super::resume::session_pane(id);
     let Some((win, pane)) = at
-        .as_deref()
-        .and_then(|a| a.split_once(' '))
+        .as_ref()
+        .map(|(win, pane)| (win.as_str(), pane.as_str()))
         .filter(|_| !needle.is_empty())
     else {
         return read(id, utc);
@@ -263,7 +272,7 @@ pub(crate) fn jump(env: &Env, args: &[String]) -> i32 {
         let n = later.to_string();
         tmux(&["send-keys", "-t", pane, "-N", &n, "-X", "search-again"]);
     }
-    // Close the `sessions search --window` popup this runs in; with none open it does nothing.
+    // Close the popup this runs in (Alt+u or Prefix+R); with none open it does nothing.
     tmux(&["display-popup", "-C"]);
     0
 }

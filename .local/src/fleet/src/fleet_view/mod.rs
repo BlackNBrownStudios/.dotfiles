@@ -11,6 +11,7 @@
 //! answer`; enable and disable are left out on purpose, they change durable schedule state.
 
 use crate::panel::{self, Palette, G_ATTN as ATTN, G_BUSY as BUSY, G_IDLE as IDLE, G_OK as OK};
+use agent_core::lines::clip;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -475,15 +476,6 @@ fn strip_stamp(l: &str) -> &str {
     }
 }
 
-/// `s` cut to `w` characters, the last an ellipsis when it was longer.
-fn clip(s: &str, w: usize) -> String {
-    if s.chars().count() <= w {
-        return s.to_string();
-    }
-    let head: String = s.chars().take(w.saturating_sub(1)).collect();
-    format!("{head}\u{2026}")
-}
-
 /// A watch manifest's `description:`, inline or a block scalar joined into one line.
 fn yaml_desc(manifest: &str) -> String {
     let mut block: Option<Vec<&str>> = None;
@@ -734,7 +726,7 @@ mod tests {
     fn clip_keeps_a_short_string_and_ellipsizes_a_long_one() {
         assert_eq!(clip("short", 10), "short");
         assert_eq!(clip("exactly10!", 10), "exactly10!");
-        assert_eq!(clip("abcdefghijkl", 5), "abcd\u{2026}");
+        assert_eq!(clip("abcdefghijkl", 6), "abc...");
     }
 
     #[test]

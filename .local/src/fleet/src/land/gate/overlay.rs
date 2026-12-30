@@ -26,8 +26,9 @@ const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
 /// A guard on one agent-core build, counted from when build-scope starts it. The wait for a build job has no limit:
 /// it ends when a running build exits, and a limit on it failed a passed PR behind another session's 27 minute job (ar-11171).
 /// The wait for room in the user slice is build-scope.sh's, and the landing is then refused, to be re-run (ar-11029).
-/// measured: a cold dev build took 22s, a no-op one 0s (workstation at load 4, 2026-12-19).
-const BUILD_TIMEOUT: &str = "600"; // mechanism: a guard on a hung build, about 27x the cold build
+/// measured: a cold dev build, which each gate's own target makes every build, took 145s, the fleet crate alone 130s
+/// (razer-laptop at load 10, 2026-12-30, ar-12445); a no-op one 0s.
+const BUILD_TIMEOUT: &str = "600"; // mechanism: a guard on a hung build, about 4x the cold build
 /// A guard on one GitHub call for a CI build of agent-core: past it the gate builds here. measured: a download of the
 /// 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28).
 const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 6x the measured one
@@ -199,10 +200,12 @@ fn new_reds(base: &BTreeSet<String>, head: &BTreeSet<String>) -> Vec<String> {
 struct Trees<'a> {
     c: &'a Ctx,
     conf: &'a Conf,
+    /// The public base tip, whose CI build may be the landed tree's too (`ci_core`).
+    base: String,
     dir: PathBuf,
     vendor: PathBuf,
     suites: BTreeSet<String>,
-    /// The `.local/bin` names the landing adds or deletes (`calls::changed`), read for private callers at every pair.
+    /// The command paths the landing adds or deletes (`calls::changed`), read for private callers at every pair.
     changed: Vec<String>,
     seen: HashMap<(String, String), BTreeSet<String>>,
 }
@@ -244,6 +247,7 @@ impl<'a> Trees<'a> {
     fn new(
         c: &'a Ctx,
         conf: &'a Conf,
+        base: &str,
         suites: BTreeSet<String>,
         changed: Vec<String>,
     ) -> Gate<Trees<'a>> {
@@ -258,6 +262,7 @@ impl<'a> Trees<'a> {
         let mut t = Trees {
             c,
             conf,
+            base: base.to_string(),
             dir,
             vendor: PathBuf::new(),
             suites,
@@ -296,6 +301,10 @@ impl<'a> Trees<'a> {
 
     /// The vendored bats of this checkout or the stowed one, else the ones the head's own setup steps vendor.
     // gate: none
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves the vendored tests and a built binary into the overlay"
+    )]
     fn bats(&self) -> Gate<PathBuf> {
         let top = git(&["-C", &self.conf.dir, "rev-parse", "--show-toplevel"]).unwrap_or_default();
         let known = [
@@ -440,6 +449,10 @@ impl<'a> Trees<'a> {
     /// every `agent-core settings` call there exited 127, so settings_registry.bats read red on both sides (ar-10754).
     /// Each REV builds once per gate, in the clones' own target: cargo hashes the clone's absolute path, so a target kept
     /// across landings was never reused and left about 1G each, 80G on hp-victus in two days (ar-10933).
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves the vendored tests and a built binary into the overlay"
+    )]
     fn core(&self, rev: &str) -> Gate {
         let public = self.path("pub");
         git(&["-C", &public, "checkout", "-qf", "--detach", rev])
@@ -472,11 +485,7 @@ impl<'a> Trees<'a> {
                         })?;
                 }
                 Err(why) => {
-                    self.conf.say(format!(
-                        "overlay: agent-core at {} builds here: {why}",
-                        cut(rev)
-                    ));
-                    self.build(rev, &manifest)?;
+                    self.build(rev, &manifest, &why)?;
                     std::fs::rename(self.dir.join("target/debug/agent-core"), &kept)
                         // gate: none
                         .or_else(|e| {
@@ -499,28 +508,57 @@ impl<'a> Trees<'a> {
             })
     }
 
-    /// The agent-core a tests.yml run on REV or on the PR's head built (queue-bin's `fleet-bin` artifact) from the inputs
-    /// REV has: the run wrote each input's git id beside the fronts (`fleet-bin.sh ids`, `fleet-bin.ids`), and each must
-    /// be REV's (`same_inputs`), so a CI build of other inputs is never taken. Why: the overlay gate waited 5 to 34 minutes
-    /// for the host's build slot after green checks (#6887, #7164) to build what CI had built (ar-11875). Err says
-    /// why none fits, and the gate builds as before. CI's is a release build and this gate's a dev one: the suites read
-    /// only what its verbs print, which the profile does not change.
+    /// The agent-core a tests.yml run on REV, the base tip or the PR's head built (queue-bin's `fleet-bin` artifact) from
+    /// the inputs REV has: the run wrote each input's git id beside the fronts (`fleet-bin.sh ids`, `fleet-bin.ids`), and
+    /// each must be REV's (`same_inputs`), so a CI build of other inputs is never taken. Every run is tried in that order
+    /// and the first that fits is taken. Why: the overlay gate waited 5 to 34 minutes for the host's build slot after
+    /// green checks (#6887, #7164) to build what CI had built (ar-11875); and the landed tree `merged` writes has no run
+    /// of its own, the head's run built the head with an older base, so it missed on the first input the base had moved
+    /// since and was built here even under the rust-builds hold, while the base tip's merge-queue run fits it whenever
+    /// the PR changes no input (#7631, #7639, #7644, ar-12467). Err says why none fits. CI's is a release build and this
+    /// gate's a dev one: the suites read only what its verbs print, which the profile does not change.
     fn ci_core(&self, rev: &str) -> Result<PathBuf, String> {
-        let mut shas = vec![rev, self.c.head.as_str()];
-        shas.dedup();
-        let Some(id) = shas.into_iter().find_map(|sha| ci_run(self.conf, sha)) else {
+        let (mut shas, mut ids) = (Vec::new(), Vec::new());
+        for sha in [rev, self.base.as_str(), self.c.head.as_str()] {
+            if shas.contains(&sha) {
+                continue;
+            }
+            shas.push(sha);
+            if let Some(id) = ci_run(self.conf, sha).filter(|id| !ids.contains(id)) {
+                ids.push(id);
+            }
+        }
+        if ids.is_empty() {
             return Err(format!(
-                "no tests.yml run on {} or the PR's head kept a fleet-bin artifact",
+                "no tests.yml run on {}, the base tip or the PR's head kept a fleet-bin artifact",
                 cut(rev)
             ));
-        };
+        }
+        let mut whys = Vec::new();
+        for id in &ids {
+            match self.fits(rev, id) {
+                Ok(core) => {
+                    self.conf.say(format!(
+                        "overlay: agent-core at {} is tests.yml run {id}'s build of the same inputs, so it builds nothing here",
+                        cut(rev)
+                    ));
+                    return Ok(core);
+                }
+                Err(e) => whys.push(format!("run {id}: {e}")),
+            }
+        }
+        Err(whys.join("; "))
+    }
+
+    /// Run ID's agent-core, downloaded once a gate, when its fleet-bin.ids are REV's inputs and it runs here.
+    fn fits(&self, rev: &str, id: &str) -> Result<PathBuf, String> {
         let got = self.dir.join(format!("ci.{id}"));
         if !got.join("fleet-bin.ids").is_file() {
             let _ = std::fs::remove_dir_all(&got);
             gh(&[
                 "run",
                 "download",
-                &id,
+                id,
                 "-R",
                 &self.conf.repo,
                 "-n",
@@ -528,26 +566,32 @@ impl<'a> Trees<'a> {
                 "-D",
                 &got.display().to_string(),
             ])
-            .map_err(|e| format!("downloading run {id}'s fleet-bin: {e}"))?;
+            .map_err(|e| format!("downloading its fleet-bin: {e}"))?;
         }
         let ids = std::fs::read_to_string(got.join("fleet-bin.ids"))
-            .map_err(|_| format!("run {id}'s fleet-bin has no fleet-bin.ids"))?;
-        same_inputs(&self.path("pub"), rev, &ids).map_err(|e| format!("run {id}: {e}"))?;
+            .map_err(|_| "its fleet-bin has no fleet-bin.ids".to_string())?;
+        same_inputs(&self.path("pub"), rev, &ids)?;
         let core = got.join("agent-core");
         std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("run {id}'s agent-core: {e}"))?;
+            .map_err(|e| format!("its agent-core: {e}"))?;
         super::ctx::out_or_why(Command::new(&core).arg("--version"))
-            .map_err(|e| format!("run {id}'s agent-core --version failed: {e}"))?;
-        self.conf.say(format!(
-            "overlay: agent-core at {} is tests.yml run {id}'s build of the same inputs, so it builds nothing here",
-            cut(rev)
-        ));
+            .map_err(|e| format!("its agent-core --version failed: {e}"))?;
         Ok(core)
     }
 
     /// The build, in its turn and scope on the host (`build-scope`), whose waiting line shows as it waits; cargo's
-    /// own output is kept for the failure.
-    fn build(&self, rev: &str, manifest: &str) -> Gate {
+    /// own output is kept for the failure. WHY says why no CI build fits; while the rust-builds hold stands nothing
+    /// starts (`hold::builds_held`).
+    fn build(&self, rev: &str, manifest: &str, why: &str) -> Gate {
+        hold::builds_held(
+            self.c,
+            &format!("overlay: agent-core at {} was not built here", cut(rev)),
+            &format!("no CI build fits: {why}"),
+        )?;
+        self.conf.say(format!(
+            "overlay: agent-core at {} builds here: {why}",
+            cut(rev)
+        ));
         let limit = &self.conf.build_timeout;
         let mut cmd = Command::new(format!("{}/build-scope", self.c.land_bin));
         cmd.args([
@@ -841,7 +885,7 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
         &c.head,
         &base,
     )?;
-    let mut t = Trees::new(c, conf, suites, calls::changed(at, &base, &landed)?)?;
+    let mut t = Trees::new(c, conf, &base, suites, calls::changed(at, &base, &landed)?)?;
     // Both builds, and any wait for their turn, come before private main is read, so a row that lands meanwhile counts.
     t.core(&base)?;
     t.core(&landed)?;

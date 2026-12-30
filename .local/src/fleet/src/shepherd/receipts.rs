@@ -30,7 +30,6 @@ pub struct Keyer {
     target: Ere,
     pace_target: Ere,
     landing: Ere,
-    critical: Ere,
     basis: Ere,
     minutes: Ere,
     page_target: Ere,
@@ -42,7 +41,6 @@ impl Keyer {
             target: Ere::new(r"^(((nudge|escalate) )?[A-Za-z]+: )([^ /]+/)[^ ]+ \[(%[0-9]+)\]"),
             pace_target: Ere::new(r"([^ /,]+/)[^ ,]+ \[(%[0-9]+)\]"),
             landing: Ere::new("^(landing: [^ ]+) .*"),
-            critical: Ere::new("^(critical: [^ ]+ PR #[0-9]+) .*"),
             basis: Ere::new(r"(, expected [0-9]+m) \(([^()]|\([^()]*\))*\)"),
             minutes: Ere::new("[0-9]+m"),
             page_target: Ere::new(r"^(nudge|escalate) [A-Z]+: ([^ /]+/[^ ]+:[0-9]+)"),
@@ -54,7 +52,7 @@ impl Keyer {
     /// line that names a target carries the tag: nudge, escalate, overdue, limit, pace: parked),
     /// minute counts as Nm, and an overdue line's basis dropped: its `(project-median(274) x1.06
     /// (n=1019))` moves whenever a phase closes, so a skip stored under it stopped matching. A
-    /// landing line keeps its project alone, a critical line its target and PR.
+    /// landing line keeps its project alone.
     pub fn key(&self, line: &str) -> String {
         let mut l = line.strip_prefix("unhandled: ").unwrap_or(line).to_string();
         if let Some(i) = l.find("; then: ") {
@@ -65,7 +63,6 @@ impl Keyer {
             l = self.pace_target.substitute(&l, r"\1\2", true);
         }
         l = self.landing.substitute(&l, r"\1", false);
-        l = self.critical.substitute(&l, r"\1", false);
         l = self.basis.substitute(&l, r"\1", false);
         self.minutes.replace(&l, "Nm", true)
     }
@@ -358,7 +355,6 @@ mod tests {
             ("overdue: lab/x-agent-58:1 [%9] 95m, expected 60m (project-median(274) x1.06 (n=1019))", "overdue: lab/%9 Nm, expected Nm"),
             ("pace: parked hub/a:1 [%3], hub/b:2 [%4] on a clear machine", "pace: parked hub/%3, hub/%4 on a clear machine"),
             ("landing: dotfiles waits 130m on #6100", "landing: dotfiles"),
-            ("critical: hub/a:1 PR #2935 holds 3 rows", "critical: hub/a:1 PR #2935"),
         ];
         for (line, key) in cases {
             assert_eq!(k.key(line), key, "{line}");

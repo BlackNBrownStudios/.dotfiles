@@ -197,9 +197,9 @@ fn runner<'a>(o: &'a Value, rows: &'a [Value], live: &[Value]) -> Option<&'a Val
     rows.iter().find(|r| session_of(r) == *run)
 }
 
-/// No landing wait holds the row: neither a gate's minutes nor the landing-queue label.
+/// No landing wait holds the row: no queue gate gives it minutes.
 fn unheld(r: &Value) -> bool {
-    *r.at("wait_min") == Value::Null && *r.at("landing_queue") == Value::Null
+    *r.at("wait_min") == Value::Null
 }
 
 /// One overdue verdict as jq built it, or None for a phase not overdue.
@@ -291,10 +291,7 @@ fn verdict_doc(e: &Value, o: &Value, at: &Value, age: f64, limit: Value, floor: 
 ///
 /// Not overdue: a finished plan; a phase whose queue item has not started (phase_queued: queued,
 /// held by an after: or at: gate, or a gated board row; ar-528), since nothing works it yet; a
-/// session in a landing wait (wait_min, or landing_queue: set while its gate is queued or its open
-/// PR is in the landing queue, rides a train or was refused by the slot holder, whether or not a
-/// gate is live to give it minutes, and 0 is still set; on 2026-11-15 unity-core-playground-agent-3
-/// sat 3.5h in the landing queue with #2726 green and was nudged overdue, ar-2525, ar-8854).
+/// session in a landing wait (wait_min: its queue gate waits, and 0 is still set; ar-2525, ar-8854).
 ///
 /// The verdict goes on the session running the phase (phase_runner), not on every session on the
 /// plan file (ar-1497); a runner with no row of its own leaves it on the plan row. One verdict a
@@ -696,10 +693,10 @@ mod tests {
 {"session_id":"done","target":"lab/done:1","next_phase":null,"active_min":500}
 {"session_id":"q","target":"lab/q:1","next_phase":"P2","phase_queued":true,"active_min":500}
 {"session_id":"w","target":"lab/w:1","next_phase":"P2","wait_min":12,"active_min":500}
-{"session_id":"lq","target":"lab/lq:1","next_phase":"P2","landing_queue":2,"active_min":500}
-{"session_id":"lq0","target":"lab/lq0:1","next_phase":"P2","landing_queue":0,"active_min":500}
+{"session_id":"lq","target":"lab/lq:1","next_phase":"P2","wait_min":2,"active_min":500}
+{"session_id":"lq0","target":"lab/lq0:1","next_phase":"P2","wait_min":0,"active_min":500}
 {"session_id":"lqp","target":"lab/lqp:1","next_phase":"P2","phase_runner":"lab/lqrun","active_min":0,"phases":[{"state":"done","name":"P1"},{"state":"open","name":"P2 held item"}]}
-{"session_id":"lqrun","target":"lab/lqrun:1","landing_queue":3,"active_min":95}
+{"session_id":"lqrun","target":"lab/lqrun:1","wait_min":3,"active_min":95}
 {"session_id":"night","target":"lab/night:1","next_phase":"P2","active_min":79}
 {"session_id":"nobase","target":"lab/nobase:1","next_phase":"P2","active_min":500}
 {"session_id":"plan","target":"lab/plan:1","next_phase":"P2","phase_runner":"lab/run","active_min":0,"phases":[{"state":"done","name":"P1"},{"state":"open","name":"P2 held item"}]}
