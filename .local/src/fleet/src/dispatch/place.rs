@@ -561,6 +561,7 @@ pub(crate) mod tests {
                 young_mib: 0.0,
                 settle_s: 300.0,
                 max_load: "0.7".into(),
+                lease_keep: 0,
             },
             crit: "100".into(),
             sandbox: String::new(),

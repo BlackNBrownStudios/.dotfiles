@@ -301,12 +301,31 @@ impl Placer {
             && (!has_tag(&self.it, "needs:workflow-scope") || self.pushes_workflows(name))
     }
 
+    /// The run units machine `name` must have free past the item's own `need`: the tools lease
+    /// holder keeps `DISPATCH_LEASE_KEEP_SLOTS` for the items only it may start (a red, a lease-tied
+    /// item), so an item a worker may run (`agent`, tied to no lease) leaves them; 0 on any other
+    /// machine and for a pinned item. razer-laptop held the lease at 0 of 15 free while the
+    /// workstation had 10, and 3 reds and 2 needs:cluster items waited (ar-12579).
+    fn kept(&self, name: &str, agent: Option<&str>) -> i64 {
+        let holder = match self.lease.host() {
+            Some(h) if h.is_empty() => self.t.me.clone(),
+            Some(h) => h,
+            None => return 0,
+        };
+        let pinned = || agent.is_none() || !self.lease.ties(&self.it).causes.is_empty();
+        match name == holder && !pinned() {
+            true => self.t.knobs.lease_keep,
+            false => 0,
+        }
+    }
+
     /// The taker with the most free room that takes the item's run units now, the first in the
     /// inventory's order on a tie; none when no machine takes it. Passed over: a machine an earlier
-    /// run of the item was OOM-killed on (`oom:`, ar-9741), and one this pass found no free worktree
-    /// slot on (`slot_full`). A `local` machine (the workstation) ranks below every other, whichever
-    /// machine holds the lease, and `first` never names it: it runs the human's sessions, and it was
-    /// the roomiest worker and took 211 of 580 starts in three days (ar-7609).
+    /// run of the item was OOM-killed on (`oom:`, ar-9741), one this pass found no free worktree
+    /// slot on (`slot_full`), and the lease holder when the item would take its kept slots (`kept`).
+    /// A `local` machine (the workstation) ranks below every other, whichever machine holds the
+    /// lease, and `first` never names it: it runs the human's sessions, and it was the roomiest
+    /// worker and took 211 of 580 starts in three days (ar-7609).
     pub(super) fn place(&self, agent: Option<&str>, first: bool) -> Option<String> {
         let t = &self.t;
         let need = i64::from(item_units(&self.it));
@@ -318,7 +337,7 @@ impl Placer {
             let local = t.row(&name).is_some_and(|r| r.at("local").truthy());
             if has_word(&oom, &name)
                 || (first && local)
-                || t.why(&name, need).is_some()
+                || t.why(&name, need + self.kept(&name, agent)).is_some()
                 || (!self.dir.is_empty() && full.lines().any(|d| d == self.dir))
             {
                 continue;
@@ -449,7 +468,8 @@ impl Placer {
     }
 
     /// The starts up to `room` those items make now: each takes its run units from the first machine
-    /// that takes it and has them left, a worker's free ones or this machine's `units_free`. A
+    /// that takes it and has them left, a worker's free ones or this machine's `units_free`, past
+    /// the slots the lease holder keeps (`kept`). A
     /// worker's free unit is no start for an item that stays here by design or on a harness it does
     /// not run (ar-4935: room read 22 to 33 while this machine was full and every item was stacked).
     fn fits(&mut self, items: &[Value], room: i64) -> i64 {
@@ -466,6 +486,7 @@ impl Placer {
             let need = i64::from(item_units(it));
             let agent = self.host_agent();
             let open = |name: &String| {
+                let need = need + self.kept(name, agent.as_deref());
                 left.get(name).is_some_and(|u| *u >= need) && self.t.why(name, need).is_none()
             };
             if let Some(name) = self.takers(agent.as_deref(), false).into_iter().find(open) {
@@ -767,6 +788,48 @@ pub(super) mod tests {
         assert_eq!(p.place(Some("claude"), false), None);
         p.t.set("slot_full", "w2", "/r/do\n");
         assert_eq!(p.place(Some("claude"), false).unwrap(), "w2");
+    }
+
+    #[test]
+    fn a_movable_item_leaves_the_lease_holder_its_kept_slots_and_a_red_still_takes_them() {
+        // razer-laptop 2026-12-30 15:52: the lease holder (here) the roomiest, the workstation (w2)
+        // last, and w1 full; the holder keeps 2 slots for what only it may start.
+        let mut p = placer("{}");
+        p.dir = env!("CARGO_MANIFEST_DIR").into();
+        let row = |n: &str, local: bool| {
+            v(&format!(
+                r#"{{"name":"{n}","local":{local},"repos":["{}"]}}"#,
+                p.dir
+            ))
+        };
+        p.t.roster = vec![row("here", false), row("w1", false), row("w2", true)];
+        p.t.set("probe", "here", "2.0 24 1 60 0 1 55.0 1 2");
+        p.t.set("room", "here", "3 0 90 1 its memory");
+        p.t.set("taken", "w1", "4");
+        p.t.knobs.lease_keep = 2;
+        // NEGATIVE CONTROL: 3 free, one past its kept 2, so the roomiest machine, the holder, takes it.
+        assert_eq!(p.place(Some("claude"), false).unwrap(), "here");
+        // Only its kept slots free: the movable item goes to the workstation.
+        p.t.set("taken", "here", "1");
+        assert_eq!(p.place(Some("claude"), false).unwrap(), "w2");
+        // A red and a needs:cluster item start only on the holder, in a kept slot.
+        for pinned in [r#"{"tags":"red"}"#, r#"{"tags":"needs:cluster"}"#] {
+            p.it = v(pinned);
+            assert_eq!(p.host_agent(), None, "{pinned}");
+            assert_eq!(p.place(None, false).unwrap(), "here", "{pinned}");
+        }
+        // room-fits counts the same: with w2 full too, the movable item has no start and the red has
+        // one, in a kept slot.
+        let dir = p.dir.clone();
+        repo_at(&mut p, &dir, "p");
+        let items = [
+            v(r#"{"project":"p"}"#),
+            v(r#"{"project":"p","tags":"red"}"#),
+        ];
+        p.t.set("taken", "w2", "4");
+        p.t.set("var", "units_free", "2");
+        assert_eq!(p.fits(&items[..1], 9), 0);
+        assert_eq!(p.fits(&items[1..], 9), 1);
     }
 
     #[test]

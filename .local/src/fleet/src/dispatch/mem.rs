@@ -27,6 +27,8 @@ pub(crate) struct Knobs {
     pub settle_s: f64,
     /// Load per core the pace holds.
     pub max_load: String,
+    /// Run units the tools lease holder keeps for the items only it may start (route.rs place).
+    pub lease_keep: i64,
 }
 
 impl Knobs {
@@ -45,6 +47,7 @@ impl Knobs {
             young_mib: of("DISPATCH_YOUNG_SESSION_MIB")?,
             settle_s: of("WAKE_SETTLE_MIN")? * 60.0,
             max_load: figure("MAX_LOAD")?,
+            lease_keep: of("DISPATCH_LEASE_KEEP_SLOTS")? as i64,
         })
     }
 }
@@ -481,6 +484,7 @@ mod tests {
             young_mib: 0.0,    // the settled mean alone; the young case sets its own
             settle_s: 300.0,
             max_load: "0.7".into(),
+            lease_keep: 0,
         }
     }
 
