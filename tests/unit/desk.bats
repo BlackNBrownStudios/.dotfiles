@@ -9,6 +9,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   DESK="$REPO_ROOT/.local/bin/desk"
+  ln -sf "$REPO_ROOT/.local/src/target/release/control-menu" "$SANDBOX/bin/control-menu"   # desk chip reads the waybar config through it
   STATE="$HOME/.local/state/desk/parts"
   export FX="$BATS_TEST_TMPDIR"
   for b in pkill dunstctl waybar dunst; do
@@ -193,9 +194,8 @@ on_waybar() { mkdir -p "$(dirname "$STATE")" && echo "bar=waybar-classic" > "$ST
 }
 
 # A config.base with a chip per way one runs (poll, once, stream, gated), plus format
-# icons, an empty exec and a stream that ends, for `desk chip`, which reads it through `control-menu config`.
+# icons, an empty exec and a stream that ends, for `desk chip`, which reads it through `control-menu config` (linked in setup).
 chip_fixture() {
-  ln -sf "$REPO_ROOT/.local/src/target/release/control-menu" "$SANDBOX/bin/control-menu"
   export DESK_WAYBAR_DIR="$BATS_TEST_TMPDIR/waybar"
   mkdir -p "$DESK_WAYBAR_DIR"
   cat > "$DESK_WAYBAR_DIR/config.base" <<'JSON'

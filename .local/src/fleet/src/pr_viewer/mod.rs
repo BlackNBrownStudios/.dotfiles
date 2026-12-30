@@ -151,21 +151,9 @@ fn rows() -> Result<String, String> {
     Ok(out)
 }
 
-/// A coarse age of an ISO time: minutes, hours, days, weeks, then months; `?` unread.
-fn age(iso: &str, now: i64) -> String {
-    let Some(t) = crate::clock::iso_epoch(iso) else {
-        return "?".into();
-    };
-    let s = (now - t).max(0);
-    for (cut, div, unit) in [(3600, 60, "m"), (86400, 3600, "h"), (604800, 86400, "d")] {
-        if s < cut {
-            return format!("{}{unit}", s / div);
-        }
-    }
-    match s < 2_592_000 {
-        true => format!("{}w", s / 604800),
-        false => format!("{}mo", s / 2_592_000),
-    }
+/// How old an ISO time is, as `agent_core::fmt::age`; `?` unread.
+fn age_of(iso: &str, now: i64) -> String {
+    crate::clock::iso_epoch(iso).map_or_else(|| "?".into(), |t| agent_core::fmt::age(now - t))
 }
 
 fn ci_glyph(ci: &str) -> &'static str {
@@ -218,7 +206,7 @@ fn repo_rows(repo: &str, prs: &Value, width: usize, now: i64) -> String {
         let display = format!(
             "  {} #{num:<5} {title:<width$} {:>5}  [{ci} CI][{rev} Rev]{draft}",
             combined(ci, rev),
-            age(pr.str_at("createdAt"), now)
+            age_of(pr.str_at("createdAt"), now)
         );
         let url = pr.str_at("url");
         rows.push((
@@ -331,15 +319,9 @@ mod tests {
     }
 
     #[test]
-    fn age_steps_minutes_hours_days_weeks_months() {
-        let at = |s: i64| age(&crate::clock::utc_z(NOW - s), NOW);
-        assert_eq!(at(59), "0m");
-        assert_eq!(at(3599), "59m");
-        assert_eq!(at(3600), "1h");
-        assert_eq!(at(86400), "1d");
-        assert_eq!(at(604800), "1w");
-        assert_eq!(at(2_592_000), "1mo");
-        assert_eq!(age("never", NOW), "?");
+    fn an_unread_created_time_ages_as_a_question_mark() {
+        assert_eq!(age_of(&crate::clock::utc_z(NOW - 3600), NOW), "1h");
+        assert_eq!(age_of("never", NOW), "?");
     }
 
     #[test]
