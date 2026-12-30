@@ -49,6 +49,7 @@ pub struct Rule {
 ///                 wake-up (wakes.rs wake_facts' wake, not tied to the gate's end), none when it has none, or - when no such process runs>]
 ///                [<landers: its own running items own_parked_pr stamped pr_owner: land (handoffs.rs item_landers), comma-separated, or ->]
 ///                [<asked: 1 when its last turn ended asking the human (the panel's asks_human: a question, a step for them, an open dialog), else 0 or ->]
+///                [<draft: 1 when the PR is a draft (the PR store's draft, gitfacts Pr), else 0 or empty>]
 ///   -> "<bucket> <reason>"
 /// ```
 ///
@@ -187,6 +188,9 @@ impl Facts {
     }
     fn landers(&self) -> &str {
         self.or_dash(26)
+    }
+    fn draft(&self) -> bool {
+        self.raw(28) == "1"
     }
 
     /// These facts with position `n` set to `v` (a missing position in between reads empty).
@@ -448,6 +452,9 @@ fn open_bucket(f: &Facts) -> String {
             after_first(s, " ")
         );
     }
+    if f.draft() && !matches!(f.ci(), "FAIL" | "NOSTART" | "PENDING") {
+        return draft_bucket(f);
+    }
     match f.ci() {
         "FAIL" => format!("STALLED PR #{pr} CI red"),
         "NOSTART" => {
@@ -456,6 +463,26 @@ fn open_bucket(f: &Facts) -> String {
         "PENDING" => format!("WORKING PR #{pr} CI running"),
         "-" => format!("STALLED PR #{pr} open, CI unknown, not merged"),
         _ => format!("STALLED PR #{pr} green, not merged"),
+    }
+}
+
+/// An open draft PR whose CI is green or unknown: a draft is not for merging, so it is no
+/// "not merged" fact (ar-12451: the shepherd nudged sessions to merge drafts on shared branches).
+/// The session's other facts decide: dirty files, commits after the PR, else the plan's answer.
+/// A red draft keeps its CI red bucket.
+fn draft_bucket(f: &Facts) -> String {
+    let (pr, dirty, nm) = (f.pr(), f.dirty(), f.names());
+    if gt(dirty, 0) {
+        format!("STALLED {dirty} dirty file(s){nm} beside draft PR #{pr}")
+    } else if f.in_pr() != "1" {
+        format!("STALLED commits after draft PR #{pr}")
+    } else {
+        plan_bucket(
+            f,
+            &format!("draft PR #{pr} open, not for merging"),
+            false,
+            f.item(),
+        )
     }
 }
 
@@ -1014,6 +1041,49 @@ pub(crate) mod tests {
         for (words, want) in table {
             assert_eq!(session_bucket(&f(words), &r), want, "{words}");
         }
+    }
+
+    /// ar-12451: a session on a shared branch whose PR is an open draft holding HEAD read STALLED
+    /// "green, not merged" (or "CI unknown"), and the shepherd nudged it to merge a draft.
+    #[test]
+    fn a_draft_pr_is_no_not_merged_fact_its_other_facts_decide() {
+        let r = rule();
+        for ci in ["PASS", "-", "NONE"] {
+            let base = format!("idle 0 0 0 30 1 0 0 9 OPEN {ci} 1");
+            let draft = |set: &[(usize, &str)]| {
+                let mut all = vec![(28, "1")];
+                all.extend_from_slice(set);
+                session_bucket(&at(&base, &all), &r)
+            };
+            assert_eq!(
+                draft(&[(14, "1/3"), (15, "P2")]),
+                "LANDED draft PR #9 open, not for merging, next phase: P2",
+                "{ci}"
+            );
+            assert_eq!(
+                draft(&[]),
+                "CHAT draft PR #9 open, not for merging, no plan file, no queue item: the human's conversation",
+                "{ci}"
+            );
+            assert_eq!(
+                draft(&[(7, "2"), (18, "a,b")]),
+                "STALLED 2 dirty file(s) (a,b) beside draft PR #9",
+                "{ci}"
+            );
+            assert_eq!(
+                draft(&[(12, "0")]),
+                "STALLED commits after draft PR #9",
+                "{ci}"
+            );
+            // NEGATIVE CONTROL: the same PR ready for review keeps its not-merged fact.
+            let ready = session_bucket(&at(&base, &[(28, "0")]), &r);
+            assert!(ready.ends_with("not merged"), "{ci}: {ready}");
+        }
+        // A red draft keeps its CI red, and a running one its CI running.
+        let red = at("idle 0 0 0 30 1 0 0 9 OPEN FAIL 1", &[(28, "1")]);
+        assert_eq!(session_bucket(&red, &r), "STALLED PR #9 CI red");
+        let running = at("idle 0 0 0 30 1 0 0 9 OPEN PENDING 1", &[(28, "1")]);
+        assert_eq!(session_bucket(&running, &r), "WORKING PR #9 CI running");
     }
 
     #[test]

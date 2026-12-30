@@ -392,8 +392,8 @@ impl<'a> Row<'a> {
                 self.set("xr", "-");
             } else {
                 self.set_all(
-                    &["xr", "pr", "state", "ci", "oid", "conflicts"],
-                    vec![xr, xpr, "OPEN".into(), xci, xoid, "-".into()],
+                    &["xr", "pr", "state", "ci", "oid", "conflicts", "draft"],
+                    vec![xr, xpr, "OPEN".into(), xci, xoid, "-".into(), "0".into()],
                 );
             }
         }
@@ -408,8 +408,10 @@ impl<'a> Row<'a> {
         // one STALLED.
         if self.local() && g && in_checkout(self.v("cwd"), ctx.off) {
             self.set_all(
-                &["ahead", "pr", "state", "ci", "oid", "inpr"],
-                ["0", "-", "-", "-", "-", "1"].map(String::from).to_vec(),
+                &["ahead", "pr", "state", "ci", "oid", "inpr", "draft"],
+                ["0", "-", "-", "-", "-", "1", "0"]
+                    .map(String::from)
+                    .to_vec(),
             );
         }
         // A run that handed its item off, or another run that landed it, left nothing here to
@@ -448,8 +450,8 @@ impl<'a> Row<'a> {
                     self.set("ahead", "0");
                 }
                 self.set_all(
-                    &["pr", "state", "ci", "oid"],
-                    ["-", "-", "-", "-"].map(String::from).to_vec(),
+                    &["pr", "state", "ci", "oid", "draft"],
+                    ["-", "-", "-", "-", "0"].map(String::from).to_vec(),
                 );
             }
             Some("conflict") => self.set("conflicts", "-"),
@@ -830,7 +832,7 @@ fn tab_cells(v: &Value) -> Vec<String> {
 }
 
 /// The git facts' cells, in git_facts' order.
-const GIT_CELLS: [&str; 13] = [
+const GIT_CELLS: [&str; 14] = [
     "g",
     "dirty",
     "ahead",
@@ -843,6 +845,7 @@ const GIT_CELLS: [&str; 13] = [
     "conflicts",
     "fork",
     "oid",
+    "draft",
     "names",
 ];
 

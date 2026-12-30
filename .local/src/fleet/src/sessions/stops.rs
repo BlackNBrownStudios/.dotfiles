@@ -161,7 +161,7 @@ pub fn edited_work_blockers(p: &Pass, rules: &Rules, rule: &Rule, e: &Edits) -> 
             own: "",
             tops: e.tops,
         };
-        let f = read_fields(&gitfacts::git_facts(p, &checkout), 13, &[' ', '\t', '\n']);
+        let f = read_fields(&gitfacts::git_facts(p, &checkout), 14, &[' ', '\t', '\n']);
         let red = if f[4] == "MERGED" {
             merged_red(p, rules, e, dir, &f[3])
         } else {
@@ -209,11 +209,15 @@ fn edited_with(
         }
         let (f, red) = read(&dir);
         let facts = |idle: &str| {
-            let words: [&str; 18] = [
+            let head: [&str; 18] = [
                 "idle", "0", "0", "0", idle, &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6], &red,
-                "1/1", "-", &f[9], "-", &f[12],
+                "1/1", "-", &f[9], "-", &f[13],
             ];
-            Facts::new(&words.map(str::to_string))
+            // Positions 19 to 27 are unknown here; 28 is the PR's draft flag.
+            let mut words = head.map(str::to_string).to_vec();
+            words.resize(27, String::new());
+            words.push(f[12].clone());
+            Facts::new(&words)
         };
         let why = bucket::work_blockers("", &facts("30"), rule);
         if why.is_empty() {
@@ -544,11 +548,11 @@ mod tests {
     ) -> impl FnMut(&str) -> (Vec<String>, String) + 'a {
         move |dir| {
             seen.push(dir.to_string());
-            (read_fields(facts, 13, &[' ']), red.to_string())
+            (read_fields(facts, 14, &[' ']), red.to_string())
         }
     }
 
-    const DIRTY: &str = "1 1 0 - - - 1 branch 0 no - - changed.txt";
+    const DIRTY: &str = "1 1 0 - - - 1 branch 0 no - - 0 changed.txt";
 
     #[test]
     fn a_merged_pr_main_red_blames_stalls_the_edited_repo() {
@@ -556,7 +560,7 @@ mod tests {
         let other = git_init(&d.join("other"));
         let cwd = git_init(&d.join("cwd"));
         let edited = format!("{other}/file");
-        let merged = "1 0 0 9 MERGED PASS 1 branch 0 no - - -";
+        let merged = "1 0 0 9 MERGED PASS 1 branch 0 no - - 0 -";
         let mut seen = Vec::new();
         let out = edited_with(
             &bucket_rule(),
@@ -583,10 +587,10 @@ mod tests {
             git_init(&d.join("b")),
             git_init(&d.join("cwd")),
         );
-        let pending = "1 0 1 9 OPEN PENDING 1 branch 0 no - - -";
+        let pending = "1 0 1 9 OPEN PENDING 1 branch 0 no - - 0 -";
         let mut read = |dir: &str| {
             let f = if dir == a { pending } else { DIRTY };
-            (read_fields(f, 13, &[' ']), "-".to_string())
+            (read_fields(f, 14, &[' ']), "-".to_string())
         };
         let one = format!("{a}/file");
         assert_eq!(

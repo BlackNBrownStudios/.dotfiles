@@ -40,7 +40,8 @@ pub fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
     }
 }
 
-/// One `prs_for` row: `branch number state ci head red`, tab-separated.
+/// One `prs_for` row: `branch number state ci head red draft`, tab-separated (draft: `true` for a
+/// draft PR, else `false` or empty).
 fn row(pr: &Value) -> Result<String, String> {
     let dash = Value::Str("-".into());
     field(pr, "branch")?;
@@ -51,6 +52,7 @@ fn row(pr: &Value) -> Result<String, String> {
         pr.at("ci"),
         pr.or("head_sha", &dash),
         pr.at("red"),
+        pr.at("draft"),
     ];
     let cells: Result<Vec<String>, String> = cells.iter().map(|c| json::tsv_cell(c)).collect();
     Ok(cells?.join("\t"))
@@ -317,15 +319,16 @@ mod tests {
         let s = Scratch::new("prs-fill");
         let k = s.0.join("k").display().to_string();
         let list = r#"[
-          {"branch":"train/1","number":30,"state":"OPEN","ci":"PASS","head_sha":"h30","red":"","title":"train: #7 and #8"},
-          {"branch":"a","number":9,"state":"OPEN","ci":null,"red":"j1","labels":["queued"],"merge_queue":true,"items":["ar-9"]},
+          {"branch":"train/1","number":30,"state":"OPEN","ci":"PASS","head_sha":"h30","red":"","draft":true,"title":"train: #7 and #8"},
+          {"branch":"a","number":9,"state":"OPEN","ci":null,"red":"j1","draft":false,"labels":["queued"],"merge_queue":true,"items":["ar-9"]},
           {"number":7,"state":"OPEN","labels":["queued","urgent","slot"],"items":[]},
           {"branch":"b","number":5,"state":"MERGED","base":"main","labels":["queued"],"items":["ar-5"]}
         ]"#;
         let (rows, bad) = fill(&k, list, &LABELS).unwrap();
-        assert_eq!(rows[0], "train/1\t30\tOPEN\tPASS\th30\t");
+        assert_eq!(rows[0], "train/1\t30\tOPEN\tPASS\th30\t\ttrue");
+        assert_eq!(rows[1], "a\t9\tOPEN\t\t-\tj1\tfalse");
         assert_eq!(
-            rows[2], "-\t7\tOPEN\t\t-\t",
+            rows[2], "-\t7\tOPEN\t\t-\t\t",
             "a missing branch and head read -"
         );
         assert!(bad.is_empty());

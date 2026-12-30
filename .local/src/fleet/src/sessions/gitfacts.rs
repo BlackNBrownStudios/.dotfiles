@@ -121,7 +121,7 @@ pub fn sync_facts(dir: &str, base: &str) -> String {
     format!("{behind} {conflicts} {fork}")
 }
 
-// A PR-store row is the TSV "branch number state ci head_oid red": `field` reads one cell.
+// A PR-store row is the TSV "branch number state ci head_oid red draft": `field` reads one cell.
 
 fn is_open(row: &str) -> bool {
     field(row, 2) == "OPEN"
@@ -390,6 +390,8 @@ struct Pr {
     ci: String,
     oid: String,
     red: String,
+    /// "1" for a draft PR (the store's `draft` is true), else "0".
+    draft: &'static str,
 }
 
 impl Pr {
@@ -402,6 +404,7 @@ impl Pr {
             ci: f(3),
             oid: f(4),
             red: f(5),
+            draft: if f(6) == "true" { "1" } else { "0" },
         }
     }
 
@@ -468,22 +471,22 @@ fn based_on(d: &str, base: &str) -> String {
 }
 
 /// One session's facts as the session_bucket arguments after status/plan/asks/heavy/idle, plus
-/// branch, sync, the PR head and the dirty names (last: they may hold spaces):
-/// "git dirty ahead pr state ci in_pr branch behind conflicts fork oid names".
+/// branch, sync, the PR head, whether the PR is a draft (1/0) and the dirty names (last: they may
+/// hold spaces): "git dirty ahead pr state ci in_pr branch behind conflicts fork oid draft names".
 pub fn git_facts(p: &Pass, c: &Checkout) -> String {
     let d = c.dir;
     if !Path::new(d).is_dir() {
-        return "gone 0 0 - - - 1 - - - - - -".into();
+        return "gone 0 0 - - - 1 - - - - 0 -".into();
     }
     if !git_ok(d, &["rev-parse", "--git-dir"]) {
-        return "0 0 0 - - - 1 - - - - - -".into();
+        return "0 0 0 - - - 1 - - - - 0 -".into();
     }
     let branch = remote::git(d, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
     // A session working in a store reads other writers' files and store-sync's unpushed commit
     // there (ar-3883).
     let top = remote::git(d, &["rev-parse", "--show-toplevel"]).unwrap_or_default();
     if !top.is_empty() && c.tops.contains(&format!(":{top}:")) {
-        return format!("1 0 0 - - - 1 {} 0 no - - -", dash(&branch));
+        return format!("1 0 0 - - - 1 {} 0 no - - 0 -", dash(&branch));
     }
     git::tick_fetch(d, p.cache);
     let base = git::default_base(d, &p.base())
@@ -497,7 +500,7 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
     let ci = pr.ci_cell(p, d, c.shell, c.chain);
     let inpr = head_in_pr(d, &pr, &base) || merged_inpr(&pr.state, &ahead, &based_on(d, &base));
     format!(
-        "1 {dirty} {ahead} {} {} {} {} {} {} {} {}",
+        "1 {dirty} {ahead} {} {} {} {} {} {} {} {} {}",
         dash(&pr.number),
         dash(&pr.state),
         dash(&ci),
@@ -505,6 +508,7 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
         dash(&branch),
         sync_facts(d, &base),
         dash(&pr.oid),
+        pr.draft,
         dirty_names(&paths)
     )
 }
@@ -613,7 +617,7 @@ pub fn worker_git_facts(
         "0"
     };
     if g != "1" {
-        return format!("{g} 0 0 - - - 1 - - - - - -");
+        return format!("{g} 0 0 - - - 1 - - - - 0 -");
     }
     let branch = dash(cell(3));
     let (head, up) = (cell(4), cell(5));
@@ -635,13 +639,14 @@ pub fn worker_git_facts(
     let inpr =
         worker_head_in_pr(p, clone, head, &pr, unpushed) || merged_inpr(&pr.state, ahead, based);
     format!(
-        "1 {} {ahead} {} {} {} {} {branch} - - - {} {}",
+        "1 {} {ahead} {} {} {} {} {branch} - - - {} {} {}",
         dirty_paths.len(),
         dash(&pr.number),
         dash(&pr.state),
         dash(&ci),
         u8::from(inpr),
         dash(&pr.oid),
+        pr.draft,
         dirty_names(&paths)
     )
 }
@@ -686,6 +691,19 @@ mod tests {
         assert_eq!(dirty_names("a\nb\nc"), "a, b, c");
         assert_eq!(dirty_names("a\n\nb\nc\nd\ne"), "a, b, c, +2 more");
         assert_eq!(dirty_names("my file\nb"), "my file, b");
+    }
+
+    /// ar-12451: the store row's seventh cell is its draft flag, which the facts carry as 1/0.
+    #[test]
+    fn a_store_rows_draft_cell_reads_as_the_prs_draft_flag() {
+        assert_eq!(Pr::of(Some("b\t9\tOPEN\tPASS\th\t\ttrue")).draft, "1");
+        assert_eq!(Pr::of(Some("b\t9\tOPEN\tPASS\th\t\tfalse")).draft, "0");
+        assert_eq!(
+            Pr::of(Some("b\t9\tOPEN\tPASS\th\t")).draft,
+            "0",
+            "a row from before the cell"
+        );
+        assert_eq!(Pr::of(None).draft, "0");
     }
 
     #[test]
@@ -1032,19 +1050,19 @@ mod tests {
         // The PR head moved on and nothing on HEAD is unpushed: HEAD is in the PR.
         assert_eq!(
             facts(&worker_row(&wt, origin, "oid-old", 0), &wt),
-            "1 0 2 9 OPEN PASS 1 feat/x - - - oid-pr -"
+            "1 0 2 9 OPEN PASS 1 feat/x - - - oid-pr 0 -"
         );
         // Commits on HEAD no remote holds, and HEAD is not the PR head: commits after the PR.
         assert_eq!(
             facts(&worker_row(&wt, origin, "oid-new", 2), &wt),
-            "1 0 2 9 OPEN PASS 0 feat/x - - - oid-pr -"
+            "1 0 2 9 OPEN PASS 0 feat/x - - - oid-pr 0 -"
         );
         // No clone of its repo here: no PR, and the pass names the gap and keeps the row's cells.
         assert_eq!(worker_clone(&wt, other), None);
         assert_eq!(worker_clone(&wt, origin), Some(wt.clone()));
         assert_eq!(
             facts(&worker_row(&wt, other, "oid-new", 0), "-"),
-            "1 0 2 - - - 1 feat/x - - - - -"
+            "1 0 2 - - - 1 feat/x - - - - 0 -"
         );
         let unreadable = || std::fs::read_to_string(p.file("unreadable")).unwrap_or_default();
         assert!(unreadable()
@@ -1052,12 +1070,12 @@ mod tests {
             .any(|l| l == format!("PR store for {other} (no clone here)")));
         assert!(p.file("blind_row").exists());
         // A row that is not JSON is a read with a gap, never a checkout outside git.
-        assert_eq!(facts("not json", &wt), "0 0 0 - - - 1 - - - - - -");
+        assert_eq!(facts("not json", &wt), "0 0 0 - - - 1 - - - - 0 -");
         assert!(unreadable().lines().any(|l| l == "git facts on a worker"));
         // A checkout with no commit has no PR: never this clone's HEAD and its PR in its place.
         assert_eq!(
             facts(&worker_row(&wt, origin, "", 0), &wt),
-            "1 0 2 - - - 1 feat/x - - - - -"
+            "1 0 2 - - - 1 feat/x - - - - 0 -"
         );
         // A HEAD this clone has was pushed, so commits the worker's remote refs lack are not after
         // the PR.
@@ -1065,7 +1083,7 @@ mod tests {
         let head = remote::git(&wt, &["rev-parse", "HEAD"]).unwrap();
         assert_eq!(
             facts(&worker_row(&wt, origin, &head, 2), &wt),
-            "1 0 2 9 OPEN PASS 1 feat/x - - - oid-pr -"
+            "1 0 2 9 OPEN PASS 1 feat/x - - - oid-pr 0 -"
         );
     }
 
