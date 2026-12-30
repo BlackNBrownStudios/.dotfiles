@@ -382,6 +382,10 @@ fn an_edit_refuses_a_retired_priority_word() {
     assert!(e.contains("#medium is not a priority"), "{e}");
     let e = tag_as(&id("sc-2"), "p2").expect_err("refused").to_string();
     assert!(e.contains("#p2 is not a priority"), "{e}");
+    let e = tag_as(&id("sc-1"), "worker/fleet")
+        .expect_err("refused")
+        .to_string();
+    assert!(e.contains("#worker/fleet is retired"), "{e}");
     // With a systems list the refusal comes before the standing epic is filed: a missing
     // systems binary would fail later, so this error proves nothing reached it.
     let e = retext(

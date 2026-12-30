@@ -7,15 +7,14 @@
 load 'main'
 
 # cap_fixture -- three game agent rows a needs-person skip covers: the judge named no person (gc-1), named the
-# physical step (gc-2, assigned #worker/razer), and named it but marked the row agent_only (gc-3)
+# physical step (gc-2), and named it but marked the row agent_only (gc-3)
 cap_fixture() {
   printf '%s\n' '- (needs-person) a device run' >> "$DISPATCH_POLICY"
   project game beta "$SANDBOX/repos/game"
   local k
   : > "$NOTES_FIXTURE/board.rows"
   for k in gc-1 gc-2 gc-3; do
-    local w=''; [ "$k" != gc-2 ] || w='#worker/razer '
-    row game agent "$k" "- [ ] check(game): run it $k $w$T <!-- id:$k -->"; board_row game agent "$k" '[]' '[]'
+    row game agent "$k" "- [ ] check(game): run it $k $T <!-- id:$k -->"; board_row game agent "$k" '[]' '[]'
   done
   SKIPV_CAP='' skipv gc-1 needs-person
   skipv gc-2 needs-person
@@ -33,16 +32,15 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   cap_fixture
   run moves
   assert_output $'gc-1 shape\ngc-2 sheet\ngc-3 shape'
-  # negative control: the same verdict with its key removed is agent work, never a capability line on the sheet (here
-  # no worker takes its #worker/razer tag, so it joins the sheet by rule nobody, recommended leave, ar-7864)
+  # negative control: the same verdict with its key removed is agent work, never a capability line on the sheet
   jq -c 'if .key == "gc-2" then .capability = "" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v"
   cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/keyed"; mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run gc2_sheet
-  assert_output 'sheet nobody leave'
+  assert_output 'shape - -'
   # a verdict recorded before the field existed (no capability key) is agent work too, never a capability line (ar-7699)
   jq -c 'if .key == "gc-2" then del(.capability) else . end' "$SANDBOX/keyed" > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run gc2_sheet
-  assert_output 'sheet nobody leave'
+  assert_output 'shape - -'
   # route puts it on the decision sheet, recommended to the human lane with the person's step (plan naur P4); the
   # board is read from the rows from here on, so their gates show
   mv "$SANDBOX/keyed" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
@@ -61,9 +59,6 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   assert_success
   grep -qxF 'notes --profile bnb ptask game owner gc-2 human --detail capability: physical' "$NOTES_FIXTURE/calls.log" ||
     fail "$(grep 'ptask game' "$NOTES_FIXTURE/calls.log")"
-  # its #worker/ tag comes off on the human lane, after the move, so a refused move leaves the agent row as it was
-  run grep -nE 'ptask game (owner gc-2 human|tag --remove worker/razer gc-2)' "$NOTES_FIXTURE/calls.log"
-  [[ ${lines[0]} == *'owner gc-2 human'* && ${lines[1]} == *'tag --remove worker/razer gc-2' ]] || fail "order: $output"
   grep -q 'id:gc-2 ' "$NOTES_FIXTURE/rows.game.human" || fail "gc-2 not on the human lane"
   run grep -E 'ptask game (add|--owner agent drop|--owner agent unfile)' "$NOTES_FIXTURE/calls.log"
   assert_failure

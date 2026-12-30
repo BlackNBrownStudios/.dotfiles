@@ -15,7 +15,7 @@ states() {
 why_of() { { cmd_row_state --dry-run --json 2>/dev/null || true; } | jq -r --arg k "$1" '.rows[] | select(.key == $k) | .why'; }
 
 nobody_board() {
-  echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 1, "lane": "human"}}' > "$DISPATCH_WORKERS"
   stub agentctl 'exit 0'
   sheet_asks
   project game beta "$SANDBOX/repos/game"
@@ -29,7 +29,7 @@ nobody_board() {
   run states gn-1 gn-2 gn-3
   assert_output $'gn-1 human false sheet\ngn-2 waits true -\ngn-3 ready true -'
   run why_of gn-1
-  assert_output 'no worker takes it: no untagged worker reads the agent lane'
+  assert_output 'no worker takes it: no worker reads the agent lane'
   run cmd_row_state --dry-run
   refute_line --regexp '^  none, '
 }
@@ -40,7 +40,7 @@ nobody_board() {
   run cmd_route
   assert_success
   local s="$HOME/.agent/asks/game/sheet1.md"
-  grep -q ' - gn-1 (leave): no worker takes it: no untagged worker reads the agent lane' "$s" || fail "$(cat "$s")"
+  grep -q ' - gn-1 (leave): no worker takes it: no worker reads the agent lane' "$s" || fail "$(cat "$s")"
   grep -q '#ask/sheet1/line <!-- id:gn-1 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
   # NEGATIVE CONTROL: the gated row and the tier-3 row are not moved
   run grep -E 'ptask .* (gn-2|gn-3)$' "$NOTES_FIXTURE/calls.log"

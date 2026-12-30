@@ -557,7 +557,7 @@ STUB
   # start: gated on the sheet itself, which its answer clears, so picks start the row as gated work
   grep -q '^- \[ \] fix(game): row 1 .*#ask/sheet9 <!-- id:gm-1 -->' <<<"$rows"
   grep -q '^- \[ \] fix(game): row 5 .*#ask/sheet9 <!-- id:gm-5 -->' <<<"$rows"
-  # sheet: the row becomes the human's (ptask owner) with the capability its line names, its gate and #worker/ tag off
+  # sheet: the row becomes the human's (ptask owner) with the capability its line names, its gate off
   grep -qxF 'notes --profile bnb ptask game owner gm-2 human --detail capability: physical' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   grep -q '^- \[ \] fix(game): row 2 #tier/1 <!-- id:gm-2 -->' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.game.human")"
   # leave, by the line's recommendation (gm-3) or the row's own word over it (gm-4): no sheet asks about it again
@@ -636,9 +636,9 @@ STUB
   grep -q '^- \[ \] fix(game): recs only .*#ask/sheet4/left <!-- id:gq-2 -->' <<<"$rows" || fail "$rows"
   # NEGATIVE CONTROL: recs on a line with no recommendation, and a project-wide drop (no option), decide nothing: the
   # gate comes off, and the next route puts the row on its project's line again; neither row is dropped
-  grep -q '^- \[ \] fix(game): recs on an old line #worker/fleet #tier/1 <!-- id:gq-5 -->' <<<"$rows" || fail "$rows"
-  grep -q '^- \[ \] fix(game): project drop #worker/fleet #tier/1 <!-- id:gq-3 -->' <<<"$rows" || fail "$rows"
-  grep -q '^- \[ \] fix(game): started then cancelled #worker/fleet #tier/1 <!-- id:gq-4 -->' <<<"$rows" || fail "$rows"
+  grep -q '^- \[ \] fix(game): recs on an old line #tier/1 <!-- id:gq-5 -->' <<<"$rows" || fail "$rows"
+  grep -q '^- \[ \] fix(game): project drop #tier/1 <!-- id:gq-3 -->' <<<"$rows" || fail "$rows"
+  grep -q '^- \[ \] fix(game): started then cancelled #tier/1 <!-- id:gq-4 -->' <<<"$rows" || fail "$rows"
   # NEGATIVE CONTROL: inbox is a project line's word alone, so gm-1's own line goes on the next sheet, rec kept, never unfiled
   run grep -c '(was gm-1)' "$NOTES_FIXTURE/inbox.game"
   assert_output 0
@@ -659,7 +659,7 @@ STUB
   touch "$NOTES_FIXTURE/unfile.fail"
   run settle_answered_gates
   assert_success
-  grep -q '^- \[ \] fix(game): project row #worker/fleet #tier/1 <!-- id:gp-1 -->' <(cut -f2 "$NOTES_FIXTURE/rows.game.agent") ||
+  grep -q '^- \[ \] fix(game): project row #tier/1 <!-- id:gp-1 -->' <(cut -f2 "$NOTES_FIXTURE/rows.game.agent") ||
     fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
   # NEGATIVE CONTROL: notes taking the unfile moves the row to the Inbox
   rm "$NOTES_FIXTURE/unfile.fail"

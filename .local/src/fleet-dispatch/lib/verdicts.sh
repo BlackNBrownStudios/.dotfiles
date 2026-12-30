@@ -183,19 +183,15 @@ size_back() {
     | [$r.profile, .project, .owner, .key, (.size | ascii_downcase)] | @tsv' <<<"$2")
 }
 
-# sheet_row <profile> <project> <row id> <row body> [detail line]... -- hand the agent row to the human: `ptask owner`
+# sheet_row <profile> <project> <row id> [detail line]... -- hand the agent row to the human: `ptask owner`
 # retags it #owner/human in place, its id kept (so a row gated #after/ on it still is), with each detail line (the
-# capability that says why it is the human's) added to its brief, then its #worker/ tags come off, so no worker takes
-# it (ar-7683). rc 1 when notes would not retag it.
+# capability that says why it is the human's) added to its brief. rc 1 when notes would not retag it.
 sheet_row() {
-  local prof=$1 p=$2 id=$3 body=$4 g
+  local prof=$1 p=$2 id=$3 g
   local -a dargs=()
-  shift 4
+  shift 3
   for g in "$@"; do dargs+=(--detail "$g"); done
-  np "$prof" ptask "$p" owner "$id" human "${dargs[@]}" >/dev/null 2>&1 || return 1
-  for g in $(grep -oE '(^|[[:space:]])#worker/[^[:space:]]+' <<<"$body" | tr -d ' #'); do
-    np "$prof" ptask "$p" tag --remove "$g" "$id" >/dev/null 2>&1 || true
-  done
+  np "$prof" ptask "$p" owner "$id" human "${dargs[@]}" >/dev/null 2>&1
 }
 
 # The decision sheet (plan naur P4, ar-7826): every agent row only the human can decide is one line on its board's

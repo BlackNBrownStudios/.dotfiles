@@ -409,7 +409,7 @@ fn demo_feed(name: &str) -> (std::path::PathBuf, FeedProject, Vec<FeedRow>) {
     );
     write_agent_sheet(
             &dir,
-            "- [ ] fix(fleet): break it down #low #tier/2 #requested #worker/requested #keep #size/m <!-- id:dm-7 ask:Ab12 -->\n",
+            "- [ ] fix(fleet): break it down #low #tier/2 #requested #keep #size/m <!-- id:dm-7 ask:Ab12 -->\n",
         );
     std::fs::write(
         dir.join("playtest.md"),
@@ -510,7 +510,7 @@ fn the_feed_parses_each_row_into_one_row_shape() {
     assert_eq!(
         (r.priority, r.tags.clone()),
         ("low", vec!["keep".to_string()]),
-        "tier, requested, worker and size have their own fields"
+        "tier, requested and size have their own fields"
     );
     assert_eq!(
         (r.id.as_deref(), r.r#type.as_deref(), r.area.as_deref()),
@@ -518,7 +518,6 @@ fn the_feed_parses_each_row_into_one_row_shape() {
     );
     assert_eq!(r.size.as_deref(), Some("m"));
     assert_eq!((r.tier, r.requested), (Some(2), true));
-    assert_eq!(r.worker.as_deref(), Some("requested"));
     assert_eq!(r.project.as_deref(), Some("demo"));
     assert_eq!(r.marker.as_deref(), Some("id:dm-7 ask:Ab12"));
     assert!(
@@ -536,14 +535,13 @@ fn the_feed_parses_each_row_into_one_row_shape() {
 }
 
 // The serialized names of a feed row: the contract the UIs read.
-const FEED_KEYS: [&str; 33] = [
+const FEED_KEYS: [&str; 32] = [
     "profile",
     "project",
     "version",
     "state",
     "priority",
     "tier",
-    "worker",
     "requested",
     "id",
     "type",
