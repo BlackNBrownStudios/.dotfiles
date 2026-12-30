@@ -584,6 +584,48 @@ tags: validate" --project game --from shepherd "validate a"
   [ -z "$(asks)" ]
 }
 
+# ar-12293: where-is-our-rust-cozy-penguin-p2 and ar-12237 sat held on ar-11715, closed cancelled by a return,
+# their after: set by hand while it was open and they were not queued, so the return took neither along.
+@test "the reap guard returns an item after a cancelled close to its row, and asks drop for one with no row (ar-12293)" {
+  export DISPATCH_FIX_TRIES=2
+  "$AQ" add --project game --from shepherd --slug ca "a"
+  "$AQ" set ca row=game:gm-1
+  "$AQ" return ca --why "back to its row" >/dev/null
+  legacy cb "after: ca" --project game --from shepherd "b"
+  "$AQ" set cb row=game:gm-2; "$AQ" set cb open_pr=o/game#9
+  run bash -c "'$AQ' show cb --json | jq -r .hold"
+  assert_output --partial "after ca closed cancelled, dead"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" settle-after --all
+  assert_success
+  f="$(done_item cb)"
+  [ "$(field "$f" end_reason)" = returned ]
+  [ "$(field "$f" cancel_cause)" = "returned with ca, which closed cancelled (end returned)" ]
+  assert_called "ptask game --owner agent tag --add after/gm-1 gm-2"
+  assert_called "ptask game --owner agent wait --unstart gm-2"
+  [ -z "$(asks)" ]
+  # A second pass finds nothing.
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" settle-after --all
+  assert_success
+  assert_output ""
+  assert_not_called "ptask"
+  # One with no row to go back to is asked about once, drop recommended: retry would undo a close made on purpose.
+  "$AQ" add --project game --from shepherd --slug da "a"
+  CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" drop da --why "set aside" >/dev/null
+  legacy dn "after: da" --project game --from shepherd "has no row"
+  run "$AQ" settle-after --all
+  assert_success
+  a="$(asks)"
+  [ "$(wc -l <<<"$a")" -eq 1 ]
+  grep -q "^recommend: drop" "$a"
+  grep -q "retry=queue da again" "$a"
+  [ -n "$(field "$(item queued dn)" dead_ask)" ]
+  run "$AQ" settle-after --all
+  assert_success
+  [ "$(asks | wc -l)" -eq 1 ]
+}
+
 # ar-10810: set after= takes a board row's id, so a row dropped later is a hold that never releases.
 @test "an item waiting on a dropped board row goes back to its row with that gate, and one with no row is asked about once" {
   row_is() { jq -n --arg s "$1" '{rows: [], done: [{id: "gm-70", state: $s, marker: "id:gm-70 \($s):2026-12-20"}]}' > "$NOTES_FIXTURE/board.json"; }

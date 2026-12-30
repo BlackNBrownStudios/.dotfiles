@@ -1,5 +1,7 @@
 //! agent-queue `settle-after`, native (was lib/settle.sh): the queued items after: an item that closed failed
-//! (chain_of, the failed item left out), which hold_for reads as dead for good (ar-6144). They go back to their
+//! or cancelled (chain_of, that item left out), which hold_for reads as dead for good (ar-6144; cancelled:
+//! ar-12293, an after: set by hand on an item a return or a drop then closed, which no cascade took along).
+//! "The failed item" below is that item, whichever of the two it closed. They go back to their
 //! board rows, each still waiting on the failed item's row (#after/<its id>, returnchain.rs), when that row runs
 //! again on its own: the failed item has a row, every item after it has one, none is the human's work
 //! (human_work), and the row has tries left (tries). Each closes returned, its cancel_cause naming the failed item,
@@ -7,8 +9,8 @@
 //! on each item as dead_ask:, so a later call files none while it is pending and acts on its answer once answered
 //! (return, retry, drop); the ask's resume runs this again with its id. Before any of that, a live item that took
 //! over the failed one's PR takes the items waiting on it, with no return and no ask (regate), and a chain of
-//! validate items closes cancelled with no ask. A slug live again, closed other than failed, or with nothing after
-//! it, is left alone.
+//! validate items closes cancelled with no ask. A slug live again, closed ok, or with nothing after it, is left
+//! alone.
 //!
 //! A queued slug is no failed close: when its own ask: hold, its wait on a board row, or its after: on a review whose PR
 //! closed unmerged (ar-11105) can never release (own_dead) it goes back to its board row with the queued items after it,
@@ -43,10 +45,11 @@ use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage: agent-queue settle-after <slug> [<ask id>] | --all";
 
-/// The items after a failed close, read under a lock: its done file and the queued items after it (slug, file),
-/// it left out.
+/// The items after a failed or cancelled close, read under a lock: its done file, the status it closed with
+/// (dead_close), and the queued items after it (slug, file), it left out.
 struct Failed {
     sf: PathBuf,
+    st: String,
     items: Vec<(String, String)>,
 }
 
@@ -99,10 +102,9 @@ impl Settle<'_> {
             let mut ev = Eval::new(&self.w);
             for f in store::items_in(&self.s.dir.join("queued")) {
                 match dead_root(&mut ev, &f) {
-                    Some((root, st)) if st == "failed" => {
+                    Some((root, st)) if dead_close(&st) => {
                         roots.insert(root);
                     }
-                    Some((_, st)) if st != ROW_DROPPED => {}
                     _ if own_dead(&mut ev, &f).0.is_empty() => {}
                     _ => {
                         held.insert(store::field(&f, "slug"));
@@ -146,7 +148,10 @@ impl Settle<'_> {
         if self.validates(&c) {
             drop(lock);
             drop(guard);
-            let why = format!("{slug} failed, so there is nothing left to validate");
+            let why = format!(
+                "{slug} closed {}, so there is nothing left to validate",
+                c.st
+            );
             return Ok(self.return_failed(slug, &why, "", true));
         }
         let f = Facts::of(&c);
@@ -191,7 +196,7 @@ impl Settle<'_> {
         }
         // A return files no ask, and it reads the chain again under the queue lock: the settle lock goes.
         drop(guard);
-        let rc = self.return_failed(slug, &format!("{slug} failed"), "", false);
+        let rc = self.return_failed(slug, &format!("{slug} closed {}", c.st), "", false);
         if rc == 0 {
             return Ok(0);
         }
@@ -232,14 +237,15 @@ impl Settle<'_> {
         let Some(sf) = store::latest_done(&self.s.dir, slug) else {
             return Ok(None);
         };
-        if store::field(&sf, "status") != "failed" {
+        let st = store::field(&sf, "status");
+        if !dead_close(&st) {
             return Ok(None);
         }
         let items: Vec<_> = chain_of(&self.s.dir.join("queued"), slug, &sf.to_string_lossy())
             .into_iter()
             .filter(|(s, _)| s != slug)
             .collect();
-        Ok((!items.is_empty()).then_some(Failed { sf, items }))
+        Ok((!items.is_empty()).then_some(Failed { sf, st, items }))
     }
 
     /// The return of the items after the failed `slug`, read again under the queue lock, each recording the
@@ -254,7 +260,7 @@ impl Settle<'_> {
             Ok(None) => return 0,
             Err(rc) => return rc,
         };
-        let cause = cause(slug, &store::field(&c.sf, "end_reason"));
+        let cause = cause(slug, &c.st, &store::field(&c.sf, "end_reason"));
         let aq_by = env("AGENT_QUEUE_BY");
         let r = Ret {
             slug,
@@ -347,9 +353,15 @@ impl Settle<'_> {
             item_set(
                 self.s,
                 p,
-                &format!("after={new}: {slug} failed, {taker} took over its PR"),
+                &format!(
+                    "after={new}: {slug} closed {}, {taker} took over its PR",
+                    c.st
+                ),
             );
-            println!("re-gated {s} onto {taker}, which took over the PR of failed {slug}");
+            println!(
+                "re-gated {s} onto {taker}, which took over the PR of {slug} (closed {})",
+                c.st
+            );
         }
         unstamp(&c.items) && ok
     }
@@ -392,7 +404,11 @@ impl Settle<'_> {
             .map_err(die)
             .ok()?;
         let end = store::field(sf, "end_reason");
-        Some(left(n, self.ends.unrated_end(&end) || end == "returned"))
+        let cancelled = store::field(sf, "status") != "failed";
+        Some(left(
+            n,
+            cancelled || self.ends.unrated_end(&end) || end == "returned",
+        ))
     }
 
     /// settle_ask: file the chain's one ask: return (every item after it has a row) or retry, and drop. Its resume
@@ -417,7 +433,7 @@ impl Settle<'_> {
         let list = names(&c.items);
         let n = c.items.len();
         let (opts, rec) = self.chain_options(slug, why, row, rowless, &c.sf, &list);
-        let mut ctx = format!("A queue item is one task an agent session works; a board row is that task's line on the board, which dispatch turns into an item. {slug} ({}) closed failed", cut(&title, 120));
+        let mut ctx = format!("A queue item is one task an agent session works; a board row is that task's line on the board, which dispatch turns into an item. {slug} ({}) closed {}", cut(&title, 120), c.st);
         if !end.is_empty() {
             ctx += &format!(" (end {end})");
         }
@@ -425,23 +441,30 @@ impl Settle<'_> {
             ctx += &format!(": {}", cut(&note, 200));
         }
         ctx += &format!(". The {n} queued items after it ({list}) start only once it lands, so as they are they never start. They were not sent back on their own because {why}.");
-        let q = format!("{slug} failed: what happens to the {n} queued items waiting on it?");
+        let q = format!(
+            "{slug} closed {}: what happens to the {n} queued items waiting on it?",
+            c.st
+        );
         let wait = format!("the items wait on {slug} for good");
         match self.post(slug, &c.sf, &opts, rec, &wait, &ctx, &q) {
             Err(e) => {
-                eprintln!("agent-queue: the ask for the {n} items after failed {slug} did not post ({e}), so they stay as they are for the next settle-after");
+                eprintln!("agent-queue: the ask for the {n} items after {slug} (closed {}) did not post ({e}), so they stay as they are for the next settle-after", c.st);
                 Ok(1)
             }
             Ok(aid) => {
                 self.stamp(slug, &aid)?;
-                println!("asked {aid}: {slug} failed, {n} items after it ({list})");
+                println!(
+                    "asked {aid}: {slug} closed {}, {n} items after it ({list})",
+                    c.st
+                );
                 Ok(0)
             }
         }
     }
 
     /// The chain ask's options and the one recommended: return while every item after `slug` has a row, else
-    /// retry (once, while its row has tries left) or drop.
+    /// retry (once, while its row has tries left, and only for a failed close: a cancelled one was closed on
+    /// purpose, so queueing it again as it is undoes that) or drop.
     fn chain_options(
         &self,
         slug: &str,
@@ -470,7 +493,8 @@ impl Settle<'_> {
                 opts += &format!(" (it failed again after the retry ask {again} answered)");
             }
             let spent = !row.is_empty() && self.tries(sf) == Some(0);
-            rec = if again.is_empty() && !spent {
+            let failed = store::field(sf, "status") == "failed";
+            rec = if failed && again.is_empty() && !spent {
                 "retry"
             } else {
                 "drop"
@@ -520,7 +544,11 @@ impl Settle<'_> {
         for (_, f) in &c.items {
             let p = Path::new(f);
             if store::field(p, "dead_ask") != aid && set_header(p, &[("dead_ask", aid)]).is_ok() {
-                item_set(self.s, p, &format!("dead_ask={aid}: {slug} failed"));
+                item_set(
+                    self.s,
+                    p,
+                    &format!("dead_ask={aid}: {slug} closed {}", c.st),
+                );
             }
         }
         Ok(())
@@ -565,11 +593,15 @@ impl Settle<'_> {
                 Ok(rc)
             }
             "return" | "drop" => {
-                Ok(self.return_failed(slug, &format!("{slug} failed"), aid, pick == "drop"))
+                let st = store::latest_done(&self.s.dir, slug)
+                    .map(|f| store::field(&f, "status"))
+                    .unwrap_or_default();
+                let why = format!("{slug} closed {st}");
+                Ok(self.return_failed(slug, &why, aid, pick == "drop"))
             }
             _ => {
                 if resume {
-                    eprintln!("agent-queue: ask {aid} on the items after failed {slug} is answered '{}', which picks none of its options, so they stay queued: settle them by hand (agent-queue return <slug> --why <why>)", or_nothing(&ans));
+                    eprintln!("agent-queue: ask {aid} on the items after {slug} is answered '{}', which picks none of its options, so they stay queued: settle them by hand (agent-queue return <slug> --why <why>)", or_nothing(&ans));
                 }
                 Ok(0)
             }
@@ -924,13 +956,19 @@ fn title_of(f: &Path) -> String {
     }
 }
 
-/// settle_cause: the cancel_cause of an item returned after the failed `slug`.
-fn cause(slug: &str, end: &str) -> String {
-    let mut c = format!("returned with {slug}, which closed failed");
+/// settle_cause: the cancel_cause of an item returned after `slug`, which closed `st` (dead_close).
+fn cause(slug: &str, st: &str, end: &str) -> String {
+    let mut c = format!("returned with {slug}, which closed {st}");
     if !end.is_empty() {
         c += &format!(" (end {end})");
     }
     c
+}
+
+/// Whether an item that closed with status `st` leaves the items after it dead for good (hold.rs after_hold):
+/// failed, or cancelled by a return or a drop that did not take them along (an after: set by hand later).
+fn dead_close(st: &str) -> bool {
+    matches!(st, "failed" | "cancelled")
 }
 
 /// A row's key, `${row#*:}`: what follows its board.
@@ -1045,12 +1083,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cause_names_the_failed_item_and_its_end() {
+    fn cause_names_the_failed_item_its_status_and_its_end() {
         assert_eq!(
-            cause("fa", "timeout"),
+            cause("fa", "failed", "timeout"),
             "returned with fa, which closed failed (end timeout)"
         );
-        assert_eq!(cause("fa", ""), "returned with fa, which closed failed");
+        assert_eq!(
+            cause("fa", "failed", ""),
+            "returned with fa, which closed failed"
+        );
+        assert_eq!(
+            cause("ca", "cancelled", "returned"),
+            "returned with ca, which closed cancelled (end returned)"
+        );
+    }
+
+    #[test]
+    fn a_failed_or_cancelled_close_is_dead_and_ok_or_a_dropped_row_is_not() {
+        assert!(dead_close("failed"));
+        assert!(dead_close("cancelled"));
+        // NEGATIVE CONTROL: ok is met, a dropped row is own_dead's (its row carries the gate), empty is live.
+        assert!(!dead_close("ok"));
+        assert!(!dead_close(ROW_DROPPED));
+        assert!(!dead_close(""));
     }
 
     #[test]
