@@ -119,6 +119,9 @@ pub(super) fn prose_at(name: &str) -> Result<Option<String>, String> {
         };
         let rest = &name[i + w.len()..];
         if let Some(at) = time_at(rest) {
+            if let Some(zone) = other_zone(rest) {
+                return Err(format!("{}{} {}", w, &rest[..16], zone));
+            }
             return Ok(Some(at));
         }
         let rb = rest.as_bytes();
@@ -132,6 +135,18 @@ pub(super) fn prose_at(name: &str) -> Result<Option<String>, String> {
         }
     }
     Ok(None)
+}
+
+/// The zone word after the time `s` opens with when it is one [`time_at`] does not read (`PST`,
+/// `PT`, `CET`): two to four capitals, so the hold is refused instead of read as local.
+fn other_zone(s: &str) -> Option<&str> {
+    let w = s.get(16..)?.strip_prefix(' ')?;
+    let end = w
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(w.len());
+    let z = &w[..end];
+    ((2..=4).contains(&z.len()) && z != "UTC" && z.bytes().all(|b| b.is_ascii_uppercase()))
+        .then_some(z)
 }
 
 /// The `at:YYYY-MM-DDTHH:MM` (local) that `s` opens with, as [`prose_at`] reads it.
@@ -216,6 +231,21 @@ mod tests {
         assert!(refusal("7c", line, Some("at:2027-01-07T09:00"), false)
             .unwrap()
             .contains("two start times"));
+        let pst = "P7c judge: waits on 2027-01-06 09:00 PST";
+        assert!(refusal("7c", pst, None, false)
+            .unwrap()
+            .contains("09:00 PST"));
+        assert_eq!(line_tags(pst).at, None);
+        assert_eq!(
+            line_tags("P7c waits on 2027-01-06 09:00 UTC").at,
+            prose_at("P7c not before 2027-01-06 09:00Z").unwrap()
+        );
+        assert_eq!(
+            line_tags("P7c waits on 2027-01-06 09:00 then judge")
+                .at
+                .as_deref(),
+            Some("at:2027-01-06T09:00")
+        );
     }
 
     /// The local `at:` of the UTC minute `utc` (`YYYY-MM-DDTHH:MM`), as the test host's zone reads it.
