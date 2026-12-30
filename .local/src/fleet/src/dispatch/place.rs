@@ -79,8 +79,8 @@ pub(crate) fn maps_text(
 impl Table {
     pub fn load(c: &Call) -> Result<Table, String> {
         Ok(Table {
-            me: var("FLEET_HOST"),
-            group: var("FLEET_HOSTS_GROUP"),
+            me: hosts::this_host(),
+            group: hosts::Cfg::from_env().group,
             knobs: Knobs::load()?,
             crit: crate::dispatch_constants::setting("FLEET_CRIT_TCTL"),
             sandbox: var("DISPATCH_SANDBOX_PROFILE"),

@@ -70,8 +70,8 @@ fn store(args: &[&str], stdin: &str, env: &[(&str, &str)]) -> crate::ask::sys::R
     )
 }
 
-/// lib/row-facts.sh:47 `walk_env`: the day a walk and judged_keys read, `DISPATCH_TODAY` (the other names the bash
-/// exported are the process's own environment here, so a child gets them as it is). Answers the day, for a child's env.
+/// lib/row-facts.sh:47 `walk_env`: the day a walk and judged_keys read, `DISPATCH_TODAY`. The conf's tuning the bash
+/// exported is no env a child needs: the store ops read it from the conf (dispatch_conf.rs). Answers the day, for a child's env.
 pub fn walk_env(_pass: &mut Pass) -> Result<String, String> {
     Ok(crate::env_set("DISPATCH_TODAY").unwrap_or_else(crate::clock::today))
 }

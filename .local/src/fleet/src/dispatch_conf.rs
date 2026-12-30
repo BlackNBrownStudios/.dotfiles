@@ -113,6 +113,21 @@ impl Conf {
             .map_err(|_| format!("{key} is {v:?}, not a whole number"))
     }
 
+    /// MAX_LOAD, the load per core a pace holds: DISPATCH_MAX_LOAD scaled by the machine level, as the
+    /// bash entry scales it (`level_scale`). No `MAX_LOAD` in the environment overrides it, as none does
+    /// the entry's, so the pace gate and the room read one figure.
+    pub fn max_load(&self) -> Result<String, String> {
+        let v = self.need("DISPATCH_MAX_LOAD")?;
+        let scaled = agent_core::machine_mode::level_scale(&[("DISPATCH_MAX_LOAD", &v)]);
+        Ok(scaled.into_iter().next().unwrap_or(v))
+    }
+
+    /// WAKE_SETTLE_MIN, the minutes a start takes to settle: the setting `pace.WAKE_SETTLE_MIN`, as the
+    /// bash entry reads it.
+    pub fn wake_settle_min(&self) -> Result<String, String> {
+        crate::front::settings()?.get("pace.WAKE_SETTLE_MIN")
+    }
+
     /// The launch-line prefix that says which model the names `opus` and `sonnet` mean in a session
     /// the fleet starts or resumes, its subagents included: the conf's `DISPATCH_OPUS_MODEL` and
     /// `DISPATCH_SONNET_MODEL` lines. A name with no conf line keeps Claude Code's own meaning, the newest.
