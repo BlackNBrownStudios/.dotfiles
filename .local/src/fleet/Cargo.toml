@@ -163,6 +163,26 @@ path = "src/bin/agentctl-docs-cleanup.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "agentctl-steps"
+path = "src/bin/agentctl-steps.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agentctl-deploy-step"
+path = "src/bin/agentctl-deploy-step.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "claude-cloud-run"
+path = "src/bin/claude-cloud-run.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-agent"
+path = "src/bin/fleet-agent.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "notes-roll"
 path = "src/bin/notes-roll.rs"
 required-features = ["front"]

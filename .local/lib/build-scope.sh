@@ -339,7 +339,7 @@ build_ncpus() {
 
 # build_jobs -> how many jobs a cargo build on this host runs: half of build_ncpus, at least 1, no more than the build
 # was given (BUILD_SLOT_JOBS) once admitted, and no more than the memory budget holds at BUILD_JOB_MB each. build_argv
-# gives it to a build of our own tools, session-preflight.sh to a Claude session's own cargo runs. Why half: at cargo's
+# gives it to a build of our own tools, `build-scope --jobs` to the preflight for a Claude session's own cargo runs. Why half: at cargo's
 # default (every CPU) a cold build held ctl-hel1 at load 8.78 on 4 CPUs (hc-2223); nice does not lower the load
 # average, the job count does.
 build_jobs() {

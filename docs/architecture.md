@@ -102,6 +102,7 @@ The fleet tools are `agent-queue`, `agent-land`, `agent-ask`, `claude-acct`, `fl
 
 `skill-drift` (the skill and doc lint) is a front of `fleet`, `src/skill_drift/`, with no bash left: its entry and `lib/{refs,run,static,usage}.sh` went in P14 (ar-11698). CI's skill lint runs the prebuilt binary (`.github/workflows/skill-lint.yml`, input `fronts`).
 
+`agentctl-steps`, `agentctl-deploy-step`, `claude-cloud-run` and `fleet-agent` are fleet fronts with no bash (`src/steps.rs`, `src/deploy_step.rs`, `src/cloud_run.rs`, `src/fleet_agent.rs`): each step's and job's outcome goes through `proof`, deploy-step runs on the tools host through `host_ssh::argv` and drops diff lines from its log, and the fleet-agent image smoke runs the front the image built.
 `hub-figure`, `agent-web-seat-check` and `agent-web-deploy-check` are fleet fronts with no bash: `src/figure.rs` serves a hub figure from a cache it refreshes in the background, and `src/web_check.rs` times every agent-web tab against `.local/src/agent-web/deploy-check.conf` (the seat watch's probe and autopull's check after a restart), reaching agent-web through `src/agent_web.rs`.
 
 ### Rust or bash

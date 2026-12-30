@@ -1,6 +1,6 @@
 {
   "_doc": "The ~/.agent stores: each top-level entry, the file that writes it, and what it holds. One line per store; a store with more than one writer lists them under writers, which is debt: extra_writers_pinned counts the writers past each store's first and no_writer_pinned the stores with none, and like paths_pinned each only falls. agent-store-check checks this file; ARCHITECTURE.md, Stores, says how to add one.",
-  "extra_writers_pinned": 45,
+  "extra_writers_pinned": 44,
   "no_writer_pinned": 0,
   "paths_pinned": 0,
   "stores": {
@@ -45,7 +45,7 @@
     "requests": {"writer": ".local/src/fleet/src/request/mod.rs", "holds": "hunk review request drafts, made on use", "lazy": true},
     "research": {"writers": [".local/bin/research-pick", "skill:deep-research", "skill:deep-research-code"], "holds": "research reports and the nightly picks"},
     "reviews": {"writer": ".local/bin/review-findings", "holds": "the code-review findings log"},
-    "sessions": {"writers": [".claude/hooks/stop-post.d/80-session-register.sh", ".local/src/fleet/src/wind_down/mod.rs", ".local/src/fleet/src/session_registry/mod.rs", ".local/src/fleet/src/usage/backfill.rs"], "holds": "the session registry and wind-down notes"},
+    "sessions": {"writers": [".local/src/fleet/src/wind_down/mod.rs", ".local/src/fleet/src/session_registry/mod.rs", ".local/src/fleet/src/usage/backfill.rs"], "holds": "the session registry and wind-down notes"},
     "settings": {"writers": [".local/src/agent-core/src/settings/write.rs", ".claude/hooks/hooklib.py"], "holds": "setting overrides, their history and the report-mode hook lines"},
     "shepherd": {"writers": [".local/src/fleet/src/shepherd/marks.rs", ".local/src/fleet/src/shepherd/ledger.rs", ".githooks/post-checkout"], "holds": "the shepherd ledger, logs, labels and rundowns"},
     "spin-down": {"writers": [".local/src/fleet/src/wind_down/mod.rs", ".claude/hooks/stop-post.d/95-wind-down.sh"], "holds": "this machine's spin-down requests, fired markers and fire.log"},

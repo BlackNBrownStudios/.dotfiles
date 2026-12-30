@@ -7,19 +7,14 @@
 .claude/hooks/plan-standard.sh 301
 .claude/hooks/pre-stop-checks.sh 218
 .claude/hooks/stop-checks.d/10-git-workflow.sh 84
-.claude/hooks/stop-post.d/80-session-register.sh 110
 .claude/hooks/stop-post.d/85-sync-plans.sh 54
-.claude/hooks/stop-post.d/86-empty-wakes.sh 58
 .claude/hooks/stop-post.d/89-coord-watch.sh 41
 .claude/hooks/stop-post.d/94-self-close.sh 47
 .config/shared-hooks/project-name.sh 271
-.config/shared-hooks/session-preflight.sh 384
 .local/bin/agentctl 1040
-.local/bin/agentctl-deploy-step 106
 .local/bin/agentctl-docs-cleanup 217
 .local/bin/agentctl-inbox-plan 451
 .local/bin/agentctl-release-cut 539
-.local/bin/agentctl-steps 98
 .local/bin/agentctl-wave-roll 208
 .local/bin/agent-hold 696
 .local/bin/agent-mqtt-publish 392
@@ -28,7 +23,6 @@
 .local/bin/ask-resume 134
 .local/bin/ask-sweep 206
 .local/bin/boot-cause 217
-.local/bin/claude-cloud-run 47
 .local/bin/control-menu 195
 .local/bin/coord-watch 129
 .local/bin/dirty-mains 79
@@ -36,7 +30,6 @@
 .local/bin/dotfiles-autopull 957
 .local/bin/dotfiles-deploy 843
 .local/bin/dotfiles-drift 105
-.local/bin/fleet-agent 51
 .local/bin/fleet-assess 562
 .local/bin/fleet-close-diff 55
 .local/bin/fleet-failover-drill 86
@@ -69,7 +62,7 @@
 .local/lib/agent-store.sh 56
 .local/lib/board-keys.sh 56
 .local/lib/dispatch-wake.sh 107
-.local/lib/fleet-hosts.sh 113
+.local/lib/fleet-hosts.sh 94
 .local/lib/fleet-worker-panel.sh 328
 .local/lib/forge-pr.sh 171
 .local/lib/frontmatter.sh 51
