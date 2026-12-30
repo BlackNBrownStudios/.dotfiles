@@ -117,12 +117,21 @@ POST_DIR="$HOOK_DIR/stop-post.d"
 # would close the window under it. The Stop after it is the armed retry, which fires on its own
 # fresh verdict, as 88 blocks only once a turn. Stdout goes through a file, not $(...), so a
 # background child holding the pipe cannot stall the hook.
+# An entry is a `*.sh` script, run by bash, or a `*.cmd` file whose one line is a command and its
+# arguments (a Rust verb), run as is; both in name order. A command not installed (the work Mac
+# carries no Rust binaries) is skipped with a note.
 run_post() {
-  local dir="$1" worst=0 rc out blocked="" decided=""
+  local dir="$1" worst=0 rc out blocked="" decided="" run=()
   [ -d "$dir" ] || return 0
   out=$(mktemp "$CACHE_DIR/post-out.XXXXXX" 2>/dev/null) || out=""
-  for s in "$dir"/*.sh; do
-    [ -e "$s" ] || continue
+  for s in "$dir"/*; do
+    case $s in
+      *.sh) [ -e "$s" ] || continue; run=(bash "$s") ;;
+      *.cmd)
+        run=(); read -r -a run 2>/dev/null <"$s"; [ "${#run[@]}" -gt 0 ] || continue
+        command -v "${run[0]}" >/dev/null 2>&1 || { note "${s##*/}: ${run[0]} is not installed, so it did not run"; continue; } ;;
+      *) continue ;;
+    esac
     if [ "${s##*/}" = 95-wind-down.sh ]; then
       [ -z "$blocked" ] || { note "wind-down held: a post script blocked this Stop"; continue; }
     else
@@ -131,7 +140,7 @@ run_post() {
     fi
     # Forward original stdin (the JSON payload) so post-checks can see stop_hook_active
     if [ -n "$out" ]; then
-      bash "$s" < <(printf '%s' "$PAYLOAD") >"$out"
+      "${run[@]}" < <(printf '%s' "$PAYLOAD") >"$out"
       rc=$?
       # One decision per Stop: Claude Code parses stdout as one JSON document, so a second block
       # printed after the first (86 and 89 both block a coordinator on an expired Monitor) would
@@ -143,7 +152,7 @@ run_post() {
         cat "$out"
       fi
     else
-      bash "$s" < <(printf '%s' "$PAYLOAD")
+      "${run[@]}" < <(printf '%s' "$PAYLOAD")
       rc=$?
     fi
     [ "$rc" -lt 2 ] || blocked=1

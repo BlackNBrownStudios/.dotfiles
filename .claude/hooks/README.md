@@ -53,9 +53,9 @@ Each `*.sh` runs sequentially with stdout/stderr piped straight to the coordinat
 PROJECT_DIR, PROJECT_NAME and SID come from `.local/lib/stop-hook-context.sh` (`hook_payload || exit 0` reads the payload and is the `stop_hook_active` loop guard, `hook_context "$PAYLOAD"` sets those three plus TRANSCRIPT, then `hook_project_name`), sourced through the hook's own link; no hook computes them inline.
 
 Current post-checks, in order:
-- `80-session-register.sh`: records the session in the session registry.
+- `80-session-register.cmd` (`sessions register`, `.local/src/fleet/src/session_registry/register.rs`): records the session in the session registry.
 - `85-sync-plans.sh`: links the plans this session wrote into `~/.agent/plans/<proj>/`, each a relative link into `~/.agent/plans/_live/`, the one store (`~/.claude/plans` links to it, `claude-acct plans-store`). It also runs as PostToolUse(Write|Edit|MultiEdit) on the one file written, since a turn that ends on an interrupt gets no Stop (ar-3571).
-- `86-empty-wakes.sh`: when an attended session, a `coordinator` included, has woken `EMPTY_WAKE_MAX` (4) times in a row on a Monitor expiry with no events since its last real prompt, labels it `spinning` and blocks each such wake once with the step (stop the watch, let the ask or a background command that exits carry the wait; a coordinator's is `coord-watch --until`); from twice that it pages once per run (`~/.local/state/empty-wakes/<id>.paged`). Removes the label after a real prompt.
+- `86-empty-wakes.cmd` (`fleet-sessions empty-wakes`, `.local/src/fleet/src/sessions/empty_wakes.rs`): when an attended session, a `coordinator` included, has woken 4 times in a row on a Monitor expiry with no events since its last real prompt, labels it `spinning` and blocks each such wake once with the step (stop the watch, let the ask or a background command that exits carry the wait; a coordinator's is `coord-watch --until`); from twice that it pages once per run (`~/.local/state/empty-wakes/<id>.paged`). Removes the label after a real prompt.
 - `87-regen-anchor.sh`: regenerates the project anchor's auto block.
 - `88-ask-filed.sh`: when an attended session outside plan and manual mode ends its turn asking the human something, made no AskUserQuestion or ExitPlanMode call that turn, and owns no pending ask, blocks once with the instruction to file it with `agent-ask post`. When to ask and what a reply does: `~/.config/agent-ask/README.md` "Ask or act" and "What a reply does".
 - `89-coord-watch.sh`: when an attended session carries the `coordinator` label (coordinate skill) and no live `coord-watch` of its own is recorded (`~/.local/state/coord-watch/session-<id>.pid`), blocks once with the step to arm it (`coord-watch --until <plan>` under Bash `run_in_background`, never Monitor); when the recorded plan has no open ledger line, the step is coordinate step 6 instead, never a re-arm.
@@ -72,7 +72,7 @@ There is no Stop-time judge. The session eval is `agentctl-session-outcomes` (ni
 
 | File | Job |
 |------|-----|
-| `~/.dotfiles/.config/shared-hooks/session-preflight.sh` | Inject plans/lessons/git context |
+| `~/.local/bin/sessions preflight` | Inject plans/lessons/git context |
 
 ## PreToolUse hooks (user-global)
 

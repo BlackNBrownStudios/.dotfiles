@@ -333,7 +333,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.dotfiles/.config/shared-hooks/session-preflight.sh"
+            "command": "~/.local/bin/sessions preflight"
           }
         ]
       }
@@ -356,7 +356,7 @@
           },
           {
             "type": "command",
-            "command": "bash ~/.dotfiles/.config/shared-hooks/session-preflight.sh"
+            "command": "~/.local/bin/sessions preflight"
           }
         ]
       }

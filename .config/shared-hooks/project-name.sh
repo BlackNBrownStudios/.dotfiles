@@ -1,6 +1,6 @@
 #!/bin/bash
 # Resolve a canonical project name from an absolute path.
-# Sourced by session-preflight.sh, stop hooks, etc. Single source of truth.
+# Sourced by stop hooks, etc. Single source of truth.
 #
 #   . project-name.sh
 #   resolve_project_name /home/kblack0610/.dotfiles   # -> dotfiles

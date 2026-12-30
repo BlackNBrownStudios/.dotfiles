@@ -133,7 +133,7 @@ read from it to recover anything the summary dropped, close the gaps, then clear
   a blocked compaction can trap a full window). It does NOT copy the transcript anywhere:
   compaction grows the JSONL in place rather than rotating it, so the pre-compaction turns
   are still in that file.
-- **SessionStart re-inject** - `session-preflight.sh` handles `source == compact`: re-injects the
+- **SessionStart re-inject** - `sessions preflight` handles `source == compact`: re-injects the
   anchor + plans + lessons and, if `MARKER` exists, prepends a "context was just compacted; run
   /compact-prep check" banner pointing at the session transcript, then leaves the marker for the
   reconcile run to clear.
