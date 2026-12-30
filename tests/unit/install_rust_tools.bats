@@ -235,6 +235,39 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_output ''
 }
 
+@test "a waiting after build (next) goes after the deploy and ahead of every other build, and keeps them only a job, never memory (ar-12119, ar-12259)" {
+  command -v flock >/dev/null || skip 'no flock'
+  source "$REPO_ROOT/.local/lib/build-scope.sh"
+  T="$BATS_TEST_TMPDIR"
+  BUILD_SLOT="$T/build/build.lock" BUILD_FIRST="$T/build/build.first"
+  export PATH="$BIN:$PATH"
+  slice_fixture "$T/cg" 9216 1000
+  # A running build holds 7 of the nproc stub's 8 jobs, and the hub's build waits with its next mark.
+  hold_build "$T/build" 7
+  printf 'wait 1024 %s 1\n' $(($(date +%s) - 5)) >"$T/build/runs/hub"
+  exec {HUB}>>"$T/build/runs/hub"
+  flock "$HUB"
+  BUILD_FIRST_HELD='' run build_slot 0
+  assert_failure 75
+  assert_output "waiting for a build job: 1 running builds hold the host's 8 build jobs, the hub's build goes first"
+  # A next build younger than it waits on it too.
+  BUILD_FIRST_HELD='' run build_slot 0 '' next
+  assert_failure 75
+  # The deploy never waits on it.
+  BUILD_FIRST_HELD=1 run build_slot 0
+  assert_success
+  # It keeps a job and no memory: with 2 jobs left a build of the slice's whole room still starts.
+  printf 'run 0 %s 0 6 - 0\n' "$(date +%s)" >"$T/build/runs/held"
+  BUILD_FIRST_HELD='' run build_slot 0 "$(($(build_free_mb) - 1))"
+  assert_success
+  # Negative control: once the hub's build has its turn, its ticket is gone and nothing is kept for it.
+  printf 'run 0 %s 0 7 - 0\n' "$(date +%s)" >"$T/build/runs/held"
+  exec {HUB}>&-
+  BUILD_FIRST_HELD='' run build_slot 0
+  assert_success
+  exec {HELD}>&-
+}
+
 @test "two builds that fit run side by side and a third that does not waits, then starts when one ends (ar-12259)" {
   command -v flock >/dev/null || skip 'no flock'
   source "$REPO_ROOT/.local/lib/build-scope.sh"

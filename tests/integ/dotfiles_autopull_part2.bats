@@ -729,6 +729,44 @@ spared_round() {
   assert_equal "$(cat "$SANDBOX/spared")" spared
 }
 
+@test "a waiting after build marks its ticket next, so it takes the next free build job ahead of other builds (ar-12119, ar-12259)" {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  rust_tool agent-web agent-web 500
+  touch "$SANDBOX/cargo.builds"
+  # A build's second admission says whose it is on a fifo: its first was refused, so it waits with its ticket in. Held
+  # open both ways, so a read never sees the end of file one writer leaves before the next opens.
+  local waits t
+  mkfifo "$SANDBOX/waits" && exec {waits}<>"$SANDBOX/waits"
+  printf '#!/bin/sh\ncase " $* " in *" 4 ") echo >>"%s/asks.$PPID"; [ "$(wc -l <"%s/asks.$PPID")" -ne 2 ] || echo "$PPID" >"%s" ;; esac\nexec %s "$@"\n' \
+    "$SANDBOX" "$SANDBOX" "$SANDBOX/waits" "$(command -v flock)" >"$SANDBOX/bin/flock"
+  chmod +x "$SANDBOX/bin/flock"
+  # A running build holds every build job.
+  hold_build "$(build_dir)"
+  "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 {HELD}>&- &
+  local round=$!
+  read -r _ <&"$waits"
+  # The ordering by that mark: install_rust_tools.bats.
+  for t in "$(build_dir)"/runs/build-*; do
+    run cat "$t"
+    assert_output --regexp '^wait [0-9]+ [0-9]+ 1$'
+  done
+  exec {HELD}>&-
+  wait "$round"
+  run cat "$SANDBOX/after.out"
+  assert_line --partial 'rebuilt agent-web'
+  # Negative control: a build not told next waits unmarked.
+  hold_build "$(build_dir)"
+  DOTFILES_AUTOPULL_BUILD_DIR="$(build_dir)" bash -c '. "$1" && BUILD_ROOM_POLL=0.1 && build_slot' _ \
+    "$REPO_ROOT/.local/lib/build-scope.sh" {HELD}>&- 2>/dev/null &
+  local other=$!
+  read -r _ <&"$waits"
+  run cat "$(build_dir)/runs/build-$other-"*
+  assert_output --regexp '^wait [0-9]+ [0-9]+ 0$'
+  exec {HELD}>&-
+  wait "$other"
+  exec {waits}>&-
+}
+
 # moved_q -> #6691's shape: the checkout tracks .local/bin/q into the fleet crate's own target, where a built q
 # prints "old q", and origin's main moves fleet into the workspace and q's link to the workspace's target. cargo
 # is a stub that fails while $SANDBOX/cargo.fail exists and else builds the layout's own q ("new q" in the workspace); a post-merge

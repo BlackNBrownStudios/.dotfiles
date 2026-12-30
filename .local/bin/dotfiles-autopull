@@ -484,7 +484,8 @@ build_crate() {
     [ "$3" != staged ] || { write_stamp "$STAGED_WAIT" "${BASHPID:-$$}" && after_give_way; }
   fi
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
-  build_slot "$left" "$need"
+  # An after build goes next once the deploy has built (build_admit).
+  build_slot "$left" "$need" "$([ "$3" != after ] || echo next)"
   rc=$?
   [ "$3" != staged ] || rm -f "$STAGED_WAIT"
   [ "$rc" -eq 0 ] || return "$rc"
