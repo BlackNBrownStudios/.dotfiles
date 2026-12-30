@@ -9,9 +9,9 @@
 //! headless-land [--held WHY [--remote 1]] -- SLUG PR HEAD < item   prints what it did; exit 0 taken, 1 a lander session takes it
 
 use super::key_text;
+use super::marks::set;
 use super::mergeask::short;
 use super::op::{item, text_out, Ops};
-use super::prreds::set;
 use super::sys::{forge_pr, is_repo_ref, logline, pr_dir, split_ref};
 use super::validate::plan_land_args;
 use crate::ask::sys::{run, Opt};
@@ -85,32 +85,11 @@ pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: 
     }
     let (at, on) = stamp.split_once(' ').unwrap_or((&stamp, &stamp));
     if at == head {
-        let last = run(
-            &[
-                "journalctl",
-                "--user",
-                "-u",
-                &unit,
-                "-n",
-                "1",
-                "-o",
-                "cat",
-                "--no-pager",
-            ],
-            &Opt::quiet(),
-        );
-        let last = last.out.lines().last().unwrap_or("");
-        logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} (unit {unit} on {on}) ended without landing it, or runs on that host where this reap cannot see it ({last}); a lander session takes it"));
+        ended(slug, pr, h, &unit, on);
         return Land::Not;
     }
     if !held.why.is_empty() {
-        if held.remote && key_text(it, "merged").is_empty() {
-            logline(&format!("queue item {slug}: PR {pr} green at {h} goes to a lander on an open worker, not headless here: {}", held.why));
-            return Land::Not;
-        }
-        let why = held.why.strip_prefix("held: ").unwrap_or(held.why);
-        logline(&format!("queue item {slug}: PR {pr} green at {h} waits for its headless agent-land, no lander: {why}"));
-        return Land::Taken(None);
+        return held_back(slug, it, pr, h, held);
     }
     if !set(
         slug,
@@ -130,6 +109,39 @@ pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: 
     Land::Taken(Some(format!(
         "landing queue item {slug} headless (PR {pr} green at {h}, unit {unit})"
     )))
+}
+
+/// A stamp for this head with no unit running: the run ended without landing it, or runs on the host the
+/// stamp names; its unit's last journal line goes in the log, and a lander session takes it.
+fn ended(slug: &str, pr: &str, h: &str, unit: &str, on: &str) {
+    let last = run(
+        &[
+            "journalctl",
+            "--user",
+            "-u",
+            unit,
+            "-n",
+            "1",
+            "-o",
+            "cat",
+            "--no-pager",
+        ],
+        &Opt::quiet(),
+    );
+    let last = last.out.lines().last().unwrap_or("");
+    logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} (unit {unit} on {on}) ended without landing it, or runs on that host where this reap cannot see it ({last}); a lander session takes it"));
+}
+
+/// The start gate holds it: under this machine's load with a worker open (and not yet merged) a lander
+/// takes it there (Not); else it waits with no lander (Taken), the gate's reason in the log.
+fn held_back(slug: &str, it: &Value, pr: &str, h: &str, held: &Held) -> Land {
+    if held.remote && key_text(it, "merged").is_empty() {
+        logline(&format!("queue item {slug}: PR {pr} green at {h} goes to a lander on an open worker, not headless here: {}", held.why));
+        return Land::Not;
+    }
+    let why = held.why.strip_prefix("held: ").unwrap_or(held.why);
+    logline(&format!("queue item {slug}: PR {pr} green at {h} waits for its headless agent-land, no lander: {why}"));
+    Land::Taken(None)
 }
 
 /// dispatch's one call into agent-land, a ratcheted edge between two actors

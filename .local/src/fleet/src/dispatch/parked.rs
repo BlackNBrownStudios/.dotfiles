@@ -23,12 +23,13 @@ use super::board::{item_ask, item_cause};
 use super::closers::pr_line;
 use super::headless::{headless_land, Held, Land};
 use super::key_text;
+use super::marks::set;
 use super::mergeask::{approved_at, human_merges_pr, merge_ask, pr_open_at_filing, short};
 use super::op::{item, line, Ops};
-use super::prreds::{infra_rerun, regate_wait, set, stack_held, unstarted_cut};
+use super::prreds::{infra_rerun, regate_wait, stack_held, unstarted_cut};
 use super::stuck::{ask_stuck, park_on_ask, Stuck};
 use super::sys::{self, logline};
-use crate::call::need;
+use crate::call::{need, Call};
 use crate::json::Value;
 use crate::queue::itemevent::chain_event;
 use std::cell::RefCell;
@@ -37,32 +38,35 @@ pub(crate) const OPS: &Ops = &[(
     "own-parked-pr",
     &["--fields", "--snap", "--validating", "--held", "--remote"],
     7,
-    |c| {
-        let w = |i: usize| match c.words.get(i).map(String::as_str) {
-            None | Some("") => "-",
-            Some(s) => s,
-        };
-        let r = Read {
-            session: c.word(1, "the session")?,
-            fields: need(c, "--fields")?,
-            snap: RefCell::new(c.flag("--snap").unwrap_or("").to_string()),
-            validating: c.flag("--validating").unwrap_or(""),
-            held: Held {
-                why: c.flag("--held").unwrap_or(""),
-                remote: c.flag("--remote") == Some("1"),
-            },
-        };
-        let pr = Pr {
-            slug: c.word(0, "the item's slug")?,
-            head: c.word(2, "the head")?.trim_start_matches('-'),
-            ci: c.word(3, "the ci reading")?,
-            mergeable: c.words.get(4).map_or("", String::as_str),
-            runs: w(5),
-            jobs: w(6),
-        };
-        Ok(line(own_parked_pr(&pr, &item(c)?, &r)))
-    },
+    own_parked_pr_op,
 )];
+
+/// The op's words and flags read into the PR and the pass's reading (empty runs or jobs read `-`).
+fn own_parked_pr_op(c: &Call) -> Result<i32, String> {
+    let w = |i: usize| match c.words.get(i).map(String::as_str) {
+        None | Some("") => "-",
+        Some(s) => s,
+    };
+    let r = Read {
+        session: c.word(1, "the session")?,
+        fields: need(c, "--fields")?,
+        snap: RefCell::new(c.flag("--snap").unwrap_or("").to_string()),
+        validating: c.flag("--validating").unwrap_or(""),
+        held: Held {
+            why: c.flag("--held").unwrap_or(""),
+            remote: c.flag("--remote") == Some("1"),
+        },
+    };
+    let pr = Pr {
+        slug: c.word(0, "the item's slug")?,
+        head: c.word(2, "the head")?.trim_start_matches('-'),
+        ci: c.word(3, "the ci reading")?,
+        mergeable: c.words.get(4).map_or("", String::as_str),
+        runs: w(5),
+        jobs: w(6),
+    };
+    Ok(line(own_parked_pr(&pr, &item(c)?, &r)))
+}
 
 /// What the pass read about the item, past its PR: its session, the PR fields a live read asks for, the
 /// reap's prefetched PR line (emptied once a live read confirms it), the live validate item of a green
@@ -190,53 +194,10 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
         return None;
     }
     let fix = fix_tries()?;
-    let stamp = key_text(it, &format!("{}_tries", o.owner));
-    let first = stamp.split(' ').next().unwrap_or("");
-    let digits = !first.is_empty() && first.bytes().all(|b| b.is_ascii_digit());
-    let mut tries: i64 = if digits {
-        first.parse().unwrap_or(0)
-    } else {
-        0
-    };
+    let mut tries = tried(it, o.owner);
     let human = key_text(it, "fix_human");
-    let (pr, project, note) = (
-        key_text(it, "pr"),
-        key_text(it, "project"),
-        key_text(it, "note"),
-    );
-    let mut kind = "gate";
-    let mut clear: Vec<String> = vec![];
-    // Owners named: the stamp is for this head. Stamped and out of tries, it waits while an ask for it is
-    // open (or unread); with none it asks again, as an approval when it recorded one (ar-9901).
-    let (mut howners, esc) = fix_human_escalated(&human, o.owner, head);
-    if !howners.is_empty() {
-        if esc && tries >= fix {
-            let open = crate::ask::cli::list_open()
-                .ok()
-                .map(|a| item_ask(slug, it, &a));
-            if open.as_deref() != Some("") {
-                return None;
-            }
-            howners = without(&howners, o.owner);
-            if !key_text(it, "ask").is_empty() {
-                kind = "approval";
-            }
-        }
-        // A head-only stamp goes back written out in full, so the item names its owners.
-        clear.push(format!("fix_human={head} {howners}"));
-    } else if !human.is_empty() {
-        tries = 0;
-        clear.extend(
-            [
-                "fix_human=",
-                "fix_tries=",
-                "land_tries=",
-                "queue_stall=",
-                "queue_stall_given=",
-            ]
-            .map(String::from),
-        );
-    }
+    let (howners, kind, mut clear) = escalation(slug, it, &o, head, &human, (&mut tries, fix))?;
+    let (pr, note) = (key_text(it, "pr"), key_text(it, "note"));
     // One owner per PR, and none while its merge queue holds it.
     if parked_twin(slug, it, &pr, &note, o.color, head) {
         return None;
@@ -252,44 +213,137 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
     if !r.snap_live(slug, it) {
         return None;
     }
-    let h = short(head);
     if tries < fix {
-        if green {
-            if let Land::Taken(l) = headless_land(slug, it, &pr, head, &r.held) {
-                return l;
+        return give(p, it, &o, r, (tries, fix), clear);
+    }
+    let asked = Asked {
+        tries,
+        howners: &howners,
+        kind,
+        human: &human,
+    };
+    ask_human(p, it, &o, r, &asked)
+}
+
+/// The leading number of the item's `<owner>_tries` stamp, 0 for none.
+fn tried(it: &Value, owner: &str) -> i64 {
+    let stamp = key_text(it, &format!("{owner}_tries"));
+    let first = stamp.split(' ').next().unwrap_or("");
+    let digits = !first.is_empty() && first.bytes().all(|b| b.is_ascii_digit());
+    if digits {
+        first.parse().unwrap_or(0)
+    } else {
+        0
+    }
+}
+
+/// The item's fix_human stamp read against this head: its owners left, the ask's kind and the fields to
+/// write; None while an ask for it is open. Owners named: the stamp is for this head. Stamped and out of
+/// tries, it waits while an ask for it is open (or unread); with none it asks again, as an approval when it
+/// recorded one (ar-9901). A stamp for another head is cleared with its tries.
+fn escalation(
+    slug: &str,
+    it: &Value,
+    o: &Owner,
+    head: &str,
+    human: &str,
+    (tries, fix): (&mut i64, i64),
+) -> Option<(String, &'static str, Vec<String>)> {
+    let mut kind = "gate";
+    let mut clear: Vec<String> = vec![];
+    let (mut howners, esc) = fix_human_escalated(human, o.owner, head);
+    if !howners.is_empty() {
+        if esc && *tries >= fix {
+            let open = crate::ask::cli::list_open()
+                .ok()
+                .map(|a| item_ask(slug, it, &a));
+            if open.as_deref() != Some("") {
+                return None;
+            }
+            howners = without(&howners, o.owner);
+            if !key_text(it, "ask").is_empty() {
+                kind = "approval";
             }
         }
-        requeue(slug, it, &o, (tries + 1, fix), head, clear)?;
-        let n = tries + 1;
-        logline(&format!(
-            "reaped {}: queue item {slug} requeued for {}, PR {pr} {} at {h} (try {n} of {fix})",
-            r.session, o.verb, o.color
-        ));
-        let key = super::adopt::row_key(it);
-        chain_event(
-            "dispatch",
-            "requeued",
-            &project,
-            &format!("PR {} with nobody on it: {} try {n}", o.color, o.verb),
-            &[
-                ("--item", slug),
-                ("--id", &key),
-                ("--pr", &pr),
-                ("--sha", head),
-                ("--by", sys::TOOL),
-            ],
+        // A head-only stamp goes back written out in full, so the item names its owners.
+        clear.push(format!("fix_human={head} {howners}"));
+    } else if !human.is_empty() {
+        *tries = 0;
+        clear.extend(
+            [
+                "fix_human=",
+                "fix_tries=",
+                "land_tries=",
+                "queue_stall=",
+                "queue_stall_given=",
+            ]
+            .map(String::from),
         );
-        return Some(format!(
-            "{} queue item {slug} (PR {pr} {} at {h}, try {n} of {fix})",
-            o.verb, o.color
-        ));
     }
-    // The ask: the live read comes first, then the stamp, so a failed write never asks twice; a post no
-    // ask took puts the stamp back to what it was, so the next pass asks again.
-    let owners = if howners.is_empty() {
+    Some((howners, kind, clear))
+}
+
+/// A try left: a green PR lands headless when it can, else the item is requeued to its owner and the
+/// requeue logged and put on the chain.
+fn give(
+    p: &Pr,
+    it: &Value,
+    o: &Owner,
+    r: &Read,
+    (tries, fix): (i64, i64),
+    clear: Vec<String>,
+) -> Option<String> {
+    let (slug, head, h) = (p.slug, p.head, short(p.head));
+    let (pr, project) = (key_text(it, "pr"), key_text(it, "project"));
+    if o.color == "green" {
+        if let Land::Taken(l) = headless_land(slug, it, &pr, head, &r.held) {
+            return l;
+        }
+    }
+    let n = tries + 1;
+    requeue(slug, it, o, (n, fix), head, clear)?;
+    logline(&format!(
+        "reaped {}: queue item {slug} requeued for {}, PR {pr} {} at {h} (try {n} of {fix})",
+        r.session, o.verb, o.color
+    ));
+    let key = super::adopt::row_key(it);
+    chain_event(
+        "dispatch",
+        "requeued",
+        &project,
+        &format!("PR {} with nobody on it: {} try {n}", o.color, o.verb),
+        &[
+            ("--item", slug),
+            ("--id", &key),
+            ("--pr", &pr),
+            ("--sha", head),
+            ("--by", sys::TOOL),
+        ],
+    );
+    Some(format!(
+        "{} queue item {slug} (PR {pr} {} at {h}, try {n} of {fix})",
+        o.verb, o.color
+    ))
+}
+
+/// What the ask of a PR out of tries carries: its tries, the stamp's owners left, the ask's kind, and
+/// the fix_human stamp to put back when no ask takes it.
+struct Asked<'a> {
+    tries: i64,
+    howners: &'a str,
+    kind: &'static str,
+    human: &'a str,
+}
+
+/// Out of tries: the human is asked. The live read comes first, then the stamp, so a failed write never
+/// asks twice; a post no ask took puts the stamp back to what it was, so the next pass asks again.
+fn ask_human(p: &Pr, it: &Value, o: &Owner, r: &Read, a: &Asked) -> Option<String> {
+    let (slug, head, h, tries) = (p.slug, p.head, short(p.head), a.tries);
+    let pr = key_text(it, "pr");
+    let owners = if a.howners.is_empty() {
         String::new()
     } else {
-        format!(" {howners}")
+        format!(" {}", a.howners)
     };
     if !pr_open_at_filing(slug, it, head, r.fields)
         || !set(slug, &[&format!("fix_human={head}{owners} {}", o.owner)])
@@ -311,12 +365,12 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
         cause: &cause,
         question: &question,
         context: &said,
-        kind,
+        kind: a.kind,
     };
     let where_ = match ask_stuck(slug, it, &ask) {
         Ok(w) => w,
         Err(why) => {
-            set(slug, &[&format!("fix_human={human}")]);
+            set(slug, &[&format!("fix_human={}", a.human)]);
             logline(&format!(
                 "queue item {slug}: {said}, and no ask took it ({why}); the next pass asks again"
             ));

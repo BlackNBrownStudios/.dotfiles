@@ -10,10 +10,11 @@
 use super::brief::merge_approved;
 use super::closers::item_pr_state;
 use super::key_text;
+use super::marks::set;
 use super::op::{item, Ops};
 use super::parked::Read;
 use super::stuck::{ask_post, board_of, posting};
-use super::sys::{self, logline};
+use super::sys::logline;
 use crate::call::need;
 use crate::json::Value;
 use crate::queue::asks;
@@ -88,7 +89,7 @@ pub(super) fn merge_ask(
     {
         return None;
     }
-    let (pr, title) = (key_text(it, "pr"), key_text(it, "title"));
+    let pr = key_text(it, "pr");
     let old = key_text(it, "merge_ask");
     let mut w = old.split_whitespace();
     let (old, at) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
@@ -100,32 +101,9 @@ pub(super) fn merge_ask(
         return None;
     }
     let h = short(head);
-    let context = format!("PR {pr} = the pull request of queue item {slug} ({title}), green at head {h}. It is a privacy or terms draft (legal-pr) or login or access-control code (auth-pr), so no agent merges it until you approve it. Approve lets dispatch's lander merge it as it stands; a push after this asks again.");
-    let posted = ask_post(&Post {
-        kind: "approval",
-        project: &board_of(&key_text(it, "project")),
-        profile: &key_text(it, "profile"),
-        options: MERGE_OPTS,
-        recommend: "approve",
-        why: "its checks are green at this head; approve once its text reads right to you",
-        context: &context,
-        question: &format!("Merge PR {pr} at {h}?"),
-        ..posting()
-    });
-    let id = match posted {
-        Ok(id) => id,
-        Err(why) => {
-            logline(&format!("queue item {slug}: PR {pr} green at {h} waits on the human, and no merge ask took it ({why}); the next pass asks again"));
-            return None;
-        }
-    };
-    let set = sys::queue(&[
-        "set",
-        slug,
-        &format!("merge_ask={id} {head}"),
-        &format!("note=PR {pr} green at {h}; it merges once you approve ask {id}"),
-    ]);
-    if !sys::call_ran(set).ok() {
+    let id = post(slug, it, &pr, h)?;
+    let noted = format!("note=PR {pr} green at {h}; it merges once you approve ask {id}");
+    if !set(slug, &[&format!("merge_ask={id} {head}"), &noted]) {
         drop_ask(
             &id,
             &format!("not recorded on queue item {slug}; the next pass asks again"),
@@ -144,6 +122,26 @@ pub(super) fn merge_ask(
     Some(format!(
         "merge ask {id} (queue item {slug}, PR {pr} green at {h})"
     ))
+}
+
+/// The approval ask itself, its id; None, logged, when no ask took it.
+fn post(slug: &str, it: &Value, pr: &str, h: &str) -> Option<String> {
+    let title = key_text(it, "title");
+    let context = format!("PR {pr} = the pull request of queue item {slug} ({title}), green at head {h}. It is a privacy or terms draft (legal-pr) or login or access-control code (auth-pr), so no agent merges it until you approve it. Approve lets dispatch's lander merge it as it stands; a push after this asks again.");
+    let posted = ask_post(&Post {
+        kind: "approval",
+        project: &board_of(&key_text(it, "project")),
+        profile: &key_text(it, "profile"),
+        options: MERGE_OPTS,
+        recommend: "approve",
+        why: "its checks are green at this head; approve once its text reads right to you",
+        context: &context,
+        question: &format!("Merge PR {pr} at {h}?"),
+        ..posting()
+    });
+    posted
+        .map_err(|why| logline(&format!("queue item {slug}: PR {pr} green at {h} waits on the human, and no merge ask took it ({why}); the next pass asks again")))
+        .ok()
 }
 
 /// merge_ask_drop: cancel the item's merge ask while it is still pending: its PR moved on to another

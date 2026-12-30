@@ -5,6 +5,7 @@
 //! are pr-ci.sh's, reached through forge-pr's ci-steps and ci-regate verbs.
 
 use super::key_text;
+use super::marks::set;
 use super::mergeask::short;
 use super::sys::{self, forge_pr, is_repo_ref, logline, pr_dir, split_ref};
 use super::trainee_gate::repo_path;
@@ -13,13 +14,6 @@ use crate::dispatch_constants::DISPATCH_REGATE_HOURS;
 use crate::json::{self, Value};
 use crate::queue::itemevent::chain_event;
 use std::path::Path;
-
-/// `agent-queue set <slug> <fields>...`, stdout dropped: whether it took.
-pub(super) fn set(slug: &str, fields: &[&str]) -> bool {
-    let mut args = vec!["set", slug];
-    args.extend_from_slice(fields);
-    sys::call_ran(sys::queue(&args)).ok()
-}
 
 /// The first word of the item's `key`, then its second.
 fn words2(it: &Value, key: &str) -> (String, String) {
@@ -278,23 +272,36 @@ pub(super) fn base_red_only(it: &Value) -> Option<String> {
         return None;
     }
     let base = json::parse(&view.out)?.at("baseRefName").text();
+    let names = red_names(&view.out)?;
+    if base.is_empty() || names.is_empty() {
+        return None;
+    }
+    let red = base_reds(&repo, &base, &dir)?;
+    (!red.is_empty() && names.iter().all(|n| red.contains(n))).then_some(base)
+}
+
+/// The names of the checks red on the PR view's rollup (agent-core pr-ci red-list); None when it does
+/// not read.
+fn red_names(view: &str) -> Option<Vec<String>> {
     let list = run(
         &["agent-core", "pr-ci", "red-list"],
         &Opt {
-            stdin: Some(&view.out),
+            stdin: Some(view),
             ..Opt::quiet()
         },
     );
     if !list.ok() {
         return None;
     }
-    let names: Vec<String> = match json::parse(&list.out)? {
-        Value::Arr(a) => a.iter().map(|c| c.at("name").text()).collect(),
-        _ => return None,
-    };
-    if base.is_empty() || names.is_empty() {
-        return None;
+    match json::parse(&list.out)? {
+        Value::Arr(a) => Some(a.iter().map(|c| c.at("name").text()).collect()),
+        _ => None,
     }
+}
+
+/// The checks red at the tip of `base`: its latest check runs that failed or timed out, and its failed
+/// commit statuses; None when gh does not read them.
+fn base_reds(repo: &str, base: &str, dir: &str) -> Option<Vec<String>> {
     let runs = run_in(
         &[
             "gh",
@@ -304,12 +311,9 @@ pub(super) fn base_red_only(it: &Value) -> Option<String> {
             "--jq",
             r#".check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name"#,
         ],
-        &dir,
+        dir,
         None,
     );
-    if !runs.ok() {
-        return None;
-    }
     let statuses = run_in(
         &[
             "gh",
@@ -318,17 +322,18 @@ pub(super) fn base_red_only(it: &Value) -> Option<String> {
             "--jq",
             r#".statuses[] | select(.state == "failure" or .state == "error") | .context"#,
         ],
-        &dir,
+        dir,
         None,
     );
-    if !statuses.ok() {
+    if !runs.ok() || !statuses.ok() {
         return None;
     }
-    let red: Vec<&str> = runs
-        .out
-        .lines()
-        .chain(statuses.out.lines())
-        .filter(|l| !l.is_empty())
-        .collect();
-    (!red.is_empty() && names.iter().all(|n| red.contains(&n.as_str()))).then_some(base)
+    Some(
+        runs.out
+            .lines()
+            .chain(statuses.out.lines())
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect(),
+    )
 }
