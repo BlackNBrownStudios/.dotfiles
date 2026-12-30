@@ -13,7 +13,6 @@ paths:
   - "tests/**/agent_*.bats"
   - "tests/**/agentctl_*.bats"
   - "tests/**/fleet_*.bats"
-  - "tests/unit/session_*.bats"
   - "tests/unit/pipelines_doc.bats"
 ---
 
