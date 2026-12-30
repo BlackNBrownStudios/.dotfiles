@@ -24,8 +24,6 @@ use crate::out_line as out;
 use crate::read_text as read;
 use agent_core::names::basename;
 
-const HELP: &str = include_str!("help.txt");
-
 /// A line holding this is skipped by every check that reads lines.
 const IGNORE: &str = "skill-drift: ignore";
 
@@ -476,7 +474,7 @@ impl Args {
             "--overrides" => Mode::Overrides,
             "--systems" => Mode::Systems,
             "-h" | "--help" => {
-                out_raw(HELP);
+                out_raw(include_str!("help.txt"));
                 return Err(0);
             }
             _ => Mode::Report,
