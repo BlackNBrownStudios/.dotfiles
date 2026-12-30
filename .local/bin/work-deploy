@@ -12,7 +12,7 @@
 #   <dir>/            every tracked file under <dir> links to ~/<same path>, one link each
 #   <path> -> <dest>  <path> (a file or a directory) links to ~/<dest> as one link
 #   !<path>           drops what an earlier row linked at <path> or under it (a file, or a dir/)
-A path in $HOME that is not a link into a dotfiles repo is never touched, except a plain file with
+# A path in $HOME that is not a link into a dotfiles repo is never touched, except a plain file with
 # the source's exact bytes, which becomes the link; any other in the manifest's way is a CONFLICT.
 
 set -uo pipefail
@@ -29,7 +29,7 @@ for a in "$@"; do
     --apply) apply=1 ;;
     --check) apply='' ;;
     --quiet) quiet=1 ;;
-    -h | --help) sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "work-deploy: unknown argument $a" >&2; exit 2 ;;
   esac
 done
