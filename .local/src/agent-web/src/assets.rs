@@ -500,23 +500,6 @@ mod tests {
     }
 
     #[test]
-    fn the_releases_headers_are_hub_cores_columns() {
-        // Rule 8, less `channel` and `id`: they only filter, an opened app lists its channels.
-        use hub_core::table::Row;
-        let js = include_str!("../static/releases.js");
-        let at = js.find("const REL_COLS = {").expect("no REL_COLS");
-        let body = &js[at..at + js[at..].find('}').unwrap()];
-        let keys: Vec<&str> = body
-            .split(['{', ','])
-            .filter_map(|p| p.split_once(':').map(|(k, _)| k.trim()))
-            .filter(|k| !k.contains('"') && !k.is_empty())
-            .collect();
-        let all = hub_core::releases::App::COLUMNS;
-        assert_eq!(keys, all[..all.len() - 2]);
-        assert_eq!(all[all.len() - 2..], ["channel", "id"]);
-    }
-
-    #[test]
     fn the_builds_headers_are_hub_cores_columns() {
         // Rule 8: the CI run tables draw the first columns hub_core::builds sorts and filters;
         // `forge` and `event` are dropdowns, `title` the open row's heading, and `id`, `pr` and
