@@ -11,8 +11,8 @@
     "headless": "a headless run holds no ask of its own: its question files with agent-ask post --task and reap puts the item behind it, on its board row or in queued/ held on that ask, which answer_reaches_work proves",
     "interactive": [
      {
-      "file": "tests/integ/ask_hooks.bats",
-      "test": "another session's pending ask does not satisfy the check",
+      "file": ".local/src/fleet/src/stop_hook/waits_tests.rs",
+      "test": "ask_filed_blocks_a_turn_ending_on_a_question_until_this_session_files_one",
       "launchers": [
        "claude",
        "claude-lazer"
