@@ -402,7 +402,7 @@ pub(crate) async fn callback(
             );
         }
     };
-    if !s.oauth.is_allowed(&login) {
+    if s.oauth.role(&login).is_none() {
         eprintln!("agent-web: rejected Forgejo user {login}");
         record_signin(&login, "signin.refused", None);
         return denied(

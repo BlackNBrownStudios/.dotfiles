@@ -357,7 +357,7 @@ start_fresh() {
   origin=$(dispatch_store start-opens --harness "$harness" --origin "${START_ORIGIN:-}" <<<"$it") || return 2
   harness=${origin%%$'\x1f'*} origin=${origin#*$'\x1f'}
   [ -z "$host" ] || start_worker_checks || return 2
-  # Here or on a worker, a needs:cluster or needs:fleet-ssh item, or one in a repo the forge bot only reads, starts only where the tools lease is, a needs:lease one only on the fleet lease holder (lease_why).
+  # Here or on a worker, a needs:cluster or needs:fleet-ssh item, or one in a repo the forge bot only reads, starts only where the tools lease is (lease_why).
   hwhy=$(lease_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   hwhy=$(workflow_scope_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   # A validate item stacked on an open PR is cut from that PR's head, in that PR's repo (fleet src/dispatch/stack.rs).

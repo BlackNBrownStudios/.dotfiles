@@ -619,6 +619,7 @@ impl Row for App {
     const FACETS: &'static [&'static str] = &["project", "stage", "status"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["stage", "live", "status"];
+    const STATUS: &'static str = "status";
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &str| {

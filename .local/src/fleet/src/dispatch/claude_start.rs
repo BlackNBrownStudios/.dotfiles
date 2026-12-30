@@ -258,11 +258,16 @@ fn model_pin(
     resume: &str,
     conf: impl FnOnce() -> Result<Conf, String>,
 ) -> Result<String, String> {
-    if resume.is_empty() || fleet_started(&key_text(it, "origin")) {
-        conf()?.model_env()
-    } else {
+    if is_humans(it, resume) {
         Ok(String::new())
+    } else {
+        conf()?.model_env()
     }
+}
+
+/// Whether a launch re-opens the human's own conversation: a resume of no item a fleet start opened.
+fn is_humans(it: &Value, resume: &str) -> bool {
+    !resume.is_empty() && !fleet_started(&key_text(it, "origin"))
 }
 
 fn claude_start(c: &Call) -> Result<i32, String> {
@@ -315,6 +320,12 @@ fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Launch, i32> {
     cmd += &format!("{sbx_flags} {}", mode_flags(&mode));
     if !resume.is_empty() {
         cmd += &format!(" --resume {}", q(resume));
+    }
+    // The human's own conversation (a reboot restore, a scratch send) keeps the hand window it had.
+    if is_humans(it, resume) && sbx_flags.is_empty() {
+        let local = crate::front::local().map_err(said)?;
+        let file = crate::acct::launch::hand_settings(&local);
+        cmd += &format!(" --settings {}", q(&file.to_string_lossy()));
     }
     if !brief.is_empty() {
         cmd += &format!(" {}", q(brief));

@@ -32,6 +32,7 @@ impl Row for Outcome {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "text";
     const GLANCE: &'static [&'static str] = &["when", "outcome"];
+    const STATUS: &'static str = "outcome";
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -61,6 +62,7 @@ impl Row for Call {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "when";
     const GLANCE: &'static [&'static str] = &["cost", "ok", "trace"];
+    const STATUS: &'static str = "ok";
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -135,6 +137,7 @@ impl Row for Cell {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "type";
     const GLANCE: &'static [&'static str] = &["level", "precision", "live"];
+    const STATUS: &'static str = "level";
 
     fn val(&self, col: &str) -> Val {
         match col {

@@ -129,9 +129,8 @@ pub(super) fn last_usage(text: &str) -> (u64, String) {
 }
 
 /// The context window a session on `model` works in, None for a model this does not know (a
-/// gateway lane, a Codex run). Every Claude model runs in Claude Code's 200k window, where it
-/// auto-compacts near 167k: the API's 1M needs a `[1m]` model name, which no fleet launch uses and
-/// which the transcript's model id would not show.
+/// gateway lane, a Codex run): the shared `autoCompactWindow` of `.claude/settings.json`, which
+/// compacts near 167k. A session with its own settings file has that one's (agent.rs).
 pub fn context_window(model: &str) -> Option<u64> {
     model.starts_with("claude-").then_some(200_000)
 }

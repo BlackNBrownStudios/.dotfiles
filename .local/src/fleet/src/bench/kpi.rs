@@ -23,7 +23,7 @@ use super::tokens;
 use super::vals::{cnt, kv_text};
 use crate::clock;
 use crate::ere::Ere;
-use crate::json::{self, Value};
+use crate::json::{self, put_key as put, Value};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::path::Path;
@@ -67,14 +67,6 @@ const BETTER: [(&str, i8); 23] = [
 ];
 
 pub(super) type Obj = Vec<(String, Value)>;
-
-/// jq's `. + {k: v}` on an object: a key it has keeps its place and takes the new value.
-pub(super) fn put(o: &mut Obj, k: &str, v: Value) {
-    match o.iter_mut().find(|(x, _)| x == k) {
-        Some(slot) => slot.1 = v,
-        None => o.push((k.to_string(), v)),
-    }
-}
 
 /// jq's `d` in the tables: `-` for null, else the value's text.
 pub(super) fn dash(v: &Value) -> String {
@@ -469,6 +461,10 @@ impl Grade {
         if short != Value::Null {
             v.push(("short_days".into(), short));
         }
+        // what a count is read beside (bash_left's start), printed after its value
+        if let Some(note) = kv_text(&self.counts, &format!("{k}_note")) {
+            v.push(("note".into(), Value::Str(note.into())));
+        }
         v
     }
 
@@ -545,13 +541,17 @@ pub fn table(kpis: &Value, days: i64) -> String {
             _ if d7 == &Value::Null => String::new(),
             s => format!(" ({}d of {days})", s.text()),
         };
+        let note = match (v.at("note"), d7) {
+            (Value::Str(n), d) if d != &Value::Null => format!(" ({n})"),
+            _ => String::new(),
+        };
         let bound = if v.at("bound").truthy() {
             format!("{} {}", v.at("bound").text(), v.at("threshold").text())
         } else {
             "-".into()
         };
         out.push_str(&format!(
-            "| {k}{now} | {}{short} | {} | {bound} | {} |\n",
+            "| {k}{now} | {}{short}{note} | {} | {bound} | {} |\n",
             json::or_dash(d7),
             json::or_dash(v.at("28d")),
             v.at("status").text()
@@ -884,6 +884,30 @@ mod tests {
             "\nWhy a 7d or 28d reads `-`:\n\n- (now) rows: 28d: counted at this run, no window\n"
         ));
         assert!(t.contains("\n- revert_rate, cost_per_pr: 7d, 28d: no human session merged a PR\n"));
+    }
+
+    #[test]
+    fn a_counted_note_prints_after_its_value_and_never_beside_a_dash() {
+        let g = Grade {
+            counted_keys: "bash_left sessions".into(),
+            ..grade(
+                "{}",
+                "bash_left=37952\nbash_left_note=start 70281 on 2026-12-17\nsessions_note=x\n",
+            )
+        };
+        let r = report(&Rows::new(Vec::new(), Vec::new(), Vec::new()), T, &g);
+        assert_eq!(
+            r.at("bash_left").at("note"),
+            &v(r#""start 70281 on 2026-12-17""#)
+        );
+        assert_eq!(
+            r.at("bash_left").at("status"),
+            &v(r#""-""#),
+            "measured, never graded"
+        );
+        let t = table(&r, 14);
+        assert!(t.contains("| bash_left (now) | 37952 (start 70281 on 2026-12-17) | - | - | - |\n"));
+        assert!(t.contains("| sessions (now) | - | - | - | - |\n"), "{t}");
     }
 
     #[test]

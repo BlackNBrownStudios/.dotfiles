@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # .claude/core/settings.json, the work machine's Claude settings, holds the same env and a subset of
-# the deny list of .claude/settings.json, and no hook but large-read-guard, failed-output-note and the wind-down pair, so
+# the deny list of .claude/settings.json, and no hook but large-read-guard and failed-output-note, so
 # the two cannot drift and no fleet hook reaches a work machine (docs/operations/work-machine.md).
 
 setup() {
@@ -61,11 +61,9 @@ setup() {
   assert_line 'Read(**/.env)'
 }
 
-@test "the core hooks are large-read-guard, failed-output-note and the wind-down disarm and fire, nothing else" {
+@test "the core hooks are large-read-guard and failed-output-note, nothing else" {
   run jq -r '[.hooks | to_entries[] | .key as $e | .value[].hooks[] | "\($e) \(.command)"] | sort | join("\n")' "$CORE"
   assert_output "$(printf '%s\n' \
     'PostToolUseFailure python3 ~/.claude/hooks/failed-output-note.py || true' \
-    'PreToolUse python3 ~/.claude/hooks/large-read-guard.py || true' \
-    'Stop bash ~/.claude/hooks/stop-post.d/95-wind-down.sh' \
-    'UserPromptSubmit bash ~/.dotfiles/.local/src/tmux/wind-down.sh disarm')"
+    'PreToolUse python3 ~/.claude/hooks/large-read-guard.py || true')"
 }

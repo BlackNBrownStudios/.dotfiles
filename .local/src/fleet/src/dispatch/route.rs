@@ -142,7 +142,7 @@ impl Placer {
     pub(super) fn host_agent(&self) -> Option<String> {
         let it = &self.it;
         let tied = !self.lease.ties(it).causes.is_empty();
-        if tied && self.lease.host(it).unwrap_or_default().is_empty() {
+        if tied && self.lease.host().unwrap_or_default().is_empty() {
             return None;
         }
         // A red stays here, unless another machine holds the lease it needs: its session found it
@@ -229,7 +229,7 @@ impl Placer {
         let ties = self.lease.ties(&self.it);
         let holder = match ties.causes.is_empty() {
             true => String::new(),
-            false => self.lease.host(&self.it).unwrap_or_default(),
+            false => self.lease.host().unwrap_or_default(),
         };
         let wants = |row: &Value| {
             let named = row.at("first").items();

@@ -317,8 +317,9 @@ fn end_of_words(args: &[String]) -> Result<Option<String>, i32> {
     Ok(item_end(&it, &EndPaths::from_env(), ""))
 }
 
-fn item_end_op(c: &Call) -> Result<i32, String> {
-    let p = EndPaths {
+/// The record paths item_end reads, from item-end's flags (provider-hold-scan takes the same).
+pub(crate) fn end_paths(c: &Call) -> Result<EndPaths, String> {
+    Ok(EndPaths {
         harnesses: need(c, "--harnesses")?.to_string(),
         run_types: need(c, "--run-types")?.to_string(),
         claude_projects: need(c, "--claude-projects")?.to_string(),
@@ -328,12 +329,17 @@ fn item_end_op(c: &Call) -> Result<i32, String> {
         oc_jq: need(c, "--oc-jq")?.to_string(),
         agy_runs: need(c, "--agy-runs")?.to_string(),
         agy_jq: need(c, "--agy-jq")?.to_string(),
-    };
+    })
+}
+
+fn item_end_op(c: &Call) -> Result<i32, String> {
+    let p = end_paths(c)?;
     Ok(print(item_end(&item(c)?, &p, c.flag("--me").unwrap_or(""))))
 }
 
-/// item-end's flags: the record paths item_end reads, as the bash passes them (core.sh item_end).
-const ITEM_END_FLAGS: &[&str] = &[
+/// The record paths item_end reads, as the bash passes them (core.sh end_store): item-end's and
+/// provider-hold-scan's flags.
+pub(crate) const ITEM_END_FLAGS: &[&str] = &[
     "--harnesses",
     "--run-types",
     "--claude-projects",
