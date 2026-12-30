@@ -715,8 +715,8 @@ const flag = (o) => ({ name: "X_ENABLED", value: "true", on: true, gates: shownT
 // table, its app column left out on an app's page (`one`).
 const flagData = (flags, o = {}) => {
   const { error, links = [vline(vrun("PMP in-app flags", "plain", "https://pmp.test/admin/flags"), vrun("In its own admin screen.", "dim"))], one } = o;
-  const head = { name: { role: "title", text: "Flags" }, tone: error ? "warn" : "plain", ...(error ? {} : { count: String(flags.length) }) };
-  if (error) return { page: [{ id: "flags", head, parts: [vline(vrun(error.text, "warn"))] }] };
+  const head = { name: { role: "title", text: "Flags" }, tone: error ? "bad" : "plain", ...(error ? {} : { count: String(flags.length) }) };
+  if (error) return { page: [{ id: "flags", head, parts: [vline(vrun(error.text, "bad"))] }] };
   const keys = ["app", "name", "value", "gates"].filter((k) => !(one && k === "app"));
   const value = (f) => ({ v: f.value, tone: "head", ...(f.on == null ? { more: [vrun("change it by a PR", "dim")] } : { ctl: { ctl: "rel-flip", target: `a/${f.name}`, flip: { to: !f.on, confirm: f.confirm } } }) });
   const rows = flags.map((f) => ({ cells: [...(one ? [] : [{ v: "a" }]), { v: f.name }, value(f), { v: f.gates.text }] }));
@@ -751,7 +751,7 @@ test("Flags lists each app's flags with its rollout and commit, a switch per boo
 });
 
 test("a Flags read that failed says so, and one not yet answered says it is reading", async () => {
-  assert.match(await showFlags(flagData([], { error: shownText("no token: FORGEJO_TOKEN unset") })), /no token: FORGEJO_TOKEN unset/);
+  assert.match(await showFlags(flagData([], { error: shownText("no token: FORGEJO_TOKEN unset") })), /class="[^"]*bad[^"]*"[^>]*>[^<]*no token: FORGEJO_TOKEN unset/);
   Object.assign(run("flst"), { data: null, err: null });
   run("relst.render()");
   assert.match(box.innerHTML, /<div class="kb-phead"><h2 class="sec" id="sec-flags">Flags<\/h2><\/div>.*Reading the app flags\.\.\./s, "the head shows while the read is out");

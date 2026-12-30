@@ -21,8 +21,8 @@ pub fn flags(p: &Page, q: &HashMap<String, String>, app: Option<&str>) -> Vec<Se
     if let Some(e) = &p.error {
         return vec![Section {
             id: "flags",
-            head: head(name, None, Tone::Warn, ""),
-            parts: vec![Part::line(e.full(), Tone::Warn)],
+            head: head(name, None, Tone::Bad, ""),
+            parts: vec![Part::line(e.full(), Tone::Bad)],
         }];
     }
     if app.is_some() && p.apps.is_empty() && p.links.is_empty() {
@@ -263,7 +263,11 @@ mod tests {
             ..sample()
         };
         let s = &flags(&failed, &HashMap::new(), None)[0];
-        assert_eq!(s.head.as_ref().unwrap().tone, Tone::Warn);
+        assert_eq!(
+            s.head.as_ref().unwrap().tone,
+            Tone::Bad,
+            "a failed read is a failure"
+        );
         assert!(!s.parts.iter().any(|p| matches!(p, Part::Table(_))));
     }
 }
