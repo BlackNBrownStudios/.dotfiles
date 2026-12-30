@@ -10,7 +10,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-build() {
+build_half() {
   local half=$1 out=$2 m pkg mine pkgs=()
   # tests/cargo-ci.env's opt-level 0 is for the fronts only tests run.
   unset CARGO_PROFILE_RELEASE_OPT_LEVEL
@@ -30,7 +30,7 @@ build() {
 }
 
 # A tool this build lacks would keep its old binary on a machine that compiles nothing.
-check() {
+check_tools() {
   local name missing=''
   while IFS=: read -r name _; do [ -f "$1/$name" ] || missing+=" $name"; done <.local/src/installation_scripts/local-rust-tools.list
   while IFS= read -r name; do [ -f "$1/$name" ] || missing+=" $name"; done < <(sed -n '/^\[\[bin\]\]$/,/^name = /s/^name = "\(.*\)"$/\1/p' .local/src/{fleet,notes-cli}/Cargo.toml)
@@ -38,7 +38,7 @@ check() {
 }
 
 case ${1:-} in
-  build) build "${2:?front or rest}" "${3:?a dir}" ;;
-  check) check "${2:?a dir}" ;;
+  build) build_half "${2:?front or rest}" "${3:?a dir}" ;;
+  check) check_tools "${2:?a dir}" ;;
   *) echo 'usage: deploy-bins.sh build front|rest <dir> | check <dir>' >&2; exit 2 ;;
 esac
