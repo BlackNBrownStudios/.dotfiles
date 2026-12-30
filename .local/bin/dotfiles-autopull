@@ -71,8 +71,6 @@ set -uo pipefail
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/crate-links.sh"
 # shellcheck source=../lib/git-locks.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/git-locks.sh"
-# shellcheck source=../lib/tmux-servers.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/tmux-servers.sh"   # tmux_servers_all, for serving.sh's pane_bins
 # The stowed checkouts, whatever $DOTFILES and $DOTFILES_PRIVATE say: those point a script at a
 # worktree, and a session that set one and landed ran skill-deploy against its worktree, every skill
 # link a CONFLICT (ar-6970). Exported, so every step this pass runs reads them too.
@@ -505,7 +503,8 @@ build_crate() {
     # In the background, so its timeout's pid is the one after_give_way stops, and that stop reaches every rustc.
     build_argv "$BUILD_JOBS" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" || return
     timeout "$left" "${BUILD_ARGV[@]}" 2>&1 7>&- &
-    write_stamp "$AFTER_PID" "$! $(($(wc -l 2>/dev/null <"$built.stops") + 0)) $BUILD_TICKET"
+    # The round's kind (a --build round's, named, is no pass's to stop: served_preempt) before the ticket, which may be empty.
+    write_stamp "$AFTER_PID" "$! $(($(wc -l 2>/dev/null <"$built.stops") + 0)) ${BUILD_NAMES:+named}${BUILD_NAMES:-full} $BUILD_TICKET"
     # A staged build that began its wait before that pid was written stopped nothing, so this build stops its own child.
     ! staged_waits || stop_after "$!"
     wait "$!"
@@ -556,7 +555,7 @@ staged_waits() {
 # (2026-12-29, ar-12119).
 after_give_way() {
   local pid stops ticket
-  read -r pid stops ticket 2>/dev/null <"$AFTER_PID" && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+  read -r pid stops _ ticket 2>/dev/null <"$AFTER_PID" && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
   [ "${stops:-0}" -lt "$AFTER_STOPS" ] || [ -z "$ticket" ] || ! flock -w "$((BUILD_SECS / 2))" "$ticket" true || return 0
   grep -qF "CARGO_TARGET_DIR=$BUILD_DIR/after/" <<<"$(ps -o args= -p "$pid" 2>/dev/null)" || return 0
   stop_after "$pid"

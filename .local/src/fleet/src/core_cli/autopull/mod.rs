@@ -12,6 +12,8 @@
 //! - `restart`: the binary paths on stdin, as the build rounds list them: a running unit older than its
 //!   binary is restarted and its .local/bin/<unit>-deploy-check run, and a tmux pane whose own process runs a
 //!   replaced binary is respawned.
+//! - `pane-bins`: the name of each binary a tmux pane's root process runs from a build of the public
+//!   checkout, one a line: the after round builds those first (ar-12390).
 //! - `relink`: "<name><TAB><built path>" lines on stdin, the installer's tools with no home link, each
 //!   linked once built; then each home link into a workspace member's old target moved to the
 //!   workspace's build, and those old targets deleted once nothing points into them.
@@ -213,8 +215,17 @@ pub fn run(args: &[String]) -> i32 {
                 0
             },
         ),
+        ["pane-bins"] => ctx().map_or_else(
+            |rc| rc,
+            |c| {
+                for b in restart::pane_bins(&c) {
+                    println!("{b}");
+                }
+                0
+            },
+        ),
         [] => usage("autopull: no verb"),
-        _ => usage("autopull: attach STEP... | restart | relink"),
+        _ => usage("autopull: attach STEP... | restart | relink | pane-bins"),
     }
 }
 

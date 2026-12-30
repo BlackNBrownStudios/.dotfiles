@@ -73,10 +73,6 @@ fn deploy_check(c: &Ctx, bin: &str) {
 /// call is capped, so a wedged server is skipped instead of holding the pass lock. A host with no /proc
 /// (macOS) restarts none.
 fn panes(c: &Ctx, runs: &[String]) {
-    let proc_dir = PathBuf::from(crate::var_or("DOTFILES_AUTOPULL_PROC", "/proc"));
-    if !proc_dir.is_dir() || crate::which("tmux").is_none() {
-        return;
-    }
     let want: Vec<PathBuf> = runs
         .iter()
         .filter_map(|t| crate::acct::link::readlink_f(Path::new(t)))
@@ -87,18 +83,61 @@ fn panes(c: &Ctx, runs: &[String]) {
     let Ok(co) = std::fs::canonicalize(&c.public) else {
         return;
     };
-    let scan = Scan {
-        proc_dir,
-        co: co.to_string_lossy().into_owned(),
-        want,
+    let co = co.to_string_lossy().into_owned();
+    for root in pane_roots() {
+        let Some(exe) = running_exe(&c.public, &co, &root.exe) else {
+            continue;
+        };
+        if want.contains(&exe) {
+            pane(c, &root, &exe);
+        }
+    }
+}
+
+/// `pane-bins`: the name of each binary a tmux pane's root process runs from a build of the public
+/// checkout's .local/src (hub:board), that build or one an install since replaced, one a line, sorted.
+/// dotfiles-autopull's after round builds those first (serving.sh, ar-12390). Only a pane's root counts:
+/// a one-shot run (kblab inside a landing) is no long-lived server. No tmux or /proc: none.
+pub(super) fn pane_bins(c: &Ctx) -> Vec<String> {
+    let Ok(co) = std::fs::canonicalize(&c.public) else {
+        return Vec::new();
     };
-    let tmux = |srv: &str, args: &[&str]| {
-        let mut a = vec!["-L", srv];
-        a.extend_from_slice(args);
-        let mut cmd = capped(TMUX_SECS, "tmux", &a);
-        cmd.stdin(Stdio::null()).stderr(Stdio::null());
-        cmd
-    };
+    let co = co.to_string_lossy();
+    let mut bins: Vec<String> = pane_roots()
+        .iter()
+        .filter_map(|r| checkout_bin(&co, &r.exe))
+        .collect();
+    bins.sort();
+    bins.dedup();
+    bins
+}
+
+/// The binary's name when the exe link `link` is a release build under `co`'s .local/src, gone or not.
+fn checkout_bin(co: &str, link: &str) -> Option<String> {
+    let exe = link.strip_suffix(" (deleted)").unwrap_or(link);
+    let rest = exe.strip_prefix(co)?.strip_prefix("/.local/src/")?;
+    rest.contains("target/release/")
+        .then(|| base(Path::new(exe)))
+}
+
+/// One tmux pane and its root process: the server, the pane id, "<session>:<window>", that process's
+/// /proc dir and its exe link as read ("<path> (deleted)" once the file is gone).
+struct PaneRoot {
+    srv: String,
+    pane: String,
+    where_: String,
+    proc: PathBuf,
+    exe: String,
+}
+
+/// Each pane on every live tmux server, with its root process's exe link. Each tmux call is capped, so
+/// a wedged server is skipped instead of holding the pass lock. A host with no /proc (macOS) has none.
+fn pane_roots() -> Vec<PaneRoot> {
+    let proc_dir = PathBuf::from(crate::var_or("DOTFILES_AUTOPULL_PROC", "/proc"));
+    let mut out = Vec::new();
+    if !proc_dir.is_dir() || crate::which("tmux").is_none() {
+        return out;
+    }
     // Unprobed: a wedged server would hang has-session, so the capped list-panes is the probe.
     for srv in agent_core::tmux::sockets().unwrap_or_default() {
         let (ok, list) = super::quiet(&mut tmux(
@@ -114,60 +153,64 @@ fn panes(c: &Ctx, runs: &[String]) {
             continue;
         }
         for row in list.lines() {
-            pane(c, &scan, &tmux, &srv, row);
+            let mut f = row.splitn(3, ' ');
+            let (Some(pane), Some(pid), Some(where_)) = (f.next(), f.next(), f.next()) else {
+                continue;
+            };
+            let proc = proc_dir.join(pid);
+            let Ok(exe) = std::fs::read_link(proc.join("exe")) else {
+                continue;
+            };
+            out.push(PaneRoot {
+                srv: srv.clone(),
+                pane: pane.to_string(),
+                where_: where_.to_string(),
+                proc,
+                exe: exe.to_string_lossy().into_owned(),
+            });
         }
     }
+    out
 }
 
-/// What a pass looks for in each pane: the /proc it reads, the public checkout's physical path, and
-/// the builds that changed.
-struct Scan {
-    proc_dir: PathBuf,
-    co: String,
-    want: Vec<PathBuf>,
+/// `tmux -L <srv> <args>`, capped, with no stdin or stderr.
+fn tmux(srv: &str, args: &[&str]) -> Command {
+    let mut a = vec!["-L", srv];
+    a.extend_from_slice(args);
+    let mut cmd = capped(TMUX_SECS, "tmux", &a);
+    cmd.stdin(Stdio::null()).stderr(Stdio::null());
+    cmd
 }
 
-/// One `list-panes` row: respawn the pane when its root process runs a build in `scan.want` that
-/// was replaced, and say so in one line.
-fn pane(c: &Ctx, scan: &Scan, tmux: &dyn Fn(&str, &[&str]) -> Command, srv: &str, row: &str) {
-    let mut f = row.splitn(3, ' ');
-    let (Some(pane), Some(pid), Some(where_)) = (f.next(), f.next(), f.next()) else {
-        return;
-    };
-    let proc = scan.proc_dir.join(pid);
-    let Some(exe) = std::fs::read_link(proc.join("exe"))
-        .ok()
-        .and_then(|l| running_exe(&c.public, &scan.co, &l.to_string_lossy()))
-    else {
-        return;
-    };
-    if !scan.want.contains(&exe) {
-        return;
-    }
-    let bin = base(&exe);
+/// One pane whose root process runs `exe`, a build that was replaced: respawn it, and say so in one
+/// line.
+fn pane(c: &Ctx, root: &PaneRoot, exe: &Path) {
+    let (srv, where_) = (&root.srv, &root.where_);
+    let bin = base(exe);
     if !exe.is_file() {
         c.announce(&format!(
             "~: tmux pane {srv}/{where_} runs a {bin} that is gone and nothing replaced it, left running"
         ));
         return;
     }
-    let Some(line) = std::fs::read(proc.join("cmdline"))
+    let Some(line) = std::fs::read(root.proc.join("cmdline"))
         .ok()
         .and_then(|raw| exec_line(&raw))
     else {
         return;
     };
-    let cwd = std::fs::read_link(proc.join("cwd"))
+    let cwd = std::fs::read_link(root.proc.join("cwd"))
         .ok()
         .filter(|d| d.is_dir())
         .unwrap_or_else(|| c.home.clone());
-    if respawn(tmux, srv, pane, &cwd.to_string_lossy(), &line) {
+    if respawn(srv, &root.pane, &cwd.to_string_lossy(), &line) {
         c.announce(&format!(
             "~: restarted tmux pane {srv}/{where_} on the new {bin}"
         ));
     } else {
         c.announce(&format!(
-            "~: tmux pane {srv}/{where_} runs an old {bin} and its respawn failed: tmux -L {srv} respawn-pane -k -t {pane}"
+            "~: tmux pane {srv}/{where_} runs an old {bin} and its respawn failed: tmux -L {srv} respawn-pane -k -t {}",
+            root.pane
         ));
     }
 }
@@ -204,13 +247,7 @@ fn exec_line(raw: &[u8]) -> Option<String> {
 }
 
 /// A fresh shell in `cwd` for `pane`, then `line` typed in; true when both tmux calls succeeded.
-fn respawn(
-    tmux: &dyn Fn(&str, &[&str]) -> Command,
-    srv: &str,
-    pane: &str,
-    cwd: &str,
-    line: &str,
-) -> bool {
+fn respawn(srv: &str, pane: &str, cwd: &str, line: &str) -> bool {
     let ok = |args: &[&str]| crate::status(&mut tmux(srv, args)).is_ok_and(|s| s.success());
     ok(&["respawn-pane", "-k", "-t", pane, "-c", cwd])
         && ok(&["send-keys", "-t", pane, line, "Enter"])
@@ -219,6 +256,26 @@ fn respawn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pane_bin_is_a_release_build_of_the_checkout() {
+        let co = "/h/.dotfiles";
+        let bin = |l: &str| checkout_bin(co, l);
+        assert_eq!(
+            bin("/h/.dotfiles/.local/src/target/release/hub").as_deref(),
+            Some("hub")
+        );
+        assert_eq!(
+            bin("/h/.dotfiles/.local/src/target/release/hub (deleted)").as_deref(),
+            Some("hub")
+        );
+        assert_eq!(bin("/h/.dotfiles/.local/src/target/debug/hub"), None);
+        assert_eq!(
+            bin("/h/.dotfiles-private/.local/src/target/release/hub"),
+            None
+        );
+        assert_eq!(bin("/usr/bin/zsh"), None);
+    }
 
     #[test]
     fn a_cmdline_becomes_one_exec_line() {

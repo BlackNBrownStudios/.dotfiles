@@ -39,25 +39,29 @@ served_again() {
   todo=("${todo[@]:0:at}" "${rq[@]}" "${todo[@]:at}")
   i=$at again=${#rq[@]}
 }
-# served_preempt -> after_build, finding a round running, stops that round's build when it compiles no served crate and
-# a served crate's last build is of another head's inputs (built_key_file), so the round ends there (77) and the loop that
-# runs it starts the next one at HEAD, served crates first, instead of at the end of this one. Why: razer-laptop's hub
-# stayed the 08:59 build until 09:30 although #7623 was checked out at 09:14, while the round compiled kblab (2026-12-30,
-# ar-12390). A build stopped AFTER_STOPS times in a row is left to end, so none starves, and after_turn puts the served
-# crates ahead of the next crate instead.
+# served_preempt -> after_build, finding a round running, stops that round's build when the round is a pass's (not
+# --build's, named), it compiles no served crate, and a served crate's last build or CI install is of another head's inputs
+# (built_key_file) and did not fail at HEAD (failed), so the round ends there (77) and the loop that runs it starts the next
+# one at HEAD, served crates first, instead of at the end of this one. Why: razer-laptop's hub stayed the 08:59 build until
+# 09:30 although #7623 was checked out at 09:14, while the round compiled kblab (2026-12-30, ar-12390). A build stopped
+# AFTER_STOPS times in a row is left to end, so none starves, and after_turn puts the served crates ahead of the next crate
+# instead. The pid is read again before the stop, since the checks take seconds and the build may have ended.
 served_preempt() {
-  local pid stops args key crate bins member rel b stale=''
-  read -r pid stops _ 2>/dev/null <"$AFTER_PID" && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+  local pid stops kind args rev key crate bins member rel b stale='' now
+  read -r pid stops kind _ 2>/dev/null <"$AFTER_PID" && [[ "$pid" =~ ^[0-9]+$ ]] && [ "$kind" = full ] || return 0
   [ "${stops:-0}" -lt "$AFTER_STOPS" ] || return 0
   args=" $(ps -o args= -p "$pid" 2>/dev/null) "
   [[ "$args" == *" CARGO_TARGET_DIR=$BUILD_DIR/after/"* ]] || return 0
   command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH" # build_key reads rustc's version, as build_at's does
-  key=$(build_key HEAD)
+  rev=$(git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 0
+  key=$(build_key "$rev")
   while IFS=$'\t' read -r crate bins member; do
     for b in $bins; do [[ "$args" != *" --bin $b "* ]] || return 0; done
     rel=${crate#"${REPOS[0]}"/}
+    ! grep -qsxF "$rev $rel $bins" "$BUILD_DIR/failed" "$BUILD_DIR/after/failed" || continue
     [ "$(cat "$(built_key_file "$BUILD_DIR/after/target/$rel" "${member:-$rel}")" 2>/dev/null)" = "$key $bins" ] || stale=1
-  done < <(rust_crates HEAD after | served_crates)
+  done < <(rust_crates "$rev" after | served_crates)
+  read -r now _ 2>/dev/null <"$AFTER_PID" && [ "$now" = "$pid" ] || return 0
   [ -z "$stale" ] || stop_after "$pid" 'the served crates at a newer head'
 }
 # Rust or bash: Bash: glue, runs ps to order and stop autopull's after builds by serving.sh's served crates, with no store logic | carried by: stays | system: dispatch

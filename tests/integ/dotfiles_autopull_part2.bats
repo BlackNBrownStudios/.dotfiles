@@ -586,7 +586,6 @@ LANDING
 
 @test "a pane on a binary of a member's deleted old target is respawned on the workspace build (ar-10965)" {
   rust_tool hub-tui hub 500
-  export DOTFILES_AUTOPULL_PROC="$SANDBOX/proc"
   local d="$SANDBOX/proc/101" src
   src=$(readlink -f "$PUB/.local/src")
   mkdir -p "$SANDBOX/hc" "$TMUX_TMPDIR/tmux-$(id -u)" "$d" "$SANDBOX/proc/102"
@@ -1039,8 +1038,8 @@ STUB
   assert_line --index 2 --partial '--bin agent-web '
 }
 
-# preempted_round [served] -> a round under after.lock has built hub at v1 and compiles kblab when a pass pulls v2; with
-# served, a tmux pane runs hub, else a process that is no pane's root (a one-shot run) does. Leaves the round's exit in $round_rc and its output in $SANDBOX/after.out; the kblab build
+# preempted_round [served [names]] -> a round under after.lock (with names, --build's round of them) has built hub at v1 and compiles kblab when a pass pulls v2; with
+# served, a tmux pane runs hub, else a process that is no pane's root (a one-shot run) does. Leaves the round's pid in $round (wait for its exit) and its output in $SANDBOX/after.out; the kblab build
 # runs until stopped, or until the test lets it go.
 preempted_round() {
   rust_tool hub hub 500
@@ -1050,7 +1049,7 @@ preempted_round() {
   mkfifo "$SANDBOX/after.started" "$SANDBOX/after.go"
   sed -i "2i case \" \$* \" in *' --bin kblab '*) [ ! -p \"$SANDBOX/after.started\" ] || { echo >\"$SANDBOX/after.started\"; read -r _ <\"$SANDBOX/after.go\"; } ;; esac" "$SANDBOX/bin/cargo"
   mkdir -p "$XDG_CACHE_HOME/dotfiles-autopull"
-  flock "$XDG_CACHE_HOME/dotfiles-autopull/after.lock" "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 &
+  DOTFILES_AUTOPULL_BUILD_NAMES=${2:-} flock "$XDG_CACHE_HOME/dotfiles-autopull/after.lock" "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 &
   round=$!
   read -r _ <"$SANDBOX/after.started"
   rm "$SANDBOX/after.started"
@@ -1078,6 +1077,20 @@ preempted_round() {
   command -v flock >/dev/null 2>&1 || skip 'no flock here'
   command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
   preempted_round
+  assert_success
+  echo >"$SANDBOX/after.go"
+  local rc=0
+  wait "$round" || rc=$?
+  assert_equal "$rc" 0
+  run cat "$SANDBOX/after.out"
+  assert_line '~: rebuilt kblab (cargo build --release)'
+  refute_output --partial 'gave way'
+}
+
+@test "a pass that moves the head lets --build's own round go on, though a pane runs a stale crate (ar-12390)" {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
+  preempted_round served 'hub kblab'
   assert_success
   echo >"$SANDBOX/after.go"
   local rc=0
