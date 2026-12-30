@@ -397,8 +397,8 @@ fn chain_miss(chain: &str, shipped: &str) -> Option<String> {
 
 /// Holds a queued item on an unanswered ask, as agent-queue lists it.
 fn on_ask(i: &mut Item) {
-    i.tags = "ask:a1".into();
-    i.extra.insert("hold".into(), "ask:a1 (pending)".into());
+    i.tags = "ask/a1".into();
+    i.extra.insert("hold".into(), "ask/a1 (pending)".into());
 }
 
 /// The fixture reaches the figures the phone shares: shipped counts the stray project's item, and

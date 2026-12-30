@@ -292,8 +292,8 @@ STUB
 
 @test "a queued item held to a time of day or a date waits uncounted; admission counts what can start now" {
   # A held item waits in the queue (hold_for) and counts once its hold clears, as dispatch starts it then.
-  legacy n1 "tags: at:20:00" --project game "evening one"
-  legacy dated "tags: at:2099-01-01T09:00" --project game "dated"
+  legacy n1 "tags: at/2000" --project game "evening one"
+  legacy dated "tags: at/2099-01-01/0900" --project game "dated"
   "$AQ" add --project game --slug free "free" >/dev/null
   run "$AQ" add --project game --slug day "day"
   assert_success
@@ -344,7 +344,7 @@ STUB
   story_notes
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; echo OPEN"
-  legacy held "tags: pr:Org/game#7" --project game "a"
+  legacy held "tags: pr/Org/game/7" --project game "a"
   : > "$SANDBOX/gh.log"
   run "$AQ" add --running --project game --row lv-2 --slug by-row "feat(menu): the row's work"
   assert_success
@@ -372,7 +372,7 @@ STUB
   run "$AQ" add --project level --after up --slug after-up "feat(menu): after up"
   assert_failure 5
   assert_called "#after/lv-9"
-  run "$AQ" add --project level --tags at:2099-01-01T00:00 --slug later "feat(menu): later"
+  run "$AQ" add --project level --tags at/2099-01-01/0000 --slug later "feat(menu): later"
   assert_failure 5
   assert_called "#at/2099-01-01/0000"
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-after-up.md "$AGENT_QUEUE_DIR"/queued/*-later.md 2>/dev/null)" ] || fail "a held add wrote an item"

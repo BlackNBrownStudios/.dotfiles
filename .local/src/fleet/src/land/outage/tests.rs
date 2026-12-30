@@ -91,7 +91,7 @@ fn the_record_is_a_held_check_of_tests_yml_on_the_base() {
     let [slug, tags, label, title, detail] = record(&pr, "main", "fedcba9876543210", "L", 0);
     let at = crate::clock::local_minute(RECHECK_S);
     assert_eq!(slug, "outage-ci-42-r");
-    assert_eq!(tags, format!("at:{at}"));
+    assert_eq!(Some(tags), crate::queue::tags::time_gate(&at));
     assert_eq!(
         label,
         format!("tests.yml on main once Actions is back (held to {at})")
@@ -476,7 +476,7 @@ fn the_dry_run_line_names_the_gate_and_the_worker_command_and_runs_neither() {
         "outage: instead of checks: provider-status --json GitHub (an open incident on Actions or Webhooks)",
         "--jq .current_user_can_bypass (always or pull_requests_only)",
         "fleet-host-run <worker> timeout 1800 agent-land store outage-worker --slug <owner>/<repo> --pr 42",
-        "agent-queue add --slug outage-ci-42-<repo> --tags at:<+3600s>",
+        "agent-queue add --slug outage-ci-42-<repo> --tags at/<+3600s>",
     ] {
         assert!(line.contains(part), "{part}\n{line}");
     }

@@ -168,14 +168,14 @@ load 'common'
   id=$(agent-ask post --project game --options 'yes=ship it|no=hold it' 'ship it?')
   agent-queue add --project game --slug root "work root" >/dev/null
   agent-queue set root row=game:gm-5 >/dev/null
-  sed -i "1a tags: ask:$id=yes+no" "$(qitem queued root)"
+  sed -i "1a tags: ask/$id/yes/no" "$(qitem queued root)"
   agent-queue add --project game --slug other "other work" >/dev/null
   agent-queue add --project game --slug multi --after other,root "follows both" >/dev/null
   agent-queue set multi row=game:gm-6 >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
-  assert_equal "$(agent-queue show root --json | jq -r '[.state, .tags] | join(" ")')" "queued ask:$id=yes+no"
+  assert_equal "$(agent-queue show root --json | jq -r '[.state, .tags] | join(" ")')" "queued ask/$id/yes/no"
   [ -n "$(qitem queued multi)" ] || fail "its follower was returned with it"
   assert_not_called "tag --add ask/"
 }
@@ -191,8 +191,8 @@ load 'common'
   agent-queue set rowed row=game:gm-5 >/dev/null
   agent-queue set prd row=game:gm-6 pr=o/game#14 >/dev/null
   agent-queue set answered row=game:gm-7 >/dev/null
-  sed -i "1a tags: ask:$id=yes+no" "$(qitem queued rowed)" "$(qitem queued prd)"
-  sed -i "1a tags: ask:$done_id=yes+no" "$(qitem queued answered)"
+  sed -i "1a tags: ask/$id/yes/no" "$(qitem queued rowed)" "$(qitem queued prd)"
+  sed -i "1a tags: ask/$done_id/yes/no" "$(qitem queued answered)"
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success

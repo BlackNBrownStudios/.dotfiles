@@ -696,7 +696,7 @@ start_item_done() {
     # before it). Another session holds it, as another start would: no launch failed.
     live_held=$((live_held + 1)); item_skip "$PICKED" live "$slug"; return 4
   elif [ "$rc" -eq 7 ]; then
-    # the start refused it: its hold:<resource> went pending after the pick (runnable leaves out one held before it).
+    # the start refused it: its hold/<resource> went pending after the pick (runnable leaves out one held before it).
     # A planned wait, not a failed launch: FAILED here paged fleet-liveness on hold:ar-8003-landings (ar-8741).
     late_held=$((late_held + 1)); say "queue item $slug waits on its hold, set after the pick; it stays queued until that clears"; return 4
   elif [ "$rc" -eq 8 ]; then

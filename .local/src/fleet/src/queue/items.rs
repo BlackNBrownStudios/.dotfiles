@@ -17,7 +17,7 @@
 //! read a key's first value.
 //!
 //! `ready` is when the item could first start: queued, or the finish of its last `after:` item or
-//! the time of its `at:` tag when that came later, so a deliberate hold is not read as waiting, or
+//! the time of its `at/` tag when that came later, so a deliberate hold is not read as waiting, or
 //! its return to the queue (`requeued`) when later still; none while any hold is pending (after:,
 //! at:, ask:, pr:, nightly:, hold:, rbw:). A restarted item with a `first_started` also carries
 //! `first_ready`, the same time without its return, which stats reads its chain handoff from. A hold
@@ -269,7 +269,7 @@ fn lepoch(s: &str) -> Option<i64> {
     Some(l - clock::gmtoff(e))
 }
 
-/// The UTC times of an item's at gates (either spelling): a dated one, or a clock one on its queued
+/// The UTC times of an item's at gates: a dated one, or a clock one on its queued
 /// day, both local; one that does not read is none.
 pub(super) fn at_ready(tags: &str, queued: Option<&str>) -> Vec<String> {
     tags.split(' ')
@@ -1040,15 +1040,11 @@ mod tests {
     #[test]
     fn at_tags_read_as_local_times() {
         let t = clock::local_epoch("2026-12-18 12:30").unwrap();
-        assert_eq!(
-            at_ready("x at:2026-12-18T12:30", None),
-            vec![clock::utc_z(t)]
-        );
         let q = clock::utc_z(clock::local_epoch("2026-12-18 09:00").unwrap());
-        assert_eq!(at_ready("at:12:30", Some(&q)), vec![clock::utc_z(t)]);
-        assert!(at_ready("at:12:30", None).is_empty());
-        assert!(at_ready("at:soon", Some(&q)).is_empty());
-        // The board spelling the queue writes reads the same.
+        assert!(at_ready("at/1230", None).is_empty());
+        assert!(at_ready("at/soon", Some(&q)).is_empty());
+        // The retired colon spelling is no gate (ar-12177).
+        assert!(at_ready("at:12:30", Some(&q)).is_empty());
         assert_eq!(
             at_ready("x at/2026-12-18/1230", None),
             vec![clock::utc_z(t)]

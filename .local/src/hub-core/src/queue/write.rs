@@ -48,7 +48,7 @@ pub(super) fn is_run(s: &str) -> bool {
     s.split_whitespace().next().is_some() && s.split_whitespace().all(crate::projects::safe_name)
 }
 
-/// Tags are free words plus gates (`at/HHMM`, `ask/<id>`, the older `at:HH:MM`); agent-queue checks
+/// Tags are free words plus gates (`at/HHMM`, `ask/<id>`) and `desk:`/`needs:` words; agent-queue checks
 /// each gate, this only keeps them words.
 pub(super) fn is_tags(s: &str) -> bool {
     s.split([' ', ',']).filter(|t| !t.is_empty()).all(|t| {

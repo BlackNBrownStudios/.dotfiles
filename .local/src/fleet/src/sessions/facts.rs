@@ -522,8 +522,8 @@ mod tests {
     #[test]
     fn an_item_running_here_holds_its_tagged_asks_and_its_earlier_sessions_asks() {
         let p = "sid-old\tOld1\t\nsid-live\tLive1\t\nsid-new\tNew1\t\nsid-x\tTag1\t\n";
-        let items = r#"{"slug":"a","tags":"x ask:Tag1=yes ask:Gone1","sessions":"sid-old sid-live sid-me sid-new"}
-{"slug":"b","tags":"ask:Old1","sessions":"sid-new"}"#;
+        let items = r#"{"slug":"a","tags":"x ask/Tag1/yes ask/Gone1","sessions":"sid-old sid-live sid-me sid-new"}
+{"slug":"b","tags":"ask/Old1","sessions":"sid-new"}"#;
         assert_eq!(
             held_asks(p, items, "own:a,c moved on"),
             "Tag1\n",

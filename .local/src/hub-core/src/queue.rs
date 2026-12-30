@@ -381,8 +381,8 @@ impl Item {
         self.extra_str("trainee").is_some()
     }
 
-    /// The ids of the asks it is held on: its ask gates in either spelling (`ask/<id>[/<option>]`,
-    /// the older `ask:<id>[=<options>]`), agent-queue's hold.
+    /// The ids of the asks it is held on: its ask gates (`ask/<id>[/<option>]`),
+    /// agent-queue's hold.
     pub fn ask_holds(&self) -> impl Iterator<Item = String> + '_ {
         self.tag_list()
             .filter_map(fleet_tools::queue::gatetag::ask_id)

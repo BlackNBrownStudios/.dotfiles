@@ -17,16 +17,17 @@ load 'common'
     [ -z "${3:-}" ] || agent-queue set "$1" "tags=$3" >/dev/null
   }
   far=$(date -d '+3 days' +%Y-%m-%dT%H:00) near=$(date -d '+2 hours' +%Y-%m-%dT%H:00)
-  q later gm-2 "at:$far"
-  q soon gm-3 "at:$near"
-  q norow - "at:$far"
-  q owned gm-4 "at:$far"
+  fat=at/$(date -d '+3 days' +%Y-%m-%d/%H00) nat=at/$(date -d '+2 hours' +%Y-%m-%d/%H00)
+  q later gm-2 "$fat"
+  q soon gm-3 "$nat"
+  q norow - "$fat"
+  q owned gm-4 "$fat"
   agent-queue set owned open_pr=o/game#4 >/dev/null
-  q redi gm-5 "red at:$far"
-  q step gm-6 "at:$far"
+  q redi gm-5 "red $fat"
+  q step gm-6 "$fat"
   agent-queue set step from=item:later >/dev/null
   # return un-starts the row with no owner check, so a row another live item works stays (an ask-resume item on its asker's row).
-  q shared gm-7 "at:$far"
+  q shared gm-7 "$fat"
   q sharer -
   agent-queue set sharer row=game:gm-7 >/dev/null || fail "the second item did not take the shared row"
   : > "$NOTES_FIXTURE/calls.log"
@@ -50,7 +51,7 @@ load 'common'
     [ -z "${3:-}" ] || agent-queue set "$1" "tags=$3" >/dev/null
     sed -i 's/^queued: .*/queued: 2026-11-01T10:00:00Z/' "$(qitem queued "$1")"
   }
-  q norow - "at:2099-01-01T09:00"
+  q norow - "at/2099-01-01/0900"
   q base gm-4
   agent-queue set base open_pr=o/game#4 >/dev/null
   q stacked gm-5
@@ -61,12 +62,12 @@ load 'common'
   assert_success
   assert_line 'stacked (after base, queued 2026-11-01T10:00:00Z)'
   assert_line 'norow (at/2099-01-01/0900, queued 2026-11-01T10:00:00Z)'
-  q later gm-2 "at:2099-01-01T09:00"
+  q later gm-2 "at/2099-01-01/0900"
   run dispatch_store held-queued --cut "$cut"
   assert_line 'later (at/2099-01-01/0900, queued 2026-11-01T10:00:00Z)'
   # An item with a PR whose row can carry its ask is what the reap-ask-held store op returns (ar-11992), so it trips once over the window.
   ask=$(agent-ask post --project game --task asked --options 'a=go|b=stop' "which way for asked?")
-  q asked gm-6 "ask:$ask=a+b"
+  q asked gm-6 "ask/$ask/a/b"
   agent-queue set asked open_pr=o/game#6 >/dev/null
   run dispatch_store held-queued --cut "$cut"
   assert_output --partial "asked (ask/$ask/a/b (pending)"

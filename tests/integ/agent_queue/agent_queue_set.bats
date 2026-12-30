@@ -122,7 +122,7 @@ load 'common'
 }
 
 @test "edit replaces a queued item's task from args or stdin and keeps its header; refuses an empty task or a started or done item" {
-  legacy r "tags: at:2030-01-01T09:00" --project game "expect 16.7"
+  legacy r "tags: at/2030-01-01/0900" --project game "expect 16.7"
   f="$(item queued r)"
   head="$(sed '/^---$/q' "$f")"
   run "$AQ" edit r "expect 85.0" "(17 of 20)"

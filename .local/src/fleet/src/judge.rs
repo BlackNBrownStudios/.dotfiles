@@ -601,7 +601,7 @@ mod tests {
         let (l, e) = lv("{}", "a\n.local/lib/capabilities.sh\n").unwrap();
         assert_eq!(l, "critical");
         assert!(e.contains("touches .local/lib/capabilities.sh, a Judge authority name in"));
-        let (l, e) = lv(r#"{"tags":"x ask:abc=b"}"#, "a.sh").unwrap();
+        let (l, e) = lv(r#"{"tags":"x ask/abc/b"}"#, "a.sh").unwrap();
         assert_eq!(
             (l.as_str(), e.as_str()),
             (

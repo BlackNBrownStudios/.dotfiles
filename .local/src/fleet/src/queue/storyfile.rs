@@ -774,7 +774,7 @@ mod tests {
     fn a_timed_add_naming_the_callers_plan_is_its_phase_pass() {
         let plan = "/h/.agent/plans/home-config/pi5-master-cut-ci-api-load.md";
         let text = "P1b read one CI peak's senders from ~/.agent/plans/home-config/pi5-master-cut-ci-api-load.md";
-        let at = "at:2026-12-29T11:30 needs:cluster";
+        let at = "at/2026-12-29/1130 needs:cluster";
         assert!(phase_remainder(plan, at, text));
         // NEGATIVE CONTROLS: no hold, no plan on the caller, another plan's file.
         assert!(!phase_remainder(plan, "needs:cluster", text));

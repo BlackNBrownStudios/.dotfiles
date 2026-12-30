@@ -497,7 +497,7 @@ mod tests {
         AskPass {
             pending: "sid-me\tA1\t\nsid-me\tH1\t\nsid-old\tO1\t2999-01-01T00:00:00Z\nsid-x\tT1\t\nsid-me\tD1\t\n".into(),
             live: concat!(
-                r#"{"slug":"it","state":"running","tags":"ask:T1=yes","sessions":"sid-old sid-me"}"#,
+                r#"{"slug":"it","state":"running","tags":"ask/T1/yes","sessions":"sid-old sid-me"}"#,
                 "\n"
             )
             .into(),

@@ -187,7 +187,7 @@ fn a_rerun_on_a_merged_pr_recalls_the_line_and_files_the_tests_run_from_it() {
     );
     let add = &log[at(&log, "agent-queue add")];
     assert!(
-        add.contains("--slug outage-ci-42-r --tags at:2026-12-29T10:00"),
+        add.contains("--slug outage-ci-42-r --tags at/2026-12-29/1000"),
         "{add}"
     );
     assert!(

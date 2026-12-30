@@ -377,13 +377,13 @@ pub fn rbw_pending(spec: &str, listing: &str) -> String {
 /// `at/`): it never releases, so it holds as dead.
 fn board_form(tag: &str) -> bool {
     [
-        "at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "after/", "rbw:",
+        "at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "after/",
     ]
     .iter()
     .any(|p| tag.starts_with(p))
 }
 
-/// A hold:<resource> tag's answer: held (why, empty when the resource is free), or passed on a grant.
+/// A hold/<resource> gate's answer: held (why, empty when the resource is free), or passed on a grant.
 enum Resource {
     Held(String),
     Granted,
@@ -578,10 +578,10 @@ impl<'a> Eval<'a> {
         resource::pending(&self.w.hold_bin, res, names)
     }
 
-    /// hold_tag: a hold gate's answer, memoised per resource whatever its spelling. A hold that grants no name passes none, so its
+    /// hold_tag: a hold gate's answer, memoised per resource. A hold that grants no name passes none, so its
     /// items ask no check of their own (ar-7706).
     fn hold_tag(&mut self, res: &str, item: &str) -> Resource {
-        let tag = format!("hold:{res}");
+        let tag = format!("hold/{res}");
         let why = self.memo(&tag, |e| e.hold_pending(res, ""));
         if why.is_empty() || item.is_empty() {
             return Resource::Held(why);
@@ -1231,14 +1231,8 @@ pub(super) mod tests {
         let s = Scratch::new("hold-at");
         let w = world(&s);
         let mut e = Eval::new(&w);
-        assert_eq!(e.hold("", "at:11:59", "", "", false).why, "");
-        assert_eq!(e.hold("", "at:12:01", "", "", false).why, "at:12:01");
-        assert_eq!(
-            e.hold("", "at:2026-12-08T13:00", "", "", false).why,
-            "at:2026-12-08T13:00"
-        );
-        assert_eq!(e.hold("", "at:2026-12-08T12:00", "", "", false).why, "");
-        // The board spelling holds and releases at the same minutes.
+        // The retired colon spelling is no gate (ar-12177).
+        assert_eq!(e.hold("", "at:12:01", "", "", false).why, "");
         assert_eq!(e.hold("", "at/1159", "", "", false).why, "");
         assert_eq!(e.hold("", "at/1201", "", "", false).why, "at/1201");
         assert_eq!(
@@ -1255,14 +1249,14 @@ pub(super) mod tests {
         write(&w.pr_cache.join("o_r_7"), "MERGED\n");
         write(&w.pr_cache.join("o_r_8"), "CLOSED\n");
         let mut e = Eval::new(&w);
-        assert_eq!(e.hold("", "pr:o/r#7", "", "", false), Hold::default());
-        assert!(e.hold("", "pr:o/r#8", "", "", false).dead);
+        // The retired colon spelling is no gate (ar-12177).
+        assert_eq!(e.hold("", "pr:o/r#8", "", "", false), Hold::default());
         assert_eq!(e.hold("", "pr/o/r/7", "", "", false), Hold::default());
         assert!(e.hold("", "pr/o/r/8", "", "", false).dead);
         // A miss asks the glue (OPEN here) and caches its answer.
         assert_eq!(
-            e.hold("", "pr:o/r#9", "", "", false).why,
-            "pr:o/r#9 not merged"
+            e.hold("", "pr/o/r/9", "", "", false).why,
+            "pr/o/r/9 not merged"
         );
         assert_eq!(
             fs::read_to_string(w.pr_cache.join("o_r_9")).unwrap(),
@@ -1271,15 +1265,12 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn rbw_reads_one_listing_in_either_spelling_and_a_row_only_gate_is_dead() {
+    fn rbw_reads_one_listing_and_a_row_only_gate_is_dead() {
         let s = Scratch::new("hold-rbw");
         let w = world(&s);
         let mut e = Eval::new(&w);
-        assert_eq!(e.hold("", "rbw:f/k", "", "", false).why, "");
-        assert_eq!(
-            e.hold("", "rbw:f/x", "", "", false).why,
-            "rbw:f/x (not in rbw yet)"
-        );
+        // The retired colon spelling is no gate (ar-12177).
+        assert_eq!(e.hold("", "rbw:f/x", "", "", false).why, "");
         assert_eq!(e.hold("", "rbw/f/k", "", "", false).why, "");
         assert_eq!(
             e.hold("", "rbw/f/x", "", "", false).why,
@@ -1312,7 +1303,7 @@ pub(super) mod tests {
             ),
         );
         let reads = || fs::read_to_string(&count).map_or(0, |t| t.lines().count());
-        let tags = ["rbw:f/k", "rbw:f/x"];
+        let tags = ["rbw/f/k", "rbw/f/x"];
         let live: Vec<_> = tags
             .iter()
             .map(|t| Eval::new(&w).hold("", t, "", "", false))
@@ -1344,9 +1335,9 @@ pub(super) mod tests {
             .unwrap()
             .set_modified(std::time::UNIX_EPOCH)
             .unwrap();
-        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        Eval::new(&w).cache_rbw().hold("", "rbw/f/k", "", "", false);
         assert_eq!(reads(), 4);
-        Eval::new(&w).hold("", "rbw:f/k", "", "", false);
+        Eval::new(&w).hold("", "rbw/f/k", "", "", false);
         assert_eq!(reads(), 5);
     }
 
@@ -1364,7 +1355,7 @@ pub(super) mod tests {
             ),
         );
         let f = w.pr_cache.join("_rbw_listing");
-        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        Eval::new(&w).cache_rbw().hold("", "rbw/f/k", "", "", false);
         assert_eq!(reads(), 1);
         // A file dated in the future is expired, not fresh.
         fs::File::options()
@@ -1373,7 +1364,7 @@ pub(super) mod tests {
             .unwrap()
             .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
             .unwrap();
-        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        Eval::new(&w).cache_rbw().hold("", "rbw/f/k", "", "", false);
         assert_eq!(reads(), 2);
         // An empty answer (the glue died) is not kept, so the next evaluation reads again.
         fs::remove_file(&f).unwrap();
@@ -1381,8 +1372,8 @@ pub(super) mod tests {
             &s.0.join("bin/glue-empty"),
             &format!("echo x >> {}", count.display()),
         );
-        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
-        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        Eval::new(&w).cache_rbw().hold("", "rbw/f/k", "", "", false);
+        Eval::new(&w).cache_rbw().hold("", "rbw/f/k", "", "", false);
         assert_eq!(reads(), 4);
         assert!(!f.exists());
     }
@@ -1410,18 +1401,18 @@ pub(super) mod tests {
             &[],
         )));
         assert_eq!(
-            e.hold("", "hold:busy", &held, "", false).why,
-            "hold:busy (by s1: why)"
+            e.hold("", "hold/busy", &held, "", false).why,
+            "hold/busy (by s1: why)"
         );
-        assert_eq!(e.hold("", "hold:busy", &granted, "", false).why, "");
+        assert_eq!(e.hold("", "hold/busy", &granted, "", false).why, "");
         // A free resource goes to the best class first: auth before other.
-        let other = item(&w, "queued", "o", "tags: hold:desk\n");
-        let auth = item(&w, "queued", "u", "tags: hold:desk desk:auth\n");
+        let other = item(&w, "queued", "o", "tags: hold/desk\n");
+        let auth = item(&w, "queued", "u", "tags: hold/desk desk:auth\n");
         let mut e = Eval::new(&w);
-        assert_eq!(e.hold("", "hold:desk desk:auth", &auth, "", false).why, "");
+        assert_eq!(e.hold("", "hold/desk desk:auth", &auth, "", false).why, "");
         assert_eq!(
-            e.hold("", "hold:desk", &other, "", false).why,
-            "hold:desk (behind u, auth)"
+            e.hold("", "hold/desk", &other, "", false).why,
+            "hold/desk (behind u, auth)"
         );
         // A waiter stored in the board spelling queues for the desk the same.
         let board = item(&w, "queued", "b", "tags: hold/desk desk:auth\n");

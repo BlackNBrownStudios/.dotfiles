@@ -60,8 +60,8 @@ pub(crate) fn queue() -> Queue {
     after.extra.insert("hold".into(), "after b".into());
     // Held on an ask: queued, the human's answer due.
     let mut asked = item("d", State::Queued);
-    asked.tags = "ask:a1".into();
-    asked.extra.insert("hold".into(), "ask:a1 (pending)".into());
+    asked.tags = "ask/a1".into();
+    asked.extra.insert("hold".into(), "ask/a1 (pending)".into());
     Queue {
         items: vec![
             item("a", State::Running),

@@ -143,7 +143,7 @@ load 'common'
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   a="$("$AGENT_ASK" post --project demo --options "$opts" 'held?')"
   printf '{"rows":[{"project":"demo","id":"dm-1","state":"open","tags":["ask/%s/go/later"],"tags_cased":["ask/%s/go/later"]}],"done":[]}\n' "$(tr A-Z a-z <<<"$a")" "$a" > "$NOTES_FIXTURE/board.json"
-  AQ="$AGENT_ASK_QUEUE_CMD" legacy two "tags: ask:$a=go" --project demo "second" >/dev/null
+  AQ="$AGENT_ASK_QUEUE_CMD" legacy two "tags: ask/$a/go" --project demo "second" >/dev/null
   run "$AGENT_ASK" card "$a"
   assert_output --partial 'answer releases: dm-1 (on go or later)'
   assert_output --partial 'answer releases: two (on go)'
@@ -187,7 +187,7 @@ load 'common'
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   local opts='go=run it now|later=run it later' a b c
   a="$("$AGENT_ASK" post --project demo --options "$opts" 'held?')"
-  AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask:$a=go+later" --project demo "the next phase" >/dev/null
+  AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask/$a/go/later" --project demo "the next phase" >/dev/null
   rm -f "$wake"   # the add of the held item is itself a wake
   "$AGENT_ASK" answer "$a" go 2>/dev/null
   [ ! -e "$wake" ] || fail "an answer alone woke a kick before its delivery"
@@ -202,7 +202,7 @@ load 'common'
   [ ! -e "$wake" ] || fail "an answer that released nothing wrote a wake"
   # Negative control: an answer the held item does not wait for releases nothing, so it is filed too.
   c="$("$AGENT_ASK" post --project demo --options "$opts" 'only on go?')"
-  AQ="$AGENT_ASK_QUEUE_CMD" legacy picky "tags: ask:$c=go" --project demo "the go phase" >/dev/null
+  AQ="$AGENT_ASK_QUEUE_CMD" legacy picky "tags: ask/$c/go" --project demo "the go phase" >/dev/null
   rm -f "$wake"
   "$AGENT_ASK" answer "$c" later 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
   assert_called "chore(ask): only on go? -> answered: later (ask $c)"
@@ -298,7 +298,7 @@ load 'common'
   local opts='go=run it now|later=run it later' a b
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'start the next phase?')"
-  AQ="$AGENT_ASK_QUEUE_CMD" legacy next-phase "tags: tier3 ask:$a=go+later" --project demo "the next phase" >/dev/null
+  AQ="$AGENT_ASK_QUEUE_CMD" legacy next-phase "tags: tier3 ask/$a/go/later" --project demo "the next phase" >/dev/null
   "$AGENT_ASK" settle-session sid-1 answered "ok thanks, can you wind down"
   run "$AGENT_ASK" show "$a"
   assert_line 'status: pending'
@@ -308,7 +308,7 @@ load 'common'
   assert_line 'answer: go'
   # Negative control: an item done with it no longer holds it, so the reply cancels as before.
   b="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'and the one after?')"
-  AQ="$AGENT_ASK_QUEUE_CMD" legacy old "tags: ask:$b=go" --project demo "an old phase" >/dev/null
+  AQ="$AGENT_ASK_QUEUE_CMD" legacy old "tags: ask/$b/go" --project demo "an old phase" >/dev/null
   "$AGENT_ASK_QUEUE_CMD" move old done --status cancelled >/dev/null
   "$AGENT_ASK" settle-session sid-1 answered "ok thanks"
   run "$AGENT_ASK" show "$b"

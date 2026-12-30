@@ -484,7 +484,7 @@ mod tests {
             bump_held("s", "after first closed failed").unwrap(),
             "agent-queue: s is held after first closed failed"
         );
-        assert_eq!(bump_held("s", "pr:Org/game#11 closed unmerged"), None);
+        assert_eq!(bump_held("s", "pr/Org/game/11 closed unmerged"), None);
         assert_eq!(bump_held("s", ""), None);
     }
 }

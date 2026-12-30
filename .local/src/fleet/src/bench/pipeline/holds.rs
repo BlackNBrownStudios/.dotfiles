@@ -35,7 +35,7 @@ pub fn held(items: Vec<Value>) -> Option<String> {
 }
 
 /// `ask-hold`: each queued item a pending ask (a row of `agent-ask list --all`, by
-/// `ask::list::COLUMNS`) names as its task, with no ask gate (`ask/<id>[/...]`, or the older `ask:<id>[=...]`). A running or
+/// `ask::list::COLUMNS`) names as its task, with no ask gate (`ask/<id>[/...]`). A running or
 /// review item with a pending ask is a live session waiting, so only queued items count.
 pub fn ask_unheld(items: &[Value], asks: &str) -> R<Option<String>> {
     let col = |name| {
@@ -102,9 +102,9 @@ mod tests {
         .concat();
         let it = items(&[
             r#"{"slug":"a","state":"queued","tags":"x"}"#,
-            r#"{"slug":"b","state":"queued","tags":"ask:k20"}"#,
-            r#"{"slug":"c","state":"queued","tags":"y ask:k3"}"#,
-            r#"{"slug":"d","state":"queued","tags":"ask:k4=yes|no"}"#,
+            r#"{"slug":"b","state":"queued","tags":"ask/k20"}"#,
+            r#"{"slug":"c","state":"queued","tags":"y ask/k3"}"#,
+            r#"{"slug":"d","state":"queued","tags":"ask/k4/yes/no"}"#,
             r#"{"slug":"e","state":"queued"}"#,
             r#"{"slug":"r","state":"running"}"#,
         ]);

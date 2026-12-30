@@ -118,7 +118,7 @@
 #                                dwell, the bottleneck step and the record's drift from the queue folders,
 #                                and each class of service against its share;
 #                                --check exits 1 on a starved class while the mix is on, an item no session owns, a queued item
-#                                a pending ask names with no ask:<id> hold tag (ask-hold), or an urgent or
+#                                a pending ask names with no ask/<id> hold tag (ask-hold), or an urgent or
 #                                high chain whose handoff p90 over 24h (agent-queue stats chain.h24, ready to
 #                                started) is past an hour, 2 when its source cannot be read (one
 #                                Sentinel watch each)

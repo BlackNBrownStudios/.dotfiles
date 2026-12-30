@@ -626,7 +626,7 @@ mod tests {
     #[test]
     fn job_fail_item_keeps_the_job_s_task_and_tags_less_at_and_adds_its_output() {
         let it = v(
-            r#"{"slug":"deploy-1","project":"web","tags":"deploy at:2026-12-01T10:00 x","task":"Run it\n"}"#,
+            r#"{"slug":"deploy-1","project":"web","tags":"deploy at/2026-12-01/1000 x","task":"Run it\n"}"#,
         );
         let fix = job_fail_item(&it, "deploy-step", "failed", "line 1\nline 2");
         let head = [&fix.project, &fix.priority, &fix.slug, &fix.tags];

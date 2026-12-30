@@ -446,8 +446,8 @@ mod tests {
         assert_eq!(phase_why("normal", "high", "because"), "epic-turn");
         assert_eq!(phase_why("high", "normal", ""), "");
         assert_eq!(
-            phase_hold("urgent", "a", "at:2026-12-20T09:00"),
-            ("high".into(), "a at:2026-12-20T09:00".into())
+            phase_hold("urgent", "a", "at/2026-12-20/0900"),
+            ("high".into(), "a at/2026-12-20/0900".into())
         );
         assert_eq!(phase_hold("urgent", "a", ""), ("urgent".into(), "a".into()));
     }

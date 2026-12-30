@@ -220,11 +220,11 @@ load 'common'
   [ "$(jq -r .reason <<<"$output")" = '1 pending ask(s)' ]
   [ "$(jq -r .finished <<<"$output")" = false ]
   # an item held on another ask does not hand this one over
-  rollout_item 'night ask:Zz9=b'
+  rollout_item 'night ask/Zz9/b'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = '1 pending ask(s)' ]
   # held on this ask, with an option or without: DONE, finished, nothing blocks
-  for tag in 'ask:Ob1=a' 'ask:Ob1'; do
+  for tag in 'ask/Ob1/a' 'ask/Ob1'; do
     rollout_item "night $tag"
     run "$REPO_ROOT/.local/bin/fleet-sessions" --json
     [ "$(jq -r .bucket <<<"$output")" = DONE ]
@@ -290,7 +290,7 @@ load 'common'
   [ "$(jq -r .own_asks <<<"$output")" = 0 ]
   [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
   # tagged, with an option or without: this session waits on it
-  for tag in 'ask:Ap1=merge' 'ask:Ap1'; do
+  for tag in 'ask/Ap1/merge' 'ask/Ap1'; do
     sed -i '/^tags: /d' "$f"; sed -i "/^---\$/i tags: adopt $tag" "$f"
     run "$REPO_ROOT/.local/bin/fleet-sessions" --json
     [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
@@ -371,7 +371,7 @@ load 'common'
   local hold="$HOME/.agent/queue/queued/20261202-100000-hc-p2.md"
   # hold_item <sessions>: the poster's next phase, queued behind Jn1
   hold_item() {
-    printf 'slug: hc-p2\nproject: home-config\nmode: oneshot\npriority: high\ntags: ask:Jn1=ssh+token\nfrom: human\nagent: claude\nqueued: 2026-12-02T10:00:00Z\nsessions: %s\n---\nland PR 1922\n' "$1" > "$hold"
+    printf 'slug: hc-p2\nproject: home-config\nmode: oneshot\npriority: high\ntags: ask/Jn1/ssh/token\nfrom: human\nagent: claude\nqueued: 2026-12-02T10:00:00Z\nsessions: %s\n---\nland PR 1922\n' "$1" > "$hold"
   }
   printf 'id: Jn1\nstatus: pending\nsession: hc-agent-2\nclaude_session: sid-poster\nclaude_session: sid-9\n' > "$ASK_ROOT/home-config/Jn1.md"
   hold_item sid-poster

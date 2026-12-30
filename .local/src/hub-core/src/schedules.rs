@@ -938,9 +938,9 @@ fn red_keys(row: &Schedule, mine: &[&Watch]) -> Vec<String> {
     keys
 }
 
-/// What `nightly:<repo>` holds keep back. Held work is a board row carrying its gate as
-/// `#nightly/<repo>`, or `#nightly/<repo>/<day>` for the night of that day (agent-queue
-/// fleet tags.rs `board_tag`); a promoted row is a queued item that keeps the gate as its `nightly:<repo>`
+/// What `nightly/<repo>` holds keep back. Held work is a board row carrying its gate as
+/// `#nightly/<repo>`, or `#nightly/<repo>/<day>` for the night of that day (fleet tags.rs
+/// `row_gate`); a promoted row is a queued item that keeps the gate as its `nightly/<repo>`
 /// tag, which agent-queue judges again on each new day. Repos are lower-cased, as the board's tags.
 #[derive(Debug, Default)]
 struct Held {
@@ -1021,12 +1021,12 @@ fn join(
     if let Some(r) = route {
         row.after
             .push(Shown::note_kept(&format!("triage {}", r.word())));
-        for t in r
-            .tags
-            .split_whitespace()
-            .filter(|t| t.starts_with("nightly:"))
-        {
-            let n = held.count(&t["nightly:".len()..], night);
+        for t in r.tags.split_whitespace() {
+            let Some(fleet_tools::queue::gatetag::Gate::Nightly(repo)) =
+                fleet_tools::queue::gatetag::Gate::parse(t) else {
+                continue;
+            };
+            let n = held.count(&repo, night);
             row.after
                 .push(Shown::note_kept(&format!("{t} releases {n} held items")));
         }

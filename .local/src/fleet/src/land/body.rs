@@ -452,7 +452,7 @@ fn keyed(steps: &[(String, &str)]) -> Vec<String> {
 
 const PLACEHOLDER: [&str; 4] = ["none", "n/a", "nothing", "-"];
 
-/// STEP's leading `at:` hold, as a tag agent-queue takes (queue::tags::time_tag), and the step after it.
+/// STEP's leading `at:` hold, a time queue::tags::time_gate writes as the item's gate (land::run::after::at_gate), and the step after it.
 /// A date with no time is held to its 00:00: read as no hold, trader#414's `at:2027-01-21` check started
 /// on 2026-12-18 (ar-10279).
 fn at_hold(step: &str) -> Option<(String, &str)> {
@@ -460,7 +460,7 @@ fn at_hold(step: &str) -> Option<(String, &str)> {
     let rest = rest.trim_start();
     let at = [tag.to_string(), format!("{tag}T00:00")]
         .into_iter()
-        .find(|t| crate::queue::tags::time_tag(t))?;
+        .find(|t| t.strip_prefix("at:").and_then(crate::queue::tags::time_gate).is_some())?;
     (!rest.is_empty()).then_some((at, rest))
 }
 

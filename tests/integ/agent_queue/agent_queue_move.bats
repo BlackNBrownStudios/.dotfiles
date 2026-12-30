@@ -10,14 +10,14 @@ load 'common'
   printf 'id: a1\nstatus: pending\noptions: a|b\n' > "$AGENT_ASK_ROOT/game/a1.md"
   "$AQ" add --project game --running --from shepherd --slug up "upstream" >/dev/null
   "$AQ" set up row=game:gm-9 >/dev/null
-  legacy gt "after: up\ntags: rbw:infra/y at:11:00 at:13:00 ask:a1=a" --project game --from shepherd "gated"
+  legacy gt "after: up\ntags: rbw/infra/y at/1100 at/1300 ask/a1/a" --project game --from shepherd "gated"
   "$AQ" set gt row=game:gm-7 >/dev/null
   legacy gf "after: gt" --project game --from shepherd "follower"
   "$AQ" set gf row=game:gm-8 >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" return gt --why "back to the board"
   assert_success
-  # The met at:11:00 stays behind; the live after: names its row; the follower waits on the returned row.
+  # The met at/1100 stays behind; the live after: names its row; the follower waits on the returned row.
   assert_called "ptask game --owner agent tag --add after/gm-9 --add rbw/infra/y --add at/1300 --add ask/a1/a gm-7"
   assert_called "ptask game --owner agent tag --add after/gm-7 gm-8"
   # The gates go on while the row is still started.
@@ -38,7 +38,7 @@ load 'common'
   [ -z "$(grep "tag .*gm-6" "$NOTES_FIXTURE/calls.log")" ]
   # --drop closes the rows, so it writes no gate.
   : > "$NOTES_FIXTURE/calls.log"
-  legacy dg "tags: rbw:infra/y" --project game --from shepherd "dropped"
+  legacy dg "tags: rbw/infra/y" --project game --from shepherd "dropped"
   "$AQ" set dg row=game:gm-5 >/dev/null
   run "$AQ" return dg --why "not wanted" --drop
   assert_success
@@ -109,35 +109,35 @@ load 'common'
   gh_script 'echo OPEN'
   "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
   "$AQ" set own row=game:gm-3 pr=Org/game#5 >/dev/null
-  run "$AQ" set own tags="pr:org/game#5"
+  run "$AQ" set own tags="pr/org/game/5"
   assert_failure
   assert_output --partial "pr/org/game/5 is the PR own opened itself"
   # NEGATIVE CONTROL: another PR is no own PR.
-  run "$AQ" set own tags="pr:Org/game#6"
+  run "$AQ" set own tags="pr/Org/game/6"
   assert_success
   # A PR recorded in open_pr:, one in a list, and one the same set records all count.
   "$AQ" set own open_pr=Org/game#8 >/dev/null
-  run "$AQ" set own tags="pr:Org/game#8"
+  run "$AQ" set own tags="pr/Org/game/8"
   assert_failure
   "$AQ" set own pr="Org/game#5 Org/game#9" >/dev/null
-  run "$AQ" set own tags="pr:Org/game#9"
+  run "$AQ" set own tags="pr/Org/game/9"
   assert_failure
   "$AQ" add --project game --running --from shepherd --slug fresh "fresh" >/dev/null
-  run "$AQ" set fresh pr=Org/game#12 tags=pr:Org/game#12
+  run "$AQ" set fresh pr=Org/game#12 tags=pr/Org/game/12
   assert_failure
   # A gate written past the check (an older item, a hand edit) is dropped on the return, the other kept.
-  sed -i 's|^tags: .*|tags: pr:Org/game#5 pr:Org/game#6|' "$(item running own)"
+  sed -i 's|^tags: .*|tags: pr/Org/game/5 pr/Org/game/6|' "$(item running own)"
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" return own --why "back"
   assert_success
-  assert_output --partial "dropped pr:Org/game#5"
+  assert_output --partial "dropped pr/Org/game/5"
   assert_called "ptask game --owner agent tag --add pr/Org/game/6 gm-3"
   refute grep -q 'pr/Org/game/5' "$NOTES_FIXTURE/calls.log"
 }
 
 @test "return leaves a row started, exit 1, when it did not take its gates" {
   gate_rbw
-  legacy gx "tags: rbw:infra/y" --project game --from shepherd "x"
+  legacy gx "tags: rbw/infra/y" --project game --from shepherd "x"
   "$AQ" set gx row=game:gm-4 >/dev/null
   printf '#!/usr/bin/env bash\necho "notes $*" >> "$NOTES_FIXTURE/calls.log"\ncase "$*" in *" tag "*) exit 1 ;; esac\n' > "$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
@@ -321,31 +321,31 @@ load 'common'
 }
 
 @test "one waiter per release: the best desk class starts, the rest wait behind it, desk:auth only while the human is here" {
-  # A pinned clock: at-tonight's at:23:59 is due on a wall clock at 23:59, and then it heads the auth class.
+  # A pinned clock: at-tonight's at/2359 is due on a wall clock at 23:59, and then it heads the auth class.
   export AGENT_HOLD_DIR="$SANDBOX/holds" AGENT_QUEUE_NOW=12:00
   presence() { printf '#!/usr/bin/env bash\necho "%s 5 tmux"\n' "$1" > "$SANDBOX/bin/fleet-presence"; chmod +x "$SANDBOX/bin/fleet-presence"; }
   presence here
-  run "$AQ" add --project game --slug bad --tags "hold:mac-desktop desk:nope" "x"
+  run "$AQ" add --project game --slug bad --tags "hold/mac-desktop desk:nope" "x"
   assert_failure; assert_output --partial "desk:<class>"
   "$REPO_ROOT/.local/bin/agent-hold" claim mac-desktop --by other "steam forms" >/dev/null
-  legacy shots "tags: hold:mac-desktop desk:listing" --project game "store screenshots" >/dev/null
-  legacy plain "tags: hold:mac-desktop" --project game "no class" >/dev/null
-  legacy signup "tags: hold:mac-desktop desk:legal" --project game "xbox sign-up" >/dev/null
+  legacy shots "tags: hold/mac-desktop desk:listing" --project game "store screenshots" >/dev/null
+  legacy plain "tags: hold/mac-desktop" --project game "no class" >/dev/null
+  legacy signup "tags: hold/mac-desktop desk:legal" --project game "xbox sign-up" >/dev/null
   # Held by its own at: as well, an older item of the same class does not keep the desktop from the rest.
-  legacy at-tonight "tags: hold:mac-desktop desk:auth at:23:59" --project game "tonight" >/dev/null
-  legacy code "tags: hold:mac-desktop desk:auth" --project game "2fa step" >/dev/null
+  legacy at-tonight "tags: hold/mac-desktop desk:auth at/2359" --project game "tonight" >/dev/null
+  legacy code "tags: hold/mac-desktop desk:auth" --project game "2fa step" >/dev/null
   run "$AQ" next --json
   assert_failure
   "$REPO_ROOT/.local/bin/agent-hold" release mac-desktop --by other >/dev/null
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = code ]
   run "$AQ" list --state queued,held
-  assert_output --partial "hold:mac-desktop (behind code, auth)"
+  assert_output --partial "hold/mac-desktop (behind code, auth)"
   # Control: its at: is what keeps the older at-tonight behind code, up to the minute it is due.
   AGENT_QUEUE_NOW=23:58 run "$AQ" list --state queued,held
-  assert_output --partial "hold:mac-desktop (behind code, auth)"
+  assert_output --partial "hold/mac-desktop (behind code, auth)"
   AGENT_QUEUE_NOW=23:59 run "$AQ" list --state queued,held
-  assert_output --partial "hold:mac-desktop (behind at-tonight, auth)"
+  assert_output --partial "hold/mac-desktop (behind at-tonight, auth)"
   AGENT_QUEUE_NOW=23:59 run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = at-tonight ]
   # Away, the 2FA item waits and the next class takes the desktop.
@@ -353,8 +353,8 @@ load 'common'
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = signup ]
   run "$AQ" list --state queued,held
-  assert_output --partial "hold:mac-desktop (desk:auth waits for the human, away)"
-  assert_output --partial "hold:mac-desktop (behind signup, legal)"
+  assert_output --partial "hold/mac-desktop (desk:auth waits for the human, away)"
+  assert_output --partial "hold/mac-desktop (behind signup, legal)"
   # Started, the item drops its hold: and keeps its class, and the desktop stays its own until its
   # session claims it: no second waiter starts in between.
   "$AQ" move signup running >/dev/null
@@ -363,7 +363,7 @@ load 'common'
   run "$AQ" next --json
   assert_failure
   run "$AQ" list --state queued,held
-  assert_output --partial "hold:mac-desktop (behind signup, starting)"
+  assert_output --partial "hold/mac-desktop (behind signup, starting)"
   # A session that never claims holds the line only AQ_DESK_START_MIN; then the next best (listing over no class) is head.
   sed -i "s/^started: .*/started: $(date -u -d '11 minutes ago' +%Y-%m-%dT%H:%M:%SZ)/" "$(item running signup)"
   run "$AQ" next --json
@@ -375,29 +375,29 @@ load 'common'
   export AGENT_HOLD_DIR="$SANDBOX/holds" AGENT_QUEUE_NOW=12:00
   printf '#!/usr/bin/env bash\necho "here 5 tmux"\n' > "$SANDBOX/bin/fleet-presence"; chmod +x "$SANDBOX/bin/fleet-presence"
   "$AQ" add --project game --slug blocker "still live" >/dev/null
-  legacy old "tags: hold:mac-desktop desk:listing" --project game "oldest" >/dev/null
-  legacy waits "after: blocker\ntags: hold:mac-desktop desk:listing" --project game --priority urgent "held by after" >/dev/null
-  legacy hot "tags: hold:mac-desktop desk:listing" --project game --priority urgent "urgent" >/dev/null
-  legacy late "tags: hold:mac-desktop desk:listing" --project game --priority low "low" >/dev/null
+  legacy old "tags: hold/mac-desktop desk:listing" --project game "oldest" >/dev/null
+  legacy waits "after: blocker\ntags: hold/mac-desktop desk:listing" --project game --priority urgent "held by after" >/dev/null
+  legacy hot "tags: hold/mac-desktop desk:listing" --project game --priority urgent "urgent" >/dev/null
+  legacy late "tags: hold/mac-desktop desk:listing" --project game --priority low "low" >/dev/null
   run "$AQ" list --state queued,held
-  assert_output --partial "hold:mac-desktop (behind hot, listing)"
+  assert_output --partial "hold/mac-desktop (behind hot, listing)"
   # Control: with hot gone, the oldest heads (late waits behind it), not waits, which its after: holds.
   "$AQ" drop hot --why "test" >/dev/null
   run "$AQ" list --state queued,held
-  assert_output --partial "hold:mac-desktop (behind old, listing)"
+  assert_output --partial "hold/mac-desktop (behind old, listing)"
   refute_output --partial "behind waits"
 }
 
 @test "a set hold is no desk: on its release every waiter starts, not one per turn (ar-11679)" {
   export AGENT_HOLD_DIR="$SANDBOX/holds" AGENT_QUEUE_NOW=12:00
   "$REPO_ROOT/.local/bin/agent-hold" set dispatch --kind resource --by fleet-dispatch "pause" >/dev/null
-  legacy one "tags: tier2 hold:dispatch" --project game "ship" >/dev/null
-  legacy two "tags: tier3 hold:dispatch" --project game "fix" >/dev/null
+  legacy one "tags: tier2 hold/dispatch" --project game "ship" >/dev/null
+  legacy two "tags: tier3 hold/dispatch" --project game "fix" >/dev/null
   run "$AQ" list --state queued,held
-  assert_output --partial "hold:dispatch (since"
+  assert_output --partial "hold/dispatch (since"
   "$REPO_ROOT/.local/bin/agent-hold" release dispatch --by fleet-dispatch >/dev/null
   run "$AQ" list --state queued,held
-  refute_output --partial "hold:dispatch ("
+  refute_output --partial "hold/dispatch ("
 }
 
 @test "requeue --class tags the item's desk class once, and a later --class replaces it" {

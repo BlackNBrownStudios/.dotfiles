@@ -83,7 +83,7 @@ human_hold() {
   local held free
   held="$("$AGENT_ASK" post --project demo --options 'fix=fix it|wait=wait' --recommend fix 'fix the flake?')"
   free="$("$AGENT_ASK" post --project other --options 'fix=fix it|wait=wait' --recommend fix 'fix the flake too?')"
-  AQ="$AGENT_ASK_QUEUE_CMD" legacy p3 "tags: ask:$held=fix tier3" --project demo "the live phase" >/dev/null
+  AQ="$AGENT_ASK_QUEUE_CMD" legacy p3 "tags: ask/$held/fix tier3" --project demo "the live phase" >/dev/null
   fake_judge "$(score ship_deploy "" "rules say fix failing CI yourself.")"
   run "$AGENT_ASK" sweep --all
   assert_success

@@ -659,13 +659,13 @@ tags: validate" --project game --from shepherd "validate a"
   id="$(basename "$a" .md)"
   [ "$(field "$(item queued wn)" hold_ask)" = "$id" ]
   # A hold that dies after the ask was posted is not what its answer releases.
-  legacy_hold wn "tags: ask:gone1"
+  legacy_hold wn "tags: ask/gone1"
   env -u AGENT_CALLER_FAKE "$SANDBOX/bin/agent-ask" answer "$id" release >/dev/null
   run "$AQ" settle-after wn "$id"
   assert_success
   assert_output --partial "released wn off dead after/gm-70"
   [ -z "$(field "$(item queued wn)" after)" ]
-  [ "$(field "$(item queued wn)" tags)" = ask:gone1 ]
+  [ "$(field "$(item queued wn)" tags)" = ask/gone1 ]
 }
 
 # 2026-12-02: f984-once-harm-p3 and bnb-99 sat queued behind cancelled asks, which held them for good and nothing
@@ -676,23 +676,23 @@ tags: validate" --project game --from shepherd "validate a"
   mkdir -p "$HOME/.agent/asks/game"
   ask() { printf 'id: %s\nstatus: %s\nanswer: %s\nanswered_by: %s\noptions: go|stop\n' "$1" "$2" "${3:-}" "${4:-}" > "$HOME/.agent/asks/game/$1.md"; }
   ask c1 cancelled; ask o1 answered stop judge; ask p1 pending
-  legacy dc "tags: ask:c1=go" --project game --from shepherd "cancelled ask"
+  legacy dc "tags: ask/c1/go" --project game --from shepherd "cancelled ask"
   legacy dd "after: dc" --project game --from shepherd "after it"
-  legacy dm "tags: ask:m1" --project game --from shepherd "missing ask"
-  legacy dj "tags: ask:o1=go" --project game --from shepherd "judge answered stop"
-  legacy dp "tags: ask:p1=go" --project game --from shepherd "pending ask"
-  legacy dn "tags: ask:c1=go ask:m1" --project game --from shepherd "no row"
+  legacy dm "tags: ask/m1" --project game --from shepherd "missing ask"
+  legacy dj "tags: ask/o1/go" --project game --from shepherd "judge answered stop"
+  legacy dp "tags: ask/p1/go" --project game --from shepherd "pending ask"
+  legacy dn "tags: ask/c1/go ask/m1" --project game --from shepherd "no row"
   "$AQ" set dc row=game:gm-1; "$AQ" set dd row=game:gm-2; "$AQ" set dm row=game:gm-3
   "$AQ" set dj row=game:gm-4; "$AQ" set dp row=game:gm-5
   run bash -c "'$AQ' show dc --json | jq -r .hold"
-  assert_output --partial "ask:c1=go (cancelled), dead"
+  assert_output --partial "ask/c1/go (cancelled), dead"
   run bash -c "'$AQ' show dj --json | jq -r .hold"
   assert_output --partial "answered stop, not go), dead"
   run bash -c "'$AQ' show dm --json | jq -r .hold"
   assert_output --partial "(no such ask), dead"
   # NEGATIVE CONTROL: a pending ask holds, and is not dead.
   run bash -c "'$AQ' show dp --json | jq -r .hold"
-  assert_output --partial "ask:p1=go (pending)"
+  assert_output --partial "ask/p1/go (pending)"
   refute_output --partial dead
   # NEGATIVE CONTROL: with no asks root to read, an ask is unreadable, not dead, and nothing is returned.
   run bash -c "AGENT_ASK_ROOT='$SANDBOX/no-asks' '$AQ' show dc --json | jq -r .hold"
@@ -715,7 +715,7 @@ tags: validate" --project game --from shepherd "validate a"
   # A gated row goes back into its sheet's Waiting; the row with no gate goes back on the board.
   for r in gm-1 gm-2 gm-4; do assert_called "ptask game --owner agent wait --unstart $r"; done
   assert_called "ptask game --owner agent unstart gm-3"
-  assert_called "--why returned: its ask:c1=go hold never releases"
+  assert_called "--why returned: its ask/c1/go hold never releases"
   [ -n "$(item queued dp)" ]
   assert_not_called "gm-5"
   # dn has no row to carry the gate: one ask, stamped on it.
@@ -735,14 +735,14 @@ tags: validate" --project game --from shepherd "validate a"
   env -u AGENT_CALLER_FAKE "$SANDBOX/bin/agent-ask" answer "$id" release >/dev/null
   run "$AQ" settle-after dn "$id"
   assert_success
-  assert_output --partial "released dn off dead ask:c1=go"
-  [ "$(field "$(item queued dn)" tags)" = "ask:m1" ]
+  assert_output --partial "released dn off dead ask/c1/go"
+  [ "$(field "$(item queued dn)" tags)" = "ask/m1" ]
   [ -z "$(field "$(item queued dn)" hold_ask)" ]
   # Its other dead tag is not released on that answer: the next pass asks about it afresh.
   run "$AQ" settle-after --all
   assert_success
   [ "$(grep -rl "dn waits on a closed ask" "$HOME/.agent/asks" | wc -l)" = 2 ]
-  [ "$(field "$(item queued dn)" tags)" = "ask:m1" ]
+  [ "$(field "$(item queued dn)" tags)" = "ask/m1" ]
   [ -n "$(field "$(item queued dn)" hold_ask)" ] && [ "$(field "$(item queued dn)" hold_ask)" != "$id" ]
 }
 

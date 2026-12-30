@@ -190,10 +190,10 @@ fn mixed_queue() -> Queue {
     Queue {
         items: parse(
             r#"{"slug":"plain","state":"queued","hold":null}
-               {"slug":"dated","state":"queued","hold":"at:2027-01-05T09:00","tags":"at:2027-01-05T09:00"}
-               {"slug":"red","state":"queued","hold":null,"outside_hold":"red main (since 10:20)","tags":"ask:A3=go"}
-               {"slug":"asked","state":"queued","hold":"ask:A1 (pending)","tags":"ask:A1"}
-               {"slug":"answered","state":"queued","hold":null,"tags":"ask:A2=go+stop"}"#,
+               {"slug":"dated","state":"queued","hold":"at/2027-01-05/0900","tags":"at/2027-01-05/0900"}
+               {"slug":"red","state":"queued","hold":null,"outside_hold":"red main (since 10:20)","tags":"ask/A3/go"}
+               {"slug":"asked","state":"queued","hold":"ask/A1 (pending)","tags":"ask/A1"}
+               {"slug":"answered","state":"queued","hold":null,"tags":"ask/A2/go/stop"}"#,
         ),
         ..Queue::default()
     }
@@ -233,7 +233,7 @@ fn only_an_item_that_can_start_reads_as_ready_and_the_count_is_its_list() {
         (r.state_word(), r.item.waits_for())
     };
     let held = |why: &str| ("held", Some(why.to_string()));
-    assert_eq!(cell("dated"), held("at:2027-01-05T09:00"));
+    assert_eq!(cell("dated"), held("at/2027-01-05/0900"));
     assert_eq!(cell("red"), held("red main (since 10:20)"));
     assert_eq!(cell("asked"), ("needs", Some("ask A1".to_string())));
     assert_eq!(cell("plain"), ("ready", None));
@@ -241,7 +241,7 @@ fn only_an_item_that_can_start_reads_as_ready_and_the_count_is_its_list() {
 
 #[test]
 fn a_hold_left_on_an_item_that_started_holds_nothing() {
-    let q = parse(r#"{"slug":"r","state":"running","hold":"at:2027-01-05T09:00"}"#);
+    let q = parse(r#"{"slug":"r","state":"running","hold":"at/2027-01-05/0900"}"#);
     assert_eq!(q[0].held_by(), None);
 }
 
@@ -351,12 +351,12 @@ fn the_hold_cell_says_what_every_held_or_review_row_waits_on() {
         i
     };
     let cell = |i: &Item| i.waits_for();
-    let asked = |i: &mut Item| i.tags = "night ask:OBAJTo=a".into();
+    let asked = |i: &mut Item| i.tags = "night ask/OBAJTo/a".into();
     assert_eq!(
         cell(&item(State::Queued, &|i| {
             asked(i);
             i.extra
-                .insert("hold".into(), "ask:OBAJTo=a (pending)".into());
+                .insert("hold".into(), "ask/OBAJTo/a (pending)".into());
         }))
         .as_deref(),
         Some("ask OBAJTo")
@@ -461,7 +461,7 @@ fn the_table_opens_in_exceptions_first_order() {
             "\n",
             r#"{"slug":"new","state":"done","finished":"2026-11-06T11:00:00Z","task":"t"}"#,
             "\n",
-            r#"{"slug":"need","state":"queued","tags":"ask:a1","hold":"ask:a1 (pending)","started":"2026-11-06T09:30:00Z","task":"t"}"#,
+            r#"{"slug":"need","state":"queued","tags":"ask/a1","hold":"ask/a1 (pending)","started":"2026-11-06T09:30:00Z","task":"t"}"#,
         )),
         ..Queue::default()
     };
@@ -490,7 +490,7 @@ fn hash_is_the_start_order_of_the_queued_items_and_every_field_filters() {
             "\n",
             r#"{"slug":"second","state":"queued","priority":"low","from":"human","task":"Diversity p5"}"#,
             "\n",
-            r#"{"slug":"ask","state":"queued","priority":"high","tags":"ask:pHqQtl=a","hold":"ask:pHqQtl (pending)","from":"item:x","task":"t"}"#,
+            r#"{"slug":"ask","state":"queued","priority":"high","tags":"ask/pHqQtl/a","hold":"ask/pHqQtl (pending)","from":"item:x","task":"t"}"#,
             "\n",
             r#"{"slug":"run","state":"running","priority":"urgent","from":"human","task":"t"}"#,
         )),

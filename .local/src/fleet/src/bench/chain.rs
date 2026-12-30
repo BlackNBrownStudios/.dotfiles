@@ -482,7 +482,7 @@ mod tests {
     fn an_item_an_ask_holds_is_queued_so_never_ownerless() {
         let mut l = links();
         l.items = Some(v(
-            r#"[{"state":"queued","tags":"ask:a1","hold":"ask:a1 (pending)"},{"state":"review"}]"#,
+            r#"[{"state":"queued","tags":"ask/a1","hold":"ask/a1 (pending)"},{"state":"review"}]"#,
         ));
         assert_eq!(at(&l, "ownerless_running"), "1");
     }

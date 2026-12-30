@@ -114,8 +114,8 @@ mod tests {
     fn the_scope_tag_is_added_once() {
         assert_eq!(with_tag("").as_deref(), Some("needs:workflow-scope"));
         assert_eq!(
-            with_tag("docs  hold:gpu").as_deref(),
-            Some("docs hold:gpu needs:workflow-scope")
+            with_tag("docs  hold/gpu").as_deref(),
+            Some("docs hold/gpu needs:workflow-scope")
         );
         assert_eq!(with_tag("docs needs:workflow-scope"), None);
     }

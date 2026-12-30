@@ -74,8 +74,8 @@ fn row_holds(b: &board::Board, id: &str) -> Vec<String> {
     out
 }
 
-/// ask-holds' line for each ask gate of an item (either spelling): `<slug>\t<ask id>\t<options>`,
-/// the options `+`-joined as the colon spelling writes them after its `=`.
+/// ask-holds' line for each ask gate of an item: `<slug>\t<ask id>\t<options>`,
+/// the options `+`-joined.
 fn item_holds(slug: &str, tags: &str, id: &str) -> Vec<String> {
     tags.split_whitespace()
         .filter_map(gatetag::ask_spec)
@@ -350,7 +350,7 @@ mod tests {
 
     #[test]
     fn item_holds_read_ask_tags() {
-        let tags = "x ask:A1=yes+no ask:B2 #ask/C3";
+        let tags = "x ask/A1/yes/no ask/B2 #ask/C3";
         assert_eq!(item_holds("s", tags, ""), ["s\tA1\tyes+no", "s\tB2\t"]);
         assert_eq!(item_holds("s", tags, "B2"), ["s\tB2\t"]);
         assert!(item_holds("s", tags, "C3").is_empty());

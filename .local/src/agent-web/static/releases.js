@@ -170,7 +170,7 @@ function releasesHead(d) {
 // (QUEUE.md "Job items"). The runner owns its grammar (`agentctl-game-build`: `cut <version> [<sha>]`,
 // `resend <tag> [<players>...]`), so the patterns and players below are its words, and its workflows own
 // every check (a cut reads the green Tests (all) run of its commit). The item keeps every queue hold:
-// `night`, `at:HH:MM`, and `hold:unity`, so a build never starts while urgent game work holds the pool.
+// `night`, `at/HHMM`, and `hold/unity`, so a build never starts while urgent game work holds the pool.
 const REL_BUILD_PROJECT = "unity-core-playground";
 const REL_BUILD_PLAYERS = ["linux", "windows", "server", "mac"];
 const REL_BUILD_VERSION = /^(\d+\.\d+\.\d+|0\.0\.0-test)$/, REL_BUILD_SHA = /^[0-9a-f]{7,40}$/, REL_BUILD_TAG = /^v\d+\.\d+\.\d+(-[a-z0-9]+)?$/;
@@ -187,10 +187,10 @@ function relBuildRun(b) {
   if (!REL_BUILD_TAG.test(b.tag)) return { err: "A tag is vX.Y.Z or vX.Y.Z-<game>1." };
   return { run: ["game-build", "resend", b.tag, ...b.players].join(" ") };
 }
-// The queue holds the item waits on: a build never starts under urgent game work (hold:unity).
+// The queue holds the item waits on: a build never starts under urgent game work (hold/unity).
 function relBuildTags(b) {
-  const when = b.when === "night" ? ["night"] : b.when === "at" ? [`at:${b.at}`] : [];
-  return [...when, "hold:unity"].join(" ");
+  const when = b.when === "night" ? ["night"] : b.when === "at" ? [`at/${b.at.replace(":", "")}`] : [];
+  return [...when, "hold/unity"].join(" ");
 }
 
 // The dialog's fields, from relBuild, so a close and reopen keeps what was typed. A cut asks for its

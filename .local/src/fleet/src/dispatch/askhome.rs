@@ -173,8 +173,7 @@ fn reap(hours: i64) {
     }
 }
 
-/// The items a pending ask holds, each with that ask's spec (`<id>[=<option>...]`), its hold read in
-/// either gate spelling.
+/// The items a pending ask holds, each with that ask's spec (`<id>[=<option>...]`), read from its hold.
 fn pending(queued: &[Value]) -> Vec<(String, String)> {
     let hold = Ere::new(PENDING_ASK);
     let tag =
@@ -222,9 +221,11 @@ mod tests {
 
     #[test]
     fn an_ask_tag_is_held_with_or_without_its_options() {
-        assert!(holds_ask("x ask:Ab1", "Ab1"));
-        assert!(holds_ask("ask:Ab1=yes+no x", "Ab1"));
-        assert!(!holds_ask("ask:Ab12 task:Ab1", "Ab1"));
+        assert!(holds_ask("x ask/Ab1", "Ab1"));
+        assert!(holds_ask("ask/Ab1/yes x", "Ab1"));
+        assert!(!holds_ask("ask/Ab12 task:Ab1", "Ab1"));
+        // the retired colon spelling is no gate (ar-12177)
+        assert!(!holds_ask("ask:Ab1", "Ab1"));
         assert!(!holds_ask("", "Ab1"));
         assert!(holds_ask("x ask/Ab1/yes/no", "Ab1"));
     }
@@ -232,7 +233,7 @@ mod tests {
     #[test]
     fn only_a_pending_ask_holds_an_item_for_the_sweep() {
         let items = json::values(
-            r#"{"slug":"a","hold":"ask:Ab1=yes (pending)"}{"slug":"b","hold":"ask:Ab1 (dead)"}
+            r#"{"slug":"a","hold":"ask/Ab1/yes (pending)"}{"slug":"b","hold":"ask/Ab1 (dead)"}
                {"slug":"c","hold":"after:a (queued)"}{"slug":"d"}
                {"slug":"e","hold":"ask/Cd2/go/later (pending)"}"#,
         );

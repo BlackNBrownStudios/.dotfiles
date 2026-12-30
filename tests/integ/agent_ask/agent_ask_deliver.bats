@@ -57,7 +57,7 @@ load 'common'
   rm "$NOTES_FIXTURE/unread"
   # A queue item tagged with the ask is the queue's to restart.
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
-  "$AGENT_ASK_QUEUE_CMD" add --project demo --slug held --tags "ask:$id" "the next phase" >/dev/null
+  "$AGENT_ASK_QUEUE_CMD" add --project demo --slug held --tags "ask/$id" "the next phase" >/dev/null
   run "$AGENT_ASK" reopen "$id"
   assert_success
   assert_output --partial 'a queue item holds it'

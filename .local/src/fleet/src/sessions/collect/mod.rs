@@ -786,7 +786,7 @@ mod tests {
     #[test]
     fn a_held_ask_is_its_id_without_the_option() {
         let v =
-            json::parse(r#"{"tags":" x ask:a1=yes ask:b2 #size/s","sessions":"hub:1"}"#).unwrap();
+            json::parse(r#"{"tags":" x ask/a1/yes ask/b2 #size/s","sessions":"hub:1"}"#).unwrap();
         assert_eq!(held_asks(&v), ["a1\thub:1", "b2\thub:1"]);
     }
 }

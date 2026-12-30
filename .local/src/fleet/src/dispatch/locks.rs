@@ -1052,7 +1052,7 @@ mod tests {
             {"slug":"own-pr","task":"edit x/y.rs","open_pr":"o/r#1"},
             {"slug":"shape","task":"edit x/y.rs","tags":"shaping"},
             {"slug":"idle","task":"edit x/y.rs","sessions":"s1"},
-            {"slug":"asked","task":"edit x/y.rs","hold":"ask:k=a (pending)"}
+            {"slug":"asked","task":"edit x/y.rs","hold":"ask/k/a (pending)"}
         ]"#;
         let mut items = item(rows).items().to_vec();
         for it in &mut items {
@@ -1078,7 +1078,7 @@ mod tests {
         let want = [
             said("second", "file a/b.rs, which first changes"),
             said("behind", "file x/y.rs, which hc-1 changes"),
-            said("asked", "ask:k=a (pending)"),
+            said("asked", "ask/k/a (pending)"),
         ];
         assert_eq!(holds_of(&active), want);
         assert!(want[..2]

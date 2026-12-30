@@ -84,7 +84,7 @@ fn first_line(it: &Value) -> String {
     t.split('\n').next().unwrap_or("").to_string()
 }
 
-/// The id of each ask gate, in either spelling.
+/// The id of each ask gate.
 fn tag_asks(tags: &str) -> impl Iterator<Item = String> + '_ {
     tags.split_whitespace()
         .filter_map(crate::queue::gatetag::ask_id)

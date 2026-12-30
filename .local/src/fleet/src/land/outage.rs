@@ -559,16 +559,17 @@ fn record(pr: &Pr, base: &str, merged: &str, line: &str, now: i64) -> [String; 5
     let repo = pr.owner_repo();
     let short = repo.rsplit_once('/').map_or(repo, |(_, r)| r);
     let slug = format!("outage-ci-{}-{short}", pr.n);
-    // Local time, as agent-queue reads an at: tag (ar-9207).
+    // Local time, as agent-queue reads an at/ gate (ar-9207).
     let at = crate::clock::local_minute(now + RECHECK_S);
+    let gate = crate::queue::tags::time_gate(&at).unwrap_or_default();
     let pr_ref = &pr.pr_ref;
     let detail = format!(
-        "{pr_ref} merged at {} by agent-land --outage ({line}). No CI has judged it. Once provider-status --json GitHub names no open incident on Actions or Webhooks, run gh workflow run tests.yml -R {repo} --ref {base} and wait on that run; a red there is a red item (fix-red). Still open: agent-queue set {slug} tags=at:<an hour on> and stop.",
+        "{pr_ref} merged at {} by agent-land --outage ({line}). No CI has judged it. Once provider-status --json GitHub names no open incident on Actions or Webhooks, run gh workflow run tests.yml -R {repo} --ref {base} and wait on that run; a red there is a red item (fix-red). Still open: agent-queue set {slug} tags=at/<YYYY-MM-DD>/<HHMM an hour on> and stop.",
         cut(merged)
     );
     [
         slug,
-        format!("at:{at}"),
+        gate,
         format!("tests.yml on {base} once Actions is back (held to {at})"),
         format!("check(ci): run tests.yml on {base} for {pr_ref}, merged past the gate in a GitHub outage"),
         detail,
@@ -586,7 +587,7 @@ pub(super) fn plan(pr: &str) -> String {
         &given
     };
     format!(
-        "outage: instead of checks: provider-status --json GitHub (an open incident on {}), gh api repos/<owner>/<repo>/rulesets/<id> --jq .current_user_can_bypass (always or pull_requests_only), no check or run on a head on the remote {quiet}s or more (git reflog), the {REPO_FILE} pick for {tiers} (no whole tier, nothing past integ); then on the first of {workers} whose docker answers and that has a checkout (outage-probe): fleet-host-run <worker> timeout {limit} agent-land store outage-worker --slug <owner>/<repo> --pr {pr} --head <head> --base-sha <base sha> --files \"<picked files>\" -- <its checkouts>  (the merge commit, the {REPO_FILE} checks and picked files), then git fetch: a moved base refuses; before the merge the body gets \"{MARK}GitHub: <incident>, <worker>, <n> tests\", and after it agent-queue add --slug outage-ci-{pr}-<repo> --tags at:<+{RECHECK_S}s> runs tests.yml on <base> once Actions is back",
+        "outage: instead of checks: provider-status --json GitHub (an open incident on {}), gh api repos/<owner>/<repo>/rulesets/<id> --jq .current_user_can_bypass (always or pull_requests_only), no check or run on a head on the remote {quiet}s or more (git reflog), the {REPO_FILE} pick for {tiers} (no whole tier, nothing past integ); then on the first of {workers} whose docker answers and that has a checkout (outage-probe): fleet-host-run <worker> timeout {limit} agent-land store outage-worker --slug <owner>/<repo> --pr {pr} --head <head> --base-sha <base sha> --files \"<picked files>\" -- <its checkouts>  (the merge commit, the {REPO_FILE} checks and picked files), then git fetch: a moved base refuses; before the merge the body gets \"{MARK}GitHub: <incident>, <worker>, <n> tests\", and after it agent-queue add --slug outage-ci-{pr}-<repo> --tags at/<+{RECHECK_S}s> runs tests.yml on <base> once Actions is back",
         COMPONENTS.join(" or "),
         tiers = TIERS.join("|"),
     )

@@ -8,7 +8,7 @@ load 'common'
 @test "list --state queued is only what can start; a dated job and a held red wait under held, and the job is due on its date" {
   "$AQ" add --project game --slug live --running "a" >/dev/null
   "$AQ" add --project game --slug free "b" >/dev/null
-  legacy dated $'mode: job\nrun: game-build all beta\norigin: board:game:g1\ntags: at:2099-01-02T09:00' --project game "c"
+  legacy dated $'mode: job\nrun: game-build all beta\norigin: board:game:g1\ntags: at/2099-01-02/0900' --project game "c"
   legacy stuck $'tags: red cause:abc12345\nafter: live' --project game "d"
   slugs() { "$AQ" list --json --state "$1" | jq -r .slug | sort | xargs; }
   assert_equal "$(slugs queued)" free
@@ -63,19 +63,19 @@ load 'common'
   assert_success
   assert_output "second: queued -> running"
   # A tag gate holds a start the same way, and a resume from review reads no gate.
-  legacy clock "tags: at:13:00" --project game "c"
+  legacy clock "tags: at/1300" --project game "c"
   run "$AQ" move clock running
   assert_failure
-  assert_output --partial "clock waits on at:13:00, so it cannot start"
+  assert_output --partial "clock waits on at/1300, so it cannot start"
   AGENT_QUEUE_NOW=13:00 run "$AQ" move clock running
   assert_success
   "$AQ" move clock review
-  "$AQ" set clock "tags=at:23:00"
+  "$AQ" set clock "tags=at/2300"
   run "$AQ" move clock running
   assert_success
   # A queued item that records a session is fleet-dispatch start's launch, judged before it: the move
   # records it whatever the hold reads now.
-  legacy late "tags: at:23:00" --project game "d"
+  legacy late "tags: at/2300" --project game "d"
   "$AQ" set late session=game-agent-3
   run "$AQ" move late running
   assert_success
@@ -331,12 +331,12 @@ EOF
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
   ask() { printf 'id: %s\nstatus: %s\nanswer: %s\nanswered_by: %s\n' "$1" "$2" "${3:-}" "${4:-}" > "$AGENT_ASK_ROOT/game/$1.md"; }
   # add refuses a malformed tag and an id no ask file has, so the gate is never silently open or shut.
-  for t in "ask:" "ask:../x" "ask:a1=" "ask:a1"; do
+  for t in "ask/" "ask/../x" "ask/a1/" "ask/a1"; do
     run "$AQ" add --project game --slug nope --tags "$t" "x"
     assert_failure
   done
   ask a1 pending
-  legacy money "tags: ask:a1=a" --project game "go live"
+  legacy money "tags: ask/a1/a" --project game "go live"
   run "$AQ" next --json
   assert_failure
   run "$AQ" next --json
@@ -355,7 +355,7 @@ EOF
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = money ]
   ask a2 pending
-  legacy any "tags: ask:a2" --project game --priority urgent "any answer"
+  legacy any "tags: ask/a2" --project game --priority urgent "any answer"
   ask a2 answered 'whatever'
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = any ]
@@ -368,7 +368,7 @@ EOF
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
   ask() { printf 'id: %s\nstatus: %s\nanswer: %s\nanswered_by: %s\noptions: a|b|c\n' "$1" "$2" "${3:-}" "${4:-}" > "$AGENT_ASK_ROOT/game/$1.md"; }
   ask o1 pending
-  run "$AQ" add --project game --slug bare --tags "ask:o1" "x"
+  run "$AQ" add --project game --slug bare --tags "ask/o1" "x"
   assert_failure
   assert_output --partial 'that ask offers a,b,c'
   # A board gate naming no option (a decision sheet's line) is the human's while the ask is
@@ -377,10 +377,10 @@ EOF
   assert_equal "$(jq -r .state <<<"$output")" pending
   run "$AQ" gate --json ask/o1/lien
   assert_equal "$(jq -r .state <<<"$output")" dead
-  run "$AQ" add --project game --slug typo --tags "ask:o1=line" "x"
+  run "$AQ" add --project game --slug typo --tags "ask/o1/line" "x"
   assert_failure
   assert_output --partial 'that ask offers a,b,c'
-  legacy go "tags: ask:o1=a+b" --project game "go"
+  legacy go "tags: ask/o1/a/b" --project game "go"
   # Negative control: an option the tag does not list holds, and says so for row-state (and starved) to read.
   ask o1 answered 'c' human
   run "$AQ" next --json
@@ -445,16 +445,16 @@ EOF
 @test "ask-holds lists each active item held on an ask, as list --json's tags have them" {
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
   for i in h1 h2; do printf 'id: %s\nstatus: pending\noptions: a|b\n' "$i" > "$AGENT_ASK_ROOT/game/$i.md"; done
-  legacy one "tags: ui ask:h1=a+b" --project game "one"
-  legacy two "tags: ask:h1=a ask:h2=b" --project game "two"
+  legacy one "tags: ui ask/h1/a/b" --project game "one"
+  legacy two "tags: ask/h1/a ask/h2/b" --project game "two"
   "$AQ" add --project game --slug free "no ask"
-  legacy gone "tags: ask:h2=a" --project game "gone"
+  legacy gone "tags: ask/h2/a" --project game "gone"
   "$AQ" drop gone >/dev/null
   run "$AQ" ask-holds
   assert_success
   assert_equal "$(sort <<<"$output")" "$(printf 'one\th1\ta+b\ntwo\th1\ta\ntwo\th2\tb')"
   assert_equal "$(sort <<<"$output")" "$("$AQ" list --json | jq -r '.slug as $s | (.tags // "") | split(" ")[]
-    | select(startswith("ask:")) | .[4:] | [$s, split("=")[0], (split("=")[1] // "")] | @tsv' | sort)"
+    | select(startswith("ask/")) | .[4:] | split("/") | [$s, .[0], (.[1:] | join("+"))] | @tsv' | sort)"
   run "$AQ" ask-holds h2
   assert_output "$(printf 'two\th2\tb')"
   run "$AQ" ask-holds nope
@@ -465,17 +465,17 @@ EOF
 @test "an ask: tag refuses an option the ask does not offer, which could never match an answer" {
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
   printf 'id: o2\nstatus: pending\noptions: go|stop-burst+do-bridge|steps done, verify it\n' > "$AGENT_ASK_ROOT/game/o2.md"
-  for t in ask:o2=goo ask:o2=go+ ask:o2=go++steps ask:o2=do-bridge; do
+  for t in ask/o2/goo ask/o2/go//steps ask/o2/do-bridge; do
     run "$AQ" add --project game --slug nope --tags "$t" "x"
     assert_failure; assert_output --partial 'that ask offers go,stop-burst+do-bridge,steps done, verify it'
   done
   # Negative controls: a real option in any case, a slug holding a +, and a multi-word option by its first word.
-  legacy one "tags: ask:o2=GO" --project game "x"
-  legacy two "tags: ask:o2=stop-burst+do-bridge+go" --project game "x"
-  legacy three "tags: ask:o2=steps" --project game "x"
+  legacy one "tags: ask/o2/GO" --project game "x"
+  legacy two "tags: ask/o2/stop-burst+do-bridge/go" --project game "x"
+  legacy three "tags: ask/o2/steps" --project game "x"
   # An ask with no options has nothing to check a name against.
   printf 'id: o3\nstatus: pending\n' > "$AGENT_ASK_ROOT/game/o3.md"
-  legacy four "tags: ask:o3=anything" --project game "x"
+  legacy four "tags: ask/o3/anything" --project game "x"
 }
 
 @test "add and set tags= refuse an ask that can never release the item: cancelled, another option" {
@@ -484,21 +484,21 @@ EOF
   ask dead cancelled
   ask judged answered a judge
   ask other answered 'b, stay' human
-  for t in ask:dead ask:other=a; do
+  for t in ask/dead ask/other/a; do
     run "$AQ" add --project game --slug nope --tags "$t" "x"
     assert_failure; assert_output --partial 'can never release it'
   done
   # Negative control: a pending ask, and the human's answer naming that option, are accepted.
   ask live pending
-  legacy p3 "tags: tier3 ask:live=a" --project game "go live"
+  legacy p3 "tags: tier3 ask/live/a" --project game "go live"
   ask yes answered 'a' human
-  legacy p4 "tags: ask:yes=a" --project game "the next"
+  legacy p4 "tags: ask/yes/a" --project game "the next"
   # The judge's answer naming that option releases it too, so it is accepted.
-  legacy p5 "tags: ask:judged=a" --project game "the judged next"
+  legacy p5 "tags: ask/judged/a" --project game "the judged next"
   # Re-pointing an item off a dead ask goes through set, which checks the same way.
-  run "$AQ" set p3 tags="tier3 ask:dead"
+  run "$AQ" set p3 tags="tier3 ask/dead"
   assert_failure; assert_output --partial 'can never release it (cancelled)'
-  "$AQ" set p3 tags="tier3 ask:yes=a"
+  "$AQ" set p3 tags="tier3 ask/yes/a"
 }
 
 @test "a needs:cluster tag is accepted on add and on set tags=, and any other needs: word is refused (ar-5944)" {
@@ -523,11 +523,13 @@ EOF
   assert_success
   run bash -c "'$AQ' show bg-a --json | jq -r .tags"
   assert_output "at/2099-11-30/0900 rbw/infra/key pr/o/r/7 size/s"
-  # The colon spelling is still taken, and stored in the board one.
+  # The colon spelling is retired (ar-12177): refused, each kind with the form to write.
   run "$AQ" add --project game --slug bg-b --tags "at:2099-11-30T09:00 pr:o/r#7 hold:gpu" "x"
-  assert_success
-  run bash -c "'$AQ' show bg-b --json | jq -r .tags"
-  assert_output "at/2099-11-30/0900 pr/o/r/7 hold/gpu"
+  assert_failure; assert_output --partial "at:2099-11-30T09:00 is the retired colon spelling of a gate, which nothing reads: write at/HHMM or at/YYYY-MM-DD/HHMM"
+  run "$AQ" add --project game --slug bg-b --tags "pr:o/r#7" "x"
+  assert_failure; assert_output --partial "write pr/<owner>/<repo>/<N>"
+  run "$AQ" add --project game --slug bg-b --tags "hold:gpu" "x"
+  assert_failure; assert_output --partial "write hold/<resource>"
   run "$AQ" add --project game --slug bg-f --tags "nightly/repo/2026-11-30" "x"
   assert_failure; assert_output --partial "which an item carries as at/2026-11-30/0000,nightly/repo"
   run "$AQ" add --project game --slug bg-g --tags "ask/" "x"
@@ -539,25 +541,31 @@ EOF
   run "$AQ" add --project game --slug bg-c "x"
   assert_success
   run "$AQ" set bg-c tags="at:09:00 size/s"
+  assert_failure; assert_output --partial "at:09:00 is the retired colon spelling of a gate, which nothing reads"
+  run "$AQ" set bg-c tags="at/0900 size/s"
   assert_success
   run bash -c "'$AQ' show bg-c --json | jq -r .tags"
   assert_output "at/0900 size/s"
-  # An item written before, in either spelling, holds on the same time.
+  # An item written before, in the board spelling, holds on that time; one in the colon spelling reads as no gate (negative control).
   legacy bg-d "tags: at:2099-11-30T09:00" --project game "d"
   legacy bg-i "tags: at/2099-11-30/0900" --project game "i"
-  run bash -c "'$AQ' show bg-d --json | jq -r .hold"
-  assert_output "at:2099-11-30T09:00"
+  run bash -c "'$AQ' show bg-d --json | jq -r '.hold // \"none\"'"
+  assert_output "none"
   run bash -c "'$AQ' show bg-i --json | jq -r .hold"
   assert_output "at/2099-11-30/0900"
 }
 
 @test "a hold: tag holds an item while agent-hold holds that resource, whoever asks (ar-613)" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
-  for t in "hold:" "hold:../x" "hold:a/b" "hold:.."; do
+  for t in "hold/" "hold/../x" "hold/a/b" "hold/.."; do
     run "$AQ" add --project game --slug nope --tags "$t" "x"
-    assert_failure; assert_output --partial "hold/<resource>"
+    assert_failure
   done
-  legacy forms "tags: hold:mac-desktop" --project game "fill the store forms"
+  run "$AQ" add --project game --slug nope --tags "hold/.." "x"
+  assert_failure; assert_output --partial "hold/<resource>"
+  run "$AQ" add --project game --slug nope --tags "hold:gpu" "x"
+  assert_failure; assert_output --partial "retired colon spelling of a gate, which nothing reads: write hold/<resource>"
+  legacy forms "tags: hold/mac-desktop" --project game "fill the store forms"
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = forms ]
   # A claim by another session holds it, and so does one by the asker: the item's own session is not the claimer.
@@ -565,7 +573,7 @@ EOF
   run "$AQ" next --json
   assert_failure
   run "$AQ" list --state queued,held
-  assert_output --partial "hold:mac-desktop (since"
+  assert_output --partial "hold/mac-desktop (since"
   assert_output --partial "by unity-agent-6: steam forms)"
   run env TMUX=x "$AQ" next --json
   assert_failure
@@ -575,8 +583,8 @@ EOF
   assert_failure
   cd "$SANDBOX"
   # set tags= is checked like add.
-  run "$AQ" set forms "tags=hold:a/b"
-  assert_failure; assert_output --partial "hold/<resource>"
+  run "$AQ" set forms "tags=hold/a/b"
+  assert_failure; assert_output --partial "hold/a/b"
   "$REPO_ROOT/.local/bin/agent-hold" release mac-desktop --by unity-agent-6 >/dev/null
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = forms ]
@@ -591,29 +599,33 @@ EOF
   # Each read below sees a changed rbw, so none answers from the listing's TTL file (ar-9143).
   export AGENT_QUEUE_PR_TTL=0
   printf 'trading\tkalshi-key\nother\tmanifold-key\n' > "$SANDBOX/rbw.list"
-  for t in "rbw:" "rbw:trading" "rbw:trading/" "rbw:/"; do
+  for t in "rbw/" "rbw/trading" "rbw/trading/" "rbw//"; do
     run "$AQ" add --project game --slug nope --tags "$t" "x"
-    assert_failure; assert_output --partial "rbw/<folder>/<name>"
+    assert_failure
   done
-  legacy deploy-key "tags: rbw:trading/manifold-key" --project game "deploy the manifold key"
+  run "$AQ" add --project game --slug nope --tags "rbw/trading/" "x"
+  assert_failure; assert_output --partial "rbw/<folder>/<name>"
+  run "$AQ" add --project game --slug nope --tags "rbw:trading/manifold-key" "x"
+  assert_failure; assert_output --partial "retired colon spelling of a gate, which nothing reads: write rbw/<folder>/<name>"
+  legacy deploy-key "tags: rbw/trading/manifold-key" --project game "deploy the manifold key"
   # Same name in another folder, and a prefix of a listed name, do not release it.
   run "$AQ" next --json
   assert_failure
   run "$AQ" list --state queued,held
-  assert_output --partial "rbw:trading/manifold-key (not in rbw yet)"
+  assert_output --partial "rbw/trading/manifold-key (not in rbw yet)"
   printf 'trading\tmanifold-key-old\n' >> "$SANDBOX/rbw.list"
   run "$AQ" next --json
   assert_failure
   printf 'trading\tmanifold-key\n' >> "$SANDBOX/rbw.list"
   : > "$SANDBOX/rbw.locked"
   run "$AQ" list --state queued,held
-  assert_output --partial "rbw:trading/manifold-key (rbw locked or missing)"
+  assert_output --partial "rbw/trading/manifold-key (rbw locked or missing)"
   run env AGENT_QUEUE_RBW="$SANDBOX/no-such-rbw" "$AQ" next --json
   assert_failure
   rm "$SANDBOX/rbw.locked"
   mv "$SANDBOX/rbw.list" "$SANDBOX/rbw.list.ok"   # list fails while unlocked
   run "$AQ" list --state queued,held
-  assert_output --partial "rbw:trading/manifold-key (rbw list failed)"
+  assert_output --partial "rbw/trading/manifold-key (rbw list failed)"
   mv "$SANDBOX/rbw.list.ok" "$SANDBOX/rbw.list"
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = deploy-key ]
@@ -621,8 +633,8 @@ EOF
   # holds before the lock, and a move back to queued reads none (the item waits there held), so an
   # rbw-agent rbw starts never holds the lock for good.
   [ ! -e "$SANDBOX/rbw.underlock" ]
-  "$AQ" add --project game --slug held --tags "rbw:trading/no-such-key" "held" >/dev/null
-  "$AQ" add --project game --running --slug first --tags "rbw:trading/no-such-key" "first" >/dev/null
+  "$AQ" add --project game --slug held --tags "rbw/trading/no-such-key" "held" >/dev/null
+  "$AQ" add --project game --running --slug first --tags "rbw/trading/no-such-key" "first" >/dev/null
   "$AQ" move first queued >/dev/null
   assert_equal "$("$AQ" list --state queued,held --json | jq -r 'select(.slug == "first") | .hold')" "rbw/trading/no-such-key (not in rbw yet)"
   [ -s "$SANDBOX/rbw.calls" ]
@@ -691,19 +703,19 @@ EOF
     ask/a1/a ask/a2/a ask/a3 ask/a3/a pr/o/r/7 size/s
   assert_failure 3
   st() { jq -r --arg t "$1" 'select(.tag == $t) | "\(.state)|\(.why)|\(.queue)"' <<<"$output"; }
-  [ "$(st rbw/infra/x)" = "clear||rbw:infra/x" ]
-  [ "$(st rbw/infra/y)" = "pending|rbw infra/y (not in rbw yet)|rbw:infra/y" ]
-  [ "$(st at/1100)" = "clear||at:11:00" ]
-  [ "$(st at/1300)" = "pending|at 13:00|at:13:00" ]
+  [ "$(st rbw/infra/x)" = "clear||rbw/infra/x" ]
+  [ "$(st rbw/infra/y)" = "pending|rbw infra/y (not in rbw yet)|rbw/infra/y" ]
+  [ "$(st at/1100)" = "clear||at/1100" ]
+  [ "$(st at/1300)" = "pending|at 13:00|at/1300" ]
   [[ "$(st at/2599)" == dead"|"*"a time tag is at/HHMM"* ]]
-  [ "$(st at/2026-01-02/0900)" = "clear||at:2026-01-02T09:00" ]
-  [[ "$(st ask/a1/a)" == "pending|ask a1=a (pending)|ask:a1=a" ]]
+  [ "$(st at/2026-01-02/0900)" = "clear||at/2026-01-02/0900" ]
+  [[ "$(st ask/a1/a)" == "pending|ask a1=a (pending)|ask/a1/a" ]]
   # A judge's answer releases the gate like the human's.
-  [ "$(st ask/a2/a)" = "clear||ask:a2=a" ]
+  [ "$(st ask/a2/a)" = "clear||ask/a2/a" ]
   # No option named on an ask that offers some: every option releases it.
-  [ "$(st ask/a3)" = "clear||ask:a3=a+b" ]
+  [ "$(st ask/a3)" = "clear||ask/a3/a/b" ]
   [[ "$(st ask/a3/a)" == dead"|"*"answered b"* ]]
-  [ "$(st pr/o/r/7)" = "clear||pr:o/r#7" ]
+  [ "$(st pr/o/r/7)" = "clear||pr/o/r/7" ]
   [ "$(st size/s)" = "none||" ]
   # Three rbw tags, one list.
   [ "$(grep -c '^rbw list' "$SANDBOX/rbw.calls")" = 1 ]
@@ -816,7 +828,7 @@ EOF
   assert_failure 3
   [ "$(jq -sr 'map(select(.row == null) | "\(.tag)|\(.state)") | join(" ")' <<<"$output")" = "hold/critical|pending" ]
   [ "$(jq -sr 'map(select(.row != null) | "\(.row)|\(.state)|\(.queue)") | sort | join(" ")' <<<"$output")" = \
-    "ar-1|clear|hold:critical ar-2|clear|hold:critical ar-3|clear|hold:critical" ]
+    "ar-1|clear|hold/critical ar-2|clear|hold/critical ar-3|clear|hold/critical" ]
   [[ "$(jq -sr 'map(select(.row == "ar-2")) | .[0].why' <<<"$output")" == "granted ar-50 by the critical hold" ]]
   # Text names the row a grant clears; no grant, no row line.
   run "$AQ" gate --all
@@ -829,8 +841,8 @@ EOF
 
 @test "a queued hold: item starts when its row, epic or plan is granted; an ungranted one stays held (ar-5237)" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
-  legacy forms "tags: hold:critical" --project game "fill the store forms"
-  legacy other "tags: hold:critical" --project game "other work"
+  legacy forms "tags: hold/critical" --project game "fill the store forms"
+  legacy other "tags: hold/critical" --project game "other work"
   "$REPO_ROOT/.local/bin/agent-hold" set critical --kind resource --by coordinator "lockdown" >/dev/null
   run "$AQ" next --json
   assert_failure
@@ -838,7 +850,7 @@ EOF
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = forms ]
   run "$AQ" list --state queued,held
-  assert_output --partial "hold:critical (since"
+  assert_output --partial "hold/critical (since"
 }
 
 @test "gate names the fix for a dead after/: a date or time is an at/ gate, a queue item's slug is its row (ar-4471)" {
@@ -872,11 +884,11 @@ EOF
   # gh stub: the state for PR N is the file $SANDBOX/pr-N; every call is logged.
   gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; cat \"$SANDBOX/pr-\$3\""
   echo OPEN > "$SANDBOX/pr-7"; echo OPEN > "$SANDBOX/pr-8"
-  legacy blocked "tags: pr:Org/game#7" --project game --priority urgent "a"
+  legacy blocked "tags: pr/Org/game/7" --project game --priority urgent "a"
   "$AQ" add --project game --slug base "b"
-  legacy both "after: base\ntags: pr:Org/game#8" --project game --priority urgent "c"
+  legacy both "after: base\ntags: pr/Org/game/8" --project game --priority urgent "c"
   run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"blocked\") | .hold'"
-  assert_output "pr:Org/game#7 not merged"
+  assert_output "pr/Org/game/7 not merged"
   [ "$("$AQ" next --json | jq -r .slug)" = base ]
   echo MERGED > "$SANDBOX/pr-7"; echo MERGED > "$SANDBOX/pr-8"
   AGENT_QUEUE_PR_TTL=0 run "$AQ" next --json
@@ -886,16 +898,18 @@ EOF
   # A merged PR is cached for good: once more with gh failing makes no difference.
   gh_script 'exit 1'
   [ "$("$AQ" next --json | jq -r .slug)" = blocked ]
-  run "$AQ" add --project game --tags "pr:1653" "x"
-  assert_failure; assert_output --partial "pr/<owner>/<repo>/<N>"
+  run "$AQ" add --project game --tags "pr/1653" "x"
+  assert_failure; assert_output --partial "which an item does not read"
+  run "$AQ" add --project game --tags "pr:Org/game#7" "x"
+  assert_failure; assert_output --partial "retired colon spelling of a gate, which nothing reads: write pr/<owner>/<repo>/<N>"
 }
 
 @test "a pr: tag holds while gh cannot read the PR" {
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   gh_script 'exit 1'
-  legacy blocked "tags: pr:Org/game#9" --project game "a"
+  legacy blocked "tags: pr/Org/game/9" --project game "a"
   run bash -c "'$AQ' list --json | jq -r '.hold'"
-  assert_output "pr:Org/game#9 not merged"
+  assert_output "pr/Org/game/9 not merged"
 }
 
 # 2026-11-14: the pr: holds on home-config PRs asked gh, which sees only the GitHub mirror, on every
@@ -911,9 +925,9 @@ EOF
   chmod +x "$SANDBOX/bin/rbw-fj" "$SANDBOX/bin/curl-fj"
   export SO_CURL=curl-fj SO_RBW=rbw-fj SO_FORGEJO_HOSTS=git.example.test
   echo '{"number": 5, "state": "open", "merged": false, "head": {"sha": "h1"}}' > "$SANDBOX/fj.pr"
-  legacy blocked "tags: pr:kblack0610/game#5" --project game "a"
+  legacy blocked "tags: pr/kblack0610/game/5" --project game "a"
   run bash -c "'$AQ' list --json | jq -r '.hold'"
-  assert_output "pr:kblack0610/game#5 not merged"
+  assert_output "pr/kblack0610/game/5 not merged"
   # Read, not failed: a failed read would cache an empty state.
   [ "$(cat "$SANDBOX/pr-cache/kblack0610_game_5")" = OPEN ] || fail "open PR read as '$(cat "$SANDBOX/pr-cache/kblack0610_game_5")'"
   echo '{"number": 5, "state": "closed", "merged": true, "merge_commit_sha": "m1", "head": {"sha": "h1"}}' > "$SANDBOX/fj.pr"
@@ -937,9 +951,9 @@ EOF
   export SO_CURL=curl-fj SO_RBW=rbw-fj SO_FORGEJO_HOSTS=git.example.test
   echo '{"number": 5, "state": "closed", "merged": true, "merge_commit_sha": "m1", "head": {"sha": "h1"}}' > "$SANDBOX/fj.pr"
   mkdir -p "$SANDBOX/pr-cache"; echo OPEN > "$SANDBOX/pr-cache/kblack0610_game_5"
-  legacy held "tags: pr:kblack0610/game#5" --project game "a"
+  legacy held "tags: pr/kblack0610/game/5" --project game "a"
   run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"held\") | .hold'"
-  assert_output "pr:kblack0610/game#5 not merged"
+  assert_output "pr/kblack0610/game/5 not merged"
   [ ! -e "$SANDBOX/fj.urls" ] || fail "a hold asked Forgejo inside the TTL"
   "$AQ" add --project game --running --slug lb "fix(game): lb" >/dev/null
   run "$AQ" move lb done --status ok --end landed_by_other --why "landed by kblack0610/game#5: it did this"
@@ -953,9 +967,9 @@ EOF
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; if [ \"\$2\" = list ]; then cat \"$SANDBOX/open\"; else cat \"$SANDBOX/pr-\$3\"; fi"
   printf '7\n' > "$SANDBOX/open"; echo MERGED > "$SANDBOX/pr-7"
-  legacy held "tags: pr:Org/game#7" --project game "a"
+  legacy held "tags: pr/Org/game/7" --project game "a"
   run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"held\") | .hold'"
-  assert_output "pr:Org/game#7 not merged"
+  assert_output "pr/Org/game/7 not merged"
   ! grep -q '^gh pr view' "$SANDBOX/gh.log" || fail "a hold viewed a PR its open list answers"
   "$AQ" add --project game --from human --slug mine "the human's phase" >/dev/null
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by Org/game#7 --why "its P3 did the change"
@@ -967,7 +981,7 @@ EOF
 @test "a pr: read that fails is cached for the TTL, so a pass of lists costs one list and one view (negative control: TTL 0 asks again)" {
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; exit 1"
-  legacy blocked "tags: pr:Org/game#9" --project game "a"
+  legacy blocked "tags: pr/Org/game/9" --project game "a"
   for _ in 1 2 3; do "$AQ" list --json >/dev/null; done
   assert_equal "$(grep -c '^gh pr list' "$SANDBOX/gh.log")|$(grep -c '^gh pr view' "$SANDBOX/gh.log")" "1|1"
   AGENT_QUEUE_PR_TTL=0 "$AQ" list --json >/dev/null
@@ -981,13 +995,13 @@ EOF
   gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; if [ \"\$2\" = list ]; then cat \"$SANDBOX/open\"; else cat \"$SANDBOX/pr-\$3\"; fi"
   printf '%s\n' 1 2 3 4 5 > "$SANDBOX/open"
   echo MERGED > "$SANDBOX/pr-6"
-  for n in 1 2 3 4 5 6; do legacy "p$n" "tags: pr:Org/game#$n" --project game "p$n"; done
+  for n in 1 2 3 4 5 6; do legacy "p$n" "tags: pr/Org/game/$n" --project game "p$n"; done
   run bash -c "'$AQ' list --json | jq -r '\"\(.slug) \(.hold // \"\")\"' | sort"
-  assert_output "p1 pr:Org/game#1 not merged
-p2 pr:Org/game#2 not merged
-p3 pr:Org/game#3 not merged
-p4 pr:Org/game#4 not merged
-p5 pr:Org/game#5 not merged
+  assert_output "p1 pr/Org/game/1 not merged
+p2 pr/Org/game/2 not merged
+p3 pr/Org/game/3 not merged
+p4 pr/Org/game/4 not merged
+p5 pr/Org/game/5 not merged
 p6 "
   assert_equal "$(grep -c '^gh pr list -R Org/game --state open' "$SANDBOX/gh.log")" 1
   assert_equal "$(grep '^gh pr view' "$SANDBOX/gh.log" | cut -d' ' -f1-4)" "gh pr view 6"
@@ -1010,13 +1024,13 @@ p6 "
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   mkfifo "$SANDBOX/go"
   gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; if [ \"\$2\" = list ]; then read -r _ < \"$SANDBOX/go\"; echo 2; else echo MERGED; fi"
-  legacy held "tags: pr:Org/game#1" --project game "a"
+  legacy held "tags: pr/Org/game/1" --project game "a"
   mkdir -p "$AGENT_QUEUE_PR_CACHE"; echo 1 > "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
   touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
   # the gh list blocks on the fifo: only a read that does not wait on it can return
   run "$AQ" list --json --cached
   assert_success
-  [[ "$output" == *"pr:Org/game#1 not merged"* ]] || fail "the stale list did not answer: $output"
+  [[ "$output" == *"pr/Org/game/1 not merged"* ]] || fail "the stale list did not answer: $output"
   # the refresh runs behind the read: release gh, then wait on the lock it holds
   echo go > "$SANDBOX/go"
   flock "$AGENT_QUEUE_PR_CACHE/_open_Org_game.lock" true
@@ -1033,7 +1047,7 @@ p6 "
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   mkfifo "$SANDBOX/go"
   gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; [ \"\$2\" != list ] || { read -r _ < \"$SANDBOX/go\"; exit 1; }; echo MERGED"
-  legacy held "tags: pr:Org/game#1" --project game "a"
+  legacy held "tags: pr/Org/game/1" --project game "a"
   mkdir -p "$AGENT_QUEUE_PR_CACHE"; echo 1 > "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
   touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
   "$AQ" list --json --cached >/dev/null
@@ -1072,32 +1086,32 @@ nrun() {
 
 @test "a nightly: tag holds while the night set's runs go, and releases when they finish" {
   export TZ=America/Los_Angeles SCHEDULES_STATE="$SANDBOX/schedules.json" SCHEDULES_RUNS_LEDGER="$SANDBOX/runs.jsonl"
-  legacy triage "tags: nightly:game" --project game --priority urgent "a"
+  legacy triage "tags: nightly/game" --project game --priority urgent "a"
   "$AQ" add --project game --slug other "b"
   # No state file yet: held, never released on a guess.
   AGENT_QUEUE_NOW=2026-11-06T05:00 run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"triage\") | .hold'"
-  assert_output "nightly:game (no schedules state)"
+  assert_output "nightly/game (no schedules state)"
   nstate 2026-11-06T12:55:00Z
   nrun 1 2026-11-06T06:00:00Z in_progress
   AGENT_QUEUE_NOW=2026-11-06T05:00 run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"triage\") | .hold'"
-  assert_output "nightly:game (test.yml running)"
+  assert_output "nightly/game (test.yml running)"
   [ "$(AGENT_QUEUE_NOW=2026-11-06T05:00 "$AQ" next --json | jq -r .slug)" = other ]
   nstate 2026-11-06T14:05:00Z
   nrun 1 2026-11-06T06:00:00Z completed
   [ "$(AGENT_QUEUE_NOW=2026-11-06T06:10 "$AQ" next --json | jq -r .slug)" = triage ]
   # The same finished file read 40 minutes later is stale, and holds.
   AGENT_QUEUE_NOW=2026-11-06T06:50 run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"triage\") | .hold'"
-  assert_output --partial "nightly:game (schedules state for game stale"
+  assert_output --partial "nightly/game (schedules state for game stale"
   AGENT_QUEUE_NOW=2026-11-06T06:50 run bash -c "'$AQ' stats --json | jq -c .sitting.held_by"
   assert_output '{"nightly":1}'
-  run "$AQ" add --project game --tags "nightly:Org/game" "x"
+  run "$AQ" add --project game --tags "nightly/Org/game" "x"
   assert_failure; assert_output --partial "nightly/<repo>"
 }
 
-# ar-1585: a nightly:unity-core-playground hold printed "drop-closed-gates.yml due HH:MM" all day.
+# ar-1585: a nightly/unity-core-playground hold printed "drop-closed-gates.yml due HH:MM" all day.
 @test "a nightly: hold releases once the night member finished while drop-closed-gates.yml still has runs due" {
   export TZ=America/Los_Angeles SCHEDULES_STATE="$SANDBOX/schedules.json" SCHEDULES_RUNS_LEDGER="$SANDBOX/runs.jsonl"
-  legacy day "tags: nightly:game" --project game "a"
+  legacy day "tags: nightly/game" --project game "a"
   nstate 2026-11-06T21:55:00Z
   nrun 1 2026-11-06T06:00:00Z completed
   [ "$(AGENT_QUEUE_NOW=2026-11-06T14:00 "$AQ" next --json | jq -r .slug)" = day ]
@@ -1105,18 +1119,18 @@ nrun() {
   nrun 1 2026-11-06T06:00:00Z in_progress
   nstate 2026-11-06T17:55:00Z
   AGENT_QUEUE_NOW=2026-11-06T09:59 run bash -c "'$AQ' list --json | jq -r '.hold'"
-  assert_output "nightly:game (test.yml running)"
+  assert_output "nightly/game (test.yml running)"
   [ -z "$(AGENT_QUEUE_NOW=2026-11-06T09:59 "$AQ" next --json)" ] || fail "a running night released its hold"
 }
 
 @test "a nightly: hold on a repo with no night set holds and names it, never judging its crons" {
   export TZ=America/Los_Angeles SCHEDULES_STATE="$SANDBOX/schedules.json" SCHEDULES_RUNS_LEDGER="$SANDBOX/runs.jsonl"
-  legacy bare "tags: nightly:game" --project game "a"
+  legacy bare "tags: nightly/game" --project game "a"
   nstate 2026-11-06T21:55:00Z
   jq '.repos[0] |= (del(.night) | .night_absent = "2026-11-06T00:00:00Z")' "$SCHEDULES_STATE" > "$SCHEDULES_STATE.x" && mv "$SCHEDULES_STATE.x" "$SCHEDULES_STATE"
   nrun 1 2026-11-06T06:00:00Z completed
   AGENT_QUEUE_NOW=2026-11-06T14:00 run bash -c "'$AQ' list --json | jq -r '.hold'"
-  assert_output "nightly:game (no night set for game (no config/ci/nightly.json))"
+  assert_output "nightly/game (no night set for game (no config/ci/nightly.json))"
   [ -z "$(AGENT_QUEUE_NOW=2026-11-06T14:00 "$AQ" next --json)" ] || fail "no night set released the hold"
 }
 
@@ -1124,11 +1138,11 @@ nrun() {
   export TZ=America/Los_Angeles SCHEDULES_STATE="$SANDBOX/schedules.json" SCHEDULES_RUNS_LEDGER="$SANDBOX/runs.jsonl"
   nstate 2026-11-07T09:05:00Z
   nrun 1 2026-11-06T06:00:00Z completed
-  legacy validate "tags: at:2026-11-07T00:00 nightly:game" --project game "a"
+  legacy validate "tags: at/2026-11-07/0000 nightly/game" --project game "a"
   AGENT_QUEUE_NOW=2026-11-06T09:00 run bash -c "'$AQ' list --json | jq -r '.hold'"
-  assert_output "at:2026-11-07T00:00"
+  assert_output "at/2026-11-07/0000"
   AGENT_QUEUE_NOW=2026-11-07T01:00 run bash -c "'$AQ' list --json | jq -r '.hold'"
-  assert_output "nightly:game (test.yml not started)"
+  assert_output "nightly/game (test.yml not started)"
 }
 
 @test "a nightly: hold with a dated at: stays released after midnight once that night's 22:00 pass finished" {
@@ -1137,13 +1151,13 @@ nrun() {
   nstate 2026-11-09T16:15:00Z
   nrun 1 2026-11-09T06:00:00Z completed
   nrun 2 2026-11-09T16:00:00Z in_progress
-  legacy validate "tags: at:2026-11-08T00:00 nightly:game" --project game "a"
+  legacy validate "tags: at/2026-11-08/0000 nightly/game" --project game "a"
   [ "$(AGENT_QUEUE_NOW=2026-11-09T08:20 "$AQ" next --json | jq -r .slug)" = validate ]
   # NEGATIVE CONTROL: with no at: date the same hold reads the newest full run, which is going.
   "$AQ" drop validate
-  legacy today "tags: nightly:game" --project game "b"
+  legacy today "tags: nightly/game" --project game "b"
   AGENT_QUEUE_NOW=2026-11-09T08:20 run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"today\") | .hold'"
-  assert_output "nightly:game (test.yml running)"
+  assert_output "nightly/game (test.yml running)"
 }
 
 @test "a session's held add and --plan's later phases file gated board rows; dispatch's add, a set of tags= or after= and a move back to queued leave the item held in queued/ (ar-10197, ar-10518)" {
@@ -1151,13 +1165,13 @@ nrun() {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   echo 1 > "$NOTES_FIXTURE/story.seq"
   # A session's add on a missing rbw item cannot start now: its row waits on the board, gated, and no item is written.
-  CLAUDE_CODE_SESSION_ID=s-1 run "$AQ" add --project level --priority low --tags rbw:infra/missing --slug hkey "chore(deploy): the human's key"
+  CLAUDE_CODE_SESSION_ID=s-1 run "$AQ" add --project level --priority low --tags rbw/infra/missing --slug hkey "chore(deploy): the human's key"
   assert_failure 5
   assert_output --partial "held hkey -> level:lv-1 (#rbw/infra/missing)"
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-hkey.md 2>/dev/null)" ] || fail "the held add wrote an item"
   : > "$NOTES_FIXTURE/calls.log"
   # Dispatch's add on the same missing item queues it held, its story row ungated and naming it.
-  run "$AQ" add --project level --priority low --tags rbw:infra/missing --slug key "chore(deploy): the key"
+  run "$AQ" add --project level --priority low --tags rbw/infra/missing --slug key "chore(deploy): the key"
   assert_success
   assert_equal "$("$AQ" show key --json | jq -r '"\(.state)|\(.hold)"')" "queued|rbw/infra/missing (not in rbw yet)"
   assert_called '--detail=item: key'
@@ -1177,9 +1191,9 @@ nrun() {
   "$AQ" add --project level --slug other "feat(menu): other" >/dev/null
   "$AQ" add --project game --slug bare "bare" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" set other "tags=rbw:infra/missing"
+  run "$AQ" set other "tags=rbw/infra/missing"
   assert_success
-  run "$AQ" set bare "tags=rbw:infra/missing"
+  run "$AQ" set bare "tags=rbw/infra/missing"
   assert_success
   run "$AQ" set base after=key
   assert_success
@@ -1187,7 +1201,7 @@ nrun() {
   # A move back to queued (reap's requeue of a gone session) of an item that now waits keeps it queued, held.
   "$AQ" add --project level --slug mv "feat(menu): moved" >/dev/null
   "$AQ" move mv running >/dev/null
-  "$AQ" set mv "tags=rbw:infra/missing" >/dev/null
+  "$AQ" set mv "tags=rbw/infra/missing" >/dev/null
   run "$AQ" move mv queued --if running
   assert_success
   assert_equal "$("$AQ" show mv --json | jq -r '"\(.state)|\(.hold)"')" "queued|rbw/infra/missing (not in rbw yet)"

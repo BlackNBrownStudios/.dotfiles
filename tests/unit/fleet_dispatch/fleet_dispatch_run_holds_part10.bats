@@ -99,7 +99,7 @@ load 'fleet_dispatch_run_holds'
   local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
   six_of_six_units
   agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
-  agent-queue add --project game --slug held-one --tags "at:2099-01-01T00:00" "held one" >/dev/null
+  agent-queue add --project game --slug held-one --tags "at/2099-01-01/0000" "held one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   [ -s "$f" ] || fail "no room record"

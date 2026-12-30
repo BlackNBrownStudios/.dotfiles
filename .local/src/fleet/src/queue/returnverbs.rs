@@ -130,10 +130,10 @@ fn return_in(s: &Setting, args: &[String]) -> Result<i32, i32> {
     Ok(return_chain(s, &w, &r, &chain, lock))
 }
 
-/// The --gate tags, each in its board form (a queue hold tag like ask:<id>=<option> names the same gate) and
+/// The --gate tags, each in its board form (an ask gate without its wait options) and
 /// pending now, space-separated, each once. Refused: one that is the item's own row (it would wait on its own
-/// close, which never comes), one whose row waits on the item's row (a cycle), one already clear or that can never clear, one the gate could not read, and one
-/// that is no board gate tag.
+/// close, which never comes), one whose row waits on the item's row (a cycle), one already clear or that can never clear, one the gate could not read, one
+/// in the retired colon spelling, and one that is no board gate tag.
 fn named_gates(s: &Setting, w: &World, a: &ReturnArgs) -> Result<String, i32> {
     let slug = a.slug.as_str();
     let f = if a.gates.is_empty() {
@@ -150,8 +150,11 @@ fn named_gates(s: &Setting, w: &World, a: &ReturnArgs) -> Result<String, i32> {
     let mut out: Vec<String> = Vec::new();
     for g in &a.gates {
         let t = g.strip_prefix('#').unwrap_or(g);
-        let t = tags::board_tag(t, None).unwrap_or_else(|| t.to_string());
         let behind = format!("cannot return {slug} behind {t}");
+        if let Some(why) = tags::retired_colon(t) {
+            return Err(die(format!("{behind}: {why}")));
+        }
+        let t = tags::row_gate(t, None).unwrap_or_else(|| t.to_string());
         if !own_id.is_empty() && t == format!("after/{own_id}") {
             return Err(die(format!(
                 "{behind}: that is its own row, which would wait on itself for good"

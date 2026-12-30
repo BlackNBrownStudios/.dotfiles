@@ -771,7 +771,7 @@ cmd_check() {
     echo "expired: $resource at $(field "$f" until), released once agent-hold release $resource runs" >&2
     return 0
   fi
-  # --no-caller asks for a session that does not exist yet (agent-queue's hold:<resource>), so
+  # --no-caller asks for a session that does not exist yet (agent-queue's hold/<resource>), so
   # no grant or claim of the asker's counts.
   local me=""
   [ -n "$nocaller" ] || me="$(callers)"

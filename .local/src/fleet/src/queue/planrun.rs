@@ -1015,7 +1015,7 @@ mod tests {
             Ok(false)
         }
         let (prio, tags) = plantakes::phase_hold("normal", &r.size, &r.at);
-        let gate = super::super::tags::board_tag(&r.at, None).unwrap_or_default();
+        let gate = super::super::tags::row_gate(&r.at, None).unwrap_or_default();
         let n = Fake::new(&[("propose", 0, title), ("--owner agent add", 0, "row ar-9")]);
         let task = r.task();
         let f = Filing {
@@ -1041,7 +1041,7 @@ mod tests {
         let r = first_row(&[("done", "P4 the hint", 4.0), ("open", p5, 5.0)]);
         assert_eq!(
             (r.at.as_str(), r.size.as_str()),
-            ("at:2027-01-06T09:00", "size/s")
+            ("at/2027-01-06/0900", "size/s")
         );
         let title = plans::phase_title(None, &r.phases, &r.title);
         assert_eq!(
@@ -1069,7 +1069,7 @@ mod tests {
             "P7c judge the snapshots: waits on 2027-01-06 09:00",
             7.0,
         )]);
-        assert_eq!(r.at, "at:2027-01-06T09:00");
+        assert_eq!(r.at, "at/2027-01-06/0900");
         let calls = filed_calls(&r, "judge the snapshots (P7c)");
         assert!(
             calls

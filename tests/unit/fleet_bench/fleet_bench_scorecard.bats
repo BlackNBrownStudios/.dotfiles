@@ -59,9 +59,9 @@ standing_fixture() {
 # 2026-12-13 (ar-9602): fleet-bottleneck tripped on a session waiting out the forgejo hold, which only the hold's end
 # could move. Its own item's hold:<resource> tag, on a hold in force that grants the item none, samples it held.
 @test "bottleneck --check stalled: a session parked on an active hold is HELD, not stalled; no hold tag, a granted item or a released hold still stalls (ar-9602)" {
-  printf '%s\n' '{"slug":"ar-1","state":"running","tags":"tier3 hold:forgejo"}' \
-    '{"slug":"ar-2","state":"running","tags":"hold:forgejo"}' '{"slug":"ar-3","state":"running","tags":"tier3"}' \
-    '{"slug":"ar-4","state":"running","tags":"hold:forgejo"}' > "$SANDBOX/items.jsonl"
+  printf '%s\n' '{"slug":"ar-1","state":"running","tags":"tier3 hold/forgejo"}' \
+    '{"slug":"ar-2","state":"running","tags":"hold/forgejo"}' '{"slug":"ar-3","state":"running","tags":"tier3"}' \
+    '{"slug":"ar-4","state":"running","tags":"hold/forgejo"}' > "$SANDBOX/items.jsonl"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/items.jsonl" > "$SANDBOX/bin/items-stub"
   printf '#!/usr/bin/env bash\necho "$1 row-$1"\n' > "$SANDBOX/bin/names-stub"
   # agent-hold check <resource> --no-caller --for <names>: 1 while $SANDBOX/held/<resource> exists and grants no name (its lines)

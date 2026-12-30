@@ -97,7 +97,7 @@ load 'common'
   printf "slug: b\n${hdr}finished: 2026-11-07T02:00:00Z\nstatus: ok\nweight: light\n---\nb\n" \
     > "$AGENT_QUEUE_DIR/done/2026-11-07/20261107-000000-b.md"
   printf "slug: c\n${hdr}after: b\nweight: light\n---\nc\n" > "$AGENT_QUEUE_DIR/queued/20261107-010000-c.md"
-  printf "slug: n\n${hdr}tags: at:23:59\nweight: light\n---\nn\n" > "$AGENT_QUEUE_DIR/queued/20261107-010001-n.md"
+  printf "slug: n\n${hdr}tags: at/2359\nweight: light\n---\nn\n" > "$AGENT_QUEUE_DIR/queued/20261107-010001-n.md"
   printf "slug: p\n${hdr}mode: plan\n---\np\n" > "$AGENT_QUEUE_DIR/queued/20261107-010002-p.md"
   printf "slug: q\n${hdr}phases: one two\n---\nq\n" > "$AGENT_QUEUE_DIR/queued/20261107-010003-q.md"
   export AGENT_QUEUE_NOW=12:00
@@ -137,7 +137,7 @@ load 'common'
   assert_failure; assert_output --partial "--mode"
   run "$AQ" add --project game --from robot "x"
   assert_failure; assert_output --partial "--from"
-  run "$AQ" add --project game --tags "at:25:00" "x"
+  run "$AQ" add --project game --tags "at/2500" "x"
   assert_failure; assert_output --partial "at/HHMM"
   run "$AQ" add --project game --after ghost "x"
   assert_failure; assert_output --partial "no item has that slug"

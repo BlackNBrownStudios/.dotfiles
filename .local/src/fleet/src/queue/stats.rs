@@ -33,14 +33,17 @@ use agent_core::priority;
 use std::fs;
 use std::process::{Command, Stdio};
 
-/// Whether `tag` is a gate on an event, not a predecessor (an ask, PR, nightly, rbw or hold gate in
-/// either spelling): such an item's ready time is not its handoff.
+/// Whether `tag` is a gate on an event, not a predecessor (an ask, PR, nightly, rbw or hold gate):
+/// such an item's ready time is not its handoff. A closed item written before ar-12177 still
+/// carries the retired colon spelling, so this history reader takes both.
 fn event_gate(tag: &str) -> bool {
     use crate::queue::gatetag::Gate;
     matches!(
         Gate::parse(tag),
         Some(Gate::Ask(_) | Gate::Pr(_) | Gate::Nightly(_) | Gate::Rbw(_) | Gate::Hold(_))
-    )
+    ) || ["ask:", "pr:", "nightly:", "rbw:", "hold:"]
+        .iter()
+        .any(|p| tag.starts_with(p))
 }
 
 /// The passes.jsonl gate of a pass the weekly pace held: claude-acct's verdict, cut by dispatch/pass_lines.rs

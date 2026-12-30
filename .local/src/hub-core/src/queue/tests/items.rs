@@ -45,10 +45,10 @@ fn add_defaults_to_a_high_oneshot_from_the_human_with_the_task_after_dashes() {
             args.join(" "),
             "agent-queue add --from human --project dotfiles --mode oneshot --priority high -- --slug x"
         );
-    let args = add_argv(&add_of("dotfiles", "plan", "high", "night at:02:30", "x")).unwrap();
+    let args = add_argv(&add_of("dotfiles", "plan", "high", "night at/0230", "x")).unwrap();
     assert_eq!(
         args[args.len() - 4..],
-        ["--tags", "night at:02:30", "--", "x"]
+        ["--tags", "night at/0230", "--", "x"]
     );
     let fake = Fake::default();
     add(&fake, &add_of("dotfiles", "", "", "", "do it")).unwrap();
@@ -170,7 +170,7 @@ fn list_types_each_item_and_skips_a_line_that_is_not_one() {
     assert_eq!(w.state, State::Queued);
     assert_eq!(w.session.as_deref(), Some("lab:game-agent-2"));
     assert_eq!(w.title(), "Pick a side");
-    assert_eq!(q.tag_list().collect::<Vec<_>>(), ["night", "at:02:30"]);
+    assert_eq!(q.tag_list().collect::<Vec<_>>(), ["night", "at/0230"]);
     assert_eq!(
         q.extra["hold"], "after w",
         "an old hold line is kept, unread"
@@ -446,7 +446,7 @@ fn an_item_hands_on_every_key_agent_queue_printed() {
     );
     let q = serde_json::to_value(&items[1]).unwrap();
     assert_eq!(
-        q["tags"], "night at:02:30",
+        q["tags"], "night at/0230",
         "tags stay one string for the page"
     );
     assert!(

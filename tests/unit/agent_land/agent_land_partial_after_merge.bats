@@ -285,9 +285,9 @@ step_cmds() {
   assert_success
   assert_line "deploy: added $s1 as a job (deploy-step $s1): agent-usage burn --since 2026-12-09"
   run cat "$SANDBOX/aq.add"
-  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2026-12-10T09:00 --mode job --run deploy-step $s1 check(deploy): agent-usage burn --since 2026-12-09 (left by o/.dotfiles#42)"
+  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at/2026-12-10/0900 --mode job --run deploy-step $s1 check(deploy): agent-usage burn --since 2026-12-09 (left by o/.dotfiles#42)"
   # a time of day holds as well
-  assert_line --index 1 --partial "--tags needs:cluster at:18:30 --mode job --run deploy-step after-deploy-42-"
+  assert_line --index 1 --partial "--tags needs:cluster at/1830 --mode job --run deploy-step after-deploy-42-"
   assert_equal "${#lines[@]}" 2
   # NEGATIVE CONTROL: a held step is no wait for the steps below it, which would sit until its hold
   [[ ${lines[1]} != *--after* ]] || fail "the 18:30 step waits on the held step above it: ${lines[1]}"

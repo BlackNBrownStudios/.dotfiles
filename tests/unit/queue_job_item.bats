@@ -24,7 +24,7 @@ if [ "$1 $2" = "check unity" ] && [ ! -e "$NOTES_FIXTURE/unity.free" ]; then ech
 # job_add <slug> [tags]: the item the human queues, as agent-queue add --mode job.
 job_add() {
   case "${2:-}" in
-    *hold:*) agent-queue add --project game --mode job --run "game-build all beta" --slug "$1" >/dev/null || return
+    *hold/*) agent-queue add --project game --mode job --run "game-build all beta" --slug "$1" >/dev/null || return
       legacy_hold "$1" "tags: $2" ;;   # add files an item with a hold: tag on its board row, which a fixture has none of
     *) agent-queue add --project game --mode job --run "game-build all beta" ${2:+--tags "$2"} --slug "$1" >/dev/null ;;
   esac
@@ -46,7 +46,7 @@ job_running() {
 
 @test "a job item with a past at: starts its runner through agentctl: no session, no worktree, no claude" {
   job_fixture
-  job_add nightly "at:01:00"
+  job_add nightly "at/0100"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial "started job nightly: game-build"
@@ -57,17 +57,17 @@ job_running() {
   [ -z "$(qitem queued nightly)" ]
 }
 
-@test "negative control: the same job item under hold:unity, at: later today or the dispatch hold stays queued across a pass" {
+@test "negative control: the same job item under hold/unity, at: later today or the dispatch hold stays queued across a pass" {
   job_fixture
-  job_add on-hold "at:01:00 hold:unity"
-  job_add later "at:23:00"
+  job_add on-hold "at/0100 hold/unity"
+  job_add later "at/2300"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_not_called 'agentctl start'
-  [ -n "$(qitem queued on-hold)" ] || fail "hold:unity item left the queue"
-  [ -n "$(qitem queued later)" ] || fail "at:23:00 item left the queue"
+  [ -n "$(qitem queued on-hold)" ] || fail "hold/unity item left the queue"
+  [ -n "$(qitem queued later)" ] || fail "at/2300 item left the queue"
   # The dispatch hold stops a job start as it stops any start.
-  job_add free "at:01:00"
+  job_add free "at/0100"
   : > "$NOTES_FIXTURE/dispatch.held"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_not_called 'agentctl start'
@@ -82,7 +82,7 @@ job_running() {
 
 @test "a runner agentctl refuses to start (already running) leaves the item queued for the next pass" {
   job_fixture
-  job_add busy "at:01:00"
+  job_add busy "at/0100"
   : > "$NOTES_FIXTURE/agentctl.refuse"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -94,7 +94,7 @@ job_running() {
 
 @test "a runner mid-run is a wait decided before the claim: the item stays queued, agentctl is not asked" {
   job_fixture
-  job_add waits "at:01:00"
+  job_add waits "at/0100"
   for st in active deactivating; do
     echo "$st" > "$NOTES_FIXTURE/unit.state"
     run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -107,7 +107,7 @@ job_running() {
 
 @test "a kick with no run unit free starts a queued job whose runner is idle, and leaves it queued while the runner is live (ar-12166)" {
   job_fixture
-  job_add deploy "at:01:00"
+  job_add deploy "at/0100"
   run_room 0
   fleet_state 0
   echo active > "$NOTES_FIXTURE/unit.state"
@@ -129,7 +129,7 @@ job_running() {
 
 @test "a refused start keeps the item's hold: tag, which the claim strips" {
   job_fixture
-  job_add held "at:01:00 hold:unity"
+  job_add held "at/0100 hold/unity"
   touch "$NOTES_FIXTURE/unity.free" "$NOTES_FIXTURE/agentctl.refuse"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -141,7 +141,7 @@ job_running() {
 
 @test "a job item whose runner conf is gone is closed failed, not left to retry" {
   job_fixture
-  job_add ghost "at:01:00"
+  job_add ghost "at/0100"
   rm "$SANDBOX/agents/game-build.conf"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -198,7 +198,7 @@ job_running() {
   printf 'an earlier run\n' > "$d/game-build.stdout.log"
   printf 'step one ran\n' >> "$d/game-build.stdout.log"
   printf 'boom: exit 3\n' > "$d/game-build.stderr.log"
-  job_add broke "at:01:00 #size/s"; job_running broke 600
+  job_add broke "at/0100 #size/s"; job_running broke 600
   printf '{"name":"game-build","invocation":"x","started":%s,"finished":%s,"result":"failed","exit":"1","outcome":"FAILED","out":[15,28],"err":[0,13]}\n' \
     "$(date -d '-300 seconds' +%s)" "$(date -d '-290 seconds' +%s)" >> "$d/runs.jsonl"
   stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
@@ -327,12 +327,12 @@ job_running() {
 
 @test "start --item on a job item starts it by hand under the same holds, and refuses a session flag" {
   job_fixture
-  job_add hand "hold:unity"
+  job_add hand "hold/unity"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item hand
   assert_failure
-  assert_output --partial "waits on hold:unity"
+  assert_output --partial "waits on hold/unity"
   assert_not_called 'agentctl start'
-  job_add hand2 "at:01:00"
+  job_add hand2 "at/0100"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item hand2 --model opus
   assert_failure 2
   assert_not_called 'agentctl start'
@@ -345,7 +345,7 @@ job_running() {
 # ar-10844: DRY is a pass's shell variable, never exported, so start_session hands it to the Rust start as --dry.
 @test "a dry pass's start of a job item says what it would run and starts nothing; the same start for real runs it" {
   job_fixture
-  job_add dryhand "at:01:00"
+  job_add dryhand "at/0100"
   DRY=1 run start_session --item dryhand
   assert_success
   assert_output --partial "would start job dryhand: agentctl start game-build -- all beta"
@@ -369,7 +369,7 @@ job_running() {
 
 @test "a dry run never closes a job item: a missing runner conf says it would, and the queue is unchanged" {
   job_fixture
-  job_add ghost "at:01:00"
+  job_add ghost "at/0100"
   rm "$SANDBOX/agents/game-build.conf"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_success

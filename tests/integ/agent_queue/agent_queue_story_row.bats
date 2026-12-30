@@ -1203,7 +1203,7 @@ OUT
   p9="$(gm_row 'pass 9:')"
   [[ "$p9" == '- [/] '* ]] || fail "pass 9's row is not started: $p9"
   unset AGENT_CALLER_FAKE # the running pass's session queues the next: its follow-up goes to the outbox for triage
-  run "$AQ" add --project game --from shepherd --priority high --slug usage-cleanup-p10 --tags at:2026-12-22T09:00 "chore(usage): usage-cleanup pass 10: $words"
+  run "$AQ" add --project game --from shepherd --priority high --slug usage-cleanup-p10 --tags at/2026-12-22/0900 "chore(usage): usage-cleanup pass 10: $words"
   assert_failure 5
   assert_output --partial 'inboxed usage-cleanup-p10 -> inbox'
   refute_output --partial "$(grep -o 'id:gm-[0-9]*' <<<"$p9" | sed 's/id:/game:/')"
@@ -1212,7 +1212,7 @@ OUT
   [[ "$(gm_row 'pass 9:')" != *'#at/'* ]] || fail "pass 9's row took the gate: $(gm_row 'pass 9:')"
   # NEGATIVE CONTROL: words notes still matches to the running row (the same pass again) are refused with
   # exit 8 (AQ_EX_OWNED), and that row stays ungated; before ar-9798 this printed held -> pass 9's row.
-  run "$AQ" add --project game --from shepherd --priority high --slug usage-cleanup-p9b --tags at:2026-12-22T09:00 "chore(usage): usage-cleanup pass 9: $words"
+  run "$AQ" add --project game --from shepherd --priority high --slug usage-cleanup-p9b --tags at/2026-12-22/0900 "chore(usage): usage-cleanup pass 9: $words"
   assert_failure 8
   assert_output --partial 'is not held: its words name a row already started'
   [[ "$(gm_row 'pass 9:')" != *'#at/'* ]] || fail "pass 9's row took the gate: $(gm_row 'pass 9:')"

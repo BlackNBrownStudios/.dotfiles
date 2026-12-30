@@ -834,19 +834,19 @@ SH
 # ask_line <id> <status> <task>: one agent-ask list --all line, its first eight columns
 ask_line() { printf '%s\tagent-runtime\tdefault\t%s\tchoice\tq?\ta|b\t%s\n' "$1" "$2" "$3" >> "$ASKSALL"; }
 
-@test "pipeline --check ask-hold: a queued item a pending ask names trips it unless an ask:<id> tag holds it; running items, answered asks and other tasks pass; an unreadable source exits 2 (ar-10134)" {
+@test "pipeline --check ask-hold: a queued item a pending ask names trips it unless an ask/<id> tag holds it; running items, answered asks and other tasks pass; an unreadable source exits 2 (ar-10134)" {
   export BENCH_ITEMS_CMD=items-stub
   : > "$ASKSALL"
   ask_line k1 pending a; ask_line k2 pending b; ask_line k3 pending c; ask_line k4 answered d; ask_line k5 pending row-77
   # the live list is thousands of asks: past 128 KB it cannot go to jq as one argument
   for n in $(seq 3000); do printf 'old%s\tagent-runtime\tdefault\tanswered\tchoice\tq?\ta|b\tgone\n' "$n"; done >> "$ASKSALL"
-  items_stub "$(item a queued high human '{"tags":"ask:k1"}')" "$(item b queued high human '{"tags":"cleanup ask:k2=land+close"}')" \
+  items_stub "$(item a queued high human '{"tags":"ask/k1"}')" "$(item b queued high human '{"tags":"cleanup ask/k2/land/close"}')" \
     "$(item c running high human '{"sessions":"s1"}')" "$(item d queued high human)"
   run "$SUBJECT" pipeline --check ask-hold
   assert_success
   assert_output ''
-  # NEGATIVE CONTROL: a queued item with no ask tag, and one tagged for another ask (ask:k10 is not ask:k1)
-  items_stub "$(item a queued high human '{"tags":"ask:k10"}')" "$(item b queued high human)" "$(item c queued high human '{"tags":"ask:k3"}')"
+  # NEGATIVE CONTROL: a queued item with no ask tag, and one tagged for another ask (ask/k10 is not ask/k1)
+  items_stub "$(item a queued high human '{"tags":"ask/k10"}')" "$(item b queued high human)" "$(item c queued high human '{"tags":"ask/k3"}')"
   run "$SUBJECT" pipeline --check ask-hold
   assert_failure 1
   assert_output '2 queued that a pending ask names but no ask/<id> tag holds: a (ask k1), b (ask k2)'

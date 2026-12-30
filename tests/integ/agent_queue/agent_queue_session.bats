@@ -407,7 +407,7 @@ load 'common'
   assert_success
   refute_asked 'start d1'
   # Held work from the human waits on its board row with its gate (ar-10197): nothing starts.
-  run "$AQ" add --project level --priority urgent --tags at:23:59 --slug n1 "tonight"
+  run "$AQ" add --project level --priority urgent --tags at/2359 --slug n1 "tonight"
   assert_failure 5
   assert_output --partial 'held n1 -> level:'
   refute_asked 'start n1'

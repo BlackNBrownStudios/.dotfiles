@@ -614,8 +614,8 @@ mod tests {
 
     #[test]
     fn the_board_gate_is_a_switch_and_never_swallows_the_next_flag() {
-        let c = call("gate hold:x --board-gate --asks /a --glue b");
-        assert_eq!(c.words, ["hold:x"]);
+        let c = call("gate hold/x --board-gate --asks /a --glue b");
+        assert_eq!(c.words, ["hold/x"]);
         assert_eq!(
             (c.flag("--board-gate"), c.flag("--asks")),
             (Some(""), Some("/a"))

@@ -700,8 +700,8 @@ mod tests {
     /// A returned close reopened to queued keeps its work and loses the return's stamps (ar-11992).
     #[test]
     fn a_promote_adds_its_tags_to_the_items_once_each() {
-        assert_eq!(tag_union("x ask:k1=a+b", "ask:k1=a+b y"), "x ask:k1=a+b y");
-        assert_eq!(tag_union("", "ask:k1=a+b"), "ask:k1=a+b");
+        assert_eq!(tag_union("x ask/k1/a/b", "ask/k1/a/b y"), "x ask/k1/a/b y");
+        assert_eq!(tag_union("", "ask/k1/a/b"), "ask/k1/a/b");
     }
 
     #[test]

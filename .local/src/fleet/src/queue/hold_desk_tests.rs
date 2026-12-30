@@ -23,25 +23,25 @@ fn the_desk_reads_presence_for_an_auth_waiter_and_the_classes_for_two_classes_al
         ),
     );
     let probes = || fs::read_to_string(&log).unwrap_or_default();
-    item(&w, "queued", "a", "tags: hold:desk\n");
-    let b = item(&w, "queued", "b", "tags: hold:desk\n");
+    item(&w, "queued", "a", "tags: hold/desk\n");
+    let b = item(&w, "queued", "b", "tags: hold/desk\n");
     let mut e = Eval::new(&w);
     assert_eq!(
-        e.hold("", "hold:desk", &b, "", false).why,
-        "hold:desk (behind a, other)"
+        e.hold("", "hold/desk", &b, "", false).why,
+        "hold/desk (behind a, other)"
     );
     assert_eq!(
         probes(),
         "",
         "one class and no auth waiter: neither is read"
     );
-    let u = item(&w, "queued", "u", "tags: hold:desk desk:auth\n");
+    let u = item(&w, "queued", "u", "tags: hold/desk desk:auth\n");
     let mut e = Eval::new(&w);
     assert_eq!(
-        e.hold("", "hold:desk", &b, "", false).why,
-        "hold:desk (behind u, auth)"
+        e.hold("", "hold/desk", &b, "", false).why,
+        "hold/desk (behind u, auth)"
     );
-    assert_eq!(e.hold("", "hold:desk desk:auth", &u, "", false).why, "");
+    assert_eq!(e.hold("", "hold/desk desk:auth", &u, "", false).why, "");
     assert_eq!(probes(), "presence\nclasses\n", "each once an evaluation");
 }
 
@@ -54,16 +54,16 @@ fn a_free_resource_no_claim_ever_took_is_no_desk_so_its_waiters_all_start() {
         &s.0.join("bin/agent-hold2"),
         "case $1 in check) exit 0;; desks) echo mac-desktop;; esac",
     );
-    item(&w, "queued", "a", "tags: hold:dispatch\n");
-    let b = item(&w, "queued", "b", "tags: hold:dispatch\n");
-    item(&w, "queued", "c", "tags: hold:mac-desktop\n");
-    let d = item(&w, "queued", "d", "tags: hold:mac-desktop\n");
+    item(&w, "queued", "a", "tags: hold/dispatch\n");
+    let b = item(&w, "queued", "b", "tags: hold/dispatch\n");
+    item(&w, "queued", "c", "tags: hold/mac-desktop\n");
+    let d = item(&w, "queued", "d", "tags: hold/mac-desktop\n");
     let mut e = Eval::new(&w);
-    assert_eq!(e.hold("", "hold:dispatch", &b, "", false).why, "");
+    assert_eq!(e.hold("", "hold/dispatch", &b, "", false).why, "");
     // Control: a claimed resource still goes to one waiter per release.
     assert_eq!(
-        e.hold("", "hold:mac-desktop", &d, "", false).why,
-        "hold:mac-desktop (behind c, other)"
+        e.hold("", "hold/mac-desktop", &d, "", false).why,
+        "hold/mac-desktop (behind c, other)"
     );
     // A desks list that cannot be read keeps the turn.
     w.hold_bin = script(
@@ -71,7 +71,7 @@ fn a_free_resource_no_claim_ever_took_is_no_desk_so_its_waiters_all_start() {
         "case $1 in check) exit 0;; desks) exit 2;; esac",
     );
     assert_eq!(
-        Eval::new(&w).hold("", "hold:dispatch", &b, "", false).why,
-        "hold:dispatch (behind a, other)"
+        Eval::new(&w).hold("", "hold/dispatch", &b, "", false).why,
+        "hold/dispatch (behind a, other)"
     );
 }

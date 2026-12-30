@@ -132,7 +132,7 @@ pub fn item_cause(item: Option<&Value>, fallback: &str) -> String {
 /// agent-runtime. The tag holds the first word of every option the ask offers, since any answer the
 /// human gives is the decision the run stopped for, so an item held on it wakes on any of them (hold
 /// included, to hear it). The row it goes back to is gated on the releasing options only:
-/// agent-queue board_tag drops a wait option like hold, so a row never restarts on hold (ar-9073).
+/// agent-queue row_gate drops a wait option like hold, so a row never restarts on hold (ar-9073).
 pub fn item_ask(slug: &str, item: &Value, asks: &str) -> String {
     let own = key_text(item, "ask");
     let sessions = key_text(item, "sessions");

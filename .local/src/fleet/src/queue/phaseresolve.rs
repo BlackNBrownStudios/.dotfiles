@@ -335,11 +335,11 @@ impl Resolver {
     }
 }
 
-/// A queued plan item takes the dated `at:` hold its first line gives now (`(at ...)`, `#at/` or
-/// words, plantags), when no `at:` it has holds as late, so a time written on the line after the
+/// A queued plan item takes the dated `at/` hold its first line gives now (`(at ...)`, `#at/` or
+/// words, plantags), when no `at/` it has holds as late, so a time written on the line after the
 /// item was filed still holds it: ar-11799's was, and it started 23 hours early (ar-11861). A later
 /// hold replaces the earlier dated ones; one the line no longer gives, or an earlier one, is left
-/// as it is, since a hold is only ever released by its time. An `at:HH:MM` line hold is its filing
+/// as it is, since a hold is only ever released by its time. An `at/HHMM` line hold is its filing
 /// day's and is not carried.
 fn at_now(f: &Path, plan: &str, list: &[Phase], first: &str, slug: &str, e: &mut Edit) {
     let Ok(groups) = plan::groups(list) else {
@@ -362,9 +362,8 @@ fn at_now(f: &Path, plan: &str, list: &[Phase], first: &str, slug: &str, e: &mut
     e.set("tags", new);
 }
 
-/// `tags` held to the dated `at` (`at:YYYY-MM-DDTHH:MM`, either spelling): None when `at` is no dated
-/// hold or a dated at gate of `tags` holds as late already, else `tags` without its earlier dated ones
-/// plus `at`, written in the board spelling (`at/YYYY-MM-DD/HHMM`).
+/// `tags` held to the dated `at` (`at/YYYY-MM-DD/HHMM`): None when `at` is no dated hold or a dated
+/// at gate of `tags` holds as late already, else `tags` without its earlier dated ones plus `at`.
 fn held_to(tags: &str, at: &str) -> Option<String> {
     let dated = |t: &str| match Gate::parse(t) {
         Some(Gate::Moment(m)) => Some(m),
@@ -602,22 +601,16 @@ mod tests {
     fn held_to_keeps_other_tags_and_a_later_hold() {
         use super::held_to;
         assert_eq!(
-            held_to("needs:x at:09:00", "at:2026-12-30T09:00").as_deref(),
-            Some("needs:x at:09:00 at/2026-12-30/0900")
+            held_to("needs:x at/0900", "at/2026-12-30/0900").as_deref(),
+            Some("needs:x at/0900 at/2026-12-30/0900")
         );
         assert_eq!(
-            held_to("at:2026-12-29T09:00 a", "at:2026-12-30T09:00").as_deref(),
+            held_to("at/2026-12-29/0900 a", "at/2026-12-30/0900").as_deref(),
             Some("a at/2026-12-30/0900")
         );
-        assert_eq!(held_to("at:2026-12-31T00:00", "at:2026-12-30T09:00"), None);
-        // An item written in the board spelling holds the same.
-        assert_eq!(held_to("at/2026-12-31/0000", "at:2026-12-30T09:00"), None);
+        assert_eq!(held_to("at/2026-12-31/0000", "at/2026-12-30/0900"), None);
         assert_eq!(
-            held_to("at/2026-12-29/0900 a", "at:2026-12-30T09:00").as_deref(),
-            Some("a at/2026-12-30/0900")
-        );
-        assert_eq!(
-            held_to("", "at:09:00"),
+            held_to("", "at/0900"),
             None,
             "a day-relative line hold is not carried"
         );

@@ -1,5 +1,5 @@
-//! An agent-hold resource read with no evaluator: the check hold_pending asks, and the hold:<resource>
-//! tags of an item outside queued/, which the listing judges no hold for (ar-12197).
+//! An agent-hold resource read with no evaluator: the check hold_pending asks, and the hold/<resource>
+//! gates of an item outside queued/, which the listing judges no hold for (ar-12197).
 
 use super::{item_grant_names, run};
 use crate::queue::gatetag;
@@ -23,7 +23,7 @@ pub(super) fn pending(bin: &str, res: &str, names: &str) -> String {
     }
 }
 
-/// resource_held: the first hold gate (`hold/<resource>`, or `hold:` as items written before P4 say) of `tags` that holds the item at `file` now, as
+/// resource_held: the first hold gate (`hold/<resource>`) of `tags` that holds the item at `file` now, as
 /// `<tag> (<who holds it and why>)`, the words tag_hold gives a queued item; None while each is free or
 /// grants the item (its grant names, one check a tag). For a reader with no evaluator and an item
 /// outside queued/, which the listing judges no hold for: dispatch's parked-PR owner (ar-12197).
@@ -59,16 +59,16 @@ mod tests {
              esac\nexit 0",
         );
         assert_eq!(
-            resource_held(&bin, "at:09:00 hold:free hold:paused", &f).as_deref(),
-            Some("hold:paused (since 2026-12-28 by human: wait)")
+            resource_held(&bin, "at/0900 hold/free hold/paused", &f).as_deref(),
+            Some("hold/paused (since 2026-12-28 by human: wait)")
         );
-        assert_eq!(resource_held(&bin, "hold:free hold:rewrites", &f), None);
-        assert_eq!(resource_held(&bin, "ask:A1 hold: needs:x", &f), None);
+        assert_eq!(resource_held(&bin, "hold/free hold/rewrites", &f), None);
+        assert_eq!(resource_held(&bin, "ask/A1 hold/ needs:x", &f), None);
         // A check that cannot run holds, as hold_pending says.
         let gone = s.0.join("bin/none").display().to_string();
         assert_eq!(
-            resource_held(&gone, "hold:free", &f).as_deref(),
-            Some("hold:free (agent-hold check failed, exit 127)")
+            resource_held(&gone, "hold/free", &f).as_deref(),
+            Some("hold/free (agent-hold check failed, exit 127)")
         );
     }
 }

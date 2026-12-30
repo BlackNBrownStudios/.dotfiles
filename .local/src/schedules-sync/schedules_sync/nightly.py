@@ -635,7 +635,7 @@ def title_pick(repo, titles):
 
 
 def pending(name, t, day=None):
-    """-> what a nightly:<name> hold still waits for, empty when it releases. It waits only on the
+    """-> what a nightly/<name> hold still waits for, empty when it releases. It waits only on the
     repo's night set (NIGHT_FILE), never on a cron like drop-closed-gates.yml: its `night` (core)
     workflows, then its `wide` ones, which night.sh starts once every core run has finished. Each is
     judged by its full runs on the base in the run ledger, matched by the set's full-run title, as a

@@ -244,12 +244,12 @@ load '../../helpers/pin_zone'
   export TZ=America/Los_Angeles AGENT_QUEUE_NOW=2026-11-20T12:00
   mkdir -p "$AGENT_QUEUE_DIR/queued"
   mk() { printf "slug: $1\nproject: game\npriority: high\nweight: light\nqueued: $2\ntags: $3\n---\n$1\n" > "$AGENT_QUEUE_DIR/queued/$4-$1.md"; }
-  mk dated 2026-11-14T17:00:00Z at:2026-11-16T09:00 20261114
-  mk daily_early 2026-11-10T08:00:00Z at:09:00 20261110
-  mk daily_late 2026-11-10T20:00:00Z at:09:00 20261111
-  mk after_queued 2026-11-19T20:00:00Z at:2026-11-19T09:00 20261119
-  mk pending 2026-11-14T17:00:00Z at:2026-11-21T09:00 20261114b
-  mk pending_daily 2026-11-14T17:00:00Z at:23:59 20261114c
+  mk dated 2026-11-14T17:00:00Z at/2026-11-16/0900 20261114
+  mk daily_early 2026-11-10T08:00:00Z at/0900 20261110
+  mk daily_late 2026-11-10T20:00:00Z at/0900 20261111
+  mk after_queued 2026-11-19T20:00:00Z at/2026-11-19/0900 20261119
+  mk pending 2026-11-14T17:00:00Z at/2026-11-21/0900 20261114b
+  mk pending_daily 2026-11-14T17:00:00Z at/2359 20261114c
   run "$AQ" list --json --state queued,held
   assert_success
   ready() { jq -r --arg s "$1" 'select(.slug == $s) | .ready // "none"' <<<"$output"; }
@@ -262,10 +262,10 @@ load '../../helpers/pin_zone'
   assert_equal "$(ready pending)" none
   assert_equal "$(ready pending_daily)" none
   run "$AQ" show pending --json
-  assert_equal "$(jq -r '.hold, (.ready // "none")' <<<"$output")" $'at:2026-11-21T09:00\nnone'
+  assert_equal "$(jq -r '.hold, (.ready // "none")' <<<"$output")" $'at/2026-11-21/0900\nnone'
   # an item started by hand before its at: time was never made to wait for it: ready stops at started
   mkdir -p "$AGENT_QUEUE_DIR/running"
-  printf 'slug: early\nproject: game\npriority: high\nweight: light\nqueued: 2026-11-14T17:00:00Z\nstarted: 2026-11-20T18:00:00Z\ntags: at:2026-11-21T09:00\n---\nearly\n' \
+  printf 'slug: early\nproject: game\npriority: high\nweight: light\nqueued: 2026-11-14T17:00:00Z\nstarted: 2026-11-20T18:00:00Z\ntags: at/2026-11-21/0900\n---\nearly\n' \
     > "$AGENT_QUEUE_DIR/running/20261114-early.md"
   run "$AQ" show early --json
   assert_equal "$(jq -r .ready <<<"$output")" 2026-11-20T18:00:00Z

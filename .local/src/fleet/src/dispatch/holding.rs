@@ -203,7 +203,7 @@ mod tests {
         // hc-2271 as it sat 11 days: green, waiting on the human's merge approval
         let active: Vec<Value> = [
             r#"{"slug":"merge","state":"review","pr":"o/r#1","merge_ask":"Wait1 1ef8992"}"#,
-            r#"{"slug":"tag","state":"review","pr":"o/r#2","tags":"tier3 ask:Wait1"}"#,
+            r#"{"slug":"tag","state":"review","pr":"o/r#2","tags":"tier3 ask/Wait1"}"#,
             r#"{"slug":"said","state":"review","pr":"o/r#3","merge_ask":"Said1 1ef8992"}"#,
             r#"{"slug":"gone","state":"review","pr":"o/r#4","merge_ask":"Nope1 1ef8992"}"#,
             r#"{"slug":"run","state":"running","pr":"o/r#5","merge_ask":"Wait1 1ef8992"}"#,

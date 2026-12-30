@@ -340,7 +340,7 @@ load 'fleet_dispatch_reap_pr'
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN
   run cmd_reap
-  agent-queue set fix-crash tags=hold:rewrites >/dev/null
+  agent-queue set fix-crash tags=hold/rewrites >/dev/null
   stub agent-hold 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/hold.calls"; [ "$2" = rewrites ] && { echo "held: rewrites since 2026-12-28T15:54 by human: paused"; exit 1; }; exit 0'
   echo 0 > "$NOTES_FIXTURE/land-unit.rc"
   fix_ended "$h1" "NONE CONFLICTING"

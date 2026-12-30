@@ -119,7 +119,7 @@ pub fn find_any(dir: &Path, slug: &str) -> Result<Option<PathBuf>, String> {
 }
 
 /// The PRs that are the item `slug`'s own work (owners.rs `own_refs`), after any the same `set`
-/// writes (`set`), space-separated. A `pr:` gate on one waits for the item's own work to merge, so
+/// writes (`set`), space-separated. A `pr/` gate on one waits for the item's own work to merge, so
 /// it never releases (ar-4042).
 pub fn own_prs(dir: &Path, slug: &str, set: &str) -> Result<String, String> {
     let mut refs = set.to_string();
@@ -140,7 +140,7 @@ fn desk_classes(w: &World) -> Vec<String> {
 }
 
 /// check_tags: the refusal of a hold tag the queue could not read, so a gate is never silently open or
-/// shut. `slug` is the item whose tags they are, and `own_prs` its recorded PRs (a `pr:` tag on one
+/// shut. `slug` is the item whose tags they are, and `own_prs` its recorded PRs (a `pr/` tag on one
 /// is refused). A board gate may name a decision sheet's line or project.
 pub fn check_tags(
     w: &World,
@@ -311,7 +311,7 @@ impl<'a> Engine<'a> {
         self.board.as_ref()
     }
 
-    /// The queue tags of every hold gate among `tags`, each hold asked in one evaluation, and the state
+    /// The item gates of every hold gate among `tags`, each hold asked in one evaluation, and the state
     /// of every `after/` row in one board read (it finds a row wherever it sits: open in any version,
     /// closed, dropped or dup-closed, either lane, rolled into a version note).
     pub fn prepare(&mut self, tags: &[String]) {
@@ -322,7 +322,7 @@ impl<'a> Engine<'a> {
             if after_id(t).is_some() || self.qtags.contains_key(t) {
                 continue;
             }
-            let Some(q) = tags::queue_tag(t, &options) else {
+            let Some(q) = tags::item_gates(t, &options) else {
                 if let Some(why) = tags::unread_at(t) {
                     self.qtags.insert(t.to_string(), String::new());
                     self.bad.insert(t.to_string(), why);
@@ -464,7 +464,12 @@ impl<'a> Engine<'a> {
                     } else {
                         State::Pending
                     };
-                    (state, why.replacen(':', " ", 1))
+                    // The reason leads with its tag (`hold/gpu (by x)`), read as words: `hold gpu (by x)`.
+                    let why = match why.split_once('/') {
+                        Some((k, rest)) if !k.contains(' ') => format!("{k} {rest}"),
+                        _ => why.clone(),
+                    };
+                    (state, why)
                 }
                 (None, None) => (State::Clear, String::new()),
             };
@@ -511,7 +516,7 @@ impl<'a> Engine<'a> {
             }
             let res = t.strip_prefix("hold/").unwrap_or(t);
             let hit = granted(self.w, res, &all);
-            let q = tags::queue_tag(t, &options).unwrap_or_default();
+            let q = tags::item_gates(t, &options).unwrap_or_default();
             for (id, ns) in &names {
                 let Some(n) = ns.split_whitespace().find(|n| hit.contains(*n)) else {
                     continue;
@@ -794,9 +799,9 @@ mod tests {
         );
         l = Line::new("hold/x", State::Clear, String::new());
         l.row = Some("r-2".into());
-        l.queue = "hold:x".into();
+        l.queue = "hold/x".into();
         assert_eq!(l.text(), "clear    hold/x (row r-2)");
-        assert!(l.json().ends_with(r#""queue":"hold:x","row":"r-2"}"#));
+        assert!(l.json().ends_with(r#""queue":"hold/x","row":"r-2"}"#));
         assert_eq!(
             Line::new("zz", State::None, String::new()).text(),
             "none     zz"
@@ -965,8 +970,8 @@ mod tests {
             ],
             &[],
         );
-        t.g.qtags.insert("hold/gpu".into(), "hold:gpu".into());
-        let held = ("hold:gpu (by plan-x)".to_string(), false);
+        t.g.qtags.insert("hold/gpu".into(), "hold/gpu".into());
+        let held = ("hold/gpu (by plan-x)".to_string(), false);
         t.g.holds.insert("hold/gpu".into(), held);
         assert_eq!(t.wait(&["ar-10".to_string()], &[]), None);
         assert_eq!(

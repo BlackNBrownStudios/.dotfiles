@@ -411,7 +411,7 @@ fn review_pr(pr: &str, review_pr: &str, open_pr: &str) -> Option<String> {
     (pr.is_empty() && review_pr.is_empty() && refs).then(|| open_pr.to_string())
 }
 
-/// A hold gate (`hold/<res>`, or `hold:` before P4) gates one start: once running, the item's own session may claim that resource, and a tag
+/// A hold gate (`hold/<res>`) gates one start: once running, the item's own session may claim that resource, and a tag
 /// left on would hold the item behind its own claim if it is ever requeued. Its desk_start (the first hold's
 /// resource) keeps the next waiter off the resource until this session claims it; its desk: class stays, so
 /// a later requeue keeps its rank. None when the tags hold nothing; else the desk_start and the tags left.
@@ -1239,10 +1239,10 @@ mod tests {
     fn a_start_drops_its_hold_tags_and_keeps_the_first_as_desk_start() {
         assert_eq!(start_holds("desk:gpu urgent"), None);
         assert_eq!(
-            start_holds("hold:gpu desk:gpu hold:mini"),
+            start_holds("hold/gpu desk:gpu hold/mini"),
             Some(("gpu".into(), "desk:gpu".into()))
         );
-        assert_eq!(start_holds("hold:gpu"), Some(("gpu".into(), String::new())));
+        assert_eq!(start_holds("hold/gpu"), Some(("gpu".into(), String::new())));
     }
 
     #[test]
@@ -1330,7 +1330,7 @@ mod tests {
         let dc = |to: &str, cause: &'static str, tags: &str| {
             deferred_cause(to, cause, tags, "2026-12-30T07:59:00Z", now)
         };
-        let cause = dc("queued", "", "urgent at:2099-12-31T09:00");
+        let cause = dc("queued", "", "urgent at/2099-12-31/0900");
         assert_eq!(cause, "deferred");
         assert_eq!(
             lane_outcome(&e, "r1", "running", "queued", "", "", cause, ""),
@@ -1338,10 +1338,10 @@ mod tests {
         );
         // no hold, a stale or unreadable hold (a run that died after its time), a named cause, another destination
         assert_eq!(dc("queued", "", "urgent"), "");
-        assert_eq!(dc("queued", "", "at:2000-01-01T09:00"), "");
-        assert_eq!(dc("queued", "", "at:soon"), "");
-        assert_eq!(dc("queued", "fix-ci", "at:2099-12-31T09:00"), "fix-ci");
-        assert_eq!(dc("review", "", "at:2099-12-31T09:00"), "");
+        assert_eq!(dc("queued", "", "at/2000-01-01/0900"), "");
+        assert_eq!(dc("queued", "", "at/soon"), "");
+        assert_eq!(dc("queued", "fix-ci", "at/2099-12-31/0900"), "fix-ci");
+        assert_eq!(dc("review", "", "at/2099-12-31/0900"), "");
         assert_eq!(
             lane_outcome(&e, "r1", "running", "queued", "", "", "", ""),
             Some(("redo".into(), "requeue".into(), String::new()))
@@ -1432,7 +1432,7 @@ mod tests {
         assert_eq!(held(&f, "review", None), None);
         let changed = Some("a changed while its gates were read: run it again");
         assert_eq!(held(&f, "queued", None).as_deref(), changed);
-        for head in ["after: b\ntags: x hold:gpu\n", "after: b c\ntags: x\n"] {
+        for head in ["after: b\ntags: x hold/gpu\n", "after: b c\ntags: x\n"] {
             let got = held(&item(head), "queued", Some(&judged(None)));
             assert_eq!(got.as_deref(), changed, "{head}");
         }

@@ -193,7 +193,7 @@ fn a_queued_item_an_ask_holds_shows_once_under_the_ask() {
     let mut st = with_nine(state());
     st["asks"][0]["claude_session"] = json!("sid-gone");
     let mut by_tag = item("held", State::Queued, None);
-    by_tag.tags = "tier2 ask:a1=retry".into();
+    by_tag.tags = "tier2 ask/a1/retry".into();
     let q = Queue {
         items: vec![by_tag],
         ..Default::default()
@@ -231,7 +231,7 @@ fn a_queued_item_an_ask_holds_shows_once_under_the_ask() {
     );
     // NEGATIVE CONTROL: a tag for another ask holds nothing here.
     let mut other = item("held", State::Queued, None);
-    other.tags = "ask:a9".into();
+    other.tags = "ask/a9".into();
     let q = Queue {
         items: vec![other],
         ..Default::default()
@@ -280,7 +280,7 @@ fn an_audit_ask_lists_nothing() {
     st["asks"][0]["audit_of"] = json!("q1");
     st["asks"][0]["claude_session"] = json!("sid-gone");
     let mut held = item("held", State::Queued, None);
-    held.tags = "ask:a1".into();
+    held.tags = "ask/a1".into();
     let q = Queue {
         items: vec![held],
         ..Default::default()
@@ -643,7 +643,7 @@ fn needs_rank_by_what_they_hold_times_how_long_they_waited() {
     ]);
     st["main"] = json!([]);
     let mut parent = item("parent", State::Queued, None);
-    parent.tags = "ask:old".into();
+    parent.tags = "ask/old".into();
     parent.started = Some("2026-11-05T08:40:00-0800".into());
     let kid = |slug: &str, after: &str| {
         let mut i = item(slug, State::Queued, None);

@@ -112,14 +112,10 @@ fn add_args<'a>(project: &'a str, from: &'a str, slug: &'a str, tags: &'a str) -
     a
 }
 
-/// The board gate of an item hold (body::at_hold): `#at/<date>/<HHMM>` for `at:<date>T<HH:MM>`, `#at/<HHMM>` for a
-/// time of day `at:<HH:MM>`, None for no hold.
+/// The board gate of a body hold (body::at_hold): `at/<date>/<HHMM>` for `at:<date>T<HH:MM>`, `at/<HHMM>` for a time
+/// of day `at:<HH:MM>`, None for no hold. The item's tag and the row's hashtag both.
 fn at_gate(at: &str) -> Option<String> {
-    let hold = at.strip_prefix("at:").filter(|h| !h.is_empty())?;
-    Some(match hold.split_once('T') {
-        Some((date, time)) => format!("#at/{date}/{}", time.replace(':', "")),
-        None => format!("#at/{}", hold.replace(':', "")),
-    })
+    crate::queue::tags::time_gate(at.strip_prefix("at:")?)
 }
 
 /// `after-deploy-<pr>-<hash of the key>-<repo>`, as a slug: the PR, the step and the repo name it, so a re-run of the
@@ -434,7 +430,7 @@ impl Land {
                 eprintln!("deploy: warning: {step}: {warn}");
                 body += &format!("\n{warn}");
             }
-            let tags = format!("needs:cluster{}", crate::land::gate::ctx::opt(" ", &at));
+            let tags = format!("needs:cluster{}", at_gate(&at).map(|g| format!(" {g}")).unwrap_or_default());
             let slug = deploy_slug(pr, &key, self.c.nwo().unwrap_or(""));
             let queued = self.add_step(
                 &project,
@@ -460,7 +456,7 @@ impl Land {
     /// set, as an outbox row: inbox-triage files it on the project's board (a line whose row is open joins it), where a
     /// session takes it in its turn, never ahead of the board as a session item would (deploy_steps).
     fn deploy_row(&self, project: &str, at: &str, step: &str, why: &str) {
-        let gate = at_gate(at).map(|g| format!(" {g}")).unwrap_or_default();
+        let gate = at_gate(at).map(|g| format!(" #{g}")).unwrap_or_default();
         let row = format!(
             "#agent #p:{project} check(deploy): {step} (left by {} merge {}) #high #size/s #needs/cluster{gate}",
             self.c.pr_ref,
@@ -767,14 +763,14 @@ mod tests {
     fn a_holds_board_gate_is_its_date_and_time() {
         assert_eq!(
             at_gate("at:2027-01-21T09:30").as_deref(),
-            Some("#at/2027-01-21/0930")
+            Some("at/2027-01-21/0930")
         );
         assert_eq!(
             at_gate("at:2027-01-21T00:00").as_deref(),
-            Some("#at/2027-01-21/0000")
+            Some("at/2027-01-21/0000")
         );
         // NEGATIVE CONTROL: no hold, no gate
-        assert_eq!(at_gate("at:18:30").as_deref(), Some("#at/1830"));
+        assert_eq!(at_gate("at:18:30").as_deref(), Some("at/1830"));
         assert_eq!(at_gate(""), None);
     }
 

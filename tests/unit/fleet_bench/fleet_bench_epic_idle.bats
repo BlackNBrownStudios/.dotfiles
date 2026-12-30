@@ -44,7 +44,7 @@ idle_fixture() {
       {id: "gm-31", kind: "decide", title: "the human picks", parent: "gm-30", size: "s", weight: 1, state: "open", prs: []}]}]' > "$SANDBOX/roadmap.json"
   board_rows '["of/gm-1"]'
   jq -cn '{slug: "q1", project: "game", mode: "oneshot", state: "queued", row: "game:gm-3", ask: "pNWnAJ",
-           tags: "ask:pNWnAJ=yes+no", hold: "ask:pNWnAJ=yes+no (pending)"}' > "$SANDBOX/all-items.jsonl"
+           tags: "ask/pNWnAJ/yes/no", hold: "ask/pNWnAJ/yes/no (pending)"}' > "$SANDBOX/all-items.jsonl"
   { ask_line pNWnAJ pending "" "$(iso -172800)"; ask_line qAt5eB pending; } > "$ASKSALL"
   { jq -cn --arg ts "$(iso 604800)" '{ts: $ts, action: "added", from: "game", id: "gm-1"}'
     jq -cn --arg ts "$(iso 518400)" '{ts: $ts, action: "done", from: "game", id: "gm-2"}'

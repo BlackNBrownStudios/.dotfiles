@@ -411,7 +411,7 @@ PR_STATE_JSON=state,mergeCommit,headRefOid,statusCheckRollup,mergeable
 FLOOR_SHUT=10
 
 # --- mode: job items: an agentctl runner run with no model session (QUEUE.md "Job items") ---
-# A job item's `run:` is "<runner> [args]". It keeps every hold a queued item has (at:, night, after:, hold:),
+# A job item's `run:` is "<runner> [args]". It keeps every hold a queued item has (at/, night, after:, hold/),
 # because runnable's `.hold` is what start-jobs (jobs.rs) reads; a start takes no run unit and no pace, since no
 # session runs. The start is `agentctl start <runner> --no-block -- <args>`; the runner's own ledger line
 # (agentctl's runs.jsonl, written when the run stops) closes the item, in reap_jobs: WORKED and NOOP close it

@@ -148,7 +148,7 @@ load 'common'
   local opts='go=run it now|later=run it later' a b c d e
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   a="$("$AGENT_ASK" post --project demo --options "$opts" 'item held?')"
-  AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask:$a=go" --project demo "the next phase" >/dev/null
+  AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask/$a/go" --project demo "the next phase" >/dev/null
   run "$AGENT_ASK_QUEUE_CMD" gate --json "ask/$a/go"
   [[ "$output" == *'"state":"pending"'* ]]
   run env AGENT_QUEUE_ITEM=ar-1 "$AGENT_ASK" answer "$a" go
@@ -307,7 +307,7 @@ load 'common'
   run env CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'second?'
   assert_failure
   assert_output --partial "already has pending ask $a"
-  AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask:$a=go" --project demo "the next phase" >/dev/null
+  AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask/$a/go" --project demo "the next phase" >/dev/null
   b="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'second?')"
   run "$AGENT_ASK" show "$b"
   assert_line 'claude_session: sid-1'
@@ -329,7 +329,7 @@ load 'common'
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   local a
   a="$("$AGENT_ASK" post --project demo --options 'go=run it now|later=run it later' 'held?')"
-  AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask:$a=go+later" --project demo "the next phase" >/dev/null
+  AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask/$a/go/later" --project demo "the next phase" >/dev/null
   [ -n "$("$AGENT_ASK_QUEUE_CMD" show held --json | jq -r '.hold // empty')" ] || fail "the pending ask did not hold the item"
   "$AGENT_ASK" answer --by judge "$a" go 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
   [ -z "$("$AGENT_ASK_QUEUE_CMD" show held --json | jq -r '.hold // empty')" ] || fail "a judge answer left the item held"
@@ -349,7 +349,7 @@ load 'common'
     IFS=: read -r slug ask sid <<<"$s"
     # queue_on_ask's write: a set on the queued item (an add held on an ask goes to its board row, ar-10197).
     "$AQ" add --project demo --slug "$slug" "work $slug" >/dev/null
-    "$AQ" set "$slug" "tags=ask:$ask" >/dev/null
+    "$AQ" set "$slug" "tags=ask/$ask" >/dev/null
     "$AQ" claim "$slug" --sid "$sid" >/dev/null
     [ -n "$("$AQ" show "$slug" --json | jq -r '.hold // empty')" ] || fail "$slug is not held on its pending ask"
   done

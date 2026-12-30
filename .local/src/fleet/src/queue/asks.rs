@@ -311,7 +311,7 @@ mod tests {
                 &format!("ask-reopen-{n}"),
                 &answered("reopen ar-1", delivery),
             );
-            // the asker row's #ask/X1 gate and its held item's ask:X1=reopen tag
+            // the asker row's #ask/X1 gate and its held item's ask/X1/reopen tag
             assert_eq!(why(&s, "X1"), REOPENING, "delivery {delivery}");
             assert_eq!(why(&s, "X1=reopen"), REOPENING);
             assert!(!dead(REOPENING));
@@ -486,7 +486,7 @@ mod tests {
     #[test]
     fn item_asks_reads_the_field_then_each_tag_then_the_merge_ask() {
         let i = crate::json::parse(
-            r#"{"ask":"a1","tags":"x ask:b2=yes ask:c3","merge_ask":"d4 1ef8"}"#,
+            r#"{"ask":"a1","tags":"x ask/b2/yes ask/c3","merge_ask":"d4 1ef8"}"#,
         )
         .unwrap();
         assert_eq!(item_asks(&i), ["a1", "b2", "c3", "d4"]);

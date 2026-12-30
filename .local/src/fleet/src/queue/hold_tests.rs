@@ -48,14 +48,16 @@ fn an_at_tag_holds_to_its_moment_and_any_other_tag_is_a_label() {
     }
     let why = |w: &World, tags: &str| Eval::new(w).hold("", tags, "", "", false).why;
     w.now = Some("2026-12-08T12:00".into());
-    assert_eq!(why(&w, "at:18:00 ui"), "at:18:00");
+    assert_eq!(why(&w, "at/1800 ui"), "at/1800");
+    // The retired colon spelling is no gate (ar-12177).
+    assert_eq!(why(&w, "at:18:00 ui"), "");
     // A dated tag holds across days, past the hour of the day before.
-    assert_eq!(why(&w, "at:2026-12-09T09:00"), "at:2026-12-09T09:00");
-    assert_eq!(why(&w, "at:09:00"), "");
+    assert_eq!(why(&w, "at/2026-12-09/0900"), "at/2026-12-09/0900");
+    assert_eq!(why(&w, "at/0900"), "");
     w.now = Some("2026-12-09T08:59".into());
-    assert_eq!(why(&w, "at:2026-12-09T09:00"), "at:2026-12-09T09:00");
+    assert_eq!(why(&w, "at/2026-12-09/0900"), "at/2026-12-09/0900");
     w.now = Some("2026-12-09T09:00".into());
-    assert_eq!(why(&w, "at:2026-12-09T09:00"), "");
+    assert_eq!(why(&w, "at/2026-12-09/0900"), "");
 }
 
 // ar-2474
@@ -65,8 +67,8 @@ fn a_folderless_rbw_entry_is_not_released_by_a_foldered_twin() {
     let w = world(&s);
     // The world's listing holds f/k alone.
     assert_eq!(
-        Eval::new(&w).hold("", "rbw:/k", "", "", false).why,
-        "rbw:/k (not in rbw yet)"
+        Eval::new(&w).hold("", "rbw//k", "", "", false).why,
+        "rbw//k (not in rbw yet)"
     );
     assert_eq!(rbw_pending("/k", "listed\nf\tk\n\tk"), "");
 }
@@ -76,10 +78,10 @@ fn a_pr_closed_unmerged_says_it_never_releases() {
     let s = Scratch::new("hold-tests-pr");
     let w = world(&s);
     write(&w.pr_cache.join("o_r_8"), "CLOSED\n");
-    let h = Eval::new(&w).hold("", "pr:o/r#8", "", "", false);
+    let h = Eval::new(&w).hold("", "pr/o/r/8", "", "", false);
     assert!(h.dead);
     assert_eq!(
         h.why,
-        "pr:o/r#8 closed unmerged, never releases: drop the item or set its tags without it"
+        "pr/o/r/8 closed unmerged, never releases: drop the item or set its tags without it"
     );
 }

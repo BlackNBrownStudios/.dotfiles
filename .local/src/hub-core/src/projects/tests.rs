@@ -830,7 +830,7 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         items: vec![
             item("a", State::Running, "dotfiles", Some("agent-runtime:ar-1")),
             item("b", State::Running, "trader", None),
-            held("c", "freqtrade", "trader:tr-2", "ask:a1"),
+            held("c", "freqtrade", "trader:tr-2", "ask/a1"),
             item("d", State::Queued, "dotfiles", None),
             item("f", State::Queued, "freqtrade", None),
             item("e", State::Done, "trader", None),
@@ -897,7 +897,7 @@ fn an_item_held_on_a_date_is_said_and_puts_no_project_in_flight() {
             "g",
             "notes",
             "notes-cockpit:nc-1",
-            "at:2099-01-02T09:00",
+            "at/2099-01-02/0900",
         )],
         ..Queue::default()
     };

@@ -1,14 +1,13 @@
-//! An item's gate tag in either spelling: the board's (`ask/<id>/<opt>`, `at/HHMM`, `pr/o/r/N`) that
-//! the queue writes, and the colon one (`ask:<id>=<opt>`, `at:HH:MM`, `pr:o/r#N`) that items written
-//! before it still carry. Every reader of an item's gates goes through [`Gate::parse`], so both read
-//! the same; P5 of epic ar-12172 deletes the colon arm once no open item carries it.
+//! An item's gate tag, in the one spelling the board and the queue share (`ask/<id>/<opt>`,
+//! `at/HHMM`, `pr/o/r/N`). Every reader of an item's gates goes through [`Gate::parse`]. The colon
+//! spelling (`ask:<id>=<opt>`) is retired: `tags::check` refuses it (ar-12177).
 //!
-//! Spelling only, one tag to one tag: a row gate that means more than its tag (an `ask/<id>` that
-//! names no option, a dated `nightly/`) becomes item tags by `tags::queue_tag` first.
+//! One tag to one gate: a row gate that means more than its tag (an `ask/<id>` that names no
+//! option, a dated `nightly/`) becomes item tags by `tags::item_gates` first.
 
 use super::glob::matches as glob;
 
-/// One gate tag, each value in the colon form's payload so a reader has one shape to read.
+/// One gate tag, each value as a reader wants it (a time as `HH:MM`, a PR as `<owner>/<repo>#<N>`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Gate {
     /// `HH:MM`.
@@ -28,13 +27,13 @@ pub enum Gate {
 }
 
 impl Gate {
-    /// The gate `tag` is, in either spelling; None for any other tag, or a board one whose shape is
-    /// none of the item forms (`tags::check` names why).
+    /// The gate `tag` is; None for any other tag, or one whose shape is none of the item forms
+    /// (`tags::check` names why).
     pub fn parse(tag: &str) -> Option<Gate> {
-        colon(tag).or_else(|| board(tag))
+        board(tag)
     }
 
-    /// The board spelling, the one the queue writes.
+    /// The tag, as the board and the queue write it.
     pub fn board(&self) -> String {
         match self {
             Gate::Clock(hm) => format!("at/{}", hm.replace(':', "")),
@@ -53,17 +52,6 @@ impl Gate {
         }
     }
 
-    /// The colon spelling, which `tags::check` judges a gate in.
-    pub fn colon(&self) -> String {
-        match self {
-            Gate::Clock(v) | Gate::Moment(v) => format!("at:{v}"),
-            Gate::Pr(v) => format!("pr:{v}"),
-            Gate::Rbw(v) => format!("rbw:{v}"),
-            Gate::Ask(v) => format!("ask:{v}"),
-            Gate::Hold(v) => format!("hold:{v}"),
-            Gate::Nightly(v) => format!("nightly:{v}"),
-        }
-    }
 }
 
 /// The ask spec of `tag` when it is an ask gate (`id[=opt+opt]`).
@@ -87,53 +75,15 @@ pub fn hold_res(tag: &str) -> Option<String> {
     }
 }
 
-/// Whether `tag` is a time gate (`at/HHMM`, `at/YYYY-MM-DD/HHMM`, or the older `at:` forms).
+/// Whether `tag` is a time gate (`at/HHMM` or `at/YYYY-MM-DD/HHMM`).
 pub fn is_time(tag: &str) -> bool {
     matches!(Gate::parse(tag), Some(Gate::Clock(_) | Gate::Moment(_)))
 }
 
 /// Whether `text` (a hold's reason, which quotes its tag as written) leads with a gate of `kind`
-/// (`ask`, `pr`, `hold`, `at`, `rbw`, `nightly`) in either spelling.
+/// (`ask`, `pr`, `hold`, `at`, `rbw`, `nightly`).
 pub fn leads_with(text: &str, kind: &str) -> bool {
-    text.strip_prefix(kind)
-        .is_some_and(|r| r.starts_with(':') || r.starts_with('/'))
-}
-
-/// `tags` as the queue writes them: each gate in the board spelling, every other word as given. A
-/// gate whose board spelling does not read back the same (a malformed value) stays as given, so
-/// `tags::check` refuses it in the words it was written in.
-pub fn item_form(tags: &str) -> String {
-    tags.split_whitespace()
-        .map(|t| match Gate::parse(t) {
-            Some(g) if Gate::parse(&g.board()).as_ref() == Some(&g) => g.board(),
-            _ => t.to_string(),
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn colon(tag: &str) -> Option<Gate> {
-    let (kind, v) = tag.split_once(':')?;
-    if v.is_empty() {
-        return None;
-    }
-    let v = v.to_string();
-    Some(match kind {
-        "at" if glob("[0-9][0-9]:[0-9][0-9]", &v) => Gate::Clock(v),
-        "at" if glob(
-            "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]",
-            &v,
-        ) =>
-        {
-            Gate::Moment(v)
-        }
-        "pr" => Gate::Pr(v),
-        "rbw" => Gate::Rbw(v),
-        "ask" => Gate::Ask(v),
-        "hold" => Gate::Hold(v),
-        "nightly" => Gate::Nightly(v),
-        _ => return None,
-    })
+    text.strip_prefix(kind).is_some_and(|r| r.starts_with('/'))
 }
 
 fn board(tag: &str) -> Option<Gate> {
@@ -179,40 +129,41 @@ fn board(tag: &str) -> Option<Gate> {
 mod tests {
     use super::*;
 
-    /// Each gate form in both spellings, read as one gate and written in the board's.
-    const PAIRS: [(&str, &str); 9] = [
-        ("at:09:30", "at/0930"),
-        ("at:2027-01-21T09:30", "at/2027-01-21/0930"),
-        ("pr:o/r#42", "pr/o/r/42"),
-        ("rbw:infra/gh-token", "rbw/infra/gh-token"),
-        ("rbw:/loose", "rbw//loose"),
-        ("ask:A1", "ask/A1"),
-        ("ask:A1=go+later", "ask/A1/go/later"),
-        ("hold:gpu", "hold/gpu"),
-        ("nightly:dotfiles", "nightly/dotfiles"),
+    /// Each gate form, read as one gate and written back as itself.
+    const FORMS: [(&str, Gate); 9] = [
+        ("at/0930", Gate::Clock(String::new())),
+        ("at/2027-01-21/0930", Gate::Moment(String::new())),
+        ("pr/o/r/42", Gate::Pr(String::new())),
+        ("rbw/infra/gh-token", Gate::Rbw(String::new())),
+        ("rbw//loose", Gate::Rbw(String::new())),
+        ("ask/A1", Gate::Ask(String::new())),
+        ("ask/A1/go/later", Gate::Ask(String::new())),
+        ("hold/gpu", Gate::Hold(String::new())),
+        ("nightly/dotfiles", Gate::Nightly(String::new())),
     ];
 
     #[test]
-    fn both_spellings_read_as_one_gate() {
-        for (c, b) in PAIRS {
-            let g = Gate::parse(c).unwrap_or_else(|| panic!("{c} unread"));
-            assert_eq!(Gate::parse(b).as_ref(), Some(&g), "{b}");
-            assert_eq!(g.board(), b);
-            assert_eq!(g.colon(), c);
+    fn each_form_reads_as_its_gate_and_writes_back_as_itself() {
+        for (t, kind) in FORMS {
+            let g = Gate::parse(t).unwrap_or_else(|| panic!("{t} unread"));
+            assert_eq!(std::mem::discriminant(&g), std::mem::discriminant(&kind), "{t}");
+            assert_eq!(g.board(), t);
         }
     }
 
     #[test]
-    fn the_queue_writes_the_board_spelling_and_keeps_other_words() {
-        assert_eq!(
-            item_form("validate ask:A1=go hold:gpu desk:auth needs:cluster at/0930"),
-            "validate ask/A1/go hold/gpu desk:auth needs:cluster at/0930"
-        );
-    }
-
-    #[test]
-    fn a_malformed_gate_stays_as_written_for_check_to_refuse() {
-        assert_eq!(item_form("at:25 pr:nohash ask:"), "at:25 pr:nohash ask:");
+    fn the_retired_colon_spelling_is_no_gate() {
+        for t in [
+            "at:09:30",
+            "at:2027-01-21T09:30",
+            "pr:o/r#42",
+            "rbw:infra/gh-token",
+            "ask:A1=go",
+            "hold:gpu",
+            "nightly:dotfiles",
+        ] {
+            assert_eq!(Gate::parse(t), None, "{t}");
+        }
     }
 
     #[test]
@@ -235,14 +186,12 @@ mod tests {
     }
 
     #[test]
-    fn readers_take_the_id_spec_and_resource_from_either_spelling() {
+    fn readers_take_the_id_spec_and_resource() {
         assert_eq!(ask_id("ask/A1/go").as_deref(), Some("A1"));
-        assert_eq!(ask_id("ask:A1=go").as_deref(), Some("A1"));
         assert_eq!(ask_spec("ask/A1/go/later").as_deref(), Some("A1=go+later"));
         assert_eq!(hold_res("hold/gpu").as_deref(), Some("gpu"));
-        assert_eq!(hold_res("hold:gpu").as_deref(), Some("gpu"));
         assert!(leads_with("ask/A1 (pending)", "ask"));
-        assert!(leads_with("ask:A1 (pending)", "ask"));
+        assert!(!leads_with("ask:A1 (pending)", "ask"));
         assert!(!leads_with("asked (pending)", "ask"));
     }
 }

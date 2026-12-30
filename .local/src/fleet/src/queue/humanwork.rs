@@ -462,7 +462,7 @@ mod tests {
         // an adopt or validate item gets one only behind an ask (ar-12008)
         let adopt = item(
             "e.md",
-            "project: ar\nfrom: auto:adopt\ntags: adopt ask:Ab1=x",
+            "project: ar\nfrom: auto:adopt\ntags: adopt ask/Ab1/x",
         );
         assert!(files_row(&r, &adopt, true));
         assert!(!files_row(&r, &adopt, false));

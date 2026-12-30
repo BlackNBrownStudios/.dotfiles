@@ -40,7 +40,7 @@ load 'common'
   mkdir -p "$AGENT_QUEUE_DIR/queued"
   printf '%s\n' --- 'slug: my-plan-p3' 'project: game' 'mode: oneshot' 'priority: high' 'weight: light' \
     "plan: $SANDBOX/my-plan.md" 'phases: 3' 'from: human' 'agent: claude' 'queued: 2026-11-16T18:57:46Z' \
-    'after: base' 'tags: at:2099-12-15T10:00' --- 'Phase 3 of the plan: not before 2099-12-15 10:00.' \
+    'after: base' 'tags: at/2099-12-15/1000' --- 'Phase 3 of the plan: not before 2099-12-15 10:00.' \
     > "$AGENT_QUEUE_DIR/queued/20261116-105746-my-plan-p3.md"
   run "$AQ" move base done --status ok
   assert_success
@@ -692,11 +692,11 @@ EOF
   assert_output "second -> high"
   # An after: that released leaves a pr: hold, which bump does not name (ar-39 review).
   "$AQ" move first done --status ok >/dev/null
-  sed -i '/^from: /i tags: pr:Org/game#11' "$(item queued second)"
+  sed -i '/^from: /i tags: pr/Org/game/11' "$(item queued second)"
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   gh_script "cat \"$SANDBOX/pr-\$3\""
   echo CLOSED > "$SANDBOX/pr-11"
-  [[ "$("$AQ" show second --json | jq -r .hold)" == "pr:Org/game#11 closed unmerged"* ]]
+  [[ "$("$AQ" show second --json | jq -r .hold)" == "pr/Org/game/11 closed unmerged"* ]]
   run "$AQ" bump second urgent
   assert_output "second -> urgent"
 }

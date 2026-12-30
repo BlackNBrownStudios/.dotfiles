@@ -11,7 +11,7 @@ it starts once those finished, `extended` the ones it holds back), as `night: {n
 its ETag and decoded only when its sha moves; a file that is not a JSON object keeps its sha
 with `error` set. A repo without the file has `night_absent` (when it was found missing)
 instead and is asked again a day later. It writes them to one file, SCHEDULES_STATE
-(~/.local/state/schedules/state.json), which the agent-queue `nightly:` hold, fleet-sessions
+(~/.local/state/schedules/state.json), which the agent-queue `nightly/` hold, fleet-sessions
 and the hub Schedules and Pipelines views read instead of asking gh themselves.
 
 Each pass also appends every run of every event, on GitHub and on the list's Forgejo repos, to
@@ -95,7 +95,7 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           hub's run detail read jobs here, never from actions/jobs
                           --run on a GitHub repo that moved also reads the record archived under its old slug, once the run ledger lists the run under the new one
   schedules-sync pending <repo> [--day YYYY-MM-DD]
-                          what an agent-queue `nightly:<repo>` hold still waits for, one line;
+                          what an agent-queue `nightly/<repo>` hold still waits for, one line;
                           exit 0 and no output when nothing is (repo: owner/name or name). It
                           waits on the night set's members only (config/ci/nightly.json `core`
                           and `wide`, by their full runs on the base in the run ledger), never
@@ -229,10 +229,10 @@ no scheduled workflow is an empty list, not an error.
 
 `pending` reads the state file's night set and the run ledger, never a cron: a frequent
 cron (drop-closed-gates.yml) once held a nightly: item all day (ar-1585). How it judges the
-night set's full runs is on pending(). agent-queue passes the date of the item's `at:` tag, so
+night set's full runs is on pending(). agent-queue passes the date of the item's `at/` tag, so
 a night that finished stays released past midnight (nightly-validate-20261108). A missing
 file, a repo not in it, one not synced in 30 minutes, no night set, or no ledger holds (fails
-closed, like the `pr:` hold when gh cannot answer).
+closed, like the `pr/` hold when gh cannot answer).
 
 The code is the package `schedules_sync` beside this entry, one part a concern, each importing only
 the ones before it here: config (constants, env knobs), base (errors, time, state-file helpers),

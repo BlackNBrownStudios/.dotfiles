@@ -23,7 +23,7 @@ const HANDOFF_USAGE: &str = "usage: agent-queue handoff <slug> --note <file> [--
 /// AGENT_HANDOFF_MAX unset: the handoffs one item may make before its run finishes where it is.
 const HANDOFF_MAX: u64 = 2; // mechanism: the bash body's default, AGENT_HANDOFF_MAX overrides it
 
-/// requeue's tags: `hold/<res>` added once (a hold on `res` in either spelling counts), and with a class,
+/// requeue's tags: `hold/<res>` added once (a hold on `res` already there counts), and with a class,
 /// every desk: class replaced by that one (one class per item).
 fn requeue_tags(tags: &str, res: &str, cls: &str) -> String {
     let mut words: Vec<String> = tags.split_whitespace().map(String::from).collect();
@@ -591,7 +591,6 @@ mod tests {
     #[test]
     fn requeue_adds_its_hold_once_and_one_class() {
         assert_eq!(requeue_tags("", "gpu", ""), "hold/gpu");
-        assert_eq!(requeue_tags("a hold:gpu", "gpu", ""), "a hold:gpu");
         assert_eq!(requeue_tags("a hold/gpu", "gpu", ""), "a hold/gpu");
         assert_eq!(
             requeue_tags("desk:cpu a", "gpu", "gpu"),

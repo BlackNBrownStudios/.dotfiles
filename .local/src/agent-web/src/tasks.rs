@@ -713,7 +713,7 @@ mod tests {
         "\n",
         r#"{"slug":"r1","state":"running","project":"dotfiles","started":"2026-12-07T10:00:00Z","task":"fix(d): run"}"#,
         "\n",
-        r#"{"slug":"w1","state":"queued","tags":"ask:a1","hold":"ask:a1 (pending)","project":"playground","queued":"2026-12-07T11:00:00Z","task":"fix(c): ask"}"#,
+        r#"{"slug":"w1","state":"queued","tags":"ask/a1","hold":"ask/a1 (pending)","project":"playground","queued":"2026-12-07T11:00:00Z","task":"fix(c): ask"}"#,
         "\n",
         r#"{"slug":"p1","state":"review","project":"dotfiles","started":"2026-12-07T08:30:00Z","pr":"o/r#4","task":"fix(e): pr"}"#,
         "\n",
@@ -848,7 +848,7 @@ mod tests {
         assert_eq!(v["needs_you"], 1, "w1 is held on ask a1");
         // NEGATIVE CONTROL: once the ask is answered its tag stays and its hold goes, so w1 is
         // plain up next and the badge counts nothing.
-        let bare = STAGED_QUEUE.replace(r#""hold":"ask:a1 (pending)","#, "");
+        let bare = STAGED_QUEUE.replace(r#""hold":"ask/a1 (pending)","#, "");
         let bare = staged_over(&bare, "queued", &[]);
         assert_eq!(bare["needs_you"], 0);
         assert_eq!(items(&bare), ["q1", "w1"]);
