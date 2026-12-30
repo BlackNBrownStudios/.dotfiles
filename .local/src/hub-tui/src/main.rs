@@ -967,9 +967,7 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
             flow.errors
         }
         _ => {
-            lines.extend(a.rv.status(&s, a.p, now));
-            lines.extend(a.rv.table(&s, a.p, w, false));
-            lines.push(releases::footer(Some(&b), a.p));
+            lines.extend(a.rv.apps(&s, Some(&b), a.p, (w, now, false)).concat());
             s.errors.clone()
         }
     };

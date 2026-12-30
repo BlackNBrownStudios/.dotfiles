@@ -207,7 +207,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
 @test "a build that gets the slot while the deploy holds its claim lets it go and waits, and the deploy builds first (ar-11632)" {
   command -v flock >/dev/null || skip 'no flock'
   source "$REPO_ROOT/.local/lib/build-scope.sh"
-  BUILD_SLOT="$BATS_TEST_TMPDIR/build.lock" BUILD_FIRST="$BATS_TEST_TMPDIR/build.first"
+  BUILD_SLOT="$BATS_TEST_TMPDIR/build.lock" BUILD_FIRST="$BATS_TEST_TMPDIR/build.first" BUILD_NEXT="$BATS_TEST_TMPDIR/build.next"
   slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 1000
   build_first
   # The deploy that holds the claim takes the slot as its own.
@@ -238,6 +238,37 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   BUILD_FIRST_HELD='' run build_slot 0
   assert_success
   assert_output ''
+}
+
+@test "the hub's build goes after the deploy and ahead of every other build, and holds nobody off while it waits for memory (ar-12119)" {
+  command -v flock >/dev/null || skip 'no flock'
+  source "$REPO_ROOT/.local/lib/build-scope.sh"
+  BUILD_SLOT="$BATS_TEST_TMPDIR/build.lock" BUILD_FIRST="$BATS_TEST_TMPDIR/build.first" BUILD_NEXT="$BATS_TEST_TMPDIR/build.next"
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 1000
+  build_next
+  # Another build that gets the slot lets it go to the one that holds this claim.
+  BUILD_NEXT_HELD='' run build_slot 0
+  assert_failure 75
+  assert_output "waiting for the hub's build ($BATS_TEST_TMPDIR/build.next), it goes next"
+  # The deploy never waits on it, and the one that holds it still waits on the deploy.
+  build_first
+  BUILD_NEXT_HELD='' run build_slot 0
+  assert_success
+  BUILD_FIRST_HELD='' run build_slot 0 '' next
+  assert_failure 75
+  assert_output "waiting for the deploy's build ($BATS_TEST_TMPDIR/build.first), it goes next"
+  build_first_end
+  build_next_end
+  # It holds the claim while it waits for the slot, and has let it go by the time it reads the room.
+  claim() { flock -n "$BUILD_NEXT" true && echo "$1: free" || echo "$1: held"; }
+  flock() { [ "$*" != '-n 7' ] || claim slot >&2; command flock "$@"; }
+  build_room() { claim room >&2; }
+  run build_slot 0 '' next
+  assert_success
+  assert_output $'slot: held\nroom: free'
+  # NEGATIVE CONTROL: a build not told next takes no claim.
+  run build_slot 0
+  assert_output $'slot: free\nroom: free'
 }
 
 @test "the build-scope program runs the command, and says why on stdout when the slice has no room for it" {
