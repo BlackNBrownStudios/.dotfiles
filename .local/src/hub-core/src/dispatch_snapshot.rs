@@ -143,10 +143,11 @@ mod tests {
         }
     }
 
-    /// A stale local copy of each snapshot, in a fresh directory.
-    fn stale(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-        let dir =
-            std::env::temp_dir().join(format!("hub-dispatch-snap-{}-{name}", std::process::id()));
+    /// A stale local copy of the snapshot `name`, in a directory of its own for the test `test`:
+    /// tests run in parallel in one process.
+    fn stale(test: &str, name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("hub-dispatch-snap-{pid}-{test}-{name}"));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join(name);
         std::fs::write(&f, "leftover from Dec 12\n").unwrap();
