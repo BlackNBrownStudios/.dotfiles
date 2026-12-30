@@ -74,6 +74,7 @@ for (const [k, t] of [["needs", "table"], ["proposals", "proposals_table"]]) {
 const briefing = {
   since: iso(ago(600)), since_label: { epoch: 0, text: "since last night" }, errors: [], ok_line: shown("note", "4 more lanes green"),
   rows: rows(3, (i) => ({ name: pick(["dispatch", "ci", "spend"], i), link: "", level: pick(["warn", "bad", "ok"], i), line: shown("note", TEXT[i + 3]), details: [], fix: null })),
+  table: table(3, ["area", "state", "what", "fix", "details"]),
 };
 
 // A table's page size as agent-web pages it (hub_core::layout::page_rows): its PAGE_ROWS entry, else
