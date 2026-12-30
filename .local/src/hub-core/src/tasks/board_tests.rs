@@ -256,7 +256,7 @@ fn a_split_row_names_each_open_row_under_it_and_what_that_waits_on() {
         "closing with child rows: bk-315 waiting on your answer: wf0AXZ; bk-316 started"
     );
     assert_eq!(f.rows[5].when(), "waiting on another row: ar-12");
-    assert_eq!(f.rows[5].split, None);
+    assert!(f.rows[5].under.is_empty());
     // negative control: with nothing open under it, the row says only its reason
     f.rows.truncate(1);
     f.split_waits();

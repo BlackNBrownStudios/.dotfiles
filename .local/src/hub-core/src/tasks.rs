@@ -46,6 +46,24 @@ impl Children {
     }
 }
 
+/// An open row under a split row: its id, its STATE word ([`Row::state_word`]) and, when it waits
+/// on something, the group that says what.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Under {
+    pub id: String,
+    pub state: String,
+    pub waits: Option<RowGroup>,
+}
+
+impl Under {
+    /// `bk-315 waiting on your answer: wf0AXZ`, else `bk-316 started`.
+    fn words(&self) -> String {
+        let at = (self.waits.as_ref().map(RowGroup::words)).filter(|w| !w.is_empty());
+        format!("{} {}", self.id, at.as_deref().unwrap_or(&self.state))
+    }
+}
+
 /// One open row. `raw` is the line as it stands, what a write passes back.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -114,9 +132,9 @@ pub struct Row {
     /// What hangs under an epic row, from the rows' `parent` links; set by [`Feed::titles`].
     /// None on a row that is not an epic.
     pub children: Option<Children>,
-    /// On a split row (dispatch's reason `child`), each open row under it by `of/<id>` and where it
-    /// is or what it waits on (`bk-315 waiting on your answer: wf0AXZ`); set by [`Feed::split_waits`].
-    pub split: Option<String>,
+    /// On a split row (dispatch's reason `child`), the open rows under it by `of/<id>`, which
+    /// [`Row::when`] words; set by [`Feed::split_waits`].
+    pub under: Vec<Under>,
     /// How many rows it hangs under by `parent` links (0 at a root), and its place in the
     /// project's tree (`tree_order`); set by [`Feed::titles`].
     pub depth: usize,
@@ -403,10 +421,11 @@ impl Row {
     fn waits_on(&self) -> Option<String> {
         self.in_group()?;
         let words = (self.group.as_ref().map(RowGroup::words)).filter(|w| !w.is_empty())?;
-        Some(match &self.split {
-            Some(under) => format!("{words}: {under}"),
-            None => words,
-        })
+        if self.under.is_empty() {
+            return Some(words);
+        }
+        let under: Vec<String> = self.under.iter().map(Under::words).collect();
+        Some(format!("{words}: {}", under.join("; ")))
     }
 
     /// The STATE cell: an agent row's group, `held` or `parked` for an open row in none, else the

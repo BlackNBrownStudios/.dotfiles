@@ -174,7 +174,7 @@ mod tests {
         let split = |kids: &[String]| {
             let mut rows = vec![
                 row("a", "2026-11-01", r#","requested":true"#),
-                row("b", "2026-12-05", r#","requested":true"#),
+                row("b", "2026-12-07", r#","requested":true"#),
             ];
             rows.extend_from_slice(kids);
             oldest(&feed(&format!("[{}]", rows.join(","))), t).unwrap()[0].to_json()
@@ -199,7 +199,7 @@ mod tests {
         // a started child means the request is worked: the next request is the oldest
         assert_eq!(
             split(&[row("k1", "2026-11-02", r#","parent":"a","state":"doing""#)]),
-            r#"{"project":"p","id":"b","since":"2026-12-05","h":84}"#
+            r#"{"project":"p","id":"b","since":"2026-12-07","h":36}"#
         );
     }
 }

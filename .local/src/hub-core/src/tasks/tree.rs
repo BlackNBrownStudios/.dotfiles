@@ -2,7 +2,7 @@
 //! its project's tree (epic, story, subtask) for the `tree` chip, all from the rows' `parent`
 //! links and `of/<id>` tags.
 
-use super::{row_title, Children, Feed, Row};
+use super::{row_title, Children, Feed, Row, Under};
 use crate::display::Shown;
 
 /// How many `parent` links a row's place in the tree follows: the tree is three levels deep
@@ -82,21 +82,25 @@ impl Feed {
     /// on, else where it is (`bk-315 waiting on your answer: wf0AXZ; bk-316 started`), so a request
     /// whose work moved to its children says where that work is.
     pub fn split_waits(&mut self) {
-        let mut under: std::collections::HashMap<(String, String), Vec<String>> =
+        let mut under: std::collections::HashMap<(String, String), Vec<Under>> =
             std::collections::HashMap::new();
         for r in self.rows.iter().filter(|r| r.state != "done") {
             let Some(id) = r.id.as_deref() else { continue };
-            let at = r.waits_on().unwrap_or_else(|| r.state_word().to_string());
+            let row = Under {
+                id: id.to_string(),
+                state: r.state_word().to_string(),
+                waits: r.group.clone().filter(|_| r.in_group().is_some()),
+            };
             for e in r.tags.iter().filter_map(|t| t.strip_prefix("of/")) {
                 let key = (r.profile.clone(), e.to_lowercase());
-                under.entry(key).or_default().push(format!("{id} {at}"));
+                under.entry(key).or_default().push(row.clone());
             }
         }
         for r in &mut self.rows {
             let split = r.group.as_ref().is_some_and(|g| g.reason == SPLIT);
             let key = (r.id.as_deref().filter(|_| split))
                 .map(|id| (r.profile.clone(), id.to_lowercase()));
-            r.split = key.and_then(|k| under.get(&k)).map(|w| w.join("; "));
+            r.under = key.and_then(|k| under.remove(&k)).unwrap_or_default();
         }
     }
 
