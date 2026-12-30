@@ -226,10 +226,10 @@ start_resumed() {
   # A resume is an agent's work only when its item came from a start (it has an origin). With no
   # such item it is the human's own conversation: a scratch send (Prefix+F), a reboot restore of a
   # session they opened, so it gets no @dispatch label. Its item keeps the origin it had (none, or a
-  # scratch send's) unless the caller names one (START_ORIGIN), so origin=resume always means a fleet
-  # item resumed, which keeps its model pin on the next resume or account move (fleet_started,
-  # ar-11643); `by` resume holds no run slot (live_runs).
-  kept=$(jq -r '.origin // empty' <<<"${it:-null}"); [ -n "$kept" ] || agent_work=''; case "${START_ORIGIN:-}:$kept" in : | :scratch) ;; *) kept=$origin ;; esac
+  # scratch send's or the human's own hand) unless the caller names one (START_ORIGIN). A fleet item
+  # resumed records resume, which caller.rs reads as a session (it trusts only hand as the human).
+  # fleet_started (ar-11643) keeps the model pin for run, hand, ask and resume alike; `by` resume holds no run slot (live_runs).
+  kept=$(jq -r '.origin // empty' <<<"${it:-null}"); [ -n "$kept" ] || agent_work=''; case "${START_ORIGIN:-}:$kept" in : | :scratch | :hand) ;; *) kept=$origin ;; esac
   if [ -n "$rh" ]; then
     [ -z "$prompt" ] || { say "start: --prompt resumes a claude conversation, not a $rh thread"; return 2; }
     [ -z "$DISPATCH_SANDBOX_PROFILE" ] || { say "start: $item runs on $rh, which cannot enforce lane sandbox '$DISPATCH_SANDBOX_PROFILE'; nothing started"; return 2; }

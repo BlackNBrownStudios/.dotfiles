@@ -3,43 +3,6 @@
 use super::*;
 use crate::admission;
 
-/// Put `block` at the end of the human sheet's `## Inbox` (creating the sheet and the section
-/// as needed) and wake the triager. A line already in the inbox ([`inbox_twin`]) is not written
-/// twice, so a writer that stopped part way can run again. Returns the sheet and the inbox line
-/// that holds `block`: its first line, or the twin it kept.
-pub(crate) fn inbox_put(
-    p: &Profile,
-    proj_dir: &Path,
-    name: &str,
-    block: &[String],
-) -> Result<(PathBuf, String)> {
-    let path = ensure_task_sheet(proj_dir, name)?;
-    let content = fs::read_to_string(&path)?;
-    let first = block.first().map_or("", |b| b.trim_end());
-    if let Some(twin) = inbox_twin(&sheet::inbox_lines(&content), first) {
-        return Ok((path, twin));
-    }
-    write_sheet(&path, &sheet::put_in_inbox(&content, block))?;
-    inbox_changed(p);
-    Ok((path, first.to_string()))
-}
-
-/// The file every inbox writer touches, the event the triager's path unit waits on:
-/// `<state_dir>/inbox.changed` (`~/.local/state/notes/inbox.changed` by default). A path
-/// unit takes no glob, so one flag stands in for every sheet.
-pub(crate) fn inbox_flag(p: &Profile) -> PathBuf {
-    p.state_dir.join("inbox.changed")
-}
-
-/// Touch [`inbox_flag`]. Best effort: a missing state dir must not fail the write it follows.
-pub(crate) fn inbox_changed(p: &Profile) {
-    let flag = inbox_flag(p);
-    if let Some(dir) = flag.parent() {
-        let _ = fs::create_dir_all(dir);
-    }
-    let _ = fs::write(&flag, format!("{}\n", chrono::Local::now().to_rfc3339()));
-}
-
 /// The tag a human's want carries on the agent board, put there by the writer.
 pub(super) const WANT_TAG: &str = "#requested";
 
@@ -802,8 +765,8 @@ fn relinked_row(ix: &Option<crate::epics::Parents>, row: String) -> String {
     moved.apply(&row)
 }
 
-/// The marker token on a row the triager filed today: `filed:YYYY-MM-DD`. The "filed today"
-/// views read it back with [`filed_on`].
+/// The marker token on a row the triager filed today: `filed:YYYY-MM-DD`. The tiers line's
+/// Filed today reads it back with [`filed_on`].
 pub(crate) fn filed_token(day: chrono::NaiveDate) -> String {
     format!("filed:{}", day.format("%Y-%m-%d"))
 }

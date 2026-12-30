@@ -157,7 +157,6 @@
 .local/src/store-sync/merge-hold.sh 63
 .local/src/store-sync/renumber.sh 104
 .local/src/store-sync/twins.sh 194
-.local/src/tmux/claude-status.sh 120
 .local/src/tmux/close.sh 43
 .local/src/tmux/fleet.sh 303
 .local/src/tmux/lib/worktree-archive.sh 190
@@ -171,7 +170,6 @@
 .local/src/tmux/panel-lib.sh 139
 .local/src/tmux/projects.sh 197
 .local/src/tmux/pr-viewer.sh 130
-.local/src/tmux/questions.sh 467
 .local/src/tmux/scratch.sh 80
 .local/src/tmux/servers.sh 793
 .local/src/tmux/wind-down.sh 288
