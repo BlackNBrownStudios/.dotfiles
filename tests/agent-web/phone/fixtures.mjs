@@ -363,13 +363,6 @@ infra.tables = {
   pools: { rows: [], table: table(0, ["pool", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual", "pass", "machines"]) },
   runners: { rows: [], table: table(0, ["host", "slot", "state", "pool", "ran", "usual", "job", "ref"]) },
 };
-// Providers: hub_core::providers::Providers::doc as agent-web's providers_doc serves it, one minor incident.
-infra.providers = {
-  at: NOW, level: "warn", open: 1, says: ["DigitalOcean: Managed Kubernetes Worker Node Connectivity (minor)"],
-  rows: ["DigitalOcean", "GitHub", "Claude", "Cloudflare", "AWS"].map((name, i) => ({ name, kind: "statuspage", page: `https://status.${name.toLowerCase()}.com`, state: i ? "ok" : "incident", level: i ? "ok" : "warn", incidents: i ? [] : [{ name: shown("title", "Managed Kubernetes Worker Node Connectivity"), impact: "minor", url: "https://stspg.io/x" }] })),
-  table: { ...table(5, ["provider", "state", "incident"], ["all", "incident", "unreachable"]), links: [{ provider: "https://status.digitalocean.com", incident: "https://stspg.io/x" }, {}, {}, {}, {}] },
-};
-
 // Log: the day, and the actions table from hub_core::actions.
 const log = {
   date: "2026-11-05", live: true, gathered_at: iso(NOW),
@@ -518,6 +511,18 @@ const run = (text, tone = "plain", href) => ({ text: shown("note", text), tone, 
 const vcols = (keys, nums = []) => keys.map((key) => ({ key, name: key.replace(/_/g, " "), ...(nums.includes(key) ? { num: true } : {}) }));
 const vrow = (vs, o = {}) => ({ cells: vs.map((v) => (typeof v === "string" ? { v } : v)), ...o });
 const vswitch = (label, key, picks, on) => ({ kind: "switch", label, key, hotkey: "", opts: picks.map((p) => ({ pick: p, name: shown("name", p), on: p === on })) });
+// Providers: the section hub_core::infra::page::providers_section describes, beside its level, as
+// agent-web's providers_doc serves it, one minor incident.
+const PROV_INC = "DigitalOcean: Managed Kubernetes Worker Node Connectivity (minor)";
+const pcols = ["provider", "state", "incident"].map((key, i) => ({ key, name: key, num: false, cap: 0, drop: i === 2 ? 1 : 0, ...(i === 2 ? { flex: 12 } : {}) }));
+const prows = ["DigitalOcean", "GitHub", "Claude", "Cloudflare", "AWS"].map((name, i) => {
+  const tone = i ? "plain" : "warn", href = `https://status.${name.toLowerCase()}.com`;
+  return { cells: [{ v: name, tone, href }, { v: i ? "ok" : "incident", tone }, { v: i ? "-" : "Managed Kubernetes Worker Node Connectivity (minor)", tone, ...(i ? {} : { href: "https://stspg.io/x" }) }] };
+});
+infra.providers = { level: "warn", page: [{ id: "providers", head: { name: shown("title", "Providers"), count: "1", tone: "warn" }, parts: [
+  { kind: "line", runs: [{ text: shown("note", PROV_INC), tone: "warn" }] },
+  { kind: "table", pre: "v", id: "infra-v", hint: "search, or state:incident", view: table(5, ["provider", "state", "incident"], ["all", "incident", "unreachable"]), cols: pcols, rows: prows, empty: shown("note", "No provider matches.") },
+] }] };
 // Infra's Machines inner tab: the page hub_core::infra::page describes, as agent-web's infra.rs serves it
 // under page (infra.test.mjs pins how page.js draws it).
 const MACH_PAGE_COLS = ["machine", "state", "booked", "cpu", "6h", "load", "mem", "temp", "disk", "running", "next", "up"];
