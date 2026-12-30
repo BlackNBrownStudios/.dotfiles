@@ -158,80 +158,106 @@ fn is_time(s: &str) -> bool {
     })
 }
 
-/// The form: what a cut or a resend asks for, where it waits, and the way to the queued jobs.
-/// `tags` are the build tags the page has seen, offered to resend.
-pub fn form(tags: Vec<String>) -> Part {
-    let cut = Shows::new("action", "cut");
-    let resend = Shows::new("action", "resend");
-    let text = |key, label, ph, shows, focus, list| Input {
+type Opts = [(&'static str, &'static str)];
+
+fn text(
+    key: &'static str,
+    label: &'static str,
+    ph: &'static str,
+    shows: Option<Shows>,
+    focus: bool,
+    list: Vec<String>,
+) -> Input {
+    Input {
         key,
         label,
         entry: Entry::Text { ph, list },
         shows,
         focus,
-    };
-    let pick = |key, label, opts: &[(&'static str, &'static str)], shows| Input {
+    }
+}
+
+fn pick(key: &'static str, label: &'static str, opts: &Opts) -> Input {
+    Input {
         key,
         label,
         entry: Entry::Pick {
             opts: opts.iter().map(|&(v, n)| Choice::new(v, n)).collect(),
         },
-        shows,
+        shows: None,
         focus: false,
-    };
-    let time = Input {
-        key: "at",
-        label: "Time",
-        entry: Entry::Time,
-        shows: Some(Shows::new("when", "at")),
+    }
+}
+
+/// The time and the players: the two fields that show only on one choice.
+fn shown(key: &'static str, label: &'static str, entry: Entry, shows: Shows) -> Input {
+    Input {
+        key,
+        label,
+        entry,
+        shows: Some(shows),
         focus: false,
+    }
+}
+
+/// The fields, a row to a line of the dialog; `tags` are the build tags the page has seen, offered to resend.
+fn rows(tags: Vec<String>) -> Vec<Vec<Input>> {
+    let (cut, resend) = (Shows::new("action", "cut"), Shows::new("action", "resend"));
+    let players = Entry::Checks {
+        opts: PLAYERS.to_vec(),
     };
-    let players = Input {
-        key: "players",
-        label: "Players",
-        entry: Entry::Checks {
-            opts: PLAYERS.to_vec(),
-        },
-        shows: Some(resend),
-        focus: false,
-    };
+    vec![
+        vec![
+            pick(
+                "action",
+                "Build",
+                &[("cut", "Cut a version"), ("resend", "Resend a tag")],
+            ),
+            pick("when", "When", &WHEN),
+            shown("at", "Time", Entry::Time, Shows::new("when", "at")),
+        ],
+        vec![
+            text("version", "Version", "0.5.6", Some(cut), true, vec![]),
+            text(
+                "sha",
+                "Commit",
+                "newest green main",
+                Some(cut),
+                false,
+                vec![],
+            ),
+        ],
+        vec![text("tag", "Tag", "v0.5.5", Some(resend), true, tags)],
+        vec![shown("players", "Players", players, resend)],
+    ]
+}
+
+fn notes() -> Vec<Note> {
+    vec![
+        Note::when(
+            Shows::new("action", "cut"),
+            "A cut tags the newest green Tests (all) commit of main (or the commit), then builds every player and uploads.",
+        ),
+        Note::when(
+            Shows::new("action", "resend"),
+            "Resend builds an existing tag again. Tick none for every player, which uploads; some players build only, with no upload.",
+        ),
+        Note::always(
+            "Held while urgent game work holds the pool. Queued builds are the Queue tab's job items (search mode:job).",
+        ),
+    ]
+}
+
+/// The form: what a cut or a resend asks for, where it waits, and the way to the queued jobs.
+pub fn form(tags: Vec<String>) -> Part {
     Part::Form(Box::new(Form {
         id: ID,
         name: NAME,
         submit: "Queue",
         done: "Queued",
         action: ACTION,
-        rows: vec![
-            vec![
-                pick(
-                    "action",
-                    "Build",
-                    &[("cut", "Cut a version"), ("resend", "Resend a tag")],
-                    None,
-                ),
-                pick("when", "When", &WHEN, None),
-                time,
-            ],
-            vec![
-                text("version", "Version", "0.5.6", Some(cut), true, vec![]),
-                text("sha", "Commit", "newest green main", Some(cut), false, vec![]),
-            ],
-            vec![text("tag", "Tag", "v0.5.5", Some(resend), true, tags)],
-            vec![players],
-        ],
-        notes: vec![
-            Note::when(
-                cut,
-                "A cut tags the newest green Tests (all) commit of main (or the commit), then builds every player and uploads.",
-            ),
-            Note::when(
-                resend,
-                "Resend builds an existing tag again. Tick none for every player, which uploads; some players build only, with no upload.",
-            ),
-            Note::always(
-                "Held while urgent game work holds the pool. Queued builds are the Queue tab's job items (search mode:job).",
-            ),
-        ],
+        rows: rows(tags),
+        notes: notes(),
     }))
 }
 
