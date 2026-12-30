@@ -241,7 +241,7 @@ fn firing(a: &Alerts, o: &Opts) -> Built {
         ],
         rows,
         empty: Some(Shown::note_kept(empty)),
-        more: None,
+        ..Table::default()
     })];
     if let Some(r) = open.and_then(|k| a.firing.iter().find(|r| key(r) == k)) {
         parts.extend(opened(r, o.now));
@@ -416,6 +416,7 @@ fn fixes(a: &Alerts, o: &Opts) -> Built {
     let t = Table {
         pre: FIXES,
         id: "al-f",
+        head: None,
         hint: "search, or outcome:fixing project:dotfiles",
         view: Some(summary),
         cols: vec![
@@ -506,6 +507,7 @@ fn watches(a: &Alerts, o: &Opts) -> Built {
     let t = Table {
         pre: WATCHES,
         id: "al-w",
+        head: None,
         hint: "search, or project:dotfiles system:fleet severity:high",
         view: Some(summary),
         cols: vec![
@@ -590,6 +592,7 @@ fn history(a: &Alerts, o: &Opts) -> Built {
     parts.push(Part::table(Table {
         pre: HISTORY,
         id: "al-h",
+        head: None,
         hint: "search, or verb:tripped",
         view: Some(summary),
         cols: vec![
@@ -660,6 +663,7 @@ fn pending(spooled: &[Pending], o: &Opts) -> Vec<Part> {
         parts.push(Part::table(Table {
             pre: PENDING,
             id: "al-p",
+            head: None,
             hint: "search, or priority:high",
             view: Some(summary),
             cols: vec![
