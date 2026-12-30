@@ -409,14 +409,21 @@ function rowCards({ row: selector, strip }) {
   return out;
 }
 
-// Runs in the page: each fold whose heading takes the line its arrow is on, and each warn or bad word drawn in the
-// page's plain ink.
+// Runs in the page: each fold whose heading takes the line its arrow is on, and each warn or bad word its
+// class does not colour (it looks the same with the class off: ink, or a link's own colour).
 function looks() {
-  const main = document.querySelector("#main"), ink = getComputedStyle(main).color, shown = (e) => e.getClientRects().length > 0;
+  const main = document.querySelector("#main"), shown = (e) => e.getClientRects().length > 0;
   const says = (e) => e.textContent.trim().replace(/\s+/g, " ").slice(0, 60);
   const arrows = [...main.querySelectorAll("summary > h2")].filter((h) => shown(h) && !getComputedStyle(h).display.startsWith("inline")
     && getComputedStyle(h.parentElement).display === "list-item" && getComputedStyle(h.parentElement).listStyleType !== "none");
-  const plain = [...main.querySelectorAll(":is(span, a):is(.warn, .bad)")].filter((e) => shown(e) && getComputedStyle(e).color === ink);
+  const plain = [...main.querySelectorAll(":is(span, a):is(.warn, .bad)")].filter((e) => {
+    if (!shown(e) || e.parentElement.closest(".warn, .bad")) return false;
+    const cls = e.className, tone = getComputedStyle(e).color;
+    e.classList.remove("warn", "bad");
+    const bare = getComputedStyle(e).color;
+    e.className = cls;
+    return tone === bare;
+  });
   return [...arrows.map((h) => `lone arrow over "${says(h)}"`), ...plain.map((e) => `no colour on ${e.className} "${says(e)}"`)];
 }
 
