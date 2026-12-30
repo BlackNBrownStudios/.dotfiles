@@ -545,8 +545,9 @@ impl St {
     /// The origin a resume records on its item. A resume is an agent's work only when its item came
     /// from a start (it has an origin). With none it is the human's own conversation (a scratch send, a
     /// reboot restore of a session they opened), so it gets no @dispatch label, and its item keeps the
-    /// origin it had unless the caller names one: origin=resume always means a fleet item resumed,
-    /// which keeps its model pin (ar-11643).
+    /// origin it had (none, a scratch send's or the human's own hand) unless the caller names one. A
+    /// fleet item resumed records resume, which caller.rs reads as a session (it trusts only hand as
+    /// the human); fleet_started (ar-11643) keeps the model pin for run, hand, ask and resume alike.
     fn resume_origin(&mut self) -> String {
         let told = env("START_ORIGIN");
         self.origin = if told.is_empty() {
@@ -558,7 +559,7 @@ impl St {
         if kept.is_empty() {
             self.agent_work = false;
         }
-        if told.is_empty() && matches!(kept.as_str(), "" | "scratch") {
+        if told.is_empty() && matches!(kept.as_str(), "" | "scratch" | "hand") {
             kept
         } else {
             self.origin.clone()
