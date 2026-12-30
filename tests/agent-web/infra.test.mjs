@@ -590,15 +590,15 @@ test("Machines draws hub_core's page: one tile row, each table under its head, i
   assert.equal(h.match(/kb-tiles/g).length, 1, "one tile row");
   assert.match(h, /--c:var\(--b-done\)"><span class="tl">NODES<\/span><span class="tv">13\/14</);
   assert.match(h, /--c:var\(--b-working\)"><span class="tl">CORES</, "a count with no verdict is blue");
-  assert.match(h, /<div data-in="machines"><div id="sec-machines">/);
+  assert.match(h, /<div data-in="machines"[^>]*><div id="sec-machines">/);
   assert.match(h, /<h3 class="sec">Machines <span class="n">1<\/span><\/h3>/);
-  assert.match(h, /<div data-in="machines"><div id="sec-pools"><h3 class="sec">Job kinds <span class="n">1<\/span><\/h3>/);
+  assert.match(h, /<div data-in="machines"[^>]*><div id="sec-pools"><h3 class="sec">Job kinds <span class="n">1<\/span><\/h3>/);
   assert.match(h, /<div class="seg fseg">.*no data <span class="n">0<\/span>/, "the states are a chip row");
-  assert.doesNotMatch(h, /kb-tile[^s]/, "no table's states draw as tiles");
+  assert.equal(h.match(/class="kb-tile"/g).length, 2, "the headline's two are the only tiles: no table's states draw as tiles");
   assert.match(h, /<a class="tl" href="#infra\/machines\/razer">razer<\/a>/, "a linked cell is its record's link");
   assert.match(h, /<td class="n warn">3<\/td>/, "a cell's tone is its class");
   // The tab's repaint and bar events reach each page table's own tblTab.
-  assert.deepEqual(run("infraPageTabs().map((t) => t.id)"), ["infra-m", "infra-p"]);
+  assert.equal(run("infraPageTabs().map((t) => t.id).join()"), "infra-m,infra-p");
 });
 
 test("a machine's BOOKED cell hover is its split by class, and no split has no hover", () => {
@@ -648,4 +648,12 @@ test("a pool page machine's cells take their hue from the served level", () => {
   const ok = { ...m, level: { cpu: "ok", mem: "ok", load: "ok", temp: "ok", disk: "ok", booked: "ok" } };
   assert.doesNotMatch(cell("load", ok) + cell("temp", ok) + cell("disk", ok), /warn|bad/);
   assert.match(cell("disk", { ...ok, disk: null, level: { ...ok.level, disk: "neutral" } }), /class="n muted"/);
+});
+
+test("a page table's sort menu offers only the columns it draws, each by its header", () => {
+  const t = ptable("sp", "Space", [pcol("machine"), pcol("c2", "ci", true)], []);
+  t.view.columns = ["machine", "c1", "c2"].map(col);
+  const v = run(`viewSummary(${JSON.stringify(t)})`);
+  assert.equal(JSON.stringify(v.columns.map((c) => [c.key, c.label])), JSON.stringify([["machine", "machine"], ["c2", "ci"]]));
+  assert.match(run(`tblSort(${JSON.stringify(v)})`), /<option value="c2\|desc">sort: ci/);
 });

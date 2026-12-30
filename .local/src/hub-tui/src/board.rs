@@ -908,7 +908,9 @@ pub(crate) mod tests {
     }
 
     /// A row of `m`, its words squashed, found by its first word.
+    /// The Machines table's row of `first` (Space, above it, has a row per machine too).
     fn row(m: &str, first: &str) -> String {
+        let m = m.find("\nMACHINES (").map_or(m, |i| &m[i..]);
         m.lines()
             .map(squash)
             .find(|l| l.split(' ').next() == Some(first))

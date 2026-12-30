@@ -3,7 +3,8 @@
 //! these sections is written here; hub-tui's `pagedraw.rs` and agent-web's `page.js` only draw it.
 //! The pool page's machines table is the same table (`machines_table`).
 
-use agent_core::fmt::{age, dur_secs, pct};
+use crate::machine_page::GIB;
+use agent_core::fmt::{dur_secs, pct};
 
 use super::Infra;
 use crate::display::Shown;
@@ -206,7 +207,7 @@ fn space_cols(sp: &Space) -> Vec<Col> {
 }
 
 /// Space's rows, a hot cell amber and other's cell saying what it holds on hover.
-fn space_rows(sp: &Space, shown: &[&HostSpace], t: &Summary, cols: &[Col]) -> Vec<Row> {
+fn space_rows(sp: &Space, shown: &[&&HostSpace], t: &Summary, cols: &[Col]) -> Vec<Row> {
     let other_tip = sp
         .columns
         .iter()
@@ -238,10 +239,7 @@ fn space_rows(sp: &Space, shown: &[&HostSpace], t: &Summary, cols: &[Col]) -> Ve
 /// `39 of 64G`, or no data unless both are read.
 fn gb_of(used: Option<f64>, total: Option<f64>) -> String {
     match (used, total) {
-        (Some(u), Some(t)) => {
-            const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
-            format!("{:.0} of {:.0}G", u / GIB, t / GIB)
-        }
+        (Some(u), Some(t)) => format!("{:.0} of {:.0}G", u / GIB, t / GIB),
         _ => NO_DATA.into(),
     }
 }
@@ -371,7 +369,11 @@ fn machine_row(m: &Machine, href: Option<String>, now: i64) -> Row {
         }),
         disk,
         Cell::new(if running.is_empty() { "-" } else { &running }),
-        Cell::new(&m.next.as_ref().map_or("-".into(), |n| n.line(age))),
+        Cell::new(
+            &m.next
+                .as_ref()
+                .map_or("-".into(), |n| n.line(|s| dur_secs(s as f64))),
+        ),
         Cell::tone(
             &m.boot.map_or("-".into(), |b| clock(b as i64, now)),
             Tone::Dim,

@@ -545,7 +545,7 @@ function infraPageTable(x) {
   if (VIEW_TABS.has(x.id)) return;
   VIEW_TABS.set(x.id, tblTab({
     chips: true, tab: "infra", id: x.id, el: "infra-main", pre: x.pre, hint: x.hint, state: { id: x.id },
-    refresh: () => refreshInfra(), render: () => renderInfra(), table: () => infraFind(x.id)?.view,
+    refresh: () => refreshInfra(), render: () => renderInfra(), table: () => { const f = infraFind(x.id); return f && viewSummary(f); },
     wrap: (h) => `<div data-tbl="${x.pre}">${h}</div>`,
     body: () => { const f = infraFind(x.id); return f ? viewRows(f) : ""; },
   }));

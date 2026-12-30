@@ -77,14 +77,22 @@ const VIEW_TABS = new Map();
 // view and a search, its own bar and pager (its prefix routes their events); with a view and no
 // search, a sortable head alone; with no view, a fixed list. The tab's own table (prefix "") is
 // the tab's tblTab, so its rows alone are drawn here.
+// A table's view as its sort menu reads it (tblSort): only the columns it draws, each worded by
+// its header, so the menu never offers a column no one can see or names one by its key.
+function viewSummary(t) {
+  if (!t.view) return t.view;
+  const name = new Map(t.cols.map((c) => [c.key, c.name]));
+  const columns = (t.view.columns || []).filter((c) => name.has(c.key)).map((c) => ({ ...c, label: name.get(c.key) }));
+  return { ...t.view, columns };
+}
 function viewTable(t) {
   if (!t.pre && t.hint) return "";
   const head = t.head ? secHead("", shownFull(t.head.name), t.head.count, viewLevel(t.head), "h3") + viewSays(t.head) : "";
   const own = VIEW_TABS.get(t.id);
   if (own) return head + own.html();
   if (!t.view) return head + viewRows(t);
-  if (t.hint) return head + tblBlock(t.pre, t.id, t.view, t.hint, () => viewRows(t));
-  return head + `<div data-tbl="${esc(t.pre)}"><div id="${esc(t.id)}-body">${tblBodyFirst(t.view, () => viewRows(t))}</div></div>`;
+  if (t.hint) return head + tblBlock(t.pre, t.id, viewSummary(t), t.hint, () => viewRows(t));
+  return head + `<div data-tbl="${esc(t.pre)}"><div id="${esc(t.id)}-body">${tblBodyFirst(viewSummary(t), () => viewRows(t))}</div></div>`;
 }
 
 // A chart: a column per bar, labelled every `every`, the picked one marked; a click on a bar sets
