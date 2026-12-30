@@ -139,18 +139,18 @@ fn human(live: bool, why: impl Into<String>) -> State {
     st("human", "the human, by one ask", live, why)
 }
 
-/// A line on the decision sheet recommends the human sheet, naming the capabilities.md key when the
-/// act has one (ar-7830).
+/// A line on the decision sheet recommends the human sheet only when the act names a capabilities.md
+/// key (ar-7830); `board owner` refuses the move without one, so a row with no key stays on the agent
+/// board as a shaping item whose reason names what is missing (ar-12265).
 fn sheet(why: impl Into<String>, rule: &str, capability: &str) -> State {
-    let rec = match capability {
-        "" => "sheet".to_string(),
-        c => format!("sheet, capability: {c}"),
-    };
+    if capability.is_empty() {
+        return shape(format!("{}, and it names no capability key", why.into())).with("rule", rule);
+    }
     st("human", "the decision sheet, by route", false, why)
         .with("move", "sheet")
         .with("rule", rule)
         .with("cap", capability)
-        .with("rec", rec)
+        .with("rec", format!("sheet, capability: {capability}"))
 }
 
 fn shape(why: impl Into<String>) -> State {
@@ -980,7 +980,7 @@ mod tests {
             gates: Gates::parse(&format!("\x1e{gates}")),
             profiles: vec!["bnb".into()],
             plan_rules: vec!["split".into()],
-            human_rules: vec!["auth".into()],
+            human_rules: vec!["auth".into(), "compliance".into()],
             capabilities: vec!["physical".into()],
             ..Facts::default()
         }
@@ -1200,18 +1200,22 @@ mod tests {
                 call: "c1".into(),
             }),
         };
-        let mut f = facts(&["gm-1", "gm-2", "gm-3", "gm-4", "gm-5", "gm-6"], &[]);
+        let mut f = facts(
+            &["gm-1", "gm-2", "gm-3", "gm-4", "gm-5", "gm-6", "gm-7"],
+            &[],
+        );
         for (id, rule, cap) in [
             ("gm-2", "waits", ""),
             ("gm-3", "split", ""),
             ("gm-4", "auth", "physical"),
             ("gm-5", "auth", "taste"),
             ("gm-6", "gone", ""),
+            ("gm-7", "compliance", ""),
         ] {
             f.judged
                 .insert(("game".into(), id.into()), judged(rule, cap));
         }
-        let rows = ["gm-1", "gm-2", "gm-3", "gm-4", "gm-5", "gm-6"].map(|id| row(id, ""));
+        let rows = ["gm-1", "gm-2", "gm-3", "gm-4", "gm-5", "gm-6", "gm-7"].map(|id| row(id, ""));
         let mut read = read(&f, &rows.join(","));
         read.sort();
         assert_eq!(
@@ -1223,6 +1227,7 @@ mod tests {
                 "gm-4 human false sheet",
                 "gm-5 shaping false shape",
                 "gm-6 skipped false ",
+                "gm-7 shaping false shape",
             ]
         );
     }
