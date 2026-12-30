@@ -30,9 +30,10 @@ function element(id) {
 }
 
 // page(o): o.kept maps a path's key to the answer this browser kept for it ({ path, v }, or just v
-// for the key itself), o.st patches app.js's `st` before anything shows.
+// for the key itself), o.st patches app.js's `st` before anything shows, o.webdriver is what
+// navigator.webdriver reads (true in an automated browser).
 export function page(o = {}) {
-  const els = new Map(), held = [], sent = [], frames = [], store = new Map();
+  const els = new Map(), held = [], sent = [], hits = [], frames = [], store = new Map();
   const build = "";
   for (const [key, k] of Object.entries(o.kept || {})) {
     const { path, v } = k && k.v !== undefined && typeof k.path === "string" ? k : { path: key, v: k };
@@ -49,7 +50,7 @@ export function page(o = {}) {
     performance: { now: () => 0 },
     document: doc,
     window: { addEventListener() {}, removeEventListener() {} },
-    navigator: { clipboard: {} },
+    navigator: { clipboard: {}, webdriver: !!o.webdriver },
     location: { pathname: "/", hash: "", search: "", reload() {} },
     history: { replaceState() {}, pushState() {} },
     localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k), get length() { return store.size; } },
@@ -61,7 +62,10 @@ export function page(o = {}) {
     MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} },
     IntersectionObserver: class { observe() {} disconnect() {} },
     // Each read waits for answer(path, body); a number body is a failed read with that status.
+    // The tab-open counter (app.js tabHit) is no read of a tab's: it answers at once and lands in
+    // `hits`, not `sent`, so a tab's reads are what it asks for its data.
     fetch: (path, opts) => {
+      if (path.startsWith("/api/tab-hit?")) return (hits.push(path), Promise.resolve({ ok: true, status: 204, headers: { get: () => "" } }));
       sent.push(path);
       if (opts && opts.method && opts.method !== "GET") return Promise.resolve({ ok: true, status: 204, headers: { get: () => "" } });
       return new Promise((done) => held.push([path, (body) => done(typeof body === "number"
@@ -80,7 +84,7 @@ export function page(o = {}) {
   const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
   const frame = () => { for (let i = 0; i < 4 && frames.length; i++) for (const f of frames.splice(0)) f(); };
   const p = {
-    ctx, run, sent, store, settle, frame,
+    ctx, run, sent, hits, store, settle, frame,
     el: (id) => byId(id),
     // The reads out now, by path, and the GETs sent since `from`.
     waiting: () => held.map(([path]) => path),

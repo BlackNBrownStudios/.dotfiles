@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 141 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_run.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'run'
 
@@ -77,7 +76,7 @@ load 'run'
 
 
 # 2026-11-29 (ar-4554): from 00:46 to 03:28 every pass ended on one red item tmux would not take ("command
-# too long") and started nothing, with 21 of 26 runnable, and the queued age p90 read 667m (watch queue-age).
+# too long") and started nothing, with 21 of 26 runnable, and the queued age p90 read 667m.
 @test "every failed launch drops its item and the pass starts the next; a pass where every launch fails ends FAILED" {
   two_items
   agent-queue add --project game --slug fix-game-2 --priority high "fix the game again" >/dev/null
@@ -118,7 +117,7 @@ load 'run'
 
 @test "a pass whose only item another start took publishes NOOP" {
   two_items
-  agent-queue cancel fix-app >/dev/null
+  agent-queue drop fix-app >/dev/null
   stub model-lane '[ "$1" = trainee ] || agent-queue move fix-game running >/dev/null; echo "{}"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success

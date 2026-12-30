@@ -73,7 +73,7 @@ pub(crate) fn file(
         path,
         content,
     };
-    if d.joins_twin(p, writer) || owned_elsewhere(name, &d.content, writer) {
+    if d.refused(p, writer) {
         return Ok(3);
     }
     propose(p, log, &d, writer, systems, inbox)
@@ -115,8 +115,7 @@ impl Draft<'_> {
     /// Whether the row is a twin of an open one, refused (exit 3). A caused row twins the open row
     /// with its cause first, whatever either title says, and never a title twin keyed by another
     /// cause ([`other_causes_out`]). A human's want that joins an
-    /// open row must still mark it, and the chain event log must say whose words it is: dropped here
-    /// the row counted against the project share (ar-6060).
+    /// open row must still mark it, and the chain event log must say whose words it is.
     fn joins_twin(&self, p: &Profile, writer: &Writer) -> bool {
         let content = match &writer.cause {
             Some(c) => {
@@ -140,6 +139,35 @@ impl Draft<'_> {
                 eprintln!("could not mark the open row #requested: {e}");
             }
         }
+        true
+    }
+}
+
+impl Draft<'_> {
+    /// Whether the add exits 3 with nothing written: the row twins an open one, files again one
+    /// the human dropped, or is owned by another live item.
+    fn refused(&self, p: &Profile, writer: &Writer) -> bool {
+        self.joins_twin(p, writer)
+            || self.refiles_human_drop(writer)
+            || owned_elsewhere(self.name, &self.content, writer)
+    }
+
+    /// Whether the row files again one the human dropped ([`human_dropped_twin`]), refused (exit 3)
+    /// unless the words are the human's: a person at a terminal, or a human `--want` channel.
+    fn refiles_human_drop(&self, writer: &Writer) -> bool {
+        if writer.person || self.want.is_some_and(crate::projects::human_channel) {
+            return false;
+        }
+        let Some((at, row)) =
+            human_dropped_twin(&self.proj_dir, &self.path, &self.content, self.text)
+        else {
+            return false;
+        };
+        eprintln!(
+            "the human dropped this row on {}: {}; only the human files it again, so nothing was added",
+            at.display(),
+            row.trim()
+        );
         true
     }
 }
@@ -170,14 +198,8 @@ fn propose(
     if let Some(rc) = keyed_earlier(p, writer, d.name, d.text)? {
         return Ok(rc);
     }
-    // A session's row is no row yet: the outbox holds it for inbox-triage, which checks it
-    // against the board. Only the writers `Writer` lets through file now; a `--want` rides on
-    // the outbox line and lets no automated writer past.
     if inbox {
-        if d.to.is_some() {
-            bail!("--to is not kept on a follow-up that goes to the outbox, so nothing was added");
-        }
-        return inbox_followup(p, log, writer, d.name, d.lane, d.text, d.want, &d.details);
+        return outboxed(p, log, d, writer, &block);
     }
     let canon = d
         .proj_dir
@@ -205,6 +227,25 @@ fn propose(
         }
     }
     write_row(p, log, d, writer, block)
+}
+
+/// Send `d`'s row, stamped as `block`, to the outbox: a session's row is no row yet, and
+/// inbox-triage checks it there against the board. Only the writers `Writer` lets through file now;
+/// a `--want` rides on the outbox line and lets no automated writer past. A brief over the judge's
+/// limit is said here, since its writer is gone when triage files the row.
+fn outboxed(
+    p: &Profile,
+    log: &Logger,
+    d: &Draft,
+    writer: &Writer,
+    block: &[String],
+) -> Result<i32> {
+    if d.to.is_some() {
+        bail!("--to is not kept on a follow-up that goes to the outbox, so nothing was added");
+    }
+    let rc = inbox_followup(p, log, writer, d.name, d.lane, d.text, d.want, &d.details)?;
+    warn_long(open_rows(block));
+    Ok(rc)
 }
 
 /// An untyped add on the human lane: it waits in the sheet's `## Inbox` for `ptask file`, its
@@ -255,7 +296,11 @@ fn inbox_block(
     }
     let mut block = vec![line];
     block.extend(md::detail_lines("", details));
-    let path = inbox_put(p, proj_dir, name, &block)?;
+    let (path, held) = inbox_put(p, proj_dir, name, &block)?;
+    // A twin kept by its cause is the line the inbox holds, so it is what is printed and recorded.
+    if held != block[0].trim_end() {
+        block = vec![held];
+    }
     log.info(
         "ptask",
         &format!("inboxed in {} ({name}){note}", path.display()),
@@ -283,11 +328,12 @@ fn inbox_unready(
     let line = stamped(writer.cause.as_ref(), line);
     let note = format!(": not ready: {why}");
     let (dir, name) = (&d.proj_dir, d.name);
-    let block = inbox_block(p, log, dir, name, &line, d.to, &d.details, &note)?;
-    record_refusal(p, name, &block[0], &why);
+    let held = inbox_block(p, log, dir, name, &line, d.to, &d.details, &note)?;
+    record_refusal(p, name, &held[0], &why);
     eprintln!(
         "not ready for the agent board ({why}), so it waits in {name}'s Inbox (QUEUE.md \"Board contract\")"
     );
+    warn_long(open_rows(block));
     Ok(Some(EXIT_INBOXED))
 }
 
@@ -316,6 +362,7 @@ fn write_row(
     for l in &block {
         println!("{l}");
     }
+    warn_long(open_rows(&block));
     Ok(0)
 }
 

@@ -4,6 +4,9 @@
 //!
 //! Everything here is pure Rust (chrono for dates) so behaviour is identical on
 //! macOS and Linux — no GNU-vs-BSD `date`/`sed`/`stat` divergence.
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
+// and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
+#![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
 
 mod admission;
 mod agent_sheet;
@@ -12,7 +15,6 @@ mod at_gate;
 mod backfill;
 mod backlog;
 mod board;
-mod clickup;
 mod comms;
 mod config;
 mod daily;
@@ -25,9 +27,11 @@ mod focus;
 mod focus_move;
 mod focus_sweep;
 mod gate;
+mod headings;
 mod history;
 mod improve;
 mod inbox;
+mod inbox_cmd;
 mod index;
 mod ingest;
 mod intake_ledger;
@@ -36,10 +40,12 @@ mod knowledge_gate;
 mod knowledge_hubs;
 mod knowledge_lint;
 mod knowledge_mv;
+mod knowledge_read;
 mod knowledge_registry;
 mod knowledge_repo;
 mod knowledge_retired;
 mod lab_refresh;
+mod line_store;
 mod live_plans;
 mod md;
 mod meeting;
@@ -64,6 +70,7 @@ mod steps;
 mod summarize;
 mod sweep;
 mod tags;
+mod triage;
 mod waiting;
 mod window;
 mod zettel;
@@ -71,6 +78,7 @@ mod zettel;
 use agent_sheet::Lane;
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
+use inbox_cmd::InboxCmd;
 use outbox_cmd::OutboxCmd;
 use project_tasks::Pick;
 
@@ -102,6 +110,8 @@ struct Cli {
     reason = "parsed once per process; boxing the Projects flags buys nothing"
 )]
 enum Cmd {
+    /// The inbox-triage sweep's `--priority` and `--link` passes (run by agentctl-inbox-triage)
+    InboxTriage(triage::Args),
     /// Create today's daily note (idempotent), then link refs + backlogs
     Today {
         /// Create today's note for EVERY configured profile, not just the active one
@@ -133,7 +143,7 @@ enum Cmd {
     /// Rebuild today's refs index and point today's note's `## Refs` at it
     LinkRefs,
     /// Agent reports for the human, one per file in `inbox/<date>/`: add (or revise), list
-    /// across days, mark read, archive past days
+    /// across days, show, edit, drop and restore one, mark read, archive past days
     Report {
         #[command(subcommand)]
         sub: report::Cmd,
@@ -160,11 +170,8 @@ enum Cmd {
         #[arg(long)]
         backfill: bool,
     },
-    /// Open + tidy a standing list (`backlog`, `scheduled`, or `recurring`); prints its path
+    /// Open + tidy the backlog; prints its path
     Backlog {
-        /// List name: backlog (default) | scheduled | recurring
-        #[arg(default_value = "backlog")]
-        name: String,
         /// File the task lines on stdin into the backlog, stamped with today (nvim `<leader>tb`)
         #[arg(long)]
         add: bool,
@@ -196,8 +203,8 @@ enum Cmd {
         /// The query is one whole open task line, byte for byte (the `raw` field of
         /// `notes board --json`), not words from it. For a UI: a row edited since it was
         /// read matches nothing, so nothing is written and the exit is 1. Pass the line
-        /// after `--`, since it starts with `-`. `file` also takes an inbox line's whole
-        /// words, as `ptask inbox` prints them (its `text`)
+        /// after `--`, since it starts with `-`. `file` and the `inbox` verbs also take an
+        /// inbox line's whole words, as `ptask inbox` prints them (its `text`)
         #[arg(long)]
         exact: bool,
         #[command(subcommand)]
@@ -223,6 +230,11 @@ enum Cmd {
         /// row filed into a later release is triaged before its release opens
         #[arg(long, requires = "json", conflicts_with_all = ["version", "ids"])]
         later: bool,
+        /// With --json: the feed also carries `waiting`, every open row of each sheet's
+        /// `## Waiting` (held off the board until its gates clear), in `rows`' shape with
+        /// `section` `waiting`. `rows` never holds them; `--id` finds them too
+        #[arg(long, requires = "json", conflicts_with_all = ["version", "ids"])]
+        waiting: bool,
         /// Print the release view instead of writing the board: every row aimed at
         /// vX.Y.Z, open and closed, both lanes, with the closed rows' PRs. A row's release
         /// is its `#vX.Y.Z` tag, or its sheet's `Version:` when untagged; rows already frozen
@@ -239,7 +251,7 @@ enum Cmd {
         #[arg(long = "project")]
         projects: Vec<String>,
         /// With --json: print only the rows with this id (repeatable) as `{today, rows}`,
-        /// wherever each sits: open in any version or closed (dropped and dup-closed too), on
+        /// wherever each sits: open in any version, held in `## Waiting` (`section` `waiting`) or closed (dropped and dup-closed too), on
         /// either lane's sheet or rolled into a version note. A dup-closed row's `dup` names
         /// the row it was folded into. READ-ONLY
         #[arg(long = "id", value_name = "ID", requires = "json", conflicts_with_all = ["version", "done_days"])]
@@ -247,7 +259,7 @@ enum Cmd {
         /// With --json: print only the epic rows as `{today, rows, done}` in the feed's shape,
         /// order and ranking: `rows` the open ones, `done` each sheet's `### Done` ones. For a
         /// reader of epics alone: the whole feed costs seconds on a slow host. READ-ONLY
-        #[arg(long, requires = "json", conflicts_with_all = ["version", "done_days", "later", "ids"])]
+        #[arg(long, requires = "json", conflicts_with_all = ["version", "done_days", "later", "waiting", "ids"])]
         epics: bool,
         /// Read `git grep` lines of project sheets on stdin (`[<rev>:]<path>/[agent/]README.md:<line>`)
         /// and print one JSON object per agent task row with an id (its `#owner/`, else agent for a
@@ -257,7 +269,8 @@ enum Cmd {
         #[arg(long, conflicts_with_all = ["json", "version", "done_days"])]
         weigh: bool,
     },
-    /// Triage the dated-capture inbox (list / add / archive). No subcommand = list.
+    /// Triage the dated-capture inbox (list / add / archive, and show / edit / drop / restore /
+    /// dropped over one capture line). No subcommand = list.
     Inbox {
         #[command(subcommand)]
         sub: Option<InboxCmd>,
@@ -349,12 +362,6 @@ enum Cmd {
         #[command(subcommand)]
         sub: RowCmd,
     },
-    /// Mirror in-progress ClickUp tickets assigned to me into today's `## Focus`.
-    /// Opt-in per profile via `clickup_list`; a no-op where it is unset.
-    Clickup {
-        #[command(subcommand)]
-        sub: ClickupCmd,
-    },
     /// Sweep one sheet file by path into Now / Next up / Backlog / Done (the editor's save hook)
     SheetSweep {
         /// The sheet: a project README.md
@@ -407,8 +414,7 @@ enum Cmd {
         item: Option<String>,
         /// The whole record replayed into the chain's steps, inbox to done: per step what it holds,
         /// its oldest, in and out over 1h, 6h and 24h, done as ok, failed and cancelled with its
-        /// lead from the add, dwell p50/p90 in minutes; `fleet-bench chain` sets inbox open against
-        /// the live inbox as chain_inbox_drift
+        /// lead from the add, dwell p50/p90 in minutes
         #[arg(long, conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item"])]
         steps: bool,
         #[command(flatten)]
@@ -602,17 +608,12 @@ struct ProjectsArgs {
     /// (its lines wait, none is dropped), --set on takes it back
     #[arg(long, value_name = "NAME")]
     inbox: Option<String>,
-    /// Print `on`, `core`, `backfill` or `off`; with --set off, dispatch starts none of the project's rows
-    /// (they stay with the human), --set core only its core rows (the rest wait parked), --set backfill takes them only once no other board has a row
-    /// that qualifies, --set on puts it back
+    /// Print `on` or `off`; with --set off, dispatch starts none of the project's rows
+    /// (they stay with the human), --set on puts it back
     #[arg(long, value_name = "NAME")]
     dispatch: Option<String>,
-    /// Print the percent a project may take of dispatch's starts in its window (empty: no cap);
-    /// with --set 30, cap it at that whole percent (1 to 100), --set none lifts the cap
-    #[arg(long, value_name = "NAME")]
-    share: Option<String>,
     /// Every project with a switch off its default, as `name<TAB>field<TAB>value` (`intake paused`,
-    /// `inbox off`, `dispatch off`, `core` or `backfill`, `share 30`): the one read dispatch and inbox-triage take
+    /// `inbox off`, `dispatch off`): the one read dispatch and inbox-triage take
     #[arg(long)]
     switches: bool,
     /// Every profile's projects on a live focus, as `name<TAB>focus`
@@ -636,16 +637,13 @@ struct ProjectsArgs {
     /// With --prio --set focus: how long the focus lasts (default 4, at most 24); past its end the project is off focus
     #[arg(long, value_name = "H", requires = "hours_with")]
     hours: Option<f64>,
-    /// With --commit --hours: run at most N of the sprint's rows at once, inside the live target (sprint skill)
-    #[arg(long, value_name = "N", requires_all = ["commit", "hours"])]
-    slots: Option<u32>,
     /// With --commit --hours: queue a sprint behind the open one while it runs: the patch after
     /// the last sprint already queued, so any number chain, or the version named
     /// (`--queue v0.5.5` relocks that one). It takes the rows tagged #v<that version> and starts
     /// at the cut of the window before it. A roll opens the next one as it is
     #[arg(long, value_name = "VERSION", num_args = 0..=1, default_missing_value = "", requires = "hours")]
     queue: Option<String>,
-    /// The value to write, for --stage / --group / --prio / --intake / --inbox / --dispatch / --share / --target. Omit to read.
+    /// The value to write, for --stage / --group / --prio / --intake / --inbox / --dispatch / --target. Omit to read.
     #[arg(long, value_name = "VALUE")]
     set: Option<String>,
     /// Print (creating if absent) the path to a version's agent note,
@@ -656,15 +654,6 @@ struct ProjectsArgs {
     /// this sprint's page; without it, list every scored window
     #[arg(long, value_name = "VERSION")]
     version: Option<String>,
-}
-
-#[derive(Subcommand)]
-enum ClickupCmd {
-    /// Fetch + reconcile: push status edits up, then pull in-progress tickets into `## Focus`.
-    Sync,
-    /// Push status edits (`[/]`/`[x]`) on cu-linked `## Focus` items up to ClickUp (no fetch;
-    /// the fast on-save path).
-    Push,
 }
 
 #[derive(Subcommand)]
@@ -784,7 +773,7 @@ enum PtaskCmd {
         /// Only the rows of this release (`vX.Y.Z`), open or later
         #[arg(long, value_name = "VERSION")]
         version: Option<String>,
-        /// Every open row on the sheet, whichever release it is aimed at
+        /// Every open row on the sheet, whichever release it is aimed at, `## Waiting` included
         #[arg(long)]
         all: bool,
     },
@@ -822,7 +811,7 @@ enum PtaskCmd {
         /// with the same cause is its twin (exit 3), and `retire` closes it once the cause clears.
         /// Only a named writer (a runner, a vouched --origin) may key a row by cause, and a machine
         /// writer's vouched --origin must, but for an origin whose rows another record owns (a
-        /// plan, a queue item, an ask, project-stage-check, credit-backfill, comms)
+        /// plan, a queue item, an ask, project-stage-check, comms)
         #[arg(long, value_name = "ID")]
         cause: Option<String>,
         /// The PR the row is about (`<owner>/<repo>#<N>`): with it or --cause, a machine filing
@@ -860,8 +849,8 @@ enum PtaskCmd {
         /// No checkable artifact exists, and this is why
         #[arg(long, value_name = "WHY")]
         unverified: Option<String>,
-        /// The day it closed, YYYY-MM-DD, when that is not today (a backfill closes a row on the
-        /// day its PR merged). Never a future day
+        /// The day it closed, YYYY-MM-DD, when that is not today (a row closed after
+        /// the day its PR merged). Never a future day
         #[arg(long, value_name = "DAY")]
         on: Option<String>,
         /// What happens to its open children: `drop` closes each with this row's stamp, an id
@@ -876,18 +865,6 @@ enum PtaskCmd {
     /// with --proof. Only that writer may run it; a started row stays. Call it only after a
     /// complete read of the source: an unreadable source keeps everything, so do not call it then
     Retire(project_tasks::RetireArgs),
-    /// Re-date a closed row's `done:` day (a backfill that stamped the apply day). The row is
-    /// picked by its id and must already be closed with a `done:` day
-    Redate {
-        /// The day it closed, YYYY-MM-DD; never a future day
-        #[arg(long, value_name = "DAY")]
-        on: String,
-        /// Print `id<TAB>old<TAB>new` and write nothing
-        #[arg(long)]
-        dry_run: bool,
-        /// The row's id, as `ar-142`
-        id: String,
-    },
     /// Set who does the open row with this id as its `#owner/` tag, replacing the one it had; the
     /// row stays where it is and keeps its id. To `agent` it must pass the board's ready door, and
     /// an active queue item working it is re-pointed (`agent-queue rehome`). Not intake, so the
@@ -909,6 +886,44 @@ enum PtaskCmd {
         /// What made the close false: `notes log --id <id>` shows it on the `reopened` event (the record keeps a week); the row keeps no trace of it
         #[arg(long, value_name = "WHY")]
         why: String,
+        /// Drop the row's `#at/` hold too: it was set for the work before the close
+        #[arg(long)]
+        drop_hold: bool,
+        /// The row's id, as `ar-142`
+        id: String,
+    },
+    /// Print the row with this id and its detail lines, open or closed, from the sheet or its
+    /// archive (`notes board --json --id` gives the parsed fields). The id finds the row in either
+    /// lane, so `--owner` is not needed
+    Show {
+        /// The row's id, as `ar-142`
+        id: String,
+    },
+    /// List the rows closed undelivered (`drop`'s `dropped:` or `dup:`), newest first, as TSV
+    /// `id<TAB>why<TAB>text`: the sheet's, then the newest version note's (an agent row moves there as it closes), with --all every version's. `reopen` restores one
+    Dropped {
+        /// Every version note, newest release first, not only the newest
+        #[arg(long)]
+        all: bool,
+        /// One JSON array of `{id, why, text, details, path}` instead
+        #[arg(long)]
+        json: bool,
+    },
+    /// The open row with this id out of `## Waiting` onto the top of `## Tasks`, its block whole,
+    /// once fleet-dispatch reads every gate it carries clear. A row already on Tasks is a no-op;
+    /// no such row exits 1
+    Release {
+        /// The row's id, as `ar-142`
+        id: String,
+    },
+    /// The open row with this id off `## Tasks` to the end of `## Waiting`, its block whole: what
+    /// a held writer runs right after it gates a row. Refuses a row with no `#after/`, `#at/` or
+    /// `#ask/` gate; a started row stays on the board unless --unstart; a row already waiting is
+    /// a no-op; no such row exits 1
+    Wait {
+        /// Un-start a started row (`[ ]`, its `run:` stamp gone) and move it in one write
+        #[arg(long)]
+        unstart: bool,
         /// The row's id, as `ar-142`
         id: String,
     },
@@ -979,7 +994,7 @@ enum PtaskCmd {
         #[arg(long, value_name = "LINE", allow_hyphen_values = true)]
         detail: Vec<String>,
         /// The row's whole brief, replacing its detail lines (its child rows stay): how
-        /// `agent-queue retask` corrects a task, since the row is the task's record
+        /// `agent-queue edit` corrects a task, since the row is the task's record
         #[arg(long, value_name = "TEXT", allow_hyphen_values = true, conflicts_with_all = ["detail", "was", "text", "append"])]
         brief: Option<String>,
         /// With --brief: write it even when it leaves an open agent row with no brief (a `goal:`
@@ -1040,11 +1055,14 @@ enum PtaskCmd {
     Split(project_tasks::SplitArgs),
     /// List the open epics on the human sheet, whichever release they aim at (TSV, as `list`)
     Epics,
-    /// List the lines waiting in `## Inbox`, oldest first (TSV `path<TAB>line<TAB>text`)
+    /// List the lines waiting in `## Inbox`, oldest first (TSV `path<TAB>line<TAB>text`), or
+    /// act on one: add, show, edit, drop to `## Dropped` with a why, restore, list what was dropped
     Inbox {
         /// One JSON array of `{line, raw, text, details}` instead
         #[arg(long)]
         json: bool,
+        #[command(subcommand)]
+        sub: Option<PtaskInboxCmd>,
     },
     /// The open rows closest to a text, best first (TSV `id<TAB>percent<TAB>text`, with
     /// `--epic` `id<TAB>percent<TAB>owner<TAB>text`), by the scoring a near-duplicate is refused
@@ -1061,9 +1079,6 @@ enum PtaskCmd {
         /// It duplicates this open row (its id): its words join that row as a detail line
         #[arg(long, value_name = "ID", conflicts_with_all = ["rows", "to", "detail"])]
         dup: Option<String>,
-        /// It asks for no row: the line leaves the inbox, recorded as `dropped` with `--why`
-        #[arg(long, conflicts_with_all = ["rows", "dup", "to", "detail", "want"])]
-        skip: bool,
         /// File it on this project's board instead (any profile)
         #[arg(long, value_name = "PROJECT")]
         project: Option<String>,
@@ -1081,6 +1096,55 @@ enum PtaskCmd {
         why: Option<String>,
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
+    },
+}
+
+/// `notes ptask <name> inbox <verb>`: one line of the project's `## Inbox`. A query is words
+/// from the line, or with `ptask --exact` its whole line or whole words (as `inbox --json`
+/// prints `raw` and `text`).
+#[derive(Subcommand)]
+enum PtaskInboxCmd {
+    /// Add a line at the end of `## Inbox`, as a capture moved there would be
+    Add {
+        /// A detail line under it. Repeatable
+        #[arg(long, value_name = "LINE", allow_hyphen_values = true)]
+        detail: Vec<String>,
+        #[arg(required = true, num_args = 1..)]
+        words: Vec<String>,
+    },
+    /// Print the first matching line and its detail lines
+    Show {
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Replace the first matching line's words; its bullet, marker and detail lines stay
+    Edit {
+        /// The line's new words
+        #[arg(long, value_name = "WORDS")]
+        to: String,
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Move the first matching line to the sheet's `## Dropped`, stamped with the why, the day
+    /// and who; the sweep rolls it into the version note once the Done window passes it
+    Drop {
+        /// Why it asks for no row: `vague`, `dup <id>`, `done`, `stale`, `not-work`,
+        /// `planned: <plan>`, or any words
+        #[arg(long, value_name = "WHY")]
+        why: String,
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Put the first matching `## Dropped` line back in `## Inbox` where it was
+    Restore {
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// List `## Dropped`, oldest first (TSV `day<TAB>by<TAB>why<TAB>text`)
+    Dropped {
+        /// One JSON array of `{line, text, why, day, by, details}` instead
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -1194,30 +1258,9 @@ struct RecordArgs {
 }
 
 #[derive(Subcommand)]
-enum InboxCmd {
-    /// List pending captures, oldest-first (the triage view); this is the default
-    List,
-    /// Quick-capture: append a timestamped line to today's `captures/<date>.md`
-    Add {
-        /// Capture text (free-form)
-        #[arg(required = true, num_args = 1..)]
-        text: Vec<String>,
-    },
-    /// Drain triaged captures into `captures/_archive/` (pick one selector)
-    Archive {
-        /// A specific capture filename (or path) to archive
-        target: Option<String>,
-        /// Archive everything stale (age ≥ 14d)
-        #[arg(long)]
-        stale: bool,
-        /// Archive every dated capture before YYYY-MM-DD
-        #[arg(long)]
-        before: Option<String>,
-    },
-}
-
-#[derive(Subcommand)]
 enum KnowledgeCmd {
+    #[command(flatten)]
+    Read(knowledge_read::Cmd),
     /// Write knowledge/SCHEMA.md, the article contract, from the built-in template, and
     /// regenerate knowledge/README.md, the hub's front door
     Init {
@@ -1225,7 +1268,7 @@ enum KnowledgeCmd {
         #[arg(long)]
         force: bool,
     },
-    /// List the N articles most due for a whole-article review (oldest `reviewed` first)
+    /// List the N articles most due for a whole-article review: pages over the size limit first (to split), then oldest `reviewed`
     Due {
         #[arg(short, default_value_t = 3)]
         n: usize,
@@ -1373,6 +1416,9 @@ fn summarize_nightly(
 fn main() -> Result<()> {
     agent_core::cli::reset_sigpipe();
     let cli = Cli::parse();
+    if let Cmd::InboxTriage(a) = &cli.cmd {
+        std::process::exit(triage::run(a));
+    }
     if let Some(done) = profile_free(&cli.cmd) {
         return done;
     }
@@ -1383,6 +1429,10 @@ fn main() -> Result<()> {
 
     std::process::exit(code);
 }
+
+#[cfg(test)]
+#[path = "../tests/support/exec_stub.rs"]
+mod exec_stub;
 
 #[cfg(test)]
 mod tests {

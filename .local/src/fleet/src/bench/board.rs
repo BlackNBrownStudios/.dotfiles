@@ -1,44 +1,21 @@
-//! fleet-bench board (lib/board.sh): the board-cleanup report over the files cmd_board's readers
-//! gather into the read cache. `report` counts the open agent rows per board, `table` and `vs`
+//! fleet-bench board: the board-cleanup report over the files board_run.rs reads
+//! into the read cache. `report` counts the open agent rows per board, `table` and `vs`
 //! render that report, `tree` lists every open row of both owners as epic trees. Each prints what
 //! the jq it replaced printed, byte for byte.
 
-use super::vals::{cnt, str_or_empty};
-use crate::acct::park::text::cut;
+use super::vals::cnt;
+pub use crate::bench_store::{values, values_in, values_with};
 use crate::clock;
 use crate::json::{self, Value};
+use crate::store::text::cut;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
-/// Every JSON value in `f` (jq's `--slurpfile`); a file jq could not read fails it.
-pub fn values(f: &Path) -> Result<Vec<Value>, String> {
-    values_with(f, |v| v)
-}
-
-/// `values` with `each` applied to each value as it is read, so a reader that keeps a few fields
-/// never holds the whole of every row.
-pub fn values_with(f: &Path, each: impl FnMut(Value) -> Value) -> Result<Vec<Value>, String> {
-    values_in_with(&super::outcomes::read(f)?, &f.display().to_string(), each)
-}
-
-/// Every JSON value in `text`, read from `name`; one that is not JSON fails it.
-pub fn values_in(text: &str, name: &str) -> Result<Vec<Value>, String> {
-    values_in_with(text, name, |v| v)
-}
-
-fn values_in_with(
-    text: &str,
-    name: &str,
-    mut each: impl FnMut(Value) -> Value,
-) -> Result<Vec<Value>, String> {
-    json::stream(text)
-        .map(|r| {
-            r.map(|(v, _)| each(v))
-                .map_err(|_| format!("{name}: not JSON"))
-        })
-        .collect()
+/// A board row dispatch may pull: an agent's, in a project whose automation is on.
+pub fn agent_row(r: &Value) -> bool {
+    r.at("owner").as_str() == Some("agent") && r.at("automation") != &Value::Bool(false)
 }
 
 /// `$f[0]` of `--slurpfile f`: the file's first value, null when it holds none.
@@ -99,8 +76,8 @@ pub fn uncomment(s: &str) -> String {
 fn board_of(row: &Value) -> String {
     format!(
         "{}/{}",
-        str_or_empty(row, "profile"),
-        str_or_empty(row, "project")
+        crate::json::field(row, "profile"),
+        crate::json::field(row, "project")
     )
 }
 
@@ -128,7 +105,7 @@ fn age_days(row: &Value, today: i64) -> Result<Option<i64>, String> {
 }
 
 /// The report's facts besides the feed: the queue items, the indices of the feed rows an item
-/// owns (row_owned, plan-phases.sh), doctor findings per board, and the room and chain readings.
+/// owns (row_owned, links_rules.rs), doctor findings per board, and the room reading.
 /// `items` and `owned` are null when the queue could not be read, `doctor` when doctor failed.
 pub struct Reads {
     pub feed: Value,
@@ -136,22 +113,6 @@ pub struct Reads {
     pub owned: Value,
     pub doctor: Value,
     pub room: Value,
-    pub chain: Value,
-}
-
-impl Reads {
-    /// The files board_reads writes: board.{feed,items,owned,doctor,room,chain} in `dir`.
-    pub fn load(dir: &Path) -> Result<Reads, String> {
-        let f = |n: &str| first(&dir.join(format!("board.{n}")));
-        Ok(Reads {
-            feed: f("feed")?,
-            items: f("items")?,
-            owned: f("owned")?,
-            doctor: f("doctor")?,
-            room: f("room")?,
-            chain: f("chain")?,
-        })
-    }
 }
 
 /// The counts of a set of rows (board_json's `counts`); `stale` is how many are doing with no
@@ -212,7 +173,7 @@ fn counts(
     ])
 }
 
-/// board_json: `{date, room, chain, queue_active, doctor, total, boards}`, each board its counts,
+/// board_json: `{date, room, queue_active, doctor, total, boards}`, each board its counts,
 /// doctor findings and `oldest` oldest rows, biggest board first. A row's age is whole calendar
 /// days from its since to `t`'s local date, so it reads the same in every TZ.
 pub fn report(r: &Reads, t: i64, oldest: usize) -> Result<Value, String> {
@@ -224,11 +185,7 @@ pub fn report(r: &Reads, t: i64, oldest: usize) -> Result<Value, String> {
         .items()
         .iter()
         .enumerate()
-        .filter(|(_, x)| {
-            x.at("owner").as_str() == Some("agent")
-                && matches!(x.at("state").as_str(), Some("open" | "doing"))
-                && x.at("automation") != &Value::Bool(false)
-        })
+        .filter(|(_, x)| agent_row(x) && matches!(x.at("state").as_str(), Some("open" | "doing")))
         .collect();
     let owned = owned_set(&r.owned);
     let stale = |set: &[(usize, &Value)]| {
@@ -264,7 +221,6 @@ pub fn report(r: &Reads, t: i64, oldest: usize) -> Result<Value, String> {
     Ok(Value::Obj(vec![
         ("date".into(), Value::Str(date)),
         ("room".into(), r.room.clone()),
-        ("chain".into(), r.chain.clone()),
         ("queue_active".into(), queue_active),
         ("doctor".into(), doctor_total(&r.doctor)),
         (
@@ -319,7 +275,7 @@ fn oldest_rows(set: &[(usize, &Value)], today: i64, oldest: usize) -> Result<Val
                 ("age_d".into(), Value::Num(a as f64)),
                 (
                     "text".into(),
-                    Value::Str(cut(&untag(str_or_empty(x, "text")), 90)),
+                    Value::Str(cut(&untag(crate::json::field(x, "text")), 90)),
                 ),
             ])
         })
@@ -373,7 +329,6 @@ fn cells(c: &Value) -> String {
 /// the `oldest` oldest rows per board.
 pub fn table(r: &Value, oldest: usize) -> String {
     let mut o = String::new();
-    let chain = |k: &str, f: &str| d(r.at("chain").at(k).at(f));
     let _ = writeln!(
         o,
         "board {}: {} open agent rows on {} boards",
@@ -382,14 +337,6 @@ pub fn table(r: &Value, oldest: usize) -> String {
         json::num(r.at("boards").len())
     );
     let _ = writeln!(o, "{}", show(r.at("room").at("line")));
-    let _ = writeln!(
-        o,
-        "chain: urgent_per_board {} (max {}), stale_urgent_d {} (max {})",
-        chain("urgent_per_board", "value"),
-        chain("urgent_per_board", "max"),
-        chain("stale_urgent_d", "value"),
-        chain("stale_urgent_d", "max")
-    );
     let _ = writeln!(
         o,
         "queue: {} active items; doctor: {} finding lines (notes doctor --projects; one line can cover many rows)",
@@ -443,13 +390,7 @@ pub fn vs(before: &Value, after: &Value) -> String {
         show(after.at("date"))
     );
     o.push_str("| metric | before | after |\n|---|---|---|\n");
-    let fleet = [
-        "board_open",
-        "board_days",
-        "urgent_per_board",
-        "stale_urgent_d",
-        "doctor",
-    ];
+    let fleet = ["board_open", "board_days", "doctor"];
     for k in fleet.iter().chain(&COUNT_KEYS) {
         let _ = writeln!(
             o,
@@ -480,11 +421,10 @@ pub fn vs(before: &Value, after: &Value) -> String {
     o
 }
 
-/// One `--vs` metric of a report: a room or chain fleet line, the doctor, else a total count.
+/// One `--vs` metric of a report: a room fleet line, the doctor, else a total count.
 fn metric(r: &Value, k: &str) -> Value {
     match k {
         "board_open" | "board_days" => r.at("room").at(k).clone(),
-        "urgent_per_board" | "stale_urgent_d" => r.at("chain").at(k).at("value").clone(),
         "doctor" => r.at("doctor").clone(),
         _ => r.at("total").at(k).clone(),
     }
@@ -634,8 +574,8 @@ impl<'a> Tree<'a> {
         }
         let key = format!(
             "{}:{}",
-            str_or_empty(row, "project"),
-            str_or_empty(row, "id")
+            crate::json::field(row, "project"),
+            crate::json::field(row, "id")
         );
         match self.item.get(&key).filter(|v| v.truthy()) {
             Some(slug) => format!("agent: {}", show(slug)),
@@ -645,7 +585,7 @@ impl<'a> Tree<'a> {
 
     fn line(&self, row: &Value, depth: usize, board: &str) -> String {
         let mut title =
-            "+ ".repeat(depth) + &cut(&uncomment(&untag(str_or_empty(row, "text"))), 100);
+            "+ ".repeat(depth) + &cut(&uncomment(&untag(crate::json::field(row, "text"))), 100);
         let own = board_of(row);
         if own != board {
             let _ = write!(title, " [{own}]");
@@ -859,9 +799,6 @@ mod tests {
             owned: v(owned),
             doctor: v(r#"{"p/a":2,"p/z":1}"#),
             room: v(r#"{"board_open":3,"board_days":null,"line":"room: x"}"#),
-            chain: v(
-                r#"{"urgent_per_board":{"value":1,"max":2},"stale_urgent_d":{"value":null,"max":null}}"#,
-            ),
         }
     }
 
@@ -910,10 +847,10 @@ mod tests {
     #[test]
     fn vs_reads_a_board_gone_as_0() {
         let b = v(
-            r#"{"date":"d1","room":{},"chain":{},"doctor":null,"total":{"rows":5},"boards":[{"board":"x/o","rows":1},{"board":"x/g","rows":4}]}"#,
+            r#"{"date":"d1","room":{},"doctor":null,"total":{"rows":5},"boards":[{"board":"x/o","rows":1},{"board":"x/g","rows":4}]}"#,
         );
         let a = v(
-            r#"{"date":"d2","room":{},"chain":{},"doctor":2,"total":{"rows":4},"boards":[{"board":"x/g","rows":4}]}"#,
+            r#"{"date":"d2","room":{},"doctor":2,"total":{"rows":4},"boards":[{"board":"x/g","rows":4}]}"#,
         );
         let out = vs(&b, &a);
         assert!(out.starts_with("board: d1 against d2\n"), "{out}");
@@ -949,5 +886,132 @@ mod tests {
             "{out}"
         );
         assert!(!out.contains("focus"));
+    }
+
+    /// The CLI-less board fixture: five open agent rows over two boards (one briefed, aged and
+    /// owned each way), a human row and a closed row; `g2` is the details array of g-2.
+    fn board_rows_fixture(t: i64, g2: &str) -> Vec<String> {
+        let today = clock::day_num(&clock::local_day(t)).unwrap();
+        let (d3, d20, d40) = (
+            clock::day_of(today - 3),
+            clock::day_of(today - 20),
+            clock::day_of(today - 40),
+        );
+        [
+            r#"{"profile":"personal","project":"game","owner":"agent","state":"open","id":"g-1","priority":"urgent","untriaged":false,"points":3,"parent":"g-100","details":["goal: x","check: y"],"since":"D3","text":"fix(a): newest #pts/3"}"#.to_string(),
+            r#"{"profile":"personal","project":"game","owner":"agent","state":"open","id":"g-2","priority":"low","untriaged":true,"points":null,"parent":null,"details":G2,"since":"D40","text":"feat(b): oldest #low"}"#.replace("G2", g2),
+            r#"{"profile":"personal","project":"game","owner":"agent","state":"doing","id":"g-3","priority":"high","untriaged":false,"points":5,"parent":"g-100","details":["goal: x"],"since":"D20","text":"fix(c): live item"}"#.to_string(),
+            r#"{"profile":"personal","project":"game","owner":"agent","state":"doing","id":"g-4","priority":"high","untriaged":false,"points":5,"parent":"g-100","details":["check: y"],"since":"D3","text":"fix(d): no live item"}"#.to_string(),
+            r#"{"profile":"bnb","project":"other","owner":"agent","state":"open","id":"o-1","priority":"normal","untriaged":false,"points":1,"parent":"o-9","details":["goal: x","check: y"],"since":"D3","text":"chore(e): other board"}"#.to_string(),
+            r#"{"profile":"personal","project":"game","owner":"human","state":"open","id":"g-5","priority":"high","since":"D40","text":"a human row"}"#.to_string(),
+            r#"{"profile":"personal","project":"game","owner":"agent","state":"done","id":"g-6","priority":"high","since":"D40","text":"a closed row"}"#.to_string(),
+        ]
+        .into_iter()
+        .map(|r| r.replace("D40", &d40).replace("D20", &d20).replace("D3", &d3))
+        .collect()
+    }
+
+    fn board_reads(rows: &[String], items: &str, owned: &str) -> Reads {
+        Reads {
+            feed: v(&format!("{{\"rows\":[{}]}}", rows.join(","))),
+            items: v(items),
+            owned: v(owned),
+            doctor: v(r#"{"personal/game":2,"bnb/other":1,"personal/empty":1}"#),
+            room: v(r#"{"board_open":3,"board_days":null,"line":"room: x"}"#),
+        }
+    }
+
+    #[test]
+    fn each_open_agent_row_counts_in_its_categories_per_board_and_in_total() {
+        let t = 1_793_160_000;
+        let rows = board_rows_fixture(t, "[]");
+        // item g-3's row is the one an item owns (feed index 2); g-4 is a doing row no item owns
+        let r = report(&board_reads(&rows, "[{}]", "[2]"), t, 2).unwrap();
+        let boards = r.at("boards").items();
+        assert_eq!(boards.len(), 2);
+        let game = &boards[0];
+        assert_eq!(game.at("board").as_str(), Some("personal/game"));
+        assert_eq!(boards[1].at("board").as_str(), Some("bnb/other"));
+        assert_eq!(boards[1].at("rows"), &Value::Num(1.0));
+        let want = [
+            ("rows", 4.0),
+            ("doing", 2.0),
+            ("doing_stale", 1.0),
+            ("urgent", 1.0),
+            ("high", 2.0),
+            ("normal", 0.0),
+            ("low", 1.0),
+            ("untriaged", 1.0),
+            ("no_detail", 1.0),
+            ("no_brief", 3.0),
+            ("no_points", 1.0),
+            ("no_epic", 1.0),
+            ("over_14d", 2.0),
+            ("over_30d", 1.0),
+            ("doctor", 2.0),
+        ];
+        for (k, n) in want {
+            assert_eq!(game.at(k), &Value::Num(n), "{k}");
+        }
+        assert_eq!(r.at("total").at("rows"), &Value::Num(5.0));
+        assert_eq!(r.at("doctor"), &Value::Num(4.0));
+        assert_eq!(r.at("queue_active"), &Value::Num(1.0));
+        assert_eq!(r.at("total").at("no_detail"), &Value::Num(1.0));
+        // a row given a detail line leaves the no-detail count
+        let briefed = board_rows_fixture(t, r#"["goal: now briefed"]"#);
+        let r2 = report(&board_reads(&briefed, "[{}]", "[2]"), t, 2).unwrap();
+        assert_eq!(r2.at("total").at("no_detail"), &Value::Num(0.0));
+        // a queue it cannot read leaves stale doing unknown, never every doing row stale
+        let r3 = report(&board_reads(&rows, "null", "null"), t, 2).unwrap();
+        assert_eq!(r3.at("total").at("doing"), &Value::Num(2.0));
+        assert_eq!(r3.at("total").at("doing_stale"), &Value::Null);
+        assert_eq!(r3.at("queue_active"), &Value::Null);
+    }
+
+    fn tree_feed() -> Value {
+        v(r#"{"rows":[
+            {"profile":"personal","project":"game","owner":"human","state":"open","id":"g-100","type":"epic","priority":"high","text":"epic(a): the epic"},
+            {"profile":"personal","project":"game","owner":"agent","state":"doing","id":"g-3","type":"fix","priority":"high","prio_why":"fault","parent":"g-100","text":"fix(c): live item #high"},
+            {"profile":"personal","project":"game","owner":"agent","state":"open","id":"g-7","type":"feat","priority":"low","prio_why":"upkeep","parent":"g-3","text":"feat(g): sub | row <!-- id:g-7 -->"},
+            {"profile":"personal","project":"game","owner":"human","state":"open","id":"g-5","type":"run","priority":"normal","requested":true,"prio_why":"feature","parent":"g-100","details":["capability: physical ; step: press it"],"text":"run(r): a human row"},
+            {"profile":"bnb","project":"other","owner":"agent","state":"open","id":"o-2","type":"fix","priority":"normal","parent":"g-100","text":"fix(o): other board row"},
+            {"profile":"personal","project":"game","owner":"agent","state":"open","id":"g-10","type":"fix","priority":"high","parent":"g-11","text":"fix(l): loop a"},
+            {"profile":"personal","project":"game","owner":"agent","state":"open","id":"g-11","type":"fix","priority":"high","parent":"g-10","text":"fix(l): loop b"},
+            {"profile":"personal","project":"game","owner":"agent","state":"open","id":"g-1","type":"fix","priority":"urgent","parent":"g-999","text":"fix(a): epic closed"},
+            {"profile":"personal","project":"game","owner":"human","state":"open","id":"g-200","type":"epic","priority":"normal","text":"epic(b): empty epic"},
+            {"profile":"personal","project":"game","owner":"agent","state":"done","id":"g-6","type":"fix","priority":"high","parent":"g-100","text":"a closed row"},
+            {"profile":"personal","project":"journal","owner":null,"state":"open","id":"","text":"a focus line"}]}"#)
+    }
+
+    #[test]
+    fn the_tree_puts_every_open_row_of_both_lanes_under_its_epic_with_who_acts_and_why() {
+        let out = tree(
+            &tree_feed(),
+            &v(r#"[{"row":"game:g-3","slug":"g-3-item"}]"#),
+            1_793_160_000,
+        );
+        let lines: Vec<&str> = out.lines().collect();
+        assert!(
+            lines[0].ends_with(": 9 open rows, 6 agent and 3 yours, 2 of them epics"),
+            "{out}"
+        );
+        for want in [
+            "### personal/game",
+            "| g-100 | epic(a): the epic | open | high | agent, you | - |",
+            "| g-3 | + fix(c): live item | doing | high | agent: g-3-item | fault |",
+            "| g-7 | + + feat(g): sub / row | open | low | agent | upkeep |",
+            "| g-5 | + run(r): a human row | open | normal | you: physical | feature, requested |",
+            "| g-200 | epic(b): empty epic | open | normal | - | - |",
+            "| - | (no open epic) | | | | |",
+            "| g-1 | + fix(a): epic closed | open | urgent | agent | - |",
+            "| o-2 | + fix(o): other board row [bnb/other] | open | normal | agent | - |",
+            "### not under an open root (a parent loop, or deeper than 8)",
+            "| g-10 | fix(l): loop a [personal/game] | open | high | agent | - |",
+            "| g-11 | fix(l): loop b [personal/game] | open | high | agent | - |",
+        ] {
+            assert!(lines.contains(&want), "{want}: {out}");
+        }
+        assert!(!out.contains("g-6"), "{out}");
+        assert!(!out.contains("focus line"), "{out}");
     }
 }

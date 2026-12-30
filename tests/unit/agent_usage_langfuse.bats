@@ -18,7 +18,11 @@ setup() {
 cat >> "$CURL_STDIN"
 printf '%s\n' "$*" >> "$CURL_LOG"
 case "$*" in
-  *v2/observations*litellm_request*) echo '{"data":[{"metadata":{"attributes.error.type":"BudgetExceededError"}}],"meta":{}}' ;;
+  *v2/observations*litellm_request*) [[ -n "${PROBE_OBS:-}" ]] && { echo '{"data":[
+    {"metadata":{"attributes.error.type":"BadRequestError","attributes.langfuse.trace.tags":["probe","queue:x"]}},
+    {"metadata":{"attributes.error.type":"BadRequestError","attributes.langfuse.trace.tags":["queue:y"]}},
+    {"metadata":{"attributes.error.type":"BudgetExceededError"}}],"meta":{}}'; exit 0; }
+    echo '{"data":[{"metadata":{"attributes.error.type":"BudgetExceededError"}}],"meta":{}}' ;;
   *v2/observations*cursor=p2*) echo '{"data":[{"metadata":{"attributes.error_class":"ShellError"}},{"metadata":{}}],"meta":{}}' ;;
   *v2/observations*) echo '{"data":[{"metadata":{"attributes.error_class":"ShellError"}}],"meta":{"cursor":"p2"}}' ;;
   *providedModelName*) echo '{"data":[
@@ -63,6 +67,13 @@ lf() { "$AU" langfuse --since 2026-01-01T00:00:00-08:00 --until 2026-01-02T00:00
 @test "gateway: one row per model, errors by class" {
   assert_equal "$(lf | jq -c '.gateway | [.calls, .errors, .error_share, .cost_usd, .tokens, .by_model.glm.p95_ms, .by_error]')" \
     '[10,1,0.1,0.5,100,200,{"BudgetExceededError":1}]'
+}
+
+@test "gateway: errors from calls llm-probe tagged 'probe' are counted apart, and still in by_error (ar-10126)" {
+  assert_equal "$(lf | jq -c '.gateway.probe_by_error')" '{}'
+  export PROBE_OBS=1
+  assert_equal "$(lf | jq -c '.gateway | [.by_error, .probe_by_error]')" \
+    '[{"BadRequestError":2,"BudgetExceededError":1},{"BadRequestError":1}]'
 }
 
 @test "the window goes out in UTC, and the key only on stdin" {

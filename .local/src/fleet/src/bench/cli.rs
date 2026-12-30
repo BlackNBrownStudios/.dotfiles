@@ -3,57 +3,35 @@
 //! op cannot read exits 1 with nothing printed, as the jq it replaced failed.
 //!
 //! - `outcomes-newest --dir DIR [--rows FILE]`: the newest outcome line of each session in
-//!   `DIR/*/*.jsonl`, one a line, sorted by session id; with `--rows`, only the sessions the JSON
-//!   values in FILE name.
-//! - `board-json --cache DIR --oldest N --now EPOCH`: board's report over board_reads' files in DIR.
-//! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
-//! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both owners as epic trees.
+//!   `DIR/*/*.jsonl`, one a line, sorted by session id; with `--rows`, only the sessions FILE names.
 //! - `skills-json`, `landed-json`, `skills-table`, `landed-table`: cli/report.rs.
-//! - The red routes (routes.rs), each taking the settings routes.sh passes (`--routes --watches
+//! - The red routes (routes.rs), each taking the settings lib/core.sh routes_store passes (`--routes --watches
 //!   --state --skills --system-skills --alert-watch --notes --key-ere --reserved-ere`):
-//!   `watch-row W`, `watch-fault W`, `watch-title W SINCE`,
-//!   `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage --agents DIR`; and
-//!   with none of them, `watch-key TITLE` and `triage-owned-closed --pairs LINES` (the feed on stdin).
-//! - `finding-limits --defaults JSON --overrides JSON`: the defaults with each override that is a number over them.
-//! - `finding-facts --now EPOCH --every S --prom FILE --merges FILE --progress FILE`: the facts the
-//!   rules read, from the three snapshots, merge_rows' text and the progress samples.
-//! - `finding-rows --limits JSON --required JSON`: the rows firing over the facts on stdin.
-//! - `finding-stamp --now EPOCH --limits JSON --prior FILE`: the rows on stdin with their episodes.
-//! - `finding-blind --scope S --source S --conclusion S`: one unstamped blind row.
-//! - `findings-open --now EPOCH --limits JSON --store FILE --pass FILE`: the open findings.
-//! - `loop-episodes --now EPOCH --since EPOCH --limits JSON --findings FILE --responses FILE`.
-//! - `health-rows` and `health-coverage`: fleet-bench health's join, reds_ops.rs.
+//!   `watch-fault W`, `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage
+//!   --agents DIR --skill-cmd CMD [--count]`.
+//! - `findings-run --now EPOCH --dir DIR --kpi FILE --prom FILE --merges FILE
+//!   --progress FILE`: one evaluation, from the three snapshots, merge-rows' text and the progress
+//!   samples: the rows firing, stamped, appended to DIR/findings.jsonl, and the pass, when it read
+//!   Prometheus, written to DIR/findings.last. It never fails the sample that calls it.
 //! - sample.sh's readers over the progress, estimates and scores files (missing estimates or scores
 //!   read as empty, missing progress fails), one JSON line a value: `new-estimates --now EPOCH
 //!   --default-min M --basis-min N --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F
 //!   --scores F`, `new-scores` (those three files), `window-stats --since EPOCH --cap SECS
 //!   --progress F` and `live --progress F --estimates F [--phases]` (latest_live, else live_now).
-//! - The ETA readers `eta` and `accuracy`, and `forecast` and `forecast-text`: cli/eta.rs.
+//! - The ETA readers `eta` and `accuracy`: cli/eta.rs.
 //! - The textfile lines: `bench-prom --window-h H --vitals SPEC --pipeline F --kpis F --windows F
 //!   --requested F --prio F`, `projects-prom` (hub's projects JSON on stdin) and `after-merge-prom
 //!   --since EPOCH` (queue items on stdin); `vitals --spec SPEC` prints BENCH_VITALS as JSON.
-//! - `review-merged --since EPOCH --cfg JSON --ci FILE [--moved JSON] --dir DIR [REPO FILE]...`: the
-//!   merged PRs a review counts (TSV), from the outcomes in DIR and each sections REPO's PR store
-//!   in its FILE. `--moved` (ci_moved: old slug -> the slug it moved to) makes a PR one PR under
-//!   either slug of a moved repo.
-//! - `review-keep-newest --ci FILE [--moved JSON]`: one line per PR left in FILE, the newest.
-//! - `review-row --repo R --number N --session S --cfg JSON --pr FILE --runs FILE --paths FILE`: a
-//!   merged PR's pr-ci.jsonl row from its gh view, its run ledger rows and its changed paths.
-//! - `review-sections --dir DIR --ci FILE --now EPOCH --days N`: the sections report; on stdin,
-//!   `review-sections-table --top N` renders it.
-//! - `review-pr-repos`: the repo names of the PRs on stdin; `review-prs --now EPOCH --prs FILE
-//!   --items FILE --branches FILE --lim JSON --off FILE --forgejo FILE [--mergeable FILE]` classes
-//!   them and the idle branches (`--forgejo`: the Forgejo repos as host/owner/repo, one a line;
-//!   `--mergeable`: `ref verdict` lines, each unread PR's own REST read of mergeable).
 //! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
 //!   in `scorecard::show_op`, its inputs the files scorecard.sh gathers.
 //!
-//! The kpi ops read the rows kpi_json slurped: `--outcomes`, `--ci`, `--canary` and `--tokens`, each a
-//! file of JSON values.
+//! The kpi ops read kpi_json's rows, files of JSON values: `--outcomes`, `--ci`; and
+//! `--tokens-dir`, the nightly token-usage snapshots.
 //!
 //! - `kpi-json <rows> --at EPOCH --counts FILE --limits FILE --live FILE --live-keys LIST
-//!   --owner-keys LIST --counted-keys LIST`: kpi_json's object, as `jq` prints it, from the ledger
-//!   counts, the thresholds and the live KPIs, each a JSON object in its file.
+//!   --owner-keys LIST --counted-keys LIST [--past]`: kpi_json's object, as `jq` prints it, from the ledger's
+//!   `key=value` counts, and the thresholds and the live KPIs, each a JSON object in its file; the live keys are a
+//!   `<reader>: <keys>` line a source, and `--past` says the live and counted KPIs were not read.
 //! - `kpi-table --days N`: that object, read on stdin, as kpi's table.
 //! - `kpi-trend <rows> <churn> --at EPOCH --days N`: one compact row a day, each ending in the
 //!   churn KPIs as of that day's end.
@@ -66,21 +44,19 @@
 //! that cannot be read leaves the KPIs null), and `--merges FILE`, the dotfiles merge dates;
 //! `--no-merges` says that input could not be read, which leaves its KPIs null.
 //!
-//! - `kpi-live <churn> --at EPOCH --comms FILE --judge FILE --owners FILE --parity FILE --close FILE
-//!   --asks FILE [--no-asks] --starts FILE --calls FILE --pool FILE`: kpi_live's object, compact.
-//!   comms, judge, owners, parity and close are what those readers printed, asks `agent-ask list --all`'s
-//!   lines, starts the SessionStart log, calls calls.jsonl, pool the 7d then the 28d
-//!   VictoriaMetrics answer (nothing with no pool knob).
-//! - `startup --now EPOCH --limits FILE --starts FILE [--json|--check]`: startup's line, or its
-//!   JSON; `--check` exits 1 past the threshold, 2 stale or blind. `finished`: cli/finished_cmd.rs.
-//! - The models report's ops (`models-json`, `models-table`, `trainee-pool`, `trainee-pairs`,
-//!   `parity-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
+//! - `kpi-live <churn> --at EPOCH --comms FILE --judge FILE --owners FILE --unrecorded FILE --room FILE
+//!   --asks FILE [--no-asks] --calls FILE --pool FILE --read-cache DIR`: kpi_live's object, compact.
+//!   comms, judge, owners and unrecorded are what those readers printed, asks `agent-ask list --all`'s
+//!   lines, calls calls.jsonl, pool the 7d then the 28d VictoriaMetrics answer (nothing with no pool knob),
+//!   room the dispatch room log close_to_start_p90_s counts with the queue (native/close.rs).
+//! - The models report's ops (`models-json`, `trainee-pool`, `nearest-promotion`,
+//!   `trainee-pairs`, `unrecorded-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
 //!   `--check` prints the days and exits 1 when filed exceeded closed K complete days running.
 //! - `inflow --ingest FILE --board FILE --project P --days N --now EPOCH [--json]`: inflow's table,
 //!   or its JSON, over the chain event log and the board feed's rows (the first value in FILE with
 //!   a `rows` array).
-//! - `source-attr`, `sources-brief`, `sources-table`, `sizes`: in `cli/sources_cmd.rs`.
+//! - `sources-brief`, `sources-table`, `sizes`: in `cli/sources_cmd.rs`.
 //!
 //! The queue ops read `agent-queue stats` on stdin.
 //!
@@ -98,32 +74,26 @@
 //!
 //! - `flow --rows FILE --from EPOCH --to EPOCH [--hourly] [--text]`: phases in against phases out
 //!   over the window, compact JSON (`hourly` only with `--hourly`), or with `--text` flow's lines.
-//! - `vs --rows FILE --baseline FILE --now EPOCH [--text]`: the frozen forecast in FILE against
-//!   what the fleet did since, compact JSON or with `--text` its lines.
-//! - `forecast-scores --rows FILE --todo FILE --now EPOCH --horizon HOURS`: one compact score a
-//!   line for each frozen forecast in FILE that resolved.
-//!
-//! - `pipeline-json --now EPOCH --registry FILE --limits FILE --profile P --intake-dir DIR
+//! - `pipeline-json --now EPOCH --factory-dir DIR --profile P --intake-dir DIR
 //!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
 //!   [--feed FILE] [--record FILE] [--verdicts FILE] [--headroom FILE] [--passes FILE]
-//!   [--low-water N] [--holder HOST]`: chain.sh's pipeline snapshot, compact, over the reads it
+//!   [--holder HOST]`: the pipeline snapshot, compact, over the reads its caller
 //!   gathered; a source with no flag is one it could not read, so its numbers are null. Exits 1
 //!   when the stage registry cannot be read.
 
+mod band2;
+mod bash_fns;
 mod eta;
-
-use super::{
-    board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, prs, queue,
-    requests, review, routes, sample, startup,
-};
+use super::{board, churn, flow, kpi, live, native, pipeline, prom, queue, routes, sample};
 use crate::call::Call;
 use crate::json;
+use crate::queue::requests;
 use std::io::{Read, Write};
 use std::path::Path;
 
 mod chain;
 mod events_cmd;
-mod finished_cmd;
+mod findings_cmd;
 mod leadops;
 mod models_cmd;
 mod report;
@@ -161,15 +131,7 @@ pub(super) fn known_flags(c: &Call, known: &[&str]) -> Result<(), String> {
     }
 }
 
-pub(super) fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
-    c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
-}
-
-pub(super) fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
-    need(c, flag)?
-        .parse()
-        .map_err(|_| format!("{}: {flag} is a whole number", c.op))
-}
+pub(super) use crate::call::{need, whole};
 
 /// The one JSON value on stdin (a board report).
 pub(super) fn stdin_value() -> Result<json::Value, Fail> {
@@ -213,34 +175,16 @@ fn moved(c: &Call) -> Result<json::Value, Fail> {
     }
 }
 
-/// The rows of `--ci`; a missing file holds none, as pr-ci.jsonl before its first row.
-fn ci_rows(c: &Call) -> Result<Vec<json::Value>, Fail> {
-    if !Path::new(need(c, "--ci")?).exists() {
-        return Ok(Vec::new());
-    }
-    values_of(c, "--ci")
-}
-
 /// The newest outcome line of each session under `--dir` (only those in `only`), by session id.
 fn newest_rows(
     c: &Call,
     only: Option<&std::collections::BTreeSet<String>>,
 ) -> Result<std::collections::BTreeMap<String, String>, Fail> {
-    let files = outcomes::files(Path::new(need(c, "--dir")?)).map_err(Fail::Read)?;
-    outcomes::newest(&files, only).map_err(Fail::Read)
+    let files = crate::outcomes::files(Path::new(need(c, "--dir")?)).map_err(Fail::Read)?;
+    crate::outcomes::newest(&files, only).map_err(Fail::Read)
 }
 
-/// The newest outcome row of each session under `--dir`, by session id.
-fn newest_outcomes(c: &Call) -> Result<Vec<json::Value>, Fail> {
-    newest_rows(c, None)?
-        .values()
-        .map(|t| {
-            json::parse(t).ok_or_else(|| Fail::Read(format!("an outcome row is no JSON: {t}")))
-        })
-        .collect()
-}
-
-/// The settings every routes op but watch-key and triage-owned-closed reads.
+/// The settings every routes op reads.
 const ROUTE_FLAGS: [&str; 9] = [
     "--routes",
     "--watches",
@@ -278,15 +222,6 @@ pub(super) fn routes_ctx<'a>(
     Ok((ctx, &c.words))
 }
 
-/// A line of text, or nothing for none.
-fn line(text: &str) -> String {
-    if text.is_empty() {
-        String::new()
-    } else {
-        format!("{text}\n")
-    }
-}
-
 pub(super) fn print<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<(), Fail> {
     let mut out = std::io::stdout().lock();
     out.write_all(text.as_ref())
@@ -307,7 +242,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "outcomes-newest" => {
             flags_only(c, &["--dir", "--rows"])?;
             let only = match c.flag("--rows") {
-                Some(f) => Some(outcomes::ids(Path::new(f)).map_err(Fail::Read)?),
+                Some(f) => Some(crate::outcomes::ids(Path::new(f)).map_err(Fail::Read)?),
                 None => None,
             };
             let rows = newest_rows(c, only.as_ref())?;
@@ -317,44 +252,12 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
                 let _ = out.write_all(b"\n");
             }
         }
-        "board-json" => {
-            flags_only(c, &["--cache", "--oldest", "--now"])?;
-            let (oldest, t) = (whole::<usize>(c, "--oldest")?, whole::<i64>(c, "--now")?);
-            let reads = board::Reads::load(Path::new(need(c, "--cache")?)).map_err(Fail::Read)?;
-            let r = board::report(&reads, t, oldest).map_err(Fail::Read)?;
-            print(&(r.to_pretty() + "\n"))?;
-        }
-        "board-table" => {
-            flags_only(c, &["--oldest"])?;
-            let oldest = whole::<usize>(c, "--oldest")?;
-            print(&board::table(&stdin_value()?, oldest))?;
-        }
-        "board-vs" => {
-            flags_only(c, &["--before"])?;
-            let before = first_at(c, "--before")?;
-            print(&board::vs(&before, &stdin_value()?))?;
-        }
-        "board-tree" => {
-            flags_only(c, &["--feed", "--items", "--now"])?;
-            let t = whole::<i64>(c, "--now")?;
-            let (feed, items) = (first_at(c, "--feed")?, first_at(c, "--items")?);
-            print(&board::tree(&feed, &items, t))?;
-        }
-        "finding-limits" => op_limits(c)?,
-        "finding-facts" => op_facts(c)?,
-        "finding-rows" => op_rows(c)?,
-        "finding-stamp" => op_stamp(c)?,
-        "finding-blind" => op_blind(c)?,
-        "findings-open" => op_open(c)?,
-        "loop-episodes" => op_loop(c)?,
-        _ if sample_op(c)? || eta::op(c)? || prom_op(c)? => {}
-        _ if super::reds_ops::op(c)? || report::op(c)? => {}
-        op if op.starts_with("review-") => review_op(c)?,
+        _ if findings_cmd::op(c)? => {}
+        _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? || band2::op(c)? => {}
+        _ if super::causes::op(c)? || super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
-        "startup" => return startup_op(c),
-        "finished" => return finished_cmd::op(c),
         "churn" | "inflow" => return events_cmd::op(c),
-        "source-attr" | "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
+        "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
@@ -365,23 +268,9 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
 /// the route table and jq read one), so one bad row does not fail the batch.
 fn routes_op(c: &Call) -> Result<(), Fail> {
     match c.op.as_str() {
-        "watch-row" => {
-            let (ctx, w) = routes_ctx(c, Some(1), &[])?;
-            print(&line(&ctx.watch_row(&w[0])))?;
-        }
         "watch-fault" => {
             let (ctx, w) = routes_ctx(c, Some(1), &[])?;
             print(&ctx.watch_fault(&w[0]))?;
-        }
-        "watch-title" => {
-            let (ctx, w) = routes_ctx(c, Some(2), &[])?;
-            print(&line(&ctx.watch_title(&w[0], &w[1])))?;
-        }
-        "watch-key" => {
-            if c.words.len() != 1 || !c.flags.is_empty() {
-                return Err(Fail::Usage("watch-key takes one title".into()));
-            }
-            print(&format!("{}\n", routes::watch_key(&c.words[0])))?;
         }
         "triage-route" => {
             let (mut ctx, _) = routes_ctx(c, Some(0), &[])?;
@@ -393,13 +282,9 @@ fn routes_op(c: &Call) -> Result<(), Fail> {
             print(&ctx.triage_lookup(keys))?;
         }
         "triage-coverage" => {
-            let (mut ctx, _) = routes_ctx(c, Some(0), &["--agents"])?;
-            print(&ctx.triage_coverage(need(c, "--agents")?))?;
-        }
-        "triage-owned-closed" => {
-            flags_only(c, &["--pairs"])?;
-            let pairs = need(c, "--pairs")?;
-            print(&routes::owned_closed(pairs, &text_of(None)?))?;
+            let (mut ctx, _) = routes_ctx(c, Some(0), &["--agents", "--skill-cmd"])?;
+            let lines = ctx.coverage(need(c, "--agents")?, need(c, "--skill-cmd")?);
+            print(&lines)?;
         }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
@@ -410,94 +295,19 @@ fn routes_op(c: &Call) -> Result<(), Fail> {
 /// A bad byte reads as U+FFFD, as jq reads it.
 pub(super) fn text_of(path: Option<&str>) -> Result<String, Fail> {
     match path {
-        Some(p) => outcomes::read(Path::new(p)).map_err(Fail::Read),
+        Some(p) => crate::outcomes::read(Path::new(p)).map_err(Fail::Read),
         None => Ok(String::from_utf8_lossy(&stdin_bytes()?).into_owned()),
     }
 }
 
 /// Every JSON value in the file a flag names.
-fn values_of(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
+pub(super) fn values_of(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
     board::values(Path::new(need(c, flag)?)).map_err(Fail::Read)
 }
 
-fn limits_of(c: &Call) -> Result<findings::Limits, Fail> {
-    findings::Limits::parse(need(c, "--limits")?).map_err(Fail::Read)
-}
-
 /// One compact value a line.
-fn print_lines(vs: &[json::Value]) -> Result<(), Fail> {
+pub(super) fn print_lines(vs: &[json::Value]) -> Result<(), Fail> {
     print(&vs.iter().map(|v| v.to_json() + "\n").collect::<String>())
-}
-
-/// finding-limits: the defaults with each override that is a number over them.
-fn op_limits(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--defaults", "--overrides"])?;
-    let json_of = |flag: &str| -> Result<json::Value, Fail> {
-        let text = need(c, flag)?;
-        json::parse(text).ok_or_else(|| Fail::Read(format!("finding-limits: {flag} is not JSON")))
-    };
-    let (d, o) = (json_of("--defaults")?, json_of("--overrides")?);
-    print_lines(&[findings::limits(&d, &o).map_err(Fail::Read)?])
-}
-
-fn op_facts(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--now", "--every", "--prom", "--merges", "--progress"])?;
-    let (t, every) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--every")?);
-    let merges = text_of(Some(need(c, "--merges")?))?;
-    let (prom, progress) = (
-        values_of(c, "--prom")?,
-        text_of(Some(need(c, "--progress")?))?,
-    );
-    // parsed row by row and dropped unless live: a day of samples is tens of thousands of rows
-    let rows = json::stream(&progress).map(|r| {
-        r.map(|(v, _)| v)
-            .map_err(|_| "--progress: not JSON".to_string())
-    });
-    let f = findings::facts(t, every as f64, prom, &merges, rows).map_err(Fail::Read)?;
-    print_lines(&[f])
-}
-
-fn op_rows(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--limits", "--required"])?;
-    let req = json::parse(need(c, "--required")?)
-        .ok_or("finding-rows: --required is not JSON".to_string())?;
-    let l = limits_of(c)?;
-    print_lines(&findings::rows(&stdin_value()?, &l, &req))
-}
-
-fn op_stamp(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--now", "--limits", "--prior"])?;
-    let (t, l) = (whole::<i64>(c, "--now")?, limits_of(c)?);
-    let prior = values_of(c, "--prior")?;
-    let rows = stdin_values()?;
-    print_lines(&findings::stamp(rows, &prior, t, &l))
-}
-
-fn op_blind(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--scope", "--source", "--conclusion"])?;
-    let (scope, source) = (need(c, "--scope")?, need(c, "--source")?);
-    print_lines(&[findings::blind(scope, source, need(c, "--conclusion")?)])
-}
-
-fn op_open(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--now", "--limits", "--store", "--pass"])?;
-    let t = whole::<i64>(c, "--now")?;
-    // findings.last as `$((t - ${last:-0}))` read it: missing or no number is never
-    let last = std::fs::read_to_string(need(c, "--pass")?).ok();
-    let last = last.and_then(|s| s.trim().parse().ok()).unwrap_or(0);
-    let store = values_of(c, "--store")?;
-    print_lines(&findings::open(&store, t, last, &limits_of(c)?))
-}
-
-fn op_loop(c: &Call) -> Result<(), Fail> {
-    flags_only(
-        c,
-        &["--now", "--since", "--limits", "--findings", "--responses"],
-    )?;
-    let (t, since) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--since")?);
-    let (f, r) = (values_of(c, "--findings")?, values_of(c, "--responses")?);
-    let eps = findings::loop_episodes(&f, &r, t, since, &limits_of(c)?).map_err(Fail::Read)?;
-    print_lines(&eps)
 }
 
 /// sample.sh's readers; false for an op that is not one.
@@ -604,163 +414,40 @@ fn prom_op(c: &Call) -> Result<bool, Fail> {
             let since = whole::<i64>(c, "--since")?;
             print(&prom::after_merge(&stdin_values()?, since).map_err(Fail::Read)?)?;
         }
-        "vitals" => {
-            flags_only(c, &["--spec"])?;
-            print(&(prom::vitals(need(c, "--spec")?).to_json() + "\n"))?;
-        }
         _ => return Ok(false),
     }
     Ok(true)
 }
 
-/// review-merged's words: REPO FILE pairs, each repo's PR store read whole.
-fn stores(c: &Call) -> Result<Vec<(String, json::Value)>, Fail> {
-    if c.words.len() % 2 == 1 {
-        return Err(Fail::Usage(format!("{}: a REPO with no FILE", c.op)));
-    }
-    known_flags(c, &["--since", "--cfg", "--ci", "--moved", "--dir"])?;
-    c.words
-        .chunks(2)
-        .map(|p| {
-            Ok((
-                p[0].clone(),
-                board::first(Path::new(&p[1])).map_err(Fail::Read)?,
-            ))
-        })
-        .collect()
-}
-
-fn review_row(c: &Call) -> Result<String, Fail> {
-    flags_only(
-        c,
-        &[
-            "--repo",
-            "--number",
-            "--session",
-            "--cfg",
-            "--pr",
-            "--runs",
-            "--paths",
-        ],
-    )?;
-    let (cfg, paths) = (json_flag(c, "--cfg")?, text_of(Some(need(c, "--paths")?))?);
-    let id = review::RowIn {
-        repo: need(c, "--repo")?,
-        number: json_flag(c, "--number")?,
-        session: need(c, "--session")?,
-        cfg: &cfg,
-        paths: &paths,
-    };
-    let pr = first_at(c, "--pr")?;
-    let runs = first_at(c, "--runs")?;
-    Ok(review::row(&pr, &runs, &id).map_err(Fail::Read)?.to_json() + "\n")
-}
-
-fn review_prs(c: &Call) -> Result<String, Fail> {
-    flags_only(
-        c,
-        &[
-            "--now",
-            "--prs",
-            "--items",
-            "--branches",
-            "--lim",
-            "--off",
-            "--forgejo",
-            "--mergeable",
-        ],
-    )?;
-    let t = whole::<i64>(c, "--now")?;
-    let off = text_of(Some(need(c, "--off")?))?;
-    let lines = |t: &str| -> Vec<String> {
-        t.lines()
-            .filter(|l| !l.is_empty())
-            .map(str::to_owned)
-            .collect()
-    };
-    let forgejo = text_of(Some(need(c, "--forgejo")?))?;
-    let r = prs::PrsIn {
-        prs: values_of(c, "--prs")?,
-        items: values_of(c, "--items")?,
-        branches: values_of(c, "--branches")?,
-        lim: json_flag(c, "--lim")?,
-        off: lines(&off),
-        forgejo: lines(&forgejo),
-        mergeable: match c.flag("--mergeable") {
-            Some(f) => lines(&text_of(Some(f))?),
-            None => Vec::new(),
-        },
-    };
-    Ok(prs::prs(t, &r).map_err(Fail::Read)?.to_json() + "\n")
-}
-
-/// The review ops: lib/review.sh's jq, its gh, Forgejo and ledger reads left to it.
-fn review_op(c: &Call) -> Result<(), Fail> {
-    let text = match c.op.as_str() {
-        "review-merged" => {
-            let s = stores(c)?;
-            let (since, cfg) = (whole::<i64>(c, "--since")?, json_flag(c, "--cfg")?);
-            let (outs, ci) = (newest_outcomes(c)?, ci_rows(c)?);
-            review::merged(since, &cfg, &s, &outs, &ci, &moved(c)?).map_err(Fail::Read)?
-        }
-        "review-keep-newest" => {
-            flags_only(c, &["--ci", "--moved"])?;
-            review::keep_newest(Path::new(need(c, "--ci")?), &moved(c)?).map_err(Fail::Read)?;
-            String::new()
-        }
-        "review-row" => review_row(c)?,
-        "review-sections" => {
-            flags_only(c, &["--dir", "--ci", "--now", "--days"])?;
-            let (t, days) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--days")?);
-            let (outs, ci) = (newest_outcomes(c)?, ci_rows(c)?);
-            review::sections(&outs, &ci, t, days)
-                .map_err(Fail::Read)?
-                .to_json()
-                + "\n"
-        }
-        "review-sections-table" => {
-            flags_only(c, &["--top"])?;
-            let top = whole::<i64>(c, "--top")?;
-            review::sections_table(&stdin_value()?, top)
-        }
-        "review-pr-repos" => {
-            flags_only(c, &[])?;
-            let names = prs::pr_repos(&stdin_values()?).map_err(Fail::Read)?;
-            names.iter().map(|n| format!("{n}\n")).collect()
-        }
-        "review-prs" => review_prs(c)?,
-        op => return Err(Fail::Usage(format!("no op {op}"))),
-    };
-    print(&text)
-}
-
-const ROWS: [&str; 4] = ["--outcomes", "--ci", "--canary", "--tokens"];
+const ROWS: [&str; 3] = ["--outcomes", "--ci", "--tokens-dir"];
 
 /// The kpi ops' rows, after refusing any flag but those and `known`.
 fn kpi_rows(c: &Call, known: &[&str]) -> Result<kpi::Rows, Fail> {
     flags_only(c, &[&ROWS[..], known].concat())?;
-    let [o, ci, k, tk] = ROWS.map(|f| need(c, f).map(Path::new));
-    kpi::Rows::load(o?, ci?, k?, tk?).map_err(Fail::Read)
+    let [o, ci, tk] = ROWS.map(|f| need(c, f).map(Path::new));
+    kpi::Rows::load(o?, ci?, tk?).map_err(Fail::Read)
 }
 
 /// kpi-json: the windows graded against the live object, the thresholds and the counted-now keys.
 fn kpi_json(c: &Call) -> Result<(), Fail> {
     let keys = ["--live-keys", "--owner-keys", "--counted-keys"];
     let files = ["--counts", "--limits", "--live"];
-    flags_only(c, &[&ROWS[..], &files, &keys, &["--at"]].concat())?;
+    let other = ["--at", "--past"];
+    flags_only(c, &[&ROWS[..], &files, &keys, &other].concat())?;
     let t = whole(c, "--at")?;
     let [live_keys, owner_keys, counted_keys] = keys.map(|k| need(c, k).map(String::from));
     let (live_keys, owner_keys, counted_keys) = (live_keys?, owner_keys?, counted_keys?);
-    let [counts, limits, live] = files.map(|f| first_at(c, f));
+    let counts = Path::new(need(c, "--counts")?);
     let g = kpi::Grade {
-        live: live?,
-        limits: limits?,
-        counts: counts?,
+        live: first_at(c, "--live")?,
+        limits: first_at(c, "--limits")?,
+        counts: crate::outcomes::read(counts).map_err(Fail::Read)?,
         live_keys,
         owner_keys,
         counted_keys,
+        past: c.flag("--past").is_some(),
     };
-    let rows = kpi_rows(c, &[&files[..], &keys, &["--at"]].concat())?;
+    let rows = kpi_rows(c, &[&files[..], &keys, &other].concat())?;
     print(&(kpi::report(&rows, t, &g).to_pretty() + "\n"))
 }
 
@@ -797,7 +484,7 @@ pub(super) fn text_flag(c: &Call, flag: &str) -> Result<Option<String>, Fail> {
     if c.flag(&format!("--no-{}", &flag[2..])).is_some() {
         return Ok(None);
     }
-    let text = outcomes::read(Path::new(need(c, flag)?)).map_err(Fail::Read)?;
+    let text = crate::outcomes::read(Path::new(need(c, flag)?)).map_err(Fail::Read)?;
     Ok(Some(text))
 }
 
@@ -812,8 +499,15 @@ fn objects_flag(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
 /// kpi-live: kpi_live's object over what its readers gathered.
 fn kpi_live(c: &Call) -> Result<(), Fail> {
     let files = [
-        "--comms", "--judge", "--owners", "--parity", "--asks", "--starts", "--calls", "--pool",
-        "--close",
+        "--comms",
+        "--judge",
+        "--owners",
+        "--unrecorded",
+        "--asks",
+        "--calls",
+        "--pool",
+        "--room",
+        "--read-cache",
     ];
     flags_only(
         c,
@@ -829,37 +523,14 @@ fn kpi_live(c: &Call) -> Result<(), Fail> {
         comms: objects_flag(c, "--comms")?,
         judge: objects_flag(c, "--judge")?,
         asks: text_flag(c, "--asks")?,
-        starts: objects_flag(c, "--starts")?,
         calls,
         pool: board::values(Path::new(need(c, "--pool")?)).ok(),
-        close: objects_flag(c, "--close")?,
+        close: native::close_to_start(c, t).into_iter().collect(),
         churn: events_cmd::churn_in(c)?,
         owners: objects_flag(c, "--owners")?,
-        parity: objects_flag(c, "--parity")?,
+        unrecorded: objects_flag(c, "--unrecorded")?,
     };
     print(&(live::report(&i, t).to_json() + "\n"))
-}
-
-/// startup: its line, or with `--json` its JSON; `--check` exits on its status.
-fn startup_op(c: &Call) -> Result<i32, Fail> {
-    flags_only(c, &["--now", "--limits", "--starts", "--json", "--check"])?;
-    let t = whole(c, "--now")?;
-    let lim = first_at(c, "--limits")?;
-    let j = startup::report(&objects_flag(c, "--starts")?, &lim, t)
-        .ok_or_else(|| Fail::Read("startup: a limit or an MCP name is not one jq reads".into()))?;
-    if c.flag("--json").is_some() {
-        print(&(j.to_json() + "\n"))?;
-        return Ok(0);
-    }
-    match startup::text(&j) {
-        Some(line) => print(&line)?,
-        None => eprintln!("fleet-bench startup: a hook phase has no p50, so there is no line"),
-    }
-    Ok(if c.flag("--check").is_some() {
-        startup::code(&j)
-    } else {
-        0
-    })
 }
 
 fn kpi_op(c: &Call) -> Result<(), Fail> {
@@ -928,18 +599,6 @@ fn requests_first(c: &Call) -> Result<(), Fail> {
     print(&format!("{first}\n"))
 }
 
-/// The state document's session rows as `.sessions // []` leaves them to `.[]`.
-fn sessions_of(state: &json::Value) -> Option<Vec<json::Value>> {
-    if !matches!(state, json::Value::Obj(_)) {
-        return None;
-    }
-    match state.or("sessions", &json::Value::Arr(Vec::new())) {
-        json::Value::Arr(a) => Some(a.clone()),
-        json::Value::Obj(kv) => Some(kv.iter().map(|(_, v)| v.clone()).collect()),
-        _ => None,
-    }
-}
-
 /// requests: the rows, as text or JSON.
 fn requests_op(c: &Call) -> Result<(), Fail> {
     flags_only(c, &["--items", "--state", "--etas", "--since", "--json"])?;
@@ -952,7 +611,7 @@ fn requests_op(c: &Call) -> Result<(), Fail> {
         Some(f) => board::values(Path::new(f))
             .ok()
             .and_then(|v| v.into_iter().next())
-            .and_then(|s| sessions_of(&s)),
+            .and_then(|s| requests::sessions_of(&s)),
     };
     let r = requests::Reads {
         items: &items,
@@ -967,15 +626,6 @@ fn requests_op(c: &Call) -> Result<(), Fail> {
     }
 }
 
-/// A finite number of at least 0, as `--argjson` took it (it refused nan and inf).
-pub(super) fn number(c: &Call, flag: &str) -> Result<f64, String> {
-    need(c, flag)?
-        .parse()
-        .ok()
-        .filter(|x: &f64| x.is_finite() && *x >= 0.0)
-        .ok_or_else(|| format!("{}: {flag} is a number of at least 0", c.op))
-}
-
 /// `v` as compact JSON, or as its text with --text.
 fn render(c: &Call, v: &json::Value, text: fn(&json::Value) -> String) -> Result<(), Fail> {
     print(&match c.flag("--text") {
@@ -988,8 +638,6 @@ fn render(c: &Call, v: &json::Value, text: fn(&json::Value) -> String) -> Result
 fn flow_op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "flow" => flow_cmd(c)?,
-        "vs" => vs_cmd(c)?,
-        "forecast-scores" => scores_cmd(c)?,
         "pipeline-json" => pipeline_cmd(c)?,
         _ => return leadops::op(c),
     }
@@ -1008,35 +656,9 @@ fn flow_cmd(c: &Call) -> Result<(), Fail> {
     render(c, &json::Value::Obj(f), flow::flow_text)
 }
 
-/// vs: the --baseline forecast against the samples in --rows at --now.
-fn vs_cmd(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--rows", "--baseline", "--now", "--text"])?;
-    let t = whole::<i64>(c, "--now")?;
-    let b = first_at(c, "--baseline")?;
-    let rows = values_of(c, "--rows")?;
-    let v = flow::vs(&flow::Log::new(&rows), &b, t as f64).map_err(Fail::Read)?;
-    render(c, &v, flow::vs_text)
-}
-
-/// forecast-scores: one line per baseline in --todo that resolves at --now.
-fn scores_cmd(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--rows", "--todo", "--now", "--horizon"])?;
-    let (t, hz) = (whole::<i64>(c, "--now")?, number(c, "--horizon")?);
-    let todo = values_of(c, "--todo")?;
-    let rows = values_of(c, "--rows")?;
-    let log = flow::Log::new(&rows);
-    let mut out = String::new();
-    for b in &todo {
-        if let Some(s) = flow::forecast_score(&log, b, t as f64, hz).map_err(Fail::Read)? {
-            out += &(s.to_json() + "\n");
-        }
-    }
-    print(&out)
-}
-
-/// pipeline-json: the pipeline snapshot over the sources chain.sh gathered.
+/// pipeline-json: the pipeline snapshot over the sources its caller gathered.
 fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
-    const OPTIONAL: [&str; 13] = [
+    const OPTIONAL: [&str; 12] = [
         "--ingest",
         "--conf-dir",
         "--stopped",
@@ -1047,27 +669,15 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
         "--verdicts",
         "--headroom",
         "--passes",
-        "--low-water",
         "--holder",
         "--intake-dir",
     ];
-    let required = [
-        "--now",
-        "--registry",
-        "--limits",
-        "--profile",
-        "--intake-tail",
-    ];
+    let required = ["--now", "--factory-dir", "--profile", "--intake-tail"];
     flags_only(c, &[&OPTIONAL[..], &required].concat())?;
     let path = |f: &str| c.flag(f).map(Path::new);
-    let low_water = match c.flag("--low-water") {
-        Some(_) => Some(whole::<f64>(c, "--low-water")?),
-        None => None,
-    };
     let src = pipeline::Sources {
         t: whole(c, "--now")?,
-        registry: Path::new(need(c, "--registry")?),
-        limits: Path::new(need(c, "--limits")?),
+        factory: Path::new(need(c, "--factory-dir")?),
         profile: need(c, "--profile")?,
         ingest: path("--ingest"),
         conf_dir: path("--conf-dir"),
@@ -1081,13 +691,13 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
         verdicts: path("--verdicts"),
         headroom: path("--headroom"),
         passes: path("--passes"),
-        low_water,
         holder: c.flag("--holder").unwrap_or(""),
     };
     print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
-const SWITCHES: [&str; 13] = [
+const SWITCHES: [&str; 16] = [
+    "--past",
     "--no-items",
     "--cells",
     "--report",
@@ -1101,13 +711,17 @@ const SWITCHES: [&str; 13] = [
     "--count",
     "--keep",
     "--no-reds",
+    "--match",
+    "--firing",
 ];
 
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &[&SWITCHES[..], &sources_cmd::NO_READS].concat())
-        .map_err(Fail::Usage)
-        .and_then(|c| models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)))
-    {
+    match Call::parse(args, &SWITCHES).map_err(Fail::Usage).and_then(
+        |c| match super::native::answer(&c) {
+            Some(code) => Ok(code),
+            None => models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)),
+        },
+    ) {
         Ok(code) => code,
         Err(Fail::Usage(e)) => {
             eprintln!("fleet-bench: store: {e}");
@@ -1132,27 +746,18 @@ mod tests {
 
     #[test]
     fn a_routes_op_without_its_settings_or_words_is_a_usage_error() {
-        assert_eq!(run_args(&["watch-key"]), EX_USAGE, "needs a title");
-        assert_eq!(run_args(&["watch-key", "a", "--x", "1"]), EX_USAGE);
         assert_eq!(
-            run_args(&["watch-row", "w"]),
+            run_args(&["watch-fault", "w"]),
             EX_USAGE,
             "needs the settings"
         );
-        assert_eq!(
-            run_args(&["triage-owned-closed"]),
-            EX_USAGE,
-            "needs --pairs"
-        );
-        let mut all: Vec<&str> = vec!["watch-row"];
+        let mut all: Vec<&str> = vec!["watch-fault"];
         for f in ROUTE_FLAGS {
             all.extend([f, "1"]);
         }
-        assert_eq!(run_args(&all), EX_USAGE, "watch-row takes one word");
-        all.push("w");
-        assert_eq!(run_args(&all), 0, "a watch with no manifest has no row");
-        all.extend(["--agents", "/d"]);
-        assert_eq!(run_args(&all), EX_USAGE, "watch-row has no --agents");
+        assert_eq!(run_args(&all), EX_USAGE, "watch-fault takes one word");
+        all.extend(["w", "--agents", "/d"]);
+        assert_eq!(run_args(&all), EX_USAGE, "watch-fault has no --agents");
     }
 
     #[test]
@@ -1166,21 +771,6 @@ mod tests {
             EX_USAGE
         );
         assert_eq!(run_args(&["outcomes-newest", "x", "--dir", "/d"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["board-json", "--cache", "/d", "--now", "1"]),
-            EX_USAGE,
-            "needs --oldest"
-        );
-        assert_eq!(
-            run_args(&["board-json", "--cache", "/d", "--oldest", "x", "--now", "1"]),
-            EX_USAGE
-        );
-        assert_eq!(
-            run_args(&["board-tree", "--feed", "/f", "--items", "/i"]),
-            EX_USAGE,
-            "needs --now"
-        );
-        assert_eq!(run_args(&["board-vs"]), EX_USAGE);
         assert_eq!(run_args(&["new-scores", "--progress", "/p"]), EX_USAGE);
         assert_eq!(
             run_args(&[
@@ -1245,35 +835,6 @@ mod tests {
         assert_eq!(run_args(&[&["bench-prom"][..], &f, &rows].concat()), 1);
     }
 
-    #[test]
-    fn a_review_op_without_its_flags_is_a_usage_error() {
-        assert_eq!(run_args(&["review-nope"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["review-merged", "--since", "1", "o/s"]),
-            EX_USAGE,
-            "a REPO with no FILE"
-        );
-        assert_eq!(run_args(&["review-merged", "--keep", "1"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["review-merged", "--since", "x", "--cfg", "{}"]),
-            EX_USAGE
-        );
-        assert_eq!(run_args(&["review-row", "--repo", "o/s"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["review-sections-table"]),
-            EX_USAGE,
-            "needs --top"
-        );
-        assert_eq!(
-            run_args(&["review-keep-newest", "x", "--ci", "/f"]),
-            EX_USAGE
-        );
-        assert_eq!(
-            run_args(&["review-prs", "--now", "1", "--lim", "{"]),
-            EX_USAGE
-        );
-    }
-
     /// A scratch dir with an empty file and a file that is not JSON, and their paths.
     fn kpi_scratch(name: &str) -> (Scratch, String, String) {
         let s = Scratch::new(name);
@@ -1284,9 +845,9 @@ mod tests {
         (s, e, b)
     }
 
-    /// A kpi op over `outcomes` and empty CI, canary and token rows, plus `more`.
+    /// A kpi op over `outcomes` and empty CI and token rows, plus `more`.
     fn kpi_call(op: &str, outcomes: &str, empty: &str, more: &[&str]) -> i32 {
-        let rows = ["--ci", empty, "--canary", empty, "--tokens", empty];
+        let rows = ["--ci", empty, "--tokens-dir", "/no/such"];
         let mut a = vec![op, "--outcomes", outcomes];
         a.extend_from_slice(&rows);
         a.extend_from_slice(more);
@@ -1323,7 +884,7 @@ mod tests {
     }
 
     #[test]
-    fn requests_and_startup_read_their_json_from_files_an_empty_one_reads_null() {
+    fn requests_reads_its_json_from_files_an_empty_one_reads_null() {
         let (s, e, _) = kpi_scratch("bench-cli-requests-files");
         write(&s.0.join("etas"), "{\"a\":\"1h\"}\n");
         let etas = s.0.join("etas").display().to_string();
@@ -1331,8 +892,6 @@ mod tests {
             let args = ["requests", "--items", &e, "--etas", f, "--since", "1"];
             assert_eq!(run_args(&args), 0, "{f}");
         }
-        let a = ["startup", "--now", "1", "--limits", &etas, "--starts", &e];
-        assert_eq!(run_args(&a), 0);
     }
 
     #[test]
@@ -1367,10 +926,8 @@ mod tests {
     }
 
     #[test]
-    fn the_flow_ops_need_their_flags_and_fail_on_rows_or_a_baseline_they_cannot_read() {
-        let (s, empty, bad) = kpi_scratch("bench-cli-flow");
-        write(&s.0.join("base"), r#"{"made_epoch":1,"schedule":[]}"#);
-        let base = s.0.join("base").display().to_string();
+    fn the_flow_op_needs_its_flags_and_fails_on_rows_it_cannot_read() {
+        let (_s, empty, bad) = kpi_scratch("bench-cli-flow");
         let flow = |rows: &str, more: &[&str]| {
             let mut a = vec!["flow", "--rows", rows, "--from", "1", "--to", "2"];
             a.extend_from_slice(more);
@@ -1385,47 +942,6 @@ mod tests {
             EX_USAGE,
             "needs --from"
         );
-        assert_eq!(
-            run_args(&["vs", "--rows", &empty, "--now", "2"]),
-            EX_USAGE,
-            "needs --baseline"
-        );
-        assert_eq!(
-            run_args(&[
-                "vs",
-                "--rows",
-                &empty,
-                "--baseline",
-                &base,
-                "--now",
-                "2",
-                "--text"
-            ]),
-            0
-        );
-        assert_eq!(
-            run_args(&["vs", "--rows", &empty, "--baseline", &empty, "--now", "2"]),
-            1,
-            "a null baseline has no made_epoch"
-        );
-        let scores = |hz: &str| {
-            run_args(&[
-                "forecast-scores",
-                "--rows",
-                &empty,
-                "--todo",
-                &base,
-                "--now",
-                "2",
-                "--horizon",
-                hz,
-            ])
-        };
-        assert_eq!(scores("0.5"), 0);
-        assert_eq!(scores("x"), EX_USAGE);
-        for bad in ["nan", "inf", "-1"] {
-            assert_eq!(scores(bad), EX_USAGE, "a horizon of {bad}");
-        }
     }
 
     #[test]
@@ -1445,55 +961,6 @@ mod tests {
         write(&s.0.join("rows"), "");
         assert_eq!(
             run_args(&["outcomes-newest", "--dir", &d, "--rows", &rows]),
-            0
-        );
-    }
-
-    #[test]
-    fn a_finding_op_without_its_flags_is_a_usage_error_and_a_bad_file_exits_1() {
-        assert_eq!(run_args(&["finding-blind", "--scope", "s"]), EX_USAGE);
-        assert_eq!(run_args(&["finding-rows", "--required", "[]"]), EX_USAGE);
-        assert_eq!(run_args(&["finding-stamp", "--now", "x"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["findings-open", "--now", "1", "--extra", "1"]),
-            EX_USAGE
-        );
-        assert_eq!(run_args(&["loop-episodes", "--now", "1"]), EX_USAGE);
-        assert_eq!(run_args(&["health-rows", "--parts", "/p"]), EX_USAGE);
-        let s = Scratch::new("bench-cli-findings");
-        write(&s.0.join("bad.jsonl"), "{\"epoch\":\n");
-        let bad = s.0.join("bad.jsonl").display().to_string();
-        let lim = r#"{"finding_clear_min":60}"#;
-        assert_eq!(
-            run_args(&[
-                "findings-open",
-                "--now",
-                "1",
-                "--limits",
-                lim,
-                "--store",
-                &bad,
-                "--pass",
-                &bad
-            ]),
-            1,
-            "a limits object short of a bar"
-        );
-        let missing = s.0.join("none").display().to_string();
-        assert_eq!(
-            run_args(&["health-rows", "--parts", &missing, "--tags", &missing]),
-            1
-        );
-        assert_eq!(
-            run_args(&[
-                "finding-blind",
-                "--scope",
-                "s",
-                "--source",
-                "x",
-                "--conclusion",
-                "c"
-            ]),
             0
         );
     }

@@ -2,7 +2,6 @@
 # fleet-dispatch, how picks rank, size, and the briefs an item starts with.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 58 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -163,8 +162,25 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r '"\(.slug) \(.held.by) \(.held.lock)"' <<<"$output" | sort)" "$(printf 'dup early agent-runtime:.local/bin/agent-land\nsame early agent-runtime:lib/a.sh')"
 }
 
+# 2026-12-19 (ar-10654): the gate tag #at/2026-12-19/0600 read as a path of two directories, so two rows gated on one hour held
+# the same lock and one waited on the other.
+@test "runnable: gate tags and their untagged forms name no file, so two items on one #at hour both start (ar-10654)" {
+  task_item one '' queued agent-runtime 'fix a #at/2026-12-19/0600'
+  task_item two '' queued agent-runtime 'fix b #at/2026-12-19/0600 #ask/ar-1/go #pr/o/x/31 and (#at/1), pr/o/x/3 and at/2026-12-19/0600'
+  # NEGATIVE CONTROL: a real path beside the tags is still a lock, and a tag glued to a path leaves the path.
+  task_item real1 '' queued agent-runtime 'edit lib/a.sh #at/2026-12-19/0600'
+  task_item real2 '' queued agent-runtime 'edit lib/a.sh#L10 #ask/ar-1/go'
+  task_item dir1 '' queued agent-runtime 'edit ask/x/due.rs and after/plugin/y.lua'
+  task_item dir2 '' queued agent-runtime 'fix after/plugin/y.lua'
+  run runnable
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'dir1,one,real1,two'
+  run runnable_held
+  assert_equal "$(jq -r '"\(.slug) \(.held.by) \(.held.lock)"' <<<"$output" | sort)" "$(printf 'dir2 dir1 agent-runtime:after/plugin/y.lua\nreal2 real1 agent-runtime:lib/a.sh')"
+}
+
 @test "lock_holders: an item with a PR open holds the PR's files, read once for the cache lifetime; an unreadable list holds nothing (ar-10415)" {
-  so_gh_pr_files() { printf '%s\n' "$1 $2" >> "$SANDBOX/prfiles.calls"; case $2 in 4) printf 'lib/a.sh\nlib/Z.sh\n' ;; *) return 1 ;; esac; }
+  stub_pr_files "echo \"\$1 \$2\" >> '$SANDBOX/prfiles.calls'; case \$2 in 4) printf 'lib/a.sh\nlib/Z.sh\n' ;; *) exit 1 ;; esac"
   started_item prlive '' '' '' '' running agent-runtime
   sed -i '/^---$/i open_pr: o/x#4' "$AGENT_QUEUE_DIR"/running/*-prlive.md
   started_item prbad '' '' '' '' running agent-runtime
@@ -176,8 +192,67 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(wc -l < "$SANDBOX/prfiles.calls")" 2
 }
 
+# 2026-12-21 (ar-11164): 8 of 15 false waits were on a path the holder's task named and its PR never changed.
+@test "runnable: an item in review or with a PR open holds what it changes, not a path its task only names, so work on that path starts (ar-11164)" {
+  stub_pr_files "printf 'lib/pr%s.sh\n' \"\$2\""
+  task_item inreview '' review agent-runtime 'fix lib/pr1.sh, seen in docs/one.md'
+  sed -i '/^---$/i pr: o/x#1' "$AGENT_QUEUE_DIR"/review/*-inreview.md
+  worktree_changing pushed-wt lib/unpushed.sh
+  task_item pushed lab:pushed-wt running agent-runtime 'fix lib/pr2.sh, seen in docs/two.md'
+  sed -i '/^---$/i open_pr: o/x#2' "$AGENT_QUEUE_DIR"/running/*-pushed.md
+  worktree_changing nopr-wt lib/own.sh
+  task_item nopr lab:nopr-wt review agent-runtime 'look at docs/three.md'
+  # NEGATIVE CONTROL: a running item with no PR yet holds what its task names.
+  task_item early '' running agent-runtime 'fix docs/four.md'
+  run lock_holders
+  assert_success
+  assert_equal "$(cut -d: -f2 <<<"$output" | sort | paste -sd' ')" 'docs/four.md lib/own.sh lib/pr1.sh lib/pr2.sh lib/unpushed.sh'
+  local n
+  for n in one two three four; do task_item "$n" '' queued agent-runtime "edit docs/$n.md"; done
+  run runnable
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'one,three,two'
+}
+
+# 2026-12-21 (ar-11166): forge-pr files asked GitHub for every PR, a 404 for home-config's, so its items locked by task text.
+@test "lock_holders: a Forgejo PR's files are read from its own forge, a GitHub PR's from gh, for one checkout with both remotes (ar-11166)" {
+  git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
+  git -C "$SANDBOX/repos/game" remote add origin https://github.com/O/game.git
+  git -C "$SANDBOX/repos/game" remote add forgejo https://git.example.test/o/game.git
+  project game beta "$SANDBOX/repos/game"
+  export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
+  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
+  stub curl-fj 'cat >/dev/null
+case "${*: -1}" in */api/v1/repos/o/game/pulls/12/files\?*) echo "[{\"filename\":\"roles/new.yml\",\"previous_filename\":\"roles/old.yml\"}]" ;; *) exit 22 ;; esac'
+  gh_script 'case "$*" in "api repos/O/game/pulls/13/files "*) echo src/gh.rs ;; *) echo "{\"message\":\"Not Found\"}"; exit 1 ;; esac'
+  started_item fj '' '' '' '' review
+  sed -i '/^---$/i pr: o/game#12' "$AGENT_QUEUE_DIR"/review/*-fj.md
+  started_item gh ''
+  sed -i '/^---$/i pr: O/game#13' "$AGENT_QUEUE_DIR"/running/*-gh.md
+  run lock_holders
+  assert_success
+  assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf 'fj\tgame:roles/new.yml fj\tgame:roles/old.yml gh\tgame:src/gh.rs')"
+}
+
+# 2026-12-21 (ar-11100): the lists sat in the synced store, two hosts rewrote one wt-<name>, and the merge conflict
+# stopped hp-victus's sync for over four hours.
+@test "lock_holders: the file lists it keeps are this machine's, so a read writes nothing in the synced store (ar-11100)" {
+  stub_pr_files "printf 'lib/pr.sh\n'"
+  worktree_changing live-wt lib/a.sh
+  task_item live lab:live-wt running agent-runtime 'tidy'
+  started_item prlive '' '' '' '' running agent-runtime
+  sed -i '/^---$/i open_pr: o/x#4' "$AGENT_QUEUE_DIR"/running/*-prlive.md
+  run lock_holders
+  assert_success
+  assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf 'live\tagent-runtime:lib/a.sh prlive\tagent-runtime:lib/pr.sh')"
+  assert_equal "$(find "$FLEET_DISPATCH_DIR" -type f 2>/dev/null)" ''
+  # NEGATIVE CONTROL: both lists were kept, in the machine's own state.
+  assert_equal "$(find "$HOME/.local/state/agentctl/dispatch/lock-files" -type f -printf '%f\n' | sort | paste -sd' ')" 'prl-o_x_4 wt-live-wt-1793491200'
+}
+
 @test "runnable: a PR whose file list is past the 128 KB argv cap still lists the queue, and a failed read fails next_items (2026-12-18)" {
-  so_gh_pr_files() { local i; for i in $(seq 1 2000); do printf 'Assets/Game/Some/Deep/Unity/Folder/Path/file_%05d_long_enough_name_to_pass_the_cap.cs\n' "$i"; done; }
+  # shellcheck disable=SC2016 # the stub's own $i
+  stub_pr_files 'for i in $(seq 1 2000); do printf "Assets/Game/Some/Deep/Unity/Folder/Path/file_%05d_long_enough_name_to_pass_the_cap.cs\n" "$i"; done'
   started_item big '' '' '' '' running agent-runtime
   sed -i '/^---$/i open_pr: o/x#4' "$AGENT_QUEUE_DIR"/running/*-big.md
   task_item free '' queued agent-runtime 'edit lib/free.sh'
@@ -189,7 +264,11 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r .slug <<<"$output")" 'free'
   run runnable_held
   assert_equal "$(jq -r '"\(.slug) \(.held.by)"' <<<"$output")" 'clash big'
-  lock_holders() { return 1; }
+  # the active read fails as a locked queue does: no runnable item is named from an empty one
+  local real="$SANDBOX/bin/agent-queue.real"
+  cp -P "$SANDBOX/bin/agent-queue" "$real"
+  stub agent-queue "if [ \"\$1\" = list ] && [[ \" \$* \" == *' active '* ]]; then exit 1; fi; exec '$real' \"\$@\""
+  unset SCRATCH ACTIVE_SNAP
   run next_items
   assert_failure
   assert_output --partial 'lock_holders could not read'
@@ -251,7 +330,8 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
 }
 
 # pr_files_stub -- every PR lists one file of its own, src/<repo>_<N>.c, so the item holding it is the one a test names.
-pr_files_stub() { so_gh_pr_files() { printf 'src/%s_%s.c\n' "${1#*/}" "$2"; }; }
+# shellcheck disable=SC2016 # the stub's own arguments
+pr_files_stub() { stub_pr_files 'printf "src/%s_%s.c\n" "${1#*/}" "$2"'; }
 holders() { lock_holders | cut -f1 | sort -u | paste -sd' '; }
 
 @test "lock_holders: a red item reap holds in review for its watch, every PR merged, holds nothing; any other still does (ar-8064)" {
@@ -284,6 +364,7 @@ holders() { lock_holders | cut -f1 | sort -u | paste -sd' '; }
   pr_files_stub
   # parked <slug> <pr> <open_pr> <landed_by> [marker title] [state] [marker date] -- the marker is reap's $DIR/stuck/<slug>
   parked() {
+    [ -z "$2" ] || worktree_changing "game-$1" "src/$1.c"   # a landed PR locks nothing, so each holds by its own diff
     started_item "$1" "lab:game-$1" run '' '' "${6:-review}"
     sed -i -e "/^---\$/i pr: $2" -e "/^---\$/i open_pr: $3" -e "/^---\$/i landed_by: $4" -e "/^---\$/i partial: yes" \
       "$AGENT_QUEUE_DIR/${6:-review}"/*-"$1".md
@@ -424,10 +505,10 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   assert_success
   b() { jq -r --arg k "$1" 'select(.key == $k) | .blocked | join("; ")' <<<"$output"; }
   # Stage decides: every row of a project at dev or later has a worker, but an off project's; a
-  # tier-3 row of any of them is the gate's, unless a skip word keeps it with the human.
+  # tier-3 row of any of them is the gate's, unless a #needs/human-merge tag keeps it with the human; a title word never does.
   assert_equal "$(b 'app row')" 'no worker covers app: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'
   assert_equal "$(b 'app low')" 'no worker covers app: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'
-  assert_equal "$(b 'night sudo')" 'tier3 skip: sudo'
+  assert_equal "$(b 'night sudo')" 'tier3 only: the tier-3 gate takes it'
   assert_equal "$(b 'night plain')" ''
   assert_equal "$(jq -r 'select(.key == "night plain") | .worker' <<<"$output")" board
   assert_equal "$(b 'game ci')" 'tier3 only: the tier-3 gate takes it'
@@ -436,43 +517,31 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   # active: no repo here has a commit, so a row nobody takes is never marked worked on today.
   assert_equal "$(jq -r 'select(.key == "app row") | .active' <<<"$output")" false
   # With no untagged worker on the agent lane, an untiered row is the tier-3 gate's, and a tier-1 one has no path.
-  run nobody_why "$(echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"; workers)" agent '- [ ] chore(box): tidy the docs'
-  assert_output 'tier3 only: no day worker reads the agent lane'
-  run nobody_why "$(workers)" agent '- [ ] chore(box): tidy the docs #tier/1'
-  assert_output 'no untagged worker reads the agent lane'
+  echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
+  assert_equal "$(walk_of '- [ ] chore(box): tidy the docs')" '|tier3 only: no day worker reads the agent lane'
+  assert_equal "$(walk_of '- [ ] chore(box): tidy the docs #tier/1')" '|no untagged worker reads the agent lane'
 }
 
 # The human-merge list reads a row's kind and tags, never its words: title words held about 60 rows of agent work
-# that named auth, prod or sudo in passing (plan show-me-all-347-keen-karp P5, ar-10077).
-@test "t3 skip: #needs/human-merge keeps a row from every worker at any tier; a title word holds only through skip_words, and not with it off; a kind the list names holds" {
+# that named auth, prod or sudo in passing (plan show-me-all-347-keen-karp P5, ar-10077), and went on ask RZ6TvB (ar-12034).
+@test "t3 skip: #needs/human-merge keeps a row from every worker at any tier; a title word never holds one; a kind the list names holds" {
   echo '{"board": {"max_tier": 2, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
-  run row_worker "$(workers)" agent '- [ ] fix(box): rotate the token #needs/human-merge'
-  assert_failure; assert_output ''   # refused, not crashed
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token #needs/human-merge')" '|tier3 skip: #needs/human-merge'
   # NEGATIVE CONTROL: the same row without the tag goes to the untagged worker
-  run row_worker "$(workers)" agent '- [ ] fix(box): rotate the token'
-  assert_success
-  run nobody_why "$(workers)" agent '- [ ] fix(box): rotate the token #NEEDS/Human-Merge <!-- id:x-1 -->'
-  assert_output 'tier3 skip: #NEEDS/Human-Merge'
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token')" 'board|'
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token #NEEDS/Human-Merge <!-- id:x-1 -->')" '|tier3 skip: #NEEDS/Human-Merge'
   # read as tag_of reads a tag: one closing a sentence or in parentheses is still the tag
-  run nobody_why "$(workers)" agent '- [ ] fix(box): rotate the token, see #needs/human-merge.'
-  assert_output 'tier3 skip: #needs/human-merge'
-  run row_worker "$(workers)" agent '- [ ] fix(box): rotate the token (#needs/human-merge)'
-  assert_failure; assert_output ''   # refused, not crashed
-  run nobody_why "$(workers)" agent '- [ ] fix(box): rotate the token #tier/3 #needs/human-merge'
-  assert_output 'tier3 skip: #needs/human-merge'
-  # a title word, held on the tier-3 path while skip_words is on and not with it off; a word in the id comment never
-  run nobody_why "$(workers)" agent '- [ ] chore(box): run it with sudo #tier/3'
-  assert_output 'tier3 skip: sudo'
-  DISPATCH_T3_SKIP_WORDS='' run nobody_why "$(workers)" agent '- [ ] chore(box): run it with sudo #tier/3'
-  assert_output 'tier3 only: the tier-3 gate takes it'
-  run nobody_why "$(workers)" agent '- [ ] chore(box): tidy it #tier/3 <!-- id:x-2 sudo #needs/human-merge -->'
-  assert_output 'tier3 only: the tier-3 gate takes it'
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token, see #needs/human-merge.')" '|tier3 skip: #needs/human-merge'
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token (#needs/human-merge)')" '|tier3 skip: #needs/human-merge'
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token #tier/3 #needs/human-merge')" '|tier3 skip: #needs/human-merge'
+  # NEGATIVE CONTROL: a title word the list once matched holds nothing, nor a tag in the id comment
+  assert_equal "$(walk_of '- [ ] fix(ci): checkout retry step logs disk, DNS and node #tier/3')" '|tier3 only: the tier-3 gate takes it'
+  assert_equal "$(walk_of '- [ ] chore(box): run it with sudo, rotate the secret #tier/3')" '|tier3 only: the tier-3 gate takes it'
+  assert_equal "$(walk_of '- [ ] chore(box): tidy it #tier/3 <!-- id:x-2 sudo #needs/human-merge -->')" '|tier3 only: the tier-3 gate takes it'
   # a tag-shaped word that is not the tag does not match: the list anchors each tag whole
-  run nobody_why "$(workers)" agent '- [ ] chore(box): tidy it #tier/3 #needs/human-mergeish'
-  assert_output 'tier3 only: the tier-3 gate takes it'
+  assert_equal "$(walk_of '- [ ] chore(box): tidy it #tier/3 #needs/human-mergeish')" '|tier3 only: the tier-3 gate takes it'
   # a kind the list names, as kind/<kind>
-  DISPATCH_T3_SKIP='^#needs/human-merge$|^kind/release$' run nobody_why "$(workers)" agent '- [ ] release(box): ship v1 #tier/3'
-  assert_output 'tier3 skip: kind/release'
+  assert_equal "$(DISPATCH_T3_SKIP='^#needs/human-merge$|^kind/release$' walk_of '- [ ] release(box): ship v1 #tier/3')" '|tier3 skip: kind/release'
 }
 
 @test "rank: a cleanup kind (kinds.json) of an AI system outranks the rest of its bucket; a feature, docs or an adding refactor there, or a fix elsewhere, does not" {
@@ -500,21 +569,13 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   assert_equal "$(jq -r .key <<<"$output" | paste -sd' ')" 'game fix app feat app docs app split app fix app stale app delete'
 }
 
-@test "row_priority: a cleanup row of an AI system promotes as high whatever its #low; a feature there stays low" {
-  export DISPATCH_CLEANUP_PROJECTS="app"
-  assert_equal "$(row_priority '- [ ] chore(app): prune the cache #low' app)" high
-  assert_equal "$(row_priority '- [ ] feat(app): a new page #low' app)" low
-  assert_equal "$(row_priority '- [ ] chore(app): prune the cache #low' game)" low
-  assert_equal "$(row_priority '- [ ] chore(app): prune the cache #low')" low
-}
-
-@test "rank: cleanup goes first, then the feed rank; why names due and #requested, and a lookalike tag is not #requested" {
+@test "rank: a #requested row goes first, then cleanup, then the feed rank; why names due and #requested, and a lookalike tag is not #requested" {
   c() { jq -cn --arg k "$1" --argjson fr "$2" --argjson cl "$3" --arg t "$4" --argjson pr "$5" \
-    "$RANK_JQ"'{key: $k, wrank: 0, prio: $pr, frank: $fr, cleanup: $cl, stage: "beta", text: "- [ ] \($k) \($t)"} | rank_fields("2026-11-05")'; }
+    '{key: $k, wrank: 0, prio: $pr, frank: $fr, cleanup: $cl, stage: "beta", text: "- [ ] \($k) \($t)"}' | dispatch_store rank-fields --today 2026-11-05; }
   cands=$(c urgent "$(fk 3 0 1)" 1 '#urgent' 0; c cleanup "$(fk 3 2 1)" 0 '#low' 3; c asked "$(fk 3 2 0)" 1 '#low #requested' 3
     c due "$(fk 1 1 1)" 1 '#high #due1105' 1; c lookalike "$(fk 3 1 1)" 1 '#requested-ish' 1)
   run jq -sr "$RANK_JQ"'rank | map(.key) | join(" ")' <<<"$cands"
-  assert_output 'cleanup due urgent lookalike asked'
+  assert_output 'asked cleanup due urgent lookalike'
   run jq -sr "$RANK_JQ"'rank[] | select(.key == "asked") | .why' <<<"$cands"
   assert_output 'requested, #low, beta'
   run jq -sr "$RANK_JQ"'rank[] | select(.key == "due") | .why' <<<"$cands"
@@ -575,10 +636,20 @@ game low: fleet, #low, beta, 4d old"
 
 @test "rank: at one feed rank, the order is worker, then stage; the row's own tags decide nothing" {
   c() { jq -cn --arg k "$1" --argjson w "$2" --argjson pr "$3" --arg st "$4" \
-    "$RANK_JQ"'{key: $k, wrank: $w, prio: $pr, frank: 21000000, stage: $st, text: "- [ ] \($k)"} | rank_fields("2026-11-05")'; }
+    '{key: $k, wrank: $w, prio: $pr, frank: 21000000, stage: $st, text: "- [ ] \($k)"}' | dispatch_store rank-fields --today 2026-11-05; }
   cands=$(c alpha-urgent 1 0 alpha; c prod-high 1 1 prod; c beta-high 1 1 beta; c asked 0 2 alpha)
   run jq -sr "$RANK_JQ"'rank | map(.key) | join(" ")' <<<"$cands"
   assert_output 'asked prod-high beta-high alpha-urgent'
+}
+
+@test "rank-fields --missing 1 ranks a row with no why and leaves one that has a why; a line that is no JSON fails the op" {
+  run dispatch_store rank-fields --today 2026-11-05 --missing 1 <<<'{"text":"- [ ] a #due1105","stage":"beta","prio":1}
+{"text":"x","why":"kept","stage":"beta"}'
+  assert_success
+  assert_equal "$(jq -r .why <<<"$output" | paste -sd'|')" 'due today, #high, beta|kept'
+  run dispatch_store rank-fields --today 2026-11-05 <<<'{"text":"a"}
+not json'
+  assert_failure
 }
 
 @test "kinds: kinds.json names every notes-cli row type and no other, each with rank, entry, rung, exit and enabled, and none with stages or off" {
@@ -654,7 +725,8 @@ game low: fleet, #low, beta, 4d old"
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'game aimed,game plain'
   assert_equal "$(jq -r 'select(.key == "game aimed") | .why' <<<"$output")" 'release due in 1d, fleet, #normal, beta, 34d old'
   # Its own #due today is sooner than the target: the why names the row's own date.
-  run jq -nr "$RANK_JQ"'{text: "- [ ] x #due1105", release_due: "2026-11-06", prio: 1, stage: "beta"} | rank_fields("2026-11-05") | .why'
+  why() { jq -cn '{text: "- [ ] x #due1105", release_due: "2026-11-06", prio: 1, stage: "beta"}' | dispatch_store rank-fields --today 2026-11-05 | jq -r .why; }
+  run why
   assert_output 'due today, #high, beta'
 }
 
@@ -769,10 +841,26 @@ game low: fleet, #low, beta, 4d old"
   assert_output ''
 }
 
+# ar-10975: a failed walk-facts call recorded the verdict under an empty signature, which no row matches.
+@test "size_back: a signature that cannot be read records no verdict, so the row is judged again" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "- [ ] unsized $T <!-- id:gm-1 -->"
+  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$VERDICTS"
+  local cands v='{"project":"game","owner":"agent","key":"gm-1","size":"S","verdict":"dispatch","rule":"fits"}'
+  cands=$(cmd_candidates)
+  run store_fails walk-facts size_back "$cands" "$v"
+  assert_output --partial 'the store could not read the facts of this row: - [ ] unsized'
+  [ ! -s "$VERDICTS" ] || fail "a verdict was recorded: $(cat "$VERDICTS")"
+  # Control: the same call with the store answering records it under the row's signature.
+  run size_back "$cands" "$v"
+  assert_success
+  run jq -r '.key + " " + .line' "$VERDICTS"
+  assert_output --regexp '^gm-1 [0-9a-f]{12}$'
+}
+
 @test "item_brief: an item held on an ask is told the human's answer, in the cloud brief too" {
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
   printf 'id: d1\nquestion: which label?\nstatus: answered\nanswer: a\nanswered_by: human\noptions: a|b\noption_notes: accept it|write by hand\n' > "$AGENT_ASK_ROOT/game/d1.md"
-  agent-ask() { "$REPO_ROOT/.local/bin/agent-ask" "$@"; }
   it() { jq -cn --arg t "$1" '{slug: "s", mode: "oneshot", title: "plain task", task: "plain task", tags: $t}'; }
   local line='The human already decided this in ask d1, so follow it: which label? Answer: a (accept it)'
   run item_brief "$(it 'ask:d1=a+b')"
@@ -784,8 +872,46 @@ game low: fleet, #low, beta, 4d old"
   refute_output --partial 'already decided'
 }
 
-@test "item_brief and resume_brief: the item's comments since its last run start reach turn 1, five at most" {
-  agent-ask() { :; }
+# resumable: codex resumes, and thread th-1 has its rollout here, so a codex item naming it gets the resume brief.
+resumable() {
+  echo '{"harnesses": {"codex": {"headless": true, "resume": true}}}' > "$SANDBOX/resume.json"; HARNESSES=$SANDBOX/resume.json
+  CODEX_SESSIONS=$SANDBOX/threads; mkdir -p "$CODEX_SESSIONS"; : > "$CODEX_SESSIONS/rollout-1-th-1.jsonl"
+}
+
+@test "item_brief: an item the judge's answer released is told that answer as the judge's, or the human's override (ar-10766)" {
+  resumable
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
+  local f="$AGENT_ASK_ROOT/game/j1.md"
+  printf 'id: j1\nquestion: which room?\nstatus: answered\nanswer: a\nanswered_by: judge\noptions: a|b|c\noption_notes: two hosts|one host|none\n' > "$f"
+  it() { jq -cn --arg x "$1" '{slug: "s", mode: "oneshot", title: "plain task", task: "plain task", tags: "ask:j1=a+b+c"} + ($x | fromjson)'; }
+  local line='The judge, not the human, answered this in ask j1, so follow it: which room? Answer: a (two hosts)'
+  # The gate: held while the ask is pending, clear on the judge's answer, so the item starts and its brief must name it.
+  held() { agent-queue list --json --state queued,held | jq -r 'select(.slug == "held") | .hold // ""'; }
+  agent-queue add --project game --slug held --tags 'ask:j1=a+b+c' "plain task" >/dev/null
+  assert_equal "$(held)" ''
+  sed -i 's/^status: answered/status: pending/' "$f"
+  [ -n "$(held)" ] || fail "a pending ask did not hold the item"
+  sed -i 's/^status: pending/status: answered/' "$f"
+  run item_brief "$(it '{}')"
+  assert_line "$line"
+  run item_brief "$(it '{}')" claude-cloud
+  assert_line "$line"
+  run item_brief "$(it '{"started":"2026-12-10T02:00:00Z","agent":"codex","sessions":"th-1"}')" codex
+  assert_line --index 0 --partial 'Your last run on it'
+  assert_line "$line"
+  # A judge's answer approves no plan: a headless plan item still plans first.
+  run item_brief "$(it '{"mode":"plan"}')" codex
+  assert_output --partial 'plan first'
+  refute_output --partial 'the human has decided on below'
+  # The human overrode the judge: the brief says theirs, never the answer they replaced.
+  echo 'judge_override: b' >> "$f"
+  run item_brief "$(it '{}')"
+  assert_line 'The human already decided this in ask j1, so follow it: which room? Answer: b (one host)'
+  refute_output --partial 'The judge'
+}
+
+@test "item_brief, fresh and resumed: the item's comments since its last run start reach turn 1, five at most" {
+  resumable
   local c='[{"at":"2026-12-10T01:00:00Z","by":"human","text":"old"},{"at":"2026-12-10T03:00:00Z","by":"human","text":"keep the old flag"}]'
   it() { jq -cn --argjson c "$c" --arg x "$1" '{slug: "s", mode: "oneshot", title: "t", task: "plain task", tags: "", comments: $c} + ($x | fromjson)'; }
   # Never run: every comment.
@@ -798,14 +924,17 @@ game low: fleet, #low, beta, 4d old"
   refute_output --partial 'human: old'
   run item_brief "$(it '{"first_started":"2026-12-10T02:00:00Z"}')" claude-cloud
   assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
-  run resume_brief "$(it '{"started":"2026-12-10T02:00:00Z"}')"
+  run item_brief "$(it '{"started":"2026-12-10T02:00:00Z","agent":"codex","sessions":"th-1"}')" codex
+  assert_line --index 0 --partial 'Your last run on it'
   assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
   refute_output --partial 'human: old'
   # A comment filed in the second the run started is kept (the cutoff is inclusive: a repeat beats a lost direction).
-  run resume_brief "$(it '{"started":"2026-12-10T03:00:00.500Z"}')"
+  run item_brief "$(it '{"started":"2026-12-10T03:00:00.500Z","agent":"codex","sessions":"th-1"}')" codex
+  assert_line --index 0 --partial 'Your last run on it'
   assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
   # Negative control: no comment after the start, or none at all, prints no heading.
-  run resume_brief "$(it '{"started":"2026-12-10T04:00:00Z"}')"
+  run item_brief "$(it '{"started":"2026-12-10T04:00:00Z","agent":"codex","sessions":"th-1"}')" codex
+  assert_line --index 0 --partial 'Your last run on it'
   refute_output --partial 'Comments left'
   run item_brief "$(jq -c 'del(.comments)' <<<"$(it '{}')")"
   refute_output --partial 'Comments left'
@@ -855,10 +984,9 @@ game low: fleet, #low, beta, 4d old"
   # agent-panel's human_at skips a prompt typed-prefixes.conf calls fleet-typed; a brief without
   # one reads as the human typing and holds the session open for the human keep.
   local b
-  . "$REPO_ROOT/.local/lib/typed-prefixes.sh"
   export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
   project game beta "$SANDBOX/repos/game"
-  marked() { fleet_typed "$1" || { echo "no line of typed-prefixes.conf starts: $1"; return 1; }; }
+  marked() { agent-ask typed --fleet "$1" || { echo "no line of typed-prefixes.conf starts: $1"; return 1; }; }
   for b in \
     '{"slug": "s", "mode": "oneshot", "project": "game", "title": "plain task", "task": "plain task"}' \
     '{"slug": "s", "mode": "oneshot", "project": "game", "title": "plain task", "task": "plain task", "tags": "ui"}' \
@@ -868,8 +996,11 @@ game low: fleet, #low, beta, 4d old"
     '{"slug": "rel", "mode": "oneshot", "project": "game", "title": "ship the games", "task": "ship the games", "type": "release"}'; do
     marked "$(item_brief "$b")"
   done
-  marked "$(resume_brief '{"slug": "s", "end_reason": "limit"}')"
-  marked "$(resume_brief '{"slug": "s"}')"
+  resumable
+  b=$(item_brief '{"slug": "s", "agent": "codex", "sessions": "th-1", "end_reason": "limit"}' codex)
+  [[ "$b" == *'Your last run on it'* ]] || fail "not the resume brief: $b"
+  marked "$b"
+  marked "$(item_brief '{"slug": "s", "agent": "codex", "sessions": "th-1"}' codex)"
   marked "$(trainee_batch_task trainee-batch-1 '{"slug": "s", "task": "x", "trainee": "trn"}')"
   # Negative control: the raw task alone is the human's words, unmarked.
   run marked "plain task"
@@ -921,14 +1052,10 @@ game low: fleet, #low, beta, 4d old"
   refute_output --partial 'wind-down'
   refute_output --partial 'only that step is blocked'
   # a release board row dispatches by default (ar-7792: /release never cuts, so CD ships it with no ask)
-  load_kinds
-  assert_equal "$(kind_off release game beta)" ''
-  # the switch still holds one when the human turns it off (negative control), in a subshell so the
-  # registry the rest of this test reads is untouched
-  jq '.release.enabled = false' "$DISPATCH_KINDS" > "$SANDBOX/kinds-off.json"
-  (DISPATCH_KINDS="$SANDBOX/kinds-off.json"; KINDS_LOADED=0; load_kinds; assert_equal "$(kind_off release game beta)" 'kind release is off')
+  # (switched off, it stays on the board: fleet_dispatch_run_gates_part2.bats "a kind that is off")
+  assert_equal "$(jq -r .release.enabled "$DISPATCH_KINDS")" true
   # a trainee never takes one: a release ends on live proof its sandbox cannot reach
-  ! trainee_kind_ok release || fail "a trainee may take a release row"
+  assert_equal "$(jq -r .release.trainee "$DISPATCH_KINDS")" false
   # a feat item still starts /one-shot and lands a PR (negative control)
   run item_brief '{"slug": "f", "mode": "oneshot", "project": "game", "title": "feat(game): a mode", "task": "feat(game): a mode"}'
   assert_line --index 0 '/one-shot feat(game): a mode'

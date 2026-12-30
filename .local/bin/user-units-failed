@@ -43,3 +43,4 @@ done <<<"$list"
 [ "${#failed[@]}" -gt 0 ] || exit 0
 printf '%s\n' "${failed[@]}"
 exit 1
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: telemetry

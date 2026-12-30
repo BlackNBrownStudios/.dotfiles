@@ -1,10 +1,11 @@
 //! `backfill-briefs [--dry-run | --check]`, the verb brief.rs matches for: it reads the queue
-//! (`<entry> list --json`) and the board (`notes board --json`), writes a row's brief through
+//! (`list --json`, run by the front itself) and the board (`notes board --json`), writes a row's brief through
 //! `notes ptask edit` (matched by the row's exact line, so a row that changed since the read is not
-//! written), files a row-less item's story row through storyops and links it with `<entry> set`.
+//! written), files a row-less item's story row through storyops and links it with `set`, run by the front itself.
 //! --dry-run lists each row and its source; --check prints one doctor line (agentctl-project-index,
 //! fleet-bench's doctor_fail counts a FAIL) and fails when any row would be written.
 
+use super::add;
 use super::admitops::v;
 use super::brief::{self, Record};
 use super::cli::{active_checked, twins, EX_NO};
@@ -18,7 +19,7 @@ use project_map::Registry;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-const OWN: [&str; 3] = ["--entry", "--map", "--in-session"];
+const OWN: [&str; 2] = ["--map", "--in-session"];
 const USAGE: &str = "agent-queue: usage: agent-queue backfill-briefs [--dry-run | --check]";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,7 +33,7 @@ enum Mode {
 trait Side {
     /// notes is on the PATH.
     fn notes(&self) -> bool;
-    /// `<entry> list --json --state all --since 3650d`: its output, none when it fails.
+    /// `list --json --state all --since 3650d` run by the front itself: its output, none when it fails.
     fn items(&self) -> Option<String>;
     /// `notes board --json`, none when it fails.
     fn board(&self) -> Option<Value>;
@@ -46,23 +47,14 @@ trait Side {
     fn has_board(&self, proj: &str) -> bool;
     /// storyops' file_story; Err stops the verb.
     fn file(&self, f: &Filing) -> Result<Said, String>;
-    /// `<entry> set <slug> <pairs>`: whether it took.
+    /// `set <slug> <pairs>`, run by the front itself: whether it took.
     fn set(&self, slug: &str, pairs: &[String]) -> bool;
 }
 
 struct Live<'a> {
     c: &'a Call,
     dir: PathBuf,
-    entry: &'a str,
     reg: Option<Registry>,
-}
-
-impl Live<'_> {
-    fn entry(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new(self.entry);
-        cmd.args(args).stdin(Stdio::null());
-        cmd
-    }
 }
 
 impl Side for Live<'_> {
@@ -71,7 +63,9 @@ impl Side for Live<'_> {
     }
 
     fn items(&self) -> Option<String> {
-        let mut cmd = self.entry(&["list", "--json", "--state", "all", "--since", "3650d"]);
+        let mut cmd = Command::new(add::own_entry().ok()?.0);
+        cmd.args(["list", "--json", "--state", "all", "--since", "3650d"])
+            .stdin(Stdio::null());
         cmd.stdout(Stdio::piped());
         let out = crate::spawn(&mut cmd).ok()?.wait_with_output().ok()?;
         out.status
@@ -131,8 +125,12 @@ impl Side for Live<'_> {
     }
 
     fn set(&self, slug: &str, pairs: &[String]) -> bool {
-        let mut cmd = self.entry(&["set", slug]);
-        cmd.args(pairs).stdout(Stdio::null());
+        let Ok((exe, _)) = add::own_entry() else {
+            return false;
+        };
+        let mut cmd = Command::new(exe);
+        cmd.args(["set", slug]).args(pairs);
+        cmd.stdin(Stdio::null()).stdout(Stdio::null());
         crate::status(&mut cmd).is_ok_and(|s| s.success())
     }
 }
@@ -367,7 +365,6 @@ fn verb(c: &Call) -> Result<i32, String> {
     let live = Live {
         c,
         dir: c.need("--dir")?.into(),
-        entry: c.need("--entry")?,
         reg: storyops::registry(c),
     };
     let (log, rc) = backfill(&live, mode, !v(c, "--in-session").is_empty());
@@ -438,6 +435,7 @@ mod tests {
             Ok(Said {
                 out: self.filed.clone(),
                 err: vec!["agent-queue: a warning".into()],
+                ..Said::default()
             })
         }
         fn set(&self, slug: &str, pairs: &[String]) -> bool {
@@ -670,18 +668,10 @@ mod tests {
     #[test]
     fn a_word_but_a_mode_is_a_usage_error_that_exits_1() {
         let args = |w: &str| -> Vec<String> {
-            [
-                "backfill-briefs",
-                "--dir",
-                "/nonexistent",
-                "--entry",
-                "/bin/false",
-                "--",
-                w,
-            ]
-            .iter()
-            .map(|a| a.to_string())
-            .collect()
+            ["backfill-briefs", "--dir", "/nonexistent", "--", w]
+                .iter()
+                .map(|a| a.to_string())
+                .collect()
         };
         assert_eq!(super::super::cli::run(&args("--bogus")), 1);
     }

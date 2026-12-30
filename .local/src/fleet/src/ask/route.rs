@@ -4,7 +4,8 @@
 
 use super::judge::{ask_text, joinable};
 use super::sys::{self, fm_set, Env, Opt};
-use super::{delay, floor, learn, session, set};
+use super::{delay, floor, learn, session};
+use crate::store::set;
 use agent_core::asks::Ask;
 use std::io::Write;
 use std::path::Path;
@@ -152,13 +153,11 @@ pub fn capability_unkeyed(env: &Env, ask: &Ask, keys: &[&str], note: bool) -> Op
     ))
 }
 
-fn keys_of(env: &Env) -> String {
-    sys::ok(
-        &["capabilities.sh"],
-        "capability_keys \"$1\"",
-        &[env.ctx.s("AGENT_ASK_CAPABILITIES_DOC")],
-    )
-    .unwrap_or_default()
+/// The human-only table's keys (agent_core::capabilities), none when the doc cannot be read.
+fn keys_of(env: &Env) -> Vec<String> {
+    agent_core::capabilities::keys(std::path::Path::new(
+        env.ctx.s("AGENT_ASK_CAPABILITIES_DOC"),
+    ))
 }
 
 /// The ask is an action the human must do that no check refuses: a physical one, or a credential
@@ -170,7 +169,7 @@ fn action_routable(env: &Env, ask: &Ask) -> bool {
         _ => return false,
     }
     let keys = keys_of(env);
-    let keys: Vec<&str> = keys.lines().collect();
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
     capability_unkeyed(env, ask, &keys, false).is_none()
 }
 
@@ -227,7 +226,7 @@ pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
     }
     eprintln!(
         "agent-ask {when}: no ask filed: this is an action for the human to do, not a decision. Filed sheet row {rid}. {}",
-        stands_for(env, id)
+        stands_for(id)
     );
     true
 }
@@ -237,7 +236,10 @@ pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
 /// (`action_routable` routes only an ask that names one). With no table read, the first key named.
 fn routed_capability(env: &Env, ask: &Ask) -> Option<String> {
     let keys = keys_of(env);
-    routed_key(ask.get("context"), &keys.lines().collect::<Vec<_>>())
+    routed_key(
+        ask.get("context"),
+        &keys.iter().map(String::as_str).collect::<Vec<_>>(),
+    )
 }
 
 /// `routed_capability` over a context and the human-only `keys` read.
@@ -250,24 +252,9 @@ fn routed_key(context: &str, keys: &[&str]) -> Option<String> {
 }
 
 /// What a routed post tells its session: which ask stands for the act. fleet-dispatch's repose_ask
-/// reads the id from "ask <id> stands for it" (pinned in agent_ask_post.bats). With `human.in_loop`
-/// on, work that needs the act waits on the ask; off, nothing waits and the work goes on.
-fn stands_for(env: &Env, id: &str) -> String {
-    let base = format!("Ask {id} stands for it while the row is open; the human closing the row answers it done and runs its resume.");
-    if in_loop(env) {
-        format!("{base} Work that needs it waits on ask {id}: post it with --blocker or gate its row #ask/{id}.")
-    } else {
-        format!("{base} The human is out of the loop (human.in_loop off), so nothing waits on it and the work goes on.")
-    }
-}
-
-/// `settings get human.in_loop` reads `on`. A setting that cannot be read reads as on: the human is
-/// asked, never skipped, on a failure.
-fn in_loop(env: &Env) -> bool {
-    let mut w = sys::words(env.ctx.s("AGENT_ASK_SETTINGS_CMD"));
-    w.extend(["get", "human.in_loop"]);
-    let r = sys::run(&w, &Opt::quiet());
-    !r.ok() || r.out.trim() != "off"
+/// reads the id from "ask <id> stands for it" (pinned in agent_ask_post.bats). Nothing waits on it.
+fn stands_for(id: &str) -> String {
+    format!("Ask {id} stands for it while the row is open; the human closing the row answers it done and runs its resume. Nothing waits on it and the work goes on.")
 }
 
 /// Cancel the pending ask naming the ask `open` whose row of the same action is already on the
@@ -287,7 +274,7 @@ fn join_row(env: &Env, file: &Path, when: &str, board: &str, open: &str) -> bool
     }
     eprintln!(
         "agent-ask {when}: no ask filed: this action is already on the {board} sheet for the human, so no second row was filed. {}",
-        stands_for(env, open)
+        stands_for(open)
     );
     true
 }
@@ -361,18 +348,12 @@ fn sheet_row_words<'a>(
     ptask
 }
 
-/// The notes board an ask's rows go on: project-name.sh `project_board`'s (dotfiles ->
-/// agent-runtime), else the project's own name when the map names none.
+/// The notes board an ask's rows go on: project-map `board`'s (dotfiles -> agent-runtime), else
+/// the project's own name when the map names none.
 pub fn board_of(ask: &Ask) -> String {
     let project = ask.get("project");
-    let r = sys::bash(
-        &["project-name.sh"],
-        "project_board \"$1\"",
-        &[project],
-        &Opt::quiet(),
-    );
-    Some(r.out.trim().to_string())
-        .filter(|b| r.ok() && !b.is_empty())
+    project_map::cached()
+        .and_then(|r| r.board(project))
         .unwrap_or_else(|| project.to_string())
 }
 
@@ -436,7 +417,7 @@ pub fn route_knowledge(env: &Env, file: &Path, kind: &str, extra: &str) -> i32 {
 /// and the asker told which key to name. Whether it was refused.
 fn refused_unkeyed(env: &Env, ask: &Ask) -> bool {
     let keys = keys_of(env);
-    let list: Vec<&str> = keys.lines().collect();
+    let list: Vec<&str> = keys.iter().map(String::as_str).collect();
     let Some(held) = capability_unkeyed(env, ask, &list, true) else {
         return false;
     };
@@ -500,9 +481,21 @@ pub fn routed_stands(ask: &Ask) -> bool {
 
 /// The sheet row of ask `id` is still open, or the sheets cannot be read to say it closed.
 pub fn row_open(id: &str) -> bool {
+    on_a_sheet(id, agent_core::sheet_rows::ask_row_open)
+}
+
+fn on_a_sheet(id: &str, open: fn(&Path, &str) -> bool) -> bool {
     let notes = agent_core::sheet_rows::notes_dir();
-    !agent_core::sheet_rows::sheets_readable(&notes)
-        || agent_core::sheet_rows::ask_row_open(&notes, id)
+    !agent_core::sheet_rows::sheets_readable(&notes) || open(&notes, id)
+}
+
+/// The answer of a `--file-answer` ask is still being carried out: its delivery has yet to file the
+/// board row, or that row is open (unread sheets say open, as in `routed_stands`).
+pub fn answer_stands(ask: &Ask) -> bool {
+    ask.get("status") == "answered"
+        && delay::files_answer(ask)
+        && (matches!(ask.get("delivery"), "queued" | "delivering")
+            || on_a_sheet(ask.get("id"), agent_core::sheet_rows::answer_row_open))
 }
 
 /// The standing-orders.conf row that settles this ask, `(row key, answer)`. The human accepted each
@@ -520,13 +513,14 @@ pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, 
         || !ask.get("resume").is_empty()
         || ask.get("judge_level") == "critical"
         || ask.get("judge_human_only") == "true"
+        || super::consent::asks_for_one(ask)
         || matches!(ask.get("judge_rule"), "external" | "knowledge")
         || delay::has_check(ask)
     {
         return None;
     }
-    // A floor that is named, or that could not be read, leaves the ask with the human.
-    if floor::human_floor(env, &ask_text(ask), None, None) != Ok(None)
+    // A floor that is named leaves the ask with the human.
+    if floor::human_floor(env, &ask_text(ask), None, None).is_some()
         || floor::sets_words(ask).is_some()
     {
         return None;

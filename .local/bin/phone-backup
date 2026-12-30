@@ -156,3 +156,4 @@ if [[ $matched -gt 0 ]]; then
         die "delete interrupted; every listed file is on the NAS, re-run --free to finish"
 fi
 echo "== free: phone after:  $(phone_df)"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

@@ -75,7 +75,7 @@ test("the hour chart stacks each hour by project, top four by colour, the rest a
   const legend = between(html, "Merged by hour");
   assert.deepEqual([...legend.split("</h3>")[0].matchAll(/<\/i>([^<]*)<\/span>/g)].map((m) => m[1]), ["dotfiles", "unity-core-playground", "dotfiles-private", "home-config", "Other"]);
   assert.doesNotMatch(html, /Spend by project|Spend per day/, "spend is on Costs");
-  assert.match(html, /<a class="kb-tile" href="#costs\?by=project&amp;w=24h"/, "and the Log links there");
+  assert.doesNotMatch(html, /on Costs|<a class="kb-tile" href="#costs/, "and no tile only points there");
   const h = hourOf("2026-11-05T11:00:00Z");
   const tip = legend.match(new RegExp(`data-key="h${h}" data-tip="([^"]*)"`))[1];
   assert.equal(tip, `${String(h).padStart(2, "0")}:00 3 merged\ndotfiles-private 1\nhome-config 1\nunity-core 1`);
@@ -130,7 +130,7 @@ test("Log reads only the inner tab it shows, and an event for a hidden one waits
   fetched.length = 0;
   vm.runInContext(`
     showUrl = () => {};
-    for (const sec of ["work", "actions", "verdicts"]) {
+    for (const sec of ["work", "actions", "changes"]) {
       const q = queryTab("log-t-" + sec, { reads: () => ["/api/t-" + sec], draw() {}, kinds: ["x"], shown: () => logShows(sec) });
       LOG_PARTS.push({ sec, show: q.show, onEvent: q.onEvent });
     }
@@ -141,18 +141,18 @@ test("Log reads only the inner tab it shows, and an event for a hidden one waits
   vm.runInContext(`TABS.log.onEvent({ kind: "x" })`, ctx);
   await settle();
   assert.equal(reads(), "work work", "an event re-reads the inner tab shown, not the hidden ones");
-  vm.runInContext(`innerGo("log", "judges")`, ctx);
+  vm.runInContext(`innerGo("log", "changes")`, ctx);
   await settle();
-  assert.equal(reads(), "work work verdicts", "opening Judges reads the verdicts");
+  assert.equal(reads(), "work work changes", "opening Changes reads the changes");
   vm.runInContext(`innerGo("log", "work")`, ctx);
   await settle();
-  assert.equal(reads(), "work work verdicts", "Work was read and nothing changed since");
+  assert.equal(reads(), "work work changes", "Work was read and nothing changed since");
   vm.runInContext(`TABS.log.onEvent({ kind: "x" })`, ctx);
   await settle();
-  vm.runInContext(`innerGo("log", "judges")`, ctx);
+  vm.runInContext(`innerGo("log", "changes")`, ctx);
   await settle();
-  assert.equal(reads(), "work work verdicts work verdicts", "the event while Judges was hidden is read when it opens");
-  assert.match(vm.runInContext(`$("log-strip").innerHTML`, ctx), /data-itab="work".*data-itab="judges".*data-itab="ranked"/);
+  assert.equal(reads(), "work work changes work changes", "the event while Changes was hidden is read when it opens");
+  assert.match(vm.runInContext(`$("log-strip").innerHTML`, ctx), /data-itab="work".*data-itab="day".*data-itab="actions".*data-itab="changes"/);
 });
 
 test("an old #log link with Actions' view opens Actions; Work's keys and an inner tab's name keep theirs", () => {
@@ -209,7 +209,8 @@ test("the tiles draw the server's counts, never the lengths of the arrays beside
   const html = draw(rec({ merged: [], open: [], waiting: {}, counts: { merged: 7, repos: 3, open: 2, nightly: 4, asks: 5 } }));
   assert.match(html, /merged<\/span><span class="tv">7<\/span><span class="ts1">3 repo\(s\)/);
   assert.match(html, /open<\/span><span class="tv">2<\/span>/);
-  assert.match(html, /4 nightly, 5 asks, on Home/);
+  assert.match(html, /4 nightly, 5 asks<\/span>/);
+  assert.doesNotMatch(html, /on Home/, "the tile is its own link, with no words sending the reader there");
 });
 
 // The TUI's Today and History are Log's day view (layout::RETIRED), so a bare `#today` opens Day

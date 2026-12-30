@@ -70,7 +70,6 @@ mod tests {
             pool: &null,
             jobs: &null,
             top: &null,
-            low: &null,
             w: w.iter().collect(),
             runs: Vec::new(),
         };

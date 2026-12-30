@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run_harness.bats (see its header), split so CI shards can spread them (ar-5740).
 # The setup and fixtures all use are in fleet_dispatch_run_harness.bash beside it.
-# shard-seconds: 185 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_run_harness'
 load 'fleet_dispatch_run_harness_part2'
@@ -53,6 +52,27 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
+@test "held: a trainee pair model-lane holds from a class gets no row of it, and still trains on another class (ar-9068)" {
+  trainee_ready
+  export LANE=opus
+  # Negative control: unheld, h-two's slug picks glm and it trains there.
+  agent-queue add --project game --slug h-two --priority urgent --tags tier1 "Fix the menu border #pts/1" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item h-two on gotrain (glm), a trainee run'
+  # Held from the menu class: the same pick (h-four's slug lands on glm too) falls to the pair's other model.
+  export LANE_HELD=gotrain:glm LANE_HELD_WHEN=menu
+  agent-queue add --project game --slug h-four --priority urgent --tags tier1 "Fix the menu footer #pts/1" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item h-four on gotrain (kimi), a trainee run'
+  assert_equal "$(qfield "$(qitem running h-four)" trainee)" gotrain:kimi
+  # Another class (a headline the hold does not name): the held pair takes the row, on glm as its pick says.
+  agent-queue add --project game --slug h-five --priority urgent --tags tier1 "Fix the save border #pts/1" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item h-five on gotrain (glm), a trainee run'
+  assert_equal "$(qfield "$(qitem running h-five)" trainee)" gotrain:glm
+}
+
+
 @test "run: a machine that does not hold the fleet lease stands down and writes nothing" {
   game_ready
   worker '2.0 16 1 50'
@@ -77,12 +97,12 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
-@test "reap, start, fill and promote do nothing on a machine that does not hold the fleet lease" {
+@test "start, fill and promote do nothing on a machine that does not hold the fleet lease (reap runs on the holder: starved_stats)" {
   game_ready
   worker '2.0 16 1 50'
   agent-queue add --project game --slug x "x" >/dev/null
   local verb
-  for verb in reap start fill promote; do
+  for verb in start fill promote; do
     FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_OUT=$OTHER_HOLDS run "$REPO_ROOT/.local/bin/fleet-dispatch" "$verb" --item x
     assert_failure 1
     assert_output "fleet-dispatch: $verb: ${OTHER_HOLDS#fleet-lease: }"
@@ -113,6 +133,34 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
+# The real fleet-lease, on a store of its own. 2026-12-21: razer-laptop's renewer wrote origin at 20:03 and its unit's timeout killed it while it
+# wrote backup, before it saved what origin took, so a hand start there read the 20:00 record and refused (ar-11143).
+@test "start: with backup's lease lapsed and origin's live, after a renewer killed writing backup, a hand start runs" {
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug by-hand --priority high "Fix the crash on load" >/dev/null
+  local r="$SANDBOX/lease-remotes" t0=1800000000
+  git init -q --bare -b master "$r/origin.git"
+  git init -q --bare -b master "$r/backup.git"
+  mkdir -p "$SANDBOX/lease-store/.sync"
+  echo joined > "$SANDBOX/lease-store/.sync/peer"
+  printf 'STORE_PRIMARY_URL="%s"\nSTORE_BACKUP_URL="%s"\n' "$r/origin.git" "$r/backup.git" > "$SANDBOX/lease.env"
+  stub fleet-lease "AGENT_STORE_DIR='$SANDBOX/lease-store' STORE_SYNC_CONF='$SANDBOX/lease.env' STORE_SYNC_SSH_KEY=/nonexistent exec '$REPO_ROOT/.local/bin/fleet-lease' \"\$@\""
+  export FLEET_LEASE_NOW=$t0
+  fleet-lease fleet-dispatch 2>/dev/null
+  export FLEET_LEASE_NOW=$((t0 + 301))
+  printf '#!/bin/sh\nkill -TERM "$(cat "%s")"\nexit 1\n' "$SANDBOX/renewer.pid" > "$r/backup.git/hooks/pre-receive"
+  chmod +x "$r/backup.git/hooks/pre-receive"
+  run -143 bash -c 'echo $$ > "$1"; exec fleet-lease renew' _ "$SANDBOX/renewer.pid"
+  assert_equal "$(git -C "$r/origin.git" show lease/fleet:lease | sed -n 's/^expires=//p')" "$((t0 + 601))"
+  assert_equal "$(git -C "$r/backup.git" show lease/fleet:lease | sed -n 's/^expires=//p')" "$((t0 + 300))"
+
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item by-hand
+  assert_success
+  assert_output --partial 'started game-agent-1: game: by-hand'
+  [ -n "$(qitem running by-hand)" ] || fail "the hand start left the item queued: $output"
+}
+
+
 @test "a worker not placed, one with no memory room or no mem verb, or one without wt, a peer store, a notes clone, or a store free of a merge conflict takes nothing" {
   game_ready
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
@@ -120,7 +168,7 @@ load 'fleet_dispatch_run_harness_part2'
   worker '2.0 16 1 50' false
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_not_called 'wt new'
-  # No probe and no start: the one call an unplaced peer gets is the pass's headroom push (headroom_push, ar-8965).
+  # No probe and no start: the one call an unplaced peer gets is the pass's headroom push (headroom.rs write_op, ar-8965).
   local push="'fleet-put' 'agentctl/dispatch/headroom.json'"
   assert_called "$push"
   assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" "$(grep -cF -- "$push" "$NOTES_FIXTURE/calls.log")"
@@ -175,8 +223,8 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
-# ar-8162: about 29 hand starts OOM-rebooted razer-laptop 2026-12-05; only a pass asked host_why.
-@test "a hand start --host on a worker whose memory has no room, or one with young sessions filling it, is refused with host_why's reason (ar-8162)" {
+# ar-8162: about 29 hand starts OOM-rebooted razer-laptop 2026-12-05; only a pass asked the host verdict.
+@test "a hand start --host on a worker whose memory has no room, or one with young sessions filling it, is refused with the host's reason (ar-8162)" {
   game_ready
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   export DISPATCH_HOST_MEM_MIN_PCT=20
@@ -212,10 +260,11 @@ load 'fleet_dispatch_run_harness_part2'
   mkdir -p "$FLEET_DISPATCH_DIR/.start"
   exec 9>"$FLEET_DISPATCH_DIR/.start/host-razer-laptop.lock"
   flock -n 9
-  DISPATCH_START_WAIT=1 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --host razer-laptop
+  start_locks_now
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --host razer-laptop
   exec 9>&-
   assert_failure
-  assert_output --partial 'start: another hand start on razer-laptop held its lock for 1s; fix-menu stays queued'
+  assert_output --partial 'start: another hand start on razer-laptop held its lock for 120s; fix-menu stays queued'
   assert_not_called 'wt new'
   [ -n "$(qitem queued fix-menu)" ] || fail "the refused hand start moved the item: $output"
 }

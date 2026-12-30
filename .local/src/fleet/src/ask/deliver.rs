@@ -1,17 +1,17 @@
 //! Getting an answer back to its session: `deliver` (typed into each live session waiting on the ask,
 //! a board row when nothing else takes it, its resume, the queue items held on it) and `wait-delivered`. The claim and its finish are state.rs's; a
-//! session's live row is session.rs's. The shared libs it calls through the bridge: fleet-hosts.sh's
-//! `fleet_host_run` for a session on a fleet worker and dispatch-wake.sh's `dispatch_wake`; it runs
-//! the `agent-panel`, `notes`, `ask-resume` and queue commands.
+//! session's live row is session.rs's. It runs fleet-host-run for a session on a fleet worker,
+//! dispatch-wake.sh's `wake`, and the `agent-panel`, `notes`, `ask-resume` and queue commands.
 
-use super::answer::first;
-use super::reply::oneline;
+use super::named;
 use super::route::board_of;
 pub(crate) use super::session::{live_row, Live};
 use super::state;
 use super::sys::{self, Env, Opt};
+use crate::store::text::oneline;
 use agent_core::asks::{files, Ask, Scope};
 use agent_core::send::BUSY_EXIT;
+use agent_core::sheet_rows::{answer_row_tag, ANSWER_ROW_LEAD};
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -57,7 +57,10 @@ pub(crate) fn answer_row(ask: &Ask, answer: &str, by: &str, note: &str) -> Resul
     let (how, want) = match by {
         "judge" => (format!(" (the judge; {over}"), ""),
         "hold" => (
-            format!(" ({}; {over}", first(ask.get("answer_note"), 80)),
+            format!(
+                " ({}; {over}",
+                crate::store::text::cut(ask.get("answer_note"), 80)
+            ),
             "",
         ),
         "agent" => (
@@ -98,9 +101,9 @@ fn file_board_row(ask: &Ask, text: &str, want: &str) -> Result<(), String> {
     }
     let board = board_of(ask);
     let row = format!(
-        "chore(ask): {} (ask {}) #size/s",
+        "{ANSWER_ROW_LEAD}{} {} #size/s",
         board_text(text),
-        ask.get("id")
+        answer_row_tag(ask.get("id"))
     );
     let mut w = vec!["notes", "ptask"];
     let profile = ask.get("profile");
@@ -183,12 +186,7 @@ fn released_by(env: &Env, id: &str, answer: &str) -> Vec<String> {
 /// (dispatch_wake), behind every gate a pass holds a start to (room, load, run units), not at the
 /// timer's next fire. The wake file coalesces: a kick or pass already running takes the items itself.
 fn start_held() {
-    sys::bash(
-        &["dispatch-wake.sh"],
-        "dispatch_wake \"$1\"",
-        &["agent-ask answer released held items"],
-        &Opt::silent(),
-    );
+    sys::dispatch_wake("agent-ask answer released held items");
 }
 
 /// An ask from a live attended session is answered in that session too, so a board answer and a typed
@@ -196,7 +194,7 @@ fn start_held() {
 /// a paste would answer by accident. agent-panel send owns typing into a pane: it waits for the paste
 /// to be drawn before Enter (Claude Code drops an Enter on the heels of a paste) and says when the
 /// Enter was not taken. A fleet worker's row is typed in by that worker's agent-panel, over ssh
-/// (fleet_host_run). None when the answer went in, else why not, the failed delivery's note.
+/// (fleet-host-run). None when the answer went in, else why not, the failed delivery's note.
 fn deliver_to_session(ask: &Ask, said: &str, live: &Live) -> Option<String> {
     if live.in_dialog() {
         return Some("its session is in a dialog, so the answer was not typed into it".into());
@@ -211,15 +209,10 @@ fn deliver_to_session(ask: &Ask, said: &str, live: &Live) -> Option<String> {
     let rc = if host.is_empty() {
         sys::run(&send, &to_err).code
     } else {
-        let mut words = vec![host];
+        let bin = crate::hosts::host_run();
+        let mut words = vec![bin.as_str(), host];
         words.extend(send);
-        sys::bash(
-            &["fleet-hosts.sh"],
-            "fleet_host_run \"$@\"",
-            &words,
-            &to_err,
-        )
-        .code
+        sys::run(&words, &to_err).code
     };
     let session = ask.get("session");
     match rc {
@@ -340,6 +333,44 @@ impl Run<'_> {
 }
 
 impl Run<'_> {
+    /// Start what the answer starts: the resume and the held items, or, when it names other rows to
+    /// reopen (named.rs), those rows in their place. Then the asking row waits on them, its held
+    /// items go back behind them, and its resume is spent unrun: running it now, `run:` steps
+    /// included (REOPEN_RESUME reopens the asking session), would be the asker's restart the answer
+    /// did not ask for; the asker's row carries its work on once the rows close.
+    fn start(
+        &mut self,
+        file: &Path,
+        (resume, runs, took): (&str, &str, &str),
+        held: &[String],
+        named: &named::Named,
+    ) {
+        if named.rows.is_empty() {
+            self.resume(resume, runs, took);
+            self.released(held);
+            return;
+        }
+        let r = named::reopen_rows(self.env, &self.ask, &self.answer, &self.by, named, held);
+        self.went.extend(r.went);
+        self.note.extend(r.note);
+        self.spend_resume(file, resume, &named.rows);
+    }
+
+    /// The resume of an answer that reopened other rows, marked spent so the `resumable` queue never
+    /// runs it.
+    fn spend_resume(&mut self, file: &Path, resume: &str, rows: &[String]) {
+        if resume.is_empty() {
+            return;
+        }
+        if self.ask.get("resumed_at").is_empty() {
+            sys::fm_set(file, &[("resumed_at", &self.env.now_iso())]);
+        }
+        self.went.push(format!(
+            "not its resume: the answer reopened {}",
+            rows.join(", ")
+        ));
+    }
+
     /// The queue items the answer released, and the dispatch kick that starts them.
     fn released(&mut self, held: &[String]) {
         if !held.is_empty() {
@@ -362,7 +393,7 @@ pub enum Delivery {
 }
 
 /// Claim the ask's delivery in `file` and run it: typed into its live sessions, else a board row
-/// when no resume or queue item takes it, then its resume and the held items' start. Nothing, doing
+/// when no resume or queue item takes it, then what the answer starts (`Run::start`). Nothing, doing
 /// nothing, when there is no delivery to claim (a queued one, or a claim older than
 /// AGENT_ASK_DELIVERY_STALE, a dead run's).
 pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
@@ -402,10 +433,10 @@ pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
     } else {
         runs
     };
-    let nothing_takes = takes.is_empty() && held.is_empty();
+    let named = named::rows_to_reopen(env, &run.ask, &run.answer);
+    let nothing_takes = takes.is_empty() && held.is_empty() && named.rows.is_empty();
     run.rows_or_row(&rows, unsent, nothing_takes);
-    run.resume(&resume, runs, took);
-    run.released(&held);
+    run.start(file, (&resume, runs, took), &held, &named);
     finish(file, &stamp, &run);
     Delivery::Ran
 }
@@ -444,12 +475,13 @@ impl<'a> Run<'a> {
     /// (`delivery_answer`), else the ask's own.
     fn new(env: &'a Env, ask: Ask) -> Run<'a> {
         let beside = !ask.get("delivery_answer").is_empty();
-        let (answer, by) = if beside {
-            (ask.get("delivery_answer"), "human")
+        let answer = ask.delivered_answer().to_string();
+        let by = if beside {
+            "human"
         } else {
-            (ask.get("answer"), ask.get("answered_by"))
-        };
-        let (answer, by) = (answer.to_string(), by.to_string());
+            ask.get("answered_by")
+        }
+        .to_string();
         Run {
             env,
             ask,
@@ -510,7 +542,7 @@ fn finish(file: &Path, stamp: &str, run: &Run) {
 fn delivery_due(env: &Env) -> Vec<PathBuf> {
     files(&env.root, Scope::All)
         .into_iter()
-        .filter(|f| matches!(env.ask(f).get("delivery"), "queued" | "delivering"))
+        .filter(|f| env.ask(f).delivery_open())
         .collect()
 }
 

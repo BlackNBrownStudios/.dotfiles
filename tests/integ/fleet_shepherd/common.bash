@@ -5,6 +5,7 @@ setup() {
   load '../../vendor/bats-support/load'
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
+  load '../../helpers/shepherd_pass'
   sandbox_init basic
   agent_conf_seed
   sandbox_worlds
@@ -14,28 +15,30 @@ setup() {
   # every run may start a pass; the debounce has its own test
   agent_conf_set shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 0
   mkdir -p "$FLEET_SHEPHERD_DIR" "$HOME/.config/agentctl"
+  # The shepherd runs agent-queue, claude-acct and agent-ask in its own process (src/kept.rs): this puts a stub of one in its place there too.
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"
   # the pass pane waits on the text claude's `ready` states in the harness map (launch_ready)
   echo '{"harnesses": {"claude": {"ready": {"signal": "pane-text", "text": {"bypassPermissions": "bypass permissions on"}}}}}' > "$HOME/.config/agentctl/harnesses.json"
-  # `nudged` (fleet-shepherd say's ledger check) answers STUB_NUDGED: unset is a fact not yet nudged
-  stub fleet-sessions 'echo "$*" >> "$HOME/sessions.calls"; [ "$1" != nudged ] || [ -n "${STUB_NUDGED:-}" ]'
-  # The start of fleet-state.service (state_refresh): it logs the start, runs $HOME/refresh.hook as the tick's
+  # The bench store the shepherd reads the findings from and writes a sweep's cancel to.
+  export FLEET_BENCH_DIR="$HOME/.agent/bench"
+  mkdir -p "$FLEET_BENCH_DIR"
+  # The start of fleet-state.service (agent-core state refresh): it logs the start, runs $HOME/refresh.hook as the tick's
   # collect would see the fleet, and stamps the document generated the next second, as a tick started after the
-  # caller's act (state_refresh's since is the second after it); STUB_REFRESH_FAIL is a tick that wrote nothing.
-  stub state-refresh 'echo start >> "$HOME/refresh.calls"; [ -z "${STUB_REFRESH_FAIL:-}" ] || exit 1
+  # caller's act (state refresh's since is the second after it); STUB_REFRESH_FAIL is a tick that wrote nothing.
+  stub_bin state-refresh 'echo start >> "$HOME/refresh.calls"; [ -z "${STUB_REFRESH_FAIL:-}" ] || exit 1
 [ ! -x "$HOME/refresh.hook" ] || "$HOME/refresh.hook"
 jq ".generated_epoch = (now | floor) + 1" "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.r" 2>/dev/null && mv "$FLEET_STATE_FILE.r" "$FLEET_STATE_FILE" || rm -f "$FLEET_STATE_FILE.r"'
   export FLEET_STATE_REFRESH="$SANDBOX/bin/state-refresh"
-  stub fleet-assess 'if [ "${1:-}" = --blocked ]; then printf "%b" "${STUB_BLOCKED:-}"; elif [ "${1:-}" = --fleet ]; then printf "%b" "${STUB_FLEET:-}"; ! printf "%b" "${STUB_FLEET:-}" | grep -qE "^fleet: OVER|NOT (live|deployed)"; else echo "verdict: ${STUB_VERDICT:-CLEAR} load 0.5x"; fi'
-  stub agent-hold 'case "$*" in *--expired*) printf "%s" "${STUB_EXPIRED:-}" ;; *) printf "%s" "${STUB_HOLDS:-}" ;; esac'
+  stub_bin fleet-assess 'if [ "${1:-}" = --blocked ]; then printf "%b" "${STUB_BLOCKED:-}"; elif [ "${1:-}" = --fleet ]; then printf "%b" "${STUB_FLEET:-}"; ! printf "%b" "${STUB_FLEET:-}" | grep -qE "^fleet: OVER|NOT (live|deployed)"; else echo "verdict: ${STUB_VERDICT:-CLEAR} load 0.5x"; fi'
+  stub_bin agent-hold 'case "$*" in *--expired*) printf "%s" "${STUB_EXPIRED:-}" ;; *) printf "%s" "${STUB_HOLDS:-}" ;; esac'
   # a pass's measured cost (pass_cost); unset is a session with none
-  stub agent-usage '[ "$1 $3" = "session --json" ] || exit 2
+  stub_bin agent-usage '[ "$1 $3" = "session --json" ] || exit 2
 if [ -n "${STUB_USAGE:-}" ]; then printf "%s" "$STUB_USAGE"; else printf "{\"session_id\":\"%s\",\"usage_source\":\"none\"}" "$2"; fi'
-  stub agent-notify '[ -z "${STUB_NOTIFY_FAIL:-}" ] || exit 1; echo "$*" >> "$HOME/pages"'
+  stub_bin agent-notify '[ -z "${STUB_NOTIFY_FAIL:-}" ] || exit 1; echo "$*" >> "$HOME/pages"'
   # hub-core's figures: Only you (STUB_ONLY_YOU) and the Sessions card's Working part (STUB_WORKING, else the state document's WORKING rows, as the fixture's card), each "unread" for one hub could not give
-  stub hub-figure 'case "$*" in "--fresh needs_only_you") v="${STUB_ONLY_YOU:-0}" ;; "--fresh sessions_working") v="${STUB_WORKING:-$(jq "[.sessions[] | select(.bucket == \"WORKING\")] | length" "$FLEET_STATE_FILE")}" ;; *) exit 2 ;; esac; [ "$v" = unread ] && exit 1; echo "$v"'
-  stub watch-companion-loop 'case "$1" in tripped) printf "%b" "${STUB_TRIPPED:-}" ;; quarantined) printf "%b" "${STUB_QUARANTINED:-}" ;; esac'
-  stub fleet-bench '[ -z "${STUB_BENCH_FAIL:-}" ] || exit 1; if [ "$1" = requests ]; then printf "## Your requests\n\n- ci-cleanup, 1 of 3\n"; else printf "%b" "${STUB_FINDINGS:-}"; fi'
-  stub fleet-triage '[ -z "${STUB_BENCH_FAIL:-}" ] || exit 1; [ -n "${STUB_IMPROVE:-}" ] || exit 1; printf "%s\n" "$STUB_IMPROVE"'
+  stub_bin hub-figure 'case "$*" in "--fresh needs_only_you") v="${STUB_ONLY_YOU:-0}" ;; "--fresh sessions_working") v="${STUB_WORKING:-$(jq "[.sessions[] | select(.bucket == \"WORKING\")] | length" "$FLEET_STATE_FILE")}" ;; *) exit 2 ;; esac; [ "$v" = unread ] && exit 1; echo "$v"'
+  stub_bin watch-companion-loop 'case "$1" in tripped) printf "%b" "${STUB_TRIPPED:-}" ;; quarantined) printf "%b" "${STUB_QUARANTINED:-}" ;; esac'
+  stub_bin fleet-triage '[ -n "${STUB_IMPROVE:-}" ] || exit 1; printf "%s\n" "$STUB_IMPROVE"'
   tmux_script 'echo "$*" >> "$HOME/tmux.calls"; [ -n "${STUB_TMUX_FAIL:-}" ] && [[ "$*" =~ $STUB_TMUX_FAIL ]] && exit 1
 case "$*" in
   *new-window*) echo %9 ;;
@@ -48,15 +51,15 @@ case "$*" in
 esac'
   # The one typer: close_sample's keystrokes go through it (agent-core send, under the pane lock).
   # `list` is close_sample's fresh quiet read (still_quiet): no row by default, which keeps the verdict.
-  stub agent-panel '[ "$1" = list ] && { printf "%s" "${STUB_PANEL_LIST:-}"; exit "${STUB_PANEL_LIST_RC:-0}"; }
+  stub_bin agent-panel '[ "$1" = list ] && { printf "%s" "${STUB_PANEL_LIST:-}"; exit "${STUB_PANEL_LIST_RC:-0}"; }
 echo "$*" >> "$HOME/panel.calls"; exit "${STUB_PANEL_RC:-0}"'
-  stub systemd-run 'echo "$*" >> "$HOME/systemd-run.calls"'
+  stub_bin systemd-run 'echo "$*" >> "$HOME/systemd-run.calls"'
   # The window close close_sample runs last: wind-down.sh close is tested in tests/unit/wind_down.bats.
-  stub wind-down 'echo "$*" >> "$HOME/wind-down.calls"; [ -z "${STUB_WD_FAIL:-}" ]'
+  stub_bin wind-down 'echo "$*" >> "$HOME/wind-down.calls"; [ -z "${STUB_WD_FAIL:-}" ]'
   export FLEET_WIND_DOWN="$SANDBOX/bin/wind-down"
-  stub tmx 'echo "$*" >> "$HOME/tmx.calls"'
-  stub tmux-world '[ -z "${STUB_NO_WORLD:-}" ] && [ "$*" = "session hub" ] && echo hub'
-  stub claude-acct 'case "$1" in
+  stub_bin tmx 'echo "$*" >> "$HOME/tmx.calls"'
+  stub_bin tmux-world '[ -z "${STUB_NO_WORLD:-}" ] && [ "$*" = "session hub" ] && echo hub'
+  stub_bin claude-acct 'case "$1" in
   room) [ "${2:-}" != --json ] || { printf "%b" "${STUB_ACCTS:-null}"; exit 0; }
         [ -z "${STUB_NO_ROOM:-}" ] || { [ -n "${STUB_ROOM_QUIET:-}" ] || echo "claude-acct: no account has room; alt is the closest, 1 point over its weekly pace (15% used, 9% of its week gone, 5 points of slack), runs out Mon 10:40 at this rate" >&2; exit 1; }
         echo "claude-acct: room on alt (2% of its week, 9% gone)" >&2
@@ -65,20 +68,28 @@ echo "$*" >> "$HOME/panel.calls"; exit "${STUB_PANEL_RC:-0}"'
   trust) echo "$*" >> "$HOME/trust.calls" ;;
 esac'
   # `skill <name>` reads the conf's SKILL=; STUB_SKILL stands for it (unset: the conf names none)
-  stub agentctl 'if [ "$1" = skill ]; then echo "${STUB_SKILL-fleet-lead}"; else echo "$*" >> "$HOME/agentctl.calls"; fi'
-  export PROM_LIB="$HOME/prom-stub.sh"
-  cat > "$PROM_LIB" <<'STUB'
+  stub_bin agentctl 'if [ "$1" = skill ]; then echo "${STUB_SKILL-fleet-lead}"; else echo "$*" >> "$HOME/agentctl.calls"; fi'
+  # The shepherd reads Prometheus in process (agent_core::prom) over curl at CC_PROM_URL.
+  export CC_PROM_URL=http://prom.test
+  prom_stub <<'STUB'
 prom_q() {
   [ -z "${STUB_PROM_FAIL:-}" ] || return 1
   printf '{"status":"success","data":{"result":%s}}' "${STUB_K3S:-[{\"metric\":{\"component\":\"nodes\"\},\"value\":[0,\"0\"]\}]}"
 }
 STUB
   # What a pass's launcher execs: it records its arguments and environment, not a model run.
-  stub agentctl-run 'printf "%s\n" "$@" > "$HOME/run.args"; printf "%s" "${@: -1}" > "$HOME/last-prompt"
+  stub_bin agentctl-run 'printf "%s\n" "$@" > "$HOME/run.args"; printf "%s" "${@: -1}" > "$HOME/last-prompt"
 echo "holder=$FLEET_SHEPHERD_HOLDER account=${AGENTCTL_ACCOUNT:-}" >> "$HOME/run.env"'
 }
 
-stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
+
+# prom_stub: a curl that answers a Prometheus read with the prom_q function on stdin, called with the
+# query curl was handed; prom_q's exit code is curl's.
+prom_stub() {
+  stub_bin curl "$(cat)
+q=''; for a; do case \$a in query=*) q=\${a#query=} ;; esac; done
+prom_q \"\$q\""
+}
 
 # doc <sessions-json> [main-json]: with the vocab fleet-sessions writes, whose `finished` the shepherd reads
 doc() {
@@ -104,13 +115,6 @@ pass_id() { cut -f1 "$FLEET_SHEPHERD_DIR/.pass"; }
 prompt() { bash "$FLEET_SHEPHERD_DIR/.pass.sh" && cat "$HOME/last-prompt"; }
 
 starts() { grep -cE 'new-window|respawn-pane' "$HOME/tmux.calls"; }
-
-# live <id> <status> [tmux field]: claude's session file for the pass, on a live pid (this test's).
-live() {
-  mkdir -p "$HOME/.claude/sessions"
-  # bounded: a test fixture value
-  jq -n --argjson p "$$" --arg s "$1" --arg st "$2" --arg t "${3:-}" '{pid:$p, sessionId:$s, status:$st} + (if $t == "" then {} else {tmux:$t} end)' > "$HOME/.claude/sessions/$(cksum <<<"$1" | cut -d" " -f1).json"   # Claude names the file for its pid: one number per id
-}
 
 gone() { rm -f "$HOME/.claude/sessions"/*.json; }
 
@@ -166,11 +170,11 @@ phase() {
       phase_since_epoch:(now - $a * 60 - 30 | floor), phase_active_base:0, basis:"b"}' >> "$HOME/eta"
 }
 
-# verdicts: put fleet-sessions' own overdue_of verdict on each session of the state doc, from its rows
-# as they stand and $HOME/eta, as write_state does; the shepherd reads only the verdict.
+# verdicts: put fleet-sessions' own overdue verdict on each session of the state doc, from its rows
+# as they stand and $HOME/eta, as a --write does; the shepherd reads only the verdict.
 verdicts() {
   jq -c '.sessions[]' "$FLEET_STATE_FILE" > "$HOME/vrows"
-  (source_untraced "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions" && overdue_of "$(date +%s)" "$HOME/vrows" "$HOME/eta") > "$HOME/od"
+  "$REPO_ROOT/.local/bin/fleet-sessions" store overdue --now "$(date +%s)" --floor 60 -- "$HOME/vrows" "$HOME/eta" > "$HOME/od"
   jq --slurpfile od "$HOME/od" '.sessions |= map(.overdue = ($od[0][.session_id] // null))' \
     "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
 }
@@ -191,6 +195,12 @@ acct_row() {
     '{target:$t, pane:$p, activity:$a, account:$c, idle_min:0, bucket:"WORKING", nudged:false, escalated:false, labels:$l}'
 }
 
+# claims: what the ledger logged, `<kind> <sid>[ <fact>]` a line (nudge, close, close-released)
+claims() { jq -r '[.kind, .sid, .fact // empty] | join(" ")' "$FLEET_SHEPHERD_DIR/nudges.jsonl" 2>/dev/null || true; }
+
+# unmark <sid>: forget the session's nudge and what was logged, as if no pass had nudged it
+unmark() { rm -f "$FLEET_SHEPHERD_DIR/$1" "$FLEET_SHEPHERD_DIR/nudges.jsonl"; }
+
 # accts <main capped> <main week> <main 5h> [noroom]: claude-acct room --json, main's verdict capped
 # or not with those numbers beside it, alt with room and the pick (noroom: none either, no pick). limit_due reads the verdict,
 # so a number that disagrees with it moves nothing.
@@ -209,7 +219,7 @@ accts() {
 # [kind]", kind (the job's, ci_runner_job's) unity unless named. Every slot takes unity, light and
 # heavy, so only ci_runner_job says what a slot runs. The stub Prometheus keeps a runner when the
 # query's ci_runner_job kind matcher (if any) holds. gh answers a run's finished jobs with $STUB_JOBS
-# (one conclusion a line) and records every call; fleet-bench records what it is told.
+# (one conclusion a line) and records every call.
 runner() { jq -cn --arg n "$1" --arg e "$2" --arg b "$3" --arg r "$4" --arg k "$5" '{kind: $k, metric: {name: $n, state: "running", event: $e, branch: $b, url: "https://github.com/o/r/actions/runs/\($r)/job/1"}}'; }
 
 # paned <target> <bucket> <pane>: a session row whose fact does not name its target, so only the

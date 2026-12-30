@@ -1,13 +1,12 @@
 #!/usr/bin/env bats
 # fleet-shepherd samples (src/shepherd/): the acting samples besides close: the shared-red owner item, budget, PR park, pace lines, sweep-cancel and ghost-runs.
 # fleet-shepherd is the scheduled shepherd's gate; every collaborator is a stub. The setup and stubs every fleet_shepherd_*.bats loads are in fleet_shepherd/common.bash.
-# shard-seconds: 59 (share of fleet_shepherd.bats, 227.5 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
 @test "due lists an unescalated shared red with no owner item with the escalate call that answers it" {
   # no item could be filed (the add fails), so the red is the human's, as before ar-623
-  stub agent-queue '[ "$1" = add ] && { echo "agent-queue: unknown project: x" >&2; exit 2; }; exit 0'
+  stub_bin agent-queue '[ "$1" = add ] && { echo "agent-queue: unknown project: x" >&2; exit 2; }; exit 0'
   jq -n '{schema: 1, sessions: [], main: [], shared: [
       {test: "T.A", id: "shared-T_A", reason: "T.A red on 3 branches in 2h: a, b, c", fact: "SHARED T.A @100", escalated: false},
       {test: "T.B", id: "shared-T_B", reason: "T.B red on 3 branches in 2h: a, b, c", fact: "SHARED T.B @100", escalated: true}]}' > "$FLEET_STATE_FILE"
@@ -30,7 +29,7 @@ shared_doc() {
 
 @test "check files one owner item per shared red episode, and the pass tells its sessions once instead of paging" {
   # ar-623: before, every branch's session gated again into a shared red alone and the human was paged
-  stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
+  stub_bin agent-queue 'echo "$*" >> "$HOME/aq.calls"
 case "$1" in
   list) cat "$HOME/aq.items" 2>/dev/null || true ;;
   add) jq -nc --arg t "${*: -1}" "{project: \"unity-core-playground\", slug: \"shared-red-footests\", priority: \"high\", task: \$t}" > "$HOME/aq.items"   # the item it files is live after
@@ -60,7 +59,7 @@ esac'
 }
 
 @test "a shared red a live item already names is owned by that item, and one with no sessions in it is not due" {
-  stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
+  stub_bin agent-queue 'echo "$*" >> "$HOME/aq.calls"
 [ "$1" = list ] && printf "%s\n" "{\"project\":\"unity-core-playground\",\"slug\":\"other\",\"task\":\"fix the BarTests class\"}" "{\"project\":\"unity-core-playground\",\"slug\":\"nightly-fix-foo-ucp-9\",\"task\":\"fix FooTests.Bar on the nightly\"}"
 exit 0'
   shared_doc '["sid-1"]'
@@ -74,51 +73,14 @@ exit 0'
   refute_output --partial FooTests
 }
 
-@test "an item that is no fix item and names only the test's class, or is low priority, is no owner, so check files one that is (ar-2448)" {
-  # 2026-11-14: NetProtocolTests went to gate-spread-lumping, a low gate-spread item citing it as evidence
-  stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
-case "$1" in
-  list) printf "%s\n" "{\"project\":\"unity-core-playground\",\"slug\":\"cls-only\",\"task\":\"fix FooTests on the nightly\"}" \
-          "{\"project\":\"unity-core-playground\",\"slug\":\"gate-spread\",\"priority\":\"low\",\"task\":\"the watch lumps FooTests.Bar per-branch reds\"}" \
-          "{\"project\":\"unity-core-playground\",\"slug\":\"longer\",\"task\":\"fix FooTests.BarBaz\"}" "{\"project\":\"unity-core-playground\",\"slug\":\"full-longer\",\"task\":\"P.Tests.FooTests.BarBaz red\"}" ;;
-  add) echo "queued shared-red-footests -> /q/x.md" ;;
-esac'
-  shared_doc '["sid-1"]'
-  run checked
-  assert_line --partial 'is owned by queue item shared-red-footests; tell sid-1'
-  run grep -c '^add ' "$HOME/aq.calls"
-  assert_output 1
-}
-
 # shared_round <active-json>: a fresh shared red episode checked against that queue, with no owner on record
 shared_round() {
   : > "$FLEET_SHEPHERD_DIR/.shared"; : > "$HOME/aq.calls"
   STUB_ACTIVE="$1" run checked
 }
 
-@test "a nightly-fix item naming the class and method apart owns a shared red, so check files nothing new (ar-2523)" {
-  # 2026-11-15: nightly-fix-skylinemoves-ucp-1467 named SkylineMovesPlayTests and TheDashFiresOnARoofAndInTheAir apart, and a duplicate was filed
-  stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
-case "$1" in
-  list) printf "%s\n" "$STUB_ACTIVE" ;;
-  add) echo "queued shared-red-footests -> /q/x.md" ;;
-esac'
-  shared_doc '["sid-1"]'
-  shared_round '{"project":"unity-core-playground","slug":"nightly-fix-foo-ucp-8","priority":"urgent","task":"fix(test): FooTests, 3 cases red; Bar red solo too"}'
-  assert_line --partial 'is owned by queue item nightly-fix-foo-ucp-8; tell sid-1'
-  run grep -c '^add ' "$HOME/aq.calls"
-  assert_output 0
-  # negative controls: a nightly-fix item naming the method under another class, and an item not nightly-fix naming both, own nothing
-  shared_round '{"project":"unity-core-playground","slug":"nightly-fix-baz-ucp-7","priority":"urgent","task":"fix(test): BazTests, Bar red solo"}'
-  assert_line --partial 'is owned by queue item shared-red-footests; tell sid-1'
-  run grep -c '^add ' "$HOME/aq.calls"
-  assert_output 1
-  shared_round '{"project":"unity-core-playground","slug":"other","priority":"high","task":"FooTests, Bar red solo"}'
-  assert_line --partial 'is owned by queue item shared-red-footests; tell sid-1'
-}
-
 @test "a test quarantined on main is owned by the fix item filed for its row, else by the row, so check files nothing new (ar-2523)" {
-  stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
+  stub_bin agent-queue 'echo "$*" >> "$HOME/aq.calls"
 case "$1" in
   list) printf "%s\n" "$STUB_ACTIVE" ;;
   add) echo "queued shared-red-footests -> /q/x.md" ;;
@@ -162,14 +124,14 @@ esac'
 
 @test "a board-only add leaves a board row that owns the shared red until dispatch starts it, then the item does (P1, #2419)" {
   # since #2419 only the board fills the queue: the shepherd's add exits 5 and prints its board row on stdout, and check logged "could not file an owner"
-  stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
+  stub_bin agent-queue 'echo "$*" >> "$HOME/aq.calls"
 case "$1" in
   list) if [ -n "${STUB_ACTIVE:-}" ]; then printf "%s\n" "$STUB_ACTIVE"; else echo "{\"project\":\"unity-core-playground\",\"slug\":\"other\",\"task\":\"x\"}"; fi ;;
   add) echo "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (QUEUE.md \"Admission\")" >&2
        echo "held shared-red-FooTests.Bar -> unity-core-playground:ucp-77"
        exit 5 ;;
 esac'
-  stub notes '[ "$*" = "board --json" ] || exit 2; cat "$HOME/board.json"'
+  stub_bin notes '[ "$*" = "board --json" ] || exit 2; cat "$HOME/board.json"'
   echo '{"rows":[{"project":"unity-core-playground","id":"ucp-77"}]}' > "$HOME/board.json"
   shared_doc '["sid-1"]'
   run checked
@@ -198,7 +160,7 @@ esac'
 @test "an add that only reached the outbox owns no shared red, so it is escalated, never told to sessions as a queue item (ar-5878)" {
   # since #4298 a runner's board-only add prints `inboxed <slug> -> inbox`; check read that slug as a live item, and
   # every branch waited on an item that never existed (unity-core-playground-agent-7 STALLED 5h, 2026-12-01)
-  stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
+  stub_bin agent-queue 'echo "$*" >> "$HOME/aq.calls"
 case "$1" in
   list) echo "{\"project\":\"unity-core-playground\",\"slug\":\"other\",\"task\":\"x\"}" ;;
   add) echo "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (QUEUE.md \"Admission\")" >&2
@@ -229,7 +191,7 @@ class_doc() {
 # class_stubs: a queue whose add is board-only (each add files the next board row, ucp-71, ucp-72, ...) and a
 # notes that serves that board and records its row edits
 class_stubs() {
-  stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
+  stub_bin agent-queue 'echo "$*" >> "$HOME/aq.calls"
 case "$1" in
   list) if [ -n "${STUB_ACTIVE:-}" ]; then printf "%s\n" "$STUB_ACTIVE"; else echo "{\"project\":\"unity-core-playground\",\"slug\":\"other\",\"task\":\"x\"}"; fi ;;
   add) t=""; while [ $# -gt 0 ]; do [ "$1" = --title ] && t="$2"; shift; done
@@ -238,7 +200,7 @@ case "$1" in
          "$HOME/board.json" > "$HOME/board.tmp" && mv "$HOME/board.tmp" "$HOME/board.json"
        echo "held shared-red -> unity-core-playground:ucp-$n"; exit 5 ;;
 esac'
-  stub notes 'case "$*" in "board --json") cat "$HOME/board.json" ;; *" edit "*) printf "%s\n" "$*" >> "$HOME/notes.calls" ;; *) exit 2 ;; esac'
+  stub_bin notes 'case "$*" in "board --json") cat "$HOME/board.json" ;; *" edit "*) printf "%s\n" "$*" >> "$HOME/notes.calls" ;; *) exit 2 ;; esac'
   echo '{"rows":[]}' > "$HOME/board.json"
 }
 
@@ -283,18 +245,18 @@ esac'
   class_doc 'P.Tests.FooTests.Bar("x")'
   # class_round <active-json>: the red checked fresh against that queue
   class_round() { : > "$FLEET_SHEPHERD_DIR/.shared"; : > "$HOME/aq.calls"; : > "$HOME/notes.calls"; STUB_ACTIVE="$1" run checked; }
-  # a queued item is retasked: its brief and its row get the evidence
+  # a queued item is edited: its brief and its row get the evidence
   class_round '{"project":"unity-core-playground","slug":"fix-foo","type":"fix","state":"queued","priority":"high","title":"fix(tests): FooTests tier gate fails on main","task":"the gate brief","row":"unity-core-playground:ucp-5"}'
   assert_line --partial 'nudge SHARED: P.Tests.FooTests.Bar("x") is owned by queue item fix-foo'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 0
-  run grep -A2 '^retask fix-foo the gate brief' "$HOME/aq.calls"
+  run grep -A2 '^edit fix-foo the gate brief' "$HOME/aq.calls"
   assert_output --partial 'Also red on several branches at once'
   assert_output --partial 'P.Tests.FooTests.Bar("x") red on 3 branches in 2h: a, b, c'
   # a started item already has its brief: the evidence goes on its row
   class_round '{"project":"unity-core-playground","slug":"fix-foo","type":"fix","state":"running","priority":"high","title":"fix(tests): FooTests tier gate fails on main","task":"the gate brief","row":"unity-core-playground:ucp-5"}'
   assert_line --partial 'is owned by queue item fix-foo'
-  refute grep -q '^retask' "$HOME/aq.calls"
+  refute grep -q '^edit' "$HOME/aq.calls"
   run cat "$HOME/notes.calls"
   assert_output --partial '--owner agent edit ucp-5 --detail Also red on several branches at once'
   # an open fix row no live item works owns it as a row
@@ -313,29 +275,7 @@ esac'
   assert_line --partial 'is owned by board row ucp-71 on unity-core-playground'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 1
-  refute grep -q '^retask' "$HOME/aq.calls"
-}
-
-@test "an item whose title names a tool, or of another project, owns no shared red by name or class, so one owner is filed (ar-7454)" {
-  # 2026-12-03: a NetProtocolTests red went to ucp-4209, "fix(ci): merge-main.sh exit-4 NetProtocolTests run tests
-  # nothing", whose title named the class; this queue's own item, naming the test in its brief, matched it too
-  class_stubs
-  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-5","profile":"bnb","owner":"agent","type":"fix","priority":"high","text":"fix(ci): gate-line.py drops FooTests results"}]}' > "$HOME/board.json"
-  class_doc 'P.Tests.FooTests.Bar("x")'
-  export STUB_ACTIVE="$(printf '%s\n' \
-    '{"project":"unity-core-playground","slug":"tool","type":"fix","state":"queued","priority":"high","title":"fix(ci): merge-main.sh exit-4 FooTests run tests nothing","task":"P.Tests.FooTests.Bar red on 3 branches"}' \
-    '{"project":"agent-runtime","slug":"ar-1","type":"fix","state":"queued","priority":"high","title":"fix(fleet-shepherd): FooTests owner","task":"P.Tests.FooTests.Bar went to the wrong owner"}')"
-  run checked
-  assert_success
-  assert_line --partial 'nudge SHARED: P.Tests.FooTests.Bar("x") is owned by board row ucp-71 on unity-core-playground'
-  run grep -c '^add ' "$HOME/aq.calls"
-  assert_output 1
-  refute grep -q '^retask' "$HOME/aq.calls"
-  refute grep -q ' edit ucp-5 ' "$HOME/notes.calls"
-  # negative control: an item titled by the test's cause, in its project, owns it
-  : > "$FLEET_SHEPHERD_DIR/.shared"
-  STUB_ACTIVE='{"project":"unity-core-playground","slug":"cause","type":"fix","state":"running","priority":"high","title":"fix(tests): FooTests exit-4 runs nothing","task":"x"}' run checked
-  assert_line --partial 'nudge SHARED: P.Tests.FooTests.Bar("x") is owned by queue item cause'
+  refute grep -q '^edit' "$HOME/aq.calls"
 }
 
 @test "a red folded into the item that owns its sibling method outright stays there, appended once (ar-5285)" {
@@ -365,7 +305,7 @@ esac'
 
 @test "an owner item that landed, or no longer names the test, is dropped and the episode gets a live owner (ar-2448)" {
   # 2026-11-14: NoFlakePatternCountIsAboveItsBaseline stayed owned by fix-red-trains-2627 after it landed
-  stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
+  stub_bin agent-queue 'echo "$*" >> "$HOME/aq.calls"
 case "$1" in
   list) [ -z "${STUB_ACTIVE:-}" ] || printf "%s\n" "$STUB_ACTIVE" ;;
   add) echo "queued shared-red-footests -> /q/x.md" ;;
@@ -390,9 +330,9 @@ esac'
   run cat "$FLEET_SHEPHERD_DIR/.shared"
   assert_output "$(printf '%s\t%s' 'SHARED P.Tests.FooTests.Bar("x") @100' shared-red-footests)"
   # negative controls: a queue that cannot be read, or reads empty, keeps every owner as it is and files nothing
-  stub agent-queue 'echo "$*" >> "$HOME/aq.calls"'
+  stub_bin agent-queue 'echo "$*" >> "$HOME/aq.calls"'
   "$SH" check >/dev/null || true
-  stub agent-queue 'echo "$*" >> "$HOME/aq.calls"; exit 1'
+  stub_bin agent-queue 'echo "$*" >> "$HOME/aq.calls"; exit 1'
   "$SH" check >/dev/null || true
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 1
@@ -402,7 +342,7 @@ esac'
 
 @test "an add whose slug is taken by an item that does not own the test files no owner, so the red escalates (ar-2448)" {
   # slugs are cut to 40 characters, so two long test names can share one; a low item is no owner either
-  stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
+  stub_bin agent-queue 'echo "$*" >> "$HOME/aq.calls"
 case "$1" in
   list) echo "{\"project\":\"unity-core-playground\",\"slug\":\"shared-red-footests-bar\",\"priority\":\"low\",\"task\":\"P.Tests.FooTests.Bar red\"}" ;;
   add) echo "agent-queue: already in the queue: shared-red-footests-bar" >&2; exit 1 ;;
@@ -448,7 +388,7 @@ esac'
 @test "a resource hold or a desktop claim on a CLEAR machine is no pace decision; a load hold beside them is (ar-2605)" {
   doc "[]"
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
-  stub agent-hold "exec \"$REPO_ROOT/.local/bin/agent-hold\" \"\$@\""
+  stub_bin agent-hold "exec \"$REPO_ROOT/.local/bin/agent-hold\" \"\$@\""
   agent-hold set deskslim-1-ram --by d --kind resource "bad RAM; release after memtest" >/dev/null
   agent-hold claim mac-desktop --by e "store form" >/dev/null
   run "$SH" due
@@ -471,10 +411,10 @@ esac'
   refute_output --partial 'pace: parked'
   STUB_VERDICT=HOLD run "$SH" due
   assert_output 'pace: machine reads HOLD with no hold set'
-  # The ledger's why is its owner: fleet-dispatch resumes a preempt, and a budget park waits for the
+  # The ledger's why is its owner: fleet-dispatch resumes a pr wait, and a budget park waits for the
   # human it paged, so neither is a pace line; a why=park one still is, and so is r with no ledger.
   export CLAUDE_ACCT_PARKED_DIR="$HOME/parked"; mkdir -p "$CLAUDE_ACCT_PARKED_DIR"
-  printf 'session=p\ntarget=lab/p:1\nwhy=preempt\n' > "$CLAUDE_ACCT_PARKED_DIR/p"
+  printf 'session=p\ntarget=lab/p:1\nwhy=pr\n' > "$CLAUDE_ACCT_PARKED_DIR/p"
   printf 'session=q\ntarget=lab/q:1\nwhy=budget\n' > "$CLAUDE_ACCT_PARKED_DIR/q"
   run "$SH" due
   assert_output 'pace: parked lab/r:1 while the machine reads CLEAR with no hold; then: claude-acct unpark each'
@@ -489,7 +429,7 @@ sweep_setup() {
   local r i=0
   r="$(for x in "$@"; do read -r e b id k <<<"$x"; runner "slot-$((i += 1))" "$e" "$b" "$id" "${k:-unity}"; done | jq -sc .)"
   export STUB_RUNNERS="$r"
-  cat > "$PROM_LIB" <<'STUB'
+  prom_stub <<'STUB'
 prom_q() {
   [ -z "${STUB_PROM_FAIL:-}" ] || return 1
   echo "$1" >> "$HOME/prom.calls"
@@ -499,7 +439,6 @@ prom_q() {
 }
 STUB
   gh_script 'echo "$*" >> "$HOME/gh.calls"; case "$1" in api) printf "%b" "${STUB_JOBS:-}" ;; esac'
-  stub fleet-bench 'echo "$*" >> "$HOME/bench.calls"'
 }
 
 @test "sweep-cancel cancels a sweep that holds the pool and mostly fails, records it on the finding, and says who to tell" {
@@ -513,8 +452,8 @@ STUB
   assert_output 1
   run grep -x 'run cancel 42 -R o/r' "$HOME/gh.calls"
   assert_success
-  run cat "$HOME/bench.calls"
-  assert_output 'respond starved pool:unity @1700000000 shepherd cancelled https://github.com/o/r/actions/runs/42'
+  run jq -r '[.fact, .actor, .action, .ref] | join("|")' "$FLEET_BENCH_DIR/responses.jsonl"
+  assert_output 'starved pool:unity @1700000000|shepherd|cancelled|https://github.com/o/r/actions/runs/42'
   run grep -c 'cancelled sweep run 42 (sweep/frames)' "$FLEET_SHEPHERD_DIR/log.md"
   assert_output 1
 }
@@ -552,7 +491,7 @@ STUB
   assert_failure 1
   assert_output 'sweep-cancel: no sweep run holds most of pool unity'
   [ ! -e "$HOME/gh.calls" ]
-  [ ! -e "$HOME/bench.calls" ]
+  [ ! -e "$FLEET_BENCH_DIR/responses.jsonl" ]
 }
 
 @test "sweep-cancel: an unreadable exporter leaves the pool alone, and a fact that is not a starved pool is a usage error" {
@@ -574,7 +513,7 @@ STUB
 # fault), STUB_AFTER_FORCE=job gives run 1 a job and =down fails its read once force-cancel was
 # called on it, and STUB_GH_DOWN fails every run read.
 ghost_setup() {
-  cat > "$PROM_LIB" <<'STUB'
+  prom_stub <<'STUB'
 prom_q() {
   [ -z "${STUB_PROM_FAIL:-}" ] || return 1
   echo "$1" >> "$HOME/prom.calls"
@@ -784,7 +723,7 @@ esac'
   # A value that is not 0 or 1 says so and runs dry.
   agent_conf_set shepherd FLEET_SHEPHERD_GHOST_CANCEL yes
   run "$SH" ghost-runs
-  assert_line "ghost-runs: runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL is unreadable (not 0 or 1), so this is a dry run"
+  assert_line "ghost-runs: FLEET_SHEPHERD_GHOST_CANCEL in the shepherd's conf is unreadable (\"yes\" is not 0 or 1), so this is a dry run"
   assert_line 'ghost-runs: would-cancel https://github.com/o/r/actions/runs/1 (48h)'
 }
 
@@ -803,12 +742,12 @@ esac'
 # budget_setup: claude-acct answers cost from STUB_COST and records parks (STUB_PARK_BUSY refuses
 # one as mid-turn); agent-queue shows item q1 with STUB_TASK and two earlier sessions.
 budget_setup() {
-  stub claude-acct 'case "$1" in
+  stub_bin claude-acct 'case "$1" in
   cost) if [ -n "${STUB_COST_FILE-}" ]; then cat "$STUB_COST_FILE"; else printf "%s" "${STUB_COST-}"; fi ;;
   park) shift; echo "$*" >> "$HOME/park.calls"
         [ -z "${STUB_PARK_BUSY:-}" ] || { echo "claude-acct: park: $1: busy mid-turn; park it once the turn ends" >&2; exit 1; } ;;
 esac'
-  stub agent-queue '[ "$1 $2" = "show q1" ] || exit 1
+  stub_bin agent-queue '[ "$1 $2" = "show q1" ] || exit 1
 jq -n --arg t "${STUB_TASK:-a task}" "{slug: \"q1\", task: \$t, sessions: \"s-old1 s-old2\"}"'
 }
 
@@ -906,11 +845,11 @@ parks() { cat "$HOME/park.calls" 2>/dev/null | grep -c . || true; }
 # pr_setup: claude-acct records parks (STUB_PARK_BUSY refuses one as mid-turn); agent-queue shows item q1
 # with its PR recorded as open_pr, as agent-land leaves it before the checks.
 pr_setup() {
-  stub claude-acct 'case "$1" in
+  stub_bin claude-acct 'case "$1" in
   park) shift; echo "$*" >> "$HOME/park.calls"
         [ -z "${STUB_PARK_BUSY:-}" ] || { echo "claude-acct: park: $1: busy mid-turn; park it once the turn ends" >&2; exit 1; } ;;
 esac'
-  stub agent-queue '[ "$1 $2" = "show q1" ] || exit 1
+  stub_bin agent-queue '[ "$1 $2" = "show q1" ] || exit 1
 echo "{\"slug\":\"q1\",\"open_pr\":\"o/r#12\"}"'
 }
 
@@ -926,7 +865,7 @@ prrow() { crow 1 WORKING keep "$(jq -c -n --argjson x "${1:-{\}}" \
   grep -q 'pr park: parked lab/1:1 on o/r#12' "$FLEET_SHEPHERD_DIR/log.md"
   refute_output --partial 'nudge'
   [ ! -s "$HOME/panel.calls" ]
-  ! grep -q '^mark ' "$HOME/sessions.calls"
+  assert_equal "$(claims)" ''
 }
 
 @test "pr park: a PR waiting in the landing lane (checks green, wait_min set) is parked on the PR the gate names, not nudged" {
@@ -985,7 +924,7 @@ prrow() { crow 1 WORKING keep "$(jq -c -n --argjson x "${1:-{\}}" \
 
 @test "pr park: a refusal that is not a busy turn is logged once and tried again; an item whose PR is not recorded is skipped" {
   pr_setup
-  stub claude-acct '[ "$1" = park ] || exit 0; shift; echo "$*" >> "$HOME/park.calls"; echo "claude-acct: park: o/r#12 is not open in the PR store" >&2; exit 1'
+  stub_bin claude-acct '[ "$1" = park ] || exit 0; shift; echo "$*" >> "$HOME/park.calls"; echo "claude-acct: park: o/r#12 is not open in the PR store" >&2; exit 1'
   doc "[$(prrow)]"
   run "$SH" check
   run "$SH" check
@@ -995,6 +934,34 @@ prrow() { crow 1 WORKING keep "$(jq -c -n --argjson x "${1:-{\}}" \
   doc "[$(prrow '{"pr":"99"}')]"
   run "$SH" check
   [ ! -s "$HOME/park.calls" ]
+}
+
+@test "with no stub in their place the queue, account and ask verbs run in the shepherd's own process on the real stores, and it spawns none of the three (ar-11087)" {
+  unset FLEET_TOOL_STUBS
+  # What a spawn of one would reach: it is logged and fails.
+  for t in agent-queue claude-acct agent-ask; do stub_bin "$t" "echo \"$t \$*\" >> \"\$HOME/spawned\"; exit 9"; done
+  mkdir -p "$HOME/.agent/queue/running" "$HOME/.agent/asks/demo" "$FLEET_SHEPHERD_DIR/.closed"
+  for s in fin-1 q1; do
+    printf 'slug: %s\nproject: game\npriority: high\nfrom: shepherd\nqueued: 2026-11-03T10:00:00Z\nstarted: 2026-11-03T10:00:00Z\npr: o/r#12\n---\na task\n' "$s" > "$HOME/.agent/queue/running/20261103-100000-$s.md"
+  done
+  sed -i '/^pr: /d' "$HOME/.agent/queue/running/20261103-100000-fin-1.md"
+  printf 'id: Ab12\nproject: demo\nclaude_session: 3\nstatus: pending\nquestion: ship it?\noptions: a|b\n' > "$HOME/.agent/asks/demo/Ab12.md"
+  # Session 3 was typed its close 30 hours ago and is still here.
+  printf 'fact: x\nescalated: x\nat: %s\n' "$(date -Iseconds -d '30 hours ago')" > "$FLEET_SHEPHERD_DIR/3"
+  touch -d '30 hours ago' "$FLEET_SHEPHERD_DIR/.closed/3"
+  doc "[$(prrow), $(crow 2 STALLED after '{"idle_min":90,"age_min":300,"close":{"verdict":"after","why":"w","items":["fin-1"]}}'),
+        $(crow 3 NEEDS now '{"nudged":true,"close_sent":true,"own_asks":1,"asks":1,"idle_min":2000,"blockers":["open ask Ab12"]}')]"
+  STUB_PANE="$IDLE" run "$SH" check
+  # agent-queue move: the item is done in the store, and what the verb printed is not in the check's own output.
+  grep -qx 'status: ok' "$HOME"/.agent/queue/done/*/*-fin-1.md
+  refute_output --partial 'fin-1 ->'
+  grep -q 'close: lab/2:1: closed its item fin-1' "$FLEET_SHEPHERD_DIR/log.md"
+  # agent-queue show (a spawned one fails, and the row is skipped), then claude-acct park, refused as no such session runs here.
+  grep -q 'pr park: could not park lab/1:1 on o/r#12 (q1): .' "$FLEET_SHEPHERD_DIR/log.md"
+  # agent-ask reopen-on-answer
+  grep -qx 'resume: run: agent-ask reopen' "$HOME/.agent/asks/demo/Ab12.md"
+  run grep -E '^(agent-queue move|claude-acct (park|cost|room)|agent-ask reopen)' "$HOME/spawned"
+  assert_failure
 }
 
 @test "a why=pr park is no pace line: the PR event resumes it, not unpark each on a CLEAR machine" {

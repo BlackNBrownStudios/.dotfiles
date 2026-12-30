@@ -18,3 +18,8 @@ setup() {
   run grep -nE '^\s*local\b.*\b(path|status|argv)\b' "$BATS_TEST_TMPDIR/bad.sh"
   [ "$status" -eq 0 ]
 }
+
+@test "prom.sh reads no store through kubectl" {
+  run grep -n 'kubectl' "$ROOT/.local/lib/prom.sh"
+  [ "$status" -eq 1 ]
+}

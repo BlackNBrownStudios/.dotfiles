@@ -1,0 +1,25 @@
+# refs<TAB>heads<TAB>remote<TAB>override<TAB>ref<TAB>branch; `-` is the empty argument or the no-answer.
+# refs: the remote-tracking refs the repo holds (remote/branch, comma-separated); heads: each remote's HEAD
+# symref (remote=remote/branch); remote: MERGE_PROOF_REMOTE; override: MERGE_PROOF_BRANCH. Read by
+# tests/unit/agent_merge_proof_parity.bats (merge_proof_ref and merge_proof_branch in agent-merge-proof.sh)
+# and by the agent-core crate's cargo test (merge_proof::merge_proof_ref and merge_proof_branch), so the
+# shell and Rust answers cannot diverge.
+origin/develop,origin/main	origin=origin/main	-	-	origin/main	main
+origin/develop,origin/main	-	-	-	origin/develop	develop
+origin/main,origin/master	-	-	-	origin/main	main
+origin/master	-	-	-	origin/master	master
+origin/main	-	-	-	origin/main	main
+origin/main	origin=origin/trunk	-	-	origin/main	main
+origin/trunk,origin/main	origin=origin/trunk	-	-	origin/trunk	trunk
+origin/develop,origin/master	origin=origin/master	-	-	origin/master	master
+origin/develop	origin=origin/develop	-	-	origin/develop	develop
+forgejo/master,origin/main	origin=forgejo/master	-	-	forgejo/master	master
+-	-	-	-	-	-
+forgejo/main	-	-	-	-	-
+origin/trunk	origin=origin/trunk	forgejo	-	-	-
+forgejo/master,origin/main	-	forgejo	-	forgejo/master	master
+origin/main,forgejo/develop	-	forgejo	-	forgejo/develop	develop
+forgejo/trunk,forgejo/main	forgejo=forgejo/trunk	forgejo	-	forgejo/trunk	trunk
+origin/main	-	-	release	origin/release	release
+origin/main	origin=origin/main	forgejo	release	forgejo/release	release
+origin/release/2,origin/main	origin=origin/release/2	-	-	origin/release/2	release/2

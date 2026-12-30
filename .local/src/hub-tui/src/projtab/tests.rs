@@ -55,7 +55,6 @@ pub fn fixture() -> Projects {
         cards: vec![card("garden", 3, 1), card("demo", 0, 2)],
         unlinked: vec![Shown::note("dotfiles: fix the hook")],
         errors: vec![],
-        board_open: Some(4),
         board_7d: None,
         ..Default::default()
     }
@@ -80,8 +79,7 @@ fn a_page() -> Page {
                 percent: Some(25),
                 epics: vec![hub_core::page::EpicLine {
                     id: "gm-1".into(),
-                    line: Shown::note("Menus 25% [rows] brief yes plan 1 of 3 rows 2 of 4 behind"),
-                    behind: true,
+                    line: Shown::note("Menus 25% [rows] brief yes plan 1 of 3 rows 2 of 4"),
                 }],
                 closed: "+1 closed, 1 verified".into(),
                 wave: None,
@@ -124,7 +122,7 @@ fn a_page() -> Page {
     }
 }
 
-fn draw(c: &Card, pg: Option<&Page>, pv: &ProjView) -> Vec<String> {
+pub(super) fn draw(c: &Card, pg: Option<&Page>, pv: &ProjView) -> Vec<String> {
     open_lines(c, pg, None, None, pv, Palette { no_color: true }, 200)
         .0
         .iter()
@@ -137,7 +135,7 @@ fn draw(c: &Card, pg: Option<&Page>, pv: &ProjView) -> Vec<String> {
 fn in_flight_carries_the_board_and_epic_counts_once_the_feed_joined_them() {
     let pr = fixture();
     let mut pg = a_page();
-    pg.build.rows = vec![deliverable("garden", "gm-1", "Menus", "ui", "behind")];
+    pg.build.rows = vec![deliverable("garden", "gm-1", "Menus", "ui", "rows")];
     let mut tiered = pr.cards[0].clone();
     tiered.agent_tiers = Some(hub_core::tasks::Tiers {
         words: Some(Shown::note(
@@ -156,7 +154,7 @@ fn in_flight_carries_the_board_and_epic_counts_once_the_feed_joined_them() {
 fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first() {
     let pr = fixture();
     let mut pg = a_page();
-    pg.build.rows = vec![deliverable("garden", "gm-1", "Menus", "ui", "behind")];
+    pg.build.rows = vec![deliverable("garden", "gm-1", "Menus", "ui", "rows")];
     let pv = ProjView::default();
     let l = draw(&pr.cards[0], Some(&pg), &pv);
     assert_eq!(l[0], "Projects > garden  on track  personal, alpha");
@@ -167,7 +165,7 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
     // An untyped project has no department tabs, so its strip has no break.
     assert_eq!(
             l[7],
-            "[Overview 1] Sprint  Board  Deliverables  Releases  Stage  Activity  Knowledge   <- -> switch"
+            "[Overview 1] Sprint  Board  Deliverables  Releases  Changelog  Stage  Activity  Knowledge   <- -> switch"
         );
     let body = l[9..].join("\n");
     assert!(
@@ -264,14 +262,14 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
     }];
     let l = draw(&c, None, &pv);
     assert_eq!(l[3], "  epics    v0.3.0: 2 open epics, 5 of 20 points done");
-    assert!(l[1].ends_with("; no target"), "{l:?}");
+    assert!(l[1].ends_with(", no target"), "{l:?}");
 }
 
 #[test]
 fn each_inner_tab_draws_its_own_part_and_rows_leaves_the_body_to_the_rows() {
     let pr = fixture();
     let mut pg = a_page();
-    pg.build.rows = vec![deliverable("garden", "gm-1", "Menus", "ui", "behind")];
+    pg.build.rows = vec![deliverable("garden", "gm-1", "Menus", "ui", "rows")];
     let at = |inner| {
         draw(
             &pr.cards[0],
@@ -346,7 +344,7 @@ fn knowledge_lists_the_projects_docs_asks_and_queue_and_says_so_when_unread() {
                 "cadence": {"target_days": 14, "measured_days": 16, "cuts": 8, "due_on": "2026-12-02"},
                 "tracker": {"system": "github", "urls": ["https://example.test/garden"]},
                 "lab": {"docs": [{"path": "docs/briefs/menu.md", "title": "Menu brief", "modified": "2026-11-01"}]},
-                "repo": {"repo": "garden", "docs": [], "adrs": [{"path": "docs/adr/0001.md", "title": "Use SQLite"}], "changelog_head": ["## 0.1.0"]},
+                "repo": {"repo": "garden", "docs": [], "adrs": [{"path": "docs/adr/0001.md", "title": "Use SQLite"}]},
                 "agent": {"plans": [{"path": "garden/plan.md", "title": "Plan"}], "lessons": {"path": "garden.md", "count": 3}},
                 "knowledge": [{"path": "projects/garden.md", "title": "Garden", "why": "frontmatter"}]
             }))
@@ -382,11 +380,11 @@ fn left_right_step_the_inner_tabs_and_enter_walks_overview_to_deliverables_to_ro
     let pr = fixture();
     let mut pg = a_page();
     pg.build.rows = vec![
-        deliverable("garden", "gm-1", "Menus", "ui", "behind"),
+        deliverable("garden", "gm-1", "Menus", "ui", "rows"),
         deliverable("garden", "gm-2", "Pipelines", "ci", ""),
     ];
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
-    pv.open(&mut tv, Some(&pr.cards[0]));
+    pv.open(&mut tv, &pr.cards[0]);
     assert_eq!(pv.inner, OVERVIEW);
     assert!(
         !pv.rows_shown(&tv),
@@ -445,7 +443,7 @@ fn left_right_step_the_inner_tabs_and_enter_walks_overview_to_deliverables_to_ro
     assert!(pv.page_key(&mut tv, k(KeyCode::Char('F')), Some(&pg), None, 10));
     assert!(pv.needs);
     assert!(!pv.page_key(&mut tv, k(KeyCode::Char('F')), None, None, 10));
-    pv.open(&mut tv, Some(&pr.cards[1]));
+    pv.open(&mut tv, &pr.cards[1]);
     assert_eq!((pv.inner, pv.needs, pv.sys), (OVERVIEW, false, 0));
     pv.go(&mut tv, &pr.cards, "garden/stage");
     assert_eq!(pv.inner, "stage");
@@ -478,7 +476,7 @@ fn releases_draws_the_line_first_and_f_lists_the_legacy_fold() {
     pg.release_tab.legacy_says = Shown::note("1 versions, 1 apps");
     pg.release_tab.line_text = Shown::sub("line from v0.5.0");
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
-    pv.open(&mut tv, Some(&pr.cards[0]));
+    pv.open(&mut tv, &pr.cards[0]);
     pv.go(&mut tv, &pr.cards, "garden/releases");
     assert_eq!(pv.inner, "releases");
     let s = draw(&pr.cards[0], Some(&pg), &pv).join("\n");
@@ -496,7 +494,7 @@ fn releases_draws_the_line_first_and_f_lists_the_legacy_fold() {
     assert!(pv.page_key(&mut tv, k(KeyCode::Char('F')), Some(&pg), None, 10));
     let s = draw(&pr.cards[0], Some(&pg), &pv).join("\n");
     assert!(s.contains("v0.1.0") && s.contains("garden-old") && s.contains("F folds them"));
-    pv.open(&mut tv, Some(&pr.cards[0]));
+    pv.open(&mut tv, &pr.cards[0]);
     assert!(!pv.legacy, "a project opens with its fold shut");
 
     // Nothing legacy: no fold at all.
@@ -516,7 +514,7 @@ fn enter() -> KeyEvent {
 }
 
 #[test]
-fn enter_opens_the_selected_project_a_opens_every_row_and_a_name_opens_its_project() {
+fn enter_opens_the_selected_project_a_search_opens_every_row_and_a_name_opens_its_project() {
     let pr = fixture();
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
     for _ in 0..3 {
@@ -529,9 +527,33 @@ fn enter_opens_the_selected_project_a_opens_every_row_and_a_name_opens_its_proje
     pv.close(&mut tv);
     assert!(!pv.open);
     assert_eq!(pv.table.sel, 1, "back on the row it opened");
-    pv.key(&mut tv, key('a'), &pr.cards, 10);
+    assert!(
+        !pv.key(&mut tv, key('a'), &pr.cards, 10),
+        "every row is Tasks'"
+    );
+    pv.open_rows(&mut tv, "table");
+    assert!(!pv.open, "the bare tab is no search");
+    pv.open_rows(&mut tv, "id:=ar-1");
     assert!(pv.open && tv.project.is_none());
-    assert_eq!(pv.table.sel, 1, "All leaves the selection where it was");
+    assert_eq!(
+        (tv.table.view.state.as_str(), tv.table.view.q.as_str()),
+        ("", "id:=ar-1")
+    );
+    assert_eq!(
+        pv.table.sel, 1,
+        "every row leaves the selection where it was"
+    );
+    pv.open_rows(&mut tv, "Agents");
+    assert_eq!(
+        (tv.table.view.state.as_str(), tv.table.view.q.as_str()),
+        ("agents", "")
+    );
+    pv.open_rows(&mut tv, "water");
+    assert_eq!(
+        (tv.table.view.state.as_str(), tv.table.view.q.as_str()),
+        ("all", "water")
+    );
+    pv.close(&mut tv);
     assert!(!pv.key(&mut tv, key('z'), &pr.cards, 10));
 
     pv.go(&mut tv, &pr.cards, "personal/Garden");
@@ -673,7 +695,7 @@ fn the_list_is_one_row_a_project_and_names_what_no_card_claims() {
     // The strip is on top, nothing counted before its read; the list follows it.
     assert_eq!(
         s[0],
-        "[Projects] Board  Sprints  Deliverables  Coverage  Ladder   <- -> switch"
+        "[Projects] Sprints  Deliverables  Ladder   <- -> switch"
     );
     let s = s[2..].to_vec();
     assert!(
@@ -720,7 +742,7 @@ fn the_list_is_one_row_a_project_and_names_what_no_card_claims() {
     assert!(head.contains("WINDOW"), "{head}");
 }
 
-fn deliverable(project: &str, id: &str, title: &str, system: &str, track: &str) -> Deliverable {
+fn deliverable(project: &str, id: &str, title: &str, system: &str, step: &str) -> Deliverable {
     Deliverable {
         project: project.into(),
         profile: "personal".into(),
@@ -731,24 +753,22 @@ fn deliverable(project: &str, id: &str, title: &str, system: &str, track: &str) 
         total: 19,
         percent: Some(60),
         done_says: Shown::chip("60% 8/19"),
-        chain_step: "rows".into(),
+        left: 11,
+        chain_step: step.into(),
         brief_says: Shown::chip("yes"),
         plan_says: Shown::chip("2/7"),
         plan_share: Some(2.0 / 7.0),
         prs: 3,
-        eta: Some(1),
-        eta_day: "11-13".into(),
-        track: track.into(),
     }
 }
 
 fn delivs() -> Result<Deliverables, String> {
     Ok(Deliverables {
         rows: vec![
-            deliverable("garden", "g-1", "school days", "gameplay", "behind"),
-            deliverable("demo", "d-1", "Lobby", "netcode", "on track"),
+            deliverable("garden", "g-1", "school days", "gameplay", "landed"),
+            deliverable("demo", "d-1", "Lobby", "netcode", "rows"),
         ],
-        says: Shown::note("Deliverables (2 open, 0 ready to verify, 1 on track, 1 behind)"),
+        says: Shown::note("Deliverables (2 open, 1 ready to verify)"),
         coverage_says: Shown::note("Coverage: 4 linked / 9 open rows (44%)"),
         legend: hub_core::deliverables::LEGEND,
         ..Default::default()
@@ -779,25 +799,25 @@ fn deliverables_is_its_own_inner_tab_with_the_webs_words() {
     );
     let s = lines(&l);
     assert_eq!(
-        s[0], " Projects  Board  Sprints [Deliverables 2] Coverage  Ladder   <- -> switch",
+        s[0], " Projects  Sprints [Deliverables 2] Ladder   <- -> switch",
         "{s:?}"
     );
     let s = s[2..].to_vec();
     assert!(
-        s[0].starts_with("Deliverables (2 open, 0 ready to verify, 1 on track, 1 behind)"),
+        s[0].starts_with("Deliverables (2 open, 1 ready to verify)"),
         "{s:?}"
     );
-    assert_eq!(s[1], "all 2  behind 1  on track 1  verify 0");
+    assert_eq!(s[1], "all 2  verify 1");
     assert_eq!(
         s[2].split_whitespace().collect::<Vec<_>>(),
-        ["PROJECT", "EPIC", "SYS", "STEP", "BRIEF", "PLAN", "DONE", "PRS", "ETA", "TRACK"]
+        ["PROJECT", "EPIC", "SYS", "STEP", "BRIEF", "PLAN", "DONE", "PRS", "LEFT"]
     );
     // worst first, the web's cell words: percent, then done/all
     assert_eq!(
         s[3].split_whitespace().collect::<Vec<_>>(),
         [
-            "garden", "school", "days", "gameplay", "rows", "yes", "2/7", "60%", "8/19", "3",
-            "11-13", "behind"
+            "garden", "school", "days", "gameplay", "landed", "yes", "2/7", "60%", "8/19", "3",
+            "11"
         ]
     );
     assert!(
@@ -873,7 +893,7 @@ fn d_gives_the_table_the_keys_and_enter_opens_the_epics_project_on_deliverables(
         d.as_ref().unwrap(),
         20
     ));
-    assert_eq!(pv.dv.view.state, "behind");
+    assert_eq!(pv.dv.view.state, "verify");
     assert!(pv.dkey(
         &mut tv,
         key(KeyCode::Char('x')),
@@ -898,7 +918,7 @@ fn d_gives_the_table_the_keys_and_enter_opens_the_epics_project_on_deliverables(
         (DELIVERABLES, "", 0)
     );
     let mut d10 = d.clone().unwrap();
-    let g10 = deliverable("garden", "g-10", "after g-1", "gameplay", "behind");
+    let g10 = deliverable("garden", "g-10", "after g-1", "gameplay", "landed");
     d10.rows.insert(0, g10);
     pv.close(&mut tv);
     pv.dfocus = true;
@@ -939,7 +959,7 @@ fn d_gives_the_table_the_keys_and_enter_opens_the_epics_project_on_deliverables(
 fn an_epic_whose_project_has_no_card_opens_nothing() {
     let pr = fixture();
     let d: Result<Deliverables, String> = Ok(Deliverables {
-        rows: vec![deliverable("ghost", "x-1", "Lost", "ui", "behind")],
+        rows: vec![deliverable("ghost", "x-1", "Lost", "ui", "rows")],
         ..Default::default()
     });
     let mut tv = TaskView::default();
@@ -967,7 +987,7 @@ fn a_long_table_shows_a_window_that_follows_the_selection() {
                 &format!("g-{i}"),
                 &format!("epic {i:02}"),
                 "ui",
-                "on track",
+                "rows",
             )
         })
         .collect();
@@ -998,20 +1018,20 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
     pr.cards[0].dept_tabs = projects::card_tabs(Some("game"));
     pr.cards[1].dept_tabs = projects::card_tabs(Some("infra"));
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
-    pv.open(&mut tv, Some(&pr.cards[0]));
+    pv.open(&mut tv, &pr.cards[0]);
     assert_eq!(pv.tabs.len(), 9);
     let (l, _) = open_lines(&pr.cards[0], None, None, None, &pv, p, 80);
     let t = lines(&l);
     assert!(t.iter().all(|s| crate::fit::len(s) <= 80), "{t:#?}");
     let s = t.iter().position(|s| s.starts_with("[Overview]")).unwrap();
-    // Departments, the last tab, starts the second line; its chips show only when it is open.
+    // Knowledge and Departments, the last tabs, take the second line; Departments' chips show only when it is open.
     assert_eq!(
         t[s],
-        "[Overview] Sprint  Board  Deliverables  Releases  Stage  Activity  Knowledge "
+        "[Overview] Sprint  Board  Deliverables  Releases  Changelog  Stage  Activity "
     );
-    assert!(t[s + 1].starts_with(" Departments"), "{t:#?}");
+    assert!(t[s + 1].starts_with(" Knowledge  Departments"), "{t:#?}");
     let titles = layout::project_page(&pv.tabs);
-    assert_eq!(titles.len(), 9);
+    assert_eq!(titles.len(), 10);
     assert_eq!(layout::project_depts(&pv.tabs).len(), 9);
     assert!(!t.iter().any(|s| s.contains("Engineering")), "{t:#?}");
 
@@ -1080,7 +1100,7 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
     );
     assert!(!t.iter().any(|s| s.contains("departments")), "{t:#?}");
     // A typed Overview reads Coverage, and until it arrives says so instead of a clean list.
-    assert!(pv.coverage_shown(&tv));
+    assert!(pv.coverage_shown());
     let t = lines(&open_lines(&pr.cards[0], Some(&pg), None, None, &pv, p, 80).0);
     assert!(
         t.iter().any(|s| s.starts_with("NEEDS YOU  nothing")),
@@ -1102,22 +1122,22 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
     );
     // Negative control: Rows does not read Coverage.
     pv.inner = ROWS;
-    assert!(!pv.coverage_shown(&tv));
+    assert!(!pv.coverage_shown());
 
     // An infra project: only engineering and ops; a department word it lacks opens the first chip, as the web does.
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
-    pv.open(&mut tv, Some(&pr.cards[1]));
+    pv.open(&mut tv, &pr.cards[1]);
     assert_eq!(pv.tabs, ["engineering", "ops"]);
     let t = lines(&open_lines(&pr.cards[1], None, None, None, &pv, p, 80).0);
     let s = t.iter().position(|s| s.starts_with("[Overview]")).unwrap();
     assert_eq!(
         t[s..s + 2],
         [
-            "[Overview] Sprint  Board  Deliverables  Releases  Stage  Activity  Knowledge ",
-            " Departments   <- -> switch"
+            "[Overview] Sprint  Board  Deliverables  Releases  Changelog  Stage  Activity ",
+            " Knowledge  Departments   <- -> switch"
         ]
     );
-    assert_eq!(pv.page_tabs().len(), 9);
+    assert_eq!(pv.page_tabs().len(), 10);
     assert_eq!(layout::project_depts(&pv.tabs).len(), 2);
     pv.go(&mut tv, &pr.cards, "demo/legal");
     assert_eq!(
@@ -1181,7 +1201,7 @@ fn the_sprints_tab_lists_every_open_and_queued_window_then_each_projects_last_sc
         sfocus: true,
         ..Default::default()
     };
-    assert_eq!(pv.top(&TaskView::default()), Some(SPRINTS));
+    assert_eq!(pv.top(), Some(SPRINTS));
     let p = Palette { no_color: true };
     let f = windowed();
     let t = lines(&page(&pr, Some(&f), None, None, None, &pv, p, 100).0).join("\n");
@@ -1355,7 +1375,7 @@ fn enter_on_a_window_opens_its_page_with_the_rollup_and_every_row() {
     let pg = past_pg();
     let f = windowed();
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
-    pv.open(&mut tv, Some(&pr.cards[0]));
+    pv.open(&mut tv, &pr.cards[0]);
     tv.project = Some(("personal".into(), "garden".into()));
     pv.inner = SPRINT;
     let k = |c| KeyEvent::from(c);

@@ -49,6 +49,9 @@
 #   ARGSUB     a `$N` in the body. Claude Code replaces it with argument N when the
 #              skill is called with that many arguments, so awk '{print $1}' or
 #              "costs $0" turn into argument text. It has no escape for `$N`.
+#   GHWATCH    a `gh run watch <id>` or `gh pr checks --watch` a skill tells a session to run,
+#              which the gh-workflows deny row refuses.
+#   BARECLAUDE a child started as `~/.local/bin/claude -p`, which has no account token.
 #   ADMIT      an `agent-queue add` example with a concrete --from other than human and
 #              no --running: agent-queue's pull_ok makes it board-only
 #              (exit 5, nothing queued), so the reader is shown a queue item that never
@@ -139,7 +142,7 @@
 #   skill-drift --overrides [--json]
 #                                the skill-usage toggle: the skillOverrides object that keeps
 #                                "name-only" on the skills used in no more than
-#                                SKILL_TOGGLE_MAX_SESSIONS (5) sessions in SKILL_TOGGLE_DAYS (30),
+#                                SKILL_TOGGLE_MAX_SESSIONS (5) sessions in TOGGLE_DAYS (30),
 #                                by any of the six signals, and lists one again past twice that
 #                                (the band stops a skill at the bar flipping nightly), from the settings
 #                                file SKILL_SETTINGS (~/.claude/settings.json). A skill another
@@ -147,8 +150,8 @@
 #                                and never restored for that alone; one used past the bar is restored. A
 #                                `paths:` or disable-model-invocation skill is never toggled,
 #                                nor is an override value other than "name-only".
-#                                Prints the hide and restore lists; --json adds the object. The
-#                                nightly skill-toggle runner opens the PR (agentctl-skill-toggle).
+#                                Prints the hide and restore lists; --json adds the object, which a
+#                                context-trim pass puts in .claude/settings.json by PR.
 #                                Exit 2 when no use is counted at all: no transcripts is not
 #                                "nothing used". Exit 3 when a transcript root does not reach
 #                                back the whole window (claude-recall stats "covered_from" after
@@ -181,10 +184,7 @@
 #                                and the one that wins (higher rank in the agentctl conf's
 #                                instruction-homes.json; equal rank: a session picks).
 #                                Exit 0 with pairs, 2 on an empty corpus or no homes file.
-#                                --check holds the pair count to dup_pairs_max in kpi-thresholds
-#                                (the stored baseline; lower it as pairs are removed): exit 1
-#                                with the pairs listed while the count is over it, 2 when the
-#                                row is missing. --json adds max and over. --file PATH (repeatable)
+#                                --check exits 1 while any pair is left. --file PATH (repeatable)
 #                                keeps the pairs that have a line in one of those files, exit 1 when
 #                                there are any (the edit-time guard's question, and agent-land's
 #                                dups gate over a PR's changed files). A PATH in a worktree of a repo
@@ -202,8 +202,6 @@ set -uo pipefail
 
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
-# shellcheck source=../lib/settings.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"   # settings_kpi_lines: the kpi.* bars under their live settings
 # The functions live in parts by concern; this file keeps the globals, the argument parsing and the modes.
 SD_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/skill-drift/lib"
 # shellcheck source=../src/skill-drift/lib/static.sh
@@ -218,9 +216,9 @@ SD_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/skill-drift/lib"
 AGENTCTL_DIR="${AGENTCTL_CONF:-$HOME/.config/agentctl}"
 COMMANDS="${CLAUDE_COMMANDS:-$HOME/.claude/commands}"
 CLAUDE_MD="${CLAUDE_MD:-$HOME/.claude/CLAUDE.md}"
-STALE_DAYS="${SKILL_STALE_DAYS:-180}"
-USAGE_DAYS="${SKILL_USAGE_DAYS:-90}"
-TOGGLE_DAYS="${SKILL_TOGGLE_DAYS:-30}"
+STALE_DAYS=180
+USAGE_DAYS=90
+TOGGLE_DAYS=30
 # A listed skill used in this many sessions or fewer in TOGGLE_DAYS goes name-only, and a name-only
 # one is listed again past twice it. One audit session reading a SKILL.md is a use, so a bar of 0
 # brought 19 of 35 name-only skills back on 2026-11-08 (about 4.5K chars on every request) for one
@@ -440,7 +438,7 @@ if [ "$MODE" = overrides ]; then
       ($h | split(" ") - [""]) as $h | ($r | split(" ") - [""]) as $r
       | {days: $d, max: $m, hide: $h, restore: $r, skillOverrides: (reduce $h[] as $s (del(.[$r[]]); .[$s] = "name-only"))}' <<<"$cur"
   else
-    echo "skill-toggle over ${TOGGLE_DAYS}d, name-only at $TOGGLE_MAX sessions or fewer, listed past $((TOGGLE_MAX * 2)): hide ${#hide[@]} [${hide[*]}], restore ${#restore[@]} [${restore[*]}]"
+    echo "skill overrides over ${TOGGLE_DAYS}d, name-only at $TOGGLE_MAX sessions or fewer, listed past $((TOGGLE_MAX * 2)): hide ${#hide[@]} [${hide[*]}], restore ${#restore[@]} [${restore[*]}]"
   fi
   exit 0
 fi
@@ -579,13 +577,7 @@ if [ "$MODE" = dups ]; then
   done
   homes="$AGENTCTL_DIR/instruction-homes.json"
   [ -r "$homes" ] || { echo "skill-drift --dups: no $homes - no rank to pick a winner by" >&2; exit 2; }
-  dups_max=""
-  if [ "$DUPS_CHECK" = 1 ]; then
-    thr="${KPI_THRESHOLDS:-$AGENTCTL_DIR/kpi-thresholds}"
-    dups_max=$(settings_kpi_lines "$thr" | sed -n 's/^dup_pairs_max=\([0-9][0-9]*\)$/\1/p' | tail -1)
-    [ -n "$dups_max" ] || { echo "skill-drift --dups --check: no dup_pairs_max=<n> in $thr - nothing to hold the count to" >&2; exit 2; }
-  fi
-  printf '%s\n' "$corpus" | DUPS_MAX="$dups_max" DUPS_ONLY="$dups_only" DUPS_GLOBAL="$dups_global" DUPS_HOMES="$homes" DUPS_JSON="$DOCS_JSON" DUPS_HOME="$HOME" python3 -c '
+  printf '%s\n' "$corpus" | DUPS_CHECK="$DUPS_CHECK" DUPS_ONLY="$dups_only" DUPS_GLOBAL="$dups_global" DUPS_HOMES="$homes" DUPS_JSON="$DOCS_JSON" DUPS_HOME="$HOME" python3 -c '
 import fnmatch, json, os, re, sys
 from collections import Counter, defaultdict
 
@@ -645,7 +637,7 @@ index = defaultdict(list)
 for n, (_, _, _, sh) in enumerate(lines):
     for g in sh: index[g].append(n)
 
-ONLY, MAX = set(filter(None, os.environ.get("DUPS_ONLY", "").split("\n"))), os.environ.get("DUPS_MAX", "")
+ONLY, CHECK = set(filter(None, os.environ.get("DUPS_ONLY", "").split("\n"))), os.environ["DUPS_CHECK"] == "1"
 pairs = []
 for a, (pa, _, _, sa) in enumerate(lines):
     shared = Counter(b for g in sa for b in index[g] if b > a and lines[b][0] != pa)
@@ -669,23 +661,20 @@ if ONLY: items = [i for i in items if ONLY & {os.path.realpath(i[s]["file"].repl
 involved = len({(i[s]["file"], i[s]["line"]) for i in items for s in "ab"})
 by_home = Counter("/".join(sorted((i["a"]["home"], i["b"]["home"]))) for i in items)
 
-over = max(len(items) - int(MAX), 0) if MAX else 0
 if os.environ["DUPS_JSON"] == "1":
     out = {"files": nread, "pairs": len(items), "lines": involved,
            "threshold": THRESHOLD, "by_home": dict(by_home.most_common()), "items": items}
-    if MAX: out.update(max=int(MAX), over=over)
     print(json.dumps(out))
 else:
-    for i in (items if not MAX or over else []):
+    for i in items:
         a, b = i["a"], i["b"]
         print("  %.2f  %s %s:%d  <->  %s %s:%d  winner: %s" % (i["score"], a["home"], a["file"], a["line"], b["home"], b["file"], b["line"], i["winner"]))
         print("        %s" % a["text"][:100])
         print("        %s" % b["text"][:100])
     for k, v in by_home.most_common(): print("  %3d  %s" % (v, k))
     print("skill-drift --dups: %d pair(s), %d line(s) across %d file(s)" % (len(items), involved, nread))
-    if MAX and over: print("skill-drift --dups --check: %d over the baseline of %s (dup_pairs_max): remove the restated line, keep the winning copy" % (over, MAX))
-    elif MAX and len(items) < int(MAX): print("skill-drift --dups --check: %d under the baseline: lower dup_pairs_max to %d" % (int(MAX) - len(items), len(items)))
-sys.exit(1 if (over or (ONLY and items)) else 0)
+    if CHECK and items: print("skill-drift --dups --check: remove each restated line, keep the winning copy")
+sys.exit(1 if items and (CHECK or ONLY) else 0)
 '
   exit "${PIPESTATUS[1]}"
 fi
@@ -839,3 +828,4 @@ for f in "${FINDINGS[@]}"; do
 done
 grep -v '^#' "$FIXES"
 exit 1
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: notes

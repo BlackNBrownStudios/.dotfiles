@@ -1,0 +1,205 @@
+//! The model-call step the two passes share: render a template, run `INBOX_TRIAGE_CMD` over it
+//! from an empty directory (so no repo's Stop hook answers in place of the model), and read the
+//! answer block back.
+
+use super::{Pass, CALLS_RC_CAPPED, NAME};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const START: &str = "INBOX-TRIAGE-START";
+const END: &str = "INBOX-TRIAGE-END";
+
+/// Model text as one printable ASCII line of at most `width` characters, punctuation folded
+/// rather than dropped (`md_ascii`, then every other byte outside space..~ removed).
+pub(super) fn clean(s: &str, width: usize) -> String {
+    let s = s.replace('\u{2014}', " - ").replace('\u{2026}', "...");
+    let s = s.replace('\u{2192}', "->").replace('\u{2190}', "<-");
+    let fold = |c: char| match c {
+        '\u{2013}' | '\u{2022}' | '\u{b7}' => Some('-'),
+        '\u{2018}' | '\u{2019}' => Some('\''),
+        '\u{201c}' | '\u{201d}' => Some('"'),
+        '\u{a0}' => Some(' '),
+        ' '..='~' => Some(c),
+        _ => None,
+    };
+    s.chars().filter_map(fold).take(width).collect()
+}
+
+/// The lines between each `INBOX-TRIAGE-START` and the `INBOX-TRIAGE-END` after it (or the end
+/// of the output); None when there is no start line.
+pub(super) fn answer_lines(out: &str) -> Option<Vec<&str>> {
+    let mut inside = false;
+    let keep = |l: &&str| match *l {
+        START | END => {
+            inside = *l == START;
+            false
+        }
+        _ => inside,
+    };
+    let lines = out.lines().filter(keep).collect();
+    out.lines().any(|l| l == START).then_some(lines)
+}
+
+/// A JSON field as text the way jq's `(. // "") | tostring` reads it: null and false are empty.
+pub(super) fn jstr(v: Option<&Value>) -> String {
+    match v {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => String::new(),
+        Some(Value::String(s)) => s.clone(),
+        Some(o) => o.to_string(),
+    }
+}
+
+/// The answer object of one line: `{"n": <number>, ...}`, else None. The row number is floored.
+pub(super) fn answer_object(line: &str) -> Option<(i64, Value)> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    let n = v.as_object()?.get("n")?.as_f64()?.floor() as i64;
+    Some((n, v))
+}
+
+/// The first valid answer to each of `rows` rows as (row index, object); a row with none is left.
+pub(super) fn answered(lines: &[String], rows: usize) -> Vec<(usize, Value)> {
+    let mut seen = vec![false; rows];
+    let mut keep = |(n, v): (i64, Value)| {
+        let i = usize::try_from(n - 1).ok().filter(|i| *i < rows)?;
+        (!std::mem::replace(&mut seen[i], true)).then_some((i, v))
+    };
+    lines
+        .iter()
+        .filter_map(|l| answer_object(l))
+        .filter_map(&mut keep)
+        .collect()
+}
+
+/// The numbered rows a model reads: `n. [id] text`, each cut to 300 characters.
+pub(super) fn numbered(i: usize, id: &str, note: &str, text: &str) -> String {
+    format!("{}. [{id}] {note}{text}", i + 1)
+        .chars()
+        .take(300)
+        .collect()
+}
+
+impl Pass {
+    /// One model call over `items` rows: `template` (a file in the prompts directory) filled
+    /// from `vars`, its answer lines back. Err is the call's exit code: the per-call cap, a
+    /// budget stop, or 1 for any other failure (the reason said and recorded). A call stopped at
+    /// the cap halves the next batch and a clean one lets it grow.
+    pub(super) fn ask(
+        &mut self,
+        template: &str,
+        vars: &[(&str, &str)],
+        items: usize,
+        label: &str,
+    ) -> Result<Vec<String>, i32> {
+        let file = self.prompts.join(template);
+        let val = |n: &str| {
+            vars.iter()
+                .find(|(k, _)| *k == n)
+                .map(|(_, v)| v.as_bytes())
+        };
+        let prompt = fleet::prompt::render(&file, val).map_err(|e| {
+            self.fail(&format!(
+                "{label}: its prompt {} did not render: {e}",
+                file.display()
+            ))
+        })?;
+        let (rc, out, err) = self.call(&file, &prompt);
+        err.lines().take(20).for_each(|l| eprintln!("{l}"));
+        let n = items as i64;
+        match rc {
+            0 => fleet::budget::batch_note(&self.env, NAME, false, n),
+            CALLS_RC_CAPPED => {
+                fleet::budget::batch_note(&self.env, NAME, true, n);
+                let next = fleet::budget::batch(&self.env, NAME, self.max);
+                self.fail(&format!("{label}: the call stopped at its per-call cap with {items} items; the next carries {next}"));
+                return Err(rc);
+            }
+            fleet::EX_TEMPFAIL => {
+                self.budget_stop = true;
+                self.fail(&format!("{label}: stopped at its budget"));
+                return Err(rc);
+            }
+            _ => {
+                let first = out
+                    .lines()
+                    .chain(err.lines())
+                    .find(|l| !l.trim().is_empty());
+                let first = clean(first.unwrap_or("no output"), 120);
+                return Err(self.fail(&format!("{label}: model call failed: {first}")));
+            }
+        }
+        match answer_lines(&out) {
+            Some(l) => Ok(l.into_iter().map(String::from).collect()),
+            None => Err(self.fail(&format!("{label}: model returned no answer block"))),
+        }
+    }
+
+    /// Run the command over `prompt` (a file on its stdin) from a scratch directory: (exit, stdout, stderr).
+    fn call(&self, template: &Path, prompt: &[u8]) -> (i32, String, String) {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let base = std::env::var_os("SCRATCH").map_or_else(std::env::temp_dir, PathBuf::from);
+        let wd = base.join(format!("{NAME}-call-{}-{n}", std::process::id()));
+        let stdin = std::fs::create_dir_all(&wd)
+            .and_then(|()| std::fs::write(wd.join("prompt"), [prompt, b"\n"].concat()))
+            .and_then(|()| std::fs::File::open(wd.join("prompt")));
+        let out = stdin.and_then(|f| {
+            Command::new(&self.cmd[0])
+                .args(&self.cmd[1..])
+                .args([
+                    "--rendered-prompt".as_ref(),
+                    template.as_os_str(),
+                    "-p".as_ref(),
+                ])
+                .current_dir(&wd)
+                .stdin(f)
+                .output()
+        });
+        let _ = std::fs::remove_dir_all(&wd);
+        match out {
+            Ok(o) => (
+                o.status.code().unwrap_or(1),
+                String::from_utf8_lossy(&o.stdout).into_owned(),
+                String::from_utf8_lossy(&o.stderr).into_owned(),
+            ),
+            Err(e) => (127, String::new(), format!("{}: {e}", self.cmd[0])),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_folds_punctuation_and_cuts_to_the_width() {
+        assert_eq!(clean("a \u{2014} b\u{2026} \u{e9}x", 100), "a  -  b... x");
+        assert_eq!(clean("abcdef", 3), "abc");
+        assert_eq!(clean("two\nlines\ttab", 100), "twolinestab");
+    }
+
+    #[test]
+    fn answer_lines_reads_each_block_and_none_without_a_start() {
+        let out = "chatter\nINBOX-TRIAGE-START\n{\"n\":1}\nINBOX-TRIAGE-END\nmore\nINBOX-TRIAGE-START\n{\"n\":2}\n";
+        assert_eq!(answer_lines(out).unwrap(), vec!["{\"n\":1}", "{\"n\":2}"]);
+        assert!(answer_lines("INBOX-TRIAGE-END\nnothing").is_none());
+    }
+
+    #[test]
+    fn answer_object_needs_a_numeric_n_and_floors_it() {
+        assert_eq!(answer_object(r#"{"n": 2.9, "why": "x"}"#).unwrap().0, 2);
+        assert!(answer_object(r#"{"n": "2"}"#).is_none());
+        assert!(answer_object("not json").is_none());
+        assert!(answer_object("[1]").is_none());
+    }
+
+    #[test]
+    fn jstr_reads_null_and_false_as_empty() {
+        let v: Value = serde_json::json!({"a": null, "b": false, "c": "x", "d": 3});
+        assert_eq!(jstr(v.get("a")), "");
+        assert_eq!(jstr(v.get("b")), "");
+        assert_eq!(jstr(v.get("c")), "x");
+        assert_eq!(jstr(v.get("d")), "3");
+        assert_eq!(jstr(v.get("e")), "");
+    }
+}

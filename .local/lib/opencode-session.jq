@@ -1,5 +1,5 @@
 # opencode-session.jq -- why an opencode run ended (go, nim, ocfree), in codex-rollout.jq's vocabulary
-# (end-reasons.sh). fleet-dispatch's item_oc_end feeds it the session_message rows of the item's session:
+# (end-reasons.sh). fleet-dispatch's item-end (src/dispatch/runend.rs) feeds it the session_message rows of the item's session:
 #   jq -r --argjson timeout_s <launcher timeout, 0 for none> -f opencode-session.jq
 #   rows: {type, time_created, time_updated, finish, etype}, finish and etype from the row's data JSON.
 # The last assistant row decides, from structure only, never text: error.type auth -> refused; rate-limit,

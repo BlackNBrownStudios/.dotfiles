@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # project-stage-check, --file and the shipped stages.md: the rollup row, its gaps and the stage rows it ships.
 # One of the tests/integ/project_stage_check/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 61 (estimated by test share of the old project_stage_check.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -59,7 +58,7 @@ wrap_notes() {
 # only Requirements row of the test's doc.
 real_row() {
   local row
-  row="$(grep -F "| $1" "$REPO_ROOT/.local/src/docs/stages.md" | head -1)"
+  row="$(grep -F "| $1" "$REPO_ROOT/.local/src/docs/stages.md" | awk 'NR<=1')"
   [ -n "$row" ] || { echo "no row: $1" >&2; return 1; }
   { printf '# Stages\n\n## Requirements\n\n| Stage | Applies | Requirement | Check | Dept |\n|---|---|---|---|---|\n%s\n\n' "$row"; real_depts; } > "$STAGES_DOC"
 }

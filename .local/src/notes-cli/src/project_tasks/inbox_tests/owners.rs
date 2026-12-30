@@ -2,7 +2,6 @@
 //! (exit 3) while a live queue item owns either, and files when none does or the queue cannot say.
 
 use super::*;
-use std::os::unix::fs::PermissionsExt;
 
 /// A stand-in agent-queue that writes the argv it was asked with to `asked` in the vault and
 /// exits `rc`: 3 says item `fix-item` owns the first thing asked about, 0 that nothing does.
@@ -13,8 +12,7 @@ fn queue(v: &Vault, rc: i32) -> String {
         "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n[ {rc} = 3 ] && printf '%s\\tfix-item\\trunning\\t\\n' \"$3\"\nexit {rc}\n",
         asked.display()
     );
-    fs::write(&bin, script).unwrap();
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::exec_stub::write_exec(&bin, &script);
     bin.to_string_lossy().into_owned()
 }
 

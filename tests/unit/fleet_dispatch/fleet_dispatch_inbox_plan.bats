@@ -3,7 +3,6 @@
 # `agent-queue add --plan` item in the pass that sees it, a one-phase shaping plan in the project's directory of the plans store;
 # a line that already has one gets none, and a person's own #plan line (no #from/, no #go) is theirs to review.
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 13 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -40,7 +39,7 @@ switches() {
   grep -qF "agent-queue add --plan $HOME/.agent/plans/game/$s2.md " "$NOTES_FIXTURE/calls.log"
   # the plan: the line, the Inbox read and written under the project's profile, and a Phases checklist agent-queue reads
   grep -qxF 'Line: rework the save system #size/l #of/gm-9' "$HOME/.agent/plans/game/$s1.md"
-  grep -qF '`notes --profile work ptask game file --skip ' "$HOME/.agent/plans/game/$s1.md"
+  grep -qF '`notes --profile work ptask game inbox drop ' "$HOME/.agent/plans/game/$s1.md"
   grep -qxF -- '- [ ] P1 check(inbox-shape): shape the game Inbox line into a plan of S or M phases and queue it #size/s' "$HOME/.agent/plans/game/$s1.md"
   # its close is one agent-queue takes: move to done refuses with no --status (ar-8832)
   grep -qF 'close this item with `agent-queue move "$AGENT_QUEUE_ITEM" done --status ok`.' "$HOME/.agent/plans/game/$s1.md"
@@ -69,19 +68,19 @@ switches() {
   assert_output 1
 }
 
-@test "inbox plan: an add agent-queue refuses leaves no plan and is tried next pass; DISPATCH_EXIT_MAX caps the adds; switches it cannot read read no Inbox (plan mighty-dawn P17)" {
+@test "inbox plan: an add agent-queue refuses leaves no plan and is tried next pass, and one pass adds every line; switches it cannot read read no Inbox (plan mighty-dawn P17)" {
   items
   printf '%s\n' '- one big thing #size/l' '- two big thing #size/xl' > "$NOTES_FIXTURE/inbox.game"
   local s1; s1=$(key game 'one big thing')
   echo 2 > "$NOTES_FIXTURE/add.rc"
-  DISPATCH_EXIT_MAX=1 run inbox_plan_items
+  run inbox_plan_items
   assert_success
-  assert_equal "$(grep -c '^agent-queue add ' "$NOTES_FIXTURE/calls.log")" 1
+  assert_equal "$(grep -c '^agent-queue add ' "$NOTES_FIXTURE/calls.log")" 2
   [ ! -e "$HOME/.agent/plans/game/$s1.md" ]
   rm "$NOTES_FIXTURE/add.rc"
-  DISPATCH_EXIT_MAX=0 run inbox_plan_items
+  run inbox_plan_items
   assert_equal "$(grep -c "^agent-queue add --plan $HOME/.agent/plans/game/$s1.md " "$NOTES_FIXTURE/calls.log")" 2
-  assert_equal "$(grep -c '^agent-queue add ' "$NOTES_FIXTURE/calls.log")" 3
+  assert_equal "$(grep -c '^agent-queue add ' "$NOTES_FIXTURE/calls.log")" 4
   [ -f "$HOME/.agent/plans/game/$s1.md" ]
   # the switch read fails: nothing is read, never every Inbox
   : > "$NOTES_FIXTURE/calls.log"

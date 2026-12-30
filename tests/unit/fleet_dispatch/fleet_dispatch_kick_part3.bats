@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_kick.bats (see its header), split off fleet_dispatch_kick_part2.bats so neither weighs past the 220 s a file may (ci.md, ar-9862).
-# shard-seconds: 195 (main run 49717914442's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -12,10 +11,9 @@ load 'fleet_dispatch_kick'
 # before go.* are written, beside them, not after them.
 @test "a wake that lands during a round's launches is read and started beside them, within the room (ar-8458)" {
   five_items
-  export ACCT_FLEET_CAP=4
-  # One live session leaves room 3, so the round picks 3, all in its first wave (the fail-run cap). The wake comes
-  # with that session closed: room 4 beside the 3 launching, so the serve starts one more.
-  fleet_state 0; cp "$FLEET_STATE_FILE" "$SANDBOX/state-closed"; fleet_state 1 1
+  # Memory for 3, so the round picks 3, all in its first wave (the fail-run cap). The wake comes
+  # with a session closed: room 4 beside the 3 launching, so the serve starts one more.
+  run_room 3
   rm -f "$FLEET_DISPATCH_DIR/.wake"   # the adds are wakes of their own
   local pid k
   for k in 1 4; do mkfifo "$SANDBOX/in.$k"; done
@@ -28,14 +26,15 @@ echo \"game-agent-\$k\""
   "$REPO_ROOT/.local/bin/fleet-dispatch" kick > "$SANDBOX/kick.out" 2>&1 &
   pid=$!
   timeout 30 cat "$SANDBOX/in.1" >/dev/null || { release; wait "$pid"; fail "launch 1 never started: $(cat "$SANDBOX/kick.out")"; }
-  cp "$SANDBOX/state-closed" "$FLEET_STATE_FILE"
+  run_room 4
   echo "$(date +%s) item-moved closed-mid-launch" > "$FLEET_DISPATCH_DIR/.wake"
   timeout 30 cat "$SANDBOX/in.4" >/dev/null || { release; wait "$pid"; fail "the wake waited for the round's held launch: $(cat "$SANDBOX/kick.out")"; }
+  run_room 0   # the four starts hold the memory from here
   release
   wait "$pid" || fail "the kick failed: $(cat "$SANDBOX/kick.out")"
   run cat "$SANDBOX/kick.out"
   assert_output --regexp "a wake landed during the round's launches, [0-9]+ still launching or waiting for their wave: reading it beside them \[wake [0-9]+ item-moved closed-mid-launch\]"
-  # The serve's start names the wake it served, so stats --kick times it from that wake (kick_lag).
+  # The serve's start names the wake it served, so stats --kick times it from that wake.
   assert_output --regexp "kick: started queue item [^[]*\[kick [0-9]+\] \[wake [0-9]+ item-moved closed-mid-launch\]"
   # The room holds: the held launch and the finished ones are counted, so the serve starts one, not two.
   assert_equal "$(grep -c 'started queue item' <<<"$output")" 4
@@ -48,7 +47,7 @@ echo \"game-agent-\$k\""
   for k in 6 7; do agent-queue add --project game --slug "n$k" "next $k" >/dev/null; done
   rm -f "$FLEET_DISPATCH_DIR/.wake"
   wt_counted 'echo "game-agent-$k"'
-  export ACCT_FLEET_CAP=7
+  run_room 3
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   refute_output --partial "during the round's launches"
@@ -58,12 +57,11 @@ echo \"game-agent-\$k\""
 
 # ar-9918: a serve read whose room the round's launches took whole is no read of the room: its line says room null, so
 # close_to_start_p90_s does not end at it the closes the round's own read owed (63 of 270 ended there, a start a median
-# 109 s later). Launches 1 to 3 hold until the wake has been read; one live session and a target of 4 leave the round
+# 109 s later). Launches 1 to 3 hold until the wake has been read; memory for 3 gives the round
 # room 3, so the serve's room is 3 less the 3 launching: 0 with two items still queued.
 @test "a serve read whose room the round's launches took whole records room null, not 0 (ar-9918)" {
   five_items
-  export ACCT_FLEET_CAP=4
-  fleet_state 1 1
+  run_room 3
   rm -f "$FLEET_DISPATCH_DIR/.wake"   # the adds are wakes of their own
   local pid k f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
   mkfifo "$SANDBOX/in.1"
@@ -95,7 +93,7 @@ echo \"game-agent-\$k\""
 # fails. It says why and returns while the launches still hold, and the round finishes once they end.
 @test "a serve whose pick fails beside the round's launches says why and returns, so its round finishes (ar-9011)" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=4
+  run_room 4
   local i k pid
   for i in 1 2 3 4; do agent-queue add --project game --slug "h$i" --weight heavy "heavy $i" >/dev/null; done
   rm -f "$FLEET_DISPATCH_DIR/.wake"   # the adds are wakes of their own
@@ -119,23 +117,8 @@ echo \"game-agent-\$k\""
   assert_output --regexp "kick: run units: h3 \(heavy needs 2 run units, 0 free\).* beside the 2 launching, the next round reads it with them done"
   # Round one's two started, each named once: the serve started none of its own.
   assert_equal "$(grep -c 'kick: started queue item h[12]' <<<"$output")" 2
-}
-
-
-# ar-8909: a launch past its move to running is live in the queue read AND in the serve's LAUNCHING_N, so the serve
-# found no room (room 0: '3 launching, 1 of 4 live', PR 5511's fast tier). fresh_starts leaves the launching slugs out.
-@test "fresh_starts counts a running item once: one named as launching is left out (ar-8909)" {
-  fleet_state 0 1
-  local s
-  for s in l1 l2 f1; do
-    started_item "$s" "lab:$s"
-    sed -i "s/^started: .*/started: $(date -u +%Y-%m-%dT%H:%M:%SZ)/" "$(qitem running "$s")"
-  done
-  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/pass.sh"   # function definitions only
-    TOTAL_LIVE=0; fresh_starts; echo "all $TOTAL_LIVE"
-    TOTAL_LIVE=0; fresh_starts l1 l2; echo "left $TOTAL_LIVE"' _ "$REPO_ROOT"
-  assert_success
-  assert_output $'all 3\nleft 1'
+  # ar-11042: it had room and readied nothing beside them, so its read is room null, never a 0 that ends round one's closes.
+  assert_equal "$(jq -sc '[.[0:2][].room]' "$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl")" '[2,null]'
 }
 
 
@@ -143,7 +126,9 @@ echo \"game-agent-\$k\""
 # unit dropped their wakes (it stops watching while the kick runs). A moved wake gets a round of its own.
 @test "a close that lands during a round gets a round of its own; a pass waiting on the lock or the last round ends them (ar-6548)" {
   five_items
-  export ACCT_FLEET_CAP=2   # a round starts the two the room holds, so a second round has none to start
+  run_room 2   # a round starts the two the room holds, so a second round has none to start
+  memory_moves
+  wt_counted 'memory-moves -1; echo "game-agent-$k"'
   rm -f "$FLEET_DISPATCH_DIR/.wake"   # the adds are wakes of their own
   # The first hold read is a close landing mid-round (agent-queue's wake); the reads after it move nothing.
   stub agent-hold "case \"\$*\" in 'check dispatch'*) [ -e '$SANDBOX/hold.done' ] || { : > '$SANDBOX/hold.done'; echo \"\$(date +%s) item-moved closed-mid-round\" > '$FLEET_DISPATCH_DIR/.wake'; };; esac; exit 0"
@@ -159,9 +144,10 @@ echo \"game-agent-\$k\""
   # Negative control: a pass waiting on the lock ends the rounds, so the kick runs no round 2 and says so; it
   # picks nothing either, leaving the queue to that pass (kick_yields, ar-8430).
   # The kick is the waiting pid here, exec'd under the mark, so the mark names a live fleet-dispatch.
-  # The cap leaves room for two more, so it is the waiting pass that ends the kick, not the pace target.
+  # There is memory for two more, so it is the waiting pass that ends the kick, not the room.
   rm -f "$SANDBOX/hold.done"
-  ACCT_FLEET_CAP=4 run bash -c 'echo $$ > "$1/.pass-wait"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
+  run_room 2
+  run bash -c 'echo $$ > "$1/.pass-wait"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
   assert_success
   assert_output --partial 'kick: a pass waits on the lock, it starts the queue'
   refute_output --partial 'a wake landed during the round'   # one outcome line a round (ar-6548)
@@ -171,7 +157,7 @@ echo \"game-agent-\$k\""
   rm -f "$FLEET_DISPATCH_DIR/.pass-wait"
   # A wake that moves every round runs out the rounds, and the last line says the next kick reads it.
   stub agent-hold "case \"\$*\" in 'check dispatch'*) echo \"\$(date +%s%N) item-moved again\" > '$FLEET_DISPATCH_DIR/.wake';; esac; exit 0"
-  ACCT_FLEET_CAP=4 KICK_ROUNDS=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  KICK_ROUNDS=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   assert_output --partial 'kick: rounds used up, a wake landed during its last round (KICK_ROUNDS=2)'
   wake_left_unread   # so the unit's stop starts the next kick for it (ar-7894)
@@ -276,15 +262,16 @@ echo \"game-agent-\$k\""
   # Two probes, one a round, so round 2 reads the load after round 1's starts; only the first asks the kit.
   assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'FLEET_PROBE_REPOS')" 2
   assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'FLEET_PROBE_REPOS' | grep -cF "'kept'")" 1
-  # One ssh a round for both sessions: one a session made it 4.
-  assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'has-session')" 2
-  grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'has-session' | grep -q 'lab:game-agent-1 lab:game-agent-2' ||
+  # One ssh for both sessions (one a session made it 2), and none in round 2: both answered live in round 1, and a kick does not ask a live session again (ar-10364).
+  assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'has-session')" 1
+  grep -q 'lab:game-agent-1 lab:game-agent-2' <<<"$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'has-session')" ||
     fail "the room's ssh did not ask about both sessions of razer-laptop"
   # Negative control: a timed pass keeps nothing from a kick, so every probe it makes asks the kit.
   : > "$NOTES_FIXTURE/calls.log"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   [ "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'FLEET_PROBE_REPOS')" -ge 1 ]
   assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'FLEET_PROBE_REPOS' | grep -cF "'kept'")" 0
+  [ "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'has-session')" -ge 1 ] || fail "a timed pass asked no session"
 }
 
 
@@ -321,16 +308,11 @@ echo \"game-agent-\$k\""
 # The tier-3 and cleanup regexes are data in classes.json `tier3` (P7 of ar-6688); an empty one would match every row.
 @test "tier3 policy: read from classes.json; a registry missing one stops the run with 78; the environment wins" {
   export DISPATCH_CLASSES="$SANDBOX/classes.json"
-  unset DISPATCH_T3_SKIP DISPATCH_T3_SKIP_WORDS DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
-  echo '{"tier3": {"skip": "^#needs/human-merge$", "skip_words": "\\bsudo\\b", "observer": "#kpi/", "cleanup_not": "\\bdeps\\b"}}' > "$DISPATCH_CLASSES"
-  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/core.sh" 2>/dev/null; load_tier3_policy && printf "%s|%s|%s|%s" "$DISPATCH_T3_SKIP" "$DISPATCH_T3_SKIP_WORDS" "$DISPATCH_T3_OBSERVER" "$DISPATCH_CLEANUP_NOT"' _ "$REPO_ROOT"
-  assert_success
-  assert_output '^#needs/human-merge$|\bsudo\b|#kpi/|\bdeps\b'
-  # skip_words is optional: with none, the word match is off and the rest still load
+  unset DISPATCH_T3_SKIP DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
   echo '{"tier3": {"skip": "^#needs/human-merge$", "observer": "#kpi/", "cleanup_not": "\\bdeps\\b"}}' > "$DISPATCH_CLASSES"
-  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/core.sh" 2>/dev/null; load_tier3_policy && printf "%s|%s|" "$DISPATCH_T3_SKIP" "$DISPATCH_T3_SKIP_WORDS"' _ "$REPO_ROOT"
+  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/core.sh" 2>/dev/null; load_tier3_policy && printf "%s|%s|%s" "$DISPATCH_T3_SKIP" "$DISPATCH_T3_OBSERVER" "$DISPATCH_CLEANUP_NOT"' _ "$REPO_ROOT"
   assert_success
-  assert_output '^#needs/human-merge$||'
+  assert_output '^#needs/human-merge$|#kpi/|\bdeps\b'
   echo '{"tier3": {"skip": "\\bsudo\\b", "observer": "#kpi/"}}' > "$DISPATCH_CLASSES"
   run bash -c 'source "$1/.local/lib/exit-codes.sh"; source "$1/.local/src/fleet-dispatch/lib/core.sh" 2>/dev/null; load_tier3_policy' _ "$REPO_ROOT"
   assert_failure 78

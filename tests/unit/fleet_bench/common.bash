@@ -10,23 +10,22 @@ setup() {
   export FLEET_BENCH_DIR="$HOME/.agent/bench"
   export AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"
   export BENCH_LIB_DIR="$REPO_ROOT/.local/lib"
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # fleet-bench reads the queue in its own process: a stub of agent-queue answers there too
   export BENCH_SESSIONS_CMD=sessions-stub   # on PATH: the sandbox path has a space
-  export BENCH_DEFAULT_PHASE_MIN=60
   export TRIAGE_ITEMS_CMD=true TRIAGE_WATCH_STATE="$SANDBOX/no-wc" TRIAGE_PROMOTE_CMD=false TRIAGE_ASK_CMD=false   # nor the real queue, watch state, dispatcher or asks for reds
   export BENCH_BASIS_MIN_N=1   # most fixtures measure one phase; the minimum has its own tests
   export BENCH_PROM_TSV=/dev/null BENCH_MERGES_TSV=/dev/null   # no test here reaches Prometheus or a remote
-  export BENCH_QUEUE_CMD=false   # nor the real dispatch queue
   export BENCH_TRAINEE_CMD=false   # nor the real trainee pool and floor
   export BENCH_PROMOTE_CMD=false   # nor the real promotion verdicts of model-lane score
   export DISPATCH_OFF_PROJECTS=   # nor the real project pages' #dispatch/off tags: no project is off unless a test sets one
-  export BENCH_SOURCES_CMD=false BENCH_HOLDS_CMD="echo {}" BENCH_HARNESSES="$SANDBOX/no-harnesses.json" BENCH_ROOM_CMD=false BENCH_CANARY_LANES="$SANDBOX/no-canary-lanes" BENCH_DISPATCH_CONF="$SANDBOX/no-dispatch.conf"   # nor the real sources, harnesses, lanes or dispatch conf
+  export BENCH_SOURCES_CMD=false BENCH_HOLDS_CMD="echo {}" BENCH_HARNESSES="$SANDBOX/no-harnesses.json" BENCH_ROOM_CMD=false   # nor the real sources, harnesses or lanes
   export BENCH_SKILL_CMD=true   # nor the real runner confs: no dangling SKILL unless a test serves one
   export BENCH_SYSTEMS_CMD=false   # nor the real skill tree: systems_no_skill reads ? unless a test serves one
   export BENCH_DUPS_CMD=false   # nor the real homes: dup_pairs reads ? unless a test serves a count
   export BENCH_BRANCHES_CMD=true   # nor the real clones' branches: none unless a test serves them
   export BENCH_FORGEJO_CMD=true   # nor the real repo list: no Forgejo repo unless a test serves one
   export BENCH_SYNC_CMD=true   # nor the real store syncs: current unless a test serves one behind
-  export BENCH_ITEMS_CMD=true BENCH_QUEUE_SLOTS=3   # nor the real agent queue: empty unless a test serves one
+  export BENCH_ITEMS_CMD=true   # nor the real agent queue: empty unless a test serves one
   export BENCH_GRANT_NAMES_CMD=false BENCH_HOLD_CHECK_CMD=true   # nor the real holds: no session is parked on one unless a test serves it
   export BENCH_NEEDS_CMD='echo {"needs":[],"errors":[]}'   # nor the real hub: no needs unless a test serves them
   export KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
@@ -35,7 +34,6 @@ setup() {
   export BENCH_PROFILE=personal BENCH_LESSONS_CMD=false BENCH_DONE_ITEMS_CMD=false BENCH_BOARD_CMD=false BENCH_BOARD_IDS_CMD=false BENCH_PROJECTS_CMD=false BENCH_HUB_PROJECTS_CMD=false BENCH_DOCTOR_LAST="$SANDBOX/doctor.last" BENCH_STOCK_LAST="$SANDBOX/stock.last" BENCH_INGEST="$SANDBOX/ingest.jsonl"
   export BENCH_STEPS_CMD=false BENCH_MIX_CMD=false   # nor the real chain event log or class mix
   export BENCH_CHURN_MERGES_CMD=false   # nor the real merge log: the churn KPIs read no merges unless a test serves them
-  export BENCH_SETTINGS_CMD=false   # nor the real settings: the promote block reads no low water unless a test serves one
   export BENCH_STOPPED_CMD=false PIPELINE_SNAPSHOT="$SANDBOX/pipeline/pipeline.json" FLEET_LEASE=false   # nor the real dispatch, snapshot or lease (no tick pushes to a peer)
   export BENCH_HEADROOM="$SANDBOX/headroom.json" BENCH_PASSES="$SANDBOX/passes.jsonl" BENCH_INTAKE_DIR="$SANDBOX/inbox-triage"   # nor the real dispatch pass, its record or the intake runner's state
   export BENCH_FLEET_COST_CMD=false BENCH_FLEET_COST_FILE="$SANDBOX/fleet-cost.json" BENCH_HUB_FIGURE_CMD=false   # nor the real estimator or hub
@@ -97,6 +95,8 @@ row() {
 }
 
 # sample_at <offset-seconds>: one sample of whatever $SNAP holds
+# run_findings: one findings evaluation at BENCH_NOW, as each sample makes it (sample.sh's findings_run, sourced: no verb runs it)
+run_findings() { bash -c '. "$1"; findings_run "$(now)"' _ "$SUBJECT_SRC"; }
 sample_at() { BENCH_NOW=$((T0 + $1)) "$SUBJECT" sample; }
 
 outcome() { cat "$AGENTCTL_STATE_DIR/fleet-bench/last-outcome"; }
@@ -107,15 +107,16 @@ rowj() { jq -cn "{session_id: \"a\", target: \"lab/game-agent-1:1\", project: \"
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 
 # need <id> <target or ""> <hours waited> [recommend] [phases left] [question]: one ask row of
-# `hub needs --json`, as hub_core::home::needs scored it
+# `hub needs --json`, as hub_core::home::needs scored it: a text is {role, text}, as display::Shown writes one
 need() {
   # bounded: a test fixture value
   jq -nc --arg id "$1" --arg t "$2" --argjson h "$3" --arg r "${4:-}" --argjson ph "${5:-0}" --arg q "${6:-$1 question}" '
-    {kind: "ask", id: $id, project: "game", text: $q, target: (if $t == "" then null else $t end),
+    def note: {role: "note", text: .};
+    {kind: "ask", id: $id, project: "game", text: ($q | note), target: (if $t == "" then null else $t end),
      since: 0, score: {human: true, session: ($t != ""), phases: $ph, dependents: 0,
      age_min: ($h * 60), value: 0, holds: ([if $t != "" then "session" else empty end,
-       if $ph > 0 then "\($ph) phases" else empty end] | join(", "))}}
-    + (if $r == "" then {} else {recommend: $r} end)'
+       if $ph > 0 then "\($ph) phases" else empty end] | join(", ") | note)}}
+    + (if $r == "" then {} else {recommend: ($r | note)} end)'
 }
 
 # kpi_setup: empty point-in-time sources, a thresholds file, and a `notes` stand-in that
@@ -124,7 +125,8 @@ kpi_setup() {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
   export LEDGER_CONF_DIR="$SANDBOX/confs" LEDGER_SRC="$SANDBOX/src"
   export BENCH_NOW=$T0
-  export BENCH_SO_LIB="$REPO_ROOT/.local/lib/session-outcomes.sh" SO_LESSONS_DIR="$SANDBOX/lessons"
+  export BENCH_SO_LIB="$REPO_ROOT/.local/lib/forge-pr.sh" SO_LESSONS_DIR="$SANDBOX/lessons"
+  export BENCH_LESSONS_CMD="$REPO_ROOT/.local/bin/agentctl-session-outcomes lessons --cached --json" SO_LESSONS_CMD="$REPO_ROOT/.local/bin/lessons"
   mkdir -p "$BENCH_OUTCOMES_DIR/game" "$BENCH_OUTCOMES_DIR/_runner" "$LEDGER_CONF_DIR" "$LEDGER_SRC"
   printf '%s\n' revert_rate_max=0.1 interrupts_per_day_max=0.2 ci_red_per_pr_max=5 > "$KPI_THRESHOLDS"
   BOARD="$SANDBOX/board.tsv"; NLOG="$SANDBOX/notes.log"
@@ -136,7 +138,8 @@ echo "$*" >> "$L"
 if [ "$1" = ptask ] && [ "$3" != --owner ]; then   # a human sheet: home-config's in $B.home, another's in $B.<project>
   H="$B.home"; [ "$2" = home-config ] || H="$B.$2"
   # an add with --cause writes its marker as the agent lane's does; drop, done and edit name a row by id or title prefix
-  case "$3" in list) cat "$H" 2>/dev/null ;;
+  # a row in ## Waiting or aimed at a later release ($H.later) lists only with --all, as notes does
+  case "$3" in list) cat "$H" 2>/dev/null; [ "$4" != --all ] || cat "$H.later" 2>/dev/null || : ;;
     add) k=$(tr '[:upper:]' '[:lower:]' <<<"$4") m= o=; a=("$@")
        for i in "${!a[@]}"; do case ${a[i]} in --cause) m+=" cause:${a[i+1]}" ;; --origin) o=" origin:${a[i+1]}" ;; esac; done
        [ -z "$m" ] || m=" <!-- id:ar-8$(( $(cat "$H" 2>/dev/null | wc -l) + 1 ))$m$o -->"
@@ -150,10 +153,12 @@ if [ "$1" = ptask ] && [ "$3" != --owner ]; then   # a human sheet: home-config'
 fi
 # `notes board --json --id ...`: the rows of $B.feed, the closes the feed holds (improve_closes)
 if [ "$1 $2" = "board --json" ]; then cat "$B.feed" 2>/dev/null || echo '{"rows":[]}'; exit 0; fi
+# `notes outbox list`: the lines of $B.outbox waiting for inbox-triage (improve_waiting)
+if [ "$1 $2" = "outbox list" ]; then cat "$B.outbox" 2>/dev/null; exit 0; fi
 [ "$1 $2 $3 $4" = "ptask agent-runtime --owner agent" ] || exit 9
 set -- "$1" "$2" "$3" "${@:5}"   # the owner as one word, so the verb stays $4
 case "$4" in
-  # rows aimed at a later release ($B.later, with the fifth version column) list only with --all, as notes does
+  # rows in ## Waiting or aimed at a later release ($B.later, with the fifth version column) list only with --all, as notes does
   list) cat "$B"; [ "$5" != --all ] || cat "$B.later" 2>/dev/null || : ;;
   # the row `ptask propose` gives a typed text: its words as given (the cut to the board's 80 is notes-cli's, tested there)
   propose) [ "$5" = -- ] || exit 8; printf '%s\n' "$6" ;;
@@ -234,8 +239,9 @@ kpi_fixture() {
 # and manifest dir
 triage_setup() {
   kpi_setup
-  export TRIAGE_SYSTEMCTL=systemctl-stub TRIAGE_WATCH_STATE="$SANDBOX/wc" TRIAGE_WATCHES="$SANDBOX/watches" TRIAGE_RED_CMD=true TRIAGE_RED_SINCE_FILE="$SANDBOX/red-since"
+  export TRIAGE_SYSTEMCTL=systemctl-stub TRIAGE_WATCH_STATE="$SANDBOX/wc" TRIAGE_WATCHES="$SANDBOX/watches" TRIAGE_RED_CMD=true TRIAGE_RED_SINCE_FILE="$SANDBOX/red-since" TRIAGE_ALERT_SEEN_FILE="$SANDBOX/alert-seen"
   export SENTINEL_QUARANTINE="$SANDBOX/quarantine"   # the store's quarantine dir (sentinel-watch.sh watch_quarantine_dir)
+  export FLEET_LEASE=fleet-lease   # the sandbox stub: a runner's verdict is read under its lane's lease tenure
   mkdir -p "$TRIAGE_WATCH_STATE" "$TRIAGE_WATCHES" "$SENTINEL_QUARANTINE"; : > "$SANDBOX/failed"
   printf '#!/usr/bin/env bash\nF=%q\n' "$SANDBOX/failed" > "$SANDBOX/bin/systemctl-stub"
   cat >> "$SANDBOX/bin/systemctl-stub" <<'SC'
@@ -307,7 +313,7 @@ route() { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${5:--}" >> "$TRIAG
 coverage_setup() {
   export TRIAGE_ROUTES="$SANDBOX/triage-routes" TRIAGE_WATCHES="$SANDBOX/cov-watches" LEDGER_CONF_DIR="$SANDBOX/cov-confs"
   mkdir -p "$TRIAGE_WATCHES" "$LEDGER_CONF_DIR"
-  printf 'name: standing\nexpiry: null\n' > "$TRIAGE_WATCHES/standing.yaml"
+  printf 'name: standing\nexpiry: null\nseverity: high\n' > "$TRIAGE_WATCHES/standing.yaml"   # high: an agent route below high is a coverage line (ar-11757)
   printf 'name: bake\nexpiry: 2026-11-07T00:00:00Z\n' > "$TRIAGE_WATCHES/bake.yaml"
   : > "$LEDGER_CONF_DIR/alpha.conf"
   printf '^check.watch.: standing tripped\talert\t-\tpages\t-\n^fix.runner.: ([a-z-]+) is\tagent\t-\tfix it\t-\n^fix.hold.: ([a-z0-9-]+) went red\tagent\t-\tfix it\t-\n' > "$TRIAGE_ROUTES"
@@ -343,18 +349,26 @@ agent_feed() {
   export BENCH_BOARD_CMD=board-stub
 }
 
+# fixed_bars_inside: dup_pairs and fn_over_cap each counted 0. Their bars are constants (kpi.rs fixed_max), so every
+# `chain --check` grades them, and one left uncounted reads unreadable.
+fixed_bars_inside() {
+  export BENCH_DUPS_CMD='echo {"pairs":0}'
+  printf '# scanned %s night 20261027 on h\na_fn_over_cap=0\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
+}
+
 # chain_fixture: a work chain where every link holds. Two PRs merged this week, each named by an
 # item (the owner's case differs on one); every started agent row has an active item; the one done
 # item's row is closed; the running item has a session; the one agent row in a project with an
 # open epic is filed under it, and that epic still has an open leaf; the doctor passed; no row
-# waits on a split or an urgent start, and the only closed rows past the Done window are
+# waits on a split, and the only closed rows past the Done window are
 # in a project with automation off.
 chain_fixture() {
   kpi_setup
+  fixed_bars_inside
   mkdir -p "$FLEET_BENCH_DIR"
-  printf '%s\n' ledger_coverage_min=0.95 untracked_merged_prs_max=0 board_orphan_started_max=0 merged_open_rows_max=0 \
-    ownerless_running_max=0 epic_linked_share_min=0.5 landed_unverified_max=0 release_overdue_max=0 version_tag_drift_max=0 doctor_fail_max=0 \
-    orphan_request_rows_max=0 next_up_blocked_max=0 stale_urgent_d_max=3 urgent_per_board_max=5 done_inline_old_max=0 >> "$KPI_THRESHOLDS"
+  printf '%s\n' untracked_merged_prs_max=0 board_orphan_started_max=0 merged_open_rows_max=0 \
+    ownerless_running_max=0 landed_unverified_max=0 release_overdue_max=0 version_tag_drift_max=0 doctor_fail_max=0 \
+    orphan_request_rows_max=0 next_up_blocked_max=0 done_inline_old_max=0 >> "$KPI_THRESHOLDS"
   ci_row '{repo: "O/R", number: 7, session_id: "h1", merged_epoch: ($t - 86400), ci_red: 0}'
   ci_row '{repo: "o/other", number: 9, session_id: "h2", merged_epoch: ($t - 172800), ci_red: 0}'
   ci_row '{repo: "o/r", number: 1, session_id: "h3", merged_epoch: ($t - 864000), ci_red: 0}'
@@ -364,7 +378,7 @@ chain_fixture() {
   item fin done high board:game:g-2 '{"pr":"o/other#9","merged":"abc123","outcome":"landed"}' > "$DONE"
   printf '#!/usr/bin/env bash\necho "$*" >> "%s.calls"\ncat "%s"\n' "$DONE" "$DONE" > "$SANDBOX/bin/done-stub"
   BJSON="$SANDBOX/board.json" PJSON="$SANDBOX/projects.json"
-  jq -cn '{totals: {backlog: 0}, rows: [{project: "game", owner: "agent", state: "doing", id: "g-1", type: "fix", tags: ["of/g-0"]},
+  jq -cn '{totals: {board: {not_started: 0}}, rows: [{project: "game", owner: "agent", state: "doing", id: "g-1", type: "fix", tags: ["of/g-0"]},
                    {project: "game", owner: "human", state: "open", id: "g-0", type: "epic", tags: []},
                    {project: "tools", owner: "human", state: "open", id: "t-0", type: "epic", tags: []},
                    {project: "tools", owner: "agent", state: "open", id: "t-1", type: "fix", tags: ["of/t-0"]}],
@@ -391,8 +405,9 @@ chain_fixture() {
 # and one of another profile.
 pipeline_fixture() {
   kpi_setup
+  fixed_bars_inside
   at() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%SZ; }
-  printf '%s\n' chain_drift_max=0 chain_inbox_drift_max=0 step_age_p90_queued_max=180 step_age_p90_running_max=120 >> "$KPI_THRESHOLDS"
+  printf '%s\n' chain_drift_max=0 >> "$KPI_THRESHOLDS"
   export BENCH_ITEMS_CMD=items-stub BENCH_DONE_ITEMS_CMD=done-stub BENCH_BOARD_CMD=board-stub BENCH_STEPS_CMD=steps-stub
   Q=$(item q1 queued high board:game:g-2 "{\"queued\":\"$(at 7200)\",\"ready\":\"$(at 7200)\"}")
   R=$(item r1 running high human "{\"queued\":\"$(at 10000)\",\"started\":\"$(at 3600)\"}")
@@ -401,7 +416,7 @@ pipeline_fixture() {
   DONE="$SANDBOX/done.jsonl" BJSON="$SANDBOX/board.json" RJSON="$SANDBOX/steps.json"
   { item d1 done high human "{\"finished\":\"$(at 1800)\"}"; item d0 done high human "{\"finished\":\"$(at 90000)\"}"; } > "$DONE"
   jq -cn --arg d "$(date -u -d "@$((T0 - 3 * 86400))" +%F)" '{inbox: {total: 3, outbox: 3, sheets: 0, projects: [], lines: [{source: "outbox", text: "one"}, {source: "outbox", text: "two"}, {source: "outbox", text: "three"}]},
-    totals: {backlog: 2}, rows: [
+    totals: {board: {not_started: 2}}, rows: [
     {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-1", since: $d},
     {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-2", since: $d},
     {profile: "personal", project: "game", owner: "agent", state: "doing", id: "g-3", since: $d},
@@ -424,26 +439,27 @@ pipeline_fixture() {
 A=1793278800
 episode() { jq -r --arg k "$1" 'select("\(.rule) \(.scope)" == $k) | .episode' "$FLEET_BENCH_DIR/findings.jsonl" | sort -un | wc -l; }
 
-stub_prom() {
+stub_prom() { printf '%s\n' "$1" > "$SANDBOX/prom-body"; stub_curl; }
+
+# stub_vm <body>: VictoriaMetrics (vm_q at CC_VM_URL) answers through the same curl, which runs <body>
+# for a vm.test URL and logs its args to vm.log
+stub_vm() { export CC_VM_URL=http://vm.test; printf '%s\n' "$1" > "$SANDBOX/vm-body"; stub_curl; }
+
+# stub_curl: one curl for both stores, so a test can stub Prometheus and VictoriaMetrics apart; a store with
+# no body is down (exit 7)
+stub_curl() {
   unset BENCH_PROM_TSV
+  export CC_PROM_URL=http://prom.test   # the native reader has no placeholder endpoint: unset, it asks nothing
   cat > "$SANDBOX/bin/curl" <<EOF
 #!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$SANDBOX/curl.log"
-$1
+case "\$*" in
+  *http://vm.test/*) printf '%s\n' "\$*" >> "$SANDBOX/vm.log"; body="$SANDBOX/vm-body" ;;
+  *) printf '%s\n' "\$*" >> "$SANDBOX/curl.log"; body="$SANDBOX/prom-body" ;;
+esac
+[ -r "\$body" ] || exit 7
+. "\$body"
 EOF
   chmod +x "$SANDBOX/bin/curl"
-}
-
-# stub_vm <body>: VictoriaMetrics (vm_q) answers through a kubectl that runs <body>, logging its args
-stub_vm() {
-  unset BENCH_PROM_TSV
-  export CC_KUBE_CONTEXT=test CC_VM_SERVICE=monitoring/victoria-metrics:8428
-  cat > "$SANDBOX/bin/kubectl" <<EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$SANDBOX/kubectl.log"
-$1
-EOF
-  chmod +x "$SANDBOX/bin/kubectl"
 }
 
 # sources_fixture: two Claude accounts, Codex and a gateway key; VictoriaMetrics has points for all but
@@ -511,7 +527,7 @@ item() {
 
 # caused <text> <id>: the marker body of a row: its id, and on a keyed text (leading #tags cut, as
 # board_key_rows cuts them) the cause and origin fleet-bench files that key's row with (key_cause of the
-# pass's key, which has no trailing space: runner-rows.sh writes `fix(runner): <name> is`)
+# pass's key, which has no trailing space: the native runner rows write `fix(runner): <name> is`)
 caused() {
   (
     # shellcheck source=../../../.local/lib/board-keys.sh
@@ -521,6 +537,12 @@ caused() {
     [[ $t =~ $BOARD_KEY_ERE ]] && c=$(key_cause "${BASH_REMATCH[1]% }") && c=" cause:$c origin:fleet-bench"
     printf 'id:%s%s\n' "$2" "$c"
   )
+}
+
+# orphan_row [fresh]: an unowned doing row, with an aged sighting unless the test checks the grace.
+orphan_row() {
+  jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  [ "${1:-}" = fresh ] || printf '%s\ngame:g-5\t%s\n' "$T0" "$((T0 - 600))" > "$FLEET_BENCH_DIR/chain.orphans.tsv"
 }
 
 # board_row <state> <text>: an open row on the agent board, as `notes ptask --owner agent list` prints it, with
@@ -563,37 +585,3 @@ use_fixture() {
 # clock <HH:MM> [next]: that moment on the recorded day, or the morning after
 clock() { echo $((A + (10#${1%:*} - 6) * 3600 + 10#${1#*:} * 60 + ${2:+86400}0 / 10)); }
 
-# canary_fixture: the canary's fixed eval set, a repo where greet.sh says "hi" at base and
-# "hello" at merge, the merge adding tests/check.sh as the oracle, and one task naming the two.
-canary_fixture() {
-  CREPO="$SANDBOX/crepo"; export BENCH_CANARY_DIR="$SANDBOX/canary" BENCH_PROJECT_MAP="$SANDBOX/cmap.json"
-  export BENCH_CANARY_CONFIG_REPOS="$CREPO" BENCH_NOW=$T0
-  mkdir -p "$CREPO" "$BENCH_CANARY_DIR"
-  git -C "$CREPO" init -q -b main
-  git -C "$CREPO" -c user.email=t@t -c user.name=t commit -q --allow-empty -m root
-  echo 'echo hi' > "$CREPO/greet.sh"
-  git -C "$CREPO" add greet.sh; git -C "$CREPO" -c user.email=t@t -c user.name=t commit -q -m base
-  CBASE=$(git -C "$CREPO" rev-parse HEAD)
-  mkdir -p "$CREPO/tests"; echo 'echo hello' > "$CREPO/greet.sh"
-  printf '[ "$(sh greet.sh)" = hello ]\n' > "$CREPO/tests/check.sh"
-  git -C "$CREPO" add -A; git -C "$CREPO" -c user.email=t@t -c user.name=t commit -q -m 'merge (#7)'
-  CMERGE=$(git -C "$CREPO" rev-parse HEAD)
-  jq -n --arg r "$CREPO" '{paths: {($r): "game"}}' > "$BENCH_PROJECT_MAP"
-  jq -n --arg b "$CBASE" --arg m "$CMERGE" '{id: "greet", project: "game", pr: "o/r#7", base: $b, merge: $m,
-    task: "fix(greet): say hello", pts: 2, accept: ["greets with hello"], oracle: {paths: ["tests/check.sh"], cmd: ["sh", "tests/check.sh"]}}' \
-    > "$BENCH_CANARY_DIR/greet.json"
-  # The queue: one JSON file per item, so show, add and set can be read back. No real queue.
-  export BENCH_CANARY_QUEUE_CMD=cq-stub CQ="$SANDBOX/cq"; mkdir -p "$CQ"; unset CODEX_THREAD_ID
-  cat > "$SANDBOX/bin/cq-stub" <<'STUB'
-#!/usr/bin/env bash
-case "$1" in
-  show) if [ -f "$CQ/$2.json" ]; then cat "$CQ/$2.json"; else jq -nc --arg s "$2" '{slug: $s, agent: "claude", model: "opus"}'; fi ;;   # an item with no file is a dispatched claude run: start records opus
-  list) for f in "$CQ"/*.json; do [ ! -e "$f" ] || jq -c . "$f"; done ;;
-  set) f="$CQ/$2.json"; shift 2; for kv in "$@"; do jq --arg k "${kv%%=*}" --arg v "${kv#*=}" '.[$k] = $v' "$f" > "$f.t" && mv "$f.t" "$f"; done ;;
-  add) printf '%s\n' "$@" >> "$CQ/add.log"; agent=claude
-       while [ $# -gt 0 ]; do case "$1" in --slug) slug=${2:0:40}; slug=${slug%-} ;; --agent) agent=$2 ;; --priority) prio=$2 ;; --title) title=$2 ;; esac; shift; done
-       jq -n --arg s "$slug" --arg a "$agent" --arg p "${prio:-}" --arg t "${title:-}" '{slug: $s, agent: $a, priority: $p, title: $t}' > "$CQ/$slug.json" ;;
-esac
-STUB
-  chmod +x "$SANDBOX/bin/cq-stub"
-}

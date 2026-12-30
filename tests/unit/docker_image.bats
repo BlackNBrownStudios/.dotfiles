@@ -7,7 +7,7 @@ setup() {
   load '../vendor/bats-assert/load'
   T="$BATS_TEST_TMPDIR/repo"
   mkdir -p "$T/tests/vendor/bats-core/bin" "$T/.local/src/tmux/patched" "$T/bin"
-  cp "$BATS_TEST_DIRNAME/../docker.sh" "$BATS_TEST_DIRNAME/../cpus.sh" "$T/tests/"
+  cp "$BATS_TEST_DIRNAME/../docker.sh" "$BATS_TEST_DIRNAME/../cpus.sh" "$BATS_TEST_DIRNAME/../cargo-ci.env" "$BATS_TEST_DIRNAME/../rust.sh" "$T/tests/"
   echo 'FROM scratch' > "$T/tests/Dockerfile"
   echo 1.99.1 > "$T/tests/rust-toolchain"
   echo 'patch' > "$T/.local/src/tmux/patched/a.patch"
@@ -24,6 +24,13 @@ echo "\$CARGO_BUILD_JOBS/\$RUST_JOBS" >> "$LOG.jobs"
 [ "\$1 \$2" = "image ls" ] && { cat "$BATS_TEST_TMPDIR/images" 2>/dev/null; exit 0; }
 [ "\$1 \$2" = "run -d" ] && { echo cid1; exit 0; }
 [ "\$1" = exec ] && exit "\${EXEC_RC:-0}"
+[ "\$1" = build ] && [ "\${FAIL_BUILD_502:-}" = 1 ] && [ ! -e "$BATS_TEST_TMPDIR/build-502" ] && {
+  touch "$BATS_TEST_TMPDIR/build-502"
+  echo 'failed to solve: koalaman/shellcheck: manifest HEAD https://docker.io: 502 Bad Gateway' >&2
+  exit 1
+}
+[ "\$1" = build ] && [ "\${FAIL_BUILD:-}" = 502 ] && { echo 'unexpected status from HEAD request: 502 Bad Gateway' >&2; exit 17; }
+[ "\$1" = build ] && [ "\${FAIL_BUILD:-}" = 1 ] && { echo 'failed to solve: process "/bin/sh -c apt-get install" did not complete' >&2; exit 17; }
 exit 0
 FAKE
   chmod +x "$T/bin/docker"
@@ -31,7 +38,7 @@ FAKE
   # The copy plays a host's docker.sh, so not the in-image one a job-pod job runs (ar-6016).
   # A host that is itself cgroup-limited must not shape the count tests/cpus.sh gives.
   export CGROUP_CPU_MAX="$BATS_TEST_TMPDIR/no-cpu-max"
-  unset CI CI_CPU_MILLI CARGO_BUILD_JOBS RUST_JOBS COCKPIT_TEST_IMAGE TEST_IMAGE_KIND TMUX_REF TMUX_STOCK FZF_REF COCKPIT_TEST_DISPOSABLE GITHUB_ACTIONS
+  unset CI CI_CPU_MILLI CARGO_BUILD_JOBS RUST_JOBS CARGO_INCREMENTAL CARGO_PROFILE_DEV_DEBUG COCKPIT_TEST_IMAGE TEST_IMAGE_KIND TMUX_REF TMUX_STOCK FZF_REF COCKPIT_TEST_DISPOSABLE GITHUB_ACTIONS
 }
 
 @test "the tag changes when the Dockerfile, the context or a build arg changes" {
@@ -60,6 +67,35 @@ FAKE
   assert_output 1
   run grep -c '^run ' "$LOG"
   assert_output 0
+}
+
+@test "a hosted shard retries its image build after a transient shellcheck 502" {
+  FAIL_BUILD_502=1 BUILD_RETRY_DELAY=0 run "$T/tests/docker.sh" --build
+  assert_success
+  assert_output --partial 'koalaman/shellcheck: manifest HEAD https://docker.io: 502 Bad Gateway'
+  assert_output --partial 'image build attempt 1 of 3 hit a registry fault (rc 1); retrying'
+  run grep -c '^build ' "$LOG"
+  assert_output 2
+  run grep -c '^run ' "$LOG"
+  assert_output 0
+}
+
+@test "a registry fault on every try fails with docker's rc after 3 tries" {
+  FAIL_BUILD=502 BUILD_RETRY_DELAY=0 run "$T/tests/docker.sh" --build
+  assert_failure 17
+  assert_output --partial 'image build attempt 2 of 3 hit a registry fault (rc 17); retrying'
+  refute_output --partial 'attempt 3 of 3'
+  run grep -c '^build ' "$LOG"
+  assert_output 3
+}
+
+@test "a build error that is no registry fault fails on its first try, never retried" {
+  FAIL_BUILD=1 BUILD_RETRY_DELAY=0 run "$T/tests/docker.sh" --build
+  assert_failure 17
+  assert_output --partial 'did not complete'
+  refute_output --partial 'retrying'
+  run grep -c '^build ' "$LOG"
+  assert_output 1
 }
 
 @test "an image present under its tag is not built again" {
@@ -136,6 +172,14 @@ FAKE
   done
 }
 
+@test "the shard's tree time reaches the container by name" {
+  touch "$BATS_TEST_TMPDIR/present"
+  SHARD_TREE_AT=1 run "$T/tests/docker.sh" --run x
+  assert_success
+  run grep -cE '^run .*--env SHARD_TREE_AT ' "$LOG"
+  assert_output 1
+}
+
 # In a GitHub job the command runs by docker exec in a detached container, so the step never
 # waits on the container's exit and removal (ar-5740); anywhere else, CI set or not, it is one docker run.
 @test "in a GitHub job a command runs by docker exec in a detached container and keeps its exit status" {
@@ -174,8 +218,9 @@ FAKE
 }
 
 # The rust job's pod books 4 cores (LINUX_RUNNER_RUST): every crate's run gates 4 at once with 1
-# rustc each, a pick of fewer crates gives each its share, and a 1-CPU pod gates one (ar-9048).
-@test "on CI the crate gate runs as many crates at once as the pod books CPUs, at most the picked ones" {
+# rustc each, a pick of fewer units gives each its share, and a 1-CPU pod gates one (ar-9048). Two
+# members of one workspace are one unit: they share its target/ (tests/rust.sh --units, ar-10965).
+@test "on CI the crate gate runs as many units at once as the pod books CPUs, at most the picked ones" {
   touch "$BATS_TEST_TMPDIR/present"
   printf '#!/bin/sh\necho 32\n' >"$T/bin/nproc"
   chmod +x "$T/bin/nproc"
@@ -198,6 +243,12 @@ FAKE
   assert_success
   run sort -u "$LOG.jobs"
   assert_output '1/1'
+  rm -f "$LOG.jobs"
+  printf '[workspace]\nmembers = ["a", "b"]\n' >"$T/.local/src/Cargo.toml"
+  PATH="$T/bin:$PATH" CI=true CI_CPU_MILLI=4000 run "$T/tests/docker.sh" test-rust 'CRATES=.local/src/a .local/src/b '
+  assert_success
+  run sort -u "$LOG.jobs"
+  assert_output '4/1'
 }
 
 @test "on CI a caller's positive counts stay, a zero, a leading zero or a word is replaced, and off CI neither is set" {
@@ -257,4 +308,30 @@ FAKE
   assert_success
   run grep -vxF '/' "$LOG.jobs"
   assert_failure
+}
+
+# Rust pods sharing a node wrote every test binary's debuginfo to one saturated disk (ar-10636), and
+# the cargo cache key hashes tests/cargo-ci.env, so every CI cargo run must take exactly its settings.
+@test "on CI every docker run takes tests/cargo-ci.env's settings, and off CI none" {
+  touch "$BATS_TEST_TMPDIR/present"
+  printf 'X_ONE=1\nX_TWO=two\n' >"$T/tests/cargo-ci.env"
+  sed -i 's/echo "\$CARGO_BUILD_JOBS\/\$RUST_JOBS"/echo "$X_ONE\/$X_TWO"/' "$T/bin/docker"
+  CI=true run "$T/tests/docker.sh" --run x y
+  assert_success
+  run grep -cE '^run .*--env X_ONE --env X_TWO ' "$LOG"
+  assert_output 1
+  run sort -u "$LOG.jobs"
+  assert_output '1/two'
+  rm -f "$LOG" "$LOG.jobs"
+  run "$T/tests/docker.sh" --run x y
+  assert_success
+  run grep -c -- '--env X_' "$LOG"
+  assert_output 0
+  run sort -u "$LOG.jobs"
+  assert_output '/'
+}
+
+@test "the repo's tests/cargo-ci.env turns off CI debuginfo, incremental state and the fronts' optimization" {
+  run grep -cxE 'CARGO_PROFILE_DEV_DEBUG=0|CARGO_INCREMENTAL=0|CARGO_PROFILE_RELEASE_OPT_LEVEL=0' "$BATS_TEST_DIRNAME/../cargo-ci.env"
+  assert_output 3
 }

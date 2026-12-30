@@ -56,7 +56,7 @@ const alst = run("alst");
 const NOW = Math.floor(Date.now() / 1e3);
 const fix = (slug, outcome, o = {}) => ({ slug, red: `watch ${slug}`, outcome, level: { "came back": "bad", queued: "neutral", fixed: "ok", cancelled: "ok" }[outcome] || "ok", queued: new Date(Date.now() - 3 * 3600e3).toISOString(), pr: null, pr_url: null, ...o });
 const openFixes = [fix("ar-3", "came back", { slug: "red-x-1124", row: "ar-3", pr: "Kblack0610-lab/.dotfiles#1170 988", pr_url: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170", links: [
-    { what: "row", text: { role: "sub", text: "ar-3" }, href: "#projects/all?q=id:=ar-3" }, { what: "item", text: { role: "sub", text: "red-x-1124" }, href: "#queue/red-x-1124" },
+    { what: "row", text: { role: "sub", text: "ar-3" }, href: "#tasks?q=id:=ar-3" }, { what: "item", text: { role: "sub", text: "red-x-1124" }, href: "#queue/red-x-1124" },
     { what: "pr", text: { role: "sub", text: ".dotfiles#1170" }, href: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170" }, { what: "ci", text: { role: "sub", text: "CI runs of Kblack0610-lab/.dotfiles#1170" }, href: "#infra/runs?bq=pr:=Kblack0610-lab%2F.dotfiles%231170" }] }),
     fix("ar-2", "queued", { pr: "986", links: [{ what: "item", text: { role: "sub", text: "ar-2" }, href: "#queue/ar-2" }] })];
 const fixes = { open: [], settled: [], summary: "2 open: 1 came back, 1 queued | 1 fixed, 1 cancelled in 7d, fix p50 34m" };
@@ -77,7 +77,7 @@ const strip = { firing: 2, fixes: 2, watches: 2 };
 // Watches' and History's summaries (hub_core::table over Watch and Action), each table's own.
 const watchesTable = { q: "", state: "", sort: "", dir: "", total: 3, shown: 3,
   states: [{ name: "all", n: 3 }, { name: "trip", n: 1, tone: "bad" }, { name: "error", n: 1, tone: "bad" }, { name: "new", n: 0 }, { name: "ok", n: 1, tone: "ok" }],
-  columns: ["name", "state", "severity", "project", "system", "since", "lastrun", "place"].map(col), facets: [] };
+  columns: ["name", "state", "severity", "project", "system", "since", "lastrun", "place", "quarantine"].map(col), facets: [] };
 // Fixes' summary (hub_core::table over Red): it opens on the open ones; `settled` holds the rest.
 const fixesTable = { q: "", state: "", sort: "", dir: "", total: 4, shown: 2, states: [{ name: "open", n: 2 }, { name: "settled", n: 2 }, { name: "all", n: 4 }],
   columns: ["outcome", "row", "red", "project", "queued"].map(col), facets: [] };
@@ -242,14 +242,14 @@ test("health names every domain, the red first, and lists no component row", () 
   assert.match(none, read, "the read time stays with no health");
 });
 
-test("health opens on one line each for ntfy, agents and ci, each its level and why, above the chips", () => {
+test("health opens on one line each for ntfy, agents and ci, each its level and why, above the other domains' chips", () => {
   const why = (text) => ({ role: "sub", text });
   const pulse = [
     { name: "ntfy", level: "red", tone: "bad", why: why("2 pages waiting, oldest 20m") },
     { name: "agents", level: "warn", tone: "warn", why: why("7 open, 2 stalled") },
     { name: "ci", level: "ok", tone: "ok", why: why("no red runs") },
   ];
-  const h = show(data({ pulse, health: [{ name: "ci", tone: "ok" }] }));
+  const h = show(data({ pulse, health: [{ name: "ci", tone: "ok" }, { name: "k3s", tone: "ok" }] }));
   const health = h.slice(h.indexOf('id="sec-health"'), h.indexOf('id="sec-firing"'));
   for (const name of ["ntfy", "agents", "ci"]) {
     assert.equal(health.split(`data-pulse="${name}"`).length - 1, 1, `one ${name} line: ${health}`);
@@ -257,12 +257,30 @@ test("health opens on one line each for ntfy, agents and ci, each its level and 
   assert.match(health, /data-pulse="ntfy"><span class="cchip bad">ntfy red<\/span> <span class="muted"[^>]*>2 pages waiting, oldest 20m<\/span>/);
   assert.match(health, /<span class="cchip warn">agents warn<\/span> <span class="muted"[^>]*>7 open, 2 stalled<\/span>/);
   assert.match(health, /<span class="cchip ok">ci ok<\/span> <span class="muted"[^>]*>no red runs<\/span>/);
-  assert.ok(health.indexOf('data-pulse="ci"') < health.indexOf("ci ok</span></div><div class=\"cline\"><b>read"), "the lines come above the chips");
-  assert.match(h, /<h2 class="sec bad">Health <span class="n">1<\/span><\/h2>/, "a red line tones the head though every chip is green");
+  assert.ok(health.indexOf('data-pulse="ci"') < health.indexOf("k3s ok</span></div><div class=\"cline\"><b>read"), "the lines come above the chips");
+  assert.match(h, /<h2 class="sec bad">Health <span class="n">2<\/span><\/h2>/, "a red line tones the head though every chip is green");
   const none = show(data({ pulse: [{ name: "ntfy", level: "nodata", tone: "neutral", why: why("agent-notify pending: timed out") }], health: [] }));
   assert.match(none, /data-pulse="ntfy"><span class="cchip ">ntfy no data<\/span>/, "no data, never ok, even with Prometheus down");
   assert.match(none, /<h2 class="sec">Health<\/h2>/, "a no data line is a fact in the box, not an amber head");
   assert.match(none, /No health: Prometheus did not answer\./);
+});
+
+test("a domain with its own line has no second chip under it, and still counts", () => {
+  const why = { role: "sub", text: "" };
+  const pulse = [{ name: "agents", level: "warn", tone: "warn", why }, { name: "ci", level: "red", tone: "bad", why }];
+  const own = [{ name: "agents", tone: "warn" }, { name: "ci", tone: "warn" }];
+  const box = (health) => {
+    const h = show(data({ pulse, health }));
+    return h.slice(h.indexOf('id="sec-health"'), h.indexOf('id="sec-firing"'));
+  };
+  const times = (h, s) => h.split(s).length - 1;
+  const h = box([...own, { name: "k3s", tone: "ok" }]);
+  assert.equal(times(h, "ci red"), 1, h);
+  assert.equal(times(h, "ci warn"), 0, h);
+  assert.equal(times(h, "agents warn"), 1, h);
+  assert.equal(times(h, "k3s ok"), 1, h);
+  assert.match(h, /<h2 class="sec bad">Health <span class="n">3<\/span><\/h2>/, "the count is every domain, the head the worst tone");
+  assert.ok(!box(own).includes('<div class="cline"></div>'), "no empty row when every domain has a line");
 });
 
 test("a firing row shows its owner as a link to its queue item, and opens what the watch says", async () => {
@@ -301,11 +319,11 @@ test("fixes: a table of the open ones, each leading with its outcome and ticket,
   assert.match(part, /<div data-tbl="f">.*id="al-f-q"/s, "its own search, in the block its keys belong to");
   assert.match(part, /data-ts="settled"/, "the settled ones are a tile, no fold");
   assert.ok(part.indexOf("Came back") < part.indexOf("Queued"), "the server's order is kept");
-  assert.match(part, /Came back<\/span><\/td><td><a class="tl" href="#projects\/all\?q=id:=ar-3">ar-3<\/a><\/td><td class="wrap">watch ar-3</, "the ticket leads");
+  assert.match(part, /Came back<\/span><\/td><td><a class="tl" href="#tasks\?q=id:=ar-3">ar-3<\/a><\/td><td class="wrap">watch ar-3</, "the ticket leads");
   assert.match(part, /item <a class="tl" href="#queue\/red-x-1124">red-x-1124<\/a>/);
   assert.match(part, /pr <a class="tl" href="https:\/\/github.com\/Kblack0610-lab\/.dotfiles\/pull\/1170"[^>]*>.dotfiles#1170<\/a>/);
   assert.match(part, /<a class="tl" href="#infra\/runs\?bq=pr:=[^"]+">CI runs of Kblack0610-lab\/.dotfiles#1170<\/a>/);
-  assert.equal(part.match(/#projects\/all/g).length, 1, "a fix with no row draws no ticket link");
+  assert.equal(part.match(/#tasks\?/g).length, 1, "a fix with no row draws no ticket link");
   assert.match(part, /CI runs of Kblack0610-lab\/.dotfiles#1170<\/a><\/span><span class="by">PR 988<\/span>/, "a bare PR beside a linked one keeps its label");
   assert.match(part, /<span class="by">PR 986<\/span>/, "a PR with no repo is text, not a link");
   assert.match(part, /<td class="n">3h00m<\/td>/);
@@ -340,11 +358,11 @@ test("watches open on their inner tab with nothing tripped, no count on the labe
   // The head is the title and every watch; one line says how many of them the tab's badge counts, and
   // the tiles say how many tripped and failed, so no line repeats those.
   const h0 = show(data());
-  assert.match(h0, /<h2 class="sec warn">Watches <span class="n">3<\/span><\/h2><\/summary><div class="muted">2 of 3 need a look: tripped, failing or new \(the tab's badge\)<\/div>/);
+  assert.match(h0, /<h2 class="sec warn">Watches <span class="n">3<\/span><\/h2><\/summary><div class="muted">2 of 3 need a look<\/div>/);
   assert.doesNotMatch(h0, /1 tripped, 1 error/);
   const quiet = data({ counts: { ...counts, watches_tripped: 0, watches_error: 0 }, strip: { ...strip, watches: 0 } });
   const h = show(quiet, "watches");
-  assert.doesNotMatch(h, /need a look: tripped/, "no badge, no line about it");
+  assert.doesNotMatch(h, /of 3 need a look/, "no badge, no line about it");
   assert.match(h, /data-k="watches" id="sec-watches" open>/);
   assert.match(h, /data-itab="watches"[^>]*>Watches<\/button>/);
   run("alertsOpen.watches = false; alst.render()");
@@ -540,4 +558,83 @@ test("a failed read of the action table says so once in the head, where every bu
   run("AB.rows = actionRowsSet; AB.err = null");
   assert.doesNotMatch(show(data({ firing: mine, rows: mine })), /Actions not read/);
   run("AB.rows = null");
+});
+
+// A watch's pause and quarantine (moved from Settings' Watches, 2026-12-18): each row's last cell,
+// posted to /api/alerts/{watch,quarantine,unquarantine}.
+const pressW = (attrs) => {
+  const b = { disabled: false, dataset: {}, hasAttribute: (k) => k in attrs };
+  for (const [k, v] of Object.entries(attrs)) b.dataset[k.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase())] = v;
+  fire("click", { target: { closest: (sel) => (sel.includes("[data-wk]") ? b : null), dataset: {} } });
+};
+const typeW = (field, value) => fire("input", { target: { dataset: { wf: field }, value, hasAttribute: () => false } });
+const held = (name, o = {}) => ({ ...watch(name, "TRIP"), paused: false, quarantine: null, can_quarantine: true, ...o });
+const watchPosts = () => {
+  const posted = [];
+  ctx.fetch = async (url, o) => {
+    if (o?.method === "POST") posted.push([url, JSON.parse(o.body)]);
+    return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (o?.method === "POST" ? {} : data()) };
+  };
+  return posted;
+};
+const settleW = () => new Promise((r) => setTimeout(r, 0)).then(settle);
+
+test("a watch's pause asks first and its resume does not, each posting the name and the state wanted", async () => {
+  run("Object.assign(alHold, { qopen: '', qHours: '24', qWhy: '', ask: '', msg: {} })");
+  const was = ctx.fetch, posted = watchPosts();
+  try {
+    let h = show(data({ watches: [held("disk"), held("lag", { state: "OK", level: "ok", paused: true, can_quarantine: false })], counts: { ...counts, watches_paused: 1 } }), "watches");
+    assert.match(h, /paused \(was OK\)/i, "a paused watch shows the state it froze at");
+    assert.match(h, /1 paused/);
+    assert.match(h, /data-wk="resume" data-wn="lag"/);
+    pressW({ "data-wk": "pause", "data-wn": "disk" });
+    assert.deepEqual(posted, [], "the first click only asks");
+    assert.match(box.innerHTML, /Sure\? <button class="btn sm primary" data-wk="pause" data-wn="disk" data-yes>/);
+    pressW({ "data-wk": "pause", "data-wn": "disk", "data-yes": "" });
+    await settleW();
+    assert.deepEqual(posted.shift(), ["/api/alerts/watch", { name: "disk", paused: true }]);
+    pressW({ "data-wk": "resume", "data-wn": "lag" });
+    await settleW();
+    assert.deepEqual(posted.shift(), ["/api/alerts/watch", { name: "lag", paused: false }]);
+  } finally { ctx.fetch = was; }
+});
+
+test("a red watch takes a quarantine with a span and a reason, a quarantined one ends it, and a blank reason posts nothing", async () => {
+  run("Object.assign(alHold, { qopen: '', qHours: '24', qWhy: '', ask: '', msg: {} })");
+  const was = ctx.fetch, posted = watchPosts();
+  try {
+    const rows = [held("disk"), held("lag", { quarantine: { until: "Tue 1 Dec 14:30", owner: "human", why: { role: "note", text: "waits on the vendor" } } }), held("ok-one", { state: "OK", level: "ok", can_quarantine: false })];
+    let h = show(data({ watches: rows, quarantine_hours: [4, 24, 72, 168] }), "watches");
+    assert.equal(h.match(/data-wq="disk"/g).length, 1, "the red, unquarantined watch offers one");
+    assert.doesNotMatch(h, /data-wq="ok-one"|data-wq="lag"/);
+    assert.match(h, /until Tue 1 Dec 14:30 by human/);
+    assert.match(h, /TRIP\/Q/i, "a quarantined red is marked");
+    assert.match(h, /data-wk="unquarantine" data-wn="lag"/);
+    pressW({ "data-wq": "disk" });
+    h = box.innerHTML;
+    assert.match(h, /<option value="168">7 days<\/option>/);
+    assert.match(h, /data-wf="qWhy"/);
+    // A blank reason is refused in place, the form left open.
+    typeW("qWhy", "   ");
+    pressW({ "data-wk": "quarantine", "data-wn": "disk" });
+    await settleW();
+    assert.deepEqual(posted, []);
+    assert.match(box.innerHTML, /Say what the red waits on\./);
+    assert.equal(run("alHold.qopen"), "disk");
+    typeW("qHours", "72");
+    typeW("qWhy", "  waits on the upstream fix ");
+    pressW({ "data-wk": "quarantine", "data-wn": "disk" });
+    await settleW();
+    assert.deepEqual(posted.shift(), ["/api/alerts/quarantine", { name: "disk", hours: 72, why: "waits on the upstream fix" }]);
+    assert.equal(run("alHold.qopen"), "", "the form closes once it was taken");
+    pressW({ "data-wk": "unquarantine", "data-wn": "lag" });
+    await settleW();
+    assert.deepEqual(posted.shift(), ["/api/alerts/unquarantine", { name: "lag" }]);
+  } finally { ctx.fetch = was; }
+});
+
+test("every old Settings link to the watches opens Alerts' Watches", () => {
+  for (const old of ["watches", "settings-watches"]) assert.deepEqual([...run(`MOVED["settings/${old}"]`)], ["alerts", "watches"], old);
+  assert.equal(run("route('#settings/watches').tab"), "alerts");
+  assert.equal(run("route('#settings/watches').arg"), "watches");
 });

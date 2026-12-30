@@ -14,10 +14,11 @@ pub const SETTINGS_REGISTRY: &str = concat!(
     "/../../../tests/fixtures/settings/settings.json"
 );
 
-/// The stage registry the ledger checks a write against: the public fixture, never the overlay's.
-pub const STAGES_FILE: &str = concat!(
+/// The factory definition whose pipeline the ledger checks a write against: the public fixture, never the
+/// overlay's.
+pub const FACTORY_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../tests/fixtures/flow/flow.json"
+    "/../../../tests/fixtures/factory/factory"
 );
 
 /// A dir holding only links to this checkout's `settings` and `agent-hold` CLIs, so the binary reads
@@ -42,15 +43,13 @@ fn settings_bin() -> PathBuf {
     // `NOTES_TEST_TRIAGE=1` reads it off, so the writer files its own row (ar-7422).
     let agentctl = dir.join("agentctl");
     let stub = "#!/bin/sh\n[ \"$*\" = \"enabled inbox-triage\" ] && exit \"${NOTES_TEST_TRIAGE:-0}\"\nexit 2\n";
-    if fs::read_to_string(&agentctl).ok().as_deref() != Some(stub) {
-        use std::os::unix::fs::PermissionsExt;
+    if fs::read_to_string(&agentctl).ok() != Some(crate::exec_stub::script(stub)) {
         let tmp = dir.join(format!(
             ".agentctl.{}.{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
-        fs::write(&tmp, stub).unwrap();
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::exec_stub::write_exec(&tmp, stub);
         fs::rename(&tmp, &agentctl).unwrap();
     }
     dir
@@ -117,6 +116,6 @@ pub fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
     c.env("AGENT_CALLER_FAKE", fake_caller(env))
         .env("AGENT_ADMISSION_FILE", admission)
         .env("SETTINGS_REGISTRY", SETTINGS_REGISTRY)
-        .env("AGENT_FLOW_FILE", STAGES_FILE)
+        .env("AGENT_FACTORY_DIR", FACTORY_DIR)
         .env("PATH", format!("{}:{path}", settings_bin().display()));
 }

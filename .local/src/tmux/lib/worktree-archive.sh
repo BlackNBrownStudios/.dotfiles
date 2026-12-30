@@ -92,24 +92,39 @@ wt_unsaved_gitlinks() {
     <(echo; wt_submodule_list "$1" | cut -f2) <(printf '%s\n' "$ls")
 }
 
+# wt_snapshot_tree <path> -- prints the tree of <path>'s working files, uncommitted work included,
+# built in a scratch index. On failure it prints git's first error line and returns 1. Run it in
+# $(...): its EXIT trap removes the index on a kill (add -A takes minutes on a large tree) and ends
+# with the subshell, so the caller's own EXIT trap is untouched.
+wt_snapshot_tree() {
+  local path=$1 gidx idx out tree
+  gidx=$(git -C "$path" rev-parse --path-format=absolute --git-path index) || return 1
+  idx=$(mktemp) || return 1
+  # shellcheck disable=SC2064 # the path is fixed now
+  trap "rm -f $(printf '%q' "$idx")" EXIT
+  # A copy of the tree's own index keeps its stat cache, so add -A hashes only what changed (a
+  # Unity tree is 15-20 GB); a tree with no index starts from HEAD.
+  if { cp "$gidx" "$idx" 2>/dev/null || GIT_INDEX_FILE=$idx git -C "$path" read-tree HEAD; } &&
+    out=$(GIT_INDEX_FILE=$idx git -C "$path" add -A 2>&1) && tree=$(GIT_INDEX_FILE=$idx git -C "$path" write-tree); then
+    printf '%s\n' "$tree"
+  else
+    grep -m1 -e '^error:' -e '^fatal:' <<<"$out"
+    tree=
+  fi
+  rm -f "$idx"; trap - EXIT
+  [ -n "$tree" ]
+}
+
 # wt_archive_tree <path> <main> <repo> -- cmd_archive's bundle-verify-remove, under its lock.
 wt_archive_tree() {
-  local path="$1" main="$2" repo="$3" name branch head ref tree idx snap dir file out rc
+  local path="$1" main="$2" repo="$3" name branch head ref tree snap dir file out rc
   name=${path##*/}
   branch=$(wt_branch_of "$path")
   head=$(git -C "$path" rev-parse HEAD) || { panel_fail "kept $name: no HEAD"; return 2; }
   if [ -n "$branch" ]; then ref="$WT_ARCHIVE_REFS/branch/$branch"; else ref="$WT_ARCHIVE_REFS/detached"; fi
-  idx=$(mktemp) || return 2
-  # A copy of the tree's own index keeps its stat cache, so add -A hashes only what changed (a
-  # Unity tree is 15-20 GB); a tree with no index starts from HEAD.
-  if { cp "$(git -C "$path" rev-parse --path-format=absolute --git-path index)" "$idx" 2>/dev/null ||
-    GIT_INDEX_FILE=$idx git -C "$path" read-tree HEAD; } && out=$(GIT_INDEX_FILE=$idx git -C "$path" add -A 2>&1) &&
-    tree=$(GIT_INDEX_FILE=$idx git -C "$path" write-tree); then
-    rm -f "$idx"
-  else
-    rm -f "$idx"
-    # A nested repo with no commit fails add -A ("does not have a commit checked out"); name it.
-    out=$(grep -m1 -e '^error:' -e '^fatal:' <<<"$out")
+  # A nested repo with no commit fails add -A ("does not have a commit checked out"); out names it.
+  if ! tree=$(wt_snapshot_tree "$path"); then
+    out=$tree
     panel_fail "kept $name: could not snapshot its uncommitted work${out:+: $out}"
     return 2
   fi
@@ -249,3 +264,4 @@ wt_revive_bundle() {
   wt_hold "$path"
   printf 'revived %s from %s on %s\n' "$name" "$file" "${branch:-a detached HEAD}"
 }
+# Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch

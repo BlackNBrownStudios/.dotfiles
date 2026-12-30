@@ -2,7 +2,6 @@
 # fleet-dispatch, `fill` and `start` by a brief, a row or a resume, and the model, account and launch line a start gets.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 157 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -22,15 +21,15 @@ load 'common'
 }
 
 
-@test "fill by hand promotes up to DISPATCH_LOW_WATER picks, not every pick" {
+@test "fill by hand promotes every pick, one an area" {
   game_ready
   local a; for a in save menu audio; do
     row game human "fix crash on $a" "- [ ] fix crash on $a $T"
     verdict game human "fix crash on $a" dispatch S 1 "$a"
   done
-  DISPATCH_LOW_WATER=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   assert_success
-  assert_equal "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" 2
+  assert_equal "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" 4
 }
 
 
@@ -57,7 +56,7 @@ load 'common'
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
-  agent-queue cancel gm-1
+  agent-queue drop gm-1
   run cmd_reap
   assert_success
   assert_output --partial 'un-started game: gm-1 (queue item gm-1 ended cancelled)'
@@ -74,8 +73,8 @@ load 'common'
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
-  # The record agent-queue's cancel_why writes for cancel --quote (an answered ask reads "(ask <id>)").
-  agent-queue cancel gm-1 --why "no fable (the human: 'CANCLE IT NOW')"
+  # The record agent-queue's cancel_why (fleet close.rs) writes for drop --quote (an answered ask reads "(ask <id>)").
+  agent-queue drop gm-1 --why "no fable (the human: 'CANCLE IT NOW')"
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
@@ -92,18 +91,18 @@ load 'common'
 # ar-7884: ar-3360 and ar-3430 were cancelled by their sessions as a duplicate and as done, and reap
 # un-started their rows, back to Next up. ar-8161: so were moot, stale and owned-by cancels, and agent-land's
 # cancel of a validate item whose PR head moved; each row was promoted and run again.
-# The negative control, a plain cancel at a terminal handing the row back, is "a board item that ends failed or cancelled" above.
-@test "a board item a session cancelled as moot drops its row and is not started again; a plain cancel from a session is refused" {
+# The negative control, a plain drop at a terminal handing the row back, is "a board item that ends failed or cancelled" above.
+@test "a board item a session cancelled as moot drops its row and is not started again; a plain drop from a session is refused" {
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
-  # A session's plain cancel would read as a run's end and hand the row back, so agent-queue refuses it.
-  CLAUDE_CODE_SESSION_ID=sess-9 run agent-queue cancel gm-1 --why "moot: the crash went with the loader rewrite"
-  assert_failure; assert_output --partial "a plain cancel hands that row back to run again"
+  # A session's plain drop would read as a run's end and hand the row back, so agent-queue refuses it.
+  CLAUDE_CODE_SESSION_ID=sess-9 run agent-queue drop gm-1 --why "moot: the crash went with the loader rewrite"
+  assert_failure; assert_output --partial "a plain drop hands that row back to run again"
   CLAUDE_CODE_SESSION_ID=sess-9 run agent-queue move gm-1 done --status cancelled --why "moot"
   assert_failure; assert_output --partial "return gm-1"
   [ "$(agent-queue show gm-1 --json | jq -r .state)" = queued ]
-  CLAUDE_CODE_SESSION_ID=sess-9 agent-queue cancel gm-1 --as moot --why "moot: the crash went with the loader rewrite"
+  CLAUDE_CODE_SESSION_ID=sess-9 agent-queue drop gm-1 --as moot --why "moot: the crash went with the loader rewrite"
   : > "$NOTES_FIXTURE/calls.log"; : > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run cmd_reap
   assert_success
@@ -125,7 +124,7 @@ load 'common'
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   # A return carrying an ask (end_reason returned) whose row stayed started only handed the row back.
-  agent-queue cancel gm-1 --why "parked (ask a1)"
+  agent-queue drop gm-1 --why "parked (ask a1)"
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-gm-1.md)
   sed -i '/^status: /a end_reason: returned' "$f"
   run cmd_reap
@@ -207,6 +206,10 @@ load 'common'
   f gm-2 'queue item gm-2 ended failed'
   f gm-3 'x'; f gm-3 'y'
   sheet_asks
+  # Verdicts that cannot be read are said and fail, never read as no held row (ar-10975); the next call asks.
+  run store_fails judged-keys ask_failed_rows
+  assert_failure 1
+  grep -q 'ask_failed_rows: the verdicts could not be read' "$FLEET_DISPATCH_JOURNAL" || fail "no log line"
   run ask_failed_rows
   assert_success
   assert_output 'asked about game: gm-1 (failed 2 times, decision sheet sheet1)'
@@ -246,7 +249,7 @@ load 'common'
   stub notes '[[ " $* " == *" tag "* ]] && exit 1; exec notes-real "$@"'
   run ask_failed_rows
   assert_success
-  grep -q '^agent-ask cancel sheet1' "$NOTES_FIXTURE/calls.log" || fail "sheet not cancelled"
+  grep -q '^agent-ask drop sheet1' "$NOTES_FIXTURE/calls.log" || fail "sheet not cancelled"
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }')" 'gm-1'
   run jq -r 'select(.verdict == "cleared") | .key' "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   assert_output ''
@@ -312,12 +315,12 @@ load 'common'
 
 @test "a start waits for another start of a queue item to claim its own, and leaves it queued past the wait" {
   two_items
-  export DISPATCH_START_WAIT=0
+  start_locks_now
   mkdir -p "$FLEET_DISPATCH_DIR/.start"; exec 7>"$FLEET_DISPATCH_DIR/.start/fix-app.lock"; flock 7
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
   exec 7>&-
   assert_failure
-  assert_output --partial 'another start of fix-app held its lock for 0s; fix-app stays queued'
+  assert_output --partial 'another start of fix-app held its lock for 120s; fix-app stays queued'
   [ -n "$(qitem queued fix-app)" ] || fail "fix-app stays queued"
   assert_not_called 'wt new'
 }
@@ -326,7 +329,7 @@ load 'common'
 # 2026-12-05: one lock for every start (#812) held each start's wt new, so the fleet started one session a minute.
 @test "a start of one queue item does not wait on a start of another" {
   two_items
-  export DISPATCH_START_WAIT=0
+  start_locks_now
   # Negative control: a start of fix-app is refused while fix-app's own lock is held.
   mkdir -p "$FLEET_DISPATCH_DIR/.start"; exec 7>"$FLEET_DISPATCH_DIR/.start/fix-app.lock"; flock 7
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
@@ -343,17 +346,18 @@ load 'common'
 # 2026-12-05, razer-laptop: the tmux server a start's `wt new` created kept the start lock (fd 7) for its whole life,
 # so every later start and kick waited DISPATCH_START_WAIT and failed. A child that can outlive the start runs under
 # no_inherit, with none of the start's descriptors past stderr.
-@test "a start's wt new, which may start the tmux server, inherits no lock descriptor of the start" {
+@test "a start's wt new, which may start the tmux server, inherits no lock descriptor of the start and none of its START_ words" {
   two_items
-  stub wt 'for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; echo game-agent-1'
+  stub wt 'for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; env | grep "^START_" > "$NOTES_FIXTURE/wt.env"; echo game-agent-1'
   # Negative control: the probe sees a lock descriptor its caller passes down.
   mkdir -p "$FLEET_DISPATCH_DIR/.start"; exec 7>"$FLEET_DISPATCH_DIR/.start/fix-app.lock"
   wt >/dev/null; exec 7>&-
   grep -q '/\.start/fix-app\.lock$' "$NOTES_FIXTURE/wt.fds" || fail "the fd probe missed an inherited lock: $(cat "$NOTES_FIXTURE/wt.fds")"
   rm "$NOTES_FIXTURE/wt.fds"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  START_ORIGIN=run START_VERDICT='' START_PULL=round run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
   assert_success
   [ -s "$NOTES_FIXTURE/wt.fds" ] || fail "wt new never ran: $output"
+  assert_equal "$(cat "$NOTES_FIXTURE/wt.env")" ''
   run grep -E '/\.(start/[^/]+\.lock|lock|beside)$' "$NOTES_FIXTURE/wt.fds"
   assert_failure
 }
@@ -367,7 +371,7 @@ load 'common'
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; echo game-agent-1'
   INVOCATION_ID=kick1 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
   assert_success
-  assert_called "systemd-run --user --scope --quiet --collect timeout --kill-after=5 600 wt new"
+  assert_called "systemd-run --user --scope --expand-environment=no --quiet --collect timeout --kill-after=5 600 wt new"
   [ -z "$(qitem queued fix-app)" ] || fail "fix-app should have left queued: $output"
   # The scope keeps no_inherit's other half: none of the start's lock descriptors.
   [ -s "$NOTES_FIXTURE/wt.fds" ] || fail "wt new never ran: $output"
@@ -418,6 +422,20 @@ load 'common'
   [ -n "$(qitem running fix-game)" ] || fail "fix-game is not running"
 }
 
+@test "a start whose brief cannot be built opens no session and leaves its item queued" {
+  two_items
+  # NEGATIVE CONTROL: with the brief's exit dropped, this opened a session with no task and marked the item running.
+  echo '[]' > "$SANDBOX/kinds.json"
+  DISPATCH_KINDS="$SANDBOX/kinds.json" run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  assert_failure 1
+  assert_output --partial 'could not build the brief of fix-app; it stays queued'
+  assert_not_called 'new-session'
+  [ -n "$(qitem queued fix-app)" ] || fail "fix-app stays queued"
+  # With its registry back, the same item starts.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  assert_success
+  [ -n "$(qitem running fix-app)" ] || fail "fix-app is not running"
+}
 
 # --- start: the one launch path for every agent-started session --------------------------
 # 2026-10-28: only `run` tagged @dispatch and kept a record, so restored and hand-launched
@@ -428,7 +446,7 @@ load 'common'
   row game agent 'tidy the loader' '- [ ] tidy the loader'
   printf '/one-shot tidy the loader\n' > "$SANDBOX/brief.md"
   stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; printf "%s\n" "$WT_NEW_CMD" > "$NOTES_FIXTURE/cmd"; echo "game-agent-1"'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent \
+  AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent \
     --row 'tidy the loader' --brief "$SANDBOX/brief.md"
   assert_success
   assert_output --partial 'started game-agent-1: game: gm-1'
@@ -504,7 +522,7 @@ load 'common'
   stub tmux-close 'exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md"
   assert_success
-  agent-queue cancel gm-1 --why 'superseded' >/dev/null 2>&1
+  agent-queue drop gm-1 --why 'superseded' >/dev/null 2>&1
   grep -qF -- '- [/] tidy the loader' "$NOTES_FIXTURE/rows.game.agent" || fail "the row is not left started"
   rm -f "$NOTES_FIXTURE/cmd"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md"

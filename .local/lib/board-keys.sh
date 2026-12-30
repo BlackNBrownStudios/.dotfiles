@@ -14,7 +14,7 @@
 #                   WATCH_ROW_RESERVED_ERE: the prefixes other row kinds own (triage_retire closes each
 #                   on its own signal), which a `row:` may not take.
 #   WATCH_KEY_ERE   a watch red's title, in either shape: `check(watch): <name> ...` (triage files
-#                   `tripped since`; items and fixtures carry shorter ones), or, for a manifest with a
+#                   `tripped since`, and `errored since` for a probe held in ERROR; items and fixtures carry shorter ones), or, for a manifest with a
 #                   `row:`, `<type>(<area>): <name> flipped red <day>`, whose day makes each trip its own
 #                   row (ar-6249). Group 2 or 3 is the name.
 #   watch_row_ok <row>  true when <row> may be a manifest's `row:`: no reserved prefix, and `notes row
@@ -22,7 +22,7 @@
 #                   notes could not answer. sentinel-manifest --strict asks it; fleet-bench's watch-row
 #                   (.local/src/fleet/src/bench/routes.rs) runs the same check.
 #   key_watch <text>  the watch a row key or title names, by WATCH_KEY_ERE; status 1 for any other.
-#                   The one parser: fleet-bench, lib/watch-item.sh, fleet-dispatch and fleet-shepherd
+#                   The one parser: fleet-bench, agent-land, fleet-dispatch and fleet-shepherd
 #                   read a red's watch through it;
 #                   fleet-bench's routes.rs reads WATCH_KEY_ERE from here, group 2 else 3, as it does.
 #
@@ -33,16 +33,16 @@
 # for jq's test().
 #
 #   KPI_BOARD       the agent board fleet-bench files its keyed rows on and triage_promote queues them
-#                   from. fleet-dispatch's fill leaves a red row there to triage (ROW_JQ triage_queued),
+#                   from. fleet-dispatch's fill leaves a red row there to triage (suggest.rs triage_queued),
 #                   so it reads the name from here; exported for jq's $ENV.
 #
 #   board_key_rows <board> [--sheet]   the board's open agent rows (with --sheet, its human sheet's open
-#                   rows, the same columns) on every version (path, line, text, raw,
+#                   rows, the same columns) on every version and in `## Waiting` (path, line, text, raw,
 #                   cause, origin; the version column cut, the text's leading #tags, as a writer's
 #                   `#from/<writer>`, cut, and the cause and origin read off the row's marker, both empty on a
-#                   row without both), so a keyed row aimed at a later release is still its key's row. Read
-#                   without --all it was missing, board_upsert's add of the key was refused as its twin,
-#                   and every triage pass read FAILED (2026-11-29, ar-5747). Fails as the read does;
+#                   row without both), so a keyed row aimed at a later release or held by a gate is still its
+#                   key's row. A row this read misses is refused as a twin when board_upsert adds its key,
+#                   and every triage pass reads FAILED (ar-5747, ar-11433). Fails as the read does;
 #                   ${BENCH_NOTES_CMD:-notes} is the notes command.
 #   key_cause <key> / cause_key <cause>   a key's row identity: the cause fleet-bench files its row
 #                   with (`notes ptask add --cause`), and back. The row is found by that marker, never by
@@ -52,15 +52,20 @@
 #                   a space in rest is `+`, and any byte notes' cause alphabet lacks (and `=`, `+`, a
 #                   second `-` in a row) is `=XX`. key_cause fails on a cause longer than notes takes
 #                   (CAUSE_MAX); cause_key fails on a cause of no key. cause_esc <text> <bytes kept> is
-#                   the escape, which scout_row (lib/scout-row.sh) uses for its keys too.
+#                   the escape.
 
 : "${KPI_BOARD:=agent-runtime}"
 export KPI_BOARD
+# SHAPE_TAG_ERE: an Inbox line too big for one row (size L or XL, or #plan): dispatch queues its shaping
+# session, so no refusal drops it. Lowercase; shaped() lowercases, a jq reader passes "i".
+SHAPE_TAG_ERE='(^|[[:space:]])#(size/x?l|plan)([[:space:]]|$)'
+shaped() { [[ "${1,,}" =~ $SHAPE_TAG_ERE ]]; }
+
 WATCH_ROW_ERE='[^ :()]+\([^ :()]+\)'
 # shellcheck disable=SC2034 # read by the scripts that source this file
 WATCH_ROW_RESERVED_ERE='^(check\([a-z0-9-]+\)|fix\((hold|logs|unit|runner)\))$'
 # shellcheck disable=SC2034 # read by the scripts that source this file
-BOARD_KEY_ERE='^(check\(watch\): [^ ]+ tripped since|'"$WATCH_ROW_ERE"': [^ ]+ flipped red [0-9]{4}-[0-9]{2}-[0-9]{2}|check\(alert\): [^ ]+ [^ ]+ firing|check\(red\): [^ ]+( [^ ]+)? is red|check\(lesson\): guard [0-9a-f]{8}:|fix\(hold\): [^ ]+ went red|fix\(logs\): [^ ]+ error [0-9a-f]{8}:|fix\(unit\): [^ ]+\.[a-z]+ failed|fix\(runner\): [^ ]+ is )'
+BOARD_KEY_ERE='^(check\(watch\): [^ ]+ tripped since|check\(watch\): [^ ]+ errored since|'"$WATCH_ROW_ERE"': [^ ]+ flipped red [0-9]{4}-[0-9]{2}-[0-9]{2}|check\(alert\): [^ ]+ [^ ]+ firing|check\(red\): [^ ]+( [^ ]+)? is red|check\(lesson\): guard [0-9a-f]{8}:|fix\(hold\): [^ ]+ went red|fix\(logs\): [^ ]+ error [0-9a-f]{8}:|fix\(unit\): [^ ]+\.[a-z]+ failed|fix\(runner\): [^ ]+ is )'
 # BOARD_TAGS_ERE: the leading #tags of a row's text (no checkbox), as a writer's `#from/fleet-bench` on a keyed row
 # filed as written (ar-8344). Every reader of a row's key cuts them first, so board_upsert, the fill and triage agree on
 # which row is a key's (ar-8618, ar-8987). Any leading tag counts, a person's `#high` as much as a writer's. POSIX
@@ -82,9 +87,9 @@ key_watch() {
 }
 
 board_key_rows() {
-  local rows lane=(--owner agent list --all)
-  [ "${2:-}" != --sheet ] || lane=(list)
-  rows=$(${BENCH_NOTES_CMD:-notes} ptask "$1" "${lane[@]}") || return
+  local rows lane=(--owner agent)
+  [ "${2:-}" != --sheet ] || lane=()
+  rows=$(${BENCH_NOTES_CMD:-notes} ptask "$1" "${lane[@]}" list --all) || return
   # A writer's keyed row is filed as written, so its text opens with `#from/fleet-bench` (ar-8344):
   # the leading #tags are cut from the text column, so a reader of its title sees its words (ar-8618: 11 twins).
   cut -f1-4 <<<"$rows" | awk -F'\t' -v OFS='\t' -v tags="$BOARD_TAGS_ERE" '
@@ -126,3 +131,4 @@ cause_key() {
   t=${BASH_REMATCH[1]//=/\\x} a=${BASH_REMATCH[2]//=/\\x} r=${BASH_REMATCH[3]//+/ }
   printf '%b(%b): %b\n' "$t" "$a" "${r//=/\\x}"
 }
+# Rust or bash: Rust: a Rust twin already holds the rule, so the lib goes with its last bash reader | carried by: outbox: delete each shared rule lib with a Rust twin | system: telemetry

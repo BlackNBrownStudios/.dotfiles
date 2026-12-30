@@ -9,12 +9,12 @@ use serde_json::Value;
 
 use crate::display::{Notes, Shown};
 use agent_core::fmt::dur_secs;
+pub use fleet_tools::shepherd::size_of;
 pub use fleet_tools::shepherd::stats::Reader;
 
-/// The shepherd's reader over the ledger at `ledger`, with the shared libs (settings.sh,
-/// live-sessions.sh) under `~/.local/lib`, where `fleet-shepherd` on PATH finds them too.
+/// The shepherd's reader over the ledger at `ledger`.
 pub fn reader(ledger: std::path::PathBuf) -> Reader {
-    Reader::new(agent_core::session::home().join(".local"), ledger)
+    Reader::new(ledger)
 }
 
 /// The stats of the ledger at `ledger` (the live one is [`crate::boards::shepherd_dir`]).
@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn an_empty_ledger_reads_in_process_as_no_pass_yet() {
         let d = std::env::temp_dir().join(format!("hub-shepherd-{}", std::process::id()));
-        let got = of(&Reader::new(d.join("local"), d.join("ledger"))).unwrap();
+        let got = of(&Reader::new(d.join("ledger"))).unwrap();
         assert_eq!(got["due"], 0);
         assert_eq!(got["pass_running"], false);
         assert!(got["last_pass_epoch"].is_null());

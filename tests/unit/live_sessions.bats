@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# lib/live-sessions.sh: the one reader of ~/.claude*/sessions/<pid>.json. A session runs when its file's pid
+# agent-core live (.local/src/agent-core/src/live.rs): the one reader of ~/.claude*/sessions/<pid>.json. A session runs when its file's pid
 # is alive, not a zombie, and its procStart (when recorded) matches. Each case builds the registry under a
 # fake HOME; a fake /proc (LIVE_SESSIONS_PROC) stands in where a case needs a zombie or a reused pid.
 
@@ -11,8 +11,7 @@ setup() {
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   export HOME="$BATS_TEST_TMPDIR/home"
   mkdir -p "$HOME/.claude/sessions" "$HOME/.claude-personal/sessions"
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/lib/live-sessions.sh"
+  CORE="$REPO_ROOT/.local/bin/agent-core"
   sleep 30 & LIVE=$!
   sleep 30 & LIVE2=$!
   DEAD=999999999
@@ -20,31 +19,33 @@ setup() {
 
 teardown() { kill "$LIVE" "$LIVE2" 2>/dev/null || true; }
 
+live() { "$CORE" live "$@"; }
+
 # reg <account dir> <file name> <json>: a registry file with no trailing newline, as Claude writes it.
 reg() { printf '%s' "$3" >"$HOME/$1/sessions/$2.json"; }
 
-@test "live_session_ids lists each running session once: a dead pid, a non-numeric file name and a file with no trailing newline are read right, across two accounts" {
+@test "live ids lists each running session once: a dead pid, a non-numeric file name and a file with no trailing newline are read right, across two accounts" {
   reg .claude "$LIVE" "{\"pid\":$LIVE,\"sessionId\":\"aaaa-1111\",\"cwd\":\"/x\"}"
   reg .claude-personal "$LIVE2" "{\"pid\": $LIVE2, \"sessionId\": \"bbbb-2222\"}"
   reg .claude "$DEAD" "{\"pid\":$DEAD,\"sessionId\":\"dead-3333\"}"
   reg .claude notes "{\"pid\":$LIVE,\"sessionId\":\"named-4444\"}"
   reg .claude 0 '{"pid": 1'
-  run live_session_ids
+  run live ids
   assert_success
   assert_output $'aaaa-1111\nbbbb-2222'
 }
 
-@test "live_session_ids: two account dirs that link to one sessions/ list its sessions once, and live_session_files names the real file" {
+@test "live ids: two account dirs that link to one sessions/ list its sessions once, and live files names the real file" {
   rm -r "$HOME/.claude-personal/sessions"
   ln -s "$HOME/.claude/sessions" "$HOME/.claude-personal/sessions"
   reg .claude "$LIVE" "{\"pid\":$LIVE,\"sessionId\":\"aaaa-1111\"}"
-  run live_session_ids
+  run live ids
   assert_output "aaaa-1111"
-  run live_session_files
+  run live files
   assert_output "$(readlink -f "$HOME/.claude/sessions")/$LIVE.json"
 }
 
-@test "live_session_alive and live_pid_alive: a zombie, a reused pid and a half-written file are not a session" {
+@test "live alive: a zombie, a reused pid and a half-written file are not a session" {
   local p="$BATS_TEST_TMPDIR/proc"
   mkdir -p "$p/4001" "$p/4002" "$p/4003"
   # stat after "comm) ": state, then 18 more fields, then starttime (field 22 of the line)
@@ -57,34 +58,21 @@ reg() { printf '%s' "$3" >"$HOME/$1/sessions/$2.json"; }
   reg .claude 4003 '{"pid":4003,"sessionId":"s-reused","procStart":"777"}'
   reg .claude 4004 '{"pid":4004,"sessionId":"s-nodir"}'
   reg .claude 4005 '{"pid": 4005'
-  run live_session_alive s-ok
+  run live alive s-ok
   assert_success
-  run live_session_alive s-zombie
+  run live alive s-zombie
   assert_failure
-  run live_session_alive s-reused
+  run live alive s-reused
   assert_failure
-  run live_session_alive s-nodir other s-gone
+  run live alive s-nodir other s-gone
   assert_failure
-  run live_session_alive other s-ok
+  run live alive other s-ok
   assert_success
-  run live_session_alive
-  assert_failure
-  run live_pid_alive 4003 888
-  assert_success
-  run live_pid_alive 4003 777
-  assert_failure
-  run live_pid_alive notanumber
+  run live alive
   assert_failure
 }
 
-@test "the lib reads the registry under a caller's set -e: a file with no trailing newline is no failure" {
-  reg .claude "$LIVE" "{\"pid\":$LIVE,\"sessionId\":\"aaaa-1111\"}"
-  run bash -ec ". '$REPO_ROOT/.local/lib/live-sessions.sh'; live_session_rows >/dev/null; live_session_alive aaaa-1111; live_session_ids"
-  assert_success
-  assert_output "aaaa-1111"
-}
-
-@test "live_session_rows stops quietly when its reader has closed the pipe: no write error reaches stderr under SIGPIPE ignored, as some launchers leave it (ar-6991)" {
+@test "live rows stops quietly when its reader has closed the pipe: no write error reaches stderr under SIGPIPE ignored, as some launchers leave it (ar-6991)" {
   reg .claude "$LIVE" "{\"pid\":$LIVE,\"sessionId\":\"aaaa-1111\"}"
   reg .claude-personal "$LIVE2" "{\"pid\":$LIVE2,\"sessionId\":\"bbbb-2222\"}"
   mkfifo "$BATS_TEST_TMPDIR/ff"
@@ -93,7 +81,7 @@ reg() { printf '%s' "$3" >"$HOME/$1/sessions/$2.json"; }
   printf '\n' >&7                 # the reader exits on its first line
   wait "$reader"
   trap '' PIPE
-  live_session_rows >&7 2>"$BATS_TEST_TMPDIR/err"
+  live rows >&7 2>"$BATS_TEST_TMPDIR/err"
   local rc=$?
   trap - PIPE
   exec 7>&-
@@ -101,9 +89,9 @@ reg() { printf '%s' "$3" >"$HOME/$1/sessions/$2.json"; }
   assert_equal "$(cat "$BATS_TEST_TMPDIR/err")" ""
 }
 
-@test "live_session_alive reads the pid the file records, not its name" {
+@test "live alive reads the pid the file records, not its name" {
   reg .claude 1 "{\"pid\":$LIVE,\"sessionId\":\"s-pid-in-file\"}"
-  run live_session_alive s-pid-in-file
+  run live alive s-pid-in-file
   assert_success
 }
 
@@ -111,9 +99,9 @@ reg() { printf '%s' "$3" >"$HOME/$1/sessions/$2.json"; }
   local t="$BATS_TEST_TMPDIR"
   printf '%s\n' '  for f in "$HOME"/.claude*/sessions/*.json; do' >"$t/loop"
   printf '%s\n' '  grep -lF "$id" "$HOME"/.claude*/sessions/*.json' >"$t/grep"
-  run "$REPO_ROOT/.local/bin/fact-owners" check --doc "$REPO_ROOT/.local/src/docs/fleet-states.md" --copies "$t/loop" "$t/grep" "$REPO_ROOT/.local/lib/live-sessions.sh"
+  run "$REPO_ROOT/.local/bin/fact-owners" check --doc "$REPO_ROOT/.local/src/docs/fleet-states.md" --copies "$t/loop" "$t/grep" "$REPO_ROOT/.local/src/agent-core/src/live.rs"
   assert_failure
   assert_output --partial "$t/loop:1:"
   assert_output --partial "$t/grep:1:"
-  refute_output --partial "live-sessions.sh:"
+  refute_output --partial "live.rs:"
 }

@@ -4,7 +4,7 @@
 //! AGENT_ASK_COLOR=1, from the panels' palette; a session's tool output gets plain text.
 
 use super::due::Out;
-use super::sys::{self, epoch_of, run, utc_z, Env, Opt};
+use super::sys::{run, utc_z, Env, Opt};
 use super::{session, EX_BAD_CALL, EX_MISSING};
 use crate::clock;
 use crate::json::{self, Value};
@@ -152,7 +152,7 @@ fn age_of(env: &Env, iso: &str) -> String {
     if iso.is_empty() {
         return String::new();
     }
-    epoch_of(iso).map_or(String::new(), |c| fmt::age(env.now() - c))
+    clock::epoch_of(iso).map_or(String::new(), |c| fmt::age(env.now() - c))
 }
 
 /// Chars `from..from+n` of `s`, short when `s` is.
@@ -217,12 +217,13 @@ pub fn agent_number(session: &str) -> Option<&str> {
     (digits && (pre.is_empty() || pre.ends_with('-'))).then_some(n)
 }
 
-/// What the card reads about the asking session: whether it is alive, its transcript, its
-/// registry title, and the project's short name (project-name.sh `project_slug`) when the session
+/// What the card reads about the asking session: whether it is alive (None when the running
+/// sessions cannot be read, which the card says, never "ended"), its transcript, its
+/// registry title, and the project's short name (project-map `slug`) when the session
 /// is an agent's.
 #[derive(Default)]
 pub struct Facts {
-    pub alive: bool,
+    pub alive: Option<bool>,
     pub transcript: String,
     pub title: String,
     pub slug: String,
@@ -239,7 +240,11 @@ impl Facts {
         if sid.is_empty() && project.is_empty() {
             return Facts::default();
         }
-        let alive = !sid.is_empty() && session::alive(sid) == Ok(true);
+        let alive = if sid.is_empty() {
+            Some(false)
+        } else {
+            session::alive(sid).ok()
+        };
         let transcript = session::transcript(sid)
             .map(|t| t.to_string_lossy().into_owned())
             .unwrap_or_default();
@@ -251,15 +256,7 @@ impl Facts {
         let slug = if project.is_empty() {
             String::new()
         } else {
-            sys::bash(
-                &["project-name.sh"],
-                "project_slug \"$1\"",
-                &[project],
-                &Opt::quiet(),
-            )
-            .out
-            .trim()
-            .to_string()
+            project_map::cached().map_or_else(|| project_map::slug_of(project), |r| r.slug(project))
         };
         Facts {
             alive,
@@ -306,7 +303,7 @@ fn title(env: &Env, a: &Ask, k: &Look, slug: &str) -> String {
     }
     let parked = a.get("parked_until");
     if st == "pending" && !parked.is_empty() && parked > utc_z(env.now()).as_str() {
-        let at = epoch_of(parked).map_or(String::new(), clock::local_day_hm);
+        let at = clock::epoch_of(parked).map_or(String::new(), clock::local_day_hm);
         head = format!("parked until {at}");
         hc = d;
     }
@@ -406,9 +403,11 @@ fn answer_route(env: &Env, a: &Ask, f: &Facts) -> String {
         return String::new();
     }
     let sid = a.get("claude_session");
-    let alive = !sid.is_empty() && f.alive;
+    let alive = !sid.is_empty() && f.alive == Some(true);
     let who = if sid.is_empty() {
         "no session is waiting: "
+    } else if f.alive.is_none() {
+        "if its session has ended (the running sessions cannot be read): "
     } else {
         "session gone: "
     };
@@ -447,7 +446,7 @@ fn answer_route(env: &Env, a: &Ask, f: &Facts) -> String {
             a.get("project")
         ));
     }
-    if !sid.is_empty() && !alive && !f.transcript.is_empty() {
+    if !sid.is_empty() && f.alive == Some(false) && !f.transcript.is_empty() {
         out.push_str("  g reopens the session\n");
     }
     out
@@ -556,18 +555,10 @@ fn story_words(q: &str, said: &Value) -> String {
     String::new()
 }
 
-/// One line from the session's nightly outcome row (`agentctl-session-outcomes card`, which reads
-/// that session's rows alone). Friction's terms are its own "why"; the rest is size. Nothing when
-/// the session has no row yet.
+/// One line from the session's nightly outcome row, the one `agentctl-session-outcomes card` prints.
+/// Friction's terms are its own "why"; the rest is size. Nothing when the session has no row yet.
 fn story_telemetry(env: &Env, sid: &str) -> String {
-    let r = run(
-        &["agentctl-session-outcomes", "card", sid, "--json"],
-        &Opt::quiet(),
-    );
-    if !r.ok() {
-        return String::new();
-    }
-    let Some(row) = json::parse(r.out.trim()) else {
+    let Ok(row) = crate::outcome_rows::session(sid) else {
         return String::new();
     };
     let zero = Value::Num(0.0);
@@ -649,7 +640,11 @@ fn render_story(env: &Env, a: &Ask, k: &Look, f: &Facts) -> String {
         }
     }
     if !sid.is_empty() {
-        let state = if f.alive { "live" } else { "ended" };
+        let state = match f.alive {
+            Some(true) => "live",
+            Some(false) => "ended",
+            None => "unknown",
+        };
         src.push(format!("claude {} ({state})", chars(sid, 0, 8)));
     }
     let mut out = String::new();
@@ -773,6 +768,23 @@ mod tests {
         assert_eq!(
             judge_line(&a("status: pending\njudge: answer:go\nassume_answer: go\nassume_at: 2026-12-10T13:05:00Z\n")),
             "Judge: assumes \"go\" at 13:05 unless you reply"
+        );
+        assert_eq!(
+            judge_line(&a("judge: error\njudge_reason: the call failed\n")),
+            "Judge: error - the call failed"
+        );
+        let live =
+            "answered_by: judge\njudge: take-recommend\njudge_rule: ship_deploy\njudge_reason: r\n";
+        assert_eq!(judge_line(&a(live)), "Judge: answered (ship_deploy) - r");
+        assert_eq!(
+            judge_line(&a(&format!("{live}judge_override: wrong\n"))),
+            "Judge: answered, overridden: wrong (ship_deploy) - r"
+        );
+        assert_eq!(
+            judge_line(&a(
+                "status: pending\njudge: take-recommend\njudge_rule: ship_deploy\njudge_reason: landing is standing\n"
+            )),
+            "Judge: would take the recommendation, type not proven (ship_deploy) - landing is standing"
         );
     }
 

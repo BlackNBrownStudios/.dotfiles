@@ -136,44 +136,6 @@ function overviewFolds() {
   return html;
 }
 
-// Log's Ranked sessions: the week's outcome rows worst first, by agentctl-session-outcomes'
-// friction score, on the shared table (hub_core::outcomes `Ranked` is a table::Row; view keys
-// `kq`, `ks`, `ksort`, `kdir`, `kpg`). The list is read when the section opens and a card when its
-// row is clicked (rule 10); the rows change once a night, so nothing re-reads them on its own.
-const RANKED_COLS = { friction: ["friction", "n", true], session: ["session"], project: ["project"], wall: ["wall", "n"], cost: ["cost", "n", true], prs: ["PRs", "n"], why: ["why"] };
-const ost = { open: null, cards: {} };
-const rkt = tblTab({
-  tab: "log", id: "ranked", el: "log-ranked", pre: "k", api: "/api/outcomes", wait: "Loading.",
-  shown: () => logShows("ranked"), hint: "search, or project:dotfiles",
-  head: (t) => pageHead("", "Ranked", tblCount(t.data.table)), body: (t) => rankedBody(t.data),
-});
-async function loadCard(sid) {
-  try { ost.cards[sid] = await query(`/api/outcomes/card?sid=${encodeURIComponent(sid)}`); } catch (e) { ost.cards[sid] = e.message; }
-  rkt.render();
-}
-function rankedBody(d) {
-  if (!d.rows.length) return `<div class="empty">${d.table.total ? "No session matches." : "No session with friction in the last 7 days."}</div>`;
-  return tblPanel(tblHead(d.table, RANKED_COLS), d.rows.map((r) => {
-    // null: a pruned transcript, PRs unknown (not 0)
-    const prs = r.prs_merged == null ? "-" : `${r.prs_merged}/${r.prs_merged + r.prs_open + r.prs_closed_unmerged}`;
-    const open = ost.open === r.session_id;
-    const card = open ? `<tr><td colspan="7" class="wrap"><pre class="joblog">${ost.cards[r.session_id] == null ? "Loading the card." : esc(ost.cards[r.session_id])}</pre></td></tr>` : "";
-    return `<tr class="click" data-sid="${esc(r.session_id)}"><td class="n">${r.friction}</td><td>${esc(shownFull(r.title).slice(0, 60))} <span class="muted">${esc(r.session_id.slice(0, 8))}</span></td><td>${esc(r.project)}</td>` +
-      `<td class="n">${r.duration_s == null ? "-" : dur(r.duration_s / 60)}</td><td class="n">${usd(r.cost_usd)}</td><td class="n">${prs}</td><td class="wrap">${esc(shownFull(r.why))}</td></tr>${card}`;
-  }));
-}
-// Read when its inner tab opens, and again when a link changed the view while it sat unread; the
-// rows change once a night (its ready event marks them stale), so age alone never re-reads them.
-const rkQ = tblReads(rkt, { shown: () => logShows("ranked"), stale: Infinity });
-$("log-ranked").addEventListener("click", (e) => {
-  const row = e.target.closest("tr[data-sid]");
-  if (!row) return;
-  const sid = row.dataset.sid;
-  ost.open = ost.open === sid ? null : sid;
-  if (ost.open && ost.cards[sid] == null) loadCard(sid); else rkt.render();
-});
-LOG_PARTS.push({ sec: "ranked", show: rkQ.show, onEvent: rkQ.onEvent });
-
 // An overview section, open until the reader folds it, or with `shut` shut until the reader opens it;
 // the fold is remembered across re-renders by its key. title is text, n the count its summary shows.
 const ovFold = (k, title, body, n, shut) =>

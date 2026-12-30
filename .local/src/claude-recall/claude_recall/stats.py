@@ -24,7 +24,8 @@ from .base import (
     iter_files,
     parse_line,
     result_text,
-    ROOTS,
+    transcript_root,
+    cwd_project,
     session_meta_project,
     window_bound,
 )
@@ -61,20 +62,30 @@ STATS_KINDS = DEFAULT_KINDS + USE_KINDS + HAND_KINDS
 DENIED = "PreToolUse:Bash hook error:"
 
 
+def pickaxe(match):
+    """The git log flags that find a row's match in its SKILL.md. A block scalar's lines are indented
+    in the file and not in the parsed match, so those are matched with any space between them."""
+    lines = [line.strip() for line in match.splitlines() if line.strip()]
+    if len(lines) < 2:
+        return ["-S", match]
+    literal = (re.sub(r"[][\\.^$*+?(){}|]", r"\\\g<0>", line) for line in lines)
+    return ["--pickaxe-regex", "-S", "[[:space:]]+".join(literal)]
+
+
 def row_since(mod, rule):
-    """When a replaces row's match took its current form, in UTC: the last commit that changed how
+    """When a replaces row's match (or writes) took its current form, in UTC: the last commit that changed how
     often its SKILL.md holds that text. A call made before then was judged by a row that did not
     exist, so it is no bypass. "" (count every call) when the file is not in git or never held it."""
     f = (mod.skills_dir() / rule["skill"] / "SKILL.md").resolve()
     try:
         out = subprocess.run(["git", "-C", str(f.parent), "log", "-1", "--format=%cd",
-                              "--date=format-local:%Y-%m-%dT%H:%M:%S", "-S", rule["match"], "--", f.name],
+                              "--date=format-local:%Y-%m-%dT%H:%M:%S", *pickaxe(rule.get("match") or rule["writes"]), "--", f.name],
                              capture_output=True, text=True, timeout=30, env={**os.environ, "TZ": "UTC"})
     except (subprocess.TimeoutExpired, OSError):
         return ""
     since = out.stdout.strip() if out.returncode == 0 else ""
     if out.returncode == 0 and not since:
-        # In git, yet no commit holds the text (a multi-line or escaped match): say so, never silently.
+        # In git, yet no commit holds the text (an escaped match): say so, never silently.
         print(f"claude-recall stats: no commit in {f} holds row {rule['id']}'s match, so every call counts",
               file=sys.stderr)
     return since
@@ -373,14 +384,28 @@ def stats_kinds(a):
     return kinds
 
 
+def path_project(cache, path):
+    """The repo a transcript counts toward: its cached label, read from the file once it has a cwd."""
+    label = cache.project(path, cwd_project) if cache else cwd_project(path)
+    return stats_repo(label or session_meta_project(path))
+
+
 def warm(cache, since_epoch):
     """stats --warm: bring this scan shape's event cache up to date, and print nothing. A change
     to the package or its rules is a new shape, whose first read scans the whole window (9.2 s on
     the lease holder, ar-10316), so dotfiles-autopull runs this at deploy; a current file still
     goes stale as transcripts grow (2 h of growth read 10.5 s at load 17.8, ar-10360), so the
-    recall-warm runner runs it every 15 minutes. Nothing grew: nothing is written. Exit 1 when
-    the write failed (save said why)."""
-    return 0 if cache.save(transcripts(cache, since_epoch)[1]) else 1
+    recall-warm runner runs it every 15 minutes. It keeps each transcript's project label too, which a
+    read otherwise opens every head for (1.5 s cold on the holder, ar-10404). Nothing grew: nothing is
+    written. Exit 1 when the write failed (save said why)."""
+    found, live = transcripts(cache, since_epoch)
+    for path, _, mtime in found:   # the label a read buckets by, so no read opens a transcript for it
+        try:
+            if mtime >= since_epoch and cache.events(path):
+                cache.project(path, cwd_project)
+        except OSError:
+            continue   # gone since the walk; the read skips it too
+    return 0 if cache.save(live) else 1
 
 
 def cmd_stats(a):
@@ -428,7 +453,7 @@ def cmd_stats(a):
     cache = None if hand else stats_cache(kinds, names)
     found, live = transcripts(cache, since_epoch)
     for path, _, mtime in found:
-        root = next((r for r in ROOTS if path.is_relative_to(r)), None)
+        root = transcript_root(path)
         if mtime < since_epoch:
             older[root] = min(older.get(root, mtime), mtime)
             continue
@@ -446,7 +471,7 @@ def cmd_stats(a):
                 if a.origin != "all" and origin != a.origin:
                     continue
                 if project is None:
-                    project = stats_repo(session_meta_project(path))
+                    project = path_project(cache, path)
                 if a.project and a.project not in project:
                     continue
                 bucket = bucket_of(a.by, day, project)

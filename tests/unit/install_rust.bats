@@ -7,6 +7,7 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/installer_stub'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   source "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh"
   HOME="$BATS_TEST_TMPDIR/home"
@@ -28,11 +29,6 @@ EOS"
 
 # Only the subject sees the stub PATH; bats itself keeps the real one.
 install_rust_stubbed() { PATH="$BIN" install_rust; }
-
-stub() {
-  printf '#!/bin/sh\n%s\n' "$2" >"$BIN/$1"
-  chmod +x "$BIN/$1"
-}
 
 @test "rustc and cargo without rustup: rustup is installed" {
   run install_rust_stubbed

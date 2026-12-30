@@ -16,10 +16,8 @@ setup() {
   for n in alpha beta; do
     printf 'NAME=%s\nKIND=oneshot\nLANE=maintain\nDESCRIPTION=\047test runner %s\047\nEFFECT=none\nCOMMAND=/bin/true\nSCHEDULE=daily\n' "$n" "$n" > "$AGENTCTL_CONF_DIR/$n.conf"
   done
-  # The fixture registry names the real runners; a test runner needs its own ENABLED row.
-  jq '.settings += [range(0;2) as $i | ["alpha","beta"][$i] as $n | {key:("runner."+$n+".ENABLED"),label:($n+" on"),type:"enum",values:["yes","no"],scope:"fleet",conf:"runner",default:"yes",reader:"agentctl",description:"test"}]' \
-    "$SETTINGS_REGISTRY" > "$HOME/settings.json"
-  export SETTINGS_REGISTRY="$HOME/settings.json" SETTINGS_OVERRIDES="$HOME/.agent/settings/overrides"
+  # No registry row names these runners: a conf is all the switch needs.
+  export SETTINGS_OVERRIDES="$HOME/.agent/settings/overrides"
 }
 
 @test "reload arms a runner with no ENABLED key: it defaults to on" {
@@ -132,11 +130,14 @@ setup() {
   assert_output --partial 'runner.alpha.ENABLED'
 }
 
-@test "a runner with no ENABLED row cannot be switched, and is told so" {
-  printf 'NAME=gamma\nKIND=oneshot\nLANE=maintain\nDESCRIPTION=x\nEFFECT=none\nCOMMAND=/bin/true\nSCHEDULE=daily\n' > "$AGENTCTL_CONF_DIR/gamma.conf"
+@test "a name with no conf cannot be switched, by agentctl or by settings, and nothing is written" {
   run "$AGENTCTL_BIN" disable gamma
   assert_failure
-  assert_output --partial 'runner.gamma.ENABLED'
+  assert_output --partial 'no such agent: gamma'
+  run "$REPO_ROOT/.local/bin/settings" set runner.gamma.ENABLED no
+  assert_failure
+  assert_output --partial "'runner.gamma.ENABLED' is not a setting"
+  [ ! -s "$SETTINGS_OVERRIDES" ]
 }
 
 @test "a settings window that outlives the verb is named, not swallowed" {
@@ -180,15 +181,15 @@ setup() {
   sandbox_hold_runners
   run "$AGENTCTL_BIN" list
   assert_success
-  assert_line --index 0 --regexp '^held: runners since .* by test: hot box - no oneshot runner starts until: agent-hold release runners$'
+  assert_line --index 0 --regexp '^held: runners since .* by test: hot box - no oneshot runner starts until: kblab hold release runners$'
   sandbox_release_runners
   run "$AGENTCTL_BIN" list
-  refute_output --partial 'agent-hold release runners'
+  refute_output --partial 'kblab hold release runners'
   # A hold past its until is free: agent-hold check reads it as expired.
   sandbox_hold_runners --until '+1 hour'
   sed -i "s/^until: .*/until: $(date -d '-1 minute' +%Y-%m-%dT%H:%M:%S%z)/" "$HOME/.agent/holds/runners"
   run "$AGENTCTL_BIN" list
-  refute_output --partial 'agent-hold release runners'
+  refute_output --partial 'kblab hold release runners'
 }
 
 @test "a start skipped by the runners hold reports idle, not an error" {
@@ -247,7 +248,8 @@ setup() {
   assert_output --partial 'skipping invalid config beta: invalid START_LIMIT=bogus'
   grep -qx 'StartLimitIntervalSec=0' "$TIMERS/agentctl@alpha.service.d/agentctl-oneshot.conf"
   grep -qx 'Restart=no' "$TIMERS/agentctl@alpha.service.d/agentctl-oneshot.conf"
-  # Negative control: a runner without the key keeps the template's limit.
+  # Negative control: a runner without the key keeps the template's limit (beta made valid, so reload succeeds).
+  sed -i '/^START_LIMIT=bogus/d' "$AGENTCTL_CONF_DIR/beta.conf"
   sed -e 's/^NAME=.*/NAME=eps/' -e '/^START_LIMIT=/d' "$AGENTCTL_CONF_DIR/alpha.conf" > "$AGENTCTL_CONF_DIR/eps.conf"
   run "$AGENTCTL_BIN" reload
   assert_success

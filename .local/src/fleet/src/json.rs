@@ -22,8 +22,9 @@
 //! starts by dropping those three reasons: the features above, a nan stand-in, and its own diff
 //! against the jq outputs the ports' tests pin.
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub enum Value {
+    #[default]
     Null,
     Bool(bool),
     Num(f64),
@@ -51,6 +52,11 @@ impl PartialEq for Value {
 }
 
 impl Value {
+    /// Whether the value is JSON null (jq's `== null`).
+    pub fn is_null(&self) -> bool {
+        *self == Value::Null
+    }
+
     /// A number's value, whatever its written form; `None` for any other value (jq's `numbers`).
     pub fn as_f64(&self) -> Option<f64> {
         match self {
@@ -78,6 +84,14 @@ impl Value {
     pub fn items(&self) -> &[Value] {
         match self {
             Value::Arr(a) => a,
+            _ => &[],
+        }
+    }
+
+    /// The entries of an object, none for any other value (jq's `to_entries[]?`).
+    pub fn entries(&self) -> &[(String, Value)] {
+        match self {
+            Value::Obj(kv) => kv,
             _ => &[],
         }
     }
@@ -129,6 +143,11 @@ impl Value {
                 .map_or(&Value::Null, |(_, v)| v),
             _ => &Value::Null,
         }
+    }
+
+    /// The string at `.key`, empty for anything else.
+    pub fn str_at(&self, key: &str) -> &str {
+        self.at(key).as_str().unwrap_or("")
     }
 
     /// `a // b` for a key: its value unless that is `null` or `false`.
@@ -192,6 +211,16 @@ impl Value {
         Value::Obj(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     }
 
+    /// The value at `path`, a key per step; null where one is missing, as jq's `.a.b`.
+    pub fn dig(&self, path: &[&str]) -> &Value {
+        path.iter().fold(self, |v, k| v.at(k))
+    }
+
+    /// The fields named, null where one is missing, as jq's `{a, b}`.
+    pub fn fields(&self, keys: &[&str]) -> Value {
+        Value::obj(keys.iter().map(|k| (*k, self.at(k).clone())).collect())
+    }
+
     /// jq's `. + {key: v}` on an object: an existing key keeps its place and takes the value,
     /// a new one goes last. A non-object is left as it is.
     pub fn put(&mut self, key: &str, v: Value) {
@@ -203,6 +232,13 @@ impl Value {
         }
     }
 
+    /// jq's `del(.key)` on an object; a non-object is left as it is.
+    pub fn remove(&mut self, key: &str) {
+        if let Value::Obj(kv) = self {
+            kv.retain(|(k, _)| k != key);
+        }
+    }
+
     /// The number a value holds; anything else reads 0 (jq's arithmetic on the fields read here,
     /// which are always numbers when present).
     pub fn f(&self) -> f64 {
@@ -210,11 +246,23 @@ impl Value {
     }
 }
 
+/// `.key // ""` of a string field: "" when it is missing, null or no string.
+pub fn field<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.at(key).as_str().unwrap_or("")
+}
+
 /// jq's `sort_by(f)`: a stable sort by jq's order of each item's key.
 pub fn sort_by<T>(items: Vec<T>, f: impl Fn(&T) -> Value) -> Vec<T> {
     let mut keyed: Vec<(Value, T)> = items.into_iter().map(|x| (f(&x), x)).collect();
     keyed.sort_by(|a, b| cmp(&a.0, &b.0));
     keyed.into_iter().map(|(_, x)| x).collect()
+}
+
+/// jq's `unique`: sorted, one of each run of equal values.
+pub fn unique(mut v: Vec<Value>) -> Vec<Value> {
+    v.sort_by(cmp);
+    v.dedup_by(|a, b| cmp(a, b).is_eq());
+    v
 }
 
 /// jq's `group_by(f)`: `sort_by(f)`, then each run of equal keys as one group, in key order.
@@ -278,6 +326,54 @@ pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
     }
 }
 
+/// jq's `unique | length`: how many distinct values, as `cmp` tells them apart.
+/// jq's `.key`: the value, null for a missing key or a null, an error for any other non-object.
+pub fn index<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
+    match v {
+        Value::Obj(_) | Value::Null => Ok(v.at(key)),
+        _ => Err(format!("cannot index {} with \"{key}\"", v.to_json())),
+    }
+}
+
+/// `agent_core::percentile` of the values in jq's order, null for none.
+pub fn pct(mut v: Vec<&Value>, p: usize) -> Value {
+    v.sort_by(|a, b| cmp(a, b));
+    agent_core::percentile(&v, p).map_or(Value::Null, |x| (*x).clone())
+}
+
+/// `pct` of plain numbers.
+pub fn pct_of(mut v: Vec<f64>, p: usize) -> Value {
+    v.sort_by(f64::total_cmp);
+    agent_core::percentile(&v, p).map_or(Value::Null, |x| Value::Num(*x))
+}
+
+/// The middle value in jq's order, as it was written, or `agent_core::median` of the two middle
+/// numbers (null when either is not one, where the jq failed).
+pub fn median(mut v: Vec<&Value>) -> Value {
+    v.sort_by(|a, b| cmp(a, b));
+    let n = v.len();
+    match (n, n % 2) {
+        (0, _) => Value::Null,
+        (_, 1) => v[n / 2].clone(),
+        _ => match (v[n / 2 - 1].as_f64(), v[n / 2].as_f64()) {
+            (Some(a), Some(b)) => median_of(&[a, b]),
+            _ => Value::Null,
+        },
+    }
+}
+
+/// `agent_core::median` as a value, null for none.
+pub fn median_of(v: &[f64]) -> Value {
+    agent_core::median(v).map_or(Value::Null, Value::Num)
+}
+
+pub fn distinct<'a>(items: impl IntoIterator<Item = &'a Value>) -> usize {
+    let mut v: Vec<&Value> = items.into_iter().collect();
+    v.sort_by(|a, b| cmp(a, b));
+    v.dedup_by(|a, b| cmp(a, b) == std::cmp::Ordering::Equal);
+    v.len()
+}
+
 /// The first `n` codepoints of `s` (jq's `.[0:n]` on a string).
 pub fn head(s: &str, n: usize) -> &str {
     s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i])
@@ -312,23 +408,189 @@ pub fn tsv_escape(s: &str) -> String {
         .replace('\r', "\\r")
 }
 
-/// A number as jq prints it: whole numbers without a fraction, an infinity as the largest
-/// double, NaN as null.
+/// The value's text, "" for null or false.
+pub fn truthy_text(v: &Value) -> String {
+    if v.truthy() {
+        v.text()
+    } else {
+        String::new()
+    }
+}
+
+/// jq's `x // null`: the value, null for false.
+pub fn truthy_or_null(v: &Value) -> Value {
+    if v.truthy() {
+        v.clone()
+    } else {
+        Value::Null
+    }
+}
+
+/// Each item's text.
+pub fn texts(v: &Value) -> Vec<String> {
+    v.items().iter().map(Value::text).collect()
+}
+
+/// `s` as a JSON string, null when empty (jq's `if . == "" then null end`).
+pub fn str_or_null(s: &str) -> Value {
+    if s.is_empty() {
+        Value::Null
+    } else {
+        Value::Str(s.into())
+    }
+}
+
+/// The number, null with none.
+pub fn num_or_null(n: Option<f64>) -> Value {
+    n.map_or(Value::Null, Value::Num)
+}
+
+/// The text at `key` as jq's `// ""` reads it: empty for null, false and none.
+pub fn text_at(v: &Value, key: &str) -> String {
+    truthy_text(v.at(key))
+}
+
+/// A count as a JSON number.
+pub fn count(n: usize) -> Value {
+    Value::Num(n as f64)
+}
+
+/// A string as a value.
+pub fn text(s: &str) -> Value {
+    Value::Str(s.to_string())
+}
+
+/// `v // "-"` as text: the value unless it is null or false.
+pub fn or_dash(v: &Value) -> String {
+    if v.truthy() {
+        v.text()
+    } else {
+        "-".into()
+    }
+}
+
+/// jq's largest double, which it prints for infinity.
+const BIGGEST: &str = "1.7976931348623157e+308";
+
+/// A number as jq prints it: whole numbers without a fraction; nan as `null`, infinity as the
+/// largest double.
 pub fn num(n: f64) -> String {
     if n.is_nan() {
         "null".into()
     } else if n.is_infinite() {
-        let max = "1.7976931348623157e+308";
-        if n < 0.0 {
-            format!("-{max}")
-        } else {
-            max.into()
-        }
+        format!("{}{BIGGEST}", if n < 0.0 { "-" } else { "" })
     } else if n.fract() == 0.0 && n.abs() < 1e17 {
         format!("{}", n as i64)
     } else {
         format!("{n}")
     }
+}
+
+/// jq 1.8's `tonumber` on a string: `None` where jq fails. A decimal keeps its written digits and
+/// scale, printed as decNumber's scientific string (`1.0` as `1.0`, `1e2` as `1E+2`, `007` as `7`,
+/// `0.0000001` as `1E-7`); `nan` and `snan` (any case, signed) read as nan, `inf` and `infinity`
+/// as the largest double. Past decNumber's exponent range (an adjusted exponent over 999999999,
+/// or a scale under -1147483646) it reads as jq does: infinity, or a zero of that scale.
+pub fn tonumber(s: &str) -> Option<Value> {
+    let (neg, body) = match s.as_bytes().first() {
+        Some(b'-') => (true, &s[1..]),
+        Some(b'+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let sign = if neg { "-" } else { "" };
+    match body.to_ascii_lowercase().as_str() {
+        "nan" | "snan" => Some(Value::Num(f64::NAN)),
+        "inf" | "infinity" => Some(biggest(neg)),
+        _ => decimal(body, sign),
+    }
+}
+
+/// The largest double, signed, as jq prints an infinity.
+fn biggest(neg: bool) -> Value {
+    let big = if neg { f64::MIN } else { f64::MAX };
+    Value::Lit(
+        big,
+        format!("{}{BIGGEST}", if neg { "-" } else { "" }).into(),
+    )
+}
+
+/// An exponent's digits, signed, saturating well past decNumber's range: `None` where not digits.
+fn exponent(x: &str) -> Option<i64> {
+    let (eneg, x) = match x.as_bytes().first() {
+        Some(b'-') => (true, &x[1..]),
+        Some(b'+') => (false, &x[1..]),
+        _ => (false, x),
+    };
+    if x.is_empty() || !x.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let mag = x.bytes().fold(0i64, |a, c| {
+        a.saturating_mul(10)
+            .saturating_add(i64::from(c - b'0'))
+            .min(1 << 60)
+    });
+    Some(if eneg { -mag } else { mag })
+}
+
+/// A signed decimal's body (digits, a point, an exponent) as decNumber prints it.
+fn decimal(body: &str, sign: &str) -> Option<Value> {
+    let (mantissa, exp) = match body.find(['e', 'E']) {
+        Some(i) => (&body[..i], Some(&body[i + 1..])),
+        None => (body, None),
+    };
+    let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = |t: &str| t.bytes().all(|c| c.is_ascii_digit());
+    if !digits(int) || !digits(frac) || int.len() + frac.len() == 0 {
+        return None;
+    }
+    let e = exp.map_or(Some(0), exponent)? - frac.len() as i64;
+    let all = format!("{int}{frac}");
+    let coef = match all.trim_start_matches('0') {
+        "" => "0",
+        c => c,
+    };
+    let zero = coef == "0";
+    let adjusted = e.saturating_add(coef.len() as i64 - 1);
+    if !zero && adjusted > 999_999_999 {
+        return Some(biggest(sign == "-"));
+    }
+    let (coef, e) = if zero {
+        (coef, e.clamp(-1_147_483_646, 999_999_999))
+    } else if e < -1_147_483_646 {
+        ("0", -1_147_483_646)
+    } else {
+        (coef, e)
+    };
+    let text = format!("{sign}{}", scientific(coef, e));
+    let n = text.parse::<f64>().unwrap_or(0.0);
+    Some(Value::Lit(n, text.into()))
+}
+
+/// decNumber's to-scientific-string of `coef` (digits, no leading zero but a lone 0) times 10^`e`.
+fn scientific(coef: &str, e: i64) -> String {
+    let n = coef.len() as i64;
+    let adjusted = e + n - 1;
+    if e <= 0 && adjusted >= -6 {
+        let point = n + e;
+        return if e == 0 {
+            coef.to_string()
+        } else if point > 0 {
+            format!("{}.{}", &coef[..point as usize], &coef[point as usize..])
+        } else {
+            format!("0.{}{coef}", "0".repeat((-point) as usize))
+        };
+    }
+    let rest = if n > 1 {
+        format!(".{}", &coef[1..])
+    } else {
+        String::new()
+    };
+    let (sign, mag) = if adjusted < 0 {
+        ('-', -adjusted)
+    } else {
+        ('+', adjusted)
+    };
+    format!("{}{rest}E{sign}{mag}", &coef[..1])
 }
 
 /// `-?(0|[1-9][0-9]*)(\.[0-9]+)?`: a literal jq prints as written. One with an exponent jq
@@ -363,6 +625,11 @@ pub fn quote(s: &str) -> String {
     out
 }
 
+/// The JSON number `s` spells, `None` for anything else (jq's `tonumber? // null` on JSON text).
+pub fn number(s: &str) -> Option<Value> {
+    parse(s).filter(|v| v.as_f64().is_some())
+}
+
 /// One JSON value filling all of `s` (whitespace around it aside); `None` when it is not one.
 pub fn parse(s: &str) -> Option<Value> {
     let mut p = Parser {
@@ -382,45 +649,73 @@ pub fn set_top_key(text: &str, key: &str, raw: &str) -> Option<String> {
     if !matches!(parse(text)?, Value::Obj(_)) {
         return None;
     }
-    let mut p = Parser {
-        b: text.as_bytes(),
-        i: 0,
-        depth: 0,
-    };
-    p.ws();
-    p.eat("{");
-    let (mut spans, mut last_end) = (Vec::new(), None);
-    let close = loop {
-        p.ws();
-        if p.eat("}") {
-            break p.i - 1;
-        }
-        let k = p.string()?;
-        p.ws();
-        p.eat(":");
-        p.ws();
-        let start = p.i;
-        p.value()?;
-        if k == key {
-            spans.push((start, p.i));
-        }
-        last_end = Some(p.i);
-        p.ws();
-        p.eat(",");
-    };
+    let open = text.bytes().position(|c| !c.is_ascii_whitespace())?;
+    let (mems, close) = members(text, open)?;
     let mut out = text.to_string();
+    let spans: Vec<_> = mems.iter().filter(|m| m.key == key).collect();
     if spans.is_empty() {
         let member = format!("{}: {raw}", quote(key));
-        match last_end {
-            Some(end) => out.insert_str(end, &format!(", {member}")),
+        match mems.last() {
+            Some(m) => out.insert_str(m.value.end, &format!(", {member}")),
             None => out.insert_str(close, &member),
         }
     } else {
-        for (start, end) in spans.into_iter().rev() {
-            out.replace_range(start..end, raw);
+        for m in spans.into_iter().rev() {
+            out.replace_range(m.value.clone(), raw);
         }
     }
     Some(out)
+}
+
+/// One member of a JSON object as its text lays it out: the key, the byte offset of the key's
+/// opening quote, and the byte range of the value.
+pub struct Member {
+    pub key: String,
+    pub at: usize,
+    pub value: std::ops::Range<usize>,
+}
+
+/// The members of the object whose `{` is byte `open` of `text`, and the offset of its `}`: the
+/// spans an edit that keeps every other byte works from. `None` when no object starts there or it
+/// does not parse.
+pub fn members(text: &str, open: usize) -> Option<(Vec<Member>, usize)> {
+    if text.as_bytes().get(open) != Some(&b'{') {
+        return None;
+    }
+    let mut p = Parser {
+        b: text.as_bytes(),
+        i: open + 1,
+        depth: 1,
+    };
+    let mut out = Vec::new();
+    p.ws();
+    if p.eat("}") {
+        return Some((out, p.i - 1));
+    }
+    loop {
+        p.ws();
+        let at = p.i;
+        let key = p.string()?;
+        p.ws();
+        if !p.eat(":") {
+            return None;
+        }
+        p.ws();
+        let start = p.i;
+        p.value()?;
+        out.push(Member {
+            key,
+            at,
+            value: start..p.i,
+        });
+        p.ws();
+        if p.eat("}") {
+            return Some((out, p.i - 1));
+        }
+        if !p.eat(",") {
+            return None;
+        }
+    }
 }
 
 /// Every JSON value in `s`, one after another as jq's `inputs` reads them (any whitespace or none
@@ -435,6 +730,22 @@ pub fn stream(s: &str) -> Stream<'_> {
         },
         done: false,
     }
+}
+
+/// Each value of a JSON stream up to its first text that is not one, as jq's `inputs` reads them.
+pub fn values(text: &str) -> Vec<Value> {
+    stream(text).map_while(Result::ok).map(|(v, _)| v).collect()
+}
+
+/// Every JSON value of `text`, as `jq -s` or `--slurpfile` reads them; text that stops being a value
+/// is an error naming `what` and the byte.
+pub fn slurp(text: &str, what: &str) -> Result<Vec<Value>, String> {
+    stream(text)
+        .map(|v| {
+            v.map(|(v, _)| v)
+                .map_err(|at| format!("{what}: not JSON at byte {at}"))
+        })
+        .collect()
 }
 
 pub struct Stream<'a> {
@@ -565,7 +876,10 @@ impl Parser<'_> {
         }
         let text = std::str::from_utf8(&self.b[start..self.i]).ok()?;
         let n = text.parse::<f64>().ok()?;
-        Some(if plain_decimal(text) && text != num(n) {
+        // a form decNumber already prints (`1E+2`, `1E-7`) is kept as written, as jq keeps it
+        let kept =
+            plain_decimal(text) || matches!(tonumber(text), Some(Value::Lit(_, t)) if *t == *text);
+        Some(if kept && text != num(n) {
             Value::Lit(n, text.into())
         } else {
             Value::Num(n)
@@ -773,6 +1087,50 @@ mod tests {
     }
 
     #[test]
+    fn tonumber_prints_the_decnumber_form_jq_does() {
+        let t = |s: &str| tonumber(s).map(|v| v.to_json());
+        let want = [
+            ("1e2", "1E+2"),
+            ("1.0", "1.0"),
+            ("007", "7"),
+            ("0.0000001", "1E-7"),
+            ("0.000001", "0.000001"),
+            ("1.5e3", "1.5E+3"),
+            ("-0", "-0"),
+            ("-0.0", "-0.0"),
+            ("1e-2", "0.01"),
+            ("1e1000", "1E+1000"),
+            ("nan", "null"),
+            ("-NaN", "null"),
+            ("infinity", "1.7976931348623157e+308"),
+            ("-inf", "-1.7976931348623157e+308"),
+            ("0e5", "0E+5"),
+            ("0.00e3", "0E+1"),
+            (".5", "0.5"),
+            ("5.", "5"),
+            ("+5", "5"),
+        ];
+        for (from, to) in want {
+            assert_eq!(t(from).as_deref(), Some(to), "{from}");
+        }
+        for bad in [
+            "", "0x10", " 5", "5 ", "1e", "1e+", "-", ".", "1.2.3", "--5",
+        ] {
+            assert_eq!(t(bad), None, "{bad:?}");
+        }
+        assert_eq!(num(f64::NAN), "null");
+        assert_eq!(num(f64::NEG_INFINITY), "-1.7976931348623157e+308");
+    }
+
+    #[test]
+    fn a_number_already_in_decnumber_form_keeps_it() {
+        assert_eq!(
+            parse("[1E+2,1e2,1E-7]").unwrap().to_json(),
+            "[1E+2,100,1E-7]"
+        );
+    }
+
+    #[test]
     fn a_number_keeps_its_written_form_and_compares_by_value() {
         let v = parse(r#"[4.0,0.10,-0,1.5,1e2,4]"#).unwrap();
         assert_eq!(v.to_json(), "[4.0,0.10,-0,1.5,100,4]");
@@ -780,6 +1138,14 @@ mod tests {
         assert_eq!(a[0], a[5], "4.0 is 4");
         assert_eq!(a[0].as_f64(), Some(4.0));
         assert_eq!(cmp(&a[1], &a[3]), std::cmp::Ordering::Less);
+    }
+
+    #[test]
+    fn a_median_keeps_the_middle_value_as_written() {
+        let [a, b, c] = ["4.0", "1", "2.50"].map(|s| parse(s).unwrap());
+        assert_eq!(median(vec![&a, &b, &c]).to_json(), "2.50");
+        assert_eq!(median(vec![&a, &b]).to_json(), "2.5");
+        assert_eq!(median(Vec::new()), Value::Null);
     }
 
     #[test]

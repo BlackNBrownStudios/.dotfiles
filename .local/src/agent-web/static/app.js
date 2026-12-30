@@ -10,8 +10,7 @@ const st = { agents: [], sel: null, view: "transcript", start: null, end: null, 
 // The board tabs (static/*.js) register here: { show(), onEvent(ev) }, and `inner(id)` for a tab whose
 // inner tabs read their own data (innerGo).
 const TABS = {};
-// Log's sections past the day (Work, Actions, Changes, Intake, Rundowns, the judges' verdicts, Ranked): the
-// file that owns each one's data adds {sec, show, onEvent} here and paints its own container.
+// Log's sections past the day (Work, Actions, Changes): the file that owns each one's data adds {sec, show, onEvent} here and paints its own container.
 const LOG_PARTS = [];
 // Whether Log shows the inner tab holding section `sec`: a Log part reads only then (dashboards
 // rule 10), and an event for a hidden one marks it stale for when its inner tab opens.
@@ -85,8 +84,10 @@ function renderHead() {
   const noPane = !!(st.sel.parked || st.sel.paneless);
   $("compose").hidden = noPane;
   $("v-screen").disabled = noPane;
-  // A fleet worker's transcript is on that machine: its screen is what this page can read.
-  $("v-transcript").disabled = !!st.sel.host;
+  // A fleet worker's transcript is on that machine: its screen is what this page can read. An
+  // ended session's harness may keep no conversation (load marks it `noTalk`).
+  $("v-transcript").disabled = !!(st.sel.host || st.sel.noTalk);
+  $("v-transcript").title = st.sel.noTalk || "";
   renderActs();
   renderPin();
 }
@@ -119,7 +120,7 @@ function select(a) {
 }
 
 // No session open: the page is the inner tabs' strip and one group each, the table (sessions.js)
-// and the folds under it, the runners (fleet.js) and the shepherd (shepherd.js); TABS.sessions
+// and the folds under it, the runners (fleet.js), the shepherd (shepherd.js) and the lanes (lanes.js); TABS.sessions
 // reads only the one shown. It draws only the empty boards: its one caller, TABS.sessions.show,
 // then calls inner(), whose render of the shown inner tab fills its board.
 function overview() {
@@ -133,7 +134,8 @@ function overview() {
   $("scroll").innerHTML = `<div id="sessions">${innerStrip("sessions")}${pageHead("", "Sessions")}` +
     innerWrap("sessions", "sessions", `<div id="ov-sessions"></div>`) +
     innerWrap("sessions", "fleet", `<div id="sec-fleet" data-tbl="${RUNNERS_PRE}"><div id="ov-runners"></div></div>`) +
-    innerWrap("sessions", "shepherd", `<div id="sec-shepherd"><div id="ov-shepherd"></div></div>`) + `</div>`;
+    innerWrap("sessions", "shepherd", `<div id="sec-shepherd"><div id="ov-shepherd"></div></div>`) +
+    innerWrap("sessions", "lanes", `<div id="sec-lanes"><div id="ov-lanes"></div></div>`) + `</div>`;
   renderFacts(); renderSide();
 }
 
@@ -145,8 +147,16 @@ async function load() {
   if (st.view === "screen") return loadScreen();
   const a = st.sel, still = () => st.sel === a && st.view === "transcript";
   let page;
+  // One no machine kept answers once every machine has, which takes seconds.
+  if (a.paneless) $("scroll").innerHTML = readPanel(null, "Reading the conversation.");
   try { page = await query(`/api/transcript?t=${encodeURIComponent(a.target)}`, { stale: 0 }); }
-  catch (e) { if (still()) $("scroll").innerHTML = errPanel(e.message, { card: true }); return; }
+  catch (e) {
+    if (!still()) return;
+    // An ended session nobody kept the words of is no fault: its Details are what there is to read.
+    if (a.paneless && e.status === 404) { a.noTalk = e.message; renderHead(); return setView("page"); }
+    $("scroll").innerHTML = errPanel(e.message, { card: true });
+    return;
+  }
   if (!still()) return;
   st.start = page.start; st.end = page.end; newer.at = null;
   convoReset();
@@ -296,12 +306,14 @@ $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlK
 
 // hub_core::layout's tabs, in its order (its `TABS`), written here by agent-web's
 // the_mirrored_declarations test (`AGENT_WEB_REGEN=1`), which fails when this drifts. RETIRED_TABS is layout::RETIRED: an old `#name` still lands.
-const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "tasks", "agents", "flow", "sessions", "log", "costs", "stack", "settings", "infra", "alerts", "ops", "releases", "schedules"];
-const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "tasks": "work", "agents": "agents", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "stack": "agents", "settings": "agents", "infra": "ops", "alerts": "ops", "ops": "ops", "releases": "ops", "schedules": "ops" };
-const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "queue": "flow", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "board": "projects" };
+const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "tasks", "flow", "sessions", "log", "costs", "settings", "alerts", "infra", "releases", "schedules"];
+const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "tasks": "work", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "settings": "agents", "alerts": "ops", "infra": "ops", "releases": "ops", "schedules": "ops" };
+const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "queue": "flow", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "board": "tasks", "stack": "flow", "agents": "kblab", "ops": "kblab" };
 // layout::MOVED: a section that left its tab (`#fleet/tokens`) opens on its new tab at that section,
 // and a third field is the view it opens with (`#infra/cloud` is Machines under its cloud chip).
 const MOVED = {
+  "projects/all": ["tasks", "table"],
+  "projects/board": ["tasks", "table"],
   "today/": ["log", "day"],
   "fleet/accounts": ["costs", "burn"],
   "fleet/tokens": ["costs", "tokens"],
@@ -329,7 +341,10 @@ const MOVED = {
   "settings/settings-classes": ["flow", "controls"],
   "settings/settings-kinds": ["flow", "controls"],
   "settings/settings-apps": ["releases", "flags"],
-  "settings/settings-kpi": ["settings", "bars"],
+  "settings/settings-kpi": ["kblab", "agents"],
+  "settings/bars": ["kblab", "agents"],
+  "settings/watches": ["alerts", "watches"],
+  "settings/settings-watches": ["alerts", "watches"],
   "home/running": ["flow", "state", "s=running"],
   "queue/table": ["flow", "state"],
   "queue/waiting": ["home", "needs"],
@@ -341,23 +356,31 @@ const MOVED = {
   "flow/running": ["flow", "state", "s=running"],
   "flow/pr": ["flow", "state", "s=on%20a%20PR"],
   "flow/next": ["flow", "state", "s=ready"],
-  "home/vitals": ["agents", "vitals"],
-  "kblab/vitals": ["agents", "vitals"],
+  "home/vitals": ["kblab", "agents"],
+  "kblab/vitals": ["kblab", "agents"],
+  "agents/vitals": ["kblab", "agents"],
+  "agents/": ["kblab", "agents"],
+  "ops/": ["kblab", "ops"],
   "settings/apps": ["releases", "flags"],
   "settings/set-apps": ["releases", "flags"],
   "daily/outbox-intake": ["flow", "inbox"],
+  "log/rundowns": ["reports", "rundowns"],
+  "log/intake": ["flow", "intake"],
+  "log/judges": ["sessions", "fleet"],
+  "log/verdicts": ["sessions", "fleet"],
+  "log/ranked": ["log", "day"],
 };
 // hub_core::layout's inner tabs: a strip of sub-views inside one tab, each a group of its sections.
 // assets.rs `inner_tabs_are_the_layout` fails when this line drifts.
-const INNER_TABS = {"reports":{"tabs":[["today","Today",["reports"]],["archive","Archive",["archive"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]],["intake","Intake",["intake"]],["rundowns","Rundowns",["rundowns"]],["judges","Judges",["verdicts"]],["ranked","Ranked",["ranked","forecast"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["all","Board",["board"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["coverage","Coverage",["coverage"]],["ladder","Ladder",["stages","requirements"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Flow",["swimlanes"]],["flags","Flags",["flags"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","Runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]],["providers","Providers",["providers"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","allowance","consumers"]],["tokens","Tokens",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"stack":{"tabs":[["flows","Flows",["flows"]],["skills","Skills",["skills"]],["agents","Agents",["agents"]],["hooks","Hooks",["hooks"]],["rules","Rules",["rules"]]]},"settings":{"tabs":[["fleet","Fleet",["settings"]],["bars","Bars",["bars"]],["switches","Switches",["switches"]],["watches","Watches",["watches"]]]}};
+const INNER_TABS = {"reports":{"tabs":[["today","Today",["reports"]],["archive","Archive",["archive"]],["rundowns","Rundowns",["rundowns"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]]]},"flow":{"tabs":[["work","Work",["flow","state","inbox","candidates","gates","intake","controls"]],["stats","Stats",["stats"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]],["lanes","Lanes",["lanes"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["ladder","Ladder",["stages","requirements","coverage"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Timeline",["swimlanes"]],["flags","Flags",["flags"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","CI runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]],["providers","Providers",["providers"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","consumers","cpu"]],["tokens","Tokens",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"settings":{"tabs":[["fleet","Fleet",["settings"]],["switches","Switches",["switches"]]]}};
 // hub_core::layout::PROJECT_PAGE: an opened project's inner tabs (`#projects/<profile>/<name>/<id>`),
 // Overview first. assets.rs `project_page_is_the_layout` fails when this line drifts.
-const PROJECT_PAGE = [["overview","Overview",["p-needs","p-flight","p-systems"]],["sprint","Sprint",["p-sprint","p-sprint-past","p-sprint-across"]],["rows","Board",["p-rows"]],["deliverables","Deliverables",["p-build"]],["releases","Releases",["p-versions","p-apps","p-legacy"]],["stage","Stage",["p-stage"]],["activity","Activity",["p-shipped","p-timeline","p-note"]],["knowledge","Knowledge",["p-space-head","p-space-docs","p-space-repo","p-space-adrs","p-space-changelog","p-space-plans","p-space-lessons","p-space-sessions","p-space-outcomes","p-space-notes","p-space-work"]],["departments","Departments",["p-departments"]]];
+const PROJECT_PAGE = [["overview","Overview",["p-needs","p-flight","p-systems"]],["sprint","Sprint",["p-sprint","p-sprint-past","p-sprint-across"]],["rows","Board",["p-rows"]],["deliverables","Deliverables",["p-build"]],["releases","Releases",["p-versions","p-apps","p-legacy"]],["changelog","Changelog",["p-changelog"]],["stage","Stage",["p-stage"]],["activity","Activity",["p-shipped","p-timeline","p-note"]],["knowledge","Knowledge",["p-space-head","p-space-docs","p-space-repo","p-space-adrs","p-space-plans","p-space-lessons","p-space-sessions","p-space-outcomes","p-space-notes","p-space-work"]],["departments","Departments",["p-departments"]]];
 // hub_core::layout::PROJECT_DEPTS and PROJECT_RETIRED: the chips of the Departments tab, and an old inner id
 // (a retired department tab lands on `departments/<dept>`) on its new one.
 // assets.rs `project_page_is_the_layout` fails when these lines drift.
 const PROJECT_DEPTS = [["product","Product",["p-product-needs","p-product-numbers","p-product-pipes"]],["engineering","Engineering",["p-engineering-needs","p-engineering-numbers","p-engineering-pipes"]],["ops","Ops",["p-ops-needs","p-ops-numbers","p-ops-pipes"]],["design","Design",["p-design-needs","p-design-numbers","p-design-pipes"]],["analytics","Analytics",["p-analytics-needs","p-analytics-numbers","p-analytics-pipes"]],["marketing","Marketing",["p-marketing-needs","p-marketing-outbound","p-marketing-numbers","p-marketing-pipes"]],["legal","Legal",["p-legal-needs","p-legal-checks","p-legal-numbers","p-legal-pipes"]],["support","Support",["p-support-needs","p-support-numbers","p-support-pipes"]],["money","Money",["p-money-needs","p-money-numbers","p-money-pipes"]]];
-const PROJECT_RETIRED = {"analytics":"departments/analytics","build":"deliverables","design":"departments/design","engineering":"departments/engineering","legal":"departments/legal","marketing":"departments/marketing","money":"departments/money","ops":"departments/ops","past":"sprint","product":"departments/product","sprints":"sprint","support":"departments/support"};
+const PROJECT_RETIRED = {"analytics":"departments/analytics","build":"deliverables","design":"departments/design","engineering":"departments/engineering","legal":"departments/legal","marketing":"departments/marketing","money":"departments/money","ops":"departments/ops","p-space-changelog":"changelog","past":"sprint","product":"departments/product","sprints":"sprint","support":"departments/support"};
 // hub_core::links::PAGES and RETIRED_PAGES: a record's page inside an inner tab, by its
 // `#tab/<word>/<id>` word (`ci` is a run page's old word), and the inner tab it opens on.
 // assets.rs `entity_pages_are_the_links` fails when this line drifts.
@@ -385,10 +408,10 @@ function innerOf(tab, name) {
 const homeOf = (tab, section) => (INNER_TABS[tab] ? INNER_TABS[tab].tabs.find((t) => t[2].includes(section)) : undefined);
 // The inner tab each tab last showed, so a tab button brings it back as it was.
 const lastInner = {};
-// A tab whose arg also names a record (`#projects/<profile>/<name>`, `#reports/<id or date>`) keeps
-// an arg that is not one of its inner tabs: projects.js draws the record's page under its first
-// inner tab, reports.js opens the report or the day.
-const RECORD_ARGS = ["projects", "reports"];
+// A tab whose arg also names a record (`#projects/<profile>/<name>`, `#reports/<id or date>`,
+// `#flow/<slug>`) keeps an arg that is not one of its inner tabs: projects.js draws the record's
+// page under its first inner tab, reports.js opens the report or the day, queue.js the item.
+const RECORD_ARGS = ["projects", "reports", "flow"];
 // A record page an older link named with no word (`#sessions/<id>`, before a session's page sat
 // under `sessions/` so an id named like an inner tab still opens): any other arg is its id.
 const BARE_PAGES = { sessions: "sessions" };
@@ -531,6 +554,7 @@ function innerGo(tab, id) {
   st.arg = lastInner[tab] = id;
   st.page = "";
   showUrl();
+  if (st.tab === tab) tabHit(tab, id);
   // Leaving a record's page (`#infra/ci/<run>`) shows the inner tab's own sections again.
   if (page && st.tab === tab && TABS[tab]) TABS[tab].show();
   const board = $(tab);
@@ -541,16 +565,19 @@ function innerGo(tab, id) {
   if (st.tab === tab && TABS[tab] && TABS[tab].inner) TABS[tab].inner(id);
 }
 // The strip: one button per inner tab, the open one marked, a count pill beside one whose
-// sections need a look (`flagged`: section ids, or `counts` by inner id) and only above zero.
-const innerStrip = (tab, flagged, counts) => stripHtml(INNER_TABS[tab].tabs, innerOf(tab, st.arg)[0], "itab", flagged, counts);
+// sections need a look (`flagged`: section ids, or `counts` by inner id) and only above zero;
+// `tones` by inner id makes a pill red (`bad`), amber otherwise.
+const innerStrip = (tab, flagged, counts, tones) => stripHtml(INNER_TABS[tab].tabs, innerOf(tab, st.arg)[0], "itab", flagged, counts, tones);
 // A strip's html: `tabs` are [id, title, sections] (an INNER_TABS or PROJECT_PAGE list), `on` the
 // open id, `attr` the data- key its buttons carry (itab, or ptab on a project's page, pdept for
 // its department chips). A count comes from `flagged` (section ids) or from `counts` by id, and
-// shows only above zero, and its button's title says what it counts.
-function stripHtml(tabs, on, attr, flagged, counts) {
+// shows only above zero, in the tone `tones` gives its id (warn without one), and its button's
+// title says what it counts.
+function stripHtml(tabs, on, attr, flagged, counts, tones) {
   return `<div class="seg fseg istrip kb-scroll" role="tablist">` + tabs.map(([id, title, secs]) => {
     const n = (counts && counts[id]) || secs.filter((s) => (flagged || []).includes(s)).length;
-    return `<button role="tab" data-${attr}="${id}" class="${id === on ? "on" : ""}" aria-selected="${id === on}" tabindex="${id === on ? 0 : -1}"${n ? ` title="${n} ${n === 1 ? "needs" : "need"} a look"` : ""}>${title}${n ? ` <span class="pill warn">${n}</span>` : ""}</button>`;
+    const tone = (tones && tones[id]) === "bad" ? "bad" : "warn";
+    return `<button role="tab" data-${attr}="${id}" class="${id === on ? "on" : ""}" aria-selected="${id === on}" tabindex="${id === on ? 0 : -1}"${n ? ` title="${n} ${n === 1 ? "needs" : "need"} a look"` : ""}>${title}${n ? ` <span class="pill ${tone}">${n}</span>` : ""}</button>`;
   }).join("") + `</div>`;
 }
 // Mark strip button `id` open among the `attr` buttons inside `root`, for a strip that flips in place.
@@ -626,6 +653,15 @@ function setTab(t, arg, query, page) {
   if (TABS[t]) TABS[t].show();
   drawnCheck();
   showUrl();
+  tabHit(t, INNER_TABS[t] ? innerOf(t, st.arg)[0] : "");
+}
+// Counts each tab or inner tab shown (countOpen, ui.js), not again for a view change on the one
+// already open.
+let lastHit = "";
+function tabHit(tab, inner) {
+  if (tab + "/" + inner === lastHit) return;
+  lastHit = tab + "/" + inner;
+  countOpen(tab, inner);
 }
 function urlFrag() {
   const t = st.tab, q = st.views[t];

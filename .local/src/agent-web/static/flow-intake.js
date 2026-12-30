@@ -3,7 +3,8 @@
 // picked): every gate on new agent rows and what went through them. First the last hours of the
 // intake record (/api/log/intake/hours, hub_core::intake_trace::hours): per hour what came in, what
 // the gate admitted and turned away, and what was started and finished. Then the intake and queue
-// registry rows of /api/settings (edited as on Settings), and each board's intake and inbox switch.
+// registry rows of /api/settings (edited as on Settings), each board's intake and inbox switch, and
+// last every line's trace (`#flow/intake`, intake.js's table).
 // Each board's own switch is the only intake switch; none is fleet-wide.
 // The registry rows are setrow.js rows, and so is each board with its two switches; the writes are settings.js's (`settingsSend`, `settingsProjectSet`, ...); its render repaints this
 // panel while Flow shows. Both reads happen only while the panel is picked (dashboards rule 10).
@@ -28,7 +29,6 @@ function intakeHours() {
     `<th title="new agent rows the gate let onto a board">admitted</th><th title="turned away by the gate or a board's pause">refused</th>` +
     `<th title="dispatch started a session on it">started</th><th title="its row done or its PR merged">done</th></tr>`, rows, "", {
       lead: errPanels(fin.hours.errors),
-      tail: `<div class="muted fold">Each line counts once per column, in the hour it first did that. Every line: <a href="${hrefTo("section", "log/intake")}">Log, Intake</a>.</div>`,
     });
 }
 
@@ -54,8 +54,7 @@ function intakeProjects() {
   const g = sset.projects;
   if (!g) return readPanel(sset.projectsErr, "Reading the projects...");
   if (g.error) return errPanel(errText(g.error), { card: true });
-  return errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" }) + gatesT.html() +
-    `<div class="muted fold">Intake and inbox are tags on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>); <code>notes projects --switches</code> lists them.</div>`;
+  return errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" }) + gatesT.html();
 }
 
 // The intake and queue registry rows, then the boards.
@@ -82,16 +81,16 @@ function intakePaint() {
   if (f) el.querySelector(f[0])?.focus();
 }
 
-// The hours read again; Flow's reads (queue.js flowQ) take the answer and paint it.
+// The hours and the trace read again; Flow's reads (queue.js flowQ) take the answers and paint them.
 const intakeHoursRead = () => {
-  queryStale("/api/log/intake/hours");
-  return query("/api/log/intake/hours", { stale: 0 }).catch(() => null);
+  queryStale(["/api/log/intake/hours", INTAKE_TRACE_API]);
+  return flowQ.read();
 };
 
 // queue.js calls these: html under the rail (Flow's reads read the hours and the settings), onEvent
 // on the kinds that move a line (a read once quiet).
 const INTAKE = {
-  html: () => `<div id="q-gates">${intakeInner()}</div>`,
+  html: () => `<div id="q-gates">${intakeInner()}</div><div id="q-intake">${intakeTrace()}</div>`,
   onEvent(ev) {
     if (ev.kind !== "outbox") return;
     // A panel left meanwhile reads nothing.

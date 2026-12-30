@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 156 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -23,6 +22,17 @@ load 'fleet_dispatch_reap_ended'
   run cmd_reap
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .status] | join("|")')" 'done|ok'
   [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "a closed item left its stuck marker"
+}
+
+
+@test "reap: a merged red alert item whose close cannot ask Prometheus for its CronJob's run closes ok, and the log says so (ar-10954)" {
+  pr_item MERGED
+  agent-queue set fix-crash "tags=red alert" "title=check(alert): HomelabCronJobFailed pg-backup firing since 2026-12-20" >/dev/null
+  export CC_PROM_URL=http://prom.test
+  stub curl 'exit 7'
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .status] | join("|")')" 'done|ok'
+  assert_equal "$(grep -c 'reap: queue item fix-crash closed: .*fix-crash: proves_at not set, since Prometheus could not be asked' "$FLEET_DISPATCH_JOURNAL")" 1
 }
 
 
@@ -103,7 +113,7 @@ load 'fleet_dispatch_reap_ended'
   rm "$NOTES_FIXTURE/ask.refuse"
   run cmd_reap
   id=$(agent-queue show fix-crash --json | jq -r .ask)
-  assert_output --partial "queue item fix-crash (ask $id, queued on ask $id)"
+  assert_output --partial "queue item fix-crash (ask $id, returned to its board row behind ask $id)"
   run cmd_reap
   refute_output --partial 'fix-crash'
   assert_not_called 'ptask game --owner agent add'
@@ -144,15 +154,15 @@ load 'fleet_dispatch_reap_ended'
   assert_success
   [ -n "$(qitem running fix-crash)" ] || fail "one miss re-queued the item"
   [ -s "$MISS" ] || fail "no mark for the host that did not answer"
-  # The first miss was 700s ago and the last one a pass ago: unanswered on every reap since.
-  echo $(( $(date +%s) - 700 )) > "$MISS"
+  # The first miss is older than DISPATCH_HOST_DEAD and the last one a pass ago: unanswered on every reap since.
+  echo $(( $(date +%s) - DISPATCH_HOST_DEAD - 100 )) > "$MISS"
   touch -d '-100 seconds' "$MISS"
   run cmd_reap
   assert_success
   assert_output --partial 'requeued queue item fix-crash (its host razer-laptop is lost)'
   it=$(agent-queue show fix-crash --json)
   assert_equal "$(jq -r '[.state, .salvage, .lost] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a'
-  [[ "$(jq -r .note <<<"$it")" == "session game-agent-1 lost with its host razer-laptop, unanswered for 600s; requeued from feat/fix@abc123; was: patched the parser, tests next" ]] || fail "note: $(jq -r .note <<<"$it")"
+  [[ "$(jq -r .note <<<"$it")" == "session game-agent-1 lost with its host razer-laptop, unanswered for ${DISPATCH_HOST_DEAD}s; requeued from feat/fix@abc123; was: patched the parser, tests next" ]] || fail "note: $(jq -r .note <<<"$it")"
   grep -q 'host razer-laptop lost, queue item fix-crash requeued from feat/fix@abc123' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the lost host'
   grep -q 'razer-laptop does not answer ctl-hel1 either' "$FLEET_DISPATCH_JOURNAL" || fail 'requeued with no second lease home confirming the host is down'
   run item_brief "$it"
@@ -168,7 +178,7 @@ load 'fleet_dispatch_reap_ended'
   run cmd_reap
   assert_success
   [ -n "$(qitem running fix-crash)" ] || fail "one miss re-queued the item"
-  echo $(( $(date +%s) - 700 )) > "$MISS"
+  echo $(( $(date +%s) - DISPATCH_HOST_DEAD - 100 )) > "$MISS"
   touch -d '-100 seconds' "$MISS"
   run cmd_reap
   assert_output --partial 'requeued queue item fix-crash (its host razer-laptop is lost)'
@@ -213,7 +223,7 @@ case "$*" in *statusCheckRollup,mergeable*) l=$(head -n 1 "$NOTES_FIXTURE/pr.seq
   run cmd_reap
   refute_output --partial 'land queue item fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
-  grep -q "queue item fix-crash: PR o/game#12 read OPEN - $h2 NONE live" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the moved reading'
+  grep -q "queue item fix-crash: PR o/game#12 read OPEN - $h2 NONE - - - live" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the moved reading'
   # Cut on runner timeouts at the reap's start, at a new head by the time it is acted on: no rerun of the old head's
   # jobs. Where both reads agree, the rerun runs (fleet_dispatch_reap_pr_part4.bats, runner timeouts).
   printf 'OPEN - %s INFRA MERGEABLE 101 -\nOPEN - %s INFRA MERGEABLE 102 -\n' "$h1" "$h2" > "$NOTES_FIXTURE/pr.seq"

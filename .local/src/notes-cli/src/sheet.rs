@@ -16,6 +16,11 @@
 //! ### Done
 //! ```
 //!
+//! A row an `#after/`, `#at/` or `#ask/` gate holds can wait in `## Waiting` instead, a section
+//! [`put_in`] places above `## Tasks`. It keeps its id and brief there, but `## Tasks` stays the
+//! runnable board: [`open_rows`] and every board view read Tasks only, and a waiting row is read
+//! by name ([`waiting_rows`], [`identity_rows`]) and moved whole between the two ([`move_row`]).
+//!
 //! A row's release is its `#vX.Y.Z` tag. An untagged row, or one tagged at or below the
 //! sheet's `Version:`, belongs to the open version; a tag above it aims the row at a later
 //! release, and the current-version views leave it out. A release is a filter, never a section.
@@ -29,6 +34,13 @@ pub(crate) type V = (u32, u32, u32);
 pub(crate) const TASKS: &str = "Tasks";
 /// The heading TEXT of the section above it.
 pub(crate) const INBOX: &str = "Inbox";
+/// The lead section: the lines above a file's first `## ` heading, under its `# ` title and any
+/// frontmatter. A capture file (`captures/<date>.md`) keeps its lines there.
+pub(crate) const LEAD: &str = "";
+/// The heading TEXT of the section held rows wait in, off the board (module doc).
+pub(crate) const WAITING: &str = "Waiting";
+/// The sections a live row sits in, Tasks first: what a row's identity is read from.
+pub(crate) const LIVE: [&str; 2] = [TASKS, WAITING];
 
 /// The sections a sheet ends in: the ONE place their shape is written. `## Tasks` opens on the
 /// empty `- [ ] ` slot to type a row on, the shape its sweep keeps (`project_sweep::sections`).
@@ -44,10 +56,84 @@ pub(crate) fn has_tasks(content: &str) -> bool {
 
 /// Every open row of the section with its 1-based line number, whatever release it is aimed at.
 pub(crate) fn open_rows(content: &str) -> Vec<(usize, &str)> {
-    md::section_numbered(content, TASKS)
+    open_in(content, TASKS)
+}
+
+/// Every open row of `## Waiting` with its 1-based line number. No board view reads these.
+pub(crate) fn waiting_rows(content: &str) -> Vec<(usize, &str)> {
+    open_in(content, WAITING)
+}
+
+fn open_in<'a>(content: &'a str, heading: &str) -> Vec<(usize, &'a str)> {
+    md::section_numbered(content, heading)
         .into_iter()
         .filter(|(_, l)| md::is_open_task(l))
         .collect()
+}
+
+/// The open rows of Tasks, then of Waiting: what a row's identity is checked against (id lookup,
+/// twin checks, epic parents), so a waiting row is never filed twice or lost to its id.
+pub(crate) fn identity_rows(content: &str) -> Vec<(usize, &str)> {
+    LIVE.iter().flat_map(|h| open_in(content, h)).collect()
+}
+
+/// The section a row verb acts in: Waiting when the first line `hits` accepts is there and no
+/// line of Tasks is, else Tasks, so a verb that matches nothing still reports it on Tasks.
+pub(crate) fn section_of<P: Fn(&str) -> bool>(content: &str, hits: P) -> &'static str {
+    let in_section = |h: &str| {
+        md::section_numbered(content, h)
+            .iter()
+            .any(|(_, l)| hits(l))
+    };
+    if !in_section(TASKS) && in_section(WAITING) {
+        WAITING
+    } else {
+        TASKS
+    }
+}
+
+/// `content` with the first row of `## <from>` that `hits` accepts moved, its whole block with
+/// it, to `## <to>` (one of [`TASKS`] and [`WAITING`]), and the row as it was. Onto Tasks it goes
+/// at the top; onto Waiting last, the section made above Tasks when the sheet
+/// has none. A nested row lands at the top level. None when `from` has no such row.
+pub(crate) fn move_row<P: Fn(&str) -> bool>(
+    content: &str,
+    from: &str,
+    to: &str,
+    hits: P,
+) -> Option<(String, String)> {
+    let (rest, row, block) = md::cut_first_block_in_section(content, from, hits)?;
+    let lines: Vec<String> = std::iter::once(row.trim_start().to_string())
+        .chain(block)
+        .collect();
+    Some((land(&rest, to, &lines), row))
+}
+
+/// `content` with the row block `lines` placed in `## <to>`: at the top of Tasks, last in any
+/// other section, made above Tasks when the sheet has none.
+pub(crate) fn land(content: &str, to: &str, lines: &[String]) -> String {
+    if to == TASKS {
+        md::insert_under_heading(content, TASKS, lines)
+    } else {
+        put_in(content, to, lines)
+    }
+}
+
+/// Does a waiting row still belong in Waiting once a verb rewrote it as `line`? Only a row not
+/// yet started does; a started or closed one is the board's, where the sweep files a close.
+fn still_waits(line: &str) -> bool {
+    md::is_open_task(line) && line.trim_start().starts_with("- [ ]")
+}
+
+/// `content` after a verb rewrote a row of `## <from>` as `line`: a waiting row that no longer
+/// [`still_waits`] moved to Tasks, block whole; anything else as it is.
+pub(crate) fn settle_waiting(content: String, from: &str, line: &str) -> String {
+    if from != WAITING || still_waits(line) {
+        return content;
+    }
+    move_row(&content, WAITING, TASKS, |l| l == line)
+        .map(|(out, _)| out)
+        .unwrap_or(content)
 }
 
 /// The release a row's tag names, if it has one.
@@ -133,7 +219,7 @@ pub(crate) fn inbox_lines(content: &str) -> Vec<InboxLine> {
 /// so a paragraph break in its details stays in it.
 pub(crate) fn lines_in(content: &str, heading: &str) -> Vec<InboxLine> {
     let lines: Vec<&str> = content.lines().collect();
-    let Some(span) = md::section_span(&lines, heading) else {
+    let Some(span) = span_of(&lines, heading) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -170,6 +256,28 @@ pub(crate) fn lines_in(content: &str, heading: &str) -> Vec<InboxLine> {
     out
 }
 
+/// The body of `## <heading>`, or with [`LEAD`] the lines above the first `## `, after a leading
+/// `---` frontmatter block and a `# ` title.
+fn span_of(lines: &[&str], heading: &str) -> Option<std::ops::Range<usize>> {
+    if heading != LEAD {
+        return md::section_span(lines, heading);
+    }
+    let mut start = 0;
+    if lines.first().map(|l| l.trim_end()) == Some("---") {
+        start = lines[1..]
+            .iter()
+            .position(|l| l.trim_end() == "---")
+            .map_or(lines.len(), |k| k + 2);
+    }
+    while lines.get(start).is_some_and(|l| l.trim().is_empty()) {
+        start += 1;
+    }
+    if lines.get(start).is_some_and(|l| l.starts_with("# ")) {
+        start += 1;
+    }
+    Some(start..md::section_end(lines, start))
+}
+
 /// `content` with `block` at the end of `## Inbox`, the section added above `## Tasks` (or at
 /// the foot of a sheet with neither) when the sheet has none. Oldest first, so the triager
 /// files in the order the human wrote.
@@ -180,10 +288,7 @@ pub(crate) fn put_in_inbox(content: &str, block: &[String]) -> String {
 /// `content` with `block` at the end of `## <heading>`, placed as [`put_in_inbox`] places it.
 pub(crate) fn put_in(content: &str, heading: &str, block: &[String]) -> String {
     let refs: Vec<&str> = content.lines().collect();
-    let (inbox, tasks) = (
-        md::section_span(&refs, heading),
-        md::section_span(&refs, TASKS),
-    );
+    let (inbox, tasks) = (span_of(&refs, heading), md::section_span(&refs, TASKS));
     let mut lines: Vec<String> = refs.iter().map(|l| (*l).to_string()).collect();
     let at = match inbox {
         Some(span) => {
@@ -261,12 +366,6 @@ fn item_end(lines: &[&str], i: usize) -> usize {
         .unwrap_or(end)
 }
 
-/// Is `l` a whole-line comment, which the inbox grammar reads past?
-fn is_comment(l: &str) -> bool {
-    let t = l.trim();
-    t.starts_with("<!--") && t.ends_with("-->")
-}
-
 /// A `---` or `***` line, a separator and never an item.
 fn is_rule(t: &str) -> bool {
     t.len() >= 3 && (t.chars().all(|c| c == '-') || t.chars().all(|c| c == '*'))
@@ -296,7 +395,7 @@ fn dedent_orphans(body: &[&str]) -> Vec<String> {
             // no details, so a run after one and a blank stays an orphan.
             let end = if body[i].trim().is_empty() {
                 i + 1
-            } else if is_comment(body[i]) {
+            } else if crate::md::is_comment_only(body[i]) {
                 md::row_block_end(body, i)
             } else {
                 item_end(body, i)
@@ -441,7 +540,7 @@ pub(crate) fn split_lists(content: &str, heading: &str) -> (String, Vec<(String,
     let mut i = 0;
     while i < seen.len() {
         let l = seen[i];
-        if l.trim().is_empty() || l.starts_with([' ', '\t']) || is_comment(l) {
+        if l.trim().is_empty() || l.starts_with([' ', '\t']) || crate::md::is_comment_only(l) {
             body.push(l.to_string());
             i += 1;
             continue;
@@ -758,5 +857,90 @@ mod tests {
         assert!(!has_tasks("# a\n\n### Tasks\n- [ ] nested\n"));
         assert!(open_rows("# a\n\nprose\n").is_empty());
         assert!(has_tasks(&skeleton()));
+    }
+
+    const WAITS: &str = "# a\nVersion: v1.13.0\n\n## Inbox\n\n## Waiting\n- [ ] held #after/ar-1 <!-- id:a-1 -->\n  goal: wait\n    keep: this indent\n\n## Tasks\n- [ ] now <!-- id:a-2 -->\n  goal: go\n\n---\n### Done\n- [x] shipped\n";
+
+    #[test]
+    fn waiting_rows_are_found_by_identity_but_no_board_view_reads_them() {
+        let open: Vec<&str> = open_rows(WAITS).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(open, ["- [ ] now <!-- id:a-2 -->"], "NEGATIVE CONTROL");
+        assert_eq!(current_rows(WAITS, Some((1, 13, 0))).len(), 1);
+        assert_eq!(
+            waiting_rows(WAITS),
+            [(7, "- [ ] held #after/ar-1 <!-- id:a-1 -->")]
+        );
+        let ids: Vec<&str> = identity_rows(WAITS).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(ids.len(), 2);
+        assert!(ids[1].contains("id:a-1"), "{ids:?}");
+    }
+
+    #[test]
+    fn a_verb_acts_in_waiting_only_when_tasks_has_no_match() {
+        assert_eq!(section_of(WAITS, |l| l.contains("id:a-1")), WAITING);
+        assert_eq!(section_of(WAITS, |l| l.contains("id:a-2")), TASKS);
+        assert_eq!(
+            section_of(WAITS, |l| l.contains("- [ ]")),
+            TASKS,
+            "Tasks wins a tie"
+        );
+        assert_eq!(section_of(WAITS, |l| l.contains("nowhere")), TASKS);
+    }
+
+    #[test]
+    fn a_row_moves_between_sections_with_its_brief_byte_for_byte() {
+        let (out, row) = move_row(WAITS, WAITING, TASKS, |l| l.contains("id:a-1")).unwrap();
+        assert_eq!(row, "- [ ] held #after/ar-1 <!-- id:a-1 -->");
+        assert!(waiting_rows(&out).is_empty(), "{out}");
+        assert!(
+            out.contains("## Tasks\n- [ ] held #after/ar-1 <!-- id:a-1 -->\n  goal: wait\n    keep: this indent\n- [ ] now"),
+            "on top of Tasks: {out}"
+        );
+        assert!(out.contains("---\n### Done\n- [x] shipped"), "{out}");
+
+        let (back, _) = move_row(&out, TASKS, WAITING, |l| l.contains("id:a-1")).unwrap();
+        assert_eq!(waiting_rows(&back).len(), 1, "{back}");
+        assert_eq!(open_rows(&back).len(), 1, "{back}");
+        assert!(
+            back.contains("<!-- id:a-1 -->\n  goal: wait\n    keep: this indent"),
+            "{back}"
+        );
+        assert!(move_row(WAITS, WAITING, TASKS, |l| l.contains("id:a-9")).is_none());
+    }
+
+    #[test]
+    fn a_sheet_with_no_waiting_section_gets_one_above_tasks() {
+        let s = "# a\n\n## Inbox\n\n## Tasks\n- [ ] one <!-- id:a-1 -->\n  goal: x\n- [ ] two\n";
+        let (out, _) = move_row(s, TASKS, WAITING, |l| l.contains("id:a-1")).unwrap();
+        let (w, t) = (
+            out.find("## Waiting").unwrap(),
+            out.find("## Tasks").unwrap(),
+        );
+        assert!(w < t, "{out}");
+        assert_eq!(waiting_rows(&out).len(), 1, "{out}");
+        let rows: Vec<&str> = open_rows(&out).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(rows, ["- [ ] two"], "{out}");
+    }
+
+    #[test]
+    fn a_waiting_row_started_or_closed_settles_on_tasks_and_an_edited_one_stays() {
+        let started = WAITS.replace("- [ ] held", "- [/] held");
+        let line = "- [/] held #after/ar-1 <!-- id:a-1 -->";
+        let out = settle_waiting(started.clone(), WAITING, line);
+        assert!(waiting_rows(&out).is_empty(), "{out}");
+        assert!(out.contains("## Tasks\n- [/] held"), "{out}");
+
+        let closed = WAITS.replace("- [ ] held", "- [x] held");
+        let out = settle_waiting(closed, WAITING, "- [x] held #after/ar-1 <!-- id:a-1 -->");
+        assert!(out.contains("## Tasks\n- [x] held"), "{out}");
+
+        let line = "- [ ] held #after/ar-1 <!-- id:a-1 -->";
+        assert_eq!(settle_waiting(WAITS.to_string(), WAITING, line), WAITS);
+        assert_eq!(
+            settle_waiting(started.clone(), TASKS, line),
+            started,
+            "a Tasks edit stays"
+        );
+        assert!(!still_waits("- [/] x") && still_waits("- [ ] x"));
     }
 }

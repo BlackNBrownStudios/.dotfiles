@@ -1,5 +1,6 @@
-//! `notes report add|list|read|archive|migrate`: the one writer and reader of the reports agents
-//! file for the human, which live in `~/.notes/inbox/` and nothing else does.
+//! `notes report add|list|show|edit|drop|restore|dropped|read|archive|migrate`: the one writer
+//! and reader of the reports agents file for the human, which live in `~/.notes/inbox/` and
+//! nothing else does.
 //!
 //! The inbox holds one folder per day, `inbox/<date>/<slug>.md`, each file a **report**
 //! (frontmatter `kind: report`, written only by [`add`]). `status/inbox.md` is the one inbox
@@ -10,6 +11,9 @@
 //! list, and `list --all` reads them too:
 //!   - a **digest**: frontmatter `generated: true` (the briefing, agents, shipped, infra-cleanup);
 //!   - a **capture**: anything else, the human's own pastes and notes.
+//!
+//! Dropped is a state too: `drop` stamps `dropped: <why> <day> by <who>` in the frontmatter, so
+//! `list` and the inbox page leave the report out, `dropped` lists it and `restore` clears it.
 //!
 //! Read and archived are states on a report, not file moves: `read:` is set by [`read`], and a
 //! report is in the stream while it is today's or unread and under [`STREAM_DAYS`] old. Every
@@ -82,6 +86,8 @@ pub enum Cmd {
         #[arg(long, conflicts_with = "unread")]
         all: bool,
     },
+    #[command(flatten)]
+    Store(verbs::StoreCmd),
     /// Mark a report read by its id (`<date>-<slug>`)
     Read { id: String },
     /// Move past days out of the live folders: inbox days before today into `inbox/archive/`,
@@ -151,9 +157,9 @@ pub fn run(p: &Profile, log: &Logger, cmd: Cmd) -> Result<i32> {
             }
             Ok(0)
         }
+        Cmd::Store(c) => verbs::run(p, log, c, now),
         Cmd::Read { id } => {
-            let path = read(p, log, &id, now)?;
-            println!("{}", path.display());
+            println!("{}", read(p, log, &id, now)?.display());
             refresh_inbox(p, log);
             Ok(0)
         }
@@ -380,6 +386,8 @@ pub struct Entry {
     pub created: String,
     pub updated: String,
     pub read: String,
+    /// The drop's stamp, `<why> <day> by <who>`; empty for a report not dropped.
+    pub dropped: String,
 }
 
 impl Entry {
@@ -419,6 +427,7 @@ impl Entry {
             "created": self.created,
             "updated": self.updated,
             "read": (!self.read.is_empty()).then_some(&self.read),
+            "dropped": (!self.dropped.is_empty()).then_some(&self.dropped),
             "stream": self.stream(today),
             "target": self.target(p),
             "path": self.path.display().to_string(),
@@ -483,6 +492,7 @@ fn entry(day: NaiveDate, path: &Path) -> Option<Entry> {
             created: get("created"),
             updated: get("updated"),
             read: get("read"),
+            dropped: get("dropped"),
         }
     } else {
         let at = mtime(path);
@@ -498,6 +508,7 @@ fn entry(day: NaiveDate, path: &Path) -> Option<Entry> {
             created: at.clone(),
             updated: at,
             read: String::new(),
+            dropped: String::new(),
         }
     })
 }
@@ -686,6 +697,9 @@ fn render(e: &Entry, body: &str) -> String {
     s.push_str(&format!("created: {}\n", e.created));
     s.push_str(&format!("updated: {}\n", e.updated));
     s.push_str(&format!("read: {}\n", crate::md::yaml_quote(&e.read)));
+    if !e.dropped.is_empty() {
+        s.push_str(&format!("dropped: {}\n", crate::md::yaml_quote(&e.dropped)));
+    }
     s.push_str(&format!("---\n\n# {}\n\n", e.title));
     let body = body.trim();
     if !body.is_empty() {
@@ -744,20 +758,7 @@ pub fn add(
     {
         let _lock = p.lock(LOCK)?;
         let at = stamp(now);
-        let created = match fs::read_to_string(&path) {
-            Ok(old) => {
-                let fm = frontmatter(&old).unwrap_or_default();
-                if fm.get("kind").map(String::as_str) != Some("report") {
-                    bail!(
-                        "{} exists and is not a report; pick another --slug",
-                        path.display()
-                    );
-                }
-                fm.get("created").cloned().unwrap_or_else(|| at.clone())
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => at.clone(),
-            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
-        };
+        let (created, dropped) = kept_on_revision(&path, &at)?;
         let e = Entry {
             kind: Kind::Report,
             day: new.day,
@@ -770,6 +771,7 @@ pub fn add(
             created,
             updated: at,
             read: String::new(),
+            dropped,
         };
         fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
         md::write_atomic(&path, &render(&e, &body))?;
@@ -777,6 +779,31 @@ pub fn add(
     let id = format!("{}-{slug}", new.day.format("%Y-%m-%d"));
     log.info("report", &format!("filed {id}"));
     Ok((path, id))
+}
+
+/// What a same-slug revision keeps from the file it replaces: its first filing time and the
+/// human's drop, so re-filing does not bring back a report they took off the page. A new file
+/// keeps nothing; a file there that is not a report is refused.
+fn kept_on_revision(path: &Path, at: &str) -> Result<(String, String)> {
+    let old = match fs::read_to_string(path) {
+        Ok(old) => old,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((at.to_string(), String::new()))
+        }
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let fm = frontmatter(&old).unwrap_or_default();
+    if fm.get("kind").map(String::as_str) != Some("report") {
+        bail!(
+            "{} exists and is not a report; pick another --slug",
+            path.display()
+        );
+    }
+    let keep = |k: &str| fm.get(k).cloned();
+    Ok((
+        keep("created").unwrap_or_else(|| at.to_string()),
+        keep("dropped").unwrap_or_default(),
+    ))
 }
 
 // ---- list and read ----
@@ -790,7 +817,7 @@ pub fn list(p: &Profile, since: Option<NaiveDate>, unread: bool, all: bool) -> V
         .into_iter()
         .filter(|(d, _)| keep(d))
         .flat_map(|(d, dir)| dir_entries(d, &dir))
-        .filter(|e| e.kind == Kind::Report)
+        .filter(|e| e.kind == Kind::Report && e.dropped.is_empty())
         .filter(|e| !unread || e.unread())
         .collect();
     if all {
@@ -1037,6 +1064,8 @@ pub fn migrate(p: &Profile, log: &Logger, today: NaiveDate) -> Result<Migrated> 
     }
     Ok(m)
 }
+
+mod verbs;
 
 #[cfg(test)]
 mod tests;

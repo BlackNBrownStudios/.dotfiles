@@ -1,11 +1,11 @@
-//! A row's CI health reads (lib/core.sh wraps each): the red workflows of a default branch (`main_state`),
+//! A row's CI health reads: the red workflows of a default branch (`main_state`),
 //! the PR-only workflows no PR can start (`pr_stuck`), a checkout's main health line with its
 //! suspects (`main_health`, `main_blame`), what a session is doing now (`activity`), and the plan
 //! and slug words its row shows (`phases_word`, `own_slugs`). How a run reads as red is
 //! `crate::streaks`, shared with fleet-bench.
 
 use super::git::{self, pass_fill, NO_LAZY_FETCH};
-use super::gitfacts::{after_slash, has_commit};
+use super::gitfacts::has_commit;
 use super::pass::Pass;
 use super::runs;
 use crate::clock;
@@ -16,15 +16,29 @@ use agent_core::cmd::stdout_of;
 use std::path::Path;
 use std::process::Command;
 
+/// Minutes from the start of a later run of a workflow red for one run, still open in the run
+/// ledger, that its NIGHTLY row waits before it is the shepherd's (main_health's settle, the row's
+/// wait_until): the run takes ~15, and the ledger shows its end up to ~20 later (the exporter
+/// re-reads finished runs every 10 minutes, schedules-sync its feed every 10). Why: 2026-12-01 a
+/// curl flake @e4efc6dd read due at 09:06Z after the next run went green at 08:54Z (ar-7198). A
+/// second red is due at once.
+const SETTLE_MIN: i64 = 40; // mechanism: the run plus its two feeds' lag
+/// A red workflow names its PRs as suspects only up to this many; past it (a nightly suite after a
+/// busy day) nobody can be told it was theirs.
+const SUSPECTS_MAX: usize = 3; // mechanism: past it the range names nobody
+/// Distinct branches whose newest PR run of a PR-only workflow must all have failed to start before
+/// the repo's NIGHTLY row names it (pr_stuck): main_state reads the default branch alone, so a
+/// PR-only workflow that starts no job on any PR was seen by nobody (ar-9630: dotfiles gate guard,
+/// startup_failure on every PR 12-03 to 12-08). One branch's own broken workflow file is that PR's
+/// red; three branches rule it out.
+const STUCK_RUNS: usize = 3; // mechanism: rules out one branch's own broken file
+
 /// The entry's settings main health reads (FLEET_PARTIAL_RUNS, MAIN_STALE_HOURS,
-/// FLEET_DEPLOY_PROBES, FLEET_NIGHTLY_SETTLE_MIN, FLEET_SUSPECTS_MAX, FLEET_PR_STUCK_RUNS).
+/// FLEET_DEPLOY_PROBES).
 pub struct Rules<'a> {
     pub partial: &'a str,
     pub stale_hours: f64,
     pub deploy_probes: &'a str,
-    pub settle_min: i64,
-    pub suspects_max: usize,
-    pub stuck_runs: usize,
 }
 
 /// One red workflow: its name, the red run's and last green's head, and the latest start of a
@@ -111,18 +125,9 @@ pub fn main_state(text: &str, partial: &str, stale_hours: f64) -> Result<String,
     Ok(out)
 }
 
-/// FLEET_PR_STUCK_RUNS: a whole number of 2 or more, else 3.
-pub fn stuck_runs(s: &str) -> usize {
-    let n = (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| s.parse::<usize>().ok())
-        .flatten();
-    n.filter(|n| *n >= 2).unwrap_or(3)
-}
-
 /// `workflow \t run id \t n` for each live workflow run only on PRs whose newest run on each of its
-/// `n` newest branches failed to start: one branch's broken file is that PR's red, `n` are the
-/// workflow's.
-pub fn pr_stuck(text: &str, n: usize, stale_hours: f64) -> Result<String, String> {
+/// `STUCK_RUNS` newest branches failed to start.
+pub fn pr_stuck(text: &str, stale_hours: f64) -> Result<String, String> {
     let runs = streaks::live(rows(text)?, stale_hours)?;
     let mut out = String::new();
     for g in json::group_by(runs, |x| x.at("workflowPath").clone()) {
@@ -141,12 +146,12 @@ pub fn pr_stuck(text: &str, n: usize, stale_hours: f64) -> Result<String, String
             .collect();
         let mut tops = json::sort_by(tops, |x| x.at("createdAt").clone());
         tops.reverse();
-        tops.truncate(n);
+        tops.truncate(STUCK_RUNS);
         let failed = |x: &Value| x.at("conclusion").as_str() == Some("startup_failure");
-        if tops.len() == n && tops.iter().all(failed) {
+        if tops.len() == STUCK_RUNS && tops.iter().all(failed) {
             let wf = json::tsv_cell(tops[0].at("workflowName"))?;
             let id = json::tsv_escape(&tops[0].at("id").text());
-            out.push_str(&format!("{wf}\t{id}\t{n}\n"));
+            out.push_str(&format!("{wf}\t{id}\t{STUCK_RUNS}\n"));
         }
     }
     Ok(out)
@@ -163,23 +168,24 @@ fn repo_name(url: &str) -> &str {
 /// `RED \t <detail> \t <red sha>`, `OK` or `UNKNOWN \t - \t -`, cached per repo per pass in
 /// `main_<slug>`, whose line adds the repo name and a fifth field: `ledger` for an UNKNOWN whose
 /// ledger is down for a shared cause (main_rows folds those into one row), a RED's settle epoch or
-/// `-` (the NIGHTLY row's wait_until: the latest open later run's start plus `settle_min`, when
+/// `-` (the NIGHTLY row's wait_until: the latest open later run's start plus `SETTLE_MIN`, when
 /// every red workflow has one, so the shepherd does not page for a red a later run cleared, ar-7198).
 /// A red workflow's range is last-green..red on this clone, and its `(#N)` squash subjects are its
-/// suspects when there are `suspects_max` or fewer, kept in `blame_<slug>` for main_blame. An
+/// suspects when there are `SUSPECTS_MAX` or fewer, kept in `blame_<slug>` for main_blame. An
 /// UNKNOWN marks the row blind.
 pub fn main_health(p: &Pass, dir: &str, r: &Rules) -> String {
     let Some(slug) = git::repo_slug(dir, p.cache) else {
         return "OK".into();
     };
     let blame = p.file(&format!("blame_{slug}"));
-    let line = pass_fill(
-        &p.file(&format!("main_{slug}")),
-        || match agent_core::forge::remote::git(dir, &["remote", "get-url", "origin"]) {
-            Some(url) => health_fill(p, dir, &url, &blame, r),
-            None => "OK\n".into(),
-        },
-    );
+    let line =
+        pass_fill(
+            &p.file(&format!("main_{slug}")),
+            || match agent_core::forge::remote::name_url(dir) {
+                Some(url) => health_fill(p, dir, &url, &blame, r),
+                None => "OK\n".into(),
+            },
+        );
     let head: Vec<&str> = line
         .lines()
         .next()
@@ -193,6 +199,29 @@ pub fn main_health(p: &Pass, dir: &str, r: &Rules) -> String {
     head.join("\t")
 }
 
+/// The ledger id `main-<slug>` of each repo whose main read green this pass: an `OK` line in its
+/// `main_<slug>` under `cache`. A repo read UNKNOWN, or not read at all, is not in it, and neither is
+/// pass_fill's half-landed `main_<slug>.<pid>`.
+pub fn green_mains(cache: &Path) -> Vec<String> {
+    let Ok(dir) = std::fs::read_dir(cache) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = dir
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let slug = name.strip_prefix("main_")?;
+            if !slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                return None;
+            }
+            let text = std::fs::read_to_string(e.path()).ok()?;
+            (text.split(['\t', '\n']).next() == Some("OK")).then(|| format!("main-{slug}"))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 /// main_health's line under pass_fill, its suspects in `blame`. Could not look is not green: a
 /// ledger or runs it cannot read is UNKNOWN, so the shepherd never reads a dead source as healthy.
 fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> String {
@@ -201,7 +230,7 @@ fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> Strin
     stuck_fill(p, dir, repo, r);
     let base = git::default_base(dir, &p.base());
     let unknown = format!("UNKNOWN\t-\t-\t{repo}\n");
-    let reds = match runs::branch_runs(p, dir, after_slash(&base)) {
+    let reds = match runs::branch_runs(p, dir, crate::text::after_slash(&base)) {
         Err(4) => return format!("UNKNOWN\t-\t-\t{repo}\tledger\n"),
         Err(_) => return unknown,
         Ok(text) => match reds(&text, r.partial, r.stale_hours) {
@@ -221,18 +250,9 @@ fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> Strin
         if sha.is_empty() {
             sha.clone_from(&red);
         }
-        settle = settle
-            .zip(x.open)
-            .map(|(s, o)| s.max(o + r.settle_min * 60));
+        settle = settle.zip(x.open).map(|(s, o)| s.max(o + SETTLE_MIN * 60));
         let green = x.green.truthy().then(|| json::join_cell(&x.green));
-        let (range, named) = range_of(
-            dir,
-            &wf,
-            &red,
-            green.as_deref(),
-            probes.as_ref(),
-            r.suspects_max,
-        );
+        let (range, named) = range_of(dir, &wf, &red, green.as_deref(), probes.as_ref());
         // No green: the oldest red in view slides as runs age out, so that fact names no sha.
         let one = match green {
             None => format!("{wf} ({range})"),
@@ -262,7 +282,6 @@ fn range_of(
     red: &str,
     green: Option<&str>,
     probes: Option<&Ere>,
-    suspects_max: usize,
 ) -> (String, Vec<u64>) {
     if probes.is_some_and(|e| e.is_match(wf)) {
         return ("probes a deployment".into(), Vec::new());
@@ -286,7 +305,7 @@ fn range_of(
     prs.dedup();
     match prs.len() {
         0 => ("no PR in range".into(), prs),
-        n if n <= suspects_max => {
+        n if n <= SUSPECTS_MAX => {
             let words: Vec<String> = prs.iter().map(|n| format!("#{n}")).collect();
             (words.join(" "), prs)
         }
@@ -310,7 +329,7 @@ fn stuck_fill(p: &Pass, dir: &str, repo: &str, r: &Rules) {
         return;
     };
     let text = std::fs::read_to_string(&all).unwrap_or_default();
-    let lines: String = pr_stuck(&text, r.stuck_runs, r.stale_hours)
+    let lines: String = pr_stuck(&text, r.stale_hours)
         .unwrap_or_default()
         .lines()
         .filter(|l| !l.is_empty())
@@ -319,12 +338,7 @@ fn stuck_fill(p: &Pass, dir: &str, repo: &str, r: &Rules) {
     if lines.is_empty() {
         return;
     }
-    let tmp = p.file(&format!(".prstuck_{slug}.{}", std::process::id()));
-    if std::fs::write(&tmp, lines).is_ok()
-        && std::fs::rename(&tmp, p.file(&format!("prstuck_{slug}"))).is_err()
-    {
-        let _ = std::fs::remove_file(&tmp);
-    }
+    let _ = agent_core::files::replace(&p.file(&format!("prstuck_{slug}")), &lines);
 }
 
 /// The red workflows of `dir`'s main whose suspects name `pr`, comma-joined; None for none. Only
@@ -355,7 +369,7 @@ pub struct Activity<'a> {
     /// The head to read CI at, or `-` for the checkout's HEAD.
     pub head: &'a str,
     pub now: i64,
-    /// The edit tools' ERE (session-outcomes.sh EDIT_TOOLS_RE).
+    /// The edit tools' ERE (edit-tools.sh edit_tools_re).
     pub edit_re: &'a str,
 }
 
@@ -427,7 +441,7 @@ fn ci_word(text: &str, head: &str, now: i64) -> Option<String> {
 /// A row's PHASES cell: `-` for no plan (or one the row is in whose file is gone), `missing` for a
 /// plan file that is gone, `none` for a plan with no phases, else `<done>/<total>`.
 pub fn phases_word(plan: &str, inplan: &str, done: &str, total: &str) -> String {
-    let there = plan != "-" && Path::new(plan).is_file();
+    let there = plan != "-" && Path::new(&agent_core::paths::plan_file(plan)).is_file();
     match () {
         _ if plan == "-" || (inplan == "1" && !there) => "-".into(),
         _ if !there => "missing".into(),
@@ -444,16 +458,16 @@ pub fn own_slugs(owner: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
+mod cases;
+
+#[cfg(test)]
+pub(crate) mod tests {
     use super::*;
 
-    const RULES: Rules = Rules {
+    pub(super) const RULES: Rules = Rules {
         partial: r"\((named|affected)\)$",
         stale_hours: 72.0,
         deploy_probes: "Production Smoke",
-        settle_min: 40,
-        suspects_max: 3,
-        stuck_runs: 3,
     };
 
     fn run(wf: &str, status: &str, conclusion: &str, minute: u32, sha: &str) -> String {
@@ -462,7 +476,7 @@ mod tests {
         )
     }
 
-    fn arr(rows: &[String]) -> String {
+    pub(super) fn arr(rows: &[String]) -> String {
         format!("[{}]", rows.join(","))
     }
 
@@ -497,17 +511,69 @@ mod tests {
         assert!(main_state(&runs, "(", 72.0).is_err());
     }
 
+    /// 2026-12-19, .dotfiles main (ar-10615): fleet-agent image failed at 93587bfe and again at
+    /// f40aff09, then went green at 9ff87478 (run 50443867310). The ledger as the passes read it.
+    #[test]
+    fn the_fleet_agent_image_red_reads_green_once_9ff87478_succeeds() {
+        let run = |status: &str, conclusion: &str, at: &str, sha: &str, id: u64| {
+            format!(
+                r#"{{"workflowPath":".github/workflows/fleet-agent-image.yml","workflowName":"fleet-agent image","status":"{status}","conclusion":"{conclusion}","createdAt":"2026-12-19T{at}Z","headSha":"{sha}","event":"push","headBranch":"main","id":{id}}}"#
+            )
+        };
+        let before = [
+            run("completed", "success", "03:36:32", "9b486b32", 50438911000),
+            run("completed", "failure", "03:46:22", "93587bfe", 50439487488),
+            run(
+                "completed",
+                "cancelled",
+                "04:02:10",
+                "4d00d15b",
+                50440950000,
+            ),
+            run("completed", "failure", "04:03:34", "f40aff09", 50441067738),
+        ];
+        let mut red = before.to_vec();
+        red.push(run("in_progress", "", "04:32:55", "9ff87478", 50443867310));
+        // f40aff09 failed again, so 9ff87478 in flight holds nothing: the red line, no settle start
+        assert_eq!(
+            main_state(&arr(&red), RULES.partial, 72.0).unwrap(),
+            "fleet-agent image\t93587bfe\t9b486b32\t-\n"
+        );
+        let mut green = before.to_vec();
+        green.push(run(
+            "completed",
+            "success",
+            "04:32:55",
+            "9ff87478",
+            50443867310,
+        ));
+        green.push(run("in_progress", "", "04:43:38", "91e80c50", 50444845501));
+        assert_eq!(main_state(&arr(&green), RULES.partial, 72.0).unwrap(), "");
+    }
+
+    #[test]
+    fn green_mains_names_only_the_repos_read_green() {
+        let s = crate::test_util::Scratch::new("green-mains");
+        for (f, body) in [
+            ("main_a", "OK\n"),
+            ("main_b", "RED\tTests @r (#1)\tr\tb\t-\n"),
+            ("main_c", "UNKNOWN\t-\t-\tc\tledger\n"),
+            ("main_d.123", "OK\n"),
+            ("blame_e", "OK\n"),
+        ] {
+            std::fs::write(s.0.join(f), body).unwrap();
+        }
+        assert_eq!(green_mains(&s.0), vec!["main-a".to_string()]);
+        assert!(green_mains(&s.0.join("none")).is_empty());
+    }
+
     #[test]
     fn a_workflow_stuck_on_every_branch_is_named() {
         let stuck: Vec<String> = (1..=3)
             .map(|m| run("Gate", "completed", "startup_failure", m, "s"))
             .collect();
-        assert_eq!(pr_stuck(&arr(&stuck), 3, 72.0).unwrap(), "Gate\t3\t3\n");
-        assert_eq!(pr_stuck(&arr(&stuck[..2]), 3, 72.0).unwrap(), "");
-        assert_eq!(
-            (stuck_runs("1"), stuck_runs("x"), stuck_runs("5")),
-            (3, 3, 5)
-        );
+        assert_eq!(pr_stuck(&arr(&stuck), 72.0).unwrap(), "Gate\t3\t3\n");
+        assert_eq!(pr_stuck(&arr(&stuck[..2]), 72.0).unwrap(), "");
     }
 
     #[test]
@@ -537,6 +603,77 @@ mod tests {
         let red = arr(&[run("A", "completed", "failure", 2, "h")]);
         assert_eq!(ci_word(&red, "h", t).as_deref(), Some("red on A"));
         assert_eq!(ci_word(&red, "other", t), None);
+    }
+
+    /// A Forgejo-canonical clone whose master went red at a commit (#7) after a green one, pushed
+    /// to both remotes, with the forgejo run ledger of the two in `fj-runs.json`; the red sha.
+    pub(crate) fn forgejo_red_main(s: &crate::test_util::Scratch, wt: &std::path::Path) -> String {
+        use super::super::git::tests::sh;
+        let d = wt.to_str().unwrap();
+        let sha = |r: &str| agent_core::forge::remote::git(d, &["rev-parse", r]).unwrap();
+        let green = sha("HEAD");
+        sh(wt, &["commit", "-q", "--allow-empty", "-m", "feat: x (#7)"]);
+        let red = sha("HEAD");
+        sh(wt, &["push", "-q", "forgejo", "HEAD:master"]);
+        sh(wt, &["push", "-q", "origin", "HEAD:master"]);
+        sh(wt, &["fetch", "-q", "forgejo"]);
+        sh(wt, &["fetch", "-q", "origin"]);
+        // `schedules-sync runs` syncs the Forgejo repo only: the GitHub mirror is not in it (exit 3).
+        let row = |id: u32, conclusion: &str, sha: &str| {
+            format!(
+                r#"{{"id":{id},"attempt":1,"event":"push","workflow":"Tests","path":"Tests.yml","branch":"master","status":"completed","conclusion":"{conclusion}","sha":"{sha}","created_at":"2026-12-01T10:0{id}:00Z"}}"#
+            )
+        };
+        std::fs::write(
+            s.0.join("fj-runs.json"),
+            format!(
+                "[{},{}]",
+                row(1, "success", &green),
+                row(2, "failure", &red)
+            ),
+        )
+        .unwrap();
+        red
+    }
+
+    /// 2026-11 (ar-2727, after ar-2587): a Forgejo-canonical clone's main was read off origin, the
+    /// GitHub mirror, which has no runs, so it read green with Tests red on Forgejo.
+    #[test]
+    fn a_forgejo_canonical_main_reads_its_forgejo_run_ledger() {
+        use super::super::fills::tests::{pass, sync};
+        use super::super::git::tests::{forgejo_clone, seed_forge};
+        let s = crate::test_util::Scratch::new("health-fj");
+        let (wt, _) = forgejo_clone(&s);
+        let d = wt.to_str().unwrap();
+        let red = forgejo_red_main(&s, &wt);
+        let ss = sync(
+            &s.0,
+            &format!(
+                "[ \"$1 $2\" = 'runs forgejo:o/r' ] && {{ cat '{}'; exit 0; }}\nexit 3",
+                s.0.join("fj-runs.json").display()
+            ),
+        );
+        let calls = || std::fs::read_to_string(s.0.join("calls")).unwrap_or_default();
+        let read = |forge: &str| {
+            let c = crate::test_util::Scratch::new("health-fj-pass");
+            let cache = c.0.to_str().unwrap();
+            seed_forge(cache, d, forge);
+            main_health(&pass(cache, &ss), d, &RULES)
+        };
+        assert_eq!(
+            read("forgejo fj.example/o/r"),
+            format!("RED\tTests @{} (#7)\t{}", &red[..8], &red[..8])
+        );
+        assert!(
+            calls().lines().any(|l| l == "runs forgejo:o/r"),
+            "{}",
+            calls()
+        );
+        // NEGATIVE CONTROL: landing on origin, whose ledger has no runs, main reads green.
+        std::fs::write(s.0.join("calls"), "").unwrap();
+        assert_eq!(read("origin"), "OK");
+        assert!(calls().starts_with("runs "), "{}", calls());
+        assert!(!calls().contains("forgejo:"), "{}", calls());
     }
 
     #[test]

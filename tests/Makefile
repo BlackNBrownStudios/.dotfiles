@@ -47,19 +47,17 @@ junit_mk  = $(if $(junit_on),mkdir -p $(call junit_dir,$(1)) &&)
 # Wall-clock cap for the ui tier (seconds). Generous enough for a cold container on a slow
 # runner, short enough that a blocked test fails the job instead of hanging it.
 UI_TIMEOUT  ?= 420
-# The ui files to run, relative to tests/ (tests.yml passes the ones tests/pick.sh ui picked); unset,
-# every file. Why: a pick of one file of 28 ran all 202 tests (ar-9862).
+# The ui files to run, relative to tests/; unset, every file.
 UI_FILES    ?=
 
-.PHONY: test test-fast test-pr test-unit test-integ test-files test-ui test-ui-inner test-container \
+.PHONY: test test-fast test-unit test-integ test-files test-ui test-ui-inner test-container \
         test-docker test-rust lint fmt bootstrap clean clean-vendor help
 
 help:
 	@echo "make bootstrap    vendor bats-core + helpers (once)"
 	@echo ""
 	@echo "host-safe (no tmux server started):"
-	@echo "  make test-pr      the files the PR gate picks for this change (PR_BASE=<rev>, default the merge-base with origin/main)"
-	@echo "  make test-fast    unit + integ, every file (the three-hourly schedule and a manual run run it; CI shards it: shard.sh)"
+	@echo "  make test-fast    unit + integ, every file (the merge queue, the schedule and a manual run; CI shards it)"
 	@echo "  make test-files   FILES=... only these (CI's shards call it)"
 	@echo "  make test-unit    sourced-function tests"
 	@echo "  make test-integ   --verb contract tests"
@@ -105,15 +103,12 @@ test-unit: $(BATS)
 test-integ: $(BATS)
 	@$(call junit_mk,integ) $(RUN_BATS) $(BATS_FLAGS) $(FAST_PAR) $(call junit,integ) -r $(HERE)integ
 
-# CI's entry (one shard.sh shard) and a session's by hand (the files tests/pick.sh picks).
+# CI's entry (one fast shard) and a session's by hand (FILES=...).
 # One bats run over every file, in parallel like test-unit and test-integ, so one report names
-# every red. SHARD_DEADLINE (epoch seconds; tests.yml sets it on main) stops the run there with
+# every red. SHARD_DEADLINE (epoch seconds; tests.yml sets it on a full run) stops the run there with
 # one INT, which run-bats.sh hands to bats as it would a Ctrl-C, so bats still writes the JUnit of
-# every file that finished; shard.sh --unfinished then reports each other file as cut, for the
-# gate's weights table. Why: a shard cut at its job timeout uploaded no JUnit, so a file the table
-# underweighed was never timed and was cut again on every run (ar-7879). Only with bats --jobs: a
-# serial run keeps a partial suite of the file it stopped in, which would read as that file's time.
-# A stop before the deadline (an OOM kill is also 137) is not reported as cut.
+# every file that finished (ar-7879). Only with bats --jobs: a serial run keeps a partial suite of the
+# file it stopped in, which would read as that file's time.
 test-files: $(BATS)
 ifeq ($(and $(SHARD_DEADLINE),$(FAST_PAR)),)
 	@$(call junit_mk,files) $(RUN_BATS) $(BATS_FLAGS) $(FAST_PAR) $(call junit,files) $(FILES)
@@ -122,25 +117,8 @@ else
 	timeout --foreground -s INT -k 15 $$(( left > 1 ? left : 1 )) $(RUN_BATS) $(BATS_FLAGS) $(FAST_PAR) $(call junit,files) $(FILES) || { \
 	  rc=$$?; { [ $$rc -eq 124 ] || [ $$rc -eq 137 ]; } && [ $$(date +%s) -ge $(SHARD_DEADLINE) ] || exit $$rc; wall=$$(( $$(date +%s) - start )); \
 	  echo "test-files stopped at the shard deadline after $${wall}s" >&2; \
-	  $(if $(junit_on),mkdir -p $(call junit_dir,cut) && $(HERE)shard.sh --unfinished $$wall $(UNIT_JOBS) $(call junit_dir,files) $(FILES) >$(call junit_dir,cut)/report.xml;) \
 	  exit $$rc; }
 endif
-
-# The local gate: the fast-tier files tests/pick.sh picks for the change from PR_BASE to the
-# working tree (untracked files too), the set the PR's CI gate runs. Why: sessions ran the whole
-# fast tier, about 4,900 tests, as their gate, several at once, and with the runners off that held
-# this 24-core box at load 63 (ar-1652). A change pick.sh cannot scope (the harness) still gets the
-# whole tier; no change runs nothing, and a missing base is an error, never a silent full run.
-PR_BASE ?= $(shell git -C "$(HERE)" merge-base HEAD origin/main 2>/dev/null)
-test-pr: $(BATS)
-	@[ -n "$(PR_BASE)" ] || { echo "test-pr: no merge-base with origin/main: git fetch origin, or pass PR_BASE=<rev>" >&2; exit 2; }; \
-	diff=$$(git -C "$(HERE).." diff --no-renames --name-only "$(PR_BASE)") || exit 2; \
-	new=$$(git -C "$(HERE).." ls-files --others --exclude-standard) || exit 2; \
-	changed=$$(printf '%s\n%s\n' "$$diff" "$$new" | grep . | sort -u); \
-	[ -n "$$changed" ] || { echo "test-pr: no change against $(PR_BASE)"; exit 0; }; \
-	files=$$(for t in unit integ; do PICK_CHANGED="$$changed" "$(HERE)pick.sh" $$t "$(PR_BASE)" || exit 1; done) || exit 1; \
-	[ -n "$$files" ] || { echo "test-pr: no fast-tier file picked"; exit 0; }; \
-	$(MAKE) --no-print-directory -C "$(HERE)" test-files FILES="$$(sed 's|^|$(HERE)|' <<<"$$files" | tr '\n' ' ')"
 
 # Host entry point for the ui tier: hand off to the container. Running bats over ui/ on a
 # real machine is not a supported path -- require_disposable_host() fails every test there.
@@ -153,7 +131,7 @@ test-docker:
 # The actual ui run. Guarded twice: here for a readable message, and again per-test in
 # require_disposable_host() so `bats ui/` typed by hand cannot slip past this Makefile.
 test-ui-inner: $(BATS)
-	@if [ -z "$$COCKPIT_TEST_DISPOSABLE" ] || [ ! -f /.dockerenv ]; then \
+	@if [ -z "$$COCKPIT_TEST_DISPOSABLE" ] || [ ! -f /etc/cockpit-test-image ]; then \
 	  echo "REFUSING: the ui tier starts real tmux servers and must not run on this machine."; \
 	  echo "          Run 'make -C tests test-ui', which runs it inside the test container."; \
 	  exit 1; \

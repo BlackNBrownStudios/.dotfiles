@@ -1,10 +1,12 @@
 //! The project registry (`project-map.json`), read-only, and its one name index for Rust.
 //!
 //! Any spelling of a project (a checkout basename, a forge slug, a retired name in its
-//! tracker's `names`) maps to its key. `project_canonical` in `project-name.sh` is the shell
+//! tracker's `names`) maps to its key. `project_lookup` in `project-name.sh` is the shell
 //! lookup over the same index, and `tests/fixtures/project-names.tsv` is read by a test of each,
 //! so the two cannot diverge. The index order and lookup rule: `docs/operations/release-state.md`,
 //! "Project identity".
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+#![warn(unused_crate_dependencies)]
 
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -15,6 +17,9 @@ use std::time::{Duration, Instant, SystemTime};
 pub struct Registry {
     raw: Value,
     index: HashMap<String, String>,
+    /// The `trackers` keys in the file's order, which serde_json's sorted Map loses: the shell's
+    /// first-match reads (`project_board`, `project_of_code`) go by jq's `to_entries`, file order.
+    order: Vec<String>,
 }
 
 /// The registry's path: `$AGENT_QUEUE_PROJECT_MAP` (agent-queue checks `--project` against the same
@@ -22,15 +27,18 @@ pub struct Registry {
 /// The shell side is `project_map_file` in `project-name.sh` and `AQ_MAP` in agent-queue. Read it
 /// through `agent_core::paths::map_path`, the one accessor the views use.
 pub fn map_path() -> PathBuf {
-    let set = |k| {
-        std::env::var_os(k)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
+    map_path_by(|k| std::env::var(k).unwrap_or_default())
+}
+
+/// [`map_path`] with each variable read by VAR, "" being unset: a caller whose tests set variables per thread passes
+/// its own reader.
+pub fn map_path_by(var: impl Fn(&str) -> String) -> PathBuf {
+    let set = |k| Some(var(k)).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let home = Some(var("HOME")).filter(|v| !v.is_empty());
     map_path_from(
         set("AGENT_QUEUE_PROJECT_MAP"),
         set("PROJECT_MAP_FILE"),
-        std::env::var("HOME").unwrap_or_else(|_| ".".into()),
+        home.unwrap_or_else(|| ".".into()),
     )
 }
 
@@ -87,14 +95,14 @@ pub fn cached() -> Option<Arc<Registry>> {
 
 /// The project key `name` spells, through the cached registry; see `Registry::canonical`.
 pub fn canonical(name: &str) -> String {
-    cached().map_or_else(|| fallback(name), |r| r.canonical(name))
+    cached().map_or_else(|| bare_name(name), |r| r.canonical(name))
 }
 
 /// The project a directory belongs to, through the cached registry; see
 /// `Registry::project_for_path`. With no registry it is the directory's basename, leading dot
 /// stripped, as `resolve_project_name` answers then.
 pub fn project_for_path(path: &str) -> String {
-    cached().map_or_else(|| fallback(path), |r| r.project_for_path(path))
+    cached().map_or_else(|| bare_name(path), |r| r.project_for_path(path))
 }
 
 /// What git says about the checkout holding a directory, read off `.git` without running git:
@@ -147,10 +155,76 @@ impl Checkout {
 }
 
 /// What a name no registry entry knows reads as: its last path segment, one leading dot stripped,
-/// case kept (`BlackNBrownStudios/.dotfiles` -> `dotfiles`).
-fn fallback(name: &str) -> String {
+/// case kept (`BlackNBrownStudios/.dotfiles` -> `dotfiles`). project-name.sh's `_pn_core`
+/// runs the same rule on a host with no registry; tests/unit/project_relations.bats holds the two
+/// to one answer.
+pub fn bare_name(name: &str) -> String {
     let last = name.rsplit('/').find(|s| !s.is_empty()).unwrap_or("");
     last.strip_prefix('.').unwrap_or(last).to_string()
+}
+
+/// The free-name rule of `Registry::slug`, for a name no registry entry gives a `slug`.
+pub fn slug_of(name: &str) -> String {
+    if name.chars().count() <= 8 {
+        return name.to_string();
+    }
+    if name.contains('-') {
+        return name
+            .split(|c: char| c == '-' || c.is_whitespace())
+            .filter_map(|p| p.chars().next())
+            .collect();
+    }
+    name.chars().take(8).collect()
+}
+
+/// The keys of the top-level `trackers` object in `text`, in the order they are written. `text`
+/// is JSON serde_json already parsed, so the scan only tracks strings and nesting: a string
+/// followed by `:` at depth 2 inside the `trackers` value is one of its keys. A key seen twice
+/// keeps its first place.
+fn tracker_order(text: &str) -> Vec<String> {
+    let b = text.as_bytes();
+    let (mut depth, mut i, mut inside) = (0usize, 0usize, false);
+    let mut keys: Vec<String> = Vec::new();
+    while i < b.len() {
+        match b[i] {
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                if depth < 2 {
+                    inside = false;
+                }
+            }
+            b'"' => {
+                let start = i;
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                let end = i.min(b.len() - 1);
+                let mut j = end + 1;
+                while j < b.len() && b[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if b.get(j) == Some(&b':') {
+                    let key: Option<String> = serde_json::from_str(&text[start..=end]).ok();
+                    if depth == 1 && key.as_deref() == Some("trackers") {
+                        let mut v = j + 1;
+                        while v < b.len() && b[v].is_ascii_whitespace() {
+                            v += 1;
+                        }
+                        inside = b.get(v) == Some(&b'{');
+                    } else if depth == 2 && inside {
+                        if let Some(k) = key.filter(|k| !keys.contains(k)) {
+                            keys.push(k);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    keys
 }
 
 /// Each `/`-suffix of `name`, longest first, each as written and without one leading dot,
@@ -190,10 +264,11 @@ impl Registry {
     /// The registry from its JSON text; None when it is not a JSON object.
     pub fn parse(text: &str) -> Option<Registry> {
         let raw: Value = serde_json::from_str(text).ok()?;
-        raw.is_object().then(|| Registry::new(raw))
+        let order = tracker_order(text);
+        raw.is_object().then(|| Registry::new(raw, order))
     }
 
-    fn new(raw: Value) -> Registry {
+    fn new(raw: Value, order: Vec<String>) -> Registry {
         let mut index = HashMap::new();
         let mut add = |spelling: String, key: &str| {
             if !spelling.is_empty() {
@@ -254,7 +329,12 @@ impl Registry {
             add(base, key);
             add(bare, key);
         }
-        Registry { raw, index }
+        Registry { raw, index, order }
+    }
+
+    /// Every `(spelling, key)` of the name index, in no order (the shell's `project_index_json`).
+    pub fn spellings(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.index.iter().map(|(s, k)| (s.as_str(), k.as_str()))
     }
 
     /// The key `name` spells, or None when no entry names it.
@@ -266,10 +346,10 @@ impl Registry {
     }
 
     /// The key `name` spells, so an old name keeps working after a rename; a name no entry
-    /// knows keeps its last path segment, leading dot stripped (`fallback`).
+    /// knows keeps its last path segment, leading dot stripped (`bare_name`).
     pub fn canonical(&self, name: &str) -> String {
         self.lookup(name)
-            .map_or_else(|| fallback(name), str::to_string)
+            .map_or_else(|| bare_name(name), str::to_string)
     }
 
     /// True when `name` is itself a project key (a `paths` value or an object tracker other
@@ -298,7 +378,8 @@ impl Registry {
         self.raw.get("trackers")?.get(name)?.as_object()
     }
 
-    /// Every object tracker with its key, in the file's order.
+    /// Every object tracker with its key, in key order (serde_json's Map is sorted); a first-match
+    /// read the shell does in file order goes through `trackers_in_file_order`.
     pub fn trackers(&self) -> impl Iterator<Item = (&str, &Map<String, Value>)> {
         self.raw
             .get("trackers")
@@ -443,11 +524,11 @@ impl Registry {
         }
     }
 
-    /// The flake cause table of the repo whose `github` slug is `slug`: `flakeCauses` on its
-    /// tracker (a path inside the repo), else `DEFAULT_FLAKE_CAUSES`, under the repo's checkout
-    /// here. None when the registry does not know the repo or it is not cloned on this machine;
-    /// whether the file is there is the reader's to say.
-    pub fn flake_causes_file(&self, slug: &str) -> Option<PathBuf> {
+    /// The flake cause table of the repo whose `github` slug is `slug`: the repo's checkout here
+    /// and the table's path inside the repo, `flakeCauses` on its tracker, else
+    /// `DEFAULT_FLAKE_CAUSES`. None when the registry does not know the repo or it is not cloned on
+    /// this machine; which commit of the checkout to read it at is the reader's to say.
+    pub fn flake_causes(&self, slug: &str) -> Option<(PathBuf, String)> {
         let (key, t) = self.trackers().find(|(_, t)| {
             t.get("github")
                 .and_then(Value::as_str)
@@ -458,7 +539,7 @@ impl Registry {
             .and_then(Value::as_str)
             .filter(|p| !p.is_empty())
             .unwrap_or(DEFAULT_FLAKE_CAUSES);
-        Some(self.checkout(key)?.join(rel))
+        Some((self.checkout(key)?, rel.to_string()))
     }
 
     /// The workflow files whose runs build something a person or a deploy then takes: `buildWorkflows`
@@ -503,7 +584,7 @@ impl Registry {
     }
 
     /// `ciStages` on the tracker `name`: the project's CI workflows by run name (`Checks`,
-    /// `Tests (affected)`), in pipeline order, the order Releases > Flow draws its CI lanes in.
+    /// `Tests (affected)`), in pipeline order, the order Releases > Timeline draws its CI lanes in.
     /// Empty when the tracker declares none.
     pub fn ci_stages(&self, name: &str) -> Vec<String> {
         self.tracker(name)
@@ -514,6 +595,12 @@ impl Registry {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .collect()
+    }
+
+    /// The stage rung a deploy channel serves (the registry's `channels`), None for a word it does
+    /// not map.
+    pub fn channel_stage(&self, channel: &str) -> Option<&str> {
+        self.raw.get("channels")?.get(channel)?.as_str()
     }
 
     /// The project whose release tag numbers `name`'s versions (stages.md, "Versions"): a key
@@ -561,6 +648,90 @@ impl Registry {
         let c = self.tracker(name)?.get("code")?.as_str()?;
         ((2..=4).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_lowercase()))
             .then(|| c.to_string())
+    }
+
+    /// Every object tracker with its key, in the file's order (`order`), `default` included as
+    /// the shell's jq includes it.
+    fn trackers_in_file_order(&self) -> impl Iterator<Item = (&str, &Map<String, Value>)> {
+        self.order
+            .iter()
+            .filter_map(|k| Some((k.as_str(), self.tracker(k)?)))
+    }
+
+    /// The project whose row ids carry `code` (`ar` -> agent-runtime): the first tracker in the
+    /// file whose `code` is it. `project_of_code` in project-name.sh.
+    pub fn of_code(&self, code: &str) -> Option<&str> {
+        self.trackers_in_file_order()
+            .find(|(_, t)| t.get("code").and_then(Value::as_str) == Some(code))
+            .map(|(k, _)| k)
+    }
+
+    /// Every row-id code the trackers name that reads `^[a-z][a-z0-9]*$`, sorted and unique:
+    /// `project_codes` in project-name.sh, which joins them with `|`. Empty when a tracker's code
+    /// is neither a string nor null or false, as the shell's jq fails on it then.
+    pub fn codes(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (_, t) in self.trackers() {
+            match t.get("code") {
+                None | Some(Value::Null | Value::Bool(false)) => {}
+                Some(Value::String(c)) => {
+                    let mut b = c.bytes();
+                    if b.next().is_some_and(|f| f.is_ascii_lowercase())
+                        && b.all(|x| x.is_ascii_lowercase() || x.is_ascii_digit())
+                    {
+                        out.push(c.clone());
+                    }
+                }
+                Some(_) => return Vec::new(),
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The notes board the rows of repo or project `name` go on: its `owner` (dotfiles ->
+    /// agent-runtime), else its `board` (dotfiles-private -> agent-runtime), else itself when it
+    /// has a `lab`, else the first tracker in the file filed under it (`repo`) that has a `lab`;
+    /// None when none does. `project_board` in project-name.sh; a field counts when it is a
+    /// string other than "".
+    pub fn board(&self, name: &str) -> Option<String> {
+        let set = |t: &Map<String, Value>, k: &str| {
+            t.get(k)
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
+        if let Some(own) = self.tracker(name) {
+            if let Some(b) = set(own, "owner").or_else(|| set(own, "board")) {
+                return Some(b);
+            }
+            if set(own, "lab").is_some() {
+                return Some(name.to_string());
+            }
+        }
+        self.trackers_in_file_order()
+            .find(|(_, t)| {
+                t.get("repo").and_then(Value::as_str) == Some(name) && set(t, "lab").is_some()
+            })
+            .map(|(k, _)| k.to_string())
+    }
+
+    /// A short name for a row with no room: `trackers.<name>.slug` when the registry sets one,
+    /// else `name` itself up to 8 characters, else the initials of its `-` parts
+    /// (unity-core-playground -> ucp), else its first 8 characters. `project_slug` in
+    /// project-name.sh; a scalar slug counts as the shell's `project_field` prints it.
+    pub fn slug(&self, name: &str) -> String {
+        let own = match self.tracker(name).and_then(|t| t.get("slug")) {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Number(n)) => n.to_string(),
+            Some(Value::Bool(true)) => "true".into(),
+            _ => String::new(),
+        };
+        if !own.is_empty() {
+            return own;
+        }
+        slug_of(name)
     }
 
     /// The profile of every `clients` entry: the work profiles.
@@ -622,13 +793,27 @@ impl Registry {
         })
     }
 
-    /// The project a directory belongs to: the Rust form of `resolve_project_name` in
-    /// `project-name.sh`, held to it case by case by `project_for_path_matches_the_shell`. A
-    /// worktree is its repo; inside a registered repo the longest repo-relative app `path` wins,
-    /// and at the worktree root a `<type>/<app>/<rest>` or `release/<app>-v<version>` branch names
-    /// the app; a reaped worktree under the worktree root is named by the `<repo>-<slug>`
-    /// convention; any other path whose checkout (or, outside a repo, whose own) basename is no
-    /// key is `_unscoped`.
+    /// The project a directory belongs to; `resolve_project_name` in `project-name.sh` wraps it
+    /// through `agent-core project for-path`, and the cases are
+    /// `project_for_path_answers_each_case`. First match wins:
+    ///
+    /// 1. An app inside a repo: a tracker whose `repo` is the checkout's key and whose
+    ///    repo-relative `path` is the longest prefix of the directory, else, at the worktree
+    ///    root only, the app a `<type>/<app>/<rest>` or `release/<app>-v<version>` branch names
+    ///    (with `-web`, `-api`, `-mobile` tried off), when that tracker has a `path`.
+    /// 2. The directory's own `paths` entry.
+    /// 3. The checkout's key (`paths`, else its basename through the name index).
+    /// 4. The basename through the name index.
+    /// 5. Under the worktree root with no checkout left: the longest registered checkout
+    ///    basename its `<repo>-<slug>` name starts with.
+    /// 6. The basename when it is a key, else the reserved `_unscoped`.
+    ///
+    /// The checkout is found through the git common dir, so every worktree of a repo collapses
+    /// to its one checkout and one repo-relative `path` serves them all; absolute `paths` would
+    /// need an entry per worktree. Step 1 runs before step 2 because a monorepo root is in
+    /// `paths`: checked first, the main checkout would answer the repo while a worktree of it
+    /// answered the app. A cwd inside the tree beats the branch, so the branch is read only at
+    /// the root, where most worktrees sit on a `fix/<app>/...` branch.
     pub fn project_for_path(&self, abs_path: &str) -> String {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
         let wt_root = env("WT_ROOT")
@@ -639,11 +824,11 @@ impl Registry {
     /// `project_for_path` with the worktree root passed in, so a test gives its own.
     fn project_under(&self, abs_path: &str, wt_root: &str) -> String {
         let co = Checkout::find(Path::new(abs_path));
-        let mut base = fallback(abs_path);
+        let mut base = bare_name(abs_path);
         let mut repo_name: Option<String> = None;
         if let Some(co) = &co {
             let repo = co.repo.to_string_lossy();
-            base = fallback(&repo);
+            base = bare_name(&repo);
             repo_name = self
                 .path_key(&repo)
                 .or_else(|| self.lookup(repo.rsplit('/').next().unwrap_or("")))
@@ -704,7 +889,7 @@ impl Registry {
             .as_object()?
             .iter()
             .filter_map(|(p, v)| {
-                let b = fallback(p);
+                let b = bare_name(p);
                 let claims = !b.is_empty() && (wt == b || wt.starts_with(&format!("{b}-")));
                 let v = v.as_str()?;
                 claims.then_some((b.len(), v))
@@ -818,16 +1003,16 @@ mod tests {
             .unwrap()
         };
         assert_eq!(
-            reg("").flake_causes_file("org/unity"),
-            Some(here.join(DEFAULT_FLAKE_CAUSES))
+            reg("").flake_causes("org/unity"),
+            Some((here.clone(), DEFAULT_FLAKE_CAUSES.to_string()))
         );
         assert_eq!(
-            reg(r#", "flakeCauses": "ci/causes.json""#).flake_causes_file("Org/Unity"),
-            Some(here.join("ci/causes.json"))
+            reg(r#", "flakeCauses": "ci/causes.json""#).flake_causes("Org/Unity"),
+            Some((here.clone(), "ci/causes.json".to_string()))
         );
         // negative control: a repo with no checkout here, and one the registry does not know.
-        assert_eq!(reg("").flake_causes_file("Org/bats"), None);
-        assert_eq!(reg("").flake_causes_file("Org/nobody"), None);
+        assert_eq!(reg("").flake_causes("Org/bats"), None);
+        assert_eq!(reg("").flake_causes("Org/nobody"), None);
     }
 
     #[test]
@@ -878,6 +1063,16 @@ mod tests {
         assert!(r.build_workflows("Org/bats").is_empty());
         assert_eq!(r.artifact_store("Org/bats"), None);
         assert_eq!(r.artifact_store("Org/nobody"), None);
+    }
+
+    #[test]
+    fn a_channel_names_the_rung_it_serves() {
+        let r = Registry::parse(r#"{"channels": {"internal": "alpha", "odd": 1}}"#).unwrap();
+        assert_eq!(r.channel_stage("internal"), Some("alpha"));
+        // negative control: a word the map does not name, a value that is no rung, no map at all.
+        assert_eq!(r.channel_stage("prod"), None);
+        assert_eq!(r.channel_stage("odd"), None);
+        assert_eq!(Registry::parse("{}").unwrap().channel_stage("prod"), None);
     }
 
     #[test]
@@ -964,6 +1159,64 @@ mod tests {
             n += 1;
         }
         assert!(n >= 20, "the fixture lost its rows: {n}");
+    }
+
+    /// The shared relations fixture: tests/unit/project_relations.bats reads the same rows
+    /// through `agent-core project` and project-name.sh's wrappers of it (`-` is the empty
+    /// argument or answer).
+    #[test]
+    fn every_relation_row_answers_as_the_shell_does() {
+        let r = Registry::from_path(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/project-relations.json"
+        )))
+        .unwrap();
+        let rows = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/project-relations.tsv"
+        ))
+        .unwrap();
+        let blank = |s: &str| if s == "-" { "" } else { s }.to_string();
+        let mut n = 0;
+        for line in rows
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            let f: Vec<&str> = line.split('\t').collect();
+            let [rel, arg, want] = f[..] else {
+                panic!("relation<TAB>argument<TAB>answer: {line}")
+            };
+            let arg = blank(arg);
+            let got = match rel {
+                "board" => r.board(&arg).unwrap_or_default(),
+                "of_code" => r.of_code(&arg).unwrap_or_default().to_string(),
+                "codes" => r.codes().join("|"),
+                "slug" => r.slug(&arg),
+                _ => panic!("relation {rel}"),
+            };
+            assert_eq!(got, blank(want), "{line}");
+            n += 1;
+        }
+        assert!(n >= 20, "the fixture lost its rows: {n}");
+        // NEGATIVE CONTROL: key order (serde_json's sorted Map) names the other lab child.
+        let first_by_key = r
+            .trackers()
+            .find(|(_, t)| t.get("repo").and_then(Value::as_str) == Some("sites"))
+            .map(|(k, _)| k);
+        assert_eq!(first_by_key, Some("alpha-site"));
+        assert_eq!(r.board("sites").as_deref(), Some("zeta-site"));
+    }
+
+    #[test]
+    fn tracker_order_is_the_written_order_of_the_trackers_keys_only() {
+        let text = r#"{"paths": {"/z": "z", "/a": "a"},
+            "x": {"trackers": {"no": {}}},
+            "trackers": {"zed": {"k": {"inner": 1}, "s": "a\"b:"}, "a\"q": [{"deep": 2}], "mid": "s",
+                         "zed": {}},
+            "after": {"late": {}}}"#;
+        assert_eq!(tracker_order(text), ["zed", "a\"q", "mid"]);
+        assert!(tracker_order(r#"{"trackers": []}"#).is_empty());
+        assert!(tracker_order("{}").is_empty());
     }
 
     #[test]
@@ -1054,9 +1307,9 @@ mod tests {
 
     #[test]
     fn a_stranger_keeps_its_last_segment() {
-        assert_eq!(fallback("Kblack0610-lab/.dotfiles"), "dotfiles");
-        assert_eq!(fallback("Other"), "Other");
-        assert_eq!(fallback("owner/repo/"), "repo");
+        assert_eq!(bare_name("Kblack0610-lab/.dotfiles"), "dotfiles");
+        assert_eq!(bare_name("Other"), "Other");
+        assert_eq!(bare_name("owner/repo/"), "repo");
     }
 
     fn git(dir: &Path, args: &[&str]) {
@@ -1072,17 +1325,8 @@ mod tests {
         assert!(ok, "git {args:?} in {}", dir.display());
     }
 
-    /// Every case `tests/unit/project_name.bats` pins for `resolve_project_name`, built as real
-    /// git trees and answered by both the shell resolver and `project_for_path`; each must give
-    /// the expected key, so the two cannot drift. The worktree root goes to the shell as `WT_ROOT`
-    /// and to Rust as an argument, so no test mutates the process environment.
-    #[test]
-    fn project_for_path_matches_the_shell() {
-        let root = std::env::temp_dir().join(format!("project-map-pfp-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let s = root.canonicalize().unwrap();
-        let (repos, wt, tmp, home) = (s.join("repos"), s.join("wt"), s.join("tmp"), s.join("home"));
+    /// The monorepo `mono` under `repos` and its worktrees, one per branch rule the cases pin.
+    fn pfp_mono(repos: &Path, wt: &Path) -> PathBuf {
         let mono = repos.join("mono");
         for d in ["apps/alpha/api", "apps/beta", "packages/shared"] {
             std::fs::create_dir_all(mono.join(d)).unwrap();
@@ -1112,6 +1356,12 @@ mod tests {
         add_wt(&repos.join("mono-wt6"), "release/packages-v2.0.0");
         add_wt(&repos.join("mono-wt7"), "release/beta-web-v1.0-v2");
         add_wt(&wt.join("unrelated-name"), "side");
+        mono
+    }
+
+    /// The directories, the stray git trees and the registry around `mono`, under `s`.
+    fn pfp_registry(s: &Path, mono: &Path) -> Registry {
+        let (repos, wt, tmp, home) = (s.join("repos"), s.join("wt"), s.join("tmp"), s.join("home"));
         // git keeps no empty directory, so a worktree's subdirectories are made by hand.
         for d in [
             repos.join("mono-wt2/apps/beta"),
@@ -1154,11 +1404,22 @@ mod tests {
             }
         });
         std::fs::write(&map, json.to_string()).unwrap();
-        let reg = Registry::from_path(&map).unwrap();
-        let lib = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../.config/shared-hooks/project-name.sh"
-        );
+        Registry::from_path(&map).unwrap()
+    }
+
+    /// Every case `tests/unit/project_name.bats` pins for `resolve_project_name` (a wrapper of
+    /// `agent-core project for-path` since P177), built as real git trees and answered by
+    /// `project_for_path`. The worktree root goes in as an argument, so no test mutates the
+    /// process environment.
+    #[test]
+    fn project_for_path_answers_each_case() {
+        let root = std::env::temp_dir().join(format!("project-map-pfp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let s = root.canonicalize().unwrap();
+        let (repos, wt, tmp, home) = (s.join("repos"), s.join("wt"), s.join("tmp"), s.join("home"));
+        let mono = pfp_mono(&repos, &wt);
+        let reg = pfp_registry(&s, &mono);
 
         let cases: &[(PathBuf, &str)] = &[
             (mono.clone(), "mono-canon"),
@@ -1190,30 +1451,13 @@ mod tests {
         ];
         for (path, want) in cases {
             let p = path.to_str().unwrap();
-            let out = std::process::Command::new("bash")
-                .args([
-                    "-c",
-                    r#"source "$1" && resolve_project_name "$2""#,
-                    "_",
-                    lib,
-                    p,
-                ])
-                .env("PROJECT_MAP_FILE", &map)
-                .env("HOME", &home)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("WT_ROOT", &wt)
-                .env("TMPDIR", &tmp)
-                .output()
-                .expect("bash runs");
-            let shell = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            assert_eq!(shell, *want, "shell resolver on {p}");
             let got = reg.project_under(p, wt.to_str().unwrap());
             assert_eq!(got, *want, "project_for_path on {p}");
         }
         // negative control: the basename rule this replaces in agent-panel names a worktree by
         // its own directory, which is the drift (`platform-agent-9` read `platform`).
         assert_ne!(
-            fallback(repos.join("mono-wt-junk").to_str().unwrap()),
+            bare_name(repos.join("mono-wt-junk").to_str().unwrap()),
             "mono-canon"
         );
         let _ = std::fs::remove_dir_all(&root);

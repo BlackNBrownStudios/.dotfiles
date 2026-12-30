@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # fleet-dispatch run-type profiles (ar-3979): .config/fleet-dispatch/run-types.json holds one profile per
-# run type, run-types.sh loads it and fails loudly, `fleet-dispatch profiles` prints it, and
+# run type, run-types.sh loads it and fails loudly, and
 # docs/run-type-inventory.md lists every branch on a run type, checked here against the code. One of the
 # tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in fleet_dispatch/common.bash.
 
@@ -35,14 +35,6 @@ hits() {
 
 fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_SRC/*.sh); }
 
-@test "profiles: one line per run type, and the seven the epic names are among them" {
-  real_file
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" profiles
-  assert_success
-  assert_equal "${#lines[@]}" "$(jq '.run_types | length' "$DISPATCH_RUN_TYPES")"
-  for t in claude codex opencode nim ocfree canary trainee raw; do assert_output --regexp "(^|"$'\n'")$t"$'\t'; done
-}
-
 @test "profiles: every run type has every schema field, and every enum value is one the schema lists" {
   real_file
   run jq -r '.schema as $s | .run_types | to_entries[] | .key as $k | .value as $p
@@ -53,13 +45,10 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   assert_output ""
 }
 
-@test "profiles: the real file passes the loader's check, and --json is its run_types" {
+@test "profiles: the real file passes the loader's check" {
   real_file
   run run_types_check
   assert_success
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" profiles --json
-  assert_success
-  assert_equal "$(jq -S . <<<"$output")" "$(jq -S .run_types "$DISPATCH_RUN_TYPES")"
 }
 
 @test "profiles: a profile missing a field fails and names the run type and the field (negative control)" {
@@ -67,9 +56,6 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   run run_types_check
   assert_failure
   assert_output --partial 'codex: missing field liveness'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" profiles
-  assert_failure
-  refute_output --partial $'codex\t'
 }
 
 @test "profiles: an extra field, a value off its enum, a false default dropped, or a bad filter each fail" {
@@ -130,7 +116,6 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   profile_file '.run_types.zeta = {kind: "harness", harnesses: ["zeta-h"], default: false, item_match: "", liveness: "none", process_match: "", ready_probe: null, judged_by: "end_classifier", end_classifier: "claude", outside_ends: []}'
   run run_types_check; assert_success
   run run_type_of_harness zeta-h; assert_success; assert_output zeta
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" profiles; assert_success; assert_output --partial $'zeta\tharness\tharnesses=zeta-h'
 }
 
 @test "profiles: the real harness map's every harness is in exactly one profile (skipped where the private overlay is absent)" {
@@ -172,7 +157,7 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   [ -z "$missing" ] || { printf 'run-type branch with no inventory row (add one to %s):\n%s' "$INV" "$missing"; return 1; }
   while IFS=$'\t' read -r f fn; do
     [ "$fn" = "(top)" ] || continue
-    hits "$REPO_ROOT/$f" | grep -qxF '(top)' || { echo "$f has a (top) row and no top-level hit"; return 1; }
+    grep -qxF '(top)' <<<"$(hits "$REPO_ROOT/$f")" || { echo "$f has a (top) row and no top-level hit"; return 1; }
   done < "$t"
 }
 
@@ -185,7 +170,7 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
 }
 
 @test "profiles: the real harness map's end_classifier of each harness is its run type's (skipped where the private overlay is absent)" {
-  # claude's map entry states none (ar-6693), so it takes its profile's (harness_end_classifier); any other entry states its own
+  # claude's map entry states none (ar-6693), so it takes its profile's (fleet-dispatch item-end, runend.rs classifier); any other entry states its own
   local map="${HARNESS_CONTRACT_MAP:-${ACCOUNT_HOME:-/nonexistent}/.dotfiles-private/.config/agentctl/harnesses.json}"
   [ -r "$map" ] || skip "no harness map at $map"
   real_file
@@ -211,32 +196,15 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   run run_types_check; assert_failure; assert_output --partial "canary: missing field outside_ends"
 }
 
-@test "readers: a mode is found by its item_match, its ends come from its profile, and a type that exists only as a profile needs no code edit" {
+@test "profiles: a type that exists only as a profile passes the check and needs no code edit" {
   profile_file '.run_types.wombat = {kind: "mode", harnesses: [], default: false, item_match: "(.wombat // \"\") != \"\"", liveness: "none", process_match: "", ready_probe: null, judged_by: "pr", end_classifier: "none", outside_ends: ["limit"]}'
   run run_types_check; assert_success
-  run run_type_item_mode '{"wombat":"w1"}'; assert_success; assert_output wombat
-  run run_type_item_mode '{"from":"canary"}'; assert_success; assert_output canary
-  run run_type_item_mode '{"agent":"codex"}'; assert_success; assert_output ""
-  run run_type_item_outside_end '{"wombat":"w1"}' limit; assert_success
-  run run_type_item_outside_end '{"wombat":"w1"}' provider; assert_failure
-  run run_type_item_outside_end '{"agent":"codex"}' limit; assert_failure
-  run run_type_by_judge pr; assert_success; assert_output claude-cloud   # the first type with that judge
-  run run_type_by_judge nobody; assert_failure; assert_output --partial "no run type is judged by 'nobody'"
-  run run_type_end_classifier claude; assert_success; assert_output claude
-  run run_type_end_classifier opencode-go; assert_success; assert_output opencode
 }
 
-@test "readers: the canary and the trainee end outside the model on the ends the code listed before, and no harness type does" {
+@test "profiles: the canary and the trainee end outside the model on the ends the code listed before, and no harness type does" {
   real_file
-  for e in refused limit provider cut handoff timeout; do
-    run run_type_outside_end canary "$e"; assert_success
-    run run_type_outside_end trainee "$e"; assert_success
-  done
-  run run_type_outside_end canary stopped; assert_failure
-  run run_type_outside_end codex limit; assert_failure
-  run run_type_outside_end nosuch limit; assert_failure 2   # cannot tell: never read as "not outside"
-  profile_file '.run_types.canary.outside_ends = "limit"'
-  run run_type_outside_end canary limit; assert_failure 2
+  run jq -e '[.run_types.canary, .run_types.trainee | .outside_ends | contains(["refused", "limit", "provider", "cut", "handoff", "timeout"]) and (index("stopped") == null)] | all' "$DISPATCH_RUN_TYPES"
+  assert_success
   run jq -r '[.run_types[] | select(.kind != "mode") | .outside_ends | length] | add' "$DISPATCH_RUN_TYPES"; assert_output 0
 }
 
@@ -248,8 +216,6 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   run_liveness opencode-go lv; assert_equal "$lv" none
   run_liveness claude-cloud lv; assert_equal "$lv" none
   run_liveness nobody-h lv; assert_equal "$lv" none
-  run run_type_process_match codex; assert_output 'agent-codex (run|resume)'
-  run run_type_process_match claude; assert_success; assert_output ''
   # a map entry no profile names takes its launcher's profile
   harness_ready
   HARNESSES=$DISPATCH_HARNESSES
@@ -298,10 +264,11 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   [ ! -s "$BATS_TEST_TMPDIR/err2" ]
   # pgrep is not reached: cannot tell is live, so a second run is not started beside it
   process_run_live some-item codex
+  # harness-ready loads the profiles itself: a file it cannot load leaves no probe to run, and it says so
   harness_ready
-  HARNESSES=$DISPATCH_HARNESSES
-  run harness_ready_why codex
-  assert_failure; assert_output --partial "fails its check"
+  profile_file 'del(.run_types)'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" harness-ready codex
+  assert_output "codex: $DISPATCH_RUN_TYPES fails its check, so no run type's ready probe can be read"
 }
 
 @test "watch and ready: a run type that exists only as a profile is probed and watched with no code edit (ar-3937)" {
@@ -313,14 +280,15 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
     judged_by: "none", end_classifier: "none", outside_ends: []}'
   run run_types_check; assert_success
   # ready: the profile's tool, then its command, bounded, each with the profile's own message
-  run harness_ready_why wombat; assert_failure; assert_output "agent-wombat is not on PATH"
+  ready() { run "$REPO_ROOT/.local/bin/fleet-dispatch" harness-ready wombat; }
+  ready; assert_output "wombat: agent-wombat is not on PATH"
   stub agent-wombat 'exit 0'
   stub wombat '[ "$*" = check ] || exit 9; exit "$(cat "$NOTES_FIXTURE/wombat.rc" 2>/dev/null || echo 0)"'
-  run harness_ready_why wombat; assert_success; assert_output ''
+  ready; assert_output wombat
   echo 3 > "$NOTES_FIXTURE/wombat.rc"
-  run harness_ready_why wombat; assert_failure; assert_output "wombat is unwell (rc 3)"
+  ready; assert_output "wombat: wombat is unwell (rc 3)"
   echo 124 > "$NOTES_FIXTURE/wombat.rc"
-  run harness_ready_why wombat; assert_failure; assert_output "wombat check did not answer in 5s"
+  ready; assert_output "wombat: wombat check did not answer in 5s"
   # watch: its process, matched by the profile's pattern and the item's environment
   export DISPATCH_PROC="$SANDBOX/proc"
   mkdir -p "$DISPATCH_PROC/4001"; printf 'AGENT_QUEUE_ITEM=w1\0' > "$DISPATCH_PROC/4001/environ"
@@ -333,6 +301,6 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   # the same profile with no probe: nothing more is asked of a worker for it (negative control)
   profile_file '.run_types.wombat = {kind: "harness", harnesses: ["wombat"], default: false, item_match: "", liveness: "none", process_match: "", ready_probe: null, judged_by: "none", end_classifier: "none", outside_ends: []}'
   run run_types_check; assert_success
-  run harness_ready_why wombat; assert_failure; assert_output --partial "neither codex, agy nor an opencode harness"
+  ready; assert_output --partial "wombat: it is neither codex, agy nor an opencode harness"
   run process_gone w2 wombat 2020-01-01T00:00:00Z; assert_failure
 }

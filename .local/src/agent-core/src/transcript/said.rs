@@ -5,7 +5,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::prompt::typed_prompt;
-use super::read::{content_blocks, own_turn, read, truncate};
+use super::read::{content_blocks, own_turn, read, text_of, truncate};
 use crate::lines::one_line;
 
 const SAID_CHARS: usize = 120;
@@ -135,18 +135,7 @@ fn prints_id(line: &str, id: &str) -> bool {
     blocks
         .iter()
         .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
-        .any(|b| {
-            let text = match b.get("content") {
-                Some(Value::String(s)) => s.clone(),
-                Some(Value::Array(parts)) => parts
-                    .iter()
-                    .filter_map(|p| p.get("text").and_then(Value::as_str))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                _ => String::new(),
-            };
-            text.lines().any(|l| l.trim() == id)
-        })
+        .any(|b| text_of(b.get("content")).lines().any(|l| l.trim() == id))
 }
 
 #[cfg(test)]

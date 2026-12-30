@@ -77,10 +77,26 @@ pub fn site_tabs(id: &str) -> impl Iterator<Item = &'static Tab> + '_ {
     TABS.iter().filter(move |t| t.site == id)
 }
 
-pub const TABS: [Tab; 18] = [
+// Flow's sections, each listed once: the first `FLOW_WORK` are its Work inner tab's, the rest its
+// Stats'.
+const FLOW_SECTIONS: &[&str] = &[
+    "flow",
+    "state",
+    "inbox",
+    "candidates",
+    "gates",
+    "intake",
+    "controls",
+    "stats",
+];
+const FLOW_WORK: usize = 7; // mechanism: where Work's sections end in FLOW_SECTIONS, layout and no operator choice
+
+pub const TABS: [Tab; 15] = [
     // The Overview, the front page: is everything OK? Work's, the agents' and ops' headline cards
     // (`cards::overview`), each opening its tab on its own site's host, each section under a
-    // heading that opens its site's root. Then the Directory, every system the site list names
+    // heading that opens its site, the vitals (fleet-bench's KPIs against their targets) leading
+    // the Agents section. The agents and ops sites have no root of their own: `#agents` and `#ops`
+    // land on their section here (`RETIRED`). Then the Directory, every system the site list names
     // in one table, its section a facet (`sites::List::directory`).
     Tab {
         id: "kblab",
@@ -116,14 +132,15 @@ pub const TABS: [Tab; 18] = [
     // Every report an agent filed for the human (`hub_core::reports`, from `notes report list`):
     // Today is one table, what needs the human first, then today's and the week's unread, the
     // day's digests and the human's own captures (its state chips pick one); Archive is every
-    // other report, a table of its own with a `day:` filter.
+    // other report, a table of its own with a `day:` filter. Rundowns are the shepherd's sum-ups
+    // (`fleet-shepherd log --rundown`): a report to the human too.
     Tab {
         id: "reports",
         site: "work",
         group: "Today",
         title: "Reports",
         question: "What did agents report to me?",
-        sections: &["reports", "archive"],
+        sections: &["reports", "archive", "rundowns"],
         inner: &[
             Inner {
                 id: "today",
@@ -135,6 +152,11 @@ pub const TABS: [Tab; 18] = [
                 title: "Archive",
                 sections: &["archive"],
             },
+            Inner {
+                id: "rundowns",
+                title: "Rundowns",
+                sections: &["rundowns"],
+            },
         ],
     },
     Tab {
@@ -145,14 +167,13 @@ pub const TABS: [Tab; 18] = [
         question: "Where is each project, and its tasks?",
         sections: &[
             "cards",
-            "board",
             "sprints",
             "deliverables",
-            "coverage",
             "stages",
             "requirements",
+            "coverage",
         ],
-        // The project list, every project's rows on one board (the Board tab until 2026-11-12),
+        // The project list (every project's rows are the Tasks tab, Board until 2026-12-18),
         // every project's open and queued sprints with its last score (once Board's table,
         // `hub_core::tasks::SprintRow`), the deliverables, every product's departments (`hub_core::departments`), and the stage
         // ladder (`hub_core::stages`). A bare inner id or section after `#projects/` is the inner tab;
@@ -164,11 +185,6 @@ pub const TABS: [Tab; 18] = [
                 sections: &["cards"],
             },
             Inner {
-                id: "all",
-                title: "Board",
-                sections: &["board"],
-            },
-            Inner {
                 id: "sprints",
                 title: "Sprints",
                 sections: &["sprints"],
@@ -178,15 +194,12 @@ pub const TABS: [Tab; 18] = [
                 title: "Deliverables",
                 sections: &["deliverables"],
             },
-            Inner {
-                id: "coverage",
-                title: "Coverage",
-                sections: &["coverage"],
-            },
+            // The stage ladder, then Coverage: every product's departments against what its stage
+            // requires (Coverage's own inner tab until 2026-12-18).
             Inner {
                 id: "ladder",
                 title: "Ladder",
-                sections: &["stages", "requirements"],
+                sections: &["stages", "requirements", "coverage"],
             },
         ],
     },
@@ -202,18 +215,6 @@ pub const TABS: [Tab; 18] = [
         sections: &["table"],
         inner: &[],
     },
-    // The agents site's root, titled as its site, so the site switcher's link is its one entry
-    // in the sidebar (as the Overview's is): the agents' headline cards (`cards::site`), red
-    // first, and the vitals, fleet-bench's KPIs against their targets.
-    Tab {
-        id: "agents",
-        site: "agents",
-        group: "",
-        title: "Agents",
-        question: "Are the agents keeping pace?",
-        sections: &["vitals"],
-        inner: &[],
-    },
     Tab {
         id: "flow",
         site: "agents",
@@ -222,24 +223,40 @@ pub const TABS: [Tab; 18] = [
         question: "Where is work, and what moves it?",
         // The rail, then the picked state's panel: its one table (`state`, under that state's
         // chip), for the inbox every waiting line with its triage actions (`inbox`), for the
-        // agent backlog the candidates, for the intake link its gates (`gates`: the daily
-        // cap, the admission window, each board's intake and inbox, and the hours), or, for the
-        // dispatch link, its controls (`controls`: the dispatch, class mix and row kind settings,
-        // and each project's dispatch, share and focus).
-        sections: &["flow", "state", "inbox", "candidates", "gates", "controls"],
-        inner: &[],
+        // agent board the candidates, for the intake link its gates (`gates`: the daily
+        // cap, the admission window, each board's intake and inbox, and the hours) and every
+        // line's trace through them (`intake`), or, for the
+        // dispatch link, its controls (`controls`: the dispatch and class mix settings,
+        // and each project's dispatch, share and focus). Those are Work; Stats (`stats`) holds the
+        // head line, the verdict lines and the picked entry's snapshot figures, and the lanes.
+        // Both draw the rail, since picking a node is how either moves between stages.
+        sections: FLOW_SECTIONS,
+        inner: &[
+            Inner {
+                id: "work",
+                title: "Work",
+                sections: FLOW_SECTIONS.split_at(FLOW_WORK).0,
+            },
+            Inner {
+                id: "stats",
+                title: "Stats",
+                sections: FLOW_SECTIONS.split_at(FLOW_WORK).1,
+            },
+        ],
     },
     // Every agent at work: the sessions (one row each, an opened one's page), the runners that
-    // work on their own (agentctl's lanes and budgets, each with its page), and the shepherd's
-    // pass. Runners keeps the `fleet` section id (Fleet was its own tab until 2026-11-12), so
-    // `#fleet` and `hub --tab fleet` land on it, as `ci` does on Infra's Runners.
+    // work on their own (agentctl's lanes and budgets, each with its page), the shepherd's pass,
+    // and each harness and model's real work (`agent_lanes`; an inner tab
+    // here, never a tab of its own: the human, 2026-12-20). Runners keeps the `fleet` section id
+    // (Fleet was its own tab until 2026-11-12), so `#fleet` and `hub --tab fleet` land on it, as
+    // `ci` does on Infra's CI runners.
     Tab {
         id: "sessions",
         site: "agents",
         group: "Live",
         title: "Sessions",
         question: "What is each agent doing, and who is working?",
-        sections: &["sessions", "detail", "fleet", "shepherd"],
+        sections: &["sessions", "detail", "fleet", "shepherd", "lanes"],
         inner: &[
             Inner {
                 id: "sessions",
@@ -256,6 +273,11 @@ pub const TABS: [Tab; 18] = [
                 title: "Shepherd",
                 sections: &["shepherd"],
             },
+            Inner {
+                id: "lanes",
+                title: "Lanes",
+                sections: &["lanes"],
+            },
         ],
     },
     Tab {
@@ -264,13 +286,10 @@ pub const TABS: [Tab; 18] = [
         group: "Record",
         title: "Log",
         question: "What happened?",
-        sections: &[
-            "work", "day", "history", "actions", "changes", "intake", "rundowns", "verdicts",
-            "ranked", "forecast",
-        ],
+        sections: &["work", "day", "history", "actions", "changes"],
         // One inner tab per record. The day's history is its day picker, so it rides with Day.
-        // The forecast sits with Ranked: both say how the week's sessions ran, and both are
-        // heavy reads (every transcript, fleet-bench) that run only when that tab is opened.
+        // Intake went to Flow's intake panel and Rundowns to Reports; Judges and Ranked were
+        // removed (their CLIs stay: `agentctl-session-outcomes worst`, `fleet-bench`).
         inner: &[
             Inner {
                 id: "work",
@@ -292,26 +311,6 @@ pub const TABS: [Tab; 18] = [
                 title: "Changes",
                 sections: &["changes"],
             },
-            Inner {
-                id: "intake",
-                title: "Intake",
-                sections: &["intake"],
-            },
-            Inner {
-                id: "rundowns",
-                title: "Rundowns",
-                sections: &["rundowns"],
-            },
-            Inner {
-                id: "judges",
-                title: "Judges",
-                sections: &["verdicts"],
-            },
-            Inner {
-                id: "ranked",
-                title: "Ranked",
-                sections: &["ranked", "forecast"],
-            },
         ],
     },
     // Every dollar figure the other tabs showed is here, cut nine ways; they keep a one-line
@@ -330,8 +329,8 @@ pub const TABS: [Tab; 18] = [
             "table",
             "sections",
             "burn",
-            "allowance",
             "consumers",
+            "cpu",
             "tokens",
             "langfuse",
             "budget",
@@ -349,7 +348,7 @@ pub const TABS: [Tab; 18] = [
             Inner {
                 id: "limits",
                 title: "Limits",
-                sections: &["burn", "allowance", "consumers"],
+                sections: &["burn", "consumers", "cpu"],
             },
             Inner {
                 id: "tokens",
@@ -363,60 +362,21 @@ pub const TABS: [Tab; 18] = [
             },
         ],
     },
-    // What the agent system is made of: its flows (ARCHITECTURE.md's Flows table, each the one doc
-    // section that defines it), skills, subagents, hooks and rules, each read from the file or CLI
-    // that owns it (`hub_core::stack`). Runners stay on Sessions' Runners and skill spend on
-    // Costs' Spend; this tab counts them and links there (rule 2).
-    Tab {
-        id: "stack",
-        site: "agents",
-        group: "Setup",
-        title: "Stack",
-        question: "What is the agent system made of, and is each part wired?",
-        sections: &["flows", "skills", "agents", "hooks", "rules"],
-        inner: &[
-            Inner {
-                id: "flows",
-                title: "Flows",
-                sections: &["flows"],
-            },
-            Inner {
-                id: "skills",
-                title: "Skills",
-                sections: &["skills"],
-            },
-            Inner {
-                id: "agents",
-                title: "Agents",
-                sections: &["agents"],
-            },
-            Inner {
-                id: "hooks",
-                title: "Hooks",
-                sections: &["hooks"],
-            },
-            Inner {
-                id: "rules",
-                title: "Rules",
-                sections: &["rules"],
-            },
-        ],
-    },
     // Every operator-tunable value the fleet reads at run time, each with the value in force, its
     // default, where it came from and until when, set live with no PR (`hub_core::settings_page`,
     // the `settings` CLI is the one writer). Fleet is one shared table of every key whose
     // `settings_page::inner_of` is `fleet` (`settings_rows::SettingRow`, its section a column and a
-    // facet); Bars is the KPI bars the same way; intake's and dispatch's are Flow's link
-    // panels (`gates`, `controls`), and home-config's app flags are Releases' Flags. Switches and
-    // Watches are the live state that has a writer of its own (holds, the pause, the machine mode, a
-    // Sentinel watch's pause: `hub_core::settings_live`), which the page reads and calls.
+    // facet); intake's and dispatch's are Flow's link panels (`gates`, `controls`), and home-config's app flags are Releases' Flags. Switches is
+    // the live state that has a writer of its own (holds, the machine mode:
+    // `hub_core::settings_live`), which the page reads and calls; a Sentinel watch's pause and
+    // quarantine are on Alerts' Watches.
     Tab {
         id: "settings",
         site: "agents",
         group: "Setup",
         title: "Settings",
         question: "What can I change on the fleet, and what is changed from its default?",
-        sections: &["settings", "bars", "switches", "watches"],
+        sections: &["settings", "switches"],
         inner: &[
             Inner {
                 id: "fleet",
@@ -424,19 +384,42 @@ pub const TABS: [Tab; 18] = [
                 sections: &["settings"],
             },
             Inner {
-                id: "bars",
-                title: "Bars",
-                sections: &["bars"],
-            },
-            Inner {
                 id: "switches",
                 title: "Switches",
                 sections: &["switches"],
+            },
+        ],
+    },
+    // Alerts leads the ops site, so its host opens on what is firing (a site opens on its first tab).
+    Tab {
+        id: "alerts",
+        site: "ops",
+        group: "Health",
+        title: "Alerts",
+        question: "What is firing, who owns it, and what fired lately?",
+        // hub_core::alerts: one inner tab a question: the health chips and what fires with its
+        // fix's owner, the fixes, every watch, the week's pages.
+        sections: &["health", "firing", "fixes", "watches", "history"],
+        inner: &[
+            Inner {
+                id: "firing",
+                title: "Firing",
+                sections: &["health", "firing"],
+            },
+            Inner {
+                id: "fixes",
+                title: "Fixes",
+                sections: &["fixes"],
             },
             Inner {
                 id: "watches",
                 title: "Watches",
                 sections: &["watches"],
+            },
+            Inner {
+                id: "history",
+                title: "History",
+                sections: &["history"],
             },
         ],
     },
@@ -473,7 +456,7 @@ pub const TABS: [Tab; 18] = [
             },
             Inner {
                 id: "runners",
-                title: "Runners",
+                title: "CI runners",
                 sections: &["ci", "waiting", "local"],
             },
             Inner {
@@ -503,49 +486,7 @@ pub const TABS: [Tab; 18] = [
             },
         ],
     },
-    Tab {
-        id: "alerts",
-        site: "ops",
-        group: "Health",
-        title: "Alerts",
-        question: "What is firing, who owns it, and what fired lately?",
-        // hub_core::alerts: one inner tab a question: the health chips and what fires with its
-        // fix's owner, the fixes, every watch, the week's pages.
-        sections: &["health", "firing", "fixes", "watches", "history"],
-        inner: &[
-            Inner {
-                id: "firing",
-                title: "Firing",
-                sections: &["health", "firing"],
-            },
-            Inner {
-                id: "fixes",
-                title: "Fixes",
-                sections: &["fixes"],
-            },
-            Inner {
-                id: "watches",
-                title: "Watches",
-                sections: &["watches"],
-            },
-            Inner {
-                id: "history",
-                title: "History",
-                sections: &["history"],
-            },
-        ],
-    },
-    // The ops site's root, titled as its site: ops' headline cards (`cards::site`), red first.
-    Tab {
-        id: "ops",
-        site: "ops",
-        group: "Health",
-        title: "Ops",
-        question: "Is everything up?",
-        sections: &[],
-        inner: &[],
-    },
-    // The channels (`hub_core::releases`) and each opened row, then Flow: one project's CI and
+    // The channels (`hub_core::releases`) and each opened row, then Timeline: one project's CI and
     // release runs as swimlanes over a window (`hub_core::lanes`). Every CI run, the ones tied to a
     // release included, is Infra's Runs (`release:*`); the Apps page ends in a linked count of them.
     Tab {
@@ -565,7 +506,7 @@ pub const TABS: [Tab; 18] = [
             },
             Inner {
                 id: "flow",
-                title: "Flow",
+                title: "Timeline",
                 sections: &["swimlanes"],
             },
             // home-config's app flags (`hub_core::app_flags`): what each app's flag file says on
@@ -598,12 +539,10 @@ pub const FOLD_ROWS: usize = 50;
 /// pages at `FOLD_ROWS`. Page size is never cut to fit a page's height: a shared table's rows
 /// scroll inside its own panel on a desk (app.css `.tbl-body`), so a tab stays under three screens
 /// at 1400x900 at any page size (render.mjs, dashboards.md rule 4). The server pages each with its
-/// section's data (`table::page`, and `table::page_of` for Log's rundown cards), so the page holds
-/// no copy. Why each size:
+/// section's data (`table::page`, and `table::page_of` for Reports' rundown cards), so the page
+/// holds no copy. Why each size:
 /// - A rundown is a card, not a table row, so it does not scroll in a panel: Rundowns was 6,362 px
 ///   unpaged (2026-11-12).
-/// - Judges' two verdict tables share Log's tab: at 20 each the fixture drew 2,707 px
-///   (2026-11-18), so 18.
 /// - Candidates page at the TUI fold, `queue::CANDIDATES_SHOWN` (30).
 /// - Jobs' rows are one line and Unity gates alone finish about a thousand runs a day: 200; an
 ///   opened run's jobs page as Jobs, so a matrix run is one page and its Steps fold, drawn from
@@ -612,7 +551,6 @@ pub const FOLD_ROWS: usize = 50;
 ///   an opened suite's tests page as its suites.
 pub const PAGE_ROWS: &[(&str, usize)] = &[
     ("rundowns", 30),
-    ("verdicts", 18),
     ("candidates", 30),
     ("jobs", 200),
     ("runs", 100),
@@ -654,18 +592,28 @@ pub const RETIRED: &[(&str, &str)] = &[
     ("ci", "infra"),
     ("machines", "infra"),
     // The TUI's Today and History and agent-web's Actions: Log's day view, its day list and its
-    // folded Actions section. The TUI's Forecast (its timeline is the Sessions ETA column and
-    // detail pane) left its burn-up and baseline as Log's Forecast section.
+    // folded Actions section.
     ("today", "log"),
     ("history", "log"),
     ("actions", "log"),
-    ("forecast", "log"),
+    // The TUI's old Forecast tab, whose last reader (the Sessions ETA and detail timeline) went
+    // with epic ar-12039: an old link opens Sessions.
+    ("forecast", "sessions"),
     // The Outbox tab (the landing page until 2026-11-05) is a section of Daily, opened from its
     // nav; Focus is Daily, the daily note's own name.
     ("outbox", "daily"),
     ("focus", "daily"),
-    // agent-web's Board tab: Projects' Board inner tab, its board section (2026-11-12).
-    ("board", "projects"),
+    // agent-web's Board tab, then Projects' Board inner tab (2026-11-12): every project's rows
+    // are the Tasks table (2026-12-18, P6 of after-teh-kblab-refafotdc-cached-teacup.md).
+    ("board", "tasks"),
+    // The Stack tab (flows, skills, subagents, hooks, rules), cut with P6: its flows are
+    // ARCHITECTURE.md's, skill spend is Costs', and the agents site opens on Flow.
+    ("stack", "flow"),
+    // The Agents and Ops roots: their cards were the Overview's Agents and Ops sections, so an old
+    // `#agents` or `#ops` opens that section (`section`), the vitals leading Agents (2026-12-18,
+    // P4 of after-teh-kblab-refafotdc-cached-teacup.md). Each site's host opens on its first tab.
+    ("agents", "kblab"),
+    ("ops", "kblab"),
 ];
 
 /// Sections that moved to another tab: (old tab, old section, new tab, new section), so
@@ -673,6 +621,10 @@ pub const RETIRED: &[(&str, &str)] = &[
 /// where the content went. An empty old section is the retired tab itself (`section`). Keep a
 /// row here for good once it has shipped.
 pub const MOVED: &[(&str, &str, &str, &str)] = &[
+    // Projects' Board inner tab and its board section: every project's rows are the Tasks table,
+    // whose rows and chips are the board's (2026-12-18). A row link's search carries over.
+    ("projects", "all", "tasks", "table"),
+    ("projects", "board", "tasks", "table"),
     // The TUI's Today tab is Log's Day, not Log's first inner tab (Work).
     ("today", "", "log", "day"),
     // Fleet's Claude accounts table, Where the tokens go and What Langfuse sees: what the fleet
@@ -707,9 +659,8 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     // Costs' Models inner tab is Tokens: it holds where the tokens go and what Langfuse sees,
     // while the per-model table is Spend's model cut (P15 of how-comd-hwen-iopen-stateless-quill).
     ("costs", "models", "costs", "tokens"),
-    // Costs' Pace config table, and the form and schedule of its Allowance: every pace number is a
-    // Settings row now, edited there; Limits keeps the burn, what the allowance lets through and a
-    // link (2026-11-30, P2 of settings-page.md).
+    // Costs' Pace config table: every pace number is a Settings row, edited there; Limits keeps the
+    // burn (2026-11-30, P2 of settings-page.md).
     ("costs", "pace", "settings", "settings"),
     // Settings' Intake, Projects and Apps groups, each its own inner tab under the Fleet strip
     // (2026-12-01, P2 of let-do-a-pass-dapper-forest.md): the old anchors open it.
@@ -726,9 +677,15 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     ("settings", "settings-classes", "flow", "controls"),
     ("settings", "settings-kinds", "flow", "controls"),
     ("settings", "settings-apps", "releases", "flags"),
-    // Fleet's KPI section: the scorecard's bars are targets, not controls, so they have their own
-    // inner tab and Fleet reads as its systems (2026-12-08, the human: "seems like giant list").
-    ("settings", "settings-kpi", "settings", "bars"),
+    // Fleet's KPI section, then Settings' Bars inner tab (2026-12-08): the bars are no settings
+    // since ar-11681 (kpi-thresholds is their one home, changed by a PR), so both open the vitals,
+    // where each KPI shows against its bar.
+    ("settings", "settings-kpi", "kblab", "agents"),
+    ("settings", "bars", "kblab", "agents"),
+    // Settings' Watches inner tab: one Watches table, Alerts', with each watch's pause and
+    // quarantine on its row (2026-12-18, P3 of after-teh-kblab-refafotdc-cached-teacup.md).
+    ("settings", "watches", "alerts", "watches"),
+    ("settings", "settings-watches", "alerts", "watches"),
     // Home's Running list: Flow's one table under the running chip holds every running item,
     // with its session (2026-11-23, p1 of waht-noise-would-you-jolly-cosmos.md).
     ("home", "running", "flow", "state"),
@@ -745,10 +702,15 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     ("flow", "running", "flow", "state"),
     ("flow", "pr", "flow", "state"),
     ("flow", "next", "flow", "state"),
-    // The vitals are the agents site's root's, beside the agents' cards (2026-12-07, P3 of
-    // now-that-we-hav-groovy-horizon.md); they were Home's, then the Overview's.
-    ("home", "vitals", "agents", "vitals"),
-    ("kblab", "vitals", "agents", "vitals"),
+    // The vitals head the Overview's Agents section, beside the agents' cards (2026-12-18, P4 of
+    // after-teh-kblab-refafotdc-cached-teacup.md); they were Home's, then the Agents root's.
+    ("home", "vitals", "kblab", "agents"),
+    ("kblab", "vitals", "kblab", "agents"),
+    ("agents", "vitals", "kblab", "agents"),
+    // The Agents and Ops roots themselves (`RETIRED`): each opens its Overview section, as the
+    // TUI's Today opens Log's Day, so agent-web's MOVED scrolls there on a hash change too.
+    ("agents", "", "kblab", "agents"),
+    ("ops", "", "kblab", "ops"),
     // Settings' Apps inner tab (its `set-apps` section) is Releases' Flags, beside the apps whose
     // flags they are (the same plan).
     ("settings", "apps", "releases", "flags"),
@@ -757,6 +719,16 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     // Flow tab's inbox section, opened from the rail's inbox (2026-12-05, P4 of
     // can-we-do-a-frolicking-mitten.md).
     ("daily", "outbox-intake", "flow", "inbox"),
+    // Log down to Work, Day, Actions and Changes (2026-12-18, P5 of
+    // after-teh-kblab-refafotdc-cached-teacup.md): a rundown is a report to the human, the intake
+    // trace sits under Flow's intake link beside its gates and hours. Judges and Ranked were
+    // removed: a judge's page is its runner's on Sessions' Runners, and the sessions a day ran are
+    // Day's table.
+    ("log", "rundowns", "reports", "rundowns"),
+    ("log", "intake", "flow", "intake"),
+    ("log", "judges", "sessions", "fleet"),
+    ("log", "verdicts", "sessions", "fleet"),
+    ("log", "ranked", "log", "day"),
 ];
 
 /// A moved name that opens its new table under a state chip, on both surfaces: (tab, old
@@ -810,12 +782,23 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("#settings/settings-classes", "#flow/controls"),
     ("#settings/settings-kinds", "#flow/controls"),
     ("#settings/settings-apps", "#releases/flags"),
-    ("#settings/settings-kpi", "#settings/bars"),
+    ("#settings/settings-kpi", "#kblab/agents"),
+    ("#settings/bars", "#kblab/agents"),
+    ("#settings/watches", "#alerts/watches"),
+    ("#settings/settings-watches", "#alerts/watches"),
     ("#settings/set-apps", "#releases/flags"),
     ("#settings/apps", "#releases/flags"),
-    ("#home/vitals", "#agents/vitals"),
-    ("#kblab/vitals", "#agents/vitals"),
+    ("#home/vitals", "#kblab/agents"),
+    ("#kblab/vitals", "#kblab/agents"),
+    ("#agents/vitals", "#kblab/agents"),
     ("#daily/outbox-intake", "#flow/inbox"),
+    ("#projects/all", "#tasks/table"),
+    ("#projects/board", "#tasks/table"),
+    ("#log/rundowns", "#reports/rundowns"),
+    ("#log/intake", "#flow/intake"),
+    ("#log/judges", "#sessions/fleet"),
+    ("#log/verdicts", "#sessions/fleet"),
+    ("#log/ranked", "#log/day"),
 ];
 
 /// The table and chip a moved name opens under (`MOVED_CHIPS`), any case.
@@ -834,7 +817,7 @@ pub fn moved_chip(tab: &str, sec: &str) -> Option<(&'static str, &'static str)> 
 /// its sprints, its rows, its epics, the next stage's checklist and what happened, then one
 /// Departments tab holding the project's departments as chips ([`PROJECT_DEPTS`]). Overview is
 /// the default; a section id opens the inner tab holding it.
-pub const PROJECT_PAGE: [Inner; 9] = [
+pub const PROJECT_PAGE: [Inner; 10] = [
     Inner {
         id: "overview",
         title: "Overview",
@@ -865,6 +848,12 @@ pub const PROJECT_PAGE: [Inner; 9] = [
         title: "Releases",
         sections: &["p-versions", "p-apps", "p-legacy"],
     },
+    // What each version shipped, newest first (`hub_core::releases::changelog`).
+    Inner {
+        id: "changelog",
+        title: "Changelog",
+        sections: &["p-changelog"],
+    },
     Inner {
         id: "stage",
         title: "Stage",
@@ -885,7 +874,6 @@ pub const PROJECT_PAGE: [Inner; 9] = [
             "p-space-docs",
             "p-space-repo",
             "p-space-adrs",
-            "p-space-changelog",
             "p-space-plans",
             "p-space-lessons",
             "p-space-sessions",
@@ -983,6 +971,8 @@ pub const PROJECT_RETIRED: &[(&str, &str)] = &[
     ("build", "deliverables"),
     ("sprints", "sprint"),
     ("past", "sprint"),
+    // Knowledge's CHANGELOG section (2026-12-29): every version has its own tab.
+    ("p-space-changelog", "changelog"),
     ("product", "departments/product"),
     ("engineering", "departments/engineering"),
     ("ops", "departments/ops"),
@@ -1053,11 +1043,9 @@ pub fn project_target(word: &str) -> Option<(&'static Inner, Option<&'static str
         })
 }
 
-/// The layout's tabs the TUI's number row leaves off: Daily, which only agent-web lists, the
-/// Agents and Ops roots, whose cards and vitals the TUI's Overview already draws on one screen
-/// (`hub --tab agents` opens one), and Tasks, whose list the TUI shows as Projects' Board, so no
-/// digit moves.
-pub const OFF_BAR: [&str; 4] = ["daily", "agents", "ops", "tasks"];
+/// The layout's tabs the TUI's number row leaves off: Daily, which only agent-web lists, and
+/// Tasks, every project's rows, which Tab steps onto.
+pub const OFF_BAR: [&str; 2] = ["daily", "tasks"];
 
 /// A tab's key on the TUI's number row: 1 for the first, 0 for the tenth; a tab past the tenth
 /// has none. Tab and Shift-Tab step through every tab, so one off the bar is still reached.
@@ -1103,7 +1091,7 @@ pub fn resolve(name: &str) -> Option<&'static Tab> {
 }
 
 /// The section a retired name opens on its new tab, when that name is one of the tab's
-/// sections (`ci` -> Infra's Runners head) or its `MOVED` row names one (`today` -> Log's
+/// sections (`ci` -> Infra's CI runners head) or its `MOVED` row names one (`today` -> Log's
 /// Day), so an old link lands where its content went.
 pub fn section(name: &str) -> Option<&'static str> {
     let n = name.trim().to_ascii_lowercase();
@@ -1143,8 +1131,9 @@ pub fn inner_count(inner: &Inner, flagged: &[&str]) -> usize {
 }
 
 /// Why a tab's groups are not sound: `sections` must be each inner tab's, in that order, which
-/// puts every section in exactly one place.
-pub fn groups_check(tab: &Tab) -> Result<(), String> {
+/// puts every section in exactly one place. The layout tests hold every tab to it.
+#[cfg(test)]
+fn groups_check(tab: &Tab) -> Result<(), String> {
     if tab.inner.is_empty() {
         return Ok(());
     }

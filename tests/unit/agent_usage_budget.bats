@@ -6,6 +6,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/prom_lib_curl'
   sandbox_init basic
   export AU="$REPO_ROOT/.local/bin/agent-usage"
   export BUDGET_LEDGER="$HOME/budget" TOKENS_DIR="$HOME/token-usage" CLAUDE_ACCT_CONFIG="$HOME/accounts"
@@ -49,6 +50,7 @@ prom_q() {
   [ -s "$f" ] || return 1; printf '{"status":"success","data":{"result":%s}}' "$(cat "$f")"
 }
 EOF
+  prom_lib_curl   # the native reader's curl answers from prom_q above
   chmod +x "$HOME/bin/"*
 }
 
@@ -237,7 +239,7 @@ b() { "$AU" budget --json | jq -c "$1 | walk(if type == \"number\" then . + 0 el
   run "$AU" budget --wri
   assert_failure
   [ ! -e "$o" ]
-  # a failed write is FAILED with the reason the Python side gave
+  # a failed write is FAILED with the reason the verb gave
   rm "$BUDGET_LEDGER"
   run "$AU" budget --write
   assert_failure
@@ -337,3 +339,45 @@ EOF
   assert_failure
 }
 
+
+# renews <now> <day>: the date main's line gives for that charge day
+renews() {
+  sed -i -E "s/^main .*/main subscription 100 ref=main renews=$2/" "$BUDGET_LEDGER"
+  BUDGET_NOW="$1T12:00:00-08:00" "$AU" budget --json | jq -r '.lines[] | select(.name == "main") | .renews_on'
+}
+
+@test "renews= gives the next charge date: this month, today, next month, over the year end, and a short month's last day" {
+  local now day want
+  while read -r now day want; do
+    run renews "$now" "$day"
+    assert_success
+    assert_output "$want"
+  done <<'EOF'
+2026-11-11 26 2026-11-26
+2026-11-11 11 2026-11-11
+2026-11-11 3 2026-12-03
+2026-12-26 6 2027-01-06
+2026-11-11 31 2026-11-30
+2027-01-31 30 2027-02-28
+EOF
+}
+
+@test "the renews column shows the date, and ? only for a fee of ours with no charge day" {
+  sed -i 's/^main .*/main subscription 100 ref=main renews=26/' "$BUDGET_LEDGER"
+  printf 'free subscription 0\nfam subscription 20 paid_by=family\n' >> "$BUDGET_LEDGER"
+  run "$AU" budget
+  assert_success
+  assert_line --regexp '^  main .* 2026-11-26  '
+  assert_line --regexp '^  bnb .* \?  '
+  refute_line --regexp '^  (free|fam|do|lazer) .*\?'
+}
+
+@test "a renews= that is no day of the month, or on a metered bill, is refused with its line number" {
+  local bad
+  for bad in 'x subscription 5 renews=0' 'x subscription 5 renews=32' 'x subscription 5 renews=2026-12-26' 'x litellm - renews=3'; do
+    echo "$bad" > "$BUDGET_LEDGER"
+    run "$AU" budget
+    assert_failure
+    assert_output --partial "budget:1: renews="
+  done
+}

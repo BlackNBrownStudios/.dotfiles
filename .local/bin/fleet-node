@@ -27,7 +27,9 @@
 #       runs-here) and total memory over FLEET_READY_MEM_FLOOR_MB (16384), or FLEET_READY_NOPLACE_MEM_FLOOR_MB
 #       (7168) on a home whose roster row says fleet_place: false; and its user slice: a kernel OOM kill at the slice's
 #       MemoryMax in FLEET_READY_OOM_WINDOW_S (a day), or tmpfs over FLEET_READY_SHMEM_MAX_PCT (10) of it (slice_needs);
-#       and fewer cores than the fleet lease holder needs (`size`).
+#       and fewer cores than the fleet lease holder needs (`size`); and each project-map repo, and each project
+#       release-window cuts (RELEASE_CUT_CONF), with no git checkout here at its project-map path, a client's
+#       project apart (checkout_needs).
 #   fleet-node size
 #       per lease (fleet, tools): the CPU-seconds each of its singletons (fleet-lease singletons) used in the last
 #       FLEET_SIZE_WINDOW_S (a day) of this machine's user journal, with the busiest 15 minutes, then the cores its holder
@@ -42,8 +44,8 @@
 #       whether this machine may take the tools lease, which runs the singleton lanes that need what a
 #       worker lacks: rbw unlocked, a codex login, the sops age key, ansible-playbook (lfs-store), the admin cluster contexts
 #       (each context in FLEET_TOOLS_CONTEXTS_FILE, default home-k3s, named by the default kubeconfig) and
-#       the mounts a `lease: tools` watch reads (each in FLEET_TOOLS_MOUNTS_FILE, default /mnt/nas/private,
-#       in the mount table); FLEET_TOOLS_ANSIBLE names the ansible command, default ansible-playbook. One line per lack, exit 1; nothing and exit 0
+#       the mounts a `lease: tools` watch reads (each in FLEET_TOOLS_MOUNTS_FILE, default none, in the mount
+#       table); FLEET_TOOLS_ANSIBLE names the ansible command, default ansible-playbook. One line per lack, exit 1; nothing and exit 0
 #       when it lacks none. Local reads only, no network: fleet-lease asks it before each take.
 #   fleet-node ready claude
 #       exit 0 when every Claude account has a token here: fleet-dispatch's kit check.
@@ -68,7 +70,7 @@ set -euo pipefail
 
 : "${FLEET_LEASE_MIN_READY:=2}"   # lease-ready peers the fleet keeps, so one loss leaves a machine to pin to (N+1)
 : "${FLEET_READY_REFRESH_S:=1800}"   # publish rewrites an unchanged record after this long: its `at` is the peer's liveness
-: "${FLEET_READY_STALE_S:=5400}"   # a record older than this (3 refreshes) is a peer that stopped publishing
+FLEET_READY_STALE_S=5400           # a record older than this (3 refreshes) is a peer that stopped publishing
 # An image peer's dotfiles is the image's snapshot, so it is as far behind as the image is old.
 # Renovate bumps home-config's fleet_agent_image pin weekly, to a build up to a day old, and the play applies it once that PR merges.
 # mechanism: the pin's cadence, a week, plus the build's day and two for the merge and the play
@@ -271,12 +273,12 @@ board_needs() {
   esac
 }
 
-# web_needs -> what agent-web lacks here: the holder serves it (home-config fleet-worker tasks/peer.yml).
+# web_needs -> what agent-web lacks here: the holder serves it (home-config fleet-worker tasks/peer.yml; oauth.json from tasks/agent-web-token.yml).
 web_needs() {
   # The path its unit runs, not PATH: over ssh, PATH has no ~/.local/bin.
   [ -x "$HOME/.local/bin/agent-web" ] || echo "agent-web is not installed: the home-config fleet-worker play builds it"
   [ -s "$HOME/.config/agent-web/oauth.json" ] ||
-    echo "write ~/.config/agent-web/oauth.json (0600) from rbw item agent-web-oauth-client"
+    echo "agent-web has no ~/.config/agent-web/oauth.json: the home-config fleet-worker play writes it from SOPS (--tags fleet-worker)"
   if [ ! -e "$HOME/.config/systemd/user/agent-web.service" ] || [ ! -e "$HOME/.config/agent-web/env" ]; then
     echo "agent-web's unit and env file are not stowed: stow the private overlay"
   fi
@@ -326,9 +328,10 @@ tool_needs() {
   names=$(bash -c '. "$1" >/dev/null 2>&1; local_rust_tools' _ "$f" | cut -d: -f1)
   [ -n "$names" ] || { echo "the installer at $f lists no local Rust tool (local_rust_tools)"; return 0; }
   for name in $names; do
+    # dotfiles-autopull's unlinked_tools skips agent-web too
     [ "$name" != agent-web ] || continue
     [ -x "$HOME/.local/bin/$name" ] ||
-      echo "$name is not linked in ~/.local/bin: the installer builds it (build_local_rust_tools; home-config's fleet-worker play runs it)"
+      echo "$name is not linked in ~/.local/bin: dotfiles-autopull's next pass builds and links it (link_unlinked), as the installer does (build_local_rust_tools)"
   done
   # Each crate_links tool (agent-queue, the fleet crate's front): stow links it and autopull builds it.
   # Its --version exits 3 when the build predates the checkout's bash, 78 with no entry.
@@ -537,6 +540,31 @@ holder_need() {
     awk -v m="$FLEET_READY_CPU_MARGIN" '$1 > 0 { c = $1 / 900 * m; printf "%d %d %s %d\n", (c == int(c) ? c : int(c) + 1), $1, $3, $2 }'
 }
 
+# home_cores -> this machine's cores as its agent units get them, the one count publish, ready and size read (ar-10645):
+# the kernel cpuset (EffectiveCPUs) of app-agentctl.slice, where the lanes and the lease's singletons run; with that
+# slice not running, its AllowedCPUs (home-config agent-host-budget's 50-agent-cpus.conf) where the user manager has the
+# cpuset controller; else every CPU. AllowedCPUs alone is recorded even where nothing is pinned (razer-laptop,
+# 2026-11-18, fleet-assess). nproc alone counts the caller's own cpuset, the cap inside the publish unit and every CPU in
+# a login shell, so ctl-hel1 published 2 while a hand ready said 4. rc 1 with no CPU count at all (macOS), rc 2 when
+# no user manager answers (no user bus over ssh): the count is unknown, never every CPU in its place.
+# FLEET_NODE_USER_CGROUP moves the user manager's cgroup directory, for the tests.
+home_cores() {
+  local all show eff alw set n cg="${FLEET_NODE_USER_CGROUP:-/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service}"
+  all=$(nproc --all 2>/dev/null) && [[ "$all" =~ ^[0-9]+$ ]] || return 1
+  show=$(timeout 10 systemctl --user show -p EffectiveCPUs -p AllowedCPUs app-agentctl.slice 2>/dev/null) || return 2
+  eff=$(sed -n 's/^EffectiveCPUs=//p' <<<"$show") alw=$(sed -n 's/^AllowedCPUs=//p' <<<"$show")
+  if [ -n "$eff" ]; then set=$eff
+  elif [ -n "$alw" ] && grep -qw cpuset "$cg/cgroup.controllers" 2>/dev/null; then set=$alw
+  else echo "$all"; return 0; fi
+  # bounded: a cpu list such as 2-3 or 2-11 18-27
+  [[ "$set" =~ ^[0-9][0-9,\ -]*$ ]] || return 2
+  n=$(tr ', ' '\n\n' <<<"$set" | awk -F- 'NF == 1 && $1 != "" { n++ } NF == 2 { n += $2 - $1 + 1 } END { print n + 0 }')
+  if [ "$n" -gt 0 ] && [ "$n" -lt "$all" ]; then echo "$n"; else echo "$all"; fi
+}
+
+# HOME_CORES_UNKNOWN: what a caller says when home_cores returns 2.
+HOME_CORES_UNKNOWN='no user manager answers systemctl --user, so the cores the agent units get are unknown here'
+
 # cpu_needs -> a line when this machine has fewer cores than the fleet lease's holder needs (holder_need): a home
 # under it runs the lease's singletons flat out at their busiest quarter hour, Sentinel among them.
 cpu_needs() {
@@ -544,7 +572,7 @@ cpu_needs() {
   hn=$(holder_need fleet) || { echo "FLEET_READY_CPU_MARGIN is '$FLEET_READY_CPU_MARGIN', not a number"; return 0; }
   [ -n "$hn" ] || return 0
   read -r cores peak host at <<<"$hn"
-  have=$(nproc 2>/dev/null) && [[ "$have" =~ ^[0-9]+$ ]] || return 0
+  have=$(home_cores) || { [ $? != 2 ] || echo "fleet-node: $HOME_CORES_UNKNOWN, so the core need is unchecked" >&2; return 0; }
   [ "$have" -lt "$cores" ] || return 0
   awk -v have="$have" -v c="$cores" -v p="$peak" -v h="$host" -v at="$(date -d "@$at" '+%m-%d %H:%M')" -v m="$FLEET_READY_CPU_MARGIN" 'BEGIN {
     printf "this machine has %d cores and the fleet lease holder needs %d: its singletons used %d CPU-s in the 15 min from %s on %s, %.1f cores busy, times FLEET_READY_CPU_MARGIN (%s); fleet-node size lists them by unit\n",
@@ -580,16 +608,51 @@ holder_size() {
       rec="$READY_DIR/$h"
       # bounded: a number, flag or timestamp
       p=$(jq -r '.cores // 0' "$rec" 2>/dev/null) || p=0
-      if [ "$h" = "$FLEET_HOST" ]; then p=$(nproc 2>/dev/null) || p=0; fi
-      if [ "${p:-0}" = 0 ]; then echo "  $h: has published no core count (fleet-node publish there)"
+      if [ "$h" = "$FLEET_HOST" ]; then p=$(home_cores) || { [ $? = 2 ] && p=unknown || p=0; }; fi
+      if [ "$p" = unknown ]; then echo "  $h: $HOME_CORES_UNKNOWN"
+      elif [ "${p:-0}" = 0 ]; then echo "  $h: has published no core count (fleet-node publish there)"
       elif [ "$p" -lt "$cores" ]; then echo "  $h: $p cores, under it: not ready to hold the lease"
       else echo "  $h: $p cores"; fi
     done
   done
 }
 
+# checkout_needs -> one line per project-map repo (every `paths` value) and per project the release-window lane
+# cuts (agentctl-release-cut's config) with no git checkout at the path project-map names for it
+# (project_checkout_missing, project-name.sh), a client's project apart unless release-window cuts it (its checkout is on
+# the client's machine). A
+# repo added to the map later would otherwise go missing unseen; for a cut project release-cut cannot find its forge and
+# wave-roll cannot read its tags. ctl-hel1 held the lease with no playground clone, release-cut FAILED every pass, and
+# v0.6.0 was never cut (2026-12-17, ar-10536). project-name.sh owns the path; it runs in its own bash so its
+# functions stay out of this script.
+checkout_needs() {
+  local conf="${RELEASE_CUT_CONF:-$HOME/.config/release-cut/projects.json}"
+  local hooks="$dotfiles/.config/shared-hooks/project-name.sh"
+  [ -r "$conf" ] || echo "no release-cut config at $conf, so release-window cuts nothing here: stow the dotfiles"
+  RELEASE_CUT_CONF="$conf" bash -c '
+    . "$1" >/dev/null 2>&1 || { echo "cannot source $1, so no project checkout was checked"; exit 0; }
+    map="$(project_map_file)"
+    mapped="$(jq -r "(.trackers // {}) as \$t | (.paths // {})[] | select(\$t[.] | type != \"object\" or (has(\"client\") | not))" "$map" 2>/dev/null)" ||
+      echo "no readable project map at $map, so no project-map checkout was checked: stow the private overlay"
+    {
+      printf "%s\n" "$mapped"
+      jq -r "keys[] | select(startswith(\"_\") | not)" "$RELEASE_CUT_CONF" 2>/dev/null
+    } | sort -u | while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      d="$(project_checkout_missing "$p")" || continue
+      cut=""
+      project_release_cut "$p" && cut=", so release-window cannot cut it or read its tags here"
+      if [ -z "$d" ]; then
+        echo "$p: project-map names no checkout for it${cut} (paths in project-map.json)"
+      else
+        echo "$p: no git checkout at $d${cut}: clone $(project_repo_name "$p") there"
+      fi
+    done' _ "$hooks"
+  return 0
+}
+
 # owner_needs -> what the holder runs, read from its owners rather than listed here (ar-7433): razer-laptop
-# passed a hand-written list and held `fleet` without agent-action and timebox linked, the Sentinel dead-man
+# passed a hand-written list and held `fleet` without kblab and timebox linked, the Sentinel dead-man
 # URL, and the memory for agent-web beside 15 session units.
 owner_needs() {
   tool_needs
@@ -598,6 +661,7 @@ owner_needs() {
   memory_needs
   slice_needs
   cpu_needs
+  checkout_needs
 }
 
 # lease_files -> "<path>|<who reads it>" per key file a fleet-lease lane reads, the path asked of that
@@ -609,7 +673,7 @@ lease_files() {
   ml=$(PATH="$HOME/.local/bin:$PATH" command -v model-lane 2>/dev/null) || ml="$HOME/.local/bin/model-lane"
   au=$(PATH="$HOME/.local/bin:$PATH" command -v agent-usage 2>/dev/null) || au="$HOME/.local/bin/agent-usage"
   if p=$(PATH="$HOME/.local/bin:$PATH" "$ml" key-file 2>/dev/null) && [ -n "$p" ]; then
-    printf '%s|%s\n' "$p" "model-lane classify reads it, and without it every dispatch falls back to Opus"
+    printf '%s|%s\n' "$p" "model-lane classify reads it, and without it classify exits 3 and every dispatch starts on Opus, unrated"
   else
     printf '|%s\n' "model-lane cannot say where its gateway key is ($ml key-file): stow the private overlay at main"
   fi
@@ -675,13 +739,13 @@ peer_reach() {
 tools_contexts() { grep -vE '^[[:space:]]*(#|$)' "$FLEET_TOOLS_CONTEXTS_FILE" 2>/dev/null || echo home-k3s; }
 
 # The mounts a `lease: tools` Sentinel watch reads, one a line in a file the private overlay may stow; with
-# none, the private NAS share, which holds the off-box backups vaultwarden-backup-fresh checks. No fleet
-# worker mounts it, so razer-laptop, holding `fleet`, read that watch as TRIP for 13 days with every
-# nightly archive on the share (ar-7448).
+# no file, none. A watch that reads a mount names it here, or a worker without it takes the lease and reads
+# the watch as TRIP, as razer-laptop did for 13 days on the private NAS share (ar-7448). No watch reads a
+# mount since vaultwarden-backup-fresh moved to an ssh probe of asus (ar-10625).
 : "${FLEET_TOOLS_MOUNTS_FILE:=${XDG_CONFIG_HOME:-$HOME/.config}/fleet/tools-mounts}"
 
 # tools_mounts -> the paths the mount table must name.
-tools_mounts() { grep -vE '^[[:space:]]*(#|$)' "$FLEET_TOOLS_MOUNTS_FILE" 2>/dev/null || echo /mnt/nas/private; }
+tools_mounts() { grep -vE '^[[:space:]]*(#|$)' "$FLEET_TOOLS_MOUNTS_FILE" 2>/dev/null || true; }
 
 # tools_needs -> one line per thing this machine lacks to take the tools lease. Local reads only: the
 # renewer asks it each minute (fleet-lease), so nothing here may touch the network.
@@ -700,14 +764,17 @@ tools_needs() {
     grep -qxF "$ctx" <<<"$have" || echo "no admin kubeconfig context $ctx in ${KUBECONFIG:-$HOME/.kube/config}: home-config docs/host-access.md, Cluster admin from another machine"
   done < <(tools_contexts)
   # findmnt reads the mount table only, so an autofs mount counts without being woken over the network.
-  local m
-  if ! command -v findmnt >/dev/null 2>&1; then
+  local m mounts
+  mounts=$(tools_mounts)
+  if [ -z "$mounts" ]; then
+    :
+  elif ! command -v findmnt >/dev/null 2>&1; then
     echo "findmnt is not installed, so the tools mounts in $FLEET_TOOLS_MOUNTS_FILE cannot be checked"
   else
     while read -r m; do
       findmnt -rn --mountpoint "$m" >/dev/null 2>&1 ||
         echo "$m is not mounted (a lease: tools watch reads it): on the workstation it is the $(systemd-escape -p --suffix=automount "$m" 2>/dev/null || echo "$m") unit"
-    done < <(tools_mounts)
+    done <<<"$mounts"
   fi
   return 0
 }
@@ -765,7 +832,7 @@ publish() {
     [[ "$m" =~ ^peak\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]] && cpu=$(jq -c --arg l "$lease" --argjson p "${BASH_REMATCH[1]}" --argjson at "${BASH_REMATCH[2]}" --argjson t "${BASH_REMATCH[3]}" \
       '.[$l] = {peak_cpu_s: $p, peak_at: $at, window_cpu_s: $t}' <<<"$cpu")
   done
-  cores=$(nproc 2>/dev/null) && [[ "$cores" =~ ^[0-9]+$ ]] || cores=0
+  cores=$(home_cores) || { [ $? != 2 ] || echo "fleet-node: $HOME_CORES_UNKNOWN, so cores is published as 0" >&2; cores=0; }
   now=$(date +%s)
   # bounded: a number, flag or timestamp
   rec=$(jq -cn --arg host "$FLEET_HOST" --slurpfile cand <(printf '%s\n' "$cand") --arg needs "$needs" --arg tneeds "$tneeds" --argjson at "$now" --argjson oom_at "$oom_at" \
@@ -910,3 +977,4 @@ case "${1:-}" in
     exit 2
     ;;
 esac
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

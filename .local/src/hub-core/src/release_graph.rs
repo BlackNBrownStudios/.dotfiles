@@ -29,6 +29,7 @@ use crate::queue::{self, Item};
 use crate::releases::{self, Deploy, Release};
 use crate::session_actions::Runner;
 
+mod items;
 mod link_checks;
 use link_checks::{deploy_workflows, registry_targets, unnamed_environments, Trackers};
 
@@ -123,10 +124,14 @@ impl Line {
 
 impl Ahead {
     /// `v1.1.2 waiting to cut (3 commits)`; `3 commits not cut, no cut workflow` when no lane cuts
-    /// the project; empty with nothing past the tag or nothing counted. `newest` is the newest tag's
+    /// the project; `next cut not counted: <why>` when the count failed, so a pile it could not
+    /// read is never shown as none; empty with nothing past the tag. `newest` is the newest tag's
     /// bare version: an open version that equals it (the roll has not run yet) is not named.
     pub fn text(&self, newest: &str) -> String {
-        if self.error.is_some() || self.sha.is_none() || self.commits == 0 {
+        if let Some(e) = &self.error {
+            return format!("next cut not counted: {}", e.full());
+        }
+        if self.sha.is_none() || self.commits == 0 {
             return String::new();
         }
         let commits = agent_core::fmt::counted(self.commits as usize, "commit");
@@ -314,7 +319,7 @@ pub struct Workflows {
 }
 
 /// One workflow file, and whether its name or a step says it ships something (`DEPLOY_NAMES`,
-/// `DEPLOY_MARKERS` in release-state).
+/// `DEPLOY_MARKERS` in the fleet crate's release_state::links).
 #[derive(Deserialize, Debug, Default, Clone, PartialEq)]
 #[serde(default)]
 pub struct Workflow {
@@ -340,6 +345,9 @@ pub struct LabVersion {
     pub prs: Vec<u64>,
     /// Its place on the line, as [`Tag::provenance`].
     pub provenance: String,
+    /// The version its rows moved to when the roll closed this one with no cut (`<!-- uncut:
+    /// v0.6.1 -->` in the note); None for a version that was cut.
+    pub uncut: Option<String>,
 }
 
 /// What [`Graph::check`] holds the graph to beyond the stores it joins. A field left empty
@@ -348,6 +356,8 @@ pub struct LabVersion {
 pub struct Facts<'a> {
     /// The runs ledger.
     pub runs: Option<&'a [Run]>,
+    /// The job archive (`builds::Paths::jobs`): whether a run's deploy jobs ran (`deployJobs`).
+    pub jobs: Option<&'a std::path::Path>,
     pub links: Option<&'a Links>,
     /// The PR store's sync record.
     pub synced: Option<&'a HashMap<String, Synced>>,
@@ -590,6 +600,8 @@ pub struct Graph<'a> {
     on_branch: HashMap<(String, String), Vec<usize>>,
     merged_as: HashMap<(String, String), usize>,
     item_of: HashMap<(String, u64), usize>,
+    /// Every item that names the PR: on its record or by the PR body's `Item:` line.
+    items_of: HashMap<(String, u64), Vec<usize>>,
     item_refs: Vec<(usize, String, u64)>,
     bare: Vec<Bare>,
     deployed_by: HashMap<(String, u64), RunRelease>,
@@ -604,6 +616,7 @@ impl<'a> Graph<'a> {
             on_branch: HashMap::new(),
             merged_as: HashMap::new(),
             item_of: HashMap::new(),
+            items_of: HashMap::new(),
             item_refs: vec![],
             bare: vec![],
             deployed_by: HashMap::new(),
@@ -632,59 +645,7 @@ impl<'a> Graph<'a> {
                 g.merged_as.insert((repo, sha.to_string()), n);
             }
         }
-        for (n, it) in g.i.items.iter().enumerate() {
-            for word in it.pr_refs() {
-                let Some((repo, num)) = pr_ref(word) else {
-                    continue;
-                };
-                let repo = match repo {
-                    Some(r) => r,
-                    None => {
-                        // One repo mirrored on two forges is still one repo.
-                        let mut repos: Vec<String> =
-                            g.i.registry
-                                .map_or(vec![], |r| r.repos(&it.project))
-                                .iter()
-                                .map(|r| repo_key(r))
-                                .collect();
-                        repos.dedup();
-                        if let [one] = &repos[..] {
-                            one.clone()
-                        } else {
-                            g.bare.push(Bare {
-                                slug: it.slug.clone(),
-                                project: it.project.clone(),
-                                repos: repos.len(),
-                            });
-                            continue;
-                        }
-                    }
-                };
-                // A PR two items name is the one that landed it: the item that says merged.
-                let key = (repo.clone(), num);
-                let keep = g
-                    .item_of
-                    .get(&key)
-                    .is_some_and(|&o| g.i.items[o].merged.is_some() && it.merged.is_none());
-                if !keep {
-                    g.item_of.insert(key, n);
-                }
-                g.item_refs.push((n, repo, num));
-            }
-        }
-        // A PR merged outside `agent-land --item` (a train, a hand merge) is on no item's record,
-        // but its body's `Item:` line still names the item it served.
-        let slug_at: HashMap<&str, usize> =
-            g.i.items
-                .iter()
-                .enumerate()
-                .map(|(n, it)| (it.slug.as_str(), n))
-                .collect();
-        for p in g.i.prs {
-            if let Some(&n) = p.item_ids.iter().find_map(|s| slug_at.get(s.as_str())) {
-                g.item_of.entry((repo_key(&p.repo), p.number)).or_insert(n);
-            }
-        }
+        g.index_items();
         for (project, line) in g.i.lines {
             let Some(repo) = line.repo.as_deref().map(repo_key) else {
                 continue;
@@ -857,13 +818,13 @@ impl<'a> Graph<'a> {
     /// release -> rows: the board rows of the items that name the tag's PRs.
     fn rows(&self, repo: Option<&str>, prs: &[u64]) -> Vec<String> {
         let mut out: Vec<String> = vec![];
+        let Some(repo) = repo else { return out };
         for n in prs {
-            let row = repo
-                .and_then(|r| self.item(r, *n))
-                .and_then(|it| it.board_row())
-                .map(|(p, id)| format!("{p}:{id}"));
-            if let Some(row) = row.filter(|r| !out.contains(r)) {
-                out.push(row);
+            for (p, id) in self.pr_rows(repo, *n) {
+                let row = format!("{p}:{id}");
+                if !out.contains(&row) {
+                    out.push(row);
+                }
             }
         }
         out
@@ -1082,11 +1043,12 @@ impl<'a> Graph<'a> {
         let trackers: Trackers = reg.map_or(vec![], |r| r.trackers().collect());
         let targets = registry_targets(&trackers);
         let mut out = unnamed_environments(links, &targets);
-        let (found, deploys_to) = deploy_workflows(reg, links, &targets);
+        let (found, deploys_to, deploy_jobs) = deploy_workflows(reg, links, &targets);
         out.extend(found);
         if let Some(runs) = f.runs {
             let from = links.since.max(now - CHECK_SECS);
-            out.extend(self.unreleased_deploys(runs, from, &trackers, &deploys_to));
+            let declared = (&deploys_to, &deploy_jobs);
+            out.extend(self.unreleased_deploys(runs, from, &trackers, declared, f.jobs));
         }
         out.extend(self.line_findings(links, now));
         out
@@ -1177,9 +1139,7 @@ pub fn audit(runner: &dyn Runner, now: i64) -> (Vec<String>, Vec<String>) {
         Default::default()
     });
     // The done items since the date, not only today's: a PR landed yesterday names its row there.
-    use chrono::TimeZone;
-    let since_day = chrono::Local
-        .timestamp_opt(snap.links.since, 0)
+    let since_day = chrono::TimeZone::timestamp_opt(&chrono::Local, snap.links.since, 0)
         .single()
         .map(|d| d.format("%Y-%m-%d").to_string());
     let items = match since_day.filter(|_| snap.links.since > 0) {
@@ -1194,7 +1154,8 @@ pub fn audit(runner: &dyn Runner, now: i64) -> (Vec<String>, Vec<String>) {
     let (prs, e) = read_prs(&dir);
     errors.extend(e);
     let synced = read_sync(&dir).map_err(|e| errors.push(e)).ok();
-    let ledger = builds::read(&builds::Paths::from_env(), None, now);
+    let paths = builds::Paths::from_env();
+    let ledger = builds::read(&paths, None, now);
     // The ledger's read reads the PR store too: one line per fault.
     for e in ledger.errors.iter().map(|e| e.full().to_string()) {
         if !errors.contains(&e) {
@@ -1225,6 +1186,7 @@ pub fn audit(runner: &dyn Runner, now: i64) -> (Vec<String>, Vec<String>) {
     });
     let facts = Facts {
         runs: Some(&ledger.rows),
+        jobs: Some(&paths.jobs),
         links: Some(&snap.links),
         synced: synced.as_ref(),
     };
@@ -1382,3 +1344,5 @@ pub fn history(line: &Line, channels: &[Release]) -> Vec<Shipment> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod uncut_tests;

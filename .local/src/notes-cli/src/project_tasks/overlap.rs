@@ -77,7 +77,7 @@ pub(super) fn candidates(content: &str, text: &str) -> Vec<(usize, String)> {
     let (_, want) = title_words(&line);
     let own = bare_names(&line);
     let own_repo = target_repo(&line);
-    let mut hits: Vec<(usize, String)> = sheet::open_rows(content)
+    let mut hits: Vec<(usize, String)> = sheet::identity_rows(content)
         .into_iter()
         .filter_map(|(_, l)| {
             let id = md::row_id(l)?;

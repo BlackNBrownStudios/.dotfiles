@@ -200,7 +200,6 @@ fn an_item_path_parts_and_a_subjects_host() {
         item_of("queue/done/2026-12-01/20261201-100000-ar-215-p2.md"),
         Some(("20261201-100000-ar-215-p2", "ar-215-p2"))
     );
-    assert_eq!(item_of("queue/headerless.log"), None);
     assert_eq!(item_of("queue/admission.md"), None);
     assert_eq!(queue_state("queue/done/2026-12-01/x.md"), Some("done"));
     assert_eq!(

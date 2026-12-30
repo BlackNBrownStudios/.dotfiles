@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 use super::read::iso_epoch;
+use crate::prefixes::{fleet_typed, harness_text, typed_kind};
 
 /// The newest timestamp of a prompt the human typed: a `typed_prompt` that is not one our own
 /// tooling types into the pane (`fleet_typed`), or a message they sent mid-turn (`queued_prompt`).
@@ -23,39 +24,6 @@ pub(super) fn human_at(text: &str) -> Option<u64> {
 /// prompt at all, a task is one but not the human's).
 pub(super) fn human_typed(line: &str) -> bool {
     typed_prompt(line).is_some_and(|p| !fleet_typed(&p)) || queued_prompt(line).is_some()
-}
-
-/// The one table of prompts the fleet types as if the human had (the shepherd's close, a
-/// restore, a dispatch brief, an ask's answer, a park, move or wake resume). Read as typed, a
-/// dispatch brief held each dispatched session open for the human keep after its start
-/// (2026-11-17).
-const TYPED_PREFIXES: &str = include_str!("../../../../../.config/agent-panel/typed-prefixes.conf");
-
-/// The table's `<kind> <text>` lines.
-fn typed_entries() -> impl Iterator<Item = (&'static str, &'static str)> {
-    super::conf_lines(TYPED_PREFIXES)
-        .filter_map(|l| l.split_once(char::is_whitespace))
-        .map(|(kind, text)| (kind, text.trim()))
-}
-
-/// The kind (`task` or `resume`) of the first table line a line of `prompt`, leading whitespace
-/// aside, starts with, followed by whitespace or the end of the line. A brief opens with the
-/// entry skill the human types too ("/one-shot ..."), so any line counts, not just the first.
-/// `.local/lib/typed-prefixes.sh` and claude-recall's `fleet_typed` are the same rule, held to
-/// `tests/fixtures/typed-prompts.tsv`.
-fn typed_kind(prompt: &str) -> Option<&'static str> {
-    prompt.lines().map(str::trim_start).find_map(|line| {
-        typed_entries()
-            .find(|(_, text)| {
-                line.strip_prefix(text)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-            })
-            .map(|(kind, _)| kind)
-    })
-}
-
-fn fleet_typed(prompt: &str) -> bool {
-    typed_kind(prompt).is_some()
 }
 
 /// The words of a message the human sent while the session worked. The harness queues it and
@@ -106,17 +74,6 @@ pub(super) fn typed_prompt(line: &str) -> Option<String> {
             .to_string(),
         None => s.to_string(),
     })
-}
-
-/// Text the harness puts in a user turn that nobody typed: its tags, notices and prose. The one
-/// table, read by agent-ask settle-session and claude-recall too. What our own tooling types is a
-/// prompt, read by `fleet_typed`.
-const HARNESS_PREFIXES: &str =
-    include_str!("../../../../../.config/agent-panel/harness-prefixes.conf");
-
-/// `s` (already trimmed) starts with a line of the harness table.
-fn harness_text(s: &str) -> bool {
-    super::conf_lines(HARNESS_PREFIXES).any(|h| s.starts_with(h))
 }
 
 fn tag<'a>(s: &'a str, name: &str) -> Option<&'a str> {
@@ -235,7 +192,7 @@ mod tests {
         // Each table line opens a prompt nobody typed; another session's idle notice is one
         // (ar-3487: two cancelled an ask as the human's reply).
         let mut n = 0;
-        for h in super::super::conf_lines(HARNESS_PREFIXES) {
+        for h in crate::prefixes::harness_prefixes() {
             let line =
                 serde_json::json!({"type": "user", "message": {"content": format!("{h} x")}});
             assert_eq!(typed_prompt(&line.to_string()), None, "{h:?}");
@@ -249,30 +206,7 @@ mod tests {
     }
 
     #[test]
-    fn fleet_typed_follows_the_shared_golden() {
-        let golden = include_str!("../../../../../tests/fixtures/typed-prompts.tsv");
-        let mut n = 0;
-        for l in golden
-            .lines()
-            .filter(|l| !l.starts_with('#') && !l.is_empty())
-        {
-            let (want, text) = l.split_once('\t').expect("fleet|human<TAB>prompt");
-            let text = text.replace("\\n", "\n");
-            assert_eq!(fleet_typed(&text), want == "fleet", "{text:?}");
-            n += 1;
-        }
-        assert!(n >= 10, "{n} cases");
-        // Every line of the table is a kind the readers know, with text after it.
-        for line in TYPED_PREFIXES
-            .lines()
-            .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
-        {
-            let (kind, text) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-            assert!(
-                matches!(kind, "task" | "resume") && !text.trim().is_empty(),
-                "typed-prefixes.conf: {line:?} is not `task|resume <text>`"
-            );
-        }
+    fn a_resume_opens_no_turn_and_a_task_is_not_the_humans() {
         // A resume opens no turn; a task is a typed prompt that is not the human's.
         let resume =
             r#"{"type":"user","message":{"content":"This session was parked to save usage"}}"#;

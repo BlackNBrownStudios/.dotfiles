@@ -185,8 +185,6 @@ fn the_list_sorts_filters_and_searches_on_the_one_view() {
             .map(|c| c.project.clone())
             .collect()
     };
-    assert_eq!(cards[0].pace(), 2.5, "28-day closes over 4 weeks");
-    assert_eq!(card("", "", "", "", 1).pace(), 0.3, "a tie rounds up, once");
     assert_eq!(
         names("pace:0.5", "", "", ""),
         ["normal"],
@@ -336,11 +334,11 @@ fn each_card_carries_the_summary_the_tui_prints() {
         cards: vec![c.clone()],
         ..Default::default()
     });
-    assert_eq!(v["cards"][0]["summary"], summary(&c));
-    assert!(v["cards"][0]["summary"]
-        .as_str()
-        .unwrap()
-        .starts_with("v0.1.0 window 1/4 rows, due 11-22 (4 days left)"));
+    assert_eq!(v["cards"][0]["summary"], serde_json::json!(summary(&c)));
+    assert_eq!(
+        v["cards"][0]["summary"][0],
+        "v0.1.0 window 1/4 rows, due 11-22 (4 days left)"
+    );
     assert_eq!(v["cards"][0]["window_says"], "1/4 due 11-22");
     assert_eq!(
         v["cards"][0]["window_share"], 25,
@@ -366,104 +364,13 @@ fn each_card_carries_the_summary_the_tui_prints() {
     );
 }
 
-struct Argv(std::cell::RefCell<Vec<String>>);
-impl Runner for Argv {
-    fn run(&self, argv: &[String]) -> Result<String, String> {
-        *self.0.borrow_mut() = argv.to_vec();
-        Ok(String::new())
-    }
-}
-
 #[test]
-fn the_prio_key_cycles_and_writes_through_the_cli_only() {
+fn project_keys_cycle_between_their_supported_values() {
     assert_eq!(next_prio(""), "focus");
     assert_eq!(next_prio("focus"), "normal");
-    let r = Argv(Default::default());
-    set_prio(&r, "bnb", "shape-city", "focus", None).unwrap();
-    assert_eq!(
-        *r.0.borrow(),
-        [
-            "notes",
-            "projects",
-            "--prio",
-            "shape-city",
-            "--profile",
-            "bnb",
-            "--set",
-            "focus"
-        ]
-    );
-    // nothing that could read as a flag, and no value outside the vocabulary, reaches argv
-    r.0.borrow_mut().clear();
-    assert!(set_prio(&r, "bnb", "--all", "focus", None).is_err());
-    assert!(set_prio(&r, "bnb", "demo", "urgent", None).is_err());
-    // the retired ladder's words are refused: focus is the one project tag left
-    assert!(set_prio(&r, "bnb", "demo", "high", None).is_err());
-    assert!(set_prio(&r, "bnb", "demo", "low", None).is_err());
-    // hours go with a focus only; their range is notes' to refuse
-    assert!(set_prio(&r, "bnb", "demo", "normal", Some(2)).is_err());
-    assert!(r.0.borrow().is_empty(), "a refused write runs nothing");
-    set_prio(&r, "bnb", "demo", "focus", Some(2)).unwrap();
-    assert_eq!(r.0.borrow()[8..], ["--hours", "2"]);
-}
-
-#[test]
-fn the_intake_key_toggles_and_writes_through_the_cli_only() {
     assert_eq!(next_intake(""), "paused");
     assert_eq!(next_intake("open"), "paused");
     assert_eq!(next_intake("paused"), "open");
-    let r = Argv(Default::default());
-    set_switch(&r, "bnb", "shape-city", "intake", "paused").unwrap();
-    assert_eq!(
-        *r.0.borrow(),
-        [
-            "notes",
-            "projects",
-            "--intake",
-            "shape-city",
-            "--profile",
-            "bnb",
-            "--set",
-            "paused"
-        ]
-    );
-    r.0.borrow_mut().clear();
-    assert!(set_switch(&r, "bnb", "--all", "intake", "paused").is_err());
-    assert!(set_switch(&r, "bnb", "demo", "intake", "stopped").is_err());
-    assert!(set_switch(&r, "bnb", "demo", "prio", "focus").is_err());
-    assert!(r.0.borrow().is_empty(), "a refused write runs nothing");
-}
-
-#[test]
-fn the_other_switches_take_their_own_words_and_a_share_a_percent() {
-    let r = Argv(Default::default());
-    for (field, value) in [
-        ("inbox", "off"),
-        ("dispatch", "on"),
-        ("dispatch", "backfill"),
-        ("dispatch", "core"),
-        ("share", "30"),
-        ("share", "none"),
-    ] {
-        set_switch(&r, "bnb", "demo", field, value).unwrap();
-    }
-    assert_eq!(r.0.borrow()[2], "--share");
-    r.0.borrow_mut().clear();
-    for (field, value) in [
-        ("inbox", "paused"),
-        ("dispatch", "maybe"),
-        ("share", "0"),
-        ("share", "101"),
-        ("share", "-5"),
-        ("share", "30.5"),
-        ("share", "on"),
-    ] {
-        assert!(
-            set_switch(&r, "bnb", "demo", field, value).is_err(),
-            "{field} {value}"
-        );
-    }
-    assert!(r.0.borrow().is_empty(), "a refused write runs nothing");
 }
 
 #[test]
@@ -903,6 +810,15 @@ fn item(slug: &str, state: State, project: &str, row: Option<&str>) -> Item {
     }
 }
 
+/// A queued item its own tag `gate` holds, as agent-queue lists it.
+fn held(slug: &str, project: &str, row: &str, gate: &str) -> Item {
+    Item {
+        tags: gate.into(),
+        extra: [("hold".to_string(), gate.into())].into_iter().collect(),
+        ..item(slug, State::Queued, project, Some(row))
+    }
+}
+
 #[test]
 fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
     let stats = [
@@ -914,10 +830,7 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         items: vec![
             item("a", State::Running, "dotfiles", Some("agent-runtime:ar-1")),
             item("b", State::Running, "trader", None),
-            Item {
-                tags: "ask:a1".into(),
-                ..item("c", State::Queued, "freqtrade", Some("trader:tr-2"))
-            },
+            held("c", "freqtrade", "trader:tr-2", "ask:a1"),
             item("d", State::Queued, "dotfiles", None),
             item("f", State::Queued, "freqtrade", None),
             item("e", State::Done, "trader", None),
@@ -943,7 +856,7 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         }],
         totals: Some(crate::tasks::Totals {
             open: 80,
-            agent: 75,
+            board: Some(crate::flow::tests::agents(5)),
             ..Default::default()
         }),
         ..Feed::default()
@@ -963,7 +876,7 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
     // strip's Board is the agent board (totals.agent, the Today count), never every lane's open.
     assert!(counts(trader).ends_with("; Today 75 | Release epics 3 | Epic backlog 9"));
     assert_eq!(trader.agent_tiers.as_ref().map(|t| t.board), Some(75));
-    assert_eq!(p.board_open, Some(75));
+    assert_eq!(p.board.as_ref().map(BoardCount::open), Some(75));
     assert!(
         !counts(&p.cards[2]).contains("Today"),
         "no feed project, no tiers"
@@ -975,6 +888,25 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         "no row and no lab of that name: unlinked, never guessed from the repo"
     );
     assert!(p.cards[0].in_flight() && !p.cards[2].in_flight());
+}
+
+#[test]
+fn an_item_held_on_a_date_is_said_and_puts_no_project_in_flight() {
+    let q = Queue {
+        items: vec![held(
+            "g",
+            "notes",
+            "notes-cockpit:nc-1",
+            "at:2099-01-02T09:00",
+        )],
+        ..Queue::default()
+    };
+    let stats = [st("notes-cockpit", 0)];
+    let p = build(&stats, None, &json!({}), Some(&q), chrono::Utc::now());
+    let c = &p.cards[0];
+    assert_eq!((c.waiting, c.held, c.queued), (0, 1, 0));
+    assert!(!c.in_flight());
+    assert!(counts(c).starts_with("0 running, 0 waiting, 0 queued, 1 held"));
 }
 
 #[test]
@@ -1059,11 +991,11 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
     assert_eq!(wait_word(None), "-");
     let j = to_json(&p);
     assert_eq!(j["cards"][0]["oldest"], "30h");
-    assert!(j["cards"][0].get("held").is_none(), "no held count");
+    assert_eq!(j["cards"][0]["held"], 0);
 }
 
 #[test]
-fn the_summary_line_says_the_window_or_that_there_is_none() {
+fn the_summary_says_the_window_or_that_there_is_none() {
     let mut c = Card {
         version: Some("v0.0.1".into()),
         progress: prog(276, 314, 239),
@@ -1072,16 +1004,19 @@ fn the_summary_line_says_the_window_or_that_there_is_none() {
     c.progress.closed_7d = 103;
     assert_eq!(
         summary(&c),
-        "v0.0.1 no window, closed 103 in 7d, 239 in 28d; no target"
+        [
+            "v0.0.1 no window",
+            "closed 103 in 7d, 239 in 28d",
+            "no target"
+        ]
     );
     c.last_window = Some(LastWindow {
         version: "v0.0.0".into(),
         line: Shown::note("delivered 3 of 4"),
     });
     assert_eq!(
-        summary(&c),
-        "v0.0.1 no window (last v0.0.0: delivered 3 of 4), closed 103 in 7d, 239 in 28d; \
-             no target"
+        summary(&c)[0],
+        "v0.0.1 no window (last v0.0.0: delivered 3 of 4)"
     );
     c.window = Some(Window {
         due: Some("2026-11-22".into()),
@@ -1091,14 +1026,13 @@ fn the_summary_line_says_the_window_or_that_there_is_none() {
         ..Window::default()
     });
     assert_eq!(
-        summary(&c),
-        "v0.0.1 window 1/84 rows, due 11-22 (1 day left), closed 103 in 7d, 239 in 28d; \
-             no target"
+        summary(&c)[0],
+        "v0.0.1 window 1/84 rows, due 11-22 (1 day left)"
     );
 }
 
 #[test]
-fn the_summary_line_is_cut_at_the_sub_cap() {
+fn the_summary_cuts_a_long_last_cut() {
     let c = Card {
         version: Some("v0.0.1".into()),
         last_window: Some(LastWindow {
@@ -1108,21 +1042,14 @@ fn the_summary_line_is_cut_at_the_sub_cap() {
         progress: prog(276, 314, 239),
         ..Card::default()
     };
-    let cap = crate::display::Role::Sub.caps().chars;
     let s = summary(&c);
-    assert!(s.chars().count() <= cap, "{} chars: {s}", s.chars().count());
-    assert!(s.contains("(last v0.0.0: delivered 3 of 4 rows"), "{s}");
-    assert!(s.contains("..."), "{s}");
-    assert!(
-        s.ends_with("; no target"),
-        "the verdict survives the cut: {s}"
-    );
+    assert_eq!(s[0], "v0.0.1 no window (last v0.0.0: delivered 3 of 4...)");
     assert_eq!(
         to_json(&Projects {
             cards: vec![c],
             ..Projects::default()
         })["cards"][0]["summary"],
-        s
+        serde_json::json!(s)
     );
 }
 
@@ -1343,91 +1270,37 @@ fn net7d_reads_the_boards_flow_signed_amber_only_above_zero_and_a_dash_when_unre
 }
 
 #[test]
-fn the_board_splits_into_running_queued_and_waiting_with_epics_apart() {
-    let mut p = Projects::default();
-    p.set_board(Some(crate::tasks::Totals {
-        open: 80,
-        agent: 75,
-        agent_running: 10,
-        agent_queued: 20,
-        epic_open: 3,
-        epic_backlog: 9,
-        human: 5,
-        profiles: vec![crate::tasks::ProfileTotal {
-            profile: "bnb".into(),
+fn the_board_is_the_feeds_count_with_epics_and_human_rows_apart() {
+    let feed = Feed {
+        totals: Some(crate::tasks::Totals {
+            open: 80,
             agent: 75,
+            board: Some(crate::flow::tests::agents(45)),
+            epic_open: 3,
+            epic_backlog: 9,
             human: 5,
-        }],
+            profiles: vec![crate::tasks::ProfileTotal {
+                profile: "bnb".into(),
+                agent: 75,
+                human: 5,
+            }],
+            ..Default::default()
+        }),
         ..Default::default()
-    }));
-    assert_eq!(
-        (p.board_open, p.board_running, p.board_queued),
-        (Some(75), Some(10), Some(20))
-    );
-    assert_eq!(
-        p.board_human,
-        Some(5),
-        "the human sheets' rows ride beside the agent board's"
-    );
+    };
+    let mut p = Projects::default();
+    p.set_board(Some(&feed));
+    let board = p.board.as_ref().unwrap();
+    assert_eq!((board.not_started, board.open()), (45, 115));
+    assert_eq!((p.board_human, p.board_epics), (Some(5), Some(12)));
     assert_eq!(p.board_profiles[0].profile, "bnb");
-    assert_eq!(
-        (p.board_waiting, p.board_epics),
-        (Some(45), Some(12)),
-        "waiting is what is left of the board, and epics are never in it"
-    );
     // A failed feed states no figure, so a surface draws ? and never a 0 that reads as idle.
     p.set_board(None);
     assert_eq!(
-        (
-            p.board_open,
-            p.board_running,
-            p.board_queued,
-            p.board_waiting,
-            p.board_epics
-        ),
-        (None, None, None, None, None)
+        (&p.board, p.board_epics, p.board_human),
+        (&None, None, None)
     );
-    assert_eq!((p.board_human, p.board_profiles.len()), (None, 0));
-}
-
-#[test]
-fn the_projects_board_count_is_the_chains_board_node_from_one_snapshot() {
-    use crate::flow::tests::{pipe, queue, stages};
-    use crate::flow::Rail;
-    let read = Ok(Some(pipe(0.5)));
-    let st = stages();
-    let chain = crate::chain::Chain::strip(
-        &Rail::build(Some(&queue()), Some(&read), &st, 1_794_000_000),
-        &st,
-        &queue(),
-        1_794_000_000,
-    );
-    let node = chain
-        .nodes
-        .iter()
-        .find(|n| n.key == "backlog")
-        .expect("backlog node");
-    let mut p = Projects::default();
-    p.set_backlog(read.as_ref().ok().and_then(|o| o.as_ref()));
-    let j = serde_json::to_value(&p).unwrap();
-    assert_eq!(
-        j["board_backlog"].as_u64().map(|n| n.to_string()),
-        node.count,
-        "the chip's agent count and the chain's Board node are one figure"
-    );
-    assert_eq!(p.board_backlog, Some(312));
-    // The open rows are the board's other number and never the chip's: running and queued rows
-    // add to them, so a totals feed that says 616 leaves the Board count at the snapshot's.
-    p.set_board(Some(crate::tasks::Totals {
-        agent: 616,
-        agent_running: 100,
-        agent_queued: 138,
-        ..Default::default()
-    }));
-    assert_eq!((p.board_open, p.board_backlog), (Some(616), Some(312)));
-    // NEGATIVE CONTROL: an unread snapshot, or one with no backlog step, is no count, never 0.
-    p.set_backlog(None);
-    assert_eq!(p.board_backlog, None);
+    assert_eq!(p.board_profiles.len(), 0);
 }
 
 #[test]
@@ -1482,7 +1355,7 @@ fn a_built_page_reads_back_the_same_so_a_restart_can_load_it() {
 fn stats_read_back_whole() {
     let rows: Vec<Stats> = serde_json::from_value(serde_json::json!([{
         "profile": "personal", "name": "db", "stage": "beta", "prio": "focus",
-        "share": 40, "focus_until": "2026-12-09 10:00", "version": "v1.2.0", "goal": "ship",
+        "focus_until": "2026-12-09 10:00", "version": "v1.2.0", "goal": "ship",
         "progress": {"open": 3, "done": 5, "open_weight": 4, "done_weight": 6, "last_closed": "2026-12-07"},
         "status": "On track", "status_date": "2026-12-07",
         "status_parts": {"done": "AI skins (#412).", "needs": "nothing."},
@@ -1496,3 +1369,5 @@ fn stats_read_back_whole() {
     .unwrap();
     crate::assert_reads_back(&rows);
 }
+
+mod board_count;

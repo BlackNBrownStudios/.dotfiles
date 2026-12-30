@@ -17,12 +17,28 @@ const NO_BRIEF: &str = "no brief (a `goal:` and a `check:` detail line, README \
 /// before `#size/`): a row this large is split into rows sized S or M first.
 const SPLIT_SIZES: [&str; 2] = ["l", "xl"];
 
+/// `line`, with its own detail lines `details`, is a row dispatch never picks: an epic, or the
+/// story row of the queue item its `item:` detail names.
+pub(super) fn is_epic_or_story(line: &str, details: &[String]) -> bool {
+    crate::epics::is_epic(line) || projects::is_story(details)
+}
+
+/// The open rows of a stamped `block`, as a writer is about to write it, each with its own detail
+/// lines.
+pub(super) fn open_rows(block: &[String]) -> Vec<(String, Vec<String>)> {
+    let text = block.join("\n");
+    let lines: Vec<&str> = text.lines().collect();
+    let open = |&(_, l): &(usize, &&str)| md::is_open_task(l);
+    let row = |(i, l): (usize, &&str)| (l.trim().to_string(), md::brief_details(&lines, i));
+    lines.iter().enumerate().filter(open).map(row).collect()
+}
+
 /// Why `line`, with its own detail lines `details`, may not wait on an agent board: one reason per
-/// rule it fails, empty when it is ready. A row with an `item:` detail is its queue item's story
-/// row, owned by that item, so it is ready whatever it says. An epic is held to its own rules
-/// instead ([`refuse_epic_on_board`], a session's epic goes to the human sheet).
+/// rule it fails, empty when it is ready. A story row is owned by its item, so it is ready whatever
+/// it says. An epic is held to its own rules instead ([`refuse_epic_on_board`], a session's epic
+/// goes to the human sheet).
 pub(super) fn unready(line: &str, details: &[String]) -> Vec<String> {
-    if crate::epics::is_epic(line) || details.iter().any(|d| d.starts_with("item: ")) {
+    if is_epic_or_story(line, details) {
         return Vec::new();
     }
     let mut why = Vec::new();
@@ -48,47 +64,51 @@ pub(super) fn unready_block(lane: Lane, block: &[String]) -> Option<(String, Str
     if lane != Lane::Agent {
         return None;
     }
-    let text = block.join("\n");
-    let lines: Vec<&str> = text.lines().collect();
-    lines.iter().enumerate().find_map(|(i, l)| {
-        if !md::is_open_task(l) {
-            return None;
-        }
-        let why = unready(l.trim_start(), &md::brief_details(&lines, i));
-        (!why.is_empty()).then(|| (l.trim().to_string(), why.join("; ")))
+    open_rows(block).into_iter().find_map(|(row, details)| {
+        let why = unready(&row, &details);
+        (!why.is_empty()).then(|| (row, why.join("; ")))
     })
 }
 
-/// The first row of `content`'s `## Tasks` that `hits`, as `edit --brief` just rewrote it, when
-/// it is an open row the agent owns ([`crate::agent_sheet::owner`]) and its new brief
-/// leaves it unbriefed ([`projects::needs_brief`]): its text and why, so the edit writes nothing
-/// (ar-9989). The brief alone is checked, as the doctor's `no brief` count does: a row already on
-/// the board is not refused for its size or tags.
+/// The first row of `content` that `hits`, as an edit just rewrote it, when it is an open row the
+/// agent owns ([`crate::agent_sheet::owner`]), and its brief.
+pub(super) fn edited_agent_row(
+    content: &str,
+    hits: impl Fn(&str) -> bool,
+) -> Option<(String, Vec<String>)> {
+    let lines: Vec<&str> = content.lines().collect();
+    let from = sheet::section_of(content, &hits);
+    let i = md::section_span(&lines, from)?.find(|&i| hits(lines[i]))?;
+    let l = lines[i].trim_start();
+    (md::is_open_task(l) && crate::agent_sheet::owner(l) == Lane::Agent)
+        .then(|| (l.to_string(), md::brief_details(&lines, i)))
+}
+
+/// The row an `edit --brief` just rewrote ([`edited_agent_row`]) when its new brief leaves it
+/// unbriefed ([`projects::needs_brief`]): its text and why, so the edit writes nothing (ar-9989).
+/// The brief alone is checked, as the doctor's `no brief` count does: a row already on the board
+/// is not refused for its size or tags.
 pub(super) fn left_unbriefed(
     content: &str,
     hits: impl Fn(&str) -> bool,
 ) -> Option<(String, &'static str)> {
-    let lines: Vec<&str> = content.lines().collect();
-    let i = md::section_span(&lines, sheet::TASKS)?.find(|&i| hits(lines[i]))?;
-    let l = lines[i].trim_start();
-    (md::is_open_task(l)
-        && crate::agent_sheet::owner(l) == Lane::Agent
-        && projects::needs_brief(l, &md::brief_details(&lines, i)))
-    .then(|| (md::task_text(l), NO_BRIEF))
+    let (row, details) = edited_agent_row(content, hits)?;
+    projects::needs_brief(&row, &details).then(|| (md::task_text(&row), NO_BRIEF))
 }
 
-/// The row with id `id` in `content`'s `## Tasks`, open or closed, and its own detail lines.
+/// The row with id `id` in `content`'s `## Tasks` (open or closed), else in `## Waiting`, and
+/// its own detail lines.
 pub(super) fn row_with_brief(content: &str, id: &str) -> Option<(String, Vec<String>)> {
     let lines: Vec<&str> = content.lines().collect();
-    let span = md::section_span(&lines, sheet::TASKS)?;
-    span.into_iter().find_map(|i| {
+    let spans = sheet::LIVE.map(|h| md::section_span(&lines, h));
+    spans.into_iter().flatten().flatten().find_map(|i| {
         let l = lines[i];
         (l.trim_start().starts_with("- [") && md::row_id(l).as_deref() == Some(id))
             .then(|| (l.trim().to_string(), md::brief_details(&lines, i)))
     })
 }
 
-/// The detail lines of `row` (found by its id) in `content`'s `## Tasks`; none when it has no id.
+/// The detail lines of `row` (found by its id, [`row_with_brief`]); none when it has no id.
 pub(super) fn brief_of(content: &str, row: &str) -> Vec<String> {
     md::row_id(row)
         .and_then(|id| row_with_brief(content, &id))
@@ -257,6 +277,21 @@ mod tests {
         assert!(why.starts_with("no brief"), "{why}");
         assert!(unready_block(Lane::Agent, &block[..3]).is_none());
         assert!(unready_block(Lane::Human, &block).is_none());
+    }
+
+    /// agent-queue add --plan files a gated phase's row with one `--detail` holding its brief line
+    /// and its goal: and check: lines (fleet `plan::goal_check`), and no `item:` line: the row is
+    /// ready, so it waits on the board instead of the Inbox (ar-10634).
+    #[test]
+    fn a_gated_plan_phase_row_with_its_goal_and_check_is_ready() {
+        let detail = "Phase 4 of the plan /p/plan.md: four. Read the plan whole.\ngoal: four, merged as the plan lays out\ncheck: the plan's Phases checklist ticks phase 4 with the PR that landed it, and its checks ran green";
+        let mut block = d(&["- [ ] fix(a): four (P4, A plan) #after/dm-3 <!-- id:dm-4 -->"]);
+        block.extend(md::detail_lines("", &d(&[detail])));
+        assert!(unready_block(Lane::Agent, &block).is_none(), "{block:?}");
+        // NEGATIVE CONTROL: the brief line alone, as the add filed it before, waits in the Inbox.
+        let bare = d(&[&block[0], &format!("  {}", detail.lines().next().unwrap())]);
+        let (_, why) = unready_block(Lane::Agent, &bare).expect("no brief");
+        assert!(why.starts_with("no brief"), "{why}");
     }
 
     #[test]

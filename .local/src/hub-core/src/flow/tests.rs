@@ -5,15 +5,37 @@ use crate::queue::{Item, Stats, LIST_FAILED};
 use crate::queue_verdict::{Line, Verdict};
 use crate::settings_live::Holds;
 
+mod feed_counts;
+mod figures;
 mod held;
 mod pile;
 mod promote;
 pub(crate) mod rail;
-mod snapshot_counts;
 
 /// The fixture registry with nothing held.
 pub(crate) fn stages() -> Stages {
     Stages::of(Ok(agent_core::stages::fixture()), &Holds::default())
+}
+
+/// An agent board of `not_started` rows, all under a hold but the 5 that are ready.
+pub(crate) fn agents(not_started: usize) -> BoardCount {
+    let blocked = not_started - 5;
+    serde_json::from_value(serde_json::json!({
+        "started": 70, "not_started": not_started,
+        "sorted": {"as_of": 1, "ready": 5, "blocked": blocked,
+            "reasons": [{"reason": "hold", "says": "under a hold", "n": blocked}]},
+    }))
+    .unwrap()
+}
+
+/// The board feed's two counts the fixture rails draw: 4 lines waiting, 312 agent rows on Board.
+/// The fixture snapshot's inbox and backlog steps carry the same figures, so a test that reads
+/// them still lines up; `the_inbox_and_backlog_read_the_feed_never_the_snapshot` tells them apart.
+pub(crate) fn fed() -> Board {
+    Board {
+        inbox: Some(4),
+        agents: Some(agents(312)),
+    }
 }
 
 pub(crate) fn pipe(ratio: f64) -> Pipeline {
@@ -33,17 +55,18 @@ pub(crate) fn queue() -> Queue {
         state,
         ..Item::default()
     };
-    // A `hold` line from an older agent-queue rides in `extra` and splits nothing.
-    let mut old_hold = item("c", State::Queued);
-    old_hold.extra.insert("hold".into(), "after b".into());
+    // Held on another item, in the words agent-queue lists it with.
+    let mut after = item("c", State::Queued);
+    after.extra.insert("hold".into(), "after b".into());
     // Held on an ask: queued, the human's answer due.
     let mut asked = item("d", State::Queued);
     asked.tags = "ask:a1".into();
+    asked.extra.insert("hold".into(), "ask:a1 (pending)".into());
     Queue {
         items: vec![
             item("a", State::Running),
             item("b", State::Queued),
-            old_hold,
+            after,
             asked,
             item("e", State::Review),
         ],
@@ -99,7 +122,7 @@ fn stuck() -> Pipeline {
     d.moves_24h = Some(1068);
     (d.score, d.measure, d.measure_bound) = (Some(1.06), Some(64.0), Some(60.0));
     d.held = Some(Shown::note("slots, 41 live sessions over the target of 40"));
-    d.held_kind = Some("pace".into());
+    d.held_kind = Some("units".into());
     d.clears = Some(Shown::next("Clears when a session ends"));
     d.why = vec![
         Reason {
@@ -126,7 +149,7 @@ fn stuck() -> Pipeline {
 }
 
 pub(crate) fn build(q: Option<&Queue>, p: Option<Pipeline>, st: &Stages) -> Rail {
-    Rail::build(q, p.map(|p| Ok(Some(p))).as_ref(), st, 0)
+    Rail::build(q, p.map(|p| Ok(Some(p))).as_ref(), fed(), st, 0)
 }
 
 fn node_at<'a>(r: &'a Rail, key: &str) -> &'a Node {
@@ -173,7 +196,7 @@ fn six_states_and_four_links_in_flow_order_each_with_its_count() {
         [
             Some("4"),
             Some("312"),
-            Some("3"),
+            Some("1"),
             Some("1"),
             Some("1"),
             Some("1")
@@ -184,7 +207,7 @@ fn six_states_and_four_links_in_flow_order_each_with_its_count() {
         labels,
         [
             "inbox",
-            "agent backlog",
+            "agent board",
             "up next",
             "running",
             "on a PR",
@@ -250,6 +273,7 @@ pub(super) fn fresh() -> Rail {
     Rail::build(
         Some(&shipped(queue(), now)),
         Some(&Ok(Some(p))),
+        fed(),
         &stages(),
         now,
     )
@@ -528,7 +552,7 @@ fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail(
 }
 
 #[test]
-fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
+fn a_stage_the_human_holds_is_held_and_neutral_and_no_other_is() {
     let hold = crate::settings_live::HoldRow {
         resource: "promote".into(),
         by: "human".into(),
@@ -558,13 +582,13 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     assert_eq!(mv("running", "requeue"), (Some("dispatch".into()), false));
     assert_eq!(mv("running", "ask"), (None, false));
     let stop = promote.stop.as_ref().map(|s| s.full()).unwrap();
-    assert!(stop.contains("agent-hold release promote"), "{stop}");
+    assert!(stop.contains("kblab hold release promote"), "{stop}");
     assert_eq!(
         r.links.iter().filter(|l| l.state != LinkState::On).count(),
         1
     );
     let h = r.head.as_ref().unwrap();
-    assert_eq!((h.tone, h.key.as_str()), (Level::Bad, "promote"));
+    assert_eq!((h.tone, h.key.as_str()), (Level::Neutral, "promote"));
     // The head names the held link; its stop is said once, in the panel the head opens.
     assert_eq!(h.text, "Bottleneck: promote held.");
     assert_eq!(r.open_key, "promote");
@@ -577,6 +601,59 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     });
     let r = build(Some(&q), None, &held);
     assert_eq!(r.head.unwrap().key, "promote");
+}
+
+/// A deliberate hold is off, not broken: its link and head are neutral, and a stop nobody chose
+/// still leads it.
+#[test]
+fn a_deliberate_hold_is_neutral_and_a_real_stop_heads_the_rail_first() {
+    let row = |resource: &str, kind: &str| crate::settings_live::HoldRow {
+        resource: resource.into(),
+        kind: kind.into(),
+        by: "shepherd".into(),
+        ..Default::default()
+    };
+    let rail = |rows| {
+        let holds = Holds {
+            rows,
+            ..Holds::default()
+        };
+        let st = Stages::of(Ok(agent_core::stages::fixture()), &holds);
+        build(Some(&queue()), None, &st)
+    };
+    let r = rail(vec![row("promote", "resource")]);
+    let l = link_at(&r, "promote");
+    assert_eq!((l.state, l.calm), (LinkState::Held, true));
+    let h = r.head.unwrap();
+    assert_eq!((h.tone, h.key.as_str()), (Level::Neutral, "promote"));
+    let r = rail(vec![row("promote", "resource"), row("land", "load")]);
+    assert!(!link_at(&r, "land").calm);
+    let h = r.head.unwrap();
+    assert_eq!((h.tone, h.key.as_str()), (Level::Bad, "land"));
+}
+
+/// A state the snapshot calls stopped is held, not stopped, when a deliberate hold is why.
+#[test]
+fn a_stopped_state_under_a_deliberate_hold_is_calm() {
+    let mut p = pipe(0.5);
+    let q = p.steps.iter_mut().find(|s| s.stage == "queued").unwrap();
+    q.verdict = Some("stopped".into());
+    for (by, calm) in [("human", true), ("shepherd", false)] {
+        let holds = Holds {
+            rows: vec![crate::settings_live::HoldRow {
+                resource: "dispatch".into(),
+                kind: "load".into(),
+                by: by.into(),
+                ..Default::default()
+            }],
+            ..Holds::default()
+        };
+        let st = Stages::of(Ok(agent_core::stages::fixture()), &holds);
+        let r = build(Some(&queue()), Some(p.clone()), &st);
+        let n = node_at(&r, "queued");
+        assert_eq!((n.calm, n.stopped), (calm, !calm), "{by}");
+        assert!(n.stop.is_some(), "why is said either way");
+    }
 }
 
 /// A rail with promote held by the human, land by a session's claim, and dispatch paused by a gate.
@@ -659,7 +736,7 @@ fn a_move_that_leaves_no_state_is_named_not_drawn_under_the_inbox() {
     assert!(r.nodes.iter().all(|n| n.moves.iter().all(|m| m.id != id)));
     assert_eq!(
         r.stages_error,
-        Some(Shown::note(&format!("no from in flow.json: {id}")))
+        Some(Shown::note(&format!("no from in the pipeline: {id}")))
     );
     // NEGATIVE CONTROL: the registry as it is seats every move and says nothing.
     assert_eq!(build(None, None, &stages()).stages_error, None);
@@ -692,7 +769,7 @@ fn unread_holds_hold_every_link_and_an_unread_registry_says_why() {
     assert_eq!(r.nodes.len(), 6);
     assert_eq!(
         r.stages_error.as_ref().map(|s| s.full()),
-        Some("no state in flow.json has a chip")
+        Some("no state in the pipeline has a chip")
     );
 }
 
@@ -730,19 +807,6 @@ fn a_verdict_line_or_a_bound_is_said_on_its_entry_never_as_the_head() {
     });
     let r = build(Some(&q), Some(p), &stages());
     assert_eq!(r.head.map(|h| h.key), Some("review".into()));
-}
-
-#[test]
-fn the_backlog_is_the_snapshots_count_the_board_feed_made() {
-    let r = build(Some(&queue()), Some(pipe(0.5)), &stages());
-    assert_eq!(node_at(&r, "backlog").count.as_deref(), Some("312"));
-    // NEGATIVE CONTROL: no snapshot, or one with no backlog step, is no count, never 0.
-    let unread = build(Some(&queue()), None, &stages());
-    assert_eq!(node_at(&unread, "backlog").count, None);
-    let mut p = pipe(0.5);
-    p.steps.retain(|s| s.stage != "backlog");
-    let no_step = build(Some(&queue()), Some(p), &stages());
-    assert_eq!(node_at(&no_step, "backlog").count, None);
 }
 
 #[test]
@@ -903,20 +967,27 @@ fn a_parts_problems_are_its_parents() {
 #[test]
 fn negative_control_nothing_read_is_dash_never_zero() {
     let now = 1_794_010_893;
-    let none = Rail::build(None, None, &stages(), now);
+    let none = Rail::build(None, None, Board::default(), &stages(), now);
     assert!(none.reading);
     assert!(none.nodes.iter().all(|n| n.count.is_none()));
     assert!(none.links.iter().all(|l| l.count.is_none()));
     let mut p = pipe(0.5);
     p.as_of = Some(now - STALE_SECS - 1);
-    assert!(Rail::build(None, Some(&Ok(Some(p.clone()))), &stages(), now).stale);
+    assert!(Rail::build(None, Some(&Ok(Some(p.clone()))), fed(), &stages(), now).stale);
     p.as_of = None;
-    assert!(Rail::build(None, Some(&Ok(Some(p))), &stages(), now).stale);
-    let bad = Rail::build(Some(&queue()), Some(&Err("broken".into())), &stages(), now);
+    assert!(Rail::build(None, Some(&Ok(Some(p))), fed(), &stages(), now).stale);
+    // A failed snapshot and an unread feed: the queue still counts, the inbox reads dash.
+    let bad = Rail::build(
+        Some(&queue()),
+        Some(&Err("broken".into())),
+        Board::default(),
+        &stages(),
+        now,
+    );
     assert_eq!(bad.error.as_ref().map(|s| s.full()), Some("broken"));
     assert_eq!(node_at(&bad, "inbox").count, None);
-    assert_eq!(node_at(&bad, "queued").count.as_deref(), Some("3"));
-    assert!(Rail::build(None, Some(&Ok(None)), &stages(), now).absent);
+    assert_eq!(node_at(&bad, "queued").count.as_deref(), Some("1"));
+    assert!(Rail::build(None, Some(&Ok(None)), fed(), &stages(), now).absent);
 }
 
 #[test]
@@ -968,22 +1039,13 @@ fn on_a_pr_says_why_its_items_wait() {
 }
 
 #[test]
-fn up_next_says_its_ready_part_and_running_its_stuck_part() {
-    use crate::queue::Sitting;
+fn up_next_says_its_held_part_and_running_its_stuck_part() {
     let mut q = queue();
-    q.stats = Some(Stats {
-        sitting: Some(Sitting {
-            queued: 2,
-            runnable: 1,
-            ..Sitting::default()
-        }),
-        ..Stats::default()
-    });
     q.items[0].started = Some("2026-11-06T10:00:00Z".into());
     let now = chrono::DateTime::parse_from_rfc3339("2026-11-06T12:00:00Z")
         .unwrap()
         .timestamp();
-    let at_rest = Rail::build(Some(&q), None, &stages(), now);
+    let at_rest = Rail::build(Some(&q), None, fed(), &stages(), now);
     assert!(node_at(&at_rest, "running").subs.is_empty());
     q.sessions = Some(std::collections::HashMap::from([(
         "a".to_string(),
@@ -992,13 +1054,15 @@ fn up_next_says_its_ready_part_and_running_its_stuck_part() {
             ..Default::default()
         },
     )]));
-    let r = Rail::build(Some(&q), None, &stages(), now);
-    assert_eq!(subs(node_at(&r, "queued")), ["1 ready"]);
+    let r = Rail::build(Some(&q), None, fed(), &stages(), now);
+    assert_eq!(subs(node_at(&r, "queued")), ["2 held"]);
     let running = node_at(&r, "running");
     assert_eq!(subs(running), ["1 stuck"]);
     assert!(running.subs[0].hot);
-    // NEGATIVE CONTROL: a queue with no stats has no ready part to say.
-    let r = build(Some(&queue()), None, &stages());
+    // NEGATIVE CONTROL: a queue with nothing held says no held part.
+    let mut free = queue();
+    free.items.retain(|i| i.held_by().is_none());
+    let r = build(Some(&free), None, &stages());
     assert!(node_at(&r, "queued").subs.is_empty());
 }
 
@@ -1091,7 +1155,7 @@ fn negative_control_a_snapshot_that_could_not_count_says_so_and_never_zero() {
         .map(|s| s.full())
         .unwrap()
         .contains("no counts for them"));
-    let none = Rail::build(Some(&queue()), Some(&Ok(None)), &stages(), 0);
+    let none = Rail::build(Some(&queue()), Some(&Ok(None)), fed(), &stages(), 0);
     assert!(none.moves_note.is_none());
     // A planted loop the snapshot did not count lands on its state and reads `-`.
     let mut reg = agent_core::stages::fixture();
@@ -1140,7 +1204,7 @@ fn drain_is_added_against_finished_over_six_hours() {
     assert_eq!(drain(&r(5, 5)), "6h +5/-5 steady");
 }
 
-/// Each problem with the homes `flow.json` names for its states and arrows: a `table` that is no
+/// Each problem with the homes the pipeline names for its states and arrows: a `table` that is no
 /// section of its layout tab, an action no action row is (plan can-we-do-a-frolicking-mitten P2).
 fn home_problems(reg: &serde_json::Value) -> Vec<String> {
     let mut bad = Vec::new();
@@ -1185,11 +1249,7 @@ fn home_problems(reg: &serde_json::Value) -> Vec<String> {
 }
 
 fn registry_json() -> serde_json::Value {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../tests/fixtures/flow/flow.json"
-    );
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    agent_core::stages::fixture_value()
 }
 
 #[test]
@@ -1289,7 +1349,7 @@ fn intake_says_nothing_about_a_daily_cap() {
 
 /// The rail's count of each state but done is the row count of the list that state opens: the
 /// task list under the stage's preset (`tasks::preset`).
-/// Two agent backlog rows, a human one, one closed today and an item in each live queue state.
+/// Two agent board rows, a human one, one closed today and an item in each live queue state.
 fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
     use crate::tasks::{self, Feed, Row, Sources};
     let row = |id: &str, owner: &str, state: &str| Row {
@@ -1347,15 +1407,15 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
         },
         0,
     );
-    let rail = Rail::build_counted(Some(&q), None, &stages(), 0, Some(&counts));
+    let rail = Rail::build_counted(Some(&q), None, fed(), &stages(), 0, Some(&counts));
     let listed = |s: &str| {
         let p = tasks::preset(s, today).unwrap();
         View::new::<Row>(&p, "", "", "").apply(&rows).len()
     };
-    assert_eq!(listed("backlog"), 2, "the human's row is no agent backlog");
+    assert_eq!(listed("backlog"), 2, "the human's row is no agent board");
     assert!(!rail.nodes.is_empty());
     // Each queue node reads its list; done, inbox and backlog read their one figure (ar-8423).
-    for n in (rail.nodes.iter()).filter(|n| !SNAPSHOT_COUNTED.contains(&n.key.as_str())) {
+    for n in (rail.nodes.iter()).filter(|n| !SOURCED.contains(&n.key.as_str())) {
         assert_eq!(n.count, Some(listed(&n.key).to_string()), "{}", n.key);
     }
     let shipped_today = q.done_today(0).unwrap().shipped.to_string();
@@ -1366,55 +1426,6 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
         "the bar's shipped count, not the 217 its table lists"
     );
     // The control: with the queue unread, done says it does not know, never the list's 217.
-    let unread = Rail::build_counted(None, None, &stages(), 0, Some(&counts));
+    let unread = Rail::build_counted(None, None, fed(), &stages(), 0, Some(&counts));
     assert_eq!(node_at(&unread, "done").count, None);
-}
-
-#[test]
-fn the_rail_carries_human_in_loop_from_its_stages_and_is_quiet_while_off() {
-    let mut st = stages();
-    assert!(!build(None, None, &st).human_in_loop);
-    st.human_in_loop = true;
-    assert!(build(None, None, &st).human_in_loop);
-}
-
-#[test]
-fn human_in_loop_holds_every_link_with_a_switch_and_reads_as_its_own_switch_not_a_hold_to_release()
-{
-    let mut st = stages();
-    let at = |r: &Rail, k: &str| {
-        let l = link_at(r, k);
-        (l.state, l.switch, l.stop.clone())
-    };
-    let off = build(None, None, &st);
-    assert_eq!(at(&off, "promote").0, LinkState::On, "off changes nothing");
-    st.human_in_loop = true;
-    let on = build(None, None, &st);
-    for k in ["promote", "dispatch", "land"] {
-        assert_eq!(
-            at(&on, k),
-            (
-                LinkState::Held,
-                Toggle::HumanInLoop,
-                Some(Shown::note("human in loop"))
-            ),
-            "{k}"
-        );
-    }
-    // Intake has no switch to stop.
-    assert_eq!(at(&on, "intake").1, Toggle::None);
-    assert_eq!(
-        serde_json::to_value(link_at(&on, "promote")).unwrap()["switch"],
-        "human-in-loop"
-    );
-    // A move its stage governs reads held too.
-    assert!(on
-        .nodes
-        .iter()
-        .flat_map(|n| n.moves.iter())
-        .filter(|m| matches!(m.switch.as_deref(), Some("promote" | "dispatch" | "land")))
-        .all(|m| m.held));
-    // A hold of its own keeps its release: the human lifts it, and the setting still stops the stage.
-    let held = switched();
-    assert_eq!(link_at(&held, "promote").switch, Toggle::Release);
 }

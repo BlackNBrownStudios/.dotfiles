@@ -2,14 +2,13 @@
 //! answer to an ask only the human answers going back to them (`return`), and the sessions waiting
 //! on an ask (`sessions`).
 
-use super::answer::{
-    agent_refused, first, named_option, pending_set, record, review, session_sets,
-};
+use super::answer::{agent_refused, named_option, pending_set, record, review, session_sets};
 use super::due::Out;
-use super::reply::{agrees, not_an_answer, oneline, picked_option};
-use super::set::{self, locked, pair};
-use super::sys::{self, Env, Opt};
+use super::reply::{agrees, not_an_answer, picked_option};
+use super::sys::Env;
 use super::{judge, state, unroute, EX_BAD_CALL, EX_MISSING};
+use crate::store::set::{self, locked, pair};
+use crate::store::text::oneline;
 use agent_core::asks::{files, named_options, Ask, Scope};
 use std::collections::HashSet;
 use std::io;
@@ -18,14 +17,6 @@ use std::path::{Path, PathBuf};
 /// Whether `file` holds the line `line` exactly (`grep -x`).
 fn has_line(file: &Path, line: &str) -> bool {
     std::fs::read_to_string(file).is_ok_and(|t| t.lines().any(|l| l == line))
-}
-
-/// Whether the tables of prefixes say a prompt is not the human typing (`harness_text`, then
-/// `fleet_typed`, typed-prefixes.sh, in one shell): 0 one says so, 1 neither does, else a table
-/// could not be read.
-fn typed_by_fleet(text: &str) -> i32 {
-    let both = r#"harness_text "$1"; r=$?; [ "$r" -eq 1 ] || exit "$r"; fleet_typed "$1""#;
-    sys::bash(&["typed-prefixes.sh"], both, &[text], &Opt::default()).code
 }
 
 /// `settle-session <claude_session> answered [text...]`: the human typed into the session (the
@@ -54,13 +45,16 @@ pub fn settle_session(env: &Env, args: &[String]) -> Out {
         return (String::new(), EX_BAD_CALL);
     }
     let raw = args.get(2..).unwrap_or_default().join(" ");
-    match typed_by_fleet(&raw) {
-        0 => return (String::new(), 0),
-        1 => {}
-        _ => return (String::new(), EX_MISSING),
+    match agent_core::prefixes::typed_by_fleet(&raw) {
+        Ok(true) => return (String::new(), 0),
+        Ok(false) => {}
+        Err(why) => {
+            eprintln!("{why}");
+            return (String::new(), EX_MISSING);
+        }
     }
     let full = oneline(&raw);
-    let text = first(&full, 200);
+    let text = crate::store::text::cut(&full, 200);
     let line = format!("claude_session: {owner}");
     let mine: Vec<PathBuf> = files(&env.root, Scope::All)
         .into_iter()
@@ -154,7 +148,7 @@ fn unsettled(
     sessions: usize,
 ) -> Option<String> {
     let (id, opts) = (ask.get("id"), ask.get("options"));
-    let q = first(ask.get("question"), 120);
+    let q = crate::store::text::cut(ask.get("question"), 120);
     if sessions > 1 {
         // A shared blocker ask: other sessions still wait on it, so the reply only takes this one off.
         if let Err(e) = detach(env, f, owner) {
@@ -327,9 +321,7 @@ fn return_one(env: &Env, f: &Path, all: bool, dry: bool) -> Result<Option<String
             "agent-ask: {id} is not an agent's answer ({st}, by {by})"
         ));
     }
-    let refused = agent_refused(env, &a, f, a.get("answer"))
-        .map_err(|e| format!("agent-ask: {id} stays answered: {e}"))?;
-    let Some(why) = refused else {
+    let Some(why) = agent_refused(env, &a, f, a.get("answer")) else {
         return quiet(format!(
             "agent-ask: {id} takes an agent's answer, so it stays answered"
         ));
@@ -367,10 +359,27 @@ fn return_one(env: &Env, f: &Path, all: bool, dry: bool) -> Result<Option<String
     }
 }
 
-/// `cancel <id> [reason...]`: close the ask as cancelled, ending the hold of a routed one.
-pub fn cancel(env: &Env, args: &[String]) -> state::Said {
+/// `drop <id> [reason...]`: close the ask as cancelled, stamped with who dropped it, ending the
+/// hold of a routed one. The stored status stays `cancelled`, which every reader and board keys on.
+pub fn drop(env: &Env, args: &[String]) -> state::Said {
     let id = args.first().map_or("", String::as_str);
-    unroute::close(env, "cancelled", id, args.get(1..).unwrap_or_default())
+    let by = who(&agent_core::caller::current());
+    unroute::close(
+        env,
+        "cancelled",
+        (id, &by),
+        args.get(1..).unwrap_or_default(),
+    )
+}
+
+/// Who a drop is stamped by: `human` at a terminal, else the queue item the caller works, else
+/// `agent` (the notes line stores stamp theirs the same way).
+fn who(c: &agent_core::caller::Caller) -> String {
+    match c.kind {
+        agent_core::caller::Kind::Human => "human".into(),
+        _ if !c.item.is_empty() => c.item.clone(),
+        _ => "agent".into(),
+    }
 }
 
 #[cfg(test)]

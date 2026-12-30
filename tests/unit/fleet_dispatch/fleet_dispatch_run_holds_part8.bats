@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run_holds.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 160 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_run_holds.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_holds'
 
@@ -26,7 +25,7 @@ load 'fleet_dispatch_run_holds'
 }
 
 
-# 2026-12-01: starved pool:unity held every game row on the board from 20:41 while the fleet ran under its pace target (the human: block none).
+# 2026-12-01: starved pool:unity held every game row on the board from 20:41 while the fleet had run units free (the human: block none).
 @test "a starved pool on any bind holds no item and no board row: the pass promotes and starts game work" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug fix-game --priority high "fix the game" >/dev/null
@@ -52,11 +51,11 @@ load 'fleet_dispatch_run_holds'
 
 
 # 2026-12-03: no fleet-bench finding holds a start (the human: zero holds like the landing max, ar-7493).
-@test "no finding holds an item, an urgent one too: a starved host, a blind reader, a throughput drop, a host overload" {
+@test "no finding holds an item, an urgent one too: a starved host, a throughput drop, a host overload" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug fix-game --priority high "fix the game" >/dev/null
   agent-queue add --project game --slug urgent-1 --priority urgent "first urgent" >/dev/null
-  findings "$(finding starved host)" "$(finding blind merges:unity-core-playground-agent-40-b)" "$(finding throughput-drop game)" '{"rule":"host-overload","scope":"mac-studio"}'
+  findings "$(finding starved host)" "$(finding throughput-drop game)" '{"rule":"host-overload","scope":"mac-studio"}'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_output --partial 'would start queue item urgent-1'
   refute_output --partial 'waits: starved host'
@@ -78,7 +77,7 @@ load 'fleet_dispatch_run_holds'
 }
 
 
-# 2026-12-01: a finding held game rows on the board while the fleet ran under its pace target (the human: block none).
+# 2026-12-01: a finding held game rows on the board while the fleet had run units free (the human: block none).
 @test "the fill promotes a row a hold would keep: the hold stops its start, never the queue" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix game crash' "- [ ] fix game crash #high $T"
@@ -90,7 +89,7 @@ load 'fleet_dispatch_run_holds'
   assert_output --partial 'queued game: '
   assert_output --partial '(infra: k3s nodes red'
   assert_not_called 'wt new'
-  local slug; slug=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.project == "game") | .slug')
+  local slug; slug=$(agent-queue list --json --state queued,held 2>/dev/null | jq -r 'select(.project == "game") | .slug')
   [ -n "$slug" ] || fail "the row a hold would keep stayed on the board"
   # Negative control: once the cluster clears the item starts.
   stub fleet-shepherd 'true'
@@ -99,8 +98,8 @@ load 'fleet_dispatch_run_holds'
 }
 
 
-# 2026-12-01: held_return sent finding-held board items back to their rows, where the fill kept them (the human: block none).
-@test "held_return returns no board item a hold keeps: it stays queued and records the hold as its outside hold" {
+# 2026-12-01: finding-held board items went back to their rows, where the fill kept them (the human: block none).
+@test "a board item a hold keeps stays queued and records the hold as its outside hold" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash on load' "- [ ] fix crash on load #high $T"
   verdict game human 'fix crash on load' dispatch
@@ -109,11 +108,12 @@ load 'fleet_dispatch_run_holds'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   assert_success
   local old fresh
-  old=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("load")) | .slug')
-  fresh=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("save")) | .slug')
+  old=$(agent-queue list --json --state queued,held 2>/dev/null | jq -r 'select(.title | test("load")) | .slug')
+  fresh=$(agent-queue list --json --state queued,held 2>/dev/null | jq -r 'select(.title | test("save")) | .slug')
   [ -n "$old" ] && [ -n "$fresh" ] || fail "the fill queued no item for each row"
   sed -i 's/^queued: .*/queued: 2026-01-01T00:00:00Z/' "$(qitem queued "$old")"
-  export DISPATCH_STARVED_MIN=60 ACCT_FLEET_CAP=0
+  export DISPATCH_STARVED_MIN=60
+  run_room 0
   cluster_red game
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -122,5 +122,5 @@ load 'fleet_dispatch_run_holds'
   [ -n "$(qitem queued "$old")" ] || fail "the item held past DISPATCH_STARVED_MIN went back to its row"
   [ -n "$(qitem queued "$fresh")" ] || fail "the fresh item left the queue"
   # What stays queued records the hold as its outside hold, so the queued age skips it (ar-4554).
-  [ "$(agent-queue list --json --state queued 2>/dev/null | jq -r --arg s "$old" 'select(.slug == $s) | "\(.outside_hold) \(.ready)"')" = "cluster infra: k3s nodes red null" ] || fail "the held item kept its ready behind the hold"
+  [ "$(agent-queue list --json --state queued,held 2>/dev/null | jq -r --arg s "$old" 'select(.slug == $s) | "\(.outside_hold) \(.ready)"')" = "cluster infra: k3s nodes red null" ] || fail "the held item kept its ready behind the hold"
 }

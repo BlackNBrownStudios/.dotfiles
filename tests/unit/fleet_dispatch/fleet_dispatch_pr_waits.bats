@@ -59,7 +59,7 @@ echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; rm -f "$HOME/.agent/parked/
   assert_called 'claude-acct unpark s2 --event red'
 }
 
-@test "unpark_pr_waits: an open PR with checks pending or passing keeps its ledger, and so do park, human, budget and preempt ledgers" {
+@test "unpark_pr_waits: an open PR with checks pending or passing keeps its ledger, and so do park, human and budget ledgers" {
   acct_unpark
   pr_ledger s1 pr o/r#7
   pr_store OPEN PENDING
@@ -69,12 +69,12 @@ echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; rm -f "$HOME/.agent/parked/
   # The negative control: the other owners' ledgers, beside a PR that merged, are never touched.
   pr_store MERGED
   local w
-  for w in park human budget preempt; do pr_ledger "o-$w" "$w" o/r#7; done
+  for w in park human budget; do pr_ledger "o-$w" "$w" o/r#7; done
   rm "$HOME/.agent/parked/s1"
   DRY=0 run unpark_pr_waits
   assert_success
   assert_not_called 'claude-acct unpark'
-  for w in park human budget preempt; do [ -e "$HOME/.agent/parked/o-$w" ] || fail "the $w ledger went"; done
+  for w in park human budget; do [ -e "$HOME/.agent/parked/o-$w" ] || fail "the $w ledger went"; done
 }
 
 @test "unpark_pr_waits: a dispatch hold or a spent wake budget leaves a merged PR's ledger in place" {
@@ -86,7 +86,9 @@ echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; rm -f "$HOME/.agent/parked/
   assert_success
   assert_not_called 'claude-acct unpark'
   stub agent-hold 'exit 0'
-  WAKE_BUDGET=0 DRY=0 run unpark_pr_waits
+  export WAKE_PACE_LEDGER="$BATS_TEST_TMPDIR/wakes"
+  printf '%s\tprior\twake\n' "$(date +%s)" "$(date +%s)" "$(date +%s)" > "$WAKE_PACE_LEDGER"
+  DRY=0 run unpark_pr_waits
   assert_success
   assert_not_called 'claude-acct unpark'
   assert_output --partial 'unpark s1 (PR o/r#7 merged) waits for the wake budget'

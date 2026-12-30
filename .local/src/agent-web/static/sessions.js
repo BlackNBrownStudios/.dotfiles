@@ -1,6 +1,6 @@
 "use strict";
-// Sessions' Sessions inner tab, with no session open: the overview tiles, the capacity header, the
-// table and the folds under it. Rows, counts and the header come from hub-core (`session_table`, `capacity`)
+// Sessions' Sessions inner tab, with no session open: the capacity header, the table and the folds
+// under it. Rows, counts and the header come from hub-core (`session_table`, `capacity`)
 // through /api/sessions/*, and the server filters and sorts by the view in the URL (table.js). Any
 // row opens that session's conversation, `#sessions/sessions/<id>` (hub_core::links Kind::Session); its Details page is hub-core's
 // `session_page` through /api/sessions/page, and a session on a pane here also has its Screen.
@@ -11,10 +11,10 @@ const sst = tblTab({
   // With a session open beside the list and no page asked for, the server sends the page holding it.
   params: (p) => { if (sideWanted() && !p.has("pg")) p.set("sel", sessionId(st.sel)); },
   shown: () => !st.sel && sessShows("sessions"), got: (t) => setBuckets(t.data.buckets), after: () => renderSide(), open: () => wst.open,
-  head: () => sessionsHead(), body: (t) => sessionsBody(t.data), tail: () => overviewFolds(),
+  chips: true, head: () => sessionsHead(), body: (t) => sessionsBody(t.data), tail: () => overviewFolds(),
 });
 
-const SESSION_COLS = { bucket: ["bucket"], activity: ["activity"], project: ["project"], task: ["task"], by: ["started by"], pr: ["PR/CI"], phases: ["phases", "n"], idle: ["idle", "n"], ctx: ["ctx", "n"], acct: ["acct"], harness: ["harness"], close: ["close"], machine: ["machine"] };
+const SESSION_COLS = { bucket: ["bucket"], activity: ["activity"], project: ["project"], task: ["task"], by: ["started by"], pr: ["PR/CI"], phases: ["phases", "n"], idle: ["idle", "n"], ctx: ["ctx", "n"], acct: ["acct"], harness: ["harness"], model: ["model"], close: ["close"], machine: ["machine"] };
 
 // Read again (after an action on the header): the shown inner tab reads the key at once.
 const refreshCapacity = () => { queryStale("/api/sessions/capacity"); return sessQ.read(); };
@@ -30,22 +30,29 @@ function snapLine() {
   // Never read: both, so a fleet left down can still be brought up (snapErr says why in the head).
   const names = !v ? ["spin-down", "spin-up"] : v.down ? ["spin-up"] : ["spin-down"];
   const said = !v ? "Spin state unread" : v.down ? "Spun down for a reboot" : "Fleet up";
+  names.push("fleet-hold", "fleet-release");   // the fleet's pause (kblab fleet hold), beside the reboot's spin
   const bar = actBar("fleet", names, {}, () => { refreshSnap(); refreshCapacity(); });
-  return `<div class="capline"><span class="${v && !v.down ? "muted" : "capwarn"}"${v ? ` title="${esc(shownFull(v.text))}"` : ""}>${esc(said)}</span> ${bar}</div>`;
+  return `<div class="capline"><span class="captext ${v && !v.down ? "muted" : "capwarn"}"${v ? ` title="${esc(shownFull(v.text))}"` : ""}>${esc(said)}</span> ${bar}</div>`;
 }
-// A part with an action (a stopped timer's Reload) carries its action-table row and the confirm's
-// words. Its bar is keyed by the part's place, since its text moves with the timer's last run.
-// The part is a typed tile (hub_core::capacity::Part: name, value, unit line), its button under the line.
+// One header line per part with something to act on (hub_core::capacity::Part, `quiet` false): a
+// held dispatch, a stuck shepherd, a stopped or unread timer. A quiet part is left out: the live
+// split asks for nothing, a timer that is on says nothing. A part with an action (a stopped
+// timer's Reload) carries its action-table row and the confirm's words; its bar is keyed by the
+// part's place, since its text moves with the timer's last run. A line is one row (README, captions):
+// a long one (dispatch held, with its load reason) ends in an ellipsis, its whole words on hover,
+// and Flow's Dispatch now panel holds the held reason in full.
 function capPart(p, i) {
+  if (p.quiet) return "";
   const act = p.action ? " " + actBar(`cap:${i}`, [p.action], {}, refreshCapacity, { ask: shownFull(p.confirm) }) : "";
-  return statTile({ ...p, name: shownFull(p.name) }, act);
+  const words = esc(shownFull(p.text));
+  return `<div class="capline"><span class="captext ${p.warn ? "capwarn" : "muted"}" title="${words}">${words}</span>${act}</div>`;
 }
 
 function sessionsHead() {
   const c = sst.cap;
-  const line = c ? `<div class="kb-tiles roomy stats">${c.parts.map(capPart).join("")}</div>` : '<div class="capline muted">Reading capacity.</div>';
+  const line = c ? c.parts.map(capPart).join("") : '<div class="capline muted">Reading capacity.</div>';
   const bad = [sst.capErr, sst.snapErr, ...(sst.data?.errors || []), ...(c?.errors || [])];
-  const unlinked = c && c.unlinked ? `<div class="capline muted">${c.unlinked} of ${c.live} live sessions have no queue item <button class="btn sm" data-unlinked>Show</button></div>` : "";
+  const unlinked = c && c.unlinked ? `<div class="capline muted">${c.unlinked} ${c.unlinked === 1 ? "session has" : "sessions have"} no queue item <button class="btn sm" data-unlinked>Show</button></div>` : "";
   return `${line}${unlinked}` + snapLine() + errPanels(bad);
 }
 
@@ -115,7 +122,7 @@ function sessionRow(r) {
   const phases = r.phases_total ? `${r.phases_done}/${r.phases_total}` : "-";
   return `<tr class="click" data-key="${esc(r.key)}"><td>${newDot(a)}<span class="chip sm" style="--c:${bucketColor(r.bucket)}">${esc(pillWord(r.bucket))}</span></td><td class="muted">${esc(r.activity.text || "-")}</td>` +
     `<td>${esc(r.project)}</td><td class="wrap">${clamp2(`${tags ? tags + " " : ""}${esc(r.task.text)}`, shownFull(r.task))}</td><td class="muted">${esc(r.by || "-")}</td><td>${sessionPr(r)}</td><td class="n">${phases}</td>` +
-    `<td class="n">${idle}</td>${ctxCell(r)}<td>${esc(r.account || "-")}</td><td>${esc(r.harness || "-")}</td><td>${esc(r.close || "-")}</td><td class="muted">${esc(r.runs_on || "-")}</td></tr>`;
+    `<td class="n">${idle}</td>${ctxCell(r)}<td>${esc(r.account || "-")}</td><td>${esc(r.harness || "-")}</td><td>${esc(r.model || "-")}</td><td>${esc(r.close || "-")}</td><td class="muted">${esc(r.runs_on || "-")}</td></tr>`;
 }
 
 // A day's ended sessions run to hundreds, so the server sends one page (Sessions' size in
@@ -125,7 +132,7 @@ function sessionsBody(d) {
   // A phone draws the side list's compact rows; the table's facets and sort then sit in the bar.
   return rows.length
     ? (isPhone() ? `<div class="panel">${rows.map(sideRow).join("")}</div>` : tblPanel(tblHead(t, SESSION_COLS), rows.map(sessionRow)))
-    : `<div class="panel">${t.total ? "No sessions match." : "No sessions, live or ended today."}</div>`;
+    : `<div class="panel">${t.total ? "No sessions match." : "No sessions, live or ended this week."}</div>`;
 }
 
 const sessionId = (a) => a.session || a.target;
@@ -186,7 +193,7 @@ function renderSide(scroll = false) {
   if (!d || !d.table) { el.innerHTML = readPanel(sst.err, "Loading the sessions."); return; }
   // The list scrolls in its own column over the table's page, with the table's pager under it.
   const rows = d.rows || [];
-  paint(el, `<div class="seg fseg">${tblChips(d.table)}</div>` + (rows.length ? rows.map(sideRow).join("") + tblPager(d.table) : '<div class="muted">No sessions match.</div>'));
+  paint(el, tblChipRow(d.table) + (rows.length ? rows.map(sideRow).join("") + tblPager(d.table) : '<div class="muted">No sessions match.</div>'));
   if (scroll) el.querySelector(".srow.on")?.scrollIntoView({ block: "nearest" });
 }
 
@@ -340,6 +347,7 @@ TABS.sessions = {
     if (id === "sessions") return sessQ.show();
     if (id === "runners") return runnersShow();
     if (id === "shepherd") return shepSessQ.show();
+    if (id === "lanes") return laneQ.show();
   },
-  onEvent(ev) { sessQ.onEvent(ev); shepSessQ.onEvent(ev); runnersEvent(ev); },
+  onEvent(ev) { sessQ.onEvent(ev); shepSessQ.onEvent(ev); laneQ.onEvent(ev); runnersEvent(ev); },
 };

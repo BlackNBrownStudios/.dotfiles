@@ -2,8 +2,8 @@
 # .config/agent-panel/typed-prefixes.conf is the one table of prompts the fleet types into a session
 # as if the human had. A writer whose text the table misses reads as the human typing: the session
 # is held open for the human keep (agent-panel) and its asks are settled by the fleet's own prompt
-# (agent-ask settle-session, the 2026-11-16 /wind-down incident). agent-panel's cargo test holds the
-# Rust reader to the same golden.
+# (agent-ask settle-session, the 2026-11-16 /wind-down incident). agent-core's cargo test (prefixes.rs)
+# holds the Rust reader to the same golden; this file holds claude-recall to it and the writers to the table.
 
 bats_require_minimum_version 1.5.0
 
@@ -13,18 +13,22 @@ setup() {
   load '../helpers/sandbox'
   load '../helpers/tool_text'
   sandbox_init basic
-  . "$REPO_ROOT/.local/lib/typed-prefixes.sh"
+  TYPED_PREFIXES="$REPO_ROOT/.config/agent-panel/typed-prefixes.conf"
 }
+
+# agent-ask typed --fleet|--harness <text>: rc 0 for text that table says is not the human, 1 for the human,
+# 2 for a table with no entries. Each reads its own table, so a text in the wrong one fails.
+fleet_typed() { agent-ask typed --fleet "$1"; }
+harness_text() { agent-ask typed --harness "$1"; }
 
 # The literal text each writer types, up to its first expansion: one line per text.
 writer_texts() {
   local b="$REPO_ROOT/.local/bin" l="$REPO_ROOT/.local/lib" shep="$REPO_ROOT/.local/src/fleet/src/shepherd" fd
-  fd="$(tool_file fleet-dispatch)"; cat "$REPO_ROOT/.local/src/fleet-dispatch/validate.sh" >> "$fd"   # the entry, its libs and validate.sh: the whole text
+  fd="$(tool_file fleet-dispatch)"   # the entry and its libs: the whole text (validate's brief, the same prefix, is in Rust: land/validate.rs)
   sed -n 's/^: "${RESTORE_PROMPT:=\([^$%]*\).*/\1/p' "$fd"
   sed -n 's/.*\(This is agent-queue item \)\$.*/\1/p' "$fd" | sort -u
   sed -n 's/^const CLOSE_[A-Z]*: &str = "\(\/wind-down[^"]*\)";/\1/p' "$shep/close.rs"   # fleet-shepherd's close, in Rust
   sed -n 's/^const NUDGE: &str = "\(Shepherd nudge:\) ";/\1/p' "$shep/say.rs"   # and its say
-  sed -n 's/.*"\(Canary eval\) \\(\.id).*/\1/p' "$(tool_file fleet-triage)" | sort -u   # fleet-triage canary_brief, both forms
   sed -n 's/.*format!("\(Answer to ask \){.*/\1/p' "$REPO_ROOT/.local/src/fleet/src/ask/deliver.rs" "$REPO_ROOT/.local/src/fleet/src/ask/reopen.rs" | sort -u   # agent-ask's deliver and reopen, in Rust
   sed -n 's/.*format!("\(This session was [a-z]*\) .*/\1/p' "$REPO_ROOT/.local/src/fleet/src/acct/park/text.rs"   # claude-acct's park and move text, in Rust
 }
@@ -35,12 +39,12 @@ every_writer_typed() {
     n=$((n + 1))
     fleet_typed "$t" || { echo "no line of $TYPED_PREFIXES starts: $t"; return 1; }
   done < <(writer_texts)
-  # restore, brief, wind-down, nudge, canary, answer, parked, moved: a writer that moved its text drops out here
-  [ "$n" -ge 8 ] || { echo "found $n writer texts, want 8"; return 1; }
+  # restore, brief, wind-down, nudge, answer, parked, moved: a writer that moved its text drops out here
+  [ "$n" -ge 7 ] || { echo "found $n writer texts, want 7"; return 1; }
 }
 
-@test "the shell reader and claude-recall agree with the shared golden" {
-  local want p t got
+@test "claude-recall agrees with the shared golden" {
+  local want p
   run python3 -I - "$REPO_ROOT/.local/src/claude-recall" "$REPO_ROOT/tests/fixtures/typed-prompts.tsv" <<'EOF'
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -55,12 +59,6 @@ for ln in open(sys.argv[2], encoding="utf-8"):
 EOF
   assert_success
   assert_output ''
-  while IFS=$'\t' read -r want p; do
-    [[ -z "$want" || "$want" == \#* ]] && continue
-    t=$(printf '%b' "$p")
-    if fleet_typed "$t"; then got=fleet; else got=human; fi
-    [ "$got" = "$want" ] || { echo "typed-prefixes.sh: want $want, got $got: $p"; return 1; }
-  done < "$REPO_ROOT/tests/fixtures/typed-prompts.tsv"
 }
 
 @test "every writer types a text the table calls fleet-typed" {
@@ -93,6 +91,9 @@ EOF
   for p in 'a' 'yes, arm it' 'why did the [Cross-session idle notice] cancel it?' 'Caveat: only if CI is green'; do
     run -1 harness_text "$p"
   done
+  # The tables stay apart: a notice is not fleet-typed, and a fleet prompt is not harness text.
+  run -1 fleet_typed '<task-notification> <task-id>x</task-id>'
+  run -1 harness_text '/wind-down'
 }
 
 @test "a missing harness table says so with its own status" {

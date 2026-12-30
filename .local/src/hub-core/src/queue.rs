@@ -1,7 +1,9 @@
 //! The agent queue as `agent-queue` lists it, for agent-web's Queue tab, the hub TUI's and the
 //! session actions. agent-queue is the store's only reader and writer (design:
 //! `~/.config/agentctl/QUEUE.md`): this module runs `agent-queue list --json` and
-//! `agent-queue stats --json` through a `Runner` and types what they print, and opens no item.
+//! `agent-queue stats --json` through a `Runner` and types what they print. The real runner runs
+//! them in this process through fleet's queue module (`session_actions::native`'s reader table), a fake runner serves canned
+//! output; either way hub-core opens no item file itself.
 //! It stats the store's file names, sizes and mtimes, the key of `Memo`, which keeps today's
 //! list (every active item and today's finished ones), the window's earlier finished days and the
 //! stats until the store or a board sheet moves, so every view in a process shares one run of
@@ -165,13 +167,13 @@ pub struct Item {
     /// `ok`, `failed` or `cancelled`, once done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
-    /// The landing verdict agent-queue stamps at close (`OUTCOME_JQ`): `landed`, `no-pr`,
+    /// The landing verdict agent-queue stamps at close (fleet `src/queue/outcome.rs`): `landed`, `no-pr`,
     /// `unrated`, `failed` or `cancelled`. Every reader of whether an item landed reads this.
     /// Sent as `outcome`.
     #[serde(rename = "outcome", default, skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
     /// Who cancelled it: a session id, or the slug of the item the caller works; agent-queue's
-    /// `cancel_stamp` writes it. None for a cancel from before it did, or one a human made at
+    /// `close-stamp` store op writes it. None for a cancel from before it did, or one a human made at
     /// a terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancelled_by: Option<String>,
@@ -238,6 +240,11 @@ pub struct Item {
     /// that still holds it (agent-queue's one rule, the one `stats` medians its wait by).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ready: Option<String>,
+    /// When it should land, as `agent-queue list` gives an open item: its project's 85% time as a
+    /// UTC stamp, or `no estimate` (fleet-bench `landing`). None for a done item or before any
+    /// night has scored; [`Item::lands_word`] words it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lands: Option<String>,
     /// Dollars the nightly outcomes pass summed over its sessions; a header is text, so this
     /// reads text or a number and drops junk rather than the item.
     #[serde(
@@ -290,7 +297,7 @@ fn words(v: Option<&str>) -> impl Iterator<Item = &str> {
 }
 
 /// A header's text, trimmed, or None when it is blank.
-fn said(v: &Option<String>) -> Option<&str> {
+pub(crate) fn said(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|v| !v.is_empty())
 }
 
@@ -304,14 +311,12 @@ fn stamp(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
         .ok()
 }
 
-/// The queued state counted once (`Queue::queued_counts`): every queued item, and of them how many
-/// are ready to start and how many a gate holds. `ready` and `held` are None from an agent-queue
-/// older than the stats field, so a caller says `-`, never zero.
+/// The queued state counted once (`Queue::queued_counts`): the items that can start now, and the
+/// ones something holds (`Item::held_by`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Queued {
-    pub all: usize,
-    pub ready: Option<u64>,
-    pub held: Option<u64>,
+    pub ready: usize,
+    pub held: usize,
 }
 
 /// How long an item took at each stage, in whole minutes, from its stamps and an injected `now`
@@ -450,6 +455,13 @@ impl Item {
     /// Whether its outcome is landed: done ok with a PR, by agent-queue's one rule.
     pub fn landed(&self) -> bool {
         said(&self.result) == Some("landed")
+    }
+
+    /// What its `lands` field reads at `now` (epoch seconds): `lands ~14:20`, `late`, `no
+    /// estimate` (`landing::word`); None for a done item or one with no field.
+    pub fn lands_word(&self, now: i64) -> Option<String> {
+        let f = said(&self.lands).filter(|_| self.state != State::Done)?;
+        Some(fleet_tools::queue::landing::word(f, now))
     }
 
     /// Minutes it has been ready at `now`: from `ready` (its hold's release), else `queued`,
@@ -670,23 +682,44 @@ impl Item {
         )
     }
 
-    /// Why an item in review or held in queued sits there: review is a PR to merge; a queued
-    /// item with an `ask:` tag waits on the human's answer. None in any other case.
+    /// What keeps a queued item from starting, in agent-queue's words: its `hold`, else the
+    /// `outside_hold` dispatch wrote. None for one that starts as soon as there is room, and for an
+    /// item in any other state. The one rule for ready against held: a tag (an answered `ask:`)
+    /// holds nothing by itself.
+    pub fn held_by(&self) -> Option<&str> {
+        (self.state == State::Queued)
+            .then(|| self.extra_str("hold").or(self.extra_str("outside_hold")))
+            .flatten()
+    }
+
+    /// The ask its hold names, the one the human still has to answer. An answered ask keeps its
+    /// tag, so a tag alone names none.
+    fn held_ask(&self) -> Option<&str> {
+        let held = self.held_by()?;
+        self.ask_holds()
+            .find(|id| held.contains(&format!("ask:{id}")))
+    }
+
+    /// Why an item in review or held in queued sits there: review is a PR to merge; an item its
+    /// hold keeps on an ask waits on the human's answer, any other on what its hold names. None
+    /// in any other case.
     pub fn waits_on(&self) -> Option<Wait> {
         Some(match self.state {
             State::Review if self.partial_flag.as_deref() == Some("yes") => Wait::Landing,
             State::Review => Wait::Merge,
-            State::Queued if self.ask_holds().next().is_some() => Wait::Ask,
+            State::Queued if self.held_ask().is_some() => Wait::Ask,
+            State::Queued => self.held_by().map(|_| Wait::Hold)?,
             _ => return None,
         })
     }
 
     /// The HOLD cell: what a held or review item waits on, its `Wait`, an ask with its id
-    /// (`ask PGpGsi`).
+    /// (`ask PGpGsi`), any other hold in agent-queue's words.
     pub fn waits_for(&self) -> Option<String> {
         let w = self.waits_on()?;
-        Some(match (w, self.ask_holds().next()) {
+        Some(match (w, self.held_ask()) {
             (Wait::Ask, Some(id)) => format!("ask {id}"),
+            (Wait::Hold, _) => self.held_by()?.to_string(),
             _ => w.word().to_string(),
         })
     }
@@ -717,6 +750,8 @@ pub enum Wait {
     Merge,
     /// The human's answer to the ask its `ask:` tag holds it on.
     Ask,
+    /// Anything else that holds it: a date, another item, a hold on its area, a red.
+    Hold,
 }
 
 impl Wait {
@@ -726,6 +761,7 @@ impl Wait {
             Wait::Landing => "landing",
             Wait::Merge => "merge",
             Wait::Ask => "ask",
+            Wait::Hold => "hold",
         }
     }
 
@@ -735,6 +771,7 @@ impl Wait {
             Wait::Landing => "on a final landing",
             Wait::Merge => "on its merge",
             Wait::Ask => "on an ask",
+            Wait::Hold => "on a hold",
         }
     }
 }
@@ -759,14 +796,10 @@ pub struct Waiter {
     pub minutes: i64,
 }
 
-/// `stats.sitting`: what is queued right now and how long it has sat.
+/// `stats.sitting`: how long what can start has sat. How many there are is `Queue::queued_counts`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Sitting {
-    pub queued: u64,
-    /// Queued items nothing holds (agent-queue's `hold` rule): on deck.
-    pub runnable: u64,
-    pub runnable_age_minutes_median: Option<i64>,
     /// The three runnable items that have sat longest, oldest first.
     pub oldest_runnable: Vec<Waiter>,
 }
@@ -913,22 +946,6 @@ pub fn done_today<'a>(items: impl IntoIterator<Item = &'a Item>, midnight: i64) 
     }
 }
 
-/// A day (`YYYY-MM-DD`) as the Queue headings word it, by the same clock `day_of` uses: Today,
-/// Yesterday, else `Thu 6 Nov`.
-pub fn day_label(day: &str) -> String {
-    let today = chrono::Local::now().date_naive();
-    let Ok(d) = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d") else {
-        return day.into();
-    };
-    if d == today {
-        "Today".into()
-    } else if Some(d) == today.pred_opt() {
-        "Yesterday".into()
-    } else {
-        d.format("%a %-d %b").to_string()
-    }
-}
-
 /// Each day's finished items totalled, by the day they finished. An item with no readable
 /// `finished` counts on no day.
 pub fn done_days(items: &[Item]) -> BTreeMap<String, DayTotal> {
@@ -942,7 +959,7 @@ pub fn done_days(items: &[Item]) -> BTreeMap<String, DayTotal> {
 }
 
 /// The CLI this module reads and writes through.
-const CLI: &str = "agent-queue";
+pub(crate) const CLI: &str = "agent-queue";
 
 /// One record an item names and where it opens (`Item::links`); the web gets the link as its href.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1319,17 +1336,19 @@ impl Queue {
         self.in_state(s).count()
     }
 
-    /// The queued state's one count (the table in the flow plan, section 4): every queued item, and
-    /// of them the ready ones (agent-queue's own `stats.sitting.runnable`) and the held ones. The
-    /// rail's queued box, the Queue card (its On deck and Held parts and so waybar's Q:) and the
-    /// phone line all read this, so no surface counts the queue its own way.
-    pub fn queued_counts(&self) -> Queued {
-        let sitting = self.stats.as_ref().and_then(|s| s.sitting.as_ref());
-        Queued {
-            all: self.count(State::Queued),
-            ready: sitting.map(|s| s.runnable),
-            held: sitting.map(|s| s.queued.saturating_sub(s.runnable)),
-        }
+    /// The queued state's one count, over the items the table lists: the ones that can start now
+    /// and the held ones. The rail's queued box, the Queue card (its On deck and Held parts and so
+    /// waybar's Q:) and the dispatch block all read this, so no surface counts the queue its own
+    /// way. None for a list that was not read, which is not none queued.
+    pub fn queued_counts(&self) -> Option<Queued> {
+        let all = self.count(State::Queued);
+        let held = (self.items.iter())
+            .filter(|i| i.held_by().is_some())
+            .count();
+        self.list_read().then(|| Queued {
+            ready: all - held,
+            held,
+        })
     }
 
     /// The running items a stuck state word marks (`rows`), the sub-count of the running state:
@@ -1339,17 +1358,6 @@ impl Queue {
             .iter()
             .filter(|r| r.item.state == State::Running && r.stuck.is_some())
             .count()
-    }
-
-    /// `1 running, 2 on deck`: the phone widget's queue line, on deck as the Queue card counts it.
-    /// Without the stats it says `queued` and the item count, so the label never claims a runnable count.
-    pub fn counts_line(&self) -> String {
-        let running = self.count(State::Running);
-        let q = self.queued_counts();
-        match q.ready {
-            Some(n) => format!("{running} running, {n} on deck"),
-            None => format!("{running} running, {} queued", q.all),
-        }
     }
 }
 

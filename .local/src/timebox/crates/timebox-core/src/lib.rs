@@ -6,6 +6,8 @@
 //! `accumulated_s + (now - started_at)` while running. Recurring laps are likewise a
 //! pure function of elapsed time, so pausing a stopwatch pauses its lap cadence for
 //! free and nothing needs to run in the background to keep time.
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+#![warn(unused_crate_dependencies)]
 
 pub mod dur;
 pub mod event;

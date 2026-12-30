@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-shepherd check (src/shepherd/ check.rs, receipts.rs, routes.rs): what is due and the check pass: due lines, skip, stuck, stats, findings, overdue phases, usage limits and trips.
 # fleet-shepherd is the scheduled shepherd's gate; every collaborator is a stub. The setup and stubs every fleet_shepherd_*.bats loads are in fleet_shepherd/common.bash.
-# shard-seconds: 59 (share of fleet_shepherd.bats, 227.5 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -174,7 +173,7 @@ load 'common'
   run "$SH" due
   assert_failure
   assert_output ''
-  # A row in manual permission mode is the human's as the label is (kept.jq).
+  # A row in manual permission mode is the human's as the label is (shepherd::kept).
   doc "[$(row d STALLED false false | jq -c '. + {in_manual_mode: true}')]"
   run "$SH" due
   assert_failure
@@ -197,7 +196,7 @@ load 'common'
   run "$SH" due
   assert_success
   refute_output --partial 'ses_eval1'
-  # Negative control: an interactive opencode session (an id gateway_launch never mints) is nudged as before.
+  # Negative control: an interactive opencode session (an id gateway.rs never mints) is nudged as before.
   assert_output 'nudge STALLED: b f-b'
 }
 
@@ -256,6 +255,10 @@ WALK='3546209\t7\t38m\tbfs\tclaude\tunity-core-playground-agent-28\tunity-core-p
   STUB_PROM_FAIL=1 run "$SH" infra
   assert_success
   assert_output 'infra: Prometheus not answering'
+  # no endpoint is said as that, before any call
+  CC_PROM_URL= run "$SH" infra
+  assert_success
+  assert_output 'infra: no Prometheus endpoint (CC_PROM_URL)'
   STUB_K3S='[]' run "$SH" infra
   assert_success
   assert_output 'infra: no k3s component series'
@@ -267,7 +270,7 @@ WALK='3546209\t7\t38m\tbfs\tclaude\tunity-core-playground-agent-28\tunity-core-p
 
 @test "a watch with a live red item raises no line; a tag that only contains red still does" {
   doc "[$(row a STALLED false false)]"
-  stub agent-queue 'printf "%s\n" "{\"tags\":\"red cause:ab\",\"task\":\"check(watch): home-k3s-node-disk tripped since x\"}" "{\"tags\":\"reddish\",\"task\":\"check(watch): queue-starved tripped since x\"}"'
+  stub_bin agent-queue 'printf "%s\n" "{\"tags\":\"red cause:ab\",\"task\":\"check(watch): home-k3s-node-disk tripped since x\"}" "{\"tags\":\"reddish\",\"task\":\"check(watch): queue-starved tripped since x\"}"'
   export STUB_TRIPPED='home-k3s-node-disk\turgent\nqueue-starved\thigh\n' STUB_K3S='[]'
   run "$SH" run
   refute_output --partial 'watch: home-k3s-node-disk'
@@ -276,7 +279,7 @@ WALK='3546209\t7\t38m\tbfs\tclaude\tunity-core-playground-agent-28\tunity-core-p
 
 @test "an ERROR watch raises no tripped line; a TRIP one in the same three-column output still does (ar-3570)" {
   doc "[$(row a STALLED false false)]"
-  stub agent-queue 'true'
+  stub_bin agent-queue 'true'
   export STUB_TRIPPED='probe-broken\turgent\tERROR\nqueue-starved\thigh\tTRIP\n' STUB_K3S='[]'
   run "$SH" run
   refute_output --partial 'watch: probe-broken'
@@ -285,7 +288,7 @@ WALK='3546209\t7\t38m\tbfs\tclaude\tunity-core-playground-agent-28\tunity-core-p
 
 @test "a normal or low trip raises no line (its triage item or the human sheet owns it); a held red item owns nothing" {
   doc "[$(row a STALLED false false)]"
-  stub agent-queue 'printf "%s\n" "{\"tags\":\"red watch cause:ab\",\"state\":\"queued\",\"hold\":\"after x\",\"task\":\"check(watch): home-k3s-node-disk tripped since x\"}"'
+  stub_bin agent-queue 'printf "%s\n" "{\"tags\":\"red watch cause:ab\",\"state\":\"queued\",\"hold\":\"after x\",\"task\":\"check(watch): home-k3s-node-disk tripped since x\"}"'
   export STUB_TRIPPED='home-k3s-node-disk\turgent\nfleet-thermal\tlow\nneptune-health\tnormal\n' STUB_K3S='[]'
   run "$SH" run
   assert_output --partial 'watch: home-k3s-node-disk tripped (urgent)'
@@ -374,15 +377,18 @@ WALK='3546209\t7\t38m\tbfs\tclaude\tunity-core-playground-agent-28\tunity-core-p
   refute_output --partial ' -r '
 }
 
-# finding <rule> <scope> <class> <epoch> <episode>: one row of `fleet-bench findings --json`
+# finding <rule> <scope> <class> <epoch> <episode>: one row of the bench store's findings.jsonl
 finding() {
   jq -cn --arg r "$1" --arg s "$2" --arg c "$3" --argjson t "$4" --argjson e "$5" \
     '{rule:$r, scope:$s, decision_class:$c, epoch:$t, episode:$e, conclusion:"c-\($r)", cost:"", fact:"\($r) \($s) @\($e)"}'
 }
 
+# found <row>...: the store holds these findings, read at epoch 1000
+found() { export BENCH_NOW=1000; printf '%s\n' "$@" > "$FLEET_BENCH_DIR/findings.jsonl"; }
+
 @test "a finding seen on two samples is due and leads the sessions, with the exact ledger call" {
   doc "[$(row a STALLED false false)]"
-  export STUB_FINDINGS="$(finding starved pool:unity human 200 100)\n"
+  found "$(finding starved pool:unity human 200 100)"
   run "$SH" due
   assert_success
   assert_line --index 0 'finding human: starved pool:unity: c-starved; then: fleet-sessions escalate finding-starved-pool:unity "starved pool:unity @100 human"'
@@ -391,7 +397,7 @@ finding() {
 
 @test "a finding on one sample, and a report-class finding, are not due" {
   doc "[]"
-  export STUB_FINDINGS="$(finding throughput-drop repo human 100 100)\n$(finding host-overload mac report 200 100)\n"
+  found "$(finding throughput-drop repo human 100 100)" "$(finding host-overload mac report 200 100)"
   run "$SH" due
   assert_failure
   assert_output ''
@@ -400,20 +406,23 @@ finding() {
 @test "a recorded finding is not due again, until it is promoted or recurs" {
   doc "[]"
   printf 'escalated: starved pool @100 shepherd\n' > "$FLEET_SHEPHERD_DIR/finding-starved-pool"
-  STUB_FINDINGS="$(finding starved pool shepherd 200 100)\n" run "$SH" due
+  found "$(finding starved pool shepherd 200 100)"
+  run "$SH" due
   assert_failure
-  STUB_FINDINGS="$(finding starved pool human 300 100)\n" run "$SH" due
+  found "$(finding starved pool human 300 100)"
+  run "$SH" due
   assert_output --partial 'finding human: starved pool'
-  STUB_FINDINGS="$(finding starved pool shepherd 900 800)\n" run "$SH" due
+  found "$(finding starved pool shepherd 900 800)"
+  run "$SH" due
   assert_output --partial 'finding shepherd: starved pool'
 }
 
 @test "findings that cannot be read say so, instead of reading as none" {
   doc "[]"
-  STUB_BENCH_FAIL=1 STUB_IMPROVE='{"kpi":"revert_rate","value":0.25,"threshold":0.1,"bound":"max","last":null}' run "$SH" due
+  found 'not json'
+  run "$SH" due
   assert_success
   assert_output --partial 'fleet-bench findings unreadable'
-  refute_output --partial 'improve:'
 }
 
 @test "the KPI improve picks is one line after the sessions, with no value in it, so its key holds while the number moves" {

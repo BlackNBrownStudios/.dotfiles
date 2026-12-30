@@ -39,6 +39,11 @@ fn state_home_from(xdg: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
 }
 
 /// A state directory or file whose writer follows XDG: what `$var` names when it is set, else
+/// The cache home: `$XDG_CACHE_HOME`, else `~/.cache`.
+pub fn cache_home() -> PathBuf {
+    env_path("XDG_CACHE_HOME").unwrap_or_else(|| crate::session::home().join(".cache"))
+}
+
 /// `rel` under `state_home()`. The env override a writer reads goes here as `var`, never as a
 /// second join at the call site.
 pub fn state_dir(var: &str, rel: &str) -> PathBuf {
@@ -87,6 +92,17 @@ pub fn expand_home(s: &str) -> PathBuf {
     }
 }
 
+/// `p` exists and opens for reading (bash `[ -r p ]`).
+pub fn readable(p: &Path) -> bool {
+    std::fs::File::open(p).is_ok()
+}
+
+/// `p` is a file with an exec bit (bash `[ -f p ] && [ -x p ]`).
+pub fn executable(p: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
 /// Whether `p` has the store suffix `ext` (`MD`, `JSON`, `JSONL`).
 pub fn has_suffix(p: &Path, ext: &str) -> bool {
     p.extension().is_some_and(|e| e == ext)
@@ -102,6 +118,12 @@ pub fn stem<'a>(name: &'a str, ext: &str) -> &'a str {
     strip_suffix(name, ext).unwrap_or(name)
 }
 
+/// The path's file name without its last extension, "" for a path with none (`Path::file_stem`).
+pub fn file_stem(p: &Path) -> String {
+    p.file_stem()
+        .map_or(String::new(), |s| s.to_string_lossy().into_owned())
+}
+
 /// The folders directly under `dir`, any name, a symlink to one included; none when it cannot be
 /// read.
 pub fn subdirs(dir: &Path) -> Vec<PathBuf> {
@@ -112,6 +134,41 @@ pub fn subdirs(dir: &Path) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| p.is_dir())
         .collect()
+}
+
+/// The files directly under `dir` whose name `keep` passes, sorted by path; none when it cannot be
+/// read.
+pub fn files_named(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(&keep))
+        .collect();
+    out.sort();
+    out
+}
+
+/// A plan file's path as it reads today: `plan` itself while it resolves, else the same name under
+/// `_archive/_live` of the plan store its directory is in (the nightly plan-archive runner moves a
+/// finished plan there and drops its `plans/<project>/` aliases). `~/.claude/plans` is a link to
+/// `_live`, so a path under it resolves the same way, and one under a project folder that is itself
+/// archived is read by its name alone. `plan` back unchanged when neither holds the file.
+pub fn plan_file(plan: &str) -> String {
+    let p = Path::new(plan);
+    if p.exists() {
+        return plan.to_string();
+    }
+    let archived = p
+        .parent()
+        .map(|d| d.canonicalize().unwrap_or_else(|_| d.to_path_buf()))
+        .zip(p.file_name())
+        .map(|(d, n)| d.parent().unwrap_or(&d).join("_archive/_live").join(n));
+    match archived {
+        Some(a) if a.exists() => a.to_string_lossy().into_owned(),
+        _ => plan.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -205,5 +262,30 @@ mod tests {
         assert!(has_suffix(Path::new("/d/a.json"), JSON));
         assert!(!has_suffix(Path::new("/d/a.json.tmp"), JSON));
         assert!(!has_suffix(Path::new("/d/json"), JSON));
+    }
+
+    #[test]
+    fn a_plan_file_moved_to_the_archive_is_found_there() {
+        let root = std::env::temp_dir().join(format!("plan-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (live, arch) = (root.join("plans/_live"), root.join("plans/_archive/_live"));
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::create_dir_all(&arch).unwrap();
+        std::os::unix::fs::symlink(&live, root.join("claude-plans")).unwrap();
+        std::fs::write(live.join("here.md"), "x").unwrap();
+        std::fs::write(arch.join("gone.md"), "x").unwrap();
+        std::fs::create_dir_all(root.join("plans/dotfiles")).unwrap();
+        let via = |d: &Path, n: &str| d.join(n).to_string_lossy().into_owned();
+        let alias = via(&root.join("plans/dotfiles"), "gone.md");
+        assert_eq!(plan_file(&alias), via(&arch, "gone.md"));
+        let folder_gone = via(&root.join("plans/moved-project"), "gone.md");
+        assert_eq!(plan_file(&folder_gone), via(&arch, "gone.md"));
+        assert_eq!(plan_file(&via(&live, "here.md")), via(&live, "here.md"));
+        assert_eq!(plan_file(&via(&live, "gone.md")), via(&arch, "gone.md"));
+        let link = via(&root.join("claude-plans"), "gone.md");
+        assert_eq!(plan_file(&link), via(&arch, "gone.md"));
+        let none = via(&live, "none.md");
+        assert_eq!(plan_file(&none), none);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

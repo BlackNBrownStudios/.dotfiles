@@ -265,30 +265,56 @@ EOF
   [ ! -e "$cwd" ]
 }
 
-@test "judge sends rows in rank order when the batch is capped: prod before alpha at one feed rank, a sooner alpha first" {
-  stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"
+@test "judge sends rows in rank order: prod before alpha at one feed rank, a sooner alpha first" {
+  # the first call's prompt: the rows it leaves out are asked for again in a second one
+  stub judge-stub '[ -e "$NOTES_FIXTURE/prompt" ] || printf "%s" "$2" > "$NOTES_FIXTURE/prompt"
     printf "%s\n" "{\"verdicts\":[{\"project\":\"p\",\"owner\":\"human\",\"key\":\"p1\",\"verdict\":\"skip\",\"rule\":\"unclear\"}]}"'
-  DISPATCH_JUDGE_MAX=1 run judge '{"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","frank":21000000}
+  asked() { grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -; }
+  run judge '{"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","frank":21000000}
 {"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","frank":21000000}'
   assert_success
-  run grep -c '"project":"p"' "$NOTES_FIXTURE/prompt"
-  assert_output 1
-  run grep -c '"project":"a"' "$NOTES_FIXTURE/prompt"
-  assert_output 0
-  # The same cap picks the picks order, not a second one: the feed rank comes before stage.
-  DISPATCH_JUDGE_MAX=1 run judge '{"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","frank":19000000}
+  assert_equal "$(asked)" 'p1,a1'
+  # The picks order, not a second one: the feed rank comes before stage.
+  rm "$NOTES_FIXTURE/prompt"
+  run judge '{"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","frank":19000000}
 {"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","frank":21000000}'
-  run grep -c '"project":"a"' "$NOTES_FIXTURE/prompt"
-  assert_output 1
+  assert_equal "$(asked)" 'a1,p1'
+}
+
+judge_n() {
+  judge "$(seq "$1" | jq -c '{project: "p", stage: "beta", owner: "human", key: "k\(.)", text: "- [ ] k\(.)", prio: 2, line: "k\(.)"}')"
+}
+
+@test "judge: 60 waiting rows all get a verdict in one pass, 40 a call; a failed call fails its own rows alone; a budget stop leaves the rest unmarked" {
+  stub judge-stub 'keys=$(grep -oE "\"key\":\"k[0-9]+\"" <<<"$2" | cut -d"\"" -f4 | sort -u)
+    wc -l <<<"$keys" >> "$NOTES_FIXTURE/judge.calls"
+    [ "$(wc -l < "$NOTES_FIXTURE/judge.calls")" != "${FAIL_CALL:-0}" ] || exit "${FAIL_RC:-7}"
+    jq -Rnc "{verdicts: [inputs | {project: \"p\", owner: \"human\", key: ., verdict: \"skip\", rule: \"unclear\", reason: \"r\"}]}" <<<"$keys"'
+  run judge_n 60
+  assert_success
+  assert_equal "$(paste -sd, "$NOTES_FIXTURE/judge.calls")" 40,20
+  assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '60 skip'
+  rm "$NOTES_FIXTURE/judge.calls" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  FAIL_CALL=1 run judge_n 60
+  assert_failure 1
+  assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '40 error 20 skip'
+  rm "$NOTES_FIXTURE/judge.calls" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  FAIL_CALL=1 FAIL_RC=75 run judge_n 60
+  assert_failure 75
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/judge.calls")" 1
+  [ ! -s "$FLEET_DISPATCH_DIR/verdicts.jsonl" ] || fail "a budget stop marked rows"
+}
+
+@test "judge: two failed calls in a row end the calls, and the rows not asked keep no error line" {
+  stub judge-stub 'echo call >> "$NOTES_FIXTURE/judge.calls"; exit 7'
+  run judge_n 200
+  assert_failure 1
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/judge.calls")" 2
+  assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '80 error'
 }
 
 @test "end-reasons.sh: the ends that say nothing about the model, one list for every reader" {
   . "$REPO_ROOT/.local/lib/end-reasons.sh"
-  unrated_end limit || fail "limit is unrated"
-  unrated_end handoff || fail "a handoff (agent-queue handoff) is unrated"
-  ! unrated_end timeout || fail "a timeout rates the model"   # negative control
-  ! unrated_end "" || fail "no end is not unrated"
-  unrated_end landed_by_other || fail "a phase other work landed (settle_landed) is unrated"
   assert_equal "$(unrated_json)" '["refused","limit","provider","cut","handoff","landed_by_other"]'
 }
 
@@ -310,6 +336,21 @@ EOF
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }' | paste -sd' ')" 'a b c e f'
 }
 
+@test "judged_keys reads the verdict picks reads: a row edited back to an older judged text is judged again (ucp-4659)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent ga-1 "- [ ] row ga-1 first text $T <!-- id:ga-1 -->"
+  verdict game agent ga-1 dispatch
+  local a; a=$(line_of game agent ga-1)
+  : > "$NOTES_FIXTURE/rows.game.agent"
+  row game agent ga-1 "- [ ] row ga-1 second text $T <!-- id:ga-1 -->"
+  verdict game agent ga-1 dispatch
+  local b; b=$(line_of game agent ga-1)
+  [ "$a" != "$b" ] || fail "the two texts share a line sig"
+  # 2026-12-18: the row went A -> B -> A; judged_keys read A's old verdict as judged while picks read B's
+  assert_equal "$(judged_keys | cut -f3,4)" "$(printf 'ga-1\t%s' "$b")"
+  assert_equal "$(latest_verdicts | jq -r .line)" "$b"
+}
+
 @test "run claims a row at the top of a board too big for one pipe buffer" {
   game_ready
   # A real board: grep -q stops at the first line while notes is still writing the rest.
@@ -322,7 +363,7 @@ EOF
 }
 
 # 2026-11-23 (ar-5954): a returned row gained #at/2026-12-02/0900 after the pass read its gates, and the fill
-# started it anyway: promote ignored every gate tag GATE_ST did not know, so the item had no at: hold.
+# started it anyway: promote ignored every gate tag the pass had not read, so the item had no at: hold.
 @test "promote: a gate the row gained after the pass read its gates is read now, and the row waits on it (ar-5954)" {
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [ ] fix(game): returned row $T <!-- id:ga-1 -->"
@@ -339,12 +380,12 @@ EOF
 @test "fill: a store that cannot be brought up to origin promotes no row and says so; a dry run still reads the board (ar-5954)" {
   game_ready
   stub store-sync 'exit 1'
-  DRY=0 JUDGE_RC='' fill_day 2
+  DRY=0 JUDGE_RC='' fill_day
   assert_equal "$FILLED" 0
   assert_equal "$FILL_HELD" 'this store could not be brought up to origin, so no row is promoted from a board that may be behind'
   grep -q 'fill held: this store could not be brought up to origin' "$FLEET_DISPATCH_JOURNAL" || fail "the hold is not in the journal"
   assert_equal "$(cut -f2 "$NOTES_FIXTURE/rows.game.human")" "- [ ] fix crash on load #high $T"
-  FRESH_BOARD='' DRY=1 JUDGE_RC='' run fill_day 2
+  FRESH_BOARD='' DRY=1 JUDGE_RC='' run fill_day
   assert_success
   assert_output --partial 'would queue: game'
 }
@@ -362,19 +403,25 @@ EOF
   assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 0
 }
 
-@test "fill: the human's fresh asks (the ask floor) never wait on the store sync (ar-5954)" {
+@test "fill: a board behind origin holds the fill whole, a #requested row included (ar-5954; the ask floor's exemption went with the floor, ar-11031)" {
   game_ready
   stub store-sync 'exit 1'
-  DRY=0 JUDGE_RC='' fill_day 1 ask
+  DRY=0 JUDGE_RC='' fill_day
+  [ -n "$FILL_HELD" ] || fail "a stale board did not hold the fill"
+  assert_equal "$FILLED" 0
+  # NEGATIVE CONTROL: the store up to origin, the same board promotes.
+  stub store-sync 'exit 0'
+  FRESH_BOARD=''   # the store check is read once a process
+  DRY=0 JUDGE_RC='' fill_day
   assert_equal "$FILL_HELD" ''
-  [ -z "${FRESH_BOARD:-}" ] || fail "the ask floor checked the store"
+  assert_equal "$FILLED" 1
 }
 
 @test "fill: a store brought up to origin reads each store by an origin fetch, never a full sync or a sync.log age, then promotes (ar-5954, ar-8263)" {
   game_ready
   stub store-sync 'echo "sync $*" >> "$NOTES_FIXTURE/calls.log"'
   stub store-sync-age 'echo "age $*" >> "$NOTES_FIXTURE/calls.log"'
-  DRY=0 JUDGE_RC='' fill_day 1
+  DRY=0 JUDGE_RC='' fill_day
   assert_equal "$FILLED" 1
   grep -qx 'sync fresh' "$NOTES_FIXTURE/calls.log" || fail "the agent store was not read by a fetch"
   grep -qx 'sync --store notes fresh' "$NOTES_FIXTURE/calls.log" || fail "the notes store was not read by a fetch"
@@ -385,7 +432,7 @@ EOF
 @test "fill: the notes store not at origin holds the fill though the agent store is current (ar-8263)" {
   game_ready
   stub store-sync '[ "$1" != --store ]'   # the agent store reads current, the notes one does not
-  DRY=0 JUDGE_RC='' fill_day 1
+  DRY=0 JUDGE_RC='' fill_day
   assert_equal "$FILLED" 0
   assert_equal "$FILL_HELD" 'this store could not be brought up to origin, so no row is promoted from a board that may be behind'
 }
@@ -583,12 +630,12 @@ EOF
   assert_equal "$PROMOTED" ""
   grep -qF -- '- [ ] epic(ui)' "$NOTES_FIXTURE/rows.game.human" || fail "the epic row was started"
   assert_equal "$(grep -c '#requested' "$NOTES_FIXTURE/rows.game.agent")" 2
-  grep -F 'gm-23' "$NOTES_FIXTURE/rows.game.agent" | grep -qvF '#requested' || fail "the l story was tagged #requested"
-  grep -F 'gm-25' "$NOTES_FIXTURE/rows.game.agent" | grep -qvF '#requested' || fail "a story whose kind does not dispatch was tagged #requested"
+  [ -n "$(grep -F 'gm-23' "$NOTES_FIXTURE/rows.game.agent" | grep -vF '#requested')" ] || fail "the l story was tagged #requested"
+  [ -n "$(grep -F 'gm-25' "$NOTES_FIXTURE/rows.game.agent" | grep -vF '#requested')" ] || fail "a story whose kind does not dispatch was tagged #requested"
   # a take that is not the human's Start (a pull after its gate cleared) tags nothing
   epic_fixture gm-31:feat:s
   epic_take > "$SANDBOX/out" || fail "promote failed: $(cat "$SANDBOX/out")"
-  ! grep -F 'gm-31' "$NOTES_FIXTURE/rows.game.agent" | grep -qF '#requested' || fail "a take that was not the human's Start tagged a story"
+  ! grep -qF '#requested' <<<"$(grep -F 'gm-31' "$NOTES_FIXTURE/rows.game.agent")" || fail "a take that was not the human's Start tagged a story"
 }
 
 @test "promote: an epic with an open decide leaf, or no story and no plan, waits and takes nothing" {

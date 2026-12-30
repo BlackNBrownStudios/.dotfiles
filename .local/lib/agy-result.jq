@@ -1,5 +1,5 @@
 # agy-result.jq -- why an agy (Antigravity CLI) run ended, from the log agent-agy kept. The one
-# classifier: fleet-dispatch's item_end is its one automated caller.
+# classifier: fleet-dispatch's item-end (src/dispatch/runend.rs) is its one automated caller.
 #   jq -rnR --argjson timeout_s <launcher timeout, 0 for none> -f agy-result.jq <log>
 # The log is agy's stream-json stdout plus agent-agy's start, stderr and exit lines; a line cut short
 # by a kill is skipped. Prints what codex-rollout.jq prints (refused, limit, provider, cut, timeout,

@@ -7,7 +7,7 @@ use hub_core::table::Row;
 
 pub fn fixture() -> Queue {
     let jsonl = concat!(
-        r#"{"slug":"pick-sides","project":"game","mode":"plan","weight":"heavy","priority":"high","queued":"2026-11-03T10:00:00Z","started":"2026-11-03T10:05:00Z","session":"lab:game-agent-2","state":"queued","tags":"ask:a1","task":"Pick a side\nmore"}"#,
+        r#"{"slug":"pick-sides","project":"game","mode":"plan","weight":"heavy","priority":"high","queued":"2026-11-03T10:00:00Z","started":"2026-11-03T10:05:00Z","session":"lab:game-agent-2","state":"queued","tags":"ask:a1","hold":"ask:a1 (pending)","task":"Pick a side\nmore"}"#,
         "\n",
         r#"{"slug":"fix-menu","project":"game","mode":"oneshot","priority":"high","queued":"2026-11-03T10:10:00Z","started":"2026-11-03T10:20:00Z","session":"lab:game-agent-3","state":"running","task":"Fix the menu"}"#,
         "\n",
@@ -59,6 +59,17 @@ fn stages() -> hub_core::stage_switch::Stages {
     hub_core::stage_switch::Stages::of(Ok(agent_core::stages::fixture()), &Default::default())
 }
 
+/// The rail over `q` alone: no snapshot and no board feed read.
+fn rail_of(q: &Queue) -> Rail {
+    Rail::build(
+        Some(q),
+        None,
+        hub_core::flow::Board::default(),
+        &stages(),
+        now(),
+    )
+}
+
 fn text(q: &Queue, v: &QueueView, w: usize) -> String {
     text_with(q, v, None, w)
 }
@@ -68,7 +79,7 @@ fn text_with(q: &Queue, v: &QueueView, c: Option<&Result<Candidates, String>>, w
         q,
         v,
         c,
-        (&Rail::build(Some(q), None, &stages(), now()), false, None),
+        (&rail_of(q), false, None),
         Palette { no_color: true },
         now(),
         w,
@@ -82,7 +93,7 @@ fn text_with(q: &Queue, v: &QueueView, c: Option<&Result<Candidates, String>>, w
 }
 
 /// Three ranked rows: an auto one with a verdict, a held auto one, a human-owned manual one. The
-/// heading and the fold hold the two agent rows, the agent backlog (`Candidates::backlog`).
+/// heading and the fold hold the two agent rows, never the human's.
 pub fn cands() -> Candidates {
     hub_core::queue::parse_candidates(concat!(
         r##"{"profile":"bnb","project":"shape-city","owner":"agent","key":"bar-17","text":"- [ ] fix the jump arc #high <!-- id:bar-17 -->","why":"due today, #high, beta","auto":true,"verdict":"dispatch","held":false}"##,
@@ -127,7 +138,7 @@ fn line<'a>(s: &'a str, what: &str) -> &'a str {
 #[test]
 fn the_table_opens_exceptions_first_with_every_column() {
     let q = fixture();
-    let s = text(&q, &all(), 160);
+    let s = text(&q, &all(), 200);
     let header = line(&s, "STATE");
     assert_eq!(
         header.split_whitespace().collect::<Vec<_>>(),
@@ -152,14 +163,13 @@ fn the_table_opens_exceptions_first_with_every_column() {
         running.contains("running") && running.contains("2h40") && running.contains("10m"),
         "{running}"
     );
-    // NEGATIVE CONTROL: an older agent-queue's hold line holds nothing; the item is ready,
-    // second in agent-queue's order, and its HOLD cell is empty.
+    // Held: never "ready", no place in the start order, and its HOLD cell says why.
     let sweep = line(&s, "Sweep");
     assert!(
-        sweep.contains("ready") && !sweep.contains("held") && !sweep.contains("night"),
+        sweep.contains("held") && !sweep.contains("ready") && sweep.contains("night"),
         "{sweep}"
     );
-    assert!(sweep.trim_start().starts_with("2 "), "{sweep}");
+    assert!(!sweep.trim_start().starts_with("2 "), "{sweep}");
     let next = line(&s, "Next");
     assert!(next.contains("ready") && next.contains("urgent"), "{next}");
     assert!(
@@ -170,7 +180,7 @@ fn the_table_opens_exceptions_first_with_every_column() {
     assert!(done.contains("ok") && done.contains("#812"), "{done}");
     assert!(
             s.contains(
-                "active 4  needs you 1  running 1  on a PR 0  ready 2  stuck 0  done 1  cancelled 0  all 5    5 of 5"
+                "active 4  needs you 1  running 1  on a PR 0  ready 1  held 2  stuck 0  done 1  cancelled 0  all 5    5 of 5"
             ),
             "{s}"
         );
@@ -197,7 +207,7 @@ fn each_median_sits_on_the_rail_state_it_measures_not_the_heading() {
         !s.contains("done since") && !s.contains("to PR median"),
         "{s}"
     );
-    let rail = Rail::build(Some(&q), None, &stages(), now());
+    let rail = rail_of(&q);
     let facts = |k: &str| {
         rail.nodes
             .iter()
@@ -229,7 +239,7 @@ fn the_flow_verdict_lines_wear_their_level_under_the_step_they_name() {
             q,
             &all(),
             None,
-            (&Rail::build(Some(q), None, &stages(), now()), false, None),
+            (&rail_of(q), false, None),
             p,
             now(),
             160,
@@ -266,10 +276,10 @@ fn at_80_columns_the_columns_drop_by_priority_and_the_title_stays() {
             .collect()
     };
     assert_eq!(
-        heads(190),
+        heads(200),
         [
             "#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD", "FROM", "IN", "WAIT", "RUN",
-            "PR", "ROW", "KIND", "SIZE", "PTS", "ACCT", "MODE", "PLAN", "SESSION", "CI"
+            "PR", "ROW", "KIND", "SIZE", "PTS", "ACCT", "MODE", "PLAN", "SESSION", "CI", "LANDS"
         ]
     );
     let wide = text(&q, &all(), 160);
@@ -281,10 +291,10 @@ fn at_80_columns_the_columns_drop_by_priority_and_the_title_stays() {
     };
     assert_eq!(under("SIZE", 4), "m", "{wide}");
     assert_eq!(under("PTS", 3), "5", "{wide}");
-    // PLAN, MODE, ACCT, PTS, SIZE and KIND give way first (then WAIT, ROW, FROM, RUN, PR, IN; HOLD keeps its place); STATE and TITLE never do.
+    // PLAN, MODE, ACCT, PTS, SIZE and KIND give way first (then WAIT, ROW, FROM, RUN, SESSION, CI, LANDS, PR, IN; HOLD keeps its place); STATE and TITLE never do.
     assert_eq!(
         heads(80),
-        ["#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD", "IN"],
+        ["#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD"],
         "{}",
         text(&q, &all(), 80)
     );
@@ -305,11 +315,12 @@ fn f_cycles_the_state_chip_and_the_sort_keys_reorder() {
     press(&mut v, &q, &[], 'j');
     press(&mut v, &q, &[], 'j');
     assert_eq!(v.table.sel, 2);
-    let want: [(&str, &[&str]); 9] = [
+    let want: [(&str, &[&str]); 10] = [
         ("needs you", &["pick-sides"]),
         ("running", &["fix-menu"]),
         ("on a PR", &[]),
-        ("ready", &["next-up", "night-sweep"]),
+        ("ready", &["next-up"]),
+        ("held", &["pick-sides", "night-sweep"]),
         ("stuck", &[]),
         ("done", &["landed"]),
         ("cancelled", &[]),
@@ -461,7 +472,7 @@ fn an_old_section_id_opens_the_table_on_its_chip_and_other_words_search() {
     for (old, chip, n) in [
         ("waiting", "needs you", 1),
         ("running", "running", 1),
-        ("queued", "ready", 2),
+        ("queued", "ready", 1),
         ("done", "done", 1),
     ] {
         let mut v = QueueView::default();
@@ -654,7 +665,7 @@ fn every_row_the_view_keeps_is_drawn_and_a_frame_formats_one_screen() {
             &q,
             v,
             None,
-            (&Rail::build(Some(&q), None, &stages(), now()), false, None),
+            (&rail_of(&q), false, None),
             Palette { no_color: true },
             now(),
             120,
@@ -824,7 +835,7 @@ fn candidates_start_open_and_c_folds_them_to_their_counts_below_the_queue() {
         ..QueueView::default()
     };
     let s = text_with(&q, &shut, Some(&c), 200);
-    assert!(s.contains("+ CANDIDATES (2, 2 auto)  C opens"), "{s}");
+    assert!(s.contains("+ CANDIDATES (2 auto)  C opens"), "{s}");
     assert!(
         s.find("Sweep").unwrap() < s.find("CANDIDATES").unwrap(),
         "below the queue\n{s}"
@@ -842,7 +853,7 @@ fn candidates_start_open_and_c_folds_them_to_their_counts_below_the_queue() {
     stamped.written = Some(today.and_local_timezone(chrono::Local).unwrap().into());
     let s = text_with(&q, &shut, Some(&Ok(stamped)), 200);
     assert!(
-        s.contains("+ CANDIDATES (2, 2 auto)  as of 08:07  C opens"),
+        s.contains("+ CANDIDATES (2 auto)  as of 08:07  C opens"),
         "{s}"
     );
 }
@@ -854,13 +865,13 @@ fn open_candidates_list_ranked_rows_with_auto_or_man_and_held() {
     let v = QueueView::default();
     let s = text_with(&q, &v, Some(&c), 200);
     assert!(
-        s.contains("- CANDIDATES (2, 2 auto)  C folds, p promotes"),
+        s.contains("- CANDIDATES (2 auto)  C folds, p promotes"),
         "{s}"
     );
     let (a, b) = (line(&s, "bar-17"), line(&s, "ucp-408"));
     assert!(
         !s.contains("tr-41"),
-        "the human's own row is not on the agent backlog:\n{s}"
+        "the human's own row is not on the agent board:\n{s}"
     );
     assert!(
         a.trim_start().starts_with("1 ") && b.trim_start().starts_with("2 "),
@@ -882,7 +893,7 @@ fn open_candidates_list_ranked_rows_with_auto_or_man_and_held() {
     let many = hub_core::queue::parse_candidates(&many.join("\n"));
     let s = text_with(&q, &v, Some(&Ok(many)), 200);
     assert!(
-        s.contains("CANDIDATES (35, 0 auto)") && s.contains("+5 more"),
+        s.contains("CANDIDATES (0 auto)") && s.contains("+5 more"),
         "{s}"
     );
     assert!(s.contains("k-29") && !s.contains("k-30"), "{s}");
@@ -970,6 +981,7 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
                 subs: vec![],
                 hot: false,
                 stopped: false,
+                calm: false,
                 to: None,
                 table: match *k {
                     "queued" => Some(("flow", "ready", "state")),
@@ -1039,6 +1051,7 @@ fn gates_and_controls_open_intakes_and_dispatchs_panels_and_a_new_one_drops_the_
         subs: vec![],
         hot: false,
         stopped: false,
+        calm: false,
         to: None,
         table: None,
         stop: None,
@@ -1048,7 +1061,6 @@ fn gates_and_controls_open_intakes_and_dispatchs_panels_and_a_new_one_drops_the_
         moves: vec![],
         question: None,
         said: vec![],
-        strip: vec![],
     };
     v.follow(hub_core::flow::Pick::Node(&n));
     assert_eq!(v.gates_open, None);

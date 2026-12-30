@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-shepherd pass (src/shepherd/ pass.rs, launch.rs, score.rs, ledger.rs): run and the scheduled pass in its tmux pane: the debounce, the run lock, the lease, scoring, the launcher and the log.
 # fleet-shepherd is the scheduled shepherd's gate; every collaborator is a stub. The setup and stubs every fleet_shepherd_*.bats loads are in fleet_shepherd/common.bash.
-# shard-seconds: 71 (share of fleet_shepherd.bats, 227.5 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -34,7 +33,6 @@ aged() {
   [ ! -e "$HOME/run.args" ]
   assert_equal "$(outcome)" WORKED
   assert_equal "$(cat "$HOME/refresh.calls")" start
-  [ ! -e "$HOME/sessions.calls" ]   # the one writer refreshes it, never a pass of the shepherd's own (ar-7540)
   [ ! -e "$HOME/pages" ]
   # Negative control: one line due starts the pass, and a pass given nothing to move is NOOP
   doc "[$(row a STALLED false false)]"
@@ -248,13 +246,13 @@ aged() {
   rm "$FLEET_SHEPHERD_DIR/.pass"
   # The server starts on the user manager's environment, not the runner's, so no session it makes
   # reads as the shepherd; a value systemd prints escaped is left out.
-  stub systemctl "printf '%s\n' HOME=/h PATH=/p \"ESC=\\\$'a\\\\nb'\""
+  stub_bin systemctl "printf '%s\n' HOME=/h PATH=/p \"ESC=\\\$'a\\\\nb'\""
   STUB_TMUX_FAIL='has-session|list-sessions' AGENTCTL_NAME=shepherd run "$SH" run
   assert_success
-  assert_equal "$(cat "$HOME/systemd-run.calls")" "--user --scope --quiet env -i HOME=/h PATH=/p $SANDBOX/bin/tmx ensure hub hub"
+  assert_equal "$(cat "$HOME/systemd-run.calls")" "--user --scope --expand-environment=no --quiet env -i HOME=/h PATH=/p $SANDBOX/bin/tmx ensure hub hub"
   # With no user manager to read, it says so and starts nothing, never a server on the runner's env
   rm "$HOME/systemd-run.calls" "$FLEET_SHEPHERD_DIR/.pass"
-  stub systemctl 'exit 1'
+  stub_bin systemctl 'exit 1'
   STUB_TMUX_FAIL='has-session|list-sessions' run "$SH" run
   assert_output --partial 'no user manager environment'
   [ ! -e "$HOME/systemd-run.calls" ]
@@ -293,6 +291,31 @@ aged() {
   STUB_PANES='%9\thub\t2\tshepherd\t1\n' run "$SH" run
   grep -qxF -- "-L hub respawn-pane -k -t %9 -c $HOME/.dotfiles bash $(printf %q "$FLEET_SHEPHERD_DIR/.pass.sh")" "$HOME/tmux.calls"
   assert_equal "$(windows)" 0
+  # A registry that cannot be read says nothing of the pane either, so past the limit it is still not touched.
+  : > "$HOME/tmux.calls"; aged 31
+  mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
+  STUB_PANES='%9\thub\t2\tshepherd\t0\n' run "$SH" run
+  assert_output --partial 'still unknown, replaced'
+  run grep -cE 'kill-pane|respawn-pane' "$HOME/tmux.calls"
+  assert_output 0
+  assert_equal "$(windows)" 1
+}
+
+@test "a pass whose status cannot be read holds its handed lines only under the working limit; past it they are owed and page" {
+  doc "[$(row a STALLED false false)]"
+  "$SH" run
+  mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
+  aged 1000 .handed
+  aged 29
+  run "$SH" check
+  assert_output --partial 'nudge STALLED: a'
+  refute_output --partial 'unhandled:'
+  run grep -c unhandled "$HOME/pages"
+  refute_output 1
+  aged 31
+  run "$SH" check
+  assert_output --partial 'unhandled: nudge STALLED: a'
+  assert_equal "$(grep -c unhandled "$HOME/pages")" 1
 }
 
 @test "check prints the skill and section under each due line; the prompt gives the path to read" {
@@ -347,6 +370,13 @@ aged() {
   run "$SH" run
   assert_success
   assert_equal "$(starts)" 1
+  # A registry that cannot be read (a sessions path linked to itself) does not make the pass gone.
+  mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
+  run "$SH" run
+  assert_success
+  assert_output --partial "pass ${id:0:8} is mid-sweep (unknown, 0m)"
+  assert_equal "$(starts)" 1
+  rm "$HOME/.claude-x/sessions"
   # Negative control: past the working limit it is closed STALLED and replaced.
   aged 31
   run "$SH" run
@@ -356,7 +386,7 @@ aged() {
   [ "$new" != "$id" ]
   assert_equal "$(outcome)" STALLED
   assert_output --partial "STALLED pass ${id:0:8}: 1 due, 31m, still waiting, replaced"
-  grep -qP "\t$id\tSTALLED\tpass ${id:0:8}: 1 due, 31m, still waiting, replaced\t" "$FLEET_SHEPHERD_DIR/passes.tsv" ||
+  grep -qP "\t$id\tSTALLED\tpass ${id:0:8}: 1 due, 31m, still waiting, replaced\$" "$FLEET_SHEPHERD_DIR/passes.tsv" ||
     fail "$(cat "$FLEET_SHEPHERD_DIR/passes.tsv")"
   grep -qxF -- "report --name shepherd-test item=pass ${new:0:8}: tmux -L hub attach -t hub:shepherd" "$HOME/agentctl.calls"
 }
@@ -623,6 +653,22 @@ aged() {
   grep -qxF 'export MAX_CALLS_HOUR=8' "$FLEET_SHEPHERD_DIR/.pass.sh"
 }
 
+@test "the pass launcher carries the conf's MODEL, so agentctl-run in the pane starts the pass on it, every pass" {
+  doc "[$(row a STALLED false false)]"
+  MODEL=claude-opus-5-5 run "$SH" run
+  assert_success
+  assert_equal "$(grep '^export MODEL=' "$FLEET_SHEPHERD_DIR/.pass.sh")" 'export MODEL=claude-opus-5-5'
+  idle_pass; doc "[$(row b STALLED false false)]"
+  MODEL=claude-sonnet-5-5 run "$SH" run
+  assert_success
+  assert_equal "$(grep '^export MODEL=' "$FLEET_SHEPHERD_DIR/.pass.sh")" 'export MODEL=claude-sonnet-5-5'
+  # Negative control: a conf with no MODEL writes no export, never an empty one
+  idle_pass; doc "[$(row c STALLED false false)]"
+  MODEL='' run "$SH" run
+  assert_success
+  ! grep -q '^export MODEL=' "$FLEET_SHEPHERD_DIR/.pass.sh" || fail 'an empty MODEL was exported'
+}
+
 @test "the pass launcher carries the runner's live ssh agent, so a pass reaches a fleet worker whatever the hub session's environment holds" {
   doc "[$(row a STALLED false false)]"
   local sock="$BATS_TEST_TMPDIR/agent.sock"
@@ -638,6 +684,28 @@ aged() {
     [ -f "$FLEET_SHEPHERD_DIR/.pass.sh" ]
     ! grep -q 'SSH_AUTH_SOCK' "$FLEET_SHEPHERD_DIR/.pass.sh" || fail "a ${dead:-missing} agent was exported"
   done
+}
+
+@test "a pass runs agentctl-run under claude-telemetry.sh's environment, and without it where the file is not deployed" {
+  doc "[$(row a STALLED false false)]"
+  run "$SH" run
+  run tail -n 1 "$FLEET_SHEPHERD_DIR/.pass.sh"
+  assert_output --regexp '^exec agentctl-run '
+  mkdir -p "$HOME/.config/shared-hooks"
+  printf 'echo "$1" > "$HOME/telemetry.verb"; exec "${@:2}"\n' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
+  idle_pass; doc "[$(row b STALLED false false)]"
+  run "$SH" run
+  run tail -n 1 "$FLEET_SHEPHERD_DIR/.pass.sh"
+  assert_output --regexp '^exec bash .*/claude-telemetry\.sh exec agentctl-run '
+  prompt >/dev/null
+  assert_equal "$(cat "$HOME/telemetry.verb")" exec
+  assert_equal "$(grep -c 'holder=runner' "$HOME/run.env")" 1
+  # A file older than its verbs exits 0 having run nothing: the pass still starts, without it.
+  echo 'export A=1' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
+  idle_pass; doc "[$(row c STALLED false false)]"
+  run "$SH" run
+  run tail -n 1 "$FLEET_SHEPHERD_DIR/.pass.sh"
+  assert_output --regexp '^exec agentctl-run '
 }
 
 @test "a pass starts on the account claude-acct room names; with none it starts on the best one and pages once, at normal, naming it" {
@@ -754,7 +822,9 @@ aged() {
 }
 
 @test "log --rundown keeps each rundown as its own record and points at it from the log" {
-  export FLEET_SHEPHERD_NOW=1793732700 # 2026-11-03 19:05 UTC
+  export FLEET_SHEPHERD_NOW=1793732700 TZ=UTC # 2026-11-03 19:05 UTC
+  stub_bin agent-queue '[ "$1" = list ] || exit 1; [[ "$*" == *"--state active"* ]] || exit 0
+for p in 1 2; do echo "{\"slug\":\"ci-cleanup-p$p\",\"after\":\"ci-cleanup-p$((p - 1))\",\"state\":\"queued\",\"priority\":\"urgent\",\"from\":\"human\",\"queued\":\"2026-11-03T18:00:00Z\"}"; done'
   run "$SH" log --rundown "what is agent-48 doing" <<< "agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
   assert_success
   assert_output "$FLEET_SHEPHERD_DIR/rundowns/2026-11-03T1905Z.md"
@@ -768,7 +838,10 @@ aged() {
 
 ## Your requests
 
-- ci-cleanup, 1 of 3
+- ci-cleanup, 1 of 2, queued, no open PR, no ETA, waits on: a dispatch slot
+
+Finished since Mon 19:05:
+- nothing
 
 agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
   run cat "$FLEET_SHEPHERD_DIR/log.md"
@@ -777,7 +850,7 @@ agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
 }
 
 @test "log --rundown keeps the record and says so when the requests cannot be read" {
-  export STUB_BENCH_FAIL=1
+  stub_bin agent-queue 'exit 1'
   run "$SH" log --rundown "fleet" <<< "3 working."
   assert_success
   run cat "$output"
@@ -921,56 +994,6 @@ agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
   refute_line --settings
 }
 
-@test "canary lane: every CANARY_EVERY-th pass runs on CANARY_MODEL, and passes.tsv scores each pass's lane from the due lines" {
-  export MODEL=claude-opus-5-5 CANARY_MODEL=claude-sonnet-5-5 CANARY_EVERY=3
-  model_of() { grep -oP '^export MODEL=\K.*' "$FLEET_SHEPHERD_DIR/.pass.sh"; }
-  doc "[$(row a STALLED false false), $(row b STALLED false false)]"
-  run "$SH" run
-  assert_equal "$(model_of)" claude-opus-5-5
-  # the pass nudged a (gone now) and left b as it was (owed); a run the debounce holds in between
-  # prunes a from .handed, and the score still counts it, from the pass's own lane file
-  doc "[$(row b STALLED false false)]"
-  agent_conf_set shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 30
-  FLEET_SHEPHERD_URGENT_RE='^$' run "$SH" run
-  assert_output --partial 'none urgent'
-  refute_output --partial 'started pass'
-  run grep -c '^nudge STALLED: a' "$FLEET_SHEPHERD_DIR/.handed"
-  assert_output 0
-  agent_conf_set shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 0   # the debounce held that one run only
-  run "$SH" run  # a pass with no transcript is STALLED (exit 1); this test reads its lane, not its verdict
-  assert_equal "$(model_of)" claude-opus-5-5
-  assert_equal "$(cut -f5- "$FLEET_SHEPHERD_DIR/passes.tsv")" "$(printf 'claude-opus-5-5\t1\t0\t1\t0\t0\tnudge STALLED')"
-  # the third pass is the canary's; a nudge whose session is due an escalation now (only NEEDS escalates) did not move it
-  doc "[$(row c STALLED false false)]"
-  run "$SH" run
-  assert_equal "$(model_of)" claude-sonnet-5-5
-  doc "[$(row c NEEDS true false)]"
-  run "$SH" run
-  assert_output --partial 'escalate NEEDS: c r-c; then: fleet-sessions escalate c "f-c"'
-  assert_equal "$(model_of)" claude-opus-5-5
-  assert_equal "$(sed -n 3p "$FLEET_SHEPHERD_DIR/passes.tsv" | cut -f5-)" "$(printf 'claude-sonnet-5-5\t1\t1\t0\t0\t0\t-')"
-  # Negative control: no CANARY_MODEL, no canary
-  unset CANARY_MODEL
-  doc "[$(row d STALLED false false)]"
-  run "$SH" run; run "$SH" run
-  assert_equal "$(model_of)" claude-opus-5-5
-}
-
-@test "canary lane: a park the pass made counts wrong only when the pace line names that session exactly" {
-  export CLAUDE_ACCT_PARKED_DIR="$HOME/parked"; mkdir -p "$CLAUDE_ACCT_PARKED_DIR"
-  doc "[$(row a STALLED false false)]"
-  "$SH" run >/dev/null
-  local id; id="$(pass_id)"; live "$id" idle
-  aged 1
-  # while it ran it parked lab/q (named on a clear machine, once by session and once as <session>:%<pane> with its target) and p and hub:2 (named nowhere)
-  touch "$CLAUDE_ACCT_PARKED_DIR/q" "$CLAUDE_ACCT_PARKED_DIR/p" "$CLAUDE_ACCT_PARKED_DIR/hub:2"
-  printf "target=lab/q:1\n" > "$CLAUDE_ACCT_PARKED_DIR/z:%9"
-  doc "[$(jq -c '.bucket = "PARKED" | .target = "lab/q:1" | .pane = "%9"' <<<"$(row q DONE true true)"), $(row b STALLED false false)]"
-  run "$SH" run
-  assert_output --partial 'pace: parked lab/q:1 [%9] while the machine reads CLEAR'
-  assert_equal "$(grep -P "\t$id\t" "$FLEET_SHEPHERD_DIR/passes.tsv" | cut -f9,10)" "$(printf '2\t4')"
-}
-
 @test "a session line keeps its identity when the window renumbers: the pane id, not the index, keys it" {
   doc "[$(paned hub/demo:5 STALLED %7)]"
   run checked
@@ -1058,16 +1081,6 @@ nudge STALLED: hub/dotfiles:15 [%41] stalled'
   phases_doc
   run checked
   assert_failure 1
-}
-
-@test "canary lane: a nudge to a pane-tagged session that is due an escalation now still scores as survived" {
-  export MODEL=claude-opus-5-5 CANARY_MODEL=claude-sonnet-5-5 CANARY_EVERY=1
-  doc "[$(paned lab/c:3 STALLED %4)]"
-  run "$SH" run
-  doc "[$(paned lab/c:2 NEEDS %4 | jq -c '.nudged = true')]"
-  run "$SH" run
-  assert_output --partial 'escalate NEEDS: lab/c:2 [%4]'
-  assert_equal "$(sed -n 1p "$FLEET_SHEPHERD_DIR/passes.tsv" | cut -f5-)" "$(printf 'claude-sonnet-5-5\t1\t1\t0\t0\t0\t-')"
 }
 
 @test "a scored pass's measured cost is one calls.jsonl line under the runner's name, and the day budget over those lines holds the next pass" {

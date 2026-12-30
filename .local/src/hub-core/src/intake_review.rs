@@ -1,4 +1,4 @@
-//! The intake review (the Flow tab's inbox section, `agentctl intake-review`): one row per line
+//! The intake review (the Flow tab's inbox section, `kblab intake review`): one row per line
 //! waiting in the outbox and in each project's `## Inbox`, with where it came from, how long it has
 //! waited, why it still waits and the answer a triage dry run kept for it, composed from the readers
 //! that own each part and copying none of their data. The buttons beside it are rows of
@@ -82,6 +82,8 @@ const UNREAD_OWNER: &str = "agent";
 /// One waiting line.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Line {
+    #[serde(default)]
+    pub profile: String,
     /// `outbox` or the project whose `## Inbox` it waits in.
     pub from: String,
     /// The owner of the sheet a project's line waits on (`human` or `agent`), which `notes ptask`
@@ -237,7 +239,7 @@ fn board(
     r.lines = (b.inbox.lines.into_iter())
         .map(|l| {
             if let Some(p) = &l.project {
-                *waiting.entry((l.profile, p.clone())).or_default() += 1;
+                *waiting.entry((l.profile.clone(), p.clone())).or_default() += 1;
             }
             let from = l.project.unwrap_or_else(|| OUTBOX.to_string());
             let held = if off.contains(&from) {
@@ -249,6 +251,7 @@ fn board(
             };
             folds.push(agent_core::lines::fold_line(&l.text));
             Line {
+                profile: l.profile,
                 off: held.is_some(),
                 held: held.map(Shown::note),
                 from,
@@ -309,7 +312,7 @@ pub fn read(runner: &dyn Runner) -> Review {
     r
 }
 
-/// The review as `agentctl intake-review` prints it: a head line, then each line with its hash,
+/// The review as `kblab intake review` prints it: a head line, then each line with its hash,
 /// source and where it waits, and its kept answer under it.
 pub fn render(r: &Review) -> String {
     let kept = r.lines.iter().filter(|l| l.hash.is_some()).count();
@@ -470,6 +473,7 @@ mod tests {
     #[test]
     fn a_project_line_names_the_sheet_its_drop_takes_it_from() {
         let r = read(&fake(&all_readers(Ok(KEPT))));
+        assert_eq!(r.lines[3].profile, "home");
         let owners: Vec<Option<&str>> = r.lines.iter().map(|l| l.owner.as_deref()).collect();
         assert_eq!(
             owners,

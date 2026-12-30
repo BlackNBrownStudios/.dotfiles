@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# launch-ready.sh: the one reader of a harness's `ready` (harnesses.json). The risk is a readiness that reads
+# agent-ask launch-ready (agent-core launch_ready): the one reader of a harness's `ready` (harnesses.json). The risk is a readiness that reads
 # as "nothing to wait for" when the map merely failed to say, so the cases are the shapes that must say so:
 # a missing entry, a missing ready, an unknown signal, a none with no why, a text that is no object of strings,
 # an unreadable map. A start that gets rc 2 says it and does not wait; rc 0 with no text waits on nothing.
@@ -9,7 +9,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  source "$REPO_ROOT/.local/lib/launch-ready.sh"
+  launch_ready() { agent-ask launch-ready "$@"; }
   MAP="$BATS_TEST_TMPDIR/harnesses.json"
   jq -n '{harnesses: {
     claude: {ready: {signal: "pane-text", text: {bypassPermissions: "bypass permissions on", plan: "plan mode on"}}},

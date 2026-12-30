@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # schedules-sync, the exporter feed and the nightly: feed paging, direct reads, jobs, quarantine lanes and the night set.
 # One of the tests/unit/schedules_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 29 (estimated by test share of the old schedules_sync.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -22,7 +21,7 @@ n = sum(1 for l in open(a[a.index("--file") + 1]) if l.strip())
 print(json.dumps({"today": a[a.index("--today") + 1], "entries": n, "rows": [{"row": "ucp-1", "entries": n, "ends": "2025-11-10", "days_left": 4}]}))'
   blob o/game q2 'P.A.one  2025-11-10  ucp-1 leak
 P.A.two  2025-11-10  ucp-1 leak'
-  blob o/game q7 '{"night":[]}'
+  blob o/game q7 '{"core":[]}'
 }
 
 # The nightly 50 stored its summary and suite output in the home store; 51, newer, skipped (no summary).
@@ -616,6 +615,19 @@ repos/o/game/contents/config/ci?ref=main (conditional)'
   assert_output true
 }
 
+@test "quarantine: on a machine without the artifactStore's clone the lane has its report and no nightly read, with no error" {
+  game_files; quarantine_files; nightly_artifacts; nightly_runs
+  jq --arg c "$SANDBOX/no-clone" '.paths = {($c): "game"}' "$PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP"
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  refute_output --partial 'artifact store'
+  # no run is judged summary-less, so a later pass with the clone still reads them
+  run jq -c '.repos[0] | [.report.entries, .nightly, .no_summary, .error]' "$QUAR"
+  assert_output '[2,null,[],null]'
+  run cat "$SANDBOX/clone/store/calls"
+  assert_failure
+}
+
 @test "negative control: a nightly read that fails keeps the last good lane with the error, and the pass still exits 0" {
   game_files; quarantine_files; nightly_artifacts; nightly_runs
   TZ=UTC run "$SUBJECT"
@@ -751,9 +763,9 @@ blobs/q9'
   assert_output '[[],["o/empty","o/game"]]'
 }
 
-@test "night set: config/ci/nightly.json is kept on the repo's entry, an unchanged one is a 304, a missing one is asked again a day later" {
+@test "night set: config/ci/nightly.json (core, wide, extended) is kept on the repo's entry as night, wide, held, an unchanged one is a 304, a missing one is asked again a day later" {
   game_files; runs | page1
-  night_file n1 '{"_comment": "x", "night": {"test.yml": "Tests (all)"}, "wide": {"hd.yml": "HD (all)"}, "held": {"multi.yml": "Multi (all)"}}'
+  night_file n1 '{"_comment": "x", "core": {"test.yml": "Tests (all)"}, "wide": {"hd.yml": "HD (all)"}, "extended": {"multi.yml": "Multi (all)"}}'
   run "$SUBJECT"
   assert_success
   run jq -c '.repos | map([.repo, .night.night, .night.wide, .night.held, .night.sha, .night_absent])' "$STATE"
@@ -769,7 +781,7 @@ blobs/q9'
   assert_output '[{"test.yml":"Tests (all)"},"n1"]'
 
   # a moved sha is read again; a day on, o/empty is asked again and still has none
-  night_file n2 '{"night": {"test.yml": "Tests (all)", "soak.yml": "Soak (all)"}}'
+  night_file n2 '{"core": {"test.yml": "Tests (all)", "soak.yml": "Soak (all)"}}'
   : > "$GHD/calls"
   SCHEDULES_NOW=$((SCHEDULES_NOW + 86400)) run "$SUBJECT"
   assert_success
@@ -779,18 +791,9 @@ blobs/q9'
   assert_output 1
 }
 
-@test "night set: the core and extended tiers read as the state's night and held" {
-  game_files; runs | page1
-  night_file n1 '{"core": {"test.yml": "Tests (all)"}, "wide": {}, "extended": {"multi.yml": "Multi (all)"}}'
-  run "$SUBJECT"
-  assert_success
-  run jq -c '.repos[0].night | [.night, .wide, .held, .sha]' "$STATE"
-  assert_output '[{"test.yml":"Tests (all)"},{},{"multi.yml":"Multi (all)"},"n1"]'
-}
-
 @test "night set: a failed read of nightly.json keeps the last set with its error, and the repo's sync stays good" {
   game_files; runs | page1
-  night_file n1 '{"night": {"test.yml": "Tests (all)"}}'
+  night_file n1 '{"core": {"test.yml": "Tests (all)"}}'
   run "$SUBJECT"
   assert_success
   touch "$GHD/repos_o_game_contents_config_ci_nightly.json_ref_main.fail"

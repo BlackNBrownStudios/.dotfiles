@@ -180,21 +180,21 @@ fn is_id(id: &str) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
-fn decide(runner: &dyn Runner, verb: &str, id: &str) -> Result<String, String> {
+pub(crate) fn decision_argv(verb: &str, id: &str) -> Result<Vec<String>, String> {
     if !is_id(id) {
         return Err("bad proposal id".into());
     }
-    runner.run(&argv(&[CLI, verb, id]))
+    Ok(argv(&[CLI, verb, id]))
 }
 
 /// `agent-propose accept <id>`: runs the proposal's verb, then records the decision.
 pub fn accept(runner: &dyn Runner, id: &str) -> Result<String, String> {
-    decide(runner, "accept", id)
+    runner.run(&decision_argv("accept", id)?)
 }
 
 /// `agent-propose reject <id>`: records the decision; the verb never runs.
 pub fn reject(runner: &dyn Runner, id: &str) -> Result<String, String> {
-    decide(runner, "reject", id)
+    runner.run(&decision_argv("reject", id)?)
 }
 
 #[cfg(test)]

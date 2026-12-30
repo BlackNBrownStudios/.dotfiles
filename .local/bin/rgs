@@ -3,7 +3,7 @@
 #
 # When the hits are few (RGS_MAX_HITS, default 5 matching lines) it prints each with RGS_CONTEXT
 # (default 20) lines around it, numbered as `rg -n -C` prints them, so no second call slices the
-# file. When they are more it prints the numbered hit list (RGS_LIST_LINES, default 60 lines) and a
+# file. When they are more it prints the numbered hit list (at most 60 lines) and a
 # last line saying how many there were, the same list `rg -n` gives. Lines are cut at 300 columns.
 # A call that already asks for a shape (-l, -c, -o, --json, --files, -A, -B, -C, or a short flag
 # cluster holding one), or that reads piped stdin, runs as `rg -n` with its own arguments.
@@ -16,7 +16,7 @@ set -euo pipefail
 
 ctx=${RGS_CONTEXT:-20} # mechanism: the output shape of one call, which the caller sets per call
 max=${RGS_MAX_HITS:-5} # mechanism: the output shape of one call, which the caller sets per call
-list=${RGS_LIST_LINES:-60} # mechanism: the output shape of one call, which the caller sets per call
+list=60 # mechanism: the most file names a many-hit call lists
 cut=(--max-columns 300 --max-columns-preview)
 
 if [[ $# -eq 0 || $1 == -h || $1 == --help ]]; then
@@ -48,3 +48,4 @@ rc=0
 rg -n --with-filename "${cut[@]}" "$@" | awk -v n="$list" 'NR <= n' || rc=$?
 echo "rgs: $hits hits in $files files, over $max, so listed without context; narrow the pattern or path for their lines"
 exit "$rc"
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: sessions

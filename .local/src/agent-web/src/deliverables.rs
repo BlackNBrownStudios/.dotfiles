@@ -46,12 +46,10 @@ fn scoped(chains: &[hub_core::epics::Chain], scope: &str) -> Vec<hub_core::epics
 struct Shown<'a> {
     rows: Vec<&'a Deliverable>,
     verify: usize,
-    on_track: usize,
-    behind: usize,
     coverage: &'a hub_core::deliverables::Coverage,
     says: &'a hub_core::display::Shown,
     coverage_says: &'a hub_core::display::Shown,
-    legend: &'a str,
+    no_epic_says: &'a Option<hub_core::display::Shown>,
     table: Summary,
 }
 
@@ -62,12 +60,10 @@ fn shown(all: &Deliverables, q: &DeliverableQuery) -> serde_json::Value {
     serde_json::to_value(Shown {
         rows,
         verify: all.verify,
-        on_track: all.on_track,
-        behind: all.behind,
         coverage: &all.coverage,
         says: &all.says,
         coverage_says: &all.coverage_says,
-        legend: all.legend,
+        no_epic_says: &all.no_epic_says,
         table,
     })
     .unwrap_or_default()
@@ -78,11 +74,10 @@ pub async fn get(Query(q): Query<DeliverableQuery>) -> ApiResult<Json<serde_json
     let chains = crate::epics::chains()
         .await
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
-    let zone = *chrono::Local::now().offset();
     let all = if q.scope.is_empty() {
-        deliverables::build(&chains, zone)
+        deliverables::build(&chains)
     } else {
-        deliverables::build(&scoped(&chains, &q.scope), zone)
+        deliverables::build(&scoped(&chains, &q.scope))
     };
     Ok(Json(shown(&all, &q)))
 }
@@ -91,20 +86,20 @@ pub async fn get(Query(q): Query<DeliverableQuery>) -> ApiResult<Json<serde_json
 mod tests {
     use super::*;
 
-    fn d(project: &str, track: &str) -> Deliverable {
+    fn d(project: &str, step: &str) -> Deliverable {
         Deliverable {
             project: project.into(),
             profile: "personal".into(),
             id: format!("{project}-1"),
             title: hub_core::display::Shown::title("an epic"),
-            track: track.into(),
+            chain_step: step.into(),
             ..Default::default()
         }
     }
 
     fn all() -> Deliverables {
         Deliverables {
-            rows: vec![d("a", "behind"), d("b", "verify")],
+            rows: vec![d("a", "rows"), d("b", "landed")],
             says: hub_core::display::Shown::note("Deliverables (2 open)"),
             coverage_says: hub_core::display::Shown::note("Coverage: 1 linked / 2 open rows (50%)"),
             ..Default::default()
@@ -131,12 +126,12 @@ mod tests {
     #[test]
     fn the_view_keys_are_d_prefixed_so_the_project_list_keeps_the_plain_ones() {
         let uri: axum::http::Uri =
-            "/api/deliverables?dq=sys:ui&ds=behind&dsort=eta&ddir=asc&q=other"
+            "/api/deliverables?dq=sys:ui&ds=verify&dsort=left&ddir=asc&q=other"
                 .parse()
                 .unwrap();
         let Query(q) = Query::<DeliverableQuery>::try_from_uri(&uri).unwrap();
-        assert_eq!((q.q.as_str(), q.s.as_str()), ("sys:ui", "behind"));
-        assert_eq!((q.sort.as_str(), q.dir.as_str()), ("eta", "asc"));
+        assert_eq!((q.q.as_str(), q.s.as_str()), ("sys:ui", "verify"));
+        assert_eq!((q.sort.as_str(), q.dir.as_str()), ("left", "asc"));
     }
 
     #[test]

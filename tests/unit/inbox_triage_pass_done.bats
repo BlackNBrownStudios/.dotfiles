@@ -17,14 +17,14 @@ setup() {
 }
 
 @test "a backlog pass refused because its lane is off reports no outcome (ar-7203)" {
-  settings_runner_enabled() { printf no; }
+  stub_bin agent-core 'printf no'
   run pass_done "$EX_BUDGET" 0 'priority: tagged 0'
   assert_equal "$status" "$EX_BUDGET"
   [ ! -e "$LOG/proof" ] || fail "reported: $(cat "$LOG/proof")"
 }
 
 @test "a backlog pass stopped at its budget with its lane on still reports BLOCKED (negative control)" {
-  settings_runner_enabled() { printf yes; }
+  stub_bin agent-core 'printf yes'
   run pass_done "$EX_BUDGET" 0 'priority: tagged 0'
   assert_equal "$status" "$EX_BUDGET"
   assert_equal "$(cat "$LOG/proof")" "$NAME BLOCKED budget: priority: tagged 0"
@@ -36,7 +36,7 @@ setup() {
 }
 
 @test "rows done before the lane was switched off mid-pass still report WORKED" {
-  settings_runner_enabled() { printf no; }
+  stub_bin agent-core 'printf no'
   run pass_done "$EX_BUDGET" 40 'priority: tagged 40'
   assert_equal "$status" "$EX_BUDGET"
   assert_equal "$(cat "$LOG/proof")" "$NAME WORKED priority: tagged 40"

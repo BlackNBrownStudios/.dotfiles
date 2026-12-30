@@ -1,10 +1,11 @@
 //! The rows an item takes besides its own (`takes:`), and how its board rows record its state: a
 //! `--takes` value resolved to open rows, an add's takes checked against the items that already
 //! work them, `notes ptask run|start` on its row and each taken one (mark_row), and the shape
-//! signature of a row (shape_sig). Also slugify, the slug an add derives from a title. The ops that
-//! call them are in takesops.rs; lib/core.sh and settle.sh keep one-line wrappers.
+//! signature of a row (shape_sig). Also slugify, the slug an add derives from a title. The native
+//! verbs call them in process (addrun.rs, moveverbs.rs, setlink.rs).
 
 use super::hold;
+use super::planscan;
 use super::story::{self, Notes};
 use crate::json::{self, Value};
 
@@ -84,19 +85,24 @@ pub struct Resolved {
 /// takes_resolve: each word of `ids` as the one open or started row of that id on a board
 /// (`<board>:<id>`, or a bare `<code>-<N>` on whichever board holds it). A word that names no such row,
 /// or two, is a refusal; `lenient` leaves it out instead and counts only an open row, not one already
-/// started: a plan phase's rows that a landing closed or someone works.
+/// started: a plan phase's rows that a landing closed or someone works. It counts a row in Waiting too,
+/// whose gates then hold the item (gate::Taken) and which its landing closes, but not one another phase
+/// left on the board runs on (planscan::is_taken, ar-11151).
 pub fn takes_resolve(n: &dyn Notes, ids: &str, lenient: bool) -> Resolved {
     let mut r = Resolved::default();
     if !n.present() {
         r.err = Some("--takes: no notes on PATH".into());
         return r;
     }
-    let (rc, out) = story::call(n, "", &["board", "--json"]);
-    if rc != 0 || out.is_empty() {
+    let feed = if lenient {
+        story::board_waiting(n)
+    } else {
+        story::board_all(n)
+    };
+    let Some(feed) = feed else {
         r.err = Some("--takes: notes board --json failed, so no row is known".into());
         return r;
-    }
-    let feed = json::parse(&out).unwrap_or(Value::Null);
+    };
     for id in word_list(ids) {
         let id = id.to_lowercase();
         if !row_word(&id) {
@@ -113,7 +119,7 @@ pub fn takes_resolve(n: &dyn Notes, ids: &str, lenient: bool) -> Resolved {
             .filter(|row| {
                 row.at("id").as_str() == Some(k)
                     && match row.at("state").as_str() {
-                        Some("open") => true,
+                        Some("open") => !(lenient && planscan::is_taken(row)),
                         Some("doing") => !lenient,
                         _ => false,
                     }
@@ -291,14 +297,20 @@ pub fn mark_row(n: &dyn Notes, f: &str, verb: &str) -> Vec<String> {
     warn
 }
 
-/// The text of a row with its tags dropped but `#size/`, as jq's `gsub("(^|\\s)#(?!size/)\\S+"; "")`
-/// cut each (a tag at the start, or one whitespace char and the tag after it), then runs of whitespace
-/// one space and the ends trimmed.
+/// The tags a row keeps in shape_sig: the ones a shaper writes that change how dispatch judges the
+/// row (fleet-dispatch policy.md), so a shaping fix that is only such a tag reads as a reshape
+/// (ar-10107). Gate tags (`#after/`, `#at/`, `#ask/`, `#hold/`) stay out: fleet code adds and clears
+/// them while an item runs, and a shaper that gates a row returns it with `--gate`, which checks the gate
+/// is pending and skips this check (ar-10257 asked to keep them; that would be a second, unchecked path).
+const SHAPE_TAGS: [&str; 3] = ["size/", "needs/", "tier/"];
+
+/// The text of a row with its tags dropped but SHAPE_TAGS: each tag at the start, or one whitespace
+/// char and the tag after it, is cut, then runs of whitespace go to one space and the ends are trimmed.
 fn shape_words(text: &str) -> String {
     // The end of the tag whose `#` is at `at`, when one is there.
     let tag_end = |at: usize| -> Option<usize> {
         let r = text.get(at..)?.strip_prefix('#')?;
-        if r.starts_with("size/") {
+        if SHAPE_TAGS.iter().any(|t| r.starts_with(t)) {
             return None;
         }
         let end = r.find(char::is_whitespace).unwrap_or(r.len());
@@ -345,7 +357,7 @@ pub fn shape_text(row: &Value) -> Option<String> {
     Some(lines.join("\n").trim_end_matches('\n').to_string())
 }
 
-/// shape_row_sig: the first 12 hex digits of the SHA-1 of how the open row `project`:`key` reads for
+/// shape_sig: the first 12 hex digits of the SHA-1 of how the open row `project`:`key` reads for
 /// shaping. None when notes does not find it open.
 pub fn shape_sig(n: &dyn Notes, project: &str, key: &str) -> Option<String> {
     let feed = story::board_feed(n, key)?;
@@ -435,6 +447,21 @@ mod tests {
                 err: None
             }
         );
+        // a row held in Waiting is a phase's to take, and no row an explicit --takes can name
+        let held = r#"{"rows":[],"waiting":[{"id":"ar-7","state":"open","project":"ar"}]}"#;
+        let n = Fake::new(&[
+            ("board --json --waiting", 0, held),
+            ("board --json", 0, FEED),
+        ]);
+        assert_eq!(takes_resolve(&n, "ar-7", true).rows, ["ar:ar-7"]);
+        assert!(takes_resolve(&n, "ar-7", false).err.is_some());
+        // NEGATIVE CONTROL: a row a phase on the board runs on is no other phase's to close
+        let held = held.replace(
+            r#""project":"ar"}"#,
+            r#""project":"ar","details":["taken by a plan phase, which runs on this row:"]}"#,
+        );
+        let n = Fake::new(&[("board --json --waiting", 0, held.as_str())]);
+        assert_eq!(takes_resolve(&n, "ar-7", true).rows, [""; 0]);
         // NEGATIVE CONTROL: a failed board read knows no row
         let n = Fake::new(&[("board --json", 1, "")]);
         assert_eq!(
@@ -513,7 +540,7 @@ mod tests {
     }
 
     #[test]
-    fn shape_words_drop_tags_but_size_and_squeeze_space() {
+    fn shape_words_drop_tags_but_shape_tags_and_squeeze_space() {
         assert_eq!(
             shape_words("#a fix  the #b hub #size/m #c"),
             "fix the hub #size/m"
@@ -521,6 +548,46 @@ mod tests {
         assert_eq!(shape_words("  x\t#t\ty  "), "x y");
         assert_eq!(shape_words("a#b c # d"), "a#b c # d");
         assert_eq!(shape_words(""), "");
+        assert_eq!(
+            shape_words("#a fix #needs/cluster #tier/2 #after/ar-9 #at/2026-12-20/0900 #hold/gpu #ask/abc #why/x"),
+            "fix #needs/cluster #tier/2"
+        );
+        // NEGATIVE CONTROL: a tag that only starts like a kept one is dropped
+        assert_eq!(shape_words("fix #sizes/x #needsmore #tiering"), "fix");
+    }
+
+    #[test]
+    fn shape_sig_changes_when_shaping_only_adds_a_needs_tag() {
+        // pmp-508: tagging #needs/cluster was the whole shaping fix, and return refused it as unchanged.
+        let feed = |text: &str| {
+            format!(r#"{{"rows":[{{"project":"ar","id":"ar-1","state":"open","text":"{text}"}}]}}"#)
+        };
+        let sig = |text: &str| {
+            let f = feed(text);
+            shape_sig(
+                &Fake::new(&[("board --json --id ar-1", 0, f.as_str())]),
+                "ar",
+                "ar-1",
+            )
+        };
+        let was = sig("Fix the hub #size/s #why/x");
+        assert!(was.is_some());
+        assert_ne!(sig("Fix the hub #size/s #why/x #needs/cluster"), was);
+        assert_ne!(sig("Fix the hub #size/s #why/x #tier/2"), was);
+        // NEGATIVE CONTROL: a gate tag fleet code moves, or one dispatch does not judge by, leaves it
+        for gate in [
+            "#after/ar-9",
+            "#at/2026-12-20/0900",
+            "#hold/gpu",
+            "#ask/abc",
+        ] {
+            assert_eq!(
+                sig(&format!("Fix the hub #size/s #why/x {gate}")),
+                was,
+                "{gate}"
+            );
+        }
+        assert_eq!(sig("Fix the hub #size/s #why/x #area/hub"), was);
     }
 
     #[test]

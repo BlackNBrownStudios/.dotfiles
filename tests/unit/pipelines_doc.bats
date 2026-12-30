@@ -57,7 +57,7 @@ doc_units() {
 }
 
 # Out-of-band model call sites, through the one scan and allowlist `fleet-bench ledger --check`
-# holds CI to (launches_unlisted), over both repos.
+# holds CI to (launches.rs `unlisted`), over both repos.
 @test "every model call outside agentctl-run has a row, and every row is still one" {
   local d=() r
   for r in "$PUB" "$PRIV"; do d+=("$r/.local" "$r/.config" "$r/.claude/skills"); done   # the roots ledger.yml scans

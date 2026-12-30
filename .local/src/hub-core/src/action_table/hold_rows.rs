@@ -9,21 +9,9 @@ pub(super) fn rows() -> [Def; 4] {
     [batch_take(), hold_set(), hold_release(), budget_raise()]
 }
 
-pub(super) const HOURS: Param = Param {
-    name: "hours",
-    kind: Kind::Word,
-    required: true,
-};
-pub(super) const REASON: Param = Param {
-    name: "reason",
-    kind: Kind::Text,
-    required: false,
-};
-const USD: Param = Param {
-    name: "usd",
-    kind: Kind::Number,
-    required: true,
-};
+pub(super) const HOURS: Param = req("hours", Kind::Word);
+pub(super) const REASON: Param = opt("reason", Kind::Text);
+const USD: Param = req("usd", Kind::Number);
 
 /// The `agent-ask batch --take` the briefing offers: each pending ask of the day's batch answered
 /// with its recommendation, as the one reply the human gives.
@@ -78,7 +66,7 @@ fn hold_set() -> Def {
             let req = HoldReq {
                 resource: a["target"].clone(),
                 hours,
-                reason_text: a.get("reason").cloned().unwrap_or_default(),
+                reason_text: arg(a, "reason"),
                 ..HoldReq::default()
             };
             Ok(vec![Step {

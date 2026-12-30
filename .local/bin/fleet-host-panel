@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# fleet-host-panel <worker> - that worker's panel rows, one JSON object a line, through the one ssh
+# path (fleet_host_panel, .local/lib/fleet-hosts.sh), and exit with its code: 0, 3 for a read with a
+# gap (its rows still print), 124 past _FH_PANEL_SECS, 255 when the worker does not answer, any other
+# its agent-panel's failure. For callers that are not bash: fleet-sessions' pass (src/sessions/collect/remote.rs)
+# starts one per peer.
+#
+# fleet-host-panel --row <session id> - the one row of that session on whichever worker it is live, as
+# fleet_panel_row prints it (`host` in the row); nothing, and exit 0, when none has it. agent-ask reads
+# where to type an answer with it.
+set -uo pipefail
+HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+# shellcheck source=../lib/fleet-hosts.sh
+. "${FLEET_HOSTS_LIB:-$HERE/../lib/fleet-hosts.sh}"
+
+case "${1:-}:$#" in
+  --row:2) fleet_panel_row "$2" ;;
+  [!-]*:1) fleet_host_panel "$1" ;;
+  *) echo "usage: fleet-host-panel <worker> | --row <session id>" >&2; exit 2 ;;
+esac
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

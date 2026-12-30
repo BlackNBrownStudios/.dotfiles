@@ -23,12 +23,23 @@ description: >-
   host's link; the rust stage, cold-built under the notes job's 10-minute guard, never finished
   to seed itself; ar-5740).
 inputs:
+  week:
+    description: >-
+      The run's ISO week (%G-W%V), read once by the tests.yml image job and passed to every consumer
+      (needs.image.outputs.week), so a run that crosses Monday 00:00 UTC loads the tag the seed job
+      checked. Required: the action never reads the clock for it.
+    required: true
   seed:
     description: 'true: make sure the registry holds the image (build and push on a miss), load nothing'
     default: 'false'
   tmux:
     description: TMUX_REF for the image; empty is tests/docker.sh's default
     default: ''
+  path:
+    description: >-
+      The tree whose tests/docker.sh names and builds the image: '.' (the checkout) by default, the
+      merge base's copy for fail-before's base image (tests.yml, ar-11846)
+    default: '.'
   registry:
     description: host:port of the LAN registry (tests.yml passes vars.CI_REGISTRY); empty turns the registry off
     default: ''
@@ -44,15 +55,21 @@ runs:
   steps:
     - id: tag
       shell: bash
+      working-directory: ${{ inputs.path }}
       env:
         TMUX_REF: ${{ inputs.tmux }}
         SEED: ${{ inputs.seed }}
+        WEEK: ${{ inputs.week }}
       # The week is in the key because the image also takes in what the hash cannot see: the
       # debian base tag and unpinned apt packages. A gate never tests an image over a week old.
       # A pool runner keeps its images between jobs, so one already present and built this week
       # skips the restore; an older one is replaced by this week's, as on a hosted runner.
       run: |
-        tag=$(tests/docker.sh --image) week=$(date -u +%G-W%V)
+        if [[ ! "$WEEK" =~ ^[0-9]{4}-W[0-9]{2}$ ]]; then
+          echo "::error::the week input is '$WEEK', not a %G-W%V week: the caller passes the image job's week"
+          exit 1
+        fi
+        tag=$(tests/docker.sh --image) week=$WEEK
         echo "tag=$tag" >> "$GITHUB_OUTPUT"
         echo "week=$week" >> "$GITHUB_OUTPUT"
         # A seed run asks the registry, whatever this daemon holds.
@@ -121,7 +138,7 @@ runs:
     # then pushes. A pool pod's load never reaches here: the reg step ended it.
     - id: cache
       if: steps.tag.outputs.present != 'true' && steps.reg.outputs.pulled != 'true' && inputs.seed != 'true'
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ${{ runner.temp }}/test-image.tar
         key: test-image-${{ steps.tag.outputs.tag }}-${{ steps.tag.outputs.week }}
@@ -141,6 +158,7 @@ runs:
     - id: build
       if: steps.tag.outputs.present != 'true' && steps.reg.outputs.pulled != 'true' && steps.cache.outputs.cache-hit != 'true' && (inputs.seed != 'true' || steps.reg.outputs.login == 'true')
       shell: bash
+      working-directory: ${{ inputs.path }}
       env:
         TMUX_REF: ${{ inputs.tmux }}
         TAG: ${{ steps.tag.outputs.tag }}
@@ -175,7 +193,7 @@ runs:
         TAG: ${{ steps.tag.outputs.tag }}
       run: docker save -o "$RUNNER_TEMP/test-image.tar" "$TAG"
     - if: steps.save.outcome == 'success'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ${{ runner.temp }}/test-image.tar
         key: test-image-${{ steps.tag.outputs.tag }}-${{ steps.tag.outputs.week }}

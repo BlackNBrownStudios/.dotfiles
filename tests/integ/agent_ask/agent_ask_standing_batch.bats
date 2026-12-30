@@ -2,7 +2,6 @@
 # agent-ask standing orders from precedent and the daily Decisions batch.
 # One file per ask at ~/.agent/asks/{project}/{id}.md, flat `key: value`; HOME is sandboxed, so ASKS_ROOT lands inside the test tmpdir.
 # The setup and helpers are in common.bash beside it.
-# shard-seconds: 7 (split from the old agent_ask.bats, pro rata to its lines; an estimate, never measured)
 
 load 'common'
 
@@ -24,7 +23,7 @@ seed_answered() {
   for n in 1 2; do seed_answered two approval "Open the door $n?" yes; done
   for n in yes no yes; do seed_answered mixed approval "Pick a door $n?" "$n"; done
   for n in 1 2 3; do seed_answered judged question "Merge PR $n?" yes judge; done
-  for n in 1 2 3; do seed_answered resumed approval "Send the post \"title $n\"?" yes human 'run: mkt answer x'; done
+  for n in 1 2 3; do seed_answered resumed approval "Send the post \"title $n\"?" yes human 'run: resume x'; done
   for n in 1 2 3; do seed_answered ordered approval "Rebase branch $n?" yes; done
   # ... another kind; answers older than STANDING_DAYS; a cancelled ask; long questions that differ only past 140 characters
   for n in 1 2 3; do seed_answered notice info "Read the notice $n?" yes; done
@@ -147,7 +146,7 @@ batch_ask() {
   printf '%s' "$id"
 }
 
-@test "batch lists only self, repo and fleet asks that are not audits: a levelled approval too" {
+@test "batch lists only self, repo and fleet asks that are not audits and take nothing away: a levelled approval too" {
   export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch"
   local a b c d
   a="$(batch_ask demo repo 'pick a?' yes)"
@@ -161,8 +160,15 @@ batch_ask() {
   f="$("$AGENT_ASK" post --project demo --kind approval 'approve f?')"
   g="$(batch_ask demo fleet 'audit g?' yes)"
   printf 'audit_of: %s\n' "$a" >> "$(ask_file "$g")"
+  local h i
+  h="$(batch_ask demo fleet 'cut h?' yes)"
+  printf 'judge_rule: takes-away\n' >> "$(ask_file "$h")"
+  i="$(batch_ask demo fleet 'host i?' yes)"
+  printf 'judge_rule: fleet-scope\n' >> "$(ask_file "$i")"
   run "$AGENT_ASK" batch
   assert_success
+  assert_output --partial "$i"
+  refute_output --partial "$h"
   assert_output --partial "$a"
   assert_output --partial "$d"
   refute_output --partial "$b"
@@ -228,6 +234,58 @@ batch_ask() {
   assert_success
   assert_equal "$("$AGENT_ASK" show "$a" | sed -n 's/^status: //p')" answered
   assert_equal "$("$AGENT_ASK" show "$b" | sed -n 's/^status: //p')" pending
+}
+
+@test "batch lists the oldest five pre-cutover unqueued plans with both verbs, and --take leaves them alone" {
+  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" PLAN_LEDGER="$BATS_TEST_TMPDIR/approved.jsonl"
+  local now n q; now=$(date +%s)
+  export PLAN_CUTOVER_EPOCH=$((now - 86400))
+  mkdir -p "$HOME/.claude/plans"
+  # the reads beside the board (the notes stub's): no session runs, and the queue holds one other item
+  printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/agent-ask"
+  printf '#!/bin/sh\n[ "$1" = list ] && echo %s\nexit 0\n' "'{\"slug\":\"other\",\"state\":\"queued\"}'" > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  # p0 is on the board already; p1 is the oldest that nothing carries; new.md is approved since the cutover and done.md has no open phase
+  printf '{"rows":[{"id":"ar-1","state":"open","raw":"- [ ] Phase 2 of the plan ~/.claude/plans/p0.md"}]}\n' > "$NOTES_FIXTURE/board.json"
+  for n in 3 1 6 0 2 5 4; do
+    printf '## Phases\n\n- [x] one\n- [ ] two\n' > "$HOME/.claude/plans/p$n.md"
+    jq -nc --arg p "$HOME/.claude/plans/p$n.md" --argjson e $((now - (20 - n) * 86400)) '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
+  done
+  printf '## Phases\n\n- [ ] one\n' > "$HOME/.claude/plans/new.md"
+  printf '## Phases\n\n- [-] one\n' > "$HOME/.claude/plans/done.md"
+  jq -nc --arg p "$HOME/.claude/plans/new.md" --argjson e "$now" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
+  jq -nc --arg p "$HOME/.claude/plans/done.md" --argjson e $((now - 25 * 86400)) '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
+  q="$(batch_ask demo repo 'pick q?' yes)"
+  run --separate-stderr "$AGENT_ASK" batch
+  assert_success
+  assert_equal "$(cut -f1 <<<"$output")" "$(printf '%s\n' "$q" plan plan plan plan plan)"
+  assert_equal "$(grep -o 'plans/[a-z0-9]*' <<<"$output")" "$(printf 'plans/%s\n' p1 p2 p3 p4 p5)"
+  assert_line --partial 'File this plan: kblab item plan ~/.claude/plans/p1.md --project game (or drop it: mark its phases - [-]; 19d).'
+  run "$AGENT_ASK" batch --take
+  assert_success
+  assert_equal "$("$AGENT_ASK" show "$q" | sed -n 's/^status: //p')" answered
+  assert_equal "$(grep -c -- '- \[ \] two' "$HOME/.claude/plans/p1.md")" 1
+  # the control: a ledger that cannot be read is said, never a day with no plans
+  printf 'not json\n' > "$PLAN_LEDGER"; rm "$AGENT_ASK_BATCH"
+  run --separate-stderr "$AGENT_ASK" batch
+  assert_success
+  assert_line --partial 'The unqueued plans could not be read'
+}
+
+@test "batch --take leaves an ask judged takes-away after the batch was cut" {
+  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch"
+  local cut other
+  cut="$(batch_ask demo fleet 'cut the slots?' yes)"
+  other="$(batch_ask demo fleet 'rerun it?' yes)"
+  run "$AGENT_ASK" batch
+  assert_output --partial "$cut"
+  printf 'judge_rule: takes-away\n' >> "$(ask_file "$cut")"
+  run "$AGENT_ASK" batch --take
+  assert_success
+  assert_output --partial "$cut left the batch"
+  assert_equal "$("$AGENT_ASK" show "$cut" | sed -n 's/^status: //p')" pending
+  # negative control: the ask beside it is taken
+  assert_equal "$("$AGENT_ASK" show "$other" | sed -n 's/^status: //p')" answered
 }
 
 @test "batch refuses an unknown argument" {

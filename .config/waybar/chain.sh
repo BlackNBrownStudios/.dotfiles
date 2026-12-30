@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
 # Waybar module: one stage of the work chain, custom/chain-<state> (plan jsut-vectorized-crown P3).
-# They sit after the heart, Needs and Projects, in flow.json order, each its flow.json chip icon:
+# They sit after the heart, Needs and Projects, in pipeline order, each its pipeline chip icon:
 #   <mail> 1.4k | <list> 49 | <robot> 27 x2 | CI r:7 q:3 | <check> 10 (the board is on Projects, CI is ci_runners.sh)
 # It lays out one node of `hub bar --json` .chain (hub-core chain.rs), which the fleet lease
 # holder's agent-mqtt-publish sends retained as agents/<host>/summary/bar, and counts nothing
 # (dashboards.md rule 8): the count, its sub-count, its tone, why and the dropdown rows are hub-core's.
 # Bar: the node's chip word in the label colour and its count, amber past its age bound, red when
-# stopped or unread, plain otherwise; a count over 999 is shortened (1.4k), and a sub-count of
+# stopped or unread, blue when held on purpose, plain otherwise; a count over 999 is shortened (1.4k), and a sub-count of
 # stuck runs shows as xN. A count hub-core could not read is `-`, never 0. No document, or one
-# older than STALE_SECS, reads `?` in amber with why (rule 6). The broker read is retained.sh's.
+# older than BAR_STALE_SECS (retained.sh), reads `?` in amber with why (rule 6). The broker read is retained.sh's.
 # Hover: the stage and its count, why when not ok, the node's summary lines (the Running node's one
 # line per machine, from hub-core's `.hosts` figures), the node's rows (worst first, at most 8, then
 # +N more) with its list as a column table under hub-core's head, and what hub-core could not read.
 #
-# Usage: chain.sh <state>    a flow.json state id with a chip (inbox queued running done). The
+# Usage: chain.sh <state>    a pipeline state id with a chip (inbox queued running done). The
 #                          bar has no review chip: a PR is its session's (the sessions PR column), and
 #                          the CI place is custom/ci, the runner view (ci_runners.sh).
 #
-# Env: AGENT_MQTT_HOST/AGENT_MQTT_PORT (else ~/.config/agent-mqtt.env), AGENT_FLOW_FILE (the chip
-# word when no document came), CHAIN_CACHE, CHAIN_NOW, COMMS_CHANNELS.
+# Env: AGENT_MQTT_HOST/AGENT_MQTT_PORT (else ~/.config/agent-mqtt.env), AGENT_FACTORY_DIR (the factory
+# definition whose pipeline gives the chip word when no document came), CHAIN_CACHE, CHAIN_NOW, COMMS_CHANNELS.
 
 set -u
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
@@ -28,18 +28,6 @@ here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 . "$here/retained.sh"
 
 key="${1:?usage: chain.sh <state>}"
-now="${CHAIN_NOW:-$EPOCHSECONDS}"
-
-# The lease holder sends summary/bar every minute (agent-mqtt-bar.timer, `agent-mqtt-publish --bar`), so
-# three missed sends is a stopped publisher, not a slow one. needs.sh and projects.sh keep retained.sh's
-# longer bound: their documents come on the 5-minute --full run.
-STALE_SECS=180
-# The chain chips tick together: the first takes the broker read under the lock and the rest take its
-# copy while it is this young, so a tick is one read, not one per chip.
-SHARE_SECS=10
-# A chip waits this long for another chip's read before it reads on its own.
-LOCK_SECS=5
-CACHE="${CHAIN_CACHE:-${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/waybar-chain.$UID}"
 
 # The hover's caps: the comms-lint bar channel's max_lines and max_line (comms-standard rule 12),
 # the shipped numbers when channels.toml cannot be read.
@@ -53,33 +41,11 @@ done < <(sed -n '/^\[channel\.bar\]/,/^\[/{/^max_line/p}' \
   "${COMMS_CHANNELS:-$here/../comms-lint/channels.toml}" 2>/dev/null)
 LINES="${LINES:-45}" WIDTH="${WIDTH:-120}"
 
-# broker_read: "ok <as_of>" then the newest retained summary/bar document, or "no <why>" (retained.sh:
-# the newest as_of wins over a former lease holder's copy, and one past STALE_SECS is a why).
-broker_read() {
-  RETAINED_STALE_SECS=$STALE_SECS RETAINED_NOW=$now
-  if retained_newest bar '.as_of | type == "number"' summary/bar; then
-    printf 'ok %s\n%s\n' "$RETAINED_AS_OF" "$(jq -c .doc <<< "$RETAINED")"
-  else
-    printf 'no %s\n' "$RETAINED_WHY"
-  fi
-}
-
-# The shared copy: a young one is read as it is (mv replaces it whole); an old one is re-read under
-# the lock, so the chips that start with this one wait for its read and take it.
-fresh() { ((EPOCHSECONDS - $(stat -c %Y "$CACHE" 2>/dev/null || echo 0) <= SHARE_SECS)); }
-if ! fresh; then
-  exec 9>"$CACHE.lock"
-  flock -w "$LOCK_SECS" 9 || true
-  fresh || { broker_read > "$CACHE.tmp.$$"; mv -f "$CACHE.tmp.$$" "$CACHE"; }
-  exec 9>&-
-fi
-{ read -r status at; IFS= read -rd '' doc; } < "$CACHE"
-
 # The chip word with no document: the registry's, else the state id.
 word() {
   local w
-  w="$(jq -r --arg k "$key" '.states[]? | select(.id == $k) | .chip // empty' \
-    "${AGENT_FLOW_FILE:-$HOME/.config/agentctl/flow.json}" 2>/dev/null)"
+  w="$(kblab factory show --json 2>/dev/null |
+    jq -r --arg k "$key" '.definition.pipeline.states[]? | select(.id == $k) | .chip // empty' 2>/dev/null)"
   printf '%s' "${w:-$key}"
 }
 # not_read <why>: the chip as `<word> ?` in amber, the hover why (pango.sh waybar_unknown exits 0).
@@ -88,8 +54,7 @@ not_read() {
   w="$(pango_esc "$(word)")"
   waybar_unknown "$w" "<b>$w</b>  not read:" "$1"
 }
-# On a failed read the line after the status is the why.
-[ "${status:-}" = ok ] || not_read "${at:-cannot read the shared copy $CACHE}"
+retained_bar || not_read "$RETAINED_WHY"
 
 # The node and what is around it, a line each on the unit separator (it is not IFS whitespace, so
 # an empty field keeps its place): node, sum, row, err.
@@ -127,10 +92,15 @@ while IFS=$'\x1f' read -r kind a b c d e f g; do
     err) errs+=("$a") ;;
   esac
 # bounded: a numeric setting
-done < <(jq -r --arg k "$key" --argjson w "$WIDTH" "$JQ" <<< "$doc")
+done < <(jq -r --arg k "$key" --argjson w "$WIDTH" "$JQ" <<< "$BAR_DOC")
 [ -n "$node" ] || not_read "summary/bar has no $key node in .chain${errs[0]:+: ${errs[0]}}"
 
+# hue: the count's and the why's colour, empty for plain. Neutral is a stage held on purpose: off,
+# not broken, in the fleet chip's paused blue.
 case "$tone" in warn) lv=1 ;; bad) lv=2 ;; *) lv=0 ;; esac
+hue=''
+((lv > 0)) && hue="${LEVEL_COLOUR[$lv]}"
+[ "$tone" = neutral ] && hue="$C_PAUSED"
 # The count as drawn: - when unread, 1.4k past 999 (a shorter number, not a new one).
 count="${count:--}" n="$count"
 if [[ "$n" =~ ^[0-9]+$ ]]; then
@@ -138,11 +108,11 @@ if [[ "$n" =~ ^[0-9]+$ ]]; then
 fi
 [[ "$sub" =~ ^([0-9]+)\ stuck$ ]] && n+=" x${BASH_REMATCH[1]}"
 shown="$(pango_esc "$n")"
-((lv > 0)) && shown="$(paint "${LEVEL_COLOUR[$lv]}" "$shown")"
+[ -n "$hue" ] && shown="$(paint "$hue" "$shown")"
 text="$(paint "$(label_colour)" "$(pango_esc "$chip")") $shown"
 
 tip="<b>$(pango_esc "${label^}")</b>  $(pango_esc "$count")${sub:+, $(pango_esc "$sub")}"
-((lv > 0)) && [ -n "$why" ] && tip+=$'\n'"$(paint "${LEVEL_COLOUR[$lv]}" "$(pango_esc "${why^}.")")"
+[ -n "$hue" ] && [ -n "$why" ] && tip+=$'\n'"$(paint "$hue" "$(pango_esc "${why^}.")")"
 # The summary and the rows, as many as the channel's line cap leaves: the hover is the head's lines,
 # a blank and the summary lines, a blank, the rows, +N more (both kinds cut) and the errors. A stale document never
 # gets here (not_read above), so no as-of line.

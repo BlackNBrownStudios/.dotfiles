@@ -45,9 +45,9 @@ mod ids;
 mod open_of;
 pub use ids::*;
 use open_of::open_parents;
-// The open rows aimed past the open version: the feed's `later`, with --later.
+// The open rows off the open version's board: the feed's `later` (--later) and `waiting` (--waiting).
 mod later;
-use later::later_rows;
+use later::{off_board, waits};
 // Which rows Today counts, and the test that pins it to the hub's AGENTS chip.
 mod agent_board;
 // Running (`run:`) vs queued: the split of the totals' `doing`.
@@ -179,19 +179,18 @@ pub(crate) fn agent_tiers(p: &config::Profile) -> String {
     totals_tiers(&totals_of(&rows, &projects))
 }
 
-/// One line per agent board (project) that holds more than `max` open `#urgent` rows (a board
-/// holding more has no urgent left), or any older than `max_age_days` days (not being treated as
-/// urgent) by its created tag, else its `since:` marker. The two bars are `kpi.urgent_per_board_max`
-/// and `kpi.stale_urgent_d_max` in the settings registry (`config::urgent_bars`), not constants here
-/// (a row with neither has no age and is not counted old). An epic is not counted: its priority
+/// More open `#urgent` rows than this on one agent board, and urgent says nothing about what
+/// starts first.
+pub(crate) const URGENT_PER_BOARD: usize = 5; // mechanism: what the word urgent means to `notes doctor`, no operator choice
+/// An `#urgent` row open for more days than this is not being treated as urgent.
+pub(crate) const URGENT_AGE_DAYS: i64 = 3; // mechanism: urgent is work for now, so days old is a mislabel, no operator choice
+
+/// One line per agent board (project) that holds more than `URGENT_PER_BOARD` open `#urgent` rows,
+/// or any older than `URGENT_AGE_DAYS` by its created tag, else its `since:` marker (a row with
+/// neither has no age and is not counted old). An epic is not counted: its priority
 /// is derived from its children, which are counted themselves. Ordered by project name; empty
 /// when every board is clear.
-fn urgent_findings(
-    rows: &[FeedRow],
-    today: chrono::NaiveDate,
-    max: usize,
-    max_age_days: i64,
-) -> Vec<String> {
+fn urgent_findings(rows: &[FeedRow], today: chrono::NaiveDate) -> Vec<String> {
     let mut by_board: std::collections::BTreeMap<&str, (usize, usize)> = Default::default();
     for r in rows {
         if r.owner != Some("agent")
@@ -205,7 +204,7 @@ fn urgent_findings(
             .since
             .as_deref()
             .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
-            .is_some_and(|d| (today - d).num_days() > max_age_days);
+            .is_some_and(|d| (today - d).num_days() > URGENT_AGE_DAYS);
         let e = by_board
             .entry(r.project.as_deref().unwrap_or("?"))
             .or_default();
@@ -214,17 +213,13 @@ fn urgent_findings(
     }
     by_board
         .into_iter()
-        .filter(|(_, (n, old))| *n > max || *old > 0)
-        .map(|(name, (n, old))| format!("{name} {n} urgent ({old} older than {max_age_days}d)"))
+        .filter(|(_, (n, old))| *n > URGENT_PER_BOARD || *old > 0)
+        .map(|(name, (n, old))| format!("{name} {n} urgent ({old} older than {URGENT_AGE_DAYS}d)"))
         .collect()
 }
 
 /// [`urgent_findings`] over every project of `p`, for `notes doctor`.
-pub(crate) fn agent_urgent_findings(
-    p: &config::Profile,
-    max: usize,
-    max_age_days: i64,
-) -> Vec<String> {
+pub(crate) fn agent_urgent_findings(p: &config::Profile) -> Vec<String> {
     let today = chrono::Local::now().date_naive();
     let mut rows = Vec::new();
     for (name, summary) in daily::discover_project_dirs(p) {
@@ -233,7 +228,7 @@ pub(crate) fn agent_urgent_findings(
         };
         rows.extend(feed_for_dir(&p.name, &name, dir, today).1);
     }
-    urgent_findings(&rows, today, max, max_age_days)
+    urgent_findings(&rows, today)
 }
 
 /// One project's rendered block, or `None` when it has no task sheet.
@@ -336,37 +331,10 @@ pub fn write(log: &Logger) -> Result<Option<PathBuf>> {
     let human = board_path(&active);
     if let Some(p) = agent_board_path(&active) {
         write_one(log, &p, Lane::Agent)?;
-        retire_ai_board(log, &p);
     }
     match human {
         Some(p) => write_one(log, &p, Lane::Human).map(Some),
         None => Ok(None),
-    }
-}
-
-/// Delete the pre-rename `ai-board.md` once `agent-board.md` has been written in its place.
-///
-/// Without this the vault keeps a second board that nothing regenerates and nothing links: a
-/// stale copy of the agent lane, frozen at whatever the last old binary wrote, indistinguishable
-/// at a glance from the live one. That is the drift this whole layout exists to avoid.
-///
-/// Guarded on the `id: ai-board` line so it can only ever remove a file THIS code generated.
-/// A best-effort cleanup, never fatal: a board that wrote fine must not fail the run (and
-/// `notes today` calls this) because an old sibling could not be unlinked.
-fn retire_ai_board(log: &Logger, agent_board: &std::path::Path) {
-    let legacy = agent_board.with_file_name("ai-board.md");
-    let Ok(content) = fs::read_to_string(&legacy) else {
-        return;
-    };
-    if !content.lines().any(|l| l.trim() == "id: ai-board") {
-        return;
-    }
-    match fs::remove_file(&legacy) {
-        Ok(()) => log.info("board", &format!("retired {}", legacy.display())),
-        Err(e) => log.info(
-            "board",
-            &format!("could not retire {}: {e}", legacy.display()),
-        ),
     }
 }
 
@@ -528,8 +496,10 @@ struct FeedRow {
     held_until: Option<String>,
     /// An open row dispatch will not take and nobody is working: the human's `#hold/row-<id>` is on
     /// it ([`crate::dispatch_hold`]). Never a started row.
-    /// Neither the AGENTS chip nor its count lists it, since it cannot move.
     parked: bool,
+    /// Where dispatch has the row on the agent board and why ([`agent_board::sort`]). `None` on a
+    /// row off that board, and on an open one while dispatch's record cannot be read.
+    group: Option<agent_core::board_count::RowGroup>,
     /// `<!-- id:<code>-<n> -->`: the row's stable id, which every `ptask` verb takes as a query.
     id: Option<String>,
     /// The `type(area):` prefix split out; `None` on a row without a well-formed one.
@@ -625,8 +595,9 @@ struct FeedProject {
 
 /// The board's one count ([`Totals`], agent-core's, which hub-core reads), counted here: every
 /// open task (open or doing) on the project sheets of every profile, never an epic, a
-/// Focus or a closed row, nor a held or parked one ([`FeedRow::on_board`]); `agent` is the agent
-/// board dispatch pulls from ([`FeedRow::on_agent_board`]), and `sprint` the windows of the
+/// Focus or a closed row, nor a human row held to a later date ([`FeedRow::on_board`]); `agent` is
+/// the agent board dispatch pulls from ([`FeedRow::on_agent_board`]), whose split in `board`
+/// [`agent_board::sort`] fills, and `sprint` the windows of the
 /// projects that run sprints summed ([`tiers`]: `Sprint O/C | Today N | Release epics E | Epic
 /// backlog B`).
 fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
@@ -646,9 +617,8 @@ fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
     {
         t.sprint += s;
     }
-    // `open` is `agent + human` by one rule each ([`FeedRow::on_board`]): a row held to a
-    // future `#at/` date, a parked one and an epic are in the feed (their chips list them)
-    // and in no count.
+    // `open` is `agent + human` by one rule each ([`FeedRow::on_board`]): a human row held to a
+    // future `#at/` date and an epic are in the feed (their chips list them) and in no count.
     for r in rows.iter().filter(|r| r.on_board()) {
         if r.owner == Some("human") {
             t.human += 1;
@@ -700,10 +670,15 @@ struct Feed {
     /// with its children.
     open_of: std::collections::BTreeMap<String, usize>,
     /// With `--later` only: every open task row aimed at a release past its project's open
-    /// version ([`later_rows`]), in `rows`' shape. Absent when empty, so a reader without the
+    /// version ([`later::later_rows`]), in `rows`' shape. Absent when empty, so a reader without the
     /// flag sees the feed it always had.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     later: Vec<FeedRow>,
+    /// With `--waiting` only: every open row of each sheet's `## Waiting` ([`later::waiting_rows`]), in
+    /// `rows`' shape with `section` `waiting`: rows held off the board until their gates clear.
+    /// Absent when empty; `rows` never holds them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    waiting: Vec<FeedRow>,
     /// One line per open release window ([`sprint_lines`]), the words every surface shows beside
     /// `totals.sprint`, their sum.
     sprints: Vec<FeedSprint>,
@@ -723,9 +698,6 @@ struct Feed {
 struct FeedSprint {
     #[serde(flatten)]
     wire: board_feed::SprintLine,
-    /// The sessions dispatch may run its rows in at once (`--slots`, [`crate::window::set_slots`]);
-    /// `None` when it was locked without them.
-    slots: Option<u32>,
     /// The rows the window holds, as they stand.
     tasks: Vec<crate::window::Task>,
     /// The ids of the open version's unstarted agent-lane rows the window does not hold
@@ -902,7 +874,6 @@ fn feed_sprint(
                 .sum(),
             rate_per_hour: crate::window::rate_per_hour(std::path::Path::new(&fp.wire.dir)),
         },
-        slots: frame.slots,
         tasks: w.tasks.clone(),
         uncommitted: w.uncommitted.clone(),
         closed_uncommitted: w.closed_uncommitted,
@@ -985,6 +956,11 @@ fn sheet_section(line: &str) -> &'static str {
     }
 }
 
+/// A day as the feed writes it.
+fn ymd(d: chrono::NaiveDate) -> String {
+    d.format("%Y-%m-%d").to_string()
+}
+
 /// The feed row for one open task `line`. Priority is the line's tag, else the rank's default
 /// (`md::default_priority`) with `untriaged` set, so a reader orders it and triage still finds it. `tags` are the hashtags no other field already
 /// carries: not the priority, tier, worker, requested, size, release tag or created tag
@@ -1032,6 +1008,7 @@ fn feed_row(
         ask,
         held_until: crate::at_gate::feed_label(line, today),
         parked: crate::dispatch_hold::parks(row_state(line), &tags),
+        group: None,
         id: md::row_id(line),
         r#type: ty,
         area,
@@ -1041,7 +1018,7 @@ fn feed_row(
         tags,
         tags_cased,
         marker: md::marker_of(line),
-        since: md::find_since(line, today).map(|d| d.format("%Y-%m-%d").to_string()),
+        since: md::find_since(line, today).map(ymd),
         filed: project_tasks::filed_on(line),
         sheet: o.sheet.display().to_string(),
         line: line_no,
@@ -1055,14 +1032,11 @@ fn feed_row(
         section: o.sheet_row.then(|| sheet_section(line)),
         rank: rank.key(),
         fault: rank.fault == 0,
-        due: md::find_due(line, today).map(|d| d.format("%Y-%m-%d").to_string()),
-        release_due: o
-            .aim
-            .and_then(|a| a.due_of(line))
-            .map(|d| d.format("%Y-%m-%d").to_string()),
+        due: md::find_due(line, today).map(ymd),
+        release_due: o.aim.and_then(|a| a.due_of(line)).map(ymd),
         parent: crate::epics::parent_of(line),
         weight: crate::projects::size_weight(line),
-        closed: project_tasks::done_on(line).map(|d| d.format("%Y-%m-%d").to_string()),
+        closed: project_tasks::done_on(line).map(ymd),
         prs: md::pr_refs(line),
         dup: md::marker_token(line, "dup:")
             .filter(|d| md::is_row_id(d))

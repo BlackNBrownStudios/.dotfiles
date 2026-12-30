@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# fleet-bench, epic idle (lib/epic-idle.sh): last_moved, idle_h, head and blocked_by on `epics`, and the epic_idle_h chain KPI over them.
+# fleet-bench, epic idle (bench/epic_idle.rs, gathered by native/epics_run.rs): last_moved, idle_h, head and blocked_by on `epics`, and the epic_idle_h chain KPI over them.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 8 (estimated at 0.9 s a test plus the chain counts)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -25,7 +24,7 @@ ask_line() {
 idle_fixture() {
   kpi_setup
   mkdir -p "$SANDBOX/lab/game" "$FLEET_BENCH_DIR"
-  printf 'epic_idle_h_max=123\n' >> "$KPI_THRESHOLDS"
+  printf 'epic_idle_h_max=24\n' >> "$KPI_THRESHOLDS"
   export BENCH_PROJECTS_CMD=projects-stub BENCH_ROADMAP_CMD=roadmap-stub BENCH_ALL_ITEMS_CMD=all-items-stub BENCH_BOARD_CMD=board-stub
   jq -cn --arg d "$SANDBOX/lab/game" '[{name: "game", profile: "lab", dir: $d}]' > "$SANDBOX/projects.json"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/projects.json" > "$SANDBOX/bin/projects-stub"
@@ -112,11 +111,38 @@ idle_of() { jq -c '[.projects[].epics[] | {key: .id, value: [.idle_h, .idle_coun
   assert_output '["no owner"]'
 }
 
+@test "epics: blocked_by follows an after/ gate into another project's row, and names a review item's merge ask and validate item (ar-10887)" {
+  idle_fixture
+  # mkt-57 read "no owner" behind #after/db-722, a dodginballs row; here gm-3 waits after ot-5, a row of project other
+  : > "$SANDBOX/all-items.jsonl"
+  board_rows '["of/gm-1", "after/ot-5"]'
+  jq -c '.rows += [{project: "other", id: "ot-5", owner: "agent", state: "open", type: "feat", tags_cased: ["ask/oAsk01/2"], since: "2020-01-01"}]' "$SANDBOX/board.json" > "$SANDBOX/b" && mv "$SANDBOX/b" "$SANDBOX/board.json"
+  ask_line oAsk01 pending > "$ASKSALL"
+  run "$SUBJECT" epics --json
+  run jq -c '.projects[0].epics[0].blocked_by' <<<"$output"
+  assert_output '["after ot-5","ask oAsk01"]'
+  # hc-2265 and ar-9908 read "review": the first waited on merge ask tqafjg, the second on its queued validate item
+  board_rows '["of/gm-1"]'
+  jq -cn '{slug: "q1", project: "game", mode: "oneshot", state: "review", row: "game:gm-3", pr: "o/r#7",
+           merge_ask: "mAsk01 4bc4e3c", validate: "v1"},
+          {slug: "v1", project: "game", mode: "oneshot", state: "queued", after: "q1", review_pr: "o/r#7", hold: "after q1"}' > "$SANDBOX/all-items.jsonl"
+  ask_line mAsk01 pending > "$ASKSALL"
+  run "$SUBJECT" epics --json
+  run jq -c '.projects[0].epics[0].blocked_by' <<<"$output"
+  assert_output '["review q1 (o/r#7)","ask mAsk01","queued v1, #1 of 1"]'
+  # once the merge is approved and the validate item runs, review names only the running check, found by its after: link
+  ask_line mAsk01 answered "$(iso 60)" > "$ASKSALL"
+  jq -c 'if .slug == "v1" then .state = "running" | .tags = "validate" else del(.validate) end' "$SANDBOX/all-items.jsonl" > "$SANDBOX/i" && mv "$SANDBOX/i" "$SANDBOX/all-items.jsonl"
+  run "$SUBJECT" epics --json
+  run jq -c '.projects[0].epics[0].blocked_by' <<<"$output"
+  assert_output '["review q1 (o/r#7)","running v1"]'
+}
+
 @test "chain: epic_idle_h trips past its bound with a RED line naming the epic, its head and blocked_by, and clears once the answer lands (negative control)" {
   idle_fixture
   run "$SUBJECT" chain --check --kpi epic_idle_h
   assert_failure 1
-  assert_line 'epic_idle_h 144 (max 123)'
+  assert_line 'epic_idle_h 144 (max 24)'
   assert_line 'RED epic game/gm-1: head gm-3, blocked by ask pNWnAJ'
   refute_line --partial 'gm-20'
   # 12-16: the human answers qAt5eB an hour before T0, and its answer is the epic's move
@@ -130,6 +156,27 @@ idle_of() { jq -c '[.projects[].epics[] | {key: .id, value: [.idle_h, .idle_coun
   run "$SUBJECT" chain --json --kpi epic_idle_h
   run jq -c '.epic_idle_h | [.["7d"], .status]' <<<"$output"
   assert_output '[2,"ok"]'
+}
+
+@test "chain: epic_idle_h pages a stall within a day: an epic idle 30h trips naming its head and blocked_by, one idle 20h does not (ar-10453)" {
+  idle_fixture
+  # gm-2, gm-1's last move, closed 30 hours before T0
+  ingest_at() {
+    { jq -cn --arg ts "$(iso 604800)" '{ts: $ts, action: "added", from: "game", id: "gm-1"}'
+      jq -cn --arg ts "$(iso "$1")" '{ts: $ts, action: "done", from: "game", id: "gm-2"}'
+      jq -cn --arg ts "$(iso 7200)" '{ts: $ts, action: "merged", from: "game", id: "gm-21"}'; } > "$BENCH_INGEST"
+  }
+  ingest_at 108000
+  run "$SUBJECT" chain --check --kpi epic_idle_h
+  assert_failure 1
+  assert_line 'epic_idle_h 30 (max 24)'
+  assert_line 'RED epic game/gm-1: head gm-3, blocked by ask pNWnAJ'
+  # closed 20 hours before T0: under the bound, no page
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  ingest_at 72000
+  run "$SUBJECT" chain --check --kpi epic_idle_h
+  assert_success
+  assert_output ''
 }
 
 @test "chain: epic_idle_h reads ? when the chain record cannot be read, and --check says it is unreadable" {

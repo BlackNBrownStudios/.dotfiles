@@ -1,10 +1,9 @@
 //! fleet-sessions' reads of a row's queue item: which item the session runs or left (`item_of`),
 //! the `after:` item that holds it (`chain_hold`), its [dispatch:] tag (`dispatch_tag`), the doc+ask
 //! hand-over it filed (`handoff_of`) and the plan its phases are read from (`row_plan`: the item's
-//! own plan, then that plan's one home) with its phases (`plan_facts`, over `crate::plans`). lib/core.sh
-//! keeps one-line wrappers under the old names, which collect calls per row.
+//! own plan, then that plan's one home) with its phases (`plan_facts`, over `crate::plans`).
 
-use super::facts::{lines, values};
+use super::facts::values;
 use super::{git, health};
 use crate::ere::digits;
 use crate::json::{self, Value};
@@ -145,7 +144,7 @@ pub fn item_of(
         start: digits(start).then(|| awk_num(start)),
     };
     let mut j = Join::default();
-    for l in lines(qitems) {
+    for l in crate::text::records(qitems) {
         j.read(&row, l);
     }
     match (j.own.is_empty(), j.rev, j.moved) {
@@ -165,11 +164,10 @@ fn open(v: &Value) -> bool {
 }
 
 /// The slug of another session's item that one of the session's live items (`own`, a comma list,
-/// for relation `own` or `review`) is `after:` and that is not done, else None. agent-land's
-/// stack_gate refuses to merge (exit 4) while any `after:` item has not closed ok, before any gate
-/// runs: a red Merge gate line is that refusal, not the PR's own red (ar-4314: unity-core-playground
-/// #3076 and #3083 read STALLED CI red, 2026-11-21), and a green PR is held, not stalled (ar-4420:
-/// %305 and %312 read STALLED green, not merged, 2026-11-21). A queued dependency holds it too. A
+/// for relation `own` or `review`) is `after:` and that is not done, else None. A live `after:`
+/// holds the item until it closes ok (agent-queue, src/queue/hold.rs), so such a session waits on
+/// it and is not stalled (ar-4314, ar-4420: sessions read STALLED on a held chain, 2026-11-21). A
+/// queued dependency holds it too. A
 /// dependency that is done, ok or not, is no wait: ok releases it, and any other close never does, which is the session's to
 /// resolve. One of the session's own slugs is no wait either. `q` is the row's queue lines (q_row).
 pub fn chain_hold(q: &str, own: &str, rel: &str) -> Option<String> {
@@ -200,7 +198,7 @@ pub fn dispatch_tag(items: &str, rel: &str, slugs: &str) -> String {
     let list = format!(",{slugs},");
     let tag = matches!(rel, "own" | "review")
         .then(|| {
-            lines(items).find_map(|l| {
+            crate::text::records(items).find_map(|l| {
                 let (slug, rest) = l.split_once('\t').unwrap_or((l, ""));
                 let tag = rest.split('\t').next().unwrap_or("");
                 list.contains(&format!(",{slug},")).then_some(tag)
@@ -287,7 +285,7 @@ fn project_copy(store: &str, b: &str) -> Option<String> {
 /// reached) is a copy that goes stale: 2026-11-18 the tilecast coordinator read 0/5 overdue from
 /// one while 2/5 had landed in the canonical plan (ar-3465). A link into the store already is the
 /// canonical file. The copy's canonical is `_live/<same name>`, else the one live project dir that
-/// holds a file of that name; with neither, or when the candidate is older than the copy (an
+/// holds a file of that name, else the archived plan of that name; with none, or when the candidate is older than the copy (an
 /// earlier run's plan of a reused slug, as item_plan rejects), the copy is all there is.
 fn canonical_plan(f: String, home: &str, store: &str) -> String {
     let copy = f
@@ -304,11 +302,11 @@ fn canonical_plan(f: String, home: &str, store: &str) -> String {
     }
     let b = f.rsplit('/').next().unwrap_or("");
     let live = format!("{store}/_live/{b}");
-    let c = if Path::new(&live).is_file() {
-        Some(live)
-    } else {
-        project_copy(store, b)
-    };
+    let there = |p: &String| Path::new(p).is_file();
+    let c = Some(live.clone())
+        .filter(there)
+        .or_else(|| project_copy(store, b))
+        .or_else(|| Some(agent_core::paths::plan_file(&live)).filter(there));
     match (c, mtime(p, false)) {
         (Some(c), Some(fm)) if mtime(Path::new(&c), true).is_some_and(|cm| cm >= fm) => c,
         _ => f,
@@ -399,6 +397,7 @@ pub fn plan_facts(w: [&str; 5], home: &str, store: &str, cache: &Path) -> String
         "-" => row_plan(slugs, started, fallback, home, store),
         _ => planf.to_string(),
     };
+    let plan = agent_core::paths::plan_file(&plan);
     let [mut done, mut total, mut next] = plans::counts(&plan);
     let mut phases = health::phases_word(&plan, inplan, &done, &total);
     let mut list = plans::phase_list(&plan);
@@ -676,6 +675,11 @@ mod tests {
         assert_eq!(row_plan("a", "-", "/f.md", &home, &store), "/f.md");
         // a copy reads its canonical in _live, else the one project dir that holds it, unless older
         let proj = format!("{store}/dotfiles/a.md");
+        // the archived plan of that name answers when no live one does, and never before one
+        let arch = format!("{store}/_archive/_live/a.md");
+        touch(Path::new(&arch), t + Duration::from_secs(5));
+        assert_eq!(row_plan("a", &started, "", &home, &store), arch);
+        touch(Path::new(&arch), t - Duration::from_secs(5));
         touch(Path::new(&proj), t + Duration::from_secs(5));
         assert_eq!(row_plan("a", &started, "", &home, &store), proj);
         touch(
@@ -699,6 +703,18 @@ mod tests {
         let w = ["lab", "-", "-", &plan.to_string_lossy(), "0"];
         let out = plan_facts(w, "/nohome", "/nostore", cache);
         out.split('\x1f').map(String::from).collect()
+    }
+
+    #[test]
+    fn plan_facts_reads_a_finished_plan_the_archiver_moved() {
+        let s = Scratch::new("items-plan-archived");
+        let at = fs::canonicalize(&s.0).unwrap().join("_archive/_live/a.md");
+        fs::create_dir_all(s.0.join("_live")).unwrap();
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        crate::test_util::write(&at, "# P\n\n## Phases\n- [x] P1 one\n- [x] P2 two\n");
+        let facts = facts_of(&s.0.join("_live/a.md"), &s.0.join("c"));
+        assert_eq!(facts[..3], [at.to_string_lossy().as_ref(), "2", "2"]);
+        assert_eq!(facts[4], "2/2");
     }
 
     #[test]

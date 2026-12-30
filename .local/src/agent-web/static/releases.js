@@ -34,7 +34,7 @@ const relst = tblTab({
   // page opens (a read with no app closes it), so a reopened app shows its newest tags. The read
   // carries the app's channels, history and builds, each under its own view.
   params: (p) => { if (relApp()) { p.set("app", relApp()); relParams(p, "channels", "history", "builds"); } },
-  got: (t) => { relDialog(); const a = t.data?.app; if (!a) relOpened = null; else if (relOpened !== a.project) { relOpened = a.project; relClOpen(a.project); } },
+  got: (t) => { relDialog(); const a = t.data?.app; if (!a) relOpened = null; else if (relOpened !== a.project) { relOpened = a.project; clOpen(relcl, a.project); } },
   draw: (html) => relListRepaint() || paint($("releases"), relDetail() ? innerStrip("releases", relFlagged()) + innerWrap("releases", "detail", relVersion() ? versionPage() : relVer() ? releasePage() : appPage(relst.data)) : html, REL_OPEN),
   head: (t) => innerStrip("releases", relFlagged()) + innerWrap("releases", "table", releasesHead(t.data)),
   lead: () => innerStrip("releases", relFlagged()),
@@ -244,32 +244,18 @@ function releaseWatch(w) {
 }
 
 // The opened app's changelog at its picked tag ("" is its newest), read while its page shows: an
-// answer read for another app or tag is not this one's (REL_READS).
+// answer read for another app or tag is not this one's (REL_READS). Drawn by changelog.js.
 const relcl = { project: null, tag: "", data: null, err: null };
 const relClPath = () => (relcl.project && relPage() && !relVer() && relcl.project === relApp()
-  ? `/api/releases/changelog?project=${encodeURIComponent(relcl.project)}${relcl.tag ? "&tag=" + encodeURIComponent(relcl.tag) : ""}` : null);
-function relClOpen(project, tag = "") {
-  if (relcl.project !== project) Object.assign(relcl, { data: null, err: null });
-  Object.assign(relcl, { project, tag });
-}
+  ? clPath(relcl.project, relcl.tag) : null);
 // A picked tag (or a history row): its changelog is read now, the last one up until it lands.
 function loadChangelog(project, tag = "") {
-  relClOpen(project, tag);
+  clOpen(relcl, project, tag);
   relTab.read();
   relst.render();
 }
 
-// What the tag shipped, with every tag of the project to pick from, newest first.
-function releaseChangelog(r) {
-  const c = relcl, d = c.data, path = relClPath(), loading = !!(path && queryPeek(path)?.fetching);
-  if (c.project !== r.project) return "";
-  const warn = c.err ? `<span class="warn">${esc(c.err)}</span>` : "";
-  if (!d) return warn || `<span class="muted">reading...</span>`;
-  const opts = d.tags.map((t) => `<option${t === d.tag ? " selected" : ""}>${esc(t)}</option>`).join("");
-  const says = warn || `<span class="muted">${esc(d.range)}, from ${esc(d.source)}${loading ? ", reading..." : ""}</span>`;
-  const text = c.err ? "" : d.text ? `<div class="md rel-cl">${md(d.text)}</div>` : `<div class="muted">No merged PRs in ${esc(d.range)}.</div>`;
-  return `<select class="rel-tag" aria-label="Changelog tag" data-project="${esc(r.project)}">${opts}</select> ${says}${text}`;
-}
+const releaseChangelog = (r) => (relcl.project === r.project ? clHtml(relcl, relClPath()) : "");
 
 function releaseDeploy(d) {
   const run = /^https:/.test(d.url || "") ? ` <a href="${esc(d.url)}" target="_blank" rel="noopener">run</a>` : "";
@@ -401,8 +387,8 @@ async function relBuildQueue() {
   if (b.when === "at" && !/^\d\d:\d\d$/.test(b.at)) { relSay("Pick the time."); return; }
   b.done = ""; relSay("");
   try {
-    const out = await mutate({ route: "/api/queue", pending: REL_DLG, params: { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run }, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
-    b.done = `Queued: ${((out && out.out) || r.run).split(" -> ")[0]}`;
+    const out = await mutate({ action: "item-add", pending: REL_DLG, params: { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run }, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
+    b.done = `Queued: ${((out && out.output) || r.run).split(" -> ")[0]}`;
     // The item is queued: the fields start over, so a reopen cannot queue the same build twice.
     Object.assign(b, { version: "", sha: "", tag: "", players: [] });
     $(REL_DLG + "-body").innerHTML = relBuildFields();
@@ -442,7 +428,7 @@ const relFlowLanes = (d, lanes) => swimlanes(lanes.map((l) => ({ ...l, label: sh
 const relFlowDays = (w) => (/^\d{4}-\d{2}-\d{2}(\.\.\d{4}-\d{2}-\d{2})?$/.test(w) ? [w.slice(0, 10), w.slice(-10)] : ["", ""]);
 function relFlowBlock() {
   const d = relFlow.data;
-  if (!d) return pageHead("", "Flow") + readPanel(relFlow.err, "reading...");
+  if (!d) return pageHead("", "Timeline") + readPanel(relFlow.err, "reading...");
   const pick = `<select class="rel-flow" aria-label="project">${d.projects.concat(d.projects.includes(d.project) ? [] : [d.project]).map((p) => `<option${p === d.project ? " selected" : ""}>${esc(p)}</option>`).join("")}</select>`;
   const [from, to] = relFlowDays(d.window);
   // The ledger's days are the only ones with runs: the pickers reach no further back.
@@ -451,7 +437,7 @@ function relFlowBlock() {
   const lim = d.keep_days ? ` min="${ymd(lo)}" max="${ymd(hi)}"` : "";
   const days = `<span class="muted">or</span> <input type="date" class="tdate" data-flow-from value="${esc(from)}"${lim} title="from day" aria-label="from day"> <span class="muted">to</span> <input type="date" class="tdate" data-flow-to value="${esc(to)}"${lim} title="to day" aria-label="to day">`;
   const wins = `<div class="seg fseg"><span class="muted">window</span>` + d.windows.map((w) => `<button class="${w === d.window ? "on" : ""}" data-flow-win="${esc(w)}">${esc(w)}</button>`).join("") + days + `</div>`;
-  let h = pageHead("", "Flow") + `<div class="cline">${pick} ${wins} ${legend(d.keys.map(([k, l]) => [l, relFlowColor(k)]))}</div>`;
+  let h = pageHead("", "Timeline") + `<div class="cline">${pick} ${wins} ${legend(d.keys.map(([k, l]) => [l, relFlowColor(k)]))}</div>`;
   h += stalePanel(relFlow.err) + errPanels([d.clipped, ...d.errors]);
   const part = (title, lanes, empty) => secHead("", title, lanes.length || null) + (lanes.length ? `<div class="panel">${relFlowLanes(d, lanes)}</div>` : `<div class="panel muted">${esc(shownFull(empty))}</div>`);
   return h + part("CI", d.ci, d.ci_empty) + part("Release", d.release, d.release_empty);
@@ -496,7 +482,7 @@ function flagsFile(a) {
 // one table. Releases > Flags draws every app's, an app's page its own.
 function flagsBody(d) {
   const links = d.links.map((l) => `<div class="cline"><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(shownFull(l.label))}</a> <span class="muted">${esc(shownFull(l.note))}</span></div>`).join("");
-  return `<div class="panel"><div class="muted fold">A flip commits <code>NAME=value</code> to <code>${esc(d.repo)}</code> ${esc(d.git_ref)}; Flux applies it and the app rolls. Revert the commit to undo it. <code>app-flags</code> on the command line is the same writer.</div>` +
+  return `<div class="panel"><div class="muted fold">Flips commit to <code>${esc(d.repo)}</code> ${esc(d.git_ref)}</div>` +
     `${d.apps.map(flagsFile).join("")}${links}</div>${relList("flags", "No flag in these files.")}`;
 }
 function relFlagsBlock() {
@@ -509,15 +495,17 @@ function relFlagsBlock() {
 // After a flip, the flags (every app's, or the open app's: one key) are read again.
 const flagsRefresh = () => queryStale("/api/settings/apps");
 
-// A flip: guarded flags ask first, then the commit is made and the page reads again (the row shows pending until Flux applies it).
+// A flip is the `flag-set` action row, whose confirm is the click on a plain flag and a prompt on
+// a guarded one; then the commit is made and the page reads again (the row shows pending until
+// Flux applies it).
 async function flagsFlip(key, to) {
   const [app, name] = key.split("/");
   const it = (flagsData()?.tables?.flags?.rows || []).find((f) => f.app === app && f.name === name);
   if (!it || mutating("flip")) return;
-  if (it.confirm && !confirm(`${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?`)) return;
+  const ask = it.confirm ? `${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?` : true;
   flst.msg[key] = "";
   relst.render();
-  try { await mutate({ route: "/api/settings/apps/set", pending: `flip:${key}`, params: { app, name, value: to, confirm: !!it.confirm }, throws: true }); }
+  try { await mutate({ action: "flag-set", ask, pending: `flip:${key}`, params: { target: key, value: to }, throws: true }); }
   catch (e) { flst.msg[key] = e.message; }
   if (relPage()) refreshAppFlags(); else flagsRefresh();
 }

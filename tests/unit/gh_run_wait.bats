@@ -139,6 +139,81 @@ fj_json() { printf '{"workflow_runs":[{"id":900,"index_in_repo":42,"status":"%s"
   assert_output --partial 'run 5 still queued after 12h'
 }
 
+# try_json <attempt> <status> [conclusion]: run_json of that attempt.
+try_json() { run_json "$2" "${3:-}" | sed "s/^{/{\"attempt\":$1,/"; }
+
+@test "--attempt waits past the old attempt's failure for the new attempt's result (ar-11432, run 51139315297)" {
+  replies "$(try_json 1 completed failure)" "$(try_json 2 queued)" "$(try_json 2 completed success)"
+  run "$WAIT" --attempt 2 42 checks
+  assert_success
+  assert_output --partial 'waiting on run 42 attempt 2,'
+  assert_output --partial 'checks: run 42 success https://x/runs/42'
+  refute_output --partial failure
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/sleep.log")" $'60\n60'
+  # The new attempt's own failure is the result.
+  replies "$(try_json 1 completed success)" "$(try_json 2 completed failure)"
+  run "$WAIT" --attempt 2 42
+  assert_failure 1
+  # A later attempt answers too: someone reran it again.
+  replies "$(try_json 3 completed success)"
+  run "$WAIT" --attempt 2 42
+  assert_success
+  # NEGATIVE CONTROL: with no --attempt the attempt read first is the result.
+  replies "$(try_json 1 completed failure)" "$(try_json 2 completed success)"
+  run "$WAIT" 42
+  assert_failure 1
+}
+
+@test "--attempt keeps polling while only the old attempt is there, and prints no conclusion (ar-11432)" {
+  replies "$(try_json 1 completed failure)" "$(try_json 1 completed failure)" "$(try_json 1 completed failure)" "$(try_json 2 completed success)"
+  run "$WAIT" --attempt 2 42
+  assert_success
+  refute_output --partial failure
+  assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/sleep.log")" 3
+  assert_equal "$(grep -c 'run 42 is still at attempt 1, completed; waiting for attempt 2' <<<"$output")" 1
+  # An attempt that never comes ends at the guard, naming it.
+  replies "$(try_json 1 completed failure)"
+  SECONDS=$((12 * 3600)) run "$WAIT" --attempt 2 42
+  assert_failure 4
+  assert_output --partial 'run 42 attempt 2 still requested after 12h (the run is at attempt 1, completed)'
+  refute_output --partial failure
+  # --started, in either order: the old attempt is not the new one's start.
+  replies "$(try_json 1 completed failure)" "$(try_json 2 in_progress)"
+  run "$WAIT" --attempt 2 --started 42
+  assert_success
+  assert_output --partial 'run 42 started (in_progress)'
+  assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/sleep.log")" 1
+}
+
+@test "flags after the run id count as before it, and an unknown one is a usage error (ar-11432)" {
+  replies "$(try_json 1 completed failure)" "$(try_json 2 completed success)"
+  run "$WAIT" 42 --attempt 2 checks
+  assert_success
+  assert_output --partial 'checks: run 42 success'
+  replies "$(run_json in_progress)"
+  run "$WAIT" 42 --started
+  assert_success
+  rm "$BATS_TEST_TMPDIR/gh.log"
+  run "$WAIT" 42 --atempt 2
+  assert_failure 2
+  assert_output --partial "unknown option '--atempt'"
+  assert [ ! -e "$BATS_TEST_TMPDIR/gh.log" ]
+}
+
+@test "--attempt with no number, or on a Forgejo repo, is a usage error before any read (ar-11432)" {
+  local bad
+  for bad in '' 0 x; do
+    run "$WAIT" --attempt "$bad" 42
+    assert_failure 2
+    assert_output --partial "--attempt takes the attempt's number"
+  done
+  GH_REPO=git.example/o/r run "$WAIT" --attempt 2 42
+  assert_failure 2
+  assert_output --partial 'is on Forgejo'
+  assert [ ! -e "$BATS_TEST_TMPDIR/gh.log" ]
+  assert [ ! -e "$BATS_TEST_TMPDIR/curl.log" ]
+}
+
 @test "no id or a non-numeric id is a usage error, and gh is never called" {
   run "$WAIT"
   assert_failure 2
@@ -175,6 +250,41 @@ fj_json() { printf '{"workflow_runs":[{"id":900,"index_in_repo":42,"status":"%s"
   GH_REPO=git.example/o/r run "$WAIT" 42
   assert_failure 3
   refute_output --partial success
+}
+
+# The same run read by its own id: Forgejo's by-id endpoint answers one run, not a list.
+fj_id_json() { printf '{"id":26766,"index_in_repo":389,"status":"%s","html_url":"https://git.example/o/r/actions/runs/389"}' "$1"; }
+
+@test "a Forgejo run named by its own id, not its page number, is read by id and pinned there (ar-9859)" {
+  replies '{"workflow_runs":[],"total_count":0}' "$(fj_id_json running)" "$(fj_id_json failure)"
+  GH_REPO=git.example/o/r run "$WAIT" 26766
+  assert_failure 1
+  assert_output --partial 'run 26766 failure https://git.example/o/r/actions/runs/389'
+  # One list read found nothing; after that the wait stays on the by-id endpoint.
+  assert_equal "$(grep -c 'runs?run_number=26766' "$BATS_TEST_TMPDIR/curl.log")" 1
+  assert_equal "$(grep -c 'runs/26766$' "$BATS_TEST_TMPDIR/curl.log")" 2
+  assert [ ! -e "$BATS_TEST_TMPDIR/gh.log" ]
+}
+
+@test "a failed list read is retried by list, never read as an id; an empty list then answered by id is (ar-9859)" {
+  replies fail '{"workflow_runs":[],"total_count":0}' "$(fj_id_json success)"
+  GH_REPO=git.example/o/r run "$WAIT" 26766
+  assert_success
+  assert_output --partial 'read as the run'"'"'s API id (its page is 389)'
+  # Poll 1: the list read failed and went no further. Poll 2: an empty list, so one by-id read.
+  assert_equal "$(grep -c 'runs/26766$' "$BATS_TEST_TMPDIR/curl.log")" 1
+  assert_equal "$(grep -c 'runs?run_number=26766' "$BATS_TEST_TMPDIR/curl.log")" 2
+}
+
+@test "a by-id reply for another run is a failed read, and a page number wins over an id" {
+  replies '{"workflow_runs":[],"total_count":0}' "$(fj_id_json success | sed 's/"id":26766/"id":26767/')"
+  GH_REPO=git.example/o/r run "$WAIT" 26766
+  assert_failure 3
+  refute_output --partial success
+  replies "$(printf '{"workflow_runs":[{"id":900,"index_in_repo":42,"status":"success","html_url":"https://git.example/o/r/actions/runs/42"}]}')"
+  GH_REPO=git.example/o/r run "$WAIT" 42
+  assert_success
+  assert [ "$(grep -c 'runs/42$' "$BATS_TEST_TMPDIR/curl.log")" = 0 ]
 }
 
 @test "a HOST/OWNER/REPO on a host SO_FORGEJO_HOSTS does not list is gh's, and no Forgejo token goes there" {

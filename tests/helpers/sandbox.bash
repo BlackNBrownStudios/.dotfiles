@@ -56,7 +56,7 @@ GIT_RELEASE_LIB="$REPO_ROOT/.local/lib/git-release.sh"
 MD_SPLICE_LIB="$REPO_ROOT/.local/lib/md-splice.sh"
 # The chain event writer agent-queue, fleet-dispatch and agent-land share, same reason again.
 CHAIN_EVENT_LIB="$REPO_ROOT/.local/lib/chain-event.sh"
-# The plan checklist and `epic:` reader agent-queue, credit-backfill and fleet-sessions share, same reason again.
+# The plan checklist and `epic:` reader agent-queue and fleet-sessions share, same reason again.
 PLAN_PHASES_LIB="$REPO_ROOT/.local/lib/plan-phases.sh"
 # The fleet worker roster wt and fleet-dispatch share. No suite reads the real roster: a test
 # that wants workers writes its own inventory and points FLEET_INVENTORY at it.
@@ -79,9 +79,10 @@ unset AGENT_STORE_HOOK
 # settings_registry.bats keeps equal to the private file. Overrides and history default under HOME,
 # so a suite that calls sandbox_home writes them inside $SANDBOX.
 export SETTINGS_REGISTRY="$TESTS_DIR/fixtures/settings/settings.json"
-# The stage registry (~/.config/agentctl/flow.json, private): `notes ingest record` refuses every chain write
-# without it, so every suite reads the public fixture, which flow_registry.bats keeps equal to the private file.
-export AGENT_FLOW_FILE="$TESTS_DIR/fixtures/flow/flow.json"
+# The factory definition (~/.config/agentctl/factory, private): `notes ingest record` refuses every chain write
+# without its pipeline and agent-land stops without its gates, so every suite reads the public fixture, which
+# flow_registry.bats and factory_definition.bats keep equal to the private file.
+export AGENT_FACTORY_DIR="$TESTS_DIR/fixtures/factory/factory"
 unset SETTINGS_OVERRIDES SETTINGS_HISTORY SETTINGS_NOW
 
 # sandbox_worlds -- the manifests the fleet scripts ask `tmux-world` about: agents on lab, the
@@ -138,7 +139,7 @@ sandbox_tool_files() {
   # publish there as a side effect, and on the workstation it exists. A test that wants the
   # files makes this directory itself.
   export PROM_TEXTFILE_DIR="$SANDBOX/textfile"
-  # fleet-bench answers kpi, rules and ledger from its last run (kept.sh), while a test changes the fixtures between two
+  # fleet-bench answers kpi, rules and ledger from its last run (src/bench/native/kept_run.rs), while a test changes the fixtures between two
   # reads: every read runs now, and a test of a kept read turns it on for its own case.
   export BENCH_KEPT_MAX_S=0
   # fleet-dispatch reads its tuning from DISPATCH_CONF and exits 78 on a missing key, holding no
@@ -152,7 +153,7 @@ sandbox_tool_files() {
   # tier3 section, its `on` and its class mix (the defaults of the classes.* settings, so `settings --json` reads them) alone,
   # so the idle_pool knob stays off unless a test turns it on.
   export DISPATCH_CLASSES="$SANDBOX/classes.json"
-  jq '{tier3, on, window_days, starve_days, classes}' "$REPO_ROOT/.config/fleet-dispatch/classes.json" >"$DISPATCH_CLASSES"
+  jq '{tier3, on, window_days, classes}' "$REPO_ROOT/.config/fleet-dispatch/classes.json" >"$DISPATCH_CLASSES"
   # agentctl reads the lanes a conf's LANE= may name from lanes.tsv (private, so absent in CI).
   export AGENTCTL_LANES_FILE="$SANDBOX/lanes.tsv"
   cp "$TESTS_DIR/fixtures/lanes.tsv" "$AGENTCTL_LANES_FILE"
@@ -203,50 +204,38 @@ sandbox_real_tools() {
 # sandbox_split_tool <tool> [shared] -> the real tool of a split folder (.local/src/<tool>/) in $SANDBOX: the folder copied to
 # $SANDBOX/src/<tool> and $SANDBOX/bin/<tool> linking to its entry, the layout the repo has, so the entry finds its
 # libs and its sibling tools in $SANDBOX/bin. A copy, never a link into the repo: a test that restubs it must not write through.
-# A tool whose tracked .local/bin link points at a Rust front (.local/src/fleet/target/release/<tool>) gets that layout instead:
-# the built front copied to $SANDBOX/src/fleet/target/release and $SANDBOX/bin/<tool> linking to it, so the front finds the
+# A tool whose tracked .local/bin link points at a Rust front (.local/src/target/release/<tool>, the workspace build) gets that
+# layout instead: the built front at $SANDBOX/src/target/release and $SANDBOX/bin/<tool> a launcher of it, so the front finds the
 # copied entry as it finds the checkout's, and the entry's calls of "$SPLIT_BIN/<tool> store" reach the binary, not the bash.
+# Only a folder with a bash entry is copied: agent-queue's (docs/, migrate/) and agent-core's crate source are read by
+# nothing in a sandbox, and bats keeps every test's directory in the 1g /tmp until the run ends (ar-10898 follow-up).
 sandbox_split_tool() {
-  local front="fleet/target/release/$1"
-  mkdir -p "$SANDBOX/src" "$SANDBOX/bin"
-  rm -rf "${SANDBOX:?}/src/$1"
-  # A tool that is Rust whole (agent-ask, ar-10168) has no folder: only its front is laid out.
-  if [ -d "$REPO_ROOT/.local/src/$1" ]; then
-    cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
-    # A traced run (tests/run-bats.sh FN_TRACE) records a frame of the copy as the repo file it copies
-    # (PICK_TRACE_COPIES, tests/helpers/fn-trace/hook.bash): without it a test that runs the copy reached no function in the map.
-    if [ -n "${PICK_TRACE_DIR-}" ]; then
-      local copy repo
-      copy="$(cd "$SANDBOX/src/$1" && pwd -P)/" repo="$(cd "$REPO_ROOT/.local/src/$1" && pwd -P)/"
-      case $'\n'"${PICK_TRACE_COPIES-}" in
-        *$'\n'"$copy"$'\t'*) ;;
-        *) export PICK_TRACE_COPIES="${PICK_TRACE_COPIES-}$copy"$'\t'"$repo"$'\n' ;;
-      esac
-    fi
+  local front="target/release/$1"
+  [ -d "$SANDBOX/src" ] && [ -d "$SANDBOX/bin" ] || mkdir -p "$SANDBOX/src" "$SANDBOX/bin"
+  [ ! -e "$SANDBOX/src/$1" ] || rm -rf "${SANDBOX:?}/src/$1"
+  if [ -f "$REPO_ROOT/.local/src/$1/$1" ]; then
+    # Without the crate's cargo build dir: agent-core's target/ (about 240 MB) went into every test's sandbox and
+    # filled the 8 GB /tmp tmpfs in one bats run (2026-12-20, ar-10898). The front is laid out from the workspace's target below.
+    tar -C "$REPO_ROOT/.local/src" --exclude="$1/target" -cf - "$1" | tar -C "$SANDBOX/src" -xf -
   fi
   if [ "$(readlink "$REPO_ROOT/.local/bin/$1" 2>/dev/null)" = "../src/$front" ]; then
-    mkdir -p "$SANDBOX/src/${front%/*}"
+    [ -d "$SANDBOX/src/${front%/*}" ] || mkdir -p "$SANDBOX/src/${front%/*}"
+    [ ! -L "$SANDBOX/bin/$1" ] || rm -f "$SANDBOX/bin/$1"
     if [ "${2:-}" = shared ] && [ ! -x "$REPO_ROOT/.local/src/$front" ]; then
-      # No built front (a run that is not CI's: the overlay gate and queue-doc.yml run registry suites that never call
+      # No built front (a run that is not CI's: the overlay gate runs registry suites that never call
       # the tool). Setup must not need the build, a call of it must: the launcher fails loud, never falls back to the bash.
-      rm -f "$SANDBOX/bin/$1"
-      printf '#!/bin/sh\necho "%s: the Rust front is not built (cargo build --release -p fleet, in .local/src/fleet)" >&2\nexit 127\n' "$1" > "$SANDBOX/bin/$1"
-      chmod +x "$SANDBOX/bin/$1"
-    elif [ "${2:-}" = shared ]; then
-      # Every sandboxed test runs this (sandbox_stubs) and a binary is about 1 MB, in a /tmp that is memory and
-      # keeps each test's directory until the run ends (integ 3/6 ran it out at test 542): one copy a run, hard
-      # linked into each sandbox. A hard link shares its inode, so $SANDBOX/bin/<tool> is a launcher of it, not a
-      # link to it: a test that restubs the tool (`cat > $SANDBOX/bin/<tool>`) rewrites the launcher, never the binary.
+      printf '#!/bin/sh\necho "%s: the Rust front is not built (cargo build --release -p fleet, in .local/src)" >&2\nexit 127\n' "$1" > "$SANDBOX/bin/$1"
+    else
+      # A front is about 6 MB, in a /tmp that is memory and keeps each test's directory until the run ends (integ 3/6
+      # ran it out at test 542, unit 2/52 at about 128 tests): one copy a run, hard linked into each sandbox. A hard
+      # link shares its inode, so $SANDBOX/bin/<tool> is a launcher of it, not a link to it: a test that restubs the
+      # tool (`cat > $SANDBOX/bin/<tool>`) rewrites the launcher, never the binary.
       local master="${BATS_RUN_TMPDIR:-$SANDBOX}/front-$1"
       [ -x "$master" ] || { cp "$REPO_ROOT/.local/src/$front" "$master.$$" && mv -f "$master.$$" "$master"; }   # atomic: parallel jobs share the run dir
       ln -f "$master" "$SANDBOX/src/$front" 2>/dev/null || cp "$master" "$SANDBOX/src/$front"
-      rm -f "$SANDBOX/bin/$1"
       printf '#!/bin/sh\nexec "%s/src/%s" "$@"\n' "$SANDBOX" "$front" > "$SANDBOX/bin/$1"
-      chmod +x "$SANDBOX/bin/$1"
-    else
-      cp "$REPO_ROOT/.local/src/$front" "$SANDBOX/src/$front"
-      ln -sfn "../src/$front" "$SANDBOX/bin/$1"
     fi
+    chmod +x "$SANDBOX/bin/$1"
   else
     ln -sfn "../src/$1/$1" "$SANDBOX/bin/$1"
   fi
@@ -271,17 +260,16 @@ sandbox_detach_env() {
   # Detach from any inherited agentctl identity, for the same reason and with a worse
   # blast radius: rewriting $HOME is NOT enough to isolate agentctl state.
   #
-  # agentctl@.service exports both of these, and systemd expands %h at unit-load time, so
-  # a runner unit carries a LITERAL absolute path. `agentctl` resolves
-  # `${AGENTCTL_STATE:-$HOME/...}`, so the fallback the $HOME rewrite relies on never
-  # fires. The assertions below read $AGENTCTL_STATE_DIR (sandboxed), while the forked
-  # real binary writes production -- the suite passes from a terminal and corrupts live
-  # state from inside a runner, which is why local runs never reproduced it.
+  # agentctl@.service exports AGENTCTL_STATE_DIR and AGENTCTL_NAME, and systemd expands %h
+  # at unit-load time, so a runner unit carries a LITERAL absolute path that beats the
+  # $HOME fallback. sandbox_init re-exports AGENTCTL_STATE_DIR into the sandbox below; left
+  # inherited, the forked real binary writes production -- the suite passes from a terminal
+  # and corrupts live state from inside a runner, which is why local runs never reproduced it.
   #
   # AGENTCTL_NAME is the worse half. A script that reports under
   # `--name "${AGENTCTL_NAME:-...}"` lands its fixtures on the SUPERVISING runner's own
   # row, and the fleet view renders them as real.
-  unset AGENTCTL_STATE AGENTCTL_NAME
+  unset AGENTCTL_NAME
 
   # The suite runs from inside a Claude session, whose id, attended flag and dispatched queue
   # item would otherwise be read as the test's own: an attended post renders into the pane,
@@ -322,7 +310,7 @@ sandbox_detach_env() {
   export AGENT_QUEUE_AGE_STEP=0
 
   # A runner shell that exports NO_COLOR or PANEL_NO_COLOR would blank every palette the
-  # colour fixtures assert on (md_render, panel_lib, questions_panel). A test that wants no
+  # colour fixtures assert on (panel_lib, questions_panel). A test that wants no
   # colour sets it itself, after sandbox_init.
   unset NO_COLOR PANEL_NO_COLOR
 
@@ -346,23 +334,28 @@ sandbox_detach_env() {
   # the human's shell, say), so a subject sees the clean environment CI gives it.
   # shellcheck disable=SC2046
   unset $(awk '/^\[/ { s = ($0 == "[scrub]") } s && /^[A-Z_]+([[:space:]]|$)/ { print $1 }' "$REPO_ROOT/.local/src/agent-run/lib/scrub.list")
-  # Detach from a sandboxed runner's lane keys (lib/sandbox.sh): a suite run inside one would
+  # Detach from a sandboxed runner's lane keys (fleet/src/sandbox.rs): a suite run inside one would
   # otherwise sandbox, or hand a real token to, every agentctl-run it tests.
   unset SANDBOX_PROFILE GH_TOKEN_FILE AGENTCTL_SANDBOX_DIR GH_TOKEN GITHUB_TOKEN
 }
+
+# The repo's own bins every sandbox gets on PATH (sandbox_stubs says why).
+SANDBOX_REPO_BINS=(ask-resume settings forge-pr fleet-host-run fleet-host-panel)
 
 # sandbox_stubs -> stubs and the repo bins first on PATH
 sandbox_stubs() {
   # Stub dir wins over anything real.
   export PATH="$SANDBOX/bin:$PATH"
-  cp "$TESTS_DIR/helpers/stubs/"* "$SANDBOX/bin/"
-  chmod +x "$SANDBOX/bin/"*
+  # One cp for the stubs and the repo bins below: each is executable in git, which tests/unit/sandbox_stub_bin.bats checks.
+  local b; local -a bins=("$TESTS_DIR/helpers/stubs/"*)
 
   # The REPO's own bins, on PATH. Not stubs -- the real scripts, which is the point:
   # subjects shell out to `agent-ask` by name, and its whole state lives under $HOME
   # (`ASKS_ROOT="$HOME/.agent/asks"`), which is already sandboxed. There is nothing to fake.
   # `settings` too: the real notes binary runs `settings get` by name (doctor's urgent bars), on the fixture
-  # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides.
+  # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides. `forge-pr` and `fleet-host-run` too: the
+  # agent-queue front runs them from its own checkout's bin (src/queue/glue.rs), here $SANDBOX/bin, and
+  # agent-ask runs `fleet-host-panel` the same way (src/ask/session.rs): without it every ended session reads as unseen.
   #
   # Without this a developer's own `~/.local/bin` supplies `agent-ask` on a laptop and
   # nothing does on a clean runner: a false pass locally, a silent gap in CI.
@@ -371,27 +364,40 @@ sandbox_stubs() {
   # that overrides one of these with `cat > "$SANDBOX/bin/<x>"` (wave_start.bats does,
   # legitimately) writes straight THROUGH the link and truncates the real script in the
   # repo. That is a test suite silently editing its own subject.
-  local b
-  for b in ask-resume settings; do
-    [ -f "$REPO_ROOT/.local/bin/$b" ] || continue
-    cp "$REPO_ROOT/.local/bin/$b" "$SANDBOX/bin/$b"
-    chmod +x "$SANDBOX/bin/$b"
+  for b in "${SANDBOX_REPO_BINS[@]}"; do
+    [ ! -f "$REPO_ROOT/.local/bin/$b" ] || bins+=("$REPO_ROOT/.local/bin/$b")
   done
+  cp "${bins[@]}" "$SANDBOX/bin/"
   # agent-ask is the built Rust front alone (no bash folder since ar-10168), as the repo has it.
   sandbox_split_tool agent-ask shared
+  # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; project-name.sh calls the build beside it, so a test that deploys it links it from the repo rather than copying it.
+  sandbox_split_tool agent-core shared
 
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which
   # in a copy is $SANDBOX/lib. Point both at the repo's own.
   ln -sfn "$REPO_ROOT/.local/lib" "$SANDBOX/lib"
-  # And the panel palette, at ../src/tmux, and agent-queue's own lib, at ../src/agent-queue.
-  mkdir -p "$SANDBOX/src" && ln -sfn "$REPO_ROOT/.local/src/tmux" "$SANDBOX/src/tmux"
-  ln -sfn "$REPO_ROOT/.local/src/agent-queue" "$SANDBOX/src/agent-queue"
+  # And the panel palette, at ../src/tmux.
+  [ -d "$SANDBOX/src" ] || mkdir -p "$SANDBOX/src"
+  ln -sfn "$REPO_ROOT/.local/src/tmux" "$SANDBOX/src/tmux"
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
 
   # The world resolver finds panel-lib beside itself, so it runs from the repo, not a copy.
   printf '#!/bin/sh\nexec "%s/.local/src/tmux/worlds.sh" "$@"\n' "$REPO_ROOT" > "$SANDBOX/bin/tmux-world"
   chmod +x "$SANDBOX/bin/tmux-world"
 }
+
+# stub_bin <name> <body> -> $SANDBOX/bin/<name>, a bash script that runs <body>. What stood there goes first: it may be a
+# link to a real file, which a write through it would overwrite (ar-6698). Between stubs_open and stubs_close the +x of
+# every stub is one chmod, not one each: a setup that writes 20 stubs ran 40 processes a case.
+stub_bin() {
+  local f="$SANDBOX/bin/$1"
+  if [ -e "$f" ] || [ -L "$f" ]; then rm -f "$f"; fi
+  printf '#!/usr/bin/env bash\n%s\n' "$2" > "$f"
+  stub_mode "$f"
+}
+stub_mode() { if [ -n "${STUBS_OPEN:-}" ]; then STUBS+=("$@"); else chmod +x "$@"; fi; }
+stubs_open() { STUBS_OPEN=1 STUBS=(); }
+stubs_close() { STUBS_OPEN=''; [ "${#STUBS[@]}" = 0 ] || chmod +x "${STUBS[@]}"; }
 
 # sandbox_fixture <name> -> seeds the `notes` and `gh` stubs' fixture dir by copy
 sandbox_fixture() {
@@ -420,13 +426,7 @@ sandbox_deployed() {
   # sandbox_init rewrites $HOME -- so without this the source silently no-ops and a
   # test asserting on proof output sees an empty file rather than a failure.
   mkdir -p "$HOME/.local/lib"
-  ln -sfn "$REPO_ROOT/.local/lib/agent-proof.sh" "$HOME/.local/lib/agent-proof.sh"
-  ln -sfn "$REPO_ROOT/.local/lib/lab-feed.sh" "$HOME/.local/lib/lab-feed.sh"
-  ln -sfn "$REPO_ROOT/.local/lib/md-render.sh" "$HOME/.local/lib/md-render.sh"
-  ln -sfn "$REPO_ROOT/.local/lib/agent-merge-proof.sh" "$HOME/.local/lib/agent-merge-proof.sh"
-  ln -sfn "$REPO_ROOT/.local/lib/git-release.sh" "$HOME/.local/lib/git-release.sh"
-  ln -sfn "$REPO_ROOT/.local/lib/md-splice.sh" "$HOME/.local/lib/md-splice.sh"
-  ln -sfn "$REPO_ROOT/.local/lib/plan-phases.sh" "$HOME/.local/lib/plan-phases.sh"
+  ln -sfn "$REPO_ROOT/.local/lib/"{agent-proof,lab-feed,md-render,agent-merge-proof,git-release,md-splice,plan-phases}.sh "$HOME/.local/lib/"
 
   export AGENTCTL_CONF_DIR="$HOME/.config/agentctl/agents"
   export AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"
@@ -435,27 +435,19 @@ sandbox_deployed() {
   mkdir -p "$AGENTCTL_CONF_DIR" "$AGENTCTL_STATE_DIR" "$WATCH_DIR" "$WATCH_STATE_DIR"
 }
 
-# agent_conf_seed -> the conf lines (added only where a conf lacks the key) the real runner confs ship for the switches a script reads through
-# settings_get (settings.md). Opt in from a suite that runs one of those scripts: a conf in the sandbox's
+# agent_conf_seed -> the conf lines (added only where a conf lacks the key) the real runner confs ship for the tunables a script reads
+# from its conf with `agent-core conf get` (settings.md, Runners). Opt in from a suite that runs one of those scripts: a conf in the sandbox's
 # conf dir is a runner to agentctl, so sandbox_init writes none.
 agent_conf_seed() {
   local a k v
   while read -r a k v; do
-    grep -q "^$k=" "$AGENTCTL_CONF_DIR/$a.conf" 2>/dev/null || printf '%s=%s\n' "$k" "$v" >> "$AGENTCTL_CONF_DIR/$a.conf"
+    { [ -e "$AGENTCTL_CONF_DIR/$a.conf" ] && grep -q "^$k=" "$AGENTCTL_CONF_DIR/$a.conf"; } || printf '%s=%s\n' "$k" "$v" >> "$AGENTCTL_CONF_DIR/$a.conf"
   done <<'SEED'
-inbox-plan INBOX_PLAN_MAX 3
-inbox-plan INBOX_PLAN_REVIEW_MAX 3
 inbox-triage INBOX_SWEEP_QUIET 30
 inbox-triage INBOX_TRIAGE_MAX 40
+inbox-triage INBOX_VAGUE_ASK_DAYS 3
 shepherd FLEET_SHEPHERD_GHOST_CANCEL 0
 shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 60
-shepherd FLEET_SHEPHERD_UNHANDLED_MIN 60
-shepherd FLEET_SHEPHERD_NUDGE_GAP_MIN 60
-shepherd FLEET_SHEPHERD_STUCK_MIN 60
-shepherd FLEET_SHEPHERD_BUDGET_S 12
-shepherd FLEET_SHEPHERD_BUDGET_M 25
-shepherd FLEET_SHEPHERD_BUDGET_L 50
-shepherd FLEET_SHEPHERD_BUDGET_USD 25
 SEED
 }
 
@@ -501,28 +493,6 @@ sandbox_init() {
   # exact-path lookup. `pwd -P` is a no-op on Linux, where /tmp is a real directory.
   SANDBOX="$(cd "${BATS_TEST_TMPDIR}" && pwd -P)/sb space"   # the space is intentional
   mkdir -p "$SANDBOX"/{home,tmp,bin,fixture}
-  # No suite reaches the real fleet lease: fleet-dispatch's guard (lease_guard) reads this stub,
-  # which says this machine holds it. A test of the guard sets FLEET_LEASE_STUB_RC and _OUT;
-  # FLEET_LEASE_TOOLS_HOLDER names another holder of the tools lease ("none": no holder known), and
-  # FLEET_LEASE_STUB_HOLDER the one `holder` prints for any other lease, and FLEET_LEASE_STUB_HOMES the
-  # names `homes` prints, one a line;
-  # tests/unit/fleet_lease.bats runs the real one by path.
-  cat > "$SANDBOX/bin/fleet-lease" <<'EOF'
-#!/usr/bin/env bash
-if [ -n "${FLEET_LEASE_TOOLS_HOLDER:-}" ] && [[ " $* " == *" --lease tools "* ]]; then
-  [ "$1" = holder ] || exit 1
-  [ "$FLEET_LEASE_TOOLS_HOLDER" != none ] || exit 2
-  echo "$FLEET_LEASE_TOOLS_HOLDER"; exit 0
-fi
-[ "$1" != holder ] || [ -z "${FLEET_LEASE_STUB_HOLDER:-}" ] || { echo "$FLEET_LEASE_STUB_HOLDER"; exit 0; }
-[ "$1" != homes ] || { [ -z "${FLEET_LEASE_STUB_HOMES:-}" ] || printf '%s\n' $FLEET_LEASE_STUB_HOMES; exit 0; }
-[ -z "${FLEET_LEASE_STUB_OUT:-}" ] || echo "$FLEET_LEASE_STUB_OUT" >&2
-# tenure: held's answer plus, on the holder, the since-<lease> a test wrote, as the real one prints it
-[ "$1" != tenure ] || [ "${FLEET_LEASE_STUB_RC:-0}" != 0 ] || cat "$HOME/.agent/.sync/since-$([ "${2:-}" = --lease ] && echo "$3" || echo fleet)" 2>/dev/null
-exit "${FLEET_LEASE_STUB_RC:-0}"
-EOF
-  chmod +x "$SANDBOX/bin/fleet-lease"
-
   sandbox_home
   sandbox_real_tools
   sandbox_detach_env
@@ -600,6 +570,7 @@ fleet_field() {
 # <body> (or stdin, for a heredoc) in place of its canned answers. One stub on PATH, the behaviour a test
 # needs is data in the fixture dir; never write a second gh or tmux into $SANDBOX/bin. A later call replaces
 # the earlier body; `gh_script 'exit 1'` is "gh cannot answer". The body logs what its test asserts on.
+# fleet-dispatch's PR state read may be answered with its PR_STATE line (`OPEN - <head> FAIL`): the stub makes the JSON.
 # A body that sets STUB_FALLTHROUGH=1 runs first and the canned answers follow; it must not change shell state.
 _stub_script() { local f="$1/$2.script"; shift 2; if [ $# -gt 0 ]; then printf '%s\n' "$1" > "$f"; else cat > "$f"; fi; chmod +x "$f"; }
 gh_script() { _stub_script "${GH_FIXTURE:-$NOTES_FIXTURE}" gh "$@"; }
@@ -676,4 +647,14 @@ legacy_hold() {
   local f
   f="$(ls "${AGENT_QUEUE_DIR:-$HOME/.agent/queue}"/queued/*-"$1".md)" || return
   awk -v h="$2" '!d && $0 == "---" { print h; d = 1 } { print }' "$f" > "$f.new" && mv "$f.new" "$f"
+}
+
+# factory_with <jq filter> -- a copy of the fixture factory tree (factory/, roles/, harnesses.json) whose
+# pipeline is the filter applied to the fixture's, exported as AGENT_FACTORY_DIR: a test of a planted flow
+# plants it here. The copy is BATS_TEST_TMPDIR/agentctl, made fresh on each call.
+factory_with() {
+  local top="$BATS_TEST_TMPDIR/agentctl"
+  rm -rf "$top" && cp -r "$TESTS_DIR/fixtures/factory" "$top" || return 1
+  jq ".pipeline |= ($1)" "$TESTS_DIR/fixtures/factory/factory/factory.json" > "$top/factory/factory.json" || return 1
+  export AGENT_FACTORY_DIR="$top/factory"
 }

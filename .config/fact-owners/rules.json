@@ -5,12 +5,12 @@
       "name": "end-reason",
       "source": {
         "shell_var": [
-          ".local/lib/end-reasons.sh",
+          ".local/lib/end-reasons.conf",
           "UNRATED_ENDS"
         ]
       },
       "home": [
-        ".local/lib/end-reasons.sh"
+        ".local/lib/end-reasons.conf"
       ]
     },
     {
@@ -40,32 +40,32 @@
       "row": "buckets",
       "name": "session-bucket",
       "source": {
-        "shell_var": [
-          ".local/src/fleet-sessions/fleet-sessions",
+        "rust_list": [
+          ".local/src/fleet/src/sessions/conf.rs",
           "BUCKET_ORDER"
         ]
       },
       "home": [
-        ".local/src/fleet-sessions/fleet-sessions",
+        ".local/src/fleet/src/sessions/conf.rs",
         ".local/src/agent-core/src/vocab.rs"
       ],
       "sets": [
         {
-          "shell_var": [
-            ".local/src/fleet-sessions/fleet-sessions",
+          "rust_list": [
+            ".local/src/fleet/src/sessions/conf.rs",
             "BUCKET_FINISHED"
           ]
         },
         {
-          "shell_var": [
-            ".local/src/fleet-sessions/fleet-sessions",
+          "rust_list": [
+            ".local/src/fleet/src/sessions/conf.rs",
             "BUCKET_IN_PROGRESS"
           ]
         }
       ],
       "readers": [
         ".local/src/fleet/src/bench/sample.rs",
-        ".local/src/fleet/src/sessions/ledger.rs",
+        ".local/src/fleet/src/shepherd/marks.rs",
         ".local/src/hub-core/src/briefing.rs",
         ".local/src/hub-core/src/cards.rs",
         ".local/src/hub-tui/src/fleet.rs"
@@ -93,15 +93,13 @@
         "pr|merged"
       ],
       "writers": [
-        ".local/src/agent-queue/lib/list.sh",
-        ".local/src/agent-queue/agent-queue",
+        ".local/src/fleet/src/queue/stats.rs",
+        ".local/src/fleet/src/queue/outcome.rs",
         ".local/src/hub-core/src/queue.rs"
       ],
       "window": 10,
       "readers": [
-        ".local/src/fleet-bench/lib/reds.sh",
         ".local/src/fleet-triage/lib/triage.sh",
-        ".local/src/fleet-dispatch/lib/ladder.sh",
         ".local/src/fleet-bench/fleet-bench",
         ".local/src/fleet/src/sessions/bucket.rs"
       ]
@@ -111,17 +109,17 @@
     {
       "conf": ".config/fleet-dispatch/kinds.json",
       "key": "rank",
-      "reader": ".local/src/fleet-dispatch/lib/core.sh:load_kinds"
+      "reader": ".local/src/fleet/src/dispatch/walkload.rs:parse"
     },
     {
       "conf": ".config/fleet-dispatch/kinds.json",
       "key": "entry",
-      "reader": ".local/src/fleet-dispatch/lib/core.sh:load_kinds"
+      "reader": ".local/src/fleet/src/dispatch/walkload.rs:parse"
     },
     {
       "conf": ".config/fleet-dispatch/kinds.json",
       "key": "exit",
-      "reader": ".local/src/fleet-dispatch/lib/core.sh:load_kinds"
+      "reader": ".local/src/fleet/src/dispatch/walkload.rs:parse"
     }
   ],
   "schema_docs": [

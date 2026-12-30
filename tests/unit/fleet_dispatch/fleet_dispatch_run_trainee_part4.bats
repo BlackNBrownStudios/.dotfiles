@@ -3,14 +3,13 @@
 # One of six files (fleet_dispatch_run_trainee.bats, _part2 to _part6), split so CI shards can spread them, each under ci.md's
 # 220 s per-file ceiling (ar-8050, ar-5740; _part2 weighed 381 s until it was split into _part2 and _part5). The setup and
 # fixtures all five use are in fleet_dispatch_run_trainee.bash beside them.
-# shard-seconds: 140 (measured, PR run 47779928209 scaled to the 422 s main table; main's table replaces it once it lists this file)
 
 load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: with no fleet worker a trainee start reads this machine's pace itself, and the batch review waits on it; under the pace both start" {
   trainee_ready
   acct main:ok
-  export ACCT_FLEET_CAP=6
+  run_room 6
   export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"}'
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
@@ -27,6 +26,14 @@ load 'fleet_dispatch_run_trainee'
   assert_output --regexp 'machine pace: t-one \(load [0-9.]+ .*, and no fleet worker takes it\), the trainee floor.s item waits'
   refute_output --partial 'started queue item'
   assert_not_called 'opencode run'
+  # The journal (logger stubbed to FLEET_DISPATCH_JOURNAL) holds it too, not only the pass's stdout (ar-10581).
+  run grep -c "trainee floor: the batch review and a trainee PR's owner (claude) wait: load" "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+  # The store keeps the cause without the load figure a pass changes, so a steady wait is one line a day.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run jq -r .why "$FLEET_DISPATCH_DIR/trainee-floor.jsonl"
+  assert_line "the batch review and a trainee PR's owner (claude) wait on this machine's pace"
+  floor_once_a_day "wait on this machine's pace"
   # Under it with Claude usage unreadable, the trainee row starts and the batch review waits, never a BLOCKED pass.
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   acct main:unread
@@ -46,8 +53,7 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: a batch review of the waiting diffs starts at review_batch, or when a trainee holds max_waiting diffs, and not before; one at a time" {
   trainee_ready
   acct "main:ok"
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
   local s lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"reviewer":"opus","reviewer_model":"opus"'
   for s in w-1 w-2; do
@@ -84,6 +90,13 @@ load 'fleet_dispatch_run_trainee'
   # While it is open no second batch is filed.
   TRAINEE_LANE="$lane,\"max_waiting\":5,\"review_batch\":1}" run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'trainee floor: 2 diff(s) wait for the batch review already open'
+  # Each reason no batch is filed reaches the journal, so a day with no batch review names why (ar-10581).
+  run grep -cF 'trainee floor: 2 diff(s) wait for the batch review already open' "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+  # The store holds that cause, and not the batch filed, which is no reason the floor started nothing.
+  run jq -r .why "$FLEET_DISPATCH_DIR/trainee-floor.jsonl"
+  assert_line '2 diff(s) wait for the batch review already open'
+  refute_output --partial 'reviews 2 diff(s)'
   # Short of review_batch, a trainee at max_waiting (its 3 rows in review, w-pr counted) makes the batch due.
   agent-queue move "$b" done --status ok >/dev/null
   TRAINEE_LANE="$lane,\"max_waiting\":2,\"review_batch\":9}" run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -100,11 +113,11 @@ load 'fleet_dispatch_run_trainee'
 
 
 # 2026-12-02 had 0 trainee runs and the dispatch log no trainee line: the floor's why was said on the pass's
-# stdout alone. Each reason a pass starts no trainee run goes to the journal too (ar-8512).
-@test "trainee floor: a pass with no trainee run writes its why to the journal, a dry pool and a shut floor; a pass that starts one writes none (ar-8512)" {
+# stdout alone. Each reason a pass starts no trainee run goes to the journal too (ar-8512), and to trainee-floor.jsonl in the
+# synced store once a cause or a day, so a day's cause outlives a lease move and a journal roll (ar-10582).
+@test "trainee floor: a pass with no trainee run writes its why to the journal and the store's trainee-floor.jsonl, a dry pool and a shut floor, a steady cause once a day; a pass that starts one writes none (ar-8512, ar-10582)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0
-  fleet_state 8
+  run_room 1
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"
   printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
@@ -116,12 +129,28 @@ load 'fleet_dispatch_run_trainee'
   assert_output --partial 'trainee floor: gotrain has a slot, and no queued or board row is one it takes'
   run grep -c 'trainee floor: gotrain has a slot, and no queued or board row is one it takes' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
+  floor="$FLEET_DISPATCH_DIR/trainee-floor.jsonl"
+  run jq -c '{host, why}' "$floor"
+  assert_output '{"host":"state","why":"gotrain has a slot, and no queued or board row is one it takes"}'
+  # The same cause on the next pass: a second journal line, no second store line.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run grep -c 'trainee floor: gotrain has a slot' "$FLEET_DISPATCH_JOURNAL"
+  assert_output 2
+  floor_once_a_day 'gotrain has a slot'
+  run jq -sr 'map(.why) | unique[]' "$floor"
+  assert_output 'gotrain has a slot, and no queued or board row is one it takes'
+  # A new UTC day writes the steady cause again, so each day has its line.
+  old=$(date -u -d yesterday +%FT%TZ)
+  jq -sc --arg ts "$old" '.[0] | .ts = $ts' "$floor" > "$floor.new" && mv "$floor.new" "$floor"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run jq -sr --arg ts "$old" '"\(length) \(.[0].ts == $ts) \(.[1].ts[0:10] > $ts[0:10])"' "$floor"
+  assert_output '2 true true'
   # A row it takes starts: no trainee floor line.
   : > "$FLEET_DISPATCH_JOURNAL"
   row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
   verdict game agent tr-ok dispatch
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'trainee floor: promoted row tr-ok to queue item tr-ok for gotrain'
+  assert_output --partial 'started queue item tr-ok on gotrain'
   run grep -c 'trainee floor:' "$FLEET_DISPATCH_JOURNAL"
   assert_output 0
   # A shut floor names its gate.
@@ -130,4 +159,6 @@ load 'fleet_dispatch_run_trainee'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   run grep -c 'trainee floor: shut, infra: k3s nodes red' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
+  run jq -r .why "$floor"
+  assert_line --index 2 --partial 'shut, infra: k3s nodes red'
 }

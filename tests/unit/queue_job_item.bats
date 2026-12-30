@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # fleet-dispatch, mode: job items (ar-3040): a queued item whose run: is an agentctl runner starts through agentctl with
 # no model session, keeps every hold, and closes on the runner's own outcome word. agentctl, systemctl and claude are stubs.
-# Not a tests/unit/fleet_dispatch/*.bats file: tests/unit/test_pick_part2.bats requires those to be left out by an agentctl change, and this one names it. It loads the fleet_dispatch fixtures.
+# It loads the fleet_dispatch fixtures.
 
 load 'fleet_dispatch/common'
 
@@ -11,9 +11,10 @@ job_fixture() {
   printf 'NAME=game-build\nKIND=oneshot\nEFFECT=none\n' > "$SANDBOX/agents/game-build.conf"
   export AGENTCTL_CONF_DIR="$SANDBOX/agents" AGENT_QUEUE_NOW=12:00 DISPATCH_REAP_GRACE=60
   project game beta "$SANDBOX/repos/game"
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # start-jobs lists the queue in its own process, whose holds must read this file's agent-hold
   stub agentctl 'echo "agentctl $*" >> "$NOTES_FIXTURE/calls.log"; [ ! -e "$NOTES_FIXTURE/agentctl.refuse" ] || { echo "game-build: already running" >&2; exit 1; }'
   stub claude 'echo "claude $*" >> "$NOTES_FIXTURE/calls.log"'
-  stub systemctl 'cat "$NOTES_FIXTURE/unit.state" 2>/dev/null || echo inactive'
+  stub systemctl '[ "$2" != reset-failed ] || { echo "systemctl $*" >> "$NOTES_FIXTURE/calls.log"; exit 0; }; cat "$NOTES_FIXTURE/unit.state" 2>/dev/null || echo inactive'
   stub agent-hold '[ ! -e "$NOTES_FIXTURE/dispatch.held" ] || [ "$2" != dispatch ] || exit 1
 if [ "$1 $2" = "check unity" ] && [ ! -e "$NOTES_FIXTURE/unity.free" ]; then echo "held: unity (since 11:00 by unity-agent-1: a build)"; exit 1; fi; exit 0'
 }
@@ -110,7 +111,7 @@ job_running() {
   assert_success
   assert_called "agentctl start game-build"
   [ -n "$(qitem queued held)" ] || fail "a refused start did not requeue the item"
-  run agent-queue list --json --state queued
+  run agent-queue list --json --state queued,held
   assert_output --partial "hold:unity"
 }
 
@@ -169,7 +170,7 @@ job_running() {
   job_fixture
   echo 'JOB_FAIL="session"' >> "$SANDBOX/agents/game-build.conf"
   . "$HOME/.local/lib/agent-proof.sh"
-  local d; d=$(proof_state_dir); mkdir -p "$d"
+  local d; d=$(proof_state_dir); mkdir -p "$d/game-build"
   printf 'an earlier run\n' > "$d/game-build.stdout.log"
   printf 'step one ran\n' >> "$d/game-build.stdout.log"
   printf 'boom: exit 3\n' > "$d/game-build.stderr.log"
@@ -184,14 +185,92 @@ job_running() {
   assert_success
   [ "$(jq -r .mode <<<"$output")" != job ] || fail "the session item is a job: $output"
   [ "$(jq -r .run <<<"$output")" = null ] || [ -z "$(jq -r '.run // ""' <<<"$output")" ] || fail "the session item carries run:"
-  jq -r .task <<<"$output" | grep -qF 'step one ran' || fail "no stdout in the task: $output"
-  jq -r .task <<<"$output" | grep -qF 'boom: exit 3' || fail "no stderr in the task"
-  ! jq -r .task <<<"$output" | grep -qF 'an earlier run' || fail "an earlier run's output leaked in"
-  jq -r '.tags // ""' <<<"$output" | grep -qF 'at:' && fail "the job's at: hold carried over"
+  grep -qF 'step one ran' <<<"$(jq -r .task <<<"$output")" || fail "no stdout in the task: $output"
+  grep -qF 'boom: exit 3' <<<"$(jq -r .task <<<"$output")" || fail "no stderr in the task"
+  ! grep -qF 'an earlier run' <<<"$(jq -r .task <<<"$output")" || fail "an earlier run's output leaked in"
+  grep -qF 'at:' <<<"$(jq -r '.tags // ""' <<<"$output")" && fail "the job's at: hold carried over"
   # A second reap of the closed item files no second session.
   : > "$NOTES_FIXTURE/calls.log"
   reap_jobs
   assert_not_called "filed"
+  # The run's finish time and its item are on file, so agentctl liveness leaves its FAILED to the item (ar-2940).
+  local filed; filed=$(cat "$d/game-build/fail_filed")
+  [[ "$filed" =~ ^[0-9]+\ .+-fix$ ]] || fail "fail_filed does not name the run and its item: $filed"
+}
+
+@test "reap: a filed session item resets the runner's failed unit, so triage files no second red for the run (ar-11926)" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add owned; job_running owned 600
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  mkdir -p "$(proof_state_dir)/game-build"   # where fail_filed goes
+  stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
+  reap_jobs
+  assert_called "filed owned-fix for a session"
+  assert_called "systemctl --user reset-failed agentctl@game-build.service"
+}
+
+@test "reap: a later run of the runner in the ledger keeps the unit's failed state, which no item owns (ar-11926)" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add first; job_running first 600
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  job_run_line FAILED "$(date -d '-100 seconds' +%s)"
+  mkdir -p "$(proof_state_dir)/game-build"   # where fail_filed goes
+  stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
+  reap_jobs
+  assert_called "filed first-fix for a session"
+  [ -s "$(proof_state_dir)/game-build/fail_filed" ] || fail "the filing was not recorded, so this proves nothing"
+  assert_not_called "reset-failed"
+}
+
+@test "reap: a refused session item leaves no fail_filed, so fleet-liveness still pages the failed run" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add refused; job_running refused 600
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  local real="$SANDBOX/bin/agent-queue.real"
+  mv "$SANDBOX/bin/agent-queue" "$real"   # the stub takes its path, so it would exec itself
+  stub agent-queue '[ "$1" != add ] || exit 1; exec "'"$real"'" "$@"'
+  stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
+  reap_jobs
+  assert_called "was refused; file it by hand"
+  [ ! -e "$HOME/.local/state/agentctl/game-build/fail_filed" ] || fail "a refused filing was recorded as filed"
+  assert_not_called "reset-failed"
+}
+
+@test "reap: a failed job files its -fix before the close, so an item waiting --after on it goes to the -fix with no ask (ar-11973)" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add gated; job_running gated 600
+  legacy waiter "after: gated" --project game "runs once the deploy step is done"
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  reap_jobs
+  [ "$(agent-queue show gated --json | jq -r '.state + " " + .status')" = "done failed" ] || fail "the job did not close failed"
+  [ "$(agent-queue show gated-fix --json | jq -r .state)" = queued ] || fail "no -fix was filed"
+  run agent-queue show waiter --json
+  assert_success
+  [ "$(jq -r .state <<<"$output")" = queued ] || fail "the waiting item left the queue: $output"
+  [ "$(jq -r .after <<<"$output")" = gated-fix ] || fail "the waiting item was not re-gated onto the -fix: $output"
+  [ -z "$(jq -r '.dead_ask // ""' <<<"$output")" ] || fail "an ask was stamped on the waiting item"
+  [ -z "$(ls "$HOME"/.agent/asks/*/*.md 2>/dev/null)" ] || fail "settle-after filed an ask"
+}
+
+@test "reap: a re-queued job that fails again after its -fix closed ok files a session again" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add again; job_running again 600
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  reap_jobs
+  agent-queue move again-fix done --status ok --why "fixed" >/dev/null
+  [ "$(agent-queue show again-fix --json | jq -r '.state + " " + .status')" = "done ok" ] || fail "the first session item did not close ok"
+  rm -f "$HOME/.local/state/agentctl/runs.jsonl"
+  job_add again; job_running again 600
+  job_run_line FAILED "$(date -d '-200 seconds' +%s)"
+  reap_jobs
+  run agent-queue show again-fix --json
+  assert_success
+  [ "$(jq -r .state <<<"$output")" = queued ] || fail "the second failure has no session item: $output"
 }
 
 @test "negative control: an ok job, and a failed one whose runner conf has no JOB_FAIL=session, file no session item" {
@@ -261,13 +340,15 @@ job_running() {
   [ "$(agent-queue show ghost --json | jq -r '.state + " " + .status')" = "done failed" ]
 }
 
-@test "a running job item is no project session: project_gaps counts the plain item and not the job one" {
+@test "a running job item is no project session: the floor shortfall counts the plain item and not the job one" {
   job_fixture
   class_floors 0 0 2
   job_add gapjob; job_running gapjob 60
-  [ "$(project_gaps)" = "2 game" ] || fail "a running job item filled the project floor: $(project_gaps)"
+  DRY=1 JUDGE_RC='' run fill_day
+  assert_output --partial 'game still 2 under its min_live' || fail "a running job item filled the project floor: $output"
   # Negative control: a plain running item of the project counts.
   agent-queue add --project game --slug plain "feat(menu): plain" >/dev/null
   agent-queue move plain running >/dev/null
-  [ "$(project_gaps)" = "1 game" ] || fail "the plain item did not count: $(project_gaps)"
+  DRY=1 JUDGE_RC='' run fill_day
+  assert_output --partial 'game still 1 under its min_live' || fail "the plain item did not count: $output"
 }

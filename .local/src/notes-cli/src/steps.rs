@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 mod lanes;
 pub use lanes::Lane;
 
-/// The chain's steps, in order: the stage registry's states (`flow.json`, [`crate::stages`]). `done` is
+/// The chain's steps, in order: the pipeline's states (the factory definition's, [`crate::stages`]). `done` is
 /// terminal: it counts arrivals, never what sits in it. Empty when the registry is unreadable, which
 /// [`print`] refuses before any replay.
 fn steps() -> &'static [&'static str] {
@@ -75,6 +75,8 @@ fn moves(e: &Event) -> Vec<Move> {
             .unwrap_or_default(),
         // A drop with no row id is triage dropping an intake line, which leaves the inbox.
         "dropped" if id.is_none() => vec![mv(line_key(e), None, Some("inbox"))],
+        // `ptask <p> inbox restore`: a dropped line back in its inbox.
+        "restored" if id.is_none() => vec![mv(line_key(e), Some("inbox"), None)],
         "done" | "dropped" | "archived" => id
             .map(|i| vec![mv(Key::Row(i), None, Some("backlog"))])
             .unwrap_or_default(),
@@ -265,11 +267,6 @@ fn finish_problems(r: &mut Row, notes: &HashMap<String, String>) {
     r.problems.truncate(MAX_PROBLEMS);
 }
 
-/// Nearest-rank percentile of sorted `v`.
-fn pct(v: &[i64], p: usize) -> Option<i64> {
-    (!v.is_empty()).then(|| v[((v.len() * p).div_ceil(100)).max(1) - 1])
-}
-
 /// One empty row per step; `done` also holds its ok, failed and cancelled counts and its lead.
 fn blank_rows() -> Vec<Row> {
     steps()
@@ -409,15 +406,15 @@ pub fn replay(
         r.items.sort_unstable();
         d.sort_unstable();
         r.dwell_n = d.len();
-        r.dwell_p50_min = pct(d, 50);
-        r.dwell_p90_min = pct(d, 90);
+        r.dwell_p50_min = agent_core::percentile(d, 50).copied();
+        r.dwell_p90_min = agent_core::percentile(d, 90).copied();
         finish_problems(r, &notes);
     }
     lead.sort_unstable();
     if let Some(r) = rows.iter_mut().find(|r| r.step == "done") {
         r.lead_n = Some(lead.len());
-        r.lead_p50_min = pct(&lead, 50);
-        r.lead_p90_min = pct(&lead, 90);
+        r.lead_p50_min = agent_core::percentile(&lead, 50).copied();
+        r.lead_p90_min = agent_core::percentile(&lead, 90).copied();
     }
     (rows, stays.lanes(&at, h24, to))
 }
@@ -732,6 +729,45 @@ mod tests {
         assert_eq!(get(&rows, "backlog").open, 1);
     }
 
+    /// A restored line (`ptask <p> inbox restore`) waits in the inbox again.
+    #[test]
+    fn a_restored_line_is_open_in_the_inbox_again() {
+        let events = vec![
+            ev("11:00", "added", "outbox", "", "tidy the sweep #p:ar"),
+            ev("11:01", "moved", "outbox", "ar", "tidy the sweep"),
+            ev("11:02", "dropped", "ar", "", "tidy the sweep"),
+            ev("11:03", "restored", "ar", "", "tidy the sweep"),
+        ];
+        assert_eq!(get(&run(&events), "inbox").open, 1);
+    }
+
+    /// Intake stamps a cause marker on a fleet-bench line as it moves it to the Inbox; the filed
+    /// line is still the added one (ar-10349: its marker words kept every such line open).
+    #[test]
+    fn a_line_marked_on_its_move_still_closes_the_added_one() {
+        let marked =
+            "#agent check(watch): w tripped since 2026-12-18 #normal <!-- cause:w origin:fb -->";
+        let events = vec![
+            ev(
+                "10:00",
+                "added",
+                "outbox",
+                "",
+                "#agent #p:ar check(watch): w tripped since 2026-12-18",
+            ),
+            ev("10:01", "moved", "outbox", "ar", marked),
+            with(
+                ev("10:02", "filed", "ar", "ar", marked),
+                Some("ar-7"),
+                None,
+                None,
+            ),
+        ];
+        let rows = run(&events);
+        assert_eq!(get(&rows, "inbox").open, 0);
+        assert_eq!(get(&rows, "backlog").open, 1);
+    }
+
     /// The record and the sheet place tags differently: cut mid-word (`tag#v0.5.6`) or glued to
     /// punctuation (`both #c1123);`). The filed line is still the added one (ar-4388).
     #[test]
@@ -929,13 +965,6 @@ mod tests {
         let b = get(&rows, "backlog");
         assert_eq!((b.in_24h, b.out_24h, b.open), (1, 1, 0));
         assert_eq!(get(&rows, "running").in_24h, 2);
-    }
-
-    #[test]
-    fn nearest_rank_percentiles() {
-        let v: Vec<i64> = (1..=10).collect();
-        assert_eq!((pct(&v, 50), pct(&v, 90)), (Some(5), Some(9)));
-        assert_eq!(pct(&[], 50), None);
     }
 
     fn item_ev(ts: &str, action: &str, to: &str, item: &str, why: &str) -> Event {

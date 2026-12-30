@@ -3,35 +3,27 @@
 //! behind its base (`sync_facts`), the dirty names a reason lists (`dirty_names`), whether a HEAD
 //! past its merged PR is nothing new (`merged_inpr`), a worker's checkout read from the row it
 //! pushed (`worker_git_facts`, `worker_clone`), and the dotfiles checkouts off their default branch
-//! (`off_default_checkouts`). lib/core.sh keeps one-line wrappers under the old names.
+//! (`off_default_checkouts`).
 //!
 //! The dirty paths and the unlanded-file count stay in `fleet-worker-panel.sh` (`dirty_paths`,
 //! `unlanded_files`): that text is also run on each fleet worker, so it cannot become Rust-only
-//! without a second definition. One bridge per row reads both (`checkout_reads`), as `git.rs` reads
-//! `merge_proof_branch`. The superproject's base, which `unlanded_files` reads for a submodule, is
-//! computed here (`pass_base`: this pass's fetch, then the default base) and handed over, so the
-//! lib's own reader is not needed.
+//! without a second definition. One bridge per row reads both (`checkout_reads`). The
+//! superproject's base, which `unlanded_files` reads for a submodule, is computed here (`pass_base`:
+//! this pass's fetch, then the default base) and handed over, so the lib's own reader is not needed.
 
-use super::git::{self, git_ok, nonempty, NO_LAZY_FETCH};
+use super::git::{self, git_ok, NO_LAZY_FETCH};
 use super::pass::Pass;
 use super::prs;
 use super::runs::{self, OpenCi};
 use crate::field;
 use crate::json::{self, Value};
+use crate::text::dash;
 use agent_core::cmd::stdout_of;
-use agent_core::forge::remote::url_repo;
+use agent_core::files::nonempty;
+use agent_core::forge::remote::{self, url_repo};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
-
-/// `${s#*/}`: `s` without its first path part, as a default base `origin/main` is read as `main`.
-pub(super) fn after_slash(s: &str) -> &str {
-    s.split_once('/').map_or(s, |(_, rest)| rest)
-}
-
-fn git_out(dir: &str, args: &[&str]) -> Option<String> {
-    stdout_of(Command::new("git").arg("-C").arg(dir).args(args))
-}
 
 /// `dir` has the commit `sha` (once facts.sh has_commit), without a lazy fetch of a missing one.
 pub fn has_commit(dir: &str, sha: &str) -> bool {
@@ -54,10 +46,13 @@ fn pass_base(p: &Pass, dir: &str) -> String {
         .to_string()
 }
 
-/// The first `k` of `paths` (one per line, blanks skipped) for a reason, "+N more" past that, `-`
+/// A dirty-file reason names this many paths, then "+N more".
+const DIRTY_NAMES: usize = 3; // mechanism: a reason stays one readable line
+
+/// The first `DIRTY_NAMES` of `paths` (one per line, blanks skipped) for a reason, "+N more" past that, `-`
 /// for none. "1 dirty file(s)" alone sent agent-18 (2026-11-04) and the human guessing: the one
 /// file was a submodule Unity had re-imported.
-pub fn dirty_names(paths: &str, k: usize) -> String {
+pub fn dirty_names(paths: &str) -> String {
     let mut n = 0usize;
     let mut s = String::new();
     for l in paths
@@ -65,15 +60,15 @@ pub fn dirty_names(paths: &str, k: usize) -> String {
         .filter(|l| l.chars().any(|c| c != ' ' && c != '\t'))
     {
         n += 1;
-        if n <= k {
+        if n <= DIRTY_NAMES {
             if n > 1 {
                 s.push_str(", ");
             }
             s.push_str(l);
         }
     }
-    if n > k {
-        s.push_str(&format!(", +{} more", n - k));
+    if n > DIRTY_NAMES {
+        s.push_str(&format!(", +{} more", n - DIRTY_NAMES));
     }
     if n == 0 {
         "-".into()
@@ -97,7 +92,7 @@ pub fn merged_inpr(state: &str, ahead: &str, based: &str) -> bool {
 /// (else `-`). merge-tree touches no checkout. The merge base moves only when the branch takes the
 /// base in, so it names one conflict across pushes and the base moving on.
 pub fn sync_facts(dir: &str, base: &str) -> String {
-    let Some(behind) = git_out(dir, &["rev-list", "--count", &format!("HEAD..{base}")]) else {
+    let Some(behind) = remote::git(dir, &["rev-list", "--count", &format!("HEAD..{base}")]) else {
         return "- - -".into();
     };
     let mut conflicts = "no";
@@ -120,7 +115,7 @@ pub fn sync_facts(dir: &str, base: &str) -> String {
         };
     }
     let fork = (conflicts == "yes")
-        .then(|| git_out(dir, &["merge-base", base, "HEAD"]))
+        .then(|| remote::git(dir, &["merge-base", base, "HEAD"]))
         .flatten()
         .filter(|f| !f.is_empty())
         .unwrap_or_else(|| "-".into());
@@ -133,25 +128,31 @@ fn is_open(row: &str) -> bool {
     field(row, 2) == "OPEN"
 }
 
-/// The PR-store rows of `dir`'s repo, newest first, after this pass's fill; None for no origin or
-/// an empty list.
-fn store_rows(p: &Pass, dir: &str) -> Option<Vec<String>> {
-    store_key(p, dir).map(|(_, rows)| rows)
-}
-
-/// `store_rows` with the store file's key, which `prs::head_row` reads again.
-fn store_key(p: &Pass, dir: &str) -> Option<(String, Vec<String>)> {
+/// Every PR-store row of `dir`'s repo, newest first, after this pass's fill; None for no origin or an
+/// empty list. A PR looked up by its number is read here, whatever branch heads it (held.rs pr_now).
+pub(super) fn all_rows(p: &Pass, dir: &str) -> Option<Vec<String>> {
     let key = runs::prs_key(dir, p.cache)?;
     super::fills::prs_fill(p, dir, &key);
     if !nonempty(Path::new(&key)) {
         return None;
     }
     let text = String::from_utf8_lossy(&std::fs::read(&key).ok()?).into_owned();
-    Some((key, text.lines().map(str::to_string).collect()))
+    Some(text.lines().map(str::to_string).collect())
 }
 
-/// The PR-store row of the PR that holds this clone's HEAD, or None. A PR the session owns (`own`: its
-/// items record it or its transcript opened it, `own-prs`) whose head holds HEAD wins first:
+/// The rows of `all_rows` a checkout is read from. A PR headed by the default branch is no session's own, so
+/// its row is left out: a release PR (develop -> main) has the head of every clean checkout on the
+/// default branch tip, which then read it as open work and kept the session (ar-11181).
+fn store_rows(p: &Pass, dir: &str) -> Option<Vec<String>> {
+    let mut rows = all_rows(p, dir)?;
+    let base = git::default_base(dir, &p.base());
+    rows.retain(|r| field(r, 0) != crate::text::after_slash(&base));
+    Some(rows)
+}
+
+/// The PR-store row of the PR that holds this clone's HEAD, or None; never one headed by the
+/// default branch (`store_rows`). A PR the session owns (`own`: its
+/// items record it or its transcript opened it, `proof::own_prs`) whose head holds HEAD wins first:
 /// stacked PRs of two sessions share commits, and only ownership says whose a shared HEAD is
 /// (ar-10315, `prs::head_row`). Else a PR whose head commit is
 /// HEAD wins whatever its head branch is: a slot branch is reused and its work can go out on
@@ -171,8 +172,8 @@ pub fn pr_of_head(
     own: &str,
 ) -> Option<String> {
     let (head, up) = if head.is_empty() {
-        let head = git_out(dir, &["rev-parse", "HEAD"])?;
-        let up = git_out(
+        let head = remote::git(dir, &["rev-parse", "HEAD"])?;
+        let up = remote::git(
             dir,
             &[
                 "rev-parse",
@@ -182,19 +183,14 @@ pub fn pr_of_head(
             ],
         )
         .unwrap_or_default();
-        (head, after_slash(&up).to_string())
+        (head, crate::text::after_slash(&up).to_string())
     } else {
         (head.to_string(), up.to_string())
     };
-    let (key, rows) = store_key(p, dir)?;
+    let rows = store_rows(p, dir)?;
     let own: Vec<String> = own.split_whitespace().map(str::to_string).collect();
-    if let Some(hit) = prs::head_row(&key, dir, &head, &own) {
+    if let Some(hit) = prs::head_row(&rows, dir, &head, &own) {
         return Some(hit);
-    }
-    // A branch cut from the default branch tracks it: that name is no PR of its own.
-    let mut up = up;
-    if !up.is_empty() && up == after_slash(&git::default_base(dir, &p.base())) {
-        up.clear();
     }
     let named: Vec<&String> = rows
         .iter()
@@ -214,9 +210,14 @@ pub fn pr_of_head(
 
 /// The row git_facts reads: `pr_of_head`'s, unless HEAD has files the base lacks and that PR is
 /// missing, or finished without holding HEAD; then the open PR whose head holds HEAD
-/// (`pr_holding_head`) when there is one. Work that went out on another head branch is found by
-/// HEAD, not by the slot name's old PR (ar-1582). A finished PR whose head this clone lacks stays:
-/// nothing says it does not hold HEAD. A HEAD this clone lacks (a worker's unpushed one) is held
+/// (`pr_holding_head`) when there is one, else the merged one. Work that went out on another head
+/// branch is found by HEAD, not by the slot name's old PR (ar-1582). A review session's slot sits
+/// on the PR head it reviewed; once the PR takes more commits and squash-merges, no head is HEAD
+/// and the reviewed files differ from the base, so only the merged holder says it landed
+/// (ar-11559: agent-28 on #6760 read STALLED "files not on the default branch"); the merged scan
+/// walks every squashed branch, measured: 0.27 s CPU on dotfiles' 6145 merged heads, and runs only
+/// for a HEAD with files ahead that no open PR holds. A finished PR whose head this clone lacks
+/// stays: nothing says it does not hold HEAD. A HEAD this clone lacks (a worker's unpushed one) is held
 /// by no PR here, so it scans none. A worker's checkout passes its `head` and `up`stream.
 pub fn pr_for_head(
     p: &Pass,
@@ -238,7 +239,8 @@ pub fn pr_for_head(
         return row;
     }
     if row.is_none() || (s != "OPEN" && has_commit(dir, o) && !is_ancestor(dir, at, o)) {
-        if let Some(held) = pr_holding_head(p, dir, at) {
+        if let Some(held) = pr_holding_head(p, dir, at).or_else(|| merged_holding_head(p, dir, at))
+        {
             return Some(held);
         }
     }
@@ -254,34 +256,60 @@ pub fn pr_for_head(
 /// from HEAD (rev-list --ancestry-path lists a tip only when HEAD is its ancestor), where a
 /// merge-base call per PR cost 230 ms on dotfiles' 57 open PRs (ar-8333).
 pub fn pr_holding_head(p: &Pass, dir: &str, head: &str) -> Option<String> {
+    holding_head(p, dir, head, is_open)
+}
+
+/// The row of the oldest MERGED PR into the default branch whose head holds HEAD, or None. A PR
+/// merged into another base (a stack, a develop branch) has not landed what it holds, so only a
+/// PR the store's `bases` file (prs_store::fill) names with the default branch counts.
+fn merged_holding_head(p: &Pass, dir: &str, head: &str) -> Option<String> {
+    let key = runs::prs_key(dir, p.cache)?;
+    let base = git::default_base(dir, &p.base());
+    let base = crate::text::after_slash(base.trim_end_matches('\n'));
+    let bases = std::fs::read_to_string(format!("{key}.bases")).unwrap_or_default();
+    let landed: Vec<&str> = bases
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(_, b)| !base.is_empty() && *b == base)
+        .map(|(n, _)| n)
+        .collect();
+    if landed.is_empty() {
+        return None;
+    }
+    holding_head(p, dir, head, |r| {
+        field(r, 2) == "MERGED" && landed.contains(&field(r, 1))
+    })
+}
+
+/// `pr_holding_head` over the rows `keep` passes. The heads go to rev-list on stdin: dotfiles had
+/// 6145 merged ones, about 250 KB, past a 256 KB argv limit as the list grows.
+fn holding_head(p: &Pass, dir: &str, head: &str, keep: impl Fn(&str) -> bool) -> Option<String> {
     let head = no_lazy_out(
         dir,
         &["rev-parse", "-q", "--verify", &format!("{head}^{{commit}}")],
     )?;
     let rows = store_rows(p, dir)?;
-    let open: Vec<&str> = rows
+    let tips: Vec<&str> = rows
         .iter()
-        .filter(|r| is_open(r))
+        .filter(|r| keep(r))
         .map(|r| field(r, 4))
         .collect();
-    let heads = commits_among(dir, &open);
+    let heads = commits_among(dir, &tips);
     if heads.is_empty() {
         return None;
     }
-    let mut args = vec![
-        "rev-list".to_string(),
-        "--ancestry-path".into(),
-        format!("^{head}"),
-    ];
-    args.extend(heads);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let desc = no_lazy_out(dir, &args)?;
+    let not_head = format!("^{head}");
+    let desc = git_stdin(
+        dir,
+        &["rev-list", "--ancestry-path", "--stdin", &not_head],
+        heads.join("\n") + "\n",
+    )?;
     let mut held: Vec<&str> = vec![head.as_str()];
     held.extend(desc.lines().filter(|l| !l.is_empty()));
     // Rows are newest first, so the last hit is the oldest.
     rows.iter()
         .rev()
-        .find(|r| is_open(r) && held.contains(&field(r, 4)))
+        .find(|r| keep(r) && held.contains(&field(r, 4)))
         .cloned()
 }
 
@@ -297,20 +325,31 @@ fn no_lazy_out(dir: &str, args: &[&str]) -> Option<String> {
 
 /// Which of `shas` are commits `dir` has: one `cat-file --batch-check`, not a call a sha.
 fn commits_among(dir: &str, shas: &[&str]) -> Vec<String> {
-    let child = crate::spawn(
+    let args = ["cat-file", "--batch-check=%(objectname) %(objecttype)"];
+    git_stdin(dir, &args, shas.join("\n") + "\n")
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let (sha, kind) = l.split_once(' ')?;
+            (kind == "commit").then(|| sha.to_string())
+        })
+        .collect()
+}
+
+/// git `args` in `dir` with `input` on stdin and no lazy fetch: its stdout, None when it would
+/// not start or exited non-zero.
+fn git_stdin(dir: &str, args: &[&str], input: String) -> Option<String> {
+    let mut child = crate::spawn(
         Command::new("git")
             .env("GIT_NO_LAZY_FETCH", "1")
             .arg("-C")
             .arg(dir)
-            .args(["cat-file", "--batch-check=%(objectname) %(objecttype)"])
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null()),
-    );
-    let Ok(mut child) = child else {
-        return Vec::new();
-    };
-    let input = shas.join("\n") + "\n";
+    )
+    .ok()?;
     // Written on its own thread: git answers a line as it reads one, so a long list would fill
     // the pipe both ways.
     let feeder = child.stdin.take().map(|mut stdin| {
@@ -324,38 +363,35 @@ fn commits_among(dir: &str, shas: &[&str]) -> Vec<String> {
         let _ = out.read_to_end(&mut bytes);
         text = String::from_utf8_lossy(&bytes).into_owned();
     }
-    let _ = child.wait();
+    let ok = child.wait().is_ok_and(|s| s.success());
     if let Some(f) = feeder {
         let _ = f.join();
     }
-    text.lines()
-        .filter_map(|l| {
-            let (sha, kind) = l.split_once(' ')?;
-            (kind == "commit").then(|| sha.to_string())
-        })
-        .collect()
+    ok.then_some(text)
 }
 
 /// What one checkout's row reads from the shared panel lib in one call: its dirty paths (one per
 /// line, `\x1e` after them) and its unlanded-file count. `PB` is the superproject's base, which
 /// `unlanded_files` reads for a submodule's pin (empty for a checkout that is none).
-const CHECKOUT_READS: &str = r#". "$1" && { rb() { printf '%s\n' "$PB"; }
-dirty_paths "$2" "$3" "$4"; printf '\036%s\n' "$(unlanded_files "$2" "$5" rb)"; }"#;
+const CHECKOUT_READS: &str = r#". "$1/fleet-worker-panel.sh" && { rb() { printf '%s\n' "$PB"; }
+dirty_paths "$2" "$3" "$4" "$5"; printf '\036%s\n' "$(unlanded_files "$2" "$5" rb)"; }"#;
 
 /// The dirty paths and the unlanded-file count of `dir` against `base` (fleet-worker-panel.sh
 /// `dirty_paths` and `unlanded_files`, the rules every fleet worker reads too).
 fn checkout_reads(
-    p: &Pass,
+    lib_dir: &str,
+    base_of: impl FnOnce(&str) -> String,
     dir: &str,
     edited: &str,
     foreign: &str,
     base: &str,
 ) -> (String, String) {
-    let sup = git_out(dir, &["rev-parse", "--show-superproject-working-tree"]).unwrap_or_default();
+    let sup =
+        remote::git(dir, &["rev-parse", "--show-superproject-working-tree"]).unwrap_or_default();
     let pb = if sup.is_empty() {
         String::new()
     } else {
-        pass_base(p, &sup)
+        base_of(&sup)
     };
     let out = crate::output(
         Command::new("bash")
@@ -363,7 +399,7 @@ fn checkout_reads(
                 "-c",
                 CHECKOUT_READS,
                 "_",
-                p.panel_lib,
+                lib_dir,
                 dir,
                 edited,
                 foreign,
@@ -383,6 +419,18 @@ fn checkout_reads(
         "0"
     };
     (paths.trim_end_matches('\n').to_string(), ahead.to_string())
+}
+
+/// How many dirty paths `dir` holds now and how many files off `base`, outside a pass: `base_of` reads a
+/// submodule's superproject.
+pub(super) fn unlanded_here(
+    lib_dir: &str,
+    dir: &str,
+    base: &str,
+    base_of: impl FnOnce(&str) -> String,
+) -> (usize, usize) {
+    let (paths, ahead) = checkout_reads(lib_dir, base_of, dir, "", "", base);
+    (paths.lines().count(), ahead.parse().unwrap_or(0))
 }
 
 /// The cells git_facts and worker_git_facts end in, from a PR row (None for no PR).
@@ -429,14 +477,6 @@ impl Pr {
     }
 }
 
-fn dash(s: &str) -> &str {
-    if s.is_empty() {
-        "-"
-    } else {
-        s
-    }
-}
-
 /// What `git_facts` is asked about one checkout.
 pub struct Checkout<'a> {
     pub dir: &'a str,
@@ -448,12 +488,10 @@ pub struct Checkout<'a> {
     pub chain: &'a str,
     /// 1 for a repo the session edited that is not its cwd (dirty_paths).
     pub foreign: &'a str,
-    /// The session's own PR numbers, space-separated (`own-prs`): pr_of_head reads them first.
+    /// The session's own PR numbers, space-separated (`proof::own_prs`): pr_of_head reads them first.
     pub own: &'a str,
     /// The stores' roots, ":<root>:<root>:" (store_tops): work in one lands on its own.
     pub tops: &'a str,
-    /// How many dirty names a reason lists (FLEET_DIRTY_NAMES).
-    pub names: usize,
 }
 
 /// Whether the checkout's HEAD is in its PR: the PR head or behind it. An unknown oid means the
@@ -464,7 +502,7 @@ fn head_in_pr(d: &str, pr: &Pr, base: &str) -> bool {
     if pr.oid.is_empty() {
         return true;
     }
-    let head = git_out(d, &["rev-parse", "HEAD"]).unwrap_or_default();
+    let head = remote::git(d, &["rev-parse", "HEAD"]).unwrap_or_default();
     head == pr.oid
         || !has_commit(d, &pr.oid)
         || is_ancestor(d, "HEAD", &pr.oid)
@@ -473,7 +511,7 @@ fn head_in_pr(d: &str, pr: &Pr, base: &str) -> bool {
 
 /// "1" when HEAD and `base` share a merge base (merged_inpr's third word), else "".
 fn based_on(d: &str, base: &str) -> String {
-    if git_out(d, &["merge-base", "HEAD", base]).is_some() {
+    if remote::git(d, &["merge-base", "HEAD", base]).is_some() {
         "1".into()
     } else {
         String::new()
@@ -491,10 +529,10 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
     if !git_ok(d, &["rev-parse", "--git-dir"]) {
         return "0 0 0 - - - 1 - - - - - -".into();
     }
-    let branch = git_out(d, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+    let branch = remote::git(d, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
     // A session working in a store reads other writers' files and store-sync's unpushed commit
     // there (ar-3883).
-    let top = git_out(d, &["rev-parse", "--show-toplevel"]).unwrap_or_default();
+    let top = remote::git(d, &["rev-parse", "--show-toplevel"]).unwrap_or_default();
     if !top.is_empty() && c.tops.contains(&format!(":{top}:")) {
         return format!("1 0 0 - - - 1 {} 0 no - - -", dash(&branch));
     }
@@ -502,7 +540,14 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
     let base = git::default_base(d, &p.base())
         .trim_end_matches('\n')
         .to_string();
-    let (paths, ahead) = checkout_reads(p, d, c.edited, c.foreign, &base);
+    let (paths, ahead) = checkout_reads(
+        p.lib_dir,
+        |sup| pass_base(p, sup),
+        d,
+        c.edited,
+        c.foreign,
+        &base,
+    );
     let dirty = if paths.is_empty() {
         0
     } else {
@@ -520,7 +565,7 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
         dash(&branch),
         sync_facts(d, &base),
         dash(&pr.oid),
-        dirty_names(&paths, c.names)
+        dirty_names(&paths)
     )
 }
 
@@ -533,7 +578,7 @@ pub fn worker_clone(dir: &str, url: &str) -> Option<String> {
     if dir.is_empty() || url.is_empty() {
         return None;
     }
-    let here = git_out(dir, &["remote", "get-url", "origin"])?;
+    let here = agent_core::forge::remote::name_url(dir)?;
     (here == url || url_repo(&here) == url_repo(url)).then(|| dir.to_string())
 }
 
@@ -611,7 +656,6 @@ pub fn worker_git_facts(
     shell: &str,
     chain: &str,
     own: &str,
-    names: usize,
 ) -> String {
     let f = worker_cells(row).unwrap_or_default();
     let cell = |i: usize| f.get(i).map_or("", String::as_str);
@@ -658,7 +702,7 @@ pub fn worker_git_facts(
         dash(&ci),
         u8::from(inpr),
         dash(&pr.oid),
-        dirty_names(&paths, names)
+        dirty_names(&paths)
     )
 }
 
@@ -672,13 +716,13 @@ pub fn off_default_checkouts(p: &Pass, checkouts: &[&str]) -> Vec<String> {
         if d.is_empty() || !Path::new(d).join(".git").exists() {
             continue;
         }
-        let cur = git_out(d, &["symbolic-ref", "-q", "--short", "HEAD"]).unwrap_or_default();
+        let cur = remote::git(d, &["symbolic-ref", "-q", "--short", "HEAD"]).unwrap_or_default();
         let rem = git::canonical_remote(d, p.cache);
-        if !cur.is_empty() && cur == git::merge_proof_branch(p.merge_lib, &rem, d) {
+        if !cur.is_empty() && cur == git::merge_proof_branch(&rem, d) {
             continue;
         }
         let base = git::default_base(d, &p.base());
-        if cur != after_slash(base.trim_end_matches('\n')) {
+        if cur != crate::text::after_slash(base.trim_end_matches('\n')) {
             if let Ok(real) = std::fs::canonicalize(d) {
                 off.push(real.to_string_lossy().into_owned());
             }
@@ -692,15 +736,16 @@ mod tests {
     use super::*;
     use crate::test_util::Scratch;
 
+    mod bats_ported;
+
     #[test]
     fn dirty_names_lists_the_first_few() {
-        assert_eq!(dirty_names("", 3), "-");
-        assert_eq!(dirty_names("\n \n", 3), "-");
-        assert_eq!(dirty_names("a", 3), "a");
-        assert_eq!(dirty_names("a\nb\nc", 3), "a, b, c");
-        assert_eq!(dirty_names("a\n\nb\nc\nd\ne", 3), "a, b, c, +2 more");
-        assert_eq!(dirty_names("my file\nb", 3), "my file, b");
-        assert_eq!(dirty_names("a\nb", 0), ", +2 more");
+        assert_eq!(dirty_names(""), "-");
+        assert_eq!(dirty_names("\n \n"), "-");
+        assert_eq!(dirty_names("a"), "a");
+        assert_eq!(dirty_names("a\nb\nc"), "a, b, c");
+        assert_eq!(dirty_names("a\n\nb\nc\nd\ne"), "a, b, c, +2 more");
+        assert_eq!(dirty_names("my file\nb"), "my file, b");
     }
 
     #[test]
@@ -709,10 +754,12 @@ mod tests {
         assert!(!merged_inpr("OPEN", "0", "1"));
         assert!(!merged_inpr("MERGED", "2", "1"));
         assert!(!merged_inpr("MERGED", "0", ""));
+        assert!(!merged_inpr("MERGED", "0", "0"));
         assert!(!merged_inpr("", "0", "1"));
+        assert!(!merged_inpr("-", "0", "1"));
     }
 
-    fn git(dir: &str, args: &[&str]) {
+    pub(super) fn git(dir: &str, args: &[&str]) {
         let ok = crate::status(
             Command::new("git")
                 .arg("-C")
@@ -727,13 +774,13 @@ mod tests {
         assert!(ok, "git {args:?}");
     }
 
-    fn commit(dir: &str, file: &str) {
+    pub(super) fn commit(dir: &str, file: &str) {
         std::fs::write(Path::new(dir).join(file), file).unwrap();
         git(dir, &["add", file]);
         git(dir, &["commit", "-qm", file]);
     }
 
-    fn repo(name: &str) -> (Scratch, String) {
+    pub(super) fn repo(name: &str) -> (Scratch, String) {
         let s = Scratch::new(name);
         let dir = s.0.to_string_lossy().into_owned();
         git(&dir, &["init", "-q", "-b", "main"]);
@@ -752,7 +799,7 @@ mod tests {
         git(&dir, &["add", "b"]);
         git(&dir, &["commit", "-qm", "b on main"]);
         git(&dir, &["checkout", "-q", "topic"]);
-        let fork = git_out(&dir, &["merge-base", "main", "HEAD"]).unwrap();
+        let fork = remote::git(&dir, &["merge-base", "main", "HEAD"]).unwrap();
         assert_eq!(sync_facts(&dir, "main"), format!("1 yes {fork}"));
         assert_eq!(sync_facts(&dir, "nope"), "- - -");
     }
@@ -771,7 +818,7 @@ mod tests {
     #[test]
     fn has_commit_reads_a_missing_commit_as_absent() {
         let (_s, dir) = repo("gf-has");
-        let head = git_out(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let head = remote::git(&dir, &["rev-parse", "HEAD"]).unwrap();
         assert!(has_commit(&dir, &head));
         assert!(has_commit(&dir, "HEAD"));
         assert!(!has_commit(&dir, &"0".repeat(40)));
@@ -781,8 +828,8 @@ mod tests {
     #[test]
     fn commits_among_keeps_the_commits_the_clone_has() {
         let (_s, dir) = repo("gf-batch");
-        let head = git_out(&dir, &["rev-parse", "HEAD"]).unwrap();
-        let tree = git_out(&dir, &["rev-parse", "HEAD^{tree}"]).unwrap();
+        let head = remote::git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let tree = remote::git(&dir, &["rev-parse", "HEAD^{tree}"]).unwrap();
         let none = "0".repeat(40);
         let got = commits_among(&dir, &[&head, &none, &tree, ""]);
         assert_eq!(got, vec![head]);
@@ -825,16 +872,16 @@ mod tests {
 
     /// A repo on `topic` with three commits (b, c, d over main's a), HEAD detached at b; the
     /// shas of b, c, d, and a commit on its own branch `other`.
-    struct Stack {
+    pub(super) struct Stack {
         _repo: Scratch,
         _cache: Scratch,
-        dir: String,
-        cache: String,
-        shas: [String; 3],
-        other: String,
+        pub(super) dir: String,
+        pub(super) cache: String,
+        pub(super) shas: [String; 3],
+        pub(super) other: String,
     }
 
-    fn stack(name: &str, rows: impl Fn(&[String; 3], &str) -> String) -> Stack {
+    pub(super) fn stack(name: &str, rows: impl Fn(&[String; 3], &str) -> String) -> Stack {
         let (repo, dir) = repo(&format!("{name}-r"));
         git(
             &dir,
@@ -842,13 +889,13 @@ mod tests {
         );
         git(&dir, &["checkout", "-qb", "other"]);
         commit(&dir, "o");
-        let other = git_out(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let other = remote::git(&dir, &["rev-parse", "HEAD"]).unwrap();
         git(&dir, &["checkout", "-q", "main"]);
         git(&dir, &["checkout", "-qb", "topic"]);
         let mut shas = Vec::new();
         for f in ["b", "c", "d"] {
             commit(&dir, f);
-            shas.push(git_out(&dir, &["rev-parse", "HEAD"]).unwrap());
+            shas.push(remote::git(&dir, &["rev-parse", "HEAD"]).unwrap());
         }
         let shas: [String; 3] = shas.try_into().unwrap();
         git(&dir, &["checkout", "-q", &shas[0]]);
@@ -866,14 +913,14 @@ mod tests {
         }
     }
 
-    fn rows(shas: &[String; 3], other: &str) -> String {
+    pub(super) fn rows(shas: &[String; 3], other: &str) -> String {
         format!(
             "feat-top\t3\tOPEN\t-\t{}\t-\nfeat-mid\t2\tOPEN\t-\t{}\t-\nold\t1\tCLOSED\t-\t{other}\t-\n",
             shas[2], shas[1]
         )
     }
 
-    fn pass(s: &Stack) -> Pass<'_> {
+    pub(super) fn pass(s: &Stack) -> Pass<'_> {
         super::super::fills::tests::pass(&s.cache, "")
     }
 
@@ -909,6 +956,40 @@ mod tests {
         assert_eq!(field(&ahead, 1), "3");
         let on_base = pr_for_head(&p, &s.dir, "feat-mid", "0", "", "", "3").unwrap();
         assert_eq!(field(&on_base, 1), "2");
+    }
+
+    /// ar-11181: platform-agent-5, clean on the develop tip, was given the develop -> main release
+    /// PR, whose head is that commit, and read keep.
+    #[test]
+    fn pr_of_head_gives_no_checkout_a_pr_headed_by_the_default_branch() {
+        let (_r, dir) = repo("gf-release-r");
+        git(
+            &dir,
+            &["remote", "add", "origin", "https://github.com/o/r.git"],
+        );
+        git(&dir, &["checkout", "-qb", "develop"]);
+        commit(&dir, "b");
+        git(&dir, &["update-ref", "refs/remotes/origin/develop", "HEAD"]);
+        git(&dir, &["remote", "set-head", "origin", "develop"]);
+        let head = remote::git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let c = Scratch::new("gf-release-c");
+        let cache = c.0.to_string_lossy().into_owned();
+        let key = runs::prs_key(&dir, &cache).unwrap();
+        let release = format!("develop\t1931\tOPEN\t-\t{head}\t-\n");
+        std::fs::write(&key, &release).unwrap();
+        let p = super::super::fills::tests::pass(&cache, "");
+        // By head, by name from the default branch or a slot branch tracking it, and by ownership.
+        assert_eq!(pr_of_head(&p, &dir, "develop", "", "", ""), None);
+        assert_eq!(pr_of_head(&p, &dir, "agent-5", "", "", ""), None);
+        assert_eq!(pr_of_head(&p, &dir, "slot", &head, "develop", "1931"), None);
+        assert_eq!(pr_for_head(&p, &dir, "develop", "0", "", "", "1931"), None);
+        assert_eq!(pr_holding_head(&p, &dir, "HEAD"), None);
+        // A lookup by number still finds it.
+        assert_eq!(all_rows(&p, &dir).unwrap(), [release.trim_end()]);
+        // Another branch's PR at the same head is still read.
+        std::fs::write(&key, format!("{release}topic\t7\tOPEN\t-\t{head}\t-\n")).unwrap();
+        let topic = pr_of_head(&p, &dir, "develop", "", "", "").unwrap();
+        assert_eq!(field(&topic, 1), "7");
     }
 
     #[test]
@@ -955,9 +1036,429 @@ mod tests {
     }
 
     #[test]
+    fn pr_for_head_falls_back_to_the_merged_pr_whose_head_holds_head() {
+        let s = stack("gf-for-merged", |shas, _| {
+            format!(
+                "feat-top\t3\tMERGED\t-\t{}\t-\nfeat-dev\t2\tMERGED\t-\t{}\t-\n",
+                shas[2], shas[1]
+            )
+        });
+        let p = pass(&s);
+        let key = runs::prs_key(&s.dir, &s.cache).unwrap();
+        std::fs::write(format!("{key}.bases"), "3\tmain\n2\tdevelop\n").unwrap();
+        let n = |head: &str| {
+            pr_for_head(&p, &s.dir, "slot", "1", head, "", "").map(|r| field(&r, 1).to_string())
+        };
+        // No open PR holds HEAD: the merged one whose head descends from it does.
+        assert_eq!(n(&s.shas[0]).as_deref(), Some("3"));
+        assert_eq!(n(&s.shas[2]).as_deref(), Some("3"));
+        // A HEAD no merged head holds has no PR.
+        assert_eq!(n(&s.other), None);
+        // Merged into develop is not landed, nor is a merge the store names no base for.
+        std::fs::write(format!("{key}.bases"), "2\tdevelop\n").unwrap();
+        assert_eq!(n(&s.shas[0]), None);
+        std::fs::remove_file(format!("{key}.bases")).unwrap();
+        assert_eq!(n(&s.shas[0]), None);
+        // The open scan alone still skips it.
+        assert_eq!(pr_holding_head(&p, &s.dir, &s.shas[0]), None);
+    }
+
+    /// The folder of fleet-worker-panel.sh, whose dirty_paths and unlanded_files git_facts sources.
+    fn lib_dir() -> &'static str {
+        const PANEL: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../lib/fleet-worker-panel.sh"
+        );
+        PANEL.rsplit_once('/').unwrap().0
+    }
+
+    /// A worker's `git` read as fleet-worker-panel.sh's wp_git writes it, on branch feat/x.
+    fn worker_row(main: &str, origin: &str, head: &str, unpushed: u32) -> String {
+        format!(
+            r#"{{"host":"w1","git":{{"in":1,"main":"{main}","origin":"{origin}","branch":"feat/x","head":"{head}","upstream":"feat/x","unpushed":{unpushed},"ahead":2,"dirty":[]}}}}"#
+        )
+    }
+
+    #[test]
+    fn a_workers_head_is_out_of_its_pr_only_with_commits_no_remote_holds() {
+        let s = Scratch::new("gf-worker");
+        let (origin, other) = (s.0.join("origin.git"), s.0.join("other.git"));
+        let (origin, other) = (origin.to_str().unwrap(), other.to_str().unwrap());
+        git(s.0.to_str().unwrap(), &["init", "-q", "--bare", origin]);
+        git(s.0.to_str().unwrap(), &["clone", "-q", origin, "wt"]);
+        let wt = s.0.join("wt").to_string_lossy().into_owned();
+        let cache = s.0.join("pass").to_string_lossy().into_owned();
+        std::fs::create_dir_all(&cache).unwrap();
+        // The ledger does not sync this repo, so an open PR's CI cell is the store's.
+        let sync = super::super::fills::tests::sync(&s.0, "exit 3");
+        let p = super::super::fills::tests::pass(&cache, &sync);
+        std::fs::write(
+            runs::prs_key(&wt, &cache).unwrap(),
+            "feat/x\t9\tOPEN\tPASS\toid-pr\n",
+        )
+        .unwrap();
+        let facts = |row: &str, clone: &str| worker_git_facts(&p, row, clone, "-", "", "");
+        // The PR head moved on and nothing on HEAD is unpushed: HEAD is in the PR.
+        assert_eq!(
+            facts(&worker_row(&wt, origin, "oid-old", 0), &wt),
+            "1 0 2 9 OPEN PASS 1 feat/x - - - oid-pr -"
+        );
+        // Commits on HEAD no remote holds, and HEAD is not the PR head: commits after the PR.
+        assert_eq!(
+            facts(&worker_row(&wt, origin, "oid-new", 2), &wt),
+            "1 0 2 9 OPEN PASS 0 feat/x - - - oid-pr -"
+        );
+        // No clone of its repo here: no PR, and the pass names the gap and keeps the row's cells.
+        assert_eq!(worker_clone(&wt, other), None);
+        assert_eq!(worker_clone(&wt, origin), Some(wt.clone()));
+        assert_eq!(
+            facts(&worker_row(&wt, other, "oid-new", 0), "-"),
+            "1 0 2 - - - 1 feat/x - - - - -"
+        );
+        let unreadable = || std::fs::read_to_string(p.file("unreadable")).unwrap_or_default();
+        assert!(unreadable()
+            .lines()
+            .any(|l| l == format!("PR store for {other} (no clone here)")));
+        assert!(p.file("blind_row").exists());
+        // A row that is not JSON is a read with a gap, never a checkout outside git.
+        assert_eq!(facts("not json", &wt), "0 0 0 - - - 1 - - - - - -");
+        assert!(unreadable().lines().any(|l| l == "git facts on a worker"));
+        // A checkout with no commit has no PR: never this clone's HEAD and its PR in its place.
+        assert_eq!(
+            facts(&worker_row(&wt, origin, "", 0), &wt),
+            "1 0 2 - - - 1 feat/x - - - - -"
+        );
+        // A HEAD this clone has was pushed, so commits the worker's remote refs lack are not after
+        // the PR.
+        git(&wt, &["commit", "-q", "--allow-empty", "-m", "c1"]);
+        let head = remote::git(&wt, &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(
+            facts(&worker_row(&wt, origin, &head, 2), &wt),
+            "1 0 2 9 OPEN PASS 1 feat/x - - - oid-pr -"
+        );
+    }
+
+    /// 2026-12-17 (ar-10315): two sessions sat on one HEAD under stacked PRs; a worker's facts carry
+    /// the session's own PR through, and with none the oldest holder is read.
+    #[test]
+    fn a_workers_facts_read_the_pr_it_owns_on_a_shared_head() {
+        let s = stack("gf-worker-own", rows);
+        let p = pass(&s);
+        let row = |head: &str| {
+            format!(
+                r#"{{"host":"w1","git":{{"in":1,"origin":"https://github.com/o/r.git","branch":"slot","head":"{head}","upstream":"","unpushed":0,"ahead":2,"dirty":[]}}}}"#
+            )
+        };
+        let pr = |own: &str| {
+            let out = worker_git_facts(&p, &row(&s.shas[0]), &s.dir, "-", "", own);
+            out.split(' ').nth(3).unwrap().to_string()
+        };
+        assert_eq!(pr("3"), "3");
+        assert_eq!(pr("7"), "2");
+        assert_eq!(pr(""), "2");
+    }
+
+    /// The bare repos `gh.git` (the GitHub mirror) and `fj.git` (Forgejo), and `wt` cloned from the
+    /// mirror with a `forgejo` remote and the mirror marker, branch fix/pxe changing site.yml off
+    /// master, which Forgejo squash-merged as #1084 with a line the branch never had, then rewrote
+    /// (ar-2587: neither ar-89's blob match nor ar-7881's patch-id finds it). Returns wt and fix/pxe.
+    fn squashed_on_forgejo(s: &Scratch) -> (String, String) {
+        let root = s.0.to_str().unwrap();
+        for bare in ["gh.git", "fj.git"] {
+            git(root, &["init", "-q", "--bare", bare]);
+        }
+        git(root, &["clone", "-q", &format!("{root}/gh.git"), "wt"]);
+        let wt = format!("{root}/wt");
+        git(
+            &wt,
+            &["remote", "add", "forgejo", &format!("{root}/fj.git")],
+        );
+        std::fs::create_dir_all(format!("{wt}/.forgejo/workflows")).unwrap();
+        std::fs::write(format!("{wt}/.forgejo/workflows/mirror-to-github.yaml"), "").unwrap();
+        let put = |body: &str, msg: &str| {
+            std::fs::write(format!("{wt}/site.yml"), body).unwrap();
+            git(&wt, &["add", "."]);
+            git(&wt, &["commit", "-qm", msg]);
+        };
+        put("a\nb\nc\n", "init");
+        git(&wt, &["push", "-q", "forgejo", "HEAD:master"]);
+        git(&wt, &["checkout", "-qb", "fix/pxe"]);
+        put("pxe\nb\nc\n", "pxe");
+        let head = remote::git(&wt, &["rev-parse", "HEAD"]).unwrap();
+        git(&wt, &["checkout", "-qb", "m", "HEAD~1"]);
+        put("a0\nb\nhost\n", "host (#1083)");
+        put("pxe\nb\nhost\n", "pxe (#1084)");
+        put("2\n", "later (#1090)");
+        // The mirror has run too, so origin/master is the same tip.
+        git(&wt, &["push", "-q", "forgejo", "m:master"]);
+        git(&wt, &["push", "-q", "origin", "m:master"]);
+        git(&wt, &["checkout", "-q", "fix/pxe"]);
+        for r in ["forgejo", "origin"] {
+            git(&wt, &["fetch", "-q", r]);
+            git(&wt, &["remote", "set-head", r, "master"]);
+        }
+        git(
+            &wt,
+            &["remote", "set-url", "forgejo", "https://fj.example/o/r.git"],
+        );
+        (wt, head)
+    }
+
+    fn health_rules() -> super::super::health::Rules<'static> {
+        super::super::health::Rules {
+            partial: r"\(named\)$",
+            stale_hours: 72.0,
+            deploy_probes: "",
+        }
+    }
+
+    fn bucket_rule() -> super::super::bucket::Rule {
+        super::super::bucket::Rule {
+            idle_min: 10,
+            stale_min: 120,
+            hung: "HUNG".into(),
+            ended: "ENDED".into(),
+            canary: String::new(),
+        }
+    }
+
+    /// edited_work_blockers for a session in `cwd` that edited `edited`.
+    fn edited(p: &Pass, cwd: &str, edited: &str) -> String {
+        super::super::stops::edited_work_blockers(
+            p,
+            &health_rules(),
+            &bucket_rule(),
+            &super::super::stops::Edits {
+                cwd,
+                edited,
+                sid: "",
+                tops: "",
+            },
+        )
+    }
+
+    fn checkout(dir: &str) -> Checkout<'_> {
+        Checkout {
+            dir,
+            edited: "",
+            shell: "-",
+            chain: "",
+            foreign: "",
+            own: "",
+            tops: "",
+        }
+    }
+
+    /// git_facts' words, split.
+    fn facts_of(p: &Pass, dir: &str) -> Vec<String> {
+        git_facts(p, &checkout(dir))
+            .split(' ')
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn a_forgejo_canonical_squash_merge_reads_its_merged_pr_from_the_forgejo_store() {
+        let s = Scratch::new("gf-fj-squash");
+        let (wt, head) = squashed_on_forgejo(&s);
+        let (pass_dir, main) = (s.0.join("pass"), s.0.join("main"));
+        std::fs::create_dir_all(&pass_dir).unwrap();
+        let (cache, main) = (pass_dir.to_str().unwrap(), main.to_str().unwrap());
+        let sync = super::super::fills::tests::sync(&s.0, "exit 3");
+        let p = Pass {
+            main_cache: main,
+            lib_dir: lib_dir(),
+            ..super::super::fills::tests::pass(cache, &sync)
+        };
+        super::super::git::tests::seed_forge(cache, &wt, "forgejo fj.example/o/r");
+        // The store holds the PR under its Forgejo name only.
+        let key = runs::prs_key(&wt, cache).unwrap();
+        assert!(key.ends_with("_forgejo"), "{key}");
+        std::fs::write(
+            &key,
+            format!("fix/pxe\t1084\tMERGED\tPASS\t{head}\t-\t2026-11-17T01:01:08Z\n"),
+        )
+        .unwrap();
+        // site.yml differs from the master tip, so ahead alone would call it unlanded.
+        let f = facts_of(&p, &wt);
+        assert_eq!(f[2..5], ["1", "1084", "MERGED"], "{f:?}");
+        assert_eq!(f[6], "1", "{f:?}");
+        let elsewhere = s.0.to_str().unwrap();
+        assert_eq!(edited(&p, elsewhere, &format!("{wt}/site.yml")), "");
+        // NEGATIVE CONTROL: landing on origin, the GitHub mirror, whose PR list lacks #1084, the
+        // same tree is unlanded with no PR.
+        let fresh = Scratch::new("gf-fj-squash-origin");
+        let cache = fresh.0.to_str().unwrap();
+        let p = Pass { cache, ..p };
+        super::super::git::tests::seed_forge(cache, &wt, "origin");
+        std::fs::write(runs::prs_key(&wt, cache).unwrap(), "").unwrap();
+        let f = facts_of(&p, &wt);
+        assert_eq!(f[2..4], ["1", "-"], "{f:?}");
+        let why = edited(&p, elsewhere, &format!("{wt}/site.yml"));
+        assert!(why.contains("not on the default branch, no PR"), "{why}");
+    }
+
+    /// ar-11559: agent-28 reviewed #6760 at e95d7169ec on its slot branch; the PR took a conflict
+    /// fix in lib.rs and squash-merged, and the slot read STALLED "files not on the default branch".
+    #[test]
+    fn a_review_slot_on_a_squash_merged_pr_is_not_ahead_until_it_has_commits_of_its_own() {
+        let s = Scratch::new("gf-review-squash");
+        let root = s.0.to_str().unwrap();
+        git(root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+        git(root, &["clone", "-q", &format!("{root}/origin.git"), "wt"]);
+        let wt = format!("{root}/wt");
+        git(&wt, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+        commit(&wt, "a");
+        git(&wt, &["push", "-q", "origin", "main"]);
+        let put = |body: &str| {
+            std::fs::write(format!("{wt}/lib.rs"), body).unwrap();
+            git(&wt, &["add", "lib.rs"]);
+            git(&wt, &["commit", "-qm", body]);
+            remote::git(&wt, &["rev-parse", "HEAD"]).unwrap()
+        };
+        // The PR head the reviewer saw, then the head that merged.
+        git(&wt, &["checkout", "-qb", "agent-5"]);
+        let reviewed = put("v1");
+        let merged = put("v2");
+        git(&wt, &["checkout", "-q", "main"]);
+        put("v2");
+        git(&wt, &["push", "-q", "origin", "main"]);
+        git(&wt, &["fetch", "-q", "origin"]);
+        git(&wt, &["remote", "set-head", "origin", "main"]);
+        git(&wt, &["checkout", "-qb", "agent-28", &reviewed]);
+        let (pass_dir, main) = (s.0.join("pass"), s.0.join("main"));
+        std::fs::create_dir_all(&pass_dir).unwrap();
+        let (cache, main) = (pass_dir.to_str().unwrap(), main.to_str().unwrap());
+        let sync = super::super::fills::tests::sync(&s.0, "exit 3");
+        let p = Pass {
+            main_cache: main,
+            lib_dir: lib_dir(),
+            ..super::super::fills::tests::pass(cache, &sync)
+        };
+        let key = runs::prs_key(&wt, cache).unwrap();
+        std::fs::write(&key, format!("agent-5\t9\tMERGED\tPASS\t{merged}\t-\n")).unwrap();
+        std::fs::write(format!("{key}.bases"), "9\tmain\n").unwrap();
+        // lib.rs differs from main, but the merged PR holds HEAD: landed, not ahead with no PR.
+        let f = facts_of(&p, &wt);
+        assert_eq!(f[2..5], ["1", "9", "MERGED"], "{f:?}");
+        assert_eq!(f[6], "1", "{f:?}");
+        assert_eq!(edited(&p, root, &format!("{wt}/lib.rs")), "");
+        // NEGATIVE CONTROL: a commit of its own is held by no PR, so the slot is ahead again.
+        commit(&wt, "mine");
+        let f = facts_of(&p, &wt);
+        assert_eq!(f[2..4], ["2", "-"], "{f:?}");
+        let why = edited(&p, root, &format!("{wt}/mine"));
+        assert!(
+            why.contains("2 file(s) not on the default branch, no PR"),
+            "{why}"
+        );
+    }
+
+    /// 2026-11 (ar-2606, ar-2518): ucp agent-14 sat on a pin-merge commit off its submodule's
+    /// master that the superproject's main pinned, and read STALLED for work that was landed.
+    #[test]
+    fn a_submodule_is_unlanded_only_off_both_its_default_branch_and_the_pin() {
+        let s = Scratch::new("gf-pin");
+        let root = s.0.to_str().unwrap();
+        for bare in ["sub.git", "super.git"] {
+            git(root, &["init", "-q", "--bare", bare]);
+        }
+        git(root, &["clone", "-q", &format!("{root}/sub.git"), "subw"]);
+        let subw = format!("{root}/subw");
+        git(&subw, &["commit", "-q", "--allow-empty", "-m", "s0"]);
+        git(&subw, &["push", "-q", "origin", "HEAD:master"]);
+        git(root, &["clone", "-q", &format!("{root}/super.git"), "wt"]);
+        let wt = format!("{root}/wt");
+        git(&wt, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        let add = ["-c", "protocol.file.allow=always", "submodule", "-q", "add"];
+        git(
+            &wt,
+            &[&add[..], &[&format!("{root}/sub.git"), "External/core"]].concat(),
+        );
+        git(&wt, &["commit", "-qm", "pin"]);
+        git(&wt, &["push", "-q", "origin", "HEAD:main"]);
+        let sm = format!("{wt}/External/core");
+        // A pin-merge commit off master that the superproject's main pins.
+        git(&sm, &["checkout", "-qb", "pin-merge"]);
+        commit(&sm, "f");
+        git(&wt, &["add", "External/core"]);
+        git(&wt, &["commit", "-qm", "pin the pin-merge"]);
+        git(&wt, &["push", "-q", "origin", "HEAD:main"]);
+        git(&wt, &["fetch", "-q", "origin"]);
+        let (pass_dir, main) = (s.0.join("pass"), s.0.join("main"));
+        std::fs::create_dir_all(&pass_dir).unwrap();
+        let (cache, main) = (pass_dir.to_str().unwrap(), main.to_str().unwrap());
+        let sync = super::super::fills::tests::sync(&s.0, "exit 3");
+        let p = Pass {
+            main_cache: main,
+            lib_dir: lib_dir(),
+            ..super::super::fills::tests::pass(cache, &sync)
+        };
+        std::fs::write(runs::prs_key(&sm, cache).unwrap(), "").unwrap();
+        let ahead = || facts_of(&p, &sm)[2].clone();
+        // HEAD is the pin, so nothing is unlanded, though it is off master.
+        assert_eq!(ahead(), "0");
+        // The pin clears it, not the push, which leaves the read unchanged (ar-2518).
+        git(&sm, &["push", "-q", "origin", "pin-merge"]);
+        git(&sm, &["fetch", "-q", "origin"]);
+        assert_eq!(edited(&p, &wt, &format!("{sm}/f")), "");
+        // A commit past the pin that is on neither branch is unlanded work.
+        commit(&sm, "g");
+        assert_eq!(ahead(), "1");
+        assert_eq!(
+            edited(&p, &wt, &format!("{sm}/g")),
+            format!("STALLED unlanded work in {sm}: 1 file(s) not on the default branch, no PR")
+        );
+        // Merged to the submodule's master but not yet pinned: landed.
+        git(&sm, &["push", "-q", "origin", "HEAD:master"]);
+        git(&sm, &["fetch", "-q", "origin"]);
+        assert_eq!(ahead(), "0");
+    }
+
+    /// ar-11625: dotfiles-agent-8, behind main, read STALLED on .local/src/target/, which main's
+    /// nested .local/src/.gitignore had ignored since #6691 and the branch's tree did not.
+    #[test]
+    fn a_branch_behind_its_base_is_not_stalled_on_a_path_the_base_now_ignores() {
+        let s = Scratch::new("gf-base-ignore");
+        let root = s.0.to_str().unwrap();
+        git(root, &["init", "-q", "--bare", "o.git"]);
+        git(root, &["clone", "-q", &format!("{root}/o.git"), "wt"]);
+        let wt = format!("{root}/wt");
+        std::fs::create_dir_all(format!("{wt}/src/target")).unwrap();
+        commit(&wt, "src/keep");
+        git(&wt, &["push", "-q", "origin", "HEAD:main"]);
+        std::fs::write(format!("{wt}/src/.gitignore"), "target/\n").unwrap();
+        git(&wt, &["add", "src/.gitignore"]);
+        git(&wt, &["commit", "-qm", "ignore target"]);
+        git(&wt, &["push", "-q", "origin", "HEAD:main"]);
+        git(&wt, &["fetch", "-q", "origin"]);
+        git(&wt, &["remote", "set-head", "origin", "main"]);
+        git(&wt, &["checkout", "-q", "-b", "old", "HEAD~1"]);
+        std::fs::write(format!("{wt}/src/target/out"), "out").unwrap();
+        std::fs::write(format!("{wt}/stray"), "stray").unwrap();
+        let (pass_dir, main) = (s.0.join("pass"), s.0.join("main"));
+        std::fs::create_dir_all(&pass_dir).unwrap();
+        let (cache, main) = (pass_dir.to_str().unwrap(), main.to_str().unwrap());
+        let sync = super::super::fills::tests::sync(&s.0, "exit 3");
+        let p = Pass {
+            main_cache: main,
+            lib_dir: lib_dir(),
+            ..super::super::fills::tests::pass(cache, &sync)
+        };
+        std::fs::write(runs::prs_key(&wt, cache).unwrap(), "").unwrap();
+        assert_eq!(edited(&p, root, &format!("{wt}/src/target/out")), "");
+        // NEGATIVE CONTROL: an untracked file the base does not ignore is still dirt.
+        let why = edited(&p, root, &format!("{wt}/stray"));
+        assert!(why.contains("1 dirty file(s) (stray)"), "{why}");
+    }
+
+    #[test]
     fn after_slash_drops_the_remote() {
-        assert_eq!(after_slash("origin/main"), "main");
-        assert_eq!(after_slash("origin/feat/x"), "feat/x");
-        assert_eq!(after_slash("main"), "main");
+        assert_eq!(crate::text::after_slash("origin/main"), "main");
+        assert_eq!(crate::text::after_slash("origin/feat/x"), "feat/x");
+        assert_eq!(crate::text::after_slash("main"), "main");
     }
 }
+
+#[cfg(test)]
+mod head_tests;

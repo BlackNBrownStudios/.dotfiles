@@ -49,6 +49,11 @@ pub fn env_dir(var: &str, name: &'static str) -> PathBuf {
     crate::paths::env_path(var).unwrap_or_else(|| path(name))
 }
 
+/// The dispatcher's state directory.
+pub fn dispatch_dir() -> PathBuf {
+    env_dir("FLEET_DISPATCH_DIR", "dispatch")
+}
+
 /// The store `name` under a given `home` (`<home>/.agent/<name>`), for a caller that holds an
 /// injected home instead of this process's, as `paths::state_under` is for the state home. It does
 /// not read `$AGENT_STORE_DIR`, which belongs to this process: a caller with an injected home is a
@@ -88,6 +93,12 @@ macro_rules! store_write_dir {
     };
 }
 
+/// The writers of store `name` as the registry spells them: checkout-relative paths, `private:` for
+/// the overlay's. A caller that runs a store's writer finds it here, not by a path of its own.
+pub fn writers_of(name: &str) -> Result<Vec<String>> {
+    writers(registry(), name)
+}
+
 /// The store's writers as the registry spells them, or an error for an unknown store.
 fn writers(registry: &Value, name: &str) -> Result<Vec<String>> {
     let s = registry
@@ -111,15 +122,20 @@ fn writers(registry: &Value, name: &str) -> Result<Vec<String>> {
     Ok(list)
 }
 
-/// The caller's source file: `file!()` is relative to its crate's manifest dir, or absolute for a
-/// crate built as a path dependency.
+/// The caller's source file: `file!()` is relative to the dir rustc ran in, the workspace root: the
+/// crate's own manifest dir when it is its own workspace, an ancestor for a workspace member (the
+/// .local/src workspace, ar-10965), so the outermost ancestor that puts the file inside the crate is
+/// that root; absolute for a crate built from outside the workspace.
 fn caller_path(manifest_dir: &str, file: &str) -> PathBuf {
-    let f = Path::new(file);
+    let (m, f) = (Path::new(manifest_dir), Path::new(file));
     if f.is_absolute() {
-        f.to_path_buf()
-    } else {
-        Path::new(manifest_dir).join(f)
+        return f.to_path_buf();
     }
+    m.ancestors()
+        .map(|a| a.join(f))
+        .filter(|p| p.starts_with(m))
+        .last()
+        .unwrap_or_else(|| m.join(f))
 }
 
 /// Whether the registry writer `w` (a repo path, `private:<path>`, or `skill:<name>`, which no
@@ -159,6 +175,11 @@ mod tests {
         assert!(!writes("skill:wind-down", &rs));
         let abs = caller_path("/x/hub-core", "/r/.local/src/notes-cli/src/live_plans.rs");
         assert!(writes(".local/src/notes-cli/src/live_plans.rs", &abs));
+        // A workspace member's file!() is relative to the workspace root, not to the crate.
+        let ws = caller_path("/r/.local/src/notes-cli", "notes-cli/src/live_plans.rs");
+        assert!(writes(".local/src/notes-cli/src/live_plans.rs", &ws));
+        // What the macro passes in this build names this very file, which exists.
+        assert!(caller_path(env!("CARGO_MANIFEST_DIR"), file!()).is_file());
         // A component match, never a substring one.
         assert!(!writes(
             "src/live_plans.rs",

@@ -3,35 +3,34 @@
 //! refusal says what the bash add said (`agent-queue: <why>` on stderr, exit 1), and an add the queue
 //! does not take keeps its exit (finished 4, held 5, gated 6, owned 8, a busy lock 75).
 //!
-//! An add with `--plan` is the bash entry's (lib/plan.sh cmd_add_plan) until the plan path is ported:
-//! this verb execs the entry with the same arguments, and the plan queues each phase through this
-//! verb again. A phase's plan context comes in the environment (AQ_ITEM_PLAN, AQ_ITEM_PHASES,
-//! AQ_ITEM_PHASE_KEYS, AQ_ROWS_FILED, AQ_ITEM_TAKES), which counts only when the bash entry is this
-//! process's parent: the context is a pull signal (`plan`), so no other caller can claim it.
+//! An add with `--plan` queues a plan's phases (planadd.rs): each phase is one add of this verb, run in
+//! this process with its plan context handed in (`Phase`), so no environment claims a plan and no
+//! other caller can.
 //!
-//! The tmux and host probes of a --running add and the PR check of --pr are still bash, run as
-//! `agent-queue glue hand-session` and `glue pr-known` (lib/glue.sh).
+//! The tmux and host probes of a --running add and the forge reads of the PR check of --pr run as
+//! `agent-queue glue hand-session`, `glue pr-dir` and `glue pr-view` (glue.rs).
 
 use super::addops::die;
 use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, EX_NO, SWITCHES};
-use super::{addcheck, additem, addops, addsteps, admission, admit, admitops, gate, store, story};
-use super::{hold, takes, writers};
-use crate::ask::relay::Caller;
+use super::{addcheck, additem, addops, admission, admit, admitops, gate, store, story};
+use super::{takes, writers};
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::front;
+use crate::store::caller::Caller;
 use agent_core::admission::Table;
+use agent_core::forge::pr_ref;
 use project_map::Registry;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The lock-wait default, seconds (the bash entry's LOCK_WAIT).
-const LOCK_WAIT_S: &str = "10"; // mechanism: the bash entry's default, AGENT_QUEUE_LOCK_WAIT overrides it
-/// The PR cache's freshness default, seconds (the bash entry's AQ_PR_TTL).
-const PR_TTL_S: &str = "120"; // mechanism: the bash entry's default, AGENT_QUEUE_PR_TTL overrides it
-/// Minutes a free desk resource waits for its best-ranked waiter (the bash entry's AQ_DESK_START_MIN).
-const DESK_START_MIN: &str = "10"; // mechanism: the bash entry's value
+/// The lock-wait default, seconds.
+const LOCK_WAIT_S: &str = "10"; // mechanism: the default AGENT_QUEUE_LOCK_WAIT overrides
+/// The PR cache's freshness default, seconds.
+const PR_TTL_S: &str = "120"; // mechanism: the default AGENT_QUEUE_PR_TTL overrides
+/// Minutes a free desk resource waits for its best-ranked waiter.
+const DESK_START_MIN: &str = "10"; // mechanism: the hold world's --desk-start-min
 
 /// A --running add with this caller: whose kind, item, session and tool decide its pulls.
 impl Caller {
@@ -61,7 +60,7 @@ impl Caller {
     }
 
     /// The human filed this at once, with no queue item of their own session between.
-    fn at_hand(&self, from: &str) -> bool {
+    pub(super) fn at_hand(&self, from: &str) -> bool {
         from == "human" && self.human() && self.item.is_empty()
     }
 
@@ -79,45 +78,87 @@ impl Caller {
 
 /// The call as given: its flags and task words.
 #[derive(Default)]
-struct Args {
-    project: String,
-    mode: String,
-    run: String,
-    priority: String,
-    priority_given: bool,
-    weight: String,
-    tags: String,
-    after: String,
-    from: String,
-    from_given: bool,
-    agent: String,
-    slug: String,
-    title: String,
-    epic: String,
-    want: String,
-    row: String,
-    why: String,
-    takes: String,
-    pr: String,
-    running: bool,
-    session: String,
-    phase: bool,
-    keep: bool,
-    dry: bool,
-    repeat: bool,
-    task: Vec<String>,
+pub(super) struct Args {
+    pub(super) plan: String,
+    pub(super) project: String,
+    pub(super) mode: String,
+    pub(super) run: String,
+    pub(super) priority: String,
+    pub(super) priority_given: bool,
+    pub(super) weight: String,
+    pub(super) tags: String,
+    pub(super) after: String,
+    pub(super) from: String,
+    pub(super) from_given: bool,
+    pub(super) agent: String,
+    pub(super) slug: String,
+    pub(super) title: String,
+    pub(super) epic: String,
+    pub(super) want: String,
+    pub(super) row: String,
+    pub(super) why: String,
+    pub(super) takes: String,
+    pub(super) pr: String,
+    pub(super) running: bool,
+    pub(super) session: String,
+    /// `--phase`: the phases to queue, space-separated as given (add --plan alone).
+    pub(super) phase: String,
+    /// `--keep`: the phase an item is started for at once (add --plan alone).
+    pub(super) keep: String,
+    pub(super) dry: bool,
+    /// `--check`: `--dry-run` that stops once the plan's markers are read.
+    pub(super) check: bool,
+    pub(super) repeat: bool,
+    pub(super) task: Vec<String>,
 }
 
-/// What the add reads besides its call: the queue's settings, as the bash entry sets them.
+/// What the add reads besides its call: the queue's settings, from the environment and defaults.
 pub(super) struct Setting {
     pub(super) dir: PathBuf,
     entry: PathBuf,
     bin: PathBuf,
-    map: PathBuf,
+    pub(super) map: PathBuf,
+    /// A page read (`list --cached`): the glue answers a PR from the open list it has, however stale.
+    stale_pr: bool,
 }
 
-fn env(k: &str) -> Option<String> {
-    std::env::var(k).ok().filter(|v| !v.is_empty())
+impl Setting {
+    /// The agent-queue program ([`own_entry`]): the glue (`agent-queue glue <probe>`, glue.rs) a store
+    /// op runs for a read it leaves to the shared libs.
+    pub(super) fn entry(&self) -> &Path {
+        &self.entry
+    }
+
+    /// This setting for a page read: the PR holds it evaluates take the open-PR list as it is (ar-9980).
+    pub(super) fn with_stale_pr(self) -> Setting {
+        Setting {
+            stale_pr: true,
+            ..self
+        }
+    }
+
+    /// The program an item event runs for its dispatch wake (item_event's --wake-lib).
+    pub(super) fn wake_lib(&self) -> String {
+        self.lib(super::itemevent::WAKE_LIB)
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// A tool beside this binary (`.local/bin/<name>`).
+    pub(super) fn tool(&self, name: &str) -> PathBuf {
+        self.bin.join(name)
+    }
+
+    /// A shared lib beside the tools (`.local/lib/<name>`).
+    pub(super) fn lib(&self, name: &str) -> PathBuf {
+        self.bin.join("../lib").join(name)
+    }
+
+    /// `agent-queue glue <args>` (glue.rs): a probe a native verb reads, its stdout with trailing
+    /// newlines cut.
+    pub(super) fn glue(&self, args: &[&str]) -> (i32, String) {
+        probe(&self.entry, &[&["glue"], args].concat())
+    }
 }
 
 fn flag(b: bool) -> String {
@@ -126,7 +167,7 @@ fn flag(b: bool) -> String {
 
 /// A bash probe's stdout, its trailing newlines cut as `$(...)` cuts them; its stderr is the
 /// caller's, so a refusal it prints reaches the human.
-fn probe(prog: &Path, args: &[&str]) -> (i32, String) {
+pub(super) fn probe(prog: &Path, args: &[&str]) -> (i32, String) {
     match crate::output(
         Command::new(prog)
             .args(args)
@@ -144,7 +185,7 @@ fn probe(prog: &Path, args: &[&str]) -> (i32, String) {
 }
 
 /// `--plan` given as a flag, before any `--`.
-fn plan_given(args: &[String]) -> bool {
+pub(super) fn plan_given(args: &[String]) -> bool {
     args.iter()
         .take_while(|a| *a != "--")
         .any(|a| a == "--plan")
@@ -152,7 +193,7 @@ fn plan_given(args: &[String]) -> bool {
 
 /// The call's flags and task words, refused as add_parse_args refused them, in order: the --want
 /// of a headless run and an unknown --pr are refused here too. Err is the exit, its why said.
-fn parse(args: &[String], caller: &Caller, entry: &Path) -> Result<Args, i32> {
+pub(super) fn parse(args: &[String], caller: &Caller, entry: &Path) -> Result<Args, i32> {
     let mut a = Args {
         mode: "oneshot".into(),
         priority: "high".into(),
@@ -164,7 +205,8 @@ fn parse(args: &[String], caller: &Caller, entry: &Path) -> Result<Args, i32> {
     while let Some(f) = it.next() {
         match f.as_str() {
             "--running" => a.running = true,
-            "--dry-run" | "--check" => a.dry = true,
+            "--dry-run" => a.dry = true,
+            "--check" => (a.dry, a.check) = (true, true),
             "--repeat" => a.repeat = true,
             "--" => {
                 a.task.extend(it.by_ref().cloned());
@@ -194,7 +236,7 @@ fn set(
     match f {
         "--project" => a.project = val()?,
         "--mode" => a.mode = val()?,
-        "--run" => a.run = crate::ask::reply::oneline(&val()?),
+        "--run" => a.run = crate::store::text::oneline(&val()?),
         "--priority" => (a.priority, a.priority_given) = (val()?, true),
         "--weight" => a.weight = val()?,
         "--tags" => a.tags = takes::word_list(&val()?).join(" "),
@@ -202,7 +244,7 @@ fn set(
         "--from" => (a.from, a.from_given) = (val()?, true),
         "--agent" => a.agent = val()?,
         "--slug" => a.slug = val()?,
-        "--title" => a.title = crate::ask::reply::oneline(&val()?),
+        "--title" => a.title = crate::store::text::oneline(&val()?),
         "--epic" => a.epic = val()?,
         "--want" if caller.headless => {
             val()?;
@@ -214,35 +256,30 @@ fn set(
         "--takes" => a.takes = format!("{} {}", a.takes, val()?),
         "--pr" => a.pr = pr_arg(&val()?, entry)?,
         "--session" => a.session = val()?,
-        "--phase" => (_, a.phase) = (val()?, true),
+        "--plan" => a.plan = val()?,
+        "--phase" => a.phase = format!("{} {}", a.phase, val()?),
         "--keep" => {
             let k = val()?;
             cli::whole(&k).ok_or_else(|| die(format!("--keep is a phase number, not {k}")))?;
-            a.keep = true;
+            a.keep = k;
         }
         o => return Err(die(format!("unknown option: {o}"))),
     }
     Ok(())
 }
 
-/// A --pr value as its refs, each shaped and known to the PR store (`glue pr-known` says why it
+/// A --pr value as its refs, each shaped and known to its forge (setlink::pr_known_add says why it
 /// refuses). Err is the exit, its why said.
 fn pr_arg(given: &str, entry: &Path) -> Result<String, i32> {
     let pr = admit::pr_list(given).join(" ");
-    if !pr_shaped(&pr) {
+    if !pr_ref(&pr) {
         return Err(die(format!(
             "--pr is <owner>/<repo>#<N> or its PR URL, not {given}"
         )));
     }
-    if probe(entry, &["glue", "pr-known", &pr]).0 != 0 {
-        return Err(EX_NO);
-    }
+    let refs: Vec<String> = pr.split_whitespace().map(String::from).collect();
+    super::setlink::pr_known_add(entry, &refs).map_err(die)?;
     Ok(pr)
-}
-
-/// One PR ref, `<owner>/<repo>#<N>`, as `^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$` reads one.
-fn pr_shaped(pr: &str) -> bool {
-    !pr.contains(char::is_whitespace) && hold::whole_ref(pr)
 }
 
 /// A `from` the queue knows (add_check_args).
@@ -262,7 +299,7 @@ fn from_known(from: &str) -> bool {
 }
 
 /// The priority words as a message reads them: `urgent, high, normal or low`.
-fn prio_list() -> String {
+pub(super) fn prio_list() -> String {
     let w = agent_core::priority::words();
     match w.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
@@ -271,123 +308,157 @@ fn prio_list() -> String {
     }
 }
 
-/// The plan context of a phase add: honoured only when the bash entry runs this add (its plan path),
-/// and removed from the environment otherwise, so no notes call this add makes sees a claimed one.
+/// The plan context of a phase add, which add --plan (planadd.rs) hands each add it runs in this
+/// process: the plan, the phases the item holds, the rows filed so far, the rows the
+/// phase takes and the gates holding one of those in Waiting.
 #[derive(Default)]
-struct Phase {
-    plan: String,
-    phases: String,
-    keys: String,
-    rows: String,
-    takes: String,
+pub(super) struct Phase {
+    pub(super) plan: String,
+    pub(super) phases: String,
+    pub(super) rows: String,
+    pub(super) takes: String,
+    pub(super) held: String,
 }
 
-const PHASE_ENV: [&str; 5] = [
+/// The environment add --plan sets for the notes calls a phase's add makes (filing.rs reads it).
+pub(super) const PHASE_ENV: [&str; 4] = [
     "AQ_ITEM_PLAN",
     "AQ_ITEM_PHASES",
-    "AQ_ITEM_PHASE_KEYS",
     "AQ_ROWS_FILED",
     "AQ_ITEM_TAKES",
 ];
 
-fn phase_context(entry: &Path) -> Phase {
-    let get = |k| std::env::var(k).unwrap_or_default();
-    let p = Phase {
-        plan: get("AQ_ITEM_PLAN"),
-        phases: get("AQ_ITEM_PHASES"),
-        keys: get("AQ_ITEM_PHASE_KEYS"),
-        rows: get("AQ_ROWS_FILED"),
-        takes: get("AQ_ITEM_TAKES"),
-    };
-    if p.plan.is_empty() || parent_runs(entry) {
-        return p;
+/// A plain add takes no plan context from its environment: only add --plan hands one, in process. A
+/// set one is a spoof or a stale export; it is said, never silent, and removed so no notes call this
+/// add makes sees a claimed one.
+fn drop_phase_env() {
+    if std::env::var_os("AQ_ITEM_PLAN").is_some_and(|v| !v.is_empty()) {
+        eprintln!(
+            "agent-queue: AQ_ITEM_PLAN ignored: only add --plan sets a plan context; this add files as a plain add"
+        );
     }
-    // Only add --plan sets it, so a drop is a spoof or a missed vouch: either is said, never silent.
-    eprintln!(
-        "agent-queue: AQ_ITEM_PLAN ignored: only add --plan (the bash entry, its parent) sets a plan context; this add files as a plain add"
-    );
     for k in PHASE_ENV {
         std::env::remove_var(k);
     }
-    Phase::default()
 }
 
-/// This process's parent runs the script `entry` (its argv names it, as bash's does).
-fn parent_runs(entry: &Path) -> bool {
-    let ppid = std::os::unix::process::parent_id();
-    let Ok(raw) = std::fs::read(format!("/proc/{ppid}/cmdline")) else {
-        return false;
-    };
-    raw.split(|b| *b == 0)
-        .take(3)
-        .filter_map(|a| std::fs::canonicalize(String::from_utf8_lossy(a).as_ref()).ok())
-        .any(|p| p == entry)
+/// The agent-queue program of this binary's checkout, and the checkout's `.local/bin`: this binary
+/// when it is agent-queue and its file is still there, else the one in that bin, for a verb run inside
+/// another tool (crate::kept, hub.rs) or after a deploy removed this file. Both are found from the binary, never from a path baked in at build time.
+pub(super) fn own_entry() -> Result<(PathBuf, PathBuf), String> {
+    entry_of(&front::own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?)
 }
 
-/// The settings the bash entry sets, from the same environment and defaults.
-pub(super) fn settings(exe: &Path) -> Result<Setting, String> {
-    let dir = match env("AGENT_QUEUE_DIR") {
-        Some(d) => PathBuf::from(d),
-        None => agent_core::store_write_dir!("queue").map_err(|e| e.to_string())?,
-    };
-    let tool = front::bash_dir(exe, "agent-queue")?;
-    let bin = tool.join("../../bin");
-    let map = env("AGENT_QUEUE_PROJECT_MAP").map_or_else(project_map::map_path, PathBuf::from);
+/// [`own_entry`] of the binary that is or was at EXE (ar-11429: a deploy removed the target folder under an hour-long
+/// merge queue wait, and its stamp's in-process agent-queue could not find its checkout).
+fn entry_of(exe: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let bin = front::local_of(exe)?.join("bin");
+    let name = super::TOOL.name;
+    if exe.file_name().is_some_and(|f| f == name) && exe.is_file() {
+        return Ok((exe.to_path_buf(), bin));
+    }
+    Ok((bin.join(name), bin))
+}
+
+/// The queue's directory: AGENT_QUEUE_DIR, else the store's.
+pub(crate) fn queue_dir() -> Result<PathBuf, String> {
+    match crate::env_set("AGENT_QUEUE_DIR") {
+        Some(d) => Ok(PathBuf::from(d)),
+        None => agent_core::store_write_dir!("queue").map_err(|e| e.to_string()),
+    }
+}
+
+/// The queue's settings, from the environment, its defaults and [`own_entry`].
+pub(super) fn settings() -> Result<Setting, String> {
+    let dir = queue_dir()?;
+    let (entry, bin) = own_entry()?;
+    let map =
+        crate::env_set("AGENT_QUEUE_PROJECT_MAP").map_or_else(project_map::map_path, PathBuf::from);
     Ok(Setting {
         dir,
-        entry: tool.join("agent-queue"),
+        entry,
         bin,
         map,
+        stale_pr: false,
     })
 }
 
-/// The hold world's flags and the lock's, as hold_run and aq_store pass them.
-pub(super) fn world_args(s: &Setting) -> Vec<String> {
-    let home = agent_core::session::home();
-    let cache = env("XDG_CACHE_HOME").map_or_else(|| home.join(".cache"), PathBuf::from);
+/// The open-PR list cache the PR holds read (AGENT_QUEUE_PR_CACHE, else the user cache's
+/// `agent-queue/pr`).
+pub(super) fn pr_cache() -> PathBuf {
+    crate::env_set("AGENT_QUEUE_PR_CACHE").map_or_else(
+        || {
+            crate::env_set("XDG_CACHE_HOME")
+                .map_or_else(|| agent_core::session::home().join(".cache"), PathBuf::from)
+                .join("agent-queue/pr")
+        },
+        PathBuf::from,
+    )
+}
+
+/// Seconds a PR state and an open-PR list stay fresh (AGENT_QUEUE_PR_TTL).
+pub(super) fn pr_ttl() -> String {
+    crate::env_set("AGENT_QUEUE_PR_TTL").unwrap_or_else(|| PR_TTL_S.into())
+}
+
+/// The lock's flags every store op takes (`cli::COMMON`): the store, the lock wait, the miss log
+/// and who holds the lock.
+pub(super) fn common_args(s: &Setting) -> Vec<String> {
     let path = |p: PathBuf| p.to_string_lossy().into_owned();
-    let mut v: Vec<(&str, String)> = vec![
+    [
         ("--dir", path(s.dir.clone())),
         (
             "--wait",
-            env("AGENT_QUEUE_LOCK_WAIT").unwrap_or_else(|| LOCK_WAIT_S.into()),
+            crate::env_set("AGENT_QUEUE_LOCK_WAIT").unwrap_or_else(|| LOCK_WAIT_S.into()),
         ),
         ("--miss-log", path(s.dir.join("lock-miss.jsonl"))),
         (
             "--proc-locks",
-            env("AQ_PROC_LOCKS").unwrap_or_else(|| "/proc/locks".into()),
+            crate::env_set("AQ_PROC_LOCKS").unwrap_or_else(|| "/proc/locks".into()),
         ),
         ("--cmd-pid", std::process::id().to_string()),
         (
             "--caller-pid",
             std::os::unix::process::parent_id().to_string(),
         ),
+    ]
+    .into_iter()
+    .flat_map(|(k, x)| [k.to_string(), x])
+    .collect()
+}
+
+/// The lock's flags and the hold world's: see [`hold_world`].
+pub(super) fn world_args(s: &Setting) -> Vec<String> {
+    let mut out = common_args(s);
+    out.extend(hold_world(s));
+    out
+}
+
+/// The hold world's flags (`cli::HOLD_WORLD`): the programs and settings a hold, gate or items op
+/// reads, its glue this binary.
+pub(super) fn hold_world(s: &Setting) -> Vec<String> {
+    let path = |p: PathBuf| p.to_string_lossy().into_owned();
+    let mut v: Vec<(&str, String)> = vec![
         ("--asks", path(agent_core::asks::root())),
-        (
-            "--ask-bin",
-            env("AGENT_ASK").unwrap_or_else(|| path(s.bin.join("agent-ask"))),
-        ),
         ("--hold-bin", path(s.bin.join("agent-hold"))),
         (
             "--presence",
-            env("AGENT_QUEUE_PRESENCE").unwrap_or_else(|| "fleet-presence".into()),
+            crate::env_set("AGENT_QUEUE_PRESENCE").unwrap_or_else(|| "fleet-presence".into()),
         ),
         ("--schedules", path(s.bin.join("schedules-sync"))),
-        (
-            "--pr-cache",
-            env("AGENT_QUEUE_PR_CACHE").unwrap_or_else(|| path(cache.join("agent-queue/pr"))),
-        ),
-        (
-            "--pr-ttl",
-            env("AGENT_QUEUE_PR_TTL").unwrap_or_else(|| PR_TTL_S.into()),
-        ),
+        // Built from hub-core and linked in ~/.local/bin alone, so it is on the PATH, never in the checkout's bin.
+        ("--cases", "hub-cases".into()),
+        ("--pr-cache", path(pr_cache())),
+        ("--pr-ttl", pr_ttl()),
         ("--desk-start-min", DESK_START_MIN.into()),
         ("--prio-words", agent_core::priority::words().join(" ")),
         ("--glue", path(s.entry.clone())),
-        ("--map", path(s.map.clone())),
     ];
-    if let Some(now) = env("AGENT_QUEUE_NOW") {
+    if let Some(now) = crate::env_set("AGENT_QUEUE_NOW") {
         v.push(("--now", now));
+    }
+    if s.stale_pr {
+        v.push(("--pr-stale", "1".into()));
     }
     v.into_iter()
         .flat_map(|(k, x)| [k.to_string(), x])
@@ -402,49 +473,57 @@ pub(super) fn call(op: &str, world: &[String], more: Vec<String>) -> Result<Call
     Call::parse(&argv, &SWITCHES)
 }
 
-/// `agent-queue add <args>`: the verb front::main_with runs.
+/// `agent-queue add <args>`.
 pub fn verb(args: &[String]) -> i32 {
-    let exe = match front::own_exe() {
-        Ok(e) => e,
-        Err(e) => return die(format!("cannot resolve its own path: {e}")),
-    };
-    let s = match settings(&exe) {
+    let s = match settings() {
         Ok(s) => s,
         Err(e) => return die(e),
     };
-    if plan_given(args) {
-        use std::os::unix::process::CommandExt;
-        let err = Command::new(&s.entry).arg("add").args(args).exec();
-        return die(format!("exec {}: {err}", s.entry.display()));
-    }
-    let rc = add(args, &s);
-    crate::ask::cli::sync_after(&s.dir);
+    let rc = if plan_given(args) {
+        super::planadd::add_plan(args, &s)
+    } else {
+        add(args, &s)
+    };
+    crate::store::sync_after(&s.dir);
     rc
 }
 
-/// The days the admission log keeps, as set: AGENT_QUEUE_HELD_DAYS (a test's), else
-/// queue.AQ_HELD_DAYS (the op checks it is a whole number above 0).
-fn held_days(s: &Setting) -> String {
-    env("AGENT_QUEUE_HELD_DAYS")
-        .unwrap_or_else(|| probe(&s.bin.join("settings"), &["get", "queue.AQ_HELD_DAYS"]).1)
+/// The call's own guard (add_guard), the sender's name (AGENT_QUEUE_BY, which no later call reads)
+/// and no plan context: then one add.
+fn add(args: &[String], s: &Setting) -> i32 {
+    if let Err(rc) = guard(args, s) {
+        return rc;
+    }
+    let aq_by = take_by();
+    drop_phase_env();
+    add_with(args, s, Phase::default(), aq_by)
 }
 
-fn add(args: &[String], s: &Setting) -> i32 {
+/// add_guard: a call this machine or project refuses. Err is the exit, its why said.
+pub(super) fn guard(args: &[String], s: &Setting) -> Result<(), i32> {
     let reg = Registry::from_path(&s.map);
-    if let Err(why) = additem::add_guard(reg.as_ref(), args, &mut addops::machine(), || {
+    additem::add_guard(reg.as_ref(), args, &mut addops::machine(), || {
         additem::cwd_project(reg.as_ref(), &addops::sh)
-    }) {
-        return die(why);
-    }
-    let aq_by = env("AGENT_QUEUE_BY").unwrap_or_default();
+    })
+    .map_err(die)
+}
+
+/// AGENT_QUEUE_BY, taken out of the environment: the add records it, no child needs it.
+pub(super) fn take_by() -> String {
+    let by = crate::env_set("AGENT_QUEUE_BY").unwrap_or_default();
     std::env::remove_var("AGENT_QUEUE_BY");
-    let phase = phase_context(&s.entry);
+    by
+}
+
+/// One add of `args` under the plan context `phase` (empty for a plain add), by `aq_by`.
+pub(super) fn add_with(args: &[String], s: &Setting, phase: Phase, aq_by: String) -> i32 {
+    let reg = Registry::from_path(&s.map);
     let caller = Caller::load();
     let mut a = match parse(args, &caller, &s.entry) {
         Ok(a) => a,
         Err(rc) => return rc,
     };
-    if let Err(e) = settle_priority(&mut a, &caller) {
+    if let Err(e) = settle_priority(&mut a, &caller, false) {
         return die(e);
     }
     let world = world_args(s);
@@ -465,7 +544,6 @@ fn add(args: &[String], s: &Setting) -> i32 {
         host,
         pull_ok,
         aq_by,
-        held_days: held_days(s),
     };
     let more = run_flags(&a, &caller, &phase, &ctx, s);
     let c = match call("add-run", &world, more) {
@@ -476,11 +554,15 @@ fn add(args: &[String], s: &Setting) -> i32 {
         Ok(r) => r,
         Err(End::Exit(rc)) => return kept_exit(rc),
         Err(End::Fail(e)) => return die(e),
+        Err(End::Reopen(p)) => match super::reopen::reopen_promoted(s, &p) {
+            Ok(r) => r,
+            Err(rc) => return rc,
+        },
     };
     overlap_settle(&rec, &a, s);
     if starts_at_add(&a, &caller, &phase, &rec) {
         match cli::hold_world(&c) {
-            Ok(w) => writers::start_at_add(&w, &rec.path, &rec.slug, &rec.priority),
+            Ok(w) => writers::start_at_add(s, &w, &rec.path, &rec.slug, &rec.priority),
             Err(e) => return die(e),
         }
     }
@@ -489,12 +571,12 @@ fn add(args: &[String], s: &Setting) -> i32 {
 
 /// The add's priority as given, defaulted (additem::priority), a --running one's from a session at
 /// normal, and held to its --why's (additem::why_priority); --after made one word list.
-fn settle_priority(a: &mut Args, caller: &Caller) -> Result<(), String> {
+pub(super) fn settle_priority(a: &mut Args, caller: &Caller, plan: bool) -> Result<(), String> {
     a.after = takes::word_list(&a.after).join(" ");
     let ask = additem::Ask {
         given: &a.priority,
         named: a.priority_given || a.running || !a.want.is_empty() || a.dry,
-        plan: false,
+        plan,
         tags: &a.tags,
         from: &a.from,
         in_session: caller.in_session(),
@@ -532,7 +614,7 @@ fn starts_at_add(a: &Args, caller: &Caller, phase: &Phase, rec: &Record) -> bool
         || (caller.at_hand(&rec.from)
             && (rec.priority == "urgent" || !a.want.is_empty() || caller.human_session()));
     !a.running
-        && env("AGENT_QUEUE_START").unwrap_or_else(|| "1".into()) == "1"
+        && crate::env_set("AGENT_QUEUE_START").unwrap_or_else(|| "1".into()) == "1"
         && phase.plan.is_empty()
         && start
 }
@@ -546,13 +628,13 @@ fn check(
     world: &[String],
 ) -> Result<String, i32> {
     let no = |why: String| Err(die(why));
-    if a.keep {
+    if !a.keep.is_empty() {
         return no("--keep goes with --plan".into());
     }
     if a.dry {
         return no("--dry-run and --check go with --plan".into());
     }
-    if a.phase {
+    if !a.phase.is_empty() {
         return no("--phase goes with --plan".into());
     }
     let text = task_text(a).or_else(no)?;
@@ -587,7 +669,7 @@ fn check(
         return Err(admit::EX_HELD);
     }
     if a.tags.chars().any(|c| !c.is_whitespace()) {
-        let w = call("check-tags", world, Vec::new()).and_then(|c| cli::hold_world(&c));
+        let w = call("hold", world, Vec::new()).and_then(|c| cli::hold_world(&c));
         match w.and_then(|w| gate::check_tags(&w, &a.tags, None, "", false)) {
             Ok(()) => {}
             Err(e) => return no(e),
@@ -648,7 +730,7 @@ fn row_promote(row: &str, project: &str, reg: Option<&Registry>) -> String {
     let (board, prof) = reg.map_or_else(
         || (String::new(), String::new()),
         |r| {
-            let p = addsteps::project_of_code(r, code).unwrap_or(project);
+            let p = r.of_code(code).unwrap_or(project);
             let (b, l, _) = story::project_board(r, p);
             (b, l)
         },
@@ -681,7 +763,9 @@ fn session(a: &mut Args, s: &Setting) -> Result<(String, String), i32> {
 
 /// Whether the admission table lets this add pull from the board: pull_ok over the caller's
 /// signals (the steps add `land-step` themselves), false when it has none.
-fn pulls(a: &Args, caller: &Caller, phase: &Phase) -> Result<bool, String> {
+/// Provisional (rules.jsonl, anchor "Only the board fills the queue"): hand sessions add straight in;
+/// the human, 2026-11-19, made their want start at add there (writers.rs start_at_add).
+pub(super) fn pulls(a: &Args, caller: &Caller, phase: &Phase) -> Result<bool, String> {
     let sig: Vec<&str> = [
         (a.running, "running"),
         (!phase.plan.is_empty(), "plan"),
@@ -693,6 +777,7 @@ fn pulls(a: &Args, caller: &Caller, phase: &Phase) -> Result<bool, String> {
     .into_iter()
     .filter_map(|(on, s)| on.then_some(s))
     .collect();
+    // gate: aq-pull-ok
     if sig.is_empty() {
         return Ok(false);
     }
@@ -700,20 +785,27 @@ fn pulls(a: &Args, caller: &Caller, phase: &Phase) -> Result<bool, String> {
         .ok_or_else(|| format!("pull-ok: no such signal in {}", sig.join(",")))
 }
 
-/// What the add settled besides its call: the session's window and host, the pull, the by-line
-/// (AGENT_QUEUE_BY) and the held-days setting.
+/// What the add settled besides its call: the session's window and host, the pull and the by-line
+/// (AGENT_QUEUE_BY).
 #[derive(Default)]
 struct Ctx {
     window: String,
     host: String,
     pull_ok: bool,
     aq_by: String,
-    held_days: String,
 }
 
 /// The add-run flags (addrun::FLAGS) of this add: its values, the caller and the queue's settings.
+/// Dispatch's own adds, a plan's phases and a validate item (held on its author's item, which has no row
+/// for a board row to wait on) may wait in queued/ on a gate; anyone else's held add goes to its board row
+/// (addsteps::Admit queue_holds, ar-10197).
+fn queue_holds(a: &Args, caller: &Caller, phase: &Phase) -> bool {
+    caller.kind == "dispatch" || !phase.plan.is_empty() || a.from == "auto:validate"
+}
+
 fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> Vec<String> {
     let v: Vec<(&str, String)> = vec![
+        ("--map", s.map.to_string_lossy().into_owned()),
         ("--project", a.project.clone()),
         ("--mode", a.mode.clone()),
         ("--priority", a.priority.clone()),
@@ -741,36 +833,36 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ("--land", flag(caller.land())),
         ("--pull", flag(caller.pull())),
         ("--pull-ok", flag(x.pull_ok)),
+        ("--queue-holds", flag(queue_holds(a, caller, phase))),
         ("--caller-item", caller.item.clone()),
-        ("--me", env("AGENT_QUEUE_ITEM").unwrap_or_default()),
+        (
+            "--me",
+            crate::env_set("AGENT_QUEUE_ITEM").unwrap_or_default(),
+        ),
         ("--plan", phase.plan.clone()),
         ("--phases", phase.phases.clone()),
-        ("--phase-keys", phase.keys.clone()),
         ("--item-takes", phase.takes.clone()),
+        ("--item-held", phase.held.clone()),
         ("--why", a.why.clone()),
         ("--rows-filed", phase.rows.clone()),
-        ("--held-days", x.held_days.clone()),
         (
             "--admission-log",
             s.dir.join("admission.jsonl").to_string_lossy().into_owned(),
         ),
-        ("--sid", env("CLAUDE_CODE_SESSION_ID").unwrap_or_default()),
-        ("--aq-by", x.aq_by.clone()),
         (
-            "--wake-lib",
-            s.bin
-                .join("../lib/dispatch-wake.sh")
-                .to_string_lossy()
-                .into_owned(),
+            "--sid",
+            crate::env_set("CLAUDE_CODE_SESSION_ID").unwrap_or_default(),
         ),
+        ("--aq-by", x.aq_by.clone()),
+        ("--wake-lib", s.wake_lib()),
     ];
     v.into_iter()
         .flat_map(|(k, x)| [k.to_string(), x])
         .collect()
 }
 
-/// A --running add that overlaps a live item: a queued one records `overlaps:` this item, so
-/// dispatch skips it while this one runs, and a running one's session is told. Best effort: a
+/// A --running add that overlaps a live item: a queued one records `overlaps:` this item, a fact
+/// dispatch holds no start on, and a running one's session is told. Best effort: a
 /// failure is a stderr line, never a failed add.
 fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
     if rec.overlap.is_empty() || !a.running {
@@ -842,6 +934,31 @@ fn pane_of(sid: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// ar-11429: a deploy removed the target folder under an hour-long merge queue wait, and the stall stamp's
+    /// in-process agent-queue could not find its checkout, so the item was left without one. `/proc/self/exe`'s text for
+    /// a removed file is `front::exe_path`'s test; the timed-out wait's stamp is `land::queue::waits`'.
+    #[test]
+    fn a_binary_deleted_under_its_run_still_finds_its_checkouts_agent_queue_ar_11429() {
+        let s = crate::test_util::Scratch::new("own-entry");
+        let (release, bin) = (
+            s.0.join(".local/src/target/release"),
+            s.0.join(".local/bin"),
+        );
+        std::fs::create_dir_all(s.0.join(".local/lib")).unwrap();
+        let (land, queue) = (release.join("agent-land"), release.join("agent-queue"));
+        crate::test_util::write(&queue, "");
+        let want = Ok((bin.join("agent-queue"), bin.clone()));
+        // a live agent-queue is its own entry; any other tool runs its checkout's
+        assert_eq!(entry_of(&queue), Ok((queue.clone(), bin.clone())));
+        assert_eq!(entry_of(&land), want);
+        std::fs::remove_dir_all(s.0.join(".local/src/target")).unwrap();
+        // gone: agent-land and agent-queue both find the checkout's agent-queue, never the removed file
+        assert_eq!(entry_of(&land), want);
+        assert_eq!(entry_of(&queue), want);
+        // NEGATIVE CONTROL: a binary under no checkout finds none
+        assert!(entry_of(std::path::Path::new("/usr/bin/agent-queue")).is_err());
+    }
+
     fn words(s: &[&str]) -> Vec<String> {
         s.iter().map(|w| w.to_string()).collect()
     }
@@ -850,9 +967,10 @@ mod tests {
     fn the_add_run_call_holds_every_flag_the_steps_read() {
         let s = Setting {
             dir: "/q".into(),
-            entry: "/src/agent-queue/agent-queue".into(),
+            entry: "/src/target/release/agent-queue".into(),
             bin: "/bin".into(),
             map: "/map.json".into(),
+            stale_pr: false,
         };
         let a = Args {
             mode: "oneshot".into(),
@@ -863,11 +981,7 @@ mod tests {
         };
         let caller = Caller::parse(r#"{"kind":"human"}"#);
         let phase = Phase::default();
-        let x = Ctx {
-            held_days: "7".into(),
-            ..Ctx::default()
-        };
-        let more = run_flags(&a, &caller, &phase, &x, &s);
+        let more = run_flags(&a, &caller, &phase, &Ctx::default(), &s);
         let c = call("add-run", &world_args(&s), more).unwrap();
         assert!(cli::only_world(&c, &addrun::FLAGS).is_ok());
         assert!(cli::hold_world(&c).is_ok());
@@ -882,10 +996,10 @@ mod tests {
 
     #[test]
     fn a_pr_ref_and_a_from_are_read_as_the_bash_patterns_read_them() {
-        assert!(pr_shaped("o/r#12"));
-        assert!(!pr_shaped("o/r#12 o/r#13"));
-        assert!(!pr_shaped("o/r/x#1"));
-        assert!(!pr_shaped("o/r#"));
+        assert!(pr_ref("o/r#12"));
+        assert!(!pr_ref("o/r#12 o/r#13"));
+        assert!(!pr_ref("o/r/x#1"));
+        assert!(!pr_ref("o/r#"));
         assert!(from_known("board:agent-runtime:ar-1"));
         assert!(from_known("auto:land"));
         assert!(!from_known("board:x"));
@@ -893,6 +1007,21 @@ mod tests {
         assert!(!from_known("bot"));
         assert!(item_line("item: ar-1.p2"));
         assert!(!item_line("item: Ar-1"));
+    }
+
+    #[test]
+    fn a_promotes_brief_loses_its_item_lines_and_another_adds_task_keeps_them() {
+        let text = |from: &str| {
+            let a = Args {
+                mode: "oneshot".into(),
+                from: from.into(),
+                task: words(&["Paint it.\nitem: old-item"]),
+                ..Args::default()
+            };
+            task_text(&a).unwrap()
+        };
+        assert_eq!(text("board:game:g-9"), "Paint it.");
+        assert_eq!(text("human"), "Paint it.\nitem: old-item");
     }
 
     #[test]
@@ -910,5 +1039,17 @@ mod tests {
             "item:ar-1"
         );
         assert!(human.hand("human", true) && !human.hand("session", true));
+    }
+
+    #[test]
+    fn a_session_a_headless_run_and_an_unknown_caller_are_never_the_humans_hand() {
+        for j in [
+            r#"{"kind":"session","item":"a","claude":true}"#,
+            r#"{"kind":"machine","claude":true,"headless":true}"#,
+            r#"{"kind":"unknown"}"#,
+        ] {
+            let c = Caller::parse(j);
+            assert!(!c.hand("", false) && !c.hand("human", true), "{j}");
+        }
     }
 }

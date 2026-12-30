@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # store-sync, queue items and recovery: item close and move merges, lessons, asks, a lost HEAD and the dispatch kick.
 # One of the tests/unit/store_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 57 (estimated by test share of the old store_sync.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -47,17 +46,6 @@ set_key() {
   local f="$SANDBOX/$1/queue/running/r.md"
   awk -v k="$2" -v v="$3" '!d && $0 == "---" {if (!s) print k ": " v; d = 1; print; next}
     !d && index($0, k ":") == 1 {print k ": " v; s = 1; next} {print}' "$f" > "$f.t" && mv "$f.t" "$f"
-}
-
-# run_item <machine> <slug>: a running item with a run header, as a worker's start writes it. The body
-# is load-bearing: it keeps a requeued copy above git's 50% rename similarity, so the driver sees one item.
-run_item() {
-  mkdir -p "$SANDBOX/$1/queue/running"
-  { printf 'slug: %s\nproject: p\nagent: ocfree\nqueued: 2026-11-23T21:19:07Z\nowner: agent\n' "$2"
-    printf 'session: lab:w-29\naccount: ocfree\norigin: run\nmodel: beam\nhost: b\nstarted: 2026-11-23T21:38:06Z\n'
-    printf 'sessions: ses_1\nlane_run: caff\n---\nfix(x): a task title long enough to read as one item\n'
-    printf 'The body of the item, so a requeue that drops the run header is still the same file to git rename detection.\n'; } > "$SANDBOX/$1/queue/running/$2.md"
-  on "$1" --now >/dev/null
 }
 
 # requeue_item <machine> <slug>: what agent-queue move <slug> queued does after a run, plus the route reset.
@@ -404,7 +392,7 @@ EOF
   refute_output --partial '<<<<<<<'
 }
 
-@test "one key set two ways on one item, or a repeated key, keeps this side's whole and the other as a lost file (ar-4471)" {
+@test "one key set two ways on one item keeps this side's of that key alone, a repeated key this side whole, each with the other as a lost file (ar-4471, ar-11239)" {
   peer a; running_item a; peer b
   set_key a open_pr o#2; set_key a pr o#1
   set_key b open_pr o#3
@@ -413,7 +401,9 @@ EOF
   assert_success
   run show "$ORIGIN" queue/running/r.md
   assert_line 'open_pr: o#3'
-  refute_line 'pr: o#1'
+  assert_line 'pr: o#1'
+  run grep -c 'merge-item: queue/running/r.md differs on both sides past what merges, in open_pr: alone' "$SANDBOX/b/.sync/sync.log"
+  assert_output 1
   run cat "$SANDBOX/b/.sync/lost/"queue__running__r.md.lost-*
   assert_line 'open_pr: o#2'
   assert_line 'pr: o#1'
@@ -526,7 +516,8 @@ EOF
 @test "two ok closes of one item keep the earlier close's value for every key set two ways, with no lost file, whichever syncs first (ar-3439)" {
   local s
   # hc-1128 closed ok on razer-laptop and the fleet home 43 seconds apart (2026-11-26); ucp-4472 closed ok on both
-  # 6 minutes apart, each with its own landed_by:, and the lost copy tripped store-sync-fresh (2026-12-08)
+  # 6 minutes apart, each with its own landed_by:, and the lost copy tripped store-sync-fresh (2026-12-08).
+  # The later close only re-recorded the landing, so its landed_by: pair is no credit and goes too (ar-10030).
   peer a; run_item a k1; peer b
   close_run a k1 2026-11-27T01:54:41Z 'landed_by: s1=o#9'; close_run b k1 2026-11-27T01:55:24Z 'landed_by: s2=o#9'
   on a --now; run on b --now
@@ -539,7 +530,7 @@ EOF
     run show "$ORIGIN" "queue/done/2026-11-26/$s.md"
     assert_line 'status: ok'
     assert_line 'landed_by: s1=o#9'
-    refute_line 'landed_by: s2=o#9'
+    refute_line --partial 's2=o#9'
     assert_line 'finished: 2026-11-27T01:54:41Z'
     refute_line 'finished: 2026-11-27T01:55:24Z'
     refute_output --partial '<<<<<<<'
@@ -555,13 +546,13 @@ EOF
   assert_success
   run cat "$SANDBOX/f/.sync/lost/"queue__running__k3.md.lost-*
   assert_line 'note: set on e'
-  # two closes in one second name no earlier close, so each host would keep its own: they conflict instead
+  # two closes in one second name no earlier close, so each host would keep its own: a scalar key conflicts instead
   peer g; run_item g k4; peer h
-  close_run g k4 2026-11-27T01:54:41Z 'landed_by: s1=o#9'; close_run h k4 2026-11-27T01:54:41Z 'landed_by: s2=o#9'
+  close_run g k4 2026-11-27T01:54:41Z 'note: closed on g'; close_run h k4 2026-11-27T01:54:41Z 'note: closed on h'
   on g --now; run on h --now
   assert_success
   run cat "$SANDBOX/h/.sync/lost/"queue__done__2026-11-26__k4.md.lost-*
-  assert_line 'landed_by: s1=o#9'
+  assert_line 'note: closed on g'
 }
 
 @test "one open item moved to one state on two hosts takes every key set two ways from the later move stamp, with no lost file, from either side (ar-9190)" {
@@ -851,7 +842,7 @@ EOF
   refute_line "queue/review/t.md"
 }
 
-@test "an item dispatch moved to running while its worker moved it to review keeps dispatch's session keys on the review copy, from either side; a key set two ways keeps review whole (ar-9075)" {
+@test "an item dispatch moved to running while its worker moved it to review keeps dispatch's session keys on the review copy, from either side; a key set two ways takes the review move's (ar-9075, ar-11239)" {
   # item <machine> <slug>: a queued item in agent-queue's shape, header lines then `---`, long enough that git pairs each move.
   item() {
     local i
@@ -877,18 +868,18 @@ EOF
     assert_line 'sessions: u1'
     [ -z "$(ls -A "$SANDBOX/h$1$2/.sync/lost" "$SANDBOX/w$1$2/.sync/lost" 2>/dev/null)" ]
   done
-  # Negative control: both moves set model two ways, so the review copy stands whole and the running one goes to lost/.
+  # Both moves set model: the later step, the review, wins it, and the run's session: stays.
   peer k; item k t; peer m
   to k t running 'session: lab:m-1\nmodel: b'
-  to m t review 'pr: o#7\nmodel: c'
+  to m t review 'pr: o#7\nmodel: c\nreview: 2026-12-12T04:33:56Z'
   on k --now >/dev/null
   run on m --now
   assert_success
   run show "$ORIGIN" queue/review/t.md
   assert_line 'pr: o#7'
-  refute_line 'session: lab:m-1'
-  run ls "$SANDBOX/m/.sync/lost"
-  assert_output --partial 'queue__review__t.md.lost-'
+  assert_line 'model: c'
+  assert_line 'session: lab:m-1'
+  [ -z "$(ls -A "$SANDBOX/m/.sync/lost" 2>/dev/null)" ]
 }
 
 @test "the plan driver pairs a phase by its P<n> token or a word-bounded prefix, keeps a replaced phase gone and an added paragraph's blank line, and refuses a binary side (ar-7188)" {
@@ -939,6 +930,33 @@ EOF
   assert_output "$(printf -- '- [x] fix x (#5)\r')"
   plan '- [ ] P1 long words\r\n' '- [ ] P1 short\r\n' '- [x] P1 long words\r\n'
   assert_output "$(printf -- '- [x] P1 short\r')"
+}
+
+@test "a row mark is no part of a phase's text: a side that only gained one loses no rewording, tick or drop of the other's, and the mark stays (ar-11367)" {
+  cd "$SANDBOX"
+  plan() { printf -- "$1" > b; printf -- "$2" > o; printf -- "$3" > t; run "$BIN" merge-plan b o t plans/x.md; assert_success; run cat o; }
+  # both <base> <one side> <the other> <want>: the merge reads the same from either host.
+  both() { plan "$1" "$2" "$3"; assert_output "$(printf -- "$4")"; plan "$1" "$3" "$2"; assert_output "$(printf -- "$4")"; }
+  local m='<!-- row:ar-7 -->' n='<!-- row:ar-12 -->'
+  both '- [ ] P1 the long words\n' "- [ ] P1 the long words $m\n" '- [ ] P1 short\n' "- [ ] P1 short $m"
+  both '- [ ] P1 one\n' "- [ ] P1 one $m\n" '- [x] P1 one (#1)\n' "- [x] P1 one (#1) $m"
+  both "- [ ] P1 one $m\n" "- [ ] P1 one $n\n" "- [x] P1 one $m (#1)\n" "- [x] P1 one (#1) $n"
+  # A rewrite that lost the mark gets it back.
+  both "- [ ] P1 one $m\n- [ ] P2 b\n" '- [ ] P1 two\n- [ ] P2 b\n' "- [ ] P1 one $m\n- [x] P2 b (#2)\n" "- [ ] P1 two $m\n- [x] P2 b (#2)"
+  # No P<n>: the mark pairs a line reworded from its first word on.
+  both "- [ ] fix x $m\n- [ ] fix y $n\n" "- [ ] mend x $m\n- [ ] fix y $n\n" "- [ ] fix x $m\n- [x] fix y $n (#5)\n" "- [ ] mend x $m\n- [x] fix y $n (#5)"
+  both '- [ ] fix x\n' "- [ ] fix x $m\n" '- [ ] fix x: all of it\n' "- [ ] fix x: all of it $m"
+  # A side that moved the mark to another phase's line drops neither phase; one that renumbered the phase keeps it paired.
+  both "- [ ] P1 a $m\n- [ ] P2 b\n" "- [ ] P1 a\n- [ ] P2 b $m\n" "- [x] P1 a $m (#1)\n- [ ] P2 b\n" "- [x] P1 a $m (#1)\n- [ ] P2 b $m"
+  plan "- [ ] P1 a $m\n- [ ] P2 b $n\n" "- [ ] P1 new\n- [ ] P2 a $m\n- [ ] P3 b $n\n" "- [x] P1 a $m\n- [ ] P2 b $n\n"
+  assert_output "$(printf -- "- [ ] P1 new\n- [x] P2 a $m\n- [ ] P3 b $n")"
+  # Two phases of one row share its mark, so their words pair them.
+  both "- [ ] P1 a $m\n- [ ] P2 b $m\n" "- [ ] P1 a $m\n- [ ] P2 c $m\n" "- [x] P1 a $m (#1)\n- [ ] P2 b $m\n" "- [x] P1 a $m (#1)\n- [ ] P2 c $m"
+  # A phase one side dropped stays gone when the other only marked it.
+  both '- [ ] P1 a\n- [ ] P2 b\n' '- [ ] P1 a\n' "- [ ] P1 a $m\n- [ ] P2 b $n\n" "- [ ] P1 a $m"
+  both '- [ ] P1 long words\r\n' "- [ ] P1 long words $m\r\n" '- [ ] P1 short\r\n' "- [ ] P1 short $m\r"
+  # A mark in a code span is words.
+  both '- [ ] P1 write `<!-- row:ar-1 -->` last\n' "- [ ] P1 write \`<!-- row:ar-1 -->\` last $m\n" '- [x] P1 write `<!-- row:ar-1 -->` last (#1)\n' "- [x] P1 write \`<!-- row:ar-1 -->\` last (#1) $m"
 }
 
 @test "settings overrides merge by row: both hosts' sets land, an ended row stays ended, and the lock stays local (settings-page P1)" {
@@ -1001,19 +1019,16 @@ pace.W|5|1000|1100|hand'
   assert_output --partial 'asks__p__A1.md.lost-'
 }
 
-@test "a clone set up with the old close driver moves to the item driver" {
+@test "a clone's merge rules are the list's, whole and in its order: a rule the list dropped or moved goes too (ar-11122)" {
   peer a
-  printf 'queue/done/*/*.md merge=close\n' > "$SANDBOX/a/.git/info/attributes"
-  git -C "$SANDBOX/a" config merge.close.driver 'store-sync merge-close %O %A %B %P'
+  printf 'queue/done/*/*.md merge=close\nshepherd/log.md merge=union\nshepherd/* merge=lease\n' > "$SANDBOX/a/.git/info/attributes"
   echo 'state: x' > "$SANDBOX/a/queue/item.md"
   on a --now >/dev/null
-  run cat "$SANDBOX/a/.git/info/attributes"
-  assert_line 'queue/*/*.md merge=item'
-  assert_line 'queue/done/*/*.md merge=item'
-  refute_line --partial 'merge=close'
-  assert_line 'sessions/*/*-wind-down.md merge=note'
-  run git -C "$SANDBOX/a" config --get merge.close.driver
-  assert_failure
+  run diff "$SANDBOX/a/.git/info/attributes" <(grep '^[^#]' "$REPO_ROOT/.local/src/store-sync/agent.attributes")
+  assert_success
+  run git -C "$SANDBOX/a" check-attr merge -- queue/done/p/x.md shepherd/log.md
+  assert_line 'queue/done/p/x.md: merge: item'
+  assert_line 'shepherd/log.md: merge: union'
   run git -C "$SANDBOX/a" config --get merge.item.driver
   assert_output --partial 'merge-item %O %A %B %P'
 }
@@ -1180,6 +1195,34 @@ hold() {
   git -C "$SANDBOX/a" cat-file -e 'HEAD:new.md'
 }
 
+# 2026-12-28: a pause lifted on the workstation reached the lease holder's store and woke nothing there. `fresh` is
+# what the release runs on the holder (dispatch_release_holder), whose clone has nothing of its own to push.
+@test "a pull of a peer's hold release wakes dispatch and promote on the lease holder only; a pull of a new hold wakes nothing" {
+  export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  local flag="$HOME/.local/state/notes/board.changed"
+  printf '#!/bin/sh\nexit "${LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"; chmod +x "$SANDBOX/bin/fleet-lease"
+  peer a; peer b
+  mkdir -p "$SANDBOX/b/holds"
+  echo 'by: human' > "$SANDBOX/b/holds/dispatch"; echo 'by: human' > "$SANDBOX/b/holds/runners"
+  run on b
+  run on a fresh
+  assert_success
+  [ -e "$SANDBOX/a/holds/dispatch" ] || fail "the pull did not bring the hold in"
+  [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "a new hold wrote a wake"
+  rm "$SANDBOX/b/holds/runners"
+  run on b
+  LEASE_RC=1 run on a fresh
+  [ ! -e "$SANDBOX/a/holds/runners" ] || fail "the pull did not lift the hold"
+  [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "a peer without the lease wrote a wake"
+  rm "$SANDBOX/b/holds/dispatch"
+  run on b
+  run on a fresh
+  assert_success
+  [ ! -e "$SANDBOX/a/holds/dispatch" ] || fail "the pull did not lift the hold"
+  grep -q 'pulled a hold release: holds/dispatch' "$FLEET_DISPATCH_DIR/.wake" || fail "the holder's pull of a release wrote no wake"
+  [ -e "$flag" ] || fail "the holder's pull of a release woke no promote"
+}
+
 # plan dispatch-event-wake, step 5: an add or close made in a worker's clone reaches the lease holder only
 # through its pull, so the holder's sync is what wakes the kick; the holder's own writers touch .wake.
 @test "a pull that brings in a queued or done item wakes a dispatch kick on the lease holder only (dispatch-event-wake)" {
@@ -1217,42 +1260,22 @@ hold() {
   run on a
   assert_success
   [ -s "$FLEET_DISPATCH_DIR/.wake" ] || fail "the lease holder's pull of a closed (moved) item wrote no wake"
-}
-
-# ar-7518: the chain record is each machine's own, so a coordinator on the workstation slept five hours
-# through a close made on razer-laptop. The pull feed is what every peer learns of another's item moves.
-@test "a pull that brings an item into a new state writes one chain-shaped line to the pull feed; the clone's own writes and an edit in place write none (ar-7518)" {
-  peer a; peer b
-  local feed_a="$SANDBOX/a/.sync/pulled.jsonl" feed_b="$SANDBOX/b/.sync/pulled.jsonl"
-  mkdir -p "$SANDBOX/b/queue/running"
-  printf 'slug: x-p2\nproject: p\ntitle: the second phase\nrow: p:ar-90\npr: \n---\nbody\n' > "$SANDBOX/b/queue/running/x-p2.md"
-  run on b
-  assert_success
-  [ ! -e "$feed_b" ] || fail "the clone that wrote the item fed its own write: $(cat "$feed_b")"
-  run on a
-  assert_success
-  run jq -c '[.action, .id, .item, .to, .from, .text, .by, (.why | test("^new -> running, pulled by store-sync from "))]' "$feed_a"
-  assert_output '["item-added","ar-90","x-p2","running","p","the second phase","store-sync",true]'
-  # The close: b moves it to done with its PR and status, as agent-queue writes it.
-  mkdir -p "$SANDBOX/b/queue/done/2026-12-03"
-  # The close rewrites the body past git's rename similarity, so the move comes as a delete plus an add.
-  { sed 's/^pr: $/pr: o\/r#5/; s/^---$/status: ok\n---/; /^body$/d' "$SANDBOX/b/queue/running/x-p2.md"; seq -f 'outcome line %g' 40; } \
-    > "$SANDBOX/b/queue/done/2026-12-03/x-p2.md"
-  rm "$SANDBOX/b/queue/running/x-p2.md"
+  # A start or pull the worker's queue asked for (ar-11080): its file, never the temp one it is renamed from.
+  rm -f "$FLEET_DISPATCH_DIR/.wake"
+  mkdir -p "$SANDBOX/b/queue/events"
+  printf 'start\tone\n' > "$SANDBOX/b/queue/events/one.start"; : > "$SANDBOX/b/queue/events/.two.start"
   run on b
   run on a
   assert_success
-  run jq -c 'select(.action == "item-moved") | [.id, .to, .pr, (.why | sub(" from .*"; ""))]' "$feed_a"
-  assert_output '["ar-90","done","o/r#5","running -> done (ok), pulled by store-sync"]'
-  [ "$(jq -r .ts "$feed_a" | grep -cE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}\.[0-9]{9}[+-][0-9]{2}:[0-9]{2}$')" = 2 ] ||
-    fail "a ts is not the record's local form: $(jq -r .ts "$feed_a")"
-  # Negative control: an edit in place (no state change) and a path that is not an item feed nothing.
-  printf 'cost_usd: 1\n' >> "$SANDBOX/b/queue/done/2026-12-03/x-p2.md"
-  echo '{"n":1}' >> "$SANDBOX/b/queue/events.jsonl"
-  run on b
+  [ -s "$FLEET_DISPATCH_DIR/.wake" ] || fail "the lease holder's pull of an event wrote no wake"
+  [ -e "$SANDBOX/a/queue/events/one.start" ] || fail "the pull did not bring the event in"
+  [ ! -e "$SANDBOX/a/queue/events/.two.start" ] || fail "a half-written event was shared"
+  # Dispatch taking it is no wake of its own.
+  rm -f "$FLEET_DISPATCH_DIR/.wake" "$SANDBOX/a/queue/events/one.start"
   run on a
-  assert_success
-  assert_equal "$(wc -l < "$feed_a")" 2
+  run on b
+  [ ! -e "$SANDBOX/b/queue/events/one.start" ] || fail "a taken event came back"
+  [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "taking an event wrote a wake"
 }
 
 @test "a sync keeps the machine-local dispatch files out of the shared store (dispatch-event-wake)" {
@@ -1269,6 +1292,14 @@ hold() {
   assert_line 'dispatch/log.md'
   refute_line 'dispatch/.wake'
   refute_line 'dispatch/.kick'
+  mkdir -p "$SANDBOX/a/bench"
+  : > "$SANDBOX/a/bench/chain.ready.lock"; : > "$SANDBOX/a/bench/chain.ready.42.tmp"; echo 1 > "$SANDBOX/a/bench/chain.ready.tsv"
+  run on a
+  assert_success
+  run git -C "$SANDBOX/a" ls-files bench
+  assert_line 'bench/chain.ready.tsv'
+  refute_line 'bench/chain.ready.lock'
+  refute_line 'bench/chain.ready.42.tmp'
 }
 
 @test "a short-bodied queue item moved on the fleet home while a worker edits its queued copy merges at the new path, whichever syncs first (ar-4101)" {
@@ -1336,19 +1367,18 @@ hold() {
   run git -C "$ORIGIN" ls-tree -r --name-only master -- queue/queued
   assert_output ''
 
-  # Both sides set one header key differently: the moved copy stands whole at the new path and the
-  # worker's edit is kept in lost/, never a queued header under running/.
+  # Both sides set one scalar header key differently: the start wins it, and the worker's other key stays (ar-11239).
   peer i; short_queued i m5; peer j
-  start_short i m5; sed -i 's/^---$/sessions: s0\n---/' "$SANDBOX/i/queue/running/m5.md"
+  start_short i m5; sed -i 's/^---$/open_pr: o#0\n---/' "$SANDBOX/i/queue/running/m5.md"
   edit_queued j m5
   on i --now
   run on j --now
   assert_success
   run show "$ORIGIN" queue/running/m5.md
   assert_line 'host: home'
-  assert_line 'sessions: s0'
-  run ls "$SANDBOX/j/.sync/lost"
-  assert_output --partial 'queue__running__m5.md.lost-'
+  assert_line 'open_pr: o#0'
+  assert_line 'sessions: s1'
+  [ -z "$(ls -A "$SANDBOX/j/.sync/lost" 2>/dev/null)" ]
 
   # Negative control: a genuine delete (not a move) while another side edits still conflicts.
   peer g; short_queued g m4; peer h

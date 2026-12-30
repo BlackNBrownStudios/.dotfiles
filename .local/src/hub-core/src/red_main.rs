@@ -25,10 +25,6 @@ use crate::cases::{self, Row};
 /// mains of 2026-12-17 lasted 45 and 43 minutes.
 pub const WINDOW_HOURS: i64 = 6; // mechanism: a stale-ledger backstop 8x the longest red seen, not a tuning knob (--hours)
 
-/// The pseudo-test `tests/shard.sh` writes for a file a shard's deadline cut off: a slow pool, not
-/// a red main.
-const SHARD_DEADLINE: &str = "unfinished at the shard deadline";
-
 /// One test red on main.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Red {
@@ -70,7 +66,7 @@ fn queue_ref<'a>(branch: &'a str, base: &str) -> Option<(u64, &'a str)> {
 
 /// A row's test: its file's name and the test's name. A shard writes the class as the path it ran
 /// the file from (`/work/tests/unit/x/y.bats`, `x/y.bats`, `y.bats`), so only the name is kept.
-fn test_of(r: &Row) -> (String, String) {
+pub(crate) fn test_of(r: &Row) -> (String, String) {
     let file = r.class.rsplit('/').next().unwrap_or(&r.class).to_string();
     let name = r
         .fullname
@@ -81,13 +77,14 @@ fn test_of(r: &Row) -> (String, String) {
     (file, name)
 }
 
-/// Whether a run on `base` tested main: a queue run, or a push or schedule run of the branch itself.
-fn on_base(r: &Row, base: &str) -> bool {
-    match r.event.as_str() {
-        "merge_group" => queue_ref(&r.branch, base).is_some(),
-        "push" | "schedule" | "workflow_dispatch" => r.branch == base,
-        _ => false,
-    }
+/// Whether a run on `base` tested main: a queue run, or a run of the branch itself.
+pub(crate) fn on_base(r: &Row, base: &str) -> bool {
+    on_main(r, base) || (r.event == "merge_group" && queue_ref(&r.branch, base).is_some())
+}
+
+/// Whether a run is a push, schedule or dispatch run of the branch `base` itself.
+pub(crate) fn on_main(r: &Row, base: &str) -> bool {
+    matches!(r.event.as_str(), "push" | "schedule" | "workflow_dispatch") && r.branch == base
 }
 
 /// One test's failures on one base sha: PR -> its first and last failing start.
@@ -107,9 +104,6 @@ pub fn reds(rows: &[Row], base: &str, since: i64) -> Vec<Red> {
             continue;
         };
         let (file, name) = test_of(r);
-        if name == SHARD_DEADLINE {
-            continue;
-        }
         let span = failed
             .entry((file, name, sha.to_string()))
             .or_default()
@@ -212,7 +206,7 @@ mod tests {
 
     const BASE: &str = "d72bc04c8e9d8f960d77018ed9896c1abae34750";
     const NEWER: &str = "5e0ca85605181871e7c8ba7b42dfff1e1f196b34";
-    const KPI: &str = "kpi: off the lease holder close_to_start_p90_s reads null";
+    const KPI: &str = "kpi: a dark host leaves worktrees_held unreadable";
 
     /// A queue run's row of PR `pr` on base `sha`, started at `t`, the class given as `class`.
     fn queue(pr: u64, sha: &str, t: i64, class: &str, name: &str, result: &str) -> Row {
@@ -330,17 +324,12 @@ mod tests {
     }
 
     #[test]
-    fn failures_before_the_window_and_shard_deadlines_do_not_read_red() {
+    fn failures_before_the_window_do_not_read_red() {
         let rows = [
             kpi(6060, BASE, 100, "fleet_bench_kpi.bats", "failed"),
             kpi(5930, BASE, 200, "fleet_bench_kpi.bats", "failed"),
         ];
         assert!(reds(&rows, "main", 150).is_empty());
-        let cut = [
-            queue(6060, BASE, 100, "a.bats", SHARD_DEADLINE, "failed"),
-            queue(5930, BASE, 200, "a.bats", SHARD_DEADLINE, "failed"),
-        ];
-        assert!(reds(&cut, "main", 0).is_empty());
     }
 
     #[test]
@@ -394,8 +383,8 @@ mod tests {
             at: 1,
         };
         assert!(fixes(&named, "tests/rust-inputs.txt"));
-        assert!(fixes(&named, "tests/pick.sh"));
-        assert!(!fixes(&named, "tests/shard.sh"));
+        assert!(fixes(&named, "tests/pick.awk"));
+        assert!(!fixes(&named, "tests/lint.sh"));
     }
 
     #[test]

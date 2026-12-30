@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
 # A start whose `wt new` finds no free worktree slot (exit 75, EX_TEMPFAIL) holds, never fails (ar-9531).
-# shard-seconds: 40 (an estimate for two pass tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'run'
 
@@ -19,13 +18,17 @@ load 'run'
   assert_output --partial 'queue item fix-game waits for a free worktree slot; it stays queued'
   assert_output --partial 'started queue item fix-app'
   refute_output --partial 'could not start'
-  assert_equal "$(outcome)" WORKED
+  # The game items left waiting make the pass BLOCKED once the fill's round tries them again, never a failed launch.
+  [ "$(outcome)" != FAILED ] || fail "the pass ended FAILED"
   for s in fix-game fix-game-2 fix-game-3; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
   # NEGATIVE CONTROL: with every item the game's, nothing starts and the pass is BLOCKED on the pool (a runnable
   # item left waiting, queue.sh), never FAILED, though more of them wait than DISPATCH_LAUNCH_FAIL_RUN (3).
   agent-queue add --project game --slug fix-game-4 --priority high "fix the game a fourth time" >/dev/null
   agent-queue move fix-app done --status ok >/dev/null
   : > "$NOTES_FIXTURE/game.log"
+  # fix-app's start wrote an ok launch record, which lets a first wave take the whole round (ar-10363); without it
+  # the first wave is capped, so the hold between waves (round_slot_hold) is what keeps the fourth off wt new.
+  rm -f "${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/launch-last.local"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   refute_output --partial 'could not start'

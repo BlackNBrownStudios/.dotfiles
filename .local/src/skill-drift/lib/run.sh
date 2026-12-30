@@ -41,6 +41,8 @@ run_static() {
       check_ascii    "$s" "$m"
       check_heading  "$s" "$m"
       check_argsub   "$s" "$m"
+      check_gh_watch "$s" "$m"
+      check_bare_claude "$s" "$m"
       check_admit    "$s" "$m"
       check_replaces "$s" "$m"
     done < <(find_skills "$root")
@@ -170,3 +172,4 @@ freezable() {
     *) return 1 ;;
   esac
 }
+# Rust or bash: Bash: text checks over skill docs | carried by: stays | system: notes

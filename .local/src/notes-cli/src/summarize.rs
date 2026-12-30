@@ -7,6 +7,7 @@
 use crate::config::Profile;
 use crate::md;
 use agent_core::cli::Logger;
+use agent_core::files;
 use anyhow::{Context, Result};
 use chrono::{Duration, Local, NaiveDate};
 use std::fs;
@@ -71,7 +72,7 @@ pub fn run(p: &Profile, log: &Logger, date: Option<&str>, force: bool) -> Result
         return Ok(());
     }
 
-    append(&log_path, &summary)?;
+    files::append(&log_path, &summary)?;
     log.info(
         "summarize",
         &format!("appended {date_s} -> {}", log_path.display()),
@@ -121,16 +122,6 @@ fn ensure_header(path: &Path, month: &str) -> Result<()> {
     }
     let header = format!("# Continuous Log: {month}\n\nDaily summaries for {month}.\n\n");
     fs::write(path, header)?;
-    Ok(())
-}
-
-fn append(path: &Path, summary: &str) -> Result<()> {
-    use std::io::Write;
-    let mut f = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
-    f.write_all(summary.as_bytes())?;
     Ok(())
 }
 

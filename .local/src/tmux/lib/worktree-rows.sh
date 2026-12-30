@@ -118,13 +118,36 @@ cmd_preview() {
 
 # ── Verbs ────────────────────────────────────────────────────────────────────
 
-# wt_next_slot <repo-name> <main-repo> -- `N<TAB>fresh` or `N<TAB>recycle` for the
-# lowest agent-N that `new` may take; rc EX_TEMPFAIL (75) when all 99 are taken or
-# busy: fleet-dispatch holds that start for a slot to free instead of counting a failed launch (ar-9531).
-#
-# fresh: the directory is gone and no session holds the name. A branch left from an earlier
-# cut does not pin the slot: every cut starts on a new name (wt_branch_name), so nothing
-# here ever resets an old branch, and `wt gc` prunes the merged ones.
+# wt_slot_candidates <repo-name> <main-repo> -- the cut agent-N slots of <main-repo> that pass
+# wt_reap_reason now, lowest first, one number a line. Run before the repo lock: it is most of the
+# pick (dotfiles at load 20, 56 slots: 34s, of which 14s was a tmux has-session per slot per server,
+# and starts queued on the lock failed past WT_LOCK_WAIT, ar-11782).
+wt_slot_candidates() {
+  local repo="$1" main="$2" n path owner cut live
+  # one store read and one walk of its heads for the scan (wt_merged_heads_warm)
+  local WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ='' WT_MERGED_ONLY='' WT_MERGED_ONLY_MAINS=''
+  cut=$(for path in "$WT_ROOT/$repo-agent-"[1-9]*; do
+    [ ! -e "$path" ] || printf '%s\n' "${path##*-agent-}"
+  done | grep -xE '[0-9]+' | sort -n)
+  # wt_reap_reason includes the live-session and open-pane checks, on every server, but only
+  # AFTER its git work check: ~1s a slot on unity-core-playground (status across a 150k-file
+  # submodule). A live session pins the slot either way, and one read of the live names
+  # answers that for every slot.
+  live=$(wt_live_sessions)
+  for n in $cut; do
+    path="$WT_ROOT/$repo-agent-$n"
+    if ! grep -qxF -- "$repo-agent-$n" <<<"$live" && ! wt_slot_claimed "$repo-agent-$n" &&
+      owner=$(wt_main_repo "$path") && [ "$owner" = "$main" ] &&
+      { [ -n "$WT_MERGED_HEADS_READ" ] || wt_merged_heads_warm "$main"; } &&
+      wt_reap_reason "$path" >/dev/null; then
+      printf '%s\n' "$n"
+    fi
+  done
+  return 0
+}
+
+# wt_next_slot <repo-name> <main-repo> [<candidates>] -- `N<TAB>fresh` or `N<TAB>recycle` for the
+# agent-N that `new` takes: the lowest idle one, else the lowest free number. Numbers have no ceiling.
 #
 # recycle: the directory is a worktree of THIS repo and wt_reap_reason passes -- clean,
 # landed, no session, no pane. The same predicate that would let `gc` delete it, so reusing
@@ -132,53 +155,65 @@ cmd_preview() {
 # `wt done` pins its slot forever and N ratchets (unity-core-playground reached agent-15 with
 # eight of those idle).
 #
-# RECYCLE BEATS FRESH, whatever the numbers: the lowest idle slot wins, and a fresh slot is
+# fresh: the directory is gone and no session holds the name. A branch left from an earlier
+# cut does not pin the slot: every cut starts on a new name (wt_branch_name), so nothing
+# here ever resets an old branch, and `wt gc` prunes the merged ones.
+#
+# RECYCLE BEATS FRESH, whatever the numbers: a fresh slot is
 # cut only when no idle one exists (1 busy, 2 free, 3 idle -> 3). A fresh slot is a full
 # checkout with cold build state; on unity-core-playground that is the freeze Prefix+F was
 # known for plus a Unity reimport, and it was taking hole 15 while 20 and 27 sat idle. Small
 # numbers are nice for agent-panel's `3:1` labels, not worth minutes per agent.
+#
+# <candidates> is wt_slot_candidates' list, taken BEFORE the repo lock; only the occupied half of the
+# reap check runs again here, under it (ar-11782). Without it the list is taken now.
 wt_next_slot() {
-  local repo="$1" main="$2" n=1 path owner fresh=''
-  # one store read and one walk of its heads for the scan (wt_merged_heads_warm)
-  local WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ='' WT_MERGED_ONLY='' WT_MERGED_ONLY_MAINS=''
-  while [ "$n" -le 99 ]; do
+  local repo="$1" main="$2" n path live cands
+  if [ "$#" -ge 3 ]; then cands="$3"; else cands=$(wt_slot_candidates "$repo" "$main"); fi
+  for n in $cands; do
     path="$WT_ROOT/$repo-agent-$n"
-    if wt_slot_claimed "$repo-agent-$n"; then
-      :   # another `wt new` chose it and is preparing it
-    elif [ -e "$path" ]; then
-      # wt_reap_reason includes the live-session and open-pane checks, on every server, but
-      # only AFTER its git work check: ~1s a slot on unity-core-playground (status across a
-      # 150k-file submodule), with nothing on screen yet. A live session pins the slot either
-      # way, and asking tmux first is 45ms.
-      if ! wt_session_exists "$repo-agent-$n" &&
-        owner=$(wt_main_repo "$path") && [ "$owner" = "$main" ] &&
-        { [ -n "$WT_MERGED_HEADS_READ" ] || wt_merged_heads_warm "$main"; } &&
-        wt_reap_reason "$path" >/dev/null; then
-        printf '%s\trecycle\n' "$n"
-        return 0
-      fi
-    elif [ -z "$fresh" ] && ! wt_session_exists "$repo-agent-$n"; then
-      # A live session pins its slot even with the directory gone. Its worktree can be
-      # removed out from under it (an agent running `rm -rf` or `remove -f -f` past
-      # wt_hold), and handing the slot out again landed the new worktree in the OLD session:
-      # wt_ensure_session found the name taken and reused it, so you arrived among panes
-      # still sitting in the deleted directory.
-      #
-      # With no session, a hold that outlived its directory is dropped here: `rm -rf` or a husk
-      # reap leaves the entry, and `prune` skips a locked one, so it would pin the slot for good.
-      # An unlocked entry (a reap killed after its unlock) is dropped too: unlock fails on it, so
-      # it must not gate the remove, or `git worktree add` refuses the path (ar-5133).
-      { git -C "$main" worktree unlock "$path"; git -C "$main" worktree remove "$path"; } 2>/dev/null || :
-      fresh="$n"
+    # Between the list and the lock another `wt new` can claim the slot, or a session or a pane
+    # can open in it; that is the occupied half. The work half changes only by someone working in
+    # the tree, who is in that half too.
+    if [ -d "$path" ] && wt_occupied_reason "$path" >/dev/null; then
+      printf '%s\trecycle\n' "$n"
+      return 0
     fi
+  done
+  # A live session pins its slot even with the directory gone. Its worktree can be
+  # removed out from under it (an agent running `rm -rf` or `remove -f -f` past
+  # wt_hold), and handing the slot out again landed the new worktree in the OLD session:
+  # wt_ensure_session found the name taken and reused it, so you arrived among panes
+  # still sitting in the deleted directory. One read of the live names, so the search always ends.
+  live=$(wt_live_sessions)
+  n=1
+  while path="$WT_ROOT/$repo-agent-$n"; [ -e "$path" ] || wt_slot_claimed "$repo-agent-$n" || grep -qxF -- "$repo-agent-$n" <<<"$live"; do
     n=$((n + 1))
   done
-  if [ -n "$fresh" ]; then
-    printf '%s\tfresh\n' "$fresh"
-    return 0
-  fi
-  panel_warn "no free slot: $WT_ROOT/$repo-agent-{1..99} are all taken or busy"
-  return "$EX_TEMPFAIL"
+  # With no session, a hold that outlived its directory is dropped here: `rm -rf` or a husk
+  # reap leaves the entry, and `prune` skips a locked one, so it would pin the slot for good.
+  # An unlocked entry (a reap killed after its unlock) is dropped too: unlock fails on it, so
+  # it must not gate the remove, or `git worktree add` refuses the path (ar-5133).
+  { git -C "$main" worktree unlock "$path"; git -C "$main" worktree remove "$path"; } 2>/dev/null || :
+  printf '%s\tfresh\n' "$n"
+}
+
+# wt_fill_unfilled <path> <heads> -- check out each submodule of <path> cloned but never checked
+# out (wt_submodule_unfilled) whose HEAD is the commit <path> records, and print <heads> (wt_recycle's
+# `<displaypath> <sha>` lines) without the modules it filled, so their LFS files get the full
+# checkout. wt_dirty_count reads such a module as idle, and `submodule update` skips it when its
+# HEAD is already the recorded commit, rc 0 and still empty. A clone that lacks the recorded commit
+# (HEAD on its default branch) is left empty for wt_empty_submodules to name.
+wt_fill_unfilled() {
+  local sub l filled=$'\n'
+  while IFS=$'\t' read -r _ sub; do
+    wt_submodule_unfilled "$1/$sub" || continue
+    [ "$(git -C "$1/$sub" rev-parse -q --verify HEAD)" = "$(git -C "$1" rev-parse -q --verify "HEAD:$sub")" ] || continue
+    GIT_LFS_SKIP_SMUDGE=1 git -C "$1/$sub" reset --quiet --hard HEAD >&2 && filled+="$sub"$'\n'
+  done < <(wt_submodule_list "$1")
+  while IFS= read -r l; do
+    [ -z "$l" ] || [[ $filled == *$'\n'"${l% *}"$'\n'* ]] || printf '%s\n' "$l"
+  done <<<"$2"
 }
 
 # wt_recycle <path> <n> <base> -- put an idle worktree on a new branch (wt_branch_name) at <base>.
@@ -190,7 +225,7 @@ wt_recycle() {
   local path="$1" branch base="$3" old main
   wt_end_leftovers "$path" || return 1
   old="$(wt_branch_of "$path")"
-  main=$(wt_main_repo "$path") || return 1
+  main=$(wt_main_repo "$path") || panel_fail "$path is no worktree of a repo now" || return 1
   branch=$(wt_branch_name "$main" "$2") || return 1
   host_creds git -C "$path" switch --quiet -c "$branch" "$base" >&2 || return 1
   # Bring the already-initialised submodules to what <base> records; wt_dirty_count waved
@@ -211,7 +246,7 @@ wt_recycle() {
   # (asset-library: 28k LFS files, 20s+); given paths it is 0.07s. wt_reap_reason already
   # proved the tree clean, so an unmoved file holds nothing its last checkout did not fill in.
   # A module with no recorded HEAD (initialised by this update) gets the full checkout.
-  local heads empty=''
+  local heads empty='' updated=1
   wt_heal_submodule_urls "$path"
   heads=$(git -C "$path" submodule foreach --quiet --recursive \
     'printf "%s %s\n" "$displaypath" "$(git rev-parse HEAD)"' 2>/dev/null)
@@ -231,10 +266,10 @@ wt_recycle() {
     git fetch --quiet --no-tags "$WT_MAIN/$displaypath" "+$sha1:refs/wt/main" >/dev/null 2>&1 || true' >&2
   # Over the host's own credentials (host_creds): a submodule's clone reads none of its
   # superproject's config, so on razer-laptop every recycle of a tree with an empty submodule failed.
-  if ! host_creds env GIT_LFS_SKIP_SMUDGE=1 git -C "$path" submodule update --recursive --quiet >&2; then
-    empty=$(wt_empty_submodules "$path")
-    [ -n "$empty" ] || panel_warn "submodules in $path are not at $base; run git submodule update there"
-  fi
+  host_creds env GIT_LFS_SKIP_SMUDGE=1 git -C "$path" submodule update --recursive --quiet >&2 || updated=0
+  heads=$(wt_fill_unfilled "$path" "$heads")
+  empty=$(wt_empty_submodules "$path")
+  [ "$updated" = 1 ] || [ -n "$empty" ] || panel_warn "submodules in $path are not at $base; run git submodule update there"
   if panel_have git-lfs; then
     WT_SUB_HEADS="$heads" git -C "$path" submodule foreach --quiet --recursive '
       old=$(printf "%s\n" "$WT_SUB_HEADS" | while IFS= read -r l; do
@@ -250,7 +285,7 @@ wt_recycle() {
     git -C "$main" branch -d "$old" >/dev/null 2>&1 ||
       panel_warn "kept branch $old: git will not safely delete it"
   fi
-  [ -z "$empty" ] || panel_fail "$path has empty submodules: ${empty//$'\n'/, } (see the git error above)" || return 1
+  [ -z "$empty" ] || panel_fail "$path has empty submodules: ${empty//$'\n'/, } (see any git error above)" || return 1
   return 0
 }
 
@@ -294,15 +329,48 @@ wt_repo_lock() {
 # `wt new` claims the slot it chose and lets the repo lock go, so the next `wt new` of the repo picks while this
 # one fetches and checks out (a dispatch round starts several at once); the claim keeps that slot out of the
 # next pick (wt_next_slot), and out of reap, gc and revive (wt_occupied_reason), until its session holds it.
-# A claim whose process is gone holds nothing.
+# A claim whose process is gone holds nothing. `reap` takes the same claim for its check and removal
+# (wt_slot_take), so the two never work one slot at once: reap took no claim, and a `new` that picked a
+# tree reap was removing failed "could not reset idle worktree" (ar-11282, 2026-12-28).
 wt_slot_claim_path() { printf '%s/slot-%s.claim' "$WT_LOCK_DIR" "$1"; }
 wt_slot_claim() {
   local claim
   claim=$(wt_slot_claim_path "$1")
-  ln -sfn "$$" "$claim" || panel_die "could not claim $1 at $claim"
+  wt_slot_take "$1" || return 1
   # shellcheck disable=SC2064 # expand $claim now: it is local, and gone by the time EXIT fires
   trap "rm -f $(printf '%q' "$claim")" EXIT
   rm -f "$WT_LOCK_DIR/new-$2.lock"
+}
+# wt_slot_take <name> -- take the claim on slot <name> for this process: rc 1 while another live process
+# holds it, or another taker is taking over a dead one. `ln -s` without -f is the atomic step, so of two
+# takers one gets it. Taking over a dead claim is a read, a remove and a link, so it runs inside a
+# `mkdir` guard: without one, two takers that both read the dead pid could each remove and link, and the
+# second's remove dropped the first's new claim, leaving both holding it. A guard older than a minute was
+# left by a taker killed inside those three steps, and goes.
+wt_slot_take() {
+  local claim pid guard rc=1
+  claim=$(wt_slot_claim_path "$1")
+  guard="$claim.take"
+  mkdir -p "${claim%/*}" 2>/dev/null
+  ln -s "$$" "$claim" 2>/dev/null && return 0
+  pid=$(readlink "$claim" 2>/dev/null)
+  [ "$pid" != "$$" ] || return 0
+  [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null || return 1
+  [ -z "$(find "$guard" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rmdir "$guard" 2>/dev/null
+  mkdir "$guard" 2>/dev/null || return 1
+  pid=$(readlink "$claim" 2>/dev/null)
+  if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+    rm -f "$claim"
+    ln -s "$$" "$claim" 2>/dev/null && rc=0
+  fi
+  rmdir "$guard" 2>/dev/null
+  return "$rc"
+}
+# wt_slot_drop <name> -- let go of this process's claim on <name>; another's stays.
+wt_slot_drop() {
+  local claim
+  claim=$(wt_slot_claim_path "$1")
+  [ "$(readlink "$claim" 2>/dev/null)" != "$$" ] || rm -f "$claim"
 }
 wt_slot_claimed() {
   local pid
@@ -364,3 +432,4 @@ cmd_run() {
   rm -f -- "$1"
   exec "${SHELL:-/bin/sh}" -c "$cmd"
 }
+# Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch

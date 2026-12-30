@@ -83,8 +83,8 @@ owners_all() {
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
-  # The tracked links into the fleet crate's build: fronts whose --version passes.
-  for name in agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge fleet-shepherd; do
+  # The tracked links into the fleet crate's build: fronts whose --version passes (agent-usage: lease_keys_all).
+  for name in agent-queue agent-land claude-acct agent-ask day-log ask-local fleet-bench fleet-dispatch fleet-sessions judge-eval fleet-forge fleet-shepherd agent-core agentctl-session-outcomes release-state agentctl-docs-cleanup notes-roll notes-version-summary project-map; do
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
@@ -97,6 +97,12 @@ owners_all() {
   : >"$FLEET_NODE_KLOG"
   mkdir -p "$HOME/.agent/watches"
   export AGENT_STORE_DIR="$HOME/.agent"
+  # No project for release-window to cut, so no release checkout is needed (checkout_needs has its own tests).
+  export RELEASE_CUT_CONF="$SANDBOX/release-cut.json"
+  echo '{"_doc": "fixture"}' >"$RELEASE_CUT_CONF"
+  # An empty project map: no repo to clone, and ready names a map it cannot read.
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
+  echo '{"paths": {}}' >"$PROJECT_MAP_FILE"
 }
 
 # lease_keys_all -> each key file a fleet-lease lane reads, its path asked of a model-lane stub, a harness map,
@@ -107,9 +113,9 @@ lease_keys_all() {
 [ "$1" = key-file ] && echo "$HOME/.local/state/model-lane/litellm.key"
 ' >"$SANDBOX/bin/model-lane"
   chmod +x "$SANDBOX/bin/model-lane"
-  ln -sf "$REPO_ROOT/.local/bin/agent-usage" "$SANDBOX/bin/agent-usage"
+  mkdir -p "$HOME/.local/bin" "$HOME/.local/state/model-lane" "$HOME/.local/state/agentctl" "$HOME/.config/agentctl"
+  ln -sf "$REPO_ROOT/.local/bin/agent-usage" "$HOME/.local/bin/agent-usage"
   export SO_LF_KEY_FILE="$HOME/.local/state/agentctl/langfuse-api.key"
-  mkdir -p "$HOME/.local/state/model-lane" "$HOME/.local/state/agentctl" "$HOME/.config/agentctl"
   echo pk-lf:sk-lf >"$SO_LF_KEY_FILE"
   echo '{"gateway": {"reader_key_file": "~/.local/state/agentctl/eval-reader.key"}}' >"$HOME/.config/agentctl/harnesses.json"
   echo sk-ml >"$HOME/.local/state/model-lane/litellm.key"
@@ -154,6 +160,67 @@ lease_keys_all() {
   # Every can-i went to home-k3s through the scoped kubeconfig, never kubectl's own.
   run grep -c "^KUBECONFIG=$FLEET_KUBECONFIG_SCOPED --context home-k3s .*auth can-i" "$SANDBOX/kubectl.log"
   assert_output "$N_NEEDS"
+}
+
+@test "ready names each project release-window cuts with no git checkout here, and passes one that has it (ar-10536)" {
+  lease_ready_all
+  mkdir -p "$SANDBOX/game/.git"
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
+  jq -n --arg g "$SANDBOX/game" --arg x "$SANDBOX/not-cloned-here" \
+    '{paths: {($g): "game", ($x): "ghost-repo"}, trackers: {ghost: {repo: "ghost-repo"}}}' >"$PROJECT_MAP_FILE"
+  echo '{"_doc": "x", "game": {}, "ghost": {}, "nomap": {}}' >"$RELEASE_CUT_CONF"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "ghost: no git checkout at $SANDBOX/not-cloned-here, so release-window cannot cut it or read its tags here: clone ghost-repo there"
+  assert_output --partial 'nomap: project-map names no checkout for it'
+  refute_output --partial 'game:'
+  refute_output --partial '_doc'
+  # Cloned, ghost needs nothing more.
+  mkdir -p "$SANDBOX/not-cloned-here/.git"
+  echo '{"game": {}, "ghost": {}}' >"$RELEASE_CUT_CONF"
+  run "$FLEET_NODE" ready
+  assert_success
+  assert_output ''
+}
+
+@test "ready names every project-map repo with no checkout, release-cut or not, and is silent on a present one and a client's (ar-11156)" {
+  lease_ready_all
+  mkdir -p "$SANDBOX/present/.git"
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
+  jq -n --arg p "$SANDBOX/present" --arg m "$SANDBOX/missing" --arg c "$SANDBOX/client-repo" \
+    '{paths: {($p): "present", ($m): "missing", ($c): "acme"}, trackers: {acme: {client: "acme-co"}}}' >"$PROJECT_MAP_FILE"
+  # release-window cuts none of them: the check is the map's, not the cut config's.
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "missing: no git checkout at $SANDBOX/missing: clone missing there"
+  refute_output --partial 'release-window cannot cut'
+  refute_output --partial 'present'
+  refute_output --partial 'acme'
+  # A client's project release-window cuts is named: this host needs its tags, whoever owns the repo.
+  echo '{"acme": {}}' >"$RELEASE_CUT_CONF"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "acme: no git checkout at $SANDBOX/client-repo, so release-window cannot cut it"
+  echo '{"_doc": "fixture"}' >"$RELEASE_CUT_CONF"
+  # A directory with no .git (a failed clone) is still missing.
+  mkdir -p "$SANDBOX/missing"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "missing: no git checkout at $SANDBOX/missing"
+  # Cloned, the repo needs nothing more.
+  mkdir -p "$SANDBOX/missing/.git"
+  run "$FLEET_NODE" ready
+  assert_success
+  assert_output ''
+  # A map that is absent or no JSON is named: nothing was checked, which is not "nothing is missing".
+  echo '{' >"$PROJECT_MAP_FILE"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "no readable project map at $PROJECT_MAP_FILE"
+  rm "$PROJECT_MAP_FILE"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "no readable project map at $PROJECT_MAP_FILE"
 }
 
 @test "one account with no token is enough to fail ready claude" {
@@ -422,7 +489,7 @@ $HOME/.local/state/agentctl/langfuse-api.key"
   rm "$SO_LF_KEY_FILE"
   run "$FLEET_NODE" ready
   assert_failure 1
-  assert_line "$HOME/.local/state/model-lane/litellm.key is missing, unreadable or blank: model-lane classify reads it, and without it every dispatch falls back to Opus. Copy it from the workstation at the same path, mode 600 (fleet-node files lists each)"
+  assert_line "$HOME/.local/state/model-lane/litellm.key is missing, unreadable or blank: model-lane classify reads it, and without it classify exits 3 and every dispatch starts on Opus, unrated. Copy it from the workstation at the same path, mode 600 (fleet-node files lists each)"
   assert_line --partial "$HOME/.local/state/agentctl/eval-reader.key is missing, unreadable or blank: session-outcomes"
   assert_line --partial "$HOME/.local/state/agentctl/langfuse-api.key is missing, unreadable or blank: agent-usage langfuse"
   assert_equal "${#lines[@]}" 3
@@ -470,7 +537,9 @@ exit 2
 }
 
 @test "fleet-dispatch's kit runs fleet-node ready claude from its own checkout, so no restow is needed" {
-  run grep -c '"\$HERE/fleet-node" ready claude' "$REPO_ROOT/.local/src/fleet-dispatch/lib/hosts.sh"
+  run grep -c 'local.join("bin/fleet-node")' "$REPO_ROOT/.local/src/fleet/src/dispatch/worker.rs"
+  assert_output 1
+  run grep -c '"ready", "claude"' "$REPO_ROOT/.local/src/fleet/src/dispatch/worker.rs"
   assert_output 1
 }
 
@@ -784,6 +853,16 @@ tools_all() {
   assert_equal "${#lines[@]}" 1
 }
 
+@test "with no tools-mounts file no mount is a need, so a worker with no NAS share is ready (ar-10625)" {
+  tools_all
+  rm -f "$FLEET_TOOLS_MOUNTS_FILE"
+  # A findmnt that finds nothing: were any mount still checked, it would print a line.
+  printf '#!/bin/sh\nexit 1\n' >"$SANDBOX/bin/findmnt"
+  run "$FLEET_NODE" tools
+  assert_success
+  assert_output ''
+}
+
 @test "a missing ansible-playbook is the only line tools prints when every other need is there" {
   tools_all
   FLEET_TOOLS_ANSIBLE=fleet-node-test-no-ansible run "$FLEET_NODE" tools
@@ -830,10 +909,10 @@ tools_all() {
 
 @test "a tool the installer links and this machine lacks is a need, read from the installer's list" {
   lease_ready_all
-  rm "$HOME/.local/bin/agent-action"
+  rm "$HOME/.local/bin/kblab"
   run "$FLEET_NODE" ready
   assert_failure 1
-  assert_output --partial 'agent-action is not linked in ~/.local/bin'
+  assert_output --partial 'kblab is not linked in ~/.local/bin'
   refute_output --partial 'timebox'
 }
 
@@ -986,7 +1065,7 @@ slice_fixture() {
 }
 
 # cpu_fixture <sentinel CPU-s> <fleet-state CPU-s> -> the fleet lease's singletons, sentinel and fleet-state, a 4-core
-# nproc, and a user journal (FLEET_NODE_ULOG) in which fleet-state's run used the given CPU-s in the 15 minutes from
+# nproc with no AllowedCPUs cap, and a user journal (FLEET_NODE_ULOG) in which fleet-state's run used the given CPU-s in the 15 minutes from
 # $B and sentinel, still running, the given CPU-s over the hour to $B + 900; an unlisted unit and a run older than
 # the window add nothing.
 cpu_fixture() {
@@ -996,6 +1075,12 @@ cpu_fixture() {
   printf 'agentctl@sentinel.service\nfleet-state.service\n' >"$SANDBOX/singletons-fleet"
   printf '#!/bin/sh\necho "$(cat "%s/nproc" 2>/dev/null || echo 4)"\n' "$SANDBOX" >"$SANDBOX/bin/nproc"
   chmod +x "$SANDBOX/bin/nproc"
+  # app-agentctl.slice's cpuset (home_cores): $SANDBOX/effective and $SANDBOX/allowed, none when absent; a user manager
+  # with the cpuset controller; $SANDBOX/nobus makes systemctl fail, as with no user bus over ssh.
+  printf '#!/bin/sh\ncase "$*" in *EffectiveCPUs*app-agentctl.slice*) [ ! -e "%s/nobus" ] || exit 1; echo "EffectiveCPUs=$(cat "%s/effective" 2>/dev/null)"; echo "AllowedCPUs=$(cat "%s/allowed" 2>/dev/null)" ;; esac\n' "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$SANDBOX/bin/systemctl"
+  chmod +x "$SANDBOX/bin/systemctl"
+  export FLEET_NODE_USER_CGROUP="$SANDBOX/cg"
+  mkdir -p "$FLEET_NODE_USER_CGROUP" && echo 'cpuset cpu io memory pids' >"$FLEET_NODE_USER_CGROUP/cgroup.controllers"
   export FLEET_NODE_ULOG="$SANDBOX/ulog"
   {
     echo "$((B + 900)).000001 node1 systemd[1500]: fleet-state.service: Consumed $(($2 / 60 - 1))min 60s CPU time over 15min wall clock time, 1.2G memory peak."
@@ -1056,6 +1141,47 @@ cpu_fixture() {
   FLEET_READY_CPU_MARGIN=two run "$FLEET_NODE" ready
   assert_failure 1
   assert_output --partial "FLEET_READY_CPU_MARGIN is 'two', not a number"
+}
+
+@test "publish, ready and size count the CPUs the agent units get, not the caller's nproc (ar-10645)" {
+  lease_ready_all
+  stub_store_sync
+  mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
+  cpu_fixture 900 1800
+  printf 'node1\n' >"$SANDBOX/homes"
+  echo 8 >"$SANDBOX/nproc"
+  # The live cpuset on ctl-hel1 (2026-12-19).
+  echo 2-3 >"$SANDBOX/effective"
+  run "$FLEET_NODE" publish
+  run jq -c '.cores' "$HOME/.agent/lease-ready/node1"
+  assert_output 2
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial 'this machine has 2 cores and the fleet lease holder needs 5'
+  run "$FLEET_NODE" size
+  assert_line '  node1: 2 cores, under it: not ready to hold the lease'
+  # A set in systemd's other form, and one past the online CPUs, which counts every CPU.
+  echo '0-1 4 6-7' >"$SANDBOX/effective"
+  run "$FLEET_NODE" size
+  assert_line '  node1: 5 cores'
+  echo 0-31 >"$SANDBOX/effective"
+  run "$FLEET_NODE" size
+  assert_line '  node1: 8 cores'
+  # The slice not running: its AllowedCPUs counts where the cpuset controller holds it, and not where nothing is pinned.
+  rm "$SANDBOX/effective"
+  echo 2-3 >"$SANDBOX/allowed"
+  run "$FLEET_NODE" size
+  assert_line '  node1: 2 cores, under it: not ready to hold the lease'
+  echo 'cpu io memory pids' >"$FLEET_NODE_USER_CGROUP/cgroup.controllers"
+  run "$FLEET_NODE" size
+  assert_line '  node1: 8 cores'
+  # No user manager: the count is unknown and said so, never every CPU in its place.
+  touch "$SANDBOX/nobus"
+  run "$FLEET_NODE" size
+  assert_line '  node1: no user manager answers systemctl --user, so the cores the agent units get are unknown here'
+  run "$FLEET_NODE" ready
+  assert_success
+  assert_output --partial 'so the core need is unchecked'
 }
 
 @test "publish records this machine's cores and each lease's busiest 15 minutes, and a peak in the same whole core rewrites nothing" {

@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
-# fleet-dispatch, a `run` pass against holds: held and idle machines, preemption, parked and busy sessions.
+# fleet-dispatch, a `run` pass against holds: held and idle machines, parked and busy sessions.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
 # the fixtures and setup they share are in common.bash beside it.
-# One of eleven files (fleet_dispatch_run_holds.bats, then _part2 to _part11), split so CI shards can spread them: as one file it was
+# One of thirteen files (fleet_dispatch_run_holds.bats, then _part2 to _part13), split so CI shards can spread them: as one file it was
 # a shard by itself (ar-5740, ar-8405, ar-8486). The setup and fixtures all use are in fleet_dispatch_run_holds.bash beside it.
 
 load 'fleet_dispatch_run_holds'
@@ -27,7 +27,19 @@ load 'fleet_dispatch_run_holds'
 }
 
 
-# ar-4554 (ask eUUTE6): hc-1103 waited 435m behind NotReady k3s nodes and tripped queue-age, which the
+# ar-11032: the core-only policy is gone; an item it marked before the removal drops the stale mark on the next pass.
+@test "an item still carrying a retired core-only outside hold has it cleared by the next pass, stamped outside_cleared" {
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug fix-old --priority high "fix the old mark" >/dev/null
+  agent-queue set fix-old outside_hold="core-only: game starts core work only, and the row is not core" >/dev/null
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  run bash -c "agent-queue list --json --state queued,held 2>/dev/null | jq -c 'select(.slug == \"fix-old\") | [.outside_hold, (.outside_cleared != null)]'"
+  assert_output '["",true]'
+}
+
+# ar-4554 (ask eUUTE6): hc-1103 waited 435m behind NotReady k3s nodes past the queued bound, which the
 # node watch had already reported.
 @test "an item another red holds records it as its outside hold, so it has no ready; once that red clears it is ready from then, with no hold either way" {
   project home-config beta "$SANDBOX/repos/home-config"
@@ -36,16 +48,16 @@ load 'fleet_dispatch_run_holds'
   sed -i 's/^queued: .*/queued: 2026-01-01T00:00:00Z/' "$(qitem queued fix-hc)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  run bash -c "agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.slug == \"fix-hc\") | [.outside_hold, .ready, .hold]'"
+  run bash -c "agent-queue list --json --state queued,held 2>/dev/null | jq -c 'select(.slug == \"fix-hc\") | [.outside_hold, .ready, .hold]'"
   assert_output '["cluster infra: k3s nodes red",null,null]'
   # Held now by this machine's load alone: the outside hold clears and ready starts at the clear.
   stub fleet-shepherd 'exit 0'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   [ -n "$(qitem queued fix-hc)" ] || fail "fix-hc started; this step needs it held by load"
-  run bash -c "agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.slug == \"fix-hc\") | [.outside_hold, (.ready == .outside_cleared and .ready > \"2026-01-01T00:00:00Z\"), .hold]'"
+  run bash -c "agent-queue list --json --state queued,held 2>/dev/null | jq -c 'select(.slug == \"fix-hc\") | [.outside_hold, (.ready == .outside_cleared and .ready > \"2026-01-01T00:00:00Z\"), .hold]'"
   assert_output '["",true,null]'
   # Marked again, stats holds it too, and once it starts before a pass clears the mark it is ready at its start.
   agent-queue set fix-hc outside_hold="cluster infra: k3s nodes red" >/dev/null

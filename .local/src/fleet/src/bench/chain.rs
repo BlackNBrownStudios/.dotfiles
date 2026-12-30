@@ -1,9 +1,5 @@
-//! fleet-bench chain's link KPIs (lib/chain.sh chain_links and chain_release), over the reads the
-//! bash gathers. The rules that decide who owns a started row (row_owned), which epic has landed
-//! (epic_landed) and which done item is a canary (run_mode_is) stay in the shared jq libs
-//! fleet-dispatch reads too (.local/lib plan-phases.sh, epic-landed.jq, run-types.sh): chain.sh
-//! asks them and hands the answers in (`orphans`, `epics`, `canary`), so no second copy of a
-//! rule lives here. A source with no input reads `?`.
+//! fleet-bench chain's link KPIs over the reads bash gathers. Shared rules in links_rules.rs
+//! supply the ownership and landed-epic answers. A source with no input reads `?`.
 
 use super::items::{landed, prkeys};
 use crate::clock;
@@ -13,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 /// A KPI the source of which could not be read (a `None` input) prints `?`.
 const UNREAD: &str = "?";
 
-/// One chain_links reading: the clock and windows, and each source as the bash read it
+/// One chain_links reading: the clock and windows, and each source as its caller read it
 /// (`None` where its command did not answer).
 pub struct Links {
     pub t: i64,
@@ -23,29 +19,17 @@ pub struct Links {
     pub items: Option<Value>,
     pub done: Option<Value>,
     pub feed: Option<Value>,
-    pub projects: Option<Value>,
     pub ci: Option<Value>,
     pub reopens: Value,
-    /// `<project>:<id>` of each started agent row no owner holds (row_owned), from the jq home.
+    /// `<project>:<id>` of each started agent row no owner holds (row_owned), from the shared mode reader.
     pub orphans: Option<Value>,
-    /// The epics epic_landed reads as landed (a JSON array of names), from the jq home.
+    /// The epics epic_landed reads as landed (a JSON array of names), from the shared mode reader.
     pub epics: Option<Value>,
-    /// The indices of `done` items run_mode_is("canary") accepts, from the jq home.
-    pub canary: HashSet<usize>,
 }
 
 /// A number as jq interpolates it, `?` for none.
 fn shown(v: Option<String>) -> String {
     v.unwrap_or_else(|| UNREAD.into())
-}
-
-/// `ratio` (3 places, null over none) read through `// "-"`: the share over nothing is `-`.
-fn share(a: usize, b: usize) -> String {
-    if b == 0 {
-        "-".into()
-    } else {
-        json::num((a as f64 / b as f64 * 1000.0).round() / 1000.0)
-    }
 }
 
 /// jq's `fromdateiso8601`: `%Y-%m-%dT%H:%M:%SZ` and nothing else (a fraction fails, where
@@ -70,7 +54,7 @@ fn finished_after(item: &Value, cut: i64) -> bool {
 
 /// jq's `rowkey`: the `<project>:<id>` board row an item works, its `row` or the `board:` it
 /// came from; only a string counts (`rowkey | strings`).
-fn rowkey(item: &Value) -> Option<String> {
+pub(crate) fn rowkey(item: &Value) -> Option<String> {
     let row = item.at("row");
     if row.truthy() {
         return row.as_str().map(String::from);
@@ -81,7 +65,7 @@ fn rowkey(item: &Value) -> Option<String> {
         .map(String::from)
 }
 
-/// jq's `itemkey` of a CI row: the lowercase `owner/repo#N` it names.
+/// The lowercase `owner/repo#N` it names.
 fn itemkey(row: &Value) -> Result<String, String> {
     let repo = match row.at("repo") {
         v if !v.truthy() => "",
@@ -97,24 +81,24 @@ fn itemkey(row: &Value) -> Result<String, String> {
     ))
 }
 
-/// ledger_coverage and untracked_merged_prs: of the claimed PRs merged in the window (since the
-/// later of `days` back and the watermark `fix`), how many an item (active or done) names. `None` while any of the three reads is missing.
-fn coverage(l: &Links) -> Result<Option<(usize, usize)>, String> {
+/// untracked_merged_prs: of the claimed PRs merged in the window (since the later of `days` back
+/// and the watermark `fix`), how many no item (active or done) names. `None` while any of the
+/// three reads is missing.
+fn untracked(l: &Links) -> Result<Option<usize>, String> {
     let (Some(a), Some(d), Some(c)) = (&l.items, &l.done, &l.ci) else {
         return Ok(None);
     };
     let refs: HashSet<String> = a.items().iter().chain(d.items()).flat_map(prkeys).collect();
     let lo = (l.t - l.days * 86400).max(l.fix) as f64;
-    let (mut hit, mut total) = (0, 0);
+    let mut n = 0;
     for row in c
         .items()
         .iter()
         .filter(|r| merged_between(r, lo, l.t as f64))
     {
-        hit += usize::from(refs.contains(&itemkey(row)?));
-        total += 1;
+        n += usize::from(!refs.contains(&itemkey(row)?));
     }
-    Ok(Some((hit, total)))
+    Ok(Some(n))
 }
 
 /// A claimed merge in the window: a numeric `merged_epoch` after `lo` and at or before `hi`
@@ -127,45 +111,13 @@ fn merged_between(row: &Value, lo: f64, hi: f64) -> bool {
 
 /// jq's `ownerless` on an active item: running or in review, with no session, and not marked
 /// `validate_live` (a review item with an active validate item, by its `validate:` or one `after:` it: that review's session lands it, ar-9895).
-fn ownerless(item: &Value) -> bool {
+pub(crate) fn ownerless(item: &Value) -> bool {
     let empty = |k: &str| item.or(k, &Value::Str(String::new())) == &Value::Str(String::new());
     item.at("mode").as_str() != Some("job")
         && item.at("state").as_str() != Some("queued")
         && empty("session")
         && empty("sessions")
         && item.at("validate_live") != &Value::Bool(true)
-}
-
-fn agent_rows(feed: &Value) -> Vec<&Value> {
-    let rows = feed.at("rows").items();
-    rows.iter()
-        .filter(|r| r.at("owner").as_str() == Some("agent"))
-        .collect()
-}
-
-/// A row whose `tags` is missing or null has none, so it carries no `of/` tag (jq's `.tags[]?`).
-fn has_of_tag(row: &Value) -> bool {
-    row.at("tags")
-        .items()
-        .iter()
-        .filter_map(Value::as_str)
-        .any(|t| t.starts_with("of/"))
-}
-
-/// epic_linked_share: of the agent rows dispatch can link (automation on, no epic), the share
-/// that carry an `of/` tag. A row with null or missing `tags` counts as linkable and unlinked.
-fn epic_linked(l: &Links) -> Option<String> {
-    let (feed, _) = l.feed.as_ref().zip(l.projects.as_ref())?;
-    let linkable: Vec<&Value> = agent_rows(feed)
-        .into_iter()
-        .filter(|r| {
-            r.at("automation") != &Value::Bool(false) && r.at("type").as_str() != Some("epic")
-        })
-        .collect();
-    Some(share(
-        linkable.iter().filter(|r| has_of_tag(r)).count(),
-        linkable.len(),
-    ))
 }
 
 /// The newest day a child of each parent was done in the window (the feed's done rows, a dup
@@ -263,11 +215,20 @@ fn open_reads<'a>(items: &Value, feed: &'a Value) -> Result<Option<Open<'a>>, St
     }))
 }
 
-/// Whether the landed item that finished at `f` left its row `key` open by a lost close.
+/// Whether the landed item that finished at `f` left its row `key` open by a lost close. An epic
+/// row never is: notes refuses a PR as an epic's proof (settle.rs check_epic_proof), so its close is
+/// the outcome check landed_unverified counts (ar-9890: #6297 and #6407 named epic ar-10441). The
+/// test is notes' own epics::is_epic: type epic and an `epic(` in the text, so a bare `epic:` row,
+/// which a PR does close, still counts.
 fn lost_close(o: &Open, l: &Links, key: &str, f: Option<i64>) -> bool {
     let Some(row) = o.open.get(key) else {
         return false;
     };
+    if row.at("type").as_str() == Some("epic")
+        && row.at("text").as_str().is_some_and(|t| t.contains("epic("))
+    {
+        return false;
+    }
     let id = key.rsplit(':').next().unwrap_or("").to_ascii_lowercase();
     if o.worked.contains(&key.to_ascii_lowercase()) || o.parents.at(&id) != &Value::Null {
         return false;
@@ -293,7 +254,7 @@ fn lost_close(o: &Open, l: &Links, key: &str, f: Option<i64>) -> bool {
 }
 
 /// merged_open_rows: done items with merge proof whose row is still open, not reopened after the
-/// item finished, no item works it, no open row names it parent, outside the reap's grace.
+/// item finished, no item works it, no open row names it parent, no epic, outside the reap's grace.
 fn merged_open(l: &Links) -> Result<Option<usize>, String> {
     let (Some(a), Some(d), Some(b)) = (&l.items, &l.done, &l.feed) else {
         return Ok(None);
@@ -310,25 +271,6 @@ fn merged_open(l: &Links) -> Result<Option<usize>, String> {
         n += usize::from(rowkey(it).is_some_and(|k| lost_close(&o, l, &k, f)));
     }
     Ok(Some(n))
-}
-
-/// uncaused_close_share: of the items finished in the window, how many failed with no end reason
-/// and are no canary (a canary's run is an eval, not work).
-fn uncaused(l: &Links) -> Option<String> {
-    let d = l.done.as_ref()?;
-    let cut = l.t - l.days * 86400;
-    let w: Vec<(usize, &Value)> = d
-        .items()
-        .iter()
-        .enumerate()
-        .filter(|(_, i)| finished_after(i, cut))
-        .collect();
-    let bad = w.iter().filter(|(k, i)| {
-        i.at("status").as_str() == Some("failed")
-            && i.or("end_reason", &Value::Str(String::new())) == &Value::Str(String::new())
-            && !l.canary.contains(k)
-    });
-    Some(share(bad.count(), w.len()))
 }
 
 /// requested_unstarted_h: the hours the oldest open `#requested` agent row has waited (0 for none).
@@ -380,7 +322,8 @@ fn cost(v: &Value) -> Option<f64> {
     }
 }
 
-/// cost_per_merged_item: the mean dollars of the items that landed in the window, cents rounded.
+/// cost_per_merged_item: the mean dollars of the items that landed in the window, cents rounded; `-`
+/// when none carries a cost.
 fn cost_per_item(l: &Links) -> Option<String> {
     let d = l.done.as_ref()?;
     let cut = l.t - l.days * 86400;
@@ -397,20 +340,18 @@ fn cost_per_item(l: &Links) -> Option<String> {
         })
         .collect();
     if sums.is_empty() {
-        return None;
+        return Some("-".into());
     }
     let mean = sums.iter().sum::<f64>() / sums.len() as f64;
     Some(json::num((mean * 100.0).round() / 100.0))
 }
 
-/// The ten link KPIs as `key=value` lines, in the order KPI_CHAIN lists them.
+/// The seven link KPIs as `key=value` lines, in the order KPI_CHAIN lists them.
 pub fn lines(l: &Links) -> Result<Vec<String>, String> {
-    let cov = coverage(l)?;
     let rows = [
-        ("ledger_coverage", shown(cov.map(|(h, t)| share(h, t)))),
         (
             "untracked_merged_prs",
-            shown(cov.map(|(h, t)| (t - h).to_string())),
+            shown(untracked(l)?.map(|n| n.to_string())),
         ),
         (
             "board_orphan_started",
@@ -430,21 +371,19 @@ pub fn lines(l: &Links) -> Result<Vec<String>, String> {
                     .to_string()
             })),
         ),
-        ("epic_linked_share", shown(epic_linked(l))),
         (
             "landed_unverified",
             shown(l.epics.as_ref().map(|e| e.items().len().to_string())),
         ),
-        ("uncaused_close_share", shown(uncaused(l))),
         ("requested_unstarted_h", shown(requested_h(l)?)),
         ("cost_per_merged_item", shown(cost_per_item(l))),
     ];
     Ok(rows.iter().map(|(k, v)| format!("{k}={v}")).collect())
 }
 
-/// chain_release's two lines from release_kpis' `{overdue, drift}`.
-pub fn release_lines(rel: &Value) -> Vec<String> {
-    let n = |k: &str| json::num(rel.at(k).len());
+/// The release link's two lines from its `{overdue, drift}` (native/release.rs), `?` when it was not read.
+pub fn release_lines(rel: Option<&Value>) -> Vec<String> {
+    let n = |k: &str| rel.map_or("?".into(), |r| json::num(r.at(k).len()));
     vec![
         format!("release_overdue={}", n("overdue")),
         format!("version_tag_drift={}", n("drift")),
@@ -470,12 +409,10 @@ mod tests {
             items: Some(v("[]")),
             done: Some(v("[]")),
             feed: Some(v(r#"{"rows":[],"open_of":{},"done":[]}"#)),
-            projects: Some(v("[]")),
             ci: Some(v("[]")),
             reopens: v("{}"),
             orphans: Some(v("[]")),
             epics: Some(v("[]")),
-            canary: HashSet::new(),
         }
     }
 
@@ -497,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn coverage_counts_the_ci_rows_an_item_names() {
+    fn untracked_counts_the_ci_rows_no_item_names() {
         let mut l = links();
         l.items = Some(v(r#"[{"pr":"o/r#1"}]"#));
         l.done = Some(v(r#"[{"prs":"https://github.com/o/r/pull/2"}]"#));
@@ -505,7 +442,6 @@ mod tests {
             r#"[{"repo":"x/O/R","number":1,"merged_epoch":1000},{"repo":"o/r","number":2,"merged_epoch":1000},{"repo":"o/r","number":3,"merged_epoch":1000}]"#,
         ));
         l.t = 1000;
-        assert_eq!(at(&l, "ledger_coverage"), "0.667");
         assert_eq!(at(&l, "untracked_merged_prs"), "1");
         // a merge at or before the window's start, after now, or with no epoch is not counted
         l.fix = 1000 - 1;
@@ -515,9 +451,9 @@ mod tests {
         assert_eq!(at(&l, "untracked_merged_prs"), "1");
         l.fix = 0;
         l.ci = None;
-        assert_eq!(at(&l, "ledger_coverage"), "?");
+        assert_eq!(at(&l, "untracked_merged_prs"), "?");
         l.ci = Some(v("[]"));
-        assert_eq!(at(&l, "ledger_coverage"), "-");
+        assert_eq!(at(&l, "untracked_merged_prs"), "0");
     }
 
     #[test]
@@ -591,6 +527,24 @@ mod tests {
     }
 
     #[test]
+    fn an_epic_row_is_no_lost_close() {
+        let mut l = links();
+        let f = clock::utc_z(T - 3600);
+        l.done = Some(v(&format!(
+            r#"[{{"outcome":"landed","row":"p:e1","finished":"{f}"}},{{"outcome":"landed","row":"p:r1","finished":"{f}"}}]"#
+        )));
+        l.feed = Some(v(
+            r#"{"rows":[{"project":"p","id":"e1","owner":"agent","state":"open","type":"epic","text":"epic(ci): one goal"},{"project":"p","id":"r1","owner":"agent","state":"open","type":"fix","text":"fix(ci): a bug"}],"open_of":{},"done":[]}"#,
+        ));
+        assert_eq!(at(&l, "merged_open_rows"), "1");
+        // a bare `epic:` row is no epic to notes, so a PR closes it and a lost close counts
+        l.feed = Some(v(
+            r#"{"rows":[{"project":"p","id":"e1","owner":"agent","state":"open","type":"epic","text":"epic: one goal"},{"project":"p","id":"r1","owner":"agent","state":"open","type":"fix","text":"fix(ci): a bug"}],"open_of":{},"done":[]}"#,
+        ));
+        assert_eq!(at(&l, "merged_open_rows"), "2");
+    }
+
+    #[test]
     fn a_requested_parent_with_a_child_done_since_is_no_lost_close() {
         let mut l = links();
         let f = clock::utc_z(T - 3600);
@@ -607,6 +561,58 @@ mod tests {
             r#"{{"rows":{rows},"open_of":{{}},"done":[{{"state":"done","dup":1,"closed":"{day}","tags":["of/r1"]}}]}}"#
         )));
         assert_eq!(at(&l, "merged_open_rows"), "1");
+    }
+
+    #[test]
+    fn a_ci_row_with_no_repo_is_a_pr_no_item_names_and_the_other_links_still_count() {
+        let mut l = links();
+        l.ci = Some(v(&format!(
+            r#"[{{"number":9,"merged_epoch":{}}}]"#,
+            T - 3600
+        )));
+        assert_eq!(at(&l, "untracked_merged_prs"), "1");
+        assert_eq!(at(&l, "ownerless_running"), "0");
+    }
+
+    #[test]
+    fn a_requested_parent_is_a_lost_close_unless_a_child_did_work_on_or_after_the_finish() {
+        let mut l = links();
+        let f = clock::utc_z(T - 3600);
+        l.done = Some(v(&format!(
+            r#"[{{"outcome":"landed","row":"p:r1","finished":"{f}"}}]"#
+        )));
+        let rows = r#"[{"project":"p","id":"r1","owner":"agent","state":"open","requested":true}]"#;
+        let no_ask = r#"[{"project":"p","id":"r1","owner":"agent","state":"open"}]"#;
+        let feed = |rows: &str, closed: &str, of: &str| {
+            v(&format!(
+                r#"{{"rows":{rows},"open_of":{{}},"done":[{{"state":"done","closed":"{closed}","tags":["of/{of}"]}}]}}"#
+            ))
+        };
+        // a child done before the item finished took nothing from this landing
+        let before = clock::local_day(T - 3600 - 2 * 86400);
+        l.feed = Some(feed(rows, &before, "r1"));
+        assert_eq!(at(&l, "merged_open_rows"), "1");
+        // a child of another row frees nothing
+        let after = clock::local_day(T - 3600 + 86400);
+        l.feed = Some(feed(rows, &after, "r2"));
+        assert_eq!(at(&l, "merged_open_rows"), "1");
+        // a parent with no #requested closes with its last child, so one left open is still a lost close
+        l.feed = Some(feed(no_ask, &after, "r1"));
+        assert_eq!(at(&l, "merged_open_rows"), "1");
+        // negative control: a child done after the finish, of a #requested parent, frees the row
+        l.feed = Some(feed(rows, &after, "r1"));
+        assert_eq!(at(&l, "merged_open_rows"), "0");
+    }
+
+    #[test]
+    fn the_cost_leaves_out_an_item_that_finished_before_the_window() {
+        let mut l = links();
+        let new = clock::utc_z(T - 86400);
+        let old = clock::utc_z(T - 9 * 86400);
+        l.done = Some(v(&format!(
+            r#"[{{"outcome":"landed","finished":"{new}","cost_usd":"4"}},{{"outcome":"landed","finished":"{old}","cost_usd":"50"}}]"#
+        )));
+        assert_eq!(at(&l, "cost_per_merged_item"), "4");
     }
 
     #[test]
@@ -639,19 +645,6 @@ mod tests {
     }
 
     #[test]
-    fn the_uncaused_share_leaves_out_a_canary_and_an_item_outside_the_window() {
-        let mut l = links();
-        let (new, old) = (clock::utc_z(T - 60), clock::utc_z(T - 30 * 86400));
-        l.done = Some(v(&format!(
-            r#"[{{"status":"failed","finished":"{new}"}},{{"status":"failed","end_reason":"x","finished":"{new}"}},{{"status":"failed","finished":"{new}"}},{{"status":"failed","finished":"{old}"}},{{"status":"ok","finished":"{new}"}}]"#
-        )));
-        l.canary = HashSet::from([2]);
-        assert_eq!(at(&l, "uncaused_close_share"), "0.25");
-        l.done = Some(v("[]"));
-        assert_eq!(at(&l, "uncaused_close_share"), "-");
-    }
-
-    #[test]
     fn a_cost_string_reads_only_as_a_plain_decimal() {
         for (t, want) in [
             ("0.25", Some(0.25)),
@@ -676,29 +669,25 @@ mod tests {
         )));
         assert_eq!(at(&l, "cost_per_merged_item"), "1.88");
         l.done = Some(v("[]"));
+        assert_eq!(at(&l, "cost_per_merged_item"), "-");
+        l.done = None;
         assert_eq!(at(&l, "cost_per_merged_item"), "?");
     }
 
     #[test]
-    fn the_epic_link_share_and_the_landed_count_come_from_the_feed_and_the_jq_home() {
+    fn landed_unverified_counts_the_landed_epics() {
         let mut l = links();
-        l.feed = Some(v(
-            r#"{"rows":[{"owner":"agent","tags":["of/e1"]},{"owner":"agent","tags":[]},{"owner":"agent","type":"epic","tags":[]},{"owner":"agent","automation":false,"tags":[]},{"owner":"human","tags":[]}]}"#,
-        ));
-        assert_eq!(at(&l, "epic_linked_share"), "0.5");
         l.epics = Some(v(r#"["a","b","c"]"#));
         assert_eq!(at(&l, "landed_unverified"), "3");
         l.epics = None;
         assert_eq!(at(&l, "landed_unverified"), "?");
-        l.projects = None;
-        assert_eq!(at(&l, "epic_linked_share"), "?");
     }
 
     #[test]
     fn release_lines_count_the_overdue_and_the_drift() {
         let r = v(r#"{"overdue":[{"project":"a"},{"project":"b"}],"drift":[]}"#);
         assert_eq!(
-            release_lines(&r),
+            release_lines(Some(&r)),
             ["release_overdue=2", "version_tag_drift=0"]
         );
     }

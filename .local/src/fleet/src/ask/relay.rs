@@ -3,61 +3,17 @@
 //! an attended session gives to record the human's answer, and `said`, the same check for a command
 //! that takes the human's word for something no ask carries (agent-hold set --by human).
 
-use super::answer::{self, first, session_sets, BAD_BY, BY};
+use super::answer::{self, session_sets, BAD_BY, BY};
 use super::due::SHEET_Q;
-use super::reply::{oneline, quote_picks};
+use super::reply::quote_picks;
 use super::sys::{self, Env, Opt, EX_NO_RUN};
 use super::{floor, session, EX_BAD_CALL, EX_MISSING};
 use crate::json;
+use crate::store::caller::Caller;
+use crate::store::text::oneline;
 use agent_core::asks::named_options;
 use agent_core::lines::one_line;
 use std::collections::HashSet;
-
-/// The caller as `agent-panel caller --json` derives it (agent-core caller.rs): the process's
-/// cgroup, its claude ancestor and the fleet tool above it, never a variable a caller sets. With no
-/// agent-panel or no answer the kind is `unknown`, which no test below reads as the human.
-pub struct Caller {
-    pub kind: String,
-    pub item: String,
-    pub session: String,
-    pub claude: bool,
-    /// The claude is headless (`claude -p`): no human sits at it.
-    pub headless: bool,
-    /// The fleet tool between the caller and its claude (fleet-dispatch, agent-land), else empty.
-    pub tool: String,
-}
-
-impl Caller {
-    pub fn load() -> Caller {
-        let r = sys::run(&["agent-panel", "caller", "--json"], &Opt::quiet());
-        Caller::parse(if r.ok() { &r.out } else { "" })
-    }
-
-    pub fn parse(out: &str) -> Caller {
-        let v = json::parse(out.trim()).unwrap_or(json::Value::Null);
-        let s = |k: &str| v.at(k).as_str().unwrap_or("").to_string();
-        let kind = Some(s("kind"))
-            .filter(|k| !k.is_empty())
-            .unwrap_or_else(|| "unknown".into());
-        Caller {
-            kind,
-            item: s("item"),
-            session: s("session"),
-            claude: matches!(v.get("claude"), Some(json::Value::Bool(true))),
-            headless: matches!(v.get("headless"), Some(json::Value::Bool(true))),
-            tool: s("tool"),
-        }
-    }
-
-    pub fn human(&self) -> bool {
-        self.kind == "human"
-    }
-
-    /// Some Claude session runs this, the human's own or an agent's, or the caller works a queue item.
-    pub fn in_session(&self) -> bool {
-        self.claude || !self.item.is_empty()
-    }
-}
 
 /// An entry of the human's own in the transcript: what they typed, and what they were shown.
 pub struct Hit {
@@ -124,7 +80,7 @@ pub fn human_words(c: &Caller, quote: &str, since: &str) -> Result<Vec<Hit>, Str
 /// Why an attended session may record the human's answer to `id` (Ok: the note's lead, empty
 /// unless the session read which option their words mean), or what is missing. The quote passes
 /// `human_words` since the ask was posted, so a go typed before the ask was shown counts; only an
-/// ask at the human floor also needs its id in that entry's words or in what they were shown. The
+/// ask at the human floor, or for one protected change (`consent::asks_for_one`), also needs its id in that entry's words or in what they were shown. The
 /// answer is one of the ask's options when it has any (on a decision sheet, one per line:
 /// `answer_picks`), and the words do not contradict it: neither the quote nor the human's whole
 /// entry names another option ("don't keep them, drop them" does not pick keep). Words that name no
@@ -156,12 +112,11 @@ fn relay_proof(env: &Env, c: &Caller, id: &str, quote: &str, said: &str) -> Resu
     if !opts.is_empty() && entries_pick(opts, notes, &picked, id, &hits)? {
         reading = false;
     }
-    // Only an ask at the human floor needs its id in what the human was shown or typed: an "okay,
+    // Only an ask that is the human's alone needs its id in what the human was shown or typed: an "okay,
     // do it" given before the session showed it is no yes to a decision the human reserved.
     let text = format!("{} {opts}", ask.get("question"));
-    let floor = floor::human_floor(env, &text, Some(&f), Some(said))
-        .map_err(|rc| format!("ask {id} could not be checked against the human floor (exit {rc}), so it takes no relay"))?;
-    if floor.is_some() {
+    let floor = floor::human_floor(env, &text, Some(&f), Some(said));
+    if floor.is_some() || super::consent::asks_for_one(&ask) {
         let n = norm(id);
         if !hits
             .iter()
@@ -446,7 +401,10 @@ fn relay(env: &Env, c: &Caller, id: &str, words: &[String], quote: &str) -> i32 
         return rc;
     }
     let sid = c.session.as_str();
-    let note = format!("relayed in session {sid}: {note}{}", first(quote, 300));
+    let note = format!(
+        "relayed in session {sid}: {note}{}",
+        crate::store::text::cut(quote, 300)
+    );
     sys::fm_set(&f, &[("relayed_by", sid), ("answer_note", &note)]);
     0
 }
@@ -454,17 +412,6 @@ fn relay(env: &Env, c: &Caller, id: &str, words: &[String], quote: &str) -> i32 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_caller_reads_its_kind_and_session_and_unknown_without_one() {
-        let c = Caller::parse(r#"{"kind":"human","session":"s1","claude":true,"item":""}"#);
-        assert!(c.human() && c.in_session());
-        assert_eq!(c.session, "s1");
-        let none = Caller::parse("");
-        assert_eq!(none.kind, "unknown");
-        assert!(!none.in_session());
-        assert!(Caller::parse(r#"{"kind":"session","item":"x-p1"}"#).in_session());
-    }
 
     #[test]
     fn a_hit_holds_the_quote_and_a_short_one_only_whole() {

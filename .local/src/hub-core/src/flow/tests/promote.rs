@@ -36,14 +36,13 @@ fn busy_promote_day() -> crate::pipeline::PromoteDay {
             why("held", "promote since 14:12 by human", 2),
             why("refused", "row uc-45: already worked", 1),
         ],
-        low_water: Some(500),
         queued: Some(90),
         lease_holder: Some("razer-laptop".into()),
     }
 }
 
 /// The promote link says what it promoted, held and refused, when and where it last ran, the
-/// boards it took from, the queue against the low water and why rows waited.
+/// boards it took from, the queued count and why rows waited.
 #[test]
 fn promote_says_what_it_moved_where_it_runs_and_why_rows_waited() {
     let facts = promote_facts(Some(busy_promote_day()));
@@ -55,15 +54,12 @@ fn promote_says_what_it_moved_where_it_runs_and_why_rows_waited() {
     assert!(has("Last promoted: 27m ago"), "{facts:?}");
     assert!(has("Runs on the lease holder: razer-laptop"), "{facts:?}");
     assert!(has("By board: agent-runtime 118, trader 21"), "{facts:?}");
-    assert!(
-        has("Queued: 90") && has("Low water: 500: each pass tops the runnable queue up to it"),
-        "{facts:?}"
-    );
+    assert!(has("Queued: 90"), "{facts:?}");
     assert!(has("Held 2: promote since 14:12 by human"), "{facts:?}");
     assert!(has("Refused 1: row uc-45: already worked"), "{facts:?}");
 }
 
-/// An unread queue, setting or block each say so, never a blank box.
+/// An unread queue or block each say so, never a blank box.
 #[test]
 fn promote_says_each_unread_source() {
     use crate::pipeline::PromoteDay;
@@ -74,13 +70,6 @@ fn promote_says_each_unread_source() {
     assert!(promote_facts(Some(no_queue))
         .iter()
         .all(|f| !f.starts_with("Queued")));
-    let unread = PromoteDay {
-        low_water: None,
-        ..busy_promote_day()
-    };
-    assert!(promote_facts(Some(unread))
-        .iter()
-        .any(|f| f == "Low water: not read (settings dispatch.LOW_WATER)"));
     assert!(promote_facts(None)
         .iter()
         .any(|f| f == "Promote counts: not read (fleet-bench promote_24h)"));

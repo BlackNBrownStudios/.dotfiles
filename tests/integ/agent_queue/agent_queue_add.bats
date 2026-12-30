@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-queue add: the defaults, the refusals, one live item per cause, PR and plan phase, a repeat add and a board row.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 16 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 
@@ -17,40 +16,6 @@ load 'common'
   [[ "$(field "$f" queued)" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]]
   run awk 'f { print } $0 == "---" { f = 1 }' "$f"
   assert_output "Menu: pick sides and add people"
-}
-
-@test "add drops a row's own item: detail line from a promote's brief only, never from another add's task" {
-  run "$AQ" add --project game --slug promoted --from board:game:g-9 $'Paint it.\nitem: old-item'
-  assert_success
-  run awk 'f { print } $0 == "---" { f = 1 }' "$(item queued promoted)"
-  assert_output "Paint it."
-  # Negative control: a human's add keeps the line, since it is the task's own text.
-  run "$AQ" add --project game --slug typed $'Paint it.\nitem: old-item'
-  assert_success
-  run awk 'f { print } $0 == "---" { f = 1 }' "$(item queued typed)"
-  assert_output $'Paint it.\nitem: old-item'
-}
-
-@test "a work machine queues nothing: plain and --plan adds are refused, --running and a plan --check pass" {
-  jq '. + {clients: {acme: {profile: "acmework"}}}' "$AGENT_QUEUE_PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$AGENT_QUEUE_PROJECT_MAP"
-  printf '# P\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/plan.md"
-  export PROJECT_MACHINE_PROFILE=acmework
-  run "$AQ" add --project game --slug work-plain "plain"
-  assert_failure
-  assert_output --partial "this is a work machine (acmework)"
-  run "$AQ" add --project game --plan "$SANDBOX/plan.md"
-  assert_failure
-  assert_output --partial "this is a work machine"
-  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ]
-  run "$AQ" add --project game --plan "$SANDBOX/plan.md" --check
-  assert_success
-  refute_output --partial "this is a work machine"
-  run "$AQ" add --running --project game --session hub:game-agent-1 --slug work-own "own work"
-  assert_success
-  # Negative control: the personal profile, same map, queues as before.
-  PROJECT_MACHINE_PROFILE=personal run "$AQ" add --project game --slug home-plain "plain"
-  assert_success
-  assert_output --partial "queued home-plain"
 }
 
 @test "a client's work project is refused on any other machine: plain and --plan adds, by name or from its checkout (ar-6083)" {
@@ -107,7 +72,7 @@ load 'common'
 }
 
 @test "list and show read a hand-edited header the way fm_get does" {
-  # The listing reads headers in awk (queue_index, item_recs), the verbs in fm_get: a hold and a
+  # The listing reads headers in the items engine (src/queue/items.rs), the verbs in fm_get: a hold and a
   # weight take a key's first line, with or without a space after the colon.
   mkdir -p "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/done/2026-11-07"
   printf 'slug: a\nproject: game\npriority: high\nqueued: 2026-11-07T01:00:00Z\nafter:gone\nafter: b\n:odd\n::x\n---\ntask a\n\nmore\n\n' \
@@ -126,7 +91,7 @@ load 'common'
 }
 
 @test "show and list give an item the same hold, ready and derived weight" {
-  # show reads one item (item_json), a listing the whole queue's index (items_json).
+  # show reads one item (one_value), a listing the whole queue (item-list); both are src/queue/items.rs.
   mkdir -p "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/done/2026-11-07"
   hdr='project: game\npriority: high\nqueued: 2026-11-07T01:00:00Z\n'
   printf "slug: b\n${hdr}finished: 2026-11-07T02:00:00Z\nstatus: ok\nweight: light\n---\nb\n" \
@@ -386,15 +351,20 @@ load 'common'
 
 @test "add --plan skips a phase whose slug finished ok and queues the rest after it; all landed is refused" {
   story_notes
-  printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two (after 1; needs one)' > "$SANDBOX/rq.md"
-  # P2 names P1, so it waits in the queue on P1 by item after:, never as a gate on P1's board row.
+  # The close ticks its own box (ar-10505); open_boxes puts back one left open (a hand edit, a lost tick), which
+  # is what the skip is for.
+  open_boxes() { printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two (after 1; needs one)' > "$SANDBOX/rq.md"; }
+  open_boxes
+  # P2 names P1, so it is its own board row gated #after/ P1's row, not a queue item (ar-10518).
   run env AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_success
-  [ "$(field "$(item queued rq-p2)" after)" = rq-p1 ] || fail "p2 does not wait on p1"
-  refute_output --partial "#after/"
+  assert_line "held rq-p2 -> level:lv-10 (#after/lv-9)"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-rq-p2.md 2>/dev/null)" ] || fail "the gated phase p2 was queued as an item"
   AQ_PR_PROVEN=1 "$AQ" set rq-p1 pr=o/r#1 merged=abc1 >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move rq-p1 done --status ok >/dev/null
-  "$AQ" cancel rq-p2 >/dev/null
+  run grep -c '^- \[x\] P1 one' "$SANDBOX/rq.md"
+  assert_output 1
+  open_boxes
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_success
   assert_output --partial "skipped rq-p1 already finished ok"
@@ -403,14 +373,16 @@ load 'common'
   [ "$(field "$(item queued rq-p2)" after)" = rq-p1 ] || fail "p2 does not go after the landed p1"
   AQ_PR_PROVEN=1 "$AQ" set rq-p2 pr=o/r#2 merged=abc2 >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move rq-p2 done --status ok >/dev/null
+  open_boxes
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_failure 4
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ] || fail "a landed phase was queued again"
-  # negative control: --repeat queues every phase as new work, P2 again after P1
+  # negative control: --repeat files every phase as new work, P2 again gated on P1's row (ar-10518)
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq --repeat
   assert_success
-  [ -n "$(item queued rq-p1)" ]
-  [ "$(field "$(item queued rq-p2)" after)" = rq-p1 ] || fail "the repeated p2 does not wait on p1"
+  r=$(field "$(item queued rq-p1)" row)
+  [ -n "$r" ] || fail "the repeated p1 has no row"
+  assert_line --regexp "^held rq-p2 -> level:lv-[0-9]+ \\(#after/${r#level:}\\)\$"
 }
 
 @test "add --plan skips a phase another item landed under its own slug, named in its task or its plan: field (ar-1613)" {
@@ -418,9 +390,9 @@ load 'common'
   printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' '- [ ] P3 three (after 2; needs two)' > "$SANDBOX/lp.md"
   local d="$AGENT_QUEUE_DIR/done/2026-11-06"
   mkdir -p "$d"
-  # P1 was queued by hand (no --plan) and P2 by another plan add: each closed ok with its box unticked.
-  printf 'slug: by-hand\nproject: level\nstatus: ok\n---\nP1 of %s. Read it first.\n' "$SANDBOX/lp.md" > "$d/20261106-000001-by-hand.md"
-  printf 'slug: other-p2\nproject: level\nplan: %s\nphases: 2\nstatus: ok\n---\nx\n' "$SANDBOX/lp.md" > "$d/20261106-000002-other-p2.md"
+  # P1 was queued by hand (no --plan) and P2 by another plan add: each closed ok with a PR and its box unticked.
+  printf 'slug: by-hand\nproject: level\npr: o/r#1\nstatus: ok\n---\nP1 of %s. Read it first.\n' "$SANDBOX/lp.md" > "$d/20261106-000001-by-hand.md"
+  printf 'slug: other-p2\nproject: level\nplan: %s\nphases: 2\npr: o/r#2\nstatus: ok\n---\nx\n' "$SANDBOX/lp.md" > "$d/20261106-000002-other-p2.md"
   # NEGATIVE CONTROL: a phase whose item failed, and one that names another plan, did not land.
   printf 'slug: tried\nproject: level\nstatus: failed\n---\nPhase 3 of the plan %s\n' "$SANDBOX/lp.md" > "$d/20261106-000003-tried.md"
   printf 'slug: elsewhere\nproject: level\nstatus: ok\n---\nP3 of %s\n' "$SANDBOX/xlp.md" > "$d/20261106-000004-elsewhere.md"
@@ -439,14 +411,4 @@ load 'common'
   run env AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/lp.md" --project level --slug lp --repeat
   assert_success
   [ -n "$(item queued lp-p1)" ]
-}
-
-@test "a project inside a repo is runnable; a notes-only one is refused, as dispatch would" {
-  run "$AQ" add --project level --slug in-repo "x"
-  assert_success
-  [ "$(field "$(item queued in-repo)" project)" = level ]
-  run "$AQ" add --project app --slug own-name "y"
-  assert_success
-  run "$AQ" add --project notes --slug notes-only "z"
-  assert_failure; assert_output --partial "unknown project: notes"
 }

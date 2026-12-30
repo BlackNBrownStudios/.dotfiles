@@ -1,7 +1,5 @@
-//! fleet-bench flow, vs and the forecast scores (lib/forecast.sh): phases in against phases out
-//! over the session samples (progress rows), a frozen forecast against what the fleet did since,
-//! and the score of a frozen forecast once it resolves. Each prints what the jq it replaced
-//! printed, byte for byte, except a computed -0, which json::num prints as 0.
+//! fleet-bench flow: phases in against phases out over the session samples (progress rows).
+//! It prints what the jq it replaced printed, byte for byte, except a computed -0, which json::num prints as 0.
 //!
 //! A plan is its file name, since every account plan dir links to one tree (no file: the session
 //! alone). Each (session, plan file) makes one step per sample: the first starts it with its open
@@ -25,22 +23,6 @@ type Obj = Vec<(String, Value)>;
 
 fn max(xs: impl Iterator<Item = f64>) -> Option<f64> {
     xs.reduce(f64::max)
-}
-
-fn min(xs: impl Iterator<Item = f64>) -> Option<f64> {
-    xs.reduce(f64::min)
-}
-
-/// `.[i]` on an array as jq indexes it: a negative index counts from the end, past either end is
-/// null.
-pub(crate) fn nth(a: &Value, i: f64) -> &Value {
-    let items = a.items();
-    let i = i.floor() as i64;
-    let i = if i < 0 { i + items.len() as i64 } else { i };
-    usize::try_from(i)
-        .ok()
-        .and_then(|i| items.get(i))
-        .unwrap_or(&Value::Null)
 }
 
 /// jq's `hm`: `strflocaltime("%a %H:%M")`, `-` for null.
@@ -93,11 +75,6 @@ impl<'a> Row<'a> {
         self.open().unwrap_or(0.0).max(0.0)
     }
 
-    /// Finished, or every phase done.
-    fn done_all(&self) -> bool {
-        self.finished || matches!((self.done, self.total), (Some(d), Some(t)) if d >= t)
-    }
-
     fn plan(&self) -> String {
         match self.plan_file {
             Value::Str(s) if s != "-" && !s.is_empty() => {
@@ -113,7 +90,6 @@ impl<'a> Row<'a> {
 #[derive(Clone)]
 struct Step<'a> {
     epoch: f64,
-    sid: &'a Value,
     project: &'a Value,
     start: f64,
     open: f64,
@@ -193,10 +169,8 @@ impl Sum {
 pub struct Log<'a> {
     rows: Vec<Row<'a>>,
     steps: Vec<Step<'a>>,
-    /// Row indexes in epoch order, and in session order: a baseline scored per sample asks
-    /// both for every session, and a scan of the whole log each time took seconds.
+    /// Row indexes in epoch order, so a window's samples are a binary search, not a scan.
     by_epoch: Vec<usize>,
-    by_sid: Vec<usize>,
 }
 
 impl<'a> Log<'a> {
@@ -205,13 +179,10 @@ impl<'a> Log<'a> {
         let steps = steps(&rows);
         let mut by_epoch: Vec<usize> = (0..rows.len()).collect();
         by_epoch.sort_by(|&a, &b| rows[a].epoch.total_cmp(&rows[b].epoch));
-        let mut by_sid = by_epoch.clone();
-        by_sid.sort_by(|&a, &b| json::cmp(rows[a].sid, rows[b].sid));
         Log {
             rows,
             steps,
             by_epoch,
-            by_sid,
         }
     }
 
@@ -222,24 +193,10 @@ impl<'a> Log<'a> {
         self.by_epoch[lo..hi].iter().map(|&i| &self.rows[i])
     }
 
-    /// The rows of session `sid`, in epoch order.
-    fn of_sid(&self, sid: &Value) -> impl Iterator<Item = &Row<'a>> {
-        let by = |i: &usize| json::cmp(self.rows[*i].sid, sid);
-        let lo = self.by_sid.partition_point(|i| by(i) == Ordering::Less);
-        let hi = self.by_sid.partition_point(|i| by(i) != Ordering::Greater);
-        self.by_sid[lo..hi].iter().map(|&i| &self.rows[i])
-    }
-
     /// The newest sample at or before `t`.
     fn last_at(&self, t: f64) -> Option<f64> {
         let k = self.by_epoch.partition_point(|&i| self.rows[i].epoch <= t);
         k.checked_sub(1).map(|k| self.rows[self.by_epoch[k]].epoch)
-    }
-
-    /// The first sample after `t`.
-    fn first_after(&self, t: f64) -> Option<f64> {
-        let k = self.by_epoch.partition_point(|&i| self.rows[i].epoch <= t);
-        self.by_epoch.get(k).map(|&i| self.rows[i].epoch)
     }
 
     /// The open phases in the newest sample at or before `t`.
@@ -304,7 +261,6 @@ fn group_steps<'a>(r: &[&Row<'a>], s: &[Start], last: f64) -> Vec<Step<'a>> {
         .expect("a plan has the start of its own group");
     let z = Step {
         epoch: r0.epoch,
-        sid: r0.sid,
         project: r0.project,
         start: 0.0,
         open: 0.0,
@@ -550,289 +506,6 @@ fn breakdown_lines(f: &Value) -> Vec<String> {
     out
 }
 
-/// A number a baseline must hold, or what is missing.
-fn need(v: &Value, what: &str) -> Result<f64, String> {
-    v.as_f64()
-        .ok_or_else(|| format!("baseline: {what} is not a number"))
-}
-
-/// One schedule entry of a baseline against its steps since `m`, as vs counts it.
-fn vs_row(s: &Value, mine: &[&Step], cur: Option<&Row>, t: f64) -> Result<Value, String> {
-    let tv = n(t);
-    let due = |k: &str| {
-        let ph = s.at("phases").items();
-        ph.iter()
-            .filter(|p| json::cmp(p.at(k), &tv) != Ordering::Greater)
-            .count() as f64
-    };
-    let sum = |f: fn(&Step) -> f64| mine.iter().map(|x| f(x)).sum::<f64>();
-    let left = need(s.at("left"), "a schedule left")?;
-    let (exp, act) = (due("p50"), sum(|x| x.ticked).min(left));
-    let state = match cur {
-        None => "gone",
-        Some(r) if r.done_all() || act >= left => "finished",
-        Some(_) if act > exp => "ahead",
-        Some(_) if act < exp => "behind",
-        Some(_) => "on track",
-    };
-    let p50 = |i: f64| need(nth(s.at("phases"), i).at("p50"), "a phase p50");
-    let early = match state {
-        "behind" => n(((t - p50(act)?) / 60.0).floor()),
-        "ahead" => n(((p50(act - 1.0)? - t) / 60.0).floor()),
-        _ => Value::Null,
-    };
-    let next = nth(s.at("phases"), act).at("name");
-    Ok(Value::Obj(vec![
-        ("target".into(), s.at("target").clone()),
-        ("session_id".into(), s.at("session_id").clone()),
-        ("left".into(), s.at("left").clone()),
-        ("expected".into(), n(exp)),
-        ("expected_slow".into(), n(due("slow"))),
-        ("ticked".into(), n(act)),
-        ("added".into(), n(sum(|x| x.added))),
-        ("removed".into(), n(sum(|x| x.removed))),
-        ("new_plans".into(), n(sum(|x| x.start))),
-        ("state".into(), Value::Str(state.into())),
-        (
-            "next".into(),
-            if next.truthy() {
-                next.clone()
-            } else {
-                Value::Null
-            },
-        ),
-        ("min".into(), early),
-    ]))
-}
-
-/// vs($b; $t): a frozen forecast `b` against what happened by `t`: per baseline session the
-/// phases expected by now (p50 and slow) against the phases it ticked, and the scope that came in.
-pub fn vs(log: &Log, b: &Value, t: f64) -> Result<Value, String> {
-    let m = need(b.at("made_epoch"), "made_epoch")?;
-    let last = log.last_at(t);
-    let st = log.window(m, t);
-    let sched = b.at("schedule").items();
-    let mut rows = vec![];
-    for s in sched {
-        let sid = s.at("session_id");
-        let cur = last.and_then(|l| log.at_epoch(l).filter(|r| r.sid == sid).last());
-        let mine: Vec<&Step> = st.iter().copied().filter(|x| x.sid == sid).collect();
-        rows.push(vs_row(s, &mine, cur, t)?);
-    }
-    let f = Value::Obj(flow(log, m, t));
-    let fa = |k: &str| f.at(k).clone();
-    let total = |k: &str| n(rows.iter().filter_map(|r| r.at(k).as_f64()).sum());
-    let mut states: Vec<&str> = rows.iter().filter_map(|r| r.at("state").as_str()).collect();
-    states.sort_unstable();
-    let states = states
-        .chunk_by(|a, b| a == b)
-        .map(|g| (g[0].to_string(), n(g.len() as f64)))
-        .collect();
-    let mut since: Vec<&Value> = st
-        .iter()
-        .filter(|x| x.start == 1.0 && !sched.iter().any(|s| s.at("session_id") == x.sid))
-        .map(|x| x.sid)
-        .collect();
-    since.sort_by(|a, b| json::cmp(a, b));
-    since.dedup_by(|a, b| a == b);
-    Ok(Value::Obj(vec![
-        ("label".into(), b.at("label").clone()),
-        ("made_epoch".into(), b.at("made_epoch").clone()),
-        ("now".into(), n(t)),
-        ("hours".into(), n(round2((t - m) / 3600.0))),
-        ("expected".into(), total("expected")),
-        ("expected_slow".into(), total("expected_slow")),
-        ("ticked".into(), total("ticked")),
-        ("ticked_all".into(), fa("ticked")),
-        ("states".into(), Value::Obj(states)),
-        ("added".into(), total("added")),
-        ("removed".into(), total("removed")),
-        ("new_plans".into(), total("new_plans")),
-        ("started_since".into(), n(since.len() as f64)),
-        ("in".into(), fa("in")),
-        ("in_per_h".into(), fa("net_in_per_h")),
-        (
-            "in_per_h_frozen".into(),
-            b.at("drain").at("in_per_h").clone(),
-        ),
-        ("out_per_h".into(), fa("out_per_h")),
-        ("sessions".into(), Value::Arr(rows)),
-    ]))
-}
-
-/// vs's text: the totals, then the sessions behind and ahead, the furthest off first.
-pub fn vs_text(v: &Value) -> String {
-    let t = |k: &str| txt(v, k);
-    let states = v.at("states");
-    let seen: Vec<String> = ["finished", "ahead", "on track", "behind", "gone"]
-        .iter()
-        .filter(|k| !matches!(states.at(k), Value::Null))
-        .map(|k| format!("{} {k}", states.at(k).text()))
-        .collect();
-    let mut out = vec![
-        format!("vs baseline {} (frozen {}, {}h ago)", t("label"), hm(v.at("made_epoch")), t("hours")),
-        format!("  ticked: {} of the {} phases expected by now ({} at the slow end), {} fleet-wide", t("ticked"), t("expected"), t("expected_slow"), t("ticked_all")),
-        format!("  sessions: {}", seen.join(", ")),
-        format!("  scope: +{} added to baseline plans, -{} removed, {} new plans in them, {} sessions started since", t("added"), t("removed"), t("new_plans"), t("started_since")),
-        format!("  inflow: {}/h since against {}/h when frozen, out {}/h", t("in_per_h"), t("in_per_h_frozen"), t("out_per_h")),
-    ];
-    for (state, tail) in [("behind", "m past due on "), ("ahead", "m early")] {
-        let mut rows: Vec<&Value> = v
-            .at("sessions")
-            .items()
-            .iter()
-            .filter(|r| r.at("state").as_str() == Some(state))
-            .collect();
-        rows.sort_by(|a, b| json::cmp(b.at("min"), a.at("min")));
-        if !rows.is_empty() {
-            out.push(format!("  {state}:"));
-        }
-        for r in rows {
-            let target = r.at("target").text();
-            let target = target
-                .split_once('/')
-                .map_or(target.as_str(), |(_, rest)| rest);
-            let next = if state == "behind" {
-                txt(r, "next")
-            } else {
-                String::new()
-            };
-            out.push(format!(
-                "    {target}: {} of {} expected, {}{tail}{next}",
-                txt(r, "ticked"),
-                txt(r, "expected"),
-                txt(r, "min")
-            ));
-        }
-    }
-    out.join("\n") + "\n"
-}
-
-/// When one baseline session ended by `t`: finished, gone (by the first sample that no longer
-/// had it) or still open.
-fn session_end(
-    log: &Log,
-    st: &[&Step],
-    s: &Value,
-    m: f64,
-    t: f64,
-    last: Option<f64>,
-) -> Result<(Option<f64>, &'static str), String> {
-    let sid = s.at("session_id");
-    let left = need(s.at("left"), "a schedule left")?;
-    let r: Vec<&Row> = log
-        .of_sid(sid)
-        .filter(|r| r.sid == sid && r.epoch > m && r.epoch <= t)
-        .collect();
-    // done when it says so, or once it has ticked as many phases as it had open, as vs counts it
-    let mut mine: Vec<&&Step> = st.iter().filter(|x| x.sid == sid).collect();
-    mine.sort_by(|a, b| a.epoch.total_cmp(&b.epoch));
-    let mut ticked = (0.0, None);
-    for x in mine {
-        ticked.0 += x.ticked;
-        if ticked.1.is_none() && ticked.0 >= left {
-            ticked.1 = Some(x.epoch);
-        }
-    }
-    let said = min(r.iter().filter(|r| r.done_all()).map(|r| r.epoch));
-    if let Some(fin) = min(said.into_iter().chain(ticked.1)) {
-        return Ok((Some(fin), "finished"));
-    }
-    let seen = max(r.iter().map(|r| r.epoch)).unwrap_or(m);
-    Ok(match last {
-        Some(l) if seen < l => (log.first_after(seen), "gone"),
-        _ => (None, "open"),
-    })
-}
-
-/// forecast_score($b; $t; $hz): the score of baseline `b` at `t` once it resolves: every one of its
-/// sessions finished or gone, or `hz` hours passed. None until then, so a baseline is scored once;
-/// none for a baseline with no scheduled session, which has no end to measure.
-pub fn forecast_score(log: &Log, b: &Value, t: f64, hz: f64) -> Result<Option<Value>, String> {
-    let m = need(b.at("made_epoch"), "made_epoch")?;
-    let (last, st) = (log.last_at(t), log.window(m, t));
-    let ends = b
-        .at("schedule")
-        .items()
-        .iter()
-        .map(|s| session_end(log, &st, s, m, t, last))
-        .collect::<Result<Vec<_>, _>>()?;
-    let open = ends.iter().filter(|(e, _)| e.is_none()).count();
-    if ends.is_empty() || (open > 0 && t - m < hz * 3600.0) {
-        return Ok(None);
-    }
-    let end = if open == 0 {
-        max(ends.iter().filter_map(|e| e.0)).unwrap_or(t)
-    } else {
-        t
-    };
-    let f = Value::Obj(flow(log, m, end));
-    Ok(Some(score_obj(b, t, m, end, &ends, &f)))
-}
-
-/// A resolved baseline's score: `ends` holds each scheduled session's end and how it ended, `end`
-/// the last of them, or `t` when some are still open, and `f` the flow from `m` to `end`.
-fn score_obj(
-    b: &Value,
-    t: f64,
-    m: f64,
-    end: f64,
-    ends: &[(Option<f64>, &str)],
-    f: &Value,
-) -> Value {
-    let open = ends.iter().filter(|(e, _)| e.is_none()).count();
-    let ratio = |p: &Value| match p.as_f64() {
-        Some(p) if p > m => n(round2((end - m) / (p - m))),
-        _ => Value::Null,
-    };
-    let (p50, slow) = (b.at("last_p50"), b.at("last_slow"));
-    let how = |h: &str| n(ends.iter().filter(|e| e.1 == h).count() as f64);
-    let fa = |k: &str| f.at(k).clone();
-    let done = open == 0;
-    Value::Obj(vec![
-        ("label".into(), b.at("label").clone()),
-        ("made_epoch".into(), b.at("made_epoch").clone()),
-        ("scored_epoch".into(), n(t)),
-        (
-            "resolved_by".into(),
-            Value::Str(if done { "all done" } else { "horizon" }.into()),
-        ),
-        ("sessions".into(), n(ends.len() as f64)),
-        ("finished".into(), how("finished")),
-        ("gone".into(), how("gone")),
-        ("open".into(), n(open as f64)),
-        (
-            "actual_last".into(),
-            if done { n(end) } else { Value::Null },
-        ),
-        (
-            "bound".into(),
-            Value::Str(if done { "exact" } else { "lower" }.into()),
-        ),
-        ("pred_last_p50".into(), p50.clone()),
-        ("pred_last_slow".into(), slow.clone()),
-        ("pred_drain".into(), b.at("drain").at("epoch").clone()),
-        ("ratio_p50".into(), ratio(p50)),
-        ("ratio_slow".into(), ratio(slow)),
-        (
-            "error_min".into(),
-            p50.as_f64()
-                .map_or(Value::Null, |p| n(((end - p) / 60.0).floor())),
-        ),
-        (
-            "within_slow".into(),
-            Value::Bool(slow.as_f64().is_some_and(|s| end <= s)),
-        ),
-        ("in".into(), fa("in")),
-        ("ticked".into(), fa("ticked")),
-        ("in_per_h".into(), fa("net_in_per_h")),
-        (
-            "in_per_h_frozen".into(),
-            b.at("drain").at("in_per_h").clone(),
-        ),
-    ])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -853,24 +526,15 @@ mod tests {
 {"epoch":1800004000,"session_id":"s3","plan_file":"/q/a.md","phases_total":3,"phases_done":3,"project":"x","finished":false}
 "#;
 
-    const BASELINE: &str = r#"{"label":"t1","made_epoch":1799999900,"last_p50":1800003000,"last_slow":1800006000,"drain":{"in_per_h":1.5,"epoch":null},"schedule":[
- {"session_id":"s1","target":"lab/dotfiles-agent-1:1","left":3,"phases":[{"name":"one","p50":1800000300,"slow":1800000900},{"name":"two","p50":1800000500,"slow":1800001500},{"name":"three","p50":1800003000,"slow":1800006000}]},
- {"session_id":"s2","target":"lab/dotfiles-agent-2:1","left":2,"phases":[{"name":"a","p50":1800002000,"slow":1800002500},{"name":"b","p50":1800002600,"slow":1800002900}]},
- {"session_id":"s3","target":"lab/dotfiles-agent-3:1","left":3,"phases":[{"name":"c","p50":1800000100,"slow":1800000200},{"name":"d","p50":1800000200,"slow":1800000400},{"name":"e","p50":1800000300,"slow":1800000500}]}]}"#;
-
     fn rows() -> Vec<Value> {
         json::stream(ROWS).map(|r| r.unwrap().0).collect()
-    }
-
-    fn baseline() -> Value {
-        json::parse(BASELINE).unwrap()
     }
 
     fn flow_json(log: &Log, a: f64, b: f64) -> String {
         Value::Obj(flow(log, a, b)).to_json()
     }
 
-    // Each expected line is what the jq flow, vs and forecast_score printed for these rows.
+    // Each expected line is what the jq flow printed for these rows.
 
     #[test]
     fn a_flow_counts_starts_ticks_scope_and_a_resumed_and_an_abandoned_plan() {
@@ -921,75 +585,5 @@ mod tests {
             hm(E + 3600.0)
         );
         assert_eq!(flow_text(&f), want);
-    }
-
-    #[test]
-    fn vs_sets_each_session_behind_ahead_gone_on_track_or_finished() {
-        let rows = rows();
-        let log = Log::new(&rows);
-        let vs_at = |t: f64| vs(&log, &baseline(), t).unwrap();
-        assert_eq!(
-            vs_at(E + 700.0).to_json(),
-            r#"{"label":"t1","made_epoch":1799999900,"now":1800000700,"hours":0.22,"expected":5,"expected_slow":3,"ticked":2,"ticked_all":2,"states":{"ahead":1,"behind":1,"gone":1},"added":1,"removed":0,"new_plans":2,"started_since":0,"in":5,"in_per_h":22.5,"in_per_h_frozen":1.5,"out_per_h":9,"sessions":[{"target":"lab/dotfiles-agent-1:1","session_id":"s1","left":3,"expected":2,"expected_slow":0,"ticked":1,"added":1,"removed":0,"new_plans":1,"state":"behind","next":"two","min":3},{"target":"lab/dotfiles-agent-2:1","session_id":"s2","left":2,"expected":0,"expected_slow":0,"ticked":1,"added":0,"removed":0,"new_plans":1,"state":"ahead","next":"b","min":21},{"target":"lab/dotfiles-agent-3:1","session_id":"s3","left":3,"expected":3,"expected_slow":3,"ticked":0,"added":0,"removed":0,"new_plans":0,"state":"gone","next":"c","min":null}]}"#
-        );
-        let states = |v: Value| v.at("states").to_json();
-        assert_eq!(
-            states(vs_at(E + 1300.0)),
-            r#"{"behind":1,"gone":1,"on track":1}"#
-        );
-        assert_eq!(states(vs_at(E + 4000.0)), r#"{"finished":2,"gone":1}"#);
-        assert_eq!(
-            vs_text(&vs_at(E + 700.0)),
-            format!(
-                "vs baseline t1 (frozen {}, 0.22h ago)
-  ticked: 2 of the 5 phases expected by now (3 at the slow end), 2 fleet-wide
-  sessions: 1 ahead, 1 behind, 1 gone
-  scope: +1 added to baseline plans, -0 removed, 2 new plans in them, 0 sessions started since
-  inflow: 22.5/h since against 1.5/h when frozen, out 9/h
-  behind:
-    dotfiles-agent-1:1: 1 of 2 expected, 3m past due on two
-  ahead:
-    dotfiles-agent-2:1: 1 of 0 expected, 21m early
-",
-                clock::local_hm(E as i64 - 100)
-            )
-        );
-    }
-
-    #[test]
-    fn a_baseline_is_scored_once_all_its_sessions_end_or_its_horizon_passes() {
-        let rows = rows();
-        let log = Log::new(&rows);
-        let score = |t: f64, hz: f64| {
-            forecast_score(&log, &baseline(), t, hz)
-                .unwrap()
-                .map(|v| v.to_json())
-        };
-        assert_eq!(score(E + 1300.0, 48.0), None, "two sessions still open");
-        assert_eq!(
-            score(E + 1300.0, 0.1).unwrap(),
-            r#"{"label":"t1","made_epoch":1799999900,"scored_epoch":1800001300,"resolved_by":"horizon","sessions":3,"finished":0,"gone":1,"open":2,"actual_last":null,"bound":"lower","pred_last_p50":1800003000,"pred_last_slow":1800006000,"pred_drain":null,"ratio_p50":0.45,"ratio_slow":0.23,"error_min":-29,"within_slow":true,"in":5,"ticked":3,"in_per_h":10.29,"in_per_h_frozen":1.5}"#
-        );
-        assert_eq!(
-            score(E + 4000.0, 48.0).unwrap(),
-            r#"{"label":"t1","made_epoch":1799999900,"scored_epoch":1800004000,"resolved_by":"all done","sessions":3,"finished":2,"gone":1,"open":0,"actual_last":1800004000,"bound":"exact","pred_last_p50":1800003000,"pred_last_slow":1800006000,"pred_drain":null,"ratio_p50":1.32,"ratio_slow":0.67,"error_min":16,"within_slow":true,"in":5,"ticked":5,"in_per_h":3.51,"in_per_h_frozen":1.5}"#
-        );
-        let none = json::parse(r#"{"label":"n","made_epoch":1799999900,"schedule":[]}"#).unwrap();
-        assert_eq!(
-            forecast_score(&log, &none, E + 9e5, 0.0).unwrap(),
-            None,
-            "no session: no end to measure"
-        );
-        let bad = json::parse(r#"{"label":"b","schedule":[]}"#).unwrap();
-        assert!(forecast_score(&log, &bad, E, 0.0).is_err(), "no made_epoch");
-    }
-
-    #[test]
-    fn an_index_counts_from_the_end_when_negative_and_is_null_past_either_end() {
-        let a = json::parse("[1,2,3]").unwrap();
-        assert_eq!(nth(&a, 0.0).to_json(), "1");
-        assert_eq!(nth(&a, -1.0).to_json(), "3");
-        assert_eq!(nth(&a, 3.0).to_json(), "null");
-        assert_eq!(nth(&a, -4.0).to_json(), "null");
     }
 }

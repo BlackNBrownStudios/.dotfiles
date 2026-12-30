@@ -18,7 +18,7 @@ load 'fleet_dispatch_run_holds'
   assert_not_called 'wt new'
   # The machine clear and the account under its pace, the red starts here, still not on the worker.
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess 'exit 0'
   acct alt:ok:/home/u/.claude-personal
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -30,6 +30,8 @@ load 'fleet_dispatch_run_holds'
 @test "a worker start whose store sync fails on the worker says the worker store may not hold it" {
   game_ready
   worker '2.0 16 1 50'
+  # The fixture board row is not under test: the early promote would queue it and start it with the item, so the board starts empty.
+  : > "$NOTES_FIXTURE/rows.game.human"
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   echo 1 > "$NOTES_FIXTURE/systemd-run.rc"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
@@ -43,8 +45,9 @@ load 'fleet_dispatch_run_holds'
 # ar-8363: a full store-sync holds store-sync's one lock, so a push inside each launch ran a round's worker starts one
 # after another (11 starts of one round recorded over 82 s on 2026-12-08).
 @test "a round's worker starts share one store push before their panes and one after, never one a launch (ar-8363)" {
-  export ACCT_FLEET_CAP=2   # the round holds the two starts; the board's top-up row waits for the next pass
+  run_room 2
   game_ready
+  : > "$NOTES_FIXTURE/rows.game.human"   # no board row: the items under test are the pass's only starts
   worker '2.0 16 1 50'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
@@ -57,9 +60,9 @@ load 'fleet_dispatch_run_holds'
   assert_output --regexp 'start: store push for (fix-menu fix-sound|fix-sound fix-menu) after their starts: [0-9]+s'
   assert_output --regexp 'start: store pull on razer-laptop for (fix-menu fix-sound|fix-sound fix-menu): [0-9]+s'
   local log="$NOTES_FIXTURE/calls.log" link wtnew pull
-  link=$(grep -n "exec env 'claude-acct' 'link'" "$log" | head -1 | cut -d: -f1)
+  link=$(grep -n "exec env 'claude-acct' 'link'" "$log" | awk 'NR<=1' | cut -d: -f1)
   wtnew=$(grep -n '^wt new --host razer-laptop' "$log" | tail -1 | cut -d: -f1)
-  pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$log" | head -1 | cut -d: -f1)
+  pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$log" | awk 'NR<=1' | cut -d: -f1)
   [ -n "$link" ] && [ -n "$wtnew" ] && [ -n "$pull" ] || fail "no launch or pull in the calls (link=$link wt=$wtnew pull=$pull)"
   # No full sync inside either launch, one before them, and one between the launches and the worker's one pull.
   assert_equal "$(awk -v l="$link" -v w="$wtnew" 'NR > l && NR < w && /^store-sync *$/' "$log" | wc -l)" 0
@@ -71,8 +74,9 @@ load 'fleet_dispatch_run_holds'
 
 # ar-9010: a round's logged lines covered 3 of its 10 minutes, and no line named the host of its slowest launch.
 @test "a 2-start round says each phase's seconds and the item and host of its slowest launch, and stats --kick reads them (ar-9010)" {
-  export ACCT_FLEET_CAP=2
+  run_room 2
   game_ready
+  : > "$NOTES_FIXTURE/rows.game.human"   # no board row: the items under test are the pass's only starts
   worker '2.0 16 1 50'
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
@@ -107,7 +111,7 @@ load 'fleet_dispatch_run_holds'
 # at load 1.3 with 3 free slots. fleet-assess reads only this machine, so it holds only a start here.
 @test "a fleet-assess HOLD here places a light item on an open worker; with no worker open it holds the pass" {
   game_ready
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; exit 0'
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   # Negative control: the worker is under its memory floor, so nothing takes the item and the HOLD stands.
   WORKER_MEM='mem 67108864 8053063 - - - 0' worker '2.0 16 1 12'
@@ -120,86 +124,5 @@ load 'fleet_dispatch_run_holds'
   assert_output --partial 'on razer-laptop'
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
   # Nothing started on this machine while it holds.
-  ! grep '^wt new ' "$NOTES_FIXTURE/calls.log" | grep -qv -- '--host ' || fail "a start ran on this machine under a fleet-assess HOLD"
-}
-
-@test "negative control: under a fleet-assess HOLD here with a worker open, a heavy item no worker takes starts nowhere" {
-  project game beta "$SANDBOX/repos/game"   # no board row: the heavy item is the only work
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
-  # Room for one light session, so the heavy item (2) does not fit there.
-  WORKER_MEM='mem 67108864 14994637 - - - 0' worker '2.0 16 1 50'
-  agent-queue add --project game --slug bake-lights --priority high "Bake the lights" >/dev/null
-  sed -i '/^mode:/a weight: heavy' "$AGENT_QUEUE_DIR"/queued/*-bake-lights.md
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'fleet-assess says HOLD, and no fleet worker takes it'
-  assert_not_called 'wt new'
-}
-
-# 2026-11-18: razer-laptop's load per core read 0.27 while 52 freqtrade pods held 10.7 GB of its 32,
-# so load alone would have placed sessions on it until it ran out of memory.
-@test "a worker under the memory floor, or one that reports no memory, takes nothing; one over it takes the item" {
-  game_ready
-  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
-  WORKER_MEM='mem 67108864 8053063 - - - 0' worker '2.0 16 1 12'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial 'razer-laptop has room for 0 more sessions ('
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_not_called 'wt new --host'
-  WORKER_MEM='' worker '2.0 16 1'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial 'razer-laptop did not report its memory (fleet-dispatch mem there'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_not_called 'wt new --host'
-  # The floor is the knob: the same worker, 1.5 GiB over a 12% floor, takes the item at that floor.
-  WORKER_MEM='mem 67108864 9625927 - - - 0' worker '2.0 16 1 14'
-  DISPATCH_HOST_MEM_MIN_PCT=12 run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
-}
-
-# 2026-11-25: tuf-b550 read 101-105 C at under 1x cores and powered off at 110 C, so heat holds a worker at any load.
-@test "a worker whose CPU reads at or over the critical mark takes nothing, and the skip names its temperature" {
-  game_ready
-  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
-  worker '2.0 16 1 50 0 1 101.5'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial 'razer-laptop: CPU at 101.5 C is at or over the 100 C critical mark'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_not_called 'wt new --host'
-  # At the mark exactly it still holds; the mark is cpu-temp.sh's knob.
-  worker '2.0 16 1 50 0 1 100.0'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial 'razer-laptop: CPU at 100.0 C is at or over the 100 C critical mark'
-  # Negative control: under the mark, no sensor (-) and an older probe with no field all take the item.
-  for p in '2.0 16 1 50 0 1 99.9' '2.0 16 1 50 0 1 -' '2.0 16 1 50 0 1'; do
-    worker "$p"
-    run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-    refute_output --partial 'critical mark'
-  done
-  worker '2.0 16 1 50 0 1 96'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
-}
-
-# 2026-11-18: canary work filled the workstation first while razer-laptop sat idle.
-@test "fleet_first: a canary item goes to a worker that lists canary while this machine has room" {
-  project game beta "$SANDBOX/repos/game"   # no board row: the canary is the only item
-  worker '2.0 16 1 50' true '[canary]'
-  agent-queue add --project game --slug c --from canary --tags canary "Canary eval c: run fleet-bench canary start c" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=c"
-}
-
-@test "fleet_first: a canary starts here when the worker that lists canary does not take a session" {
-  project game beta "$SANDBOX/repos/game"   # no board row: the canary is the only item
-  WORKER_MEM='mem 67108864 8053063 - - - 0' worker '2.0 16 1 12' true '[canary]'   # under its memory floor
-  agent-queue add --project game --slug c --from canary --tags canary "Canary eval c: run fleet-bench canary start c" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started queue item c'
-  assert_not_called 'wt new --host'
+  [ -z "$(grep '^wt new ' "$NOTES_FIXTURE/calls.log" | grep -v -- '--host ')" ] || fail "a start ran on this machine under a fleet-assess HOLD"
 }

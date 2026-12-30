@@ -1,4 +1,4 @@
-//! Which open phases of a session's plan the queue's items hold (collect.sh collect_plan_items): the
+//! Which open phases of a session's plan the queue's items hold (collect/row.rs, its plan_items step): the
 //! holder lines once a pass (holders: live items, gated and whole-plan board rows, done items whose
 //! PR is in flight), and per row the next free phase or `queued:<slugs>`, with the session running
 //! the first open phase and whether its holders are all still queued (plan_items).
@@ -18,55 +18,11 @@
 
 use super::fills::board_feed;
 use super::git::pass_fill;
-use super::handed::joined;
 use super::own_prs::inflight_done;
 use super::pass::Pass;
-use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::links_rules::{gated_rows, joined, open_rows, row_plan};
 use crate::queue::owners::{strip_icase, token, Item};
-
-/// The open rows of a `notes board --json` feed.
-fn open_rows(board: &Value) -> impl Iterator<Item = &Value> {
-    board
-        .at("rows")
-        .items()
-        .iter()
-        .filter(|r| r.at("state").as_str() == Some("open"))
-}
-
-/// plan-phases.sh plan_gated_rows: each open board row with a gate tag (`gated_re`, BOARD_GATED_RE),
-/// shaped as a queue item (`{slug: <row id>, task: <its brief>}`). agent-queue add --plan files a
-/// phase whose wait is not met on its row, its brief naming the plan, so the row holds that phase as
-/// a queued item did (ar-3121).
-pub fn gated_rows(board: &Value, gated_re: &str) -> Vec<Value> {
-    let gated = Ere::new(gated_re);
-    open_rows(board)
-        .filter(|r| {
-            r.at("tags")
-                .items()
-                .iter()
-                .any(|t| t.as_str().is_some_and(|t| gated.is_match(t)))
-        })
-        .map(|r| {
-            Value::obj(vec![
-                ("slug", r.at("id").clone()),
-                ("task", Value::Str(joined(r.at("details"), "\n"))),
-            ])
-        })
-        .collect()
-}
-
-/// plan-phases.sh row_plan: the first `/<path>.md` of "Run the open phases of the approved plan
-/// <path>.md in order" in `details` (plan_row_task's sentence), the shortest path on one line.
-fn row_plan(details: &str) -> Option<&str> {
-    const LEAD: &str = "Run the open phases of the approved plan ";
-    details.match_indices(LEAD).find_map(|(k, _)| {
-        let rest = details[k + LEAD.len()..].strip_prefix('/')?;
-        let (at, _) = rest.match_indices(".md in order").find(|(i, _)| *i > 0)?;
-        let p = &details[k + LEAD.len()..k + LEAD.len() + 1 + at + 3];
-        (!p.contains('\n')).then_some(p)
-    })
-}
 
 /// plan-phases.sh plan_whole_rows: each open board row agent-queue add --plan filed for a whole plan,
 /// as `{slug: <row id>, plan: <its path>}`: dispatch promotes the row into the plan's chain, so until

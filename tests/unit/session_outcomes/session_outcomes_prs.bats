@@ -1,31 +1,8 @@
 #!/usr/bin/env bats
 # agentctl-session-outcomes, PRs and reports: pr-link records, reverts, Forgejo claims, detectors, activity and the worst, ran, ended and card reports.
 # One of the tests/unit/session_outcomes/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 92 (estimated by test share of the old session_outcomes.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
-
-# reverted <number> - so_pr_index over the shared revert fixture, as the store writes it
-reverted() {
-  gh2store "$REPO_ROOT/.local/src/schedules-sync" o/r < "$BATS_TEST_TMPDIR/revs.json" |
-    (. "$REPO_ROOT/.local/lib/session-outcomes.sh"; so_pr_index 7) | jq -r --arg n "$1" '.[$n].reverted'
-}
-
-# The shapes the old title-only rule missed. 241 is private #241, which undid #240 by
-# re-arming a timer with "Reverts #240" in its body and no revert in its title.
-revert_fixture() {
-  cat > "$BATS_TEST_TMPDIR/revs.json" <<'EOF'
-[{"number":240,"state":"MERGED","title":"chore(agentctl): park the fleet-dispatch timer","body":"","mergedAt":"2026-10-27T14:55:14Z","mergeCommit":{"oid":"1111111aaaa"}},
- {"number":241,"state":"MERGED","title":"chore(agentctl): re-arm the fleet-dispatch timer","body":"Reverts #240: the 2h dispatch loop stays on.","mergedAt":"2026-10-27T14:59:28Z","mergeCommit":{"oid":"2222222bbbb"}},
- {"number":5,"state":"MERGED","title":"feat: five","body":"","mergedAt":"2026-10-27T10:00:00Z","mergeCommit":{"oid":"abcdef1234567"}},
- {"number":50,"state":"MERGED","title":"feat: fifty","body":"","mergedAt":"2026-10-27T10:00:00Z","mergeCommit":{"oid":"5555555cccc"}},
- {"number":60,"state":"MERGED","title":"fix: undo five","body":"This reverts commit abcdef1.","mergedAt":"2026-10-27T12:00:00Z","mergeCommit":{"oid":"6666666dddd"}},
- {"number":61,"state":"MERGED","title":"feat: sixty-one","body":"","mergedAt":"2026-10-27T10:00:00Z","mergeCommit":{"oid":"7777777eeee"}},
- {"number":62,"state":"MERGED","title":"docs: revert-safe parsing","body":"Follows #61.\nWe may revert this later.","mergedAt":"2026-10-27T12:00:00Z","mergeCommit":{"oid":"8888888ffff"}},
- {"number":63,"state":"MERGED","title":"chore: tidy","body":"reverting #50 would break nothing","mergedAt":"2026-10-20T12:00:00Z","mergeCommit":{"oid":"9999999aaaa"}},
- {"number":64,"state":"MERGED","title":"feat: x again","body":"Re-applies #61 (reverted in #62) without the menu change.","mergedAt":"2026-10-27T13:00:00Z","mergeCommit":{"oid":"aaaaaaa1111"}}]
-EOF
-}
 
 # fj_alias_setup - the transcript prints the public ROOT_URL host (git.public.test), the PR store and the
 # project map's forges.forgejo hold the repo under git.example.test; both hosts are in SO_FORGEJO_HOSTS.
@@ -35,15 +12,6 @@ fj_alias_setup() {
   export SO_FORGEJO_HOSTS="git.example.test git.public.test"
   jq -n '{forges: {forgejo: "git.example.test"}, trackers: {audio: {forgejo: "o/audio"}}}' > "$SANDBOX/map.json"
   export SO_PROJECT_MAP="$SANDBOX/map.json"
-}
-
-# One API message split across two records, a commit message that names a
-# test command, a test run, a CI poll, an edit, then a message spent after it, ending on a
-# write to its own notes, which does not reset the count.
-activity_of() {
-  # shellcheck source=/dev/null
-  . "$SO_LIB_DIR/session-outcomes.sh"
-  so_transcript_metrics "$1" | jq -c .activity
 }
 
 # worst --by reads rows straight from the outcome store: x1 and x2 are in the window, x3 is 40 days old.
@@ -115,59 +83,6 @@ EOF2
   assert_equal "$(field a '[.prs[].number] | join(",")')" 10
 }
 
-@test "so_transcript_prs: the same .prs as so_transcript_metrics on every PR fixture, from the lines SO_PR_LINES keeps (ar-8333)" {
-  fj_setup
-  # gh and pr apart by an escaped tab, a pr-link record with no gh call, a PR only viewed
-  cat > "$TR/t.jsonl" <<'EOF2'
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cd /x &&\tgh\tpr create --fill"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"https://github.com/o/r/pull/31\n"}]}}
-{"type":"pr-link","sessionId":"sess-t","prNumber":32,"prUrl":"https://github.com/o/r/pull/32","prRepository":"o/r"}
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"gh pr view 33 -R o/r"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"url: https://github.com/o/r/pull/33"}]}}
-EOF2
-  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
-  local f got claimed=0
-  for f in "$TR"/*.jsonl; do
-    got="$(so_transcript_prs "$f")"
-    assert_equal "$got" "$(so_transcript_metrics "$f" | jq -c '{prs}')"
-    [ "$(jq '.prs | length' <<<"$got")" = 0 ] || claimed=$((claimed + 1))
-  done
-  assert_equal "$claimed" 4
-  assert_equal "$(so_transcript_prs "$TR/t.jsonl" | jq -r '[.prs[].number] | join(",")')" "31,32"
-}
-
-@test "so_transcript_prs: a transcript grep cannot read fails the call, so session_prs names it unreadable (ar-8333)" {
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
-  run so_transcript_prs "$TR/missing.jsonl"
-  [ "$status" -ne 0 ]
-  : > "$TR/empty.jsonl"
-  run so_transcript_prs "$TR/empty.jsonl"
-  [ "$status" -eq 0 ]
-  [ "$output" = '{"prs":[]}' ]
-  # a raw NUL in the file: grep without -a would print "Binary file matches" in place of the claim
-  { printf '{"type":"user","message":{"content":"x\0y"}}\n'
-    printf '%s\n' '{"type":"pr-link","sessionId":"sess-n","prNumber":51,"prUrl":"https://github.com/o/r/pull/51","prRepository":"o/r"}'; } > "$TR/nul.jsonl"
-  assert_equal "$(so_transcript_prs "$TR/nul.jsonl" | jq -r '[.prs[].number] | join(",")')" 51
-}
-
-@test "so_session_prs: the same .prs as so_session_metrics, a subagent's PR included (ar-8333 on P1 ar-5419)" {
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
-  printf '%s\n' '{"type":"pr-link","sessionId":"sess-s","prNumber":41,"prUrl":"https://github.com/o/r/pull/41","prRepository":"o/r"}' > "$TR/s.jsonl"
-  mkdir -p "$TR/s/subagents"
-  cat > "$TR/s/subagents/agent-1.jsonl" <<'EOF2'
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"g1","name":"Bash","input":{"command":"gh pr create --title 'feat: s' --body x"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"g1","content":"https://github.com/o/r/pull/42\n"}]}}
-EOF2
-  assert_equal "$(so_session_prs "$TR/s.jsonl" | jq -r '[.prs[].number] | join(",")')" "41,42"
-  assert_equal "$(so_session_prs "$TR/s.jsonl")" "$(so_session_metrics "$TR/s.jsonl" | jq -c '{prs}')"
-  chmod 000 "$TR/s/subagents/agent-1.jsonl"
-  run so_session_prs "$TR/s.jsonl"
-  chmod 644 "$TR/s/subagents/agent-1.jsonl"
-  [ "$status" -ne 0 ]
-}
-
 @test "a PR a subagent opened is the session's even when the parent then viewed it; a session with no subagents is unchanged (P1 ar-5419)" {
   # NEGATIVE CONTROL: before this a coordinator whose subagent opened a PR, and which then ran
   # `gh pr view` on it, dropped the PR (the view filter ate its pr-link).
@@ -211,7 +126,7 @@ EOF2
   chmod 000 "$TR/a/subagents/agent-1.jsonl"
   run "$SUBJECT" run
   chmod 644 "$TR/a/subagents/agent-1.jsonl"
-  assert_output --partial "so_subagent_prs: $TR/a/subagents"
+  assert_output --partial "$TR/a/subagents/agent-1.jsonl: unreadable"
   assert_equal "$(field a .transcript)" false
   assert_equal "$(field b '[.prs[].number] | join(",")')" 11
 }
@@ -335,22 +250,31 @@ EOF2
   assert_equal "$(field a .agent)" null
 }
 
-@test "revert in a body: #241 Reverts #240" {
-  revert_fixture
-  assert_equal "$(reverted 240)" true
-  assert_equal "$(reverted 241)" false
-}
-
-@test "revert by commit: This reverts commit <sha> of #5's merge commit, not #50" {
-  revert_fixture
-  assert_equal "$(reverted 5)" true
-  assert_equal "$(reverted 50)" false
-}
-
-@test "not a revert: revert-safe, a revert word on another line, reverted in #N, outside the window" {
-  revert_fixture
-  assert_equal "$(reverted 61)" false
-  assert_equal "$(reverted 62)" false
+@test "a runner's name and price come from a rotated ledger too, and stay once written (ar-11084)" {
+  mkdir -p "$AGENTCTL_STATE_DIR"
+  export AGENTCTL_CALLS="$AGENTCTL_STATE_DIR/calls.jsonl"
+  : > "$AGENTCTL_CALLS"
+  printf '%s\n' '{"id":"c1","agent":"dream","session_id":"sess-d","cost_usd":0.25}' \
+    '{"id":"c2","agent":"dream","session_id":"sess-d","cost_usd":0.5}' | gzip > "$AGENTCTL_CALLS.1.gz"
+  # the usage store has no price for sess-d
+  jq -c 'if .session_id == "sess-d" then del(.cost_usd) else . end' "$SO_SESSIONS/proj/sessions.jsonl" > "$SANDBOX/s.jsonl"
+  mv "$SANDBOX/s.jsonl" "$SO_SESSIONS/proj/sessions.jsonl"
+  "$SUBJECT" run
+  assert_equal "$(field d .agent)" dream
+  assert_equal "$(field d .cost_usd)" 0.75
+  assert_equal "$(field d .cost_src)" harness
+  # the line rotates out of the ledger before the session is observed again
+  rm "$AGENTCTL_CALLS.1.gz"
+  "$SUBJECT" run --all
+  assert_equal "$(field d .agent)" dream
+  assert_equal "$(field d .cost_usd)" 0.75
+  # and the transcript, which alone said it was a headless session
+  rm "$(jq -r 'select(.session_id == "sess-d") | .transcript' "$SO_SESSIONS/proj/sessions.jsonl")"
+  "$SUBJECT" run --all
+  assert_equal "$(field d .transcript)" false
+  assert_equal "$(field d .runner)" true
+  assert_equal "$(field d .agent)" dream
+  assert_equal "$(field d .cost_usd)" 0.75
 }
 
 @test "second run is NOOP and writes nothing" {
@@ -394,47 +318,6 @@ EOF2
   [ ! -d "$SO_OUT/proj" ]
 }
 
-@test "SO_PR_JQ: pr_cmd takes gh pr create|merge and a POST to a Forgejo pulls API; pr_refs keys a Forgejo PR by host/owner/repo" {
-  # shellcheck source=/dev/null
-  . "$SO_LIB_DIR/session-outcomes.sh"
-  cmd() { jq -rn --arg c "$1" "$SO_PR_JQ"'$c | pr_cmd'; }
-  assert_equal "$(cmd 'gh pr create --fill')" true
-  assert_equal "$(cmd 'gh pr merge 3 --squash')" true
-  assert_equal "$(cmd 'curl -X POST https://h/api/v1/repos/o/r/pulls')" true
-  assert_equal "$(cmd 'curl --data @b.json "$API/pulls" # API=https://h/api/v1/repos/o/r')" true
-  assert_equal "$(cmd 'curl -s -X POST -H "Authorization: token $TOKEN" -d @/tmp/pr.json "$API/pulls" | jq -r .html_url')" true
-  assert_equal "$(cmd "curl -s -d'{\"Do\":\"squash\"}' \"\$API/pulls/12/merge\"")" true
-  assert_equal "$(cmd 'curl -s https://h/api/v1/repos/o/r/pulls/7')" false
-  assert_equal "$(cmd 'curl -X POST https://h/api/v1/repos/o/r/issues')" false
-  assert_equal "$(cmd 'curl -X POST -d @r.json "$API/pulls/12/reviews"')" false
-  assert_equal "$(cmd 'curl -X POST -d @c.json "$API/issues/12/comments"')" false
-  assert_equal "$(cmd 'gh pr view 9')" false
-  # run as a command: after a separator, sh -c, assignments or a wrapper; a search or quote is not one
-  assert_equal "$(cmd 'cd w && GH_TOKEN=$(t) gh pr create --title "a b"')" true
-  assert_equal "$(cmd 'bash -lc "gh pr merge 3"')" true
-  assert_equal "$(cmd "ssh mini 'gh pr create --fill'")" true
-  assert_equal "$(cmd 'if x; then timeout 30 gh pr merge 3; fi')" true
-  assert_equal "$(cmd 'GH_TOKEN=$(rbw get x) sudo gh pr create')" true
-  assert_equal "$(cmd $'git push\ngh pr create --fill')" true
-  assert_equal "$(cmd $'git commit -m "$(cat <<\'E\'\nsay "hi\nE\n)" && gh pr create')" true
-  assert_equal "$(cmd "rg -n 'gh pr create|pull/' tests/unit/session_outcomes.bats")" false
-  assert_equal "$(cmd 'grep -c "gh pr merge" x')" false
-  assert_equal "$(cmd 'echo gh pr create')" false
-  # an assignment's value is matched one way, so 60 quoted and $(...) values do not hit jq's retry limit (ar-920)
-  local i many=""
-  for i in $(seq 20); do many+="A$i=\"x\" B$i=\$(y) C$i='z' "; done
-  assert_equal "$(cmd "${many}gh pr view 9" 2>&1)" false
-  assert_equal "$(cmd "${many}gh pr create" 2>&1)" true
-  assert_equal "$(cmd 'X="a"b Y=a"b c" Z= gh pr merge 3')" true
-  assert_equal "$(cmd "MSG=don't gh pr create")" true
-  assert_equal "$(cmd 'X=$(a P=$HOME gh pr merge 3')" true
-  refs() { jq -cn --arg t "$1" "$SO_PR_JQ"'$t | pr_refs'; }
-  assert_equal "$(refs 'https://github.com/o/r/pull/10')" '[{"repo":"o/r","number":10}]'
-  assert_equal "$(refs 'Squashed and merged pull request o/r#11 (x)')" '[{"repo":"o/r","number":11}]'
-  assert_equal "$(refs '{"html_url":"https://git.example.test/o/audio/pulls/12","diff_url":"https://git.example.test/o/audio/pulls/12.diff"}')" '[{"repo":"git.example.test/o/audio","number":12}]'
-  assert_equal "$(refs 'https://github.com/o/r/pulls/3 https://h/api/v1/repos/o/r/pulls/4')" '[]'
-}
-
 @test "a Forgejo PR: claimed from its create's html_url, read from the PR store under host/owner/repo, merged; a GET is not claimed" {
   fj_setup
   run "$SUBJECT" run
@@ -456,7 +339,7 @@ EOF2
   assert_equal "$(outcome)" WORKED
   assert_equal "$(field e .session_id)" null
   assert_equal "$(field a .prs_merged)" 1
-  tail -1 "$AGENTCTL_STATE_DIR/session-outcomes/activity.log" | grep -q 'forgejo: git.example.test/o/audio: PR store last synced .*; 1 session(s) held for the next run'
+  grep -q 'forgejo: git.example.test/o/audio: PR store last synced .*; 1 session(s) held for the next run' <<<"$(tail -1 "$AGENTCTL_STATE_DIR/session-outcomes/activity.log")"
 
   rm "$GH_FIXTURE/prs.git.example.test-o-audio.fail"
   run "$SUBJECT" run
@@ -546,38 +429,6 @@ EOF2
   assert_equal "$(field m '.prs | length')" 0
 }
 
-@test "so_canon_claims: only a listed alias host is rewritten; GitHub claims, other hosts and a null metrics pass through" {
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
-  export SO_FORGEJO_HOSTS="git.example.test GIT.public.test"
-  printf '{"forges":{"forgejo":"git.example.test"}}' > "$BATS_TEST_TMPDIR/m.json"
-  run so_canon_claims "$BATS_TEST_TMPDIR/m.json" <<<'{"prs":[{"repo":"git.public.test/o/r","number":1},{"repo":"git.example.test/o/r","number":1},{"repo":"o/r","number":2},{"repo":"git.other.test/o/r","number":3}]}'
-  assert_output '{"prs":[{"repo":"git.example.test/o/r","number":1},{"repo":"git.example.test/o/r","number":1},{"repo":"o/r","number":2},{"repo":"git.other.test/o/r","number":3}]}'
-  run so_canon_claims "$BATS_TEST_TMPDIR/m.json" <<<'null'
-  assert_output null
-  run so_canon_claims "$BATS_TEST_TMPDIR/none.json" <<<'{"prs":[{"repo":"git.public.test/o/r","number":1}]}'
-  assert_output '{"prs":[{"repo":"git.public.test/o/r","number":1}]}'
-}
-
-@test "so_rework_repos: a Forgejo clone on any alias host is keyed by the store's host, so its PRs find their clone and project (ar-883)" {
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
-  export SO_FORGEJO_HOSTS="git.example.test git.public.test"
-  local d
-  for d in gh fj other; do git init -q "$BATS_TEST_TMPDIR/$d"; done
-  git -C "$BATS_TEST_TMPDIR/gh" remote add origin git@github.com:o/r.git
-  git -C "$BATS_TEST_TMPDIR/fj" remote add origin ssh://git@git.public.test:2222/o/audio.git
-  git -C "$BATS_TEST_TMPDIR/other" remote add origin https://git.other.test/o/x.git
-  jq -n --arg t "$BATS_TEST_TMPDIR" '{forges: {forgejo: "git.example.test"}, paths: {"\($t)/gh": "a", "\($t)/fj": "audio", "\($t)/other": "x"}}' > "$BATS_TEST_TMPDIR/m.json"
-  run so_rework_repos "$BATS_TEST_TMPDIR/m.json"
-  assert_success
-  assert_output "$(printf 'git.example.test/o/audio\t%s/fj\no/r\t%s/gh' "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR")"
-  # Negative control: with no alias list the Forgejo clone is left out, as any other host is.
-  unset SO_CANON_ALIASES SO_CANON_STORE; export SO_FORGEJO_HOSTS=""
-  run so_rework_repos "$BATS_TEST_TMPDIR/m.json"
-  assert_output "$(printf 'o/r\t%s/gh' "$BATS_TEST_TMPDIR")"
-}
-
 @test "a dropped claim in a repo the project map lists is a hard error: the run writes the rest, holds that session, ends STALLED naming the repo" {
   fj_alias_setup
   touch "$GH_FIXTURE/prs.git.example.test-o-audio.unlisted"
@@ -598,18 +449,9 @@ EOF2
   assert_output --partial "claims dropped, not in the PR store: git.example.test/o/audio"
 }
 
-@test "so_ledger_repo: HOST/OWNER/REPO is the ledger's forgejo:OWNER/REPO; any other shape is rc 1 and prints nothing" {
-  # shellcheck source=/dev/null
-  . "$SO_LIB_DIR/session-outcomes.sh"
-  assert_equal "$(so_ledger_repo forge.test/o/r)" forgejo:o/r
-  run so_ledger_repo o/r
-  assert_failure 1
-  assert_output ""
-}
-
 @test "so_forgejo_hosts: SO_FORGEJO_HOSTS when set, even empty; else the runner conf's" {
   # shellcheck source=/dev/null
-  . "$SO_LIB_DIR/session-outcomes.sh"
+  . "$REPO_ROOT/.local/lib/origin-repo.sh"
   mkdir -p "$BATS_TEST_TMPDIR/conf"
   printf 'NAME=nightly-measure\nSO_FORGEJO_HOSTS="a.test b.test"\n' > "$BATS_TEST_TMPDIR/conf/nightly-measure.conf"
   export AGENTCTL_CONF_DIR="$BATS_TEST_TMPDIR/conf"
@@ -620,177 +462,23 @@ EOF2
   assert_equal "$(AGENTCTL_CONF_DIR="$BATS_TEST_TMPDIR/none" so_forgejo_hosts)" ""
 }
 
-@test "activity: tool calls, test runs and CI polls come from the commands, each message's tokens once" {
-  cat > "$TR/act.jsonl" <<'EOF'
-{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":1,"cache_read_input_tokens":10,"cache_creation_input_tokens":2,"output_tokens":3},"content":[{"type":"text","text":"x"}]}}
-{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":1,"cache_read_input_tokens":10,"cache_creation_input_tokens":2,"output_tokens":3},"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"git commit -m 'make test and bats pass'"}}]}}
-{"type":"assistant","message":{"id":"m2","usage":{"output_tokens":100},"content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":"cd x && FOO=1 timeout 60 scripts/test/run.sh Bar"}},{"type":"tool_use","id":"c","name":"Edit","input":{"file_path":"/repo/a.sh"}}]}}
-{"type":"assistant","message":{"id":"m3","usage":{"output_tokens":7},"content":[{"type":"tool_use","id":"d","name":"Bash","input":{"command":"gh pr checks 5 --watch"}},{"type":"tool_use","id":"e","name":"Write","input":{"file_path":"/home/u/.agent/lessons/p.md"}}]}}
-EOF
-  run activity_of "$TR/act.jsonl"
-  assert_output '{"tool_calls":5,"edit_calls":2,"test_runs":1,"ci_polls":1,"api_messages":3,"tokens":123,"tokens_after_last_edit":7,"compactions":{"auto":0,"manual":0}}'
-}
-
-@test "plan_gate: counts every ExitPlanMode and only the gate's own denials" {
-  cat > "$TR/gate.jsonl" <<'EOF'
-{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"a","name":"ExitPlanMode","input":{"plan":"x"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","is_error":true,"content":"PreToolUse:ExitPlanMode hook error: plan-standard: 2 gap(s) for p (infra). Fix the plan file and call ExitPlanMode again."}]}}
-{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"b","name":"ExitPlanMode","input":{"plan":"x"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b","is_error":true,"content":"The user doesn't want to proceed with this tool use."}]}}
-{"type":"assistant","message":{"id":"m3","content":[{"type":"tool_use","id":"c","name":"Bash","input":{"command":"ls"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c","is_error":true,"content":"PreToolUse:Bash hook error: plan-standard: not this tool"}]}}
-EOF
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_transcript_metrics '$TR/gate.jsonl' | jq -c .plan_gate"
-  assert_output '{"exits":2,"denied":1}'
-}
-
-@test "guards: each hook denial counted by the name its reason leads with, PreToolUse and Stop alike" {
-  cat > "$TR/guards.jsonl" <<'EOF'
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","is_error":true,"content":"PreToolUse:Bash hook error: block-poll: This foreground loop polls"}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b","is_error":true,"content":"PreToolUse:Bash hook error: block-poll: `gh run watch` polls"}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c","is_error":true,"content":"PreToolUse:ExitPlanMode hook error: plan-standard: 1 gap(s)"}]}}
-{"type":"user","message":{"content":"Stop hook feedback:\nfocus-gate: this session edited files"}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"d","is_error":true,"content":"PreToolUse:Bash hook error: Use uv add instead of bare pip."}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"e","is_error":false,"content":"PreToolUse:Bash hook error: block-poll: quoted in output"}]}}
-{"type":"user","message":{"content":"please mention Stop hook feedback:\nfocus-gate: in the doc"}}
-EOF
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_transcript_metrics '$TR/guards.jsonl' | jq -c '[.guards, .plan_gate.denied]'"
-  assert_output '[{"block-poll":2,"plan-standard":1,"focus-gate":1},1]'
-}
-
-@test "lesson_hits: a sig counts Bash commands only on days after its date; an anchored sig skips a grep for it; a bad regex never crashes" {
-  cat > "$TR/sig.jsonl" <<'EOF'
-{"type":"assistant","timestamp":"2026-10-02T09:00:00Z","message":{"id":"m1","content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"killall node"}}]}}
-{"type":"assistant","timestamp":"2026-10-03T09:00:00Z","message":{"id":"m2","content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":"cd x && killall node"}}]}}
-{"type":"assistant","timestamp":"2026-10-04T09:00:00Z","message":{"id":"m3","content":[{"type":"tool_use","id":"c","name":"Bash","input":{"command":"killall vite"}}]}}
-{"type":"assistant","timestamp":"2026-10-04T10:00:00Z","message":{"id":"m4","content":[{"type":"tool_use","id":"d","name":"Bash","input":{"command":"grep -rn 'killall node' ~/.agent/lessons"}}]}}
-{"type":"assistant","timestamp":"2026-10-04T11:00:00Z","message":{"id":"m5","content":[{"type":"tool_use","id":"e","name":"Read","input":{"file_path":"killall"}}]}}
-EOF
-  sigs='[{"sig":"(^|[;&|]\\s*)killall\\s","since":"2026-10-02"},{"sig":"([","since":"2026-01-01"}]'
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_transcript_metrics '$TR/sig.jsonl' '$sigs' | jq -c .lesson_hits"
-  assert_success
-  assert_output '{"(^|[;&|]\\s*)killall\\s":2}'
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_transcript_metrics '$TR/sig.jsonl' | jq -c .lesson_hits"
-  assert_output '{}'
-}
-
-@test "so_lesson_sigs: one entry per sig with its earliest date, file and bolded claim; lessons without a sig are left out" {
-  L="$BATS_TEST_TMPDIR/lessons"; mkdir -p "$L"
-  cat > "$L/a.md" <<'EOF'
-- **2026-10-02** **Never killall node; name the pid.** It took the shared dev server down. <!-- sig:2026-10-02 (^|[;&|]\s*)killall\s -->
-- **2026-10-03** a lesson with no sig
-EOF
-  cat > "$L/b.md" <<'EOF'
-- killall again, written later in another project <!-- sig:2026-10-09 (^|[;&|]\s*)killall\s -->
-- 2026-10-04: **Bare date form.** x <!-- sig:2026-10-04 bare -->
-EOF
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_lesson_sigs '$L' | jq -c '.[]'"
-  assert_success
-  assert_output - <<'EOF'
-{"sig":"(^|[;&|]\\s*)killall\\s","since":"2026-10-02","file":"a.md","claim":"Never killall node; name the pid."}
-{"sig":"bare","since":"2026-10-04","file":"b.md","claim":"Bare date form."}
-EOF
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_lesson_sigs '$BATS_TEST_TMPDIR/none' | jq -c ."
-  assert_output '[]'
-}
-
-@test "so_lesson_seen: the highest seen marker in each lesson (the later on a tie), keyed by the lesson the lessons parser puts it in, title without markers; a file with no lesson, or none, is []; a failed parse fails" {
-  L="$BATS_TEST_TMPDIR/lessons"; mkdir -p "$L"
-  cat > "$L/a.md" <<'EOF'
-# Lessons
-
-## 2026-10-02
-
-- **Never killall node.** It took the dev server down.
-  <!-- seen:2 2026-11-01 -->
-  <!-- seen:3 2026-11-05 -->
-  <!-- seen:3 2026-11-07 -->
-- **A lesson not seen.** why
-- **Marker on the title line.** why <!-- seen:2 2026-11-03 -->
-
-## A titled lesson
-
-Text.
-<!-- seen:1 2026-11-02 -->
-EOF
-  printf -- '- 2026-10-01: **No marker.** x\n' > "$L/b.md"
-  printf -- '# Lessons\n\n<!-- seen:5 2026-11-05 -->\n' > "$L/c.md"
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_lesson_seen '$L' | jq -c 'sort_by(.seen) | .[]'"
-  assert_success
-  assert_output - <<'EOF'
-{"title":"A titled lesson","seen":1,"last":"2026-11-02","claim":"A titled lesson","file":"a.md"}
-{"title":"**Marker on the title line.** why","seen":2,"last":"2026-11-03","claim":"Marker on the title line.","file":"a.md"}
-{"title":"**Never killall node.** It took the dev server down.","seen":3,"last":"2026-11-07","claim":"Never killall node.","file":"a.md"}
-EOF
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_lesson_seen '$BATS_TEST_TMPDIR/none'"
-  assert_output '[]'
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; SO_LESSONS_CMD=false so_lesson_seen '$L'"
-  assert_failure
-}
-
-@test "activity: a commit ends the edit count, for edits made through Bash" {
-  cat > "$TR/act.jsonl" <<'EOF'
-{"type":"assistant","message":{"id":"m1","usage":{"output_tokens":100},"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"git add -A && git commit -m x"}}]}}
-{"type":"assistant","message":{"id":"m2","usage":{"output_tokens":7},"content":[{"type":"text","text":"done"}]}}
-EOF
-  run activity_of "$TR/act.jsonl"
-  assert_output --partial '"tokens_after_last_edit":7'
-}
-
-@test "activity: edit_calls counts edit tool calls only, not lines or Bash that name an edit tool" {
-  cat > "$TR/act.jsonl" <<'EOF'
-{"type":"system","subtype":"api-request-shape","tools":[{"name":"Edit"},{"name":"Write"},{"name":"MultiEdit"},{"name":"NotebookEdit"}]}
-{"type":"user","message":{"content":"use the Edit and Write tools"}}
-{"type":"assistant","message":{"id":"m1","usage":{"output_tokens":9},"content":[{"type":"text","text":"Edit Write"},{"type":"tool_use","id":"a","name":"Bash","input":{"command":"echo Edit Write"}}]}}
-EOF
-  run activity_of "$TR/act.jsonl"
-  assert_output --partial '"edit_calls":0'
-  cat >> "$TR/act.jsonl" <<'EOF'
-{"type":"assistant","message":{"id":"m2","usage":{"output_tokens":1},"content":[{"type":"tool_use","id":"b","name":"Edit","input":{"file_path":"/r/a.sh"}},{"type":"tool_use","id":"c","name":"MultiEdit","input":{"file_path":"/r/b.sh"}}]}}
-EOF
-  run activity_of "$TR/act.jsonl"
-  assert_output --partial '"edit_calls":2'
-}
-
-@test "uses: agents by subagent_type, Skill calls and typed /commands; quoted or tool-result tags do not count" {
-  cat > "$TR/uses.jsonl" <<'EOF'
-{"type":"user","message":{"content":"<command-name>/one-shot</command-name>"}}
-{"type":"user","message":{"content":"<command-message>one-shot</command-message>\n<command-name>/one-shot</command-name>"}}
-{"type":"user","message":{"content":"This session is being continued. Earlier: <command-name>/quoted</command-name>"}}
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Agent","input":{"subagent_type":"Explore"}},{"type":"tool_use","id":"b","name":"Task","input":{}},{"type":"tool_use","id":"c","name":"Skill","input":{"skill":"final-pass"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"<command-name>/inner</command-name>"},{"type":"text","text":"<command-name>/inner</command-name>"}]}}
-EOF
-  run bash -c '. "$SO_LIB_DIR/session-outcomes.sh"; so_transcript_metrics "$1" | jq -c .uses' _ "$TR/uses.jsonl"
-  assert_output '{"subagents":{"Explore":1,"general-purpose":1},"skills":{"final-pass":1},"slash":{"one-shot":2}}'
-}
-
 @test "activity: a transcript with no usage counts its calls and no tokens, and reaches the row" {
   "$SUBJECT" run
   run jq -sr 'map(select(.session_id == "sess-a"))[0].activity | "\(.tool_calls) \(.tokens)"' "$SO_OUT/proj/2026-10.jsonl"
   assert_output '3 0'
 }
 
-@test "time use: the row carries what agent-panel prints, and null when it cannot say" {
-  cat > "$SANDBOX/panel" <<'SH'
-#!/usr/bin/env bash
-[ "$1" = time-use ] || exit 2
-case "$2" in
-  */a.jsonl) echo '{"work_min":5,"gate_min":60,"test_min":7,"jobs_min":1,"human_min":2,"parked_min":3}' ;;
-  *) exit 1 ;;
-esac
-SH
-  chmod +x "$SANDBOX/panel"
-  AGENT_PANEL="$SANDBOX/panel" "$SUBJECT" run
-  run jq -sc 'map(select(.session_id == "sess-a"))[0].time_use | [.gate_min, .test_min, .parked_min]' "$SO_OUT/proj/2026-10.jsonl"
-  assert_output '[60,7,3]'
-  run jq -s '[.[] | select(.session_id != "sess-a" and .time_use != null)] | length' "$SO_OUT/proj/2026-10.jsonl"
-  assert_output '0'
-}
-
-@test "time use: a panel that is not installed leaves the field null and the run still writes" {
-  AGENT_PANEL="$SANDBOX/no-such-panel" "$SUBJECT" run
-  run jq -sc 'map(select(.session_id == "sess-a"))[0] | [.time_use, .transcript]' "$SO_OUT/proj/2026-10.jsonl"
-  assert_output '[null,true]'
+@test "time use: the row carries the transcript's buckets, and null with no transcript to read" {
+  local at="2026-10-19T00:0"
+  cat > "$TR/a.jsonl" <<EOF
+{"type":"assistant","timestamp":"${at}0:00.000Z","message":{"content":[{"type":"tool_use","id":"u1","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"user","timestamp":"${at}3:00.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"u1","content":"x"}]}}
+EOF
+  rm "$TR/b.jsonl"
+  "$SUBJECT" run
+  assert_equal "$(field a '.time_use | keys | join(" ")')" 'gate_min human_min jobs_min parked_min test_min work_min'
+  assert_equal "$(field a '.time_use | add')" 3
+  assert_equal "$(field b '[.time_use, .transcript] | tojson')" '[null,false]'
 }
 
 @test "worst ranks the reverted session first and leaves A out" {
@@ -955,16 +643,13 @@ SH
   assert_equal "$(field b '[.account, .models, .cost_by_model] | tojson')" '[null,null,null]'
 }
 
-@test "activity: compactions count compact_boundary records by trigger" {
-  cat > "$TR/compact.jsonl" <<'EOF'
-{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","preTokens":160000}}
-{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","preTokens":150000}}
-{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"manual","preTokens":90000}}
-{"type":"system","subtype":"turn_duration"}
-{"type":"user","message":{"content":"compact_boundary is only a word here"}}
-EOF
-  run bash -c '. "$SO_LIB_DIR/session-outcomes.sh"; so_transcript_metrics "$1" | jq -c .activity.compactions' _ "$TR/compact.jsonl"
-  assert_output '{"auto":2,"manual":1}'
+@test "row: subagent_runs is each subagent transcript's type, model and start; none for a session that ran none (ar-11085)" {
+  mkdir -p "$TR/a/subagents"
+  echo '{"agentType":"Explore","model":"inherit"}' > "$TR/a/subagents/agent-1.meta.json"
+  echo '{"type":"assistant","timestamp":"2026-10-19T00:00:00.000Z","message":{"model":"claude-sonnet-5-5","content":[]}}' > "$TR/a/subagents/agent-1.jsonl"
+  "$SUBJECT" run
+  assert_equal "$(field a '.subagent_runs | tojson')" '[{"type":"Explore","model":"claude-sonnet-5-5","at":"2026-10-19T00:00:00.000Z"}]'
+  assert_equal "$(field b '.subagent_runs | tojson')" '[]'
 }
 
 @test "friction counts nudges and CI reds before merge; worst --json says why, weights included" {
@@ -983,8 +668,8 @@ EOF
   run "$SUBJECT" card sess-a
   assert_success
   assert_line --index 0 --partial 'title a (sess-a), proj, updated 2026-10-19 00:00:'
-  assert_line --index 0 --partial 'friction 3, $1, 1 of 1 PRs merged'
-  assert_line --index 2 '  Stages    WORKING 1h30, NEEDS 20m; phases ticked 1; nudges 2, escalations 1; peak context 150k'
+  assert_line --index 0 --partial 'friction 3, $1.00, 1 of 1 PRs merged'
+  assert_line --index 2 '  Stages    WORKING 1h30m, NEEDS 20m; phases ticked 1; nudges 2, escalations 1; peak context 150k'
   assert_line --index 4 '  Delivery  1 merged, 0 open, 0 closed unmerged, 0 reverted (#10); +25 -5 landed; CI 3 runs, 1 red before merge'
   assert_line --index 5 '  Friction  3 = 2 nudges + 1 CI reds before merge'
   assert_line --index 6 --partial '0 compactions (0 auto)'
@@ -994,42 +679,11 @@ EOF
   assert_equal "$(jq -r '[.friction, .why] | @tsv' <<<"$output")" "$(printf '3\t2 nudges + 1 CI reds before merge')"
 }
 
-# so_newest streams the store, so it must keep the ranking the slurp it replaced had (ar-9309): the
-# newest [observed, updated] per session, the later row on a tie, a missing and a null session_id as
-# one group, and the sessions in session_id order.
-@test "so_newest: the newest row per session, the later on a tie, in session_id order (ar-9309)" {
-  run bash -c '. "$SO_LIB_DIR/session-outcomes.sh"; so_newest | jq -c "[.session_id, .n]"' <<'EOF'
-{"session_id":"b","observed":"2026-12-02","updated":"2026-12-01","n":1}
-{"session_id":"a","observed":"2026-12-01","updated":"2026-12-01","n":2}
-{"session_id":"b","observed":"2026-12-02","updated":"2026-12-03","n":3}
-{"session_id":"a","observed":"2026-12-01","updated":"2026-12-01","n":4}
-{"session_id":"b","observed":"2026-12-01","updated":"2026-12-09","n":5}
-{"observed":"2026-12-01","updated":"2026-12-01","n":6}
-{"session_id":null,"observed":"2026-12-01","updated":"2026-12-01","n":7}
-{"session_id":"a","observed":"2026-11-30","updated":"2026-12-09","n":8}
-EOF
-  assert_success
-  assert_output "$(printf '%s\n' '[null,7]' '["a",4]' '["b",3]')"
-}
-
-# The store outgrew a slurp: 152 MB read into one jq array peaked at 1.2 GB and got the morning
-# briefing killed by systemd-oomd (ar-9309). 80 MB of rows for 10 sessions under a 40 MB address-space
-# cap: a slurp runs out of memory, the stream keeps 10 rows.
-@test "so_newest: memory follows the sessions, not the store (ar-9309)" {
-  awk 'BEGIN { p = sprintf("%20000s", ""); gsub(/ /, "x", p)
-               for (i = 0; i < 4000; i++) printf "{\"session_id\":\"s%d\",\"observed\":\"%05d\",\"updated\":1,\"pad\":\"%s\"}\n", i % 10, i, p }' \
-    > "$BATS_TEST_TMPDIR/store.jsonl"
-  bash -c 'ulimit -v 40000; jq -n 1' >/dev/null 2>&1 || skip "jq does not start under a 40 MB address-space cap here"
-  run bash -c 'ulimit -v 40000; . "$SO_LIB_DIR/session-outcomes.sh"; so_newest < "$1" | jq -r .observed' _ "$BATS_TEST_TMPDIR/store.jsonl"
-  assert_success
-  assert_output "$(printf '%s\n' 03990 03991 03992 03993 03994 03995 03996 03997 03998 03999)"
-}
-
-# card reads its own session's lines alone (so_latest_of), so a row that names the session only in a
+# card reads its own session's lines alone, so a row that names the session only in a
 # nested field is no match, and a prefix that is no id cannot reach grep as a pattern.
 @test "card: only the session's own rows count, and its newest wins" {
   "$SUBJECT" run
-  local f; f="$(ls "$SO_OUT"/*/*.jsonl | head -1)"
+  local f; f="$(ls "$SO_OUT"/*/*.jsonl | awk 'NR<=1')"
   printf '%s\n' '{"session_id":"other-x","project":"proj","title":"nested","parent":{"session_id":"sess-a"},"observed":"2099-01-01T00:00:00Z","updated":"2099-01-01T00:00:00Z","prs":[]}' >> "$f"
   run "$SUBJECT" card sess-a --json
   assert_success
@@ -1047,4 +701,26 @@ EOF
   assert_output --partial 'names 4 sessions'
   run "$SUBJECT" card
   assert_failure 2
+}
+
+@test "so_checkout_store_key: a Forgejo alias host is the store's host, a GitHub origin is owner/repo (ar-2786)" {
+  printf '{"forges":{"forgejo":"store.example"}}\n' > "$SANDBOX/map.json"
+  export SO_PROJECT_MAP="$SANDBOX/map.json" SO_FORGEJO_HOSTS="store.example alias.example"
+  local c="$SANDBOX/clone"
+  . "$REPO_ROOT/.local/lib/origin-repo.sh"
+  git init -q "$c"
+  git -C "$c" remote add origin https://alias.example/o/r.git
+  run so_checkout_store_key "$c"
+  assert_output store.example/o/r
+  git -C "$c" remote set-url origin https://store.example/o/r.git
+  run so_checkout_store_key "$c"
+  assert_output store.example/o/r
+  git -C "$c" remote set-url origin https://github.com/o/r.git
+  run so_checkout_store_key "$c"
+  assert_output o/r
+  # negative control: no origin is no key, so a caller reads no PRs rather than a wrong repo's
+  git -C "$c" remote remove origin
+  run so_checkout_store_key "$c"
+  assert_failure
+  assert_output ''
 }

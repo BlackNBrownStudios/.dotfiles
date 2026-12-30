@@ -2,7 +2,6 @@
 # agent-ask deliver: reopen on answer, the worktree and the queue item it runs under, and a session live on a fleet worker.
 # One file per ask at ~/.agent/asks/{project}/{id}.md, flat `key: value`; HOME is sandboxed, so ASKS_ROOT lands inside the test tmpdir.
 # The setup and helpers are in common.bash beside it.
-# shard-seconds: 10 (split from the old agent_ask.bats, pro rata to its lines; an estimate, never measured)
 
 load 'common'
 
@@ -47,7 +46,7 @@ load 'common'
   run "$AGENT_ASK" reopen "$id"
   assert_failure
   assert_output --partial 'is unseen'
-  assert_called "ship it? -> answered: go; agent-panel list failed, so sid-8 went unseen and did not reopen: agent-ask reopen $id once it reads"
+  assert_called "ship it? -> answered: go; the live sessions could not be read, so sid-8 went unseen and did not reopen: agent-ask reopen $id once it reads"
   assert_not_called 'fleet-dispatch start'
   assert_not_called 'agent-queue add'
   : >"$NOTES_FIXTURE/calls.log"
@@ -217,6 +216,14 @@ STUB
   assert_failure
   assert_output --partial 'session sid-8 still runs outside tmux'
   assert_not_called 'agent-queue add'
+  assert_not_called 'fleet-dispatch start'
+  # A registry that cannot be read (a sessions path linked to itself) leaves it unseen, not ended.
+  rm "$HOME/.claude/sessions/$$.json"
+  mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
+  run "$AGENT_ASK" reopen "$id"
+  assert_failure
+  assert_output --partial 'session sid-8 is unseen (the running sessions could not be read'
+  refute_output --partial 'still runs outside tmux'
   assert_not_called 'fleet-dispatch start'
 }
 

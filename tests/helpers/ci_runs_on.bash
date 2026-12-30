@@ -9,19 +9,16 @@ runs_on() {
     END { if (job) print job, (r == "" ? "-" : r) }' "$1"
 }
 
-# rust_runner <wf>: the runs-on the rust job must carry, the &pool choice with the 4-core set's
-# variable after the pool's (ar-9048); empty when the &pool expression has no pool variable to extend
-rust_runner() {
-  local pool rust
-  pool=$(sed -nE '/^    runs-on: &pool /{s///p;q}' "$1")
-  rust=${pool/"&& vars.LINUX_RUNNER_LIGHT ||"/"&& vars.LINUX_RUNNER_LIGHT && vars.LINUX_RUNNER_RUST ||"}
-  [ "$rust" = "$pool" ] || printf '%s\n' "$rust"
-}
+# the runs-on the rust job must carry: the image job's rust-pod (its 4-core set, set only with its
+# container's image, ar-11381), else hosted, never the 1-core pool
+RUST_RUNNER='${{ fromJSON(needs.image.outputs.rust-pod || '\''"ubuntu-24.04"'\'') }}'
 
 # off_pool <wf>: jobs whose runner is not the pool or job-pod anchor, one a line (a literal label, a
-# second definition of an anchor, a pasted expression); the rust job may carry rust_runner's choice
+# second definition of an anchor, a pasted expression); the rust job may carry RUST_RUNNER
+# and the fast shards and queue-bin, whose upload they download, are GitHub-hosted by name (ar-11145)
 off_pool() {
-  runs_on "$1" | awk -v rust="$(rust_runner "$1")" '$2 == "*pool" || $2 == "*job-pod" || $2 == "-" { next }
+  runs_on "$1" | awk -v rust="$RUST_RUNNER" '$2 == "*pool" || $2 == "*job-pod" || $2 == "-" { next }
     $2 == "&pool" && !p++ { next } $2 == "&job-pod" && !j++ { next }
-    $1 == "rust" && rust != "" && substr($0, 6) == rust { next } { print $1 }'
+    $0 == "queue-bin ubuntu-24.04" || $0 == "fast ubuntu-24.04" || $0 == "lint ubuntu-24.04" { next }
+    $1 == "rust" && substr($0, 6) == rust { next } { print $1 }'
 }

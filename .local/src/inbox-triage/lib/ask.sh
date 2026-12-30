@@ -17,12 +17,13 @@ clean() { md_ascii | tr -cd ' -~' | cut -c1-"$1"; }
 ask() {
   local wd err rc first prompt cmd="${4:-$INBOX_TRIAGE_CMD}" sized=1
   [ -n "${4:-}" ] && [ "${5:-}" != sized ] && sized=0
-  if ! prompt_render_into prompt "$1"; then
+  # The template's values go to the renderer on stdin as NUL-ended name=value records; the x keeps a trailing newline.
+  if ! prompt="$(for _v in $(agent-core prompt vars "$1"); do [ -z "${!_v+x}" ] || printf '%s=%s\0' "$_v" "${!_v}"; done | agent-core prompt render "$1" && printf x)"; then
     say "$3: its prompt $1 did not render"
     proof_why "$3: its prompt did not render"
     return 1
   fi
-  wd="$(scratch_mktemp -d)" && err="$(scratch_mktemp)" || { [ -z "$wd" ] || rm -rf -- "$wd"; say "$3: no scratch dir for the model call"; proof_why "$3: no scratch dir for the model call"; return 1; }
+  prompt="${prompt%x}" wd="$(scratch_mktemp -d)" && err="$(scratch_mktemp)" || { [ -z "$wd" ] || rm -rf -- "$wd"; say "$3: no scratch dir for the model call"; proof_why "$3: no scratch dir for the model call"; return 1; }
   # shellcheck disable=SC2086 # a word list by design, overridable in tests
   OUT="$(cd "$wd" && $cmd --rendered-prompt "$1" -p <<<"$prompt" 2>"$err")"; rc=$?
   [ -s "$err" ] && head -n 20 "$err" >&2
@@ -225,12 +226,12 @@ link_item() {
 # regate_outbox <project> <raw> <row id>: a line filed with `#from/<slug>` is the prerequisite a returned row of item <slug>
 # waits on (`agent-queue return --gate outbox/<slug>`), so each open row gated #outbox/<slug> now waits #after/<row id>
 # (`agent-queue outbox-filed`). A line marked #why/blocks-work is passed as the blocker (`blocker=yes`): the row waits on
-# it, not on an unmarked line from the same item (ar-9166). A line with no `#from/` or no row (a refused or skipped one)
-# changes nothing, and a failed move says so and never fails the filing: the gate reads dead (agent-queue gate), so the
-# row stays unstarted until it is moved.
+# it, not on an unmarked line from the same item (ar-9166). A line with no `#from/`, one that waits on its own item
+# (follow_up_of), or no row (a refused or skipped one) changes nothing, and a failed move says so and never fails the
+# filing: the gate reads dead (agent-queue gate), so the row stays unstarted until it is moved.
 regate_outbox() {
   local p="$1" slug id="$3" prof out blk=''
-  slug="$(sed -n '/#from\//{s/.*#from\/\([A-Za-z0-9._-][A-Za-z0-9._-]*\).*/\1/p;q;}' <<<"$2")"; slug="${slug%"${slug##*[!.-]}"}"
+  slug="$(follow_up_of "$2")"
   [ -n "$slug" ] && [ -n "$id" ] || return 0
   ! blocker_line "$2" || blk=blocker=yes
   prof="$(jq -r --arg p "$p" 'first(.projects[]? | select(.project == $p) | .profile // empty) // empty' <<<"${BOARD:-}" 2>/dev/null)"
@@ -371,9 +372,9 @@ similar_rows() {
 remove_line() {
   local from="$1" raw="$2" text="$3" why="$4"
   if [ "$from" = outbox ]; then
-    notes outbox drop --why "$why" -- "$raw" >/dev/null
+    notes outbox drop --exact --why "$why" -- "$raw" >/dev/null
   else
-    notes ptask "$from" --exact file --skip --why "$why" -- "$raw" >/dev/null
+    notes ptask "$from" --exact inbox drop --why "$why" -- "$raw" >/dev/null
   fi || {
     say "$from: not dropped, left: $raw"
     # A refused record keeps the line out of later sweeps; <quiet> leaves none, so a line whose
@@ -540,3 +541,4 @@ row_types() {
   say "notes row types failed (an old notes? notes-bootstrap --build-only)"
   proof_why "notes row types failed"; return 1
 }
+# Rust or bash: Rust, notes-cli: the router parses and files board lines, which notes-cli owns, and repeats that parse in jq | carried by: outbox: inbox-triage asks and backlog passes in Rust | system: notes

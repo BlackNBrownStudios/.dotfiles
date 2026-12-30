@@ -1,0 +1,23 @@
+{
+  "paths": {
+    "/src/.dotfiles": "dotfiles",
+    "/src/sites": "sites"
+  },
+  "trackers": {
+    "_comment": "a string, not a tracker",
+    "default": { "system": "github" },
+    "dotfiles": { "owner": "agent-runtime" },
+    "dotfiles-private": { "board": "agent-runtime" },
+    "agent-runtime": { "repo": "dotfiles", "lab": "personal", "code": "ar" },
+    "notes-cockpit": { "repo": "dotfiles", "lab": "personal", "code": "nc", "slug": "cockpit" },
+    "sites": { "type": "app" },
+    "zeta-site": { "repo": "sites", "lab": "personal", "code": "zs" },
+    "alpha-site": { "repo": "sites", "lab": "personal", "code": "as" },
+    "plain-repo": { "repo": "sites" },
+    "unity-core-playground": { "lab": "bnb", "code": "ucp" },
+    "shape-city": { "repo": "unity-core-playground", "lab": "bnb", "code": "sc2" },
+    "empty-owner": { "owner": "", "board": "", "lab": "" },
+    "bad-code": { "code": "Not-A-Code" },
+    "numbered": { "slug": 7 }
+  }
+}

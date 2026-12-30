@@ -40,11 +40,11 @@ DOCKER="${DOCKER:-docker}"
 # The suite needs no network; a run that fetches crates or npm packages asks for it by name.
 DOCKER_NETWORK="${DOCKER_NETWORK:-none}"
 
-# The image comes in four sizes, the Dockerfile's stages: lean (the tmux-free tiers and lint),
-# editors (lean plus bun and nvim: the fast shards whose files run them, tests/editors.txt), rust
+# The image comes in four sizes, the Dockerfile's stages: lean (no CI job loads it alone),
+# editors (lean plus bun and nvim: the fast shards and lint), rust
 # (editors plus the toolchain: the notes job) and full (plus chromium, tmux and fzf: the ui and
-# rust jobs, and every local run). A CI job sets TEST_IMAGE_KIND to the smallest stage that has what
-# it runs, because each pool pod loads its image over a link shared with dozens of others
+# rust jobs, and every local run). A CI job takes the smallest stage that has what it runs, as its
+# job container or by TEST_IMAGE_KIND, because a node pulls and unpacks each stage its jobs take
 # (ar-5632). Each kind has its own tag, so its own cache entry and its own present check.
 KIND="${TEST_IMAGE_KIND:-full}"
 case "$KIND" in
@@ -78,6 +78,17 @@ if [ "${1:-}" = "--image" ]; then
   exit 0
 fi
 
+# On CI every cargo run takes the settings in tests/cargo-ci.env (the cargo cache key hashes that
+# file), exported here, before the in-place branch below, and passed into a docker run by name.
+CARGO_CI_VARS=()
+if [ -n "${CI:-}" ]; then
+  set -a
+  # shellcheck source=cargo-ci.env
+  . "$HERE/cargo-ci.env"
+  set +a
+  mapfile -t CARGO_CI_VARS < <(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' "$HERE/cargo-ci.env")
+fi
+
 # On CI every cargo run here takes the CPUs the run may use (tests/cpus.sh), not nproc: a runner
 # pod books 370m and sees the host's 24-32 cores, so cargo's own default ran 24-32 rustc in it
 # (ar-5586 for bats, ar-8475 for cargo). CARGO_BUILD_JOBS is the rustc jobs of one cargo and
@@ -86,18 +97,20 @@ fi
 # fail-before step runs bats through --run, and rust_gate.bats expects the default pool of 1).
 # Set before the in-place branch below, which passes nothing through. A caller's own value stays,
 # if it is a positive integer without a leading zero (the shell reads 08 as octal).
-# The crate gate gates as many crates at once as the run has CPUs, never more than it picked
-# (its CRATES= argument; none means every crate), and gives each cargo its share of the CPUs, so
-# one picked crate on a 4-CPU pod builds with 4 rustc. The CI rust job runs on a set that books
+# The crate gate gates as many build units at once as the run has CPUs, never more than its picked
+# crates make (its CRATES= argument; none means every crate; tests/rust.sh --units: the .local/src
+# workspace is one, timebox another), and gives each cargo its share of the CPUs, so one unit on a
+# 4-CPU pod builds with 4 rustc. The CI rust job runs on a set that books
 # 4 cores (tests.yml, LINUX_RUNNER_RUST), so cpus.sh reads 4 there (ar-9048, after ar-8963's
 # floor of 4 crates on a pod that booked 1).
 if [ -n "${CI:-}" ] && { [ "${1:-}" = "--run" ] || [ "${1:-}" = "test-rust" ]; }; then
   cpus="$("$HERE/cpus.sh")"
   if [ "$1" = "test-rust" ]; then
-    picked=0
+    c=()
     for a in "$@"; do
-      case $a in CRATES=*) read -ra c <<<"${a#CRATES=}"; picked=${#c[@]} ;; esac
+      case $a in CRATES=*) read -ra c <<<"${a#CRATES=}" ;; esac
     done
+    picked=$("$HERE/rust.sh" --units ${c[@]+"${c[@]}"} | grep -c .) || picked=0
     [[ "${RUST_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || RUST_JOBS=$((picked > 0 && picked < cpus ? picked : cpus))
     [[ "${CARGO_BUILD_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || CARGO_BUILD_JOBS=$(((cpus + RUST_JOBS - 1) / RUST_JOBS))
     export RUST_JOBS
@@ -150,13 +163,28 @@ else
   # The context is the patch directory: the one thing the image copies.
   # --pull: a newer debian base under the same tag rebuilds every layer, apt included, so a
   # host's layer cache cannot carry last week's packages into this week's image.
-  "$DOCKER" build --pull \
-    --build-arg "TMUX_REF=$TMUX_REF" \
-    --build-arg "TMUX_STOCK=$TMUX_STOCK" \
-    --build-arg "FZF_REF=$FZF_REF" \
-    --build-arg "RUST_TOOLCHAIN=$RUST_TOOLCHAIN" \
-    --build-arg "PLAYWRIGHT_CORE=$PLAYWRIGHT_CORE" \
-    --target "$KIND" -t "$IMAGE" -f "$HERE/Dockerfile" "$CONTEXT" >/dev/null
+  # A hosted fast shard builds its own image, so one transient docker.io 502 pulling a stage
+  # must not eject its otherwise green merge group (run 50696578422, shellcheck; ar-10931).
+  # Only a registry fault is retried: a real build error fails on its first try, never rerun.
+  # The build's stderr streams to the log as before and is kept to match the fault on. A retry
+  # keeps the layers already built, and is a warning on the run's summary, so a registry that
+  # keeps failing is seen, not absorbed.
+  build_tries=3
+  build_transient='502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out|TLS handshake timeout|i/o timeout|connection reset by peer'
+  for attempt in $(seq "$build_tries"); do
+    rc=0
+    build_err=$("$DOCKER" build --pull \
+      --build-arg "TMUX_REF=$TMUX_REF" \
+      --build-arg "TMUX_STOCK=$TMUX_STOCK" \
+      --build-arg "FZF_REF=$FZF_REF" \
+      --build-arg "RUST_TOOLCHAIN=$RUST_TOOLCHAIN" \
+      --build-arg "PLAYWRIGHT_CORE=$PLAYWRIGHT_CORE" \
+      --target "$KIND" -t "$IMAGE" -f "$HERE/Dockerfile" "$CONTEXT" 2>&1 >/dev/null | tee /dev/stderr) || rc=$?
+    [ "$rc" -ne 0 ] || break
+    [ "$attempt" -lt "$build_tries" ] && grep -qiE "$build_transient" <<<"$build_err" || exit "$rc"
+    echo "${GITHUB_ACTIONS:+::warning::}docker.sh: image build attempt $attempt of $build_tries hit a registry fault (rc $rc); retrying" >&2
+    sleep "${BUILD_RETRY_DELAY:-5}"
+  done
   # A new hash leaves the old image tagged, and prune skips tagged images, so drop this
   # tmux/fzf pair's older builds here. One another run is still using stays.
   if [ -z "${COCKPIT_TEST_IMAGE:-}" ]; then
@@ -216,17 +244,20 @@ fi
 # variable as a definition -- silently dropping --print-output-on-failure.
 # CI turns a missing prerequisite (the agent-panel build session_send.bats drives) from a skip
 # into a failure, so a red cannot hide as a skip there. JUNIT=1 writes the JUnit reports CI
-# uploads (tests/Makefile). RUST_JOBS, CARGO_BUILD_JOBS and CARGO_INCREMENTAL are cargo's (tests/rust.sh; the first two set above on CI),
+# uploads (tests/Makefile). RUST_JOBS and CARGO_BUILD_JOBS are cargo's (tests/rust.sh; set above on CI), as is each
+# name in tests/cargo-ci.env (CARGO_CI_VARS, CI only),
 # TILECAST_READ_TOKEN the Tilecast schema check's (tests/agent-web/tilecast-schema.sh). CI_CPU_MILLI
 # is the runner pod's CPU request: the container sees the host's cores, so tests/cpus.sh needs it.
-# SHARD_DEADLINE is the epoch second a main fast shard stops its bats run (tests/Makefile test-files),
-# LINT_DEADLINE the one the lint job's shellcheck pass stops at (tests/lint.sh shellcheck_pass),
-# FN_TRACE=1 the sweep run's function trace (tests/run-bats.sh).
-# UI_FILES is the ui files tests.yml's picks job picked, relative to tests/ (tests/Makefile test-ui-inner).
-# No path goes through: the checkout is /work in here, so a path is passed as /work/...
+# SHARD_DEADLINE is the epoch second a full-run fast shard stops its bats run (tests/Makefile test-files),
+# SHARD_TREE_AT the one a fast shard still running prints its process tree at (tests/run-bats.sh),
+# LINT_DEADLINE the one the lint job's shellcheck pass stops at (tests/lint.sh shellcheck_batch), LINT_PR_TITLE
+# the pull request's title rule 16 reads, GITHUB_EVENT_NAME the event that tells lint.sh HEAD is a PR merge (lint_base).
+# UI_FILES is the ui files to run, relative to tests/ (tests/Makefile test-ui-inner).
+# No path goes through: the checkout is /work in here and elsewhere in a CI job container, so a path
+# is passed relative to the checkout's root.
 # Each goes by name alone, so docker reads the value from this environment and a token never
 # sits in the docker command line.
-for v in BATS_FLAGS CI CI_CPU_MILLI FN_TRACE JUNIT RUST_JOBS CARGO_BUILD_JOBS CARGO_INCREMENTAL LINT_DEADLINE SHARD_DEADLINE TILECAST_READ_TOKEN UI_FILES; do
+for v in BATS_FLAGS CI CI_CPU_MILLI GITHUB_EVENT_NAME JUNIT RUST_JOBS CARGO_BUILD_JOBS LINT_DEADLINE LINT_PR_TITLE SHARD_DEADLINE SHARD_TREE_AT TILECAST_READ_TOKEN UI_FILES "${CARGO_CI_VARS[@]}"; do
   [ -n "${!v:-}" ] && export "${v?}" && run_args+=(--env "$v")
 done
 

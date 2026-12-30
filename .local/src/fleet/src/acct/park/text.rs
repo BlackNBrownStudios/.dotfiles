@@ -2,7 +2,8 @@
 //! resume prompt and command, the flags a resume keeps, and the shell and dialog readers. No tmux,
 //! no /proc, no process: each takes its facts as arguments.
 
-use crate::acct::accounts::shell_quote;
+use crate::store::text::cut;
+use agent_core::conf::shell_quote;
 
 /// The `from` of a session that ran on the gateway, the name agent-panel gives it: never an account dir.
 pub const GATEWAY_FROM: &str = agent_core::account::GATEWAY;
@@ -228,11 +229,6 @@ impl Shell {
     }
 }
 
-/// `s` cut to `n` characters.
-pub fn cut(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
-}
-
 /// Why park must not stop these shells, or `None` when every one is a remote wait. A local run is
 /// named first: it is the costly one to lose.
 pub fn shells_refusal(shells: &[Shell]) -> Option<String> {
@@ -319,7 +315,6 @@ pub fn resume_prompt(
         }
     };
     let cause = match why {
-        "preempt" => "so an urgent queue item could take its run unit: its claude exited at the end of a turn".to_string(),
         "budget" => "at a budget checkpoint, its queue item past its budget: its claude exited at the end of a turn, and it now runs one more budget before the next".into(),
         "human" => "by the human (the hub's Park)".into(),
         "pr" => format!("waiting on {}: its claude exited while that PR's checks or merge were pending", ref_or("its PR")),
@@ -359,6 +354,16 @@ pub struct Resume<'a> {
     pub launch_env: &'a str,
 }
 
+/// The env prefix for an account's config dir. Main (empty) unsets it: a pane gets the tmux server's
+/// environment, which may carry an alt account.
+pub fn account_env(dir: &str) -> String {
+    if dir.is_empty() {
+        "env -u CLAUDE_CONFIG_DIR ".into()
+    } else {
+        format!("CLAUDE_CONFIG_DIR={} ", shell_quote(dir))
+    }
+}
+
 /// The command that resumes the session on that account: run as the pane's process when direct,
 /// typed into the pane's shell (after a cd) when not.
 pub fn resume_cmd(r: &Resume) -> String {
@@ -366,11 +371,7 @@ pub fn resume_cmd(r: &Resume) -> String {
     if r.direct {
         c = format!("{}{c}", r.launch_env);
     }
-    c = if r.to.is_empty() {
-        format!("env -u CLAUDE_CONFIG_DIR {c}")
-    } else {
-        format!("CLAUDE_CONFIG_DIR={} {c}", shell_quote(r.to))
-    };
+    c = format!("{}{c}", account_env(r.to));
     if !r.direct {
         c = format!("cd {} && {c}", shell_quote(r.cwd));
     }
@@ -398,20 +399,6 @@ fn lower_word(v: &str) -> bool {
         && cs.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
 }
 
-fn pr_ref(v: &str) -> bool {
-    let part = |s: &str| {
-        !s.is_empty()
-            && s.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
-    };
-    v.split_once('#').is_some_and(|(repo, n)| {
-        repo.split_once('/')
-            .is_some_and(|(o, r)| part(o) && part(r))
-            && !n.is_empty()
-            && n.bytes().all(|b| b.is_ascii_digit())
-    })
-}
-
 /// park's own flag: for park only, and the value of --why, --for (a lowercase word) or --pr
 /// (`<owner>/<repo>#<N>`).
 fn park_arg_ok(verb: &str, flag: &str, v: &str) -> Result<(), String> {
@@ -419,7 +406,7 @@ fn park_arg_ok(verb: &str, flag: &str, v: &str) -> Result<(), String> {
         return Err(format!("claude-acct: {verb}: {flag} is for park"));
     }
     let (ok, need) = if flag == "--pr" {
-        (pr_ref(v), "<owner>/<repo>#<N>")
+        (agent_core::forge::pr_ref(v), "<owner>/<repo>#<N>")
     } else {
         (lower_word(v), "a lowercase word")
     };
@@ -700,6 +687,10 @@ mod tests {
             .contains("Parking stopped your background waits"));
         assert!(resume_prompt("move", "main", "alt", "idle", "", "")
             .contains("moved from the main Claude account to alt"));
+        assert!(!resume_prompt("move", "main", "alt", "idle", "", "")
+            .contains("The move stopped your background shells"));
+        assert!(resume_prompt("move", "main", "alt", "shell", "", "")
+            .contains("The move stopped your background shells: restart any you still need."));
         let lazer = resume_prompt("move", GATEWAY_FROM, "alt", "shell", "", "");
         assert!(lazer
             .contains("from the Lazer gateway to alt, because the gateway refused it on budget"));
@@ -719,7 +710,6 @@ mod tests {
         );
         assert!(resume_prompt("human", "main", "alt", "idle", "", "")
             .contains("by the human (the hub's Park)"));
-        assert!(resume_prompt("preempt", "m", "a", "idle", "", "").contains("urgent queue item"));
         assert!(resume_prompt("budget", "m", "a", "idle", "", "").contains("budget checkpoint"));
     }
 
@@ -865,6 +855,35 @@ mod tests {
                 .unwrap()
                 .to_name,
             "alt"
+        );
+    }
+
+    #[test]
+    fn move_reads_the_command_line_in_its_own_words_and_refuses_parks_flags() {
+        let err = |v: &str, w: &[&str]| parse_args(v, &argv(w)).unwrap_err();
+        assert_eq!(
+            err("move", &[]),
+            "claude-acct: move: name the tmux session, window or pane to move"
+        );
+        assert_eq!(
+            err("move", &["a", "--force"]),
+            "claude-acct: move: unknown flag '--force'"
+        );
+        assert_eq!(
+            err("move", &["a", "--server"]),
+            "claude-acct: move: --server needs a value"
+        );
+        assert_eq!(
+            err("move", &["a", "--pr", "o/r#1"]),
+            "claude-acct: move: --pr is for park"
+        );
+        assert_eq!(
+            err("park", &["a", "--why", "pr", "--pr", "o/r"]),
+            "claude-acct: park: --pr needs <owner>/<repo>#<N>"
+        );
+        assert_eq!(
+            err("park", &["a", "--for", "two words"]),
+            "claude-acct: park: --for needs a lowercase word"
         );
     }
 }

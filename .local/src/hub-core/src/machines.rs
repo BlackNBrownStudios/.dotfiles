@@ -23,8 +23,6 @@ use crate::vocab::{pass_level, Level};
 
 /// The job kind a machine's local Unity gates count under.
 pub const LOCAL_POOL: &str = "gates";
-/// Its name before 2026-11-18, still accepted by the pool page.
-pub const LOCAL_POOL_OLD: &str = "unity-local";
 
 /// Where a reading turns amber (red for the disk's last tenth): the one judgement both surfaces
 /// draw, so a cell is the same hue in `hub` and in agent-web. A disk under `DISK_LOW` free is the
@@ -59,8 +57,8 @@ pub struct Machine {
     /// `cloud` when any of its runners is, else `local`.
     #[serde(rename = "where")]
     pub site: String,
-    /// `up` with readings, `NO_DATA` without; a cluster node that is not Ready, quarantined,
-    /// off for CI or cordoned says so instead (`jobpods::node_states`).
+    /// `up` with readings, `NO_DATA` without; a cluster node that is not Ready, quarantined
+    /// or cordoned says so instead (`jobpods::node_states`).
     pub state: String,
     /// Jobs running: its busy fixed slots (`ci::slots_by_host`) plus the job pods placed on it
     /// (`jobpods`). `slots`: its fixed slots, each once, running or idle (the mac-mini's macOS
@@ -338,7 +336,7 @@ impl Row for Machine {
             "idle" => (self.slots > 0 || self.booked.is_some()) && self.busy == 0,
             NO_DATA => self.state == NO_DATA,
             "cloud" => self.site == "cloud",
-            // A node state (`NotReady`, `quarantined`, `off for CI`, `cordoned`), alone or joined.
+            // A node state (`NotReady`, `quarantined`, `cordoned`), alone or joined.
             _ => self.state.split(", ").any(|p| p == s),
         }
     }

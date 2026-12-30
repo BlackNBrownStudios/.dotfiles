@@ -21,7 +21,7 @@
 
 set -uo pipefail
 
-# --- thresholds (env overrides) --------------------------------------------------------
+# --- thresholds (a := one takes an env override, which the tests set) ------------------
 : "${FLEET_HOLD_LOAD_X:=1.75}"   # 1-min load / cores at or above this -> HOLD (CPU ~0% idle by here)
 : "${FLEET_CLEAR_LOAD_X:=1}"     # below this (and memory below) -> CLEAR
 : "${FLEET_HOLD_MEM_PCT:=10}"    # MemAvailable % below this -> HOLD
@@ -31,25 +31,23 @@ set -uo pipefail
                                  # Provisional: revisit if fleet-thermal pages on a stall HOLD with no swap-in activity.
 : "${FLEET_CLEAR_STALL_PCT:=5}"  # stall under this -> may CLEAR
 # FLEET_HOT_TCTL, Tctl at the throttle point ..., is set in .local/lib/cpu-temp.sh, shared with boot-cause
-: "${FLEET_HOT_LOAD_X:=1.5}"     # ... with load at least this -> HOLD. FLEET_CRIT_TCTL (same file) holds at any load.
+FLEET_HOT_LOAD_X=1.5            # ... with load at least this -> HOLD. FLEET_CRIT_TCTL (same file) holds at any load.
 : "${FLEET_EXTREME_LOAD_X:=3}"   # 5-min load / cores at or above this on a HOLD -> the thermal probe pages urgent: the human
                                  # asked to hear of extreme load (2026-11-19, ar-3424); 2026-10-23 sat at 4x. The 5-min
                                  # average is the "stays extreme" part: a mid-trip rise pages at once, with no confirm.
 # roots whose subtree sum alone never earns a row (comm of tmux's server is "tmux:")
 : "${FLEET_ROW_TREE_SKIP:=systemd init tmux: kthreadd}"
-: "${FLEET_ROW_CPU:=50}"         # a process at or above this %CPU gets a row
-: "${FLEET_BLOCKED_MIN_AGE:=300}" # a process this old (s) with a thread in D state gets a blocked row
-: "${FLEET_GH_LOW:=1000}"        # GitHub REST calls left under this, with over 20 min to the reset -> LOW
-                                 # (2026-10-29 the fleet spent all 5,000 and every gh call failed 40 min)
+FLEET_ROW_CPU=50                 # a process at or above this %CPU gets a row
+FLEET_BLOCKED_MIN_AGE=300        # a process this old (s) with a thread in D state gets a blocked row
 : "${FLEET_GH_PROBE_REPO:=BlackNBrownStudios/.dotfiles}" # any repo the token reads: both buckets are per user
-: "${GH_CALLERS_WINDOW_S:=600}"  # gh_callers counts the call log over this many seconds
+GH_CALLERS_WINDOW_S=600          # gh_callers counts the call log over this many seconds
 : "${FLEET_GH_PROBE_TTL_S:=300}" # the actions/workflows reading is reused this long: fleet-dispatch asks every pass and each ask spent one of that bucket's calls (172 REST an hour, 2026-11-13)
-: "${FLEET_HOST_BUSY_MAX:=90}"  # a host whose CPU busy share (cc:host_cpu_busy_ratio) is at or over this % reads OVER:
+FLEET_HOST_BUSY_MAX=90           # limit(load): a host whose CPU busy share (cc:host_cpu_busy_ratio) is at or over this % reads OVER:
                                  # agent work is capped at 87.5% of each agent host (home-config agent-host-budget,
                                  # the human 2026-11-18), so a host past it has work outside its cap. A CI-only
                                  # host is never judged by it (busy_line, ar-8355).
                                  # Provisional: revisit if a capped host reads OVER with every unit inside its cap.
-: "${FLEET_RUN_UNITS_FRESH_MIN:=45}" # a headroom.json (the last dispatch pass's) older than this is no reading; fleet-dispatch's own freshness check on it is HEADROOM's -mmin
+FLEET_RUN_UNITS_FRESH_MIN=45         # a headroom.json (the last dispatch pass's) older than this is no reading; fleet-dispatch's own freshness check on it is HEADROOM's -mmin
 PSI_MEM="${FLEET_PSI_MEM:-/proc/pressure/memory}"
 LOADAVG="${FLEET_LOADAVG:-/proc/loadavg}"
 _fa_lib="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib"
@@ -69,6 +67,8 @@ _fa_lib="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib"
 . "$_fa_lib/cpu-temp.sh"            # read_tctl
 # shellcheck source=../lib/agent-units.sh
 . "$_fa_lib/agent-units.sh"         # AGENT_PANE_SCOPES, for CAP_PROBE
+# shellcheck source=../lib/gh-budget.sh
+. "$_fa_lib/gh-budget.sh"           # GH_BUDGET_RESERVE, the gh wrapper's reserve
 WATCH_TRIP_FILE="${SENTINEL_STATE:-$HOME/.local/state/watch-companion}/fleet-thermal.state"
 
 # fleet_verdict <load1> <cores> <tctl|-> <mem_avail_pct> <held 0|1> [<mem_stall_pct>] -> "VERDICT reason"
@@ -80,7 +80,7 @@ fleet_verdict() {
       -v ht="$FLEET_HOT_TCTL" -v htx="$FLEET_HOT_LOAD_X" -v ct="$FLEET_CRIT_TCTL" 'BEGIN {
     x = (c > 0) ? l / c : 0
     hot = (t != "-" && t + 0 >= ht && x >= htx)
-    # fleet-dispatch assess_why matches "HOLD tctl ... critical" to name the temperature in its hold: keep the wording.
+    # fleet-dispatch (fleet src/dispatch/load.rs assess_why) matches "HOLD tctl ... critical" to name the temperature in its hold: keep the wording.
     if (t != "-" && t + 0 >= ct) { printf "HOLD tctl %s C >= %s C critical\n", t, ct; exit }
     if (x >= hx)  { printf "HOLD load %.1fx cores >= %sx\n", x, hx; exit }
     if (m < hm)   { printf "HOLD memory %d%% free < %d%%\n", m, hm; exit }
@@ -601,8 +601,8 @@ agent_count() {
 # live Claude session count, hand starts included, and its size the one the lease holder's last pass measured for it
 # (headroom.json `hosts`, its sessions plus the ones its memory and pace hold), none when that is unread or stale. The
 # lease holder (fleet-lease held) is in the roster too (every lease peer is) but no worker while it holds: its units
-# (the runner's own sessions only) and its size (units_max, its live units plus the ones its memory and the pace target
-# leave, or max_live from an older pass) are the last pass's headroom.json, so they lag a pass behind a worker's live
+# (the runner's own sessions only) and its size (units_max, its live units plus the ones its memory
+# holds) are the last pass's headroom.json, so they lag a pass behind a worker's live
 # count. The lease decides, not the file: store-sync gives every peer the holder's fresh copy. Nothing, so no series, on
 # a machine that is neither, or when that file is older than FLEET_RUN_UNITS_FRESH_MIN or lacks the two numbers: a
 # missing reading must not publish as 0 units, or as "null".
@@ -613,7 +613,7 @@ run_units() {
   if ! fleet-lease held >/dev/null 2>&1 && fleet_host "$FLEET_HOST" >/dev/null; then
     echo "$1 $([ -z "$fresh" ] || jq -r --arg h "$FLEET_HOST" '.hosts[$h]? | numbers' "$hr" 2>/dev/null)"
   elif [ -n "$fresh" ]; then
-    jq -er '(.units_max // .max_live) as $m | select((.live_runs | type) == "number" and ($m | type) == "number") | "\(.live_runs) \($m)"' "$hr" 2>/dev/null
+    jq -er '.units_max as $m | select((.live_runs | type) == "number" and ($m | type) == "number") | "\(.live_runs) \($m)"' "$hr" 2>/dev/null
   else
     return 1
   fi
@@ -801,7 +801,7 @@ wf_bucket() {
 # 2026-10-29 that one ran out while rate_limit read 2,964 left. rate_limit is free; reading the
 # second bucket's headers costs one of its calls.
 gh_budget() {
-  local rl remaining limit reset wf wf_reset bucket="" line callers
+  local rl remaining limit reset wf wf_reset bucket="" line callers low
   rl="$(timeout 5 gh api rate_limit --jq '.resources.core | "\(.remaining) \(.limit) \(.reset)"' 2>/dev/null)" \
     || { echo "github: rate limit unreadable"; return; }
   read -r remaining limit reset <<<"$rl"
@@ -810,7 +810,12 @@ gh_budget() {
     remaining="$wf" reset="$wf_reset" bucket=" (actions/workflows)"
   fi
   line="github: $remaining/$limit REST calls left$bucket, resets $(date -d "@$reset" +%H:%M)"
-  if [ "$remaining" -lt "$FLEET_GH_LOW" ] && [ $(( reset - $(date +%s) )) -gt 1200 ]; then
+  # LOW: under the calls the gh wrapper keeps for gates and merges (GH_BUDGET_RESERVE), with over 20 min to the
+  # reset (2026-10-29 the fleet spent all 5,000 and every gh call failed 40 min).
+  low="$GH_BUDGET_RESERVE"
+  if ! [[ "$low" =~ ^[0-9]+$ ]]; then
+    line="$line, GH_BUDGET_RESERVE not a number so never LOW"
+  elif [ "$remaining" -lt "$low" ] && [ $(( reset - $(date +%s) )) -gt 1200 ]; then
     callers="$(gh_callers)"
     line="$line, LOW${callers:+; last $(( GH_CALLERS_WINDOW_S / 60 )) min on the user token: $callers}"
   fi
@@ -821,3 +826,4 @@ gh_budget() {
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   main "$@"
 fi
+# Rust or bash: Rust: lease election, the dispatch gate verdict, the start-rate mode and typed settings | carried by: outbox: fleet-lease, fleet-assess, machine-mode and settings logic in Rust | system: dispatch

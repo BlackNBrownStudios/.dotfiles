@@ -1,9 +1,9 @@
 //! The two CI acts the shepherd takes itself: ending a ghost run (queued with no job, which nothing
 //! else ever finishes) and cancelling a failing sweep run that starves a runner pool.
 
-use super::due::epoch_of;
 use super::rows::{s, tostring};
 use super::{ledger, sys, Ctx};
+use crate::clock::epoch_of;
 use crate::ere::Ere;
 use crate::json::{group_by, Value};
 
@@ -23,7 +23,7 @@ fn ghost_candidates(ctx: &Ctx) -> Result<Vec<(String, String)>, ()> {
         "github_actions_job_waiting{{stuck=\"true\",forge=\"github\"}} >= {}",
         ctx.ghost_age_h * 3600
     );
-    let json = sys::prom_q(&q).map_err(|_| ())?;
+    let json = agent_core::prom::q(&q, None).map_err(|_| ())?;
     let re = Ere::new(RUN_URL);
     let doc = crate::json::parse(&json).unwrap_or(Value::Null);
     let mut runs: Vec<(String, String)> = doc
@@ -198,15 +198,15 @@ fn ghost_log(
 }
 
 /// `fleet-shepherd ghost-runs`: judge each ghost run once a GHOST_AGE_H, and end it when the
-/// setting runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL is 1 (a dry run logs what it would do). The
-/// setting is the switch's one home, so a hand run reads what the timer run reads. GitHub's last
+/// shepherd conf's FLEET_SHEPHERD_GHOST_CANCEL is 1 (a dry run logs what it would do). The
+/// conf line is the switch's one home, so a hand run reads what the timer run reads. GitHub's last
 /// refusal goes in the ledger, the verdict line and the first log line, so a run that keeps failing
 /// names its cause: 822 cancel-failed lines on 16 runs carried none (ar-244).
 pub fn ghost_runs(ctx: &Ctx) -> i32 {
     if let Err(e) = ledger::mkdir_ledger(ctx) {
         return ledger::die(&e);
     }
-    let live = ghost_switch(ctx);
+    let live = ghost_switch();
     let Ok(cand) = ghost_candidates(ctx) else {
         println!("ghost-runs: the runner exporter is unreadable, so no run was judged");
         return 1;
@@ -243,24 +243,21 @@ pub fn ghost_runs(ctx: &Ctx) -> i32 {
     0
 }
 
-/// Whether ghost-runs ends runs: the setting runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL, read
-/// through settings.sh; anything but 0 or 1 is a dry run, said once.
-fn ghost_switch(ctx: &Ctx) -> bool {
-    let setting = crate::acct::park::sys::bridge_out(
-        &ctx.lib("settings.sh"),
-        "settings_get",
-        &["runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL"],
-        &[],
-    );
-    match setting.as_deref() {
-        Some("1") => true,
-        Some("0") => false,
-        _ => {
-            println!("ghost-runs: runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL is unreadable (not 0 or 1), so this is a dry run");
-            false
-        }
-    }
+/// Whether ghost-runs ends runs: the FLEET_SHEPHERD_GHOST_CANCEL line of the shepherd's runner conf;
+/// anything but 0 or 1 is a dry run, said once with why.
+fn ghost_switch() -> bool {
+    let why = match agent_core::conf::runner_value("shepherd", GHOST_CANCEL) {
+        Ok(v) if v == "1" => return true,
+        Ok(v) if v == "0" => return false,
+        Ok(v) => format!("{v:?} is not 0 or 1"),
+        Err(e) => e,
+    };
+    println!("ghost-runs: {GHOST_CANCEL} in the shepherd's conf is unreadable ({why}), so this is a dry run");
+    false
 }
+
+/// The ghost-runs cancel switch's line in the shepherd's runner conf.
+const GHOST_CANCEL: &str = "FLEET_SHEPHERD_GHOST_CANCEL";
 
 /// A judged run's verdict: the log line when it is news, the ledger's ghost-runs.tsv row and the
 /// stdout line, each carrying GitHub's refusal when it refused.
@@ -298,7 +295,7 @@ fn sweep_holder(pool: &str) -> Result<Option<Holder>, ()> {
     let q = format!(
         "github_runner_state{{state=\"running\"}} and on (name) label_replace(ci_runner_job{{kind=\"{pool}\"}}, \"name\", \"$1\", \"runner\", \"(.+)\")"
     );
-    let json = sys::prom_q(&q).map_err(|_| ())?;
+    let json = agent_core::prom::q(&q, None).map_err(|_| ())?;
     let doc = crate::json::parse(&json).ok_or(())?;
     let Value::Arr(result) = doc.at("data").at("result") else {
         return Err(());
@@ -385,14 +382,10 @@ pub fn sweep_cancel(ctx: &Ctx, fact: &str) -> i32 {
         return say(format!("sweep-cancel: gh run cancel {id} -R {slug} failed"));
     }
     let url = format!("https://github.com/{slug}/actions/runs/{id}");
-    sys::quiet(sys::cmd(&[
-        "fleet-bench",
-        "respond",
-        fact,
-        "shepherd",
-        "cancelled",
-        &url,
-    ]));
+    // The run is cancelled either way, so a lost response does not fail the verb.
+    if let Err(e) = crate::bench_store::respond(fact, "shepherd", "cancelled", &url) {
+        eprintln!("fleet-shepherd: sweep-cancel: its response was not recorded: {e}");
+    }
     ledger::note(ctx, &format!("cancelled sweep run {id} ({branch}): it held {held} of {busy} {pool} runners and {tally}"));
     println!("cancelled {url}: held {held} of {busy} {pool} runners, {tally}");
     println!("tell the session on {branch}: its sweep run {id} was cancelled because it held pool {pool} with {failed} of {finished} jobs failed; fix the failure before rerunning it");

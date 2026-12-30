@@ -3,6 +3,7 @@
 //! in gh's shape. The token goes to curl on its stdin (`-K -`), never in an argument or the
 //! environment, so `ps` never shows it.
 
+use crate::truthy;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
@@ -116,11 +117,6 @@ impl Net for Curl {
     }
 }
 
-fn trim_newlines(b: &[u8]) -> &[u8] {
-    let end = b.iter().rposition(|&c| c != b'\n').map_or(0, |i| i + 1);
-    &b[..end]
-}
-
 /// May the token go to `repo`'s host, and which token: `have` (a token the caller already read)
 /// when it is not empty, else what `bin` (forgejo-token) prints, asked with
 /// `rbw` and `entry` as its rbw seams. rc 2: the host is not listed, nothing is read. rc 1: no
@@ -143,11 +139,7 @@ pub fn auth(
     if !have.is_empty() {
         return Ok(have.to_string());
     }
-    let runnable = std::fs::metadata(bin).is_ok_and(|m| {
-        use std::os::unix::fs::PermissionsExt;
-        m.is_file() && m.permissions().mode() & 0o111 != 0
-    });
-    if !runnable {
+    if !crate::paths::executable(bin) {
         return Err(Fail::new(
             1,
             format!("no token: {} is missing, {repo} unread", bin.display()),
@@ -163,7 +155,7 @@ pub fn auth(
         Ok(o) => {
             let mut all = o.stdout;
             all.extend_from_slice(&o.stderr);
-            let said = String::from_utf8_lossy(trim_newlines(&all)).into_owned();
+            let said = String::from_utf8_lossy(crate::trim_newlines(&all)).into_owned();
             (o.status.success(), said)
         }
         Err(e) => (false, format!("{}: {e}", bin.display())),
@@ -178,7 +170,7 @@ pub fn auth(
 /// The proxy's refusal: curl's HTTP-error exit with the bare body `Forbidden`. Forgejo's own errors
 /// are JSON, so this one never reached it.
 fn refused(r: &Reply) -> bool {
-    r.rc == 22 && trim_newlines(&r.body) == b"Forbidden"
+    r.rc == 22 && crate::trim_newlines(&r.body) == b"Forbidden"
 }
 
 /// An API client for one token.
@@ -192,7 +184,7 @@ pub struct Client<N: Net> {
 }
 
 /// `SO_FORGEJO_GATE_TRIES`, else [`GATE_TRIES`] (also for a value that is not a count of 1 or more).
-/// A caller that must not wait sets it to 1: agent-land's mirror_sync and fleet-dispatch's bot_grants.
+/// A caller that must not wait sets it to 1: agent-land's mirror_sync and fleet-dispatch's grant probe (grants.rs).
 pub fn gate_tries_from_env() -> u32 {
     std::env::var("SO_FORGEJO_GATE_TRIES")
         .ok()
@@ -269,20 +261,7 @@ impl<N: Net> Client<N> {
         let mut all = Vec::new();
         let mut page = 1;
         while max.is_none_or(|m| page <= m) {
-            let r = self.get(repo, &format!("{path}{sep}limit={PAGE}&page={page}"), &[]);
-            let err = String::from_utf8_lossy(&r.err).into_owned();
-            if r.rc != 0 {
-                return Err(Fail::new(1, err));
-            }
-            let Ok(Value::Array(got)) = serde_json::from_slice::<Value>(&r.body) else {
-                return Err(Fail::new(
-                    1,
-                    format!(
-                        "{err}{}: page {page} of {path} is not a JSON array\n",
-                        repo_host(repo)
-                    ),
-                ));
-            };
+            let got = self.list(repo, &format!("{path}{sep}limit={PAGE}&page={page}"))?;
             let full = got.len() >= PAGE;
             all.extend(got);
             if !full {
@@ -291,6 +270,22 @@ impl<N: Net> Client<N> {
             page += 1;
         }
         Ok(all)
+    }
+
+    /// One read of `path` that answers a JSON array; a failed read, or one that is not an array, fails.
+    pub fn list(&mut self, repo: &str, path: &str) -> Result<Vec<Value>, Fail> {
+        let r = self.get(repo, path, &[]);
+        let err = String::from_utf8_lossy(&r.err).into_owned();
+        if r.rc != 0 {
+            return Err(Fail::new(1, err));
+        }
+        match serde_json::from_slice::<Value>(&r.body) {
+            Ok(Value::Array(got)) => Ok(got),
+            _ => Err(Fail::new(
+                1,
+                format!("{err}{}: {path} is not a JSON array\n", repo_host(repo)),
+            )),
+        }
     }
 
     /// One PR in gh's `pr view --json` shape ([`Pr`]). rc 3 when the forge says it does not
@@ -321,6 +316,55 @@ impl<N: Net> Client<N> {
         Ok((Pr::from_api(&v), err))
     }
 
+    /// Every path PR `n` changes, a rename's old path after its new one.
+    pub fn pr_files(&mut self, repo: &str, n: &str) -> Result<Vec<String>, Fail> {
+        Ok(self
+            .pr_file_lines(repo, n)?
+            .into_iter()
+            .map(|(_, p)| p)
+            .collect())
+    }
+
+    /// Every path PR `n` changes with the lines its change adds and deletes (a rename's old path
+    /// after its new one, with the same count; None when the forge sends no count). A file with no
+    /// name fails the read: a caller locks or gates on the list, so a short one must not read as whole.
+    pub fn pr_file_lines(
+        &mut self,
+        repo: &str,
+        n: &str,
+    ) -> Result<Vec<(Option<u64>, String)>, Fail> {
+        let path = format!("pulls/{n}/files");
+        let mut out = Vec::new();
+        for f in self.pages(repo, &path, None)? {
+            let name = |k: &str| {
+                let v = f.get(k).and_then(Value::as_str);
+                v.filter(|s| !s.is_empty()).map(String::from)
+            };
+            let Some(new) = name("filename") else {
+                let host = repo_host(repo);
+                return Err(Fail::new(
+                    1,
+                    format!("{host}: {path} has a file with no name\n"),
+                ));
+            };
+            let count = |k: &str| f.get(k).and_then(Value::as_u64);
+            let lines = count("additions")
+                .zip(count("deletions"))
+                .map(|(a, d)| a + d);
+            out.push((lines, new));
+            out.extend(name("previous_filename").map(|old| (lines, old)));
+        }
+        Ok(out)
+    }
+
+    /// Every comment on PR `n`, oldest first ([`Comment`]), in one read: Forgejo's issue comment list
+    /// takes no page or limit (only since and before, 15.0.11) and answers every comment, so a paged
+    /// read of a PR with 50 or more would see a full page each time and never end.
+    pub fn comments(&mut self, repo: &str, n: &str) -> Result<Vec<Comment>, Fail> {
+        let all = self.list(repo, &format!("issues/{n}/comments"))?;
+        Ok(all.iter().map(Comment::from_api).collect())
+    }
+
     /// Every commit status on `sha`, all pages.
     pub fn statuses(&mut self, repo: &str, sha: &str) -> Result<Vec<Value>, Fail> {
         self.pages(repo, &format!("commits/{sha}/statuses"), None)
@@ -332,19 +376,18 @@ pub fn json_line(v: &impl Serialize) -> Result<String, Fail> {
     serde_json::to_string(v).map_err(|e| Fail::new(1, format!("fleet-forge: {e}\n")))
 }
 
-/// jq's truthiness: anything but null, false or missing.
-fn truthy(v: Option<&Value>) -> bool {
-    !matches!(v, None | Some(Value::Null) | Some(Value::Bool(false)))
-}
-
 fn field(v: &Value, k: &str) -> Value {
     v.get(k).cloned().unwrap_or(Value::Null)
 }
 
 /// A Forgejo PR in the JSON shape gh's PR view prints for state, headRefName, headRefOid, body,
-/// createdAt, mergedAt, additions, deletions and mergeCommit (so_pr_view's Forgejo side). headRefName is `#N`, the branch the run ledger files a Forgejo
-/// PR's runs under (schedules-sync forgejo_rows): the API's head.ref reads refs/pull/N/head once
-/// the branch is deleted.
+/// createdAt, mergedAt, closedAt, additions, deletions, changedFiles, mergeCommit, baseRefName, url,
+/// isCrossRepository, mergeable and labels: so_pr_view's Forgejo side (fleet-forge pr) and
+/// agent-land's pr-view (fleet land/pr.rs), the one copy of that shape. headRefName is `#N`, the
+/// branch the run ledger files a Forgejo PR's runs under (schedules-sync forgejo_rows): the API's
+/// head.ref reads refs/pull/N/head once the branch is deleted. `with_branch` gives the branch itself.
+/// A body Forgejo sends as null is "" and an unmerged PR's mergeCommit null, as gh prints them.
+/// mergeable false is UNKNOWN, never CONFLICTING: Forgejo reads false while it still checks a head.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pr {
@@ -354,14 +397,29 @@ pub struct Pr {
     pub body: Value,
     pub created_at: Value,
     pub merged_at: Value,
+    pub closed_at: Value,
     pub additions: Value,
     pub deletions: Value,
+    pub changed_files: Value,
     pub merge_commit: Option<Oid>,
+    pub base_ref_name: Value,
+    pub url: Value,
+    pub is_cross_repository: bool,
+    pub mergeable: &'static str,
+    pub labels: Vec<Label>,
+    /// head.ref, the PR's branch.
+    #[serde(skip)]
+    pub head_branch: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Oid {
     pub oid: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Label {
+    pub name: Value,
 }
 
 impl Pr {
@@ -379,24 +437,84 @@ impl Pr {
             _ => "null".to_string(),
         };
         let sha = v.get("merge_commit_sha");
+        let side = |s: &str| v.get(s).unwrap_or(&Value::Null);
+        let full = |s: &str| {
+            side(s)
+                .get("repo")
+                .map_or(Value::Null, |r| field(r, "full_name"))
+        };
+        let labels = v.get("labels").and_then(Value::as_array);
         Pr {
             state,
             head_ref_name: format!("#{number}"),
-            head_ref_oid: v.get("head").map_or(Value::Null, |h| field(h, "sha")),
-            body: field(v, "body"),
+            head_ref_oid: field(side("head"), "sha"),
+            body: match field(v, "body") {
+                Value::Null => Value::String(String::new()),
+                b => b,
+            },
             created_at: field(v, "created_at"),
             merged_at: field(v, "merged_at"),
+            closed_at: field(v, "closed_at"),
             additions: field(v, "additions"),
             deletions: field(v, "deletions"),
+            changed_files: field(v, "changed_files"),
             merge_commit: truthy(sha).then(|| Oid {
                 oid: sha.cloned().unwrap_or(Value::Null),
             }),
+            base_ref_name: field(side("base"), "ref"),
+            url: field(v, "html_url"),
+            is_cross_repository: full("head") != full("base"),
+            mergeable: if truthy(v.get("mergeable")) {
+                "MERGEABLE"
+            } else {
+                "UNKNOWN"
+            },
+            labels: labels.map_or_else(Vec::new, |ls| {
+                ls.iter()
+                    .map(|l| Label {
+                        name: field(l, "name"),
+                    })
+                    .collect()
+            }),
+            head_branch: side("head")
+                .get("ref")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        }
+    }
+
+    /// The PR with headRefName its branch, as gh's own reads it, for a caller that checks the branch
+    /// out or fetches it (agent-land), where the run ledger's `#N` names no branch.
+    pub fn with_branch(mut self) -> Pr {
+        self.head_ref_name = std::mem::take(&mut self.head_branch);
+        self
+    }
+}
+
+/// One PR comment in the shape gh's `pr view --json comments` gives the fields fleet-dispatch's
+/// adopt_close_decision reads: body ("" for a null one, as gh prints it) and createdAt.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Comment {
+    pub body: Value,
+    pub created_at: Value,
+}
+
+impl Comment {
+    pub fn from_api(v: &Value) -> Comment {
+        Comment {
+            body: match field(v, "body") {
+                Value::Null => Value::String(String::new()),
+                b => b,
+            },
+            created_at: field(v, "created_at"),
         }
     }
 }
 
-/// One entry of gh's statusCheckRollup, so pr-ci.sh's CI_JQ reads it unchanged. It keeps its
-/// context too, so CI_JQ drops agent-land's REVIEW_CONTEXT verdict here as it does on GitHub.
+/// One entry of gh's statusCheckRollup, so fleet's pr_ci.rs reads it unchanged. It keeps its
+/// context too, so that drops agent-land's REVIEW_CONTEXT verdict here as it does on GitHub.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Check {
     pub state: String,
@@ -465,7 +583,7 @@ fn jq_cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
 /// A commit's statuses as gh's statusCheckRollup. A Forgejo status is pending, success, warning,
 /// error or failure, and warning is a pass (Forgejo's own combined state does not fail on it).
 /// Of each context and Actions run (a status with no run is one per context) it keeps the newest
-/// post, the highest id; pr-ci.sh's CI_JQ then keeps only each context's newest run. The combined
+/// post, the highest id; pr_ci.rs then keeps only each context's newest run. The combined
 /// commits/SHA/status keeps whichever post came last, so on home-config PR #1521 (head 1fbd16c8)
 /// run 5863 re-posted its red zomboid-scripts at 13:18:59, after run 5864's green at 13:14:08, and
 /// agent-land refused a head whose newer run was green (2026-11-25, ar-5884). The order is jq's
@@ -666,6 +784,33 @@ mod tests {
     }
 
     #[test]
+    fn pr_files_lists_both_paths_of_a_rename_and_every_page() {
+        let full = serde_json::to_string(&vec![json!({"filename": "a"}); PAGE]).unwrap();
+        let last =
+            r#"[{"filename":"b","previous_filename":"c"},{"filename":"d","previous_filename":""}]"#;
+        let mut c = client(vec![reply(0, &full, ""), reply(0, last, "")]);
+        let files = c.pr_files(REPO, "7").unwrap();
+        assert_eq!(files.len(), PAGE + 3);
+        assert_eq!(files[PAGE..], ["b", "c", "d"]);
+        let url = c.net.calls[0].0.last().unwrap();
+        assert!(url.ends_with("/pulls/7/files?limit=50&page=1"), "{url}");
+        // NEGATIVE CONTROL: a file with no name fails the read, never a short list
+        let mut c = client(vec![reply(0, r#"[{"filename":"a"},{}]"#, "")]);
+        let err = c.pr_files(REPO, "7").unwrap_err().err;
+        assert!(err.contains("a file with no name"), "{err}");
+    }
+
+    #[test]
+    fn pr_file_lines_counts_what_each_change_adds_and_deletes() {
+        let page = r#"[{"filename":"a","additions":1,"deletions":0},{"filename":"b","previous_filename":"c","additions":3,"deletions":4},{"filename":"d"}]"#;
+        let mut c = client(vec![reply(0, page, "")]);
+        let files = c.pr_file_lines(REPO, "7").unwrap();
+        let want: [(Option<u64>, &str); 4] =
+            [(Some(1), "a"), (Some(7), "b"), (Some(7), "c"), (None, "d")];
+        assert_eq!(files, want.map(|(n, p)| (n, p.to_string())));
+    }
+
+    #[test]
     fn a_failed_or_non_array_page_fails_the_read() {
         let mut c = client(vec![reply(7, "", "curl: (7) refused\n")]);
         assert_eq!(
@@ -675,7 +820,7 @@ mod tests {
         let mut c = client(vec![reply(0, r#"{"message":"x"}"#, "")]);
         let f = c.pages(REPO, "pulls", None).unwrap_err();
         assert!(
-            f.err.contains("page 1 of pulls is not a JSON array"),
+            f.err.contains("pulls?limit=50&page=1 is not a JSON array"),
             "{}",
             f.err
         );
@@ -684,18 +829,89 @@ mod tests {
     #[test]
     fn a_pr_reads_in_ghs_shape() {
         let api = json!({"number": 12, "merged": true, "state": "closed", "head": {"sha": "abc", "ref": "refs/pull/12/head"},
-            "body": "b", "created_at": "c", "merged_at": "m", "additions": 3, "deletions": 4, "merge_commit_sha": "def"});
+            "body": "b", "created_at": "c", "merged_at": "m", "closed_at": "z", "additions": 3, "deletions": 4, "changed_files": 2, "merge_commit_sha": "def"});
         let mut c = client(vec![reply(0, &api.to_string(), "")]);
         let (pr, _) = c.pr(REPO, "12").unwrap();
         assert_eq!(
             serde_json::to_string(&pr).unwrap(),
-            r##"{"state":"MERGED","headRefName":"#12","headRefOid":"abc","body":"b","createdAt":"c","mergedAt":"m","additions":3,"deletions":4,"mergeCommit":{"oid":"def"}}"##
+            r##"{"state":"MERGED","headRefName":"#12","headRefOid":"abc","body":"b","createdAt":"c","mergedAt":"m","closedAt":"z","additions":3,"deletions":4,"changedFiles":2,"mergeCommit":{"oid":"def"},"baseRefName":null,"url":null,"isCrossRepository":false,"mergeable":"UNKNOWN","labels":[]}"##
         );
         let open = Pr::from_api(
             &json!({"number": 1, "merged": false, "state": "open", "merge_commit_sha": null}),
         );
         assert_eq!((open.state, open.merge_commit), ("OPEN", None));
         assert_eq!(Pr::from_api(&json!({"state": "closed"})).state, "CLOSED");
+    }
+
+    #[test]
+    fn a_pr_reads_agent_lands_fields_and_its_branch() {
+        // The fields agent-land's pr-view reads (land/pr.rs), from the API shape: a fork's PR, open,
+        // a null body, Forgejo still checking the head.
+        let api = json!({"number": 7, "merged": false, "state": "open", "html_url": "u", "body": null,
+            "base": {"ref": "main", "repo": {"full_name": "o/r"}},
+            "head": {"sha": "abc", "ref": "fix-x", "repo": {"full_name": "f/r"}},
+            "mergeable": false, "created_at": "t", "merged_at": null, "merge_commit_sha": null,
+            "labels": [{"name": "x", "id": 1}]});
+        let pr = Pr::from_api(&api);
+        assert_eq!(pr.head_ref_name, "#7", "fleet-forge keeps the ledger's #N");
+        assert_eq!(
+            serde_json::to_string(&pr.with_branch()).unwrap(),
+            r#"{"state":"OPEN","headRefName":"fix-x","headRefOid":"abc","body":"","createdAt":"t","mergedAt":null,"closedAt":null,"additions":null,"deletions":null,"changedFiles":null,"mergeCommit":null,"baseRefName":"main","url":"u","isCrossRepository":true,"mergeable":"UNKNOWN","labels":[{"name":"x"}]}"#
+        );
+        let same = Pr::from_api(
+            &json!({"merged": true, "mergeable": true, "merge_commit_sha": "m",
+            "base": {"repo": {"full_name": "o/r"}}, "head": {"repo": {"full_name": "o/r"}}}),
+        );
+        assert_eq!(
+            (same.state, same.mergeable, same.is_cross_repository),
+            ("MERGED", "MERGEABLE", false)
+        );
+        // NEGATIVE CONTROL: no head at all is no branch, and no repos read as the same repo
+        let bare = Pr::from_api(&json!({"state": "closed"})).with_branch();
+        assert_eq!(
+            (bare.head_ref_name.as_str(), bare.is_cross_repository),
+            ("", false)
+        );
+    }
+
+    #[test]
+    fn comments_read_the_whole_list_in_one_call_in_ghs_shape() {
+        // ar-10706: adopt_close_decision finds the close comment by body and createdAt. Forgejo answers
+        // every comment at once, so a list longer than PAGE is still one call with no page in its URL.
+        let mut api: Vec<Value> = (0..PAGE + 10)
+            .map(|i| json!({"id": i, "body": "x", "created_at": "t", "user": {"login": "u"}}))
+            .collect();
+        api.push(
+            json!({"id": 99, "body": "Superseded by #3608.", "created_at": "2026-11-28T14:25:04Z"}),
+        );
+        api.push(json!({"id": 100, "body": null, "created_at": "2026-11-28T14:25:09Z"}));
+        let body = Value::Array(api).to_string();
+        let mut c = client(vec![reply(0, &body, ""), reply(0, &body, "")]);
+        let got = c.comments(REPO, "12").unwrap();
+        assert_eq!(got.len(), PAGE + 12);
+        assert_eq!(
+            serde_json::to_string(&got[PAGE + 10..]).unwrap(),
+            r#"[{"body":"Superseded by #3608.","createdAt":"2026-11-28T14:25:04Z"},{"body":"","createdAt":"2026-11-28T14:25:09Z"}]"#
+        );
+        assert_eq!(
+            c.net.calls.len(),
+            1,
+            "a full list is no reason to read a page 2"
+        );
+        assert!(c.net.calls[0]
+            .0
+            .last()
+            .unwrap()
+            .ends_with("/issues/12/comments"));
+        // NEGATIVE CONTROL: a failed read, or one that is no array, fails, never a short list
+        let mut bad = client(vec![reply(22, "", "curl: (22) 500\n")]);
+        assert_eq!(bad.comments(REPO, "12").unwrap_err().rc, 1);
+        let mut odd = client(vec![reply(0, r#"{"message":"x"}"#, "")]);
+        assert!(odd
+            .comments(REPO, "12")
+            .unwrap_err()
+            .err
+            .contains("is not a JSON array"));
     }
 
     #[test]
@@ -782,6 +998,25 @@ mod tests {
         );
         // NEGATIVE CONTROL: a status with no status field fails, as jq's ascii_upcase does
         assert!(checks(&[json!({"id": 1, "context": "x"})]).is_err());
+    }
+
+    /// A status with no Actions run (another CI posting each build at its own URL) is one per context: its newest post
+    /// is its state (agent_land_forgejo.bats).
+    #[test]
+    fn a_status_with_no_actions_run_counts_only_its_newest_post_whatever_its_url() {
+        let all = vec![
+            json!({"id": 1, "status": "failure", "context": "ci/build", "target_url": "https://ci.example/builds/10"}),
+            json!({"id": 2, "status": "success", "context": "ci/build", "target_url": "https://ci.example/builds/11"}),
+        ];
+        let got = checks(&all).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].state, "SUCCESS");
+        // NEGATIVE CONTROL: two Actions runs of one context are two rows, for pr_ci.rs to pick the newest run
+        let runs = vec![
+            json!({"id": 1, "status": "failure", "context": "c", "target_url": "/o/r/actions/runs/10/jobs/0"}),
+            json!({"id": 2, "status": "success", "context": "c", "target_url": "/o/r/actions/runs/11/jobs/0"}),
+        ];
+        assert_eq!(checks(&runs).unwrap().len(), 2);
     }
 
     #[test]

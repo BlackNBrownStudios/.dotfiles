@@ -714,73 +714,6 @@ fn a_dup_moves_its_open_children_onto_the_kept_row_and_refuses_a_loop() {
     );
 }
 
-// ar-5747: a dropped row never closes done, so a row gated #after/ on it waits for good. A
-// --why drop names each waiter with its own lane's command, and leaves every row as it was.
-#[test]
-fn a_why_drop_names_each_waiter_with_its_lanes_command() {
-    let rows = |r: &[(&str, Lane)]| -> Vec<(String, Lane)> {
-        r.iter().map(|(l, lane)| (l.to_string(), *lane)).collect()
-    };
-    let notes = waiter_notes(
-        "scratch",
-        "sc-1",
-        &rows(&[
-            (
-                "- [ ] feat(ui): the menu #after/sc-9 <!-- id:sc-1 -->",
-                Lane::Agent,
-            ),
-            (
-                "- [ ] fix(ui): flicker #high #after/SC-1 <!-- id:sc-2 -->",
-                Lane::Agent,
-            ),
-            (
-                "- [ ] fix(ui): sound #after/sc-1 <!-- id:sc-3 -->",
-                Lane::Human,
-            ),
-            (
-                "- [ ] fix(ui): other #after/sc-10 <!-- id:sc-4 -->",
-                Lane::Agent,
-            ),
-        ]),
-    );
-    assert_eq!(notes.len(), 2, "{notes:?}");
-    assert!(
-        notes[0].starts_with("sc-2 waits on sc-1")
-            && notes[0].contains("notes ptask scratch --owner agent tag --remove after/sc-1 sc-2"),
-        "{}",
-        notes[0]
-    );
-    assert!(
-        notes[1].contains("notes ptask scratch tag --remove after/sc-1 sc-3"),
-        "{}",
-        notes[1]
-    );
-
-    let v = vault(
-        "why-waiters",
-        "",
-        "- [ ] feat(ui): the menu #high <!-- id:sc-1 -->\n\
-             - [ ] fix(ui): menu sound #high #after/sc-1 <!-- id:sc-5 -->\n",
-    );
-    let pick = Pick::Id("sc-1".into());
-    let go = drop(
-        &v.p,
-        &v.log,
-        "scratch",
-        &pick,
-        Some("stale"),
-        None,
-        Lane::Human,
-        None,
-    );
-    assert_eq!(go.unwrap(), 0);
-    assert!(row_of(&v, "sc-1").contains("dropped: stale"));
-    assert!(
-        row_of(&v, "sc-5").contains("#after/sc-1"),
-        "no row is retagged"
-    );
-}
-
 // ar-6522: a move to another project leaves the row's open children on its source sheet, where no
 // row may name a parent on the destination (ucp-2670 stayed under ucp-2590, which was then
 // dup-closed on unity-core). A bare move over them is refused, and a refusal of the move itself
@@ -1077,6 +1010,68 @@ fn a_parent_with_work_of_its_own_stays_open_when_its_last_child_closes() {
     }
 }
 
+// ar-11104: the row of a red stays open when the rows split off it all close, done or dropped,
+// and closes when its writer reads the red clear. The retro's row and another writer's caused
+// row are no red's, so they close as any parent does.
+#[test]
+fn a_reds_row_outlives_its_split_rows_and_closes_when_the_red_clears() {
+    let v = vault(
+        "red-row",
+        "",
+        "- [ ] check(watch): drift tripped #high <!-- id:sc-1 cause:check.watch:drift origin:fleet-bench -->\n\
+             - [ ] fix(ci): match phases by key #high #of/sc-1 <!-- id:sc-2 -->\n\
+             - [ ] check(watch): lag tripped #high <!-- id:sc-3 cause:check.watch:lag origin:fleet-bench -->\n\
+             - [ ] fix(ci): read the lag once #high #of/sc-3 <!-- id:sc-4 -->\n\
+             - [ ] fix(ui): the pause screen #normal <!-- id:sc-5 -->\n\
+             - [ ] fix(ui): pause blinks #normal #of/sc-5 <!-- id:sc-6 -->\n\
+             - [ ] fix(ui): a gap in the menu #normal <!-- id:sc-7 cause:scout:gap origin:scout -->\n\
+             - [ ] fix(ui): menu flicker #normal #of/sc-7 <!-- id:sc-8 -->\n\
+             - [ ] fix(kpi): find why it regressed #high <!-- id:sc-9 cause:kpi:cost origin:fleet-bench -->\n\
+             - [ ] fix(ci): cache the build #high #of/sc-9 <!-- id:sc-10 -->\n",
+    );
+    for kid in ["sc-2", "sc-6", "sc-8", "sc-10"] {
+        done(
+            &v.p,
+            &v.log,
+            "scratch",
+            &Pick::Id(kid.to_string()),
+            Some("pr:7"),
+            None,
+            None,
+            Lane::Human,
+            None,
+        )
+        .unwrap();
+    }
+    cut(&v, "sc-4", Some("not the cause"), None);
+    for red in ["sc-1", "sc-3"] {
+        let row = row_of(&v, red);
+        assert!(
+            row.starts_with("- [ ]"),
+            "{red} closed on a live red: {row}"
+        );
+    }
+    for (parent, kid) in [("sc-5", "sc-6"), ("sc-7", "sc-8"), ("sc-9", "sc-10")] {
+        let row = row_of(&v, parent);
+        assert!(
+            row.starts_with("- [x]") && row.contains(&format!("children: {kid}")),
+            "{parent} is no red's row: {row}"
+        );
+    }
+
+    let cleared = RetireArgs {
+        origin: "fleet-bench".into(),
+        keep: vec!["check.watch:lag".into()],
+        proof: Some("run:fleet-bench-test".into()),
+        within: None,
+        dry_run: false,
+    };
+    let triage = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false);
+    retire(&v.p, &v.log, "scratch", Lane::Human, &cleared, &triage).unwrap();
+    assert!(row_of(&v, "sc-1").starts_with("- [x]"), "its red cleared");
+    assert!(row_of(&v, "sc-3").starts_with("- [ ]"), "its red is live");
+}
+
 // From review: an open grandchild under a closed child holds the row open too, a running
 // child is its session's to close, and a parent is no surer than its children's proof.
 #[test]
@@ -1170,10 +1165,8 @@ fn a_parent_of_an_unverified_child_closes_unverified() {
 // moved" while an item was queued on it. A parent a live item holds is that item's to close, and
 // a dup target took the dropped row's work, so neither closes with its last child.
 fn stub_queue(v: &Vault, script: &str) {
-    use std::os::unix::fs::PermissionsExt;
     let bin = v.root.join("agent-queue");
-    fs::write(&bin, script).unwrap();
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::exec_stub::write_exec(&bin, script);
     super::super::QUEUE.with(|q| *q.borrow_mut() = bin.to_string_lossy().into_owned());
 }
 

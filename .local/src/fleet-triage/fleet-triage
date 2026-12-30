@@ -1,24 +1,22 @@
 #!/usr/bin/env bash
 # fleet-triage - the acting half of fleet-bench: it files and queues, where fleet-bench only counts. It reads
-# the fleet-bench measurements (reds, KPIs, the canary eval set) and acts on them.
+# the fleet-bench measurements (reds, KPIs) and acts on them.
 #
 #   fleet-triage improve [--json] | file <kpi> <text> | claim <kpi> <ar-N|item:slug> | list [--json]
 #                                the KPI furthest past its threshold that no live claim owns (exit 1
-#                                when none, or BENCH_IMPROVE_MAX are live); file adds its row with a
+#                                when none); file adds its row with a
 #                                check and claims it, claim records a row or item that owns it (a
-#                                row may claim each KPI its lever moves; the cap holds pick and file)
+#                                row may claim each KPI its lever moves)
 #   fleet-triage retro            a verdict on each claim whose PR landed BENCH_EFFECT_DAYS ago (a
 #                                regression files a find-the-cause row), and one agent-board row per lesson
 #                                that recurred in BENCH_GUARD_RECUR sessions or that dream found
-#                                again in BENCH_GUARD_SEEN sweeps (a guard row), and
-#                                retires earlier weeks' queued canaries and queues the week's canary run: the claude lane, then each lane in
-#                                BENCH_CANARY_LANES whose source has room
+#                                again in BENCH_GUARD_SEEN sweeps (a guard row)
 #   fleet-triage triage [--dry-run|--causes|--coverage|--route <key>...|--backs <cause> <epoch> [<watch>]]
 #                                one agent-board row per FAILED or STALLED scheduled runner, failed
 #                                user unit, Sentinel watch tripped past TRIAGE_WATCH_AFTER, runner
 #                                stderr error signature recurring in BENCH_GUARD_RECUR runs and
 #                                cc:red_now item nothing here reads, plus one per red that started
-#                                within HOLD_HOURS after a cleanup merge; TRIAGE_ROUTES decides where
+#                                within 24h after a cleanup merge; TRIAGE_ROUTES decides where
 #                                each one goes, and an agent route or any watch route but a human's
 #                                queues a red fix. Rows of one cause are one row (a runner's failed unit
 #                                and a liveness hold's watch trip are symptom lines on it); --dry-run
@@ -28,15 +26,12 @@
 #                                tags it files the fix with and its key (fix-red step 5 tags a fix
 #                                queued by hand with them); --coverage lists each standing watch,
 #                                runner and the hold row no line resolves, each owned:<row> route
-#                                whose row is not open, and each runner whose SKILL names nothing; --backs prints a
+#                                whose row is not open, each watch on a `pass` route below high (its row
+#                                never passes the intake gate), and each runner whose SKILL names nothing; --backs prints a
 #                                cause's closes in TRIAGE_FIX_DAYS before <epoch> (slug, PR or -,
 #                                finished), the earlier closes a cause item's brief lists, then
 #                                the watch's probe output file when given its watch; given an
 #                                alert key, the closes of that alert on every host
-#   fleet-triage canary queue [--harness h [--model m [--effort e]] [--context full|domain|minimal]] [--max N] [--task id[,id]] [--pts n[,n]] | retire
-#                                queue adds one canary item per task a week (retro runs it), retire cancels an earlier week's queued ones;
-#                                --max (dispatch's top-up) also queues the context ablation's due cells (canary-ablation, scored by fleet-bench canary ablate);
-#                                the rest of the canary set (list, verify, score, release, matrix) is fleet-bench canary
 # State, config and the counting are fleet-bench's: this tool sources its entry, so every BENCH_* and TRIAGE_* setting reads the same.
 # Formulas, fields and outcomes: the fleet-bench skill.
 
@@ -53,8 +48,6 @@ TRIAGE_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 # shellcheck source=/dev/null
 . "$TRIAGE_DIR/lib/spent-asks.sh"
 # shellcheck source=/dev/null
-. "$TRIAGE_DIR/lib/canary-queue.sh"
-# shellcheck source=/dev/null
 . "$TRIAGE_DIR/lib/core.sh"
 
 # Sourceable for tests; runs main only when executed.
@@ -62,3 +55,4 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   scratch_open fleet-triage || exit 1   # scratch.sh, sourced with fleet-bench
   triage_main "$@"
 fi
+# Rust or bash: Rust, `src/bench/`: fleet-triage's libs and entry | carried by: hamster P23 | system: telemetry

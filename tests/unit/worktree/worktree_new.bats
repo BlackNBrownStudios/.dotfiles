@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # worktree.sh, cutting a worktree: its name, slot numbering and recycling, the submodule fill and the trunk it is cut from.
 # One of the tests/unit/worktree/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 94 (estimated by test share of the old worktree.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -88,13 +87,13 @@ make_unfillable_submodule() {
   assert_output "2${PANEL_TAB}fresh"
 }
 
-@test "with every slot pinned, the pick exits EX_TEMPFAIL (75), which fleet-dispatch reads as a hold (ar-9531)" {
+@test "slot numbers have no ceiling: with 1 to 99 pinned the pick is 100" {
   make_repo
   rm -f "$NOTES_FIXTURE/tmux.no-session"
   seq -f 'platform-agent-%g' 1 99 > "$NOTES_FIXTURE/tmux.sessions"
   run wt_next_slot platform "$MAIN"
-  assert_equal "$status" 75
-  assert_output --partial 'no free slot'
+  assert_success
+  assert_output "100${PANEL_TAB}fresh"
   # NEGATIVE CONTROL: one slot free again, and the pick takes it.
   seq -f 'platform-agent-%g' 2 99 > "$NOTES_FIXTURE/tmux.sessions"
   run wt_next_slot platform "$MAIN"
@@ -195,6 +194,27 @@ make_unfillable_submodule() {
   assert_success
   assert_output "2${PANEL_TAB}fresh"
   [ ! -s "$SANDBOX/work.log" ] || fail "git work check ran on a live slot: $(cat "$SANDBOX/work.log")"
+}
+
+@test "under the repo lock the pick re-checks only who occupies the listed slots, never their git work (ar-11782)" {
+  # The whole scan ran under the lock: 34s on dotfiles at load 20, and starts queued on the lock
+  # failed past WT_LOCK_WAIT. The list (wt_slot_candidates) is taken before the lock.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-2" -b agent-2 origin/main
+  wt_work_reason() { echo "$1" >>"$SANDBOX/work.log"; }
+  # agent-1's session opened after the list was taken: the pick moves to agent-2.
+  rm -f "$NOTES_FIXTURE/tmux.no-session"
+  printf 'platform-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions"
+  run wt_next_slot platform "$MAIN" $'1\n2'
+  assert_success
+  assert_output "2${PANEL_TAB}recycle"
+  [ ! -s "$SANDBOX/work.log" ] || fail "the git work check ran under the lock: $(cat "$SANDBOX/work.log")"
+  # NEGATIVE CONTROL: with no list given, the pick takes one itself, work check and all.
+  run wt_next_slot platform "$MAIN"
+  assert_success
+  assert_output "2${PANEL_TAB}recycle"
+  [ -s "$SANDBOX/work.log" ] || fail "the scan without a list ran no work check"
 }
 
 @test "a pane on ANOTHER tmux server inside a worktree keeps it from being recycled" {
@@ -358,6 +378,43 @@ make_unfillable_submodule() {
   assert_output 'dirty (1 uncommitted)'
 }
 
+# make_drifted_submodule, with agent-1's submodule cloned but never checked out: its HEAD a
+# commit holding a file (pushed, unless `unpushed`), no index, nothing in it but .git.
+make_unfilled_submodule() {
+  make_drifted_submodule
+  printf 'x\n' >"$WT/sub/f.txt"
+  git -C "$WT/sub" add f.txt
+  git -C "$WT/sub" commit --quiet -m c3
+  [ "${1:-}" = unpushed ] || git -C "$WT/sub" push --quiet origin HEAD:refs/heads/c3
+  rm -f "$(git -C "$WT/sub" rev-parse --path-format=absolute --git-path index)" "$WT/sub/f.txt"
+}
+
+@test "a submodule cloned but never checked out, its HEAD pushed, does not make a worktree dirty" {
+  # ar-12006: a recycle whose fill failed leaves this, and it held trees past 7 days.
+  make_unfilled_submodule
+  run git -C "$WT" status --porcelain=v2
+  assert_output --regexp '^1 \.M SCM\. .* sub$' # the fixture really is in the unfilled state
+  run wt_dirty_count "$WT"
+  assert_output '0'
+  run wt_reap_reason "$WT"
+  assert_success
+}
+
+@test "an unfilled submodule on an UNPUSHED commit still pins the worktree" {
+  make_unfilled_submodule unpushed
+  run wt_reap_reason "$WT"
+  assert_failure
+  assert_output 'dirty (1 uncommitted)'
+}
+
+@test "an untracked file in an unfilled submodule still pins the worktree" {
+  make_unfilled_submodule
+  printf 'wip\n' >"$WT/sub/wip.txt"
+  run wt_reap_reason "$WT"
+  assert_failure
+  assert_output 'dirty (1 uncommitted)'
+}
+
 @test "a worktree whose git status FAILS is held, never recycled or listed reapable" {
   # Refusal first. A canary run on razer-laptop left a submodule .git holding a bare sha, so
   # every status there died; read as zero lines, the tree was idle and dispatch tried to
@@ -392,6 +449,21 @@ make_unfillable_submodule() {
   assert_success
   run git -C "$WT/sub" rev-parse HEAD
   assert_output "$C2"
+  run git -C "$WT" status --porcelain
+  assert_output ''
+}
+
+@test "recycling checks out a submodule cloned but never checked out, though update skips it" {
+  # The trunk records the unfilled module's own HEAD, so `submodule update` has nothing to do.
+  make_unfilled_submodule
+  git -C "$MAIN/sub" fetch --quiet origin c3
+  git -C "$MAIN/sub" checkout --quiet FETCH_HEAD
+  git -C "$MAIN" commit --quiet -am 'sub at c3'
+  git -C "$MAIN" push --quiet origin main
+  git -C "$WT" fetch --quiet origin
+  run wt_recycle "$WT" 1 origin/main
+  assert_success
+  assert [ -f "$WT/sub/f.txt" ]
   run git -C "$WT" status --porcelain
   assert_output ''
 }
@@ -502,7 +574,7 @@ make_unfillable_submodule() {
   git -C "$MAIN" fetch --quiet origin
   tip=$(git -C "$ORIGIN" rev-parse main)
   blob=$(git -C "$ORIGIN" rev-parse main:file.txt)
-  git -C "$MAIN" rev-list --objects --missing=print origin/main | grep -qx "?$blob" || fail "the fixture already holds the new blob"
+  grep -qx "?$blob" <<<"$(git -C "$MAIN" rev-list --objects --missing=print origin/main)" || fail "the fixture already holds the new blob"
   git -C "$MAIN" remote set-url origin gh.invalid:o/repo.git
   export GIT_SSH_COMMAND=false # a broken wiring fails here, never on the network
   github_over_https() {
@@ -559,7 +631,7 @@ STUB
   assert_equal "$(wc -l <"$SANDBOX/fetches")" 1
   # a killed fetch prints nothing of its own, so the cause names the bound
   timeout() { return 124; }
-  run wt_fetch "$MAIN" 7 origin
+  run repo_fetch "$MAIN" 7 origin
   assert_failure
   assert_output 'timed out after 7s'
 }
@@ -576,7 +648,7 @@ STUB
   so_forgejo_git_env() { :; }
   gh_has_token() { true; }
   wt_fetch_pruned "$MAIN"
-  printf '%s\n' "$WT_PRUNED_REPOS" | grep -qxF "$MAIN" || fail "the fetch did not go over the host's credentials"
+  grep -qxF "$MAIN" <<<"$(printf '%s\n' "$WT_PRUNED_REPOS")" || fail "the fetch did not go over the host's credentials"
   # NEGATIVE CONTROL: with no gh token the URL stays on ssh, which refuses, and the warning says why
   unset WT_FETCHED_REPOS WT_PRUNED_REPOS
   gh_has_token() { false; }
@@ -902,18 +974,18 @@ EOF
 }
 
 @test "wt_prepare gives a fresh tree a copy of the main checkout's crate build, so its tracked link into it runs (ar-8514)" {
-  # dotfiles' .local/bin/agent-queue links into the fleet crate's git-ignored target/, so a cut tree's
+  # dotfiles' .local/bin/agent-queue links into the Cargo workspace's git-ignored target/, so a cut tree's
   # link dangled until someone ran cargo there, and local bats iteration on it failed.
   make_repo
-  mkdir -p "$MAIN/.local/bin" "$MAIN/.local/src/c/target/release"
-  ln -s ../src/c/target/release/tool "$MAIN/.local/bin/tool"
-  printf '/target\n' >"$MAIN/.local/src/c/.gitignore"
+  mkdir -p "$MAIN/.local/bin" "$MAIN/.local/src/target/release"
+  ln -s ../src/target/release/tool "$MAIN/.local/bin/tool"
+  printf '/target\n' >"$MAIN/.local/src/.gitignore"
   git -C "$MAIN" add .local
   git -C "$MAIN" commit --quiet -m crate
   git -C "$MAIN" push --quiet origin main
   # build <path> <name> <--version exit>: a front stub that prints its name and answers --version so.
   build() { printf '#!/bin/sh\n[ "$1" = --version ] && exit %s\necho %s\n' "$3" "$2" >"$1" && chmod +x "$1"; }
-  build "$MAIN/.local/src/c/target/release/tool" main-build 0
+  build "$MAIN/.local/src/target/release/tool" main-build 0
   WT="$WT_ROOT/platform-agent-1"
   run wt_prepare "$MAIN" "$WT" 1 fresh
   assert_success
@@ -923,22 +995,22 @@ EOF
   run "$WT/.local/bin/tool"
   assert_output main-build
   # A copy, never a link: the front finds its bash from its own path, so it must sit in the tree.
-  [ -f "$WT/.local/src/c/target/release/tool" ] && [ ! -L "$WT/.local/src/c/target/release/tool" ] || fail "the build is not a copy in the tree"
+  [ -f "$WT/.local/src/target/release/tool" ] && [ ! -L "$WT/.local/src/target/release/tool" ] || fail "the build is not a copy in the tree"
   assert_equal "$(git -C "$WT" status --porcelain)" ""
   # A tree's own build that runs is kept; one whose --version refuses (built against older bash) is replaced.
-  build "$WT/.local/src/c/target/release/tool" own-build 0
+  build "$WT/.local/src/target/release/tool" own-build 0
   run crate_borrow "$MAIN" "$WT"
   assert_success
   run "$WT/.local/bin/tool"
   assert_output own-build
-  build "$WT/.local/src/c/target/release/tool" stale-build 3
+  build "$WT/.local/src/target/release/tool" stale-build 3
   run crate_borrow "$MAIN" "$WT"
   assert_success
   run "$WT/.local/bin/tool"
   assert_output main-build
   # NEGATIVE CONTROL: a main build that does not fit the tree either is copied, named, and fails the call.
-  build "$MAIN/.local/src/c/target/release/tool" skewed-build 3
-  build "$WT/.local/src/c/target/release/tool" stale-build 3
+  build "$MAIN/.local/src/target/release/tool" skewed-build 3
+  build "$WT/.local/src/target/release/tool" stale-build 3
   run crate_borrow "$MAIN" "$WT"
   assert_failure
   assert_output --partial "crate_borrow: tool: the copy's --version refused"

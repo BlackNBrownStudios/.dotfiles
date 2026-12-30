@@ -7,6 +7,7 @@
 
 use super::routes::{cut_comment, is_ifs, is_space, lines_of, manifest_value};
 use crate::ere::Ere;
+use crate::text::cat;
 
 /// A slug in log_norm: a hyphenated word led by letters with a digit in a later part, or of four
 /// parts or more. A date or a number range starts with a digit, so it stays `N-N-N`. The pattern
@@ -20,16 +21,6 @@ const STALE_FACTOR: i64 = 3; // mechanism: the factor watch-companion-loop polls
 /// The interval of a manifest with none, or one the loop's to_secs refuses.
 const DEFAULT_INTERVAL: i64 = 300; // mechanism: watch-companion-loop's to_secs default
 const LEVELS: [&str; 4] = ["low", "normal", "high", "urgent"];
-
-/// `$(cat <path>)`: the file's text less its trailing newlines; `None` when it cannot be read.
-pub fn cat(path: &str) -> Option<String> {
-    let b = std::fs::read(path).ok()?;
-    Some(
-        String::from_utf8_lossy(&b)
-            .trim_end_matches('\n')
-            .to_string(),
-    )
-}
 
 /// The first line's IFS fields, as `read -r a b _ < <path>` splits them; none for no file.
 pub fn read_fields(path: &str) -> Vec<String> {
@@ -112,8 +103,8 @@ pub fn trip_level(manifest: &str, state_dir: &str) -> String {
         _ => base,
     };
     let n = base.strip_suffix(".yaml").unwrap_or(base);
-    let tripped = cat(&format!("{state_dir}/{n}.state")).as_deref() == Some("TRIP");
-    match cat(&format!("{state_dir}/{n}.level")) {
+    let tripped = cat(format!("{state_dir}/{n}.state")).as_deref() == Some("TRIP");
+    match cat(format!("{state_dir}/{n}.level")) {
         Some(l) if tripped && LEVELS.contains(&l.as_str()) => l,
         _ => severity(manifest),
     }
@@ -182,6 +173,15 @@ pub fn is_stage_red(l: &str) -> bool {
     l.strip_prefix("RED")
         .and_then(|r| r.chars().next())
         .is_some_and(is_space)
+}
+
+/// The subject of the first `FAIL <subject>[ (<label>)]: <stages>` line, the line llm-probe prints a
+/// failing route (`FAIL free-step (step-5-preview): chat`), as written: a number in it is part of the
+/// name (`free-llama-3` is not `free-llama-4`). An indented stage line (`  chat    FAIL: ...`) or a
+/// free-text line (`FAIL  jq is not installed`) is not one. None when no line is one.
+pub fn fail_subject(lines: &[String]) -> Option<String> {
+    let re = Ere::new(r"^FAIL ([^[:space:]:]+)( \([^)]*\))?: ");
+    lines.iter().map(|l| re.group(l, 1)).find(|s| !s.is_empty())
 }
 
 /// watch_red_lines: the red lines a watch's evidence (`<name>.out`) names, as written, in order:
@@ -256,13 +256,31 @@ pub fn quarantine_open(quarantine: &str, name: &str, now: i64) -> bool {
         .is_some_and(|u| u.parse::<i128>().is_ok_and(|u| u > i128::from(now)))
 }
 
-/// watch_quarantined: a quarantine holds, open and covering every red line the watch names now
-/// (ar-3916). Past UNTIL, or once it names a red it was not taken on, the watch reads red again.
-pub fn quarantined(quarantine: &str, state: &str, name: &str, now: i64) -> bool {
-    quarantine_open(quarantine, name, now) && uncovered(quarantine, state, name).is_empty()
+/// The line a probe prints when its source is stale only because a hold in force stops the runner
+/// that writes it (`source held: <agent-hold check's held: line>`), e.g. fleet-bench bottleneck under a
+/// runners hold (ar-11648). Not agent-hold's own `held: ` prefix, which hold-age's red prints.
+pub const SOURCE_HELD: &str = "source held: ";
+
+/// Whether the watch's newest reading (`<state>/<name>.out`) says a hold blinds its source and names
+/// no `RED` stage beside it: it reads held, a warning as a quarantine is, until the next poll finds the
+/// hold released (ar-11648). A red stage in the same reading is a fault the hold does not explain.
+pub fn held(state: &str, name: &str) -> bool {
+    let lines = lines_of(&format!("{state}/{name}.out"));
+    lines
+        .iter()
+        .any(|l| l.len() > SOURCE_HELD.len() && l.starts_with(SOURCE_HELD))
+        && !lines.iter().any(|l| is_stage_red(l))
 }
 
-/// watch_paused: `<name>.yaml.paused` is there. Its state is kept for when it resumes, but it is no
+/// watch_quarantined: a quarantine holds, open and covering every red line the watch names now
+/// (ar-3916), or the reading says a hold blinds its source ([`held`]). Past UNTIL, or once it names a
+/// red it was not taken on, the watch reads red again.
+pub fn quarantined(quarantine: &str, state: &str, name: &str, now: i64) -> bool {
+    held(state, name)
+        || (quarantine_open(quarantine, name, now) && uncovered(quarantine, state, name).is_empty())
+}
+
+/// Whether `<name>.yaml.paused` is there. Its state is kept for when it resumes, but it is no
 /// live red.
 pub fn paused(watches: &str, name: &str) -> bool {
     std::path::Path::new(&format!("{watches}/{name}.yaml.paused")).exists()
@@ -442,6 +460,52 @@ mod tests {
         assert!(
             !quarantine_open(&q, "w", 100),
             "an ended quarantine is empty"
+        );
+    }
+
+    // ar-11648: the 2026-12-23 full pause held the shepherd 4.4 days and fleet-bottleneck read TRIP on
+    // its stale sampler with no fault; a reading that says a hold blinds it reads held, not red.
+    #[test]
+    fn a_source_a_hold_blinds_reads_held_with_no_quarantine() {
+        let s = Scratch::new("watch-held");
+        let (q, st) = (path(&s, "q"), path(&s, "st"));
+        write(
+            &s.0.join("st/w.out"),
+            "TRIP exit 2 (want 0)\nbottleneck --check stalled: the newest session sample is older than 20 minutes\n",
+        );
+        assert!(!held(&st, "w"));
+        assert!(
+            !quarantined(&q, &st, "w", 100),
+            "a stale source with no hold is red"
+        );
+        write(
+            &s.0.join("st/w.out"),
+            "TRIP exit 2 (want 0)\nsource held: held: runners since 2026-12-23T22:48 by human: full pause\npage: low\n",
+        );
+        assert!(held(&st, "w"));
+        assert!(
+            quarantined(&q, &st, "w", 100),
+            "held, with no quarantine record"
+        );
+        assert!(
+            quarantined("", &st, "w", 100),
+            "held, with no quarantine dir"
+        );
+        write(
+            &s.0.join("st/w.out"),
+            "TRIP exit 1\nheld: runners\nsource held: \n",
+        );
+        assert!(
+            !held(&st, "w"),
+            "agent-hold's own held: line or an empty one is no hold on the source"
+        );
+        write(
+            &s.0.join("st/w.out"),
+            "TRIP exit 2\nsource held: held: runners since 2026-12-23T22:48\nRED queue 3 rows stuck\n",
+        );
+        assert!(
+            !quarantined(&q, &st, "w", 100),
+            "a red stage beside the held source is still red"
         );
     }
 }

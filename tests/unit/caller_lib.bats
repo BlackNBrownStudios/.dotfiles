@@ -19,23 +19,8 @@ is() {
   AGENT_CALLER_FAKE="$fake" bash -c '. "$0"; "$@" && echo yes || echo no' "$LIB" "$@"
 }
 
-@test "caller: a terminal is the human, and a hand add is the human's" {
-  run is '{"kind":"human"}' caller_hand "" ""
-  assert_output yes
-  run is '{"kind":"human"}' caller_hand human human
-  assert_output yes
-  run is '{"kind":"human"}' caller_hand item:x item:x
-  assert_output no
+@test "caller: a terminal is the human, never the board's pull" {
   run is '{"kind":"human"}' caller_pull
-  assert_output no
-}
-
-@test "caller: a session, a headless run and an unknown caller are never the human's hand" {
-  run is '{"kind":"session","item":"a","claude":true}' caller_hand "" ""
-  assert_output no
-  run is '{"kind":"machine","claude":true,"headless":true}' caller_hand "" ""
-  assert_output no
-  run is '{"kind":"unknown"}' caller_hand "" ""
   assert_output no
 }
 
@@ -53,17 +38,6 @@ is() {
   run is '{"kind":"session","item":"a","claude":true}' caller_pull
   assert_output no
   run is '{"kind":"machine"}' caller_pull
-  assert_output no
-}
-
-@test "caller: at hand is from human, a human kind and no item of a session between" {
-  run is '{"kind":"human"}' caller_at_hand human
-  assert_output yes
-  run is '{"kind":"human"}' caller_at_hand ""
-  assert_output no
-  run is '{"kind":"human","claude":true,"item":"i1","origin":"hand"}' caller_at_hand human
-  assert_output no
-  run is '{"kind":"machine","headless":true,"claude":true}' caller_at_hand human
   assert_output no
 }
 

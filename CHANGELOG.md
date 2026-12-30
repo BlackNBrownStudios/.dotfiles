@@ -11,6 +11,7 @@ Notable changes to the dotfiles and the agent runtime built on them, newest firs
 
 ### Changed
 
+- The Rust crates under `.local/src` are one Cargo workspace: one `Cargo.lock` and one `target/` (`.local/src/target`), so the `.local/bin` fronts link `../src/target/release/<tool>`; `dotfiles-autopull`, the installer, CI, `tests/rust.sh` and the fleet-agent image build there, and autopull moves a home link from a crate's old `target/release` to the workspace build and deletes that old `target/` once the build is in place; timebox stays its own workspace (ar-10965).
 - `agent-usage burn`: merged PRs also count each `landed_by:` pair of a queue item that finished in the window, credited to the session that ran agent-land, deduped by repo name and number across renamed owners and Forgejo hosts, so a session that lands and winds down in one turn is no longer a zero-merge session (ar-9101).
 - `hub`, `agent-web`: Infra > Machines' Space names every machine without an owner split: a row with no node inventory reads `no data` in its free, class and other cells (no longer `-`, which reads as none) and `no split` on its second line, and a new line under the table names `no owner reading: <hosts>`, a machine with a split but no `cc:host_owner_cores` (mac-mini), whose other then names no process (ar-8516).
 - `schedules-sync`, `hub`, `agent-web`: a GitHub job cancelled or skipped before a runner took it (no runner, no step) prices at 0 minutes, so its queue wait no longer reads as runner-hours; dotfiles' cancelled shell-test hours on 2026-12-09 drop from 682 of 1,473 to 264 of 1,055 (ar-8357).
@@ -32,8 +33,18 @@ Notable changes to the dotfiles and the agent runtime built on them, newest firs
 - `agent-queue`: `desk_head` reads queued headers in one pass, halving every hub read over agent-queue (ar-2359, #2254).
 - `release-state`: a branch is read from the remote it tracks, so a lagging origin mirror no longer skews it (ar-2575, #2248).
 
+### Removed
+
+- `ci-node`, its `ci-node-apply` timer and the `ci.<node>.ENABLED` settings: never used since they shipped; a CI node leaves the pool by `ci_hosts` in home-config, or `kubectl cordon` for a few hours, and the hub drops the `off for CI` state (ar-11036).
+
 ### Fixed
 
+- `agent-usage burn` hand_to_compact (the `hand_prompts_to_compact` KPI): a prompt that opens with a pasted block counts as the human's, and a session reads fleet-started from its whole first prompt, so a verify brief whose task line sits past its first 200 characters no longer counts as a hand session; the peer shard is schema 3 (ar-11886).
+- A `git init` that a hook's test runs in a scratch dir from a linked worktree no longer makes the main clone bare: the global hook dispatcher drops the `GIT_DIR` git exports to the hook (hc-2397).
+- `dotfiles-autopull`, `dotfiles-deploy`: a pull that moves where a Rust tool builds has it built and in place before the checkout switches, or keeps the old head, so `agent-land`, `agent-queue` and `agent-core` no longer dangle; `dotfiles-deploy --check` fails on a tracked tool link with no binary, UNBUILT (ar-11431).
+- `fleet-bench prs`: a check counts by its newest run, so a PR whose older run was cancelled by the newer one that passed no longer reads "checks red" in `pr-blocked` (ar-10910).
+- `dotfiles-autopull`: a user timer or path unit a pull deletes is stopped before systemd reloads, so it no longer stays failed and pages through `systemd-user-failed` (ar-11101).
+- `hub`, `agent-web`, phone widget: the card that counts every open task is titled Tasks, the tab it opens; Board is only the agent board, one figure on the chain, tmux and waybar. The card's id stays `board`, so saved `?cards=` lists keep working (ar-11139).
 - `claude-recall stats`: the first default-kinds read after a deploy that changed its code or prefix confs no longer rebuilds the 30-day event cache (9.2s on the lease holder); `dotfiles-autopull` builds it at deploy with the new `stats --warm`, which prints nothing and returns at once when the cache exists (ar-10316).
 - `claude-recall` session kinds: a fleet `task` line of `typed-prefixes.conf` counts only at column 0 of the first prompt, so a hand session whose pasted terminal dump or plan wraps an indented `/wind-down` or brief line no longer reads dispatched (11 of 1497 sessions #6069 moved, after-deploy-6069-92bd518-dotfiles).
 - `claude-recall` session kinds: a session whose first prompt holds a fleet task line of `typed-prefixes.conf` (a fleet-dispatch brief, now also a canary's `Canary eval`) reads dispatched, not hand, so `agent-usage burn`'s hand_to_compact, `tool-output --kind hand` and the session cards count only sessions a person started (ar-10017).

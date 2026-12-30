@@ -114,13 +114,17 @@ wt_branch_name() {
   printf '%s\n' "$b"
 }
 
-# wt_dirty_count <path> -- uncommitted changes that are WORK. Two shapes are not counted. An
-# srt placeholder (wt_srt_placeholder) is a mount point a dead sandbox left. The other is a
+# wt_dirty_count <path> -- uncommitted changes that are WORK. Three shapes are not counted. An
+# srt placeholder (wt_srt_placeholder) is a mount point a dead sandbox left. The second is a
 # submodule left on an older commit after its superproject moved (`SC..`: commit changed,
 # nothing modified or untracked inside, nothing staged) whose checkout is already on one of
 # its remotes. That is a stale pointer, not work -- `submodule update` fixes it and loses
 # nothing. Counting it pinned 17 of 29 unity-core-playground slots, every one dirty only
 # because the trunk bumped External/unity-core underneath it, so `new` ratcheted to agent-31.
+# The third is a submodule cloned but never checked out (wt_submodule_unfilled: a recycle whose
+# fill failed), its HEAD on a remote: every file reads as deleted (`S.M.`, `SCM.` once the
+# pointer moved too) and nothing untracked is in it, so there is nothing to lose. Counting it
+# held 3 trees past 7 days on the workstation, 2026-12-29 (ar-12006).
 #
 # A status that FAILS is not a clean tree: rc 1, printing git's first error line. Counting its
 # empty output as 0 let a razer-laptop slot whose submodule .git a canary run had overwritten
@@ -141,6 +145,10 @@ wt_dirty_count() {
       continue
     fi
     if [ "$kind $xy $sub" = '1 .M SC..' ] && wt_submodule_pushed "$1/$p"; then
+      continue
+    fi
+    if [ "$kind $xy" = '1 .M' ] && [[ $sub == S?M. ]] && wt_submodule_unfilled "$1/$p" &&
+      wt_submodule_pushed "$1/$p"; then
       continue
     fi
     n=$((n + 1))
@@ -322,51 +330,18 @@ wt_revs_not() {
   [ "$#" -eq 0 ] || printf '^%s\n' "$@"
 }
 
-# wt_fetch <main> <secs> <fetch-arg>... -- one fetch in <main> over the host's own credentials, killed
-# after <secs> (0: no bound, as `timeout` reads it). A fetch that lost a ref-lock race ("cannot lock ref
-# ... is at X but expected Y": another fetch in the same repo, a session's own or a second wt, moved
-# the ref while this one ran) runs once more, which reads the new value and fetches the rest
-# (ar-3220). On a failure it prints git's cause, its first fatal: or error: line (else its last line:
-# a refused key, a 401, no route, a timeout), and returns 1, so the caller's warning tells an auth
-# fault from a network one. A fetch that succeeds passes any warning git printed on to stderr.
-# Fetches by wt of one repo take turns on fetch-<repo>.lock: since `wt new` lets the repo lock go at
-# its slot claim, a dispatch round runs several at once, and four racing fetches can lose the race
-# twice (ar-4935). git gets fd 9 closed, so a detached auto-gc it spawns does not hold the turn.
-wt_fetch() {
-  local main="$1" secs="$2" err rc
-  shift 2
-  mkdir -p "$WT_LOCK_DIR" 2>/dev/null
-  {
-    ! command -v flock >/dev/null 2>&1 || flock 9 # no flock (macOS): the retry below covers a race
-    for _ in 1 2; do
-      rc=0
-      err=$(host_creds timeout "$secs" git -C "$main" fetch "$@" --quiet 2>&1 >/dev/null 9>&-) || rc=$?
-      if [ "$rc" -eq 0 ]; then
-        [ -z "$err" ] || printf '%s\n' "$err" >&2
-        return 0
-      fi
-      case "$err" in *'cannot lock ref'*'but expected'*) ;; *) break ;; esac
-    done
-    if [ "$rc" -eq 124 ]; then
-      echo "timed out after ${secs}s"
-    else
-      printf '%s\n' "$err" | awk '/^(fatal|error):/ && f == "" { f = $0 } NF { l = $0 } END { print (f != "" ? f : l) }'
-    fi
-    return 1
-  } 9>"$WT_LOCK_DIR/fetch-$(wt_repo_name "$main").lock"
-}
-
 # wt_fetch_pruned <main>... -- fetch every remote of each repo with --prune, at most once per run:
 # each repo tried goes on WT_FETCHED_REPOS, each that fetched cleanly on WT_PRUNED_REPOS (both
 # exported, so the $(...) subshells the reap policy runs in see them). A repo whose fetch fails
 # stays off the second list, so its trees are judged without the remote-branch rule: offline only
 # ever keeps a tree, and the fetch is not retried for every tree of that repo.
+WT_FETCH_TIMEOUT=120   # seconds one repo's fetch may take
 wt_fetch_pruned() {
   local main cause
   for main in "$@"; do
     grep -qxF "$main" <<<"${WT_FETCHED_REPOS-}" && continue
     WT_FETCHED_REPOS="${WT_FETCHED_REPOS:+$WT_FETCHED_REPOS$'\n'}$main"
-    if cause=$(wt_fetch "$main" "${WT_FETCH_TIMEOUT:-120}" --all --prune); then
+    if cause=$(host_creds repo_fetch "$main" "$WT_FETCH_TIMEOUT" --all --prune); then
       WT_PRUNED_REPOS="${WT_PRUNED_REPOS:+$WT_PRUNED_REPOS$'\n'}$main"
     else
       panel_warn "fetch --prune failed in $main${cause:+ ($cause)}; its pushed-branch trees stay held this run"
@@ -524,17 +499,21 @@ wt_heal_submodule_urls() {
 }
 
 # wt_empty_submodules <path> -- the submodules git was asked to fill (a URL in the config) that
-# have no checkout in <path>. A module with no index was cloned but never checked out: the
-# clone landed and the pinned commit was not in it.
+# have no checkout in <path>: never cloned, or cloned and never checked out.
 wt_empty_submodules() {
   local name sub
   while IFS=$'\t' read -r name sub; do
     git -C "$1" config --get "submodule.$name.url" >/dev/null 2>&1 || continue
-    # The .git test first: without one, git -C answers for the enclosing worktree.
-    [ -e "$1/$sub/.git" ] &&
-      [ -e "$(git -C "$1/$sub" rev-parse --path-format=absolute --git-path index 2>/dev/null)" ] ||
-      printf '%s\n' "$sub"
+    [ -e "$1/$sub/.git" ] && ! wt_submodule_unfilled "$1/$sub" || printf '%s\n' "$sub"
   done < <(wt_submodule_list "$1")
+}
+
+# wt_submodule_unfilled <dir> -- true when <dir> is a submodule clone with no index: cloned but
+# never checked out (the pinned commit was not in the clone, or the checkout was cut short).
+wt_submodule_unfilled() {
+  # The .git test first: without one, git -C answers for the enclosing worktree.
+  [ -e "$1/.git" ] &&
+    [ ! -e "$(git -C "$1" rev-parse --path-format=absolute --git-path index 2>/dev/null)" ]
 }
 
 # wt_submodule_worktrees <path> -- print the first linked worktree of any initialised
@@ -596,3 +575,4 @@ wt_editor_open() {
       }
       END { exit !found }'
 }
+# Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch

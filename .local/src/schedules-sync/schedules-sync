@@ -7,8 +7,7 @@ none), its purpose (the comment block right above `on:`, else the file's first c
 block), its job graph, and its last SCHEDULES_RUNS scheduled runs (id, url, status,
 conclusion, start, end, failed jobs). It also records the repo's night set, config/ci/nightly.json
 on the base (keys are workflow files: `core` the ones the nightly starts first, `wide` the ones
-it starts once those finished, `extended` the ones it holds back; until the playground's rename lands, its old
-`night` and `held` names), as `night: {night, wide, held, sha, etag}`, read through the contents API conditional on
+it starts once those finished, `extended` the ones it holds back), as `night: {night, wide, held, sha, etag}`, read through the contents API conditional on
 its ETag and decoded only when its sha moves; a file that is not a JSON object keeps its sha
 with `error` set. A repo without the file has `night_absent` (when it was found missing)
 instead and is asked again a day later. It writes them to one file, SCHEDULES_STATE
@@ -54,7 +53,7 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           the `paths` entry of a tracker with `ciCost`, else null. day-log and
                           fleet-bench read the list here. Exit 1 when the map is unreadable or no
                           feed has ever named its repos
-  schedules-sync prs <repo|all> [--state open|merged|closed|all] [--since T] [--branch B] [--checks] [--by-repo]
+  schedules-sync prs <repo|all> [--state open|merged|closed|all] [--since T] [--branch B] [--checks] [--by-repo] [--stale-ok]
                           the PR store's PRs of one repo (owner/repo on GitHub, host/owner/repo
                           on Forgejo; a bare repo name when one listed repo has it, else exit 3 naming each)
                           or of every repo, a JSON array, newest number first, one
@@ -68,11 +67,14 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           PENDING, FAIL, PASS) and red (failed job ids) on the head commit from
                           the run ledger and job archive, each read once for every repo asked;
                           --by-repo prints an object, each repo's store name -> its PRs. The one reader of the store:
-                          fleet-sessions, session-outcomes, day-log, fleet-bench, project-timeline,
-                          credit-backfill and git_open_prs read PRs here, never from gh pr list.
-                          Exit 1 when a repo's PRs last synced over 30 minutes ago (with all,
+                          fleet-sessions, session-outcomes, day-log, fleet-bench, agent-core project timeline,
+                          and git_open_prs read PRs here, never from gh pr list.
+                          Exit 1 when a repo's PRs last synced over 30 minutes ago or never (with all,
                           the others still print and stderr names it), 3 when the list does not
-                          sync the repo
+                          sync the repo. --stale-ok prints such a repo's last rows and names its
+                          age on stderr, exit 0, while a sync pass still runs (one in 30 minutes):
+                          agent-land's split gates read the snapshot from before a forge went down
+                          (ar-9975); with no pass, or no store file, it still exits 1
   schedules-sync sync-prs [--wait] <repo>...
                           refresh those repos' PR stores now: agent-land runs it after a merge, so
                           a reader never waits a pass to see it. A pass holding the store is an
@@ -116,10 +118,12 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           exporter feed), its reason `ledger down: <cause>[, resets <ISO>]`
   schedules-sync work <repo> [--branch B] [--since T] [--until T]
                           the finished runs of `runs`, each with work_s (the queue-free critical
-                          chain: GitHub creates a job when its needs finish, so the replay starts
-                          each job when the jobs that finished by its created_at end, and runs it
-                          for its started_at to completed_at) and pool_queue_s (each job on a
-                          self-hosted runner, started_at less created_at), both null until the
+                          chain: the replay starts each job when its needs end and runs it for its
+                          started_at to completed_at; the needs are the workflow's as the last sync
+                          read it on the base branch, and with none recorded, the jobs that finished
+                          by its created_at) and pool_queue_s (each job on a self-hosted runner,
+                          started_at less created_at; one cancelled while still queued,
+                          completed_at less created_at), both null until the
                           job archive holds a complete record of the attempt. Gate work apart
                           from queue: the dotfiles-gate-budget and dotfiles-pool-queue watches
                           read it. Exit codes are those of runs
@@ -198,7 +202,7 @@ run on the base that uploaded playmode-summary: its KNOWN count (summary.txt's "
 summed), the tests results.py says "known red now passes" (now_passing_tests) and the ones it
 marks KNOWN, failed (known_tests), in the test-runs-* artifacts, read once per run attempt from the home
 artifact store through the `artifactStore` lister the repo's project-map tracker declares in its `paths`
-clone (a repo with none has no nightly read: GitHub holds no test artifacts);
+clone (a repo with none has no nightly read: GitHub holds no test artifacts; on a machine without that clone the lane keeps its last nightly, with no error);
 a quarantined test in neither did not run. A repo without the files is listed under "absent" and asked
 again a day later. A lane whose read fails keeps its last numbers with `error` set; a quarantine
 failure never changes the exit status.

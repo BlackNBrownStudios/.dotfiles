@@ -1,18 +1,35 @@
 #!/usr/bin/env bash
-# agentctl-deploy-step - run one After deploy: step agent-land filed as a job item, with no Claude session.
+# agentctl-deploy-step - run one After deploy: or after-merge command step agent-land filed as a job item, with no
+# Claude session.
 #
 #   agentctl-deploy-step <item slug>     agent-land's `--run "deploy-step <slug>"`; under an agentctl start
 #                                        the slug is the start's argument (proof_start_args)
 #
-# The step is the item's task line "<owner/repo>#<N> (merge <sha>) left this step for once its change is live:
-# <step>" (agent-land deploy_steps; only a step deploy_step_is_cmd reads as one command line is filed so). It runs
-# on the tools host (fleet_tools_host: rbw, the cluster login and the checkouts are there, ar-7584), in the repo's
-# checkout (project_repo_path), once that checkout holds the merge after one dotfiles-autopull --now (agent-land
-# files a job only for the two stowed repos, where the checkout moving is the deploy).
-# Its output goes to stdout, which the agentctl run ledger keeps, and to $INBOX/<slug>.log.
-# WORKED when the step exits 0; FAILED when it exits non-zero, the checkout lacks the merge, or the item, its
-# step or the tools host cannot be read. reap_jobs closes the item on that word, and a FAILED one files one
-# session carrying this run's output (the conf's JOB_FAIL=session; QUEUE.md "Job items").
+# Two task shapes, both run on the tools host (fleet_tools_host: rbw, the cluster login and the checkouts are there,
+# ar-7584) in the repo's checkout (project_repo_path):
+# - After deploy: the line "<owner/repo>#<N> (merge <sha>) left this step for once its change is live: <step>"
+#   (agent-land deploy_steps; only a step the store's step-is-cmd reads as one command line is filed so). The step runs
+#   once the checkout holds the merge, pulled once when it does not: dotfiles-autopull --now for the two stowed
+#   repos, where the checkout moving is the deploy, a fast-forward to its upstream for any other (ar-10657). A step
+#   that needs a service's rollout too waits on it in its own command, or fails into a session.
+# - after-merge: the line "<owner/repo>#<N> (merge <sha>) changed ... leaves this step for every merge that
+#   changes <paths>: <step>" (agent-land after_merge_add). The checkout is fast-forwarded to its upstream, the base's
+#   tip, so the run carries every merge since. With a "Command: <command>" line (a role the repo's role-targets gave
+#   a command, ar-10524), "<command> --check --diff" runs, and only when it exits 0 the command itself; when it exits
+#   non-zero for some hosts (ansible's 4: one host unreachable), the command runs with --limit naming the hosts its
+#   PLAY RECAP shows failed=0 unreachable=0, then FAILED naming the rest as the --limit list a session applies with
+#   (ar-12110: one host down held a merge back from 20); with none,
+#   the step itself runs once, agent-land having filed it as a job only when it reads as one command line that
+#   carries its own check (ar-10657). A "Roles: all" item (an inventory, group_vars or playbook change) runs only
+#   "<command> --check --diff" and applies nothing (ar-10930): WORKED when every host of its PLAY RECAP shows
+#   changed=0 failed=0 unreachable=0, else FAILED naming those hosts as the --limit list the session applies with.
+# Its output goes to stdout, which the agentctl run ledger keeps, and to $INBOX/<slug>.log, each run's less its diff
+# lines (drop_diff): a --check --diff prints a templated secret, and step_fail points sessions at both files
+# (ar-12082). A session reads the diff by re-running the check where it runs.
+# WORKED when the step exits 0; FAILED when a run exits non-zero (a failed check run applies nothing), the checkout
+# lacks the merge or does not fast-forward, or the item, its step or the tools host cannot be read. reap_jobs closes
+# the item on that word, and a FAILED one files one session carrying this run's output (the conf's JOB_FAIL=session;
+# QUEUE.md "Job items").
 set -uo pipefail
 
 NAME=deploy-step
@@ -40,26 +57,47 @@ slug=${args[0]:-}
 [[ "$slug" =~ ^[a-z0-9][a-z0-9-]*$ ]] || step_fail "no item slug given (agentctl start $NAME -- <slug>)"
 task=$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.task // empty') || task=''
 [ -n "$task" ] || step_fail "queue item $slug has no task to read"
-line=$(grep -m1 -E '^[^ ]+#[0-9]+ \(merge [0-9a-f]+\) left this step for once its change is live: ' <<<"$task") ||
-  step_fail "queue item $slug names no After deploy: step (no '<repo>#<N> (merge <sha>) left this step' line)"
-[[ "$line" =~ ^([^ ]+)#([0-9]+)\ \(merge\ ([0-9a-f]+)\)\ left\ this\ step\ for\ once\ its\ change\ is\ live:\ (.+)$ ]] || step_fail "unreadable step line: $line"
-repo=${BASH_REMATCH[1]} sha=${BASH_REMATCH[3]} step=${BASH_REMATCH[4]}
+# check: a Command: item, whose command runs with --check --diff first.
+# ff: a fetch, then a fast-forward to the checkout's upstream; a checkout off its base or diverged fails it, which is
+# a session's. Never `git pull`: it merges what FETCH_HEAD lists, and a second fetch in the checkout meanwhile
+# (release-state's, every 15 minutes) adds its own line, so pull read two heads and refused (ar-10942).
+# check_only: a "Roles: all" item's run, read by its PLAY RECAP.
+check='' check_only=''
+# shellcheck disable=SC2016 # the host's shell expands these
+ff='{ { GIT_TERMINAL_PROMPT=0 git fetch -q && git merge -q --ff-only "@{u}"; } 2>&1 || { echo "$1 does not fast-forward to its upstream"; exit 1; }; }'
+if line=$(grep -m1 -E '^[^ ]+#[0-9]+ \(merge [0-9a-f]+\) left this step for once its change is live: ' <<<"$task"); then
+  [[ "$line" =~ ^([^ ]+)#([0-9]+)\ \(merge\ ([0-9a-f]+)\)\ left\ this\ step\ for\ once\ its\ change\ is\ live:\ (.+)$ ]] || step_fail "unreadable step line: $line"
+  repo=${BASH_REMATCH[1]} sha=${BASH_REMATCH[3]} step=${BASH_REMATCH[4]}
+  # Taken only when the checkout lacks the merge: a stowed checkout's own pull is the deploy; any other fast-forwards.
+  # shellcheck disable=SC2016 # the host's shell expands these
+  case "${repo##*/}" in .dotfiles | .dotfiles-private) pull='dotfiles-autopull --now "$1" >/dev/null' ;; *) pull=$ff ;; esac
+  pull='git merge-base --is-ancestor "$2" HEAD 2>/dev/null || '$pull
+elif line=$(grep -m1 -E '^[^ ]+#[0-9]+ \(merge [0-9a-f]+\) changed .* leaves this step for every merge that changes [^ ]+: .' <<<"$task"); then
+  re='^([^ ]+)#[0-9]+ \(merge ([0-9a-f]+)\) changed .* leaves this step for every merge that changes [^ ]+: (.+)$'
+  [[ "$line" =~ $re ]] || step_fail "unreadable step line: $line"
+  repo=${BASH_REMATCH[1]} sha=${BASH_REMATCH[2]} step=${BASH_REMATCH[3]}
+  if cmd=$(grep -m1 '^Command: ' <<<"$task"); then
+    step=${cmd#Command: } check=1
+    ! grep -qx 'Roles: all' <<<"$task" || check_only=1
+  fi
+  # Always to the base's tip, so the run carries every merge since; a checkout off its base or diverged is a session's.
+  pull=$ff
+else
+  step_fail "queue item $slug names no After deploy: or after-merge step (no '<repo>#<N> (merge <sha>) left this step' or '... leaves this step for every merge' line)"
+fi
 
 host=$(fleet_tools_host) || step_fail "no tools lease holder is known, so there is no host with rbw and the cluster login to run on"
 host=${host:-$FLEET_HOST}
 dir=$(project_repo_path "$(project_canonical "${repo##*/}")")
 [ -n "$dir" ] || step_fail "${repo##*/} has no checkout in project-map.json"
-pull="dotfiles-autopull --now $(printf '%q' "$dir") >/dev/null"
-
 mkdir -p "$INBOX" || step_fail "cannot create $INBOX"
 log="$INBOX/$slug.log"
 echo "deploy-step: $slug on $host in $dir: $step" | tee "$log"
 
-# Live first: the checkout holds the merge, after one pull of a stowed checkout. Its own call, so the step's exit
-# code is never mistaken for this check's.
+# Live first: the checkout holds the merge after its shape's pull. Its own call, so the step's exit code is never
+# mistaken for this check's.
 # shellcheck disable=SC2016 # the host's shell expands these
 live='cd "$1" || { echo "no checkout at $1"; exit 1; }
-git merge-base --is-ancestor "$2" HEAD 2>/dev/null && exit 0
 eval "$3"
 git merge-base --is-ancestor "$2" HEAD 2>/dev/null || { echo "$1 is at $(git rev-parse --short HEAD 2>/dev/null), not at or past merge $2"; exit 1; }'
 out=$(fleet_host_run "$host" bash -c "$live" deploy-step "$dir" "$sha" "$pull" 2>&1) || {
@@ -67,9 +105,82 @@ out=$(fleet_host_run "$host" bash -c "$live" deploy-step "$dir" "$sha" "$pull" 2
   step_fail "the change is not live on $host: ${out//$'\n'/ }"
 }
 
-fleet_host_run "$host" bash -c 'cd "$1" && eval "$2"' deploy-step "$dir" "$step" 2>&1 | tee -a "$log"
-rc=${PIPESTATUS[0]}
-[ "$rc" -eq 0 ] || step_fail "exit $rc on $host: $step (output: $log)"
-echo "deploy-step: WORKED: $step"
-[ "${AGENTCTL_NAME:-}" != "$NAME" ] || proof_report "$NAME" WORKED "$slug: $step"
+# recap_hosts <log>: "<host> changed=N failed=N unreachable=N" for each host of the log's last PLAY RECAP, one a
+# line; exits 1 when the log holds no recap line, so no host was read. Its fields split on [ =] put changed in $3,
+# failed in $5 and unreachable in $7.
+recap_hosts() {
+  sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
+    /^PLAY RECAP/ { r = 1; hosts = 0; all = ""; next }
+    r && $2 == ":" && $3 ~ /^ok=/ {
+      hosts++; c = f = u = 0
+      for (i = 3; i <= NF; i++) { split($i, kv, "="); if (kv[1] == "changed") c = kv[2]; else if (kv[1] == "failed") f = kv[2]; else if (kv[1] == "unreachable") u = kv[2] }
+      all = all $1 " changed=" c " failed=" f " unreachable=" u "\n"
+    }
+    END { if (!hosts) exit 1; printf "%s", all }'
+}
+
+# drop_diff: stdin less every line that can quote a changed file, color codes cut first: inside a diff block (from a
+# `--- `/`+++ ` header pair or an `@@` hunk line to the first line that is not diff syntax) every body line, context
+# included; outside one every line starting + or -; and any line holding an escape that is not a leading CSI. Headers
+# and hunk lines stay, and one line in place of each dropped run says how many went. Line by line, holding back only
+# a `--- ` line until the next says whether it opens a header pair, so a step killed mid-run leaves its output so
+# far. The rule of the -fix task's drop_diff_lines (fleet dispatch startrows.rs, ar-10715), which guards the queue as
+# this guards the logs; a templated password has no shape a pattern scrub could match, so the whole line goes
+# (ar-12082).
+drop_diff() {
+  awk '
+    function pair(a, oka, b, okb) { return oka && okb && a ~ /^--- / && b ~ /^\+\+\+ / }
+    function out(s) { print s; fflush() }
+    # decide the held line, with the line after it (none at the end)
+    function decide(nl, okn,   c, drop, starts) {
+      c = substr(hl, 1, 1); starts = pair(hl, hok, nl, okn)
+      if (!hok) drop = 1
+      else if (starts || (hdr && hl ~ /^\+\+\+ /) || hl ~ /^@@/) { diff = 1; drop = 0 }
+      else if (diff && (c == "" || index(" +-\\", c))) drop = 1
+      else { diff = 0; drop = c == "+" || c == "-" }
+      hdr = starts
+      if (drop) { n++; return }
+      if (n) { out("[" n " diff lines dropped: a --diff can print a templated secret; re-run the check where it runs to read them]"); n = 0 }
+      out(hraw)
+    }
+    { raw = $0; gsub(/\033\[[0-9;]*m/, "", raw); l = raw
+      while (match(l, /^\033\[[0-?]*[ -\/]*[@-~]/)) l = substr(l, RLENGTH + 1)
+      ok = !index(l, "\033")
+      if (held) decide(l, ok)
+      hraw = raw; hl = l; hok = ok; held = 1
+      if (!(ok && l ~ /^--- /)) { decide("", 0); held = 0 } }
+    END { if (held) decide("", 0); if (n) out("[" n " diff lines dropped: a --diff can print a templated secret; re-run the check where it runs to read them]") }'
+}
+
+# run_on_host <command line>: runs it in the checkout on the tools host, its output less its diff lines to stdout and
+# the log; returns its exit code.
+run_on_host() { fleet_host_run "$host" bash -c 'cd "$1" && eval "$2"' deploy-step "$dir" "$1" 2>&1 | drop_diff | tee -a "$log"; return "${PIPESTATUS[0]}"; }
+
+# skipped: the recap lines of hosts the check run left unapplied; apply: what runs after the check, none for the all item.
+skipped='' apply=$step worked=$step
+if [ -n "$check" ]; then
+  run="$step --check --diff"
+  run_on_host "$run"; rc=$?
+  # ansible exits non-zero on a failed or unreachable host, so the recap, not the exit code, says which hosts.
+  if [ -n "$check_only" ]; then
+    hosts=$(recap_hosts "$log") || step_fail "the check run exited $rc on $host and printed no PLAY RECAP, so no host was read: $run (output: $log)"
+    skipped=$(awk -F'[ =]' '$3 + $5 + $7 > 0' <<<"$hosts") apply='' worked="check only, every host clean: $run"
+    [ -n "$skipped" ] || [ "$rc" -eq 0 ] || step_fail "the check run exited $rc on $host though every recap host is clean: $run (output: $log)"
+  elif [ "$rc" -ne 0 ]; then
+    # One host down must not hold back the rest (ar-12110): apply the hosts the check passed, fail naming the others;
+    # a recap host name that is not a plain inventory name is never put in the eval'd --limit.
+    # Only on ansible's 2 (a host failed) or 4 (one was unreachable), where every other host ran the whole play; on
+    # any other exit (8: a play broke off, so a host's failed=0 does not mean it was checked) the recap is not trusted.
+    hosts=$([[ "$rc" = [24] ]] && recap_hosts "$log")
+    skipped=$(awk -F'[ =]' '$5 + $7 > 0 || $1 !~ /^[[:alnum:]._-]+$/' <<<"$hosts")
+    passed=$(awk -F'[ =]' '$5 + $7 == 0 && $1 ~ /^[[:alnum:]._-]+$/ { print $1 }' <<<"$hosts" | paste -sd,)
+    [ -n "$skipped" ] && [ -n "$passed" ] || step_fail "the check run exited $rc on $host, so nothing was applied: $run (output: $log)"
+    apply="$step --limit $passed"
+  fi
+fi
+[ -z "$apply" ] || run_on_host "$apply" || step_fail "exit $? on $host: $apply (output: $log)"
+[ -z "$skipped" ] || step_fail "$(grep -c . <<<"$skipped") host(s) not clean in the check run (exit $rc) on $host, so ${apply:-nothing} was applied; a session applies them: $step --limit $(cut -d' ' -f1 <<<"$skipped" | paste -sd,) (recap: ${skipped//$'\n'/; }; output: $log)"
+echo "deploy-step: WORKED: $worked"
+[ "${AGENTCTL_NAME:-}" != "$NAME" ] || proof_report "$NAME" WORKED "$slug: $worked"
 exit 0
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

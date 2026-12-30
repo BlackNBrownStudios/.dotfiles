@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # agentctl-docs-cleanup counts restated instructions (skill-drift --dups --check) beside the skill and
-# doc drift: a count over dup_pairs_max is drift and queues the pass, a count at or under it is not,
+# doc drift: any pair is drift and queues the pass, a count of 0 is not,
 # knowledge lint drift (the vault, with the knowledge-retired list) queues its own area's pass,
-# an open correction chain is drift too, and a lost baseline reads FAILED instead of "no drift". skill-drift is a stub that serves canned JSON.
+# an open correction chain is drift too, and a count that cannot be read reads FAILED instead of "no drift". skill-drift is a stub that serves canned JSON.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -11,12 +11,16 @@ setup() {
   BIN="$HOME/.local/bin"
   export PATH="$BIN:$PATH" # the runner unit declares ~/.local/bin on PATH; the script no longer does
   mkdir -p "$BIN" "$HOME/.local/lib" "$HOME/.agent/lessons"
-  cp "$BATS_TEST_DIRNAME/../../.local/bin/agentctl-docs-cleanup" "$BATS_TEST_DIRNAME/../../.local/bin/lessons" "$BATS_TEST_DIRNAME/../../.local/bin/docs-renamed-paths" "$BIN/"
-  # The copies resolve their stores through the repo's helper (agent-store.sh), linked where they look.
+  # The runner is the fleet crate's front, which finds the tools beside it from its checkout: the copy
+  # sits where a build puts it and its .local/bin link where the checkout has it, beside the stubs.
+  mkdir -p "$HOME/.local/src/target/release"
+  cp "$BATS_TEST_DIRNAME/../../.local/bin/agentctl-docs-cleanup" "$HOME/.local/src/target/release/"
+  ln -s ../src/target/release/agentctl-docs-cleanup "$BIN/agentctl-docs-cleanup"
+  cp "$BATS_TEST_DIRNAME/../../.local/bin/lessons" "$BATS_TEST_DIRNAME/../../.local/bin/docs-renamed-paths" "$BIN/"
+  # The lessons copy resolves its store through the repo's helper (agent-store.sh), linked where it looks.
   ln -s "$BATS_TEST_DIRNAME/../../.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"
   # shape-grow --stock is a stub: STOCK_OUT is its answer, STOCK_RC its exit; it records its arguments.
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" > "$HOME/stock.args"\n[ -z "${STOCK_OUT-}" ] || printf "%%s\\n" "$STOCK_OUT"\nexit "${STOCK_RC:-0}"\n' > "$BIN/shape-grow"
-  printf 'proof_outcome() { :; }\n' > "$HOME/.local/lib/agent-proof.sh"
   printf '#!/usr/bin/env bash\necho docs-cleanup\n' > "$BIN/agentctl"
   printf '#!/usr/bin/env bash\necho "{}"\n' > "$BIN/agent-queue"
   # knowledge lint and the retired list are stubs: KNOWLEDGE_JSON is the lint answer, RETIRED_RC the list's exit.
@@ -36,37 +40,39 @@ STUB
 case "$1" in
   --json) echo '{"findings":[]}' ;;
   --docs) echo '{"drift":0}' ;;
-  --dups) [ -n "$DUPS_JSON" ] || exit 2; echo "$DUPS_JSON"; [ "$(jq .over <<<"$DUPS_JSON")" = 0 ] || exit 1 ;;
+  --dups) [ -n "$DUPS_JSON" ] || exit 2; echo "$DUPS_JSON"; [ "$(jq .pairs <<<"$DUPS_JSON")" = 0 ] || exit 1 ;;
 esac
 STUB
   chmod +x "$BIN"/*
+  # The outcome goes where agentctl reads it, and agent-queue, a tool of the same crate, is called through its stub.
+  export AGENTCTL_STATE_DIR="$BATS_TEST_TMPDIR/state" FLEET_TOOL_STUBS="$BIN"
   export AGENTCTL_INBOX="$BATS_TEST_TMPDIR/inbox" DOCS_CLEANUP_LESSONS="$HOME/.agent/lessons" LINT_ARGS="$BATS_TEST_TMPDIR/lint.args"
 }
 
-@test "a pair count over the baseline is drift: the pass would be queued with the count in its task" {
-  DUPS_JSON='{"pairs":63,"max":60,"over":3}' run "$BIN/agentctl-docs-cleanup" --dry-run
+@test "a restated pair is drift: the pass would be queued with the count in its task" {
+  DUPS_JSON='{"pairs":3}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   assert_output --partial 'would queue'
-  assert_output --partial 'restated pairs 63 (baseline 60)'
+  assert_output --partial 'restated pairs 3'
 }
 
-@test "negative control: a count at the baseline is no drift" {
-  DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+@test "negative control: no pair is no drift" {
+  DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
-  assert_output --partial 'no drift (skills 0, global docs 0, restated pairs 60 (baseline 60)'
+  assert_output --partial 'no drift (skills 0, global docs 0, restated pairs 0,'
   run jq .pairs "$AGENTCTL_INBOX"/*/dups.json
-  assert_output 60
+  assert_output 0
 }
 
 @test "an open correction chain is drift, in the baseline and its summary; one that only reads like a correction is not" {
   printf -- '- **2026-08-18** The backup mirror is alive at zero commits ahead.\n- **2026-08-20** Correction to the 08-18 bullet: zero commits ahead says the backup mirror is reachable.\n' > "$HOME/.agent/lessons/p.md"
-  DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   assert_output --partial 'no drift ('
   assert_output --partial 'correction chains 0,'
   k=$("$BIN/lessons" key "$HOME/.agent/lessons/p.md" 1)
   sed -i "2s/\$/ <!-- supersedes:$k -->/" "$HOME/.agent/lessons/p.md"
-  DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   assert_output --partial 'would queue'
   assert_output --partial 'correction chains 1,'
@@ -75,7 +81,7 @@ STUB
   # A marker whose target was reworded away is drift too, listed with target -.
   sed -i "1s/alive/up/" "$HOME/.agent/lessons/p.md"
   rm -rf "${AGENTCTL_INBOX:?}"/*
-  DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_output --partial 'correction chains 1,'
   run cut -f1,2 "$AGENTCTL_INBOX"/*/chains.tsv
   assert_output $'p.md:2\t-'
@@ -85,10 +91,10 @@ STUB
   printf -- '- **2026-08-18** The backup mirror is alive at zero commits ahead.\n- **2026-08-20** Correction to the 08-18 bullet: zero commits ahead says the backup mirror is reachable.\n' > "$HOME/.agent/lessons/p.md"
   k=$("$BIN/lessons" key "$HOME/.agent/lessons/p.md" 1)
   sed -i "2s/\$/ <!-- supersedes:$k -->/" "$HOME/.agent/lessons/p.md"
-  DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_output --partial 'correction chains 1,'
   [ ! -e "$HOME/.agent/lessons/_archive/p-superseded.md" ]
-  DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
+  DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup"
   assert_success
   assert_output --partial 'no drift ('
   assert_output --partial 'correction chains 0,'
@@ -96,7 +102,7 @@ STUB
   ! grep -q 'alive at zero commits ahead' "$HOME/.agent/lessons/p.md"
 }
 
-@test "a lost baseline row is a failure, not a quiet night" {
+@test "a count that cannot be read is a failure, not a quiet night" {
   DUPS_JSON= run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_failure 1
   assert_output --partial 'skill-drift --dups --check --json gave no JSON'
@@ -104,7 +110,7 @@ STUB
 
 @test "knowledge drift queues its area's pass, and the lint reads the retired list the runner wrote" {
   KNOWLEDGE_JSON='{"total":2,"classes":{"dated_slug":{"count":1},"retired_command":{"count":1}}}' \
-    DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+    DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   assert_output --partial 'would queue docs-cleanup-pass-knowledge: '
   assert_output --partial "Docs-cleanup area knowledge: run the"
@@ -133,7 +139,7 @@ STUB
 # the gate admitted at any level; now no pass carries a reason, so the gate keeps it as an improvement.
 @test "a knowledge pass carries no #why/sot, meets the intake gate and says so" {
   gate_queue
-  KNOWLEDGE_JSON='{"total":2}' DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
+  KNOWLEDGE_JSON='{"total":2}' DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup"
   assert_success
   assert_output --partial 'docs-cleanup-pass-knowledge refused by the board'"'"'s intake gate, not filed'
   run cat "$ADD_ARGS"
@@ -143,7 +149,7 @@ STUB
 
 @test "each night's counts are published to the bench store, and --history reads the last nights of every host" {
   gate_queue
-  KNOWLEDGE_JSON='{"total":5}' DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
+  KNOWLEDGE_JSON='{"total":5}' DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup"
   assert_success
   run jq -r '[.night, .host, .knowledge] | @tsv' "$HOME/.agent/bench/docs-cleanup.jsonl"
   assert_output "$(date +%F)	$(uname -n)	5"
@@ -159,7 +165,7 @@ STUB
 }
 
 @test "a dry run publishes no count, and --history says so when none exist" {
-  KNOWLEDGE_JSON='{"total":2}' DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  KNOWLEDGE_JSON='{"total":2}' DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   [ ! -e "$HOME/.agent/bench/docs-cleanup.jsonl" ]
   [ ! -e "$HOME/.agent/bench/stock.last" ]
@@ -169,17 +175,17 @@ STUB
 }
 
 @test "negative control: zero knowledge drift is no drift" {
-  DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   assert_output --partial 'no drift ('
   assert_output --partial 'knowledge 0)'
 }
 
 @test "a lint with no JSON or a retired list that fails is a failure, not a quiet night" {
-  KNOWLEDGE_JSON='' DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  KNOWLEDGE_JSON='' DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_failure 1
   assert_output --partial 'notes knowledge lint gave no JSON'
-  RETIRED_RC=1 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  RETIRED_RC=1 DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_failure 1
   assert_output --partial 'knowledge-retired failed'
 }
@@ -197,7 +203,7 @@ stock_remote() {
   stock_remote beta-two
   mkdir -p "$HOME/.config/agentctl"
   printf '# the repos\nalpha file://%s/remotes/alpha.git  # api\n\nbeta-two file://%s/remotes/beta-two.git\n' "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" > "$HOME/.config/agentctl/copy-stock-repos"
-  STOCK_OUT=$'alpha_sites=345\nover alpha_sites 345 (baseline 300)' STOCK_RC=1 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  STOCK_OUT=$'alpha_sites=345\nover alpha_sites 345 (baseline 300)' STOCK_RC=1 DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   assert_output --partial 'no drift ('
   run grep -c '^over ' "$AGENTCTL_INBOX"/*/stock.txt
@@ -208,7 +214,7 @@ stock_remote() {
   # The remote moves on: the next night reads its new tip.
   git -C "$BATS_TEST_TMPDIR/src/alpha" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
   git -C "$BATS_TEST_TMPDIR/src/alpha" push -q "$BATS_TEST_TMPDIR/remotes/alpha.git" main
-  DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   assert_equal "$(git -C "$m/alpha.git" rev-parse refs/stock/tip)" "$(git -C "$BATS_TEST_TMPDIR/src/alpha" rev-parse HEAD)"
 }
@@ -217,7 +223,7 @@ stock_remote() {
   stock_remote alpha
   mkdir -p "$HOME/.config/agentctl"
   printf 'alpha file://%s/remotes/alpha.git\ngone file://%s/remotes/gone.git\n' "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" > "$HOME/.config/agentctl/copy-stock-repos"
-  DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   assert_output --partial 'no drift ('
   run compgen -G "$AGENTCTL_INBOX/*/stock.txt"
@@ -227,36 +233,107 @@ stock_remote() {
   [ ! -e "$HOME/stock.args" ]
   # Negative control: the same list without the gone repo scans.
   printf 'alpha file://%s/remotes/alpha.git\n' "$BATS_TEST_TMPDIR" > "$HOME/.config/agentctl/copy-stock-repos"
-  STOCK_OUT='alpha_sites=1' DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  STOCK_OUT='alpha_sites=1' DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   run cat "$AGENTCTL_INBOX"/*/stock.txt
   assert_output 'alpha_sites=1'
-  STOCK_RC=2 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  STOCK_RC=2 DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   run compgen -G "$AGENTCTL_INBOX/*/stock.txt"
   assert_failure
   printf '# none yet\n   \n' > "$HOME/.config/agentctl/copy-stock-repos"
   rm -f "$HOME/stock.args"
-  DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   run cat "$AGENTCTL_INBOX"/*/stock.err
   assert_output --partial 'names no repo'
   [ ! -e "$HOME/stock.args" ]
 }
 
-@test "the copy stock is published whole to the bench store as stock.last, which a scan that cannot run removes" {
+@test "the copy stock is published whole to the bench store as stock.last, which a scan that cannot run leaves as it is" {
   gate_queue
   stock_remote alpha
   mkdir -p "$HOME/.config/agentctl"
   printf 'alpha file://%s/remotes/alpha.git\n' "$BATS_TEST_TMPDIR" > "$HOME/.config/agentctl/copy-stock-repos"
-  STOCK_OUT=$'alpha_sites=345\nover alpha_sites 345 (baseline 300)' STOCK_RC=1 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
+  STOCK_OUT=$'alpha_sites=345\nover alpha_sites 345 (baseline 300)' STOCK_RC=1 DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup"
   assert_success
   assert [ -s "$HOME/.agent/bench/stock.last" ]
   run grep -c '^over ' "$HOME/.agent/bench/stock.last"
   assert_output 1
   run head -1 "$HOME/.agent/bench/stock.last"
   assert_output --regexp "^# scanned [0-9]+ night [0-9]{8} on $(uname -n)\$"
-  # a scan that cannot run leaves no stale count behind: the KPI reads ?
-  STOCK_RC=2 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
+  # Another host published tonight's good scan (ar-10225); a fetch that fails here leaves it unchanged, since
+  # fleet-bench dates it by its scanned line and reads ? only past BENCH_STOCK_MAX_AGE_H.
+  printf '# scanned %s night %s on other-host\nalpha_sites=7\n' "$(date +%s)" "$(date +%Y%m%d)" > "$HOME/.agent/bench/stock.last"
+  cp "$HOME/.agent/bench/stock.last" "$BATS_TEST_TMPDIR/published"
+  printf 'gone file://%s/remotes/gone.git\n' "$BATS_TEST_TMPDIR" > "$HOME/.config/agentctl/copy-stock-repos"
+  STOCK_OUT='alpha_sites=1' DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup"
   assert_success
-  [ ! -e "$HOME/.agent/bench/stock.last" ]
+  run cat "$AGENTCTL_INBOX"/*/stock.err
+  assert_output --partial 'fetch of gone'
+  assert [ -s "$HOME/.agent/bench/stock.last" ]
+  cmp "$BATS_TEST_TMPDIR/published" "$HOME/.agent/bench/stock.last"
+  # so does a scan that exits 2 after the fetch
+  printf 'alpha file://%s/remotes/alpha.git\n' "$BATS_TEST_TMPDIR" > "$HOME/.config/agentctl/copy-stock-repos"
+  STOCK_OUT='alpha_sites=1' STOCK_RC=2 DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  assert [ -s "$HOME/.agent/bench/stock.last" ]
+  cmp "$BATS_TEST_TMPDIR/published" "$HOME/.agent/bench/stock.last"
+}
+
+@test "a Forgejo fetch the configured helpers cannot answer answers from forgejo-token alone; one they answer, or a github.com fetch, carries no helper" {
+  export SO_FORGEJO_HOSTS=forge.example # the Forgejo hosts the scan reads, as fleet-forge hosts does
+  # git is a stub over the real one: it records each call, CRED_RC is the configured helpers' answer to
+  # `credential fill`, and an https fetch succeeds with no network.
+  real_git="$(command -v git)"
+  cat > "$BIN/git" <<STUB
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "\$HOME/git.args"
+case " \$* " in
+  *" credential fill "*) cat > /dev/null; exit "\${CRED_RC:-128}" ;;
+  *" fetch "*https://*) exit 0 ;;
+esac
+exec "$real_git" "\$@"
+STUB
+  chmod +x "$BIN"/*
+  mkdir -p "$HOME/.config/agentctl"
+  printf 'priv https://forge.example/o/priv.git\nconf https://forge.example/o/conf.git\npub https://github.com/o/pub.git\n' > "$HOME/.config/agentctl/copy-stock-repos"
+  DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  assert_success
+  helper="-c credential.https://forge.example.helper= -c credential.https://forge.example.helper=$BIN/git-credential-forgejo"
+  run grep -cx 'credential fill' "$HOME/git.args"
+  assert_output 1 # asked once a scan, not once a repo
+  run grep -cF -- "$helper -C $HOME/.cache/agentctl/copy-stock/" "$HOME/git.args"
+  assert_output 2
+  run grep -F 'https://github.com/o/pub.git' "$HOME/git.args"
+  assert_output --regexp '^-C '
+  run grep -c 'credential\.' <(grep -F github.com "$HOME/git.args")
+  assert_output 0
+  run compgen -G "$AGENTCTL_INBOX/*/stock.txt"
+  assert_success
+  # Negative control: where the configured helpers answer (the workstation's store), the fetch runs as configured.
+  rm -f "$HOME/git.args"
+  CRED_RC=0 DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  assert_success
+  run grep -c 'credential\.' <(grep ' fetch ' "$HOME/git.args")
+  assert_output 0
+}
+
+@test "git-credential-forgejo answers get with forgejo-token for an https host fleet-forge lists, and nothing else" {
+  cp "$BATS_TEST_DIRNAME/../../.local/bin/git-credential-forgejo" "$BIN/"
+  printf '#!/usr/bin/env bash\necho tok-123\n' > "$BIN/forgejo-token"
+  printf '#!/usr/bin/env bash\necho forge.example\n' > "$BIN/fleet-forge"
+  chmod +x "$BIN"/*
+  run "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=forge.example\n'
+  assert_success
+  assert_output $'username=fleet-worker\npassword=tok-123'
+  run "$BIN/git-credential-forgejo" store <<< $'protocol=https\nhost=forge.example\nusername=u\npassword=p\n'
+  assert_success
+  assert_output ''
+  # A host fleet-forge does not list, or plain http, never gets the token, however wide the helper is set.
+  run "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=github.com\n'
+  assert_success
+  assert_output ''
+  run "$BIN/git-credential-forgejo" get <<< $'protocol=http\nhost=forge.example\n'
+  assert_success
+  assert_output ''
 }

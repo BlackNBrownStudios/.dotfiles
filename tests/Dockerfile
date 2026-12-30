@@ -29,9 +29,10 @@
 #
 # Built and run by tests/docker.sh; `make -C tests test-ui` is the entry point.
 #
-# THE STAGES: lean -> editors -> rust -> full. A pool pod has its own docker daemon, so every CI job loads its
-# image from the Actions cache, and with dozens of pods at once that is a few MB/s each (2026-11-25:
-# 943 MB, every fast shard cancelled in the restore, ar-5632). A job loads the smallest stage that
+# THE STAGES: lean -> editors -> rust -> full. A CI job takes its image from the LAN registry as its job
+# container, so a node unpacks it once for all its pods; loaded inside each pod's own docker it was
+# one copy a pod, and a full one ran out the pull budget on a slow disk (ar-11381). A job takes the
+# smallest stage that
 # has what it runs (TEST_IMAGE_KIND, tests/docker.sh): lean for most fast shards and lint, editors
 # for the fast shards whose files run bun or nvim (tests/editors.txt, 65 MB more), rust for the
 # notes job, full for the ui and rust jobs and a local run. A tool goes in the earliest stage whose
@@ -48,6 +49,30 @@ FROM koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571
 # gitleaks for the lint job's secret scan (tests/secret-scan.sh), pinned like shellcheck: a new release
 # adds rules. Its official image holds a static binary at /usr/bin (amd64 and arm64).
 FROM zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f AS gitleaks
+
+# bash 5.3 with its upstream patches, the bash every fleet machine runs (5.3.20, 2026-12-28). Trixie
+# ships 5.2.37, which drops a TERM trap that fires between two command substitutions of one command
+# ("unexpected EOF while looking for matching )"), so a test that kills a subject there went red here
+# alone (ar-11808, tests/unit/image_bash.bats). Built in its own stage so lean carries no compiler; the
+# tarball and the concatenated patches are pinned by sha256. A new upstream patch: raise
+# BASH_PATCHES and the patch sum together.
+FROM debian:trixie-slim AS bash
+ARG BASH_PATCHES=20
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      bison ca-certificates curl gcc libc6-dev libncurses-dev make patch \
+    && rm -rf /var/lib/apt/lists/* \
+    && printf 'retry = 8\nretry-delay = 15\nretry-all-errors\n' > /root/.curlrc \
+    && cd /tmp \
+    && curl -fsSL -O https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz \
+    && echo '0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba  bash-5.3.tar.gz' | sha256sum -c - \
+    && for i in $(seq -w 1 "$BASH_PATCHES"); do curl -fsSL -O "https://ftp.gnu.org/gnu/bash/bash-5.3-patches/bash53-0$i"; done \
+    && echo '67aa3c11559c91dde818a8466a6a0b312de5f42b0c3f6b90cdd61ec4b7c8fd4d  -' > patches.sum \
+    && cat bash53-0* | sha256sum -c patches.sum \
+    && tar xf bash-5.3.tar.gz && cd bash-5.3 \
+    && for p in ../bash53-0*; do patch -p0 -s < "$p"; done \
+    && ./configure --prefix=/usr --without-bash-malloc --disable-nls >/dev/null \
+    && make -j"$(nproc)" >/dev/null \
+    && ./bash -c 'echo "$BASH_VERSION"' | grep -qx "5.3.${BASH_PATCHES}(1)-release"
 
 FROM debian:trixie-slim AS lean
 
@@ -78,6 +103,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       zip psmisc uuid-runtime \
     && rm -rf /var/lib/apt/lists/*
 
+# Over the apt bash, after its install so apt does not put 5.2 back (the bash stage says why).
+COPY --from=bash /tmp/bash-5.3/bash /usr/bin/bash
+RUN bash -c '[ "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" = 5.3 ]'
+
 # The downloads here and in the later stages (bun, neovim, tmux, fzf) go to GitHub's release CDN, which answers a 504
 # now and then, and a cold build (any change to what tests/docker.sh hashes) downloads them
 # again. curl reads this file, so the retry lives in one place and each download keeps its plain
@@ -97,10 +126,12 @@ RUN shellcheck --version | grep version:
 COPY --from=gitleaks /usr/bin/gitleaks /usr/local/bin/gitleaks
 RUN gitleaks version
 
-# THE MARKER. tmux_harness.bash's require_disposable_host() checks for this together with
-# /.dockerenv, and hard-fails the test otherwise. Both are needed: the env var alone could
-# be exported on a real host, and /.dockerenv alone would green-light any container.
+# THE MARKERS. tmux_harness.bash's require_disposable_host() checks for this variable together
+# with this file, and hard-fails the test otherwise. Both are needed: the variable alone could be
+# exported on a real host, and the file is in this image alone, so no other container passes. It
+# is not /.dockerenv: a job pod, which containerd starts from this image, has none.
 ENV COCKPIT_TEST_DISPOSABLE=1
+RUN touch /etc/cockpit-test-image
 
 # Deterministic terminal env, matching what the harness expects. Repeated in sandbox_init
 # so the cheaper tiers get it too; set here so an interactive `docker run ... bash` debug
@@ -195,6 +226,20 @@ RUN : "${RUST_TOOLCHAIN:?build through tests/docker.sh, which passes tests/rust-
     && rm /tmp/rustup-init \
     && chmod -R a+w "$RUSTUP_HOME" "$CARGO_HOME" \
     && cargo --version && cargo clippy --version && cargo fmt --version
+
+# cargo-mutants, the break-the-code check (tests/mutants.sh, .github/workflows/mutants.yml): the
+# release binary pinned by version and sha256 on amd64, where CI runs it; arm64 has no release
+# binary, so it builds the same version from crates.io with its lockfile.
+ARG CARGO_MUTANTS_VERSION=27.1.0
+RUN case "$(dpkg --print-architecture)" in \
+      amd64) curl -fsSL -o /tmp/cargo-mutants.tar.gz \
+               "https://github.com/sourcefrog/cargo-mutants/releases/download/v${CARGO_MUTANTS_VERSION}/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz" \
+             && echo "dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e  /tmp/cargo-mutants.tar.gz" | sha256sum -c - \
+             && tar -xzf /tmp/cargo-mutants.tar.gz -C "$CARGO_HOME/bin" cargo-mutants \
+             && rm /tmp/cargo-mutants.tar.gz ;; \
+      *) cargo install --locked --version "$CARGO_MUTANTS_VERSION" cargo-mutants && rm -rf "$CARGO_HOME/registry" ;; \
+    esac \
+    && cargo mutants --version
 
 # --- full: the phone harness's chromium and tmux and fzf, for the ui and rust jobs ---
 FROM rust AS full

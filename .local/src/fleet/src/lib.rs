@@ -1,24 +1,82 @@
 //! The fleet tools in Rust. Each tool keeps its old name as a `[[bin]]` and is ported verb by verb
 //! (the strangler plan, `~/.agent/plans/_live/plesa-wlak-me-through-expressive-hamster.md`): its
 //! front runs a ported verb natively and execs the bash entry for every other.
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+#![warn(unused_crate_dependencies)]
 
 pub mod acct;
+pub mod ancestry;
 pub mod ask;
+pub mod ask_local;
 pub mod bench;
+pub mod bench_store;
 pub mod board_keys;
+pub mod budget;
 pub mod call;
+pub mod calls;
+pub mod claude_end;
 pub mod clock;
+pub mod columns;
+pub mod core_cli;
+pub mod day_log;
+pub mod defaults;
+pub mod dispatch;
+pub mod dispatch_conf;
+pub mod dispatch_constants;
+pub mod docs_cleanup;
 pub mod ere;
 pub mod forge;
 pub mod hash;
+pub mod host_ssh;
+pub mod hosts;
 pub mod json;
+pub mod jsonl;
+pub mod judge;
+pub mod judge_eval;
+pub mod kept;
+pub mod kinds;
+pub mod land;
+pub mod lane_runs;
+pub mod links_rules;
+pub mod live_sessions;
+pub mod machine;
+pub mod moved;
+pub mod outcome_rows;
+pub mod outcomes;
+pub mod planlinks;
 pub mod plans;
+pub mod pmap;
+pub mod pr_ci;
+pub mod procs;
+pub mod prompt;
+pub mod promtext;
+pub mod proof;
 pub mod queue;
+pub mod release_state;
+pub mod row_tags;
+pub mod runtypes;
+pub mod sandbox;
+pub mod schedules;
+pub mod session_outcomes;
 pub mod sessions;
 pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
+pub mod signals;
+pub mod stopped_line;
+pub mod store;
 pub mod streaks;
+pub mod switches;
+pub mod text;
+pub mod timeline;
+pub mod triage_files;
+pub mod usage;
+pub mod version_notes;
+
+/// The usage error (sysexits EX_USAGE), every front's: at the crate root, so naming it pulls in no
+/// other module.
+pub const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
+pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, a lock or a turn that stayed busy
 
 /// How long a spawn keeps retrying an exec that fails with ETXTBSY, and its first and longest
 /// pause: the busy window is one fork-to-exec of another thread, short unless that thread is
@@ -55,7 +113,32 @@ pub(crate) fn busy_retry<T>(
 /// `cmd.output()` through `busy_retry`: the one raw call clippy.toml allows.
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn output(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
+    #[cfg(test)]
+    if let Some(o) = test_util::calls::ran(cmd) {
+        return Ok(o);
+    }
     busy_retry(BUSY_BUDGET, || cmd.output())
+}
+
+/// A command's exit code and stdout: 1 for one a signal ended, 127 and no output for one that
+/// could not start.
+pub(crate) fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
+    match output(cmd) {
+        Ok(o) => (
+            o.status.code().unwrap_or(1),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+        ),
+        Err(_) => (127, String::new()),
+    }
+}
+
+/// All of stdin as text for a verb that takes no [`Call`]: an unreadable stdin reads as empty, as `$(cat)`
+/// over a closed one did, and a byte that is not UTF-8 reads as a replacement character, which no word
+/// match takes for a letter.
+pub(crate) fn stdin() -> String {
+    let mut b = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut b);
+    String::from_utf8_lossy(&b).into_owned()
 }
 
 /// `cmd.spawn()` through `busy_retry`: the one raw call clippy.toml allows.
@@ -68,6 +151,49 @@ pub(crate) fn spawn(cmd: &mut std::process::Command) -> std::io::Result<std::pro
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn status(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
     busy_retry(BUSY_BUDGET, || cmd.status())
+}
+
+/// `$k`, empty when unset or not unicode. A test's held script may set it for its own thread (`test_util::calls`).
+pub(crate) fn var(k: &str) -> String {
+    #[cfg(test)]
+    if let Some(v) = test_util::calls::var(k) {
+        return v;
+    }
+    std::env::var(k).unwrap_or_default()
+}
+
+/// An exit status as bash reads it: the code, or 128 + the signal that killed it.
+pub(crate) fn rc_of(s: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))
+}
+
+/// `${K:-default}`.
+pub(crate) fn var_or(k: &str, default: &str) -> String {
+    env_set(k).unwrap_or_else(|| default.into())
+}
+
+/// The default a `(NAME, default)` settings table gives `name`, None for a name it does not list.
+pub(crate) fn table_default(table: &[(&str, &'static str)], name: &str) -> Option<&'static str> {
+    table.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
+}
+
+/// A variable as bash's `${NAME:-}` reads it: empty is unset.
+pub(crate) fn env_set(name: &str) -> Option<String> {
+    Some(var(name)).filter(|v| !v.is_empty())
+}
+
+/// The first executable `name` on PATH, as `command -v` finds it.
+pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|d| d.join(name))
+        .find(|p| agent_core::paths::executable(p))
+}
+
+/// A shell word in single quotes, one word to bash and zsh.
+pub(crate) fn quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
 }
 
 /// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
@@ -91,10 +217,9 @@ pub mod front {
     #[cfg(feature = "front")]
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
-            "agent-queue" => Some(env!("FLEET_BASH_HASH_AGENT_QUEUE")),
-            "claude-acct" => Some(env!("FLEET_BASH_HASH_CLAUDE_ACCT")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
-            "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),
+            "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
+            "judge-eval" => Some(env!("FLEET_BASH_HASH_JUDGE_EVAL")),
             _ => None,
         }
     }
@@ -117,34 +242,58 @@ pub mod front {
         )
     }
 
-    /// This binary's own path, canonical. `/proc/self/exe` reads `<path> (deleted)` once a rebuild
-    /// replaces the file under a running process, so the suffix goes and the path names the new build.
+    /// This binary's file, to run it again: Err once a deploy removed it, so a caller can fall back
+    /// to the tool on PATH. A caller that only finds its checkout by the path reads [`own_path`].
     pub fn own_exe() -> std::io::Result<PathBuf> {
-        let exe = std::env::current_exe()?;
-        let text = exe.to_string_lossy();
-        PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text)).canonicalize()
+        own_path()?.canonicalize()
     }
 
-    /// `<checkout>/.local`, from this binary at `<checkout>/.local/src/fleet/target/release/<bin>`:
+    /// Where this binary is or was, canonical: how a run finds its checkout. A deploy can remove the
+    /// file under a long run, which must still find it (ar-11429: a merge queue wait whose target
+    /// folder went could not write its item).
+    #[allow(clippy::disallowed_methods)] // the one reader of current_exe, which strips the suffix
+    pub fn own_path() -> std::io::Result<PathBuf> {
+        exe_path(&std::env::current_exe()?)
+    }
+
+    /// The path in `/proc/self/exe`'s text, which reads `<path> (deleted)` once the file is replaced
+    /// or removed under a running process. That path is canonical already and may name nothing now.
+    pub(super) fn exe_path(exe: &Path) -> std::io::Result<PathBuf> {
+        match exe.to_string_lossy().strip_suffix(" (deleted)") {
+            Some(gone) => Ok(PathBuf::from(gone)),
+            None => exe.canonicalize(),
+        }
+    }
+
+    /// `<checkout>/.local`, from this binary at `<checkout>/.local/src/target/release/<bin>`:
     /// the shared bash libs sit in its `lib/`. Resolved from the binary, as `bash_dir` resolves a tool.
     pub fn local() -> Result<PathBuf, String> {
-        let exe = own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
-        match exe.ancestors().nth(5) {
+        local_of(&own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?)
+    }
+
+    /// [`local`] of the binary at `exe`.
+    pub fn local_of(exe: &Path) -> Result<PathBuf, String> {
+        match exe.ancestors().nth(4) {
             Some(l) if l.join("lib").is_dir() => Ok(l.to_path_buf()),
             _ => Err(format!(
-                "{} is not under <checkout>/.local/src/fleet/target/release, so no shared lib can be found",
+                "{} is not under <checkout>/.local/src/target/release, so no shared lib can be found",
                 exe.display()
             )),
         }
     }
 
-    /// The bash tool's folder for a binary at `<root>/.local/src/fleet/target/release/<bin>`:
+    /// The settings layer of this binary's checkout; Err says why.
+    pub fn settings() -> Result<agent_core::settings::Settings, String> {
+        agent_core::settings::Settings::from_env(&agent_core::settings::checkout(&local()?))
+    }
+
+    /// The bash tool's folder for a binary at `<root>/.local/src/target/release/<bin>`:
     /// `<root>/.local/src/<tool>`. Resolved from the binary itself, never from a path baked in at
     /// build time, so a CI artifact built in one checkout runs in another. `exe` is canonical.
     pub fn bash_dir(exe: &Path, tool: &str) -> Result<PathBuf, String> {
-        let src = exe.ancestors().nth(4).ok_or_else(|| {
+        let src = exe.ancestors().nth(3).ok_or_else(|| {
             format!(
-                "{} is not under <checkout>/.local/src/fleet/target/release",
+                "{} is not under <checkout>/.local/src/target/release",
                 exe.display()
             )
         })?;
@@ -153,7 +302,7 @@ pub mod front {
             Ok(dir)
         } else {
             Err(format!(
-                "no bash entry at {}: this binary runs only from <checkout>/.local/src/fleet/target/release",
+                "no bash entry at {}: this binary runs only from <checkout>/.local/src/target/release",
                 dir.join(tool).display()
             ))
         }
@@ -207,6 +356,10 @@ pub mod front {
     /// A native verb: its arguments after the verb's name, and its exit code.
     pub type Verb = fn(&[String]) -> i32;
 
+    /// What a native verb returns for arguments the bash entry still answers: the call goes on to it.
+    /// fleet-bench's kept answers use it, until P252 ports them.
+    pub const ENTRY: i32 = -1; // mechanism: outside every exit code a process can give
+
     /// A tool's `main` with no native verb but `store`: see [`main_with`].
     #[cfg(feature = "front")]
     pub fn main(tool: &str, store: fn(&[String]) -> i32) -> ! {
@@ -217,8 +370,8 @@ pub mod front {
     /// skew: a stale build fails its `--version`, which fleet-node ready and CI read, not every
     /// call); `--version` prints the version line and exits 3 on skew; a verb in `verbs` runs
     /// natively, after the skew check (its port matches the bash it was built beside and no other,
-    /// so a stale binary refuses with exit 3 and the rebuild command, never answers from old logic);
-    /// every other call execs the bash entry with the same arguments, so the bash tool runs exactly
+    /// so a stale binary refuses with exit 3 and the rebuild command, never answers from old logic),
+    /// the one named `""` for a bare call; every other call execs the bash entry with the same arguments, so the bash tool runs exactly
     /// as it did when the link pointed at it.
     #[cfg(feature = "front")]
     pub fn main_with(tool: &str, store: fn(&[String]) -> i32, verbs: &[(&str, Verb)]) -> ! {
@@ -257,12 +410,13 @@ pub mod front {
             }
         }
 
-        if let Some((_, verb)) = args
-            .first()
-            .and_then(|a| verbs.iter().find(|(name, _)| a == name))
-        {
+        let word = args.first().cloned().unwrap_or_default();
+        if let Some((_, verb)) = verbs.iter().find(|(name, _)| word == *name) {
             match skew(&dir) {
-                Ok(None) => std::process::exit(verb(&text(&args[1..]))),
+                Ok(None) => match verb(&text(args.get(1..).unwrap_or_default())) {
+                    ENTRY => {}
+                    rc => std::process::exit(rc),
+                },
                 Ok(Some(now)) => stale(now),
                 Err(e) => die(tool, EX_CONFIG, &e),
             }
@@ -284,6 +438,9 @@ pub mod front {
 
 #[cfg(test)]
 pub(crate) mod test_util {
+    pub mod calls;
+    pub mod sub;
+
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -307,6 +464,12 @@ pub(crate) mod test_util {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+
+    /// The shipped time-use.conf, as the panel and fleet-sessions read it.
+    pub const TIME_USE_CONF: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.config/agent-panel/time-use.conf"
+    );
 
     pub fn write(p: &Path, body: &str) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -381,17 +544,31 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    /// `<root>/.local/src/agent-queue/{agent-queue,lib/a.sh,lib/b.sh}`, and the path the binary
+    /// `<root>/.local/src/fleet-bench/{fleet-bench,lib/a.sh,lib/b.sh}`, and the path the binary
     /// would have in the same checkout.
     fn checkout(root: &Path) -> (PathBuf, PathBuf) {
-        let dir = root.join(".local/src/agent-queue");
-        write(&dir.join("agent-queue"), "#!/usr/bin/env bash\n");
+        let dir = root.join(".local/src/fleet-bench");
+        write(&dir.join("fleet-bench"), "#!/usr/bin/env bash\n");
         write(&dir.join("lib/b.sh"), "b\n");
         write(&dir.join("lib/a.sh"), "a\n");
         write(&dir.join("lib/notes.md"), "not a source\n");
-        let exe = root.join(".local/src/fleet/target/release/agent-queue");
+        let exe = root.join(".local/src/target/release/fleet-bench");
         write(&exe, "");
         (dir, exe)
+    }
+
+    #[test]
+    fn a_binary_deleted_under_its_run_still_names_its_path_and_checkout() {
+        let s = Scratch::new("deleted");
+        let (_, exe) = checkout(&s.0);
+        fs::create_dir_all(s.0.join(".local/lib")).unwrap();
+        assert_eq!(front::exe_path(&exe).unwrap(), exe);
+        fs::remove_dir_all(s.0.join(".local/src/target")).unwrap();
+        let gone = PathBuf::from(format!("{} (deleted)", exe.display()));
+        assert_eq!(front::exe_path(&gone).unwrap(), exe);
+        assert_eq!(front::local_of(&exe).unwrap(), s.0.join(".local"));
+        // NEGATIVE CONTROL: a path the kernel does not call deleted must exist
+        assert!(front::exe_path(&exe).is_err());
     }
 
     fn hash_of(dir: &Path) -> String {
@@ -407,7 +584,7 @@ mod tests {
             .iter()
             .map(|p| p.strip_prefix(&dir).unwrap().display().to_string())
             .collect();
-        assert_eq!(names, ["agent-queue", "lib/a.sh", "lib/b.sh"]);
+        assert_eq!(names, ["fleet-bench", "lib/a.sh", "lib/b.sh"]);
     }
 
     #[test]
@@ -446,21 +623,21 @@ mod tests {
     fn bash_dir_is_found_from_the_binary_in_its_checkout() {
         let s = Scratch::new("dir");
         let (dir, exe) = checkout(&s.0);
-        assert_eq!(front::bash_dir(&exe, "agent-queue").unwrap(), dir);
+        assert_eq!(front::bash_dir(&exe, "fleet-bench").unwrap(), dir);
     }
 
     #[test]
     fn bash_dir_refuses_a_binary_outside_a_checkout() {
         let s = Scratch::new("outside");
-        let exe = s.0.join("bin/agent-queue");
+        let exe = s.0.join("bin/fleet-bench");
         write(&exe, "");
-        let err = front::bash_dir(&exe, "agent-queue").unwrap_err();
+        let err = front::bash_dir(&exe, "fleet-bench").unwrap_err();
         assert!(err.contains("no bash entry"), "{err}");
     }
 
     #[test]
     fn skew_is_none_only_for_the_bash_this_crate_was_built_against() {
-        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-queue");
+        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-bench");
         assert_eq!(front::skew(&here).unwrap(), None);
         let s = Scratch::new("skew");
         let (dir, _) = checkout(&s.0);
@@ -484,39 +661,68 @@ mod tests {
     }
 
     #[test]
-    fn skew_is_none_for_the_claude_acct_it_was_built_against_and_refuses_a_stranger() {
-        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude-acct");
-        assert_eq!(front::skew(&here).unwrap(), None);
+    fn skew_refuses_a_folder_that_is_no_fleet_tool() {
         let s = Scratch::new("stranger");
-        let dir = s.0.join("agent-land");
-        write(&dir.join("agent-land"), "");
+        let dir = s.0.join("agent-stranger");
+        write(&dir.join("agent-stranger"), "");
         write(&dir.join("lib/a.sh"), "");
         assert!(front::skew(&dir).unwrap_err().contains("not a fleet tool"));
     }
 
     #[test]
-    fn skew_is_none_for_the_fleet_sessions_it_was_built_against() {
-        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-sessions");
+    fn skew_is_none_for_the_fleet_bench_it_was_built_against() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-bench");
         assert_eq!(front::skew(&here).unwrap(), None);
     }
 
     #[test]
     fn version_line_names_both_hashes() {
-        let v = front::version_line("agent-queue");
-        assert!(v.starts_with("agent-queue "), "{v}");
+        let v = front::version_line("fleet-bench");
+        assert!(v.starts_with("fleet-bench "), "{v}");
         assert!(v.contains(&format!(" src {} ", front::SRC_HASH)), "{v}");
-        let bash = front::bash_hash("agent-queue").unwrap();
+        let bash = front::bash_hash("fleet-bench").unwrap();
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["claude-acct", "fleet-bench", "fleet-sessions"] {
+        for other in ["fleet-dispatch", "judge-eval"] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
-        assert_eq!(front::bash_hash("agent-land"), None);
+        assert_eq!(front::bash_hash("fleet-forge"), None);
         assert!(
             front::version_line("agent-ask").ends_with(" bash none"),
             "agent-ask is all Rust: no bash to be stale against"
         );
+        assert_eq!(
+            front::bash_hash("agent-queue"),
+            None,
+            "agent-queue is all Rust too"
+        );
         assert!(front::version_line("fleet-shepherd").ends_with(" bash none"));
+        assert!(front::version_line("claude-acct").ends_with(" bash none"));
+        assert!(front::version_line("agent-land").ends_with(" bash none"));
+        assert!(front::version_line("fleet-sessions").ends_with(" bash none"));
+        assert!(front::version_line("release-state").ends_with(" bash none"));
+    }
+
+    /// ar-10684: fleet's release profile stays incremental, or a fleet edit rebuilds the whole lib past
+    /// autopull's budget on a 1-job host (the workspace Cargo.toml says why).
+    #[test]
+    fn release_profile_is_incremental_without_lto() {
+        let manifest = include_str!("../../Cargo.toml");
+        for (table, line) in [
+            ("profile.release.package.fleet", "incremental = true"),
+            // Thin LTO, cargo's default, breaks an incremental library's link: Cargo.toml says how.
+            ("profile.release", "lto = \"off\""),
+        ] {
+            let body = manifest
+                .split(&format!("\n[{table}]\n"))
+                .nth(1)
+                .unwrap_or_else(|| panic!("the workspace Cargo.toml has a [{table}] table"));
+            let body = body.split("\n[").next().unwrap_or_default();
+            assert!(
+                body.lines().any(|l| l.trim() == line),
+                "[{table}] must set {line}"
+            );
+        }
     }
 }

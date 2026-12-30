@@ -164,6 +164,25 @@ row() { jq -c --arg k "$1" --arg key "$2" '.rows[] | select(.kind==$k and .key==
   assert_output --partial '"calls": 2, "sessions": 2'
 }
 
+@test "bypass: a match written over several lines is dated by its commit too" {
+  export CLAUDE_SKILLS="$SANDBOX/skills" XDG_CACHE_HOME="$SANDBOX/cache"
+  mkdir -p "$CLAUDE_SKILLS/one-shot"
+  printf '%s\n' '---' 'name: one-shot' 'description: x' 'metadata:' '  replaces:' '    - match: |-' '        (?x)' '        gh\s+run' '        \s+(?:watch|[w]atch)(?=\s|$)' '      use: gh-run-wait' '---' > "$CLAUDE_SKILLS/one-shot/SKILL.md"
+  git -C "$CLAUDE_SKILLS" init -q
+  git -C "$CLAUDE_SKILLS" add one-shot/SKILL.md
+  GIT_COMMITTER_DATE='2026-10-20T12:00:00Z' git -C "$CLAUDE_SKILLS" -c user.name=t -c user.email=t@t commit -qm row
+  local cli='"entrypoint":"cli"' c='"cwd":"/home/u/proj"'
+  echo "{\"type\":\"assistant\",$cli,$c,\"timestamp\":\"2026-10-20T10:00:00Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"gh run watch 1\"}}]}}" > "$P/before.jsonl"
+  echo "{\"type\":\"assistant\",$cli,$c,\"timestamp\":\"2026-10-20T13:00:00Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"gh run watch 2\"}}]}}" > "$P/after.jsonl"
+  run stats --kind bypass,prerow
+  refute_output --partial 'so every call counts'
+  out="$output"
+  run row bypass one-shot <<<"$out"
+  assert_output --partial '"example":"gh run watch 2"'
+  run row prerow one-shot <<<"$out"
+  assert_output --partial '"example":"gh run watch 1"'
+}
+
 @test "negative control: a window after the fixture counts nothing, a bad kind is refused" {
   run "$RECALL" stats --since 2026-10-21
   assert_success
@@ -261,6 +280,26 @@ row() { jq -c --arg k "$1" --arg key "$2" '.rows[] | select(.kind==$k and .key==
   assert_success
   [ "$(stat -c %Y "$cache")" = "$stamp" ]
   [ "$(ls "$CLAUDE_RECALL_CACHE" | wc -l)" -eq 1 ]
+}
+
+@test "--warm: keeps each transcript's project label, so a read after it opens no transcript for one and writes nothing (ar-10404)" {
+  run "$RECALL" stats --since 2026-10-01 --warm
+  assert_success
+  cache=$(echo "$CLAUDE_RECALL_CACHE"/stats-*.json)
+  run jq -r '[.[] | select(length > 3 and (.[3] | length) > 0) | .[5]] | map(select(. == null)) | length' "$cache"
+  assert_output 0
+  run jq -r '[.[] | .[5]] | map(select(. == "proj-agent-3")) | length' "$cache"
+  [ "$output" -ge 1 ]
+  # a read after the warm needs no transcript open: with every transcript unreadable it still answers
+  touch -d '2 hours ago' "$cache"
+  stamp=$(stat -c %Y "$cache")
+  chmod 000 "$P"/*.jsonl
+  if [ -r "$P/s1.jsonl" ]; then chmod 644 "$P"/*.jsonl; skip "chmod 000 does not stop this user (root) reading"; fi
+  run bash -c "'$RECALL' stats --since 2026-10-01 --json --by project | jq -r '[.rows[].bucket] | unique | join(\",\")'"
+  chmod 644 "$P"/*.jsonl
+  assert_success
+  assert_output --partial proj
+  [ "$(stat -c %Y "$cache")" = "$stamp" ]
 }
 
 @test "warm.sh, the recall-warm runner: warms the cache and declares WORKED; a failed warm is FAILED with its reason (ar-10360)" {

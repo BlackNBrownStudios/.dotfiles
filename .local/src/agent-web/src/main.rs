@@ -9,7 +9,11 @@
 //!
 //! Served behind the home cluster ingress (home-config `apps/agents`),
 //! which only proxies; Sign in with Forgejo (see `auth`) is the real gate.
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
+// and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
+#![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
 
+mod agent_lanes;
 mod alerts;
 mod asks;
 mod assets;
@@ -35,10 +39,10 @@ mod heap;
 mod hosts;
 mod infra;
 mod intake;
+mod intake_dropped;
 mod jobs;
 mod logbench;
 mod outbox;
-mod outcomes;
 mod parked_asks;
 mod phone;
 mod pipelines;
@@ -60,9 +64,9 @@ mod shepherd;
 mod signin;
 mod sites;
 mod sprints;
-mod stack;
 mod stages;
 mod suites;
+mod tab_hits;
 mod tasks;
 mod widget;
 mod worklog;
@@ -75,7 +79,7 @@ use std::time::Duration;
 use agent_core::paths::{JSON, JSONL, MD};
 use agent_core::{agent, parked, session};
 use anyhow::Result;
-use asks::{answer, ask_preview, ask_trace, park};
+use asks::{ask_preview, ask_trace};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
@@ -88,7 +92,7 @@ use hub_core::home::{Home, Need};
 use hub_core::session_actions::{self as actions, Fail, Failure};
 use hub_core::session_table::{self, Live};
 use hub_core::table::{self, Summary, View};
-use hub_core::{boards, transcript};
+use hub_core::{boards, conversation, transcript};
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
@@ -114,8 +118,6 @@ const KEYS: &[&str] = &[
 ];
 /// The most text one send types into a pane; a paste past this is refused, not cut.
 const MAX_SEND: usize = 64 * 1024;
-/// The most text one ask answer takes; agent-ask flattens it to one line.
-const MAX_ANSWER: usize = 8 * 1024;
 
 struct AppState {
     oauth: auth::OAuth,
@@ -138,6 +140,7 @@ struct AppState {
     jobs: jobs::Cache,
     actions: feed::Cache,
     intake: intake::Cache,
+    dropped: intake_dropped::Cache,
     /// The inbox lines the task list joins (`outbox::ReviewCache`).
     inbox: outbox::ReviewCache,
     /// Daily's outbox "Handled today" (`outbox::handled`).
@@ -145,13 +148,12 @@ struct AppState {
     /// Log Day's sessions with a time record (`logbench::get`).
     bench: logbench::Cache,
     schedules: schedules::Cache,
-    stack: stack::Cache,
     session_table: sessions::Cache,
     briefing: briefing::Cache,
     queue: queue::Cache,
-    /// judge-eval's answer, which Runners, Log Judges and a judge's runner page read (`fleet.rs`).
+    /// judge-eval's answer, which Runners and a judge's runner page read (`fleet.rs`).
     fleet: fleet::Cache,
-    /// The shepherd's stats, which Log's Rundowns and Sessions' Shepherd read (`shepherd.rs`).
+    /// The shepherd's stats, which Reports' Rundowns and Sessions' Shepherd read (`shepherd.rs`).
     shepherd: shepherd::Cache,
     /// The one read of the sessions, which `/api/agents` (the sidebar every page draws first) and the Sessions table share.
     live: cache::EventCache<Live, AGENTS_SECS>,
@@ -176,8 +178,15 @@ const AGENTS_KINDS: [&str; 3] = ["sessions", "watch", "asks"];
 const AGENTS_SECS: u64 = 15;
 /// Home's own sources (`HomeParts`); the queue and infra parts are their own caches.
 const HOME_KINDS: [&str; 4] = ["watch", "sessions", "asks", "proposals"];
-/// The fleet state's sessions move without an event too, so Home's parts are not kept past this.
+/// The fleet state's sessions move without an event too, so past this Home's parts are read again.
 const HOME_SECS: u64 = 30;
+/// `home::build` judges the fleet state in Home's parts against the clock, so parts kept long
+/// enough read as stopped while the timer runs: past this a request waits on a fresh read. With
+/// no page open the cards are the only reader, one `READ_EVERY` apart (ar-11316). Half the stale
+/// limit leaves the other half for the timer's period and a slow run.
+// mechanism: follows FLEET_STATE_STALE_SECS, no operator choice of its own
+const HOME_MAX_AGE: Duration =
+    Duration::from_secs(hub_core::home::FLEET_STATE_STALE_SECS as u64 / 2);
 /// Home's parts took 2.7 s at the median on razer: four times that (`cache::EVENT_FLOOR`).
 // mechanism: a bound on how often a costly read reruns, no operator choice
 const HOME_EVERY: Duration = Duration::from_secs(10);
@@ -224,6 +233,7 @@ fn new_state(
         restarts: restarts::Sources::load(),
         actions: feed::Cache::new(events.subscribe()),
         intake: intake::Cache::new(events.subscribe()),
+        dropped: intake_dropped::Cache::new(events.subscribe()),
         inbox: outbox::ReviewCache::new(events.subscribe()),
         steps: outbox::StepsCache::new(events.subscribe()),
         bench: logbench::Cache::new(events.subscribe()),
@@ -232,8 +242,7 @@ fn new_state(
         fleet: fleet::Cache::new(events.subscribe()),
         shepherd: shepherd::Cache::new(events.subscribe()),
         live: cache::EventCache::new(events.subscribe(), &AGENTS_KINDS, "agents"),
-        home: cache::EventCache::new(events.subscribe(), &HOME_KINDS, "home")
-            .at_most_every(HOME_EVERY),
+        home: home_cache(events.subscribe()),
         watch: cache::EventCache::new(events.subscribe(), &WATCH_KINDS, "watch"),
         events,
         watch_off,
@@ -243,7 +252,6 @@ fn new_state(
         apps: infra::Pages::new("app-page"),
         jobs: jobs::Cache::default(),
         schedules: schedules::Cache::default(),
-        stack: stack::Cache::default(),
         session_table: sessions::Cache::default(),
         briefing: briefing::Cache::default(),
         push: push::Pusher::default(),
@@ -251,6 +259,11 @@ fn new_state(
 }
 
 fn main() -> Result<()> {
+    // Its clicks are the human's: started from an agent session's shell, an answer it applies in this
+    // process would run `settings` as that session, which refuses it. Before any thread reads the env.
+    for v in agent_core::settings::AGENT_ENV {
+        std::env::remove_var(v);
+    }
     heap::runtime()?.block_on(serve())
 }
 
@@ -273,6 +286,11 @@ async fn serve() -> Result<()> {
     // A request is held open while its command runs, so the runner answers at RUN_MAX.
     actions::answer_within(actions::RUN_MAX);
     actions::cap_children(child_data_limit());
+    // Live reader and writer CLIs at once: the two refresh slots, the warm's step, and a few
+    // cold reads and clicks. A slow one past RUN_MAX keeps its place until it ends, so under load
+    // a read waits for one instead of starting beside it (77 processes, 3.1 GB, ar-11780).
+    const CHILDREN_MAX: usize = 8; // limit(load): live CLIs at once, a read waits for a place
+    actions::limit_children(CHILDREN_MAX);
     // The queue table draws a `pts` column, so every list here joins the board rows' points.
     hub_core::queue::join_points();
     let oauth = auth::OAuth::load()?;
@@ -340,6 +358,7 @@ fn health_routes() -> Router<Shared> {
 fn log_routes() -> Router<Shared> {
     Router::new()
         .route("/api/log/intake", get(intake::get))
+        .route("/api/intake/dropped", get(intake_dropped::get))
         .route("/api/log/intake/hours", get(intake::hours))
         .route("/api/log/bench", get(logbench::get))
         .route("/api/outbox/handled", get(outbox::handled))
@@ -356,9 +375,7 @@ fn router(state: Shared) -> Router {
         .route("/api/sessions/table", get(sessions_table))
         .route("/api/sessions/page", get(sessions_page))
         .route("/api/sessions/capacity", get(sessions_capacity))
-        .route("/api/asks/answer", post(answer))
         .route("/api/asks/parked", get(parked_asks::get))
-        .route("/api/asks/park", post(park))
         .route("/api/asks/{id}/trace", get(ask_trace))
         .route("/api/asks/{id}/preview/{n}", get(ask_preview))
         .route("/api/watch", get(watch_board))
@@ -369,20 +386,15 @@ fn router(state: Shared) -> Router {
         .route("/api/home/proposals", get(proposals::list))
         .merge(head_routes())
         .route("/api/briefing", get(briefing_night))
-        .route("/api/proposals/accept", post(proposals::accept))
-        .route("/api/proposals/reject", post(proposals::reject))
         .route("/api/infra", get(infra_board))
         .route("/api/infra/machine", get(infra_machine))
         .route("/api/infra/pool", get(infra_pool))
         .route("/api/fleet", get(fleet_board))
         .route("/api/fleet/runner", get(fleet_runner))
-        .merge(flow_lanes::routes())
+        .merge(flow_lanes::routes().merge(agent_lanes::routes()))
         .route("/api/jobs", get(jobs_list))
         .route("/api/jobs/log", get(job_log))
         .route("/api/schedules", get(schedules_list))
-        .route("/api/stack", get(stack_list))
-        .route("/api/stack/flow", get(stack_flow))
-        .route("/api/stack/flow.svg", get(stack_flow_svg))
         .route("/api/releases", get(releases_list))
         .route("/api/releases/changelog", get(releases::changelog))
         .route("/api/releases/app", get(releases_app))
@@ -397,7 +409,7 @@ fn router(state: Shared) -> Router {
         .route("/api/pipelines", get(pipelines_list))
         .route("/api/pipelines/detail", get(pipelines_detail))
         .route("/api/tests/cases", get(tests_cases))
-        .route("/api/board", get(board::feed).post(board::write))
+        .route("/api/board", get(board::feed))
         .route("/api/sprints", get(sprints::get))
         .route("/api/sprints/page", get(sprints::page))
         .route("/api/sprints/across", get(sprints::across))
@@ -405,7 +417,6 @@ fn router(state: Shared) -> Router {
         .route("/api/stages", get(stages::get_projects))
         .route("/api/stages/requirements", get(stages::get_requirements))
         .route("/api/projects", get(projects::get))
-        .route("/api/projects/prio", post(projects::set_prio))
         .merge(project_lists::routes())
         .route("/api/projects/{name}/departments", get(project_departments))
         .route("/api/coverage", get(departments::get))
@@ -413,10 +424,8 @@ fn router(state: Shared) -> Router {
         .merge(reports::routes())
         .merge(settings::routes().merge(action::routes()))
         .merge(outbox::routes().merge(queue::routes()))
-        .merge(alerts::routes())
+        .merge(alerts::routes().merge(tab_hits::routes()))
         .route("/api/shepherd", get(shepherd::get))
-        .route("/api/outcomes", get(outcomes::ranked))
-        .route("/api/outcomes/card", get(outcomes::card))
         .route("/api/costs", get(costs::get))
         .route("/api/actions", get(feed::get))
         .merge(log_routes())
@@ -600,6 +609,7 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
         s.home.clear();
         s.watch.clear();
         s.inbox.clear();
+        s.dropped.clear();
         s.steps.clear();
         projects::GATHERED.clear();
         projects::written();
@@ -623,9 +633,13 @@ async fn collect() -> Vec<agent::Agent> {
         .unwrap_or_default()
 }
 
-/// A failed call to a pane, as the error the page shows.
+/// A failed call to a pane or a host, as the error the page shows.
 fn pane_err(host: Option<&str>, e: remote::Failed) -> (StatusCode, String) {
     match (e, host) {
+        // ssh names an address, not the host.
+        (remote::Failed::Unreachable(why), Some(h)) if !why.contains(h) => {
+            bad(StatusCode::BAD_GATEWAY, format!("{h}: {why}"))
+        }
         (remote::Failed::Unreachable(why), _) => bad(StatusCode::BAD_GATEWAY, why),
         (remote::Failed::Exit(c, why), Some(h)) => {
             bad(StatusCode::BAD_GATEWAY, format!("on {h}, exit {c}: {why}"))
@@ -693,31 +707,68 @@ struct PageQuery {
     limit: Option<usize>,
 }
 
-async fn transcript_page(Query(q): Query<PageQuery>) -> ApiResult<Json<transcript::Page>> {
-    let path = match find_any(&q.t).await {
-        Ok(agent) => agent
-            .jsonl
-            .ok_or_else(|| bad(StatusCode::NOT_FOUND, "agent has no transcript yet"))?,
-        // An ended session is on no pane; the registry still names its transcript.
-        Err(gone) => {
-            let id = q.t.clone();
-            tokio::task::spawn_blocking(move || {
-                session_table::transcript(&session_table::registry(), &id)
-            })
+async fn transcript_page(
+    State(s): State<Shared>,
+    Query(q): Query<PageQuery>,
+) -> ApiResult<Response> {
+    let want = transcript::Want {
+        before: q.before,
+        after: q.after,
+        limit: q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX),
+    };
+    let Ok(agent) = find_any(&q.t).await else {
+        return ended_page(&s, &q.t, want).await;
+    };
+    let path = agent
+        .jsonl
+        .ok_or_else(|| bad(StatusCode::NOT_FOUND, "agent has no transcript yet"))?;
+    let page =
+        tokio::task::spawn_blocking(move || transcript::page(&path, transcript::parse_line, want))
             .await
             .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-            .ok_or(gone)?
+            .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(page).into_response())
+}
+
+/// What this machine keeps of session `id`; the error is a log here that cannot be read.
+async fn kept_here(id: &str, want: transcript::Want) -> ApiResult<Option<Response>> {
+    let id = id.to_string();
+    let page = tokio::task::spawn_blocking(move || conversation::of(&id, want))
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(page.map(|p| Json(p).into_response()))
+}
+
+/// A session on no pane: what its harness kept of it, here or on the machine that ran it. A 404 when
+/// none kept anything, naming each machine that could not say; a log here that cannot be read is a 500.
+async fn ended_page(s: &Shared, t: &str, want: transcript::Want) -> ApiResult<Response> {
+    let mut here = kept_here(t, want).await;
+    if let Ok(Some(page)) = here {
+        return Ok(page);
+    }
+    // Named by its item, it is under another id. The table is read only now: a session kept here
+    // under its own id does not wait for it.
+    let named = s.session_table.session_id(s, t).await;
+    let id = named
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| bad(StatusCode::NOT_FOUND, format!("{t} records no session")))?;
+    if id != t {
+        here = kept_here(&id, want).await;
+        if let Ok(Some(page)) = here {
+            return Ok(page);
         }
-    };
-    let limit = q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
-    let page = tokio::task::spawn_blocking(move || match q.after {
-        Some(after) => transcript::page_after(&path, after, limit),
-        None => transcript::page_before(&path, q.before, limit),
-    })
-    .await
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    Ok(Json(page))
+    }
+    let (page, unread) = remote::ended_page(&id, want).await;
+    if let Some(body) = page {
+        return Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response());
+    }
+    here?;
+    let mut why = format!("no machine keeps a conversation of {id}");
+    if !unread.is_empty() {
+        why += &format!("; not read: {}", unread.join("; "));
+    }
+    Err(bad(StatusCode::NOT_FOUND, why))
 }
 
 #[derive(Deserialize)]
@@ -1035,6 +1086,15 @@ impl HomeParts {
     }
 }
 
+/// The one cache of Home's parts, as the server and its tests build it.
+fn home_cache(
+    events: tokio::sync::broadcast::Receiver<String>,
+) -> cache::EventCache<HomeParts, HOME_SECS> {
+    cache::EventCache::new(events, &HOME_KINDS, "home")
+        .at_most_every(HOME_EVERY)
+        .never_older_than(HOME_MAX_AGE)
+}
+
 /// A run finishing outdates the builds read; when its refresh lands, the tab's newest run is a
 /// new key whose first read downloads its results (5.5 to 5.9 s on 2026-11-19, `agent-web-slow`).
 /// Read it here, behind the event, so no visitor waits on it.
@@ -1113,27 +1173,12 @@ async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiR
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
-/// The reads that head the front pages: the Overview's vitals and sections, then Home's chain strip and card grid.
+/// The reads that head the front pages: the Overview's vitals, sections and Directory.
 fn head_routes() -> Router<Shared> {
     Router::new()
         .route("/api/vitals", get(vitals_board))
         .route("/api/overview", get(cards::overview))
         .route("/api/directory", get(directory))
-        .route("/api/home/chain", get(home_chain))
-        .route("/api/home/cards", get(cards::get))
-}
-
-/// Home's head strip: the work chain (`hub_core::chain::Chain`, the document `hub bar --json` publishes as
-/// `.chain`) over the live queue and the pipeline read, built without the bar's session feeds.
-async fn home_chain(State(s): State<Shared>) -> ApiResult<Json<hub_core::chain::Chain>> {
-    let queue = s.queue.queue().await;
-    tokio::task::spawn_blocking(move || {
-        let now = chrono::Utc::now().timestamp();
-        hub_core::chain::Chain::live(&queue, now)
-    })
-    .await
-    .map(Json)
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 async fn fleet_board(State(s): State<Shared>, Query(q): Query<fleet::FleetQuery>) -> Response {
@@ -1186,7 +1231,7 @@ async fn releases_version(State(s): State<Shared>, Query(q): Query<infra::ViewQu
     }
 }
 
-/// Releases > Flow's lanes (`hub_core::lanes`).
+/// Releases > Timeline's lanes (`hub_core::lanes`).
 async fn releases_lanes(
     State(s): State<Shared>,
     Query(q): Query<releases::LanesQuery>,
@@ -1312,52 +1357,6 @@ async fn schedules_list(State(s): State<Shared>, Query(q): Query<schedules::Quer
         s.schedules.get(&s.alerts, q).await,
     )
         .into_response()
-}
-
-async fn stack_list(State(s): State<Shared>, Query(q): Query<stack::Query>) -> Response {
-    (
-        [(header::CONTENT_TYPE, "application/json")],
-        stack::list(s, q).await,
-    )
-        .into_response()
-}
-
-#[derive(Deserialize)]
-struct FlowQuery {
-    name: String,
-}
-
-/// A Flows row opened: its doc section as markdown, and whether it has a picture.
-async fn stack_flow(State(s): State<Shared>, Query(q): Query<FlowQuery>) -> ApiResult<Response> {
-    let body = s
-        .stack
-        .flow(q.name)
-        .await
-        .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
-    Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
-}
-
-/// A flow's picture, served here because the page's CSP is `img-src 'self'`. The page draws it as
-/// an `<img>`; opened on its own, the sandbox CSP keeps any script in it from running here.
-async fn stack_flow_svg(
-    State(s): State<Shared>,
-    Query(q): Query<FlowQuery>,
-) -> ApiResult<Response> {
-    let bytes = s
-        .stack
-        .picture(q.name)
-        .await
-        .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
-    Ok((
-        [
-            (header::CONTENT_TYPE, "image/svg+xml"),
-            (header::CONTENT_SECURITY_POLICY, "sandbox"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::CACHE_CONTROL, "no-cache"),
-        ],
-        bytes,
-    )
-        .into_response())
 }
 
 async fn sessions_table(

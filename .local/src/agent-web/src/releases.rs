@@ -216,7 +216,7 @@ pub async fn get(q: Query, (items, queue_error): (Vec<Item>, Option<String>)) ->
     }
 }
 
-/// Releases > Flow's project and window (`hub_core::lanes::WINDOWS`); empty is the default.
+/// Releases > Timeline's project and window (`hub_core::lanes::WINDOWS`); empty is the default.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct LanesQuery {
@@ -224,7 +224,7 @@ pub struct LanesQuery {
     pub window: String,
 }
 
-/// Releases > Flow: one project's CI and release lanes (`hub_core::lanes::build`), over the
+/// Releases > Timeline: one project's CI and release lanes (`hub_core::lanes::build`), over the
 /// builds read Release runs shares (`builds::current`) and a releases read of its own.
 pub async fn lanes(q: LanesQuery, (items, queue_error): (Vec<Item>, Option<String>)) -> String {
     let runs = crate::builds::current((items.clone(), None)).await;

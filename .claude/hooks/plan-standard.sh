@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# plan-standard.sh - holds plans to four rules of ~/.local/src/docs/planning.md (Epic and its one board, Phases,
-# Chain, Owners), read at the two moments a plan forms, and its phase markers at every later edit:
+# plan-standard.sh - holds plans to six rules of ~/.local/src/docs/planning.md (Epic and its one board, Phases,
+# Chain, Owners, Removes, Rejected), read at the two moments a plan forms, and its phase markers at every later edit:
 #   UserPromptSubmit in plan mode: inject those rules.
 #   PreToolUse on ExitPlanMode: deny, naming each gap, before the human sees the plan.
-#   PreToolUse on Edit, Write or MultiEdit of a plan file: deny an edit that breaks its Phases checklist.
+#   PreToolUse on Edit, Write or MultiEdit of a plan file: deny an edit that breaks its Phases checklist,
+#   or that leaves open a phase already ticked there (a new plan on a used path gets a fresh name).
 # The doc's Sections table is the written standard and is not checked here (the human released
 # that gate, 2026-11-22). A rule that must be recalled at a trigger does not hold, which is why
-# these four are a check. Fails open: a missing doc or an empty plan passes. "plan-standard:"
+# these six are a check. Fails open: a missing doc or an empty plan passes. "plan-standard:"
 # opens every deny; session outcomes count on it.
 
 DOC="$HOME/.local/src/docs/planning.md"
@@ -19,14 +20,8 @@ case $(jq -r '.tool_name // empty' <<<"$INPUT" 2>/dev/null) in
     edit_path=$(jq -r '.tool_input.file_path // empty' <<<"$INPUT" 2>/dev/null)
     case "$edit_path" in */.agent/plans/*.md | */.claude*/plans/*.md) ;; *) exit 0 ;; esac ;;
 esac
-# hook.plan-standard.MODE: off does nothing, report logs the gaps it would have denied on and allows
-# shellcheck source=/dev/null
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/lib/settings.sh" 2>/dev/null || hook_mode() { echo deny; }
-MODE=$(hook_mode plan-standard)
-[ "$MODE" != off ] || exit 0
-# deny <reason>: the PreToolUse deny, or in report mode the logged line and an allow.
+# deny <reason>: the PreToolUse deny.
 deny() {
-  [ "$MODE" != report ] || { hook_report plan-standard "$1"; exit 0; }
   # gate: hook-plan-standard
   jq -nc --arg r "$1" \
     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
@@ -52,10 +47,25 @@ marker_error() {
 # not apply (the tool refuses it anyway) or a jq error allows.
 if [ -n "$edit_path" ]; then
   [ "$(jq -r '.hook_event_name // "PreToolUse"' <<<"$INPUT" 2>/dev/null)" = PreToolUse ] || exit 0
-  [ -f "$edit_path" ] && [ -r "$edit_path" ] || exit 0
+  fresh=${edit_path%.md} n=2
+  while [ -e "$fresh-$n.md" ]; do n=$((n + 1)); done
+  fresh="$fresh-$n.md"
+  how="In plan mode, ExitPlanMode shows only this file, so either add the new work as new phases after the landed ones and keep their boxes ticked, or ask the human to start a fresh session (it gets a new plan file)."
+  # An edit of a missing file the tool refuses anyway. A Write that makes one at a path done items still
+  # name (an archived plan) would have dispatch read the new text's phases by the numbers those items
+  # landed (planscan::plan_landed), so it is denied; any other new file has no box to keep.
+  if [ ! -e "$edit_path" ]; then
+    # shellcheck source=/dev/null
+    qdone=$(. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.local/lib/agent-store.sh" && store_dir queue)/done || exit 0
+    [ "$(jq -r '.tool_name' <<<"$INPUT")" = Write ] && [ -d "$qdone" ] \
+      && grep -rqF -e "$edit_path" -e "~/${edit_path#"$HOME"/}" "$qdone" 2>/dev/null \
+      && deny "plan-standard: done items still name the plan path $edit_path, so dispatch would read a new plan written there as landing their phases (ar-10607). Write it to $fresh."
+    exit 0
+  fi
+  cur=$edit_path
   # The text after the edit: Write's content, or Edit's and MultiEdit's replacements applied in order,
   # matched as literal strings (split/join) as the tools match them.
-  after=$(jq -r --rawfile cur "$edit_path" '
+  after=$(jq -r --rawfile cur "$cur" '
     def rep($s; $o; $n; $all):
       if ($o // "") == "" then error("no old_string")
       elif $all then $s | split($o) | join($n)
@@ -67,10 +77,30 @@ if [ -n "$edit_path" ]; then
       elif .tool_name == "Edit" then rep($cur; $i.old_string; $i.new_string // ""; $i.replace_all // false)
       else reduce ($i.edits // [])[] as $e ($cur; rep(.; $e.old_string; $e.new_string // ""; $e.replace_all // false))
       end' <<<"$INPUT" 2>/dev/null) || exit 0
-  awk '/^```/ {f = !f} !f && /^## Phases[ \t]*$/ {found = 1} END {exit !found}' <<<"$after" || exit 0
   tmpd=$(mktemp -d) || exit 0
   trap 'rm -rf "$tmpd"' EXIT
   printf '%s\n' "$after" > "$tmpd/after.md"
+  # A box is ticked only by the close of the item that landed it (agent-queue move done, plantick.rs), so a
+  # ticked box is a landed phase. A write that leaves one open or gone would have dispatch read the new
+  # text's phase there as landed: what happened when a session wrote a second plan to its one plan file
+  # (Claude Code keeps one per session, ar-10607). A box is matched by its `<!-- row:<id> -->`, which
+  # dispatch finds it by, so a step inserted above it passes; one with no row mark by its number, as
+  # plan_landed places it.
+  reopened=$(awk '
+    FNR == 1 {file++; n = 0; inp = 0; f = 0}
+    /^```/ {f = !f; next}
+    f {next}
+    /^## / {inp = ($0 ~ /^## Phases[ \t]*$/); next}
+    inp && /^[-*] \[[ xX-]\] / {
+      n++
+      k = match($0, /<!-- row:[^ ]+ -->/) ? substr($0, RSTART, RLENGTH) : "n" n
+      if (substr($0, 4, 1) !~ /[xX]/) next
+      if (file == 1) {at[++m] = n; key[m] = k} else done[k] = 1
+    }
+    END {for (i = 1; i <= m; i++) if (!(key[i] in done)) printf "%sP%d", (s++ ? ", " : ""), at[i]}
+  ' "$cur" "$tmpd/after.md")
+  [ -z "$reopened" ] || deny "plan-standard: the plan at $edit_path has $reopened ticked as landed, and this write leaves those boxes open, so dispatch would read the new text's phases there as landed (ar-10607). If this is a new plan, write it to $fresh. $how If this is the same plan, keep each landed phase's box ticked, and its number when it has no row mark."
+  awk '/^```/ {f = !f} !f && /^## Phases[ \t]*$/ {found = 1} END {exit !found}' <<<"$after" || exit 0
   broke=$(marker_error "$tmpd/after.md")
   [ -n "$broke" ] || exit 0
   [ -z "$(marker_error "$edit_path")" ] || exit 0
@@ -102,11 +132,9 @@ if [ "$event" = UserPromptSubmit ]; then
   tp=$(jq -r '.transcript_path // empty' <<<"$INPUT")
   [ -n "$tp" ] && [ -r "$tp" ] && grep -qF "Plan standard for $label." "$tp" && exit 0
   # A rule's "Why:" history is for editing the doc; the deny below names any gap.
-  rules=$(grep -E '^(Chain|Phases|Owners): ' "$DOC")
+  rules=$(grep -E '^(Chain|Phases|Owners|Removes|Rejected): ' "$DOC")
   ! epic_checked || rules+=$'\n'$(grep -E '^Epic: ' "$DOC")
   rules=$(sed -E 's/ Why: .*//' <<<"$rules")
-  verb="ExitPlanMode is denied unless the plan meets these rules:"
-  [ "$MODE" != report ] || verb="A plan that does not meet these rules is logged (report mode, nothing is denied):"
   # The Overlap: shortlist the ExitPlanMode check holds an `epic: new` plan to, as far as the prompt
   # can tell: shown here the session reads it before it writes the plan, not first in the denial
   # (ar-8073). Fails open: no notes or an empty shortlist adds nothing.
@@ -120,7 +148,7 @@ if [ "$event" = UserPromptSubmit ]; then
         | "- \(.id) (\(.owner // .kind), \(.percent // 0)%)" + ((.text // "") | tostring | gsub("\\s+"; " ") | if . == "" then "" else ": " + .[:100] end)' 2>/dev/null)
     [ -z "$near" ] || rules+=$'\n'"The $board rows, epics and plans closest to this prompt (the top 8; the check names every id of the shortlist for your epic title, on the board your plan's rows name, so for an epic: new run notes ptask <board> similar --epic -- \"<your epic title>\" first):"$'\n'"$near"
   fi
-  jq -nc --arg c "Plan standard for $label. $verb
+  jq -nc --arg c "Plan standard for $label. ExitPlanMode is denied unless the plan meets these rules:
 $rules
 Full text and where to look: $DOC" \
     '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}}'
@@ -144,12 +172,26 @@ target=''
 # Phases are read outside code fences, so an example checklist in a fence is no phase.
 unfenced=$(awk '/^```/ {f = !f; next} !f' <<<"$plan")
 open_phases=''
-[ -z "${_PLAN_PHASES_AWK:-}" ] || open_phases=$(awk -v mode=list "$_PLAN_PHASES_AWK" <<<"$unfenced" | sed -n 's/^open\t//p')
 multi=''
-if [ -n "${_PLAN_PHASES_AWK:-}" ]; then
-  [ "$(awk -v mode=count "$_PLAN_PHASES_AWK" <<<"$unfenced" | cut -f2)" -gt 1 ] 2>/dev/null && multi=1
-else
-  multi=$phased   # no parser: the stricter old rule, never a silent pass
+# The checklist is read by the queue's own parser (plan_phase_list, plan_phases), which takes a file: the plan goes
+# to a scratch file for the two reads. Without the parser (the lib or its binary missing) the stricter old rule stands.
+counts='' parsed=''
+if declare -F plan_phase_list >/dev/null && declare -F _pp_store >/dev/null && [ -x "${_PP_AQ:-}" ]; then
+  pf=$(mktemp) && printf '%s\n' "$unfenced" >"$pf"
+  # plan_phases hides a failed call as "no checklist", so the hook asks the store itself: parsed only on a count line.
+  counts=$(_pp_store plan-phases -- "$pf" 2>/dev/null) || counts=''
+  if [[ "$counts" == *$'\t'*$'\t'* ]]; then
+    list=$(_pp_store plan-phase-list -- "$pf" 2>/dev/null) || list=''
+    if [[ "$list" == '['* ]]; then   # both reads answered, or neither counts
+      open_phases=$(jq -r '.[] | select(.state == "open") | .name' <<<"$list")
+      [ "$(cut -f2 <<<"$counts")" -gt 1 ] 2>/dev/null && multi=1
+      parsed=1
+    fi
+  fi
+  rm -f "$pf"
+fi
+if [ -z "${parsed-}" ]; then
+  parsed='' multi=$phased   # no parser, or a stale binary: the stricter old rule, never a silent pass
 fi
 gaps=()
 
@@ -171,7 +213,7 @@ fi
 # would land there as this board's row (2026-11-30: the binks and trader cleanup became ar rows).
 # Only a project name ending in a colon counts, and only one whose board differs from this one.
 own_board=$(project_board "$project")
-if [ -n "$own_board" ] && [ -n "${_PLAN_PHASES_AWK:-}" ]; then
+if [ -n "$own_board" ] && [ -n "$parsed" ]; then
   while IFS= read -r ph; do
     w=$(sed -nE 's/^(P[0-9]+[a-z]?[[:space:]]+)?(\([^)]*\)[[:space:]]+)?([[:alnum:]._-]+):.*/\3/p' <<<"$ph" | tr "[:upper:]" "[:lower:]")
     { [ -n "$w" ] && project_known "$w"; } || continue
@@ -193,6 +235,101 @@ if . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/lib/row-tags.
   done <<<"$open_phases"
 fi
 
+# The doc's Removes: rule, Subtract First at plan time: `## Changes` carries a `Removes:` line, the items
+# the plan deletes or `none: <why>`. The label opens a line or a bullet, or follows a sentence; one in a
+# code fence, or itself inside backticks, is prose about the rule, not the line. A backticked span in the
+# value is a named item (`foo.sh`), and a bare label takes the bullet on the next line as its value.
+# Each value prints as "R:<value>", so a label with no value still counts as a line.
+plan_section() { awk -v h="$1" '/^```/ { f = !f; next } !f && /^## / { sub(/[[:space:]]+$/, ""); on = ($0 == "## " h); next } !f && on'; }
+labelled() { # labelled <label>: the "R:<value>" lines of a section on stdin
+  sed -E 's/`[^`]*`/x/g' | awk -v label="$1" '
+    pend && /^[[:space:]]*$/ { next }
+    pend { pend = 0; if (sub(/^[[:space:]]*[-*+][[:space:]]+/, "")) { print "R:" $0; next } print "R:" }
+    match($0, "(^[[:space:]]*([-*+][[:space:]]+)?|[.;][[:space:]]+)[*_]*" label "[*_]*:") {
+      v = substr($0, RSTART + RLENGTH); sub(/^[*_]*[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v)
+      if (v == "") pend = 1; else print "R:" v
+    }
+    END { if (pend) print "R:" }'
+}
+changes=$(plan_section Changes <<<"$plan")
+removes=$(labelled Removes <<<"$changes")
+removes_gap() {
+  local r why
+  [ -n "$removes" ] || { echo "## Changes has no Removes: line: name what this plan deletes (the files, functions or paths it replaces), or write Removes: none: <why nothing goes>"; return; }
+  while IFS= read -r r; do
+    r=${r#R:}
+    [ -n "$r" ] || continue
+    if grep -qiE '^(none|nothing|n/a|-+)([^[:alnum:]]|$)' <<<"$r"; then
+      # The reason follows the none word and its separator (":", "," or "-"), in any case.
+      why=$(tr '[:upper:]' '[:lower:]' <<<"$r" | sed -nE 's#^(none|nothing|n/a)[[:space:]]*[:,-][[:space:]]*##p')
+      [ "$(wc -w <<<"$why")" -lt 3 ] || return 0
+    else
+      return 0
+    fi
+  done <<<"$removes"
+  r=$(head -n1 <<<"$removes"); r=${r#R:}
+  if [ -z "$r" ]; then
+    echo "Removes: line is empty: name what this plan deletes, or give the reason nothing goes as Removes: none: <why>, a few words"
+  else
+    echo "Removes: line says \"${r:0:80}\": name what this plan deletes, or give the reason nothing goes as Removes: none: <why>, a few words"
+  fi
+}
+rm_gap=$(removes_gap)
+[ -z "$rm_gap" ] || gaps+=("$rm_gap")
+
+# The script-tree paths ## Changes names (its docs excepted): the Owners: rule reads the first, the Rejected: rule
+# the first that is no docs or data file.
+touched_all=$(grep -oE '(^|[^[:alnum:]_.-])\.local/(bin|lib|src)(/[^[:space:]`,;:)]*)?([^[:alnum:]_/-]|$)' <<<"$changes" |
+  sed -E 's/[^[:alnum:]_\/]*$//; s/^[^.]*//' | grep -vE "^\.local/src/docs(/|$)")
+touched=$(head -n1 <<<"$touched_all")
+
+# The doc's Rejected: rule: a plan that changes code names, under ## Approach, the easier option it turned
+# down, so the human sees a shortcut before approving it. A few words, never `none`.
+code=$(grep -vE '/docs(/|$)|\.(md|txt|json|jsonl|toml|conf|ya?ml|lock|list|svg)$' <<<"$touched_all" | head -n1)
+code_ext='sh|bash|zsh|fish|bats|ps1|py|rs|tsx?|jsx?|[cm]js|[cm]ts|vue|svelte|cs|c|cc|cpp|h|hpp|java|kt|swift|go|rb|php|gd|lua|sql'
+# Else a file with a code extension, or a script with none, by its place: under a scripts or .githooks directory.
+code=${code:-$(grep -oE "[[:alnum:]_./~*-]+\.($code_ext)([^[:alnum:]_]|\$)|(^|[^[:alnum:]_-])(\.githooks|scripts)/[[:alnum:]_/-]*[[:alnum:]_]([^[:alnum:]_./-]|\.[[:space:]]|\.?\$)" <<<"$changes" | sed -E 's/[^[:alnum:]_]+$//; s/^[^[:alnum:]_.~*\/-]+//' | head -n1)}
+if [ -n "$code" ] && ! plan_section Approach <<<"$plan" | labelled Rejected | sed 's/^R://' |
+  grep -viE '^(none|nothing|n/a|-+)([^[:alnum:]]|$)' | awk 'NF >= 3 { ok = 1 } END { exit !ok }'; then
+  gaps+=("## Changes names $code but ## Approach has no filled Rejected: line: name the easiest fix and what it leaves broken, or, when this plan is the smaller option, the fuller design and why not")
+fi
+
+# The doc's Phases rule, a phase that replaces something deletes what it replaces: an open phase that
+# keeps an old path alive (a wrapper, shim, compat layer, fallback, "keep the old", "for now", a depth
+# band) is denied unless it names the caller that still needs it and the open phase that deletes it,
+# "(wrapper for <caller>, deleted in P<n>)". A delete or a negation in the three words before it ("drop the
+# shim", "no fallback"), or a passive one right after it ("the wrapper is deleted"), removes the path, so it
+# passes. Read outside backticks and quotes.
+keep_re='(wrappers?|shims?|compat(ibility)?|fall(s|ing)?[ -]?backs?|keep(s|ing)? the old|for now|depth band|depth[ -]?[0-9]+)'
+gone_re='(^|[^[:alpha:]])(delete[sd]?|deleting|remove[sd]?|removing|drop(s|ped|ping)?|retire[sd]?|retiring|kill(s|ed|ing)?|cut(s|ting)?|goes|gone|no|without|never|replaces?|replacing)([^[:alpha:]]|$)'
+gone_after='[[:space:]]+((is|are|gets?|being)[[:space:]]+)?(deleted|removed|dropped|retired|gone|goes)'
+open_labels=$(sed -nE 's/^(P[0-9]+[a-z]?)[[:space:]].*/\1/p' <<<"$open_phases")
+while IFS= read -r ph; do
+  [ -n "$ph" ] || continue
+  rest=$(sed -E 's/`[^`]*`//g; s/"[^"]*"//g' <<<"$ph")
+  own=$(sed -nE 's/^(P[0-9]+[a-z]?)[[:space:]].*/\1/p' <<<"$ph")
+  # Each "(... for <caller>, deleted in P<n>)" names an open phase of this plan, not this one; it is
+  # then taken out, and what is left is read for a kept path.
+  bad=''
+  while read -r n; do
+    [ -n "$n" ] || continue
+    if [ "$n" = "$own" ] || ! grep -qxF -- "$n" <<<"$open_labels"; then bad=$n; break; fi
+  done < <(grep -oE '\([^()]*[^[:alpha:]]for [^,()]+,[[:space:]]*deleted in P[0-9]+[a-z]?\)' <<<"$rest" | sed -E 's/.*deleted in (P[0-9]+[a-z]?)\)$/\1/')
+  if [ -n "$bad" ]; then
+    gaps+=("phase \"${ph:0:80}\" says its old path is deleted in $bad, which is $([ "$bad" = "$own" ] && echo "this phase" || echo "no open phase of this plan"): name the open phase that deletes it (planning.md Phases)")
+    continue
+  fi
+  rest=$(sed -E 's/\([^()]*[^[:alpha:]]for [^,()]+,[[:space:]]*deleted in P[0-9]+[a-z]?\)//g; s/deleted in P[0-9]+[a-z]?//g' <<<"$rest")
+  kept=''
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    grep -qiE "$gone_re" <<<"$m" || { kept=$m; break; }
+  done < <(grep -oiE "([[:alnum:]'/-]+[^[:alnum:]]+){0,3}$keep_re($gone_after|[^[:alpha:]]|\$)" <<<"$rest")
+  kept=$(sed -E 's/[^[:alnum:]]+$//' <<<"$kept")
+  [ -z "$kept" ] ||
+    gaps+=("phase \"${ph:0:80}\" keeps an old path alive (\"$kept\"): a phase that replaces something deletes what it replaces, cut per caller or verb (planning.md Phases); if a caller still needs it, name that caller and the open phase that deletes it as (wrapper for <caller>, deleted in P<n>)")
+done <<<"$open_phases"
+
 # The phase markers, by the one parser that files phases (marker_error, above).
 if [ -n "$phased" ] && tmpd=$(mktemp -d); then
   trap 'rm -rf "$tmpd"' EXIT
@@ -209,8 +346,6 @@ fo="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.local/bin/fact-owners"
 owners_doc="$HOME/.local/src/docs/fleet-states.md"
 if declare -F plan_owners_line >/dev/null && [ -x "$fo" ] && [ -r "$owners_doc" ] &&
   known=$("$fo" names --doc "$owners_doc" 2>/dev/null) && [ -n "$known" ]; then
-  touched=$(awk '/^```/ { f = !f; next } !f && /^## / { on = ($0 ~ /^## Changes[[:space:]]*$/); next } !f && on' <<<"$plan" |
-    grep -oE '(^|[^[:alnum:]_.-])\.local/(bin|lib|src)(/[^[:space:]`,;:)]*)?([^[:alnum:]_/-]|$)' | sed -E 's/[^[:alnum:]_\/]*$//' | sed -E 's/^[^.]*//' | grep -vE "^\.local/src/docs(/|$)" | head -n1)
   if owners=$(plan_owners_line <<<"$plan"); then
     if [[ "$owners" == none:* ]]; then
       grep -qE '^none:[[:space:]]+rg[[:space:]]+[^[:space:]]' <<<"$owners" ||
@@ -286,3 +421,4 @@ reason="plan-standard: ${#gaps[@]} gap(s) for $label. Fix the plan file and call
 for g in "${gaps[@]}"; do reason+=$'\n'"- $g"; done
 reason+=$'\n'"Standard: $DOC"
 deny "$reason"
+# Rust or bash: Rust: plan phase reads and the plan hooks' decisions over the plan store | carried by: outbox: the plan hooks and plan-phases.sh in Rust | system: dispatch

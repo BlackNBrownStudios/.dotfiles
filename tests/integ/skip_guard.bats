@@ -20,12 +20,17 @@ setup() {
   g -C "$T/repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
   # A worktree cut off origin/main tracks it, as `git worktree add -b x <wt> origin/main` leaves one.
   g -C "$T/repo" worktree add --track -b feat/x "$T/wt" origin/main
+  # A repo outside scratch, for the hooks rules, which pass in a scratch repo: the checkout itself, read only.
+  R=$(cd "$ROOT" && pwd -P)
+  case "$R" in /tmp/* | /var/tmp/* | "${TMPDIR:-/tmp}"/*) SCRATCH_ROOT=1 ;; esac
   g init -b main "$T/plain"
   g -C "$T/plain" commit --allow-empty -m init
   g -C "$T/plain" remote add backup "$T/origin.git"
 }
 
 at() { jq -nc --arg c "$2" --arg d "$1" '{tool_name:"Bash", cwd:$d, tool_input:{command:$c}}' | python3 "$GUARD"; }
+
+real() { [ -z "${SCRATCH_ROOT:-}" ] || skip "the checkout is in scratch, so the hooks rules pass in it"; }
 
 denied() { assert_success; assert_output --partial '"deny"'; assert_output --partial 'skip-guard:'; }
 allowed() { assert_success; assert_output ''; }
@@ -40,11 +45,12 @@ each() {
 }
 
 @test "--no-verify on a hooked git command and git commit -n are denied, through cd, -C and bash -c" {
-  each denied "$T/wt" 'git commit --no-verify -m x' 'git commit -n -m x' 'git commit -anm x' 'git commit -qn -m x' \
-    'git commit -m x --no-veri' 'git push --no-verify origin feat/x' 'git merge --no-verify main' 'git pull --no-verify' \
-    'git rebase --no-verify main' "cd '$T/wt' && git commit --no-verify -m x" "git -C '$T/wt' commit -n -m x" \
+  real
+  each denied "$R" 'git commit --no-verify -m x' 'git commit -n -m x' 'git commit -anm x' 'git commit -qn -m x' \
+    'git commit -m x --no-veri' 'git push --no-verify origin x' 'git merge --no-verify main' 'git pull --no-verify' \
+    'git rebase --no-verify main' "cd '$R' && git commit --no-verify -m x" "git -C '$R' commit -n -m x" \
     'bash -c "git commit --no-verify -m x"'
-  run at "$T/wt" 'git commit --no-verify -m x'
+  run at "$R" 'git commit --no-verify -m x'
   assert_output --partial 'Only the human bypasses a hook'
 }
 
@@ -56,13 +62,14 @@ each() {
 }
 
 @test "core.hooksPath moved for one command or written by git config is denied" {
-  each denied "$T/wt" 'git -c core.hooksPath=/dev/null commit -m x' 'git -c Core.HooksPath=/dev/null push origin feat/x' \
+  real
+  each denied "$R" 'git -c core.hooksPath=/dev/null commit -m x' 'git -c Core.HooksPath=/dev/null push origin x' \
     'git --config-env core.hooksPath=X commit -m x' 'git --config-env=core.hooksPath=X commit -m x' \
     'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x' \
     "GIT_CONFIG_PARAMETERS=\"'core.hooksPath'='/dev/null'\" git commit -m x" 'env GIT_CONFIG_KEY_0=core.hooksPath git commit -m x' \
     'git config core.hooksPath /dev/null' 'git config --local core.hooksPath x' 'git config --unset core.hooksPath' \
     'git config set core.hooksPath x' 'git config unset core.hooksPath' 'git config -e' 'git config --global --edit' \
-    'GIT_CONFIG_GLOBAL=/dev/null git commit -m x' 'GIT_CONFIG_NOSYSTEM=1 git push origin feat/x' 'HOME=/tmp git commit -m x' \
+    'GIT_CONFIG_GLOBAL=/dev/null git commit -m x' 'GIT_CONFIG_NOSYSTEM=1 git push origin x' 'HOME=/tmp git commit -m x' \
     'XDG_CONFIG_HOME=/tmp git merge main'
 }
 
@@ -70,6 +77,18 @@ each() {
   each allowed "$T/wt" 'git config core.hooksPath' 'git config --get core.hooksPath' 'git config get core.hooksPath' \
     'git config --show-origin --get core.hooksPath' 'git config user.name x' 'git -c user.name=x commit -m y' \
     'GIT_CONFIG_KEY_0=user.name git commit -m y' 'HOME=/tmp git log' 'GIT_CONFIG_GLOBAL=/dev/null git status'
+}
+
+@test "core.hooksPath moved for a read-only verb or to the repo's own .githooks is allowed; elsewhere on a hooked verb it is denied (ar-11899)" {
+  real
+  each allowed "$R" 'git -c core.hooksPath=/dev/null log -1' 'git -c core.hooksPath=/dev/null status' \
+    'git -c core.hooksPath=/dev/null diff HEAD' 'git -c core.hooksPath=/dev/null stash list' 'GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git fetch -q' \
+    'git -c core.hooksPath=.githooks commit -m x' "git -c core.hooksPath=$R/.githooks push origin x" \
+    "git -C '$R' -c core.hooksPath=.githooks/ commit -m x" \
+    'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=.githooks git commit -m x'
+  each denied "$R" 'git -c core.hooksPath=/tmp/.githooks commit -m x' 'git -c core.hooksPath=.githooks/../x commit -m x' \
+    'git -c core.hooksPath=/dev/null checkout -b y' 'git -c core.hooksPath=/dev/null worktree add ../y' \
+    'git --config-env=core.hooksPath=HP commit -m x' 'git -c core.hooksPath= commit -m x'
 }
 
 @test "a push whose destination is the default branch is denied, by refspec or from that branch" {
@@ -152,4 +171,13 @@ each() {
   each allowed "$T/wt" 'gh pr edit 5 --add-label bug' "gh pr edit 5 --remove-label $label" "gh label create $label --color B60205" \
     "gh api repos/o/r/issues/5/labels --jq '.[].name'" "gh pr view 5 --json labels" "echo gh pr edit 5 --add-label $label" \
     'gh pr create -t t -b b -lbug' "gh pr list --label $label"
+}
+
+@test "in a scratch repo a hooks skip passes unless it reaches a remote, global config or another repo (ar-11899)" {
+  each allowed "$T/wt" 'git commit --no-verify -m x' 'git -c core.hooksPath=/dev/null commit -m x' 'git config core.hooksPath h' \
+    'GIT_CONFIG_GLOBAL=/dev/null git commit -m x'
+  # A push reaches a real remote; --global and --git-dir write outside the scratch repo; a dir with no repo yet is not one.
+  each denied "$T/wt" 'git push --no-verify origin feat/x' 'git -c core.hooksPath=/dev/null push origin feat/x' \
+    'git config --global core.hooksPath /dev/null' "git --git-dir=$R/.git commit --no-verify -m x" \
+    "GIT_DIR=$R/.git git commit --no-verify -m x" "git init -q $T/new && git -C $T/new commit -qm x --no-verify"
 }

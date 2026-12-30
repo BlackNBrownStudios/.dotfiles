@@ -1,0 +1,19 @@
+[package]
+name = "kblab"
+version = "0.1.0"
+edition = "2021"
+description = "The one front door: kblab <noun> <verb>, a typed tree over the action table rows and the verbs other tools still own"
+
+[[bin]]
+name = "kblab"
+path = "src/main.rs"
+
+[dependencies]
+hub-core = { path = "../hub-core" }
+project-map = { path = "../project-map" }
+serde_json = "1"
+
+[dev-dependencies]
+# The agent-core CLI the real `settings` script calls (examples/agent-core.rs, for tests/setting_human.rs);
+# renamed, as this crate has its own `fleet` module, and without `front`, as hub-core takes it.
+fleet-tools = { package = "fleet", path = "../fleet", default-features = false }

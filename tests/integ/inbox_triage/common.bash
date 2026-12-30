@@ -12,6 +12,7 @@ setup() {
   load '../../vendor/bats-support/load'
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
+  load '../../helpers/lab_sheet'
   sandbox_init basic
   agent_conf_seed
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
@@ -70,10 +71,7 @@ STUB
 }
 
 # sheet <inbox lines> <task lines>: scratch's sheet, the agent's rows (agent_board) after its tasks.
-sheet() {
-  printf '# scratch\n\nVersion: v0.1.0\n\n## Inbox\n%b\n## Tasks\n%b\n' "$1" "$2" >"$SHEET"
-  [ -z "${AGENT_BOARD:-}" ] || printf '%s\n' "$AGENT_BOARD" >>"$SHEET"
-}
+sheet() { lab_sheet "$1" "$2" "${AGENT_BOARD:-}"; }
 
 # answer <json line>...: what the model replies, each file answer briefed.
 answer() { { echo INBOX-TRIAGE-START; printf '%s\n' "$@" | briefed; echo INBOX-TRIAGE-END; } >"$NOTES_FIXTURE/model.out"; }
@@ -89,7 +87,10 @@ outbox() { printf '# Outbox\n\n## Outbox\n%b' "$1" >"$HOME/.notes/outbox.md"; }
 
 inbox() { sed -n '/^## Inbox/,/^## Tasks/p' "$SHEET"; }
 
-tasks() { sed -n '/^## Tasks/,$p' "$SHEET"; }
+# tasks: the sheet from ## Tasks on, up to a ## Dropped (dropped: the lines `ptask inbox drop` moved there).
+tasks() { awk '/^## Dropped$/ {exit} /^## Tasks/ {f=1} f' "$SHEET"; }
+
+dropped() { sed -n '/^## Dropped$/,$p' "$SHEET"; }
 
 # agent_board <task lines>: the agent's rows on scratch's sheet, each `#owner/agent` ahead of its marker; a later
 # `sheet` keeps them.

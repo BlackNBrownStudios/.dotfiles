@@ -1,6 +1,7 @@
 //! starting a row's session and the sheet sweep and archive
 
 use super::*;
+use crate::line_store;
 
 /// `notes ptask <name> start <query>` - mark the first matching open task in progress (`[/]`).
 /// A row already started is left as it is (exit 0, "already started"): start sets, it never
@@ -288,6 +289,10 @@ pub(crate) fn note_done_rows(note: &str) -> Vec<String> {
 /// [`archive_section`] of the human sheet.
 pub(crate) const SHEET_DONE_ROWS: &str = "Sheet done rows";
 
+/// The version note's section for the `## Dropped` lines the Done window no longer keeps
+/// ([`line_store::old_dropped`]).
+pub(crate) const DROPPED_LINES: &str = "Dropped lines";
+
 /// Lay out the sheet at `sheet` whose text is `content`: date the boxes ticked by hand when
 /// `editor` (the save hook's buffer), roll the old closed rows into the version note, and
 /// sweep the rest into sections. `None` when nothing would change. Writes the note only, and
@@ -404,6 +409,24 @@ pub(crate) fn tidy(
             archive_rows(dir, name, ctx.open, &stamped, &old, SHEET_DONE_ROWS)?
         };
         (kept, old.len())
+    };
+    let gone = line_store::old_dropped(&rest, ctx.today, ctx.shape.done_days);
+    let rest = if gone.is_empty() {
+        rest
+    } else {
+        let ver = projects::version_or_default(ctx.open);
+        report.push(format!(
+            "{} dropped line(s) -> {} ## {}",
+            gone.len(),
+            projects::agent_note_path(dir, &ver).display(),
+            DROPPED_LINES
+        ));
+        let kept = if dry_run {
+            cut_rows(&rest, &gone)
+        } else {
+            archive_rows(dir, name, ctx.open, &rest, &gone, DROPPED_LINES)?
+        };
+        line_store::without_empty_dropped(&kept)
     };
     let (content, more) = project_sweep::sweep_sheet(&rest, ctx).unwrap_or((rest, Vec::new()));
     report.extend(more);
@@ -582,23 +605,15 @@ where
         after.borrow_mut().clone_from(&new);
         Some(new.unwrap_or_else(|| l.to_string()))
     };
-    match md::edit_first_in_section(&content, sheet::TASKS, |l| pick.hits(l), write) {
+    let from = sheet::section_of(&content, |l| pick.hits(l));
+    match md::edit_first_in_section(&content, from, |l| pick.hits(l), write) {
         Some((_, matched)) if after.borrow().is_none() => {
             println!("unchanged {}", matched.trim());
             Ok((0, Some(matched)))
         }
         Some((new, matched)) => {
-            if let Some(line) = after.borrow().as_deref() {
-                refuse_row_edit(&matched, line)?;
-                // Said, so a `tag --add low` on an old tagged epic does not look like it took.
-                if let Some(tag) = md::task_priority(&matched)
-                    .filter(|_| crate::epics::is_epic(line) && md::task_priority(line).is_none())
-                {
-                    eprintln!(
-                        "{tag} dropped: an epic ranks as its most urgent open row, never by a tag"
-                    );
-                }
-            }
+            let after_line = after.into_inner().unwrap_or_default();
+            let new = checked(&matched, &after_line, new, from)?;
             write_sheet(&sheet, &new)?;
             log.info("ptask", &format!("{verb} in {} ({name})", sheet.display()));
             let mut ev = crate::ingest::Event::row(verb, name, "", lane.name(), &matched);
@@ -606,7 +621,6 @@ where
                 ev = ev.proof(why.unwrap_or_default());
             }
             ev.why = why.map(str::to_string);
-            let after_line = after.into_inner().unwrap_or_default();
             if verb == "edited" {
                 ev.row = Some(md::task_text(&after_line));
             }
@@ -620,6 +634,19 @@ where
             Ok((1, None))
         }
     }
+}
+
+/// `new`, the sheet with row `matched` rewritten to `line`, once the edit passes
+/// [`refuse_row_edit`] and a row it starts or closes has left `## Waiting` (`from`).
+fn checked(matched: &str, line: &str, new: String, from: &str) -> Result<String> {
+    refuse_row_edit(matched, line)?;
+    // Said, so a `tag --add low` on an old tagged epic does not look like it took.
+    if let Some(tag) = md::task_priority(matched)
+        .filter(|_| crate::epics::is_epic(line) && md::task_priority(line).is_none())
+    {
+        eprintln!("{tag} dropped: an epic ranks as its most urgent open row, never by a tag");
+    }
+    Ok(sheet::settle_waiting(new, from, line))
 }
 
 /// `new`, the rewrite of the row `old`, as a row edit writes it: one priority tag, whatever the
@@ -651,8 +678,8 @@ pub(super) fn refuse_rewrite(
         return Ok(());
     };
     let keep = |l: &str| Some(l.to_string());
-    let Some((_, line)) = md::edit_first_in_section(&content, sheet::TASKS, |l| pick.hits(l), keep)
-    else {
+    let from = sheet::section_of(&content, |l| pick.hits(l));
+    let Some((_, line)) = md::edit_first_in_section(&content, from, |l| pick.hits(l), keep) else {
         return Ok(());
     };
     let after = md::one_priority(&rewrite(&line));

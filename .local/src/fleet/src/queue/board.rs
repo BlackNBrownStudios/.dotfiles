@@ -22,12 +22,17 @@ pub struct Row {
     pub dup: Option<String>,
     /// The tags as written (`.tags_cased`, else `.tags`): a gate's value is data, so its case stays.
     pub tags: Vec<String>,
+    pub title: String,
     /// The title and details on one line (newlines and the unit separator read as spaces).
     pub brief: String,
+    /// Its `goal:` detail, without the word: what is true once the row is done.
+    pub goal: String,
     pub ty: String,
     pub project: String,
     pub owner: String,
     pub profile: String,
+    /// The local day it was filed, `YYYY-MM-DD`.
+    pub filed: String,
 }
 
 impl Row {
@@ -40,6 +45,12 @@ impl Row {
 #[derive(Debug, Default)]
 pub struct Board {
     pub rows: Vec<Row>,
+    /// The open rows of each sheet's `## Waiting`, when read with `--waiting` ([`read_live`]): held
+    /// off the board until their gates clear.
+    pub waiting: Vec<Row>,
+    /// The open Tasks rows aimed at a release past their project's open version, when read with
+    /// `--later` (`agent-queue held-tasks`).
+    pub later: Vec<Row>,
     /// The raw lines waiting in the outbox or a project's inbox.
     pub inbox: Vec<String>,
 }
@@ -65,13 +76,21 @@ fn row_tags(v: &Value) -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// The first `goal:` line of a row's details or an item's body, without the word; empty when none.
+pub(crate) fn goal_of<'a>(mut lines: impl Iterator<Item = &'a str>) -> &'a str {
+    lines
+        .find_map(|l| l.trim().strip_prefix("goal:"))
+        .map_or("", str::trim)
+}
+
 fn row(v: &Value) -> Row {
+    let details = v
+        .get("details")
+        .map(|d| d.items().iter().map(Value::text).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let goal = goal_of(details.iter().map(String::as_str)).to_string();
     let brief = std::iter::once(text(v, "text"))
-        .chain(
-            v.get("details")
-                .map(|d| d.items().iter().map(Value::text).collect::<Vec<_>>())
-                .unwrap_or_default(),
-        )
+        .chain(details)
         .collect::<Vec<_>>()
         .join(" ")
         .replace(['\n', '\u{1f}'], " ");
@@ -87,11 +106,14 @@ fn row(v: &Value) -> Row {
             Some(x) => Some(x.text()),
         },
         tags: row_tags(v),
+        title: text(v, "text"),
         brief,
+        goal,
         ty: text(v, "type"),
         project: text(v, "project"),
         owner: text(v, "owner"),
         profile: text(v, "profile"),
+        filed: text(v, "filed"),
     }
 }
 
@@ -101,6 +123,14 @@ pub fn parse(json: &str) -> Option<Board> {
     Some(Board {
         rows: v
             .get("rows")
+            .map(|r| r.items().iter().map(row).collect())
+            .unwrap_or_default(),
+        waiting: v
+            .get("waiting")
+            .map(|r| r.items().iter().map(row).collect())
+            .unwrap_or_default(),
+        later: v
+            .get("later")
             .map(|r| r.items().iter().map(row).collect())
             .unwrap_or_default(),
         inbox: v
@@ -114,11 +144,22 @@ pub fn parse(json: &str) -> Option<Board> {
 /// `notes [--profile P] board --json [--id K]...`: none when notes fails, prints nothing or prints
 /// no JSON. `notes` is a program name or path.
 pub fn read(notes: &str, profile: &str, ids: &[String]) -> Option<Board> {
+    read_with(notes, profile, ids, &[])
+}
+
+/// [`read`] with `--waiting`: the board's rows and the rows held in Waiting, whose gates a pass
+/// reads with the board's to release them (plan ar-10439 P2).
+pub fn read_live(notes: &str, profile: &str) -> Option<Board> {
+    read_with(notes, profile, &[], &["--waiting"])
+}
+
+/// [`read`] with these feed flags (`--waiting`, `--later`).
+pub fn read_with(notes: &str, profile: &str, ids: &[String], flags: &[&str]) -> Option<Board> {
     let mut cmd = Command::new(notes);
     if !profile.is_empty() {
         cmd.args(["--profile", profile]);
     }
-    cmd.args(["board", "--json"]);
+    cmd.args(["board", "--json"]).args(flags);
     for id in ids {
         cmd.args(["--id", id]);
     }
@@ -129,10 +170,11 @@ pub fn read(notes: &str, profile: &str, ids: &[String]) -> Option<Board> {
     parse(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// Every gate tag of the open rows, each once, in code point order.
+/// Every gate tag of the open rows, Waiting's included, each once, in code point order.
 pub fn open_tags(b: &Board) -> Vec<String> {
     b.rows
         .iter()
+        .chain(&b.waiting)
         .filter(|r| r.open())
         .flat_map(|r| r.tags.iter().cloned())
         .collect::<BTreeSet<_>>()
@@ -173,24 +215,38 @@ pub fn outbox_regate(b: &Board, slug: &str, blocker: bool) -> Option<bool> {
     }
 }
 
-/// The `#from/<writer>` tags of one line, lower-cased, trailing dots and dashes trimmed.
+/// The `#from/<writer>` tags of one line, lower-cased, trailing dots and dashes trimmed, less any
+/// writer the line itself waits on (`#outbox/<writer>`): a session's plan phase added `--after
+/// outbox/<its own item>` is stamped `#from/<that item>` by notes, yet it is the row waiting on that
+/// follow-up, never the follow-up, so it neither keeps the gate pending nor clears it (ar-10402).
 fn line_writers(line: &str) -> Vec<String> {
+    let waits = line_tags(line, "#outbox/");
+    line_tags(line, "#from/")
+        .into_iter()
+        .filter(|w| !waits.contains(w))
+        .collect()
+}
+
+/// The values of one line's `<prefix><value>` tags (prefix like `#from/`, matched in any case, led by
+/// a space or the line's start), lower-cased, trailing dots and dashes trimmed.
+fn line_tags(line: &str, prefix: &str) -> Vec<String> {
     let mut out = Vec::new();
+    let n = prefix.len();
     let mut i = 0;
     while let Some(at) = line[i..].find('#') {
         let p = i + at;
-        let is_from = line
-            .get(p..p + 6)
-            .is_some_and(|t| t.eq_ignore_ascii_case("#from/"));
+        let is_tag = line
+            .get(p..p + n)
+            .is_some_and(|t| t.eq_ignore_ascii_case(prefix));
         let lead = line[..p]
             .chars()
             .next_back()
             .is_none_or(char::is_whitespace);
-        if !is_from || !lead {
+        if !is_tag || !lead {
             i = p + 1;
             continue;
         }
-        let rest = &line[p + 6..];
+        let rest = &line[p + n..];
         let len = rest
             .bytes()
             .take_while(|b| b.is_ascii_alphanumeric() || b"._-".contains(b))
@@ -202,7 +258,7 @@ fn line_writers(line: &str) -> Vec<String> {
                     .to_ascii_lowercase(),
             );
         }
-        i = p + 6 + len;
+        i = p + n + len;
     }
     out
 }
@@ -260,29 +316,110 @@ pub fn read_ids(notes: &str, profile: &str, ids: &[String]) -> Option<Board> {
     read(notes, profile, &keys)
 }
 
+/// What rows_state read of the rows asked.
+#[derive(Debug, Default)]
+pub struct RowsState {
+    /// Each row's state ([`states`]); an id the board does not find has no entry.
+    pub states: HashMap<String, String>,
+    /// The open ones' rows.
+    pub open: HashMap<String, Row>,
+    /// Whether a read failed.
+    pub unread: bool,
+}
+
 /// The state of each row `ids` names, followed through the dup-closed rows they were folded into, up
-/// to `DUP_HOPS` reads. An id the board does not find has no entry. The flag is true when a read failed.
-pub fn rows_state(notes: &str, ids: &[String]) -> (HashMap<String, String>, bool) {
-    let mut rs: HashMap<String, String> = HashMap::new();
+/// to `DUP_HOPS` reads.
+pub fn rows_state(notes: &str, ids: &[String]) -> RowsState {
+    let mut out = RowsState::default();
     let mut more: Vec<String> = ids.to_vec();
     for _ in 0..DUP_HOPS {
         if more.is_empty() {
             break;
         }
         let Some(b) = read_ids(notes, "", &more) else {
-            return (rs, true);
+            out.unread = true;
+            return out;
         };
-        rs.extend(states(&b));
-        more = rs
+        out.states.extend(states(&b));
+        let open = b.rows.into_iter().filter(Row::open);
+        out.open
+            .extend(open.filter_map(|r| Some((r.id.clone()?, r))));
+        more = out
+            .states
             .values()
             .filter_map(|v| v.strip_prefix("dup:").filter(|d| !d.is_empty()))
-            .filter(|d| !rs.contains_key(*d))
+            .filter(|d| !out.states.contains_key(*d))
             .map(String::from)
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
     }
-    (rs, false)
+    out
+}
+
+/// The `after/` gates of each open row in `b` by id: a closed row waits on nothing, and a gate on it is clear.
+fn open_afters(b: &Board) -> HashMap<String, Vec<String>> {
+    b.rows
+        .iter()
+        .filter(|r| r.open())
+        .filter_map(|r| {
+            let id = r.id.clone()?;
+            let on = r
+                .tags
+                .iter()
+                .filter_map(|t| t.strip_prefix("after/"))
+                .map(String::from);
+            Some((id, on.collect()))
+        })
+        .collect()
+}
+
+/// open_afters of the rows `ids` on the board of `profile`; none when it could not be read.
+pub fn open_waits(notes: &str, profile: &str, ids: &[String]) -> HashMap<String, Vec<String>> {
+    read(notes, profile, ids).map_or_else(HashMap::new, |b| open_afters(&b))
+}
+
+/// The path `own -> from -> ... -> own` when `from` waits on `own`, a list of names for one thing whose first is
+/// the one shown, so a wait of `own` on `from` closes a cycle none of it could ever start from (ar-10491: a
+/// return put #after/ar-10140 on ar-10164, whose own chain led back to it). `read` gives what each of the names
+/// it is asked for waits on, one hop at a time; one it lacks waits on nothing.
+pub(crate) fn walk(
+    from: &str,
+    own: &[String],
+    mut read: impl FnMut(&[String]) -> HashMap<String, Vec<String>>,
+) -> Option<String> {
+    let shown = own.first()?;
+    if from.is_empty() || own.iter().any(|o| o == from) {
+        return None;
+    }
+    let mut back: HashMap<String, String> = HashMap::from([(from.to_string(), String::new())]);
+    let mut level = vec![from.to_string()];
+    while !level.is_empty() {
+        let on = read(&level);
+        let mut next = Vec::new();
+        for id in &level {
+            for t in on.get(id).into_iter().flatten() {
+                if own.contains(t) {
+                    // Back from the one that waits on own to `from` (whose parent is ""), then own at both ends.
+                    let mut rev = vec![t.clone()];
+                    let mut at = id.clone();
+                    while !at.is_empty() {
+                        rev.push(at.clone());
+                        at = back.get(&at).cloned().unwrap_or_default();
+                    }
+                    rev.push(shown.clone());
+                    rev.reverse();
+                    return Some(rev.join(" -> "));
+                }
+                if !back.contains_key(t) {
+                    back.insert(t.clone(), id.clone());
+                    next.push(t.clone());
+                }
+            }
+        }
+        level = next;
+    }
+    None
 }
 
 #[cfg(test)]
@@ -306,6 +443,46 @@ mod tests {
         assert_eq!(b.rows[0].tags, ["ask/KxL6vp"]);
         assert_eq!(b.rows[1].tags, ["rbw/f/n"]);
         assert_eq!(open_tags(&b), ["ask/KxL6vp", "rbw/f/n"]);
+    }
+
+    #[test]
+    fn rows_state_keeps_the_open_rows_it_read_through_a_fold() {
+        use crate::queue::writers::fixture::script;
+        let s = crate::test_util::Scratch::new("rows-state");
+        let notes = script(
+            &s.0.join("notes"),
+            r#"case "$*" in
+*a-1*) echo '{"rows":[{"id":"a-1","state":"done","dup":"a-2"},{"id":"a-3","state":"done"}]}' ;;
+*) echo '{"rows":[{"id":"a-2","state":"doing","text":"fix(x): y","details":["z","goal: g h"],"filed":"2026-12-21"}]}' ;;
+esac"#,
+        );
+        let r = rows_state(&notes, &["a-1".into(), "a-3".into()]);
+        assert!(!r.unread);
+        assert_eq!(r.states["a-1"], "dup:a-2");
+        assert_eq!(r.states["a-2"], "open");
+        assert_eq!(r.open.keys().collect::<Vec<_>>(), ["a-2"]);
+        let row = &r.open["a-2"];
+        assert_eq!(
+            (row.title.as_str(), row.filed.as_str(), row.goal.as_str()),
+            ("fix(x): y", "2026-12-21", "g h")
+        );
+        assert!(rows_state("/no/such/notes", &["a-1".into()]).unread);
+    }
+
+    #[test]
+    fn the_open_tags_read_the_rows_held_in_waiting_too() {
+        let b = parse(
+            r#"{"rows":[{"id":"a-1","state":"open","tags":["after/a-9"]}],
+                "waiting":[{"id":"a-2","state":"open","section":"waiting","tags":["ask/k1","after/a-9"]},
+                           {"id":"a-3","state":"done","tags":["at/2026-12-20"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(b.waiting.len(), 2);
+        assert_eq!(open_tags(&b), ["after/a-9", "ask/k1"]);
+        assert!(
+            board("", "").waiting.is_empty(),
+            "no --waiting, no Waiting rows"
+        );
     }
 
     #[test]
@@ -342,6 +519,26 @@ mod tests {
     }
 
     #[test]
+    fn a_line_waiting_on_its_own_writer_is_no_follow_up_of_it() {
+        // A plan phase a session added --after outbox/<its item>: notes stamps #from/<that item>.
+        let b = board(
+            "",
+            r##"{"raw":"- feat(x): P3 runs #from/ar-1 #outbox/AR-1 #high"},{"raw":"- y #from/ar-2 #outbox/ar-1"}"##,
+        );
+        let w: Vec<_> = outbox_writers(&b).into_iter().collect();
+        assert_eq!(w, ["ar-2"], "the waiter keeps no gate pending on itself");
+        // NEGATIVE CONTROL: the real follow-up beside it still holds the gate, and filing it clears it.
+        let real = board(
+            "",
+            r##"{"raw":"- fix(ci): the disk floor #from/ar-1"},{"raw":"- feat(x): P3 #from/ar-1 #outbox/ar-1"}"##,
+        );
+        assert!(outbox_writers(&real).contains("ar-1"));
+        assert_eq!(outbox_regate(&real, "ar-1", false), Some(false));
+        let left = board("", r##"{"raw":"- feat(x): P3 #from/ar-1 #outbox/ar-1"}"##);
+        assert_eq!(outbox_regate(&left, "ar-1", false), Some(true));
+    }
+
+    #[test]
     fn a_marked_line_is_the_blocker_and_an_unmarked_one_waits_on_it_unless_none_is_marked() {
         let both = board(
             "",
@@ -372,5 +569,38 @@ mod tests {
             "",
         );
         assert_eq!(b.rows[0].brief, "t u d e f");
+    }
+
+    #[test]
+    fn walk_finds_the_path_back_to_the_row_and_only_through_open_rows() {
+        // ar-10491: ar-10164 -> ar-10140 -> ar-10139 -> ar-10165 -> ar-10164.
+        let b = parse(
+            r#"{"rows":[{"id":"ar-10140","state":"open","tags":["after/ar-10139","of/ar-8003"]},
+                        {"id":"ar-10139","state":"doing","tags":["after/ar-10165"]},
+                        {"id":"ar-10165","state":"open","tags":["after/ar-10164","after/ar-9"]},
+                        {"id":"ar-9","state":"done","tags":["after/ar-10164"]}]}"#,
+        )
+        .unwrap();
+        let on = open_afters(&b);
+        let mut reads = 0;
+        let mut read = |_: &[String]| {
+            reads += 1;
+            on.clone()
+        };
+        let own = ["ar-10164".to_string()];
+        assert_eq!(
+            walk("ar-10140", &own, &mut read).as_deref(),
+            Some("ar-10164 -> ar-10140 -> ar-10139 -> ar-10165 -> ar-10164")
+        );
+        assert_eq!(reads, 3, "one read a hop");
+        // NEGATIVE CONTROL: a closed row's gate holds nothing, so no cycle runs through it.
+        assert_eq!(walk("ar-9", &own, |_| on.clone()), None);
+        // A row that waits on others but never back on own is no cycle, and a loop among them ends.
+        let mut on2 = on.clone();
+        on2.insert("ar-10165".into(), vec!["ar-10140".into()]);
+        assert_eq!(walk("ar-10140", &own, |_| on2.clone()), None);
+        // A failed read gives nothing, and proves nothing.
+        assert_eq!(walk("ar-10140", &own, |_| HashMap::new()), None);
+        assert_eq!(walk("ar-10164", &own, |_| on.clone()), None);
     }
 }

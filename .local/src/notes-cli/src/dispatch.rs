@@ -4,14 +4,14 @@
 use crate::agent_sheet::Lane;
 use crate::project_tasks::Pick;
 use crate::{
-    archive, backfill, backlog, board, clickup, comms, config, daily, doctor, find, focus,
-    focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, meeting, outbox, phone,
-    project_space, project_tasks, projects, propose, report, shipped, show, standing, steps, tags,
-    zettel,
+    archive, backfill, backlog, board, comms, config, daily, doctor, find, focus, focus_move,
+    focus_sweep, improve, inbox, index, ingest, lab_refresh, meeting, outbox, phone, project_space,
+    project_tasks, projects, propose, report, shipped, show, standing, steps, tags, zettel,
 };
 use crate::{
-    ptask_add, ptask_close, ptask_move, ptask_tag, read_stdin, summarize_nightly, ClickupCmd, Cmd,
-    CommsCmd, FocusCmd, InboxCmd, MeetingCmd, OutboxCmd, ProjectsArgs, PtaskCmd, ZettelCmd,
+    ptask_add, ptask_close, ptask_move, ptask_reopen, ptask_tag, read_stdin, summarize_nightly,
+    Cmd, CommsCmd, FocusCmd, InboxCmd, MeetingCmd, OutboxCmd, ProjectsArgs, PtaskCmd,
+    PtaskInboxCmd, ZettelCmd,
 };
 use anyhow::{bail, Result};
 
@@ -51,8 +51,8 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
             archive::run(prof, log, month.as_deref(), dry_run, backfill)?;
             0
         }
-        Cmd::Backlog { name, add, task } => {
-            backlog::run(prof, log, &name, add, task.as_deref())?;
+        Cmd::Backlog { add, task } => {
+            backlog::run(prof, log, add, task.as_deref())?;
             0
         }
         Cmd::Focus { all, sub } => cmd_focus(prof, log, all, sub)?,
@@ -108,11 +108,7 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
         }
         Cmd::Projects(a) => cmd_projects(prof, log, a)?,
         Cmd::Comms { sub } => cmd_comms(prof, log, sub)?,
-        Cmd::Row { .. } => unreachable!("handled before the profile resolves"),
-        Cmd::Clickup { sub } => match sub {
-            ClickupCmd::Sync => clickup::sync(prof, log)?,
-            ClickupCmd::Push => clickup::push(prof, log)?,
-        },
+        Cmd::Row { .. } | Cmd::InboxTriage(_) => unreachable!("handled before the profile"),
         Cmd::SheetSweep {
             path,
             stdin,
@@ -219,10 +215,14 @@ fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::F
         | Some(
             PtaskCmd::List { .. }
             | PtaskCmd::Epics
-            | PtaskCmd::Inbox { .. }
+            | PtaskCmd::Show { .. }
+            | PtaskCmd::Dropped { .. }
+            | PtaskCmd::Inbox {
+                sub: None | Some(PtaskInboxCmd::Show { .. } | PtaskInboxCmd::Dropped { .. }),
+                ..
+            }
             | PtaskCmd::Similar { .. }
             | PtaskCmd::Propose { .. }
-            | PtaskCmd::Redate { dry_run: true, .. }
             | PtaskCmd::Retire(project_tasks::RetireArgs { dry_run: true, .. }),
         ) => None,
         Some(_) => Some(prof.lock(project_tasks::LOCK)?),
@@ -278,6 +278,10 @@ fn cmd_ptask(
             let by = project_tasks::Writer::from_env(Some(&a.origin));
             project_tasks::retire(prof, log, &name, lane, &a, &by)
         }
+        PtaskCmd::Release { id } => project_tasks::release(prof, log, &name, &id, lane),
+        PtaskCmd::Wait { unstart, id } => project_tasks::wait(prof, log, &name, &id, unstart, lane),
+        PtaskCmd::Show { id } => project_tasks::show(prof, &name, &id),
+        PtaskCmd::Dropped { all, json } => project_tasks::dropped(prof, &name, all, json),
         _ => cmd_ptask_verb(&ctx, sub),
     }
 }
@@ -318,10 +322,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         cmd @ (PtaskCmd::Done { .. } | PtaskCmd::Drop { .. }) => {
             ptask_close(prof, log, name, pick, cmd, lane)
         }
-        PtaskCmd::Redate { on, dry_run, id } => {
-            project_tasks::redate(prof, log, name, &id, &on, dry_run)
-        }
-        PtaskCmd::Reopen { why, id } => project_tasks::reopen(prof, log, name, &id, &why, lane),
+        cmd @ PtaskCmd::Reopen { .. } => ptask_reopen(prof, log, name, cmd, lane),
         PtaskCmd::Unfile { why, query } => {
             project_tasks::unfile(prof, log, name, &pick(&query)?, &why, lane)
         }
@@ -330,7 +331,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::Unstart { query } => {
             project_tasks::unstart(prof, log, name, &pick(&query)?, lane)
         }
-        PtaskCmd::Inbox { json } => project_tasks::inbox(prof, name, json),
+        PtaskCmd::Inbox { json, sub } => cmd_ptask_inbox(ctx, json, sub),
         PtaskCmd::Split(a) => project_tasks::split(prof, log, name, &a, lane),
         PtaskCmd::Propose { text } => {
             println!("{}", propose::proposed_row(&text.join(" "), name));
@@ -345,7 +346,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             project_tasks::step(prof, log, name, &pick(&query)?, 1, lane, writer)
         }
         PtaskCmd::Sweep { dry_run } => project_tasks::sweep(prof, log, name, dry_run, lane),
-        // File, Edit and Owner each have their own route in `cmd_ptask`.
+        // File, Edit, Owner, Retire, Release, Wait, Show and Dropped: their own route in `cmd_ptask`.
         _ => unreachable!("routed by cmd_ptask"),
     }
 }
@@ -355,7 +356,6 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
     let PtaskCmd::File {
         rows,
         dup,
-        skip,
         project,
         to,
         detail,
@@ -374,7 +374,6 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         want: want.as_deref().map(projects::want_channel).transpose()?,
         why,
         how: match dup {
-            _ if skip => project_tasks::How::Skip,
             Some(id) => project_tasks::How::Dup(id),
             None => project_tasks::How::Rows {
                 texts: rows,
@@ -383,13 +382,37 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             },
         },
     };
-    let q = query.join(" ");
-    let pick = if ctx.exact {
-        Pick::Exact(q.trim().to_string())
-    } else {
-        Pick::new(&q, false)?
-    };
-    project_tasks::file(ctx.prof, ctx.log, ctx.name, &pick, &how)
+    project_tasks::file(ctx.prof, ctx.log, ctx.name, &inbox_pick(ctx, &query)?, &how)
+}
+
+/// The inbox line a query names: its words, or with `--exact` its whole line or whole words. An
+/// inbox line is no row yet, so it is never resolved against the board's rows.
+fn inbox_pick(ctx: &PtaskCtx, query: &[String]) -> Result<Pick> {
+    Pick::line(&query.join(" "), ctx.exact)
+}
+
+/// `notes ptask <name> inbox [verb]`: list the Inbox, or act on one of its lines.
+fn cmd_ptask_inbox(ctx: &PtaskCtx, json: bool, sub: Option<PtaskInboxCmd>) -> Result<i32> {
+    let (prof, log, name) = (ctx.prof, ctx.log, ctx.name);
+    match sub {
+        None => project_tasks::inbox(prof, name, json),
+        Some(PtaskInboxCmd::Add { detail, words }) => {
+            project_tasks::inbox_add(prof, log, name, &words.join(" "), &detail)
+        }
+        Some(PtaskInboxCmd::Show { query }) => {
+            project_tasks::inbox_show(prof, name, &inbox_pick(ctx, &query)?)
+        }
+        Some(PtaskInboxCmd::Edit { to, query }) => {
+            project_tasks::inbox_edit(prof, log, name, &inbox_pick(ctx, &query)?, &to)
+        }
+        Some(PtaskInboxCmd::Drop { why, query }) => {
+            project_tasks::inbox_drop(prof, log, name, &inbox_pick(ctx, &query)?, &why)
+        }
+        Some(PtaskInboxCmd::Restore { query }) => {
+            project_tasks::inbox_restore(prof, log, name, &inbox_pick(ctx, &query)?)
+        }
+        Some(PtaskInboxCmd::Dropped { json }) => project_tasks::inbox_dropped(prof, name, json),
+    }
 }
 
 /// `notes ptask <name> edit`: rewrite a row's text, or its brief.
@@ -483,6 +506,7 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         projects,
         ids,
         later,
+        waiting,
         epics,
         weigh: _,
     } = cmd
@@ -496,7 +520,7 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
     } else if epics {
         board::print_epics()
     } else if json {
-        board::print_json(done_days, later)
+        board::print_json(done_days, later, waiting)
     } else {
         board::run(log)
     }
@@ -508,7 +532,11 @@ fn cmd_outbox(prof: &Prof, log: &Log, sub: Option<OutboxCmd>) -> Result<i32> {
         None => outbox::list(prof, false),
         Some(OutboxCmd::List { json }) => outbox::list(prof, json),
         Some(OutboxCmd::Split) => outbox::split(prof),
-        Some(OutboxCmd::Show { json }) => outbox::show(prof, json),
+        Some(OutboxCmd::Show { exact, query, .. }) if !query.is_empty() => {
+            outbox::show_line(prof, &Pick::line(&query.join(" "), exact)?)
+        }
+        Some(OutboxCmd::Show { json, .. }) => outbox::show(prof, json),
+        Some(OutboxCmd::Edit(e)) => outbox::edit_line(prof, log, &e.line.pick()?, &e.to),
         Some(OutboxCmd::Put { base }) => outbox::put(prof, log, &base, &read_stdin()?),
         Some(OutboxCmd::Add { text }) => outbox::add(prof, log, &text.join(" ")),
         Some(OutboxCmd::Move { project, why, raw }) => {
@@ -517,9 +545,9 @@ fn cmd_outbox(prof: &Prof, log: &Log, sub: Option<OutboxCmd>) -> Result<i32> {
         Some(OutboxCmd::Answer { raw }) => {
             outbox::answer(prof, log, &raw.join(" "), &read_stdin()?)
         }
-        Some(OutboxCmd::Drop { why, raw }) => {
-            outbox::drop_line(prof, log, &raw.join(" "), why.as_deref())
-        }
+        Some(OutboxCmd::Drop(d)) => outbox::drop_line(prof, log, &d.line.pick()?, &d.why),
+        Some(OutboxCmd::Restore(line)) => outbox::restore_line(prof, log, &line.pick()?),
+        Some(OutboxCmd::Dropped { json }) => outbox::dropped(prof, json),
         Some(OutboxCmd::Idea { project, raw }) => {
             outbox::idea_line(prof, log, &project, &raw.join(" "))
         }
@@ -538,6 +566,11 @@ fn cmd_inbox(prof: &Prof, log: &Log, sub: Option<InboxCmd>) -> Result<i32> {
             stale,
             before,
         }) => inbox::archive(prof, log, target.as_deref(), stale, before.as_deref())?,
+        Some(InboxCmd::Show(line)) => return inbox::show_line(prof, &line.pick()?),
+        Some(InboxCmd::Edit(e)) => return inbox::edit_line(prof, log, &e.line.pick()?, &e.to),
+        Some(InboxCmd::Drop(d)) => return inbox::drop_line(prof, log, &d.line.pick()?, &d.why),
+        Some(InboxCmd::Restore(line)) => return inbox::restore_line(prof, log, &line.pick()?),
+        Some(InboxCmd::Dropped { json }) => return inbox::dropped(prof, json),
     }
     Ok(0)
 }
@@ -652,11 +685,6 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
         kick_if(set.is_some());
         return Ok(Some(0));
     }
-    if let Some(n) = &a.share {
-        projects::share(prof, log, n, set)?;
-        kick_if(set.is_some());
-        return Ok(Some(0));
-    }
     if let Some(n) = &a.target {
         projects::target(prof, log, n, set)?;
         kick_if(set.is_some());
@@ -664,7 +692,7 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
     }
     if let Some(n) = &a.commit {
         let w = project_tasks::Writer::from_env(None);
-        projects::commit_window(prof, log, n, (a.hours, a.slots), a.queue.as_deref(), &w)?;
+        projects::commit_window(prof, log, n, a.hours, a.queue.as_deref(), &w)?;
         return Ok(Some(0));
     }
     // Two values (name + destination), so it sits beside --stage, not in the lifecycle tuple.

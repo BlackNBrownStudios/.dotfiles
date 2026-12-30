@@ -2,7 +2,7 @@
 # settings - every operator-tunable setting with the value in force, and the one way to set or end an
 # override of one without a PR. The registry (~/.config/agentctl/settings.json) types and bounds each
 # setting; its default stays in git (a conf line, or the registry row); an override or window only
-# lays over it, and settings_get (lib/settings.sh) reads all three for every caller.
+# lays over it, and `agent-core settings get` (agent_core::settings) reads all three for every caller.
 #
 #   settings [--json] [--group G]                 every setting (of group G): value in force, source,
 #                                                 default, bounds; --json adds the schedule (each
@@ -27,23 +27,17 @@
 #   settings why KEY                              why KEY's default is what it is: the comment block above
 #                                                 its line in its conf, the human's dated reason
 #   settings promote KEY [--dry-run]              fold KEY's standing override into its default, in each
-#                                                 repo that holds it (a conf line, a json conf, the
+#                                                 repo that holds it (a conf line, the
 #                                                 registry row and its public fixture): a branch, a
 #                                                 worktree, a PR; the last body ends the override once
 #                                                 merged
 #   settings env GROUP.ID                         shell `export NAME=value` lines for each GROUP.ID.NAME
 #                                                 key with an override or window in force: how a runner
 #                                                 started by its unit takes a live budget or tunable
-#   settings kpi FILE                             FILE's kpi-thresholds bars as name=value lines, each with
-#                                                 its live kpi.<name> override laid over: for a reader
-#                                                 that is not shell (comms-lint)
 #   settings overrides GROUP                      one key, value, conf name, type line (tab separated) for each
-#                                                 GROUP.* key with an override or window in force: how a reader
-#                                                 that holds the defaults itself (model-lane, over lanes.yaml)
-#                                                 takes the live layer in one read; the conf name is the key's dot
-#                                                 path in a json or yaml conf
+#                                                 GROUP.* key with an override or window in force
 #
-# KEY is namespaced, <group>.<NAME> (pace.BURN_OVER_PCT). T and FROM are anything `date -d` reads
+# KEY is namespaced, <group>.<NAME> (pace.PACE_SLACK_PCT). T and FROM are anything `date -d` reads
 # ("tomorrow 22:00", "2026-11-24T22:00", "@1795586400"). A set takes only a value of the setting's
 # type inside its registry bounds. A window beats the standing override; when it ends, the standing
 # one or the default is back with no timer. A standing override left past stale_days is a second
@@ -52,16 +46,41 @@
 # Usage and troubleshooting: .local/src/docs/settings.md.
 set -euo pipefail
 
-# shellcheck source=../lib/settings.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"
-settings_paths || exit 2
+# core VERB ARG... -> `agent-core settings VERB` (agent_core::settings, the one reader of the layer), its errors behind this script's name
+core() { agent-core settings --as settings "$@"; }
+# The paths every verb and this script read, exported so each agent-core call reads the same files: the
+# registry, a conf path's root (this checkout, which also holds the registry's fixture that promote changes),
+# and what `agent-core settings shell` gives (the overrides, history, the stale age).
+SETTINGS_REGISTRY="${SETTINGS_REGISTRY:-$HOME/.config/agentctl/settings.json}"
+SETTINGS_REPO="${SETTINGS_REPO:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)}"
+_shell=$(core shell) || exit 2
+eval "$_shell"
+export SETTINGS_REGISTRY SETTINGS_REPO SETTINGS_OVERRIDES SETTINGS_HISTORY SETTINGS_STALE_DAYS
 # shellcheck source=../lib/agent-merge-proof.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_ref, the one reader of a default branch
 
 die() { echo "settings: $*" >&2; exit 1; }
 usage() { sed -n '/^#   settings/,/^#$/{/^#$/d; s/^# //; p;}' "${BASH_SOURCE[0]}" >&2; exit 2; }
 
-NOW=$(settings_now)
+# settings_write FILTER [ARG...] -> under the lock, FILTER reads the overrides file's rows on stdin and
+# prints the new ones. Ended windows are dropped (a malformed row is kept, so it still stops its
+# readers until `settings end` drops it), and the file is replaced whole (tmp + mv, as machine-mode's
+# write_state does), so a reader never sees half a write. A FILTER that fails leaves the file as it
+# was, and settings_write returns its failure. The one writer of the file; it stays bash, as FILTER is a shell function here.
+settings_write() {
+    mkdir -p "$(dirname "$SETTINGS_OVERRIDES")" || return 1
+    (
+        set -o pipefail
+        flock -w 10 9 || { echo "settings: $SETTINGS_OVERRIDES.lock is held by another write" >&2; exit 1; }
+        tmp=$(mktemp "$SETTINGS_OVERRIDES.XXXXXX") || exit 1
+        trap 'rm -f "$tmp"' EXIT
+        { [[ ! -r "$SETTINGS_OVERRIDES" ]] || cat "$SETTINGS_OVERRIDES"; } | "$@" \
+            | core live-rows > "$tmp" || exit 1
+        mv -f "$tmp" "$SETTINGS_OVERRIDES"
+    ) 9>>"$SETTINGS_OVERRIDES.lock"
+}
+
+NOW=$(core now)
 
 # at <epoch> -> a short local time, the one the fleet line prints
 at() { date -d "@$1" '+%a %d %H:%M'; }
@@ -69,7 +88,7 @@ at() { date -d "@$1" '+%a %d %H:%M'; }
 # epoch_of <time> -> epoch seconds, or die naming what could not be read
 epoch_of() { date -d "$1" +%s 2>/dev/null || die "cannot read the time '$1'"; }
 
-# source_text <settings_source output> -> default, override, or window to <time>
+# source_text <`core source` output> -> default, override, or window to <time>
 source_text() {
     case "$1" in
         window\ *) echo "window to $(at "${1#window }")" ;;
@@ -80,36 +99,42 @@ source_text() {
 # live_rows -> the overrides file's rows that are not ended, one key|value|from|until|by a line
 live_rows() {
     [[ -r "$SETTINGS_OVERRIDES" ]] || return 0
-    settings_live_rows "$NOW" < "$SETTINGS_OVERRIDES"
+    core live-rows "$NOW" < "$SETTINGS_OVERRIDES"
 }
 
 # actor -> who runs this: agent-web for a run by the hub's audited routes (AGENT_AUDITED is the
-# runner's pid, this tool's parent, the same test as audit_append in lib/audit.sh), else hand
-actor() { if [[ "${AGENT_AUDITED:-}" == "$PPID" ]]; then echo agent-web; else echo hand; fi; }
+# runner's pid, this tool's parent, the same test as audit_append in lib/audit.sh), else hand. kblab uses
+# that runner too, and leaves its caller's session ids on, which a hub's run never has (hub_core's System).
+# Exit 1 alone says no session: a check that could not run is not agent-web's
+actor() {
+    local rc=0
+    [[ "${AGENT_AUDITED:-}" != "$PPID" ]] || core agent-session > /dev/null || rc=$?
+    if ((rc == 1)); then echo agent-web; else echo hand; fi
+}
 
-# log_or_warn OP KEY VALUE FROM UNTIL BY -> settings_log, warning when the history was not written
-log_or_warn() { settings_log "$@" || echo "settings: the $1 is in force but $SETTINGS_HISTORY was not written" >&2; }
+# log_or_warn OP KEY VALUE FROM UNTIL BY -> `core log`, warning when the history was not written
+log_or_warn() { core log "$@" || echo "settings: the $1 is in force but $SETTINGS_HISTORY was not written" >&2; }
 
-# refuse_unless_allowed KEY VALUE BY -> nothing when BY may change KEY (settings_refusal); else log the
+# refuse_unless_allowed KEY VALUE BY -> nothing when BY may change KEY (`core refusal`); else log the
 # refusal to the history, by agent-web or else the agent session it came from, and die with why
 refuse_unless_allowed() {
     local why who=$3
-    why=$(settings_refusal "$1" "$3") && return 0
-    [[ "$3" == agent-web ]] || who=$(settings_agent_session || echo "$3")
+    why=$(core refusal "$1" "$3") && return 0
+    [[ "$3" == agent-web ]] || who=$(core agent-session || echo "$3")
     log_or_warn refused "$1" "$2" "" "" "$who"
     die "$why"
 }
 
 # known KEY -> die unless the registry has KEY
 known() {
-    _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
-    settings_has "$1" || die "'$1' is not a setting in $SETTINGS_REGISTRY (settings lists them)"
+    core ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
+    core has "$1" || die "'$1' is not a setting in $SETTINGS_REGISTRY (settings lists them)"
 }
 
 # orphan KEY -> exit 0 when the registry no longer has KEY but the overrides file still holds a live
-# row of it (settings_orphans, what stale lists), which only an end may touch
+# row of it (`core orphans`, what stale lists), which only an end may touch
 orphan() {
-    ! settings_has "$1" && live_rows | awk -F'|' -v k="$1" '$1 == k {f = 1} END {exit !f}'
+    ! core has "$1" && live_rows | awk -F'|' -v k="$1" '$1 == k {f = 1} END {exit !f}'
 }
 
 # recorded KEY -> exit 0 when the history holds a row of KEY (a set, end or refused); a line that is
@@ -118,20 +143,8 @@ recorded() {
     [[ -r "$SETTINGS_HISTORY" ]] && jq -enR --arg k "$1" 'any(inputs | fromjson?; .key == $k)' "$SETTINGS_HISTORY" > /dev/null 2>&1
 }
 
-# list_line KEY [WHY] -> KEY, value, source and default, US-separated, as cmd_list reads them, and with
-# WHY its settings_why, each newline an RS; exit 1 when the value is unreadable. A locked row has no
-# value: it is shown, with its reason and file, never read.
-list_line() {
-    local US=$'\x1f' v src d w=""
-    if settings_locked "$1"; then echo "$1${US}${US}locked$US$US"; return 0; fi
-    v=$(settings_get "$1") src=$(settings_source "$1") d=$(settings_default "$1")
-    [[ -z "${2:-}" ]] || { w=$(settings_why "$1") || w=""; w=${w//$'\n'/$'\x1e'}; }
-    echo "$1$US$v$US${src:-malformed}$US$d$US$w"
-    [[ -n "$v" ]]
-}
-
 cmd_list() {
-    local json=0 group="" k line v src d rc=0 lines="" US=$'\x1f'
+    local json=0 group="" k v src d range rc=0 lines US=$'\x1f'
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --json) json=1; shift ;;
@@ -139,11 +152,9 @@ cmd_list() {
             *) usage ;;
         esac
     done
-    _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
-    while IFS= read -r k; do
-        line=$(list_line "$k" "${json/0/}") || rc=1
-        lines+="$line"$'\n'
-    done < <(settings_keys "$group")
+    core ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
+    # each key's line as `core lines` prints it: key, value, source, default, why (with --why) and range
+    lines=$(core lines "$group" $( ((json)) && echo --why)) || rc=1
     [[ -n "$lines" ]] || die "no setting${group:+ in group $group} in $SETTINGS_REGISTRY"
     if ((json)); then
         # bounded: a numeric setting
@@ -174,8 +185,8 @@ cmd_list() {
                  | sort_by(.key, .from)}' <<< "${lines%$'\n'}"
     else
         printf '%-40s %-7s %-26s %-8s %s\n' KEY VALUE SOURCE DEFAULT RANGE
-        while IFS=$US read -r k v src d _; do
-            printf '%-40s %-7s %-26s %-8s %s\n' "$k" "${v:--}" "$(source_text "$src")" "${d:--}" "$(range_text "$k")"
+        while IFS=$US read -r k v src d _ range; do
+            printf '%-40s %-7s %-26s %-8s %s\n' "$k" "${v:--}" "$(source_text "$src")" "${d:--}" "$range"
         done <<< "${lines%$'\n'}"
         local r f u by
         r=$(live_rows | awk -F'|' -v g="$group" 'g == "" || index($1, g ".") == 1' | sort -t'|' -k1,1 -k3,3n)
@@ -195,22 +206,11 @@ cmd_list() {
     return "$rc"
 }
 
-# range_text KEY -> its bounds or values, for the list
-range_text() {
-    local min=${_ST_MIN[$1]} max=${_ST_MAX[$1]}
-    case "${_ST_TYPE[$1]}" in
-        int|float) [[ -z "$min$max" ]] || echo "${min:-any} to ${max:-any}" ;;
-        locked) echo "PR to ${_ST_FILE[$1]}" ;;
-        bool) echo "true, false" ;;
-        enum|list) echo "${_ST_VALUES[$1]//,/, }" ;;
-    esac
-}
-
 cmd_get() {
     [[ $# -eq 1 ]] || usage
     known "$1"
     local v
-    v=$(settings_get "$1")
+    v=$(core get "$1")
     [[ -n "$v" ]] || exit 1
     printf '%s\n' "$v"
 }
@@ -222,7 +222,7 @@ keep_rows() {
     local k v f u by
     while IFS='|' read -r k v f u by || [[ -n "$k" ]]; do
         [[ -n "$k$v$f$u$by" ]] || continue
-        if [[ "$k" == "$1" ]] && ! settings_row_ok "$k" "$v" "$f" "$u"; then
+        if [[ "$k" == "$1" ]] && ! core row-ok "$k" "$v" "$f" "$u"; then
             echo "settings: dropped a malformed $1 row: $k|$v|$f|$u|$by" >&2
             continue
         fi
@@ -296,11 +296,13 @@ cmd_set() {
     known "$key"
     by=$(actor)
     refuse_unless_allowed "$key" "$value" "$by"
-    why=$(settings_check "$key" "$value") || die "$why"
+    why=$(core check "$key" "$value") || die "$why"
     by+=${ask:+ (ask $ask)}
     [[ -z "$until" || -z "$for" ]] || die "--for and --until both end a window; give one"
     if [[ -z "$until$for" ]]; then
         [[ -z "$from" ]] || die "--from needs --until or --for: a standing override starts now"
+        why=$(core needs-end "$key" "$value") || exit 1
+        [[ -z "$why" ]] || die "$why" # gate: settings-raise-needs-end
         settings_write put_standing "$key" "$value" "$by" || exit 1
         log_or_warn set "$key" "$value" "$NOW" "" "$by"
         echo "$key: $value, standing, until settings end $key"
@@ -311,20 +313,33 @@ cmd_set() {
     else until=$(epoch_of "$until"); fi
     ((until > NOW)) || die "the end $(at "$until") is not in the future (for a time tomorrow, say 'tomorrow 22:00')"
     ((until > from)) || die "the end $(at "$until") is not after the start $(at "$from")"
-    days=$(settings_window_max_days)
+    days=$(core window-max-days)
     [[ "$days" =~ ^[0-9]+$ ]] || die "window_max_days is not set to a whole number in $SETTINGS_REGISTRY"
     span=$((until - from))
     ((span <= days * 86400)) || die "the window is longer than window_max_days ($days days, $SETTINGS_REGISTRY): a forgotten one must end by itself"
     settings_write put_window "$key" "$value" "$from" "$until" "$by" || exit 1
     log_or_warn set "$key" "$value" "$from" "$until" "$by"
-    echo "$key: $value from $(at "$from") until $(at "$until"); in force now: $(settings_get "$key") ($(source_text "$(settings_source "$key")"))"
+    echo "$key: $value from $(at "$from") until $(at "$until"); in force now: $(core get "$key") ($(source_text "$(core source "$key")"))"
+}
+
+# named_window KEY FROM -> exit 0 when the overrides file holds a well-formed window of KEY that
+# starts at FROM and has not ended: the row an end of KEY FROM takes beside any malformed one,
+# which the who:human refusal guards as ever (drop_row's own test, on the rows as they stand)
+named_window() {
+    [[ -n "$2" ]] || return 1
+    local k v f u by
+    while IFS='|' read -r k v f u by; do
+        core row-ok "$k" "$v" "$f" "$u" && return 0
+    done < <(live_rows | awk -F'|' -v k="$1" -v f="$2" -v now="$NOW" \
+        '$1 == k && $3 == f && $4 ~ /^[0-9]+$/ && $4 + 0 > now')
+    return 1
 }
 
 cmd_end() {
     [[ $# -ge 1 && $# -le 2 ]] || usage
     local key=$1 from="" by
     # an override of a key the registry dropped is read by nothing: anyone may end it, so stale clears
-    if _settings_ready 2> /dev/null && orphan "$key"; then
+    if core ready 2> /dev/null && orphan "$key"; then
         [[ -z "${2:-}" ]] || from=$(epoch_of "$2")
         settings_write drop_row "$key" "$from" || exit 1
         log_or_warn end "$key" "" "$from" "" "$(actor)"
@@ -333,12 +348,16 @@ cmd_end() {
     fi
     known "$key"
     by=$(actor)
-    # a malformed row is damage, not a value someone chose: anyone may drop it, so its readers resume
-    ! _settings_in_force "$key" > /dev/null 2>&1 || refuse_unless_allowed "$key" "" "$by"
     [[ -z "${2:-}" ]] || from=$(epoch_of "$2")
+    # a malformed row is damage, not a value someone chose: anyone may drop it, so its readers resume.
+    # The skip is the malformed row's alone: a well-formed window beside the damage is a choice, and
+    # an end that names one takes it, so the refusal guards it as ever
+    if core override "$key" > /dev/null 2>&1 || named_window "$key" "$from"; then
+        refuse_unless_allowed "$key" "" "$by"
+    fi
     settings_write drop_row "$key" "$from" || exit 1
     log_or_warn end "$key" "" "$from" "" "$by"
-    echo "$key: $(settings_get "$key") now ($(source_text "$(settings_source "$key")"))"
+    echo "$key: $(core get "$key") now ($(source_text "$(core source "$key")"))"
 }
 
 cmd_history() {
@@ -382,8 +401,8 @@ cmd_stale() {
     local rows orphans k v f u d rc=0 noreg=0
     [[ ! -e "$SETTINGS_OVERRIDES" || -r "$SETTINGS_OVERRIDES" ]] || { echo "settings: cannot read $SETTINGS_OVERRIDES" >&2; exit 2; }
     # with no registry the stale rows still print, and the exit is 2: no orphan could be told
-    orphans=$(settings_orphans "$NOW" 2> /dev/null) || { orphans="" noreg=1; }
-    rows=$(settings_stale "$NOW")
+    orphans=$(core orphans "$NOW" 2> /dev/null) || { orphans="" noreg=1; }
+    rows=$(core stale "$NOW")
     while IFS='|' read -r k v f d; do
         # an orphan is listed below: promote has no default to fold it into
         [[ -n "$k" && $'\n'"$orphans" != *$'\n'"$k|"* ]] || continue
@@ -404,8 +423,8 @@ cmd_why() {
     [[ $# -eq 1 ]] || usage
     known "$1"
     local file
-    settings_why "$1" && return 0
-    file=$(settings_conf_file "$1")
+    core why "$1" && return 0
+    file=$(core conf-file "$1")
     echo "$1: no reason recorded in ${file:-$SETTINGS_REGISTRY}"
 }
 
@@ -413,7 +432,7 @@ cmd_why() {
 # JSON it replaces) is one, else as a string
 json_value() {
     # bounded: a number or flag with a null or zero default
-    jq -cn --arg v "$2" --arg t "${_ST_TYPE[$1]}" --argjson old "${3:-null}" '
+    jq -cn --arg v "$2" --arg t "$(core meta "$1" type)" --argjson old "${3:-null}" '
         if $t | IN("int", "float", "bool") then $v | fromjson
         elif ($old | type) == "array" then $v | split(",") else $v end'
 }
@@ -422,7 +441,7 @@ json_value() {
 # line at or after the first one that matches ANCHOR (a regex) replaced by TEXT, every other byte as it was. The result must be
 # the JSON that CHECK (a jq program over the old file, given the JQ ARGs) makes of it, or the file is
 # left as it was and it prints why and fails: a layout with no one line to change is refused, never
-# rewritten whole (jq would reformat every line of kinds.json and the registry).
+# rewritten whole (jq would reformat every line of the registry).
 json_line_edit() {
     local file=$1 anchor=$2 field=$3 text=$4 check=$5 err
     shift 5
@@ -465,24 +484,10 @@ conf_line_edit() {
 # promote_edit FILE OP ARG KEY VALUE -> FILE with one promote edit made (OP as cmd_promote lists them);
 # prints why and fails, leaving FILE as it was, when it cannot be made
 promote_edit() {
-    local f=$1 op=$2 arg=$3 key=$4 val=$5 old jv pa anchor
+    local f=$1 op=$2 arg=$3 key=$4 val=$5 old jv
     case "$op" in
         line) conf_line_edit "$f" "$arg" "$val" ;;
         line+) conf_line_edit "$f" "$arg" "$val" add ;;
-        json)
-            # ARG is a dot path, an array's element named by its `name` (SETTINGS_JQ_PATH); the line is the
-            # first to hold the field at or after the step before it: its element's "name", its object's key
-            pa=$(jq -c --arg p "$arg" "$SETTINGS_JQ_PATH"' path_of(.; $p)' "$f" 2> /dev/null) || { echo "it is not JSON"; return 1; }
-            old=$(jq -c --slurpfile p <(printf '%s\n' "$pa") 'if $p[0] == null then null else getpath($p[0]) end' "$f")
-            [[ "$old" != null ]] || { echo "it has no value at .$arg"; return 1; }
-            jv=$(json_value "$key" "$val" "$old")
-            anchor="\"${arg##*.}\":"
-            if [[ "$arg" == *.* ]]; then
-                anchor=${arg%.*}; anchor=${anchor##*.}
-                if [[ "$(jq -r '.[-2] | type' <<< "$pa")" == number ]]; then anchor="\"name\": *\"$anchor\""; else anchor="\"$anchor\":"; fi
-            fi
-            # bounded: one setting value
-            json_line_edit "$f" "$anchor" "${arg##*.}" "\"${arg##*.}\": $jv" 'setpath($p; $v)' --argjson p "$pa" --argjson v "$jv" ;;
         default)
             old=$(jq -c --arg k "$key" '.settings[] | select(.key == $k) | .default' "$f" 2> /dev/null) || { echo "it is not JSON"; return 1; }
             jv=$(json_value "$key" "$val" "${old:-null}")
@@ -503,14 +508,15 @@ promote_edit() {
 # it then. Where the default lives decides the edits, each in the file its readers read (through the
 # stow link, so the repo is the checkout that file is in):
 #   line   a conf line (pace.conf, fleet-dispatch.conf, a runner's conf), in its quotes
-#   json   a value of a json conf (kinds.json, classes.json), on its own line
 #   default  a registry row's own default (intake, queue, propose, ci), in the private registry and its
 #            byte-identical public fixture: two PRs, the fixture's first, as the private CI compares the
 #            registry with public main's fixture
+#   line+    a runner's ENABLED that the registry does not list, whose conf has no ENABLED line (it is on):
+#            the line is added, and no registry row
 #   line+ and conf  a row with its own default in a group with a conf (runner): the row stands for the
-#            line its readers fall back from (ENABLED yes, budget.sh's BUDGET_DEFAULT_*), so the line
-#            is added and the row names the conf in place of its default (settings_registry.bats: a row
-#            has a conf exactly when the conf has the line)
+#            line its readers fall back from (ENABLED yes), so the line is added and the row names the conf
+#            in place of its default (settings_registry.bats: a row has a conf exactly when the conf has
+#            the line)
 cmd_promote() {
     [[ $# -ge 1 && $# -le 2 ]] || usage
     local key=$1 dry=0 val cur plan checked slug branch title top n=0 url why
@@ -518,10 +524,10 @@ cmd_promote() {
     known "$key"
     # a promote makes an override the default, so who may set the key may promote it; not logged as a
     # refused set or end, which it is not
-    why=$(settings_refusal "$key" "$(actor)") || die "$why"
+    why=$(core refusal "$key" "$(actor)") || die "$why"
     val=$(live_rows | awk -F'|' -v k="$key" '$1 == k && $4 == "" {v = $2} END {print v}')
     [[ -n "$val" ]] || die "$key has no standing override to promote (a window ends by itself; settings set $key <value> lays one)"
-    cur=$(settings_default "$key")
+    cur=$(core default "$key")
     [[ "$val" != "$cur" ]] || die "$key's override is already its default ($cur): settings end $key drops it"
     plan=$(promote_plan "$key") || exit 1
     local -a P EDITS REPOS
@@ -532,8 +538,8 @@ cmd_promote() {
     slug=$(tr 'A-Z._' 'a-z--' <<< "$key")
     branch="settings-promote-$slug"
     title="feat(settings): $key $val, was $cur (settings promote)"
-    # shellcheck source=../lib/session-outcomes.sh
-    . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/session-outcomes.sh"   # so_forge_remote, so_forgejo_auth, so_forgejo_get
+    # shellcheck source=../lib/forge-pr.sh
+    . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/forge-pr.sh"   # so_forge_remote, so_forgejo_auth, so_forgejo_get
     local -A FJ=() REMOTE=() BASE=()
     promote_forges "$dry"
     if ((dry)); then promote_dry_run; return 0; fi
@@ -555,19 +561,15 @@ promote_fail() { die "$1${PROMOTE_OPENED:+ (already open: $PROMOTE_OPENED)}"; }
 # promote_plan KEY -> the edits that make KEY's default its standing override, one `op|arg|file` line
 # each (op as cmd_promote lists them), the fixture's file first
 promote_plan() {
-    local key=$1 conf=${_ST_CONF[$1]} grp=${1%%.*} op=default arg="" reg fix
+    local key=$1 conf grp=${1%%.*} op=default arg="" reg fix
+    conf=$(core meta "$key" conf)
     if [[ -n "$conf" ]]; then
-        case "${_SC_FORM[$conf]:-}" in
-            json) op=json ;;
-            yaml) die "$key's default is a value in $(settings_conf_file "$key"), a yaml conf, which promote does not write yet: change it there by PR, then settings end $key" ;;
-            opts) die "$key's default is a token on a line of $(settings_conf_file "$key"), which promote does not write yet: change it there by PR, then settings end $key" ;;
-            *) op=line ;;
-        esac
-        printf '%s|%s|%s\n' "$op" "$(settings_conf_name "$key")" "$(settings_conf_file "$key")"
+        op=line
+        core has-row "$key" || grep -q "^$(core conf-name "$key")=" "$(core conf-file "$key")" || op=line+
+        printf '%s|%s|%s\n' "$op" "$(core conf-name "$key")" "$(core conf-file "$key")"
         return
     fi
-    if [[ -n "${_SC_DIR[$grp]:-}" ]]; then
-        [[ -z "${_SC_FORM[$grp]:-}" ]] || die "$key has no value in the $grp ${_SC_FORM[$grp]} conf to change: add it there by PR, then settings end $key"
+    if [[ -n "$(core conf-meta "$grp" dir)" ]]; then
         op=conf arg=$grp
     fi
     reg=$(readlink -f "$SETTINGS_REGISTRY")
@@ -577,7 +579,7 @@ promote_plan() {
         printf '%s|%s|%s\n' "$op" "$arg" "$fix"
     fi
     printf '%s|%s|%s\n' "$op" "$arg" "$reg"
-    [[ "$op" != conf ]] || printf 'line+|%s|%s\n' "$(settings_conf_key "$grp" "$key")" "$(settings_conf_path "$grp" "$key")"
+    [[ "$op" != conf ]] || printf 'line+|%s|%s\n' "$(core conf-key "$grp" "$key")" "$(core conf-path "$grp" "$key")"
 }
 
 # promote_check KEY VALUE PLAN-LINE... -> each edit as `op|arg|top|rel`, top the checkout its file is in
@@ -593,6 +595,8 @@ promote_check() {
             die "$file is not in a git checkout, so there is no PR to cut: change its default there by hand, then settings end $key"
         rel=${f#"$top"/}
         tmp=$(mktemp) || die "no scratch file"
+        # owns tmp through a kill; on a return the local is gone and both paths have removed it, so :- keeps set -u quiet
+        trap 'rm -f "${tmp:-}"' EXIT
         cp "$f" "$tmp"
         r=$(promote_edit "$tmp" "$op" "$arg" "$key" "$val") || { rm -f "$tmp"; die "cannot promote $key in $rel: $r"; }
         rm -f "$tmp"
@@ -608,7 +612,6 @@ promote_dry_run() {
         case "$op" in
             line) echo "$rel: $arg=$cur -> $arg=$val" ;;
             line+) echo "$rel: adds $arg=$val (the line its readers fell back from, $cur)" ;;
-            json) echo "$rel: .$arg $cur -> $val" ;;
             default) echo "$rel: $key default $cur -> $val" ;;
             conf) echo "$rel: $key default $cur -> conf $arg" ;;
         esac
@@ -689,16 +692,17 @@ promote_open() {
 }
 
 # cmd_env GROUP.ID -> an export line for each key of GROUP.ID.* that is not on its default, nothing
-# for the rest (the runner's conf stays the default); exit 1 when a row of one is malformed
+# for the rest (the runner's conf stays the default); exit 1 when a row of one is malformed. A runner's
+# ENABLED is a key of it with no row to list
 cmd_env() {
     [[ $# -eq 1 && "$1" =~ ^[a-z][a-z0-9_-]*\.[A-Za-z0-9_-]+$ ]] || usage
-    _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
+    core ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
     local k v rc=0
     while IFS= read -r k; do
         [[ "$k" == "$1".* ]] || continue
-        v=$(settings_override "$k") || { rc=1; continue; }
+        v=$(core override "$k") || { rc=1; continue; }
         [[ -z "$v" ]] || printf 'export %s=%q\n' "${k##*.}" "$v"
-    done < <(settings_keys)
+    done < <(core keys; core has-row "$1.ENABLED" || ! core has "$1.ENABLED" || echo "$1.ENABLED")
     return "$rc"
 }
 
@@ -706,11 +710,11 @@ cmd_env() {
 # on a malformed override of one, which stops the reader as a bad conf line would
 cmd_overrides() {
     [[ $# -eq 1 && "$1" =~ ^[a-z][a-z0-9_-]*$ ]] || usage
-    _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
+    core ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
     local rows k v
-    rows=$(settings_overrides "$1") || exit 1
+    rows=$(core overrides "$1") || exit 1
     while IFS=$'\t' read -r k v; do
-        [[ -z "$k" ]] || printf '%s\t%s\t%s\t%s\n' "$k" "$v" "$(settings_conf_name "$k")" "${_ST_TYPE[$k]}"
+        [[ -z "$k" ]] || printf '%s\t%s\t%s\t%s\n' "$k" "$v" "$(core conf-name "$k")" "$(core meta "$k" type)"
     done <<< "$rows"
 }
 
@@ -724,7 +728,7 @@ case "${1:-}" in
     why) shift; cmd_why "$@" ;;
     promote) shift; cmd_promote "$@" ;;
     env) shift; cmd_env "$@" ;;
-    kpi) shift; [[ $# == 1 ]] || usage; settings_kpi_lines "$1" ;;
     overrides) shift; cmd_overrides "$@" ;;
     *) usage ;;
 esac
+# Rust or bash: Rust: lease election, the dispatch gate verdict, the start-rate mode and typed settings | carried by: outbox: fleet-lease, fleet-assess, machine-mode and settings logic in Rust | system: dispatch

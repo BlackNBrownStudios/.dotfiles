@@ -1,4 +1,5 @@
-# Who gets this workstation, read by .local/lib/machine-mode.sh.
+# Who gets this workstation, read by .local/lib/machine-mode.sh and built into agent_core::machine_mode (claude-acct),
+# so an edit reaches claude-acct once autopull rebuilds it.
 # Format:  mode|level
 #   mode         the word you type and the chip shows
 #   level        how fast the fleet starts work, a row of the levels file; mid is the confs' own numbers, and every mode

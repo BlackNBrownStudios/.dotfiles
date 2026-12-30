@@ -1,12 +1,14 @@
 //! The Schedules tab: everything scheduled and why, from hub-core's `schedules`. The list is
-//! filtered and sorted here by `hub_core::table`, so the page only draws.
+//! filtered and sorted here by `hub_core::table`, and the answer is the page hub-core describes
+//! (`schedules::page`, the one the hub TUI draws too), so the page only draws.
 
 use std::sync::Arc;
 
 use hub_core::fleet::Paths;
-use hub_core::schedules::{self, Schedule, Schedules};
+use hub_core::schedules::{self, page, Schedule, Schedules};
 use hub_core::session_actions::System;
 use hub_core::table::{Summary, View};
+use hub_core::view::Section;
 use serde::{Deserialize, Serialize};
 
 use crate::alerts;
@@ -16,7 +18,7 @@ use crate::cache::{failed, off, Keep, ReadCache};
 /// hour, so tabs, reloads and each keystroke of a search share one read for this long.
 const CACHE_SECS: u64 = 60;
 
-/// The table view, the same keys the page keeps in its URL.
+/// The table view and the row opened, the same keys the page keeps in its URL.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Query {
@@ -24,15 +26,15 @@ pub struct Query {
     pub s: String,
     pub sort: String,
     pub dir: String,
+    pub open: String,
 }
 
-/// The read with the view applied: the rows it keeps, and the controls that drew them.
+/// The page under the view, and the view's summary for the table's bar.
 #[derive(Serialize)]
-struct Shown<'a> {
+struct Shown {
     at: i64,
-    rows: Vec<&'a Schedule>,
-    errors: &'a [hub_core::display::Shown],
     table: Summary,
+    page: Vec<Section>,
 }
 
 pub struct Cache(ReadCache<Schedules, CACHE_SECS>);
@@ -48,11 +50,10 @@ fn render(s: &Schedules, q: &Query) -> String {
     let (rows, table) = view.summary(&s.rows);
     let out = Shown {
         at: s.at,
-        rows,
-        errors: &s.errors,
+        page: page::page(s, &rows, table.clone(), &q.open),
         table,
     };
-    serde_json::to_string(&out).unwrap_or_else(|e| failed(&["rows"], e.to_string()))
+    serde_json::to_string(&out).unwrap_or_else(|e| failed(&["page"], e.to_string()))
 }
 
 impl Cache {
@@ -68,7 +69,7 @@ impl Cache {
             .map_or_else(|e| failed(&["rows"], e), |s| render(&s, &q))
     }
 
-    /// The shared read, the tab's and Home's Schedules card's. The open reds come from the
+    /// The shared read, the tab's and the Overview's Schedules card's. The open reds come from the
     /// Alerts tab's cache, so `fleet-bench reds` runs once for both.
     pub async fn read(&self, alerts: &alerts::Cache) -> Result<Arc<Schedules>, String> {
         let reds = alerts.reds().await.map(|r| r.open);
@@ -106,8 +107,16 @@ mod tests {
             ..Default::default()
         };
         let v: serde_json::Value = serde_json::from_str(&render(&s, &q)).unwrap();
-        assert_eq!(v["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(v["rows"][0]["name"], "app / Tests");
+        let rows = &v["page"][0]["parts"][1]["rows"];
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["cells"][1]["v"], "app / Tests");
         assert_eq!(v["table"]["total"], 2);
+        assert_eq!(v["page"].as_array().unwrap().len(), 1, "no row open");
+        let open = Query {
+            open: "ci|app / Tests".into(),
+            ..q
+        };
+        let v: serde_json::Value = serde_json::from_str(&render(&s, &open)).unwrap();
+        assert_eq!(v["page"][1]["id"], "detail");
     }
 }

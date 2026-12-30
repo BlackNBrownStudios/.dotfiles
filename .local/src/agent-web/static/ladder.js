@@ -1,5 +1,5 @@
 "use strict";
-// Projects' Ladder inner tab (stages.md at a glance): the Gate, Filer and Kinds lines, Projects by
+// Projects' Ladder inner tab (stages.md at a glance), over departments.js's Coverage: the Gate, Filer and Kinds lines, Projects by
 // stage (/api/stages, each staged project against its target stage (next), failing first) and the
 // Requirements of every stage (/api/stages/requirements, the doc's own table, read live). The rows
 // and words are hub_core::stages', the ones the hub TUI draws. Each table keeps its own view keys

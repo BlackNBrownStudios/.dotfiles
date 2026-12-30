@@ -1,4 +1,4 @@
-// Log's inner tabs (Day, Work, Actions, Intake), Daily's note and Projects' Sprints and Coverage
+// Log's inner tabs (Day, Work, Actions), Daily's note and Projects' Sprints and Ladder
 // on query.js, run by `node --test` from tests/unit/agent_web_queue.bats: each draws what this
 // browser kept at once, reads each of its paths once on a show, and (but Daily) a show again
 // within the stale time reads nothing. The page is tabkit.mjs's.
@@ -44,11 +44,6 @@ test("Log's Actions draws the kept ledger at once and reads once", async () => {
   await keptAndOnce({ tab: "log", arg: "actions", shows: "actions", want: "kept-action", kept: { "/api/actions": { path: "/api/actions?hours=24", v: acts } }, reads: ["/api/actions"], fresh: { "/api/actions": acts } });
 });
 
-test("Log's Intake draws the kept trace at once and reads once", async () => {
-  const intake = { rows: [{ when: 1764500000, state: "landed", reached: "pr", project: "notes", line: { role: "note", text: "kept-intake-line" }, steps: [] }], errors: [], table: table(["when", "state", "reached", "project", "line"]) };
-  await keptAndOnce({ tab: "log", arg: "intake", shows: "log-intake", want: "kept-intake-line", kept: { "/api/log/intake": intake }, reads: ["/api/log/intake"], fresh: { "/api/log/intake": intake } });
-});
-
 test("Daily draws the kept note at once, reads it once a show, and again on every show (nothing watches ~/.notes)", async () => {
   const lane = (name, markdown) => ({ name, markdown, items: [], open: 0, done: 0, line: 0, lines: [] });
   const note = {
@@ -82,11 +77,17 @@ test("Projects' Sprints draws the kept windows at once and reads them once a sho
   assert.deepEqual(p.reads(from).filter((x) => x.startsWith("/api/sprints")), ["/api/sprints"], "one read of the windows");
 });
 
-test("Projects' Coverage draws the kept grid at once and reads once", async () => {
+test("Projects' Ladder draws the kept Coverage grid at once and reads its three tables once", async () => {
   const cov = {
     rows: [{ key: "bnb/keptcov", profile: "bnb", name: "keptcov", type: "game", stage: "beta", cells: { legal: "red" }, tones: { legal: "bad" } }],
     head: "1 red cell", says: [], red: 1, amber: 0, off: 0, failing: 1, departments: [["legal", "Legal"]],
     table: table(["project", "type", "stage", "legal"], { links: [{}] }),
   };
-  await keptAndOnce({ tab: "projects", arg: "coverage", shows: "p-cov", want: "keptcov", kept: { "/api/coverage": cov }, reads: ["/api/coverage"], fresh: { "/api/coverage": cov } });
+  // hub_core::stages' two tables with no rows, as /api/stages and /api/stages/requirements send them.
+  const note = (text) => ({ role: "note", text });
+  const none = (keys) => table(keys, { total: 0, shown: 0, states: [{ name: "all", n: 0 }] });
+  const stages = { rows: [], says: note(""), gate_says: note(""), gate_level: "", filer_says: note(""), filer_level: "", kinds_says: note(""), kinds_level: "", failing: 0, doc: "stages.md", filer_href: "", table: none(["project", "type", "stage", "next", "met", "failing", "filed"]) };
+  const reqs = { rows: [], says: note(""), table: none(["stage", "applies", "requirement", "check", "by"]) };
+  const fresh = { "/api/coverage": cov, "/api/stages/requirements": reqs, "/api/stages": stages };
+  await keptAndOnce({ tab: "projects", arg: "ladder", shows: "p-cov", want: "keptcov", kept: { "/api/coverage": cov }, reads: ["/api/coverage", "/api/stages", "/api/stages/requirements"], fresh });
 });

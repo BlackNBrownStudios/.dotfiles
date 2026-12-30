@@ -1,34 +1,10 @@
-//! The pure parts of set.sh and settle.sh as store ops: what `set` accepts for a field (`set-check`),
-//! the order `place` writes (`place-step`, `place-plan`), which items an attribution credits
-//! (`credit-of`) and which queued items follow a returned one (`chain-of`). The bash verbs call them
-//! through one-line wrappers until they are ported whole (the strangler seam of P4 to P85).
-//!
-//! Exit: 0 done (the answer on stdout, none when there is none); 1 a refusal as die said it
-//! (`agent-queue: <why>` on stderr) or a map that cannot be read; 64 a bad call.
+//! The pure parts of the set verbs: what `set` accepts for a field (check_field, read by
+//! setlink.rs), which queued items follow a returned one (chain_of), and the order native `place` writes (step_target,
+//! place_plan; src/queue/rowverbs.rs).
 
-use super::addops::{die, map};
-use super::cli::EX_NO;
 use super::{hold, store, writers};
-use crate::call::Call;
 use crate::json::{self, Value};
-use std::io::Read;
 use std::path::Path;
-
-/// The ops and their own flags.
-pub const OPS: [(&str, &[&str]); 5] = [
-    ("set-check", &[]),
-    ("place-step", &["--slug", "--mode"]),
-    ("place-plan", &["--slug", "--after"]),
-    ("credit-of", &["--map", "--project"]),
-    ("chain-of", &["--slug", "--file"]),
-];
-
-fn stdin() -> String {
-    let mut s = String::new();
-    // An unreadable stdin reads as empty, as `jq -R` over a closed one did.
-    let _ = std::io::stdin().read_to_string(&mut s);
-    s
-}
 
 /// A comma or space list as its words, each once, joined by single spaces (word_list).
 fn words(v: &str) -> String {
@@ -93,8 +69,8 @@ fn utc_time(v: &str) -> bool {
     (1..=days).contains(&d) && n(11, 13) < 24 && n(14, 16) < 60 && n(17, 19) < 60
 }
 
-/// The refusal for one `key=value` of a set, as cmd_set's checks said it; None for a pass. A key with
-/// no rule here passes (the rest are cmd_set's, which reads the forge, the item and the registry).
+/// The refusal for one `key=value` of a set, as set's checks say it; None for a pass. A key with
+/// no rule here passes (the rest are set's in setlink.rs, which reads the forge, the item and the registry).
 pub fn check_field(key: &str, raw: &str) -> Option<String> {
     let bad = |what: &str| Some(format!("{key} is {what}, not {raw}"));
     let word = |ok: &[&str]| ok.contains(&raw);
@@ -135,17 +111,6 @@ fn overlaps_slug(v: &str) -> bool {
     }
 }
 
-/// `set-check <key=value>...`: the first field whose value the set refuses; exit 1 saying why.
-fn op_set_check(c: &Call) -> Result<i32, String> {
-    for kv in &c.words {
-        let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-        if let Some(why) = check_field(k, v) {
-            return Ok(die(why));
-        }
-    }
-    Ok(0)
-}
-
 /// One item of a queue snapshot, as `place` reads it.
 pub struct Row {
     slug: String,
@@ -173,9 +138,9 @@ fn pos_of(v: &Value) -> Option<u64> {
     (!t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())).then(|| t.parse().unwrap_or(u64::MAX))
 }
 
-fn rows(snap: &str) -> Result<Vec<Row>, String> {
-    let v = json::parse(snap).ok_or("could not read the queue")?;
-    Ok(v.items()
+/// The queued items in queue order (lists::snap), as their rows.
+pub(super) fn rows(items: &[Value]) -> Vec<Row> {
+    items
         .iter()
         .map(|i| Row {
             slug: i.at("slug").text(),
@@ -184,7 +149,7 @@ fn rows(snap: &str) -> Result<Vec<Row>, String> {
                 .any(|t| t == "red"),
             pos: pos_of(i.at("pos")),
         })
-        .collect())
+        .collect()
 }
 
 fn queued<'a>(rows: &'a [Row], slug: &str) -> Result<&'a Row, String> {
@@ -264,28 +229,6 @@ pub fn place_plan(rows: &[Row], slug: &str, after: &str) -> Result<Vec<(String, 
         .collect())
 }
 
-fn op_place_step(c: &Call) -> Result<i32, String> {
-    let rows = rows(&stdin())?;
-    match step_target(&rows, c.need("--slug")?, c.need("--mode")?) {
-        Ok(t) => {
-            println!("{t}");
-            Ok(0)
-        }
-        Err(e) => Ok(die(e)),
-    }
-}
-
-fn op_place_plan(c: &Call) -> Result<i32, String> {
-    let rows = rows(&stdin())?;
-    match place_plan(&rows, c.need("--slug")?, c.need("--after")?) {
-        Ok(plan) => {
-            plan.iter().for_each(|(s, p)| println!("{s} {p}"));
-            Ok(0)
-        }
-        Err(e) => Ok(die(e)),
-    }
-}
-
 /// credit_of: the project that owns the most of `paths` among the registry projects whose tracker
 /// names the same repo as `project`'s (empty on a tie), and every project owning any, sorted. A path is
 /// a project's when it is under the tracker's `path`, else when one of its directories is named after
@@ -350,16 +293,6 @@ pub fn credit_of(
     Some((win.to_string(), keys.join(" ")))
 }
 
-fn op_credit_of(c: &Call) -> Result<i32, String> {
-    let Some(reg) = map(c) else {
-        return Ok(EX_NO);
-    };
-    if let Some((win, touches)) = credit_of(&reg, c.need("--project")?, &stdin()) {
-        println!("{win}\t{touches}");
-    }
-    Ok(0)
-}
-
 /// chain_of: the item and every queued item after: it, transitively, the item first, as
 /// `<slug>\t<file>` lines: what a return takes with it.
 pub fn chain_of(queued_dir: &Path, slug: &str, file: &str) -> Vec<(String, String)> {
@@ -383,29 +316,6 @@ pub fn chain_of(queued_dir: &Path, slug: &str, file: &str) -> Vec<(String, Strin
     chain
 }
 
-fn op_chain_of(c: &Call) -> Result<i32, String> {
-    let dir = Path::new(c.need("--dir")?).join("queued");
-    for (s, f) in chain_of(&dir, c.need("--slug")?, c.need("--file")?) {
-        println!("{s}\t{f}");
-    }
-    Ok(0)
-}
-
-/// The op `c` names, none when it is not one of these.
-pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    if let Err(e) = c.owned(&OPS)? {
-        return Some(Err(e));
-    }
-    Some(match c.op.as_str() {
-        "set-check" => op_set_check(c),
-        "place-step" => op_place_step(c),
-        "place-plan" => op_place_plan(c),
-        "credit-of" => op_credit_of(c),
-        "chain-of" => op_chain_of(c),
-        _ => unreachable!("OPS lists every op"),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -424,11 +334,15 @@ mod tests {
                 format!("{{\"slug\":\"{s}\",\"tags\":\"{t}\"{pos}}}")
             })
             .collect();
-        rows(&format!("[{}]", body.join(","))).unwrap()
+        rows(
+            json::parse(&format!("[{}]", body.join(",")))
+                .unwrap()
+                .items(),
+        )
     }
 
     #[test]
-    fn fields_pass_as_cmd_set_said() {
+    fn fields_pass_as_set_says() {
         for (k, v) in [
             ("phases", ""),
             ("phases", "3 4"),
@@ -443,6 +357,7 @@ mod tests {
             ("proves_at", "2026-11-22T12:00:00Z"),
             ("proves_at", "2028-02-29T00:00:00Z"),
             ("review_fix", "none"),
+            ("review_fix", "small"),
             ("review_fix", ""),
             ("verdict", "pass"),
             ("verdict_head", "abcdef0"),
@@ -460,7 +375,7 @@ mod tests {
     }
 
     #[test]
-    fn fields_fail_with_the_words_cmd_set_said() {
+    fn fields_fail_with_the_words_set_says() {
         let said = |k: &str| match k {
             "phases" => "phases is plan checklist numbers such as 3 4, not ",
             "merged" => "merged is the merge commit sha of each PR in pr:, not ",
@@ -475,13 +390,19 @@ mod tests {
         };
         for (k, v) in [
             ("phases", "3 x"),
+            // A P<n> label is no checklist number.
+            ("phases", "P3"),
             ("merged", "ABC"),
             ("merged", "o/r#1"),
+            // ar-2779: the outcomes pass credits nothing from any other shape.
+            ("landed_by", "sid-a"),
             ("landed_by", "s=o#1"),
             ("landed_by", "s=o/#1"),
             ("landed_by", "=o/r#1"),
             ("landed_by", "s=o/r#x"),
             ("landed_by", "s=o/r#1 junk"),
+            // ar-4215: fleet-triage reads it with fromdateiso8601, so an unparsed time holds nothing.
+            ("proves_at", "tomorrow"),
             ("proves_at", "2026-11-31T00:00:00Z"),
             ("proves_at", "2027-02-29T00:00:00Z"),
             ("proves_at", "2026-11-22 12:00"),
@@ -554,8 +475,11 @@ mod tests {
             "nothing queued with slug nope"
         );
         // A pos read as a number or as digits in a string both count as placed.
-        let q = rows(r#"[{"slug":"a","pos":"4"},{"slug":"b","pos":4},{"slug":"c","pos":"x"}]"#)
-            .unwrap();
+        let q = rows(
+            json::parse(r#"[{"slug":"a","pos":"4"},{"slug":"b","pos":4},{"slug":"c","pos":"x"}]"#)
+                .unwrap()
+                .items(),
+        );
         assert_eq!(
             q.iter().map(|r| r.pos).collect::<Vec<_>>(),
             vec![Some(4), Some(4), None]

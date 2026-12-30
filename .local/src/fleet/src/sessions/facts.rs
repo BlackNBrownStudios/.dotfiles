@@ -1,12 +1,13 @@
 //! fleet-sessions' fact reads that call nothing back into the pass: the pending asks and which of
 //! them a session owns, holds or was handed (`pending_asks`, `asks_for`, `item_asks`, `held_asks`,
 //! `handed_asks`, `parked_of`), the pane reads (`heavy_panes`, `restored_panes`, `quiet_before`,
-//! `parked_lines` with `park_pane_gone`) and the stores' roots (`store_tops`). lib/core.sh keeps
-//! one-line wrappers under the old names, which collect calls per pass or per row. The CI health
+//! `parked_lines` with `park_pane_gone`) and the stores' roots (`store_tops`). The CI health
 //! reads (`main_state`, `pr_stuck`) are health.rs's, over the one streak rule in src/streaks.rs.
 
 use crate::acct::park::sys::tmux_read;
-use crate::json::{self, Value};
+pub(super) use crate::json::values;
+use crate::json::Value;
+use crate::text::records;
 use agent_core::cmd::stdout_of;
 use agent_core::parked::{self, Parked};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -15,35 +16,17 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// The lines of `text` as awk reads them: a last line with no newline counts, an empty text has none.
-pub(super) fn lines(text: &str) -> impl Iterator<Item = &str> {
-    text.strip_suffix('\n')
-        .unwrap_or(text)
-        .split('\n')
-        .filter(move |_| !text.is_empty())
-}
-
-/// Each value of a JSON-lines text, as jq's `inputs` reads them: the first text that does not
-/// parse ends the stream, as jq stops there.
-pub(super) fn values(text: &str) -> Vec<Value> {
-    json::stream(text)
-        .map_while(Result::ok)
-        .map(|(v, _)| v)
-        .collect()
-}
-
 fn joined(set: BTreeSet<String>) -> String {
     set.into_iter().map(|s| s + "\n").collect()
 }
 
 // --- asks ---------------------------------------------------------------------------------
 
-/// The pending asks under `root`, one `<claude session>\t<ask id>\t<parked_until>` line per owner
+/// The pending asks under `root`, one `<claude session>\t<ask id>\t<parked_until>\t<task>` line per owner
 /// line (a blocker ask names every session it stops), by path; agent-core `asks::pending_all` owns
 /// what pending and parked mean. A parked ask still holds its session: it waits on the human's later step, so the session
 /// is NEEDS with a reason that says parked, which the shepherd neither escalates nor nudges (ar-7872:
-/// with parked asks dropped, the 11-29 parks moved three sessions with work left to STALLED and into
-/// the fleet-bottleneck KPI). The third column is `parked_until` while the ask is parked, else empty.
+/// with parked asks dropped, the 11-29 parks moved three sessions with work left to STALLED). The third column is `parked_until` while the ask is parked, else empty; the fourth the queue item it was filed for, else empty.
 /// None when the store is there but cannot be read: collect marks its pass blind (tick keeps every
 /// last cell, as for a failed panel read) rather than drop every NEEDS. No store is no asks.
 pub fn pending_asks(root: &Path, now: u64) -> Option<String> {
@@ -55,7 +38,10 @@ pub fn pending_asks(root: &Path, now: u64) -> Option<String> {
     let mut out = String::new();
     for ask in agent_core::asks::pending_all(root, now) {
         for sid in &ask.sessions {
-            out.push_str(&format!("{sid}\t{}\t{}\n", ask.id, ask.parked_until));
+            out.push_str(&format!(
+                "{sid}\t{}\t{}\t{}\n",
+                ask.id, ask.parked_until, ask.task
+            ));
         }
     }
     Some(out)
@@ -69,7 +55,7 @@ pub fn asks_for(pending: &str, sid: &str) -> String {
     if sid.is_empty() {
         return String::new();
     }
-    lines(pending)
+    records(pending)
         .filter_map(|l| {
             let mut c = l.split('\t');
             (c.next() == Some(sid)).then(|| format!("{}\n", c.next().unwrap_or("")))
@@ -84,7 +70,7 @@ pub fn parked_of(pending: &str, ids: &str) -> usize {
     }
     let want = format!(",{ids},");
     let mut seen = HashSet::new();
-    lines(pending)
+    records(pending)
         .filter(|l| {
             let c: Vec<&str> = l.split('\t').collect();
             let (id, until) = (
@@ -105,7 +91,7 @@ pub fn parked_of(pending: &str, ids: &str) -> usize {
 pub fn handed_asks(pending: &str, qheld: &str, me: &str) -> String {
     let mut seen: HashMap<&str, usize> = HashMap::new();
     let mut joiner = HashSet::new();
-    for l in lines(pending) {
+    for l in records(pending) {
         let mut c = l.split('\t');
         let (owner, id) = (c.next().unwrap_or(""), c.next().unwrap_or(""));
         if id.is_empty() {
@@ -118,7 +104,7 @@ pub fn handed_asks(pending: &str, qheld: &str, me: &str) -> String {
         }
     }
     let mut out = BTreeSet::new();
-    for l in lines(qheld) {
+    for l in records(qheld) {
         let mut c = l.split('\t');
         let (id, sessions) = (c.next().unwrap_or(""), c.next().unwrap_or(""));
         let ran = sessions.split_whitespace().any(|s| s == me);
@@ -155,7 +141,7 @@ pub fn held_asks(pending: &str, items: &str, rel: &str) -> String {
     let Some(own) = own_list(rel, &["own"]) else {
         return String::new();
     };
-    let open: HashSet<&str> = lines(pending)
+    let open: HashSet<&str> = records(pending)
         .filter_map(|l| l.split('\t').nth(1).filter(|id| !id.is_empty()))
         .collect();
     let items = values(items);
@@ -207,6 +193,46 @@ pub fn item_asks(pending: &str, items: &str, rel: &str, me: &str, panel: &str) -
         );
     }
     sib.iter().map(|s| asks_for(pending, s)).collect()
+}
+
+/// `<slug>=<ask id>` of each item running here (`own:`) that waits on one of `ids`, the session's own
+/// pending asks: the ask filed for it (`task`), else the one its `ask:` names, else one with no task
+/// that one of its runs posted. It is the pairing fleet-dispatch settle.sh `item_ask` reads when the session ends,
+/// which holds the item on that ask, so a window may close on it. An ask filed for another item pairs with none
+/// here: reap would end this item as failed.
+pub fn asks_waited(pending: &str, items: &str, rel: &str, ids: &[String]) -> Vec<String> {
+    let Some(own) = own_list(rel, &["own"]) else {
+        return Vec::new();
+    };
+    // (id, poster, task), the poster being an ask's first owner line.
+    let mut seen = HashSet::new();
+    let asks: Vec<(&str, &str, &str)> = records(pending)
+        .filter_map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            let id = c.get(1).copied().filter(|id| seen.insert(*id))?;
+            Some((id, c[0], c.get(3).copied().unwrap_or("")))
+        })
+        .filter(|(id, ..)| ids.iter().any(|i| i == id))
+        .collect();
+    let items = values(items);
+    owned(&items, &own)
+        .filter_map(|item| {
+            let slug = item.at("slug").as_str()?;
+            let named = item.at("ask").as_str().unwrap_or("");
+            let runs = item.at("sessions").as_str().unwrap_or("");
+            let id = asks
+                .iter()
+                .find(|(_, _, task)| *task == slug)
+                .or_else(|| asks.iter().find(|(id, ..)| *id == named))
+                .or_else(|| {
+                    asks.iter().find(|(_, by, task)| {
+                        task.is_empty() && runs.split_whitespace().any(|s| s == *by)
+                    })
+                })?
+                .0;
+            Some(format!("{slug}={id}"))
+        })
+        .collect()
 }
 
 // --- panes --------------------------------------------------------------------------------
@@ -267,7 +293,7 @@ pub fn restored_panes(panel: &str) -> String {
             "-F",
             "#{pane_id} #{@fleet_restored}",
         ];
-        for l in lines(&tmux_read(&srv, &fmt).unwrap_or_default()) {
+        for l in records(&tmux_read(&srv, &fmt).unwrap_or_default()) {
             out.push_str(&format!("{srv}/{l}\n"));
         }
     }
@@ -276,7 +302,7 @@ pub fn restored_panes(panel: &str) -> String {
 
 /// quiet_before_min: the minutes a restored pane's conversation had been quiet when its server was
 /// last seen alive (its last entry, `since`, to its `@fleet_restored` epoch), or `-` for a remote
-/// row (`host` other than `-`) or a pane restore did not reopen. CLOSE_JQ adds it to the age: the
+/// row (`host` other than `-`) or a pane restore did not reopen. close.rs adds it to the age: the
 /// pane's claude is new, its conversation is not (ar-4141).
 pub fn quiet_before(restored: &str, host: &str, pane: &str, since: &str) -> String {
     let since: f64 = since.parse().unwrap_or(0.0);
@@ -284,7 +310,7 @@ pub fn quiet_before(restored: &str, host: &str, pane: &str, since: &str) -> Stri
         return "-".into();
     }
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    lines(restored)
+    records(restored)
         .map(|l| l.split_whitespace())
         .filter_map(|mut f| Some((f.next()?, f.next()?)))
         .find(|(p, at)| *p == pane && digits(at))
@@ -310,12 +336,18 @@ fn park_pane_gone(p: &Parked, panes: &mut HashMap<String, String>) -> bool {
         let fmt = ["list-panes", "-a", "-F", "#{pane_id} #{session_created}"];
         tmux_read(&p.server, &fmt).unwrap_or_default()
     });
+    pane_gone_in(list, &p.pane, p.parked)
+}
+
+/// [`park_pane_gone`] over one server's `<pane id> <session_created>` lines: an empty list decides
+/// nothing, a pane missing from it is gone, and a listed pane is gone when its session came after the park.
+fn pane_gone_in(list: &str, pane: &str, parked: u64) -> bool {
     if list.is_empty() {
         return false;
     }
-    let mut rows = lines(list).map(|l| l.split_whitespace());
-    match rows.find_map(|mut f| (f.next() == Some(p.pane.as_str())).then(|| f.next())) {
-        Some(Some(created)) => parked::made_after(created, p.parked),
+    let mut rows = records(list).map(|l| l.split_whitespace());
+    match rows.find_map(|mut f| (f.next() == Some(pane)).then(|| f.next())) {
+        Some(Some(created)) => parked::made_after(created, parked),
         _ => true,
     }
 }
@@ -402,6 +434,7 @@ pub fn store_tops(stores: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json;
     use crate::test_util::Scratch;
 
     const NOW: u64 = 1_800_000_000;
@@ -421,7 +454,11 @@ mod tests {
             Some(""),
             "no store is no asks"
         );
-        ask(&root, "a", "status: pending\nclaude_session: sid-asker\n");
+        ask(
+            &root,
+            "a",
+            "status: pending\ntask: ar-1\nclaude_session: sid-asker\n",
+        );
         ask(&root, "b", "status: pending\nclaude_session: \n");
         ask(&root, "c", "status: answered\nclaude_session: sid-asker\n");
         ask(
@@ -442,7 +479,7 @@ mod tests {
         let p = pending_asks(&root, NOW).unwrap();
         assert_eq!(
             p,
-            "sid-asker\ta\t\nsid-asker\te\t2999-01-01T00:00:00Z\nsid-asker\tf\t\nsid-one\tg\t\nsid-two\tg\t\n"
+            "sid-asker\ta\t\tar-1\nsid-asker\te\t2999-01-01T00:00:00Z\t\nsid-asker\tf\t\t\nsid-one\tg\t\t\nsid-two\tg\t\t\n"
         );
         assert_eq!(asks_for(&p, "sid-asker"), "a\ne\nf\n");
         assert_eq!(
@@ -508,6 +545,32 @@ mod tests {
             item_asks(p, items, "moved:a moved on (done)", "sid-me", ""),
             ""
         );
+    }
+
+    #[test]
+    fn an_item_running_here_waits_on_the_ask_filed_for_it_and_on_no_other_items() {
+        let p = "sid-me\tT1\t\tar-1\nsid-me\tX1\t\tar-9\nsid-old\tU1\t\t\nsid-me\tU1\t\t\nsid-x\tN1\t\t\n";
+        let items = r#"{"slug":"ar-1","sessions":"sid-me"}
+{"slug":"ar-2","sessions":"sid-me"}
+{"slug":"ar-3","sessions":"sid-old sid-me"}
+{"slug":"ar-4","ask":"N1","sessions":"sid-me"}"#;
+        let ids = |s: &str| -> Vec<String> { s.split(',').map(String::from).collect() };
+        let all = ids("T1,X1,U1,N1");
+        let of = |rel: &str, ids: &[String]| asks_waited(p, items, rel, ids).join(" ");
+        assert_eq!(of("own:ar-1", &all), "ar-1=T1", "filed for it");
+        assert_eq!(
+            of("own:ar-3", &all),
+            "ar-3=U1",
+            "no task, posted by its run"
+        );
+        assert_eq!(of("own:ar-4", &all), "ar-4=N1", "its ask: names it");
+        assert_eq!(of("own:ar-1,ar-3", &all), "ar-1=T1 ar-3=U1");
+        // negative controls: only an ask filed for another item, or joined after its poster; not
+        // one of the session's own; an item that moved on
+        assert_eq!(of("own:ar-2", &all), "");
+        assert_eq!(of("own:ar-1", &ids("X1")), "");
+        assert_eq!(of("moved:ar-1 moved on (done)", &all), "");
+        assert_eq!(of("-", &all), "");
     }
 
     #[test]
@@ -594,6 +657,26 @@ mod tests {
             "a ledger with no id says null, as jq did"
         );
         assert_eq!(v.at("idle_since").f(), 0.0);
+    }
+
+    #[test]
+    fn a_park_with_its_pane_gone_or_recycled_is_no_row_but_an_unreadable_server_keeps_it() {
+        // ar-2679, 2026-11-17: ledgers outlived a lab restart, so the pace line unparked into a live window.
+        let at = 1_700_000_000;
+        // the server answers nothing: nothing says the pane is gone, so the park stays
+        assert!(!pane_gone_in("", "%9", at));
+        // its pane is still there, in a session made before the park
+        assert!(!pane_gone_in(
+            &format!("%1 {}\n%9 {}\n", at + 10, at - 7200),
+            "%9",
+            at
+        ));
+        // the server restarted: the pane id is gone ...
+        assert!(pane_gone_in(&format!("%1 {at}\n%2 {at}\n"), "%9", at));
+        // ... or recycled by a session made after the park
+        assert!(pane_gone_in(&format!("%9 {}\n", at + 60), "%9", at));
+        // a park with no time decides nothing about a listed pane
+        assert!(!pane_gone_in(&format!("%9 {}\n", at + 60), "%9", 0));
     }
 
     #[test]

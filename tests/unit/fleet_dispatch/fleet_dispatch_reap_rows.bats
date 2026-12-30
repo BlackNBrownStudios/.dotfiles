@@ -42,7 +42,7 @@ settle_fixture() {
 # rerun_item <status> -- a later run of fix-crash under the same slug, ended <status> with no PR and
 # finished after the landed one, so agent-queue show reads it, not the item that landed.
 rerun_item() {
-  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | head -1)
+  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | awk 'NR<=1')
   sed -e 's/^status: .*/status: '"$1"'/' -e '/^pr: /d' -e '/^merged: /d' -e 's/^outcome: .*/outcome: '"$1"'/' -e 's/^finished: .*/finished: 2099-01-01T00:00:00Z/' "$f" > "${f%/*}/20991231-000000-fix-crash.md"
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.status, .pr // ""] | join("|")')" "$1|"
 }
@@ -186,11 +186,7 @@ rerun_item() {
   printf '# pp\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/pp.md"
   row game agent 'plan pp' '- [/] plan pp: run its open phases'
   jq -cn --arg d "$(plan_row_task "$SANDBOX/pp.md")" \
-    '{rows: [{profile: "bnb", project: "game", owner: "agent", id: null, text: "plan pp", state: "doing", raw: "- [/] plan pp: run its open phases", details: [$d]}]}' > "$SANDBOX/board.json"
-  notes() {
-    if [ "$*" = 'board --json' ]; then cat "$SANDBOX/board.json"
-    else command notes "$@"; fi
-  }
+    '{profile: "bnb", project: "game", owner: "agent", id: null, text: "plan pp", state: "doing", raw: "- [/] plan pp: run its open phases", details: [$d]}' > "$NOTES_FIXTURE/board.rows"
   started_item pp-p1 lab:game-agent-9 '' '' auto:plan-row queued
   sed -i "s|^mode: oneshot\$|mode: oneshot\nplan: $SANDBOX/pp.md|" "$AGENT_QUEUE_DIR"/queued/*-pp-p1.md
   orphan_seen game 'plan pp' 96
@@ -204,11 +200,7 @@ rerun_item() {
   project game beta "$SANDBOX/repos/game"
   row game human gm-7 '- [/] fix y <!-- id:gm-7 run:1109 -->'
   jq -cn --arg r '- [/] fix y <!-- id:gm-7 run:1109 -->' \
-    '{rows: [{profile: "work", project: "game", owner: "human", id: "gm-7", state: "doing", automation: false, raw: $r}]}' > "$SANDBOX/board.json"
-  notes() {
-    if [ "$*" = 'board --json' ]; then cat "$SANDBOX/board.json"
-    else command notes "$@"; fi
-  }
+    '{profile: "work", project: "game", owner: "human", id: "gm-7", state: "doing", automation: false, raw: $r}' > "$NOTES_FIXTURE/board.rows"
   mkdir -p "$FLEET_DISPATCH_DIR"
   printf 'work\tgame\tgm-7\t%s\thuman\n' "$(( $(date +%s) - 73 * 3600 ))" > "$FLEET_DISPATCH_DIR/orphans.tsv"
   run unstart_orphans
@@ -225,11 +217,7 @@ rerun_item() {
   printf '# pp\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/pp.md"
   row game agent gm-9 '- [/] plan pp: run its open phases <!-- id:gm-9 -->'
   jq -cn --arg d "$(plan_row_task "$SANDBOX/pp.md")" \
-    '{rows: [{profile: "bnb", project: "game", owner: "agent", id: "gm-9", state: "doing", tags: [], details: [$d]}]}' > "$SANDBOX/board.json"
-  notes() {
-    if [ "$*" = 'board --json' ]; then cat "$SANDBOX/board.json"
-    else command notes "$@"; fi
-  }
+    '{profile: "bnb", project: "game", owner: "agent", id: "gm-9", state: "doing", tags: [], details: [$d]}' > "$NOTES_FIXTURE/board.rows"
   started_item pp-p1 lab:game-agent-9 '' '' auto:plan-row queued
   sed -i "s|^mode: oneshot\$|mode: oneshot\nplan: $SANDBOX/pp.md|" "$AGENT_QUEUE_DIR"/queued/*-pp-p1.md
   orphan_seen game gm-9 96
@@ -356,15 +344,15 @@ rerun_item() {
   run grep '^agent-ask post --kind approval ' "$NOTES_FIXTURE/calls.log"
   assert_equal "${#lines[@]}" 1
   [[ $output == *'--options recs='* && $output != *'drop='* ]] || fail "sheet options: $output"
-  grep -qF -- '--kind gate --project game --profile bnb --options approve=as\ the\ asker\ offered\ it\|hold=as\ the\ asker\ offered\ it' "$NOTES_FIXTURE/calls.log"
-  grep -qF 'agent-ask post --kind question --project game --profile bnb --context Re-posed\ by\ fleet-dispatch:\ ask\ gone1\ was\ cancelled\ \(superseded\ by\ later\)' "$NOTES_FIXTURE/calls.log"
+  grep -qF -- '--project game --kind gate --profile bnb --options approve=as\ the\ asker\ offered\ it\|hold=as\ the\ asker\ offered\ it' "$NOTES_FIXTURE/calls.log"
+  grep -qF 'agent-ask post --project game --kind question --profile bnb --context Re-posed\ by\ fleet-dispatch:\ ask\ gone1\ was\ cancelled\ \(superseded\ by\ later\)' "$NOTES_FIXTURE/calls.log"
   grep -q 'posed cancelled ask gone1 again as rep1: game row gm-4 waits on it' "$FLEET_DISPATCH_JOURNAL"
   # before P15 the judge's skip dropped gm-3 (ar-7844)
   ! grep -q 'dropped game row gm-3' "$FLEET_DISPATCH_JOURNAL" || fail "the judge's skip dropped a row"
   grep -q 'put game row gm-3 on decision sheet sheet1: the judge answered "b: skip it" to ask judge1' "$FLEET_DISPATCH_JOURNAL"
   # a gate the answer releases and a human-sheet row are left alone
   grep -q '^- \[ \] feat(game): still waits .*#ask/hold1/a' <<<"$rows"
-  cut -f2 "$NOTES_FIXTURE/rows.game.human" | grep -q '^- \[ \] feat(game): the human'
+  grep -q '^- \[ \] feat(game): the human' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.game.human")"
   grep -q 'put game row gm-1 on decision sheet sheet1: ' "$FLEET_DISPATCH_JOURNAL"
   grep -q 'dropped game row gm-2' "$FLEET_DISPATCH_JOURNAL"
   # settled once: the next reap finds no dead gate to act on
@@ -422,7 +410,7 @@ STUB
   assert_equal "$(cat "$REPOSED/act2")" Rt1x
   # NEGATIVE CONTROL: before ar-5747 loose1 was posted under _unscoped, refused, and gm-23 kept its dead gate
   grep -q '^- \[ \] feat(game): adopt the measure .*#ask/rep1/queue <!-- id:gm-23 -->' <<<"$rows" || fail "$rows"
-  grep -qF 'agent-ask post --kind question --project game ' "$NOTES_FIXTURE/calls.log"
+  grep -qF 'agent-ask post --project game --kind question ' "$NOTES_FIXTURE/calls.log"
 }
 
 @test "reap: an ask cancelled in the human's words is not posed again; its row is dropped when they say to close it, else goes on the decision sheet" {
@@ -506,7 +494,7 @@ STUB
   printf 'id: rw2\nstatus: cancelled\nproject: game\nkind: question\nquestion: Plug in the drive?\nrouted_row: rw1\nclosed_reason: dropped by the human\nrouted_cancelled: 2026-12-09T20:00:00-0800\n' > "$d/rw2.md"
   # NEGATIVE CONTROL: before ar-8574 the standing hold (human-Held) retagged its row #hold/human-Held and the gone one (human-rt2) took its gate off; now both rows keep #ask
   # (agent-hold release answers the ask it was set under, which settles the gate), and no hold is read
-  stub agent-hold 'echo "agent-hold $*" >> "$NOTES_FIXTURE/calls.log"; exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; echo "agent-hold $*" >> "$NOTES_FIXTURE/calls.log"; exit 1'
   row game agent gm-41 "- [ ] feat(game): waits on a standing hold $T #ask/rt1 <!-- id:gm-41 -->"
   row game agent gm-42 "- [ ] feat(game): the human did it $T #ask/rt2/a <!-- id:gm-42 -->"
   row game agent gm-43 "- [ ] feat(game): cancelled, close it $T #ask/rt3 <!-- id:gm-43 -->"
@@ -745,10 +733,10 @@ STUB
   # NEGATIVE CONTROL: before this the copy had to sit on the gated row's own profile, so tl-1 stayed #after/gm-13
   grep -q '^- \[ \] feat(tools): backfill versions .*#after/hm-14 <!-- id:tl-1 -->' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.tools.agent")"
   grep -qxF 'notes --profile personal ptask tools --owner agent tag --remove after/gm-13 --add after/hm-14 tl-1' "$NOTES_FIXTURE/calls.log"
-  kpi_bar 99; run row_state_write; assert_success
+  run row_state_write; assert_success
   run cmd_route --dry-run
   assert_line --regexp $'^ungate\tgame\tgm-3\t#after/gm-404 waits on a row dropped or never filed: '
-  run cmd_starved
+  run starved_run
   refute_output --partial 'gm-3 ('
   refute_output --partial 'gm-4 ('
   refute_output --partial 'hm-8 ('
@@ -824,8 +812,8 @@ STUB
   grep -q '^- \[ \] feat(game): second half .*#after/hm-41 <!-- id:gm-43 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): after both halves .*#after/gm-42 #after/gm-43 <!-- id:gm-44 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): waits on parked .*#after/hm-45 <!-- id:gm-46 -->' <<<"$agent"
-  kpi_bar 99; run row_state_write; assert_success
-  run cmd_starved
+  run row_state_write; assert_success
+  run starved_run
   refute_output --partial 'gm-34 ('
   refute_output --partial 'gm-36 ('
   run cmd_route --dry-run
@@ -923,7 +911,7 @@ STUB
   mkdir -p "$FLEET_DISPATCH_DIR"
   agent-queue move fix-crash done --status failed >/dev/null
   run settle_row fix-crash
-  assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed, stopped)'   # control: its own row
+  assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed, failed)'   # control: its own row
   assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
   printf 'fix crash\t- [/] fix crash\n' > "$NOTES_FIXTURE/rows.game.agent"   # the rerun started it again
   started_item fix-crash-2 lab:game-agent-2 run '' 'board:game:fix crash'
@@ -974,7 +962,7 @@ ended_on_row() {
   pr_item OPEN
   mkdir -p "$FLEET_DISPATCH_DIR"
   agent-queue move fix-crash done --status cancelled >/dev/null
-  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | head -1)
+  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | awk 'NR<=1')
   sed -i 's/^finished: .*/finished: 2026-11-03T11:00:00Z/; 0,/^status: /s//end_reason: returned\n&/' "$f"
   ended_on_row fix-crash-2 2026-11-03T12:00:00Z cancelled 'cancel_why: already fixed by #12' 'cancel_as: done'
   run settle_row fix-crash
@@ -994,12 +982,12 @@ ended_on_row() {
   pr_item OPEN
   mkdir -p "$FLEET_DISPATCH_DIR"
   agent-queue move fix-crash done --status failed >/dev/null
-  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | head -1)
+  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | awk 'NR<=1')
   sed -i 's/^finished: .*/finished: 2026-11-03T11:00:00Z/' "$f"
   ended_on_row fix-crash-2 2026-11-03T12:00:00Z cancelled 'cancel_why: parked on a gate' 'end_reason: returned'
   run settle_row fix-crash
   assert_success
-  assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed, stopped)'
+  assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed, failed)'
   assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
 }
 
@@ -1009,7 +997,7 @@ ended_on_row() {
   pr_item OPEN
   mkdir -p "$FLEET_DISPATCH_DIR"
   agent-queue move fix-crash done --status cancelled >/dev/null
-  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | head -1)
+  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | awk 'NR<=1')
   sed -i '0,/^status: /s//end_reason: returned\n&/' "$f"
   assert_equal "$(agent-queue show fix-crash --json | jq -r .end_reason)" returned
   printf 'fix crash\t- [/] fix crash #at/2099-01-01/0900\n' > "$NOTES_FIXTURE/rows.game.agent"
@@ -1035,8 +1023,8 @@ ended_on_row() {
   # both rows keep their gate; each new sheet no row took is cancelled, never left open with no line gated on it
   grep -q $'\t- \\[ \\] .*#ask/hold1/b <!-- id:gm-1 -->' "$NOTES_FIXTURE/rows.game.agent"
   grep -q $'\t- \\[ \\] .*#ask/mint1/a <!-- id:gm-2 -->' "$NOTES_FIXTURE/rows.game.agent"
-  grep -q '^agent-ask cancel sheet1 ' "$NOTES_FIXTURE/calls.log"
-  grep -q '^agent-ask cancel sheet2 ' "$NOTES_FIXTURE/calls.log"
+  grep -q '^agent-ask drop sheet1 ' "$NOTES_FIXTURE/calls.log"
+  grep -q '^agent-ask drop sheet2 ' "$NOTES_FIXTURE/calls.log"
   mv "$SANDBOX/bin/notes-real" "$SANDBOX/bin/notes"
   run settle_answered_gates
   assert_success
@@ -1053,7 +1041,7 @@ ended_on_row() {
   run settle_answered_gates
   assert_success
   assert_output --partial 'could not retag game row gm-4 from #ask/gone1/a to #ask/rep1'
-  run grep -E '^agent-ask cancel ' "$NOTES_FIXTURE/calls.log"
+  run grep -E '^agent-ask drop ' "$NOTES_FIXTURE/calls.log"
   assert_failure
   mv "$SANDBOX/bin/notes.real" "$SANDBOX/bin/notes"
   run settle_answered_gates
@@ -1102,5 +1090,23 @@ shaping_item() {
   run cancel_shaped_away
   assert_success
   assert_output ''
-  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | xargs)" 'shape-gone shape-split'
+  assert_equal "$(agent-queue list --json --state queued,held | jq -r .slug | sort | xargs)" 'shape-gone shape-split'
+}
+
+@test "reap puts a row on the decision sheet when its #ask/ gate names an option the open ask does not offer (ar-11937)" {
+  settle_fixture
+  printf 'id: open1\nstatus: pending\nkind: question\nquestion: add the key?\noptions: run|skip\noption_notes: run it|leave it\n' > "$HOME/.agent/asks/game/open1.md"
+  row game agent gm-1 "- [ ] chore(deploy): mirror it $T #ask/open1/done <!-- id:gm-1 -->"
+  row game agent gm-2 "- [ ] chore(deploy): mirror that $T #ask/open1/run <!-- id:gm-2 -->"
+  run settle_answered_gates
+  assert_success
+  local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
+  grep -q '^- \[ \] chore(deploy): mirror it .*#ask/sheet1/line <!-- id:gm-1 -->' <<<"$rows" || fail "$rows"
+  ! grep -q '#ask/open1/done' <<<"$rows" || fail "$rows"
+  grep -q ' - gm-1 (leave): ask open1 is open, but .*offers run' "$HOME/.agent/asks/game/sheet1.md" ||
+    fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
+  # NEGATIVE CONTROL: a gate on an offered option still waits on the open ask, off the sheet.
+  # Before ar-11937 gm-1 kept its gate too, and row-state counted it unowned every pass.
+  grep -q '^- \[ \] chore(deploy): mirror that .*#ask/open1/run <!-- id:gm-2 -->' <<<"$rows" || fail "$rows"
+  ! grep -q 'gm-2' "$HOME/.agent/asks/game/sheet1.md" || fail "an open, matchable gate went on the sheet"
 }

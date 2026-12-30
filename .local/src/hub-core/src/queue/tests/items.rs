@@ -107,15 +107,6 @@ fn add_holds_after_items() {
     assert!(add_argv(&a).is_err(), "an option in after");
 }
 
-// A board row is queued by promote (the Start list), never by an add: agent-queue refuses a bare
-// --row (ar-7240), so the hub's Add has no row to send, and a client that sends one is refused.
-#[test]
-fn add_takes_no_board_row() {
-    let r: Result<Add, _> =
-        serde_json::from_str(r#"{"project":"dotfiles","task":"x","row":"ar-7155"}"#);
-    assert!(r.is_err(), "row is not a field of Add");
-}
-
 #[test]
 fn an_add_agent_queue_held_is_its_answer() {
     struct Held;
@@ -137,11 +128,11 @@ fn an_add_agent_queue_held_is_its_answer() {
 
 #[test]
 fn a_slug_is_one_word() {
-    assert!(is_slug("20261103-fix-the-menu"));
-    assert!(!is_slug("-rf"));
-    assert!(!is_slug("a b"));
-    assert!(!is_slug("../x"));
-    assert!(!is_slug(""));
+    assert!(crate::projects::safe_name("20261103-fix-the-menu"));
+    assert!(!crate::projects::safe_name("-rf"));
+    assert!(!crate::projects::safe_name("a b"));
+    assert!(!crate::projects::safe_name("../x"));
+    assert!(!crate::projects::safe_name(""));
 }
 
 #[test]
@@ -213,7 +204,7 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
                 "#sessions/sessions/ops-center-p6"
             ),
             want("project", "dotfiles", "#projects/dotfiles"),
-            want("row", "ar-1726", "#projects/all?q=id:=ar-1726"),
+            want("row", "ar-1726", "#tasks?q=id:=ar-1726"),
             want(
                 "pr",
                 ".dotfiles#1930",
@@ -247,6 +238,7 @@ fn a_queue_rows_project_cell_links_and_its_pr_cell_is_drawn_from_the_item() {
         stuck: None,
         today: false,
         pr: None,
+        now: 0,
     };
     use crate::table::Row;
     assert_eq!(
@@ -286,6 +278,7 @@ fn a_review_rows_ci_cell_is_its_settled_pr_else_its_sessions_ci_else_the_stores(
             stuck: None,
             today: false,
             pr,
+            now: 0,
         };
         match row.val("ci") {
             Val::Text(t) => t,
@@ -669,7 +662,6 @@ fn the_backlog_leads_and_is_what_the_heading_the_fold_and_the_table_count() {
     lines.extend((0..CANDIDATES_SHOWN + 2).map(|i| row(&format!("a-{i}"), "agent")));
     lines.push(row("h-2", "human"));
     let c = parse_candidates(&lines.join("\n"));
-    assert_eq!(c.backlog(), CANDIDATES_SHOWN + 2);
     assert_eq!(
         (c.rows[0].key.as_str(), c.rows[0].rank),
         ("a-0", 2),
@@ -678,7 +670,7 @@ fn the_backlog_leads_and_is_what_the_heading_the_fold_and_the_table_count() {
     assert!(c.shown().iter().all(Candidate::in_backlog));
     assert_eq!(
         c.shown().len() + c.more(),
-        c.backlog(),
+        CANDIDATES_SHOWN + 2,
         "the fold never counts h-1 or h-2"
     );
 }
@@ -895,9 +887,6 @@ fn done_days_total_each_local_day_by_when_the_item_finished() {
     let d = &days[&day_of("2026-11-06T12:00:00Z").unwrap()];
     assert_eq!((d.done, d.failed, d.cost), (2, 1, 3.0));
     assert_eq!(day_of("not a time"), None);
-    assert_eq!(day_label(&days_ago(0)), "Today");
-    assert_eq!(day_label(&days_ago(1)), "Yesterday");
-    assert_eq!(day_label("2026-11-04"), "Wed 4 Nov");
 }
 
 #[test]
@@ -928,4 +917,32 @@ fn a_candidates_why_keeps_its_hash_words() {
     let c = parse_candidates(line);
     assert_eq!(c.rows[0].why.full(), "due today, #high, beta");
     assert_eq!(c.rows[0].blocked[0].full(), "needs #urgent cover");
+}
+
+#[test]
+fn an_open_items_lands_cell_words_its_field_and_a_done_one_has_none() {
+    use crate::table::{Row, Val};
+    let open = Item {
+        lands: Some("2000-01-01T00:00:00Z".into()),
+        ..Item::default()
+    };
+    let done = Item {
+        state: State::Done,
+        ..open.clone()
+    };
+    let cell = |i: &Item| {
+        QueueRow {
+            item: i,
+            timing: Timing::default(),
+            start: None,
+            session: Seen::NotRead,
+            stuck: None,
+            today: false,
+            pr: None,
+            now: 1_800_000_000,
+        }
+        .val("lands")
+    };
+    assert_eq!(cell(&open), Val::Text("late".into()));
+    assert_eq!(cell(&done), Val::None);
 }

@@ -78,7 +78,7 @@ setup() {
   assert_success
 }
 
-@test "agent-web Log Intake trace: node unit tests pass" {
+@test "agent-web Flow intake trace: node unit tests pass" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/intake.test.mjs"
   assert_success
 }
@@ -100,11 +100,6 @@ setup() {
 
 @test "agent-web reports.js the Reports tab: node unit tests pass" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/reports.test.mjs"
-  assert_success
-}
-
-@test "agent-web stack.js an opened flow: head, facts, error panels, escaping: node unit tests pass" {
-  run node --test "$BATS_TEST_DIRNAME/../agent-web/stack.test.mjs"
   assert_success
 }
 
@@ -158,7 +153,7 @@ setup() {
   assert_success
 }
 
-@test "agent-web nav.js, the sidebar's outline: node unit tests pass" {
+@test "agent-web app.js navigation and the sidebar that lists tabs only: node unit tests pass" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/nav.test.mjs"
   assert_success
 }

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/fleet_dispatch/fleet_dispatch_reap_pr.bats and its _part2 to _part5 all five load, so CI shards can spread the parts.
+# The setup and fixtures tests/unit/fleet_dispatch/fleet_dispatch_reap_pr.bats and its _part2 to _part6 all six load, so CI shards can spread the parts.
 
 load 'common'
 
@@ -30,7 +30,7 @@ takeover_item() {
 branch_item() {
   takeover_item
   printf '%s %s\n' "$1" "$WORK" > "$NOTES_FIXTURE/pr.state"
-  stub gh 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
 case "$*" in
 "pr list --head work --state all --json number,url,state,headRefOid") echo "[{\"number\":3,\"url\":\"https://github.com/o/game/pull/3\",\"state\":\"CLOSED\",\"headRefOid\":\"'"$WORK"'\"},{\"number\":7,\"url\":\"https://github.com/o/game/pull/7\",\"state\":\"'"$1"'\",\"headRefOid\":\"'"${2:-$WORK}"'\"}]" ;;
 "pr list"*) echo "[]" ;;

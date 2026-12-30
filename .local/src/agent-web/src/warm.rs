@@ -24,6 +24,7 @@ pub(crate) fn kept(s: &AppState) -> Vec<&dyn Keep> {
         &queue::CANDIDATES,
         s.inbox.keep(),
         &costs::LAST,
+        &agent_lanes::LANES,
         &settings::LAST,
         &settings::PROJECTS,
         &settings::APPS,
@@ -31,7 +32,6 @@ pub(crate) fn kept(s: &AppState) -> Vec<&dyn Keep> {
         &stages::READ,
         s.jobs.keep(),
         &builds::READ,
-        s.stack.keep(),
         s.fleet.keep(),
         s.briefing.keep(),
     ]
@@ -73,8 +73,8 @@ async fn bounded<T>(name: &str, max: Duration, read: impl std::future::Future<Ou
 }
 
 /// How long the warm waits on one read before it starts the next, the slow one going on behind
-/// it, so a hung CLI cannot keep every read after it cold. Stack's cold read, the slowest
-/// (`fleet-bench rules`), took 34 s on razer on 2026-12-07.
+/// it, so a hung CLI cannot keep every read after it cold. The slowest it has had, the Stack
+/// tab's (`fleet-bench rules`, the tab gone 2026-12-18), took 34 s on razer on 2026-12-07.
 const STEP_MAX: Duration = Duration::from_secs(60);
 
 /// One warm read as its own task, waited on at most `STEP_MAX`; `read` uses its own clone of `s`.
@@ -90,11 +90,11 @@ macro_rules! step {
     }};
 }
 
-/// Read once at start what the first page draws (Home, its cards and briefing; the sidebar is
+/// Read once at start what the first pages draw (Home and its briefing, the Overview's cards; the sidebar is
 /// `sidebar`, before the bind) and every kept read a tab blocks on when cold, so the first
 /// visitor after a restart is answered from memory. A read loaded from the stop (`kept`) is not
 /// read again here, however old: the page that shows it refreshes it, as it would with no
-/// restart. Which caches it fills, and why each other one may wait for its first open, is the
+/// restart. Only one past its cache's `never_older_than` (Home's parts) is read again. Which caches it fills, and why each other one may wait for its first open, is the
 /// test `every_cache_is_warmed_or_says_why_it_reads_on_open`.
 ///
 /// One read at a time, Home's first: several of these run `fleet-bench`, whose readers each take
@@ -124,7 +124,8 @@ pub(crate) async fn rest(s: Shared) {
     step!(s, "inbox", s.inbox.gathered());
     step!(s, "feed", feed::kept(&s, None));
     step!(s, "epics", epics::chains());
-    step!(s, "ranked", outcomes::kept());
+    step!(s, "stages", stages::current());
+    step!(s, "jobs", s.jobs.get(jobs::JobsQuery::default()));
     step!(s, "settings", settings::read());
     step!(s, "settings-projects", settings::projects_read());
     step!(s, "settings-live", settings::live_read());
@@ -135,10 +136,12 @@ pub(crate) async fn rest(s: Shared) {
         suites::keep_newest(s.queue.items().await).await
     });
     step!(s, "providers", infra::providers());
-    step!(s, "stack", s.stack.read());
+    step!(s, "lanes", agent_lanes::current());
     step!(s, "board", board::joined(s.queue.reads().await));
     // After the slow reads it would hold up: a cold Coverage probes each URL up to 5 s.
     step!(s, "departments", departments::current());
+    // Several Forgejo reads per app, one after another: 11 to 13 s on razer (2026-12-22).
+    step!(s, "settings-apps", settings::flags());
 }
 
 #[cfg(test)]
@@ -173,6 +176,7 @@ mod tests {
                 "inbox",
                 "jobs",
                 "judge-eval",
+                "lanes",
                 "projects",
                 "queue",
                 "queue-candidates",
@@ -183,7 +187,6 @@ mod tests {
                 "settings",
                 "settings-apps",
                 "settings-projects",
-                "stack",
                 "stages",
             ]
         );

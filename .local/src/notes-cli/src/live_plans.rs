@@ -1,13 +1,12 @@
 //! The plans still being worked that name an open epic: what an `epic: new` shortlist reads beside
 //! the board, so a plan for work an open epic already owns is shown before a twin epic is filed
 //! (2026-11-24: ar-5349 copied ar-4724, whose plan was live). Whether a plan is live and which epic
-//! it names is `.local/lib/plan-phases.sh`'s (`plan_open`, `_epic_line`), the one reader the queue
-//! and fleet-sessions use: this module only picks the files to ask it about.
+//! it names is the fleet crate's (`plans::open`, `plans::epic_id`), the one reader the queue and
+//! fleet-sessions use through `plan-phases.sh`: this module only picks the files to ask it about.
 
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// A plan that is live work and names an open epic on its `epic: <id>` line.
 pub(crate) struct LivePlan {
@@ -22,11 +21,6 @@ pub(crate) struct LivePlan {
 /// The `plans` store, under `$HOME` (or `$AGENT_STORE_DIR`) so a test's sandbox redirects it.
 pub(crate) fn root() -> PathBuf {
     agent_core::store::path("plans")
-}
-
-/// The stowed plan reader, `~/.local/lib/plan-phases.sh`.
-pub(crate) fn lib() -> PathBuf {
-    agent_core::session::home().join(".local/lib/plan-phases.sh")
 }
 
 /// The plan directories a board's plans are in: `_live` (every session's), the board's own, and
@@ -47,13 +41,12 @@ fn dirs(board: &str) -> Vec<String> {
     v
 }
 
-/// Every plan under `root` for `board` ([`dirs`]) that `lib` reads as live and whose epic is one of
+/// Every plan under `root` for `board` ([`dirs`]) that the fleet reader finds live and whose epic is one of
 /// `epics`. A plan in two directories (a session's copy and its project's cache) is the first one
 /// found, by file name, whatever it says: a finished `_live` copy hides a stale cache. Only a first
 /// copy with an `epic:` line naming one of `epics` ([`names_one`], a superset of the reader's) is
-/// asked about, all in one `bash`, so thousands of plans cost one process. A reader that cannot run
-/// lists no plans and says why on stderr.
-pub(crate) fn read(root: &Path, board: &str, epics: &HashSet<String>, lib: &Path) -> Vec<LivePlan> {
+/// asked about, so thousands of plans cost a few reads.
+pub(crate) fn read(root: &Path, board: &str, epics: &HashSet<String>) -> Vec<LivePlan> {
     if epics.is_empty() {
         return Vec::new();
     }
@@ -83,43 +76,15 @@ pub(crate) fn read(root: &Path, board: &str, epics: &HashSet<String>, lib: &Path
             }
         }
     }
-    if asked.is_empty() {
-        return Vec::new();
-    }
-    let out = Command::new("bash")
-        .arg("-c")
-        .arg(r#"source "$1" || exit 2; shift
-            for f; do plan_open "$f" || continue; e=$(_epic_line epic "$f"); [ -n "$e" ] && printf '%s\t%s\n' "$f" "$e"; done"#)
-        .arg("live-plans")
-        .arg(lib)
-        .args(asked.iter().map(|a| &a.1))
-        .output();
-    let out = match out {
-        Ok(o) if o.status.success() => o.stdout,
-        Ok(o) => {
-            eprintln!(
-                "live plans: {} exited {}, so no plan is listed",
-                lib.display(),
-                o.status.code().unwrap_or(-1)
-            );
-            return Vec::new();
-        }
-        Err(e) => {
-            eprintln!("live plans: bash cannot run ({e}), so no plan is listed");
-            return Vec::new();
-        }
-    };
-    let live: Vec<(PathBuf, String)> = String::from_utf8_lossy(&out)
-        .lines()
-        .filter_map(|l| {
-            let (f, e) = l.split_once('\t')?;
-            Some((PathBuf::from(f), e.to_string()))
-        })
-        .collect();
+    let home = agent_core::session::home().to_string_lossy().into_owned();
     asked
         .into_iter()
         .filter_map(|(file, path, title)| {
-            let epic = live.iter().find(|(f, _)| *f == path)?.1.clone();
+            let name = path.to_string_lossy();
+            if !fleet::plans::open(&name, &home) {
+                return None;
+            }
+            let epic = fleet::plans::epic_id(&fs::read_to_string(&path).ok()?)?;
             epics
                 .contains(&epic)
                 .then_some(LivePlan { file, title, epic })
@@ -161,11 +126,6 @@ fn title(text: &str) -> String {
 mod tests {
     use super::*;
 
-    /// The repo's own plan reader, the one `read` runs.
-    fn repo_lib() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/plan-phases.sh")
-    }
-
     #[test]
     fn names_one_takes_an_open_epic_id_and_not_a_longer_one() {
         let e: HashSet<String> = ["ar-12".to_string()].into();
@@ -178,7 +138,7 @@ mod tests {
     }
 
     #[test]
-    fn read_asks_the_shell_reader_about_first_copies_naming_an_open_epic() {
+    fn read_asks_the_fleet_reader_about_first_copies_naming_an_open_epic() {
         let root = std::env::temp_dir().join(format!("live-plans-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         for d in ["_live", "brd", "other"] {
@@ -216,7 +176,7 @@ mod tests {
         w("brd/z.md", "# Closed epic\n\nepic: br-9\n");
         w("other/e.md", "# Elsewhere\n\nepic: br-1\n");
         let epics: HashSet<String> = ["br-1", "br-2", "br-3"].map(String::from).into();
-        let got: Vec<(String, String, String)> = read(&root, "brd", &epics, &repo_lib())
+        let got: Vec<(String, String, String)> = read(&root, "brd", &epics)
             .into_iter()
             .map(|p| (p.file, p.title, p.epic))
             .collect();
@@ -228,8 +188,6 @@ mod tests {
                 ("brd/d.md".into(), "Board plan".into(), "br-3".into()),
             ]
         );
-        // a reader that cannot be sourced lists nothing
-        assert!(read(&root, "brd", &epics, &root.join("missing.sh")).is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 }

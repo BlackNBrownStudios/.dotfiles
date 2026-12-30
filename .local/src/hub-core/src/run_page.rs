@@ -26,7 +26,7 @@ use crate::builds::{timed_as, Builds, Paths, Run};
 use crate::display::Shown;
 use crate::junit::{self, Loaded, PickRun};
 use crate::links::{Kind, Link};
-use crate::run_detail::{took_text, ts, Job, Record, RunDetail};
+use crate::run_detail::{short_sha, took_text, ts, Job, Record, RunDetail};
 use crate::session_actions::{argv, Runner};
 
 /// A live job read is reused this long, so a page that repaints on every ledger line asks GitHub
@@ -159,7 +159,7 @@ pub struct Chain {
     pub reached: Vec<Shown>,
     /// Where a part could not be read.
     pub notes: Vec<Shown>,
-    /// Its place on Releases > Flow.
+    /// Its place on Releases > Timeline.
     pub flow: Hop,
 }
 
@@ -206,14 +206,6 @@ pub struct Page {
     pub stages: Stages,
     pub artifacts: Artifacts,
     pub chain: Chain,
-}
-
-fn short(s: &str) -> &str {
-    s.get(..7).unwrap_or(s)
-}
-
-fn is_hex(s: &str) -> bool {
-    s.len() >= 7 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn clone_of(o: &Env, run: &Run) -> Result<std::path::PathBuf, String> {
@@ -595,10 +587,6 @@ pub fn job_in(held: Record, run: &Run, id: u64) -> Result<Job, String> {
         .ok_or_else(|| format!("job {id} is not a job of run {}", run.id))
 }
 
-pub fn job_of(o: &Env, run: &Run, rec: Option<&Record>, id: u64) -> Result<Job, String> {
-    job_in(record_of(o, run, rec)?, run, id)
-}
-
 fn prev_run<'a>(b: &'a Builds, run: &Run) -> Option<&'a Run> {
     let me = timed_as(&run.workflow, &run.path);
     b.rows
@@ -630,14 +618,14 @@ fn changes(o: &Env, run: &Run) -> Changes {
             }
         ));
     };
-    let since = format!("#{} ({}, {})", prev.id, short(&prev.sha), prev.state);
+    let since = format!("#{} ({}, {})", prev.id, short_sha(&prev.sha), prev.state);
     if prev.sha == run.sha {
         return none(format!(
             "same commit as #{}: a re-run, nothing changed",
             prev.id
         ));
     }
-    if !is_hex(&prev.sha) || !is_hex(&run.sha) {
+    if !agent_core::forge::is_sha(&prev.sha) || !agent_core::forge::is_sha(&run.sha) {
         return none("a run's sha is not a commit id".into());
     }
     let dir = match clone_of(o, run) {
@@ -688,7 +676,7 @@ fn changes(o: &Env, run: &Run) -> Changes {
         .into_iter()
         .map(|(h, subject)| Commit {
             pr: merged_by(&h),
-            sha: short(&h).to_string(),
+            sha: short_sha(&h).to_string(),
             subject: Shown::name(&subject),
         })
         .collect();
@@ -720,7 +708,7 @@ fn changes(o: &Env, run: &Run) -> Changes {
 
 fn pick(reg: &Registry, r: &Run) -> PickRun {
     PickRun {
-        sha: short(&r.sha).to_string(),
+        sha: short_sha(&r.sha).to_string(),
         rank: reg
             .test_workflows(&r.repo)
             .iter()
@@ -1090,7 +1078,7 @@ fn chain(o: &Env, run: &Run, wf: Result<&Workflow, &str>) -> Chain {
                     None => c.note(&format!(
                         "upstream: no run of {} on {} in the ledger",
                         w.upstream.join(" or "),
-                        short(&run.sha)
+                        short_sha(&run.sha)
                     )),
                 }
             }
@@ -1150,7 +1138,7 @@ fn workflow_text(o: &Env, run: &Run) -> Result<String, String> {
     if run.path.is_empty() || run.path.starts_with('-') || run.path.contains("..") {
         return Err("the run names no workflow file".into());
     }
-    if !is_hex(&run.sha) {
+    if !agent_core::forge::is_sha(&run.sha) {
         return Err("the run's sha is not a commit id".into());
     }
     let dir = clone_of(o, run)?;
@@ -1180,7 +1168,7 @@ fn workflow_text(o: &Env, run: &Run) -> Result<String, String> {
     Err(format!(
         "{} at {} is not in the clone ({err})",
         run.path,
-        short(&run.sha)
+        short_sha(&run.sha)
     ))
 }
 

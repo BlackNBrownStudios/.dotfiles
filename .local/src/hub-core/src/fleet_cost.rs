@@ -11,7 +11,7 @@ use std::path::Path;
 
 /// Older than this the block says it is stale: four missed tries of the sampler's 30 minutes, the
 /// limit `fleet-bench kpi` uses for the same file. `budget.json` shares it, written on the same
-/// 30 minutes by the fleet-budget runner (`FILE_STALE_SECS` in agent-usage-budget.py).
+/// 30 minutes by the fleet-budget runner (`FILE_STALE_SECS` in fleet/src/usage/budget/mod.rs).
 pub(crate) const STALE_SECS: i64 = 2 * 3600;
 /// Below this a dollar figure is rounding, not money.
 const CENT: f64 = 0.005;
@@ -135,7 +135,7 @@ pub fn build(f: &File, now: i64) -> FleetCost {
             || "no tokens in the window".to_string(),
             |share| {
                 format!(
-                    "{:.0}% of tokens estimated: {} of {} have no cost telemetry",
+                    "{:.0}% of tokens estimated, in {} of {}",
                     share * 100.0,
                     c.sessions_estimated,
                     Count::of(c.sessions, "session").shown(),
@@ -212,7 +212,7 @@ mod tests {
         assert!(build(&file(), NOW + 2 * 3600).stale);
         assert_eq!(
             b.coverage.full(),
-            "70% of tokens estimated: 200 of 300 sessions have no cost telemetry"
+            "70% of tokens estimated, in 200 of 300 sessions"
         );
         assert_eq!(
             b.unpriced.iter().map(Shown::full).collect::<Vec<_>>(),

@@ -15,6 +15,8 @@ setup() {
   assert_equal "$HOME" "$BATS_SUITE_TMPDIR/home"
   assert_equal "$XDG_CONFIG_HOME" "$HOME/.config"
   assert_equal "$XDG_STATE_HOME" "$HOME/.local/state"
+  # Made before any test runs: parallel nvims raced to make it, and the loser failed E303.
+  [ -d "$XDG_STATE_HOME/nvim/swap" ]
   assert_equal "${CLAUDE_CONFIG_DIR:-}|${GH_CONFIG_DIR:-}|${CODEX_HOME:-}|${GH_TOKEN:-}|${AGENT_QUEUE_ITEM:-}" "||||"
 }
 

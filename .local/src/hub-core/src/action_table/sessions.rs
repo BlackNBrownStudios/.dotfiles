@@ -13,6 +13,8 @@
 //! | resume         | `fleet-dispatch start --resume <sid> ...`, where `tmux-world route` puts its directory |
 //! | spin-down      | `session-snapshot down [<reason>]`                                    |
 //! | spin-up        | `session-snapshot up`                                                 |
+//! | fleet-hold     | `agent-hold set fleet --by human --until released <reason>`           |
+//! | fleet-release  | `agent-hold release fleet --by human`                                 |
 //!
 //! `sessions resume` execs claude in the caller's terminal, so a page cannot run it; the resume row
 //! opens the conversation in tmux the way the reboot restore does. `session-snapshot status` is a
@@ -23,31 +25,18 @@ use std::io::{BufRead, BufReader};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{Args, Confirm, Ctx, Def, Kind, Param, Record, TARGET};
+use super::{opt, req, Args, Confirm, Ctx, Def, Kind, Param, Record, TARGET};
 use crate::session_actions::{self as sa, Action, Runner, Session, Step};
 use crate::session_table;
 
-const LABEL: Param = Param {
-    name: "label",
-    kind: Kind::Word,
-    required: true,
-};
+const LABEL: Param = req("label", Kind::Word);
 /// The fact the page showed: the row refuses when the session's fact has moved since.
-const FACT: Param = Param {
-    name: "fact",
-    kind: Kind::Arg,
-    required: true,
-};
-const SESSION_ID: Param = Param {
-    name: "session_id",
-    kind: Kind::Word,
-    required: true,
-};
-const SPIN_REASON: Param = Param {
-    name: "reason",
-    kind: Kind::Arg,
-    required: false,
-};
+const FACT: Param = req("fact", Kind::Arg);
+const SESSION_ID: Param = req("session_id", Kind::Word);
+const SPIN_REASON: Param = opt("reason", Kind::Arg);
+
+/// The human's own words, which a session relays to hold or release the fleet for them (agent-hold --quote).
+const QUOTE: Param = opt("quote", Kind::Arg);
 
 /// A row on a session; a fleet row sets `on` over it.
 const fn row(
@@ -119,7 +108,7 @@ pub(super) const ROWS: &[Def] = &[
             |_, a, _| {
                 let mut v = vec!["session-snapshot", "down"];
                 v.extend(a.get("reason").map(String::as_str));
-                Ok(vec![checked_step(&v)])
+                Ok(vec![super::cmd(&v)])
             },
         )
     },
@@ -131,17 +120,48 @@ pub(super) const ROWS: &[Def] = &[
             Confirm::Once,
             &[],
             &["session-snapshot up"],
-            |_, _, _| Ok(vec![checked_step(&["session-snapshot", "up"])]),
+            |_, _, _| Ok(vec![super::cmd(&["session-snapshot", "up"])]),
+        )
+    },
+    Def {
+        on: Record::Fleet,
+        noun: "fleet",
+        verb: "hold",
+        ..row(
+            ("fleet-hold", "Hold fleet", "stop new sessions, runners and promotes on every machine until you release them; running sessions go on"),
+            Confirm::No,
+            &[SPIN_REASON, QUOTE],
+            &["agent-hold set"],
+            |_, a, _| {
+                let why = a.get("reason").map_or("paused by the human", String::as_str);
+                let mut v = vec!["agent-hold", "set", "fleet", "--by", "human", "--until", "released"];
+                v.extend(quoted(a));
+                v.extend(["--", why]);
+                Ok(vec![super::cmd(&v)])
+            },
+        )
+    },
+    Def {
+        on: Record::Fleet,
+        noun: "fleet",
+        verb: "release",
+        ..row(
+            ("fleet-release", "Release fleet", "end your holds on new sessions, runners and promotes on every machine"),
+            Confirm::Once,
+            &[QUOTE],
+            &["agent-hold release"],
+            |_, a, _| {
+                let mut v = vec!["agent-hold", "release", "fleet", "--by", "human"];
+                v.extend(quoted(a));
+                Ok(vec![super::cmd(&v)])
+            },
         )
     },
 ];
 
-fn checked_step(argv: &[&str]) -> Step {
-    Step {
-        argv: sa::argv(argv),
-        check: true,
-        ok: &[],
-    }
+/// `--quote <words>` when the call gave the human's words.
+fn quoted(a: &Args) -> Vec<&str> {
+    a.get("quote").map_or(vec![], |q| vec!["--quote", q])
 }
 
 /// The session at the page's target as it is now, refused when it is gone.
@@ -156,7 +176,7 @@ fn session(args: &Args, ctx: &Ctx) -> Result<Session, String> {
 
 /// The session's id, as the fleet-sessions verbs take it (a target can name two rows over time).
 fn sid_of(s: &Session) -> Result<String, String> {
-    if sa::is_word(&s.session_id) {
+    if crate::projects::safe_name(&s.session_id) {
         Ok(s.session_id.clone())
     } else {
         Err(format!("{} has no session id", s.target))
@@ -166,7 +186,7 @@ fn sid_of(s: &Session) -> Result<String, String> {
 fn label(args: &Args, ctx: &Ctx, op: char) -> Result<Vec<Step>, String> {
     let sid = sid_of(&session(args, ctx)?)?;
     let set = format!("{op}{}", args["label"]);
-    Ok(vec![checked_step(&["fleet-sessions", "label", &sid, &set])])
+    Ok(vec![super::cmd(&["fleet-sessions", "label", &sid, &set])])
 }
 
 /// A nudge or a page recorded on the fact the page showed, refused when the fleet state now says
@@ -187,18 +207,33 @@ fn ledger(args: &Args, ctx: &Ctx, verb: &str) -> Result<Vec<Step>, String> {
             s.target
         ));
     }
-    Ok(vec![checked_step(&["fleet-sessions", verb, &sid, fact])])
+    Ok(vec![super::cmd(&["fleet-sessions", verb, &sid, fact])])
 }
 
-fn park_cancel_ci(_: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
+/// Plan the session action against the sessions as they are now, so the target and the account are
+/// checked against now and not the list on the page. `--why human` is the human's own park, which
+/// also takes a hand-started session, so a session's call loses it (ar-11240).
+pub(super) fn planned(action: Action, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
     let snap = (ctx.gather)(ctx.runner);
     let mut steps = sa::plan(
-        Action::Park,
+        action,
         &args["target"],
-        None,
+        args.get("account").map(String::as_str),
         &snap.sessions(),
         &snap.accounts,
     )?;
+    if ctx.runner.as_session() {
+        for s in &mut steps {
+            if let Some(i) = s.argv.iter().position(|w| w == "--why") {
+                s.argv.drain(i..i + 2);
+            }
+        }
+    }
+    Ok(steps)
+}
+
+fn park_cancel_ci(_: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
+    let mut steps = planned(Action::Park, args, ctx)?;
     steps
         .iter_mut()
         .find(|s| s.argv.first().is_some_and(|c| c == "claude-acct"))
@@ -238,7 +273,7 @@ fn resume(_: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
             route.trim()
         )
     })?;
-    if !sa::is_word(world) || !sa::is_word(name) {
+    if !crate::projects::safe_name(world) || !crate::projects::safe_name(name) {
         return Err(format!(
             "tmux-world route {cwd}: '{}' is not a world and a session",
             route.trim()
@@ -258,7 +293,7 @@ fn resume(_: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
         argv.extend(["--server", world]);
     }
     argv.extend(["--window", &window, "--cwd", &cwd]);
-    Ok(vec![checked_step(&argv)])
+    Ok(vec![super::cmd(&argv)])
 }
 
 /// Not read as an option: `session-snapshot` globs ` --dry-run ` out of its whole argv, so a
@@ -278,7 +313,7 @@ const CWD_LINES: usize = 50;
 /// The directory an ended session ran in: the registry names its transcript, whose first entries
 /// carry `cwd` (as `sessions resume` reads it).
 pub(super) fn cwd_of(sid: &str) -> Option<String> {
-    let path = session_table::transcript(&session_table::registry(), sid)?;
+    let path = session_table::transcript(&session_table::registry(), sid)?.path;
     let f = std::fs::File::open(path).ok()?;
     cwd_in(BufReader::new(f))
 }
@@ -458,6 +493,42 @@ mod tests {
         );
     }
 
+    /// `Fake`, run as an agent session, as `kblab`'s commands are when a session calls it.
+    struct AsSession(Fake);
+
+    impl Runner for AsSession {
+        fn run(&self, argv: &[String]) -> Result<String, String> {
+            self.0.run(argv)
+        }
+
+        fn output(&self, argv: &[String]) -> Result<(i32, String), String> {
+            self.0.output(argv)
+        }
+
+        fn as_session(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_sessions_park_does_not_claim_to_be_the_humans() {
+        let f = AsSession(fake());
+        let ctx = Ctx {
+            gather,
+            ..Ctx::new(&f)
+        };
+        let target = args(&[("target", "lab/s1:1")]);
+        run(&find("park").unwrap(), &target, true, &ctx).unwrap();
+        run(&find("park-cancel-ci").unwrap(), &target, true, &ctx).unwrap();
+        assert_eq!(
+            f.0.ran.into_inner(),
+            [
+                "claude-acct park s1 --server lab",
+                "claude-acct park s1 --server lab --cancel-ci"
+            ]
+        );
+    }
+
     #[test]
     fn a_resume_opens_a_window_where_the_world_routes_its_directory() {
         let (r, ran) = go("resume", &[("session_id", "gone-2222")]);
@@ -524,6 +595,45 @@ mod tests {
         assert_eq!(audit_name("label-add"), "session.label-added");
         assert_eq!(audit_name("resume"), "session.resumed");
         assert_eq!(audit_name("spin-up"), "fleet.spun-up");
+        assert_eq!(audit_name("fleet-hold"), "fleet.held");
+        assert_eq!(audit_name("fleet-release"), "fleet.released");
+    }
+
+    #[test]
+    fn the_fleet_hold_runs_at_once_and_its_release_asks_once() {
+        assert_eq!(find("fleet-hold").unwrap().confirm, Confirm::No);
+        assert_eq!(find("fleet-release").unwrap().confirm, Confirm::Once);
+        let set = "agent-hold set fleet --by human --until released --";
+        for (args, why) in [
+            (&[][..], "paused by the human"),
+            (
+                &[("reason", "paused until I confirm")][..],
+                "paused until I confirm",
+            ),
+        ] {
+            let (r, ran) = go("fleet-hold", args);
+            r.unwrap();
+            assert_eq!(ran, [format!("{set} {why}")]);
+        }
+        let (r, ran) = go("fleet-release", &[]);
+        r.unwrap();
+        assert_eq!(ran, ["agent-hold release fleet --by human"]);
+        // A session relays the human's words.
+        let (r, ran) = go(
+            "fleet-hold",
+            &[("reason", "x"), ("quote", "hold the fleet")],
+        );
+        r.unwrap();
+        assert_eq!(
+            ran,
+            ["agent-hold set fleet --by human --until released --quote hold the fleet -- x"]
+        );
+        let (r, ran) = go("fleet-release", &[("quote", "release the fleet")]);
+        r.unwrap();
+        assert_eq!(
+            ran,
+            ["agent-hold release fleet --by human --quote release the fleet"]
+        );
     }
 
     #[test]

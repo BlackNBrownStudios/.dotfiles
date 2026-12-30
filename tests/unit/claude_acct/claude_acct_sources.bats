@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# claude-acct usage sources (lib/usage.sh): the gateway rows of sources.conf (teams, keys, route budgets), the gateway snapshot, models, and check pace and underuse.
+# claude-acct usage sources (store usage, src/acct/fetch.rs): the gateway rows of sources.conf (teams, keys, route budgets), the gateway snapshot, models, and check pace and underuse.
 # claude-acct reads no network: usage is seeded as cache files and curl is stubbed. The setup and stubs every claude_acct_*.bats loads are in claude_acct/common.bash.
-# shard-seconds: 59 (estimate from the test count of claude_acct.bats, which main run 46508954763 did not measure; tests/shard.sh reads it until main's table lists this file)
 
 bats_require_minimum_version 1.5.0
 
@@ -54,12 +53,6 @@ load 'common'
   src_setup
   sed -i 's/^codex   codex         \(.*\)$/codex   codex         \1 host=ws,other/' "$CLAUDE_ACCT_SOURCES"
   rollout 40 10 84
-  CLAUDE_ACCT_HOST=ws run "$ACCT" source-host codex
-  assert_output ''
-  CLAUDE_ACCT_HOST=razer run "$ACCT" source-host codex
-  assert_output ws
-  CLAUDE_ACCT_HOST=razer run "$ACCT" source-host lazer
-  assert_output ''
   # razer asks ws (fleet_host_run, here since FLEET_HOST is ws), whose claude-acct reads the row as its own
   mkdir -p "$HOME/.local/bin"
   ln -s "$ACCT" "$HOME/.local/bin/claude-acct"
@@ -87,8 +80,8 @@ load 'common'
   CLAUDE_ACCT_HOST=razer run --separate-stderr "$ACCT" check underuse nosuch
   assert_output 'not a paced source: nosuch'
   # the shipped file has razer-laptop ask the workstation for both agy rows
-  CLAUDE_ACCT_SOURCES="$REPO_ROOT/.config/claude-acct/sources" CLAUDE_ACCT_HOST=razer-laptop run "$ACCT" source-host agy-3p
-  assert_output cachyos-x8664-main
+  run grep -cE '^agy(-3p)? .* host=cachyos-x8664-main( |$)' "$REPO_ROOT/.config/claude-acct/sources"
+  assert_output 2
 }
 
 @test "sources: a gateway source with no key file is unread and the stderr names the file" {
@@ -145,21 +138,6 @@ load 'common'
   jq -e '.name == "codex" and (.room.reasons | index("reserve"))' <<<"$output" >/dev/null || fail "codex at 75% is not held by its 30% reserve: $output"
   run --separate-stderr "$ACCT" room --source codex-core --json
   jq -e '.name == "codex-core" and (.room.reasons | index("reserve") | not)' <<<"$output" >/dev/null || fail "codex-core at 75% is held by a reserve: $output"
-}
-
-@test "sources: a source.<name>.<opt> override wins over the sources line, and a bad one stops the read naming it" {
-  src_setup
-  rollout 75 10 84
-  run --separate-stderr "$ACCT" room --source codex --json
-  jq -e '.name == "codex" and (.room.reasons | index("reserve") | not)' <<<"$output" >/dev/null || fail "fixture: codex at 75% is already held by its reserve=5: $output"
-  echo "source.codex.reserve|30|$NOW||test" >> "$SETTINGS_OVERRIDES"
-  run --separate-stderr "$ACCT" room --source codex --json
-  assert_failure 1
-  jq -e '.name == "codex" and (.room.reasons | index("reserve"))' <<<"$output" >/dev/null || fail "the reserve=30 override did not hold codex at 75%: $output"
-  echo "source.codex.reserve|lots|$NOW||test" >> "$SETTINGS_OVERRIDES"
-  run --separate-stderr "$ACCT" status --json
-  assert_failure 1
-  [[ "$stderr" == *source.codex.reserve* ]] || fail "a bad override was not named: $stderr"
 }
 
 @test "sources: a key at its cap has no room" {
@@ -276,17 +254,13 @@ load 'common'
   rm -f "$XDG_CACHE_HOME"/claude-acct/*.json
   run --separate-stderr "$ACCT" check underuse codex
   assert_success
-  # a name that is no paced source is nothing read; a missing number stops the check
+  # a name that is no paced source is nothing read
   run --separate-stderr "$ACCT" check underuse lazer
   assert_failure 1
   assert_output 'not a paced source: lazer'
-  grep -v '^UNDERUSE_HOURS=' "$REPO_ROOT/.config/claude-acct/pace.conf" > "$SANDBOX/pace.conf"
-  CLAUDE_ACCT_PACE_CONF="$SANDBOX/pace.conf" run --separate-stderr "$ACCT" check underuse codex
-  assert_failure 2
-  [[ "$stderr" == *'pace.UNDERUSE_HOURS is not set to a whole number'* ]] || fail "$stderr"
 }
 
-@test "check pace: a source source.ALERT leaves out never trips it, and dispatch still keeps to its room" {
+@test "check pace: a source marked alert=off never trips it, and dispatch still keeps to its room" {
   src_setup
   week main 30 84
   rollout 1 0 84
@@ -294,7 +268,7 @@ load 'common'
   budget team team 40 100
   # the key deep in its reserve
   budget sk-res key 19.5 20
-  sed -i 's/^source\.ALERT|.*/source.ALERT|codex,lazer|0||test/' "$SETTINGS_OVERRIDES"
+  sed -i 's/parent=lazer$/parent=lazer alert=off/' "$CLAUDE_ACCT_SOURCES"
   run --separate-stderr "$ACCT" check pace
   assert_success
   assert_output 'every source on pace (5 sources)'
@@ -310,53 +284,28 @@ load 'common'
   assert_output 'unread: res'
   budget sk-res key 19.5 20
   rm -f "$XDG_CACHE_HOME"/claude-acct/*.json
-  # a name in the list that is no source is named; res, still left out, does not trip
-  sed -i 's/^source\.ALERT|.*/source.ALERT|codex,lazer,rse|0||test/' "$SETTINGS_OVERRIDES"
-  run --separate-stderr "$ACCT" check pace
-  assert_success
-  [[ "$stderr" == *"source.ALERT names rse, which is no source in"* ]] || fail "$stderr"
-  [[ "$(grep -c 'source.ALERT names rse' <<< "$stderr")" == 1 ]] || fail "named more than once: $stderr"
-  # negative control: listed, res trips inside its reserve
-  sed -i 's/^source\.ALERT|.*/source.ALERT|codex,lazer,res|0||test/' "$SETTINGS_OVERRIDES"
+  # negative control: without the token, res trips inside its reserve
+  sed -i 's/ alert=off$//' "$CLAUDE_ACCT_SOURCES"
   run --separate-stderr "$ACCT" check pace
   assert_failure 1
   [[ "$output" == *"res reserve"* ]] || fail "$output"
-  # an alert= token on a sources line is no option any more: it is named, never read
-  sed -i 's/parent=lazer$/parent=lazer alert=off/' "$CLAUDE_ACCT_SOURCES"
+  # only alert=off is known: any other value is named, never read as off
+  sed -i 's/parent=lazer$/parent=lazer alert=maybe/' "$CLAUDE_ACCT_SOURCES"
   run --separate-stderr "$ACCT" check pace
   assert_failure 1
-  [[ "$stderr" == *"res: unknown option 'alert=off'"* ]] || fail "$stderr"
+  [[ "$output" == *"res reserve"* ]] || fail "$output"
+  [[ "$stderr" == *"res: "*"alert=maybe"* ]] || fail "$stderr"
 }
 
-@test "check pace: the shipped source.ALERT names every source but the two agy rows, which flip over pace with each run" {
+@test "check pace: the shipped sources mute the two agy rows alone, which flip over pace with each run" {
   # A capped lazer-core team 429s every key in it (the classifier, knowledge-engine), so it must trip; agy and
   # agy-3p ride their pace line, so they stay out (the sources file says why).
-  run env SETTINGS_OVERRIDES=/dev/null "$REPO_ROOT/.local/bin/settings" get source.ALERT
+  run awk '!/^[ \t]*#/ { for (i = 4; i <= NF; i++) if ($i ~ /^alert=/) print $1, $i }' "$REPO_ROOT/.config/claude-acct/sources"
   assert_success
-  local want got
-  want=$(awk '!/^[ \t]*#/ && NF >= 3 && $1 != "agy" && $1 != "agy-3p" { print $1 }' "$REPO_ROOT/.config/claude-acct/sources" | sort | paste -sd,)
-  got=$(tr , '\n' <<< "$output" | sort | paste -sd,)
-  [[ "$got" == "$want" ]] || fail "source.ALERT $got, want $want"
+  assert_output "$(printf 'agy alert=off\nagy-3p alert=off')"
 }
 
-@test "check pace: with no source.ALERT readable the watch reads unknown (2) and names why; room still reads" {
-  src_setup
-  week main 30 84
-  rollout 1 0 84
-  budget sk-lazer key 95 100
-  budget team team 95 100
-  budget sk-res key 5 20
-  jq 'del(.settings[] | select(.key == "source.ALERT"))' "$SETTINGS_REGISTRY" > "$SANDBOX/registry.json"
-  SETTINGS_REGISTRY="$SANDBOX/registry.json" run --separate-stderr "$ACCT" check pace
-  assert_failure 2
-  [[ "$stderr" == *"source.ALERT is not a setting"* ]] || fail "$stderr"
-  [[ "$stderr" == *"source.ALERT is unreadable"* ]] || fail "$stderr"
-  # dispatch never reads it: room answers as before
-  SETTINGS_REGISTRY="$SANDBOX/registry.json" run --separate-stderr "$ACCT" room --source codex --json
-  assert_success
-}
-
-@test "check pace: a team source source.ALERT names trips inside its reserve, and trips on nothing else" {
+@test "check pace: a team source trips inside its reserve, and trips on nothing else" {
   src_setup
   week main 30 84
   rollout 1 0 84
@@ -793,22 +742,6 @@ rpd_reads() { jq -nc --arg n "$1" '{status: "success", data: {resultType: "vecto
   [[ "$stderr" == *"codex2: rpd caps a gateway route, so a codex source has none"* ]] || fail "$stderr"
 }
 
-# queue_items <item json>... -- agent-queue answers source_live (--state running) and store route-paced
-# (--state all --since) from these items, and nothing else
-queue_items() {
-  printf '%s\n' "$@" > "$SANDBOX/queue.jsonl"
-  cat > "$SANDBOX/bin/agent-queue" <<'EOS'
-#!/usr/bin/env bash
-[[ "$1 $2" == "list --json" ]] || exit 2
-case " $* " in
-  *" --state running "*) jq -c 'select(.state == "running")' "$SANDBOX/queue.jsonl" ;;
-  *" --state all --since "*) cat "$SANDBOX/queue.jsonl" ;;
-  *) exit 2 ;;
-esac
-EOS
-  chmod +x "$SANDBOX/bin/agent-queue"
-}
-
 # trainee-steady-queue P3: a trainee harness's slots are its source's cap, computed from the provider's
 # published rpm, less every item live on it; the canaries share the key, so they leave it fewer.
 @test "sources: rpm over run_rpm caps live items, a max_live= token is no option (ar-8419); a source with canaries live gets the smaller cap" {
@@ -864,6 +797,41 @@ EOS
   CLAUDE_ACCT_PENDING="claude"$'\t\n'"claude"$'\t'"$ALT"$'\n'"claude"$'\t'"$ALT"$'\n' run --separate-stderr "$ACCT" status --json
   assert_success
   assert_equal "$(field main '[.live, .working]' <<<"$output" | jq -c .) $(field alt '[.live, .working]' <<<"$output" | jq -c .)" '[1,1] [2,2]'
+}
+
+# ar-10060: a dispatch round's picks share one read of the room inputs (CLAUDE_ACCT_BASE), and each pick's verdict still
+# counts the picks before it (CLAUDE_ACCT_PENDING).
+@test "room --json over a round's shared inputs (CLAUDE_ACCT_BASE) reads them once and counts the pick before it (ar-10060)" {
+  src_setup
+  session_rates 1   # one working session burns 1 point an hour
+  week main 30 84
+  week alt 99 84    # alt is in its reserve, so main is the only account with room
+  local base="$BATS_TEST_TMPDIR/acct-base"
+  # Pick one: no base yet, so the inputs are read live and kept, one read counted.
+  CLAUDE_ACCT_BASE=$base run --separate-stderr "$ACCT" room --json
+  assert_success
+  assert_equal "$(jq -r .pick <<<"$output")" main
+  assert_equal "$(wc -l < "$base.reads")" 1
+  # main's week moves after the base was read: the round's picks still read the kept inputs.
+  week main 99 84
+  # Pick two: pick one pending on main counts as live there, over the same inputs (no second read).
+  CLAUDE_ACCT_BASE=$base CLAUDE_ACCT_PENDING=$'claude\t\n' run --separate-stderr "$ACCT" room --json
+  assert_success
+  assert_equal "$(field main '[.live, .room.reason]' <<<"$output" | jq -c .)" '[1,"ok"]'
+  assert_equal "$(wc -l < "$base.reads")" 1
+  # Negative controls: with nothing pending main has no live session, and without the base the live read
+  # sees main's week in its reserve.
+  CLAUDE_ACCT_BASE=$base run --separate-stderr "$ACCT" room --json
+  assert_success
+  assert_equal "$(jq -r .pick <<<"$output")" main
+  assert_equal "$(field main .live <<<"$output")" 0
+  run --separate-stderr "$ACCT" room --json
+  assert_failure 1
+  assert_equal "$(field main .room.reason <<<"$output")" reserve
+  # A pass of another shape (room --source reads its row alone) reads live and leaves the base as it was.
+  CLAUDE_ACCT_BASE=$base run --separate-stderr "$ACCT" room --source main
+  assert_failure 1
+  assert_equal "$(wc -l < "$base.reads")" 1
 }
 
 # 2026-11-19: the go canary lane started 8 runs into one $2.85 window, each refused at its first message (ar-3902).
@@ -1059,7 +1027,7 @@ EOS
   assert_line 'claude_account_read_ok{account="main",kind="claude"} 1'
 }
 
-# --- models: the catalog a litellm key may call (ladder-scout) --------------------------
+# --- models: the catalog a litellm key may call --------------------------
 @test "models: a litellm-key source lists the ids its key may call, one a line" {
   src_setup
   sed -i 's|\*/team/info\*) cat|*/v1/models) cat "$SANDBOX/gw/models.$key.json" ;;\n  */team/info*) cat|' "$SANDBOX/bin/curl"

@@ -444,6 +444,63 @@ EOF
   assert_output --partial 'confirm'
 }
 
+# -- confirm: 1 pages on one bad pass, so it says why (ar-10734) ----------------
+
+@test "--strict refuses confirm: 1 with no confirm_why, and takes it with one" {
+  legible; echo 'confirm: 1' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_failure
+  assert_output --partial "confirm_why"
+  # The daemon runs plain validate every pass, where a failure pages: the reason is a write-time lint.
+  run "$SM" validate "$M"
+  assert_success
+  echo 'confirm_why: "  "' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_failure
+  without confirm_why
+  echo 'confirm_why: The probe compares a counter with the last pass, so a second pass reads clean.' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_success
+}
+
+@test "--strict refuses confirm: 1 on a probe of a synced store, whatever its confirm_why (ar-11187)" {
+  # queue-plan-drift said "a line it prints stands until someone ticks the box"; the tick was in transit.
+  local cmd
+  for cmd in 'agent-queue list' '"$HOME/.local/bin/agent-hold" aged' 'kblab ask list' \
+    'fleet-bench chain --check lag' 'fleet-dispatch class-starved' 'ls ~/.agent/plans/x.md' \
+    'grep -c x ~/.notes/lab/projects/agent-board.md' 'ls "$AGENT_STORE_DIR/queue"'; do
+    legible; without probe; without target; without expect_status
+    printf '%s\n' 'probe: command' "expect_cmd: >-" "  $cmd" 'confirm: 1' \
+      'confirm_why: It compares two local stores, so a line stands until someone ticks the box.' >> "$M"
+    run "$SM" validate --strict "$M"
+    assert_failure
+    assert_output --partial "a store synced between machines"
+    assert_output --partial "a window longer than two intervals"
+    run "$SM" validate "$M"
+    assert_success
+    without confirm
+    run "$SM" validate --strict "$M"
+    assert_success
+  done
+}
+
+@test "--strict takes confirm: 1 with a reason on a probe whose name only starts like a store verb" {
+  legible; without probe; without target; without expect_status
+  printf '%s\n' 'probe: command' 'expect_cmd: agent-queue-depth --grew' 'confirm: 1' \
+    'confirm_why: The probe compares a counter with the last pass.' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_success
+}
+
+@test "--strict takes a watch with no confirm, and one above 1, with no confirm_why" {
+  legible
+  run "$SM" validate --strict "$M"
+  assert_success
+  echo 'confirm: 3' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_success
+}
+
 @test "severity and notify_priority accept each of the four words" {
   for w in low normal high urgent; do
     base; sed -i "s/^severity: .*/severity: $w/" "$M"; echo "notify_priority: $w" >> "$M"
@@ -893,7 +950,7 @@ EOF2
   for cmd in "timeout 60 /usr/bin/codex exec 'OK'" 'K=$(rbw get mem0-key) && test -n "$K"' 'sops -d x.secret.yaml | grep -q KEY' \
     "bash -c 'rbw unlocked'" 'ssh peer "sops -d s.yaml"' 'test -n "$(rbw)"' 'command -v codex'; do
     command_watch "$cmd"
-    tool=$(grep -oE 'rbw|codex|sops' <<<"$cmd" | head -n 1)
+    tool=$(grep -oE 'rbw|codex|sops' <<<"$cmd" | awk 'NR<=1')
     run "$SM" validate "$M"
     assert_failure
     assert_output --partial "expect_cmd runs $tool, which only the tools lease holder has"

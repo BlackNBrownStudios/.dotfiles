@@ -4,23 +4,18 @@
 //! rows a gate is written to (gate_row) and re-pointed at once triage filed their prerequisite
 //! (outbox_filed). Each is a function of the queue and the board; the verbs that call them are bash.
 
+use super::add::Setting;
 use super::board::{self, Row, NOTES};
+use super::events::{self, Ask};
 use super::gate::{find_item, own_prs, Engine, State};
 use super::hold::{self, has_word, Eval, World};
-use super::{store, tags};
+use super::{store, tags, waitpath};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// Whether `prog` is on the PATH, as `command -v` finds it.
 pub(crate) fn on_path(prog: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|p| {
-        std::env::split_paths(&p).any(|d| {
-            std::fs::metadata(d.join(prog)).is_ok_and(|m| {
-                m.is_file()
-                    && std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0
-            })
-        })
-    })
+    crate::which(prog).is_some()
 }
 
 /// A hashtag's characters: letters, digits and `_ . / -`, at least one.
@@ -45,8 +40,8 @@ pub struct Pending<'a> {
     pub own_pr_set: &'a str,
 }
 
-/// The board row id an `after:` item's row names: what follows its first `:`.
-fn row_id(row: &str) -> &str {
+/// The board row id a `<board>:<id>` reference names: what follows its first `:`.
+pub(crate) fn row_id(row: &str) -> &str {
     row.split_once(':').map_or(row, |(_, r)| r)
 }
 
@@ -55,7 +50,8 @@ fn row_id(row: &str) -> &str {
 /// `ask:` tag goes back answered or not, so the human's answer still reaches the work when the row is
 /// promoted again. An `after:` slug that closed ok is met, and one that closed otherwise is the dead
 /// cause the return settles, so neither goes, but the failed item a settle-after return keeps goes as
-/// `after/<its row's id>`, since that row runs again. Nor does an `after:` item with no row that is in
+/// `after/<its row's id>`, since that row runs again. A validate item goes as `pr/<the PR it reviews>` until
+/// that PR merges: it has no row, and its close is no merge (ar-11105). Nor does an `after:` item with no row that is in
 /// the chain: it closes here undelivered. Refuses a hold with no board form, or any other `after:` item
 /// with no row.
 pub fn pending_gates(w: &World, p: &Pending) -> Result<String, String> {
@@ -75,18 +71,34 @@ fn no_row(p: &Pending, s: &str) -> String {
     }
 }
 
-/// One `after/<row id>` gate for each `after:` slug still live or kept by a settle-after return.
+/// One `after/<row id>` gate for each `after:` slug still live or kept by a settle-after return, or the
+/// `pr/` gate of a review's PR; a board row's id no item has as its slug is that row's gate, dropped or not:
+/// the board settles a dead gate.
 fn after_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
+    let own = own_prs(&w.dir, p.slug, p.own_pr_set)?;
     for s in p.after.split_whitespace() {
-        let g = if e.after_status(s).is_empty() {
+        let st = e.after_status(s);
+        if matches!(st.as_str(), "" | "ok") && !p.chain.contains(&format!(" {s} ")) {
+            // One closed unmerged goes too: the board settles that gate (fleet-dispatch status.sh).
+            let open = e.unmerged_review(s, &own);
+            if let Some(g) = open.and_then(|(r, _)| tags::board_tag(&format!("pr:{r}"), None)) {
+                out.push(g);
+                continue;
+            }
+        }
+        let g = if st.is_empty() || st == hold::ROW_DROPPED {
             find_item(&w.dir, s)?
         } else if has_word(p.keep_after, s) {
             store::latest_done(&w.dir, s)
         } else {
             continue;
         };
-        let row = g.map_or(String::new(), |f| hold::item_row(&f.display().to_string()));
+        let row = match g {
+            Some(f) => hold::item_row(&f.display().to_string()),
+            None if names_row(&w.dir, s)? => s.to_string(),
+            None => String::new(),
+        };
         if row.is_empty() && p.chain.contains(&format!(" {s} ")) {
             continue;
         }
@@ -217,20 +229,45 @@ pub(crate) fn row_shaped(s: &str) -> bool {
     })
 }
 
-/// An add the queue takes waits on `hold` in queued/; a wait on a board row has no form on an item, so
-/// that add is filed as its row gated `#after/<id>` (board_gates). A wait on a follow-up that is still
+/// Whether no item, live or finished, has the slug `s`.
+fn no_item(dir: &Path, s: &str) -> Result<bool, String> {
+    Ok(find_item(dir, s)?.is_none() && store::done_status(dir, s).is_none_or(|d| d.is_empty()))
+}
+
+/// Whether an `after:` word is a board row's id: row_shaped, and no item has it as its slug (an item wins).
+fn names_row(dir: &Path, s: &str) -> Result<bool, String> {
+    Ok(row_shaped(s) && no_item(dir, s)?)
+}
+
+/// The state of the board row the `after` word `s` names, none when it names an item. Refuses a row that
+/// never closes done: dropped, or on no board.
+fn after_row(w: &World, s: &str) -> Result<Option<(State, String)>, String> {
+    if !names_row(&w.dir, s)? {
+        return Ok(None);
+    }
+    match Engine::row_state(w, s) {
+        (State::Dead, why) => Err(format!("--after {s}: {why}")),
+        line => Ok(Some(line)),
+    }
+}
+
+/// An add the queue takes waits on `hold` in queued/; one that waits on a board row is filed as its row,
+/// off the queue until it can start, gated `#after/<id>` (board_gates); a queued item set to wait on a row
+/// stays in queued/ (check_set_after). A wait on a follow-up that is still
 /// only an outbox line (`--after outbox/<slug>`, the `#from/<slug>` of that line) is filed the same way,
 /// gated `#outbox/<slug>`, which triage's filing swaps for `#after/<its row>` (outbox_filed); a landing
 /// held on its red's fix waits there, never started into review (ar-9763). A row that missed the swap
 /// (triage filed the fix first, or between this check and the filing) reads its gate dead, which
 /// dispatch's route moves onto the open rows filed `#from/<slug>` (outbox_copy, ar-8441). Refuses a hold that never
-/// releases. `rows_filed`: the rows `add --plan` just filed, open with no board read to say so.
+/// releases. `rows_filed`: the rows `add --plan` just filed, open with no board read to say so. `prs`: the
+/// PRs the add works (its --pr, and those its headline lands).
 pub fn add_gates(
     w: &World,
     slug: &str,
     after: &str,
     tags: &str,
     rows_filed: &str,
+    prs: &str,
 ) -> Result<AddGates, String> {
     let (mut items, mut rows) = (Vec::new(), Vec::new());
     for s in after.split_whitespace() {
@@ -244,27 +281,23 @@ pub fn add_gates(
             rows.push(s);
             continue;
         }
-        let known = find_item(&w.dir, s)?.is_some()
-            || store::done_status(&w.dir, s).is_some_and(|d| !d.is_empty());
-        if !row_shaped(s) || known {
-            items.push(s);
-        } else if has_word(rows_filed, s) {
+        // A row this add just filed is that row's gate unless a live item holds its id: a finished item,
+        // returned to the row, would read as a dead after.
+        if row_shaped(s) && has_word(rows_filed, s) && find_item(&w.dir, s)?.is_none() {
             rows.push(s);
-        } else {
-            let tag = format!("after/{s}");
-            let mut g = Engine::new(w);
-            g.prepare(std::slice::from_ref(&tag));
-            let l = g.line(&tag).ok_or("gate: no line")?;
-            match l.state {
-                State::Clear => {}
-                State::Pending => rows.push(s),
-                _ => return Err(format!("--after {s}: {}", l.why)),
-            }
+            continue;
+        }
+        match after_row(w, s)? {
+            None => items.push(s),
+            Some((State::Pending, _)) => rows.push(s),
+            // A wait that is over with its row still open says why; a done row has nothing to say.
+            Some((_, why)) if !why.is_empty() => eprintln!("agent-queue: {slug}: {why}"),
+            Some(_) => {}
         }
     }
     let items = items.join(" ");
-    check_after(&w.dir, &items, slug)?;
-    let h = Eval::new(w).hold(&items, tags, "", "", false);
+    check_after(&w.dir, "", &items, slug)?;
+    let h = Eval::new(w).owning(prs).hold(&items, tags, "", "", false);
     if h.dead {
         return Err(format!("{slug} would never start: {}", h.why));
     }
@@ -296,24 +329,77 @@ pub fn board_gates(w: &World, p: &Pending, held: bool, rows: &str) -> Result<Str
     Ok(gates)
 }
 
-/// Refuse an `after:` slug no item has, or one naming the item itself, since neither ever releases.
-pub fn check_after(dir: &Path, slugs: &str, own: &str) -> Result<(), String> {
+/// Refuse an `after:` slug no item has, one naming the item itself, or one that waits on the item through
+/// other active items and the open rows' `after/` gates on the board of `profile` (a cycle), since none of these
+/// ever releases. An empty `own` skips the item checks.
+pub fn check_after(dir: &Path, profile: &str, slugs: &str, own: &str) -> Result<(), String> {
+    // gate: aq-check-after
+    check_add_after(dir, profile, slugs, &waitpath::added(own, "", "", ""))
+}
+
+/// check_after for an add known by the names `own` (waitpath::added).
+pub fn check_add_after(
+    dir: &Path,
+    profile: &str,
+    slugs: &str,
+    own: &[String],
+) -> Result<(), String> {
     for s in slugs.split_whitespace() {
-        if s == own {
-            return Err(format!("--after {s}: an item cannot wait on itself"));
-        }
-        if find_item(dir, s)?.is_none() && store::done_status(dir, s).is_none_or(|d| d.is_empty()) {
-            return Err(format!("--after {s}: no item has that slug"));
-        }
+        check_wait(dir, s, own, false, || waitpath::cycle(dir, profile, s, own))?;
     }
     Ok(())
 }
 
+/// check_after for a `set` of `after:` on the item `own`, which also takes a board row's id: the item stays
+/// in queued/ and Eval::after_status reads the row (ar-10810). Refuses a row that never closes done, and a wait
+/// that leads back to `own` through the queue's items and the board's rows. An empty `own` skips that check.
+pub fn check_set_after(w: &World, after: &str, own: &str) -> Result<(), String> {
+    let f = find_item(&w.dir, own)?.map_or(String::new(), |f| f.display().to_string());
+    let profile = hold::head(&f, "profile");
+    let mut names = waitpath::names(&f);
+    // The refusal shows the item by its slug.
+    names.sort_by_key(|n| n != own);
+    for s in after.split_whitespace() {
+        let row = after_row(w, s)?.is_some();
+        check_wait(&w.dir, s, &names, row, || {
+            waitpath::cycle(&w.dir, &profile, s, &names)
+        })?;
+    }
+    Ok(())
+}
+
+/// Refuse an `after:` word that names nothing (`row`: it is a board row's id), or the item `own` names, or one
+/// whose wait leads back to it by `path`. A finished item waits on nothing.
+fn check_wait(
+    dir: &Path,
+    s: &str,
+    own: &[String],
+    row: bool,
+    path: impl FnOnce() -> Option<String>,
+) -> Result<(), String> {
+    if own.iter().any(|o| o == s) {
+        return Err(format!("--after {s}: an item cannot wait on itself"));
+    }
+    if !row && no_item(dir, s)? {
+        return Err(format!("--after {s}: no item has that slug"));
+    }
+    if !row && find_item(dir, s)?.is_none() {
+        return Ok(());
+    }
+    path().map_or(Ok(()), |p| {
+        let own = &own[0];
+        Err(format!(
+            "--after {s}: {own} would wait in a cycle ({p}), so none of them would ever start"
+        ))
+    })
+}
+
 /// A start by hand (add --running, move running of a queued item) waits on what holds the item, as the
 /// queue does: a live or dead `after:` or a tag gate that is not clear refuses it, naming `fix`
-/// (ar-3260). `item_file`: the queued item, for the stack check; none for an add.
+/// (ar-3260). `item_file`: the queued item, for the stack check; none for an add, whose PRs `e` is told
+/// (`Eval::owning`).
 pub fn start_gate(
-    w: &World,
+    mut e: Eval,
     slug: &str,
     after: &str,
     tags: &str,
@@ -321,7 +407,8 @@ pub fn start_gate(
     fix: &str,
     item_file: &str,
 ) -> Result<(), String> {
-    let h = Eval::new(w).hold(after, tags, "", item_file, false);
+    // gate: aq-hold-for
+    let h = e.hold(after, tags, "", item_file, false);
     if h.dead {
         return Err(format!("{slug} cannot {verb}: {}", h.why));
     }
@@ -330,6 +417,9 @@ pub fn start_gate(
             "{slug} waits on {}, so it cannot {verb}: {fix}",
             h.why
         ));
+    }
+    if !h.cleared.is_empty() {
+        eprintln!("agent-queue: {slug}: {}", h.cleared);
     }
     Ok(())
 }
@@ -364,21 +454,19 @@ pub fn waits_turn(slug: &str, priority: &str) -> Option<String> {
 }
 
 /// The dispatch hold (asked as no session) keeps agent-queue from starting these items itself, at add
-/// or when the item they wait on closes; a failing agent-hold holds. The one place both starts check it.
+/// or when a start it asked for is taken (events.rs); a failing agent-hold holds. The one place both check it.
 pub fn dispatch_held(w: &World, slugs: &str) -> Option<String> {
     let why = Eval::new(w).hold_pending("dispatch", "");
     (!why.is_empty())
         .then(|| format!("agent-queue: dispatch is held ({why}), so {slugs} stays queued for the next dispatch pass"))
 }
 
-/// Start a just-queued item now (`fleet-dispatch start --item`): a plan session, the human's urgent
-/// ask (it waited up to a dispatch pass, ar-2944), what the human adds from their own interactive
-/// session or with --want, and each queued phase of the human's urgent or high --plan. Not a normal
-/// or low one (waits_turn), not one a hold keeps (hold_reason: a free desk resource goes to its
-/// best-ranked waiter first), not under the dispatch hold. Every outcome but a start is said here;
-/// fleet-dispatch start records the start itself. The caller holds no queue lock: the starter writes
-/// the item back through agent-queue.
-pub fn start_at_add(w: &World, file: &str, slug: &str, priority: &str) {
+/// Ask dispatch to start a just-queued item now (an event served on its write, fleet-dispatch-events.path and events.rs): a plan
+/// session, the human's urgent ask (it waited up to a dispatch pass, ar-2944), what the human adds from
+/// their own interactive session or with --want, and each queued phase of the human's urgent or high
+/// --plan. Not a normal or low one (waits_turn), not one a hold keeps (hold_reason: a free desk resource
+/// goes to its best-ranked waiter first), not under the dispatch hold. The caller holds no queue lock.
+pub(super) fn start_at_add(s: &Setting, w: &World, file: &str, slug: &str, priority: &str) {
     if let Some(m) = waits_turn(slug, priority) {
         println!("{m}");
         return;
@@ -392,15 +480,14 @@ pub fn start_at_add(w: &World, file: &str, slug: &str, priority: &str) {
         eprintln!("{m}");
         return;
     }
-    let started = crate::status(Command::new("fleet-dispatch").args(["start", "--item", slug]))
-        .is_ok_and(|s| s.success());
-    if !started {
-        eprintln!("agent-queue: {slug} could not start now, so it stays queued for the next dispatch pass");
+    match events::ask(s, &Ask::Start(slug.into())) {
+        Ok(()) => println!("agent-queue: {slug} is asked to start now; if it cannot, it stays queued for the next dispatch pass"),
+        Err(_) => eprintln!("agent-queue: {slug} could not be asked to start now, so it stays queued for the next dispatch pass"),
     }
 }
 
-/// `notes [--profile P] ptask <project> [--owner agent] tag <args>... <id>`, its output dropped.
-fn ptask_tag(prof: &str, project: &str, agent: bool, args: &[String], id: &str) -> bool {
+/// `notes [--profile P] ptask <project> [--owner agent] <args>...`, its output dropped.
+pub(super) fn ptask(prof: &str, project: &str, agent: bool, args: &[String]) -> bool {
     let mut c = Command::new(NOTES);
     if !prof.is_empty() {
         c.args(["--profile", prof]);
@@ -409,7 +496,7 @@ fn ptask_tag(prof: &str, project: &str, agent: bool, args: &[String], id: &str) 
     if agent {
         c.args(["--owner", "agent"]);
     }
-    c.arg("tag").args(args).arg(id);
+    c.args(args);
     crate::status(
         c.stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -418,26 +505,44 @@ fn ptask_tag(prof: &str, project: &str, agent: bool, args: &[String], id: &str) 
     .is_ok_and(|s| s.success())
 }
 
-/// Add these gate tags to the board row `row` (`<project>:<id>`) through notes. The first of the answer
-/// is the command to run by hand, for when notes fails: the second, whether it did not.
-pub fn gate_row(row: &str, prof: &str, lane: &str, tags: &[String]) -> (String, bool) {
-    let (project, id) = row.split_once(':').unwrap_or((row, row));
-    let agent = lane.is_empty() || lane == "agent";
-    let adds: Vec<String> = tags
-        .iter()
-        .flat_map(|t| ["--add".to_string(), t.clone()])
-        .collect();
-    let hint = format!(
-        "notes {}ptask {project} {} tag {} {id}",
+/// [`ptask`] as the command to run by hand.
+pub(super) fn ptask_hint(prof: &str, project: &str, agent: bool, args: &[String]) -> String {
+    format!(
+        "notes {}ptask {project} {} {}",
         if prof.is_empty() {
             String::new()
         } else {
             format!("--profile {prof} ")
         },
         if agent { "--owner agent" } else { "" },
-        adds.join(" ")
-    );
-    let ok = on_path(NOTES) && ptask_tag(prof, project, agent, &adds, id);
+        args.join(" ")
+    )
+}
+
+/// Add these gate tags to the board row `row` (`<project>:<id>`) through notes, and when one is an
+/// `after/`, `at/` or `ask/` gate move the row off the board into its sheet's `## Waiting` (`ptask
+/// wait`; a started row stays put), where release-waiting puts it back once every gate clears. The
+/// one place a held writer lands a gate, so no held row is left runnable on Tasks. The first of the
+/// answer is the command to run by hand, for when notes fails: the second, whether it did not.
+pub fn gate_row(row: &str, prof: &str, lane: &str, tags: &[String]) -> (String, bool) {
+    let (project, id) = row.split_once(':').unwrap_or((row, row));
+    let agent = lane.is_empty() || lane == "agent";
+    let mut tag: Vec<String> = vec!["tag".into()];
+    tag.extend(tags.iter().flat_map(|t| ["--add".to_string(), t.clone()]));
+    tag.push(id.into());
+    let waits = tags
+        .iter()
+        .any(|t| super::waiting::waiting_gate(t.trim_start_matches('#')));
+    let wait: Vec<String> = vec!["wait".into(), id.into()];
+    let hint = ptask_hint(prof, project, agent, &tag);
+    let hint = if waits {
+        format!("{hint} && {}", ptask_hint(prof, project, agent, &wait))
+    } else {
+        hint
+    };
+    let ok = on_path(NOTES)
+        && ptask(prof, project, agent, &tag)
+        && (!waits || ptask(prof, project, agent, &wait));
     (hint, ok)
 }
 
@@ -478,21 +583,24 @@ pub fn outbox_filed(
         if !r.tags.iter().any(|t| t.to_ascii_lowercase() == gate) {
             continue;
         }
-        let mut args = vec!["--add".to_string(), format!("after/{rid}")];
+        let mut args = vec!["tag".into(), "--add".into(), format!("after/{rid}")];
         if last {
             args.extend(["--remove".to_string(), format!("outbox/{slug}")]);
         }
+        args.push(id.into());
         let agent = r.owner == "agent";
-        if ptask_tag(&r.profile, &r.project, agent, &args, id) {
+        let wait = ["wait".to_string(), id.to_string()];
+        // Now held on #after/, it waits off the board like any gated row (gate_row).
+        if ptask(&r.profile, &r.project, agent, &args)
+            && ptask(&r.profile, &r.project, agent, &wait)
+        {
             out.moved.push(format!("{}:{id} after/{rid}", r.project));
         } else {
             out.failed.push(format!(
-                "agent-queue: row {id} on {} did not take #after/{rid} for #outbox/{slug}: notes {}ptask {} {} tag --add after/{rid} {}{id}",
+                "agent-queue: row {id} on {} did not take #after/{rid} for #outbox/{slug}: {} && {}",
                 r.project,
-                if r.profile.is_empty() { String::new() } else { format!("--profile {} ", r.profile) },
-                r.project,
-                if agent { "--owner agent" } else { "" },
-                if last { format!("--remove outbox/{slug} ") } else { String::new() },
+                ptask_hint(&r.profile, &r.project, agent, &args),
+                ptask_hint(&r.profile, &r.project, agent, &wait),
             ));
         }
     }
@@ -518,10 +626,10 @@ pub(crate) mod fixture {
         World {
             dir: d.join("q"),
             asks: d.join("asks"),
-            ask_bin: "false".into(),
             hold_bin: script(&d.join("bin/agent-hold"), "case $1 in check) exit 0;; esac"),
             presence: script(&d.join("bin/presence"), "echo here"),
             schedules: script(&d.join("bin/schedules"), "exit 0"),
+            cases: script(&d.join("bin/hub-cases"), "exit 1"),
             pr_cache: d.join("pr"),
             pr_ttl: 120,
             desk_start_min: 10,
@@ -533,7 +641,7 @@ pub(crate) mod fixture {
                 &d.join("bin/glue"),
                 "case $2 in pr-state) echo OPEN;; *) exit 0;; esac",
             ),
-            map: d.join("map.json"),
+            stale_pr: false,
         }
     }
 
@@ -593,6 +701,26 @@ mod tests {
             "after/ar-7 after/ar-9",
             "a kept failure runs again"
         );
+    }
+
+    // ar-11105: a review has no row and closes ok on a fail, so its row waits on the PR.
+    #[test]
+    fn an_after_on_a_review_goes_back_as_the_gate_of_the_pr_until_it_merges() {
+        let s = Scratch::new("pg-review");
+        let w = world(&s);
+        item(&w, "running", "live", "tags: validate\nreview_pr: o/r#6\n");
+        done(&w, "v", "ok", "tags: validate\nreview_pr: o/r#7\n");
+        let g = |own: &str| {
+            let mut p = pending("x", "live v", "", "", "hold");
+            p.own_pr_set = own;
+            pending_gates(&w, &p)
+        };
+        assert_eq!(g("").unwrap(), "pr/o/r/6 pr/o/r/7");
+        assert_eq!(g("o/r#7").unwrap(), "pr/o/r/6", "never on its own PR");
+        write(&w.pr_cache.join("o_r_7"), "CLOSED\n");
+        assert_eq!(g("").unwrap(), "pr/o/r/6 pr/o/r/7", "the board settles it");
+        write(&w.pr_cache.join("o_r_7"), "MERGED\n");
+        assert_eq!(g("").unwrap(), "pr/o/r/6");
     }
 
     #[test]
@@ -667,22 +795,53 @@ mod tests {
         let w = world(&s);
         item(&w, "queued", "a", "");
         done(&w, "b", "ok", "");
-        assert!(check_after(&w.dir, "a b", "x").is_ok());
+        assert!(check_after(&w.dir, "", "a b", "x").is_ok());
         assert_eq!(
-            check_after(&w.dir, "a x", "x").unwrap_err(),
+            check_after(&w.dir, "", "a x", "x").unwrap_err(),
             "--after x: an item cannot wait on itself"
         );
         assert_eq!(
-            check_after(&w.dir, "a zz", "x").unwrap_err(),
+            check_after(&w.dir, "", "a zz", "x").unwrap_err(),
             "--after zz: no item has that slug"
         );
-        assert!(check_after(&w.dir, "", "").is_ok());
+        assert!(check_after(&w.dir, "", "", "").is_ok());
         done(&w, "blank", "", "");
         assert_eq!(
-            check_after(&w.dir, "blank", "x").unwrap_err(),
+            check_after(&w.dir, "", "blank", "x").unwrap_err(),
             "--after blank: no item has that slug",
             "a done file with no status is no item"
         );
+    }
+
+    #[test]
+    fn check_after_refuses_a_cycle_through_other_items() {
+        let s = Scratch::new("check-after-cycle");
+        let w = world(&s);
+        // The what-coudl-we-cut-tidy-fairy shape: p12 -> p11, p13 -> p12, p14 -> p13, and p11 set after p14.
+        item(&w, "queued", "p11", "after: p10\n");
+        item(&w, "queued", "p12", "after: p11\n");
+        item(&w, "running", "p13", "after: p12\n");
+        item(&w, "queued", "p14", "after: p13\n");
+        done(&w, "p10", "ok", "");
+        assert_eq!(
+            check_after(&w.dir, "", "p14", "p11").unwrap_err(),
+            "--after p14: p11 would wait in a cycle (p11 -> p14 -> p13 -> p12 -> p11), so none of them would ever start"
+        );
+        assert!(
+            check_after(&w.dir, "", "p10", "p11").is_ok(),
+            "a finished item waits on nothing"
+        );
+        assert!(
+            check_after(&w.dir, "", "p11", "p14").is_ok(),
+            "the chain's own direction is no cycle"
+        );
+        // A diamond reaches p11 twice and is not a cycle.
+        item(&w, "queued", "d1", "after: p11\n");
+        item(&w, "queued", "d2", "after: p11 d1\n");
+        assert!(check_after(&w.dir, "", "d2", "new").is_ok());
+        // add_gates refuses it the same way.
+        let e = add_gates(&w, "p11", "p14", "", "", "").unwrap_err();
+        assert!(e.contains("would wait in a cycle"), "{e}");
     }
 
     #[test]
@@ -690,16 +849,30 @@ mod tests {
         let s = Scratch::new("add-gates");
         let w = world(&s);
         item(&w, "running", "a", "");
-        let g = add_gates(&w, "x", "a", "", "").unwrap();
+        let g = add_gates(&w, "x", "a", "", "", "").unwrap();
         assert_eq!((g.items.as_str(), g.rows.as_str()), ("a", ""));
         assert!(g.hold.starts_with("after a"), "{}", g.hold);
-        let e = add_gates(&w, "x", "zz", "", "").unwrap_err();
+        let e = add_gates(&w, "x", "zz", "", "", "").unwrap_err();
         assert_eq!(e, "--after zz: no item has that slug");
-        let g = add_gates(&w, "x", "a ar-9", "", "ar-9 ar-10").unwrap();
+        let g = add_gates(&w, "x", "a ar-9", "", "ar-9 ar-10", "").unwrap();
         assert_eq!(
             (g.items.as_str(), g.rows.as_str()),
             ("a", "ar-9"),
             "a row just filed is open"
+        );
+        done(&w, "ar-9", "cancelled", "");
+        let g = add_gates(&w, "x", "ar-9", "", "ar-9", "").unwrap();
+        assert_eq!(
+            (g.items.as_str(), g.rows.as_str()),
+            ("", "ar-9"),
+            "a row just filed is its gate though a cancelled item returned to it has its id"
+        );
+        item(&w, "running", "ar-10", "");
+        let g = add_gates(&w, "x", "ar-10", "", "ar-9 ar-10", "").unwrap();
+        assert_eq!(
+            (g.items.as_str(), g.rows.as_str()),
+            ("ar-10", ""),
+            "a live item kept under the row's id is still the gate"
         );
     }
 
@@ -721,12 +894,20 @@ mod tests {
         let s = Scratch::new("start-gate");
         let w = world(&s);
         item(&w, "running", "a", "");
-        let e = start_gate(&w, "x", "a", "", "start", "clear it first", "").unwrap_err();
+        let e = start_gate(Eval::new(&w), "x", "a", "", "start", "clear it first", "").unwrap_err();
         assert!(
             e.starts_with("x waits on ") && e.ends_with(", so it cannot start: clear it first"),
             "{e}"
         );
-        assert!(start_gate(&w, "x", "", "", "start", "f", "").is_ok());
+        assert!(start_gate(Eval::new(&w), "x", "", "", "start", "f", "").is_ok());
+        // A review whose PR has not merged holds a start by hand, but not of that PR's own work.
+        done(&w, "v", "ok", "tags: validate\nreview_pr: o/r#7\n");
+        let of = |prs: &str| {
+            let e = Eval::new(&w).owning(prs);
+            start_gate(e, "x", "v", "", "start", "f", "")
+        };
+        assert!(of("").unwrap_err().contains("pr:o/r#7 not merged"));
+        assert!(of("o/r#7").is_ok());
         assert_eq!(
             waits_turn("x", "normal").unwrap(),
             "agent-queue: x is normal priority, so a dispatch pass starts it in its turn"
@@ -750,7 +931,8 @@ mod tests {
         );
         assert_eq!(
             h,
-            "notes ptask ar --owner agent tag --add after/x --add at/0900 ar-3"
+            "notes ptask ar --owner agent tag --add after/x --add at/0900 ar-3 \
+             && notes ptask ar --owner agent wait ar-3"
         );
         let (h, _) = gate_row("ar:ar-3", "work", "human", &["a/b".into()]);
         assert_eq!(h, "notes --profile work ptask ar  tag --add a/b ar-3");

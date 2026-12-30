@@ -64,6 +64,8 @@ enum Wait {
     /// Only a `build` line of the conf yields this, and `open_job` turns it into a `Jobs` job
     /// with `build` set: time_use counts a build as `jobs`, so this is never a `secs` index.
     Build,
+    /// A `poll` line of the conf, a pattern's kind only: `job_wait` yields `Gate` for it.
+    Poll,
 }
 
 /// A tool call still running. Holds what it counts as, never its command, which can hold a secret.
@@ -79,7 +81,7 @@ struct Job {
 }
 
 /// Where a command starts: the string's start, or after one of these (`$(` ends in `(`).
-const COMMAND_STARTS: [char; 6] = [';', '&', '|', '(', '\n', '`'];
+pub(super) const COMMAND_STARTS: [char; 6] = [';', '&', '|', '(', '\n', '`'];
 
 /// Wrappers that run the command after them, past their `-` options (`-n N` takes its value when N is a number).
 const WRAPPERS: [&str; 14] = [
@@ -94,7 +96,7 @@ const WRAPPERS_WITH_ARG: [&str; 2] = ["timeout", "flock"];
 /// Shell keywords a command can follow.
 const KEYWORDS: [&str; 7] = ["if", "while", "until", "do", "then", "else", "!"];
 
-/// `<gate|test|build> <text>` lines. The first line whose text `runs` in a command wins.
+/// `<gate|test|build|poll> <text>` lines. The first line whose text `runs` in a command wins.
 fn job_patterns(conf: &str) -> Vec<(Wait, &str)> {
     conf.lines()
         .filter_map(|l| {
@@ -103,22 +105,42 @@ fn job_patterns(conf: &str) -> Vec<(Wait, &str)> {
                 "gate" => Some((Wait::Gate, text.trim())),
                 "test" => Some((Wait::Test, text.trim())),
                 "build" => Some((Wait::Build, text.trim())),
+                "poll" => Some((Wait::Poll, text.trim())),
                 _ => None,
             }
         })
         .collect()
 }
 
-/// What `command` counts as: the first line of `patterns` whose text `runs` in it, else `jobs`.
+/// Every word of `text` is in `command`, in any order.
+fn has_words(command: &str, text: &str) -> bool {
+    text.split_whitespace().all(|word| command.contains(word))
+}
+
+/// What `command` counts as: the first line of `patterns` whose text `runs` in it, else `gate`
+/// for a loop that sleeps and holds a `poll` line's words (a `curl` of a commit's CI status,
+/// whose URL is no command word), else `jobs`.
 fn job_wait(command: &str, patterns: &[(Wait, &str)]) -> Wait {
-    if !patterns.iter().any(|(_, text)| command.contains(text)) {
+    if !patterns.iter().any(|(_, text)| has_words(command, text)) {
         return Wait::Jobs;
     }
-    let command = unquoted(command);
-    patterns
+    let shell = unquoted(command);
+    if let Some((wait, _)) = patterns
         .iter()
-        .find(|(_, text)| runs(&command, text))
-        .map_or(Wait::Jobs, |(wait, _)| *wait)
+        .find(|(wait, text)| *wait != Wait::Poll && runs(&shell, text))
+    {
+        return *wait;
+    }
+    // The URL may be quoted, so it is read with the quotes still in.
+    let body = heredocs_dropped(command);
+    let polls = patterns
+        .iter()
+        .any(|(wait, text)| *wait == Wait::Poll && has_words(&body, text));
+    if polls && ["for", "while", "until"].iter().any(|k| runs(&shell, k)) && runs(&shell, "sleep") {
+        Wait::Gate
+    } else {
+        Wait::Jobs
+    }
 }
 
 /// What a session-written script counts as, read by what it runs: for each command word of `command`
@@ -170,8 +192,8 @@ fn wrapper_wait(command: &str, cwd: &str, patterns: &[(Wait, &str)]) -> Wait {
 /// `WRAPPERS_WITH_ARG` with their argument and `KEYWORDS`, with any path before it, and followed by the end or a
 /// character that is neither a word character nor `.`. So a test file named in `sed -n 1p x.bats`,
 /// a `|` inside a quoted pattern or a note that names a test command is not a run.
-/// session-outcomes.sh and agent-usage-burn.py match the same way, and
-/// tests/fixtures/time-use-commands.tsv holds all three readers to it.
+/// Burn and session outcomes use Commands; tests/fixtures/time-use-commands.tsv holds them
+/// to the same command classes.
 fn runs(command: &str, text: &str) -> bool {
     command.contains(text)
         && command.split(COMMAND_STARTS).any(|segment| {
@@ -191,7 +213,7 @@ fn runs(command: &str, text: &str) -> bool {
 /// `command` without its heredoc bodies, with the text of each `sh -c '...'` on lines of its own,
 /// so its commands start there, and every other quoted string emptied to `''`, so nothing inside
 /// quotes starts one.
-fn unquoted(command: &str) -> String {
+pub(super) fn unquoted(command: &str) -> String {
     let unwrapped = shell_texts_as_lines(&heredocs_dropped(command));
     let s = unwrapped.as_str();
     let mut out = String::with_capacity(s.len());
@@ -361,7 +383,7 @@ fn next_word(s: &str) -> (&str, &str) {
 }
 
 /// `rest` past its first word when that word runs the command after it, else None.
-fn past_wrapper(rest: &str) -> Option<&str> {
+pub(super) fn past_wrapper(rest: &str) -> Option<&str> {
     let (word, mut after) = next_word(rest);
     let assignment = word
         .find('=')
@@ -397,7 +419,65 @@ fn past_wrapper(rest: &str) -> Option<&str> {
 
 /// With no config every job counts as `jobs`, which is still true.
 fn time_use_conf() -> String {
-    fs::read_to_string(crate::session::home().join(TIME_USE_CONF)).unwrap_or_default()
+    fs::read_to_string(time_use_conf_path()).unwrap_or_default()
+}
+
+/// The conf the classes are read from: `TIME_USE_CONF`, else the deployed one.
+fn time_use_conf_path() -> std::path::PathBuf {
+    match std::env::var_os("TIME_USE_CONF").filter(|p| !p.is_empty()) {
+        Some(p) => p.into(),
+        None => crate::session::home().join(TIME_USE_CONF),
+    }
+}
+
+/// What a shell command counts as by `time-use.conf`, for a reader that counts a session's test
+/// runs and CI polls (fleet's session outcomes).
+pub struct Commands {
+    conf: String,
+    from: String,
+}
+
+impl Commands {
+    /// The classes of `TIME_USE_CONF`, else the deployed conf; one that cannot be read has none.
+    pub fn load() -> Commands {
+        Commands {
+            conf: time_use_conf(),
+            from: time_use_conf_path().display().to_string(),
+        }
+    }
+
+    pub fn of(conf: &str) -> Commands {
+        Commands {
+            conf: conf.to_string(),
+            from: String::new(),
+        }
+    }
+
+    /// Why nothing can be classed: the conf has no gate, test or build line. None when it has one.
+    pub fn missing(&self) -> Option<String> {
+        job_patterns(&self.conf).is_empty().then(|| {
+            format!(
+                "no gate or test line in {}; every command counts as jobs",
+                self.from
+            )
+        })
+    }
+
+    /// `gate`, `test`, `build` or `jobs`: the command's own class, or with a `cwd` the strongest
+    /// class of the scripts it runs when it names no line itself (`wrapper_wait`).
+    pub fn class(&self, command: &str, cwd: Option<&str>) -> &'static str {
+        let patterns = job_patterns(&self.conf);
+        let wait = match (job_wait(command, &patterns), cwd) {
+            (Wait::Jobs, Some(cwd)) => wrapper_wait(command, cwd, &patterns),
+            (wait, _) => wait,
+        };
+        match wait {
+            Wait::Gate => "gate",
+            Wait::Test => "test",
+            Wait::Build => "build",
+            _ => "jobs",
+        }
+    }
 }
 
 pub fn time_use_at(path: &Path) -> TimeUse {
@@ -1210,6 +1290,11 @@ mod tests {
                 want,
                 "{command:?}"
             );
+            assert_eq!(
+                Commands::of(conf).class(&command, None),
+                want,
+                "{command:?}"
+            );
             n += 1;
         }
         assert!(n >= 30, "{n} cases");
@@ -1298,7 +1383,7 @@ mod tests {
         assert_eq!(
             patterns.len(),
             rows,
-            "a line in time-use.conf is not `gate <text>` or `test <text>`"
+            "a line in time-use.conf is not `gate`, `test`, `build` or `poll` <text>"
         );
         let kind = |command: &str| {
             patterns

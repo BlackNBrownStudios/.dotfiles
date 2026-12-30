@@ -3,11 +3,11 @@
 #
 #   agent-agy run --log FILE -- CMD...
 #
-# CMD is the jailed agy line gateway_launch builds (env -i ... srt --settings F -- agy
+# CMD is the jailed agy line fleet-dispatch gateway.rs builds (env -i ... srt --settings F -- agy
 # --output-format stream-json ... -p BRIEF). agent-agy runs outside that jail, so FILE stays masked
 # from the run. FILE gets a start line, agy's stdout as written, each stderr line as
 # {"event":"stderr","text"} (agy names a quota or provider fault only there) and an exit line with
-# the status; agy-result.jq reads it for why the run ended, so_agy_rows for what it did. The pane
+# the status; agy-result.jq reads it for why the run ended, session outcomes (fleet src/session_outcomes/headless/agy.rs) for what it did. The pane
 # shows a readable trace. Exit status is CMD's.
 set -uo pipefail
 
@@ -25,6 +25,14 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$log" ] && [ $# -gt 0 ] || { usage >&2; exit 2; }
 mkdir -p "$(dirname "$log")" || exit 1
+# The jail's TMPDIR (CMD's absolute TMPDIR=, gateway.rs Jail) is pruned of finished runs' entries first: a
+# dispatched run never passes agentctl-run's harness_sandbox, so nothing else empties it (ar-12060). A CMD
+# that sets none, a hand run, prunes nothing.
+# shellcheck source=../src/agent-run/harnesses/agy.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/agent-run/harnesses/agy.sh" || exit 1
+for a in "$@"; do
+  case $a in TMPDIR=/*) agy_tmp_prune "${a#TMPDIR=}"; break ;; esac
+done
 
 # show -- stdin: agy's stream; stdout: one readable line per step that says something.
 show() {
@@ -49,3 +57,4 @@ rm -f "$err"
 # bounded: a number, flag or timestamp; an epoch second or a count
 jq -cn --argjson rc "$rc" --argjson at "$(date +%s)" '{event: "exit", rc: $rc, at: $at}' >> "$log"
 exit "$rc"
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

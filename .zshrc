@@ -38,6 +38,9 @@ plugins=(
 # Load Oh My Zsh. This must come before any keybindings.
 source $ZSH/oh-my-zsh.sh
 
+# kblab's completion is generated from its tree (docs/cli.md).
+(( $+commands[kblab] )) && source <(kblab completion zsh)
+
 # --- History Settings ---
 # Configure how Zsh handles command history.
 HISTSIZE=5000

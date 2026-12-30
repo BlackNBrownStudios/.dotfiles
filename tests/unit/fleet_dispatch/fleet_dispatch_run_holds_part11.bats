@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run_holds.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 160 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_run_holds.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_holds'
 
@@ -34,9 +33,9 @@ load 'fleet_dispatch_run_holds'
 @test "a pass a gate holds still judges the new rows, and starts nothing" {
   game_ready
   row game human 'add a new map' "- [ ] add a new map $T"
-  stub fleet-assess '[ "$1" = --github ] && echo "github: 10/5000 REST calls left, resets 13:00, LOW"; exit 0'
+  echo '99.00 99.00 99.00 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'LOW'
+  assert_output --partial 'load 99.00'
   assert_called 'judge called'
   assert_not_called 'wt new'
 }

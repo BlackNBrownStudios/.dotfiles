@@ -1,4 +1,4 @@
-//! The queue item verbs the Flow tab offers on a row, by its state (flow.json `actions`): an
+//! The queue item verbs the Flow tab offers on a row, by its state (pipeline `actions`): an
 //! item back to its board row, cancelled, back to queued from review, reopened after a failed
 //! close, wired to the board row it works, and a hold on the repo its PR is in. `item-place` is
 //! no button: a queued row's drag in the shared table posts it (ar-8246).
@@ -24,20 +24,12 @@ const AQ: &str = "agent-queue";
 const ON_ITEM_WHY: &[Param] = &[NAME, WHY];
 
 /// The queued item a dropped row goes after: its slug.
-const AFTER: Param = Param {
-    name: "after",
-    kind: Kind::Word,
-    required: false,
-};
+const AFTER: Param = opt("after", Kind::Word);
 /// `1` when the row was dropped above every other row.
-const FIRST: Param = Param {
-    name: "first",
-    kind: Kind::Flag,
-    required: false,
-};
+const FIRST: Param = opt("first", Kind::Flag);
 
 /// The human's place in the queue: a queued row dragged between two rows of the table. agent-queue
-/// owns the order (its `place` writes `pos:`, ORDER reads it), so the row only names the slug it
+/// owns the order (its `place` writes `pos:`, the order reads it), so the row only names the slug it
 /// goes after, or `first`. A drag is the human's own move and puts back by another drag, so no confirm.
 fn item_place() -> Def {
     Def {
@@ -66,13 +58,15 @@ fn item_place() -> Def {
 /// pane input makes, so it reads it now. Only one unparked session that is not `waiting` is typed:
 /// a pane at a plan, permission or question dialog would take the line as its answer, and two
 /// panes that both list the item leave no telling which one runs it. A comment is additive and
-/// reversible by another comment, so no confirm. The author is `human`: a script's `--by` is
-/// required, and the hub and agent-web run with no session of their own.
+/// reversible by another comment, so no confirm. The author is `human` when no session asks: a
+/// script's `--by` is required, and the hub and agent-web run with no session of their own. A
+/// session's comment (`kblab item comment`) takes no `--by`: agent-queue records the session, and
+/// nothing is typed into a pane, where it would arrive as a user turn, as the human's words do.
 fn item_comment() -> Def {
     Def {
         name: "item-comment",
         label: "Comment",
-        describe: "leave a comment on this item: its next run reads it, and a running item's session is typed it now",
+        describe: "leave a comment on this item: its next run reads it, and the human's is typed into a running item's session now",
         danger: false,
         confirm: Confirm::No,
         on: Record::Item,
@@ -82,6 +76,9 @@ fn item_comment() -> Def {
         cli: &["agent-queue comment"],
         build: Build::Do(|_, a, ctx| {
             let (slug, text) = (&a["target"], &a["text"]);
+            if ctx.runner.as_session() {
+                return Ok(vec![cmd(&[AQ, "comment", slug, "--", text])]);
+            }
             let mut steps = vec![cmd(&[AQ, "comment", slug, "--by", "human", "--", text])];
             // A failed read only drops the send: the record above stands on agent-queue alone.
             let running = crate::queue::show(ctx.runner, slug)
@@ -136,8 +133,8 @@ fn item_cancel() -> Def {
         noun: "item",
         verb: "cancel",
         params: ON_NAME,
-        cli: &["agent-queue cancel"],
-        build: Build::Do(|_, a, _| Ok(vec![cmd(&[AQ, "cancel", &a["target"]])])),
+        cli: &["agent-queue drop"],
+        build: Build::Do(|_, a, _| Ok(vec![cmd(&[AQ, "drop", &a["target"]])])),
     }
 }
 
@@ -190,17 +187,13 @@ fn item_reopen() -> Def {
 }
 
 /// The board row an item is wired to: `<board>:<row id>`, as agent-queue's `row:` names it.
-const ROW: Param = Param {
-    name: "row",
-    kind: Kind::Target,
-    required: true,
-};
+const ROW: Param = req("row", Kind::Target);
 
 /// Whether `v` names a board row as `agent-queue link` takes it: a project word, a colon, a row
 /// id (`notes-cockpit:nc-160`). Checked here so a refusal names the form, not agent-queue's usage.
 fn is_board_row(v: &str) -> bool {
     v.split_once(':')
-        .is_some_and(|(board, id)| sa::is_word(board) && crate::tasks::is_row_id(id))
+        .is_some_and(|(board, id)| crate::projects::safe_name(board) && crate::tasks::is_row_id(id))
 }
 
 /// An item with no board row wired to the row that is its task (nc-160): agent-queue's `link`
@@ -266,7 +259,7 @@ fn hold_repo() -> Def {
             let req = HoldReq {
                 resource,
                 hours: Some(hours),
-                reason_text: a.get("reason").cloned().unwrap_or_default(),
+                reason_text: arg(a, "reason"),
                 scope: repo.to_string(),
             };
             Ok(vec![Step {

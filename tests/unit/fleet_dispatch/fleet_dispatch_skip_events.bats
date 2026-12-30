@@ -3,7 +3,6 @@
 # "gate=<id>[ judge_call=<hex>]" with <id> from the closed list (.config/fleet-dispatch/gates.tsv), written when the
 # gate changes and not on every pass (plan i-want-the-cleaneast-flickering-wave P2).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 63 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -20,15 +19,15 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
     grep -hE '(item|head)_skip ' "$L"/*.sh | grep -oE 'echo [a-z-]+' | cut -d' ' -f2
     grep -hoE 'item_skip "[^"]*" [a-z-]+' "$L"/*.sh | awk '{ print $NF }'
     grep -hoE 'head_skip [a-z-]+' "$L"/*.sh | awk '{ print $NF }'
-    sed -n '/^gate_id() {/,/^}/p' "$L/pace.sh" | grep -oE 'echo [a-z-]+' | cut -d' ' -f2
-    sed -n "/^ROW_GATE_JQ=/,/;'\$/p" "$L/status.sh" | grep -oE '(: |then )"[a-z-]+"' | grep -oE '"[a-z-]+"' | tr -d '"'
+    sed -n '/^pub fn gate_id/,/^}/p' .local/src/fleet/src/dispatch/pace.rs | grep -oE '"[a-z-]+"' | tr -d '"'
+    sed -n '/^fn state_gate/,/^}/p' .local/src/fleet/src/dispatch/rowstate.rs | grep -oE '=> "[a-z-]+"' | grep -oE '"[a-z-]+"' | tr -d '"'
   } | sort -u)
   # NEGATIVE CONTROL: the extraction finds ids from each source, so an empty match cannot pass.
   for id in judge unlisted hold room units usage hidden state; do grep -qx "$id" <<<"$ids" || fail "no $id found in the source"; done
   while read -r id; do
     awk -F'\t' -v g="$id" '!/^#/ && $1 == g { f = 1 } END { exit !f }' "$DISPATCH_GATES" || fail "gate id $id is not in $DISPATCH_GATES"
   done <<<"$ids"
-  run skip_event game "a row" --id gm-1 not-a-gate
+  run skip_event game "an item" --item mine not-a-gate
   assert_failure
   assert_output --partial 'gate not-a-gate is not in'
   [ -z "$(skipped)" ] || fail "an unknown gate wrote an event: $(skipped)"
@@ -55,7 +54,6 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
 }
 
 @test "a gated row writes one skipped event across passes; a judge skip names its judge_call and never its reason" {
-  kpi_bar 99
   export DISPATCH_OFF_PROJECTS=arc
   project game beta "$SANDBOX/repos/game"
   project arc beta "$SANDBOX/repos/arc"

@@ -23,6 +23,11 @@ use crate::session_actions::Runner;
 use crate::table::Val;
 use crate::tasks::Feed;
 use crate::vocab::Level;
+use agent_core::board_count::{BoardCount, Entry};
+/// The row-throughput arithmetic (net rate, days at a rate, pace, the row forecast) is
+/// fleet-bench's; every reader here and in hub-tui calls it through this path.
+pub use fleet_tools::bench::throughput;
+use throughput::{days_at, net_rate};
 
 mod switches;
 use switches::switch_value_ok;
@@ -122,12 +127,8 @@ pub struct Stats {
     pub intake: String,
     /// `off` while the page carries `#inbox/off` (inbox-triage leaves its inbox), else `on`.
     pub inbox: String,
-    /// `off` while the page carries `#dispatch/off` (dispatch starts none of its rows), `core`
-    /// while it carries `#dispatch/core` (only its core rows start), `backfill` while it carries
-    /// `#dispatch/backfill` (taken once no other board has a row), else `on`.
+    /// `off` while the page carries `#dispatch/off` (dispatch starts none of its rows), else `on`.
     pub dispatch: String,
-    /// The percent of `#dispatch/share/<percent>`: the most of the starts dispatch gives it.
-    pub share: Option<u32>,
     /// When the focus ends (`YYYY-MM-DD HH:MM`), while `prio` is focus; past it notes reads empty.
     pub focus_until: Option<String>,
     pub version: Option<String>,
@@ -292,14 +293,13 @@ pub fn note_line(c: &Card, w: usize) -> String {
 }
 
 /// `notes projects --prio <name> --profile <profile> --set <value> [--hours H]`: the one
-/// writer. `hours` is how long a focus lasts; `None` takes notes' default.
-pub fn set_prio(
-    runner: &dyn Runner,
+/// argv builder. `hours` is how long a focus lasts; `None` takes notes' default.
+pub(crate) fn prio_argv(
     profile: &str,
     name: &str,
     value: &str,
     hours: Option<u32>,
-) -> Result<String, String> {
+) -> Result<Vec<String>, String> {
     if !safe_name(profile)
         || !safe_name(name)
         || !["focus", "normal"].contains(&value)
@@ -307,10 +307,37 @@ pub fn set_prio(
     {
         return Err(format!("refusing prio {value} for {profile}/{name}"));
     }
-    let mut argv: Vec<String> = [
+    let mut argv = set_argv("prio", profile, name, value);
+    if let Some(h) = hours {
+        argv.extend(["--hours".into(), h.to_string()]);
+    }
+    Ok(argv)
+}
+
+/// `notes projects --<field> <name> --profile <profile> --set <value>`: the one writer of a
+/// project's switches (`SWITCHES`), each a tag on its page. A paused intake takes no new agent row
+/// but the person's own words; `inbox off` leaves its inbox lines waiting; `dispatch off` starts
+/// none of its rows.
+pub(crate) fn switch_argv(
+    profile: &str,
+    name: &str,
+    field: &str,
+    value: &str,
+) -> Result<Vec<String>, String> {
+    if !safe_name(profile) || !safe_name(name) || !switch_value_ok(field, value) {
+        return Err(format!("refusing {field} {value} for {profile}/{name}"));
+    }
+    Ok(set_argv(field, profile, name, value))
+}
+
+/// `notes projects --<flag> <name> --profile <profile> --set <value>`, the shape of every project
+/// page write; its caller has checked each word.
+fn set_argv(flag: &str, profile: &str, name: &str, value: &str) -> Vec<String> {
+    let flag = format!("--{flag}");
+    [
         "notes",
         "projects",
-        "--prio",
+        &flag,
         name,
         "--profile",
         profile,
@@ -318,41 +345,7 @@ pub fn set_prio(
         value,
     ]
     .map(String::from)
-    .to_vec();
-    if let Some(h) = hours {
-        argv.extend(["--hours".into(), h.to_string()]);
-    }
-    runner.run(&argv)
-}
-
-/// `notes projects --<field> <name> --profile <profile> --set <value>`: the one writer of a
-/// project's switches (`SWITCHES`), each a tag on its page. A paused intake takes no new agent row
-/// but the person's own words; `inbox off` leaves its inbox lines waiting; `dispatch off` starts
-/// none of its rows, `dispatch core` only its core rows, `dispatch backfill` only once no other
-/// board has a row that qualifies; a `share` caps its part of the starts.
-pub fn set_switch(
-    runner: &dyn Runner,
-    profile: &str,
-    name: &str,
-    field: &str,
-    value: &str,
-) -> Result<String, String> {
-    if !safe_name(profile) || !safe_name(name) || !switch_value_ok(field, value) {
-        return Err(format!("refusing {field} {value} for {profile}/{name}"));
-    }
-    runner.run(
-        &[
-            "notes",
-            "projects",
-            &format!("--{field}"),
-            name,
-            "--profile",
-            profile,
-            "--set",
-            value,
-        ]
-        .map(String::from),
-    )
+    .to_vec()
 }
 
 pub fn stats(runner: &dyn Runner) -> Result<Vec<Stats>, String> {
@@ -383,13 +376,11 @@ pub fn machine_profile(runner: &dyn Runner) -> String {
 }
 
 /// The projects a task may be queued for, through the registry: a `paths` value agent-queue
-/// takes as `--project` (`queue::is_slug`), less the work projects a machine on profile
+/// takes as `--project` (`safe_name`), less the work projects a machine on profile
 /// `machine` does not list, and less `drafts` ([`draft_names`]).
 pub fn queueable(reg: &project_map::Registry, machine: &str, drafts: &[String]) -> Vec<String> {
     let mut names = reg.path_projects();
-    names.retain(|p| {
-        crate::queue::is_slug(p) && reg.project_visible(p, machine) && !drafts.contains(p)
-    });
+    names.retain(|p| safe_name(p) && reg.project_visible(p, machine) && !drafts.contains(p));
     names
 }
 
@@ -457,9 +448,12 @@ pub struct Card {
     /// Rows tagged `#urgent` or `#high` among the ones `progress.open` counts.
     pub hot: usize,
     pub running: Vec<Running>,
-    /// Queued items held on an ask (an `ask:<id>` tag), the human's answer due.
+    /// Queued items held on an ask, the human's answer due.
     pub waiting: usize,
-    /// Every other queued item; each can start, since work with a gate is a board row.
+    /// Queued items anything else holds: a date, another item, a hold (`Item::held_by`). Nobody
+    /// works or owes them now, so they put no project in flight.
+    pub held: usize,
+    /// Every other queued item; each can start.
     pub queued: usize,
     /// Queue items closed since local midnight, shipped and checks (`queue::done_today`).
     pub today: crate::queue::DoneToday,
@@ -561,6 +555,18 @@ impl Card {
         }
     }
 
+    /// One queued item into its part: waiting on an ask, held on anything else, or up next.
+    fn count_queued(&mut self, i: &Item, now: chrono::DateTime<chrono::Utc>) {
+        match i.waits_on() {
+            Some(Wait::Ask) => self.waiting += 1,
+            Some(_) => self.held += 1,
+            None => {
+                self.queued += 1;
+                self.oldest_ready_min = self.oldest_ready_min.max(i.ready_min(now));
+            }
+        }
+    }
+
     pub fn in_flight(&self) -> bool {
         !self.running.is_empty() || self.waiting > 0
     }
@@ -569,13 +575,6 @@ impl Card {
     /// are amber on.
     pub fn growing(&self) -> bool {
         self.board_7d.is_some_and(|b| b.growing())
-    }
-
-    /// Rows closed per week: the open version's rows closed in the last 28 days, over 4. Rounded
-    /// here to the one decimal a surface prints: quarters are ties, and Rust and JS break them
-    /// apart, so a surface formatting the raw value would read differently from the next.
-    pub fn pace(&self) -> f64 {
-        (f64::from(self.progress.closed_28d) * 2.5).round() / 10.0
     }
 }
 
@@ -624,7 +623,7 @@ impl crate::table::Row for Card {
                 .as_ref()
                 .and_then(|w| w.days_left)
                 .map_or(Val::None, |d| Val::Num(d as f64)),
-            "pace" => Val::Num(self.pace()),
+            "pace" => Val::Num(throughput::pace(self.progress.closed_28d)),
             "run" => Val::Num(self.running.len() as f64),
             "wait" => Val::Num(self.waiting as f64),
             "queued" => Val::Num(self.queued as f64),
@@ -696,23 +695,18 @@ pub struct Projects {
     pub unlinked: Vec<Shown>,
     #[serde(deserialize_with = "crate::display::read::notes")]
     pub errors: Vec<Shown>,
-    /// The agent board's rows, `notes board --json` `totals.agent`, so the Projects strip shows
-    /// the Board its tiers line names without reading the rows. `None` when the feed failed.
-    pub board_open: Option<usize>,
-    /// The Board count every surface draws: the chain's Board node (`flow::backlog_count`), the agent
-    /// rows no item has picked up. The bar's Projects chip reads this, never `board_open`, which
-    /// also holds the rows a session runs and the ones queued. None when the snapshot is unread.
-    pub board_backlog: Option<usize>,
-    /// `board_open` split into what a session runs now (`board_running`, `run:` in the row's
-    /// marker), what holds a queue item no session has started (`board_queued`) and the open
-    /// rows still waiting (`board_waiting`), so the three add up to `board_open`; and
-    /// `board_epics`, every project's open feature epics, which the board does not count. None
-    /// when the feed failed.
-    pub board_running: Option<usize>,
-    pub board_queued: Option<usize>,
-    pub board_waiting: Option<usize>,
+    /// The agent board's one count (the feed's `Totals::board`): its open rows, started or not,
+    /// and those not started by ready, blocked and scheduled. Every surface draws this one, the
+    /// chain's Board node and the bar's Projects chip among them. None when the feed failed.
+    #[serde(default)]
+    pub board: Option<BoardCount>,
+    /// Each row not started with its group, which the machines dispatch does not run on read back
+    /// (`tasks::groups`).
+    #[serde(default)]
+    pub board_rows: Vec<Entry>,
+    /// Every project's open feature epics, which the board does not count. None when the feed failed.
     pub board_epics: Option<usize>,
-    /// The human sheets' open rows (the feed's `totals.human`), beside `board_open`; and both
+    /// The human sheets' open rows (the feed's `totals.human`), beside `board`; and both
     /// per profile (org). None and empty when the feed failed.
     pub board_human: Option<usize>,
     pub board_profiles: Vec<crate::tasks::ProfileTotal>,
@@ -722,28 +716,13 @@ pub struct Projects {
 }
 
 impl Projects {
-    /// The Board count from fleet-bench's snapshot, the one `flow::backlog_count` the chain's Board
-    /// node draws. None when the snapshot is unread.
-    pub fn set_backlog(&mut self, p: Option<&crate::pipeline::Pipeline>) {
-        self.board_backlog = crate::flow::backlog_count(p).and_then(|n| usize::try_from(n).ok());
-    }
-
-    /// The agent board's figures from the feed's `totals`: `board_open` is `agent`, split into
-    /// the rows a session runs, the doing rows no session has started and the open rows still
-    /// waiting, which add up to it; `board_epics` is every project's open feature epics, which
-    /// the board never counts. All `None` when the feed failed.
-    pub fn set_board(&mut self, totals: Option<crate::tasks::Totals>) {
-        self.board_human = totals.as_ref().map(|t| t.human);
-        self.board_profiles = totals
-            .as_ref()
-            .map(|t| t.profiles.clone())
-            .unwrap_or_default();
-        let totals = totals.as_ref();
-        self.board_open = totals.map(|t| t.agent);
-        self.board_running = totals.map(|t| t.agent_running);
-        self.board_queued = totals.map(|t| t.agent_queued);
-        self.board_waiting =
-            totals.map(|t| t.agent.saturating_sub(t.agent_running + t.agent_queued));
+    /// The board's figures from the feed. All `None` when it failed or has no `totals`.
+    pub fn set_board(&mut self, feed: Option<&crate::tasks::Feed>) {
+        let totals = feed.and_then(|f| f.totals.as_ref());
+        self.board = totals.and_then(|t| t.board.clone());
+        self.board_rows = feed.map(crate::tasks::entries).unwrap_or_default();
+        self.board_human = totals.map(|t| t.human);
+        self.board_profiles = totals.map(|t| t.profiles.clone()).unwrap_or_default();
         self.board_epics = totals.map(|t| t.epic_open + t.epic_backlog);
     }
 }
@@ -797,7 +776,7 @@ pub fn state_says(c: &Card) -> String {
 
 /// Where `c`'s current release is on `today`, by the rule table in `docs/stages.md`, "Project
 /// state": the first of [`STATES`] whose rule matches. Every input is counted: the window and
-/// its due day, the net weight rate ([`net_rate`]), the target's on-time check, the newest close,
+/// its due day, the net weight rate ([`throughput::net_rate`]), the target's on-time check, the newest close,
 /// and the queue's running and waiting items.
 pub fn state(c: &Card, today: chrono::NaiveDate) -> &'static str {
     let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
@@ -1028,63 +1007,11 @@ fn net_eta(open: u32, closed_28d: u32, filed_28d: u32) -> Option<u32> {
     Some(days_at(open, net_rate(closed_28d, filed_28d)?))
 }
 
-/// The net weight rate, weight closed minus weight filed per 28 days; None at or below zero. The
-/// one arithmetic the version ETA ([`net_eta`]) and its room ([`net_room`]) apply to the target's
-/// work, and the row forecast ([`forecast`]) and the project state ([`state`]) to the project's
-/// [`Progress`], so a project filing as fast as it closes reads never on each of them.
-fn net_rate(closed_28d: u32, filed_28d: u32) -> Option<u32> {
-    closed_28d.checked_sub(filed_28d).filter(|n| *n > 0)
-}
-
 /// The weight the net rate closes in `days_left` days (none when past), less what `w` already
 /// has open, rounded down; None when the net rate is at or below zero, as [`net_eta`] reads it.
 fn net_room(w: &TargetWork, days_left: i64) -> Option<i64> {
     let net = net_rate(w.closed_weight_28d, w.filed_weight_28d)?;
     Some(i64::from(net) * days_left.max(0) / 28 - i64::from(w.open_weight))
-}
-
-/// Days to close `weight` at `rate` weight per 28 days, rounded up. `rate` is above 0.
-fn days_at(weight: u32, rate: u32) -> u32 {
-    (weight * 28).div_ceil(rate)
-}
-
-/// Put a forecast day on each open leaf row of the projects `stats` covers: the day it should
-/// close at the project's net weight rate ([`net_rate`] over its [`Progress`]), after every row
-/// ranked ahead of it, in the sheet's order (section, then rank): the weight ahead and its own,
-/// times 28, over the net rate, rounded up, in days from `today`. An epic or a row another row
-/// names in `#of/` weighs what its children weigh, so it adds nothing and gets no day. A
-/// project whose net rate is at or below zero gets no day, never a guess.
-pub fn forecast(feed: &mut Feed, stats: &[Stats], today: chrono::NaiveDate) {
-    let parents: std::collections::HashSet<String> =
-        feed.rows.iter().filter_map(|r| r.parent.clone()).collect();
-    let mut order: Vec<usize> = (0..feed.rows.len()).collect();
-    order.sort_by_key(|&i| {
-        let r = &feed.rows[i];
-        (crate::tasks::section_order(r.section_id.as_deref()), r.rank)
-    });
-    let mut ahead: HashMap<(String, String), u32> = HashMap::new();
-    for i in order {
-        let r = &mut feed.rows[i];
-        r.forecast = None;
-        let leaf = matches!(
-            r.section_id.as_deref(),
-            Some("now" | "next" | "board" | "backlog")
-        ) && r.id.as_ref().is_none_or(|id| !parents.contains(id));
-        let Some(project) = r.project.clone().filter(|_| leaf) else {
-            continue;
-        };
-        let Some(rate) = stats
-            .iter()
-            .find(|s| s.project == project && s.profile == r.profile)
-            .and_then(|s| net_rate(s.progress.closed_weight_28d, s.progress.filed_weight_28d))
-        else {
-            continue;
-        };
-        let sum = ahead.entry((r.profile.clone(), project)).or_default();
-        *sum += r.weight.max(1);
-        let days = days_at(*sum, rate);
-        r.forecast = Some((today + chrono::Days::new(u64::from(days))).to_string());
-    }
 }
 
 /// The lab project an item belongs to, by the rules in the module doc.
@@ -1173,14 +1100,7 @@ pub fn build(
         }
         for i in q.items.iter().filter(|i| i.state == State::Queued) {
             match owner(i, &labs).and_then(|o| at(&mut cards, &o)) {
-                Some(k) if i.waits_on() == Some(Wait::Ask) => cards[k].waiting += 1,
-                Some(k) => {
-                    let c = &mut cards[k];
-                    c.queued += 1;
-                    if let Some(m) = i.ready_min(now) {
-                        c.oldest_ready_min = Some(c.oldest_ready_min.map_or(m, |o| o.max(m)));
-                    }
-                }
+                Some(k) => cards[k].count_queued(i, now),
                 None => out.unlinked.push(unlinked(&i.project, &i.title())),
             }
         }
@@ -1201,50 +1121,44 @@ pub fn build(
             .then_with(|| a.project.cmp(&b.project))
     });
     out.cards = cards;
-    out.set_board(feed.and_then(|f| f.totals.clone()));
+    out.set_board(feed);
     out
 }
 
-/// A card's one-line progress, the same words on both surfaces, every number named:
-/// `v0.0.1 window 1/84 rows, due 11-22 (4 days left), closed 103 in 7d, 239 in 28d; no target`.
-/// With no window it says `no window`, and the last cut's score when there was one. It is a
-/// sub, so it holds the sub role's cap: the last cut's line is the part cut (with a "..."), so
-/// the closed counts and the on-time verdict always show.
-pub fn summary(c: &Card) -> String {
+/// The most characters of a last cut's line `summary` keeps, so its first line fits a phone's row.
+const LAST_CUT_CHARS: usize = 24; // mechanism: the width of a phone's row, no operator choice
+
+/// A card's progress, one short line per fact, every number named: `v0.0.1 window 1/84 rows, due
+/// 11-22 (4 days left)`, `closed 103 in 7d, 239 in 28d`, and the on-time verdict. With no window
+/// the first says `no window`, and the last cut's score when there was one.
+pub fn summary(c: &Card) -> Vec<String> {
     let p = &c.progress;
-    let cap = crate::display::Role::Sub.caps().chars;
-    let mut s = c.version.clone().unwrap_or_else(|| "no version".into());
-    let tail = format!(
-        ", closed {} in 7d, {} in 28d; {}",
-        p.closed_7d,
-        p.closed_28d,
-        on_time_words(c)
-    );
-    if c.window.is_some() {
-        s += &format!(" window {}", window_words(c));
-    } else {
-        s += &format!(" {NO_WINDOW}");
-        if let Some(l) = &c.last_window {
-            let head = format!(" (last {}: ", l.version);
-            let room = cap.saturating_sub(
-                s.chars().count() + head.chars().count() + tail.chars().count() + 1,
-            );
-            // Too little room for words worth reading: leave the last cut out.
-            if room >= 12 {
-                s += &format!("{head}{})", crate::text::cap(l.line.full(), room));
-            }
+    let version = c.version.as_deref().unwrap_or("no version");
+    let window = match (&c.window, &c.last_window) {
+        (Some(_), _) => format!("window {}", window_words(c)),
+        (None, Some(l)) => {
+            let line = crate::text::cap(l.line.full(), LAST_CUT_CHARS);
+            format!("{NO_WINDOW} (last {}: {line})", l.version)
         }
-    }
-    crate::text::cap(&(s + &tail), cap)
+        (None, None) => NO_WINDOW.to_string(),
+    };
+    vec![
+        format!("{version} {window}"),
+        format!("closed {} in 7d, {} in 28d", p.closed_7d, p.closed_28d),
+        on_time_words(c),
+    ]
 }
 
-/// The card's queue in one line, at the head of `counts`: `1 running, 0 waiting, 2 queued`.
+/// The card's queue in one line, at the head of `counts`: `1 running, 0 waiting, 2 queued`, and the
+/// held ones when there are some.
 fn queue(c: &Card) -> String {
+    let held = (c.held > 0).then(|| format!(", {} held", c.held));
     format!(
-        "{} running, {} waiting, {} queued",
+        "{} running, {} waiting, {} queued{}",
         c.running.len(),
         c.waiting,
-        c.queued
+        c.queued,
+        held.unwrap_or_default()
     )
 }
 
@@ -1356,16 +1270,14 @@ fn gather_read<R: Runner + Sync>(
     move |feed| match stats {
         Ok(stats) => {
             let flows = board_flow(&crate::boards::daylog_dir());
-            let mut p = build_with_flow(
+            build_with_flow(
                 &stats,
                 feed,
                 &state,
                 Some(&queue),
                 &flows,
                 chrono::Utc::now(),
-            );
-            p.set_backlog(crate::pipeline::read().ok().flatten().as_ref());
-            p
+            )
         }
         Err(e) => Projects {
             errors: vec![crate::display::Shown::note(&e)],
@@ -1477,7 +1389,7 @@ pub fn to_json(p: &Projects) -> Value {
             j["in_flight"] = c.in_flight().into();
             j["net7d_cell"] = net_cell(c).into();
             j["growing"] = c.growing().into();
-            j["pace"] = c.pace().into();
+            j["pace"] = throughput::pace(c.progress.closed_28d).into();
             j["oldest"] = wait_word(c.oldest_ready_min).into();
             j["flight"] = serde_json::to_value(flight_line(c)).unwrap_or_default();
             j["running_areas"] = running_areas(c)

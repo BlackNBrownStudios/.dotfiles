@@ -1,6 +1,6 @@
-//! The read-only reports of claude-acct (the `store` ops allowance, fleet-line, status, textfile, room,
-//! room-source, check-usage, check-pace, check-underuse, cost, model-ids and gateway-snapshot),
-//! each as the function from usage rows to its output that `lib/report.sh`'s jq programs were. The
+//! The read-only reports of claude-acct (fleet-line, status, textfile, room, room-source,
+//! check-usage, check-pace, check-underuse, cost, model-ids and gateway-snapshot), each as the
+//! function from usage rows to its output that the bash report verbs' jq programs were. The
 //! rows are the usage model's (usage.rs); a reader of the world (the sources, Prometheus, the
 //! gateway, the files a report writes) stays with the caller, so every function here is pure but
 //! `room_source`, which asks the route probes (route.rs) its overlays.
@@ -39,13 +39,9 @@ pub(super) fn is_null(v: &Value) -> bool {
     matches!(v, Value::Null)
 }
 
-pub(super) fn strings(v: &Value) -> Vec<String> {
-    v.items().iter().map(Value::text).collect()
-}
-
 /// The reasons a row's room is refused for, none when it has none.
 pub(super) fn reasons(r: &Value) -> Vec<String> {
-    strings(r.at("room").at("reasons"))
+    json::texts(r.at("room").at("reasons"))
 }
 
 pub(super) fn room_ok(r: &Value) -> bool {
@@ -87,12 +83,12 @@ fn on_pace_word(burn: &Value, resets: &Value, now: i64) -> String {
     }
 }
 
-/// `allowance_text`: the allowance in force and where it comes from, for the fleet line: `400%
+/// A pace setting's value in force and where it comes from, for the fleet line: `400%
 /// (default)`, `300% (override)`, or `300% to Tue 22:00` for a window.
-pub fn allowance_text(src: &str, pct: &str) -> String {
+pub fn setting_text(src: &str, value: &str) -> String {
     match src.strip_prefix("window ").map(|t| t.trim().parse::<i64>()) {
-        Some(Ok(t)) => format!("{pct}% to {}", clock::local_hm(t)),
-        _ => format!("{pct}% ({src})"),
+        Some(Ok(t)) => format!("{value} to {}", clock::local_hm(t)),
+        _ => format!("{value} ({src})"),
     }
 }
 
@@ -109,9 +105,10 @@ fn earliest(rows: &[Value], key: &str) -> Option<(Value, f64)> {
 }
 
 /// The fleet line of `status` from the fleet sum (`usage::fleet`): live sessions, burn against what
-/// the windows can carry, how many sessions that is at the allowance in force, and when the first
-/// account is back on pace, at this burn and with every session stopped.
-pub fn fleet_line(fleet: &Value, now: i64, allow: &str) -> String {
+/// the windows can carry, how many Opus sessions that is, and when the first
+/// account is back on pace, at this burn and with every session stopped. `limits` is the pace
+/// settings in force, as `Env::limits` words them.
+pub fn fleet_line(fleet: &Value, now: i64, limits: &str) -> String {
     let rows = fleet.at("rows").items();
     let at = |(name, t): (Value, f64)| {
         if t <= now as f64 {
@@ -120,7 +117,7 @@ pub fn fleet_line(fleet: &Value, now: i64, allow: &str) -> String {
             format!("{} {}", name.text(), clock::local_hm(t as i64))
         }
     };
-    let mut s = fleet_burn(fleet, allow);
+    let mut s = fleet_burn(fleet, limits);
     s += &match fleet.at("runs_out") {
         Value::Null => ", lasts to the resets".to_string(),
         t => format!(
@@ -139,8 +136,8 @@ pub fn fleet_line(fleet: &Value, now: i64, allow: &str) -> String {
     s
 }
 
-/// The head of the fleet line: sessions, the burn against what the windows keep, and the allowance.
-fn fleet_burn(fleet: &Value, allow: &str) -> String {
+/// The head of the fleet line: sessions, the burn against what the windows keep, and the limits.
+fn fleet_burn(fleet: &Value, limits: &str) -> String {
     let zero = Value::Num(0.0);
     let burn = fleet.or("burn", &zero).f();
     let keeps = fleet.or("keeps", &zero).f();
@@ -163,12 +160,7 @@ fn fleet_burn(fleet: &Value, allow: &str) -> String {
     if !is_null(rate) && rate.f() > 0.0 {
         parts.push(format!("carries ~{} Opus", num((keeps / rate.f()).floor())));
     }
-    parts.push(format!("allowance {allow}"));
-    match fleet.at("spare") {
-        Value::Null => {}
-        v if v.f() > 0.0 => parts.push(format!("room for ~{} more", v.text())),
-        _ => parts.push("no room".into()),
-    }
+    parts.push(limits.into());
     s + &format!(" ({})", parts.join(", "))
 }
 
@@ -222,7 +214,7 @@ fn pct_or_dash(v: &Value) -> String {
 }
 
 /// `status`: one line per source and the fleet line.
-pub fn status_table(rows: &[Value], now: i64, over: f64, allow: &str) -> String {
+pub fn status_table(rows: &[Value], now: i64, limits: &str) -> String {
     let head: Vec<String> = STATUS_HEAD.iter().map(|s| s.to_string()).collect();
     let mut out = status_line(&head) + "\n";
     for r in rows {
@@ -279,7 +271,7 @@ pub fn status_table(rows: &[Value], now: i64, over: f64, allow: &str) -> String 
         out += &status_line(&cols);
         out += "\n";
     }
-    out += &fleet_line(&usage::fleet(rows, now, over), now, allow);
+    out += &fleet_line(&usage::fleet(rows, now), now, limits);
     out + "\n"
 }
 
@@ -319,13 +311,8 @@ fn why_of(r: &Value) -> String {
     crate::json::join_cell(r.at("room").at("why"))
 }
 
-/// The best Claude account with room, whether one is unread, and the account a refused start
-/// would fall back to with its own why and clock. `within` adds, in rank order, every other account
-/// refused while within its weekly pace (its live sessions, 5h window or max_live alone): a
-/// committed account ranks behind every paced one, so naming the closest alone hid why a mostly
-/// unused week was refused.
-/// The accounts inside their weekly pace that only a working-session or five-hour limit refuses, one clause each.
-fn within_text(claude: &[Value], closest: Option<&Value>, now: i64) -> String {
+/// The accounts inside their weekly pace that only a session or five-hour limit refuses, one clause each.
+fn within_text(claude: &[Value], closest: Option<&Value>) -> String {
     json::sort_by(
         claude
             .iter()
@@ -335,7 +322,7 @@ fn within_text(claude: &[Value], closest: Option<&Value>, now: i64) -> String {
                     && !room_ok(r)
                     && reasons(r)
                         .iter()
-                        .all(|x| ["committed", "five_hour", "max_live"].contains(&x.as_str()))
+                        .all(|x| ["five_hour", "max_live"].contains(&x.as_str()))
             })
             .cloned()
             .collect(),
@@ -343,13 +330,8 @@ fn within_text(claude: &[Value], closest: Option<&Value>, now: i64) -> String {
     )
     .iter()
     .map(|r| {
-        let clock = if r.at("room").at("reason").as_str() == Some("committed") {
-            tail(r, now)
-        } else {
-            String::new()
-        };
         format!(
-            "; {} is within its weekly pace but {}{clock}",
+            "; {} is within its weekly pace but {}",
             r.at("name").text(),
             why_of(r)
         )
@@ -357,6 +339,10 @@ fn within_text(claude: &[Value], closest: Option<&Value>, now: i64) -> String {
     .collect()
 }
 
+/// The best Claude account with room, whether one is unread, and the account a refused start
+/// would fall back to with its own why and clock. `within` adds, in rank order, every other account
+/// refused while within its weekly pace (its 5h window or max_live alone), so a mostly unused
+/// week says why it was refused.
 pub fn pick(all: &[Value], now: i64) -> Pick {
     let claude: Vec<Value> = all.iter().filter(|r| is_claude(r)).cloned().collect();
     let by_rank = |rows: Vec<Value>| json::sort_by(rows, |r| r.at("rank").clone());
@@ -364,7 +350,7 @@ pub fn pick(all: &[Value], now: i64) -> Pick {
     let known = by_rank(claude.iter().filter(|r| !unread(r)).cloned().collect());
     let (p, c) = (best.first(), known.first());
     let has_unread = claude.iter().any(unread);
-    let within = within_text(&claude, c, now);
+    let within = within_text(&claude, c);
     let (name, dir, line) = match p {
         Some(p) => {
             let unknown = Value::Str("?".into());
@@ -395,7 +381,7 @@ pub fn pick(all: &[Value], now: i64) -> Pick {
     } else if has_unread {
         "no account has room and one cannot be read".into()
     } else if closest.is_empty() {
-        "no account has room under its weekly pace and after its working sessions".into()
+        "no account has room under its weekly pace".into()
     } else {
         format!("no account has room; {closest} is the closest, {closest_why}{within}")
     };
@@ -405,15 +391,6 @@ pub fn pick(all: &[Value], now: i64) -> Pick {
         line,
         why,
         unread: has_unread,
-    }
-}
-
-/// A string value, or null for the empty string.
-fn null_if_empty(s: &str) -> Value {
-    if s.is_empty() {
-        Value::Null
-    } else {
-        Value::Str(s.to_string())
     }
 }
 
@@ -473,11 +450,11 @@ fn rows_of(all: &[Value], claude: bool, keys: &[&str]) -> Value {
 }
 
 /// `room --json`: the pick and why, every account's and source's room, and the fleet sum.
-pub fn room_json(all: &[Value], pick: &Pick, now: i64, over: f64) -> Value {
-    let fleet = usage::fleet(all, now, over);
+pub fn room_json(all: &[Value], pick: &Pick, now: i64) -> Value {
+    let fleet = usage::fleet(all, now);
     Value::obj(vec![
-        ("pick", null_if_empty(&pick.name)),
-        ("why", null_if_empty(&pick.why)),
+        ("pick", json::str_or_null(&pick.name)),
+        ("why", json::str_or_null(&pick.why)),
         ("accounts", rows_of(all, true, &ACCOUNT_KEYS)),
         ("sources", rows_of(all, false, &SOURCE_KEYS)),
         (
@@ -487,7 +464,6 @@ pub fn room_json(all: &[Value], pick: &Pick, now: i64, over: f64) -> Value {
                 ("rate", fleet.at("rate").clone()),
                 ("burn", fleet.at("burn").clone()),
                 ("working_cost", fleet.at("working_cost").clone()),
-                ("spare", fleet.at("spare").clone()),
                 ("carries", carries(&fleet)),
             ]),
         ),
@@ -607,8 +583,8 @@ pub fn check_usage(rows: &[Value]) -> (String, i32) {
 /// on pace, so it trips too; a Claude account's unread is `check usage`'s, so it is not named
 /// twice. A source `alert` leaves out is never over pace here, though an unread one still trips.
 /// No row at all is nothing read, never a quiet green.
-pub fn check_pace(rows: &[Value], now: i64, over: f64) -> (String, i32) {
-    let out = usage::fleet(rows, now, over).at("runs_out").clone();
+pub fn check_pace(rows: &[Value], now: i64) -> (String, i32) {
+    let out = usage::fleet(rows, now).at("runs_out").clone();
     let unread_src: Vec<String> = rows
         .iter()
         .filter(|r| unread(r) && !is_claude(r))
@@ -948,24 +924,24 @@ mod tests {
     }
 
     #[test]
-    fn the_allowance_names_its_source_or_its_window() {
-        assert_eq!(allowance_text("default", "400"), "400% (default)");
+    fn the_slack_names_its_source_or_its_window() {
+        assert_eq!(setting_text("default", "10 points"), "10 points (default)");
         assert_eq!(
-            allowance_text("window 1800000000", "300"),
-            format!("300% to {}", clock::local_hm(1_800_000_000))
+            setting_text("window 1800000000", "15 points"),
+            format!("15 points to {}", clock::local_hm(1_800_000_000))
         );
     }
 
     #[test]
     fn the_fleet_line_says_burn_against_what_the_windows_carry() {
         let r = rows(&format!("[{}]", ok_row("a", 1, "")));
-        let fleet = usage::fleet(&r, NOW, 4.0);
-        let line = fleet_line(&fleet, NOW, "400% (default)");
+        let fleet = usage::fleet(&r, NOW);
+        let line = fleet_line(&fleet, NOW, "slack 10 points (default)");
         assert!(
             line.starts_with("fleet: 2 live (1 working), burn 1.2/h vs "),
             "{line}"
         );
-        assert!(line.contains("allowance 400% (default)"), "{line}");
+        assert!(line.contains("slack 10 points (default)"), "{line}");
         assert!(line.contains("back on pace: not at this burn"), "{line}");
     }
 
@@ -974,7 +950,7 @@ mod tests {
         let mut a = v(&ok_row("a", 1, ""));
         a.put("on_pace_burn", Value::Num(NOW as f64 - 1.0));
         a.put("on_pace_idle", Value::Num(NOW as f64 + 600.0));
-        let mut fleet = usage::fleet(&[a], NOW, 4.0);
+        let mut fleet = usage::fleet(&[a], NOW);
         fleet.put(
             "unread",
             v(&format!(
@@ -998,7 +974,7 @@ mod tests {
         let mut bad = v(&ok_row("b", 2, ""));
         bad.put("state", Value::Str("unread".into()));
         let r = vec![v(&ok_row("a", 1, "")), bad];
-        let t = status_table(&r, NOW, 4.0, "x");
+        let t = status_table(&r, NOW, "x");
         let lines: Vec<&str> = t.lines().collect();
         assert_eq!(
             lines[0],
@@ -1026,7 +1002,7 @@ mod tests {
         r.put("kind", Value::Str("litellm-key".into()));
         r.put("usd_used", Value::Num(1.2345));
         r.put("usd_max", Value::Num(5.5));
-        let t = status_table(&[r], NOW, 4.0, "x");
+        let t = status_table(&[r], NOW, "x");
         assert!(
             t.lines()
                 .nth(1)
@@ -1041,7 +1017,7 @@ mod tests {
         let mut a = v(&ok_row("a", 1, ""));
         a.put("email", Value::Str("a\"b\\c@x".into()));
         a.put("parent", Value::Str("p".into()));
-        let fleet = usage::fleet(std::slice::from_ref(&a), NOW, 4.0);
+        let fleet = usage::fleet(std::slice::from_ref(&a), NOW);
         let t = textfile(&[a], &fleet);
         let l = r#"account="a",kind="claude",email="a\"b\\c@x""#;
         for want in [
@@ -1072,7 +1048,7 @@ mod tests {
     fn an_unread_account_has_no_room_series_and_no_reason() {
         let mut a = v(&ok_row("a", 1, ""));
         a.put("state", Value::Str("unread".into()));
-        let t = textfile(&[a], &usage::fleet(&[], NOW, 4.0));
+        let t = textfile(&[a], &usage::fleet(&[], NOW));
         assert!(
             t.contains("claude_account_read_ok{account=\"a\",kind=\"claude\",email=\"a@x\"} 0\n")
         );
@@ -1108,9 +1084,9 @@ mod tests {
             v(&refused(
                 "a",
                 1,
-                r#"["committed"]"#,
-                "committed",
-                "committed to its week",
+                r#"["five_hour"]"#,
+                "five_hour",
+                "out of its 5h window",
             )),
             v(&refused(
                 "b",
@@ -1119,13 +1095,7 @@ mod tests {
                 "max_live",
                 "at its sessions",
             )),
-            v(&refused(
-                "c",
-                3,
-                r#"["pace","committed"]"#,
-                "pace",
-                "over pace",
-            )),
+            v(&refused("c", 3, r#"["pace"]"#, "pace", "over pace")),
         ];
         let p = pick(&r, NOW);
         assert_eq!(p.name, "");
@@ -1133,7 +1103,7 @@ mod tests {
         assert_eq!(
             p.why,
             format!(
-                "no account has room; a is the closest, committed to its week, lasts to its reset {t}; b is within its weekly pace but at its sessions"
+                "no account has room; a is the closest, out of its 5h window, lasts to its reset {t}; b is within its weekly pace but at its sessions"
             )
         );
         assert!(!p.unread);
@@ -1153,10 +1123,7 @@ mod tests {
         assert!(p.unread);
         assert_eq!(p.why, "no account has room and one cannot be read");
         let p = pick(&[], NOW);
-        assert_eq!(
-            p.why,
-            "no account has room under its weekly pace and after its working sessions"
-        );
+        assert_eq!(p.why, "no account has room under its weekly pace");
     }
 
     #[test]
@@ -1164,7 +1131,7 @@ mod tests {
         let mut s = v(&ok_row("k", 3, ""));
         s.put("kind", Value::Str("litellm-key".into()));
         let r = vec![v(&ok_row("a", 1, "")), s];
-        let j = room_json(&r, &pick(&r, NOW), NOW, 4.0);
+        let j = room_json(&r, &pick(&r, NOW), NOW);
         assert_eq!(j.at("pick").as_str(), Some("a"));
         assert!(is_null(j.at("why")));
         assert_eq!(j.at("accounts").items().len(), 1);
@@ -1187,11 +1154,11 @@ mod tests {
         refuse(&mut r, "route", "spent".into());
         assert_eq!(r.at("room").at("ok"), &Value::Bool(false));
         assert_eq!(r.at("room").at("reason").as_str(), Some("route"));
-        assert_eq!(strings(r.at("room").at("reasons")), ["pace", "route"]);
+        assert_eq!(json::texts(r.at("room").at("reasons")), ["pace", "route"]);
         assert_eq!(r.at("room").at("why").as_str(), Some("spent"));
         let mut ok = v(&ok_row("a", 1, ""));
         refuse(&mut ok, "route", "w".into());
-        assert_eq!(strings(ok.at("room").at("reasons")), ["route"]);
+        assert_eq!(json::texts(ok.at("room").at("reasons")), ["route"]);
     }
 
     #[test]
@@ -1244,17 +1211,17 @@ mod tests {
 
     #[test]
     fn check_pace_trips_on_unread_over_pace_and_a_pool_that_runs_out() {
-        assert_eq!(check_pace(&[], NOW, 4.0), ("no sources read".into(), 1));
+        assert_eq!(check_pace(&[], NOW), ("no sources read".into(), 1));
         let ok = source("x", "[]", true, "ok");
         assert_eq!(
-            check_pace(std::slice::from_ref(&ok), NOW, 4.0),
+            check_pace(std::slice::from_ref(&ok), NOW),
             ("every source on pace (1 sources)".into(), 0)
         );
-        let over = source("y", r#"["pace","reserve","committed"]"#, true, "ok");
+        let over = source("y", r#"["pace","reserve"]"#, true, "ok");
         let un = source("z", "[]", true, "unread");
         let quiet = source("q", r#"["pace"]"#, false, "ok");
         assert_eq!(
-            check_pace(&[ok, over, un, quiet], NOW, 4.0),
+            check_pace(&[ok, over, un, quiet], NOW),
             ("unread: z; over pace: y pace+reserve".into(), 1)
         );
     }

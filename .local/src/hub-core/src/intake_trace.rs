@@ -913,7 +913,7 @@ mod tests {
                 .and_then(|s| s.link.as_ref())
                 .map(Link::href)
         };
-        assert_eq!(href("row").as_deref(), Some("#projects/all?q=id:=de-1"));
+        assert_eq!(href("row").as_deref(), Some("#tasks?q=id:=de-1"));
         assert_eq!(href("item").as_deref(), Some("#flow/de-1"));
         assert_eq!(href("pr"), Some(Link::to(Kind::PrRuns, "o/r#9").href()));
     }

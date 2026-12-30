@@ -13,58 +13,23 @@ impl App {
         self.seek = None;
         self.run_want = None;
         self.session_want = None;
+        // A project named at launch no longer opens over the tab the reader moved to.
+        self.pv.want = None;
         self.boards_catch_up();
-        if t == Tab::Log {
-            self.read_log_tab();
-        }
-        if t == Tab::Sessions {
-            self.read_sessions_shown();
-        }
-        if t == Tab::Alerts {
-            self.read_reds();
-            self.read_alerts();
-        }
-        if t == Tab::Schedules {
-            self.read_schedules();
-        }
-        self.read_polled(t, false);
-        if t == Tab::Releases {
-            self.read_releases();
-        }
-        if reads_runs(t) {
-            self.read_builds();
-        }
-        if t == Tab::Costs {
-            self.read_costs();
-        }
         if t == Tab::Daily {
             self.daily_outbox = false;
-            self.read_focus();
         }
-        if t == Tab::Reports {
-            self.read_reports();
-        }
+        // Start reads the queue whatever the tab, so only a later visit to Flow asks again.
         if t == Tab::Flow {
             self.read_queue();
-            self.read_folds();
-            self.read_pipeline();
         }
-        if t == Tab::Projects {
-            self.read_projects();
-            self.read_deliverables_due();
-        }
-        self.read_ladder_due();
-        self.read_coverage_due();
-        // The Overview's sections are Home's cards, so it reads what Home reads.
-        if t.cards() {
-            self.read_home();
-            self.read_home_cards();
-        }
+        self.rows_for(t);
+        self.read_entered(t);
     }
 
     /// Whether no search, filter or ladder box on the Projects list is taking typed keys, so a
     /// capital letter is a command (P focus, I intake).
-    fn list_keys_free(&self) -> bool {
+    pub(super) fn list_keys_free(&self) -> bool {
         self.pv.table.typing.is_none()
             && !self.pv.sfocus
             && !self.pv.dfocus
@@ -72,10 +37,24 @@ impl App {
             && !self.pv.lfocus
     }
 
+    /// Every project's rows are Tasks', so entering Tasks opens them and entering Projects
+    /// goes back to the page or list it left.
+    fn rows_for(&mut self, t: Tab) {
+        let every = self.pv.open && self.tv.project.is_none();
+        match t {
+            Tab::Projects if every => self.pv.back(&mut self.tv),
+            Tab::Tasks if !every => self.pv.every(&mut self.tv),
+            _ => {}
+        }
+    }
+
     /// The Projects tab's keys: the list's (projtab.rs), or with the rows open theirs
     /// (tasktab.rs), where Esc clears a filter first and then, like Backspace, goes back.
     pub(super) fn projects_key(&mut self, k: KeyEvent) -> bool {
-        // The tab's own inner tabs (the list, Board, Deliverables): Left/Right switch them.
+        if self.project_menu_key(k) {
+            return true;
+        }
+        // The tab's own inner tabs (the list, Sprints, Deliverables): Left/Right switch them.
         let typing = self.tv.typing()
             || self.pv.table.typing.is_some()
             || self.pv.dv.typing.is_some()
@@ -90,16 +69,19 @@ impl App {
         }
         if !self.pv.open {
             let cards = self.cards().cards;
-            if let (KeyCode::Char(key @ ('P' | 'I')), true) = (k.code, self.list_keys_free()) {
-                if let Some(c) = self.pv.selected(&cards) {
-                    let (profile, name) = (c.profile.clone(), c.project.clone());
-                    if key == 'P' {
-                        self.prio_act(profile, name, hub_core::projects::next_prio(&c.prio));
-                    } else {
-                        self.intake_act(profile, name, hub_core::projects::next_intake(&c.intake));
-                    }
-                }
+            if self.project_write_key(k, &cards) {
                 return true;
+            }
+            // The Ladder's Coverage table (`t` moved the keys there) before its read says it is reading; Esc goes back.
+            if self.pv.lfocus && self.pv.cfocus {
+                if let Some(c) = &self.coverage {
+                    return self.pv.ckey(&mut self.tv, k, &cards, c, self.page);
+                }
+                if k.code == KeyCode::Esc {
+                    (self.pv.lfocus, self.pv.cfocus) = (false, false);
+                    return true;
+                }
+                return false;
             }
             // The Ladder before its read says it is reading; Esc goes back.
             if self.pv.lfocus {
@@ -108,17 +90,6 @@ impl App {
                 }
                 if k.code == KeyCode::Esc {
                     self.pv.lfocus = false;
-                    return true;
-                }
-                return false;
-            }
-            // Coverage before its read says it is reading; Esc goes back.
-            if self.pv.cfocus {
-                if let Some(c) = &self.coverage {
-                    return self.pv.ckey(&mut self.tv, k, &cards, c, self.page);
-                }
-                if k.code == KeyCode::Esc {
-                    self.pv.cfocus = false;
                     return true;
                 }
                 return false;
@@ -155,7 +126,7 @@ impl App {
             let feed = self.tasks.as_ref().and_then(|t| t.as_ref().ok());
             if self.pv.page_key(&mut self.tv, k, pg, feed, self.page) {
                 self.scroll = 0;
-                self.read_sprint_due();
+                self.read_inner_due();
                 return true;
             }
         }
@@ -251,16 +222,11 @@ impl App {
                     true
                 }
                 queuetab::Ask::Bump(slug, prio) => {
-                    let e =
-                        entry("queue.bumped", &slug).to(serde_json::json!({ "priority": prio }));
-                    self.queue_act(format!("bump {slug} to {prio}"), e, move |r| {
-                        hub_core::queue::bump(r, &slug, prio)
-                    });
+                    self.queue_bump(slug, prio);
                     true
                 }
                 queuetab::Ask::Promote(label, w) => {
-                    let e = w.audit_entry(&hub_core::audit::local_actor(), "hub");
-                    self.queue_act(label, e, move |r| hub_core::tasks::apply(r, &w));
+                    self.run_menu(label, crate::actmenu::Run::Board(w));
                     true
                 }
                 queuetab::Ask::Follow(l) => {
@@ -273,7 +239,7 @@ impl App {
         took
     }
 
-    /// The action menu on the Flow selection: an item's from its state's flow.json actions (at
+    /// The action menu on the Flow selection: an item's from its state's pipeline actions (at
     /// `arm`'s confirm for `c`), a candidate's, or, on an inbox line or with the open inbox below
     /// nothing, the inbox's.
     fn open_menu(&mut self, arm: Option<&'static str>) {
@@ -360,6 +326,17 @@ impl App {
         }
     }
 
+    /// Sessions > Lanes' keys: its table's, Esc clears a view once nothing is typed. False for
+    /// the rest, the page's scroll keys.
+    fn lanes_key(&mut self, k: KeyEvent) -> bool {
+        let t = &mut self.polls.lanes_table;
+        if k.code == KeyCode::Esc && t.typing.is_none() && !t.is_default() {
+            t.clear();
+            return true;
+        }
+        t.key::<hub_core::agent_lanes::Lane>(k.code) != Took::No
+    }
+
     /// The Sessions tab's keys (controls.rs): j/k pick a session, a letter arms an action's
     /// confirm, and with one armed every key is the confirm's; `/ f s S` are the shared table's
     /// and Esc clears its view; T reloads the runners when a timer is stopped; Enter opens the selected session's
@@ -369,7 +346,9 @@ impl App {
         let armed = |c: &Controls| c.confirm.is_some() || c.starting.is_some();
         // Left/Right step the inner tabs from a list only: not while a query is typed, a confirm
         // wants an account, or a session's detail or a runner's page is open.
-        let typing = self.controls.table.typing.is_some() || self.fleet_table.typing.is_some();
+        let typing = self.controls.table.typing.is_some()
+            || self.fleet_table.typing.is_some()
+            || self.polls.lanes_table.typing.is_some();
         let list = !self.controls.open && self.fleet_page.is_none();
         if list
             && !typing
@@ -383,6 +362,7 @@ impl App {
         match self.sessions_inner {
             "runners" => return self.fleet_key(k),
             "shepherd" => return false,
+            "lanes" => return self.lanes_key(k),
             _ => {}
         }
         let was = (
@@ -416,35 +396,6 @@ impl App {
             self.scroll = at + 1 - h;
         }
         true
-    }
-
-    /// Log's ranked sessions: the last `outcomes::DAYS` days' sessions worst first, one line
-    /// each, and the command that prints any one's full card.
-    pub(super) fn ranked_lines(&self, w: usize) -> Vec<Line<'static>> {
-        let clip = |t: String, st| crate::fit::clip_line(Line::styled(t, st), w);
-        let mut l = vec![];
-        match &self.ranked {
-            None => l.push(clip(
-                "Reading agentctl-session-outcomes worst.".into(),
-                self.p.dim(),
-            )),
-            Some(Err(e)) => l.push(clip(format!("No ranking: {e}"), self.p.warn())),
-            Some(Ok(rows)) if rows.is_empty() => l.push(clip(
-                "No session with friction this week.".into(),
-                self.p.dim(),
-            )),
-            Some(Ok(rows)) => {
-                l.extend(
-                    rows.iter()
-                        .map(|r| clip(r.line(), ratatui::style::Style::default())),
-                );
-                l.push(clip(
-                    "  a full card: agentctl-session-outcomes card <id>".into(),
-                    self.p.dim(),
-                ));
-            }
-        }
-        l
     }
 
     /// Log's keys. With the day list open (h): j/k pick a day, Enter opens it, Esc, Backspace
@@ -508,9 +459,6 @@ impl App {
                     self.log_go(id);
                     self.seek = Some(name);
                 }
-            }
-            KeyCode::Char('V') if self.log_shows("verdicts") => {
-                self.ask_filter = (self.ask_filter + 1) % ASK_FILTERS.len();
             }
             // The day's keys step the day Day shows; on another inner tab they are not Log's.
             KeyCode::Char('[' | ']' | 't') if !self.log_shows("day") => return false,
@@ -648,6 +596,7 @@ impl App {
         }
         *on = innertabs::step(tab, on, k.code == KeyCode::Left);
         self.scroll = 0;
+        self.boards_catch_up();
         true
     }
 
@@ -658,6 +607,7 @@ impl App {
         if self.tab == Tab::Reports {
             let today = chrono::Local::now().format("%Y-%m-%d").to_string();
             self.on.reports = reportstab::inner_of(q, &today);
+            self.boards_catch_up();
         } else if let Some(id) = innertabs::named(innertabs::of("settings"), q) {
             self.on.settings = id;
         }
@@ -725,10 +675,10 @@ impl App {
         )
     }
 
-    /// Home's status grid (hub_core::cards) over each tab's read as this App holds it: a card
-    /// says reading until its tab's read answers. `home` is the build the page's Needs you card
-    /// takes, so the Sessions card's Need you is the sessions it lists (`Home::waiting_sessions`).
-    pub(super) fn home_cards(
+    /// The status grid (hub_core::cards) over each tab's read as this App holds it: a card says
+    /// reading until its tab's read answers. `home` is the build the Needs you card takes, so the
+    /// Sessions card's Need you is the sessions it lists (`Home::waiting_sessions`).
+    fn grid_cards(
         &self,
         home: &hub_core::home::Home,
         infra: Option<&Infra>,
@@ -740,6 +690,7 @@ impl App {
         let now = jobs::now();
         // The Flow card's rail, the Flow tab's (`App::rail`): reading until the queue is in.
         let rail = self.queue.as_ref().map(|q| self.rail(q, now));
+        let fleet = hub_core::fleet_switch::FleetSwitch::now();
         hub_core::cards::grid(&hub_core::cards::Reads {
             sessions: self.controls.all().map(Ok),
             waits: Some(Ok(&waits)),
@@ -754,6 +705,7 @@ impl App {
             pipeline: self.line.pipeline.as_ref(),
             alerts: self.alerts.as_ref().map(Ok),
             infra: infra.map(Ok),
+            fleet: Some(&fleet),
             costs: self.costs.as_ref().map(Ok),
             releases: self.releases.as_ref().map(Ok),
             schedules: self.schedules.as_ref().map(Ok),
@@ -764,7 +716,7 @@ impl App {
         })
     }
 
-    /// Every card a widget can name, in Home's order: Needs you and Main red from Home's own
+    /// Every card a widget can name, in `cards::ORDER`: Needs you and Main red from Home's own
     /// read, then the grid (what agent-web's `/widget.json` serves, and `hub cards --json` prints).
     pub fn widget_cards(&self) -> Vec<hub_core::cards::Card> {
         let mut home = self.home_build();
@@ -776,13 +728,24 @@ impl App {
             hub_core::cards::needs(&home),
             hub_core::cards::main_red(&home),
         ];
-        all.extend(self.home_cards(&home, self.infra.as_ref()));
+        all.extend(self.grid_cards(&home, self.infra.as_ref()));
         all
     }
 
-    /// The reads Home's cards map beside its own, each its tab's: on entering Home and on `r`.
-    /// A tab's tick cadence stays its own; the grid shows the last read until then.
-    pub(super) fn read_home_cards(&mut self) {
+    /// On entering `t` and on `r`: what Home reads, and on the page that draws the cards every
+    /// card's read too.
+    pub(super) fn read_home_and_cards(&mut self, t: Tab) {
+        if t.home_reads() {
+            self.read_home();
+        }
+        if t.cards() {
+            self.read_cards_all();
+        }
+    }
+
+    /// The reads the cards map beside Home's own, each its tab's. A tab's tick cadence stays its
+    /// own; the grid shows the last read until then.
+    fn read_cards_all(&mut self) {
         self.read_sessions();
         self.read_reds();
         self.read_alerts();
@@ -795,9 +758,9 @@ impl App {
 
     /// Every card's read here and now, for `--once`: what the App does not hold yet is read
     /// side by side, so the printed page waits for the slowest read, not their sum.
-    pub fn read_home_cards_now(&mut self) {
+    pub fn read_cards_now(&mut self) {
         if let Some(b) = &self.boards {
-            self.controls.read(Some(&b.watch.state), None);
+            self.controls.read(&b.watch.state);
         }
         let runner = self.runner.as_ref();
         let (items, gather) = (self.queue_items(), self.seams.gather);
@@ -810,9 +773,8 @@ impl App {
                 use hub_core::session_table as table;
                 (gather(runner), table::feed(runner, &table::registry()))
             });
-            let costs = s.spawn(|| {
-                hub_core::costs::read_card(runner, &hub_core::costs::Paths::from_env(), now)
-            });
+            let costs =
+                s.spawn(|| hub_core::costs::read_card(&hub_core::costs::Paths::from_env(), now));
             let read_reds = move || reds.get_or_init(|| hub_core::reds::read(runner)).clone();
             let schedules = s.spawn(move || {
                 let paths = hub_core::fleet::Paths::from_env();
@@ -1286,7 +1248,7 @@ impl App {
         true
     }
 
-    /// Releases > Flow's keys: `[` `]` the project before or after, `w` the next window, j/k
+    /// Releases > Timeline's keys: `[` `]` the project before or after, `w` the next window, j/k
     /// and PgUp/PgDn scroll. The rest are the hub's (`r` refresh, `q` quit).
     pub(super) fn flow_key(&mut self, k: KeyEvent) -> bool {
         let rv = &mut self.rv;

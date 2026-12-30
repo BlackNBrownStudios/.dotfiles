@@ -31,6 +31,14 @@ setup() {
   assert_line $'game-ws10\tcontent=game\t10\t'
 }
 
+@test "a pinned WoW keeps its size: its X11 resize requests are suppressed, Battle.net's popups are not" {
+  # Hyprland grants a floating X11 window's configure request, so without this the game refills
+  # the screen each time the pointer gives it focus (ar-12071). Checked live by pip-headless-check.sh.
+  run hypr_dump rules
+  assert_success
+  assert_line $'wow-keeps-size\tclass=^(steam_app_.+)$ initial_title=^(World of Warcraft)$\t\tsuppress_event=x11configurerequest'
+}
+
 @test "remote screens (RustDesk, RDP, VNC, scrcpy, Moonlight) are opaque, so the blur never shows through" {
   run hypr_dump rules
   assert_success

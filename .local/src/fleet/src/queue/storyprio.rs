@@ -42,7 +42,8 @@ pub fn row_prio_write(n: &dyn Notes, file: &str, prio: &str) -> Option<String> {
 /// row_prios: `{"<board>:<id>": priority}` of each open board row an item in `states` (done aside) works,
 /// one board read of those rows only (the whole board was past the kernel's argument limit), or none
 /// when no item works a row or notes cannot answer. An untagged row reads as the feed gives it. The
-/// feed it read comes second: every row of those ids, which a listing's sizes read too (sizing_join).
+/// feed it read comes second: every row of those ids, which item-list --order writes to its --feed for
+/// a listing's sizes (sizing_join) to reuse.
 pub fn row_prios(n: &dyn Notes, dir: &Path, states: &[&str]) -> Option<(String, String)> {
     let keys = worked_rows(dir, states);
     let mut ids: Vec<&str> = Vec::new();
@@ -192,7 +193,7 @@ pub struct Names<'a> {
     pub takes: &'a str,
 }
 
-/// takes_warn: an add that names an open board row in its title or task, and links it neither as its row nor in
+/// takes_warn: an add that names an open board row (never an epic: its landing must not close one, ar-10697) in its title or task, and links it neither as its row nor in
 /// `takes:`, says so: its landing would not close that row (ar-6921). Only an add by a human or a session.
 pub fn takes_warn(n: &dyn Notes, a: &Names) -> Vec<String> {
     if !a.plan.is_empty() || !n.present() {
@@ -222,10 +223,11 @@ pub fn takes_warn(n: &dyn Notes, a: &Names) -> Vec<String> {
             ![a.story_row, a.row, a.epic].contains(&id.as_str()) && !taken.contains(&id.as_str())
         })
         .filter(|id| {
-            feed.at("rows")
-                .items()
-                .iter()
-                .any(|r| r.at("id").as_str() == Some(id) && r.at("state").as_str() == Some("open"))
+            feed.at("rows").items().iter().any(|r| {
+                r.at("id").as_str() == Some(id)
+                    && r.at("state").as_str() == Some("open")
+                    && r.at("type").as_str() != Some("epic")
+            })
         })
         .map(|id| {
             format!(
@@ -319,6 +321,14 @@ mod tests {
         assert_eq!(row_prios(&down, &w.dir, &["queued"]), None);
         let empty = Fake::new(&[("board", 0, r#"{"rows":[]}"#)]);
         assert_eq!(row_prios(&empty, &w.dir, &["queued"]).unwrap().0, "{}");
+        // ar-4885: a #normal row is normal, the queue's own word, never mapped to high.
+        let normal =
+            r#"{"rows":[{"id":"ar-7","project":"ar","state":"open","priority":"normal"}]}"#;
+        let n = Fake::new(&[("board", 0, normal)]);
+        assert_eq!(
+            row_prios(&n, &w.dir, &["queued"]).unwrap().0,
+            r#"{"ar:ar-7":"normal"}"#
+        );
     }
 
     #[test]

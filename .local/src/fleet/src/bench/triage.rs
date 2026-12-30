@@ -1,15 +1,14 @@
-//! The reds helpers fleet-triage calls that read files or the lines reds.sh hands them: the
+//! The reds helpers fleet-triage calls that read files or the lines native/reds hands them: the
 //! stderr error signatures of the runners' logs (triage_log_rows' rows and log_recent's keys, one
 //! aggregation for both), the failed units' rows and resets, the cc:red_now rows another host
-//! watches, the spent-causes count, the queue items as one array and a watch's last trip.
-//! reds.sh keeps the reads that run other programs (log_lines' runs ledger and byte ranges,
-//! failed_units' systemctl, the Prometheus and agent-queue reads) and what rests on
-//! sentinel-watch.sh. The log lines are bytes, as the awk and sed read them: a stderr log need
+//! watches, the queue items as one array and a watch's last trip.
+//! native/reds/live.rs makes the reads that run other programs (log_lines' runs ledger and byte
+//! ranges, failed_units' systemctl, the Prometheus and agent-queue reads). The log lines are bytes, as the awk and sed read them: a stderr log need
 //! not be UTF-8, and its sample is cut at a byte, as `cut -c` cuts.
 
 use super::routes::{is_space, lines_of, listed, tab_read, watch_key, Ctx};
 use super::watch::{self, Sed};
-use crate::clock::c_space;
+use crate::board_keys::BOARD_KEY_ERE;
 use crate::ere::Ere;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -107,7 +106,7 @@ fn sample(line: &[u8]) -> Vec<u8> {
     if s.first() == Some(&b'[') {
         if let Some(end) = s.iter().position(|&b| b == b']') {
             s = &s[end + 1..];
-            let skip = s.iter().take_while(|&&b| c_space(b)).count();
+            let skip = s.iter().take_while(|&&b| crate::text::blank(b)).count();
             s = &s[skip..];
         }
     }
@@ -232,6 +231,67 @@ impl Logs {
     }
 }
 
+/// triage-verdict-at (runner_verdict_at): the epoch of the newest reading a runner red rests on, with
+/// its newline. A `fix(runner): <name> ..` row: when `<sd>/<name>/last-outcome` was written. A
+/// fix(logs) row: when the newest run that logged its signature finished, of log_lines' lines in
+/// `text` (log_last) and that run's `<sd>/runs.jsonl` record. Nothing for any other row, or when
+/// nothing can be read. causes.rs holds a merged fix that closed after it until a later reading
+/// says it failed, at most TRIAGE_PROVES_MAX. 2026-12-20 (ar-10743): a fix(logs) row clears only once
+/// its runner's newest BENCH_GUARD_RECUR runs are clean, so #6444's tmp-gc fix, merged at 05:53Z, had
+/// one clean hourly run of two at 06:33Z and was escalated as a fix that did not hold.
+pub fn verdict_at(sd: &Path, key: &[u8], text: &[u8]) -> Vec<u8> {
+    let at = if let Some(rest) = key.strip_prefix(b"fix(runner): ") {
+        let name = rest.split(|&b| b == b' ').next().unwrap_or_default();
+        std::fs::metadata(
+            sd.join(String::from_utf8_lossy(name).as_ref())
+                .join("last-outcome"),
+        )
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as f64)
+    } else if key.to_ascii_lowercase().starts_with(b"fix(logs): ") {
+        log_last(text, key).and_then(|(name, start)| run_finished(sd, &name, start))
+    } else {
+        None
+    };
+    at.map_or_else(Vec::new, |t| format!("{}\n", t as i64).into_bytes())
+}
+
+/// Of log_lines' lines (oldest first), the runner and err start of the newest run that logged the
+/// signature of `key`, a fix(logs) row key in any case.
+fn log_last(text: &[u8], key: &[u8]) -> Option<(String, f64)> {
+    let key = key.to_ascii_lowercase();
+    let mut last = None;
+    for line in text.split(|&b| b == b'\n') {
+        let f: Vec<&[u8]> = line.split(|&b| b == b'\t').collect();
+        if f.len() >= 3 && row_key(f[0], f[2]).to_ascii_lowercase() == key {
+            last = Some((f[0], f[1]));
+        }
+    }
+    let (name, start) = last?;
+    let start = String::from_utf8_lossy(start).parse().ok()?;
+    Some((String::from_utf8_lossy(name).into_owned(), start))
+}
+
+/// The `finished` of the newest run of `name` in `<sd>/runs.jsonl` whose err range starts at `start`
+/// and is not empty: the run that logged a line there, since a run with no stderr just before it
+/// shares its start.
+fn run_finished(sd: &Path, name: &str, start: f64) -> Option<f64> {
+    use crate::json::{self, Value};
+    let ledger = std::fs::read_to_string(sd.join("runs.jsonl")).ok()?;
+    json::stream(&ledger)
+        .filter_map(|r| r.ok().map(|(v, _)| v))
+        .filter(|r| matches!(r, Value::Obj(_)) && r.at("name").as_str() == Some(name))
+        .filter(|r| {
+            let e = r.at("err").items();
+            let n = |i: usize| e.get(i).and_then(Value::as_f64);
+            n(0) == Some(start) && n(1).is_some_and(|b| b > start)
+        })
+        .filter_map(|r| r.at("finished").as_f64())
+        .last()
+}
+
 /// unit_reset_why: why a failed unit has nothing left to fix but its failed state, `None` when
 /// it has a cause to fix. A transient service is a systemd-run job of any name, auto (run-u<N>)
 /// or --unit (hd-proof-ucp-3449, ar-6975).
@@ -354,19 +414,6 @@ pub fn red_since(prior: &str, items: &str, now: i64, gap: i64) -> (String, BTree
     (text, starts)
 }
 
-/// reds_spent: `reds_spent=<lines>` of the spent-causes file a triage pass rewrites, `?` when
-/// none wrote it in the last `stale_min` minutes or it cannot be read.
-pub fn reds_spent(file: &Path, stale_min: u64, now: SystemTime) -> String {
-    let fresh = std::fs::metadata(file)
-        .and_then(|m| m.modified())
-        .is_ok_and(|t| now.duration_since(t).map_or(0, |d| d.as_secs()) < stale_min * 60);
-    let Some(b) = fresh.then(|| std::fs::read(file).ok()).flatten() else {
-        return "reds_spent=?\n".into();
-    };
-    let n = b.split(|&c| c == b'\n').filter(|l| !l.is_empty()).count();
-    format!("reds_spent={n}\n")
-}
-
 /// watch_since: the epoch Sentinel's `<watch>.since` holds, when its first line is all digits;
 /// `Ok(None)` when it is not or the file is missing (a watch that never tripped), `Err` when it
 /// cannot be read.
@@ -395,8 +442,8 @@ fn cut(s: &str, n: usize) -> &str {
 /// log_lines' read of one proof state dir: each run of runs.jsonl finished at or after `since` with
 /// a numeric err range (`err[1] >= err[0]`), oldest first, whose `<name>.stderr.log` is readable and
 /// still holds the range, as `<name> TAB <err start>`; then for each line of that byte range the
-/// case-folded `err_re` matches (`grep -aiE`) and the case-folded `info_re` does not (an
-/// error-looking line that is info, never a row; empty: none is), tabs and CRs dropped, `<name> TAB
+/// case-folded `err_re` matches (`grep -aiE`) outside a board row's key ([`Errs::keeps`]) and the
+/// case-folded `info_re` does not (an error-looking line that is info, never a row; empty: none is), tabs and CRs dropped, `<name> TAB
 /// <err start> TAB <log_norm> TAB <line>`. A ledger jq could not read gives nothing, as the pipe it
 /// fed read none.
 pub fn log_lines(sd: &Path, since: i64, err_re: &str, info_re: &str) -> Result<Vec<u8>, String> {
@@ -404,6 +451,7 @@ pub fn log_lines(sd: &Path, since: i64, err_re: &str, info_re: &str) -> Result<V
     let b = std::fs::read(&ledger).map_err(|e| format!("{}: {e}", ledger.display()))?;
     let errs = Errs {
         re: Ere::icase(err_re),
+        key: Ere::new(BOARD_KEY_ERE.trim_start_matches('^')),
         info: (!info_re.is_empty()).then(|| Ere::icase(info_re)),
         norm: Sed::log_norm(),
     };
@@ -481,13 +529,18 @@ fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String)> {
 /// line (`info`), and its log_norm.
 struct Errs {
     re: Ere,
+    key: Ere,
     info: Option<Ere>,
     norm: Sed,
 }
 
 impl Errs {
+    /// A red's key names the red and says nothing of how the line went: `check(alert):
+    /// HomelabCronJobFailed x firing: sent to the outbox` filed a red about its own red (ar-11433).
     fn keeps(&self, line: &str) -> bool {
-        self.re.is_match(line) && !self.info.as_ref().is_some_and(|i| i.is_match(line))
+        self.re.is_match(line)
+            && self.re.is_match(&self.key.replace(line, "KEY", true))
+            && !self.info.as_ref().is_some_and(|i| i.is_match(line))
     }
 }
 
@@ -546,7 +599,7 @@ impl WatchReds {
     }
 
     fn state_file(&self, n: &str, ext: &str) -> Option<String> {
-        watch::cat(&format!("{}/{n}.{ext}", self.ctx.state))
+        crate::text::cat(format!("{}/{n}.{ext}", self.ctx.state))
     }
 
     /// watch_rank: a watch level is its own scale on the priority words: the level's rank, low's
@@ -593,8 +646,18 @@ impl WatchReds {
     /// stopped polling it: razer-laptop's frozen 11-19 home-k3s-kubeconfig-cert trip filed #high
     /// hc-1376 on 11-30 while the lease holder read OK).
     pub fn tripped_since(&self, n: &str, now: i64) -> Option<String> {
+        self.held_since(n, "TRIP", now)
+    }
+
+    /// When the watch's probe went ERROR (it could not run), once past the same patience as a trip
+    /// and on the same terms: Sentinel's `.since` starts the ERROR, as it does a trip (ar-11580).
+    pub fn errored_since(&self, n: &str, now: i64) -> Option<String> {
+        self.held_since(n, "ERROR", now)
+    }
+
+    fn held_since(&self, n: &str, state: &str, now: i64) -> Option<String> {
         if watch::paused(&self.ctx.watches, n)
-            || self.state_file(n, "state").as_deref() != Some("TRIP")
+            || self.state_file(n, "state").as_deref() != Some(state)
         {
             return None;
         }
@@ -618,21 +681,29 @@ impl WatchReds {
     }
 
     /// The watch half of triage_rows: key, text and priority (tab-separated) for each watch held at
-    /// TRIP past its patience. A quarantine (`UNTIL OWNER AT WHY` in the store) names the red's owner
-    /// and files no row until UNTIL, unless the probe names a red it was not taken on: that one is
+    /// TRIP past its patience, and for each held at ERROR past it one row of its own (error_row). A
+    /// quarantine (`UNTIL OWNER AT WHY` in the store) names the red's owner and files no row until UNTIL, unless the probe names a red it was not taken on: that one is
     /// filed now, as the why (ar-3916). The aggregate Alertmanager watch files a row for each
     /// firing alert it lists instead of its own, so each alert has a cause and an item of its own.
     pub fn rows(&self, now: i64) -> String {
         let mut out = String::new();
         let norm = Sed::log_norm();
         for (_, n) in listed(&self.ctx.state, ".state") {
-            let Some(since) = self.tripped_since(&n, now) else {
-                continue;
+            let (since, errored) = match self.tripped_since(&n, now) {
+                Some(s) => (s, false),
+                None => match self.errored_since(&n, now) {
+                    Some(s) => (s, true),
+                    None => continue,
+                },
             };
             let Some(unc) = self.uncovered(&n, now) else {
                 continue;
             };
             let pri = self.pri(&watch::trip_level(&self.manifest(&n), &self.ctx.state));
+            if errored {
+                out.push_str(&self.error_row(&n, &since, &pri, &norm));
+                continue;
+            }
             let alerts = if n == self.ctx.alert_watch {
                 self.alert_lines()
             } else {
@@ -648,8 +719,12 @@ impl WatchReds {
     }
 
     /// The first red an open quarantine on `n` does not cover, with the quarantine's owner; `Some(None)`
-    /// when no quarantine is open, `None` when one covers every red (no row).
+    /// when no quarantine is open, `None` when one covers every red or a hold blinds the watch's
+    /// source (no row: the hold's end moves it, ar-11648).
     fn uncovered(&self, n: &str, now: i64) -> Option<Option<(String, String)>> {
+        if watch::held(&self.ctx.state, n) {
+            return None;
+        }
         if !watch::quarantine_open(&self.quarantine, n, now) {
             return Some(None);
         }
@@ -716,13 +791,35 @@ impl WatchReds {
         )
     }
 
+    /// A watch's ERROR row: its probe could not run, so the watched system goes unchecked. The why is
+    /// the evidence's first line (Sentinel's `ERROR <detail>`), normalized as a trip's is.
+    fn error_row(&self, n: &str, since: &str, pri: &str, norm: &Sed) -> String {
+        let first = lines_of(&format!("{}/{n}.out", self.ctx.state))
+            .into_iter()
+            .find(|l| !l.chars().all(is_space))
+            .unwrap_or_default();
+        let why = cut(&norm.run(&first).replace('#', ""), 100).to_string();
+        let why = if why.is_empty() {
+            String::new()
+        } else {
+            format!(", why: {why}")
+        };
+        let title = self.ctx.watch_error_title(n, since);
+        format!(
+            "{}\t{title}, expected: its probe runs and reads OK or TRIP{why}, evidence: watch-companion-loop list --long {n}\t{pri}\n",
+            watch_key(&title)
+        )
+    }
+
     /// watch_keys: the row key of every watch in `state` (watch_title, its trip day from `.since`, else
     /// 1970-01-01), less a paused or off one, and at TRIP less the aggregate alert watch while it lists
-    /// alerts (its alerts are its rows).
+    /// alerts (its alerts are its rows). At ERROR each watch gives its ERROR row's key and its trip
+    /// row's, so an ERROR inside a trip keeps the trip's row open (the probe read nothing) and the
+    /// ERROR row closes once the probe reads TRIP or OK.
     pub fn keys(&self, state: &str) -> String {
         let mut out = String::new();
         for (path, n) in listed(&self.ctx.state, ".state") {
-            if watch::cat(&path).as_deref() != Some(state)
+            if crate::text::cat(&path).as_deref() != Some(state)
                 || watch::paused(&self.ctx.watches, &n)
                 || self.off(&n)
             {
@@ -737,6 +834,10 @@ impl WatchReds {
                 .unwrap_or_else(|| "0".into());
             out.push_str(&watch_key(&self.ctx.watch_title(&n, &since)));
             out.push('\n');
+            if state == "ERROR" {
+                out.push_str(&watch_key(&self.ctx.watch_error_title(&n, &since)));
+                out.push('\n');
+            }
         }
         out
     }
@@ -777,7 +878,6 @@ fn what(manifest: &str) -> String {
 mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
-    use std::time::Duration;
 
     #[test]
     fn log_sig_is_the_head_of_sha1sum_of_runner_tab_line() {
@@ -997,25 +1097,6 @@ mod tests {
     }
 
     #[test]
-    fn reds_spent_counts_a_fresh_file_and_reads_a_stale_or_missing_one_as_unknown() {
-        let d = Scratch::new("triage-reds-spent");
-        let f = d.0.join("triage-spent");
-        write(&f, "a\tk\tx\n\nb\tk\ty");
-        let now = SystemTime::now();
-        assert_eq!(reds_spent(&f, 60, now), "reds_spent=2\n");
-        assert_eq!(
-            reds_spent(&f, 60, now + Duration::from_secs(3600)),
-            "reds_spent=?\n"
-        );
-        // a file written ahead of the clock is fresh, as find -mmin reads it
-        assert_eq!(
-            reds_spent(&f, 60, now - Duration::from_secs(600)),
-            "reds_spent=2\n"
-        );
-        assert_eq!(reds_spent(&d.0.join("none"), 60, now), "reds_spent=?\n");
-    }
-
-    #[test]
     fn watch_since_reads_a_first_line_of_digits_only() {
         let d = Scratch::new("triage-watch-since");
         for (n, body) in [
@@ -1033,6 +1114,51 @@ mod tests {
         assert_eq!(watch_since(&d.0, "none"), Ok(None));
         std::fs::create_dir(d.0.join("dir.since")).unwrap();
         assert!(watch_since(&d.0, "dir").is_err());
+    }
+
+    #[test]
+    fn verdict_at_reads_a_runner_rows_verdict_and_a_log_rows_newest_error_run() {
+        let s = Scratch::new("triage-verdict-at");
+        let key = String::from_utf8(row_key(b"a", b"error: lock held")).unwrap();
+        // run 80 logged the error; the empty run at 40 and the clean one at 120 did not
+        let text = "a\t0\na\t0\terror: lock held\terror: lock /x held\n\
+                    a\t40\na\t40\n\
+                    a\t80\na\t80\terror: lock held\terror: lock /y held\n\
+                    b\t5\nb\t5\terror: lock held\terror: lock /z held\n\
+                    a\t120\na\t120\tother\tother\n";
+        write(
+            &s.0.join("runs.jsonl"),
+            "{\"name\":\"a\",\"finished\":1000,\"err\":[0,40]}\n\
+             {\"name\":\"a\",\"finished\":1100,\"err\":[40,40]}\n\
+             {\"name\":\"a\",\"finished\":1200,\"err\":[80,80]}\n\
+             {\"name\":\"a\",\"finished\":1300,\"err\":[80,120]}\n\
+             {\"name\":\"b\",\"finished\":1250,\"err\":[5,9]}\n\
+             {\"name\":\"a\",\"finished\":1400,\"err\":[120,160]}\n",
+        );
+        let v =
+            |k: &str| String::from_utf8(verdict_at(&s.0, k.as_bytes(), text.as_bytes())).unwrap();
+        assert_eq!(
+            v(&key),
+            "1300\n",
+            "the non-empty run at 80, not the empty one before it"
+        );
+        assert_eq!(v(&key.to_ascii_uppercase()), "1300\n", "any case");
+        // NEGATIVE CONTROLS: another runner's line with the same text is its own; an unseen signature,
+        // another row kind and an unread runner verdict give nothing
+        let b = String::from_utf8(row_key(b"b", b"error: lock held")).unwrap();
+        assert_eq!(v(&b), "1250\n");
+        assert_eq!(v("fix(logs): a error 00000000:"), "");
+        assert_eq!(v("check(watch): a tripped"), "");
+        assert_eq!(v("fix(runner): a is STALLED"), "");
+        std::fs::create_dir(s.0.join("a")).unwrap();
+        write(&s.0.join("a").join("last-outcome"), "STALLED");
+        let f = std::fs::File::options()
+            .write(true)
+            .open(s.0.join("a").join("last-outcome"))
+            .unwrap();
+        f.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_797_000_000))
+            .unwrap();
+        assert_eq!(v("fix(runner): a is STALLED"), "1797000000\n");
     }
 
     #[test]
@@ -1129,6 +1255,35 @@ mod tests {
             format!("fix(logs): d error {sig}:\tfix(logs): d error {sig}: {first}\t#low\n"),
             "one signature for both slugs; the start count, the echoed fleet-bench row and git's reset line file nothing"
         );
+    }
+
+    /// ar-11433: 2768cdf9 was "sent to the outbox" about a red whose alert is named ...Failed.
+    #[test]
+    fn an_error_word_in_a_board_key_alone_is_no_error() {
+        let s = Scratch::new("triage-log-keys");
+        let failed = "fleet-dispatch: triage: board write failed for check(alert): HomelabCronJobFailed convergence-check firing\n";
+        let log = [
+            "fleet-dispatch: triage: check(alert): HomelabCronJobFailed convergence-check firing: sent to the outbox\n",
+            "fleet-dispatch: triage: check(watch): gateway-errors tripped since 2026-12-20: already filed\n",
+            "fleet-dispatch: could not queue fix(logs): alpha error 1a2b3c4d: waits on after gm-1 (open)\n",
+            failed,
+        ]
+        .concat();
+        write(&s.0.join("d.stderr.log"), &log);
+        write(
+            &s.0.join("runs.jsonl"),
+            &format!(
+                "{{\"name\":\"d\",\"finished\":200,\"err\":[0,{}]}}\n",
+                log.len()
+            ),
+        );
+        let out = log_lines(&s.0, 100, "error|fatal|traceback|failed", "").unwrap();
+        let out = String::from_utf8(out).unwrap();
+        let kept: Vec<&str> = out
+            .lines()
+            .filter_map(|l| l.splitn(4, '\t').nth(3))
+            .collect();
+        assert_eq!(kept, [failed.trim_end()]);
     }
 
     fn reds(s: &Scratch) -> WatchReds {
@@ -1307,4 +1462,6 @@ mod tests {
         assert!(r.rows(now).contains("expected: quiet, why: RED x"));
         assert_eq!(r.keys("TRIP").lines().count(), 1);
     }
+
+    mod watch_rows;
 }

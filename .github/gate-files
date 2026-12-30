@@ -7,11 +7,14 @@
 .claude/hooks/skip-guard.py
 .claude/hooks/walker-guards.py
 .githooks/pre-commit
-# The test picker: what it leaves out, CI never runs. Reported like the rest.
-tests/pick.sh
-.local/lib/test-pick.sh
+# The crates a change reaches (the pre-push hook and tests/pr-files.sh read it).
+tests/rust-changed.sh
+# The pull request's fixed test set (tests.yml and agent-land --outage run it).
+tests/pr-files.sh
 # The copy and shape gate (P1) and its tuning.
 .local/bin/shape-grow
+.local/lib/shape_conf.py
+.local/lib/same_body.py
 .config/shape-grow/*
 # The secret scan (gitleaks over the lines a PR adds).
 tests/secret-scan.sh

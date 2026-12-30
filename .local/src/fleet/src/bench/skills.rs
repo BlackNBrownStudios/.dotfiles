@@ -1,4 +1,4 @@
-//! fleet-bench skills (lib/kpi.sh skills_json, cmd_skills): per skill, the queue items finished
+//! fleet-bench skills (gathered by native/reds/gather.rs skills_verb): per skill, the queue items finished
 //! in the last N days whose sessions ran it (the outcome rows' uses.skills, and uses.slash
 //! naming a skill dir, so a dispatched /one-shot counts), joined to what came of them. Each
 //! prints what the jq it replaced printed, byte for byte.

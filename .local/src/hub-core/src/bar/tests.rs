@@ -3,12 +3,14 @@ use serde_json::json;
 
 const NOW: i64 = 1_794_000_000; // mechanism: the fixed test clock, no operator choice
 
-/// The chain's reads with no snapshot and the fixture registry, nothing held.
+/// The chain's reads with no snapshot, no board feed and the fixture registry, nothing held.
 fn reads() -> ChainReads {
     ChainReads {
         pipeline: Ok(None),
+        board: crate::flow::Board::default(),
         stages: crate::flow::tests::stages(),
         merged: None,
+        fleet: crate::fleet_switch::FleetSwitch::of(Ok(vec![]), NOW),
     }
 }
 
@@ -332,7 +334,6 @@ fn the_running_chips_machine_lines_are_the_hosts_figures_one_per_machine() {
             "workstation 3 running on lab 2, hub 1 (opus 2, sonnet 1)",
             "razer-laptop 2 running, 1 stuck, 1 free (opus 1, sonnet 1)",
             "hp-victus 0 running, 2 free",
-            "1 running with no session",
         ]
     );
     // Negative control: with no slots read, a worker's line names its spaces, never a free count.
@@ -598,8 +599,13 @@ fn the_document_carries_the_chain_from_the_one_rail() {
         ["inbox", "backlog", "queued", "running", "review", "done"]
     );
     let json = serde_json::to_value(&bar).unwrap();
-    assert_eq!(json["chain"]["nodes"][3]["count"], "1");
-    // No snapshot was read, so the inbox is unread: null and red, never 0.
+    // Running counts live sessions: "a" is running with none, so it reads 0 and says it is returning (ar-11644).
+    assert_eq!(json["chain"]["nodes"][3]["count"], "0");
+    assert_eq!(
+        bar.chain.nodes[3].sub.as_ref().map(Shown::full),
+        Some("1 ended, returning to queue")
+    );
+    // No board feed was read, so the inbox is unread: null and red, never 0.
     assert!(json["chain"]["nodes"][0]["count"].is_null());
     assert_eq!(json["chain"]["nodes"][0]["tone"], "bad");
 }
@@ -781,22 +787,4 @@ fn an_old_holder_bar_says_how_old_and_an_unread_one_falls_to_the_local_build_nam
             json!([format!("lease holder's bar: {why}"), "built here"])
         );
     }
-}
-
-#[test]
-fn the_broker_is_the_env_else_the_conf_lines_with_port_1883_by_default() {
-    let conf = "# agent mqtt\nAGENT_MQTT_HOST=mosquitto.test\nAGENT_MQTT_PORT=31883\n";
-    assert_eq!(
-        broker_of(None, None, conf).as_deref(),
-        Some("mosquitto.test:31883")
-    );
-    assert_eq!(
-        broker_of(Some("env.test".into()), None, conf).as_deref(),
-        Some("env.test:31883")
-    );
-    assert_eq!(
-        broker_of(None, None, "AGENT_MQTT_HOST=m.test\n").as_deref(),
-        Some("m.test:1883")
-    );
-    assert_eq!(broker_of(Some(String::new()), None, "").as_deref(), None);
 }

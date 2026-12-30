@@ -2,7 +2,6 @@
 # fleet-dispatch, reap: items a worker or a lost host ended, partial lands and watch items, replays, peer hosts and requeues.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 135 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -17,8 +16,8 @@ load 'fleet_dispatch_reap_ended'
   printf 'game-agent-%s\n' 1 2 > "$NOTES_FIXTURE/tmux.sessions.lab"
   stub agent-panel 'echo "{\"target\":\"lab/game-agent-9:1\",\"status\":\"busy\",\"session_id\":\"s9\"}"'
   stub agent-ask 'exit 0'
-  export DISPATCH_REAP_CONFIRM=0   # a miss settles on the second reap
   "$REPO_ROOT/.local/bin/fleet-dispatch" reap >/dev/null
+  echo "$(( $(date +%s) - DISPATCH_REAP_CONFIRM - 1 ))" > "$FLEET_DISPATCH_DIR/reap-miss/lazer"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" reap
   assert_success
   [ -n "$(ls "$AGENT_QUEUE_DIR"/done/*/*-lazer.md 2>/dev/null)" ] || fail "a claude-lazer item whose claude exited stayed active"
@@ -32,8 +31,8 @@ load 'fleet_dispatch_reap_ended'
   sed -i 's/^agent: claude/agent: lazer-reserve/' "$AGENT_QUEUE_DIR"/running/*-routed.md
   stub agent-panel 'echo "{\"target\":\"lab/game-agent-9:1\",\"status\":\"busy\",\"session_id\":\"s9\"}"'
   stub agent-ask 'exit 0'
-  export DISPATCH_REAP_CONFIRM=0   # a miss settles on the second reap
   "$REPO_ROOT/.local/bin/fleet-dispatch" reap >/dev/null
+  echo "$(( $(date +%s) - DISPATCH_REAP_CONFIRM - 1 ))" > "$FLEET_DISPATCH_DIR/reap-miss/routed"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" reap
   assert_success
   [ -n "$(ls "$AGENT_QUEUE_DIR"/done/*/*-routed.md 2>/dev/null)" ] || fail "a routed item whose claude exited stayed active"

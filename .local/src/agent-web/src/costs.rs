@@ -2,7 +2,11 @@
 //! window, query, sort) is in the request, so a URL such as `#costs?by=model&w=7d&q=harness:codex`
 //! is the whole state. Each section table keeps its own view keys under its prefix (table.js `pre`):
 //! `s` Sections, `c` Consumers, `b` the bills, `gr` the spend groups, `h` the period rows, `a` Burn,
-//! `t` the tool table and `l` the slowest tools.
+//! `t` the tool table, `l` the slowest tools and `u` the CPU block. `tw=day` picks the tool table's
+//! day window and `tok` the tool rows opened (comma-joined paths).
+//!
+//! The answer is the page hub-core describes (`costs::page`, the one both hubs draw), the main
+//! table's summary for its bar, the read's errors and the inner tabs that need a look.
 //!
 //! One read shells out twice and parses calls.jsonl and a month of snapshots (about 1s), and
 //! every figure in it moves nightly or per call, so every open tab and view shares one read for
@@ -16,10 +20,12 @@ use axum::extract::Query;
 use axum::http::StatusCode;
 use axum::Json;
 use hub_core::costs::{self, Board, Costs, Line};
+use hub_core::display::Shown;
 use hub_core::layout::page_rows;
 use hub_core::session_actions::System;
-use hub_core::table::{self, Keys};
-use serde::Deserialize;
+use hub_core::table::{self, Keys, Summary};
+use hub_core::view::Section;
+use serde::{Deserialize, Serialize};
 
 use crate::cache::{off, ReadCache};
 use crate::{bad, ApiResult};
@@ -51,6 +57,40 @@ pub struct CostsQuery {
     pub sid: String,
     pub g: String,
     pub gv: String,
+    /// The tool table's window (`day`, else 7d) and its opened rows.
+    pub tw: String,
+    pub tok: String,
+}
+
+/// What the tab draws: the page, the main table's summary (the bar over its rows), the errors a
+/// failed read shows instead, and the inner tabs that need a look.
+#[derive(Serialize)]
+pub struct Answer {
+    pub at: i64,
+    pub table: Summary,
+    pub errors: Vec<Shown>,
+    pub amber: Vec<&'static str>,
+    pub page: Vec<Section>,
+}
+
+/// The board's page under the request's tool-table keys.
+fn answer(b: Board, q: &CostsQuery) -> Answer {
+    let o = costs::Opts {
+        tok_day: q.tw == "day",
+        tok_open: q
+            .tok
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect(),
+    };
+    Answer {
+        page: costs::page(&b, &o),
+        at: b.at,
+        table: b.table,
+        errors: b.errors,
+        amber: b.amber,
+    }
 }
 
 /// A write the page shows (a budget raise, a settings override): the next read waits for the
@@ -65,7 +105,7 @@ fn kept(c: &Costs) -> bool {
     c.live.is_some() || !c.spend_days.is_empty() || c.errors.is_empty()
 }
 
-/// The one kept read, the tab's and Home's Costs card's.
+/// The one kept read, the tab's and the Overview's Costs card's.
 pub async fn read() -> Result<Arc<Costs>, String> {
     let read = off(|| {
         let now = chrono::Utc::now().timestamp();
@@ -77,11 +117,11 @@ pub async fn read() -> Result<Arc<Costs>, String> {
 pub async fn get(
     Query(q): Query<CostsQuery>,
     Query(all): Query<HashMap<String, String>>,
-) -> ApiResult<Json<Board>> {
+) -> ApiResult<Json<Answer>> {
     let c = read()
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    Ok(Json(board(&c, &q, &all)))
+    Ok(Json(answer(board(&c, &q, &all), &q)))
 }
 
 /// The board under the request's view. The spend table and each section table send one page of
@@ -125,6 +165,7 @@ fn board(c: &Costs, q: &CostsQuery, all: &HashMap<String, String>) -> Board {
     b.history
         .view(Keys::of(all, "h"), page_rows("spend-periods"));
     b.burn.view(Keys::of(all, "a"), page_rows("burn"));
+    b.cpu.view(Keys::of(all, "u"), page_rows("cpu"));
     if let Some(t) = b.tokens.as_mut() {
         t.view(Keys::of(all, "t"), Keys::of(all, "l"), page_rows("tokens"));
     }
@@ -235,5 +276,32 @@ mod tests {
         let bills: Vec<&str> = b.budget.rows.iter().map(|r| r.account.as_str()).collect();
         assert_eq!(bills, ["aws"], "the bills table reads only its own prefix");
         assert_eq!(b.budget.table.as_ref().map(|t| t.total), Some(2));
+    }
+
+    #[test]
+    fn the_answer_is_the_page_in_layout_order_under_the_tool_table_keys() {
+        let q = CostsQuery {
+            tw: "day".into(),
+            tok: "Bash,,Other".into(),
+            ..CostsQuery::default()
+        };
+        let a = answer(board(&Costs::default(), &q, &HashMap::new()), &q);
+        let ids: Vec<&str> = a.page.iter().map(|s| s.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "totals",
+                "sessions",
+                "spend",
+                "table",
+                "burn",
+                "consumers",
+                "tokens",
+                "budget"
+            ],
+            "a section with nothing read is left out, the rest keep the layout's order"
+        );
+        let json = serde_json::to_value(&a).unwrap();
+        assert!(json["page"][0]["parts"][0]["tiles"].is_array(), "{json}");
     }
 }

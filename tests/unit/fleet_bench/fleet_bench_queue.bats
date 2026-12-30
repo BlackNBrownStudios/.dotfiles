@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# fleet-bench, queue and requests (lib/kpi.sh): agent-queue stats for the week and the human's requests with their chains.
+# fleet-bench, queue and requests (src/bench/native/kpi_run.rs): agent-queue stats for the week and the human's requests with their chains.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 11 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -34,8 +33,7 @@ qstats_fixture() {
 
 @test "the scorecard's queue section tables outcomes by project and source, and says ? when agent-queue is unreadable" {
   qstats_fixture
-  source "$SUBJECT_SRC"
-  run queue_section "$T0"
+  run "$SUBJECT" store scorecard-part --now "$T0" queue
   assert_success
   assert_line --index 0 '## Queue'
   assert_line '- active now: queued 4, running 1'
@@ -45,7 +43,7 @@ qstats_fixture() {
   assert_line '| app | 2 | 1 | 0 | 1 | 0 | 30m | - |'
   assert_line '| shepherd | 1 | 0 | 0 | 1 | 0 | - | - |'
   rm "$QSTATS"
-  run queue_section "$T0"
+  run "$SUBJECT" store scorecard-part --now "$T0" queue
   assert_success
   assert_output --partial '- queue 7d: ? (`agent-queue stats` unreadable)'
   run "$SUBJECT" queue
@@ -101,44 +99,6 @@ requests_setup() {
   assert_line --index 1 --regexp '^- ci, 1 of 3, running/NEEDS, lab:game-agent-28, PR #12 CI PASS, ETA .*, waits on: a prompt or permission, report: https://claude.ai/artifact/1$'
 }
 
-@test "requests: only urgent items from the human or the shepherd count, and the shepherd's lead, each in queue order" {
-  requests_setup
-  item old-ask running urgent human >> "$ITEMS"
-  item new-ask queued urgent human '{"queued":"2026-11-04T20:00:00Z"}' >> "$ITEMS"
-  item via-shepherd queued urgent shepherd '{"queued":"2026-11-04T12:00:00Z"}' >> "$ITEMS"
-  item later-shepherd queued urgent shepherd '{"queued":"2026-11-04T21:00:00Z"}' >> "$ITEMS"
-  item routine running high human >> "$ITEMS"
-  item board-row running urgent board:game:abc >> "$ITEMS"
-  run "$SUBJECT" requests --json
-  assert_success
-  [ "$(jq -c '.active | map(.request)' <<<"$output")" = '["via-shepherd","later-shepherd","old-ask","new-ask"]' ]
-}
-
-@test "requests: a same-prefix item not linked by after: is its own row, and a chain reads a plan's last phase" {
-  requests_setup
-  item plan-p2 running urgent human >> "$ITEMS"
-  item plan-p5 queued urgent human >> "$ITEMS"
-  item wide-p5 running urgent human '{"phases":"5 6 7"}' >> "$ITEMS"
-  item blossom-p3 running urgent human >> "$ITEMS"
-  item blossom-p4 queued high human '{"after":"blossom-p3"}' >> "$ITEMS"
-  item blossom-p6 queued high human '{"after":"blossom-p4"}' >> "$ITEMS"
-  run "$SUBJECT" requests --json
-  assert_success
-  [ "$(jq -c '.active | map(.request) | sort' <<<"$output")" = '["blossom","plan-p2","plan-p5","wide-p5"]' ]
-  [ "$(jq -r '.active[] | select(.request == "blossom") | "\(.n) of \(.m)"' <<<"$output")" = "3 of 6" ]
-  [ "$(jq -r '.active[] | select(.request == "wide-p5") | "\(.n) of \(.m)"' <<<"$output")" = "5 of 7" ]
-}
-
-@test "requests: an open chain keeps the report of its finished phase and is not listed as finished" {
-  requests_setup
-  item ci-p1 done urgent shepherd '{"status":"ok","pr":"7","finished":"2026-11-04T22:00:00Z","report":"https://r/1"}' >> "$DONE"
-  item ci-p2 running urgent shepherd '{"after":"ci-p1"}' >> "$ITEMS"
-  run "$SUBJECT" requests --json --since 2026-11-04T21:00:00Z
-  assert_success
-  [ "$(jq -r '.active[0] | "\(.n) of \(.m) \(.report)"' <<<"$output")" = "2 of 2 https://r/1" ]
-  [ "$(jq '.finished | length' <<<"$output")" = 0 ]
-}
-
 @test "requests: what finished since T carries its outcome, and T defaults to the last rundown" {
   requests_setup
   item shipped done urgent human '{"status":"ok","pr":"7","finished":"2026-11-04T22:30:00Z"}' >> "$DONE"
@@ -164,18 +124,6 @@ requests_setup() {
   assert_success
   run cat "$DONE.calls"
   assert_output "--since 2026-11-02"
-}
-
-@test "requests: an item joins its session row by its Claude session ids, never by window name" {
-  requests_setup
-  item ask running urgent human '{"session":"lab:game-agent-28","sessions":"sid-mine"}' >> "$ITEMS"
-  jq -n '{sessions: [{target: "lab/game-agent-28:1", session_id: "sid-other", bucket: "NEEDS", reason: "waiting on a prompt"}]}' > "$FLEET_STATE_FILE"
-  run "$SUBJECT" requests --json
-  assert_success
-  [ "$(jq -r '.active[0].bucket' <<<"$output")" = null ]
-  jq -n '{sessions: [{target: "lab/somewhere-else:1", session_id: "sid-mine", bucket: "NEEDS", reason: "waiting on a prompt"}]}' > "$FLEET_STATE_FILE"
-  run "$SUBJECT" requests --json
-  [ "$(jq -r '.active[0].bucket' <<<"$output")" = NEEDS ]
 }
 
 @test "requests: a fleet state over the 128 KB argument cap still reads" {

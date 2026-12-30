@@ -2,13 +2,21 @@
 //! files (`triage_shape`), the watch readers its title, key, row and fault come from, and the
 //! `triage --route` and `--coverage` readers fleet-triage answers with. The route table
 //! (`TRIAGE_ROUTES`) and a watch's `fault:` are POSIX EREs, matched by libc's regcomp as bash's `=~`
-//! matched them (crate::ere). Each fn keeps the name of the bash function it replaced in
-//! `lib/routes.sh`, which now calls it through `fleet-bench store` (cli).
+//! matched them (crate::ere). Each fn keeps the name of the bash function it replaced; fleet-bench's
+//! lib/core.sh `routes_store` wrappers call them through `fleet-bench store` (cli), and native/reds
+//! in process.
 
-use super::watch::{is_stage_red, red_lines, Sed};
+mod coverage;
+
+use super::watch::{fail_subject, is_stage_red, red_lines, Sed};
 use crate::board_keys::{key_watch, WATCH_KEY_ERE, WATCH_ROW_RESERVED_ERE};
 use crate::ere::{collate, Ere};
 use crate::json::Value;
+use crate::triage_files::nonempty;
+pub use crate::triage_files::{
+    process_env, read_table, routed, setting, settings_sh, tab_read, table_at, table_of, Line,
+    SETTINGS,
+};
 use std::collections::HashMap;
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -26,32 +34,13 @@ pub(crate) fn is_ifs(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n')
 }
 
-/// `say`: one line to stderr under fleet-bench's prefix, nothing under SAY_QUIET=1.
+/// `say`: one line to stderr under fleet-bench's prefix, nothing under SAY_QUIET=1; under a test script, a line `Script::said` reads.
 pub(super) fn say(msg: &str) {
-    if std::env::var("SAY_QUIET").as_deref() != Ok("1") {
-        eprintln!("fleet-bench: {msg}");
+    #[cfg(test)]
+    if crate::test_util::calls::said(msg) {
+        return;
     }
-}
-
-/// `IFS=$'\t' read -r` into `n` fields: tab is IFS whitespace, so a run of tabs is one separator and
-/// leading and trailing tabs go; the last field takes the rest of the line.
-pub fn tab_read(line: &str, n: usize) -> Vec<String> {
-    let mut rest = line.trim_start_matches('\t');
-    let mut out = Vec::with_capacity(n);
-    while out.len() + 1 < n {
-        match rest.find('\t') {
-            Some(i) => {
-                out.push(rest[..i].to_string());
-                rest = rest[i..].trim_start_matches('\t');
-            }
-            None => {
-                out.push(rest.to_string());
-                rest = "";
-            }
-        }
-    }
-    out.push(rest.trim_end_matches('\t').to_string());
-    out
+    crate::call::say("fleet-bench", msg);
 }
 
 /// A file's lines as awk and grep read them (a last line with no newline included); a missing or
@@ -90,125 +79,6 @@ pub(crate) fn cut_comment(s: &str) -> &str {
         }
     }
     s
-}
-
-/// One route table line: `ERE TAB route TAB skill TAB fix TAB tags`.
-pub struct Line {
-    pub re: String,
-    ere: Ere,
-    pub route: String,
-    pub skill: String,
-    pub fix: String,
-    pub tags: String,
-}
-
-/// The route table's lines as triage_line reads them: only newline-ended lines (`while read`),
-/// none with an empty or `#` ERE or an empty fix. An unreadable table has none.
-pub fn table_of(path: &str) -> Vec<Line> {
-    read_table(path).unwrap_or_default()
-}
-
-/// table_of of the table `routes` names, else TRIAGE_ROUTES (this process's environment, else its
-/// default).
-pub fn table_at(routes: Option<&str>) -> Result<Vec<Line>, String> {
-    match routes {
-        Some(p) => Ok(table_of(p)),
-        None => Ok(table_of(&setting("TRIAGE_ROUTES", &process_env)?)),
-    }
-}
-
-/// table_of, or why the table cannot be read (fleet-triage's `[ -r "$TRIAGE_ROUTES" ]`).
-pub fn read_table(path: &str) -> Result<Vec<Line>, String> {
-    let b = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-    let text = String::from_utf8_lossy(&b);
-    let lines: Vec<&str> = match text.rfind('\n') {
-        Some(i) => text[..i].split('\n').collect(),
-        None => Vec::new(),
-    };
-    Ok(lines
-        .iter()
-        .filter_map(|l| {
-            let f = tab_read(l, 5);
-            if f[0].is_empty() || f[0].starts_with('#') || f[3].is_empty() {
-                return None;
-            }
-            Some(Line {
-                ere: Ere::new(&f[0]),
-                re: f[0].clone(),
-                route: f[1].clone(),
-                skill: f[2].clone(),
-                fix: f[3].clone(),
-                tags: f[4].clone(),
-            })
-        })
-        .collect())
-}
-
-/// triage_line over many texts: `<route> TAB <text>` for each non-empty line of `texts` the
-/// table's first matching line routes, else `<unrouted> TAB <text>` when one is given (routed_titles
-/// leaves an unrouted title out, triage_queued_rows reads it as route `-`).
-pub fn routed(table: &[Line], texts: &str, unrouted: Option<&str>) -> String {
-    let mut out = String::new();
-    for t in texts.split('\n').filter(|t| !t.is_empty()) {
-        let route = table
-            .iter()
-            .find(|l| l.ere.is_match(t))
-            .map(|l| l.route.as_str());
-        if let Some(r) = route.or(unrouted) {
-            out.push_str(&format!("{r}\t{t}\n"));
-        }
-    }
-    out
-}
-
-/// The triage settings and their defaults, the one home of both: fleet-bench evals them from
-/// `store triage-settings` and hub-core reads them through Ctx::from_env. A default holds no shell
-/// character but a leading `$HOME/`.
-pub const SETTINGS: [(&str, &str); 6] = [
-    ("TRIAGE_ROUTES", "$HOME/.config/agentctl/triage-routes"), // where each red goes; the format is in the file
-    ("TRIAGE_WATCH_STATE", "$HOME/.local/state/watch-companion"), // Sentinel's <watch>.state, .since and .out
-    ("BENCH_SKILLS_DIR", "$HOME/.claude/skills"), // a slash command is a skill when <dir>/<name>/SKILL.md exists
-    ("TRIAGE_SYSTEM_SKILLS", "6"), // skills of a watch's system named in its red item, at most
-    ("TRIAGE_ALERT_WATCH", "alertmanager-fleet"), // the aggregate watch whose evidence is one firing alert a line
-    ("BENCH_NOTES_CMD", "notes"),                 // the notes CLI watch_row_ok asks
-];
-
-/// fleet-bench's `: "${NAME:=default}"` lines for SETTINGS, to eval.
-pub fn settings_sh() -> String {
-    SETTINGS
-        .iter()
-        .map(|(k, v)| format!(": \"${{{k}:={v}}}\"\n"))
-        .collect()
-}
-
-/// This process's environment, as the `var` that setting and Ctx::from_env read.
-pub fn process_env(name: &str) -> Option<String> {
-    std::env::var(name).ok()
-}
-
-/// `var(name)` when set and not empty, as bash's `${NAME:-...}` reads it.
-fn nonempty(var: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<String> {
-    var(name).filter(|v| !v.is_empty())
-}
-
-/// A setting as bash's `${NAME:-default}` reads it: `var(NAME)` when set and not empty, else its
-/// SETTINGS default with `$HOME` from `var`.
-pub fn setting(name: &str, var: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
-    if let Some(v) = nonempty(var, name) {
-        return Ok(v);
-    }
-    let d = SETTINGS
-        .iter()
-        .find(|(k, _)| *k == name)
-        .map(|(_, d)| *d)
-        .ok_or_else(|| format!("{name} is no triage setting"))?;
-    match d.strip_prefix("$HOME/") {
-        None => Ok(d.into()),
-        Some(rest) => match nonempty(var, "HOME") {
-            Some(h) => Ok(format!("{h}/{rest}")),
-            None => Err(format!("{name} is unset and HOME is not set")),
-        },
-    }
 }
 
 /// What every routes op reads: the paths and settings the bash took from fleet-bench's globals.
@@ -393,19 +263,28 @@ impl Ctx {
     /// line of its evidence (the line watch_fault and the row's why read) as a quarantine compares
     /// it (Sed::red_key: a hex id an H, every number an N, so a run id, sha, date, count or age is
     /// not part of it); empty when it declares a `fault:` (matched or not, its cause is that ERE's)
-    /// or no line is a `RED` line, so a probe that prints none keys its red on its name as before.
+    /// or it has neither a `RED` line nor a `FAIL` line (below), so such a probe keys its red on its
+    /// name as before.
     /// Read off the live evidence, as watch_fault is, so a red that turns into another mid-trip is
     /// a new cause; the open row its item holds keeps that from queueing a second item at once.
     /// Why: playground-nightly's stale run, a quarantine and two budget failures were one cause,
     /// and the loop owner of the first answered the last (ar-9099).
+    /// With no `RED` line, a probe that prints llm-probe's `FAIL <route>[ (<label>)]: <stages>` line
+    /// is keyed on the first such line's route as written (watch::fail_subject), `FAIL <route>`, so
+    /// another route failing after a fix is a new cause, not that fix come back; the first line, as
+    /// with `RED`, so a second route failing beside it does not hide its loop. Why: free-routes keyed
+    /// every route on its name, so four different NIM routes in a week read as one fix that kept
+    /// coming back (ar-9891).
     pub fn watch_red_sig(&self, watch: &str) -> String {
         if manifest_value(&self.manifest(watch), "fault").is_some() {
             return String::new();
         }
-        red_lines(&format!("{}/{watch}.out", self.state))
-            .iter()
-            .find(|l| is_stage_red(l))
-            .map(|l| Sed::red_key().run(l))
+        let lines = lines_of(&format!("{}/{watch}.out", self.state));
+        if let Some(l) = lines.iter().find(|l| is_stage_red(l)) {
+            return Sed::red_key().run(l);
+        }
+        fail_subject(&lines)
+            .map(|s| format!("FAIL {s}"))
             .unwrap_or_default()
     }
 
@@ -421,6 +300,18 @@ impl Ctx {
             r if r.is_empty() => format!("check(watch): {watch} tripped since {day}"),
             r => format!("{r}: {watch} flipped red {day}"),
         }
+    }
+
+    /// The title of a watch's ERROR row (its probe could not run), always the `check(watch)` shape
+    /// whatever its `row:`, as the fault is the probe's, not the watched system's: `check(watch):
+    /// <watch> errored since <day>`. Its key (watch_key) and so its cause differ from the trip's, so
+    /// the row has an owner of its own and retires once the probe reads again (ar-11580).
+    pub fn watch_error_title(&self, watch: &str, since: &str) -> String {
+        let day = since
+            .parse::<i64>()
+            .map(crate::clock::local_day)
+            .unwrap_or_default();
+        format!("check(watch): {watch} {WATCH_ERROR} {day}")
     }
 
     /// triage_shape: the row a failure of that kind files, its date and cause stand-ins: the shape
@@ -595,8 +486,9 @@ impl Ctx {
     /// rule, and the cause a symptom's named fault gives it).
     fn cause_of(&mut self, key: &str, text: &str) -> String {
         let watch = self.key_watch(key);
-        // A declared `fault:` names the signature; else its `RED` lines do (watch_red_sig).
+        // A declared `fault:` names the signature; else its `RED` or `FAIL` lines do (watch_red_sig).
         let sig = match watch.as_deref() {
+            Some(_) if is_error_key(key) => " error".to_string(),
             Some(n) => match (self.watch_fault(n), self.watch_red_sig(n)) {
                 (f, _) if !f.is_empty() => format!(" fault:{f}"),
                 (_, r) if !r.is_empty() => format!(" red:{r}"),
@@ -702,14 +594,17 @@ impl Ctx {
         out
     }
 
-    /// triage_coverage's route half: each standing watch (no expiry) and runner (`<agents>/*.conf`)
-    /// whose row no line resolves, and each watch no line names, one key a line; then each
-    /// `owned:<row>` route as `key TAB row`, for triage_owned_closed. Nothing with no watch or runner.
-    pub fn triage_coverage(&mut self, agents: &str) -> String {
+    /// coverage's route half: each standing watch (no expiry) and runner (`<agents>/*.conf`)
+    /// whose row no line resolves, each watch no line names, and each watch on an `agent` route
+    /// below high (`<key> below high`: the intake gate refuses its row, so its fix never gets an
+    /// item, ar-11757; a `pass` route says its pass never starts, ar-11667), one key a line; then
+    /// each `owned:<row>` route as `key TAB row`. Nothing with no watch or runner.
+    fn triage_coverage(&mut self, agents: &str) -> String {
         let expiry = Ere::new("^expiry: *[^n[:space:]]");
         let mut rows = String::new();
         for (path, n) in listed(&self.watches, ".yaml") {
-            if lines_of(&path).iter().any(|l| expiry.is_match(l)) {
+            let lines = lines_of(&path);
+            if lines.iter().any(|l| expiry.is_match(l)) {
                 continue;
             }
             rows += &format!("watch {n}\t{}\t-\n", self.triage_shape("watch", &n));
@@ -743,14 +638,30 @@ impl Ctx {
                 continue;
             };
             let text = self.triage_shape("watch", n);
-            let named = self.triage_line(&text).is_some_and(|i| {
+            let Some(i) = self.triage_line(&text).filter(|&i| {
                 Ere::new(&format!("(^|[^a-z0-9_-]){n}([^a-z0-9_-]|$)")).is_match(&self.line(i).re)
-            });
-            if !named {
+            }) else {
                 out += &format!("{key}\n");
-            }
+                continue;
+            };
+            let l = self.line(i);
+            let sev = super::watch::severity(&format!("{}/{n}.yaml", self.watches));
+            out += &below_high(key, &sev, &l.route, &l.tags);
         }
         out + &owned
+    }
+}
+
+/// An `agent` route files a row, which the intake gate takes from a watch only at high
+/// (ar-10988): below that no item is queued (ar-11757) and a `pass` never starts (ar-11667).
+fn below_high(key: &str, sev: &str, route: &str, tags: &str) -> String {
+    if route != "agent" || matches!(sev, "high" | "urgent") {
+        return String::new();
+    }
+    if tags.split(is_ifs).any(|t| t == "pass") {
+        format!("{key} below high: severity {sev} files no row, so its pass never starts\n")
+    } else {
+        format!("{key} below high\n")
     }
 }
 
@@ -823,6 +734,16 @@ fn short_sha(s: &str) -> String {
     crate::sha256::hex(s.as_bytes())[..8].to_string()
 }
 
+/// The words between a watch's name and the day in its ERROR row's title (watch_error_title).
+pub const WATCH_ERROR: &str = "errored since";
+
+/// Whether a row key or title is a watch's ERROR row (watch_error_title).
+pub fn is_error_key(key: &str) -> bool {
+    key.strip_prefix("check(watch): ")
+        .and_then(|r| r.split_once(' '))
+        .is_some_and(|(_, rest)| rest.starts_with(WATCH_ERROR))
+}
+
 /// watch_key: a title's key, `check(watch): <watch> tripped since` without the day; a row title is
 /// its own key.
 pub fn watch_key(title: &str) -> String {
@@ -830,59 +751,6 @@ pub fn watch_key(title: &str) -> String {
         Some(_) => title.rsplit_once(' ').map_or(title, |(k, _)| k).to_string(),
         None => title.to_string(),
     }
-}
-
-/// triage_owned_closed: for each `key TAB row` pair, why its owned route's row is not open (closed,
-/// folded into another row, or on no board here), from a `notes board --json --id` feed; nothing
-/// for an open row. A feed that cannot be read names every pair unchecked.
-pub fn owned_closed(pairs: &str, feed: &str) -> String {
-    let pairs: Vec<(&str, &str)> = pairs
-        .split('\n')
-        .map(|l| {
-            let mut f = l.split('\t');
-            (f.next().unwrap_or(""), f.next().unwrap_or(""))
-        })
-        .collect();
-    let values: Result<Vec<Value>, _> = crate::json::stream(feed)
-        .map(|r| r.map(|(v, _)| v))
-        .collect();
-    // `jq -e '.rows | type == "array"'`: every value indexable, the last one's rows an array
-    let readable = match &values {
-        Ok(vs) => {
-            vs.iter().all(|v| matches!(v, Value::Obj(_) | Value::Null))
-                && vs.last().and_then(rows_of).is_some()
-        }
-        Err(_) => false,
-    };
-    if !readable {
-        return pairs
-            .iter()
-            .map(|(k, id)| {
-                format!("{k} owned:{id} unchecked: notes board --json --id cannot be read\n")
-            })
-            .collect();
-    }
-    let mut out = String::new();
-    for v in values.iter().flatten() {
-        let Some(rows) = rows_of(v) else { break };
-        for (key, id) in &pairs {
-            let r: Vec<&Value> = rows
-                .iter()
-                .filter(|x| x.at("id").as_str() == Some(id))
-                .collect();
-            let open = r.iter().any(|x| x.at("state").as_str() != Some("done"));
-            let dup = r.iter().map(|x| x.at("dup")).find(|d| d.truthy());
-            out += &match (r.is_empty(), open, dup) {
-                (true, _, _) => format!("{key} owned:{id} is on no board here\n"),
-                (_, true, _) => String::new(),
-                (_, _, Some(d)) => {
-                    format!("{key} owned:{id} is closed, folded into {}\n", d.text())
-                }
-                (_, _, None) => format!("{key} owned:{id} is closed\n"),
-            };
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -1065,6 +933,26 @@ mod tests {
     }
 
     #[test]
+    fn a_watchs_error_row_has_a_cause_of_its_own_beside_its_trips() {
+        let s = Scratch::new("routes-error-cause");
+        routes(
+            &s,
+            &["^check.watch.: spend tripped\tagent\tfix-red\tfix it"],
+        );
+        let mut c = ctx(&s);
+        let out = c.triage_route(
+            "check(watch): spend tripped since\tcheck(watch): spend tripped since d\t#high\ncheck(watch): spend errored since\tcheck(watch): spend errored since d\t#high\n",
+        );
+        let lines: Vec<Vec<&str>> = out.lines().map(|l| l.split('\t').collect()).collect();
+        assert_eq!(
+            lines[1][3], "-",
+            "the trip's route is not the probe's: {out}"
+        );
+        assert_eq!(lines[1][4], short_sha("check(watch):spend error"));
+        assert_ne!(lines[0][4], lines[1][4], "{out}");
+    }
+
+    #[test]
     fn a_watch_fault_splits_its_cause() {
         let s = Scratch::new("routes-fault");
         write(
@@ -1095,6 +983,50 @@ mod tests {
         assert!(
             out.contains(&short_sha("check(watch):q fault:a_b")),
             "a declared fault: wins over the RED line: {out}"
+        );
+    }
+
+    // Negative control (ar-10498): a watch whose RED lines list what one ask decides (an alert
+    // route's chain-epic_idle_h) declares a fault with a fixed group, so a first line that moves
+    // keeps its cause and the standing ask owns the trip. Without it the human's answer to an ask
+    // moved the first line and triage queued a new item for the new cause.
+    #[test]
+    fn a_fixed_fault_group_keeps_one_cause_as_red_lines_move() {
+        let s = Scratch::new("routes-fixed-fault");
+        routes(&s, &["^check.watch.: idle tripped\talert\t-\tpages"]);
+        let mut c = ctx(&s);
+        let cause = |c: &mut Ctx| {
+            c.triage_route("check(watch): idle tripped since d\tcheck(watch): idle tripped\t-")
+                .split('\t')
+                .nth(4)
+                .unwrap_or("")
+                .to_string()
+        };
+        let red = |line: &str| {
+            write(
+                &s.0.join("state/idle.out"),
+                &format!("TRIP exit 1\n{line}\n"),
+            )
+        };
+        red("RED epic a/a-1: head a-2, blocked by ask Ab12Cd");
+        let undeclared = cause(&mut c);
+        red("RED epic a/a-1: head a-2, blocked by no owner");
+        assert_ne!(
+            cause(&mut c),
+            undeclared,
+            "undeclared, the first RED line keys the cause"
+        );
+        write(
+            &s.0.join("watches/idle.yaml"),
+            "name: idle\nfault: '^RED (epic) '\n",
+        );
+        let fixed = cause(&mut c);
+        assert_eq!(fixed, short_sha("^check.watch.: idle tripped fault:epic"));
+        red("RED epic b/b-9: head b-3, blocked by queued b-3");
+        assert_eq!(
+            cause(&mut c),
+            fixed,
+            "a moved RED line is the same decision"
         );
     }
 
@@ -1228,6 +1160,68 @@ mod tests {
     }
 
     #[test]
+    fn a_watch_with_no_red_line_is_keyed_on_its_failing_route() {
+        let s = Scratch::new("routes-fail-sig");
+        write(&s.0.join("watches/free-routes.yaml"), "name: free-routes\n");
+        routes(&s, &[]);
+        let mut c = ctx(&s);
+        let row = "check(watch): free-routes tripped since d\tt\t-";
+        let cause = |c: &mut Ctx, out: &str| {
+            write(&s.0.join("state/free-routes.out"), out);
+            tab_read(c.triage_route(row).trim_end_matches('\n'), 6)[4].clone()
+        };
+        // llm-probe admit's evidence: an indented stage line, then one FAIL line a route
+        let admit = |route: &str, secs: &str| {
+            format!("TRIP exit 1 (want 0)\nPASS free-llama (llama-3.3-70b)\nadmit {route} (m-5)\n  chat    FAIL: 000 in {secs}s: curl: (28) timed out\nFAIL {route} (m-5): chat\nadmit: 4 of 5 routes passed, negative control ok\n")
+        };
+        let mistral = cause(&mut c, &admit("free-mistral-large", "120.001302"));
+        assert_eq!(
+            mistral,
+            short_sha("check(watch):free-routes red:FAIL free-mistral-large")
+        );
+        assert_eq!(
+            mistral,
+            cause(&mut c, &admit("free-mistral-large", "119.4")),
+            "the same route failing again is the same cause"
+        );
+        let other = cause(&mut c, &admit("free-other", "120.001302"));
+        assert_ne!(mistral, other, "another route failing is another cause");
+        assert_ne!(
+            cause(&mut c, &admit("free-llama-3", "1")),
+            cause(&mut c, &admit("free-llama-4", "1")),
+            "a number in the route is part of its name"
+        );
+        let both = "FAIL free-glm: chat, cost\nFAIL free-other (m): tools\n";
+        assert_eq!(
+            cause(&mut c, both),
+            short_sha("check(watch):free-routes red:FAIL free-glm"),
+            "the first FAIL line's route, in either llm-probe form"
+        );
+        assert_eq!(
+            cause(&mut c, "RED stage b\nFAIL free-other (m): chat\n"),
+            short_sha("check(watch):free-routes red:RED stage b"),
+            "a RED line keys it as before"
+        );
+        assert_eq!(
+            cause(
+                &mut c,
+                "TRIP exit 1 (want 0)\n  chat    FAIL: 000\nFAILED free-x: y\nFAIL  jq is not installed\nFAIL 3 maps drifted\n"
+            ),
+            short_sha("check(watch):free-routes"),
+            "no llm-probe FAIL line keys on the name, as before"
+        );
+        write(
+            &s.0.join("watches/free-routes.yaml"),
+            "name: free-routes\nfault: '^NOPE (x)'\n",
+        );
+        assert_eq!(
+            cause(&mut c, &admit("free-other", "1")),
+            short_sha("check(watch):free-routes"),
+            "a declared fault: owns the cause, matched or not"
+        );
+    }
+
+    #[test]
     fn a_routed_row_loads_its_systems_skills() {
         let s = Scratch::new("routes-system");
         write(
@@ -1302,6 +1296,15 @@ mod tests {
             "fix(runner): alpha is FAILED: -"
         );
         assert_eq!(c.triage_shape("nope", "x"), "");
+        // an ERROR row is the check(watch) shape whatever the row:, its key its own
+        write(&s.0.join("watches/spend.yaml"), "row: fix(area)\n");
+        let e = c.watch_error_title("spend", "1767268800");
+        assert!(e.starts_with("check(watch): spend errored since 20"), "{e}");
+        assert_eq!(watch_key(&e), "check(watch): spend errored since");
+        assert!(is_error_key(&e) && is_error_key(&watch_key(&e)));
+        assert!(!is_error_key(&t) && !is_error_key("check(watch): errored since x"));
+        assert_eq!(c.key_watch(&e).as_deref(), Some("spend"));
+        std::fs::remove_file(s.0.join("watches/spend.yaml")).unwrap();
         assert_eq!(
             c.key_watch("check(watch): spend tripped").as_deref(),
             Some("spend")
@@ -1330,10 +1333,18 @@ mod tests {
             "expiry: 2026-11-07T00:00:00Z\n",
         );
         write(&s.0.join("watches/other.yaml"), "name: other\n");
+        write(&s.0.join("watches/hi.yaml"), "severity: high # pages\n");
+        write(&s.0.join("watches/quoted.yaml"), "severity: 'urgent'\n");
+        write(&s.0.join("watches/lo.yaml"), "severity: normal\n");
+        write(&s.0.join("watches/bare.yaml"), "name: bare\n");
+        write(&s.0.join("watches/higher.yaml"), "severity: highest\n");
+        write(&s.0.join("watches/al.yaml"), "severity: low\n");
         write(&s.0.join("agents/alpha.conf"), "");
         routes(
             &s,
             &[
+                "^check.watch.: (hi|quoted|lo|bare|higher) tripped\tagent\t-\tfix it\t-",
+                "^check.watch.: al tripped\talert\t-\task\t-",
                 "^check.watch.: standing tripped\towned:ar-1\t-\tpages\t-",
                 "^check.watch.: ([a-z0-9-]+) tripped\tagent\t-\tany\t-",
                 "^fix.hold.: ([a-z0-9-]+) went red\tagent\t-\tfix it\t-",
@@ -1343,37 +1354,57 @@ mod tests {
         let agents = s.0.join("agents").display().to_string();
         assert_eq!(
             c.triage_coverage(&agents),
-            "watch other\nrunner alpha\nwatch standing\tar-1\n"
+            "watch bare below high\nwatch higher below high\nwatch lo below high\nwatch other\nrunner alpha\nwatch standing\tar-1\n",
+            "an agent route below high (no severity is normal) is named; high, urgent and an alert route are not"
         );
         assert_eq!(
             c.triage_lookup(&["watch other".into(), "x".into()]),
             "watch other\tagent\t-\t-\nx\t-\t-\t\n"
         );
+        assert_eq!(
+            ctx(&s).coverage(&agents, "echo alpha SKILL=x"),
+            "skill alpha SKILL=x\nwatch bare below high\nwatch higher below high\nwatch lo below high\nwatch other\nrunner alpha\nwatch standing owned:ar-1 unchecked: notes board --json --id cannot be read\n",
+            "the SKILL lines, the unrouted keys, then the owned rows off a feed its notes cannot read"
+        );
         let e = Scratch::new("routes-cov-empty");
         assert_eq!(ctx(&e).triage_coverage("/no/such/dir"), "");
+        assert_eq!(
+            ctx(&e).coverage("/no/such/dir", "false"),
+            "",
+            "exit 1 with nothing said is clean"
+        );
+        assert_eq!(ctx(&e).coverage("/no/such/dir", ""), "");
+        assert_eq!(
+            ctx(&e).coverage("/no/such/dir", "/no/such/cmd"),
+            "skill the SKILL check failed: \n",
+            "a check that cannot run is not a clean one"
+        );
     }
 
     #[test]
-    fn owned_rows_read_closed_folded_missing_or_unchecked() {
-        let pairs = "watch a\tar-1\nwatch b\tar-2\nwatch c\tar-3\nwatch d\tar-4";
-        let feed = r#"{"rows": [{"id": "ar-1", "state": "done", "dup": null},
-            {"id": "ar-2", "state": "done", "dup": "ar-9"},
-            {"id": "ar-4", "state": "done"}, {"id": "ar-4", "state": "doing"}]}"#;
-        assert_eq!(
-            owned_closed(pairs, feed),
-            "watch a owned:ar-1 is closed\nwatch b owned:ar-2 is closed, folded into ar-9\nwatch c owned:ar-3 is on no board here\n"
+    fn coverage_lists_a_pass_routes_watch_below_high() {
+        // a pass route's watch below high says its pass never starts (ar-11667); a plain agent route below high is named (ar-11757); at high, neither is
+        let p = Scratch::new("routes-cov-pass");
+        write(
+            &p.0.join("watches/due.yaml"),
+            "severity: normal\nexpiry: null\n",
         );
-        let twice = r#"{"rows": [{"id": "ar-1", "state": "doing", "state": "done"}]}"#;
-        assert_eq!(
-            owned_closed("watch a\tar-1", twice),
-            "watch a owned:ar-1 is closed\n",
-            "a repeated key reads its last value, as jq does"
+        write(
+            &p.0.join("watches/hot.yaml"),
+            "severity: high\nexpiry: null\n",
         );
-        for bad in ["", "{", r#"{"rows": 1}"#] {
-            assert_eq!(
-                owned_closed("watch a\tar-1", bad),
-                "watch a owned:ar-1 unchecked: notes board --json --id cannot be read\n"
-            );
-        }
+        write(&p.0.join("watches/plain.yaml"), "expiry: null\n");
+        routes(
+            &p,
+            &[
+                "^check.watch.: (due|hot) tripped\tagent\tboard-cleanup\trun a pass\t#size/m pass",
+                "^check.watch.: plain tripped\tagent\t-\tfix it\t-",
+                "^fix.hold.: ([a-z0-9-]+) went red\tagent\t-\tfix it\t-",
+            ],
+        );
+        assert_eq!(
+            ctx(&p).triage_coverage("/no/such/dir"),
+            "watch due below high: severity normal files no row, so its pass never starts\nwatch plain below high\n"
+        );
     }
 }

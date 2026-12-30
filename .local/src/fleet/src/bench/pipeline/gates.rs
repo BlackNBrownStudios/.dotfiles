@@ -1,6 +1,6 @@
 //! The counts two stages carry: the dispatch stage's `gates` and the promote stage's `promote_24h`.
 
-use super::{counted, max_of, min_since, num, pct_index, st};
+use super::{counted, max_of, min_since, num, st};
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -104,8 +104,8 @@ fn gate_rows(mut spans: Vec<(String, i64, Option<i64>)>, t: i64) -> Value {
             ("held", num(open.len() as f64)),
             ("oldest_min", max_of(&open)),
             ("ended_24h", num(w.len() as f64)),
-            ("wait_p50_min", pct_index(&w, 0.5)),
-            ("wait_p90_min", pct_index(&w, 0.9)),
+            ("wait_p50_min", json::pct_of(w.clone(), 50)),
+            ("wait_p90_min", json::pct_of(w, 90)),
         ])
     };
     Value::Arr(out.into_iter().map(row).collect())
@@ -120,11 +120,8 @@ pub(super) fn gates(ev: &[Event], t: i64) -> Value {
 }
 
 /// jq's `map(.id) | unique | length`.
-fn distinct(xs: &[&Value]) -> usize {
-    let mut ids: Vec<&Value> = xs.iter().map(|x| x.at("id")).collect();
-    ids.sort_by(|a, b| json::cmp(a, b));
-    ids.dedup_by(|a, b| json::cmp(a, b) == Ordering::Equal);
-    ids.len()
+fn distinct_ids(xs: &[&Value]) -> usize {
+    json::distinct(xs.iter().map(|x| x.at("id")))
 }
 
 /// The promotions by the board they came from, most first, the top 4 as {project, n}.
@@ -167,7 +164,7 @@ fn why_top(ev: &[Event]) -> Value {
     }
     let mut top: Vec<(Value, Value, usize)> = top
         .into_iter()
-        .map(|(a, w, xs)| (a, w, distinct(&xs)))
+        .map(|(a, w, xs)| (a, w, distinct_ids(&xs)))
         .collect();
     top.sort_by(|a, b| {
         b.2.cmp(&a.2)
@@ -183,7 +180,7 @@ fn why_top(ev: &[Event]) -> Value {
 }
 
 /// The promote stage's 24h, before the queued step's wip is added.
-pub(super) fn promote(ev: &[Event], t: i64, low_water: &Value, holder: &str) -> Value {
+pub(super) fn promote(ev: &[Event], t: i64, holder: &str) -> Value {
     let with = |a: &str| -> Vec<&Value> {
         ev.iter()
             .filter(|(_, x)| x.at("action").as_str() == Some(a))
@@ -197,15 +194,14 @@ pub(super) fn promote(ev: &[Event], t: i64, low_water: &Value, holder: &str) -> 
     let last = p.iter().map(|(e, _)| *e).max();
     Value::obj(vec![
         ("promoted", num(p.len() as f64)),
-        ("held", num(distinct(&with("held")) as f64)),
-        ("refused", num(distinct(&with("refused")) as f64)),
+        ("held", num(distinct_ids(&with("held")) as f64)),
+        ("refused", num(distinct_ids(&with("refused")) as f64)),
         (
             "last_min",
             last.map_or(Value::Null, |e| num(min_since(t, e as f64))),
         ),
         ("by_board", by_board(&p)),
         ("why_top", why_top(ev)),
-        ("low_water", low_water.clone()),
         (
             "holder",
             if holder.is_empty() {

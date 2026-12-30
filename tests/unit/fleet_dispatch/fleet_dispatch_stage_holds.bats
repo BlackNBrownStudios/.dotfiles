@@ -1,10 +1,9 @@
 #!/usr/bin/env bats
-# fleet-dispatch, the stage switches: each stage of the registry (flow.json, the fixture under
-# tests/fixtures/flow) has one agent-hold resource, read through stage_held (.local/lib/stage-hold.sh).
+# fleet-dispatch, the stage switches: each stage of the pipeline (the factory definition's, the fixture under
+# tests/fixtures/factory) has one agent-hold resource, read through stage_held (.local/lib/stage-hold.sh).
 # Promote stops every automatic board -> queue move but the human's own Start; dispatch stops starts only;
 # land stops settle; `stopped` lists each held stage (plan lib-caller-sh-69-caller-hand-breezy-prism P3, ar-7247).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 12 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -18,7 +17,7 @@ a_ready_row() {
   row game agent "$1" "- [ ] fix(game): wire the keys $1 $T #rbw/infra/x <!-- id:$1 -->"
 }
 
-queued_slugs() { agent-queue list --state queued --json | jq -r .slug | sort | paste -sd' '; }
+queued_slugs() { agent-queue list --state queued,held --json | jq -r .slug | sort | paste -sd' '; }
 
 setup_rows() {
   project game beta "$SANDBOX/repos/game"
@@ -32,7 +31,7 @@ setup_rows() {
 @test "promote held: a pass's fill, a hand fill and a session's promote move no row; each refusal is one promote held event; the human's own promote passes and says so" {
   setup_rows
   hold_stages promote
-  DRY=0 JUDGE_RC='' fill_day 2
+  DRY=0 JUDGE_RC='' fill_day
   assert_equal "$FILL_HELD" 'promote is held, so no row is promoted (promote since 2026-12-01T09:00:00Z by human: board audit)'
   assert_equal "$(queued_slugs)" ''
   run cmd_fill
@@ -57,126 +56,123 @@ setup_rows() {
   assert_output 1
 }
 
-# 2026-12-01: the top-up ran only under the dispatch hold, so a closed gate or a full pace target left the queue under its low water (the human: block none).
-@test "top_up_fill tops the queue up to the low water with no hold and under the dispatch hold, and starts nothing; with promote held it queues nothing" {
+# 2026-12-01: the board -> queue move ran only under the dispatch hold, so a closed gate or a full fleet left rows on the board (the human: block none).
+@test "promote_ready promotes every row the board offers with no hold and under the dispatch hold, and starts nothing; with promote held it queues nothing" {
   setup_rows
-  export DISPATCH_LOW_WATER=1
-  DRY=0 JUDGE_RC='' run top_up_fill
+  DRY=0 JUDGE_RC='' run promote_ready
   assert_success
-  assert_output --partial 'top-up: the queue is under the low water 1, so 1 row(s) may be promoted whatever holds starts'
-  assert_equal "$(agent-queue list --state queued --json | jq -s length)" 1
+  assert_equal "$(queued_slugs)" 'ga-1 ga-2'
   assert_not_called 'wt new'
-  # At the low water it promotes no more, dispatch held or not.
+  # Under the dispatch hold it promotes again: that hold stops starts, never the queue. The rows go back on the board.
+  rm "$AGENT_QUEUE_DIR"/queued/*.md
+  : > "$NOTES_FIXTURE/rows.game.agent"; a_ready_row ga-1; a_ready_row ga-2
   hold_stages dispatch
-  DRY=0 JUDGE_RC='' run top_up_fill
-  refute_output --partial 'top-up:'
-  assert_equal "$(agent-queue list --state queued --json | jq -s length)" 1
-  # Under the dispatch hold a lower queue is topped up again.
-  rm "$AGENT_QUEUE_DIR"/queued/*.md
-  DRY=0 JUDGE_RC='' run top_up_fill
-  assert_output --partial 'top-up: the queue is under the low water 1'
-  assert_equal "$(agent-queue list --state queued --json | jq -s length)" 1
+  DRY=0 JUDGE_RC='' run promote_ready
+  assert_equal "$(queued_slugs)" 'ga-1 ga-2'
   assert_not_called 'wt new'
-  # NEGATIVE CONTROL: promote held too, a lower queue still gets nothing.
+  # NEGATIVE CONTROL: promote held too, nothing is queued.
   rm "$AGENT_QUEUE_DIR"/queued/*.md
+  : > "$NOTES_FIXTURE/rows.game.agent"; a_ready_row ga-1; a_ready_row ga-2
   hold_stages dispatch promote
-  DRY=0 JUDGE_RC='' run top_up_fill
+  DRY=0 JUDGE_RC='' run promote_ready
   assert_output --partial 'fill: promote is held'
   assert_equal "$(queued_slugs)" ''
 }
 
-# 2026-12-04: the top-up walked the whole board again after the pass's fill had taken every row it offered, about 20s a pass for none (ar-7459).
-@test "top_up_fill: after a fill with no floor that took every pick, the pass does not walk the board again; a fill that left picks behind does" {
+# 2026-12-04: the promote after the pass walked the whole board again after the pass's fill had taken every row it offered, about 20s a pass for none (ar-7459).
+@test "promote_ready: after the pass's own fill, it does not walk the board again; a dry one does not count" {
   setup_rows
-  export DISPATCH_LOW_WATER=5
-  DRY=0 JUDGE_RC='' FILL_DRAINED=1 run top_up_fill
+  DRY=0 JUDGE_RC='' FILL_DRAINED=1 run promote_ready
   assert_success
-  assert_output --partial "top-up: this pass's fill took every row the board offers"
+  assert_output --partial "promote: this pass's fill took every row the board offers"
   assert_equal "$(queued_slugs)" ''
-  # What sets it: a fill that left a pick behind, or one of a floor, does not; one that took every pick does.
-  DRY=0 JUDGE_RC='' fill_day 1
-  [ -z "$FILL_DRAINED" ] || fail "a fill that left a pick behind read as a full one"
-  DRY=0 JUDGE_RC='' fill_day 5 cleanup
-  [ -z "$FILL_DRAINED" ] || fail "a floor fill read as a full one"
-  DRY=0 JUDGE_RC='' fill_day 5
-  [ "$FILL_DRAINED" = 1 ] || fail "a fill that took every pick did not say so"
+  # What sets it: a real fill.
+  DRY=0 JUDGE_RC='' fill_day
+  [ "$FILL_DRAINED" = 1 ] || fail "a fill did not say so"
   # A dry fill never sets it.
-  DRY=1 JUDGE_RC='' fill_day 5
+  DRY=1 JUDGE_RC='' fill_day
   [ -z "$FILL_DRAINED" ] || fail "a dry fill read as a full one"
+}
+
+# ar-10975: a failed read counted as a queued row, and a failed walk as a board with no row to take.
+@test "fill: a fill queues every ready row and counts each" {
+  setup_rows
+  DRY=0 JUDGE_RC='' run fill_day
+  assert_success
+  assert_equal "$(queued_slugs)" 'ga-1 ga-2'
+}
+
+@test "fill: a failed walk fails the fill by name and never counts as the board drained" {
+  setup_rows
+  echo 'not json' > "$SANDBOX/bad-kinds.json"   # a kind registry that does not parse fails every walk
+  DISPATCH_KINDS="$SANDBOX/bad-kinds.json" DRY=0 JUDGE_RC='' run promote_ready
+  assert_failure 1
+  assert_equal "$(queued_slugs)" ''
+  DISPATCH_KINDS="$SANDBOX/bad-kinds.json" run cmd_fill --wake
+  assert_failure 1
+  assert_output --partial 'promote: 0 row(s) queued, but could not judge the new rows (the open rows could not all be read: agentctl logs fleet-dispatch)'
+  DISPATCH_KINDS="$SANDBOX/bad-kinds.json" run cmd_fill --dry-run
+  assert_failure 1
+  assert_output --partial 'the open rows could not all be read'
+  refute_output --partial 'no open row to promote'
+}
+
+@test "fill: picks that could not be read fail the fill and leave the board undrained; a failed judge fails it too, and the judged picks are still queued" {
+  setup_rows
+  filled() { fill_day; echo "rc=$? filled=$FILLED drained=[$FILL_DRAINED]"; }
+  # The judge's read answers and the picks' read fails: the pass walks the board again.
+  picks_unread() { settings_unread; filled; }
+  DRY=0 JUDGE_RC='' run picks_unread
+  assert_line 'rc=1 filled=0 drained=[]'
+  assert_output --partial 'fill: the open rows could not all be read'
+  assert_equal "$(queued_slugs)" ''
+  # The judge fails on a row no verdict covers: the fill fails, and the picks are still queued.
+  row game agent ga-9 "- [ ] fix(game): the bots miss <!-- id:ga-9 -->"
+  stub judge-stub 'echo "rate limited" >&2; exit 7'
+  DRY=0 JUDGE_RC='' run filled
+  assert_line 'rc=1 filled=2 drained=[1]'
+  assert_equal "$(queued_slugs)" 'ga-1 ga-2'
+}
+
+@test "fill: a promote that cannot read its rules fails the fill and counts no row; a refusal does not fail it" {
+  setup_rows
+  filled() { fill_day; echo "rc=$? filled=$FILLED drained=[$FILL_DRAINED]"; }
+  echo '{}' > "$SANDBOX/no-tier3.json"
+  DISPATCH_CLEANUP_NOT='' DISPATCH_CLASSES="$SANDBOX/no-tier3.json" DRY=0 JUDGE_RC='' run filled
+  assert_line 'rc=1 filled=0 drained=[]'
+  assert_output --partial 'tier3 cleanup_not is not set'
+  assert_equal "$(queued_slugs)" ''
+  # The queue refuses each add: every read was made, so the board is drained and the fill is no failure.
+  stub agent-queue "[ \"\$1\" != add ] || { echo refused >&2; exit 1; }; exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
+  DRY=0 JUDGE_RC='' run filled
+  assert_line 'rc=0 filled=0 drained=[1]'
+  # NEGATIVE CONTROL: the queue takes them again, and both rows are queued.
+  stub agent-queue "exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
+  assert_equal "$(queued_slugs)" ''
+  DRY=0 JUDGE_RC='' run filled
+  assert_line 'rc=0 filled=2 drained=[1]'
+  assert_equal "$(queued_slugs)" 'ga-1 ga-2'
 }
 
 @test "stopped: each held stage is one line naming who, why and how it clears; --json leaves them out; none held prints none" {
   hold_stages promote land
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
-  assert_line 'Promote held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release promote.'
-  assert_line 'Land held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release land.'
+  assert_line 'Promote held since 2026-12-01T09:00:00Z by human: board audit. Clears with kblab hold release promote.'
+  assert_line 'Land held since 2026-12-01T09:00:00Z by human: board audit. Clears with kblab hold release land.'
   refute_line --partial 'Intake held'
   # --json is the pass's line alone: Home shows each hold already.
-  run cmd_stopped --json
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped --json
   assert_success
   refute_output --partial 'Promote held'
-  # A registry that cannot be read holds every stage, and says why.
-  AGENT_FLOW_FILE="$SANDBOX/missing.json" run cmd_stopped
+  # A pipeline that cannot be read holds every stage, and says why.
+  AGENT_FACTORY_DIR="$SANDBOX/missing" run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_output --partial 'names no hold for it, so its switch cannot be read. Clears once its switch can be read.'
   # NEGATIVE CONTROL: nothing held, nothing printed.
   stub agent-hold 'exit 0'
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
   assert_output ''
-}
-
-# human.in_loop on stops every stage with a hold, with the reason "human in loop", and writes no hold file (ar-8564).
-# set_in_loop <on|off> -- the value in force, as an override row the real `settings get` reads (the fixture registry).
-set_in_loop() { export SETTINGS_OVERRIDES="$SANDBOX/overrides"; printf 'human.in_loop|%s|1700000000||human\n' "$1" > "$SETTINGS_OVERRIDES"; }
-
-@test "human in loop on: stopped lists promote, dispatch and land as human in loop and never intake; off lists none; a real hold keeps its own words (ar-8564)" {
-  stub agent-hold 'exit 0'
-  set_in_loop on
-  run cmd_stopped
-  assert_success
-  assert_line 'Promote held: human in loop. Clears when the human sets human.in_loop off.'
-  assert_line 'Dispatch held: human in loop. Clears when the human sets human.in_loop off.'
-  assert_line 'Land held: human in loop. Clears when the human sets human.in_loop off.'
-  refute_line --partial 'Intake'
-  # A hold that stands keeps its own who and why: the in-loop stop does not cover it.
-  hold_stages land
-  run cmd_stopped
-  assert_line 'Land held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release land.'
-  assert_line 'Promote held: human in loop. Clears when the human sets human.in_loop off.'
-  # NEGATIVE CONTROL: off, nothing is listed for this cause.
-  stub agent-hold 'exit 0'
-  set_in_loop off
-  run cmd_stopped
-  assert_success
-  assert_output ''
-}
-
-@test "human in loop on: a fill moves no row, the human's own promote still passes, and an unreadable setting reads as off with a line on stderr (ar-8564)" {
-  setup_rows
-  stub agent-hold 'exit 0'
-  set_in_loop on
-  DRY=0 JUDGE_RC='' fill_day 2
-  assert_equal "$FILL_HELD" 'promote is held, so no row is promoted (promote since - by human.in_loop: human in loop)'
-  assert_equal "$(queued_slugs)" ''
-  export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}'
-  _CALLER_LOADED=''
-  run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys ga-1 $T #rbw/infra/x <!-- id:ga-1 -->"
-  assert_success
-  ls "$AGENT_QUEUE_DIR"/*/*-ga-1.md >/dev/null || fail "the human's promote queued nothing"
-  # Unreadable: the setting reads as off, and stage_held says why on stderr.
-  stub settings 'echo "settings: cannot read the settings registry" >&2; exit 1'
-  export STAGE_SETTINGS_BIN="$SANDBOX/bin/settings"
-  run --separate-stderr stage_held promote
-  assert_failure 1
-  assert_equal "$output" ''
-  [[ "$stderr" == *'human.in_loop cannot be read'*'so it reads as off'* ]] || fail "no stderr line: $stderr"
-  # In process (ar-9956): with no STAGE_SETTINGS_BIN, settings_get is the read, so a value it cannot give is off too.
-  unset STAGE_SETTINGS_BIN
-  settings_get() { echo "fleet-dispatch: human.in_loop is not set to on or off" >&2; }
-  run --separate-stderr stage_held promote
-  assert_failure 1
-  [[ "$stderr" == *'human.in_loop cannot be read (fleet-dispatch: human.in_loop is not set'*'so it reads as off'* ]] || fail "no stderr line: $stderr"
 }
 
 @test "land held: reap closes the merged item but settles no row, and once released the same close takes it" {
@@ -230,26 +226,35 @@ set_in_loop() { export SETTINGS_OVERRIDES="$SANDBOX/overrides"; printf 'human.in
 }
 
 # recursive-fern P1 (ar-4935): promote runs on a board save (fleet-promote.path), not only in the 15-min pass.
-@test "fill --wake tops the queue up on a board save outside the pass lock and reports WORKED; a save mid-run gets one more round; promote held or another promote running queues nothing" {
+@test "fill --wake promotes on a board save outside the pass lock and reports WORKED; a save mid-run gets one more round; promote held or another promote running queues nothing" {
   setup_rows
-  export DISPATCH_LOW_WATER=1 DISPATCH_PROMOTE_WAKE="$BATS_TEST_TMPDIR/board.changed"
+  export DISPATCH_PROMOTE_WAKE="$BATS_TEST_TMPDIR/board.changed"
   : > "$DISPATCH_PROMOTE_WAKE"
   mkdir -p "$DIR"; exec 9>"$DIR/.lock"; flock -n 9   # a pass holds its lock: the wake does not wait on it
   run cmd_fill --wake
   exec 9>&-
   assert_success
-  assert_output --partial 'fill --wake: promote: 1 row(s) queued on a board save'
-  assert_equal "$(agent-queue list --state queued --json | jq -s length)" 1
+  assert_output --partial 'fill --wake: promote: 2 row(s) queued on a board save'
+  assert_equal "$(queued_slugs)" 'ga-1 ga-2'
   assert_not_called 'wt new'
-  # A save during the round (the stub touches the flag in its first round) gets one more round, DISPATCH_PROMOTE_ROUNDS at most.
+  # A save during the round (the first queue write saves a third row) gets one more round, DISPATCH_PROMOTE_ROUNDS at most.
+  printf -v ga3 '%s\t%s' ga-3 "- [ ] fix(game): wire the keys ga-3 $T #rbw/infra/x <!-- id:ga-3 -->"
+  export ga3
+  stub agent-queue "[ \"\$1\" != add ] || [ -e \"$BATS_TEST_TMPDIR/saved\" ] || { : > \"$BATS_TEST_TMPDIR/saved\"; printf '%s\\n' \"\$ga3\" >> \"$NOTES_FIXTURE/rows.game.agent\"; touch -d '+1 min' \"$DISPATCH_PROMOTE_WAKE\"; }
+exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
+  local rounds
+  for rounds in 2 1; do
+    rm -f "$AGENT_QUEUE_DIR"/queued/*.md "$BATS_TEST_TMPDIR/saved"
+    touch "$DISPATCH_PROMOTE_WAKE"
+    : > "$NOTES_FIXTURE/rows.game.agent"; a_ready_row ga-1; a_ready_row ga-2
+    DISPATCH_PROMOTE_ROUNDS=$rounds run cmd_fill --wake
+    [ -e "$BATS_TEST_TMPDIR/saved" ] || fail "the stub never saw a queue write"
+    # NEGATIVE CONTROL: with one round allowed, the row saved mid-round waits.
+    if [ "$rounds" = 2 ]; then assert_equal "$(queued_slugs)" 'ga-1 ga-2 ga-3'; else assert_equal "$(queued_slugs)" 'ga-1 ga-2'; fi
+  done
   rm "$AGENT_QUEUE_DIR"/queued/*.md
-  export DISPATCH_LOW_WATER=2 DISPATCH_PROMOTE_ROUNDS=2
-  saved_mid_round() {   # in run's subshell, so the stub leaves the real top_up_fill to the rest of the test
-    top_up_fill() { echo round >> "$BATS_TEST_TMPDIR/rounds"; [ -e "$BATS_TEST_TMPDIR/saved" ] || { : > "$BATS_TEST_TMPDIR/saved"; touch -d '+1 min' "$DISPATCH_PROMOTE_WAKE"; }; }
-    cmd_fill --wake
-  }
-  run saved_mid_round
-  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/rounds")" 2
+  # The rows go back on the board, so each control below has rows a save would queue.
+  : > "$NOTES_FIXTURE/rows.game.agent"; a_ready_row ga-1; a_ready_row ga-2
   # NEGATIVE CONTROL: another promote holds .promote, so this one queues nothing.
   exec 8>"$DIR/.promote"; flock -n 8
   run cmd_fill --wake

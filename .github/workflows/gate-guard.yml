@@ -12,7 +12,7 @@ name: gate guard
 # and GitHub blocks pull_request_target on a public repo by default from 2026-12-02 (every run here
 # ended startup_failure with 0 jobs), so here it runs on pull_request: the checker still comes from
 # main, the token stays read-only, and a PR that edits this file merges only past a second agent's
-# review (agent-land workflow_gate; ar-7916). No step runs the PR's code; the checkout of its head is read with git
+# review (agent-land gate/review.rs; ar-7916). No step runs the PR's code; the checkout of its head is read with git
 # alone. overlay: true (the private repo) adds the two checks that need both dotfiles trees at
 # once: fact-owners over the private bin, and the rules register's enforcer and prose-count check.
 # Plan everything-should-wondrous-snail P3.
@@ -33,6 +33,12 @@ on:
 
 permissions:
   contents: read
+
+# git aborts a checkout transfer silent for 20 s, so a dead connection fails into the action's fetch
+# retry instead of hanging to the job cap (why and the numbers: tests.yml's env, ar-10545).
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1
+  GIT_HTTP_LOW_SPEED_TIME: 20
 
 jobs:
   guard:
@@ -57,7 +63,7 @@ jobs:
       # The PR's head with all history for the merge base, but no old file contents: the check
       # reads trees and the few blobs it diffs. Only .github is written out unless overlay needs
       # the whole tree.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: repo
@@ -68,7 +74,7 @@ jobs:
           sparse-checkout: ${{ inputs.overlay && '/*' || '/.github/' }}
       # The checker from dotfiles main, never the PR's copy.
       # The public dotfiles repo: BlackNBrownStudios/.dotfiles on GitHub; its Forgejo mirror, where the private overlay calls this workflow, keeps the old name.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: ${{ github.server_url == 'https://github.com' && 'BlackNBrownStudios/.dotfiles' || 'Kblack0610/.dotfiles' }}
           ref: main
@@ -123,6 +129,19 @@ jobs:
       # a row's source, which lives on the workstation, is not re-read. Each row's `measure` is a
       # shell command the PR may have written, and --check runs it, so the register is checked with
       # every measure stripped: no step here runs the PR's code.
+      # rules --check derives each row's state in the fleet-bench binary (P59). This light pod
+      # cannot build it in 5 minutes, so the prebuilt fronts for guard's main come from the LAN
+      # registry, where queue-bin-save put them before that tree landed (ar-9054). The caller passes
+      # its secrets with `secrets: inherit`.
+      - name: Fleet fronts (prebuilt fleet-bench)
+        if: inputs.overlay
+        uses: ./guard/.github/actions/fleet-bin
+        with:
+          path: guard
+          fronts: fleet-bench
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      # .local/bin/fleet-bench, the link into the binary: the bash entry no longer answers rules (#7448, ar-12136).
       - name: Rules register (fleet-bench rules --check)
         if: inputs.overlay
         run: |
@@ -130,4 +149,4 @@ jobs:
           HOME=$(mktemp -d) BENCH_LIB_DIR="$PWD/guard/.local/lib" \
             RULES_REGISTER="$reg" \
             RULES_PROSE_BASELINE="$PWD/repo/.config/agentctl/rules-prose-baseline" \
-            guard/.local/src/fleet-bench/fleet-bench rules --check
+            guard/.local/bin/fleet-bench rules --check

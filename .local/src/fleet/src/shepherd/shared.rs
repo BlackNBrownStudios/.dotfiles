@@ -16,12 +16,10 @@ use super::ledger::note;
 use super::rows::{s, tostring, tsv};
 use super::sys::{self, cmd, now};
 use super::Ctx;
-use crate::json::Value;
+use crate::json::{values, Value};
+use crate::queue;
+use crate::text::ident;
 use std::path::PathBuf;
-
-fn word_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
 
 /// Whether `name` stands in `text` as a word: no word character or dot before it, no word
 /// character after it.
@@ -30,8 +28,8 @@ fn word_in(text: &str, name: &str) -> bool {
     (0..=t.len().saturating_sub(n.len())).any(|i| {
         t.len() >= n.len()
             && t[i..].starts_with(n)
-            && (i == 0 || !(word_byte(t[i - 1]) || t[i - 1] == b'.'))
-            && t.get(i + n.len()).is_none_or(|&b| !word_byte(b))
+            && (i == 0 || !(ident(t[i - 1]) || t[i - 1] == b'.'))
+            && t.get(i + n.len()).is_none_or(|&b| !ident(b))
     })
 }
 
@@ -40,10 +38,10 @@ fn tooling(title: &str) -> bool {
     let t = title.as_bytes();
     (1..t.len()).any(|i| {
         t[i] == b'.'
-            && (word_byte(t[i - 1]) || t[i - 1] == b'-')
+            && (ident(t[i - 1]) || t[i - 1] == b'-')
             && ["sh", "py", "yaml", "yml", "ps1"].iter().any(|ext| {
                 t[i + 1..].starts_with(ext.as_bytes())
-                    && t.get(i + 1 + ext.len()).is_none_or(|&b| !word_byte(b))
+                    && t.get(i + 1 + ext.len()).is_none_or(|&b| !ident(b))
             })
     })
 }
@@ -88,14 +86,6 @@ fn cell(v: &Value) -> String {
         Value::Null => String::new(),
         v => tsv(&tostring(v)),
     }
-}
-
-/// The values of a JSON stream up to its first text that is not one, as jq reads them.
-pub(super) fn values(text: &str) -> Vec<Value> {
-    crate::json::stream(text)
-        .map_while(Result::ok)
-        .map(|(v, _)| v)
-        .collect()
 }
 
 /// The owner `.shared` holds for a fact: its last line's.
@@ -321,7 +311,7 @@ impl Shared<'_> {
         if let Some(i) = self.item(slug) {
             return Some(i);
         }
-        let a = sys::run(cmd(&["agent-queue", "list", "--json", "--state", "active"]));
+        let a = sys::tool(queue::TOOL.call(&["list", "--json", "--state", "active"]));
         if a.rc == 0 && !a.out.is_empty() {
             self.active = values(&a.out);
         }
@@ -357,7 +347,7 @@ impl Shared<'_> {
         }
     }
 
-    /// Append a red's evidence to the owner of its class. A queued item is retasked, so its
+    /// Append a red's evidence to the owner of its class. A queued item is edited (`agent-queue edit`), so its
     /// session is briefed with it and its row says it too; a started item or a board-only row gets
     /// it as a detail line on its row, the record. Logged either way.
     fn fold(&mut self, o: &str, c: &str, reason: &str) {
@@ -383,7 +373,7 @@ impl Shared<'_> {
             let item = it.is_some();
             let it = it.unwrap_or(Value::Null);
             if s(it.at("state")) == "queued" {
-                match retask(o, &it, &line) {
+                match edit(o, &it, &line) {
                     Ok(()) => return folded(""),
                     Err(e) => out = e,
                 }
@@ -497,8 +487,7 @@ impl Shared<'_> {
     /// File an owner for a test no record owns: an item of its project.
     fn file(&self, test: &str, reason: &str) -> Result<String, String> {
         let cm = class_method(test);
-        let r = sys::run_both(cmd(&[
-            "agent-queue",
+        let r = sys::tool_both(queue::TOOL.call(&[
             "add",
             "--priority",
             "high",
@@ -534,10 +523,9 @@ impl Shared<'_> {
 }
 
 /// Retask a queued item with `line` after its task; its output when refused.
-fn retask(slug: &str, it: &Value, line: &str) -> Result<(), String> {
-    let r = sys::run_both(cmd(&[
-        "agent-queue",
-        "retask",
+fn edit(slug: &str, it: &Value, line: &str) -> Result<(), String> {
+    let r = sys::tool_both(queue::TOOL.call(&[
+        "edit",
         slug,
         &format!("{}\n\n{line}", s(it.at("task"))),
     ]));
@@ -582,7 +570,7 @@ pub fn shared_sample(ctx: &Ctx) -> i32 {
     if !sys::touch(&items) {
         return 0;
     }
-    let a = sys::run(cmd(&["agent-queue", "list", "--json", "--state", "active"]));
+    let a = sys::tool(queue::TOOL.call(&["list", "--json", "--state", "active"]));
     if a.rc != 0 {
         return 0;
     }
@@ -729,5 +717,106 @@ mod tests {
     fn the_last_line_for_a_fact_owns_it() {
         assert_eq!(owner_of("f1\ta\nf2\tb\nf1\tc\n", "f1"), Some("c".into()));
         assert_eq!(owner_of("f1\ta\n", "f2"), None);
+    }
+
+    /// A `Shared` over those active items and board, in the project the cli test context names.
+    fn shared_over<'a>(ctx: &'a Ctx, active: &str, board: Option<&str>) -> Shared<'a> {
+        Shared {
+            ctx,
+            active: values(active),
+            board: board.and_then(crate::json::parse),
+            board_read: board.is_some(),
+            quarantine: vec![],
+            rows: vec![],
+            items: PathBuf::from("/nonexistent/.shared"),
+        }
+    }
+
+    const RED: &str = "P.Tests.FooTests.Bar(\"x\")";
+
+    #[test]
+    fn an_item_naming_only_the_class_or_low_priority_or_a_longer_method_is_no_owner() {
+        let ctx = crate::shepherd::cli::tests::ctx(std::path::Path::new("/nonexistent"));
+        for item in [
+            r#"{"project":"unity-core-playground","slug":"cls-only","task":"fix FooTests on the nightly"}"#,
+            r#"{"project":"unity-core-playground","slug":"gate-spread","priority":"low","task":"the watch lumps FooTests.Bar per-branch reds"}"#,
+            r#"{"project":"unity-core-playground","slug":"longer","task":"fix FooTests.BarBaz"}"#,
+            r#"{"project":"unity-core-playground","slug":"full-longer","task":"P.Tests.FooTests.BarBaz red"}"#,
+        ] {
+            let sh = shared_over(&ctx, item, None);
+            assert_eq!(sh.owners(RED), Vec::<String>::new(), "{item}");
+            assert_eq!(sh.class_owner(class(RED)), None, "no fix item: {item}");
+        }
+        let named = shared_over(
+            &ctx,
+            r#"{"project":"unity-core-playground","slug":"exact","task":"fix FooTests.Bar"}"#,
+            None,
+        );
+        assert_eq!(named.owners(RED), ["exact"]);
+    }
+
+    #[test]
+    fn a_nightly_fix_item_naming_the_class_and_method_apart_owns_the_red() {
+        let ctx = crate::shepherd::cli::tests::ctx(std::path::Path::new("/nonexistent"));
+        let nightly = |slug: &str, task: &str| {
+            shared_over(
+                &ctx,
+                &format!(
+                    r#"{{"project":"unity-core-playground","slug":"{slug}","priority":"urgent","task":"{task}"}}"#
+                ),
+                None,
+            )
+            .owners(RED)
+        };
+        assert_eq!(
+            nightly(
+                "nightly-fix-foo-ucp-8",
+                "fix(test): FooTests, 3 cases red; Bar red solo too"
+            ),
+            ["nightly-fix-foo-ucp-8"]
+        );
+        assert!(
+            nightly("nightly-fix-baz-ucp-7", "fix(test): BazTests, Bar red solo").is_empty(),
+            "the method under another class"
+        );
+        assert!(
+            nightly("other", "FooTests, Bar red solo").is_empty(),
+            "an item that is not a nightly-fix names both apart and owns nothing"
+        );
+    }
+
+    #[test]
+    fn an_item_titled_by_a_tool_or_of_another_project_owns_nothing_by_name_or_class() {
+        let ctx = crate::shepherd::cli::tests::ctx(std::path::Path::new("/nonexistent"));
+        let board = r#"{"rows":[{"project":"unity-core-playground","id":"ucp-5","owner":"agent","type":"fix","priority":"high","text":"fix(ci): gate-line.py drops FooTests results"}]}"#;
+        let sh = shared_over(
+            &ctx,
+            r#"{"project":"unity-core-playground","slug":"tool","type":"fix","priority":"high","title":"fix(ci): merge-main.sh exit-4 FooTests run tests nothing","task":"P.Tests.FooTests.Bar red on 3 branches"}
+            {"project":"agent-runtime","slug":"ar-1","type":"fix","priority":"high","title":"fix(fleet-shepherd): FooTests owner","task":"P.Tests.FooTests.Bar went to the wrong owner"}"#,
+            Some(board),
+        );
+        assert_eq!(sh.owners(RED), Vec::<String>::new());
+        assert_eq!(
+            sh.class_owner("FooTests"),
+            None,
+            "a tool title and a tool board row name a cause of no red"
+        );
+        let cause = shared_over(
+            &ctx,
+            r#"{"project":"unity-core-playground","slug":"cause","type":"fix","priority":"high","title":"fix(tests): FooTests exit-4 runs nothing","task":"x"}"#,
+            Some(board),
+        );
+        assert_eq!(cause.class_owner("FooTests"), Some("cause".into()));
+        let row = shared_over(
+            &ctx,
+            "",
+            Some(
+                r#"{"rows":[{"project":"unity-core-playground","id":"ucp-6","owner":"agent","type":"fix","priority":"high","text":"fix FooTests exit-4"}]}"#,
+            ),
+        );
+        assert_eq!(
+            row.class_owner("FooTests"),
+            Some("board:unity-core-playground:ucp-6".into())
+        );
     }
 }

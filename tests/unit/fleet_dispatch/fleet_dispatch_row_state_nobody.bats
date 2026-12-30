@@ -3,7 +3,6 @@
 # state none. It joins the decision sheet by rule nobody (recommended leave), reads its gate when it has one, and once the
 # human answers its line it is the human's and live. A tier-3 row is the tier-3 gate's, so it stays dispatch's.
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 17 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -12,11 +11,10 @@ states() {
   { cmd_row_state --dry-run --json 2>/dev/null || true; } |
     jq -r --args '.rows[] | select(.key | IN($ARGS.positional[])) | "\(.key) \(.state) \(.live) \(.move // "-")"' "$@" | sort
 }
-# why_of <key> -> its why; called by run, since the RETURN trap of cmd_row_state fires early under the functrace of a test body
+# why_of <key> -> its why
 why_of() { { cmd_row_state --dry-run --json 2>/dev/null || true; } | jq -r --arg k "$1" '.rows[] | select(.key == $k) | .why'; }
 
 nobody_board() {
-  kpi_bar 0
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   stub agentctl 'exit 0'
   sheet_asks

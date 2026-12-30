@@ -1,10 +1,11 @@
-//! The two hold checks of `fleet-bench pipeline --check` over the active queue items (chain.sh's
-//! `pipeline_check`): `held`, a queued item with a pending gate past a desk turn, and `ask-hold`, a
-//! queued item a pending ask names as its task with no `ask:<id>` tag holding it. Each gives the
-//! one line the check prints, or None when it passes.
+//! Two checks of `fleet-bench pipeline --check` over the active queue items (native/chain_verbs.rs
+//! `probe`), each the one line the check prints, or None when it passes: `ask-hold`, a
+//! queued item a pending ask names as its task with no `ask:<id>` tag holding it, and `held`, a queued
+//! item a reap step returns to its board row (dispatch/heldrows.rs, the reap's own selection, ar-10535).
 
 use crate::ask::list::COLUMNS;
 use crate::bench::R;
+use crate::dispatch::{heldrows, key_text, locks::hold_files};
 use crate::json::Value;
 
 /// "<n> <what>: <the first five, comma-joined>", or None for none.
@@ -23,28 +24,14 @@ fn text<'a>(it: &'a Value, key: &str) -> R<&'a str> {
     }
 }
 
-/// `^hold:[^ ]+ \((behind |desk:auth waits)`: a desk turn or a hold behind another item, which the
-/// queue clears itself.
-fn desk_turn(hold: &str) -> bool {
-    let Some((gate, rest)) = hold.strip_prefix("hold:").and_then(|h| h.split_once(' ')) else {
-        return false;
-    };
-    !gate.is_empty() && (rest.starts_with("(behind ") || rest.starts_with("(desk:auth waits"))
-}
-
-/// `held`: each queued item whose `hold` names a pending gate, which belongs on its board row.
-pub fn gate_held(items: &[Value]) -> R<Option<String>> {
-    let mut hits = Vec::new();
-    for it in items {
-        let hold = text(it, "hold")?;
-        if text(it, "state")? == "queued" && !hold.is_empty() && !desk_turn(hold) {
-            hits.push(format!("{} ({hold})", text(it, "slug")?));
-        }
-    }
-    Ok(line(
-        hits,
-        "queued with a pending gate, which belongs on its board row",
-    ))
+/// `held`: each item of `heldrows::Queue::held`, with its hold, a file another item changes included.
+pub fn held(items: Vec<Value>) -> Option<String> {
+    let items = hold_files(items);
+    let held = heldrows::Queue::of(&items).held();
+    let hits = held
+        .iter()
+        .map(|it| format!("{} ({})", key_text(it, "slug"), heldrows::why(it)));
+    line(hits.collect(), "queued on the gate of its board row")
 }
 
 /// `ask-hold`: each queued item a pending ask (a row of `agent-ask list --all`, by
@@ -101,23 +88,6 @@ mod tests {
         f[3] = status;
         f[7] = task;
         f.join("\t") + "\n"
-    }
-
-    #[test]
-    fn held_names_a_pending_gate_and_passes_a_desk_turn() {
-        let it = items(&[
-            r#"{"slug":"f","state":"queued","hold":"after up"}"#,
-            r#"{"slug":"d","state":"queued","hold":"hold:pr (behind x)"}"#,
-            r#"{"slug":"a","state":"queued","hold":"hold:pr (desk:auth waits on y)"}"#,
-            r#"{"slug":"r","state":"running","hold":"after up"}"#,
-            r#"{"slug":"c","state":"queued"}"#,
-        ]);
-        assert_eq!(
-            gate_held(&it).unwrap().as_deref(),
-            Some("1 queued with a pending gate, which belongs on its board row: f (after up)")
-        );
-        assert_eq!(gate_held(&it[1..]).unwrap(), None);
-        assert!(gate_held(&items(&[r#"{"slug":"x","state":"queued","hold":3}"#])).is_err());
     }
 
     #[test]

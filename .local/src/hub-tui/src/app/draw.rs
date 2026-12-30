@@ -33,8 +33,6 @@ impl App {
             self.draw_runs(f, body, "Runs");
         } else if self.tab == Tab::Schedules {
             self.draw_schedules(f, body);
-        } else if self.tab == Tab::Stack {
-            self.draw_stack(f, body);
         } else if self.tab == Tab::Releases {
             self.draw_releases(f, body);
         } else if self.tab == Tab::Home && self.prv.open {
@@ -50,8 +48,10 @@ impl App {
             // kept in view on it.
             let max = lines.len().saturating_sub(body.height as usize);
             self.scroll = self.scroll.min(max);
-            // The Projects and Flow tabs' one section is the selected card or row, kept in view.
-            if let (Tab::Projects | Tab::Flow, Some(&(_, at))) = (self.tab, sections.first()) {
+            // Projects', Tasks' and Flow's one section is the selected card or row, kept in view.
+            if let (Tab::Projects | Tab::Tasks | Tab::Flow, Some(&(_, at))) =
+                (self.tab, sections.first())
+            {
                 let h = (body.height as usize).max(1);
                 if at < self.scroll {
                     self.scroll = at.saturating_sub(2);
@@ -153,7 +153,8 @@ impl App {
         Line::from(s)
     }
 
-    /// The Projects tab's hint line: the focused inner tab's keys, else the open project's.
+    /// The Projects tab's hint line: the focused inner tab's keys, else the open project's; on
+    /// Tasks the row keys.
     pub(super) fn projects_hint(&self) -> String {
         let tabs = "0-9";
         match () {
@@ -167,14 +168,17 @@ impl App {
         {
             "type, Enter submits, Esc cancels".into()
         }
+        _ if self.tab == Tab::Tasks => format!(
+            "j/k pick  / search  f chip  c sort  S flip  a add  s start  d done  D unverified  x drop  X dup  m move  e edit  t/T tag  +/- release  o open  Esc clear  r refresh  {tabs} tabs  q quit"
+        ),
         _ if self.pv.sfocus && !self.pv.open => format!(
             "<- -> inner tabs  Esc back  r refresh  {tabs} tabs  q quit"
         ),
+        _ if self.pv.lfocus && self.pv.cfocus && !self.pv.open => format!(
+            "<- -> inner tabs  j/k pick  Enter open the product's page  t other table  / search  f chip  s sort  S flip  x clear  Esc back  r refresh  {tabs} tabs  q quit"
+        ),
         _ if self.pv.lfocus && !self.pv.open => format!(
             "<- -> inner tabs  j/k pick  Enter the project's Stage  t other table  / search  f chip  s sort  S flip  x clear  Esc back  r refresh  {tabs} tabs  q quit"
-        ),
-        _ if self.pv.cfocus && !self.pv.open => format!(
-            "<- -> inner tabs  j/k pick  Enter open the product's page  / search  f chip  s sort  S flip  x clear  Esc back  r refresh  {tabs} tabs  q quit"
         ),
         _ if self.pv.dfocus && !self.pv.open => format!(
             "<- -> inner tabs  j/k pick  Enter open the epic's project  / search  f chip  s sort  S flip  x clear  d/Esc back to projects  r refresh  {tabs} tabs  q quit"
@@ -184,6 +188,7 @@ impl App {
             match self.pv.inner {
                 "overview" => "j/k pick a system  Enter its epics  F lists Needs you  Esc back  ",
                 "deliverables" => "j/k pick  Enter the epic's rows  / search  f chip  s sort  S flip  x clear  Esc clear, back  ",
+                "changelog" => "[ older  ] newer  j/k scroll  Esc back  ",
                 "departments" => "[ ] pick a department  j/k scroll  Esc back  ",
                 _ => "j/k scroll  Esc back  ",
             }
@@ -192,22 +197,17 @@ impl App {
             "<- -> inner tabs  j/k pick  / search  f chip  c sort  S flip  a add  s start  d done  D unverified  x drop  X dup  m move  e edit  t/T tag  +/- release  o open  Esc clear, back  r refresh  {tabs} tabs  q quit"
         ),
         _ => format!(
-            "<- -> inner tabs  j/k pick  Enter open  a board  d deliverables  / search  f chip  s sort  S flip  x clear  P focus  I intake  r refresh  {tabs} tabs  q quit"
+            "<- -> inner tabs  j/k pick  Enter open  d deliverables  / search  f chip  s sort  S flip  x clear  P focus  I intake  r refresh  {tabs} tabs  q quit"
         ),
         }
     }
 
-    /// Home's keys: a query being typed, the proposals' record open, or the page's own.
-    /// The root pages' keys; `o` opens Grafana on the Overview and Agents, which draw vitals.
+    /// The Overview's keys; `o` opens Grafana on the vitals it draws.
     fn root_hint(&self, tabs: &str) -> String {
-        let grafana = if self.tab == Tab::Ops {
-            ""
-        } else {
-            "o Grafana  "
-        };
-        format!("j/k scroll  r refresh  {grafana}{tabs} tabs  q quit")
+        format!("j/k scroll  r refresh  o Grafana  {tabs} tabs  q quit")
     }
 
+    /// Home's keys: a query being typed, the proposals' record open, or the page's own.
     fn home_hint(&self, tabs: &str) -> String {
         if self.hv.typing() || self.prv.table.typing.is_some() {
             return QUERY_HINT.into();
@@ -221,6 +221,41 @@ impl App {
             "/ query  f state  s/S sort  x clear  F fix  {}{tabs} pages  j/k scroll  r refresh  o Grafana  q quit",
             if open_rows(&self.proposals).is_empty() { "" } else { "Enter proposals  " }
         )
+    }
+
+    /// The Sessions tab's key line: its inner tab's, else the list's, its query or a confirm.
+    fn sessions_hints(&self, tabs: &str) -> String {
+        match self.sessions_inner {
+            "runners" if self.fleet_table.typing.is_some() => {
+                "type a query (kind:lead state:failed -who:x), Enter applies, Esc drops it".into()
+            }
+            "runners" if self.fleet_page.is_some() => format!(
+                "[ ] runner  Esc all runners  j/k PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"
+            ),
+            "runners" => format!(
+                "<-/-> view  j/k pick  Enter open  / query  f state  s/S sort  x clear  PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"
+            ),
+            "lanes" if self.polls.lanes_table.typing.is_some() => {
+                "type a query (harness:codex -model:x), Enter applies, Esc drops it"
+                    .into()
+            }
+            "lanes" => format!(
+                "<-/-> view  / query  f state  s/S sort  x clear  PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
+            ),
+            "shepherd" => format!(
+                "<-/-> view  j/k PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
+            ),
+            _ if self.controls.table.typing.is_some() => {
+                "type a query (word, key:value, -key:value), Enter applies, Esc clears".into()
+            }
+            _ if self.controls.starting.is_some() => "y/Enter yes  n/Esc no".into(),
+            _ if self.controls.confirm.is_some() => {
+                "y/Enter yes  n/Esc no  Left/Right account (move)".into()
+            }
+            _ => format!(
+                "<-/-> view  j/k pick  Enter detail  / query  f state  s sort  S asc/desc  Esc clear  i p u m x c a act  T start timer  PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
+            ),
+        }
     }
 
     pub(super) fn hints(&self) -> String {
@@ -297,13 +332,6 @@ impl App {
                 "<-/-> view  Enter open  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Settings => self.on.tables.footer(self.on.settings, tabs),
-            Tab::Stack if self.stv.typing() => QUERY_HINT.into(),
-            Tab::Stack if self.stv.open => {
-                "Esc close  J/K scroll pane  j/k move  <-/-> view  q quit".into()
-            }
-            Tab::Stack => format!(
-                "<-/-> view  Enter open  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs}/Tab pages  q quit"
-            ),
             Tab::Schedules if self.sv.table.typing.is_some() => QUERY_HINT.into(),
             Tab::Schedules if self.sv.open => {
                 "Esc close  J/K scroll pane  j/k move  o open newest run  q quit".into()
@@ -311,33 +339,12 @@ impl App {
             Tab::Schedules => format!(
                 "Enter open  / query  f state  s sort  S asc/desc  x clear  o open newest run  r refresh  {tabs} tabs  q quit"
             ),
-            Tab::Sessions if self.sessions_inner == "runners" && self.fleet_table.typing.is_some() => {
-                "type a query (kind:lead state:failed -who:x), Enter applies, Esc drops it".into()
-            }
-            Tab::Sessions if self.sessions_inner == "runners" && self.fleet_page.is_some() => format!(
-                "[ ] runner  Esc all runners  j/k PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"
-            ),
-            Tab::Sessions if self.sessions_inner == "runners" => format!(
-                "<-/-> view  j/k pick  Enter open  / query  f state  s/S sort  x clear  PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"
-            ),
-            Tab::Sessions if self.sessions_inner == "shepherd" => format!(
-                "<-/-> view  j/k PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
-            ),
-            Tab::Sessions if self.controls.table.typing.is_some() => {
-                "type a query (word, key:value, -key:value), Enter applies, Esc clears".into()
-            }
-            Tab::Sessions if self.controls.starting.is_some() => "y/Enter yes  n/Esc no".into(),
-            Tab::Sessions if self.controls.confirm.is_some() => {
-                "y/Enter yes  n/Esc no  Left/Right account (move)".into()
-            }
-            Tab::Sessions => format!(
-                "<-/-> view  j/k pick  Enter detail  / query  f state  s sort  S asc/desc  Esc clear  i p u m x c a act  T start timer  PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
-            ),
+            Tab::Sessions => self.sessions_hints(tabs),
             Tab::Costs if self.cv.typing.is_some() => QUERY_HINT.into(),
             Tab::Costs => format!(
                 "<-/-> view  b/B cut  w window  / query  s sort  S asc/desc  K keys  y spend  g cut  V open group  v row  , / . day  u tokens  U day/7d  l langfuse  e sections  t/T sort them  x clear  o Grafana  j/k PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
             ),
-            Tab::Reports => format!("<-/-> Today/Archive  j/k scroll  r refresh  {tabs} tabs  q quit"),
+            Tab::Reports => format!("<-/-> Today/Archive/Rundowns  j/k scroll  r refresh  {tabs} tabs  q quit"),
             Tab::Daily if self.daily_outbox => {
                 "Enter edit in $EDITOR  o/Esc the note  j/k PgUp/PgDn ^d/^u scroll  r refresh  Tab pages  q quit".into()
             }
@@ -349,16 +356,15 @@ impl App {
                 format!("j/k pick a day  Enter open it  Esc back  {tabs} tabs  q quit")
             }
             // Each inner tab's own keys only where they act: the day's on Day, a table's on
-            // Work and Actions, the verdict filter on Judges.
+            // Work and Actions.
             Tab::Log => format!(
-                "<-/-> view  {}h days  {}W work  A actions  a c s v w f go to  {}n/N section  j/k PgUp/PgDn ^d/^u scroll  r refresh  {tabs} tabs  q quit",
+                "<-/-> view  {}h days  {}W work  A actions  a c go to  n/N section  j/k PgUp/PgDn ^d/^u scroll  r refresh  {tabs} tabs  q quit",
                 match (self.log_shows("day"), self.day.is_some()) {
                     (true, true) => "[ ] day  t today  ",
                     (true, false) => "[ ] day  ",
                     _ => "",
                 },
                 if self.log_shows("work") || self.log_shows("actions") { "Enter table  " } else { "" },
-                if self.log_shows("verdicts") { "V verdict filter  " } else { "" },
             ),
             Tab::Flow if self.qv.menu.is_some() => crate::actmenu::HINT.into(),
             Tab::Flow if self.qv.table.typing.is_some() => QUERY_HINT.into(),
@@ -369,14 +375,15 @@ impl App {
                 "j/k PgUp/PgDn ^d/^u pick  Enter detail  [ ] entry  {{ }} problem  H stage hold  / f s S x table  a actions  c cancel  +/- priority  C candidates  p promote  I inbox  m approve  ? legend  o Grafana  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Projects | Tab::Tasks => self.projects_hint(),
-            Tab::Overview | Tab::Agents | Tab::Ops => self.root_hint(tabs),
+            Tab::Overview => self.root_hint(tabs),
             Tab::Home => self.home_hint(tabs),
         }
     }
 
-    /// The selected row in full, when one project's rows (or All) are open on Projects.
+    /// The selected row in full, when one project's rows are open on Projects, or every
+    /// project's on Tasks.
     pub(super) fn preview(&self, w: usize) -> Option<Vec<Line<'static>>> {
-        if self.tab != Tab::Projects || !self.pv.open || !self.pv.rows_shown(&self.tv) {
+        if !self.tab.rows() || !self.pv.open || !self.pv.rows_shown(&self.tv) {
             return None;
         }
         let Some(Ok(f)) = &self.tasks else {
@@ -472,15 +479,29 @@ impl App {
         let now = self.now();
         let (lines, sections) = match (self.tab, &self.boards, &self.infra) {
             // What needs you; the machinery is Infra's.
-            (Tab::Overview | Tab::Agents | Tab::Ops, _, i) => self.root_page(i.as_ref(), w),
-            (Tab::Home, _, i) => self.home_page(i.as_ref(), now, w),
+            (Tab::Overview, _, i) => self.root_page(i.as_ref(), w),
+            (Tab::Home, ..) => self.home_page(now, w),
             (Tab::Projects, ..) if !self.pv.open => self.projects_page(w),
-            // One project's card stays on top of its rows; Board has the tab's strip. Only
-            // Rows reads the board, so the other inner tabs draw while it is read or failed.
-            (Tab::Projects, ..) => self.project_open_page(w),
+            // One project's card stays on top of its rows. Only Rows reads the board, so the
+            // other inner tabs draw while it is read or failed.
+            (Tab::Projects | Tab::Tasks, ..) => self.project_open_page(w),
             (Tab::Flow, ..) => self.queue_page(now, w, win),
+            (Tab::Sessions, b, _) => self.sessions_inner_page(b.as_ref(), now, w),
+            _ => self.reads_body(now, w),
+        };
+        (lines, sections)
+    }
+
+    /// The Sessions inner tab shown, under its strip: Runners, Shepherd, Lanes, else Sessions.
+    fn sessions_inner_page(
+        &self,
+        b: Option<&Boards>,
+        now: i64,
+        w: usize,
+    ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
+        match self.sessions_inner {
             // Runners: the runners' table, or one runner's page, under the strip.
-            (Tab::Sessions, ..) if self.sessions_inner == "runners" => {
+            "runners" => {
                 let (mut l, at) = match (&self.fleet_page, &self.fleet) {
                     (Some(name), _) => (
                         fleettab::runner_page(name, self.fleet_runner.as_ref(), self.p, now, w),
@@ -498,7 +519,7 @@ impl App {
                 (l, at.into_iter().map(|(s, i)| (s, i + 1)).collect())
             }
             // Shepherd: what the shepherd's pass owes and who holds its lease, under the strip.
-            (Tab::Sessions, ..) if self.sessions_inner == "shepherd" => {
+            "shepherd" => {
                 let (mut l, at) = match &self.shepherd {
                     None => self.reading("the shepherd's ledger"),
                     Some(d) => (
@@ -515,13 +536,21 @@ impl App {
                 l.insert(0, self.sessions_strip(w));
                 (l, at)
             }
+            // Lanes: each harness and model's real work, under the strip.
+            "lanes" => {
+                let mut l = crate::lanestab::page(
+                    self.polls.lanes.data.as_ref(),
+                    &self.polls.lanes_table,
+                    self.p,
+                    w,
+                );
+                l.insert(0, self.sessions_strip(w));
+                (l, vec![("lanes", 1)])
+            }
             // One row per session (its controls, stage and ETA), the selected one's detail and
-            // the asks, under the strip; the changes, the forecast and the ranked sessions are
-            // Log's.
-            (Tab::Sessions, b, _) => self.sessions_page(b.as_ref(), now, w),
-            _ => self.reads_body(now, w),
-        };
-        (lines, sections)
+            // the asks, under the strip; the changes are Log's.
+            _ => self.sessions_page(b, now, w),
+        }
     }
 
     /// "Reading <what>..." as a page with no sections, while the read it waits for is out.
@@ -532,27 +561,18 @@ impl App {
         )
     }
 
-    /// Home: the cards, the night shift and the open proposals on one page.
-    /// The Overview, or the Agents or Ops root: that site's cards (`overviewtab::site_page`).
+    /// The Overview: every site's headline cards, the vitals and the Directory (`overviewtab::page`).
     fn root_page(
         &self,
         i: Option<&Infra>,
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let cards = self.widget_cards();
-        match self.tab {
-            Tab::Agents => crate::overviewtab::site_page("agents", i, cards, self.p, w),
-            Tab::Ops => crate::overviewtab::site_page("ops", i, cards, self.p, w),
-            _ => (crate::overviewtab::page(i, cards, self.p, w), vec![]),
-        }
+        (crate::overviewtab::page(i, cards, self.p, w), vec![])
     }
 
-    fn home_page(
-        &self,
-        i: Option<&Infra>,
-        now: i64,
-        w: usize,
-    ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
+    /// Home: what needs you, the night shift and the open proposals on one page.
+    fn home_page(&self, now: i64, w: usize) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let mut home = self.home_build();
         match &self.proposals {
             Some(open) => home.set_proposals(open),
@@ -562,26 +582,19 @@ impl App {
             night: self.night.as_ref(),
             fixes: &self.fixes,
         };
-        // Only the work site's cards; the rest are the Overview's (`cards::site`).
-        let grid = hub_core::cards::site(&self.home_cards(&home, i), "work");
         let chain = self
             .queue
             .as_ref()
             .map(|q| hub_core::chain::Chain::strip(&self.rail(q, now), &self.line.stages, q, now));
-        let l = hometab::page(
-            &home,
-            (chain.as_ref(), &grid),
-            &self.hv,
-            &night,
-            self.p,
-            now,
-            w,
-        );
+        let l = hometab::page(&home, chain.as_ref(), &self.hv, &night, self.p, now, w);
         (l, vec![])
     }
 
     /// Projects with no project open: every project's card.
     fn projects_page(&self, w: usize) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
+        if let Some(menu) = &self.pv.menu {
+            return (menu.lines(self.p, w), vec![]);
+        }
         match &self.projects {
             None => self.reading("notes projects"),
             Some(_) => {
@@ -600,21 +613,9 @@ impl App {
         }
     }
 
-    /// Projects with one open: its card (or the tab's strip for all), then the board's rows.
+    /// Projects with one open: its card, then the board's rows; Tasks: every project's rows.
     fn project_open_page(&self, w: usize) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let mut l = vec![];
-        if self.tv.project.is_none() {
-            l.push(projtab::top_strip(
-                self.feed(),
-                self.deliverables.as_ref(),
-                self.coverage.as_ref(),
-                self.ladder.as_ref(),
-                "all",
-                self.p,
-                w,
-            ));
-            l.push(Line::raw(""));
-        }
         if let Some((profile, name)) = &self.tv.project {
             let cards = self.cards().cards;
             if let Some(c) = cards
@@ -704,7 +705,7 @@ impl App {
             // Every dollar, cut nine ways (coststab.rs, the same board agent-web draws).
             (Tab::Costs, ..) => match &self.costs {
                 None => self.reading("the costs"),
-                Some(c) => self.cv.lines(c, self.p, now, w),
+                Some(c) => self.cv.lines(c, self.p, w),
             },
             // Daily's outbox view: the outbox and today's intake steps (outboxtab.rs); Enter
             // edits the file.
@@ -712,10 +713,7 @@ impl App {
                 outboxtab::lines(self.outbox.as_ref(), self.outbox_said.as_ref(), self.p, w),
                 vec![],
             ),
-            (Tab::Reports, ..) => (
-                reportstab::lines(self.reports.as_ref(), self.on.reports, self.p, w),
-                vec![],
-            ),
+            (Tab::Reports, b, _) => (self.reports_page(b.as_ref(), w), vec![]),
             // The daily note's Focus lanes, read-only (focustab.rs).
             (Tab::Daily, ..) => match &self.focus {
                 None => self.reading("the daily note"),
@@ -743,6 +741,16 @@ impl App {
             (_, _, None) => self.infra_reading(w),
             (_, _, Some(i)) => self.infra_body(i, now, w),
         }
+    }
+
+    /// Reports' inner tab shown: Rundowns lists the board files' read, Today and Archive the
+    /// reports'.
+    fn reports_page(&self, b: Option<&Boards>, w: usize) -> Vec<Line<'static>> {
+        if self.on.reports == "rundowns" {
+            let kept = b.map(|b| (&b.rundowns[..], b.rundowns_total));
+            return reportstab::rundowns(self.reports.as_ref(), kept, self.p, w);
+        }
+        reportstab::lines(self.reports.as_ref(), self.on.reports, self.p, w)
     }
 
     /// Infra with a machine's or a pool's page open: the strip, then that page.
@@ -911,7 +919,7 @@ impl App {
         now: i64,
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
-        let table = self.controls.lines(self.p, now, w);
+        let table = self.controls.lines(self.p, w);
         let mut l = vec![self.sessions_strip(w)];
         match b {
             None => {
@@ -988,17 +996,11 @@ impl App {
         let count = match name {
             "actions" => self.actions.as_ref().map(|g| g.actions.len()),
             "changes" => Some(b.watch.transitions.len()),
-            "rundowns" => Some(b.rundowns_total),
-            "ranked" => match &self.ranked {
-                Some(Ok(r)) => Some(r.len()),
-                _ => None,
-            },
             _ => None,
         };
         let count = count.map_or(String::new(), |n| format!(" ({n})"));
         let keys = match name {
             "actions" => "  Enter filters",
-            "verdicts" => "  V filters",
             _ => "",
         };
         let mut l = vec![crate::fit::clip_line(
@@ -1012,17 +1014,7 @@ impl App {
                 Some(g) => logtab::actions(g, &self.actions_table, self.p, now, w),
             },
             "changes" => fleet::changes(&b.watch, self.p, now, w),
-            "intake" => logtab::intake_note(self.p, w),
-            "rundowns" => logtab::rundowns(&b.rundowns, b.rundowns_total, self.p, w),
-            "verdicts" => match &self.fleet {
-                None => reading("the fleet"),
-                Some(f) => fleettab::verdicts(f, ASK_FILTERS[self.ask_filter], self.p, now, w),
-            },
-            "forecast" => match &self.forecast {
-                None => reading("fleet-bench forecast"),
-                Some(f) => forecast::page(f, self.p, now, w),
-            },
-            _ => self.ranked_lines(w),
+            _ => vec![],
         });
         l
     }
@@ -1062,56 +1054,18 @@ impl App {
         } else {
             (area, None)
         };
-        let status = self.sv.status(s, self.p);
-        let table = self.sv.table(s, self.p, list.width as usize, true);
+        let drawn = self.sv.drawn(s, self.p, list.width as usize, true);
         let h = (list.height as usize)
-            .saturating_sub(status.len() + 1)
+            .saturating_sub(drawn.top.len() + 1)
             .max(1);
         self.page = h;
-        let mut lines = status;
-        lines.extend(self.sv.table.window(table, h));
+        let mut lines = drawn.top;
+        lines.extend(self.sv.table.window(drawn.list, h));
         f.render_widget(Paragraph::new(lines), list);
-        let row = self.sv.shown(s).get(self.sv.table.sel).copied();
-        if let (Some(area), Some(r)) = (pane, row) {
-            let lines = schedules::detail(r, self.p, s.at, area.width as usize);
-            let max = lines.len().saturating_sub(area.height as usize);
+        if let Some(area) = pane.filter(|_| !drawn.detail.is_empty()) {
+            let max = drawn.detail.len().saturating_sub(area.height as usize);
             self.sv.down = self.sv.down.min(max);
-            let shown: Vec<Line> = lines.into_iter().skip(self.sv.down).collect();
-            f.render_widget(Paragraph::new(shown), area);
-        }
-    }
-
-    /// The strip, the open inner tab's status and table, and the selected row's pane under it
-    /// when open (stacktab.rs; agent-web's Stack draws the same read).
-    pub(super) fn draw_stack(&mut self, f: &mut Frame, area: Rect) {
-        let w = area.width as usize;
-        let mut lines = vec![self.stv.strip(self.polls.stack.data.as_ref(), self.p, w)];
-        let Some(s) = &self.polls.stack.data else {
-            lines.push(Line::styled("Reading the stack...", self.p.dim()));
-            f.render_widget(Paragraph::new(lines), area);
-            return;
-        };
-        let (list, pane) = if self.stv.open {
-            let [a, b] = Layout::vertical([Constraint::Percentage(60), Constraint::Percentage(40)])
-                .areas(area);
-            (a, Some(b))
-        } else {
-            (area, None)
-        };
-        let (status, table) = self.stv.page(s, self.p, w);
-        lines.extend(status);
-        let h = (list.height as usize)
-            .saturating_sub(lines.len() + 1)
-            .max(1);
-        self.page = h;
-        lines.extend(self.stv.table().window(table, h));
-        f.render_widget(Paragraph::new(lines), list);
-        if let Some(area) = pane {
-            let mut l = vec![Line::styled("-".repeat(area.width as usize), self.p.dim())];
-            l.extend(self.stv.detail(s, self.p, area.width as usize));
-            let max = l.len().saturating_sub(area.height as usize);
-            self.stv.down = self.stv.down.min(max);
-            let shown: Vec<Line> = l.into_iter().skip(self.stv.down).collect();
+            let shown: Vec<Line> = drawn.detail.into_iter().skip(self.sv.down).collect();
             f.render_widget(Paragraph::new(shown), area);
         }
     }
@@ -1307,7 +1261,7 @@ impl App {
     }
 }
 
-/// Releases' Flow inner tab: the strip, then the lanes under it, scrolled by `flow_down`; with the
+/// Releases' Timeline inner tab: the strip, then the lanes under it, scrolled by `flow_down`; with the
 /// page height the keys step by.
 fn releases_flow(
     rv: &mut ReleasesView,

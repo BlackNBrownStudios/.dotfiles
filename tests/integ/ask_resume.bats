@@ -30,6 +30,7 @@ EOF
   cat > "$SANDBOX/bin/agent-queue" <<'EOF'
 #!/usr/bin/env bash
 printf 'agent-queue %s | sid=%s item=%s\n' "$*" "${CLAUDE_CODE_SESSION_ID:-}" "${AGENT_QUEUE_ITEM:-}" >> "$NOTES_FIXTURE/calls.log"
+[ "$1" != move ] || printf 'close run=%s\n' "${AGENT_QUEUE_SID:-}" >> "$NOTES_FIXTURE/calls.log"
 case "$1" in
   add) [ -z "${AQ_REFUSE:-}" ] || { echo "agent-queue: unknown project" >&2; exit 1; }
        while [ "$1" != --slug ]; do shift; done; echo "running $(tr A-Z a-z <<<"$2") -> /q/running/x.md" ;;
@@ -90,7 +91,7 @@ calls() { cat "$NOTES_FIXTURE/calls.log" 2>/dev/null; }
 
 @test "a cancelled ask is never resumable, however it was answered" {
   local id; id="$(gate alpha)"
-  "$AGENT_ASK" cancel "$id" >/dev/null 2>&1
+  "$AGENT_ASK" drop "$id" >/dev/null 2>&1
   run "$AGENT_ASK" resumable alpha
   assert_output ''
 }
@@ -176,10 +177,10 @@ calls() { cat "$NOTES_FIXTURE/calls.log" 2>/dev/null; }
 live_judge() {
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge"
   sandbox_runner_on ask-judge
-  agent_conf_set ask-judge PRECEDENTS 30   # the setting runner.ask-judge.PRECEDENTS, which the judge reads
+  agent_conf_set ask-judge PRECEDENTS 30   # the judge reads its cap from this conf line
   cat > "$BATS_TEST_TMPDIR/judge" <<'SH'
 #!/usr/bin/env bash
-printf '%s\n' '{"type":"ship_deploy","decisions":[{"decision":"d","impact":{"evidence":"q impact","level":"self"},"knowledge":{"evidence":"","met":false},"external":{"evidence":"","met":false},"taste":{"evidence":"","met":false},"unclear-ask":{"evidence":"","met":false},"against-precedent":{"evidence":"","met":false},"fleet-scope":{"evidence":"","met":false},"reversible":{"evidence":"q reversible","met":true},"grounded":{"evidence":"q grounded","met":true}}],"reason":"rules say go","answer":"approve"}'
+printf '%s\n' '{"type":"ship_deploy","decisions":[{"decision":"d","impact":{"evidence":"q impact","level":"self"},"knowledge":{"evidence":"","met":false},"external":{"evidence":"","met":false},"taste":{"evidence":"","met":false},"unclear-ask":{"evidence":"","met":false},"against-precedent":{"evidence":"","met":false},"fleet-scope":{"evidence":"","met":false},"ci-capacity":{"evidence":"","met":false},"takes-away":{"evidence":"","met":false},"reversible":{"evidence":"q reversible","met":true},"grounded":{"evidence":"q grounded","met":true}}],"reason":"rules say go","answer":"approve"}'
 SH
   chmod +x "$BATS_TEST_TMPDIR/judge"
 }
@@ -267,7 +268,7 @@ EOF
   INVOCATION_ID=abc run ask-resume "$id"
   assert_success
   run calls
-  assert_output --partial 'systemd-run --user --scope --quiet setsid -f env AGENT_QUEUE_ITEM=ask-resume-'
+  assert_output --partial 'systemd-run --user --scope --expand-environment=no --quiet setsid -f env AGENT_QUEUE_ITEM=ask-resume-'
   assert_output --partial $'\nagentctl-run --agent ask-resume -p /captain alpha go'
   # negative control: a resume started outside a unit uses setsid alone
   : > "$NOTES_FIXTURE/calls.log"
@@ -374,6 +375,23 @@ EOF
   refute_output --partial "$rid"
 }
 
+@test "a runners hold keeps a model resume, unmarked, until ask-resume --all after the release" {
+  local id; id="$(gate alpha)"
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  "$REPO_ROOT/.local/bin/agent-hold" set runners --by ops "fleet pause"
+  "$AGENT_ASK" answer "$id" approve >/dev/null 2>&1
+  run ask-resume "$id"
+  assert_output --partial 'held: runners since'
+  run grep -c '^agentctl-run ' "$NOTES_FIXTURE/calls.log"
+  refute_output 1
+  run "$AGENT_ASK" resumable --all
+  assert_output --partial "$id"
+  "$REPO_ROOT/.local/bin/agent-hold" release runners --by ops
+  ask-resume --all
+  run grep -c '^agentctl-run ' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+}
+
 # -- its queue item --
 # A model resume used to run with no queue item (QUEUE.md "Doors", ar-4154): its work
 # and its adds were nobody's, and a session that had answered the ask lent it its own identity.
@@ -383,7 +401,7 @@ EOF
   "$AGENT_ASK" answer "$id" approve >/dev/null 2>&1
   : > "$NOTES_FIXTURE/calls.log"
   slug="ask-resume-$(tr A-Z a-z <<<"$id")"
-  CLAUDE_CODE_SESSION_ID=answerer AGENT_QUEUE_ITEM=answerer-item run ask-resume "$id"
+  CLAUDE_CODE_SESSION_ID=answerer AGENT_QUEUE_SID=answerer AGENT_QUEUE_ITEM=answerer-item run ask-resume "$id"
   assert_success
   run grep '^agent-queue add' "$NOTES_FIXTURE/calls.log"
   assert_output "agent-queue add --running --repeat --project alpha --from ask:$id --slug ask-resume-$id --title chore(asks): resume answered ask $id /captain alpha go | sid= item="
@@ -401,6 +419,9 @@ EOF
   [ -n "$sid" ]
   run grep -F -- "--session-id $sid" "$NOTES_FIXTURE/calls.log"
   assert_success
+  # The close names the run's own id, never the answering session's, which agent-queue would stamp (ar-11294).
+  run grep -E '^agent-queue move|^close run=' "$NOTES_FIXTURE/calls.log"
+  assert_output --regexp "[|] sid= item=$slug"$'\n'"close run=$sid\$"
 }
 
 @test "a model resume shares the board row of the queue item that asked, which post records as task: (ar-4657)" {
@@ -550,7 +571,7 @@ agent-queue move $slug review | sid= item=$slug"
 # -- a start of an item (ar-6089: ask VmlrxU's resume named ar-5588, cancelled when its park requeued it) --
 
 fleet_dispatch_stub() {
-  printf '#!/usr/bin/env bash\nprintf "fleet-dispatch %%s\\n" "$*" >> "$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/fleet-dispatch"
+  printf '#!/usr/bin/env bash\nprintf "origin=%%s\\nfleet-dispatch %%s\\n" "${START_ORIGIN:-}" "$*" >> "$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/fleet-dispatch"
   chmod +x "$SANDBOX/bin/fleet-dispatch"
 }
 
@@ -580,6 +601,26 @@ start_ask() { # $1=resume
   fleet_dispatch_stub
   local id; id="$(start_ask 'run: fleet-dispatch start --item ar-1')"
   AQ_STATE=queued ask-resume "$id"
+  run calls
+  # The ask's start, never the human's own: a hand origin would lend its session their trust.
+  assert_output --partial $'origin=ask\nfleet-dispatch start --item ar-1'
+}
+
+@test "a dispatch hold keeps a run: start, unmarked, until the release, and one granted to its row goes" {
+  fleet_dispatch_stub
+  local id hold="$REPO_ROOT/.local/bin/agent-hold"
+  export AGENT_HOLD_DIR="$HOME/.agent/holds" AQ_STATE=queued AQ_ROW=p:ar-7
+  "$hold" set dispatch --by ops "fleet pause"
+  id="$(start_ask 'run: fleet-dispatch start --item ar-1')"
+  run ask-resume "$id"
+  assert_failure 75
+  assert_output --partial 'held: dispatch since'
+  run calls
+  refute_output --partial 'fleet-dispatch start'
+  run "$AGENT_ASK" resumable --all
+  assert_output --partial "$id"
+  "$hold" grant dispatch ar-7
+  ask-resume "$id"
   run calls
   assert_output --partial 'fleet-dispatch start --item ar-1'
 }

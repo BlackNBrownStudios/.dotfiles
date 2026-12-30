@@ -10,7 +10,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   source "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh"
-  unset INSTALL_ONLY INSTALL_WITH INSTALL_WITHOUT INSTALL_MODE
+  unset INSTALL_ONLY INSTALL_WITH INSTALL_WITHOUT INSTALL_MODE INSTALL_SKIP_STEPS
   INSTALL_OPTIONAL_MODULES="music streaming"
 
   step_a() { echo "ran a"; }
@@ -54,6 +54,22 @@ setup() {
   INSTALL_ONLY=musik run run_install
   assert_failure
   assert_output --partial "Unknown module 'musik'"
+  refute_output --partial "ran "
+}
+
+@test "--skip-steps drops a named step from the selected modules and runs the rest (ar-10569)" {
+  INSTALL_SKIP_STEPS=step_b INSTALL_WITH=music run run_install
+  assert_success
+  assert_output "$(printf 'ran a\nran music\nnotes')"
+  INSTALL_SKIP_STEPS=step_b INSTALL_MODE=dry-run run run_install
+  refute_output --partial "step_b"
+  assert_output --partial "core         step_a"
+}
+
+@test "a step name that is not in this OS's install_all fails loudly and runs nothing (ar-10569)" {
+  INSTALL_SKIP_STEPS=step_a,step_nope run run_install
+  assert_failure
+  assert_output --partial "Unknown step 'step_nope'"
   refute_output --partial "ran "
 }
 

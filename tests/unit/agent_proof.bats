@@ -180,13 +180,10 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   [ "$(cat "$d/held_since")" -gt 1000 ] || fail "the BLOCKED pass after a start kept the first one: $(cat "$d/held_since")"
 }
 
-@test "proof_hold_end ends any hold, where proof_unhold ends only a hold that names its reason" {
+@test "proof_hold_end ends any hold" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   local d="$AGENTCTL_STATE_DIR/demo-runner"
   proof_outcome demo-runner BLOCKED "no account has room"
-  proof_unhold demo-runner "load 40 on 16 cores"
-  assert [ -s "$d/held_since" ]
-  proof_unhold demo-runner ""
   assert [ -s "$d/held_since" ]
   proof_hold_end demo-runner
   assert [ ! -e "$d/held_since" ]
@@ -218,12 +215,12 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   assert_output --partial "outcome=FAILED filed 0 why: unrecorded"
 }
 
-@test "past AGENT_PROOF_WHY_MAX reasons the rest are counted" {
-  export AGENTCTL_STATE_DIR="$SANDBOX/state" AGENT_PROOF_WHY_MAX=2
-  proof_why a; proof_why b; proof_why c; proof_why d
+@test "past three reasons the rest are counted" {
+  export AGENTCTL_STATE_DIR="$SANDBOX/state"
+  proof_why a; proof_why b; proof_why c; proof_why d; proof_why e
   proof_report demo-runner STALLED
   run tail -n 1 "$AGENTCTL_STATE_DIR/demo-runner/activity.log"
-  assert_output --partial "outcome=STALLED why: a; b (+2 more)"
+  assert_output --partial "outcome=STALLED why: a; b; c (+2 more)"
 }
 
 @test "WORKED and NOOP carry no why (negative control)" {

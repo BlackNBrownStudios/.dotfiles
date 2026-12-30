@@ -1,15 +1,14 @@
 //! What an `ask:<id>[=<option>[+<option>]]` hold waits on: the ask's own file under the asks root
 //! (`<root>/<project>/<id>.md`), its `status:`, `answer:` and `options:` read through agent-core's
 //! [`Ask`], the one reader of an ask file, so the queue reads an ask as agent-ask does. The decision
-//! is a pure function of the ask and of `answer-names` (agent-ask's own reading of which option an
-//! answer names), so it is tested with neither.
+//! is a pure function of the ask.
 
+use crate::json::Value;
 use agent_core::asks::{find, Ask};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 /// Strip one trailing sentence mark, as `${s%[.,;:!]}` does.
-fn bare(s: &str) -> &str {
+pub(crate) fn bare(s: &str) -> &str {
     s.strip_suffix(['.', ',', ';', ':', '!']).unwrap_or(s)
 }
 
@@ -18,6 +17,28 @@ pub fn is_id(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// The asks an item waits on: its `ask` field, its `merge_ask` (`<id> <head sha>`, the approval
+/// agent-land waits on) and each `ask:<id>` or `ask:<id>=...` tag.
+pub fn item_asks(i: &Value) -> Vec<String> {
+    let tags = i
+        .str_at("tags")
+        .split(' ')
+        .filter_map(|t| t.strip_prefix("ask:"));
+    let mut v: Vec<String> = tags
+        .map(|t| t.split('=').next().unwrap_or("").into())
+        .collect();
+    v.extend(
+        i.str_at("merge_ask")
+            .split_whitespace()
+            .next()
+            .map(String::from),
+    );
+    if i.at("ask").truthy() {
+        v.insert(0, i.at("ask").text());
+    }
+    v
 }
 
 /// The ask `id` (no `=option`) under `root`, or None for no such ask or an id no ask has.
@@ -65,36 +86,23 @@ pub fn releasing<'a>(words: &[&'a str]) -> Vec<&'a str> {
     }
 }
 
-/// agent-ask's answer-names could not be read.
-#[derive(Debug)]
-pub struct Unreadable;
+/// The options the answer of ask `id` under `root` names ([`Ask::answer_names`]), lower case; none for no
+/// such ask.
+pub fn answer_names(root: &Path, id: &str) -> Vec<String> {
+    let names = read(root, id).map(|a| a.answer_names());
+    lower(names.unwrap_or_default())
+}
 
-/// What `agent-ask answer-names <id>` says (its stdout, trailing newlines gone); `Err` when it
-/// cannot be read, so a failed read is no answer naming another option.
-pub type Names<'a> = &'a dyn Fn(&str) -> Result<String, Unreadable>;
-
-/// Run `<ask_bin> answer-names <id>` with the asks root in `AGENT_ASK_ROOT`.
-pub fn answer_names(ask_bin: &str, root: &Path, id: &str) -> Result<String, Unreadable> {
-    let out = crate::output(
-        Command::new(ask_bin)
-            .args(["answer-names", id])
-            .env("AGENT_ASK_ROOT", root)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
-    )
-    .map_err(|_| Unreadable)?;
-    if !out.status.success() {
-        return Err(Unreadable);
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .trim_end_matches('\n')
-        .to_string())
+fn lower(names: Vec<String>) -> Vec<String> {
+    names.iter().map(|n| n.to_lowercase()).collect()
 }
 
 /// Why the ask `spec` (`<id>[=<option>[+<option>]]`) still holds an item: empty once it is
 /// answered, with one of those options when named. `root` is None for an asks root that is no
-/// directory (a host whose asks are not synced: never "no such ask", which reads dead).
-pub fn pending(root: Option<&Path>, spec: &str, names: Names) -> String {
+/// directory (a host whose asks are not synced: never "no such ask", which reads dead). `notes`
+/// is the notes dir whose sheets a routed ask's row is on (`sheet_rows::notes_dir`).
+pub fn pending(root: Option<&Path>, notes: &Path, spec: &str) -> String {
+    // gate: aq-ask-pending
     let (id, want) = match spec.split_once('=') {
         Some((i, w)) => (i, w),
         None => (spec, ""),
@@ -109,26 +117,47 @@ pub fn pending(root: Option<&Path>, spec: &str, names: Names) -> String {
         return "no such ask".into();
     };
     if ask.get("status") != "answered" {
-        return unanswered(&ask);
+        return unanswered(&ask, notes);
+    }
+    // An answer that may reopen other rows in the asker's place holds until its delivery has run:
+    // delivery gates the asker `#after/<row>` and returns its items behind the rows, so a pass in
+    // between would promote the asker the answer did not restart (ar-10567).
+    if ask.answer_reopens() && ask.delivery_open() {
+        return REOPENING.into();
     }
     // Any answer releases: the human's, the judge's or an agent's. Who may answer is agent-ask's
     // call, so the gate does not ask again.
     if want.is_empty() || act_done(&ask) {
         return String::new();
     }
-    named_want(&ask, id, want, names)
+    named_want(&ask, want)
 }
+
+/// What `pending` says of an answered ask whose answer leads with "reopen" while its delivery is
+/// still to run: it holds, and is not dead, since delivery ends the wait either way.
+pub const REOPENING: &str = "reopen answer still delivering, to reopen the rows it names";
 
 /// What `pending` says of an ask agent-ask routed to the human's sheet as an action (cancelled with
 /// `routed_row:`): it stands for the act while that row is open, so it holds, and is not dead. The
 /// row's close answers it `done` (agent-ask `settle_released`), which releases the item (ar-8849).
+/// The open row's board id follows when a sheet has it, so the hold names the row it waits on
+/// (ar-10523).
 pub const ROUTED: &str = "routed to the human's sheet, waiting on its row";
 
-/// Why an ask not answered holds an item: its status, or ROUTED for a routed ask. One cancelled
-/// after it was routed (`routed_cancelled:`) stands for nothing, so it reads cancelled: dead.
-fn unanswered(ask: &Ask) -> String {
+/// Whether `why` (an answer of `pending`) is ROUTED, with or without its row's id.
+pub fn is_routed(why: &str) -> bool {
+    why.strip_prefix(ROUTED)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+}
+
+/// Why an ask not answered holds an item: its status, or ROUTED and its row for a routed ask. One
+/// cancelled after it was routed (`routed_cancelled:`) stands for nothing, so it reads cancelled: dead.
+fn unanswered(ask: &Ask, notes: &Path) -> String {
     if ask.routed() && ask.get("routed_cancelled").is_empty() {
-        return ROUTED.into();
+        return match agent_core::sheet_rows::ask_row_id(notes, ask.get("routed_row")) {
+            Some(rid) => format!("{ROUTED} {rid}"),
+            None => ROUTED.into(),
+        };
     }
     let st = ask.get("status");
     if st.is_empty() { "unreadable" } else { st }.into()
@@ -143,9 +172,9 @@ fn act_done(ask: &Ask) -> bool {
 }
 
 /// Why an answered ask still holds an item that waits on option(s) `want`: empty when the answer
-/// picks one of them, by its first word, by the option agent-ask says it names, or as free text
+/// picks one of them, by its first word, by the option it names (`Ask::answer_names`), or as free text
 /// for a want the ask offers.
-fn named_want(ask: &Ask, id: &str, want: &str, names: Names) -> String {
+fn named_want(ask: &Ask, want: &str) -> String {
     let ans = bare(ask.get("answer").split(' ').next().unwrap_or("")).to_string();
     let said = || if ans.is_empty() { "nothing" } else { &ans };
     let want_l = want.to_lowercase();
@@ -163,9 +192,7 @@ fn named_want(ask: &Ask, id: &str, want: &str, names: Names) -> String {
         return String::new();
     }
     if !ans.is_empty() && !options_text(&opts).is_empty() {
-        let Ok(named) = names(id) else {
-            return format!("answered {ans}, its option unreadable");
-        };
+        let named = lower(ask.answer_names());
         // Free text releases only a want the ask offers.
         if named.is_empty() {
             for o in &opts {
@@ -175,7 +202,7 @@ fn named_want(ask: &Ask, id: &str, want: &str, names: Names) -> String {
                 }
             }
         }
-        if !named.contains('\n') && wrapped.contains(&format!("+{}+", named.to_lowercase())) {
+        if matches!(&named[..], [one] if wrapped.contains(&format!("+{one}+"))) {
             return String::new();
         }
     }
@@ -214,12 +241,8 @@ mod tests {
         s
     }
 
-    fn no_names(_: &str) -> Result<String, Unreadable> {
-        Ok(String::new())
-    }
-
     fn why(s: &Scratch, spec: &str) -> String {
-        pending(Some(&s.0), spec, &no_names)
+        pending(Some(&s.0), &s.0.join("notes"), spec)
     }
 
     #[test]
@@ -235,13 +258,10 @@ mod tests {
     #[test]
     fn an_ask_answered_hold_reads_dead_for_the_releasing_option_alone() {
         let s = root_with("ask-hold", &ask("answered", Some("hold"), Some("hold|now")));
-        // agent-ask's answer-names reads the answer `hold` as the option hold
-        let names = |_: &str| Ok("hold".to_string());
-        let said = |spec: &str| pending(Some(&s.0), spec, &names);
-        assert_eq!(said("X1=now"), "answered hold, not now");
-        assert!(dead(&said("X1=now")));
+        assert_eq!(why(&s, "X1=now"), "answered hold, not now");
+        assert!(dead(&why(&s, "X1=now")));
         // the item's own tag names every option: any answer wakes it
-        assert_eq!(said("X1=hold+now"), "");
+        assert_eq!(why(&s, "X1=hold+now"), "");
     }
 
     #[test]
@@ -278,6 +298,82 @@ mod tests {
         assert!(dead(&why(&s, "X1")));
     }
 
+    // ar-10567: the answer is recorded at once and delivered seconds later; a dispatch pass in that
+    // window read the ask released and promoted the asker before delivery gated it on the named row.
+    #[test]
+    fn an_answer_naming_reopen_holds_the_asker_and_its_items_until_delivery_ran() {
+        let answered = |answer: &str, delivery: &str| {
+            ask("answered", Some(answer), Some("reopen|skip")).replace(
+                "---\nbody",
+                &format!("option_notes: reopen ar-1 first|go on\ndelivery: {delivery}\n---\nbody"),
+            )
+        };
+        for (n, delivery) in ["queued", "delivering"].iter().enumerate() {
+            let s = root_with(
+                &format!("ask-reopen-{n}"),
+                &answered("reopen ar-1", delivery),
+            );
+            // the asker row's #ask/X1 gate and its held item's ask:X1=reopen tag
+            assert_eq!(why(&s, "X1"), REOPENING, "delivery {delivery}");
+            assert_eq!(why(&s, "X1=reopen"), REOPENING);
+            assert!(!dead(REOPENING));
+            // the picked option's note names the row
+            let s = root_with(
+                &format!("ask-reopen-note-{n}"),
+                &answered("reopen", delivery),
+            );
+            assert_eq!(why(&s, "X1"), REOPENING);
+        }
+        // Once delivery ran, the #after/<row> gates hold the asker and the ask releases as before.
+        for (n, delivery) in ["done", "failed"].iter().enumerate() {
+            let s = root_with(
+                &format!("ask-reopen-ran-{n}"),
+                &answered("reopen ar-1", delivery),
+            );
+            assert_eq!(why(&s, "X1"), "");
+        }
+        // An answer that does not lead with reopen releases at once, delivery queued or not.
+        let s = root_with("ask-reopen-skip", &answered("skip", "queued"));
+        assert_eq!(why(&s, "X1"), "");
+        let s = root_with(
+            "ask-reopen-prose",
+            &answered("skip, do not reopen ar-1", "queued"),
+        );
+        assert_eq!(why(&s, "X1"), "");
+    }
+
+    #[test]
+    fn an_item_held_on_a_routed_ask_names_the_sheet_row_it_waits_on() {
+        // The case of ar-10523: ask SI3C4D was routed (cancelled, routed_row: SI3C4D) and
+        // inbox-triage retitled its row to ar-8847, keeping the ask only on the row's was: line.
+        let s = Scratch::new("ask-routed-row");
+        let ask = "---\nid: SI3C4D\nstatus: cancelled\nrouted_row: SI3C4D\nclosed_reason: routed at sweep: an action, not a decision: sheet row (in the outbox for the agent-runtime sheet), hold human-SI3C4D\n---\n";
+        write(&s.0.join("dotfiles/SI3C4D.md"), ask);
+        let sheet =
+            s.0.join("notes/lab/projects/current/agent-runtime/README.md");
+        let row = |mark: &str| {
+            format!("- [{mark}] run(deploy): run the deploy-key script for bnb-game-servers #high <!-- id:ar-8847 filed:2026-12-10 carried:1 -->\n  was: #from/ar-8575-p2 run(dotfiles): Will you run the deploy-key script? (agent-ask SI3C4D; close this row when done) #high #why/blocks-work\n")
+        };
+        write(&sheet, &row(" "));
+        let held = why(&s, "SI3C4D");
+        assert_eq!(held, format!("{ROUTED} ar-8847"));
+        assert!(is_routed(&held) && !dead(&held));
+        // Closed, the row names nothing: the close answers the ask done, which releases the item.
+        write(&sheet, &row("x"));
+        assert_eq!(why(&s, "SI3C4D"), ROUTED);
+        // Cancelled after it was routed, the ask stands for nothing: dead, never repointed.
+        write(&sheet, &row(" "));
+        write(
+            &s.0.join("dotfiles/SI3C4D.md"),
+            &ask.replace(
+                "routed_row: SI3C4D\n",
+                "routed_row: SI3C4D\nrouted_cancelled: 2026-12-18T00:00:00Z\n",
+            ),
+        );
+        assert_eq!(why(&s, "SI3C4D"), "cancelled");
+        assert!(!is_routed("cancelled") && !is_routed(&format!("{ROUTED}x")));
+    }
+
     #[test]
     fn a_status_less_ask_is_unreadable_and_not_dead() {
         let s = root_with("ask-unread", "---\nid: X1\n---\n");
@@ -302,11 +398,8 @@ mod tests {
         );
         assert_eq!(why(&s, "X1=go"), "");
         assert_eq!(why(&s, "X1=GO+stop"), "");
-        // agent-ask names the option an answer picks: "go", so "stop" is not it.
-        let go = |_: &str| Ok("go".to_string());
-        let said = pending(Some(&s.0), "X1=stop", &go);
-        assert_eq!(said, "answered go, not stop");
-        assert!(dead(&said));
+        assert_eq!(why(&s, "X1=stop"), "answered go, not stop");
+        assert!(dead(&why(&s, "X1=stop")));
     }
 
     #[test]
@@ -326,21 +419,14 @@ mod tests {
     }
 
     #[test]
-    fn answer_names_decides_a_free_text_answer_and_its_failure_holds() {
-        let s = root_with("ask-names", &ask("answered", Some("sure"), Some("go|stop")));
-        let one = |_: &str| Ok("stop".to_string());
-        assert_eq!(pending(Some(&s.0), "X1=stop", &one), "");
-        let many = |_: &str| Ok("go\nstop".to_string());
-        assert_eq!(
-            pending(Some(&s.0), "X1=stop", &many),
-            "answered sure, not stop"
-        );
-        let fail = |_: &str| Err(Unreadable);
-        assert_eq!(
-            pending(Some(&s.0), "X1=stop", &fail),
-            "answered sure, its option unreadable"
-        );
-        assert!(!dead("answered sure, its option unreadable"));
+    fn a_worded_answer_releases_the_one_option_it_names() {
+        let text = |answer| ask("answered", Some(answer), Some("go|stop"));
+        let s = root_with("ask-names", &text("please Stop"));
+        assert_eq!(why(&s, "X1=stop"), "");
+        assert_eq!(why(&s, "X1=go"), "answered please, not go");
+        // Two options named pick neither.
+        let s = root_with("ask-names2", &text("either go or stop"));
+        assert_eq!(why(&s, "X1=stop"), "answered either, not stop");
     }
 
     #[test]
@@ -361,10 +447,10 @@ mod tests {
         assert_eq!(why(&s, "bad id"), "not an ask id");
         assert!(dead("not an ask id"));
         assert_eq!(
-            pending(Some(&s.0.join("nowhere")), "X1", &no_names),
+            pending(Some(&s.0.join("nowhere")), &s.0.join("notes"), "X1"),
             "asks unreadable"
         );
-        assert_eq!(pending(None, "X1", &no_names), "asks unreadable");
+        assert_eq!(pending(None, &s.0.join("notes"), "X1"), "asks unreadable");
         assert!(!dead("asks unreadable"));
     }
 
@@ -397,5 +483,14 @@ mod tests {
         assert_eq!(why(&s, "X1"), "pending");
         assert_eq!(why(&s, "X2"), "no such ask");
         assert!(read(&s.0, "../X1").is_none());
+    }
+
+    #[test]
+    fn item_asks_reads_the_field_then_each_tag_then_the_merge_ask() {
+        let i = crate::json::parse(
+            r#"{"ask":"a1","tags":"x ask:b2=yes ask:c3","merge_ask":"d4 1ef8"}"#,
+        )
+        .unwrap();
+        assert_eq!(item_asks(&i), ["a1", "b2", "c3", "d4"]);
     }
 }

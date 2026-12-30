@@ -63,7 +63,7 @@ _glyph_for() {
 #
 # agentctl-run is the only headless claude entry: it applies the role, the route and
 # the transport scrub. A `claude -p` anywhere else skips all three, which is how
-# ask-resume and `sessions compact` ran for months on no role at all.
+# ask-resume ran for months on no role at all.
 #
 # The scan is fleet-bench's, so the ledger and this test cannot disagree.
 headless_launches() { "$REPO_ROOT/.local/bin/fleet-bench" ledger --launches "$@"; }
@@ -71,7 +71,7 @@ headless_launches() { "$REPO_ROOT/.local/bin/fleet-bench" ledger --launches "$@"
 @test "nothing in the repo launches a headless claude except agentctl-run" {
   # A launch outside agentctl-run lives under .local, in a file with its row in PIPELINES.md's
   # "Model calls outside agentctl-run" table. That table is the per-file allowlist for both repos:
-  # `fleet-bench ledger --check` holds CI to it (launches_unlisted), and pipelines_doc.bats runs the
+  # `fleet-bench ledger --check` holds CI to it (launches.rs `unlisted`), and pipelines_doc.bats runs the
   # same check over both checkouts here. This test keeps what holds with no private overlay: no
   # launch in any other tree.
   run headless_launches "$REPO_ROOT/.config"

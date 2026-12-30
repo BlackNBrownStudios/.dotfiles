@@ -238,6 +238,7 @@ pub fn standing_rows(
                 && a.get("audit_of").is_empty()
                 && a.get("resume").is_empty()
                 && !a.get("answer").is_empty()
+                && !super::consent::asks_for_one(a)
         })
         .collect();
     let picks = answer_picks(&asks);
@@ -470,6 +471,18 @@ mod tests {
         assert!(
             standing_rows(&asks, 3, 1, &[], now).is_empty(),
             "outside the window"
+        );
+        let consent = |end: &str| {
+            let at = |a: &Ask| {
+                ask(&format!("id: {}\nproject: p\nkind: approval\nstatus: answered\nquestion: Merge?\noptions: yes|no\nanswer: yes\nanswered_at: {}\ncontext: x {end}\n", a.get("id"), a.get("answered_at")))
+            };
+            standing_rows(&asks.iter().map(at).collect::<Vec<_>>(), 3, 60, &[], now).len()
+        };
+        assert_eq!(consent(""), 1);
+        assert_eq!(
+            consent("(change 0123456789ab of o/r#7)"),
+            0,
+            "asked each time"
         );
         let mut mixed = asks;
         mixed.push(mk("4", "2026-12-04T00:00:00Z", "no"));

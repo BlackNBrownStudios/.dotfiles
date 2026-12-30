@@ -26,7 +26,7 @@ setup() {
   # placing.
   mkdir -p "$HOME/.config/shared-hooks" "$HOME/.agent/anchors" \
            "$HOME/.agent/plans/proj" "$HOME/.agent/outcomes/proj" "$HOME/.agent/lessons"
-  cp "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
+  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
 
   MAP="$HOME/project-map.json"
   export PROJECT_MAP_FILE="$MAP"
@@ -145,10 +145,10 @@ seed_anchor() {
 @test "regen-anchor: preserves the hand-curated sections byte-for-byte" {
   seed_anchor
   local before
-  before=$(awk '/^## Key URLs/,/^<!-- AUTO:START/' "$ANCHOR" | head -n -1)
+  before=$(awk '/^## Key URLs/,/^<!-- AUTO:START/' "$ANCHOR" | sed '$d')
   bash "$REGEN" proj >/dev/null
   local after
-  after=$(awk '/^## Key URLs/,/^<!-- AUTO:START/' "$ANCHOR" | head -n -1)
+  after=$(awk '/^## Key URLs/,/^<!-- AUTO:START/' "$ANCHOR" | sed '$d')
   assert_equal "$after" "$before"
 }
 

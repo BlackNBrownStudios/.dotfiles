@@ -1,28 +1,26 @@
-//! fleet-bench models (lib/kpi.sh models_json): the queue items finished in the window and the
-//! model-lane runs, joined to the sessions' outcomes, as one row per model, run type and (by
-//! --by) class, role or lane; and the tables the scorecard cuts from those rows (models_section,
-//! trainee_section, parity_kpi). Each prints what the jq it replaced printed, byte for byte.
+//! fleet-bench models (native/models_run.rs models_json): the queue items finished in the window, the
+//! model-lane runs and (split by role) the sessions' subagent runs and the runner calls, joined to the
+//! sessions' outcomes, as one row per model, run type and (by --by) class, role or lane; and the tables
+//! the scorecard cuts from those rows (models_section,
+//! trainee_section). Each prints what the jq it replaced printed, byte for byte.
 //!
-//! The run-type profiles (run-types.json) are read here as `run_type_jq` writes them as jq defs.
+//! The run-type profiles (run-types.json) provide the harness keys and lists used here.
 //! A mode's `item_match` is a jq filter, so bash (models_items) tags each item with `canary` first.
-//! `lane_runs` is the fold lib/lane-runs.jq holds for fleet-dispatch's trainee-rollup, which
-//! still reads the log through that file until it is ported.
+//! `lane_runs` (crate::lane_runs) is the fold lib/lane-runs.jq holds, shared with fleet-dispatch's rollup.
 
 use super::board;
-use super::items::sids;
+use super::items::{landed as is_landed, sids};
 use super::kpi::{put, round_to, Obj};
 use crate::clock::epoch;
-use crate::json::{self, Value};
+use crate::json::{self, count, text, Value};
+use crate::lane_runs::lane_runs;
+use agent_core::transcript::model_alias as alias;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-fn text(s: &str) -> Value {
-    Value::Str(s.into())
-}
-
-fn count(n: usize) -> Value {
-    Value::Num(n as f64)
-}
+mod subagents;
+use subagents::subagent_pairs;
+pub use subagents::{subagent_runs, subagents_since};
 
 fn opt(s: &Option<String>) -> Value {
     s.as_deref().map_or(Value::Null, text)
@@ -41,8 +39,8 @@ fn ratio(a: f64, b: f64) -> Value {
     }
 }
 
-/// The entry's `wilson($k; $n)`: the Wilson 95% interval of `k` in `n`, {lo, hi} to 2 places.
-fn wilson(k: f64, n: f64) -> Value {
+/// The Wilson 95% interval of `k` in `n`, {lo, hi} to 2 places.
+pub(super) fn wilson(k: f64, n: f64) -> Value {
     if n == 0.0 || k > n {
         return Value::Null;
     }
@@ -56,7 +54,7 @@ fn wilson(k: f64, n: f64) -> Value {
     Value::Obj(vec![("lo".into(), lo), ("hi".into(), hi)])
 }
 
-/// The run-type profiles, as `run_type_jq` defines them: the default type, each harness's type and
+/// The harness profiles: the default type, each harness's type and
 /// each harness type's harness list.
 pub struct RunTypes {
     default: String,
@@ -119,67 +117,7 @@ impl RunTypes {
     }
 }
 
-/// lib/lane-runs.jq's `lane_runs` over a run log's text: one row per run id, the newest `rated`
-/// stamp winning, then a rated row over an unrated one, then the later line; a run keeps the place
-/// of its first line. A line that is no JSON object with an id and a ts (a torn append) is skipped.
-pub fn lane_runs(log: &str) -> Vec<Value> {
-    let rows: Vec<Value> = log
-        .lines()
-        .filter_map(json::parse)
-        .filter(|v| matches!(v, Value::Obj(_)) && v.at("id").truthy() && v.at("ts").truthy())
-        .collect();
-    let mut at: HashMap<String, usize> = HashMap::new();
-    let mut groups: Vec<Vec<usize>> = Vec::new();
-    for (i, r) in rows.iter().enumerate() {
-        let id = r.at("id");
-        let key = match id.as_f64() {
-            Some(n) => format!("n{}", json::num(n)),
-            None => id.to_json(),
-        };
-        let g = *at.entry(key).or_insert_with(|| {
-            groups.push(Vec::new());
-            groups.len() - 1
-        });
-        groups[g].push(i);
-    }
-    let empty = text("");
-    let rank = |i: usize| {
-        let r = &rows[i];
-        Value::Arr(vec![
-            r.or("rated", &empty).clone(),
-            Value::Bool(!matches!(r.at("outcome"), Value::Null)),
-            Value::Num(i as f64),
-        ])
-    };
-    let mut best: Vec<(usize, usize)> = groups
-        .iter()
-        .map(|g| {
-            let top = g
-                .iter()
-                .copied()
-                .max_by(|&a, &b| json::cmp(&rank(a), &rank(b)))
-                .unwrap_or(g[0]);
-            (g[0], top)
-        })
-        .collect();
-    best.sort();
-    best.into_iter().map(|(_, i)| rows[i].clone()).collect()
-}
-
-/// The entry's `alias`: `claude-opus-4-1` is `opus`.
-fn alias(m: &str) -> String {
-    let Some(rest) = m.strip_prefix("claude-") else {
-        return m.to_string();
-    };
-    let f = rest.bytes().take_while(u8::is_ascii_lowercase).count();
-    if f > 0 && rest.as_bytes().get(f) == Some(&b'-') {
-        rest[..f].to_string()
-    } else {
-        m.to_string()
-    }
-}
-
-/// The entry's `itemkey`: the lowercase owner/repo#N a row names (a Forgejo repo also carries its host).
+/// The lowercase owner/repo#N a row names (a Forgejo repo also carries its host).
 fn itemkey(v: &Value) -> String {
     let repo = v.at("repo").as_str().unwrap_or("");
     let parts: Vec<&str> = if repo.is_empty() {
@@ -195,7 +133,7 @@ fn itemkey(v: &Value) -> String {
     )
 }
 
-/// The entry's `canon($mv)`: a lowercase owner/repo#N key under the slug its repo moved to, so a
+/// A lowercase owner/repo#N key under the slug its repo moved to, so a
 /// PR recorded under two slugs of a moved repo is one key (ar-9451).
 fn canon(k: &str, mv: &Value) -> String {
     let (repo, n) = k.split_at(k.find('#').unwrap_or(k.len()));
@@ -203,7 +141,7 @@ fn canon(k: &str, mv: &Value) -> String {
     format!("{}{n}", to.to_ascii_lowercase())
 }
 
-/// The entry's `prkeys`: every PR an item names (`pr` and `prs`, owner/repo#N or a pull URL), as
+/// Every PR an item names (`pr` and `prs`, owner/repo#N or a pull URL), as
 /// lowercase owner/repo#N; a bare number names no repo, so it credits nothing.
 fn prkeys(v: &Value) -> Vec<String> {
     let all = [v.at("pr"), v.at("prs")]
@@ -261,10 +199,6 @@ fn scan(t: &str) -> Vec<String> {
         }
     }
     out
-}
-
-fn is_landed(v: &Value) -> bool {
-    v.at("outcome").as_str() == Some("landed")
 }
 
 fn canary(v: &Value) -> bool {
@@ -452,8 +386,8 @@ impl<'a> Ctx<'a> {
             .as_str()
             .filter(|s| !s.is_empty())
             .map(String::from)
-            .or_else(|| self.spent_most(&ids))
-            .map_or_else(|| "unrecorded".to_string(), |m| alias(&m));
+            .or_else(|| self.spent_most(&ids));
+        let m = model_cell(m);
         let key = (
             Some(m),
             self.rt.row(v).to_string(),
@@ -520,6 +454,8 @@ pub struct Inputs<'a> {
     pub items: &'a [Value],
     /// outcomes_latest's `{session_id: row}`.
     pub outcomes: &'a Value,
+    /// `calls::made`'s cut of the runner call ledger; empty unless split by role.
+    pub calls: &'a [Value],
     /// model-lane's run log and its voids, as written.
     pub lane_log: &'a str,
     pub voids: &'a str,
@@ -592,6 +528,58 @@ fn run_rows<'a>(
         .collect()
 }
 
+/// A pair's runner calls in the window: how many, and what the priced ones cost.
+#[derive(Default)]
+struct Runner {
+    runs: usize,
+    usd: Option<f64>,
+}
+
+/// Each runner call of the window under its conf name, which is its role (roles.md rule 1): a line
+/// of this machine's call ledger, and an outcome row naming a runner whose session no line holds
+/// (a headless call made elsewhere, named by the outcome writer's ledger).
+fn runner_calls(ctx: &Ctx, i: &Inputs, since: i64) -> BTreeMap<Pair, Runner> {
+    let mut out: BTreeMap<Pair, Runner> = BTreeMap::new();
+    if !ctx.rl || ctx.cl {
+        return out;
+    }
+    let mut add = |v: &Value, at: &str, model: Option<String>| {
+        let Some(agent) = v.at("agent").as_str().filter(|s| !s.is_empty()) else {
+            return;
+        };
+        if v.at(at).as_str().and_then(epoch).is_none_or(|e| e < since) {
+            return;
+        }
+        let key = (
+            Some(model_cell(model)),
+            ctx.rt.of(v.at("harness")).to_string(),
+            None,
+            Some(agent.to_string()),
+            ctx.ln.then(|| "unrouted".to_string()),
+        );
+        let r = out.entry(key).or_default();
+        r.runs += 1;
+        if let Some(u) = v.at("cost_usd").as_f64() {
+            *r.usd.get_or_insert(0.0) += u;
+        }
+    };
+    for c in i.calls {
+        let model = c.at("model").as_str().filter(|m| !m.is_empty());
+        add(c, "at", model.map(String::from));
+    }
+    let logged: HashSet<&str> = i
+        .calls
+        .iter()
+        .filter_map(|c| c.at("session_id").as_str())
+        .collect();
+    if let Value::Obj(rows) = i.outcomes {
+        for (sid, row) in rows.iter().filter(|(s, _)| !logged.contains(s.as_str())) {
+            add(row, "updated", ctx.spent_most(&[sid]));
+        }
+    }
+    out
+}
+
 /// `$firsts`: the first rated run of each item on any pair (eval lane left out), so an item a
 /// trainee had rejected is a miss for the trainee pair and no first success for the run that landed it.
 fn first_rated<'b, 'a>(rs: &'b [Run<'a>]) -> Vec<&'b Run<'a>> {
@@ -621,9 +609,16 @@ fn first_rated<'b, 'a>(rs: &'b [Run<'a>]) -> Vec<&'b Run<'a>> {
     firsts
 }
 
-/// Every pair that has an item, and with no class split every pair that has a run.
-fn pair_set(ctx: &Ctx, items: &[&It], rs: &[Run]) -> BTreeSet<Pair> {
+/// Every pair that has an item, a subagent run or a runner call, and with no class split every pair that has a run.
+fn pair_set(
+    ctx: &Ctx,
+    items: &[&It],
+    rs: &[Run],
+    subagents: &BTreeMap<Pair, usize>,
+    runners: &BTreeMap<Pair, Runner>,
+) -> BTreeSet<Pair> {
     let mut pairs: BTreeSet<Pair> = items.iter().map(|x| x.key.clone()).collect();
+    pairs.extend(subagents.keys().cloned());
     if !ctx.cl {
         pairs.extend(rs.iter().map(|x| {
             (
@@ -635,12 +630,32 @@ fn pair_set(ctx: &Ctx, items: &[&It], rs: &[Run]) -> BTreeSet<Pair> {
             )
         }));
     }
+    pairs.extend(runners.keys().cloned());
     pairs
+}
+
+/// The items a model ran: a start stamped its model, a session worked it, or the gateway metered
+/// it. One none of these marks (returned before it started, dropped as done by another PR, worked
+/// by a script such as a merge train) ran on no model, so it is in no pairing, where `unrecorded`
+/// would read it as a model the record lost.
+fn ran(items: &[Value]) -> impl Iterator<Item = &Value> {
+    items.iter().filter(|v| {
+        v.at("model").as_str().is_some_and(|m| !m.is_empty()) || !sids(v).is_empty() || metered(v)
+    })
+}
+
+fn model_cell(model: Option<String>) -> String {
+    model.map_or_else(|| "unrecorded".to_string(), |m| alias(&m))
+}
+
+/// The first second of the report's window.
+pub fn window_start(now: i64, days: &Value) -> i64 {
+    now - (days.as_f64().unwrap_or(0.0) as i64) * 86400
 }
 
 pub fn models_json(i: &Inputs) -> Result<Value, String> {
     let bys: Vec<&str> = i.by.split(',').collect();
-    let since = i.now - (i.days.as_f64().unwrap_or(0.0) as i64) * 86400;
+    let since = window_start(i.now, i.days);
     let runs = lane_runs(i.lane_log);
     let rix: HashMap<String, &Value> = runs.iter().map(|r| (id_key(r), r)).collect();
     let ctx = Ctx {
@@ -654,7 +669,7 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         ln: bys.contains(&"lane"),
         rl: bys.contains(&"role"),
     };
-    let every: Vec<It> = i.items.iter().map(|v| ctx.annotate(v)).collect();
+    let every: Vec<It> = ran(i.items).map(|v| ctx.annotate(v)).collect();
     let all: Vec<&It> = every
         .iter()
         .filter(|x| finished_since(x.v, i.qday))
@@ -678,21 +693,23 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
     let rs = run_rows(i, &runs, &voided(i.voids), &irole, since);
     let firsts = first_rated(&rs);
     let both: Vec<&It> = done.iter().chain(&ret).copied().collect();
+    let subagents = subagent_pairs(&ctx, i);
+    let runners = runner_calls(&ctx, i, since);
     let cells = Cells {
+        subagents: &subagents,
+        runners: &runners,
         done: &done,
         ret: &ret,
         elanded: &elanded,
         rs: &rs,
         firsts: &firsts,
     };
-    let mut models = Vec::new();
-    for p in &pair_set(&ctx, &both, &rs) {
-        models.push(row(&ctx, p, &cells)?);
-    }
+    let pairs = pair_set(&ctx, &both, &rs, &subagents, &runners);
+    let models: Result<Vec<_>, _> = pairs.iter().map(|p| row(&ctx, p, &cells)).collect();
     Ok(Value::Obj(vec![
         ("days".into(), i.days.clone()),
         ("escape_days".into(), i.escape_days.clone()),
-        ("models".into(), Value::Arr(models)),
+        ("models".into(), Value::Arr(models?)),
     ]))
 }
 
@@ -702,6 +719,8 @@ struct Cells<'a, 'b> {
     elanded: &'b [&'a It<'a>],
     rs: &'b [Run<'a>],
     firsts: &'b [&'b Run<'a>],
+    subagents: &'b BTreeMap<Pair, usize>,
+    runners: &'b BTreeMap<Pair, Runner>,
 }
 
 fn nf(x: usize) -> f64 {
@@ -716,7 +735,15 @@ fn row(ctx: &Ctx, p: &Pair, c: &Cells) -> Result<Value, String> {
     let li: Vec<&It> = it.iter().filter(|x| is_landed(x.v)).copied().collect();
     let mut o = item_fields(ctx, p, c, &ia, &it, &li);
     o.extend(run_fields(ctx, p, c));
-    o.extend(cost_fields(ctx, h, &ia, &it)?);
+    let subagents_only = ia.is_empty() && c.subagents.contains_key(p);
+    o.extend(cost_fields(
+        ctx,
+        h,
+        &ia,
+        &it,
+        subagents_only,
+        c.runners.get(p),
+    )?);
     o.extend(ci_fields(ctx, &li));
     o.extend(points_fields(ctx, h, &li));
     escape_fields(&mut o, ctx, p, c);
@@ -759,7 +786,7 @@ fn item_fields(ctx: &Ctx, p: &Pair, c: &Cells, ia: &[&It], it: &[&It], li: &[&It
     ]
 }
 
-/// The pair's model-lane runs, `runs` to `first_attempt_ci`.
+/// The pair's model-lane runs, `runs` to `first_attempt_ci`; `runs` also counts its subagent runs and runner calls.
 fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
     let mine = |x: &&Run| {
         !ctx.cl
@@ -769,6 +796,9 @@ fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
             && (!ctx.ln || p.4.as_deref() == Some(x.lane.as_str()))
     };
     let r: Vec<&Run> = c.rs.iter().filter(mine).collect();
+    // on a pair with transcribed subagent runs, a log line naming an agent type only rates one
+    let transcribed = |x: &&&Run| x.v.at("role").as_str().is_some() && c.subagents.contains_key(p);
+    let logged = r.iter().filter(|x| !transcribed(x)).count();
     let rated = r.iter().filter(|x| x.v.at("outcome").truthy()).count();
     let redo = r
         .iter()
@@ -780,7 +810,14 @@ fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
         .filter(|x| x.v.at("outcome").as_str() == Some("ok"))
         .count();
     vec![
-        ("runs".into(), count(r.len())),
+        (
+            "runs".into(),
+            count(
+                logged
+                    + c.subagents.get(p).copied().unwrap_or(0)
+                    + c.runners.get(p).map_or(0, |x| x.runs),
+            ),
+        ),
         (
             "approved".into(),
             count(
@@ -805,46 +842,62 @@ fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
     ]
 }
 
-/// Cost, how many landed items it prices and where the prices come from.
-fn cost_fields(ctx: &Ctx, h: &str, ia: &[&It], it: &[&It]) -> Result<Obj, String> {
+/// Where an item's price comes from, none when it has none.
+fn price_source(ctx: &Ctx, h: &str, x: &It) -> Option<&'static str> {
+    let priced = |s: &&str| !matches!(ctx.orow(s).at("cost_usd"), Value::Null);
+    if metered(x.v) {
+        Some("gateway")
+    } else if ctx.own(h, &x.sids).iter().any(priced) {
+        Some("list")
+    } else {
+        None
+    }
+}
+
+/// Cost with canaries and without, how many landed items it prices and where the prices come from.
+/// Runner calls add to the first cost only, never to the work's or the per-PR one. A subagent run's
+/// cost is in its session's, so a row of only those has none.
+fn cost_fields(
+    ctx: &Ctx,
+    h: &str,
+    ia: &[&It],
+    it: &[&It],
+    subagents_only: bool,
+    runner: Option<&Runner>,
+) -> Result<Obj, String> {
     let priced_items: Vec<(bool, bool, Option<&str>)> = ia
         .iter()
-        .map(|x| {
-            let source = if metered(x.v) {
-                Some("gateway")
-            } else if ctx
-                .own(h, &x.sids)
-                .iter()
-                .any(|s| !matches!(ctx.orow(s).at("cost_usd"), Value::Null))
-            {
-                Some("list")
-            } else {
-                None
-            };
-            (is_landed(x.v), canary(x.v), source)
-        })
+        .map(|x| (is_landed(x.v), canary(x.v), price_source(ctx, h, x)))
         .collect();
-    let cost = ctx.cost_of(ia, h)?;
-    let src: BTreeSet<&str> = priced_items.iter().filter_map(|x| x.2).collect();
+    let mut cost = ctx.cost_of(ia, h)?;
+    let work = ctx.cost_of(it, h)?;
+    let work_unpriced = !priced_items.iter().any(|x| !x.1 && x.2.is_some());
+    let mut src: BTreeSet<&str> = priced_items.iter().filter_map(|x| x.2).collect();
+    if let Some(u) = runner.and_then(|r| r.usd) {
+        cost += u;
+        src.insert("list");
+    }
     let priced = priced_items
         .iter()
         .filter(|x| x.0 && x.2.is_some() && !x.1)
         .count();
-    let defaulted = h != ctx.rt.default;
+    // no price at all reads null, not $0: another run type's, or a row of runner calls or subagent runs alone
+    let nullable = h != ctx.rt.default || (runner.is_some() && ia.is_empty()) || subagents_only;
+    let usd = |x: f64, unpriced: bool| {
+        if nullable && unpriced {
+            Value::Null
+        } else {
+            cut(x, 2)
+        }
+    };
     Ok(vec![
-        (
-            "cost_usd".into(),
-            if defaulted && src.is_empty() {
-                Value::Null
-            } else {
-                cut(cost, 2)
-            },
-        ),
+        ("cost_usd".into(), usd(cost, src.is_empty())),
+        ("work_usd".into(), usd(work, work_unpriced)),
         ("priced".into(), count(priced)),
         (
             "cost_per_pr".into(),
             if priced > 0 {
-                cut(ctx.cost_of(it, h)? / nf(priced), 2)
+                cut(work / nf(priced), 2)
             } else {
                 Value::Null
             },
@@ -978,7 +1031,7 @@ fn shape_fields(o: &mut Obj, ctx: &Ctx, p: &Pair) {
 }
 
 /// `ci_cell`: a rate, its interval and its n for a table cell, as `0.4 (0.12-0.77, n 5)`.
-fn ci_cell(r: &Value, ci: &Value, n: &Value) -> String {
+pub(super) fn ci_cell(r: &Value, ci: &Value, n: &Value) -> String {
     if matches!(r, Value::Null) {
         return "-".into();
     }
@@ -1025,7 +1078,7 @@ fn sorted(
 }
 
 /// models_section's rows, one a line: `by` (a comma list) adds the class, role and lane cells in
-/// that order, and class drops Redo, which model-lane counts with no class.
+/// that order; role adds Runs, and class drops it and Redo, which are counted with no class.
 pub fn table(j: &Value, by: &str) -> Result<String, String> {
     let bys: Vec<&str> = by.split(',').collect();
     let mut out = String::new();
@@ -1060,6 +1113,11 @@ fn table_row(r: &Value, bys: &[&str]) -> String {
         Value::Null => "-".to_string(),
         v => format!("${}", v.text()),
     };
+    let runs = if bys.contains(&"role") && !bys.contains(&"class") {
+        format!("{} | ", r.at("runs").text())
+    } else {
+        String::new()
+    };
     let redo = if bys.contains(&"class") {
         String::new()
     } else {
@@ -1070,9 +1128,10 @@ fn table_row(r: &Value, bys: &[&str]) -> String {
         v => format!("{} (n {})", v.text(), r.at("ci_prs").text()),
     };
     out += &format!(
-        "{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {}{} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+        "{} | {} | {}{} | {} | {} | {} | {} | {} | {} | {} | {}{} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
         r.at("model").text(),
         r.at("run_type").text(),
+        runs,
         r.at("done").text(),
         r.at("canary").text(),
         r.at("returned").text(),
@@ -1155,59 +1214,11 @@ pub fn trainee_pairs(j: &Value) -> Result<Option<String>, String> {
     ))
 }
 
-/// parity_kpi: one `parity_bad_gap_<run type>_<model>` per pair of a run type other than the
-/// default over the models window: its non-landing share less the default type's own, null under
-/// `min` done items.
-pub fn parity(j: &Value, min: f64, rt: &RunTypes) -> Value {
-    let models = j.at("models").items();
-    let num = |r: &Value, k: &str| r.at(k).as_f64().unwrap_or(0.0);
-    let base: Vec<&Value> = models
-        .iter()
-        .filter(|r| r.at("run_type").as_str() == Some(&rt.default))
-        .collect();
-    let done: f64 = base.iter().map(|r| num(r, "done")).sum();
-    let cr = (done != 0.0).then(|| 1.0 - base.iter().map(|r| num(r, "landed")).sum::<f64>() / done);
-    let mut o: Obj = Vec::new();
-    for r in models
-        .iter()
-        .filter(|r| r.at("run_type").as_str() != Some(&rt.default) && num(r, "done") > 0.0)
-    {
-        let mut key = String::from("parity_bad_gap_");
-        let mut gap = false;
-        for c in format!("{}_{}", r.at("run_type").text(), r.at("model").text()).chars() {
-            if c.is_ascii_alphanumeric() {
-                key.push(c.to_ascii_lowercase());
-                gap = false;
-            } else if !gap {
-                key.push('_');
-                gap = true;
-            }
-        }
-        let b = 1.0 - num(r, "landed") / num(r, "done");
-        let rate = |x: f64| cut(x, 3);
-        let v = Value::Obj(vec![
-            ("n".into(), r.at("done").clone()),
-            ("bad_rate".into(), rate(b)),
-            ("claude_rate".into(), cr.map_or(Value::Null, rate)),
-            (
-                "7d".into(),
-                match cr {
-                    Some(cr) if num(r, "done") >= min => rate(b - cr),
-                    _ => Value::Null,
-                },
-            ),
-            ("28d".into(), Value::Null),
-        ]);
-        put(&mut o, &key, v);
-    }
-    Value::Obj(o)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn v(s: &str) -> Value {
+    pub(super) fn v(s: &str) -> Value {
         json::parse(s).unwrap()
     }
 
@@ -1243,15 +1254,6 @@ mod tests {
         assert_eq!(canon("old/r#5", &Value::Null), "old/r#5");
         let ci = [v(r#"{"repo":"Old/R","number":5,"ci_red":1}"#)];
         assert!(ci_index(&ci, &mv).contains_key("new/r#5"));
-    }
-
-    #[test]
-    fn a_model_is_aliased_to_its_family() {
-        assert_eq!(alias("claude-opus-4-1"), "opus");
-        assert_eq!(alias("claude-sonnet-5-5"), "sonnet");
-        assert_eq!(alias("claude-4-opus"), "claude-4-opus");
-        assert_eq!(alias("claude-opus"), "claude-opus");
-        assert_eq!(alias("gpt-5"), "gpt-5");
     }
 
     #[test]
@@ -1299,7 +1301,7 @@ mod tests {
         );
     }
 
-    fn rt() -> RunTypes {
+    pub(super) fn rt() -> RunTypes {
         let j = r#"{"run_types":{
             "claude":{"kind":"harness","harnesses":["claude","lazer"],"default":true},
             "codex":{"kind":"harness","harnesses":["codex"],"default":false},
@@ -1320,7 +1322,7 @@ mod tests {
         assert_eq!(rt.harnesses("canary").to_json(), "[]");
     }
 
-    fn inputs<'a>(
+    pub(super) fn inputs<'a>(
         rt: &'a RunTypes,
         items: &'a [Value],
         o: &'a Value,
@@ -1333,6 +1335,7 @@ mod tests {
             rt,
             items,
             outcomes: o,
+            calls: &[],
             lane_log: log,
             voids: "",
             ci: &[],
@@ -1355,13 +1358,14 @@ mod tests {
             r#"{"slug":"b","model":"claude-opus-4-1","outcome":"failed","finished":"2026-12-01T00:00:00Z","sessions":"s3","gateway_cost_usd":"0.5"}"#,
             r#"{"slug":"c","model":"gpt","harness":"codex","outcome":"no-pr","finished":"2026-12-02T00:00:00Z","sessions":"s4"}"#,
             r#"{"slug":"d","model":"gpt","harness":"codex","outcome":"cancelled","end_reason":"returned","finished":"2026-12-02T00:00:00Z"}"#,
-            r#"{"slug":"e","model":"opus","outcome":"landed","finished":"2026-12-02T00:00:00Z","canary":true}"#,
+            r#"{"slug":"e","model":"opus","outcome":"landed","finished":"2026-12-02T00:00:00Z","sessions":"s5","canary":true}"#,
+            r#"{"slug":"f","model":"gpt","harness":"codex","outcome":"landed","finished":"2026-12-02T00:00:00Z","sessions":"s6","canary":true}"#,
         ]
         .iter()
         .map(|s| v(s))
         .collect();
         let o = v(
-            r#"{"s1":{"cost_usd":1.25,"harness":"claude"},"s2":{"cost_usd":0.5,"harness":"claude"},"s4":{"cost_usd":2,"harness":"claude"}}"#,
+            r#"{"s1":{"cost_usd":1.25,"harness":"claude"},"s2":{"cost_usd":0.5,"harness":"claude"},"s4":{"cost_usd":2,"harness":"claude"},"s5":{"cost_usd":3,"harness":"claude"},"s6":{"cost_usd":1,"harness":"codex"}}"#,
         );
         let log = r#"{"id":"r1","ts":"2026-12-01T00:00:00Z","ran":"claude-opus-4-1","outcome":"ok","lane":"trial","item":"a"}"#;
         let days = v("28");
@@ -1371,9 +1375,83 @@ mod tests {
             j.to_json(),
             concat!(
                 r#"{"days":28,"escape_days":28,"models":["#,
-                r#"{"model":"gpt","run_type":"codex","harnesses":["codex"],"done":1,"canary":0,"returned":1,"landed":0,"no_pr":1,"landed_rate":0,"landed_n":1,"landed_ci":{"lo":0,"hi":0.79},"failed":0,"unrated":0,"fix_none":0,"fix_small":0,"runs":0,"approved":0,"rated":0,"redo":0,"redo_rate":null,"first_attempt_ok":0,"first_attempt_n":0,"first_attempt_rate":null,"first_attempt_ci":null,"cost_usd":null,"priced":0,"cost_per_pr":null,"source":"-","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0},"#,
-                r#"{"model":"opus","run_type":"claude","harnesses":["claude","lazer"],"done":2,"canary":1,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":1,"fix_small":0,"runs":1,"approved":1,"rated":1,"redo":0,"redo_rate":0,"first_attempt_ok":1,"first_attempt_n":1,"first_attempt_rate":1,"first_attempt_ci":{"lo":0.21,"hi":1},"cost_usd":2.25,"priced":1,"cost_per_pr":2.25,"source":"mixed","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":4.5,"points_per_pr":4.5,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}]}"#
+                r#"{"model":"gpt","run_type":"codex","harnesses":["codex"],"done":1,"canary":1,"returned":1,"landed":0,"no_pr":1,"landed_rate":0,"landed_n":1,"landed_ci":{"lo":0,"hi":0.79},"failed":0,"unrated":0,"fix_none":0,"fix_small":0,"runs":0,"approved":0,"rated":0,"redo":0,"redo_rate":null,"first_attempt_ok":0,"first_attempt_n":0,"first_attempt_rate":null,"first_attempt_ci":null,"cost_usd":1,"work_usd":null,"priced":0,"cost_per_pr":null,"source":"list","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0},"#,
+                r#"{"model":"opus","run_type":"claude","harnesses":["claude","lazer"],"done":2,"canary":1,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":1,"fix_small":0,"runs":1,"approved":1,"rated":1,"redo":0,"redo_rate":0,"first_attempt_ok":1,"first_attempt_n":1,"first_attempt_rate":1,"first_attempt_ci":{"lo":0.21,"hi":1},"cost_usd":5.25,"work_usd":2.25,"priced":1,"cost_per_pr":2.25,"source":"mixed","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":4.5,"points_per_pr":4.5,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}]}"#
             )
         );
     }
+
+    #[test]
+    fn a_role_split_counts_each_runner_call_once_under_its_conf_name() {
+        let rt = rt();
+        let calls: Vec<Value> = [
+            r#"{"agent":"judge","harness":"claude","at":"2026-11-30T00:00:00-05:00","session_id":"s1","cost_usd":0.25,"model":"claude-sonnet-5-5"}"#,
+            r#"{"agent":"judge","harness":"claude","at":"2026-11-30T01:00:00-05:00","cost_usd":0.5,"model":"claude-sonnet-5-5"}"#,
+            r#"{"agent":"engine","harness":"codex","at":"2026-11-30T02:00:00-05:00","model":"gpt"}"#,
+            r#"{"agent":"judge","harness":"claude","at":"2026-10-01T00:00:00Z","cost_usd":9,"model":"claude-sonnet-5-5"}"#,
+        ]
+        .iter()
+        .map(|s| v(s))
+        .collect();
+        // s1 is in the ledger, so only s2 (another machine's call) counts from its row
+        let o = v(r#"{
+            "s1":{"agent":"judge","updated":"2026-11-30T00:00:00Z","cost_usd":0.25},
+            "s2":{"agent":"plan","harness":"claude","updated":"2026-11-30T00:00:00Z","models":["claude-opus-4-1"]},
+            "s3":{"agent":"plan","updated":"2026-10-01T00:00:00Z"}}"#);
+        let days = v("28");
+        let sa = v("{}");
+        let rows = |by: &str| {
+            let mut i = inputs(&rt, &[], &o, by, "", &days, &sa);
+            i.calls = &calls;
+            models_json(&i)
+                .unwrap()
+                .at("models")
+                .items()
+                .iter()
+                .map(|r| {
+                    ["role", "model", "run_type", "runs", "cost_usd", "source"]
+                        .map(|k| r.at(k).text())
+                        .join(" ")
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows("role"),
+            [
+                "engine gpt codex 1 null -",
+                "plan opus claude 1 null -",
+                "judge sonnet claude 2 0.75 list",
+            ]
+        );
+        assert!(rows("role,class").is_empty());
+        assert!(rows("lane").is_empty());
+    }
+
+    #[test]
+    fn an_item_no_model_ran_is_in_no_pairing_and_a_lost_model_is_unrecorded() {
+        let rt = rt();
+        let items: Vec<Value> = [
+            r#"{"slug":"a","model":"opus","outcome":"landed","finished":"2026-12-01T00:00:00Z","sessions":"s1"}"#,
+            r#"{"slug":"b","outcome":"cancelled","end_reason":"returned","finished":"2026-12-01T00:00:00Z"}"#,
+            r#"{"slug":"c","outcome":"unrated","finished":"2026-12-01T00:00:00Z"}"#,
+            r#"{"slug":"d","outcome":"landed","finished":"2026-12-01T00:00:00Z","sessions":"s2"}"#,
+            r#"{"slug":"e","outcome":"landed","finished":"2026-12-01T00:00:00Z","sessions":"s3"}"#,
+            r#"{"slug":"f","outcome":"no-pr","finished":"2026-12-01T00:00:00Z","gateway_cost_usd":"0.2"}"#,
+        ]
+        .iter()
+        .map(|s| v(s))
+        .collect();
+        let o = v(r#"{"s3":{"cost_by_model":{"claude-sonnet-5-5":1}}}"#);
+        let days = v("28");
+        let j = models_json(&inputs(&rt, &items, &o, "", "", &days, &v("{}"))).unwrap();
+        let rows: Vec<String> = j
+            .at("models")
+            .items()
+            .iter()
+            .map(|r| format!("{}:{}", r.at("model").text(), r.at("done").text()))
+            .collect();
+        assert_eq!(rows, ["opus:1", "sonnet:1", "unrecorded:2"]);
+    }
+
+    mod outcomes;
 }

@@ -163,7 +163,7 @@ load 'common'
   assert_line --regexp "^dead +ask/$a/later: .*answered go, not later"
   # 2026-11-13: a cancel decides nothing, so the row keeps its tag and reads dead until someone re-gates it.
   b="$("$AGENT_ASK" post --project demo --options "$opts" 'and the next?')"
-  "$AGENT_ASK" cancel "$b" 2>/dev/null
+  "$AGENT_ASK" drop "$b" 2>/dev/null
   run "$AGENT_ASK_QUEUE_CMD" gate "ask/$b/go"
   assert_line --regexp "^dead +ask/$b/go: .*\(cancelled\)"
   # 2026-11-12: a free-text answer from the human releases.
@@ -362,10 +362,10 @@ load 'common'
   assert_failure 2
 }
 
-# set_ask <question>: a pending ask whose option off sets kinds.release.enabled to false.
+# set_ask <question>: a pending ask whose option off sets pace.PACE_SLACK_PCT to 0.
 set_ask() {
   "$AGENT_ASK" post --project demo --options 'off=stop release rows|keep=leave them on' \
-    --set 'kinds.release.enabled=false|' "$1"
+    --set 'pace.PACE_SLACK_PCT=0|' "$1"
 }
 
 @test "answer: the human's pick of an option with a set: applies it, by agent-web from its route; other answers set nothing" {
@@ -375,37 +375,37 @@ set_ask() {
   a="$(set_ask 'stop release rows?')"
   AGENT_AUDITED=$BASHPID "$AGENT_ASK" answer "$a" keep 2>/dev/null
   run "$AGENT_ASK" show "$a"; assert_line 'answer: keep'
-  run grep -c '^kinds\.release\.enabled|' "$SETTINGS_OVERRIDES"; assert_output 0
+  run grep -c '^pace\.PACE_SLACK_PCT|' "$SETTINGS_OVERRIDES"; assert_output 0
   b="$(set_ask 'stop release rows now?')"
   AGENT_AUDITED=$BASHPID "$AGENT_ASK" answer "$b" off 2>/dev/null
   run "$AGENT_ASK" show "$b"; assert_line 'answer: off'; assert_line 'answered_by: human'
-  run grep '^kinds\.release\.enabled|' "$SETTINGS_OVERRIDES"
-  assert_output --regexp "^kinds\.release\.enabled\|false\|[0-9]+\|\|agent-web \(ask $b\)$"
-  run jq -r 'select(.key == "kinds.release.enabled") | "\(.op) \(.value) \(.by)"' "$(dirname "$SETTINGS_OVERRIDES")/history.jsonl"
-  assert_output "set false agent-web (ask $b)"
+  run grep '^pace\.PACE_SLACK_PCT|' "$SETTINGS_OVERRIDES"
+  assert_output --regexp "^pace\.PACE_SLACK_PCT\|0\|[0-9]+\|\|agent-web \(ask $b\)$"
+  run jq -r 'select(.key == "pace.PACE_SLACK_PCT") | "\(.op) \(.value) \(.by)"' "$(dirname "$SETTINGS_OVERRIDES")/history.jsonl"
+  assert_output "set 0 agent-web (ask $b)"
   # A second click on an ask already answered moves no setting: the answer stands and no override
   # is recorded.
   : > "$SETTINGS_OVERRIDES"
   run --separate-stderr env AGENT_AUDITED=$BASHPID "$AGENT_ASK" answer "$a" off
   assert_failure 1
-  [[ "$stderr" == *"$a is answered already, so its option off does not set kinds.release.enabled now"* ]] || fail "$stderr"
+  [[ "$stderr" == *"$a is answered already, so its option off does not set pace.PACE_SLACK_PCT now"* ]] || fail "$stderr"
   run "$AGENT_ASK" show "$a"; assert_line 'status: answered'; assert_line 'answer: keep'
-  run grep -c '^kinds\.release\.enabled|' "$SETTINGS_OVERRIDES"; assert_output 0
+  run grep -c '^pace\.PACE_SLACK_PCT|' "$SETTINGS_OVERRIDES"; assert_output 0
   # A refused set leaves the ask pending and says so.
   c="$(set_ask 'stop release rows again?')"
   run --separate-stderr env AGENT_ASK_SETTINGS_CMD=false "$AGENT_ASK" answer "$c" off
   assert_failure 1
-  [[ "$stderr" == *"$c is still pending: its option off sets kinds.release.enabled to false"* ]] || fail "$stderr"
+  [[ "$stderr" == *"$c is still pending: its option off sets pace.PACE_SLACK_PCT to 0"* ]] || fail "$stderr"
   run "$AGENT_ASK" show "$c"; assert_line 'status: pending'
   # Only the human answers it: an agent's answer is refused, and the judge holds it with no call.
   run --separate-stderr env AGENT_QUEUE_ITEM=ar-1 "$AGENT_ASK" answer "$c" off
   assert_failure 4
-  [[ "$stderr" == *"needs the human ("*"sets kinds.release.enabled on its answer, which only the human gives"* ]] || fail "$stderr"
+  [[ "$stderr" == *"needs the human ("*"sets pace.PACE_SLACK_PCT on its answer, which only the human gives"* ]] || fail "$stderr"
   fake_judge "$(score reversible)"
   "$AGENT_ASK" judge "$c" 2>/dev/null
   run "$AGENT_ASK" show "$c"; assert_line 'judge: human'; assert_line 'status: pending'
   [ ! -s "$BATS_TEST_TMPDIR/judge.calls" ] || fail "the judge was called on a set: ask"
-  run grep -c '^kinds\.release\.enabled|' "$SETTINGS_OVERRIDES"; assert_output 0
+  run grep -c '^pace\.PACE_SLACK_PCT|' "$SETTINGS_OVERRIDES"; assert_output 0
 }
 
 @test "settle-session: a chat pick of an option with a set: leaves the ask pending, since the session cannot apply it" {
@@ -420,14 +420,14 @@ set_ask() {
   assert_output --partial "names its option 'keep' but does not pick it"
   run "$AGENT_ASK" show "$a"; assert_line 'status: pending'
   run "$AGENT_ASK" settle-session sid-9 answered "off"
-  assert_output --partial "ask $a stays pending: its option off sets kinds.release.enabled to false, which only the human applies"
+  assert_output --partial "ask $a stays pending: its option off sets pace.PACE_SLACK_PCT to 0, which only the human applies"
   run "$AGENT_ASK" show "$a"; assert_line 'status: pending'
-  run grep -c '^kinds\.release\.enabled|' "$SETTINGS_OVERRIDES"; assert_output 0
+  run grep -c '^pace\.PACE_SLACK_PCT|' "$SETTINGS_OVERRIDES"; assert_output 0
   # nor does a session relay that pick, proof or not
   relay_fixture answer 'off' "Ask $a: stop release rows?"
   run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'off' "$a" off
   assert_failure 1
-  [[ "$stderr" == *"ask $a stays pending: its option off sets kinds.release.enabled to false"* ]] || fail "$stderr"
+  [[ "$stderr" == *"ask $a stays pending: its option off sets pace.PACE_SLACK_PCT to 0"* ]] || fail "$stderr"
   run "$AGENT_ASK" show "$a"; assert_line 'status: pending'
   # an option that sets nothing is a plain answer
   "$AGENT_ASK" settle-session sid-9 answered "keep"

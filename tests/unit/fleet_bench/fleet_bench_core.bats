@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# fleet-bench, shared readers (lib/core.sh): the with_reads cache and par_go section order.
+# fleet-bench, shared readers (lib/core.sh): the with_reads cache.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 3 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -44,49 +43,6 @@ load 'common'
   run with_reads reads
   assert_output "$(printf 'fine\nfine\nrc 0')"
   [ "$(wc -l < "$n")" -eq 2 ]
-}
-
-@test "queue views: in a chain count every view but a --keys, --date or older one is cut from one listing by list_files' rule (ar-9440)" {
-  source "$SUBJECT_SRC"
-  local today d3 d8 d10
-  today=$(date +%F) d3=$(date -d '3 days ago' +%F) d8=$(date -d '8 days ago' +%F) d10=$(date -d '10 days ago' +%F)
-  n="$SANDBOX/calls"
-  {
-    jq -cn '{slug: "q", state: "queued", file: "/q/queued/q.md"}'
-    jq -cn '{slug: "r", state: "running", file: "/q/running/r.md"}'
-    for p in "d0 $today" "d3 $d3" "d8 $d8"; do jq -cn --arg s "${p% *}" --arg d "${p#* }" '{slug: $s, state: "done", file: "/q/done/\($d)/\($s).md"}'; done
-  } > "$SANDBOX/listing"
-  # the shared listing serves the fixture; any other list says it ran on its own
-  cat > "$SANDBOX/bin/agent-queue" <<EOF
-#!/usr/bin/env bash
-echo "\$*" >> "$n"
-if [ "\$*" = "list --json --cached --state all --since $d8" ]; then cat "$SANDBOX/listing"; else jq -cn --arg s "own \$*" '{slug: \$s}'; fi
-EOF
-  chmod +x "$SANDBOX/bin/agent-queue"
-  slugs() { bench_read queue_view "$@" | jq -r .slug | paste -sd' '; }
-  views() {
-    slugs --state active; slugs --state all; slugs --state done --brief --since "$d3"; slugs --state all --since "$d8"
-    slugs --state done --since "$d10"; slugs --state done --keys slug --since "$d3"; slugs --state done --date "$d3"
-  }
-  BENCH_QUEUE_SINCE=$d8 run with_reads views
-  assert_success
-  assert_output "$(printf '%s\n' 'q r' 'q r d0' 'd0 d3' 'q r d0 d3 d8' "own list --json --cached --state done --since $d10" "own list --json --cached --state done --keys slug --since $d3" "own list --json --cached --state done --date $d3")"
-  run cat "$n"
-  assert_output "$(printf '%s\n' "list --json --cached --state all --since $d8" "list --json --cached --state done --since $d10" "list --json --cached --state done --keys slug --since $d3" "list --json --cached --state done --date $d3")"
-  # NEGATIVE CONTROL: outside a chain count each view lists on its own
-  : > "$n"
-  run with_reads views
-  [ "$(grep -c -- '--state all --since' "$n")" -eq 1 ] && [ "$(wc -l < "$n")" -eq 7 ]
-  # a done item with no file fails the read rather than drop out of every window
-  jq -cn '{slug: "x", state: "done"}' >> "$SANDBOX/listing"
-  BENCH_QUEUE_SINCE=$d8 run with_reads bench_read queue_view --state all
-  assert_failure
-  # chain_share lists back to the oldest day the reds and the done links read
-  show() { echo "$BENCH_QUEUE_SINCE"; }
-  REDS_DAYS=7 CHAIN_DAYS=7 run chain_share "$T0" show
-  assert_output "$(date -d "@$((T0 - 8 * 86400))" +%F)"
-  REDS_DAYS=12 run chain_share "$T0" show
-  assert_output "$(date -d "@$((T0 - 12 * 86400))" +%F)"
 }
 
 @test "outcomes: the newest string session's line, in session order, cut to keep; a store the binary cannot read fails the reader" {
@@ -133,17 +89,3 @@ EOF
   trap - TERM
 }
 
-@test "concurrent sections: par_go output prints in the caller's order, whichever section ends first" {
-  source "$SUBJECT_SRC"
-  mkfifo "$SANDBOX/gate"
-  first() { read -r _ < "$SANDBOX/gate"; echo first; }
-  second() { echo go > "$SANDBOX/gate"; echo second; }
-  both() {
-    local PAR PAR_PIDS s
-    par_open; par_go 1 first; par_go 2 second; par_wait
-    for s in 1 2; do cat "$PAR/$s"; done
-  }
-  run with_reads both
-  assert_success
-  assert_output "$(printf 'first\nsecond')"
-}

@@ -8,8 +8,8 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
     a.runner = fake.clone();
     assert_eq!(
         Tab::parse("board"),
-        Some(Tab::Projects),
-        "`a` opens it there"
+        Some(Tab::Tasks),
+        "every project's rows are Tasks'"
     );
     // Projects is the fourth tab on the bar, so 4 opens it.
     a.handle(key('4'));
@@ -26,7 +26,7 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
     let s = screen(&mut a, 140, 30);
     let at = |t: &str| s.find(t).unwrap_or_else(|| panic!("{t} missing:\n{s}"));
     assert!(
-        at("[Projects] Board 1  Sprints 0  Deliverables") < at("PROJECT "),
+        at("[Projects] Sprints 0  Deliverables") < at("PROJECT "),
         "{s}"
     );
     assert!(
@@ -34,7 +34,7 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
         "by name when none is in flight"
     );
     assert!(s.contains("1/4"), "the window, delivered of committed: {s}");
-    assert!(s.lines().last().unwrap().contains("a board"), "{s}");
+    assert!(!s.lines().last().unwrap().contains("a board"), "{s}");
 
     // The card's numbers stay on top of its rows.
     let ran = |f: &Fake| f.0.lock().unwrap().join("\n");
@@ -134,30 +134,6 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
     a.handle(esc());
     assert!(!a.pv.open);
     assert_eq!(a.pv.table.sel, 0);
-
-    // All keeps the cross-project board, the last row scrolled into view.
-    a.handle(key('a'));
-    assert_eq!(a.tv.project, None);
-    for _ in 0..4 {
-        a.handle(key('j'));
-    }
-    let s = screen(&mut a, 140, 12);
-    assert!(
-        s.contains("water the beds"),
-        "the last row scrolled into view:\n{s}"
-    );
-    assert!(!s.contains("PROJECTS  2 projects"), "{s}");
-    assert!(
-        !s.contains("sheet  /v/"),
-        "a short window has no preview:\n{s}"
-    );
-
-    // `hub tab projects garden` opens garden's rows.
-    a.handle(Msg::Tab(Tab::Projects, Some("garden".into())));
-    assert_eq!(a.tv.project, Some(("personal".into(), "garden".into())));
-    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Tab))));
-    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::BackTab))));
-    assert_eq!(a.tab, Tab::Projects, "the last tab");
 }
 
 #[test]
@@ -339,12 +315,14 @@ fn home_draws_what_needs_you_and_green_collapses() {
         "{s}"
     );
     let at = |t: &str| s.find(t).unwrap_or_else(|| panic!("{t} missing: {s}"));
-    // Home draws the work site's cards only; Health is the Overview's (`cards::site`).
-    assert!(!s.contains("HEALTH"), "{s}");
+    // Home draws no status card: they are the Overview's.
+    for card in ["HEALTH", "BOARD  ", "PROJECTS  "] {
+        assert!(!s.contains(card), "{card}: {s}");
+    }
     // cc:red_now is agent work: Home routes it to Alerts, so Needs you does not list it (ar-4018).
     assert!(!s.contains("watch gateway-errors"), "{s}");
     assert!(!s.contains("NEEDS YOU (1)"), "{s}");
-    assert!(at("BOARD") < at("NEEDS YOU"), "the cards lead: {s}");
+    assert!(at("NEEDS YOU") < at("SINCE LAST NIGHT"), "{s}");
     let chip = format!("ci {}", hub_core::home::Level::Nodata.word());
     assert!(!s.contains(&chip), "the health chips are Alerts': {s}");
     assert!(!s.contains("MACHINES"), "the machinery is Infra's: {s}");
@@ -358,7 +336,7 @@ fn a_retired_tab_name_opens_its_new_home() {
     assert_eq!(Tab::parse("ci"), Some(Tab::Infra));
     assert_eq!(Tab::parse("machines"), Some(Tab::Infra));
     assert_eq!(Tab::parse("jobs"), Some(Tab::Infra));
-    assert_eq!(Tab::parse("forecast"), Some(Tab::Log));
+    assert_eq!(Tab::parse("forecast"), Some(Tab::Sessions));
     assert_eq!(Tab::parse("today"), Some(Tab::Log));
     assert_eq!(Tab::parse("history"), Some(Tab::Log));
     assert_eq!(Tab::parse("actions"), Some(Tab::Log));
@@ -401,16 +379,16 @@ fn the_tabs_are_the_layout_and_each_digit_its_place() {
             "the badges name this digit"
         );
     }
-    // The ops site's tabs come last and are past the tenth: Tab reaches them.
-    assert_eq!((Tab::Overview.digit(), Tab::Stack.digit()), ('1', '9'));
+    // Alerts leads the ops site's tabs and takes the tenth digit; the rest are past it: Tab reaches them.
+    assert_eq!((Tab::Overview.digit(), Tab::Settings.digit()), ('1', '9'));
     assert_eq!(
         (
-            Tab::Settings.digit(),
             Tab::Alerts.digit(),
+            Tab::Infra.digit(),
             Tab::Schedules.digit(),
             Tab::by_digit('0')
         ),
-        ('0', ' ', ' ', Some(Tab::Settings))
+        ('0', ' ', ' ', Some(Tab::Alerts))
     );
     assert_eq!(Tab::Daily.digit(), ' ');
     assert_eq!(Tab::by_digit('3'), Some(Tab::Reports));
@@ -418,7 +396,7 @@ fn the_tabs_are_the_layout_and_each_digit_its_place() {
 }
 
 #[test]
-fn the_reports_tab_reads_on_entering_and_left_right_switch_today_and_archive() {
+fn the_reports_tab_reads_on_entering_and_left_right_step_today_archive_and_rundowns() {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut a = with_tx(Tab::Home, tx);
     a.runner = Arc::new(Fake::default());
@@ -445,6 +423,8 @@ fn the_reports_tab_reads_on_entering_and_left_right_switch_today_and_archive() {
     assert_eq!(a.on.reports, "archive");
     assert!(screen(&mut a, 100, 20).contains("Nothing archived yet."));
     a.handle(right());
+    assert_eq!(a.on.reports, "rundowns");
+    a.handle(right());
     assert_eq!(a.on.reports, "today", "it wraps");
     // A request names the inner tab: a past day is Archive's.
     a.handle(Msg::Tab(Tab::Reports, Some("2020-01-02".into())));
@@ -465,18 +445,21 @@ fn left_and_right_step_the_settings_inner_tabs_and_hub_tab_names_one() {
     a.handle(Msg::Tab(Tab::Settings, None));
     assert!(strip(&mut a).contains("[Fleet]"), "Fleet opens first");
     a.handle(key(KeyCode::Right));
-    assert_eq!(a.on.settings, "bars", "the KPI bars follow Fleet");
-    assert!(strip(&mut a).contains("[Bars]"));
-    a.handle(key(KeyCode::Right));
     assert_eq!(
         a.on.settings, "switches",
-        "Intake and Projects moved to Flow"
+        "Intake and Projects moved to Flow, and the KPI bars are no settings (ar-11681)"
     );
     assert!(strip(&mut a).contains("[Switches]") && !strip(&mut a).contains("Projects"));
-    for _ in 0..3 {
-        a.handle(key(KeyCode::Left));
-    }
-    assert_eq!(a.on.settings, "watches", "Left wraps from Fleet");
+    assert!(!strip(&mut a).contains("Bars"));
+    a.handle(key(KeyCode::Left));
+    assert_eq!(a.on.settings, "fleet");
+    a.handle(key(KeyCode::Left));
+    assert_eq!(
+        a.on.settings, "switches",
+        "Left wraps from Fleet; Watches is Alerts' now"
+    );
+    a.handle(Msg::Tab(Tab::Settings, Some("fleet".into())));
+    assert_eq!(a.on.settings, "fleet");
     // A request names the inner tab; a word naming none leaves it as it is.
     a.handle(Msg::Tab(Tab::Settings, Some("switches".into())));
     assert_eq!(a.on.settings, "switches");
@@ -508,12 +491,12 @@ fn settings_table_keys_go_to_the_table_before_the_inner_tabs_and_a_new_view_scro
     assert_eq!(a.scroll, 0, "a new view starts at the top");
     a.handle(key(KeyCode::Right));
     assert_eq!(
-        a.on.settings, "bars",
+        a.on.settings, "switches",
         "with no query typed, Right steps the inner tab"
     );
-    assert!(
-        a.on.tables.bars.view.q.is_empty(),
-        "each table keeps its own view"
+    assert_eq!(
+        a.on.tables.fleet.view.q, "x",
+        "the view stays with its table"
     );
 }
 
@@ -716,7 +699,6 @@ fn the_fleet_keys_query_the_table_and_esc_clears_them() {
 fn fleet_lands_on_sessions_runners_and_a_moved_section_opens_on_costs() {
     let mut a = app(Tab::Home);
     a.fleet_read.busy = true;
-    a.forecast_read.busy = true;
     let (t, q) = crate::tabreq::parse("fleet").unwrap();
     a.handle(Msg::Tab(t, q));
     assert_eq!((a.tab, a.sessions_inner), (Tab::Sessions, "runners"));
@@ -754,9 +736,9 @@ fn fleet_lands_on_sessions_runners_and_a_moved_section_opens_on_costs() {
 fn sessions_inner_tabs_step_and_each_reads_only_while_shown() {
     let press = |a: &mut App, c| a.handle(Msg::Input(Event::Key(KeyEvent::from(c))));
     let mut a = app(Tab::Sessions);
-    a.forecast_read.busy = true;
     a.fleet_read.busy = true;
     a.shepherd_pass.read.busy = true;
+    a.polls.lanes.read.busy = true;
     assert_eq!(a.sessions_inner, "sessions");
     assert!(screen(&mut a, 160, 20).contains("[Sessions]"));
     // Negative control: on the Sessions inner tab an agentctl or ledger event reads nothing.
@@ -792,11 +774,15 @@ fn sessions_inner_tabs_step_and_each_reads_only_while_shown() {
         s.contains("[Shepherd]") && s.contains("Nothing due."),
         "{s}"
     );
+    assert!(!a.polls.lanes.read.again, "Lanes is not shown");
+    press(&mut a, KeyCode::Right);
+    assert_eq!(a.sessions_inner, "lanes");
+    assert!(a.polls.lanes.read.again, "showing Lanes reads fleet-bench");
     // Right wraps to Sessions, Left goes back.
     press(&mut a, KeyCode::Right);
     assert_eq!(a.sessions_inner, "sessions");
     press(&mut a, KeyCode::Left);
-    assert_eq!(a.sessions_inner, "shepherd");
+    assert_eq!(a.sessions_inner, "lanes");
     // `hub tab 'sessions runners'` and `'sessions shepherd'` select the inner tab.
     a.handle(Msg::Tab(Tab::Sessions, Some("runners".into())));
     assert_eq!(a.sessions_inner, "runners");
@@ -809,7 +795,6 @@ fn sessions_inner_tabs_step_and_each_reads_only_while_shown() {
 fn left_and_right_switch_inner_tabs_only_from_a_list() {
     let press = |a: &mut App, c| a.handle(Msg::Input(Event::Key(KeyEvent::from(c))));
     let mut a = app(Tab::Sessions);
-    a.forecast_read.busy = true;
     a.fleet_read.busy = true;
     a.shepherd_pass.read.busy = true;
     // A session's detail open: the arrows stay on it.
@@ -1129,21 +1114,6 @@ fn the_moved_releases_sections_open_infra_runs_and_tests() {
 }
 
 #[test]
-fn a_skill_link_opens_stack_skills_on_that_skill() {
-    let (t, q) = crate::tabreq::parse("stack skills skill:=shepherd").unwrap();
-    assert_eq!(t, Tab::Stack);
-    let mut a = ci_app();
-    a.tab = Tab::Stack;
-    a.open_query(q);
-    assert_eq!(a.stv.on(), "skills");
-    assert_eq!(a.stv.skills.view.q, "skill:=shepherd");
-    // An inner tab's bare name still just shows it.
-    let (_, q) = crate::tabreq::parse("stack hooks").unwrap();
-    a.open_query(q);
-    assert_eq!(a.stv.on(), "hooks");
-}
-
-#[test]
 fn a_ledger_append_rereads_builds_only_while_the_tab_is_shown() {
     // `busy` is set on the calling thread when the read is started, so it says a read began
     // without waiting on the worker thread's message.
@@ -1165,6 +1135,31 @@ fn a_ledger_append_rereads_builds_only_while_the_tab_is_shown() {
     b.handle(Msg::BuildFile);
     assert!(!b.builds_read.busy, "nothing to read off the tab");
     assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn only_the_overview_reads_what_the_cards_draw() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Costs, tx);
+    // In flight already, so neither is started: these three read this machine, not the fake runner.
+    a.costs_read.busy = true;
+    a.schedules_read.busy = true;
+    a.polls.trader.read.busy = true;
+    let busy = |a: &App| {
+        [
+            a.releases_read.busy,
+            a.reds_read.busy,
+            a.sessions_read.busy,
+            a.projects_read.busy,
+        ]
+    };
+    a.go(Tab::Home);
+    a.handle(Msg::Tick);
+    a.handle(Msg::ReleaseFile);
+    assert_eq!(busy(&a), [false; 4], "Home draws no card");
+    assert!(a.tasks_read.busy, "Home reads its own rows");
+    a.go(Tab::Overview);
+    assert_eq!(busy(&a), [true; 4], "the Overview draws every card");
 }
 
 #[test]
@@ -1212,6 +1207,49 @@ fn enter_reads_the_changelog_of_the_selected_app_and_brackets_walk_its_tags() {
         "release-state changelog --json alpha v3",
     ];
     assert_eq!(log, cl, "one read each, for the app the row is on");
+}
+
+/// An opened project's Changelog tab reads the newest version once it shows; `[` and `]` step the
+/// version, a late answer to an earlier ask is dropped, and the Releases pane's own is untouched.
+#[test]
+fn the_changelog_tab_reads_when_shown_and_brackets_step_its_version() {
+    let (mut a, rel, rx) = with_releases();
+    a.tab = Tab::Projects;
+    a.pv.open = true;
+    a.tv.project = Some(("personal".into(), "alpha".into()));
+    a.pv.inner = "releases";
+    let next = |a: &mut App| {
+        let m = std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(5)).ok())
+            .find(|m| matches!(m, Msg::ProjChangelog(..)))
+            .expect("a changelog answer");
+        a.handle(m);
+    };
+    let tag = |a: &App| {
+        a.pv.cl
+            .read
+            .as_ref()
+            .map(|r| r.as_ref().unwrap().tag.clone())
+    };
+    press(&mut a, KeyCode::Right);
+    assert_eq!(a.pv.inner, "changelog");
+    assert!(a.pv.cl.busy && tag(&a).is_none(), "reading");
+    press(&mut a, KeyCode::Char('['));
+    next(&mut a);
+    assert_eq!(tag(&a).as_deref(), Some("v3"), "no step while it reads");
+    press(&mut a, KeyCode::Char(']'));
+    assert!(!a.pv.cl.busy, "nothing newer than the newest");
+    press(&mut a, KeyCode::Char('['));
+    a.handle(Msg::ProjChangelog("alpha ".into(), Err("late".into())));
+    assert!(tag(&a).is_none(), "an answer to the earlier ask is dropped");
+    next(&mut a);
+    assert_eq!(tag(&a).as_deref(), Some("v2"));
+    assert!(a.rv.cl.read.is_none(), "the Releases pane keeps its own");
+    let log = rel.0.lock().unwrap().clone();
+    let asked = [
+        "release-state changelog --json alpha",
+        "release-state changelog --json alpha v2",
+    ];
+    assert_eq!(log, asked);
 }
 
 /// A release link (`releases apps/<app>/<version>`) selects the app and reads the release

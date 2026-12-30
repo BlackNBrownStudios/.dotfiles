@@ -28,11 +28,7 @@ fn each_item_row_runs_its_agent_queue_verb_after_a_confirm() {
             &[("target", "a-1"), ("why", "flaky gate")],
             "agent-queue reopen a-1 --why flaky gate",
         ),
-        (
-            "item-cancel",
-            &[("target", "a-1")],
-            "agent-queue cancel a-1",
-        ),
+        ("item-cancel", &[("target", "a-1")], "agent-queue drop a-1"),
     ];
     for (name, kv, want) in cases {
         let (r, said) = ran(name, kv, false);
@@ -256,6 +252,36 @@ fn a_comment_is_recorded_when_the_item_cannot_be_read() {
     assert_eq!(
         said,
         ["agent-queue comment a-1 --by human -- use the new flag"]
+    );
+}
+
+/// A runner whose commands run as an agent session, as `kblab`'s do when a session calls it.
+struct AsSession(Shown);
+
+impl Runner for AsSession {
+    fn run(&self, argv: &[String]) -> Result<String, String> {
+        self.0.run(argv)
+    }
+
+    fn as_session(&self) -> bool {
+        true
+    }
+}
+
+/// ar-11240: no `--by`, so agent-queue records the session, and no pane is typed the note, though
+/// the item is running with a live session: a typed line reads as the human's words.
+#[test]
+fn a_sessions_comment_is_recorded_as_its_own_and_typed_into_no_pane() {
+    let fake = AsSession(Shown("running", RefCell::new(vec![])));
+    let ctx = Ctx {
+        gather: live,
+        ..Ctx::new(&fake)
+    };
+    let r = run(&find("item-comment").unwrap(), &args(NOTE), false, &ctx);
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(
+        *fake.0 .1.borrow(),
+        ["agent-queue comment a-1 -- use the new flag"]
     );
 }
 

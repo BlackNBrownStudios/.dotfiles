@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-dispatch's tier-3 gate against the judge's tier: which rows t3_ready takes when the judge and the row disagree.
+# fleet-dispatch's tier-3 gate against the judge's tier: which rows it takes when the judge and the row disagree.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (fleet_dispatch.bats and its
 # part2 are past shape-grow's 1,500 lines); the setup and fixtures they share are in main.bash beside it.
 
@@ -9,7 +9,7 @@ load 'main'
   pr_lane_ready
   echo '{"board": {"max_tier": 2, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
   row agent-runtime agent 'record the finding' '- [ ] docs(docs): record the drive-wear finding #tier/3'
-  # a ci type is tier 3 over its #tier/2 tag (row_tier_set), as nc-30 was
+  # a ci type is tier 3 over its #tier/2 tag (walk.rs tier), as nc-30 was
   row agent-runtime agent 'close the plan' '- [ ] chore(ci): finish the plan, 2 phases left #tier/2'
   row agent-runtime agent 'untagged row' '- [ ] docs(docs): note the untagged thing'
   verdict agent-runtime agent 'record the finding' dispatch S 1 docs
@@ -19,10 +19,10 @@ load 'main'
   run picks "$(all_open)" 5
   refute_output --partial 'record the finding'
   refute_output --partial 'close the plan'
-  run t3_ready "$(t3_rows '')"
+  run t3_taken
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'close the plan,record the finding'
-  # with no untagged worker on the lane, the untagged row is the gate's too (nobody_why: tier3 only)
+  # with no untagged worker on the lane, the untagged row is the gate's too (the walk's nobody: tier3 only)
   echo '{"fleet": {"max_tier": 2, "lane": "agent"}}' > "$DISPATCH_WORKERS"
-  run t3_ready "$(t3_rows '')"
+  run t3_taken
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'close the plan,record the finding,untagged row'
 }

@@ -31,7 +31,7 @@
 #   proof="$(merge_proof "$repo" "$ref" "$(merge_proof_branch "$repo")" "$sha")"
 #   (MERGE_PROOF_REMOTE names the remote whose branch is the truth, for merge_proof and
 #   merge_proof_branch alike, origin by default: home-config has only its forgejo remote here, so
-#   agent-land and fleet-dispatch close_row prove a Forgejo merge there)
+#   agent-land and fleet-dispatch prove a Forgejo merge there)
 #   case $? in
 #     0) : ;;                       # $proof is a printable, recordable proof
 #     1) echo "$proof" >&2; exit 1;; # honest refusal: no evidence
@@ -123,7 +123,7 @@ merge_proof_ref() {
 # proof_remote <dir> -- sets the caller's MERGE_PROOF_REMOTE to the remote <dir> lands on, as agent-land proves a
 # merge, and returns so_forge_remote's rc (origin-repo.sh, which the caller sources): 1 GitHub or no dir, 2
 # Forgejo-canonical with no listed host, past 2 a forge it cannot read (an unbuilt fleet-forge). fleet-dispatch's
-# close_row, takeover_branch and stranded-PR promote share it with agent-queue's handoff, which a home-config
+# takeover_branch and stranded-PR promote share it with agent-queue's handoff, which a home-config
 # worktree (only a `forgejo` remote) needs to find its trunk (ar-10310).
 proof_remote() { local r rc=0; [ -n "$1" ] || return 1; r=$(so_forge_remote "$1") || rc=$?; [ "$rc" != 0 ] || MERGE_PROOF_REMOTE=${r%% *}; return "$rc"; }
 
@@ -158,13 +158,12 @@ merge_proof() {
     return 2
   fi
 
-  # Refresh the remote-tracking ref. An explicit refspec, not a bare
-  # `git fetch origin BRANCH`, so the tracking ref is definitely updated rather
-  # than only FETCH_HEAD. Offline is tolerated — we then judge against whatever
-  # origin/BRANCH we last saw, which can only ever make us MORE conservative
-  # (stale = fewer commits = a true claim may be refused, never a false one
-  # accepted).
-  git -C "$repo" fetch -q "$remote" "+refs/heads/$branch:refs/remotes/$remote/$branch" 2>/dev/null || true
+  # Refresh the tracking ref by an explicit refspec (not only FETCH_HEAD) on repo_fetch's turn (origin-repo.sh,
+  # sourced here for a hook that sources this lib alone). Offline is tolerated: a stale ref has fewer commits, so
+  # a true claim may be refused, never a false one accepted.
+  # shellcheck source=origin-repo.sh
+  declare -F repo_fetch >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/origin-repo.sh"
+  repo_fetch "$repo" 0 "$remote" "+refs/heads/$branch:refs/remotes/$remote/$branch" >/dev/null 2>&1 || true
 
   if ! git -C "$repo" rev-parse --verify --quiet "refs/remotes/$remote/$branch" >/dev/null 2>&1; then
     echo "merge_proof: no $remote/$branch in $repo: cannot prove anything" >&2
@@ -233,3 +232,4 @@ merge_proof_readback() {
   printf 'read-back confirms %s is done' "$label"
   return 0
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

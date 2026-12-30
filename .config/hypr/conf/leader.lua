@@ -52,8 +52,9 @@ local function paused(script) return float("sh -c '" .. script .. " ; echo ; rea
 -- each of these chips shows its key in the bar.
 local PANELS = {
     { "u", "needs you", "custom/needs" },
+    { "z", "fleet switch", "custom/fleet-switch" },
     { "h", "health", "custom/health" }, { "j", "providers", "custom/providers" },
-    { "f", "fleet", "custom/fleet" },
+    { "f", "machines up", "custom/fleet" },
     { "e", "inbox", "custom/chain-inbox" }, { "p", "projects", "custom/projects" },
     { "d", "queue", "custom/chain-queued" }, { "a", "sessions", "custom/chain-running" },
     { "c", "ci", "custom/ci" }, { "g", "done", "custom/chain-done" },
@@ -83,6 +84,7 @@ k.submap("pinbar", function()
     branch("k", "keys >", "pinbar-keys")
     branch("t", "timebox >", "pinbar-timebox")
     branch("i", "inputs >", "pinbar-input")
+    branch("g", "guitar >", "pinbar-guitar")
     branch("m", "machine mode >", "pinbar-mode")
     branch("u", "utils >", "pinbar-utils")
     branch("s", "settings >", "pinbar-settings")
@@ -108,20 +110,20 @@ k.submap("pinbar-agents", function()
     leaf("a", "agent panel", BIN .. "tmx popup " .. BIN .. "agent-panel")
     leaf("w", "all sessions", BIN .. "tmx popup " .. BIN .. "tmx pick")
     leaf("c", "scratch claude", "$HOME/.local/src/tmux/scratch.sh popup")
-    leaf("n", "pick a page", BIN .. "tmx popup " .. BIN .. "agent-notify pick")
-    leaf("o", "open the newest page", BIN .. "agent-notify open")
-    leaf("h", "triage the newest page", BIN .. "agent-notify triage")
+    leaf("n", "pick a page", BIN .. "tmx popup " .. BIN .. "kblab notify pick")
+    leaf("o", "open the newest page", BIN .. "kblab notify open")
+    leaf("h", "triage the newest page", BIN .. "kblab notify triage")
     exits("pinbar")
 end)
 
--- The kblab panel (kblab-app): a section opens or focuses its window, by the name sites.conf
+-- The kblab panel (`kblab site`): a section opens or focuses its window, by the name sites.conf
 -- gives its address; a view sets the panel's geometry (views.conf).
 k.submap("pinbar-kblab", function()
     for _, l in ipairs({ { "k", "overview" }, { "w", "work" }, { "a", "agents" }, { "o", "ops" } }) do
-        leaf(l[1], l[2], BIN .. "kblab-app section " .. l[2])
+        leaf(l[1], l[2], BIN .. "kblab site open " .. l[2])
     end
     for _, l in ipairs({ { "s", "side" }, { "e", "wide" }, { "f", "full" } }) do
-        leaf(l[1], "view: " .. l[2], BIN .. "kblab-app view " .. l[2])
+        leaf(l[1], "view: " .. l[2], BIN .. "kblab site view " .. l[2])
     end
     exits("pinbar")
 end)
@@ -156,9 +158,26 @@ k.submap("pinbar-input", function()
     exits("pinbar")
 end)
 
+-- The guitar sound in the open REAPER: the Boss Katana or the amp sims. guitar-mode is the audio
+-- repo's bin/guitar-mode, linked by its install.sh; its answer, or why REAPER did not switch,
+-- comes back as a notification, since a keybind has no terminal. No link (the laptop): no
+-- leaves, as for INPUTS; a new link shows on the next config reload.
+local GUITAR_MODE = (os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")) .. "/audio/guitar-mode"
+
+k.submap("pinbar-guitar", function()
+    local f = io.open(GUITAR_MODE, "r")
+    if f then
+        f:close()
+        for _, l in ipairs({ { "k", "katana", "katana" }, { "a", "amp sim", "amp-sim" } }) do
+            leaf(l[1], l[2], "notify-send -t 4000 guitar \"$(" .. GUITAR_MODE .. " " .. l[3] .. " 2>&1)\"")
+        end
+    end
+    exits("pinbar")
+end)
+
 k.submap("pinbar-mode", function()
     for _, l in ipairs({ { "r", "reserved" }, { "s", "shared" }, { "o", "open" }, { "f", "full" } }) do
-        leaf(l[1], l[2], BIN .. "machine-mode " .. l[2])
+        leaf(l[1], l[2], BIN .. "kblab setting mode " .. l[2])
     end
     exits("pinbar")
 end)
@@ -208,8 +227,8 @@ k.submap("pinbar-timebox", function()
     leaf("l", "load a preset", float(BIN .. "timebox-panel act load"))
     leaf("s", "start an op", prompt("start op: ", "start"))
     leaf("w", "switch op", prompt("switch to op: ", "switch"))
-    leaf("m", "toggle sound", 'agent-notify -t timebox "$(' .. TB .. ' toggle sound)"')
-    leaf("b", "toggle flash", 'agent-notify -t timebox "$(' .. TB .. ' toggle flash)"')
+    leaf("m", "toggle sound", 'kblab notify send -t timebox "$(' .. TB .. ' toggle sound)"')
+    leaf("b", "toggle flash", 'kblab notify send -t timebox "$(' .. TB .. ' toggle flash)"')
     leaf("p", "pause", TB .. " pause")
     leaf("r", "resume", TB .. " resume")
     leaf("x", "stop all", TB .. " stop --all")

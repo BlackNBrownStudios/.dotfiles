@@ -6,32 +6,12 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/preflight'
   sandbox_init basic
-
-  gh_script 'exit 1'
-
-  REPO="$SANDBOX/repo"
-  mkdir -p "$REPO"
-  git -C "$REPO" init -q .
-  git -C "$REPO" config user.email t@example.com
-  git -C "$REPO" config user.name tester
-  echo hello > "$REPO/a.txt"
-  git -C "$REPO" add -A
-  git -C "$REPO" commit -qm "first commit"
-  export CLAUDE_PROJECT_DIR="$REPO"
-
-  DEPLOY="$SANDBOX/shared-hooks"
-  mkdir -p "$DEPLOY"
-  cp "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" \
-     "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$DEPLOY/"
+  preflight_fixture
 
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
   unset CLAUDE_CODE_SESSION_ATTENDED AGENT_QUEUE_ITEM
-}
-
-context() {
-  bash "$DEPLOY/session-preflight.sh" </dev/null 2>/dev/null \
-    | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null
 }
 
 @test "an active hold is printed with who set it and why" {
@@ -91,7 +71,7 @@ context() {
 # ar-8860: a hold's by: name resolves to a live Claude session in the fleet state document, so a
 # session's context says the coordinator is reachable instead of leaving it to guess.
 state_doc() {
-  export FLEET_STATE_FILE="$SANDBOX/state.json" FLEET_STATE_DOC_LIB="$REPO_ROOT/.local/lib/fleet-state-doc.sh"
+  export FLEET_STATE_FILE="$SANDBOX/state.json" PREFLIGHT_AGENT_CORE="$REPO_ROOT/.local/bin/agent-core"
   jq -n --arg at "${2:-$(date +%s)}" --arg rows "$1" \
     '{schema: 1, generated_epoch: ($at | tonumber), vocab: {finished: ["DONE", "LANDED"]}, sessions: ($rows | fromjson)}' \
     > "$FLEET_STATE_FILE"

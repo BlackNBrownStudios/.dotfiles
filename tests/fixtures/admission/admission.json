@@ -65,7 +65,7 @@
     {
       "id": "aq-pull-human",
       "layer": "agent-queue",
-      "who": "the human at a terminal or in a session they opened (caller_hand)",
+      "who": "the human at a terminal or in a session they opened (agent-queue Caller::hand)",
       "trigger": "an add with no --from but human",
       "skips": "board-only",
       "reason": "the human's words start work at add (the human, 2026-11-19)",
@@ -116,7 +116,7 @@
       "id": "notes-gate-split",
       "layer": "notes-cli",
       "who": "a session's follow-up",
-      "trigger": "#from/<id> names a row a plan filed and the reason is fault or epic-turn",
+      "trigger": "#from/<id> names a row a plan filed and the reason is epic-turn (a normal fault from it is a phase or an improvement, ar-10721)",
       "skips": "gate",
       "reason": "a plan phase's own pass, not polish (ar-5824)",
       "owner": "human",
@@ -253,16 +253,6 @@
       "active": true
     },
     {
-      "id": "notes-cause-credit",
-      "layer": "notes-cli",
-      "who": "credit-backfill apply",
-      "trigger": "a vouched --origin credit-backfill with no --cause",
-      "skips": "cause",
-      "reason": "it writes epic and story rows from a proposal the human reviewed, past work rather than a fault",
-      "owner": "human",
-      "active": true
-    },
-    {
       "id": "notes-cause-mail",
       "layer": "notes-cli",
       "who": "comms (comms-run.sh, its critical mail rows)",
@@ -289,6 +279,26 @@
       "trigger": "the epic: new of a plan the human approved in that same session: a #plan/<slug> epic whose plan the approved-plan ledger (plans/approved.jsonl) records for this session, and whose epic: new line names this epic",
       "skips": "outbox",
       "reason": "the human's plan approval is their go-ahead, so the epic files at once and the plan's chain is not held behind inbox-triage (planning.md Epic:, 2026-12-16)",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-admit-plan-phase",
+      "layer": "notes-cli",
+      "who": "agent-queue add --plan (a vouched --origin plan), from any session or item",
+      "trigger": "a plan's phase row: the first phase's story row and each later phase's row held #after/<the phase before>",
+      "skips": "outbox",
+      "reason": "add --plan gates each later phase's row on the id of the row before it, which an outbox line does not have, so with this row off a session's chain is queued as items held on items (ar-10518, ask c2zLZo); the plan is the phases' record and they never went through triage",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-admit-landed",
+      "layer": "notes-cli",
+      "who": "agent-land (a vouched --origin agent-land), landing a PR for a queue item with no board row",
+      "trigger": "the record row of a merged PR whose item has no row: added and closed with the PR as proof in the same landing",
+      "skips": "outbox, evidence gate, pause, cause",
+      "reason": "a closed row for a PR already merged is a record, not new work, so triage has nothing to decide; without it a session or hand-queued item's PR is named by no row and hub releases check reds on it (ar-10649).",
       "owner": "human",
       "active": true
     }

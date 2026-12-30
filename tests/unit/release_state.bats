@@ -3,7 +3,7 @@
 # failed probe says unknown. kubectl is a stub that prints $KUBE_IMAGE, a tab and $KUBE_READY
 # ready replicas (empty for 0, as the API omits it), or fails on KUBE_FAIL=1; gh is a stub that
 # prints $GH_REPLY (or fails on GH_FAIL=1); the "remote" is a bare repo in the sandbox, so fetch is real git. The store probes sign and fetch through
-# .local/lib/store-auth.sh, which store_sales.bats shares, so a change to it picks both files.
+# the crate's refresh/stores.rs, on the same curl, rbw and openssl stubs store_sales.bats uses.
 # Split for the shard cap: release_state_part2.bats and release_state_part3.bats hold the rest; the setup, stubs
 # and helpers all three use are in release_state/common.bash.
 
@@ -93,6 +93,18 @@ load 'release_state/common'
   assert_equal "$(jq -c '[.links.workflows.infra.files[] | [.path, .deploy]]' "$RELEASE_STATE_DIR/state.json")" '[[".github/workflows/bump.yml",true],[".github/workflows/checks.yml",false],[".github/workflows/roll.yml",true]]'
 }
 
+@test "refresh: a step that fails stops it before any write, so the last snapshot stays" {
+  run "$RS" refresh
+  assert_success
+  local before; before="$(cat "$RELEASE_STATE_DIR/state.json")"
+  run env RELEASE_NOTES_SINCE=not-a-day "$RS" refresh
+  assert_failure
+  assert_output --partial "cannot write the facts"
+  assert_equal "$(cat "$RELEASE_STATE_DIR/state.json")" "$before"
+  run ls -A "$RELEASE_STATE_DIR"
+  refute_output --partial ".state."
+}
+
 @test "link facts: a long deploy workflow writes no broken pipe when SIGPIPE is ignored, as some launchers leave it" {
   mkdir -p "$CLONE/.github/workflows"
   { printf 'name: Ship\njobs:\n  t:\n    steps:\n      - run: kubectl apply -f k8s\n'
@@ -147,11 +159,39 @@ EOF2
   # web's line starts at v1.0.0: below it legacy, its own core flow, a later one with no tagger outside.
   assert_equal "$(jq -c '[.links.versions.web.list[] | [.version, .provenance]]' "$RELEASE_STATE_DIR/state.json")" \
     '[["v0.9.0","legacy"],["v1.0.0","flow"],["v1.1.0","outside"]]'
+  # One map per run, by project_map::map_path: AGENT_QUEUE_PROJECT_MAP wins over PROJECT_MAP_FILE.
+  jq 'del(.trackers.web.releaseFrom)' "$PROJECT_MAP_FILE" > "$SANDBOX/aq-map"
+  run env AGENT_QUEUE_PROJECT_MAP="$SANDBOX/aq-map" "$RS" refresh
+  assert_success
+  assert_equal "$(jq -c '[.links.versions.web.list[].provenance] | unique' "$RELEASE_STATE_DIR/state.json")" '["legacy"]'
+  run "$RS" refresh
+  assert_success
   # Negative control: with no releaseFrom every lab version is legacy.
   jq 'del(.trackers.web.releaseFrom)' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
   run "$RS" refresh
   assert_success
   assert_equal "$(jq -c '[.links.versions.web.list[].provenance] | unique' "$RELEASE_STATE_DIR/state.json")" '["legacy"]'
+}
+
+@test "link facts: a version note's uncut stamp names where its rows moved, and only a whole-line stamp counts" {
+  mkdir -p "$SANDBOX/lab/current/web/versions"
+  jq '.trackers.web.lab = "bnb"' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  printf '# web\n\n<!-- rolled: 1797533580 -->\n<!-- uncut: v1.1.0 -->\n' > "$SANDBOX/lab/current/web/versions/v1.0.0.md"
+  printf '# web\n\nprose naming <!-- uncut: v1.2.0 --> inline\n<!-- rolled: 1797533581 -->\n' > "$SANDBOX/lab/current/web/versions/v1.1.0.md"
+  cat > "$SANDBOX/bin/notes" <<EOF2
+#!/usr/bin/env bash
+case "\$*" in
+  "--profile bnb path projects") echo "$SANDBOX/lab/current/" ;;
+  "--profile bnb projects --roadmap web --json")
+    echo '[{"version":"v1.0.0","state":"shipped"},{"version":"v1.1.0","state":"shipped"},{"version":"v1.2.0","state":"current"}]' ;;
+  *) exit 1 ;;
+esac
+EOF2
+  chmod +x "$SANDBOX/bin/notes"
+  run "$RS" refresh
+  assert_success
+  assert_equal "$(jq -c '[.links.versions.web.list[] | [.version, .rolled, .uncut]]' "$RELEASE_STATE_DIR/state.json")" \
+    '[["v1.0.0",1797533580,"v1.1.0"],["v1.1.0",1797533581,null]]'
 }
 
 @test "drift_since carries across refreshes while the same drift holds" {
@@ -266,6 +306,16 @@ EOF2
   [ "$(jq '.rows | length' "$RELEASE_STATE_DIR/state.json")" = 4 ]
 }
 
+@test "a snapshot that does not parse fails check and show, never reads as no drift" {
+  mkdir -p "$RELEASE_STATE_DIR"
+  echo '{"rows": [' > "$RELEASE_STATE_DIR/state.json"
+  run "$RS" check
+  assert_failure 1
+  assert_output --partial "STALE cannot read the snapshot"
+  run "$RS" show
+  assert_failure 2
+}
+
 @test "an old snapshot fails check as stale" {
   "$RS" refresh >/dev/null
   jq '.generated_epoch -= 7200' "$RELEASE_STATE_DIR/state.json" > "$SANDBOX/s" && mv "$SANDBOX/s" "$RELEASE_STATE_DIR/state.json"
@@ -279,7 +329,20 @@ EOF2
   "$RS" refresh >/dev/null
   run "$RS" show
   assert_success
-  sed -n 3p <<<"$output" | grep -Eq ' drift .*none declared$'
+  grep -Eq ' drift .*none declared$' <<<"$(sed -n 3p <<<"$output")"
+}
+
+@test "a reader that closes the pipe early ends show quietly, never in a panic" {
+  "$RS" refresh >/dev/null
+  # The pipe's one reader is closed before show starts, so its first write always meets a closed pipe.
+  mkfifo "$BATS_TEST_TMPDIR/pipe"
+  exec 7<>"$BATS_TEST_TMPDIR/pipe"
+  exec 8>"$BATS_TEST_TMPDIR/pipe"
+  exec 7>&-
+  run --separate-stderr bash -c 'trap "" PIPE; "$1" show 3>&- >&8 8>&-' _ "$RS"
+  exec 8>&-
+  assert_success
+  [ -z "$stderr" ] || fail "stderr: $stderr"
 }
 
 @test "doctor 4c names a malformed target and a duplicate id" {
@@ -432,6 +495,42 @@ MD
   assert_output --partial 'no checkout'
 }
 
+@test "changelog: a project with no release tag reads its shipped board versions, and a failed read is an error" {
+  notes_stub '{}'
+  cat > "$SANDBOX/roadmap.json" <<'EOF'
+[{"version": "v0.3.0", "state": "current", "rows": []},
+ {"version": "v0.2.0", "state": "shipped", "rows": [
+   {"kind": "feat", "title": "a tab", "state": "done", "prs": ["me/app#7"]},
+   {"kind": "check", "title": "a watch", "state": "done", "prs": ["me/app#8"]}]},
+ {"version": "v0.1.0", "state": "shipped", "rows": []}]
+EOF
+  run cl web
+  assert_success
+  assert_equal "$(jq -c '[.tag, .prev, .at, .source, .range, .tags]' <<<"$output")" \
+    '["v0.2.0","v0.1.0",null,"board rows","v0.1.0..v0.2.0",["v0.2.0","v0.1.0"]]'
+  assert_equal "$(jq -r .text <<<"$output")" $'### Features (1)\n\n- a tab (app#7)\n\nNot listed: 1 check.'
+  run "$RS" changelog --list web
+  assert_output $'v0.2.0\nv0.1.0'
+  # The open version has shipped nothing yet.
+  run "$RS" changelog web v0.3.0
+  assert_failure 2
+  assert_output --partial 'v0.3.0 is not a shipped version of web'
+  NOTES_FAIL=1 run "$RS" changelog web
+  assert_failure 2
+  assert_output --partial 'its board was not read'
+  # Negative control: a declared tagGlob that matches nothing is a checkout behind, never the board.
+  jq '.trackers.web.tagGlob = "web-v*"' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  run "$RS" changelog web
+  assert_failure 2
+  assert_output --partial 'web has no release tags though it declares them'
+  jq 'del(.trackers.web.tagGlob)' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  # Negative control: one release tag, and the board is not read at all.
+  ship "first (#1)" web-v1.0.0
+  NOTES_FAIL=1 run cl web
+  assert_success
+  assert_equal "$(jq -c '[.tag, .source]' <<<"$output")" '["web-v1.0.0","merged PRs"]'
+}
+
 @test "changelog: text mode names the range and where it came from; --list names the tags" {
   ship "first (#1)" web-v1.0.0
   ship "second (#2)" web-v1.1.0
@@ -483,6 +582,16 @@ MD
   run "$RS" refresh web
   assert_success
   assert_equal "$(jq -c --arg h "$(git -C "$CLONE" rev-parse HEAD)" '.releases.web.ahead | [.ref, .commits, .cut_workflow, .head == $h]' "$RELEASE_STATE_DIR/state.json")" '["origin/main",2,"cut-web.yml",true]'
+  # A shallow clone grafted past the tag names the clone, not a tag off the branch (the tools host's
+  # platform checkout, 2026-12-18). Removing the graft restores the count.
+  git -C "$CLONE" rev-parse HEAD~1 > "$CLONE/.git/shallow"
+  run "$RS" refresh web
+  assert_success
+  run jq -r '.releases.web.ahead | "\(.commits) \(.error)"' "$RELEASE_STATE_DIR/state.json"
+  assert_output --regexp '^null /.* is a shallow clone$'
+  rm "$CLONE/.git/shallow"
+  "$RS" refresh web >/dev/null 2>&1
+  assert_equal "$(jq -c '.releases.web.ahead.commits' "$RELEASE_STATE_DIR/state.json")" 2
   # A newest tag off the branch (a hotfix line) is an error, not the branch's whole history.
   git -C "$CLONE" checkout -q -b hotfix web-v1.0.0
   ship "hotfix (#4)" web-v1.0.1

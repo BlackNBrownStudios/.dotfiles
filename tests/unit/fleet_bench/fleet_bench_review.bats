@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# fleet-bench, CI history of PRs (lib/review.sh): review's reds per merged PR, Forgejo PRs, sections, and the prs reader of open PRs and branches.
+# fleet-bench, CI history of PRs (src/bench/native/review.rs and prs.rs): review's reds per merged PR, Forgejo PRs, sections, and the prs reader of open PRs and branches.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 27 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -37,7 +36,7 @@ GH
   cat >> "$SANDBOX/bin/agentctl-run" <<'AR'
 echo "agentctl-run $*" >> "$D/reviewer.log"
 AR
-  export SS_FIXTURE="$GHD" BENCH_SO_LIB="$REPO_ROOT/.local/lib/session-outcomes.sh"   # pr_ci reads a PR through so_pr_view
+  export SS_FIXTURE="$GHD" BENCH_SO_LIB="$REPO_ROOT/.local/lib/forge-pr.sh"   # review reads a PR through forge-pr view
   ss_script <<'SS'
 D=$_dir
 if [ "$1" = sync-prs ]; then
@@ -155,7 +154,7 @@ merged_pr() {
 # answers with head.ref as a merged PR's deleted branch reads, and the ledger files its runs under
 # #12: one red, one green, and one before the PR opened, which is out of the count
 stub_forgejo() {
-  export BENCH_SO_LIB="$REPO_ROOT/.local/lib/session-outcomes.sh" SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
+  export BENCH_SO_LIB="$REPO_ROOT/.local/lib/forge-pr.sh" SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
   export RBW_FIXTURE="$SANDBOX/rbw"; mkdir -p "$RBW_FIXTURE"
   printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
   cat > "$SANDBOX/bin/curl-fj" <<'STUB'
@@ -654,7 +653,68 @@ echo "\$1" >> "$SANDBOX/mergeable.log"
 cat "$SANDBOX/mergeable/\${1##*#}"
 STUB
   chmod +x "$SANDBOX/bin/mergeable-stub"
-  export BENCH_PRS_CMD=prs-stub BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=mergeable-stub
+  export BENCH_PRS_CMD=prs-stub BENCH_ITEMS_CMD=items-stub BENCH_DONE_ITEMS_CMD=true BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=mergeable-stub
+}
+
+# lane_fixture: three of the repo's open PRs through prs_search's own jq (a gh stand-in answers the graphql
+# search), each idle 5h. #4017 is pending only on the Landing lane, which #4012 holds; #4012 is open and its own
+# CI is still running (a stuck holder); #4020 waits on #3999, which is not open (a stale status).
+lane_fixture() {
+  local c=$(date -u -d "@$((T0 - 5 * 3600))" +%Y-%m-%dT%H:%M:%SZ)
+  jq -cn --arg c "$c" '
+    def lane($n): {context: "Landing lane", state: "PENDING", description: "waiting for lane, #\($n) holds it"};
+    def node($n; $nodes): {number: $n, title: "t", isDraft: false, createdAt: $c, updatedAt: $c, mergeable: "MERGEABLE", isInMergeQueue: false,
+      url: "u", headRefName: "b\($n)", headRefOid: "s\($n)", repository: {nameWithOwner: "o/ucp"},
+      commits: {nodes: [{commit: {committedDate: $c, statusCheckRollup: {state: "PENDING", contexts: {totalCount: ($nodes | length), nodes: $nodes}}}}]}};
+    {data: {search: {pageInfo: {hasNextPage: false}, nodes: [
+      node(4017; [{name: "Checks (harness)", status: "COMPLETED"}, lane(4012)]),
+      node(4012; [{name: "Checks (harness)", status: "IN_PROGRESS"}]),
+      node(4020; [lane(3999)])]}}}' > "$SANDBOX/search.json"
+  # gh api graphql --paginate ... --jq <expr>: the file read through the expression, as gh does
+  printf '#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do [ "$1" = --jq ] && q=$2; shift; done\njq -c "$q" "%s"\n' "$SANDBOX/search.json" > "$SANDBOX/bin/gh"
+  chmod +x "$SANDBOX/bin/gh"
+  items_stub '{"slug":"z","state":"done"}'
+  ss_answer repos.out '[]'   # the native search reads the Forgejo repos too: none here
+  export BENCH_PRS_CMD= BENCH_ITEMS_CMD=items-stub BENCH_DONE_ITEMS_CMD=true BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=true
+}
+
+@test "prs: a PR pending only on the Landing lane another open PR holds is not blocked as CI that never started; a stuck holder, or a holder no longer open, still is (ar-10620)" {
+  lane_fixture
+  run "$SUBJECT" prs --json
+  assert_success
+  # the head each PR's checks were read at, which adopt-prs holds it to
+  assert_equal "$(jq -c '[.prs[].head]' <<<"$output")" '["s4017","s4012","s4020"]'
+  [ "$(jq -c '[.prs[] | [.ref, .checks, .lane_holder, .class]]' <<<"$output")" = \
+    '[["o/ucp#4017","LANE",4012,"none"],["o/ucp#4012","PENDING",null,"blocked"],["o/ucp#4020","PENDING",null,"blocked"]]' ]
+  run "$SUBJECT" prs
+  assert_success
+  assert_line --partial 'o/ucp#4012 idle 5h, no item, checks pending'
+  refute_output --partial 'o/ucp#4017 idle'
+  # NEGATIVE CONTROL: the same wait with the holder's own PR gone from the open list pages as before
+  jq -c '.data.search.nodes |= map(select(.number != 4012))' "$SANDBOX/search.json" > "$SANDBOX/s2" && mv "$SANDBOX/s2" "$SANDBOX/search.json"
+  run "$SUBJECT" prs --json
+  [ "$(jq -c '[.prs[] | [.ref, .class]]' <<<"$output")" = '[["o/ucp#4017","blocked"],["o/ucp#4020","blocked"]]' ]
+}
+
+@test "prs --check queued: a PR in GitHub's merge queue past pr_queued_h_max since its enqueue is RED, read from the search's mergeQueueEntry (ar-10559)" {
+  lane_fixture
+  # #6074's shape: green, its last commit 5h old and enqueued then, behind a red merge group; #6080 was
+  # enqueued 2h ago, #6081 reads in the queue before its entry does
+  jq -c --arg q5 "$(date -u -d "@$((T0 - 5 * 3600))" +%FT%TZ)" --arg q2 "$(date -u -d "@$((T0 - 2 * 3600))" +%FT%TZ)" '
+    def queued($n; $at): .data.search.nodes[0] + {number: $n, isInMergeQueue: true, mergeQueueEntry: (if $at then {enqueuedAt: $at} else null end),
+      commits: {nodes: [{commit: {committedDate: $q5, statusCheckRollup: {state: "SUCCESS", contexts: {totalCount: 0, nodes: []}}}}]}};
+    .data.search.nodes = [queued(6074; $q5), queued(6080; $q2), queued(6081; null)]' "$SANDBOX/search.json" > "$SANDBOX/s2"
+  mv "$SANDBOX/s2" "$SANDBOX/search.json"
+  run "$SUBJECT" prs --check queued
+  assert_failure 1
+  assert_output $'1 queued PR\nRED o/ucp#6074 idle 5h, no item, in the merge queue 5h: t'
+  # NEGATIVE CONTROLS: none of the three is blocked or stranded, and a bound past its age clears it
+  run "$SUBJECT" prs --check blocked
+  assert_success
+  printf 'pr_queued_h_max=6\n' >> "$KPI_THRESHOLDS"
+  run "$SUBJECT" prs --check queued
+  assert_success
+  assert_output ''
 }
 
 @test "prs --check: a PR no live item owns is stranded after a day idle, one that cannot land and nobody works, or green that its running item never lands, is blocked after 4h" {
@@ -664,6 +724,8 @@ STUB
   [ "$(jq -c '[.prs[] | [.ref, .class]]' <<<"$output")" = \
     '[["o/r#1","stranded"],["o/r#2","stranded"],["o/r#3","none"],["o/r#4","blocked"],["o/r#5","none"],["o/r#6","blocked"],["o/r#7","none"],["o/r#8","aged"],["o/r#9","aged"],["o/r#10","none"],["o/r#11","none"],["o/r#12","blocked"]]' ]
   [ "$(jq -c '.prs[] | select(.ref == "o/r#11") | .owner' <<<"$output")" = '{"slug":"g","state":"running"}' ]
+  # the read is also the bench store's report, which dispatch's adopt-prs acts on
+  assert_equal "$(jq -c '.prs' "$FLEET_BENCH_DIR/prs.json")" "$(jq -c '.prs' <<<"$output")"
   run "$SUBJECT" prs
   assert_success
   assert_line --partial 'open PRs: 12,'
@@ -696,6 +758,47 @@ STUB
   run "$SUBJECT" prs --check stranded
   assert_failure 2
   assert_output --partial 'unreadable:'
+}
+
+@test "prs: an item returned to its board row still owns its PR while that row is open; a closed row, or a done queue or board that cannot be read, does not (ar-12038)" {
+  prs_fixture
+  # #7086's shape: its item went back to its row behind an ask, closed done cancelled returned
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s"\necho %q\n' "$SANDBOX/done.log" \
+    '{"slug":"r1","state":"done","status":"cancelled","end_reason":"returned","pr":"o/r#1","row":"agent-runtime:ar-1","profile":"personal"}' > "$SANDBOX/bin/done-stub"
+  # notes --profile P board --json --id K: the row as the board reads it, its state from $SANDBOX/row-state
+  echo open > "$SANDBOX/row-state"
+  cat > "$SANDBOX/bin/notes" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >> "$SANDBOX/notes.log"
+state=\$(cat "$SANDBOX/row-state")
+[ -n "\$state" ] || exit 1
+echo "{\\"rows\\":[{\\"id\\":\\"ar-1\\",\\"project\\":\\"agent-runtime\\",\\"state\\":\\"\$state\\"}]}"
+STUB
+  chmod +x "$SANDBOX/bin/done-stub" "$SANDBOX/bin/notes"
+  export BENCH_DONE_ITEMS_CMD=done-stub
+  run "$SUBJECT" prs --json
+  assert_success
+  assert_equal "$(jq -c '.prs[] | select(.ref == "o/r#1") | [.class, .owner.returned]' <<<"$output")" '["none","agent-runtime:ar-1"]'
+  # it reads the done days of the PR window (30d by default), and the row in the item's profile
+  assert_equal "$(cat "$SANDBOX/done.log")" "--keys slug state status end_reason pr open_pr pr_owner tags merge_ask row profile --since $(date -d "@$((T0 - 30 * 86400))" +%F)"
+  assert_equal "$(cat "$SANDBOX/notes.log")" '--profile personal board --json --id ar-1'
+  run "$SUBJECT" prs
+  assert_success
+  assert_line 'stranded: 1'
+  # NEGATIVE CONTROL: a row closed or dropped since never reopens its item, so its PR strands
+  echo done > "$SANDBOX/row-state"
+  run "$SUBJECT" prs --json
+  assert_success
+  assert_equal "$(jq -c '.prs[] | select(.ref == "o/r#1") | [.class, .owner]' <<<"$output")" '["stranded",null]'
+  # NEGATIVE CONTROL: read as no owner, its PR would go to adopt-prs, so an unreadable board or done queue fails
+  : > "$SANDBOX/row-state"
+  run "$SUBJECT" prs --json
+  assert_failure
+  assert_output --partial 'the board rows of the returned items cannot be read'
+  export BENCH_DONE_ITEMS_CMD=false
+  run "$SUBJECT" prs --json
+  assert_failure
+  assert_output --partial 'the done queue items cannot be read'
 }
 
 @test "prs --check blocked: a GitHub PR nobody works whose search mergeable reads UNKNOWN is read on its own: a conflict is RED, one GitHub is still computing is unreadable, never clear (ar-9893)" {
@@ -741,7 +844,7 @@ STUB
 
 @test "prs: a Forgejo PR and its GitHub mirror's PR of one owner/repo#N are two refs; the item's bare ref owns only the Forgejo one, and the mirror's is class mirror (ar-9023)" {
   items_stub '{"slug":"w","state":"running","pr":"o/fj#44"}'
-  export BENCH_PRS_CMD=prs_all BENCH_FORGEJO_CMD=forgejo_repos BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0
+  export BENCH_PRS_CMD= BENCH_FORGEJO_CMD= BENCH_ITEMS_CMD=items-stub BENCH_DONE_ITEMS_CMD=true BENCH_NOW=$T0
   local c k
   c=$(date -u -d "@$((T0 - 100 * 3600))" +%FT%TZ) k=$(date -u -d "@$((T0 - 30 * 3600))" +%FT%TZ)
   # GitHub's search answers the mirror's own open #44 of the same owner/repo
@@ -833,7 +936,8 @@ STUB
 
 @test "prs reads the open PRs of the Forgejo repos in the PR store, with checks mapped and mergeable unknown (ar-4470)" {
   items_stub
-  export BENCH_PRS_CMD=prs_forgejo BENCH_NOW=$T0
+  export BENCH_PRS_CMD= BENCH_DONE_ITEMS_CMD=true BENCH_NOW=$T0
+  gh_script 'true'   # GitHub's search finds no open PR: only the Forgejo ones count here
   # #7 is the owner's; #8 is a bot's, which is not the fleet's to land and so never listed
   ss_answer repos.out '[{"forge":"github","repo":"o/gh"},{"forge":"forgejo","host":"git.example","repo":"o/fj"}]'
   ss_answer prs.rc 2
@@ -855,7 +959,7 @@ STUB
 
 @test "prs lists a pushed branch no open or merged PR owns, salvage/* marked, and not a merged or owned or fresh one (ar-4470)" {
   items_stub
-  export BENCH_PRS_CMD=true BENCH_NOW=$T0
+  export BENCH_PRS_CMD=true BENCH_DONE_ITEMS_CMD=true BENCH_NOW=$T0
   local origin="$SANDBOX/o.git" clone="$SANDBOX/c" old new
   git init -q --bare -b main "$origin"
   git init -q -b main "$clone"
@@ -879,7 +983,7 @@ STUB
   mkbranch fresh "$new"
   git -C "$clone" update-ref refs/remotes/origin/merged main
   printf '{"paths":{"%s":"r"}}\n' "$clone" > "$SANDBOX/map.json"
-  export BENCH_PROJECT_MAP="$SANDBOX/map.json" BENCH_BRANCHES_CMD=prs_branches
+  export BENCH_PROJECT_MAP="$SANDBOX/map.json" BENCH_BRANCHES_CMD=
   # o/r is a Forgejo repo here: the store names it host/owner/repo, so asking for o/r would read as unsynced
   ss_answer repos.out '[{"forge":"forgejo","host":"git.example","repo":"o/r"}]'
   ss_answer prs.rc 3

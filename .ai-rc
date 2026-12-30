@@ -11,23 +11,6 @@
 [ -f "$HOME/.config/shared-hooks/claude-telemetry.sh" ] \
     && . "$HOME/.config/shared-hooks/claude-telemetry.sh"
 
-# --- mem0 API key ------------------------------------------------------------
-# The self-hosted mem0 server authenticates on an X-API-Key header carrying a
-# m0sk_ CLIENT key, exported here for interactive mem0 calls (the mem0-ops skill).
-# Without it every call 401s, which two dream-diary entries once misread as a
-# server fault: the server answers 200 with the right key.
-#
-# The config (MEM0_BASE_URL, MEM0_USER_ID, MEM0_SECRET) and the key reader are the
-# ones agent-propose, agentctl-dream and agentctl-nightly-sync use: see mem0.sh.
-# Unset is a valid outcome, not a failure: on a corporate machine there is no
-# mem0.env or no age key, and personal memory should not be reachable from there.
-# A subshell reads it, so only the key reaches the environment: not the endpoint, the user,
-# the secret path, or mem0_load and mem0_key as shell functions.
-if [ -z "${MEM0_API_KEY:-}" ] && [ -r "$HOME/.local/lib/mem0.sh" ]; then
-    MEM0_API_KEY="$( { . "$HOME/.local/lib/mem0.sh" && mem0_load && mem0_key; } 2>/dev/null )"
-    if [ -n "$MEM0_API_KEY" ]; then export MEM0_API_KEY; else unset MEM0_API_KEY; fi
-fi
-
 # Claude Code entry point: every start offers bypassPermissions in the Shift+Tab cycle
 # (--allow-dangerously-skip-permissions, available, not activated), on every machine, work
 # included. settings.json "defaultMode": "plan" still boots each session in plan.
@@ -53,16 +36,39 @@ _claude_org_ok() {
     return 1
 }
 
+# A session start, `claude --resume <id>` included, goes through `claude-acct run` as cl does: only that
+# gives it an account's setup token, and without one Claude falls back to an old browser login and asks
+# for /login. A caller that set CLAUDE_CONFIG_DIR or CLAUDE_CODE_OAUTH_TOKEN chose its account: it keeps
+# it, on that account's token. A work machine (its one login) and a subcommand run the bare binary.
 claude() {
     _claude_org_ok "$@" || return 1
-    _claude_launch --allow-dangerously-skip-permissions "$@"
+    if [ "${DOTFILES_ROLE:-}" = work ] || _claude_subcommand "${1:-}"; then
+        _claude_launch --allow-dangerously-skip-permissions "$@"
+    elif [ -n "${CLAUDE_CONFIG_DIR:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+        CLAUDE_CODE_OAUTH_TOKEN="${CLAUDE_CODE_OAUTH_TOKEN:-$(claude-acct token "$CLAUDE_CONFIG_DIR")}" \
+            _claude_launch --allow-dangerously-skip-permissions "$@"
+    else
+        claude-acct run --allow-dangerously-skip-permissions "$@"
+    fi
+}
+
+# _claude_subcommand <first arg> -> 0 when it is one of `claude --help`'s commands, which act on the
+# inherited account, or only prints; 1 when claude would start a session.
+_claude_subcommand() {
+    case "$1" in
+        accept-program | agents | attach | auth | auto-mode | doctor | gateway | import | install | logs | mcp) return 0 ;;
+        plugin | plugins | purge | respawn | rm | setup-token | stop | kill | ultrareview | update | upgrade) return 0 ;;
+        -v | --version | -h | --help) return 0 ;;
+    esac
+    return 1
 }
 
 # Claude Code reads OTEL_RESOURCE_ATTRIBUTES once, at start, so the project of the directory
 # it starts in is added here, per launch (claude-telemetry.sh says why not at shell start).
 _claude_launch() {
-    if command -v claude_telemetry_launch >/dev/null 2>&1; then
-        OTEL_RESOURCE_ATTRIBUTES="$(claude_telemetry_launch)" command claude "$@"
+    local a
+    if command -v claude_telemetry_launch >/dev/null 2>&1 && a="$(claude_telemetry_launch)"; then
+        OTEL_RESOURCE_ATTRIBUTES="$a" command claude "$@"
     else
         command claude "$@"
     fi
@@ -71,8 +77,7 @@ _claude_launch() {
 # cl starts on whichever Claude account is cheapest to spend from (`claude-acct run`, the one
 # launcher every human start goes through; accounts in ~/.config/claude-acct/accounts);
 # `cl --acct <name>` forces one. `cl --lazer` runs on the paid Lazer reserve instead
-# (claude-lazer: Sonnet only, capped). Plain `claude` keeps the inherited account, for
-# `claude mcp`, `claude update` and the like.
+# (claude-lazer: Sonnet only, capped).
 # Every hand start opens in plan mode, where the human almost always begins; Shift+Tab still
 # reaches bypass, and `cl --permission-mode <mode>` overrides it (the last flag wins).
 # On a work machine cl is plain claude in plan mode on the one logged-in account: no account registry,
@@ -83,15 +88,15 @@ cl() {
         claude --permission-mode plan "$@"
         return
     fi
-    local acct=()
+    local acct=() a
     case "${1:-}" in
         --acct) acct=(--acct "${2:?cl: --acct needs an account name}"); shift 2 ;;
         --acct=*) acct=(--acct "${1#--acct=}"); shift ;;
         --lazer)
             shift
             ( unset CLAUDE_CONFIG_DIR AGENT_HARNESS   # a hand start is claude-lazer, not a parent pane's harness
-              command -v claude_telemetry_launch >/dev/null 2>&1 \
-                  && export OTEL_RESOURCE_ATTRIBUTES="$(claude_telemetry_launch)"
+              command -v claude_telemetry_launch >/dev/null 2>&1 && a="$(claude_telemetry_launch)" \
+                  && export OTEL_RESOURCE_ATTRIBUTES="$a"
               claude-lazer --permission-mode plan --allow-dangerously-skip-permissions "$@" )
             return ;;
     esac

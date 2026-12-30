@@ -1,61 +1,51 @@
-//! The writes the hub offers over agent-queue: add (with its `--after` hold), cancel and bump.
+//! The writes the hub offers over agent-queue: add (with its `--after` hold), drop and bump.
 //! A board row reaches the queue through promote alone (the Start list), never an add (ar-7240).
 
 use super::*;
 
-/// A slug or a project name as agent-queue writes it, so nothing else reaches its argv.
-pub fn is_slug(s: &str) -> bool {
-    !s.is_empty()
-        && !s.starts_with('-')
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-}
-
 /// `agent-queue bump <slug> <priority>`.
 pub fn bump(runner: &dyn Runner, slug: &str, priority: &str) -> Result<String, String> {
-    if !is_slug(slug) {
+    runner.run(&bump_argv(slug, priority)?)
+}
+
+/// The argv for `agent-queue bump`, or why the slug or priority is refused.
+pub(crate) fn bump_argv(slug: &str, priority: &str) -> Result<Vec<String>, String> {
+    if !crate::projects::safe_name(slug) {
         return Err("bad slug".into());
     }
     if !agent_core::priority::is_word(priority) {
         return Err("priority is urgent, high, normal or low".into());
     }
-    runner.run(&argv(&[CLI, "bump", slug, priority]))
+    Ok(argv(&[CLI, "bump", slug, priority]))
 }
 
 /// The modes `agent-queue add` takes from the human's Add: a session's task, a plan, or a `job`
 /// (an agentctl runner with no model, `Add::run`).
 pub const MODES: [&str; 3] = ["oneshot", "plan", "job"];
 
-/// A task to queue from the human (agent-web's Add and both Homes' "Queue a fix"): an empty
-/// mode or priority is a high oneshot.
-#[derive(Clone, Debug, Default, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A task to queue from the human (the `item-add` row behind agent-web's Add and Home's "Queue a
+/// fix", and the hub's own add): an empty mode or priority is a high oneshot.
+#[derive(Clone, Debug, Default)]
 pub struct Add {
     pub project: String,
-    #[serde(default)]
     pub mode: String,
-    #[serde(default)]
     pub priority: String,
-    #[serde(default)]
     pub tags: String,
     /// What a `job` item runs, as `agent-queue add --run` takes it: an agentctl runner and its
     /// arguments. Empty for any other mode, and refused there.
-    #[serde(default)]
     pub run: String,
-    /// The task's words, passed to agent-queue as written; read as `task`. A `job` item may
-    /// leave it empty: agent-queue titles it from its `run`.
-    #[serde(rename = "task", default)]
+    /// The task's words, passed to agent-queue as written (the `item-add` row's `task`). A `job`
+    /// item may leave it empty: agent-queue titles it from its `run`.
     pub item_text: String,
     /// Hold the item until each named item or board row closed ok (`--after`): slugs or row ids,
-    /// a comma or space list; read as `after`.
-    #[serde(rename = "after", default)]
+    /// a comma or space list (the row's `after`).
     pub deps: String,
 }
 
 /// A job's `run`: slug words (the characters a runner name, a version, a tag, a sha or a player
 /// has; the runner checks its own grammar when it starts), the first a runner name.
 pub(super) fn is_run(s: &str) -> bool {
-    s.split_whitespace().next().is_some() && s.split_whitespace().all(is_slug)
+    s.split_whitespace().next().is_some() && s.split_whitespace().all(crate::projects::safe_name)
 }
 
 /// Tags are free words plus `at:HH:MM`; agent-queue checks the time, this only keeps them words.
@@ -80,7 +70,7 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
     } else {
         &a.priority
     };
-    if !is_slug(&a.project) {
+    if !crate::projects::safe_name(&a.project) {
         return Err("pick a project");
     }
     if !MODES.contains(&mode) {
@@ -125,7 +115,7 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
 /// An add's `--priority` and `--after`, or why they are refused.
 fn links(priority: &str, after: &str) -> Result<Vec<String>, &'static str> {
     let after: Vec<&str> = after.split([' ', ',']).filter(|t| !t.is_empty()).collect();
-    if !after.iter().all(|t| is_slug(t)) {
+    if !after.iter().all(|t| crate::projects::safe_name(t)) {
         return Err("after is item slugs or row ids");
     }
     let mut args = vec!["--priority".into(), priority.into()];
@@ -137,7 +127,7 @@ fn links(priority: &str, after: &str) -> Result<Vec<String>, &'static str> {
 
 /// agent-queue's exit for an add the board took instead (`AQ_EX_HELD`): a board-only add, or one after a board row,
 /// filed as that row gated on it. It printed `held <slug> -> <row>`, an answer, not a refusal.
-const HELD: i32 = 5;
+pub(crate) const HELD: i32 = 5;
 
 /// `agent-queue add`: what it printed (the new slug, or where it was held), or why it was refused.
 pub fn add(runner: &dyn Runner, a: &Add) -> Result<String, String> {

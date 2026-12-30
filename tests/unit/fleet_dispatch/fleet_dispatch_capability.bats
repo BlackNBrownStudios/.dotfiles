@@ -3,7 +3,6 @@
 # only when its verdict names the person's part (`capability`), and an answered human row moves back to the agent board.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 47 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -23,7 +22,6 @@ cap_fixture() {
   SKIPV_AO=true skipv gc-3 needs-person
   stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
   stub agentctl 'exit 0'
-  kpi_bar 0
 }
 
 # moves -- `<key> <move>` per game agent row, sorted: the move row-state gives each (route_rows takes it), `-` for none
@@ -123,6 +121,8 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   printf '%s\n' '# caps' '## The human'"'"'s' '| Key | What |' '|---|---|' '| `physical` | hands |' '| `pay` | money |' \
     '## Agents' '| `ssh` | not the human'"'"'s |' > "$SANDBOX/caps.md"
   DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
+  # shellcheck disable=SC2086 # the classes are a word list
+  capability_names() { dispatch_store capability-names -- $DISPATCH_HUMAN_CLASSES <<<"$(capability_keys "$DISPATCH_CAPABILITIES_DOC")"; }
   assert_equal "$(capability_names)" '["","external","knowledge","pay","physical","taste"]'
   v() { printf '{"project":"game","owner":"agent","key":"%s","verdict":"skip","rule":"unclear","area":"a","agent_only":false,"capability":"%s"}' "$1" "$2"; }
   printf '{"verdicts":[%s,%s,%s]}\n' "$(v a physical)" "$(v b wizard)" "$(v c ssh)" > "$NOTES_FIXTURE/reply"
@@ -136,7 +136,7 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   # each class is a bullet of the ask policy's "The human's", so a renamed class fails here
   local cl
   for cl in $DISPATCH_HUMAN_CLASSES; do
-    sed -n "/^## The human's/,/^## /p" "$REPO_ROOT/.config/agent-ask/policy.md" | grep -q "^- ($cl) " || fail "no ($cl) in the ask policy's The human's"
+    grep -q "^- ($cl) " <<<"$(sed -n "/^## The human's/,/^## /p" "$REPO_ROOT/.config/agent-ask/policy.md")" || fail "no ($cl) in the ask policy's The human's"
   done
   # a doc that cannot be read leaves the classes, so the judge can still name a person
   DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
@@ -157,7 +157,7 @@ approved_fixture() {
   row game human gh-2 "- [ ] feat(game): the roof #ask/bare1 <!-- id:gh-2 -->"
   row game human gh-3 "- [ ] feat(game): the door #ask/wait1/a <!-- id:gh-3 -->"
   row game human gh-4 "- [ ] feat(game): the shed #ask/no1/a <!-- id:gh-4 -->"
-  row game human gh-5 "- [ ] feat(game): rotate the prod credentials #ask/ok1/a <!-- id:gh-5 -->"
+  row game human gh-5 "- [ ] feat(game): rotate the prod credentials #ask/ok1/a #needs/human-merge <!-- id:gh-5 -->"
   row idea human gi-1 "- [ ] feat(idea): the porch #ask/ok1/a <!-- id:gi-1 -->"
   mkdir -p "$FLEET_DISPATCH_DIR"
 }
@@ -172,7 +172,7 @@ approved_fixture() {
   run grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.human"
   assert_failure
   # dispatch ranks it from the agent board like any row; this step queues nothing itself
-  [ -z "$(agent-queue list --state queued --json)" ] || fail "take_approved_rows queued an item"
+  [ -z "$(agent-queue list --state queued,held --json)" ] || fail "take_approved_rows queued an item"
   # negative controls: a bare ask approves nothing, a pending or other answer holds, a human-merge row and a
   # draft project's row stay
   local k
@@ -253,9 +253,28 @@ approved_fixture() {
   SKIPV_CAP='' skipv gm-3 money
   stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
   stub agentctl 'exit 0'
-  kpi_bar 0
   run moves
   assert_output $'gm-1 sheet\ngm-2 sheet\ngm-3 shape'
+}
+
+# The judge skipped a Steam default promotion three times (prod-write, then "no PR, so there is no merge path") until the
+# row's own brief argued for it (ucp-4722, 2026-12-22): the policy itself says both.
+@test "policy: a proof-exit row needs no PR, and the Steam default click of a beta-verified build is no prod-write or needs-person skip (ar-11386)" {
+  local pol="$REPO_ROOT/.config/fleet-dispatch/policy.md" k kinds
+  # every enabled kind kinds.json closes on proof is named as one that opens no PR
+  kinds=$(jq -r 'to_entries[] | select((.value | type) == "object" and .value.exit == "proof" and .value.enabled) | .key' "$REPO_ROOT/.config/fleet-dispatch/kinds.json")
+  [ -n "$kinds" ] || fail "kinds.json has no enabled kind with a proof exit"
+  for k in $kinds; do
+    grep -qF "A \`$k(...)\` row opens no PR: its kind exits on proof" "$pol" || fail "policy.md does not say a $k row closes on proof"
+  done
+  run grep -E '^- \(prod-write\) ' "$pol"
+  assert_output --partial 'setting a Steam build live on `default` is the agent'"'"'s click by standing permission (`~/.local/src/docs/release.md`, "Who takes the public step")'
+  assert_output --partial 'A build never verified on `beta` is still prod-write'
+  run grep -E '^- \(needs-person\) ' "$pol"
+  assert_output --partial 'The Steam `default` click that prod-write excepts is not one'
+  # the permission the exception cites is still in the doc it links
+  run grep -E '^\| Steam \|.*standing permission' <(sed -n '/^## Who takes the public step$/,/^## Stores$/p' "$REPO_ROOT/.local/src/docs/release.md")
+  assert_success
 }
 
 @test "route: a compliance skip with an empty capability joins the decision sheet and is never shaped (ar-10102)" {
@@ -268,7 +287,6 @@ approved_fixture() {
   SKIPV_AO=true SKIPV_CAP='' skipv gm-2 compliance
   stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
   stub agentctl 'exit 0'
-  kpi_bar 0
   run moves
   assert_output $'gm-1 sheet\ngm-2 shape'
   sheet_asks
@@ -283,4 +301,45 @@ approved_fixture() {
   assert_success
   run qitem queued gm-1
   assert_failure
+}
+
+@test "route: a compliance skip does not hold a row whose human sign-off is recorded on it; a row without one still joins the sheet (ar-10103)" {
+  printf '%s\n' '- (compliance) privacy' >> "$DISPATCH_POLICY"
+  project game beta "$SANDBOX/repos/game"
+  sheet_asks
+  local a
+  for a in 'ok1|q?' 'bare1|q?' 'sht1|Decision sheet: game rows'; do
+    printf 'id: %s\nstatus: answered\nanswered_by: human\nkind: question\nanswer: a: take it\nquestion: %s\noptions: a|b\n' "${a%%|*}" "${a#*|}" > "$HOME/.agent/asks/game/${a%%|*}.md"
+  done
+  # take_approved_rows' move: same id, the answer tag added after the judge's skip, so the row is committed work and no skip holds it
+  row game agent gm-1 "- [ ] docs(security): draft the audit note gm-1 $T <!-- id:gm-1 -->"
+  # NEGATIVE CONTROL: pmp-422, re-filed with #requested and no answer tag (an agent may write #requested): held
+  row game agent gm-2 "- [ ] docs(security): draft the privacy note gm-2 #requested $T <!-- id:gm-2 -->"
+  # NEGATIVE CONTROL: no sign-off on the row at all
+  row game agent gm-3 "- [ ] feat(game): privacy check gm-3 $T <!-- id:gm-3 -->"
+  # NEGATIVE CONTROL (ar-10537): an #after/ gate added after the skip and since cleared makes the row gated, which is no sign-off: held
+  row game agent gm-0 "- [ ] feat(game): the base gm-0 $T <!-- id:gm-0 -->"
+  row game agent gm-4 "- [ ] docs(security): the privacy note after the base gm-4 $T <!-- id:gm-4 -->"
+  # the human answered start on a decision sheet, which leaves a bare #ask/<sheet> (settle_sheet_line): signed off
+  row game agent gm-5 "- [ ] docs(security): the privacy note the sheet started gm-5 $T <!-- id:gm-5 -->"
+  # NEGATIVE CONTROL (ar-10537): a bare #ask/<id> that is no decision sheet clears on any answer, so it signs nothing: held
+  row game agent gm-6 "- [ ] docs(security): the privacy note on a bare ask gm-6 $T <!-- id:gm-6 -->"
+  local k
+  for k in gm-1 gm-2 gm-3 gm-4 gm-5 gm-6; do SKIPV_CAP='' skipv "$k" compliance; done
+  sed -i -e 's|<!-- id:gm-1 -->|#ask/ok1/a &|' -e 's|<!-- id:gm-4 -->|#after/gm-0 &|' -e 's|<!-- id:gm-5 -->|#ask/sht1 &|' \
+    -e 's|<!-- id:gm-6 -->|#ask/bare1 &|' "$NOTES_FIXTURE/rows.game.agent"
+  notes ptask game --owner agent done gm-0
+  stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
+  stub agentctl 'exit 0'
+  run moves
+  assert_output $'gm-1 -\ngm-2 sheet\ngm-3 sheet\ngm-4 sheet\ngm-5 -\ngm-6 sheet'
+  # the tagged rows read gated, and the tag changed their text, so no skip holds them out of the candidates; picks takes only the signed-off ones
+  local cands
+  cands=$(cmd_candidates)
+  assert_equal "$(jq -r 'select(.gated) | "\(.key) \(.gates) \(.signed)"' <<<"$cands" | sort)" \
+    $'gm-1 ask/ok1/a true\ngm-4 after/gm-0 false\ngm-5 ask/sht1 true\ngm-6 ask/bare1 false'
+  run jq -r '.[].key' <<<"$(picks_store day-ranked "$cands")"
+  assert_output $'gm-1\ngm-5'
+  run jq -c '.rows[] | select(.key == "gm-1") | [(.state | IN("human", "shaping")), ((.why // "") | test("compliance"))]' <<<"$({ cmd_row_state --dry-run --json || true; })"
+  assert_output '[false,false]'
 }

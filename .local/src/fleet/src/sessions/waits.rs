@@ -2,14 +2,14 @@
 //! landing turn (`queue_match` over FLEET_QUEUE_GATES), a gate, test or build the time-use conf
 //! names (`live_wait`), a live Git checkout (`git_checkout`), a `pgrep` loop watching a gate
 //! (`watched_gate`) or a `tail --pid` waiting on its own parent (`self_wait`). No event API names a
-//! gate's process, so these read `ps` and /proc; the pass reads the session's processes once
-//! (once lib/facts.sh `wait_procs_raw`, from wp_procs' snapshot or a worker's wait) and hands them in.
+//! gate's process, so these read `ps` and /proc; a row's processes come in from
+//! probes::session_procs (the pass's /proc snapshot, or a worker's wait).
 
-use super::facts::lines;
-use super::prs::re_quote;
 use super::tasks::{bash_command, open_tasks};
+use crate::ere::re_quote;
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::text::records;
 use agent_core::cmd::stdout_of;
 use std::collections::HashMap;
 use std::fs;
@@ -64,6 +64,11 @@ fn queue_match(cmd: &str, gate: &str) -> bool {
     })
 }
 
+/// The mark a session puts on a long test run its PR's gate asks for (`gate-test-run <cap> <command>`, a
+/// script in .local/bin that kills its command at the cap): read as its own wait, `marked`, so it outlasts
+/// FLEET_SHELL_STALE_MIN like a queue gate without reading as a PR waiting its landing turn (ar-11860).
+const MARKED_RUN: &str = "gate-test-run";
+
 /// The texts of FLEET_QUEUE_GATES (`|`-separated); a blank one names no gate.
 fn gate_texts(gates: &str) -> impl Iterator<Item = &str> {
     gates.split('|').filter(|g| !g.trim().is_empty())
@@ -112,7 +117,7 @@ pub fn wait_procs(procs: &str, wait: &str) -> Vec<(String, String)> {
                 format!("{}\t{}", at(0), at(2))
             })
             .collect(),
-        None if wait.is_empty() => lines(procs).map(str::to_string).collect(),
+        None if wait.is_empty() => records(procs).map(str::to_string).collect(),
         None => Vec::new(),
     };
     worker
@@ -131,7 +136,7 @@ fn is_claude(cmd: &str) -> bool {
 }
 
 /// What may stand before a command word in an argv: assignments, wrappers with their options,
-/// `timeout N`, `flock FILE` and the shell keywords (session-outcomes.sh SO_TU_WRAP, in ERE).
+/// `timeout N`, `flock FILE` and the shell keywords (agent-core time_use.rs's wrappers, in ERE).
 const WRAP: &str = "(([[:alnum:]_]+=[^[:space:]]*|(env|nice|xargs|sudo|nohup|exec|command|time|stdbuf|setsid|ionice|sh|bash|zsh)([[:space:]]+-n[[:space:]]+[0-9]+|[[:space:]]+-[^[:space:]]+)*|timeout([[:space:]]+-[^[:space:]]+)*[[:space:]]+[0-9][^[:space:]]*|flock([[:space:]]+-[^[:space:]]+)*[[:space:]]+[^[:space:]]+|if|while|until|do|then|else|!)[[:space:]]+)*";
 /// The start of one process's argv: the line start only, since an argv holds no shell operator,
 /// then any interpreter a script runs under, by path or not (`/bin/bash run.sh`,
@@ -142,7 +147,7 @@ const ARGV_START: &str = "^[[:space:]]*(([^[:space:]]*/)?(env|sh|bash|zsh|python
 /// start of an argv past the wrappers, then a boundary; so `vim x.bats` and `grep make test` are
 /// not a test run.
 fn argv_lines(conf: &str) -> Vec<(String, Ere)> {
-    lines(conf)
+    records(conf)
         .filter_map(|l| {
             let (kind, text) = l.trim().split_once(char::is_whitespace)?;
             let text = text.trim_start();
@@ -156,7 +161,7 @@ fn argv_lines(conf: &str) -> Vec<(String, Ere)> {
 }
 
 /// `queue` when one of `procs` is a FLEET_QUEUE_GATES process (a gate waiting its landing turn,
-/// which ends itself), else `gate`, `test` or `build` when one runs such a line of the time-use
+/// which ends itself), else `marked` for a `gate-test-run` (MARKED_RUN), else `gate`, `test` or `build` when one runs such a line of the time-use
 /// conf (`conf`, gate before test before build whatever the line order), else `checkout` for a
 /// live Git checkout, else nothing. A background subagent's commands run in its own worktree and a
 /// gate script may cd elsewhere (2026-11-03 agent-49 read STALLED mid-gate on #1669), but both stay
@@ -173,6 +178,9 @@ pub fn live_wait(procs: &[(String, String)], gates: &str, conf: &str) -> Option<
     }
     if cmds.iter().any(|c| queue_gate(c, gates)) {
         return Some("queue");
+    }
+    if cmds.iter().any(|c| queue_match(c, MARKED_RUN)) {
+        return Some("marked");
     }
     let checkout = cmds.iter().any(|c| git_checkout(c));
     if let Ok(text) = fs::read(conf) {
@@ -192,13 +200,11 @@ pub fn live_wait(procs: &[(String, String)], gates: &str, conf: &str) -> Option<
     checkout.then_some("checkout")
 }
 
-/// The `pid<TAB>command line` of each of `procs` that is a FLEET_QUEUE_GATES process, the gates
-/// queue_gate_of ages.
-pub fn queue_procs(procs: &[(String, String)], gates: &str) -> String {
+/// Each of `procs` that is a FLEET_QUEUE_GATES process, the gates probes::queue_gate_of ages.
+pub fn queue_gates<'a>(procs: &'a [(String, String)], gates: &str) -> Vec<&'a (String, String)> {
     procs
         .iter()
         .filter(|(p, c)| !p.is_empty() && queue_gate(c, gates))
-        .map(|(p, c)| format!("{p}\t{c}\n"))
         .collect()
 }
 
@@ -219,7 +225,7 @@ fn pgrep_pattern(cmd: &str) -> Option<String> {
 fn ps_args() -> Vec<(String, String)> {
     let out = stdout_of(Command::new("ps").args(["-e", "-o", "pid=,args="])).unwrap_or_default();
     let me = std::process::id().to_string(); // this store call's argv holds the gate texts
-    lines(&out)
+    records(&out)
         .map(|l| {
             let l = l.trim();
             let (pid, rest) = l.split_once(char::is_whitespace).unwrap_or((l, ""));
@@ -273,9 +279,13 @@ pub fn watched_gate(tx: &str, gates: &str, cwd: Option<&str>) -> Option<&'static
 }
 
 /// `cwd`'s checkout root, or `cwd` itself outside one.
-fn toplevel(cwd: &str) -> String {
+pub(super) fn toplevel(cwd: &str) -> String {
+    top_of(cwd).unwrap_or_else(|| cwd.to_string())
+}
+
+/// The top of the git checkout `cwd` is in, None outside one.
+pub(super) fn top_of(cwd: &str) -> Option<String> {
     stdout_of(Command::new("git").args(["-C", cwd, "rev-parse", "--show-toplevel"]))
-        .unwrap_or_else(|| cwd.to_string())
 }
 
 /// True when process `pid` (`line` its args) runs gate text `g` and matches the loop's pattern,
@@ -313,7 +323,7 @@ pub fn self_wait(root: &str) -> Option<&'static str> {
         stdout_of(Command::new("ps").args(["-e", "-o", "pid=,ppid=,args="])).unwrap_or_default();
     let mut up = HashMap::new();
     let mut args = HashMap::new();
-    for l in lines(&out) {
+    for l in records(&out) {
         let mut w = l.split_whitespace();
         let (Some(p), Some(pp)) = (w.next(), w.next()) else {
             continue;
@@ -395,7 +405,7 @@ fn tail_wait(up: &HashMap<String, String>, p: &str, a: &[String], root: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use crate::test_util::{write, Scratch, TIME_USE_CONF};
 
     const GATES: &str = "gate-and-land.sh|ci-gate.sh|gate-line.py --recheck|agent-land";
 
@@ -516,10 +526,181 @@ mod tests {
         );
         assert_eq!(live_wait(&p(&["bats"]), GATES, "/nonexistent"), None);
         assert_eq!(live_wait(&[], GATES, c), None);
+        let q = p(&["bats", "agent-land 5"]);
+        assert_eq!(queue_gates(&q, GATES), vec![&q[1]]);
+        // A gate-test-run is marked, after a queue gate and before the conf; never a queue gate
+        // itself, so the landing ages (qwait) and the pace count's queued() leave it out (ar-11860).
+        let m = p(&[
+            "bash /h/.local/bin/gate-test-run 6h ssh asus drill",
+            "bats t",
+        ]);
+        assert_eq!(live_wait(&m, GATES, c), Some("marked"));
+        assert!(queue_gates(&m, GATES).is_empty());
         assert_eq!(
-            queue_procs(&p(&["bats", "agent-land 5"]), GATES),
-            "1\tagent-land 5\n"
+            live_wait(&p(&["gate-test-run 6h x", "agent-land 5"]), GATES, c),
+            Some("queue")
         );
+        assert_eq!(live_wait(&p(&["cat gate-test-run"]), GATES, c), None);
+    }
+
+    /// `(pid, argv)` pairs from argv texts, each ending in the space a /proc cmdline read leaves.
+    fn argvs(cmds: &[&str]) -> Vec<(String, String)> {
+        cmds.iter()
+            .enumerate()
+            .map(|(i, c)| ((i + 2).to_string(), format!("{c} ")))
+            .collect()
+    }
+
+    /// live_wait over `cmds` after wait_procs drops a claude and a shell's `-c` line.
+    fn wait_of(cmds: &[&str], gates: &str, conf: &str) -> Option<&'static str> {
+        let raw: String = argvs(cmds)
+            .iter()
+            .map(|(p, c)| format!("{p}\t{c}\n"))
+            .collect();
+        live_wait(&wait_procs(&raw, ""), gates, conf)
+    }
+
+    #[test]
+    fn a_worker_rows_live_wait_reads_from_the_processes_its_worker_listed() {
+        // ar-7461, 2026-11-29 razer unity-core-playground-agent-10 read STALLED 1.7h while its
+        // gate-and-land.sh ran under a Monitor. A worker's own /proc read: fleet_hosts.bats wp_wait.
+        let s = Scratch::new("waits-worker");
+        let conf = s.0.join("time-use.conf");
+        write(&conf, "gate ci-gate.sh\n");
+        let c = conf.to_str().unwrap();
+        // the cwd names a path on the worker: nothing here is read; `bash ci-gate.sh` with no
+        // argument after it is the conf's gate, not a queue wait
+        let ci =
+            r#"{"procs":[[14,60,"bash scripts/test/ci-gate.sh"]],"alone":true,"log_min":null}"#;
+        assert_eq!(live_wait(&wait_procs("", ci), GATES, c), Some("gate"));
+        // negative control: only a claude and a -c line
+        let none = r#"{"procs":[[12,5,"claude --x"],[13,9,"zsh -c gate-and-land.sh"]],"alone":true,"log_min":null}"#;
+        assert_eq!(live_wait(&wait_procs("", none), GATES, c), None);
+    }
+
+    #[test]
+    fn live_wait_reads_the_shipped_conf_lines_at_the_start_of_an_argv() {
+        // Each argv as /proc shows it for the stand-ins the bats cases ran. Reads the shipped conf, so
+        // dropping a line it names fails here.
+        // ar-1846: the human's night run; ar-8686: an arc-pool apply as `python3 <script>`, the way a
+        // shebang runs it; ar-5160: the platform's release gate.
+        for (argv, want) in [
+            ("bash agentctl-playground-night --sha a99a6eb5b", "test"),
+            (
+                "python3 ansible-playbook playbooks/arc-pool.yml --limit arc-1,arc-2",
+                "build",
+            ),
+            ("bash scripts/preview-gate.sh --no-e2e", "gate"),
+        ] {
+            assert_eq!(wait_of(&[argv], GATES, TIME_USE_CONF), Some(want), "{argv}");
+        }
+        // ar-3521, 2026-11-18: the short lines (bats, make test, gh pr view) matched as a substring of
+        // any command line, so `vim x.bats` and `grep make test` read as a test run
+        for argv in [
+            "vim x.bats",
+            "grep make test",
+            "grep gh pr view",
+            "less pytest.log",
+            "vim scripts/test/run.sh",
+        ] {
+            assert_eq!(wait_of(&[argv], GATES, TIME_USE_CONF), None, "{argv}");
+        }
+        for (argv, want) in [
+            ("bats x.bats", "test"),
+            ("make test", "test"),
+            ("gh pr view 3", "gate"),
+            ("/bin/bash scripts/test/run.sh", "test"),
+            ("python3 pytest -q", "test"),
+            ("node vitest run", "test"),
+            ("env gh-run-wait 12 checks", "gate"),
+        ] {
+            assert_eq!(wait_of(&[argv], GATES, TIME_USE_CONF), Some(want), "{argv}");
+        }
+    }
+
+    #[test]
+    fn live_wait_reads_a_job_below_its_wrappers_and_only_by_a_conf_line() {
+        // ar-41, 2026-11-04 agent-29: scripts/test/run.sh under `timeout -k .. | tail | cut` read
+        // "background shell is not a gate or test"; agent-36: derive.sh's unity-method.sh. Which
+        // processes below the claude are read: probes.rs procs_of_picks_the_checkout_and_the_claude_tree_less_the_pass_and_the_argv_less.
+        // ar-2061: unity-method.sh reads build, after a gate and a test.
+        let s = Scratch::new("waits-wrapped");
+        let conf = s.0.join("time-use.conf");
+        let other = s.0.join("other.conf");
+        write(
+            &conf,
+            "gate agent-land\ntest scripts/test/run.sh\nbuild unity-method.sh\n",
+        );
+        write(&other, "gate agent-land\ntest bats\n");
+        let (c, o) = (conf.to_str().unwrap(), other.to_str().unwrap());
+        let test = [
+            "bash -c timeout -k 5 600 bash scripts/test/run.sh 2>&1 | tail -n 40 | cut -c1-300; :",
+            "timeout -k 5 600 bash scripts/test/run.sh",
+            "bash scripts/test/run.sh",
+            "sleep 60",
+            "tail -n 40",
+            "cut -c1-300",
+        ];
+        let build = [
+            "bash -c bash derive.sh; :",
+            "bash derive.sh",
+            "bash scripts/authoring/unity-method.sh RenderCli",
+            "sleep 60",
+        ];
+        assert_eq!(wait_of(&test, GATES, c), Some("test"));
+        assert_eq!(wait_of(&build, GATES, c), Some("build"));
+        // negative controls: a conf with neither a test nor a build line
+        assert_eq!(wait_of(&test, GATES, o), None);
+        assert_eq!(wait_of(&build, GATES, o), None);
+    }
+
+    #[test]
+    fn live_wait_reads_a_session_checkouts_gates() {
+        // 2026-11-07 unity-core-playground-agent-30: a gate detached with & left only its until-loop
+        // in the transcript, so a Tests run in progress read STALLED. Which processes are the
+        // checkout's: probes.rs session_procs_reads_a_real_gate_in_its_checkout.
+        let s = Scratch::new("waits-checkout");
+        let conf = s.0.join("time-use.conf");
+        write(&conf, "gate ci-gate.sh\ntest bats\n");
+        let c = conf.to_str().unwrap();
+        assert_eq!(
+            wait_of(&["x bash scripts/test/ci-gate.sh"], GATES, c),
+            Some("queue")
+        );
+        // negative controls: the session's own claude (its dispatch prompt names the gate), and a
+        // shell that only holds the script text after -c
+        assert_eq!(
+            wait_of(&["claude bash scripts/test/ci-gate.sh"], GATES, c),
+            None
+        );
+        assert_eq!(
+            wait_of(&["bash -c sleep 60; : scripts/test/ci-gate.sh"], GATES, c),
+            None
+        );
+        // ar-2244, 2026-11-13: a silent agent-land waiting on its checks or the landing slot
+        write(&conf, "gate agent-land\n");
+        assert_eq!(
+            wait_of(&["x bash agent-land 2421 --item x"], GATES, c),
+            Some("queue")
+        );
+        assert_eq!(wait_of(&["claude bash agent-land"], GATES, c), None);
+        // ar-2346: a gate-and-land.sh or gate-line.py --recheck is queue; a gate the conf names that is
+        // not queue-shaped stays a gate, and gate-line.py without --recheck is neither
+        write(&conf, "gate gh-run-wait\n");
+        assert_eq!(
+            wait_of(&["bash gh-run-wait 12 checks"], GATES, c),
+            Some("gate")
+        );
+        assert_eq!(
+            wait_of(&["x bash scripts/test/gate-and-land.sh"], GATES, c),
+            Some("queue")
+        );
+        let recheck = ["x bash gate-line.py --recheck"];
+        assert_eq!(wait_of(&recheck, GATES, c), Some("queue"));
+        // the queue wait does not depend on the conf being readable, and FLEET_QUEUE_GATES replaces the default
+        assert_eq!(wait_of(&recheck, GATES, "/nonexistent"), Some("queue"));
+        assert_eq!(wait_of(&recheck, "nothing-like-it", c), None);
+        assert_eq!(wait_of(&["x bash gate-line.py --check"], GATES, c), None);
     }
 
     #[test]
@@ -579,6 +760,12 @@ mod tests {
             Some(false)
         );
         assert_eq!(tail_wait(&up, "12", &a("gh pr view 3"), "5"), None);
+        assert_eq!(tail_wait(&up, "12", &a("gh event list"), "5"), None);
+        // a tail on a shell further up its own tree than its parent is hung, not a wait (ar-2426)
+        assert_eq!(
+            tail_wait(&up, "12", &a("tail --pid=10 -f x"), "5"),
+            Some(true)
+        );
         assert_eq!(self_wait("1"), None);
         assert_eq!(self_wait("x"), None);
     }

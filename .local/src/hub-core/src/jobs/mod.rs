@@ -298,9 +298,7 @@ impl Paths {
                 .map(PathBuf::from)
         };
         let state = agent_core::paths::state_home();
-        let agentctl = env("AGENTCTL_STATE_DIR")
-            .or_else(|| env("AGENTCTL_STATE"))
-            .unwrap_or_else(|| state.join("agentctl"));
+        let agentctl = env("AGENTCTL_STATE_DIR").unwrap_or_else(|| state.join("agentctl"));
         Paths {
             unity_runs: env("UNITY_RUN_LEDGER")
                 .unwrap_or_else(|| state.join("unity-test-runs/runs.tsv")),
@@ -367,10 +365,11 @@ pub fn parse_agentctl_ledger(text: &str, since: i64) -> (Vec<Job>, usize) {
     systemd::parse_ledger(text, since)
 }
 
-/// Each user timer's next start, unix seconds, keyed by the unit it starts
-/// (`agentctl@<name>.service`); 0 when systemd has none.
+/// Each active user timer's next start, unix seconds, keyed by the unit it starts
+/// (`agentctl@<name>.service`); a stopped timer is not listed. 0 when systemd names no next start,
+/// as it does while that unit is running.
 pub fn timer_starts() -> Result<std::collections::HashMap<String, i64>, String> {
-    systemd::timers_next()
+    systemd::active_timers_next(log::run)
 }
 
 /// The Jobs search that lists the local Unity gates that failed: the one query Runners' Local Unity

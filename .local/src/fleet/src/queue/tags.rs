@@ -1,5 +1,5 @@
 //! The hold tags of a queue item and the gates of a board row, as pure functions: the board gate a
-//! queue tag becomes and back (`queue_tag`, `gate_board_tag`), and the refusal of a tag the
+//! queue tag becomes and back (`queue_tag`, `board_tag`), and the refusal of a tag the
 //! queue could not read (`check_tags`), so a gate is never silently open or shut. What the ask tags
 //! read of the world comes in through `Asks`, so each rule is tested on strings.
 
@@ -148,8 +148,8 @@ fn clock(b: &[u8]) -> bool {
     b.len() == 5 && b[2] == b':' && num_in(&b[..2], 0, 23) && num_in(&b[3..], 0, 59)
 }
 
-/// `at:HH:MM` or `at:YYYY-MM-DDTHH:MM`.
-fn time_tag(tag: &str) -> bool {
+/// `at:HH:MM` or `at:YYYY-MM-DDTHH:MM` (agent-land reads an `After deploy:` hold with it too).
+pub(crate) fn time_tag(tag: &str) -> bool {
     let b = tag.strip_prefix("at:").unwrap_or("").as_bytes();
     match b.len() {
         5 => clock(b),
@@ -251,8 +251,11 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
         check_desk(tag, ctx)
     } else if tag.starts_with("needs:") {
         refuse(
-            tag == "needs:cluster" || tag == "needs:workflow-scope" || tag == "needs:lease",
-            "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), needs:workflow-scope (an item whose PR changes .github/workflows stays on a host whose gh token holds the workflow scope) or needs:lease (an item whose proof reads the fleet lease holder's dispatch state starts only there), not {tag}",
+            tag == "needs:cluster"
+                || tag == "needs:workflow-scope"
+                || tag == "needs:fleet-ssh"
+                || tag == "needs:lease",
+            "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), needs:workflow-scope (an item whose PR changes .github/workflows stays on a host whose gh token holds the workflow scope), needs:fleet-ssh (an item that ssh-es to a host that trusts only fleet clients, such as the mac-mini, starts only on the tools lease holder) or needs:lease (an item whose proof reads the fleet lease holder's dispatch state starts only there), not {tag}",
         )
     } else if tag.starts_with("rbw:") {
         refuse(
@@ -322,11 +325,13 @@ fn check_desk(tag: &str, ctx: &Ctx) -> Result<(), String> {
 }
 
 /// Whether the ask's `why` (asks::pending) can still release an item, Ok(true) for a routed ask
-/// waiting on its sheet row. An ask already cancelled, or answered with another option, never can.
+/// waiting on its sheet row. An ask answered "reopen" whose delivery is still to run
+/// (asks::REOPENING) stands as an open one does. An ask already cancelled, or answered with another
+/// option, never can.
 fn ask_standing(tag: &str, why: &str) -> Result<bool, String> {
     match why {
-        "" | "pending" => Ok(false),
-        asks::ROUTED => Ok(true),
+        "" | "pending" | asks::REOPENING => Ok(false),
+        w if asks::is_routed(w) => Ok(true),
         "no such ask" => Err(format!(
             "{tag}: no agent-ask has that id; post the ask first"
         )),
@@ -535,10 +540,12 @@ mod tests {
         let pending = |spec: &str| match spec.split('=').next().unwrap() {
             "A1" | "BLANK" | "Open" | "Zz" => String::new(),
             "Wait" => "pending".into(),
+            "Reopening" => asks::REOPENING.into(),
             "Gone" => "no such ask".into(),
             "Off" => "asks unreadable".into(),
             "Dead" => "cancelled".into(),
             "Routed" => asks::ROUTED.into(),
+            "RoutedRow" => format!("{} ar-8847", asks::ROUTED),
             "Hm" => "answered x, its option unreadable".into(),
             _ => "no such ask".into(),
         };
@@ -568,7 +575,7 @@ mod tests {
             ..Ctx::default()
         };
         check_with(
-            "at:09:00 at:2026-12-05T23:59 pr:o/r#7 nightly:ci hold:mac-desk desk:auth needs:cluster needs:workflow-scope needs:lease rbw:/key rbw:dev/a/b ask:Zz ask:A1=go+stop size/s validate",
+            "at:09:00 at:2026-12-05T23:59 pr:o/r#7 nightly:ci hold:mac-desk desk:auth needs:cluster needs:workflow-scope needs:fleet-ssh needs:lease rbw:/key rbw:dev/a/b ask:Zz ask:A1=go+stop size/s validate",
             &ctx,
         )
         .unwrap();
@@ -658,6 +665,8 @@ mod tests {
             "ask:Dead: that ask can never release it (cancelled); post a new one with agent-ask post"
         );
         check_with("ask:Wait", &Ctx::default()).unwrap();
+        // ar-10567: an answer naming reopen holds until its delivery ran; it is no dead ask.
+        check_with("ask:Reopening", &Ctx::default()).unwrap();
     }
 
     #[test]
@@ -665,6 +674,8 @@ mod tests {
         // The human's act releases it, not an option (ar-8849).
         check_with("ask:Routed", &Ctx::default()).unwrap();
         check_with("ask:Routed=go+stop", &Ctx::default()).unwrap();
+        // one whose row a sheet has names it, and stands all the same (ar-10523)
+        check_with("ask:RoutedRow", &Ctx::default()).unwrap();
         assert!(refuse("ask:Routed=bogus").ends_with("those are what an answer can match"));
     }
 
@@ -721,5 +732,26 @@ mod tests {
     #[test]
     fn the_first_bad_tag_is_the_one_refused() {
         assert!(refuse("at:09:00 hold:.. needs:gpu").starts_with("a hold tag"));
+    }
+
+    /// tests/fixtures/requested-tags.tsv: the table human_ask.bats holds the jq `requested` def to.
+    #[test]
+    fn requested_answers_the_shared_tag_table() {
+        let rows = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/requested-tags.tsv"
+        ))
+        .unwrap();
+        let mut n = 0;
+        for line in rows
+            .lines()
+            .filter(|l| !l.starts_with("# ") && !l.is_empty())
+        {
+            let (tags, want) = line.split_once('\t').unwrap();
+            let tags = if tags == "-" { "" } else { tags };
+            assert_eq!(requested(tags), want == "true", "tags={tags:?}");
+            n += 1;
+        }
+        assert!(n >= 7, "{n} rows read");
     }
 }

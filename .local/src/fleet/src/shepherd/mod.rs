@@ -3,30 +3,36 @@
 //! passes, budget) the front runs and hub-core calls in process (stats), the due lines a check
 //! raises (due, checks, infra, ghost), and the check itself with its receipts, skips and routing
 //! table (check, receipts, routes), and the run that scores the last pass and starts the next in
-//! its tmux pane (pass, launch, score). cli is the verb switch; conf reads the context every verb
+//! its tmux pane (pass, launch, score), the ledger of nudges, closes and labels (marks) and the
+//! human's requests a rundown opens with (requests). cli is the verb switch; conf reads the context every verb
 //! but help and the read verbs runs on.
 
 mod budget;
+pub(crate) mod capacity;
 mod check;
 mod checks;
 pub mod cli;
+pub use budget::size_of;
 mod close;
 mod conf;
+pub(crate) use rows::kept;
 mod due;
 mod ghost;
 mod infra;
 mod launch;
 mod ledger;
+pub mod marks;
 mod pass;
 mod receipts;
+mod requests;
 mod routes;
-mod rows;
+pub(crate) mod rows;
 mod say;
 mod score;
 mod screen;
 mod shared;
 pub mod stats;
-mod sys;
+pub(crate) mod sys;
 mod takeover;
 
 use std::path::PathBuf;
@@ -43,11 +49,6 @@ pub struct Ctx {
     pub idle_close_min: i64,
     pub takeover_min: i64,
     pub takeover_tries: i64,
-    /// The four budgets as the settings write them, so a log line prints `$5`, not `$5.0`.
-    pub budget_s: String,
-    pub budget_m: String,
-    pub budget_l: String,
-    pub budget_usd: String,
     pub budget_extend: i64,
     pub quarantine: PathBuf,
     pub shared_project: String,
@@ -56,16 +57,14 @@ pub struct Ctx {
     pub window: String,
     /// The due lines' thresholds (minutes, the ghost age in hours) and claude-acct park's files.
     pub needs_nudge_min: i64,
-    pub nudge_gap_min: i64,
     pub limit_idle: i64,
     pub landing_wait_min: i64,
     pub critical_min: i64,
     pub ghost_age_h: i64,
     pub parked_dir: PathBuf,
-    /// The receipts' minutes: UNHANDLED before an owed line pages, DEBOUNCE between passes (and
-    /// after UNHANDLED for a line that is not urgent), the tick slack the debounce allows, and how
+    /// The receipts' minutes: DEBOUNCE between passes (and past an owed line's grace for one that
+    /// is not urgent), the tick slack the debounce allows, and how
     /// long a skip lasts. The routing table the check routes its lines by.
-    pub unhandled_min: i64,
     pub debounce_min: i64,
     pub tick_slack_min: i64,
     pub skip_max_min: i64,
@@ -76,12 +75,25 @@ pub struct Ctx {
     pub check_wait: i64,
     pub usage_wait: i64,
     pub pass_cwd: PathBuf,
-    /// Whether fleet-hosts.sh loads and reads its roster, read once per call (pane_lib).
-    hosts: std::cell::OnceCell<bool>,
 }
 
 impl Ctx {
+    pub fn libs(&self) -> PathBuf {
+        self.bin.join("../lib")
+    }
+
     pub fn lib(&self, name: &str) -> PathBuf {
-        self.bin.join("../lib").join(name)
+        self.libs().join(name)
+    }
+
+    /// Run `f` on this ledger's claims (marks.rs).
+    fn marks<T>(&self, f: impl FnOnce(&marks::Ledger) -> T) -> T {
+        f(&marks::Ledger {
+            dir: &self.ledger,
+            closed: &self.ledger.join(".closed"),
+            nudges: &self.ledger.join("nudges.jsonl"),
+            labels: &self.ledger.join("labels"),
+            state: &self.state,
+        })
     }
 }

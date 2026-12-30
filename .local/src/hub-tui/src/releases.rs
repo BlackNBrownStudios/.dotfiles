@@ -68,6 +68,7 @@ const BUILD_LINES: usize = 6;
 /// A read for the opened app's pane (its changelog, its status): whose it is, whether a worker
 /// is still on it (one at a time, so holding a key over many apps asks for the last one only),
 /// what came back, None while it is being read, and when it came back.
+#[derive(Debug)]
 pub struct PaneRead<T> {
     pub project: String,
     pub busy: bool,
@@ -100,6 +101,14 @@ impl<T> PaneRead<T> {
             self.read = Some(r);
             self.at = Some(std::time::Instant::now());
         }
+    }
+}
+
+impl PaneRead<Changelog> {
+    /// The tag `by` places away from the one on show: positive is older.
+    pub fn neighbour(&self, by: isize) -> Option<String> {
+        let c = self.read.as_ref()?.as_ref().ok()?;
+        c.neighbour(by).map(String::from)
     }
 }
 
@@ -265,10 +274,7 @@ impl ReleasesView {
 
     /// The tag `by` places along the picker from the one on show (positive is older), if any.
     pub fn pick(&self, by: isize) -> Option<String> {
-        let Some(Ok(c)) = &self.cl.read else {
-            return None;
-        };
-        c.neighbour(by).map(String::from)
+        self.cl.neighbour(by)
     }
 
     /// The apps drawn, in the view's sort or the reader's exceptions-first order.
@@ -696,6 +702,20 @@ pub fn detail(
         }
     }
     out.extend(build_lines(a, p, w));
+    out.extend(changelog_lines(cl, p, w));
+    out.extend(app_flags_line(a, p, w));
+    out
+}
+
+/// One tag's changelog and where it sits in the picker, as an app's pane and a project's Changelog
+/// tab both draw it: None while it is being read.
+pub(crate) fn changelog_lines(
+    cl: Option<&Result<Changelog, String>>,
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
+    let plain = Style::default();
+    let mut out = vec![];
     let mut part = |label: &str, text: &str, style: Style| {
         out.extend(wrapped(&format!("  {label:<LABEL$} "), text, style, p, w));
     };
@@ -732,7 +752,6 @@ pub fn detail(
             }
         }
     }
-    out.extend(app_flags_line(a, p, w));
     out
 }
 
@@ -906,7 +925,7 @@ pub fn hint(on: &str, tabs: &str) -> String {
     }
 }
 
-/// Releases > Flow as text (`hub_core::lanes`): the project, window and key, then the CI lanes
+/// Releases > Timeline as text (`hub_core::lanes`): the project, window and key, then the CI lanes
 /// and the Release lanes, each a label and a bar of `lanes::cells` (one character a cell, the
 /// worst key in it), or the line saying why a part is empty, over a time axis.
 pub fn flow_lines(f: &Flow, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {

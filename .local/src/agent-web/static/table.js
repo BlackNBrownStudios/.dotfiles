@@ -71,12 +71,18 @@ const tblBodyFirst = (t, draw) => { if (t?.facets) tblDrawn.delete(t.facets); re
 const tblPaged = (t, draw) => tblBodyFirst(t, () => draw() + tblPager(t));
 const tblFacets = (t) => { const d = tblDrawn.get(t.facets); return tblSort(t) + t.facets.filter((f) => !d?.has(f.key)).map((f) => tblFacet(f, t.q)).join(""); };
 // The state chips with their counts, the first the view the table opens on (hub-core
-// `Row::in_default`): for the Sessions side list, too narrow for tiles. A table draws its states
-// as tiles (tblTiles).
-const tblChips = (t) => t.states.map((c, i) => {
+// `Row::in_default`), what each means on hover. A table whose states its own column already says
+// (Home's kind, Sessions' bucket), or whose page already leads with its one tile row (Infra
+// Machines), draws them as this one row (`chips` on tblTab and tblBar), as does the Sessions side
+// list; any other draws them as tiles (tblTiles). A tap on the chip in force
+// clears it back to the first, as a tile's does. `headed`: the section's heading already states the
+// table's count (Home's Needs you, tblCount), so the first chip draws none, and no number shows twice.
+const tblChips = (t, headed = false) => t.states.map((c, i) => {
   const on = i ? c.name === t.state : !t.state;
-  return `<button class="${on ? "on" : ""}" data-ts="${i ? esc(c.name) : ""}">${esc(c.name)} <span class="n">${c.n}</span></button>`;
+  const n = i || !headed ? ` <span class="n">${c.n}</span>` : "";
+  return `<button class="${on ? "on" : ""}" data-ts="${i && !on ? esc(c.name) : ""}"${c.means ? ` title="${esc(shownFull(c.means))}"` : ""}>${esc(c.name)}${n}</button>`;
 }).join("");
+const tblChipRow = (t, headed = false) => (t.states.length > 1 ? `<div class="seg fseg">${tblChips(t, headed)}</div>` : "");
 
 // The table's overview: each state as a tile with its count, in its hue (hub-core's Chip.tone,
 // rule 5) and with what it means on hover. A tap filters the table to it, a tap on the one in force
@@ -120,10 +126,11 @@ function tblDays({ key, on, windows, date }) {
 // The table's head: its tiles (tblTiles), then one bar fused to the top of the table under it:
 // the search box (its hover says the query syntax), the facets no header drew, the phone sort and
 // the window buttons. `id` names the parts a repaint while the search box has focus replaces around
-// it: `<id>-facets` and `<id>-tiles`. `tiles` is a tab's own tiles after the states.
+// it: `<id>-facets` and `<id>-tiles`. `tiles` is a tab's own tiles after the states; `chips` draws
+// the states as one chip row (tblChipRow) in place of tiles, "headed" when the heading states the count.
 const TBL_SYNTAX = "key:value matches a column, a repeated key is any of them, -key:value excludes, a word searches the text";
-function tblBar(id, t, hint, tiles = "", days = "") {
-  return `<div id="${id}-tiles">${tblTiles(t, tiles)}</div>` +
+function tblBar(id, t, hint, tiles = "", days = "", chips = false) {
+  return `<div id="${id}-tiles">${chips ? tblChipRow(t, chips === "headed") : tblTiles(t, tiles)}</div>` +
     `<div class="tqbar"><input id="${id}-q" data-tsearch placeholder="${esc(hint)}" value="${esc(t.q)}" title="${esc(TBL_SYNTAX)}">` +
     `<span class="tqf" id="${id}-facets">${tblFacets(t)}${days}</span></div>`;
 }
@@ -260,7 +267,8 @@ const tblDropdown = (el) => el?.dataset?.tsv !== undefined || (el?.dataset?.twin
 //          api the tab reads itself and `refresh` is that read. tblReads makes its tab's reads
 //   hint   the search box's placeholder; wait: what shows before the first read, under lead(), the
 //          html that leads the tab on that path too (an inner strip); tiles(t): the tab's own
-//          tiles after the state tiles; days(t): what tblDays draws in the bar
+//          tiles after the state tiles; chips: the states as one chip row, not tiles (tblChipRow), "headed" when head() states the count;
+//          days(t): what tblDays draws in the bar
 //   (a paged summary draws tblPager under the body, and any view change but a page pick opens page 1)
 //   head, body, tail (t)  the html above the bar, the rows and below them; wrap(html): around the bar and rows (Costs' inner tab); table(t): the summary
 //          (data.table); shown(): whether it is on screen (the tab is open)
@@ -268,7 +276,7 @@ const tblDropdown = (el) => el?.dataset?.tsv !== undefined || (el?.dataset?.twin
 //   open() the fold map paint keeps (ui.js); draw(html): the whole paint, when it is more than paint(el, html);
 //          render(): the tab's own, for a table drawn inside a tab that draws itself (Home)
 //   state  the tab's own fields, kept beside data, err and sel on the object this returns, which
-//          also carries refresh(), render(), view(patch), repaint(), redraw(), html() and moved().
+//          also carries refresh(), render(), view(patch), top(), repaint(), redraw(), html() and moved().
 function tblTab(o) {
   const t = Object.assign({ data: null, err: null, sel: null }, o.state), id = o.id, pre = o.pre || "", elId = o.el || id;
   const shown = o.shown || (() => st.tab === o.tab);
@@ -278,7 +286,7 @@ function tblTab(o) {
   const open = () => o.open && o.open();
   const days = () => (o.days ? tblDays(o.days(t)) : "");
   const extra = () => (o.tiles ? o.tiles(t) : "");
-  const tiles = (v) => tblTiles(v, extra());
+  const tiles = (v) => (o.chips ? tblChipRow(v, o.chips === "headed") : tblTiles(v, extra()));
   const facets = (v) => tblFacets(v) + days();
   const body = o.body && (() => o.body(t) + tblPager(table()));
   // A re-read that failed over a table already drawn: the table stays, and this says so above it.
@@ -344,7 +352,7 @@ function tblTab(o) {
   // What the table's state words mean (the summary's `legend`, hub_core::vocab), folded shut under
   // it (rule 3): a phone has no hover for a tile's meaning.
   const legend = (v) => (v.legend ? cfold(id + "-legend", "Legend", `<div class="muted">${esc(shownFull(v.legend))}</div>`, open()) : "");
-  t.html = () => { const v = table(), rows = tblBodyFirst(v, () => part("body", body)); return part("head", o.head) + stale() + wrap(tblBar(id, v, o.hint, extra(), days()) + rows + legend(v)) + part("tail", o.tail); };
+  t.html = () => { const v = table(), rows = tblBodyFirst(v, () => part("body", body)); return part("head", o.head) + stale() + wrap(tblBar(id, v, o.hint, extra(), days(), o.chips) + rows + legend(v)) + part("tail", o.tail); };
   t.render = o.render || (() => {
     const el = $(elId), m = open();
     if (!el || !shown()) return;
@@ -362,6 +370,10 @@ function tblTab(o) {
     if (box) box.scrollTop = y;
     seekSection();
   });
+  // A view change (a page, a sort, a filter, another state) is a new list: its panel starts at the
+  // first row. A whole draw keeps the old scroll (ui.js paint), so a caller that reads a new list
+  // calls this once the read is drawn.
+  t.top = () => { const p = $(id + "-body")?.firstElementChild; if (p?.classList?.contains("kb-scroll")) p.scrollTop = 0; };
   // The view changed: the URL follows it and the server applies it.
   // A page pick keeps the view and brings the table's top back on screen once the page is drawn.
   t.view = (patch) => {
@@ -369,8 +381,7 @@ function tblTab(o) {
     setQuery(tblSet(st.views[o.tab], patch, pre));
     if (o.reset) o.reset(t);
     const read = t.refresh();
-    // A view change (a page, a sort, a filter) is a new list: its panel starts at the first row.
-    Promise.resolve(read).then(() => { const p = $(id + "-body")?.firstElementChild; if (p?.classList?.contains("kb-scroll")) p.scrollTop = 0; });
+    Promise.resolve(read).then(t.top);
     if (paged) Promise.resolve(read).then(() => { const b = $(id + "-body"); if (b && b.getBoundingClientRect().top < 0) b.scrollIntoView({ block: "start" }); $(elId)?.querySelector(`[data-tbl="${pre}"] .tpager [aria-current]`)?.focus({ preventScroll: true }); });
   };
   // The bar's, the headers' and the pager's events from this table's own block. A picked

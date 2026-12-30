@@ -1,8 +1,8 @@
 //! claude-acct's park verbs: park a session's claude with /exit and file its ledger, unpark one in
 //! its pane, move one to another account (a park and an unpark back to back), cancel a stopped
 //! session's unstarted CI runs, and answer a fresh folder's trust prompt. The ledger is
-//! `agent_core::parked`'s type. Each shared bash lib (tmux, audit, wake pace) is called through
-//! `sys`, so it stays the one home of its logic.
+//! `agent_core::parked`'s type. The audit line is `agent_core::audit`'s; each shared bash lib (tmux,
+//! wake pace) is called through `sys`, so it stays the one home of its logic.
 
 pub mod ci;
 pub mod flow;

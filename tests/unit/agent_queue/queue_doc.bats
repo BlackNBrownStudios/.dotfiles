@@ -4,7 +4,7 @@
 # board, Red triage and Alert ownership. Its Proposals section is no Flows row: no watch could
 # probe it (QUEUE.md "Proposals"). Each test here reads
 # one section's enumerable facts (a state, a source, a verb, a default, a lane) and the code that
-# implements it, from the files as text, so the section cannot drift from agent-queue,
+# implements it, from the files as text, so the section cannot drift from agent-queue (its Rust, fleet src/queue),
 # fleet-dispatch or fleet-lease unseen. Change the code and its section together.
 # Skipped where the private overlay is absent (this repo's CI); the private repo runs it through
 # .github/workflows/queue-doc.yml, on its PRs and pushes and daily, where no case may skip (ar-4243).
@@ -16,7 +16,8 @@ setup() {
   PRIV="${QUEUE_DOC_PRIVATE_REPO:-${ACCOUNT_HOME:-/nonexistent}/.dotfiles-private}"
   DOC="$PRIV/.config/agentctl/QUEUE.md"
   [ -f "$DOC" ] || skip "no private overlay at $PRIV"
-  AQ="$PUB/.local/src/agent-queue/agent-queue"
+  AQ_STORE="$PUB/.local/src/fleet/src/queue/store.rs"
+  AQ_ADMIT="$PUB/.local/src/fleet/src/queue/admit.rs"
   FDS=("$PUB/.local/src/fleet-dispatch/fleet-dispatch" "$PUB"/.local/src/fleet-dispatch/lib/*.sh)
   LAND="$PUB/.local/bin/agent-land"
   FL="$PUB/.local/bin/fleet-lease"
@@ -27,9 +28,9 @@ section() {
   awk -v h="## $1" '$0 == h {f=1; next} f && /^## / {exit} f' "$DOC"
 }
 
-# default_of <file> <var>: N from `VAR="${ENV:-N}"` or `: "${VAR:=N}"`.
+# default_of <file> <var>: N from `VAR=N`, `VAR="${ENV:-N}"` or `: "${VAR:=N}"`.
 default_of() {
-  sed -nE "s/^$2=\"\\\$\{[A-Z_]+:-([0-9]+)\}\".*/\1/p; s/^: \"\\\$\{$2:=([0-9]+)\}\".*/\1/p" "$1" | head -n 1
+  sed -nE "s/^$2=([0-9]+)([[:space:]].*)?$/\1/p; s/^$2=\"\\\$\{[A-Z_]+:-([0-9]+)\}\".*/\1/p; s/^: \"\\\$\{$2:=([0-9]+)\}\".*/\1/p" "$1" | awk 'NR<=1'
 }
 
 # The States table's first column, as bare names (`done/<date>/` is done).
@@ -39,7 +40,7 @@ doc_states() {
 
 @test "Queue states: the States table is agent-queue's live states plus done" {
   local active
-  active=$(sed -nE 's/^ACTIVE="([a-z ]+)"$/\1/p' "$AQ")
+  active=$(sed -nE 's/^pub const ACTIVE: \[&str; [0-9]+\] = \[(.*)\];$/\1/p' "$AQ_STORE" | tr -d '",')
   [ -n "$active" ]
   run diff <(doc_states) <(printf '%s\n' $active done | sort)
   assert_success
@@ -52,19 +53,24 @@ doc_states() {
 @test "Admission: the board-only exit the section names is agent-queue's" {
   local body
   body=$(section Admission)
-  [ "$(grep -oE 'exit [0-9]+, `why: board-only`' <<<"$body" | grep -oE '[0-9]+')" = "$(sed -nE 's/^AQ_EX_HELD=([0-9]+)$/\1/p' "$AQ")" ]
+  [ "$(grep -oE 'exit [0-9]+, `why: board-only`' <<<"$body" | grep -oE '[0-9]+')" = "$(sed -nE 's/^pub const EX_HELD: i32 = ([0-9]+);.*/\1/p' "$AQ_ADMIT")" ]
 }
 
-@test "Dispatch: the low water the fleet-dispatch contract names is the agentctl conf's" {
-  local body
-  body=$(cat "$PUB/.local/src/fleet-dispatch/docs/contract.md")
-  [ "$(grep -oE 'DISPATCH_LOW_WATER` \([0-9]+\)' <<<"$body" | grep -oE '[0-9]+')" = "$(sed -n 's/^DISPATCH_LOW_WATER=\([0-9]*\).*/\1/p' "$PRIV/.config/agentctl/agents/fleet-dispatch.conf")" ]
+# native_lease_verbs -- each native fleet-dispatch verb whose module runs `fleet-lease held`, itself or by the shared
+# guard (dispatch/adopt.rs `ready`, called with the verb's name).
+native_lease_verbs() {
+  local v m
+  sed -nE 's/^ *\("([a-z-]+)", crate::dispatch::([a-z_]+)::verb\),?$/\1 \2/p' "$PUB/.local/src/fleet/src/dispatch/verbs.rs" |
+    while read -r v m; do if grep -qF -e '&["fleet-lease", "held"]' -e "ready(\"$v\")" "$PUB/.local/src/fleet/src/dispatch/$m.rs"; then echo "$v"; fi; done
 }
 
-@test "Fleet lease: the fleet-dispatch verbs it names are the ones lease_guard covers" {
+@test "Fleet lease: the fleet-dispatch verbs it names are the ones lease_guard or a native verb covers" {
   local code doc
+  # One line may carry several case arms (core.sh main's reap and start arms), so each arm is read on its own.
   code=$(awk '/^main\(\) \{/ {f=1} f && /lease_guard "\$1"/ {print} f && /^  esac/ {exit}' "${FDS[@]}" |
-    sed -E 's/^ *//; s/\).*//' | tr -d ' ' | tr '|' '\n' | sort)
+    sed 's/;;/\n/g' | grep -F 'lease_guard "$1"' | sed -E 's/^ *//; s/\).*//' | tr -d ' ' | tr '|' '\n')
+  # A native verb (fleet src/dispatch/verbs.rs) checks the lease in its own module.
+  code=$(printf '%s\n' "$code" $(native_lease_verbs) | sort)
   [ -n "$code" ]
   doc=$(section 'The fleet lease' | grep -m1 -oE '`fleet-dispatch run`[^(]*check the same lease' |
     grep -oE '`[a-z -]+`' | tr -d '`' | sed 's/^fleet-dispatch //' | sort)
@@ -128,7 +134,7 @@ intake_files() {
   found=$({ perl "$PUB/tests/helpers/intake_callers.pl" "$PUB"; perl "$PUB/tests/helpers/intake_callers.pl" "$PRIV"; } | sort -u)
   [ -n "$found" ]
   for f in $found; do
-    intake_files | grep -qxF "$f" || { echo "not in QUEUE.md Doors: $f (add its row: entry, writer, from or origin, owner, checked by)"; return 1; }
+    grep -qxF "$f" <<<"$(intake_files)" || { echo "not in QUEUE.md Doors: $f (add its row: entry, writer, from or origin, owner, checked by)"; return 1; }
   done
 }
 
@@ -209,12 +215,12 @@ triage_named() {
 alert_named() {
   local body ref file head w
   body=$(subsection 'Alert ownership' "$1")
-  ref=$(grep -oE '`[A-Z]+\.md` "[^"]+"' <<<"$body" | head -n 1)
+  ref=$(grep -oE '`[A-Z]+\.md` "[^"]+"' <<<"$body" | awk 'NR<=1')
   [ -n "$ref" ] || { echo "Alert ownership names no runbook heading"; return 1; }
   file=$(sed -E 's/^`([^`]+)`.*/\1/' <<<"$ref"); head=$(sed -E 's/^[^"]*"([^"]+)"$/\1/' <<<"$ref")
-  awk -v h="## $head" '$0 == h {f=1; next} f && /^## / {exit} f' "$2/.config/agentctl/$file" | grep -q '| Reaches an agent |' ||
+  grep -q '| Reaches an agent |' <<<"$(awk -v h="## $head" '$0 == h {f=1; next} f && /^## / {exit} f' "$2/.config/agentctl/$file")" ||
     { echo "$file has no \"$head\" section with a Reaches an agent column"; return 1; }
-  w=$(grep -oE 'the `[a-z0-9-]+` watch' <<<"$body" | head -n 1 | sed -E 's/^the `([^`]+)`.*/\1/')
+  w=$(grep -oE 'the `[a-z0-9-]+` watch' <<<"$body" | awk 'NR<=1' | sed -E 's/^the `([^`]+)`.*/\1/')
   [ -n "$w" ] || { echo "Alert ownership names no watch"; return 1; }
   grep -qF "): $w " "$2/.config/agentctl/triage-routes" || { echo "triage-routes has no line for the $w watch"; return 1; }
 }
@@ -229,9 +235,9 @@ alert_named() {
 @test "Red triage: the routes file is tracked and the fleet crate's TRIAGE_ROUTES default, --coverage is a triage flag, routes_unresolved a KPI" {
   run triage_named "$DOC" "$PRIV"
   assert_success
-  grep -qF '("TRIAGE_ROUTES", "$HOME/.config/agentctl/triage-routes")' "$PUB/.local/src/fleet/src/bench/routes.rs" || { echo "routes::SETTINGS (fleet-bench, fleet-dispatch and hub-core read it) no longer defaults TRIAGE_ROUTES to the file Red triage names"; return 1; }
+  grep -qF '("TRIAGE_ROUTES", "$HOME/.config/agentctl/triage-routes")' "$PUB/.local/src/fleet/src/triage_files.rs" || { echo "triage_files::SETTINGS (fleet-bench, fleet-dispatch and hub-core read it) no longer defaults TRIAGE_ROUTES to the file Red triage names"; return 1; }
   grep -qE '^ +--coverage\)' "$PUB/.local/src/fleet-triage/lib/triage.sh" || { echo "fleet-triage triage has no --coverage"; return 1; }
-  grep -qF 'echo "routes_unresolved=' "$PUB/.local/src/fleet-bench/lib/chain.sh" || { echo "fleet-bench no longer reports routes_unresolved"; return 1; }
+  grep -qF 'format!("routes_unresolved={n}' "$PUB/.local/src/fleet/src/bench/native/chain_run.rs" || { echo "fleet-bench no longer reports routes_unresolved"; return 1; }
 }
 
 @test "Alert ownership: the SENTINEL.md list it defers to exists with its column, and its watch has a triage route" {
@@ -254,4 +260,52 @@ alert_named() {
   cp "$fx/.config/agentctl/red-routes" "$fx/.config/agentctl/triage-routes"
   sed -i 's/^## What can stall the fleet, and what catches it$/## Stall catchers/' "$fx/.config/agentctl/SENTINEL.md"
   run alert_named "$DOC" "$fx"; assert_failure; assert_output --partial 'Reaches an agent column'
+}
+
+# conf_value <conf> <KEY>: the last KEY= value, its quotes dropped, as admit.rs conf_value reads it.
+conf_value() { sed -n "s/^$2=//p" "$1" | tail -n 1 | tr -d "\"'"; }
+
+# jobs_named <doc> <priv> <pub>: every runner agent-land files a job item for (`"<runner> {slug}"`) is named in
+# Job items, and every runner Job items names (`<runner>` (`agentctl-...`) is an overlay conf that admit.rs
+# job_check takes (a KIND neither call nor persistent, EFFECT=none, RESTART unset or no) whose COMMAND is a .local/bin script of either repo.
+# Why: agent-land filed `--run "deploy-step <slug>"` from #6288 while deploy-step.conf sat on an unlanded private
+# branch, so every one-command After deploy: step was refused and dropped (ar-10612).
+jobs_named() {
+  local body coded named r conf cmd
+  body=$(awk -v h='## Job items' '$0 == h {f=1; next} f && /^## / {exit} f' "$1")
+  coded=$(grep -ohE '"[a-z0-9-]+ \{slug\}"' "$3/.local/src/fleet/src/land/run/after.rs" | sed -E 's/^"([a-z0-9-]+) .*/\1/' | sort -u)
+  [ -n "$coded" ] || { echo "agent-land files no job item (\"<runner> {slug}\"): the pattern this check reads moved"; return 1; }
+  named=$(grep -oE '`[a-z0-9-]+` \(`agentctl-[a-z0-9-]+' <<<"$body" | sed -E 's/^`([^`]+)`.*/\1/' | sort -u)
+  for r in $coded; do
+    grep -qxF "$r" <<<"$named" || { echo "agent-land files job items for $r, which Job items does not name as \`$r\` (\`agentctl-$r ...\`)"; return 1; }
+  done
+  for r in $named; do
+    conf="$2/.config/agentctl/agents/$r.conf"
+    [ -f "$conf" ] || { echo "Job items names the runner $r, which has no agents/$r.conf: agent-queue refuses --run \"$r ...\""; return 1; }
+    case "$(conf_value "$conf" KIND)" in call | persistent) echo "$r is KIND=$(conf_value "$conf" KIND), which job_check refuses"; return 1 ;; esac
+    [ "$(conf_value "$conf" EFFECT)" = none ] || { echo "$r has EFFECT=$(conf_value "$conf" EFFECT), and job_check takes only EFFECT=none"; return 1; }
+    case "$(conf_value "$conf" RESTART)" in '' | no) ;; *) echo "$r has RESTART=$(conf_value "$conf" RESTART), which job_check refuses"; return 1 ;; esac
+    cmd=$(conf_value "$conf" COMMAND)
+    [ -x "$3/.local/bin/${cmd##*/}" ] || [ -x "$2/.local/bin/${cmd##*/}" ] || { echo "$r's COMMAND $cmd is a .local/bin script of neither repo"; return 1; }
+  done
+}
+
+@test "Job items: every runner agent-land files a job for is named there, and each runner named is a conf job_check takes" {
+  run jobs_named "$DOC" "$PRIV" "$PUB"
+  assert_success
+}
+
+@test "Job items negative control: a missing conf, an EFFECT a job cannot run, and a runner the section drops each fail" {
+  local fx="$BATS_TEST_TMPDIR/priv"
+  mkdir -p "$fx/.config/agentctl/agents"
+  cp "$DOC" "$fx/.config/agentctl/"
+  cp "$PRIV/.config/agentctl/agents/"*.conf "$fx/.config/agentctl/agents/"
+  ln -s "$PRIV/.local" "$fx/.local"
+  run jobs_named "$fx/.config/agentctl/QUEUE.md" "$fx" "$PUB"; assert_success
+  sed -i 's/^EFFECT=none$/EFFECT=draft/' "$fx/.config/agentctl/agents/deploy-step.conf"
+  run jobs_named "$fx/.config/agentctl/QUEUE.md" "$fx" "$PUB"; assert_failure; assert_output --partial 'deploy-step has EFFECT=draft'
+  rm "$fx/.config/agentctl/agents/deploy-step.conf"
+  run jobs_named "$fx/.config/agentctl/QUEUE.md" "$fx" "$PUB"; assert_failure; assert_output --partial 'deploy-step, which has no agents/deploy-step.conf'
+  sed -i '/^- `deploy-step` (`agentctl-deploy-step/d' "$fx/.config/agentctl/QUEUE.md"
+  run jobs_named "$fx/.config/agentctl/QUEUE.md" "$fx" "$PUB"; assert_failure; assert_output --partial 'agent-land files job items for deploy-step, which Job items does not name'
 }

@@ -43,6 +43,11 @@ setup() {
   # this is testable without touching the real ~/.dotfiles.
   export DOTFILES="$PUB" DOTFILES_PRIVATE="$PRIV"
   export DRIFT PUB PRIV
+
+  # The grace reads dotfiles-autopull's lock wait and build budget, so a test that ages a merge by a
+  # fixed amount pins both: the real defaults grew past an hour (ar-10550, 6000 s) and every test
+  # that aged a merge 3600 s read it as a pull in flight.
+  export DOTFILES_AUTOPULL_LOCK_SECS=60 DOTFILES_AUTOPULL_BUILD_SECS=60
 }
 
 # A repo with a real origin so origin/main resolves and `rev-list HEAD..origin/main`
@@ -239,8 +244,9 @@ merged_not_checked_out() {
 }
 
 @test "BEHIND: the grace is dotfiles-autopull's lock wait plus its build budget, read from autopull" {
-  merged_not_checked_out 300
-  DOTFILES_AUTOPULL_LOCK_SECS=60 DOTFILES_AUTOPULL_BUILD_SECS=60 run "$DRIFT"
+  # A merge a minute older than autopull's own --flight-secs for these two values is past the grace.
+  merged_not_checked_out $(( $("$REPO_ROOT/.local/bin/dotfiles-autopull" --flight-secs) + 60 ))
+  run "$DRIFT"
   assert_failure
   assert_output --partial 'BEHIND'
 }

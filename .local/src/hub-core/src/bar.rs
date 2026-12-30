@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::display::Shown;
 use crate::flow;
+use crate::holder;
 use crate::home::FLEET_STATE_STALE_SECS;
 use crate::queue::{self, Candidates, Queue, Stats};
 use crate::reading::State as Reading;
@@ -44,15 +45,6 @@ const HERE: &str = "local";
 
 /// The cleared board candidates sent: what dispatch would promote after the ready items.
 pub const CANDIDATES_SENT: usize = 3;
-
-/// How long the read of the lease holder's retained bar listens once subscribed, and how long the
-/// whole read may take, connect included: chain.sh's WAIT_SECS and its timeout (retained copies
-/// arrive with the subscribe, so 1 s reads them all).
-const BROKER_WAIT_SECS: &str = "1";
-const BROKER_TIMEOUT_SECS: &str = "4";
-
-/// The broker port when neither the env nor agent-mqtt.env names one.
-const BROKER_PORT: &str = "1883";
 
 /// One live session, the fields of its `SessionRow` a hover line needs.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -193,8 +185,8 @@ pub struct BarHost {
     pub models: Vec<Count>,
     /// Its running sessions in the STALLED bucket.
     pub stuck: usize,
-    /// A fleet worker's session cap and its free slots, or the lease holder's pace target and its
-    /// free run units, from the last dispatch pass's snapshot (`fleet-dispatch` `hosts_write`); None
+    /// A fleet worker's session cap and its free slots, or the lease holder's run units and its
+    /// free ones, from the last dispatch pass's snapshot (`fleet-dispatch` `hosts_write`); None
     /// for a machine that is neither, or while the snapshot is stale or unread (named in `errors`).
     pub max_live: Option<i64>,
     pub free: Option<i64>,
@@ -347,13 +339,15 @@ pub struct Bar {
     pub drain: Option<Shown>,
     /// Each machine with a running session or a worker slot, most running first, then by name.
     pub hosts: Vec<BarHost>,
-    /// Running queue items no live session holds, so the Machines lines plus this equal the Running
-    /// count; None when the fleet state was not read, or a host in it was not (its sessions' items
+    /// Running queue items no live session holds, which the chain's Running count leaves out
+    /// (`chain::Unheld`); None when the fleet state was not read, or a host in it was not (its sessions' items
     /// would look unheld while they are worked).
     pub unheld: Option<usize>,
     /// The work chain, one node per stage with its count, tone and dropdown rows (`chain::Chain`):
     /// what the six stage chips, tmux and the phone read.
     pub chain: crate::chain::Chain,
+    /// Whether the fleet is on, paused or partly held: the bar's fleet chip and the heart's hover.
+    pub fleet: crate::fleet_switch::FleetSwitch,
     /// `<source>: <why>` for each source that could not be read or is stale: a reader shows
     /// the rows it has and says what is missing (dashboards.md rule 6). Sent as plain strings:
     /// waybar's chain.sh and a reader of the lease holder's bar read them so.
@@ -364,8 +358,9 @@ pub struct Bar {
 /// The document from what was read. `state` is fleet-sessions' state document (Null when it
 /// could not be read), `items` and `stats` agent-queue's, `candidates` and `workers` the last
 /// dispatch pass's snapshots; a source that failed is named in `errors` and leaves its part empty.
-/// `pipeline` is fleet-bench's snapshot read, `stages` the flow registry with its holds, and `merged`
-/// the project of each PR merged today: the chain's inbox, board and done read them.
+/// `pipeline` is fleet-bench's snapshot read, `board` the board feed's inbox and Board counts,
+/// `stages` the flow registry with its holds, and `merged` the project of each PR merged today:
+/// the chain's inbox, board and done read them.
 pub fn build(
     state: &Value,
     items: Result<Vec<queue::Item>, String>,
@@ -377,6 +372,7 @@ pub fn build(
 ) -> Bar {
     let mut bar = Bar {
         as_of: now,
+        fleet: reads.fleet.clone(),
         ..Bar::default()
     };
     let queue = Queue::from_reads(items, stats);
@@ -481,7 +477,13 @@ fn slots_of(workers: Result<Workers, String>, now: i64, errors: &mut Vec<String>
 
 /// The chain over the Rail of the live queue, with the bar's sessions, ready items and candidates.
 fn chain_of(bar: &Bar, queue: &Queue, reads: &ChainReads, now: i64) -> crate::chain::Chain {
-    let rail = flow::Rail::build(Some(queue), Some(&reads.pipeline), &reads.stages, now);
+    let rail = flow::Rail::build(
+        Some(queue),
+        Some(&reads.pipeline),
+        reads.board.clone(),
+        &reads.stages,
+        now,
+    );
     crate::chain::Chain::build(
         &rail,
         &reads.stages,
@@ -489,7 +491,9 @@ fn chain_of(bar: &Bar, queue: &Queue, reads: &ChainReads, now: i64) -> crate::ch
             queue,
             sessions: &bar.sessions,
             hosts: &bar.hosts,
-            unheld: bar.unheld,
+            unheld: bar
+                .unheld
+                .map_or(crate::chain::Unheld::Unread, crate::chain::Unheld::Ended),
             ready: &bar.ready,
             candidates: &bar.candidates,
             merged: reads.merged.as_deref(),
@@ -498,12 +502,14 @@ fn chain_of(bar: &Bar, queue: &Queue, reads: &ChainReads, now: i64) -> crate::ch
     )
 }
 
-/// The reads only the chain needs: fleet-bench's snapshot, the flow registry with its holds, and
-/// the PRs merged today.
+/// The reads the chain needs: fleet-bench's snapshot, the board feed's two counts, the flow
+/// registry with its holds, and the PRs merged today; and the fleet's own holds.
 pub struct ChainReads {
     pub pipeline: Result<Option<crate::pipeline::Pipeline>, String>,
+    pub board: flow::Board,
     pub stages: crate::stage_switch::Stages,
     pub merged: Option<Vec<String>>,
+    pub fleet: crate::fleet_switch::FleetSwitch,
 }
 
 /// The tmux space of a target, `[<host>@]<server>/<session>:<window>`: its server.
@@ -648,10 +654,16 @@ pub fn ready(queue: &Queue, now: i64) -> Ready {
 }
 
 /// Read every source and build the document. The queue reads and the snapshot files are cheap;
-/// the whole run is a few `agent-queue` calls and no Prometheus read.
+/// the whole run is a few `agent-queue` calls, one `notes board` read beside them (about 0.8s,
+/// the inbox and Board counts) and no Prometheus read.
 pub fn gather() -> Bar {
     use crate::session_actions::System;
-    let (items, stats) = queue::list_and_stats(&System);
+    let (items, stats, feed) = std::thread::scope(|s| {
+        let feed = s.spawn(|| crate::tasks::feed(&System).ok());
+        let (items, stats) = queue::list_and_stats(&System);
+        let feed = feed.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
+        (items, stats, feed)
+    });
     let state: Value = std::fs::read_to_string(crate::boards::fleet_state())
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
@@ -664,8 +676,10 @@ pub fn gather() -> Bar {
         workers(&crate::boards::dispatch_hosts_file()),
         &ChainReads {
             pipeline: crate::pipeline::read(),
+            board: flow::Board::of(feed.as_ref()),
             stages: crate::stage_switch::Stages::read(),
             merged: crate::phone::merged_today(),
+            fleet: crate::fleet_switch::FleetSwitch::now(),
         },
         chrono::Utc::now().timestamp(),
     )
@@ -677,7 +691,12 @@ pub fn gather() -> Bar {
 /// builds it here (`gather`).
 pub fn document() -> Value {
     use crate::session_actions::System;
-    document_with(&System, broker(), gather, chrono::Utc::now().timestamp())
+    document_with(
+        &System,
+        holder::broker(),
+        gather,
+        chrono::Utc::now().timestamp(),
+    )
 }
 
 /// `document` over a runner, the broker `host:port` (Err: why none) and the local build.
@@ -687,12 +706,10 @@ fn document_with(
     local: impl FnOnce() -> Bar,
     now: i64,
 ) -> Value {
-    // fleet-lease held: 0 this machine holds it, 1 another does, 2 none known.
-    let held = run.output(&crate::session_actions::argv(&["fleet-lease", "held"]));
-    if !matches!(held, Ok((1, _))) {
+    if !holder::elsewhere(run) {
         return serde_json::to_value(local()).unwrap_or_default();
     }
-    match broker.and_then(|b| holder_bar(run, &b)) {
+    match broker.and_then(|b| holder::sent(run, &b, holder::BAR)) {
         Ok(mut doc) => {
             let age = now - doc["as_of"].as_i64().unwrap_or(0);
             if age > FLEET_STATE_STALE_SECS {
@@ -713,91 +730,6 @@ fn document_with(
             serde_json::to_value(bar).unwrap_or_default()
         }
     }
-}
-
-/// The newest retained `agents/+/summary/bar` on the broker `host:port`. Only the lease holder sends
-/// it, but a former holder switched off keeps its retained copy, so the newest `as_of` wins (chain.sh
-/// reads it the same way).
-fn holder_bar(run: &dyn crate::session_actions::Runner, broker: &str) -> Result<Value, String> {
-    let (host, port) = broker.rsplit_once(':').unwrap_or((broker, BROKER_PORT));
-    // --retained-only ends the read once the retained copies arrive; -W bounds the listen, and
-    // timeout a broker that never answers the connect.
-    let argv = crate::session_actions::argv(&[
-        "timeout",
-        BROKER_TIMEOUT_SECS,
-        "mosquitto_sub",
-        "-h",
-        host,
-        "-p",
-        port,
-        "-v",
-        "-t",
-        "agents/+/summary/bar",
-        "--retained-only",
-        "-W",
-        BROKER_WAIT_SECS,
-    ]);
-    // mosquitto_sub exits 27 when -W ends; timeout exits 127 when it cannot start mosquitto_sub.
-    let (code, out) = run.output(&argv)?;
-    newest_bar(&out).ok_or_else(|| match code {
-        0 | 27 => format!("no summary/bar on {host}:{port}"),
-        127 => "mosquitto_sub is not installed".to_string(),
-        _ => format!("cannot reach the broker {host}:{port}"),
-    })
-}
-
-/// The bar document with the newest `as_of` among `mosquitto_sub -v` lines (`<topic> <payload>`).
-fn newest_bar(lines: &str) -> Option<Value> {
-    lines
-        .lines()
-        .filter_map(|l| {
-            let (topic, body) = l.split_once(' ')?;
-            let host = topic
-                .strip_prefix("agents/")?
-                .strip_suffix("/summary/bar")?;
-            if host.is_empty() || host.contains('/') {
-                return None;
-            }
-            let doc: Value = serde_json::from_str(body).ok()?;
-            (doc["as_of"].is_i64() && doc["errors"].is_array()).then_some(doc)
-        })
-        .max_by_key(|d| d["as_of"].as_i64())
-}
-
-/// The broker as `host:port`: `AGENT_MQTT_HOST`/`AGENT_MQTT_PORT`, else the lines of
-/// `$AGENT_MQTT_CONF` (default `${XDG_CONFIG_HOME:-~/.config}/agent-mqtt.env`), as chain.sh reads it.
-fn broker() -> Result<String, String> {
-    let conf = std::env::var_os("AGENT_MQTT_CONF")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .filter(|d| !d.is_empty())
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| agent_core::session::home().join(".config"))
-                .join("agent-mqtt.env")
-        });
-    let text = std::fs::read_to_string(&conf).unwrap_or_default();
-    broker_of(
-        std::env::var("AGENT_MQTT_HOST").ok(),
-        std::env::var("AGENT_MQTT_PORT").ok(),
-        &text,
-    )
-    .ok_or_else(|| format!("no broker: set AGENT_MQTT_HOST in {}", conf.display()))
-}
-
-/// `host:port` from the env values, else from the conf text's `KEY=value` lines; port 1883 by default.
-fn broker_of(host: Option<String>, port: Option<String>, conf: &str) -> Option<String> {
-    let line = |k: &str| {
-        conf.lines()
-            .find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
-            .map(|v| v.trim().to_string())
-    };
-    let set = |v: Option<String>| v.filter(|v| !v.is_empty());
-    let host = set(host).or_else(|| set(line("AGENT_MQTT_HOST")))?;
-    let port = set(port)
-        .or_else(|| set(line("AGENT_MQTT_PORT")))
-        .unwrap_or_else(|| BROKER_PORT.into());
-    Some(format!("{host}:{port}"))
 }
 
 #[cfg(test)]

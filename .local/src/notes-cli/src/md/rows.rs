@@ -205,7 +205,7 @@ pub fn stamp_line(line: &str, today: NaiveDate, origin_if_new: NaiveDate) -> Str
     let (core, _) = split_due(&core);
     let core = strip_due(&core);
     // Already stamped: everything from the first comment on goes, as the overnight carry
-    // always has (the legacy since-comment, and a `cu:` marker - see clickup.rs).
+    // always has (the legacy since-comment among them).
     let core = match origin {
         Some(_) => &core[..core.find("<!--").unwrap_or(core.len())],
         None => core.as_str(),
@@ -234,26 +234,7 @@ pub fn before_marker(text: &str) -> &str {
     }
 }
 
-/// `text` with every closed `<!-- ... -->` comment taken out and the gap it leaves one space: a
-/// row title as a writer gives it, whose marker only the filing writes. An unclosed `<!--` stays,
-/// and a text with no comment comes back as it is.
-pub fn without_comments(text: &str) -> String {
-    let (mut out, mut rest, mut cut) = (String::new(), text, false);
-    while let Some(i) = rest.find("<!--") {
-        let Some(j) = rest[i..].find("-->") else {
-            break;
-        };
-        out.push_str(&rest[..i]);
-        out.push(' ');
-        rest = &rest[i + j + 3..];
-        cut = true;
-    }
-    if !cut {
-        return text.to_string();
-    }
-    out.push_str(rest);
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
+pub use agent_core::lines::without_comments;
 
 /// Core text of a task line AS THE HUMAN TYPED IT: checkbox, HTML markers, created, due, done,
 /// priority and release tags and a legacy trailing day-count stripped, case preserved.
@@ -407,21 +388,7 @@ pub fn insert_under_heading(content: &str, heading: &str, new_lines: &[String]) 
     }
 }
 
-/// A row's id, the `id:<code>-<n>` token in its marker comment (README "The task row"), e.g.
-/// `ar-142`. None when the row has no id yet.
-pub fn row_id(line: &str) -> Option<String> {
-    marker_token(line, "id:")
-        .filter(|id| is_row_id(id))
-        .map(str::to_string)
-}
-
-/// The value of the first `<key>value` token in a row's trailing marker (`key` ends in `:`).
-pub fn marker_token<'a>(line: &'a str, key: &str) -> Option<&'a str> {
-    let t = line.trim_end().strip_suffix("-->")?;
-    t[t.rfind("<!--")? + 4..]
-        .split_whitespace()
-        .find_map(|tok| tok.strip_prefix(key))
-}
+pub use agent_core::sheet_rows::{is_row_id, marker_token, row_id};
 
 /// `line` with every `<key>value` token taken out of its trailing marker (a `key` ending in `:`;
 /// any other `key` is one whole token, so `ask` never takes `ask-x`), and the
@@ -449,17 +416,6 @@ pub fn remove_marker_token(line: &str, key: &str) -> String {
     } else {
         format!("{head} <!-- {} -->", kept.join(" "))
     }
-}
-
-/// True when `s` is shaped like a row id: 2-4 lowercase letters, a hyphen, a number.
-pub fn is_row_id(s: &str) -> bool {
-    let Some((code, n)) = s.split_once('-') else {
-        return false;
-    };
-    (2..=4).contains(&code.len())
-        && code.bytes().all(|b| b.is_ascii_lowercase())
-        && !n.is_empty()
-        && n.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Cut the first row in `heading`'s section that `pred` matches, with its block (the detail

@@ -59,14 +59,14 @@ add a KIND=call conf for it - see ~/.config/agentctl/README.md, \"What an agent 
   local p
   IFS=: read -ra AGENT_PROMPTS <<<"$AGENT_PROMPT"
   for p in "${AGENT_PROMPTS[@]+"${AGENT_PROMPTS[@]}"}"; do
-    prompt_expand "$p" >/dev/null || role_die "agent '$name' PROMPT=$p is not readable ($conf)"
+    agent-core prompt expand "$p" >/dev/null || role_die "agent '$name' PROMPT=$p is not readable ($conf)"
   done
   AGENT_PROMPT_SHA="" AGENT_PROMPT_RENDERED=""
   if [ "${#AGENT_PROMPTS[@]}" = 1 ]; then
     AGENT_PROMPT="${AGENT_PROMPTS[0]}"
     # The git blob hash: the same id `git log --find-object` answers for, so a score can be
-    # tied to the exact prompt text without storing it twice (lib prompt-render.sh, prompt_sha).
-    AGENT_PROMPT_SHA="$(prompt_sha "$AGENT_PROMPT")"
+    # tied to the exact prompt text without storing it twice (`agent-core prompt sha`).
+    AGENT_PROMPT_SHA="$(agent-core prompt sha "$AGENT_PROMPT")"
   else
     AGENT_PROMPT=""
   fi
@@ -74,11 +74,11 @@ add a KIND=call conf for it - see ~/.config/agentctl/README.md, \"What an agent 
 
 # agent_enabled_check <name>: a call whose runner.<name>.ENABLED is no is not made: exit EX_OFF, the
 # code a caller already reads as "not called, ask again later" (EX_BUDGET), so no caller holds a
-# second one. A malformed override row refuses too, as budget_conf closes a budget on one. The switch
-# is the one `agentctl enable|disable <name>` and the Settings page write (settings_runner_enabled).
+# second one. A malformed override row refuses too, never reverting to the conf's yes. The switch
+# is the one `agentctl enable|disable <name>` and the Settings page write (agent-core settings runner-enabled).
 agent_enabled_check() {
   local v
-  v=$(settings_runner_enabled "$1" "$AGENTCTL_CONF_DIR/$1.conf")
+  v=$(agent-core settings runner-enabled "$1" "$AGENTCTL_CONF_DIR/$1.conf")
   case "$v" in
     no) echo "agentctl-run: $1 is off (runner.$1.ENABLED=no); not calling. agentctl enable $1 turns it on" >&2; exit "$EX_OFF" ;;
     invalid) echo "agentctl-run: runner.$1.ENABLED has a malformed override row; not calling (settings end runner.$1.ENABLED)" >&2; exit "$EX_OFF" ;;
@@ -87,7 +87,7 @@ agent_enabled_check() {
 }
 
 # agent_rendered <file>: this call's input is <file>, one of the conf's PROMPT files, already
-# filled in by its caller (a template, lib prompt-render.sh). The call line records that file and
+# filled in by its caller (a template, `agent-core prompt render`). The call line records that file and
 # its sha, so each pass of a several-prompt agent is scored against its own prompt, and nothing
 # is put ahead of the input.
 agent_rendered() {
@@ -96,7 +96,7 @@ agent_rendered() {
   for p in "${AGENT_PROMPTS[@]+"${AGENT_PROMPTS[@]}"}"; do
     if [ -n "$want" ] && [ "$(readlink -f "$p")" = "$want" ]; then
       AGENT_PROMPT="$p" AGENT_PROMPT_RENDERED=1
-      AGENT_PROMPT_SHA="$(prompt_sha "$p")"
+      AGENT_PROMPT_SHA="$(agent-core prompt sha "$p")"
       return 0
     fi
   done
@@ -110,8 +110,8 @@ agent_prompt_check() {
   [ "${#AGENT_PROMPTS[@]}" -le 1 ] \
     || role_die "agent '$AGENTCTL_AGENT' names ${#AGENT_PROMPTS[@]} PROMPT files: its caller passes --rendered-prompt <file> with the one it filled in"
   [ -n "${AGENT_PROMPT:-}" ] || return 0
-  if prompt_has_vars "$AGENT_PROMPT"; then
-    role_die "agent '$AGENTCTL_AGENT' PROMPT=$AGENT_PROMPT is a template: its caller fills it (prompt_render) and passes --rendered-prompt"
+  if [ -n "$(agent-core prompt vars "$AGENT_PROMPT" 2>/dev/null)" ]; then
+    role_die "agent '$AGENTCTL_AGENT' PROMPT=$AGENT_PROMPT is a template: its caller fills it (agent-core prompt render) and passes --rendered-prompt"
   fi
 }
 
@@ -125,7 +125,7 @@ agent_prompt_args() {
     case "${a[i]}" in
       -p|--print)
         [ $((i + 1)) -lt "$n" ] || break
-        AGENT_ARGS[i + 1]="$(prompt_expand "$AGENT_PROMPT")
+        AGENT_ARGS[i + 1]="$(agent-core prompt expand "$AGENT_PROMPT")
 
 ${a[i + 1]}"
         done=1; break ;;
@@ -135,11 +135,12 @@ ${a[i + 1]}"
 }
 
 # agent_otel_runner <name>: the call's telemetry names the agent, not the session or runner
-# that started it, so its cost, tokens and trace are its own. Same rewrite as
-# claude-telemetry.sh's claude_otel_attr; nothing is added when telemetry is off.
+# that started it, so its cost, tokens and trace are its own (`agent-core telemetry attr`, the edit
+# claude-telemetry.sh's claude_otel_attr makes); nothing is added when telemetry is off.
 agent_otel_runner() {
   [ -n "${OTEL_RESOURCE_ATTRIBUTES:-}" ] || return 0
-  OTEL_RESOURCE_ATTRIBUTES="$(printf '%s' "$OTEL_RESOURCE_ATTRIBUTES" | tr ',' '\n' \
-    | awk -F= 'NF && $1 != "agentctl.runner"' | { cat; printf 'agentctl.runner=%s\n' "$1"; } | paste -sd, -)"
-  export OTEL_RESOURCE_ATTRIBUTES
+  local a
+  a=$(agent-core telemetry attr "$OTEL_RESOURCE_ATTRIBUTES" "agentctl.runner=$1") || return 0
+  export OTEL_RESOURCE_ATTRIBUTES="$a"
 }
+# Rust or bash: Bash: the launcher builds one environment and execs the harness; role, route and budget turn conf files into that environment and read no store, and harness is glue | carried by: stays | system: dispatch

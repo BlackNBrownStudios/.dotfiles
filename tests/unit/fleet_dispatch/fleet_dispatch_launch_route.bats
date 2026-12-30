@@ -2,7 +2,6 @@
 # fleet-dispatch, a start's launch env and sandbox, the briefs, route and fill-codex, hosts, focus and the pass order.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 131 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -19,9 +18,9 @@ load 'main'
   mask_sid "$NOTES_FIXTURE/cmds.log"
   run cat "$NOTES_FIXTURE/cmds.log"
   # The default is claude-telemetry.sh's, the one list every automated start reads.
-  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=plain AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode"
+  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=plain AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode"
   [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "only plain drops tools: $(cat "$NOTES_FIXTURE/cmds.log")"
-  assert_line --index 4 --partial "AGENT_QUEUE_ITEM=off AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID --permission-mode"
+  assert_line --index 4 --partial "AGENT_QUEUE_ITEM=off AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID --permission-mode"
   # A value that is not a list of tool names never reaches the command line.
   agent-queue add --project game --slug bad "fix the header" >/dev/null
   CLAUDE_AUTO_DROP_TOOLS='Bash(rm:*);x' run cmd_start --item bad
@@ -46,11 +45,11 @@ load 'main'
   for s in ci art wfs wf; do cmd_start --item "$s" >/dev/null || fail "start $s"; done
   mask_sid "$NOTES_FIXTURE/cmds.log"
   run cat "$NOTES_FIXTURE/cmds.log"
-  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=ci AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
-  assert_line --index 1 --partial "AGENT_QUEUE_ITEM=art AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
-  assert_line --index 2 --partial "AGENT_QUEUE_ITEM=wfs AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
+  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=ci AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
+  assert_line --index 1 --partial "AGENT_QUEUE_ITEM=art AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
+  assert_line --index 2 --partial "AGENT_QUEUE_ITEM=wfs AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
   # Negative control: the tool named as a word keeps every tool.
-  assert_line --index 3 --partial "AGENT_QUEUE_ITEM=wf AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID"
+  assert_line --index 3 --partial "AGENT_QUEUE_ITEM=wf AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID"
 }
 
 
@@ -71,7 +70,7 @@ load 'main'
   cmd_start --item closed >/dev/null || fail "start"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'AGENT_QUEUE_ITEM=closed '
-  assert_output --partial "env -u GH_TOKEN -u GITHUB_TOKEN $(printf %q "$REPO_ROOT/.local/src/agent-run/sandbox-hold") claude --model opus"
+  assert_output --partial "env -u GH_TOKEN -u GITHUB_TOKEN '$AGENT_CORE' sandbox hold claude --model opus"
   common="$(cd "$SANDBOX/repos/game/.git" && pwd -P)"
   run jq -c '[.sandbox.enabled, .sandbox.failIfUnavailable, .sandbox.allowUnsandboxedCommands, .sandbox.network.strictAllowlist, .sandbox.filesystem.allowWrite]' <<<"$(launch_settings)"
   assert_output "[true,true,false,true,[\"~/.agent\",\"$common\"]]"
@@ -90,7 +89,7 @@ load 'main'
   agent-queue add --project game --slug tok "fix the menu"
   cmd_start --item tok >/dev/null || fail "start"
   run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial "GH_TOKEN=\"\$(tr -d '[:space:]' < ${SANDBOX// /\\ }/lane.token)\" env -u GITHUB_TOKEN $(printf %q "$REPO_ROOT/.local/src/agent-run/sandbox-hold") claude --model opus"
+  assert_output --partial "GH_TOKEN=\"\$(tr -d '[:space:]' < '$SANDBOX/lane.token')\" env -u GITHUB_TOKEN '$AGENT_CORE' sandbox hold claude --model opus"
   refute_output --partial 'scoped-token'
   # The pane's shell can read it that way.
   run sh -c "$(grep -om1 'GH_TOKEN=.* env -u GITHUB_TOKEN' "$NOTES_FIXTURE/cmds.log") printenv GH_TOKEN"
@@ -122,18 +121,6 @@ load 'main'
 }
 
 
-@test "a sandboxed start where sandbox-hold's lock tool is missing is refused: wt never runs and the item stays queued (ar-8869)" {
-  sandbox_ready
-  agent-queue add --project game --slug nolock "fix the menu"
-  DISPATCH_SANDBOX_PROFILE=lane SANDBOX_HOLD_NEEDS=no-such-flock
-  run cmd_start --item nolock
-  assert_failure
-  assert_output --partial 'needs no-such-flock on PATH (sandbox-hold); nothing started'
-  [ ! -e "$NOTES_FIXTURE/cmds.log" ] || fail "a session started that sandbox-hold would refuse"
-  [ -n "$(qitem queued nolock)" ] || fail "the item left the queue"
-}
-
-
 @test "a start on a harness that cannot enforce the profile is refused, not run open" {
   harness_ready
   sandbox_ready
@@ -146,25 +133,6 @@ load 'main'
   assert_not_called 'wt new'
 }
 
-
-@test "item_brief: a verify item starts on its own task and closes on proof, never a PR, whatever its title parses as" {
-  project game beta "$SANDBOX/repos/game"
-  it='{"slug": "verify-gm-5-3", "mode": "oneshot", "project": "agent-runtime", "title": "check(ui): verify gm-5 ranked matches", "task": "Verify epic gm-5 on game.", "type": "check", "tags": "verify", "row": "game:gm-9", "owner": "agent"}'
-  run item_brief "$it"
-  assert_line --index 0 'Verify epic gm-5 on game.'
-  assert_output --partial 'a verify row: it ends on live proof, never a PR or agent-land'
-  assert_output --partial 'agent-queue set verify-gm-5-3 note="<proof>"; notes ptask game --owner agent done "gm-9" --proof "<proof>"; agent-queue move verify-gm-5-3 done --status ok'
-  refute_output --partial '/one-shot'
-  refute_output --partial 'red-fix gate'
-  refute_output --partial 'already opened'
-  echo '{"harnesses": {"opencode": {"headless": true}}}' > "$SANDBOX/h.json"; HARNESSES=$SANDBOX/h.json
-  run item_brief "$it" opencode
-  assert_line --index 0 'Verify epic gm-5 on game.'
-  refute_output --partial 'SKILL.md'
-  # negative control: without the tag the same check item is a /one-shot that lands a PR
-  run item_brief "${it/\"tags\": \"verify\", /}"
-  assert_line --index 0 --partial '/one-shot'
-}
 
 
 @test "item_brief: a measure-only item, by its measure tag or a headline opening with re-measure, closes on proof, never a PR (ar-1079)" {
@@ -185,45 +153,18 @@ load 'main'
 }
 
 
-@test "pr_line: an item with no PR names none, so its session is never told to check out PR null" {
-  run pr_line '{"slug": "a", "pr": null}'
-  assert_output ''
-  run pr_line '{"slug": "a"}'
-  assert_output ''
-  run pr_line '{"slug": "a", "pr": "o/game#12"}'
+@test "item_brief: an item with no PR names none, so its session is never told to check out PR null" {
+  it() { jq -cn --argjson x "$1" '{slug: "a", mode: "oneshot", title: "plain task", task: "plain task"} + $x'; }
+  run item_brief "$(it '{"pr": null}')"
+  assert_success
+  refute_output --partial 'already opened'
+  refute_output --partial 'null'
+  run item_brief "$(it '{}')"
+  refute_output --partial 'already opened'
+  run item_brief "$(it '{"pr": "o/game#12"}')"
   assert_output --partial 'already opened o/game#12'
-  run pr_line '{"slug": "a", "open_pr": "o/.dotfiles#7"}'
+  run item_brief "$(it '{"open_pr": "o/.dotfiles#7"}')"
   assert_output --partial 'already opened o/.dotfiles#7'
-}
-
-
-@test "item_brief: a phase stacked on its after: item's open PR is told its gate is met and to build now (ar-5878)" {
-  it='{"slug": "p6", "mode": "oneshot", "project": "game", "title": "feat(game): P6", "task": "feat(game): P6 #after/p5", "after": "p5", "stacked_on": "p5=o/game#12"}'
-  run item_brief "$it"
-  assert_success
-  assert_output --partial "This item is stacked on p5's open PR o/game#12"
-  assert_output --partial 'Build on it now and open your own PR'
-  # A plan stage and a kind that opens no PR are told their base, never to build or land.
-  run item_brief "$(jq -c '.mode = "plan"' <<<"$it")"
-  assert_output --partial "stacked on p5's open PR o/game#12"
-  refute_output --partial 'Build on it now'
-  run item_brief "$(jq -c '.tags = "measure"' <<<"$it")"
-  assert_output --partial "stacked on p5's open PR o/game#12"
-  refute_output --partial 'Build on it now'
-  # Negative control: an unstacked item gets no line.
-  run item_brief "$(jq -c 'del(.stacked_on)' <<<"$it")"
-  refute_output --partial 'stacked on'
-}
-
-
-@test "item_brief for claude-cloud names the Item and Task lines and leaves out local tooling" {
-  run item_brief '{"slug": "cloud-fix", "mode": "oneshot", "project": "game", "title": "fix(game): x", "task": "fix(game): x"}' claude-cloud
-  assert_success
-  assert_output --partial 'fix(game): x'
-  assert_output --partial 'The PR body carries the line "Item: cloud-fix"'
-  assert_output --partial 'Never merge it'
-  refute_output --partial '/one-shot'
-  refute_output --partial 'agent-land <N>'
 }
 
 
@@ -284,7 +225,7 @@ load 'main'
   local it v ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST=''
   v='{"candidates":[{"harness":"claude","model":"sonnet","fit":0},{"harness":"codex","model":"sol","fit":0}]}'
   ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
-  refused() { ! route "$1" "$v" || fail "routed to $ROUTE_HARNESS: $1"; assert_equal "$ROUTE_WHY" "$2"; }
+  refused() { ! route_place "$1" "$v" || fail "routed to $ROUTE_HARNESS: $1"; assert_equal "$ROUTE_WHY" "$2"; }
   refused '{"slug":"x","project":"game","mode":"oneshot","title":"deploy the new ingress"}' \
     "codex: runs headless, and this is deploy work (excluded in $MATRIX); claude: no account has room"
   refused '{"slug":"x","project":"game","mode":"oneshot","title":"rotate the SOPS key"}' \
@@ -316,12 +257,12 @@ load 'main'
     '{"slug":"x","project":"game","mode":"oneshot","title":"a null kind prints as null in the menu"}' \
     '{"slug":"x","project":"game","mode":"oneshot","title":"open the editor pane","tags":"requested"}' \
     '{"slug":"x","project":"arena","mode":"oneshot","title":"fix the menu sides"}'; do
-    route "$it" "$v" || fail "refused ($ROUTE_WHY): $it"
+    route_place "$it" "$v" || fail "refused ($ROUTE_WHY): $it"
     assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
   done
   # Claude takes excluded work as before.
   ACCT_RC=0
-  route '{"slug":"x","project":"game","mode":"oneshot","title":"deploy the new ingress"}' "$v" || fail "claude refused: $ROUTE_WHY"
+  route_place '{"slug":"x","project":"game","mode":"oneshot","title":"deploy the new ingress"}' "$v" || fail "claude refused: $ROUTE_WHY"
   assert_equal "$ROUTE_HARNESS" claude
   # An unreadable list keeps every headless harness off, never open.
   ACCT_RC=1 MATRIX="$SANDBOX/no-matrix.json"
@@ -332,4 +273,28 @@ load 'main'
   MATRIX="$SANDBOX/bad-match.json"
   refused '{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu sides"}' \
     "codex: runs headless, and the exclusion list $SANDBOX/bad-match.json is unreadable or has a bad match; claude: no account has room"
+}
+
+
+@test "a start and a resume of its session name the pinned Opus and Sonnet models, the human's own resume names none, and a bad id starts nothing (ar-11600)" {
+  local sid=0a0a0a0a-0000-4000-8000-000000000001
+  start() { run "$REPO_ROOT/.local/bin/fleet-dispatch" store claude-start --cwd "$SANDBOX" --model opus --account '' "${@:2}" <<<"{\"slug\": \"pin\", \"task\": \"fix it\"$1}"; }
+  start ''
+  assert_success
+  assert_line --index 0 --partial "${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus"
+  start ', "origin": "run"' --resume "$sid"
+  assert_success
+  assert_line --index 0 --partial "${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus"
+  # Negative controls: the human's own conversation (no start gave its item an origin), and no conf line.
+  start '' --resume "$sid"
+  assert_success
+  refute_output --regexp '(OPUS|SONNET)_MODEL='
+  dispatch_conf DISPATCH_OPUS_MODEL= DISPATCH_SONNET_MODEL=
+  start ''
+  assert_success
+  refute_output --regexp '(OPUS|SONNET)_MODEL='
+  dispatch_conf DISPATCH_OPUS_MODEL=opus
+  start ''
+  assert_failure 78
+  assert_output --partial "DISPATCH_OPUS_MODEL is 'opus', not a full Claude model id"
 }

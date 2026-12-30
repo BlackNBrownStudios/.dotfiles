@@ -210,14 +210,38 @@ check_ascii() {
   return 0
 }
 
+# body_lines FILE - each line after the frontmatter as "<line number>: <text>".
+body_lines() { awk 'NR==1 && /^---$/ {fm=1; next} fm && /^---$/ {fm=0; next} !fm {print NR": "$0}' "$1"; }
+
 # Claude Code (2.1.325) runs /\$(\d+)(?!\w)/ over the body after the frontmatter and
 # swaps in argument N when it exists; `${1}` and `$(1)` do not match, so code keeps
 # working and the finding names the lines.
 check_argsub() {
   local lines
-  lines=$(awk 'NR==1 && /^---$/ {fm=1; next} fm && /^---$/ {fm=0; next} !fm {print NR": "$0}' "$2" \
-    | grep -P '\$\d+(?!\w)' | cut -d: -f1 | paste -sd, -)
+  lines=$(body_lines "$2" | grep -P '\$\d+(?!\w)' | cut -d: -f1 | paste -sd, -)
   [ -n "$lines" ] && add ARGSUB "$1" "SKILL.md:$lines" "\$N in the body becomes argument N when the skill is called with arguments"
+  return 0
+}
+
+# gh-workflows' metadata.replaces denies `gh run watch` and `gh pr checks --watch`, so a skill that
+# hands a session one sends it into the hook. A bare `gh run watch` names the form; one with a run
+# to watch is an instruction. Only a "Never" right before the quoted command clears it: one
+# elsewhere on the line may be about something else.
+check_gh_watch() {
+  local lines
+  lines=$(body_lines "$2" | sed -E 's/[Nn]ever `gh [^`]*`//g' | grep -v 'skill-drift: ignore' \
+    | grep -E 'gh( (-R|--repo)[ =][^ ]+)* (run watch +["$<0-9]|pr checks[^`|;]* --watch)' | cut -d: -f1 | paste -sd, -)
+  [ -n "$lines" ] && add GHWATCH "$1" "SKILL.md:$lines" "teaches a gh watch the hook denies (gh-workflows metadata.replaces)"
+  return 0
+}
+
+# Claude Code keeps its account token out of the shells it opens, so a child started as the bare
+# binary finds only an old login and fails "Run `claude auth login`"; `claude-acct run` hands it one.
+check_bare_claude() {
+  local lines
+  lines=$(body_lines "$2" | sed -E 's/[Nn]ever `[^`]*`//g' \
+    | grep -E '\.local/bin/claude"?( [^`|;]*)? (-p|--print)([^a-z-]|$)' | cut -d: -f1 | paste -sd, -)
+  [ -n "$lines" ] && add BARECLAUDE "$1" "SKILL.md:$lines" "starts the claude binary with no account token - start it through claude-acct run"
   return 0
 }
 
@@ -227,13 +251,13 @@ check_heading() {
 }
 
 # agent-queue's add decides which adds may enter the queue: pull_ok admits --running, a plan's phases
-# (--plan), the board's own pull (a caller of kind dispatch or land, derived, never claimed) or caller_hand (no --from, or --from human).
+# (--plan), the board's own pull (a caller of kind dispatch or land, derived, never claimed) or the human's hand (fleet src/queue/add.rs Caller::hand: no --from, or --from human).
 # Any other --from is board-only, so an example that shows one as a queued item sends a
 # reader to an exit 5 with nothing started. Only a concrete --from value is decidable: a
 # placeholder (`--from <src>`, `--from "$x"`) names no source, and an add with no
 # --from depends on who calls it. A line that names the outcome (exit 5, Admission,
 # board-only), or a lead-in line ending in ":" right above it that does, is already
-# telling the truth. tests/unit/agent_queue/agent_queue_admission.bats pins pull_ok and caller_hand,
+# telling the truth. tests/unit/agent_queue/agent_queue_admission.bats pins pulls and Caller::hand,
 # so a change there points back here.
 check_admit() {
   local hit
@@ -261,3 +285,4 @@ check_admit() {
     }' "$2")
   return 0
 }
+# Rust or bash: Bash: text checks over skill docs | carried by: stays | system: notes
