@@ -146,10 +146,7 @@ const tblFilters = (t, days) => tblFacets(t) + (days ? tblDays(days) : "");
 function tblBar(id, t, hint, tiles = "", days = null, chips = false) {
   const filters = tblFilters(t, days);
   const sheet = filters ? `<span class="tqfb" id="${id}-fbtn">${tblFilterBtn(id, t, days)}</span>` +
-    `<dialog class="kb-dlg tqsheet" id="${id}-sheet" aria-labelledby="${id}-sheet-t"><div class="kb-dlg-h"><h2 id="${id}-sheet-t">Filters</h2>` +
-    `<button type="button" class="kb-dlg-x" data-dlgclose aria-label="Close" autofocus>&times;</button></div>` +
-    `<div class="tqsheet-b"><span class="tqf" id="${id}-facets">${filters}</span></div>` +
-    `<div class="kb-dlg-foot"><button type="button" class="btn primary" data-dlgclose>Done</button></div></dialog>` : `<span class="tqf" id="${id}-facets"></span>`;
+    kbUi.sheet(`${id}-sheet`, "Filters", `<span class="tqf" id="${id}-facets">${filters}</span>`, { cls: "tqsheet" }) : `<span class="tqf" id="${id}-facets"></span>`;
   return `<div id="${id}-tiles">${chips ? tblChipRow(t, chips === "headed") : tblTiles(t, tiles)}</div>` +
     `<div class="tqbar"><input id="${id}-q" data-tsearch placeholder="${esc(hint)}" value="${esc(t.q)}" title="${esc(TBL_SYNTAX)}">${sheet}</div>`;
 }

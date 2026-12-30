@@ -57,7 +57,7 @@ test("the table draws the server's rows, chips and dropdowns with no day heading
   fresh();
   run("ast.render()");
   const h = box.innerHTML;
-  assert.equal((h.match(/<h2/g) || []).length, 1, "one head, no day headings");
+  assert.equal((h.replace(/<dialog[^]*?<\/dialog>/g, "").match(/<h2/g) || []).length, 1, "one head, no day headings (the Filters sheet's title is the kit's)");
   assert.match(h, /^<div id="actions-head"><div class="kb-phead"><h2 class="sec">Actions <span class="n">2 of 3<\/span><\/h2><\/div>/, "the page head counts the rows shown of the total");
   assert.doesNotMatch(h, /class="bhead"/);
   assert.match(h, /class="on" data-twin="hours" data-tval="">24h<\/button>/, "the window is the lit button");

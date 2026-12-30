@@ -4,7 +4,7 @@
 // Work table the Filters button opens a full-width bottom sheet, and a sort, a facet tick and a window pick each
 // change the view with the sheet still open after the redraw; Done closes it. render.mjs runs it; under --control
 // it gets FILTER_CONTROL_CSS, which draws the sheet's contents in the bar again, and must report it.
-export const FILTER_CONTROL_CSS = "dialog.tqsheet:not([open]), dialog.tqsheet:not([open]) > .tqsheet-b { display: contents !important; } " +
+export const FILTER_CONTROL_CSS = "dialog.tqsheet:not([open]), dialog.tqsheet:not([open]) > .kb-dlg-sb { display: contents !important; } " +
   "dialog.tqsheet:not([open]) > :is(.kb-dlg-h, .kb-dlg-foot) { display: none !important; }";
 // The tabs whose first record the plan names (P2), with the row each one's brief measures (render.mjs TABS).
 const FIRST = [

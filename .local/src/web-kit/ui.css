@@ -57,6 +57,7 @@ dialog.kb-dlg[open] { display: flex; flex-direction: column; }
 .kb-dlg-x { border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-lg); line-height: 1; width: 32px; height: 32px; border-radius: var(--radius); cursor: pointer; }
 .kb-dlg-x:hover { background: var(--fill); color: var(--ink); }
 .kb-dlg-b { display: grid; gap: var(--sp-3); padding: var(--sp-4); overflow-y: auto; min-height: 0; }
+.kb-dlg-sb { padding: var(--sp-4); overflow-y: auto; min-height: 0; }
 .kb-dlg-b label { display: grid; gap: var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
 .kb-dlg-b input:not([type=checkbox]), .kb-dlg-b select, .kb-dlg-b textarea { width: 100%; min-height: 36px; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--fill); color: var(--ink); font: inherit; font-size: var(--fs-md); }
 .kb-dlg-b textarea { min-height: 96px; resize: vertical; }
