@@ -1,8 +1,8 @@
 //! Stage prompt rendering and the landing arguments a review inherits.
 
-use super::stage::Ask;
-use super::sys::split_ref;
-use super::{key_text, shell_text};
+use super::Ask;
+use crate::dispatch::sys::split_ref;
+use crate::dispatch::{key_text, shell_text};
 use crate::json::Value;
 
 /// ` --plan <file> --phase '<line>'` when the item holds one open phase of a plan, else nothing.
