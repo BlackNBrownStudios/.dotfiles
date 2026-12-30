@@ -25,7 +25,7 @@ make_unfillable_submodule() {
   # Not cosmetic. agent-panel's project_from_path folds `.dotfiles` to `dotfiles` and
   # short_target strips a leading dot before reading the agent number; naming the directory
   # `.dotfiles-agent-1` would make the panel's two halves disagree about the same row.
-  run wt_repo_name /home/someone/.dotfiles
+  run panel_session_name /home/someone/.dotfiles
   assert_success
   assert_output 'dotfiles'
 }
@@ -33,13 +33,13 @@ make_unfillable_submodule() {
 @test "an interior dot is folded to an underscore" {
   # tmux reads `.` as the window separator inside a target: `-t my.project` addresses window
   # "project" of session "my". panel-lib.sh:panel_session_name is where the rule lives.
-  run wt_repo_name /home/someone/my.dotted.project
+  run panel_session_name /home/someone/my.dotted.project
   assert_success
   assert_output 'my_dotted_project'
 }
 
 @test "an ordinary repo name passes through untouched" {
-  run wt_repo_name /home/someone/dev/platform
+  run panel_session_name /home/someone/dev/platform
   assert_success
   assert_output 'platform'
 }
@@ -66,13 +66,13 @@ make_unfillable_submodule() {
 @test "a cut whose stamped name is taken, locally or on origin, gets a counter" {
   # Two cuts of one slot in the same second: rm -rf of a slot, then `new` at once.
   make_repo
-  date() { printf '261110-120000\n'; }
-  assert_equal "$(wt_branch_name "$MAIN" 1)" agent-1-261110-120000
+  local stamp=261110-120000
+  assert_equal "$(agent-core wt branch-name "$MAIN" 1 "$stamp")" agent-1-261110-120000
   git -C "$MAIN" branch agent-1-261110-120000
-  assert_equal "$(wt_branch_name "$MAIN" 1)" agent-1-261110-120000-2
+  assert_equal "$(agent-core wt branch-name "$MAIN" 1 "$stamp")" agent-1-261110-120000-2
   git -C "$MAIN" push --quiet origin main:agent-1-261110-120000-2
   git -C "$MAIN" fetch --quiet origin
-  assert_equal "$(wt_branch_name "$MAIN" 1)" agent-1-261110-120000-3
+  assert_equal "$(agent-core wt branch-name "$MAIN" 1 "$stamp")" agent-1-261110-120000-3
 }
 
 @test "a live SESSION pins its slot even after its directory is gone" {
@@ -102,7 +102,7 @@ make_unfillable_submodule() {
 }
 
 @test "a branch left by an earlier cut pins no slot, and the next cut leaves it alone" {
-  # Every cut starts on a new name (wt_branch_name), so a leftover agent-N branch is never
+  # Every cut starts on a new name (agent-core wt branch-name), so a leftover agent-N branch is never
   # reset: not one with the only copy of a commit, not one checked out elsewhere, not a merged
   # one (unity-core-playground once had three slots nobody could take again).
   make_repo
@@ -135,10 +135,11 @@ make_unfillable_submodule() {
   run git -C "$MAIN" ls-remote --exit-code --heads origin "$first"
   assert_failure 2 # the new name is not on origin, unlike agent-1
 
-  wt_branch_name() { printf 'agent-1-later\n'; }
   run wt_recycle "$WT_ROOT/platform-agent-1" 1 origin/main
   assert_success
-  assert_equal "$(git -C "$WT_ROOT/platform-agent-1" branch --show-current)" agent-1-later
+  second=$(git -C "$WT_ROOT/platform-agent-1" branch --show-current)
+  [[ "$second" =~ ^agent-1-[0-9]{6}-[0-9]{6}(-[0-9]+)?$ ]] || fail "unexpected branch name: $second"
+  [ "$second" != "$first" ] || fail "the recycle reused $first"
   git -C "$MAIN" rev-parse --verify --quiet "$first" >/dev/null && fail "the merged old branch was kept"
   return 0
 }
@@ -394,7 +395,7 @@ make_unfilled_submodule() {
   make_unfilled_submodule
   run git -C "$WT" status --porcelain=v2
   assert_output --regexp '^1 \.M SCM\. .* sub$' # the fixture really is in the unfilled state
-  run wt_dirty_count "$WT"
+  run agent-core wt dirty-count "$WT"
   assert_output '0'
   run wt_reap_reason "$WT"
   assert_success
@@ -424,7 +425,7 @@ make_unfilled_submodule() {
   printf '%s\n' "$C1" >"$WT/sub/.git"
   run git -C "$WT" status --porcelain=v2
   assert_failure # the fixture really is in the broken state
-  run wt_dirty_count "$WT"
+  run agent-core wt dirty-count "$WT"
   assert_failure
   assert_output --regexp '.+' # git's own error, whatever its wording
   run wt_reap_reason "$WT"
@@ -490,7 +491,7 @@ make_unfilled_submodule() {
 @test "a submodule name with a space is read whole" {
   make_repo
   git -C "$MAIN" config -f .gitmodules 'submodule.my lib.path' 'ext/my lib'
-  run wt_submodule_list "$MAIN"
+  run agent-core wt submodule-list "$MAIN"
   assert_output "my lib${PANEL_TAB}ext/my lib"
 }
 
@@ -707,7 +708,7 @@ STUB
 @test "a local mirror URL that is not a module store is left alone" {
   make_drifted_submodule
   git -C "$MAIN" config submodule.sub.url "$SANDBOX/mirror.git"
-  run wt_heal_submodule_urls "$WT"
+  run agent-core wt heal-submodule-urls "$WT"
   assert_success
   assert_output ''
   run git -C "$MAIN" config --get submodule.sub.url
@@ -737,7 +738,7 @@ STUB
   run git -C "$WT" status --porcelain
   assert_output ''
   # Borrowed is not pushed: this store never saw C3 on a remote, and must not claim it did.
-  run wt_submodule_pushed "$WT/sub"
+  run agent-core wt submodule-pushed "$WT/sub"
   assert_failure
 }
 
@@ -825,7 +826,7 @@ EOF
   # dotfiles-agent-1-agent-1. --git-common-dir is what makes the answer position-independent.
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
-  run wt_main_repo "$WT_ROOT/repo-agent-1"
+  run main_checkout "$WT_ROOT/repo-agent-1"
   assert_success
   assert_output "$MAIN"
 }
@@ -834,15 +835,15 @@ EOF
   # Its --git-common-dir is <super>/.git/modules/sub, not */.git: this read as a bare repo
   # and `wt new` died with "not inside a git repository" (ar-255).
   make_drifted_submodule
-  run wt_main_repo "$MAIN/sub"
+  run main_checkout "$MAIN/sub"
   assert_success
   assert_output "$MAIN/sub"
   git -C "$MAIN/sub" worktree add --quiet "$WT_ROOT/sub-agent-1" -b agent-1
-  run wt_main_repo "$WT_ROOT/sub-agent-1"
+  run main_checkout "$WT_ROOT/sub-agent-1"
   assert_success
   assert_output "$MAIN/sub"
   # A superproject worktree's submodule keeps its store under .git/worktrees/<n>/modules.
-  run wt_main_repo "$WT/sub"
+  run main_checkout "$WT/sub"
   assert_success
   assert_output "$WT/sub"
 }
@@ -851,7 +852,7 @@ EOF
   make_drifted_submodule
   git -C "$MAIN/sub" worktree add --quiet "$WT_ROOT/sub-agent-1" -b agent-1
   rm -rf "$MAIN/sub"
-  run wt_main_repo "$WT_ROOT/sub-agent-1"
+  run main_checkout "$WT_ROOT/sub-agent-1"
   assert_failure
 }
 
@@ -866,20 +867,20 @@ EOF
 
 @test "a bare repo still resolves to nothing" {
   git init --quiet --bare "$SANDBOX/bare.git"
-  run wt_main_repo "$SANDBOX/bare.git"
+  run main_checkout "$SANDBOX/bare.git"
   assert_failure
 }
 
 @test "a directory outside any repo resolves to nothing" {
   mkdir -p "$SANDBOX/not-a-repo"
-  run wt_main_repo "$SANDBOX/not-a-repo"
+  run main_checkout "$SANDBOX/not-a-repo"
   assert_failure
 }
 
 @test "the default branch comes from origin/HEAD when it is set" {
   make_repo
   git -C "$MAIN" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
-  run wt_default_branch "$MAIN"
+  run agent-core wt default-branch "$MAIN"
   assert_success
   assert_output 'main'
 }
@@ -888,7 +889,7 @@ EOF
   make_repo
   git -C "$MAIN" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
   git -C "$MAIN" config wt.trunk develop
-  run wt_default_branch "$MAIN"
+  run agent-core wt default-branch "$MAIN"
   assert_success
   assert_output 'develop'
 }
@@ -898,11 +899,11 @@ EOF
   git -C "$MAIN" remote add forgejo https://git.example.test/me/repo.git
   export SO_FORGEJO_HOSTS=git.example.test
   # NEGATIVE CONTROL: no mirror marker, so the forge remote is not where it lands
-  run wt_trunk_remote "$MAIN"
+  run agent-core wt trunk-remote "$MAIN"
   assert_output origin
   mkdir -p "$MAIN/.forgejo/workflows"
   : > "$MAIN/.forgejo/workflows/mirror-to-github.yaml"
-  run wt_trunk_remote "$MAIN"
+  run agent-core wt trunk-remote "$MAIN"
   assert_output forgejo
 }
 
@@ -914,15 +915,20 @@ EOF
   git init --quiet --bare -b main "$FORGE"
   git init --quiet -b main "$MAIN"
   git -C "$MAIN" commit --quiet --allow-empty -m seed
-  git -C "$MAIN" remote add forgejo "$FORGE"
+  # The forge's URL names a listed host, as the trunk-remote rule reads it; the ssh stub serves it
+  # from the bare repo.
+  export SO_FORGEJO_HOSTS=git.example.test FORGE
+  printf '%s\n' '#!/bin/sh' 'for a; do last=$a; done' 'exec "${last%% *}" "$FORGE"' >"$SANDBOX/fake-ssh"
+  chmod +x "$SANDBOX/fake-ssh"
+  export GIT_SSH_COMMAND="$SANDBOX/fake-ssh"
+  git -C "$MAIN" remote add forgejo git@git.example.test:me/repo.git
+  mkdir -p "$MAIN/.forgejo/workflows"
+  : >"$MAIN/.forgejo/workflows/mirror-to-github.yaml"
   git -C "$MAIN" push --quiet -u forgejo main
   git clone --quiet "$FORGE" "$SANDBOX/other"
   git -C "$SANDBOX/other" commit --quiet --allow-empty -m landed-elsewhere
   git -C "$SANDBOX/other" push --quiet origin main
   tip=$(git -C "$FORGE" rev-parse main)
-  # so_forge_remote reads a forge host off the URL, which a bare path has none of; the test above
-  # covers that half.
-  so_forge_remote() { printf 'forgejo git.example.test/me/repo\n'; }
   run wt_prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh
   assert_success
   refute_output --partial 'fetch failed'

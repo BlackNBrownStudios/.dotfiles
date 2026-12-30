@@ -128,8 +128,8 @@ cmd_done() {
 # re-checks every one. Prints one line per branch: "deleted <b>" or "kept <b>".
 wt_prune_branches() {
   local main="$1" dry="$2" def base b wtpath
-  def=$(wt_default_branch "$main") || return 0
-  base=$(wt_base_ref "$main" "$def") || return 0
+  def=$(agent-core wt default-branch "$main") || return 0
+  base=$(agent-core wt base-ref "$main" "$def") || return 0
   while IFS=' ' read -r b wtpath; do
     [ -z "$wtpath" ] || continue
     [[ "$b" == worktree-agent-* || "$b" =~ ^agent-[0-9]+(-[0-9]{6}-[0-9]{6}.*)?$ ]] || continue
@@ -199,7 +199,7 @@ cmd_gc() {
   local line path
   if [ -n "$repo" ]; then
     [ -d "$repo" ] || panel_die "not a directory: $repo"
-    repo=$(wt_main_repo "$repo") || panel_die "not inside a git repository: $repo"
+    repo=$(main_checkout "$repo") || panel_die "not inside a git repository: $repo"
     while IFS= read -r line; do
       candidates+=("${line%%$PANEL_TAB*}")
     done < <(wt_worktrees_of "$repo")
@@ -224,12 +224,12 @@ cmd_gc() {
     return 0
   fi
 
-  # One pruned fetch per repo before any tree is judged, so wt_landed's remote-branch rule
+  # One pruned fetch per repo before any tree is judged, so agent-core wt landed's remote-branch rule
   # reads the servers' branches as they are now. Never through a symlink: gc skips those, so it
   # does not fetch in the repo one points into.
-  local main WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ='' WT_MERGED_ONLY='' WT_MERGED_ONLY_MAINS=''
+  local main
   for path in "${candidates[@]}"; do
-    [ ! -L "$path" ] && [ -f "$path/.git" ] && main=$(wt_main_repo "$path" 2>/dev/null) || continue
+    [ ! -L "$path" ] && [ -f "$path/.git" ] && main=$(main_checkout "$path" 2>/dev/null) || continue
     wt_fetch_pruned "$main"
   done
 
@@ -239,14 +239,23 @@ cmd_gc() {
   # A symlink, a main checkout or a dir git cannot resolve is NOT-A-WORKTREE and is skipped, so
   # it no longer inflates that count (2026-11-06: 12 of 44 "stranded" were such entries).
   local reaped=0 skipped=0 line state action hue reason ends out states='' w by=''
-  wt_merged_heads_warm "${WT_FETCHED_REPOS-}" # one store read and one walk a fetched repo for every tree's head pass
+  # One store read and one walk a fetched repo for every tree's head pass, in a file the scan's
+  # verbs read (agent-core wt scan-warm), deleted once the trees are judged, or by the EXIT trap
+  # on a kill (gc takes no other EXIT trap in this shell).
+  local -x WT_SCAN_FILE
+  local fetched
+  WT_SCAN_FILE=$(mktemp) || panel_die "no temp file for the scan"
+  # shellcheck disable=SC2064 # the path is fixed now
+  trap "rm -f $(printf '%q' "$WT_SCAN_FILE")" EXIT
+  mapfile -t fetched <<<"${WT_FETCHED_REPOS-}"
+  agent-core wt scan-warm "$WT_SCAN_FILE" "${fetched[@]}"
   for path in "${candidates[@]}"; do
     line=$(wt_state "$path")
     state=${line%%$'\t'*} reason=${line#*$'\t'}
     # The repos whose branches get pruned, taken before the reap (afterwards the tree is gone).
     # Never through a not-a-worktree entry: a symlink or a plain dir with its own clone is not
     # a repo gc manages.
-    if [ "$state" != not-a-worktree ] && main=$(wt_main_repo "$path" 2>/dev/null); then
+    if [ "$state" != not-a-worktree ] && main=$(main_checkout "$path" 2>/dev/null); then
       [[ " ${mains[*]-} " == *" $main "* ]] || mains+=("$main")
     fi
     action=kept hue=$C_INP
@@ -280,6 +289,7 @@ cmd_gc() {
       printf '%s%-10s%s  %-28s %-14s %s%s%s\n' "$hue" "$action" "$C_OFF" "${path##*/}" "$state" "$C_DIM" "$reason" "$C_OFF"
     fi
   done
+  rm -f "$WT_SCAN_FILE"; trap - EXIT
 
   # After the loop, so a branch whose tree was reaped just now (and kept by `-d`) is seen too.
   local pruned='' got

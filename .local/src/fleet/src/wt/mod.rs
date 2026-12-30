@@ -1,0 +1,82 @@
+//! `wt`'s repo plumbing, ported from `.local/src/tmux/lib/worktree-repo.sh` (P7a, ar-12269): the
+//! trunk and base refs, the branch a cut starts on, the dirty and husk checks, submodules, the editor
+//! and pid checks ([`repo`]), and whether a tree's work has landed ([`merged`]). The bash of `wt`
+//! calls them as `agent-core wt <verb>` ([`crate::core_cli`]'s `wt` group).
+
+pub mod merged;
+pub mod repo;
+
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+/// One git call in `dir`: its stdout without the trailing newline, None when it fails.
+pub(crate) fn git(dir: &str, args: &[&str]) -> Option<String> {
+    agent_core::forge::remote::git(dir, args)
+}
+
+/// One git call in `dir` whose answer is its exit status alone.
+pub(crate) fn git_ok(dir: &str, args: &[&str]) -> bool {
+    let mut c = Command::new("git");
+    c.arg("-C").arg(dir).args(args);
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    crate::status(&mut c).is_ok_and(|s| s.success())
+}
+
+/// One git call in `dir` with `input` on stdin and `env` set: its stdout (newlines kept), None
+/// when it fails or does not start.
+pub(crate) fn git_fed(dir: &str, args: &[&str], input: &str, env: &[(&str, &str)]) -> Option<String> {
+    let mut c = Command::new("git");
+    c.arg("-C").arg(dir).args(args).envs(env.iter().copied());
+    c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = crate::spawn(&mut c).ok()?;
+    let mut stdin = child.stdin.take()?;
+    let text = input.to_string();
+    // A writer thread, so a walk that prints more than the pipe holds never deadlocks on its input.
+    let feed = std::thread::spawn(move || {
+        let _ = stdin.write_all(text.as_bytes());
+    });
+    let out = child.wait_with_output().ok()?;
+    let _ = feed.join();
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// panel_warn's line: `wt: <msg>` on stderr, and on the tmux status line when there is one.
+pub(crate) fn warn(msg: &str) {
+    eprintln!("wt: {msg}");
+    let mut c = Command::new("tmux");
+    c.args(["display-message", &format!("wt: {msg}")]);
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let _ = crate::status(&mut c);
+}
+
+#[cfg(test)]
+pub(crate) mod fixture {
+    //! Throwaway repos for the unit tests: a bare origin and a clone that pushed one commit.
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    pub use crate::test_util::Scratch;
+
+    pub fn run(dir: &Path, args: &[&str]) -> String {
+        let mut c = Command::new("git");
+        c.arg("-C").arg(dir).args(args);
+        for k in ["GIT_AUTHOR", "GIT_COMMITTER"] {
+            c.env(format!("{k}_NAME"), "t").env(format!("{k}_EMAIL"), "t@example.com");
+        }
+        let out = crate::output(&mut c).unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim_end().to_string()
+    }
+
+    /// `<tmp>/origin.git` and `<tmp>/main`, a clone with one commit pushed to origin/main.
+    pub fn repo(tmp: &Path) -> PathBuf {
+        let origin = tmp.join("origin.git");
+        let main = tmp.join("main");
+        run(tmp, &["init", "--quiet", "--bare", "-b", "main", origin.to_str().unwrap()]);
+        run(tmp, &["init", "--quiet", "-b", "main", main.to_str().unwrap()]);
+        run(&main, &["remote", "add", "origin", origin.to_str().unwrap()]);
+        run(&main, &["commit", "--quiet", "--allow-empty", "-m", "seed"]);
+        run(&main, &["push", "--quiet", "-u", "origin", "main"]);
+        main
+    }
+}

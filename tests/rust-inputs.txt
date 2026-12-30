@@ -19,7 +19,6 @@
 .local/src/agent-web   .local/bin/agent-web-shot
 .local/src/fleet       .config/agent-panel/time-use.conf
 .local/src/fleet       .config/agent-panel/edit-tools.conf
-.local/src/fleet       .local/src/tmux/lib/worktree-repo.sh
 .local/src/fleet       .local/lib/cpu-temp.sh
 .local/src/fleet       .config/agent-ask/
 .local/src/hub-core    .config/fleet-sessions/state.conf
