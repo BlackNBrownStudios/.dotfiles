@@ -876,7 +876,7 @@ load 'main'
 @test "row-state: every skip rule in the shipped policy maps to exactly one move (shape, sheet or gate)" {
   one_exit() {
     local r n bad=''
-    for r in $(judge_rules "$1"); do
+    for r in $(agent-core judge rules "$1"); do
       [ "$r" != fits ] && [ "$r" != legal-pr ] && [ "$r" != auth-pr ] || continue   # the dispatch rules: no skip, so no exit
       n=0
       [[ " $DISPATCH_PLAN_RULES " != *" $r "* ]] || n=$((n + 1))

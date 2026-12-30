@@ -755,9 +755,8 @@ SH
 
 @test "a decision sheet's project line offers only answers agent-ask answer takes, and each one settles its row (ar-10079)" {
   local v="$REPO_ROOT/.local/src/fleet-dispatch/lib" choice id pick ctx
-  # the sheet and its project line as fleet-dispatch's sheet_put writes them
-  # shellcheck source=/dev/null
-  source "$v/verdicts.sh"
+  # the sheet and its project line as fleet-dispatch's sheet.rs writes them
+  sheet_terms
   # shellcheck source=/dev/null
   source "$v/reconcile.sh"
   local line='demo (project, start or inbox, no recommendation): rows dm-1: dispatch does not list project demo'
@@ -784,8 +783,7 @@ SH
 
 @test "a relayed decision-sheet answer takes one option per line, each one the human said (ar-10104)" {
   local v="$REPO_ROOT/.local/src/fleet-dispatch/lib" id plain ctx said='demo inbox, rest leave-all'
-  # shellcheck source=/dev/null
-  source "$v/verdicts.sh"
+  sheet_terms
   # shellcheck source=/dev/null
   source "$v/reconcile.sh"
   local line='demo (project, inbox): rows dm-1: dispatch does not list project demo'

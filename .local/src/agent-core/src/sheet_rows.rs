@@ -166,6 +166,17 @@ mod tests {
     }
 
     #[test]
+    fn a_row_id_is_two_to_four_letters_a_dash_and_digits() {
+        assert!(is_row_id("ar-12"));
+        assert!(is_row_id("game-1"));
+        // NEGATIVE CONTROL: a title, a long prefix, no digits
+        assert!(!is_row_id("fix crash"));
+        assert!(!is_row_id("games-1"));
+        assert!(!is_row_id("ar-"));
+        assert!(!is_row_id("Ar-1"));
+    }
+
+    #[test]
     fn an_action_ask_stands_while_its_row_is_open() {
         let n = tree("stands");
         let sheet = n.join("lab/projects/current/demo/README.md");

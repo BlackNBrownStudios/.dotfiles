@@ -1145,7 +1145,7 @@ pub(super) fn judged_keys() -> Result<Vec<String>, i32> {
         return Ok(Vec::new());
     }
     let sig = verbs::sig()?;
-    let rules = crate::judge::rules(Path::new(&var("DISPATCH_POLICY")));
+    let rules = crate::judge::rules(&verbs::judge_files()?.0);
     Ok(judged_lines(&verdicts, &sig, &rules))
 }
 
