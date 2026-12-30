@@ -1062,10 +1062,7 @@ mod tests {
     #[test]
     fn each_row_carries_its_group_and_a_date_is_it_only_when_nothing_else_is_left() {
         let at = ["at/2026-12-31/0900", "pending", "waits"];
-        let mut f = facts(
-            &["gm-1", "gm-2", "gm-3", "gm-4", "gm-5", "gm-7", "gm-8"],
-            &[at],
-        );
+        let mut f = facts(&["gm-1", "gm-2", "gm-3", "gm-4", "gm-5", "gm-7"], &[at]);
         f.linked.insert(("game".into(), "gm-2".into()));
         // a skip only a person lifts outlives the date (ar-10537)
         let skip = Skip {
@@ -1097,11 +1094,6 @@ mod tests {
             // dispatch lists its project and not the row
             row("gm-6", dated),
             row("gm-7", dated),
-            // no route moves a check(epics) row, so nothing will split this one
-            row(
-                "gm-8",
-                &format!(r#"{dated},"size":"L","type":"check","area":"epics""#),
-            ),
             row("of-1", dated).replace(r#""game""#, r#""off""#),
         ];
         let board = json::parse(&format!(r#"{{"rows":[{}]}}"#, rows.join(","))).unwrap();
@@ -1124,10 +1116,23 @@ mod tests {
                 "gm-5 planned area gm-1",
                 "gm-6 stuck unlisted ",
                 "gm-7 human signoff ",
-                "gm-8 stuck unplanned ",
                 "of-1 human project ",
             ]
         );
+    }
+
+    /// No route moves a check(epics) row, so one too big to start is a fault, not planned work.
+    #[test]
+    fn a_row_no_route_will_split_is_stuck_and_one_the_planner_takes_is_planned() {
+        let f = facts(&["gm-1", "gm-2"], &[]);
+        let big = r#","size":"L""#;
+        let epics = row("gm-1", big).replace(r#""type":"fix""#, r#""type":"check","area":"epics""#);
+        let rows = format!(r#"{{"rows":[{epics},{}]}}"#, row("gm-2", big));
+        let report = Contract::new(&f, &json::parse(&rows).unwrap()).report();
+        let said = |r: &Value| ["key", "group", "reason"].map(|k| field(r, k)).join(" ");
+        let mut read: Vec<String> = report.at("rows").items().iter().map(said).collect();
+        read.sort();
+        assert_eq!(read, ["gm-1 stuck unplanned", "gm-2 planned plan"]);
     }
 
     /// promote refuses it, so counted ready it sat there pass after pass (ar-12138).
